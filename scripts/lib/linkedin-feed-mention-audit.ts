@@ -36,11 +36,20 @@ export interface FeedMentionEntity {
   urn?: string | null;
 }
 
-/** O que o snippet devolve: texto visível do campo + âncoras + elementos de menção. */
+/**
+ * #16099: de onde veio a leitura. `dialog` = diálogo de publicação ainda aberto (o editor pode estar no meio
+ * da colagem: texto incompleto é "siga lendo"); `published` = permalink do post já publicado (leitura estável:
+ * texto incompleto é divergência). Cada snippet grava a sua; leitura sem origem (arquivo antigo, JSON à mão)
+ * vale `dialog`, o lado conservador (texto incompleto nunca aprova nem registra).
+ */
+export type FeedMentionOrigin = "dialog" | "published";
+
+/** O que o snippet devolve: texto visível do campo + âncoras + elementos de menção + origem da leitura (#16099). */
 export interface FeedMentionDom {
   text: string;
   anchors?: FeedMentionAnchor[];
   mentions?: FeedMentionEntity[];
+  origin?: FeedMentionOrigin;
 }
 
 /** A página a mencionar (de `publishing.shorts.diaria_profiles.linkedin`). */
@@ -69,12 +78,30 @@ export type FeedMentionStatus =
    * distintivo do texto revisado. Ex.: o corpo do artigo, que tem a âncora
    * para /company/ e daria "mention" falso.
    */
-  | "wrong-field";
+  | "wrong-field"
+  /**
+   * #16091: o campo lido É o post de feed (o texto é parecido com o revisado), mas o
+   * texto publicado difere do `_internal/ln-feed-post.txt`. Caso 26w51: o post saiu com o
+   * rascunho antigo e a conferência dizia `wrong-field`, que manda investigar o lugar errado.
+   * `textDiff` traz os trechos que mudaram; `mentionStatus` o veredito da menção neste campo.
+   */
+  | "text-differs"
+  /**
+   * #16099: leitura do DIÁLOGO com o texto ainda incompleto (colagem em andamento): "siga lendo", sem avisar o
+   * editor e sem encerrar o polling. Nunca `ok`. No post publicado esse caso é `text-differs`.
+   */
+  | "incomplete";
 
 export interface FeedMentionAudit {
   ok: boolean;
   status: FeedMentionStatus;
   message: string;
+  /** #16099: origem da leitura (`dialog` quando o DOM não disse). Gravada no JSON da conferência; a trava do `--record` lê. */
+  origin?: FeedMentionOrigin;
+  /** #16091: com `status: "text-differs"`, um trecho por linha: `revisado «…» | publicado «…»`. */
+  textDiff?: string[];
+  /** #16091: com `status: "text-differs"`, o veredito da menção lido no campo (o `status` que o campo teria sem a divergência). */
+  mentionStatus?: FeedMentionStatus;
   /**
    * #14421: o campo tem o texto revisado inteiro (comprimento normalizado
    * ≥ `FEED_TEXT_COMPLETE_RATIO` do de `_internal/ln-feed-post.txt`)? É o
@@ -112,10 +139,106 @@ export function feedPostExcerpt(sourceText: string, name?: string): string {
   return longest.slice(0, FEED_TEXT_EXCERPT_CHARS);
 }
 
-/** Pure: o campo lido tem o texto revisado inteiro (≥ 90% do comprimento normalizado)? */
-export function feedPostTextComplete(sourceText: string, domText: string): boolean {
-  const src = normalizeFeedText(sourceText).length;
-  return src > 0 && normalizeFeedText(domText).length >= FEED_TEXT_COMPLETE_RATIO * src;
+/**
+ * Pure: o campo lido tem o texto revisado inteiro (≥ 90% do comprimento normalizado)? #16099: o comprimento
+ * é o do texto LIMPO do ruído de renderização (hashtag, URL, rótulo de expandir, nome da menção), o mesmo do diff:
+ * assim "sem divergência" implica "completo" e o ruído não faz um texto igual parecer curto.
+ */
+export function feedPostTextComplete(sourceText: string, domText: string, name?: string): boolean {
+  const len = (t: string) => normalizeFeedText(cleanFeedDiffText(t, name)).length;
+  const src = len(sourceText);
+  return src > 0 && len(domText) >= FEED_TEXT_COMPLETE_RATIO * src;
+}
+
+/** #16091: similaridade mínima (Dice sobre tokens, na ordem) para o campo lido contar como "o post, com texto diferente". */
+export const FEED_TEXT_SIMILAR_DICE = 0.6;
+
+/** #16091: teto de tokens do campo lido para calcular o diff (acima disso, é página inteira, não o post). */
+const FEED_DIFF_MAX_TOKENS = 1500;
+
+/** #16091: máximo de trechos listados em `textDiff`. */
+export const FEED_TEXT_DIFF_MAX_HUNKS = 12;
+
+type DiffOp = { op: "=" | "-" | "+"; a?: string; b?: string };
+
+/**
+ * #16094: ruído de renderização que não é divergência de texto. SUPOSIÇÃO (sem captura real do DOM do
+ * LinkedIn à mão, só o que a issue lista): o `innerText` do post publicado pode (a) trazer "…ver mais" /
+ * "…see more" no fim, (b) reescrever hashtag como "hashtag#IA" ou "#IA", (c) encurtar URL, (d) trocar
+ * aspas/espaço (nbsp) e (e) mostrar o nome da menção sem "@". Tudo isso sai dos DOIS lados antes do diff;
+ * espaço e quebra de linha já somem no `split(/\s+/)`. Marcador de lista ("- ") e pontuação NÃO são ruído.
+ */
+export function cleanFeedDiffText(s: string, name?: string): string {
+  let t = s
+    .replace(/[\u00a0\u202f]/g, " ")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    // #16099 item 4: "#" separado do texto da hashtag por quebra de linha ("#\nIA") também é hashtag.
+    .replace(/(?:\bhashtag\s*)?#(?:[ \t]*\r?\n\s*)?\S+/gi, " ")
+    .replace(/\b(?:https?:\/\/|www\.|lnkd\.in\/)\S+/gi, " ");
+  if (name) t = t.split(new RegExp(escapeRe(name), "gi")).join(" ");
+  return stripExpandLabel(t);
+}
+
+/**
+ * #16099 item 2: rótulo do botão de expandir/recolher, SÓ no fim do texto inteiro (depois de hashtag/URL
+ * removidas). Com reticências, "…mais"/"...mais"/"…more"/"...more"/"…ver mais"/"…see more"; sem elas, só a
+ * frase inteira do botão ("ver mais", "ver menos", "see more", "see less"), como token separado. A palavra
+ * "mais" solta no fim de uma frase do editor ("quero ver o que mais?" / "falta mais") nunca é apagada.
+ * SUPOSIÇÃO declarada: o formato real do DOM do LinkedIn não foi capturado; a lista é a da issue.
+ */
+function stripExpandLabel(t: string): string {
+  const end = t.replace(/\s+$/, "");
+  const re = /(?:(?:…|\.{3})[ \t]*(?:ver mais|ver menos|see more|see less|mais|more)|(?:^|\s)(?:ver mais|ver menos|see more|see less))$/i;
+  return end.replace(re, "");
+}
+
+const diffTokens = (s: string, name?: string): string[] => cleanFeedDiffText(s, name).replace(/@/g, "").split(/\s+/).filter(Boolean);
+
+/**
+ * Pure (#16091): diff por palavra (LCS, sem diferenciar maiúscula/minúscula nem "@") entre o
+ * texto revisado e o lido do post. `similarity` é o Dice (2·LCS / (n+m)); `hunks` são os trechos
+ * que mudaram, na forma `revisado «…» | publicado «…»`, com o caso original preservado.
+ * Pontuação e marcadores de lista ("- ") contam: são justamente o que o rascunho antigo mudava.
+ * `null` quando o campo lido tem tokens demais para ser o post.
+ */
+export function feedTextDiff(sourceText: string, domText: string, name?: string): { similarity: number; hunks: string[] } | null {
+  const a = diffTokens(sourceText, name);
+  const b = diffTokens(domText, name);
+  if (!a.length || !b.length || b.length > FEED_DIFF_MAX_TOKENS || a.length > FEED_DIFF_MAX_TOKENS) return null;
+  const ka = a.map((t) => t.toLowerCase());
+  const kb = b.map((t) => t.toLowerCase());
+  const w = b.length + 1;
+  const t = new Uint16Array((a.length + 1) * w);
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      t[i * w + j] = ka[i] === kb[j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1]);
+    }
+  }
+  const ops: DiffOp[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && ka[i] === kb[j]) { ops.push({ op: "=" }); i++; j++; }
+    else if (j >= b.length || (i < a.length && t[(i + 1) * w + j] >= t[i * w + j + 1])) { ops.push({ op: "-", a: a[i++] }); }
+    else { ops.push({ op: "+", b: b[j++] }); }
+  }
+  const lcs = t[0];
+  const hunks: string[] = [];
+  let del: string[] = [];
+  let add: string[] = [];
+  const flush = () => {
+    if (del.length || add.length) hunks.push(`revisado «${del.join(" ") || "(nada)"}» | publicado «${add.join(" ") || "(nada)"}»`);
+    del = [];
+    add = [];
+  };
+  for (const o of ops) {
+    if (o.op === "=") flush();
+    else if (o.op === "-") del.push(o.a as string);
+    else add.push(o.b as string);
+  }
+  flush();
+  return { similarity: (2 * lcs) / (a.length + b.length), hunks };
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -142,28 +265,45 @@ function orgId(urn: string | null): string | null {
 }
 
 /**
- * Decide se a menção do post de feed é real. Ordem: campo errado (sem o
- * trecho do texto revisado, #14432) vem antes de tudo; depois texto puro com
- * "@" (é a falha do incidente); depois link para o site; depois sinal
- * positivo de menção; o resto é "missing"/"unverified", ambos falha: avisar
- * o editor é melhor que aprovar no escuro.
+ * Decide se a menção do post de feed é real. #16099: primeiro a TABELA DE DECISÃO do texto (origem da
+ * leitura × campo reconhecido × texto completo × divergência), depois a menção. `ok: true` só com texto
+ * completo e sem divergência.
+ *
+ * | # | origem    | campo                              | completo | divergência | status        | ok    |
+ * |---|-----------|------------------------------------|----------|-------------|---------------|-------|
+ * | 0 | qualquer  | texto revisado sem "@nome"         | n/a      | n/a         | not-needed    | true  |
+ * | 1 | qualquer  | não é o post (sem trecho e Dice<0,6, ou grande demais) | n/a | n/a | wrong-field   | false |
+ * | 2 | dialog    | é o post                           | não      | qualquer    | incomplete    | false |
+ * | 3 | dialog    | é o post                           | sim      | sim         | text-differs  | false |
+ * | 4 | dialog    | é o post                           | sim      | não         | veredito da menção (mention = true) |
+ * | 5 | published | é o post                           | não      | sim         | text-differs  | false |
+ * | 6 | published | é o post                           | sim      | sim         | text-differs  | false |
+ * | 7 | published | é o post                           | sim      | não         | veredito da menção (mention = true) |
+ *
+ * "É o post" = o trecho distintivo está no campo (sem corte de similaridade: qualquer divergência vira
+ * `text-differs`) OU, sem o trecho, o diff tem Dice ≥ `FEED_TEXT_SIMILAR_DICE`. "Sem divergência" = diff
+ * vazio, e diff vazio implica completo (o comprimento é medido no texto limpo), então `incomplete` e a
+ * divergência não se sobrepõem a um `ok: true`. Veredito da menção (linhas 4 e 7): texto puro com "@",
+ * link para o site, âncora/elemento de menção, nome ausente, nome sem sinal.
  */
 export function auditFeedPostMention(input: {
   sourceText: string;
   dom: FeedMentionDom;
   target: FeedMentionTarget;
 }): FeedMentionAudit {
-  const r = auditFeedPostMentionCore(input);
-  return r.status === "not-needed" ? r : { ...r, textComplete: feedPostTextComplete(input.sourceText, input.dom.text ?? "") };
+  const origin: FeedMentionOrigin = input.dom.origin === "published" ? "published" : "dialog";
+  const r = auditFeedPostMentionCore(input, origin);
+  return { ...r, origin };
 }
 
-function auditFeedPostMentionCore(input: {
-  sourceText: string;
-  dom: FeedMentionDom;
-  target: FeedMentionTarget;
-}): FeedMentionAudit {
+function auditFeedPostMentionCore(
+  input: { sourceText: string; dom: FeedMentionDom; target: FeedMentionTarget },
+  origin: FeedMentionOrigin,
+): FeedMentionAudit {
   const { sourceText, dom, target } = input;
   const name = target.name;
+  // Limitação deliberada (#16093, nota): texto revisado sem "@{name}" sai `not-needed` antes de qualquer
+  // comparação; a divergência de texto só é detectada quando o texto pede menção (mudar isso alteraria o `ok` de `not-needed`).
   if (!feedPostWantsMention(sourceText, name)) {
     return { ok: true, status: "not-needed", message: `o texto revisado não tem "@${name}": nada a conferir.` };
   }
@@ -172,15 +312,65 @@ function auditFeedPostMentionCore(input: {
   // Sem isso, o corpo do artigo (que tem a âncora para /company/) aprovava, e
   // outro campo do diálogo saía "missing"/"plain-text" e mandava e-mail falso.
   const excerpt = feedPostExcerpt(sourceText, name);
-  if (excerpt && !stripMentionName(text, name).includes(excerpt)) {
-    return {
-      ok: false,
-      status: "wrong-field",
-      message:
-        `o campo lido não tem o texto do post de feed (trecho "${excerpt}" de _internal/ln-feed-post.txt ausente): ` +
-        `não é o diálogo do post. Abrir o diálogo do Next com o texto colado e ler de novo.`,
-    };
+  const lengthComplete = feedPostTextComplete(sourceText, text, name);
+  let textComplete = lengthComplete;
+  if (excerpt) {
+    const excerptPresent = stripMentionName(text, name).includes(excerpt);
+    // Texto revisado sem palavra a comparar (só hashtag/URL): sem diff, vale só o trecho distintivo.
+    const diff = diffTokens(sourceText, name).length ? feedTextDiff(sourceText, text, name) : { similarity: 1, hunks: [] as string[] };
+    // Campo grande demais (página inteira, corpo do artigo) nunca é o post: o diff não é calculado.
+    const isPost = !!diff && (excerptPresent || diff.similarity >= FEED_TEXT_SIMILAR_DICE);
+    if (!isPost) {
+      return {
+        ok: false,
+        status: "wrong-field",
+        textComplete,
+        message:
+          `o campo lido não tem o texto do post de feed (trecho "${excerpt}" de _internal/ln-feed-post.txt ausente ou campo grande demais): ` +
+          `não é o diálogo do post. Abrir o diálogo do Next com o texto colado e ler de novo.`,
+      };
+    }
+    const hunks = (diff as NonNullable<typeof diff>).hunks;
+    // Sem divergência é completo por construção (diff vazio = mesmos tokens limpos).
+    textComplete = hunks.length === 0 ? true : lengthComplete;
+    if (hunks.length > 0) {
+      if (origin === "dialog" && !textComplete) {
+        return {
+          ok: false,
+          status: "incomplete",
+          textComplete: false,
+          message:
+            `texto do diálogo ainda incompleto (colagem em andamento): siga lendo, sem avisar o editor. ` +
+            `Só com o texto completo (≥ ${Math.round(FEED_TEXT_COMPLETE_RATIO * 100)}% do revisado) a divergência vira text-differs.`,
+        };
+      }
+      const mention = mentionVerdict(input);
+      const shown = hunks.slice(0, FEED_TEXT_DIFF_MAX_HUNKS);
+      const more = hunks.length - shown.length;
+      return {
+        ok: false,
+        status: "text-differs",
+        textComplete,
+        textDiff: more > 0 ? [...shown, `(+${more} trechos)`] : shown,
+        mentionStatus: mention.status,
+        message:
+          `texto publicado difere do revisado (_internal/ln-feed-post.txt), ${hunks.length} trecho(s), similaridade ${(diff as NonNullable<typeof diff>).similarity.toFixed(2)}` +
+          `${textComplete ? "" : ", texto MAIS CURTO que o revisado (leitura incompleta)"}: ` +
+          `${shown.join("; ")}${more > 0 ? `; (+${more} trechos)` : ""}. ` +
+          `O campo é o post (não é leitura do lugar errado). Menção neste texto: ${mention.status} (${mention.message}) ` +
+          `Corrigir o texto do post (Editar post, colar o ln-feed-post.txt) ou aceitar a divergência: artigo publicado direto, ` +
+          `--record --published-direct; artigo agendado, --record --accept-text-differs.`,
+      };
+    }
   }
+  return { ...mentionVerdict(input), textComplete };
+}
+
+/** O veredito da menção no campo, já reconhecido como o post (a parte do #13261, sem a comparação de texto). */
+function mentionVerdict(input: { sourceText: string; dom: FeedMentionDom; target: FeedMentionTarget }): FeedMentionAudit {
+  const { dom, target } = input;
+  const name = target.name;
+  const text = dom.text ?? "";
   if (feedPostWantsMention(text, name)) {
     return {
       ok: false,
@@ -251,6 +441,7 @@ export const FEED_MENTION_DOM_SNIPPET = `(() => {
   const box = inDialog[inDialog.length - 1];
   const base = (h) => { try { const u = new URL(h, location.href); return u.origin + u.pathname; } catch { return null; } };
   return JSON.stringify({
+    origin: "dialog",
     text: box.innerText,
     anchors: [...box.querySelectorAll("a")].map((a) => ({ text: a.textContent, base: base(a.getAttribute("href") || "") })),
     mentions: [...box.querySelectorAll('[data-entity-urn], [data-mention], .ql-mention, [class*="mention"]')].map((e) => ({
@@ -262,6 +453,18 @@ export const FEED_MENTION_DOM_SNIPPET = `(() => {
 
 /** Teto de crescimento do contêiner ao subir à procura do nome: 1,3× o texto revisado normalizado. */
 export const PUBLISHED_POST_MAX_GROWTH = 1.3;
+
+/** #16094: faixa de tamanho (× o texto revisado normalizado) do contêiner achado sem o trecho exato. */
+export const PUBLISHED_POST_FALLBACK_MIN_LEN = 0.5;
+export const PUBLISHED_POST_FALLBACK_MAX_LEN = 1.6;
+/** #16094: fração mínima das palavras (únicas) do texto revisado que o contêiner precisa conter. */
+export const PUBLISHED_POST_FALLBACK_TOKEN_SHARE = 0.6;
+
+/** Pure (#16094): palavras únicas, normalizadas, do texto revisado (limpo do ruído do diff; só as com 3+ letras) para o fallback do snippet. */
+export function sourceTokens(sourceText: string): string[] {
+  const n = normalizeFeedText(cleanFeedDiffText(sourceText)).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return [...new Set(n.split(" ").filter((t) => t.length >= 3))];
+}
 
 /**
  * #14621: snippet para o `javascript_tool` na página do post JÁ PUBLICADO
@@ -297,8 +500,24 @@ export function buildPublishedPostSnippet(sourceText: string, target: FeedMentio
   const norm = (s) => String(s || "").toLowerCase().replace(/@/g, "").replace(/\\s+/g, " ").trim();
   const strip = (s) => norm(s).split(name).join(" ").replace(/\\s+/g, " ").trim();
   if (!ex) return JSON.stringify({ error: "texto revisado vazio" });
-  const hits = [...document.querySelectorAll("body *")].filter((e) => strip(e.innerText || "").includes(ex));
-  const inner = hits.filter((e) => !hits.some((o) => o !== e && e.contains(o)));
+  const all = [...document.querySelectorAll("body *")];
+  const hits = all.filter((e) => strip(e.innerText || "").includes(ex));
+  let inner = hits.filter((e) => !hits.some((o) => o !== e && e.contains(o)));
+  if (!inner.length) {
+    // #16094: post publicado com texto DIFERENTE do revisado (caso 26w51): o trecho exato nao existe na pagina.
+    // Acha o contentor mais interno com tamanho de post e a maioria das palavras do revisado; quem julga a
+    // divergencia e o auditor (--dom-json), nao este snippet.
+    const toks = ${JSON.stringify(sourceTokens(sourceText))};
+    const minLen = Math.floor(srcLen * ${PUBLISHED_POST_FALLBACK_MIN_LEN});
+    const maxFb = Math.ceil(srcLen * ${PUBLISHED_POST_FALLBACK_MAX_LEN});
+    const near = all.filter((e) => {
+      const n = norm(e.innerText || "");
+      if (n.length < minLen || n.length > maxFb) return false;
+      const have = new Set(n.replace(/[^\\p{L}\\p{N}]+/gu, " ").split(" "));
+      return toks.filter((t) => have.has(t)).length >= toks.length * ${PUBLISHED_POST_FALLBACK_TOKEN_SHARE};
+    });
+    inner = near.filter((e) => !near.some((o) => o !== e && e.contains(o)));
+  }
   if (!inner.length) return JSON.stringify({ error: "post nao encontrado na pagina" });
   let box = inner[0];
   const maxLen = Math.ceil(srcLen * ${PUBLISHED_POST_MAX_GROWTH});
@@ -309,6 +528,7 @@ export function buildPublishedPostSnippet(sourceText: string, target: FeedMentio
   }
   const base = (h) => { try { const u = new URL(h, location.href); return u.origin + u.pathname; } catch { return null; } };
   return JSON.stringify({
+    origin: "published",
     text: box.innerText,
     anchors: [...box.querySelectorAll("a")].map((a) => ({ text: a.textContent, base: base(a.getAttribute("href") || "") })),
     mentions: [...box.querySelectorAll('[data-entity-urn], [data-mention], [class*="mention"]')].map((e) => ({

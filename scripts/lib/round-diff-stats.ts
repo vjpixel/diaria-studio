@@ -70,6 +70,13 @@ export interface RoundDiffStatsRecord {
   net: number;
   /** ISO 8601 — quando a medição foi tirada (não quando a rodada começou). */
   capturedAt: string;
+  /**
+   * SHAs próprios da rodada (#15955), quando a medição foi por `--own-shas`/
+   * `--prs`/`--plan`. Identifica a rodada no dedupe: duas rodadas que partem
+   * da mesma base têm own-shas disjuntos. Ausente em eventos antigos e em
+   * medição `base..head` pura.
+   */
+  ownShas?: string[];
 }
 
 /**
@@ -77,7 +84,13 @@ export interface RoundDiffStatsRecord {
  * Puro — sem I/O.
  */
 export function buildRoundDiffStatsRecord(
-  input: { sessionKind: RoundSessionKind; base: string; head: string; stats: DiffLineStats },
+  input: {
+    sessionKind: RoundSessionKind;
+    base: string;
+    head: string;
+    stats: DiffLineStats;
+    ownShas?: readonly string[];
+  },
   now: Date = new Date(),
 ): RoundDiffStatsRecord {
   const { added, removed, files } = input.stats;
@@ -91,6 +104,7 @@ export function buildRoundDiffStatsRecord(
     ratio: diffRatio(added, removed),
     net: diffNet(added, removed),
     capturedAt: now.toISOString(),
+    ...(input.ownShas && input.ownShas.length > 0 ? { ownShas: [...input.ownShas] } : {}),
   };
 }
 
@@ -145,6 +159,10 @@ export function parseRoundDiffStatsEvents(entries: readonly unknown[]): RoundDif
     ) {
       continue;
     }
+    const ownShas =
+      Array.isArray(d.ownShas) && d.ownShas.length > 0 && d.ownShas.every((x) => typeof x === "string")
+        ? (d.ownShas as string[])
+        : undefined;
     out.push({
       sessionKind: d.sessionKind as RoundSessionKind,
       base: d.base,
@@ -155,7 +173,59 @@ export function parseRoundDiffStatsEvents(entries: readonly unknown[]): RoundDif
       ratio: typeof d.ratio === "number" ? d.ratio : null,
       net: d.net,
       capturedAt: d.capturedAt,
+      ...(ownShas ? { ownShas } : {}),
     });
+  }
+  return out;
+}
+
+/**
+ * #15940: medição repetida da mesma rodada SUBSTITUI a anterior. O run-log é
+ * append-only e replicado entre máquinas (mesma razão do #10422), então a
+ * linha velha não é apagada: o leitor fica só com a mais recente por rodada
+ * (`sessionKind` + `base`; base curta ou completa casam por prefixo). Ordem
+ * de saída = ordem do 1º aparecimento da rodada.
+ *
+ * #15955: só `sessionKind` + `base` fundia rodadas distintas que partem do
+ * mesmo SHA (duas `/diaria-develop` em paralelo; duas overnight seguidas sem
+ * merge na 1ª). Quando AMBAS as medições trazem `ownShas`, só são a mesma
+ * rodada se os conjuntos se cruzam (a re-medição da mesma rodada repete os
+ * SHAs, ou os amplia quando mais PRs mergearam; rodadas distintas têm SHAs
+ * disjuntos). Se uma delas não traz `ownShas` (evento antigo, medição
+ * `base..head`), vale só a base, como antes.
+ */
+export function dedupeRoundDiffStatsByRound(records: readonly RoundDiffStatsRecord[]): RoundDiffStatsRecord[] {
+  const sameBase = (a: string, b: string) => {
+    const x = a.toLowerCase();
+    const y = b.toLowerCase();
+    return x.startsWith(y) || y.startsWith(x);
+  };
+  const sameShaSet = (a?: readonly string[], b?: readonly string[]) => {
+    if (!a?.length || !b?.length) return true;
+    const set = new Set(a.map((x) => x.toLowerCase()));
+    return b.some((x) => set.has(x.toLowerCase()));
+  };
+  const hasShas = (x: RoundDiffStatsRecord) => (x.ownShas?.length ?? 0) > 0;
+  const out: RoundDiffStatsRecord[] = [];
+  for (const r of records) {
+    const sameRound = (o: RoundDiffStatsRecord) =>
+      o.sessionKind === r.sessionKind && sameBase(o.base, r.base);
+    // #15961: medição sem `ownShas` nunca substitui nem funde com uma que tem
+    // (virava coringa). Casa só com outra sem SHAs; se a base só tem registros
+    // com SHAs, a medição sem SHAs é descartada e a rodada identificada fica.
+    let i: number;
+    if (!hasShas(r)) {
+      i = out.findIndex((o) => sameRound(o) && !hasShas(o));
+      if (i === -1 && out.some((o) => sameRound(o) && hasShas(o))) continue;
+    } else {
+      i = out.findIndex((o) => sameRound(o) && sameShaSet(o.ownShas, r.ownShas));
+    }
+    if (i === -1) {
+      out.push(r);
+      continue;
+    }
+    const prev = Date.parse(out[i].capturedAt);
+    if (!Number.isFinite(prev) || Date.parse(r.capturedAt) >= prev) out[i] = r;
   }
   return out;
 }

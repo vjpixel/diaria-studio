@@ -15,7 +15,7 @@ import { writePlanJsonAtomic } from "./plan-local-shadow.ts";
  * mesmo HEAD (CI, threads, retido). Separados de `ci_green` para medir onde
  * vai o tempo entre a PR aberta e o merge.
  */
-export const TIMELINE_EVENT_RE = /^(dispatch|pr_opened|ci_green|review_done|gate2|merged|draft|pulada|fix_iteration_[1-9]\d*)$/;
+export const TIMELINE_EVENT_RE = /^(dispatch|pr_opened|ci_green|ci_green_retratado|review_done|gate2|merged|draft|pulada|fix_iteration_[1-9]\d*)$/;
 
 export function isTimelineEvent(event: string): boolean {
   return TIMELINE_EVENT_RE.test(event);
@@ -34,6 +34,15 @@ export function recordUnitTimeline(
     if (!key || !keys.has(key)) return entry;
     const tl = entry.timeline && typeof entry.timeline === "object" && !Array.isArray(entry.timeline)
       ? entry.timeline as Record<string, unknown> : {};
+    // Retraction preserves the incorrect observation and frees ci_green for a
+    // subsequent verified observation. Repeating it must not erase history.
+    if (event === "ci_green_retratado") {
+      if (!tl.ci_green) return entry;
+      const { ci_green, ...rest } = tl;
+      const history = Array.isArray(tl.ci_green_retractions) ? tl.ci_green_retractions : [];
+      return { ...entry, timeline: { ...rest, ci_green_retratado: ci_green,
+        ci_green_retractions: [...history, { timestamp: ci_green, retracted_at: timestamp }] } };
+    }
     // Preserve the first observation, including timestamps written by the coordinator.
     if (tl[event]) return entry;
     return { ...entry, timeline: { ...tl, [event]: timestamp } };
@@ -45,6 +54,26 @@ export function recordUnitTimeline(
       [key, update(entry as Record<string, unknown>, index)])) };
   }
   return plan;
+}
+
+/**
+ * #16089/#16095: ids de `ids` que NÃO ficaram retratados no plano: ausentes,
+ * ou sem `ci_green` e sem retratação no histórico. Lista vazia = tudo retratado
+ * (no-op idempotente ou retratação aplicada). Chamar com o plano já atualizado
+ * por `recordUnitTimeline`, antes de gravá-lo (tudo ou nada).
+ */
+export function unitsNotRetracted(plan: Record<string, unknown>, ids: readonly (number | string)[]): string[] {
+  const entries = normalizeIssues<Record<string, unknown>>(plan as import("./plan-issues-normalize.ts").IssuesBearing<Record<string, unknown>>);
+  return [...new Set(ids)].filter((id) => {
+    const key = toIssueKey(id);
+    if (!key) return true;
+    return !entries.some((e) => {
+      if (issueKeyOfPlanEntry(e) !== key) return false;
+      const tl = e.timeline as Record<string, unknown> | undefined;
+      return !!tl && typeof tl === "object" && !tl.ci_green &&
+        Array.isArray(tl.ci_green_retractions) && tl.ci_green_retractions.length > 0;
+    });
+  }).map(String);
 }
 
 /** Called only for confirmed successful train outcomes, even before report.md exists. */

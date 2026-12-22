@@ -801,17 +801,6 @@ export const CURSOS_FEATURED_CARD_UTM = {
   campaign: "cursos-destaque",
 } as const;
 
-/** Destaque de EVENTO com validade na home de Cursos (#15178,
- * `scripts/lib/shared/cursos-event-highlight.ts`) — hoje a aula gratuita do
- * Delegue ao Claude (`DELEGUECLAUDE_AULA_URL`, 17/12/2026). `campaign` igual
- * ao da DM da NexTags (`NEXTAGS_KEYWORD_LINKS.aula`); `source`/`medium`
- * separam o clique vindo da vitrine de cursos. */
-export const CURSOS_EVENT_HIGHLIGHT_UTM = {
-  source: "cursos",
-  medium: "event-highlight",
-  campaign: "aula-delegueclaude",
-} as const;
-
 /**
  * Pills de curadoria do bloco PARA ENCERRAR (`CURADORIA_PILLS`,
  * `scripts/lib/shared/encerramento-snippet.ts`) — direção NEWSLETTER →
@@ -1940,19 +1929,6 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     status: "ativo",
   },
   {
-    id: "cursos-event-highlight",
-    label: "Cursos — destaque de evento no topo (até 17/12/2026)",
-    source: CURSOS_EVENT_HIGHLIGHT_UTM.source,
-    medium: CURSOS_EVENT_HIGHLIGHT_UTM.medium,
-    campaignPattern: CURSOS_EVENT_HIGHLIGHT_UTM.campaign,
-    originFile: "scripts/lib/shared/cursos-event-highlight.ts",
-    description:
-      "Botão do destaque de evento no topo da página de Cursos (#15178), aberto no teaser e no " +
-      "conteúdo completo. Aponta pra inscrição da aula gratuita do Delegue ao Claude " +
-      "(diar.ia.br/evento/delegueclaude); o Worker cursos tira o bloco do ar em 17/12/2026 às 18h BRT.",
-    status: "ativo",
-  },
-  {
     id: "cursos-gate-inline",
     label: "Cursos — cadastro no gate inline",
     source: CURSOS_GATE_INLINE_UTM.source,
@@ -2625,16 +2601,28 @@ export interface ExternalUtmSurface {
 export const QUIZ_BIO_SWAP_UNTIL = "2026-12-17";
 
 /**
+ * #15201: data em que as entradas temporárias do quiz foram aposentadas no
+ * registry (decisão do editor de 20/12/2026; X, link da aula do YouTube e
+ * botão do LinkedIn revertidos no painel, TikTok, Apoia.se e Instagram nunca
+ * aplicados). Os links ADICIONAIS do quiz (YouTube, Threads, Facebook,
+ * Linktree) seguem ativos.
+ */
+export const REVERSAO_QUIZ_BIO_EM = "2026-12-21";
+
+/**
  * #15179: superfície do quiz de nível numa bio de rede social (decisões do
  * editor de 10/12/2026 na issue). Dois modos:
  *
- * - `adicional`: a rede aceita mais de um link no perfil (Instagram, Threads,
- *   Facebook), e o quiz entra como link EXTRA e PERMANENTE, ao lado do link
- *   de assinatura (`perfil-{source}`), que continua no ar. Regra do editor:
+ * - `adicional`: a rede aceita mais de um link no perfil (Threads, Facebook;
+ *   o Instagram também aceita, mas a decisão de 20/12 foi não aplicar o quiz
+ *   lá), e o quiz entra como link EXTRA e PERMANENTE, ao lado do link de
+ *   assinatura (`perfil-{source}`), que continua no ar. Regra do editor:
  *   "sempre que for possível deixar mais de um link, pode deixar".
- * - `troca`: a rede tem campo único (X, TikTok, LinkedIn, Apoia.se), e o link
- *   principal aponta para o quiz até `QUIZ_BIO_SWAP_UNTIL`; em 18/12 volta à
- *   superfície permanente (#15201).
+ * - `troca`: a rede tem campo único (X, TikTok, LinkedIn, Apoia.se). O
+ *   desenho previa o link principal no quiz até `QUIZ_BIO_SWAP_UNTIL`, com
+ *   volta à superfície permanente em 18/12; a decisão de 20/12 (#15201)
+ *   cancelou a troca, e hoje todas as entradas deste modo estão
+ *   `aposentado` (o link principal ficou, ou voltou, na assinatura).
  *
  * Campaign `perfil-{source}-quiz`, para o quiz não colapsar com a série da bio.
  */
@@ -2649,25 +2637,43 @@ function quizBioSurface(o: {
   driftKey?: "campaign" | "source";
   /** Data (YYYY-MM-DD) em que o link foi conferido no ar. */
   appliedAt?: string;
+  /**
+   * #15201: data (YYYY-MM-DD) em que a troca foi desfeita (ou desistida) e a
+   * entrada passou a `aposentado`. A entrada NÃO sai do inventário: os cliques
+   * já feitos seguem atribuídos ao `utm_campaign` (mesma semântica de
+   * `mensal-apoiadores-brevo`).
+   */
+  aposentadoEm?: string;
 }): ExternalUtmSurface {
   // `apoiase-quiz` já traz o sufixo no source (Apoia.se só deixa passar o
   // `utm_source`); as demais ganham a variante `-quiz` no campaign. O id é o
   // próprio campaign: `perfil-{rede}-quiz` nos dois casos.
   const campaign = buildExternalSurfaceCampaign(o.source, o.source.endsWith("-quiz") ? undefined : "quiz");
   const troca = o.modo === "troca";
+  const aposentada = o.aposentadoEm !== undefined;
   return {
     id: campaign,
-    label: troca
-      ? `${o.label} — quiz de nível (temporário, até 17/12/2026)`
-      : `${o.label} — link adicional do quiz de nível`,
+    label: aposentada
+      ? `${o.label} — quiz de nível (aposentado em ${o.aposentadoEm})`
+      : troca
+        ? `${o.label} — quiz de nível (temporário, até 17/12/2026)`
+        : `${o.label} — link adicional do quiz de nível`,
     source: o.source,
     medium: EXTERNAL_SURFACE_MEDIUM,
     campaign,
     panelUrl: o.panelUrl,
     field: o.field,
     description:
-      (troca
-        ? `Troca TEMPORÁRIA do link principal da bio para o quiz de nível no uso de IA ` +
+      (aposentada
+        ? `APOSENTADA em ${o.aposentadoEm} (#15201): o editor decidiu manter na bio o valor de ` +
+          `\`${o.permanentId}\` (troca revertida no painel ou nunca aplicada), e só os links ADICIONAIS ` +
+          `do quiz ficam. A entrada segue no inventário só para os cliques já feitos continuarem ` +
+          `atribuídos. `
+        : "") +
+      (aposentada
+        ? ""
+        : troca
+          ? `Troca TEMPORÁRIA do link principal da bio para o quiz de nível no uso de IA ` +
           `(diar.ia.br/quiz/nivel-ia, #15179), até a aula de 17/12/2026: a rede tem um campo de link só. ` +
           `Em 18/12 a bio volta ao valor de \`${o.permanentId}\` (que segue neste inventário) e esta ` +
           `entrada vira \`aposentado\` (#15201). `
@@ -2676,7 +2682,7 @@ function quizBioSurface(o: {
           `continua no ar: a rede aceita mais de um link. `) +
       `Leva ao quiz, não ao cadastro da diária (\`noSignupExpected\`).` +
       (o.note ? ` ${o.note}` : ""),
-    status: "ativo",
+    status: aposentada ? "aposentado" : "ativo",
     baseUrl: QUIZ_NIVEL_IA_URL,
     noSignupExpected: true,
     ...(troca ? { validUntil: QUIZ_BIO_SWAP_UNTIL } : {}),
@@ -3147,7 +3153,7 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
   },
   {
     id: "perfil-youtube-aula",
-    label: "YouTube — link 'Aula Delegue ao Claude' do canal (até 17/12/2026)",
+    label: "YouTube — link 'Aula Delegue ao Claude' do canal (aposentado em 2026-12-21)",
     source: "youtube",
     medium: EXTERNAL_SURFACE_MEDIUM,
     campaign: buildExternalSurfaceCampaign("youtube", "aula"),
@@ -3156,11 +3162,11 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     description:
       "Link adicional do canal para a inscrição da aula gratuita do Delegue ao Claude " +
       "(diar.ia.br/evento/delegueclaude), que estava sem UTM (#15179, pedido do editor de pôr UTM em tudo). " +
-      "Vale até a aula de 17/12/2026 e sai do perfil em 18/12 (#15201), quando esta entrada vira " +
-      "`aposentado`. Leva à inscrição da aula (formulário do Kit dos cursos), não ao cadastro da diária " +
+      "O link continua no perfil, mas perdeu o UTM em 21/12/2026 (revertido pelo coordenador no Studio, " +
+      "#15201), e a superfície foi aposentada nessa data; a entrada fica só para os cliques já feitos. Leva à inscrição da aula (formulário do Kit dos cursos), não ao cadastro da diária " +
       "(`noSignupExpected`). Compartilha `utm_source=youtube` com as outras superfícies do canal: a " +
       "variante `-aula` do `utm_campaign` separa. Aplicado em 09/12/2026.",
-    status: "ativo",
+    status: "aposentado",
     appliedAt: "2026-12-09",
     baseUrl: DELEGUECLAUDE_AULA_URL,
     noSignupExpected: true,
@@ -3191,6 +3197,7 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     label: "Instagram — link da bio",
     panelUrl: "https://www.instagram.com/diar.ia.br",
     field: "app mobile → Editar perfil → Links → Adicionar link externo (até 5 links)",
+    aposentadoEm: REVERSAO_QUIZ_BIO_EM,
     permanentId: "perfil-instagram",
   }),
   quizBioSurface({
@@ -3230,6 +3237,7 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     label: "X — campo Website do perfil",
     panelUrl: "https://x.com/settings/profile",
     field: "Edit profile → Website",
+    aposentadoEm: REVERSAO_QUIZ_BIO_EM,
     permanentId: "perfil-twitter",
     appliedAt: "2026-12-09",
   }),
@@ -3239,11 +3247,13 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     label: "LinkedIn — CTA e site da company page",
     panelUrl: "https://www.linkedin.com/company/110742958/admin/dashboard/",
     field: "Editar página → Botão personalizado + Site",
+    aposentadoEm: REVERSAO_QUIZ_BIO_EM,
     permanentId: "perfil-linkedin",
     note:
       "Segue a convenção `bio`/`perfil-linkedin-quiz`, não a exceção `organic_social`/`company_page_cta` da " +
       "superfície permanente: a exceção existe para preservar uma série histórica, e esta superfície nasce agora. " +
-      "Cobre os mesmos dois pontos da página (botão de CTA e campo Site).",
+      "Cobre os mesmos dois pontos da página (botão de CTA e campo Site). Campo Site conferido ao vivo em " +
+      "21/12/2026: já no link de assinatura.",
     appliedAt: "2026-12-09",
   }),
   quizBioSurface({
@@ -3252,8 +3262,11 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     label: "TikTok — campo Site do perfil",
     panelUrl: "https://www.tiktok.com/@diar.ia.br",
     field: "app → Editar perfil → Site (só em conta Empresa)",
+    aposentadoEm: REVERSAO_QUIZ_BIO_EM,
     permanentId: "perfil-tiktok",
-    note: "Só se aplica com o campo Site disponível (conta Empresa, pendente desde 02/11/2026).",
+    note:
+      "Nunca aplicada: o editor decidiu manter o Linktree como link principal da bio (o quiz entra como " +
+      "botão do Linktree, `perfil-linktree-pixel-quiz`). O campo Site só existe em conta Empresa.",
   }),
   quizBioSurface({
     modo: "troca",
@@ -3261,6 +3274,7 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     label: "Apoia.se — site da campanha",
     panelUrl: "https://apoia.se/diaria",
     field: "Editar campanha → Identificação → Redes sociais → 1º campo",
+    aposentadoEm: REVERSAO_QUIZ_BIO_EM,
     permanentId: "perfil-apoiase",
     driftKey: "source",
     note:

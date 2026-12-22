@@ -285,25 +285,83 @@ export const DAILY_CAROUSEL_CTA_KICKER = "Newsletter grátis";
 export const DAILY_CAROUSEL_CTA_TITLE =
   "As notícias de IA que importam, no seu e-mail todo dia útil. 5 minutos de leitura.\n\nAssine pelo link no perfil **@diar.ia.br**.";
 
+/** (#16031) 1º parágrafo do CTA, igual em todas as redes (o motivo de assinar). */
+export const DAILY_CAROUSEL_CTA_REASON = DAILY_CAROUSEL_CTA_TITLE.split("\n\n")[0];
+
+/**
+ * (#16031, decisão do editor no briefing de 21/12/2026) Redes cujo slide final
+ * (CTA) tem texto PRÓPRIO, 1 arquivo por edição e por rede (o texto não depende
+ * do destaque, então D1/D2/D3 compartilham a arte). Instagram e Threads NÃO
+ * estão aqui: a bio das duas contas tem o link, e o slide por destaque
+ * (`{d}_carousel_cta`, `DAILY_CAROUSEL_CTA_TITLE`) segue valendo para elas, e
+ * para o que mais reusar esse slide (X, retro semanal).
+ *
+ *  - TikTok (#14859): a bio não tem link (#13709) → "Assine em diar.ia.br.".
+ *  - LinkedIn: "Assine em diar.ia.br." (domínio em texto, sem link clicável;
+ *    a regra #595/#3627 de não levar URL/domínio no CORPO vale para os posts
+ *    diários e não muda: só o texto do card).
+ *  - Facebook: o link clicável vem na legenda, não no card →
+ *    "O link para assinar está na legenda deste post.".
+ *
+ * Os nomes de arquivo/chave do TikTok são os de antes (#14859): edições já
+ * geradas seguem válidas.
+ */
+export const CAROUSEL_CTA_VARIANT_NETWORKS = ["tiktok", "linkedin", "facebook"] as const;
+export type CarouselCtaVariantNetwork = (typeof CAROUSEL_CTA_VARIANT_NETWORKS)[number];
+
+export interface CarouselCtaVariant {
+  network: CarouselCtaVariantNetwork;
+  /** Arquivo local (raiz da edição), um por edição. */
+  filename: string;
+  /** Chave em `06-public-images.json` (`images`). */
+  imageKey: string;
+  /** Corpo do slide (2 blocos; `**` = negrito). */
+  title: string;
+}
+
+export const CAROUSEL_CTA_VARIANTS: Readonly<Record<CarouselCtaVariantNetwork, CarouselCtaVariant>> = {
+  tiktok: {
+    network: "tiktok",
+    filename: "04-carousel-cta-tiktok-4x5.jpg",
+    imageKey: "carousel_cta_tiktok",
+    title: `${DAILY_CAROUSEL_CTA_REASON}\n\nAssine em **diar.ia.br**.`,
+  },
+  linkedin: {
+    network: "linkedin",
+    filename: "04-carousel-cta-linkedin-4x5.jpg",
+    imageKey: "carousel_cta_linkedin",
+    title: `${DAILY_CAROUSEL_CTA_REASON}\n\nAssine em **diar.ia.br**.`,
+  },
+  facebook: {
+    network: "facebook",
+    filename: "04-carousel-cta-facebook-4x5.jpg",
+    imageKey: "carousel_cta_facebook",
+    title: `${DAILY_CAROUSEL_CTA_REASON}\n\nO link para assinar está na legenda deste post.`,
+  },
+};
+
+/** Pure: a variante do slide de CTA da rede, ou `null` quando ela usa o slide por destaque. */
+export function carouselCtaVariantFor(network: string): CarouselCtaVariant | null {
+  return (CAROUSEL_CTA_VARIANT_NETWORKS as readonly string[]).includes(network)
+    ? CAROUSEL_CTA_VARIANTS[network as CarouselCtaVariantNetwork]
+    : null;
+}
+
 /**
  * (#14859, decisão do editor de 06/12/2026) Corpo do slide de CTA na variante
- * do TikTok: a bio do TikTok não tem link (#13709), então "pelo link no
- * perfil" vira "em diar.ia.br". O 1º parágrafo (o motivo) sai de
- * `DAILY_CAROUSEL_CTA_TITLE`, para as duas variantes nunca divergirem nele.
- * Vale para o carrossel diário (D1/D2/D3) e para o semanal no TikTok;
- * Instagram, Facebook e LinkedIn seguem com `DAILY_CAROUSEL_CTA_TITLE`.
+ * do TikTok (alias de `CAROUSEL_CTA_VARIANTS.tiktok.title`, #16031).
  */
-export const DAILY_CAROUSEL_CTA_TITLE_TIKTOK = `${DAILY_CAROUSEL_CTA_TITLE.split("\n\n")[0]}\n\nAssine em **diar.ia.br**.`;
+export const DAILY_CAROUSEL_CTA_TITLE_TIKTOK = CAROUSEL_CTA_VARIANTS.tiktok.title;
 
 /**
  * (#14859) Arquivo local (raiz da edição) do slide de CTA do TikTok. UM por
  * edição, não por destaque: o texto não depende do destaque, então D1/D2/D3
  * compartilham a mesma arte (e reordenar/trocar destaque não a invalida).
  */
-export const TIKTOK_CAROUSEL_CTA_FILENAME = "04-carousel-cta-tiktok-4x5.jpg";
+export const TIKTOK_CAROUSEL_CTA_FILENAME = CAROUSEL_CTA_VARIANTS.tiktok.filename;
 
 /** (#14859) Chave do slide de CTA do TikTok em `06-public-images.json` (`images`). */
-export const TIKTOK_CAROUSEL_CTA_IMAGE_KEY = "carousel_cta_tiktok";
+export const TIKTOK_CAROUSEL_CTA_IMAGE_KEY = CAROUSEL_CTA_VARIANTS.tiktok.imageKey;
 
 /**
  * (#9790) Tamanho mínimo, em caracteres visíveis (sem os `**` de marcação),
@@ -518,7 +576,12 @@ export function buildDailyCarouselCtaText(ctaOverride?: CarouselCtaOverride | nu
  * override de teste (#8681): o teste A/B do CTA é do Instagram.
  */
 export function buildTikTokCarouselCtaText(): FlatCardText {
-  return { ...buildDailyCarouselCtaText(), title: DAILY_CAROUSEL_CTA_TITLE_TIKTOK };
+  return buildCarouselCtaVariantText("tiktok");
+}
+
+/** (#16031) Texto do slide de CTA de uma rede com variante própria (mesmo kicker/rodapé/layout). */
+export function buildCarouselCtaVariantText(network: CarouselCtaVariantNetwork): FlatCardText {
+  return { ...buildDailyCarouselCtaText(), title: CAROUSEL_CTA_VARIANTS[network].title };
 }
 
 /**
@@ -870,7 +933,7 @@ export function carouselImageKeys(destaque: string): {
 export function resolveCarouselImageUrls(
   images: Record<string, { url?: string }> | undefined,
   destaque: string,
-  opts: { swipeCover?: boolean; warn?: (msg: string) => void } = {},
+  opts: { swipeCover?: boolean; warn?: (msg: string) => void; ctaNetwork?: CarouselCtaVariantNetwork } = {},
 ): string[] | null {
   if (!images) return null;
   const { cover, swipeCover, slides } = carouselImageKeys(destaque);
@@ -879,8 +942,21 @@ export function resolveCarouselImageUrls(
   if (!coverUrl) return null;
   const urls: string[] = [coverUrl];
   for (const slot of CAROUSEL_SLIDE_SLOTS) {
-    const url = images[slides[slot]]?.url;
+    let url = images[slides[slot]]?.url;
     if (!url) return null;
+    // #16031: a rede com slide de CTA próprio usa o dela; sem ele (edição
+    // anterior à variante, geração falhou), fail-soft para o slide por
+    // destaque, com aviso — nunca derruba o carrossel de 5 slides.
+    if (slot === "cta" && opts.ctaNetwork) {
+      const variant = CAROUSEL_CTA_VARIANTS[opts.ctaNetwork];
+      const variantUrl = images[variant.imageKey]?.url;
+      if (variantUrl) url = variantUrl;
+      else
+        (opts.warn ?? defaultSwipeWarn)(
+          `[carousel-cta] ${destaque}: ${variant.imageKey} ausente em 06-public-images.json — ${opts.ctaNetwork} sai com o slide de CTA padrão (link no perfil) (#16031). ` +
+            `Regerar com gen-carousel-cards.ts e subir com upload-images-public.ts --mode social.`,
+        );
+    }
     urls.push(url);
   }
   // #15052 item 1: flag ligado e a capa com seta não subiu — o carrossel sai

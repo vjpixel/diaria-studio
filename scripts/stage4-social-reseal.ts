@@ -329,13 +329,38 @@ export function runSeal(editionDir: string, opts: SealOptions, deps: ResealDeps)
   clariceArgs.push("--edition-dir", editionDir);
   const c = deps.exec(HUMANIZER, clariceArgs);
   steps.push(step(opts.claricePending !== undefined ? "record-clarice-pending" : "record-run-clarice", c));
-  if (c.code !== 0) {
+  // #16033: seção mantida idêntica pelo humanizador não tem prova, e o registro da
+  // pendência recusa (`nothing_to_record`). Com `--unproven-ok` e `--sections`, o
+  // `--write` aceita essas seções e grava a pendência da Clarice nelas.
+  // #16056: só vale para as seções que o verify marcou como mantidas idênticas
+  // (`untouched_targets`, pré = pós). Seção do `--sections` sem registro do
+  // humanizador não entra: continua barrada pelo `--write`.
+  const verifyState = readVerifyState(editionDir, deps);
+  const keptIdentical =
+    verifyState?.verdict === "untouched" ? unproven.filter((s) => verifyState.untouched_targets.includes(s)) : [];
+  if (
+    c.code !== 0 &&
+    opts.claricePending !== undefined &&
+    bypass &&
+    opts.sections.length > 0 &&
+    keptIdentical.length > 0 &&
+    out(c).includes("nothing_to_record")
+  ) {
+    // segue: `keptIdentical` já está em `unproven`, que vai para o `--write`.
+  } else if (c.code !== 0) {
     const noop = opts.claricePending === undefined && !opts.clariceNoSuggestions && out(c).includes("noop_without_note");
     return { steps, warnings, ...(noop ? { hint: CLARICE_NOOP_HINT } : {}), exit: 2 };
   }
 
   const writeArgs = ["--write", "--bypass-reason", opts.reason];
-  if (unproven.length && bypass) writeArgs.push("--unproven-ok", bypass, "--unproven-ok-section", unproven.join(","));
+  const unprovenAll = unproven;
+  if (unprovenAll.length && bypass) {
+    writeArgs.push("--unproven-ok", bypass, "--unproven-ok-section", unprovenAll.join(","));
+    // #16033: Clarice fora do ar + seção aceita sem prova → pendência no rastro.
+    if (opts.claricePending !== undefined) {
+      writeArgs.push("--clarice-unavailable", opts.claricePending.trim() || "Clarice indisponível");
+    }
+  }
   writeArgs.push("--edition-dir", editionDir);
   const w = deps.exec(HUMANIZER, writeArgs);
   steps.push(step("write", w));

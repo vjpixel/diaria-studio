@@ -509,6 +509,8 @@ describe("imageSpecsFor (#192 — runtime detection A/B vs legacy)", () => {
         "d1_carousel_cover", "d2_carousel_cover", "d3_carousel_cover",
         // #14859: CTA do carrossel no TikTok ("Assine em diar.ia.br"), um por edição.
         "carousel_cta_tiktok",
+        // #16031: CTA do LinkedIn e do Facebook, um por edição e rede.
+        "carousel_cta_linkedin", "carousel_cta_facebook",
       ]);
       assert.ok(
         specs.filter((s) => s.key.endsWith("_4x5") || s.key.includes("_carousel_")).every((s) => s.optional),

@@ -112,6 +112,7 @@
  * e nenhum caller de produção passava `notify: true` explícito.
  */
 
+import { closeOvernightPlan } from "./overnight-plan-close.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -583,6 +584,15 @@ export function registerReport(
     url: `/relatorios/${id}`,
     registeredAt,
   };
+  // #15974: fechar o plano é contabilidade; falha dele (plan.json ilegível,
+  // started_at inválido) nunca pode impedir o relatório de entrar em /relatorios.
+  if (input.kind === "overnight") {
+    try {
+      closeOvernightPlan(resolve(rootDir, input.htmlPath));
+    } catch (err) {
+      console.error(`[reports-registry] closeOvernightPlan falhou (relatório segue registrado): ${(err as Error).message}`);
+    }
+  }
   try {
     mkdirSync(resolve(rootDir, REPORTS_DIR), { recursive: true });
     // #14135: só o arquivo desta máquina é reescrito; o legado e os das outras

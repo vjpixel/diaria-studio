@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (204 arquivos)
+## Índice (207 arquivos)
 
-### `docs/` (188)
+### `docs/` (191)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -25,6 +25,7 @@
 | [`agent-eval-pr-14532.md`](./agent-eval-pr-14532.md) | Evidência do gate de eval — PR #14532 | A run 46533600137 falhou porque o diff alterou o corpo de `.claude/agents/writer-destaque.md` sem resultado de eval registrado (label `agent-eval:passed`… |
 | [`agent-migration-triage.md`](./agent-migration-triage.md) | Triagem: agentes LLM → scripts TS determinísticos (#1094) | Decisão por agente atual em `.claude/agents/`, com follow-ups concretos. Substitui (consolida) as análises prévias em `archive/llm-ts-migration-analysis.md` e… |
 | [`ai-crawlers-policy.md`](./ai-crawlers-policy.md) | Crawlers de IA ficam liberados nas nossas superfícies | Movido do `CLAUDE.md` (#6935 PR 2 — curadoria do teto de bytes). Enforcement real é a config de zona da Cloudflare + os `robots.txt` servidos pelos Workers de… |
+| [`antigravity-image.md`](./antigravity-image.md) | Backend de imagem Antigravity (#16011) | Opcional: `image_generator: "antigravity"` usa `antigravity.model` e `antigravity.timeout_seconds`. `antigravity.fallback` configura um único fallback (o… |
 | [`apex-cutover-rollback.md`](./apex-cutover-rollback.md) | Plano de rollback do cutover do apex `diar.ia.br` (#467) | Preparado em 25/08/2026, antes de qualquer ação. Existe porque a capacidade central do cutover — `custom_domain = true` no apex depois que a Beehiiv soltar o… |
 | [`apex-cutover-status-5125.md`](./apex-cutover-status-5125.md) | Verificação do cutover do apex — #5125 |  |
 | [`apoia-se-campanha-exemplos-8498.md`](./apoia-se-campanha-exemplos-8498.md) | Texto da campanha Apoia.se — exemplos, enquadramento e cumulatividade (#8498, Parte 2) | Ação do editor no painel do Apoia.se (não é código). Tempo estimado: ~5 min (colar 4 trechos). O texto abaixo está pronto pra colar; as recompensas ficam em… |
@@ -150,8 +151,10 @@
 | [`overnight-nightly-chain.md`](./overnight-nightly-chain.md) | Cadeia noturna: review diário e overnight agendado | Todas as noites, às 00:15 BRT, no `300`: |
 | [`overnight-token-analysis-3327.md`](./overnight-token-analysis-3327.md) | `/diaria-overnight` — análise de consumo de tokens (#3327) | Medições refeitas em 260809 — ver `docs/token-usage-audit-260809.md`. Os números abaixo são da rodada 260711, sob o regime `DEFAULT_EFFORT = "low"` do #3326 (1… |
 | [`overnight-watchdog-setup.md`](./overnight-watchdog-setup.md) | Watchdog de Stall Overnight | O watchdog detecta stall em rodadas overnight de forma independente do coordenador. O coordenador é event-driven — não roda entre eventos, então se todos os… |
+| [`page-usage-tracking.md`](./page-usage-tracking.md) | Rastreio de uso das páginas (#15967) | Coleta para decidir o que deletar. A remoção é outra issue, só depois de 60 dias de dado. |
 | [`pipeline-detail.md`](./pipeline-detail.md) | Pipeline — detalhe por etapa (scripts/subagentes/outputs) | Movido do `CLAUDE.md` na rodada de enxugamento do #8228. A fonte viva desse detalhe são os playbooks `.claude/agents/orchestrator-stage-{0-preflight… |
 | [`plugin-review-drift-check-setup.md`](./plugin-review-drift-check-setup.md) | Drift-check do system prompt do plugin `pr-review-toolkit` | `REVIEW_AGENT = "pr-review-toolkit:code-reviewer"` (`.claude/hooks/pr-create-review.mjs`) resolve pra um arquivo do marketplace, fora deste repo: |
+| [`post-schedule-edit.md`](./post-schedule-edit.md) | Correção de texto após a Etapa 6 | Depois de editar e revisar `02-reviewed.md`, use explicitamente a pasta da edição: |
 | [`postmaster-spam-sync-setup.md`](./postmaster-spam-sync-setup.md) | Sync automático do spamRate do Google Postmaster Tools | Substitui a leitura MANUAL do painel do Google Postmaster Tools (`scripts/postmaster-spam-entry.ts`, mantido como fallback) por um sync automático. |
 | [`pr-review-effort.md`](./pr-review-effort.md) | Effort do review automatizado (#4234) | Movido do `CLAUDE.md` na rodada de enxugamento do #8228 — a regra viva ficou lá em 1-2 linhas; a trajetória de decisão e o mecanismo completo ficam aqui. |
 | [`preflight-utm-cookie-roteiro.md`](./preflight-utm-cookie-roteiro.md) | Roteiro do preflight — UTM (#5522) + cookies de atribuição (#5543) | Reescrito no #7359 (03/09/2026) pro fluxo real. A versão anterior deste documento descrevia o widget JS da Beehiiv com double opt-in hospedado na publicação… |

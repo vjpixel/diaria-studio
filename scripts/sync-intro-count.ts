@@ -15,22 +15,36 @@
  * Uso:
  *   npx tsx scripts/sync-intro-count.ts --md <md-path>
  *     [--lancamentos-removed <_internal/02-lancamentos-removed.json>]
+ *     [--no-poll-refresh]
+ *
+ * #15934 — também reatualiza o placar do É IA? ("Resultado da última edição")
+ * quando existe `_internal/04-eia-poll-stats.json` ao lado do MD: refaz o
+ * `fetch-poll-stats` e alinha a linha do `02-reviewed.md`. Este script roda no
+ * §4b (antes do pré-render) e na aprovação do gate (antes do sentinel), os dois
+ * pontos em que o placar precisa estar fresco; `changed: true` no gate manda
+ * re-renderizar o HTML. Fail-soft (fetch falho mantém o número antigo).
+ * `--no-poll-refresh` desliga.
  *
  * Exit codes:
  *   0  OK (com ou sem correção)
  *   1  Erro de leitura / parse
  *
  * Output JSON em stdout:
- *   { changed, claimed_before, actual, lancamentos_changed, path }
+ *   { changed, claimed_before, actual, lancamentos_changed, path,
+ *     poll_refresh }   (`changed` = intro OU linha do placar mudou, #15934;
+ *                       `poll_refresh.as_of` diz a que horário o placar se refere)
  *
  * Warn em stderr quando algum número é corrigido.
  */
 
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { lintIntroCount } from "./lint-newsletter-md.ts";
 import { replaceIntroClaimedCount } from "./lib/newsletter-count.ts";
 import { parseArgs as parseArgsShared, isMainModule } from "./lib/cli-args.ts";
+import { refreshEiaPollStats, type PollRefreshResult } from "./lib/eia-poll-refresh.ts";
+import { fetchPollStats } from "./fetch-poll-stats.ts";
+import { buildPrevResultLine, PREV_RESULT_LINE_PREFIX } from "./eia-compose.ts";
 
 // #2834: local original consumia valor só quando o próximo token existia e
 // não começava com "--" — idêntico ao parseArgs canônico (sem flags
@@ -109,7 +123,7 @@ function loadRemovedSummary(path: string): LancamentosRemovedSummary | null {
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const ROOT = process.cwd();
   const args = parseArgs(process.argv.slice(2));
   if (!args.md) {
@@ -193,9 +207,34 @@ function main(): void {
     writeFileSync(mdPath, md, "utf8");
   }
 
+  // ---- Passo 3 (#15934): placar do É IA? perto do envio ----
+  let pollRefresh: PollRefreshResult | { status: "disabled" | "error"; error?: string } = {
+    status: "disabled",
+  };
+  if (!process.argv.includes("--no-poll-refresh")) {
+    try {
+      pollRefresh = await refreshEiaPollStats(dirname(mdPath), {
+        fetch: (edition) => fetchPollStats(edition),
+        buildLine: buildPrevResultLine,
+        linePrefix: PREV_RESULT_LINE_PREFIX,
+      });
+      if (pollRefresh.status === "refreshed" && pollRefresh.line_changed) {
+        console.error(
+          `warn: sync-intro-count: placar do É IA? atualizado (${pollRefresh.line_before ?? "sem linha"} → ${pollRefresh.line_after ?? "sem linha"}; ${pollRefresh.as_of ?? "horário desconhecido"}) — re-renderizar o HTML.`,
+        );
+      }
+    } catch (err) {
+      pollRefresh = { status: "error", error: (err as Error).message };
+      console.error(`warn: sync-intro-count: refresh do placar do É IA? falhou (${(err as Error).message}) — mantido o número anterior.`);
+    }
+  }
+  const pollChanged = "line_changed" in pollRefresh && pollRefresh.line_changed;
+
   console.log(
     JSON.stringify({
-      changed: countChanged,
+      changed: countChanged || pollChanged,
+      count_changed: countChanged,
+      poll_refresh: pollRefresh,
       claimed_before: claimedBefore,
       actual: check.actual,
       lancamentos_changed: lancamentosChanged,
@@ -205,5 +244,8 @@ function main(): void {
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
 }

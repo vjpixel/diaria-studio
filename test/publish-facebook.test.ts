@@ -421,7 +421,7 @@ describe("carrossel diário no dispatch do Facebook (#6095)", () => {
     // #9568: o 4º post (id "um") usa o carrossel próprio (`umPost.carouselUrls`);
     // os destaques seguem em `resolveCarouselImageUrls` — a ordem é a mesma.
     const carouselCallIdx = src.indexOf("const carouselImageUrls =");
-    assert.ok(src.indexOf("resolveCarouselImageUrls(publicImages.images, d)") > carouselCallIdx);
+    assert.ok(src.indexOf(`resolveCarouselImageUrls(publicImages.images, d, { ctaNetwork: "facebook" })`) > carouselCallIdx);
     const guardIdx = src.indexOf("if (!carouselImageUrls && !existsSync(imagePath)) {");
     assert.ok(carouselCallIdx >= 0, "resolveCarouselImageUrls deve ser chamado no loop de destaques");
     assert.ok(guardIdx >= 0, "guard combinado carrossel+arquivo local deve existir");

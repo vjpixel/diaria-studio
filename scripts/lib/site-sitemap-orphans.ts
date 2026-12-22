@@ -179,12 +179,12 @@ export interface SitemapExclusion {
 }
 
 /**
- * O que existe em disco como página e NÃO entra no sitemap.
+ * Páginas em disco cuja presença no sitemap NÃO é obrigatória.
  *
  * Lista e não heurística de propósito (mesma direção segura do
  * `KNOWN_STATIC_SITEMAP_PATHS` de `site-home-page.ts`): página nova que não
  * está aqui é acusada como órfã. O default é entrar no sitemap; tirar uma
- * página de lá exige nomeá-la com motivo.
+ * página dessa exigência requer nomeá-la com motivo.
  *
  * `noindex` declarado na própria página também exclui (`isNoindexHtml`), sem
  * precisar estar listado: anunciar ao crawler uma URL que pede para não ser
@@ -193,12 +193,24 @@ export interface SitemapExclusion {
  * num redesign, a página continua fora sem depender dele.
  */
 export const SITEMAP_EXCLUDED_PATHS: readonly SitemapExclusion[] = [
+  {
+    path: /^\/archive\/(?:[2-9]|[1-9][0-9]+)$/,
+    reason:
+      "paginação descoberta pelos links de /archive (que continua obrigatória no sitemap); " +
+      "regen-home.yml usa --no-sitemap e pode criar uma página numerada antes da próxima atualização do XML (#15987)",
+  },
   { path: "/assinar", reason: "página de conversão com noindex (não é conteúdo de busca)" },
   {
     path: /^\/evento\/agente-ia\/[a-z]$/,
     reason:
       "variantes de criativo de anúncio (a–f) de /evento/agente-ia — mesmo conteúdo da landing canônica; " +
       "entrar no sitemap seria anunciar duplicata",
+  },
+  {
+    path: "/evento/delegueclaude",
+    reason:
+      "inscrição da aula gratuita de 17/12/2026, já realizada: o Worker redireciona (302) para " +
+      "/produto/delegueclaude, que é a URL do sitemap",
   },
 ];
 

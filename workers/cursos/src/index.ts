@@ -458,7 +458,8 @@ async function handleGateVerify(request: Request, env: Env): Promise<Response> {
   return json({ ok: true }, 200, env, { "Set-Cookie": setCookie });
 }
 
-export default {
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+export default withPageUsage("cursos", {
   // #5504 hotfix: `ctx` (ExecutionContext) OPCIONAL — 3º parâmetro padrão do
   // runtime Workers, threadeado até `handleGateSubscribe` pra habilitar
   // `ctx.waitUntil()` no disparo CAPI sem atrasar a resposta ao usuário.
@@ -523,4 +524,4 @@ export default {
 
     return env.ASSETS.fetch(request);
   },
-};
+});

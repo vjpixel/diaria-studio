@@ -23,19 +23,24 @@ export const PlatformConfigSchema = z.object({
   publication_id: z.string().optional(),
   drive_sync: z.boolean().optional().default(true),
   drive_sync_conflict_tolerance_seconds: z.number().optional().default(10),
-  image_generator: z.enum(["gemini", "comfyui", "cloudflare", "openai", "codex"]).optional().default("gemini"),
+  image_generator: z.enum(["gemini", "comfyui", "cloudflare", "openai", "codex", "antigravity"]).optional().default("gemini"),
   // #9088: backend Codex CLI (assinatura ChatGPT). Modelo SEMPRE explícito — a conta recusa o default do config global.
   codex: z.object({
     model: z.string().optional(),
     reasoning_effort: z.string().optional(),
     timeout_seconds: z.number().optional(),
-    fallback: z.enum(["gemini", "comfyui", "cloudflare", "openai"]).optional(),
+    fallback: z.enum(["gemini", "comfyui", "cloudflare", "openai", "antigravity"]).optional(),
+  }).optional(),
+  antigravity: z.object({
+    model: z.string().min(1).optional(),
+    timeout_seconds: z.number().positive().optional(),
+    fallback: z.enum(["gemini", "codex", "comfyui", "cloudflare", "openai"]).optional(),
   }).optional(),
   // #15090: Gemini como gerador padrão, com fallback (Codex). Demais campos
   // (model, translate_model, embedding_model) passam pelo passthrough.
   gemini: z.object({
     model: z.string().optional(),
-    fallback: z.enum(["codex", "comfyui", "cloudflare", "openai"]).optional(),
+    fallback: z.enum(["codex", "comfyui", "cloudflare", "openai", "antigravity"]).optional(),
   }).passthrough().optional(),
 
   inbox: z.object({

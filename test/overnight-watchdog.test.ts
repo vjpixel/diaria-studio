@@ -1075,15 +1075,15 @@ describe("overnight-watchdog.ts delega leitura/escrita de plan.json pra funçõe
     );
   });
 
-  it("a escrita de plan.json (bloco STALL) usa writeFileAtomic, não writeFileSync cru", () => {
+  it("a escrita de plan.json (bloco STALL) usa writePlanJsonAtomic, não writeFileSync cru", () => {
     const stallWriteBlock = source.slice(
       source.indexOf("// (a) Append stall_events no plan.json"),
       source.indexOf("// (b) Emite evento no run-log"),
     );
     assert.match(
       stallWriteBlock,
-      /writeFileAtomic\(planPath,/,
-      "gravar stall_event em plan.json deve usar writeFileAtomic (scripts/lib/atomic-write.ts) — writeFileSync cru é uma fonte de truncamento pros leitores concorrentes (#3353)",
+      /writePlanJsonAtomic\(planPath,/,
+      "gravar stall_event em plan.json deve usar writePlanJsonAtomic (atômico e protegido contra escrita tardia) — writeFileSync cru é uma fonte de truncamento pros leitores concorrentes (#3353)",
     );
     assert.ok(
       !/writeFileSync\(planPath/.test(stallWriteBlock),
@@ -1091,10 +1091,10 @@ describe("overnight-watchdog.ts delega leitura/escrita de plan.json pra funçõe
     );
   });
 
-  it("writeFileAtomic é importado de scripts/lib/atomic-write.ts", () => {
+  it("writePlanJsonAtomic é importado de scripts/lib/plan-local-shadow.ts", () => {
     assert.match(
       source,
-      /import\s*\{\s*writeFileAtomic\s*\}\s*from\s*"\.\/lib\/atomic-write\.ts"/,
+      /import\s*\{\s*writePlanJsonAtomic\s*\}\s*from\s*"\.\/lib\/plan-local-shadow\.ts"/,
     );
   });
 });

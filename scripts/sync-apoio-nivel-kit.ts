@@ -71,7 +71,7 @@ import { KIT_APOIO_NIVEL_FIELD_KEY } from "./lib/apoio-segments-canonical-kit.ts
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { readApoiaSeEnv, defaultCacheDir, competenceMonth } from "./lib/apoia-se.ts";
 import { runApoioReconciliationCycle } from "./lib/apoio-reconciliation-cycle.ts";
-import { loadApoioOverrides } from "./lib/apoio-overrides.ts";
+import { loadApoioOverridesDetailed } from "./lib/apoio-overrides.ts";
 import {
   buildApoiosData,
   readPastMonthSnapshots,
@@ -241,7 +241,7 @@ async function main(): Promise<void> {
   // #8820: override manual (data/apoio-overrides.json) vence o valor
   // derivado do apoia.se — aplicado antes do diff, ver docblock de
   // lib/apoio-overrides.ts.
-  const overrides = loadApoioOverrides(ROOT);
+  const { active: overrides, expired: expiredOverrides } = loadApoioOverridesDetailed(ROOT);
   const desired = resolveDesiredApoioLevels(data.contacts, pastSnapshots, currentMonth, overrides);
   if (overrides.length > 0) {
     process.stderr.write(
@@ -254,7 +254,7 @@ async function main(): Promise<void> {
   const current = await fetchCurrentKitState(kitConfig);
   process.stderr.write(`${LOG_PREFIX} ${current.length} assinante(s) ativo(s) no Kit.\n`);
 
-  const diff = diffApoioTags(desired, current);
+  const diff = diffApoioTags(desired, current, expiredOverrides);
   const allowPartial = hasFlag(argv, "allow-partial");
   const previousMonthSnapshotMissing = isPreviousMonthSnapshotMissing(pastSnapshots, currentMonth);
   if (previousMonthSnapshotMissing) {

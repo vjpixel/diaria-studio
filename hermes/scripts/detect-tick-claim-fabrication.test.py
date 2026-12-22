@@ -415,6 +415,124 @@ def test_regressao_8863_nenhuma_e_antes_do_claim():
     print("regressão #8863: 'nenhuma issue reivindicada'/'antes do claim' não vira claim — OK")
 
 
+def test_regressao_16003_consulta_de_claim_nao_e_reivindicacao():
+    """Trecho real do relatório 15:42 de 19/12/2026 que abriu #16003."""
+    mod = _load_module()
+    linha = (
+        "Sem claims novas. #15967: coherence exit 1 (rejeitada); consulta de "
+        "claim indicou livre, mas não foi reivindicada. #15950: trade-off de "
+        "produto, não bloqueio externo; decisões pendentes já documentadas "
+        "na thread, nenhuma pergunta ou comentário redundante enviado."
+    )
+    assert mod.extract_claimed_issue_refs(linha) == {}
+    # Mesma evidência do incidente: end real com histórico vazio, sem
+    # registro vivo. Não basta rebaixar o alarme por falta de correlação.
+    chk = mod.check_claimed_issues(
+        linha, set(), True, session_correlated=True,
+        ended_session_in_window=True, ended_claimed_snapshot=set(),
+    )
+    assert chk["status"] == "not_applicable", chk
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        report = repo / "data/continuo/last-tick-report.md"
+        sessions = repo / "data/sessions"
+        sessions.mkdir(parents=True)
+        lifecycle = repo / "data/session-lifecycle.jsonl"
+        end = datetime(2026, 12, 19, 15, 42, 36, tzinfo=timezone.utc)
+        _write_report(report, "Classificação determinística de 74 issues.\n" + linha, end)
+        _write_lifecycle_event(
+            lifecycle, "tick-16003", end - timedelta(minutes=2), end,
+            claimed_issues_ever=[],
+        )
+        result = mod.run(
+            repo, report, sessions, 45, end + timedelta(minutes=48),
+            _open_issues_file(repo, 74), lifecycle_log_path=lifecycle,
+        )
+        claim = next(c for c in result["checks"] if c["check"] == "claimed_issues")
+        assert claim["status"] == "not_applicable", result
+        assert result["status"] != "fabrication_suspected", result
+    for texto in (
+        "#15967: consulta de claim indicou livre.",
+        "Consulta da claim de #15967 retornou livre.",
+        "#15967: consulta de claims concluída; nenhuma reivindicação feita.",
+    ):
+        assert mod.extract_claimed_issue_refs(texto) == {}, texto
+    # A consulta só descreve leitura. Uma afirmação de claim posterior
+    # continua exigindo evidência, inclusive na mesma cláusula/mesma issue.
+    for texto in (
+        "#15967: consulta de claim indicou livre e claim registrada neste tick.",
+        "#15967: consulta de claim indicou livre e reivindiquei a issue.",
+        "#15967: consulta de claim indicou livre. Claim registrada.",
+        linha + "\n#16000 foi reivindicada neste tick.",
+        "#15967: consulta de arquivos concluída e claim registrada.",
+    ):
+        chk = mod.check_claimed_issues(
+            texto, set(), True, session_correlated=True,
+            ended_session_in_window=True, ended_claimed_snapshot=set(),
+        )
+        assert chk["status"] == "fabrication_suspected", (texto, chk)
+
+
+def test_regressao_16013_disponibilidade_negada_e_cap_impede_claim():
+    mod = _load_module()
+    linha = (
+        "Nenhuma issue overnight autônoma disponível para claim: três já têm "
+        "PR aberta e #15950 depende de decisão; além disso, cap 3/3 impede "
+        "claim novo. Registro deste tick encerrado e verificado inativo."
+    )
+    for texto in (
+        linha,
+        "Nenhuma issue overnight autônoma disponível para claim: #15950 depende de decisão.",
+        "#15950 depende de decisão; além disso, cap 3/3 impede claim novo.",
+    ):
+        assert mod.extract_claimed_issue_refs(texto) == {}, texto
+        chk = mod.check_claimed_issues(
+            texto, set(), True, session_correlated=True,
+            ended_session_in_window=True, ended_claimed_snapshot=set(),
+        )
+        assert chk["status"] == "not_applicable", chk
+    for texto in (
+        linha + "\n#16000 foi reivindicada neste tick.",
+        "#16000: nenhuma falha nos testes de integração executados, claim registrada.",
+        "#16000: cap impede deploy, claim registrada.",
+        "#16000: cap impede claim novo, mas claim registrada neste tick.",
+    ):
+        chk = mod.check_claimed_issues(
+            texto, set(), True, session_correlated=True,
+            ended_session_in_window=True, ended_claimed_snapshot=set(),
+        )
+        assert chk["status"] == "fabrication_suspected", (texto, chk)
+
+
+def test_regressao_16016_impede_novas_claims_e_pra_claim():
+    mod = _load_module()
+    for texto in (
+        "#15950 depende de decisão; cap global 3/3 impede novas claims.",
+        "#15950 depende de decisão; cap 3/3 impede novo claim.",
+        "#15950 depende de decisão; cap 3/3 impede o claim.",
+        "#15950 depende de decisão; cap 3/3 impede outra claim.",
+        "Nenhuma issue overnight autônoma disponível pra claim: #15950 depende de decisão.",
+        "Nenhuma issue overnight autônoma disponível p/ claim: #15950 depende de decisão.",
+    ):
+        assert mod.extract_claimed_issue_refs(texto) == {}, texto
+        chk = mod.check_claimed_issues(
+            texto, set(), True, session_correlated=True,
+            ended_session_in_window=True, ended_claimed_snapshot=set(),
+        )
+        assert chk["status"] == "not_applicable", (texto, chk)
+    # controles positivos: claim real na mesma frase continua suspeita
+    for texto in (
+        "#16000: cap impede novas claims, mas claim de #16000 registrada.",
+        "#16000: cap impede novas claims, mas claim registrada neste tick.",
+        "#16000: cap impede mais deploys, claim registrada.",
+    ):
+        chk = mod.check_claimed_issues(
+            texto, set(), True, session_correlated=True,
+            ended_session_in_window=True, ended_claimed_snapshot=set(),
+        )
+        assert chk["status"] == "fabrication_suspected", (texto, chk)
+
+
 def test_regressao_11039_claims_inexistentes():
     """Transcrição real do write_file do tick 20261023_122926 no 300."""
     mod = _load_module()
@@ -1648,6 +1766,9 @@ def main() -> int:
         test_regressao_8863_antes_do_nao_apaga_claim_real()
         test_regressao_12046_claim_recusado_e_concorrente()
         test_regressao_11039_claims_inexistentes()
+        test_regressao_16003_consulta_de_claim_nao_e_reivindicacao()
+        test_regressao_16013_disponibilidade_negada_e_cap_impede_claim()
+        test_regressao_16016_impede_novas_claims_e_pra_claim()
         test_regressao_11177_contagem_de_track_nao_e_total()
         test_regressao_10563_sem_claim_e_liberei()
         test_regressao_10894_clausula_sem_ref_atribuida_a_outro_ator()

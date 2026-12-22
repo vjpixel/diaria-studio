@@ -46,6 +46,7 @@
 
 import { isApoioNivel, type ApoioNivel } from "./apoio-nivel-types.ts";
 import { markEmailDarkMode } from "./email-dark-mode.ts";
+import { APOIADOR_HOST, APOIADOR_TOKEN_KIT_FIELD } from "./apoiador-token.ts";
 import { normalizeEmail, sha256Hex } from "./voto-tema-core.ts";
 
 // ── os e-mails cobertos ───────────────────────────────────────────────────
@@ -141,6 +142,8 @@ export interface ApoioPreferenciasConfig {
   /** `false` até a página estar no ar: os syncs não leem o store e o script
    *  dos tokens recusa `--push`. Ligar é a última etapa do rollout. */
   enabled: boolean;
+  /** #15950: ativar só depois de conferir Worker/DNS e preencher os tokens. */
+  paginaApoiador?: boolean;
   /** Níveis que recebem o link e podem gravar escolha. Ampliar o piloto =
    *  editar só esta lista. */
   pilotoNiveis: readonly ApoioNivel[];
@@ -172,7 +175,10 @@ export function resolveApoioPreferenciasConfig(raw: unknown): ApoioPreferenciasC
   if (typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, reason: `${CONFIG_PATH} precisa ser um objeto.` };
   }
-  const obj = raw as { enabled?: unknown; piloto_niveis?: unknown; diaria?: unknown };
+  const obj = raw as { enabled?: unknown; piloto_niveis?: unknown; diaria?: unknown; pagina_apoiador?: unknown };
+  if (obj.pagina_apoiador !== undefined && typeof obj.pagina_apoiador !== "boolean") {
+    return { ok: false, reason: `${CONFIG_PATH}.pagina_apoiador precisa ser true ou false.` };
+  }
   if (obj.enabled !== undefined && typeof obj.enabled !== "boolean") {
     return { ok: false, reason: `${CONFIG_PATH}.enabled precisa ser true ou false.` };
   }
@@ -197,7 +203,13 @@ export function resolveApoioPreferenciasConfig(raw: unknown): ApoioPreferenciasC
   }
   const diaria = resolveDiariaBlock(obj.diaria, enabled);
   if (!diaria.ok) return diaria;
-  return { ok: true, config: { enabled, pilotoNiveis: niveis, diaria: diaria.value } };
+  return {
+    ok: true,
+    config: {
+      enabled, pilotoNiveis: niveis, diaria: diaria.value,
+      ...(obj.pagina_apoiador !== undefined ? { paginaApoiador: obj.pagina_apoiador === true } : {}),
+    },
+  };
 }
 
 /** Tag do Kit que reúne quem não quer a diária (#15389). */
@@ -387,14 +399,38 @@ export const APOIO_PREF_PAGE_PATH = "/preferencias";
  *  tem o custom field preenchido (`apoio-preferencias-tokens.ts`). */
 export const KIT_PREF_TOKEN_MERGE_TAG = `{{ subscriber.${KIT_PREF_TOKEN_FIELD} }}`;
 
+/** Marcador do bloco do rodapé (#16045). A detecção de "rodapé já presente"
+ *  olha este comentário, nunca uma merge tag: outros trechos do e-mail (os
+ *  links do gate) carregam `subscriber.*_token` sem ser o rodapé. */
+export const APOIO_PREF_FOOTER_MARKER = "<!-- diaria-apoio-pref-footer -->";
+
 /**
  * Pure: o parágrafo do rodapé com o link da página, dentro de um `{% if %}`
  * Liquid. O gate do piloto no e-mail é o próprio custom field: quem não está
  * no piloto não tem `pref_token`, e o bloco inteiro some para essa pessoa
  * (nada de link com `?t=` vazio). O mesmo broadcast vai para todos os níveis
- * da tag; na fase 1 só o Núcleo vê o link.
+ * da tag; na fase 1 só o Núcleo vê o link. Com `paginaApoiador`, prioriza o
+ * token único de todos os níveis e mantém esse bloco antigo como fallback.
  */
-export function buildApoioPrefFooterHtml(): string {
+export function buildApoioPrefFooterHtml(paginaApoiador = false): string {
+  // O marcador entra logo depois do 1º `{% if %}`: o bloco continua começando
+  // pelo Liquid e o comentário só existe para quem o vê (o if é por pessoa).
+  const block = buildApoioPrefFooterBlock(paginaApoiador);
+  const at = block.indexOf("%}") + 2;
+  return `${block.slice(0, at)}${APOIO_PREF_FOOTER_MARKER}${block.slice(at)}`;
+}
+
+function buildApoioPrefFooterBlock(paginaApoiador: boolean): string {
+  if (paginaApoiador) {
+    // Um único ramo por destinatário. Sem o campo novo, conserva o link antigo;
+    // sem nenhum campo, não emite URL vazia. Não usa o voto_token encaminhável.
+    return `{% if subscriber.${APOIADOR_TOKEN_KIT_FIELD} != blank %}` +
+      markEmailDarkMode(
+        `<p style="margin:16px 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;font-size:13px;line-height:1.6;color:#171411;opacity:.7;">` +
+        `<a href="${APOIADOR_HOST}/?t={{ subscriber.${APOIADOR_TOKEN_KIT_FIELD} }}" style="color:#00A0A0;text-decoration:underline;">Seus benefícios e preferências de e-mail</a>.` +
+        `</p>`,
+      ) + `{% else %}${buildApoioPrefFooterHtml()}{% endif %}`;
+  }
   const href = `${APOIO_PREF_PAGE_ORIGIN}${APOIO_PREF_PAGE_PATH}?t=${KIT_PREF_TOKEN_MERGE_TAG}`;
   // #14537 (review da PR #14635): o bloco entra DEPOIS da passada de
   // `applyDarkModeClasses` dos renders (a Retrospectiva passa por ela dentro
@@ -427,11 +463,11 @@ export type ApoioPrefFooterPlacement = "card" | "body" | "end" | "skipped";
  */
 export function appendApoioPrefFooter(
   html: string,
-  config: Pick<ApoioPreferenciasConfig, "enabled">,
+  config: Pick<ApoioPreferenciasConfig, "enabled" | "paginaApoiador">,
 ): { html: string; placement: ApoioPrefFooterPlacement } {
   if (!config.enabled) return { html, placement: "skipped" };
-  if (html.includes(`subscriber.${KIT_PREF_TOKEN_FIELD}`)) return { html, placement: "skipped" };
-  const block = buildApoioPrefFooterHtml();
+  if (html.includes(APOIO_PREF_FOOTER_MARKER)) return { html, placement: "skipped" };
+  const block = buildApoioPrefFooterHtml(config.paginaApoiador);
   const lastTable = html.lastIndexOf("</table>");
   const innerTable = lastTable > 0 ? html.lastIndexOf("</table>", lastTable - 1) : -1;
   if (innerTable > 0) {

@@ -126,6 +126,9 @@ import {
   lerVendas,
   saldoLiquido,
 } from "../../../scripts/lib/shared/hotmart-vendas.ts";
+// vjpixel/fluxo-criativo#46: boas-vindas por e-mail a quem compra a turma
+// Delegue ao Claude (produto 9237893), na compra aprovada.
+import { enviarBoasVindas } from "../../../scripts/lib/shared/hotmart-boas-vindas.ts";
 import { secretMatches } from "../../../scripts/lib/shared/secret-compare.ts";
 import {
   QUIZ_NIVEL_RESULTADO_PATH,
@@ -219,6 +222,15 @@ export interface Env {
    *  HOTMART_VENDAS_TOKEN --name diaria-site`. Ausente = a leitura recusa
    *  tudo (503). */
   HOTMART_VENDAS_TOKEN?: string;
+  /** vjpixel/fluxo-criativo#46: chave da Brevo (e-mail transacional) para o
+   *  e-mail de boas-vindas da turma Delegue ao Claude. Provisionada com
+   *  `wrangler secret put BREVO_API_KEY --name diaria-site`. Ausente = a venda
+   *  é gravada e o e-mail não sai (aviso no log). */
+  BREVO_API_KEY?: string;
+  /** Opcional: remetente do e-mail de boas-vindas (padrão pixel@diar.ia.br). */
+  BOAS_VINDAS_SENDER_EMAIL?: string;
+  /** "1" tira a conversa individual do e-mail da 1ª onda (vagas esgotadas). */
+  BOAS_VINDAS_SEM_CONVERSA?: string;
   /** Quiz "Qual seu nível no uso de chatbots de IA?": token da leitura
    *  `GET /quiz/nivel-ia/resultados` (cabeçalho `Authorization: Bearer
    *  ...`). Provisionado com `wrangler secret put QUIZ_RESULTADOS_TOKEN --name
@@ -348,6 +360,27 @@ async function handleHotmartVenda(payload: unknown, bodyHash: string, env: Env):
     return jsonResponse({ ok: false, error: "storage_error" }, 500);
   }
   console.log(`hotmart-webhook: venda gravada ${key}`);
+
+  // vjpixel/fluxo-criativo#46: boas-vindas da turma. Falha transitória da Brevo
+  // ou do KV devolve 502 para a Hotmart reenviar (4xx permanente vira 200 com
+  // pendência, #16048); a venda regravada cai na mesma chave
+  // e a marca de envio impede e-mail duplicado.
+  const bv = await enviarBoasVindas(payload, record.transacao, env, Date.now());
+  if (bv.status === "erro") {
+    console.error(`hotmart-webhook: boas-vindas falhou em ${record.transacao}: ${bv.motivo}`);
+    return jsonResponse({ ok: false, error: "boas_vindas_error" }, 502);
+  }
+  if (bv.status === "em_andamento") {
+    // Outro envio da mesma transação está em curso (ou a resposta da Brevo se perdeu):
+    // 502 faz a Hotmart tentar de novo, já com a marca gravada (#16048).
+    console.warn(`hotmart-webhook: boas-vindas em andamento em ${record.transacao}`);
+    return jsonResponse({ ok: false, error: "boas_vindas_em_andamento" }, 502);
+  }
+  if (bv.status === "falha_permanente") console.error(`hotmart-webhook: boas-vindas recusado pela Brevo em ${record.transacao}: ${bv.motivo}; pendência gravada, sem retry`);
+  else if (bv.status === "nao_configurado") console.error(`hotmart-webhook: boas-vindas não enviado em ${record.transacao}: BREVO_API_KEY ausente; pendência gravada`);
+  else if (bv.status === "sem_email") console.warn(`hotmart-webhook: boas-vindas sem e-mail válido em ${record.transacao}; pendência gravada`);
+  else if (bv.status === "enviado") console.log(`hotmart-webhook: boas-vindas enviado em ${record.transacao} (onda ${bv.onda}${bv.conversa ? ", com conversa" : ""})`);
+  else if (bv.status === "ja_enviado") console.log(`hotmart-webhook: boas-vindas já enviado em ${record.transacao}`);
   return jsonResponse({ ok: true });
 }
 
@@ -741,7 +774,19 @@ export const CONTEUDO_AUTENTICO_PATH = "/produto/conteudo-autentico";
 /** Versão para onde `CONTEUDO_AUTENTICO_PATH` redireciona. Trocar aqui ao trocar de versão. */
 export const CONTEUDO_AUTENTICO_VERSAO_ATIVA = "b";
 
-export default {
+/** Páginas da inscrição na aula de 17/12/2026, que redirecionam para a turma. */
+export const DELEGUE_TURMA_PATH = "/produto/delegueclaude";
+export const DELEGUE_INSCRICAO_PATHS: ReadonlySet<string> = new Set([
+  "/evento/delegueclaude",
+  "/evento/delegueclaude/",
+  "/evento/delegueclaude/confirme",
+  "/evento/delegueclaude/confirme/",
+  "/evento/delegueclaude/confirmado",
+  "/evento/delegueclaude/confirmado/",
+]);
+
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+export default withPageUsage("site", {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     // #8982: beacon do clique em .checkout-link (evento/agente-ia) — cedo,
     // mesmo racional de /img/{key} e /confirmada abaixo (rota, não asset).
@@ -841,6 +886,22 @@ export default {
       (reqUrl.pathname === CONTEUDO_AUTENTICO_PATH || reqUrl.pathname === `${CONTEUDO_AUTENTICO_PATH}/`)
     ) {
       const target = new URL(`${CONTEUDO_AUTENTICO_PATH}/${CONTEUDO_AUTENTICO_VERSAO_ATIVA}`, reqUrl);
+      target.search = reqUrl.search;
+      return Response.redirect(target.toString(), 302);
+    }
+
+    // /evento/delegueclaude — a página de inscrição da aula gratuita de 17/12/2026
+    // perdeu a função depois da aula. A raiz e as duas páginas do fluxo de
+    // inscrição (`confirme`, `confirmado`) redirecionam (302) para a página da
+    // turma, levando a query string inteira (UTMs e fbclid chegam ao `sck` do
+    // checkout). Links antigos de anúncio, e-mail e quiz continuam valendo. Os
+    // arquivos em `/evento/delegueclaude/assets/` NÃO redirecionam: a página da
+    // turma ainda usa as fotos e o `medicao.js` de lá.
+    if (
+      (request.method === "GET" || request.method === "HEAD") &&
+      DELEGUE_INSCRICAO_PATHS.has(reqUrl.pathname)
+    ) {
+      const target = new URL(DELEGUE_TURMA_PATH, reqUrl);
       target.search = reqUrl.search;
       return Response.redirect(target.toString(), 302);
     }
@@ -964,4 +1025,4 @@ export default {
     target.search = url.search;
     return Response.redirect(target.toString(), 302);
   },
-};
+});

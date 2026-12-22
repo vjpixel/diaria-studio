@@ -197,11 +197,11 @@ describe("#14537 — config do piloto", () => {
     assert.equal(isNivelNoPiloto(r.config, undefined), false);
   });
 
-  it("platform.config.json real: piloto só no Núcleo (patrono), ligado desde 02/12/2026", () => {
+  it("platform.config.json real: central em todos os níveis (#15950, antes só o Núcleo), ligada desde 02/12/2026", () => {
     const raw = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")).apoio_preferencias;
     const r = resolveApoioPreferenciasConfig(raw);
     assert.ok(r.ok, r.ok ? "" : r.reason);
-    assert.deepEqual(r.config.pilotoNiveis, ["patrono"]);
+    assert.deepEqual([...r.config.pilotoNiveis].sort(), ["amigo", "apoiador", "mantenedor", "patrono"]);
     // Rollout autorizado pelo editor depois do teste da merge tag (02/12).
     assert.equal(r.config.enabled, true);
   });

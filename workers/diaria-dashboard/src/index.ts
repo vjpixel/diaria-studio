@@ -385,7 +385,8 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
  * `clone()` (usado em `routeRequest` só onde a MESMA resposta também vai
  * pro `cache.put`, caso diferente deste).
  */
-export default {
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+export default withPageUsage("diaria-dashboard", {
   async fetch(request: Request, env: Env): Promise<Response> {
     // #5133: `HEAD /` devolvia 500 — `routeRequest` roteia `/` como
     // cacheável e chama `cache.put(request, ...)`; a Cache API dos Workers
@@ -405,4 +406,4 @@ export default {
       headers,
     });
   },
-};
+});

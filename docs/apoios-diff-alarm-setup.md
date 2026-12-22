@@ -18,6 +18,17 @@ editor por e-mail (Gmail).
 **Nunca aplica `--push`** — o gate humano de `/diaria-apoios-sync` (Passo 2)
 continua sendo a única forma de gravar de verdade.
 
+## Apoiador pago sem assinante ativo (#16067)
+
+Segundo achado da mesma task, separado do diff: contato do apoia.se com nível
+de apoio cujos e-mails não casam com nenhum assinante ATIVO do Kit
+(`diff.notSubscribed`; antes só no stderr do dry-run). Nenhum `--push` resolve:
+o editor confirma o endereço que a pessoa lê, adiciona ao `emails` do contato
+(painel Apoios) e roda `/diaria-apoios-sync --push`. Gera issue própria
+(`apoios-sem-assinante`, P2) e e-mail próprio; a issue, pública, leva só
+contagem e `contactId`, o nome vai só no e-mail. Contato sem nível não entra.
+Casamento por `+` não é feito (candidatos só no stderr do sync, #16067 item 3).
+
 ## Idempotência
 
 Fingerprint do diff (`data/apoios-diff-alarm-state.json`,

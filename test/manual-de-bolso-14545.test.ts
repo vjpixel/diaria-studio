@@ -149,6 +149,8 @@ const PDF = Buffer.from("%PDF-1.7\nMARCADOR-DO-PDF");
 const CONSELHO = "conselho@x.com";
 const CLUBE = "clube@x.com";
 
+const listCalls: string[] = [];
+
 function env(opts: { manualAllowlist?: string | null; throwAllowlist?: boolean; throwArticles?: boolean; guia?: string | null; pdf?: string | null; pdfBytes?: Uint8Array } = {}): Env {
   const allow: Record<string, string | null> = {
     // A Retrospectiva (Clube+) tem as duas pessoas; o guia, só o Conselho.
@@ -174,6 +176,12 @@ function env(opts: { manualAllowlist?: string | null; throwAllowlist?: boolean; 
           return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
         }
         return articles[k] ?? null;
+      },
+      // #15975: o Worker confere a chave :pdf por listagem, sem baixar o valor.
+      async list(o: { prefix?: string }) {
+        if (opts.throwArticles) throw new Error("KV fora do ar");
+        listCalls.push(o.prefix ?? "");
+        return { keys: Object.keys(articles).filter((k) => articles[k] !== null && k.startsWith(o.prefix ?? "")).map((name) => ({ name })) };
       },
     },
     ALLOWLIST: {
@@ -923,6 +931,17 @@ describe("#14579 — publish-manual-de-bolso-kit.ts: main() com I/O injetado", (
     }
   });
 
+  it("#15951: tag recém-preenchida ainda vazia orienta esperar sem refazer sync", async () => {
+    const t = kitDeps({ members: 0 });
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 2);
+    const message = t.logs.join(" ");
+    assert.match(message, /atraso de propagação do Kit/);
+    assert.match(message, /aguarde até 5 minutos/);
+    assert.match(message, /repita apenas o publisher, sem refazer o sync/);
+    assert.ok(!t.calls.includes("create"));
+    assert.deepEqual(t.written, []);
+  });
+
   it("argumento malformado sai 2, nunca 1", async () => {
     for (const argv of [
       ["--aamm", "--publico", "guia", "--assunto", "x", "--corpo", "/tmp/email.html"],
@@ -1048,14 +1067,36 @@ describe("#15910 — Manual de Bolso só com link (sem PDF no KV)", () => {
     assert.match(body, /Baixar o guia em PDF/);
   });
 
+  it("#15975: a página só LISTA a chave :pdf, nunca baixa o PDF inteiro", async () => {
+    const base = env();
+    const gets: string[] = [];
+    const e = {
+      ...base,
+      ARTICLES: {
+        async get(k: string, type?: string) {
+          gets.push(`${k}|${type ?? ""}`);
+          return (base.ARTICLES as unknown as { get(k: string, t?: string): Promise<unknown> }).get(k, type);
+        },
+        list: (base.ARTICLES as unknown as { list: unknown }).list,
+      },
+    } as unknown as Env;
+    listCalls.length = 0;
+    const body = await (await get(`/manual-de-bolso/2612?email=${CONSELHO}`, e)).text();
+    assert.match(body, /Baixar o guia em PDF/);
+    assert.deepEqual(listCalls, ["manual-de-bolso:2612:pdf"]);
+    assert.ok(!gets.some((g) => g.startsWith("manual-de-bolso:2612:pdf")), gets.join(","));
+  });
+
   it("Worker: leitura da chave :pdf que falha não injeta link quebrado, e a página abre", async () => {
     const base = env();
     const e = {
       ...base,
       ARTICLES: {
         async get(k: string, type?: string) {
-          if (k.endsWith(":pdf")) throw new Error("KV fora do ar");
           return (base.ARTICLES as unknown as { get(k: string, t?: string): Promise<unknown> }).get(k, type);
+        },
+        async list() {
+          throw new Error("KV fora do ar");
         },
       },
     } as unknown as Env;

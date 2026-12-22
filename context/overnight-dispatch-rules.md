@@ -55,7 +55,14 @@ como sempre.
 ## 3. Bootstrap do worktree
 
 Primeiro passo é **`npm ci`** — worktree novo não tem `node_modules/` nem a
-junction `data/`. Escrita que a unidade precise fazer em `data/` volta ao
+junction `data/`. **Rodar o `npm ci` DENTRO do worktree é obrigatório, não
+opcional (#15939):** sem `node_modules/tsx/dist/loader.mjs` o hook de preflight
+do `gh pr create` não roda e a checagem só acontece na CI. A proibição abaixo é
+de symlinkar `node_modules` para o checkout principal e de rodar `npm ci` NO
+principal; ela não dispensa o `npm ci`
+no próprio worktree. Confira com `ls node_modules/tsx/dist/loader.mjs` antes do
+`gh pr create`; se faltar, rode `npm ci --prefer-offline` no worktree e só então
+abra a PR. Escrita que a unidade precise fazer em `data/` volta ao
 coordenador, declarada no corpo da PR (item 35).
 
 **Claim do worktree logo depois do checkout da branch de trabalho (#14214).**
@@ -119,7 +126,8 @@ compartilhado (#5571).** O checkout principal é usado concorrentemente por
 outras sessões/tasks (Diaria-Studio-Server, outras sessões locais); dois
 `npm ci` no mesmo `node_modules` corrompem a árvore (histórico:
 `docs/rodadas-autonomas-historico.md#dr-5571`). Cada worktree isolado
-já tem seu próprio `node_modules/` — nunca há motivo pra reinstalar no
+precisa do seu próprio `node_modules/` (instalado por você, no primeiro passo
+acima; ele não vem pronto) — nunca há motivo pra instalar no
 checkout principal a partir de dentro de um worktree. **Nunca symlinkar `node_modules` do worktree pro checkout principal** — `npm ci` apaga o symlink e, se o alvo é o principal compartilhado, esvazia `node_modules/` do principal (#7763). Se precisa economizar o ~4s de `npm ci`, use `npm ci --prefer-offline` no próprio worktree; se já tem symlink, remova (`rm node_modules && npm ci`) **antes** do comando destrutivo. Guard mecânico, e ele de fato roda: o hook `PreToolUse`/`Bash` `.claude/hooks/block-npm-install-node-modules-symlink.mjs` **nega o comando antes de o npm ser invocado** (`[GUARD #7763]`) quando o `node_modules` do diretório alvo — reconhecendo o comando por posição estrutural — vale fora de aspas, com qualquer prefixo (`sudo -p 'x'`, `env -i`, `FOO=bar`, `timeout 300`), dentro de subshell/agrupamento (`(cd X && npm ci)`, `$(...)`, `{ ...; }`) e dentro de wrappers como `bash -c "..."`, além de `cd`/`--prefix` — é symlink pra fora dele. Menção não conta como comando: corpo de heredoc, `git commit -m "roda npm ci"` e `echo "use bash -c 'npm ci'"` passam livres. Não depende do agente lembrar da regra. Um `preinstall` no `package.json` NÃO serve (#7763; histórico: `docs/rodadas-autonomas-historico.md#dr-7763`). Cobertura honesta: vale para comandos rodados por uma sessão de Claude Code deste projeto (o vetor do incidente); um `npm ci` digitado num terminal fora do Claude Code não passa pelo hook. A lógica pura fica em `scripts/lib/worktree-node-modules-guard.ts`, com paridade travada por teste.
 
 ## 4. Disciplina de testes (#2959) — NUNCA a suíte completa local

@@ -106,6 +106,7 @@ import {
   isValidApoioGateTokenFormat,
   parseAcceptEmailFlag,
 } from "../../../scripts/lib/shared/apoio-gate-token.ts"; // #14576
+import { apoiadorConteudoKvKey, apoiadorTokenKvKey, type ApoiadorToken } from "../../../scripts/lib/shared/apoiador-token.ts"; // #15950
 
 /** Host canônico — usado na `Sitemap:` do robots.txt, no `canonical`/`og:url`
  *  das páginas, e como destino dos redirects (legado e `.workers.dev`).
@@ -178,7 +179,17 @@ export async function resolveApoioIdentity(url: URL, env: Env): Promise<ApoioIde
     const token = rawToken.trim().toLowerCase();
     if (isValidApoioGateTokenFormat(token) && env.ALLOWLIST) {
       try {
-        const email = normalizeEmail(await env.ALLOWLIST.get(apoioGateTokenKvKey(token)));
+        // #15950/#16024: três tokens de 32 hex abrem o gate, e as entradas
+        // reversas ficam no mesmo KV. O de CONTEÚDO (`apoiadorconteudo:`, só
+        // leitura) é o que os links novos levam; o único (`apoiadortoken:`, de
+        // escrita) e o `apoio_token` (`apoiotoken:`) seguem aceitos só pela
+        // janela de compatibilidade, para os links já enviados. O gate apenas
+        // lê, então aceitar o de escrita aqui não dá escrita a ninguém.
+        const email = normalizeEmail(
+          (await env.ALLOWLIST.get(apoiadorConteudoKvKey(token as string as ApoiadorToken))) ??
+            (await env.ALLOWLIST.get(apoiadorTokenKvKey(token as string as ApoiadorToken))) ??
+            (await env.ALLOWLIST.get(apoioGateTokenKvKey(token))),
+        );
         if (email) return { email, via: "token", token };
       } catch (e) {
         console.error(`[retrospectiva] falha lendo ALLOWLIST/apoiotoken: ${e instanceof Error ? e.message : e}`);
@@ -542,8 +553,11 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
   // é pior que ausência); a página já serve o link do Drive.
   let temPdf = false;
   try {
-    const pdfRaw = await env.ARTICLES.get(manualDeBolsoKvKey(aamm, "pdf"), "arrayBuffer");
-    temPdf = !!pdfRaw && pdfRaw.byteLength > 0;
+    // #15975: só a EXISTÊNCIA da chave importa; `list` por prefixo não baixa o
+    // valor (o `:pdf` tem vários MB). Nome exato, nunca prefixo de outra chave.
+    const pdfKey = manualDeBolsoKvKey(aamm, "pdf");
+    const listed = await env.ARTICLES.list({ prefix: pdfKey, limit: 1 });
+    temPdf = listed.keys.some((k) => k.name === pdfKey);
   } catch (e) {
     console.error(`[retrospectiva] falha checando manual-de-bolso:${aamm}:pdf: ${e instanceof Error ? e.message : e}`);
   }
@@ -588,7 +602,8 @@ export async function handleGet(request: Request, env: Env, fetchImpl: typeof fe
     : handleCadastro(request, env, classified, canonical, fetchImpl);
 }
 
-export default {
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+export default withPageUsage("retrospectiva", {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
@@ -615,6 +630,6 @@ export default {
     if (url.pathname === "/robots.txt") return robotsResponse();
     return handleGet(request, env);
   },
-};
+});
 
 export { normalizeEmail };

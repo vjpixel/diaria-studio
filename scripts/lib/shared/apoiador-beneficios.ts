@@ -1,0 +1,199 @@
+/**
+ * scripts/lib/shared/apoiador-beneficios.ts (#15950)
+ *
+ * O que a página do apoiador (`apoiador.diar.ia.br`) mostra: os bônus do nível
+ * da pessoa, o que o próximo nível acrescenta e quais e-mails ela pode ligar ou
+ * desligar. Núcleo PURO e worker-safe (sem I/O, sem `node:*`, fronteira
+ * `lib/shared/`, #2747): o Worker e os testes leem a mesma tabela.
+ *
+ * ## Fonte de cada lista
+ *
+ * A tabela repete os níveis que os canais de entrega já têm (cada um mora num
+ * módulo que importa `node:*` e por isso não entra no bundle do Worker), e
+ * `test/apoiador-pagina-15950.test.ts` trava a igualdade contra os originais:
+ * `RETROSPECTIVA_DO_MES_NIVEIS`, `STACK_EMAIL_NIVEIS`, `MANUAL_DE_BOLSO_NIVEIS`,
+ * `MANUAL_DE_BOLSO_PUBLICO_NIVEIS` (Hora Prática), `VOTO_TEMA_NIVEIS` e
+ * `kit_claude_semanal.audience_niveis` do `platform.config.json`. Mudar o nível
+ * de um bônus é mudar o canal e esta tabela, e o teste reprova se só um mudar.
+ *
+ * O Artigo Especial saiu dos níveis em 01/12/2026 (#14533) e não aparece aqui.
+ */
+import type { ApoioNivel } from "./apoio-nivel-types.ts";
+import type { ApoioEmailKind } from "./apoio-preferencias.ts";
+import { MANUAL_DE_BOLSO_PUBLICADOS, manualDeBolsoUrl } from "./manual-de-bolso.ts";
+import {
+  RETROSPECTIVAS_PUBLICADAS,
+  retrospectivaLabel,
+  retrospectivaUrl,
+} from "./retrospectiva-index.ts";
+import { classifyRetrospectivaPath } from "./retrospectiva-path.ts";
+
+/** Do menor para o maior. */
+export const APOIADOR_NIVEIS_ORDEM: readonly ApoioNivel[] = ["amigo", "apoiador", "mantenedor", "patrono"];
+
+/** Nome público de cada nível (o id interno é o da direita). */
+export const APOIADOR_NIVEL_LABEL: Readonly<Record<ApoioNivel, string>> = {
+  amigo: "Comunidade",
+  apoiador: "Clube",
+  mantenedor: "Conselho",
+  patrono: "Núcleo",
+};
+
+export type BeneficioId =
+  | "retrospectiva"
+  | "stack"
+  | "claude-semanal"
+  | "manual-de-bolso"
+  | "voto-tema"
+  | "hora-pratica"
+  | "caneca";
+
+export interface Beneficio {
+  id: BeneficioId;
+  titulo: string;
+  descricao: string;
+  /** Níveis com direito (cada nível inclui os de baixo, mas a lista é a do
+   *  canal, não uma regra de ordem: o teste a trava contra o canal). */
+  niveis: readonly ApoioNivel[];
+  /** E-mail da central de preferências que entrega este bônus, quando há. */
+  kind?: ApoioEmailKind;
+}
+
+export const APOIADOR_BENEFICIOS: readonly Beneficio[] = [
+  {
+    id: "retrospectiva",
+    titulo: "Retrospectiva do Mês",
+    descricao: "O recap do que marcou o mês na IA, na primeira semana do mês.",
+    niveis: ["apoiador", "mantenedor", "patrono"],
+    kind: "retrospectiva",
+  },
+  {
+    id: "stack",
+    titulo: "Atualiza AI",
+    descricao: "O recap semanal para quem constrói com IA.",
+    niveis: ["apoiador", "mantenedor", "patrono"],
+    kind: "stack",
+  },
+  {
+    id: "claude-semanal",
+    titulo: "Claude em Dia",
+    descricao: "As novidades oficiais da semana para quem usa o Claude, com uma linha de como usar.",
+    niveis: ["mantenedor", "patrono"],
+    kind: "claude-semanal",
+  },
+  {
+    id: "manual-de-bolso",
+    titulo: "Manual de Bolso",
+    descricao: "O guia do mês, com prompts, fluxos e modelos prontos.",
+    niveis: ["mantenedor", "patrono"],
+    kind: "guia",
+  },
+  {
+    id: "voto-tema",
+    titulo: "Voto do tema do mês",
+    descricao: "Você escolhe o tema do próximo Manual de Bolso e da Hora Prática, num clique, quando a votação abre.",
+    niveis: ["mantenedor", "patrono"],
+  },
+  {
+    id: "hora-pratica",
+    titulo: "Hora Prática",
+    descricao: "A aula ao vivo do mês, com o convite e o link da sala.",
+    niveis: ["patrono"],
+    kind: "hora-pratica",
+  },
+  {
+    id: "caneca",
+    titulo: "Caneca do Núcleo",
+    descricao: "A caneca diar.ia.br, a partir do mês em que você entra no Núcleo.",
+    niveis: ["patrono"],
+  },
+];
+
+/** Os e-mails da central e os níveis que os recebem. A edição diária chega a
+ *  todos os níveis (e só aparece com `PREF_DIARIA_ATIVA`, #15389); os demais
+ *  seguem os bônus de `APOIADOR_BENEFICIOS`, de onde saem. */
+export const APOIADOR_EMAIL_KIND_NIVEIS: Readonly<Record<ApoioEmailKind, readonly ApoioNivel[]>> = {
+  retrospectiva: nivelDoBeneficio("retrospectiva"),
+  stack: nivelDoBeneficio("stack"),
+  "claude-semanal": nivelDoBeneficio("claude-semanal"),
+  guia: nivelDoBeneficio("manual-de-bolso"),
+  "hora-pratica": nivelDoBeneficio("hora-pratica"),
+  diaria: APOIADOR_NIVEIS_ORDEM,
+};
+
+function nivelDoBeneficio(id: BeneficioId): readonly ApoioNivel[] {
+  const b = APOIADOR_BENEFICIOS.find((x) => x.id === id);
+  if (!b) throw new Error(`apoiador-beneficios: benefício desconhecido "${id}".`);
+  return b.niveis;
+}
+
+/** Pure: o nível tem direito ao bônus? */
+export function nivelTemBeneficio(nivel: ApoioNivel, b: Beneficio): boolean {
+  return b.niveis.includes(nivel);
+}
+
+/** Pure: os bônus do nível, na ordem da tabela. */
+export function beneficiosDoNivel(nivel: ApoioNivel): Beneficio[] {
+  return APOIADOR_BENEFICIOS.filter((b) => nivelTemBeneficio(nivel, b));
+}
+
+export interface ProximoNivel {
+  nivel: ApoioNivel;
+  label: string;
+  /** Só o que o próximo nível ACRESCENTA, nunca o que a pessoa já tem. */
+  novos: Beneficio[];
+}
+
+/**
+ * Pure: o próximo nível que acrescenta algo, com a diferença. `patrono` não tem
+ * próximo (`null`). Pula nível que não acrescenta nada (hoje nenhum), para a
+ * página nunca prometer um degrau vazio.
+ */
+export function proximoNivel(nivel: ApoioNivel): ProximoNivel | null {
+  const atual = new Set(beneficiosDoNivel(nivel).map((b) => b.id));
+  for (const candidato of APOIADOR_NIVEIS_ORDEM.slice(APOIADOR_NIVEIS_ORDEM.indexOf(nivel) + 1)) {
+    const novos = beneficiosDoNivel(candidato).filter((b) => !atual.has(b.id));
+    if (novos.length > 0) return { nivel: candidato, label: APOIADOR_NIVEL_LABEL[candidato], novos };
+  }
+  return null;
+}
+
+/** Pure: os e-mails da central que o nível pode ligar/desligar, na ordem de
+ *  `kindsVisiveis` (já filtrada por `visibleApoioEmailKinds`). */
+export function kindsDoNivel(nivel: ApoioNivel, kindsVisiveis: readonly ApoioEmailKind[]): ApoioEmailKind[] {
+  return kindsVisiveis.filter((k) => APOIADOR_EMAIL_KIND_NIVEIS[k].includes(nivel));
+}
+
+export interface ArquivoLink {
+  rotulo: string;
+  url: string;
+}
+
+/** Acrescenta o token (que já vem seguro para URL: 32 hex) ao link do gate. */
+function comToken(url: string, token: string): string {
+  return `${url}?t=${encodeURIComponent(token)}`;
+}
+
+/**
+ * Pure: os links do arquivo de cada bônus que tem página própria, já com o
+ * token de CONTEÚDO do apoiador (#16024: só leitura, nunca o de escrita, porque
+ * o link é encaminhável; o gate de `retrospectiva.diar.ia.br` aceita os dois).
+ * O arquivo da Retrospectiva é a lista de mensais publicados
+ * (`RETROSPECTIVAS_PUBLICADAS`, sem as de cadastro grátis); o do Manual de Bolso
+ * é `MANUAL_DE_BOLSO_PUBLICADOS`.
+ */
+export function arquivoDoBeneficio(id: BeneficioId, token: string): ArquivoLink[] {
+  if (id === "retrospectiva") {
+    return RETROSPECTIVAS_PUBLICADAS.filter((p) => classifyRetrospectivaPath(p)?.kind === "mensal").flatMap((p) => {
+      const rotulo = retrospectivaLabel(p);
+      return rotulo ? [{ rotulo, url: comToken(retrospectivaUrl(p), token) }] : [];
+    });
+  }
+  if (id === "manual-de-bolso") {
+    return MANUAL_DE_BOLSO_PUBLICADOS.map((aamm) => ({
+      rotulo: `Manual de Bolso ${aamm.slice(2)}/20${aamm.slice(0, 2)}`,
+      url: comToken(manualDeBolsoUrl(aamm), token),
+    }));
+  }
+  return [];
+}

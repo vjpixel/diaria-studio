@@ -130,6 +130,19 @@ describe("#14621: snippet do post publicado", () => {
     const card = new El("article").add(new El("div").add(textBox), comments);
     const body = new El("body").add(new El("main").add(card));
     const a = judge(body);
+    // #16099: o texto perdeu "a @diar.ia.br" (divergência real): text-differs, com a menção lida no texto = missing.
+    assert.equal(a.ok, false);
+    assert.equal(a.status, "text-differs");
+    assert.equal(a.mentionStatus, "missing");
+  });
+  it("re-review: só o NOME some (\"Siga a para receber mais.\"), menção em outro elemento do card: segue missing (#16099)", () => {
+    const textBox = new El("span", {}, "Saiu a edição da semana da newsletter, com o que importou em IA nestes sete dias. Siga a para receber mais.");
+    const comments = new El("div").add(
+      new El("span", {}, "Comentário: ótima edição, sigam a").add(mentionLink("https://www.linkedin.com/company/diar.ia.br/")),
+      new El("span", {}, "Outro comentário longo sobre o tema da semana, com bastante texto para inflar o card inteiro e passar do teto."),
+    );
+    const card = new El("article").add(new El("div").add(textBox), comments);
+    const a = judge(new El("body").add(new El("main").add(card)));
     assert.equal(a.ok, false);
     assert.equal(a.status, "missing");
   });
@@ -242,5 +255,30 @@ describe("#14621: diagnóstico do alarme", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("#16090: diagnóstico acionável sem marcador de início", () => {
+  const expected = { cycle: "26w51", publishMonday: "261221", publishTime: "09:30", fireAt: "2026-12-21T12:50:00Z" };
+  const now = new Date("2026-12-21T17:00:00Z");
+
+  it("sem marcador: diz o atraso e dá o roteiro de conferência no Neo (app, task, permissão), sem afirmar causa", () => {
+    const d = diagnoseRun(expected, null, [null, null], now);
+    assert.match(d, /sem marcador de início/);
+    assert.match(d, /250 min depois do horário esperado/);
+    assert.match(d, /app Claude desktop estava aberto/);
+    assert.match(d, /diaria-ln-semanal-conferencia-26w51/);
+    assert.match(d, /pedido de permissão/);
+    assert.match(d, /Causas prováveis/);
+    assert.doesNotMatch(d, /COMEÇOU/);
+  });
+  it("marcador de outra semana é dito como de outra run", () => {
+    const d = diagnoseRun(expected, { em: "2026-12-14T12:50:30Z" }, [null, null], now);
+    assert.match(d, /2026-12-14T12:50:30Z, anterior à publicação/);
+  });
+  it("sem `now` (chamada antiga) o texto segue válido, sem o atraso", () => {
+    const d = diagnoseRun(expected, null, [null, null]);
+    assert.match(d, /sem marcador de início/);
+    assert.doesNotMatch(d, /min depois/);
   });
 });

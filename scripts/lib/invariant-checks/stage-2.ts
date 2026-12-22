@@ -521,7 +521,8 @@ function checkSocialHumanizerProvenance(editionDir: string): InvariantViolation[
     .filter((row) => !row.humanizador || !row.clarice)
     // #12361: seção aceita pelo selo atual (--unproven-ok do editor no gate §2d,
     // ou mudança só de formatação sobre texto provado) não é falta de prova.
-    .filter((row) => !seal.accepted.has(hashes[row.section]))
+    // #16033: seção aceita sem prova mas com a Clarice PENDENTE continua aparecendo (aviso).
+    .filter((row) => !seal.accepted.has(hashes[row.section]) || row.clarice_pending === true)
     .map((row) => {
       // #12383: cards de edição selada antes de a prova cobri-los não bloqueiam.
       const legacyCards = isCardsSection(row.section) && !seal.tracksCards;

@@ -35,6 +35,7 @@ on:
       - 'scripts/lib/shared/design-tokens.ts'
       - 'scripts/lib/shared/diaria-dashboard-render.ts'
       - 'scripts/lib/shared/diaria-dashboard-types.ts'
+      - 'scripts/lib/shared/page-usage.ts'
   workflow_dispatch:
 
 concurrency:

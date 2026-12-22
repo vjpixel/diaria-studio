@@ -138,7 +138,7 @@ const PUBLISHED_DATE = "2026-08-11";
 // eleição de outubro, não uma regra nova. Já casa `ELEITORAL_PATTERN`
 // (`tse`), então o número derivado do FAQ já reflete essa fonte sem
 // reescrita de prosa. Bump por fonte nova.
-const UPDATED_DATE = "2026-08-27";
+const UPDATED_DATE = "2026-12-18";
 
 /** `matchedHeadlines` vem em NFD — ver a nota completa em `countMatching`,
  * em `scripts/lib/shared/hub-page.ts` (motor único reusado pelos 5 hubs). */

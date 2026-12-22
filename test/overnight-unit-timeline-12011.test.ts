@@ -7,6 +7,8 @@ import { execFileSync } from "node:child_process";
 import { isTimelineEvent, recordUnitTimeline, recordTrainMergedTimeline } from "../scripts/lib/overnight-unit-timeline.ts";
 import { buildTimelineRows } from "../scripts/render-overnight-timeline.ts";
 
+import { fakeGhEnv, writeFakeGh, FAKE_GH_SKIP_WIN32 } from "./_helpers/fake-gh.ts";
+
 const start = "2026-11-03T12:00:00.000Z";
 const end = "2026-11-03T12:10:00.000Z";
 
@@ -44,14 +46,23 @@ it("dict identity distinguishes repositories with the same issue number", () => 
   assert.equal(recordUnitTimeline(plan, [21], "merged", "invalid"), plan);
 });
 
-it("wave CLI and lifecycle CLI populate a renderable timeline without manual plan edits", () => {
+it("wave CLI and lifecycle CLI populate a renderable timeline without manual plan edits", { skip: FAKE_GH_SKIP_WIN32 }, () => {
   const root = mkdtempSync(join(tmpdir(), "timeline-12011-"));
   const round = join(root, "data/overnight/261103b");
   mkdirSync(round, { recursive: true });
   const path = join(round, "plan.json");
   writeFileSync(path, JSON.stringify({ issues: [{ number: 1, batch: null }, { number: 2, batch: null }] }));
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  // Fonte dos fixtures (#15868): `gh pr view N --json headRefOid --jq .headRefOid` (SHA de 40 hex) e
+  // `gh pr view N --json mergeable,mergeStateStatus,commits,statusCheckRollup`; formato em
+  // https://cli.github.com/manual/gh_pr_view e CheckRun em https://docs.github.com/en/rest/checks/runs.
+  writeFakeGh(bin, `#!/usr/bin/env node
+console.log(process.argv.includes('headRefOid') ? 'a'.repeat(40) : JSON.stringify({mergeable:'MERGEABLE', mergeStateStatus:'CLEAN', commits:[], statusCheckRollup:[{__typename:'CheckRun', name:'tests', status:'COMPLETED', conclusion:'SUCCESS'}]}));
+`);
+  const env = fakeGhEnv(bin);
   const run = (script: string, args: string[]) => execFileSync(process.execPath,
-    [resolve("node_modules/tsx/dist/cli.mjs"), resolve("scripts", script), ...args], { cwd: root, encoding: "utf8" });
+    [resolve("node_modules/tsx/dist/cli.mjs"), resolve("scripts", script), ...args], { cwd: root, encoding: "utf8", env });
   const read = () => JSON.parse(readFileSync(path, "utf8"));
   try {
     run("record-overnight-wave.ts", ["--plan", path, "--units", "1;2"]);

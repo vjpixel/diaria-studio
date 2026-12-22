@@ -77,6 +77,17 @@ não depende do destaque:
 - falha nos dois pontos é aviso, não erro: só o TikTok é pulado, com o motivo
   (`resolveTikTokCarouselImages`, tudo-ou-nada, sem cair no CTA do Instagram).
 
+Desde o #16031 (briefing de 21/12/2026) o mecanismo é uma tabela rede → variante
+(`CAROUSEL_CTA_VARIANTS` em `daily-carousel-card.ts`, gerador em
+`lib/carousel-cta-variants.ts`), com o mesmo 1º parágrafo em todas as redes:
+TikTok e LinkedIn "Assine em diar.ia.br.", Facebook "O link para assinar está na
+legenda deste post.", Instagram e Threads seguem com o slide por destaque
+("link no perfil @diar.ia.br"). Cada rede tem seu arquivo
+(`04-carousel-cta-{rede}-4x5.jpg`), carimbo e chave (`carousel_cta_{rede}`); sem
+o da rede, LinkedIn e Facebook caem no slide padrão com aviso
+(`resolveCarouselImageUrls`, opção `ctaNetwork`), o TikTok segue tudo-ou-nada.
+O carrossel semanal (retro) não mudou.
+
 O 4º post (Use Melhor) mantém o CTA próprio ("Compartilhe!" + siga), que não
 fala de link.
 
@@ -161,3 +172,7 @@ carrossel de edição mais antiga que ficou `scheduled` (0k falhou naquele dia,
 Buffer fora) não é reconferido sozinho. Até haver varredura de janela, rodar
 `verify-tiktok-posts.ts --edition-dir` à mão na edição em questão (achado do
 review da PR #14941; não implementado).
+
+## Preflight de status.buffer.com (#16073)
+
+`prep-tiktok-posts.ts` consulta `https://status.buffer.com/api/v2/summary.json` (Statuspage v2, timeout 5 s, `scripts/lib/buffer-status-preflight.ts`) antes de devolver os posts. Incidente ativo que cite TikTok (ou componente TikTok fora de operação) vira `WARN status.buffer.com ...` em `notes` e o veredito em `buffer_status`; o orchestrator o destaca no resumo da Etapa 5. É SÓ AVISO e fail-soft: falha da consulta vira `buffer_status.checked: false` com log no stderr, e nada muda no que é agendado. `--no-status-check` desliga. Origem: pane de TikTok photo posts de 18 a 21/12/2026, que derrubou 6 carrosséis.

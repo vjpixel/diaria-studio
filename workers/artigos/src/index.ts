@@ -130,7 +130,8 @@ async function handleGateVerify(request: Request, env: Env): Promise<Response> {
   return json({ ok: true }, 200, { "Set-Cookie": setCookie });
 }
 
-export default {
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+export default withPageUsage("artigos", {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
@@ -177,12 +178,10 @@ export default {
 
     return env.ASSETS.fetch(request);
   },
-};
+});
 
-// Reexportado só pra o `wrangler.toml` comentar contra a MESMA fonte —
-// `run_worker_first` precisa ser uma lista LITERAL no TOML (não lê TS em
-// runtime de config), mas manter as duas listas sincronizadas é
-// responsabilidade de quem editar `gated-articles.ts` (mesma dívida que
-// `workers/cursos/wrangler.toml` já assume conscientemente pro seu
-// `GATED_INDEX_PATHS`, ver comentário lá).
+// Reexportado só pra o `wrangler.toml` comentar contra a MESMA fonte. O
+// `run_worker_first` do TOML não lista os caminhos gateados (o `/*` já os
+// cobre, #15967); o teste `artigo-especial-registry-sync-9226` confere que
+// cada caminho de `gatedArticlePaths()` casa a regra efetiva.
 export { gatedArticlePaths };

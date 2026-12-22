@@ -30,12 +30,14 @@ import {
   withApoioGateTokenLinks,
   type ApoioGateToken,
 } from "../scripts/lib/shared/apoio-gate-token.ts";
+import { fetchKitCustomFieldKeys } from "../scripts/lib/kit-worker-custom-fields-guard.ts";
 import { computePrefToken } from "../scripts/lib/shared/apoio-preferencias.ts";
 import { MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY, MANUAL_DE_BOLSO_NIVEIS } from "../scripts/lib/shared/manual-de-bolso.ts";
 import { RETROSPECTIVA_DO_MES_NIVEIS } from "../scripts/build-apoiador-allowlist.ts";
 import { handleGet, type Env } from "../workers/retrospectiva/src/index.ts";
 import { injectManualPdfLink } from "../workers/retrospectiva/src/render-manual.ts";
 import {
+  assertGateTokenFieldReady,
   kitHasGateTokenField,
   selectGateTokenMembers,
   writeGateTokens,
@@ -140,6 +142,10 @@ async function fixture(opts: { acceptEmail?: string; throwOnToken?: boolean } = 
           return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
         }
         return v;
+      },
+      // #15975: a chave :pdf é conferida por listagem.
+      async list(o: { prefix?: string }) {
+        return { keys: Object.keys(articles).filter((k) => k.startsWith(o.prefix ?? "")).map((name) => ({ name })) };
       },
     },
     ALLOWLIST: {
@@ -335,10 +341,36 @@ describe("#14576 — scripts/apoio-gate-tokens.ts", () => {
     );
   });
 
+  it("#15951: campo recém-criado ausente orienta esperar e mantém a recusa", () => {
+    assert.throws(() => assertGateTokenFieldReady(["apoio_nivel"]), (error: Error) => {
+      assert.match(error.message, /atraso de propagação do Kit/);
+      assert.match(error.message, /aguarde até 5 minutos/);
+      assert.match(error.message, /apenas apoio-gate-tokens.ts --push, sem recriar o campo nem refazer o sync/);
+      return true;
+    });
+    assert.doesNotThrow(() => assertGateTokenFieldReady([APOIO_GATE_TOKEN_KIT_FIELD]));
+  });
+
   it("detecta o custom field ausente no Kit (PATCH seria descartado em silêncio)", () => {
     assert.ok(kitHasGateTokenField(subs));
     assert.ok(!kitHasGateTokenField([{ id: 1, email_address: CLUBE, state: "active", fields: { apoio_nivel: "apoiador" } }]));
     assert.ok(kitHasGateTokenField([]));
+  });
+
+  it("#16027: fields vazios ou token omitido não impedem o push com campo no catálogo", async () => {
+    const inscritos: SelectableKitSubscriber[] = [
+      { id: 1, email_address: CLUBE, state: "active", fields: {} },
+      { id: 2, email_address: CONSELHO, state: "active", fields: { apoio_nivel: "mantenedor" } },
+    ];
+    assert.deepEqual(selectGateTokenMembers(inscritos), [
+      { id: 2, email: CONSELHO, currentToken: "" },
+    ]);
+    const keys = await fetchKitCustomFieldKeys(async (path) => {
+      assert.equal(path, "/custom_fields?per_page=500");
+      return { custom_fields: [{ key: "apoio_nivel" }, { key: APOIO_GATE_TOKEN_KIT_FIELD }] };
+    });
+    assert.doesNotThrow(() => assertGateTokenFieldReady(keys));
+    assert.throws(() => assertGateTokenFieldReady([]), /ainda não aparece no Kit/);
   });
 
   it("grava KV antes do Kit, pula o PATCH de quem já está em dia, e conta falhas sem parar", async () => {

@@ -86,6 +86,12 @@ FAIL-SOFT/graduada — uma checagem indeterminada não derruba as outras:
       contínuo = suspeita de fabricação (o mecanismo de claim real nunca
       rodou para aquele número).
 
+      Consultar o registro não declara uma reivindicação (#16003):
+      "#15967 ... consulta de claim indicou livre, mas não foi reivindicada"
+      não exige uma claim registrada. A extração ignora apenas a ocorrência
+      ligada a "consulta de/da/do", preservando afirmações de claim feitas
+      depois da consulta, inclusive na mesma cláusula.
+
       **Exceção — claim liberado no mesmo tick (achado #7996, 12/09/2026):**
       `unclaimIssue` (`scripts/lib/session-registry.ts`) REMOVE a issue de
       `claimed_issues` (e sua entrada de `claimed_issues_at`) no momento da
@@ -679,6 +685,26 @@ _NEGATION_WINDOW = 30
 _ANTES_CLAIM_MARKER = re.compile(r"\bantes d[oa]\s+(?:\w+\s+){0,1}$", re.IGNORECASE)
 _ANTES_CLAIM_WINDOW = 20
 
+# #16003: "consulta de claim indicou livre, mas não foi reivindicada"
+# descreve uma leitura do registro, não uma claim executada. Ignorar só o
+# keyword colado a "consulta de/da/do": outra ocorrência na mesma cláusula
+# ("consulta de claim ... e claim registrada") ainda exige evidência real.
+# Não usar "consulta" solta numa janela: "consulta de arquivos e claim
+# registrada" afirma uma reivindicação e deve continuar sendo verificada.
+_CLAIM_QUERY_MARKER = re.compile(r"\bconsulta\s+d[eao]s?\s+$", re.IGNORECASE)
+
+# #16013: disponibilidade negada e impedimento descrevem claims que não
+# aconteceram. Escopo colado ao keyword, sem ampliar a janela genérica de
+# negação ("nenhuma falha, claim registrada" continua uma afirmação).
+# #16016: aceita um modificador curto (lista fechada, a mesma de
+# `_SEM_VAGA_CLAIM`, mais artigo) entre "impede" e o keyword, e "pra"/"p/".
+_BLOCKED_CLAIM_MARKER = re.compile(
+    r"\bnenhuma\s+issue\s+(?:overnight\s+)?(?:aut[ôo]noma\s+)?"
+    r"dispon[íi]vel\s+(?:para|pra|p/)\s+$"
+    r"|\bimpede\s+(?:(?:nov[oa]s?|outr[oa]s?|mais|uma?|o|a|os|as)\s+)?$",
+    re.IGNORECASE,
+)
+
 # #11039: o relatório real dizia "Claims de #11005 e #10957 inexistentes".
 # Negação APÓS a lista, restrita ao predicado da própria claim: não basta
 # encontrar "inexistente" em algum ponto da cláusula (poderia ser um arquivo).
@@ -776,6 +802,10 @@ def _is_negated_claim_keyword(segment: str, keyword_start: int, keyword_text: st
     if _SEM_VAGA_CLAIM.search(segment[vaga_start:keyword_start]):
         return True
     if keyword_text.lower() == "claim":
+        if _BLOCKED_CLAIM_MARKER.search(segment[:keyword_start]):
+            return True
+        if _CLAIM_QUERY_MARKER.search(segment[:keyword_start]):
+            return True
         antes_start = max(0, keyword_start - _ANTES_CLAIM_WINDOW)
         antes_window = segment[antes_start:keyword_start]
         if _ANTES_CLAIM_MARKER.search(antes_window):

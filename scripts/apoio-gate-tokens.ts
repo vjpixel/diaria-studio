@@ -33,7 +33,7 @@
  * `apoiogate:`), CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_WORKERS_TOKEN, KIT_API_KEY.
  * Pressupõe o custom field `apoio_token` já criado no Kit: o Kit descarta campo
  * desconhecido em silêncio (#9663), então o `--push` recusa se o campo não
- * aparece nos assinantes listados.
+ * aparece no catálogo de custom fields da conta.
  *
  * Exit: 0 ok · 1 falha em algum assinante / erro fatal · 2 guard (config, campo, segredo).
  */
@@ -41,6 +41,8 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { kitFetch } from "./lib/kit-client.ts";
+import { fetchKitCustomFieldKeys } from "./lib/kit-worker-custom-fields-guard.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { listAllKitSubscribers, updateSubscriberFields } from "./lib/kit-subscribers.ts";
 import { putTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
@@ -87,15 +89,24 @@ export function selectGateTokenMembers(subs: readonly SelectableKitSubscriber[])
 }
 
 /**
- * Pure: o custom field `apoio_token` existe no Kit? O Kit devolve TODOS os
- * custom fields da conta em `fields` de cada assinante (com `null` quando
- * vazio), então a chave ausente em todos os assinantes listados quer dizer que
- * o campo não foi criado — e o PATCH seria descartado em silêncio (#9663).
- * Lista vazia não prova nada: devolve `true` e deixa o resto decidir.
+ * Heurística legada usada pelo publicador do Manual de Bolso.
+ * Não usar para validar o catálogo: campos vazios podem ser omitidos (#16027).
  */
 export function kitHasGateTokenField(subs: readonly SelectableKitSubscriber[]): boolean {
   if (subs.length === 0) return true;
   return subs.some((s) => s.fields !== undefined && Object.prototype.hasOwnProperty.call(s.fields, APOIO_GATE_TOKEN_KIT_FIELD));
+}
+
+/** Recusa gravar tokens enquanto o campo não estiver visível na API do Kit. */
+export function assertGateTokenFieldReady(fieldKeys: readonly string[]): void {
+  if (!fieldKeys.includes(APOIO_GATE_TOKEN_KIT_FIELD)) {
+    throw new ApoioGateTokensError(
+      `custom field "${APOIO_GATE_TOKEN_KIT_FIELD}" ainda não aparece no Kit — o PATCH seria descartado em silêncio (#9663). ` +
+        "Pode ser atraso de propagação do Kit: se acabou de criar o campo, aguarde até 5 minutos e repita " +
+        "apenas apoio-gate-tokens.ts --push, sem recriar o campo nem refazer o sync. " +
+        "Se continuar ausente, confira o campo no painel do Kit (Subscribers > Custom fields) antes de criar.",
+    );
+  }
 }
 
 export interface GateTokenDeps {
@@ -158,12 +169,7 @@ export async function main(rootDir: string = ROOT): Promise<void> {
     log("dry-run (default) — nada gravado. Use --push para gravar.");
     return;
   }
-  if (!kitHasGateTokenField(subs)) {
-    throw new ApoioGateTokensError(
-      `custom field "${APOIO_GATE_TOKEN_KIT_FIELD}" não existe no Kit — o PATCH seria descartado em silêncio (#9663). ` +
-        "Criar o campo no painel do Kit (Subscribers > Custom fields) e rodar de novo.",
-    );
-  }
+  assertGateTokenFieldReady(await fetchKitCustomFieldKeys((path) => kitFetch(path, { config: kit.config })));
   const secret = process.env.POLL_SECRET;
   if (!secret || !secret.trim()) throw new ApoioGateTokensError("POLL_SECRET ausente — necessário para calcular o token.");
 

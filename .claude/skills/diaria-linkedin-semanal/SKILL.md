@@ -959,17 +959,36 @@ editor, nesta ordem:
      e o CLI `--dom-json` sai com exit 1 e essa mensagem.
      Enquanto o diálogo nunca tiver aberto nesta sessão, isso é espera:
      siga lendo.
-   - **Diálogo aberto:** leia até exit 0 (menção confirmada). Exit 2 com o
-     campo sem o texto completo, ou com o "@diar.ia.br" digitado sem a
-     menção escolhida, é o editor no meio da colagem: siga lendo. "Texto
-     completo" é o critério que o stderr imprime ("texto completo: sim"):
-     o comprimento normalizado do campo (minúsculas, sem "@", espaços
-     colapsados) é ≥ 90% do de `_internal/ln-feed-post.txt`
-     (`FEED_TEXT_COMPLETE_RATIO`). Exit 2 estável por 2 leituras seguidas
-     com o texto completo: avise o editor uma vez com a mensagem do stderr
-     (texto puro, link para o site, menção apagada) e siga lendo depois da
-     correção. `wrong-field` (o campo lido não tem o texto do post) é
-     leitura do lugar errado, nunca aprovação: siga lendo.
+   - **Diálogo aberto:** leia até exit 0 (menção confirmada). O JSON da
+     conferência grava a origem da leitura (`origin: "dialog"`, #16099) e o
+     stderr a imprime. Exit 2 com `incomplete` (#16099), com `wrong-field`
+     ou com o "@diar.ia.br" digitado sem a menção escolhida é o editor no
+     meio da colagem: siga lendo, sem avisar e sem encerrar o polling.
+     `incomplete` é "texto ainda incompleto": o comprimento normalizado do
+     campo (minúsculas, sem "@", sem hashtag, URL, rótulo "…ver mais" e nome
+     da menção, espaços colapsados) é < 90% do de `_internal/ln-feed-post.txt`
+     (`FEED_TEXT_COMPLETE_RATIO`); o stderr mostra "texto completo: não".
+     Colagem parcial nunca sai `mention` nem `text-differs`. Exit 2 estável
+     por 2 leituras seguidas com o texto completo (`plain-text`,
+     `site-link`, `missing`, `unverified`): avise o editor uma vez com a
+     mensagem do stderr e siga lendo depois da correção. `wrong-field` (o
+     campo lido não é o post) é leitura do lugar errado, nunca aprovação.
+     `text-differs` (#16091, só com o texto completo no diálogo) não é
+     leitura do lugar errado: o campo é o post e o texto difere do
+     revisado; estável por 2 leituras seguidas, avise o editor, uma vez, com
+     o diff; colando o texto revisado de novo a leitura passa a `mention`.
+     O texto é comparado sempre que o campo é o post, sem corte de
+     similaridade (#16099): qualquer divergência em texto completo é
+     `text-differs`, mesmo com o trecho distintivo presente, sem contar ruído
+     de renderização (rótulo de expandir/recolher só no fim: "…ver mais",
+     "…mais", "…more", "ver menos"; hashtags, URL, nome da menção sem "@",
+     espaço e quebra de linha). O formato real do DOM do LinkedIn não foi
+     capturado: essa lista é suposição. O `--record` recusa `mention` e
+     `unverified` com `textComplete: false` e `text-differs` com leitura
+     incompleta no diálogo; só aceita a divergência com `--published-direct`
+     (artigo publicado direto) ou `--accept-text-differs` (artigo agendado,
+     grava `text_unreviewed`, nunca `published_direct`); com menção
+     `unverified`, junto de `--mention-visual-ok`.
    - **Diálogo fechado** (CLI `--dom-json` com exit 1 "dialogo do post nao aberto" depois de o
      diálogo já ter sido visto aberto): o editor agendou ou desistiu. Sem
      exit 0 antes disso, a conferência fica para a task do item 7.

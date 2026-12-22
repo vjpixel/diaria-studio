@@ -26,7 +26,7 @@
  * Escrita verificada (`writeFilesVerified`, #9173 — `data/` vive no OneDrive).
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { isMainModule, parseArgsSimple } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts";
@@ -39,6 +39,35 @@ import {
   type KitReviewRecord,
 } from "./lib/kit-review-record.ts";
 import { isIntentionalErrorPlaceholder } from "./lib/intentional-errors.ts";
+import { SENT_AFTER_SKEW_MS } from "./fetch-test-email.ts";
+
+/**
+ * (#15943) `--email-file` com mtime anterior ao `test_sent_at` de
+ * `_internal/newsletter-kit-published.json` é o corpo de um teste ANTERIOR
+ * (a busca do teste atual não o regravou). Devolve a mensagem de recusa, ou
+ * `null` quando o arquivo é fresco ou não há âncora para comparar (estado
+ * ausente/ilegível, sem `test_sent_at`, arquivo inexistente: esses casos já
+ * têm aviso próprio em `checkEditionEmail`).
+ */
+export function staleEmailFileReason(editionDir: string, emailFile: string): string | null {
+  const statePath = resolve(editionDir, "_internal", "newsletter-kit-published.json");
+  if (!existsSync(statePath) || !existsSync(emailFile)) return null;
+  let sentAtMs = NaN;
+  try {
+    const state = JSON.parse(readFileSync(statePath, "utf8")) as { test_sent_at?: unknown };
+    if (typeof state.test_sent_at === "string") sentAtMs = Date.parse(state.test_sent_at);
+  } catch {
+    return null;
+  }
+  if (!Number.isFinite(sentAtMs)) return null;
+  const mtimeMs = statSync(emailFile).mtimeMs;
+  if (mtimeMs >= sentAtMs - SENT_AFTER_SKEW_MS) return null;
+  return (
+    `--email-file ${emailFile} é anterior ao envio do teste atual (mtime ${new Date(mtimeMs).toISOString()} < ` +
+    `test_sent_at ${new Date(sentAtMs).toISOString()}): é o corpo de um teste velho. ` +
+    "Rode fetch-test-email.ts de novo e só registre depois de status found (#15943)"
+  );
+}
 
 export function recordKitReview(
   editionDir: string,
@@ -137,7 +166,14 @@ if (isMainModule(import.meta.url)) {
     const issues = args["issues-json"] !== undefined ? (JSON.parse(args["issues-json"]) as unknown) : undefined;
     let intentionalErrorCheck: IntentionalErrorCheck | undefined;
     if (args["email-file"]) {
-      const res = checkEditionEmail(editionDir, args["email-file"]);
+      const stale = staleEmailFileReason(editionDir, args["email-file"]);
+      // inconclusive (#15956): o registro precisa ser gravado mesmo com corpo velho, senão o gate da
+      // Etapa 6 mostra "review automático NÃO rodou". Vira aviso e a checagem do erro intencional
+      // (que leria o corpo velho) é pulada. ok e issues_unfixable seguem recusando.
+      if (stale && args.status !== "inconclusive") throw new Error(stale);
+      const res = stale
+        ? { check: undefined, warnings: [`${stale} — checagem do erro intencional pulada (status inconclusive, #15956)`] }
+        : checkEditionEmail(editionDir, args["email-file"]);
       intentionalErrorCheck = res.check;
       for (const w of res.warnings) {
         console.error(`record-kit-review: WARN ${w}`);

@@ -61,8 +61,12 @@ describe("sync de apoio sem Beehiiv (#11225)", () => {
     const painel = skill.indexOf("npx tsx scripts/sync-apoio-segments-kit.ts");
     assert.ok(nivel > 0 && nivel < converge && converge < tags && tags < painel);
     assert.match(skill.slice(converge, tags), /repetir o dry-run/i);
-    assert.match(skill, /Não aplicar\*\* → pular para o Passo 5/);
+    assert.match(skill, /Não aplicar\*\* → nenhum `apoio_nivel` é escrito no Kit, mas isso NÃO pula o\s+Passo 4/);
+    assert.match(skill, /Passo 5 — atualizar o painel Apoios\s+Roda sempre, também no ramo "Não aplicar"/);
     assert.match(skill, /recusa o `--push` inteiro/);
+    // #16085: o gate tem a opção "Só projeções" e o Passo 4 não depende da flag da invocação.
+    assert.match(skill, /\*\*Só projeções\*\* → nenhum `apoio_nivel` é escrito no Kit, e o Passo 4 roda com\s+`--push`/);
+    assert.doesNotMatch(skill, /Sem `--push` na invocação da skill/);
   });
 
   it("o resumo do painel separa não consultados de não assinantes", () => {

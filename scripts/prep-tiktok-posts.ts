@@ -38,7 +38,8 @@
  *   `--no-skip-existing`, que só reabre o post em `posts`).
  *
  * Uso:
- *   npx tsx scripts/prep-tiktok-posts.ts --edition-dir data/editions/{AAMM}/{AAMMDD}/ [--no-skip-existing]
+ *   npx tsx scripts/prep-tiktok-posts.ts --edition-dir data/editions/{AAMM}/{AAMMDD}/ [--no-skip-existing] [--no-status-check]
+ *   (#16073: sem `--no-status-check`, consulta status.buffer.com e põe o aviso de incidente do TikTok em `notes`/`buffer_status`; só aviso, fail-soft)
  *
  * Output (stdout, JSON): { enabled, reason?, channel_id, published_path,
  *   posts: [{ destaque, text, title, dueAt, images: [{url}] }], skipped: [{destaque, reason}],
@@ -55,6 +56,7 @@ import { assertNoScaffolding, extractDestaqueBlock, extractSection } from "./lib
 import { parseDestaqueHeaders } from "./lint-social-md.ts";
 import { clearTikTokDueAtsFromVertical, tiktokVerticalTime } from "./lib/diaria/vertical-social-clearance.ts";
 import { tiktokPublishEnabled, type PublishConsent } from "./lib/publish-consent.ts";
+import { checkBufferStatus, type BufferStatusPreflight } from "./lib/buffer-status-preflight.ts"; // #16073
 import { logEvent } from "./lib/run-log.ts";
 import { appendSocialPosts, readSocialPublished, RESUME_SKIP_STATUSES, type PostEntry } from "./lib/social-published-store.ts";
 import {
@@ -99,6 +101,8 @@ export interface TikTokPrepResult {
   use_melhor?: UseMelhorDispatchSummary;
   /** Desvios do vertical no TikTok e avisos (também no stderr). */
   notes?: string[];
+  /** #16073: preflight de status.buffer.com (só aviso, fail-soft); ausente com `--no-status-check` ou canal desligado. */
+  buffer_status?: BufferStatusPreflight;
 }
 
 function readJson(path: string): unknown {
@@ -291,7 +295,7 @@ export function prepTikTokPosts(
   return { enabled: true, channel_id: channelId, published_path: publishedPath, posts, skipped, use_melhor: useMelhor, ...(notes.length ? { notes } : {}) };
 }
 
-function main() {
+async function main() {
   const { values } = parseArgs(process.argv.slice(2));
   const editionDirArg = values["edition-dir"];
   if (!editionDirArg) {
@@ -300,6 +304,16 @@ function main() {
   }
   try {
     const result = prepTikTokPosts(resolve(ROOT, editionDirArg), { skipExisting: !process.argv.includes("--no-skip-existing") });
+    // #16073: preflight só aviso. Só roda com posts a agendar; nunca bloqueia nem muda `posts`.
+    if (result.enabled && result.posts.length > 0 && !process.argv.includes("--no-status-check")) {
+      const status = await checkBufferStatus();
+      result.buffer_status = status;
+      if (!status.checked) console.error(`[prep-tiktok] status.buffer.com não consultado (${status.reason}); seguindo sem o aviso (#16073)`);
+      else if (status.warning) {
+        (result.notes ??= []).push(status.warning);
+        console.error(`[prep-tiktok] ${status.warning}`);
+      }
+    }
     console.log(JSON.stringify(result, null, 2));
   } catch (e) {
     console.error(`ERROR: ${(e as Error).message}`);
@@ -308,5 +322,8 @@ function main() {
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  main().catch((e) => {
+    console.error(`ERROR: ${(e as Error).message}`);
+    process.exit(1);
+  });
 }

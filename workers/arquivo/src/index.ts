@@ -594,7 +594,8 @@ async function writeRootCache(kv: KVNamespace | undefined, html: string): Promis
   }
 }
 
-export default {
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+export default withPageUsage("arquivo", {
   // `env = {}` (default, não obrigatório): `test/arquivo-render.test.ts`
   // chama `worker.fetch(new Request(...))` com 1 argumento só (Env não
   // existia antes do #4902) — default vazio preserva isso sem exigir que
@@ -770,4 +771,4 @@ export default {
       return errorPage();
     }
   },
-};
+});

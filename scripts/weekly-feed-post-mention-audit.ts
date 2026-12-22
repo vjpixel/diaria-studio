@@ -29,7 +29,9 @@
  *
  * Exit: 0 menção confirmada (ou o texto não pede menção) · 1 argumento ou
  * arquivo inválido · 2 menção não confirmada (mensagem no stderr diz o que o
- * editor tem de fazer).
+ * editor tem de fazer). #16099: o JSON gravado leva `origin` (`dialog` do
+ * `--snippet`, `published` do `--post-snippet`), que a trava do `--record` lê;
+ * `incomplete` (diálogo, texto ainda incompleto) é exit 2 de "siga lendo".
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -72,6 +74,8 @@ export function parseDomJson(raw: string): FeedMentionDom {
   if (typeof o.text !== "string") throw new MentionAuditInputError("--dom-json sem o campo `text` (string).");
   return {
     text: o.text,
+    // #16099: origem gravada pelo snippet; sem ela (JSON antigo ou à mão) vale `dialog`, o lado conservador.
+    origin: o.origin === "published" ? "published" : "dialog",
     anchors: Array.isArray(o.anchors) ? (o.anchors as FeedMentionDom["anchors"]) : [],
     mentions: Array.isArray(o.mentions) ? (o.mentions as FeedMentionDom["mentions"]) : [],
   };
@@ -139,7 +143,8 @@ function main(): void {
     }
     const audit = runMentionAudit({ cycleDir, domJsonPath: resolve(domJson!), target, now: new Date() });
     const complete = audit.textComplete === undefined ? "" : ` (texto completo: ${audit.textComplete ? "sim" : "não"})`;
-    process.stderr.write(`${LOG_PREFIX} ${audit.status}: ${audit.message}${complete}\n`);
+    const origem = audit.origin === "published" ? " (origem: post publicado)" : " (origem: diálogo)";
+    process.stderr.write(`${LOG_PREFIX} ${audit.status}: ${audit.message}${complete}${origem}\n`);
     process.exit(audit.ok ? 0 : 2);
   } catch (e) {
     process.stderr.write(`${LOG_PREFIX} ${(e as Error).message}\n`);

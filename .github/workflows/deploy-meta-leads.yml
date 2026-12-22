@@ -37,6 +37,7 @@ on:
       # test/workers-deploy-workflow-coverage.test.ts.
       - 'scripts/lib/shared/kit-signup-origin.ts'
       - 'scripts/lib/shared/meta-graph.ts' # #14124
+      - 'scripts/lib/shared/page-usage.ts'
   workflow_dispatch:
 
 concurrency:

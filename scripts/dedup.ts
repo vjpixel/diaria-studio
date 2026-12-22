@@ -75,6 +75,7 @@ import {
   extractPastTitlesWithEdition,
   extractPastEditionArticleTitlesWithEdition,
   extractPastEditionArticleTitleByUrl,
+  extractPastEditionArticleSummaries,
   extractDestaqueUpgradeEligibleUrls,
   extractPastPublicationsWithinDays,
   extractPublishedUrlsBeforeWindow,
@@ -95,6 +96,7 @@ import { unionNewsletterMentions } from "./lib/newsletter-mention-bonus.ts"; // 
 // newsletter_extracted já enriquecido (título real) deve poder clusterizar.
 import { isNonDescriptiveTitle } from "./lib/placeholder-title-guard.ts"; // #10929
 import { findSameEvent, minDistanceByTitle, STRONG_CONCEPT_MAX_DISTANCE_DAYS } from "./lib/event-dedup.ts";
+import { findSameFact } from "./lib/fact-signature.ts";
 import { extractBeehiivArchiveUrlsBeforeWindow } from "./lib/beehiiv-archive-urls.ts"; // #15183
 import { extractPastOfficialLaunches, findLaunchCoverage, type PastOfficialLaunch } from "./lib/launch-coverage-dedup.ts"; // #15260
 import { extractEditorRejectedItems, type EditorRejectedItem } from "./lib/editor-rejected-items.ts";
@@ -235,6 +237,10 @@ export function dedup(
   // remoção a lançamento recente. Vazio (default, callers legados) = pass off.
   pastOfficialLaunches: PastOfficialLaunch[] = [],
   currentAammdd?: string,
+  // #16030: título passado → resumo (de 01-approved.json das edições recentes).
+  // Alimenta o sinal entidade + valor do Pass-1f (mesmo fato PT×EN sem token
+  // em comum no título). Vazio (default, callers legados) = sinal desligado.
+  pastArticleSummaries: Map<string, string> = new Map(),
 ): {
   kept: Article[];
   removed: RemovedEntry[];
@@ -699,12 +705,39 @@ export function dedup(
       const eventEntries = selfTitles.size > 0
         ? pastEventEntries.filter((e) => !selfTitles.has(normTitle(e.title)))
         : pastEventEntries;
-      const hit = art.title ? findSameEvent(art.title, eventEntries) : null;
+      let hit: { title: string; match: { signal: string; shared: string[]; removable: boolean } } | null =
+        art.title ? findSameEvent(art.title, eventEntries) : null;
+      // #16030: título não casou (ou só casou fraco): mesmo valor monetário +
+      // ≥2 entidades no título+resumo de um item publicado.
+      if ((!hit || !hit.match.removable) && art.title && typeof art.summary === "string" && art.summary.trim() && pastArticleSummaries.size > 0) {
+        // #16054: só REMOVE dentro da janela curta do sinal (C); mais antigo
+        // (ou de distância desconhecida) só sinaliza. Desdobramento semanas
+        // depois repete o valor do acordo ("recebeu US$ 13 bi da Microsoft").
+        const factText = `${art.title}. ${art.summary}`;
+        const withText = (list: typeof eventEntries) =>
+          list.map((e) => {
+            const s = pastArticleSummaries.get(e.title);
+            return { title: e.title, text: s ? `${e.title}. ${s}` : undefined };
+          });
+        const isNear = (e: { distanceDays?: number }) =>
+          typeof e.distanceDays === "number" && Number.isFinite(e.distanceDays) &&
+          e.distanceDays >= 0 && e.distanceDays <= STRONG_CONCEPT_MAX_DISTANCE_DAYS;
+        const near = findSameFact(factText, withText(eventEntries.filter(isNear)));
+        const fact = near ?? (hit ? null : findSameFact(factText, withText(eventEntries)));
+        if (fact) {
+          hit = {
+            title: fact.title,
+            match: { signal: "entity_value", shared: [...fact.match.entities, ...fact.match.values], removable: near !== null },
+          };
+        }
+      }
       if (!hit) {
         afterPass1f.push(weakProductNote ? { ...art, event_dedup_flagged: weakProductNote } : art);
         continue;
       }
-      const note = `same-event (#9249, ${hit.match.signal}: ${hit.match.shared.join(", ")}) com artigo de edição anterior "${hit.title}"`;
+      const note = hit.match.signal === "entity_value"
+        ? `same-fact (#16030, entidade+valor: ${hit.match.shared.join(", ")}${hit.match.removable ? "" : "; fora de ≤" + STRONG_CONCEPT_MAX_DISTANCE_DAYS + " dias úteis, só sinaliza #16054"}) com artigo de edição anterior "${hit.title}"`
+        : `same-event (#9249, ${hit.match.signal}: ${hit.match.shared.join(", ")}) com artigo de edição anterior "${hit.title}"`;
       // #9293: sinal fraco (A2) só marca — remoção apenas em A1/B/C.
       if (art.flag === "editor_submitted" || !hit.match.removable) {
         afterPass1f.push({ ...art, event_dedup_flagged: note });
@@ -1137,6 +1170,8 @@ async function main() {
   // #10641: título real por URL nos pools recentes — substituto de comparação
   // pra artigo que chegou com título placeholder (enrichment falhou).
   const pastArticleTitleByUrl = extractPastEditionArticleTitleByUrl(editionsDir, window, currentAammdd);
+  // #16030: resumo dos mesmos itens publicados, para o sinal entidade + valor.
+  const pastArticleSummaries = extractPastEditionArticleSummaries(editionsDir, window, currentAammdd, publishedUrls);
 
   // #1068: extrair URLs que foram destaques (highlights) em edições passadas.
   // Dedup usa pra permitir promoção secondary→destaque (URL em past mas não
@@ -1276,6 +1311,7 @@ async function main() {
     publishedBeforeWindow,
     pastOfficialLaunches,
     currentAammdd,
+    pastArticleSummaries,
   );
 
   // #13883: o candidato a upgrade (#12193) leva onde já saiu — edição e

@@ -173,7 +173,7 @@ export function apoioGateMagicLink(url: string, mergeTag: string = APOIO_GATE_TO
  *  regra de `classifyRetrospectivaPath`) ou `/manual-de-bolso/...`. As
  *  retrospectivas de cadastro grátis (`/AAAA`, `/aniversarioAAAA`), o índice e
  *  o resto do host ficam de fora: lá o token não muda nada. */
-function isApoioGatedPath(pathname: string): boolean {
+export function isApoioGatedPath(pathname: string): boolean {
   const p = pathname.replace(/^\/+/, "").replace(/\/+$/, "").toLowerCase();
   if (p.startsWith("manual-de-bolso/")) return true;
   const m = /^(\d{2})(\d{2})$/.exec(p);
@@ -194,6 +194,7 @@ function isApoioGatedPath(pathname: string): boolean {
 export function withApoioGateTokenLinks(
   html: string,
   host: string = APOIO_GATE_HOST,
+  mergeTag: string = APOIO_GATE_TOKEN_MERGE_TAG,
 ): { html: string; rewritten: number } {
   let rewritten = 0;
   const hostRe = host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -204,7 +205,7 @@ export function withApoioGateTokenLinks(
     // sobre o `&` cru e devolve no mesmo formato que entrou.
     const escapado = url.includes("&amp;");
     const cru = escapado ? url.replace(/&amp;/g, "&") : url;
-    const magico = apoioGateMagicLink(cru);
+    const magico = apoioGateMagicLink(cru, mergeTag);
     const novo = escapado ? magico.replace(/&/g, "&amp;") : magico;
     if (novo === url) return full;
     rewritten++;

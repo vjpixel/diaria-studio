@@ -192,7 +192,8 @@ export async function handlePut(
   );
 }
 
-export default {
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+export default withPageUsage("draft", {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
@@ -216,4 +217,4 @@ export default {
       },
     );
   },
-};
+});

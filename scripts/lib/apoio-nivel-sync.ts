@@ -251,6 +251,7 @@ export interface ApoioTagDiffResult {
 export function diffApoioTags(
   desired: DesiredApoioLevel[],
   current: ApoioSubscriberSnapshot[],
+  expiredOverrides: readonly ApoioOverrideEntry[] = [],
 ): ApoioTagDiffResult {
   const currentByEmail = new Map<string, ApoioSubscriberSnapshot>();
   for (const s of current) currentByEmail.set(s.email, s);
@@ -297,6 +298,29 @@ export function diffApoioTags(
         toRemove.push(entry);
       }
     }
+  }
+
+  // #16044: override vencido de quem está fora do apoia.se não tem mais entrada
+  // em `desired`, então o loop acima nunca o enxerga. Remove o nível que o
+  // override pôs no Kit, só quando o e-mail não está em `desired` por outra via
+  // (contato do apoia.se, mesmo `sem_dados`, ou outro override vigente) e o
+  // assinante ainda carrega EXATAMENTE o nível do override (um valor diferente
+  // foi posto por outra via, não é nosso para apagar).
+  const desiredEmails = new Set(desired.flatMap((d) => d.emails));
+  const seenExpired = new Set<string>();
+  for (const o of expiredOverrides) {
+    if (seenExpired.has(o.email) || desiredEmails.has(o.email)) continue;
+    seenExpired.add(o.email);
+    const sub = currentByEmail.get(o.email);
+    if (!sub || sub.apoioNivel !== o.nivel) continue;
+    toRemove.push({
+      contactId: `override-expirado:${o.email}`,
+      contactName: o.motivo || o.email,
+      email: sub.email,
+      subscriptionId: sub.subscriptionId,
+      fromLevel: o.nivel,
+      toLevel: null,
+    });
   }
 
   return { toApply, toRemove, unchanged, skippedUnresolved, notSubscribed };
@@ -439,11 +463,9 @@ export function logDiff(diff: ApoioTagDiffResult, removalsBlocked: boolean, logP
   }
 
   log(`${diff.unchanged.length} já convergido(s) (nenhuma ação).`);
-  // #4485 item 3 (follow-up de #4273): "5 apoiadores pagam e não recebem
-  // nada por e-mail" já sai listado acima (notSubscribed) — TODO pro
-  // editor: decidir se isso deveria virar um ALARME (não só um item de
-  // relatório) quando o mesmo contato persiste sem vínculo por várias
-  // rodadas seguidas. Não implementado — é decisão editorial, não técnica.
+  // #16067 item 2: o `notSubscribed` com nível de apoio também vira alarme
+  // diário (`scripts/apoios-diff-alarm.ts`, issue + e-mail próprios), não só
+  // este stderr.
 }
 
 export function logBlastRadiusGuard(guard: BlastRadiusGuardResult, logPrefix = DEFAULT_LOG_PREFIX): void {
@@ -490,8 +512,10 @@ export function computeAlarmDiffInput(args: {
   pastSnapshots: readonly ApoioMonthSnapshot[];
   currentMonth: string;
   dataError: string | null;
+  /** Overrides vencidos (#16044): a remoção deles entra no diff do alarme. */
+  expiredOverrides?: readonly ApoioOverrideEntry[];
 }): { diff: ApoioTagDiffResult; input: DiffAlarmInput; guardWarnings: DiffAlarmGuardWarnings } {
-  const diff = diffApoioTags(args.desired, [...args.current]);
+  const diff = diffApoioTags(args.desired, [...args.current], args.expiredOverrides);
   const summarize = (e: ApoioTagDiffEntry) => ({ email: e.email, contactName: e.contactName, fromLevel: e.fromLevel, toLevel: e.toLevel });
   const blast = evaluateBlastRadiusGuard(diff.toRemove.length, args.current, false);
   const partial = shouldBlockRemovals(args.dataError, diff, false, {

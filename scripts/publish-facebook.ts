@@ -1201,7 +1201,7 @@ async function main(): Promise<number | void> {
       // resolveCarouselImageUrls (mesmo helper que o Instagram já usa).
       const isUm = d === "um" && !!umPost?.ok; // #9568
       const carouselImageUrls =
-        isUm && umPost?.ok ? umPost.carouselUrls : resolveCarouselImageUrls(publicImages.images, d);
+        isUm && umPost?.ok ? umPost.carouselUrls : resolveCarouselImageUrls(publicImages.images, d, { ctaNetwork: "facebook" }); // #16031: CTA aponta para a legenda
 
       // Card 4:5 (1080x1350, título embutido) — mesmo critério do Instagram.
       // #12226: sem fallback pro 1:1 (deixou de ser gerado); ausente falha alto.

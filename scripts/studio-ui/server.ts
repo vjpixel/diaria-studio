@@ -396,6 +396,7 @@ import { watchStudioSource, type StudioSourceChange, type StudioSourceWatchHandl
 // #5894: sendJson + readRequestBody extraídos pra http-utils.ts; handlers de
 // Caixas extraídos pra routes/boxes.ts — server.ts encolheu de 2389 → ~1700 linhas.
 import { sendJson, readRequestBody } from "./http-utils.ts";
+import { recordPageview } from "../lib/studio-pageviews.ts"; // #15967
 import {
   handleApiBoxesList,
   handleApiBoxGet,
@@ -1556,6 +1557,11 @@ export async function startStudioServer(opts: StudioServerOptions = {}): Promise
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     try {
       const urlPath = (req.url ?? "/").split("?")[0];
+      // #15967/#15998: registra só DEPOIS de a rota resolver (404/405 = rota
+      // inexistente, não conta) e sem await: a escrita é assíncrona e fail-soft.
+      res.once("finish", () => {
+        if (res.statusCode !== 404 && res.statusCode !== 405) void recordPageview(rootDir, urlPath);
+      });
 
       // #3559: exceção estreita ao invariante read-only (ver nota no topo do
       // arquivo) — só estas 3 rotas aceitam método de escrita, e só pra
