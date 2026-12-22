@@ -93,6 +93,8 @@ export function edicoesEnviadas(
   return [...porCiclo.values()].map((x) => x.edicao).sort((a, b) => b.data.localeCompare(a.data));
 }
 
+const PREHEADER = /<div\b[^>]*display:\s*none[^>]*>[\s\S]*?<\/div>/i;
+
 function escHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -123,9 +125,14 @@ export function paginaDoEmail(produto: SemanalProduto, edicao: Pick<SemanalEdica
     : "";
   const pagina = (head + html.slice(html.search(/<body\b/i)))
     .replace(rodape, "")
-    .replace(/<div\b[^>]*display:\s*none[^>]*>[\s\S]*?<\/div>/i, "")
+    .replace(PREHEADER, "")
     .replace(/<h1\b/i, (m) => rotulo + m);
-  if (/display:\s*none/i.test(pagina)) throw new Error("sobrou texto escondido (preheader) no HTML");
+  const antesDoTitulo = html.slice(html.search(/<body\b/i), html.search(/<h1\b/i));
+  const sobra = antesDoTitulo.replace(PREHEADER, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  // Antes do título só cabe o período da semana ("12/dez a 18/dez").
+  if (/display:\s*none/i.test(pagina) || sobra.length > 40 || /exclusivo para apoiadores/i.test(sobra)) {
+    throw new Error("sobrou preheader no HTML");
+  }
   if (/\{\{|\{%/.test(pagina)) throw new Error("sobrou merge tag no HTML");
   return pagina;
 }
@@ -179,7 +186,9 @@ export async function syncSemanaisApoio(
       const enviadas = edicoesEnviadas(produto, broadcasts, (m) => falhou(`${produto}: ${m}`));
       const indexKey = semanalIndexKvKey(produto);
       const raw = await lerKvComRetry(indexKey, deps);
-      const atual = parseSemanalIndex(raw);
+      const atual = parseSemanalIndex(raw, (n) => {
+        throw new Error(`índice ${indexKey} com ${n} item(ns) malformado(s); nada foi regravado`);
+      });
       if (raw && !atual) throw new Error(`índice ${indexKey} ilegível; nada foi regravado`);
       const indice = new Map((atual ?? []).map((e) => [e.ciclo, e]));
       if (enviadas.length === 0 && indice.size > 0) {

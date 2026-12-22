@@ -111,9 +111,13 @@ export interface SemanalEdicao {
 /**
  * Pure: índice do KV, da edição mais recente para a mais antiga. `null` = ausente
  * ou ilegível (o chamador mostra a página sem a lista). Item malformado é
- * descartado sozinho, para uma edição ruim não esconder as outras.
+ * descartado sozinho, para uma edição ruim não esconder as outras, e contado em
+ * `descartados`: a página só avisa no log, o sync se recusa a regravar.
  */
-export function parseSemanalIndex(raw: string | null | undefined): SemanalEdicao[] | null {
+export function parseSemanalIndex(
+  raw: string | null | undefined,
+  descartados: (n: number) => void = () => {},
+): SemanalEdicao[] | null {
   if (!raw) return null;
   let v: unknown;
   try {
@@ -122,8 +126,7 @@ export function parseSemanalIndex(raw: string | null | undefined): SemanalEdicao
     return null;
   }
   if (!Array.isArray(v)) return null;
-  return v
-    .filter(
+  const ok = v.filter(
       (e): e is SemanalEdicao =>
         !!e &&
         typeof e.data === "string" &&
@@ -132,6 +135,7 @@ export function parseSemanalIndex(raw: string | null | undefined): SemanalEdicao
         e.titulo.trim() !== "" &&
         typeof e.ciclo === "string" &&
         typeof e.broadcastId === "number",
-    )
-    .sort((a, b) => b.data.localeCompare(a.data));
+    );
+  if (ok.length < v.length) descartados(v.length - ok.length);
+  return ok.sort((a, b) => b.data.localeCompare(a.data));
 }

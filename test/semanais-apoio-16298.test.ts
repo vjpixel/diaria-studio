@@ -100,7 +100,10 @@ describe("#16298 — página a partir do e-mail", () => {
   it("recusa HTML sem o rodapé esperado ou com merge tag no corpo", () => {
     const e = { data: "261219", titulo: "x" };
     assert.throws(() => paginaDoEmail("atualiza-ai", e, "<body><h1>x</h1></body>"), /rodapé/);
-    assert.throws(() => paginaDoEmail("atualiza-ai", e, EMAIL.replace("<p>Corpo", '<span style="display: none">oculto</span><p>Corpo')), /escondido/);
+    assert.throws(() => paginaDoEmail("atualiza-ai", e, EMAIL.replace("<p>Corpo", '<span style="display: none">oculto</span><p>Corpo')), /preheader/);
+    for (const p of ['<div style="visibility:hidden">Exclusivo para apoiadores</div>', '<div style="display:none">a<div>b</div>Exclusivo para apoiadores</div>']) {
+      assert.throws(() => paginaDoEmail("atualiza-ai", e, EMAIL.replace(/<div style="display:none[^>]*>[^<]*<\/div>/, p)), /preheader/);
+    }
     assert.throws(() => paginaDoEmail("atualiza-ai", e, EMAIL.replace("Corpo", "{{ subscriber.email_address }}")), /merge tag/);
   });
 });
@@ -118,6 +121,10 @@ describe("#16298 — sincronização", () => {
     assert.deepEqual(await syncSemanaisApoio({ push: true }, d), { novas: 1, falhas: 1 });
     assert.equal(kv.get("semanal:atualiza-ai:index"), "{");
     assert.ok(logs.some((l) => /ilegível/.test(l)));
+    const parcial = JSON.stringify([{ data: "261219" }, ...JSON.parse(INDICE(1))]);
+    kv.set("semanal:atualiza-ai:index", parcial);
+    assert.equal((await syncSemanaisApoio({ push: true }, d)).falhas, 1);
+    assert.equal(kv.get("semanal:atualiza-ai:index"), parcial, "item malformado não some numa regravação");
   });
 
   it("Kit vazio com índice cheio, status ausente e duas edições na mesma data são falhas", async () => {
@@ -300,6 +307,6 @@ describe("grupo da Sala do Núcleo", () => {
       const h = await abrir(ESCRITA, "patrono", c);
       assert.ok(h.includes("Sala do Núcleo") && !h.includes("Entrar no grupo"));
     }
-    assert.equal(grupoNucleoUrl(` ${CONVITE}\n`), CONVITE);
+    assert.equal(grupoNucleoUrl(` ${CONVITE}?mode=ac_t\n`), CONVITE);
   });
 });

@@ -239,7 +239,8 @@ export const GRUPO_NUCLEO_KV_KEY = "apoiador:grupo-nucleo";
 
 /** Pure: só um convite do WhatsApp vira link; qualquer outro valor, `null`. */
 export function grupoNucleoUrl(raw: string | null | undefined): string | null {
-  const v = (raw ?? "").trim();
+  // O app copia o convite com `?mode=...`: a query não faz falta.
+  const v = (raw ?? "").trim().split("?")[0];
   return /^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9]+$/.test(v) ? v : null;
 }
 
@@ -272,7 +273,8 @@ async function lerSemanais(env: Env, nivel: ApoioNivel | null): Promise<Semanais
       if (!produto) return;
       try {
         const raw = await kv.get(semanalIndexKvKey(produto));
-        const indice = parseSemanalIndex(raw);
+        const indice = parseSemanalIndex(raw, (n) =>
+          console.error(`[apoiador] índice de ${produto}: ${n} item(ns) malformado(s) fora da lista`));
         if (indice) out[produto] = indice;
         else console.error(`[apoiador] índice de ${produto} ${raw ? "ilegível" : "ausente"}`);
       } catch (e) {
