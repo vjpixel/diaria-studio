@@ -500,7 +500,7 @@ const realReportIo: ReportIo = {
 export function writePreservedSectionToReport(
   reportPath: string,
   triageOutput: string | null,
-  opts: { nowIso: string; warning?: string },
+  opts: { nowIso: string; warning?: string; extra?: string },
   io: ReportIo = realReportIo,
 ): { ok: boolean; message: string } {
   try {
@@ -508,7 +508,7 @@ export function writePreservedSectionToReport(
       return { ok: false, message: `relatório ${reportPath} não existe; seção de preservados não gravada` };
     }
     const before = io.read(reportPath);
-    const after = upsertPreservedSection(before, buildPreservedSection(triageOutput, opts.nowIso, opts.warning));
+    const after = upsertPreservedSection(before, buildPreservedSection(triageOutput, opts.nowIso, opts.warning, opts.extra));
     if (after !== before) io.write(reportPath, after);
     return { ok: true, message: `seção "Worktrees preservados" gravada em ${reportPath}` };
   } catch (e) {
@@ -550,7 +550,7 @@ export function runTriageWithReport(
     const r = writePreservedSectionToReport(
       reportPath,
       code === 0 ? [captured.join("\n"), extraOutput ?? ""].join("\n").trimEnd() : null,
-      { nowIso: new Date(deps.nowMs).toISOString(), warning },
+      { nowIso: new Date(deps.nowMs).toISOString(), warning, extra: extraOutput },
       io,
     );
     deps.log(r.ok ? `[triage-preserved-worktrees] ${r.message}.` : `[triage-preserved-worktrees] aviso: ${r.message}.`);

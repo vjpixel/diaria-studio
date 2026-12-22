@@ -301,12 +301,14 @@ export const PRESERVED_SECTION_HEADING = "## Worktrees preservados";
  * falhou), uma linha de aviso entra no lugar da tabela: a seção existe de
  * qualquer jeito, e o leitor sabe que a triagem rodou e não deu.
  */
-export function buildPreservedSection(triageOutput: string | null, nowIso: string, warning?: string): string {
+export function buildPreservedSection(triageOutput: string | null, nowIso: string, warning?: string, extra?: string): string {
   const lines = [PRESERVED_SECTION_START, PRESERVED_SECTION_HEADING, ""];
   lines.push(`Gerado em ${nowIso} por \`scripts/cleanup-merged-worktrees.ts --report\` (#15651), triagem somente leitura (#12374).`);
   lines.push("");
   if (warning !== undefined || triageOutput === null) {
     lines.push(`Aviso: ${warning ?? "a triagem dos preservados não produziu saída"}.`);
+    // #16107: a tabela dos travados que o cleanup preservou não depende da triagem.
+    if (extra !== undefined && extra.trim() !== "") lines.push(extra.trimEnd());
   } else {
     const body = triageOutput
       .split("\n")
