@@ -11,6 +11,7 @@ import { resolve, basename } from "node:path";
 import { detectBoxSelectionConfigDrift, formatBoxSelectionDrift } from "../../box-selection-drift.ts"; // #9253
 import { aammddToIsoDate, readSnippetExpiry } from "../../shared/snippet-header.ts"; // #10174
 import { readSnippetFileRaw } from "../../shared/snippet-loader.ts"; // #10174
+import { isRetrospectivaBoxBlockedForEdition, RETROSPECTIVA_BOX_FILENAME, RETROSPECTIVA_BOX_LAST_DAY } from "../../shared/retrospectiva-box-window.ts"; // #16106
 import { findRawHtmlTag } from "../../shared/non-box-snippets.ts"; // #12202
 import { findPrivateClaudeLink } from "../../shared/private-claude-link.ts"; // #14825
 import type { InvariantViolation } from "../types.ts";
@@ -494,4 +495,72 @@ export function checkBoxDivulgacaoExpiry(
     }
   }
   return violations;
+}
+
+/**
+ * #16106: a caixa da Retrospectiva do Mês (`retrospectiva-apoiadores.md`) não
+ * pode estar numa edição com dia > 15. Na 261222 a caixa de novembro saiu
+ * porque o pin do slot 2 não tem prazo. A seleção (`resolveBoxesForEdition`)
+ * já barra a caixa nesse período; este check é a rede do gate: acusa a caixa
+ * PRESENTE nos slots 0/1/2 do `02-reviewed.md` (ou `_internal/02-draft.md`),
+ * seja ela aplicada por `apply-box-slot.ts --allow-expired`, colada à mão ou
+ * vinda de um stitch antigo. O arquivo vem de `box-selection.json` (slots 1/2)
+ * ou de `boxes_divulgacao.slot0`, casando o texto do box com o snippet.
+ *
+ * Warning, como o resto da família (o editor decide no gate). `rootDir` só
+ * pra fixture de teste.
+ */
+export function checkBoxRetrospectivaAfterDay15(
+  editionDir: string,
+  rootDir: string = ROOT,
+): InvariantViolation[] {
+  const aammdd = basename(editionDir);
+  const editionIso = aammddToIsoDate(aammdd);
+  if (!editionIso || !isRetrospectivaBoxBlockedForEdition(RETROSPECTIVA_BOX_FILENAME, editionIso)) return [];
+  const mdPath = [resolve(editionDir, "02-reviewed.md"), resolve(editionDir, "_internal", "02-draft.md")].find((p) =>
+    existsSync(p),
+  );
+  if (!mdPath) return [];
+  let md = "";
+  try {
+    md = readFileSync(mdPath, "utf8");
+  } catch {
+    return [];
+  }
+  const slots: Array<{ n: 0 | 1 | 2; text: string | null }> = [
+    { n: 0, text: extractBoxDivulgacao0(md) },
+    { n: 1, text: extractBoxDivulgacao1(md) },
+    { n: 2, text: extractBoxDivulgacao2(md) },
+  ];
+  const violations: InvariantViolation[] = [];
+  for (const { n, text } of slots) {
+    if (!text) continue;
+    // Slot 0 nunca entra na rotação (sem box-selection.json): a caixa é a do config.
+    const file = n === 0 ? readBoxSlot0File(rootDir) : readBoxSelectionFileForSlot(editionDir, n, text, rootDir);
+    if (file !== RETROSPECTIVA_BOX_FILENAME) continue;
+    violations.push({
+      rule: "box-retrospectiva-apos-dia-15",
+      message:
+        `A caixa da Retrospectiva (\`${RETROSPECTIVA_BOX_FILENAME}\`) está NA EDIÇÃO (box do slot ${n} em ` +
+        `${basename(mdPath)}), mas a edição ${editionIso} tem dia > ${RETROSPECTIVA_BOX_LAST_DAY}: a Retrospectiva só ` +
+        `sai até o dia ${RETROSPECTIVA_BOX_LAST_DAY} do mês (pedido do editor, 22/12/2026). ` +
+        `Fix: trocar a caixa (\`npx tsx scripts/apply-box-slot.ts --edition ${aammdd} --slot ${n} --file X.md\`) ` +
+        `ou remover o box do 02-reviewed.md.`,
+      source_issue: "#16106",
+      severity: "warning",
+      file: basename(mdPath),
+    });
+  }
+  return violations;
+}
+
+/** `boxes_divulgacao.slot0` do config (slot 0 não passa pela seleção). Ilegível → null. */
+function readBoxSlot0File(rootDir: string): string | null {
+  try {
+    const raw = JSON.parse(readFileSync(resolve(rootDir, "platform.config.json"), "utf8"));
+    const f = raw?.boxes_divulgacao?.slot0;
+    return typeof f === "string" && f ? f : null;
+  } catch {
+    return null;
+  }
 }

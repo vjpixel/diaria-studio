@@ -2,20 +2,23 @@
  * test/box-scheduled-pin-slot1-15551.test.ts (#15551)
  *
  * O rodízio quiz/aula da #15184 foi configurado no slot 0 (caixa da
- * introdução), mas o editor pediu o SLOT 1 (depois do D1). Regressão: com o
- * `platform.config.json` REAL (scheduled_pins + boxes_divulgacao +
- * pinned_slots), o resolver das edições 261215, 261216 e 261217 devolve a
- * caixa do rodízio no slot 1 e nada no slot 0; o slot 2 segue pinado na caixa
- * do config, sem colidir com o rodízio.
+ * introdução), mas o editor pediu o SLOT 1 (depois do D1). Regressão: com um
+ * config de FIXTURE (as mesmas scheduled_pins + boxes_divulgacao +
+ * pinned_slots que o `platform.config.json` teve na janela), o resolver das
+ * edições 261215, 261216 e 261217 devolve a caixa do rodízio no slot 1 e nada
+ * no slot 0; o slot 2 segue pinado na caixa do config, sem colidir com o
+ * rodízio.
+ *
+ * #16115: a janela venceu em 17/12 e as entradas saíram do config real; o teste
+ * não lê mais o `platform.config.json` nem o snippet da aula em `data/`.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadBoxesDivulgacaoAutoConfig, resolveBoxesForEdition } from "../scripts/select-boxes-by-clicks.ts";
 
-const REPO_CONFIG = join(import.meta.dirname, "..", "platform.config.json");
 const QUIZ = "quiz-nivel-claude.md";
 const AULA = "aula-delegue-claude-1712.md";
 
@@ -26,7 +29,24 @@ interface BoxesCfg {
   slot3: string | null;
 }
 
-const realBoxes = (JSON.parse(readFileSync(REPO_CONFIG, "utf8")) as { boxes_divulgacao: BoxesCfg }).boxes_divulgacao;
+/** Fixture: o config da janela do rodízio (#15184/#15551). Slot 2 pinado, como estava. */
+const FIXTURE_CONFIG = {
+  boxes_divulgacao: {
+    slot0: "",
+    slot1: "amazon-loja-divulgacao.md",
+    slot2: "livros-divulgacao.md",
+    slot3: null,
+  } as BoxesCfg,
+  boxes_divulgacao_auto: {
+    enabled: true,
+    pinned_slots: [2],
+    scheduled_pins: [
+      { slot: 1, files: [QUIZ, AULA], from: "2026-12-10", until: "2026-12-16" },
+      { slot: 1, file: AULA, from: "2026-12-17", until: "2026-12-17" },
+    ],
+  },
+};
+const realBoxes = FIXTURE_CONFIG.boxes_divulgacao;
 
 function writeSnippet(dir: string, file: string, nome: string, url: string, extraHeader = ""): void {
   writeFileSync(join(dir, file), `<!--\nnome: ${nome}\n${extraHeader}-->\n\n**${nome}**\n\nTexto.\n\n[Link](${url})\n`);
@@ -38,6 +58,8 @@ function resolve(aammdd: string) {
   const postsDir = join(dir, "posts");
   const snippetsDir = join(dir, "snippets");
   for (const d of [editionsDir, postsDir, snippetsDir]) mkdirSync(d, { recursive: true });
+  const configPath = join(dir, "platform.config.json");
+  writeFileSync(configPath, JSON.stringify(FIXTURE_CONFIG));
   try {
     writeSnippet(snippetsDir, QUIZ, "Quiz", "https://diar.ia.br/quiz/nivel-ia", "evento: delegue-claude\nexpires: 2026-12-17\n");
     writeSnippet(snippetsDir, AULA, "Aula", "https://diar.ia.br/evento/delegueclaude", "evento: delegue-claude\nexpires: 2026-12-17\n");
@@ -48,7 +70,7 @@ function resolve(aammdd: string) {
     return resolveBoxesForEdition({
       aammdd,
       boxesCfg: realBoxes,
-      autoCfg: loadBoxesDivulgacaoAutoConfig(REPO_CONFIG),
+      autoCfg: loadBoxesDivulgacaoAutoConfig(configPath),
       editionsDir,
       postsDir,
       snippetsDir,
@@ -59,7 +81,7 @@ function resolve(aammdd: string) {
   }
 }
 
-describe("#15551 — rodízio quiz/aula no slot 1 (config real)", () => {
+describe("#15551 — rodízio quiz/aula no slot 1 (config de fixture)", () => {
   const expected: Record<string, string> = { "261215": AULA, "261216": QUIZ, "261217": AULA };
   for (const [aammdd, file] of Object.entries(expected)) {
     it(`${aammdd}: slot 1 = ${file}, slot 0 vazio, slot 2 sem a caixa do rodízio`, () => {
