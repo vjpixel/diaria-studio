@@ -11,7 +11,7 @@
  *   LINKEDIN_PAGE_CLIENT_ID       opcional; default 77tlvy0623oq84
  *
  * Grava, SEM nunca imprimir valor, no Doppler e no `.env` local:
- *   LINKEDIN_ACCESS_TOKEN       token w_organization_social (60 dias, sem refresh)
+ *   LINKEDIN_ACCESS_TOKEN       token w_organization_social (60 dias; refresh_token indefinido, ver abaixo)
  *   LINKEDIN_AUTHOR_URN         urn:li:organization:{id} (via organizationAcls)
  *   LINKEDIN_TOKEN_EXPIRES_AT   ISO — o `doppler-token-expiry-alarm` vigia todo *_EXPIRES_AT
  *
@@ -20,8 +20,9 @@
  *
  * O Worker `linkedin-cron` não lê o Doppler: o script também sobe o token e o
  * URN com `wrangler secret put` e confere com `wrangler secret list` (#8816,
- * #16112). Sem refresh programático: a doc do LinkedIn reserva `refresh_token`
- * a parceiros MDP aprovados. `--skip-worker` pula esse passo.
+ * #16112). Refresh programático é INDEFINIDO pela doc (vale para parceiros MDP
+ * aprovados; nada diz se este app conta): o script imprime se a troca trouxe
+ * `refresh_token`, sem gravar nem mostrar o valor. `--skip-worker` pula o Worker.
  *
  * Uso:  npx tsx scripts/linkedin-page-oauth.ts [--org urn:li:organization:{id}]
  */
@@ -35,7 +36,7 @@ import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { defaultDopplerSet, persistSecrets } from "./lib/secret-persist.ts";
-import { makeWorkerSecretList, makeWorkerSecretPut, makeWranglerRun, persistWorkerSecrets, type WorkerSecretList, type WorkerSecretPut } from "./lib/linkedin-page-worker-secrets.ts";
+import { describeRefreshToken, makeWorkerSecretList, makeWorkerSecretPut, makeWranglerRun, persistWorkerSecrets, type WorkerSecretList, type WorkerSecretPut } from "./lib/linkedin-page-worker-secrets.ts";
 import { waitForCode } from "./lib/oauth-local-redirect.ts";
 import { buildAuthorizeUrl, computeExpiresAt, defaultLinkedInApiVersion, exchangeCodeForToken } from "./lib/linkedin-personal.ts";
 import {
@@ -155,6 +156,7 @@ async function main(): Promise<number> {
   const expiresAt = computeExpiresAt(new Date(), token.expiresInSec).toISOString();
 
   console.log(`✔ Token obtido (valor nunca impresso). Página: ${picked.urn}. Escopos: ${token.scope}. Expira em ${expiresAt}.`);
+  console.log(describeRefreshToken(token));
   return persistEverywhere({
     secrets: {
       [LINKEDIN_PAGE_ENV.accessToken]: token.accessToken,

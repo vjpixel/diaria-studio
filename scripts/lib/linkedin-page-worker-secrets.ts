@@ -7,11 +7,14 @@
  * grava Doppler + `.env` e Worker, cada destino independente do outro, e
  * confere no fim que o Worker tem os dois secrets (`wrangler secret list`).
  *
- * Refresh programático NÃO é opção: a doc do LinkedIn ("Refresh Tokens with
+ * Refresh programático: INDEFINIDO. A doc do LinkedIn ("Refresh Tokens with
  * OAuth 2.0", learn.microsoft.com/linkedin/shared/authentication/programmatic-refresh-tokens)
- * diz que vale "for all approved Marketing Developer Platform (MDP) partners";
- * o app da página (Community Management API) não recebe `refresh_token`
- * na troca do código (conferido em 22/12/2026).
+ * reserva o refresh a "approved Marketing Developer Platform (MDP) partners" e
+ * diz que, se o app for autorizado, a troca do código devolve `refresh_token` e
+ * `refresh_token_expires_in`. Nenhuma página diz se um app com Community
+ * Management API conta como MDP, e a ausência nunca foi observada. Por isso o
+ * `linkedin-page-oauth.ts` reporta, a cada renovação, se o campo veio
+ * (`describeRefreshToken`), sem persistir nem imprimir o valor.
  *
  * Tudo injetável (spawn); o valor do secret vai pelo stdin, nunca na linha de comando.
  */
@@ -98,4 +101,16 @@ export function persistWorkerSecrets(args: {
   if (listed.ok) res.missing = WORKER_SECRET_NAMES.filter((n) => !listed.names.includes(n));
   else res.verifyError = listed.error;
   return { ...res, ok: res.failed.length === 0 && !res.verifyError && res.missing.length === 0 };
+}
+
+/** Linha para o editor: o refresh veio na troca do código? Nunca contém o valor (#16112). */
+export function describeRefreshToken(t: { hasRefreshToken?: boolean; refreshTokenExpiresInSec?: number }): string {
+  if (!t.hasRefreshToken) {
+    return "ℹ A troca do código NÃO trouxe refresh_token: segue a renovação manual a cada 60 dias.";
+  }
+  const dias = t.refreshTokenExpiresInSec === undefined ? null : Math.floor(t.refreshTokenExpiresInSec / 86400);
+  return (
+    `ℹ A troca do código TROUXE refresh_token (valor não gravado nem impresso; validade ${dias === null ? "não informada" : `${dias} dia(s)`}). ` +
+    "Dá para automatizar a renovação: abra uma issue para isso."
+  );
 }

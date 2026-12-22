@@ -7,6 +7,8 @@ import {
   persistWorkerSecrets,
   type WranglerRun,
 } from "../scripts/lib/linkedin-page-worker-secrets.ts";
+import { exchangeCodeForToken, type FetchFn } from "../scripts/lib/linkedin-personal.ts";
+import { describeRefreshToken } from "../scripts/lib/linkedin-page-worker-secrets.ts";
 import { persistEverywhere } from "../scripts/linkedin-page-oauth.ts";
 import { evaluateDopplerExpiries } from "../scripts/doppler-token-expiry-alarm.ts";
 
@@ -141,5 +143,35 @@ describe("alarme de vencimento traz o comando exato (#16112)", () => {
   it("outro campo segue com o texto genérico", () => {
     const f = evaluateDopplerExpiries({ FOO_EXPIRES_AT: "2026-12-30T00:00:00Z" }, new Date("2026-12-22T00:00:00Z"));
     assert.doesNotMatch(f[0].body, /linkedin-page-oauth/);
+  });
+});
+
+describe("refresh_token na troca do código: só presença e validade, nunca o valor (#16112)", () => {
+  const exchange = (body: unknown) => {
+    const f: FetchFn = async () => new Response(JSON.stringify(body), { status: 200 });
+    return exchangeCodeForToken(f, { code: "c", clientId: "i", clientSecret: "s", requiredScope: "w_organization_social" });
+  };
+  const base = { access_token: "AT-secreto", expires_in: 5184000, scope: "w_organization_social" };
+
+  it("veio: registra presença e validade, e a mensagem sugere abrir issue sem o valor", async () => {
+    const t = await exchange({ ...base, refresh_token: "RT-secreto", refresh_token_expires_in: 31536000 });
+    assert.equal(t.hasRefreshToken, true);
+    assert.equal(t.refreshTokenExpiresInSec, 31536000);
+    assert.ok(!JSON.stringify(t).includes("RT-secreto"));
+    const msg = describeRefreshToken(t);
+    assert.match(msg, /TROUXE refresh_token/);
+    assert.match(msg, /365 dia/);
+    assert.match(msg, /abra uma issue/);
+    assert.ok(!msg.includes("RT-secreto"));
+  });
+
+  it("não veio: mensagem diz que segue manual", async () => {
+    const t = await exchange(base);
+    assert.equal(t.hasRefreshToken, false);
+    assert.match(describeRefreshToken(t), /NÃO trouxe refresh_token/);
+  });
+
+  it("veio sem validade: diz que não foi informada", () => {
+    assert.match(describeRefreshToken({ hasRefreshToken: true }), /não informada/);
   });
 });
