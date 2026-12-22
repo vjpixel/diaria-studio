@@ -31,13 +31,9 @@
 import { spawnSync } from "node:child_process";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { isTrustedCommentAuthor } from "./lib/trusted-comment-author.ts";
+import { COMMENTS_JQ, parseCommentLines, type ThreadComment } from "./lib/issue-comments.ts";
 
-export interface ThreadComment {
-  author: string;
-  authorAssociation: string;
-  createdAt: string;
-  body: string;
-}
+export { COMMENTS_JQ, parseCommentLines, type ThreadComment };
 
 export interface IssueThread {
   number: number;
@@ -60,10 +56,6 @@ export function issueApiPath(issue: number, repo?: string): string {
   if (repo !== undefined && !REPO_RE.test(repo)) throw new Error(`--repo inválido: ${repo} (esperado owner/name)`);
   return `repos/${repo ?? "{owner}/{repo}"}/issues/${issue}`;
 }
-
-/** jq que reduz cada comentário a uma linha JSON compacta (uma por comentário, todas as páginas). */
-export const COMMENTS_JQ =
-  ".[] | {author: (.user.login // \"\"), authorAssociation: (.author_association // \"\"), createdAt: (.created_at // \"\"), body: (.body // \"\")}";
 
 /** Argumentos do `gh` para as duas leituras. Nunca `issue view`: é ele que pede `projectCards`. */
 export function buildGhArgs(issue: number, repo?: string): { issue: string[]; comments: string[] } {
@@ -97,23 +89,6 @@ export function parseIssuePayload(stdout: string): Omit<IssueThread, "comments">
     labels,
     body: str(raw.body),
   };
-}
-
-/** Parse da saída do `--paginate --jq COMMENTS_JQ`: uma linha JSON por comentário. Lança em linha inválida. */
-export function parseCommentLines(stdout: string): ThreadComment[] {
-  return stdout
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0)
-    .map((l) => {
-      const c = JSON.parse(l) as Record<string, unknown>;
-      return {
-        author: str(c.author),
-        authorAssociation: str(c.authorAssociation),
-        createdAt: str(c.createdAt),
-        body: str(c.body),
-      };
-    });
 }
 
 export function defaultGhRunner(cwd?: string): GhRunner {

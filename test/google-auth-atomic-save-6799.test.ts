@@ -29,6 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   getAccessToken,
+  tokenCachePath,
   CREDENTIALS_PATH_TEST_OVERRIDE_ENV,
   type GoogleCredentials,
 } from "../scripts/google-auth.ts";
@@ -83,8 +84,10 @@ describe("saveCredentials (via refreshAccessToken) — escrita atômica (#6799)"
     // mistura de bytes de duas escritas.
     const raw = readFileSync(credsPath, "utf8");
     const parsed = JSON.parse(raw) as GoogleCredentials;
-    assert.equal(parsed.access_token, "new-token");
-    assert.equal(parsed.refresh_token, "test-refresh-token"); // preservado do spread
+    assert.equal(parsed.refresh_token, "test-refresh-token");
+    // #16190: o access token novo vai para o cache local, não para o arquivo.
+    assert.equal(parsed.access_token, "old-token");
+    assert.equal((JSON.parse(readFileSync(tokenCachePath(), "utf8")) as { access_token: string }).access_token, "new-token");
   });
 
   it("após o refresh, nenhum arquivo temporário fica pra trás (rename atômico completou + cleanup rodou)", async () => {
@@ -102,25 +105,28 @@ describe("saveCredentials (via refreshAccessToken) — escrita atômica (#6799)"
     const entries = readdirSync(tmpDir);
     const tmpLeftovers = entries.filter((f) => f.includes(".tmp-"));
     assert.deepEqual(tmpLeftovers, [], `arquivo(s) temporário(s) não limpo(s): ${tmpLeftovers.join(", ")}`);
-    assert.deepEqual(entries, ["credentials.json"]);
+    // #16190: o cache local fica ao lado do arquivo falso só no teste.
+    assert.deepEqual(entries.sort(), ["credentials.json", "credentials.json.token-cache.json"]);
   });
 
-  it("REGRESSÃO (#6799): duas escritas sequenciais nunca produzem um arquivo com conteúdo de AMBAS concatenado", async () => {
+  it("REGRESSÃO (#6799): a escrita do arquivo compartilhado (refresh token novo) nunca produz conteúdo de AMBAS as versões concatenado", async () => {
     // Não reproduz a race em si (não-determinística), mas prova o invariante
     // que a torna impossível: cada `saveCredentials` sempre RESULTA em um
     // único documento JSON completo, nunca um append/mistura do anterior.
+    // Desde o #16190 o arquivo só é regravado quando o Google devolve um
+    // refresh token novo, então é esse o caminho exercitado aqui.
     writeCreds({ expiry_ms: Date.now() - 1000, access_token: "token-v1" });
 
     let callCount = 0;
     globalThis.fetch = (async () => {
       callCount += 1;
       return new Response(
-        JSON.stringify({ access_token: `token-v${callCount + 1}`, expires_in: 3600 }),
+        JSON.stringify({ access_token: `token-v${callCount + 1}`, refresh_token: `refresh-v${callCount + 1}`, expires_in: 3600 }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
     }) as typeof fetch;
 
-    await getAccessToken(); // expira de novo pra forçar 2º refresh
+    await getAccessToken();
     writeCreds({ expiry_ms: Date.now() - 1000, access_token: "token-v2", refresh_token: "test-refresh-token" });
     await getAccessToken();
 
@@ -132,5 +138,6 @@ describe("saveCredentials (via refreshAccessToken) — escrita atômica (#6799)"
     const parsed = JSON.parse(raw);
     assert.equal(typeof parsed, "object");
     assert.equal(Array.isArray(parsed), false);
+    assert.equal(parsed.refresh_token, "refresh-v3");
   });
 });

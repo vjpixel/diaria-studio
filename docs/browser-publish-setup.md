@@ -23,7 +23,7 @@ O Chrome nunca é pré-requisito da Etapa 5/6: sem ele, a única coisa que muda 
 | Prévia local do digest mensal | `/diaria-mensal` | Abrir a prévia no navegador à mão |
 | Etapas de vídeo que só o YouTube Studio web aceita (comentário fixado, tela final, capa do Short) | `/diaria-publica` e `reference/vertical-depois-do-stage6.md` | Fazer no Studio à mão |
 
-**Regra do teste pela UI do Kit (#10410):** o `ui_test_url` é o broadcast REAL da edição, com a audiência de produção. Só três cliques são permitidos: Preview, Send test email, Send preview. Clicar em Send, Schedule, Continue ou Publish manda (ou agenda) a edição para a base inteira, sem volta. Tela inesperada = parar e usar o fallback `--send-test`.
+**Regra do teste pela UI do Kit (#10410):** o `ui_test_url` é o broadcast REAL da edição, com a audiência de produção. Só três cliques são permitidos: Preview, Send test email, Send preview. Clicar em Send, Schedule, Continue ou Publish manda (ou agenda) a edição para a base inteira, sem volta. Tela inesperada = parar e usar o fallback `--send-test`. Antes de abrir o `ui_test_url`, conferir que a conta ativa do Kit no Chrome é a da diária, não a dos cursos (#16118): o rascunho de uma conta dá 404 na outra. 404 com a conta certa também cai no `--send-test`.
 
 Automação de site de terceiro pelo Chrome segue a regra de ToS do `CLAUDE.md`: só em conta em que o editor está logado, com volume baixo e ação editorial; nunca scraping nem escala.
 

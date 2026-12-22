@@ -50,6 +50,12 @@ export interface AtomicWriteOptions {
    * outputs onde performance importa mais que durability (raro).
    */
   fsync?: boolean;
+  /**
+   * Permissão do arquivo criado (ex.: `0o600` para token, #16190). O temp é
+   * criado já com ela, então nunca existe uma janela legível por outros
+   * usuários. Ausente: o default do `writeFileSync` (0666 menos a umask).
+   */
+  mode?: number;
 }
 
 /**
@@ -77,9 +83,9 @@ export function writeFileAtomic(
 
   try {
     if (typeof content === "string") {
-      writeFileSync(tmpPath, content, { encoding });
+      writeFileSync(tmpPath, content, { encoding, ...(opts.mode !== undefined ? { mode: opts.mode } : {}) });
     } else {
-      writeFileSync(tmpPath, content);
+      writeFileSync(tmpPath, content, opts.mode !== undefined ? { mode: opts.mode } : undefined);
     }
 
     if (wantFsync) {
