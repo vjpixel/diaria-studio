@@ -390,6 +390,9 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   );
   const ambiguous = r.ambiguous;
   writeFileSync(OUT, r.html, "utf8");
+  // #16198: relink zerado vira aviso em stderr (stdout e exit code seguem como estavam).
+  const health = relinkHealthWarning(r, r.resolverNotes);
+  if (health) console.error(`aviso: ${health}`);
 
   console.log(`entrada : ${IN}`);
   console.log(`saída   : ${OUT}`);

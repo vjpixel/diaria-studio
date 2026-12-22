@@ -57,7 +57,7 @@ import {
   APOIADORES_KIT_UTM_PROFILE,
 } from "./lib/mensal/monthly-apoiadores-kit-render.ts";
 import { parseEiaLegend, captionForGenerator } from "./lib/mensal/monthly-render.ts";
-import { relinkMonthlyEditionHtml } from "./monthly-relink-to-diaria.ts"; // #4048 (mesmo relink dos demais canais)
+import { relinkMonthlyEditionHtml, relinkHealthWarning } from "./monthly-relink-to-diaria.ts"; // #4048 (mesmo relink dos demais canais), #16198
 import { isMainModule } from "./lib/cli-args.ts";
 import { parseMonthlyCycleArg, cycleToYymm, monthlyDir as resolveMonthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { readPublicImages, missingImageKeys } from "./lib/mensal/monthly-public-images.ts"; // #14049
@@ -86,18 +86,32 @@ export function readApoiadoresEiaCredit(monthlyDir: string): string | undefined 
   return existsSync(eiaMdPath) ? parseEiaLegend(readFileSync(eiaMdPath, "utf8")) : undefined;
 }
 
+/** #16198: avisos de relink zerado já impressos neste processo (dedupe artigo/trecho). */
+const relinkHealthEmitted = new Set<string>();
+
 /**
  * #4048: mesmo pós-processo dos demais canais — reescreve destaques pra
  * apontar pra edição diária de origem, com sourceOverride pra não vazar
  * utm_source=clarice nesta variante. Fail-soft: sem raw-destaques.json, o
  * HTML original segue intacto. Exportada para a página web (#9496).
  */
-export function relinkApoiadoresKitHtml(html: string, monthlyDir: string, logLabel = ""): string {
+export function relinkApoiadoresKitHtml(html: string, monthlyDir: string, logLabel = "", root: string = ROOT): string {
   try {
-    const relinked = relinkMonthlyEditionHtml(html, monthlyDir, ROOT, undefined, APOIADORES_KIT_UTM_PROFILE.source);
+    const relinked = relinkMonthlyEditionHtml(html, monthlyDir, root, undefined, APOIADORES_KIT_UTM_PROFILE.source);
     console.error(
       `${logLabel}Relink pra edição diária (#4048): ${relinked.relinked} reescritos, ${relinked.servico} mantidos (serviço), ${relinked.naoMapeado} sem mapeamento`,
     );
+    // #16198: relink zerado (ou quase) com destaque mapeável. Só stderr: quem lê o
+    // stdout do render não muda. Dedupe por diretório+mensagem: a página web monta
+    // artigo e trecho (duas chamadas, mesmo ciclo) e o aviso sai uma vez só.
+    const health = relinkHealthWarning(relinked, relinked.resolverNotes ?? []);
+    if (health) {
+      const key = `${monthlyDir}|${health}`;
+      if (!relinkHealthEmitted.has(key)) {
+        relinkHealthEmitted.add(key);
+        console.error(`${logLabel}aviso: ${health}`);
+      }
+    }
     if (relinked.ambiguous.length) {
       console.error(
         `${logLabel}aviso: ${relinked.ambiguous.length} URL(s) de destaque aparecem em MAIS DE UMA edição — o relink usou a primeira; confira se é a citada no texto:`,
