@@ -104,7 +104,8 @@ import {
   writeRetrospectivaDivulgacaoState,
 } from "./lib/mensal/retrospectiva-divulgacao.ts";
 
-export const RETROSPECTIVA_BOX_FILENAME = "retrospectiva-apoiadores.md";
+import { RETROSPECTIVA_BOX_FILENAME } from "./lib/shared/retrospectiva-box-window.ts"; // #16106
+export { RETROSPECTIVA_BOX_FILENAME };
 /** Slot fixo — decisão do editor (#9474): o mesmo do Artigo Especial. */
 export const RETROSPECTIVA_BOX_SLOT = 2;
 
@@ -258,6 +259,11 @@ export function isIsoCalendarDate(s: string): boolean {
  * Pura (#13924): validade default do box — último dia do mês de ENVIO do
  * ciclo `{YYMM}-{MM}` (ver docstring do arquivo). Data de calendário, sem
  * fuso: `expires` é comparado à data da edição (AAMMDD, já em BRT).
+ *
+ * #16106: o `expires:` NÃO é mais o único limite. A seleção
+ * (`select-boxes-by-clicks.ts`) barra a caixa da Retrospectiva nas edições com
+ * dia > 15 (`RETROSPECTIVA_BOX_LAST_DAY`), mesmo pinada e com este `expires:`
+ * mais largo — o header segue como teto do mês, a regra do dia 15 vive no código.
  */
 export function defaultRetrospectivaExpires(cycle: string): string {
   const { year, month } = cycleSendYearMonth(cycle);

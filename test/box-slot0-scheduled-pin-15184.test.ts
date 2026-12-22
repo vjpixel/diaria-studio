@@ -11,9 +11,13 @@
  *      (a mais clicada do histórico) não sai no slot 1/2 da mesma edição;
  *   3. slot 0 cede quando a mesma caixa já ocupa um slot fixo (auto desligada);
  *   4. caixa vencida pelo `expires:` não sai no slot 0;
- *   5. o `platform.config.json` REAL: quiz ou aula em 261210..261216, aula em
- *      261217, nada em 261209 e 261218 — no SLOT 1 desde o #15551 (o pedido
- *      do slot 0 saiu errado); o mecanismo de slot 0 (itens 1-4) segue valendo.
+ *   5. um config de FIXTURE com as entradas que o `platform.config.json` teve
+ *      na janela: quiz ou aula em 261210..261216, aula em 261217, nada em
+ *      261209 e 261218 — no SLOT 1 desde o #15551 (o pedido do slot 0 saiu
+ *      errado); o mecanismo de slot 0 (itens 1-4) segue valendo.
+ *
+ * #16115: as entradas venceram em 17/12 e saíram do config real; o item 5 não
+ * lê mais o `platform.config.json` nem o snippet da aula em `data/`.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -28,7 +32,6 @@ import {
   type ScheduledBoxPin,
 } from "../scripts/select-boxes-by-clicks.ts";
 
-const REPO_CONFIG = join(import.meta.dirname, "..", "platform.config.json");
 const QUIZ = "quiz-nivel-claude.md";
 const AULA = "aula-delegue-claude-1712.md";
 
@@ -199,9 +202,24 @@ describe("#15184 — resolver com pin no slot 0", () => {
   });
 });
 
-describe("#15184 — platform.config.json real (slot corrigido para 1 no #15551)", () => {
+describe("#15184 — config de fixture com as entradas da janela (slot corrigido para 1 no #15551)", () => {
   it("quiz ou aula no slot 1 de 261210 a 261216, aula em 261217, nada fora, nunca no slot 0", () => {
-    const pins = loadBoxesDivulgacaoAutoConfig(REPO_CONFIG).scheduledPins ?? [];
+    const dir = mkdtempSync(join(tmpdir(), "box-slot0-cfg-15184-"));
+    const configPath = join(dir, "platform.config.json");
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        boxes_divulgacao_auto: {
+          enabled: true,
+          scheduled_pins: [
+            { slot: 1, files: [QUIZ, AULA], from: "2026-12-10", until: "2026-12-16" },
+            { slot: 1, file: AULA, from: "2026-12-17", until: "2026-12-17" },
+          ],
+        },
+      }),
+    );
+    const pins = loadBoxesDivulgacaoAutoConfig(configPath).scheduledPins ?? [];
+    rmSync(dir, { recursive: true, force: true });
     for (let d = 10; d <= 17; d++) {
       assert.equal(activeScheduledPins(pins, `2026-12-${d}`).get(0), undefined, `2026-12-${d}: slot 0`);
     }
