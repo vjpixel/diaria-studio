@@ -126,9 +126,13 @@ export interface CropPair {
  * imagem: ... SEM Noite Estrelada") mesmo quando o TEXTO do prompt não
  * mencionava a obra nem o motivo visual (`lint-image-prompt.ts` só analisa
  * o prompt, nunca a imagem gerada — #4201 cobriu só esse lado). Um mesmo
- * (destaque, ratio) pode ter até 2 entries: uma `"crop"` e uma `"estilo"`.
+ *
+ * `"conteudo"` (#16256): problema no que a imagem mostra (leitura sensível,
+ * anatomia ou objeto quebrado). Só aviso, nunca regenera sozinho.
+ *
+ * Um mesmo (destaque, ratio) pode ter 1 entry de cada categoria.
  */
-export type CropReviewCategory = "crop" | "estilo";
+export type CropReviewCategory = "crop" | "estilo" | "conteudo";
 
 export interface CropReviewEntry {
   destaque: DestaqueId;
@@ -248,7 +252,10 @@ export function normalizeCropReviewResult(raw: unknown, edition: string): CropRe
       ratio: r.ratio as CropReviewRatio,
       status: r.status as CropReviewStatus,
       // categoria ausente/inválida → "crop" (retrocompatível com output pré-#8989).
-      categoria: r.categoria === "estilo" ? ("estilo" as const) : ("crop" as const),
+      categoria:
+        r.categoria === "estilo" || r.categoria === "conteudo"
+          ? (r.categoria as CropReviewCategory)
+          : ("crop" as const),
       motivo: typeof r.motivo === "string" ? r.motivo : undefined,
       sugestao: typeof r.sugestao === "string" ? r.sugestao : undefined,
       // #10312: preservado pra que o plano de regeneração (que relê o arquivo
@@ -310,7 +317,8 @@ export function cropReviewStampVariant(
   ratio: CropReviewRatio,
   categoria: CropReviewCategory | undefined,
 ): CropReviewImageVariant | null {
-  if (categoria !== "estilo" || ratio !== "4x5") return null;
+  // #16256: "conteudo" também julga a arte, não o título sobreposto.
+  if ((categoria !== "estilo" && categoria !== "conteudo") || ratio !== "4x5") return null;
   return CROP_REVIEW_IMAGE_VARIANTS.find((v) => existsSync(join(editionDir, `04-${destaque}-${v}.jpg`))) ?? null;
 }
 
@@ -866,11 +874,14 @@ export function formatGateSummary(result: CropReviewResult): string {
     // Estrelada na imagem gerada), distinto de "crop" (sujeito perdido no
     // recorte). Ícone e rótulo diferentes pra o editor não confundir os dois.
     const isEstilo = r.categoria === "estilo";
-    const icone = isEstilo ? "🌀" : "⚠️"; // #9041: sem espaço à direita — o template já separa
-    const rotulo = isEstilo ? " [estilo — Noite Estrelada]" : "";
+    const isConteudo = r.categoria === "conteudo"; // #16256
+    const icone = isEstilo ? "🌀" : isConteudo ? "👁️" : "⚠️"; // #9041: sem espaço à direita — o template já separa
+    const rotulo = isEstilo ? " [estilo — Noite Estrelada]" : isConteudo ? " [conteúdo da imagem]" : "";
     const motivoDefault = isEstilo
       ? "padrão de espiral/redemoinho detectado na imagem gerada, estilo Noite Estrelada"
-      : "crop pode ter perdido o sentido da imagem original";
+      : isConteudo
+        ? "conteúdo da imagem pede conferência (leitura sensível, anatomia ou objeto quebrado)"
+        : "crop pode ter perdido o sentido da imagem original";
     lines.push(
       `  ${icone} ${r.destaque.toUpperCase()} (${r.ratio})${rotulo} — ${r.motivo ?? motivoDefault}`,
     );

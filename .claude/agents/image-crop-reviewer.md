@@ -70,6 +70,16 @@ Se detectar o padrão: adicionar (ou, se já existe um item `warn` de crop para 
 
 Se não detectar: não adicionar nenhum item de categoria `"estilo"` para esse (destaque, ratio) — omitir é o comportamento correto, não emitir um `ok` redundante (diferente do Caso A/B de crop, que sempre emite 1 item `ok`/`warn` por par).
 
+### Caso D — problema de conteúdo da imagem (#16256)
+
+Ao olhar as mesmas imagens, se algo no que elas MOSTRAM pedir a atenção do editor, registre no JSON (só no texto da resposta, a observação se perde):
+
+- leitura sensível (ex.: corda em laço que parece forca, gesto ou objeto que sugere violência);
+- anatomia quebrada (mão que termina no punho, membro a mais ou a menos, rosto deformado);
+- objeto quebrado (tripé sem pernas, peça solta no ar).
+
+Adicionar um item com `status: "warn"`, `categoria: "conteudo"`, o `destaque` e o `ratio` do par, `motivo` (1 frase dizendo o quê e onde) e, se óbvia, `sugestao`. É item ADICIONAL, como o de estilo: sem problema, não emitir nada dessa categoria. O mesmo problema visível nos dois ratios vira um item só. É só aviso: nunca dispara regeneração.
+
 ## Output
 
 Gravar em `{out_path}`:
@@ -103,20 +113,27 @@ Gravar em `{out_path}`:
       "categoria": "estilo",
       "motivo": "Céu ao fundo tem espiral concêntrica em azul/amarelo, estilo Noite Estrelada.",
       "sugestao": "Regenerar a imagem-fonte com fundo liso/plano em vez de \"dissolvido em pinceladas\"."
+    },
+    {
+      "destaque": "d1",
+      "ratio": "4x5",
+      "status": "warn",
+      "categoria": "conteudo",
+      "motivo": "O homem de casaco segura uma corda escura em laço, que pode ser lida como uma forca."
     }
   ]
 }
 ```
 
-Um item de `categoria: "crop"` (default, quando `categoria` é omitida) por (destaque, ratio) em `pairs`, na mesma ordem — nunca omitir um item do input. Sempre incluir `ratio` no output — quando um destaque tem os dois formatos, `results` terá 2 entries com o mesmo `destaque` e `ratio` diferente (não colapsar). Itens de `categoria: "estilo"` são ADICIONAIS (ver Caso C) — só aparecem quando o padrão de espiral é detectado, nunca como `ok` explícito.
+Um item de `categoria: "crop"` (default, quando `categoria` é omitida) por (destaque, ratio) em `pairs`, na mesma ordem — nunca omitir um item do input. Sempre incluir `ratio` no output — quando um destaque tem os dois formatos, `results` terá 2 entries com o mesmo `destaque` e `ratio` diferente (não colapsar). Itens de `categoria: "estilo"` (Caso C) e `categoria: "conteudo"` (Caso D) são ADICIONAIS — só aparecem quando há o problema, nunca como `ok` explícito.
 
 ## Regras
 
-- **Você só julga.** Nunca regenere uma imagem nem trave o pipeline por conta própria. Quem age é o orchestrator: crop vira warning no gate da Etapa 4; estilo dispara 1 regeneração automática do destaque no Stage 3 (`run-image-crop-reviewer.ts --estilo-regen-plan`) e, se o padrão persistir, vira erro `image-starry-night-detected` no gate (#10312).
+- **Você só julga.** Nunca regenere uma imagem nem trave o pipeline por conta própria. Quem age é o orchestrator: crop e conteúdo viram warning no gate da Etapa 4; estilo dispara 1 regeneração automática do destaque no Stage 3 (`run-image-crop-reviewer.ts --estilo-regen-plan`) e, se o padrão persistir, vira erro `image-starry-night-detected` no gate (#10312).
 - **Conservadorismo na direção contrária ao fact-checker**: aqui o viés correto é reportar `warn` sempre que houver dúvida real sobre perda de sentido (crop) ou padrão proibido (estilo) — falso-negativo (deixar passar um crop ruim, ou uma espiral) é o modo de falha que este revisor existe para pegar; falso-positivo de crop é apenas ruído no gate que o editor descarta em segundos olhando a imagem. No estilo, falso-positivo custa uma regeneração (2 chamadas ao gerador) e, se repetir, um erro que o editor desmarca — ainda barato perto de publicar uma Noite Estrelada, mas reporte só quando o padrão estiver de fato visível (critério da lista de sinais acima).
 - **Não inventar problema onde não há.** Se o crop preserva o sujeito e a composição, classificar `ok` sem inventar `motivo`. Se não há espiral/redemoinho reconhecível, não emitir item de `categoria: "estilo"`.
 - **1 motivo por item, curto** (1 frase). O editor já vai ver as imagens no preview do gate — não precisa de um parágrafo, precisa saber ONDE olhar.
 
 ## Status de integração (#4223, #8989)
 
-Wiring completo desde #4223: `discoverCropPairs`, `normalizeCropReviewResult` e `formatGateSummary` (`scripts/run-image-crop-reviewer.ts`) descobrem, validam e formatam pares 2:1 (era 1:1 até o #12226) E 4:5 (campo `ratio` em `CropPair`/`CropReviewEntry`), e `orchestrator-stage-3.md` §"Revisor de crop de imagem" dispatcha este subagente com o array `pairs` combinando os dois ratios numa única chamada. Desde #8989, `CropReviewEntry` também carrega `categoria?: "crop" | "estilo"` (default `"crop"`) e `formatGateSummary` exibe achados de estilo com ícone/rótulo próprios (🌀, distinto do ⚠️ de crop). Ver `test/run-image-crop-reviewer.test.ts` para a cobertura de regressão.
+Wiring completo desde #4223: `discoverCropPairs`, `normalizeCropReviewResult` e `formatGateSummary` (`scripts/run-image-crop-reviewer.ts`) descobrem, validam e formatam pares 2:1 (era 1:1 até o #12226) E 4:5 (campo `ratio` em `CropPair`/`CropReviewEntry`), e `orchestrator-stage-3.md` §"Revisor de crop de imagem" dispatcha este subagente com o array `pairs` combinando os dois ratios numa única chamada. Desde #8989, `CropReviewEntry` também carrega `categoria?: "crop" | "estilo" | "conteudo"` (default `"crop"`; `"conteudo"` desde #16256) e `formatGateSummary` exibe achados de estilo com ícone/rótulo próprios (🌀, distinto do ⚠️ de crop). Ver `test/run-image-crop-reviewer.test.ts` para a cobertura de regressão.
