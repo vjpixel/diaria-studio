@@ -90,6 +90,7 @@ function deps(opts: { partialLast: boolean; ageDays?: number; cache?: { value: u
     },
     rolloutPaused: () => false,
     transactionalOnSendDay: async () => 0,
+    apoiadores: () => "sem-protecao",
     getApoioNivel: async () => null,
     isBrevoBlacklisted: async () => false,
     ingestBrevo: async () => {},

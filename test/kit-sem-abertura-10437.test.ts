@@ -224,6 +224,7 @@ function fakeDeps(overrides: Partial<KitSemAberturaDeps> = {}) {
     },
     rolloutPaused: () => false,
     transactionalOnSendDay: async () => 0,
+    apoiadores: () => "sem-protecao",
     getApoioNivel: async () => null,
     isBrevoBlacklisted: async () => false,
     ingestBrevo: async (email) => {
@@ -258,6 +259,7 @@ function throwingDeps(): KitSemAberturaDeps {
     writeStore: boom,
     rolloutPaused: boom,
     transactionalOnSendDay: boom,
+    apoiadores: () => "sem-protecao",
     getApoioNivel: boom,
     isBrevoBlacklisted: boom,
     ingestBrevo: boom,

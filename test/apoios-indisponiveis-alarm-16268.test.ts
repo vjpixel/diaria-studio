@@ -42,7 +42,7 @@ function setup(ghFails = false) {
   const statePath = join(root, "estado.json");
   const rodar = (a: ApoiadoresAtivos, iso: string) =>
     reconciliarAlarmeApoios(a, { rootDir: root, log: (m) => logs.push(m), now: at(iso), run, statePath });
-  const verbos = () => calls.map((c) => c[1]).filter((v) => ["create", "close", "reopen"].includes(v!));
+  const verbos = () => calls.map((c) => c[1]).filter((v) => ["create", "close", "reopen", "comment"].includes(v!));
   return { rodar, calls, verbos, logs, statePath };
 }
 
@@ -74,6 +74,21 @@ describe("alarme de apoios indisponíveis (#16268)", () => {
     assert.deepEqual(s.verbos(), ["create", "close"]);
     s.rodar(FALHA, "2026-12-14T08:30:00Z");
     assert.deepEqual(s.verbos(), ["create", "close", "reopen"]);
+  });
+
+  it("motivo que muda com a issue aberta comenta uma vez; o mesmo motivo não repete", () => {
+    const s = setup();
+    const outra: ApoiadoresAtivos = { ok: false, reason: "leitura dos apoios falhou (ENOENT)" };
+    s.rodar(FALHA, "2026-12-10T08:30:00Z");
+    s.rodar(FALHA, "2026-12-11T08:30:00Z");
+    s.rodar(FALHA, "2026-12-11T08:31:00Z");
+    assert.deepEqual(s.verbos(), ["create"]);
+    s.rodar(outra, "2026-12-12T08:30:00Z");
+    assert.deepEqual(s.verbos(), ["create", "comment"]);
+    const comment = s.calls.find((c) => c[1] === "comment")!;
+    assert.match(comment.join("\n"), /leitura dos apoios falhou/);
+    s.rodar(outra, "2026-12-13T08:30:00Z");
+    assert.deepEqual(s.verbos(), ["create", "comment"]);
   });
 
   it("gh fora do ar não lança; a rodada seguinte tenta de novo", () => {

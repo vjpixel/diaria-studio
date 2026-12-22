@@ -189,6 +189,7 @@ function orphanDeps(overrides: Partial<KitSemAberturaDeps>) {
     },
     rolloutPaused: () => false,
     transactionalOnSendDay: async () => 0,
+    apoiadores: () => "sem-protecao",
     getApoioNivel: async () => null,
     isBrevoBlacklisted: async () => true,
     ingestBrevo: async (email) => {

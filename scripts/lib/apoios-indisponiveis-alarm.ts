@@ -60,6 +60,8 @@ function finding(reason: string, since: string): AlarmFinding {
     priority: "P2",
     labels: ["bug"],
     title: "Limpeza de inativos suspensa: apoios indisponíveis (#16268)",
+    // Motivo que muda com a issue aberta vira comentário, não reuse mudo.
+    contentSignature: motivoPublico(reason),
     body:
       `Desde ${since} as limpezas por inatividade não removem ninguém (#16244): os apoios estão indisponíveis.\n\n` +
       `Motivo: ${motivoPublico(reason)}\n\n` +

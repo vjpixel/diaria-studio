@@ -60,6 +60,7 @@ function deps(opts: {
     },
     rolloutPaused: () => false,
     transactionalOnSendDay: async () => 0,
+    apoiadores: () => "sem-protecao",
     getApoioNivel: async (id) => (opts.apoiadores?.has(id) ? "amigo" : null),
     isBrevoBlacklisted: async (email) => {
       calls.push(`check:${email}`);
