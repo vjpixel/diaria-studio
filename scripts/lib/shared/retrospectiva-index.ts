@@ -15,9 +15,9 @@
  * Antes daqui a lista vivia só em `PATHS_COM_TRECHO`
  * (`workers/retrospectiva/src/index.ts`) e alimentava só o sitemap. Agora a
  * MESMA lista alimenta o sitemap, o índice `retrospectiva.diar.ia.br/`, a nav
- * "Outras retrospectivas" de cada trecho público e o bloco de retrospectivas
- * na raiz de `arquivo.diar.ia.br`. Acrescentar uma retrospectiva aqui a
- * publica nos quatro lugares de uma vez; não há segunda lista pra esquecer
+ * "Outras retrospectivas" de cada trecho público, o bloco de retrospectivas na
+ * raiz de `arquivo.diar.ia.br` e a página do apoiador. Acrescentar uma
+ * retrospectiva aqui a publica nos cinco lugares de uma vez; não há segunda lista pra esquecer
  * (`test/retrospectiva-index-12032.test.ts` trava isso).
  *
  * Por que uma lista e não `ARTICLES.list()` no KV: mesmo racional que o
@@ -28,7 +28,7 @@
  * deliberados.
  *
  * Módulo PURO e worker-safe (sem I/O, sem import de Node): é importado pelos
- * Workers `retrospectiva` e `arquivo`.
+ * Workers `retrospectiva`, `arquivo` e `apoiador`.
  */
 import { classifyRetrospectivaPath } from "./retrospectiva-path.ts";
 

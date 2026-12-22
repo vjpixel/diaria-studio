@@ -88,7 +88,10 @@ export function avisoManualForaDaLista(
   if (faltas.length === 0) return null;
   return (
     `o guia ${aamm} falta em ${faltas.join(" e ")} (scripts/lib/shared/manual-de-bolso.ts): ` +
-    "não aparece direito na página do apoiador. Acrescente por PR."
+    (publicados.includes(aamm)
+      ? "aparece na página do apoiador só com o mês, sem o tema. "
+      : "não aparece na página do apoiador. ") +
+    "Acrescente por PR."
   );
 }
 

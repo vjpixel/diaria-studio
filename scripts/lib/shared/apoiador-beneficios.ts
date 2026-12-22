@@ -18,12 +18,14 @@
  *
  * Os bônus sem canal de entrega no repo (nome na lista, desconto, Sala do Núcleo,
  * acesso antecipado, sugestão de temas) seguem a página `apoia.se/diaria`, lida em
- * 22/12/2026 (#16286): mudou lá, muda aqui.
+ * 22/12/2026 (#16286): mudou lá, muda aqui. O agradecimento na edição fica fora
+ * de propósito: não está naquela página e é um gesto único, na entrada.
  *
  * O Artigo Especial saiu dos níveis em 01/12/2026 (#14533) e não aparece aqui.
  */
 import type { ApoioNivel } from "./apoio-nivel-types.ts";
 import type { ApoioEmailKind } from "./apoio-preferencias.ts";
+import { CANECA_MESES } from "./apoiador-meses.ts";
 import { MANUAL_DE_BOLSO_PUBLICADOS, MANUAL_DE_BOLSO_TITULOS, manualDeBolsoUrl, parseManualDeBolsoAamm } from "./manual-de-bolso.ts";
 import {
   MESES,
@@ -120,7 +122,7 @@ export const APOIADOR_BENEFICIOS: readonly Beneficio[] = [
   {
     id: "caneca",
     titulo: "Caneca do Núcleo",
-    descricao: "A caneca diar.ia.br, de presente quando você completa 6 meses de apoio no Núcleo.",
+    descricao: `A caneca diar.ia.br, de presente quando você completa ${CANECA_MESES} meses de apoio no Núcleo.`,
     niveis: ["patrono"],
   },
   {

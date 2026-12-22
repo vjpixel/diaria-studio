@@ -421,8 +421,10 @@ foi manual (07/09/2026, #7580).
 `RETROSPECTIVAS_PUBLICADAS` (`scripts/lib/shared/retrospectiva-index.ts`), no
 mesmo PR do Passo 7 (com `--skip box`, PR próprio). A lista alimenta o sitemap,
 o índice, a nav dos trechos e a página do apoiador; o deploy sai no merge. O
-`verify-retrospectiva-page.ts` abaixo avisa enquanto o mês faltar. Não bloqueia
-os passos seguintes.
+`verify-retrospectiva-page.ts` abaixo avisa enquanto o mês faltar no checkout
+local: o aviso some com a edição, antes do merge, então confirmar o PR mergeado.
+Vale também com `--skip pagina` e na retomada com `pagina` ou `box` já `done`.
+Não bloqueia os passos seguintes.
 
 Depois, sempre:
 

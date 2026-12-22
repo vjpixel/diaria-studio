@@ -27,7 +27,7 @@ import {
   avisoRetrospectivaForaDaLista,
 } from "../scripts/lib/shared/retrospectiva-index.ts";
 import { verifyRetrospectivaPage } from "../scripts/verify-retrospectiva-page.ts";
-import { renderApoiadorPage, renderContagem } from "../workers/apoiador/src/pagina.ts";
+import { renderApoiadorPage, renderContagem, renderSecaoBonus } from "../workers/apoiador/src/pagina.ts";
 
 const pagina = (nivel: (typeof APOIADOR_NIVEIS_ORDEM)[number]) =>
   renderApoiadorPage({
@@ -58,6 +58,10 @@ describe("#16286 — retrospectivas publicadas", () => {
     assert.deepEqual(dentro.warnings, []);
     const caida = await verifyRetrospectivaPage("9901-02", { fetchImpl: no(500), readKv });
     assert.deepEqual(caida.warnings, []);
+    const seco = (async () => new Response("<p>paywall</p>", { status: 200 })) as unknown as typeof fetch;
+    const semTrecho = await verifyRetrospectivaPage("9901-02", { fetchImpl: seco, readKv });
+    assert.equal(semTrecho.verdict, "live");
+    assert.ok(!semTrecho.warnings.some((w) => w.includes("RETROSPECTIVAS_PUBLICADAS")), "sem trecho não entra na lista");
     assert.equal(avisoRetrospectivaForaDaLista("2611"), null);
   });
 });
@@ -85,6 +89,11 @@ describe("#16286 — bônus por nível na página", () => {
     }
     assert.match(pagina("amigo"), /Nome na lista de quem apoia/);
     assert.match(pagina("amigo"), /Desconto no curso Conteúdo Autêntico com IA/);
+  });
+
+  it("sem bônus não sai o título da seção", () => {
+    assert.equal(renderSecaoBonus(""), "");
+    assert.match(renderSecaoBonus("<p>x</p>"), /O que você tem/);
   });
 
   it("a Sala do Núcleo aparece só para o Núcleo", () => {

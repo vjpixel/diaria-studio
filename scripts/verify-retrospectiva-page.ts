@@ -38,9 +38,10 @@
  * NENHUM passo de `/diaria-mensal` nem de `/diaria-mensal-apoiadores` publicava
  * a página até aqui. O mecanismo existe e é só KV (sem deploy de Worker):
  * `npx tsx scripts/build-article-page.ts --cycle {ciclo} --push` grava
- * `article:{AAMM}` + `article:{AAMM}:teaser`. Listar o path em
- * `PATHS_COM_TRECHO` (`workers/retrospectiva/src/index.ts`) só serve ao
- * sitemap e exige deploy (CI no merge) — opcional pra a página funcionar.
+ * `article:{AAMM}` + `article:{AAMM}:teaser`. A página funciona sem estar em
+ * `RETROSPECTIVAS_PUBLICADAS` (`scripts/lib/shared/retrospectiva-index.ts`), mas
+ * fica fora do sitemap, do índice e da página do apoiador: com trecho no ar e o
+ * path ausente da lista DESTE checkout, este script avisa (#16286).
  * Este script NUNCA publica: só verifica e aponta o comando.
  *
  * Uso:
@@ -206,7 +207,8 @@ export async function verifyRetrospectivaPage(cycle: string, deps: VerifyDeps): 
 
   const { verdict, reason, warnings } = decidePageVerdict({ httpStatus, publicKind, kvArticle, fetchError, kvError });
   // #16286: página no ar fora da lista não aparece no sitemap, no índice nem na página do apoiador.
-  const foraDaLista = verdict === "not_live" ? null : avisoRetrospectivaForaDaLista(path);
+  // Só com trecho público: a lista é de paths com trecho (paywall seco não entra nela).
+  const foraDaLista = verdict === "not_live" || publicKind !== "teaser" ? null : avisoRetrospectivaForaDaLista(path);
   if (foraDaLista) warnings.push(foraDaLista);
   return { url, httpStatus, publicKind, kvArticle, kvError, verdict, warnings, reason };
 }

@@ -24,7 +24,7 @@ A seção aparece só para quem está no eleitorado da cédula aberta e some qua
 
 ## Meses da Hora Prática e da caneca
 
-Só para o Núcleo e só com o início gravado: `apoiodesde:{sha256(email)}` (valor `AAAA-MM-DD`) no KV `ARTIGOS_APOIO_NIVEL`. `scripts/apoiador-nucleo-desde.ts` (dry-run por padrão, `--push` grava) espalha o `nucleoStartedOn` do `contacts.jsonl` para todos os e-mails de cada contato; só adiciona, nunca apaga, e o prefixo não colide com o `apoio:` que o sync do nível lista e apaga. Meses = meses de calendário completos desde o início; a caneca fecha 6 meses de calendário depois (mesma regra de `nucleoMugDueOn`, travada por teste). Sem início gravado, a página mostra os bônus sem contagem.
+Só para o Núcleo e só com o início gravado: `apoiodesde:{sha256(email)}` (valor `AAAA-MM-DD`) no KV `ARTIGOS_APOIO_NIVEL`. `scripts/apoiador-nucleo-desde.ts` (dry-run por padrão, `--push` grava) espalha o `nucleoStartedOn` do `contacts.jsonl` para todos os e-mails de cada contato; só adiciona, nunca apaga, e o prefixo não colide com o `apoio:` que o sync do nível lista e apaga. Meses = meses de calendário completos desde o início; a caneca fecha 6 meses de calendário depois (mesma regra de `nucleoMugDueOn`, travada por teste). Sem início gravado, a página mostra os bônus sem contagem. No mês de entrada (0 meses completos), sai só a data de início e a data em que os 6 meses se completam.
 
 ## Escolha de e-mails
 
