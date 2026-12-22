@@ -90,7 +90,7 @@ import {
 } from "./lib/inbox-title-resolve.ts";
 // #3920: preserva perdedores de clusters same-story como cluster_sources[] no
 // vencedor mais completo, em vez de descartá-los.
-import { foldCluster, type ClusterArticle } from "./lib/cluster-sources.ts";
+import { foldCluster, promotePrimarySource, type ClusterArticle } from "./lib/cluster-sources.ts";
 import { unionNewsletterMentions } from "./lib/newsletter-mention-bonus.ts"; // #9365
 // #4102 finding 3: checagem por CONTEÚDO do título atual (não por flag) — um
 // newsletter_extracted já enriquecido (título real) deve poder clusterizar.
@@ -259,6 +259,12 @@ export function dedup(
   let pass0Url = 0;
   let pass0MinorRelease = 0;
   for (const art of articles) {
+    // #16222: agregador que já carrega o original em cluster_sources troca de
+    // URL antes do descarte (mutação in-place: o Pass-3 busca por URL em `articles`).
+    promotePrimarySource(
+      art as unknown as ClusterArticle,
+      (u) => !isEditoriallyBlocked(u) && !isUrlBlocked(u),
+    );
     if (isAggregator(art.url)) {
       pushRemoved(removed, art, "agregador/roundup bloqueado (use fonte primária)");
       pass0Rejected++;
