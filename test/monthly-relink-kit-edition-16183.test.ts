@@ -141,6 +141,38 @@ describe("#16183 relinkMonthlyEditionHtml: edição que só existe no Kit", () =
   });
 });
 
+describe("#16183 buildRelinkedContentAliases: notas viram console.warn (promessa do #4405)", () => {
+  const capture = (fn: () => Map<string, string>): { aliases: Map<string, string>; warns: string[] } => {
+    const orig = console.warn;
+    const warns: string[] = [];
+    console.warn = (m: unknown) => { warns.push(String(m)); };
+    try { return { aliases: fn(), warns }; } finally { console.warn = orig; }
+  };
+  it("índice quebrado + registro de página: alias resolvido E warn emitido", () => {
+    const s = setup({ index: "{quebrado" });
+    const { aliases, warns } = capture(() => buildRelinkedContentAliases([SRC], s.dir, s.root));
+    assert.equal(aliases.get(SRC), editionPageUrl(KIT_SLUG));
+    assert.equal(warns.length, 1);
+    assert.match(warns[0], /ilegível/);
+    rmSync(s.root, { recursive: true, force: true });
+  });
+  it("registro de página ilegível: warn (sem índice, o alias fica de fora)", () => {
+    const s = setup({ states: { [KIT_ED]: PAGE_OK } });
+    writeFileSync(join(s.root, "data/editions/2611", KIT_ED, "_internal/site-page-published.json"), "{nao-json");
+    const { aliases, warns } = capture(() => buildRelinkedContentAliases([SRC], s.dir, s.root));
+    assert.equal(aliases.size, 0);
+    assert.match(warns.join(" "), /registro da página.*ilegível/);
+    rmSync(s.root, { recursive: true, force: true });
+  });
+  it("índice ausente: sem warn", () => {
+    const s = setup();
+    const { aliases, warns } = capture(() => buildRelinkedContentAliases([SRC], s.dir, s.root));
+    assert.equal(aliases.size, 1);
+    assert.deepEqual(warns, []);
+    rmSync(s.root, { recursive: true, force: true });
+  });
+});
+
 describe("#16183 relinkHealthWarning", () => {
   it("zerou com destaque mapeável → aviso com as edições", () => {
     const w = relinkHealthWarning({ relinked: 0, semUrlEdicao: 9, edicoesSemUrl: ["261103", "261104"] }, ["índice ausente"]);

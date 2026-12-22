@@ -264,7 +264,11 @@ export function buildLinkSectionMap(
  *
  * Fail-soft em 2 níveis DISTINTOS (achado do review, #4405):
  *   - Arquivo AUSENTE (ciclo sem `raw-destaques.json` ainda, ou clone sem o
- *     cache do Beehiiv) → Map vazio, SILENCIOSO — esperado, não é bug.
+ *     cache do Beehiiv) → Map vazio, SILENCIOSO — esperado, não é bug. O
+ *     índice da Beehiiv ausente já não zera nada (#16183): a URL vem do
+ *     registro da página publicada. Índice PRESENTE mas quebrado, ou registro
+ *     de página ilegível, também NÃO zera mais o mapa (usa a outra fonte), mas
+ *     avisa com `console.warn`.
  *   - Arquivo PRESENTE mas quebrado (JSON malformado, schema mudou,
  *     `raw.destaques`/`idx` não é o shape esperado) → Map vazio TAMBÉM (o
  *     mapa de seção original, sem os aliases, segue funcionando), mas com
@@ -302,13 +306,17 @@ export function buildRelinkedContentAliases(
         `[monthly-link-sections] ${ambiguous.length} URL(s) de Destaque em mais de uma edição — alias de relink usou a 1ª ocorrência (pode apontar pra edição errada): ${ambiguous.map((a) => a.url).join(", ")}`,
       );
     }
-    const { editionUrl } = loadEditionUrlResolver(root, editionToPostId);
+    const { editionUrl, notes } = loadEditionUrlResolver(root, editionToPostId);
 
     for (const url of destaquesUrls) {
       const edition = urlToEdition.get(normUrl(url));
       const base = edition ? editionUrl(edition) : null;
       if (base) aliases.set(url, base);
     }
+    // #16183: índice quebrado / registro de página ilegível não zeram mais o
+    // mapa, mas continuam sinalizados. Depois do loop porque o registro da
+    // página só é lido ao resolver cada edição.
+    for (const n of notes) console.warn(`[monthly-link-sections] ${n} — alias de relink (RC2) segue com a outra fonte`);
   } catch (err) {
     // arquivo PRESENTE mas quebrado — inesperado, sinaliza (ver docstring acima).
     console.warn(
