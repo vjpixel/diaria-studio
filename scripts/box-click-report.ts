@@ -93,6 +93,28 @@ import {
   mergeEditionsByDate,
 } from "./lib/shared/edition-cache-reader.ts";
 
+import {
+  toBaseUrl,
+  loadSnippets,
+  extractEditionBoxUsages,
+  type SnippetInfo,
+  type BoxSlot,
+} from "./lib/box-usage.ts";
+export {
+  extractUrls,
+  toBaseUrl,
+  toFullUrlKey,
+  parseSnippetContent,
+  loadSnippets,
+  matchSnippetForBox,
+  isSnippetCopyFile,
+  extractEditionBoxUsages,
+  type SnippetInfo,
+  type SnippetMatch,
+  type BoxSlot,
+  type BoxUsage,
+} from "./lib/box-usage.ts"; // #16293: movidos
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SNIPPETS_DIR = resolve(ROOT, "data/snippets"); // #5227: migrado de context/snippets/
 const EDITIONS_DIR = resolve(ROOT, "data/editions");
@@ -101,194 +123,6 @@ const POSTS_DIR = DEFAULT_BEEHIIV_POSTS_DIR;
 export const DEFAULT_LAST_N = 20;
 
 // ── Pure helpers ────────────────────────────────────────────────────────
-
-/** Extrai todas as URLs `https?://...` de um texto (balanceando parênteses,
- * mesmo padrão de `URL_WITH_BALANCED_PARENS_RE_PART` — cobre tanto URL nua
- * quanto `[texto](URL)` markdown). */
-export function extractUrls(text: string): string[] {
-  const re = new RegExp(URL_WITH_BALANCED_PARENS_RE_PART, "g");
-  const out: string[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) out.push(m[0]);
-  return out;
-}
-
-/** Remove query string + hash + trailing slash de uma URL — mesma convenção
- * de `baseUrl()`/`matchClick()` em `build-link-ctr.ts`: um clique com
- * variante de query (subscriber id, utm, `?via=diaria`) precisa colapsar pra
- * identidade do link de destino, não pra rows distintas. Entrada inválida
- * (não parseável como URL) devolve como está — defensivo, nunca lança. */
-export function toBaseUrl(raw: string): string {
-  try {
-    const u = new URL(raw);
-    u.search = "";
-    u.hash = "";
-    return u.toString().replace(/\/$/, "");
-  } catch {
-    return raw;
-  }
-}
-
-/** #9131: identidade COMPLETA de uma URL — mantém a query (ao contrário de
- * `toBaseUrl`), mas normaliza o que não muda o destino: hash descartado,
- * parâmetros ordenados, 1 trailing slash do path removida (mesma regra de
- * `toBaseUrl`). Serve só de
- * DESEMPATE quando duas caixas compartilham a mesma base-URL (versões de uma
- * caixa que diferem por `utm_*`). Entrada inválida devolve como está. */
-export function toFullUrlKey(raw: string): string {
-  try {
-    const u = new URL(raw);
-    u.hash = "";
-    u.searchParams.sort();
-    u.pathname = u.pathname.replace(/\/$/, "") || "/";
-    return u.toString();
-  } catch {
-    return raw;
-  }
-}
-
-export interface SnippetInfo {
-  /** Nome do arquivo (ex: `clarice-divulgacao.md`) — chave estável de
-   * agregação (o link é mais confiável que o texto, mas o arquivo é mais
-   * estável ainda — sobrevive a edição de link também, desde que o editor
-   * não troque de arquivo). */
-  file: string;
-  /** `nome:` do header — rótulo humano pro ranking. */
-  nome: string;
-  /** URLs (já em base-url) encontradas no CORPO do snippet (header
-   * de comentário excluído — `stripHeaderBlock`). */
-  urls: string[];
-  /** #9131: URLs COMPLETAS do corpo (query preservada, via `toFullUrlKey`)
-   * — desempate de `matchSnippetForBox` quando >1 snippet compartilha a
-   * base-URL. Opcional por back-compat de fixtures literais; ausente = sem
-   * desempate (1º snippet com a base-URL, comportamento pré-#9131). */
-  fullUrls?: string[];
-  /** `seasonal:` do header — `true` para ofertas pontuais/sazonais
-   * (alta pull) vs `false`/null para boxes permanentes (#6031). */
-  seasonal: boolean | null;
-  /** #9104: audiência da caixa (`audiencia:` do header, ou inferida por
-   * `utm_source` dos links, ou default `"diaria"` — ver
-   * `resolveSnippetAudience`). Opcional só por back-compat de fixtures
-   * literais; ausente = `"diaria"`. */
-  audience?: string;
-  audienceSource?: SnippetAudienceSource;
-  /** #9104: chaves de evento/campanha (`evento:` do header, ou
-   * `utm_campaign` dos links) — ver `extractSnippetEventKeys`. Ausente = `[]`. */
-  eventKeys?: string[];
-  /** #10174: valor CRU de `expires:` do header (`AAAA-MM-DD`, último dia em
-   * que a caixa pode sair), ou `null`. Julgado contra a data da edição por
-   * `evaluateSnippetExpiry` em `resolveBoxesForEdition`. Ausente = sem validade. */
-  expires?: string | null;
-  /** #12202: `runtime: false` no header (documentação/referência). Ausente = `false`. */
-  runtimeExcluded?: boolean;
-  /** #12202: corpo com tag HTML crua (`findRawHtmlTag`) — o render de box
-   * escaparia e o leitor veria as tags como texto. Ausente = `false`. */
-  rawHtmlBody?: boolean;
-  /** #13252: corpo com marcador de template do projeto (`{{OPENING}}`…,
-   * `findTemplatePlaceholder`) — o caminho do box não substitui marcador e o
-   * leitor o veria cru. Ausente = `false`. */
-  templatePlaceholderBody?: boolean;
-}
-
-export function parseSnippetContent(file: string, content: string): SnippetInfo {
-  const nome = parseBoxHeaderField(content, "nome") ?? file.replace(/\.md$/, "");
-  const body = stripHeaderBlock(content);
-  const rawUrls = extractUrls(body);
-  const urls = [...new Set(rawUrls.map(toBaseUrl))];
-  const fullUrls = [...new Set(rawUrls.map(toFullUrlKey))];
-  const seasonal = readSeasonalFlag(content);
-  const { audience, source: audienceSource } = resolveSnippetAudience(content, rawUrls);
-  const eventKeys = extractSnippetEventKeys(content, rawUrls);
-  const expires = parseBoxHeaderField(content, "expires");
-  const runtimeExcluded = isRuntimeExcluded(content);
-  const rawHtmlBody = findRawHtmlTag(body) !== null;
-  const templatePlaceholderBody = findTemplatePlaceholder(body) !== null;
-  return {
-    file,
-    nome,
-    urls,
-    fullUrls,
-    seasonal,
-    audience,
-    audienceSource,
-    eventKeys,
-    expires,
-    runtimeExcluded,
-    rawHtmlBody,
-    templatePlaceholderBody,
-  };
-}
-
-/** Carrega + parseia todos os snippets de `data/snippets/*.md` (#5227,
- * migrado de `context/snippets/`; exclui `README.md` e a subpasta
- * `_arquivo/`). Diretório ausente (sessão cloud, clone fresco sem `data/`) ->
- * `[]`, nunca lança — arquivo ilegível é pulado silenciosamente (não deveria
- * ocorrer em produção). */
-export function loadSnippets(snippetsDir: string = SNIPPETS_DIR): SnippetInfo[] {
-  if (!existsSync(snippetsDir)) return [];
-  return readdirSync(snippetsDir)
-    .filter((f) => f.endsWith(".md") && f !== "README.md")
-    .map((f) => {
-      try {
-        return parseSnippetContent(f, readFileSync(join(snippetsDir, f), "utf8"));
-      } catch {
-        return null;
-      }
-    })
-    .filter((s): s is SnippetInfo => s !== null);
-}
-
-export interface SnippetMatch {
-  snippet: SnippetInfo;
-  /** A URL (bruta, não normalizada) do BOX que efetivamente bateu com o
-   * snippet — não necessariamente a 1ª URL do box (#4354 self-review finding
-   * 1: um box com >1 link pode ter o link de afiliado/tracked em 2º lugar;
-   * usar cegamente `urls[0]` faria o lookup de clique mirar na URL errada,
-   * mesmo com o snippet corretamente identificado). Caller usa ESTA URL, não
-   * `extractUrls(boxText)[0]`, pro lookup de clique. */
-  url: string;
-}
-
-/** Dado o texto de um box já extraído (`extractBoxDivulgacaoN`), acha qual
- * snippet cadastrado corresponde E qual URL do box foi a que bateu — por
- * base-URL, testando cada URL do box em ordem até achar uma que exista em
- * algum snippet cadastrado. `null` quando o box não tem URL, ou nenhuma URL
- * do box corresponde a nenhum snippet (ex: box escrito manualmente, sem vir
- * de um snippet reaproveitável).
- *
- * #9131: quando >1 snippet compartilha a base-URL (versões da mesma caixa que
- * diferem só por `utm_*` — ex. `diaria-imersao1010.md` e
- * `workshop-agente-ia-outubro.md`, ambos em `/evento/agente-ia`), desempata
- * pelo nº de parâmetros de query idênticos (`key=value`) entre a URL do box e
- * a URL do snippet — URL completa idêntica (`toFullUrlKey`) sempre vence, e
- * `utm_source` diferente perde para `utm_source` igual mesmo com
- * `utm_content` compartilhado (diária × Clarice). Empate → prefere o arquivo
- * que não é cópia (`-copia.md`, ver `isSnippetCopyFile`) → 1º na ordem dada.
- * Sem desempate possível numa URL, as URLs seguintes do box ainda são
- * testadas; só no fim cai no 1º candidato da 1ª URL que bateu por base —
- * comportamento pré-#9131. */
-export function matchSnippetForBox(
-  boxText: string,
-  snippets: SnippetInfo[],
-): SnippetMatch | null {
-  let fallback: SnippetMatch | null = null;
-  for (const rawUrl of extractUrls(boxText)) {
-    const baseUrl = toBaseUrl(rawUrl);
-    const candidates = snippets.filter((s) => s.urls.includes(baseUrl));
-    if (candidates.length === 0) continue;
-    if (candidates.length === 1) return { snippet: candidates[0], url: rawUrl };
-    const best = pickBestCandidate(rawUrl, baseUrl, candidates);
-    if (best) return { snippet: best, url: rawUrl };
-    fallback ??= { snippet: candidates[0], url: rawUrl };
-  }
-  return fallback;
-}
-
-/** #9131: `true` para arquivo de cópia solta (`x-copia.md`, `x-cópia-2.md`,
- * `x-copy.md`) — perde o desempate para o original com a mesma URL. */
-export function isSnippetCopyFile(file: string): boolean {
-  return /[-_ ](copia|cópia|copy)(-\d+)?\.md$/i.test(file);
-}
 
 export interface DuplicateSnippetUrl {
   /** URL completa (`toFullUrlKey`, query preservada) compartilhada. */
@@ -322,37 +156,6 @@ export function formatDuplicateSnippetUrlWarnings(dups: readonly DuplicateSnippe
     (d) =>
       `warn — caixas com URL completa idêntica (#9218): ${d.files.join(", ")} → ${d.url}. Disputam os mesmos cliques; arquive a cópia em data/snippets/_arquivo/.`,
   );
-}
-
-function queryPairs(raw: string): Set<string> {
-  try {
-    return new Set([...new URL(raw).searchParams].map(([k, v]) => `${k}=${v}`));
-  } catch {
-    return new Set();
-  }
-}
-
-/** Desempate de `matchSnippetForBox` entre candidatos com a mesma base-URL.
- * `null` = nenhum sinal (box sem query compartilhada com nenhum candidato). */
-function pickBestCandidate(rawUrl: string, baseUrl: string, candidates: SnippetInfo[]): SnippetInfo | null {
-  const fullKey = toFullUrlKey(rawUrl);
-  const boxPairs = queryPairs(rawUrl);
-  const scoreOf = (s: SnippetInfo): number => {
-    let best = 0;
-    for (const u of s.fullUrls ?? []) {
-      if (toBaseUrl(u) !== baseUrl) continue;
-      if (u === fullKey) return Number.POSITIVE_INFINITY;
-      let n = 0;
-      for (const pair of queryPairs(u)) if (boxPairs.has(pair)) n++;
-      best = Math.max(best, n);
-    }
-    return best;
-  };
-  const scored = candidates.map((s) => ({ s, score: scoreOf(s) }));
-  const top = Math.max(...scored.map((x) => x.score));
-  if (top <= 0) return null;
-  const tied = scored.filter((x) => x.score === top).map((x) => x.s);
-  return tied.find((s) => !isSnippetCopyFile(s.file)) ?? tied[0];
 }
 
 export interface ClickLike {
@@ -436,50 +239,6 @@ export function findPostForEdition(
   if (matches.length === 0) return null;
   matches.sort((a, b) => (b.publish_date ?? 0) - (a.publish_date ?? 0));
   return matches[0];
-}
-
-export type BoxSlot = 0 | 1 | 2 | 3;
-
-const SLOT_EXTRACTORS: Array<[BoxSlot, (text: string) => string | null]> = [
-  [0, extractBoxDivulgacao0],
-  [1, extractBoxDivulgacao1],
-  [2, extractBoxDivulgacao2],
-  [3, extractBoxDivulgacao3],
-];
-
-export interface BoxUsage {
-  slot: BoxSlot;
-  boxText: string;
-  snippet: SnippetInfo | null;
-  url: string | null;
-}
-
-/** Varre os 4 slots de um `02-reviewed.md` já publicado e devolve, por slot
- * presente, o box de texto + snippet correspondente (se achado) + a URL
- * usada pro lookup de clique.
- *
- * #4354 self-review finding 1: quando um snippet É identificado, `url` é a
- * URL que de fato bateu com o snippet (`SnippetMatch.url`), NUNCA
- * `extractUrls(boxText)[0]` cego — um box com >1 link poderia ter o link
- * rastreado/afiliado em 2º lugar, e usar a 1ª URL indiscriminadamente faria o
- * lookup de clique mirar na URL errada mesmo com o snippet certo. Quando
- * NENHUM snippet bate, cai no fallback `urls[0] ?? null` só pra fins de
- * diagnóstico (`buildBoxClickReport` já ignora clique nesse caso — snippet
- * `null` nunca soma clique). */
-export function extractEditionBoxUsages(reviewedMd: string, snippets: SnippetInfo[]): BoxUsage[] {
-  const out: BoxUsage[] = [];
-  for (const [slot, extractor] of SLOT_EXTRACTORS) {
-    const boxText = extractor(reviewedMd);
-    if (!boxText) continue;
-    const match = matchSnippetForBox(boxText, snippets);
-    if (match) {
-      out.push({ slot, boxText, snippet: match.snippet, url: match.url });
-    } else {
-      const urls = extractUrls(boxText);
-      out.push({ slot, boxText, snippet: null, url: urls[0] ?? null });
-    }
-  }
-  return out;
 }
 
 export interface RankingRow {

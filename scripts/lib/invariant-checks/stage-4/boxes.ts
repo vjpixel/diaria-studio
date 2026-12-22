@@ -7,7 +7,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { resolve, basename } from "node:path";
+import { resolve, basename, dirname } from "node:path";
 import { detectBoxSelectionConfigDrift, formatBoxSelectionDrift } from "../../box-selection-drift.ts"; // #9253
 import { aammddToIsoDate, readSnippetExpiry } from "../../shared/snippet-header.ts"; // #10174
 import { readSnippetFileRaw } from "../../shared/snippet-loader.ts"; // #10174
@@ -16,6 +16,14 @@ import { findRawHtmlTag } from "../../shared/non-box-snippets.ts"; // #12202
 import { findPrivateClaudeLink } from "../../shared/private-claude-link.ts"; // #14825
 import { formatLivroBoxWarnings, loadCuratedBooks, parseRodizioLivrosConfig, scanLivroBoxes } from "../../diaria/livro-rodizio.ts"; // #16243
 import type { InvariantViolation } from "../types.ts";
+import {
+  extractEditionBoxUsages,
+  loadSnippets,
+  matchSnippetForBox,
+  readPreviousEditionBoxes,
+  reviewedMdReader,
+} from "../../box-usage.ts"; // #16293
+import { enumerateEditionDirs } from "../../find-current-edition.ts"; // #16293
 import {
   extractBoxDivulgacao0,
   extractBoxDivulgacao1,
@@ -623,4 +631,50 @@ export function checkBoxLivroSemBox(editionDir: string, rootDir: string = ROOT):
     return violation(`Curadoria de livros ilegível, rodízio do slot 2 inativo: ${(e as Error).message}`);
   }
   return lines.length > 0 ? violation(`Rodízio de livros (slot 2): ${lines.join(" ")}`) : [];
+}
+
+/**
+ * #16293: caixa que saiu na edição anterior não pode estar em nenhum slot
+ * desta (regra do editor, 22/12/2026). A seleção do stitch já barra; este
+ * check pega a troca manual no `02-reviewed.md` (ou `_internal/02-draft.md`).
+ * Compara o markdown das duas edições, não o `box-selection.json`.
+ * Warning, como o resto da família. `rootDir` só pra fixture de teste.
+ */
+export function checkBoxRepeatedFromPreviousEdition(
+  editionDir: string,
+  rootDir: string = ROOT,
+): InvariantViolation[] {
+  const aammdd = basename(editionDir);
+  if (!/^\d{6}$/.test(aammdd)) return [];
+  const mdPath = [resolve(editionDir, "02-reviewed.md"), resolve(editionDir, "_internal", "02-draft.md")].find((p) =>
+    existsSync(p),
+  );
+  if (!mdPath) return [];
+  const snippets = loadSnippets(resolve(rootDir, "data", "snippets"));
+  if (snippets.length === 0) return [];
+  // Layout nested (`editions/{AAMM}/{AAMMDD}`) ou flat (`editions/{AAMMDD}`).
+  const parent = dirname(resolve(editionDir));
+  const editionsDir = /^\d{4}$/.test(basename(parent)) ? dirname(parent) : parent;
+  const dirs = enumerateEditionDirs(editionsDir);
+  const previous = readPreviousEditionBoxes(aammdd, [...dirs.keys()], reviewedMdReader(dirs), snippets);
+  if (previous.files.size === 0) return [];
+
+  const violations: InvariantViolation[] = [];
+  for (const u of extractEditionBoxUsages(readFileSync(mdPath, "utf8"), snippets)) {
+    const file = matchSnippetForBox(u.boxText, snippets)?.snippet.file;
+    if (!file || !previous.files.has(file)) continue;
+    violations.push({
+      rule: "box-repetida-da-edicao-anterior",
+      message:
+        `A caixa \`${file}\` está no box do slot ${u.slot} de ${basename(mdPath)} e já saiu na edição anterior ` +
+        `(${previous.aammdd}): caixa não sai em duas edições seguidas. ` +
+        (u.slot === 1 || u.slot === 2
+          ? `Fix: trocar a caixa (\`npx tsx scripts/apply-box-slot.ts --edition ${aammdd} --slot ${u.slot} --file X.md\`) ou remover o box.`
+          : `Fix: remover o box do ${basename(mdPath)}.`),
+      source_issue: "#16293",
+      severity: "warning",
+      file: basename(mdPath),
+    });
+  }
+  return violations;
 }

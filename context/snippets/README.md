@@ -85,12 +85,22 @@ dia do cupom/oferta, obrigatório quando há cupom), `cupom:` e `preco:`
 opcionais. Cupom que vence antes da data de envio do ciclo vira aviso no
 gate 4; link sem destino reprova o lint da mensal.
 
-**A anti-repetição vale só pros candidatos automáticos, não pro fallback
-(#9217, decisão do editor).** Quando nenhum candidato sobra, o slot cai em
-`boxes_divulgacao.slotN` — e esse fallback PODE repetir a caixa (ou o
-evento) da edição anterior. É intencional: repetir é preferível a deixar o
-slot vazio. O fallback só é recusado por audiência/duplicado/evento DENTRO
-da mesma edição (#9155).
+**Caixa que saiu numa edição não sai em nenhum slot da seguinte (#16293,
+regra do editor de 22/12/2026; substitui o #9217).** Vale para escolha
+automática, fixada (`pinned_slots`), agendada (`scheduled_pins`), fallback,
+automação desligada e troca manual no gate. A comparação é com o
+`02-reviewed.md` da edição anterior (sexta conta para segunda), não com o
+`box-selection.json`. Sem outra caixa elegível, o slot sai vazio. Na prática:
+
+- caixa fixada que acabou de sair dá lugar à seleção automática, e volta na
+  edição seguinte (a Retrospectiva fixada alterna, de 1 a 15);
+- `scheduled_pins` com dias seguidos para a mesma caixa: a segunda edição não
+  a leva (aviso no Stage 2);
+- evento repetido também barra candidato automático e fallback, não um pin;
+- troca manual é acusada no gate 4 (`box-repetida-da-edicao-anterior`).
+
+`boxes_fixos` ("Convide um amigo") e PARA ENCERRAR não ocupam slot e ficam
+de fora.
 
 **Duas caixas com a mesma URL completa** (ex.: `workshop-x.md` e
 `workshop-x-copia.md`, `utm_content` incluído) disputam os mesmos cliques no

@@ -240,7 +240,10 @@ describe("rodízio de livros ativo (#16243)", () => {
     assert.ok(applied.ok, JSON.stringify(applied));
     // 261116 passou a registrar o livro 2 (e não o 1): saem 1, 3 e só então 2.
     assert.equal(run(f, "261117").effective.slot2, "livro-box-1.md");
-    assert.equal(run(f, "261118").effective.slot2, "livro-box-3.md");
+    const next = run(f, "261118");
+    assert.equal(next.effective.slot2, "livro-box-3.md");
+    // #16293: sem este `02-reviewed.md`, a edição anterior de 261119 seria a 261116.
+    writeFileSync(join(next.dir, "02-reviewed.md"), "sem box\n");
     assert.equal(run(f, "261119").effective.slot2, "livro-box-2.md");
   });
 });
