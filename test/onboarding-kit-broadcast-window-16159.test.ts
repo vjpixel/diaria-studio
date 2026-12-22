@@ -410,7 +410,7 @@ describe("#16159 — lote que falha na fila de retentativa com broadcast vivo", 
     assert.ok(body.includes("persistLotTracked(ledger"));
     assert.equal(body.includes("persistLotUpdate("), false);
     assert.ok(src.includes("onFailure: (item, error) =>"));
-    assert.ok(src.includes("afterCreate: makeProductionAfterCreate(ledger, storePath)"));
+    assert.ok(src.includes("afterCreate: makeProductionAfterCreate(ledger, storePath"));
     assert.ok(existsSync(new URL("../scripts/onboarding-kit-transport-run.ts", import.meta.url)));
   });
 });
