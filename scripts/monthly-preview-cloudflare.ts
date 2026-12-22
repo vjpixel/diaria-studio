@@ -30,6 +30,9 @@
  *
  * Uso:
  *   npx tsx scripts/monthly-preview-cloudflare.ts --cycle 2605-06
+ *   npx tsx scripts/monthly-preview-cloudflare.ts --cycle 2605-06 --require-images
+ *     (#16161, modo estrito da troca automática do box: imagem esperada que
+ *     não subiu, ou HTML que perde algo do HTML no ar, sai 1 sem gravar nada)
  *   npx tsx scripts/monthly-preview-cloudflare.ts --cycle 2605-06 --dry-run
  *     (sem upload; grava `cloudflare-preview.dry-run.html` e
  *     `public-images.dry-run.json` — nunca os arquivos de envio, #10175)
@@ -37,7 +40,7 @@
  * Env:
  *   CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_WORKERS_TOKEN — upload das imagens pro KV
  *
- * Output stdout (JSON): { yymm, cycle, html_path, public_images_path }
+ * Output stdout (JSON): { yymm, cycle, html_path, public_images_path, dry_run, warnings }
  */
 
 import { resolveEditionImageGenerator } from "./lib/shared/image-generator-sidecar.ts"; // #9095
@@ -52,6 +55,14 @@ import { draftToEmail, eiaEditionFromYymm, parseEiaLegend, captionForGenerator }
 import { relinkMonthlyEditionHtml } from "./monthly-relink-to-diaria.ts"; // #4048
 import { uploadDestaqueImages, uploadEiaImages, uploadLivrosImage, LIVROS_PROMO_FILENAME } from "./lib/mensal/monthly-image-upload.ts";
 import { isMainModule } from "./lib/cli-args.ts";
+import {
+  draftHasLivrosBox,
+  expectedImages,
+  PREVIEW_HTML_FILE,
+  PREVIEW_PUBLIC_IMAGES_FILE,
+  previousHtmlRegressions,
+  strictImageProblems,
+} from "./lib/mensal/monthly-preview-strict.ts"; // #16161
 import { fetchMonthlyEiaPrevResultLine } from "./lib/mensal/monthly-eia-prev-result.ts"; // #2948
 import {
   parseMonthlyCycleArg,
@@ -121,8 +132,8 @@ export function previewOutputPaths(
 ): { htmlPath: string; publicImagesPath: string } {
   const suffix = dryRun ? ".dry-run" : "";
   return {
-    htmlPath: resolve(internalDir, `cloudflare-preview${suffix}.html`),
-    publicImagesPath: resolve(internalDir, `public-images${suffix}.json`),
+    htmlPath: resolve(internalDir, PREVIEW_HTML_FILE.replace(".html", `${suffix}.html`)),
+    publicImagesPath: resolve(internalDir, PREVIEW_PUBLIC_IMAGES_FILE.replace(".json", `${suffix}.json`)),
   };
 }
 
@@ -150,9 +161,198 @@ export function writePreviewOutputs(
   return paths;
 }
 
+/** Dependências de rede/relink do preview, injetáveis para teste (#16161). */
+export interface PreviewDeps {
+  uploadEia: typeof uploadEiaImages;
+  uploadDestaques: typeof uploadDestaqueImages;
+  uploadLivros: typeof uploadLivrosImage;
+  fetchPrevResultLine: typeof fetchMonthlyEiaPrevResultLine;
+  relink: typeof relinkMonthlyEditionHtml;
+}
+
+const REAL_DEPS: PreviewDeps = {
+  uploadEia: uploadEiaImages,
+  uploadDestaques: uploadDestaqueImages,
+  uploadLivros: uploadLivrosImage,
+  fetchPrevResultLine: fetchMonthlyEiaPrevResultLine,
+  relink: relinkMonthlyEditionHtml,
+};
+
+export interface RunMonthlyPreviewOptions {
+  cycle: string;
+  monthlyDir: string;
+  root: string;
+  dryRun: boolean;
+  /**
+   * #16161 (`--require-images`): imagem esperada que não subiu, ou HTML que
+   * perde algo do HTML no ar, reprova SEM gravar nenhum artefato. Só a troca
+   * automática do box de produto usa; o caminho manual, com gate, não.
+   */
+  strict?: boolean;
+  deps?: PreviewDeps;
+}
+
+export interface RunMonthlyPreviewResult {
+  ok: boolean;
+  /** Motivos da reprovação (modo estrito). Vazio quando `ok`. */
+  problems: string[];
+  /** Avisos que não reprovam; vão para o stdout JSON e daí para o relatório. */
+  warnings: string[];
+  yymm: string;
+  cycle: string;
+  htmlPath?: string;
+  publicImagesPath?: string;
+}
+
+export async function runMonthlyPreview(o: RunMonthlyPreviewOptions): Promise<RunMonthlyPreviewResult> {
+  const deps = o.deps ?? REAL_DEPS;
+  const strict = o.strict === true;
+  const { cycle, monthlyDir, root, dryRun } = o;
+  const yymm = cycleToYymm(cycle);
+  const warnings: string[] = [];
+  const uploadErrors: string[] = [];
+  const warn = (msg: string) => {
+    warnings.push(msg);
+    console.error(`warn: ${msg}`);
+  };
+  const base = { yymm, cycle, warnings };
+
+  const draftPath = resolve(monthlyDir, "draft.md");
+  if (!existsSync(draftPath)) {
+    console.error(`draft.md não encontrado: ${draftPath}. Rode a Etapa 2 do /diaria-mensal primeiro.`);
+    return { ...base, ok: false, problems: [`draft.md não encontrado: ${draftPath}`] };
+  }
+
+  const draft = readFileSync(draftPath, "utf8");
+  const chosenSubjectPath = resolve(monthlyDir, "_internal", "02-chosen-subject.txt");
+  const chosenSubject = existsSync(chosenSubjectPath)
+    ? readFileSync(chosenSubjectPath, "utf8").trim()
+    : null;
+
+  // Imagens (É IA? + destaques 2x1) → URLs públicas no KV (pulado em dry-run).
+  const eiaEdition = eiaEditionFromYymm(yymm);
+  let eia: { a?: string; b?: string; aFilename?: string; bFilename?: string } = {};
+  let destaqueImages: Record<number, string> = {};
+  let livrosImageUrl: string | undefined;
+  if (!dryRun) {
+    try {
+      eia = await deps.uploadEia(monthlyDir, eiaEdition, root);
+      if (eia.a) {
+        console.error(`Imagens É IA? enviadas:\n  A: ${eia.a}\n  B: ${eia.b}`);
+      } else {
+        console.error("warn: imagens É IA? não encontradas — preview sem elas");
+      }
+    } catch (e) {
+      uploadErrors.push(`upload de imagens É IA? falhou — ${(e as Error).message}`);
+      warn(`upload de imagens É IA? falhou — ${(e as Error).message}`);
+    }
+    try {
+      destaqueImages = await deps.uploadDestaques(monthlyDir, eiaEdition, root); // #1916
+      const ns = Object.keys(destaqueImages);
+      console.error(ns.length ? `Imagens de destaque enviadas: D${ns.join(", D")}` : "warn: sem imagens de destaque (04-d{N}-2x1.jpg)");
+    } catch (e) {
+      uploadErrors.push(`upload de imagens de destaque falhou — ${(e as Error).message}`);
+      warn(`upload de imagens de destaque falhou — ${(e as Error).message}`);
+    }
+    // #editor: imagem do box de curadoria de livros (04-livros-promo.jpg), igual à diária.
+    // #2802: upload extraído pra lib/mensal/monthly-image-upload.ts (compartilhado com publish-monthly).
+    // #12040: draft sem `**LIVROS**` (o template agora emite CADASTRO no lugar)
+    // não usa a imagem — sem isso o warn de imagem ausente sairia todo ciclo.
+    if (draftHasLivrosBox(draft)) {
+      try {
+        livrosImageUrl = await deps.uploadLivros(monthlyDir, eiaEdition, root);
+        if (livrosImageUrl) {
+          console.error(`Imagem de livros enviada: ${livrosImageUrl}`);
+        } else {
+          console.error("warn: 04-livros-promo.jpg ausente — box de livros sem imagem");
+        }
+      } catch (e) {
+        uploadErrors.push(`upload da imagem de livros falhou — ${(e as Error).message}`);
+        warn(`upload da imagem de livros falhou — ${(e as Error).message}`);
+      }
+    }
+  }
+
+  // Legenda do É IA? vem do 01-eia.md (o draft só tem o placeholder). #1914
+  const eiaMdPath = resolve(monthlyDir, "01-eia.md");
+  const eiaCredit = existsSync(eiaMdPath)
+    ? parseEiaLegend(readFileSync(eiaMdPath, "utf8"))
+    : undefined;
+
+  // #2018-fix: legenda via helper centralizado (evita duplicação com publish-monthly).
+  const platformConfigPath = resolve(root, "platform.config.json");
+  const imageGenerator: string = existsSync(platformConfigPath)
+    ? resolveImageGenerator(JSON.parse(readFileSync(platformConfigPath, "utf8")), "2x1") // #16125
+    : "gemini";
+  const destaqueImageCaption = captionForGenerator(resolveEditionImageGenerator(monthlyDir, imageGenerator)) /* #9095 */;
+
+  // #2948: "% acertaram" do É IA? mensal do ciclo anterior (brand=clarice) —
+  // mesmo fetch usado por publish-monthly.ts, mantém preview e email real em
+  // paridade. Fail-soft: sem ciclo anterior elegível → null, linha omitida.
+  // #16161: no modo estrito, a linha que o HTML no ar já tinha e o novo perdeu
+  // reprova (previousHtmlRegressions); sem linha antes, é só aviso.
+  let eiaPrevResultLine: string | null = null;
+  if (!dryRun) {
+    try {
+      eiaPrevResultLine = await deps.fetchPrevResultLine(yymm);
+    } catch (e) {
+      warn(`fetch de "% acertaram" (edição anterior) falhou — ${(e as Error).message}`);
+    }
+  }
+
+  // Render no design da MENSAL (mesmo HTML que vai pro Brevo).
+  let { html } = draftToEmail(draft, chosenSubject, yymm, eia.a, eia.b, eiaCredit, destaqueImages, destaqueImageCaption, livrosImageUrl, eiaPrevResultLine);
+
+  // #4048: pós-processa os DESTAQUES pra apontar pra edição diária de origem
+  // em vez do veículo terceiro (redireciona clique de conteúdo pra visita ao
+  // produto — ver rationale em monthly-relink-to-diaria.ts). Fail-soft: sem
+  // `raw-destaques.json` (ex.: preview rodado fora do fluxo normal de
+  // `collect-monthly.ts`, ou ciclo antigo sem esse artefato) o HTML original
+  // segue intacto — nunca bloqueia o preview. No modo estrito, relink que
+  // falha só reprova se o HTML no ar tinha links relinkados (regressão).
+  try {
+    const relinked = deps.relink(html, monthlyDir, root);
+    html = relinked.html;
+    console.error(
+      `Relink pra edição diária (#4048): ${relinked.relinked} reescritos, ${relinked.servico} mantidos (serviço), ${relinked.naoMapeado} sem mapeamento`,
+    );
+    if (relinked.ambiguous.length) {
+      const msg = `${relinked.ambiguous.length} URL(s) ambíguas entre edições — usada a primeira ocorrência do mês`;
+      warnings.push(msg);
+      console.error(`  ⚠️ ${msg}`);
+    }
+  } catch (e) {
+    warn(`relink pra edição diária (#4048) falhou — ${(e as Error).message}`);
+  }
+
+  const internalDir = resolve(monthlyDir, "_internal");
+  const publicImages = buildPublicImagesManifest(eia, destaqueImages, livrosImageUrl);
+
+  if (strict && !dryRun) {
+    const problems = strictImageProblems(
+      expectedImages(monthlyDir, draft),
+      { eia, destaqueImages, livrosImageUrl },
+      uploadErrors,
+    );
+    const livePath = previewOutputPaths(internalDir, false).htmlPath;
+    if (existsSync(livePath)) problems.push(...previousHtmlRegressions(readFileSync(livePath, "utf8"), html));
+    if (problems.length > 0) {
+      // Nada gravado: o HTML e o public-images.json de envio ficam como estavam.
+      return { ...base, ok: false, problems };
+    }
+  }
+
+  // Persiste o HTML local — desde #3214, este é o artefato final do script.
+  // Quem publica pro editor é o top-level Claude Code via `Artifact` direto
+  // sobre este arquivo (ver SKILL.md §3c/§4b) — este script só grava em disco.
+  const { htmlPath, publicImagesPath } = writePreviewOutputs(internalDir, html, publicImages, dryRun);
+  return { ...base, ok: true, problems: [], htmlPath, publicImagesPath };
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const dryRun = argv.includes("--dry-run");
+  const strict = argv.includes("--require-images");
 
   // Aceita --cycle 2605-06 (novo) ou --yymm 2605 (legado compat).
   // --yymm é convertido para ciclo via parseMonthlyCycleArg (que trata
@@ -171,122 +371,30 @@ async function main(): Promise<void> {
   }
   if (!cycle) {
     console.error(
-      "Uso: monthly-preview-cloudflare.ts --cycle YYMM-MM [--dry-run]\n" +
+      "Uso: monthly-preview-cloudflare.ts --cycle YYMM-MM [--dry-run | --require-images]\n" +
       "Compat: monthly-preview-cloudflare.ts --yymm YYMM [--dry-run]",
     );
     process.exit(2);
   }
+  if (strict && dryRun) {
+    console.error("--require-images não combina com --dry-run (dry-run não sobe imagens)");
+    process.exit(2);
+  }
 
-  const yymm = cycleToYymm(cycle);
-  const monthlyDir = resolveMonthlyDir(cycle);
-  const draftPath = resolve(monthlyDir, "draft.md");
-  if (!existsSync(draftPath)) {
-    console.error(`draft.md não encontrado: ${draftPath}. Rode a Etapa 2 do /diaria-mensal primeiro.`);
+  const r = await runMonthlyPreview({ cycle, monthlyDir: resolveMonthlyDir(cycle), root: ROOT, dryRun, strict });
+  if (!r.ok) {
+    // Última linha do stderr: é a que o chamador automático mostra no relatório.
+    console.error(`[monthly-preview-cloudflare] preview reprovado${strict ? " (modo estrito)" : ""}: ${r.problems.join("; ")}`);
     process.exit(1);
   }
-
-  const draft = readFileSync(draftPath, "utf8");
-  const chosenSubjectPath = resolve(monthlyDir, "_internal", "02-chosen-subject.txt");
-  const chosenSubject = existsSync(chosenSubjectPath)
-    ? readFileSync(chosenSubjectPath, "utf8").trim()
-    : null;
-
-  // Imagens (É IA? + destaques 2x1) → URLs públicas no KV (pulado em dry-run).
-  const eiaEdition = eiaEditionFromYymm(yymm);
-  let eia: { a?: string; b?: string; aFilename?: string; bFilename?: string } = {};
-  let destaqueImages: Record<number, string> = {};
-  let livrosImageUrl: string | undefined;
-  if (!dryRun) {
-    try {
-      eia = await uploadEiaImages(monthlyDir, eiaEdition, ROOT);
-      if (eia.a) {
-        console.error(`Imagens É IA? enviadas:\n  A: ${eia.a}\n  B: ${eia.b}`);
-      } else {
-        console.error("warn: imagens É IA? não encontradas — preview sem elas");
-      }
-    } catch (e) {
-      console.error(`warn: upload de imagens É IA? falhou — ${(e as Error).message}`);
-    }
-    try {
-      destaqueImages = await uploadDestaqueImages(monthlyDir, eiaEdition, ROOT); // #1916
-      const ns = Object.keys(destaqueImages);
-      console.error(ns.length ? `Imagens de destaque enviadas: D${ns.join(", D")}` : "warn: sem imagens de destaque (04-d{N}-2x1.jpg)");
-    } catch (e) {
-      console.error(`warn: upload de imagens de destaque falhou — ${(e as Error).message}`);
-    }
-    // #editor: imagem do box de curadoria de livros (04-livros-promo.jpg), igual à diária.
-    // #2802: upload extraído pra lib/mensal/monthly-image-upload.ts (compartilhado com publish-monthly).
-    // #12040: draft sem `**LIVROS**` (o template agora emite CADASTRO no lugar)
-    // não usa a imagem — sem isso o warn de imagem ausente sairia todo ciclo.
-    if (/^\**LIVROS\**\s*$/m.test(draft)) {
-      try {
-        livrosImageUrl = await uploadLivrosImage(monthlyDir, eiaEdition, ROOT);
-        if (livrosImageUrl) {
-          console.error(`Imagem de livros enviada: ${livrosImageUrl}`);
-        } else {
-          console.error("warn: 04-livros-promo.jpg ausente — box de livros sem imagem");
-        }
-      } catch (e) {
-        console.error(`warn: upload da imagem de livros falhou — ${(e as Error).message}`);
-      }
-    }
-  }
-
-  // Legenda do É IA? vem do 01-eia.md (o draft só tem o placeholder). #1914
-  const eiaMdPath = resolve(monthlyDir, "01-eia.md");
-  const eiaCredit = existsSync(eiaMdPath)
-    ? parseEiaLegend(readFileSync(eiaMdPath, "utf8"))
-    : undefined;
-
-  // #2018-fix: legenda via helper centralizado (evita duplicação com publish-monthly).
-  const platformConfigPath = resolve(ROOT, "platform.config.json");
-  const imageGenerator: string = existsSync(platformConfigPath)
-    ? resolveImageGenerator(JSON.parse(readFileSync(platformConfigPath, "utf8")), "2x1") // #16125
-    : "gemini";
-  const destaqueImageCaption = captionForGenerator(resolveEditionImageGenerator(monthlyDir, imageGenerator)) /* #9095 */;
-
-  // #2948: "% acertaram" do É IA? mensal do ciclo anterior (brand=clarice) —
-  // mesmo fetch usado por publish-monthly.ts, mantém preview e email real em
-  // paridade. Fail-soft: sem ciclo anterior elegível → null, linha omitida.
-  let eiaPrevResultLine: string | null = null;
-  if (!dryRun) {
-    try {
-      eiaPrevResultLine = await fetchMonthlyEiaPrevResultLine(yymm);
-    } catch (e) {
-      console.error(`warn: fetch de "% acertaram" (edição anterior) falhou — ${(e as Error).message}`);
-    }
-  }
-
-  // Render no design da MENSAL (mesmo HTML que vai pro Brevo).
-  let { html } = draftToEmail(draft, chosenSubject, yymm, eia.a, eia.b, eiaCredit, destaqueImages, destaqueImageCaption, livrosImageUrl, eiaPrevResultLine);
-
-  // #4048: pós-processa os DESTAQUES pra apontar pra edição diária de origem
-  // em vez do veículo terceiro (redireciona clique de conteúdo pra visita ao
-  // produto — ver rationale em monthly-relink-to-diaria.ts). Fail-soft: sem
-  // `raw-destaques.json` (ex.: preview rodado fora do fluxo normal de
-  // `collect-monthly.ts`, ou ciclo antigo sem esse artefato) o HTML original
-  // segue intacto — nunca bloqueia o preview.
-  try {
-    const relinked = relinkMonthlyEditionHtml(html, monthlyDir, ROOT);
-    html = relinked.html;
-    console.error(
-      `Relink pra edição diária (#4048): ${relinked.relinked} reescritos, ${relinked.servico} mantidos (serviço), ${relinked.naoMapeado} sem mapeamento`,
-    );
-    if (relinked.ambiguous.length) {
-      console.error(`  ⚠️ ${relinked.ambiguous.length} URL(s) ambíguas entre edições — usada a primeira ocorrência do mês`);
-    }
-  } catch (e) {
-    console.error(`warn: relink pra edição diária (#4048) falhou — ${(e as Error).message}`);
-  }
-
-  // Persiste o HTML local — desde #3214, este é o artefato final do script.
-  // Quem publica pro editor é o top-level Claude Code via `Artifact` direto
-  // sobre este arquivo (ver SKILL.md §3c/§4b) — este script só grava em disco.
-  const internalDir = resolve(monthlyDir, "_internal");
-  const publicImages = buildPublicImagesManifest(eia, destaqueImages, livrosImageUrl);
-  const { htmlPath, publicImagesPath } = writePreviewOutputs(internalDir, html, publicImages, dryRun);
-
-  console.log(JSON.stringify({ yymm, cycle, html_path: htmlPath, public_images_path: publicImagesPath, dry_run: dryRun }, null, 2));
+  console.log(JSON.stringify({
+    yymm: r.yymm,
+    cycle: r.cycle,
+    html_path: r.htmlPath,
+    public_images_path: r.publicImagesPath,
+    dry_run: dryRun,
+    warnings: r.warnings,
+  }, null, 2));
 }
 
 if (isMainModule(import.meta.url)) {
