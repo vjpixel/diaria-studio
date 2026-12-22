@@ -1457,14 +1457,14 @@ export async function runProductionKitLot(
 /** #16113: retentativa do lote barrado pelo guard de audiência (tag ainda
  *  vazia). Os 3 kinds são processados primeiro; só depois os barrados são
  *  refeitos, juntos, a cada `TAG_RETRY_INTERVAL_MS`, até `TAG_RETRY_ROUNDS`
- *  rodadas ou até o orçamento total da rodada (`TAG_RETRY_BUDGET_MS`, releituras
- *  incluídas) — a task roda às 09:05 e o alarme de continuidade às 09:58 BRT.
+ *  rodadas ou até o orçamento total da rodada (`TAG_RETRY_BUDGET_MS`, 45 min desde o início
+ *  da rodada, releituras incluídas) — a task roda às 09:05 e o alarme de continuidade às 09:58 BRT.
  *  Cada passo grava `last_attempt_at` nos lotes ainda abertos; o intervalo
  *  entre duas gravações (espera de 4 min ou uma tentativa de até 5 min) cabe
  *  na janela de stale (`LOT_STALE_AFTER_MS`, 15 min). */
 export const TAG_RETRY_ROUNDS = 3;
 export const TAG_RETRY_INTERVAL_MS = 4 * 60_000;
-export const TAG_RETRY_BUDGET_MS = 30 * 60_000;
+export const TAG_RETRY_BUDGET_MS = 45 * 60_000;
 /** Pior caso de uma tentativa: 8 releituras x 30 s do guard + marcação (folga). */
 export const TAG_ATTEMPT_WORST_MS = 5 * 60_000;
 
@@ -1507,12 +1507,15 @@ export async function drainTagRetryQueue(
   const stampAll = () => open.forEach((i) => deps.stamp(i.lot));
   const lastErr = new Map<TagRetryItem, Error>();
   for (let round = 1; round <= rounds && open.length > 0; round++) {
-    // Cabe a espera + todas as tentativas no pior caso antes do fim do orçamento?
-    if (deps.now() + intervalMs + worst * open.length > deps.budgetEndMs) break;
+    // Cabe a espera + UMA tentativa no pior caso antes do fim do orçamento?
+    if (deps.now() + intervalMs + worst > deps.budgetEndMs) break;
     stampAll();
     await deps.sleep(intervalMs);
     stampAll();
     for (const item of [...open]) {
+      // A tentativa deste lote ainda cabe? Senão ele fica para `exhausted`
+      // (a fila põe email1 primeiro, o que mais importa).
+      if (deps.now() + worst > deps.budgetEndMs) break;
       try {
         await item.run();
         open = open.filter((i) => i !== item);

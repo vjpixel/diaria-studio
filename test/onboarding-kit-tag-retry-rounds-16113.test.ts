@@ -156,6 +156,59 @@ describe("#16113 — lote barrado pela tag vazia é retentado na mesma rodada", 
     assert.equal(d.stamps.length, 6);
   });
 
+  /** Relógio falso: cada tentativa gasta `cost` ms; devolve o maior instante visto. */
+  function clocked(t0: number, cost: number, lots: OnboardingKitLot[], failing: Set<string>) {
+    let t = t0;
+    let maxT = t0;
+    const attempted: string[] = [];
+    const bump = (ms: number) => { t += ms; maxT = Math.max(maxT, t); };
+    const items: TagRetryItem[] = lots.map((l) => ({
+      lot: l,
+      run: async () => {
+        attempted.push(l.lot_id);
+        bump(cost);
+        if (failing.has(l.lot_id)) throw new PilotTagAudienceRetryableError("tag vazia");
+      },
+    }));
+    const deps = { sleep: async (ms: number) => bump(ms), now: () => t, stamp: () => {}, intervalMs: 4 * 60_000, attemptWorstMs: 5 * 60_000 };
+    return { items, deps, attempted, maxT: () => maxT };
+  }
+  const MIN = 60_000;
+  const three = () => ["email1", "email2", "email3"].map((k) => lot({ lot_id: `${k}-2026-12-22-01`, kind: k as "email1" }));
+
+  it("(a) três kinds barrados e 12 min já gastos ainda fazem ao menos uma rodada completa", async () => {
+    const ls = three();
+    const c = clocked(12 * MIN, 5 * MIN, ls, new Set(ls.map((l) => l.lot_id)));
+    // Orçamento de 30 min: o critério antigo (espera + pior caso de TODOS = 31) não fazia nada.
+    const tight = await drainTagRetryQueue(c.items, { ...c.deps, budgetEndMs: 30 * MIN });
+    assert.deepEqual(c.attempted, [ls[0]!.lot_id, ls[1]!.lot_id], "email1 primeiro; o 3º não cabe");
+    assert.equal(tight.exhausted.length, 3);
+    // Orçamento real (45 min): a 1ª rodada refaz os 3 e ainda cabe parte da 2ª.
+    const ls2 = three();
+    const c2 = clocked(12 * MIN, 5 * MIN, ls2, new Set(ls2.map((l) => l.lot_id)));
+    await drainTagRetryQueue(c2.items, { ...c2.deps, budgetEndMs: TAG_RETRY_BUDGET_MS });
+    assert.deepEqual(c2.attempted.slice(0, 3), ls2.map((l) => l.lot_id));
+    assert.ok(c2.attempted.length >= 4);
+  });
+
+  it("(b) quando só cabe uma tentativa, email1 é refeito e os outros vão para exhausted", async () => {
+    const ls = three();
+    const c = clocked(0, 5 * MIN, ls, new Set([ls[1]!.lot_id, ls[2]!.lot_id]));
+    // espera 4 + 1 tentativa 5 = 9 min cabem; a 2ª tentativa (t=9, +5 = 14) não
+    const out = await drainTagRetryQueue(c.items, { ...c.deps, budgetEndMs: 12 * MIN, rounds: 1 });
+    assert.deepEqual(c.attempted, [ls[0]!.lot_id]);
+    assert.deepEqual(out.succeeded.map((i) => i.lot.kind), ["email1"]);
+    assert.deepEqual(out.exhausted.map((x) => x.item.lot.kind).sort(), ["email2", "email3"]);
+  });
+
+  it("(c) o relógio nunca passa do orçamento", async () => {
+    const ls = three();
+    const c = clocked(12 * MIN, 5 * MIN, ls, new Set(ls.map((l) => l.lot_id)));
+    await drainTagRetryQueue(c.items, { ...c.deps, budgetEndMs: TAG_RETRY_BUDGET_MS });
+    assert.ok(c.maxT() <= TAG_RETRY_BUDGET_MS, `relógio em ${c.maxT() / MIN} min`);
+    assert.equal(TAG_RETRY_BUDGET_MS, 45 * MIN);
+  });
+
   it("o orçamento da rodada encerra as retentativas (nenhuma espera que estoure o fim)", async () => {
     const k = fakeKit([[]]);
     const l = lot();
@@ -166,7 +219,7 @@ describe("#16113 — lote barrado pela tag vazia é retentado na mesma rodada", 
     assert.equal(out.exhausted.length, 1);
   });
 
-  it("orçamento default: 3 rodadas de 4 min com 1 lote cabem em 30 min, e o pior caso total não passa de 30 min", () => {
+  it("orçamento default: 3 rodadas com 1 lote cabem no orçamento", () => {
     assert.ok(3 * (TAG_RETRY_INTERVAL_MS + TAG_ATTEMPT_WORST_MS) <= TAG_RETRY_BUDGET_MS);
     assert.ok(TAG_RETRY_INTERVAL_MS + TAG_ATTEMPT_WORST_MS < LOT_STALE_AFTER_MS);
   });
