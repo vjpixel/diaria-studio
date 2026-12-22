@@ -60,6 +60,8 @@
  *   GET /{path}?entrar=1   → form "já é cadastrado/apoiador? entre com seu e-mail"
  *   GET /manual-de-bolso/AAMM[.pdf][?email=] → Manual de Bolso (#14545), gate de
  *                            apoio R$ 25+ (allowlist `emails-manual-de-bolso`), sem trecho
+ *   GET /atualiza-ai/AAMMDD, /claude-em-dia/AAMMDD → edições dos semanais do apoio
+ *                            (#16298), allowlist por produto (`SEMANAIS`), sem trecho
  *   GET /                  → índice público das retrospectivas publicadas (#12032; era 400)
  *   GET /sitemap.xml       → índice + paths com trecho publicado
  *   GET /robots.txt        → robots.txt próprio (#4777)
@@ -78,6 +80,14 @@ import {
   MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY,
   type ManualDeBolsoPath,
 } from "../../../scripts/lib/shared/manual-de-bolso.ts"; // #14545
+import * as semanal from "./render-semanal.ts"; // #16298
+import {
+  SEMANAIS,
+  semanalDataDoPath,
+  semanalKvKey,
+  semanalProdutoDoPath,
+  type SemanalProduto,
+} from "../../../scripts/lib/shared/semanais-apoio.ts"; // #16298
 import {
   classifyRetrospectivaPath,
   anualPathFromSlug,
@@ -566,6 +576,44 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
   return htmlResponse(manual.injectManualPdfLink(value, aamm, credencial));
 }
 
+/**
+ * Atualiza AI e Claude em Dia (#16298): mesmo gate de apoio, fail-closed, com a
+ * allowlist do produto. Edição só vem do KV; sem trecho público.
+ */
+async function handleSemanal(url: URL, env: Env, produto: SemanalProduto): Promise<Response> {
+  const data = semanalDataDoPath(url.pathname);
+  if (!data) return htmlResponse(semanal.renderSemanalNaoEncontrada(produto), 404);
+  const { email } = await resolveApoioIdentity(url, env);
+  if (!email || url.searchParams.has("entrar")) {
+    return htmlResponse(semanal.renderSemanalEntrada(produto, data, acceptsEmailParam(env)));
+  }
+  const { allowlistKey } = SEMANAIS[produto];
+  let allowlist: string[] | null = null;
+  try {
+    allowlist = parseAllowlist(env.ALLOWLIST ? await env.ALLOWLIST.get(allowlistKey) : null);
+  } catch (e) {
+    console.error(`[retrospectiva] falha lendo ALLOWLIST/${allowlistKey}: ${e instanceof Error ? e.message : e}`);
+  }
+  if (allowlist === null) {
+    console.error(`[retrospectiva] ALLOWLIST/${allowlistKey} ausente ou ilegível — gate fechado para todos`);
+  }
+  if (decideApoioGate(email, allowlist).state !== "allowed") {
+    return htmlResponse(semanal.renderSemanalPaywall(produto, data));
+  }
+  let pagina: string | null;
+  try {
+    pagina = await env.ARTICLES.get(semanalKvKey(produto, data));
+  } catch (e) {
+    console.error(`[retrospectiva] falha lendo ${semanalKvKey(produto, data)}: ${e instanceof Error ? e.message : e}`);
+    return htmlResponse(semanal.renderSemanalIndisponivel(produto), 503);
+  }
+  if (!pagina) return htmlResponse(semanal.renderSemanalNaoEncontrada(produto), 404);
+  return new Response(pagina, {
+    status: 200,
+    headers: { ...HTML_HEADERS, "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
+  });
+}
+
 export async function handleGet(request: Request, env: Env, fetchImpl: typeof fetch = fetch): Promise<Response> {
   const url = new URL(request.url);
   // #12032: a raiz é o índice público das retrospectivas (era 400). Só a
@@ -585,6 +633,10 @@ export async function handleGet(request: Request, env: Env, fetchImpl: typeof fe
     if (!manualPath) return htmlResponse(manual.renderManualBadPath(), 400);
     return handleManualDeBolso(request, env, manualPath);
   }
+
+  // #16298: idem para os semanais do apoio.
+  const semanalProduto = semanalProdutoDoPath(url.pathname);
+  if (semanalProduto) return handleSemanal(url, env, semanalProduto);
 
   const classified = classifyRetrospectivaPath(url.pathname);
 

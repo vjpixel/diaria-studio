@@ -17,6 +17,8 @@ import {
   arquivoDoBeneficio,
   beneficiosDoNivel,
   proximoNivel,
+  type ArquivoLink,
+  type SemanaisIndice,
 } from "../../../scripts/lib/shared/apoiador-beneficios.ts";
 import { APOIO_EMAIL_KIND_INFO, type ApoioEmailKind } from "../../../scripts/lib/shared/apoio-preferencias.ts";
 import { CANECA_MESES, dataBr, type NucleoContagem } from "../../../scripts/lib/shared/apoiador-meses.ts";
@@ -44,6 +46,8 @@ const BASE_STYLE = `
   .bonus span { display: block; color: #6b6558; font-size: 0.9rem; }
   .bonus ul { margin: 8px 0 0; padding-left: 18px; font-size: 0.9rem; }
   .bonus a { color: var(--ink); text-decoration-color: var(--teal); }
+  .bonus details { margin-top: 8px; font-size: 0.9rem; }
+  .bonus summary { cursor: pointer; color: #6b6558; }
   .bonus .contagem { color: var(--ink); font-weight: 600; margin-top: 6px; }
   .voto { border: 1px solid var(--teal); border-radius: 10px; padding: 14px 16px; margin: 16px 0; }
   .voto .votos { float: right; color: #6b6558; font-size: 0.85rem; }
@@ -116,6 +120,8 @@ export interface ApoiadorPageOptions {
   votoSalvo?: boolean;
   /** Meses no Núcleo e caneca (#15950); só o Núcleo, e só com o início gravado. */
   contagem?: NucleoContagem | null;
+  /** Edições do Atualiza AI e do Claude em Dia (#16298); ausente = sem lista. */
+  semanais?: SemanaisIndice;
 }
 
 const AVISO_SEM_ARQUIVO =
@@ -147,17 +153,29 @@ export function renderSecaoBonus(itens: string): string {
      ${itens}` : "";
 }
 
+/** Links visíveis de cada arquivo; o resto abre num clique (os semanais crescem toda semana). */
+export const ARQUIVO_VISIVEIS = 8;
+
+function renderArquivo(links: readonly ArquivoLink[]): string {
+  const ul = (xs: readonly ArquivoLink[]) =>
+    `<ul>${xs.map((a) => `<li><a href="${htmlEscape(a.url)}">${htmlEscape(a.rotulo)}</a></li>`).join("")}</ul>`;
+  const antigas = links.slice(ARQUIVO_VISIVEIS);
+  return ul(links.slice(0, ARQUIVO_VISIVEIS)) +
+    (antigas.length ? `<details><summary>Edições anteriores (${antigas.length})</summary>${ul(antigas)}</details>` : "");
+}
+
 function renderBonus(
   nivel: ApoioNivel,
   tokenConteudo: string | null,
   contagem?: NucleoContagem | null,
+  semanais?: SemanaisIndice,
 ): string {
   return beneficiosDoNivel(nivel)
     .map((b) => {
-      const arquivo = tokenConteudo ? arquivoDoBeneficio(b.id, tokenConteudo) : [];
+      const arquivo = tokenConteudo ? arquivoDoBeneficio(b.id, tokenConteudo, semanais) : [];
       const lista = arquivo.length
-        ? `<ul>${arquivo.map((a) => `<li><a href="${htmlEscape(a.url)}">${htmlEscape(a.rotulo)}</a></li>`).join("")}</ul>`
-        : !tokenConteudo && arquivoDoBeneficio(b.id, "x").length
+        ? renderArquivo(arquivo)
+        : !tokenConteudo && arquivoDoBeneficio(b.id, "x", semanais).length
           ? `<span>${htmlEscape(AVISO_SEM_ARQUIVO)}</span>`
           : "";
       return `<div class="bonus"><strong>${htmlEscape(b.titulo)}</strong><span>${htmlEscape(b.descricao)}</span>${renderContagem(b.id, contagem)}${lista}</div>`;
@@ -230,7 +248,7 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
     ? `<p class="sub"><span class="nivel">${htmlEscape(APOIADOR_NIVEL_LABEL[opts.nivel])}</span></p>`
     : `<p class="sub">Ainda não encontrei o seu nível de apoio. O cadastro sincroniza uma vez por dia: se você apoiou há pouco, volte amanhã. ${fraseEscolhas}</p>`;
   const bonus = opts.nivel
-    ? `${renderSecaoBonus(renderBonus(opts.nivel, opts.tokenConteudo, opts.contagem))}
+    ? `${renderSecaoBonus(renderBonus(opts.nivel, opts.tokenConteudo, opts.contagem, opts.semanais))}
      ${renderProximo(opts.nivel)}`
     : "";
   const votacao = opts.votacao ? renderVotacao(opts.votacao, opts.token, opts.votoSalvo === true) : "";

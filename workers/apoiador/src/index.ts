@@ -64,6 +64,8 @@ import {
   nucleoContagem,
   type NucleoContagem,
 } from "../../../scripts/lib/shared/apoiador-meses.ts";
+import { BENEFICIO_SEMANAL, beneficiosDoNivel, type SemanaisIndice } from "../../../scripts/lib/shared/apoiador-beneficios.ts";
+import { parseSemanalIndex, semanalIndexKvKey } from "../../../scripts/lib/shared/semanais-apoio.ts"; // #16298
 import { renderApoiadorErroPage, renderApoiadorPage, type VotacaoPagina } from "./pagina.ts";
 import { lerVotacaoAberta, registrarVoto } from "./voto.ts";
 
@@ -76,6 +78,9 @@ export interface Env {
   /** `apoiotoken:` (compatibilidade com o `apoio_token`). Opcional: sem ele só
    *  esse token antigo deixa de resolver. */
   ALLOWLIST?: KVNamespace;
+  /** Só leitura: `semanal:{produto}:index`, as edições do Atualiza AI e do Claude
+   *  em Dia (#16298). Sem ele a página sai sem essas duas listas. */
+  ARTICLES?: KVNamespace;
   /** `"1"` mostra a edição diária na página (#15389). */
   PREF_DIARIA_ATIVA?: string;
 }
@@ -228,6 +233,29 @@ async function lerVotacao(
   }
 }
 
+/** Listas dos semanais a que o nível tem direito (#16298). Falha de leitura some
+ *  com a lista daquele bônus, nunca com a página. */
+async function lerSemanais(env: Env, nivel: ApoioNivel | null): Promise<SemanaisIndice> {
+  const out: SemanaisIndice = {};
+  if (!nivel || !env.ARTICLES) return out;
+  const kv = env.ARTICLES;
+  await Promise.all(
+    beneficiosDoNivel(nivel).map(async (b) => {
+      const produto = BENEFICIO_SEMANAL[b.id];
+      if (!produto) return;
+      try {
+        const raw = await kv.get(semanalIndexKvKey(produto));
+        const indice = parseSemanalIndex(raw);
+        if (indice) out[produto] = indice;
+        else if (raw) console.error(`[apoiador] índice de ${produto} ilegível`);
+      } catch (e) {
+        console.error(`[apoiador] falha lendo o índice de ${produto}: ${e instanceof Error ? e.message : e}`);
+      }
+    }),
+  );
+  return out;
+}
+
 async function readOptouts(env: Env, email: string): Promise<ApoioEmailKind[]> {
   return parsePrefRecord(await env.POLL.get(await prefRecordKvKey(email)))?.optouts ?? [];
 }
@@ -245,6 +273,7 @@ export async function handleGet(request: Request, env: Env, now: () => Date = ()
       somenteLeitura: !resolved.escrita,
       optouts: resolved.escrita ? await readOptouts(env, resolved.email) : [],
       kinds: kindsFor(env, resolved.nivel),
+      semanais: await lerSemanais(env, resolved.nivel),
       salvo: false,
       // Voto grava: sem escrita a seção nem é lida (#16024).
       votacao: resolved.escrita ? await lerVotacao(env, resolved.email, resolved.nivel, agora) : null,
@@ -306,6 +335,7 @@ export async function handlePost(
       tokenConteudo: resolved.tokenConteudo,
       optouts: record.optouts,
       kinds: kindsFor(env, resolved.nivel),
+      semanais: await lerSemanais(env, resolved.nivel),
       salvo: true,
       votacao: await lerVotacao(env, resolved.email, resolved.nivel, agora),
       contagem: await lerContagem(env, resolved.email, resolved.nivel, agora),
@@ -351,6 +381,7 @@ export async function handleVotar(
       // O voto já está gravado: releitura que falha não vira erro (#16047).
       optouts: await readOptouts(env, resolved.email).catch(() => []),
       kinds: kindsFor(env, resolved.nivel),
+      semanais: await lerSemanais(env, resolved.nivel),
       salvo: false,
       votacao: resultado.votacao,
       votoSalvo: true,
