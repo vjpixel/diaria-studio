@@ -266,3 +266,32 @@ describe("groupSameStory x bônus de cobertura/menção (#9443)", () => {
     assert.equal(p.score_bonus_coverage, 5);
   });
 });
+
+describe("groupSameStory — trilha de bônus fecha com o score (#16230)", () => {
+  const sum = (bonuses: string[]) => bonuses.reduce((acc, b) => acc + Number(b.split(":")[1]), 0);
+
+  it("score == score_base + soma(bonuses_applied) depois de herdar o grupo", () => {
+    const out = groupSameStory({
+      radar: [
+        {
+          url: "https://the-decoder.com/gpt-61",
+          title: "OpenAI launches GPT-6.1",
+          score: 60,
+          score_base: 50,
+          bonuses_applied: ["viral:+0", "newsletter:+10"],
+          score_bonus_newsletter: 10,
+          newsletter_mentions: ["a", "b"],
+        },
+        {
+          url: "https://canaltech.com.br/gpt-61",
+          title: "OpenAI lança GPT-6.1",
+          score: 40,
+          newsletter_mentions: ["c"],
+        },
+      ],
+    });
+    const [primary] = out.buckets.radar as unknown as Array<{ score: number; score_base: number; bonuses_applied: string[] }>;
+    assert.deepEqual(primary.bonuses_applied, ["viral:+0", "coverage:+5", "newsletter:+15"]);
+    assert.equal(primary.score, primary.score_base + sum(primary.bonuses_applied));
+  });
+});
