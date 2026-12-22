@@ -7,10 +7,12 @@
  *
  * Top 4 sinais capturados (ordem de prioridade editorial):
  *   1. Source com streak ≥ 3 falhas consecutivas (da `data/source-health.json`).
- *   2. Unfixed issues no publish-newsletter (do `{edition_dir}/05-published.json`).
+ *   2. Unfixed issues no publish-newsletter (do `{edition_dir}/05-published.json`;
+ *       só edição da Beehiiv, o Kit não tem equivalente, #16146).
  *   2b. Test email não confirmado (#3839) — `review_status` terminal
  *       (`inconclusive`/`issues_unfixable`) do loop verify→fix do Stage 5, que
- *       deixou de ser gate duro (do `{edition_dir}/05-published.json`).
+ *       deixou de ser gate duro (do `_internal/05-review-kit.json` do Kit, #16146;
+ *       `05-published.json` só para edição antiga).
  *   3. Chrome disconnections no log da edição (do `data/run-log.jsonl`).
  *   4. Claude in Chrome MCP indisponível desde o início (do `data/run-log.jsonl`).
  *
@@ -48,6 +50,12 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import Papa from "papaparse";
 import { resolveReadPath } from "./lib/edition-paths.ts";
+import {
+  loadKitPublished,
+  loadKitReview,
+  KIT_STATE_UNREADABLE,
+  type PublishedNewsletter,
+} from "./lib/newsletter-publish-state.ts"; // #16146
 import { runMain } from "./lib/exit-handler.ts";
 import {
   isHardFailure,
@@ -1131,21 +1139,14 @@ export function signalsFromSourceHealth(
 
 // ===========================================================================
 // Signal 2: publish-newsletter unfixed_issues
+//
+// #16146: só vale para edição da Beehiiv (`05-published.json` legado). O Kit
+// (`newsletter-kit-published.json` + `05-review-kit.json`) não grava
+// `unfixed_issues` nem campo equivalente; os problemas do e-mail de teste do
+// Kit saem como `review_final_issues` no Signal 2b. Não inventar campo aqui.
 // ===========================================================================
 
-interface PublishedJson {
-  draft_url?: string;
-  unfixed_issues?: Array<{
-    reason?: string;
-    section?: string;
-    details?: string;
-  }>;
-  review_completed?: boolean;
-  review_status?: string;
-  review_reason?: string;
-  review_attempts?: number;
-  review_final_issues?: string[];
-}
+type PublishedJson = PublishedNewsletter;
 
 export function signalsFromPublished(
   published: PublishedJson | null,
@@ -1191,9 +1192,31 @@ const TEST_EMAIL_NON_BLOCKING_STATUSES = new Set(["inconclusive", "issues_unfixa
 
 export function signalsFromTestEmailReview(
   published: PublishedJson | null,
+  /** #16146: "kit" quando o estado vem do `05-review-kit.json`; "beehiiv" é o legado. */
+  origin: "kit" | "beehiiv" = "beehiiv",
 ): Signal[] {
   if (!published) return [];
   const status = published.review_status;
+  // #16146: review do Kit que existe e não parseia não pode virar silêncio.
+  if (status === KIT_STATE_UNREADABLE) {
+    return [
+      {
+        kind: "test_email_unconfirmed",
+        severity: "medium",
+        title: "Test email não confirmado (05-review-kit.json do Kit ilegível)",
+        details: {
+          review_status: status,
+          review_reason: null,
+          review_attempts: null,
+          review_final_issues: [],
+          draft_url: published.draft_url ?? null,
+        },
+        suggested_action:
+          "O resultado do review do e-mail de teste existe mas não é JSON legível: não há como saber se o teste passou. Editor deve conferir o e-mail de teste do Kit e corrigir ou regerar `_internal/05-review-kit.json`.",
+        related_issue: "#16146",
+      },
+    ];
+  }
   if (!status || !TEST_EMAIL_NON_BLOCKING_STATUSES.has(status)) return [];
   // review_completed=true nunca deveria coexistir com um status terminal de
   // não-confirmação, mas defensivo: se coexistir, não há nada a sinalizar.
@@ -1204,10 +1227,17 @@ export function signalsFromTestEmailReview(
   // (mcp_unavailable) de "email respondeu mas não achou/truncou" —
   // propagar pro título/details pra não perder o sinal que motivou a issue.
   const reason = published.review_reason;
+  // #16146: o texto não cita a Beehiiv quando a origem é o Kit. O prefixo
+  // "Test email não confirmado" fica igual nas duas origens (o auto-reporter
+  // deduplica kind sem chave por palavras do título).
+  const notFoundCause =
+    origin === "kit"
+      ? "Kit não entregou / Gmail não encontrou o envio"
+      : "Beehiiv não disparou / Gmail não encontrou o envio";
   const inconclusiveTitle =
     reason === "mcp_unavailable"
       ? "Test email não confirmado (Gmail MCP indisponível/renomeado — ver #7279/#8902, checagem automática ficou OFF)"
-      : "Test email não confirmado (Beehiiv não disparou / Gmail não encontrou o envio)";
+      : `Test email não confirmado (${notFoundCause})`;
   return [
     {
       kind: "test_email_unconfirmed",
@@ -2170,20 +2200,42 @@ export function collectSignals(opts: CollectOptions): IssuesDraft {
     }
   }
 
-  // Signal 2: publish-newsletter unfixed_issues
+  // Signal 2: publish-newsletter unfixed_issues — só edição da Beehiiv
+  // (`05-published.json`); o Kit não tem equivalente (#16146).
   // resolveReadPath prefere _internal/ (#158) com fallback pra raiz (compat).
   const publishedPath = resolveReadPath(editionDir, "05-published.json");
+  let legacyPublished: PublishedJson | null = null;
   if (existsSync(publishedPath)) {
     try {
-      const published: PublishedJson = JSON.parse(
-        readFileSync(publishedPath, "utf8"),
-      );
-      signals.push(...signalsFromPublished(published));
-      // Signal 2b (#3839): test email não confirmado, não-bloqueante.
-      signals.push(...signalsFromTestEmailReview(published));
+      legacyPublished = JSON.parse(readFileSync(publishedPath, "utf8")) as PublishedJson;
+      signals.push(...signalsFromPublished(legacyPublished));
     } catch {
-      // ignore malformed published file
+      // ignore malformed legacy (Beehiiv) published file
     }
+  }
+  // Signal 2b (#3839): test email não confirmado, não-bloqueante. #16146: o
+  // estado do Kit (`05-review-kit.json`) tem precedência; `05-published.json`
+  // só para edição antiga, sem review do Kit.
+  const kitReview = loadKitReview(editionDir, { logTag: "collect-edition-signals" });
+  if (kitReview) {
+    const kitPublished = loadKitPublished(editionDir, { logTag: "collect-edition-signals" });
+    const draftUrl = kitPublished?.draft_url;
+    signals.push(
+      ...signalsFromTestEmailReview(
+        kitReview.unreadable
+          ? { review_status: KIT_STATE_UNREADABLE, draft_url: draftUrl }
+          : {
+              review_status: kitReview.review_status,
+              review_reason: kitReview.review_reason,
+              review_attempts: kitReview.review_attempts,
+              review_final_issues: kitReview.review_final_issues,
+              draft_url: draftUrl,
+            },
+        "kit",
+      ),
+    );
+  } else if (legacyPublished) {
+    signals.push(...signalsFromTestEmailReview(legacyPublished));
   }
 
   // Signal 3 + 4 + 5a: run-log chrome_disconnects + mcp_unavailable + clarice_skip

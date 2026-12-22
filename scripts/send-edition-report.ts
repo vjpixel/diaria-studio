@@ -41,6 +41,11 @@ import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runMain } from "./lib/exit-handler.ts";
 import { resolveReadPath } from "./lib/edition-paths.ts";
+import {
+  loadPublished as loadPublishedState,
+  KIT_STATE_UNREADABLE,
+  type PublishedNewsletter,
+} from "./lib/newsletter-publish-state.ts"; // #16146
 import { fmtTimeBrt, fmtDuration, escapeHtml } from "./lib/format.ts";
 import {
   type StageStatusDoc,
@@ -164,74 +169,11 @@ function loadHighlights(editionDir: string): HighlightSummary[] {
   }
 }
 
-interface PublishedNewsletter {
-  draft_url?: string;
-  status?: string;
-  title?: string;
-  review_status?: string;
-  review_completed?: boolean;
-  template_used?: string;
-  /** #16117: horário do Schedule no Kit (`newsletter-kit-published.json`). */
-  scheduled_at?: string;
-}
+/** #16146: a leitura do estado do Kit vive em `scripts/lib/newsletter-publish-state.ts` (compartilhada com o coletor de sinais). */
+export { KIT_STATE_UNREADABLE };
 
-/** Status que o relatório mostra quando o artefato do Kit existe mas não parseia (#16117). */
-export const KIT_STATE_UNREADABLE = "unreadable";
-
-function readJsonObject(path: string): Record<string, unknown> | null {
-  try {
-    const v: unknown = JSON.parse(readFileSync(path, "utf8"));
-    return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
-
-function str(v: unknown): string | undefined {
-  return typeof v === "string" && v.length > 0 ? v : undefined;
-}
-
-/**
- * #16117: o envio é só Kit desde o #11225 e o Kit não escreve `05-published.json`.
- * Prefere `_internal/newsletter-kit-published.json` (status, assunto,
- * `scheduled_at`) + `_internal/05-review-kit.json` (status do review) e cai no
- * `05-published.json` legado (Beehiiv) só quando não há estado do Kit. Arquivo
- * do Kit que existe mas não parseia vira `status: "unreadable"` (com warning),
- * nunca `null`/"not_available".
- */
 export function loadPublished(editionDir: string): PublishedNewsletter | null {
-  const kitPath = resolve(editionDir, "_internal", "newsletter-kit-published.json");
-  if (existsSync(kitPath)) {
-    const kit = readJsonObject(kitPath);
-    if (!kit) {
-      console.warn(`[send-edition-report] ${kitPath} existe mas não é JSON objeto legível (#16117)`);
-      return { status: KIT_STATE_UNREADABLE };
-    }
-    const out: PublishedNewsletter = {
-      status: str(kit.status) ?? "unknown",
-      title: str(kit.subject),
-      scheduled_at: str(kit.scheduled_at),
-      draft_url: str(kit.ui_test_url),
-    };
-    const reviewPath = resolve(editionDir, "_internal", "05-review-kit.json");
-    if (existsSync(reviewPath)) {
-      const review = readJsonObject(reviewPath);
-      if (review) {
-        out.review_status = str(review.review_status);
-      } else {
-        console.warn(`[send-edition-report] ${reviewPath} existe mas não é JSON objeto legível (#16117)`);
-        out.review_status = KIT_STATE_UNREADABLE;
-      }
-    }
-    return out;
-  }
-  const path = resolveReadPath(editionDir, "05-published.json");
-  if (!existsSync(path)) return null;
-  try {
-    return JSON.parse(readFileSync(path, "utf8")) as PublishedNewsletter;
-  } catch {
-    return null;
-  }
+  return loadPublishedState(editionDir, { logTag: "send-edition-report" });
 }
 
 interface SocialPost {
