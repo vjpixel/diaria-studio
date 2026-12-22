@@ -4,7 +4,7 @@
  *
  * As datas vivem em dois arquivos sem fonte comum: este teste trava as duas
  * superfícies na mesma turma (segunda a quinta, 18 a 21/01/2027) e impede que
- * uma mude sem a outra. Novo adiamento: mudar `INICIO` e `FIM` aqui.
+ * uma mude sem a outra. Novo adiamento em janeiro: mudar `INICIO` e `FIM` aqui.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -29,14 +29,20 @@ describe("delegueclaude: datas da turma na página e no e-mail (#16275)", () => 
     assert.deepEqual([...new Set(periodos)], [`${INICIO}-${FIM}`]);
     const noites = [...pagina.matchAll(/class="quando">(\S+), (\d{1,2})\/01/g)].map((m) => `${m[1]} ${m[2]}`);
     assert.deepEqual(noites, [`Segunda ${INICIO}`, `Terça ${INICIO + 1}`, `Quarta ${INICIO + 2}`, `Quinta ${FIM}`]);
-    assert.ok(pagina.includes(`termina, em ${FIM}/01`) && pagina.includes(`antes de ${INICIO}/01`));
+    assert.ok(pagina.includes(`em ${FIM}/01`) && pagina.includes(`antes de ${INICIO}/01`));
+    const soltas = [...pagina.matchAll(/\b(\d{1,2})\/01\b/g)].map((m) => Number(m[1]));
+    assert.deepEqual(soltas.filter((d) => d < INICIO || d > FIM), [], "a página cita data de janeiro fora da turma");
   });
 
   it("o e-mail traz as mesmas datas, nas duas ondas", () => {
     for (const { texto, html } of emails) {
       for (const corpo of [texto, html]) {
         assert.ok(corpo.includes(`de segunda, ${INICIO}/01, a quinta, ${FIM}/01`));
-        assert.ok(!/\b1[1-4]\/01\b/.test(corpo), "sobrou data da turma antes do adiamento");
+        assert.ok(corpo.includes(`Antes de ${INICIO}/01`) && corpo.includes(`Até ${INICIO}/01`));
+        // As janelas das conversas individuais ("entre X e Y") não são datas da turma.
+        const semJanelas = corpo.replace(/entre \d{1,2}\/\d{2} e \d{1,2}\/\d{2}/g, "");
+        const datas = [...semJanelas.matchAll(/\b(\d{1,2})\/01\b/g)].map((m) => Number(m[1]));
+        assert.deepEqual(datas.filter((d) => d !== INICIO && d !== FIM), [], "o e-mail cita data de janeiro fora da turma");
       }
     }
   });
