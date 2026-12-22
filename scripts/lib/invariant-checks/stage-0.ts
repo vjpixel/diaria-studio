@@ -10,7 +10,7 @@ import { resolve, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { InvariantRule, InvariantViolation } from "./types.ts";
-import { usesGeminiModel } from "../image-backends.ts"; // #9094
+import { resolveImageFallback, resolveImageGeneratorsInUse, usesGeminiModel, type ImageGeneratorConfig } from "../image-backends.ts"; // #9094, #16125
 import { resolveNewsletterBackend, type NewsletterBackend } from "../shared/newsletter-read-source.ts"; // #11225
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -118,7 +118,7 @@ function checkClariceKeySet(): InvariantViolation[] {
 }
 
 /**
- * #1370: image_generator config decide qual key checar.
+ * #1370: image_generator config decide qual key checar (#16125: global e por uso, `image_generator_by_use`).
  * - gemini → GEMINI_API_KEY
  * - cloudflare → CLOUDFLARE_WORKERS_TOKEN
  * - comfyui → nenhuma (local)
@@ -131,20 +131,40 @@ function checkClariceKeySet(): InvariantViolation[] {
 function checkImageGeneratorKeySet(): InvariantViolation[] {
   const configPath = resolve(ROOT, "platform.config.json");
   if (!existsSync(configPath)) return [];
-  let generator: string;
-  const fallbackGenerators: string[] = [];
+  // #16125: um item por gerador em uso (global e `image_generator_by_use`) e
+  // por fallback; `generator` é o rótulo de quem pediu a key.
+  const wanted: Array<{ generator: string; key: string; source: string; issue: string }> = [];
   try {
-    const cfg = JSON.parse(readFileSync(configPath, "utf8")) as { image_generator?: string; codex?: { fallback?: string } };
-    generator = (cfg.image_generator ?? "gemini").toLowerCase();
-    // #9088: codex não usa key, mas o fallback configurado usa — checar a key dele (falha só apareceria com o Codex já caído).
-    if (generator === "codex") generator = (cfg.codex?.fallback ?? "").toLowerCase();
-    // #15090: fallback de outro gerador com key própria também é conferido.
-    const fb = generator === "gemini" ? (cfg as { gemini?: { fallback?: string } }).gemini?.fallback?.toLowerCase() : undefined;
-    if (fb && fb !== "codex" && fb !== "comfyui" && fb !== "gemini") fallbackGenerators.push(fb);
+    const cfg = JSON.parse(readFileSync(configPath, "utf8")) as ImageGeneratorConfig;
+    // Config inválida (uso ou gerador desconhecido) é violação, não skip.
+    let gens: string[];
+    try {
+      gens = resolveImageGeneratorsInUse(cfg);
+    } catch (e) {
+      return [{
+        rule: "image-generator-key-set",
+        message: (e as Error).message,
+        source_issue: "#16125",
+        severity: "error",
+      }];
+    }
+    for (const gen of gens) {
+      let primary = gen;
+      // #9088: codex não usa key, mas o fallback configurado usa — checar a key dele (falha só apareceria com o Codex já caído).
+      if (gen === "codex") primary = ((cfg as { codex?: { fallback?: string } }).codex?.fallback ?? "").toLowerCase();
+      wanted.push({ generator: gen, key: primary, source: `image_generator="${gen}"`, issue: "#1370" });
+      // #15090: fallback de outro gerador com key própria também é conferido
+      // (gemini.fallback; #16125: antigravity cai no Gemini por padrão).
+      if (gen === "gemini" || gen === "antigravity") {
+        const fb = resolveImageFallback({ ...cfg, image_generator: gen });
+        if (fb && fb !== "codex" && fb !== "comfyui" && (fb !== "gemini" || gen === "antigravity")) {
+          wanted.push({ generator: gen, key: fb as string, source: `${gen}.fallback="${fb}"`, issue: gen === "antigravity" ? "#16125" : "#15090" });
+        }
+      }
+    }
   } catch {
     return [];
   }
-  if (generator === "comfyui" || generator === "") return []; // local; ou codex sem fallback (login de assinatura, #9088)
   const keyMap: Record<string, { env: string; context: string }> = {
     gemini: {
       env: "GEMINI_API_KEY",
@@ -160,23 +180,16 @@ function checkImageGeneratorKeySet(): InvariantViolation[] {
     },
   };
   const violations: InvariantViolation[] = [];
-  const cfg = keyMap[generator];
-  if (cfg) {
+  const seen = new Set<string>();
+  for (const w of wanted) {
+    const def = keyMap[w.key]; // comfyui, codex sem fallback e "" (login/local) não têm key
+    if (!def || seen.has(def.env)) continue;
+    seen.add(def.env);
     violations.push(...checkRequiredEnvVar(
-      cfg.env,
+      def.env,
       "image-generator-key-set",
-      "#1370",
-      `image_generator="${generator}" em platform.config.json. ${cfg.context}`,
-    ));
-  }
-  for (const fb of fallbackGenerators) {
-    const fbCfg = keyMap[fb];
-    if (!fbCfg) continue;
-    violations.push(...checkRequiredEnvVar(
-      fbCfg.env,
-      "image-generator-key-set",
-      "#15090",
-      `${generator}.fallback="${fb}" em platform.config.json. ${fbCfg.context}`,
+      w.issue,
+      `${w.source} em platform.config.json. ${def.context}`,
     ));
   }
   return violations;
@@ -240,13 +253,17 @@ function checkPollSecretsSet(): InvariantViolation[] {
 function checkGeminiModelValid(): InvariantViolation[] {
   const configPath = resolve(ROOT, "platform.config.json");
   if (!existsSync(configPath)) return [];
-  let cfg: { image_generator?: string; codex?: { fallback?: string } };
+  let cfg: ImageGeneratorConfig;
   try {
     cfg = JSON.parse(readFileSync(configPath, "utf8"));
   } catch {
     return [];
   }
-  if (!usesGeminiModel(cfg)) return []; // #9094: inclui codex.fallback=gemini
+  try {
+    if (!usesGeminiModel(cfg)) return []; // #9094: inclui codex.fallback=gemini; #16125: e geradores por uso
+  } catch {
+    return []; // config de gerador inválida: quem reporta é `image-generator-key-set` (#16125)
+  }
   if (!process.env.GEMINI_API_KEY) return []; // outro rule cobre key ausente
   const result = spawnSync(
     process.execPath,

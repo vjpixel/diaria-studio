@@ -104,6 +104,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveImageGeneratorsInUse, type ImageGeneratorConfig } from "./lib/image-backends.ts"; // #16125
 import { existsSync, readFileSync } from "node:fs";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -703,14 +704,15 @@ export async function runStage3(argv: string[], deps: Stage3RunDeps): Promise<St
     const destaquesToRun = (opts.only ? opts.only.filter((d) => allDestaques.includes(d)) : allDestaques);
 
     // --- ComfyUI health check (só se configurado — mesmo gate do playbook) ---
-    let imageGenerator = "gemini";
+    // #16125: ComfyUI em QUALQUER uso (global ou `image_generator_by_use`).
+    let usesComfyUi = false;
     try {
-      const cfg = JSON.parse(deps.readFile(resolve(deps.rootDir, "platform.config.json"))) as { image_generator?: string };
-      imageGenerator = cfg.image_generator ?? "gemini";
-    } catch {
-      report.note("⚠️  platform.config.json ilegível — assumindo image_generator=gemini (default).");
+      const cfg = JSON.parse(deps.readFile(resolve(deps.rootDir, "platform.config.json"))) as ImageGeneratorConfig;
+      usesComfyUi = resolveImageGeneratorsInUse(cfg).includes("comfyui");
+    } catch (e) {
+      report.note(`⚠️  platform.config.json ilegível ou inválido (${(e as Error).message}) — assumindo image_generator=gemini (default).`);
     }
-    if (imageGenerator === "comfyui" && !deps.checkComfyUi()) {
+    if (usesComfyUi && !deps.checkComfyUi()) {
       const reason = 'ComfyUI configurado (platform.config.json → image_generator="comfyui") mas http://127.0.0.1:8188/system_stats não respondeu.';
       const action = "iniciar o ComfyUI local (ver docs/comfyui-setup.md) e rodar de novo.";
       const banner = deps.exec("scripts/render-halt-banner.ts", ["--stage", "3 — Imagens", "--reason", reason, "--action", action]);

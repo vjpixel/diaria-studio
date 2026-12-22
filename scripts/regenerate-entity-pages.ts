@@ -93,9 +93,10 @@ import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, type CliSpec, hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { notifyEditor } from "./lib/editor-notify.ts";
+import { notifyEditor, type NotifyEditorFinding } from "./lib/editor-notify.ts";
+import { ALARM_ACTION_LABEL } from "./lib/alarm-issues.ts";
 import { renderEntityPage } from "./lib/shared/entity-page.ts";
 import { ENTITY_LOADERS } from "./build-entity-page.ts";
 import { loadPosts } from "./generate-hub-sources.ts";
@@ -126,6 +127,28 @@ const ENTITIES_DATA_DIR = resolve(ROOT, "data/entities");
 const STATE_PATH = join(ENTITIES_DATA_DIR, "staleness-state.json");
 const LOG_PREFIX = "[regenerate-entity-pages]";
 const DEFAULT_THRESHOLD_DAYS = 3;
+
+/**
+ * #16116 — o achado da Parte 2 (edição vencida fora da página da entidade) só
+ * fecha com mudança no repo: resumo novo em `scripts/lib/entities/*` ou a
+ * edição em `ENTITY_EXCLUDED_EDITIONS`. Nunca some por ação do editor no
+ * teclado, então a issue leva `alarm-acao` e `classifyExecTrack` a manda pro
+ * overnight em vez de `fora-de-rodada`. Pura, exportada para teste.
+ */
+export function buildEntityStalenessNotifyFinding(
+  fingerprint: string,
+  subject: string,
+  body: string,
+): NotifyEditorFinding {
+  return {
+    check: "regenerate-entity-pages",
+    fingerprint,
+    severity: "acao",
+    subject,
+    body,
+    labels: [ALARM_ACTION_LABEL],
+  };
+}
 
 // ─── Parte 1: regen mecânica do HTML ───────────────────────────────────────
 
@@ -201,7 +224,20 @@ function todayISO(now: Date = new Date()): string {
 
 // ─── main ───────────────────────────────────────────────────────────────────
 
+/** Flags aceitas (inclusive as das tasks: `--skip-alarm`, `--alarm-only`,
+ * `--threshold-days`); o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12503). */
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/regenerate-entity-pages.ts",
+  booleans: ["dry-run", "skip-alarm", "alarm-only"],
+  values: ["to", "threshold-days"],
+};
+
 async function main(): Promise<void> {
+  const cliExit = applyCliAction(process.argv.slice(2), CLI_SPEC);
+  if (cliExit !== null) {
+    process.exitCode = cliExit;
+    return;
+  }
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
   const isDryRun = hasFlag(argv, "dry-run");
@@ -315,7 +351,7 @@ async function main(): Promise<void> {
     // severidade "acao", issue sem e-mail sob `email_policy: "urgent_only"`).
     const fingerprint = computeEntityStalenessFingerprint(overdue);
     const result = await notifyEditor(
-      { check: "regenerate-entity-pages", fingerprint, severity: "acao", subject, body },
+      buildEntityStalenessNotifyFinding(fingerprint, subject, body),
       { cwd: ROOT, emailTo: toOverride },
     );
     if (result.issue?.action === "failed") {

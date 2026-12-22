@@ -38,6 +38,7 @@ import {
   CURADORIA_PILLS,
 } from "./lib/shared/encerramento-snippet.ts"; // #3219 fonte única (apoio Apoia.se + ferramentas), compartilhada com o mensal; renderEncerramentoSocialApoio #3382 fix (fallback de conteúdo real quando o slot A não tem override); SOCIAL_INVITE/CURADORIA_PILLS #4413/#4411 (blocos fixos, não mais lidos de config/snippet por edição)
 import { applyImageToolToCredits } from "./lib/shared/image-tool-name.ts"; // #10783
+import { resolveImageGenerator } from "./lib/image-backends.ts"; // #16125
 import { readSnippetFile, readSnippetFileRaw } from "./lib/shared/snippet-loader.ts"; // #3219 leitura crua compartilhada com loadEncerramentoSocialApoioTemplate
 import { hasMisplacedHeaderComment, misplacedHeaderWarning } from "./lib/shared/snippet-header.ts"; // #10178
 import { extractBoxDivulgacao0, extractBoxDivulgacao1, BOX0_SENTINEL } from "./lib/newsletter-parse.ts"; // #3232 idempotência marcador-agnóstica (ver boxAlreadyPresentInGap); extractBoxDivulgacao0 #4274; BOX0_SENTINEL #4338; extractBoxDivulgacao3 removido do stitch pelo #6748 (slot 3 eliminado) — a função continua existindo em newsletter-parse.ts pros lints que ainda leem edições antigas
@@ -212,7 +213,8 @@ export function loadImageGeneratorConfig(): string | null {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   try {
     const raw = JSON.parse(readFileSync(join(root, "platform.config.json"), "utf8"));
-    return typeof raw.image_generator === "string" && raw.image_generator ? raw.image_generator : "gemini";
+    // #16125: o parágrafo de ferramentas fala do hero 2:1 (uso "2x1").
+    return resolveImageGenerator(raw, "2x1");
   } catch {
     return null;
   }
