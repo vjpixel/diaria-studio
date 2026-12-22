@@ -112,7 +112,7 @@ describe("#16169 item 1: o box que sai não reprova a troca", () => {
       uploadDestaques: async () => ({}),
       uploadLivros: async () => undefined,
       fetchPrevResultLine: async () => null,
-      relink: (html) => ({ html, relinked: 0, servico: 0, naoMapeado: 0, campaign: "c", log: [], skipped: [], beehiivNormalizados: 0, pollNormalizados: 0, ctaSuffixRemovidos: 0, ambiguous: [] }),
+      relink: (html) => ({ html, relinked: 0, servico: 0, naoMapeado: 0, campaign: "c", log: [], skipped: [], beehiivNormalizados: 0, pollNormalizados: 0, ctaSuffixRemovidos: 0, semUrlEdicao: 0, edicoesSemUrl: [], ambiguous: [], resolverNotes: [] }),
     };
     const quiet = async <T>(fn: () => Promise<T>): Promise<T> => {
       const orig = console.error;
@@ -372,7 +372,7 @@ describe("#16169 revisão: o box a descontar é o do HTML no ar, não o do draft
     uploadDestaques: async () => ({ 1: KV("04-d1-2x1.jpg") }),
     uploadLivros: async () => undefined,
     fetchPrevResultLine: async () => null,
-    relink: (html) => ({ html, relinked: 0, servico: 0, naoMapeado: 0, campaign: "c", log: [], skipped: [], beehiivNormalizados: 0, pollNormalizados: 0, ctaSuffixRemovidos: 0, ambiguous: [] }),
+    relink: (html) => ({ html, relinked: 0, servico: 0, naoMapeado: 0, campaign: "c", log: [], skipped: [], beehiivNormalizados: 0, pollNormalizados: 0, ctaSuffixRemovidos: 0, semUrlEdicao: 0, edicoesSemUrl: [], ambiguous: [], resolverNotes: [] }),
   };
 
   function setup(opts: { snippets?: boolean } = {}) {
