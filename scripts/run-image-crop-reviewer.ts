@@ -125,7 +125,7 @@ export interface CropPair {
  * Noite Estrelada — proibido pela regra invariável (CLAUDE.md, "Prompt de
  * imagem: ... SEM Noite Estrelada") mesmo quando o TEXTO do prompt não
  * mencionava a obra nem o motivo visual (`lint-image-prompt.ts` só analisa
- * o prompt, nunca a imagem gerada — #4201 cobriu só esse lado). Um mesmo
+ * o prompt, nunca a imagem gerada — #4201 cobriu só esse lado).
  *
  * `"conteudo"` (#16256): problema no que a imagem mostra (leitura sensível,
  * anatomia ou objeto quebrado). Só aviso, nunca regenera sozinho.
