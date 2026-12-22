@@ -335,6 +335,10 @@ export interface RefreshProdutoBoxResult {
  * do KV (`KV_READBACK_MISSING_RETRY_DELAYS_MS`) e o preview sobe os 3 grupos
  * (É IA?, destaques, livros) em sequência: ~3 x 80 s = 4 min no pior caso
  * legítimo, mais a busca do "% acertaram"; 6 min dá folga sem prender o envio.
+ *
+ * Medido no `300` em 22/12/2026 (#16180), ciclo 2611-12, modo estrito com upload
+ * real de 5 imagens já no ar: 4,5 s, 3,9 s e 3,5 s. Não cobre imagem nova (key
+ * inédita no KV), que pode cair nas releituras acima; por isso o limite não desceu.
  */
 export const RENDER_PREVIEW_TIMEOUT_MS = 6 * 60_000;
 
