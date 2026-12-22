@@ -150,6 +150,32 @@ export interface OnboardingKitLot {
    * 404 nunca cancela (`confirmOrCleanUpScheduledLot` → `unverified`).
    */
   kit_account_id?: string;
+  /**
+   * #16113: `lot_id` do lote CONFIRMADO (com broadcast) que passou a cobrir
+   * todos os destinatários deste lote `pending` abandonado (guard de audiência
+   * barrou, a rodada seguinte reenviou as pessoas num lote novo). Só marca: o
+   * `status` não muda (`cancelled` desfaria `email{N}_sent_at` do lote novo em
+   * `applyKitLotToEntries`). Ausente = lote ainda aberto.
+   */
+  superseded_by?: string;
+  /**
+   * #16113: ISO da última tentativa/retentativa do lote ainda `pending` na
+   * rodada em curso, gravada sob o lock a cada passo. `decideLotReconciliation`
+   * mede a idade pelo mais recente entre `created_at` e este campo, então uma
+   * rodada que ainda está retentando o lote nunca parece "parada" (senão uma
+   * rodada concorrente o recriaria com as mesmas pessoas). `created_at` não
+   * muda: `markSupersededPendingLots` compara por ele.
+   */
+  last_attempt_at?: string;
+}
+
+/** #16113: instante da última atividade do lote (o mais recente entre
+ *  `created_at` e `last_attempt_at`); NaN se nenhum é legível. @pure */
+export function lotLastActivityMs(lot: Pick<OnboardingKitLot, "created_at" | "last_attempt_at">): number {
+  const created = Date.parse(lot.created_at);
+  const attempt = lot.last_attempt_at != null ? Date.parse(lot.last_attempt_at) : NaN;
+  if (Number.isFinite(created) && Number.isFinite(attempt)) return Math.max(created, attempt);
+  return Number.isFinite(created) ? created : NaN;
 }
 
 /**
@@ -265,6 +291,33 @@ export function hasConfirmedKitLotForEntry(
     return lot;
   }
   return null;
+}
+
+/**
+ * #16113: marca `superseded_by` nos lotes `pending` sem broadcast cujos
+ * destinatários já estão TODOS num lote confirmado do mesmo kind, criado depois
+ * deles. Devolve os `lot_id` marcados. Idempotente; muta `lots`.
+ *
+ * @pure
+ */
+export function markSupersededPendingLots(lots: Record<string, OnboardingKitLot>): string[] {
+  const all = Object.values(lots);
+  const marked: string[] = [];
+  for (const old of all) {
+    if (old.status !== "pending" || old.broadcast_id != null || old.superseded_by != null) continue;
+    if (old.recipient_subscription_ids.length === 0) continue;
+    const newer = all.find(
+      (l) =>
+        l.lot_id !== old.lot_id &&
+        l.kind === old.kind &&
+        l.created_at > old.created_at &&
+        old.recipient_subscription_ids.every((id) => hasConfirmedKitLotForEntry([l], old.kind, id) != null),
+    );
+    if (newer == null) continue;
+    old.superseded_by = newer.lot_id;
+    marked.push(old.lot_id);
+  }
+  return marked;
 }
 
 /**
@@ -703,8 +756,9 @@ export function decideLotReconciliation<L extends KitBroadcastLot = OnboardingKi
   // Sem broadcast confirmado — decide por idade do registro local. Data
   // ilegível é tratada como "recente" (fail-safe cauteloso: nunca recria por
   // engano quando não dá pra medir a idade).
-  const createdAtMs = Date.parse(existingLot.created_at);
-  const ageMs = Number.isFinite(createdAtMs) ? nowMs - createdAtMs : 0;
+  // #16113: a idade conta desde a última atividade (retentativa em curso).
+  const lastActivityMs = lotLastActivityMs(existingLot);
+  const ageMs = Number.isFinite(lastActivityMs) ? nowMs - lastActivityMs : 0;
   if (ageMs < staleAfterMs) return { action: "blocked_concurrent", lot: existingLot };
   return { action: "recreate_after_timeout", staleLot: existingLot };
 }
