@@ -3,7 +3,9 @@
  *
  * Ver `tse.ts` para o recorte do lote. Contagem (12/11/2026, texto completo de
  * `workers/site/public/p/*\/index.html`, 306 edições, regex `\bNubank\b`):
- * 9 edições brutas, 7 depois da leitura manual do corpo. Ficaram de fora:
+ * 9 edições brutas, 7 depois da leitura manual do corpo (a 8ª entrou em
+ * 22/12/2026, #16010: a edição de 11/12/2026 traz um item de Radar só sobre o
+ * Nubank). Ficaram de fora:
  *
  *   - 29/09/2025 (`openai-cria-assistente-proativo`): o Nubank aparece só como
  *     cliente de uma startup de defesa jurídica e como referência de
@@ -78,6 +80,14 @@ const MENTIONS: EntityContent["mentions"] = [
     summary:
       "O banco demitiu parte da equipe que rastreava contas laranjas depois que ferramentas de IA reduziram em 80% a fila de reclamações sobre golpes, segundo a Folha de S.Paulo. O número de cortes diverge: a Folha fala em pouco mais de 30, ex-funcionários citam cerca de 100, e o Nubank nega esse total e chama o caso de reestruturação natural.",
   },
+  {
+    date: "2026-12-11",
+    headline: "Nubank quer que o cliente use a IA de sua preferência na conta",
+    editionUrl: "https://diar.ia.br/p/quanta-agua-o-chatgpt-gasta-por-pergunta",
+    editionTitle: "Quanta água o ChatGPT gasta por pergunta?",
+    summary:
+      "No Radar: o banco quer deixar o cliente usar a IA que preferir para cuidar da conta, por exemplo para analisar despesas. A edição traz só essa linha, sem detalhar prazo, recursos ou quais assistentes entrariam.",
+  },
 ];
 
 /** Nota de metodologia DERIVADA de `MENTIONS` — mesma disciplina de
@@ -94,15 +104,15 @@ export function getNubankEntity(): EntityContent {
     slug: "nubank",
     name: "Nubank",
     metaDescription:
-      "O Nubank na cobertura da diar.ia.br: da compra da Hyperplane ao assistente financeiro, ao Nu Smart Invest e aos cortes no time antifraude.",
+      "O Nubank na cobertura da diar.ia.br: da compra da Hyperplane ao assistente financeiro, ao Nu Smart Invest, aos cortes no antifraude e à IA de livre escolha.",
     introHeading: "Como o Nubank está usando IA?",
     introParagraph:
-      "O Nubank aparece na cobertura da diar.ia.br em várias frentes de IA. A primeira menção é uma aquisição: a Hyperplane, startup de IA bancária criada por um brasileiro que largou Stanford. Depois vieram os produtos, um assistente financeiro pessoal para mais de 100 milhões de clientes e o Nu Smart Invest, que dá nota de até mil pontos à carteira de investimentos. O banco também mudou a forma de contratar, com a exigência de \"mentalidade de IA\" e um programa de estágio na área, e em julho de 2026 o fundador David Vélez entrou para o conselho da OpenAI. A menção mais recente é a menos confortável: a demissão de parte do time antifraude depois que a IA encolheu a fila de reclamações sobre golpes. Esta página reúne, em ordem cronológica, cada vez que o Nubank apareceu nas edições da diária.",
+      "O Nubank aparece na cobertura da diar.ia.br em várias frentes de IA. A primeira menção é uma aquisição: a Hyperplane, startup de IA bancária criada por um brasileiro que largou Stanford. Depois vieram os produtos, um assistente financeiro pessoal para mais de 100 milhões de clientes e o Nu Smart Invest, que dá nota de até mil pontos à carteira de investimentos. O banco também mudou a forma de contratar, com a exigência de \"mentalidade de IA\" e um programa de estágio na área, e em julho de 2026 o fundador David Vélez entrou para o conselho da OpenAI. Em novembro veio a menção menos confortável, a demissão de parte do time antifraude depois que a IA encolheu a fila de reclamações sobre golpes, e a mais recente, em dezembro, é o plano de deixar o cliente usar a IA que preferir para cuidar da conta. Esta página reúne, em ordem cronológica, cada vez que o Nubank apareceu nas edições da diária.",
     mentions: MENTIONS,
     faq: [
       {
         question: "Quantas vezes o Nubank apareceu na diar.ia.br?",
-        answer: `${MENTIONS.length} vezes, entre ${formatMonthYear(MENTIONS[0].date)} e ${formatMonthYear(MENTIONS[MENTIONS.length - 1].date)}, da compra da Hyperplane aos cortes no time antifraude.`,
+        answer: `${MENTIONS.length} vezes, entre ${formatMonthYear(MENTIONS[0].date)} e ${formatMonthYear(MENTIONS[MENTIONS.length - 1].date)}, da compra da Hyperplane à IA de livre escolha na conta.`,
       },
       {
         question: "O que é o Nu Smart Invest?",
@@ -126,7 +136,7 @@ export function getNubankEntity(): EntityContent {
       },
     ],
     publishedDate: "2026-11-12",
-    updatedDate: "2026-11-12",
+    updatedDate: "2026-12-22",
     methodologyNote: buildMethodologyNote(MENTIONS),
     footerNavUtm: entityFooterNavUtm("nubank"),
   };
