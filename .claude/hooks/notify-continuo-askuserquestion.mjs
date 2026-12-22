@@ -255,7 +255,7 @@ function loadCredentials(repoRoot) {
 // cache, este hook renovaria o token a cada aviso (até 4 s a mais num orçamento
 // de 10 s). A lógica abaixo é DUPLICADA de `scripts/lib/google-auth.ts`
 // (self-contained, ver topo) e a paridade é travada por
-// `test/notify-continuo-askuserquestion.test.ts`. O hook só LÊ o cache.
+// `test/notify-continuo-token-cache-16199.test.ts`. O hook só LÊ o cache.
 const TOKEN_CACHE_PATH_TEST_OVERRIDE_ENV = "DIARIA_TEST_GOOGLE_TOKEN_CACHE_PATH";
 const TOKEN_EXPIRY_MARGIN_MS = 90_000;
 
