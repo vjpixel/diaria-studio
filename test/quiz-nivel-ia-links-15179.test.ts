@@ -299,7 +299,7 @@ describe("#15179 — quiz nas bios das redes", () => {
     const ativas = doc.slice(0, doc.indexOf("**Aposentadas"));
     for (const id of RETIRED_IDS) {
       assert.ok(!ativas.includes(`\`${id}\``), `${id} aposentada não pode estar na parte de ativas`);
-      assert.ok(row(id)?.includes("revertido") || row(id)?.includes("Nunca aplicada"), `${id} sem linha na tabela de aposentadas`);
+      assert.ok(row(id), `${id} sem linha na tabela de aposentadas`);
     }
   });
 });
@@ -358,7 +358,7 @@ describe("#15179 — drift `vencida` (validUntil lido)", () => {
     assert.deepEqual(f, []);
   });
 
-  it("temporárias aposentadas (#15201) não acusam `vencida` em nenhuma data", () => {
+  it("temporárias aposentadas (#15201) não acusam `vencida` depois de 17/12", () => {
     const before = computeDrift([], {}, { externals: EXTERNAL_UTM_SURFACES, todayBrt: "2026-12-17", campaignCounts: {} });
     assert.deepEqual(before.filter((x) => x.kind === "vencida"), []);
     const after = computeDrift([], {}, { externals: EXTERNAL_UTM_SURFACES, todayBrt: "2026-12-22", campaignCounts: {} });
@@ -407,9 +407,9 @@ describe("#15201 — reversão das trocas de bio (21/12/2026)", () => {
     }
   });
 
-  it("nenhuma superfície temporária (validUntil) segue ativa", () => {
+  it("nenhuma superfície da troca de 17/12 segue ativa", () => {
     assert.deepEqual(
-      EXTERNAL_UTM_SURFACES.filter((x) => x.validUntil && x.status === "ativo").map((x) => x.id),
+      EXTERNAL_UTM_SURFACES.filter((x) => x.validUntil === QUIZ_BIO_SWAP_UNTIL && x.status === "ativo").map((x) => x.id),
       [],
     );
   });

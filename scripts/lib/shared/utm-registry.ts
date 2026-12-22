@@ -2601,10 +2601,11 @@ export interface ExternalUtmSurface {
 export const QUIZ_BIO_SWAP_UNTIL = "2026-12-17";
 
 /**
- * #15201: data em que o editor reverteu as trocas temporárias do link principal
- * das bios (X, LinkedIn, TikTok, Apoia.se) e desistiu do quiz no Instagram.
- * Decisão de 20/12/2026, executada no painel em 21/12/2026. Os links ADICIONAIS
- * do quiz (YouTube, Threads, Facebook, Linktree) ficam ativos.
+ * #15201: data em que as entradas temporárias do quiz foram aposentadas no
+ * registry (decisão do editor de 20/12/2026; X, link da aula do YouTube e
+ * botão do LinkedIn revertidos no painel, TikTok, Apoia.se e Instagram nunca
+ * aplicados). Os links ADICIONAIS do quiz (YouTube, Threads, Facebook,
+ * Linktree) seguem ativos.
  */
 export const REVERSAO_QUIZ_BIO_EM = "2026-12-21";
 
@@ -2669,7 +2670,7 @@ function quizBioSurface(o: {
       (aposentada
         ? ""
         : troca
-        ? `Troca TEMPORÁRIA do link principal da bio para o quiz de nível no uso de IA ` +
+          ? `Troca TEMPORÁRIA do link principal da bio para o quiz de nível no uso de IA ` +
           `(diar.ia.br/quiz/nivel-ia, #15179), até a aula de 17/12/2026: a rede tem um campo de link só. ` +
           `Em 18/12 a bio volta ao valor de \`${o.permanentId}\` (que segue neste inventário) e esta ` +
           `entrada vira \`aposentado\` (#15201). `
@@ -3159,7 +3160,7 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
       "Link adicional do canal para a inscrição da aula gratuita do Delegue ao Claude " +
       "(diar.ia.br/evento/delegueclaude), que estava sem UTM (#15179, pedido do editor de pôr UTM em tudo). " +
       "Vale até a aula de 17/12/2026 e sai do perfil em 18/12 (#15201), quando esta entrada vira " +
-      "`aposentado`. APOSENTADA em 21/12/2026 (#15201): o link da aula perdeu o UTM no painel; a entrada " +
+      "`aposentado`. FOI aposentada em 21/12/2026 (#15201): o link da aula perdeu o UTM no painel; a entrada " +
       "fica só para os cliques já feitos. Leva à inscrição da aula (formulário do Kit dos cursos), não ao cadastro da diária " +
       "(`noSignupExpected`). Compartilha `utm_source=youtube` com as outras superfícies do canal: a " +
       "variante `-aula` do `utm_campaign` separa. Aplicado em 09/12/2026.",

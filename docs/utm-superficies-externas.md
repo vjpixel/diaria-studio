@@ -75,9 +75,9 @@ novo), e saem da tabela de ativas acima:
 | Superfície aposentada | Situação |
 | --- | --- |
 | `perfil-twitter-quiz` | Campo Website do X voltou para `diar.ia.br/?utm_source=twitter&utm_medium=bio&utm_campaign=perfil-twitter` (revertido em 21/12/2026) |
-| `perfil-linkedin-quiz` | Botão da company page já tinha voltado em 12/12; Site revertido em 21/12/2026 |
+| `perfil-linkedin-quiz` | Botão da company page voltou em 12/12; o campo Site não foi conferido ao vivo nesta PR |
 | `perfil-youtube-aula` | Link da aula "Delegue ao Claude" perdeu o UTM no Studio (revertido em 21/12/2026) |
-| `perfil-tiktok-quiz` | Nunca aplicada (campo Site pendente em conta Empresa) |
+| `perfil-tiktok-quiz` | Nunca aplicada (campo Site pendente em conta Empresa; o Linktree segue como prioridade da bio) |
 | `perfil-apoiase-quiz` | Nunca aplicada |
 | `perfil-instagram-quiz` | Nunca aplicada; fora dos links adicionais mantidos pela decisão de 20/12 |
 
