@@ -533,6 +533,27 @@ describe("#10618 fixer — CLI check-pr-terminal-state multi-repo", () => {
     assert.ok(sb.calls().some((c) => c[0] === "pr" && c[1] === "list" && hasRepoFlag(c, DESIGN)));
   });
 
+  it("#16207: retida-para-editor sem sinal na PR → exit 1 com o comando da label (--repo só fora do studio)", () => {
+    const sb = sandbox([
+      studioList([{ number: 16196, headRefName: "overnight/fix-16181", labels: [], body: "" }]),
+      designList([{ number: 23, headRefName: "overnight/fix-21", labels: [], body: "" }]),
+    ]);
+    const r = sb.run("check-pr-terminal-state.ts", {
+      issues: {
+        "16181": { status: "retida-para-editor", pr: 16196 },
+        [`${DESIGN}#21`]: { status: "retida-para-editor", pr: 23 },
+      },
+    });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /SEM label nem marcador `retido-para-editor`/);
+    assert.match(r.stderr, /gh-pr-safe-edit\.ts --pr 16196 --add-label retido-para-editor$/m);
+    assert.match(
+      r.stderr,
+      /gh-pr-safe-edit\.ts --pr 23 --repo vjpixel\/diaria-design --add-label retido-para-editor$/m,
+    );
+    assert.doesNotMatch(r.stderr, /ainda aberto\(s\) sem status terminal/, "mensagem distinta do caso comum");
+  });
+
   it("entrada do design SEM `pr` também faz o design ser consultado (PR não registrado vira candidato)", () => {
     const sb = sandbox([studioList([]), designList([{ number: 40, headRefName: "develop/fix-21-x", labels: [], body: "" }])]);
     const r = sb.run("check-pr-terminal-state.ts", { issues: { [`${DESIGN}#21`]: { status: "pulada" } } });
