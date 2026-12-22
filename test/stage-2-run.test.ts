@@ -507,6 +507,26 @@ const happyChecks: Record<string, Handler> = {
   "lint-social-md.ts": () => ok(JSON.stringify({ passed: true, checks: [] })),
 };
 
+describe("#16225: mesma história ao fim da Etapa 2", () => {
+  it("post-checks leva o aviso do 02-reviewed.md ao gate, sem virar fix", async () => {
+    await preDispatch();
+    write(
+      "_internal/02-stage2-run-state.json",
+      JSON.stringify({ ...readRunState(dir), clariceDone: { newsletter: "applied", social: "applied" } }),
+    );
+    write(
+      "02-reviewed.md",
+      "**DESTAQUE 1 | 🚀 LANÇAMENTO**\n\n**[Claude Sonnet 5.6 vira padrão](https://ex.com/a)**\n\nTexto.\n\n---\n\n" +
+        "**📡 RADAR**\n\n**[Anthropic lança o Claude Sonnet 5.6](https://outro.com/b)**  \nDescrição.\n",
+    );
+    const { deps } = makeDeps(happyChecks);
+    const r = await runStage2(["--phase", "post-checks", "--edition", E], deps);
+    assert.ok(r.gateNotes.some((n) => /Mesma história/.test(n)), r.gateNotes.join("\n"));
+    assert.equal(r.code, 0);
+    assert.equal(r.fixes.length, 0);
+  });
+});
+
 describe("--phase post-humanize", () => {
   it("humanizador no-op na newsletter → code 3, sem chamar a Clarice", async () => {
     await upToHumanize();

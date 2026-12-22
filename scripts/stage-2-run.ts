@@ -118,6 +118,7 @@ import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { CLARICE_NORMAL_DEADLINE_MS, resolveClariceStage2DeadlineForEdition, type ClariceStage2Deadline } from "./lib/clarice-stage2-deadline.ts";
 import { emitStepTimings, StepTimingRecorder } from "./lib/runner-step-timings.ts";
+import { checkStoryTwiceInEdition } from "./lib/invariant-checks/stage-4.ts"; // #16225
 
 loadProjectEnv();
 
@@ -1329,6 +1330,14 @@ function runPostChecks(ctx: Ctx, st: RunState): Stage2RunResult {
       ctx.log("warn", "validate-domains: paywall/agregador no 02-reviewed.md", { stdout: doms.stdout.trim().slice(0, 600) });
     } else if (doms.code !== 0) {
       ctx.gateNotes.push(`⚠️  validate-domains não rodou (exit ${doms.code}): paywall/agregador não conferidos.`);
+    }
+    // #16225: mesma comparação do Stage 4, já com as descrições do writer-pool,
+    // para o aviso chegar antes. Só aviso, fail-soft.
+    try {
+      for (const v of checkStoryTwiceInEdition(ctx.editionDir)) ctx.gateNotes.push(v.message);
+    } catch (e) {
+      ctx.gateNotes.push(`⚠️  checagem de mesma história não rodou (#16225): ${(e as Error).message.slice(0, 300)}`);
+      ctx.log("warn", "story-twice-in-edition falhou na Etapa 2", { error: (e as Error).message });
     }
     ctx.soft("sync-coverage-line", "scripts/sync-coverage-line.ts", ["--edition-dir", ctx.dirArg]);
     ctx.must("render-erro-intencional", "scripts/render-erro-intencional.ts", ["--edition", ctx.opts.edition, "--md", reviewed]);
