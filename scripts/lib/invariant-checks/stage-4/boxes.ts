@@ -14,6 +14,7 @@ import { readSnippetFileRaw } from "../../shared/snippet-loader.ts"; // #10174
 import { isRetrospectivaBoxBlockedForEdition, RETROSPECTIVA_BOX_FILENAME, RETROSPECTIVA_BOX_LAST_DAY } from "../../shared/retrospectiva-box-window.ts"; // #16106
 import { findRawHtmlTag } from "../../shared/non-box-snippets.ts"; // #12202
 import { findPrivateClaudeLink } from "../../shared/private-claude-link.ts"; // #14825
+import { formatLivroBoxWarnings, loadCuratedBooks, parseRodizioLivrosConfig, scanLivroBoxes } from "../../diaria/livro-rodizio.ts"; // #16243
 import type { InvariantViolation } from "../types.ts";
 import {
   extractBoxDivulgacao0,
@@ -338,7 +339,7 @@ export function readExpiredSlotOutcome(
   editionDir: string,
   slot: 1 | 2,
   expiredFile: string,
-): { kind: "filled"; file: string } | { kind: "empty" } | null {
+): { kind: "filled"; file: string; mode?: unknown } | { kind: "empty"; mode?: unknown } | null {
   const path = resolve(editionDir, "_internal", "box-selection.json");
   if (!existsSync(path)) return null;
   let data: unknown;
@@ -349,14 +350,24 @@ export function readExpiredSlotOutcome(
   }
   if (!Array.isArray(data)) return null;
   const entry = data.find(
-    (r): r is { file?: unknown } => !!r && typeof r === "object" && (r as { slot?: unknown }).slot === slot,
+    (r): r is { file?: unknown; mode?: unknown } => !!r && typeof r === "object" && (r as { slot?: unknown }).slot === slot,
   );
   if (!entry) return null;
   if (typeof entry.file === "string" && entry.file) {
-    return entry.file === expiredFile ? null : { kind: "filled", file: entry.file };
+    return entry.file === expiredFile ? null : { kind: "filled", file: entry.file, mode: entry.mode };
   }
-  if (entry.file === null) return { kind: "empty" };
+  if (entry.file === null) return { kind: "empty", mode: entry.mode };
   return null;
+}
+
+/** #16243: modo do slot 2 no `box-selection.json` (ausente/ilegível → null). */
+function readSlot2Mode(editionDir: string): unknown {
+  try {
+    const data = JSON.parse(readFileSync(resolve(editionDir, "_internal", "box-selection.json"), "utf8"));
+    return Array.isArray(data) ? (data.find((r) => r?.slot === 2)?.mode ?? null) : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -462,23 +473,34 @@ export function checkBoxDivulgacaoExpiry(
       // na 261104 o slot 1 tinha recebido `youtube-comentario-destaque.md` pela
       // seleção automática e o aviso fez parecer que o espaço estava perdido.
       const outcome = n === 0 ? null : readExpiredSlotOutcome(editionDir, n, file);
+      // #16243: com o rodízio de livros, quem preenche o slot não é a seleção automática.
+      const by =
+        outcome?.mode === "rodizio-livros"
+          ? "pelo rodízio de livros"
+          : outcome?.mode === "retrospectiva-slot1"
+            ? "porque o rodízio de livros ocupa o slot 2"
+            : "pela seleção automática";
       const effect =
         outcome?.kind === "filled"
-          ? `nesta edição o slot ${n} recebeu \`${outcome.file}\` pela seleção automática`
+          ? `nesta edição o slot ${n} recebeu \`${outcome.file}\` ${by}`
           : outcome?.kind === "empty"
-            ? `nesta edição o slot ${n} saiu vazio (sem candidato automático)`
+            ? `nesta edição o slot ${n} saiu vazio (${outcome.mode === "rodizio-livros" ? "sem box de livro elegível" : "sem candidato automático"})`
             : isPinned
               ? "nesta edição o slot vai pra seleção automática (sem candidato, sai vazio)"
               : "a caixa é pulada nesta edição (o slot sai vazio ou recebe a seleção automática)";
       message =
         `Caixa \`${file}\` (${where}) expirada: expires: ${exp.expires}, edição ${editionIso}. ` +
-        `O stitch não publica caixa vencida — ${effect}. Fix: trocar o slot em platform.config.json ` +
-        `(ou pelo painel Caixas) e arquivar a caixa.`;
+        `O stitch não publica caixa vencida — ${effect}. ` +
+        (outcome?.mode === "rodizio-livros"
+          ? `Fix: arquivar a caixa (o slot 2 segue no rodízio de livros).`
+          : `Fix: trocar o slot em platform.config.json (ou pelo painel Caixas) e arquivar a caixa.`);
     } else if (exp.status === "valid" && exp.daysLeft <= BOX_EXPIRY_INVARIANT_WARN_DAYS) {
       const when = exp.daysLeft === 0 ? "expira hoje (última edição)" : `expira em ${exp.daysLeft} dia${exp.daysLeft === 1 ? "" : "s"}`;
       message =
         `Caixa \`${file}\` (${where}) ${when} — expires: ${exp.expires}. ` +
-        `Depois disso o slot sai vazio ou vai pra seleção automática; planeje a troca no config.`;
+        (n === 2 && readSlot2Mode(editionDir) === "rodizio-livros"
+          ? `Esta edição usa o rodízio de livros no slot 2: depois disso a caixa só deixa de sair.`
+          : `Depois disso o slot sai vazio ou vai pra seleção automática; planeje a troca no config.`);
     } else if (exp.status === "invalid") {
       message =
         `Caixa \`${file}\` (${where}) declara expires: "${exp.raw}", que não é uma data AAAA-MM-DD — ` +
@@ -563,4 +585,42 @@ function readBoxSlot0File(rootDir: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * #16243: livro da curadoria sem box válido (ou box quebrado/em formato
+ * antigo) — senão o rodízio do slot 2 fica defasado em silêncio. Só roda onde
+ * o rodízio está configurado e `data/snippets/` existe (nunca na CI, que não
+ * tem esse diretório). Warning. `rootDir` só pra fixture de teste.
+ */
+export function checkBoxLivroSemBox(editionDir: string, rootDir: string = ROOT): InvariantViolation[] {
+  const snippetsDir = resolve(rootDir, "data", "snippets");
+  if (!existsSync(snippetsDir)) return [];
+  let auto: { enabled?: unknown; rodizio_livros?: unknown } | undefined;
+  try {
+    auto = JSON.parse(readFileSync(resolve(rootDir, "platform.config.json"), "utf8"))?.boxes_divulgacao_auto;
+  } catch {
+    return []; // config ilegível — outros checks cobrem
+  }
+  const rodizio = parseRodizioLivrosConfig(auto?.rodizio_livros);
+  if (auto?.enabled !== true || rodizio === null) return [];
+  const violation = (message: string): InvariantViolation[] => [
+    {
+      rule: "box-livro-sem-box",
+      message,
+      source_issue: "#16243",
+      severity: "warning",
+      file: "seed/books/livros-ia.json",
+    },
+  ];
+  if (rodizio === "invalid") return violation("rodizio_livros sem min_boxes inteiro > 0: rodízio do slot 2 desligado.");
+  let lines: string[];
+  try {
+    const books = loadCuratedBooks(resolve(rootDir, "seed", "books", "livros-ia.json"));
+    const inventory = scanLivroBoxes({ snippetsDir, books, editionIsoDate: aammddToIsoDate(basename(editionDir)) });
+    lines = formatLivroBoxWarnings(inventory, rodizio.minBoxes);
+  } catch (e) {
+    return violation(`Curadoria de livros ilegível, rodízio do slot 2 inativo: ${(e as Error).message}`);
+  }
+  return lines.length > 0 ? violation(`Rodízio de livros (slot 2): ${lines.join(" ")}`) : [];
 }

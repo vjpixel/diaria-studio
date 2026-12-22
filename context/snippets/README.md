@@ -41,6 +41,42 @@ não recebem a caixa (o `pinned_slots` comum entra no ar no merge e fica
 preso até alguém despinar, #10303). O `expires:` do header continua valendo
 por cima. Registro: `mode: "scheduled-pin"` em `_internal/box-selection.json`.
 
+**Rodízio de livros no slot 2 (#16243):
+`boxes_divulgacao_auto.rodizio_livros.min_boxes`.** Cada livro da curadoria
+(`seed/books/livros-ia.json`) tem um box próprio em `data/snippets/`. O box se
+liga ao livro pelo campo `livro_id:` do header (o `id` da curadoria; não use
+`livro:`, que as notas dos boxes já escrevem). Formato que entra no rodízio:
+
+```markdown
+<!--
+livro_id: ia-do-zero-a-superpoderes
+nome: Inteligência Artificial - do Zero a Superpoderes
+categoria: Recomendação de Leitura
+titulo: false
+-->
+
+[**Título**](https://www.amazon.com.br/dp/{ASIN}?tag=diaria-20), de Autor.
+
+Parágrafo sobre quem escreveu.
+
+Parágrafo sobre o livro.
+```
+
+O ASIN tem de ser o da curadoria, sem o rótulo "Recomendação de Leitura" no
+corpo, e valem os checks de caixa de sempre (HTML cru, marcador de template,
+audiência, `expires:`). Livro em inglês avisa o idioma no texto. Capa é
+opcional. Box fora do formato não entra e aparece no aviso.
+
+Com pelo menos `min_boxes` livros válidos, o slot 2 recebe o que está há mais
+tempo sem sair (quem nunca saiu vem antes; empate segue a ordem da
+curadoria), lido do `_internal/box-selection.json` das edições anteriores;
+troca manual por `apply-box-slot.ts` conta. Nesse regime `scheduled_pins` do
+slot 2 vence o rodízio, a Retrospectiva pinada no slot 2 passa para o slot 1
+nos dias 1 a 15 (cede a pin fixo do slot 1), outro pin manual do slot 2 é
+ignorado e box de livro não disputa o slot 1. Abaixo do mínimo nada muda. O
+Stage 2 (stderr do stitch) e o gate 4 (`box-livro-sem-box`) avisam livro sem
+box e box quebrado.
+
 **Box de produto da mensal (#14703): `monthly_produto_box.snippet`.** O
 espaço entre o D2 e o D3 da edição mensal é sempre um box `**DIVULGAÇÃO**`
 de produto nosso, lido do snippet que essa chave aponta e posto no draft por

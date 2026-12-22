@@ -37,6 +37,7 @@ import {
   checkBoxDivulgacaoPrivateClaudeLink,
   checkBoxDivulgacaoRawHtml,
   checkBoxDivulgacaoRuntimeExcluded,
+  checkBoxLivroSemBox,
   checkBoxRetrospectivaAfterDay15,
   checkBoxSelectionConfigDrift,
 } from "./stage-4/boxes.ts";
@@ -188,6 +189,7 @@ export {
   readExpiredSlotOutcome,
   checkBoxDivulgacaoExpiry,
   checkBoxRetrospectivaAfterDay15,
+  checkBoxLivroSemBox,
 } from "./stage-4/boxes.ts";
 export {
   NEWSLETTER_HTML_SIZE_WARN_BYTES,
@@ -598,6 +600,13 @@ export const STAGE_4_RULES: InvariantRule[] = [
     source_issue: "#16106",
     stage: 4,
     run: (editionDir: string) => checkBoxRetrospectivaAfterDay15(editionDir),
+  },
+  {
+    id: "box-livro-sem-box",
+    description: "livro da curadoria (seed/books/livros-ia.json) sem box válido em data/snippets/, ou box quebrado — o rodízio do slot 2 fica defasado ou inativo (#16243, warning-only)",
+    source_issue: "#16243",
+    stage: 4,
+    run: (editionDir: string) => checkBoxLivroSemBox(editionDir),
   },
   {
     id: "card-4x5-upload-missing",
