@@ -20,6 +20,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isEditorPinned } from "./lib/pool-quality.ts";
 import { sameStorySignal } from "./lib/story-grouping.ts";
+import { isGenericListingPage, isIndexPageOfHighlight } from "./lib/index-page-dedup.ts";
 import type { StageArticle } from "./lib/apply-stage2-caps.ts";
 import { runMain } from "./lib/exit-handler.ts";
 import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
@@ -43,12 +44,22 @@ export function removeCurrentHighlightRepeats(approved: Record<string, unknown>,
     out[bucket] = items.filter((item) => {
       const a = article(item);
       if (!a.url || isEditorPinned(item) || isEditorPinned(a)) return true;
-      const match = highlights.find((h) => sameStorySignal(title(item), title(h)));
-      if (!match) return true;
+      // #16104: além do título, página-índice (URL ancestral do destaque ou
+      // listagem genérica de até 2 palavras). Resumo NÃO entra: medido, só dava falso positivo.
+      let evidence = "title";
+      let match = highlights.find((h) => sameStorySignal(title(item), title(h)));
+      if (!match) {
+        match = highlights.find((h) => isIndexPageOfHighlight(a.url, article(h).url));
+        if (match) evidence = "index-page";
+      }
+      // Listagem genérica sem destaque relacionado: sai igual, sem "casado com".
+      const listing = !match && isGenericListingPage(a.url, a.title);
+      if (listing) evidence = "index-page";
+      if (!match && !listing) return true;
       removed.push({ bucket, title: a.title, url: a.url, item,
-        matched_edition: edition, matched_title: article(match).title,
-        matched_url: article(match).url, matched_bucket: "highlight",
-        shared_products: [], evidence: "title", scope: "current-edition" });
+        matched_edition: edition, matched_title: match ? article(match).title : "",
+        matched_url: match ? article(match).url : "", matched_bucket: "highlight",
+        shared_products: [], evidence, scope: "current-edition" });
       return false;
     });
   }
@@ -89,9 +100,10 @@ async function main(): Promise<void> {
   const entries = new Map([...previous, ...removed].map((r) => [`${r.bucket}:${r.url}`, r]));
   writeFileSync(outLog, JSON.stringify({ removed: [...entries.values()] }, null, 2), "utf8");
   for (const r of removed) {
-    console.error(
-      `[apply-same-fact-removal] 🗑️  [${r.bucket}] "${r.title}" removido — MESMO FATO de ${r.matched_edition} "${r.matched_title}" (produto: ${(r.shared_products as string[]).join(", ")})`,
-    );
+    const why = r.evidence === "index-page"
+      ? `PÁGINA-ÍNDICE${r.matched_title ? ` de "${r.matched_title}"` : ""} (#16104)`
+      : `MESMO FATO de ${r.matched_edition} "${r.matched_title}" (produto: ${(r.shared_products as string[]).join(", ")})`;
+    console.error(`[apply-same-fact-removal] 🗑️  [${r.bucket}] "${r.title}" removido — ${why}`);
   }
   process.stdout.write(JSON.stringify({ removed: removed.length }) + "\n");
 }

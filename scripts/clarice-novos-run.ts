@@ -113,7 +113,7 @@ import { touchLastRunAt } from "./lib/clarice-novos-state.ts";
 import type { ResolveLatestMonthlyCycleResult } from "./lib/mensal/monthly-paths.ts";
 import { datePartsInTz, toAammdd, BRT_TIMEZONE, type DateParts } from "./lib/next-edition-date.ts";
 import { registerReport } from "./lib/reports-registry.ts";
-import { readProdutoBoxLiveWarning, todayIsoBrt } from "./monthly-produto-box.ts"; // #14962
+import { readProdutoBoxLiveWarning, refreshStaleProdutoBox, todayIsoBrt } from "./monthly-produto-box.ts"; // #14962
 import type { InvocationSummary } from "./clarice-schedule-group.ts";
 import { describeQueroOutcome } from "./lib/clarice-quero-phrase.ts"; // #10179
 import type { ResolveFolderResult } from "./clarice-resolve-folder.ts";
@@ -315,6 +315,10 @@ export interface NovosRunDeps {
    * ciclo de CONTEÚDO e a data de envio (`AAAA-MM-DD`). `null` = nada a
    * avisar. Opcional: ausente = não checa (testes). Só avisa, nunca bloqueia. */
   readProdutoBoxWarning?: (cycle: string, sendIsoDate: string) => string | null;
+  /** #16109 — troca sozinha o box de produto desatualizado (agenda aponta outro
+   * snippet) e re-renderiza o HTML ANTES do envio. Devolve a linha de aviso
+   * ou `null`. Opcional: ausente = não troca (testes). Nunca roda em `--dry-run`. */
+  refreshProdutoBox?: (cycle: string, sendIsoDate: string) => string | null;
 }
 
 export function productionDeps(rootDir: string = ROOT): NovosRunDeps {
@@ -328,6 +332,7 @@ export function productionDeps(rootDir: string = ROOT): NovosRunDeps {
     readDecisionDrift: () =>
       decisionDriftReportLines(() => fetchOpenIssuesWithTrustedComments(rootDir), productionToggleReader(rootDir)),
     readProdutoBoxWarning: (cycle, sendIsoDate) => readProdutoBoxLiveWarning(cycle, sendIsoDate, { rootDir }),
+    refreshProdutoBox: (cycle, sendIsoDate) => refreshStaleProdutoBox(cycle, sendIsoDate, { rootDir }).message,
   };
 }
 
@@ -671,6 +676,9 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
     report.note(`ciclo mensal (conteúdo): ${cicloMensal} — assunto: "${assunto}"`);
     // #14962: o novos dispara hoje com o HTML já renderizado; box vencido
     // (ou trocado na agenda) sai igual sem este aviso.
+    // #16109: antes do aviso, tenta trocar sozinho (fora de --dry-run).
+    const refreshMsg = opts.dryRun ? null : deps.refreshProdutoBox?.(cicloMensal, todayIsoBrt(now));
+    if (refreshMsg) report.note(`⚠️  ${refreshMsg}`);
     const boxWarning = deps.readProdutoBoxWarning?.(cicloMensal, todayIsoBrt(now));
     if (boxWarning) report.note(`⚠️  ${boxWarning}`);
 
