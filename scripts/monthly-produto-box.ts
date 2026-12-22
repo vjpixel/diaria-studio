@@ -258,6 +258,7 @@ export function refreshStaleProdutoBox(cycle: string, onIsoDate: string, deps: R
       return { status: "no-current", message: `${live} (sem snippet vigente diferente na agenda; nada trocado)` };
     }
     const lines: string[] = [];
+    const recordBefore = readFileSync(recordPath, "utf8");
     const code = runProdutoBox({
       cycle,
       monthlyDir: dir,
@@ -273,6 +274,8 @@ export function refreshStaleProdutoBox(cycle: string, onIsoDate: string, deps: R
     }
     const render = (deps.renderPreview ?? realRenderPreview(deps.rootDir))(cycle);
     if (!render.ok) {
+      // Devolve o registro antigo: o próximo envio ainda enxerga o box como desatualizado e tenta de novo.
+      writeFileSync(recordPath, recordBefore, "utf8");
       return { status: "failed", message: `ATENCAO: box de produto ${cycle} trocado no draft (${recordSnippet} para ${wanted}), mas o HTML NAO foi re-renderizado (${render.detail}); o envio sai com o HTML antigo. Rodar monthly-preview-cloudflare.ts --cycle ${cycle}.` };
     }
     return { status: "refreshed", message: `box de produto ${cycle} trocado sozinho antes do envio: ${recordSnippet ?? "(sem registro)"} para ${wanted}; HTML re-renderizado (#16109).` };

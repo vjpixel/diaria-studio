@@ -91,11 +91,13 @@ describe("#16109 refreshStaleProdutoBox", () => {
   });
 
   it("troca gravada mas render falhou: aviso com destaque (ATENCAO)", () => {
-    const { root, cycle } = setup({ recordSnippet: "aula.md", recordExpires: "2026-12-17" });
+    const { root, cycle, dir } = setup({ recordSnippet: "aula.md", recordExpires: "2026-12-17" });
     const r = refreshStaleProdutoBox(cycle, "2026-12-19", {
       rootDir: root,
       renderPreview: () => ({ ok: false, detail: "exit 1: KV fora" }),
     });
+    // registro volta ao antigo: o próximo envio tenta de novo
+    assert.equal(JSON.parse(readFileSync(join(dir, "_internal", PRODUTO_BOX_RECORD), "utf8")).snippet, "aula.md");
     assert.equal(r.status, "failed");
     assert.match(r.message ?? "", /^ATENCAO:.*NAO foi re-renderizado.*KV fora/);
     rmSync(root, { recursive: true, force: true });
