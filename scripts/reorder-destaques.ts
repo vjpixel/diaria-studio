@@ -26,6 +26,7 @@
  *   - `03-social.md` (sections `## d{N}` em cada plataforma)
  *   - `_internal/.social-source-hash.json` (recomputado quando o
  *     `03-social.md` foi de fato reordenado — #6062)
+ *   - `_internal/.card-title-hash.json` (`hashes`/`font_sizes` reindexados, #16260)
  *   - `_internal/.carousel-source-hash.json` (chaves REINDEXADAS conforme
  *     newOrder — #6068; os slides do carrossel são renomeados pelo mesmo
  *     regex de imagem acima, então o carimbo precisa seguir junto)
@@ -145,6 +146,7 @@ import {
   type CarouselSourceHashes,
   type DailyDestaqueId,
 } from "./lib/daily-carousel-card.ts"; // #6068
+import { cardTitleStampPath, readCardFontSizes, readCardTitleHashes, writeCardTitleStamp } from "./lib/card-title-stamp.ts"; // #16260
 import {
   tituloPendingPath,
   parsePendingTitulos,
@@ -1197,6 +1199,30 @@ export function reindexCarouselSourceHashes(
 }
 
 /**
+ * (#16260) Reindexa `hashes` e `font_sizes` de `_internal/.card-title-hash.json`
+ * conforme `newOrder`. Os cards 4:5 e as capas já são renomeados junto com o
+ * destaque; sem o carimbo seguir, `card-title-stale` acusa cards certos.
+ * Posição de origem sem entrada fica sem entrada; chave além das posições desta
+ * edição sai. Sem carimbo (ou ilegível) → no-op.
+ */
+export function reindexCardTitleStamp(editionDir: string, newOrder: number[], dryRun: boolean): string | null {
+  const hashes = readCardTitleHashes(editionDir);
+  const sizes = readCardFontSizes(editionDir);
+  if (Object.keys(hashes).length === 0 && Object.keys(sizes).length === 0) return null;
+
+  const reindex = <T>(stored: Record<string, T>): Record<string, T> => {
+    const out: Record<string, T> = {};
+    for (let i = 0; i < newOrder.length; i++) {
+      const value = stored[`d${newOrder[i]}`];
+      if (value !== undefined) out[`d${i + 1}`] = value;
+    }
+    return out;
+  };
+  if (!dryRun) writeCardTitleStamp(editionDir, reindex(hashes), reindex(sizes));
+  return cardTitleStampPath(editionDir);
+}
+
+/**
  * (#8679) Remapeia `_internal/fact-check-sources/manifest.json` conforme
  * `newOrder` e move os arquivos de texto pré-baixados `d{N}.txt` que
  * acompanham cada entrada (ver `prefetchHighlightSources` em
@@ -1817,6 +1843,8 @@ function main(): void {
   // rename mesmo numa edição cujo `03-social.md` nem existe ainda.
   const carouselReindex = reindexCarouselSourceHashes(editionDir, args.newOrder, args.dryRun);
   if (carouselReindex) modified.rewritten.push(carouselReindex.path);
+  const cardStamp = reindexCardTitleStamp(editionDir, args.newOrder, args.dryRun); // #16260
+  if (cardStamp) modified.rewritten.push(cardStamp);
 
   // 4d. _internal/.humanizer-social-done.json (#9679) — o reorder só renumera
   // headers `## d{N}`, mas o sha256 do arquivo muda e `check-humanizer-social
