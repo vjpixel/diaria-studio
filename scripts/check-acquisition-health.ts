@@ -457,14 +457,14 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       // sem e-mail sob `email_policy: "urgent_only"`.
       const result = await notifyEditor(
         {
-            check: ALARM_CHECK,
-            fingerprint: fingerprint as string,
-            severity: "acao",
-            subject,
-            body,
-            // #16116: `alarm-acao` só quando todo achado fecha com código.
-            labels: acquisitionAlarmLabels(findings),
-          },
+          check: ALARM_CHECK,
+          fingerprint: fingerprint as string,
+          severity: "acao",
+          subject,
+          body,
+          // #16116: `alarm-acao` só quando todo achado fecha com código.
+          labels: acquisitionAlarmLabels(findings),
+        },
         { cwd: ROOT, emailTo: toOverride },
       );
       if (result.issue?.action === "failed") {

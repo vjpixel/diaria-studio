@@ -121,7 +121,7 @@ describe("acquisitionAlarmLabels (#16116) — achado a achado", () => {
 // Emissor 2: drift do robots.txt
 // ---------------------------------------------------------------------------
 
-const HOST = "apoiador.diar.ia.br";
+const HOST = "livros.diar.ia.br";
 const URL = `https://${HOST}/robots.txt`;
 const robotsInput = (robotsTxt: string | null, httpStatus: number | null = 200, fetchError: string | null = null) => ({
   host: HOST,
