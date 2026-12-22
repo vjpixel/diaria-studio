@@ -60,6 +60,10 @@
 // patch ilegível (criado no mesmo comando, `git diff | git apply`) bloqueia só
 // quando o texto do comando cita caminho protegido.
 //
+// #16240: com cwd dentro de `.claude/`, caminho relativo conta como protegido,
+// e o script que o Python carrega por `exec(open(...))`/`runpy.run_path` é
+// lido como o chamado direto.
+//
 // Erro ao analisar um comando não libera os seguintes; o que crashou bloqueia
 // se citar caminho protegido.
 //
@@ -81,7 +85,9 @@
 // como merge/rebase; 24 usos legítimos medidos no #12812), formatador sobre
 // diretório ancestral (`prettier --write .` na raiz), patch ilegível cujo
 // comando não cita caminho protegido (`gh pr diff N | git apply`),
-// interpretador que monta o caminho em partes não reconhecidas, e `case ... in
+// interpretador que monta o caminho em partes não reconhecidas, script do
+// scratchpad carregado por `import` ou `exec` de caminho em variável (#16240),
+// e `case ... in
 // a)` dentro de substituição entre aspas duplas (o `)` do padrão fecha a
 // substituição antes da hora; #12894).
 
@@ -1187,6 +1193,28 @@ function interpreterCode(kind, args, stdin) {
   return { inline, stdin: inline.length === 0 ? stdin : [], scriptFile };
 }
 
+/**
+ * Formas de o Python executar um arquivo citado por caminho LITERAL (#16240):
+ * `exec(open("x").read())`, `exec(compile(open("x").read(), ...))`,
+ * `exec(Path("x").read_text())` e `runpy.run_path("x")`. Ficam de fora, como
+ * limite aceito: caminho em variável/f-string e `import` de módulo do
+ * scratchpad (`sys.path.insert` + `import helper`).
+ */
+const PY_EXEC_FILE_RES = [
+  /\bexec\s*\(\s*(?:compile\s*\(\s*)?(?:(?:io|codecs)\.)?open\s*\(\s*[rRuU]?(["'])([^"'\n]+)\1/g,
+  /\bexec\s*\(\s*(?:compile\s*\(\s*)?(?:pathlib\.)?Path\s*\(\s*[rRuU]?(["'])([^"'\n]+)\1\s*\)\s*\.read_(?:text|bytes)/g,
+  /\brunpy\.run_path\s*\(\s*[rRuU]?(["'])([^"'\n]+)\1/g,
+];
+
+/** Arquivos que o código Python em `sources` executa. */
+function pythonExecFiles(sources) {
+  const files = new Set();
+  for (const code of sources) {
+    for (const re of PY_EXEC_FILE_RES) for (const m of code.matchAll(re)) files.add(m[2]);
+  }
+  return [...files];
+}
+
 function isInside(dir, p) {
   if (!dir) return false;
   const d = normalizePosix(toPosix(dir)).replace(/\/+$/, "");
@@ -1339,8 +1367,10 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
         }
       }
     }
-    if (scriptFile && scriptFile !== "-") {
-      const text = readOutsideScript(scriptFile, cwd, projectDirs, opts);
+    // Lê um script que o interpretador executa (chamado direto, ou carregado
+    // por `exec(open(...))`) e devolve o achado que o cwd sozinho já decide.
+    const inspectScript = (file, how) => {
+      const text = readOutsideScript(file, cwd, projectDirs, opts);
       if (text) {
         sources.push(text);
         // #15791: script legível, de fora do projeto, rodado de um cwd que
@@ -1351,7 +1381,7 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
         // leitura segue livre; versionado do repo nunca chega aqui (`text`
         // vem nulo quando o script é do projeto).
         if (cwdReachesClaudeTree(cwd) && (WRITE_API_RES.some((re) => re.test(text)) || OBFUSCATED_CODE_RES.some((re) => re.test(text)))) {
-          return found({ kind: `${head} script com escrita rodado de dentro de .claude/`, path: cwd, source: INTERPRETER_CODE_SOURCE });
+          return found({ kind: `${head} ${how} com escrita rodado de dentro de .claude/`, path: cwd, source: INTERPRETER_CODE_SOURCE });
         }
       }
       // #15541: script fora do projeto que não deu para ler, rodado de um cwd
@@ -1359,11 +1389,26 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
       // `.claude/worktrees`, ou `.claude/`), ou de cwd já protegido. O código
       // monta o alvo relativo a esse cwd (`W + '15503/.claude/skills/...'`) e
       // não há como conferir: bloqueia. Fora desses cwds, ilegível segue opaco.
-      else if (!insideProject(scriptFile, cwd, projectDirs, opts) && cwdReachesClaudeTree(cwd)) {
-        return found({ kind: `${head} script ilegível rodado de dentro de .claude/`, path: cwd, source: INTERPRETER_CODE_SOURCE });
+      else if (!insideProject(file, cwd, projectDirs, opts) && cwdReachesClaudeTree(cwd)) {
+        return found({ kind: `${head} ${how} ilegível rodado de dentro de .claude/`, path: cwd, source: INTERPRETER_CODE_SOURCE });
       }
+      return null;
+    };
+    if (scriptFile && scriptFile !== "-") {
+      const r = inspectScript(scriptFile, "script");
+      if (r) return r;
     }
-    if (sources.some((code) => codeWritesProtectedPath(code, cwd))) {
+    // #16240: `exec(open("<scratchpad>/helper.py").read())` vale como o script
+    // chamado direto. A API de escrita mora no helper e o alvo no código que o
+    // carrega (`sub("hooks/lib/x.mjs", ...)`), então os dois também são
+    // conferidos JUNTOS.
+    const before = sources.length;
+    for (const file of kind === "python" ? pythonExecFiles(sources) : []) {
+      const r = inspectScript(file, "script carregado por exec");
+      if (r) return r;
+    }
+    const joined = sources.length > before ? [sources.join("\n")] : [];
+    if ([...sources, ...joined].some((code) => codeWritesProtectedPath(code, cwd))) {
       return found({ kind: `${head} (código)`, path: protectedRefIn(sources) ?? cwd, source: INTERPRETER_CODE_SOURCE });
     }
   }
