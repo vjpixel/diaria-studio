@@ -67,7 +67,7 @@ export function tallyPairs(pairs: TurnPair[]): Record<string, number> {
 }
 
 /**
- * Tipo da ÚLTIMA entrada que abre turno: `command` (slash command, inclusive o da skill, que
+ * Tipo da ÚLTIMA entrada que abre turno: `command` (slash command de skill `/diaria-*`, que
  * ainda está no turno da invocação) ou `message` (texto do editor / `<task-notification>`).
  * Ignora tool_result puro, `isMeta`, `isCompactSummary`, sidechain e linhas inválidas.
  */
@@ -90,7 +90,11 @@ export function lastTurnOpener(jsonl: string, sinceLine = 0): "command" | "messa
       text = c.map((x: any) => (typeof x?.text === "string" ? x.text : "")).join("\n");
     } else return;
     if (text.startsWith("<local-command-")) return;
-    kind = text.includes("<command-name>") ? "command" : "message";
+    const cmd = text.match(/<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/);
+    // Comando local (/model, /effort, /clear, /compact) não abre turno de modelo: o par que
+    // vale segue sendo o do último abridor. Só comando de skill (`/diaria-*`) é "command".
+    if (cmd && !cmd[1].startsWith("diaria-")) return;
+    kind = cmd ? "command" : "message";
   });
   return kind;
 }

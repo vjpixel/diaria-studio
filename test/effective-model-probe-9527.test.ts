@@ -119,6 +119,13 @@ describe("effective-model-probe: turno da invocação (#16177)", () => {
     assert.equal(lastTurnOpener([sonnet, sonnet].join("\n")), null);
     assert.equal(probe([sonnet].join("\n")).ok, true);
   });
+  it("comando local (/model, /clear) não abre turno: mantém o último abridor (#16177, review do coordenador)", () => {
+    const model = JSON.stringify({ type: "user", message: { content: "<command-name>/model</command-name>\n<command-args></command-args>" } });
+    const clear = JSON.stringify({ type: "user", message: { content: "<command-name>/clear</command-name>" } });
+    assert.equal(probe([cmd, sonnet, notification, opus, model, sonnet].join("\n")).ok, true);
+    assert.equal(probe([cmd, sonnet, notification, opus, clear, sonnet].join("\n")).ok, true);
+    assert.equal(probe([cmd, sonnet, model, sonnet].join("\n")).reason, "invocation-turn-only");
+  });
   it("lastTurnOpener distingue comando de mensagem e respeita sinceLine", () => {
     assert.equal(lastTurnOpener([cmd, sonnet].join("\n")), "command");
     assert.equal(lastTurnOpener([cmd, sonnet, notification].join("\n")), "message");
