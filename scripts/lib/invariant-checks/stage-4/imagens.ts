@@ -357,7 +357,10 @@ export function checkCropReviewWarnings(editionDir: string): InvariantViolation[
     .map((r) => ({
       rule: "image-crop-warn",
       message:
-        `Destaque ${(r.destaque ?? "?").toUpperCase()}: ${r.motivo ?? "crop pode ter perdido o sentido da imagem original"}` +
+        `Destaque ${(r.destaque ?? "?").toUpperCase()}: ` +
+        (r.categoria === "conteudo" // #16256
+          ? `[conteúdo da imagem] ${r.motivo ?? "leitura sensível, anatomia ou objeto quebrado; conferir a imagem"}`
+          : (r.motivo ?? "crop pode ter perdido o sentido da imagem original")) +
         (r.sugestao ? ` — sugestão: ${r.sugestao}` : ""),
       source_issue: "#3951",
       severity: "warning" as const,

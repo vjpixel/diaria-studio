@@ -613,6 +613,31 @@ export function isManufacturerUrl(url: string): boolean {
 }
 
 /**
+ * Pure (#16254): nomes da(s) empresa(s) dona(s) do domínio da URL, quando ele é
+ * oficial (`domains`, `primary_domain` ou `path_patterns`). Imprensa → [].
+ * "GitHub Pages" não é empresa e fica fora.
+ */
+export function officialCompanyNames(url: string): string[] {
+  const { host, full } = hostAndPathname(url);
+  if (!host) return [];
+  const names = new Set<string>();
+  for (const src of OFFICIAL_SOURCES) {
+    const owns =
+      src.primary_domain === host ||
+      (src.domains ?? []).includes(host) ||
+      (src.path_patterns ?? []).some((p) => p.test(full));
+    if (!owns || src.company === "GitHub Pages") continue;
+    for (const part of src.company.replace(/\([^)]*\)/g, "").split("/")) {
+      const name = part.trim();
+      if (!name) continue;
+      names.add(name);
+      names.add(name.replace(/\s+(AI|ML|Labs)$/, "")); // "a Meta", "a Reka"
+    }
+  }
+  return [...names];
+}
+
+/**
  * Mapa empresa → domínio oficial pra sugestão de fonte primária.
  * Usado por `launch-detect.ts` pra sinalizar candidatos a lançamento.
  */
