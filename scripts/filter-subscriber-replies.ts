@@ -72,6 +72,15 @@
  * Uso:
  *   npx tsx scripts/filter-subscriber-replies.ts --in captured-replies.json [--campaign-subjects extra.json] [--exclude-captured a.json[,b.json]]
  *
+ * `--annotate` (#16110): grava de volta no `--in` o veredito de CADA thread da
+ * busca (`filter_status`, `exclusion_code`, `exclusion_reason`), sem tocar no
+ * corpo — é o que deixa `captured-replies.json` auditável no gate (todas as
+ * threads, com o motivo de cada exclusão). `--lint-only` só roda o lint da
+ * captura (`scripts/lib/captured-replies-lint.ts`: corpo vazio/truncado, view
+ * fora de FULL) e sai 1 se houver achado; fora dele o lint avisa no stderr e
+ * vai em `captureLint` na saída. Passar `--annotate` antes de outra `--flag`
+ * (o parser trata o token seguinte como valor).
+ *
  * `--exclude-captured` (#9792): 2ª passada de §0-replies (Stage 6) — exclui
  * threads já presentes (mesma `thread_id` + `date`) nas capturas anteriores
  * (lista separada por vírgula: Passo 1b + ledger das execuções anteriores do
@@ -125,6 +134,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
 import { canonicalizeGmail } from "./lib/canonicalize-gmail.ts";
+import { formatCapturedLintReport, lintCapturedReplies } from "./lib/captured-replies-lint.ts";
 import {
   CAMPAIGN_REPLY_TO_ADDRESSES,
   DEDICATED_SUBSCRIBER_REPLY_ADDRESSES,
@@ -182,7 +192,52 @@ export interface CapturedReply {
    * `filterSubscriberReplies` o encurtou (citação/assinatura cortadas ou
    * teto `REPLY_BODY_OUTPUT_MAX_CHARS`). Ausente quando o corpo saiu inteiro. */
   body_chars_captured?: number;
+  /** #16110: view do `get_thread` usada na captura (o playbook exige `FULL_CONTENT`); o lint acusa o resto. */
+  view?: string;
+  /** #16110: trecho do Gmail; o corpo capturado nunca pode ser menor que ele. */
+  snippet?: string;
+  /** #16110: o subagente de captura marca quando só conseguiu um corpo cortado. */
+  body_truncated?: boolean;
+  /** #16110: gravado por `--annotate`: `reply` (passou no filtro) ou `excluded`. */
+  filter_status?: "reply" | "excluded";
+  /** #16110: gravado por `--annotate`: código estável do motivo da exclusão. */
+  exclusion_code?: ExclusionCode;
+  /** #16110: gravado por `--annotate`: motivo legível da exclusão (ausente em `reply`). */
+  exclusion_reason?: string;
   [k: string]: unknown;
+}
+
+/** #16110: por que o filtro tirou uma thread da lista de respostas de assinante. */
+export type ExclusionCode =
+  | "already_processed"
+  | "subject_not_reply"
+  | "sender_missing"
+  | "sender_automated"
+  | "sender_editor"
+  | "clarice_news"
+  | "to_outside_dedicated"
+  | "automated_subject";
+
+export const EXCLUSION_REASONS: Record<ExclusionCode, string> = {
+  already_processed: "já processada numa captura anterior (mesma thread e data)",
+  subject_not_reply: "assunto sem prefixo Re:/Res:",
+  sender_missing: "remetente sem endereço de e-mail",
+  sender_automated: "remetente automático (no-reply, mailer-daemon, plataforma de envio)",
+  sender_editor: "remetente é um endereço do próprio editor",
+  clarice_news: "resposta à Clarice News (vai para a triagem da Clarice, não para rascunho da diária)",
+  to_outside_dedicated: "`to` fora dos domínios dedicados de envio (ex: caixa pessoal do editor)",
+  automated_subject: "assunto de e-mail automático da plataforma (ex: boas-vindas)",
+};
+
+/** #16110: veredito do filtro sobre UMA thread da busca, na ordem da entrada. */
+export interface ThreadDisposition {
+  index: number;
+  thread_id: string | null;
+  from: string;
+  subject: string;
+  status: "reply" | "excluded";
+  code?: ExclusionCode;
+  reason?: string;
 }
 
 /**
@@ -261,13 +316,18 @@ function normalizeSubjectSet(subjects: Iterable<string> | undefined): Set<string
 /** Checagens de assunto (`Re:`) + remetente humano — tudo de
  * `looksLikeSubscriberReply` menos o check de `to` (#8997). */
 function passesSenderAndSubjectChecks(msg: { subject?: string; from?: string }): boolean {
+  return senderSubjectExclusion(msg) === null;
+}
+
+/** #16110: o motivo pelo qual `passesSenderAndSubjectChecks` recusa, `null` quando passa. */
+function senderSubjectExclusion(msg: { subject?: string; from?: string }): ExclusionCode | null {
   const subject = (msg.subject ?? "").trim();
-  if (!REPLY_PREFIX_RE.test(subject)) return false;
+  if (!REPLY_PREFIX_RE.test(subject)) return "subject_not_reply";
   const email = extractEmail(msg.from ?? "");
-  if (!email) return false;
-  if (AUTOMATED_FROM_RE.test(email)) return false;
-  if (isEditorAddress(email)) return false;
-  return true;
+  if (!email) return "sender_missing";
+  if (AUTOMATED_FROM_RE.test(email)) return "sender_automated";
+  if (isEditorAddress(email)) return "sender_editor";
+  return null;
 }
 
 /**
@@ -881,6 +941,12 @@ export interface FilterResult {
   clariceReplies: ClariceNewsReply[];
   /** #14713: candidatos a rascunho, nunca envio; não depende da triagem do opt-in. */
   clariceDraftReplies: ClariceNewsReply[];
+  /**
+   * #16110: o veredito sobre CADA thread da entrada (na ordem), com o motivo de
+   * cada exclusão. Auditoria do gate: `total === dispositions.length`, e as
+   * threads com `status: "reply"` são as de `replies[]`.
+   */
+  dispositions: ThreadDisposition[];
 }
 
 /**
@@ -1065,6 +1131,27 @@ export function filterSubscriberReplies(
       return WELCOME_SUBJECT_HINT_RE.test(normalized) && hasOwnBrandFragment(normalized);
     })
     .map((t) => t.subject ?? "");
+  const dispositions = threads.map((t, index): ThreadDisposition => {
+    const base = {
+      index,
+      thread_id: typeof t.thread_id === "string" && t.thread_id ? t.thread_id : null,
+      from: t.from ?? "",
+      subject: t.subject ?? "",
+    };
+    const excluded = (code: ExclusionCode): ThreadDisposition => ({
+      ...base,
+      status: "excluded",
+      code,
+      reason: EXCLUSION_REASONS[code],
+    });
+    if (isAlreadyProcessed(t)) return excluded("already_processed");
+    const senderSubject = senderSubjectExclusion(t);
+    if (senderSubject) return excluded(senderSubject);
+    if (isClariceNewsReply(t)) return excluded("clarice_news");
+    if (isDroppedByTo(t, campaignSubjects)) return excluded("to_outside_dedicated");
+    if (isAutomatedSubject(t.subject)) return excluded("automated_subject");
+    return { ...base, status: "reply" };
+  });
   const replies = candidates
     .filter((t) => !isAutomatedSubject(t.subject))
     .map((t) => {
@@ -1088,7 +1175,35 @@ export function filterSubscriberReplies(
     alreadyProcessedCount,
     clariceReplies,
     clariceDraftReplies: selectClariceDraftReplies(clariceReplies),
+    dispositions,
   };
+}
+
+/**
+ * #16110: `captured-replies.json` com o veredito do filtro em CADA thread
+ * (`filter_status`, `exclusion_code`, `exclusion_reason`). Só acrescenta
+ * campos: corpo e demais dados da captura saem intactos, e rodar de novo
+ * sobrescreve os mesmos campos (idempotente).
+ */
+export function annotateCapturedThreads(
+  threads: readonly CapturedReply[],
+  dispositions: readonly ThreadDisposition[],
+): CapturedReply[] {
+  return threads.map((t, i) => {
+    const d = dispositions[i];
+    const { exclusion_code: _c, exclusion_reason: _r, ...rest } = t;
+    if (!d) return { ...rest };
+    return d.status === "reply"
+      ? { ...rest, filter_status: "reply" as const }
+      : { ...rest, filter_status: "excluded" as const, exclusion_code: d.code, exclusion_reason: d.reason };
+  });
+}
+
+/** #16110: contagem de threads excluídas por motivo, para a linha de auditoria do gate. */
+export function summarizeExclusions(dispositions: readonly ThreadDisposition[]): Partial<Record<ExclusionCode, number>> {
+  const out: Partial<Record<ExclusionCode, number>> = {};
+  for (const d of dispositions) if (d.code) out[d.code] = (out[d.code] ?? 0) + 1;
+  return out;
 }
 
 /** Partição de `replies[]` pelo passo 4.6 de §0-replies. */
@@ -1209,7 +1324,7 @@ async function main(): Promise<void> {
   const inArg = values["in"];
   if (!inArg) {
     console.error(
-      "Uso: filter-subscriber-replies.ts --in <captured-replies.json> [--campaign-subjects <extra.json>] [--exclude-captured <a.json>[,<b.json>...]] [--clarice-triage-dir <dir>] [--clarice-drafted-ledger <drafted.json>] [--clarice-db <clarice-users.db>]\n" +
+      "Uso: filter-subscriber-replies.ts --in <captured-replies.json> [--annotate] [--lint-only] [--campaign-subjects <extra.json>] [--exclude-captured <a.json>[,<b.json>...]] [--clarice-triage-dir <dir>] [--clarice-drafted-ledger <drafted.json>] [--clarice-db <clarice-users.db>]\n" +
         "     filter-subscriber-replies.ts --in <pass.json> --record-processed <ledger.json> [--thread-ids <a,b>]\n" +
         "     filter-subscriber-replies.ts --in <pass.json> --record-clarice-drafted <drafted.json> --thread-ids <a,b>",
     );
@@ -1233,12 +1348,23 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   let threads: CapturedReply[];
+  let parsedInput: unknown;
   try {
     const parsed = JSON.parse(readFileSync(inPath, "utf8"));
+    parsedInput = parsed;
     threads = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.threads) ? parsed.threads : [];
   } catch (err) {
     console.error(`Falha ao parsear ${inPath}: ${(err as Error).message}`);
     process.exit(2);
+  }
+
+  // #16110: lint da captura (corpo vazio/truncado, view fora de FULL). Roda em
+  // todo modo de filtro; `--lint-only` só lint (exit 1 se houver achado).
+  const lintIssues = lintCapturedReplies(threads);
+  if (flags.has("lint-only")) {
+    for (const line of formatCapturedLintReport(threads, lintIssues)) console.error(line);
+    console.log(JSON.stringify({ total: threads.length, captureLint: lintIssues }, null, 2));
+    process.exit(lintIssues.length > 0 ? 1 : 0);
   }
 
   // #9807: modo `--record-processed` — roda DEPOIS do passo 4 de §0-replies
@@ -1437,7 +1563,27 @@ async function main(): Promise<void> {
     clariceDb?.close();
     subscribersDb?.close();
   }
-  console.log(JSON.stringify(result, null, 2));
+  console.log(JSON.stringify({ ...result, captureLint: lintIssues }, null, 2));
+  // #16110: auditoria de TODAS as threads da busca, com o motivo de cada exclusão.
+  const excludedCount = result.dispositions.filter((d) => d.status === "excluded").length;
+  const reasonSummary = Object.entries(summarizeExclusions(result.dispositions))
+    .map(([code, n]) => `${n}× ${EXCLUSION_REASONS[code as ExclusionCode]}`)
+    .join("; ");
+  console.error(
+    `🧾 ${result.total} thread(s) na captura: ${result.total - excludedCount} resposta(s) de assinante, ${excludedCount} excluída(s)` +
+      (reasonSummary ? ` (${reasonSummary})` : "") +
+      " — veredito por thread em `dispositions` / `--annotate` (#16110).",
+  );
+  for (const line of formatCapturedLintReport(threads, lintIssues)) console.error(line);
+  if (flags.has("annotate")) {
+    const annotated = annotateCapturedThreads(threads, result.dispositions);
+    const out =
+      Array.isArray(parsedInput) || !parsedInput || typeof parsedInput !== "object"
+        ? annotated
+        : { ...(parsedInput as Record<string, unknown>), threads: annotated };
+    writeFileSync(inPath, JSON.stringify(out, null, 2) + "\n", "utf8");
+    console.error(`📝 ${inPath}: veredito e motivo de exclusão gravados em ${annotated.length} thread(s) (#16110).`);
+  }
   // #15197: captura com a newsletter citada inteira — a saída acima já saiu
   // reduzida, mas o aviso aponta a captura que devia ter cortado na origem.
   const oversized = countOversizedCapturedBodies(threads);
