@@ -91,6 +91,13 @@ describe("#16118: conferir a conta ativa do Kit antes de abrir o ui_test_url", (
     assert.match(line.slice(conf, abrir), /nunca a dos cursos \(`kit_cursos`/);
   });
 
+  it("o fallback --send-test segue como bullet próprio (linha que começa com o marcador)", () => {
+    const fb = stage5.split("\n").find((l) => l.startsWith("- **Fallback — ")) ?? "";
+    assert.ok(fb, "linha do fallback ausente ou colada ao bullet Preferido");
+    assert.match(fb, /--send-test/);
+    assert.ok(!line.includes("- **Fallback — "), "Preferido não pode conter o Fallback");
+  });
+
   it("404: troca de conta e uma nova tentativa; persistindo, fallback --send-test e suspeita na URL", () => {
     const abrir = line.indexOf("Abrir `ui_test_url`");
     const trecho = line.slice(abrir, abrir + 500);
