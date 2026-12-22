@@ -384,7 +384,7 @@ export type ApplyStep = "quarantine" | "text" | "rename" | "jsonl";
 
 /**
  * Falha no meio do `applyRedatePlan` (#15157): o disco pode estar meio migrado
- * (Drive/OneDrive segurando um arquivo no rename é o caso típico). Carrega o
+ * (Google Drive segurando um arquivo no rename é o caso típico). Carrega o
  * que já foi feito e o passo que falhou, para o CLI dizer como concluir.
  */
 export class RedateApplyError extends Error {
@@ -467,7 +467,7 @@ export function recoverySteps(plan: RedatePlan, error: RedateApplyError): string
   const steps: string[] = [];
   if (!error.partial.renamed) {
     steps.push(
-      `Liberar o arquivo/pasta que travou (Drive/OneDrive, editor aberto) e repetir: npx tsx scripts/redate-edition.ts --from ${plan.from} --to ${plan.to} --apply --skip-kv ` +
+      `Liberar o arquivo/pasta que travou (Google Drive, editor aberto) e repetir: npx tsx scripts/redate-edition.ts --from ${plan.from} --to ${plan.to} --apply --skip-kv ` +
         "(o KV já foi limpo; o plano refeito só contém o que falta, e os passos abaixo valem mesmo que a nova saída não os repita)",
     );
   } else if (plan.jsonl) {

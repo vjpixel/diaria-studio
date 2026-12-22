@@ -195,7 +195,7 @@ export function planRunStateWrite(
 
 /** Valida a forma mínima de um JSON lido do disco como `AdsTestRunState` —
  *  usado pelo I/O layer antes de confiar no conteúdo (arquivo pode ter sido
- *  editado à mão / corrompido pelo sync do OneDrive). Lança com mensagem
+ *  editado à mão / corrompido pelo sync do Google Drive). Lança com mensagem
  *  explicativa em vez de deixar um `undefined` se propagar silenciosamente
  *  pros cálculos de fase. Também normaliza, no próprio objeto, os nomes
  *  antigos de braço (#5862, {@link canonicalizeRunStateChannelNames}). */

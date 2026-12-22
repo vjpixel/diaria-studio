@@ -2679,7 +2679,7 @@ export const DIVULGACAO_BOX_CAP = 3;
  * Rotação determinística pela DATA da edição (`editionAammdd`, sempre D+1 —
  * CLAUDE.md "Edição é sempre D+1"), sem cursor persistido em `data/`:
  * escolha deliberada — um cursor incremental em arquivo correria risco de
- * corrida entre duas máquinas com a mesma junction OneDrive rodando a mesma
+ * corrida entre duas máquinas com a mesma junction do Google Drive rodando a mesma
  * edição (ou uma re-rodada de `/diaria-edicao AAMMDD` retomando de onde
  * parou avançando o cursor 2x pro mesmo dia). Data-based é puro: a mesma
  * edição sempre produz o mesmo subconjunto, não importa quantas vezes o

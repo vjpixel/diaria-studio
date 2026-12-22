@@ -1,11 +1,10 @@
 /**
  * test/data-sync-exclusions-12357.test.ts (#12357, épica #12353)
  *
- * Paridade entre os dois backends de sync de `data/` na transição
- * OneDrive → Google Drive: os arquivos que ficam locais por máquina saem de
- * UMA lista (`DATA_LOCAL_ONLY_PATTERNS`), que vira o `skip_file` do OneDrive
- * e o bloco gerado do filtro do `rclone bisync`. Se alguém acrescenta um
- * padrão num lado só, um arquivo local-only começa a atravessar máquinas.
+ * Os arquivos que ficam locais por máquina saem de UMA lista
+ * (`DATA_LOCAL_ONLY_PATTERNS`), que vira os blocos gerados dos filtros do
+ * `rclone bisync`. Arquivo de filtros divergente da lista faz um arquivo
+ * local-only atravessar máquinas.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -22,7 +21,6 @@ import {
   renderGdriveDataRootFilterLines,
   extractGdriveDataRootFilterBlock,
 } from "../scripts/lib/data-sync-exclusions.ts";
-import { REQUIRED_SKIP_FILE_PATTERNS, planSkipFileConfig } from "../scripts/lib/onedrive-skip-file.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const FILTERS = join(ROOT, "scripts", "systemd", "gdrive-bisync-filters.txt");
@@ -34,20 +32,10 @@ function ruleLines(text: string): string[] {
 }
 
 describe("data-sync-exclusions — fonte única (#12357)", () => {
-  it("o skip_file do OneDrive é a mesma lista", () => {
-    assert.deepEqual([...REQUIRED_SKIP_FILE_PATTERNS], [...DATA_LOCAL_ONLY_PATTERNS]);
-  });
-
   it("cobre os padrões da config viva do 300 (#5548) e os do #10957", () => {
     for (const p of ["run-log*.jsonl", "inbox*.md", "drive-cache*.json", "*.mp4", "*safeBackup*", "*.db-wal", "*.db-shm"]) {
       assert.ok(DATA_LOCAL_ONLY_PATTERNS.includes(p), p);
     }
-  });
-
-  it("config viva do 300 (17/08/2026) já tem tudo: --apply não muda nada numa máquina no OneDrive", () => {
-    const live =
-      'sync_dir = "~/OneDrive"\nskip_file = "~*|.~*|*.tmp|*.swp|*.partial|*.db-shm|*.db-wal|*.sqlite3-shm|*.sqlite3-wal|run-log*.jsonl|inbox*.md|drive-cache*.json|*safeBackup*|run-log.jsonl|*.mp4"\n';
-    assert.equal(planSkipFileConfig(live).changed, false);
   });
 
   it("o arquivo de filtros do bisync tem o bloco gerado, idêntico ao render", () => {

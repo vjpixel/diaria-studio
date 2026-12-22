@@ -2,7 +2,7 @@
  * check-campaign-docs-sync.ts (#5559)
  *
  * Guard-rail contra o modo de falha do #5559: os 4 docs operacionais de
- * `data/aquisicao/campanhas-260816/*.md` (gitignored, OneDrive) foram
+ * `data/aquisicao/campanhas-260816/*.md` (gitignored, Google Drive) foram
  * propagados a partir de uma decisão registrada na #5524 — e a #5524 foi
  * REVISADA depois da propagação, sem nada sinalizar que os docs ficaram
  * obsoletos. Descoberto manualmente 2× na mesma tarde (17/08/2026).

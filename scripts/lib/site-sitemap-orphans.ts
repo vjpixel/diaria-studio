@@ -101,7 +101,7 @@ export interface SlugDateMapResult {
  * (`beehiiv-publish-date-overrides.json`, #4796): resolver isso à mão aqui
  * escreveria uma data errada justamente nas que já têm correção conhecida.
  *
- * As duas fontes vivem em `data/`, que é gitignored (junction do OneDrive) —
+ * As duas fontes vivem em `data/`, que é gitignored (junction do Google Drive) —
  * em CI e em clone fresco o mapa vem VAZIO, e quem chama precisa tratar
  * `undefined` como "entra sem lastmod", nunca como erro. `lastmod` é opcional
  * no protocolo de sitemap; URL indexável sem data é melhor que URL invisível.

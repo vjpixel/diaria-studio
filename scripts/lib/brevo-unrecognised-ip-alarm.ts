@@ -70,7 +70,7 @@ import {
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-/** `data/` é gitignored (junction OneDrive) — mesma convenção do resto do
+/** `data/` é gitignored (junction do Google Drive) — mesma convenção do resto do
  * projeto (ex: `clarice-guardrail-alarm-issues.json`). */
 export const DEFAULT_ALARM_ISSUES_STATE_PATH = resolve(ROOT, "data/brevo-unrecognised-ip-alarm-issues.json");
 

@@ -55,7 +55,7 @@
  *
  * A issue pede, "se viável sem reimplementar o store inteiro", o tamanho da
  * fila (quantos `in_brevo`/`promoted_beehiiv`/`suppressed`/`unsubscribed`).
- * Esse arquivo mora em `data/` (junction OneDrive, só local — ver CLAUDE.md
+ * Esse arquivo mora em `data/` (junction do Google Drive, só local — ver CLAUDE.md
  * §Setup 2b) e NÃO é acessível de dentro de um Cloudflare Worker. Não existe
  * hoje nenhum script que sincronize esse resumo pro KV (diferente de
  * `contacts:summary`/`ContactsSummary`, que é o store ÚNICO da Clarice,
@@ -447,6 +447,6 @@ ${rows || `<tr><td colspan="10" style="text-align:center;color:${DS.ink};opacity
   </tbody>
   </table>
   </div>
-  <p class="section-note">Fila de contatos (<code>data/brevo-diaria/contacts.json</code> — quantos <code>in_brevo</code>/<code>promoted_beehiiv</code>/<code>suppressed</code>/<code>unsubscribed</code>) NÃO aparece aqui: esse arquivo mora em <code>data/</code> (junction OneDrive, só local), inacessível de dentro do Worker, e não existe hoje nenhum sync pra KV que o exponha — introduzir esse mecanismo é infraestrutura nova, fora do escopo desta PR (#4515). Ver o arquivo local ou rodar <code>evaluate-brevo-diaria.ts</code> pra esse número.</p>
+  <p class="section-note">Fila de contatos (<code>data/brevo-diaria/contacts.json</code> — quantos <code>in_brevo</code>/<code>promoted_beehiiv</code>/<code>suppressed</code>/<code>unsubscribed</code>) NÃO aparece aqui: esse arquivo mora em <code>data/</code> (junction do Google Drive, só local), inacessível de dentro do Worker, e não existe hoje nenhum sync pra KV que o exponha — introduzir esse mecanismo é infraestrutura nova, fora do escopo desta PR (#4515). Ver o arquivo local ou rodar <code>evaluate-brevo-diaria.ts</code> pra esse número.</p>
 </section>`;
 }

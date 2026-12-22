@@ -24,7 +24,7 @@
  * editor não está olhando o terminal. Dedup entre invocações (script roda
  * como processo novo a cada chamada, sem estado em memória sobrevivendo)
  * via um registro JSON pequeno em `data/.push-halt-dedup.json` (mesma pasta
- * OneDrive-synced de `data/`, nunca no repo; renomeado do arquivo do canal
+ * Google-Drive-synced de `data/`, nunca no repo; renomeado do arquivo do canal
  * anterior em #5341) — chave = `stage|reason|action`
  * (o MESMO halt reportado de novo dentro da janela não reenvia). Se `data/`
  * não existir (clone fresco sem a junction, sessão cloud) ou a escrita

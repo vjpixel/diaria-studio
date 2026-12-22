@@ -2,7 +2,7 @@
  * backup-offsite.ts (#11413)
  *
  * Cópia off-site, compactada e criptografada, dos backups que hoje vivem só
- * no OneDrive (`data/`): o snapshot semanal da Beehiiv
+ * no Google Drive (`data/`): o snapshot semanal da Beehiiv
  * (`data/beehiiv-backup/{AAAA-MM-DD}/`, `scripts/backup-beehiiv.ts`) e o dump
  * das chaves `vote:`/`score:`/`correct:` do É IA? (KV `POLL` do Worker
  * `workers/poll`).

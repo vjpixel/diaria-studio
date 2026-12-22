@@ -16,7 +16,7 @@
  * Ordem importa: o marcador só é gravado DEPOIS de o `systemctl` sair 0.
  * `systemctl` falhou → nada é gravado e o script sai 1 (nunca afirmar
  * "armado" sem ter armado, nem "desarmado" com o timer possivelmente ainda
- * ativo). Falha só na escrita do marcador (`data/` ausente, OneDrive fora)
+ * ativo). Falha só na escrita do marcador (`data/` ausente, Google Drive fora)
  * é best-effort, igual ao writer Windows: avisa alto, sai 0 — o timer já
  * mudou de estado e isso não se desfaz por causa do marcador.
  *
@@ -83,7 +83,7 @@ export function armEdicaoScheduleSystemd(action: ArmAction, dataDir: string, dep
       ok: true,
       attestationPath,
       attestationWritten: false,
-      message: `timer ${action === "arm" ? "armado" : "desarmado"}, mas '${dataDir}' não existe nesta máquina — atestação cross-machine NÃO gravada (ver CLAUDE.md § Setup, data/ via OneDrive).`,
+      message: `timer ${action === "arm" ? "armado" : "desarmado"}, mas '${dataDir}' não existe nesta máquina — atestação cross-machine NÃO gravada (ver CLAUDE.md § Setup, data/ via Google Drive).`,
     };
   }
   // Fora do try de propósito: é função pura — se lançar, é bug de código e

@@ -130,7 +130,7 @@ export function claimReconciliationHasAdditions(d: {
  * que produzem exatamente a mesma forma em disco (issue presente no backup,
  * ausente do real):
  *   (a) claim genuinamente viva que só sobreviveu no backup (escrita
- *       concorrente do OneDrive perdeu a issue no real) — ressuscitar é
+ *       concorrente do Google Drive perdeu a issue no real) — ressuscitar é
  *       correto, é o caso que o #6581 existe pra resolver;
  *   (b) claim já removida de propósito por um `unclaimIssue` ANTERIOR ao
  *       #6567 (que só tocava o arquivo real, deixando o backup com um
@@ -317,7 +317,7 @@ export function planClaimReconciliation(repoRoot: string): ClaimReconciliationRe
  * campos de um backup que o real nunca teve, mesma disciplina cirúrgica de
  * `unclaimIssue` #6567). Escrita atômica (`writeJsonSafe` → `writeFileAtomic`).
  * Nunca remove nenhum backup — quem remove é o GC. Falha de escrita (I/O
- * transitório do OneDrive) rebaixa a entry pra `"write-failed"` — DISTINTO de
+ * transitório do Google Drive) rebaixa a entry pra `"write-failed"` — DISTINTO de
  * `"no-change"` (que significa "nada a fazer", não "tentou e não conseguiu")
  * — com o motivo anexado; mesmo espírito de `garbageCollectSessions`
  * rebaixar pra `"kept"` em falha, mas com uma action própria em vez de
@@ -510,7 +510,7 @@ function mergeGrantBlocksBackupCleanup(
 ): boolean {
   // #7462: o `consumedAt` é um carimbo de FATO, não um voto de maioria — só
   // testemunha quando está no arquivo REAL. Cópias `-safeBackup-` são detrito
-  // de sync do OneDrive: um `consumedAt` nelas é um resíduo, não prova de
+  // de sync do Google Drive: um `consumedAt` nelas é um resíduo, não prova de
   // consumo. Por isso esta função consulta o grant DO REAL (nunca o mesclado
   // pela união, que pode herdar um `consumedAt` de backup e dizer "morto"
   // sem que o real tenha sido consumido).
@@ -524,7 +524,7 @@ function mergeGrantBlocksBackupCleanup(
     //
     // #7462: a união aqui NÃO é usada como testemunha de consumo. Um backup
     // pode carregar um `consumedAt` que o real nunca teve (resíduo de sync
-    // do OneDrive) — e o `mergeSessionRecords` mescla esse `consumedAt` no
+    // do Google Drive) — e o `mergeSessionRecords` mescla esse `consumedAt` no
     // grant vencedor, fazendo `isMergeGrantLive` dizer "morto" sem que
     // NINGUÉM tenha consumido. O grant vivo é aquele SEM `consumedAt`:
     // se a concessão não foi consumida de fato, ela morre sozinha pelo
@@ -765,7 +765,7 @@ export function cleanupReconciledSafeBackups(repoRoot: string, opts: { now?: num
 // grupo INTEIRO já está seguro pra descartar (claims reconciliadas E nenhum
 // merge_grant útil preso só no backup) — nunca poda parcialmente um grupo
 // que ainda tem QUALQUER pendência. Isso deixa um buraco: o grupo de uma
-// sessão VIVA, escrevendo heartbeat sob conflito de sync do OneDrive,
+// sessão VIVA, escrevendo heartbeat sob conflito de sync do Google Drive,
 // acumula backup indefinidamente enquanto alguma pendência (por menor que
 // seja) persistir — achado ao vivo do #7858 (22 cópias `-safeBackup-` do
 // MESMO grupo, sessão overnight ATIVA no momento da medição).

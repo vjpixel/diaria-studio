@@ -83,7 +83,7 @@ function brtDayStartMs(dateStr: DateOnlyString): number {
 /**
  * Falha ALTO (nunca descarta em silêncio) quando algum intervalo tem
  * `fim < inicio` — `revisao.pausa` é JSON editado à mão e sincronizado por
- * OneDrive; um typo de timestamp que inverte a ordem faria a pausa inteira
+ * Google Drive; um typo de timestamp que inverte a ordem faria a pausa inteira
  * desaparecer de todos os alarmes (#8262 review, achado 7) se só fosse
  * descartada por um filtro `e > s` silencioso. Chamada por TODA função
  * pública que consome `intervals` antes de usá-los — `pausedFractionOfDay`

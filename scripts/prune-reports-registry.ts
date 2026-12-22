@@ -10,7 +10,7 @@
  * Este script existe só pra limpar o histórico anterior ao fix (ex:
  * `clarice-novos-novos-260805`, o caso que abriu a issue).
  *
- * `local` — precisa do junction `data/` (OneDrive), não roda numa sessão
+ * `local` — precisa do junction `data/` (Google Drive), não roda numa sessão
  * cloud/worktree fresco sem ele (idêntico a `pruneReportsRegistry`: registry
  * ausente é tratado como no-op, `ok: true` com tudo zerado, nunca erro).
  *

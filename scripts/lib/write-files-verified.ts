@@ -2,7 +2,7 @@
  * scripts/lib/write-files-verified.ts (#9173)
  *
  * Escrita VERIFICADA de um lote de arquivos de CONTEÚDO (JSON/MD) dentro de
- * `data/` — pasta sincronizada pelo OneDrive. Irmão, para conteúdo, do
+ * `data/` — pasta sincronizada pelo Google Drive. Irmão, para conteúdo, do
  * `stageAndWriteVerified` de `reorder-destaques.ts` (#5564/#8679), que cobre
  * o caso de RENOMEAR arquivos existentes (imagens, prompts). Mesmos
  * princípios, aplicados a "gravar este texto neste path":

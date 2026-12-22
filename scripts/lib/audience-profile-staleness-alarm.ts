@@ -228,7 +228,7 @@ export function findDuplicateSnapshotEntries(
 // tivesse falhado. A prova de que a regeneração intermediária completou vive
 // em `data/editions/*/*/_internal/audience-profile-snapshot.md` (#4842), que
 // o `snapshot-audience-profile.ts` copia logo depois do `update-audience.ts`
-// e que o OneDrive sincroniza entre as máquinas.
+// e que o Google Drive sincroniza entre as máquinas.
 
 /**
  * Pure: `true` quando alguma regeneração registrada nas edições

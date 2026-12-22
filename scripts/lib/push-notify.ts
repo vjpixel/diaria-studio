@@ -338,7 +338,7 @@ export function createFileNotifiedStore(
       renameSync(tmp, filePath);
       // #6153 (achado P0 do review): limpar SÓ depois do rename confirmado.
       // Antes isto rodava antes da escrita — e se o write falhasse (disco,
-      // permissão, conflito de sync do OneDrive), o disco ficava com o valor
+      // permissão, conflito de sync do Google Drive), o disco ficava com o valor
       // ANTIGO enquanto a proteção contra ressurreição já tinha sido jogada
       // fora. A próxima mutação de QUALQUER chave ressuscitava a deletada,
       // num processo só, sem precisar de concorrência.

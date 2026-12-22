@@ -16,7 +16,7 @@
  *
  * Mesma estratégia dupla de `plan-watch.ts`/`studio-source-watch.ts`:
  * `fs.watch` recursivo (reação rápida, onde suportado) + polling de baixa
- * frequência (rede de segurança sobre a junction OneDrive de `data/`, e
+ * frequência (rede de segurança sobre a junction do Google Drive de `data/`, e
  * fallback em plataformas sem `recursive: true`) — coalescidos por um
  * debounce curto (~300ms, #8123) pra não disparar 1 evento por escrita
  * individual quando um script reescreve vários arquivos em sequência

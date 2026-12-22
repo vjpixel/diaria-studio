@@ -68,7 +68,7 @@
  *   npx tsx scripts/hub-staleness-check.ts --to email@x           # override do destinatário do alarme
  *
  * **Fail-soft, NUNCA bloqueia (#2643, label `local`).** O cache Beehiiv só
- * existe com o junction `data/` (OneDrive) populado — em sessão cloud, ou
+ * existe com o junction `data/` (Google Drive) populado — em sessão cloud, ou
  * antes do 1º `beehiiv-sync.ts`, o diretório não existe. Isso é tratado
  * como "nada a reportar", não como erro: imprime um aviso em stderr e sai
  * com exit 0 (nem persiste snapshot vazio — sem dado real não há o que

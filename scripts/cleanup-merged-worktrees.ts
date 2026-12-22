@@ -970,7 +970,7 @@ export function getWorktreeMtimeMsSafe(path: string): number | null {
  * diretório sobrevive, `removeWorktreeDirSafely` faz a limpeza segura de
  * rede (remove os links primeiro, sem seguir pro alvo, só então o resto) —
  * nunca um `rm -rf`/equivalente que seguiria a junction pro `node_modules`
- * do checkout principal ou pro `data/` do OneDrive. Quando o `git` reporta
+ * do checkout principal ou pro `data/` do Google Drive. Quando o `git` reporta
  * FALHA com o `.git` ainda na pasta (path em uso, lock, motivo alheio), nada
  * é tocado. **#14335:** falha DEPOIS de o git apagar o `.git` é remoção
  * parcial; aí `resolveWorktreeRemoval` tira um snapshot NOVO de processos

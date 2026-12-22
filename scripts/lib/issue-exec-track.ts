@@ -384,7 +384,7 @@ const ALARM_EVENT_LABEL = "alarm-evento";
  * label `alarm` companheira. Hoje só emitida por
  * `toNeverArmedFinding`/`toOrphanTimerFinding` (`scripts/task-never-armed-alarm.ts`)
  * — a 2ª família apontada pelo #6772 (issues de "cópia de conflito do
- * OneDrive presente") é sintoma separado, fora do escopo desta label.
+ * Google Drive presente") é sintoma separado, fora do escopo desta label.
  */
 const ALARM_ACTION_LABEL = "alarm-acao";
 

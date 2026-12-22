@@ -299,7 +299,7 @@ export function buildParaEncerrar(
  * configurados apontam pra snippets que existem", lendo `context/snippets/`
  * git-tracked) — sem essa rede de segurança em CI (o conteúdo real não está
  * mais no git), uma edição com `boxes_divulgacao.slotN` apontando pra um
- * arquivo que ainda não sincronizou via OneDrive (ou foi arquivado sem
+ * arquivo que ainda não sincronizou via Google Drive (ou foi arquivado sem
  * atualizar o slot) SAÍA SEM O BOX, EM SILÊNCIO — a mesma classe de bug que
  * o #2978 original documenta acima (linha "retornava null... e a edição
  * saía sem o box"), só que agora por arquivo ausente em vez de formato não
@@ -641,7 +641,7 @@ interface StitchInput {
    * `loadAgradecimentoSnippet`/`buildParaEncerrar` internamente) — permite um
    * teste apontar pra um diretório de fixture temporário (`{root}/data/
    * snippets/`) em vez da raiz real do repo, sem tocar `data/snippets/` de
-   * verdade (junction OneDrive, `.gitignore` blanket — nunca escrever nela
+   * verdade (junction do Google Drive, `.gitignore` blanket — nunca escrever nela
    * a partir de um teste). Produção nunca passa este campo. */
   snippetsRootDir?: string;
 }

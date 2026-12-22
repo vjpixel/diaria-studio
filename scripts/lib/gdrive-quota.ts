@@ -1,8 +1,8 @@
 /**
  * scripts/lib/gdrive-quota.ts (#12357, épica #12353)
  *
- * Cota do Google Drive, o equivalente do sinal de cota do OneDrive
- * (`onedrive-quota.ts`, #10957) para o backend novo. Fonte: `rclone about
+ * Cota do Google Drive, sucessora do sinal de cota do OneDrive
+ * (#10957, removido no #12360). Fonte: `rclone about
  * gdrive: --json` (só leitura; o remote `gdrive` vive em
  * `~/.config/rclone/rclone.conf` do `300`, #12356).
  *
@@ -17,14 +17,14 @@
  * a conta é UMA cota compartilhada, e o Gmail enchendo também para o sync.
  * Medido acima: 81% da cota em uso.
  *
- * Fail-soft (mesma disciplina de `onedrive-quota.ts`): rclone ausente,
+ * Fail-soft: rclone ausente,
  * remote não configurado, rede fora ou JSON ilegível → `unmeasured`, nunca
  * "cota ok". Quem chama congela as issues de cota nesse caso (#10520).
  */
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { formatBytes } from "./onedrive-quota.ts";
+import { formatBytes } from "./format-bytes.ts";
 
 /** Aviso a partir de 90% (não 80% como no OneDrive, onde o orçamento de 5 GB
  * era só do `data/`): a conta do editor já estava em 81% na medição de

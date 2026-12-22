@@ -19,7 +19,7 @@
  * `--budget` disputava, e é esse corte que o verificador audita.
  *
  * O arquivo é gzip porque a fila pode ter dezenas de milhares de linhas por
- * onda e `data/` sincroniza por OneDrive entre as máquinas.
+ * onda e `data/` sincroniza por Google Drive entre as máquinas.
  */
 import { gzipSync, gunzipSync } from "node:zlib";
 import Papa from "papaparse";

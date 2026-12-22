@@ -39,7 +39,7 @@
  * Exit codes para `write` / `write-marker`:  0 = ok, 1 = erro
  * Exit codes para `exists`: 0 = presente, 1 = ausente
  *
- * Sentinel ausente pode ser defasagem de sync do OneDrive, não etapa não
+ * Sentinel ausente pode ser defasagem de sync do Google Drive, não etapa não
  * aprovada (#11729): `exists` com sentinel ausente imprime no stderr uma dica
  * com a idade do arquivo mais recente da edição (`scripts/lib/
  * sentinel-absence-hint.ts`). Em `assert`, a mesma dica sai só com
@@ -706,7 +706,7 @@ export function runSentinelCli(argv: string[], cwd: string): void {
     }
 
     case "assert": {
-      // #11729: dica de defasagem de sync do OneDrive só com --sync-hint
+      // #11729: dica de defasagem de sync do Google Drive só com --sync-hint
       // (o assert também é o resume check, onde ausência é o caso normal).
       const syncHint = parsedArgs.flags.has("sync-hint");
       let waitArgs: { waitMs: number; intervalMs: number } | null;
@@ -802,7 +802,7 @@ export function runSentinelCli(argv: string[], cwd: string): void {
       // outputs_missing
       const missing = result.missingOutputs.join(", ");
       console.error(`[error] sentinel step ${step} presente mas outputs ausentes: ${missing}`);
-      // #11729: o sentinel pode ter chegado pelo OneDrive antes dos outputs
+      // #11729: o sentinel pode ter chegado pelo Google Drive antes dos outputs
       // (sync parcial) — mesma dica, com os outputs que faltam.
       if (syncHint) {
         console.error(`[aviso] ${describeSentinelAbsence(editionDir, args.edition, result.missingOutputs)}`);
@@ -812,7 +812,7 @@ export function runSentinelCli(argv: string[], cwd: string): void {
 
     case "exists": {
       if (sentinelExists(editionDir, step)) process.exit(0);
-      // #11729: ausência aqui pode ser sync do OneDrive atrasado (etapa
+      // #11729: ausência aqui pode ser sync do Google Drive atrasado (etapa
       // aprovada em outra máquina), não etapa não aprovada.
       console.error(`[aviso] ${describeSentinelAbsence(editionDir, args.edition, [`_internal/.step-${step}-done.json`])}`);
       process.exit(1);

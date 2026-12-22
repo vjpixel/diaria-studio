@@ -98,7 +98,7 @@ export function mergeLockPath(repoRoot: string, repo: string = DEFAULT_ISSUE_REP
  * Loga (stderr, nunca lança) uma falha de I/O real lendo `path` — distinta de
  * "arquivo ausente" (ENOENT, silencioso — caso comum e esperado) ou "JSON
  * malformado" (também silencioso — arquivo de outra sessão só parcialmente
- * escrito, não é um sinal de bug). `data/` é uma junction OneDrive: erros
+ * escrito, não é um sinal de bug). `data/` é uma junction do Google Drive: erros
  * como EBUSY/EPERM/EACCES são REALISTAMENTE transitórios (sync em andamento),
  * não "o arquivo nunca existiu" — tratar os dois casos como indistinguíveis
  * (#5161 fleet review item 3) enfraquece tanto `listActiveSessions` quanto
@@ -169,7 +169,7 @@ export function readJsonSafe<T>(path: string): T | null {
  * #6130 item 4 (reduzir a janela de conflito de escrita): write-then-rename
  * atômico (`writeFileAtomic`, já usado por outros outputs do pipeline) em
  * vez de `writeFileSync` in-place — elimina a classe "leitura vê arquivo
- * PARCIALMENTE escrito" (kill/crash/sync do OneDrive no meio de um write).
+ * PARCIALMENTE escrito" (kill/crash/sync do Google Drive no meio de um write).
  * **Não elimina** a classe "lost update" de duas sessões fazendo
  * leitura→merge→escrita concorrente sobre o MESMO registro (ex: duas
  * chamadas de `claimIssue` pra sessões DIFERENTES nunca colidem — cada uma
@@ -223,7 +223,7 @@ export function writeJsonSafe(path: string, value: unknown): void {
  *
  * `verify` roda DEPOIS da escrita, sob o mesmo lock: confirma que o que está
  * no disco agora é de fato a NOSSA escrita. É defesa em profundidade contra o
- * caso que o `wx` não cobre — entre máquinas via OneDrive o lock é
+ * caso que o `wx` não cobre — entre máquinas via Google Drive o lock é
  * **advisory** (#6182, mesma limitação do merge lock): cada máquina vê um
  * inode distinto no junction e pode criar o `.lock` simultaneamente. No
  * caminho feliz (mesma máquina, lock real) o `verify` é só uma leitura a mais
@@ -232,7 +232,7 @@ export function writeJsonSafe(path: string, value: unknown): void {
  * **O alcance do `verify` entre MÁQUINAS é limitado, e a limitação precisa
  * ficar escrita (achado do review da PR #6969).** Ele é uma leitura-após-
  * escrita feita na MESMA máquina que acabou de escrever: observa o próprio
- * write, não o da outra máquina — o sync do OneDrive não é instantâneo, então
+ * write, não o da outra máquina — o sync do Google Drive não é instantâneo, então
  * no instante do `verify` a escrita remota simplesmente ainda não chegou.
  *
  * A autocura ("os dois lados detectam e refazem") vale quando o sync produz
@@ -286,12 +286,12 @@ export const STALE_LOCK_MS = 60_000;
 
 /**
  * #9220: teto de idade pra quebrar `.lock` de registro cujo dono é de OUTRO
- * host. `data/sessions/` sincroniza pelo OneDrive, então um lock deixado por
+ * host. `data/sessions/` sincroniza pelo Google Drive, então um lock deixado por
  * uma máquina que caiu segurando-o chega aqui com `host` alheio — e o PID não
  * é verificável daqui. Sem teto, ele travava o registro para sempre (regressão
  * do #9193). 30 min fica ordens de grandeza acima do pior caso da seção
  * crítica do registry (read-modify-write de um JSON pequeno, ms; uma tentativa
- * espera no máximo 10s) E acima da latência de sync do OneDrive entre
+ * espera no máximo 10s) E acima da latência de sync do Google Drive entre
  * máquinas (minutos) — um lock alheio com 30 min não pertence a ninguém vivo.
  * Vale só no `breakStaleLock`; o `withFileLock` genérico segue sem quebrar
  * lock de outro host (há call sites que fazem rede na seção crítica).
@@ -562,7 +562,7 @@ export function sessionGroupBackupPaths(repoRoot: string, realPath: string): str
  *
  * A identidade vem do CONTEÚDO (`kind`/`machineTag`/`sessionId`), nunca do
  * nome do arquivo: o nome do backup é `{stem-real}-{tag}-safeBackup-NNNN.json`
- * e o `-{tag}` que o cliente OneDrive intercala não é garantia de formato —
+ * e o `-{tag}` que o cliente Google Drive intercala não é garantia de formato —
  * o conteúdo é, e é ele que reconstrói o path do arquivo real
  * (`sessionFilePath`, que é literalmente `{kind}-{tag}-{sessionId}.json`).
  */
@@ -859,7 +859,7 @@ export function listSessionJsonFiles(repoRoot: string): string[] {
   } catch (e) {
     // #6277 (achado do review): este catch era VAZIO. Uma falha de I/O no
     // diretório inteiro (EBUSY/EPERM/EACCES — os mesmos transitórios de
-    // OneDrive que `readJsonSafe` já loga por arquivo) colapsava para "nenhuma
+    // Google Drive que `readJsonSafe` já loga por arquivo) colapsava para "nenhuma
     // sessão existe", sem uma linha de aviso. Pior que o caso por-arquivo, que
     // ao menos avisa. Isso virou crítico quando `findActiveSessionsOfKind`
     // passou a decidir "há overnight rodando?" em cima disso: falha de leitura
@@ -1083,7 +1083,7 @@ export function mergeSessionRecords(
     claimed_issues: [...claimedUnion].sort((a, b) => a - b),
     claimed_issues_at: claimedAtUnion,
     // #8521: histórico de claims também é UNIÃO das cópias (conflito do
-    // OneDrive) — senão uma cópia vencedora sem o campo apagaria o histórico.
+    // Google Drive) — senão uma cópia vencedora sem o campo apagaria o histórico.
     ...(records.some((r) => r.claimed_issues_ever)
       ? { claimed_issues_ever: [...new Set(records.flatMap((r) => r.claimed_issues_ever ?? []))].sort((a, b) => a - b) }
       : {}),

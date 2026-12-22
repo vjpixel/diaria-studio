@@ -78,7 +78,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   const jsonlPath = values["jsonl"] ?? intentionalErrorsJsonlPathForEditionDir(editionDir);
   const edition = values["edition"] ?? basename(editionDir);
   // #10344: leitura ESTRITA do histórico. Arquivo ausente = sem histórico
-  // (legítimo); existente-mas-ilegível (lock do OneDrive) não pode virar `[]` —
+  // (legítimo); existente-mas-ilegível (lock do Google Drive) não pode virar `[]` —
   // o filtro de repetição #9101 passaria em branco e o Stage 2 plantaria um erro
   // repetido. Não planta nada: o placeholder fica e o sentinel barra.
   const historyRead = readIntentionalErrorsHistoryStrict(jsonlPath);

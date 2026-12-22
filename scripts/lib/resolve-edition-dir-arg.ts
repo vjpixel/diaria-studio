@@ -28,7 +28,7 @@
  *  5. Relativo → `path.resolve(root, raw)` (raiz do repo, nunca o cwd).
  *  6. (#13179) Diretório resolvido que não existe, dentro de `{root}/data/`,
  *     com `data/` indisponível (link/junction pendente: Google Drive para
- *     desktop desmontado, OneDrive fechado) → erro que nomeia causa e ação,
+ *     desktop desmontado, Google Drive fechado) → erro que nomeia causa e ação,
  *     em vez do "02-reviewed.md não encontrado" que cada publisher daria
  *     depois. Diretório que de fato não existe (com `data/` saudável) segue
  *     sem erro aqui: cada publisher já trata.

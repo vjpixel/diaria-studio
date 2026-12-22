@@ -16,6 +16,7 @@ import {
   CONSECUTIVE_FAILURE_THRESHOLD,
   type StudioLivenessAlarmState,
   type StudioHttpCheckResult,
+  parseSystemctlIsActiveOutput,
 } from "../scripts/lib/studio-liveness-alarm.ts";
 import { toAlarmFinding } from "../scripts/studio-liveness-alarm.ts";
 
@@ -190,4 +191,12 @@ describe("toAlarmFinding — family/priority/fingerprint", () => {
     assert.ok(finding.labels?.includes("bug"));
     assert.ok(finding.labels?.includes("alarm-acao"));
   });
+});
+
+it("parseSystemctlIsActiveOutput: os 3 estados nomeados, o resto é unknown (#5548, movido no #12360)", () => {
+  assert.equal(parseSystemctlIsActiveOutput("active\n", 0), "active");
+  assert.equal(parseSystemctlIsActiveOutput("inactive\n", 3), "inactive");
+  assert.equal(parseSystemctlIsActiveOutput("failed\n", 3), "failed");
+  assert.equal(parseSystemctlIsActiveOutput("activating", 3), "unknown");
+  assert.equal(parseSystemctlIsActiveOutput("", null), "unknown");
 });

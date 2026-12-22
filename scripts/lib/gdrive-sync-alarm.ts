@@ -1,15 +1,14 @@
 /**
  * scripts/lib/gdrive-sync-alarm.ts (#12357, épica #12353)
  *
- * Lógica PURA do alarme de sync do Google Drive parado — o equivalente, pro
- * `rclone bisync` do `300` (#12356), do `onedrive-sync-alarm.ts` (#5548).
- * Os dois alarmes convivem na transição (cutover de `data/` na #12359): o
- * do OneDrive segue intocado vigiando o `onedrive.service`; este vigia a
- * cópia do Drive inteiro em `/mnt/hd-sata/GoogleDrive`.
+ * Lógica PURA do alarme de sync do Google Drive parado, pro `rclone bisync`
+ * do `300` (#12356). Vigia a cópia do Drive inteiro em
+ * `/mnt/hd-sata/GoogleDrive`. Substituiu o alarme do OneDrive (#5548),
+ * removido no #12360.
  *
- * Diferença de desenho em relação ao OneDrive: lá o cliente é um daemon
- * (`--monitor`) e o alarme pergunta ao systemd se ele está vivo, mais um
- * canário que ele mesmo escreve. Aqui o sync é um oneshot a cada 2 min, e o
+ * Diferença de desenho em relação àquele: lá o cliente era um daemon
+ * (`--monitor`) e o alarme perguntava ao systemd se ele estava vivo, mais um
+ * canário que ele mesmo escrevia. Aqui o sync é um oneshot a cada 2 min, e o
  * próprio `scripts/systemd/gdrive-bisync.sh` carimba cada rodada
  * (`last-run.json`, com o exit code) e cada sucesso (`last-success.json`) no
  * state dir (`~/.cache/diaria/gdrive-bisync`). O canário de frescor é o

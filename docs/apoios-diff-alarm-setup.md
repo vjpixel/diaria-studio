@@ -77,7 +77,7 @@ limpar e reaparecer depois.
 
 ## Setup (ação local one-time do editor)
 
-`local` — precisa do junction `data/` (OneDrive) + credencial do Kit (`resolveKitConfig`) +
+`local` — precisa do junction `data/` (Google Drive) + credencial do Kit (`resolveKitConfig`) +
 `APOIA_SE_API_KEY`/`APOIA_SE_API_SECRET`/`APOIA_SE_CAMPAIGN` +
 `data/.credentials.json` com o scope `gmail.send`.
 

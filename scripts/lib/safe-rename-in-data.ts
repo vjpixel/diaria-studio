@@ -2,7 +2,7 @@
  * scripts/lib/safe-rename-in-data.ts (#8058)
  *
  * Helper para mover/renomear um arquivo dentro de `data/` (directory
- * junction sincronizada pelo OneDrive) sem usar `fs.renameSync`/`mv` puro.
+ * junction sincronizada pelo Google Drive) sem usar `fs.renameSync`/`mv` puro.
  *
  * Origem: achado ao vivo na edição 260914 (Stage 4, gate de revisão). O
  * editor reordenou destaques manualmente (D1 removido, D2→D1, D3→D2) e
@@ -29,7 +29,7 @@
  * de `data/`, dentro OU fora do pipeline.
  *
  * Por que `renameSync` é arriscado aqui: `rename` é, do ponto de vista de um
- * provedor de sync como o OneDrive, um delete-do-antigo + create-do-novo —
+ * provedor de sync como o Google Drive, um delete-do-antigo + create-do-novo —
  * cada rename dá ao provedor uma nova oportunidade de resolução de conflito
  * que pode descartar a versão "perdedora" de forma ASSÍNCRONA, depois que a
  * chamada de `renameSync` já retornou sucesso do ponto de vista do Node.

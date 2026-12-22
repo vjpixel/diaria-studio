@@ -22,7 +22,7 @@
  *   2. **Fila do Worker** (`GET /list` do `diaria-linkedin-cron`), só quando
  *      o store local não tem evidência: algum item `destaque:
  *      "weekly-highlights"` com `scheduled_at` caindo nesse sábado (BRT).
- *      Existe porque `data/` replica por OneDrive — a skill pode ter rodado
+ *      Existe porque `data/` replica por Google Drive — a skill pode ter rodado
  *      na máquina do editor e o store ainda não ter chegado na máquina que
  *      roda o alarme (`context/overnight-dispatch-rules.md` item 23:
  *      ausência de arquivo replicado não é prova de não-execução). O Worker

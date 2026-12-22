@@ -10,7 +10,7 @@
  * disparou `low` numa rodada inteira). Path: `data/overnight/.active-session-{tag}.json`,
  * onde `{tag}` é o hostname sanitizado — cada máquina escreve/lê SÓ o próprio
  * arquivo, sem risco de colisão de escrita entre máquinas sincronizadas pelo
- * mesmo junction OneDrive `data/`.
+ * mesmo junction `data/` do Google Drive.
  *
  * **Campo `phase` (#4450):** guard MECÂNICO contra o incidente da rodada
  * 260801/02 — o coordenador disparou um `AskUserQuestion` malformado/placeholder

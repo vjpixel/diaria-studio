@@ -6,7 +6,7 @@
  * (`data/beehiiv-cache/posts/*.json`). Se o cache tiver degradado desde o
  * último build, a reescrita propaga a degradação pro CSV — e o CSV é a ÚNICA
  * cópia local desse dado (`data/` é gitignored por blanket; a recuperação via
- * histórico do OneDrive é rota plausível mas sem registro de uso no repo, não
+ * histórico do Google Drive é rota plausível mas sem registro de uso no repo, não
  * conte com ela).
  *
  * Incidente que motivou (auditoria 260810, issue #4836): em 2026-08-05, entre
@@ -36,7 +36,7 @@
  * alcançável SEM `--full`, inclusive pelo passo 0h do Stage 0 que roda em toda
  * edição, e o gatilho não precisa ser mudança de coluna: `split('\n')` deixa o
  * `\r` grudado no cabeçalho, então CRLF sozinho basta (e `data/` sincroniza
- * entre Windows/macOS/Linux pelo OneDrive). O call site deve acionar a guarda
+ * entre Windows/macOS/Linux pelo Google Drive). O call site deve acionar a guarda
  * em AMBOS os caminhos — ver `willRewriteFromScratch` em `build-link-ctr.ts`.
  *
  * LIMITE CONHECIDO — falso positivo por renomeação: a identidade de edição é

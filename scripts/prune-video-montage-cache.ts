@@ -53,7 +53,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { formatBytes } from "./lib/onedrive-quota.ts";
+import { formatBytes } from "./lib/format-bytes.ts";
 import { brtDateOf } from "./lib/ads-rolling-window.ts";
 import { editionDir } from "./lib/edition-paths.ts";
 import { defaultVideoCacheRoot, videoCacheRoot, type CacheRootCheck } from "./lib/diaria/video-montage-drive.ts";

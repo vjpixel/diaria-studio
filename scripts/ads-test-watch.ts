@@ -27,7 +27,7 @@
  *   npx tsx scripts/ads-test-watch.ts --dry-run      # avalia + imprime, não envia e-mail nem grava estado
  *   npx tsx scripts/ads-test-watch.ts --to email@x   # override do destinatário
  *
- * Guard: se o junction `data/` (OneDrive) não estiver montado, aborta
+ * Guard: se o junction `data/` (Google Drive) não estiver montado, aborta
  * graciosamente (exit 0, log informativo) — mesmo padrão de
  * `scripts/lib/exec-mode.ts` — em vez de tentar ler paths que não existem
  * numa sessão cloud/clone fresco.

@@ -59,7 +59,7 @@ export function checkPublicImagesMd5MatchesLocal(editionDir: string): InvariantV
     try {
       localMd5 = md5OfFile(localPath);
     } catch {
-      continue; // arquivo travado entre o existsSync e a leitura (OneDrive) — não derruba o gate
+      continue; // arquivo travado entre o existsSync e a leitura (Google Drive) — não derruba o gate
     }
     if (entry.md5 !== localMd5) desatualizados.push(`${key} (${file})`);
   }

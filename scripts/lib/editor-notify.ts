@@ -187,7 +187,7 @@ export interface NotifyEditorResult {
    * mascara o erro original", `worker-drift-check.ts:503-506`) — antes deste
    * campo, nenhum caller de `notifyEditor` com essas severidades conseguia
    * distinguir "notificação gravada com sucesso" de "escrita falhou em
-   * silêncio" (permissão, disco cheio, lock do OneDrive). Risco documentado
+   * silêncio" (permissão, disco cheio, lock do Google Drive). Risco documentado
    * como zero na #8453 porque hoje todo caller de produção do caminho
    * `"info"` de `registerReport` fixa `notify: false` — este campo é o
    * sinal que um caller futuro (`notify: true`) poderia checar.

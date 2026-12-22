@@ -13,7 +13,7 @@
  *      para `_internal/_forensic/` (com a data antiga no nome), troca o token
  *      AAMMDD antigo pelo novo nos arquivos de texto da edição (fora de
  *      `_forensic/`), renomeia a pasta e corrige `data/intentional-errors.jsonl`.
- *      Falha no meio do disco (Drive/OneDrive segurando arquivo) sai 1 com o
+ *      Falha no meio do disco (Google Drive segurando arquivo) sai 1 com o
  *      que já foi feito e os passos para concluir (#15157).
  *   3. Imprime os passos seguintes, que NÃO roda: refazer o pré-render (com o
  *      upload das imagens na chave nova) e o `close-poll.ts` da data nova.

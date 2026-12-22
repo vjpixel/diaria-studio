@@ -2,7 +2,7 @@
 
 Um SQLite local (`data/clarice-subscribers/clarice-users.db`, keyed por email)
 que consolida o que antes vivia fragmentado e lossy em CSVs de tier, arquivos MV
-por ciclo, Brevo e o `excluded.csv`. Vive no OneDrive como todo `data/`
+por ciclo, Brevo e o `excluded.csv`. Vive no Google Drive como todo `data/`
 (gitignored).
 
 ## Por que existe

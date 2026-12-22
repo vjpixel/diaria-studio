@@ -26,7 +26,7 @@
  *      escreve no log TEMPORÁRIO primeiro (fora de `data/`, via
  *      `os.tmpdir()`) — só no final o conteúdo acumulado é anexado ao log
  *      final dentro de `data/` (que no cliente Windows é um *directory
- *      junction* pro OneDrive, sujeito a lock intermitente), com retry
+ *      junction* pro Google Drive, sujeito a lock intermitente), com retry
  *      curto (3×, backoff 300ms×tentativa). **Herdado do comportamento do
  *      cliente Windows — ainda NÃO medido se o mesmo lock transitório se
  *      aplica ao cliente Linux/rclone/onedriver do `data/` (ver
@@ -54,7 +54,7 @@
  *      review #4552).** Quando `ScheduledTaskDefinition.guard` está
  *      presente, checado ANTES de qualquer passo — se o arquivo requerido
  *      não existe (ex: `data/brevo-diaria/contacts.json`, sinal de que o
- *      junction `data/` do OneDrive ainda não montou), a run aborta sem
+ *      junction `data/` do Google Drive ainda não montou), a run aborta sem
  *      invocar nenhum script, loga um "AVISO: " com a mensagem do guard, e
  *      sai com exit 1 — evita que `--push` sobrescreva um store real com um
  *      resultado vazio.
@@ -235,7 +235,7 @@ export interface RunScheduledTaskOptions {
   /** Injeção do executor de passo (testes). Default: `execTsxStep`. */
   execStep?: ExecStepFn;
   /** Injeção de UMA tentativa de anexar o log final (testes) — lança pra
-   * simular falha transitória (ex: lock do OneDrive) sem depender de
+   * simular falha transitória (ex: lock do Google Drive) sem depender de
    * condição de corrida em cima do FS real. Default: `defaultAppendLog`
    * (`mkdirSync` + `appendFileSync` reais). O retry 3× (ponto 2 da docstring
    * do módulo) sempre chama esta função — sucesso na 1ª tentativa nunca

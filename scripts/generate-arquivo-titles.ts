@@ -20,7 +20,7 @@
  * roda no edge, sem acesso a `data/`). Um slug ausente do cache cai no
  * fallback `displayTextFromLoc` já existente — nunca quebra o `<a href>`.
  *
- * **Execução:** precisa do junction `data/` (OneDrive) populado por
+ * **Execução:** precisa do junction `data/` (Google Drive) populado por
  * `beehiiv-sync.ts` — não roda em sessão cloud sem esse acesso (ver
  * `scripts/lib/exec-mode.ts`). Rodar numa sessão local após qualquer sync
  * novo de posts e commitar o JSON resultante.
@@ -200,7 +200,7 @@ export function buildTitlesCache(
 function loadRawPosts(): RawCachedPost[] {
   if (!existsSync(POSTS_DIR)) {
     throw new Error(
-      `diretório não encontrado: ${POSTS_DIR} — precisa do junction data/ (OneDrive) ` +
+      `diretório não encontrado: ${POSTS_DIR} — precisa do junction data/ (Google Drive) ` +
         `populado por beehiiv-sync.ts. Rodar numa sessão local (ver CLAUDE.md, junction data/).`,
     );
   }

@@ -35,7 +35,7 @@
  *
  * Uma cota por edição não é expressável como "3-4 por semana" (daria 0 ou
  * 5-6). O estado atravessa edições e vive em `data/exploration-quota.json`
- * (`data/` já sincroniza entre as máquinas do projeto via OneDrive, #5227) —
+ * (`data/` já sincroniza entre as máquinas do projeto via Google Drive, #5227) —
  * mesmo padrão dos demais `*-store.ts`/`*-state.ts` de `scripts/lib/`, com a
  * mesma degradação graciosa quando `data/` está ausente (worktree isolado,
  * clone fresco, CI): a cota vira no-op com aviso, nunca lança.
@@ -264,7 +264,7 @@ export interface ExplorationStateRead {
    * não existe". A diferença importa: arquivo ausente significa cota zerada
    * de verdade; arquivo corrompido significa **contador perdido**, e tratar
    * os dois como estado vazio faria a semana ganhar N slots extras em
-   * silêncio (`data/` sincroniza por OneDrive entre 3 máquinas, e conflito
+   * silêncio (`data/` sincroniza por Google Drive entre 3 máquinas, e conflito
    * de sync durante escrita é incidente registrado no projeto).
    */
   corrupted: boolean;
@@ -315,7 +315,7 @@ function serializeExplorationState(state: ExplorationState): string {
  * não existe — em produção o path é `data/…`, ausente em worktree isolado/
  * clone fresco; mesma degradação graciosa de `snippet-loader.ts` (#5227).
  * Não cria `data/` do nada de propósito: um `data/` fabricado por um worktree
- * seria um diretório órfão fora do OneDrive, indistinguível do real.
+ * seria um diretório órfão fora do Google Drive, indistinguível do real.
  */
 export function writeExplorationState(path: string, state: ExplorationState): boolean {
   const dir = dirname(path);
@@ -361,7 +361,7 @@ export interface ExplorationStateLockResult<T> {
  * as duas em que outro processo pode gravar, e a gravação seguinte apaga a
  * dele em silêncio — a semana perde o registro de uma edição e `countWeekUsage`
  * subestima o consumo. Dois processos na mesma semana ISO com `data/`
- * compartilhado via OneDrive (overnight num worktree + retry de
+ * compartilhado via Google Drive (overnight num worktree + retry de
  * `/diaria-1-pesquisa` noutra sessão) é o cenário real.
  *
  * Duas degradações preservadas, ambas sem lançar:

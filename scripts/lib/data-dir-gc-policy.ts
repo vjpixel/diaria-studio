@@ -103,7 +103,7 @@ export const ALL_GC_BUCKETS: readonly GcBucket[] = [
  * do OneDrive (`diaria-subscribers-Neo.db`, `02-reviewed-Neo.md`) pode ser a
  * ÚNICA cópia do lado que perdeu uma escrita concorrente, a idade derivável
  * do filesystem não é confiável (a renomeação de conflito preserva o mtime
- * do original) e a remoção propaga pelo OneDrive às 3 máquinas. Apagar é
+ * do original) e a remoção propaga pelo Google Drive às 3 máquinas. Apagar é
  * irreversível, então o default que erra é o que apaga: a task agendada não
  * o inclui, só uma execução manual com `--include-bucket backup-sibling`.
  */
@@ -428,7 +428,7 @@ export const DB_BACKUP_KEEP_DEFAULT = 3;
  *  resolve-identity/backfill) — uma sessão de manutenção que gere 4+
  *  backups seguidos não pode fazer o GC de sábado apagar o 1º deles, que é
  *  justamente o anterior a tudo. A idade vem do timestamp NO NOME (`stamp`),
- *  nunca do mtime (o OneDrive reescreve mtime ao copiar entre máquinas).
+ *  nunca do mtime (o Google Drive reescreve mtime ao copiar entre máquinas).
  *  Configurável via `--db-backup-min-age-days`. */
 export const DB_BACKUP_MIN_AGE_DAYS_DEFAULT = 14;
 
@@ -493,9 +493,9 @@ export interface ClassifyDbBackupsOptions {
 /**
  * Classifica backups do store: agrupa por (diretório, `.db` base), depois
  * por `stamp` (conjunto = backup + sidecars + cópias de conflito do
- * OneDrive). Preserva os `keep` conjuntos mais recentes — ordenados por
+ * Google Drive). Preserva os `keep` conjuntos mais recentes — ordenados por
  * `stamp` desc (ISO, ordena lexicalmente; mtime não serve como critério
- * primário porque a cópia via OneDrive entre máquinas reescreve mtime),
+ * primário porque a cópia via Google Drive entre máquinas reescreve mtime),
  * desempate por mtime. Dos demais, só sai o conjunto cujo `stamp` tem
  * idade ≥ `minAgeDays` (#9730): "fora do top N" é necessário, nunca
  * suficiente.

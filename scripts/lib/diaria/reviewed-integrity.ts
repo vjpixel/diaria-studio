@@ -11,8 +11,8 @@
  *    TÍTULO/SUBTÍTULO carrega o título provisório; fora disso, quem percebia era
  *    o fact-checker.
  *
- * 2. `reviewed-onedrive-conflict-copy` (warning): `data/` é sincronizado pelo
- *    OneDrive. Quando o cliente acha que a cópia local e a da nuvem mudaram ao
+ * 2. `reviewed-onedrive-conflict-copy` (warning): `data/` era sincronizado pelo
+ *    OneDrive (até a #12359), e as cópias que ele deixou seguem valendo. Quando o cliente acha que a cópia local e a da nuvem mudaram ao
  *    mesmo tempo, ele renomeia a LOCAL para `{nome}-{host}-safeBackup-NNNN.md` e
  *    baixa a da nuvem no lugar, sem erro para quem escreveu. Foi a causa da
  *    edição 261105: o texto do D3 foi integrado às 16:44:19 UTC (19 s depois do

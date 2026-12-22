@@ -67,13 +67,13 @@ $TaskName = "Diaria-Edicao-Diaria"
 $TaskDesc = "diar.ia.br: roda /diaria-edicao D+1 de dom-qui 16:00 BRT (Stages 0-4 + pre-render, via run-scheduled-edicao.ts), pula se a edicao ja foi iniciada."
 
 # ---------------------------------------------------------------------------
-# Atestação cross-machine (#7036) — publica em data/ (junction do OneDrive,
+# Atestação cross-machine (#7036) — publica em data/ (junction do Google Drive,
 # ver CLAUDE.md § Setup) se ESTA máquina tem a task armada, pra que o alarme
 # `edicao-diaria-staleness-alarm.ts` rodando em OUTRA máquina (hoje: 300)
 # não silencie por engano quando o agendador LOCAL dele está `disabled` mas
 # a via Windows está de fato ativa. Best-effort: nunca falha o
 # registro/remoção da task se a escrita der erro (`data/` pode não existir
-# nesta máquina, permissão, OneDrive fora do ar) — só avisa.
+# nesta máquina, permissão, Google Drive fora do ar) — só avisa.
 # Formato/consumidor: scripts/lib/edicao-schedule-attestation.ts.
 # ---------------------------------------------------------------------------
 $AttestationPath = Join-Path $RepoRoot "data\edicao-diaria-schedule-attestation.json"
@@ -89,7 +89,7 @@ function Write-EdicaoScheduleAttestation {
         }
         $dataDir = Split-Path -Parent $AttestationPath
         if (-not (Test-Path $dataDir)) {
-            Write-Warning "Atestação cross-machine NÃO gravada — '$dataDir' não existe nesta máquina (ver CLAUDE.md § Setup, junction do OneDrive)."
+            Write-Warning "Atestação cross-machine NÃO gravada — '$dataDir' não existe nesta máquina (ver CLAUDE.md § Setup, junction do Google Drive)."
             return
         }
         # Set-Content -Encoding utf8 grava com BOM no Windows PowerShell 5.1

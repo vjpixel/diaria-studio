@@ -16,7 +16,7 @@
  * health.sh` só CONSOME, não escreve `~/.hermes/logs/`), este módulo extrai
  * um SIDECAR ENXUTO por tick — chamadas de ferramenta (nome, timestamp,
  * tamanho) e o `session_id` do bracket do log, nunca o texto/transcript
- * completo — e persiste em `data/continuo/tick-sidecars/` (OneDrive,
+ * completo — e persiste em `data/continuo/tick-sidecars/` (Google Drive,
  * gitignored, SEM rotação por tamanho) antes que o log de origem rotacione
  * pra fora. "Capturar o que basta" em vez de "guardar tudo" (item 3 da
  * issue).

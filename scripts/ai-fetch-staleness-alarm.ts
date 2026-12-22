@@ -25,7 +25,7 @@
  *
  * Env: `data/.credentials.json` com o scope `gmail.send` pra ENVIAR o
  * alarme — a checagem em si não precisa de credencial nenhuma. Requer o
- * junction `data/` (OneDrive) pra ler o histórico e persistir o state.
+ * junction `data/` (Google Drive) pra ler o histórico e persistir o state.
  *
  * Estado (idempotência): `data/ai-fetch/staleness-alarm-state.json` — 1
  * alarme por (isStale, último ts conhecido), mesmo padrão de

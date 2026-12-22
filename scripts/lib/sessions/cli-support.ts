@@ -247,7 +247,7 @@ export function requireClaimIssueList(
  * `process.cwd()` nem `git rev-parse --show-toplevel`, os dois candidatos
  * óbvios que devolvem o WORKTREE atual em vez do checkout principal.
  *
- * `data/` é uma junction/symlink OneDrive que só existe no checkout
+ * `data/` é uma junction/symlink do Google Drive que só existe no checkout
  * principal — um `git worktree` vinculado (`.claude/worktrees/agent-*`,
  * onde TODO subagente implementador de overnight/develop/continuo roda,
  * `isolation: "worktree"`) não a herda. Antes deste fix, `main()` resolvia
@@ -279,7 +279,7 @@ export function requireClaimIssueList(
  * grava `{cwd}/data/sessions/…` ali dentro, silenciosamente, sem nenhum sinal
  * de erro. Foi exatamente isso que produziu a árvore recursiva
  * `data/data/data/…` de 20 níveis no `300` (#7699) — `data/` é uma
- * junction/symlink pro OneDrive que **não é um repo git** (`git rev-parse`
+ * junction/symlink pro Google Drive que **não é um repo git** (`git rev-parse`
  * falha ali de propósito), então um processo cujo `cwd` ficou preso dentro
  * dela (herdado de um `cd` anterior — o cwd persiste entre chamadas Bash do
  * harness) caía no fallback, devolvia o próprio `.../diaria-studio-data`
@@ -353,7 +353,7 @@ export function resolveRepoRoot(cwd: string = process.cwd()): string {
     `resolveRepoRoot: "git rev-parse" falhou e nenhum ancestral de "${cwd}" parece a raiz do repo ` +
       `(procurado: package.json com "name": "${REPO_ROOT_MARKER_PACKAGE_NAME}"). Recusando devolver "${cwd}" ` +
       "às cegas — é exatamente esse fallback cego que produziu a árvore data/data/data/… do #7699 quando " +
-      "o cwd ficou preso dentro da pasta OneDrive sincronizada (que não é um repo git). Rode este comando " +
+      "o cwd ficou preso dentro da pasta Google Drive sincronizada (que não é um repo git). Rode este comando " +
       "com o cwd dentro do checkout do repo, ou garanta que o git esteja disponível.",
   );
 }

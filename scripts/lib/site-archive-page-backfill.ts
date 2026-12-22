@@ -3,7 +3,7 @@
  *
  * Miolo puro do backfill de páginas do acervo (`workers/site/public/p/{slug}/
  * index.html`) que já estão no DISCO, escritas por uma versão mais antiga de
- * `buildArchivePageHtml` — sem depender de `data/` (OneDrive, só na máquina do
+ * `buildArchivePageHtml` — sem depender de `data/` (Google Drive, só na máquina do
  * editor) nem de nenhuma credencial de API. Ver `scripts/
  * backfill-archive-page-links-seo.ts` (CLI, faz I/O) e a nota em
  * `gen-archive-pages.ts` sobre por que essas páginas não são varridas pela

@@ -541,7 +541,7 @@ async function main(): Promise<void> {
     }
   } catch (e) {
     // Achado do review da PR #8183: sem este catch, uma falha ao gravar o
-    // estado (data/ é junction OneDrive) caía no `main().catch` e saía 2
+    // estado (data/ é junction do Google Drive) caía no `main().catch` e saía 2
     // depois de uma medição bem-sucedida — o mesmo falso "unit quebrada"
     // que o #7482 remove.
     reportFailed = true;

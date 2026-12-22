@@ -23,9 +23,9 @@
  * foi migrada pelo #1961. Aqui só `data/monthly/`.
  *
  * NOTA OPERACIONAL (#2048 item 11): `--execute` pode falhar com EPERM transiente
- * se o OneDrive estiver sincronizando o diretório no momento do `renameSync`.
+ * se o Google Drive estiver sincronizando o diretório no momento do `renameSync`.
  * O script é **idempotente** — pastas já no formato novo são puladas. Re-rodar
- * depois que o OneDrive terminar a sincronização resolve sem side-effects.
+ * depois que o Google Drive terminar a sincronização resolve sem side-effects.
  *
  * O coordenador executa este script após o merge do PR do #1962.
  */

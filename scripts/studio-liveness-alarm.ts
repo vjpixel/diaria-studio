@@ -28,7 +28,7 @@
  * qualquer máquina onde `diaria-studio-server.service` nunca foi
  * registrado): `systemctl --user is-active` retorna "unknown" — tratado
  * como "não detectável aqui", o check HTTP nem chega a rodar, nunca vira
- * alarme falso (mesmo padrão de `onedrive-sync-alarm.ts`). Quando a unit É
+ * alarme falso (mesmo padrão de `gdrive-sync-alarm.ts`). Quando a unit É
  * reconhecida (`active`/`inactive`/`failed` — os 3 provam que esta máquina
  * roda o serviço), o check HTTP roda de verdade mesmo que o systemd relate
  * `active` — é justamente o caso zumbi que esta unidade existe pra pegar.
@@ -56,12 +56,13 @@ import { applyCliAction, type CliSpec, hasFlag, getArg, getIntArg, isMainModule 
 import { runCli } from "./lib/cli-exit.ts";
 import { notifyEditorForOutcomes } from "./lib/editor-notify.ts";
 import { resolveEditorEmail } from "./lib/inbox-stats.ts";
-import { parseSystemctlIsActiveOutput, type OnedriveServiceState } from "./lib/onedrive-sync-alarm.ts";
 import { ALARM_ACTION_LABEL } from "./lib/alarm-issues.ts";
 import {
   recordStudioHttpCheck,
   markStudioLivenessAlarmed,
   emptyStudioLivenessAlarmState,
+  parseSystemctlIsActiveOutput,
+  type SystemdServiceState,
   buildStudioLivenessAlarmEmail,
   isAlarmingVerdict,
   type StudioHttpCheckResult,
@@ -99,7 +100,7 @@ const CLOSE_ALARM_ISSUE_AFTER_RUNS = 2;
 /** `"unknown"` = não foi possível determinar (systemctl ausente, unit não
  * encontrada) — caller trata como "não detectável aqui", nunca chega a
  * rodar o check HTTP. */
-export function readStudioServiceState(execFn: typeof execFileSync = execFileSync): OnedriveServiceState {
+export function readStudioServiceState(execFn: typeof execFileSync = execFileSync): SystemdServiceState {
   try {
     const out = execFn("systemctl", ["--user", "is-active", SERVICE_UNIT], {
       encoding: "utf-8",
@@ -167,7 +168,7 @@ export function toAlarmFinding(evaluation: StudioLivenessEvaluation): AlarmFindi
       `${CLOSE_ALARM_ISSUE_AFTER_RUNS} execuções consecutivas (mesmo padrão de #5112).`,
     ].join("\n"),
     // #7701 (review da PR #7726, P2): mesma classe do alarm-service-down do
-    // OneDrive — a condição só normaliza por ação MANUAL do editor ("religar/
+    // antigo alarme do OneDrive — a condição só normaliza por ação MANUAL do editor ("religar/
     // reiniciar é ação manual", acima), então sem `alarm-acao` a issue nasce
     // `family:estado` e roteia fora-de-rodada: nenhuma overnight/develop a
     // pega, e o Studio fica no chão até alguém ler o alarme (foi o padrão do

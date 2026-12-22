@@ -13,7 +13,7 @@
  *
  * Obstáculo original (#3257): o script decide QUAIS ciclos consultar via
  * `discoverMonthlyCycles()`, que lê `data/monthly/` — diretório local (junction
- * OneDrive), inacessível a um Worker Cloudflare. Resolvido pela direção
+ * Google Drive), inacessível a um Worker Cloudflare. Resolvido pela direção
  * RECOMENDADA da própria issue (opção 1b): o worker `poll` já sabe quais
  * edições/ciclos têm stats registrados — expõe isso via `GET /editions`
  * (#3257, ver workers/poll/src/vote.ts::handleEditions). Este módulo consome

@@ -6,7 +6,7 @@
  * (`workers/site/public/p/{slug}/index.html`) — mesmo racional de
  * `backfill-archive-dek-7921.ts`: regenerar via `gen-archive-pages.ts`
  * exigiria `data/beehiiv-cache/posts/*.json` (gitignored, só disponível numa
- * máquina com a junction do OneDrive, ver CLAUDE.md). Este script deriva a
+ * máquina com a junction do Google Drive, ver CLAUDE.md). Este script deriva a
  * correção a partir do HTML já servido, sem precisar do cache.
  *
  * Idempotente: rodar de novo sobre páginas já corrigidas não muda nada (as

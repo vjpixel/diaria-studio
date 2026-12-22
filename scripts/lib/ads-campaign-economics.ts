@@ -515,7 +515,7 @@ export interface TestStateTiles {
  * `runState` é `null` quando `run-state.json` não existe — todos os campos
  * de data/janela saem `null`/`false`, mas os totais de gasto/cadastro ainda
  * são reportados (o teste pode ter dado registrado sem `run-state.json`
- * ainda sincronizado via OneDrive, #7083 — nunca esconder gasto real por
+ * ainda sincronizado via Google Drive, #7083 — nunca esconder gasto real por
  * causa de um arquivo companheiro ausente).
  *
  * @pure

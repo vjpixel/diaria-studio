@@ -676,7 +676,7 @@ export function readCarouselSourceHashes(editionDir: string): CarouselSourceHash
     return data.hashes && typeof data.hashes === "object" ? data.hashes : {};
   } catch (err) {
     // Arquivo EXISTE mas não leu/parseou: escrita interrompida, conflito de
-    // sync do OneDrive, permissão. O fallback é seguro (regenera tudo), mas
+    // sync do Google Drive, permissão. O fallback é seguro (regenera tudo), mas
     // engolir sem log esconderia uma corrupção recorrente — mesmo padrão de
     // `refreshSocialSourceHash` (reorder-destaques.ts). #6068.
     console.warn(

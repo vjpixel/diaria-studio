@@ -21,7 +21,7 @@ import { probeSessionsDirWithWarning, readJsonSafe, sessionsDir, writeJsonSafe }
 // Espelho de `.claude/hooks/lib/merge-grant-ledger.mjs` (mesmo prefixo, mesmo
 // formato, mesma chave) — o docblock completo está lá. Resumo: consumir uma
 // concessão emitida por coordenadora de OUTRA máquina nunca escreve no arquivo
-// dela (o write concorria via OneDrive com o heartbeat/`grant-merge` da
+// dela (o write concorria via Google Drive com o heartbeat/`grant-merge` da
 // coordenadora, gerava cópia de conflito a cada merge e congelava a cópia
 // local — a 3ª concessão seguida nunca chegava). O consumo vai para
 // `data/sessions/.merge-grant-consumed-{beneficiária}.json`, que só a
