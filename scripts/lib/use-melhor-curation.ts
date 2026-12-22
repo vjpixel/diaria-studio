@@ -14,6 +14,7 @@ import { isDevReleaseNote } from "./release-note-detect.ts";
 // #2469 (finding 5): canonicalize para dedup robusto (UTM/fragment/trailing-slash).
 import { canonicalize } from "./url-utils.ts";
 // #2691 item 1: fonte única do guard de roundup/newsletter (antes duplicado localmente).
+import { registrableDomainFromHostname } from "./registrable-domain.ts";
 import { hasRoundupSignalInUrlOrTitle, urlSlugText } from "./roundup-detect.ts";
 
 // ---------------------------------------------------------------------------
@@ -157,7 +158,8 @@ function hostOf(url: string): string {
 }
 
 /**
- * Extrai domínio raiz para o cap (suporte a ccTLD duplo: .com.br, .co.uk).
+ * Extrai domínio raiz para o cap. Sufixo composto (.com.br, .ia.br, .co.uk) vem
+ * da lista única de `registrable-domain.ts` (#16223).
  * Ex: "aws.amazon.com" → "amazon.com"; "canaltech.com.br" → "canaltech.com.br"
  * Known limitation: techtudo.globo.com and g1.globo.com share rootDomain "globo.com",
  * so they count toward the same per-domain cap. Acceptable — both are Globo media properties.
@@ -165,17 +167,7 @@ function hostOf(url: string): string {
 export function rootDomain(url: string): string {
   const host = hostOf(url);
   if (!host) return "";
-  const parts = host.split(".");
-  const lastTwo = parts.slice(-2).join(".");
-  const knownCompoundTlds = new Set([
-    "com.br", "org.br", "net.br", "edu.br", "gov.br",
-    "co.uk", "org.uk", "me.uk", "co.jp", "com.ar", "com.au", "co.nz",
-  ]);
-  if (parts.length >= 3 && knownCompoundTlds.has(lastTwo)) {
-    return parts.slice(-3).join(".");
-  }
-  if (parts.length >= 2) return parts.slice(-2).join(".");
-  return host;
+  return registrableDomainFromHostname(host);
 }
 
 const STOPWORDS = new Set([

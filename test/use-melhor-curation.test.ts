@@ -2596,3 +2596,10 @@ describe("selectUseMelhorSplit (#2469 finding 6) — fim-a-fim 2 casual + 2 dev-
     assert.equal(result.length, 4, "retorna 4 itens mesmo sem casual");
   });
 });
+
+describe("rootDomain — sufixo composto da lista única (#16223)", () => {
+  it("não agrupa sites distintos sob .ia.br", () => {
+    assert.equal(rootDomain("https://www.fulanil.ia.br/x"), "fulanil.ia.br");
+    assert.equal(rootDomain("https://blog.outra.ia.br/y"), "outra.ia.br");
+  });
+});
