@@ -17,12 +17,20 @@
  *                              (o caso `status: "open"` da 261104);
  *   - `merged` ausente      → registro anterior ao #6598, em que `published`
  *                              já significava "no master"; vale.
- * Em qualquer um desses o resolvedor devolve `null` e o chamador cai no
- * índice da Beehiiv. Puro nas funções `sitePageSlugFromState`/`editionPageUrl`;
+ * Em qualquer um desses, o registro NÃO confirma. Mas o campo `merged` fica
+ * defasado (o waiter não regrava quando o PR é mergeado depois, ex.: 261104,
+ * 17 de 73 registros com `published:true, merged:false`), então a PROVA é a
+ * própria página, que é arquivo do repo: `workers/site/public/p/{slug}/index.html`.
+ * Registro que não confirma, mas com slug válido e esse arquivo presente no
+ * checkout do código (`repoRoot`, a raiz do repo, NÃO a de `data/`) → URL vale,
+ * inclusive `merged:false` e `published:false`. Risco aceito: o arquivo pode
+ * existir só na árvore local, sem merge em master. Sem confirmação e sem
+ * arquivo → `null` e o chamador cai no índice da Beehiiv. Puro nas funções `sitePageSlugFromState`/`editionPageUrl`;
  * só `makeSitePageUrlResolver` lê disco.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { editionDir } from "./edition-paths.ts";
 
 const SITE_BASE = "https://diar.ia.br/p/";
@@ -37,6 +45,17 @@ export function sitePageSlugFromState(state: unknown): string | null {
   const slug = typeof s.slug === "string" ? s.slug.trim() : "";
   return SLUG_RE.test(slug) ? slug : null;
 }
+
+/** Slug válido do registro, estando ou não a página confirmada. Pura. */
+export function sitePageClaimedSlug(state: unknown): string | null {
+  if (!state || typeof state !== "object") return null;
+  const slug = (state as Record<string, unknown>).slug;
+  const t = typeof slug === "string" ? slug.trim() : "";
+  return SLUG_RE.test(t) ? t : null;
+}
+
+/** Raiz do repo do código (não a de `data/`); injetável nos testes. */
+export const CODE_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 /** URL canônica da página, sem query. Pura. */
 export function editionPageUrl(slug: string): string {
@@ -63,13 +82,21 @@ function statePaths(root: string, aammdd: string): string[] {
 export function makeSitePageUrlResolver(
   root: string,
   onUnreadable?: (msg: string) => void,
+  repoRoot: string = CODE_REPO_ROOT,
 ): (edition: string) => string | null {
   return (edition: string) => {
     for (const p of statePaths(root, edition)) {
       if (!existsSync(p)) continue;
       try {
-        const slug = sitePageSlugFromState(JSON.parse(readFileSync(p, "utf8")));
-        return slug ? editionPageUrl(slug) : null;
+        const state = JSON.parse(readFileSync(p, "utf8"));
+        const confirmed = sitePageSlugFromState(state);
+        if (confirmed) return editionPageUrl(confirmed);
+        // Registro não confirma (merged defasado): a página no repo é a prova.
+        const claimed = sitePageClaimedSlug(state);
+        if (claimed && existsSync(resolve(repoRoot, "workers/site/public/p", claimed, "index.html"))) {
+          return editionPageUrl(claimed);
+        }
+        return null;
       } catch (e) {
         onUnreadable?.(`${p} ilegível (${(e as Error).message})`);
         return null;

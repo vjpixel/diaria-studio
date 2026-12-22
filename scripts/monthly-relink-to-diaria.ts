@@ -292,6 +292,7 @@ export function makeEditionUrlResolver(
 export function loadEditionUrlResolver(
   root: string,
   editionToPostId: Map<string, string>,
+  repoRoot?: string,
 ): { editionUrl: (edition: string) => string | null; notes: string[] } {
   const notes: string[] = [];
   let idx: { id: string; web_url: string; publish_date?: number }[] = [];
@@ -305,7 +306,7 @@ export function loadEditionUrlResolver(
       notes.push(`índice da Beehiiv ${idxPath} ilegível (${(e as Error).message}) — ignorado`);
     }
   }
-  const pageUrl = makeSitePageUrlResolver(root, (m) => notes.push(`registro da página ${m}`));
+  const pageUrl = makeSitePageUrlResolver(root, (m) => notes.push(`registro da página ${m}`), repoRoot);
   return { editionUrl: makeEditionUrlResolver(idx, editionToPostId, pageUrl), notes };
 }
 

@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { editionPageUrl, makeSitePageUrlResolver, sitePageSlugFromState } from "../scripts/lib/edition-page-url.ts";
+import { editionPageUrl, makeSitePageUrlResolver, sitePageClaimedSlug, sitePageSlugFromState } from "../scripts/lib/edition-page-url.ts";
 import {
   makeEditionUrlResolver,
   relinkHealthWarning,
@@ -88,6 +88,47 @@ describe("#16183 makeSitePageUrlResolver", () => {
   });
 });
 
+describe("#16183 registro defasado: a página no repo é a prova", () => {
+  const repoWith = (slugs: string[]): string => {
+    const repo = mkdtempSync(join(tmpdir(), "repo-16183-"));
+    for (const sl of slugs) {
+      mkdirSync(join(repo, "workers/site/public/p", sl), { recursive: true });
+      writeFileSync(join(repo, "workers/site/public/p", sl, "index.html"), "<html></html>");
+    }
+    return repo;
+  };
+  const resolveWith = (state: unknown, repo: string): string | null => {
+    const s = setup({ states: { [KIT_ED]: state } });
+    try { return makeSitePageUrlResolver(s.root, undefined, repo)(KIT_ED); } finally { rmSync(s.root, { recursive: true, force: true }); }
+  };
+  it("sitePageClaimedSlug: slug válido, confirmado ou não", () => {
+    assert.equal(sitePageClaimedSlug({ published: false, slug: "a-b" }), "a-b");
+    assert.equal(sitePageClaimedSlug({ slug: "../x" }), null);
+  });
+  it("merged:false com o arquivo da página no repo → URL", () => {
+    const repo = repoWith([KIT_SLUG]);
+    assert.equal(resolveWith({ ...PAGE_OK, merged: false, status: "open" }, repo), editionPageUrl(KIT_SLUG));
+    rmSync(repo, { recursive: true, force: true });
+  });
+  it("merged:false SEM o arquivo → null", () => {
+    const repo = repoWith([]);
+    assert.equal(resolveWith({ ...PAGE_OK, merged: false, status: "open" }, repo), null);
+    rmSync(repo, { recursive: true, force: true });
+  });
+  it("published:false com o arquivo → URL; sem o arquivo → null", () => {
+    const com = repoWith([KIT_SLUG]);
+    const sem = repoWith([]);
+    assert.equal(resolveWith({ ...PAGE_OK, published: false }, com), editionPageUrl(KIT_SLUG));
+    assert.equal(resolveWith({ ...PAGE_OK, published: false }, sem), null);
+    for (const r of [com, sem]) rmSync(r, { recursive: true, force: true });
+  });
+  it("registro confirmado vale sem exigir o arquivo", () => {
+    const repo = repoWith([]);
+    assert.equal(resolveWith(PAGE_OK, repo), editionPageUrl(KIT_SLUG));
+    rmSync(repo, { recursive: true, force: true });
+  });
+});
+
 describe("#16183 makeEditionUrlResolver: precedência", () => {
   const idx = [{ id: "post_aaaaaaaa-1", web_url: "https://diaria.beehiiv.com/p/slug-beehiiv", publish_date: Date.UTC(2026, 10, 3, 12) / 1000 }];
   it("registro da página vence o índice da Beehiiv", () => {
@@ -118,7 +159,7 @@ describe("#16183 relinkMonthlyEditionHtml: edição que só existe no Kit", () =
     rmSync(s.root, { recursive: true, force: true });
   });
   it("página fora do ar (PR aberto) e sem índice: NÃO reescreve, conta como sem URL e registra a edição", () => {
-    const s = setup({ states: { [KIT_ED]: { ...PAGE_OK, merged: false, status: "open" } } });
+    const s = setup({ states: { [KIT_ED]: { ...PAGE_OK, slug: "slug-que-nao-existe-no-repo-16183", merged: false, status: "open" } } });
     const r = relinkMonthlyEditionHtml(HTML, s.dir, s.root);
     assert.equal(r.relinked, 0);
     assert.equal(r.semUrlEdicao, 1);
