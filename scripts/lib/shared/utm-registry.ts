@@ -681,7 +681,7 @@ export const QUIZ_NIVEL_IA_PATH = "/quiz/nivel-ia";
 /** URL absoluta do quiz, base das superfícies externas que apontam pra ele (#15179). */
 export const QUIZ_NIVEL_IA_URL = `https://diar.ia.br${QUIZ_NIVEL_IA_PATH}`;
 
-/** Path da página de inscrição da aula gratuita do Delegue ao Claude (17/12/2026). */
+/** Path da página de inscrição da aula gratuita do Delegue ao Claude (14/01/2027). */
 export const DELEGUECLAUDE_AULA_PATH = "/evento/delegueclaude";
 
 /** URL absoluta da aula, base do link "Aula Delegue ao Claude" do canal do YouTube (#15179). */
