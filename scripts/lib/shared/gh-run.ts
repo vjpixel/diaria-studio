@@ -32,6 +32,9 @@ export interface GhSpawnResult {
   status: number | null;
   stdout: string;
   stderr: string;
+  /** `error.code` do spawn quando o processo não rodou até o fim
+   * (`"ENOBUFS"`, `"ETIMEDOUT"`, `"ENOENT"`). Ausente em execução normal. */
+  errorCode?: string;
 }
 
 /** Teto de tempo pra cada `spawnSync("gh", ...)` — ver doc-comment do módulo.
@@ -41,21 +44,40 @@ export interface GhSpawnResult {
  * como falha, então isso nunca vira sucesso silencioso. */
 export const GH_SPAWN_TIMEOUT_MS = 10_000;
 
+/** #16210 — teto de stdout/stderr por chamada. O padrão do Node é 1 MiB, e
+ * `gh issue list` com `body`/`comments` do backlog aberto já passa disso: o
+ * processo era morto com `ENOBUFS`, com stderr vazio, e a falha parecia
+ * timeout. Vale também para os `spawnSync("gh", ...)` diretos que listam em
+ * lote. */
+export const GH_SPAWN_MAX_BUFFER = 64 * 1024 * 1024;
+
 export function spawnGhSync(
   args: string[],
   cwd: string,
   timeoutMs: number = GH_SPAWN_TIMEOUT_MS,
   bin: string = "gh",
   input?: string,
+  maxBuffer: number = GH_SPAWN_MAX_BUFFER,
 ): GhSpawnResult {
   const result = spawnSync(bin, args, {
     cwd,
     encoding: "utf8",
     input,
     timeout: timeoutMs,
+    maxBuffer,
     // #13559: o alerta do waiter destacado de publish-edition-site-page passa
     // por aqui; sem console herdável, cada gh abriria uma janela no Windows.
     windowsHide: true,
   });
-  return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+  const stdout = result.stdout ?? "";
+  const stderr = result.stderr ?? "";
+  const errorCode = (result.error as NodeJS.ErrnoException | undefined)?.code;
+  // #16210: estouro do buffer deixa stdout truncado. Nunca sucesso (mesmo que
+  // o processo tenha saído antes do kill), e o motivo vai no stderr para os
+  // callers que só logam ele.
+  if (errorCode === "ENOBUFS") {
+    const note = `ENOBUFS: saída acima do maxBuffer de ${maxBuffer} bytes (não é timeout)`;
+    return { status: null, stdout, stderr: stderr ? `${note}\n${stderr}` : note, errorCode };
+  }
+  return { status: result.status, stdout, stderr, ...(errorCode ? { errorCode } : {}) };
 }

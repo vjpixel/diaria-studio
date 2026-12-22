@@ -37,6 +37,7 @@ import {
 import { buildGateEvaluations, type GatePlanIssue } from "./lib/decision-label-drift-gate.ts";
 import { trustedCommentBodies } from "./lib/trusted-comment-author.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
+import { GH_SPAWN_MAX_BUFFER } from "./lib/shared/gh-run.ts";
 
 interface GhIssueListItem {
   number: number;
@@ -59,7 +60,7 @@ function fetchOpenIssues(cwd: string, repo?: string): FetchOpenIssuesResult {
   const result = spawnSync(
     "gh",
     ["issue", "list", ...(repo ? ["-R", repo] : []), "--state", "open", "--json", "number,labels,body", "--limit", String(DRIFT_ISSUE_LIMIT)],
-    { cwd, encoding: "utf8", timeout: 30_000 },
+    { cwd, encoding: "utf8", timeout: 30_000, maxBuffer: GH_SPAWN_MAX_BUFFER },
   );
   if (result.error) {
     return { issues: [], error: `gh não pôde ser executado: ${result.error.message}` };
