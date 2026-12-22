@@ -78,3 +78,24 @@ describe("#10465: --verify-ui-test-draft ligado nos playbooks dos Stages 5 e 6",
     assert.match(line, /render-halt-banner\.ts/);
   });
 });
+
+describe("#16118: conferir a conta ativa do Kit antes de abrir o ui_test_url", () => {
+  const stage5 = read(".claude/agents/orchestrator-stage-5.md");
+  const line = stage5.split("\n").find((l) => l.includes("Preferido — \"Send test email\" da UI do Kit")) ?? "";
+
+  it("a conferência da conta vem antes de abrir o ui_test_url e distingue diária de cursos", () => {
+    const conf = line.indexOf("conferir a conta ativa do Kit (#16118)");
+    const abrir = line.indexOf("Abrir `ui_test_url`");
+    assert.ok(conf >= 0 && abrir > conf, "conferência antes de abrir a URL");
+    assert.match(line.slice(conf, abrir), /da diária/);
+    assert.match(line.slice(conf, abrir), /nunca a dos cursos \(`kit_cursos`/);
+  });
+
+  it("404: troca de conta e uma nova tentativa; persistindo, fallback --send-test e suspeita na URL", () => {
+    const abrir = line.indexOf("Abrir `ui_test_url`");
+    const trecho = line.slice(abrir, abrir + 500);
+    assert.match(trecho, /404 = conta errada, trocar e tentar UMA vez/);
+    assert.match(trecho, /404 de novo com a conta certa → fallback `--send-test`/);
+    assert.match(trecho, /publish-newsletter-kit\.ts/);
+  });
+});
