@@ -37,6 +37,7 @@ import {
   checkBoxDivulgacaoPrivateClaudeLink,
   checkBoxDivulgacaoRawHtml,
   checkBoxDivulgacaoRuntimeExcluded,
+  checkBoxRetrospectivaAfterDay15,
   checkBoxSelectionConfigDrift,
 } from "./stage-4/boxes.ts";
 import {
@@ -186,6 +187,7 @@ export {
   BOX_EXPIRY_INVARIANT_WARN_DAYS,
   readExpiredSlotOutcome,
   checkBoxDivulgacaoExpiry,
+  checkBoxRetrospectivaAfterDay15,
 } from "./stage-4/boxes.ts";
 export {
   NEWSLETTER_HTML_SIZE_WARN_BYTES,
@@ -589,6 +591,13 @@ export const STAGE_4_RULES: InvariantRule[] = [
     source_issue: "#10174",
     stage: 4,
     run: (editionDir: string) => checkBoxDivulgacaoExpiry(editionDir),
+  },
+  {
+    id: "box-retrospectiva-apos-dia-15",
+    description: "caixa da Retrospectiva (retrospectiva-apoiadores.md) presente nos slots 0/1/2 de uma edição com dia > 15 — a Retrospectiva só sai até o dia 15 do mês (#16106, warning-only)",
+    source_issue: "#16106",
+    stage: 4,
+    run: (editionDir: string) => checkBoxRetrospectivaAfterDay15(editionDir),
   },
   {
     id: "card-4x5-upload-missing",
