@@ -4,6 +4,16 @@
  * sem tocar roteamento manual nem issue fechada, fail-soft e com warn.
  * `gh` 100% mock; formato das respostas = `gh issue view --json
  * labels,body,state` e `gh api POST .../labels` reais (labels como objetos).
+ *
+ * Fontes do formato (#15868, #16197), conferidas em 22/12/2026:
+ * - `POST /repos/{owner}/{repo}/issues/{n}/labels` devolve array de labels:
+ *   https://docs.github.com/en/rest/issues/labels
+ * - `GET /repos/{owner}/{repo}/issues/{n}/comments`: array com `user.login`,
+ *   `author_association` (OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE...,
+ *   campo opcional), `body`, `created_at`, ordem ascendente por id,
+ *   per_page até 100: https://docs.github.com/en/rest/issues/comments
+ *   O módulo lê com `gh api --paginate --jq`, uma linha JSON por comentário.
+ * - `gh issue view --json labels,body,state`: https://cli.github.com/manual/gh_issue_view
  */
 import { describe, it, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
@@ -44,6 +54,7 @@ interface Fake {
 function fakeGh(opts: {
   view?: GhSpawnResult;
   post?: GhSpawnResult;
+  comments?: GhSpawnResult;
   labelCreate?: GhSpawnResult;
 }): Fake {
   const calls: string[][] = [];
@@ -51,6 +62,7 @@ function fakeGh(opts: {
   const run: GhRunFn = (args) => {
     calls.push(args);
     if (args[0] === "issue" && args[1] === "view") return opts.view ?? fail("sem view");
+    if (args[0] === "api" && args.includes("--paginate")) return opts.comments ?? ok("");
     if (args[0] === "api") {
       posts.push(args);
       return opts.post ?? fail("sem post");
@@ -215,6 +227,7 @@ describe("ensureAlarmIssue reuso (#16179)", () => {
         return ok(JSON.stringify([{ number: 9, url: "https://github.com/o/r/issues/9", body: `x\n${marker}`, state: "OPEN", labels: [lab("alarm")] }]));
       }
       if (args[0] === "label") return ok("");
+      if (args[0] === "api" && args.includes("--paginate")) return ok("");
       if (args[0] === "api") {
         posts.push(args);
         return ok(JSON.stringify([lab("alarm"), lab(ALARM_ACTION_LABEL)]));
@@ -236,6 +249,84 @@ describe("ensureAlarmIssue reuso (#16179)", () => {
       return ok(JSON.stringify([{ number: 9, url: "u", body: marker, state: "OPEN" }]));
     };
     assert.equal(ensureAlarmIssue(PLAIN, undefined, CWD, run).action, "reused");
+  });
+});
+
+/** Uma linha JSON por comentário, como o `--jq COMMENTS_JQ` do `gh api --paginate` imprime. */
+const cmt = (association: string, body: string) =>
+  JSON.stringify({ author: "u", authorAssociation: association, createdAt: "2026-12-22T10:00:00Z", body });
+const route = (track: string) => `<!-- route-issue: track=${track} -->\nRoteado.`;
+const ACAO_POST = ok(JSON.stringify([lab("alarm"), lab(ALARM_ACTION_LABEL)]));
+
+describe("ensureAlarmIssue respeita roteamento manual por comentário (#16197)", () => {
+  it("caso 1: fora-de-rodada por route-issue (só label alarm): não acrescenta alarm-acao", () => {
+    const g = fakeGh({ view: view("OPEN", ["alarm"]), post: ACAO_POST, comments: ok(cmt("OWNER", route("fora-de-rodada"))) });
+    const r = ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
+    assert.equal(r.action, "reused");
+    assert.equal(g.posts.length, 0);
+    assert.equal(r.routingLabels, undefined);
+  });
+  it("caso 2: alarm-acao tirada à mão (roteada develop): não volta", () => {
+    const g = fakeGh({ view: view("OPEN", ["alarm"]), post: ACAO_POST, comments: ok(cmt("MEMBER", route("develop"))) });
+    ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
+    assert.equal(g.posts.length, 0);
+  });
+  it("vale o ÚLTIMO marcador: fora-de-rodada e depois overnight => rotula", () => {
+    const g = fakeGh({
+      view: view("OPEN", ["alarm"]),
+      post: ACAO_POST,
+      comments: ok([cmt("OWNER", route("fora-de-rodada")), cmt("OWNER", route("overnight"))].join("\n")),
+    });
+    const r = ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
+    assert.equal(g.posts.length, 1);
+    assert.equal(r.routingLabels, ALARM_ACTION_LABEL);
+  });
+  it("marcador de autor sem vínculo (NONE ou ausente) é ignorado", () => {
+    const g = fakeGh({
+      view: view("OPEN", ["alarm"]),
+      post: ACAO_POST,
+      comments: ok([cmt("NONE", route("fora-de-rodada")), cmt("", route("develop"))].join("\n")),
+    });
+    ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
+    assert.equal(g.posts.length, 1);
+  });
+  it("marcador citado no meio de prosa não conta", () => {
+    const g = fakeGh({
+      view: view("OPEN", ["alarm"]),
+      post: ACAO_POST,
+      comments: ok(cmt("OWNER", "veja `<!-- route-issue: track=develop -->` como exemplo")),
+    });
+    ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
+    assert.equal(g.posts.length, 1);
+  });
+  it("sem comentários de roteamento: rotula como antes", () => {
+    const g = fakeGh({ view: view("OPEN", ["alarm"]), post: ACAO_POST, comments: ok(cmt("OWNER", "oi")) });
+    assert.equal(ensureAlarmIssue(ACAO, CACHE, CWD, g.run).routingLabels, ALARM_ACTION_LABEL);
+  });
+  it("falha ao ler comentários: não escreve e avisa", () => {
+    const g = fakeGh({ view: view("OPEN", ["alarm"]), post: ACAO_POST, comments: fail("HTTP 502") });
+    const r = ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
+    assert.equal(r.action, "reused");
+    assert.equal(g.posts.length, 0);
+    assert.equal(r.routingLabels, undefined);
+    assert.ok(errs.some((e) => e.includes("não foi possível ler os comentários")));
+  });
+  it("comentários ilegíveis: não escreve e avisa", () => {
+    const g = fakeGh({ view: view("OPEN", ["alarm"]), post: ACAO_POST, comments: ok("não é json") });
+    ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
+    assert.equal(g.posts.length, 0);
+    assert.ok(errs.some((e) => e.includes("não foi possível ler os comentários")));
+  });
+  it("já tem a label: não lê comentários (custo de 1 chamada só quando há o que escrever)", () => {
+    const g = fakeGh({ view: view("OPEN", ["alarm", ALARM_ACTION_LABEL]) });
+    ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
+    assert.ok(!g.calls.some((c) => c.includes("--paginate")));
+  });
+  it("caso 3: aguardando-ate VENCIDO não segura: rotula", () => {
+    const g = fakeGh({ view: view("OPEN", ["alarm"], "x\n<!-- aguardando-ate: 2000-01-01 -->\n"), post: ACAO_POST });
+    const r = ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
+    assert.equal(g.posts.length, 1);
+    assert.equal(r.routingLabels, ALARM_ACTION_LABEL);
   });
 });
 

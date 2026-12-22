@@ -114,6 +114,9 @@ import { spawnGhSync, type GhSpawnResult } from "./shared/gh-run.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { isNodeTestContext, testContextRefusalMessage } from "./test-context-guard.ts";
 import { MANUAL_ROUTING_LABELS, parseWaitUntil } from "./issue-exec-track.ts";
+import { parseRouteIssueMarkerAtStart } from "./issue-route.ts";
+import { isTrustedCommentAuthor } from "./trusted-comment-author.ts";
+import { COMMENTS_JQ, parseCommentLines } from "./issue-comments.ts";
 
 /** Label que este módulo aplica a toda issue de alarme (#5338: precisa
  * existir no repo — nunca existiu antes desta unidade, então `gh issue
@@ -816,9 +819,42 @@ function routingLabelsKey(labels: readonly string[]): string {
 }
 
 /** `true` se a issue tem roteamento posto à mão (label da lista exportada
- * por `issue-exec-track.ts` ou marcador `aguardando-ate:`) — nunca mexemos. */
-function hasManualRouting(labels: readonly string[], body: string): boolean {
-  return labels.some((l) => MANUAL_ROUTING_LABELS.has(l)) || parseWaitUntil(body) !== null;
+ * por `issue-exec-track.ts` ou marcador `aguardando-ate:` com data FUTURA,
+ * como no classificador; data vencida não segura mais nada, #16197) — nunca
+ * mexemos. */
+function hasManualRouting(labels: readonly string[], body: string, now: Date = new Date()): boolean {
+  if (labels.some((l) => MANUAL_ROUTING_LABELS.has(l))) return true;
+  const waitUntil = parseWaitUntil(body);
+  return waitUntil !== null && waitUntil.getTime() > now.getTime();
+}
+
+/**
+ * #16197 — track do ÚLTIMO comentário `<!-- route-issue: track=X -->` de autor
+ * com vínculo ao repo (item 30 das regras de dispatch), ou `null` se a issue
+ * nunca foi roteada à mão. `"unknown"` = a leitura dos comentários falhou:
+ * quem chama NÃO escreve (estado desconhecido nunca vira "sem roteamento").
+ * REST `GET /repos/{owner}/{repo}/issues/{n}/comments` (ordem ascendente por
+ * id; `author_association` ausente = não confiável, fail-closed).
+ */
+function lastManualRouteTrack(issueNumber: number, cwd: string, run: GhRunFn): string | null | "unknown" {
+  const res = run(
+    ["api", "--paginate", `repos/{owner}/{repo}/issues/${issueNumber}/comments?per_page=100`, "--jq", COMMENTS_JQ],
+    cwd,
+  );
+  if (res.status !== 0) return "unknown";
+  let comments;
+  try {
+    comments = parseCommentLines(res.stdout);
+  } catch {
+    return "unknown";
+  }
+  let track: string | null = null;
+  for (const c of comments) {
+    if (!isTrustedCommentAuthor({ authorAssociation: c.authorAssociation })) continue;
+    const t = parseRouteIssueMarkerAtStart(c.body);
+    if (t !== null) track = t;
+  }
+  return track;
 }
 
 /**
@@ -851,6 +887,15 @@ function syncRoutingLabelsUnsafe(
   const missing = wanted.filter((l) => !snap!.labels!.includes(l));
   if (missing.length === 0) return routingLabelsKey(wanted);
   if (hasManualRouting(snap.labels, snap.body ?? "")) return undefined;
+  // #16197: roteamento manual por `route-issue` (ex.: `fora-de-rodada --motivo
+  // alarme-estado`) deixa só o marcador no comentário, sem label de roteamento.
+  // Lido só aqui, quando há label a acrescentar (1 chamada `gh` por issue).
+  const routed = lastManualRouteTrack(issueNumber, cwd, run);
+  if (routed === "unknown") {
+    console.error(`${tag}: não foi possível ler os comentários; labels de roteamento (${missing.join(", ")}) não aplicadas.`);
+    return undefined;
+  }
+  if (routed !== null && routed !== "overnight") return undefined;
 
   // Self-heal (#5338): garante a label no repo antes; o POST em /labels também
   // cria label desconhecida, mas sem cor/descrição nossas.

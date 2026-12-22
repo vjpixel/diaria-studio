@@ -586,7 +586,9 @@ describe("#11265 alarme", () => {
           issues.push({ number: n, url: `https://github.com/vjpixel/diaria-studio/issues/${n}`, body, state: "OPEN", labels });
           return { status: 0, stdout: `${issues.at(-1)!.url}\n`, stderr: "" };
         }
-        // #16179: reuso confere as labels de roteamento (formato real de `gh issue view --json labels,body,state`).
+        // #16179: reuso confere as labels de roteamento. Formato de `gh issue view --json labels,body,state`:
+        // https://cli.github.com/manual/gh_issue_view (labels = objetos com `name`; `gh issue create` aceita `--label a,b`,
+        // https://cli.github.com/manual/gh_issue_create). Conferido em 22/12/2026 (#16197).
         if (args[0] === "issue" && args[1] === "view") {
           const found = issues.find((i) => String(i.number) === args[2])!;
           return { status: 0, stdout: JSON.stringify({ body: found.body, labels: found.labels, state: found.state }), stderr: "" };
