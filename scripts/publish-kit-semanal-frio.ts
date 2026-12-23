@@ -133,8 +133,11 @@ export interface SemanalFrioPublishDeps {
   updateBroadcastContent: (id: number, input: UpdateBroadcastInput) => Promise<void>;
   deleteBroadcast: (id: number) => Promise<void>;
   /** Issue de alarme: broadcast com filtro divergente que NÃO foi apagado. Fail-soft no caller. */
-  raiseAlarm: (title: string, body: string) => void;
+  raiseAlarm: (title: string, body: string, fingerprintSuffix?: string) => void;
 }
+
+/** #16537 — principal com link da pergunta fora dos marcadores: a cópia é recusada e vira alarme. */
+class PerguntaForaDosMarcadoresError extends Error {}
 
 export type SemanalFrioPublishResult =
   | {
@@ -185,7 +188,7 @@ function sourceFields(source: KitBroadcastDetail, fallbackPreview: string | null
   // `source_content_hash`) veem o mesmo conteúdo.
   const content = stripPerguntaFrequencia(source.content);
   if (content.includes(`${FREQUENCIA_BASE_URL}/`)) {
-    throw new Error(`broadcast principal ${source.id}: links da pergunta de frequência fora dos marcadores — semanal de frio não montada (#16510).`);
+    throw new PerguntaForaDosMarcadoresError(`broadcast principal ${source.id}: links da pergunta de frequência fora dos marcadores — semanal de frio não montada (#16510).`);
   }
   return { subject: source.subject, preview_text: source.preview_text ?? fallbackPreview ?? null, content };
 }
@@ -253,6 +256,33 @@ async function resyncSemanalContent(
 }
 
 export async function publishKitSemanalFrio(
+  editionDir: string,
+  cfg: SemanalFrioPlatformConfig,
+  opts: { push: boolean; followOnly?: boolean },
+  deps: SemanalFrioPublishDeps,
+): Promise<SemanalFrioPublishResult> {
+  try {
+    return await publishOrFollow(editionDir, cfg, opts, deps);
+  } catch (e) {
+    if (!(e instanceof PerguntaForaDosMarcadoresError)) throw e;
+    const reason = e.message;
+    if (opts.push) {
+      try {
+        deps.raiseAlarm(
+          `Semanal de frio do Kit recusada: link da pergunta de frequência fora dos marcadores (#16537)`,
+          `Edição ${basename(editionDir)}:\n\n- ${reason}\n\nA semanal não foi criada nem atualizada. Se ela já estava agendada, ` +
+            "segue com o conteúdo e o horário anteriores (não acompanha o principal): conferir no Kit.",
+          "pergunta-frequencia",
+        );
+      } catch (alarmErr) {
+        deps.log(`aviso: issue de alarme não aberta (${(alarmErr as Error).message}).`);
+      }
+    }
+    return { code: 1, status: "failed", reason };
+  }
+}
+
+async function publishOrFollow(
   editionDir: string,
   cfg: SemanalFrioPlatformConfig,
   /**
@@ -641,7 +671,8 @@ export function productionSemanalFrioDeps(log: (msg: string) => void): SemanalFr
       await updateBroadcast(id, input);
     },
     deleteBroadcast: (id) => deleteBroadcast(id),
-    raiseAlarm: (title, body) => raiseKitFrioAlarm({ check: "kit-semanal-frio-filtro", fingerprintSuffix: "nao-apagado", title, body }),
+    raiseAlarm: (title, body, fingerprintSuffix = "nao-apagado") =>
+      raiseKitFrioAlarm({ check: "kit-semanal-frio-filtro", fingerprintSuffix, title, body }),
   };
 }
 

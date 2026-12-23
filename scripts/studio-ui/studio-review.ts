@@ -61,6 +61,7 @@ import { diffLines, diffIsEmpty, type DiffLine } from "./text-diff.ts";
 import { extractContent } from "../lib/newsletter-parse.ts";
 import { findOrphanBoxWarnings } from "../lib/newsletter-parse.ts";
 import { renderHTML } from "../lib/newsletter-render-html.ts";
+import { adicionarPerguntaNaPrevia, lerPerguntaFrequencia } from "../lib/pergunta-frequencia-previa.ts";
 import { substituteImagePlaceholders } from "../substitute-image-urls.ts";
 // #3663: preview do conteúdo social (03-social.md) — reusa o MESMO
 // parser/renderer que a pipeline REAL usa no Stage 4 (§4b step 3 de
@@ -882,6 +883,7 @@ export function buildReviewPreviewHtml(
   try {
     const content = extractContent(editionDir, overrideReviewedText);
     let html = renderHTML(content, { fullDocument: true });
+    html = adicionarPerguntaNaPrevia(html, content.eia.edition, lerPerguntaFrequencia());
     if (aammdd) {
       const filenameMap = new Map<string, string>();
       for (const filename of listReviewImageFilenames(editionDir)) {
