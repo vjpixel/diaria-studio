@@ -43,26 +43,24 @@
  * (`handleOrphanIdentify` abaixo) em vez de mergear na hora — ver rationale
  * completo no header de magic-link.ts.
  *
- * Segurança: a "identificação" imediata (caminho SEM histórico órfão, ver
- * acima) continua NÃO verificando posse do e-mail (mesmo nível de confiança
- * que o nickname já tem hoje — zero verificação, ver `handleSetName` em
- * index.ts) — isto não é uma regressão: `/vote` continua SÓ aceitando o
- * token anônimo UUID como identidade de escrita (#3976) — o e-mail aqui é só
- * um RÓTULO de exibição atribuído pelo dono do token atual (quem controla o
- * localStorage deste browser), nunca uma credencial de autorização de voto.
- * Alguém pode identificar o PRÓPRIO score anônimo (sem histórico prévio sob
- * outro token) sob qualquer e-mail (mesmo de terceiro) sem confirmação —
- * mesma classe de risco que digitar qualquer nickname hoje, não uma classe
- * nova. O que #3996 fecha é especificamente o caso onde JÁ HÁ histórico
- * identificado em jogo — esse caminho agora exige confirmação de posse.
+ * Segurança: a "identificação" imediata (e-mail SEM histórico) NÃO verifica
+ * posse (desenho da Fase A): o e-mail é um rótulo de exibição, e `/vote` segue
+ * aceitando só o token anônimo como identidade de escrita (#3976). Desde o
+ * #16370, e-mail que JÁ tem ranking só recebe merge direto (com ou sem `name`)
+ * se o par já foi confirmado ou se o navegador provou posse; o apelido passa
+ * pelas mesmas regras de `/set-name`; a rota grava sempre no brand `web`.
  */
 import type { Env } from "./index";
 import { corsHeaders, json } from "./index";
+import { readWebSession } from "./web-gate"; // #16370: sessão confirmada é prova de posse
+import { parseCookieHeader } from "../../../scripts/lib/shared/session-cookie.ts";
 import {
   AAMMDD_RE,
   editionToMonthSlug,
   isAnonymousWebIdentity, // #3975: e-mail não pode ser o próprio domínio anônimo
   isValidVoteEmailFormat,
+  validateNickname, // #16370
+  normalizeNickname,
   isValidWebToken, // #3976: anonEmail precisa ser o token client-side genuíno
   safeParseKv,
 } from "./lib";
@@ -73,6 +71,8 @@ import { resolveSubscribeUtm, subscribeViaConfiguredBackend } from "./subscribe"
 // usados em request-time, nunca no top-level de nenhum dos dois módulos.
 import {
   hasOrphanHistory,
+  hasDevicePossessionProof, // #16370
+  POSSESSION_NONCE_COOKIE,
   hasPendingMerge,
   createPendingMerge,
   checkMagicLinkSendRateLimit,
@@ -373,6 +373,51 @@ function migratedSnapshot(incoming: { total: number; correct: number }): string 
   return JSON.stringify({ total: incoming.total ?? 0, correct: incoming.correct ?? 0 } satisfies IdentifyMigrated);
 }
 
+/** #16370: mesmo saneamento de `/set-name`. */
+function cleanNickname(name: string): string {
+  return name.trim().slice(0, 40).replace(/[<>]/g, "").trim();
+}
+
+/** #16370: `null` = o apelido pode ser usado por `email`. O próprio apelido
+ * atual sempre passa (nunca tira o de quem já tem). */
+async function nicknameProblem(
+  bEnv: Env,
+  email: string,
+  name: string,
+): Promise<"invalid_name" | "nickname_taken" | null> {
+  const norm = normalizeNickname(name);
+  const current = safeParseKv<WebScore>(await bEnv.POLL.get(`score:${email}`), "identify_score_parse_error", email);
+  if (current?.nickname && normalizeNickname(current.nickname) === norm) return null;
+  if (validateNickname(name) !== null) return "invalid_name";
+  const owner = await bEnv.POLL.get(`nickname:${norm}`);
+  return owner && owner !== email ? "nickname_taken" : null;
+}
+
+/** #16370: mantém o índice `nickname:` (mesmo de `/set-name`). */
+async function claimNickname(bEnv: Env, email: string, name: string, previous?: string | null): Promise<void> {
+  const norm = normalizeNickname(name);
+  if (previous && normalizeNickname(previous) !== norm) {
+    const oldKey = `nickname:${normalizeNickname(previous)}`;
+    if ((await bEnv.POLL.get(oldKey)) === email) await bEnv.POLL.delete(oldKey);
+  }
+  const owner = await bEnv.POLL.get(`nickname:${norm}`);
+  if (!owner) await bEnv.POLL.put(`nickname:${norm}`, email);
+}
+
+/** #16370: este navegador já provou posse de `email` (sessão confirmada ou
+ * nonce de um link clicado)? Falha de leitura vale como "não". */
+async function hasEmailPossession(request: Request, bEnv: Env, email: string): Promise<boolean> {
+  try {
+    const cookie = request.headers.get("Cookie");
+    const session = await readWebSession(bEnv.COOKIE_HMAC_SECRET, cookie);
+    if (session && !session.pending && session.email === email) return true;
+    return await hasDevicePossessionProof(bEnv.POLL, parseCookieHeader(cookie, POSSESSION_NONCE_COOKIE), email);
+  } catch (e) {
+    console.error(JSON.stringify({ event: "identify_possession_check_failed", error: String(e) }));
+    return false;
+  }
+}
+
 /**
  * #3996: merge de fato — score GLOBAL (`score:{email}`, merge com
  * `score:{anonEmail}`) + índice MENSAL quando `edition` foi informada +
@@ -387,7 +432,11 @@ function migratedSnapshot(incoming: { total: number; correct: number }): string 
  * após o clique) — a lógica de merge nunca é duplicada entre os dois.
  */
 export async function performIdentifyMerge(bEnv: Env, input: IdentifyMergeInput): Promise<void> {
-  const { email, anonEmail, name, edition } = input;
+  const { email, anonEmail, edition } = input;
+  // #16370: todo caminho passa pelas regras de apelido (inclusive registro
+  // pendente criado antes delas). Recusado aqui = mantém o apelido atual.
+  const cleaned = cleanNickname(input.name);
+  const name = cleaned && (await nicknameProblem(bEnv, email, cleaned)) === null ? cleaned : "";
 
   // Migra o score GLOBAL (score:{email}) — merge com a sessão anônima atual.
   // #14222: soma só o delta desde a última migração deste par.
@@ -403,6 +452,7 @@ export async function performIdentifyMerge(bEnv: Env, input: IdentifyMergeInput)
   const mergedScore = mergeWebScores(existingScore, anonDeltaSinceMigrated(incomingScore, migrated), name);
   await bEnv.POLL.put(`score:${email}`, JSON.stringify(mergedScore));
   if (incomingScore) await bEnv.POLL.put(migratedKey, migratedSnapshot(incomingScore));
+  if (name) await claimNickname(bEnv, email, name, existingScore?.nickname);
 
   // Migra o índice MENSAL (score-by-month:{slug}:{email}) — só quando o
   // cliente informou uma edição representativa da sessão (sempre presente no
@@ -469,12 +519,12 @@ async function handleOrphanIdentify(
   input: { email: string; anonEmail: string; name: string; edition: string; optin: boolean },
   fetchImpl: typeof fetch,
 ): Promise<Response> {
-  const { email, anonEmail, name } = input;
+  const { email, anonEmail } = input;
 
   const alreadyPending = await hasPendingMerge(bEnv, email, anonEmail);
   if (alreadyPending) return json({ ok: true, pending: true }, 200, bEnv);
 
-  const rl = await checkMagicLinkSendRateLimit(bEnv.POLL, anonEmail, email);
+  const rl = await checkMagicLinkSendRateLimit(bEnv.POLL, email);
   if (!rl.allowed) return json({ ok: true, pending: true }, 200, bEnv);
 
   // #14138: o navegador que PEDE o link ganha um nonce (cookie HttpOnly) que
@@ -485,7 +535,7 @@ async function handleOrphanIdentify(
   const deviceNonce = generateMagicLinkToken();
   const token = await createPendingMerge(bEnv, { ...input, deviceNonce });
   const confirmUrl = buildConfirmMergeUrl(request.url, token);
-  const result = await sendMagicLinkEmail(bEnv, { name, email, confirmUrl }, fetchImpl);
+  const result = await sendMagicLinkEmail(bEnv, { email, confirmUrl }, fetchImpl);
   if (!result.ok) {
     // #3996 (item 6): nunca logar token/e-mail/confirmUrl — só o motivo
     // estruturado do lado Brevo (reason/status), igual ao fail-soft de
@@ -551,38 +601,19 @@ export async function handleJogarIdentify(
 
   const { email, anonEmail, name, edition } = v;
 
-  // #3996: histórico identificado pré-existente sob um token DIFERENTE do
-  // atual, nunca confirmado — desvia pro fluxo de link mágico em vez de
-  // mergear sem verificação.
-  //
-  // GATE CRÍTICO (achado de self-review — regressão descoberta rodando a
-  // suíte existente de #3975): só checa `hasOrphanHistory` quando `name` é
-  // NÃO-vazio, ou seja, uma submissão EXPLÍCITA do form de identidade (o
-  // form client-side exige `name` via `required`, ver renderIdentityFormBlock/
-  // jogar.ts). `name === ""` é EXCLUSIVAMENTE o re-sync SILENCIOSO
-  // (`window.__jogarIdentify.sync`, identityFormScript/jogar.ts) — disparado
-  // automaticamente a cada rodada jogada por um browser que JÁ tem
-  // `eia_web_identified_email` no localStorage (ou seja, JÁ passou por uma
-  // identificação bem-sucedida NESTE MESMO device/token antes, seja antes
-  // ou depois do deploy do #3996).
-  //
-  // Sem este gate, TODO usuário já identificado ANTES do #3996 ir ao ar
-  // (cujo par email/anonEmail nunca foi gravado em `identify-linked` — essa
-  // chave não existia antes desta issue) teria o PRÓXIMO re-sync silencioso
-  // classificado como "órfão" na primeira chamada pós-deploy — e como
-  // `sync()` é fire-and-forget (ignora a resposta, nunca mostra nada ao
-  // jogador), o resultado seria uma quebra SILENCIOSA e permanente: o score
-  // desse jogador parava de ser creditado à identidade (ninguém percebe que
-  // precisa clicar num link de confirmação que nunca pediu). Regressão pior
-  // que a que #3996 resolve. `name` vazio continua confiando no MESMO nível
-  // de verificação zero que a Fase A já tinha (ver header do arquivo) — não
-  // é uma superfície de ataque NOVA (um script malicioso já podia chamar
-  // este endpoint com `name: ""` e qualquer par email/anonEmail mesmo antes
-  // do #3996). O que #3996 fecha é o caminho REALISTA descrito na issue: um
-  // HUMANO preenchendo o form de identidade (name obrigatório) em um device
-  // diferente pra reivindicar histórico de um e-mail que já tem ranking
-  // estabelecido alhures.
-  const orphan = name.trim() !== "" && (await hasOrphanHistory(bEnv, email, anonEmail));
+  // #3996/#16370: e-mail que já tem ranking só recebe merge direto se o par
+  // (email, anonEmail) já foi confirmado ou se este navegador provou posse.
+  // Vale também para `name` vazio (re-sync silencioso). Par anterior ao #3996
+  // que nunca foi gravado cai aqui e recebe o link de confirmação (é a
+  // migração dele; os pontos anônimos seguem guardados até o clique).
+  const orphan =
+    (await hasOrphanHistory(bEnv, email, anonEmail)) && !(await hasEmailPossession(request, bEnv, email));
+  // O apelido só é avaliado aqui no merge direto: sem posse provada, a resposta
+  // não diz nada sobre o apelido daquele e-mail (quem decide é o merge, após o
+  // clique, em performIdentifyMerge).
+  const cleanName = cleanNickname(name);
+  const problem = !orphan && cleanName ? await nicknameProblem(bEnv, email, cleanName) : null;
+  if (problem) return json({ ok: false, error: problem }, problem === "nickname_taken" ? 409 : 400, bEnv);
   if (orphan) {
     // #4311: `optin` precisa viajar junto — sem isto o consentimento do form
     // era descartado em silêncio (o `return` aqui acontece ANTES do bloco de

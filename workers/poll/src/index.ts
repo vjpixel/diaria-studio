@@ -30,6 +30,7 @@ import {
   MONTH_NAMES_PT,
   validateNickname,
   normalizeNickname,
+  renderPostButtonPage, // #16370
   type Brand,
   BRAND_INFO,
   parseBrandParam,
@@ -470,7 +471,7 @@ export function requiredSecretsForRoute(
   method: string,
 ): Array<"POLL_SECRET" | "ADMIN_SECRET"> {
   if (path === "/vote" && method === "GET") return ["POLL_SECRET"];
-  if (path === "/set-name" && method === "GET") return ["POLL_SECRET"];
+  if (path === "/set-name" && method === "POST") return ["POLL_SECRET"]; // #16370: GET só mostra o botão
   if (path === "/admin/correct" && method === "POST") return ["ADMIN_SECRET"];
   if (path === "/admin/eiameta" && method === "POST") return ["ADMIN_SECRET"]; // #3984
   if (path === "/admin/purge-score-do" && method === "POST") return ["ADMIN_SECRET"]; // #4474
@@ -587,7 +588,8 @@ import { handleJogarIdentify } from "./identify";
 // pra reusar `performIdentifyMerge`; `identify.ts` importa magic-link.ts
 // pra `hasOrphanHistory`/etc — ver rationale completo no header de
 // magic-link.ts).
-import { handleConfirmMerge } from "./magic-link";
+import { handleConfirmMerge, handleConfirmMergePage } from "./magic-link";
+import { verifySetNameSig } from "./setname-sig"; // #16370
 // #3521: widget embutível (iframe) pro EPIC #3514 — sites parceiros. Ver
 // rationale completo no header de embed.ts.
 import { handleEmbedPage } from "./embed";
@@ -1445,6 +1447,23 @@ ${creditHtml}
 
 // ── /set-name — leitor escolhe nickname pra leaderboard (#1078) ─────────────
 
+/** #16370: resposta do GET `/set-name`: repete os parâmetros num POST. */
+export function renderSetNameButtonPage(url: URL): Response {
+  const name = url.searchParams.get("name")?.trim().slice(0, 40) ?? "";
+  if (!url.searchParams.get("email") || !url.searchParams.get("sig") || !name) {
+    return new Response(votePageHtml("Link inválido — parâmetros ausentes.", false, null, null, null, parseBrandParam(url.searchParams.get("brand"))), {
+      status: 400, headers: { "Content-Type": "text/html;charset=utf-8" }
+    });
+  }
+  return renderPostButtonPage({
+    title: "É IA? — salvar apelido",
+    message: `Salvar o apelido ${name} no ranking?`,
+    action: "/set-name",
+    hidden: [...url.searchParams],
+    button: "Salvar apelido",
+  });
+}
+
 export async function handleSetName(url: URL, env: Env, brand: Brand = "diaria"): Promise<Response> {
   const email = url.searchParams.get("email")?.toLowerCase().trim();
   const name = url.searchParams.get("name")?.trim();
@@ -1470,8 +1489,10 @@ export async function handleSetName(url: URL, env: Env, brand: Brand = "diaria")
     });
   }
 
-  const valid = await hmacVerify(env.POLL_SECRET, `setname:${email}`, sig);
-  if (!valid) {
+  // #16370: assinatura amarrada a marca e validade, com janela para o formato
+  // antigo (ver setname-sig.ts).
+  const sigLevel = await verifySetNameSig(env.POLL_SECRET, brand, email, sig);
+  if (!sigLevel) {
     return new Response(votePageHtml("Link inválido ou expirado.", false, null, null, null, brand), {
       status: 403, headers: { "Content-Type": "text/html;charset=utf-8" }
     });
@@ -1535,6 +1556,13 @@ export async function handleSetName(url: URL, env: Env, brand: Brand = "diaria")
     });
   }
   const oldNickname: string | null | undefined = score.nickname;
+  // #16370: sem prova de identidade só se define o primeiro apelido; um
+  // existente fica como está (o mesmo apelido é aceito, para o opt-in).
+  if (sigLevel !== "proven" && oldNickname && normalizeNickname(oldNickname) !== targetNorm) {
+    return new Response(votePageHtml("Este e-mail já tem um apelido no ranking.", false, null, null, null, brand), {
+      status: 403, headers: { "Content-Type": "text/html;charset=utf-8" }
+    });
+  }
   score.nickname = cleanName;
 
   // #4438 (fleet review oficial, achado 1 — silent-failure-hunter): o apelido
@@ -2096,7 +2124,15 @@ async function routeRequest(request: Request, url: URL, path: string, env: Env, 
       const yearMatch = path.match(/^\/leaderboard\/(\d{4})$/); // #2006: rota anual explícita (ambas as marcas)
       if (yearMatch) return handleLeaderboardByYear(yearMatch[1], bEnv, brand, url);
     }
-    if (path === "/set-name" && request.method === "GET") return handleSetName(url, bEnv, brand);
+    // #16370: GET não grava; abre uma página com o botão que faz o POST.
+    if (path === "/set-name" && request.method === "GET") return renderSetNameButtonPage(url);
+    if (path === "/set-name" && request.method === "POST") {
+      // O formulário manda os campos no corpo; a marca sai deles.
+      const target = new URL(url);
+      for (const [key, value] of new URLSearchParams(await request.text())) target.searchParams.set(key, value);
+      const formBrand = parseBrandParam(target.searchParams.get("brand"));
+      return handleSetName(target, brandedEnv(env, formBrand), formBrand);
+    }
     // #4038: 4º arg `env` (cru) — mesmo padrão de handleVote (rawEnv, #3600) —
     // handleAdminCorrect precisa dele pra gravar correct:{edition} na chave
     // compartilhada, não branded.
@@ -2113,11 +2149,15 @@ async function routeRequest(request: Request, url: URL, path: string, env: Env, 
     // de `/vote`/`/set-name`. Client sempre chama com `?brand=web` (ver
     // identityFormScript em jogar.ts) — `bEnv` já reflete isso via
     // `parseBrandParam` no topo de `fetch()`.
-    if (path === "/jogar/identify" && request.method === "POST") return handleJogarIdentify(request, bEnv);
+    // #16370: identidade do jogo é só da marca web; `?brand=` é ignorado.
+    if (path === "/jogar/identify" && request.method === "POST") return handleJogarIdentify(request, brandedEnv(env, "web"));
     // #3996: confirmação do link mágico de merge cross-device — `bEnv` pelo
     // mesmo racional de `/jogar/identify` acima (client sempre gera o link
     // com `?brand=web`, ver buildConfirmMergeUrl/magic-link.ts).
-    if (path === "/confirm-merge" && request.method === "GET") return handleConfirmMerge(url, bEnv);
+    // #16370: GET mostra o botão (scanner de e-mail não confirma sozinho); o
+    // POST consome o token.
+    if (path === "/confirm-merge" && request.method === "GET") return handleConfirmMergePage(url, brandedEnv(env, "web"), request);
+    if (path === "/confirm-merge" && request.method === "POST") return handleConfirmMerge(url, brandedEnv(env, "web"));
     // #HEAD: clientes que fazem preflight HEAD antes de baixar a imagem (ex: Make.com/LinkedIn
     // ao validar a URL antes do upload) recebiam 404 aqui mesmo com o GET retornando 200 —
     // a rota só aceitava GET. O runtime do Workers descarta o body automaticamente em respostas

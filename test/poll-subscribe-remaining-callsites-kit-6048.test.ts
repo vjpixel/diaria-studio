@@ -31,6 +31,7 @@ import { handleJogarIdentify } from "../workers/poll/src/identify.ts";
 import { handleConfirmMerge, createPendingMerge } from "../workers/poll/src/magic-link.ts";
 import worker, { hmacSign, handleSetName, type Env } from "../workers/poll/src/index.ts";
 import { makeTrackedKv } from "./_helpers/make-tracked-kv.ts";
+import { signSetName } from "../workers/poll/src/setname-sig.ts";
 
 const ANON_A = "33333333-3333-4333-8333-333333333333@web.eia.diaria.local";
 
@@ -205,7 +206,7 @@ describe("handleSetName — seleção de backend via env.SUBSCRIBE_BACKEND (#604
   const SECRET = "setname-secret";
 
   async function setNameUrl(email: string, name: string, optin: boolean): Promise<URL> {
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const url = new URL("https://poll.test/set-name");
     url.searchParams.set("email", email);
     url.searchParams.set("name", name);

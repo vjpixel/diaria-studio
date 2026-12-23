@@ -52,6 +52,7 @@ import {
   type Env,
 } from "../workers/poll/src/index.ts";
 import poll from "../workers/poll/src/index.ts";
+import { signSetName } from "../workers/poll/src/setname-sig.ts";
 
 describe("formatEditionDate (#1080)", () => {
   it("converte AAMMDD pro formato pt-BR humano", () => {
@@ -752,8 +753,9 @@ describe("requiredSecretsForRoute (#1420)", () => {
     assert.deepEqual(requiredSecretsForRoute("/vote", "GET"), ["POLL_SECRET"]);
   });
 
-  it("GET /set-name → POLL_SECRET", () => {
-    assert.deepEqual(requiredSecretsForRoute("/set-name", "GET"), ["POLL_SECRET"]);
+  it("POST /set-name → POLL_SECRET; GET só mostra o botão (#16370)", () => {
+    assert.deepEqual(requiredSecretsForRoute("/set-name", "POST"), ["POLL_SECRET"]);
+    assert.deepEqual(requiredSecretsForRoute("/set-name", "GET"), []);
   });
 
   it("POST /admin/correct → ADMIN_SECRET", () => {
@@ -885,7 +887,7 @@ describe("votePageHtml — mobile-friendly (#1675)", () => {
     // Regressão: estilos inline `display:flex` no form não podiam ser
     // sobrepostos por media query. Mover pra classes .nick-form/.nick-save é o fix.
     const html = votePageHtml("Já votou", false, { email: "user@x.com", sig: "abc" });
-    assert.match(html, /<form action="\/set-name" method="GET" class="nick-form">/);
+    assert.match(html, /<form action="\/set-name" method="POST" class="nick-form">/);
     assert.match(html, /<button type="submit" class="nick-save">/);
     assert.match(html, /<input type="text" name="name"[^>]*class="nick-input">/);
     // O form NÃO deve carregar mais o inline display:flex (que bloqueava o stack).
@@ -1120,7 +1122,7 @@ describe("validação de apelidos (#1758)", () => {
     }
 
     async function setNameUrl(email: string, name: string): Promise<URL> {
-      const sig = await hmacSign(SECRET, `setname:${email}`);
+      const sig = await signSetName(SECRET, "diaria", email, "proven");
       const u = new URL("https://poll.diaria.workers.dev/set-name");
       u.searchParams.set("email", email);
       u.searchParams.set("name", name);
