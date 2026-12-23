@@ -83,10 +83,13 @@ npx tsx scripts/voto-tema-open.ts --ciclo AAMM --push
 
 **Antes do 1º uso real, rodar o teste decisivo da merge tag** — desde #9261
 automatizado: `npx tsx scripts/publish-voto-tema-kit.ts --ciclo AAMM --test-send --push`
-(token para os membros de `diaria-test-email`, broadcast `[TESTE]` filtrado,
-releitura do filtro, agendado +2 min; o link deve abrir a página do apoiador com
+(tokens para os membros de `diaria-test-email`, broadcast `[TESTE]` filtrado,
+releitura do filtro, agendado +2 min; recusa antes de gravar se os custom fields
+do apoiador não existirem no Kit). Ao clicar, conferir primeiro que o endereço é
+`apoiador.diar.ia.br`: a página antiga (`especial.diar.ia.br`) também recusa quem
+não é eleitor, e nela o link novo não foi testado. Na página certa, o esperado é
 "Seu voto não foi registrado", nunca "Não foi possível abrir sua página"; se o
-endereço de teste for de um eleitor, o clique vota de verdade). Procedimento manual original (corpo da
+endereço de teste for de um eleitor, o clique vota de verdade. Procedimento manual original (corpo da
 #8371 — a #8371 não confirmou isto ao vivo, é o único desconhecido de
 plataforma do plano): criar o custom field `voto_token` no Kit (se ainda
 não existir), popular o do próprio editor, mandar um broadcast de teste

@@ -101,6 +101,8 @@ export const AVISOS_VOTO = {
   opcao: "Seu voto não foi registrado: a opção do link não existe nesta votação. Escolha uma abaixo.",
   indisponivel: "Seu voto não foi registrado: não consegui abrir a votação agora. Clique de novo no link do e-mail em alguns minutos.",
   leitura: "Seu voto não foi registrado: este link é só de leitura. Vote pelo e-mail da votação.",
+  incompleto:
+    "Seu voto não foi registrado: o link veio incompleto. Clique de novo no botão do e-mail ou, se a votação aparecer abaixo, escolha uma opção.",
 } as const;
 export type AvisoVoto = keyof typeof AVISOS_VOTO;
 
@@ -212,12 +214,15 @@ function renderProximo(nivel: ApoioNivel): string {
  * mantém o "1 clique" decidido na #8371. O GET segue sem gravar; quem grava é o
  * POST do mesmo formulário, que sem JS fica com a opção marcada e o botão. Tira
  * `ciclo`/`opcao` da URL antes do envio: voltar no navegador não vota de novo.
+ * O ciclo fica em `cedula` (só mostra a cédula, sem intenção de voto, #16344).
  */
 const AUTO_VOTO_SCRIPT = `<script>
   (function () {
     var f = document.getElementById("form-voto");
     if (!f) return;
     var u = new URL(location.href);
+    var c = u.searchParams.get("ciclo");
+    if (c) u.searchParams.set("cedula", c);
     u.searchParams.delete("ciclo");
     u.searchParams.delete("opcao");
     history.replaceState(null, "", u.pathname + u.search + u.hash);
@@ -247,7 +252,7 @@ export function renderVotacao(v: VotacaoPagina, token: string, votoSalvo: boolea
      <div class="voto">
        <p class="sub"><strong>${htmlEscape(v.titulo)}</strong>.${prazo}${proprio} Parcial: ${v.total} ${v.total === 1 ? "voto" : "votos"}.</p>
        ${aviso}
-       <form id="form-voto" method="POST" action="/votar?t=${encodeURIComponent(token)}#voto">
+       <form id="form-voto" method="POST" action="/votar?t=${encodeURIComponent(token)}&amp;cedula=${htmlEscape(v.ciclo)}#voto">
          <input type="hidden" name="ciclo" value="${htmlEscape(v.ciclo)}">
          ${opcoes}
          <button class="cta" type="submit">${v.meuVoto !== null ? "Trocar meu voto" : "Votar"}</button>
