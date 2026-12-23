@@ -131,6 +131,13 @@ describe("escrita por script criado no mesmo comando (#16464)", () => {
     assert.ok(ms < 1500, `${ms.toFixed(0)} ms`);
   });
 
+  it("espaços repetidos depois de `function` não estouram o tempo", () => {
+    const body = `const P = "${SKILL}";const d = tmpdir();\nfunction${" ".repeat(60000)};writeFileSync(P, "x");`;
+    const { finding, ms } = timed(run(body, "/tmp/fn.js", "node /tmp/fn.js"));
+    assert.notEqual(finding, null);
+    assert.ok(ms < 1500, `${ms.toFixed(0)} ms`);
+  });
+
   it("acima do tamanho máximo bloqueia e diz o motivo", () => {
     const finding = find(run(pairs(9000), "/tmp/many.py", "python3 /tmp/many.py"));
     assert.match(String(finding?.kind), /grande demais/);

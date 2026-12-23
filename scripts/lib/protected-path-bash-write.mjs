@@ -1392,7 +1392,7 @@ function reboundNames(code) {
   const addWords = (text) => {
     for (const [word] of text.matchAll(/\b[A-Za-z_]\w*/g)) out.add(word);
   };
-  for (const m of code.matchAll(/(?:\bdef[ \t]+\w+|\bfunction\b[ \t]*\w*)\s*\(([^)]*)/g)) addWords(m[1]);
+  for (const m of code.matchAll(/(?:\bdef[ \t]+\w+|\bfunction\b(?:[ \t]*\w+)?)\s*\(([^)]*)/g)) addWords(m[1]);
   for (const m of code.matchAll(/\b([A-Za-z_]\w*)\s*=>/g)) out.add(m[1]);
   // `for <nomes> in|of` sem `:` nem quebra de linha no meio.
   for (const segment of code.split(/[\n:]/)) {
