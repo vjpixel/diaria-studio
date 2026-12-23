@@ -1347,7 +1347,7 @@ function createdText(file, cwd, command, opts) {
 }
 
 /** Palavras que abrem bloco cujo corpo pode não rodar. */
-const CONDITIONAL_HEADS = new Set(["if", "while", "until", "for", "case", "function", "{"]);
+const CONDITIONAL_HEADS = new Set(["if", "while", "until", "for", "select", "case", "function", "{"]);
 
 const NODE_PRELOAD_FLAGS = new Set(["--import", "--require", "-r", "--loader", "--experimental-loader"]);
 
