@@ -24,11 +24,11 @@ systemctl --user disable --now diaria-cursos-error-alarm.timer
 
 ## Sync do KV de assinantes
 
-`scripts/sync-cursos-subscribers-kv.ts` (#4052) pagina `GET /subscriptions?status=active` na Beehiiv e escreve `subscriber:{sha256(email)}` → `"1"` no KV `CURSOS_SUBSCRIBERS` — fonte **primária** de verificação do gate `?email=`. Rodou manualmente 1× (PR #4052) e nunca foi agendado; o `by_email` da Beehiiv funciona como fallback ao vivo (confirmado na #4305), então isto não é urgente, mas o caminho primário ficava permanentemente desatualizado sem o agendamento.
+`scripts/sync-cursos-subscribers-kv.ts` (#4052) lê os assinantes ativos do Kit (`listAllKitSubscribers`, API v4) e escreve `subscriber:{sha256(email)}` → `"1"` no KV `CURSOS_SUBSCRIBERS`, fonte **primária** de verificação do gate `?email=`. Grava só as chaves novas e apaga as de quem saiu da lista; recusa a rodada se a fonte devolver 0 assinantes ou menos da metade da rodada anterior (`--force-empty-guard` libera). A Beehiiv não é mais fonte (arquivo histórico, #11225): `publishing.newsletter.subscriber_backend = "beehiiv"` é recusado (#16428).
 
 ### Setup (ação local one-time do editor — NÃO feito nesta sessão)
 
-Requer `BEEHIIV_API_KEY` (+ opcional `BEEHIIV_PUBLICATION_ID`, fallback `platform.config.json`) + `CLOUDFLARE_ACCOUNT_ID` + `CURSOS_KV_NAMESPACE_ID` (id do namespace `CURSOS_SUBSCRIBERS`, do `wrangler.toml`) no `.env` local + o junction `data/`. O antigo `.ps1` do Windows foi removido no #5115 (cutover final).
+Requer `KIT_API_KEY` + `CLOUDFLARE_ACCOUNT_ID` + `CURSOS_KV_NAMESPACE_ID` (id do namespace `CURSOS_SUBSCRIBERS`, do `wrangler.toml`) no `.env` local + o junction `data/`. O antigo `.ps1` do Windows foi removido no #5115 (cutover final).
 
 ```bash
 npx tsx scripts/setup-systemd-timers.ts --task Diaria-Cursos-Kv-Sync
@@ -44,7 +44,7 @@ Isso registra a task `Diaria-Cursos-Kv-Sync` (diária, 09:15 — 45min depois da
 npx tsx scripts/sync-cursos-subscribers-kv.ts --dry-run
 ```
 
-Imprime `{ subscribers: N, kv_entries: M, dry_run: true }` — `N` deve bater (ordem de grandeza) com a contagem de assinantes ativos no dashboard Beehiiv, bem acima dos 535 que motivaram a issue original. Rodar sem `--dry-run` pra escrever de fato no KV.
+Imprime `{ subscribers: N, kv_entries: M, dry_run: true }` — `N` deve bater (ordem de grandeza) com a contagem de assinantes ativos no painel do Kit. Rodar sem `--dry-run` pra escrever de fato no KV.
 
 ### Log
 

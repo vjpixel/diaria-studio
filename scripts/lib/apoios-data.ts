@@ -116,7 +116,7 @@
  * aparece em `error` (mesmo canal fail-soft acima) pra o editor perceber que
  * algo chegou e não foi entendido. Mesmo tratamento pra `drainResult.errors`
  * (threads que falharam ao carregar), que antes deste fix também nunca
- * chegava ao payload do refresh.
+ * chegava ao payload do refresh. Thread não lida segura o cursor (#16428).
  *
  * **Grupo "ainda não pagou esse mês" + valor/nível/segmentos no card (#4437):**
  * a Visão por grupo só listava `status.label === "apoiando"` — quem apoia há
@@ -1193,7 +1193,8 @@ export async function refreshApoiosData(rootDir: string, opts: RefreshApoiosData
       // entendido (mesmo raciocínio de #573 pra estado externo ambíguo).
       const unparsedCount = drainResult.unparsed ?? 0;
       const threadErrorCount = drainResult.errors ?? 0;
-      if (unparsedCount > 0 || threadErrorCount > 0) {
+      const goneThreads = drainResult.gone_threads ?? [];
+      if (unparsedCount > 0 || threadErrorCount > 0 || goneThreads.length > 0) {
         const parts: string[] = [];
         if (unparsedCount > 0) {
           parts.push(
@@ -1201,7 +1202,13 @@ export async function refreshApoiosData(rootDir: string, opts: RefreshApoiosData
           );
         }
         if (threadErrorCount > 0) {
-          parts.push(`${threadErrorCount} thread(s) do Gmail falharam ao carregar`);
+          const stuck = (drainResult.failed_threads ?? []).map((t) => `${t.id} (${t.attempts}x)`).join(", ");
+          parts.push(
+            `${threadErrorCount} thread(s) do Gmail falharam ao carregar${stuck ? `: ${stuck}` : ""} — cursor do drain retido até ler`,
+          );
+        }
+        if (goneThreads.length > 0) {
+          parts.push(`thread(s) do Gmail apagada(s) (404), não serão mais lidas: ${goneThreads.join(", ")}`);
         }
         gmailDrainError = parts.join(" — ");
       }
