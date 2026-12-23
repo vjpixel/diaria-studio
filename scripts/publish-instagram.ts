@@ -1047,7 +1047,8 @@ async function main(): Promise<number | void> {
       ? narrative.stills
       : resolveCarouselImageUrls(images, d, { swipeCover: isCarouselSwipeIndicatorEnabled() }) ?? [imageUrl];
 
-    if (narrative && !doSchedule) console.warn(`[instagram] ${d}: carrossel animado só sai com --schedule; publicando os slides parados (#16273)`);
+    const animated = narrative?.media.some((m) => m.type === "video") ?? false;
+    if (animated && !doSchedule) console.warn(`[instagram] ${d}: carrossel animado só sai com --schedule; publicando os slides parados (#16273)`);
 
     // #3817 — modo --schedule: enfileira no Worker em vez de publicar agora.
     // scheduled_at vem da MESMA fonte usada por Facebook/LinkedIn
@@ -1090,7 +1091,7 @@ async function main(): Promise<number | void> {
           // preservando o payload de sempre; presente (array 2-10) faz o
           // Worker despachar pro caminho `fireInstagramCarousel` (#4153).
           ...(imageUrls.length > 1 && { image_urls: imageUrls }),
-          ...(narrative && { carousel_media: narrative.media }), // #16273
+          ...(animated && { carousel_media: narrative!.media }), // #16273
           scheduled_at: scheduledIso,
           destaque: d,
           channel: "instagram",
@@ -1113,7 +1114,9 @@ async function main(): Promise<number | void> {
             status: "scheduled",
             scheduled_at: scheduledIso,
             worker_queue_key: response.key,
-            ...(narrative && { carousel_requested: "animado" }), // #16273: o pedido; se saiu parado, o Worker registra em /video-fallbacks
+            // #16273: lido pelo rodízio de formatos (`carrossel-rodizio.ts medir`).
+            ...(!umReady && imageUrls.length > 1 && { carousel_format: animated ? "animado" : narrative ? "desenho" : "atual" }),
+            ...(animated && { carousel_requested: "animado" }), // #16273: o pedido; se saiu parado, o Worker registra em /video-fallbacks
             ...(umReady?.firstComment && { first_comment_queued: true }), // #11724
           };
           tagAndAppend(entry);

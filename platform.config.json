@@ -529,7 +529,12 @@
     "social": {
       "mode": "draft_or_schedule",
       "instagram": {
-        "enabled": true
+        "enabled": true,
+        "rodizio_carrossel": {
+          "enabled": true,
+          "inicio": "261224",
+          "note": "#16273 (pedido do editor, 23/12/2026): teste de formatos do carrossel; animado, desenho e atual alternam entre D1, D2 e D3 a cada dia útil a partir de `inicio`. Produção depois do gate 4 (scripts/carrossel-rodizio.ts), aprovação pelo /diaria-carrossel; sem aprovação sai o atual. Volta completa em 15 edições. enabled:false encerra."
+        }
       },
       "threads": {
         "enabled": true

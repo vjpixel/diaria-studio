@@ -2,6 +2,7 @@
  * #16273 — carrossel narrativo pintado: spec, manifesto por notícia (não por
  * D1/D2/D3), texto que não cabe e o prompt próprio no Codex.
  */
+import fs from "node:fs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -107,7 +108,7 @@ describe("#16273 resolveNarrativeCarousel", () => {
   it("publish-instagram manda os vídeos junto com os slides parados", () => {
     const src = readFileSync(join(ROOT, "scripts/publish-instagram.ts"), "utf8");
     assert.match(src, /narrative\s*\?\s*narrative\.stills/);
-    assert.match(src, /carousel_media: narrative\.media/);
+    assert.match(src, /animated && { carousel_media: narrative!\.media }/);
   });
 });
 
@@ -190,6 +191,18 @@ describe("#16273 produção", () => {
     n = 0;
     await assert.rejects(retryNoImage(falha("QUOTA", 9), () => {}), /QUOTA/);
     assert.equal(n, 1);
+    n = 0;
+    await retryNoImage(falha("CODEX_TIMEOUT após 600s", 1), () => {});
+    assert.equal(n, 2);
+  });
+
+  it("pasta temporária presa no Windows não esconde o erro real do Codex", async (t) => {
+    t.mock.method(fs, "rmSync", () => {
+      throw new Error("EPERM, Permission denied");
+    });
+    t.mock.method(console, "error", () => {});
+    const run = () => ({ status: null, stdout: "", stderr: "", error: Object.assign(new Error("t"), { code: "ETIMEDOUT" }) });
+    await assert.rejects(generateWithCodex({ raw_prompt: "x" }, "nao-usado.jpg", {}, run), /^Error: CODEX_TIMEOUT/);
   });
 
   // Precisa do Python com OpenCV (o da montagem de vídeo); a CI não tem.

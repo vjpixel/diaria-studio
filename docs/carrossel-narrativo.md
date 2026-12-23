@@ -1,8 +1,20 @@
 # Carrossel narrativo pintado (#16273)
 
-Formato animado do carrossel do Instagram: a notícia contada em 6 a 10 slides, cada cena com 16 pinturas a óleo que só avançam, e o convite para assinar no fim. Visual aprovado pelo editor em 22/12/2026. **Não roda sozinho na edição:** é produzido à mão, por destaque.
+Formato animado do carrossel do Instagram: a notícia contada em 6 a 10 slides, cada cena com 16 pinturas a óleo que só avançam, e o convite para assinar no fim. Visual aprovado pelo editor em 22/12/2026. Tem uma versão **desenho**: as mesmas cenas com uma pintura parada cada (`"formato": "desenho"` na spec).
 
-## Produção
+## Teste de formatos (desde a 261224)
+
+O Instagram alterna **animado**, **desenho** e **atual** (o carrossel de 5 slides de sempre) entre D1, D2 e D3. A cada dia útil os formatos andam uma casa: em 3 edições cada um passa por todos os destaques, e em 15 passa também por todos os dias da semana em cada destaque. Config: `publishing.social.instagram.rodizio_carrossel`.
+
+1. Depois do "sim" do gate 4, `carrossel-rodizio.ts iniciar` grava `_internal/carrossel/plano.json` e dispara um processo por carrossel. O `carrossel-roteirista` escreve a história a partir do `03-social.md` (a newsletter pode ter o erro intencional), o `carrossel-revisor` confere as imagens (até 3 rodadas) e o script pinta e monta.
+2. O editor aprova a prévia no `/diaria-carrossel AAMMDD`, antes da Etapa 5. Sem aprovação, com falha ou sem tempo, sai o atual.
+3. `carrossel-rodizio.ts medir` coleta alcance e interações 7 dias depois do post, em `data/metrics/carrossel-rodizio.jsonl`, e compara interações por conta alcançada com faixa de 95%. Animado que saiu parado fica fora da comparação.
+
+O formato acompanha a notícia: inverter destaques depois do plano não troca as histórias. Consumo por edição: cerca de 35 imagens do Codex com 5 cenas em cada carrossel, mais as refeitas. A produção roda onde houver Codex logado, ffmpeg, Georgia e Python com OpenCV; numa máquina sem isso o item fica `falhou` com o motivo, e o `/diaria-carrossel` no Neo retoma.
+
+As outras redes seguem com o carrossel atual nos três destaques.
+
+## Produção à mão
 
 Script: `scripts/carrossel-narrativo.ts` (uso no cabeçalho). As imagens saem só pela assinatura do Codex, nunca por API paga: 5 por cena, ~1 min cada, até 8 em paralelo.
 

@@ -132,7 +132,7 @@ export function checkAspect(srcW, srcH, dstW, dstH, who = 'Codex', max = MAX_ASP
 export function killProcessTree(child, {
   platform = process.platform,
   killFn = process.kill,
-  execTaskkill = (pid) => spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore' }),
+  execTaskkill = (pid) => spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true }),
 } = {}) {
   if (!child || !child.pid) return;
   if (platform === 'win32') {
@@ -265,7 +265,13 @@ export async function generateWithCodex(sd, outPath, userCfg = {}, run = default
     }
     await pipeline.jpeg({ quality: 90 }).toFile(outPath);
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    // #16273: no Windows o processo recém-morto ainda segura a pasta (EPERM). A
+    // limpeza nunca pode esconder o erro real nem descartar imagem já gravada.
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (e) {
+      console.error(`[aviso] pasta temporária do Codex não removida: ${e.message}`);
+    }
   }
 }
 

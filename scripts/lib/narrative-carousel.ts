@@ -26,7 +26,11 @@ export interface NarrativeScene {
   /** Descrição da cena e da ação, em inglês, para o gerador. */
   cena: string;
 }
+/** `animado`: 16 pinturas por cena, em vídeo. `desenho`: uma pintura parada por cena. */
+export type NarrativeFormat = "animado" | "desenho";
 export interface NarrativeSpec {
+  /** Ausente = `animado`. */
+  formato?: NarrativeFormat;
   source_url: string;
   /** Personagens fixos (rosto, roupa, cores), em inglês: vai em todo prompt. */
   personagens: string;
@@ -55,6 +59,7 @@ export function parseNarrativeSpec(raw: unknown): NarrativeSpec {
   if (!nonEmpty(s.source_url) || !/^https?:\/\//.test(s.source_url)) errors.push("source_url: URL da notícia do destaque");
   if (!nonEmpty(s.personagens)) errors.push("personagens: descrição fixa dos personagens, em inglês");
   if (s.referencia !== undefined && !nonEmpty(s.referencia)) errors.push("referencia: caminho de imagem");
+  if (s.formato !== undefined && s.formato !== "animado" && s.formato !== "desenho") errors.push('formato: "animado" ou "desenho"');
   const cenas = Array.isArray(s.cenas) ? s.cenas : [];
   const total = cenas.length + 1; // + convite
   if (total < NARRATIVE_MIN_SLIDES || total > NARRATIVE_MAX_SLIDES) {
@@ -77,6 +82,28 @@ export function buildStoryboardPrompt(spec: NarrativeSpec, scene: NarrativeScene
     `CAST OF THIS SCENE: ONLY ${scene.elenco}. Nobody else from CHARACTERS appears in any panel, not even in the background: that list${hasReference ? " and the attached image are" : " is"} a costume reference, not the cast of this scene.`,
     `SCENE AND ACTION: ${scene.cena}`,
     `The action is COMPLETE by panel 13. Panels 13, 14, 15 and 16 are the SAME still final pose: nothing moves any more. Leave clear space above the heads and at every edge: the outer 8% of each panel is cropped. ${NEVER}`,
+  ].join("\n");
+}
+
+const PAINTED = "hand-painted oil on canvas, in the manner of Van Gogh, thick directional impasto, realistic expressive faces";
+
+/** Folha de referência: cada personagem uma vez, para o rosto e a roupa não mudarem entre as cenas. */
+export function buildCastPrompt(spec: NarrativeSpec): string {
+  return [
+    `Use the built-in image generation tool exactly once. Produce ONE landscape 4:3 image: a character reference sheet, ${PAINTED}. Each character from CHARACTERS appears exactly once, side by side, full figure, facing the viewer, neutral pose, on a plain dark blue background.`,
+    `CHARACTERS: ${spec.personagens}`,
+    NEVER,
+  ].join("\n");
+}
+
+/** Formato `desenho`: uma pintura só, já final, no momento que fecha a cena. */
+export function buildStillPrompt(spec: NarrativeSpec, scene: NarrativeScene, hasReference: boolean): string {
+  return [
+    `Use the built-in image generation tool exactly once. Produce ONE landscape 4:3 image, at the highest resolution available: a single finished painting, ${PAINTED}, thick, clearly separated strokes that follow the form. One picture only: no grid, no panels, no borders, no captions.`,
+    `CHARACTERS${hasReference ? " (the attached image shows them exactly; keep their faces and clothes)" : ""}: ${spec.personagens}`,
+    `CAST OF THIS PICTURE: ONLY ${scene.elenco}. Nobody else from CHARACTERS appears, not even in the background: that list${hasReference ? " and the attached image are" : " is"} a costume reference, not the cast.`,
+    `SCENE: ${scene.cena}`,
+    `If the scene describes an action, paint only its final moment. Leave clear space above the heads and at every edge: the outer 8% is cropped. ${NEVER}`,
   ].join("\n");
 }
 
