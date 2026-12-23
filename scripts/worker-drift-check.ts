@@ -61,7 +61,7 @@
  *
  * Env: `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_WORKERS_TOKEN` (mesmo par usado
  * por `cursos-error-alarm.ts`/`postmaster-spam-sync.ts` — token precisa de
- * permissão de LEITURA em Workers Scripts). Requer `data/.credentials.json`
+ * permissão de LEITURA em Workers Scripts). Requer `~/.config/diaria/.credentials.json`
  * com o scope `gmail.send` pro alarme (mesmo requisito dos scripts irmãos).
  * Diferente de `check-brevo-diaria-guardrail.ts` — aqui o estado de
  * idempotência EXISTE só pra gatear a notificação (não tem valor operacional

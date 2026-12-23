@@ -81,7 +81,7 @@
  * **Import automático via e-mail (#3859, metade 1):** o bloqueio original
  * ("studio-server headless sem acesso a Gmail") era falso — o projeto já
  * tem um caminho REST não-MCP pro Gmail (`scripts/google-auth.ts::gFetch` +
- * `data/.credentials.json`), usado por `scripts/inbox-drain.ts` pro inbox
+ * `~/.config/diaria/.credentials.json`), usado por `scripts/inbox-drain.ts` pro inbox
  * editorial. `refreshApoiosData` roda esse drain (`scripts/lib/apoia-se-gmail-drain.ts`)
  * ANTES do force-refresh de pagamento acima: busca notificações "novo apoio"
  * do Gmail pessoal desde o último cursor (`data/apoia-se/gmail-drain-cursor.json`),

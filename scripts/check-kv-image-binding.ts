@@ -39,7 +39,7 @@
  *
  * Env: nenhuma credencial necessária pra AVALIAR (GET público, sem auth) —
  * só pra ENVIAR o e-mail de alarme quando `binding-morto` é detectado
- * (`data/.credentials.json` com o scope `gmail.send`, mesmo requisito dos
+ * (`~/.config/diaria/.credentials.json` com o scope `gmail.send`, mesmo requisito dos
  * outros alarmes locais deste repo).
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";

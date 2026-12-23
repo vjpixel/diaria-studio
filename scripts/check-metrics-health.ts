@@ -69,7 +69,7 @@
  *              e-mail, NÃO abre/comenta/fecha issue, NÃO persiste estado.
  *              Mesmo contrato de todo alarme local deste repo.
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` só pra ENVIAR
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` só pra ENVIAR
  * (avaliação em si não precisa de credencial nenhuma). Requer o junction
  * `data/` (Google Drive) — sem ele, `registry-mudo` dispara honestamente (nenhum
  * insumo local disponível é bem diferente de "0 findings, tudo ok").

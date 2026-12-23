@@ -58,7 +58,7 @@ Fingerprint do conjunto de achados pendentes (`data/home-meta-check/state.json`,
 
 ## Setup (ação local one-time do editor — NÃO feito nesta unidade)
 
-Requer `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) — só necessário pra **enviar** o alarme quando há drift; a checagem HTTP em si é um `GET` público, sem credencial nenhuma. `gh` CLI autenticado (#5112) — só necessário pra criar/comentar/fechar a issue de cada achado; sem ele a reconciliação falha fail-soft (o e-mail sai do mesmo jeito, com o motivo no lugar do número da issue). Não requer o junction `data/` pra rodar a checagem em si — só pra persistir `data/home-meta-check/state.json` (idempotência do e-mail) e `data/home-meta-check/alarm-issues.json` (tracking de issue por achado, #5112).
+Requer `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) — só necessário pra **enviar** o alarme quando há drift; a checagem HTTP em si é um `GET` público, sem credencial nenhuma. `gh` CLI autenticado (#5112) — só necessário pra criar/comentar/fechar a issue de cada achado; sem ele a reconciliação falha fail-soft (o e-mail sai do mesmo jeito, com o motivo no lugar do número da issue). Não requer o junction `data/` pra rodar a checagem em si — só pra persistir `data/home-meta-check/state.json` (idempotência do e-mail) e `data/home-meta-check/alarm-issues.json` (tracking de issue por achado, #5112).
 
 Linux/systemd (molde da épica #4798, cutover já concluído — desde o #5115 é a única via, nenhuma tarefa `Diaria-*` roda no Windows):
 

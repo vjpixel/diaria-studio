@@ -22,7 +22,7 @@ Vídeo que não ficou público até 10:00 → aviso ao editor por `notifyEditor`
 ## Pré-requisitos no `300`
 
 - `.env` com `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN` e `YOUTUBE_CHANNEL_ID` — os mesmos do `publish-youtube.ts --upload`. O token atual (escopo de upload) basta para ler o status.
-- `FACEBOOK_PAGE_ID` e `FACEBOOK_PAGE_ACCESS_TOKEN` (ou `data/.fb-credentials.json`). Sem eles o Facebook fica `manual`. Comentar exige a permissão `pages_manage_engagement` no token da página; se faltar, o destino sai `failed` com o erro da Graph API e o editor comenta à mão.
+- `FACEBOOK_PAGE_ID` e `FACEBOOK_PAGE_ACCESS_TOKEN` (ou `~/.config/diaria/.fb-credentials.json`). Sem eles o Facebook fica `manual`. Comentar exige a permissão `pages_manage_engagement` no token da página; se faltar, o destino sai `failed` com o erro da Graph API e o editor comenta à mão.
 - Junction `data/` montada (o `guard` da task aborta sem `data/editions`).
 
 ## Conferir antes de armar

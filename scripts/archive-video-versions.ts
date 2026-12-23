@@ -23,7 +23,7 @@
  *   --local-root  modo disco (o Neo, Drive for desktop): opera na pasta local, sem API.
  *   --verbose     no texto, lista também o que fica e o motivo.
  *
- * Auth do Drive: OAuth do projeto (`data/.credentials.json`, `scripts/google-auth.ts`)
+ * Auth do Drive: OAuth do projeto (`~/.config/diaria/.credentials.json`, `scripts/google-auth.ts`)
  * para listar, ler e mover. A `arquivo/` é criada (e a `_superadas/` vazia vai
  * para a lixeira) com a conta dona da pasta de vídeo, a diaria.editor, pelo
  * remote rclone de `publishing.video.archive_folder_owner` (#13619,

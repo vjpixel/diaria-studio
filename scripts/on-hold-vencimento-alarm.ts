@@ -30,7 +30,7 @@
  *   npx tsx scripts/on-hold-vencimento-alarm.ts --to email@x   # override do destinatário
  *
  * Env: `gh` autenticado (mesmo requisito de `alarm-issues.ts`/`check-pr-bugfix.ts`)
- * + `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos
+ * + `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito dos
  * outros alarmes locais deste repo) — só necessário pra ENVIAR; a checagem
  * em si não precisa de credencial nenhuma além do `gh`.
  */

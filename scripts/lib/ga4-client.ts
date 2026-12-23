@@ -13,7 +13,7 @@
  *
  * Segue o MESMO padrão de auth já usado por `postmaster-v2-client.ts` e
  * `seo-pull.ts` — reusa `gFetch`/`getAccessToken` de `google-auth.ts` (o
- * refresh_token único salvo em `data/.credentials.json`), em vez de
+ * refresh_token único salvo em `~/.config/diaria/.credentials.json`), em vez de
  * introduzir um mecanismo de auth novo (service account). O scope
  * `analytics.readonly` precisa ser adicionado a `SCOPES` em
  * `scripts/oauth-setup.ts` e o editor precisa reaprovar no browser — token

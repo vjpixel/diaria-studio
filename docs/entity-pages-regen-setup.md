@@ -36,7 +36,7 @@ npx tsx scripts/regenerate-entity-pages.ts --alarm-only     # #7147: só Parte 2
 
 ## Fail-soft (#2643, label `local`)
 
-A Parte 1 (regen mecânica) só depende de código já commitado — roda mesmo em sessão cloud/clone fresco. A Parte 2 precisa do junction `data/` (`data/beehiiv-cache/posts`, populado por `beehiiv-sync.ts`) — se ausente, é pulada com aviso em stderr e exit 0 (nunca bloqueia a Parte 1). `data/.credentials.json` com o scope `gmail.send` só é necessário quando há pendência vencida pra de fato alarmar.
+A Parte 1 (regen mecânica) só depende de código já commitado — roda mesmo em sessão cloud/clone fresco. A Parte 2 precisa do junction `data/` (`data/beehiiv-cache/posts`, populado por `beehiiv-sync.ts`) — se ausente, é pulada com aviso em stderr e exit 0 (nunca bloqueia a Parte 1). `~/.config/diaria/.credentials.json` com o scope `gmail.send` só é necessário quando há pendência vencida pra de fato alarmar.
 
 ## O que fazer quando o alarme dispara
 
@@ -46,7 +46,7 @@ A Parte 1 (regen mecânica) só depende de código já commitado — roda mesmo 
 
 ## Setup (ação local one-time do editor — feito em 17/08/2026, ver abaixo)
 
-Requer Linux/systemd + `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) — só necessário pra **enviar** o alarme; a Parte 1 (regen mecânica) não depende de nenhuma credencial.
+Requer Linux/systemd + `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) — só necessário pra **enviar** o alarme; a Parte 1 (regen mecânica) não depende de nenhuma credencial.
 
 ```bash
 npx tsx scripts/setup-systemd-timers.ts --task Diaria-Entity-Pages-Regen   # gera os units em .systemd-units/

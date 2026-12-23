@@ -24,7 +24,7 @@
  *
  * Requer: credencial da página de cada entry (#10458) — a `diaria` usa
  * `FACEBOOK_PAGE_ID`/`FACEBOOK_PAGE_ACCESS_TOKEN` (fallback
- * `data/.fb-credentials.json`); as outras, as env vars declaradas em
+ * `~/.config/diaria/.fb-credentials.json`); as outras, as env vars declaradas em
  * `publishing.social.facebook.pages`. Cada post é lido com o token DA PÁGINA
  * dele; entry de página sem credencial fica intocada (sem token não dá pra
  * saber o estado real — marcar `failed` seria inventar).
@@ -471,7 +471,7 @@ async function main(): Promise<number | void> {
   }
 
   // #10458: credencial por página (helper único). A `diaria` mantém a
-  // precedência de sempre — env var > data/.fb-credentials.json (#3816 fix a).
+  // precedência de sempre — env var > ~/.config/diaria/.fb-credentials.json (#3816 fix a).
   let config: unknown = {};
   try {
     config = JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8"));

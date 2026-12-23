@@ -30,7 +30,7 @@
  *   - data/editions/{ed}/_internal/06-social-published.json (output de Etapa 4a)
  *   - credencial de cada página Facebook que aparece nas entries (#10458):
  *     a `diaria` usa FACEBOOK_PAGE_ID/FACEBOOK_PAGE_ACCESS_TOKEN (fallback
- *     data/.fb-credentials.json); as outras, as env vars declaradas em
+ *     ~/.config/diaria/.fb-credentials.json); as outras, as env vars declaradas em
  *     publishing.social.facebook.pages. /scheduled_posts é consultado POR
  *     página, com o token dela.
  *   - DIARIA_LINKEDIN_CRON_URL + DIARIA_LINKEDIN_CRON_TOKEN no env (Worker /list)

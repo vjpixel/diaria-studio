@@ -4,7 +4,7 @@ Setup do publisher Facebook do Stage 5 (Publicação, #1694) (`scripts/publish-f
 
 ## Variáveis de ambiente
 
-Adicionar em `.env` (preferido) ou em `data/.fb-credentials.json` (legacy, fallback):
+Adicionar em `.env` (preferido) ou em `~/.config/diaria/.fb-credentials.json` (legacy, fallback; `data/.fb-credentials.json` só é lido enquanto o novo não existir, #16377):
 
 ```bash
 FACEBOOK_PAGE_ID=839717705901271

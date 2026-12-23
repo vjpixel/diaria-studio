@@ -14,7 +14,7 @@
  * (FULL_CONTENT) e gravar o corpo com Write. Na prática isso carregava ~100 KB
  * de HTML no contexto do top-level, ficou caro e foi pulado na 261008 (review
  * inconclusivo). Mesmo padrão do `fetch-newsletter-threads.ts` (#2452) e do
- * `inbox-drain.ts`: Gmail REST com `data/.credentials.json` (scope
+ * `inbox-drain.ts`: Gmail REST com `~/.config/diaria/.credentials.json` (scope
  * `gmail.readonly`, `scripts/oauth-setup.ts`), sem MCP.
  *
  * Bônus: a Gmail REST devolve a parte `text/html` em base64url — decodificada

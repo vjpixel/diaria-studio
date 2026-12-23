@@ -26,7 +26,7 @@
  *              `apoios-diff-alarm.ts`/`cursos-error-alarm.ts`.
  *   --to       override do destinatário (default: resolveEditorEmail).
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` + o junction `data/`
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` + o junction `data/`
  * (Google Drive) — mesmo requisito dos demais alarmes por e-mail do repo.
  *
  * Estado: `data/clarice-subscribers/opens-catchup-alarm-state.json` (streak

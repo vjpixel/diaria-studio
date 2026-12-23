@@ -87,6 +87,20 @@ describe("permissions do projeto (#16362, #16363)", () => {
     assert.ok(!asks("git push origin fixer-1:overnight/fix-1-x"));
   });
 
+  it("push com --no-verify cai em ask em qualquer posição (#16491)", () => {
+    const asks = (c: string) => ask.some((r) => bashRuleMatches(r, c));
+    for (const c of [
+      "git push --no-verify",
+      "git push --no-verify origin develop/x",
+      "git push origin --no-verify overnight/x",
+      "git push origin overnight/x --no-verify",
+      "git push -u origin continuo/x --no-verify",
+    ]) {
+      assert.ok(asks(c), c);
+    }
+    assert.ok(!asks("git push origin overnight/x"));
+  });
+
   it("nenhuma entrada MCP em allow termina em curinga", () => {
     assert.deepEqual(allow.filter((r) => r.startsWith("mcp__") && r.includes("*")), []);
   });

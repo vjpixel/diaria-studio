@@ -40,7 +40,7 @@
  *              (caminho `runOverStore`, #8243 item 2); testes passam um
  *              `.db` de fixture aqui.
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` (mesmo requisito
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito
  * dos outros alarmes locais) pra ENVIAR o alarme — a leitura/detecção em si
  * não precisa de credencial nenhuma. Requer o junction `data/` (Google Drive)
  * pra ler os snapshots e persistir o state.

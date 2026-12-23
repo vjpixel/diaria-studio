@@ -3,7 +3,7 @@
  *
  * Fonte única das páginas do Facebook em que a pipeline publica. Antes deste
  * módulo o sistema só conhecia UMA página (`FACEBOOK_PAGE_ID` +
- * `FACEBOOK_PAGE_ACCESS_TOKEN`, com fallback `data/.fb-credentials.json`),
+ * `FACEBOOK_PAGE_ACCESS_TOKEN`, com fallback `~/.config/diaria/.fb-credentials.json`),
  * lida direto em ~9 scripts. Agora a lista vive em `platform.config.json` →
  * `publishing.social.facebook.pages`, cada página com:
  *

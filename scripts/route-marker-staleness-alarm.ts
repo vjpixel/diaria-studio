@@ -29,7 +29,7 @@
  * com cobertura COMPLETA: com consultas de issue falhando, um achado do
  * conjunto antigo pode só não ter sido visto, e a issue fica aberta.
  *
- * Env: `gh` autenticado + `data/.credentials.json` com `gmail.send` (só
+ * Env: `gh` autenticado + `~/.config/diaria/.credentials.json` com `gmail.send` (só
  * necessário pra ENVIAR, sob `email_policy: "legacy"`).
  *
  * @see scripts/lib/route-marker-staleness.ts (lógica pura)

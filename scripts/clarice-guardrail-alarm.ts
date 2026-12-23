@@ -29,7 +29,7 @@
  *   --to        override do destinatário (default: resolveEditorEmail(platform.config.json)).
  *
  * Env:
- *   Requer `data/.credentials.json` com o scope `gmail.send` (rodar
+ *   Requer `~/.config/diaria/.credentials.json` com o scope `gmail.send` (rodar
  *   `npx tsx scripts/oauth-setup.ts` novamente se o token foi obtido antes
  *   do #4064 — reconsentir é necessário pra um scope novo entrar em vigor).
  *
