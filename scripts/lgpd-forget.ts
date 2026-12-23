@@ -59,6 +59,7 @@ import {
   runKvKitEvents,
   runKvPoll,
   runKvTokens,
+  runMetaPublicos,
   safeError,
   type RemoteCtx,
 } from "./lib/lgpd-remote.ts";
@@ -188,7 +189,8 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
     const effect = STATUS_EFFECT[result.status];
     if (effect.failed) bad++;
     if (effect.manual) manual++;
-    if ((effect.found || result.found) && id !== "registro") found = true;
+    // A Meta aceita o pedido de qualquer hash: não prova que o endereço existe.
+    if ((effect.found || result.found) && id !== "registro" && id !== "meta-publicos") found = true;
     const action = LGPD_STORES.find((s) => s.id === id)?.action;
     log(`[${result.status}] ${id}${action ? ` (${action})` : ""}: ${redactEmails(result.detail)}`);
   };
@@ -234,7 +236,7 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
 
   // Em data/: a espera sobrevive a um reinício e vale em qualquer máquina (sem o caminho no id).
   const cancelReceipt = key ? receiptPath(join(dataDir, "lgpd"), "kitcancel", "", subject.keys, key) : undefined;
-  const ctx: RemoteCtx = { subject, execute, env, pollFetch: deps.pollFetch, cancelReceipt };
+  const ctx: RemoteCtx = { subject, execute, env, pollFetch: deps.pollFetch, cancelReceipt, dataDir };
   const badBeforeRemote = bad;
   const kit = await run("kit-diaria", () => runKit(ctx, "KIT_API_KEY"));
   await run("kit-cursos", () => runKit(ctx, "KIT_CURSOS_API_KEY"));
@@ -244,6 +246,7 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   await run("kv-tokens", () => runKvTokens(ctx));
   await run("kv-poll", () => runKvPoll(ctx));
   await run("kv-formulario", () => runKvForm(ctx));
+  await run("meta-publicos", () => runMetaPublicos(ctx));
 
   // Depois de todo cancelamento no Kit, que dispara o webhook com o e-mail.
   await run("kv-kit-events", () => runKvKitEvents(ctx, kit.status === "ok" || kit.status === "nada", startedAt));

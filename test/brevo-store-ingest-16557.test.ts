@@ -234,11 +234,16 @@ describe("main", () => {
     }
   });
 
-  it("a task do Kit roda a Brevo como último passo, sem bestEffort", () => {
+  it("a task do Kit roda a Brevo depois do Kit, como último ingest, sem bestEffort", () => {
     const task = SCHEDULED_TASKS.find((t) => t.name === "Diaria-Kit-Roster-Ingest")!;
-    const last = task.steps.at(-1)!;
-    assert.equal(last.script, "scripts/diaria-subscribers-ingest-brevo.ts");
-    assert.equal(last.bestEffort, undefined);
+    // #16533: depois dos ingests só vem o passo dos públicos da Meta, que lê o store.
+    assert.deepEqual(
+      task.steps.map((s) => s.key),
+      ["ingest", "webhooks", "ingest-brevo", "meta-publicos"],
+    );
+    const brevo = task.steps.find((s) => s.key === "ingest-brevo")!;
+    assert.equal(brevo.script, "scripts/diaria-subscribers-ingest-brevo.ts");
+    assert.equal(brevo.bestEffort, undefined);
   });
 });
 
