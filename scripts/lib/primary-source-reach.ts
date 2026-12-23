@@ -27,11 +27,12 @@ const SHARED_DOMAINS = new Set([
   "youtu.be",
 ]);
 
-/** Subdomínios que não publicam post da empresa (documentação, investidores, fórum). */
+/** Subdomínios sem post da empresa (documentação, investidores, fórum, lojas e catálogos de terceiros). */
 const NON_POST_SUBDOMAINS = new Set([
   "academy", "careers", "community", "discuss", "docs", "forum", "help",
   "investor", "investors", "ipo", "ir", "learn", "legal", "platform", "shop",
   "status", "store", "support", "webinar",
+  "apps", "books", "catalog", "chat", "forums", "jobs", "marketplace", "music", "podcasts",
 ]);
 
 /** Segmentos que, em qualquer posição do caminho, indicam documentação ou investidores. */
@@ -47,6 +48,9 @@ const FIXED_SECTIONS = new Set([
   "privacy", "product", "products", "programs", "science", "solutions",
   "terms", "webinars",
 ]);
+
+/** Comunicado de resultado financeiro: relações com investidores, mesmo na sala de imprensa. */
+const FINANCIAL_RESULTS = /(^|-)(financial-results|quarterly-results|quarterly-earnings|earnings-(call|results))(-|$)/;
 
 /** Domínios registráveis das fontes `Tipo=Primária` do seed, sem os compartilhados. */
 export function primaryOfficialDomains(entries: SourcePrefixEntry[]): Set<string> {
@@ -74,11 +78,17 @@ export function looksLikeOfficialPost(url: string): boolean {
   // Prefixo de idioma (`/br/news/…`, `/pt-BR/index/…`).
   if (segments.length > 1 && /^[a-z]{2}(-[a-z0-9]{2,3})?$/.test(segments[0])) segments.shift();
   if (segments.length === 0) return false;
-  if (segments.some((s) => NON_POST_ANYWHERE.has(s))) return false;
-  if (segments.length === 1) return segments[0].split("-").length >= 3;
+  if (segments.some((s) => NON_POST_ANYWHERE.has(s) || FINANCIAL_RESULTS.test(s))) return false;
+  // Página de usuário (`replit.com/@nome/…`) e fluxo publicado por terceiro.
+  if (/^(@|%40)/.test(segments[0])) return false;
+  if (host === "n8n.io" && segments[0] === "workflows") return false;
+  // No site principal da Apple, só a sala de imprensa publica post; o resto é produto.
+  // `newsroom` pode vir depois de um prefixo de região (`/chde/newsroom/…`).
+  if (host === "apple.com" && !segments.slice(0, 2).some((s, i) => s === "newsroom" && segments.length > i + 1)) return false;
   // História de cliente é post, mesmo sob a seção comercial.
   if (segments[0] === "business" && segments[1] === "customer-stories") return segments.length > 2;
-  return !FIXED_SECTIONS.has(segments[0]);
+  if (FIXED_SECTIONS.has(segments[0])) return false;
+  return segments.length > 1 || segments[0].split("-").length >= 3;
 }
 
 /**
