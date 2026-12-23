@@ -67,6 +67,7 @@ import {
   type FormSigRejection,
 } from "../../../scripts/lib/onboarding-form-link-sig.ts";
 import { collectFormFields, FORM_DRAFT_ROUTE, renderErrorHtml, renderFormHtml, renderInvalidLinkHtml, renderThanksHtml } from "./render.ts";
+import { logRequestWithoutIdentity } from "../../../scripts/lib/shared/identity-request.ts"; // #16371
 import { renderCuradoriaRobotsTxt } from "../../../scripts/lib/shared/robots-txt.ts"; // #10809
 
 /**
@@ -100,7 +101,8 @@ export interface Env {
 }
 
 function html(body: string, status = 200): Response {
-  return new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
+  // #16371: o link traz e-mail e assinatura na URL; nada disso sai no Referer.
+  return new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8", "referrer-policy": "no-referrer" } });
 }
 
 function notConfigured(what: string): Response {
@@ -164,6 +166,8 @@ import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 export default withPageUsage("formulario", {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    // #16371: no lugar do log de invocação, desligado no wrangler.toml.
+    logRequestWithoutIdentity("formulario_request", request);
     // #10809: antes do check de KV — robots.txt não depende de configuração.
     if (request.method === "GET" && url.pathname === "/robots.txt") {
       return new Response(ROBOTS_TXT, {

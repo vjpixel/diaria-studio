@@ -38,6 +38,7 @@ on:
       - 'scripts/lib/shared/kit-signup-origin.ts'
       - 'scripts/lib/shared/meta-graph.ts' # #14124
       - 'scripts/lib/shared/page-usage.ts'
+      - 'scripts/lib/shared/redact-pii.ts' # #16371
   workflow_dispatch:
 
 concurrency:

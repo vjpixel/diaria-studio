@@ -657,7 +657,7 @@ export async function resolveLeaderboardNicknameForm(
     // email entre votePageHtml (quem assina) e esta função (quem verifica)
     // ficaria invisível em produção — "a CTA parou de aparecer" sem nenhum
     // log pra correlacionar.
-    console.error(JSON.stringify({ event: "leaderboard_nickname_form_invalid_sig", email }));
+    console.error(JSON.stringify({ event: "leaderboard_nickname_form_invalid_sig", email_domain: email.split("@")[1] ?? "unknown" }));
     return null;
   }
 
@@ -680,7 +680,7 @@ export async function resolveLeaderboardNicknameForm(
     if (!score || score.nickname) return null; // sem voto registrado (mesmo após o retry), ou já tem nickname
     return { email, sig };
   } catch (e) {
-    console.error(JSON.stringify({ event: "leaderboard_nickname_form_kv_error", email, error: String(e) }));
+    console.error(JSON.stringify({ event: "leaderboard_nickname_form_kv_error", email_domain: email.split("@")[1] ?? "unknown", error: String(e) }));
     return null;
   }
 }

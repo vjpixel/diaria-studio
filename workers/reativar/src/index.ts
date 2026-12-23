@@ -357,7 +357,7 @@ export async function checkNativeUnsubscribePending(
     const body = (await res.json().catch(() => null)) as { emailBlacklisted?: boolean } | null;
     return body?.emailBlacklisted === true ? { status: "confirmed_pending" } : { status: "confirmed_not_pending" };
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_brevo_guard_failed", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_brevo_guard_failed", error: redactPii(String(e)) }));
     await incrementReativarAlarmCounter(env.REATIVAR_ALARM, REATIVAR_ALARM_COUNTER_KEYS.networkError);
     return { status: "unknown", reason: "network_error" }; // fail-open — ver cabeçalho do módulo
   }
@@ -477,7 +477,7 @@ export async function activateSubscription(
       try {
         body = (await getRes.json()) as { data?: { id?: string; status?: string } };
       } catch (e) {
-        console.error(JSON.stringify({ event: "reativar_response_parse_failed", step: "get", status: getRes.status, error: String(e) }));
+        console.error(JSON.stringify({ event: "reativar_response_parse_failed", step: "get", status: getRes.status, error: redactPii(String(e)) }));
         return { ok: false, status: 502, reason: "beehiiv_error" };
       }
       existing = body?.data?.id ? { id: body.data.id, status: body.data.status ?? "" } : null;
@@ -487,7 +487,7 @@ export async function activateSubscription(
       );
     }
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_fetch_failed", step: "get", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_fetch_failed", step: "get", error: redactPii(String(e)) }));
     return { ok: false, status: 502, reason: "beehiiv_error" };
   }
 
@@ -522,7 +522,7 @@ export async function activateSubscription(
         return { ok: false, status: delRes.status, reason: "beehiiv_error" };
       }
     } catch (e) {
-      console.error(JSON.stringify({ event: "reativar_fetch_failed", step: "delete", error: String(e) }));
+      console.error(JSON.stringify({ event: "reativar_fetch_failed", step: "delete", error: redactPii(String(e)) }));
       return { ok: false, status: 502, reason: "beehiiv_error" };
     }
   }
@@ -565,7 +565,7 @@ export async function activateSubscription(
       signal: AbortSignal.timeout(ACTIVATE_FETCH_TIMEOUT_MS),
     });
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_fetch_failed", step: "create", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_fetch_failed", step: "create", error: redactPii(String(e)) }));
     return { ok: false, status: 502, reason: "beehiiv_error" };
   }
   if (!res.ok) {
@@ -578,7 +578,7 @@ export async function activateSubscription(
     const body = (await res.json()) as { data?: { status?: string } };
     beehiivStatus = body.data?.status ?? null;
   } catch (e) {
-    console.warn(JSON.stringify({ event: "reativar_response_parse_failed", step: "create", status: res.status, error: String(e) }));
+    console.warn(JSON.stringify({ event: "reativar_response_parse_failed", step: "create", status: res.status, error: redactPii(String(e)) }));
   }
 
   // Estado transitório — 1 retry curto antes de aceitar como resultado final
@@ -602,7 +602,7 @@ export async function activateSubscription(
         console.warn(JSON.stringify({ event: "reativar_recheck_non_2xx", status: recheck.status }));
       }
     } catch (e) {
-      console.warn(JSON.stringify({ event: "reativar_recheck_failed", error: String(e) }));
+      console.warn(JSON.stringify({ event: "reativar_recheck_failed", error: redactPii(String(e)) }));
     }
   }
 
@@ -718,7 +718,7 @@ export async function activateSubscriptionKit(
       // nome errado) nos logs.
       const getBodyText = await getRes.text().catch(() => "<unreadable>");
       console.error(
-        JSON.stringify({ event: "reativar_kit_non_2xx", step: "get", status: getRes.status, body: getBodyText.slice(0, 500) }),
+        JSON.stringify({ event: "reativar_kit_non_2xx", step: "get", status: getRes.status, body: redactPii(getBodyText).slice(0, 500) }),
       );
       return { ok: false, status: getRes.status, reason: "beehiiv_error" };
     }
@@ -766,7 +766,7 @@ export async function activateSubscriptionKit(
       return { ok: true, status: 200, beehiivStatus: "active", alreadyActive: true };
     }
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "get", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "get", error: redactPii(String(e)) }));
     return { ok: false, status: 502, reason: "beehiiv_error" };
   }
 
@@ -884,7 +884,7 @@ export async function activateSubscriptionKit(
       signal: AbortSignal.timeout(ACTIVATE_FETCH_TIMEOUT_MS),
     });
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "create", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "create", error: redactPii(String(e)) }));
     return { ok: false, status: 502, reason: "beehiiv_error" };
   }
   if (!res.ok) {
@@ -892,7 +892,7 @@ export async function activateSubscriptionKit(
     // de só o status.
     const bodyText = await res.text().catch(() => "<unreadable>");
     console.error(
-      JSON.stringify({ event: "reativar_kit_non_2xx", step: "create", status: res.status, body: bodyText.slice(0, 500) }),
+      JSON.stringify({ event: "reativar_kit_non_2xx", step: "create", status: res.status, body: redactPii(bodyText).slice(0, 500) }),
     );
     return { ok: false, status: res.status, reason: "beehiiv_error" };
   }
@@ -911,7 +911,7 @@ export async function activateSubscriptionKit(
         referrer: `https://reativar.diar.ia.br/?utm_source=${encodeURIComponent(BREVO_DIARIA_REATIVAR_CLIQUE_UTM.source)}&utm_medium=${encodeURIComponent(BREVO_DIARIA_REATIVAR_CLIQUE_UTM.medium)}&utm_campaign=${encodeURIComponent(BREVO_DIARIA_REATIVAR_CLIQUE_UTM.campaign)}`,
         fetchImpl,
         timeoutMs: ACTIVATE_FETCH_TIMEOUT_MS,
-        log: (m) => console.error(JSON.stringify({ event: "reativar_kit_doi_link_failed", detail: m })),
+        log: (m) => console.error(JSON.stringify({ event: "reativar_kit_doi_link_failed", detail: redactPii(m) })),
       });
     } else {
       console.error(
@@ -964,7 +964,7 @@ export async function readKitSubscriberFields(
     if (!r.ok) {
       const t = await r.text().catch(() => "<unreadable>");
       console.error(
-        JSON.stringify({ event: "reativar_kit_non_2xx", step: "get_fields", status: r.status, body: t.slice(0, 300) }),
+        JSON.stringify({ event: "reativar_kit_non_2xx", step: "get_fields", status: r.status, body: redactPii(t).slice(0, 300) }),
       );
       return null;
     }
@@ -973,7 +973,7 @@ export async function readKitSubscriberFields(
     try {
       j = JSON.parse(text);
     } catch {
-      console.error(JSON.stringify({ event: "reativar_kit_origem_sem_fields", motivo: "json_invalido", body: text.slice(0, 300) }));
+      console.error(JSON.stringify({ event: "reativar_kit_origem_sem_fields", motivo: "json_invalido", body: redactPii(text).slice(0, 300) }));
       return null;
     }
     const f = j?.subscriber?.fields;
@@ -990,7 +990,7 @@ export async function readKitSubscriberFields(
     }
     return f;
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "get_fields", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "get_fields", error: redactPii(String(e)) }));
     return null;
   }
 }
@@ -1062,7 +1062,7 @@ async function promoteKitWithToken(
       });
       if (!link.ok) {
         const t = await link.text().catch(() => "<unreadable>");
-        console.error(JSON.stringify({ event: "reativar_kit_token_promote_failed", status: link.status, body: t.slice(0, 300) }));
+        console.error(JSON.stringify({ event: "reativar_kit_token_promote_failed", status: link.status, body: redactPii(t).slice(0, 300) }));
       }
       state = await readState();
     }
@@ -1080,14 +1080,14 @@ async function promoteKitWithToken(
         referrer: "https://reativar.diar.ia.br/?via=token-fallback",
         fetchImpl,
         timeoutMs: ACTIVATE_FETCH_TIMEOUT_MS,
-        log: (m) => console.error(JSON.stringify({ event: "reativar_kit_doi_link_failed", detail: m })),
+        log: (m) => console.error(JSON.stringify({ event: "reativar_kit_doi_link_failed", detail: redactPii(m) })),
       });
     } else if (state !== "active") {
       console.error(JSON.stringify({ event: "reativar_kit_token_nao_ativou", state }));
     }
     return { ok: true, status: 200, beehiivStatus: state };
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "token_promote", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "token_promote", error: redactPii(String(e)) }));
     return { ok: false, status: 502, reason: "beehiiv_error" };
   }
 }
@@ -1239,7 +1239,7 @@ export async function unlinkReativarFromBrevoList(
     // Falha REAL da Brevo (HTTP não-2xx ou exceção de rede) — console.error,
     // mesmo padrão de `reativar_beehiiv_non_2xx`/`reativar_fetch_failed`
     // acima. NUNCA propaga: a ativação Beehiiv já aconteceu e não é revertida.
-    console.error(JSON.stringify({ event: "reativar_brevo_unlink_failed", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_brevo_unlink_failed", error: redactPii(String(e)) }));
   }
 }
 
@@ -1248,7 +1248,12 @@ export async function unlinkReativarFromBrevoList(
 function htmlResponse(html: string, status: number): Response {
   return new Response(html, {
     status,
-    headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "no-store, no-cache, must-revalidate" },
+    headers: {
+      "Content-Type": "text/html;charset=utf-8",
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+      // #16371: o link traz e-mail e token na URL; nada disso sai no Referer.
+      "Referrer-Policy": "no-referrer",
+    },
   });
 }
 
@@ -1289,6 +1294,7 @@ function confirmadoRedirectResponse(): Response {
     headers: {
       Location: CONFIRMADO_REDIRECT_URL,
       "Cache-Control": "no-store, no-cache, must-revalidate",
+      "Referrer-Policy": "no-referrer",
     },
   });
 }
@@ -1491,7 +1497,7 @@ async function checkTokenlessLimit(request: Request, env: Env): Promise<"allowed
     const global = await checkKvRateLimit(kv, `rl:reativar:global:${hora}`, TOKENLESS_GLOBAL_LIMIT, TOKENLESS_WINDOW_SEC);
     return global.allowed ? "allowed" : "limited";
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_rate_limit_indisponivel", motivo: "erro_kv", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_rate_limit_indisponivel", motivo: "erro_kv", error: redactPii(String(e)) }));
     return "unavailable";
   }
 }
@@ -1520,7 +1526,7 @@ export async function isInBrevoPendingList(env: Env, email: string, fetchImpl: t
     const body = (await res.json()) as { listIds?: number[] };
     return Array.isArray(body.listIds) && body.listIds.includes(listId);
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_sem_token_brevo_failed", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_sem_token_brevo_failed", error: redactPii(String(e)) }));
     return false;
   }
 }
@@ -1566,18 +1572,22 @@ export async function handleRequest(
   const trabalho = (async () => {
     if (!(await isInBrevoPendingList(env, parsed.email, fetchImpl))) return;
     await handleConfirm(url, env, fetchImpl, undefined, undefined, request.headers);
-  })().catch((e) => console.error(JSON.stringify({ event: "reativar_sem_token_falhou", error: String(e) })));
+  })().catch((e) => console.error(JSON.stringify({ event: "reativar_sem_token_falhou", error: redactPii(String(e)) })));
   if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(trabalho);
   else await trabalho;
   return htmlResponse(renderPedidoRecebidoPage(), 200);
 }
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+import { logRequestWithoutIdentity } from "../../../scripts/lib/shared/identity-request.ts";
+import { redactPii } from "../../../scripts/lib/shared/redact-pii.ts";
 export default withPageUsage("reativar", {
   // #5504 hotfix: `ctx` (ExecutionContext) OPCIONAL — 3º parâmetro padrão do
   // runtime Workers, threadeado até `handleConfirm` pra habilitar
   // `ctx.waitUntil()` no disparo CAPI sem atrasar a resposta ao usuário.
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+    // #16371: no lugar do log de invocação, desligado no wrangler.toml.
+    logRequestWithoutIdentity("reativar_request", request);
     return handleRequest(request, env, fetch, ctx);
   },
 });

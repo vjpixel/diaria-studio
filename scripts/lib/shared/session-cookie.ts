@@ -15,8 +15,15 @@
  *
  * Payload do cookie: `{email}|{expiryEpochSeconds}|{hmacHex}` — texto simples
  * separado por `|` (não JSON: menor, e email/expiry nunca contêm `|`).
- * `hmacHex` cobre `{email}|{expiryEpochSeconds}` — adulterar qualquer um dos
- * dois campos invalida a assinatura.
+ * `hmacHex` cobre `sess:v2:{contexto}:{email}|{expiryEpochSeconds}` (#16374) —
+ * adulterar e-mail ou validade invalida a assinatura, e um cookie emitido por
+ * um Worker não vale em outro mesmo com o mesmo segredo. O contexto não vai no
+ * valor do cookie: quem verifica informa o seu.
+ *
+ * Cookies no formato anterior (assinatura sobre `{email}|{expiry}`, sem
+ * contexto) seguem aceitos até `LEGACY_SESSION_COOKIE_ACCEPT_UNTIL`, marcados
+ * com `legacy: true` para o consumidor poder rebaixá-los (o `poll` trata como
+ * `pending`). Depois dessa data são recusados.
  */
 
 async function hmacSign(secret: string, message: string): Promise<string> {
@@ -42,8 +49,23 @@ async function hmacVerify(secret: string, message: string, sig: string): Promise
   return diff === 0;
 }
 
+/** Para quem a sessão vale. Entra no material assinado (#16374). */
+export type SessionContext = "cursos" | "artigos" | "poll-web";
+
+/** Fim da janela do formato sem contexto (#16374): 31 dias depois da mudança,
+ * acima dos 30 dias de validade de qualquer sessão emitida antes dela. */
+export const LEGACY_SESSION_COOKIE_ACCEPT_UNTIL = "2027-01-23T00:00:00Z";
+
+/** Prefixo do material assinado v2. Nenhum e-mail começa assim: no formato
+ * antigo é recusado, para uma assinatura v2 nunca passar por antiga. */
+const CONTEXT_PREFIX = "sess:";
+
+function contextMessage(context: SessionContext, body: string): string {
+  return `${CONTEXT_PREFIX}v2:${context}:${body}`;
+}
+
 export type SessionVerifyResult =
-  | { ok: true; email: string }
+  | { ok: true; email: string; legacy: boolean }
   | { ok: false; reason: "malformed" | "bad_signature" | "expired" };
 
 /** `|` no e-mail quebraria o parse — nunca deveria acontecer (e-mail válido
@@ -53,11 +75,12 @@ function hasUnsafeChars(email: string): boolean {
 }
 
 /**
- * Assina `{email, expiresAt}` → valor de cookie opaco. `now` injetável pra
+ * Assina `{email, expiresAt}` para `context` → valor de cookie opaco. `now` injetável pra
  * teste (default: relógio real).
  */
 export async function signSessionCookie(
   secret: string,
+  context: SessionContext,
   email: string,
   ttlSec: number,
   now: () => number = () => Date.now(),
@@ -65,7 +88,7 @@ export async function signSessionCookie(
   if (hasUnsafeChars(email)) throw new Error("email contém caractere reservado do cookie");
   const expiresAt = Math.floor(now() / 1000) + Math.floor(ttlSec);
   const message = `${email}|${expiresAt}`;
-  const sig = await hmacSign(secret, message);
+  const sig = await hmacSign(secret, contextMessage(context, message));
   return `${message}|${sig}`;
 }
 
@@ -76,6 +99,7 @@ export async function signSessionCookie(
  */
 export async function verifySessionCookie(
   secret: string,
+  context: SessionContext,
   cookieValue: string,
   now: () => number = () => Date.now(),
 ): Promise<SessionVerifyResult> {
@@ -86,11 +110,17 @@ export async function verifySessionCookie(
   if (!email || !Number.isFinite(expiresAt)) return { ok: false, reason: "malformed" };
 
   const message = `${email}|${expiresAt}`;
-  const valid = await hmacVerify(secret, message, sig);
-  if (!valid) return { ok: false, reason: "bad_signature" };
+  let legacy = false;
+  if (!(await hmacVerify(secret, contextMessage(context, message), sig))) {
+    legacy =
+      now() < Date.parse(LEGACY_SESSION_COOKIE_ACCEPT_UNTIL) &&
+      !email.startsWith(CONTEXT_PREFIX) &&
+      (await hmacVerify(secret, message, sig));
+    if (!legacy) return { ok: false, reason: "bad_signature" };
+  }
 
   if (Math.floor(now() / 1000) >= expiresAt) return { ok: false, reason: "expired" };
-  return { ok: true, email };
+  return { ok: true, email, legacy };
 }
 
 /**

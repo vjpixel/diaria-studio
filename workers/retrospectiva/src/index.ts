@@ -700,33 +700,40 @@ export async function handleGet(request: Request, env: Env, fetchImpl: typeof fe
 }
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+import { hardenIdentityResponse, logRequestWithoutIdentity } from "../../../scripts/lib/shared/identity-request.ts";
 export default withPageUsage("retrospectiva", {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-
-    // Hosts legados: 301 pro path novo, preservando a query (UTM). Antes de
-    // qualquer outra coisa — inclusive de `/robots.txt`, que no host antigo
-    // deve apontar pro canônico.
-    if (url.host === LEGACY_ANUAL_HOST || url.host === LEGACY_MENSAL_HOST) {
-      const novo = legacyRedirectPath(url.host, url.pathname, url.search);
-      return Response.redirect(`${RETROSPECTIVA_HOST}${novo ?? "/"}`, 301);
-    }
-
-    const redirect = resolveWorkersDevRedirect(request.url, new URL(RETROSPECTIVA_HOST).host, request.method);
-    if (redirect.shouldRedirect) {
-      return Response.redirect(redirect.location, redirect.status);
-    }
-
-    if (request.method !== "GET") {
-      return new Response(
-        JSON.stringify({ error: "method not allowed", allowed: ["GET"] }),
-        { status: 405, headers: { "Content-Type": "application/json" } },
-      );
-    }
-    if (url.pathname === "/sitemap.xml") return sitemapResponse();
-    if (url.pathname === "/robots.txt") return robotsResponse();
-    return handleGet(request, env);
+    // #16371: no lugar do log de invocação, desligado no wrangler.toml.
+    logRequestWithoutIdentity("retrospectiva_request", request);
+    return hardenIdentityResponse(request, await routeRequest(request, env), [APOIO_GATE_TOKEN_QUERY_PARAM]);
   },
 });
+
+async function routeRequest(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+
+  // Hosts legados: 301 pro path novo, preservando a query (UTM). Antes de
+  // qualquer outra coisa — inclusive de `/robots.txt`, que no host antigo
+  // deve apontar pro canônico.
+  if (url.host === LEGACY_ANUAL_HOST || url.host === LEGACY_MENSAL_HOST) {
+    const novo = legacyRedirectPath(url.host, url.pathname, url.search);
+    return Response.redirect(`${RETROSPECTIVA_HOST}${novo ?? "/"}`, 301);
+  }
+
+  const redirect = resolveWorkersDevRedirect(request.url, new URL(RETROSPECTIVA_HOST).host, request.method);
+  if (redirect.shouldRedirect) {
+    return Response.redirect(redirect.location, redirect.status);
+  }
+
+  if (request.method !== "GET") {
+    return new Response(
+      JSON.stringify({ error: "method not allowed", allowed: ["GET"] }),
+      { status: 405, headers: { "Content-Type": "application/json" } },
+    );
+  }
+  if (url.pathname === "/sitemap.xml") return sitemapResponse();
+  if (url.pathname === "/robots.txt") return robotsResponse();
+  return handleGet(request, env);
+}
 
 export { normalizeEmail };

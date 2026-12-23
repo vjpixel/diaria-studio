@@ -125,10 +125,9 @@ export const WEB_SESSION_TTL_SEC = 30 * 24 * 60 * 60;
  * o prefixo nunca colide com um e-mail real e não precisa de campo extra no
  * payload de `signSessionCookie` (que é genérico/compartilhado com
  * `workers/cursos`, #4052 — não convém acoplar um conceito exclusivo do
- * brand `web` ali). Cookies emitidos ANTES do #4121 nunca têm o prefixo —
- * `readWebSession` trata ausência como `confirmed` (decisão do editor: a
- * janela de exposição já passou, e tratar como `confirmed` mantém quem já
- * cadastrou funcionando sem exigir novo login).
+ * brand `web` ali). Sem o prefixo, a sessão é `confirmed`, exceto o cookie no
+ * formato sem contexto (#16374), que vale só como `pending` até a janela
+ * fechar (`LEGACY_SESSION_COOKIE_ACCEPT_UNTIL`).
  */
 export type WebSessionState = "pending" | "confirmed";
 const PENDING_PREFIX = "pending:";
@@ -139,7 +138,7 @@ export async function issueWebSessionCookie(
   state: WebSessionState,
 ): Promise<string> {
   const payload = state === "pending" ? `${PENDING_PREFIX}${email}` : email;
-  const value = await signSessionCookie(secret, payload, WEB_SESSION_TTL_SEC);
+  const value = await signSessionCookie(secret, "poll-web", payload, WEB_SESSION_TTL_SEC);
   return buildSetCookieHeader(WEB_SESSION_COOKIE, value, WEB_SESSION_TTL_SEC);
 }
 
@@ -178,12 +177,14 @@ export async function readWebSession(
   if (!secret) return null;
   const raw = parseCookieHeader(cookieHeader, WEB_SESSION_COOKIE);
   if (!raw) return null;
-  const result = await verifySessionCookie(secret, raw);
+  const result = await verifySessionCookie(secret, "poll-web", raw);
   if (!result.ok) return null;
   if (result.email.startsWith(PENDING_PREFIX)) {
     return { email: result.email.slice(PENDING_PREFIX.length), pending: true };
   }
-  return { email: result.email, pending: false };
+  // #16374: assinatura sem contexto pode ter saído de outro Worker com o mesmo
+  // segredo — libera o jogo, mas não vale como prova de posse.
+  return { email: result.email, pending: result.legacy };
 }
 
 /**

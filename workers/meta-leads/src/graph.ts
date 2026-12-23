@@ -6,7 +6,7 @@
  * interessam ao cadastro no Kit (e-mail, nome).
  */
 
-import { redactPii } from "./redact.ts";
+import { redactPii } from "../../../scripts/lib/shared/redact-pii.ts";
 import { META_ADS_GRAPH_VERSION } from "../../../scripts/lib/shared/meta-graph.ts"; // #14124
 
 export const DEFAULT_GRAPH_API_VERSION = META_ADS_GRAPH_VERSION;
