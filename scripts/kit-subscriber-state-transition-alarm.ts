@@ -151,7 +151,7 @@ function persistSnapshot(current: readonly KitSubscriberSummary[]): void {
   // `address`/`apoioNivel` entraram junto com a detecção de desaparecimento:
   // quem sumiu não está no snapshot ATUAL, então o anterior é a única fonte
   // que sobra pra dizer QUEM sumiu. Antes disso guardar só `{id, state}` era
-  // o mínimo suficiente; agora seria o alarme dizendo "o id 4264399626
+  // o mínimo suficiente; agora seria o alarme dizendo "o id 4000000001
   // sumiu", que nenhum humano consegue acionar.
   const entries: KitStateTransitionSnapshotEntry[] = current.map((s) => ({
     id: s.id,

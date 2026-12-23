@@ -147,11 +147,11 @@ const MONTHLY_BOX = `Para esta edição, eu enviei 1 e a Diar.ia achou 2.
 
 **🎉 Sorteio
 
-🥇 jorgemartinsfilho
+🥇 fulanodetalexemplo
 
 **Os campeões do É IA?:**
 
-🥈 Bruna Quevedo**
+🥈 Fulana Exemplo**
 
 ---
 
@@ -165,10 +165,10 @@ describe("box campeões/sorteio (#260701)", () => {
   it("extractIntroCallout greedy captura sub-linhas **bold** internas", () => {
     const cta = extractIntroCallout(MONTHLY_BOX);
     assert.ok(cta);
-    // capturou até o último **$ (após 'Bruna Quevedo'), preservando o **Os campeões** interno
+    // capturou até o último **$ (após 'Fulana Exemplo'), preservando o **Os campeões** interno
     assert.match(cta!, /^🎉 Sorteio/);
     assert.match(cta!, /\*\*Os campeões do É IA\?:\*\*/);
-    assert.match(cta!, /🥈 Bruna Quevedo$/);
+    assert.match(cta!, /🥈 Fulana Exemplo$/);
   });
 
   it("titleStyle='body' usa serif 16px (não serif 26px) no título", () => {
@@ -203,7 +203,7 @@ describe("box campeões/sorteio (#260701)", () => {
 
   it("parágrafo inteiramente **bold** vira sub-cabeçalho (titleStyle='body')", () => {
     const html = renderIntroCallout(
-      "🎉 Sorteio\n\ntexto do sorteio.\n\n**Os campeões do É IA?:**\n\n🥇 jorgemartinsfilho",
+      "🎉 Sorteio\n\ntexto do sorteio.\n\n**Os campeões do É IA?:**\n\n🥇 fulanodetalexemplo",
       "body",
     );
     // 'Os campeões' renderiza sem os ** (negrito via sub-header), peso 600

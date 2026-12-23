@@ -13,7 +13,7 @@ import { checkAgradecimentoHardcoded } from "../agradecimento-hardcoded.ts";
 // Modo --check agradecimento-hardcoded (#4359) — `agradecimento-apoiadores.md`
 // deveria voltar ao placeholder `{apoiadores}` a cada edição; um nome
 // hardcoded persistindo por 2+ edições passou em silêncio (caso real:
-// "Mônica Herculano", 260729-260731). Diferente dos outros checks, este
+// "Antônia Exemplo", 260729-260731). Diferente dos outros checks, este
 // lê o SNIPPET diretamente (`--snippet`, default
 // `data/snippets/agradecimento-apoiadores.md` — #5227, migrado de
 // `context/snippets/`), não o `02-reviewed.md`.

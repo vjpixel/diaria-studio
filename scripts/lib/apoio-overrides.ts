@@ -1,6 +1,6 @@
 /**
  * scripts/lib/apoio-overrides.ts (#8820, mecanismo — falta o e-mail real p/
- * ativar a entrada da Bruna Quevedo, ver issue)
+ * ativar a entrada da Fulana Exemplo, ver issue)
  *
  * Override manual de nível de apoio, lido de `data/apoio-overrides.json`
  * (`[{ email, nivel, motivo, desde }]`, #8820/#8863 — movido de
@@ -20,7 +20,7 @@
  * (`computeDesiredApoioLevels` em `lib/apoio-nivel-sync.ts`) — não existe
  * camada de override, então um valor editado à mão direto no Kit é
  * sobrescrito no próximo `--push`. O pedido original (#8820): fixar
- * manualmente que uma pessoa específica (ex: Bruna Quevedo) é de um
+ * manualmente que uma pessoa específica (ex: Fulana Exemplo) é de um
  * determinado nível, independente do que o apoia.se reporta — porque o
  * apoio dela não passa (ou não passa ainda) pelo apoia.se.
  *

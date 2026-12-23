@@ -46,7 +46,7 @@ indisponível.
 ### stage-0-raffle-example
 
 Exemplo real do funcionamento de "1 número novo por acerto/edição, não 1
-número fixo por pessoa por ciclo": um leitor (Joshu) acertou o erro
+número fixo por pessoa por ciclo": um leitor (Beltrano) acertou o erro
 intencional em duas edições do mesmo ciclo — 260709 (recebeu o nº2) e
 260716 (recebeu o nº3) — resultando em dois números de sorteio, não um
 único reaproveitado.
@@ -193,7 +193,7 @@ Motivou o lint warn-only `snippet-staleness` (#4076).
 ### stage-4-agradecimento-hardcoded-caso-real
 
 Caso real: o placeholder `{apoiadores}` de `agradecimento-apoiadores.md`
-foi trocado por um nome real ("Mônica Herculano") e sobreviveu de 260729 a
+foi trocado por um nome real ("Antônia Exemplo", nome fictício aqui) e sobreviveu de 260729 a
 260731 sem nenhum aviso — motivou o lint irmão `agradecimento-hardcoded`
 (#4359).
 

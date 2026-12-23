@@ -645,7 +645,7 @@ describe("clarice-envio-guard (#5026)", () => {
       const unrecognisedIpError = () =>
         new Error(
           'Brevo API PUT /emailCampaigns/178/status falhou (401): {"message":"We have detected you are using an ' +
-            'unrecognised IP address 2804:1b3:a941:cb3a:9a28:a6ff:fe0c:1af7. If you performed this action make sure ' +
+            'unrecognised IP address 2001:db8:aaaa:bbbb:cccc:dddd:eeee:1111. If you performed this action make sure ' +
             'to add the new IP address in this link: https://app.brevo.com/security/authorised_ips","code":"unauthorized"}',
         );
       const r = await runEnvioGuard(
@@ -659,7 +659,7 @@ describe("clarice-envio-guard (#5026)", () => {
       assert.equal(r.reportId, "envio-260812-guard-prereq-fallback-cancelamento-incompleto-ip-bloqueado");
       assert.match(r.reportMarkdown, /BLOQUEIO DE ALLOWLIST DE IP/);
       assert.match(r.reportMarkdown, /CAMPANHA PODE DISPARAR SEM O FREIO/);
-      assert.match(r.reportMarkdown, /2804:1b3:a941:cb3a:9a28:a6ff:fe0c:1af7/);
+      assert.match(r.reportMarkdown, /2001:db8:aaaa:bbbb:cccc:dddd:eeee:1111/);
       rmSync(root, { recursive: true, force: true });
     });
 
