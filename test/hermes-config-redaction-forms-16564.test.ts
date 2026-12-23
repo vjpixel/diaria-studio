@@ -94,6 +94,7 @@ describe("cópia redigida: formas de segredo (#16564)", () => {
     gone(`pwd: ${V}\n`);
     gone(`pwd: /${V}\n`);
     gone(`pass: /home/${V}\n`);
+    gone(`db_pwd: /home/${V}\n`);
   });
 
   it("config comum segue legível", () => {

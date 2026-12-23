@@ -91,6 +91,16 @@ describe("#16425: pre-push", () => {
       });
     }
   });
+  it("#16623: endereço codificado que o arquivo já tinha não barra de novo", () =>
+    withRepo((r) => {
+      const encoded = EMAIL.replace("@", "=40");
+      r.git("checkout", "-q", "master");
+      r.commit("docs/antigo.eml", encoded);
+      r.publish();
+      r.git("checkout", "-q", "-B", "b");
+      r.commit("docs/antigo.eml", `de novo ${encoded}`);
+      assert.equal(push(r).exit, 0);
+    }));
   it("#16623: decodifica só o que tem forma de endereço", () => {
     assert.equal(decodeEncodedEmails("to=leitor%40example%2Ecom"), "to=leitor@example.com");
     assert.equal(decodeEncodedEmails("leitor=40example=2Ecom"), "leitor@example.com");

@@ -205,7 +205,7 @@ const AUTH_MODE =
   /^(none|off|on|basic|bearer|oauth2?|oauth[_-](external|pkce|device([_-]?code)?)|device[_-]?code|external([_-]process)?|oidc|saml|keyring|keychain|aws[_-]sdk|api[_-]?key|token|auto|jwt|sso|default|required|optional|disabled|enabled)$/i;
 
 /** `pwd` também é diretório de trabalho: caminho absoluto de sistema não é senha. */
-const WORKDIR_NAME = /(?:^|_)pwd$/;
+const WORKDIR_NAME = /^(?:old)?pwd$/;
 const SYSTEM_PATH = /^(?:~|\/(?:home|root|usr|var|opt|etc|tmp|srv|mnt|Users))(?:\/[\w.@-]+)*\/?$/;
 
 /** Sufixo de ambiente ou versão, ignorado no nome (`api_key_prod`, `token_v2`). */

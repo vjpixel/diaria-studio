@@ -198,7 +198,8 @@ function exemptEmails(commit, file, source, cwd, git) {
   for (const parent of parents) {
     // rename com edição: no pai o arquivo está no caminho de origem (#16431)
     const before = read(["show", `${parent}:${file}`]) ?? (source ? read(["show", `${parent}:${source}`]) : null);
-    for (const e of extractEmailsSet(before ?? "")) exempt.add(e);
+    // decodificado como as linhas novas, para o endereço que já existia seguir isento
+    for (const e of extractEmailsSet((before ?? "").split("\n").map(decodeEncodedEmails).join("\n"))) exempt.add(e);
   }
   const structural = addStructuralExemptions(new Map(), [file], commit, cwd, (args) => read(args));
   for (const e of structural.get(file) ?? []) exempt.add(e);
