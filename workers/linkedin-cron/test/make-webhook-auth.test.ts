@@ -5,8 +5,8 @@
  * Make.com (`src/dispatch.ts::fireLinkedIn`, compartilhado entre o cron path
  * (`fire.ts`) e o alarm path (`durable-object.ts`)) — reativa o
  * `authenticationMethod` que o scenario Make ANTERIOR (2270381) já tinha
- * configurado. Migração incremental: `MAKE_WEBHOOK_API_KEY` ausente = POST
- * sai sem o header (comportamento pré-existente), nunca com header vazio.
+ * configurado. #16388: a migração incremental acabou. Sem
+ * `MAKE_WEBHOOK_API_KEY` a entry vai pra DLQ e o webhook não é chamado.
  *
  * Cobertura:
  *   - fireQueueEntry (unit): apiKey presente/ausente, target diaria e pixel
@@ -155,15 +155,17 @@ describe("#3903 fireQueueEntry: header x-make-apikey no POST ao webhook Make", (
     }
   });
 
-  it("apiKey ausente: header x-make-apikey NÃO vai no fetch", async () => {
-    globalThis.fetch = (async (_url: string | Request, init?: RequestInit) => {
-      capturedHeaders = init?.headers;
+  it("apiKey ausente: dlq com motivo e nenhum fetch (#16388)", async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
       return new Response("", { status: 200 });
     }) as typeof fetch;
     try {
-      await fireQueueEntry(mkEntry(), { webhookUrl: "https://make.test/diaria" });
-      const headers = capturedHeaders as Record<string, string>;
-      assert.equal("x-make-apikey" in headers, false);
+      const outcome = await fireQueueEntry(mkEntry(), { webhookUrl: "https://make.test/diaria" });
+      assert.equal(outcome.status, "dlq");
+      assert.match((outcome as { reason: string }).reason, /MAKE_WEBHOOK_API_KEY ausente/);
+      assert.equal(calls, 0);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -228,9 +230,10 @@ describe("#3903 fireDueItems (cron): env.MAKE_WEBHOOK_API_KEY chega no header do
     }
   });
 
-  it("MAKE_WEBHOOK_API_KEY ausente do env → header omitido (comportamento pré-#3903)", async () => {
-    globalThis.fetch = (async (_url: string | Request, init?: RequestInit) => {
-      capturedHeaders = init?.headers;
+  it("MAKE_WEBHOOK_API_KEY ausente do env → entry vai pra DLQ com motivo, sem fetch (#16388)", async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
       return new Response("", { status: 200 });
     }) as typeof fetch;
     const { env, kv } = mkEnv(); // sem MAKE_WEBHOOK_API_KEY
@@ -246,9 +249,10 @@ describe("#3903 fireDueItems (cron): env.MAKE_WEBHOOK_API_KEY chega no header do
     kv.store.set(buildQueueKey(past, "uuid-apikey-absent"), JSON.stringify(entry));
     try {
       const result = await __test__.fireDueItems(env);
-      assert.equal(result.fired, 1);
-      const headers = capturedHeaders as Record<string, string>;
-      assert.equal("x-make-apikey" in headers, false);
+      assert.equal(result.fired, 0);
+      assert.equal(calls, 0);
+      const dlq = [...kv.store].find(([k]) => k.startsWith("dlq:"));
+      assert.match(dlq?.[1] ?? "", /MAKE_WEBHOOK_API_KEY ausente/);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -345,7 +349,7 @@ describe("#3903 alarm(): payload.webhookApiKey chega no header x-make-apikey do 
     }
   });
 
-  it("payload SEM webhookApiKey → header omitido (backward-compat, legacy DO payload)", async () => {
+  it("payload SEM webhookApiKey usa a chave do env do DO (armado antes de a chave existir)", async () => {
     let capturedHeaders: HeadersInit | undefined;
     globalThis.fetch = (async (_url: string | Request, init?: RequestInit) => {
       capturedHeaders = init?.headers;
@@ -353,7 +357,7 @@ describe("#3903 alarm(): payload.webhookApiKey chega no header x-make-apikey do 
     }) as typeof fetch;
 
     const state = new SimpleDOState();
-    const scheduler = new LinkedInScheduler(state as unknown as DurableObjectState);
+    const scheduler = new LinkedInScheduler(state as unknown as DurableObjectState, { MAKE_WEBHOOK_API_KEY: "env-do-key" });
     const payload: DoStoredPayload = {
       key: "queue:test:uuid-alarm-noapikey",
       entry: {
@@ -364,16 +368,13 @@ describe("#3903 alarm(): payload.webhookApiKey chega no header x-make-apikey do 
         created_at: new Date().toISOString(),
       },
       webhookUrl: "https://make.test/diaria",
-      // webhookApiKey OMITIDO de propósito — simula DO armado antes do #3903
     };
     await state.storage.put("payload", payload);
 
     try {
       await scheduler.alarm();
-      const fired = await state.storage.get<boolean>("fired");
-      assert.equal(fired, true);
-      const headers = capturedHeaders as Record<string, string>;
-      assert.equal("x-make-apikey" in headers, false);
+      assert.equal(await state.storage.get<boolean>("fired"), true);
+      assert.equal((capturedHeaders as Record<string, string>)["x-make-apikey"], "env-do-key");
     } finally {
       globalThis.fetch = originalFetch;
     }

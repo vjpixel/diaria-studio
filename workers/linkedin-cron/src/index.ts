@@ -48,7 +48,7 @@ import { verifyDispatchRecord, VIDEO_FALLBACK_PREFIX, type DispatchRecord, type 
  *   POST   /queue       → adiciona item à fila. Auth: header X-Diaria-Token
  *   DELETE /queue/:key  → cleanup — remove entry específica da queue (auth, #1058)
  *   POST   /rearm       → re-arma alarms DO pra items KV legacy (auth, #1168)
- *   GET    /health      → debug — quantos items na fila, próximo agendado
+ *   GET    /health      → status e hora; com X-Diaria-Token, também a fila (#16388)
  *   GET    /list        → debug — lista completa (auth required)
  *   GET    /dlq         → debug — lista dead-letter queue (auth required)
  *   DELETE /dlq/:key    → cleanup — remove entry específica do DLQ (auth required, #894 P2-B)
@@ -1422,7 +1422,11 @@ async function handleEnqueue(request: Request, env: Env): Promise<Response> {
  * (`queue:{uuid}`) que exige get() pra ler scheduled_at — mas só consultamos
  * a primeira key da lista, não o cluster inteiro, então worst case é 1 read.
  */
-async function handleHealth(env: Env): Promise<Response> {
+async function handleHealth(request: Request, env: Env): Promise<Response> {
+  // #16388: anônimo não recebe a fila nem consome leitura de KV. Token errado
+  // cai na mesma resposta (nunca 401: a rota segue servindo de sonda de vida).
+  if (!isAuthorized(request, env)) return json({ status: "ok", server_time: new Date().toISOString() });
+
   const list = await env.LINKEDIN_QUEUE.list({ prefix: "queue:" });
   let nextScheduled: { key: string; scheduled_at: string; destaque: string } | null = null;
 
@@ -1888,7 +1892,7 @@ export default {
       return handleEnqueue(request, await withRefreshedThreadsToken(env));
     }
     if (path === "/health" && request.method === "GET") {
-      return handleHealth(env);
+      return handleHealth(request, env);
     }
     if (path === "/fired" && request.method === "GET") {
       if (!isAuthorized(request, env)) return json({ error: "unauthorized" }, 401);

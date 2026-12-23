@@ -46,6 +46,7 @@ import {
   formDraftKey,
   formResponseKey,
   isAuthorizedResponsesRequest,
+  RESPONSES_TOKEN_MIN_LENGTH,
   parseFormDraft,
   parseFormSubmission,
   planFormResponseWrites,
@@ -112,6 +113,36 @@ function notConfigured(what: string): Response {
 
 function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+/** #16388: teto do corpo de `POST /enviar`. */
+export const FORM_SUBMIT_MAX_BYTES = 64 * 1024;
+
+/** Lê o corpo até `max` bytes; `null` se passar. Para de ler no estouro (o
+ * `content-length` pode faltar ou mentir). */
+async function readBodyCapped(request: Request, max: number): Promise<Uint8Array<ArrayBuffer> | null> {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  if (request.body) {
+    const reader = request.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return out;
 }
 
 /**
@@ -225,9 +256,16 @@ export default withPageUsage("formulario", {
       // Ordem: (1) corpo legível; (2) assinatura do link para o e-mail enviado
       // — antes de QUALQUER validação das respostas, para um POST forjado
       // nunca chegar perto do KV; (3) respostas válidas; (4) gravação.
+      // #16388: teto antes de montar o FormData (e antes da assinatura).
+      const tooLarge = () => html(renderErrorHtml("o envio é grande demais"), 413);
+      const declared = Number(request.headers.get("content-length") ?? "0");
+      if (Number.isFinite(declared) && declared > FORM_SUBMIT_MAX_BYTES) return tooLarge();
       let form: FormData;
       try {
-        form = await request.formData();
+        const body = await readBodyCapped(request, FORM_SUBMIT_MAX_BYTES);
+        if (body === null) return tooLarge();
+        const ctype = request.headers.get("content-type") ?? "";
+        form = await new Request("https://enviar.invalid/", { method: "POST", body, headers: { "content-type": ctype } }).formData();
       } catch (e) {
         console.error(`[onboarding-form] corpo do POST ilegível: ${(e as Error).message}`);
         return html(renderErrorHtml("o envio chegou incompleto"), 400);
@@ -286,6 +324,11 @@ export default withPageUsage("formulario", {
     }
 
     if (request.method === "GET" && url.pathname === "/api/respostas") {
+      // #16388: token curto recusa TODA leitura; o log diz por quê (nunca o valor).
+      if (env.RESPONSES_TOKEN && env.RESPONSES_TOKEN.length < RESPONSES_TOKEN_MIN_LENGTH) {
+        console.error(JSON.stringify({ event: "responses_token_curto", min_length: RESPONSES_TOKEN_MIN_LENGTH }));
+        return new Response(JSON.stringify({ error: "responses_token_too_short", min_length: RESPONSES_TOKEN_MIN_LENGTH }), { status: 503 });
+      }
       if (!isAuthorizedResponsesRequest(request.headers.get("authorization"), env.RESPONSES_TOKEN)) {
         return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
       }

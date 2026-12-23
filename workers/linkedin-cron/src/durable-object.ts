@@ -150,7 +150,7 @@ export class LinkedInScheduler {
    *  #12372 item 2 — `ALERT_WEBHOOK_URL`, pro alerta de fallback do
    *  documento. O runtime passa o env do Worker como 2º argumento; os testes
    *  que constroem o DO só com `state` seguem válidos (alerta vai pro log). */
-  private env: { ALERT_WEBHOOK_URL?: string; LINKEDIN_QUEUE?: KVNamespace };
+  private env: { ALERT_WEBHOOK_URL?: string; LINKEDIN_QUEUE?: KVNamespace; MAKE_WEBHOOK_API_KEY?: string };
 
   constructor(state: DurableObjectState, env?: { ALERT_WEBHOOK_URL?: string; LINKEDIN_QUEUE?: KVNamespace }) {
     this.state = state;
@@ -626,7 +626,8 @@ export class LinkedInScheduler {
     const outcome = await fireQueueEntry(entry, {
       webhookUrl,
       pixelWebhookUrl,
-      apiKey: webhookApiKey,
+      // #16388: payload armado antes de a chave existir usa a do env atual.
+      apiKey: webhookApiKey ?? this.env.MAKE_WEBHOOK_API_KEY,
       instagram,
       instagramVjpixel,
       threads,

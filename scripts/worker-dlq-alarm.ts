@@ -19,6 +19,9 @@
  * `platform.config.json`). Sem credencial ou com o Worker inacessível, sai 1
  * sem tocar issue nenhuma: um alarme que não consegue olhar não pode calar.
  *
+ * #16388: também acusa o teto diário de links mágicos do Worker `poll`
+ * (`lib/magic-link-limit-alarm.ts`, lê o KV com o `wrangler`).
+ *
  * Estado: `data/worker-dlq-alarm/alarm-issues.json`.
  */
 import { dirname, resolve } from "node:path";
@@ -34,6 +37,8 @@ import {
 } from "./lib/alarm-issues.ts";
 import { resolveSocialWorkerToken, resolveSocialWorkerUrlFromRoot } from "./lib/worker-queue-client.ts";
 import { fetchWorkerDlq, fetchWorkerVideoFallbacks } from "./verify-social-worker-dispatch.ts";
+import { wranglerKvGet } from "./lib/poll-kv.ts";
+import { buildMagicLinkLimitFindings } from "./lib/magic-link-limit-alarm.ts";
 import { DLQ_ALARM_LOOKBACK_DAYS, buildDlqAlarmFindings, buildVideoFallbackFindings, type DlqAlarmItem } from "./lib/worker-dlq-alarm.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -91,6 +96,14 @@ async function main(): Promise<number> {
 
   if (fallbacks.length > 0) console.log(`${LOG_PREFIX} ${fallbacks.length} carrossel(éis) com vídeo saíram parados.`);
   findings.push(...fallbacks);
+  // #16388: teto global de links mágicos (KV do Worker `poll`). Mesma regra:
+  // falha de leitura não cala a DLQ, mas a rodada sai 1.
+  try {
+    findings.push(...buildMagicLinkLimitFindings(wranglerKvGet, new Date()));
+  } catch (e) {
+    failed = true;
+    console.error(`${LOG_PREFIX} leitura do teto de links mágicos falhou: ${(e as Error).message}`);
+  }
 
   const state = loadAlarmIssuesState(STATE_PATH);
   if (hasFlag(process.argv, "dry-run")) {

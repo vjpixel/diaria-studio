@@ -472,8 +472,9 @@ export async function probeClariceCortex(apiKey: string, fetchImpl: typeof fetch
   return { reachable: result.ok ? "reachable" : "error", error: result.ok ? null : result.error ?? null };
 }
 
-/** `GET {workerUrl}/health` — sem auth, endpoint público de debug do Worker
- * `diaria-linkedin-cron` (`workers/linkedin-cron/src/index.ts`). */
+/** `GET {workerUrl}/health` — sonda de vida do Worker `diaria-linkedin-cron`
+ * (`workers/linkedin-cron/src/index.ts`). Sem token: só olha o status HTTP
+ * (#16388: a fila só vem com `X-Diaria-Token`, e aqui ela não é usada). */
 export async function probeWorkerHealth(workerUrl: string, fetchImpl: typeof fetch): Promise<ProbeResult> {
   try {
     const res = await fetchImpl(`${workerUrl.replace(/\/+$/, "")}/health`, { signal: AbortSignal.timeout(6000) });

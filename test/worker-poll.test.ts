@@ -1256,9 +1256,8 @@ describe("validação de apelidos (#1758)", () => {
       } as unknown as Env;
       const res = await handleSetName(await setNameUrl("ana@x.com", "Ana"), env);
       assert.equal(res.status, 302);
-      // A única list() remanescente é propagateNicknameByMonth (score-by-month:*,
-      // bounded pelos meses do PRÓPRIO usuário) — não mais o scan O(N-votantes) de score:*.
-      assert.equal(listCalls, 1, "dedup não deveria chamar list() de score:*");
+      // #16388: propagateNicknameByMonth também lê por nome, então nenhuma list().
+      assert.equal(listCalls, 0, "set-name não deve listar prefixo nenhum");
     });
   });
 });

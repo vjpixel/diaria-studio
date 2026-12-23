@@ -1388,9 +1388,12 @@ export function resolveFormResults(url: unknown, publishedAt: unknown): FormResu
   return { url: u, published_at: at };
 }
 
+/** #16388: token de leitura mais curto que isto é recusado (mesmo mínimo do kit-events). */
+export const RESPONSES_TOKEN_MIN_LENGTH = 24;
+
 /** @pure — compara o token do header `Authorization` em tempo constante. */
 export function isAuthorizedResponsesRequest(authHeader: string | null, token: string | undefined): boolean {
-  if (!token) return false;
+  if (!token || token.length < RESPONSES_TOKEN_MIN_LENGTH) return false;
   const expected = `Bearer ${token}`;
   const got = authHeader ?? "";
   if (got.length !== expected.length) return false;

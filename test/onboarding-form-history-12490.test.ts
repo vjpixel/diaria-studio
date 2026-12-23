@@ -151,7 +151,7 @@ describe("#12490 histórico de respostas no Worker", () => {
         return { keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true, cursor: undefined };
       },
     };
-    const env = { ONBOARDING_FORM: ns as unknown as KVNamespace, RESPONSES_TOKEN: "tok", ONBOARDING_FORM_LINK_SECRET: SECRET } as Env;
+    const env = { ONBOARDING_FORM: ns as unknown as KVNamespace, RESPONSES_TOKEN: "token-de-teste-com-24-caracteres-ou-mais", ONBOARDING_FORM_LINK_SECRET: SECRET } as Env;
     const sig = await signFormEmail("a@x.com", SECRET);
     const required = FORM_QUESTIONS.filter((q) => q.required && "options" in q).map((q) => [q.id, (q as { options: readonly string[] }).options[0]!]);
     const res = await worker.fetch(new Request("https://f.example/enviar", { method: "POST", body: new URLSearchParams([["email", "a@x.com"], ["sig", sig], ...required]) }), env);
@@ -161,7 +161,7 @@ describe("#12490 histórico de respostas no Worker", () => {
     assert.ok(kv.has(formHistoryKey("a@x.com", "2026-01-01T00:00:00.000Z")), "a resposta de antes do histórico não se perdeu");
     assert.ok(kv.has(formHistoryKey("a@x.com", latest.submitted_at)));
 
-    const auth = { headers: { authorization: "Bearer tok" } };
+    const auth = { headers: { authorization: "Bearer token-de-teste-com-24-caracteres-ou-mais" } };
     const hist = (await (await worker.fetch(new Request("https://f.example/api/respostas?historico=1", auth), env)).json()) as { responses: FormResponse[] };
     assert.equal(hist.responses.length, 2);
     const cur = (await (await worker.fetch(new Request("https://f.example/api/respostas", auth), env)).json()) as { responses: FormResponse[] };

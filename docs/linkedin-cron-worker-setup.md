@@ -103,10 +103,13 @@ Ou em `platform.config.json` → `publishing.social.linkedin.cloudflare_worker_u
 
 ## Passo 6 — Testar
 
-### 6.1 Health check (sem auth)
+### 6.1 Health check
+
+Sem o header, a resposta traz só `status` e `server_time` (#16388). Os campos da
+fila (`queue_size`, `next_scheduled`) exigem o token:
 
 ```bash
-curl https://diaria-linkedin-cron.diaria.workers.dev/health
+curl -H "X-Diaria-Token: <seu-token>" https://diaria-linkedin-cron.diaria.workers.dev/health
 ```
 
 Saída esperada:
