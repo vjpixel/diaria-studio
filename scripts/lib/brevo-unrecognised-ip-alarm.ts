@@ -129,7 +129,7 @@ export function parseUnrecognisedIpBody(bodyText: string | null | undefined): st
   const match = bodyText.match(UNRECOGNISED_IP_RE);
   if (!match) return null;
   // A classe de caracteres do regex inclui '.' (necessário pra IPv4) e por
-  // isso também casa o ponto final da frase da Brevo ("...1af7. If you
+  // isso também casa o ponto final da frase da Brevo ("...1111. If you
   // performed...") quando o IP é o último token antes da pontuação — um
   // IPv4/IPv6 nunca termina com '.', então remover 1 trailing '.' é sempre
   // seguro (nunca corta um octeto de verdade).

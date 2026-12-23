@@ -94,12 +94,12 @@ describe("runEvaluation — promoção pro Kit checa o estado ANTES do POST (#87
       if (u.includes("api.kit.com/v4/subscribers") && u.includes("email_address=")) {
         // getKitSubscriberByEmail (status=all) — contato já existe, inactive.
         return jsonRes(200, {
-          subscribers: [{ id: 1000000001, email_address: "leitor1948@example.com", state: "inactive", created_at: "2026-09-13T00:00:00.000Z" }],
+          subscribers: [{ id: 4000000001, email_address: "leitor1948@example.com", state: "inactive", created_at: "2026-09-13T00:00:00.000Z" }],
         });
       }
       if (u.includes("api.kit.com") && (init?.method ?? "GET") !== "GET") {
         kitPostCalls++;
-        return jsonRes(200, { subscriber: { id: 1000000001, email_address: "leitor1948@example.com", state: "inactive", created_at: "x" } });
+        return jsonRes(200, { subscriber: { id: 4000000001, email_address: "leitor1948@example.com", state: "inactive", created_at: "x" } });
       }
       return highOpenRateBrevoContactRes();
     }) as typeof fetch;

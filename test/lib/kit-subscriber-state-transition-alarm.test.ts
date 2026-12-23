@@ -154,7 +154,7 @@ describe("toStateTransitionAlarmFindings (#7660)", () => {
   it("corpo da finding distingue cancelled (unsubscribe voluntário) de complained/bounced", () => {
     const [f] = toStateTransitionAlarmFindings([
       {
-        id: 4286599678,
+        id: 4000000002,
         address: "jose@x.com",
         fromState: "active",
         toState: "cancelled",

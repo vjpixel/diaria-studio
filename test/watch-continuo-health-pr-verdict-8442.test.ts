@@ -107,9 +107,9 @@ describe("#8442 — watch-continuo-health.sh: veredito do review mais recente po
         { body: verdictComment("approve", "deadbeef", "run-y") },
       ],
     })}\nJSON\n`;
-    const { stdout, status } = runPrReviewVerdict("9624", gh);
+    const { stdout, status } = runPrReviewVerdict("9001", gh);
     assert.equal(status, 0);
-    assert.equal(stdout.trim(), "#9624  veredito=reject");
+    assert.equal(stdout.trim(), "#9001  veredito=reject");
   });
 
   it("PR sem comments (lista vazia) também vira '(sem review)'", () => {

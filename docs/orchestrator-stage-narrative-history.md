@@ -193,7 +193,7 @@ Motivou o lint warn-only `snippet-staleness` (#4076).
 ### stage-4-agradecimento-hardcoded-caso-real
 
 Caso real: o placeholder `{apoiadores}` de `agradecimento-apoiadores.md`
-foi trocado por um nome real ("Antônia Exemplo") e sobreviveu de 260729 a
+foi trocado por um nome real ("Antônia Exemplo", nome fictício aqui) e sobreviveu de 260729 a
 260731 sem nenhum aviso — motivou o lint irmão `agradecimento-hardcoded`
 (#4359).
 

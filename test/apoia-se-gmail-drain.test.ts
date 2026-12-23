@@ -135,7 +135,7 @@ describe("parseApoioNotificationEmail (#3859)", () => {
   });
 
   it("corpo de PROMESSA (não confirmado) retorna null — parser certo é parsePromessaEmail", () => {
-    const body = "Beltrano <beltrano.teste81@example.com> recém prometeu um apoio de R$10";
+    const body = "Beltrano <beltrano.teste81@example.com> recém prometeu um apoio de R$15";
     assert.equal(parseApoioNotificationEmail(body), null);
   });
 });
@@ -165,20 +165,20 @@ describe("parsePromessaEmail (#3912)", () => {
     assert.deepEqual(parsePromessaEmail(asteriscoDepois), esperado);
   });
 
-  it("caso comprovado 260722: Beltrano — promessa de R$10", () => {
-    const body = "Beltrano <beltrano.teste81@example.com> recém prometeu um apoio de R$10";
+  it("linha de promessa: Beltrano — promessa de R$15", () => {
+    const body = "Beltrano <beltrano.teste81@example.com> recém prometeu um apoio de R$15";
     const parsed = parsePromessaEmail(body);
-    assert.deepEqual(parsed, { name: "Beltrano", email: "beltrano.teste81@example.com", value: 10 });
+    assert.deepEqual(parsed, { name: "Beltrano", email: "beltrano.teste81@example.com", value: 15 });
   });
 
   it("com asteriscos de markdown e pontuação final também casa", () => {
-    const body = "Beltrano <beltrano.teste81@example.com> recém prometeu um apoio de *R$10* !";
+    const body = "Beltrano <beltrano.teste81@example.com> recém prometeu um apoio de *R$15* !";
     const parsed = parsePromessaEmail(body);
-    assert.deepEqual(parsed, { name: "Beltrano", email: "beltrano.teste81@example.com", value: 10 });
+    assert.deepEqual(parsed, { name: "Beltrano", email: "beltrano.teste81@example.com", value: 15 });
   });
 
   it("'recem' sem acento também casa (variação de encoding/template)", () => {
-    const body = "Beltrano <beltrano.teste81@example.com> recem prometeu um apoio de R$10";
+    const body = "Beltrano <beltrano.teste81@example.com> recem prometeu um apoio de R$15";
     const parsed = parsePromessaEmail(body);
     assert.equal(parsed?.name, "Beltrano");
   });
@@ -197,12 +197,12 @@ describe("parsePromessaEmail (#3912)", () => {
     const body = [
       "Você tem uma nova promessa de apoiador! :D",
       "",
-      "Beltrano <beltrano.teste81@example.com> recém prometeu um apoio de R$10",
+      "Beltrano <beltrano.teste81@example.com> recém prometeu um apoio de R$15",
       "",
       "Equipe apoia.se",
     ].join("\n");
     const parsed = parsePromessaEmail(body);
-    assert.deepEqual(parsed, { name: "Beltrano", email: "beltrano.teste81@example.com", value: 10 });
+    assert.deepEqual(parsed, { name: "Beltrano", email: "beltrano.teste81@example.com", value: 15 });
   });
 
   it("corpo de APOIO CONFIRMADO (não promessa) retorna null — parser certo é parseApoioNotificationEmail", () => {
@@ -571,7 +571,7 @@ describe("drainApoiaSeNotifications (#3859)", () => {
               makePlainMessage(
                 "m1",
                 "1752652800000",
-                "Beltrano <beltrano.teste81@example.com> recém prometeu um apoio de R$10",
+                "Beltrano <beltrano.teste81@example.com> recém prometeu um apoio de R$15",
               ),
             ],
           }),
@@ -585,7 +585,7 @@ describe("drainApoiaSeNotifications (#3859)", () => {
       assert.equal(result.promessas?.length, 1);
       assert.equal(result.promessas?.[0].name, "Beltrano");
       assert.equal(result.promessas?.[0].email, "beltrano.teste81@example.com");
-      assert.equal(result.promessas?.[0].value, 10);
+      assert.equal(result.promessas?.[0].value, 15);
       // Timestamp da mensagem (envelope Gmail) é anexado pra formatar a nota
       // do contato pendente em apoios-data.ts.
       assert.equal(result.promessas?.[0].receivedAtIso, new Date(1752652800000).toISOString());
@@ -614,7 +614,7 @@ describe("drainApoiaSeNotifications (#3859)", () => {
               makePlainMessage(
                 "m2",
                 "1752739200000",
-                "Beltrano <beltrano.teste81@example.com> recém prometeu um apoio de R$10",
+                "Beltrano <beltrano.teste81@example.com> recém prometeu um apoio de R$15",
               ),
             ],
           }),

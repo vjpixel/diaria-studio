@@ -115,7 +115,7 @@ describe("parseRaffleRegistry / loadRaffleRegistry (#2724)", () => {
   });
 });
 
-describe("matchesIntentionalError (#2724) — caso real Ciclano 260629", () => {
+describe("matchesIntentionalError (#2724) — caso real 260629 (nome fictício: Ciclano)", () => {
   // Erro real declarado: papéis de Sol/Luna invertidos no "Por que isso importa" do D2.
   const ERROR_260629 = {
     category: "attribution",
@@ -357,7 +357,7 @@ describe("matchesIntentionalError (#8751) — resposta terse com a palavra corri
     correct_value: "ChatGPT",
   };
 
-  it("caso real Fulano 260923: só cita a palavra certa, sem contexto descritivo → acerto", () => {
+  it("caso real 260923 (nome fictício: Fulano): só cita a palavra certa, sem contexto descritivo → acerto", () => {
     const body = "Bom dia, ChatGPT Work, e não ChatGTP Work Gratidão, Fulano";
     // description tem "chatgpt"/"work" — tirar pra reproduzir o cenário que falhava
     assert.equal(

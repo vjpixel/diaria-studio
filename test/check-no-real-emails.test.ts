@@ -97,9 +97,29 @@ describe("IP público em test/ e scripts/ (#16383)", () => {
   it("aceita documentação, privado, exceção, versão e outras pastas", () => {
     const ok = "192.0.2.1 198.51.100.7 203.0.113.9 2001:db8::1 10.0.0.1 192.168.1.5 127.0.0.1 8.8.8.8";
     assert.deepEqual(findPublicIps("test/a.ts", ok), []);
-    assert.deepEqual(findPublicIps("test/a.ts", `Chrome/${v4} pacote==${v4} 2026-09-07T10:13:27Z`), []);
+    assert.deepEqual(findPublicIps("test/a.ts", `Chrome/${v4} pacote-x==${v4} 2026-09-07T10:13:27Z`), []);
     assert.deepEqual(findPublicIps("docs/a.md", v4), []);
   });
+
+  const v6End = ["2a00", "1450", "", ""].join(":");
+  for (const [nome, linha, ip] of [
+    ["pontos escapados", `/${v4.replaceAll(".", "\\.")}/`, v4],
+    ["caminho de URL", `https://example.com/ip/${v4}`, v4],
+    ["depois de ==", `ip==${v4}`, v4],
+    ["depois de _", `host_${v4}`, v4],
+    ["IPv6 terminado em ::", `rede ${v6End}`, v6End],
+    ["IPv6 colado a ip:", `ip:${v6}`, v6],
+  ]) {
+    it(`reprova: ${nome}`, () => {
+      assert.deepEqual(findPublicIps("test/a.ts", linha).map((f) => f.ip), [ip]);
+    });
+  }
+
+  for (const antes of ["version ", "versão ", "v ", "v. "]) {
+    it(`aceita versão de quatro partes depois de "${antes}"`, () => {
+      assert.deepEqual(findPublicIps("test/a.ts", `${antes}${v4}`), []);
+    });
+  }
 
   it("runCheck reprova sem repetir o IP", () => {
     const dir = mkdtempSync(join(tmpdir(), "ips-16383-"));
