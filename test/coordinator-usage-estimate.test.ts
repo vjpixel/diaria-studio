@@ -187,6 +187,7 @@ describe("estimateToDetails (#6634)", () => {
       tokens: 8_000,
       source: "context_size_proxy",
       cumulative_tokens: 12_000,
+      cumulative_scope: "main_thread",
       session_id: "abc",
     });
   });
@@ -209,7 +210,7 @@ describe("estimateCoordinatorUsage — integração com transcript real em tmpdi
         { input: 1000, cacheRead: 5000, output: 200 },
       ]);
       writeRunLog(root, [
-        { agent: "overnight", edition: "260902", message: COORDINATOR_ESTIMATE_MESSAGE, details: { phase: "fase_0", tokens: 4000, session_id: "sess-1" } },
+        { agent: "overnight", edition: "260902", message: COORDINATOR_ESTIMATE_MESSAGE, details: { phase: "fase_0", tokens: 4000, cumulative_scope: "main_thread", session_id: "sess-1" } },
       ]);
       const est = estimateCoordinatorUsage({
         edition: "260902",
@@ -310,5 +311,65 @@ describe("estimateCoordinatorUsage — integração com transcript real em tmpdi
       chmodSync(projectsDir, 0o755);
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("#16468 — só o thread principal; acumulado antigo não vira base", () => {
+  const turn = (id: string, input: number, timestamp: string, isSidechain: boolean) =>
+    JSON.stringify({
+      type: "assistant",
+      timestamp,
+      isSidechain,
+      message: { id, model: "claude-sonnet-5", usage: { input_tokens: input, output_tokens: 0 } },
+    });
+
+  /** Transcript principal (100 + 30) com `subagents/` ao lado (5000 + 7000). */
+  function fixture(events: unknown[]) {
+    const root = tmpRoot();
+    const dir = join(root, ".claude-home", ".claude", "projects", encodeProjectDirName(root));
+    mkdirSync(join(dir, "s", "subagents"), { recursive: true });
+    writeFileSync(join(dir, "s.jsonl"), [turn("m1", 100, "2026-01-01T10:00:00.000Z", false), turn("m2", 30, "2026-01-01T12:00:00.000Z", false)].join("\n"));
+    writeFileSync(join(dir, "s", "subagents", "agent-a.jsonl"), [turn("a1", 5000, "2026-01-01T10:00:00.000Z", true), turn("a2", 7000, "2026-01-01T12:00:00.000Z", true)].join("\n"));
+    if (events.length) writeRunLog(root, events);
+    return root;
+  }
+  const estimate = (root: string) => {
+    try {
+      return estimateCoordinatorUsage({ edition: "260902", agent: "overnight", sessionId: "s", rootDir: root, homeDir: join(root, ".claude-home") });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+  const event = (details: Record<string, unknown>, timestamp = "2026-01-01T11:00:00.000Z") => ({
+    timestamp,
+    agent: "overnight",
+    edition: "260902",
+    message: COORDINATOR_ESTIMATE_MESSAGE,
+    details: { phase: "x", session_id: "s", ...details },
+  });
+
+  it("subagents/ ao lado do transcript principal não entra na soma", () => {
+    assert.deepEqual(estimate(fixture([])), { status: "ok", tokens: 130, cumulativeTokens: 130, sessionId: "s" });
+  });
+
+  it("evento antigo (com subagentes): delta = thread principal desde a hora dele, sem salto", () => {
+    // Antigo gravou 5100 (100 principal + 5000 de subagente).
+    const est = estimate(fixture([event({ tokens: 5100, cumulative_tokens: 5100 })]));
+    assert.deepEqual(est, { status: "ok", tokens: 30, cumulativeTokens: 130, sessionId: "s" });
+  });
+
+  it("evento antigo menor que o acumulado principal também não vira base", () => {
+    const est = estimate(fixture([event({ tokens: 40, cumulative_tokens: 40 })]));
+    assert.deepEqual(est, { status: "ok", tokens: 30, cumulativeTokens: 130, sessionId: "s" });
+  });
+
+  it("evento antigo sem timestamp: delta 0, nunca a sessão inteira de novo", () => {
+    const est = estimate(fixture([{ ...event({ tokens: 5100, cumulative_tokens: 5100 }), timestamp: undefined }]));
+    assert.deepEqual(est, { status: "ok", tokens: 0, cumulativeTokens: 130, sessionId: "s" });
+  });
+
+  it("evento novo (main_thread) é a base", () => {
+    const est = estimate(fixture([event({ tokens: 90, cumulative_tokens: 90, cumulative_scope: "main_thread" })]));
+    assert.deepEqual(est, { status: "ok", tokens: 40, cumulativeTokens: 130, sessionId: "s" });
   });
 });
