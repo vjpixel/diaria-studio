@@ -24,6 +24,8 @@ import {
   safeFetch,
   validateUrl,
 } from "../scripts/lib/safe-fetch.ts";
+import { discoverWorkers } from "../scripts/worker-drift-check.ts";
+import { computeWorkerExternalImports } from "../scripts/lib/worker-import-closure.ts";
 import { isAllowedBrowserRequest } from "../scripts/lib/safe-browser.ts";
 import { fetchSourceText } from "../scripts/fetch-source-text.ts";
 import { fetchRss } from "../scripts/fetch-rss.ts";
@@ -188,6 +190,45 @@ describe("enrich fetchHtml: redirect e meta refresh para rede interna (#16379)",
       const started = Date.now();
       assert.equal(await fetchHtml(base + path, 8000, "test"), null);
       assert.ok(Date.now() - started < 4000, "não deveria esperar conexão interna");
+    });
+  }
+});
+
+describe("override de teste do safe-fetch (#16379)", () => {
+  function withEnv(env: Record<string, string | undefined>, fn: () => void) {
+    const previous = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+    const apply = (values: Record<string, string | undefined>) => {
+      for (const [k, v] of Object.entries(values)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    };
+    apply(env);
+    try {
+      fn();
+    } finally {
+      apply(previous);
+    }
+  }
+  it("é ignorado fora do runner de teste", () => {
+    withEnv({ DIARIA_SAFE_FETCH_ALLOW_HOSTS: "127.0.0.1", NODE_TEST_CONTEXT: undefined }, () => {
+      assert.equal(isForbiddenHost("127.0.0.1"), true);
+    });
+  });
+  it("não libera endereço fora do loopback", () => {
+    withEnv({ DIARIA_SAFE_FETCH_ALLOW_HOSTS: "10.0.0.1,169.254.169.254,nas.local" }, () => {
+      for (const host of ["10.0.0.1", "169.254.169.254", "nas.local"]) {
+        assert.equal(isForbiddenHost(host), true, host);
+      }
+    });
+  });
+});
+
+describe("safe-fetch fora do bundle dos Workers (#16379)", () => {
+  for (const { workerDir } of discoverWorkers(resolve(ROOT, "workers"))) {
+    it(workerDir, () => {
+      const { external } = computeWorkerExternalImports(ROOT, workerDir);
+      assert.ok(!external.includes("scripts/lib/safe-fetch.ts"), "Worker puxa safe-fetch por import transitivo");
     });
   }
 });

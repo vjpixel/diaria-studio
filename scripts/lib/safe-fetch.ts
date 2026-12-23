@@ -8,8 +8,11 @@
  * Todo fetcher de URL externa passa por aqui; a varredura em
  * `test/safe-fetch-16379.test.ts` cobra isso.
  *
- * `DIARIA_SAFE_FETCH_ALLOW_HOSTS` (lista de hosts exatos, separados por
- * vírgula) libera hosts específicos: serve aos testes com servidor local.
+ * `DIARIA_SAFE_FETCH_ALLOW_HOSTS` (lista separada por vírgula) é override dos
+ * testes com servidor local: só vale sob o runner do `node --test` e só para
+ * loopback. Fora disso é ignorado.
+ *
+ * Módulo de Node (DNS e dispatcher): não pode entrar no bundle de um Worker.
  */
 import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import { BlockList, isIP } from "node:net";
@@ -78,7 +81,11 @@ function normalizeHost(hostname: string): string {
   return hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
 }
 
+const OVERRIDABLE_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
+
+/** Override de teste: só vale sob o runner do `node --test` e só para loopback. */
 export function isAllowedHost(host: string): boolean {
+  if (!process.env.NODE_TEST_CONTEXT || !OVERRIDABLE_HOSTS.has(host)) return false;
   const raw = process.env.DIARIA_SAFE_FETCH_ALLOW_HOSTS;
   return !!raw && raw.split(",").some((h) => normalizeHost(h.trim()) === host);
 }
