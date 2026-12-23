@@ -106,6 +106,10 @@ export interface WorkerQueuePayload {
   // sempre). Os 3 canais que aceitam `channel` (linkedin/instagram/threads)
   // suportam carrossel hoje.
   image_urls?: string[] | null;
+  // #16273 — carrossel com vídeo (só `channel: "instagram"`), na ordem dos
+  // slides. Exige `image_urls` com os mesmos slides parados: o Worker publica
+  // esses se os vídeos falharem.
+  carousel_media?: { type: "image" | "video"; url: string }[];
   scheduled_at: string;
   destaque: string;
   // #4101 — "linkedin" adicionado: o Worker (workers/linkedin-cron/src/index.ts)

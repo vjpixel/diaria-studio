@@ -238,7 +238,8 @@ export function verifySessionImage(png, stdout, generatedImagesDir = path.join(p
   if (!matches) throw new Error(`CODEX_IMAGE_PROVENANCE: ${OUT_NAME} não corresponde à sessão ${sessions[0]}`);
 }
 
-/** Gera a imagem; lança Error em qualquer falha. `run` injetável para teste. */
+/** `sd.raw_prompt` (#16273) substitui o prompt montado: folhas de quadros têm instrução própria.
+ * Gera a imagem; lança Error em qualquer falha. `run` injetável para teste. */
 export async function generateWithCodex(sd, outPath, userCfg = {}, run = defaultRun, generatedImagesDir) {
   const cfg = { ...DEFAULTS, ...userCfg };
   const refs = Array.isArray(sd.reference_images) ? sd.reference_images : [];
@@ -247,7 +248,7 @@ export async function generateWithCodex(sd, outPath, userCfg = {}, run = default
   }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-img-'));
   try {
-    const r = await run(buildCodexArgs(cfg, refs), buildCodexPrompt(sd), tmp, cfg.timeout_seconds * 1000); // run pode ser async (#9097)
+    const r = await run(buildCodexArgs(cfg, refs), sd.raw_prompt ?? buildCodexPrompt(sd), tmp, cfg.timeout_seconds * 1000); // run pode ser async (#9097)
     if (r.error && r.error.code === 'ETIMEDOUT') throw new Error(`CODEX_TIMEOUT após ${cfg.timeout_seconds}s`);
     if (r.error) throw new Error(`CODEX_SPAWN_FAILED: ${r.error.message}`);
     if (r.status !== 0) throw new Error(`CODEX_FAILED exit=${r.status}: ${String(r.stderr || r.stdout).slice(-500)}`);

@@ -229,6 +229,13 @@ export interface QueueEntry {
   // 3 passos da Graph API); length === 1 ou ausente = caminho single-image de
   // sempre (via `image_urls[0]` ou `image_url`, indistinguível pro caller).
   image_urls?: string[];
+  /**
+   * #16273 — carrossel com vídeo (só `channel: "instagram"`): os slides na
+   * ordem, imagem ou vídeo. Exige `image_urls` junto, com os MESMOS slides
+   * parados: é o que sai se os vídeos falharem antes de o post existir
+   * (`fireInstagramMediaCarousel`), nunca perde o post.
+   */
+  carousel_media?: CarouselMediaItem[];
   // #10823 — Reels agendado. `media_type: "REELS"` exige `channel: "instagram"`
   // e `video_url` público (https); `image_url`/`image_urls` não se aplicam.
   // Ausente = post de imagem/carrossel de sempre.
@@ -303,6 +310,11 @@ export const MAX_URL_LENGTH = 2_000; // #882 — limite de comprimento de image_
 // já implica length >= 2.
 export const CAROUSEL_MIN_ITEMS = 2;
 export const CAROUSEL_MAX_ITEMS = 10;
+/** #16273 — um slide do carrossel com vídeo do Instagram. */
+export interface CarouselMediaItem {
+  type: "image" | "video";
+  url: string;
+}
 /** #8055 — teto do título do documento do LinkedIn (`content.media.title`).
  *  Folga sobre qualquer título real ("Os principais destaques de IA da
  *  semana (2–6 nov)" tem ~50); barra só payload errado. */
@@ -547,6 +559,7 @@ const IDEMPOTENT_CONTENT_FIELDS = [
   "text",
   "image_url",
   "image_urls",
+  "carousel_media",
   "scheduled_at",
   "destaque",
   "webhook_target",
@@ -724,6 +737,34 @@ export function validateReelsFields(
         return { body: { error: `collaborators must contain Instagram usernames (got ${JSON.stringify(c)})` } };
       }
     }
+  }
+  return null;
+}
+
+/**
+ * #16273 — valida `carousel_media` (carrossel com vídeo do Instagram). Devolve
+ * a mensagem do 400 ou `null`. Puro. `image_urls` com a mesma contagem é
+ * obrigatório: são os slides parados, usados se os vídeos falharem.
+ */
+export function validateCarouselMedia(body: Partial<QueueEntry>): string | null {
+  if (body.carousel_media === undefined) return null;
+  if (body.channel !== "instagram" || body.media_type !== undefined) {
+    return "carousel_media requires channel='instagram' without media_type";
+  }
+  const items = body.carousel_media as unknown;
+  if (!Array.isArray(items) || items.length < CAROUSEL_MIN_ITEMS || items.length > CAROUSEL_MAX_ITEMS) {
+    return `carousel_media must be an array of ${CAROUSEL_MIN_ITEMS} to ${CAROUSEL_MAX_ITEMS} items`;
+  }
+  for (const item of items as Array<Partial<CarouselMediaItem> | null>) {
+    if (!item || (item.type !== "image" && item.type !== "video")) {
+      return "carousel_media item type must be 'image' or 'video'";
+    }
+    if (typeof item.url !== "string" || item.url.length > MAX_URL_LENGTH || !/^https:\/\//.test(item.url)) {
+      return `carousel_media item url must be a public https URL up to ${MAX_URL_LENGTH} chars`;
+    }
+  }
+  if (!Array.isArray(body.image_urls) || body.image_urls.length !== items.length) {
+    return "carousel_media requires image_urls with the same number of items (static fallback)";
   }
   return null;
 }
@@ -963,6 +1004,9 @@ async function handleEnqueue(request: Request, env: Env): Promise<Response> {
   // falharia no disparo, horas depois, com o store local dizendo "agendado".
   const reelsError = validateReelsFields(body, env);
   if (reelsError) return json(reelsError.body, 400);
+  // #16273 — carrossel com vídeo: validado no enqueue pelo mesmo motivo.
+  const carouselMediaError = validateCarouselMedia(body);
+  if (carouselMediaError) return json({ error: carouselMediaError }, 400);
   // #11724 — comentário pós-publicação: validado no enqueue pelo mesmo motivo.
   const firstCommentError = validateFirstComment(body);
   if (firstCommentError) return json({ error: firstCommentError }, 400);
@@ -1084,6 +1128,8 @@ async function handleEnqueue(request: Request, env: Env): Promise<Response> {
     ...(body.channel !== undefined && { channel: body.channel as QueueEntry["channel"] }),
     // #4153 — omitido se undefined: entries sem image_urls usam image_url (single-image)
     ...(body.image_urls !== undefined && { image_urls: body.image_urls as string[] }),
+    // #16273 — omitido se undefined: sem vídeo, segue o carrossel de imagens
+    ...(body.carousel_media !== undefined && { carousel_media: body.carousel_media }),
     // #10823 — omitidos se undefined: entries sem eles seguem o caminho de imagem da conta diar.ia.br
     ...(body.media_type !== undefined && { media_type: body.media_type }),
     ...(body.video_url !== undefined && { video_url: body.video_url }),

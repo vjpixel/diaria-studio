@@ -1,0 +1,22 @@
+# Carrossel narrativo pintado (#16273)
+
+Formato animado do carrossel do Instagram: a notícia contada em 6 a 10 slides, cada cena com 16 pinturas a óleo que só avançam, e o convite para assinar no fim. Visual aprovado pelo editor em 22/12/2026. **Não roda sozinho na edição:** é produzido à mão, por destaque.
+
+## Produção
+
+Script: `scripts/carrossel-narrativo.ts` (uso no cabeçalho). As imagens saem só pela assinatura do Codex, nunca por API paga: 5 por cena, ~1 min cada, até 8 em paralelo.
+
+1. Criar uma pasta com `spec.json`: URL da notícia (a mesma do destaque em `01-approved.json`), personagens fixos, imagem de referência deles e as cenas (título, texto e ação).
+2. `roteiro`, e **conferir cada `roteiro-N.jpg` antes de pintar**: rosto trocado, movimento para trás, objeto no lugar errado. Corrigir a cena na spec e rodar `roteiro --cenas N --refazer`.
+3. `pintar` e `montar --cta {edição}/04-d1-carousel-cta-4x5.jpg`. Conferir `prova-N.jpg` e os vídeos. Texto que não cabe dá erro: reescrever, nunca encolher.
+4. Com o visual aprovado, `subir --edition-dir {edição}`, antes da Etapa 5.
+
+Precisa de `ffmpeg`, Georgia instalada e do Python com OpenCV (o da montagem de vídeo).
+
+## Publicação
+
+`subir` grava `_internal/carrossel-narrativo.json`. O `publish-instagram.ts --schedule` usa o carrossel do destaque cuja notícia é a do manifesto, então trocar a ordem dos destaques não troca as histórias. Sem manifesto, ou com ele incompleto, sai o carrossel de sempre.
+
+O Worker cria os slides de vídeo na Meta e, se algum falhar antes de o post existir, publica os mesmos slides parados e manda alerta. Medido em 22/12/2026 com 8 vídeos e 1 imagem, sem publicar: 84 s até o carrossel ficar pronto, para um teto de 130 s.
+
+**Só o Instagram publica vídeo aqui.** Facebook, LinkedIn (PDF), TikTok, X e Threads seguem com o carrossel de sempre: TikTok e o multi-imagem do LinkedIn só aceitam imagem, e no Facebook a documentação não mostra vídeo misturado com fotos na página.

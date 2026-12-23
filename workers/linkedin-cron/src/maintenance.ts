@@ -91,6 +91,28 @@ export async function alertLinkedInDocumentFallback(
   }
 }
 
+/**
+ * #16273 — alerta do carrossel com vídeo do Instagram que saiu parado. Mesmo
+ * racional do alerta do documento acima: o post não se perde, e sem aviso o
+ * formato animado poderia nunca estar saindo. Nunca lança.
+ */
+export async function alertInstagramVideoFallback(
+  env: Pick<Env, "ALERT_WEBHOOK_URL">,
+  key: string,
+  entry: Pick<QueueEntry, "destaque">,
+  reason: string,
+): Promise<boolean> {
+  try {
+    const text =
+      `[video-fallback] diar.ia.br: os vídeos do carrossel do Instagram falharam e o post saiu com os slides parados ` +
+      `(key=${key}, destaque=${entry.destaque}). Motivo: ${reason.slice(0, 300)}.`;
+    return await sendAlert(env, text, { kind: "instagram-video-fallback", key, destaque: entry.destaque });
+  } catch (e) {
+    console.error(`[video-fallback] alerta falhou: ${(e as Error).message}`);
+    return false;
+  }
+}
+
 async function fingerprint(s: string): Promise<string> {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return Array.from(new Uint8Array(buf).slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");

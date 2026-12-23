@@ -9,7 +9,7 @@ import {
   resolveThreadsCreds,
   resolveLinkedInCreds,
 } from "./dispatch";
-import { alertLinkedInDocumentFallback } from "./maintenance";
+import { alertInstagramVideoFallback, alertLinkedInDocumentFallback } from "./maintenance";
 
 // ── Cron handler — fira items maduros ──────────────────────────────────────
 
@@ -369,6 +369,9 @@ export async function fireDueItems(env: Env): Promise<{ fired: number; errors: n
       // #12372 item 2 — o documento falhou e o carrossel saiu no lugar: alerta.
       if (outcome.documentFallback) {
         await alertLinkedInDocumentFallback(env, k.name, entry, outcome.documentFallback);
+      }
+      if (outcome.videoFallback) {
+        await alertInstagramVideoFallback(env, k.name, entry, outcome.videoFallback); // #16273
       }
     } else {
       // outcome.status === "failed" — o claim só é liberado DEPOIS do write-back
