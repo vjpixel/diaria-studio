@@ -1185,20 +1185,26 @@ describe("#6202 productionDeps — fiação real (#6202 review P2-G)", () => {
       assert.ok(calls.length > 0);
     });
 
-    it("desencontro permanente: espera ao menos 60 s renovando o lock e preserva a PR no resultado", () => {
+    it("desencontro permanente: para no prazo de 60 s, renova o lock a cada 4 voltas e preserva a PR", (t) => {
+      let relogio = 0;
       let esperado = 0;
+      t.mock.method(Date, "now", () => relogio);
       const locks: string[] = [];
       const deps = productionDeps(
         "/repo", git, ghComHeads(() => "velho"),
-        (args) => { locks.push(args[0]); return { ok: true, stdout: "", stderr: "" }; },
-        (ms) => { esperado += ms; },
+        // Cada renovação gasta relógio, como o `npx tsx` real.
+        (args) => { locks.push(args[0]); relogio += 1_100; return { ok: true, stdout: "", stderr: "" }; },
+        (ms) => { esperado += ms; relogio += ms; },
         undefined, undefined, 0,
       );
       let erro: unknown;
       try { deps.publish("meu-slug"); } catch (e) { erro = e; }
       assert.ok(erro instanceof SitePrHeadMismatch);
-      assert.ok(esperado >= 60_000 && esperado <= 90_000, `esperou ${esperado} ms`);
-      assert.ok(locks.filter((c) => c === "merge-lock-renew").length >= 12);
+      // Os 60 s contam as renovações: a soma dos sleeps fica abaixo disso.
+      assert.ok(esperado > 50_000 && esperado < 60_000, `esperou ${esperado} ms`);
+      const renovacoes = locks.filter((c) => c === "merge-lock-renew").length;
+      // 2 a 4 da janela protegida, mais 2 ou 3 da espera.
+      assert.ok(renovacoes >= 4 && renovacoes <= 7, `renovou ${renovacoes} vezes`);
 
       const { deps: paginas } = makeDeps({ publish: () => { throw erro; } });
       const r = publishEditionSitePage("/x", paginas);

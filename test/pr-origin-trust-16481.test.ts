@@ -58,7 +58,12 @@ describe("#16481 publicação da página", () => {
   });
 
   it("head diferente do SHA enviado: erro, sem merge", () => {
-    assert.throws(() => findOwnSitePagePr("/r", "b", "def", list([own]), () => {}), /#16481/);
+    let relogio = 0;
+    const dormir = (ms: number) => { relogio += ms; };
+    assert.throws(
+      () => findOwnSitePagePr("/r", "b", "def", list([own]), dormir, () => {}, () => relogio),
+      /#16481/,
+    );
   });
 });
 
@@ -328,6 +333,9 @@ describe("#16481 nenhum script lista PRs sem conferir a origem", () => {
   // chamada, motivo]. Pedir o campo não prova o filtro; o comportamento está
   // nos testes acima.
   const PERMITIDAS: Array<[string, string, string]> = [
+    ["hermes/scripts/watch-continuo-health.sh", "gh pr list falhou", "menção em texto (log)"],
+    ["hermes/scripts/watch-continuo-health.sh", "$QUEUE_COUNT PRs abertas", "menção em texto (corpo de issue)"],
+    ["hermes/scripts/watch-continuo-health.sh", "e, por PR", "menção em texto (corpo de issue)"],
     ["scripts/plan-record-merge.ts", "'merged'", "só PRs mergeadas"],
     ["scripts/overnight-watchdog.ts", '"mergedAt"', "só datas de merge"],
     ["scripts/track-quality-report.ts", "mergeCommit", "métrica"],
@@ -349,7 +357,9 @@ describe("#16481 nenhum script lista PRs sem conferir a origem", () => {
   function chamadas(src: string, shell: boolean): string[] {
     if (shell) {
       const code = src.replace(/^\s*#.*$/gm, "").replace(/\\\n/g, " ");
-      return [...code.matchAll(/(?:^\s*|\$\()gh pr list\b[^\n]*/gm)].map((m) => m[0]);
+      // Qualquer posição (`if`, `&&`, `VAR=x`); texto que cita o comando entra
+      // na lista acima, uma a uma.
+      return [...code.matchAll(/\bgh pr list\b(?:(?!gh pr list)[^\n])*/g)].map((m) => m[0]);
     }
     const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     return [...code.matchAll(/["'`]pr["'`]\s*,\s*["'`]list["'`]|(?:exec|execSync|spawnSync)\(\s*[`"']gh pr list/g)].map((m) => {
@@ -392,6 +402,21 @@ describe("#16481 nenhum script lista PRs sem conferir a origem", () => {
     assert.ok(achadas > 30, `varredura achou só ${achadas}`);
     assert.deepEqual(soltas, []);
     assert.deepEqual(PERMITIDAS.filter((_, n) => !usadas.has(n)), [], "entrada da lista sem chamada");
+  });
+
+  it("em shell casa em qualquer posição, uma entrada por chamada", () => {
+    for (const linha of [
+      "gh pr list --json number",
+      "X=$(gh pr list --json number)",
+      "if gh pr list --json number; then :; fi",
+      "true && gh pr list --json number",
+      "GH_REPO=x gh pr list --json number",
+    ]) {
+      assert.equal(chamadas(linha, true).length, 1, linha);
+    }
+    assert.equal(chamadas("# gh pr list", true).length, 0);
+    const duas = chamadas("gh pr list --json isCrossRepository && gh pr list --json number", true);
+    assert.deepEqual(duas.map((c) => c.includes("isCrossRepository")), [true, false]);
   });
 
   it("uma chamada conferida não libera outra do mesmo arquivo", () => {

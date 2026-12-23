@@ -2521,12 +2521,14 @@ export function commitAndPushSitePage(
 }
 
 /**
- * Leituras do `gh pr list` enquanto o head da PR ainda não reflete o push:
- * 13 leituras, 60 s de espera. O lock (TTL de 2 min) é renovado a cada volta, e
- * 60 s cabem, somados ao push, nos 120 s padrão do Bash que chama o script.
+ * Espera pelo head da PR depois do push: prazo de relógio de 60 s, que inclui
+ * as leituras do `gh` e as renovações do lock (cada uma abre um `npx tsx`), para
+ * caber com o push nos 120 s padrão do Bash que chama o script. O lock (TTL de
+ * 2 min) é renovado a cada 4 voltas, cerca de 20 s.
  */
-const SITE_PR_HEAD_READ_ATTEMPTS = 13;
+const SITE_PR_HEAD_WAIT_MS = 60_000;
 const SITE_PR_HEAD_READ_DELAY_MS = 5_000;
+const SITE_PR_HEAD_RENEW_EVERY = 4;
 
 /** #16481: head da PR não alcançou o push. Carrega a PR para o state não a perder. */
 export class SitePrHeadMismatch extends Error {
@@ -2548,7 +2550,9 @@ export function findOwnSitePagePr(
   gh: GhRunner = defaultGhRunner,
   sleep: SleepFn = defaultSleep,
   renewLock: () => void = () => {},
+  now: () => number = () => Date.now(),
 ): Array<{ number: number; url: string }> {
+  const deadline = now() + SITE_PR_HEAD_WAIT_MS;
   for (let attempt = 1; ; attempt++) {
     const raw = gh(
       ["pr", "list", "--head", branchName, "--base", "master", "--state", "open",
@@ -2568,7 +2572,7 @@ export function findOwnSitePagePr(
     if (own.length === 0) return [];
     const match = own.filter((p) => pushedSha !== "" && p.headRefOid === pushedSha);
     if (match.length > 0) return match;
-    if (attempt >= SITE_PR_HEAD_READ_ATTEMPTS) {
+    if (now() >= deadline) {
       throw new SitePrHeadMismatch(
         `PR #${own[0].number} de '${branchName}' não está no commit recém-enviado (${pushedSha || "?"}, ` +
           `PR em ${own[0].headRefOid ?? "?"}), não reaproveitada nem mergeada (#16481)`,
@@ -2576,8 +2580,8 @@ export function findOwnSitePagePr(
         own[0].number,
       );
     }
-    renewLock();
-    sleep(SITE_PR_HEAD_READ_DELAY_MS);
+    if (attempt % SITE_PR_HEAD_RENEW_EVERY === 0) renewLock();
+    sleep(Math.max(0, Math.min(SITE_PR_HEAD_READ_DELAY_MS, deadline - now())));
   }
 }
 
