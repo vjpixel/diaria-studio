@@ -114,7 +114,7 @@ describe("buildSnapshotDenyMessage (#8732)", () => {
     const msg = buildSnapshotDenyMessage("Orchestrator content changed (41ae257274221891 → bdde2e774d800ba8).");
     assert.match(msg, /#8732/);
     assert.match(msg, /41ae257274221891/);
-    assert.match(msg, /NODE_TEST_SNAPSHOTS=1/);
+    assert.match(msg, /npm run test:file -- --update-snapshots test\/orchestrator-prompt\.test\.ts/);
     assert.match(msg, new RegExp(SNAPSHOT_PR_GUARD_BYPASS_ENV));
   });
 });

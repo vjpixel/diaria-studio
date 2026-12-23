@@ -6,7 +6,7 @@
  * durante refactors. Não testa comportamento — testa presença de conteúdo.
  *
  * Para atualizar o snapshot intencionalmente após refactor legítimo:
- *   NODE_TEST_SNAPSHOTS=1 npx tsx --test test/orchestrator-prompt.test.ts
+ *   npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts
  *
  * Desde o #9709 o snapshot tem uma entrada (hash + linhas) POR playbook, uma
  * linha cada, separadas por linha em branco — PRs concorrentes que mexem em

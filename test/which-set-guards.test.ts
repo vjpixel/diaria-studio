@@ -339,7 +339,7 @@ describe("formatReport", () => {
   it("caso afetado imprime o comando pronto pra rodar", () => {
     const msg = formatReport(matchingSetGuards(["workers/cursos/wrangler.toml"]));
     assert.match(msg, /workers-observability-guard/);
-    assert.match(msg, /npx tsx --test/);
+    assert.match(msg, /npm run test:file -- /);
     assert.match(msg, /test\/workers-observability-guard\.test\.ts/);
   });
 

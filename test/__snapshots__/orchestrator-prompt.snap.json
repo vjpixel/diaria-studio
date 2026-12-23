@@ -29,5 +29,5 @@
 
   "orchestrator-stage-6.md": { "hash": "aff3a5ef8021ed9c", "lines": 610 },
 
-  "_regenerar": "NODE_TEST_SNAPSHOTS=1 npx tsx --test test/orchestrator-prompt.test.ts"
+  "_regenerar": "npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts"
 }

@@ -97,7 +97,7 @@ export function buildTestRunnerImportDenyMessage(result) {
         'adicione import { describe, it } from "node:test".',
     );
   }
-  linhas.push("", "Corrija o(s) import(s) acima e rode `npx tsx --test <arquivo>` antes de reabrir `gh pr create`.");
+  linhas.push("", "Corrija o(s) import(s) acima e rode `npm run test:file -- <arquivo>` antes de reabrir `gh pr create`.");
   return linhas.join("\n");
 }
 

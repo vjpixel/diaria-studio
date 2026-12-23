@@ -27,7 +27,7 @@ import { createHash } from "node:crypto";
 
 /** Comando único de regeneração, citado na mensagem de erro e no rodapé do arquivo. */
 export const SNAPSHOT_UPDATE_COMMAND =
-  "NODE_TEST_SNAPSHOTS=1 npx tsx --test test/orchestrator-prompt.test.ts";
+  "npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts";
 
 export const SNAPSHOT_FORMAT = "orchestrator-prompt-snapshot/v2";
 

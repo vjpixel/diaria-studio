@@ -92,7 +92,7 @@ Não alterar o lease `infra:scheduler-owner` por este monitor.
 
 ## Validação local
 
-`npx tsx --test test/infra-300-heartbeat.test.ts` simula passagem do tempo,
+`npm run test:file -- test/infra-300-heartbeat.test.ts` simula passagem do tempo,
 queda, retorno, persistência entre checagens e falhas sem chamar rede.
 `test/infra-300-heartbeat-probes-14368.test.ts` cobre as sondas (fetch
 injetado) e o alarme de N batidas seguidas.
