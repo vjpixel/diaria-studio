@@ -87,13 +87,20 @@ function hasGlyph(text: string): boolean {
   return text.includes(ARROW_GLYPH) || text.includes(LEFT_ARROW_GLYPH);
 }
 
+/*
+ * #16573: nenhum padrão de tag aqui usa `[^>]*`, sempre `[^<>]*`. Com tag de
+ * abertura repetida sem o `>`, `[^>]*` varre até o fim do texto a cada `<`
+ * (custo quadrático; cúbico nos padrões com `rel=`, que por isso usam
+ * lookahead). Atributo com `<` cru deixa de casar como tag.
+ */
+
 /**
  * Fechamentos permitidos entre o número da esquerda e a seta: tag HTML de
  * fechamento (`18%</b>`) e ênfase markdown (`**18%**`, `_18%_`, #9735).
  */
 const NUMBER_CLOSERS = String.raw`(?:<\/[a-z][^<>]*>|[*_])*`;
 /** Número com moeda/sinal opcional: `18%`, `US$ 10`, `R$ 5`, `-3`. */
-const SIGNED_NUMBER = String.raw`(?:R\$|US\$|\$|[-+−])?[ \t]*\d`;
+const SIGNED_NUMBER = String.raw`(?:(?:R\$|US\$|\$|[-+−])[ \t]*)?\d`;
 /**
  * Alvo numérico logo após a seta (#9731, restrito no #9735):
  *  - link markdown cujo rótulo é SÓ número: `[18%](u)`, `[R$ 5](u)`, `[-3](u)`;
@@ -105,11 +112,11 @@ const SIGNED_NUMBER = String.raw`(?:R\$|US\$|\$|[-+−])?[ \t]*\d`;
  */
 const NUMERIC_ARROW_TARGET =
   String.raw`(?:\[[ \t]*${SIGNED_NUMBER}[\d.,]*%?[ \t]*\]\(` +
-  String.raw`|(?:<(?!a\b)[a-z][^>]*>)*<a\b[^>]*>(?:<[a-z][^>]*>)*[ \t]*${SIGNED_NUMBER}[\d.,]*%?[ \t]*(?:<\/[a-z][^>]*>)*<\/a>` +
-  String.raw`|(?:<(?!a\b)[a-z][^>]*>)*[ \t]*${SIGNED_NUMBER})`;
+  String.raw`|(?:<(?!a\b)[a-z][^<>]*>)*<a\b[^<>]*>(?:<[a-z][^<>]*>)*[ \t]*${SIGNED_NUMBER}[\d.,]*%?[ \t]*(?:<\/[a-z][^<>]*>)*<\/a>` +
+  String.raw`|(?:<(?!a\b)[a-z][^<>]*>)*[ \t]*${SIGNED_NUMBER})`;
 /** `normalizeNumericArrows`: número (com fechamentos) + seta + alvo numérico. */
 const NUMERIC_TRANSITION_RE = (): RegExp =>
-  new RegExp(String.raw`(\d%?${NUMBER_CLOSERS})[ \t]*→[ \t]*(?=${NUMERIC_ARROW_TARGET})`, "gi");
+  new RegExp(String.raw`(\d%?${NUMBER_CLOSERS})[ \t]*→[ \t]*(?![ \t])(?=${NUMERIC_ARROW_TARGET})`, "gi");
 
 /**
  * Transição numérica (número dos dois lados, tags inline permitidas no
@@ -143,20 +150,20 @@ export function stripUnambiguousCtaArrows(text: string): string {
     t
       // #9723, seta para a esquerda no INÍCIO do rótulo (links de volta/anterior):
       // `<a href="/">← Voltar</a>`, `<a rel="prev">← anterior</a>`, `[← Voltar](u)`
-      .replace(/(<a\b[^>]*>|<button\b[^>]*>|\[)[ \t]*←[ \t]*/g, "$1")
+      .replace(/(<a\b[^<>]*>|<button\b[^<>]*>|\[)[ \t]*←[ \t]*/g, "$1")
       .replace(/<span aria-hidden="true">←<\/span>[ \t]*/g, "")
       .replace(/^([ \t]*)←[ \t]*/gm, "$1")
       // `Ver curso <span aria-hidden="true">→</span>` vira `Ver curso`
-      .replace(/[ \t]*<span aria-hidden="true">→<\/span>/g, "")
+      .replace(/(?<![ \t])[ \t]*<span aria-hidden="true">→<\/span>/g, "")
       // seta no fim do rótulo: `Ver →</a>`, `Próxima →</button>`, `[Ver →](url)`
-      .replace(/[ \t]*→[ \t]*(?=<\/a>|<\/button>|\]\()/g, "")
+      .replace(/(?<![ \t])[ \t]*→[ \t]*(?=<\/a>|<\/button>|\]\()/g, "")
       // prefixo de linha: `→ [label](url)` (sintaxe legada de CTA)
       .replace(/^([ \t]*)→[ \t]*/gm, "$1")
       // prefixo logo após ABRIR a tag: `<p style="…">→ <a href…>`. Só tag de
       // abertura (#9749): `</strong> → <a>` e `</a> → <a>` são notação
       // editorial (`**Meta** → [Llama](u)`) e tirar a seta ali colava as
       // palavras ("MetaLlama") no e-mail e no site.
-      .replace(/(<[a-z][^>]*>)[ \t]*→[ \t]*(?=<a[\s>]|\[)/gi, "$1")
+      .replace(/(<[a-z][^<>]*>)[ \t]*→[ \t]*(?=<a[\s>]|\[)/gi, "$1")
   );
 }
 
@@ -181,8 +188,8 @@ const SITE_NAV_NEXT_MASK = "\uE001";
  * `navPrevLinkText`/`navNextLinkText`, pra nenhum gerador precisar de literal
  * com seta (os literais dos geradores seguem proibidos pelo check).
  */
-const SITE_NAV_PREV_ARROW_RE = /(<a\b[^>]*\brel="prev"[^>]*>)←(?= [^<]*<\/a>)/g;
-const SITE_NAV_NEXT_ARROW_RE = /(<a\b[^>]*\brel="next"[^>]*>[^<]* )→(?=<\/a>)/g;
+const SITE_NAV_PREV_ARROW_RE = /(<a\b(?=[^<>]*\brel="prev")[^<>]*>)←(?= [^<]*<\/a>)/g;
+const SITE_NAV_NEXT_ARROW_RE = /(<a\b(?=[^<>]*\brel="next")[^<>]*>[^<]* )→(?=<\/a>)/g;
 
 /** Rótulo do link `rel="prev"` da nav do site, com a seta da exceção #9743. */
 export function navPrevLinkText(label: string): string {
@@ -242,7 +249,7 @@ export function stripCtaArrows(text: string): string {
       // verdade, número dos DOIS lados (`5,4% → [18%](u)`, ver
       // normalizeNumericArrows). #9731: antes bastava o texto anterior terminar
       // em dígito (`Leia as 3 → [dicas](u)`) pra seta passar crua ao leitor.
-      .replace(new RegExp(`(?:${NOT_AFTER_NUMBER}|(?![ \\t]+→[ \\t]+${NUMERIC_ARROW_TARGET}))[ \\t]+→[ \\t]+(?=<a[\\s>]|\\[)`, "gi"), ": ")
+      .replace(new RegExp(`(?<![ \\t])(?:${NOT_AFTER_NUMBER}|(?![ \\t]+→[ \\t]+(?![ \\t])${NUMERIC_ARROW_TARGET}))[ \\t]+→[ \\t]+(?=<a[\\s>]|\\[)`, "gi"), ": ")
   );
 }
 
@@ -278,7 +285,7 @@ export function normalizeArrowsForSite(text: string): string {
   const masked = maskSiteNavArrows(t);
   return unmaskSiteNavArrows(
     stripUnambiguousCtaArrows(normalizeNumericArrows(masked))
-      .replace(/[ \t]+[→←][ \t]+/g, " – ")
+      .replace(/(?<![ \t])[ \t]+[→←][ \t]+/g, " – ")
       .replaceAll(ARROW_GLYPH, "–")
       .replaceAll(LEFT_ARROW_GLYPH, "–"),
   );

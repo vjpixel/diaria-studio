@@ -106,7 +106,7 @@ describe("check-no-real-emails (#16432)", () => {
   });
 });
 
-describe("IP público em test/ e scripts/ (#16383)", () => {
+describe("IP público nas pastas varridas (#16383, #16565)", () => {
   // montados em runtime para não reprovar o próprio check
   const v4 = [45, 67, 89, 10].join(".");
   const v6 = ["2a00", "1450", "4001", "", "200e"].join(":");
@@ -122,7 +122,7 @@ describe("IP público em test/ e scripts/ (#16383)", () => {
     const ok = "192.0.2.1 198.51.100.7 203.0.113.9 2001:db8::1 10.0.0.1 192.168.1.5 127.0.0.1 8.8.8.8";
     assert.deepEqual(findPublicIps("test/a.ts", ok), []);
     assert.deepEqual(findPublicIps("test/a.ts", `Chrome/${v4} pacote-x==${v4} 2026-09-07T10:13:27Z`), []);
-    assert.deepEqual(findPublicIps("docs/a.md", v4), []);
+    assert.deepEqual(findPublicIps("context/a.md", v4), []);
   });
 
   const v6End = ["2a00", "1450", "", ""].join(":");
@@ -144,6 +144,37 @@ describe("IP público em test/ e scripts/ (#16383)", () => {
       assert.deepEqual(findPublicIps("test/a.ts", `${antes}${v4}`), []);
     });
   }
+
+  it("varre docs/, workers/, hermes/ e .claude/", () => {
+    for (const file of ["docs/a.md", "workers/a/src/index.ts", "hermes/scripts/a.sh", ".claude/agents/a.md"]) {
+      assert.equal(findPublicIps(file, v4).length, 1, file);
+    }
+  });
+
+  it("IPv6 colado a rótulo que termina em letra hexadecimal", () => {
+    for (const rotulo of ["src:", "IPsec:", "x_src:"]) {
+      assert.deepEqual(findPublicIps("test/a.ts", `${rotulo}${v6}`).map((f) => f.ip), [v6], rotulo);
+    }
+  });
+
+  it("não reporta o pedaço final de um endereço fora de 2000::/3", () => {
+    for (const ip of [`fd00:abcd:${v6}`, `fd00::${v6}`, "2001:db8:0:0:2a00:1450:4001:200e"]) {
+      assert.deepEqual(findPublicIps("test/a.ts", ip), [], ip);
+    }
+  });
+
+  it("linha longa com muitos IPs cresce sem explodir (VERSION_BEFORE)", () => {
+    const time = (chars: number): number => {
+      const linha = "192.0.2.1 ".repeat(chars / 10);
+      const inicio = performance.now();
+      findPublicIps("test/a.ts", linha);
+      return performance.now() - inicio;
+    };
+    // 8x a entrada: linear dá ~8x, quadrático ~64x
+    const base = Math.max(time(10_000), 20);
+    const grande = time(80_000);
+    assert.ok(grande < 30 * base, `${base.toFixed(0)}ms -> ${grande.toFixed(0)}ms`);
+  });
 
   it("runCheck reprova sem repetir o IP", () => {
     const dir = mkdtempSync(join(tmpdir(), "ips-16383-"));

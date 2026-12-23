@@ -6,8 +6,8 @@
  * público. A saída mostra só arquivo e linha, para o log da CI não virar mais
  * uma cópia (#16513). `@` codificado (URL, escape, entidade) conta como `@`.
  *
- * A mesma passada reprova IP público em `test/` e `scripts/`
- * (`lib/public-ip-scan.ts`).
+ * A mesma passada reprova IP público em `test/`, `scripts/`, `docs/`,
+ * `workers/`, `hermes/` e `.claude/` (`lib/public-ip-scan.ts`).
  *
  * Uso: npx tsx scripts/check-no-real-emails.ts
  */
@@ -121,7 +121,7 @@ export function runCheck(root: string, files?: string[], log: (message: string) 
   }
   if (ips.length > 0) {
     // só arquivo e linha: o log da CI é público
-    log(`[#16383] ${ips.length} IP(s) público(s) em test/ ou scripts/:`);
+    log(`[#16383] ${ips.length} IP(s) público(s) em test/, scripts/, docs/, workers/, hermes/ ou .claude/:`);
     for (const f of ips) log(`  ${f.file}:${f.line}`);
     log("Use uma faixa de documentação (192.0.2.x, 198.51.100.x, 203.0.113.x, 2001:db8::).");
   }

@@ -33,6 +33,36 @@ describe("replaceIps (#16482)", () => {
   });
 });
 
+describe("replaceIps: custo do contexto de versão (#16565)", () => {
+  for (const unit of ["192.0.2.1 ", "a-"]) {
+    it(`cresce sem explodir com ${JSON.stringify(unit)} repetido`, () => {
+      const time = (chars: number): number => {
+        const texto = `${unit.repeat(chars / unit.length)} 192.0.2.1 192.0.2.1`;
+        const inicio = performance.now();
+        mask(texto);
+        return performance.now() - inicio;
+      };
+      // 8x a entrada: linear dá ~8x, quadrático ~64x
+      const base = Math.max(time(10_000), 20);
+      const grande = time(80_000);
+      assert.ok(grande < 30 * base, `${base.toFixed(0)}ms -> ${grande.toFixed(0)}ms`);
+    });
+  }
+});
+
+describe("replaceIps: corte do contexto no meio de uma palavra (#16565)", () => {
+  // Nenhum destes é versão com o texto inteiro à vista: o IP tem de sair em
+  // qualquer distância, inclusive quando o corte cai dentro da palavra.
+  for (const palavra of ["srv", "conversion", "x_subversion"]) {
+    it(`mascara depois de "${palavra}" em qualquer distância do corte`, () => {
+      // a partir de 1: IP colado a letra não é candidato
+      for (let espacos = 1; espacos <= 90; espacos++) {
+        assert.equal(mask(`${palavra}${" ".repeat(espacos)}192.0.2.1`), `${palavra}${" ".repeat(espacos)}[ip]`, `${espacos}`);
+      }
+    });
+  }
+});
+
 describe("barreira comum das issues de alarme (#16482)", () => {
   it("nenhum argumento chega ao gh com IP", () => {
     const seen: string[] = [];
