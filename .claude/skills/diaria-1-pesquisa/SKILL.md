@@ -32,7 +32,7 @@ Armazenar como `$ISO`. Usar `$ISO` em todo Date math abaixo.
    Armazenar como `WINDOW_END` (ex: `2026-05-05` quando rodamos em 2026-05-05, independente da edition_iso).
    `window_days = 4` (fixo, sem depender do dia da semana).
    ```bash
-   npx tsx scripts/date-calc.ts --from $WINDOW_END --minus-days 3
+   npx tsx scripts/date-calc.ts --base-date $WINDOW_END --minus-days 3
    ```
    Armazenar como `window_start` (ex: `2026-04-25`).
 2. **Resolução de `window_days` (#1751 — sem gate obrigatório):**

@@ -29,7 +29,7 @@ describe("scripts que substituem node -e e a validação dos agentes (#16362)", 
 
   it("date-calc faz as contas dos playbooks", () => {
     assert.equal(dateCalc(["--iso", "260423"]), "2026-04-23");
-    assert.equal(dateCalc(["--from", "2026-03-01", "--minus-days", "1"]), "2026-02-28");
+    assert.equal(dateCalc(["--base-date", "2026-03-01", "--minus-days", "1"]), "2026-02-28");
     const now = new Date("2026-05-05T23:00:00Z");
     assert.equal(dateCalc(["--today"], now), "2026-05-05");
     assert.equal(dateCalc(["--now"], now), "2026-05-05T23:00:00.000Z");

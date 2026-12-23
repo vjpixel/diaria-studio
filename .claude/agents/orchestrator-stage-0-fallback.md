@@ -27,7 +27,7 @@ description: Fallback do Stage 0 do orchestrator diar.ia.br (#14030) — prosa d
   ```
   Armazenar como `anchor_iso` (ex: `2026-05-04`). Calcular também `cutoff_iso = anchor_iso - window_days`:
   ```bash
-  Bash("npx tsx scripts/date-calc.ts --from {anchor_iso} --minus-days {window_days}")
+  Bash("npx tsx scripts/date-calc.ts --base-date {anchor_iso} --minus-days {window_days}")
   ```
   Esses dois valores **substituem** `edition_iso` em qualquer prompt de agente de pesquisa (1f) e qualquer chamada a `filter-date-window.ts` (1o). `edition_iso` permanece só como identificador da edição.
 - Criar o diretório e subdiretório interno se não existirem: `Bash("mkdir -p {EDITION_DIR}/_internal")`.

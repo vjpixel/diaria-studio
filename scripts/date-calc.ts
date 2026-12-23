@@ -5,7 +5,7 @@
  *
  *   npx tsx scripts/date-calc.ts --iso 260423            → 2026-04-23
  *   npx tsx scripts/date-calc.ts --today                 → data UTC de hoje
- *   npx tsx scripts/date-calc.ts --from 2026-05-05 --minus-days 3
+ *   npx tsx scripts/date-calc.ts --base-date 2026-05-05 --minus-days 3
  *   npx tsx scripts/date-calc.ts --launch-id brevo       → brevo-{timestamp ISO}
  *   npx tsx scripts/date-calc.ts --now                  → timestamp ISO UTC
  */
@@ -29,10 +29,10 @@ export function dateCalc(argv: string[], now: Date = new Date()): string {
   const { values, flags } = parseArgs(argv);
   if (values.iso) return aammddToIso(values.iso);
   if (flags.has("today")) return now.toISOString().slice(0, 10);
-  if (values.from && values["minus-days"] !== undefined) return minusDays(values.from, Number(values["minus-days"]));
+  if (values["base-date"] && values["minus-days"] !== undefined) return minusDays(values["base-date"], Number(values["minus-days"]));
   if (flags.has("now")) return now.toISOString();
   if (values["launch-id"]) return `${values["launch-id"]}-${now.toISOString()}`;
-  throw new Error("uso: date-calc.ts --iso AAMMDD | --today | --from ISO --minus-days N | --now | --launch-id PREFIXO");
+  throw new Error("uso: date-calc.ts --iso AAMMDD | --today | --base-date ISO --minus-days N | --now | --launch-id PREFIXO");
 }
 
 if (isMainModule(import.meta.url)) {

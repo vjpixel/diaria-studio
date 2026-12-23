@@ -87,11 +87,11 @@ Armazenar o resultado como `$ISO` (ex: `260423` → `2026-04-23`). Usar `$ISO` e
 1. **Janela = 4 dias corridos terminando em D+0** (#315).
    Stage 1 roda em D+0 (dia antes da publicação). Endpoint superior = D+0 = `$ISO − 1 dia`.
    ```bash
-   npx tsx scripts/date-calc.ts --from $ISO --minus-days 1
+   npx tsx scripts/date-calc.ts --base-date $ISO --minus-days 1
    ```
    Armazenar como `WINDOW_END`. `window_days = 4` fixo.
    ```bash
-   npx tsx scripts/date-calc.ts --from $WINDOW_END --minus-days 3
+   npx tsx scripts/date-calc.ts --base-date $WINDOW_END --minus-days 3
    ```
    Armazenar como `window_start`.
 
