@@ -6,7 +6,7 @@
 import { isUtf8 } from "node:buffer";
 import { chmodSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, join, relative } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { renameWithRetry } from "./atomic-write.ts";
@@ -53,6 +53,9 @@ function openSqlite(path: string, readOnly = false): DatabaseSync {
   return db;
 }
 const openRead = (path: string) => openSqlite(path, true);
+
+/** Caminho como aparece no relatório: relativo a `data/`, com `/` em qualquer sistema, sem endereço. */
+const shownPath = (dataDir: string, file: string) => redactEmails(relative(dataDir, file).split(sep).join("/"));
 
 /** `x.db`, `x.db.conflict1`, `x.db.backup-…`, `x-safeBackup-0001.db`; nunca -wal/-shm. */
 function dbFiles(dir: string, stem: string): string[] {
@@ -224,7 +227,7 @@ export function discoverSubject(dataDir: string, subject: Subject, progress?: Pr
         for (const e of found) subject.emails.add(e.toLowerCase());
       });
     } catch (e) {
-      problems.push(`${redactEmails(relative(dataDir, file))}: ${(e as Error).message}`);
+      problems.push(`${shownPath(dataDir, file)}: ${(e as Error).message}`);
     }
   });
   return problems;
@@ -667,7 +670,7 @@ export function runDataFiles(dataDir: string, subject: Subject, execute: boolean
   for (const root of storePaths(dataDir, "arquivos-data")) {
     for (const file of walk(root, hasOwnHandler)) {
       const format = baseFormat(basename(file));
-      const name = redactEmails(relative(dataDir, file));
+      const name = shownPath(dataDir, file);
       try {
         if (isClosed(file, subject)) {
           if (fileMentions(file, subject)) byHand.push(`${name} (possível menção em binário)`);
@@ -731,7 +734,7 @@ export function runRunLog(dataDir: string, subject: Subject, execute: boolean, m
   for (const root of storePaths(dataDir, "run-log")) {
     for (const file of walk(root, () => false)) {
       if (!fileMentions(file, subject)) continue;
-      found.push(redactEmails(relative(dataDir, file)));
+      found.push(shownPath(dataDir, file));
       if (!mask || !execute) continue;
       rewriteFile(file, (content) => {
         const text = replaceEmails(decodeStrict(content), (e, raw) => (subject.keys.has(normalizeForgetEmail(e)) ? maskEmail(e) : raw));
@@ -793,7 +796,7 @@ export function runResidual(dataDir: string, subject: Subject, progress?: Progre
   const unread: string[] = [];
   // data/ é symlink para o Drive: listar os filhos segue o link.
   eachWithProgress(walk(dataDir, skip), progress, (file) => {
-    const name = redactEmails(relative(dataDir, file));
+    const name = shownPath(dataDir, file);
     try {
       const ownHandler = hasOwnHandler(file);
       const closed = !ownHandler && isClosed(file, subject);
