@@ -88,10 +88,21 @@ export interface VotacaoPagina {
   total: number;
   /** `n` da opção em que a pessoa já votou, se votou. */
   meuVoto: number | null;
+  /** Opção clicada no e-mail da votação (#15950): já vem marcada e, com JS, vota
+   *  sozinha. `null`/ausente = a pessoa abriu a página sem escolher. */
+  escolhaDoEmail?: number | null;
   opcoes: Array<{ n: number; titulo: string; descricao: string; votos: number }>;
 }
 
+/** Quem clicou numa opção do e-mail e não tem votação aberta precisa saber que o
+ *  clique não valeu (#15950). */
+export const AVISO_VOTO_INDISPONIVEL =
+  "Seu voto não foi registrado: esta votação não está aberta para você agora. Ela pode já ter encerrado.";
+
 export interface ApoiadorPageOptions {
+  /** Chegou por um link de voto do e-mail, mas aquele voto não pode ser dado (outro
+   *  ciclo, encerrada, opção inexistente ou falha de leitura). */
+  votoIndisponivel?: boolean;
   /** E-mail já mascarado (`maskEmail`), nunca o endereço inteiro. */
   emailMascarado: string;
   /** `null` = o nível ainda não está na tabela de sync (ver `README.md`). */
@@ -192,28 +203,52 @@ function renderProximo(nivel: ApoioNivel): string {
      <div class="proximo"><ul>${itens}</ul></div>`;
 }
 
-/** O voto do tema do mês. Sem JS: um formulário comum que faz POST em `/votar`. */
+/**
+ * Vota sozinho quando a pessoa chega pelo botão de uma opção do e-mail (#15950):
+ * mantém o "1 clique" decidido na #8371. O GET segue sem gravar; quem grava é o
+ * POST do mesmo formulário, que sem JS fica com a opção marcada e o botão. Tira
+ * `ciclo`/`opcao` da URL antes do envio: voltar no navegador não vota de novo.
+ */
+const AUTO_VOTO_SCRIPT = `<script>
+  (function () {
+    var f = document.getElementById("form-voto");
+    if (!f) return;
+    var u = new URL(location.href);
+    u.searchParams.delete("ciclo");
+    u.searchParams.delete("opcao");
+    history.replaceState(null, "", u.pathname + u.search + u.hash);
+    f.submit();
+  })();
+  </script>`;
+
+/** O voto do tema do mês: um formulário comum que faz POST em `/votar`. */
 export function renderVotacao(v: VotacaoPagina, token: string, votoSalvo: boolean): string {
+  // Depois do POST quem manda é o voto gravado, nunca a escolha da URL.
+  const escolha = votoSalvo ? null : v.escolhaDoEmail ?? null;
+  const pendente = escolha !== null && escolha !== v.meuVoto;
+  const marcada = pendente ? escolha : v.meuVoto;
   const opcoes = v.opcoes
     .map((o) => {
-      const checked = v.meuVoto === o.n ? " checked" : "";
+      const checked = marcada === o.n ? " checked" : "";
       return `<label class="opcao"><input type="radio" name="opcao" value="${o.n}"${checked} required>
       <div><strong>${htmlEscape(o.titulo)}</strong><span class="votos">${o.votos} ${o.votos === 1 ? "voto" : "votos"}</span><span>${htmlEscape(o.descricao)}</span></div></label>`;
     })
     .join("\n");
   const aviso = votoSalvo ? `<div class="salvo">Voto registrado. Você pode trocar até o fim da votação.</div>` : "";
   const prazo = v.prazoTexto ? ` A votação fecha em ${htmlEscape(v.prazoTexto)}.` : "";
-  const proprio = v.meuVoto !== null && !votoSalvo ? " Seu voto atual está marcado; mudar vale até o fim." : "";
-  return `<h2>Voto do tema do mês</h2>
+  const proprio = pendente
+    ? " A opção que você escolheu no e-mail está marcada: confirme no botão."
+    : v.meuVoto !== null && !votoSalvo ? " Seu voto atual está marcado; mudar vale até o fim." : "";
+  return `<h2 id="voto">Voto do tema do mês</h2>
      <div class="voto">
        <p class="sub"><strong>${htmlEscape(v.titulo)}</strong>.${prazo}${proprio} Parcial: ${v.total} ${v.total === 1 ? "voto" : "votos"}.</p>
        ${aviso}
-       <form method="POST" action="/votar?t=${encodeURIComponent(token)}">
+       <form id="form-voto" method="POST" action="/votar?t=${encodeURIComponent(token)}#voto">
          <input type="hidden" name="ciclo" value="${htmlEscape(v.ciclo)}">
          ${opcoes}
          <button class="cta" type="submit">${v.meuVoto !== null ? "Trocar meu voto" : "Votar"}</button>
        </form>
-     </div>`;
+     </div>${pendente ? AUTO_VOTO_SCRIPT : ""}`;
 }
 
 function renderCaixas(kinds: readonly ApoioEmailKind[], optouts: ReadonlySet<ApoioEmailKind>): string {
@@ -252,7 +287,10 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
     ? `${renderSecaoBonus(renderBonus(opts.nivel, opts.tokenConteudo, opts.contagem, opts.semanais, opts.grupoNucleo))}
      ${renderProximo(opts.nivel)}`
     : "";
-  const votacao = opts.votacao ? renderVotacao(opts.votacao, opts.token, opts.votoSalvo === true) : "";
+  const votoPerdido = opts.votoIndisponivel === true
+    ? `<div class="erro"${opts.votacao ? "" : ' id="voto"'}>${htmlEscape(AVISO_VOTO_INDISPONIVEL)}</div>`
+    : "";
+  const votacao = votoPerdido + (opts.votacao ? renderVotacao(opts.votacao, opts.token, opts.votoSalvo === true) : "");
   const leitura = opts.somenteLeitura === true;
   const form = leitura
     ? `<h2>Seus e-mails</h2>

@@ -140,6 +140,18 @@ describe("e-mail da votação — 1 link por opção, escape e paleta (#11198)",
       assert.equal(html.match(re)?.length, 1);
     }
   });
+  it("página do apoiador ligada: um <a> por ramo, com o voto_token de reserva (#15950)", () => {
+    const novo = renderVotoTemaEmailHtml("2611", ballot, true);
+    for (const n of [1, 2]) {
+      assert.ok(novo.includes(
+        `href="https://apoiador.diar.ia.br/?t={{ subscriber.apoiador_token }}&amp;ciclo=2611&amp;opcao=${n}#voto"`,
+      ));
+      assert.ok(novo.includes(`/votacao/2611/${n}?t={{ subscriber.voto_token }}`));
+    }
+    assert.equal(novo.match(/{% if subscriber\.apoiador_token != blank %}<a [^>]*>[^<]*<\/a>{% else %}<a [^>]*>[^<]*<\/a>{% endif %}/g)?.length, 2);
+    for (const m of novo.matchAll(/href="([^"]*)"/g)) assert.doesNotMatch(m[1], /{%/);
+    assert.doesNotMatch(html, /apoiador\.diar\.ia\.br/);
+  });
   it("escapa título, descrição e proponente", () => {
     assert.doesNotMatch(html, /<b>&<\/b>|<script>/);
     assert.match(html, /A &lt;b&gt;&amp;&lt;\/b&gt;/);

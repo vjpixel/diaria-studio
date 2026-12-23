@@ -289,10 +289,27 @@ async function readOptouts(env: Env, email: string): Promise<ApoioEmailKind[]> {
   return parsePrefRecord(await env.POLL.get(await prefRecordKvKey(email)))?.optouts ?? [];
 }
 
+/**
+ * Pure (#15950): a opção clicada no e-mail da votação (`&ciclo=AAMM&opcao=N`).
+ * `null` = a página foi aberta sem link de voto. Só vale para a votação aberta
+ * do MESMO ciclo e para uma opção que existe na cédula.
+ */
+export function escolhaDoEmail(url: URL, votacao: VotacaoPagina | null): { valida: number | null } | null {
+  const ciclo = url.searchParams.get("ciclo");
+  const opcao = url.searchParams.get("opcao");
+  if (ciclo === null || opcao === null) return null;
+  if (!votacao || votacao.ciclo !== ciclo || !/^\d{1,4}$/.test(opcao)) return { valida: null };
+  const n = Number(opcao);
+  return { valida: votacao.opcoes.some((o) => o.n === n) ? n : null };
+}
+
 export async function handleGet(request: Request, env: Env, now: () => Date = () => new Date()): Promise<Response> {
   const resolved = await resolveRequest(request, env);
   if (!resolved.ok) return resolved.response;
   const agora = now();
+  // Voto grava: sem escrita a seção nem é lida (#16024).
+  const votacao = resolved.escrita ? await lerVotacao(env, resolved.email, resolved.nivel, agora) : null;
+  const escolha = resolved.escrita ? escolhaDoEmail(new URL(request.url), votacao) : null;
   return html(
     renderApoiadorPage({
       emailMascarado: maskEmail(resolved.email),
@@ -305,8 +322,9 @@ export async function handleGet(request: Request, env: Env, now: () => Date = ()
       semanais: await lerSemanais(env, resolved.nivel),
       grupoNucleo: await lerGrupoNucleo(env, resolved.nivel, resolved.escrita),
       salvo: false,
-      // Voto grava: sem escrita a seção nem é lida (#16024).
-      votacao: resolved.escrita ? await lerVotacao(env, resolved.email, resolved.nivel, agora) : null,
+      // Voto automático só na cédula do ciclo do link; outra aberta aparece sem opção marcada por ele.
+      votacao: votacao && { ...votacao, escolhaDoEmail: escolha?.valida ?? null },
+      votoIndisponivel: escolha !== null && escolha.valida === null,
       // A data de entrada no Núcleo é dado pessoal: link de conteúdo encaminhado não a mostra (#16024).
       contagem: resolved.escrita ? await lerContagem(env, resolved.email, resolved.nivel, agora) : null,
     }),

@@ -33,7 +33,7 @@ editor.
 | Eleitorado | Conselho + Núcleo (sem preço na copy, decisão #11200), tag Kit `apoio-voto-tema` (`platform.config.json` → `kit_votacao.audience_tag`) |
 | Mecanismo | 1 clique, link único por pessoa (token opaco, mesmo formato do "É IA?") |
 | Cédula | O editor propõe os N candidatos (sem rodada prévia de coleta) — `data/artigo-especial/votacao/{aamm}/ballot.json` |
-| Destino do clique | Página de resultado parcial — vota e já vê o placar |
+| Destino do clique | Página do apoiador (`apoiador.diar.ia.br`, desde 22/12/2026, #15950): vota e já vê o placar. Quem não tem `apoiador_token` no Kit cai na página antiga de resultado parcial, com o `voto_token` |
 | Troca de voto | Permitida — último clique vence |
 | Visibilidade do placar | Contagem pública, nunca quem votou |
 | Empate | NÃO resolvido automaticamente — `voto-tema-close.ts` recusa declarar vencedor e sai com exit 3; decisão editorial via `--forcar-vencedor N` |
