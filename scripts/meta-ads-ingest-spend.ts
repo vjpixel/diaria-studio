@@ -153,8 +153,8 @@ export const META_ADS_HEADLESS_FONTE_LABEL = "Meta Graph API insights (level=cam
  * é decisão de escopo maior — toca os 3 fetchers do `/ads` ao vivo, fora
  * desta PR (ver corpo do #8304).
  *
- * **Janela vs. mês truncado (#8245 item 3, corrigido aqui — Google segue
- * latente, `buildDefaultGaqlQuery` continua fora de escopo).** `mergeSpendRows`
+ * **Janela vs. mês truncado (#8245 item 3, corrigido aqui; no Google, pelo
+ * início no dia 1 em `buildDefaultGaqlQuery`, #16519).** `mergeSpendRows`
  * troca a linha `(canal, mes)` inteira; se a janela de
  * `fetchMetaAdsChannelMetrics` (`lookbackDays` arbitrário via `--since`; o
  * default do cron sempre começa num dia 1, ver `defaultMetaAdsLookbackDays`) começar NO MEIO
