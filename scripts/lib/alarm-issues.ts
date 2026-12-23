@@ -929,7 +929,11 @@ function syncRoutingLabelsUnsafe(
   // já tratada em `hasManualRouting` acima. Chegando aqui a data venceu (ou o
   // marcador do corpo foi removido à mão): `classifyExecTrack` só dá `agendada`
   // com data futura, então o track é overnight e a issue está liberada (#16197).
-  if (routed !== null && routed !== "overnight" && routed !== "agendada") return undefined;
+  // #16204: `bloqueada` segue a mesma regra — quem segura é a label de
+  // bloqueio (`MANUAL_ROUTING_LABELS`, já conferida acima). Sem label, a
+  // dependência fechou (`reconcile-issue-dependencies.ts` não grava marcador
+  // novo) ou alguém desbloqueou à mão.
+  if (routed !== null && !["overnight", "agendada", "bloqueada"].includes(routed)) return undefined;
 
   // Self-heal (#5338): garante a label no repo antes; o POST em /labels também
   // cria label desconhecida, mas sem cor/descrição nossas.
@@ -1263,33 +1267,56 @@ export interface CloseSupersededResult {
  * o achado "piscar") — por isso fecha na 1ª execução em que não reproduz,
  * sem streak.
  */
+/**
+ * Issues de alarme ABERTAS deste `check`, com o fingerprint do marcador e o
+ * corpo. `null` = a listagem falhou (nunca confundir com "nenhuma aberta").
+ */
+export function listOpenAlarmIssuesForCheck(
+  check: string,
+  cwd: string,
+  run: GhRunFn = defaultAlarmGhRun,
+): { number: number; fingerprint: string; body: string }[] | null {
+  const res = run(
+    ["issue", "list", "--label", ALARM_LABEL, "--state", "open", "--json", "number,body", "--limit", "200"],
+    cwd,
+  );
+  if (res.status !== 0) return null;
+  let issues: { number: number; body?: string | null }[];
+  try {
+    issues = JSON.parse(res.stdout) as { number: number; body?: string | null }[];
+    if (!Array.isArray(issues)) return null;
+  } catch {
+    return null;
+  }
+  const out: { number: number; fingerprint: string; body: string }[] = [];
+  for (const issue of issues) {
+    const body = issue.body ?? "";
+    const fingerprint = extractAlarmFingerprintForCheck(body, maskEmailsForPublic(check));
+    if (fingerprint !== null) out.push({ number: issue.number, fingerprint, body });
+  }
+  return out;
+}
+
 export function closeSupersededAlarmIssues(
   check: string,
   currentFingerprint: string | null,
   cwd: string,
   run: GhRunFn = defaultAlarmGhRun,
+  /** Issue que descreve o estado atual — citada no comentário de fechamento. */
+  currentIssueNumber?: number | null,
 ): CloseSupersededResult {
-  const res = run(
-    ["issue", "list", "--label", ALARM_LABEL, "--state", "open", "--json", "number,body", "--limit", "200"],
-    cwd,
-  );
-  if (res.status !== 0) return { closed: [], failed: [], listed: false };
-  let issues: { number: number; body?: string | null }[];
-  try {
-    issues = JSON.parse(res.stdout) as { number: number; body?: string | null }[];
-  } catch {
-    return { closed: [], failed: [], listed: false };
-  }
+  const open = listOpenAlarmIssuesForCheck(check, cwd, run);
+  if (open === null) return { closed: [], failed: [], listed: false };
   const closed: number[] = [];
   const failed: number[] = [];
-  for (const issue of issues) {
-    const fp = extractAlarmFingerprintForCheck(issue.body ?? "", maskEmailsForPublic(check));
-    if (fp === null || fp === currentFingerprint) continue;
+  for (const issue of open) {
+    const fp = issue.fingerprint;
+    if (fp === currentFingerprint || issue.number === currentIssueNumber) continue;
     if (currentFingerprint !== null && fp === publicAlarmFingerprint(currentFingerprint)) continue;
     const comment =
       currentFingerprint === null
         ? "Fechada automaticamente: o alarme rodou e não encontrou nenhum achado (#10062)."
-        : "Fechada automaticamente: o conjunto de achados mudou — o estado atual está em outra issue deste alarme (#10062).";
+        : `Fechada automaticamente: o conjunto de achados mudou — o estado atual está ${currentIssueNumber ? `na #${currentIssueNumber}` : "em outra issue deste alarme"} (#10062).`;
     const closeRes = run(["issue", "close", String(issue.number), "--comment", comment, "--reason", "not planned"], cwd);
     (closeRes.status === 0 ? closed : failed).push(issue.number);
   }

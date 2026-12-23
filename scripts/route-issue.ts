@@ -911,7 +911,12 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
         "fechou só parte do trabalho; o restante volta à fila."
       : "");
   let commentAction: CommentAction;
-  const alreadyPosted = fetchedBefore.data.comments.some((c) => c.trim() === commentBody.trim());
+  // #16204 — dedup só contra o ÚLTIMO roteamento confiável da thread: rota A,
+  // B, A precisa regravar A, senão o marcador mais recente fica em B.
+  const lastRouteComment = fetchedBefore.data.routingComments
+    .filter((c) => parseRouteIssueMarkerAtStart(c.body) !== null)
+    .at(-1);
+  const alreadyPosted = lastRouteComment?.body.trim() === commentBody.trim();
   if (alreadyPosted) {
     commentAction = "deduped";
   } else {

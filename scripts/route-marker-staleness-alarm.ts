@@ -25,9 +25,12 @@
  * **#10062:** "sem estado local" não significa "nunca fecha". O script FECHA
  * a própria issue de alarme (`closeSupersededAlarmIssues`) quando a rodada
  * não tem achado nenhum, ou quando o conjunto de achados mudou (a issue do
- * conjunto antigo é fechada e a do conjunto novo abre/atualiza). Só fecha
- * com cobertura COMPLETA: com consultas de issue falhando, um achado do
- * conjunto antigo pode só não ter sido visto, e a issue fica aberta.
+ * conjunto antigo é fechada e a do conjunto novo abre/atualiza).
+ *
+ * **#16399:** com cobertura parcial também fecha, sem perder achado: o que
+ * estava numa issue aberta e não pôde ser relido (a consulta daquela issue
+ * voltou `"UNKNOWN"`) é levado para a nova. Se a listagem das issues abertas
+ * falhar, nada é fechado em cobertura parcial.
  *
  * Env: `gh` autenticado + `~/.config/diaria/.credentials.json` com `gmail.send` (só
  * necessário pra ENVIAR, sob `email_policy: "legacy"`).
@@ -39,8 +42,13 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
-import { notifyEditor } from "./lib/editor-notify.ts";
-import { closeSupersededAlarmIssues } from "./lib/alarm-issues.ts";
+import { notifyEditor, type NotifyEditorDeps } from "./lib/editor-notify.ts";
+import {
+  closeSupersededAlarmIssues,
+  listOpenAlarmIssuesForCheck,
+  defaultAlarmGhRun,
+  type GhRunFn,
+} from "./lib/alarm-issues.ts";
 import { spawnGhSync, GH_SPAWN_TIMEOUT_MS, type GhSpawnResult } from "./lib/shared/gh-run.ts";
 import { trustedCommentBodies } from "./lib/trusted-comment-author.ts";
 import {
@@ -62,13 +70,18 @@ const CHECK = "route-marker-staleness-alarm";
  * `on-hold-vencimento-alarm.ts` (#9555): o caminho "nenhum achado" dava
  * `return` sem tocar o GitHub e um conjunto novo abria issue nova sem fechar
  * a anterior. */
-function closeSuperseded(fingerprint: string | null): void {
-  const res = closeSupersededAlarmIssues(CHECK, fingerprint, ROOT);
+function closeSuperseded(
+  fingerprint: string | null,
+  cwd: string,
+  run: GhRunFn,
+  currentIssueNumber?: number | null,
+): void {
+  const res = closeSupersededAlarmIssues(CHECK, fingerprint, cwd, run, currentIssueNumber);
   if (!res.listed) {
     console.warn(`${LOG_PREFIX} não foi possível listar issues de alarme abertas — fechamento automático adiado.`);
     return;
   }
-  for (const n of res.closed) console.log(`${LOG_PREFIX} issue #${n} fechada (achado não reproduz mais).`);
+  for (const n of res.closed) console.log(`${LOG_PREFIX} issue #${n} fechada (superada).`);
   for (const n of res.failed) console.error(`${LOG_PREFIX} falha ao fechar #${n} — retry na próxima execução.`);
 }
 
@@ -252,7 +265,11 @@ export function buildRealConsultor(
           // #16226: o número citado pode ser de uma PR, e `gh issue view`
           // responde `MERGED` — terminal como `CLOSED`, não é falha do gh.
           else if (state === "MERGED") value = "CLOSED";
+          // #16399: resposta com exit 0 e estado inesperado virava UNKNOWN sem
+          // nenhuma linha no log (foi o que escondeu o caso MERGED).
+          else log(`${LOG_PREFIX} 'gh issue view ${issueNumber}' devolveu estado inesperado: ${res.stdout.slice(0, 200)}`);
         } catch {
+          log(`${LOG_PREFIX} 'gh issue view ${issueNumber}' respondeu JSON inválido.`);
           value = "UNKNOWN";
         }
       } else {
@@ -307,36 +324,89 @@ export function buildRouteMarkerStalenessEmail(
   return { subject, body: lines.join("\n") };
 }
 
-/** Flags aceitas; o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12503). */
-export const CLI_SPEC: CliSpec = {
-  script: "scripts/route-marker-staleness-alarm.ts",
-  booleans: ["dry-run"],
-  values: ["to"],
-};
-
-async function main(): Promise<void> {
-  const cliExit = applyCliAction(process.argv.slice(2), CLI_SPEC);
-  if (cliExit !== null) {
-    process.exitCode = cliExit;
-    return;
+/** Issues cuja avaliação dependeu de alguma consulta `"UNKNOWN"` — o que
+ * não está nos achados delas pode só não ter sido visto. Roda o módulo puro
+ * issue a issue (o consultor real memoiza, não há chamada nova). */
+export function findUnverifiedIssueNumbers(
+  issues: readonly RouteMarkerStalenessIssueInput[],
+  consultor: RouteMarkerStalenessConsultor,
+  now: Date,
+): Set<number> {
+  const unverified = new Set<number>();
+  for (const issue of issues) {
+    findRouteMarkerStaleness(
+      [issue],
+      {
+        getIssueState(n: number): IssueLookupState {
+          const state = consultor.getIssueState(n);
+          if (state === "UNKNOWN") unverified.add(issue.number);
+          return state;
+        },
+      },
+      now,
+    );
   }
-  loadProjectEnv(ROOT);
-  const argv = process.argv.slice(2);
-  const isDryRun = hasFlag(argv, "dry-run");
-  const toOverride = getArg(argv, "to");
+  return unverified;
+}
 
-  const issues = listOpenIssuesForStaleness();
-  if (issues === null) {
-    // #15553: o motivo (status + stderr do gh) já foi logado por
-    // `listOpenIssuesForStaleness`; a dica fixa de `gh auth status` saiu.
-    console.error(`${LOG_PREFIX} sem a lista de issues abertas — não avalia, não alarma.`);
-    process.exit(1);
+/** Categorias que consultam o GitHub — só elas podem ficar sem releitura. */
+const CONSULTOR_CATEGORIES: ReadonlySet<RouteMarkerFinding["category"]> = new Set([
+  "bloqueada-depends-on-fechada",
+  "agendada-motivo-cita-issue-fechada",
+]);
+
+const CARRIED_NOTE = " [não reconferido: consulta ao GitHub falhou; herdado da #";
+
+/** Pure: achados das issues de alarme abertas que esta execução não pôde
+ * reconferir (#16399). Quando a mesma chave está em mais de uma, vale a
+ * issue mais nova. Exportado pra teste. */
+export function carryOverUnverifiedFindings(
+  previous: readonly { number: number; fingerprint: string; body: string }[],
+  current: readonly RouteMarkerFinding[],
+  unverified: ReadonlySet<number>,
+): RouteMarkerFinding[] {
+  const seen = new Set(current.map((f) => `${f.number}:${f.category}`));
+  const carried: RouteMarkerFinding[] = [];
+  for (const issue of [...previous].sort((a, b) => b.number - a.number)) {
+    const lines = issue.body.split(/\r?\n/);
+    for (const key of issue.fingerprint.split(",")) {
+      const match = key.match(/^(\d+):([a-z-]+)$/);
+      if (!match || seen.has(key)) continue;
+      const number = Number(match[1]);
+      const category = match[2] as RouteMarkerFinding["category"];
+      if (!CONSULTOR_CATEGORIES.has(category) || !unverified.has(number)) continue;
+      seen.add(key);
+      const header = lines.findIndex((l) => l.startsWith(`#${number} `) && l.endsWith(`(${CATEGORY_LABEL[category]})`));
+      const old = header === -1 ? "" : (lines[header + 1] ?? "").trim();
+      // Já herdado antes: mantém a nota original (aponta pra primeira origem).
+      const detail = old.includes(CARRIED_NOTE)
+        ? old
+        : `${old || CATEGORY_LABEL[category]}${CARRIED_NOTE}${issue.number}]`;
+      carried.push({ number, category, detail });
+    }
   }
+  return carried;
+}
 
-  const { consultor, coverage } = buildRealConsultor(ROOT);
-  const now = new Date();
-  const findings = findRouteMarkerStaleness(issues, consultor, now);
-  console.log(`${LOG_PREFIX} issues abertas: ${issues.length}, achados: ${findings.length}`);
+export interface ReportDeps {
+  issues: readonly FetchedIssue[];
+  consultor: RouteMarkerStalenessConsultor;
+  coverage: ConsultorCoverage;
+  now: Date;
+  dryRun?: boolean;
+  emailTo?: string;
+  cwd?: string;
+  /** `gh` das issues de alarme (produção: `defaultAlarmGhRun`). */
+  ghRun?: GhRunFn;
+  notify?: NotifyEditorDeps;
+}
+
+/** Avalia os achados, registra o alarme e fecha as issues superadas. */
+export async function reportRouteMarkerStaleness(deps: ReportDeps): Promise<void> {
+  const { issues, consultor, coverage, now, dryRun: isDryRun = false, cwd = ROOT } = deps;
+  const ghRun = deps.ghRun ?? defaultAlarmGhRun;
+  const current = findRouteMarkerStaleness(issues, consultor, now);
+  console.log(`${LOG_PREFIX} issues abertas: ${issues.length}, achados: ${current.length}`);
   // #7316 review — SEMPRE loga a cobertura do consultor (0 falhas inclusive
   // — "consultas: N, UNKNOWN: 0" é o estado feliz, não silêncio) em vez de
   // só saber disso quando algo dá errado o bastante pra chamar atenção.
@@ -346,6 +416,22 @@ async function main(): Promise<void> {
   if (coverageInfo) {
     console.warn(`${LOG_PREFIX} ${coverageInfo.message}`);
   }
+
+  // #16399 — com cobertura parcial, lê as issues abertas ANTES de fechar
+  // qualquer uma, pra levar adiante o que não pôde ser relido.
+  let carried: RouteMarkerFinding[] = [];
+  let canClose = true;
+  if (coverageInfo) {
+    const previous = listOpenAlarmIssuesForCheck(CHECK, cwd, ghRun);
+    if (previous === null) {
+      canClose = false;
+      console.warn(`${LOG_PREFIX} cobertura incompleta e não foi possível listar as issues de alarme abertas — nenhuma será fechada.`);
+    } else {
+      carried = carryOverUnverifiedFindings(previous, current, findUnverifiedIssueNumbers(issues, consultor, now));
+      if (carried.length > 0) console.log(`${LOG_PREFIX} achados herdados sem reconferência: ${carried.length}`);
+    }
+  }
+  const findings = [...current, ...carried].sort((a, b) => a.number - b.number || a.category.localeCompare(b.category));
 
   // #7316 review — o defeito original: 0 achados com consultor degradado
   // reportava "tudo limpo" indistinguível de um estado genuinamente limpo.
@@ -357,14 +443,10 @@ async function main(): Promise<void> {
   const mustReport = findings.length > 0 || coverageInfo?.severe === true;
   if (!mustReport) {
     console.log(`${LOG_PREFIX} nenhum achado — todos os marcadores de roteamento estão em dia.`);
-    // Só fecha com cobertura COMPLETA — 0 achados com consultas falhando
-    // (mesmo abaixo do limiar de severidade) pode ser achado não-visto.
     if (isDryRun) {
       console.log(`${LOG_PREFIX} --dry-run: fecharia a(s) issue(s) abertas deste alarme — gh NÃO chamado.`);
-    } else if (!coverageInfo) {
-      closeSuperseded(null);
-    } else {
-      console.warn(`${LOG_PREFIX} cobertura incompleta — issue de alarme aberta NÃO fechada nesta execução.`);
+    } else if (canClose) {
+      closeSuperseded(null, cwd, ghRun);
     }
     return;
   }
@@ -392,16 +474,45 @@ async function main(): Promise<void> {
     findings.length > 0 ? findings.map((f) => `${f.number}:${f.category}`).sort().join(",") : "cobertura-degradada";
   const result = await notifyEditor(
     { check: CHECK, fingerprint, severity: "acao", subject, body },
-    { cwd: ROOT, emailTo: toOverride },
+    { ghRun, ...deps.notify, cwd, emailTo: deps.emailTo },
   );
   if (result.issue?.action === "failed") {
     throw new Error(`ensureAlarmIssue falhou: ${result.issue.error}`);
   }
   console.log(`${LOG_PREFIX} alarme registrado (issue #${result.issue?.issueNumber ?? "?"}, ${findings.length} achado(s)).`);
-  // Conjunto mudou: fecha a issue do conjunto anterior — só com cobertura
-  // completa (com consultas falhando, achado do conjunto antigo pode só não
-  // ter sido visto).
-  if (!coverageInfo) closeSuperseded(fingerprint);
+  // Conjunto mudou: fecha a issue do conjunto anterior (#16399: também em
+  // cobertura parcial, porque o não reconferido já está na nova).
+  if (canClose) closeSuperseded(fingerprint, cwd, ghRun, result.issue?.issueNumber);
+}
+
+/** Flags aceitas; o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12503). */
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/route-marker-staleness-alarm.ts",
+  booleans: ["dry-run"],
+  values: ["to"],
+};
+
+async function main(): Promise<void> {
+  const cliExit = applyCliAction(process.argv.slice(2), CLI_SPEC);
+  if (cliExit !== null) {
+    process.exitCode = cliExit;
+    return;
+  }
+  loadProjectEnv(ROOT);
+  const argv = process.argv.slice(2);
+  const isDryRun = hasFlag(argv, "dry-run");
+  const toOverride = getArg(argv, "to");
+
+  const issues = listOpenIssuesForStaleness();
+  if (issues === null) {
+    // #15553: o motivo (status + stderr do gh) já foi logado por
+    // `listOpenIssuesForStaleness`; a dica fixa de `gh auth status` saiu.
+    console.error(`${LOG_PREFIX} sem a lista de issues abertas — não avalia, não alarma.`);
+    process.exit(1);
+  }
+
+  const { consultor, coverage } = buildRealConsultor(ROOT);
+  await reportRouteMarkerStaleness({ issues, consultor, coverage, now: new Date(), dryRun: isDryRun, emailTo: toOverride });
 }
 
 if (isMainModule(import.meta.url)) {

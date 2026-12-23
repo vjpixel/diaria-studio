@@ -208,7 +208,7 @@ export function describeConsultorCoverage(
   const severe = fraction >= threshold;
   const message = severe
     ? `varredura PARCIAL — ${coverage.unknown}/${coverage.queried} consultas ao GitHub falharam (${pct}%). ` +
-      `0 achados nas categorias que dependem dessas consultas (bloqueada-depends-on-fechada, ` +
+      `A falta de achado novo nas categorias que dependem dessas consultas (bloqueada-depends-on-fechada, ` +
       `agendada-motivo-cita-issue-fechada) NÃO é garantia de estado limpo — pode ser cobertura incompleta.`
     : `${coverage.unknown}/${coverage.queried} consultas ao GitHub falharam (${pct}%) — cobertura reduzida, ` +
       `abaixo do limiar de alarme (${Math.round(threshold * 100)}%).`;
