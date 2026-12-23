@@ -1,0 +1,177 @@
+/**
+ * #16425: dado pessoal e artefato de execução barrados ANTES do push, e o
+ * resgate do contínuo sem publicar arquivo fora das pastas de código. Git real
+ * em repositório temporário; endereços montados em tempo de execução.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { runPrePush } from "../scripts/hooks/pre-push-scan.mjs";
+import {
+  checkRescueBranch,
+  pushRescueBranch,
+  rescueOrphanedMasterCommits,
+  rescueOrphanedWork,
+  splitOutsideCode,
+  unquotePorcelainPath,
+  type SpawnFn,
+  type SyncLock,
+} from "../scripts/lib/continuo-tick-closure.ts";
+
+const EMAIL = ["pessoa.qualquer", "provedor-nao-listado.com"].join("@");
+const ZEROS = "0".repeat(40);
+const LOCK: SyncLock = { path: "(teste)", acquire: () => true, release: () => {} };
+
+function tempRepo() {
+  const dir = mkdtempSync(join(tmpdir(), "prepush-16425-"));
+  const spawn: SpawnFn = (cmd, args) => {
+    const r = spawnSync(cmd, ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=.nenhum", ...args], { cwd: dir, encoding: "utf8" });
+    return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  };
+  const git = (...args: string[]) => {
+    const r = spawn("git", args);
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const write = (file: string, text: string) => {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), `${text}\n`);
+  };
+  const commit = (file: string, text: string) => {
+    write(file, text);
+    git("add", "-f", file);
+    git("commit", "-q", "-m", "mudança");
+  };
+  const publish = () => git("update-ref", "refs/remotes/origin/master", "master");
+  git("init", "-q", "-b", "master");
+  commit("scripts/base.ts", "base");
+  publish();
+  return { dir, spawn, git, write, commit, publish, rm: () => rmSync(dir, { recursive: true, force: true }) };
+}
+type Repo = ReturnType<typeof tempRepo>;
+
+/** Roda o corpo do pre-push sobre a branch atual. */
+function push(repo: Repo) {
+  const msgs: string[] = [];
+  const stdin = `refs/heads/b ${repo.git("rev-parse", "HEAD")} refs/heads/b ${ZEROS}\n`;
+  const exit = runPrePush(stdin, { cwd: repo.dir, envFiles: [], log: (m: string) => msgs.push(m) });
+  return { exit, text: msgs.join("\n") };
+}
+
+function withRepo(fn: (repo: Repo) => void) {
+  const repo = tempRepo();
+  try {
+    repo.git("checkout", "-q", "-b", "b");
+    fn(repo);
+  } finally {
+    repo.rm();
+  }
+}
+
+describe("#16425: pre-push", () => {
+  it("barra e-mail fora da allowlist sem imprimir o endereço", () =>
+    withRepo((r) => {
+      r.commit("docs/nota.md", `contato: ${EMAIL}`);
+      const { exit, text } = push(r);
+      assert.equal(exit, 1);
+      assert.match(text, /docs\/nota\.md: e-mail fora da allowlist/);
+      assert.ok(!text.includes(EMAIL));
+    }));
+  it("barra o e-mail que um commit põe e o seguinte tira", () =>
+    withRepo((r) => {
+      r.commit("scripts/a.ts", EMAIL);
+      r.commit("scripts/a.ts", "limpo");
+      assert.equal(push(r).exit, 1);
+    }));
+  it("libera endereço da allowlist em qualquer pasta", () =>
+    withRepo((r) => {
+      r.commit("scripts/a.ts", "const a = 'leitor@example.com';");
+      assert.equal(push(r).exit, 0);
+    }));
+  it("barra artefato de execução, não a mensagem que o cita", () =>
+    withRepo((r) => {
+      r.write("scripts/ok.ts", "ok");
+      r.git("add", "scripts/ok.ts");
+      r.git("commit", "-q", "-m", "x\n\n:000000 100644 0 1 A\tdata/x.json");
+      assert.equal(push(r).exit, 0);
+      r.commit("scripts/_tmp_x/a.json", "{}");
+      const { exit, text } = push(r);
+      assert.equal(exit, 1);
+      assert.match(text, /scripts\/_tmp_x\/a\.json: artefato de execução/);
+    }));
+  it("não barra o que já é público: merge do master e linha reeditada", () =>
+    withRepo((r) => {
+      r.commit("scripts/b.ts", "da branch");
+      r.git("update-ref", "refs/remotes/origin/b", "HEAD");
+      r.git("checkout", "-q", "master");
+      r.commit("docs/antigo.md", EMAIL);
+      r.publish();
+      r.git("checkout", "-q", "b");
+      r.git("merge", "-q", "--no-edit", "master");
+      assert.equal(push(r).exit, 0);
+      r.commit("docs/antigo.md", `de novo ${EMAIL}`);
+      assert.equal(push(r).exit, 0);
+    }));
+});
+
+describe("#16425: resgate do contínuo", () => {
+  const committed = (r: Repo, branch: string) =>
+    r.git("-c", "core.quotePath=false", "show", "--name-only", "--format=", branch).split("\n");
+
+  it("arquivo novo fora das pastas de código não entra no commit e fica no disco", () =>
+    withRepo((r) => {
+      r.git("checkout", "-q", "master");
+      r.write("scripts/novo.ts", "ok");
+      r.write("exportação de clientes.csv", EMAIL);
+      r.write("lixo/x.txt", "x");
+      r.write("solto.txt", "x");
+      r.git("add", "solto.txt"); // já no índice, mas nunca commitado
+      const result = rescueOrphanedWork(r.spawn, "2026-12-23T10:00:00.000Z", LOCK);
+      assert.equal(result.outcome, "rescued");
+      if (result.outcome !== "rescued") return;
+      assert.deepEqual(committed(r, result.branch), ["scripts/novo.ts"]);
+      assert.match(result.message, /exportação de clientes\.csv/);
+      for (const f of ["exportação de clientes.csv", "lixo/x.txt", "solto.txt"]) {
+        assert.ok(existsSync(join(r.dir, f)), f);
+      }
+    }));
+  it("só arquivo fora das pastas: nada vira branch, e o guard de master segue limpo", () =>
+    withRepo((r) => {
+      r.git("checkout", "-q", "master");
+      r.git("remote", "add", "origin", r.dir);
+      r.write("solto.csv", EMAIL);
+      assert.equal(rescueOrphanedWork(r.spawn, undefined, LOCK).outcome, "clean");
+      assert.equal(r.git("branch", "--list", "continuo/*"), "");
+      assert.equal(rescueOrphanedMasterCommits(r.spawn, undefined, LOCK).outcome, "clean");
+    }));
+  it("achado de dado pessoal deixa a branch só local, com o trabalho preservado", () =>
+    withRepo((r) => {
+      r.commit("docs/nota.md", EMAIL);
+      const calls: string[][] = [];
+      const spawn: SpawnFn = (cmd, args) => (calls.push(args), { status: 0, stdout: "", stderr: "" });
+      const result = pushRescueBranch(spawn, "b", (branch) => checkRescueBranch(branch, r.dir));
+      assert.equal(result.ok, false);
+      assert.equal(calls.length, 0);
+      assert.match(result.message, /só existe local/);
+      assert.match(result.message, /docs\/nota\.md/);
+      assert.ok(!result.message.includes(EMAIL));
+      assert.equal(r.git("show", "b:docs/nota.md"), EMAIL);
+    }));
+  it("classifica caminho citado pelo porcelain", () => {
+    assert.equal(unquotePorcelainPath('"a\\303\\247 b.txt"'), "aç b.txt");
+    const split = splitOutsideCode(['?? "docs/a b.md"', "?? nova-pasta/", " M package.json"]);
+    assert.deepEqual(split.outside, ["nova-pasta/"]);
+    assert.equal(split.rest.length, 2);
+  });
+});
+
+describe("#16431: .env* ignorado, menos o exemplo", () => {
+  const ignored = (p: string) => spawnSync("git", ["check-ignore", "-q", "--no-index", p]).status === 0;
+  it("cobre o temporário e o backup do .env", () => {
+    for (const p of [".env", ".env.local", ".env.bak", ".env.tmp-123", "workers/x/.env.production"]) assert.ok(ignored(p), p);
+    assert.ok(!ignored(".env.example"));
+  });
+});

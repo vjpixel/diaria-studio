@@ -423,13 +423,13 @@ describe("parseConflictMarkerFiles (#8639)", () => {
 describe("pushRescueBranch", () => {
   it("push OK → ok:true", () => {
     const { spawn } = makeFakeSpawn({ "git push": [ok()] });
-    const result = pushRescueBranch(spawn, "continuo/rescue-20260902-100000Z");
+    const result = pushRescueBranch(spawn, "continuo/rescue-20260902-100000Z", () => ({ ok: true, report: "" }));
     assert.equal(result.ok, true);
   });
 
   it("push falha → ok:false, mensagem não sugere que o commit local também se perdeu", () => {
     const { spawn } = makeFakeSpawn({ "git push": [fail("permission denied")] });
-    const result = pushRescueBranch(spawn, "continuo/rescue-20260902-100000Z");
+    const result = pushRescueBranch(spawn, "continuo/rescue-20260902-100000Z", () => ({ ok: true, report: "" }));
     assert.equal(result.ok, false);
     assert.match(result.message, /só existe local/);
   });

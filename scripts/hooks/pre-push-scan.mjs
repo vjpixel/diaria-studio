@@ -4,11 +4,22 @@
 // (e a mensagem de tag anotada, #16473) que sai pelo mesmo `findSecrets` do guard de texto publicado (padrões de
 // provedor + valores do `.env`). Falha do git ou `.env` ilegível recusa o
 // push. Escape consciente: `git push --no-verify`.
+//
+// #16425: também recusa linha adicionada com e-mail fora da allowlist e arquivo
+// novo que é artefato de execução (`scripts/lib/pii-diff-check.mjs`). Os dois
+// olham commit a commit: o que um commit põe e o seguinte tira já fica público.
 
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { findSecrets } from "../../.claude/hooks/lib/secret-patterns.mjs";
 import { loadEnvSecrets } from "../../.claude/hooks/lib/env-secrets.mjs";
+import {
+  addStructuralExemptions,
+  countDisallowedEmailLines,
+  extractEmailsSet,
+  isRuntimeArtifactPath,
+  parseNameStatus,
+} from "../lib/pii-diff-check.mjs";
 
 const ZERO = /^0+$/;
 const COMMIT = "\u0001commit ";
@@ -16,6 +27,10 @@ const PATCH = "\u0001patch";
 export const MESSAGE_LABEL = "(mensagem do commit)";
 export const TAG_LABEL = "(mensagem da tag)";
 export const UNKNOWN_FILE_LABEL = "(arquivo desconhecido)";
+export const PII_NAME = "e-mail fora da allowlist";
+export const ARTIFACT_NAME = "artefato de execução";
+// com `--text`, bytes de binário casam a forma de e-mail por acaso
+const BINARY_RE = /\.(png|jpe?g|gif|webp|avif|ico|pdf|woff2?|eot|ttf|otf|wav|mp3|mp4|mov|webm|zip|gz)$/i;
 
 function runGit(args, cwd) {
   const r = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
@@ -92,6 +107,9 @@ export function addedText(log) {
     .join("\n");
 }
 
+// `--raw` traz o status de cada arquivo na mesma chamada do patch
+const LOG_FORMAT = ["--format=%x01commit %H%n%B%n%x01patch", "--raw", "-p"];
+
 /** `git log` das mudanças; git sem `remerge` (< 2.35) cai para `cc` com aviso. */
 function logPatches(range, cwd, git, warn) {
   const args = (merges) => [
@@ -107,8 +125,7 @@ function logPatches(range, cwd, git, warn) {
     "--no-ext-diff",
     "--no-textconv",
     "--text",
-    "--format=%x01commit %H%n%B%n%x01patch",
-    "-p",
+    ...LOG_FORMAT,
     `--diff-merges=${merges}`,
     ...range,
     "--",
@@ -120,6 +137,60 @@ function logPatches(range, cwd, git, warn) {
     warn("pre-push (#16378): este git não tem --diff-merges=remerge (< 2.35); merges checados com --diff-merges=cc.");
     return git(args("cc"), cwd);
   }
+}
+
+/** Arquivos novos (ou destino de rename) que são artefato de execução. */
+function artifactFindings(log) {
+  const out = [];
+  let commit = "";
+  let inPatch = false; // mensagem de commit não é lida como status
+  for (const line of log.split("\n")) {
+    if (line.startsWith(COMMIT)) {
+      commit = line.slice(COMMIT.length).trim();
+      inPatch = false;
+      continue;
+    }
+    if (line === PATCH) inPatch = true;
+    const raw = inPatch ? line.match(/^:+[^\t]* ([AR][A-Z0-9]*\t.*)$/) : null;
+    if (!raw) continue;
+    for (const { path } of parseNameStatus(raw[1])) {
+      if (isRuntimeArtifactPath(path)) out.push({ kind: "artifact", name: ARTIFACT_NAME, commit, file: path });
+    }
+  }
+  return out;
+}
+
+/**
+ * E-mails que o arquivo já tinha em algum pai do commit (inclui o lado do
+ * master num merge), mais os das isenções estruturais (#9414). Sem leitura
+ * possível, nada é isento.
+ */
+function exemptEmails(commit, file, cwd, git) {
+  const read = (args) => {
+    try {
+      return git(args, cwd);
+    } catch {
+      return null; // arquivo novo, sem pai, ou clone raso
+    }
+  };
+  const exempt = new Set();
+  const [, ...parents] = (read(["rev-list", "--parents", "-n", "1", commit]) ?? "").trim().split(/\s+/);
+  for (const parent of parents) {
+    for (const e of extractEmailsSet(read(["show", `${parent}:${file}`]) ?? "")) exempt.add(e);
+  }
+  const structural = addStructuralExemptions(new Map(), [file], commit, cwd, (args) => read(args));
+  for (const e of structural.get(file) ?? []) exempt.add(e);
+  return exempt;
+}
+
+/** Linhas adicionadas com e-mail não permitido (a mensagem do commit fica fora). */
+function piiFindings(chunk, cwd, git) {
+  const { commit, file, text } = chunk;
+  if (file === MESSAGE_LABEL || BINARY_RE.test(file) || !text.includes("@")) return [];
+  const lines = text.split("\n");
+  if (countDisallowedEmailLines(lines) === 0) return []; // sem consultar os pais à toa
+  const count = countDisallowedEmailLines(lines, exemptEmails(commit, file, cwd, git));
+  return count === 0 ? [] : [{ kind: "pii", name: PII_NAME, commit, file, count }];
 }
 
 /** #16473: conteúdo da tag anotada e das tags aninhadas nela (`git log` não mostra). */
@@ -135,7 +206,7 @@ function tagObjects(sha, cwd, git) {
   return out;
 }
 
-/** Achados `{ name, commit, file }` nos commits descritos pelo stdin do pre-push. */
+/** Achados `{ name, commit, file, kind? }` (sem `kind` = segredo) nos commits descritos pelo stdin do pre-push. */
 export function scanPush(stdin, { remote = "origin", cwd, envSecrets = [], git = runGit, warn = console.error } = {}) {
   const found = new Map();
   // push para URL: não há refs de rastreio com esse nome, vale qualquer remoto
@@ -160,11 +231,13 @@ export function scanPush(stdin, { remote = "origin", cwd, envSecrets = [], git =
         }
       }
     }
-    for (const chunk of addedChunks(logPatches(range, cwd, git, warn))) {
-      for (const name of findSecrets(chunk.text, envSecrets)) {
-        found.set(`${name}\0${chunk.commit}\0${chunk.file}`, { name, commit: chunk.commit, file: chunk.file });
-      }
+    const add = (f) => found.set(`${f.name}\0${f.commit}\0${f.file}`, f);
+    const diffs = logPatches(range, cwd, git, warn);
+    for (const chunk of addedChunks(diffs)) {
+      for (const name of findSecrets(chunk.text, envSecrets)) add({ name, commit: chunk.commit, file: chunk.file });
+      piiFindings(chunk, cwd, git).forEach(add);
     }
+    artifactFindings(diffs).forEach(add);
   }
   return [...found.values()];
 }
@@ -193,10 +266,23 @@ export function runPrePush(stdin, { remote, url, cwd, envFiles, git, log = conso
     return 1;
   }
   if (found.length === 0) return 0;
-  log("pre-push (#16378): push recusado, os commits parecem carregar segredo (o repositório é público):");
-  for (const f of found) log(`  commit ${f.commit.slice(0, 10) || "?"}, ${f.file}: ${f.name}`);
-  log("Tire o valor dos commits (não basta um commit novo por cima) e rode o push de novo.");
-  log("Se a chave já saiu daqui (outro remoto, PR, comentário, log), revogue-a no provedor.");
+  const secrets = found.filter((f) => !f.kind);
+  const others = found.filter((f) => f.kind);
+  const list = (items) => {
+    for (const f of items) log(`  commit ${f.commit.slice(0, 10) || "?"}, ${f.file}: ${f.name}`);
+  };
+  if (secrets.length > 0) {
+    log("pre-push (#16378): push recusado, os commits parecem carregar segredo (o repositório é público):");
+    list(secrets);
+    log("Tire o valor dos commits (não basta um commit novo por cima) e rode o push de novo.");
+    log("Se a chave já saiu daqui (outro remoto, PR, comentário, log), revogue-a no provedor.");
+  }
+  if (others.length > 0) {
+    // nunca imprime o endereço
+    log("pre-push (#16425): push recusado, dado pessoal ou artefato de execução nos commits (o repositório é público):");
+    list(others);
+    log("Tire a linha ou o arquivo dos commits (não basta um commit novo por cima); endereço fictício: use example.com.");
+  }
   log("Falso positivo: git push --no-verify.");
   return 1;
 }

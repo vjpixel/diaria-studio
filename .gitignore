@@ -1,10 +1,9 @@
 node_modules
 dist/
-.env
-.env.local
-# Backup de 1 nível escrito por scripts/sync-env.ts (#5155) antes de
-# sobrescrever .env com o snapshot do Doppler.
-.env.bak
+.env*
+# #16431: cobre .env.local, o backup do sync-env.ts (#5155) e o temporário da
+# gravação atômica do .env; só o exemplo é versionado.
+!.env.example
 # data/ inteira mora no Google Drive (junction local) — nada vai pro repo.
 # Antes do PR #1355 havia exceções intencionais aqui pra versionar audit
 # trail editorial (data/editions/*/01-categorized.{md,json}, 01-approved.json
