@@ -18,6 +18,7 @@
 // chat drawer + `/diaria-develop` digitado direto), e o preview ficou órfão
 // sem a execução real por trás.
 
+import { escapeHtml } from "./html-escape.js";
 import {
   issuesFilterActive,
   prsFilterActive,
@@ -106,14 +107,6 @@ function fmtTime(iso) {
 function setFetchStatus(status, label) {
   el.fetchDot.className = "dot " + status; // "ok" | "down" | ""
   el.fetchLabel.textContent = label;
-}
-
-function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 function priorityBadge(priority) {

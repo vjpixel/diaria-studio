@@ -7,6 +7,7 @@
 // via ?refresh=1) — nenhuma ação (rodar agora/habilitar/desabilitar) nesta
 // página (issue #4799 escopo — "2ª fatia, opcional").
 
+import { escapeHtml } from "./html-escape.js";
 import { matchesStatusFilter, formatDuration } from "./tarefas-guards.js";
 
 const el = {
@@ -41,14 +42,6 @@ const OUTCOME_LABEL = {
   guard_abort: "abortada (guard)",
   unknown: "desconhecido",
 };
-
-function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 function setFetchStatus(status, label) {
   el.fetchDot.className = "dot " + status; // "ok" | "down" | ""

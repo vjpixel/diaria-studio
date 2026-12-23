@@ -13,6 +13,7 @@
 // demanda (botões), lendo sempre o que está SALVO no disco — não o
 // conteúdo ainda-não-salvo do textarea (documentado no hint da UI).
 
+import { escapeHtml } from "./html-escape.js";
 import { studioFetch } from "./studio-fetch.js";
 import {
   shouldConfirmDivergenceGuard,

@@ -1629,14 +1629,10 @@ export function patternCommentBody(p: DetectedPattern): string {
   ].join("\n");
 }
 
-/** Fala de um clipe no exemplo: no máximo 80 caracteres, aspas trocadas (a linha vai para o corpo da issue). */
-function clipText(t: string | undefined, max = 80): string {
-  const s = (t ?? "").replace(/"/g, "'").replace(/\s+/g, " ").trim();
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
-}
-
 /**
  * Exemplos com tempo no bruto, por padrão, tirados do detalhe dos registros.
+ * #16482: o corpo da issue é público — só edição, sequência, clipe, bloco e
+ * tempos; a fala transcrita fica nos registros locais em `data/`.
  * #13626: com `sinceEdition` na regra, a edição anterior não dá exemplo (a
  * #13626 saiu com 8 exemplos da 261104, edição que nem contava para ela).
  */
@@ -1655,21 +1651,19 @@ export function patternExamples(records: readonly EditionRecord[], max = 8, rule
     for (const s of r.sequences) {
       const d = s.detail;
       if (!d) continue;
-      for (const w of d.wordsRecovered) push("palavras-recuperadas", `${r.edition} ${s.key}: "${w.text}" em ${w.start.toFixed(2)}–${w.end.toFixed(2)} s`);
+      for (const w of d.wordsRecovered) push("palavras-recuperadas", `${r.edition} ${s.key}: palavra em ${w.start.toFixed(2)}–${w.end.toFixed(2)} s`);
       for (const t of d.takeSwaps) {
-        // #13340: o lado do bruto e a fala de cada tomada, quando o registro os tem.
+        // #13340: o lado do bruto de cada tomada, quando o registro o tem.
         const dir = t.direction && t.gapS !== undefined ? t : { ...t, ...takeSwapDirection(t.xml, t.final) };
-        const fala = t.xmlText || t.finalText ? `; XML "${clipText(t.xmlText)}", final "${clipText(t.finalText)}"` : "";
-        push("tomada-trocada", `${r.edition} ${s.key}: clipe ${t.clip} (${t.xml.start}–${t.xml.end} s) trocado por ${t.final.start}–${t.final.end} s (tomada ${dir.direction}, ${dir.gapS} s de distância${t.block ? `, bloco ${t.block}` : ""}${fala})`);
+        push("tomada-trocada", `${r.edition} ${s.key}: clipe ${t.clip} (${t.xml.start}–${t.xml.end} s) trocado por ${t.final.start}–${t.final.end} s (tomada ${dir.direction}, ${dir.gapS} s de distância${t.block ? `, bloco ${t.block}` : ""})`);
       }
       for (const c of d.clips) {
         if (c.status === "removed") {
-          // #13339: duração, bloco e fala do clipe, quando o registro os tem.
+          // #13339: duração e bloco do clipe, quando o registro os tem.
           const extra = [
             `${(c.durationS ?? c.srcOut - c.srcIn).toFixed(2)} s`,
             ...(c.block ? [`bloco ${c.block}`] : []),
             ...(c.filler ? ["pausa da vinheta"] : []),
-            ...(c.text ? [`"${clipText(c.text)}"`] : []),
           ].join(", ");
           push("clipes-removidos", `${r.edition} ${s.key}: clipe ${c.index} (${c.srcIn}–${c.srcOut} s) fora do final (${extra})`);
         } else {

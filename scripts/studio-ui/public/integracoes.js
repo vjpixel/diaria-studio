@@ -6,6 +6,8 @@
 // READ-ONLY: só lista + botão "Atualizar" (força bypass do cache de 5min via
 // ?refresh=1) — nenhuma mutação nesta página.
 
+import { escapeHtml } from "./html-escape.js";
+
 const el = {
   fetchDot: document.getElementById("fetch-dot"),
   fetchLabel: document.getElementById("fetch-label"),
@@ -38,14 +40,6 @@ const REACHABLE_LABEL = {
   not_verified: "não verificável",
   skipped: "não tentado",
 };
-
-function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 function setFetchStatus(status, label) {
   el.fetchDot.className = "dot " + status; // "ok" | "down" | ""

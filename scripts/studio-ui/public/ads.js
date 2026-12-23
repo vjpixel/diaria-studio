@@ -6,6 +6,7 @@
 // ?refresh=1) — nenhuma edição de spend.csv nesta página (import manual é
 // fora do Studio, ver `scripts/seed-spend-csv.ts`/CLAUDE.md).
 
+import { escapeHtml } from "./html-escape.js";
 import { clampToContainer, formatDdMm as fmtDdMm, nearestDateIndex, skippedPausedLabel, tooltipRowsForIndex } from "./ads-chart.js";
 import { buildFollowersChartModel } from "./ads-followers-chart.js";
 
@@ -37,14 +38,6 @@ const el = {
   followersParseErrors: document.getElementById("followers-parse-errors"),
   followersTbody: document.getElementById("followers-tbody"),
 };
-
-function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 function setFetchStatus(status, label) {
   el.fetchDot.className = "dot " + status; // "ok" | "down" | ""

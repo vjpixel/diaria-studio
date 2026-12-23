@@ -28,6 +28,7 @@
 // (`PARA_ENCERRAR_SAVE_CONFLICT_CONFIRM_MESSAGE`) sobre a mesma chave de
 // `platform.config.json`.
 
+import { escapeHtml } from "./html-escape.js";
 import { studioFetch } from "./studio-fetch.js";
 import {
   BOX_SAVE_CONFLICT_CONFIRM_MESSAGE,
@@ -141,14 +142,6 @@ let currentSlotsVariant = "default";
  * simples (compara o valor atual do textarea contra o snapshot) — não há UI
  * otimista a proteger, só o guard de conflito de mtime. */
 let paraEncerrarState = null;
-
-function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 function setFetchStatus(status, label) {
   el.fetchDot.className = "dot " + status; // "ok" | "down" | ""
