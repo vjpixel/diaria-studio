@@ -53,7 +53,7 @@
  * apagaria o `kitBroadcastId`/status `sent` e liberaria um segundo broadcast.
  */
 
-import { readFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { writeFileAtomic } from "../atomic-write.ts";
 
@@ -170,6 +170,58 @@ export function readApoiadoresState(monthlyDir: string): ApoiadoresState | null 
 export function writeApoiadoresState(monthlyDir: string, state: ApoiadoresState): void {
   mkdirSync(resolve(monthlyDir, "_internal"), { recursive: true });
   writeFileAtomic(apoiadoresStatePath(monthlyDir), JSON.stringify(state, null, 2) + "\n");
+}
+
+// ── Intenção de criação do broadcast Kit (#16449) ──────────────────────────
+//
+// Arquivo separado do state de propósito: o Passo 1 (`buildPreparedState`)
+// reescreve o state inteiro e apagaria a marca de "criação sem confirmação".
+
+export interface ApoiadoresCreateIntent {
+  cycle: string;
+  /** `description` do broadcast pedido: é por ela que se procura no Kit. */
+  description: string;
+  attemptedAt: string;
+  /** `send_at` pedido; `null` = rascunho. */
+  scheduleAt: string | null;
+  /** `kitBroadcastId` do state antes do pedido (só existe num `--force`): não conta como achado. */
+  previousBroadcastId: number | null;
+}
+
+export function apoiadoresCreateIntentPath(monthlyDir: string): string {
+  return resolve(monthlyDir, "_internal", "apoiadores-kit-create-intent.json");
+}
+
+/** `null` só quando o arquivo não existe; ilegível lança (mesma regra do state, #16428). */
+export function readApoiadoresCreateIntent(monthlyDir: string): ApoiadoresCreateIntent | null {
+  const path = apoiadoresCreateIntentPath(monthlyDir);
+  let p: Partial<ApoiadoresCreateIntent>;
+  try {
+    p = JSON.parse(readFileSync(path, "utf8")) as Partial<ApoiadoresCreateIntent>;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new ApoiadoresStateUnreadableError(path, `não pôde ser lido/parseado como JSON (${(e as Error).message})`);
+  }
+  if (typeof p?.cycle !== "string" || typeof p.description !== "string") {
+    throw new ApoiadoresStateUnreadableError(path, "tem shape inesperado (cycle/description)");
+  }
+  return {
+    cycle: p.cycle,
+    description: p.description,
+    // ausente/inválido = tentativa recente para quem reconcilia.
+    attemptedAt: typeof p.attemptedAt === "string" ? p.attemptedAt : "",
+    scheduleAt: typeof p.scheduleAt === "string" ? p.scheduleAt : null,
+    previousBroadcastId: typeof p.previousBroadcastId === "number" ? p.previousBroadcastId : null,
+  };
+}
+
+export function writeApoiadoresCreateIntent(monthlyDir: string, intent: ApoiadoresCreateIntent): void {
+  mkdirSync(resolve(monthlyDir, "_internal"), { recursive: true });
+  writeFileAtomic(apoiadoresCreateIntentPath(monthlyDir), JSON.stringify(intent, null, 2) + "\n");
+}
+
+export function clearApoiadoresCreateIntent(monthlyDir: string): void {
+  rmSync(apoiadoresCreateIntentPath(monthlyDir), { force: true });
 }
 
 export type PrepareDecision = { action: "prepare" } | { action: "blocked"; reason: string };

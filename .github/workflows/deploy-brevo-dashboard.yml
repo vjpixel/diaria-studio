@@ -9,8 +9,8 @@ name: Deploy brevo-dashboard Worker
 # automaticamente sempre que um push em master tocar
 # `workers/brevo-dashboard/**`.
 #
-# Secrets reusados (já configurados em Settings > Secrets and variables >
-# Actions para o workflow refresh-coupons-kv.yml, #2750): CLOUDFLARE_ACCOUNT_ID
+# Secrets reusados (os mesmos do refresh-coupons-kv.yml, #2750; de repo até o
+# editor movê-los para o environment `production`, #16375): CLOUDFLARE_ACCOUNT_ID
 # e CLOUDFLARE_WORKERS_TOKEN. NOTA: CLOUDFLARE_WORKERS_TOKEN foi documentado em
 # .env.example com escopo "Workers KV Storage:Edit" (uso original: push de
 # dados pro KV via scripts/*, não deploy de Worker script). Deploy de Worker
@@ -89,4 +89,6 @@ jobs:
     uses: ./.github/workflows/deploy-worker.yml
     with:
       worker: brevo-dashboard
-    secrets: inherit
+    secrets:
+      CLOUDFLARE_WORKERS_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

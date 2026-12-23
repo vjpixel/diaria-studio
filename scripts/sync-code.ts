@@ -10,6 +10,10 @@
  * Sempre sai com código 0 (fail-soft) — falhas de sync são warn, nunca
  * bloqueiam a edição. O status é impresso em JSON para o orchestrator logar.
  *
+ * #16251: no Neo, depois do sync, roda `npm install` se o `package-lock.json`
+ * não bate com o `node_modules` (`scripts/lib/sync-code-install.ts`). O
+ * resultado vai no campo `dependencies` do JSON; falha vira aviso.
+ *
  * Uso:
  *   npx tsx scripts/sync-code.ts [--edition-dir <dir>]
  *
@@ -61,7 +65,10 @@
  * de código quando o que faltava era a limpeza manual.
  */
 
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defaultSpawn, describeFfRefusal, syncCode } from "./lib/git-sync.ts";
+import { installDependenciesIfStale } from "./lib/sync-code-install.ts";
 import {
   assessAutostashPileup,
   formatAutostashPileupBanner,
@@ -98,10 +105,25 @@ const autostashPileup: AutostashPileupAssessment | null =
 // (`code_freshness`) e decide o banner de código defasado/não verificado.
 const codeFreshness = assessCodeFreshness(result);
 
+// #16251: fora dos outcomes em que nada foi sincronizado por este processo
+// (worktree recusado, ou outro sync em curso, que fará a própria conferência).
+const dependencies =
+  result.outcome === "worktree_refused" || result.outcome === "sync_in_progress"
+    ? null
+    : installDependenciesIfStale(resolve(dirname(fileURLToPath(import.meta.url)), ".."), {
+        elapsedMs: process.uptime() * 1000,
+      });
+if (dependencies?.status === "failed") {
+  result.warnings.push(
+    `[sync-code] WARN (#16251): dependências não instaladas — ${dependencies.detail}. ` +
+      `A edição segue; rode 'npm install' no checkout principal.`,
+  );
+}
+
 // Sempre imprime JSON do resultado para o orchestrator logar
 console.log(
   JSON.stringify(
-    { ...result, code_freshness: codeFreshness, ...(autostashPileup ? { autostash_pileup: autostashPileup } : {}) },
+    { ...result, code_freshness: codeFreshness, ...(dependencies ? { dependencies } : {}), ...(autostashPileup ? { autostash_pileup: autostashPileup } : {}) },
     null,
     2,
   ),

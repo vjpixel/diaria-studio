@@ -348,7 +348,8 @@ export interface RunSkip {
     | "kit_transport_ativo"
     | "escada_iniciada_na_brevo"
     | "kit_lot_existente"
-    | "alterado_no_disco";
+    | "alterado_no_disco"
+    | "envio_nao_confirmado";
   detalhe?: string;
 }
 
@@ -363,6 +364,20 @@ interface PlanSnippets {
   1: OnboardingSnippet | null;
   2: OnboardingSnippet | null;
   3: OnboardingSnippet | null;
+}
+
+/** #16427: envio anterior sem confirmação — nunca reenvia sozinho. */
+function unconfirmedSkip(entry: OnboardingEntry, etapa: RunSkip["etapa"]): RunSkip | null {
+  const at = entry[`${etapa}_unconfirmed_at`];
+  if (!at) return null;
+  return {
+    entry,
+    etapa,
+    motivo: "envio_nao_confirmado",
+    detalhe:
+      `envio de ${at} sem confirmação: conferir na Brevo (logs transacionais ou campanhas); se não saiu, apagar ` +
+      `${etapa}_unconfirmed_at no store; se saiu, preencher ${etapa === "email3" ? "email3_state=campaign_created" : `${etapa}_sent_at`} e apagar o campo`,
+  };
 }
 
 function skipFor(
@@ -435,7 +450,7 @@ export function buildRunPlan(opts: {
     if (isNovo && entry.status_detectado === "active") {
       // status ATUAL já foi refreshado pelo executor antes do plano; o campo
       // `status_detectado` carrega o valor fresco neste fluxo.
-      const bloqueio = skipFor(entry, "email1", snippets, 1);
+      const bloqueio = unconfirmedSkip(entry, "email1") ?? skipFor(entry, "email1", snippets, 1);
       if (bloqueio) skips.push(bloqueio);
       else actions.push({ kind: "email1", entry });
     } else if (isNovo && entry.status_detectado !== "active") {
@@ -464,7 +479,7 @@ export function buildRunPlan(opts: {
       if (!shouldAttemptSend(entry.status_detectado)) {
         skips.push({ entry, etapa: "email2", motivo: "status_nao_active", detalhe: `status=${entry.status_detectado}` });
       } else {
-        const bloqueio = skipFor(entry, "email2", snippets, 2);
+        const bloqueio = unconfirmedSkip(entry, "email2") ?? skipFor(entry, "email2", snippets, 2);
         if (bloqueio) skips.push(bloqueio);
         else actions.push({ kind: "email2", entry });
       }
@@ -480,7 +495,11 @@ export function buildRunPlan(opts: {
       (ownsEmail3 == null || ownsEmail3(entry))
     ) {
       const dec = email3Eligibility(entry, statsById[entry.subscription_id] ?? null, nowSec, email3Days);
-      if (dec.eligible && nowSec >= anchor3 + (email3Days + email3GraceDays) * DAY_S) {
+      const semConfirmacao = unconfirmedSkip(entry, "email3");
+      if (semConfirmacao) {
+        // #16427: nem cohort nem estado terminal enquanto o editor não conferir.
+        skips.push(semConfirmacao);
+      } else if (dec.eligible && nowSec >= anchor3 + (email3Days + email3GraceDays) * DAY_S) {
         // #10603: elegível mas já fora da janela D+10 + tolerância = backlog
         // que o bug do `folderId` represou. Decisão do editor (20/10/2026):
         // descartar, nunca enviar atrasado (o texto é da sequência de
@@ -1083,6 +1102,7 @@ export function dropActionsCoveredOnDisk(plan: RunPlanResult, fresh: OnboardingS
   const skips: RunSkip[] = [...plan.skips];
   const covered = (entry: OnboardingEntry, kind: "email1" | "email2" | "email3"): string | null => {
     const disk = fresh.entries[entry.subscription_id];
+    if (disk?.[`${kind}_unconfirmed_at`]) return `${kind}_unconfirmed_at gravado no disco (#16427)`;
     if (kind === "email1" && disk?.email1_sent_at != null) return "email1_sent_at já gravado no disco";
     if (kind === "email2" && disk?.email2_sent_at != null) return "email2_sent_at já gravado no disco";
     if (kind === "email3" && disk != null && disk.email3_state !== "pending") return `email3_state=${disk.email3_state} no disco`;

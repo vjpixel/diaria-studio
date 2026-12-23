@@ -687,6 +687,13 @@ export function completePendingGlobalStores(
   return report;
 }
 
+/** #16446: arquivo presente que não é um state válido (`scheduled` já é relatado à parte). */
+function brevoStateUnreadable(path: string, state: Record<string, unknown> | null): boolean {
+  if (!existsSync(path)) return false;
+  if (state?.status === "scheduled") return false;
+  return typeof state?.campaign_id !== "number" || (state.status !== "draft" && state.status !== "test_sent");
+}
+
 function readJson(p: string): Record<string, unknown> | null {
   if (!existsSync(p)) return null;
   try {
@@ -829,7 +836,17 @@ export function detectScheduledSends(stateDir: string, newDirRel: string): Sched
     });
   }
   // #12688 — a campanha da Brevo diária agendada também sai no dia antigo.
-  const brevo = readJson(join(stateDir, "_internal", "brevo-diaria-published.json"));
+  const brevoPath = join(stateDir, "_internal", "brevo-diaria-published.json");
+  const brevo = readJson(brevoPath);
+  if (brevoStateUnreadable(brevoPath, brevo)) {
+    // #16446: ilegível ou fora do formato não é "nada agendado".
+    out.push({
+      what: "brevo-diaria",
+      scheduled_at: null,
+      reschedule: "brevo-diaria-published.json ilegível: conferir no painel da Brevo se há campanha agendada",
+      auto_unschedule: false,
+    });
+  }
   if (brevo && brevo.status === "scheduled") {
     out.push({
       what: "brevo-diaria",
@@ -1057,7 +1074,11 @@ export async function unscheduleSends(stateDir: string, deps: UnscheduleDeps, op
     }
   }
 
-  const brevo = readJson(join(stateDir, "_internal", "brevo-diaria-published.json"));
+  const brevoPath = join(stateDir, "_internal", "brevo-diaria-published.json");
+  const brevo = readJson(brevoPath);
+  if (brevoStateUnreadable(brevoPath, brevo)) {
+    out.push({ what: "brevo-diaria", result: "manual", detail: "state ilegível (#16446): conferir no painel da Brevo se há campanha agendada." });
+  }
   if (brevo && brevo.status === "scheduled") {
     out.push({ what: "brevo-diaria", result: "manual", detail: "campanha agendada na Brevo: desagendar à mão no painel." });
   }

@@ -37,6 +37,8 @@
  *       `--allow-other-date`; ver `scripts/lib/edition-scheduled-at.ts`
  *       OU (#11689) `--scheduled-at` já passou / a <2 min de agora (sem
  *       override; roda depois do atalho idempotente) — voltar ao gate do Stage 6
+ *   7 — `brevo-diaria-published.json` existe mas está ilegível (#16446): nada
+ *       agendado; conferir o painel da Brevo e corrigir o arquivo
  *
  * Semanal dividida (#11286): com `terca_campaign_id` no estado, depois da
  * campanha de segunda confirmada agenda também a de terça, 24h depois (mesmo
@@ -89,7 +91,7 @@ export type ScheduleDailyBrevoResult =
       /** #11286 — campanha de terça da semanal dividida, quando existe. */
       terca?: { campaignId: number; scheduledAt: string; status: string; alreadyScheduled?: boolean };
     }
-  | { ok: false; code: 2 | 3 | 4 | 5 | 6; reason: string };
+  | { ok: false; code: 2 | 3 | 4 | 5 | 6 | 7; reason: string };
 
 /**
  * Pura o suficiente pra ser testável — `deps.readPublished`/`deps.writePublished`/
@@ -131,7 +133,13 @@ export async function scheduleDailyBrevo(
     }
   }
 
-  const published = deps.readPublished(editionDir);
+  let published: BrevoDiariaPublished | null;
+  try {
+    published = deps.readPublished(editionDir);
+  } catch (e) {
+    // #16446: não é o exit 2 ("canal não participou"): pode haver campanha a agendar.
+    return { ok: false, code: 7, reason: (e as Error).message };
+  }
   if (!published || typeof published.campaign_id !== "number") {
     return {
       ok: false,

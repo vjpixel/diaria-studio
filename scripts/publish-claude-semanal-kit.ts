@@ -73,7 +73,8 @@ import {
   listTagSubscribersPage,
   type CreateBroadcastInput,
 } from "./lib/kit-broadcasts.ts";
-import { getBroadcast, KitApiError } from "./lib/kit-client.ts";
+import { getBroadcast, KitApiError, listAllBroadcasts } from "./lib/kit-client.ts";
+import { findKitBroadcastsByDescription } from "./lib/kit-create-reconcile.ts"; // #16449
 import { resolveVerifiedAudience, type ResolvedAudience } from "./lib/shared/kit-apoio-tag.ts";
 import {
   CLAUDE_SEMANAL_CONFIG_KEY,
@@ -277,6 +278,11 @@ export interface ClaudeSemanalDeps {
    */
   countTagMembers: (tagId: number, config?: KitConfig) => Promise<number | ClaudeSemanalAudienceCount>;
   createBroadcast: (input: CreateBroadcastInput, config?: KitConfig) => Promise<{ id: number }>;
+  /** #16427: todos os broadcasts da conta, para o `--force` sobre registro sem confirmação. */
+  listBroadcasts: (config?: KitConfig) => Promise<{
+    broadcasts: Array<{ id: number; description?: string | null; status?: string }>;
+    truncated: boolean;
+  }>;
   getBroadcast: (
     id: number,
     config?: KitConfig,
@@ -371,6 +377,7 @@ const defaultDeps: ClaudeSemanalDeps = {
   findTagId: findTagIdByName,
   countTagMembers: countConfirmedTagMembers,
   createBroadcast,
+  listBroadcasts: (config) => listAllBroadcasts({ config }),
   getBroadcast,
   deleteBroadcast,
   resolveKitConfig,
@@ -632,6 +639,7 @@ async function sendLocked(a: SendArgs): Promise<ClaudeSemanalResult> {
   // junto com o novo, e a audiência receberia dois e-mails. Confere no Kit antes
   // de qualquer escrita; só segue se ele já saiu, foi apagado ou não está agendado.
   if (prior.kind === "sent") await assertPriorSentWontSend(prior.record.broadcastId, week, deps, kitConfig, log);
+  if (prior.kind === "ambiguous") await assertAmbiguousPriorWontSend(prior.broadcastId, week, deps, kitConfig, log);
 
   if (prior.kind !== "none") log(`AVISO: --force passando por cima do registro anterior (${prior.kind}).`);
   const priorRaw = prior.kind === "none" ? null : readFileSync(paths.publishedPath, "utf8");
@@ -767,6 +775,46 @@ async function assertPriorSentWontSend(
       ? `--force: o broadcast anterior (id=${broadcastId}) não existe mais no Kit (404); segue.`
       : `--force: o broadcast anterior (id=${broadcastId}) está "${String(read.status)}" no Kit e não sai de novo; segue.`,
   );
+}
+
+/**
+ * #16427: `--force` sobre `pending`/`cancel-failed`/ilegível. O broadcast da
+ * tentativa anterior pode existir e estar agendado: procura pela descrição da
+ * semana (e pelo id, quando o registro tem) e recusa se ainda pode sair.
+ */
+async function assertAmbiguousPriorWontSend(
+  broadcastId: number | undefined,
+  week: string,
+  deps: ClaudeSemanalDeps,
+  kitConfig: KitConfig,
+  log: (m: string) => void,
+): Promise<void> {
+  if (broadcastId !== undefined) await assertPriorSentWontSend(broadcastId, week, deps, kitConfig, log);
+  const description = buildClaudeSemanalDescription(week);
+  let listed: { matches: Array<{ id: number; status?: string }>; truncated: boolean };
+  try {
+    listed = await findKitBroadcastsByDescription(description, () => deps.listBroadcasts(kitConfig));
+  } catch (e) {
+    throw new ClaudeSemanalGuardError(
+      `--force sobre a semana ${week}: não foi possível listar os broadcasts no Kit (${(e as Error).message}). ` +
+        "Sem essa conferência o e-mail pode sair em dobro, então nada foi criado.",
+    );
+  }
+  for (const b of listed.matches) {
+    const problem = forceOverSentProblem(b, b.id);
+    if (problem !== null) {
+      throw new ClaudeSemanalGuardError(
+        `--force sobre a semana ${week} recusado: ${problem}. Cancele ou apague o broadcast ${b.id} no painel do ` +
+          `Kit (Broadcasts → Scheduled) e rode o --force de novo. Nada foi criado.`,
+      );
+    }
+  }
+  if (listed.truncated) {
+    throw new ClaudeSemanalGuardError(
+      `--force sobre a semana ${week}: a listagem de broadcasts do Kit veio truncada. Confira no painel ` +
+        `(descrição "${description}"). Nada foi criado.`,
+    );
+  }
 }
 
 /**

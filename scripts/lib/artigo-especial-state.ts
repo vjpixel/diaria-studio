@@ -196,7 +196,7 @@ export function decideChannelAction<C extends string>(
   if (ch.status === "skipped" && !force) {
     return {
       action: "skip",
-      reason: `Canal "${channel}" foi pulado pelo editor (${ch.attemptedAt}${ch.reason ? `: ${ch.reason}` : ""}). Use --force para fazer mesmo assim.`,
+      reason: `Canal "${channel}" foi pulado pelo editor ou ficou sem confirmação (${ch.attemptedAt}${ch.reason ? `: ${ch.reason}` : ""}). Use --force para fazer mesmo assim.`,
     };
   }
   return { action: "run" };
