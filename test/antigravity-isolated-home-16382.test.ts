@@ -120,11 +120,14 @@ function lockableRm() {
 }
 
 describe("#16382 — falha de limpeza não troca o resultado", () => {
-  it("cleanup não lança, mantém os listeners e apaga numa nova tentativa", () => {
+  it("cleanup não lança, mantém os listeners e apaga numa nova tentativa", (t) => {
     const before = process.listenerCount("exit");
     const { state, rm } = lockableRm();
     const iso = createIsolatedHome({ HOME: "/nao-existe" }, { rm, retryMs: 150 });
+    const warn = t.mock.method(console, "error", () => {});
     assert.equal(iso.cleanup(), false);
+    assert.equal(iso.cleanup(), false);
+    assert.equal(warn.mock.callCount(), 1, "o aviso não se repete");
     assert.ok(state.calls > 1, "tentou mais de uma vez");
     assert.equal(process.listenerCount("exit"), before + 1);
     state.locked = false;
@@ -263,6 +266,13 @@ describe("#16382 — sem pular permissões, imagem recolhida do brain/", () => {
       fs.copyFileSync(first, path.join(brain, "b", "b.jpg"));
     }));
     assert.ok(fs.existsSync(out));
+  }));
+
+  it("a lista do brain/ não empurra a causa para fora dos 400 caracteres do run-log", () => withOut(async (out) => {
+    const response = `429 RESOURCE_EXHAUSTED ${"x".repeat(600)}`;
+    await assert.rejects(generateWithAntigravity(wide, out, {}, fakeAgy((brain) => {
+      for (let i = 0; i < 8; i++) fs.writeFileSync(path.join(brain, `arquivo-de-registro-${i}.json`), "{}");
+    }, response)), (e: Error) => e.message.slice(-400).includes("429 RESOURCE_EXHAUSTED"));
   }));
 
   it("sem imagem, o erro lista o que havia no brain/", () => withOut(async (out) => {

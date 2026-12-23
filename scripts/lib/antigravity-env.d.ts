@@ -4,6 +4,7 @@ export declare const AGY_CREDENTIAL_FILES: string[];
 export interface CleanupOptions {
   rm?: (dir: string, options: { recursive: boolean; force: boolean }) => void;
   retryMs?: number;
+  quiet?: boolean;
 }
 export declare function removeDirBestEffort(dir: string, options?: CleanupOptions): boolean;
 export declare function createIsolatedHome(

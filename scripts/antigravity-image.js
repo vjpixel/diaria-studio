@@ -143,8 +143,9 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
     if (!found.length) {
       // Cota de imagem esgotada sai com exit 0 e SUCCESS; a causa só vem na prosa.
       // #16294: a causa pode vir no começo ou no fim da resposta; guardar os dois.
-      const others = listBrainFiles(isolated.home).join(', ').slice(0, 200);
-      throw new Error(`NO_IMAGE_FILE: Antigravity terminou sem gravar imagem: ${excerpt(result.response)}${others ? ` [brain/: ${others}]` : ''}`);
+      // A lista vai antes e curta: o run-log guarda só os últimos 400 caracteres.
+      const others = listBrainFiles(isolated.home).join(', ').slice(0, 60);
+      throw new Error(`NO_IMAGE_FILE: Antigravity terminou sem gravar imagem${others ? ` [brain/: ${others}]` : ''}: ${excerpt(result.response)}`);
     }
     for (const file of found) {
       const stat = fs.lstatSync(file);

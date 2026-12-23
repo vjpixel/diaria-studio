@@ -47,7 +47,7 @@ function sleepSync(ms) {
  * `maxRetries` do `rmSync` não teve efeito nesse caso, daí o laço próprio.
  * Devolve `false` (com aviso no stderr) se não conseguiu dentro de `retryMs`.
  */
-export function removeDirBestEffort(dir, { rm = fs.rmSync, retryMs = 2000 } = {}) {
+export function removeDirBestEffort(dir, { rm = fs.rmSync, retryMs = 2000, quiet = false } = {}) {
   const deadline = Date.now() + retryMs;
   for (;;) {
     try {
@@ -55,6 +55,7 @@ export function removeDirBestEffort(dir, { rm = fs.rmSync, retryMs = 2000 } = {}
       return true;
     } catch (error) {
       if (Date.now() >= deadline) {
+        if (quiet) return false;
         const note = path.basename(dir).startsWith('agy-home-') ? ' (pode conter cópia da credencial)' : '';
         console.error(`[aviso] pasta temporária do agy não removida${note}: ${dir}: ${error.message}`);
         return false;
@@ -99,8 +100,11 @@ function syncListeners() {
 export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs } = {}) {
   const realHome = env.HOME || env.USERPROFILE || os.homedir();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-home-'));
+  let warned = false;
   function cleanup() {
-    const removed = removeDirBestEffort(home, { rm, retryMs });
+    // Aviso só na 1ª falha: repetido na saída, empurraria a causa real para fora do run-log.
+    const removed = removeDirBestEffort(home, { rm, retryMs, quiet: warned });
+    warned = !removed;
     if (removed) {
       pending.delete(cleanup);
       syncListeners();
