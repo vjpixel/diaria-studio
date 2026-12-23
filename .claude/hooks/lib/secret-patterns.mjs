@@ -26,7 +26,7 @@ export const SECRET_PATTERNS = [
   // curta colada ao valor, `-bghp_…`, no texto cru que o hook irmão vê) não
   // tem fronteira de palavra e escapava. O corpo longo (20+) já basta pra não
   // disparar em menção do prefixo em prosa ("o prefixo ghp_ indica...").
-  { name: "GitHub", re: /(?:ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{20,}/ },
+  { name: "GitHub", re: /(?:ghp|gho|ghs|ghu|ghr|github_pat)_[A-Za-z0-9_]{20,}/ },
   // #9065: mesmo gap do #9056 nos 4 abaixo — sem `\b` ANTES do prefixo, pra
   // pegar o segredo colado a uma letra (`-bxoxb-…`, `keyAIza…`). O `\b` FINAL
   // de Google/AWS fica: é a âncora de comprimento exato (39/20 chars) desses
@@ -35,11 +35,14 @@ export const SECRET_PATTERNS = [
   { name: "Slack", re: /xox[abprs]-[A-Za-z0-9-]{20,}/ },
   { name: "Google API", re: /AIza[A-Za-z0-9_-]{35}\b/ },
   { name: "AWS", re: /AKIA[A-Z0-9]{16}\b/ },
+  // Chave nova do Gemini (AI Studio), sem o prefixo AIza.
+  { name: "Gemini", re: /(?<![A-Za-z0-9+/])AQ\.[A-Za-z0-9_-]{30,}/ },
   // #16378: provedores do projeto com prefixo conhecido. Meta, Google, Kit e
   // Resend levam lookbehind porque o prefixo curto aparece dentro de blob
   // base64 e de identificador; token sem formato é coberto pelos valores do
   // `.env` (`./env-secrets.mjs`).
-  { name: "Stripe", re: /(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/ },
+  // `sk_org_`: chave de organização (https://docs.stripe.com/keys).
+  { name: "Stripe", re: /(?:sk|rk)_(?:org_)?(?:live|test)_[A-Za-z0-9]{16,}/ },
   { name: "Stripe webhook", re: /whsec_[A-Za-z0-9]{24,}/ },
   { name: "Meta", re: /(?<![A-Za-z0-9+/])EAA[A-Za-z0-9]{40,}/ },
   { name: "Instagram", re: /(?<![A-Za-z0-9+/])(?:IGQ|IGAA)[A-Za-z0-9_-]{40,}/ },

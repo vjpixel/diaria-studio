@@ -1,7 +1,10 @@
 #!/bin/sh
 # diaria-hook pre-push (#16378): recusa push cujos commits carregam segredo.
 # Instalado por scripts/install-git-hooks.mjs. Checkout sem o scanner (branch
-# antiga) segue sem checagem.
+# antiga) segue sem checagem, com aviso.
 scan="$(git rev-parse --show-toplevel)/scripts/hooks/pre-push-scan.mjs"
-[ -f "$scan" ] || exit 0
+if [ ! -f "$scan" ]; then
+  echo "pre-push (#16378): $scan não existe neste checkout; push SEM checagem de segredo." >&2
+  exit 0
+fi
 exec node "$scan" "$@"

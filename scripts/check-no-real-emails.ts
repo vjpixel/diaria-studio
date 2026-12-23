@@ -27,7 +27,7 @@ export function maskEmail(email: string): string {
 
 /** Pure: endereços fora da allowlist no conteúdo de um arquivo. */
 export function findDisallowedEmails(file: string, content: string): Finding[] {
-  if (!content.includes("@") || content.includes("\0")) return [];
+  if (!content.includes("@")) return [];
   const exempt = new Set<string>();
   for (const rule of STRUCTURAL_EMAIL_EXEMPTIONS as { file: string; jsonPath: string[]; shape?: string }[]) {
     if (rule.file !== file) continue;
@@ -43,33 +43,71 @@ export function findDisallowedEmails(file: string, content: string): Finding[] {
   return out;
 }
 
+/** Extensões que não carregam texto: as únicas puladas. */
+const BINARY_EXT = /\.(?:png|jpe?g|gif|webp|avif|ico|ttf|otf|woff2?|eot|wav|mp3|mp4|mov|webm|pdf|zip|gz)$/i;
+
+/** Pure: texto de um arquivo (UTF-8 ou UTF-16, com ou sem BOM). */
+export function decodeText(buf: Buffer): string {
+  const even = buf.length - (buf.length % 2);
+  if (buf[0] === 0xff && buf[1] === 0xfe) return buf.subarray(2, even).toString("utf16le");
+  if (buf[0] === 0xfe && buf[1] === 0xff) return Buffer.from(buf.subarray(2, even)).swap16().toString("utf16le");
+  const text = buf.toString("utf8");
+  if (!text.includes("\0")) return text;
+  // UTF-16 sem BOM: muitos NUL intercalados; sem eles o ASCII volta a casar
+  const nuls = text.split("\0").length - 1;
+  return nuls > text.length / 5 ? text.replaceAll("\0", "") : text;
+}
+
+export type Scan = { findings: Finding[]; read: number; nulFiles: string[] };
+
 /** Varre `files` (default: tudo que o git versiona) a partir de `root`. */
-export function scanTree(root: string, files?: string[]): Finding[] {
+export function scanFiles(root: string, files?: string[]): Scan {
   const list =
     files ??
     execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
       .split("\0")
       .filter(Boolean);
-  return list.flatMap((file) => {
-    let content: string;
+  const scan: Scan = { findings: [], read: 0, nulFiles: [] };
+  for (const file of list) {
+    if (BINARY_EXT.test(file)) continue;
+    let buf: Buffer;
     try {
-      content = readFileSync(resolve(root, file), "utf8");
+      buf = readFileSync(resolve(root, file));
     } catch (err) {
       // apagado no working tree ou submódulo: nada a ler
-      if (["ENOENT", "EISDIR"].includes((err as NodeJS.ErrnoException).code ?? "")) return [];
+      if (["ENOENT", "EISDIR"].includes((err as NodeJS.ErrnoException).code ?? "")) continue;
       throw err;
     }
-    return findDisallowedEmails(file, content);
-  });
+    scan.read++;
+    if (buf.includes(0)) scan.nulFiles.push(file);
+    scan.findings.push(...findDisallowedEmails(file, decodeText(buf)));
+  }
+  return scan;
+}
+
+export function scanTree(root: string, files?: string[]): Finding[] {
+  return scanFiles(root, files).findings;
+}
+
+/** Corpo do CLI: devolve o exit code. */
+export function runCheck(root: string, files?: string[], log: (message: string) => void = console.log): number {
+  const { findings, read, nulFiles } = scanFiles(root, files);
+  log(`[#16383] ${read} arquivo(s) lido(s).`);
+  if (nulFiles.length > 0) log(`[#16383] com byte NUL (lidos como texto): ${nulFiles.join(", ")}`);
+  if (read === 0) {
+    log("[#16383] nenhum arquivo lido: a checagem não rodou.");
+    return 1;
+  }
+  if (findings.length === 0) {
+    log("[#16383] nenhum endereço fora da allowlist.");
+    return 0;
+  }
+  log(`[#16383] ${findings.length} endereço(s) fora da allowlist (scripts/lib/email-allowlist.mjs):`);
+  for (const f of findings) log(`  ${f.file}:${f.line} ${maskEmail(f.email)}`);
+  log("Troque por um endereço de example.com; endereço de pessoa real nunca entra no repo.");
+  return 1;
 }
 
 if (isMainModule(import.meta.url)) {
-  const findings = scanTree(resolve(import.meta.dirname, ".."));
-  if (findings.length > 0) {
-    console.error(`[#16383] ${findings.length} endereço(s) fora da allowlist (scripts/lib/email-allowlist.mjs):`);
-    for (const f of findings) console.error(`  ${f.file}:${f.line} ${maskEmail(f.email)}`);
-    console.error("Troque por um endereço de example.com; endereço de pessoa real nunca entra no repo.");
-    process.exit(1);
-  }
-  console.log("[#16383] nenhum endereço fora da allowlist.");
+  process.exitCode = runCheck(resolve(import.meta.dirname, ".."));
 }

@@ -30,18 +30,33 @@ export function installHook(name, hooksDir, srcDir) {
   return "installed";
 }
 
-function main() {
-  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const git = spawnSync("git", ["rev-parse", "--git-common-dir"], { cwd: root, encoding: "utf8" });
-  if (git.status !== 0) return; // fora de um repo git
-  const hooksDir = join(resolve(root, git.stdout.trim()), "hooks");
-  for (const name of process.argv.slice(2)) {
+export function main(
+  names = process.argv.slice(2),
+  root = resolve(dirname(fileURLToPath(import.meta.url)), ".."),
+  { warn = console.warn } = {},
+) {
+  const git = (...args) => spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  const common = git("rev-parse", "--git-common-dir");
+  if (common.status !== 0) {
+    const why = (common.stderr || common.error?.message || "").trim();
+    warn(`Hooks não instalados: git rev-parse falhou (${why}). O push sai SEM checagem de segredo.`);
+    return;
+  }
+  const hooksDir = join(resolve(root, common.stdout.trim()), "hooks");
+  const custom = git("config", "--path", "--get", "core.hooksPath").stdout?.trim();
+  if (custom && resolve(root, custom) !== hooksDir) {
+    warn(
+      `core.hooksPath aponta para ${custom}: o git não vai rodar os hooks de ${hooksDir}. ` +
+        "Rode `git config --unset core.hooksPath` ou chame scripts/hooks/pre-push a partir do seu hook.",
+    );
+  }
+  for (const name of names) {
     try {
       const r = installHook(name, hooksDir, join(root, "scripts", "hooks"));
       if (r === "installed") console.log(`Hook ${name} instalado.`);
-      if (r === "foreign") console.warn(`Hook ${name} já existe e não é deste repo: mantido como está.`);
+      if (r === "foreign") warn(`Hook ${name} já existe e não é deste repo: mantido como está.`);
     } catch (err) {
-      console.warn(`Hook ${name} não instalado: ${err?.message ?? err}`);
+      warn(`Hook ${name} não instalado: ${err?.message ?? err}`);
     }
   }
 }

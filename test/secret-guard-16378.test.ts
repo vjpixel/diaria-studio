@@ -1,15 +1,15 @@
 import { describe, it } from "node:test";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findSecrets, redactSecrets } from "../.claude/hooks/lib/secret-patterns.mjs";
 import { loadEnvSecrets, parseEnvSecrets } from "../.claude/hooks/lib/env-secrets.mjs";
-import { evaluate, requiredBodyFiles } from "../.claude/hooks/block-gh-comment-secrets.mjs";
+import { evaluate, isGhPublishCommand, requiredBodyFiles, runHook } from "../.claude/hooks/block-gh-comment-secrets.mjs";
 import { evaluateGhInvocation, requiresStdin } from "../hermes/scripts/lib/gh-wrapper-core.mjs";
-import { addedText, scanPush } from "../scripts/hooks/pre-push-scan.mjs";
-import { installHook } from "../scripts/install-git-hooks.mjs";
+import { addedText, MESSAGE_LABEL, runPrePush, scanPush } from "../scripts/hooks/pre-push-scan.mjs";
+import { installHook, main as installMain } from "../scripts/install-git-hooks.mjs";
 
 // Amostras SINTÉTICAS montadas em runtime (nenhum literal com formato real no
 // arquivo, para não disparar secret scanning).
@@ -134,15 +134,15 @@ describe("#16378: arquivo de corpo ilegível é negado", () => {
 describe("#16378: pre-push", () => {
   const sha = "a".repeat(40);
   const stripe = SAMPLES[0][1];
-  const log = (line: string) => `\u0001commit\nmensagem\n\ndiff --git a/x b/x\n+++ b/x\n${line}\n`;
+  const log = (line: string) => `\u0001commit ${sha}\nmensagem\n\u0001patch\ndiff --git a/x b/x\n+++ b/x\n@@ -1 +1 @@\n${line}\n`;
   it("olha mensagem e linhas adicionadas, não as removidas", () => {
     assert.ok(addedText(log(`+${stripe}`)).includes(stripe));
     assert.ok(!addedText(log(`-${stripe}`)).includes(stripe));
-    assert.ok(addedText(`\u0001commit\nfix ${stripe}\n`).includes(stripe));
+    assert.ok(addedText(`\u0001commit ${sha}\nfix ${stripe}\n`).includes(stripe));
   });
   it("recusa commit com segredo, ignora deleção de branch e propaga falha do git", () => {
     const stdin = `refs/heads/b ${sha} refs/heads/b ${"0".repeat(40)}\n`;
-    assert.deepEqual(scanPush(stdin, { git: () => log(`+${stripe}`) }), ["Stripe"]);
+    assert.deepEqual(scanPush(stdin, { git: () => log(`+${stripe}`) }), [{ name: "Stripe", commit: sha, file: "x" }]);
     assert.deepEqual(scanPush(`(delete) ${"0".repeat(40)} refs/heads/b ${sha}\n`, { git: () => log(`+${stripe}`) }), []);
     assert.throws(() => scanPush(stdin, { git: () => { throw new Error("git"); } }));
   });
@@ -175,7 +175,7 @@ describe("#16378: pre-push", () => {
       assert.notEqual(run("merge", "-q", "master").status, 0, "esperava conflito");
       commit("x", `resolvido ${stripe}`);
       const stdin = `refs/heads/b ${git("rev-parse", "HEAD")} refs/heads/b ${pushed}\n`;
-      assert.deepEqual(scanPush(stdin, { cwd: dir }), ["Stripe"]);
+      assert.deepEqual(scanPush(stdin, { cwd: dir }).map((f) => [f.name, f.file]), [["Stripe", "x"]]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -193,4 +193,205 @@ describe("#16378: pre-push", () => {
     const pkg = JSON.parse(readFileSync("package.json", "utf8"));
     assert.match(pkg.scripts.prepare, /install-git-hooks\.mjs pre-push/);
   });
+});
+
+/** Repo git descartável. */
+function tempRepo(prefix: string) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=.nenhum", ...args], { cwd: dir, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  git("init", "-q", "-b", "master");
+  return { dir, git, rm: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+const unreadableFile = () => {
+  throw new Error("ENOENT");
+};
+
+describe("#16432: $(cat) só conta quando forma o que o gh publica", () => {
+  for (const cmd of [
+    "gh pr comment 1 --body-file - <<'EOF'\nx=$(cat /nao/existe.md)\nEOF",
+    "gh pr comment 1 --body 'troque $(cat a.md)'",
+    "N=$(cat /nao/pr.txt); gh pr edit 1 --body ok",
+    "gh pr comment 1 --body ok # $(cat a.md)",
+    "echo $(cat /nao/a.md) && gh pr comment 1 --body ok 2>&1",
+  ]) {
+    it(`libera: ${cmd}`, () => assert.equal(evaluate(cmd, "/w", unreadableFile, { env: {} }), null));
+  }
+  for (const cmd of [
+    "gh pr comment 1 --body $(cat /x/c.md)",
+    "gh pr comment 1 --body-file - <<EOF\n$(cat /x/c.md)\nEOF",
+    'B=$(cat /x/c.md); gh pr comment 1 --body "$B"',
+    "bash -c 'gh pr comment 1 --body \"$(cat /x/c.md)\"'",
+  ]) {
+    it(`exige o arquivo: ${cmd}`, () => assert.match(evaluate(cmd, "/w", unreadableFile, { env: {} }) ?? "", /#16378/));
+  }
+});
+
+describe("#16432: flags globais, gh.exe, gist e anexos de release", () => {
+  it("conta como publicação", () => {
+    for (const cmd of ["gh -R o/r issue comment 1 -b x", "gh.exe pr comment 1 -b x", '"C:/Program Files/gh.exe" --repo=o/r pr create', "gh pr -R o/r comment 1 -b x", "gh release upload v1 a.zip"]) {
+      assert.ok(isGhPublishCommand(cmd), cmd);
+    }
+    assert.ok(!isGhPublishCommand("gh -R o/r pr view 1"));
+  });
+  for (const cmd of [
+    "gh -R o/r issue comment 1 --body-file /x/c-1234.md",
+    "gh pr -R o/r comment 1 -F /x/c-1234.md",
+    "gh.exe pr comment 1 --body-file /x/c-1234.md",
+    "gh gist create -d nota /x/g.txt",
+    "gh release create v1 /x/anexo.txt#rotulo",
+    "gh release upload v1 /x/anexo.txt --clobber",
+  ]) {
+    it(`nega ilegível: ${cmd}`, () => assert.match(evaluate(cmd, "/w", unreadableFile, { env: {} }) ?? "", /#16378/));
+  }
+  it("lê o anexo legível", () => {
+    const read = () => SAMPLES[0][1];
+    assert.match(evaluate("gh release create v1 /x/anexo.txt", "/w", read, { env: {} }) ?? "", /Stripe/);
+  });
+});
+
+describe("#16432: .env", () => {
+  it("URL com credencial conta; _HOSTS, _DOMAIN e _AUD não", () => {
+    const out = parseEnvSecrets(
+      [
+        `DATABASE_URL=postgres://user:${fill(24)}@db.example.com/x`,
+        `FEED_URL=https://example.com/rss?token=${fill(24)}`,
+        `ALLOWED_HOSTS=${"a.example.com,".repeat(3)}`,
+        `SITE_DOMAIN=${"sub.".repeat(4)}example.com`,
+        `JWT_AUD=${fill(30)}`,
+      ].join("\n"),
+    );
+    assert.deepEqual([...new Set(out.map((s) => s.name))], ["DATABASE_URL", "FEED_URL"]);
+    assert.ok(out.some((s) => s.value === fill(24)));
+  });
+  it("ilegível: o hook nega e o pre-push recusa; inexistente segue", () => {
+    const dir = mkdtempSync(join(tmpdir(), "env-16432-"));
+    try {
+      const unreadable: string[] = [];
+      // um diretório no lugar do arquivo dá erro de leitura diferente de ENOENT
+      loadEnvSecrets([dir], { onUnreadable: (f) => unreadable.push(f) });
+      assert.equal(unreadable.length, 1);
+      const payload = JSON.stringify({ tool_name: "Bash", tool_input: { command: "gh pr comment 1 --body ok" } });
+      let out = "";
+      runHook(payload, (s) => (out += s), { envFiles: [dir] });
+      assert.match(out, /"permissionDecision":"deny"/);
+      out = "";
+      runHook(payload, (s) => (out += s), { envFiles: [join(dir, "nao-existe")] });
+      assert.equal(out, "");
+      const msgs: string[] = [];
+      assert.equal(runPrePush("", { envFiles: [dir], log: (m) => msgs.push(m) }), 1);
+      assert.equal(runPrePush("", { envFiles: [join(dir, "nao-existe")], log: (m) => msgs.push(m) }), 0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("#16432: o que o pre-push lê", () => {
+  const stripe = SAMPLES[0][1];
+  const sha = "b".repeat(40);
+  const zero = "0".repeat(40);
+  const stdin = `refs/heads/b ${sha} refs/heads/b ${zero}\n`;
+
+  it("arquivo com NUL e UTF-16, e linha que começa com ++", () => {
+    const { dir, git, rm } = tempRepo("prepush-nul-16432-");
+    try {
+      writeFileSync(join(dir, "zero.txt"), `a\u0000b\n${stripe}\n`);
+      writeFileSync(join(dir, "u16.txt"), Buffer.from(`\ufeffchave ${SAMPLES[2][1]}\n`, "utf16le"));
+      writeFileSync(join(dir, "mais.txt"), `++ ${SAMPLES[3][1]}\n`);
+      git("add", ".");
+      git("commit", "-q", "-m", "arquivos");
+      const head = git("rev-parse", "HEAD");
+      const found = scanPush(`refs/heads/b ${head} refs/heads/b ${zero}\n`, { cwd: dir });
+      assert.deepEqual(found.map((f) => f.file).sort(), ["mais.txt", "u16.txt", "zero.txt"]);
+    } finally {
+      rm();
+    }
+  });
+  it("diff --git dentro da mensagem não liga o modo diff", () => {
+    const log = `\u0001commit ${sha}\ndiff --git a/x b/x\n${stripe}\n\u0001patch\n`;
+    assert.deepEqual(scanPush(stdin, { git: () => log }), [{ name: "Stripe", commit: sha, file: MESSAGE_LABEL }]);
+  });
+  it("git sem remerge cai para cc com aviso", () => {
+    const warnings: string[] = [];
+    const combined = `\u0001commit ${sha}\nmerge\n\u0001patch\ndiff --cc x\n@@@ -1 -1 +1 @@@\n++${stripe}\n`;
+    const git = (args: string[]) => {
+      if (args.includes("--diff-merges=remerge")) throw new Error("git log falhou: fatal: unknown value for --diff-merges: remerge");
+      assert.ok(args.includes("--diff-merges=cc"));
+      return combined;
+    };
+    assert.deepEqual(scanPush(stdin, { git, warn: (m) => warnings.push(m) }).map((f) => f.file), ["x"]);
+    assert.equal(warnings.length, 1);
+  });
+  it("push para URL não filtra --remotes pelo nome", () => {
+    const seen: string[][] = [];
+    const git = (args: string[]) => (seen.push(args), "");
+    scanPush(stdin, { git, remote: "https://github.com/o/r.git" });
+    scanPush(stdin, { git, remote: "origin" });
+    const logs = seen.filter((a) => a[0] === "log");
+    assert.ok(logs[0].includes("--remotes"));
+    assert.ok(logs[1].includes("--remotes=origin"));
+  });
+  it("mensagem diz commit e arquivo, sem o segredo, e pede revogação", () => {
+    const msgs: string[] = [];
+    const log = (m: string) => msgs.push(m);
+    const git = () => `\u0001commit ${sha}\nm\n\u0001patch\ndiff --git a/cfg b/cfg\n@@ -0,0 +1 @@\n+${stripe}\n`;
+    assert.equal(runPrePush(stdin, { envFiles: [], git, log }), 1);
+    const text = msgs.join("\n");
+    assert.match(text, /commit bbbbbbbbbb, cfg: Stripe/);
+    assert.match(text, /revogue/);
+    assert.ok(!text.includes(stripe));
+    msgs.length = 0;
+    const broken = () => {
+      throw new Error("x");
+    };
+    assert.equal(runPrePush(stdin, { envFiles: [], git: broken, log }), 1);
+    assert.match(msgs.join("\n"), /Próximo passo/);
+  });
+});
+
+describe("#16432: hook armado", () => {
+  it("pre-push sem o scanner avisa e não bloqueia", () => {
+    const { dir, rm } = tempRepo("prepush-sem-scan-16432-");
+    try {
+      copyFileSync("scripts/hooks/pre-push", join(dir, "pre-push"));
+      const r = spawnSync("sh", ["pre-push"], { cwd: dir, encoding: "utf8", input: "" });
+      assert.equal(r.status, 0);
+      assert.match(r.stderr, /SEM checagem/);
+    } finally {
+      rm();
+    }
+  });
+  it("avisa com core.hooksPath em outro lugar e quando rev-parse falha", () => {
+    const { dir, git, rm } = tempRepo("hookspath-16432-");
+    const bare = mkdtempSync(join(tmpdir(), "sem-git-16432-"));
+    try {
+      const warnings: string[] = [];
+      const warn = (m: string) => warnings.push(m);
+      git("config", "core.hooksPath", "outro");
+      installMain([], dir, { warn });
+      assert.match(warnings.join(), /core\.hooksPath/);
+      warnings.length = 0;
+      writeFileSync(join(bare, ".git"), "gitdir: nao-existe\n");
+      installMain([], bare, { warn });
+      assert.match(warnings.join(), /rev-parse falhou/);
+    } finally {
+      rm();
+      rmSync(bare, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("#16432: formatos acrescentados", () => {
+  for (const [name, sample] of [
+    ["Gemini", "A" + "Q." + fill(40)],
+    ["Stripe", "sk_" + "org_live_" + fill(32)],
+    ["GitHub", "gh" + "r_" + fill(36)],
+  ]) {
+    it(`reconhece: ${name}`, () => assert.ok(findSecrets(`x ${sample} y`).includes(name)));
+  }
 });

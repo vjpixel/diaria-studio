@@ -2,8 +2,8 @@
 //
 // Corpo do pre-push: passa a mensagem e as linhas ADICIONADAS de cada commit
 // que sai pelo mesmo `findSecrets` do guard de texto publicado (padrões de
-// provedor + valores do `.env`). Falha do git recusa o push. Escape
-// consciente: `git push --no-verify`.
+// provedor + valores do `.env`). Falha do git ou `.env` ilegível recusa o
+// push. Escape consciente: `git push --no-verify`.
 
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -11,6 +11,9 @@ import { findSecrets } from "../../.claude/hooks/lib/secret-patterns.mjs";
 import { loadEnvSecrets } from "../../.claude/hooks/lib/env-secrets.mjs";
 
 const ZERO = /^0+$/;
+const COMMIT = "\u0001commit ";
+const PATCH = "\u0001patch";
+export const MESSAGE_LABEL = "(mensagem do commit)";
 
 function runGit(args, cwd) {
   const r = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
@@ -18,30 +21,99 @@ function runGit(args, cwd) {
   return r.stdout;
 }
 
-// `--diff-merges=remerge`: de um merge entra só o que difere do merge automático
-// (resolução de conflito), nunca o que veio limpo do outro lado.
-
-/** Só mensagem e linhas `+`: remover um segredo antigo não pode travar o push. */
-export function addedText(log) {
-  const out = [];
-  let inDiff = false;
+/**
+ * Pedaços `{ commit, file, text }` do log: mensagem e linhas ADICIONADAS (o que
+ * foi removido não trava o push). `+++` só é cabeçalho antes do primeiro `@@`;
+ * dentro do hunk, linha que começa com `++` é conteúdo. No formato combinado
+ * (`--diff-merges=cc`) cada pai tem sua coluna de prefixo.
+ */
+export function addedChunks(log) {
+  const chunks = [];
+  let commit = "";
+  let chunk = null;
+  let mode = "message";
+  let columns = 1;
+  const open = (file) => {
+    chunk = { commit, file, lines: [] };
+    chunks.push(chunk);
+  };
   for (const line of log.split("\n")) {
-    if (line.startsWith("diff --git ")) inDiff = true;
-    else if (line === "\u0001commit") inDiff = false;
-    else if (!inDiff) out.push(line);
-    else if (line.startsWith("+") && !line.startsWith("+++")) out.push(line.slice(1));
+    if (line.startsWith(COMMIT)) {
+      commit = line.slice(COMMIT.length).trim();
+      mode = "message";
+      open(MESSAGE_LABEL);
+      continue;
+    }
+    if (mode === "message") {
+      if (line === PATCH) {
+        mode = "header";
+        chunk = null;
+      } else {
+        if (!chunk) open(MESSAGE_LABEL);
+        chunk.lines.push(line);
+      }
+      continue;
+    }
+    const diff = line.match(/^diff --(?:git a\/.*? b\/|cc |combined )(.*)$/);
+    if (diff) {
+      mode = "header";
+      open(diff[1]);
+      continue;
+    }
+    const hunk = line.match(/^(@{2,}) /);
+    if (hunk) {
+      mode = "hunk";
+      columns = hunk[1].length - 1;
+      continue;
+    }
+    if (mode !== "hunk" || !chunk) continue;
+    const prefix = line.slice(0, columns);
+    // NUL fora: com `--text`, arquivo UTF-16 chega intercalado de NUL
+    if (prefix.includes("+")) chunk.lines.push(line.slice(columns).replaceAll("\0", ""));
   }
-  return out.join("\n");
+  return chunks.map(({ commit: c, file, lines }) => ({ commit: c, file, text: lines.join("\n") }));
 }
 
-/** Segredos nos commits descritos pelo stdin do pre-push. */
-export function scanPush(stdin, { remote = "origin", cwd, envSecrets = [], git = runGit } = {}) {
-  const found = new Set();
+/** Todo o texto que o push acrescenta. */
+export function addedText(log) {
+  return addedChunks(log)
+    .map((c) => c.text)
+    .join("\n");
+}
+
+/** `git log` das mudanças; git sem `remerge` (< 2.35) cai para `cc` com aviso. */
+function logPatches(range, cwd, git, warn) {
+  const args = (merges) => [
+    "log",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--text",
+    "--format=%x01commit %H%n%B%n%x01patch",
+    "-p",
+    `--diff-merges=${merges}`,
+    ...range,
+    "--",
+  ];
+  try {
+    return git(args("remerge"), cwd);
+  } catch (err) {
+    if (!/remerge|diff-merges/i.test(String(err?.message))) throw err;
+    warn("pre-push (#16378): este git não tem --diff-merges=remerge (< 2.35); merges checados com --diff-merges=cc.");
+    return git(args("cc"), cwd);
+  }
+}
+
+/** Achados `{ name, commit, file }` nos commits descritos pelo stdin do pre-push. */
+export function scanPush(stdin, { remote = "origin", cwd, envSecrets = [], git = runGit, warn = console.error } = {}) {
+  const found = new Map();
+  // push para URL: não há refs de rastreio com esse nome, vale qualquer remoto
+  const remotes = remote && !/[\\/:]/.test(remote) ? `--remotes=${remote}` : "--remotes";
   for (const line of stdin.split("\n")) {
     const [localRef, localSha, , remoteSha] = line.trim().split(/\s+/);
     if (!localRef || !localSha || ZERO.test(localSha)) continue; // deleção
     // commit já publicado em algum ref do remoto (master trazido por merge) fica de fora
-    const range = [localSha, "--not", `--remotes=${remote}`];
+    const range = [localSha, "--not", remotes];
     if (remoteSha && !ZERO.test(remoteSha)) {
       try {
         git(["cat-file", "-e", `${remoteSha}^{commit}`], cwd);
@@ -50,10 +122,45 @@ export function scanPush(stdin, { remote = "origin", cwd, envSecrets = [], git =
         // sha do remoto desconhecido aqui: ficam só os refs remotos
       }
     }
-    const log = git(["log", "--no-color", "--no-ext-diff", "--no-textconv", "--format=%x01commit%n%B", "-p", "--diff-merges=remerge", ...range, "--"], cwd);
-    for (const n of findSecrets(addedText(log), envSecrets)) found.add(n);
+    for (const chunk of addedChunks(logPatches(range, cwd, git, warn))) {
+      for (const name of findSecrets(chunk.text, envSecrets)) {
+        found.set(`${name}\0${chunk.commit}\0${chunk.file}`, { name, commit: chunk.commit, file: chunk.file });
+      }
+    }
   }
-  return [...found];
+  return [...found.values()];
+}
+
+/** Corpo do hook: devolve o exit code. */
+export function runPrePush(stdin, { remote, url, cwd, envFiles, git, log = console.error } = {}) {
+  let found;
+  try {
+    const unreadable = [];
+    const envSecrets = loadEnvSecrets(envFiles, { onUnreadable: (f) => unreadable.push(f) });
+    if (unreadable.length > 0) {
+      log(
+        `pre-push (#16378): push recusado, não li ${unreadable.join(", ")} e sem ele os valores do .env não são checados. ` +
+          "Feche o programa que segura o arquivo (ou corrija a permissão) e rode o push de novo.",
+      );
+      return 1;
+    }
+    // git passa a URL nos dois argumentos quando o push não usa remoto nomeado
+    found = scanPush(stdin, { remote: remote === url ? null : remote, cwd, envSecrets, git, warn: log });
+  } catch (err) {
+    log(`pre-push (#16378): push recusado, não consegui checar os commits: ${err?.message ?? err}`);
+    log(
+      "Próximo passo: rode `git fetch` e o push de novo. Se persistir, confira o erro acima; " +
+        "`git push --no-verify` pula a checagem, só depois de conferir os commits à mão.",
+    );
+    return 1;
+  }
+  if (found.length === 0) return 0;
+  log("pre-push (#16378): push recusado, os commits parecem carregar segredo (o repositório é público):");
+  for (const f of found) log(`  commit ${f.commit.slice(0, 10) || "?"}, ${f.file}: ${f.name}`);
+  log("Tire o valor dos commits (não basta um commit novo por cima) e rode o push de novo.");
+  log("Se a chave já saiu daqui (outro remoto, PR, comentário, log), revogue-a no provedor.");
+  log("Falso positivo: git push --no-verify.");
+  return 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -61,18 +168,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (c) => (raw += c));
   process.stdin.on("end", () => {
-    let found;
-    try {
-      found = scanPush(raw, { remote: process.argv[2], envSecrets: loadEnvSecrets() });
-    } catch (err) {
-      console.error(`pre-push (#16378): não consegui checar os commits: ${err?.message ?? err}`);
-      process.exit(1);
-    }
-    if (found.length === 0) return;
-    console.error(
-      `pre-push (#16378): push recusado, os commits parecem carregar segredo (${found.join(", ")}). ` +
-        "O repositório é público: tire o valor dos commits antes de enviar (falso positivo: git push --no-verify).",
-    );
-    process.exit(1);
+    process.exitCode = runPrePush(raw, { remote: process.argv[2], url: process.argv[3] });
   });
 }

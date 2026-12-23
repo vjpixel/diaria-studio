@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findDisallowedEmails, maskEmail, scanTree } from "../scripts/check-no-real-emails.ts";
+import { findDisallowedEmails, maskEmail, runCheck, scanFiles, scanTree } from "../scripts/check-no-real-emails.ts";
 import { isAllowedEmail } from "../scripts/lib/email-allowlist.mjs";
 
 // montados em runtime para não reprovar o próprio check
@@ -49,3 +49,33 @@ describe("check-no-real-emails (#16383)", () => {
   });
 });
 
+
+describe("check-no-real-emails (#16432)", () => {
+  it("lê arquivo com NUL e UTF-16, pula só binário conhecido", () => {
+    const dir = mkdtempSync(join(tmpdir(), "emails-16432-"));
+    try {
+      writeFileSync(join(dir, "nul.ts"), `\u0000\nconst x = "${REAL}";\n`);
+      writeFileSync(join(dir, "le.csv"), Buffer.from(`\ufeff${REAL}\n`, "utf16le"));
+      writeFileSync(join(dir, "be.csv"), Buffer.from(`\ufeff${REAL}\n`, "utf16le").swap16());
+      writeFileSync(join(dir, "sem-bom.csv"), Buffer.from(`${REAL}\n`, "utf16le"));
+      writeFileSync(join(dir, "a.png"), REAL);
+      const scan = scanFiles(dir, ["nul.ts", "le.csv", "be.csv", "sem-bom.csv", "a.png"]);
+      assert.deepEqual(scan.findings.map((f) => f.file), ["nul.ts", "le.csv", "be.csv", "sem-bom.csv"]);
+      assert.equal(scan.read, 4);
+      assert.ok(scan.nulFiles.includes("nul.ts"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("imprime quantos leu e falha com zero", () => {
+    const msgs: string[] = [];
+    assert.equal(runCheck(tmpdir(), [], (m) => msgs.push(m)), 1);
+    assert.match(msgs.join("\n"), /0 arquivo\(s\) lido/);
+  });
+  it("domínio registrável libera só o endereço exato", () => {
+    for (const domain of ["email.com", "webmail.com", "clinica.med.br", "x.com"]) {
+      assert.equal(isAllowedEmail(["pessoa.sintetica.16432", domain].join(at)), false, domain);
+    }
+    assert.equal(isAllowedEmail(["medico", "clinica.med.br"].join(at)), true);
+  });
+});
