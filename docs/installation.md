@@ -181,12 +181,12 @@ Pra Stage 6 publicação no Facebook.
    {
      "page_id": "839717705901271",
      "page_access_token": "EAAA...",
-     "api_version": "v21.0"
+     "api_version": "v25.0"
    }
    ```
 5. Validar:
    ```bash
-   curl "https://graph.facebook.com/v21.0/me?access_token=<TOKEN>"
+   curl "https://graph.facebook.com/v25.0/me?access_token=<TOKEN>"
    # deve retornar info da página
    ```
 
