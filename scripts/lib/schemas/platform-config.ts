@@ -24,7 +24,12 @@ export const PlatformConfigSchema = z.object({
   publication_id: z.string().optional(),
   drive_sync: z.boolean().optional().default(true),
   drive_sync_conflict_tolerance_seconds: z.number().optional().default(10),
-  image_generator: z.enum(["gemini", "comfyui", "cloudflare", "openai", "codex", "antigravity"]).optional().default("gemini"),
+  // #16277: só assinatura ou local; API paga é recusada aqui e no resolvedor.
+  image_generator: z.string().optional().default("codex").superRefine((val, ctx) => {
+    for (const message of imageGeneratorConfigErrors({ image_generator: val })) {
+      ctx.addIssue({ code: "custom", message });
+    }
+  }),
   // #16125: gerador por uso (eia | 2x1 | 4x5); uso ausente herda `image_generator`.
   // Validação pela mesma função do resolvedor, para as mensagens não divergirem.
   image_generator_by_use: z.record(z.string(), z.string()).optional().superRefine((val, ctx) => {
@@ -38,18 +43,21 @@ export const PlatformConfigSchema = z.object({
     model: z.string().optional(),
     reasoning_effort: z.string().optional(),
     timeout_seconds: z.number().optional(),
-    fallback: z.enum(["gemini", "comfyui", "cloudflare", "openai", "antigravity"]).optional(),
+    fallback: z.string().optional().superRefine((val, ctx) => {
+      for (const message of imageGeneratorConfigErrors({ codex: { fallback: val } })) ctx.addIssue({ code: "custom", message });
+    }),
   }).optional(),
   antigravity: z.object({
     model: z.string().min(1).optional(),
     timeout_seconds: z.number().positive().optional(),
-    fallback: z.enum(["gemini", "codex", "comfyui", "cloudflare", "openai"]).optional(),
+    fallback: z.string().optional().superRefine((val, ctx) => {
+      for (const message of imageGeneratorConfigErrors({ antigravity: { fallback: val } })) ctx.addIssue({ code: "custom", message });
+    }),
   }).optional(),
-  // #15090: Gemini como gerador padrão, com fallback (Codex). Demais campos
-  // (model, translate_model, embedding_model) passam pelo passthrough.
+  // Gemini: só texto (tradução, embeddings) e uso manual pago da imagem
+  // (#16277). `model`, `translate_model` e `embedding_model`.
   gemini: z.object({
     model: z.string().optional(),
-    fallback: z.enum(["codex", "comfyui", "cloudflare", "openai", "antigravity"]).optional(),
   }).passthrough().optional(),
 
   inbox: z.object({

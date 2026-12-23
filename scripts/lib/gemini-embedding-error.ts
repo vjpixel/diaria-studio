@@ -67,7 +67,7 @@ export function classifyEmbeddingError(err: EmbeddingError): EmbeddingErrorKind 
 export function embeddingErrorHint(kind: EmbeddingErrorKind): string {
   switch (kind) {
     case "billing":
-      return "créditos pré-pagos da conta Gemini esgotados — recarregar o billing do projeto em https://ai.studio/projects (externo ao código; validate-gemini-config.ts não detecta, listar o catálogo funciona sem crédito)";
+      return "créditos pré-pagos da conta Gemini esgotados — recarregar o billing do projeto em https://ai.studio/projects (externo ao código; listar o catálogo funciona sem crédito)";
     case "quota":
       return "quota/rate limit do Gemini estourada (429) — conferir limites do projeto no AI Studio";
     case "model_not_found":

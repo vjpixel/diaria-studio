@@ -26,12 +26,9 @@
  * convenção de `matchClick` em `build-link-ctr.ts`) pra identificar QUAL
  * snippet foi usado naquela edição, independente do que o config diz hoje.
  *
- * **Como o post da edição é encontrado:** não há um campo `post_id` gravado
- * por edição — o join é feito por DATA: o `publish_date` (unix, UTC) de cada
- * post/broadcast cacheado é convertido pra AAMMDD e casado contra o AAMMDD da
- * pasta da edição. A newsletter é enviada ~06:00 BRT (~09:00 UTC), longe da
- * virada de dia UTC — a data UTC do envio coincide com o AAMMDD da edição na
- * esmagadora maioria dos casos.
+ * **Como o post da edição é encontrado:** pelo `broadcast_id` que o Stage 5
+ * grava em `_internal/newsletter-kit-published.json`; sem ele, pela data UTC
+ * do envio, com as exclusões de `findPostForEdition` (#16309).
  *
  * **Origem Beehiiv/Kit (#6185):** o cache é lido dos DOIS backends via
  * `loadUnifiedEditionCache`/`loadBeehiivCache`/`loadKitCache`
@@ -167,6 +164,27 @@ export interface ClickLike {
   };
 }
 
+/** #16309: link do rodapé (`utm_campaign=*-rodape`). */
+function isFooterUrl(raw: string): boolean {
+  try {
+    return new URL(raw).searchParams.get("utm_campaign")?.endsWith("-rodape") ?? false;
+  } catch {
+    return false;
+  }
+}
+
+/** #16309: destinos definidos pela query (o botão de compartilhar a edição e
+ * o box de convite são ambos `wa.me`): exigem os parâmetros da URL do box. */
+function sameQueryDestination(boxUrl: string, rowUrl: string): boolean {
+  if (!/:\/\/(www\.)?(wa\.me|amazon\.com\.br\/s|youtube\.com\/watch)\/?\?/.test(boxUrl)) return true;
+  try {
+    const row = new URL(rowUrl).searchParams;
+    return [...new URL(boxUrl).searchParams].every(([k, v]) => k.startsWith("utm_") || row.get(k) === v);
+  } catch {
+    return false;
+  }
+}
+
 export interface ClickSum {
   verified_clicks: number;
   unique_verified_clicks: number;
@@ -174,7 +192,11 @@ export interface ClickSum {
 
 /** Soma cliques de TODAS as rows do post cujo base-URL bate com `url` — um
  * link pode ter várias rows no cache (uma por variante de query/subscriber,
- * mesma situação que `matchClick` em `build-link-ctr.ts` já trata). */
+ * mesma situação que `matchClick` em `build-link-ctr.ts` já trata).
+ *
+ * #16309: clique no link do RODAPÉ não é clique na caixa. Rodapé sem UTM
+ * próprio, com a URL idêntica à da caixa (Clarice, YouTube, convite do
+ * WhatsApp), o ESP já entrega somado e a leitura não separa. */
 export function sumClicksForUrl(url: string, clicks: ClickLike[]): ClickSum {
   const target = toBaseUrl(url);
   let verified = 0;
@@ -183,6 +205,9 @@ export function sumClicksForUrl(url: string, clicks: ClickLike[]): ClickSum {
     const candidate = c.base_url ?? c.url;
     if (!candidate) continue;
     if (toBaseUrl(candidate) !== target) continue;
+    const rowUrl = c.url ?? candidate;
+    if (isFooterUrl(rowUrl) && !isFooterUrl(url)) continue;
+    if (!sameQueryDestination(url, rowUrl)) continue;
     verified += c.email?.verified_clicks ?? 0;
     uniqueVerified += c.email?.unique_verified_clicks ?? 0;
   }
@@ -198,7 +223,13 @@ export function sumClicksForUrl(url: string, clicks: ClickLike[]): ClickSum {
 export interface PostCacheLike {
   id?: string;
   publish_date?: number | null;
-  stats?: { clicks?: ClickLike[]; enrichment_state?: string };
+  stats?: { clicks?: ClickLike[]; enrichment_state?: string; email?: { recipients?: number } };
+  // #16309: sinais para escolher o envio da edição entre os do mesmo dia.
+  broadcast_id?: number;
+  subject?: string;
+  slug?: string;
+  status?: string;
+  public?: boolean;
 }
 
 /**
@@ -226,19 +257,75 @@ export function editionAammddFromPublishDate(unixSeconds: number): string {
   return `${yyyy.slice(2)}${mm}${dd}`;
 }
 
-/** Acha o post Beehiiv cujo `publish_date` cai no AAMMDD da edição. Quando
- * >1 (não deveria ocorrer — 1 edição = 1 post), prefere o `publish_date`
- * mais recente. `null` quando nenhum post cacheado bate com a data. */
+/** #16309: o que o Stage 5 gravou sobre o envio da edição. */
+export interface EditionBroadcastRef {
+  broadcastId?: number | null;
+  subject?: string | null;
+}
+
+/** Lê `_internal/newsletter-kit-published.json`. Edição anterior ao Kit não
+ * tem o arquivo → `{}`; ilegível → `{}` com warn. */
+export function readEditionBroadcastRef(editionDir: string | undefined): EditionBroadcastRef {
+  if (!editionDir) return {};
+  const path = join(editionDir, "_internal", "newsletter-kit-published.json");
+  if (!existsSync(path)) return {};
+  try {
+    const j = JSON.parse(readFileSync(path, "utf8")) as { broadcast_id?: unknown; subject?: unknown };
+    return {
+      broadcastId: typeof j.broadcast_id === "number" ? j.broadcast_id : null,
+      subject: typeof j.subject === "string" ? j.subject : null,
+    };
+  } catch (e) {
+    process.stderr.write(`[box-click-report] warn — ${path} ilegível: ${(e as Error).message} (#16309)\n`);
+    return {};
+  }
+}
+
+/**
+ * Acha o envio da EDIÇÃO no cache (#16309). No Kit, o mesmo dia tem a edição,
+ * o teste da edição seguinte e e-mails automáticos, então "o mais recente do
+ * dia" não serve. Ordem:
+ *
+ * 1. o broadcast cujo id o Stage 5 gravou na edição;
+ * 2. reserva (edição sem id, ou id fora do cache): entre os envios do dia que
+ *    não são teste nem rascunho nem `public: false`, o de mesmo assunto; sem
+ *    ele, o de mais destinatários (empate: o mais recente).
+ *
+ * `public: false` sozinho não identifica a edição (há aula e e-mail
+ * automático dos dois lados): por isso o desempate por destinatários. `null`
+ * quando nada serve.
+ */
 export function findPostForEdition(
   aammdd: string,
   posts: PostCacheLike[],
+  ref: EditionBroadcastRef = {},
 ): PostCacheLike | null {
-  const matches = posts.filter(
-    (p) => typeof p.publish_date === "number" && editionAammddFromPublishDate(p.publish_date) === aammdd,
+  const sent = (p: PostCacheLike): boolean => p.status === undefined || p.status === "confirmed";
+  if (ref.broadcastId != null) {
+    const byId = posts.find((p) => p.broadcast_id === ref.broadcastId && sent(p));
+    if (byId) return byId;
+  }
+  let matches = posts.filter(
+    (p) =>
+      typeof p.publish_date === "number" &&
+      editionAammddFromPublishDate(p.publish_date) === aammdd &&
+      sent(p) &&
+      p.public !== false &&
+      !/^\s*\[teste\]/i.test(p.subject ?? "") &&
+      !/^teste-/.test(p.slug ?? ""),
   );
-  if (matches.length === 0) return null;
-  matches.sort((a, b) => (b.publish_date ?? 0) - (a.publish_date ?? 0));
-  return matches[0];
+  const bySubject = ref.subject ? matches.filter((p) => p.subject === ref.subject) : [];
+  if (bySubject.length > 0) matches = bySubject;
+  const recipients = (p: PostCacheLike): number => p.stats?.email?.recipients ?? 0;
+  matches.sort((a, b) => recipients(b) - recipients(a) || (b.publish_date ?? 0) - (a.publish_date ?? 0));
+  return matches[0] ?? null;
+}
+
+/** #16309: ranking inteiro zerado quer dizer dado quebrado (envio errado, cache
+ * sem cliques), não caixas sem clique. `""` quando há algum clique. */
+export function formatAllZeroClicksWarning(clickTotals: readonly number[]): string {
+  if (clickTotals.length === 0 || clickTotals.some((n) => n > 0)) return "";
+  return `⚠️ TODAS as ${clickTotals.length} caixas do ranking estão com 0 clique: a escolha está sem dado (cache do Kit ou associação edição/envio). Ver #16309.`;
 }
 
 export interface RankingRow {
@@ -383,7 +470,7 @@ export function buildBoxClickReport(opts: BuildReportOpts): BoxClickReport {
           aammdd,
           slot: usage.slot,
           snippet: key,
-          reason: `snippet '${usage.snippet.file}' usado, mas nenhum post Beehiiv cacheado bate com a data ${aammdd} (cache incompleto ou edição ainda não sincronizada)`,
+          reason: `snippet '${usage.snippet.file}' usado, mas o envio da edição ${aammdd} não está no cache (cache incompleto ou edição ainda não sincronizada)`,
         });
       }
 
@@ -453,10 +540,8 @@ export function renderMarkdownTable(rows: RankingRow[]): string {
  * (`*-patronos`) foi um envio REAL a 5 apoiadores, e o clique na box de
  * divulgação daquele envio é dado legítimo pro ranking que apoia a decisão
  * do editor no gate do Stage 4. O envio de teste do Stage 5 (`teste-*`, 1
- * destinatário) permanece incluído — ruído mensurável e pequeno, sem viés
- * sistemático, e sem mecanismo barato pra diferenciá-lo de um envio real
- * pequeno sem reintroduzir o problema que `isPublicEdition` evita (heurística
- * de contagem de destinatário).
+ * destinatário) continua no cache, mas `findPostForEdition` nunca o escolhe
+ * (#16309).
  */
 export function loadUnifiedPostsCache(
   beehiivDir: string = POSTS_DIR,
@@ -504,11 +589,13 @@ function main(): void {
     aammddList,
     readReviewedMd,
     snippets,
-    findPost: (aammdd) => findPostForEdition(aammdd, posts),
+    findPost: (aammdd) => findPostForEdition(aammdd, posts, readEditionBroadcastRef(dirsByAammdd.get(aammdd))),
   });
 
   console.log(`# Recomendação de boxes de divulgação — últimas ${aammddList.length} edições varridas\n`);
   console.log(renderMarkdownTable(rows));
+  const zeroWarning = formatAllZeroClicksWarning(rows.filter((r) => r.editions_appeared > 0).map((r) => r.total_unique_verified_clicks));
+  if (zeroWarning) console.log(`\n${zeroWarning}`);
 
   // #5153: nomeia a janela de 7 dias explicitamente, ANTES da lista de
   // unmatched genérica — quem lê precisa saber que parte do "sem dado" é só

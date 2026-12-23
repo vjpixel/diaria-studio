@@ -2,42 +2,55 @@
 
 `image_generator: "antigravity"` usa `antigravity.model` e
 `antigravity.timeout_seconds`. `antigravity.fallback` configura um único
-fallback (o fallback do fallback nunca roda). Também pode ser escolhido em
-`codex.fallback` ou `gemini.fallback`. O gerador global continua
-o Gemini pela API, com Codex de fallback; o É IA? sai pelo `agy` desde 22/12/2026
-(#16125). Tirar a API paga de todas as imagens é a #16277.
+fallback (o fallback do fallback nunca roda; sem a chave, `codex`). Também pode
+ser escolhido em `codex.fallback`.
+
+## Nenhuma imagem por API paga (#16277)
+
+Regra do editor (22/12/2026): toda imagem sai por assinatura, `agy` ou Codex
+(ou pelo ComfyUI local). `gemini`, `openai` e `cloudflare` são recusados como
+gerador ou fallback no schema, no resolvedor, no preflight e no invariante
+`image-generator-key-set`. Os scripts `gemini-image.js`, `openai-image.js` e
+`cloudflare-image.js` só rodam à mão, com `--allow-paid-api`. Texto (tradução,
+embeddings, monitor GEO) segue pela API.
+
+| Uso | Gerador | Reserva |
+|---|---|---|
+| É IA? (`eia`) | `agy` | Codex |
+| Destaque 2:1 (`2x1`) | Codex | `agy` |
+| Card 4:5 (`4x5`) | Codex | nenhuma |
+| `1x1` e `master` (manuais) | Codex | `agy` |
+
+O Codex é o padrão do 2:1 porque entrega 1774x887 (reduz para 1600x800); o
+`agy` entrega 1344x756, que vira 1344x672 e é ampliado cerca de 1,19x. No 4:5 o
+`agy` fica abaixo de 1080x1350 e não entra de reserva: falhando o Codex, a etapa
+para com erro. Os tamanhos do Codex (1774x887 no 2:1, 1122x1402 no 4:5) foram
+medidos nos PNGs de `~/.codex/generated_images/` do 300 em 22/12/2026.
 
 ## Gerador por uso (#16125)
 
-`image_generator` é o gerador global. A chave opcional `image_generator_by_use`
-escolhe outro por uso e herda o global quando o uso não aparece:
+`image_generator` é o gerador global (`codex`). A chave opcional
+`image_generator_by_use` escolhe outro por uso e herda o global quando o uso
+não aparece:
 
 ```json
-"image_generator": "gemini",
+"image_generator": "codex",
 "image_generator_by_use": { "eia": "antigravity" }
 ```
 
 Usos válidos: `eia` (lado IA do É IA?, `eia-compose.ts`), `2x1` (hero dos
 destaques e dos mensais, `image-generate.ts`) e `4x5` (card nativo,
 `image-generate.ts --ratio 4x5`). Os formatos manuais `1x1` e `master` seguem
-`image_generator`. Uso ou gerador desconhecido falha com mensagem clara
-(schema, preflight, invariante `image-generator-key-set` e o resolvedor).
+`image_generator`. Uso ou gerador desconhecido falha com mensagem clara.
 Toda leitura passa por `resolveImageGenerator(cfg, uso)` em
 `scripts/lib/image-backends.ts`; um teste barra leitura direta de
 `.image_generator`.
 
-Fallback: se o gerador do uso é o `agy` e ele não está instalado, não está
-logado, falha ou devolve arquivo inválido, a geração segue pelo
-`antigravity.fallback`, hoje `codex` (sem a chave, o padrão do código ainda é
-`gemini`, a API paga: #16277). O preflight do Stage 0 roda `agy usage`; sem o
-`agy`, um Codex sem login aparece como bloqueio do Stage 1 no aviso. O backend
-que de fato gerou fica no sidecar do hero (`04-d{N}-generator.json`) e, no
-É IA?, em `ai_backend` do `01-eia-meta.json`. Falha dos dois é erro.
-
-**Ligado no É IA? desde 22/12/2026:** `image_generator_by_use.eia` é
-`antigravity`, com `antigravity.fallback: "codex"`, para o É IA? nunca cair na
-API paga de imagem. Máquina sem `agy` logado (o 300) gera pelo Codex. Um teste
-trava os dois valores (`test/image-generator-por-uso-16125.test.ts`).
+O preflight do Stage 0 roda `agy usage` (mesmo ambiente reduzido da geração) e
+`codex login status`, e só bloqueia um stage quando algum uso dele fica sem
+gerador. O backend que de fato gerou fica no sidecar do hero
+(`04-d{N}-generator.json`) e, no É IA?, em `ai_backend` do `01-eia-meta.json`.
+Falha do gerador e da reserva é erro.
 
 Contrato: `node scripts/antigravity-image.js <promptJson> <outJpg> [prefix] [--ref IMG ...]`.
 O prefixo é aceito por compatibilidade. Cada execução cria um diretório
@@ -48,8 +61,9 @@ literais, sem shell.
 
 Instale o CLI oficial e autentique a conta Google da assinatura na máquina
 que vai executar o pipeline; `agy` deve estar no PATH. O subprocesso remove
-do ambiente tudo que não está em `ALLOWED_ENV_VARS` (nenhuma chave do `.env`
-passa) e usa `--sandbox`, porque o prompt leva texto de terceiros.
+do ambiente tudo que não está em `ALLOWED_ENV_VARS`
+(`scripts/lib/antigravity-env.js`, nenhuma chave do `.env` passa) e usa
+`--sandbox`, porque o prompt leva texto de terceiros.
 Ausência de CLI/login, timeout ou falta de imagem falham com exit diferente
 de zero, permitindo que os chamadores acionem seu fallback configurado.
 Não configurar API key como solução para falha de autenticação.

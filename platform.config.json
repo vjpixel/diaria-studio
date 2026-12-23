@@ -316,8 +316,8 @@
     "email_policy": "urgent_only",
     "note": "#7957 — rollout reversível do portão scripts/lib/editor-notify.ts. 'legacy' (default): todo script já migrado pra notifyEditor manda e-mail em qualquer achado 'acao'/'urgente' tratado com sucesso (preserva o comportamento pré-#7957 de sempre e-mailar). 'urgent_only': só 'urgente' com issue RECÉM-CRIADA manda e-mail — o regime alvo da #7957. Trocar pra 'urgent_only' quando a migração dos ~44 scripts (item 3) estiver completa e o silêncio novo tiver sido validado."
   },
-  "image_generator": "gemini",
-  "image_generator_note": "#15090 (decisão do editor, 08/12/2026) — Gemini padrão (gemini.model, 2:1 em 1K via 21:9 + crop, 4:5 em 2K nativo, #15089), Codex de fallback (gemini.fallback). O plano novo do editor cobre a API do Gemini; custo estimado ~US$ 7,60/mês, acima da referência de ~US$ 50/ano do princípio Zero custo recorrente, aceito por decisão do editor. codex.fallback segue configurado só para o caso de voltar a image_generator=codex; o fallback nunca encadeia (resolveImageFallback, scripts/lib/image-backends.ts).",
+  "image_generator": "codex",
+  "image_generator_note": "#16277 (regra do editor, 22/12/2026) — nenhuma imagem por API paga, nem como fallback. 2:1: Codex (entrega 1774x887, reduz para 1600x800), com o agy de reserva (codex.fallback; 1344x756, ampliado ~1,19x). 4:5: só Codex (o agy não chega a 1080x1350); se falhar, a etapa para com erro. É IA?: agy com Codex de reserva (#16125). gemini, openai e cloudflare são recusados pelo schema; uso manual pago só com --allow-paid-api nos scripts. Ver docs/antigravity-image.md.",
   "image_generator_by_use": {
     "eia": "antigravity"
   },
@@ -330,7 +330,7 @@
     "model": "gpt-5.6-luna",
     "reasoning_effort": "low",
     "timeout_seconds": 300,
-    "fallback": "gemini"
+    "fallback": "antigravity"
   },
   "geo_citation_monitor_codex": {
     "model": "gpt-5.6-luna",
@@ -343,7 +343,6 @@
   },
   "gemini": {
     "model": "gemini-nano-banana-2.1",
-    "fallback": "codex",
     "translate_model": "gemini-flash-latest",
     "embedding_model": "gemini-embedding-001"
   },

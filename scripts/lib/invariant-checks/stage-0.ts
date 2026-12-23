@@ -7,10 +7,9 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { InvariantRule, InvariantViolation } from "./types.ts";
-import { resolveImageFallback, resolveImageGeneratorsInUse, usesGeminiModel, type ImageGeneratorConfig } from "../image-backends.ts"; // #9094, #16125
+import { resolveImageGeneratorsInUse, type ImageGeneratorConfig } from "../image-backends.ts"; // #16125, #16277
 import { resolveNewsletterBackend, type NewsletterBackend } from "../shared/newsletter-read-source.ts"; // #11225
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -118,81 +117,32 @@ function checkClariceKeySet(): InvariantViolation[] {
 }
 
 /**
- * #1370: image_generator config decide qual key checar (#16125: global e por uso, `image_generator_by_use`).
- * - gemini → GEMINI_API_KEY
- * - cloudflare → CLOUDFLARE_WORKERS_TOKEN
- * - comfyui → nenhuma (local)
- * - openai → OPENAI_API_KEY
- * - codex → key do `codex.fallback` (o Codex em si usa login ChatGPT; OPENAI_API_KEY é removida do subprocesso, #9088)
- * - #15090: com `gemini.fallback` cloudflare/openai, a key do fallback também
- *   é conferida; `gemini.fallback=codex` não tem key (o login aparece no
- *   preflight, `checkApiKeyLocks`).
+ * #1370/#16277: a config de gerador de imagem é válida. Geradores aceitos são
+ * de assinatura ou locais, então não há key a conferir: API paga (gemini,
+ * openai, cloudflare) como gerador ou fallback é violação, assim como uso ou
+ * gerador desconhecido. O login de Codex/`agy` aparece no preflight
+ * (`checkApiKeyLocks`).
  */
 function checkImageGeneratorKeySet(): InvariantViolation[] {
   const configPath = resolve(ROOT, "platform.config.json");
   if (!existsSync(configPath)) return [];
-  // #16125: um item por gerador em uso (global e `image_generator_by_use`) e
-  // por fallback; `generator` é o rótulo de quem pediu a key.
-  const wanted: Array<{ generator: string; key: string; source: string; issue: string }> = [];
+  let cfg: ImageGeneratorConfig;
   try {
-    const cfg = JSON.parse(readFileSync(configPath, "utf8")) as ImageGeneratorConfig;
-    // Config inválida (uso ou gerador desconhecido) é violação, não skip.
-    let gens: string[];
-    try {
-      gens = resolveImageGeneratorsInUse(cfg);
-    } catch (e) {
-      return [{
-        rule: "image-generator-key-set",
-        message: (e as Error).message,
-        source_issue: "#16125",
-        severity: "error",
-      }];
-    }
-    for (const gen of gens) {
-      let primary = gen;
-      // #9088: codex não usa key, mas o fallback configurado usa — checar a key dele (falha só apareceria com o Codex já caído).
-      if (gen === "codex") primary = ((cfg as { codex?: { fallback?: string } }).codex?.fallback ?? "").toLowerCase();
-      wanted.push({ generator: gen, key: primary, source: `image_generator="${gen}"`, issue: "#1370" });
-      // #15090: fallback de outro gerador com key própria também é conferido
-      // (gemini.fallback; #16125: antigravity cai no Gemini por padrão).
-      if (gen === "gemini" || gen === "antigravity") {
-        const fb = resolveImageFallback({ ...cfg, image_generator: gen });
-        if (fb && fb !== "codex" && fb !== "comfyui" && (fb !== "gemini" || gen === "antigravity")) {
-          wanted.push({ generator: gen, key: fb as string, source: `${gen}.fallback="${fb}"`, issue: gen === "antigravity" ? "#16125" : "#15090" });
-        }
-      }
-    }
+    cfg = JSON.parse(readFileSync(configPath, "utf8")) as ImageGeneratorConfig;
   } catch {
     return [];
   }
-  const keyMap: Record<string, { env: string; context: string }> = {
-    gemini: {
-      env: "GEMINI_API_KEY",
-      context: "Stage 1 (eia-compose) e Stage 3 (image-generate) usam Gemini API.",
-    },
-    cloudflare: {
-      env: "CLOUDFLARE_WORKERS_TOKEN",
-      context: "Stage 1/3 usam Cloudflare Workers AI (Flux Schnell) — token precisa ter Workers AI permission.",
-    },
-    openai: {
-      env: "OPENAI_API_KEY",
-      context: "Stage 1/3 usam OpenAI DALL-E / gpt-image-2.",
-    },
-  };
-  const violations: InvariantViolation[] = [];
-  const seen = new Set<string>();
-  for (const w of wanted) {
-    const def = keyMap[w.key]; // comfyui, codex sem fallback e "" (login/local) não têm key
-    if (!def || seen.has(def.env)) continue;
-    seen.add(def.env);
-    violations.push(...checkRequiredEnvVar(
-      def.env,
-      "image-generator-key-set",
-      w.issue,
-      `${w.source} em platform.config.json. ${def.context}`,
-    ));
+  try {
+    resolveImageGeneratorsInUse(cfg);
+  } catch (e) {
+    return [{
+      rule: "image-generator-key-set",
+      message: (e as Error).message,
+      source_issue: "#16277",
+      severity: "error",
+    }];
   }
-  return violations;
+  return [];
 }
 
 function checkLinkedinCronCredsSet(): InvariantViolation[] {
@@ -234,73 +184,6 @@ function checkPollSecretsSet(): InvariantViolation[] {
     ),
   );
   return violations;
-}
-
-/**
- * #1396: valida que `gemini.model` em platform.config.json resolve em
- * /v1beta/models da Gemini API. Pega config drift silently (caso real:
- * Bundle 6 PR #1391 mudou pra `gemini-2.5-flash-image-preview` que não
- * existe — só `gemini-2.5-flash-image` sem `-preview` suffix existe).
- *
- * Skip silencioso quando o Gemini não pode gerar imagem — nem como
- * `image_generator` nem como `codex.fallback` (#9094; cloudflare/openai
- * têm catálogos próprios) ou GEMINI_API_KEY ausente (outro rule cobre).
- * Network failure também skip — não bloqueia pipeline em outage Gemini.
- *
- * Implementação: invariant chama spawnSync no script TS (similar a
- * stage-2 lints). Network fetch fica isolado no subprocess.
- */
-function checkGeminiModelValid(): InvariantViolation[] {
-  const configPath = resolve(ROOT, "platform.config.json");
-  if (!existsSync(configPath)) return [];
-  let cfg: ImageGeneratorConfig;
-  try {
-    cfg = JSON.parse(readFileSync(configPath, "utf8"));
-  } catch {
-    return [];
-  }
-  try {
-    if (!usesGeminiModel(cfg)) return []; // #9094: inclui codex.fallback=gemini; #16125: e geradores por uso
-  } catch {
-    return []; // config de gerador inválida: quem reporta é `image-generator-key-set` (#16125)
-  }
-  if (!process.env.GEMINI_API_KEY) return []; // outro rule cobre key ausente
-  const result = spawnSync(
-    process.execPath,
-    ["--import", "tsx", resolve(ROOT, "scripts", "validate-gemini-config.ts")],
-    { encoding: "utf8", env: process.env },
-  );
-  if (result.status === 0) return [];
-  if (result.status === 3) {
-    // network failure — skip silencioso (não queremos quebrar pipeline em
-    // outage transient da Gemini API)
-    return [];
-  }
-  // status 1 = model not found
-  let parsed: { configured_model?: string; available_models?: string[]; suggestion?: string } = {};
-  try {
-    parsed = JSON.parse(result.stdout || "{}");
-  } catch {
-    /* ignore */
-  }
-  const suggestionMsg = parsed.suggestion
-    ? ` Sugestão: \`gemini.model = "${parsed.suggestion}"\`.`
-    : "";
-  const availableMsg =
-    parsed.available_models && parsed.available_models.length > 0
-      ? ` Models image-capable disponíveis: ${parsed.available_models.slice(0, 5).join(", ")}.`
-      : "";
-  return [
-    {
-      rule: "gemini-model-valid",
-      message:
-        `gemini.model="${parsed.configured_model ?? "?"}" não está no catálogo /v1beta/models da Gemini API.` +
-        suggestionMsg +
-        availableMsg,
-      source_issue: "#1396",
-      severity: "error",
-    },
-  ];
 }
 
 /**
@@ -437,7 +320,7 @@ export const STAGE_0_RULES: InvariantRule[] = [
   },
   {
     id: "image-generator-key-set",
-    description: "API key do image_generator configurado em platform.config.json presente (#1370)",
+    description: "gerador de imagem sem API paga em platform.config.json (#1370, #16277)",
     source_issue: "#1370",
     stage: 0,
     run: () => checkImageGeneratorKeySet(),
@@ -463,13 +346,6 @@ export const STAGE_0_RULES: InvariantRule[] = [
     stage: 0,
     run: () => checkMcpBinariesExist(),
   },
-  {
-    id: "gemini-model-valid",
-    description: "platform.config.json > gemini.model resolve em /v1beta/models (#1396)",
-    source_issue: "#1396",
-    stage: 0,
-    run: () => checkGeminiModelValid(),
-  },
 ];
 
 export {
@@ -481,5 +357,4 @@ export {
   checkLinkedinCronCredsSet,
   checkPollSecretsSet,
   checkMcpBinariesExist,
-  checkGeminiModelValid,
 };

@@ -6,47 +6,41 @@
  * inline equivalente — dois lugares pra divergir ao adicionar um backend.
  * Caminhos relativos a `scripts/`.
  */
-export type CodexFallback = "gemini" | "comfyui" | "cloudflare" | "openai" | "antigravity";
+/**
+ * #16277 (regra do editor, 22/12/2026): nenhuma imagem sai por API paga, nem
+ * como fallback. Geradores aceitos: assinatura (`codex`, `antigravity`) e o
+ * ComfyUI local. `gemini`, `openai` e `cloudflare` são APIs cobradas por uso e
+ * são recusados no schema, no resolvedor, no preflight e no invariante; o uso
+ * manual dos scripts deles exige `--allow-paid-api`
+ * (`scripts/lib/paid-image-flag.js`).
+ */
+export const PAID_IMAGE_GENERATORS = ["gemini", "openai", "cloudflare"] as const;
 
-export const CODEX_FALLBACK_SCRIPTS: Record<CodexFallback, string> = {
-  antigravity: "antigravity-image.js",
-  gemini: "gemini-image.js",
-  comfyui: "comfyui-run.js",
-  cloudflare: "cloudflare-image.js",
-  openai: "openai-image.js",
-};
+export type ImageFallback = "codex" | "antigravity" | "comfyui";
 
 /**
- * #15090: script de cada backend de imagem que pode servir de FALLBACK de
- * outro, inclusive o Codex (fallback do Gemini desde a inversão: Gemini
- * padrão, Codex fallback). Caminhos relativos a `scripts/`.
+ * Fonte única dos scripts usáveis como fallback (#9088, #15090). Só geradores
+ * sem cobrança por uso (#16277). Caminhos relativos a `scripts/`.
  */
-export type ImageFallback = CodexFallback | "codex";
-
 export const IMAGE_FALLBACK_SCRIPTS: Record<ImageFallback, string> = {
-  ...CODEX_FALLBACK_SCRIPTS,
   codex: "codex-image.js",
+  antigravity: "antigravity-image.js",
+  comfyui: "comfyui-run.js",
 };
 
 /**
  * #15090: backend de fallback do gerador configurado, ou `undefined` sem
  * fallback. O fallback vive na chave do PRÓPRIO gerador: `codex.fallback`
- * (#9088) ou `gemini.fallback` (#15090). Nunca encadeia: um fallback igual
+ * (#9088) ou `antigravity.fallback`. Nunca encadeia: um fallback igual
  * ao gerador é ignorado, e o fallback do fallback nunca é consultado.
  */
-export function resolveImageFallback(cfg: {
-  image_generator?: string;
-  codex?: { fallback?: string };
-  gemini?: { fallback?: string };
-  antigravity?: { fallback?: string };
-}): ImageFallback | undefined {
-  const gen = (cfg.image_generator ?? "gemini").toLowerCase();
+export function resolveImageFallback(cfg: ImageGeneratorConfig): ImageFallback | undefined {
+  const gen = (cfg.image_generator ?? DEFAULT_IMAGE_GENERATOR).toLowerCase();
   const raw =
     gen === "codex" ? cfg.codex?.fallback :
-    gen === "gemini" ? cfg.gemini?.fallback :
     // #16125: o `agy` depende de CLI instalado e logado na máquina; sem
-    // `antigravity.fallback` explícito, cai na API do Gemini.
-    gen === "antigravity" ? (cfg.antigravity?.fallback ?? "gemini") :
+    // `antigravity.fallback` explícito, cai no Codex (#16277).
+    gen === "antigravity" ? (cfg.antigravity?.fallback ?? "codex") :
     undefined;
   const fb = raw?.toLowerCase();
   if (!fb || fb === gen) return undefined;
@@ -59,28 +53,14 @@ export function backendNeedsEnglishPrompt(backend: string): boolean {
   return backend === "comfyui" || backend === "cloudflare";
 }
 
-/**
- * #9094: `gemini.model` precisa ser válido sempre que o Gemini PODE gerar
- * imagem — como gerador principal OU como fallback do Codex. Antes, as duas
- * validações (`validate-gemini-config.ts`, invariante `gemini-model-valid`)
- * pulavam com `image_generator=codex`, e um modelo descontinuado (classe
- * #1396) só aparecia quando o fallback disparasse, no meio da edição.
- */
-export function usesGeminiModel(cfg: ImageGeneratorConfig): boolean {
-  // #16125: vale para QUALQUER gerador em uso (global ou por uso), e para o
-  // fallback de cada um.
-  return resolveImageGeneratorsInUse(cfg).some(
-    (gen) =>
-      gen === "gemini" ||
-      resolveImageFallback({ ...cfg, image_generator: gen }) === "gemini",
-  );
-}
-
 // ── #16125: gerador por uso ────────────────────────────────────────────────
 
 /** Geradores aceitos em `image_generator` e em `image_generator_by_use`. */
-export const IMAGE_GENERATORS = ["gemini", "comfyui", "cloudflare", "openai", "codex", "antigravity"] as const;
+export const IMAGE_GENERATORS = ["codex", "antigravity", "comfyui"] as const;
 export type ImageGeneratorName = (typeof IMAGE_GENERATORS)[number];
+
+/** Gerador quando `image_generator` está ausente. */
+export const DEFAULT_IMAGE_GENERATOR: ImageGeneratorName = "codex";
 
 /**
  * Usos de imagem que podem ter gerador próprio: o lado IA do É IA? (`eia`), o
@@ -96,8 +76,18 @@ export interface ImageGeneratorConfig {
   /** #16125: gerador por uso; uso ausente herda `image_generator`. */
   image_generator_by_use?: Partial<Record<string, string>>;
   codex?: { fallback?: string };
-  gemini?: { fallback?: string };
   antigravity?: { fallback?: string };
+}
+
+/** #16277: mensagem de recusa de um valor de gerador, ou `null` se aceito. */
+function generatorError(key: string, value: unknown): string | null {
+  const name = typeof value === "string" ? value.toLowerCase() : "";
+  if ((IMAGE_GENERATORS as readonly string[]).includes(name)) return null;
+  const valid = IMAGE_GENERATORS.join(", ");
+  if ((PAID_IMAGE_GENERATORS as readonly string[]).includes(name)) {
+    return `${key}: "${String(value)}" é API paga e não pode gerar imagem, nem como fallback (#16277; válidos: ${valid})`;
+  }
+  return `${key}: gerador desconhecido "${String(value)}" (válidos: ${valid})`;
 }
 
 /**
@@ -107,11 +97,14 @@ export interface ImageGeneratorConfig {
  */
 export function imageGeneratorConfigErrors(cfg: ImageGeneratorConfig): string[] {
   const errors: string[] = [];
-  const valid = IMAGE_GENERATORS.join(", ");
-  const gen = cfg.image_generator;
-  if (gen !== undefined && !(IMAGE_GENERATORS as readonly string[]).includes(gen.toLowerCase())) {
-    errors.push(`image_generator: gerador desconhecido "${gen}" (válidos: ${valid})`);
-  }
+  const check = (key: string, value: unknown): void => {
+    if (value === undefined) return;
+    const e = generatorError(key, value);
+    if (e) errors.push(e);
+  };
+  check("image_generator", cfg.image_generator);
+  check("codex.fallback", cfg.codex?.fallback);
+  check("antigravity.fallback", cfg.antigravity?.fallback);
   const byUse = cfg.image_generator_by_use;
   if (byUse !== undefined && byUse !== null) {
     if (typeof byUse !== "object" || Array.isArray(byUse)) {
@@ -120,8 +113,9 @@ export function imageGeneratorConfigErrors(cfg: ImageGeneratorConfig): string[] 
       for (const [use, g] of Object.entries(byUse)) {
         if (!(IMAGE_USES as readonly string[]).includes(use)) {
           errors.push(`image_generator_by_use: uso desconhecido "${use}" (válidos: ${IMAGE_USES.join(", ")})`);
-        } else if (typeof g !== "string" || !(IMAGE_GENERATORS as readonly string[]).includes(g.toLowerCase())) {
-          errors.push(`image_generator_by_use.${use}: gerador desconhecido "${String(g)}" (válidos: ${valid})`);
+        } else {
+          const e = generatorError(`image_generator_by_use.${use}`, g);
+          if (e) errors.push(e);
         }
       }
     }
@@ -137,7 +131,7 @@ function assertImageGeneratorConfig(cfg: ImageGeneratorConfig): void {
 /**
  * #16125: ÚNICA função que responde "qual gerador de imagem este uso usa?".
  * `image_generator_by_use[uso]` quando existe, senão `image_generator`
- * (default "gemini"). Sem `use` (formatos manuais 1x1/master e leitores que
+ * (default "codex"). Sem `use` (formatos manuais 1x1/master e leitores que
  * só querem o gerador global) devolve o global. Uso ou gerador desconhecido
  * lança com mensagem clara; nunca devolve um valor fora de `IMAGE_GENERATORS`.
  */
@@ -147,7 +141,7 @@ export function resolveImageGenerator(cfg: ImageGeneratorConfig, use?: ImageUse)
   }
   assertImageGeneratorConfig(cfg);
   const perUse = use ? cfg.image_generator_by_use?.[use] : undefined;
-  return (perUse ?? cfg.image_generator ?? "gemini").toLowerCase() as ImageGeneratorName;
+  return (perUse ?? cfg.image_generator ?? DEFAULT_IMAGE_GENERATOR).toLowerCase() as ImageGeneratorName;
 }
 
 /**
@@ -162,9 +156,20 @@ export function resolveImageGeneratorsInUse(cfg: ImageGeneratorConfig): ImageGen
   return [...set];
 }
 
-/** #16125: fallback do gerador DO USO (nunca encadeia, ver `resolveImageFallback`). */
+/**
+ * #16125: fallback do gerador DO USO (nunca encadeia, ver `resolveImageFallback`).
+ * #16277: o card 4:5 não aceita o `agy` de reserva. Ele só entrega 1K (abaixo
+ * de 1080×1350), então falha do Codex no 4:5 é erro, nunca imagem ampliada.
+ */
 export function resolveImageFallbackForUse(cfg: ImageGeneratorConfig, use?: ImageUse): ImageFallback | undefined {
-  return resolveImageFallback({ ...cfg, image_generator: resolveImageGenerator(cfg, use) });
+  const fb = resolveImageFallback({ ...cfg, image_generator: resolveImageGenerator(cfg, use) });
+  return use === "4x5" && fb === "antigravity" ? undefined : fb;
+}
+
+/** #16277: texto do erro quando a geração falha sem sobrar gerador. */
+export function noPaidFallbackMessage(generator: string, fallback: ImageFallback | undefined): string {
+  const tried = fallback ? `${generator} e a reserva ${fallback} falharam` : `${generator} falhou e não há gerador de reserva para este formato`;
+  return `${tried}. Nenhuma API paga de imagem é usada (#16277): conferir o login do Codex/agy e rodar de novo.`;
 }
 
 /**
