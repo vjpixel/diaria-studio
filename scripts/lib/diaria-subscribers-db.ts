@@ -89,6 +89,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { assertSupportedNodeVersion } from "./check-node-version.ts";
 import { renameWithRetry } from "./atomic-write.ts";
+import { assertNotRealDataDb } from "./test-context-guard.ts";
 
 const ROOT = import.meta.dirname
   ? resolve(import.meta.dirname, "..", "..")
@@ -783,6 +784,7 @@ export function stageDbForAtomicUpdate(dbPath: string): StagedDbUpdate {
     const { DatabaseSync: DatabaseSyncCtor } = createRequire(import.meta.url)(
       "node:sqlite",
     ) as { DatabaseSync: typeof DatabaseSync };
+    assertNotRealDataDb(absDb);
     const src = new DatabaseSyncCtor(absDb);
     try {
       src.exec("PRAGMA busy_timeout = 5000;");
@@ -847,6 +849,7 @@ export function openDiariaSubscribersDb(
   const { DatabaseSync: DatabaseSyncCtor } = createRequire(import.meta.url)(
     "node:sqlite",
   ) as { DatabaseSync: typeof DatabaseSync };
+  assertNotRealDataDb(dbPath);
   const db = new DatabaseSyncCtor(dbPath);
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA busy_timeout = 5000;");

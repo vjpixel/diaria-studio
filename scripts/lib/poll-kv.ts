@@ -13,6 +13,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { isTestSuite, testSuiteRefusalMessage } from "./test-context-guard.ts";
 import {
   mkdtempSync,
   rmSync,
@@ -105,6 +106,7 @@ export function interpretKvGet(key: string, r: KvGetOutput): string | null {
 export const KV_GET_TIMEOUT_MS = 60_000;
 
 function runKvGet(key: string): KvGetOutput {
+  if (isTestSuite()) throw new KvReadError(key, testSuiteRefusalMessage("wrangler kv key get"));
   return spawnSync(
     `npx wrangler kv key get "${key}" --namespace-id=${POLL_KV_NAMESPACE_ID} --remote`,
     {
@@ -149,6 +151,8 @@ export function buildKvPutCommand(args: {
 }
 
 export function wranglerKvPut(key: string, value: string): void {
+  // #16506: o wrangler usa o login guardado na máquina; recusar ANTES de criar o processo.
+  if (isTestSuite()) throw new Error(testSuiteRefusalMessage(`wrangler kv key put "${key}"`));
   const tmpDir = mkdtempSync(join(tmpdir(), "diaria-kv-put-"));
   const tmpFile = join(tmpDir, "value");
   try {

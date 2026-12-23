@@ -500,7 +500,19 @@ describe("classifyStackEmailRun e o aviso ao editor (#12538)", () => {
     writeFileSync(paths.selectionPath, JSON.stringify(selection()));
     writeFileSync(paths.publishedPath, JSON.stringify({ status: "pending", cycle: CYCLE, attemptedAt: "x" }));
     const o = await classifyStackEmailRun(() =>
-      runCircleStackEmail({ rootDir: root, dataRoot: root, publishMonday: MONDAY, mode: { kind: "send", force: false }, log: () => {} }),
+      runCircleStackEmail({
+        rootDir: root,
+        dataRoot: root,
+        publishMonday: MONDAY,
+        mode: { kind: "send", force: false },
+        log: () => {},
+        // #16506: se a guarda do registro regredir, o envio cai nestes dublês, nunca no Kit.
+        deps: {
+          findTagId: async () => assert.fail("Kit não deveria ser consultado"),
+          createBroadcast: async () => assert.fail("nenhum broadcast pode ser criado"),
+          deleteBroadcast: async () => assert.fail("nenhum broadcast pode ser excluído"),
+        },
+      }),
     );
     assert.equal(o.kind, "incidente");
   });

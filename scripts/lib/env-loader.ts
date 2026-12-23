@@ -74,6 +74,10 @@ import { fileURLToPath } from "node:url";
 import { config as dotenvConfig, parse as dotenvParse } from "dotenv";
 
 import { parseSystemdEnvironmentFile } from "./systemd-env-file.ts";
+import { isTestSuite } from "./test-context-guard.ts";
+
+/** Raiz do checkout deste arquivo (2 níveis acima de scripts/lib). */
+const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /**
  * Chaves já avisadas nesta execução do processo — `loadProjectEnv()` roda
@@ -210,10 +214,20 @@ export function adoptDotenvForSystemdParsedKeys(envFile: string, env: NodeJS.Pro
  * @returns             Lista de paths dos .env files efetivamente carregados
  */
 export function loadProjectEnv(rootOverride?: string): string[] {
-  const root = rootOverride ?? resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const root = rootOverride ?? PROJECT_ROOT;
   const loaded: string[] = [];
 
   const envFile = resolve(root, ".env");
+  // #16506: na suíte o `.env` do checkout nunca é carregado. Pasta temporária
+  // (`rootOverride`) segue carregando, para quem testa o carregamento.
+  if (isTestSuite() && resolve(root) === PROJECT_ROOT) {
+    // Na suíte o preload esconde o `.env` (sem ruído). Se ele é visível, a
+    // marca chegou a um processo sem a barreira: avisa em vez de calar.
+    if (existsSync(envFile)) {
+      console.warn("[env-loader] .env NÃO carregado: contexto de teste (DIARIA_TEST_SUITE/NODE_TEST_CONTEXT, #16506). Fora da suíte, remova a variável do ambiente.");
+    }
+    return loaded;
+  }
   if (existsSync(envFile)) {
     adoptDotenvForSystemdParsedKeys(envFile);
     warnOnEnvDivergence(envFile);

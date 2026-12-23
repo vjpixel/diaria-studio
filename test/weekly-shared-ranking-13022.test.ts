@@ -651,6 +651,8 @@ function makeRoot(prefix: string) {
     const oe = console.error;
     console.log = (...a: unknown[]) => void out.push(a.map(String).join(" "));
     console.error = (...a: unknown[]) => void out.push(a.map(String).join(" "));
+    const of = globalThis.fetch; // #16506: nenhum dispatch real, mesmo se a guarda regredir
+    globalThis.fetch = async () => assert.fail("publish-weekly-social não deveria fazer fetch aqui");
     try {
       await publishWeeklyMain(
         ["--saturday", "260801", "--mode", "clicked", "--editions-root", join(root, "data/editions"), "--shared-selection", file, ...argv],
@@ -660,6 +662,7 @@ function makeRoot(prefix: string) {
       });
     } finally {
       process.exit = orig;
+      globalThis.fetch = of;
       console.log = ol;
       console.error = oe;
     }

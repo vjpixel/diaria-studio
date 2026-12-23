@@ -68,8 +68,8 @@ export interface ShadowResult {
  * contribuía peso 0 pra sempre, silenciosamente, num mecanismo cujo
  * propósito inteiro é comparar pesos com precisão).
  */
-export function loadCandidateWeights(hash: string): CandidateWeightsFile {
-  const path = join(CANDIDATE_WEIGHTS_DIR, `${hash}.json`);
+export function loadCandidateWeights(hash: string, dir = CANDIDATE_WEIGHTS_DIR): CandidateWeightsFile {
+  const path = join(dir, `${hash}.json`);
   if (!existsSync(path)) {
     throw new Error(`Arquivo de pesos candidato não encontrado: ${path}. Rodar com --list-weights pra ver os disponíveis.`);
   }

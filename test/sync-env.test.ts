@@ -433,7 +433,8 @@ describe("entrypoint guard (#5679)", () => {
         {
           cwd: repoRoot,
           encoding: "utf8",
-          env: { ...process.env, PATH: strippedPath ?? "", HOME: emptyHome, DOPPLER_BIN: "" },
+          // `USERPROFILE` é o `homedir()` do Windows (#16506).
+          env: { ...process.env, PATH: strippedPath ?? "", HOME: emptyHome, USERPROFILE: emptyHome, DOPPLER_BIN: "" },
         },
       );
     } finally {

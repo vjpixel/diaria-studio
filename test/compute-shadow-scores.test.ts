@@ -67,18 +67,16 @@ describe("loadCandidateWeights / listCandidateWeightHashes (#7977)", () => {
   });
 
   it("candidato com chave desconhecida (typo/feature obsoleta) é rejeitado, nunca silenciosamente contribui peso 0 (achado de review do #7977)", () => {
-    // loadCandidateWeights lê de CANDIDATE_WEIGHTS_DIR (fixo, relativo ao
-    // repo) — este teste escreve um arquivo TEMPORÁRIO nesse diretório
-    // real e garante remoção no finally, mesmo padrão de "o candidato real
-    // committed" acima que já lê de lá.
+    // #16506: diretório temporário — nada é escrito na pasta versionada.
     const badWeights = { hands_onn: 8 } as any; // typo proposital: "hands_onn"
     const hash = weightsHash(badWeights);
-    const path = join(CANDIDATE_WEIGHTS_DIR, `${hash}.json`);
+    const dir = mkdtempSync(join(tmpdir(), "candidate-weights-"));
+    const path = join(dir, `${hash}.json`);
     writeFileSync(path, JSON.stringify({ label: "typo-teste", created_at: new Date(0).toISOString(), rationale: "teste temporário — removido no finally", weights: badWeights }), "utf8");
     try {
-      assert.throws(() => loadCandidateWeights(hash), /chave\(s\) desconhecida\(s\).*hands_onn/);
+      assert.throws(() => loadCandidateWeights(hash, dir), /chave\(s\) desconhecida\(s\).*hands_onn/);
     } finally {
-      rmSync(path, { force: true });
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

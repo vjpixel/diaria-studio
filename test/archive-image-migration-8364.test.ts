@@ -25,7 +25,6 @@ import {
 import { buildArchivePageHtml, ARCHIVE_BASE_URL, type ArchivePost } from "../scripts/lib/site-archive-pages.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const REAL_MAP_PATH = resolve(ROOT, "scripts", "lib", "archive-image-migration.json");
 
 function makePost(overrides: Partial<ArchivePost> = {}): ArchivePost {
   return {
@@ -169,10 +168,12 @@ describe("buildArchivePageHtml — integração real com o mapa committed (#8364
   });
 
   it("end-to-end: com uma entrada REAL no mapa committed, buildArchivePageHtml reescreve o <img>", () => {
-    const original = readFileSync(REAL_MAP_PATH, "utf8");
+    // #16506: mapa num tmpdir — o arquivo versionado nunca é reescrito.
+    const dir = mkdtempSync(join(tmpdir(), "archive-map-8364-"));
+    const mapPath = join(dir, "archive-image-migration.json");
     try {
       writeFileSync(
-        REAL_MAP_PATH,
+        mapPath,
         JSON.stringify({
           map: {
             "https://media.beehiiv.com/uploads/asset/file/teste-8364/cover.jpg": {
@@ -183,7 +184,7 @@ describe("buildArchivePageHtml — integração real com o mapa committed (#8364
         }),
         "utf8",
       );
-      resetArchiveImageMigrationMapCache();
+      resetArchiveImageMigrationMapCache(mapPath);
       const post = makePost({
         content: {
           free: {
@@ -196,7 +197,7 @@ describe("buildArchivePageHtml — integração real com o mapa committed (#8364
       assert.ok(!html.includes("media.beehiiv.com"));
       assert.match(html, /alt="Capa de teste"/);
     } finally {
-      writeFileSync(REAL_MAP_PATH, original, "utf8");
+      rmSync(dir, { recursive: true, force: true });
       resetArchiveImageMigrationMapCache();
     }
   });

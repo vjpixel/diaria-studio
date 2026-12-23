@@ -111,9 +111,11 @@ export function loadArchiveImageMigrationMap(mapPath: string = MAP_PATH): Archiv
 }
 
 /** Só pra teste — força o próximo `loadArchiveImageMigrationMap()` (path
- * default) a reler o arquivo em vez de servir o cache em módulo. */
-export function resetArchiveImageMigrationMapCache(): void {
-  cachedResult = undefined;
+ * default) a reler o arquivo em vez de servir o cache em módulo. Com
+ * `fromPath` (#16506), preenche o cache a partir de outro arquivo, sem tocar no
+ * versionado. */
+export function resetArchiveImageMigrationMapCache(fromPath?: string): void {
+  cachedResult = fromPath === undefined ? undefined : loadArchiveImageMigrationMap(fromPath);
 }
 
 const IMG_TAG_RE = /<img\b[^>]*>/gi;

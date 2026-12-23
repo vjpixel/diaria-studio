@@ -54,13 +54,27 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { PRELOAD_IMPORT_FLAG } from "./test-suite-preload.mjs";
+import { isTestSuite } from "./test-context-guard.ts";
 import { createKvRestOps, type KvOps } from "./cloudflare-kv-rest.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 /** `data/` é gitignored (junction do Google Drive) — mesma convenção do resto do
  *  projeto (ex: `brevo-diaria-store.ts`). Path override só existe pra teste. */
-export const DEFAULT_RATE_STATE_PATH = resolve(ROOT, "data/brevo-rate-state.json");
+export const DEFAULT_RATE_STATE_PATH = isTestSuite()
+  ? // #16506: a suíte nunca lê nem grava a cota real (a guarda de envio decide por ela).
+    // Nome único: PID reutilizado não herda estado de outra rodada.
+    resolve(tmpdir(), `diaria-suite-${process.pid}-${randomUUID()}`, "brevo-rate-state.json")
+  : resolve(ROOT, "data/brevo-rate-state.json");
+
+// Marca sem o preload é marca vazada para um processo comum: não troca a cota
+// em silêncio. Dentro da suíte não avisa (há teste que exige stderr vazio).
+if (process.env.DIARIA_TEST_SUITE === "1" && !process.env.NODE_OPTIONS?.includes(PRELOAD_IMPORT_FLAG)) {
+  console.warn(`[brevo-rate-state] DIARIA_TEST_SUITE=1: a cota da Brevo vem de ${DEFAULT_RATE_STATE_PATH}, não de data/. Fora da suíte, remova a variável.`);
+}
 
 export interface BrevoCampaignQuotaState {
   /** `x-sib-ratelimit-remaining` mais recente observado na família /emailCampaigns*. */

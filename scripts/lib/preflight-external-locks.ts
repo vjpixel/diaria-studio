@@ -36,6 +36,7 @@
 import { GOOGLE_CREDENTIALS_FILE, resolveSecretFile } from "./secret-files.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { isTestSuite, testSuiteRefusalMessage } from "./test-context-guard.ts";
 import { resolve, dirname, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -213,10 +214,19 @@ export interface CodexStatusResult {
 /** Timeout curto: o preflight não pode herdar os 300s do `codex.timeout_seconds`. */
 export const CODEX_STATUS_TIMEOUT_MS = 15_000;
 
+/** #16506: na suíte, o `codex`/`agy` real (login guardado na máquina) não
+ * roda — só um `spawnFn` falso. Vira erro, nunca status de sucesso. */
+function refuseRealCli(spawnFn: typeof spawnSync, what: string): CodexStatusResult | null {
+  if (spawnFn !== spawnSync || !isTestSuite()) return null;
+  return { status: null, stdout: "", stderr: "", error: { message: testSuiteRefusalMessage(what) } };
+}
+
 /** Runner real de `codex login status` (#9093). Windows com instalação npm
  * expõe só `codex.cmd` — mesmo fallback de `codex-image.js`. Mesmo ambiente
  * da geração (#16566). */
 export function runCodexLoginStatus(spawnFn: typeof spawnSync = spawnSync): CodexStatusResult {
+  const refused = refuseRealCli(spawnFn, "codex login status");
+  if (refused) return refused;
   const env = sanitizedCodexEnv(process.env) as NodeJS.ProcessEnv;
   const opts = { encoding: "utf8" as const, timeout: CODEX_STATUS_TIMEOUT_MS, env, stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"] };
   let r = spawnFn("codex", ["login", "status"], opts);
@@ -355,6 +365,8 @@ const CODEX_PROBE_PROMPT = 'Reply with just "ok". Do not run any command.';
  * `codex-image.js`), cwd num tmpdir pra não tocar o checkout.
  */
 export function runCodexRefreshProbe(spawnFn: typeof spawnSync = spawnSync): CodexStatusResult {
+  const refused = refuseRealCli(spawnFn, "codex exec");
+  if (refused) return refused;
   const env = sanitizedCodexEnv(process.env) as NodeJS.ProcessEnv;
   // `model_reasoning_effort="low"` (#10612 review P3): a sonda só precisa de UMA
   // chamada autenticada — effort alto do config.toml gastaria cota e arriscaria
@@ -452,6 +464,8 @@ export function runAgyUsageStatus(
   spawnFn: typeof spawnSync = spawnSync,
   homeOptions?: Parameters<typeof createIsolatedHome>[1],
 ): CodexStatusResult {
+  const refused = refuseRealCli(spawnFn, "agy usage");
+  if (refused) return refused;
   let isolated: ReturnType<typeof createIsolatedHome>;
   try {
     isolated = createIsolatedHome(sanitizedEnv(process.env), homeOptions);
