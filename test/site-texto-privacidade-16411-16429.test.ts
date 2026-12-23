@@ -32,8 +32,8 @@ function paginas(): { rota: string; html: string; codigo: string }[] {
     });
 }
 
-const PASSA_DADO_AO_PIXEL = /[{,]\s*(em|ph|fn)\s*:|\.(em|ph|fn)\s*=[^=]/;
-const ENVIA_VID = /[{,]\s*vid\s*:|[?&]vid=/;
+const PASSA_DADO_AO_PIXEL = /[{,]\s*(em|ph|fn)\s*[:,}]|\.(em|ph|fn)\s*=[^=]/; // inclui a forma curta `{ em, ph }`
+const ENVIA_VID = /[{,]\s*vid\s*[:,}]|[?&]vid=/;
 
 describe("#16411/#16429: texto de privacidade das páginas do site", () => {
   const todas = paginas();
