@@ -13,7 +13,7 @@
  *
  * A data é a da EDIÇÃO (o diretório `AAMMDD` mais próximo do arquivo),
  * nunca o mtime: reprocessar um vídeo velho (`--force`, ffmpeg) não pode
- * renovar a retenção dele, e o mtime atravessando o OneDrive não é
+ * renovar a retenção dele, e o mtime atravessando o Google Drive não é
  * confiável. Arquivo sem diretório `AAMMDD` no caminho fica de fora —
  * sem data, sem decisão.
  *

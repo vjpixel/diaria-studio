@@ -4,7 +4,7 @@ Página do apoiador em `apoiador.diar.ia.br` (#15950): um link por pessoa que mo
 
 | rota | o que faz |
 |---|---|
-| `GET /?t=TOKEN` | resolve o token, mostra nível, bônus (com o arquivo da Retrospectiva e do Manual de Bolso), próximo nível e o formulário de e-mails |
+| `GET /?t=TOKEN` | resolve o token, mostra nível, bônus (com o arquivo da Retrospectiva, do Manual de Bolso, do Atualiza AI e do Claude em Dia), próximo nível e o formulário de e-mails |
 | `POST /?t=TOKEN` | grava a escolha de e-mails |
 | `POST /votar?t=TOKEN` | grava o voto do tema do mês (#15950); as duas rotas POST são as únicas que escrevem, GET nunca grava (scanners de link de e-mail) |
 
@@ -22,9 +22,17 @@ O token sai do e-mail do Kit. O nível vem de `apoio:{sha256(email)}` no KV `ART
 
 A seção aparece só para quem está no eleitorado da cédula aberta e some quando não há cédula, quando há resultado final ou quando o prazo passou. É a MESMA urna do link do e-mail (`voto_token` em `especial.diar.ia.br/votacao/...`): cédula `tema:ballot:{ciclo}`, voto `tema:vote:{ciclo}:{email}` e resultado `tema:result:{ciclo}` no KV `POLL`, lógica de `voto-tema-core.ts`. Votar na página e pelo e-mail grava a mesma chave, e o último clique vence. O eleitorado é o gravado na abertura (hash dos e-mails); quem não é eleitor nunca vê a seção. A contagem parcial aparece para quem pode votar. Falha de leitura do KV esconde a seção e mantém bônus e preferências; falha de escrita responde 503.
 
-## Meses da Hora Prática e da caneca
+## Meses da caneca
 
-Só para o Núcleo e só com o início gravado: `apoiodesde:{sha256(email)}` (valor `AAAA-MM-DD`) no KV `ARTIGOS_APOIO_NIVEL`. `scripts/apoiador-nucleo-desde.ts` (dry-run por padrão, `--push` grava) espalha o `nucleoStartedOn` do `contacts.jsonl` para todos os e-mails de cada contato; só adiciona, nunca apaga, e o prefixo não colide com o `apoio:` que o sync do nível lista e apaga. Meses = meses de calendário completos desde o início; a caneca fecha 6 meses de calendário depois (mesma regra de `nucleoMugDueOn`, travada por teste). Sem início gravado, a página mostra os bônus sem contagem.
+Só para o Núcleo e só com o início gravado: `apoiodesde:{sha256(email)}` (valor `AAAA-MM-DD`) no KV `ARTIGOS_APOIO_NIVEL`. `scripts/apoiador-nucleo-desde.ts` (dry-run por padrão, `--push` grava) espalha o `nucleoStartedOn` do `contacts.jsonl` para todos os e-mails de cada contato; só adiciona, nunca apaga, e o prefixo não colide com o `apoio:` que o sync do nível lista e apaga. Meses = meses de calendário completos desde o início; a caneca fecha 6 meses de calendário depois (mesma regra de `nucleoMugDueOn`, travada por teste). Sem início gravado, a página mostra os bônus sem contagem. No mês de entrada (0 meses completos), sai só a data em que os 6 meses se completam. A Hora Prática não mostra data de entrada nem total de meses.
+
+## Grupo da Sala do Núcleo
+
+O convite do WhatsApp mora no KV `ARTICLES`, chave `apoiador:grupo-nucleo`, porque o repositório é público. Só sai para o Núcleo e só no link de escrita (o de conteúdo é encaminhável). Ausente ou inválido, a página mostra o bônus sem o link. Para trocar: `npx wrangler kv key put --remote --namespace-id bcdffe6c2daf452d95824429231f9dd3 apoiador:grupo-nucleo "<convite>"`.
+
+## Atualiza AI e Claude em Dia (#16298)
+
+As duas listas vêm do índice `semanal:{produto}:index` no KV `ARTICLES` (só leitura), e não de uma lista no código, porque saem toda semana. Quem grava é `scripts/sync-semanais-apoio.ts --push`, 2º passo da task `Diaria-Artigos-Apoio-Kv-Sync` (diária, 10:17): o Atualiza AI de sábado 12:00 entra no domingo de manhã, e o Claude em Dia de domingo 08:00, no mesmo dia. Índice ausente ou ilegível some com a lista daquele bônus, nunca com a página. As páginas ficam em `retrospectiva.diar.ia.br` (ver o README de lá). Acima de 8 links, os mais antigos abrem em "Edições anteriores".
 
 ## Escolha de e-mails
 

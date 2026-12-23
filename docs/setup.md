@@ -49,7 +49,7 @@ rodar `fc-cache -f`. Codex CLI: `docs/codex-image-setup.md`, login pela conta
 ChatGPT.
 
 O setup exige essa versão exata, cria `.venv-rembg/` na raiz deste checkout
-(ignorado pelo git, fora de `data/`/OneDrive), fixa pip 25.0.1 e instala
+(ignorado pelo git, fora de `data/`/Google Drive), fixa pip 25.0.1 e instala
 `scripts/rembg-requirements.txt` (rembg 2.0.67, ONNX Runtime CPU 1.20.1 e
 dependências transitivas pinadas). É repetível; não ativa venv nem depende
 de `rembg` no PATH. Para recriar, apagar apenas `.venv-rembg/` e repetir.
@@ -274,8 +274,6 @@ mesmo conteúdo operacional, com achados ao vivo (#7106, #4823 etc.) que o
    - macOS: o Mac não tem `data/` (#12366, decisão do editor de 08/11/2026).
 
    Toda `data/` está em `.gitignore` blanket: nada lá dentro vai pro repo. As duas máquinas precisam estar no **mesmo backend**: máquinas em backends diferentes quebram o merge lock e o `session-registry` em silêncio. Os arquivos locais por máquina (`run-log.jsonl`, `.mp4`, WAL/SHM) saem de uma lista única (`scripts/lib/data-sync-exclusions.ts`) que vira o filtro do bisync do `300`: eles não chegam ao HD do `300`. O Drive for desktop do Neo não tem esse filtro, então os do Neo sobem para a nuvem da diaria.editor (ocupam cota, mas não chegam ao `300`).
-
-   **Rollback da virada:** nas duas máquinas, o link antigo ficou como `data.onedrive-link` (ignorado pelo `.gitignore`); no Neo, `~\rollback-12359-neo.ps1`. Trocar o link de volta faz valer o OneDrive congelado em 11/11/2026: antes, copiar de volta para ele o que mudou no Drive desde a virada, senão sentinelas, `session-registry`, merge lock e afins regridem. O OneDrive fica intacto até a #12360.
 3. `npm run sync-sources` para gerar `context/sources.md`.
 3a. **Instalar a skill `humanizador`** (repo separado, instalação global — não é vendorada aqui, ver #1676):
    ```bash

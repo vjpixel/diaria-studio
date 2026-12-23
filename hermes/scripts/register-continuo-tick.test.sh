@@ -14,7 +14,7 @@
 #
 # Usa um `npx` FAKE no PATH — nunca chama o `session-registry.ts` real
 # (evitaria escrever em `data/sessions/` de verdade, que é o junction
-# OneDrive compartilhado entre máquinas — #7699/#5227 já ensinaram o preço
+# Google Drive compartilhado entre máquinas — #7699/#5227 já ensinaram o preço
 # de tocar esse diretório por engano num teste).
 #
 # Uso: bash hermes/scripts/register-continuo-tick.test.sh

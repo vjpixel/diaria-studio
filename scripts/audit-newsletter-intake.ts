@@ -1,5 +1,6 @@
 /** #12188: deterministic intake ledger, complete link scores and gate report.
  * --edition AAMMDD [--edition-dir path] [--require-scores]
+ * --edition-dir path sem --edition deduz a edição do nome da pasta (#16255).
  * --sender email --from AAMMDD --to AAMMDD: read-only ledger query.
  * --decisions batch.json [--edition AAMMDD]: persist explicit editor decisions
  *   in the versioned registry. Rejections only persist for senders the gate
@@ -293,7 +294,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /**
  * #12188 P3: registro dentro do repo vai RELATIVO (`seed/newsletter-senders.json`),
  * para o invariante recomputar contra o seed local em qualquer máquina — o path
- * absoluto gravado numa máquina não existe na outra (data/ sincroniza por OneDrive).
+ * absoluto gravado numa máquina não existe na outra (data/ sincroniza por Google Drive).
  */
 export function portableRegistryPath(path: string, root = REPO_ROOT): string {
   const rel = relative(root, path);
@@ -350,6 +351,13 @@ export function main(argv = process.argv.slice(2)): void {
   const {values, flags} = parseArgs(argv);
   const dataDir = resolve(values["data-dir"] ?? "data");
   const registryPath = resolve(values.registry ?? "seed/newsletter-senders.json");
+  // #16255: sem isto, `--edition-dir` sozinho caía na listagem do ledger e saía com 0 sem auditar.
+  if (flags.has("edition-dir") || values["edition-dir"] === "") throw new Error("--edition-dir foi passado sem valor");
+  if (values["edition-dir"] && !values.edition) {
+    const name = basename(resolve(values["edition-dir"]));
+    if (!/^\d{6}$/.test(name)) throw new Error("--edition-dir sem --edition: a pasta não se chama AAMMDD; passe --edition AAMMDD");
+    values.edition = name;
+  }
   const editionDirOf = (edition: string) => resolve(values["edition-dir"] ?? `${dataDir}/editions/${edition}`);
   if (values.decisions) {
     let offered: Set<string> | undefined;

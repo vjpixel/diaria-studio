@@ -17,9 +17,11 @@ import {
   arquivoDoBeneficio,
   beneficiosDoNivel,
   proximoNivel,
+  type ArquivoLink,
+  type SemanaisIndice,
 } from "../../../scripts/lib/shared/apoiador-beneficios.ts";
 import { APOIO_EMAIL_KIND_INFO, type ApoioEmailKind } from "../../../scripts/lib/shared/apoio-preferencias.ts";
-import { dataBr, type NucleoContagem } from "../../../scripts/lib/shared/apoiador-meses.ts";
+import { CANECA_MESES, dataBr, type NucleoContagem } from "../../../scripts/lib/shared/apoiador-meses.ts";
 
 export function htmlEscape(s: string): string {
   return s
@@ -44,6 +46,8 @@ const BASE_STYLE = `
   .bonus span { display: block; color: #6b6558; font-size: 0.9rem; }
   .bonus ul { margin: 8px 0 0; padding-left: 18px; font-size: 0.9rem; }
   .bonus a { color: var(--ink); text-decoration-color: var(--teal); }
+  .bonus details { margin-top: 8px; font-size: 0.9rem; }
+  .bonus summary { cursor: pointer; color: #6b6558; }
   .bonus .contagem { color: var(--ink); font-weight: 600; margin-top: 6px; }
   .voto { border: 1px solid var(--teal); border-radius: 10px; padding: 14px 16px; margin: 16px 0; }
   .voto .votos { float: right; color: #6b6558; font-size: 0.85rem; }
@@ -116,6 +120,10 @@ export interface ApoiadorPageOptions {
   votoSalvo?: boolean;
   /** Meses no Núcleo e caneca (#15950); só o Núcleo, e só com o início gravado. */
   contagem?: NucleoContagem | null;
+  /** Edições do Atualiza AI e do Claude em Dia (#16298); ausente = sem lista. */
+  semanais?: SemanaisIndice;
+  /** Convite do grupo da Sala do Núcleo, já validado (`grupoNucleoUrl`). */
+  grupoNucleo?: string | null;
 }
 
 const AVISO_SEM_ARQUIVO =
@@ -124,35 +132,54 @@ const AVISO_SEM_ARQUIVO =
 const AVISO_SO_LEITURA =
   "Este link é só de leitura. Para mudar suas escolhas de e-mail, abra o link “Seus benefícios e preferências de e-mail” no rodapé de um e-mail da diar.ia.br.";
 
-/** Pure: a linha de contagem de um bônus do Núcleo, ou `""`. */
+/** Pure: a linha de contagem da caneca, ou `""`. A Hora Prática não mostra data
+ *  de entrada nem total de meses (decisão do editor, 22/12/2026). */
 export function renderContagem(id: string, c: NucleoContagem | null | undefined): string {
   if (!c) return "";
-  const meses = `${c.meses} ${c.meses === 1 ? "mês" : "meses"}`;
-  if (id === "hora-pratica") {
-    return `<span class="contagem">Você está no Núcleo desde ${htmlEscape(dataBr(c.desde))}: ${meses} de Hora Prática.</span>`;
-  }
   if (id === "caneca") {
     return c.canecaFechada
-      ? `<span class="contagem">Os 6 meses fecharam em ${htmlEscape(dataBr(c.canecaEm))}: a caneca é sua.</span>`
-      : `<span class="contagem">${c.meses} de 6 meses. A caneca fecha em ${htmlEscape(dataBr(c.canecaEm))}.</span>`;
+      ? `<span class="contagem">Os ${CANECA_MESES} meses fecharam em ${htmlEscape(dataBr(c.canecaEm))}: a caneca é sua.</span>`
+      : `<span class="contagem">${c.meses > 0 ? `${c.meses} de ${CANECA_MESES} meses. ` : ""}Você completa os ${CANECA_MESES} meses em ${htmlEscape(dataBr(c.canecaEm))}.</span>`;
   }
   return "";
+}
+
+/** Pure: a seção "O que você tem", ou `""` sem bônus (nunca só o título, #16286). */
+export function renderSecaoBonus(itens: string): string {
+  return itens ? `<h2>O que você tem</h2>
+     ${itens}` : "";
+}
+
+/** Links visíveis de cada arquivo; o resto abre num clique (os semanais crescem toda semana). */
+export const ARQUIVO_VISIVEIS = 8;
+
+function renderArquivo(links: readonly ArquivoLink[]): string {
+  const ul = (xs: readonly ArquivoLink[]) =>
+    `<ul>${xs.map((a) => `<li><a href="${htmlEscape(a.url)}">${htmlEscape(a.rotulo)}</a></li>`).join("")}</ul>`;
+  const antigas = links.slice(ARQUIVO_VISIVEIS);
+  return ul(links.slice(0, ARQUIVO_VISIVEIS)) +
+    (antigas.length ? `<details><summary>Edições anteriores (${antigas.length})</summary>${ul(antigas)}</details>` : "");
 }
 
 function renderBonus(
   nivel: ApoioNivel,
   tokenConteudo: string | null,
   contagem?: NucleoContagem | null,
+  semanais?: SemanaisIndice,
+  grupoNucleo?: string | null,
 ): string {
   return beneficiosDoNivel(nivel)
     .map((b) => {
-      const arquivo = tokenConteudo ? arquivoDoBeneficio(b.id, tokenConteudo) : [];
+      const arquivo = tokenConteudo ? arquivoDoBeneficio(b.id, tokenConteudo, semanais) : [];
       const lista = arquivo.length
-        ? `<ul>${arquivo.map((a) => `<li><a href="${htmlEscape(a.url)}">${htmlEscape(a.rotulo)}</a></li>`).join("")}</ul>`
-        : !tokenConteudo && arquivoDoBeneficio(b.id, "x").length
+        ? renderArquivo(arquivo)
+        : !tokenConteudo && arquivoDoBeneficio(b.id, "x", semanais).length
           ? `<span>${htmlEscape(AVISO_SEM_ARQUIVO)}</span>`
           : "";
-      return `<div class="bonus"><strong>${htmlEscape(b.titulo)}</strong><span>${htmlEscape(b.descricao)}</span>${renderContagem(b.id, contagem)}${lista}</div>`;
+      const grupo = b.id === "sala-nucleo" && grupoNucleo
+        ? `<ul><li><a href="${htmlEscape(grupoNucleo)}">Entrar no grupo</a></li></ul>`
+        : "";
+      return `<div class="bonus"><strong>${htmlEscape(b.titulo)}</strong><span>${htmlEscape(b.descricao)}</span>${renderContagem(b.id, contagem)}${lista}${grupo}</div>`;
     })
     .join("\n");
 }
@@ -222,8 +249,7 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
     ? `<p class="sub"><span class="nivel">${htmlEscape(APOIADOR_NIVEL_LABEL[opts.nivel])}</span></p>`
     : `<p class="sub">Ainda não encontrei o seu nível de apoio. O cadastro sincroniza uma vez por dia: se você apoiou há pouco, volte amanhã. ${fraseEscolhas}</p>`;
   const bonus = opts.nivel
-    ? `<h2>O que você tem</h2>
-     ${renderBonus(opts.nivel, opts.tokenConteudo, opts.contagem)}
+    ? `${renderSecaoBonus(renderBonus(opts.nivel, opts.tokenConteudo, opts.contagem, opts.semanais, opts.grupoNucleo))}
      ${renderProximo(opts.nivel)}`
     : "";
   const votacao = opts.votacao ? renderVotacao(opts.votacao, opts.token, opts.votoSalvo === true) : "";
@@ -239,13 +265,13 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
      <form method="POST" action="/?t=${encodeURIComponent(opts.token)}">
        <input type="hidden" name="enviado" value="1">
        ${renderCaixas(opts.kinds, optouts)}
+       <p class="nota">${
+         comDiaria
+           ? "Seu apoio continua igual, qualquer que seja a escolha. Não use o link de descadastro no fim da diária para parar de recebê-la: ele tira você de todos os e-mails, inclusive os do apoio."
+           : "A edição diária não entra aqui: para deixar de recebê-la, use o link de descadastro no fim dela. Seu apoio continua igual, qualquer que seja a escolha."
+       }</p>
        <button class="cta" type="submit">Salvar escolhas</button>
-     </form>
-     <p class="nota">${
-       comDiaria
-         ? "Seu apoio continua igual, qualquer que seja a escolha. Não use o link de descadastro no fim da diária para parar de recebê-la: ele tira você de todos os e-mails, inclusive os do apoio."
-         : "A edição diária não entra aqui: para deixar de recebê-la, use o link de descadastro no fim dela. Seu apoio continua igual, qualquer que seja a escolha."
-     }</p>`;
+     </form>`;
   return shell(
     "Sua página de apoiador",
     `<h1>Sua página de apoiador</h1>

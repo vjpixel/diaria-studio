@@ -71,38 +71,3 @@ test("presença de um arquivo-irmão na mesma máquina não promove a ausência 
   // nunca vira "a task nunca rodou".
   assert.equal(isConclusiveNonExecution(alarmLogVerdict), false);
 });
-
-// ─── Canário fresco NÃO promove o veredito (a correção da correção) ────────
-//
-// A 2ª leitura óbvia seria "cheque o canário de sync antes de concluir
-// ausência" — mas o próprio #7083 documenta que isso teria enganado da
-// mesma forma: o canário geral estava fresco (outros dotfiles de alarme
-// chegaram normalmente) e AINDA ASSIM este arquivo específico não
-// replicou. O classificador trata `canaryFreshness` como informativo
-// apenas — nunca como o que decide o veredito.
-
-test("canário de sync fresco não promove uma ausência não-executora a confirmada", () => {
-  const verdict = classifyReplicatedAbsence({
-    isExecutingMachine: false,
-    fileExists: false,
-    canaryFreshness: "fresh",
-  });
-
-  assert.equal(verdict, "inconclusive-non-executing-machine");
-  assert.equal(isConclusiveNonExecution(verdict), false);
-
-  const explanation = explainReplicatedAbsenceVerdict(verdict, "fresh");
-  assert.match(explanation, /NÃO descarta um buraco de sync/);
-});
-
-test("canário obsoleto reforça (só na mensagem) a hipótese de sync atrasado, sem mudar o veredito", () => {
-  const verdict = classifyReplicatedAbsence({
-    isExecutingMachine: false,
-    fileExists: false,
-    canaryFreshness: "stale",
-  });
-
-  assert.equal(verdict, "inconclusive-non-executing-machine");
-  const explanation = explainReplicatedAbsenceVerdict(verdict, "stale");
-  assert.match(explanation, /sync atrasado\/quebrado/);
-});

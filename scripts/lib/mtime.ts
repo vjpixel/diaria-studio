@@ -5,10 +5,10 @@
  *
  * Semantica do default:
  *   - `null` = arquivo ausente (ENOENT) OU qualquer outro erro de stat (EACCES,
- *     ETIMEDOUT, etc. — ex: OneDrive junction offline em Windows). Caller não
+ *     ETIMEDOUT, etc. — ex: junction do Google Drive offline em Windows). Caller não
  *     distingue o motivo — trata como "arquivo não acessível agora".
  *   - Consumidores que usam `null` como skip de freshness guard são **fail-open**:
- *     OneDrive offline silencia o guard e o pipeline prossegue sem staleness check.
+ *     Google Drive offline silencia o guard e o pipeline prossegue sem staleness check.
  *     Isso é intencional (preferimos publicar que stall por indisponibilidade de sync).
  *   - NÃO usar `catch → 0` (sempre-stale): 0 faz o arquivo parecer stale mesmo quando
  *     ausente, podendo ocultar problemas ou forçar re-processamento desnecessário.

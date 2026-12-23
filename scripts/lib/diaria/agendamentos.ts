@@ -24,7 +24,7 @@
  * Concorrência: escrita atômica (`writeFileAtomic`) + revisão otimista. Quem
  * grava passa a `revisao` que leu; se o arquivo em disco já está noutra
  * revisão, `saveAgendamentos` recusa em vez de sobrescrever a escrita alheia.
- * Entre máquinas vale o que o OneDrive sincronizou (o mesmo limite de
+ * Entre máquinas vale o que o Google Drive sincronizou (o mesmo limite de
  * `timer-lock.ts`): o consumidor no `300` só LÊ o banco, então a escrita fica
  * com as sessões (skills de vídeo, CLI), uma por vez na prática.
  *

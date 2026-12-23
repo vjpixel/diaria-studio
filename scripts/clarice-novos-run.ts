@@ -99,7 +99,7 @@ import {
   productionToggleReader,
 } from "./lib/decision-state-drift.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { clariceActivityDepsFromDisk, mostRecentActiveClariceCycle } from "./lib/mensal/monthly-paths.ts";
+import { clariceActivityDepsFromDisk, mostRecentActiveClariceCycle, monthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { writeNovosCutoff } from "./lib/clarice-novos-cutoff.ts";
 import {
   readNovosRunStatus,
@@ -113,7 +113,8 @@ import { touchLastRunAt } from "./lib/clarice-novos-state.ts";
 import type { ResolveLatestMonthlyCycleResult } from "./lib/mensal/monthly-paths.ts";
 import { datePartsInTz, toAammdd, BRT_TIMEZONE, type DateParts } from "./lib/next-edition-date.ts";
 import { registerReport } from "./lib/reports-registry.ts";
-import { readProdutoBoxLiveWarning, refreshStaleProdutoBox, todayIsoBrt } from "./monthly-produto-box.ts"; // #14962
+import { readProdutoBoxLiveWarning, refreshStaleProdutoBox, refreshStaleSegundoBox, todayIsoBrt } from "./monthly-produto-box.ts"; // #14962
+import { relinkPreviewInUse } from "./monthly-relink-to-diaria.ts"; // #16289
 import type { InvocationSummary } from "./clarice-schedule-group.ts";
 import { describeQueroOutcome } from "./lib/clarice-quero-phrase.ts"; // #10179
 import type { ResolveFolderResult } from "./clarice-resolve-folder.ts";
@@ -319,6 +320,12 @@ export interface NovosRunDeps {
    * snippet) e re-renderiza o HTML ANTES do envio. Devolve a linha de aviso
    * ou `null`. Opcional: ausente = não troca (testes). Nunca roda em `--dry-run`. */
   refreshProdutoBox?: (cycle: string, sendIsoDate: string) => string | null;
+  /** #16290 — o mesmo para o segundo box (entre USE MELHOR e RADAR). */
+  refreshSegundoBox?: (cycle: string, sendIsoDate: string) => string | null;
+  /** #16289 — roda o relink dos destaques sobre o HTML em uso ANTES de criar a
+   * campanha. Devolve a linha do relatório ou `null`. Opcional: ausente = não
+   * roda (testes). Nunca roda em `--dry-run`, nunca bloqueia. */
+  relinkPreview?: (cycle: string) => string | null;
 }
 
 export function productionDeps(rootDir: string = ROOT): NovosRunDeps {
@@ -333,6 +340,8 @@ export function productionDeps(rootDir: string = ROOT): NovosRunDeps {
       decisionDriftReportLines(() => fetchOpenIssuesWithTrustedComments(rootDir), productionToggleReader(rootDir)),
     readProdutoBoxWarning: (cycle, sendIsoDate) => readProdutoBoxLiveWarning(cycle, sendIsoDate, { rootDir }),
     refreshProdutoBox: (cycle, sendIsoDate) => refreshStaleProdutoBox(cycle, sendIsoDate, { rootDir }).message,
+    refreshSegundoBox: (cycle, sendIsoDate) => refreshStaleSegundoBox(cycle, sendIsoDate, { rootDir }).message,
+    relinkPreview: (cycle) => relinkPreviewInUse(monthlyDir(cycle), rootDir),
   };
 }
 
@@ -679,8 +688,14 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
     // #16109: antes do aviso, tenta trocar sozinho (fora de --dry-run).
     const refreshMsg = opts.dryRun ? null : deps.refreshProdutoBox?.(cicloMensal, todayIsoBrt(now));
     if (refreshMsg) report.note(`⚠️  ${refreshMsg}`);
+    // #16290: depois do box de produto, que re-renderiza o mesmo HTML.
+    const segundoMsg = opts.dryRun ? null : deps.refreshSegundoBox?.(cicloMensal, todayIsoBrt(now));
+    if (segundoMsg) report.note(`⚠️  ${segundoMsg}`);
     const boxWarning = deps.readProdutoBoxWarning?.(cicloMensal, todayIsoBrt(now));
     if (boxWarning) report.note(`⚠️  ${boxWarning}`);
+    // #16289: depois da troca de box (que re-renderiza) e antes do --create.
+    const relinkMsg = opts.dryRun ? null : deps.relinkPreview?.(cicloMensal);
+    if (relinkMsg) report.note(`⚠️  ${relinkMsg}`);
 
     const contentCycleArgs = cicloMensal === cicloEnvio ? [] : ["--content-cycle", cicloMensal];
     step(

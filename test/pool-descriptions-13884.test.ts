@@ -73,6 +73,7 @@ function setup(): string {
   const internal = join(ed, "_internal");
   mkdirSync(join(internal, "pool-sources"), { recursive: true });
   writeFileSync(join(internal, "01-approved.json"), JSON.stringify(approved()));
+  writeFileSync(join(internal, "01-approved-capped.json"), JSON.stringify(approved()));
   writeFileSync(join(internal, "02-draft.md"), DRAFT);
   writeFileSync(join(ed, "02-reviewed.md"), DRAFT);
   const entry = (url: string, bucket: string, over: Record<string, unknown> = {}) => {
@@ -266,6 +267,75 @@ describe("descrição do pool a partir do texto lido (#13884 item 2)", () => {
       assert.doesNotMatch(err.message, /Seven new/, "página lida e descrição reescrita: não bloqueia");
       assert.doesNotMatch(err.message, /Guia/);
       assert.match(err.message, /Bloqueado/, "o 403 segue bloqueando até o editor decidir");
+    } finally {
+      rmSync(ed, { recursive: true, force: true });
+    }
+  });
+});
+
+// #16221: D1 trocado por runner-up depois do download — a URL promovida ainda
+// consta no manifest como `radar` e o título do destaque tem a forma de item.
+describe("destaque promovido de runners_up não recebe descrição de pool (#16221)", () => {
+  const PROMOTED = "https://the-decoder.example.com/chatgpt-novo";
+  const PROMOTED_DESC = "Descrição de pool que nunca pode entrar no bloco do destaque principal da edição.";
+  const DRAFT_PROMOTED = DRAFT.replace(`[d1](${D1})`, `**[Primeira opção](${PROMOTED}/)**\n\nParágrafo do destaque.`);
+
+  function setupPromoted(): string {
+    const ed = setup();
+    const internal = join(ed, "_internal");
+    const manifestPath = join(internal, "pool-sources", "manifest.json");
+    const m = JSON.parse(readFileSync(manifestPath, "utf8"));
+    const file = poolSourceFileName(PROMOTED);
+    writeFileSync(join(internal, "pool-sources", file), PAGE);
+    m.push({ url: `${PROMOTED}/`, bucket: "radar", title: "t", file, status: "ok", erro: null, bytes: 1, fetched_at: "x", completeness: "full", words: 300 });
+    writeFileSync(manifestPath, JSON.stringify(m));
+    writeFileSync(join(internal, "02-draft.md"), DRAFT_PROMOTED);
+    return ed;
+  }
+
+  it("--input descarta a URL de highlights[] do 01-approved-capped.json (comparação canônica)", () => {
+    const ed = setupPromoted();
+    try {
+      const internal = join(ed, "_internal");
+      // Item também listado no RADAR: a restrição de seção sozinha não o excluiria.
+      const draft = `${DRAFT_PROMOTED}\n**[Repetido](${PROMOTED}/)**  \n${LONG}\n`;
+      writeFileSync(
+        join(internal, "01-approved-capped.json"),
+        JSON.stringify({ highlights: [{ rank: 1, article: { url: `${PROMOTED}?utm_source=x` } }] }),
+      );
+      const input = buildPoolDescriptionsInput(internal, "x", draft);
+      assert.deepEqual(input.items.map((i) => i.url).sort(), [MS, TUT].sort());
+      assert.ok(input.skipped.some((s) => s.url === `${PROMOTED}/` && s.reason === "URL é destaque nesta edição"));
+    } finally {
+      rmSync(ed, { recursive: true, force: true });
+    }
+  });
+
+  it("--apply não escreve no bloco DESTAQUE mesmo com a URL no input, e avisa a recusa", () => {
+    const ed = setupPromoted();
+    try {
+      const internal = join(ed, "_internal");
+      // Input gerado antes da troca (caso do --restitch): ainda lista a URL.
+      const input = {
+        draft_path: join(internal, "02-draft.md"),
+        items: [{ url: `${PROMOTED}/`, bucket: "radar", title: "t", current_description: "", source_text_path: "x" }],
+        skipped: [],
+      };
+      writeFileSync(join(internal, "02-pool-descriptions-input.json"), JSON.stringify(input));
+      writerOutput(ed, [{ url: `${PROMOTED}/`, description: PROMOTED_DESC }]);
+      const warnings: string[] = [];
+      const orig = console.error;
+      console.error = (msg: string) => void warnings.push(msg);
+      let out: ReturnType<typeof runApply>;
+      try {
+        out = runApply(ed);
+      } finally {
+        console.error = orig;
+      }
+      assert.deepEqual(out.applied, []);
+      assert.match(out.rejected[0].reason, /fora das seções do pool/);
+      assert.ok(warnings.some((w) => w.includes("WARN") && w.includes(PROMOTED)));
+      assert.equal(readFileSync(join(internal, "02-draft.md"), "utf8"), DRAFT_PROMOTED);
     } finally {
       rmSync(ed, { recursive: true, force: true });
     }

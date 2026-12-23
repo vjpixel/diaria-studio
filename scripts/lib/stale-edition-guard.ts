@@ -45,7 +45,7 @@ export interface StaleEditionFacts {
  * OUTRO host conta como sinal. Diferente do de conclusão, que se resolve
  * sozinho quando o sentinel sincroniza, o de interrupção não tem condição de
  * saída: sem janela, todo `abortar` num host exigiria `--force` no outro para
- * sempre. 6 h cobre com folga o atraso normal do OneDrive (minutos); queda
+ * sempre. 6 h cobre com folga o atraso normal do Google Drive (minutos); queda
  * de sync mais longa é a classe dos alarmes de sync (#5548), não deste guard.
  */
 export const INTERRUPTED_TOMBSTONE_WINDOW_MS = 6 * 3_600_000;

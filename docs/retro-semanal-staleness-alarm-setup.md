@@ -20,7 +20,7 @@ O estado do carrossel `clicked` (domingo) aparece no corpo da issue como informa
 
 ## Por que consultar o Worker
 
-`data/` replica por OneDrive. Se a skill rodou na máquina do editor e o store ainda não chegou em `300`, o arquivo ausente não prova que nada rodou (`context/overnight-dispatch-rules.md` item 23). A fila do Worker é a fonte do que está de fato agendado. Sem credencial ou com o Worker fora do ar, o veredito usa só o store e a issue registra que o Worker não foi consultado. Nesse caso o alarme pode ser falso, o que é aceitável: a issue fecha sozinha, e ficar em silêncio sobre um slot perdido é o problema que a #11069 pede pra resolver.
+`data/` replica por Google Drive. Se a skill rodou na máquina do editor e o store ainda não chegou em `300`, o arquivo ausente não prova que nada rodou (`context/overnight-dispatch-rules.md` item 23). A fila do Worker é a fonte do que está de fato agendado. Sem credencial ou com o Worker fora do ar, o veredito usa só o store e a issue registra que o Worker não foi consultado. Nesse caso o alarme pode ser falso, o que é aceitável: a issue fecha sozinha, e ficar em silêncio sobre um slot perdido é o problema que a #11069 pede pra resolver.
 
 ## Horário: sábado 07:00 BRT
 

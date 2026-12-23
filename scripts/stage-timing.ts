@@ -349,7 +349,7 @@ function main(): void {
 // #1405: guard top-level execution. Antes, import do módulo (ex: pelos
 // tests) rodava main() automaticamente — chamava detectLatestEdition que
 // process.exit(1) se data/editions/ não existe. CI Linux quebrava porque
-// não tem a junction local de OneDrive.
+// não tem a junction local do Google Drive.
 if (isMainModule(import.meta.url)) {
   main();
 }

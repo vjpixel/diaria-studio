@@ -41,8 +41,10 @@ import { fileURLToPath } from "node:url";
 import { checkTokenHealth } from "./google-auth.ts";
 import { checkCloudflareToken } from "../check-cloudflare-token.ts";
 import { loadProjectEnv } from "./env-loader.ts";
+import { redactSecrets } from "./redact-secrets.ts";
 import { hasFlag, isMainModule } from "./cli-args.ts";
-import { resolveImageFallback, resolveImageGenerator, resolveImageGeneratorsInUse, type ImageGeneratorConfig } from "./image-backends.ts"; // #15090, #16125
+import { IMAGE_USES, resolveImageFallbackForUse, resolveImageGenerator, type ImageFallback, type ImageGeneratorName, type ImageUse } from "./image-backends.ts"; // #15090, #16125, #16277
+import { sanitizedEnv } from "./antigravity-env.js"; // #16294
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -78,7 +80,7 @@ export interface LockCheckResult {
  *                       `data/.credentials.json` real. Default preserva o
  *                       comportamento de produção (#2846: torna o teste
  *                       "OAuth ausente" hermético em máquinas com a junction
- *                       `data/` do OneDrive, onde o arquivo real existe).
+ *                       `data/` do Google Drive, onde o arquivo real existe).
  */
 export async function checkOAuthLock(
   fetchImpl: typeof fetch = fetch,
@@ -292,14 +294,6 @@ export type CodexAuthFreshness =
   | { kind: "needs-refresh"; detail: string }
   | { kind: "unknown"; detail: string };
 
-/** Mascara qualquer coisa com cara de token antes de ir pra `detail`/log. */
-export function redactSecrets(s: string): string {
-  return s
-    .replace(/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g, "<jwt-redigido>")
-    .replace(/\b(sk|rt|sess)-[A-Za-z0-9_-]{8,}/g, "$1-***")
-    .replace(/[A-Za-z0-9_-]{40,}/g, "<token-redigido>");
-}
-
 /** `exp` (ms) do payload de um JWT, sem validar assinatura. `null` se ilegível. */
 function jwtExpMs(jwt: unknown): number | null {
   if (typeof jwt !== "string") return null;
@@ -441,92 +435,88 @@ export interface ApiKeyLockOptions {
   readCodexAuth?: () => CodexAuthFreshness;
   /** #10602: injetável em teste — default roda o `codex exec` mínimo de verdade. */
   runCodexProbe?: () => CodexStatusResult;
+  /** #16125: injetável em teste — default roda `agy usage` (confere CLI e login, sem gerar imagem). */
+  runAgyUsage?: () => CodexStatusResult;
 }
 
 /**
- * Lê `platform.config.json` e verifica a credencial de acordo com `image_generator`.
- * Keys: só presença no env, sem rede. `codex` (#9093): roda `codex login status`
- * com timeout curto — login expirado aparecia só no meio do Stage 1/3. Desde o
- * #10602, com o status ok e o token perto de precisar de refresh, roda também
- * a sonda `codex exec` (o status não detecta refresh token morto). Com
- * `codex.fallback`, reporta também a key do fallback; ela só bloqueia stages
- * quando o próprio Codex está quebrado (senão o fallback nem é usado).
+ * #16125: a cota da assinatura só aparece com o CLI instalado e a conta logada.
+ * Mesmo ambiente da geração (`sanitizedEnv`, #16294), para não validar outra
+ * conta. O "ok" exige a linha de cota (saída real do agy 1.6.1, 22/12/2026:
+ * `Gemini Models\tWeekly Limit Remaining\t94%\t...`), não só exit 0: a saída sem
+ * login não foi observada.
+ *
+ * Limitação (#16294): o gerador de IMAGEM tem limite próprio que não aparece no
+ * `agy usage`. Com ele em 429 a sonda segue "ok"; a falha só surge na geração,
+ * e aí o fallback assume.
+ */
+export function runAgyUsageStatus(spawnFn: typeof spawnSync = spawnSync): CodexStatusResult {
+  const env = sanitizedEnv(process.env) as NodeJS.ProcessEnv;
+  const r = spawnFn("agy", ["usage"], { encoding: "utf8", timeout: 30_000, windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"] });
+  return { status: r.status, stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? ""), error: r.error };
+}
+
+/** Stage em que cada uso de imagem é gerado. */
+const IMAGE_USE_STAGE: Record<ImageUse, number> = { eia: 1, "2x1": 3, "4x5": 3 };
+
+/**
+ * Lê `platform.config.json` e verifica o login dos geradores que a config
+ * aciona (#16277: só assinatura, `codex` e `agy`; o ComfyUI local é sondado
+ * pelo `stage-3-run.ts`). `codex` (#9093): `codex login status` com timeout
+ * curto e, com o token perto de precisar de refresh, a sonda `codex exec`
+ * (#10602). Um stage só é bloqueado quando algum uso dele fica sem nenhum
+ * gerador (primário e reserva fora).
  */
 export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[] {
-  const results: LockCheckResult[] = [];
-
   const configPath = opts.configPath ?? resolve(ROOT, "platform.config.json");
-  let imageGenerator = "gemini";
-  let codexFallback: string | undefined;
-  // #15090: fallback do gerador ativo (gemini.fallback ou codex.fallback).
-  let imageFallback: string | undefined;
-  // #16125: geradores de `image_generator_by_use` que diferem do global, cada
-  // um com o fallback do próprio gerador.
-  const extraGenerators: Array<{ generator: string; fallback: string | undefined }> = [];
-  let configError: string | undefined;
+  let cfg: Parameters<typeof resolveImageGenerator>[0] = {};
   if (existsSync(configPath)) {
     try {
-      const cfg = JSON.parse(readFileSync(configPath, "utf8")) as ImageGeneratorConfig;
-      imageGenerator = resolveImageGenerator(cfg);
-      codexFallback = cfg.codex?.fallback?.toLowerCase();
-      imageFallback = resolveImageFallback({ ...cfg, image_generator: imageGenerator });
-      for (const gen of resolveImageGeneratorsInUse(cfg)) {
-        if (gen !== imageGenerator) {
-          extraGenerators.push({ generator: gen, fallback: resolveImageFallback({ ...cfg, image_generator: gen }) });
-        }
-      }
-    } catch (e) {
-      // config malformado — não bloqueia verificação de key. Uso/gerador
-      // desconhecido (#16125) aparece como achado, com a mensagem do resolvedor.
-      if (e instanceof Error && e.message.startsWith("platform.config.json inválido")) configError = e.message;
+      cfg = JSON.parse(readFileSync(configPath, "utf8"));
+    } catch {
+      // JSON malformado: segue com o default; outros checks reportam o arquivo.
     }
   }
-  if (configError) {
-    results.push({
+  const uses: Array<{ use: ImageUse; gen: ImageGeneratorName; fb: ImageFallback | undefined }> = [];
+  let manualGenerator: ImageGeneratorName;
+  try {
+    manualGenerator = resolveImageGenerator(cfg);
+    for (const use of IMAGE_USES) {
+      uses.push({ use, gen: resolveImageGenerator(cfg, use), fb: resolveImageFallbackForUse(cfg, use) });
+    }
+  } catch (e) {
+    // Uso/gerador desconhecido ou pago (#16125/#16277), na mensagem do resolvedor.
+    return [{
       dependency: "platform.config.json (gerador de imagem)",
       state: "missing",
       blocks_stages: [1, 3],
-      reauth_action: "Corrigir image_generator / image_generator_by_use em platform.config.json",
-      detail: configError,
-    });
+      reauth_action: "Corrigir image_generator / image_generator_by_use / fallback em platform.config.json",
+      detail: (e as Error).message,
+    }];
   }
 
-  const keyMap: Record<
-    string,
-    { env: string; description: string; stages: number[] }
-  > = {
-    gemini: {
-      env: "GEMINI_API_KEY",
-      description: "Gemini API (eia-compose Stage 1 + image-generate Stage 3)",
-      stages: [1, 3],
-    },
-    cloudflare: {
-      env: "CLOUDFLARE_WORKERS_TOKEN",
-      description: "Cloudflare Workers AI (Stages 1, 3)",
-      stages: [1, 3],
-    },
-    openai: {
-      env: "OPENAI_API_KEY",
-      description: "OpenAI DALL-E (Stages 1, 3)",
-      stages: [1, 3],
-    },
-  };
+  const wanted = new Set<string>([manualGenerator, ...uses.flatMap((u) => [u.gen, u.fb ?? u.gen])]);
+  const results: LockCheckResult[] = [];
 
-  const keyResult = (gen: string, blocking: boolean, label = ""): LockCheckResult | null => {
-    const keyDef = keyMap[gen];
-    if (!keyDef) return null;
-    const present = !!process.env[keyDef.env]?.trim();
-    return {
-      dependency: `${keyDef.env} (${keyDef.description}${label})`,
-      state: present ? "ok" : "missing",
-      blocks_stages: present || !blocking ? [] : keyDef.stages,
-      reauth_action: present ? "" : `Configurar ${keyDef.env} em .env ou exportar no shell antes de rodar`,
-      detail: present ? `${keyDef.env} presente` : `${keyDef.env} ausente`,
+  let agy: LockCheckResult | undefined;
+  if (wanted.has("antigravity")) {
+    const r = (opts.runAgyUsage ?? runAgyUsageStatus)();
+    const ok = r.status === 0 && /Limit Remaining/.test(r.stdout ?? "");
+    const why = redactSecrets(r.error?.message || r.stderr || r.stdout || `exit ${r.status}`).trim().slice(0, 160);
+    agy = {
+      dependency: "Antigravity CLI (login Google, geração de imagem)",
+      state: ok ? "ok" : "missing",
+      blocks_stages: [],
+      // #16294: sem comando de login aqui; o `agy` não foi conferido nesta máquina.
+      reauth_action: ok ? "" : "Instalar o CLI `agy` e autenticar a conta Google da assinatura nesta máquina (docs/antigravity-image.md)",
+      detail: ok ? "agy usage ok" : `agy usage falhou (${why})`,
     };
-  };
+    results.push(agy);
+  }
 
-  const checkCodexLogin = (): LockCheckResult => {
-    let codex = classifyCodexStatus((opts.runCodexStatus ?? runCodexLoginStatus)());
+  let codex: LockCheckResult | undefined;
+  if (wanted.has("codex")) {
+    codex = classifyCodexStatus((opts.runCodexStatus ?? runCodexLoginStatus)());
     if (codex.state === "ok") {
       // #10602: "Logged in" não prova que o refresh funciona — testar quando
       // o token está perto de precisar de refresh (ou o auth.json é opaco).
@@ -535,42 +525,24 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
         ? { ...codex, detail: `${codex.detail} — ${fresh.detail}` }
         : classifyCodexRefreshProbe((opts.runCodexProbe ?? runCodexRefreshProbe)(), fresh.detail);
     }
-    return codex;
-  };
+    // #15090: só reserva → o nome diz de quem.
+    if (manualGenerator !== "codex" && !uses.some((u) => u.gen === "codex")) {
+      const from = [...new Set(uses.filter((u) => u.fb === "codex").map((u) => u.gen))].join(", ");
+      codex = { ...codex, dependency: `Codex CLI (login ChatGPT — fallback do ${from})` };
+    }
+    results.push(codex);
+  }
 
-  // #16125: um passe por gerador em uso (o global e os de `image_generator_by_use`),
-  // sem repetir a mesma dependência.
-  const reported = new Set<string>();
-  const push = (r: LockCheckResult | null): void => {
-    if (r && !reported.has(r.dependency)) {
-      reported.add(r.dependency);
-      results.push(r);
-    }
-  };
-  const checkOne = (generator: string, fallback: string | undefined): void => {
-    if (generator === "codex") {
-      const codex = checkCodexLogin();
-      push(codex);
-      if (codexFallback) push(keyResult(codexFallback, codex.state !== "ok", " — fallback do Codex"));
-      return;
-    }
-    push(keyResult(generator, true));
-    // #15090: o fallback do gerador ativo fica VISÍVEL no preflight, sem
-    // bloquear: login do Codex expirado aparecia só quando o Gemini caísse no
-    // meio da Etapa 1/3 e o fallback falhasse junto.
-    if (fallback === "codex") {
-      const codex = checkCodexLogin();
-      push({
-        ...codex,
-        dependency: `Codex CLI (login ChatGPT — fallback do ${generator}, Stages 1, 3)`,
-        blocks_stages: [],
-      });
-    } else if (fallback) {
-      push(keyResult(fallback, false, ` — fallback do ${generator}`));
-    }
-  };
-  checkOne(imageGenerator, imageFallback);
-  for (const extra of extraGenerators) checkOne(extra.generator, extra.fallback);
+  const up = (g: string): boolean =>
+    g === "codex" ? codex?.state !== "expired" && codex?.state !== "missing"
+    : g === "antigravity" ? agy?.state === "ok"
+    : true; // comfyui: sondado no Stage 3
+  const broken = uses.filter((u) => !up(u.gen) && !(u.fb && up(u.fb)));
+  for (const [name, entry] of [["codex", codex], ["antigravity", agy]] as const) {
+    if (!entry) continue;
+    const stages = broken.filter((u) => u.gen === name || u.fb === name).map((u) => IMAGE_USE_STAGE[u.use]);
+    entry.blocks_stages = [...new Set(stages)].sort((a, b) => a - b);
+  }
   return results;
 }
 
@@ -660,11 +632,15 @@ export function exitCodeForLocks(results: LockCheckResult[]): 0 | 1 {
 }
 
 export function formatRow(r: LockCheckResult): string {
+  // #16294: fora do `ok`, a causa (`detail`) aparece, sem segredo.
+  const cause = r.state !== "ok" && r.detail
+    ? `\n     Causa: ${redactSecrets(r.detail).replace(/\s+/g, " ").trim().slice(0, 300)}`
+    : "";
   if (r.state === "ok" || r.state === "unchecked") {
     const icon = r.state === "ok" ? "✅" : "ℹ️ ";
-    return `  ${icon} ${r.dependency} — ${r.state}`;
+    return `  ${icon} ${r.dependency} — ${r.state}${cause}`;
   }
-  const action = `\n     Ação: ${r.reauth_action}`;
+  const action = `${cause}\n     Ação: ${r.reauth_action}`;
   if (!isBlockingLock(r)) {
     // #9316: não-ok mas sem stage bloqueado → aviso informativo, nunca "❌ bloqueia".
     return `  ⚠️  ${r.dependency} — ${r.state} (informativo, não bloqueia nenhum stage)${action}`;

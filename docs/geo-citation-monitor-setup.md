@@ -471,7 +471,7 @@ a 1ª rodada real É o sinal de indexação, não um pré-requisito bloqueante).
 
 ## Setup (ação local one-time do editor)
 
-`local` — precisa do junction `data/` (OneDrive) + ao menos UMA de
+`local` — precisa do junction `data/` (Google Drive) + ao menos UMA de
 `ANTHROPIC_API_KEY`/`OPENAI_API_KEY`/`GEMINI_API_KEY`. O antigo `.ps1` do
 Windows foi removido no #5115 (cutover final).
 

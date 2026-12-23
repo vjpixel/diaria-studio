@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
-import { evaluateFixerPush, readWorktree } from "../scripts/check-fixer-pushed.ts";
+import { evaluateFixerPush, readWorktree, runCheck, HEAD_REREAD_DELAYS_MS } from "../scripts/check-fixer-pushed.ts";
 import { readCoordinatorRules } from "./_helpers/dispatch-rules-text.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -152,4 +152,60 @@ test("CLI: --worktree sem valor sai com exit 3 (uso)", () => {
   });
   assert.equal(r.status, 3);
   assert.match(r.stderr, /--worktree exige/);
+});
+
+// #16228: a API de PR devolve o HEAD anterior por alguns segundos depois do push.
+
+function fakeDeps(heads: string[]) {
+  const sleeps: number[] = [];
+  let reads = 0;
+  return {
+    sleeps,
+    reads: () => reads,
+    deps: {
+      run: () => {
+        const headRefOid = heads[Math.min(reads++, heads.length - 1)];
+        return { status: 0, stdout: JSON.stringify({ headRefOid, headRefName: "main" }), stderr: "" };
+      },
+      sleep: async (ms: number) => void sleeps.push(ms),
+    },
+  };
+}
+
+test("#16228: HEAD velho na 1a leitura e novo na 2a sai 0", async () => {
+  const f = fakeDeps([A, B]);
+  assert.equal(await runCheck(["--pr", "16215", "--head-before", A], f.deps), 0);
+  assert.equal(f.reads(), 2);
+  assert.deepEqual(f.sleeps, [HEAD_REREAD_DELAYS_MS[0]]);
+});
+
+test("#16228: push que falta de fato segue exit 1, depois de esgotar as releituras", async () => {
+  const f = fakeDeps([A]);
+  assert.equal(await runCheck(["--pr", "16215", "--head-before", A], f.deps), 1);
+  assert.equal(f.reads(), HEAD_REREAD_DELAYS_MS.length + 1);
+  assert.deepEqual(f.sleeps, HEAD_REREAD_DELAYS_MS);
+});
+
+test("#16228: com worktree, HEAD local ainda fora do remoto defasado é relido e passa", async () => {
+  const { base, wt } = makeRepos();
+  try {
+    const before = sh(wt, "rev-parse", "HEAD");
+    writeFileSync(join(wt, "a.txt"), "2");
+    sh(wt, "commit", "-am", "c2");
+    sh(wt, "push", "origin", "main");
+    const after = sh(wt, "rev-parse", "HEAD");
+    const f = fakeDeps([before, after]);
+    assert.equal(await runCheck(["--pr", "1", "--head-before", before, "--worktree", wt], f.deps), 0);
+    assert.equal(f.reads(), 2);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("#16228: aprovado ou sem finding aplicado não relê", async () => {
+  for (const [heads, applied] of [[[B], "1"], [[A], "0"]] as const) {
+    const f = fakeDeps([...heads]);
+    assert.equal(await runCheck(["--pr", "1", "--head-before", A, "--applied", applied], f.deps), 0);
+    assert.equal(f.reads(), 1);
+  }
 });

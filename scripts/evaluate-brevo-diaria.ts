@@ -29,6 +29,12 @@
  *   caso contrário (inclusive piso de amostra não atingido) → mantém, só
  *                  atualiza contadores/taxa
  *
+ * ## Apoiador ativo nunca é suprimido por engajamento (#16244)
+ *
+ * No Passo 2, `suppress` de apoiador ativo (`lib/apoiador-ativo.ts`) vira
+ * `keep`; com o cache de apoios ausente/ilegível/velho, TODA supressão por
+ * score vira `keep`. O Passo 0 (descadastro, bounce, reclamação) não muda.
+ *
  * ## Regime SEMANAL (#11226) e frios do Kit (#11221)
  *
  * Com `brevo_diaria.semanal.enabled`, a decisão do Passo 2 sai de
@@ -396,6 +402,13 @@ import {
   parseBrevoDiariaSemanal,
   resolveBrevoEffectiveMode,
 } from "./lib/brevo-diaria-semanal.ts"; // #11226
+import {
+  avisoApoiosIndisponiveis,
+  loadApoiadoresAtivos,
+  motivoProtecaoApoio,
+  type ProtecaoApoio,
+} from "./lib/apoiador-ativo.ts"; // #16244
+import { reconciliarAlarmeApoios } from "./lib/apoios-indisponiveis-alarm.ts"; // #16268
 import { KIT_FRIO_TAG_NAME, kitFrioNotFullyOnReason, parseKitFrio, summarizeAwaitingFrioBacklog } from "./lib/kit-frio.ts"; // #11221, #11294
 import { raiseKitFrioAlarm } from "./sync-kit-frio.ts"; // #11294 item 4
 import {
@@ -1917,6 +1930,9 @@ export interface RunEvaluationParams {
    * anterior) ⇒ score por taxa de sempre.
    */
   semanalDesdeMs?: number;
+  /** #16244 — apoiadores que a supressão por score não alcança. O `main()`
+   *  sempre passa (`loadApoiadoresAtivos`); `ok: false` bloqueia toda supressão. */
+  apoiadores: ProtecaoApoio;
   /**
    * #11420 — ids das campanhas de TERÇA da semanal dividida (`terca_campaign_id`
    * de `_internal/brevo-diaria-published.json`, `collectTercaCampaignIds`). Só
@@ -2089,6 +2105,9 @@ export interface RunEvaluationResult {
   selfConfirmed: number;
   promoted: number;
   suppressed: number;
+  /** #16244 — supressões por score que viraram `keep` (contadas em `kept`). */
+  keptApoiador: number;
+  keptApoiosIndisponiveis: number;
   kept: number;
   /**
    * Conta QUALQUER anomalia por contato: falha transitória de API (checagem
@@ -2421,6 +2440,8 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
   let selfConfirmed = 0;
   let promoted = 0;
   let suppressed = 0;
+  let keptApoiador = 0; // #16244
+  let keptApoiosIndisponiveis = 0; // #16244
   let kept = 0;
   let failed = 0;
   const failedContacts: FailedContact[] = []; // #8724
@@ -3087,6 +3108,14 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
         ...baseEval,
         action: semanalAction === undefined ? baseEval.action : clickPromotion ? "promote_to_beehiiv" : (semanalAction as BrevoDiariaAction),
       };
+      // #16244 — apoiador ativo (ou apoios indisponíveis) nunca sai por score.
+      const protecao =
+        evalResult.action === "suppress" ? motivoProtecaoApoio(params.apoiadores, contact.email) : null;
+      if (protecao) {
+        evalResult.action = "keep";
+        if (protecao === "apoiador_ativo") keptApoiador++;
+        else keptApoiosIndisponiveis++;
+      }
       log(
         `${contact.email}: openRate=${(evalResult.open_rate * 100).toFixed(1)}% ` +
           `(${counts.instant.opens_count} aberto(s)/${counts.instant.sends_count} enviado(s), ` +
@@ -3094,7 +3123,8 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           (semanalAction !== undefined
             ? ` [semanal: ${nativeState?.semanal?.semanais.length ?? 0} semanal(is), ${semanalAction}]`
             : "") +
-          ` → ${evalResult.action}`,
+          ` → ${evalResult.action}` +
+          (protecao ? ` (supressão bloqueada: ${protecao}, #16244)` : ""),
       );
       if (clickPromotion) promotedByClick++;
 
@@ -3508,6 +3538,8 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
     selfConfirmed,
     promoted,
     suppressed,
+    keptApoiador,
+    keptApoiosIndisponiveis,
     kept,
     failed,
     kitAutoConfirmSkipped,
@@ -3609,6 +3641,9 @@ export async function main(): Promise<number> {
     log("warn: platform.config.json > kit.doiFormId ausente — reenvio do double opt-in (#9835) desligado; contatos inactive no Kit só aguardam.");
   }
   log(`${inBrevo.length} contato(s) in_brevo a avaliar.`);
+  const apoiadores = loadApoiadoresAtivos(ROOT); // #16244
+  if (!apoiadores.ok) log(avisoApoiosIndisponiveis(apoiadores.reason));
+  if (push) reconciliarAlarmeApoios(apoiadores, { rootDir: ROOT, log }); // #16268
 
   const result = await runEvaluation({
     contacts: inBrevo,
@@ -3628,7 +3663,14 @@ export async function main(): Promise<number> {
     semanalTercaCampaignIds: semanal.enabled ? collectTercaCampaignIds(resolve(ROOT, "data", "editions"), log) : undefined, // #11420
     kitActivateFormId: platformConfig.kit?.activateFormId, // #11226
     kitFrioFullyOn, // #11221
+    apoiadores, // #16244
   });
+  if (result.keptApoiador > 0 || result.keptApoiosIndisponiveis > 0) {
+    log(
+      `supressão por score bloqueada (#16244): ${result.keptApoiador} por apoiador ativo, ` +
+        `${result.keptApoiosIndisponiveis} por apoios indisponíveis (mantidos).`,
+    );
+  }
   if (semanal.enabled) {
     log(`regime semanal ligado desde ${semanal.desde} (#11226): ${result.promotedByClick} promovido(s) por clique.`);
   }

@@ -81,7 +81,7 @@ export type EditionLockAction =
   | "taken_over"
   /**
    * Trava vencida mas de OUTRO host (#11690): heartbeat velho pode ser só
-   * `data/` defasado (OneDrive) — o outro host pode estar à frente. Nada
+   * `data/` defasado (Google Drive) — o outro host pode estar à frente. Nada
    * gravado; `force` assume.
    */
   | "stale_other_host"

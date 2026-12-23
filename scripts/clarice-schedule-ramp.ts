@@ -105,7 +105,7 @@
  *
  * `--data-root DIR` (#4612): OPCIONAL, uso interno de teste — mesmo padrão de
  * `--data-root` em clarice-build-segment.ts/verify-emails-mv.ts (#4207).
- * Sobrepõe `CLARICE_BASE` (a raiz REAL, junction pro OneDrive) só nesta
+ * Sobrepõe `CLARICE_BASE` (a raiz REAL, junction pro Google Drive) só nesta
  * invocação, permitindo `main()` escrever `ramp-manifest.json`/`ramp-summary.json`/
  * os CSVs de wave sob um tmpdir isolado em vez do disco de produção.
  */
@@ -1261,7 +1261,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   // #4612: `--data-root` OPCIONAL, uso interno de teste — mesmo padrão de
   // `--data-root` em clarice-build-segment.ts/verify-emails-mv.ts (#4207,
   // generaliza o `--segments-dir` pontual do #4176). Sem isso, `main()` só
-  // conseguia escrever sob o `data/` real (junction OneDrive) — impossível
+  // conseguia escrever sob o `data/` real (junction do Google Drive) — impossível
   // isolar um teste de `--build-audience` num tmpdir sem tocar disco de
   // produção.
   const dataRootArg = getArg(argv, "data-root");

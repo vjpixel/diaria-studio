@@ -347,3 +347,29 @@ export function storyOverlapSignal(a: AnchorOverlapItem, b: AnchorOverlapItem): 
   const bridge = bridgeOverlap(a, b);
   return bridge ? formatBridgeSignal(bridge) : null;
 }
+
+// ---------------------------------------------------------------------------
+// #16253: nome próprio do título citado no TEXTO do outro
+// ---------------------------------------------------------------------------
+
+/** Citações mínimas no texto: uma só costuma ser link de "leia também". */
+export const NAME_IN_TEXT_MIN_MENTIONS = 2;
+
+/**
+ * Nomes próprios do título de `item` (termos-âncora de `storyAnchorTokens`
+ * escritos com maiúscula fora da 1ª palavra) que o `text` de outra matéria cita
+ * 2+ vezes e nunca em minúscula (palavra comum, como "Code", cai fora). Caso
+ * 261223: D3 "Introducing OpenAI Voyager" × candidato cujo título e resumo não
+ * citam Voyager, só o corpo. Só sinaliza.
+ */
+export function titleNamesInText(item: AnchorOverlapItem, text: string): string[] {
+  const anchors = storyAnchorTokens({ title: item.title, url: item.url });
+  const words = stripVehicleSuffix(item.title ?? "").split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(1);
+  const out = new Set<string>();
+  for (const word of words) {
+    if (!/^\p{Lu}/u.test(word) || !anchors.has(normalizeWord(word))) continue;
+    const count = (w: string) => [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}-])${w}(?![\\p{L}\\p{N}-])`, "gu"))].length;
+    if (count(word.toLowerCase()) === 0 && count(word) >= NAME_IN_TEXT_MIN_MENTIONS) out.add(word);
+  }
+  return [...out];
+}

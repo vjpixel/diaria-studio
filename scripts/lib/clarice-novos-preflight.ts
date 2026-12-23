@@ -2,7 +2,7 @@
  * clarice-novos-preflight.ts (#10157) — núcleo PURO da pré-conferência do
  * `cloudflare-preview.html` que os envios `novos` das 09:00/18:00 leem.
  *
- * Contexto: o HTML vive em `data/monthly/{ciclo}/_internal/` (OneDrive, fora
+ * Contexto: o HTML vive em `data/monthly/{ciclo}/_internal/` (Google Drive, fora
  * do git) e pode ser regenerado numa máquina enquanto a task
  * `Diaria-Clarice-Novos` roda em outra (`300`). Se o sync atrasar, o envio sai
  * com a versão antiga, sem erro nem aviso. Este módulo só ANALISA texto — não
@@ -245,6 +245,17 @@ export interface PreflightInput {
   /** Última campanha `novos` enviada (dashboard) + assunto que o próximo envio vai usar. */
   lastSent?: DashboardCampaign | null;
   resolvedSubject?: string | null;
+  /** #16289: relink simulado sobre o HTML. `error` = não deu para conferir. */
+  relink?: PreflightRelink | null;
+}
+
+export interface PreflightRelink {
+  /** Links de destaque na fonte que o envio troca sozinho. */
+  relinkable: number;
+  /** Links de destaque na fonte cuja edição não tem página resolvida. */
+  semUrl: number;
+  edicoesSemUrl: string[];
+  error?: string;
 }
 
 export interface PreflightResult {
@@ -289,6 +300,16 @@ export function evaluatePreflight(input: PreflightInput): PreflightResult {
   }
   if (input.newerThan && input.mtime && input.mtime.getTime() < input.newerThan.getTime()) {
     failures.push(`mtime ${input.mtime.toISOString()} anterior a ${input.newerThan.toISOString()} — arquivo desatualizado`);
+  }
+
+  // #16289: destaque com edição conhecida ainda apontando para a fonte.
+  const rl = input.relink;
+  if (rl?.error) warnings.push(`relink dos destaques não conferido: ${rl.error}`);
+  else if (rl && rl.relinkable + rl.semUrl > 0) {
+    const partes: string[] = [];
+    if (rl.relinkable > 0) partes.push(`${rl.relinkable} o envio (novos/rampa) troca sozinho antes de sair`);
+    if (rl.semUrl > 0) partes.push(`${rl.semUrl} sem página da edição resolvida (${rl.edicoesSemUrl.join(", ")}), saem na fonte`);
+    failures.push(`${rl.relinkable + rl.semUrl} link(s) de destaque apontando para a fonte: ${partes.join("; ")}`);
   }
 
   let diff: SummaryDiff | null = null;

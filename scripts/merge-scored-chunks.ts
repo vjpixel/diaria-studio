@@ -52,7 +52,7 @@
  */
 
 import { readFileSync, statSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { resolve, dirname } from "node:path";
 import {
   flattenCategorized,
   type Article,
@@ -63,6 +63,8 @@ import { coverageBonus } from "./lib/coverage-bonus.ts"; // #3920
 import { articleNewsletterMentions, newsletterMentionBonus } from "./lib/newsletter-mention-bonus.ts"; // #9365
 import { SOURCE_UNREADABLE_BONUS_ENTRY, sourceUnreadablePenalty } from "./lib/diaria/source-readability.ts"; // #12258
 import { isGuaranteedFrontierLaunch, pickFrontierLaunchFinalists } from "./lib/frontier-signals.ts"; // #9359
+
+import { recordScorerFinalists } from "./lib/scorer-inputs.ts"; // #16233
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -419,6 +421,14 @@ export function main(): void {
     resolve(ROOT, finalistsOut),
     JSON.stringify({ finalists: result.finalists }, null, 2),
     "utf8",
+  );
+
+  // #16233: pool marcado + finalistas em arquivo que o GC preserva. Merge
+  // catastrófico não alimenta o scorer-select, então vai sem finalistas.
+  recordScorerFinalists(
+    dirname(resolve(ROOT, finalistsOut)),
+    flattenCategorized(categorized),
+    result.catastrophic ? null : result.finalists,
   );
 
   if (result.catastrophic) {

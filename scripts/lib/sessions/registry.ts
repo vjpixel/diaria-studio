@@ -60,7 +60,7 @@ import { readMergeGrantConsumptions, withLedgerConsumption } from "./merge-grant
  * Loga (stderr, nunca lança) um aviso de que `registerSession` encontrou um
  * registro de OUTRO kind pra `sessionId` mas não conseguiu ler nem o arquivo
  * real nem nenhum backup dele (#6326 fleet review item 1) — cenário
- * documentado como NORMAL no OneDrive (sync no meio de um write), e mais
+ * documentado como NORMAL no Google Drive (sync no meio de um write), e mais
  * provável justamente quando o beacon escreve durante o sync. Complementa
  * (não substitui) o `outcome: "promotion-failed-unreadable"` do retorno de
  * `registerSession` — este aviso é o que fica visível a quem lê stderr
@@ -98,7 +98,7 @@ function warnUnreadablePromotionSource(sessionId: string, otherPath: string): vo
  *   sucesso (novo path gravado, antigo removido). O caso feliz do #6326.
  * - `"promoted-orphan-left"` — encontrou e leu um registro de OUTRO kind, o
  *   novo path foi gravado, mas a remoção do antigo FALHOU (I/O transitório
- *   do OneDrive, ou o arquivo persistiu depois do `rmSync` "bem-sucedido").
+ *   do Google Drive, ou o arquivo persistiu depois do `rmSync` "bem-sucedido").
  *   O órfão fica em disco — `planSessionGc` recolhe depois, mas só quando
  *   ficar legível/o `pid` gravado nele não estiver mais vivo (ver ressalva
  *   no docblock de `registerSession`).
@@ -189,7 +189,7 @@ const REAL_PROMOTION_REMOVE_IO: PromotionRemoveIo = {
  * "promoted"`), de fato nunca sobra um par `{kind-antigo}-{tag}-{sessionId}.json`
  * + `{kind-novo}-{tag}-{sessionId}.json` simultâneo. Mas a remoção é
  * BEST-EFFORT (`rmSync` num `try/catch` — falha de I/O transitória do
- * OneDrive nunca lança) e a leitura do conteúdo antigo pode falhar (JSON
+ * Google Drive nunca lança) e a leitura do conteúdo antigo pode falhar (JSON
  * corrompido/parcialmente sincronizado) — os dois desfechos de falha
  * (`"promoted-orphan-left"`, `"promotion-failed-unreadable"`, ver
  * `RegisterSessionOutcome`) DEIXAM um arquivo órfão do kind antigo em disco,
@@ -346,7 +346,7 @@ export function registerSession(
     // `existsSync` antes do `rmSync` (mesmo padrão de
     // `garbageCollectSessions` abaixo) evita um warning espúrio no caso
     // benigno de o arquivo já ter sumido entre a busca e aqui (ex: um `gc`
-    // concorrente). Qualquer OUTRA falha de I/O (transitório do OneDrive) é
+    // concorrente). Qualquer OUTRA falha de I/O (transitório do Google Drive) é
     // logada, nunca lançada — e o desfecho fica visível via `outcome:
     // "promoted-orphan-left"` (#6326 fleet review — antes disto o retorno
     // não distinguia isso de uma promoção limpa).
@@ -929,7 +929,7 @@ export function checkSessionsScanHealth(
     } catch (e) {
       const errno = (e as NodeJS.ErrnoException)?.code;
       const code = errno ?? (e as Error)?.message ?? String(e);
-      // #14009 (review da PR #14153): EBUSY/EPERM/… do sync do Drive/OneDrive
+      // #14009 (review da PR #14153): EBUSY/EPERM/… do sync do Google Drive
       // gravando no momento é transitório — sem retry, um único lock do sync
       // pararia uma rodada saudável com halt banner. ENOENT/ENOTDIR (e o que
       // não for errno de lock) não são, e recusam de imediato.
@@ -944,7 +944,7 @@ export function checkSessionsScanHealth(
 }
 
 /**
- * #14009 — códigos de `readdir` que o sync do Drive/OneDrive produz de forma
+ * #14009 — códigos de `readdir` que o sync do Google Drive produz de forma
  * transitória (arquivo/diretório preso pelo cliente de sync). Só esses ganham
  * retry em `checkSessionsScanHealth`; o resto recusa na 1ª falha.
  */
@@ -1006,7 +1006,7 @@ export function sessionsRegistryUnverifiableReason(
   }
   if (health.ok) return null;
   const detail = health.error ?? "erro desconhecido";
-  // A mensagem do #12547 já nomeia causa e ação (Drive/OneDrive); um código
+  // A mensagem do #12547 já nomeia causa e ação (Google Drive); um código
   // cru (EACCES/EBUSY) ganha o caminho para ficar acionável.
   const cause = /data\/ aponta para um alvo indisponível/.test(detail)
     ? detail
@@ -1034,7 +1034,7 @@ export function sessionsRegistryUnverifiableReason(
  * ter sumido com a sessão VIVA.** "Backup órfão" tem duas causas com a MESMA
  * forma em disco — `endSession` removeu o real de propósito (o caso do #5427,
  * acima), ou o real se perdeu num lost-update de escrita sobre o junction
- * OneDrive enquanto a sessão seguia trabalhando. Medido ao vivo em 01/09/2026:
+ * sincronizado (OneDrive, na época) enquanto a sessão seguia trabalhando. Medido ao vivo em 01/09/2026:
  * a coordenadora de uma rodada `overnight` perdeu o próprio arquivo, os
  * backups guardaram as 10 claims e um `merge_grant` íntegros, e este read-path
  * os descartou — a sessão passou a aparecer pras outras com
@@ -1123,7 +1123,7 @@ export function readMergedSessionGroups(repoRoot: string, now: number = Date.now
  * WRITE-path: o beacon (`.claude/hooks/session-beacon.mjs`) cria
  * `interactive-{tag}-{sessionId}.json` ANTES de a skill rodar `register
  * --kind overnight`, e a promoção subsequente é BEST-EFFORT — `rmSync` do
- * arquivo antigo pode falhar (I/O transitório do OneDrive), deixando os dois
+ * arquivo antigo pode falhar (I/O transitório do Google Drive), deixando os dois
  * arquivos coexistindo por tempo indeterminado (`outcome:
  * "promoted-orphan-left"`, ver `RegisterSessionOutcome`). Nesse intervalo,
  * `readMergedSessionGroups` devolvia os DOIS registros como sessões
@@ -1160,7 +1160,7 @@ export function readMergedSessionGroups(repoRoot: string, now: number = Date.now
  * a fronteira de máquina por coincidência de heartbeat. Com o `merge_grant`
  * entrando na união, o vazamento passaria a ser sistemático — uma concessão
  * gravada no registro de uma máquina apareceria viva no record fundido da
- * outra. `data/sessions/` é compartilhado via OneDrive entre as máquinas, e
+ * outra. `data/sessions/` é compartilhado via Google Drive entre as máquinas, e
  * é essa a fronteira que a chave preserva.
  *
  * Dormente na prática (nada num fluxo normal produz o mesmo `sessionId` sob

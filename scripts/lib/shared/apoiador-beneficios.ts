@@ -16,17 +16,26 @@
  * `kit_claude_semanal.audience_niveis` do `platform.config.json`. Mudar o nível
  * de um bônus é mudar o canal e esta tabela, e o teste reprova se só um mudar.
  *
+ * Os bônus sem canal de entrega no repo (nome na lista, desconto, Sala do Núcleo,
+ * acesso antecipado, sugestão de temas) seguem a página `apoia.se/diaria`, lida em
+ * 22/12/2026 (#16286): mudou lá, muda aqui. Exceção: o desconto vale
+ * para cursos e aulas (editor, 22/12/2026), e lá ainda cita só um curso. O agradecimento na edição fica fora
+ * de propósito: não está naquela página e é um gesto único, na entrada.
+ *
  * O Artigo Especial saiu dos níveis em 01/12/2026 (#14533) e não aparece aqui.
  */
 import type { ApoioNivel } from "./apoio-nivel-types.ts";
 import type { ApoioEmailKind } from "./apoio-preferencias.ts";
-import { MANUAL_DE_BOLSO_PUBLICADOS, manualDeBolsoUrl } from "./manual-de-bolso.ts";
+import { CANECA_MESES } from "./apoiador-meses.ts";
+import { MANUAL_DE_BOLSO_PUBLICADOS, MANUAL_DE_BOLSO_TITULOS, manualDeBolsoUrl, parseManualDeBolsoAamm } from "./manual-de-bolso.ts";
 import {
+  MESES,
   RETROSPECTIVAS_PUBLICADAS,
   retrospectivaLabel,
   retrospectivaUrl,
 } from "./retrospectiva-index.ts";
 import { classifyRetrospectivaPath } from "./retrospectiva-path.ts";
+import { semanalDataBr, semanalUrl, type SemanalEdicao, type SemanalProduto } from "./semanais-apoio.ts";
 
 /** Do menor para o maior. */
 export const APOIADOR_NIVEIS_ORDEM: readonly ApoioNivel[] = ["amigo", "apoiador", "mantenedor", "patrono"];
@@ -46,7 +55,12 @@ export type BeneficioId =
   | "manual-de-bolso"
   | "voto-tema"
   | "hora-pratica"
-  | "caneca";
+  | "sala-nucleo"
+  | "caneca"
+  | "acesso-antecipado"
+  | "sugestao-temas"
+  | "nome-na-lista"
+  | "desconto-curso";
 
 export interface Beneficio {
   id: BeneficioId;
@@ -62,8 +76,8 @@ export interface Beneficio {
 export const APOIADOR_BENEFICIOS: readonly Beneficio[] = [
   {
     id: "retrospectiva",
-    titulo: "Retrospectiva do Mês",
-    descricao: "O recap do que marcou o mês na IA, na primeira semana do mês.",
+    titulo: "Ligando os Tokens",
+    descricao: "A Retrospectiva do Mês, com o que marcou o mês na IA. Sai na primeira semana do mês.",
     niveis: ["apoiador", "mantenedor", "patrono"],
     kind: "retrospectiva",
   },
@@ -102,10 +116,40 @@ export const APOIADOR_BENEFICIOS: readonly Beneficio[] = [
     kind: "hora-pratica",
   },
   {
+    id: "sala-nucleo",
+    titulo: "Sala do Núcleo",
+    descricao: "O grupo no WhatsApp para trocar experiências sobre IA com outros leitores (opcional).",
+    niveis: ["patrono"],
+  },
+  {
     id: "caneca",
     titulo: "Caneca do Núcleo",
-    descricao: "A caneca diar.ia.br, a partir do mês em que você entra no Núcleo.",
+    descricao: `A caneca diar.ia.br, de presente quando você completa ${CANECA_MESES} meses de apoio no Núcleo.`,
     niveis: ["patrono"],
+  },
+  {
+    id: "acesso-antecipado",
+    titulo: "Acesso antecipado",
+    descricao: "Projetos, funcionalidades e experimentos que ainda não foram lançados.",
+    niveis: ["patrono"],
+  },
+  {
+    id: "sugestao-temas",
+    titulo: "Sugestão de temas",
+    descricao: "Você sugere temas para a votação do mês.",
+    niveis: ["patrono"],
+  },
+  {
+    id: "nome-na-lista",
+    titulo: "Nome na lista de quem apoia",
+    descricao: "Seu nome na lista de quem apoia a diar.ia.br (opcional).",
+    niveis: ["amigo", "apoiador", "mantenedor", "patrono"],
+  },
+  {
+    id: "desconto-curso",
+    titulo: "Desconto em cursos e aulas da diar.ia.br",
+    descricao: "No valor do seu apoio mensal. Para usar, responda a qualquer e-mail da diar.ia.br pedindo o seu cupom.",
+    niveis: ["amigo", "apoiador", "mantenedor", "patrono"],
   },
 ];
 
@@ -164,6 +208,15 @@ export function kindsDoNivel(nivel: ApoioNivel, kindsVisiveis: readonly ApoioEma
   return kindsVisiveis.filter((k) => APOIADOR_EMAIL_KIND_NIVEIS[k].includes(nivel));
 }
 
+/** Bônus cujo arquivo é a lista semanal lida do KV (#16298). */
+export const BENEFICIO_SEMANAL: Readonly<Partial<Record<BeneficioId, SemanalProduto>>> = {
+  stack: "atualiza-ai",
+  "claude-semanal": "claude-em-dia",
+};
+
+/** Edições por produto, lidas do índice pelo Worker; ausente = sem lista. */
+export type SemanaisIndice = Partial<Record<SemanalProduto, readonly SemanalEdicao[]>>;
+
 export interface ArquivoLink {
   rotulo: string;
   url: string;
@@ -174,15 +227,33 @@ function comToken(url: string, token: string): string {
   return `${url}?t=${encodeURIComponent(token)}`;
 }
 
+/** Pure: "Título do guia (dezembro de 2026)"; sem título, só o mês (#16286). */
+export function manualDeBolsoRotulo(
+  aamm: string,
+  titulos: Readonly<Record<string, string>> = MANUAL_DE_BOLSO_TITULOS,
+): string {
+  const p = parseManualDeBolsoAamm(aamm);
+  const quando = p ? `${MESES[p.mes - 1]} de ${p.ano}` : aamm;
+  const titulo = titulos[aamm];
+  return titulo ? `${titulo} (${quando})` : `Manual de Bolso de ${quando}`;
+}
+
 /**
  * Pure: os links do arquivo de cada bônus que tem página própria, já com o
  * token de CONTEÚDO do apoiador (#16024: só leitura, nunca o de escrita, porque
  * o link é encaminhável; o gate de `retrospectiva.diar.ia.br` aceita os dois).
  * O arquivo da Retrospectiva é a lista de mensais publicados
  * (`RETROSPECTIVAS_PUBLICADAS`, sem as de cadastro grátis); o do Manual de Bolso
- * é `MANUAL_DE_BOLSO_PUBLICADOS`.
+ * é `MANUAL_DE_BOLSO_PUBLICADOS`; o dos semanais vem em `semanais` (#16298).
  */
-export function arquivoDoBeneficio(id: BeneficioId, token: string): ArquivoLink[] {
+export function arquivoDoBeneficio(id: BeneficioId, token: string, semanais: SemanaisIndice = {}): ArquivoLink[] {
+  const semanal = BENEFICIO_SEMANAL[id];
+  if (semanal) {
+    return (semanais[semanal] ?? []).map((e) => ({
+      rotulo: `${e.titulo} (${semanalDataBr(e.data)})`,
+      url: comToken(semanalUrl(semanal, e.data), token),
+    }));
+  }
   if (id === "retrospectiva") {
     return RETROSPECTIVAS_PUBLICADAS.filter((p) => classifyRetrospectivaPath(p)?.kind === "mensal").flatMap((p) => {
       const rotulo = retrospectivaLabel(p);
@@ -191,7 +262,7 @@ export function arquivoDoBeneficio(id: BeneficioId, token: string): ArquivoLink[
   }
   if (id === "manual-de-bolso") {
     return MANUAL_DE_BOLSO_PUBLICADOS.map((aamm) => ({
-      rotulo: `Manual de Bolso ${aamm.slice(2)}/20${aamm.slice(0, 2)}`,
+      rotulo: manualDeBolsoRotulo(aamm),
       url: comToken(manualDeBolsoUrl(aamm), token),
     }));
   }

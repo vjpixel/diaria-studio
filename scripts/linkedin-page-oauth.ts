@@ -11,18 +11,25 @@
  *   LINKEDIN_PAGE_CLIENT_ID       opcional; default 77tlvy0623oq84
  *
  * Grava, SEM nunca imprimir valor, no Doppler e no `.env` local:
- *   LINKEDIN_ACCESS_TOKEN       token w_organization_social (60 dias; refresh_token indefinido, ver abaixo)
+ *   LINKEDIN_ACCESS_TOKEN       token w_organization_social (60 dias; refresh_token: ver abaixo)
  *   LINKEDIN_AUTHOR_URN         urn:li:organization:{id} (via organizationAcls)
  *   LINKEDIN_TOKEN_EXPIRES_AT   ISO — o `doppler-token-expiry-alarm` vigia todo *_EXPIRES_AT
  *
  * Redirect URL a cadastrar no app (aba Auth → "Authorized redirect URLs"):
  *   http://localhost:8767/linkedin/page-callback
  *
+ * Cada renovação vira uma linha em `data/linkedin-page-token-renewals.jsonl`
+ * (data, se veio `refresh_token` e a validade dele; nunca valor de token), que o
+ * alarme de vencimento cita (#16242).
+ *
  * O Worker `linkedin-cron` não lê o Doppler: o script também sobe o token e o
  * URN com `wrangler secret put` e confere com `wrangler secret list` (#8816,
  * #16112). Refresh programático é INDEFINIDO pela doc (vale para parceiros MDP
- * aprovados; nada diz se este app conta): o script imprime se a troca trouxe
- * `refresh_token`, sem gravar nem mostrar o valor. `--skip-worker` pula o Worker.
+ * aprovados); em 22/12/2026 a troca deste app devolveu um, válido por 365 dias.
+ * O script imprime se veio, sem gravar nem mostrar o valor. `--skip-worker` pula o Worker.
+ *
+ * Sem `--org`, usa o `LINKEDIN_AUTHOR_URN` configurado se ele estiver entre as
+ * páginas administradas; sem os dois, avisa antes de abrir o navegador (#16250).
  *
  * Uso:  npx tsx scripts/linkedin-page-oauth.ts [--org urn:li:organization:{id}]
  */
@@ -37,8 +44,9 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { defaultDopplerSet, persistSecrets } from "./lib/secret-persist.ts";
 import { describeRefreshToken, makeWorkerSecretList, makeWorkerSecretPut, makeWranglerRun, persistWorkerSecrets, type WorkerSecretList, type WorkerSecretPut } from "./lib/linkedin-page-worker-secrets.ts";
+import { appendRenewalRecord, buildRenewalRecord, RENEWAL_RECORD_REL } from "./lib/linkedin-page-renewal-record.ts";
 import { waitForCode } from "./lib/oauth-local-redirect.ts";
-import { buildAuthorizeUrl, computeExpiresAt, defaultLinkedInApiVersion, exchangeCodeForToken } from "./lib/linkedin-personal.ts";
+import { buildAuthorizeUrl, computeExpiresAt, defaultLinkedInApiVersion, exchangeCodeForToken, type FetchFn } from "./lib/linkedin-personal.ts";
 import {
   LINKEDIN_PAGE_DEFAULT_CLIENT_ID,
   LINKEDIN_PAGE_ENV,
@@ -49,6 +57,7 @@ import {
   fetchAdministeredOrgUrns,
   isOrganizationUrn,
   pickOrgUrn,
+  preConsentOrgWarning,
 } from "./lib/linkedin-page-oauth.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -104,28 +113,61 @@ export function persistEverywhere(a: {
   return code;
 }
 
-async function main(): Promise<number> {
-  loadProjectEnv(ROOT);
-  const clientId = (process.env[LINKEDIN_PAGE_ENV.clientId] ?? "").trim() || LINKEDIN_PAGE_DEFAULT_CLIENT_ID;
-  const clientSecret = (process.env[LINKEDIN_PAGE_ENV.clientSecret] ?? "").trim();
+/** Bordas de I/O de `main`, injetáveis nos testes (rede, disco e ambiente falsos). */
+export type PageOauthDeps = {
+  argv: string[];
+  env: Record<string, string | undefined>;
+  waitForCode: typeof waitForCode;
+  fetchFn: FetchFn;
+  persist: (secrets: PageTokenSecrets, skipWorker: boolean) => number;
+  /** Arquivo do registro das renovações (#16242). */
+  recordPath: string;
+  log: (m: string) => void;
+  err: (m: string) => void;
+};
+
+function persistReal(secrets: PageTokenSecrets, skipWorker: boolean): number {
+  const wrangler = makeWranglerRun(ROOT);
+  return persistEverywhere({
+    secrets,
+    dopplerSet: defaultDopplerSet,
+    envPath: resolve(ROOT, ".env"),
+    readEnv: (p) => (existsSync(p) ? readFileSync(p, "utf8") : null),
+    writeEnv: (p, c) => writeFileAtomic(p, c),
+    workerPut: makeWorkerSecretPut(wrangler),
+    workerList: makeWorkerSecretList(wrangler),
+    skipWorker,
+  });
+}
+
+export async function main(deps: Partial<PageOauthDeps> = {}): Promise<number> {
+  if (!deps.env) loadProjectEnv(ROOT);
+  const env = deps.env ?? process.env;
+  const log = deps.log ?? console.log;
+  const err = deps.err ?? console.error;
+  const fetchFn = deps.fetchFn ?? fetch;
+  const clientId = (env[LINKEDIN_PAGE_ENV.clientId] ?? "").trim() || LINKEDIN_PAGE_DEFAULT_CLIENT_ID;
+  const clientSecret = (env[LINKEDIN_PAGE_ENV.clientSecret] ?? "").trim();
   if (!clientSecret) {
-    console.error(
+    err(
       `✖ Falta ${LINKEDIN_PAGE_ENV.clientSecret} no ambiente.\n` +
         "  Copie o Primary Client Secret da aba Auth do app da página, grave no Doppler e rode `npm run sync-env`.",
     );
     return 1;
   }
   // --org validado ANTES do consentimento: errar aqui não custa uma ida ao navegador.
-  const argv = process.argv.slice(2);
+  const argv = deps.argv ?? process.argv.slice(2);
   const orgArg = getArg(argv, "org");
   if (hasFlag(argv, "org") && !isOrganizationUrn(orgArg)) {
-    console.error(`✖ --org precisa de um valor urn:li:organization:{id} (veio "${orgArg}").`);
+    err(`✖ --org precisa de um valor urn:li:organization:{id} (veio "${orgArg}").`);
     return 1;
   }
-  const wrangler = makeWranglerRun(ROOT);
+  const configured = (env[LINKEDIN_PAGE_ENV.authorUrn] ?? "").trim() || undefined;
+  const warning = preConsentOrgWarning(orgArg || undefined, configured);
+  if (warning) err(warning);
   const opts = { redirectUri: LINKEDIN_PAGE_REDIRECT_URI, scopes: LINKEDIN_PAGE_SCOPES };
   const state = randomBytes(16).toString("hex");
-  const code = await waitForCode({
+  const code = await (deps.waitForCode ?? waitForCode)({
     authUrl: buildAuthorizeUrl(clientId, state, opts),
     state,
     port: LINKEDIN_PAGE_REDIRECT_PORT,
@@ -133,7 +175,7 @@ async function main(): Promise<number> {
     prompt: "Abra esta URL no navegador logado como ADMIN da página diar.ia.br (deve abrir sozinha):",
     timeoutMs: CONSENT_TIMEOUT_MS,
   });
-  const token = await exchangeCodeForToken(fetch, {
+  const token = await exchangeCodeForToken(fetchFn, {
     code,
     clientId,
     clientSecret,
@@ -141,38 +183,41 @@ async function main(): Promise<number> {
     requiredScope: "w_organization_social",
   });
 
-  const apiVersion = (process.env.LINKEDIN_API_VERSION ?? "").trim() || defaultLinkedInApiVersion(new Date());
+  const apiVersion = (env.LINKEDIN_API_VERSION ?? "").trim() || defaultLinkedInApiVersion(new Date());
   let administered: string[] | null = null;
   try {
-    administered = await fetchAdministeredOrgUrns(fetch, token.accessToken, apiVersion);
+    administered = await fetchAdministeredOrgUrns(fetchFn, token.accessToken, apiVersion);
   } catch (e) {
-    console.error(`⚠ ${(e as Error).message}`);
+    err(`⚠ ${(e as Error).message}`);
   }
-  const picked = pickOrgUrn(administered, orgArg || undefined);
+  const picked = pickOrgUrn(administered, orgArg || undefined, configured);
   if (!picked.ok) {
-    console.error(`✖ ${picked.reason}. Nada foi gravado.`);
+    err(`✖ ${picked.reason}. Nada foi gravado.`);
     return 1;
   }
-  const expiresAt = computeExpiresAt(new Date(), token.expiresInSec).toISOString();
+  const now = new Date();
+  const expiresAt = computeExpiresAt(now, token.expiresInSec).toISOString();
 
-  console.log(`✔ Token obtido (valor nunca impresso). Página: ${picked.urn}. Escopos: ${token.scope}. Expira em ${expiresAt}.`);
-  console.log(describeRefreshToken(token));
-  return persistEverywhere({
-    secrets: {
+  if (picked.fromConfig) log(`ℹ Sem --org: usando o ${LINKEDIN_PAGE_ENV.authorUrn} já configurado (${picked.urn}).`);
+  log(`✔ Token obtido (valor nunca impresso). Página: ${picked.urn}. Escopos: ${token.scope}. Expira em ${expiresAt}.`);
+  log(describeRefreshToken(token));
+  // Registro em data/ (#16242): falhar aqui não pode custar o token já emitido.
+  try {
+    appendRenewalRecord(deps.recordPath ?? resolve(ROOT, RENEWAL_RECORD_REL), buildRenewalRecord(now, token, expiresAt));
+    log(`✔ Registrado em ${RENEWAL_RECORD_REL} (sem valor de token).`);
+  } catch (e) {
+    err(`⚠ Renovação NÃO registrada em ${RENEWAL_RECORD_REL}: ${(e as Error).message}. Anote a linha sobre o refresh_token acima.`);
+  }
+  return (deps.persist ?? persistReal)(
+    {
       [LINKEDIN_PAGE_ENV.accessToken]: token.accessToken,
       [LINKEDIN_PAGE_ENV.authorUrn]: picked.urn,
       [LINKEDIN_PAGE_ENV.expiresAt]: expiresAt,
     },
-    dopplerSet: defaultDopplerSet,
-    envPath: resolve(ROOT, ".env"),
-    readEnv: (p) => (existsSync(p) ? readFileSync(p, "utf8") : null),
-    writeEnv: (p, c) => writeFileAtomic(p, c),
-    workerPut: makeWorkerSecretPut(wrangler),
-    workerList: makeWorkerSecretList(wrangler),
-    skipWorker: hasFlag(argv, "skip-worker"),
-  });
+    hasFlag(argv, "skip-worker"),
+  );
 }
 
 if (isMainModule(import.meta.url)) {
-  runCli(main, { onError: (e) => console.error(`✖ ${(e as Error).message}`) });
+  runCli(() => main(), { onError: (e) => console.error(`✖ ${(e as Error).message}`) });
 }

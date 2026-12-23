@@ -213,7 +213,7 @@ export async function fetchAiFetchCountersForDate(
  * parse que falhou.
  *
  * Implementação: lê o arquivo inteiro (se existir), filtra, e reescreve via
- * `writeFileAtomic` (tmp + fsync + rename, com retry em EPERM/OneDrive —
+ * `writeFileAtomic` (tmp + fsync + rename, com retry em EPERM/Google Drive —
  * mesma robustez do antigo `appendFileWithRetry`, mas cobrindo também a
  * reescrita do conteúdo pré-existente). O arquivo é pequeno (~330 bytes/
  * registro/ano, ver docstring do módulo) — ler tudo em memória é barato.

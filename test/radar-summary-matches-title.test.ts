@@ -237,3 +237,47 @@ describe("título com hífen/dígito (#9227)", () => {
     assert.equal(r.warning, undefined);
   });
 });
+
+describe("domínio oficial: menção à empresa do host é evidência (#16254)", () => {
+  const VOYAGER = {
+    title: "Introducing OpenAI Voyager",
+    url: "https://openai.com/index/voyager",
+    summary:
+      "O programa dá a um pequeno grupo de empresas e organizações de pesquisa acesso ao GPT-Ada, novo modelo da OpenAI, liberado caso a caso.",
+  };
+  const SPEED = {
+    title: "Piloting a speed limit on AI self-improvement",
+    url: "https://www.anthropic.com/news/piloting-a-speed-limit",
+    summary:
+      "A Anthropic testou uma espera de 14 dias para seu novo Model 8: a pesquisa de capacidades ficou com 0,3% do uso computacional.",
+  };
+
+  it("aprova os dois casos da edição 261223", () => {
+    for (const a of [VOYAGER, SPEED]) assert.equal(summaryMatchesArticle(a).ok, true, a.url);
+  });
+
+  it("veículo de imprensa: menção ao host segue não contando", () => {
+    const r = summaryMatchesArticle({
+      title: EXAME_TITLE,
+      url: EXAME_URL,
+      summary: "Segundo a Exame, fabricantes de chips ampliaram a produção em fábricas asiáticas neste trimestre.",
+    });
+    assert.equal(r.reason, "no-overlap");
+  });
+
+  it("caso original da #8594 segue acusando, também em domínio oficial", () => {
+    for (const url of [EXAME_URL, "https://openai.com/index/voyager"]) {
+      const r = summaryMatchesArticle({ title: EXAME_TITLE, url, summary: WRONG_SUMMARY });
+      assert.equal(r.reason, "multi-story-digest");
+    }
+  });
+
+  it("descarte no enrich continua vendo resumo trocado entre artigos da mesma empresa", () => {
+    const own = { ...VOYAGER, summary: "A OpenAI ampliou a memória persistente do ChatGPT para assinantes corporativos." };
+    const other = {
+      title: "ChatGPT memória persistente para assinantes",
+      url: "https://openai.com/index/chatgpt-memoria-persistente",
+    };
+    assert.equal(shouldDiscardSummary(own, [own, other]).reason, "matches-other-article");
+  });
+});

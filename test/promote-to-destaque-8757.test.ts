@@ -14,6 +14,12 @@ import {
   shiftDestaqueHeadersInMd,
   promoteToDestaque,
 } from "../scripts/promote-to-destaque.ts";
+import {
+  hashCardTitle,
+  readCardFontSizes,
+  readCardTitleHashes,
+  writeCardTitleHash,
+} from "../scripts/lib/card-title-stamp.ts";
 
 const URL_RADAR = "https://www.anthropic.com/research/claude-enzyme";
 
@@ -126,6 +132,20 @@ describe("promoteToDestaque — ponta a ponta (#8757)", () => {
       assert.match(r.next_steps[0], /destaque === 1/);
       // #13884: o refresh do gate 4 mantém em dia o texto do pool
       assert.match(r.next_steps[0], /refresh-destaque-sources\.ts --edition-dir \S+ --pool-sources/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("#16260: o carimbo do título do card acompanha o destaque deslocado; o slot novo não herda", () => {
+    const dir = makeEdition();
+    try {
+      writeCardTitleHash(dir, "d1", "Título um", 70);
+      writeCardTitleHash(dir, "d2", "Título dois", 66);
+      const r = promoteToDestaque(dir, URL_RADAR, 1);
+      assert.deepEqual(readCardTitleHashes(dir), { d2: hashCardTitle("Título um"), d3: hashCardTitle("Título dois") });
+      assert.deepEqual(readCardFontSizes(dir), { d2: 70, d3: 66 });
+      assert.ok(r.rewritten.some((p) => p.endsWith(".card-title-hash.json")));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -34,7 +34,7 @@ Dispara a Etapa 3 da edição diar.ia.br: coleta o resultado do `eia-composer` (
 ## Passo 0 — Task tracking setup (#904)
 
 **Defensive cleanup**: varrer `TaskList()` e marcar como `completed` qualquer task `in_progress` de Stages anteriores (`Stage 0*`, `Stage 1*`, `Stage 2*`). Em seguida, criar tasks pra esta etapa: `Stage 3a — É IA? collect/regenerate`, `Stage 3b — image generate (d1/d2/d3)`, `Stage 3c — gate humano`. Marcar `completed` quando cada passo retornar; `Stage 3c` fecha imediatamente após aprovação do gate. Detalhe completo em `.claude/agents/orchestrator.md` § "Task tracking — UI hygiene". **No-op se TaskCreate/TaskUpdate não estiver disponível**.
-- Gerador de imagem: `platform.config.json > image_generator` (e, por uso, `image_generator_by_use`: `eia`, `2x1`, `4x5`, #16125) é `gemini` desde #15090 (era `codex` desde #9088) — exige `GEMINI_API_KEY`. O Codex é o fallback (`gemini.fallback`): precisa do Codex CLI logado com a conta ChatGPT (`codex login`, ver `docs/codex-image-setup.md`); o preflight do Stage 0 mostra o login sem bloquear
+- Gerador de imagem: só assinatura, nunca API paga (#16277). `platform.config.json > image_generator` é `codex` (destaques 2:1 com o `agy` de reserva; card 4:5 só Codex, sem reserva) e o É IA? sai pelo `agy` com Codex de reserva (`image_generator_by_use.eia`, #16125). Precisa do Codex CLI logado com a conta ChatGPT (`codex login`, ver `docs/codex-image-setup.md`); o preflight do Stage 0 só bloqueia quando algum uso fica sem gerador (`docs/antigravity-image.md`)
 - Para as imagens de destaque: `{EDIR}/_internal/02-d1-prompt.md`, `_internal/02-d2-prompt.md`, `_internal/02-d3-prompt.md` devem existir (gerados pela Etapa 2 — writer; #607)
 - (Opcional) `BEEHIIV_API_KEY` + `BEEHIIV_PUBLICATION_ID` para auto-fill de resultado do poll anterior no É IA?
 
@@ -107,7 +107,7 @@ Chamar, para os destaques indicados (todos se `$2` estiver vazio, ou o único de
 ```bash
 npx tsx scripts/stage-3-run.ts --edition $1 [--only d{N}] [--force]
 ```
-> **Tempo de geração (#9088, #15090):** com o Gemini (padrão) cada imagem leva segundos; quando o fallback Codex assume, ~1-2 min; desde o #14036 o runner gera o 2x1 e o 4x5 de todos os destaques em paralelo (`--serial` volta à ordem antiga) e ainda pode passar do teto de 10 min do Bash. Rodar em **background** (`run_in_background`) e aguardar; é idempotente (reexecutar sem `--force` só completa o que falta).
+> **Tempo de geração (#9088, #16277):** com o Codex cada imagem leva ~1-2 min; desde o #14036 o runner gera o 2x1 e o 4x5 de todos os destaques em paralelo (`--serial` volta à ordem antiga) e ainda pode passar do teto de 10 min do Bash. Rodar em **background** (`run_in_background`) e aguardar; é idempotente (reexecutar sem `--force` só completa o que falta).
 
 Cobre lint pre-flight → `image-generate.ts` (2x1 + 4x5 nativo) por destaque → `gen-social-card-4x5.ts` (card 4:5 com título) → `gen-carousel-cards.ts` (#6005 Parte B — 3 slides de parágrafo + CTA do carrossel do Instagram) → leaderboard top1 (fail-soft) → box de campeões → pre-gate invariants (`check-invariants.ts --stage 3`) → descoberta dos pares do crop-reviewer.
 

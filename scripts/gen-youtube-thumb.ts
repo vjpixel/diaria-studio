@@ -585,7 +585,7 @@ async function main(): Promise<number> {
     const out = resolve(values["out"] ?? join(dir, YOUTUBE_SHORT_COVER_FILE));
     mkdirSync(dirname(out), { recursive: true });
     // Com gancho, o frame cru vai para o tmpdir do sistema (nunca para a pasta da
-    // edição, que o OneDrive sincroniza) e a capa é composta por cima.
+    // edição, que o Google Drive sincroniza) e a capa é composta por cima.
     const frameOut = shortHook === undefined ? out : join(tmpdir(), `diaria-short-cover-frame-${process.pid}-${Date.now()}.jpg`);
     const plan = planShortCoverFrame(video, at, frameOut, { withHook: shortHook !== undefined, ...(letteringS !== undefined ? { letteringS } : {}) });
     for (const w of plan.warnings) console.error(`[aviso] ${w}`);

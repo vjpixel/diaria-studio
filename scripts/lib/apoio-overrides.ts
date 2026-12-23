@@ -6,7 +6,7 @@
  * (`[{ email, nivel, motivo, desde }]`, #8820/#8863 — movido de
  * `context/apoio-overrides.json` porque a lista contém e-mail de apoiador,
  * dado pessoal que não pode ficar versionado no git; `data/` é gitignored e
- * sincroniza entre máquinas via OneDrive, mesmo padrão do #5227 pras caixas
+ * sincroniza entre máquinas via Google Drive, mesmo padrão do #5227 pras caixas
  * de divulgação em `data/snippets/`), consumido por
  * `resolveDesiredApoioLevels` (`scripts/lib/apoio-nivel-sync.ts`), usado pelo sync
  * do Kit e pelo alarme diário —

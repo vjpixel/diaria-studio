@@ -78,9 +78,9 @@
 // Roda em toda chamada de ferramenta, então não pode custar caro: nenhum
 // subprocesso (a branch sai de ler `.git/HEAD`; a raiz do checkout principal
 // sai de ler `.git`), e um throttle de `MIN_WRITE_INTERVAL_MS` evita reescrever
-// o arquivo quando nada mudou — `data/sessions/` vive numa junction OneDrive,
-// e escrita de alta frequência ali é exatamente o que gera cópia de conflito
-// `-safeBackup-NNNN` (#5427/#6130).
+// o arquivo quando nada mudou — `data/sessions/` vive sob o link `data/`
+// (Google Drive), e escrita de alta frequência ali é exatamente o que gera cópia
+// de conflito (`-safeBackup-NNNN` no OneDrive, #5427/#6130).
 //
 // Fail-open TOTAL, sem exceção: este hook NUNCA emite saída (não altera nem
 // bloqueia nada) e engole toda exceção. Um beacon quebrado pode custar
@@ -372,7 +372,7 @@ export function normalizePath(path) {
  * guard `rel.startsWith("..")` sozinho não pega esse caso, e uma string sem
  * sentido (o path ABSOLUTO do outro drive, sem transformação nenhuma —
  * `path.relative` não sabe cruzar drives) entraria em `touched_paths`. Hoje
- * é latente (o repo, worktrees, scratchpad e a junction OneDrive vivem todos
+ * é latente (o repo, worktrees, scratchpad e o link `data/` vivem todos
  * no mesmo drive nesta máquina) e o pior efeito é POLUIÇÃO do campo, nunca
  * falso-negativo — mas o segundo guard (`isAbsolute(rel)`, o sinal confiável
  * de "não há caminho relativo real entre os dois") é barato e fecha a
@@ -548,7 +548,7 @@ export function buildBeaconRecord(previous, event) {
  * completo, não só fora do desempate de coordenador.
  *
  * **#8954 — reconcilia um coordenador REBAIXADO por cópia de conflito do
- * OneDrive, em vez de deixar este beacon criar `interactive-*` no lugar
+ * sync, em vez de deixar este beacon criar `interactive-*` no lugar
  * dele.** Cenário medido ao vivo (rodada overnight 260928c): o arquivo
  * canônico `overnight-{tag}-{sessionId}.json` da coordenadora vira cópia de
  * conflito `overnight-{tag}-{sessionId}-{tag}-safeBackup-NNNN.json` (o
@@ -563,7 +563,7 @@ export function buildBeaconRecord(previous, event) {
  * Antes de desistir (matches vazio), procura entre as cópias `-safeBackup-`
  * por uma cujo CONTEÚDO (nunca o nome do arquivo — mesma disciplina de
  * `groupBackupsByRealStem`/`OrphanBackupGroup` em `scripts/lib/session-registry.ts`,
- * #7002/#7003: o `-{tag}` que o OneDrive intercala no nome não é garantia de
+ * #7002/#7003: o `-{tag}` que o OneDrive intercalava no nome não é garantia de
  * formato) tenha `sessionId` batendo E `kind` coordenador
  * (`COORDINATOR_KIND_PREFIXES`). Encontrando, RESTAURA fisicamente
  * (`renameSync`) a cópia mais recente (maior `lastHeartbeat`/`startedAt`)
@@ -763,7 +763,7 @@ function writeJsonAtomic(path, value) {
  *      desse `current` fresco — nunca do `previous` congelado. Escreve.
  *      Relê e confirma que o que ficou no disco é o nosso.
  *   3. Verificação falhou (só possível no caminho advisory cross-máquina do
- *      OneDrive, #6182, em que duas máquinas veem inodes distintos e podem
+ *      sync, #6182, em que duas máquinas veem inodes distintos e podem
  *      criar o `.lock` ao mesmo tempo): solta, relê e retenta.
  *
  * `buildRecord` é FUNÇÃO justamente pra que cada tentativa re-derive de um
@@ -882,7 +882,7 @@ function writeJsonAtomicWithCas(path, buildRecord, verify, attempts = BEACON_CAS
  * "Uma vez por sessão" é um marcador em ARQUIVO, não em memória: cada
  * chamada de ferramenta é um processo `node` novo, e com o erro persistente
  * o throttle de 5s não segura (`lastHeartbeat` nunca é gravado). O marcador
- * vive no tmpdir do sistema, nunca em `data/` (junction OneDrive). EEXIST =
+ * vive no tmpdir do sistema, nunca em `data/` (sincronizado pelo Google Drive). EEXIST =
  * já registrado; qualquer falha ao criar o marcador = não loga (melhor perder
  * o rastro que inundar o run-log). Exportado pra teste; devolve `true` se
  * registrou.
@@ -950,8 +950,8 @@ if (
       // o Stage 1 de UMA edição despacha um `source-researcher` por fonte,
       // mais os `discovery-searcher`, mais 3 `writer-destaque`, mais os
       // sociais. São centenas de arquivos por dia num diretório que é
-      // junction OneDrive já documentado como propenso a cópia de conflito
-      // `-safeBackup-NNNN` (#5427/#6130) — e o GC que os reaparia
+      // sincronizado, já documentado como propenso a cópia de conflito
+      // (`-safeBackup-NNNN` no OneDrive, #5427/#6130) — e o GC que os reaparia
       // (`Diaria-Session-Registry-Gc`, #6130) está "DECLARADA — ainda NÃO
       // armada" em `docs/scheduled-tasks-registry.md`. O lixo não teria
       // quem recolhesse.
@@ -974,7 +974,7 @@ if (
       const mainRoot = resolveMainRepoRootNoSpawn(cwdRoot) ?? cwdRoot;
       logRoot = mainRoot;
       const sessionsDir = join(mainRoot, "data", "sessions");
-      // `data/` é junction do OneDrive e NÃO existe num clone fresco nem num
+      // `data/` é link pro Google Drive e NÃO existe num clone fresco nem num
       // worktree — sem ela não há registro compartilhado pra alimentar.
       if (!existsSync(join(mainRoot, "data"))) return;
 

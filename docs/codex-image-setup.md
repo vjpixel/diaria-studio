@@ -1,8 +1,8 @@
 # Codex como gerador de imagens (#9088)
 
-`platform.config.json → image_generator = "codex"` gera as imagens (Stage 1 É IA? e Stage 3 destaques) pelo **Codex CLI**, que usa a **assinatura ChatGPT** — sem cobrança por uso (princípio "Zero custo recorrente"). Backend: `scripts/codex-image.js`, mesmo contrato dos outros (`sdPromptPath outJpgPath filenamePrefix`).
+`platform.config.json → image_generator = "codex"` (padrão desde #16277) gera as imagens pelo **Codex CLI**, que usa a **assinatura ChatGPT**, sem cobrança por uso (princípio "Zero custo recorrente"). Backend: `scripts/codex-image.js`, mesmo contrato dos outros (`sdPromptPath outJpgPath filenamePrefix`).
 
-> **#16125: `image_generator_by_use` troca o gerador por uso (`eia`, `2x1`, `4x5`); ver `docs/antigravity-image.md`.** **Desde #15090 (08/12/2026) o Codex é o FALLBACK do Gemini** (`image_generator = "gemini"`, `gemini.fallback = "codex"`): o setup abaixo continua necessário para o fallback funcionar, e o preflight do Stage 0 mostra o login sem bloquear. A legenda sai "Criada com ChatGPT" só nas imagens que o Codex gerou (sidecar do gerador efetivo, #9095).
+> **Quem gera o quê (#16125, #16277), tabela em `docs/antigravity-image.md`:** destaques 2:1 pelo Codex com o `agy` de reserva; card 4:5 só pelo Codex; É IA? pelo `agy` com o Codex de reserva. Nenhum caminho cai em API paga, então o setup abaixo é obrigatório em toda máquina que gera imagem. A legenda sai "Criada com ChatGPT" nas imagens que o Codex gerou (sidecar do gerador efetivo, #9095).
 
 ## Setup (1x por máquina — Neo E `300`)
 
@@ -20,7 +20,7 @@ A edição diária hoje é rodada à mão (timer agendado do `300` cancelado em 
 - **Sem pay-per-token.** `OPENAI_API_KEY`/`CODEX_API_KEY`/`OPENAI_BASE_URL` são removidas do ambiente do subprocesso (mesma lógica do #5608 pro Claude). O `.env` pode ter a key sem contaminar o Codex.
 - **Login ChatGPT forçado:** `-c forced_login_method="chatgpt"` faz o CLI recusar uma API key guardada em `~/.codex/auth.json`.
 - **Lento:** ~2 min por imagem (timeout `codex.timeout_seconds`, default 300).
-- **Falha barulhenta:** sem arquivo de saída, timeout ou proporção incompatível → exit ≠ 0. Nunca sucesso sem imagem. Com `codex.fallback` configurado (`gemini` no `platform.config.json`; sem a chave não há fallback), `image-generate.ts` e `eia-compose.ts` caem nesse gerador (limitação conhecida: a legenda de crédito segue "Criada com ChatGPT"; o fallback fica no run-log) e a edição não trava; o log traz `image-generate: codex falhou — fallback configurado`.
+- **Falha barulhenta:** sem arquivo de saída, timeout ou proporção incompatível → exit ≠ 0. Nunca sucesso sem imagem. Com `codex.fallback` (`antigravity`), o 2:1 cai no `agy` e o log traz `image-generate: codex falhou — fallback configurado`; o 4:5 não tem reserva e a etapa para (#16277).
 
 ## Crédito da imagem
 
@@ -28,12 +28,11 @@ Legenda "Criada com ChatGPT" (`imageGeneratorCredit`, `scripts/lib/newsletter-re
 
 ## Config
 
-Vigente desde #15090 (Codex como fallback do Gemini):
+Vigente desde #16277:
 
 ```json
-"image_generator": "gemini",
-"gemini": { "model": "gemini-nano-banana-2.1", "fallback": "codex" },
-"codex": { "model": "gpt-5.6-luna", "reasoning_effort": "low", "timeout_seconds": 300, "fallback": "gemini" }
+"image_generator": "codex",
+"image_generator_by_use": { "eia": "antigravity" },
+"antigravity": { "model": "gemini-4-neon-low", "timeout_seconds": 180, "fallback": "codex" },
+"codex": { "model": "gpt-5.6-luna", "reasoning_effort": "low", "timeout_seconds": 300, "fallback": "antigravity" }
 ```
-
-Para voltar o Codex a gerador principal: `"image_generator": "codex"` (aí vale o `codex.fallback`; o fallback nunca encadeia).

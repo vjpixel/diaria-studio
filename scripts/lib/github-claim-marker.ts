@@ -4,7 +4,7 @@
  * Sinal de claim de issue que ATRAVESSA máquina, gravado como comentário na
  * própria issue do GitHub. Complementa o `session-registry` (`claim-issue`/
  * `is-claimed`), que vive em `data/sessions/` e só chega às outras máquinas
- * quando o sync do Drive/OneDrive replica: o lock é advisory entre máquinas
+ * quando o sync do Google Drive replica: o lock é advisory entre máquinas
  * (#6182).
  *
  * Incidente que motivou (rodada overnight 261115c): a sessão `/diaria-develop`

@@ -14,9 +14,12 @@
  *     que `scripts/route-issue.ts` passou a embutir o marcador
  *     automaticamente (#7270), este achado só deveria aparecer pra issues
  *     bloqueadas por `gh issue edit` direto, fora do verbo — sinal de que
- *     alguém contornou o mecanismo.
+ *     alguém contornou o mecanismo. Exceção (#16278): `dependencia-aberta`
+ *     como única label de bloqueio com `depends-on:` no CORPO já tem motivo
+ *     e condição registrados.
  *   - `bloqueada-depends-on-fechada`  — `condicao.tipo === "depends_on"` cuja
- *     issue-alvo já fechou. BACKSTOP: `scripts/reconcile-issue-dependencies.ts`
+ *     issue-alvo já fechou, ou (#16278) todas as dependências do `depends-on:`
+ *     do corpo fecharam. BACKSTOP: `scripts/reconcile-issue-dependencies.ts`
  *     já deveria ter removido a label sozinho (mesmo marcador `depends-on:`,
  *     #7137) — este achado só aparece se o reconciliador não rodou
  *     recentemente (task agendada atrasada/falhando).
@@ -56,7 +59,8 @@
 import { latestExecutionBlockFor } from "./issue-decisions.ts";
 import { parseRouteIssueMarkerAtStart } from "./issue-route.ts";
 import { BLOCKED_LABELS_SET } from "./block-staleness.ts";
-import { parseWaitUntil } from "./issue-exec-track.ts";
+import { parseWaitUntil, DEPENDS_ON_BLOCK_LABEL } from "./issue-exec-track.ts";
+import { parseDependsOn } from "./issue-depends-on.ts";
 import { BACKLOG_RECONCILE_REASON_PREFIX } from "./backlog-reconcile.ts";
 
 export interface RouteMarkerStalenessIssueInput {
@@ -149,10 +153,12 @@ function isBacklogReconcilerComment(commentBody: string): boolean {
 }
 
 /** Todos os `#N` citados num texto livre — mesmo precedente de
- * `extractPrNumber` em `block-staleness.ts` (extrai `PR #N` de `nota`). */
+ * `extractPrNumber` em `block-staleness.ts` (extrai `PR #N` de `nota`).
+ * #16226: número colado em letra, dígito, `º`/`ª` ou `°` não é referência
+ * (hashtag "#1º", cor "#3498db"). */
 function extractIssueRefs(text: string): number[] {
   const nums = new Set<number>();
-  for (const m of text.matchAll(/#(\d+)/g)) nums.add(Number(m[1]));
+  for (const m of text.matchAll(/#(\d+)(?![\p{L}\p{N}_°])/gu)) nums.add(Number(m[1]));
   return [...nums];
 }
 
@@ -224,10 +230,25 @@ export function findRouteMarkerStaleness(
   for (const issue of issues) {
     if (issue.state !== "OPEN") continue;
 
-    const hasBlockedLabel = issue.labels.some((l) => BLOCKED_LABELS_SET.has(l));
-    if (hasBlockedLabel) {
+    const blockedLabels = issue.labels.filter((l) => BLOCKED_LABELS_SET.has(l));
+    if (blockedLabels.length > 0) {
       const block = latestExecutionBlockFor(issue.comments);
       if (block === null) {
+        // #16278 — `depends-on:` no corpo é o registro de `dependencia-aberta`
+        // (só dela: outra label de bloqueio exige o próprio marcador).
+        const bodyDeps = blockedLabels.every((l) => l === DEPENDS_ON_BLOCK_LABEL)
+          ? parseDependsOn(issue.body, issue.number)
+          : [];
+        if (bodyDeps.length > 0) {
+          if (bodyDeps.every((dep) => consultor.getIssueState(dep) === "CLOSED")) {
+            findings.push({
+              number: issue.number,
+              category: "bloqueada-depends-on-fechada",
+              detail: `dependência(s) ${bodyDeps.map((d) => `#${d}`).join(", ")} do depends-on: já fechada(s) — reconcile-issue-dependencies.ts deveria ter removido a label sozinho`,
+            });
+          }
+          continue;
+        }
         findings.push({
           number: issue.number,
           category: "bloqueada-sem-marcador",

@@ -33,7 +33,7 @@ import { enumerateEditionDirs } from "./lib/find-current-edition.ts"; // #2463/#
 // JSONL era determinístico), e (2) permite que `fallbackFromJsonl`/
 // `extractError` aceitem um `jsonlPath` injetado, isolando testes do
 // `data/intentional-errors.jsonl` REAL (que tem dado de produção sync'd via
-// OneDrive) sem depender de mockar `process.cwd()`.
+// Google Drive) sem depender de mockar `process.cwd()`.
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const DEFAULT_JSONL_PATH = resolve(REPO_ROOT, "data/intentional-errors.jsonl");
 const DEFAULT_EDITIONS_ROOT = resolve(REPO_ROOT, "data/editions");

@@ -4,7 +4,7 @@
  * Guard de marca legada no CAMINHO DE PUBLICAÇÃO — gêmeo do guard estático de
  * `test/reader-facing-no-legacy-brand-4424.test.ts`, mas para conteúdo que só
  * existe fora do repo (`data/monthly/{ciclo}/draft.md`, `data/anual/**` —
- * gitignored, junction OneDrive). O guard estático varre uma LISTA CURADA DE
+ * gitignored, junction do Google Drive). O guard estático varre uma LISTA CURADA DE
  * ARQUIVOS DO REPO e não tem como enxergar esse conteúdo: `git grep` nunca
  * vê o que nunca foi commitado. O sintoma real (#7719): o `<title>` de
  * `retrospectiva.diar.ia.br/2607` saiu "Diar.ia | Julho 2026 — ..." — texto

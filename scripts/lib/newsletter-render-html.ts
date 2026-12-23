@@ -32,7 +32,7 @@ import {
   pickErroIntencionalReveal,
 } from "./newsletter-parse.ts";
 import { EIA_ARCHIVE_UTM, WHATSAPP_SHARE_UTM, CONVITE_AMIGO_UTM } from "./shared/utm-registry.ts"; // #4041: registry único de UTM; WHATSAPP_SHARE_UTM #4486; CONVITE_AMIGO_UTM #5794
-import { isSocialInviteParagraph, parseSocialInviteIcons, renderSocialInviteIconsHtml } from "./shared/encerramento-snippet.ts"; // #4413: convite social fixo; #10781: detecção por prefixo estável (sobrevive a versões anteriores da constante); #11483: ícones das redes
+import { isSocialInviteParagraph, parseSocialInviteIcons, renderSocialInviteIconsHtml, withRodapeLinkUtm } from "./shared/encerramento-snippet.ts"; // #4413: convite social fixo; #10781: detecção por prefixo estável (sobrevive a versões anteriores da constante); #11483: ícones das redes
 import { applyImageToolToCredits, imageCreditCaption } from "./shared/image-tool-name.ts"; // #10783
 import { resolveImageGenerator } from "./image-backends.ts"; // #16125
 import { d1HeroAlt } from "./diaria/d1-video-hero.ts"; // #10784
@@ -657,7 +657,7 @@ export function imageGeneratorCredit(effectiveGenerator?: string): string {
   return imageCreditCaption(effectiveGenerator ?? configuredImageGenerator());
 }
 
-/** `image_generator` de `platform.config.json` (default "gemini"); `null` se o
+/** `image_generator` de `platform.config.json` (default "codex"); `null` se o
  *  config estiver ilegível (o caller cai no genérico "IA"). */
 export function configuredImageGenerator(): string | null {
   try {
@@ -2386,7 +2386,7 @@ export function renderConviteAmigo(rootDir?: string, edition?: string, naked = f
  * onde entrar — ver o guard em `renderHTML`).
  */
 export function renderEncerrar(text: string, conviteAmigoHtml: string | null = null): string {
-  const lines = text.split("\n");
+  const lines = withRodapeLinkUtm(text).split("\n"); // #16329
   type Block = { type: "p" | "ul"; content: string[] };
   const blocks: Block[] = [];
   let current: Block | null = null;
@@ -2679,7 +2679,7 @@ export const DIVULGACAO_BOX_CAP = 3;
  * Rotação determinística pela DATA da edição (`editionAammdd`, sempre D+1 —
  * CLAUDE.md "Edição é sempre D+1"), sem cursor persistido em `data/`:
  * escolha deliberada — um cursor incremental em arquivo correria risco de
- * corrida entre duas máquinas com a mesma junction OneDrive rodando a mesma
+ * corrida entre duas máquinas com a mesma junction do Google Drive rodando a mesma
  * edição (ou uma re-rodada de `/diaria-edicao AAMMDD` retomando de onde
  * parou avançando o cursor 2x pro mesmo dia). Data-based é puro: a mesma
  * edição sempre produz o mesmo subconjunto, não importa quantas vezes o

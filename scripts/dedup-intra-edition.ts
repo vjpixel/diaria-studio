@@ -66,6 +66,7 @@ import { groupSameStory } from "./lib/story-grouping.ts";
 // #12128: mesma canonicalização que `groupSameStory` usa para `protectedUrls`.
 import { canonicalize } from "./lib/url-utils.ts";
 import { isOfficialLancamentoUrl } from "./lib/launch-heuristics.ts";
+import { registrableDomainFromHostname } from "./lib/registrable-domain.ts";
 // #11496: par produto+versão ("genie 4", "ios 27.2") — o mesmo sinal do MESMO
 // FATO entre edições, aplicado aqui dentro da edição.
 // #11576: o par + segundo sinal vive em lib/product-version-story.ts, junto
@@ -644,11 +645,9 @@ export const DOMAIN_ALIASES: Record<string, string> = {
  * Usado para comparar `suggested_primary_domain` do artigo RADAR com o
  * domínio da URL do destaque (Furo 2, #2548).
  *
- * Implementação simples (não usa Public Suffix List completa): pega os
- * últimos 2 segmentos do hostname (cobre .com, .net, .org, .io, .ai, etc.).
- * Casos como ".co.uk" ou ".com.br" podem divergir, mas são raros no corpus
- * de fontes oficiais de tech. Falso-negativo nesses casos é aceitável — o
- * dedup só perde um match, não gera falso-positivo.
+ * Sufixo composto (.com.br, .ia.br, .co.uk) vem da lista única de
+ * `registrable-domain.ts` (#16223): cortar nos 2 últimos labels fazia dois
+ * sites distintos sob `com.br` casarem como o mesmo domínio.
  *
  * #2580: pós-normalização, aplica `DOMAIN_ALIASES` pra reconciliar entidades
  * com multi-domínio (ex: Google com blog.google + cloud.google.com).
@@ -656,11 +655,10 @@ export const DOMAIN_ALIASES: Record<string, string> = {
 export function extractRegistrableDomain(url: string): string | null {
   try {
     const { hostname } = new URL(url);
-    const parts = hostname.toLowerCase().split(".");
-    if (parts.length < 2) return null;
-    const twoLabel = parts.slice(-2).join(".");
+    const domain = registrableDomainFromHostname(hostname.toLowerCase());
+    if (!domain.includes(".")) return null;
     // #2580: normalizar para domínio canônico quando é um alias conhecido.
-    return DOMAIN_ALIASES[twoLabel] ?? twoLabel;
+    return DOMAIN_ALIASES[domain] ?? domain;
   } catch {
     return null;
   }
@@ -686,13 +684,9 @@ function normalizeDomainForMatch(domain: string): string {
   const lower = domain.toLowerCase();
   // Verificar se é hostname com path (ex: "blog.google.com/products") — pegar só o host
   const host = lower.split("/")[0];
-  // Tentar extrair registrable domain (pega os 2 últimos labels) e aplicar alias.
-  const parts = host.split(".");
-  if (parts.length >= 2) {
-    const twoLabel = parts.slice(-2).join(".");
-    return DOMAIN_ALIASES[twoLabel] ?? twoLabel;
-  }
-  return host;
+  // Extrair o domínio registrável (#16223) e aplicar alias.
+  const registrable = registrableDomainFromHostname(host);
+  return DOMAIN_ALIASES[registrable] ?? registrable;
 }
 
 /**

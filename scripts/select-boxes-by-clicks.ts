@@ -39,7 +39,8 @@
  *   - `enabled: true` e o slot está listado em `pinned_slots` — MANUAL: o
  *     editor pinou esse slot explicitamente; o valor de
  *     `boxes_divulgacao.slot{N}` é usado tal como está, sem entrar no
- *     ranking nem na checagem de anti-repetição. Pin do editor sempre vence.
+ *     ranking. Desde o #16293 o pin NÃO escapa da anti-repetição: caixa que
+ *     saiu na edição anterior não sai, e o slot vai para a seleção automática.
  *   - `enabled: true` e o slot NÃO está em `pinned_slots` — AUTOMÁTICO: a
  *     seleção roda (critério 1: ranking por cliques; critério 2: penalidade
  *     de tendência de queda; critério 3: nunca repetir a box da edição
@@ -53,10 +54,16 @@
  *     muito nova / poucas edições no histórico —, ou todos os candidatos
  *     excluídos pela anti-repetição): CEDE pro valor JÁ CONFIGURADO em
  *     `boxes_divulgacao.slot{N}` (idêntico ao comportamento pré-#4626) —
- *     nunca quebra a stitch por falta de dado. Única exceção que esvazia o
- *     slot (#9155): o próprio fallback reprovado pelos filtros do #9104
- *     (outra audiência, mesmo evento ou mesmo arquivo de outro slot) —
+ *     nunca quebra a stitch por falta de dado. O slot sai VAZIO quando o
+ *     próprio fallback é reprovado (#9155: outra audiência, mesmo evento ou
+ *     mesmo arquivo de outro slot; #16293: saiu na edição anterior) —
  *     `mode: "fallback-ineligible"`, ver `checkFallbackEligibility`.
+ *
+ * **Regra do editor (#16293, 22/12/2026; substitui o #9217):** caixa que saiu
+ * numa edição não sai em nenhum slot da seguinte, seja qual for o modo
+ * (automática, fixada, agendada, fallback ou automação desligada). Vale o que
+ * está no `02-reviewed.md` da edição anterior, não o `box-selection.json`
+ * (`readPreviousEditionBoxes`). `boxes_fixos` não ocupam slot e ficam de fora.
  *
  * Uso standalone (debug/inspeção — a integração real acontece via import de
  * `resolveBoxesForEdition` por `scripts/stitch-newsletter.ts`):
@@ -86,6 +93,8 @@ import {
   DEFAULT_LAST_N,
   extractEditionBoxUsages,
   findPostForEdition,
+  formatAllZeroClicksWarning, // #16309
+  readEditionBroadcastRef, // #16309
   isPostNeverEnriched, // #5153
   loadSnippets,
   loadUnifiedPostsCache, // #6185 — cache Beehiiv + Kit, fail-soft nos dois lados
@@ -96,14 +105,33 @@ import {
 } from "./box-click-report.ts";
 import { DEFAULT_KIT_BROADCASTS_DIR } from "./lib/shared/edition-cache-reader.ts";
 import { DEFAULT_SNIPPET_AUDIENCE, aammddToIsoDate, evaluateSnippetExpiry } from "./lib/shared/snippet-header.ts";
-import { isRetrospectivaBoxBlockedForEdition } from "./lib/shared/retrospectiva-box-window.ts"; // #16106
+import { isRetrospectivaBoxBlockedForEdition, RETROSPECTIVA_BOX_FILENAME } from "./lib/shared/retrospectiva-box-window.ts"; // #16106
+import {
+  formatLivroBoxWarnings,
+  loadCuratedBooks,
+  parseRodizioLivrosConfig,
+  pickRodizioBook,
+  readLivroHistory,
+  scanLivroBoxes,
+  type LivroBoxInventory,
+} from "./lib/diaria/livro-rodizio.ts"; // #16243
 import { NON_BOX_SNIPPET_FILES, isNonBoxSnippet } from "./lib/shared/non-box-snippets.ts"; // #10832, #12202
+import { isSnippetEligibleForDiaria, readPreviousEditionBoxes, reviewedMdReader } from "./lib/box-usage.ts"; // #16293
+export {
+  isSnippetEligibleForDiaria,
+  ALL_BOX_SLOTS,
+  readPreviousEditionBoxes,
+  findPreviousEditionSnippets,
+  reviewedMdReader,
+  type PreviousEditionBoxes,
+} from "./lib/box-usage.ts"; // #16293: movidos para lib/
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const EDITIONS_DIR = resolve(ROOT, "data/editions");
 const POSTS_DIR = resolve(ROOT, "data/beehiiv-cache/posts");
 const SNIPPETS_DIR = resolve(ROOT, "data/snippets"); // #5227: migrado de context/snippets/
 const CONFIG_PATH = resolve(ROOT, "platform.config.json");
+const BOOKS_PATH = resolve(ROOT, "seed/books/livros-ia.json");
 
 /** #4626: só slot 1/2 entram na rotação automática — ver docstring do módulo
  * pro porquê do slot 0 ficar de fora. **#6748: slot 3 removido da rotação**
@@ -118,19 +146,6 @@ function avg(nums: number[]): number {
 }
 
 // ── Audiência (#9104) ───────────────────────────────────────────────────────
-
-/**
- * #9104: `true` quando o snippet é caixa da DIÁRIA — só essas entram no
- * ranking/seleção automática. Caixa de outra audiência (Clarice, Brevo…)
- * carrega UTM próprio de atribuição de vendas por canal; escolhê-la pra
- * diária quebra essa atribuição (achado 260930: `clarice-imersao1010.md`,
- * `utm_source=clarice`, escolhida pro slot 2). Audiência ausente (fixture
- * literal antiga) = diária, mesmo default de `resolveSnippetAudience`.
- */
-export function isSnippetEligibleForDiaria(snippet: SnippetInfo): boolean {
-  if (isNonBoxSnippet(snippet.file, snippet)) return false;
-  return (snippet.audience ?? DEFAULT_SNIPPET_AUDIENCE) === DEFAULT_SNIPPET_AUDIENCE;
-}
 
 /**
  * #10832: snippets em `data/snippets/` que NUNCA saem como box de divulgação,
@@ -304,35 +319,6 @@ export function scoreBox(history: SnippetHistory, recentWindow = 3, priorWindow 
   };
 }
 
-// ── Anti-repetição (critério 3) ─────────────────────────────────────────────
-
-/**
- * #4626 critério 3: acha a 1ª edição LEGÍVEL (tem `02-reviewed.md`) na lista,
- * excluindo `currentAammdd` (a própria edição em curso, que normalmente ainda
- * não tem `02-reviewed.md` neste ponto do Stage 2, mas é excluída
- * explicitamente por segurança) — e devolve o conjunto de arquivos de
- * snippet usados nos slots de rotação dessa edição. Esse é o conjunto que
- * NUNCA pode ser escolhido automaticamente pra esta edição, seja qual for o
- * slot (a regra da issue é "nenhuma box da edição anterior", não "nenhuma
- * box no MESMO slot da edição anterior").
- */
-export function findPreviousEditionSnippets(
-  currentAammdd: string,
-  aammddListNewestFirst: string[],
-  readReviewedMd: (aammdd: string) => string | null,
-  snippets: SnippetInfo[],
-  rotationSlots: ReadonlySet<BoxSlot> = ROTATION_SLOTS,
-): Set<string> {
-  for (const aammdd of aammddListNewestFirst) {
-    if (aammdd === currentAammdd) continue;
-    const md = readReviewedMd(aammdd);
-    if (!md) continue;
-    const usages = extractEditionBoxUsages(md, snippets).filter((u) => rotationSlots.has(u.slot) && u.snippet);
-    return new Set(usages.map((u) => u.snippet!.file));
-  }
-  return new Set();
-}
-
 // ── Seleção por slot ────────────────────────────────────────────────────────
 
 export type SlotNumber = 1 | 2 | 3;
@@ -449,6 +435,9 @@ export interface BoxesDivulgacaoAutoConfig {
   lastN: number;
   /** #14334 — ausente = nenhum pin com janela. */
   scheduledPins?: readonly ScheduledBoxPin[];
+  /** #16243 — rodízio de livros no slot 2; ausente = desligado. Só vale com
+   * pelo menos `minBoxes` livros da curadoria com box válido. */
+  rodizioLivros?: { minBoxes: number };
 }
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -549,7 +538,14 @@ export function loadBoxesDivulgacaoAutoConfig(configPath: string = CONFIG_PATH):
     const priorWindow = Number.isFinite(cfg.prior_window) && cfg.prior_window > 0 ? cfg.prior_window : 3;
     const lastN = Number.isFinite(cfg.last_n) && cfg.last_n > 0 ? cfg.last_n : DEFAULT_LAST_N;
     const scheduledPins = parseScheduledPins(cfg.scheduled_pins);
-    return { enabled: cfg.enabled === true, pinnedSlots, recentWindow, priorWindow, lastN, scheduledPins };
+    const rodizio = parseRodizioLivrosConfig(cfg.rodizio_livros);
+    if (rodizio === "invalid") {
+      process.stderr.write(
+        `[select-boxes-by-clicks] warn — rodizio_livros sem min_boxes inteiro > 0; rodízio de livros desligado (#16243)\n`,
+      );
+    }
+    const rodizioLivros = rodizio === "invalid" || rodizio === null ? undefined : rodizio;
+    return { enabled: cfg.enabled === true, pinnedSlots, recentWindow, priorWindow, lastN, scheduledPins, rodizioLivros };
   } catch {
     return DEFAULT_AUTO_CONFIG;
   }
@@ -581,14 +577,25 @@ export interface SlotSelectionRecord {
    * `scheduled-pin` (#14334): ocupado por um pin com janela de datas
    * (`boxes_divulgacao_auto.scheduled_pins`) — o arquivo NÃO vem de
    * `boxes_divulgacao.slotN`, então não é drift de config. */
-  mode: "disabled" | "pinned" | "auto" | "fallback-no-candidates" | "fallback-ineligible" | "manual" | "scheduled-pin";
+  mode:
+    | "disabled"
+    | "pinned"
+    | "auto"
+    | "fallback-no-candidates"
+    | "fallback-ineligible"
+    | "manual"
+    | "scheduled-pin"
+    /** #16243: slot 2 preenchido pelo rodízio de livros (`file: null` = nenhum livro elegível). */
+    | "rodizio-livros"
+    /** #16243: slot 1 recebendo a Retrospectiva pinada no slot 2, que é do rodízio. */
+    | "retrospectiva-slot1";
   file: string | null;
   /** #9155: só em `mode: "fallback-ineligible"` — o arquivo de
    * `boxes_divulgacao.slotN` que seria usado como fallback e foi recusado
    * (o slot sai VAZIO, `file: null`), e o motivo da recusa. #10174: também
-   * em `auto` (pin vencido substituído pela seleção automática) e em
-   * `disabled` (automação desligada, caixa vencida → slot vazio), sempre com
-   * `rejectReason: "expirado"`. */
+   * em `auto` (pin vencido ou repetido substituído pela seleção automática) e
+   * em `disabled` (automação desligada → slot vazio), com `rejectReason`
+   * `"expirado"` ou `"repetida"` (#16293). */
   rejectedFile?: string;
   rejectReason?: FallbackRejectReason;
   nome: string | null;
@@ -597,11 +604,22 @@ export interface SlotSelectionRecord {
   editionsAppeared: number | null;
   /** #6031: indica se o snippet selecionado é sazonal (oferta de alta pull). */
   seasonal: boolean | null;
+  /** #16293: pins que saíram desta edição por repetirem a anterior (resumo do
+   * gate 4). O do slot 0, que não tem registro próprio, vai no 1º registro. */
+  replacedPins?: ReplacedPin[];
+}
+
+export interface ReplacedPin {
+  slot: 0 | 1 | 2;
+  file: string;
+  kind: "fixo" | "agendado";
+  reason: "repetida";
 }
 
 /** #9155: por que o arquivo de fallback de um slot foi recusado. #10174:
- * `expirado` — `expires:` do header anterior à data da edição. */
-export type FallbackRejectReason = "audiencia" | "duplicado" | "evento" | "expirado";
+ * `expirado` — `expires:` do header anterior à data da edição. #16293:
+ * `repetida` — a caixa (ou o evento dela) saiu na edição anterior. */
+export type FallbackRejectReason = "audiencia" | "duplicado" | "evento" | "expirado" | "repetida";
 
 /**
  * #10174: `true` se o snippet `file` declara `expires:` anterior à data da
@@ -633,6 +651,8 @@ export function isSnippetExpiredForEdition(
  * - `duplicado`: o mesmo arquivo já ocupa outro slot desta edição.
  * - `evento`: compartilha chave de evento com um arquivo já atribuído.
  * - `expirado` (#10174): `expires:` anterior à data da edição (`editionIsoDate`).
+ * - `repetida` (#16293): o arquivo saiu na edição anterior, ou compartilha
+ *   chave de evento com uma caixa que saiu nela.
  *
  * Arquivo que não existe em `snippets` (config apontando pra nome ausente,
  * fixture) não é julgado por audiência/evento — sem dado pra decidir, segue
@@ -644,12 +664,16 @@ export function checkFallbackEligibility(opts: {
   assignedFiles: ReadonlySet<string>;
   /** #10174: data da edição (`AAAA-MM-DD`); ausente = sem checagem de validade. */
   editionIsoDate?: string | null;
+  /** #16293: caixas que saíram na edição anterior. */
+  previousFiles?: ReadonlySet<string>;
+  previousEventKeys?: ReadonlySet<string>;
 }): FallbackRejectReason | null {
   const snippet = opts.snippetByFile.get(opts.file);
   if (isSnippetExpiredForEdition(opts.file, opts.snippetByFile, opts.editionIsoDate ?? null)) return "expirado";
   if (snippet && !isSnippetEligibleForDiaria(snippet)) return "audiencia";
-  if (opts.assignedFiles.has(opts.file)) return "duplicado";
   const keys = snippet?.eventKeys ?? [];
+  if (opts.previousFiles?.has(opts.file) || keys.some((k) => opts.previousEventKeys?.has(k))) return "repetida";
+  if (opts.assignedFiles.has(opts.file)) return "duplicado";
   if (keys.length > 0) {
     for (const other of opts.assignedFiles) {
       const otherKeys = opts.snippetByFile.get(other)?.eventKeys ?? [];
@@ -669,6 +693,8 @@ export interface ResolveBoxesOpts {
    * (ausente vira `[]`). Só usado quando a automação está `enabled`. */
   kitBroadcastsDir?: string;
   snippetsDir?: string;
+  /** #16243 — curadoria de livros (default `seed/books/livros-ia.json`). */
+  booksPath?: string;
   /**
    * #9175 — nº de destaques da edição (2 ou 3). O slot 2 só é renderizado
    * com D3 (`stitchNewsletter`), então numa edição de 2 destaques ele é
@@ -700,11 +726,10 @@ const SLOT_KEY: Record<SlotNumber, "slot1" | "slot2" | "slot3"> = { 1: "slot1", 
  * valor já configurado — o pior caso é idêntico ao comportamento pré-#4626,
  * nunca uma stitch quebrada ou um slot vazio por falta de dado. #9155: o
  * slot só sai vazio quando o próprio fallback é inelegível (audiência /
- * evento / duplicado). Anti-repetição entre edições NÃO se aplica ao
- * fallback, de propósito: o fallback `boxes_divulgacao.slotN` PODE repetir a
- * caixa (ou o evento) da edição anterior — decisão do editor, #9217 (briefing
- * overnight 260930b). Preferível a sair com o slot vazio; travado por teste
- * em `test/select-boxes-by-clicks.test.ts` (bloco #9217).
+ * evento / duplicado / repetida). #16293: caixa da edição anterior não sai em
+ * nenhum modo; o evento repetido barra candidato automático (#9131) e
+ * fallback, nunca um pin (o rodízio #15184 alternava duas caixas do mesmo
+ * evento por `scheduled_pins`).
  */
 export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResult {
   const autoCfg = opts.autoCfg ?? loadBoxesDivulgacaoAutoConfig();
@@ -748,6 +773,38 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
       `[select-boxes-by-clicks] warn — ${where}: \`${file}\` expirou (expires: ${exp}, edição ${editionIsoDate}); ${then} (#10174)\n`,
     );
   };
+  // #16293: caixas que saíram na edição anterior — nenhum modo as repete.
+  const editionsDir = opts.editionsDir ?? EDITIONS_DIR;
+  const dirsByAammdd = enumerateEditionDirs(editionsDir);
+  const readReviewedMd = reviewedMdReader(dirsByAammdd);
+  const previous = readPreviousEditionBoxes(opts.aammdd, [...dirsByAammdd.keys()], readReviewedMd, snippets);
+  const previousFiles = previous.files;
+  if (previous.aammdd || previous.skipped.length > 0) {
+    const skipped = previous.skipped.length > 0 ? `; puladas por falta de 02-reviewed.md: ${previous.skipped.join(", ")}` : "";
+    process.stderr.write(
+      `[select-boxes-by-clicks] ${skipped ? "warn" : "info"} — anti-repetição comparada com a edição ${previous.aammdd ?? "(nenhuma)"}${skipped} (#16293)\n`,
+    );
+  }
+  if (previous.unmatchedSlots.length > 0) {
+    process.stderr.write(
+      `[select-boxes-by-clicks] warn — edição anterior (${previous.aammdd}): box do slot ${previous.unmatchedSlots.join(", ")} não corresponde a nenhum snippet; a anti-repetição não o alcança (#16293)\n`,
+    );
+  }
+  const eventKeysByFile = new Map(snippets.map((sn) => [sn.file, sn.eventKeys ?? []]));
+  // #9131: anti-repetição entre edições também por EVENTO, não só por arquivo.
+  const previousEventKeys = new Set<string>();
+  for (const f of previousFiles) for (const k of eventKeysByFile.get(f) ?? []) previousEventKeys.add(k);
+  const isRepeated = (file: string | null | undefined): boolean => !!file && previousFiles.has(file);
+  /** Vencida ou repetida: não sai em nenhum slot desta edição. */
+  const isBlocked = (file: string | null | undefined): boolean => isExpired(file) || isRepeated(file);
+  const warnBlocked = (where: string, file: string, then: string): void => {
+    if (isExpired(file)) return warnExpired(where, file, then);
+    process.stderr.write(
+      `[select-boxes-by-clicks] warn — ${where}: \`${file}\` saiu na edição anterior (${previous.aammdd}); ${then} (#16293)\n`,
+    );
+  };
+  const rejectReasonOf = (file: string): "expirado" | "repetida" => (isExpired(file) ? "expirado" : "repetida");
+
   // #14334: pins com janela de datas. Na janela, o slot recebe o arquivo do
   // pin (só em memória, como todo o resolver) e passa a ser tratado como
   // pinado; `exclude_files` some dos outros slots. Fora da janela, nada muda.
@@ -757,23 +814,80 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   let slot0Pin = scheduledAll.get(0) ?? null;
   const scheduledBySlot = new Map<1 | 2, ScheduledBoxPin>();
   for (const [s, p] of scheduledAll) if (s !== 0) scheduledBySlot.set(s, p);
+  // #16312: `exclude_files` vale em toda a janela, mesmo quando a caixa do pin
+  // não sai (vencida, repetida ou slot inativo).
+  const scheduledExclude = new Set<string>([...scheduledAll.values()].flatMap((p) => p.excludeFiles));
   for (const [slot, pin] of [...scheduledBySlot]) {
     if (!activeSlots.includes(slot)) {
       process.stderr.write(
-        `[select-boxes-by-clicks] warn — scheduled_pins: slot ${slot} inativo nesta edição (sem D3); \`${pin.file}\` não sai (#14334)\n`,
+        `[select-boxes-by-clicks] warn — scheduled_pins: slot ${slot} inativo nesta edição (sem D3); \`${pin.file}\` não sai (#14334); o exclude_files dele segue valendo (#16312)\n`,
       );
       scheduledBySlot.delete(slot);
       continue;
     }
-    if (isExpired(pin.file)) {
-      // Janela do config mais longa que o `expires:` da caixa: a caixa vencida
-      // nunca sai (#10174); o slot segue o caminho normal.
-      warnExpired(`slot ${slot} (scheduled_pins)`, pin.file, "pin com janela ignorado nesta edição");
+    if (isBlocked(pin.file)) {
+      // Janela do config mais longa que o `expires:` da caixa (#10174), ou
+      // dias seguidos para a mesma caixa (#16293): o slot segue o caminho normal.
+      warnBlocked(`slot ${slot} (scheduled_pins)`, pin.file, "pin com janela ignorado nesta edição");
       scheduledBySlot.delete(slot);
       continue;
     }
     effective[SLOT_KEY[slot]] = pin.file;
   }
+  // #16243: rodízio de livros. Abaixo do mínimo (ou sem config) nada muda —
+  // só o aviso. Ativo, o slot 2 é dos livros (pin com janela ainda vence) e a
+  // Retrospectiva pinada ali passa para o slot 1 enquanto estiver na janela.
+  let livros: LivroBoxInventory | null = null;
+  const rodizioCfg = autoCfg.enabled ? autoCfg.rodizioLivros : undefined;
+  if (rodizioCfg) {
+    try {
+      const inventory = scanLivroBoxes({
+        snippetsDir: opts.snippetsDir ?? SNIPPETS_DIR,
+        books: loadCuratedBooks(opts.booksPath ?? BOOKS_PATH),
+        editionIsoDate,
+      });
+      for (const line of formatLivroBoxWarnings(inventory, rodizioCfg.minBoxes)) {
+        process.stderr.write(`[select-boxes-by-clicks] warn — ${line} (#16243)\n`);
+      }
+      if (inventory.validByBook.size >= rodizioCfg.minBoxes) livros = inventory;
+    } catch (e) {
+      process.stderr.write(
+        `[select-boxes-by-clicks] warn — curadoria de livros ilegível, rodízio inativo: ${(e as Error).message} (#16243)\n`,
+      );
+    }
+  }
+  const isRodizio = (s: 1 | 2): boolean => livros !== null && s === 2 && hasSlot2 && !scheduledBySlot.has(2);
+  let retrospectivaNoSlot1 = false;
+  if (livros) {
+    const pinnedSlot2 = autoCfg.pinnedSlots.has(2) ? (opts.boxesCfg.slot2 ?? null) : null;
+    if (isRodizio(2)) effective.slot2 = null;
+    if (pinnedSlot2 === RETROSPECTIVA_BOX_FILENAME) {
+      // Com pin com janela no slot 2 a Retrospectiva também não fica ali.
+      // Pin com janela que já a usa (ex.: no próprio slot 2): ela sai só ali.
+      const jaPinada = [...scheduledBySlot.values()].some((p) => p.file === pinnedSlot2);
+      // #16293: saiu na edição anterior → não muda para o slot 1 (alterna).
+      if (!jaPinada && isRepeated(pinnedSlot2)) {
+        warnBlocked("Retrospectiva", pinnedSlot2, "fica fora desta edição");
+      }
+      if (!jaPinada && !isBlocked(pinnedSlot2) && effective.slot0 !== pinnedSlot2) {
+        const slot1Fixed = scheduledBySlot.has(1) || (autoCfg.pinnedSlots.has(1) && !!effective.slot1 && !isBlocked(effective.slot1));
+        const excluded = scheduledExclude.has(pinnedSlot2);
+        if (slot1Fixed || excluded) {
+          process.stderr.write(
+            `[select-boxes-by-clicks] warn — Retrospectiva fora desta edição: o slot 2 é do rodízio de livros e ${slot1Fixed ? "o slot 1 já tem caixa fixa" : "um pin com janela a exclui"} (#16243)\n`,
+          );
+        } else {
+          effective.slot1 = pinnedSlot2;
+          retrospectivaNoSlot1 = true;
+        }
+      }
+    } else if (pinnedSlot2 && isRodizio(2)) {
+      process.stderr.write(
+        `[select-boxes-by-clicks] warn — slot 2: pin manual de \`${pinnedSlot2}\` ignorado, o slot é do rodízio de livros (use scheduled_pins para um dia específico) (#16243)\n`,
+      );
+    }
+  }
+
   // #15184: pin com janela no slot 0. Cede (slot 0 fica como no config) quando
   // a caixa venceu ou quando a MESMA caixa já ocupa um slot fixo desta edição
   // (pin com janela, `pinned_slots`, ou qualquer slot com a auto-seleção
@@ -784,10 +898,11 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     const fixedFiles = new Set<string>();
     for (const s of activeSlots) {
       const f = effective[SLOT_KEY[s]];
-      if (f && (scheduledBySlot.has(s) || !autoCfg.enabled || autoCfg.pinnedSlots.has(s))) fixedFiles.add(f);
+      const pinned = autoCfg.pinnedSlots.has(s) || (s === 1 && retrospectivaNoSlot1);
+      if (f && (scheduledBySlot.has(s) || !autoCfg.enabled || pinned)) fixedFiles.add(f);
     }
-    if (isExpired(slot0Pin.file)) {
-      warnExpired("slot 0 (scheduled_pins)", slot0Pin.file, "pin com janela ignorado nesta edição");
+    if (isBlocked(slot0Pin.file)) {
+      warnBlocked("slot 0 (scheduled_pins)", slot0Pin.file, "pin com janela ignorado nesta edição");
       slot0Pin = null;
     } else if (fixedFiles.has(slot0Pin.file)) {
       process.stderr.write(
@@ -800,9 +915,6 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     }
   }
 
-  const scheduledExclude = new Set<string>();
-  for (const pin of scheduledBySlot.values()) for (const f of pin.excludeFiles) scheduledExclude.add(f);
-  if (slot0Pin) for (const f of slot0Pin.excludeFiles) scheduledExclude.add(f);
   const isScheduled = (s: 1 | 2): boolean => scheduledBySlot.has(s);
   const scheduledRecord = (slot: 1 | 2): SlotSelectionRecord => ({
     slot,
@@ -817,8 +929,8 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
 
   // Slot 0 fica fora da rotação (#4274), mas uma caixa vencida ali anunciaria
   // o mesmo evento passado — sai vazio.
-  if (isExpired(effective.slot0)) {
-    warnExpired("slot 0", effective.slot0!, "slot fica vazio nesta edição");
+  if (isBlocked(effective.slot0)) {
+    warnBlocked("slot 0", effective.slot0!, "slot fica vazio nesta edição");
     effective.slot0 = null;
   }
   if (effective.slot0 && scheduledExclude.has(effective.slot0)) {
@@ -850,6 +962,32 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     seasonal: null,
   };
 
+  // #16293: pins trocados por repetição, para o resumo do gate 4. Vencida é
+  // outro motivo e não entra.
+  const replacedPins: ReplacedPin[] = [];
+  for (const slot of [0, ...activeSlots] as const) {
+    const scheduled = scheduledAll.get(slot)?.file;
+    const configured = slot === 0 ? opts.boxesCfg.slot0 : opts.boxesCfg[SLOT_KEY[slot]];
+    // Slot fixo: o 0, um pinado, ou qualquer um sem automação. No rodízio
+    // (#16243) o pin do slot 2 só vale para a Retrospectiva.
+    const isFixed =
+      slot === 0 || !autoCfg.enabled ||
+      (autoCfg.pinnedSlots.has(slot) && (livros === null || slot !== 2 || configured === RETROSPECTIVA_BOX_FILENAME));
+    const check = (file: string | null | undefined, kind: ReplacedPin["kind"]) => {
+      if (file && isRepeated(file) && !isExpired(file)) replacedPins.push({ slot, file, kind, reason: "repetida" });
+    };
+    check(scheduled, "agendado");
+    // Pin agendado válido já ocupa o slot: o fixo não saiu por repetição.
+    if (isFixed && (!scheduled || isBlocked(scheduled))) check(configured, "fixo");
+  }
+  const withReplacedPins = (records: SlotSelectionRecord[]): SlotSelectionRecord[] => {
+    for (const pin of replacedPins) {
+      const record = records.find((r) => r.slot === pin.slot) ?? records[0];
+      (record.replacedPins ??= []).push(pin);
+    }
+    return records;
+  };
+
   if (!autoCfg.enabled) {
     const selection: SlotSelectionRecord[] = activeSlots.map((slot) => {
       if (isScheduled(slot)) return scheduledRecord(slot);
@@ -874,16 +1012,16 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
           seasonal: null,
         };
       }
-      if (isExpired(configured)) {
-        // #10174: sem automação não há candidato pra cobrir — slot vazio.
-        warnExpired(`slot ${slot}`, configured!, "slot fica vazio nesta edição (auto-seleção desligada)");
+      if (isBlocked(configured)) {
+        // #10174/#16293: sem automação não há candidato pra cobrir — slot vazio.
+        warnBlocked(`slot ${slot}`, configured!, "slot fica vazio nesta edição (auto-seleção desligada)");
         effective[SLOT_KEY[slot]] = null;
         return {
           slot,
           mode: "disabled" as const,
           file: null,
           rejectedFile: configured!,
-          rejectReason: "expirado" as const,
+          rejectReason: rejectReasonOf(configured!),
           nome: null,
           score: null,
           trend: null,
@@ -904,27 +1042,13 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
       };
     });
     selection.push(...inactiveSlotRecords, slot3Disabled);
-    return { effective, selection };
+    return { effective, selection: withReplacedPins(selection) };
   }
 
-  const editionsDir = opts.editionsDir ?? EDITIONS_DIR;
   const postsDir = opts.postsDir ?? POSTS_DIR;
   const kitDir = opts.kitBroadcastsDir ?? DEFAULT_KIT_BROADCASTS_DIR;
   const posts = loadUnifiedPostsCache(postsDir, kitDir);
-  const dirsByAammdd = enumerateEditionDirs(editionsDir);
   const aammddList = listEditions(editionsDir).slice(0, autoCfg.lastN);
-
-  const readReviewedMd = (aammdd: string): string | null => {
-    const dir = dirsByAammdd.get(aammdd);
-    if (!dir) return null;
-    const path = join(dir, "02-reviewed.md");
-    if (!existsSync(path)) return null;
-    try {
-      return readFileSync(path, "utf8");
-    } catch {
-      return null;
-    }
-  };
 
   // #9104: só caixas da diária entram no ranking. Filtrar ANTES do match de
   // histórico (e não só no ranking) também corrige a atribuição ENTRE
@@ -939,14 +1063,14 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     aammddList,
     readReviewedMd,
     snippets: diariaSnippets,
-    findPost: (aammdd) => findPostForEdition(aammdd, posts),
+    findPost: (aammdd) => findPostForEdition(aammdd, posts, readEditionBroadcastRef(dirsByAammdd.get(aammdd))),
   });
-  // #10174: caixa vencida sai do ranking (o histórico de cliques dela segue
-  // contando pra anti-repetição — `previousSnippets` abaixo não é filtrado).
+  // #10174: caixa vencida sai do ranking.
   const ranked = [...history.values()]
     .map((h) => scoreBox(h, autoCfg.recentWindow, autoCfg.priorWindow))
     .filter((r) => !isExpired(r.file));
-  const previousSnippets = findPreviousEditionSnippets(opts.aammdd, aammddList, readReviewedMd, diariaSnippets);
+  const zeroWarning = formatAllZeroClicksWarning(ranked.map((r) => r.avgUniqueVerifiedClicks));
+  if (zeroWarning) process.stderr.write(`[select-boxes-by-clicks] warn — ${zeroWarning}\n`);
 
   // #6748: slot 3 fora de `activeSlots` em TODOS os arrays abaixo — nunca
   // entra em `slotsToAuto` (não é ranqueado/escolhido), nunca é elegível a
@@ -954,7 +1078,8 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   // registros fixos `inactiveSlotRecords`/`slot3Disabled` (adicionados no
   // fim). #9175: `activeSlots` é [1, 2], ou só [1] em edição sem D3.
   //
-  // #10174: slot pinado cuja caixa VENCEU deixa de ser pinado nesta edição —
+  // #10174/#16293: slot pinado cuja caixa VENCEU ou SAIU na edição anterior
+  // deixa de ser pinado nesta edição —
   // entra na seleção automática como qualquer slot não pinado (e, sem
   // candidato, cai no fallback, que é o próprio arquivo vencido e por isso
   // recusado → slot vazio). Premissa conservadora registrada no PR: nunca
@@ -962,12 +1087,16 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   // #14334: slot com pin de janela ativo conta como pinado (o arquivo já foi
   // validado contra `expires:` acima).
   const isPinnedActive = (s: 1 | 2): boolean =>
-    isScheduled(s) || (autoCfg.pinnedSlots.has(s) && !isExpired(effective[SLOT_KEY[s]]));
-  const expiredPins = new Map<1 | 2, string>();
+    isScheduled(s) ||
+    (s === 1 && retrospectivaNoSlot1) ||
+    (!isRodizio(s) && autoCfg.pinnedSlots.has(s) && !isBlocked(effective[SLOT_KEY[s]]));
+  const droppedPins = new Map<1 | 2, string>();
   for (const s of activeSlots) {
-    if (!isScheduled(s) && autoCfg.pinnedSlots.has(s) && isExpired(effective[SLOT_KEY[s]])) expiredPins.set(s, effective[SLOT_KEY[s]]!);
+    if (!isScheduled(s) && !isRodizio(s) && autoCfg.pinnedSlots.has(s) && isBlocked(effective[SLOT_KEY[s]])) {
+      droppedPins.set(s, effective[SLOT_KEY[s]]!);
+    }
   }
-  const slotsToAuto = activeSlots.filter((s) => !isPinnedActive(s));
+  const slotsToAuto = activeSlots.filter((s) => !isPinnedActive(s) && !isRodizio(s));
   const alreadyAssignedFiles = new Set<string>();
   for (const s of activeSlots) {
     if (isPinnedActive(s) && effective[SLOT_KEY[s]]) {
@@ -976,16 +1105,11 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   }
   if (effective.slot0) alreadyAssignedFiles.add(effective.slot0);
 
-  // #9104: mapa sobre TODOS os snippets (não só os da diária) — um slot
-  // pinado/slot0 com caixa de outra audiência ainda bloqueia o evento dela.
-  const eventKeysByFile = new Map(snippets.map((sn) => [sn.file, sn.eventKeys ?? []]));
-  // #9131: anti-repetição entre edições também por EVENTO, não só por arquivo.
-  const previousEventKeys = new Set<string>();
-  for (const f of previousSnippets) for (const k of eventKeysByFile.get(f) ?? []) previousEventKeys.add(k);
   const picks = selectBoxesForSlots({
     ranked,
     slotsToFill: slotsToAuto,
-    excludeFiles: scheduledExclude.size > 0 ? new Set([...previousSnippets, ...scheduledExclude]) : previousSnippets,
+    // #16243: com o rodízio ativo, box de livro só entra pelo slot 2.
+    excludeFiles: new Set([...previousFiles, ...scheduledExclude, ...(livros?.bookIdByFile.keys() ?? [])]),
     alreadyAssignedFiles,
     eventKeysByFile,
     excludeEventKeys: previousEventKeys,
@@ -1000,6 +1124,43 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
 
   const selection: SlotSelectionRecord[] = [];
   for (const slot of activeSlots) {
+    if (livros && isRodizio(slot)) {
+      // Roda depois do slot 1, então `assignedForFallback` já tem a caixa dele.
+      const { lastSeen, unreadable } = readLivroHistory({
+        editionsDir,
+        currentAammdd: opts.aammdd,
+        bookIdByFile: livros.bookIdByFile,
+      });
+      if (unreadable.length > 0) {
+        process.stderr.write(
+          `[select-boxes-by-clicks] warn — box-selection.json ilegível em ${unreadable.join(", ")}; histórico do rodízio incompleto (#16243)\n`,
+        );
+      }
+      const chosen = pickRodizioBook({
+        inventory: livros,
+        lastSeen,
+        isEligible: (file) =>
+          !scheduledExclude.has(file) &&
+          checkFallbackEligibility({
+            file, snippetByFile, assignedFiles: assignedForFallback, editionIsoDate, previousFiles, previousEventKeys,
+          }) === null,
+      });
+      if (!chosen) {
+        process.stderr.write(`[select-boxes-by-clicks] warn — slot 2: nenhum box de livro elegível; slot fica vazio (#16243)\n`);
+      }
+      effective.slot2 = chosen?.file ?? null;
+      selection.push({
+        slot,
+        mode: "rodizio-livros",
+        file: chosen?.file ?? null,
+        nome: chosen?.book.title ?? null,
+        score: null,
+        trend: null,
+        editionsAppeared: null,
+        seasonal: snippetByFile.get(chosen?.file ?? "")?.seasonal ?? null,
+      });
+      continue;
+    }
     if (isScheduled(slot)) {
       selection.push(scheduledRecord(slot));
       continue;
@@ -1008,7 +1169,7 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
       const snippet = snippetByFile.get(effective[SLOT_KEY[slot]] ?? "");
       selection.push({
         slot,
-        mode: "pinned",
+        mode: slot === 1 && retrospectivaNoSlot1 ? "retrospectiva-slot1" : "pinned",
         file: effective[SLOT_KEY[slot]],
         nome: null,
         score: null,
@@ -1019,16 +1180,16 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
       continue;
     }
     const pick = pickBySlot.get(slot);
-    const expiredPin = expiredPins.get(slot);
+    const droppedPin = droppedPins.get(slot);
     if (pick && pick.file) {
-      if (expiredPin) warnExpired(`slot ${slot} (pinado)`, expiredPin, `substituída pela seleção automática (\`${pick.file}\`)`);
+      if (droppedPin) warnBlocked(`slot ${slot} (pinado)`, droppedPin, `substituída pela seleção automática (\`${pick.file}\`)`);
       effective[SLOT_KEY[slot]] = pick.file;
       const snippet = snippetByFile.get(pick.file);
       selection.push({
         slot,
         mode: "auto",
         file: pick.file,
-        ...(expiredPin ? { rejectedFile: expiredPin, rejectReason: "expirado" as const } : {}),
+        ...(droppedPin ? { rejectedFile: droppedPin, rejectReason: rejectReasonOf(droppedPin) } : {}),
         nome: pick.nome,
         score: pick.score,
         trend: pick.trend,
@@ -1042,13 +1203,15 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
       const rejectReason = fallbackFile
         ? scheduledExclude.has(fallbackFile)
           ? ("evento" as const)
-          : checkFallbackEligibility({ file: fallbackFile, snippetByFile, assignedFiles: assignedForFallback, editionIsoDate })
+          : checkFallbackEligibility({
+              file: fallbackFile, snippetByFile, assignedFiles: assignedForFallback, editionIsoDate, previousFiles, previousEventKeys,
+            })
         : null;
       if (fallbackFile && rejectReason) {
         // #9155: slot sai VAZIO em vez de usar um fallback que o #9104 barraria.
         effective[SLOT_KEY[slot]] = null;
         if (rejectReason === "expirado") {
-          warnExpired(`slot ${slot}${expiredPin ? " (pinado)" : ""}`, fallbackFile, "sem candidato automático, slot fica vazio nesta edição");
+          warnExpired(`slot ${slot}${droppedPin ? " (pinado)" : ""}`, fallbackFile, "sem candidato automático, slot fica vazio nesta edição");
         } else {
           process.stderr.write(
             `[select-boxes-by-clicks] warn — slot ${slot}: fallback \`${fallbackFile}\` recusado (${rejectReason}); slot fica vazio nesta edição (#9155)\n`,
@@ -1084,7 +1247,7 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   }
 
   selection.push(...inactiveSlotRecords, slot3Disabled);
-  return { effective, selection };
+  return { effective, selection: withReplacedPins(selection) };
 }
 
 // ── CLI (debug/inspeção standalone) ─────────────────────────────────────────

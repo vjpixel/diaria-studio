@@ -47,7 +47,7 @@
  * (Kit via `resolveKitConfig`, APOIA_SE_API_KEY/APOIA_SE_API_SECRET/APOIA_SE_CAMPAIGN)
  * + `data/.credentials.json` com o scope `gmail.send` (mesmo requisito de
  * `clarice-guardrail-alarm.ts`/`cursos-error-alarm.ts`) + o junction `data/`
- * (OneDrive) pra `contacts.jsonl` e o cache apoia.se.
+ * (Google Drive) pra `contacts.jsonl` e o cache apoia.se.
  *
  * Estado (idempotência): `data/apoios-diff-alarm-state.json`.
  */

@@ -14,7 +14,7 @@
  * `session_id` no path — exatamente como o `plan.json` do develop era antes
  * do #6265. A diferença que faz o caso do overnight **mais grave**, não
  * menos: ele roda DESASSISTIDO. Uma 2ª máquina que rode `/diaria-overnight`
- * no mesmo dia (`data/` é o MESMO OneDrive entre máquinas, ver CLAUDE.md §
+ * no mesmo dia (`data/` é o MESMO Google Drive entre máquinas, ver CLAUDE.md §
  * Setup) encontra o `plan.json` que a 1ª máquina escreveu e, com a checagem
  * antiga (`existsSync` puro, "existe → é retomada"), conclui erroneamente
  * que é ela mesma continuando — **pulando o briefing** e escrevendo por
@@ -28,7 +28,7 @@
  *
  * Ver o docblock original de `scripts/lib/develop-plan-collision.ts` (#6265)
  * para o racional completo (lock `O_CREAT|O_EXCL` descartado porque
- * `data/` é uma junction OneDrive cross-máquina onde esse tipo de lock é só
+ * `data/` é uma junction do Google Drive cross-máquina onde esse tipo de lock é só
  * *advisory*, #6182; recusa dura sem fallback descartada porque obrigaria
  * parar e esperar humano pra escolher um sufixo que o mecanismo já sabe
  * derivar sozinho). O discriminador é `session_id` — não `machine_id`:
@@ -53,7 +53,7 @@
  *    dentro da mesma conversa, ou um 2º write em diante).
  * 3. **Existe E `session_id` NÃO bate (ou está ausente — plano legado)** →
  *    tratado como colisão (sessão ALHEIA em voo — mesma máquina OU outra
- *    máquina no mesmo OneDrive, indistinguível e irrelevante pra decisão);
+ *    máquina no mesmo Google Drive, indistinguível e irrelevante pra decisão);
  *    tenta o próximo sufixo.
  *
  * Ausência de `session_id` no arquivo existente é tratada como colisão
@@ -228,7 +228,7 @@ function normalizeSessionId(value: string | null | undefined): string {
 /**
  * Pure: resolve qual path de `plan.json` esta sessão deve usar, evitando
  * sobrescrever o plano de outra sessão em voo — mesma máquina ou outra
- * máquina compartilhando o mesmo diretório `data/` via OneDrive. Nunca
+ * máquina compartilhando o mesmo diretório `data/` via Google Drive. Nunca
  * lança em uso normal — só se os 26 sufixos se esgotarem (cenário extremo,
  * ver `SUFFIXES`), sinal de que algo mais está errado (falha ao ler
  * `{baseDir}/`, por exemplo).
@@ -283,7 +283,7 @@ export function resolvePlanPath(
  * Probe real de filesystem — leitura de `{path}` do disco, mesma
  * implementação que os dois CLIs (`resolve-develop-plan-path.ts`,
  * `resolve-overnight-plan-path.ts`) usavam duplicada antes deste módulo.
- * JSON malformado (conflito de sync do OneDrive em voo) é tratado como
+ * JSON malformado (conflito de sync do Google Drive em voo) é tratado como
  * "existe, session_id desconhecido" — nunca "não existe": a checagem de
  * colisão continua conservadora, nunca escreve por cima de um arquivo que
  * não conseguiu ler.

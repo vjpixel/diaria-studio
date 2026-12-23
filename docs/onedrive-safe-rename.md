@@ -1,7 +1,8 @@
 # Nunca renomear em rodízio dentro de `data/` (#8058)
 
 `data/` é uma directory junction/symlink apontando para uma pasta
-sincronizada pelo OneDrive (ver CLAUDE.md, item 2b). Renomear arquivos ali —
+sincronizada (Google Drive; OneDrive até a #12359, quando o achado abaixo
+aconteceu; ver docs/setup.md, item 2b). Renomear arquivos ali —
 seja via `mv` manual, seja via `fs.renameSync` num script — dá ao provedor
 de sync uma janela de resolução de conflito que pode descartar
 silenciosamente uma das versões, mesmo depois da chamada já ter retornado

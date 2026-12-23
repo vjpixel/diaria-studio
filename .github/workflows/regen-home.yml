@@ -26,7 +26,7 @@ name: Regenerar home às 06:00 BRT
 # Por que GitHub Actions e não uma scheduled task no `300`
 # (`scripts/lib/scheduled-tasks.ts`): `gen-home-page.ts` lê SÓ entrada já
 # commitada — `workers/site/public/sitemap.xml` + `workers/site/public/p/
-# {slug}/index.html` — e nenhum `data/` (que é junction do OneDrive,
+# {slug}/index.html` — e nenhum `data/` (que é junction do Google Drive,
 # indisponível em runner). Não há razão pra amarrar o horário da home à
 # disponibilidade de uma máquina; o deploy do mesmo Worker já vive aqui
 # (`deploy-site.yml`).

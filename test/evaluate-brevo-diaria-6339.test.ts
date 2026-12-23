@@ -149,6 +149,7 @@ describe("runEvaluation — newsletterBackend ramifica a promoção (#6339)", ()
     try {
       const contacts = [contact("promo@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -197,6 +198,7 @@ describe("runEvaluation — newsletterBackend ramifica a promoção (#6339)", ()
     try {
       const contacts = [contact("promo2@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,

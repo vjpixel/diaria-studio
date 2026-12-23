@@ -227,7 +227,7 @@ async function main(): Promise<number> {
     return EXIT_CONFIG;
   }
 
-  // `data/` é a junction do OneDrive. Sem ela montada, gravar criaria um
+  // `data/` é a junction do Google Drive. Sem ela montada, gravar criaria um
   // espelho local solto que nunca chega às outras máquinas. A pasta sozinha
   // não prova nada (o runner a cria para o log): checa o sentinela.
   if (!outArg && !dataMontado(ROOT)) {

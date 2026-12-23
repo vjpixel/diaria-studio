@@ -178,7 +178,7 @@ export interface StageStatusDoc {
    * Hostname da máquina que iniciou esta run (#3119 — `getMachineId()` de
    * `scripts/lib/machine-id.ts`, mesmo padrão de `Plan.machine_id` do
    * `/diaria-develop`, #3033). `data/editions/{AAMMDD}/_internal/stage-status.json`
-   * sincroniza entre máquinas via OneDrive junction `data/` (ver CLAUDE.md §
+   * sincroniza entre máquinas via junction `data/` do Google Drive (ver CLAUDE.md §
    * Setup) — sem este campo, a statusLine de uma máquina não tem como saber
    * se uma edição "em curso" no disco é da PRÓPRIA sessão ou de uma rodada
    * concorrente em outra máquina. Setado em `makeInitialDoc()` e preservado

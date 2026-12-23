@@ -9,9 +9,9 @@ lado.
 ## Mecanismo
 
 Repo privado [`vjpixel/claude-config`](https://github.com/vjpixel/claude-config)
-+ symlinks de `~/.claude` apontando pra dentro dele. **Git, não OneDrive**
-(apesar de `data/` deste repo já usar OneDrive) — arquivos de config são
-editados nas duas máquinas, e o OneDrive resolve colisão criando
++ symlinks de `~/.claude` apontando pra dentro dele. **Git, não sync de arquivo**
+(apesar de `data/` deste repo usar Google Drive) — arquivos de config são
+editados nas duas máquinas, e o sync de arquivo resolve colisão criando
 `settings-PC2.json` em silêncio; com git o conflito aparece e é resolvido
 explicitamente.
 

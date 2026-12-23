@@ -15,7 +15,7 @@
  * formato for determinístico, ou abrir issue/alarme). O formato do item 35 é
  * prosa ("`chave` de `X` para `Y`", ou o conteúdo inteiro de um arquivo novo),
  * sem gramática que permita gravar sem julgamento — e gravar num `data/`
- * compartilhado por OneDrive a partir de um cron, sem review, é justo o que o
+ * compartilhado por Google Drive a partir de um cron, sem review, é justo o que o
  * item 35 evita. Por isso: abre (ou reusa) uma issue de alarme com as linhas,
  * via `ensureAlarmIssue` (`scripts/lib/alarm-issues.ts`, família `evento`,
  * marcador por PR — uma issue por PR, nunca duplicada entre ticks). A issue

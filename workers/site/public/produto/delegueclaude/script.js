@@ -1,4 +1,4 @@
-// Página de vendas da turma ao vivo "Delegue ao Claude sem programar" (11 a 14/01/2027, R$ 297).
+// Página de vendas da turma ao vivo "Delegue ao Claude sem programar" (18 a 21/01/2027, R$ 297).
 // Mesma medição da página do Conteúdo Autêntico (produto/conteudo-autentico/b/script.js):
 // os parâmetros da visita seguem para o checkout da Hotmart (src/sck mostram a origem da venda;
 // fbclid deixa o pixel do checkout reconhecer o clique no anúncio). Eventos com prefixo DelegueTurma.

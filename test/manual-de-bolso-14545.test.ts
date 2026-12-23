@@ -699,6 +699,23 @@ describe("#14579 — publish-manual-de-bolso.ts: main() com I/O injetado", () =>
     assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--check"], falta.deps), 1);
     assert.ok(!falta.calls.some((c) => c.startsWith("upload")));
   });
+
+  it("#16286: --check e --push avisam quando o guia no ar falta na lista da página do apoiador", async () => {
+    const avisos = (logs: string[]) => logs.filter((l) => l.includes("MANUAL_DE_BOLSO_PUBLICADOS"));
+    const kv = new Map([["manual-de-bolso:9901", "x"], ["manual-de-bolso:9901:pdf", "y"]]);
+    const check = kvDeps({ kv });
+    assert.equal(await runPublishManualDeBolso(["--aamm", "9901", "--check"], check.deps), 0);
+    assert.equal(avisos(check.logs).length, 1);
+    const push = kvDeps();
+    assert.equal(await runPublishManualDeBolso(["--aamm", "9901", "--dir", DIR, "--push"], push.deps), 0);
+    assert.equal(avisos(push.logs).length, 1);
+    const naLista = kvDeps();
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push"], naLista.deps), 0);
+    assert.equal(avisos(naLista.logs).length, 0);
+    const foraDoAr = kvDeps({ kv: new Map() });
+    assert.equal(await runPublishManualDeBolso(["--aamm", "9901", "--check"], foraDoAr.deps), 1);
+    assert.equal(avisos(foraDoAr.logs).length, 0, "guia fora do ar não pede a lista");
+  });
 });
 
 type KitSub = { id: number; email_address: string; state?: string; fields?: Record<string, string> };

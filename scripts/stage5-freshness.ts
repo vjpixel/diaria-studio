@@ -5,7 +5,7 @@
  *   npx tsx scripts/stage5-freshness.ts check --edition-dir DIR [--edition AAMMDD] [--force]
  *
  * Exit 0 = conteúdo local bate com o aprovado no gate 4 (ou sentinel legado,
- * anterior a `OUTPUT_HASHES_REQUIRED_SINCE`, com aviso) · 4 = possivelmente defasado (halt: aguardar o sync do OneDrive)
+ * anterior a `OUTPUT_HASHES_REQUIRED_SINCE`, com aviso) · 4 = possivelmente defasado (halt: aguardar o sync do Google Drive)
  * · 2 = uso inválido. Exceção de leitura (arquivo sumindo no meio do sync)
  * vira exit 4, nunca "sem problemas". Stdout: JSON com `verification`,
  * `problems` (tipados por `kind`) e `warnings`; stderr: uma linha por problema

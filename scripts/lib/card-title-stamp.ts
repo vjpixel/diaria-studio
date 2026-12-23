@@ -67,6 +67,19 @@ export function readCardFontSizes(editionDir: string): CardFontSizes {
   }
 }
 
+/** Grava o carimbo inteiro (tmp + rename), sem mesclar com o disco. */
+export function writeCardTitleStamp(editionDir: string, hashes: CardTitleHashes, fontSizes: CardFontSizes): void {
+  const path = cardTitleStampPath(editionDir);
+  mkdirSync(resolve(editionDir, "_internal"), { recursive: true });
+  const tmp = path + ".tmp";
+  writeFileSync(
+    tmp,
+    JSON.stringify({ hashes, font_sizes: fontSizes, generated_at: new Date().toISOString() }, null, 2) + "\n",
+    "utf8",
+  );
+  renameSync(tmp, path);
+}
+
 /**
  * Mescla a entrada de `destaque` no carimbo (tmp + rename). `fontSize` (#15745)
  * é o tamanho efetivo do overlay; omitido preserva o que já estava gravado.
@@ -77,16 +90,8 @@ export function writeCardTitleHash(
   title: string,
   fontSize?: number,
 ): void {
-  const path = cardTitleStampPath(editionDir);
-  mkdirSync(resolve(editionDir, "_internal"), { recursive: true });
   const merged = { ...readCardTitleHashes(editionDir), [destaque]: hashCardTitle(title) };
   const sizes = { ...readCardFontSizes(editionDir) };
   if (fontSize !== undefined) sizes[destaque] = fontSize;
-  const tmp = path + ".tmp";
-  writeFileSync(
-    tmp,
-    JSON.stringify({ hashes: merged, font_sizes: sizes, generated_at: new Date().toISOString() }, null, 2) + "\n",
-    "utf8",
-  );
-  renameSync(tmp, path);
+  writeCardTitleStamp(editionDir, merged, sizes);
 }

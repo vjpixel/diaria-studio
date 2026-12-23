@@ -353,7 +353,7 @@ SEL_PCT=$(node -e "const j=JSON.parse(require('fs').readFileSync('$SEL_JSON','ut
 diária, nunca gerar do zero quando a edição já tem os 3 arquivos.** A edição
 `$EAI_EDITION` já passou pelo Stage 3 diário — o mesmo par de imagens A/B já
 foi composto, aprovado no gate e enviado; regerar via `eia-compose.ts` refaz
-uma chamada Gemini paga pra produzir, na prática, quase a mesma imagem, e
+uma geração de imagem pra produzir, na prática, quase a mesma imagem, e
 corre o risco real de `IMAGE_SAFETY` bloquear a geração sem motivo editorial
 (achado ao vivo, gate do ciclo 2608-09 — a correção manual foi copiar os
 arquivos já existentes em vez de insistir na geração). Só cai pra

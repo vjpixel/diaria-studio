@@ -190,7 +190,7 @@ O editor dita a mudança em linguagem natural (ex: "muda o título do D2 para X"
 
 **Cascatas com preview progressivo (#8123 Fatia 4).** Troca de título, mudança de quem ocupa o D1 e reordenação que muda o D1 disparam uma cascata (imagem + carrossel + social do destaque): o TEXTO é servido primeiro e a cascata roda depois, em background, com `scripts/stage4-cascade-status.ts` — **§4d.1a**. Adicionar/remover item de destaque é edição de TEXTO pura (fast path, sem cascata).
 
-**Pesquisa nova (passo 0) é síncrona:** o `discovery-searcher` é `Agent` e bloqueia o turno até voltar (por quê: `docs/orchestrator-stage-narrative-history.md#stage-4-pesquisa-nova-sincrona`).
+**Pesquisa nova (passo 0) é síncrona:** esperar a conclusão do `discovery-searcher` (`Agent`) antes de seguir, mesmo se voltar `Async agent launched` (#16224) (por quê: `docs/orchestrator-stage-narrative-history.md#stage-4-pesquisa-nova-sincrona`).
 
 **Pedido de dedup da edição (#15127):** rodar os DOIS (#15691), nunca busca à mão. (1) `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/`: exit 1 = achado (`violations[]`, todas warning; #15209), 2 = falha do comando. O preset só cobre os casos das heurísticas conhecidas; exit 0 não é "nada". (2) Passada de leitura, obrigatória antes de dizer ao editor que não há repetição: `npx tsx scripts/dedup-candidate-pairs.ts --edition-dir {EDITION_DIR}/` lista os pares candidatos (cada item × últimas 5 edições e × a própria edição, EN e PT); ler cada par por assunto e julgar, o script não decide. Achados ao editor; corte no passo 2 (pool) / passo 4 (destaque D1-D3).
 

@@ -37,7 +37,7 @@
  *     específico do artefato mensal `prioritized.md`.
  *   - `loadLinkSectionMapForCycle` — único ponto de I/O (lê o arquivo via
  *     `monthlyDir`). Fail-soft: arquivo ausente, ciclo sem `prioritized.md`,
- *     ou `data/` inacessível (sessão cloud sem o junction OneDrive, #2643)
+ *     ou `data/` inacessível (sessão cloud sem o junction do Google Drive, #2643)
  *     retornam `null`, nunca lançam.
  *
  * #4198: `parsePrioritizedUrlTitles`/`buildLinkTitleMap` espelham a camada
@@ -374,7 +374,7 @@ export function applyRelinkedTitleAliases(
  * `LinkSectionMap` final (content → seções), COM os aliases de relink dos
  * Destaques aplicados (#4405, `buildRelinkedContentAliases`). Fail-soft:
  * ciclo sem `prioritized.md` (ex: edição em andamento, ou `data/` inacessível
- * — sessão cloud sem o junction OneDrive, #2643) retorna `null`, nunca lança.
+ * — sessão cloud sem o junction do Google Drive, #2643) retorna `null`, nunca lança.
  *
  * `allowLegacyFallback: false` — o ciclo aqui SEMPRE vem no formato novo
  * `{conteúdo}-{envio}` (extraído de `extractMonthlyCycleCandidate`/
@@ -446,7 +446,7 @@ export function buildLinkTitleMap(
  * acima exatamente (mesmo try/catch-null, mesmo `monthlyDir(cycle, {
  * allowLegacyFallback: false })`). Fail-soft: ciclo sem `prioritized.md` (ex:
  * edição em andamento, ou `data/` inacessível — sessão cloud sem o junction
- * OneDrive, #2643) retorna `null`, nunca lança. Consumida pelo wiring
+ * Google Drive, #2643) retorna `null`, nunca lança. Consumida pelo wiring
  * KV/Studio (`scripts/push-link-titles-kv.ts`, `workers/brevo-dashboard/src/brevo-api.ts::readLinkTitlesByCycle`,
  * `scripts/studio-ui/dashboard-clarice.ts::buildLinkTitlesByCycleLocal`).
  *
@@ -455,7 +455,7 @@ export function buildLinkTitleMap(
  * (que sempre aponta pra `data/monthly/` real). Sem isto, testar o caminho
  * "existe prioritized.md com título real" exigiria escrever em `data/`
  * real — arriscado em paralelo com outra sessão, e impossível num worktree
- * sem o junction OneDrive. Default `undefined` preserva o comportamento de
+ * sem o junction do Google Drive. Default `undefined` preserva o comportamento de
  * produção (nenhum call site existente passa este argumento).
  */
 export function loadLinkTitleMapForCycle(cycle: string, baseDir?: string): Record<string, string> | null {

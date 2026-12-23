@@ -19,7 +19,7 @@
  *
  * Limite que fica: entre o "conteúdo ainda é meu" e o `rm` há uma janela de
  * microssegundos; só importa se o lock estiver velho (90 min sem renovação)
- * justo nesse instante. Entre máquinas vale o que o OneDrive sincronizou.
+ * justo nesse instante. Entre máquinas vale o que o Google Drive sincronizou.
  */
 
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";

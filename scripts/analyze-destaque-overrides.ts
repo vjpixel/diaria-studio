@@ -256,7 +256,7 @@ export function analyzeAllEditions(editionsRoot: string): AnalyzeAllResult {
       editionsAnalyzed++;
     } catch (err) {
       // Achado de review do #7976: catch sem discriminação escondia erro de
-      // I/O real (permissão, OneDrive travado) sob o mesmo rótulo de "JSON
+      // I/O real (permissão, Google Drive travado) sob o mesmo rótulo de "JSON
       // malformado" — nunca aparecia em lugar nenhum. Sempre registrado.
       const reason = err instanceof SyntaxError ? `JSON malformado: ${err.message}` : `erro de leitura/I-O: ${err instanceof Error ? err.message : String(err)}`;
       skipped.push({ edition, reason });

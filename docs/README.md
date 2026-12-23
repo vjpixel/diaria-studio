@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (207 arquivos)
+## Índice (206 arquivos)
 
-### `docs/` (191)
+### `docs/` (190)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -25,7 +25,7 @@
 | [`agent-eval-pr-14532.md`](./agent-eval-pr-14532.md) | Evidência do gate de eval — PR #14532 | A run 46533600137 falhou porque o diff alterou o corpo de `.claude/agents/writer-destaque.md` sem resultado de eval registrado (label `agent-eval:passed`… |
 | [`agent-migration-triage.md`](./agent-migration-triage.md) | Triagem: agentes LLM → scripts TS determinísticos (#1094) | Decisão por agente atual em `.claude/agents/`, com follow-ups concretos. Substitui (consolida) as análises prévias em `archive/llm-ts-migration-analysis.md` e… |
 | [`ai-crawlers-policy.md`](./ai-crawlers-policy.md) | Crawlers de IA ficam liberados nas nossas superfícies | Movido do `CLAUDE.md` (#6935 PR 2 — curadoria do teto de bytes). Enforcement real é a config de zona da Cloudflare + os `robots.txt` servidos pelos Workers de… |
-| [`antigravity-image.md`](./antigravity-image.md) | Backend de imagem Antigravity (#16011) | Opcional: `image_generator: "antigravity"` usa `antigravity.model` e `antigravity.timeout_seconds`. `antigravity.fallback` configura um único fallback (o… |
+| [`antigravity-image.md`](./antigravity-image.md) | Backend de imagem Antigravity (#16011) | `image_generator: "antigravity"` usa `antigravity.model` e `antigravity.timeout_seconds`. `antigravity.fallback` configura um único fallback (o fallback do… |
 | [`apex-cutover-rollback.md`](./apex-cutover-rollback.md) | Plano de rollback do cutover do apex `diar.ia.br` (#467) | Preparado em 25/08/2026, antes de qualquer ação. Existe porque a capacidade central do cutover — `custom_domain = true` no apex depois que a Beehiiv soltar o… |
 | [`apex-cutover-status-5125.md`](./apex-cutover-status-5125.md) | Verificação do cutover do apex — #5125 |  |
 | [`apoia-se-campanha-exemplos-8498.md`](./apoia-se-campanha-exemplos-8498.md) | Texto da campanha Apoia.se — exemplos, enquadramento e cumulatividade (#8498, Parte 2) | Ação do editor no painel do Apoia.se (não é código). Tempo estimado: ~5 min (colar 4 trechos). O texto abaixo está pronto pra colar; as recompensas ficam em… |
@@ -67,7 +67,7 @@
 | [`claude-md-uso-e-sessoes.md`](./claude-md-uso-e-sessoes.md) | Como usar e sessões (texto integral) | Texto integral das regras que o `CLAUDE.md` resume (#14042). O `CLAUDE.md` é carregado em toda sessão e todo dispatch de subagente; ele guarda a regra em 1-3… |
 | [`claude-pilot-design.md`](./claude-pilot-design.md) | Piloto: newsletter focada em Claude (Anthropic ecossistema) — Design (#60) | Versão: draft 2026-05-08 · Owner: Pixel · Status: pre-launch experiment design |
 | [`claude-session-version-drift-alarm-setup.md`](./claude-session-version-drift-alarm-setup.md) | Alarme de drift de versão em sessão Claude Code de vida longa | Isto é um alarme SEM POLÍTICA (opção 3 do #6927, decisão do editor). Ele não reinicia sessão nenhuma, não desliga o auto-update, e não escolhe entre as duas… |
-| [`codex-image-setup.md`](./codex-image-setup.md) | Codex como gerador de imagens (#9088) | `platform.config.json → image_generator = "codex"` gera as imagens (Stage 1 É IA? e Stage 3 destaques) pelo Codex CLI, que usa a assinatura ChatGPT — sem… |
+| [`codex-image-setup.md`](./codex-image-setup.md) | Codex como gerador de imagens (#9088) | `platform.config.json → image_generator = "codex"` (padrão desde #16277) gera as imagens pelo Codex CLI, que usa a assinatura ChatGPT, sem cobrança por uso… |
 | [`cohorts-schedule.md`](./cohorts-schedule.md) | Agendamento do crawl de coortes de engajamento (#2426, só v2 desde #9330) | A tabela de Coortes de engajamento do clarice-dashboard é um snapshot pré-computado: o dashboard só lê o KV (`cohorts:engagement`); quem popula é… |
 | [`comfyui-setup.md`](./comfyui-setup.md) | ComfyUI Setup — diar.ia.br Studio | Guia para instalar e configurar o ComfyUI com LoRA Van Gogh impasto para geração das imagens da newsletter. |
 | [`context-caching-audit-3438.md`](./context-caching-audit-3438.md) | Auditoria de context caching — `context/` (#3438) | Medições refeitas em 260809 — ver `docs/token-usage-audit-260809.md`. `context/` passou de 24 arquivos / 204.888 bytes para 36 / 277.077 (+35% em 24 dias); o… |
@@ -143,9 +143,8 @@
 | [`npm-version-drift-alarm-setup.md`](./npm-version-drift-alarm-setup.md) | Alarme de defasagem de versão do Claude Code (disco × npm upstream) | Isto é um alarme SEM POLÍTICA (opção 3 do #6927, decisão do editor — mesmo registers que o alarme irmão). Ele não atualiza o binário, não reinicia sessão… |
 | [`on-hold-vencimento-alarm-setup.md`](./on-hold-vencimento-alarm-setup.md) | Alarme semanal de vencimento das issues `on-hold` | Achado ao vivo na mesma sessão: 4 issues (#4556, #4469, #4554, #4549) carregavam a label `on-hold` com data de vencimento escrita só no título — nada no repo… |
 | [`onboarding-kit-cutover.md`](./onboarding-kit-cutover.md) | Corte e rollback: transporte do onboarding Brevo → Kit (#7922) | Status: FLIP AUTORIZADO pelo editor em 20/10/2026 ("pode ligar", sessão `/diaria-develop` 261020, depois de aprovar os e-mails do piloto). O PR do flip… |
-| [`onedrive-dependencias-cloudflare.md`](./onedrive-dependencias-cloudflare.md) | Dependências do `data/` sincronizado e o que pode ir para a Cloudflare (#12736) | Mapa pedido na #12736: tudo que lê ou grava em `data/` por meio do sync de arquivo (OneDrive hoje, Google Drive depois do cutover da #12359), separado entre… |
-| [`onedrive-safe-rename.md`](./onedrive-safe-rename.md) | Nunca renomear em rodízio dentro de `data/` (#8058) | `data/` é uma directory junction/symlink apontando para uma pasta sincronizada pelo OneDrive (ver CLAUDE.md, item 2b). Renomear arquivos ali — seja via `mv`… |
-| [`onedrive-sync-setup.md`](./onedrive-sync-setup.md) | Setup do cliente OneDrive (`onedrive.service`, systemd --user) | Item 1 da issue (religar o serviço) já foi resolvido antes desta unidade — verificado ao vivo pelo coordenador em 17/08 14:47 UTC: `systemctl --user status… |
+| [`onedrive-dependencias-cloudflare.md`](./onedrive-dependencias-cloudflare.md) | Dependências do `data/` sincronizado e o que pode ir para a Cloudflare (#12736) | Mapa pedido na #12736: tudo que lê ou grava em `data/` por meio do sync de arquivo (Google Drive desde o cutover da #12359, em 11/11/2026; a medição abaixo é… |
+| [`onedrive-safe-rename.md`](./onedrive-safe-rename.md) | Nunca renomear em rodízio dentro de `data/` (#8058) | `data/` é uma directory junction/symlink apontando para uma pasta sincronizada (Google Drive; OneDrive até a #12359, quando o achado abaixo aconteceu; ver… |
 | [`orchestrator-stage-1-research-historia.md`](./orchestrator-stage-1-research-historia.md) | Histórico — `.claude/agents/orchestrator-stage-1-research.md` | Narrativa histórica de incidente/decisão extraída do playbook operacional do Stage 1 (#4816 — reduzir volume de prompt lido em toda edição sem perder o… |
 | [`orchestrator-stage-narrative-history.md`](./orchestrator-stage-narrative-history.md) | Histórico narrativo dos playbooks de stage (#4816) | Este arquivo agrega a narrativa histórica extraída dos 7 playbooks `.claude/agents/orchestrator-stage-{0-preflight,1-research,2,3,4,5,6}.md` (#4816) — relatos… |
 | [`overnight-nightly-chain.md`](./overnight-nightly-chain.md) | Cadeia noturna: review diário e overnight agendado | Todas as noites, às 00:15 BRT, no `300`: |

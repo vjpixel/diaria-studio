@@ -134,6 +134,7 @@ describe("runEvaluation — Passo 1 (auto-confirmação) roteado por origem (#63
     try {
       const contacts = [contact("kit-ativo@b.com", { beehiiv_subscription_id: "kit:123" })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -176,6 +177,7 @@ describe("runEvaluation — Passo 1 (auto-confirmação) roteado por origem (#63
     try {
       const contacts = [contact("kit-inativo@b.com", { beehiiv_subscription_id: "kit:456" })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -211,6 +213,7 @@ describe("runEvaluation — Passo 1 (auto-confirmação) roteado por origem (#63
     try {
       const contacts = [contact("beehiiv-origem@b.com")]; // default: beehiiv_subscription_id: sub_beehiiv-origem@b.com
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -242,6 +245,7 @@ describe("runEvaluation — Passo 1 (auto-confirmação) roteado por origem (#63
     try {
       const contacts = [contact("kit-malformado@b.com", { beehiiv_subscription_id: "kit:abc" })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -273,6 +277,7 @@ describe("runEvaluation — Passo 1 (auto-confirmação) roteado por origem (#63
     try {
       const contacts = [contact("kit-semkey@b.com", { beehiiv_subscription_id: "kit:789" })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -305,6 +310,7 @@ describe("runEvaluation — Passo 1 (auto-confirmação) roteado por origem (#63
     try {
       const contacts = [contact("kit-semkey-push@b.com", { beehiiv_subscription_id: "kit:999" })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -343,6 +349,7 @@ describe("runEvaluation — Passo 1 (auto-confirmação) roteado por origem (#63
         contact("kit-ok@b.com", { beehiiv_subscription_id: "kit:222" }),
       ];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -409,6 +416,7 @@ describe("runEvaluation — Passo 0 (descadastro nativo) roteado por origem (#63
     try {
       const contacts = [contact("kit-unsub@b.com", { beehiiv_subscription_id: "kit:321" })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -450,6 +458,7 @@ describe("runEvaluation — Passo 0 (descadastro nativo) roteado por origem (#63
     try {
       const contacts = [contact("kit-bounce@b.com", { beehiiv_subscription_id: "kit:322" })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -493,6 +502,7 @@ describe("runEvaluation — Passo 0 (descadastro nativo) roteado por origem (#63
     try {
       const contacts = [contact("kit-ja-ativo@b.com", { beehiiv_subscription_id: "kit:323" })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -530,6 +540,7 @@ describe("runEvaluation — Passo 0 (descadastro nativo) roteado por origem (#63
     try {
       const contacts = [contact("kit-semkey-p0@b.com", { beehiiv_subscription_id: "kit:324" })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -566,6 +577,7 @@ describe("runEvaluation — Passo 0 (descadastro nativo) roteado por origem (#63
     try {
       const contacts = [contact("kit-malformado-p0@b.com", { beehiiv_subscription_id: "kit:xyz" })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -612,6 +624,7 @@ describe("runEvaluation — origens mistas no MESMO run (#6340 item 4 fix F, rev
         contact("kit-malformado-mix@b.com", { beehiiv_subscription_id: "kit:notanumber" }),
       ];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,

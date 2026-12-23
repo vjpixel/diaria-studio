@@ -27,6 +27,11 @@
  *      substituto precisa ser negativo (#3916).
  *   4. **Sem candidato:** fica, com aviso no gate.
  *
+ * Mesmo assunto (#16253): candidato que trata do assunto de um destaque que
+ * fica (`sameStorySignal`) é preterido pelo próximo legível; sem alternativa,
+ * entra e o gate mostra o par. No caso 261223 só o TEXTO do candidato citava o
+ * assunto (Voyager), por isso o planner aceita os textos já baixados.
+ *
  * Paywall com só a prévia baixada (`completeness: "preview"`) fica FORA desta
  * regra: o paywall tem invariante e decisão próprios (`paywall.ts`).
  *
@@ -40,6 +45,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { extraSourceFileName, urlKey, type ExtraSourceEntry } from "../fact-check-extra-sources.ts";
 import { DEFAULT_MAX_PER_DOMAIN, editorialDomain } from "../domain-diversity.ts";
+import { COMPANY_STOPWORDS_INTRA } from "../product-version-story.ts";
+import { titleNamesInText } from "../story-anchor-overlap.ts";
+import { findStoryTwice, type StoryItem } from "../story-twice-in-edition.ts";
 import type { InvariantViolation } from "../invariant-checks/types.ts";
 import { readSourceReadability, SOURCE_TEXT_MIN_WORDS } from "./source-readability.ts";
 
@@ -69,8 +77,17 @@ export type UnreadableAction =
       title: string;
       reason: string;
       replacement: { bucket: string; url: string; title: string; negative_required: boolean };
+      /** (#16253) Sem alternativa: o substituto trata do assunto deste destaque. */
+      same_story?: SameStory;
     }
   | { action: "no_candidate"; destaque: number; url: string; reason: string; negative_required: boolean };
+
+export interface SameStory {
+  destaque: number;
+  url: string;
+  title: string;
+  signal: string;
+}
 
 type Rec = Record<string, unknown>;
 
@@ -129,6 +146,37 @@ function score(item: unknown): number {
   return typeof s === "number" ? s : -Infinity;
 }
 
+function storyItem(item: unknown, label: string): StoryItem {
+  const summary = articleOf(item).summary ?? (item as { summary?: unknown } | null)?.summary;
+  return { label, url: itemUrl(item), title: itemTitle(item), ...(typeof summary === "string" ? { summary } : {}) };
+}
+
+/** Empresas (`COMPANY_STOPWORDS_INTRA`) citadas no título ou na URL. */
+function companiesOf(item: StoryItem): Set<string> {
+  const tokens = `${item.title} ${item.url}`.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/);
+  return new Set(tokens.filter((t) => COMPANY_STOPWORDS_INTRA.has(t)));
+}
+
+/**
+ * O candidato trata do mesmo assunto do destaque? Devolve o sinal, ou `null`.
+ * (1) os sinais de mesma história da edição (`findStoryTwice`: título, resumo e
+ * slug); (2) com o texto do candidato, um nome próprio do título do destaque
+ * citado nele (`titleNamesInText`), exigindo também uma empresa em comum — sem
+ * isso, palavra capitalizada de título ("Pro", "Finance", "API") casava
+ * histórias de empresas diferentes. @pure
+ */
+export function sameStorySignal(highlight: unknown, candidate: unknown, candidateText?: string): string | null {
+  const a = storyItem(highlight, "destaque");
+  const b = storyItem(candidate, "candidato");
+  const warning = findStoryTwice([a, b], []).find((w) => w.item_url === b.url);
+  if (warning) return warning.signal;
+  if (!candidateText) return null;
+  const companies = companiesOf(b);
+  if (![...companiesOf(a)].some((c) => companies.has(c))) return null;
+  const names = titleNamesInText(a, candidateText);
+  return names.length > 0 ? `texto cita: ${names.join(", ")}` : null;
+}
+
 /**
  * Motivo de "texto não lido" para a entrada do manifest principal, ou `null`
  * quando o texto foi lido (ou é só a prévia do paywall, fora desta regra). @pure
@@ -170,6 +218,8 @@ export interface FallbackInput {
   sourcesDir: string;
   /** URLs que já falharam nesta execução (destaques trocados em rodada anterior). */
   failedUrls?: ReadonlySet<string>;
+  /** (#16253) Texto baixado dos candidatos, por `urlKey`. Sem entrada: só título, resumo e slug. */
+  candidateTexts?: ReadonlyMap<string, string>;
   /** Substitutos cuja troca falhou (`candidateKey`), pulados sem marcar o domínio como falho (#15248). */
   failedSwaps?: ReadonlySet<string>;
 }
@@ -239,6 +289,22 @@ export function planUnreadableHighlightFallback(input: FallbackInput): Unreadabl
   pool.sort((a, b) => score(b.item) - score(a.item));
   candidates.push(...pool);
 
+  // Posições que ainda vão sair: não servem de comparação de assunto (#16253).
+  const leaving = new Set(
+    unread
+      .filter(({ pos }) => !isEditorSubmitted(highlights[pos]) && !findEquivalentSource(input.extras, pos + 1, currentUrls[pos], input.sourcesDir))
+      .map((u) => u.pos),
+  );
+  const sameStoryOf = (item: unknown, pos: number): SameStory | undefined => {
+    const text = input.candidateTexts?.get(urlKey(itemUrl(item)));
+    for (const [j, other] of finalSlots.entries()) {
+      if (j === pos || leaving.has(j) || !itemUrl(other)) continue;
+      const signal = sameStorySignal(other, item, text);
+      if (signal) return { destaque: j + 1, url: itemUrl(other), title: itemTitle(other), signal };
+    }
+    return undefined;
+  };
+
   for (const { pos, reason } of unread) {
     const h = highlights[pos];
     const url = currentUrls[pos];
@@ -253,7 +319,7 @@ export function planUnreadableHighlightFallback(input: FallbackInput): Unreadabl
       continue;
     }
     const negativeRequired = isNegative(h) && !finalSlots.some((x, j) => j !== pos && isNegative(x));
-    const pick = candidates.find(({ bucket, item }) => {
+    const eligible = candidates.filter(({ bucket, item }) => {
       const u = itemUrl(item);
       if (input.failedSwaps?.has(candidateKey(bucket, u))) return false;
       if (!u || used.has(urlKey(u)) || failedKeys.has(urlKey(u))) return false;
@@ -264,10 +330,15 @@ export function planUnreadableHighlightFallback(input: FallbackInput): Unreadabl
       if (negativeRequired && !isNegative(item)) return false;
       return true;
     });
+    // #16253: o que repete o assunto de outro destaque só entra sem alternativa.
+    const fresh = eligible.find(({ item }) => !sameStoryOf(item, pos));
+    const pick = fresh ?? eligible[0];
     if (!pick) {
       out.push({ action: "no_candidate", destaque, url, reason, negative_required: negativeRequired });
       continue;
     }
+    const sameStory = fresh ? undefined : sameStoryOf(pick.item, pos);
+    leaving.delete(pos); // o substituto conta na comparação dos próximos slots
     const pickUrl = itemUrl(pick.item);
     used.add(urlKey(pickUrl));
     finalSlots[pos] = pick.item;
@@ -278,6 +349,7 @@ export function planUnreadableHighlightFallback(input: FallbackInput): Unreadabl
       title: itemTitle(h),
       reason,
       replacement: { bucket: pick.bucket, url: pickUrl, title: itemTitle(pick.item), negative_required: negativeRequired },
+      ...(sameStory ? { same_story: sameStory } : {}),
     });
   }
   return out;
@@ -301,6 +373,11 @@ export function readUnreadableHighlightsLog(internalDir: string): UnreadableLogE
   } catch {
     return [];
   }
+}
+
+/** Aviso do par com mesmo assunto (#16253). @pure */
+export function sameStoryNote(destaque: number, s: SameStory): string {
+  return `ATENÇÃO: D${destaque} e D${s.destaque} ("${s.title}") tratam do mesmo assunto (${s.signal}) e não havia outro candidato legível`;
 }
 
 /**
@@ -337,7 +414,9 @@ export function unreadableHighlightGateLines(
           (tried.length ? ` (também sem página lida: ${tried.join(", ")})` : "") +
           ` e "${e.replacement.title}" ` +
           `(${e.replacement.bucket}${e.replacement.negative_required ? ", impacto negativo exigido" : ""}) entrou — ` +
-          `para desfazer, swap-destaque.ts`,
+          `para desfazer, swap-destaque.ts` +
+          // Só enquanto o par existir (um swap no gate 4 apaga o aviso).
+          (e.same_story && highlightUrls.some((u) => same(u, e.same_story!.url)) ? `. ${sameStoryNote(e.destaque, e.same_story)}` : ""),
       );
     } else if (e.action === "equivalent_source") {
       if (!same(at(e.destaque), e.url)) continue;

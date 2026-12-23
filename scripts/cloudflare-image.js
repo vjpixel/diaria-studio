@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Usage: node scripts/cloudflare-image.js <promptJson> <outJpg> [filenamePrefix]
+// Usage: node scripts/cloudflare-image.js <promptJson> <outJpg> [filenamePrefix] --allow-paid-api
+// API cobrada por uso: fora da pipeline (#16277); só uso manual com a flag.
 // Gera uma imagem via Cloudflare Workers AI (FLUX-1-schnell default) e grava como JPEG.
 //
 // Variáveis de ambiente:
@@ -23,13 +24,16 @@
 import 'dotenv/config';
 import fs from "node:fs";
 import sharp from "sharp";
+import { ALLOW_PAID_FLAG, requirePaidImageOptIn } from "./lib/paid-image-flag.js";
 
-const [promptPath, outPath] = process.argv.slice(2);
+const argv = process.argv.slice(2);
+const [promptPath, outPath] = argv.filter((a) => a !== ALLOW_PAID_FLAG);
 
 if (!promptPath || !outPath) {
   console.error("Usage: node scripts/cloudflare-image.js <promptJson> <outJpg> [prefix]");
   process.exit(2);
 }
+requirePaidImageOptIn(argv, "cloudflare-image.js");
 
 const cfg = JSON.parse(fs.readFileSync("platform.config.json", "utf8"));
 const sd = JSON.parse(fs.readFileSync(promptPath, "utf8"));

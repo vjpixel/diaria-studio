@@ -249,6 +249,9 @@ export function buildRealConsultor(
           const parsed = JSON.parse(res.stdout) as { state?: string };
           const state = (parsed.state ?? "").toUpperCase();
           if (state === "OPEN" || state === "CLOSED") value = state;
+          // #16226: o número citado pode ser de uma PR, e `gh issue view`
+          // responde `MERGED` — terminal como `CLOSED`, não é falha do gh.
+          else if (state === "MERGED") value = "CLOSED";
         } catch {
           value = "UNKNOWN";
         }

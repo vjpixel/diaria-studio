@@ -2,7 +2,7 @@
  * stage5-freshness.ts (#11698) — o conteúdo da edição neste host é o que o
  * gate 4 aprovou? Somente leitura, fail-closed.
  *
- * `data/` sincroniza por OneDrive entre máquinas e o sentinel do Stage 4
+ * `data/` sincroniza por Google Drive entre máquinas e o sentinel do Stage 4
  * (`.step-4-done.json`) pode chegar a outro host antes da versão nova de
  * `02-reviewed.md`/`03-social.md`. Esses arquivos existem em todo host desde
  * a Etapa 2, então presença e mtime não distinguem a versão aprovada de uma

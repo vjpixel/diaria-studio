@@ -23,7 +23,7 @@
  * aceito só com `--status inconclusive`.
  *
  * Exit 1 = argumento inválido / edition-dir ausente (nada gravado).
- * Escrita verificada (`writeFilesVerified`, #9173 — `data/` vive no OneDrive).
+ * Escrita verificada (`writeFilesVerified`, #9173 — `data/` vive no Google Drive).
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";

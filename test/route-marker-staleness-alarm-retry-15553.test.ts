@@ -127,3 +127,15 @@ describe("describeGhFailure", () => {
     assert.match(msg, /exit 2; stderr: a \| b \| c \| d \| e$/);
   });
 });
+
+describe("buildRealConsultor — PR mergeada citada (#16226)", () => {
+  it('state "MERGED" é terminal (CLOSED), sem contar UNKNOWN', () => {
+    const { spawn, calls } = flaky([], { status: 0, stdout: '{"state":"MERGED"}', stderr: "" });
+    const { d, logs } = deps(spawn);
+    const { consultor, coverage } = buildRealConsultor("/tmp", d);
+    assert.equal(consultor.getIssueState(16195), "CLOSED");
+    assert.deepEqual(coverage, { queried: 1, unknown: 0 });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(logs, []);
+  });
+});

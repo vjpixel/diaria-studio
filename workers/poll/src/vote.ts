@@ -2434,7 +2434,7 @@ export async function handleStats(url: URL, env: Env, brand: Brand = "diaria", r
  * Existe pra resolver o obstáculo descrito na issue #3257: o botão "Atualizar"
  * da aba Engajamento do clarice-dashboard (`build-poll-eia-data.ts`) hoje
  * decide QUAIS edições consultar via `enumerateEditionDirs`, que lê
- * `data/editions/`/`data/monthly/` — diretórios locais (junction OneDrive),
+ * `data/editions/`/`data/monthly/` — diretórios locais (junction do Google Drive),
  * inacessíveis a um Worker Cloudflare. Este worker (`poll`) é a fonte de
  * verdade real de "quais edições têm voto registrado" — expor a enumeração
  * aqui evita duplicar `data/editions/` no runtime do Worker (opção 1b da

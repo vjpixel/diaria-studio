@@ -205,7 +205,7 @@ describe("#16024 — Worker apoiador: token de conteúdo e legado só leem", () 
     const leitura = await (await handleGet(new Request(url(await conteudo())), f.env, () => AGORA)).text();
     assert.doesNotMatch(leitura, /Núcleo desde|class="contagem"/);
     const dono = await (await handleGet(new Request(url(await escrita())), f.env, () => AGORA)).text();
-    assert.match(dono, /Você está no Núcleo desde/, "o dono, com o token de escrita, segue vendo a contagem");
+    assert.match(dono, /class="contagem"/, "o dono, com o token de escrita, segue vendo a contagem");
   });
 });
 

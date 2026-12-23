@@ -82,7 +82,11 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     name: "Diaria-Artigos-Apoio-Kv-Sync",
     failover: "catchup",
     description: "sync diario do KV ARTIGOS_APOIO_NIVEL (gate dos Artigos Especiais) a partir do CRM apoia.se",
-    steps: [{ key: "sync", script: "scripts/sync-artigos-apoio-kv.ts" }],
+    steps: [
+      { key: "sync", script: "scripts/sync-artigos-apoio-kv.ts" },
+      // #16298: páginas do Atualiza AI (sai sáb 12:00) e do Claude em Dia (dom 08:00).
+      { key: "semanais", script: "scripts/sync-semanais-apoio.ts", args: ["--push"] },
+    ],
     logPath: "apoia-se/.artigos-kv-sync.log",
     // #9300: sem agendamento o KV ficou com a carga inicial (4 chaves para 22
     // apoiadores R$10+) e o gate recusava quase todo mundo. 10:17 — meia hora
@@ -1038,7 +1042,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     description: "alarme de staleness da retro semanal (carrossel highlights do sabado nao agendado)",
     // #11069, irmão do Diaria-LinkedIn-Weekly-Staleness-Alarm acima: checa
     // `data/weekly/{sábado}/06-weekly-published.json` e, se ele não provar,
-    // a fila do Worker (`GET /list`, leitura) — store replicado por OneDrive
+    // a fila do Worker (`GET /list`, leitura) — store replicado por Google Drive
     // pode atrasar (item 23 de context/overnight-dispatch-rules.md).
     steps: [{ key: "alarm", script: "scripts/retro-semanal-staleness-alarm.ts" }],
     logPath: "weekly/.retro-semanal-staleness-alarm.log",
@@ -2284,7 +2288,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     guard: {
       requiredFile: "diaria-subscribers/diaria-subscribers.db",
       abortMessage:
-        "store do #6464 ausente (junction data/ do OneDrive caida?) -- captura do roster Kit abortada em vez de sair 0.",
+        "store do #6464 ausente (junction data/ do Google Drive caida?) -- captura do roster Kit abortada em vez de sair 0.",
     },
     // DECLARADA, NÃO ARMADA nesta unidade (worktree isolado, mesma
     // disciplina do #5220/#5217/#5311/#5494/#5607/#5704/#5754/#5845 acima) —
@@ -2386,7 +2390,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // Mesmo caso de `Diaria-Home-Meta-Check` (#5005): task
     // registrada depois do cutover systemd (épica #4798). Não roda no
     // Windows por princípio (nenhuma tarefa `Diaria-*` deve, #5074) — mesmo
-    // que rodasse, `data/` (OneDrive) é onde o output
+    // que rodasse, `data/` (Google Drive) é onde o output
     // (`bing-keywords-*.json`/`bing-links-*.json`) precisa pousar de
     // qualquer forma.
     issue: "#5128, #5130",
@@ -2470,30 +2474,6 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     issue: "#5317",
   },
   {
-    name: "Diaria-OneDrive-Sync-Alarm",
-    failover: "skip",
-    description: "alarme de sync do OneDrive parado (servico morto ou canario de frescor stale)",
-    steps: [{ key: "alarm", script: "scripts/onedrive-sync-alarm.ts" }],
-    logPath: "onedrive-sync-alarm/.alarm.log",
-    // A cada 4h (#5548) — mesma ordem de grandeza de outros alarmes de
-    // cadência curta do repo (`Diaria-Clarice-Guardrail-Alarm`,
-    // `Diaria-Worker-Drift-Check`). O incidente de referência (serviço morto
-    // 17h sem ninguém perceber) pede detecção em horas, não em dias.
-    schedule: { kind: "interval", hours: 4 },
-    // `enabled: false` (#12923): desde a virada de 11/11/2026 (#12359) o
-    // `data/` está no Google Drive e o OneDrive do `300` foi desligado
-    // (`onedrive.service` mascarado de propósito, timer deste alarme
-    // desabilitado). Religado, ele acusaria o serviço mascarado como morto.
-    // O runner pula a execução e o rearme automático
-    // (`Diaria-Remediate-Never-Armed-Tasks`) não o religa, nem o
-    // `arm-systemd-timers.ts --rearm-stopped` manual sem `--task`
-    // (`selectTasksToArm` pula `enabled: false`; só `--task` com
-    // `--force-disabled` arma, e aí o runner só registra o SKIP). Remoção
-    // definitiva do alarme e do código do OneDrive: #12360 (item 5).
-    enabled: false,
-    issue: "#5548, #12923",
-  },
-  {
     name: "Diaria-Data-Conflict-Alarm",
     failover: "skip",
     description: "alarme ESTADO de copias .conflictN em data/, agrupadas por origem; stores e checkpoints primeiro (#14566)",
@@ -2510,7 +2490,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     steps: [{ key: "alarm", script: "scripts/gdrive-sync-alarm.ts" }],
     logPath: "gdrive-sync-alarm/.alarm.log",
     // De hora em hora (#12357): o bisync roda a cada 2 min e a trava (exit
-    // 75) alarma depois de 1h, então checar a cada 4h como o do OneDrive
+    // 75) alarma depois de 1h, então checar a cada 4h como o do antigo alarme do OneDrive
     // atrasaria o aviso em até 3h. Sem guard de `data/`: os carimbos que o
     // alarme lê ficam em ~/.cache/diaria/gdrive-bisync, fora do `data/`.
     // Silencioso em máquina sem o bisync (sem `last-run.json` =
@@ -4023,7 +4003,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     ],
     logPath: "gc-data-dir/.gc.log",
     schedule: { kind: "weekly", dayOfWeek: "Saturday", hour: 3, minute: 40 },
-    // Guard: data/ montada mas sem editions/ (junction do OneDrive ainda nao
+    // Guard: data/ montada mas sem editions/ (junction do Google Drive ainda nao
     // sincronizada) -- aborta antes de varrer, mesmo sinal das tasks irmas.
     guard: {
       requiredFile: "editions",

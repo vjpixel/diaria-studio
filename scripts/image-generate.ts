@@ -2,7 +2,8 @@
  * image-generate.ts
  *
  * Converte um prompt editorial (_internal/02-d1-prompt.md) em prompt SD (positive + negative),
- * grava o JSON de prompt e chama gemini-image.js para gerar a imagem.
+ * grava o JSON de prompt e chama o gerador configurado (#16277: só assinatura
+ * ou ComfyUI local) para gerar a imagem.
  *
  * Uso:
  *   npx tsx scripts/image-generate.ts \
@@ -33,7 +34,7 @@
 import 'dotenv/config';
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { IMAGE_FALLBACK_SCRIPTS, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, type ImageUse } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125
+import { IMAGE_FALLBACK_SCRIPTS, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, type ImageUse } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125
 import { writeImageGeneratorSidecar } from "./lib/shared/image-generator-sidecar.ts"; // #9095
 import { logEvent } from "./lib/run-log.ts"; // #9095
 import { resolve, dirname } from "node:path";
@@ -137,7 +138,7 @@ export interface RatioResolution {
  * destaque quando omitida) e as dimensões finais de saída.
  *
  * Extraído de `main()` (#4093) pra ser testável sem invocar o gerador de
- * imagem real (execFileSync → gemini-image.js custaria dinheiro por teste).
+ * imagem real (execFileSync → o gerador real gastaria cota da assinatura por teste).
  * `--ratio 4x5` e `--ratio master` ganharam a flag no #4114 sem cobertura
  * própria das dimensões — só STYLE_SUFFIX tinha teste (test/image-generate-safe-area.test.ts).
  */
@@ -450,10 +451,9 @@ async function main() {
   console.error(`Prompt gravado em ${sdPromptPath}`);
   console.error(`Positive: ${positivePrompt.slice(0, 120)}...`);
 
-  // Escolher backend de geração com base em platform.config.json > image_generator.
-  // Suporta "gemini" (padrão desde #15090, com `gemini.fallback`), "codex"
-  // (com `codex.fallback`, #9088), "cloudflare" (Workers AI free tier),
-  // "comfyui" e "openai".
+  // Escolher backend de geração com base em platform.config.json >
+  // image_generator. Só assinatura ou local (#16277): "codex" (padrão),
+  // "antigravity" e "comfyui". API paga é recusada pelo schema.
   // #4625 item 4: valida via parsePlatformConfig (schema Zod) em vez de um
   // cast cru — mesmo fix aplicado em scripts/eia-compose.ts.
   const platformCfg = parsePlatformConfig(
@@ -463,13 +463,7 @@ async function main() {
   // `image_generator_by_use`; 1x1/master (manuais) seguem `image_generator`.
   const imageUse: ImageUse | undefined = ratio === "2x1" ? "2x1" : ratio === "4x5" ? "4x5" : undefined;
   const generator = resolveImageGenerator(platformCfg, imageUse);
-  const scriptName =
-    generator === "comfyui"     ? "comfyui-run.js" :
-    generator === "cloudflare"  ? "cloudflare-image.js" :
-    generator === "openai"      ? "openai-image.js" :
-    generator === "antigravity" ? "antigravity-image.js" :
-    generator === "codex"       ? "codex-image.js" :
-    "gemini-image.js";
+  const scriptName = IMAGE_FALLBACK_SCRIPTS[generator];
   // #9095: backend que DE FATO gerou a imagem (muda se o fallback assumir).
   let effectiveGenerator: string = generator;
 
@@ -482,8 +476,8 @@ async function main() {
   };
   try {
     // #9088/#15090/#16125: fallback opcional do gerador do uso (Codex com login
-    // expirado, Gemini fora do ar ou sem cota, `agy` ausente/deslogado/sem
-    // imagem) pra edição não travar. Falha dos dois segue sendo erro.
+    // expirado, `agy` ausente/deslogado/sem imagem) pra edição não travar.
+    // Falha dos dois segue sendo erro, sem API paga (#16277).
     const fb = resolveImageFallbackForUse(platformCfg, imageUse);
     const outcome = await runWithImageFallback({
       generator,
@@ -521,6 +515,7 @@ async function main() {
     });
     effectiveGenerator = outcome.backend;
   } catch (e: unknown) {
+    console.error(`image-generate: ${noPaidFallbackMessage(generator, resolveImageFallbackForUse(platformCfg, imageUse))}`);
     process.exit((e as { status?: number }).status ?? 1);
   }
 

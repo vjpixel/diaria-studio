@@ -15,10 +15,11 @@
  * Antes daqui a lista vivia só em `PATHS_COM_TRECHO`
  * (`workers/retrospectiva/src/index.ts`) e alimentava só o sitemap. Agora a
  * MESMA lista alimenta o sitemap, o índice `retrospectiva.diar.ia.br/`, a nav
- * "Outras retrospectivas" de cada trecho público e o bloco de retrospectivas
- * na raiz de `arquivo.diar.ia.br`. Acrescentar uma retrospectiva aqui a
- * publica nos quatro lugares de uma vez; não há segunda lista pra esquecer
- * (`test/retrospectiva-index-12032.test.ts` trava isso).
+ * "Outras retrospectivas" de cada trecho público, o bloco de retrospectivas na
+ * raiz de `arquivo.diar.ia.br` e a página do apoiador. Acrescentar uma
+ * retrospectiva aqui a publica nos cinco lugares de uma vez; não há segunda lista pra esquecer
+ * (`test/retrospectiva-index-12032.test.ts` trava os quatro primeiros e
+ * `test/apoiador-conteudo-16286.test.ts`, a página do apoiador).
  *
  * Por que uma lista e não `ARTICLES.list()` no KV: mesmo racional que o
  * Worker já documentava pro sitemap. `list()` custaria uma chamada por
@@ -28,7 +29,7 @@
  * deliberados.
  *
  * Módulo PURO e worker-safe (sem I/O, sem import de Node): é importado pelos
- * Workers `retrospectiva` e `arquivo`.
+ * Workers `retrospectiva`, `arquivo` e `apoiador`.
  */
 import { classifyRetrospectivaPath } from "./retrospectiva-path.ts";
 
@@ -42,9 +43,27 @@ export const RETROSPECTIVA_BASE_URL = "https://retrospectiva.diar.ia.br";
  *
  * A anual entra quando tiver trecho publicado; hoje nenhuma tem.
  */
-export const RETROSPECTIVAS_PUBLICADAS: readonly string[] = ["2608", "2607", "2606", "2605"];
+export const RETROSPECTIVAS_PUBLICADAS: readonly string[] = ["2611", "2610", "2609", "2608", "2607", "2606", "2605"];
 
-const MESES = [
+/**
+ * Aviso quando uma retrospectiva no ar não está em `RETROSPECTIVAS_PUBLICADAS`
+ * (#16286: setembro, outubro e novembro de 2026 saíram e ficaram fora do
+ * sitemap, do índice e da página do apoiador). `null` = está na lista.
+ *
+ * @pure
+ */
+export function avisoRetrospectivaForaDaLista(
+  path: string,
+  paths: readonly string[] = RETROSPECTIVAS_PUBLICADAS,
+): string | null {
+  if (paths.includes(path)) return null;
+  return (
+    `"${path}" está no ar mas falta em RETROSPECTIVAS_PUBLICADAS (scripts/lib/shared/retrospectiva-index.ts): ` +
+    "fica fora do sitemap, do índice e da página do apoiador. Acrescente no topo da lista, por PR."
+  );
+}
+
+export const MESES = [
   "janeiro",
   "fevereiro",
   "março",

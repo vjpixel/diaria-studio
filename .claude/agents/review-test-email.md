@@ -384,7 +384,9 @@ Registrar cada item como `ok` ou `issue`:
    Kit reescreve todo link no click tracking
    (`*.click.kit-mail3.com/.../{destino em base64url}`, que o
    `lint-test-email.ts` decodifica). Sem como resolver, usar o texto do link
-   ou o entorno para casar.
+   ou o entorno para casar. No rodapé, os links da Clarice e do YouTube
+   ganham UTM no render (`utm_campaign=clarice-rodape`/`youtube-rodape`,
+   #16329): diferença esperada, não é `link_wrong`.
    - URL esperada ausente: `"email:link_missing: URL '{url}' esperada no destaque/secao '{contexto}' nao encontrada no email"`
    - Link com destino trocado: `"email:link_wrong: Link em '{contexto}' aponta para '{url_encontrada}' mas deveria ser '{url_esperada}'"`
    - href vazio, `#` ou `javascript:`: `"email:link_broken: Link em '{contexto}' tem href invalido: '{href}'"`

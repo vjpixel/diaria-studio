@@ -111,12 +111,12 @@ export function parseCliArgs(argv) {
   return { positional, refs };
 }
 
-export function checkAspect(srcW, srcH, dstW, dstH) {
+export function checkAspect(srcW, srcH, dstW, dstH, who = 'Codex') {
   if (!dstW || !dstH) return null;
   const ratio = (srcW / srcH) / (dstW / dstH);
   const off = ratio >= 1 ? ratio : 1 / ratio;
   return off > MAX_ASPECT_MISMATCH
-    ? `proporção errada: Codex gerou ${srcW}x${srcH}, alvo ${dstW}x${dstH}`
+    ? `proporção errada: ${who} gerou ${srcW}x${srcH}, alvo ${dstW}x${dstH}`
     : null;
 }
 

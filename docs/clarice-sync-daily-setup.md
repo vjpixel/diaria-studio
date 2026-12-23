@@ -66,7 +66,7 @@ sustentada — ver `docs/clarice-opens-catchup-alarm-setup.md`.
 
 ## Setup (ação local one-time do editor)
 
-`local` — precisa do junction `data/` (OneDrive) + `BREVO_CLARICE_API_KEY` +
+`local` — precisa do junction `data/` (Google Drive) + `BREVO_CLARICE_API_KEY` +
 credenciais Cloudflare (pro passo do KV summary).
 
 ```bash

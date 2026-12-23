@@ -13,7 +13,7 @@
  *
  *   1. **Store isolado** (`assertPilotStoreIsolated`): o piloto nunca lê nem
  *      escreve o store real — exige `--store` apontando pra outro arquivo,
- *      comparado por `realpathSync.native` (`data/` é junction OneDrive, um
+ *      comparado por `realpathSync.native` (`data/` é junction do Google Drive, um
  *      caminho textual diferente pode ser o mesmo arquivo). É ISSO que
  *      permite ignorar o kill switch de produção só no piloto.
  *   2. **Store só do piloto** (`seedPilotStore`): recusa um store isolado
@@ -115,7 +115,7 @@ export function parsePilotRecipients(raw: string | undefined): string[] {
 
 /** Caminho canônico: `realpathSync.native` do arquivo (ou do diretório pai,
  *  se o arquivo ainda não existe) — resolve junction/symlink (`data/` é
- *  junction OneDrive). Case-insensitive no Windows. */
+ *  junction do Google Drive). Case-insensitive no Windows. */
 export function canonicalPath(p: string): string {
   const abs = resolve(p);
   let canon = abs;

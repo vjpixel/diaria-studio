@@ -3,7 +3,7 @@
  * gc-data-dir.ts (#7278)
  *
  * Inventaria e (só com `--apply`) remove cache/intermediário/backup
- * redundante sob `data/` — a pasta do editor, sincronizada por OneDrive,
+ * redundante sob `data/` — a pasta do editor, sincronizada por Google Drive,
  * com conteúdo de negócio. Política pura em `scripts/lib/data-dir-gc-policy.ts`
  * (buckets, guard de exclusão, retenção); este script é só a camada fina de
  * I/O (walk do filesystem + dry-run/apply), seguindo a convenção
@@ -66,7 +66,7 @@
  *
  * `dataRoot` é injetável (default `<repo>/data`) — mesmo padrão de
  * `resolveRunLogPath(rootDir)` (`run-log.ts`) — pra testes rodarem contra
- * um tmpdir fixture em vez do `data/` real (junction pro OneDrive do
+ * um tmpdir fixture em vez do `data/` real (junction pro Google Drive do
  * editor, nunca tocado por teste). **Premissa assumida, registrada e não
  * validada (achado de review):** `--data-root` não é sanitizado além do
  * `existsSync` em `main()` — sem checagem de path traversal, symlink fora
@@ -88,7 +88,7 @@
  * Sem `--apply`: lista cada candidato (path, bucket, tamanho, motivo) +
  * total por bucket. Com `--apply`: remove de fato, best-effort por arquivo
  * (mesmo padrão de `invalidateSiblingManifests`/`atomicCommitRebuild` —
- * `data/` é junctioned pro OneDrive, que segura arquivo por ~100-500ms
+ * `data/` é junctioned pro Google Drive, que segura arquivo por ~100-500ms
  * durante sync; falha em 1 arquivo não aborta a run inteira nem impede os
  * demais) — e sai com `process.exitCode = 1` se QUALQUER remoção falhar
  * (achado de review: antes disso, um chamador que só olhasse o exit code
@@ -96,7 +96,7 @@
  *
  * **Varredura é fail-soft por entrada, não por run inteira (achado de
  * review):** `readdirSync`/`statSync` podem lançar por causa do MESMO
- * comportamento do OneDrive documentado em `data-dir-gc-policy.ts`
+ * comportamento do Google Drive documentado em `data-dir-gc-policy.ts`
  * (arquivo "sumindo" durante sync, ~100-500ms) — inclusive durante
  * `--dry-run`, que este script apresenta como "sempre seguro". Cada
  * entrada ilegível é pulada e contada em `scanErrors` (reportado em texto
@@ -164,7 +164,7 @@ export const conservativeTimestampMs: SiblingTimestampFn = (st) =>
   Math.max(st.mtimeMs, st.ctimeMs, Number.isFinite(st.birthtimeMs) ? st.birthtimeMs : 0);
 
 /** `readdirSync` fail-soft (achado de review) — o mesmo comportamento do
- *  cliente OneDrive documentado em `data-dir-gc-policy.ts` (arquivo
+ *  cliente Google Drive documentado em `data-dir-gc-policy.ts` (arquivo
  *  "sumindo" durante sync) pode fazer QUALQUER `readdirSync`/`statSync`
  *  lançar no meio da varredura, inclusive em `--dry-run`. Uma falha aqui
  *  não pode derrubar o inventário inteiro — só pula a entrada e anota o

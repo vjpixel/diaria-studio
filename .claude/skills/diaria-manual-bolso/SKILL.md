@@ -1,6 +1,6 @@
 ---
 name: diaria-manual-bolso
-description: Rotina mensal do Manual de Bolso e da Hora Prática (#14545) — produz o guia do tema do mês, publica atrás do gate de apoio R$ 25+, posta no apoia.se, avisa por e-mail Kit e convida o Núcleo. Gate único antes de publicar. Standalone, não encadeia; requer a máquina do editor. Uso — `/diaria-manual-bolso [AAMM] [--skip pagina,email,apoiase,hora-pratica] [--dry-run]`.
+description: Rotina mensal do Manual de Bolso e da Hora Prática (#14545) — produz o guia do tema do mês, publica atrás do gate de apoio R$ 25+, posta no apoia.se, avisa por e-mail Kit, convida o Núcleo e grava os boxes das duas recompensas. Gate único antes de publicar. Standalone, não encadeia; requer a máquina do editor. Uso — `/diaria-manual-bolso [AAMM] [--skip pagina,email,apoiase,hora-pratica,box] [--dry-run]`.
 ---
 
 # /diaria-manual-bolso
@@ -40,7 +40,7 @@ sala da Hora Prática. Nunca escolher sozinho.
 - `AAMM` — mês de entrega. **Sem data explícita**: assumir o mês corrente
   (BRT) e imprimir o banner `Mês não informado — assumindo {AAMM}. Passe AAMM
   explicitamente para outro mês.` (#5321; nunca parar pra confirmar a data).
-- `--skip pagina,email,apoiase,hora-pratica` — pula canal(is). Token
+- `--skip pagina,email,apoiase,hora-pratica,box` — pula canal(is). Token
   desconhecido é erro, nunca "não pulou nada".
 - `--dry-run` — roda preflight, produz/mostra tudo no gate e **para no gate**.
 
@@ -173,6 +173,26 @@ Na pasta do mês, `divulgacao/`:
 
 Passada do humanizador em todos. Sem seta `→`/`←` em copy ao leitor.
 
+### Passo 3b — boxes das recompensas (canal `box`, #16279)
+
+Pulado com `--skip box`. Cada recompensa do mês vira um box para quem ainda
+não apoia (regra: `context/snippets/README.md` §"Boxes de recompensa de
+apoio"). Escrever `--tema`, `--leva` (uma frase sobre o que a pessoa leva) e
+`--hora-leva`, passar os três pelo **humanizador** e pelo `mcp__clarice__correct_text`
+(Clarice fora do ar: halt banner, #738) e só então gerar a prévia:
+
+```bash
+npx tsx scripts/update-recompensa-box.ts --aamm {AAMM} --tema "{tema}" \
+  --leva "{o que a pessoa leva com o guia}" \
+  --hora-data {AAAA-MM-DD} --hora {19h} --hora-leva "{o que a pessoa leva da oficina}" \
+  --dry-run
+```
+
+Sem data da Hora Prática, omitir as três flags `--hora*`: o box dela não é
+gerado e o Passo 9 avisa. Destino padrão: diar.ia.br
+(`--destino-manual`/`--destino-hora` = `diaria`, `clarice` ou `ambos`). O link
+é sempre o do apoia.se (UTM por canal), nunca o guia nem a sala.
+
 ## Passo 4 — gate humano único
 
 Critério 1 de "Perguntar é exceção": o post no apoia.se publica **na hora**
@@ -193,6 +213,12 @@ Apoia.se (R$ 25+, {criar | editar post existente}; aprovado, o editor dá o cliq
 Hora Prática ({data} {hora}, sala {link | faltando}) — convite ao Núcleo por:
   {e-mail Kit (tag {hora_pratica_audience_tag}) | post apoia.se R$ 50+ | os dois}
 {convite}
+
+Boxes das recompensas (Passo 3b), com destino e validade:
+{saída do dry-run: cada arquivo, texto, audiencia: e expires:}
+Diária, slot 1: {dias do pin | sem dia} — datas puladas (slot já de outra
+caixa): {datas e motivo | nenhuma} — Clarice News: segue o produto de
+monthly_produto_box{, trocar pelo box de recompensa? | destino não inclui}
 
 Defaults assumidos: {banner}
 Aprovar? sim / ajustar {canal} / abortar
@@ -230,7 +256,11 @@ Pulado com `--skip pagina`.
    mão no HTML). Recusa → corrigir o `.md`, gerar o HTML/PDF de novo e voltar
    ao gate do Passo 4. Rodar o dry-run já no Passo 4 para o gate mostrar o
    resultado.
-3. **Conferir de fora:** sem `?email=` → form de entrada; com o e-mail de
+3. **Guia novo na página do apoiador (#16286):** acrescentar `{AAMM}` em
+   `MANUAL_DE_BOLSO_PUBLICADOS` e o título em `MANUAL_DE_BOLSO_TITULOS`
+   (`scripts/lib/shared/manual-de-bolso.ts`), por PR; o deploy sai no merge. O
+   `--push` e o `--check` avisam enquanto faltar. Não bloqueia os passos seguintes.
+4. **Conferir de fora:** sem `?email=` → form de entrada; com o e-mail de
    editor → o guia, com "Baixar o guia em PDF" no fim; o `.pdf` abre. Página
    que não abre **bloqueia os Passos 6-8** (todos levam até ela). Com
    `APOIO_GATE_ACCEPT_EMAIL = "false"` no Worker o `?email=` não abre mais:
@@ -294,7 +324,31 @@ Pulado com `--skip hora-pratica`. Pelo canal escolhido no gate:
 Agenda: a entrada no calendário do editor é manual (em 01/12/2026 o MCP
 `cornelia` recusou a chave, HTTP 401); a skill só lembra no resumo.
 
+## Passo 8b — gravar os boxes (canal `box`, #16279)
+
+Pulado com `--skip box`. O mesmo comando do Passo 3b, com o texto aprovado no
+gate e **sem** `--dry-run`. Grava os arquivos em `data/snippets/` e os dias do
+slot 1 em `boxes_divulgacao_auto.scheduled_pins` do `platform.config.json`
+(commit por PR, como os outros pins de box). Dia útil sim, dia útil não, do
+dia 16 até o vencimento; `--no-pin` deixa sem pin, `--pin-de AAAA-MM-DD`
+antecipa (e toma o slot 1 da Retrospectiva nesses dias). Data em que o slot 1
+já é de outra caixa (agendada, ou fixada e não vencida) fica sem pin e sai
+listada com o motivo. Recompensa que passa a ser só da Clarice News perde os
+pins da diária; o arquivo antigo fica em `data/snippets/` e o script avisa para
+movê-lo a `_arquivo/`. Recusa por texto do
+mês já editado à mão: não passar `--force` sem o editor pedir.
+
+Clarice News, só se o editor escolheu no gate: acrescentar em
+`monthly_produto_box.schedule` uma entrada `{"snippet":
+"manual-de-bolso-clarice.md" | "hora-pratica-clarice.md", "until":
+"{AAAA-MM-DD}"}`. Sem escolha, o produto configurado continua.
+
 ## Passo 9 — resumo
+
+**Primeiro, o aviso de recompensa sem box** (roda mesmo com `--skip box`):
+`npx tsx scripts/update-recompensa-box.ts --check --aamm {AAMM}`. Exit 1 = há
+recompensa sem box, ou pin de recompensa por cima de caixa fixada no slot 1:
+copiar cada linha `AVISO:` para o resumo.
 
 Imprimir: AAMM, tema e origem, arquivos do guia, URL da página (conferida),
 allowlist (quantos e-mails), rascunhos Kit (ids, tag, membros), URL do post no

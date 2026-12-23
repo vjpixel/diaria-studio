@@ -144,7 +144,7 @@ export interface Mensagem {
 /** Ficha de planejamento (Google Forms, vjpixel/fluxo-criativo#54). */
 export const FICHA_PLANEJAMENTO_URL = "https://forms.gle/fxYznqP5EpU42Ffe8";
 /** Página de agendamento da conversa individual de 30 minutos (Google Agenda,
- *  domingo a quinta, 14h às 18h, de 21/12 a 06/01). Vazia: o e-mail
+ *  domingo a quinta, 14h às 18h, de 21/12 a 13/01). Vazia: o e-mail
  *  diz que o link para marcar chega em breve. */
 export const AGENDA_CONVERSA_URL = "https://calendar.google.com/calendar/appointments/schedules/AcZssZ18aVJ_spGgU1FjFE9_iNzX-CnhkHX8IIHnaU1gYAmSOyCVmvMOz8UzsAYfeqiaUWcp-qTZ6WRY";
 
@@ -159,11 +159,11 @@ export function montarMensagem(primeiroNome: string | null, onda: 1 | 2, convers
   const paragrafos: string[] = [
     saudacao,
     "Que bom ter você na turma do Delegue ao Claude sem programar. Sua compra foi aprovada e sua vaga está garantida.",
-    "Os encontros são ao vivo, em 4 noites seguidas: de segunda, 11/01, a quinta, 14/01, das 19h às 21h (horário de Brasília). Todos ficam gravados na área de membros da Hotmart.",
+    "Os encontros são ao vivo, em 4 noites seguidas: de segunda, 18/01, a quinta, 21/01, das 19h às 21h (horário de Brasília). Todos ficam gravados na área de membros da Hotmart.",
     "Depois dos encontros, você também recebe o Guia do Curso em PDF, com o método e o passo a passo das 4 noites, e as skills usadas nas demonstrações, prontas para adaptar ao seu projeto.",
     "O acesso à área de membros chega num e-mail separado, enviado pela própria Hotmart. Se não encontrar, procure na caixa de spam ou de promoções. Lá já está disponível o bônus para todos: o guia \"As 6 partes de um bom prompt\", em PDF.",
     `Entre agora no grupo da turma no WhatsApp. É por lá que chegam os avisos e o link dos encontros: ${GRUPO_TURMA_URL}`,
-    "Antes de 11/01, faça duas coisas: crie a sua conta no Claude (claude.ai) e planeje o projeto do seu trabalho que você quer delegar. É com ele que você vai trabalhar nas 4 noites.",
+    "Antes de 18/01, faça duas coisas: crie a sua conta no Claude (claude.ai) e planeje o projeto do seu trabalho que você quer delegar. É com ele que você vai trabalhar nas 4 noites.",
   ];
   if (onda === 1) {
     const bonus = [
@@ -171,9 +171,9 @@ export function montarMensagem(primeiroNome: string | null, onda: 1 | 2, convers
       "- a Ficha de Planejamento, com as perguntas que ajudam você a escolher e planejar o seu projeto antes do primeiro encontro;",
     ];
     if (conversa) {
-      bonus.push("- uma conversa individual de 30 minutos comigo, entre 21/12 e 06/01, para ajustar o planejamento do seu projeto;");
+      bonus.push("- uma conversa individual de 30 minutos comigo, entre 21/12 e 13/01, para ajustar o planejamento do seu projeto;");
     }
-    bonus.push("- uma sessão individual de 30 minutos para tirar dúvidas depois do curso, entre 17/01 e 21/01. Perto da data, eu aviso como marcar.");
+    bonus.push("- uma sessão individual de 30 minutos para tirar dúvidas depois do curso, entre 24/01 e 04/02. Perto da data, eu aviso como marcar.");
     paragrafos.push(bonus.join("\n"));
     if (conversa) {
       paragrafos.push(
@@ -187,7 +187,7 @@ export function montarMensagem(primeiroNome: string | null, onda: 1 | 2, convers
     }
   }
   paragrafos.push("Qualquer dúvida, é só responder este e-mail ou escrever para pixel@diar.ia.br.");
-  paragrafos.push("Até 11/01,\nPixel");
+  paragrafos.push("Até 18/01,\nPixel");
 
   const texto = paragrafos.join("\n\n");
   const html = `<!doctype html><html lang="pt-BR"><body style="font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:16px;line-height:1.55;color:#171411">${paragrafos

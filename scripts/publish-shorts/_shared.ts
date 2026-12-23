@@ -635,7 +635,7 @@ export function nonCanonicalEditionDir(
   realpath: (p: string) => string = safeRealpath,
   platform: NodeJS.Platform = process.platform,
 ): string | undefined {
-  // Compara pelo caminho real: `data/` é symlink pro OneDrive, e o mesmo diretório por outro caminho não é "fora".
+  // Compara pelo caminho real: `data/` é symlink pro Google Drive, e o mesmo diretório por outro caminho não é "fora".
   // #11944: no Windows sem diferenciar maiúsculas (o NTFS não diferencia).
   return samePathOnPlatform(realpath(resolve(dir)), realpath(resolve(canonicalDir)), platform) ? undefined : resolve(dir);
 }
