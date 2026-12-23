@@ -7,7 +7,8 @@
  * `Diaria-LinkedIn-Page-Token`.
  *
  * Lê o vault do Doppler e o `.env`. Só age quando faltam ≤21 dias para o access
- * token vencer, ou quando a gravação anterior ficou incompleta.
+ * token vencer, quando a gravação anterior ficou incompleta ou quando Doppler e
+ * `.env` divergem.
  *
  * Exit: 0 renovado, consertado, nada a fazer ou sem refresh_token configurado;
  * 1 precisa de atenção (a unit fica `failed` e o alarme de units avisa).
@@ -22,7 +23,8 @@ import { applyCliAction, type CliSpec, hasFlag, isMainModule } from "./lib/cli-a
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { defaultDopplerSet, DOPPLER_SCOPE_ARGS, persistSecrets } from "./lib/secret-persist.ts";
+import { defaultDopplerSet, DOPPLER_SCOPE_ARGS } from "./lib/secret-persist.ts";
+import { upsertEnvVar } from "./lib/google-ads-credentials.ts";
 import { defaultDopplerRunner } from "./sync-env.ts";
 import { makeWorkerSecretList, makeWorkerSecretPut, makeWranglerRun, persistWorkerSecrets } from "./lib/linkedin-page-worker-secrets.ts";
 import { RENEWAL_PENDING_REL, renewPageToken, type PendingRenewal, type RenewDeps } from "./lib/linkedin-page-token-renewal.ts";
@@ -38,10 +40,15 @@ export const CLI_SPEC: CliSpec = {
     "Sem --dry-run renova o token (se perto de vencer) e grava no Doppler, no .env e no Worker.",
 };
 
-/** Marcador em `data/`. Ilegível conta como pendente. Nunca cria o `data/` (o link pode estar ausente). */
+/** Marcador em `data/`. Ilegível conta como pendente. Sem `data/` (link ausente) não lê nem escreve. */
 export function makePendingStore(path: string): RenewDeps["pending"] {
+  const requireData = () => {
+    const data = dirname(dirname(path));
+    if (!existsSync(data)) throw new Error(`${data} não existe (link data/ ausente?)`);
+  };
   return {
     read: () => {
+      requireData();
       if (!existsSync(path)) return null;
       try {
         const p = JSON.parse(readFileSync(path, "utf8")) as PendingRenewal;
@@ -52,9 +59,8 @@ export function makePendingStore(path: string): RenewDeps["pending"] {
       return { since: "desconhecido", tokenExpiresAt: new Date(0).toISOString(), failed: ["marcador ilegível"] };
     },
     write: (p) => {
-      const dir = dirname(path);
-      if (!existsSync(dirname(dir))) throw new Error(`${dirname(dir)} não existe (link data/ ausente?)`);
-      mkdirSync(dir, { recursive: true });
+      requireData();
+      mkdirSync(dirname(path), { recursive: true });
       writeFileAtomic(path, JSON.stringify(p, null, 2) + "\n");
     },
     clear: () => rmSync(path, { force: true }),
@@ -86,15 +92,11 @@ async function main(): Promise<number> {
     fetchFn: fetch,
     dryRun: hasFlag(process.argv, "dry-run"),
     pending: makePendingStore(resolve(ROOT, RENEWAL_PENDING_REL)),
-    persist: (secrets) => {
-      const p = persistSecrets({
-        secrets,
-        dopplerSet: defaultDopplerSet,
-        envPath,
-        readEnv,
-        writeEnv: (path, c) => writeFileAtomic(path, c, { mode: 0o600 }),
-      });
-      return { failed: p.dopplerFailed.map((n) => `Doppler ${n}`), errors: p.dopplerErrors };
+    dopplerSet: defaultDopplerSet,
+    writeEnv: (secrets) => {
+      let content = readEnv(envPath) ?? "";
+      for (const [name, value] of Object.entries(secrets)) content = upsertEnvVar(content, name, value);
+      writeFileAtomic(envPath, content.endsWith("\n") ? content : content + "\n", { mode: 0o600 });
     },
     persistWorker: (secrets) => {
       const w = persistWorkerSecrets({ secrets, put: makeWorkerSecretPut(wrangler), list: makeWorkerSecretList(wrangler) });

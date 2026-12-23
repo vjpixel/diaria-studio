@@ -69,10 +69,8 @@ async function renew(o: Opts = {}) {
       return new Response(JSON.stringify(body), { status: o.refreshStatus ?? 200 });
     },
     pending: { read: () => pending, write: (p) => { pending = p; }, clear: () => { pending = null; } },
-    persist: (s) => {
-      persisted.push(s);
-      return o.dopplerFail ? { failed: ["Doppler LINKEDIN_ACCESS_TOKEN"], errors: ["login vencido"] } : { failed: [], errors: [] };
-    },
+    dopplerSet: () => (o.dopplerFail ? { ok: false, error: "login vencido" } : { ok: true }),
+    writeEnv: (s) => { persisted.push(s); },
     persistWorker: (s) => {
       worker.push(s);
       return o.workerFail ? { failed: ["Worker LINKEDIN_ACCESS_TOKEN"], errors: ["10000"] } : { failed: [], errors: [] };
@@ -197,7 +195,8 @@ describe("renovação do token da página (#16245)", () => {
       vault: vault(), local: {}, now: NOW, dryRun: false,
       fetchFn: async (url) => new Response(JSON.stringify(String(url) === LINKEDIN_INTROSPECT_URL ? { active: true } : { access_token: "AT-novo", expires_in: 5184000 })),
       pending: { read: () => pending, write: (p) => { pending = p; }, clear: () => { pending = null; } },
-      persist: () => { throw new Error("EACCES"); },
+      dopplerSet: () => ({ ok: true }),
+      writeEnv: () => { throw new Error("EACCES"); },
       persistWorker: () => ({ failed: [], errors: [] }),
     });
     assert.equal(r.outcome, "partial");
@@ -275,6 +274,208 @@ describe("OAuth grava o refresh_token; alarme vigia a validade (#16245)", () => 
       assert.equal(f[0].fingerprint, key);
       assert.match(f[0].body, /linkedin-page-oauth/);
       semSegredo(JSON.stringify(f));
+    }
+  });
+});
+
+/**
+ * Mundo com estado: Doppler, `.env`, Worker e marcador sobrevivem entre execuções,
+ * e cada destino pode falhar sozinho. O LinkedIn simulado emite um token por refresh.
+ */
+function world(opts: { semExpiresAt?: boolean; vault?: Record<string, string>; local?: Record<string, string> } = {}) {
+  const w = {
+    vault: { ...vault(10), ...opts.vault } as Record<string, string | undefined>,
+    local: { ...vault(10), ...opts.local } as Record<string, string | undefined>,
+    worker: "AT-velho",
+    pending: null as PendingRenewal | null,
+    expiry: new Map<string, number>([["AT-velho", Date.parse(at(10))]]),
+    issued: 0,
+  };
+  const run = async (day = 0, fail: string[] = [], extra: { introspectDown?: boolean; refreshStatus?: number; refreshError?: string; pendingThrows?: "clear" | "write"; dead?: string[]; newDays?: number } = {}) => {
+    const now = new Date(NOW.getTime() + day * DAY);
+    let writes = 0;
+    const refreshes: string[] = [];
+    const r = await renewPageToken({
+      vault: { ...w.vault },
+      local: { ...w.local },
+      now,
+      dryRun: false,
+      fetchFn: async (url, init) => {
+        const params = Object.fromEntries(new URLSearchParams(String(init?.body)));
+        if (String(url) === LINKEDIN_INTROSPECT_URL) {
+          if (extra.introspectDown) throw new Error("ECONNRESET");
+          const exp = w.expiry.get(params.token) ?? 0;
+          const active = exp > now.getTime() && !extra.dead?.includes(params.token);
+          return new Response(JSON.stringify(active ? { active: true, ...(opts.semExpiresAt ? {} : { expires_at: exp / 1000 }) } : { active: false }));
+        }
+        refreshes.push(params.refresh_token);
+        if (extra.refreshStatus) return new Response(JSON.stringify({ error: extra.refreshError }), { status: extra.refreshStatus });
+        const n = ++w.issued;
+        w.expiry.set(`AT-novo${n}`, now.getTime() + (extra.newDays ?? 60) * DAY);
+        return new Response(JSON.stringify({ access_token: `AT-novo${n}`, expires_in: (extra.newDays ?? 60) * 86400, refresh_token: `RT-novo${n}` }));
+      },
+      pending: {
+        read: () => w.pending,
+        write: (p) => {
+          if (extra.pendingThrows === "write" && ++writes > 1) throw new Error("ENOSPC");
+          w.pending = p;
+        },
+        clear: () => {
+          if (extra.pendingThrows === "clear") throw new Error("EPERM");
+          w.pending = null;
+        },
+      },
+      dopplerSet: (name, value) => {
+        if (fail.includes(name)) return { ok: false, error: "recusado" };
+        w.vault[name] = value;
+        return { ok: true };
+      },
+      writeEnv: (secrets) => {
+        if (fail.includes(".env")) throw new Error("EACCES");
+        Object.assign(w.local, secrets);
+      },
+      persistWorker: (secrets) => {
+        if (fail.includes("Worker")) return { failed: ["Worker LINKEDIN_ACCESS_TOKEN"], errors: ["10000"] };
+        w.worker = secrets.LINKEDIN_ACCESS_TOKEN;
+        return { failed: [], errors: [] };
+      },
+    });
+    assert.doesNotMatch(r.message, /AT-(velho|novo)|RT-(velho|novo)|CS-secreto/);
+    return { ...r, refreshes };
+  };
+  /** Os três destinos com o mesmo token novo, a data dele e o refresh_token que veio com ele. */
+  const assertConverged = (ctx: string, rtPerdido = false) => {
+    const token = w.vault.LINKEDIN_ACCESS_TOKEN!;
+    assert.match(token, /^AT-novo/, `${ctx}: Doppler ficou com o token antigo`);
+    for (const [nome, env] of [["Doppler", w.vault], [".env", w.local]] as const) {
+      assert.equal(env.LINKEDIN_ACCESS_TOKEN, token, `${ctx}: ${nome}`);
+      assert.equal(Date.parse(env.LINKEDIN_TOKEN_EXPIRES_AT!), w.expiry.get(token), `${ctx}: data no ${nome}`);
+      assert.equal(env.LINKEDIN_PAGE_REFRESH_TOKEN, rtPerdido ? "RT-velho" : token.replace("AT", "RT"), `${ctx}: refresh_token no ${nome}`);
+    }
+    assert.equal(w.worker, token, `${ctx}: Worker`);
+    assert.equal(w.pending, null, `${ctx}: marcador`);
+  };
+  return { w, run, assertConverged };
+}
+
+const DESTINOS = [
+  "LINKEDIN_ACCESS_TOKEN",
+  "LINKEDIN_TOKEN_EXPIRES_AT",
+  "LINKEDIN_PAGE_REFRESH_TOKEN",
+  "LINKEDIN_PAGE_REFRESH_TOKEN_EXPIRES_AT",
+  ".env",
+  "Worker",
+];
+
+describe("falha de gravação por chave e destino (#16245)", () => {
+  for (const chave of DESTINOS.slice(0, 4)) {
+    it(`só ${chave} falha no Doppler: o dia seguinte conserta e o token antigo não volta`, async () => {
+      const t = world();
+      assert.equal((await t.run(0, [chave])).outcome, "partial");
+      const next = await t.run(1);
+      assert.equal(next.outcome, "repaired");
+      assert.equal(next.refreshes.length, 0);
+      t.assertConverged(chave);
+      assert.equal((await t.run(10)).exitCode, 0);
+      t.assertConverged(`${chave}, no dia em que o antigo venceria`);
+    });
+  }
+
+  it("data nunca chega ao Doppler sem o token", async () => {
+    const t = world();
+    await t.run(0, ["LINKEDIN_ACCESS_TOKEN"]);
+    assert.equal(t.w.vault.LINKEDIN_TOKEN_EXPIRES_AT, at(10));
+  });
+
+  for (const semExpiresAt of [false, true]) {
+    it(`todas as combinações: depois da execução seguinte, converge ou sai ≠ 0${semExpiresAt ? " (introspecção sem expires_at)" : ""}`, async () => {
+      for (let mask = 1; mask < 1 << DESTINOS.length; mask++) {
+        const fail = DESTINOS.filter((_, i) => mask & (1 << i));
+        // Falha só na 1ª execução, e falha que persiste na 2ª.
+        for (const persiste of [false, true]) {
+          const ctx = `${fail.join("+")}${persiste ? " persistente" : ""}`;
+          const t = world({ semExpiresAt });
+          assert.equal((await t.run(0, fail)).exitCode, 1, ctx);
+          // O refresh_token novo não chegou a destino nenhum (.env falhou e o Doppler o recusou ou
+          // nem o tentou): só resta o anterior, a menos que a 2ª execução peça outro token.
+          const semRt = fail.includes(".env") && (fail.includes("LINKEDIN_ACCESS_TOKEN") || fail.includes("LINKEDIN_PAGE_REFRESH_TOKEN"));
+          const next = await t.run(1, persiste ? fail : []);
+          const rtPerdido = () => semRt && next.refreshes.length === 0;
+          if (next.exitCode === 0) t.assertConverged(ctx, rtPerdido());
+          if (!persiste) assert.equal(next.exitCode, 0, `${ctx}: ${next.message}`);
+          const later = await t.run(10);
+          assert.equal(later.exitCode, 0, `${ctx}: ${later.message}`);
+          t.assertConverged(`${ctx}, no dia em que o antigo venceria`, rtPerdido() && later.refreshes.length === 0);
+        }
+      }
+    });
+  }
+
+  it("Doppler com o token antigo e data nova: a introspecção manda e o .env é a fonte", async () => {
+    const t = world({
+      vault: { LINKEDIN_TOKEN_EXPIRES_AT: at(60) },
+      local: { LINKEDIN_ACCESS_TOKEN: "AT-novo0", LINKEDIN_TOKEN_EXPIRES_AT: at(60), LINKEDIN_PAGE_REFRESH_TOKEN: "RT-novo0" },
+    });
+    t.w.expiry.set("AT-novo0", Date.parse(at(60)));
+    const r = await t.run(0);
+    assert.equal(r.outcome, "repaired");
+    t.assertConverged("par incoerente");
+  });
+
+  it("marcador ou divergência com introspecção fora do ar: sai 1 sem renovar nem gravar", async () => {
+    const t = world();
+    await t.run(0, ["Worker"]);
+    const r = await t.run(1, [], { introspectDown: true });
+    assert.equal(r.exitCode, 1);
+    assert.match(r.message, /não consegui conferir.*nada foi gravado/);
+    assert.equal(r.refreshes.length, 0);
+    assert.equal(t.w.worker, "AT-velho");
+  });
+
+  for (const pendingThrows of ["clear", "write"] as const) {
+    it(`marcador que não dá para ${pendingThrows === "clear" ? "apagar" : "atualizar"}: diz que gravou e que ele ficou`, async () => {
+      const t = world();
+      const r = await t.run(0, pendingThrows === "write" ? ["Worker"] : [], { pendingThrows });
+      assert.equal(r.exitCode, 1);
+      assert.equal(r.outcome, "partial");
+      assert.match(r.message, /a gravação aconteceu, mas o marcador .* ficou/);
+    });
+  }
+
+  it("sem refresh_token mas com gravação incompleta: sai 1", async () => {
+    const t = world();
+    delete t.w.vault.LINKEDIN_PAGE_REFRESH_TOKEN;
+    delete t.w.local.LINKEDIN_PAGE_REFRESH_TOKEN;
+    t.w.pending = { since: at(-1), tokenExpiresAt: at(60), failed: ["Worker"] };
+    const r = await t.run(0);
+    assert.equal(r.exitCode, 1);
+    assert.match(r.message, /gravação incompleta/);
+  });
+
+  it("invalid_grant: diz que só um novo login resolve", async () => {
+    const r = await world().run(0, [], { refreshStatus: 400, refreshError: "invalid_grant" });
+    assert.match(r.message, /só um novo login resolve.*nada foi gravado/);
+  });
+
+  it("antes de descartar o token novo, confere o atual: inativo troca, ativo ou sem resposta não", async () => {
+    // O token novo (5 dias) não passa do atual (10 dias): só o estado do atual decide.
+    const ativo = await world().run(0, [], { newDays: 5 });
+    assert.equal(ativo.exitCode, 1);
+    assert.match(ativo.message, /nada foi gravado, e o atual vence em/);
+    const mudo = await world().run(0, [], { newDays: 5, introspectDown: true });
+    assert.equal(mudo.exitCode, 1);
+    const t = world();
+    const morto = await t.run(0, [], { dead: ["AT-velho"], newDays: 5 });
+    assert.equal(morto.outcome, "renewed");
+    t.assertConverged("atual revogado");
+  });
+
+  it("sem data/: o marcador não é lido como ausente", () => {
+    const dir = mkdtempSync(join(tmpdir(), "li-semdata-"));
+    try {
+      assert.throws(() => makePendingStore(join(dir, "data", "linkedin-page", "p.json")).read(), /link data\/ ausente/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
