@@ -106,8 +106,11 @@ describe("normalização e públicos de lista", () => {
     const path = join(dir, "c.json");
     writeFileSync(path, JSON.stringify({ meta_ads: { publicos_lista: [123] } }));
     assert.throws(() => readMetaPublicosConfig(path), /publicos_lista/);
+    writeFileSync(path, JSON.stringify({ meta_ads: {} }));
+    assert.equal(readMetaPublicosConfig(path).removeCancelled, false);
     rmSync(dir, { recursive: true, force: true });
-    assert.equal(readMetaPublicosConfig("platform.config.json").removeCancelled, false);
+    // Decisão do editor de 23/12/2026 (#16533): quem cancela sai das listas.
+    assert.equal(readMetaPublicosConfig("platform.config.json").removeCancelled, true);
   });
 
   it("a task diária tem o passo, com --write", () => {
