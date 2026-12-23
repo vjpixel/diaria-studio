@@ -142,6 +142,8 @@ Antes do #5321, cada etapa 1-5 parava num gate `sim/editar/retry`. Espelhando a 
 
 Drive sync push: `npx tsx scripts/drive-sync.ts --mode push --edition-dir data/monthly/$CYCLE/ --stage 1 --files prioritized.md` (warning se falhar, nunca bloqueia).
 
+**Conflito e cache do drive-sync (#16422), vale para todo push/pull desta skill:** warning `CONFLICT:` de arquivo "sem registro no cache desta máquina" significa que ele não foi enviado e que o Drive pode ter uma versão editada; mostrar a mensagem ao editor, que traz o comando, e nunca rodar `--on-conflict force` sem o ok dele. Saída `drive_cache_unreadable` é cache corrompido: nada foi sincronizado; repassar a mensagem ao editor.
+
 Imprimir banner e seguir direto — sem esperar resposta:
 ```
 D1: {tema} ({N} artigos)
