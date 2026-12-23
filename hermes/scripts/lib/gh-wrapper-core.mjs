@@ -280,8 +280,10 @@ function longValueFlagsFor(cmd, sub, isApi) {
 
 /** Comandos de topo que `isPublishingInvocation` reconhece. */
 const PUBLISHING_CMDS = new Set(["pr", "issue", "release", "gist", "api"]);
+/** #16513: grupos em que `new` é o apelido de `create` no `gh`. */
+const CREATE_ALIAS_CMDS = new Set(["pr", "issue", "release", "gist"]);
 /** Subcomandos que `isPublishingInvocation` reconhece (pr/issue/release/gist). */
-const PUBLISHING_SUBS = new Set(["comment", "create", "edit", "review", "close", "reopen", "merge", "rename", "upload"]);
+const PUBLISHING_SUBS = new Set(["comment", "create", "new", "edit", "review", "close", "reopen", "merge", "rename", "upload"]);
 /** Flags globais/herdadas cujo valor vem em token separado (`-R o/r`, `--repo o/r`). */
 const GLOBAL_VALUE_FLAGS = new Set(["-R", "--repo", "--hostname"]);
 
@@ -366,7 +368,9 @@ export function normalizeArgv(rawArgv) {
   // #9030: flags antes do comando/subcomando vão pro fim do argv INSPECIONADO
   // (`hoistCommand`) — senão `[cmd, sub]` vira `["--repo", "o/r"]` e nenhuma
   // regra casa. O `gh` real continua recebendo o argv original.
-  const argv = hoistCommand(rawArgv);
+  let argv = hoistCommand(rawArgv);
+  // #16513: daqui pra frente `new` é `create` (só no argv INSPECIONADO).
+  if (CREATE_ALIAS_CMDS.has(argv[0]) && argv[1] === "new") argv = [argv[0], "create", ...argv.slice(2)];
   const [cmd, sub] = argv;
   const isApi = cmd === "api";
   const shortValueFlags = shortValueFlagsFor(cmd, sub);
@@ -481,12 +485,42 @@ export function requiresStdin(rawArgv) {
       if (m && STDIN_PATHS.has(m[1])) return true;
     }
   }
-  if (gistContentSources(argv).sources.includes("-")) return true;
-  return false;
+  if (gistContentSources(argv).sources.some((s) => STDIN_PATHS.has(s))) return true;
+  return readsImplicitStdin(argv);
+}
+
+/** #16513: `gh gist create` sem arquivo posicional publica o que vier no stdin. */
+export function readsImplicitStdin(rawArgv) {
+  const argv = normalizeArgv(rawArgv);
+  if (argv[0] !== "gist" || argv[1] !== "create") return false;
+  if (argv.includes("--help") || argv.includes("-h")) return false;
+  return gistContentSources(argv).sources.length === 0;
 }
 
 /** Caminhos que significam stdin (o wrapper os trata como `-`, sem reler). */
 const STDIN_PATHS = new Set(["-", "/dev/stdin", "/dev/fd/0"]);
+
+const DEV_STDIN = /^\/dev\/(?:stdin|fd\/0)$/;
+
+/**
+ * `/dev/stdin` e `/dev/fd/0` viram `-` no argv repassado: o wrapper consome o
+ * stdin e o reenvia por um pipe que o `gh` não consegue reabrir pelo caminho.
+ */
+export function rewriteStdinPaths(argv) {
+  const cmd = normalizeArgv(argv)[0];
+  const isApi = cmd === "api";
+  const fileFlags = isApi ? API_FILE_FLAGS : NON_API_FILE_FLAGS;
+  return argv.map((token, i) => {
+    const prev = argv[i - 1];
+    if (DEV_STDIN.test(token) && (fileFlags.has(prev) || cmd === "gist")) return "-";
+    const attached = token.match(/^(--[a-z-]+|-F)(=?)\/dev\/(?:stdin|fd\/0)$/);
+    if (attached && fileFlags.has(attached[1])) return `${attached[1]}${attached[2]}-`;
+    const field = token.match(/^((?:--field=|-F=?)?[^=-][^=]*=@)\/dev\/(?:stdin|fd\/0)$/);
+    // `-f`/`--raw-field` manda o `@...` como texto: não reescrever.
+    if (isApi && field && (/^(?:--field=|-F)/.test(token) || prev === "-F" || prev === "--field")) return `${field[1]}-`;
+    return token;
+  });
+}
 
 /** #16378: arquivo ilegível entra em `unreadable` e o comando é recusado. */
 function safeRead(readFileSync, path, unreadable) {
@@ -507,8 +541,14 @@ function safeRead(readFileSync, path, unreadable) {
 export function collectTextsToCheck(rawArgv, deps = {}) {
   const argv = normalizeArgv(rawArgv);
   const { readFileSync = () => "", stdinText, unreadable } = deps;
+  // #16513: stdin que não foi lido conta como arquivo ilegível.
+  const resolveStdin = () => {
+    if (typeof stdinText === "string") return stdinText;
+    unreadable?.push("stdin");
+    return "";
+  };
   const resolveFileOrStdin = (path) =>
-    STDIN_PATHS.has(path) ? (stdinText ?? "") : safeRead(readFileSync, path, unreadable);
+    STDIN_PATHS.has(path) ? resolveStdin() : safeRead(readFileSync, path, unreadable);
 
   const [cmd, sub] = argv;
   const isApi = cmd === "api";
@@ -551,6 +591,7 @@ export function collectTextsToCheck(rawArgv, deps = {}) {
 
   const gist = gistContentSources(argv);
   for (const src of gist.sources) texts.push(resolveFileOrStdin(src));
+  if (readsImplicitStdin(argv)) texts.push(resolveStdin());
   for (const path of gist.addFiles) texts.push(safeRead(readFileSync, path, unreadable));
   for (const name of gist.names) texts.push(name);
   for (const path of releaseAssetPaths(argv)) texts.push(safeRead(readFileSync, path, unreadable));
@@ -562,11 +603,12 @@ export function collectTextsToCheck(rawArgv, deps = {}) {
  * Decisão final: `{ blocked: false }` (deixa passar) ou
  * `{ blocked: true, secrets: string[] }` (recusa, não repassa pro `gh` real).
  * Comando que não publica nada nunca é lido/verificado (fail-open por
- * escopo, não por erro).
+ * escopo, não por erro). `deps.unreadableEnv` (#16513): `.env` existente que
+ * não pôde ser lido recusa o comando que publica.
  */
 export function evaluateGhInvocation(argv, deps = {}) {
   if (!isPublishingInvocation(argv)) return { blocked: false };
-  const unreadable = [];
+  const unreadable = [...(deps.unreadableEnv ?? [])];
   const texts = collectTextsToCheck(argv, { ...deps, unreadable });
   const found = new Set();
   for (const t of texts) for (const n of findSecrets(t, deps.envSecrets)) found.add(n);

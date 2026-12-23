@@ -1,66 +1,209 @@
 #!/usr/bin/env tsx
 /**
- * memory-sync.ts (#7533 item 5)
+ * memory-sync.ts (#7533 item 5, #16525)
  *
- * CLI fino: roda add → commit → pull --rebase → push no repo git dedicado
- * de `memory/` (lógica pura em `scripts/lib/memory-sync.ts`). Não cria nem
- * conecta o repo remoto sozinho — isso é um passo manual de 1x por conta do
- * editor (`MANUAL_SETUP_INSTRUCTIONS`), fora do alcance de um worktree
- * isolado sem credenciais/contexto para provisionar um repo GitHub novo.
+ * CLI do sync do repo git dedicado de `memory/` (sequência e invariantes em
+ * `scripts/lib/memory-sync.ts`). Conectar o repo numa máquina é manual, 1x
+ * (`MANUAL_SETUP_INSTRUCTIONS`).
+ *
+ * Quem chama: a task `Diaria-Backlog-Reconcile` no `300` (`--auto --alarm`) e,
+ * nas demais máquinas, o hook `session-start-memory-sync-guard.mjs`, em
+ * segundo plano.
  *
  * Uso:
- *   npx tsx scripts/memory-sync.ts --memory-dir <dir>
- *   # ou
- *   MEMORY_DIR=<dir> npx tsx scripts/memory-sync.ts
+ *   npx tsx scripts/memory-sync.ts --memory-dir <dir>   # ou env MEMORY_DIR
+ *   npx tsx scripts/memory-sync.ts --auto [--alarm]     # diretório deste checkout
  *
- * Combine com `regenerate-memory-index.ts` — sync primeiro traz o que
- * outras máquinas escreveram, depois regenerar reflete isso no MEMORY.md
- * local:
- *   npx tsx scripts/memory-sync.ts --memory-dir <dir> && \
- *   npx tsx scripts/extract-memory-index.ts --memory-dir <dir> && \
- *   npx tsx scripts/regenerate-memory-index.ts --memory-dir <dir>
+ * `--auto`: sem repo de memória nesta máquina sai 0.
+ * `--alarm` (a task): falha abre/atualiza issue de alarme (sem nome de arquivo
+ * nem conteúdo, o repo é público) e sucesso fecha. O exit code passa a dizer só
+ * se a falha ficou registrada.
  *
- * Exit codes:
- *   0 — sincronizado (ou nada a sincronizar)
- *   1 — etapa falhou (rebase, push) — repo git deixado no estado da falha,
- *       resolver manualmente
- *   2 — argumento inválido ou repo git não inicializado ainda
+ * Exit codes sem `--alarm`:
+ *   0 — sincronizado, ou outra execução em andamento
+ *   1 — falhou (inclusive sem remote)
+ *   2 — argumento inválido ou repo git não inicializado
+ * Com `--alarm`: 0 — sem falha, ou falha registrada no alarme (ou de rede,
+ * ainda no prazo); 1 — falha sem registro, e a task aparece como falha.
  */
 
 import { spawnSync } from "node:child_process";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
-import { runMemorySync, MANUAL_SETUP_INSTRUCTIONS, type GitCommandResult, type Spawner } from "./lib/memory-sync.ts";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { applyCliAction, parseArgs, isMainModule, type CliSpec } from "./lib/cli-args.ts";
+import {
+  runMemorySync,
+  MANUAL_SETUP_INSTRUCTIONS,
+  type GitCommandResult,
+  type MemorySyncOutcome,
+  type SecretScanner,
+  type Spawner,
+} from "./lib/memory-sync.ts";
+import {
+  acquireMemorySyncLock,
+  nextMemorySyncStatus,
+  readMemorySyncStatus,
+  shouldAlarmMemorySync,
+  writeMemorySyncStatus,
+  type MemorySyncStatus,
+} from "./lib/memory-sync-state.ts";
+import { resolveMemoryDir } from "./lib/memory-sync-guard.ts";
+import { closeSupersededAlarmIssues } from "./lib/alarm-issues.ts";
+import { notifyEditor } from "./lib/editor-notify.ts";
+import { findSecrets } from "../.claude/hooks/lib/secret-patterns.mjs";
+import { loadEnvSecrets } from "../.claude/hooks/lib/env-secrets.mjs";
 
-const realSpawner: Spawner = (cmd, args, cwd): GitCommandResult => {
-  const r = spawnSync(cmd, args, { cwd, encoding: "utf8" });
-  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+export const MEMORY_SYNC_CHECK = "memory-sync";
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/memory-sync.ts",
+  booleans: ["auto", "alarm"],
+  values: ["memory-dir"],
 };
+/** Teto de uma execução inteira; cada comando recebe o que sobrar. */
+const BUDGET_MS = 120_000;
+const ABORT_TIMEOUT_MS = 30_000;
 
-export function runCli(argv: string[]): number {
-  const { values } = parseArgs(argv);
-  const memoryDir = values["memory-dir"] ?? process.env.MEMORY_DIR;
+function budgetedSpawner(deadline: number): Spawner {
+  const env = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes",
+  };
+  // Herdadas, fariam o git agir sobre outro repo.
+  for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] as const) delete (env as NodeJS.ProcessEnv)[k];
+  return (cmd, args, cwd): GitCommandResult => {
+    // O abort não disputa o orçamento: repo com rebase pela metade é pior que atraso.
+    const timeout = args.includes("--abort") ? ABORT_TIMEOUT_MS : Math.max(1_000, deadline - Date.now());
+    const r = spawnSync(cmd, args, { cwd, env, encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+    const stderr = r.error ? `${r.error.message}` : (r.stderr ?? "");
+    return { status: r.error ? null : r.status, stdout: r.stdout ?? "", stderr };
+  };
+}
+
+/** `.env` presente e ilegível = valores não comparados: não dá pra afirmar que está limpo. */
+function defaultScanner(envFiles?: string[]): SecretScanner {
+  const unreadable: string[] = [];
+  const envSecrets = loadEnvSecrets(envFiles, { onUnreadable: (f: string) => unreadable.push(f) });
+  return (text) => (unreadable.length > 0 ? null : findSecrets(text, envSecrets));
+}
+
+export interface MemorySyncCliDeps {
+  spawner?: Spawner;
+  scan?: SecretScanner;
+  /** `.env` lidos pelo scanner padrão (teste). */
+  envFiles?: string[];
+  now?: () => Date;
+  cwd?: string;
+  home?: string;
+  notify?: typeof notifyEditor;
+  closeAlarm?: (check: string, keep: string | null) => void;
+}
+
+/** `false` = há falha a avisar e ela não ficou registrada. */
+async function reportAlarm(status: MemorySyncStatus, now: Date, deps: MemorySyncCliDeps): Promise<boolean> {
+  const close = deps.closeAlarm ?? ((c, keep) => void closeSupersededAlarmIssues(c, keep, ROOT));
+  if (status.ok) {
+    close(MEMORY_SYNC_CHECK, null);
+    return true;
+  }
+  if (!shouldAlarmMemorySync(status, now)) return true;
+  const sent = await (deps.notify ?? notifyEditor)(
+    {
+      check: MEMORY_SYNC_CHECK,
+      fingerprint: status.step,
+      severity: "acao",
+      family: "estado",
+      priority: "P2",
+      subject: "A sincronização da memória está falhando",
+      body: [
+        `\`scripts/memory-sync.ts\` parou em \`${status.step}\` (#16525). Nada local foi descartado.`,
+        "",
+        "Ver o motivo na máquina: `npx tsx scripts/memory-sync.ts --auto`, no checkout principal.",
+        "O que fazer em cada estado: `docs/claude-config-sync.md`, tabela da sincronização da memória.",
+      ].join("\n"),
+    },
+    { cwd: ROOT },
+  );
+  if (!sent.issue || sent.issue.action === "failed") {
+    console.error(`[memory-sync] alarme não registrado: ${sent.issue?.error ?? "sem issue"}`);
+    return false;
+  }
+  close(MEMORY_SYNC_CHECK, status.step); // alarme de uma etapa anterior
+  return true;
+}
+
+export async function runCli(argv: string[], deps: MemorySyncCliDeps = {}): Promise<number> {
+  const cliExit = applyCliAction(argv, CLI_SPEC);
+  if (cliExit !== null) return cliExit;
+  const { values, flags } = parseArgs(argv);
+  const auto = flags.has("auto");
+  const alarm = flags.has("alarm");
+  const memoryDir =
+    values["memory-dir"] ?? process.env.MEMORY_DIR ?? (auto ? resolveMemoryDir(deps.cwd ?? ROOT, deps.home) : undefined);
   if (!memoryDir) {
-    console.error("Uso: memory-sync.ts --memory-dir <dir> (ou env MEMORY_DIR)");
+    console.error("Uso: memory-sync.ts --memory-dir <dir> | --auto [--alarm] (ou env MEMORY_DIR)");
     return 2;
   }
 
-  const outcomes = runMemorySync(memoryDir, realSpawner);
-  for (const outcome of outcomes) {
-    console.log(`[memory-sync] ${outcome.step}${outcome.detail ? `: ${outcome.detail}` : ""}`);
-  }
+  const now = deps.now ?? (() => new Date());
+  const report = async (status: MemorySyncStatus): Promise<number> => {
+    try {
+      return (await reportAlarm(status, now(), deps)) ? 0 : 1;
+    } catch (e) {
+      console.error(`[memory-sync] alarme não registrado: ${(e as Error).message}`);
+      return 1;
+    }
+  };
 
-  const last = outcomes[outcomes.length - 1];
-  if (last?.step === "not-a-git-repo") {
+  if (!existsSync(join(memoryDir, ".git"))) {
+    if (auto && !alarm) return 0;
+    console.log("[memory-sync] not-a-git-repo");
+    if (alarm) return report({ at: now().toISOString(), step: "not-a-git-repo", ok: false });
     console.error("\nO diretório de memória ainda não é um repo git. Setup manual (1x por máquina, ver #7533):");
     for (const line of MANUAL_SETUP_INSTRUCTIONS) console.error(`  ${line}`);
     return 2;
   }
-  if (last?.step === "commit-failed" || last?.step === "pull-rebase-failed" || last?.step === "push-failed") {
-    return 1;
+
+  let outcomes: MemorySyncOutcome[] = [];
+  try {
+    const release = acquireMemorySyncLock(memoryDir);
+    if (!release) {
+      console.log("[memory-sync] locked: outra execução em andamento");
+      return 0;
+    }
+    try {
+      const spawner = deps.spawner ?? budgetedSpawner(Date.now() + BUDGET_MS);
+      outcomes = runMemorySync(memoryDir, spawner, deps.scan ?? defaultScanner(deps.envFiles), now);
+    } finally {
+      release();
+    }
+  } catch (e) {
+    outcomes.push({ step: "state-unavailable", detail: (e as Error).message });
   }
-  return 0;
+  for (const o of outcomes) console.log(`[memory-sync] ${o.step}${o.detail ? `: ${o.detail}` : ""}`);
+
+  const last = outcomes[outcomes.length - 1];
+  let status = nextMemorySyncStatus(readMemorySyncStatus(memoryDir), last, now());
+  try {
+    writeMemorySyncStatus(memoryDir, status);
+  } catch (e) {
+    console.error(`[memory-sync] state-unavailable: ${(e as Error).message}`);
+    status = { at: status.at, step: "state-unavailable", ok: false };
+  }
+
+  if (alarm) return report(status);
+  if (status.step === "not-a-git-repo") return 2;
+  return status.ok ? 0 : 1;
 }
 
 if (isMainModule(import.meta.url)) {
-  process.exit(runCli(process.argv.slice(2)));
+  runCli(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (e) => {
+      console.error(`[memory-sync] erro: ${(e as Error).message}`);
+      process.exit(1);
+    },
+  );
 }

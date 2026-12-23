@@ -21,7 +21,7 @@ import {
 import { getScheduledTaskByName, type ScheduledTaskDefinition } from "../scripts/lib/scheduled-tasks.ts";
 import { buildSystemdUnitFiles } from "../scripts/lib/systemd-units.ts";
 import { collectInstalledUnitDiffs } from "../scripts/setup-systemd-timers.ts";
-import { isLinkedWorktreeRoot, main } from "../scripts/systemd-units-drift-alarm.ts";
+import { isLinkedWorktreeRoot, main, runCli } from "../scripts/systemd-units-drift-alarm.ts";
 import type { NotifyEditorFinding, NotifyEditorResult } from "../scripts/lib/editor-notify.ts";
 
 const differs = (fileName: string, onlyInstalled: string[], onlyGenerated: string[]): InstalledUnitDiff => ({
@@ -157,6 +157,28 @@ describe("main (#13152) — I/O injetado", () => {
       [console.log, console.error, console.warn] = [log, err, warn];
     }
   }
+
+  it("runCli: o check do gh roda mesmo se o de units falhar; vale o maior código (#16513)", async () => {
+    let checked = 0;
+    const gh = (status: "ok" | "cannot-verify") => () => {
+      checked++;
+      return status === "ok" ? { status, services: [] } : { status, reason: "x" };
+    };
+    const boom = harness({
+      collect: () => {
+        throw new Error("x");
+      },
+    });
+    assert.equal(await quiet(() => runCli([], { ...boom.deps, check: gh("ok") })), 1);
+    assert.equal(await quiet(() => runCli([], { ...harness().deps, check: gh("cannot-verify") })), 1);
+    const throwing = harness({
+      isWorktree: () => {
+        throw new Error("x");
+      },
+    });
+    assert.equal(await quiet(() => runCli([], { ...throwing.deps, check: gh("ok") })), 1);
+    assert.equal(checked, 3);
+  });
 
   it("divergência -> issue de alarme (acao/estado/P3) com fingerprint do conjunto, fecha a anterior, sai 0", async () => {
     const h = harness();

@@ -33,9 +33,9 @@ function jsonRes(status: number, body: unknown): Response {
 
 describe("parseEmailParam — validação pura (#4476 item 3)", () => {
   it("email bem-formado → ok, normalizado (lowercase/trim)", () => {
-    const url = new URL("https://reativar.diaria.workers.dev/?email=%20Foo%40Bar.COM%20");
+    const url = new URL("https://reativar.diaria.workers.dev/?email=%20Foo%40Example.COM%20");
     const parsed = parseEmailParam(url);
-    assert.deepEqual(parsed, { ok: true, email: "foo@bar.com" });
+    assert.deepEqual(parsed, { ok: true, email: "foo@example.com" });
   });
 
   it("param ausente → missing_email", () => {

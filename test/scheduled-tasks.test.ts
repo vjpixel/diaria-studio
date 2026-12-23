@@ -1432,8 +1432,10 @@ describe("#6198 — Diaria-Backlog-Reconcile registrada, diária, systemd-only",
     assert.ok(t, "Diaria-Backlog-Reconcile ausente de SCHEDULED_TASKS");
     assert.deepEqual(
       t!.steps.map((s) => s.script),
-      ["scripts/backlog-reconcile.ts"],
+      ["scripts/backlog-reconcile.ts", "scripts/memory-sync.ts"],
     );
+    // #16525: falha sem alarme registrado tem de aparecer no resultado da task.
+    assert.ok(!t!.steps[1].bestEffort);
     assert.deepEqual(t!.schedule, { kind: "daily", hour: 10, minute: 10 });
   });
 
