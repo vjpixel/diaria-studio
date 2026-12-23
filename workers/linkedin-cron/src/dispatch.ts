@@ -79,6 +79,9 @@ export interface FireConfig {
    * carrossel do LinkedIn. Só os testes passam; produção usa
    * `CAROUSEL_PREPUBLISH_DEADLINE_MS`. */
   carouselDeadlineMs?: number;
+  /** #16511 — container pai do carrossel com vídeo, montado antes do horário
+   * (`carousel-prep.ts`). Ausente = o disparo monta tudo na hora. */
+  carouselContainer?: string;
 }
 
 export type DispatchMetadata = {
@@ -980,6 +983,7 @@ async function fireInstagram(
   reelsPollIntervalMs?: number,
   reelsPollDeadlineMs?: number,
   carouselDeadlineMs?: number,
+  carouselContainer?: string,
 ): Promise<FireOutcome> {
   if (entry.media_type === "REELS") {
     return fireInstagramReels(
@@ -997,7 +1001,7 @@ async function fireInstagram(
     return fireInstagramSingle(images[0], entry.text, creds, entry.first_comment);
   }
   if (entry.carousel_media && entry.carousel_media.length > 1) {
-    return fireInstagramMediaCarousel(entry.carousel_media, images, entry.text, creds, entry.first_comment, carouselDeadlineMs);
+    return fireInstagramMediaCarousel(entry.carousel_media, images, entry.text, creds, entry.first_comment, carouselDeadlineMs, carouselContainer);
   }
   return fireInstagramCarousel(images, entry.text, creds, entry.first_comment, carouselBudget(carouselDeadlineMs ?? CAROUSEL_PREPUBLISH_DEADLINE_MS));
 }
@@ -1723,7 +1727,7 @@ async function containerWasPublished(base: string, containerId: string, accessTo
 }
 
 /** `status_code` do container, ou `null` quando a consulta não respondeu (≠ "não publicado"). */
-async function readContainerStatus(base: string, containerId: string, accessToken: string): Promise<string | null> {
+export async function readContainerStatus(base: string, containerId: string, accessToken: string): Promise<string | null> {
   try {
     const res = await fetch(`${base}/${containerId}?fields=status_code`, {
       headers: { Authorization: `Bearer ${accessToken}` },
@@ -2192,13 +2196,27 @@ async function fireInstagramMediaCarousel(
   creds: InstagramCreds,
   firstComment?: string,
   deadlineMs: number = CAROUSEL_PREPUBLISH_DEADLINE_MS,
+  prepared?: string,
 ): Promise<FireOutcome> {
   const total = carouselBudget(deadlineMs);
-  const outcome = await fireInstagramCarousel(media, caption, creds, firstComment, carouselBudget(deadlineMs * CAROUSEL_VIDEO_BUDGET_SHARE));
+  const videoBudget = carouselBudget(deadlineMs * CAROUSEL_VIDEO_BUDGET_SHARE);
+  // #16511 — container já montado: só publica. Vencido ou recusado pela Meta
+  // (ERROR/EXPIRED/IN_PROGRESS), monta de novo; sem resposta, tenta publicar.
+  const base = `https://graph.facebook.com/${creds.apiVersion}`;
+  const ready = prepared ? await readContainerStatus(base, prepared, creds.accessToken) : null;
+  if (prepared && ready === "PUBLISHED") return { status: "fired", containerId: prepared };
+  const outcome = prepared && (ready === "FINISHED" || ready === null)
+    ? await publishInstagramContainer(base, creds, prepared, {
+        label: "Instagram carrossel: media_publish",
+        idSuffix: `(parent_id=${prepared}, montado antes)`,
+        definiteFailure: "dlq",
+        firstComment,
+        notReadyBudget: videoBudget,
+      })
+    : await fireInstagramCarousel(media, caption, creds, firstComment, videoBudget);
   if (outcome.status !== "dlq") return outcome;
   if (outcome.containerId) {
     // O publish foi chamado: só segue com prova de que o post não saiu.
-    const base = `https://graph.facebook.com/${creds.apiVersion}`;
     const status = await readContainerStatus(base, outcome.containerId, creds.accessToken);
     if (status === "PUBLISHED") return { status: "fired", containerId: outcome.containerId, httpStatus: outcome.httpStatus };
     const serverSide = outcome.publishErrorCode !== undefined && GRAPH_SERVER_ERROR_CODES.has(outcome.publishErrorCode);
@@ -2927,7 +2945,7 @@ export async function fireQueueEntry(entry: QueueEntry, config: FireConfig): Pro
             "channel=instagram, ig_account=vjpixel mas credenciais (INSTAGRAM_VJPIXEL_ACCOUNT_ID/INSTAGRAM_VJPIXEL_ACCESS_TOKEN) não configuradas",
         };
       }
-      return fireInstagram(entry, config.instagramVjpixel, config.reelsPollIntervalMs, config.reelsPollDeadlineMs, config.carouselDeadlineMs);
+      return fireInstagram(entry, config.instagramVjpixel, config.reelsPollIntervalMs, config.reelsPollDeadlineMs, config.carouselDeadlineMs, config.carouselContainer);
     }
     if (!config.instagram) {
       return {
@@ -2936,7 +2954,7 @@ export async function fireQueueEntry(entry: QueueEntry, config: FireConfig): Pro
           "channel=instagram mas credenciais Instagram (INSTAGRAM_BUSINESS_ACCOUNT_ID/INSTAGRAM_ACCESS_TOKEN) não configuradas",
       };
     }
-    return fireInstagram(entry, config.instagram, config.reelsPollIntervalMs, config.reelsPollDeadlineMs, config.carouselDeadlineMs);
+    return fireInstagram(entry, config.instagram, config.reelsPollIntervalMs, config.reelsPollDeadlineMs, config.carouselDeadlineMs, config.carouselContainer);
   }
 
   if (channel === "threads") {
