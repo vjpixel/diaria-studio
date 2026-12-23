@@ -152,6 +152,10 @@ vota). O segundo grava
 o início no Núcleo (contagem da caneca) a partir do `contacts.jsonl`; só
 adiciona e sobrescreve.
 
+Os três geradores de tokens renovam a validade das entradas KV (730 dias) a cada
+`--push` (#16386). Revogar o link de uma pessoa, ou o segredo próprio
+`APOIADOR_TOKEN_SECRET`: `docs/runbooks/poll-secret-rotation.md`.
+
 Falha de config, campo ou segredo deve aparecer como pendência; não disparar
 e-mail para validar. Em caso de falha, atualizar o painel no Passo 5 e relatar
 a projeção incompleta, sem anunciar sucesso integral.

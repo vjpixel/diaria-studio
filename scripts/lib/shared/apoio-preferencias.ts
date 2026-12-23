@@ -275,9 +275,9 @@ async function hmacHex(secret: string, message: string): Promise<string> {
  * dois usos, então um link de voto encaminhado não abre a página de
  * preferências de ninguém.
  */
-export async function computePrefToken(secret: string, email: string): Promise<PrefToken> {
+export async function computePrefToken(secret: string, email: string, epoca = 0): Promise<PrefToken> {
   if (!secret) throw new Error("computePrefToken: segredo vazio.");
-  const full = await hmacHex(secret, `apoiopref:${normalizeEmail(email)}`);
+  const full = await hmacHex(secret, `apoiopref:${normalizeEmail(email)}${epoca ? `\u0000epoca:${epoca}` : ""}`);
   return full.slice(0, PREF_TOKEN_HEX_LEN) as PrefToken;
 }
 

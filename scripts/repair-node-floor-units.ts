@@ -38,7 +38,7 @@
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { resolveNodeVersionForPath, scanArmedUnitsNodeFloor } from "./lib/systemd-node-floor-guard.ts";
+import { ASK_BEFORE_RESTART, resolveNodeVersionForPath, scanArmedUnitsNodeFloor } from "./lib/systemd-node-floor-guard.ts";
 import { systemdUserUnitDir } from "./lib/systemd-unit-exit-guard.ts";
 import { applyNodeFloorRepairs, planNodeFloorRepairs, type NodeFloorRepairPlan } from "./lib/repair-node-floor-units.ts";
 
@@ -151,6 +151,7 @@ export function main(argv: string[]): number {
     for (const e of errors) console.error(`  ${e.unitFileName}: ${e.message}`);
   }
   console.log("\nPróximo passo (manual — este script nunca chama systemctl):");
+  console.log(ASK_BEFORE_RESTART);
   console.log(POST_APPLY_COMMAND);
   return errors.length > 0 ? 1 : 0;
 }

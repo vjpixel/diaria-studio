@@ -130,9 +130,9 @@ async function hmacHex(secret: string, message: string): Promise<string> {
  * (#1083). #4512 (correção de comentário, achado comment-analyzer): a versão
  * anterior atribuía a normalização à própria `hmacSign`.
  */
-export async function computePollToken(secret: string, email: string): Promise<PollToken> {
+export async function computePollToken(secret: string, email: string, epoca = 0): Promise<PollToken> {
   const normalized = email.toLowerCase().trim();
-  const full = await hmacHex(secret, `polltoken:${normalized}`);
+  const full = await hmacHex(secret, `polltoken:${normalized}${epoca ? `\u0000epoca:${epoca}` : ""}`);
   // #4518: hex lowercase de TOKEN_HEX_LEN chars por construção (slice de um
   // digest HMAC-SHA256 sempre hex) — cast seguro, é a ÚNICA função que
   // produz um PollToken a partir de dados crus (secret/email).
