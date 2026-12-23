@@ -287,7 +287,9 @@ describe("#14950 — o contínuo corta conectores e plugins só no spawn", () =>
 
     for (const inv of invs) {
       it(`${name}:${inv.line}: --settings de plugins e ENABLE_CLAUDEAI_MCP_SERVERS=false no spawn`, () => {
-        assert.match(inv.command, /--settings "\$HEADLESS_TRIM_SETTINGS_JSON"/);
+        // #16366: no review, o --settings vai dentro de REVIEW_SESSION_FLAGS
+        // (paridade do corte em review-session-restricted-16366.test.ts).
+        assert.match(inv.command, /--settings "\$HEADLESS_TRIM_SETTINGS_JSON"|"\$\{REVIEW_SESSION_FLAGS\[@\]\}"/);
         const inCommand = /\bENABLE_CLAUDEAI_MCP_SERVERS=false\b/.test(inv.command);
         // `export` dentro do subshell do elo (indentado, nunca no topo do script).
         const inSubshell = /^\s+export ENABLE_CLAUDEAI_MCP_SERVERS=false\b/m.test(inv.before);
@@ -297,7 +299,7 @@ describe("#14950 — o contínuo corta conectores e plugins só no spawn", () =>
 
     it(`${name}: dá source no lib e nunca exporta ENABLE_CLAUDEAI_MCP_SERVERS no topo do script`, () => {
       const text = readFileSync(file, "utf8");
-      assert.match(text, /^source .*\/lib\/headless-context-trim\.sh"$/m);
+      assert.match(text, /^source .*\/lib\/(headless-context-trim|review-session)\.sh"$/m);
       assert.doesNotMatch(text, /^export ENABLE_CLAUDEAI_MCP_SERVERS/m);
     });
   }
