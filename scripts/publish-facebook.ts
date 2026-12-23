@@ -405,9 +405,13 @@ async function deleteFacebookPost(
     const body = await res.text();
     throw new Error(`Facebook DELETE HTTP ${res.status}: ${facebookCheckpointDiagnostic(body) ?? body.slice(0, 200)}`);
   }
-  const data = await res.json() as { error?: unknown };
-  if (data.error) {
+  // #16470: só `success: true` vale direto; o resto o caller confere na página.
+  const data = await res.json().catch(() => null) as { success?: unknown; error?: unknown } | null;
+  if (data?.error) {
     throw new Error(`Facebook DELETE error: ${facebookCheckpointDiagnostic(data) ?? JSON.stringify(data.error)}`);
+  }
+  if (data?.success !== true) {
+    throw new Error(`Facebook DELETE HTTP ${res.status} sem success: true`);
   }
 }
 

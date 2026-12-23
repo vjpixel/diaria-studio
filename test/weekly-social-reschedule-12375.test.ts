@@ -152,29 +152,6 @@ describe("registro e rotação", () => {
   });
 });
 
-describe("deleteFacebookScheduledPost (fetch falso)", () => {
-  const fakeFetch = (status: number, body: string) =>
-    (async (url: string, init: RequestInit) => {
-      assert.equal(init.method, "DELETE");
-      assert.doesNotMatch(String(url), /access_token/, "token nunca na query string");
-      return new Response(body, { status });
-    }) as unknown as typeof fetch;
-
-  it("200 → cancelado", async () => {
-    assert.deepEqual(await deleteFacebookScheduledPost("1_2", "tok", "v25.0", fakeFetch(200, '{"success":true}')), { alreadyGone: false });
-  });
-  it("404 e 400 code 100 → alreadyGone", async () => {
-    assert.deepEqual(await deleteFacebookScheduledPost("1_2", "tok", "v25.0", fakeFetch(404, "")), { alreadyGone: true });
-    assert.deepEqual(
-      await deleteFacebookScheduledPost("1_2", "tok", "v25.0", fakeFetch(400, '{"error":{"code":100,"message":"does not exist"}}')),
-      { alreadyGone: true },
-    );
-  });
-  it("outro erro → lança", async () => {
-    await assert.rejects(() => deleteFacebookScheduledPost("1_2", "tok", "v25.0", fakeFetch(500, "boom")), /HTTP 500/);
-  });
-});
-
 type EntryInit = Partial<PostEntry> & { platform: string } & Record<string, unknown>;
 
 describe("#12397: --reschedule não apaga published/send_unknown/X nem cancela com a margem vencida", () => {

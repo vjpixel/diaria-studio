@@ -82,7 +82,7 @@ import {
   type YoutubeSubsSummary,
 } from "./lib/mandala-semana.ts";
 import { parseSocialFollowersJsonl } from "./lib/social-followers.ts";
-import { metaGraphBase } from "./lib/shared/meta-graph.ts"; // #14124
+import { metaGraphBase, safeNextPageUrl } from "./lib/shared/meta-graph.ts"; // #14124
 
 const GRAPH_API = metaGraphBase();
 const GRAPH_MAX_PAGES = 20;
@@ -217,6 +217,14 @@ export async function fetchGraphPosts(
     if (pg.rawCount === 0 || oldest < fromMs) {
       url = null;
       break;
+    }
+    if (url) {
+      try {
+        url = safeNextPageUrl(url, GRAPH_API); // #16393
+      } catch (e) {
+        result.error = `Graph API: ${(e as Error).message}`;
+        return result;
+      }
     }
   }
   result.truncated = url !== null && page >= GRAPH_MAX_PAGES;

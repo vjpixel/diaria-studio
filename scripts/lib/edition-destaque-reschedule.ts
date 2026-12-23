@@ -17,6 +17,7 @@
  * é a do Worker, e uma falha é conferida na fila e reportada com o payload.
  */
 
+import type { FacebookPostPresence } from "./facebook-publish-retry.ts";
 import type { PostEntry } from "./social-published-store.ts";
 import { resolvePostPage, resolveSubtype } from "./social-published-store.ts";
 import type { ConditionalCancelResult, WorkerQueuePayload } from "./worker-queue-client.ts";
@@ -36,9 +37,10 @@ export interface RescheduleDeps {
   cancel: (key: string) => Promise<ConditionalCancelResult>;
   fbMessage: (page: string, postId: string) => Promise<string>;
   fbPublish: (page: string, destaque: string, message: string, at: string) => Promise<FbPublishResult>;
-  /** `false` só quando a Graph API confirma que o post não existe; lança se não der pra saber. */
-  fbExists: (page: string, postId: string) => Promise<boolean>;
-  fbDelete: (page: string, postId: string) => Promise<unknown>;
+  /** #16470: `absent` só com a ausência provada (`lookupFacebookPostPresence`). */
+  fbPresence: (page: string, postId: string, scheduledAt: string) => Promise<FacebookPostPresence>;
+  /** Lança quando o apagamento não é confirmado. */
+  fbDelete: (page: string, postId: string, scheduledAt: string) => Promise<unknown>;
   /** Regrava UMA entry do registro (identidade: platform/destaque/subtype/page). */
   record: (entry: PostEntry) => void;
   now: () => Date;
@@ -236,19 +238,26 @@ async function moveFacebook(m: Move, deps: RescheduleDeps): Promise<void> {
     throw hold(`envio do novo post sem confirmação (${created.reason}); conferir a página: antigo ${oldId}, e pode haver outro em ${m.newAt}.`);
   }
   const done = (): void => deps.record({ ...m.entry, scheduled_at: m.newAt, fb_post_id: created.id, url: created.url });
+  const oldAt = m.entry.scheduled_at as string;
   let why: string;
   try {
     assertStillSafe(m, deps.now());
-    await deps.fbDelete(page, oldId);
+    await deps.fbDelete(page, oldId, oldAt);
     return done();
   } catch (e) {
     why = (e as Error).message;
   }
+  const both = `conferir: antigo ${oldId}, novo ${created.id}.`;
   try {
-    if (!(await deps.fbExists(page, oldId))) return done(); // o DELETE passou, a resposta é que se perdeu
-    await deps.fbDelete(page, created.id);
+    const presence = await deps.fbPresence(page, oldId, oldAt);
+    if (presence.status === "absent") return done(); // o DELETE passou, a resposta é que se perdeu
+    // #16470: sem saber se o antigo existe, nada é apagado nem republicado.
+    if (presence.status === "inconclusive") {
+      throw new Error(`consulta do antigo inconclusiva (${presence.error})`);
+    }
+    await deps.fbDelete(page, created.id, m.newAt);
   } catch (e) {
-    throw hold(`falha ao remover o antigo (${why}) e ao desfazer o novo (${(e as Error).message}); conferir: antigo ${oldId}, novo ${created.id}.`);
+    throw hold(`falha ao remover o antigo (${why}) e ao desfazer o novo (${(e as Error).message}); ${both}`);
   }
   throw new Error(`${label(m.entry)}: não deu pra remover o antigo (${why}). O novo foi desfeito.`);
 }
