@@ -132,6 +132,7 @@
  * responsabilidade do playbook, depois que o editor responder.
  */
 import { spawnGhSync, type GhSpawnResult } from "./lib/shared/gh-run.ts";
+import { parseDependsOn } from "./lib/issue-depends-on.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 
 import {
@@ -563,12 +564,12 @@ export function runDesbloqueioScan(
     ]),
   );
 
-  // Passada 3 (#7707): resolve as dependências declaradas nos bloqueios que
-  // acabaram de ser lidos. Roda DEPOIS da 2 porque só a thread diz quais
-  // issues são apontadas.
+  // Passada 3 (#7707/#16350): resolve as dependências do corpo e dos
+  // bloqueios da thread completa, com o mesmo cache e relatório de falhas.
   const deps: number[] = [];
-  for (const { comments, error } of fetched) {
+  for (const { issue, comments, error } of fetched) {
     if (error) continue;
+    deps.push(...parseDependsOn(issue.body, issue.number));
     const bloco = latestExecutionBlockFor(comments);
     if (bloco?.condicao.tipo === "depends_on") deps.push(bloco.condicao.issue);
   }
@@ -586,6 +587,7 @@ export function runDesbloqueioScan(
       updatedAt: issue.updatedAt,
       comments,
       commentsFetchError: error,
+      bodyDependencyStates: dependencyStates,
       dependencyState: depIssue === null ? null : (dependencyStates.get(depIssue) ?? "missing"),
       incluirEngavetadas: opts.incluirEngavetadas,
       ultimoComentario,

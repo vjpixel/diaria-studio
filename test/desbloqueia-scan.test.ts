@@ -1556,3 +1556,65 @@ describe("#15920 — bloqueio supersedido por route-issue posterior (caso #15048
     assert.equal(r?.status, "bloqueio-confirmado");
   });
 });
+
+describe("#16350 — depends-on no corpo sem bloqueio-execucao", () => {
+  function scan(states: Record<number, string | null>) {
+    const calls: number[] = [];
+    const runGh: GhRunFn = (args) => {
+      if (args[1] === "list") return {
+        status: 0, stderr: "", stdout: JSON.stringify([{
+          number: 16350, title: "Dependências no corpo", state: "OPEN",
+          labels: [{ name: "dependencia-aberta" }],
+          body: "<!-- depends-on: #13742, #13373 -->", updatedAt: "2026-12-23T00:00:00Z",
+        }]),
+      };
+      if (args.includes("comments")) return { status: 0, stderr: "", stdout: '{"comments":[]}' };
+      const n = Number(args[2]);
+      calls.push(n);
+      return states[n]
+        ? { status: 0, stderr: "", stdout: JSON.stringify({ state: states[n] }) }
+        : { status: 1, stderr: "falha de leitura", stdout: "" };
+    };
+    return { report: runDesbloqueioScan(".", { runGh }), calls };
+  }
+
+  it("dependência aberta mantém bloqueio confirmado mesmo com outra fechada", () => {
+    for (const states of [
+      { 13742: "OPEN", 13373: "OPEN" },
+      { 13742: "CLOSED", 13373: "OPEN" },
+      { 13742: "OPEN", 13373: "CLOSED" },
+    ]) {
+      const { report, calls } = scan(states);
+      assert.deepEqual(calls, [13373, 13742]);
+      assert.deepEqual(report.bloqueioConfirmado.map((c) => c.number), [16350]);
+      assert.deepEqual(report.precisaPergunta, []);
+      assert.deepEqual(report.bloqueioObsoleto, []);
+      assert.deepEqual(report.dependenciasNaoResolvidas, []);
+    }
+  });
+
+  it("todas fechadas tornam o bloqueio obsoleto", () => {
+    const { report } = scan({ 13742: "CLOSED", 13373: "CLOSED" });
+    assert.deepEqual(report.bloqueioObsoleto.map((c) => c.number), [16350]);
+    assert.deepEqual(report.bloqueioConfirmado, []);
+    assert.deepEqual(report.precisaPergunta, []);
+    assert.deepEqual(report.dependenciasNaoResolvidas, []);
+  });
+
+  it("estado não lido é relatado e nunca libera nem gera pergunta", () => {
+    const { report } = scan({ 13742: "CLOSED", 13373: null });
+    assert.deepEqual(report.dependenciasNaoResolvidas, [13373]);
+    assert.deepEqual(report.bloqueioConfirmado.map((c) => c.number), [16350]);
+    assert.deepEqual(report.bloqueioObsoleto, []);
+    assert.deepEqual(report.precisaPergunta, []);
+  });
+
+  it("miolo puro trata estados ausentes como não lidos e não afirma revisão inalterada", () => {
+    const candidate = classifyDesbloqueioCandidate(baseInput({
+      labels: ["dependencia-aberta"], body: "<!-- depends-on: #13742, #13373 -->",
+      ultimoComentario: { body: "Revisado por /diaria-desbloqueia", confiavel: true, createdAt: "2026-08-01T00:00:00Z" },
+    }));
+    assert.equal(candidate?.status, "bloqueio-confirmado");
+    assert.equal(candidate?.semMudancaDesdeUltimaRevisao, false);
+  });
+});

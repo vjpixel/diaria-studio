@@ -172,6 +172,7 @@ import {
   parseDecisionMarkers,
   type IssueDecision,
 } from "./issue-decisions.ts";
+import { parseDependsOn } from "./issue-depends-on.ts";
 import { parseRouteIssueMarkerAtStart } from "./issue-route.ts";
 
 export type DesbloqueioStatus =
@@ -237,6 +238,8 @@ export interface DesbloqueioIssueInput {
    * oposto exato do defeito que a #7707 corrige.
    */
   dependencyState: "open" | "closed" | "missing" | null;
+  /** #16350 — estados de TODAS as dependências no corpo; ausente = não lido. */
+  bodyDependencyStates?: ReadonlyMap<number, "open" | "closed" | "missing">;
   /** #7708 — `true` quando `on-hold`/`wontfix` também devem ser varridas
    * (`--incluir-engavetadas`). Default `false`: engavetada pelo editor não
    * se repergunta a cada rodada. */
@@ -476,7 +479,12 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
     jaRoteadaDesdeDecisao = false;
   }
 
-  const semMudanca = semMudancaDesdeUltimaRevisao(input, status);
+  const bodyDeps = parseDependsOn(input.body, input.number);
+  const bodyDepMissing = bodyDeps.some((n) => {
+    const state = input.bodyDependencyStates?.get(n);
+    return state === undefined || state === "missing";
+  });
+  const semMudanca = !bodyDepMissing && semMudancaDesdeUltimaRevisao(input, status);
   // #15009 — `develop` já revisada e intocada não volta à bateria. Só esse
   // escopo: nos outros, `precisa-pergunta` é bloqueio ou direção em aberto.
   if (status === "precisa-pergunta" && escopo === "develop" && semMudanca) {
@@ -589,6 +597,15 @@ function decideStatus(args: {
     // O `executionBlock` continua no candidate pra o relatório mostrar por
     // que a issue está parada.
     return adiamentoSuprime ? "acao-adiada" : "bloqueio-confirmado";
+  }
+
+  // #16350 — sem marcador de bloqueio, o corpo também documenta a condição.
+  // Só todas fechadas tornam o bloqueio obsoleto; estado não lido nunca libera.
+  const bodyDeps = escopo === "bloqueada" ? parseDependsOn(input.body, input.number) : [];
+  if (bodyDeps.length > 0) {
+    return bodyDeps.every((n) => input.bodyDependencyStates?.get(n) === "closed")
+      ? "bloqueio-obsoleto"
+      : "bloqueio-confirmado";
   }
 
   if (adiamentoSuprime) return "acao-adiada";
