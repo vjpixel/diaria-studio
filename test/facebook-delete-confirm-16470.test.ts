@@ -80,14 +80,20 @@ describe("#16470 deleteFacebookScheduledPost", () => {
     assert.deepEqual(g.calls, ["delete"]);
   });
 
+  const exists = () => json({ id: "fb_old" });
   for (const [name, del] of [
     ["code 100 sem subcódigo", () => graphError(100)],
     ["code 200 (permissão)", () => graphError(200)],
+    ["200 com success: false", () => json({ success: false })],
+    ["200 com corpo vazio", () => new Response("")],
   ] as const) {
-    it(`${name}: lança`, async () => {
-      const g = graph({ del });
-      await assert.rejects(run(g), /DELETE HTTP 400/);
-      assert.deepEqual(g.calls, ["delete"]);
+    it(`${name}: consulta a página; presente lança, ausente segue`, async () => {
+      const g = graph({ del, getPost: exists });
+      await assert.rejects(run(g), /segue na página/);
+      assert.deepEqual(g.calls, ["delete", "get"]);
+      const gone = graph({ del });
+      await run(gone);
+      assert.deepEqual(gone.calls, ["delete", "get", "list", "published"]);
     });
   }
 
@@ -173,6 +179,46 @@ describe("#16470 semanal: sem confirmação para e mantém a entrada", () => {
       assert.match(errors.join("\n"), /abortado/);
     });
   }
+});
+
+describe("#16470 semanal: ausência confirmada conta como cancelado", () => {
+  const fb = (status: string): PostEntry[] => [
+    { platform: "facebook", page: "diaria", destaque: "weekly-clicked", status, scheduled_at: AT, fb_post_id: "fb_old", url: null } as PostEntry,
+  ];
+
+  async function cancel(status: string, now: Date) {
+    let posts = fb(status);
+    const plan = planWeeklyReschedule(posts, "weekly-clicked", new Date("2029-12-31T00:00:00Z"));
+    assert.ok(plan.ok);
+    const g = graph({ del: code10, getPost: code10 });
+    const ok = await cancelAndRecordReschedule(plan.targets, "weekly-clicked", ["diaria"], {
+      deleteQueueKey: async () => ({ alreadyGone: false }),
+      deleteFacebookPost: (_page, id, scheduledAt) =>
+        deleteFacebookScheduledPost(id, "tok", "v25.0", { pageId: "page1", scheduledAt }, g.fetchImpl),
+      now: () => now,
+      rewrite: (t) => {
+        posts = t(posts);
+      },
+      notify: null,
+      log: () => {},
+      error: () => {},
+    });
+    return { ok, posts, calls: g.calls };
+  }
+
+  for (const status of ["scheduled", "cancelling"]) {
+    it(`entrada ${status}: segue para o reagendamento`, async () => {
+      const r = await cancel(status, new Date("2029-12-31T00:00:00Z"));
+      assert.equal(r.ok, true);
+      assert.deepEqual(r.posts, []);
+    });
+  }
+
+  it("margem vencida: nem chama o DELETE", async () => {
+    const r = await cancel("scheduled", new Date(AT));
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.calls, []);
+  });
 });
 
 describe("#16470 destaque: sem confirmação não apaga nem perde o registro", () => {

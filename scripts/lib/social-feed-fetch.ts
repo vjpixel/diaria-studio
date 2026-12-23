@@ -21,6 +21,7 @@
 
 import type { FeedItem, FeedRead } from "./social-feed-reconcile.ts";
 import { parseFeedTime } from "./social-feed-reconcile.ts";
+import { THREADS_API_ORIGINS } from "./threads-api.ts";
 import { defaultLinkedInApiVersion, restHeaders } from "./linkedin-personal.ts";
 import { META_GRAPH_VERSION, metaGraphBase, safeNextPageUrl } from "./shared/meta-graph.ts"; // #14124
 
@@ -123,10 +124,16 @@ export function parseLinkedInPage(body: unknown, nextUrl: string | null, pageSiz
 
 type Env = Record<string, string | undefined>;
 
-/** Lê uma página da Graph; o `next` só vale na mesma origem da URL pedida (#16393). */
-async function loadGraphPage(fetchFn: FeedFetch, url: string, headers: Record<string, string>, textField: "caption" | "text"): Promise<Page> {
+/** Lê uma página da Graph; o `next` só vale nas origens `allowed` (#16393). */
+async function loadGraphPage(
+  fetchFn: FeedFetch,
+  url: string,
+  headers: Record<string, string>,
+  textField: "caption" | "text",
+  allowed: string | readonly string[] = url,
+): Promise<Page> {
   const page = parseGraphPage(await getJson(fetchFn, url, headers), textField);
-  return { ...page, next: page.next && safeNextPageUrl(page.next, url) };
+  return { ...page, next: page.next && safeNextPageUrl(page.next, allowed) };
 }
 
 export async function fetchInstagramFeed(sinceIso: string, env: Env = process.env, fetchFn: FeedFetch = defaultFetch): Promise<FeedRead> {
@@ -146,7 +153,7 @@ export async function fetchThreadsFeed(sinceIso: string, env: Env = process.env,
   const v = env.THREADS_API_VERSION || "v1.0";
   const first = `https://graph.threads.net/${v}/${id}/threads?fields=id,permalink,timestamp,text&limit=50`;
   const headers = { Authorization: `Bearer ${token}` };
-  return readFeedPages(first, (url) => loadGraphPage(fetchFn, url, headers, "text"), sinceIso);
+  return readFeedPages(first, (url) => loadGraphPage(fetchFn, url, headers, "text", THREADS_API_ORIGINS), sinceIso);
 }
 
 export async function fetchLinkedInPageFeed(

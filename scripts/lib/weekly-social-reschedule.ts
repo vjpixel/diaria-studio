@@ -22,8 +22,9 @@
  *      de `prep-weekly-twitter.ts`) ficam fora do plano e do registro.
  *   2. `executeWeeklyReschedule`: DELETEs em sequência, fila do Worker antes
  *      do Facebook (o 404 da fila é o sinal confiável de "já disparou"). Para
- *      no primeiro 404/erro, e reavalia a margem com o relógio real antes de
- *      cada DELETE (#12397).
+ *      no primeiro 404 da fila ou erro, e reavalia a margem com o relógio real
+ *      antes de cada DELETE (#12397). No Facebook, ausência confirmada conta
+ *      como cancelado e segue (#16470).
  *   3. Só com todos os DELETEs ok o caller limpa o registro
  *      (`dropRescheduledEntries`) e a linha de rotação (`dropWeekendRotationLines`)
  *      e reagenda. Abortado no meio, o registro mantém a entrada que deu 404
@@ -48,7 +49,7 @@
 
 import type { PostEntry } from "./social-published-store.ts";
 import { resolvePostPage } from "./social-published-store.ts";
-import { isMissingFacebookObjectError, lookupFacebookPostPresence } from "./facebook-publish-retry.ts";
+import { lookupFacebookPostPresence } from "./facebook-publish-retry.ts";
 
 /** Plataformas cujo agendamento mora na fila do Worker `diaria-linkedin-cron`. */
 export const WORKER_QUEUE_PLATFORMS = ["instagram", "threads", "linkedin"] as const;
@@ -233,7 +234,7 @@ export interface RescheduleDeps {
 /**
  * Por que o DELETE do `failedTarget` não contou (#12419):
  *   - `lead`: margem reavaliada antes do DELETE — o DELETE não foi tentado;
- *   - `gone`: 404 em alvo novo — o post já disparou ou já tinha sido removido;
+ *   - `gone`: 404 da fila em alvo novo — o post já disparou ou já tinha sido removido;
  *   - `threw`: o DELETE lançou (timeout, corte de rede, 5xx) — o servidor pode
  *     ter apagado e a resposta se perdido: estado desconhecido.
  */
@@ -244,8 +245,8 @@ export type RescheduleExecution =
   | { ok: false; cancelled: RescheduleTarget[]; failedTarget: RescheduleTarget; failure: RescheduleFailureKind; reason: string };
 
 /**
- * DELETEs em sequência, na ordem do plano. Para no primeiro 404
- * (`alreadyGone`), erro ou margem vencida (#12397, reavaliada com `deps.now`
+ * DELETEs em sequência, na ordem do plano. Para no primeiro 404 da fila do
+ * Worker (`alreadyGone`), erro ou margem vencida (#12397, reavaliada com `deps.now`
  * logo antes de cada DELETE): nenhum DELETE depois dele é tentado.
  */
 export async function executeWeeklyReschedule(targets: readonly RescheduleTarget[], deps: RescheduleDeps): Promise<RescheduleExecution> {
@@ -262,21 +263,17 @@ export async function executeWeeklyReschedule(targets: readonly RescheduleTarget
     } catch (e) {
       return { ok: false, cancelled, failedTarget: t, failure: "threw", reason: `DELETE de ${targetLabel(t)} falhou: ${(e as Error).message}` };
     }
-    if (outcome.alreadyGone && t.resumed) {
-      // #12417: a rodada interrompida já tinha cancelado este — a margem foi
-      // conferida logo acima, então o 404 não é "o post disparou".
-      cancelled.push(t);
-      continue;
-    }
-    if (outcome.alreadyGone) {
+    // #16470: no Facebook `alreadyGone` é ausência CONFIRMADA (um post que
+    // disparou responde no GET e não chega aqui): conta como cancelado. #12417:
+    // o mesmo para o alvo retomado, com a margem já conferida acima. Na fila do
+    // Worker, 404 em alvo novo continua abortando.
+    if (outcome.alreadyGone && t.kind !== "facebook" && !t.resumed) {
       return {
         ok: false,
         cancelled,
         failedTarget: t,
         failure: "gone",
-        reason:
-          `DELETE de ${targetLabel(t)} ${t.kind === "facebook" ? "não achou o post (ausência confirmada)" : "devolveu 404"} — ` +
-          `o post já disparou ou já tinha sido removido.`,
+        reason: `DELETE de ${targetLabel(t)} devolveu 404 — o post já disparou ou já tinha sido removido.`,
       };
     }
     cancelled.push(t);
@@ -533,29 +530,20 @@ export interface FacebookDeleteContext {
   otherPostIds?: readonly string[];
 }
 
-/** Pure: o corpo é um erro que pode significar "o objeto não existe"? */
-function isMissingObjectBody(body: string): boolean {
-  try {
-    return isMissingFacebookObjectError((JSON.parse(body) as { error?: unknown })?.error);
-  } catch {
-    return false;
-  }
-}
-
 /**
  * DELETE do post agendado do Facebook na Graph API. Token no header, nunca na
  * query string (#7779).
  *
- * #16470: os códigos de "objeto inexistente" também são os de falta de
- * permissão. Fora do 2xx, o post só conta como apagado quando
- * `lookupFacebookPostPresence` prova a ausência (ver as três provas lá). A
- * consulta roda para erro de `isMissingFacebookObjectError`, 404 e resposta
- * perdida (exceção do `fetch` ou 5xx); qualquer outra recusa lança direto. Sem
- * prova, lança: o caller mantém a entrada e avisa.
+ * #16470: só `2xx` com `success: true` (referência de page-post,
+ * https://developers.facebook.com/docs/graph-api/reference/page-post/) vale
+ * direto. Todo o resto (outro 2xx, qualquer não-2xx, exceção do `fetch`)
+ * consulta `lookupFacebookPostPresence` (as três provas estão lá): quem autoriza
+ * é a consulta, nunca o código do `DELETE`. Sem prova, lança: o caller mantém a
+ * entrada e avisa.
  *
- * `alreadyGone`: a Graph disse que o post já não existia e a consulta
- * confirmou. Resposta perdida confirmada conta como apagado por esta
- * chamada (`false`).
+ * `alreadyGone`: o `DELETE` recusou (4xx) e a consulta mostrou que o post já
+ * não existia. Resposta perdida ou 2xx sem `success` confirmados contam como
+ * apagados por esta chamada (`false`).
  */
 export async function deleteFacebookScheduledPost(
   fbPostId: string,
@@ -565,22 +553,18 @@ export async function deleteFacebookScheduledPost(
   fetchImpl: typeof fetch = fetch,
 ): Promise<CancelOutcome> {
   let problem: string;
-  let responseLost = false;
+  let refused = false;
   try {
     const res = await fetchImpl(`https://graph.facebook.com/${apiVersion}/${encodeURIComponent(fbPostId)}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${pageToken}` },
     });
-    if (res.ok) return { alreadyGone: false };
     const body = await res.text().catch(() => "");
+    if (res.ok && isDeleteSuccessBody(body)) return { alreadyGone: false };
+    refused = res.status >= 400 && res.status < 500;
     problem = `Graph API DELETE HTTP ${res.status}: ${body.slice(0, 300)}`;
-    responseLost = res.status >= 500;
-    const maybeGone = res.status === 404 || (res.status === 400 && isMissingObjectBody(body));
-    if (!responseLost && !maybeGone) throw new FacebookDeleteRefused(problem);
   } catch (e) {
-    if (e instanceof FacebookDeleteRefused) throw e;
     problem = `Graph API DELETE sem resposta: ${(e as Error).message}`;
-    responseLost = true;
   }
   const presence = await lookupFacebookPostPresence({
     pageId: context.pageId,
@@ -591,10 +575,16 @@ export async function deleteFacebookScheduledPost(
     otherPostIds: context.otherPostIds,
     fetchImpl,
   });
-  if (presence.status === "absent") return { alreadyGone: !responseLost };
+  if (presence.status === "absent") return { alreadyGone: refused };
   const why = presence.status === "exists" ? "o post segue na página" : `consulta inconclusiva (${presence.error})`;
   throw new Error(`${problem} — apagamento de ${fbPostId} não confirmado: ${why}. Conferir os posts agendados da página.`);
 }
 
-/** Recusa definitiva do `DELETE` (distingue do erro de rede no mesmo `try`). */
-class FacebookDeleteRefused extends Error {}
+/** Pure: corpo `{ "success": true }` do `DELETE` de page-post. */
+function isDeleteSuccessBody(body: string): boolean {
+  try {
+    return (JSON.parse(body) as { success?: unknown })?.success === true;
+  } catch {
+    return false;
+  }
+}

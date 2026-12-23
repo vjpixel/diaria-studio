@@ -107,3 +107,15 @@ describe("#16393 leitores paginados", () => {
     });
   }
 });
+
+// As duas origens do Threads: https://developers.facebook.com/documentation/threads/overview
+describe("#16393 Threads: graph.threads.com também é seguido", () => {
+  for (const [name, , read] of readers.filter(([, origin]) => origin === "https://graph.threads.net")) {
+    it(name, async () => {
+      const p = pager("https://graph.threads.com/v1.0/next?after=c&access_token=SEGREDO");
+      assert.equal(await read(p.fetchImpl), null);
+      assert.equal(p.urls.length, 2);
+      assert.ok(!p.urls[1].includes("SEGREDO"));
+    });
+  }
+});

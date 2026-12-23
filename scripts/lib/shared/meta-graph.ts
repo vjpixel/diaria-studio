@@ -48,15 +48,15 @@ export function metaGraphBase(version: string = META_GRAPH_VERSION): string {
  * `access_token` que ele repete na query sai (o cursor fica): quem pagina
  * manda o token no header. A mensagem de erro nunca cita a URL inteira.
  */
-export function safeNextPageUrl(next: string, expectedOrigin: string = META_GRAPH_HOST): string {
-  const expected = new URL(expectedOrigin).origin;
+export function safeNextPageUrl(next: string, expectedOrigin: string | readonly string[] = META_GRAPH_HOST): string {
+  const allowed = [expectedOrigin].flat().map((o) => new URL(o).origin);
   let url: URL;
   try {
     url = new URL(next);
   } catch {
     throw new Error("Graph: paging.next não é uma URL");
   }
-  if (url.origin !== expected) throw new Error(`Graph: paging.next fora de ${expected} (${url.origin})`);
+  if (!allowed.includes(url.origin)) throw new Error(`Graph: paging.next fora de ${allowed.join(" ou ")} (${url.origin})`);
   url.searchParams.delete("access_token");
   return url.toString();
 }

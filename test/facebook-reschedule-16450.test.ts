@@ -194,3 +194,27 @@ describe("#16450 — DELETE sem resposta", () => {
     assert.deepEqual(t.calls, ["DELETE", "GET 1_2"]);
   });
 });
+
+// `DELETE /{post-id}` → `{ success: bool }`:
+// https://developers.facebook.com/docs/graph-api/reference/page-post/
+describe("#16470 — 2xx sem success: true não vale direto", () => {
+  for (const [label, del] of [
+    ["success: false", () => json({ success: false })],
+    ["corpo vazio", () => new Response("")],
+  ] as const) {
+    it(`${label}, post ainda lá: não republica`, async () => {
+      const t = setup({ del, getPost: () => json({ id: "1_2" }) });
+      const r = await t.run();
+      assert.equal(r.failed, 1);
+      assert.deepEqual(t.calls, ["DELETE", "GET 1_2"]);
+      assert.equal(t.stored().fb_post_id, "1_2");
+    });
+
+    it(`${label}, ausência confirmada: republica`, async () => {
+      const t = setup({ del });
+      const r = await t.run();
+      assert.equal(r.rescheduled, 1);
+      assert.equal(t.stored().fb_post_id, "1_9");
+    });
+  }
+});
