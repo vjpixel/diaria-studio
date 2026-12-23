@@ -34,10 +34,27 @@
  * `Retry-After` real exceder o orçamento por tentativa (nunca dorme um
  * teto sabendo de antemão que vai falhar de novo — mesma disciplina de
  * `clarice-sync-brevo.ts`). Quando o orçamento estoura mesmo assim, o erro
- * sobe, o checkpoint (já salvo incrementalmente) preserva o progresso, e
- * `db.close()` roda antes do processo terminar — re-rodar continua de onde
- * parou, sem duplicar (idempotência vem de `recordEvent`'s `INSERT OR
- * IGNORE` + a chave natural que embute `ts`, ver `buildBrevoEventExternalId`).
+ * sobe: a listagem já paginada fica no checkpoint, e o que foi processado é
+ * instalado no store no fim da rodada. Re-rodar não duplica (idempotência vem
+ * de `recordEvent`'s `INSERT OR IGNORE` + a chave natural que embute `ts`, ver
+ * `buildBrevoEventExternalId`).
+ *
+ * ## Rodada diária depois de meses parada (#16557)
+ *
+ * Passo `ingest-brevo` da task `Diaria-Kit-Roster-Ingest`, depois do Kit. Só
+ * usa `/v3/contacts/*` (36.000 RPH): nunca o balde de 100 req/h das campanhas.
+ * Chamadas: 1 por página de 500 da listagem + 1 por contato + 1 por contato
+ * ativo no store que saiu da lista (+ 1 por janela antiga, ver abaixo).
+ *
+ *   - `GET /contacts/{id}` só traz os últimos 90 dias de estatística
+ *     (https://developers.brevo.com/reference/get-contact-info). Lacuna maior
+ *     é pedida em janelas `startDate`/`endDate` de até 90 dias (teto
+ *     documentado em https://developers.brevo.com/reference/get-contact-stats).
+ *   - Quem saiu da lista não aparece na listagem: é consultado por id, para
+ *     não ficar `active` para sempre.
+ *   - Checkpoint com mais de `CHECKPOINT_MAX_AGE_MS` é descartado: uma falha
+ *     persistente congelava a listagem e pulava os já feitos.
+ *   - A escrita vai numa cópia de trabalho, instalada no fim (#13649).
  *
  * ## Escopo desta versão — full sync (da LISTA, não da conta), sem incremental
  *
@@ -72,22 +89,34 @@
  * omitido, roda essa única conta; qualquer outro valor recusa cedo.
  */
 
-import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DatabaseSync } from "node:sqlite";
 import { getArg, getIntArg, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { brevoGet } from "./lib/brevo-client.ts";
+import { brevoGet, brevoGetWithNetworkRetry } from "./lib/brevo-client.ts";
 import { pool } from "./lib/pool.ts";
-import { DEFAULT_DB_PATH, openDiariaSubscribersDb } from "./lib/diaria-subscribers-db.ts";
+import {
+  DEFAULT_DB_PATH,
+  openDiariaSubscribersDb,
+  runInTransaction,
+  stageDbForAtomicUpdate,
+  commitStagedDbUpdate,
+  discardStagedDbUpdate,
+} from "./lib/diaria-subscribers-db.ts";
 import { runCanonicalEdicaoBackfillFailSoft } from "./lib/diaria-subscribers-edicao-canonica.ts";
-import { ingestBrevoContact, type BrevoAccountPlatform } from "./lib/brevo-subscribers-ingest.ts";
+import {
+  ingestBrevoContact,
+  BREVO_OUT_OF_LIST_STATUS,
+  type BrevoAccountPlatform,
+} from "./lib/brevo-subscribers-ingest.ts";
 import {
   buildInitialManifest,
   upsertManifestEntry,
   type IngestManifest,
+  type IngestManifestEntry,
 } from "./lib/diaria-subscribers-ingest-manifest.ts";
 
 export const DEFAULT_MANIFEST_PATH = resolve(dirname(DEFAULT_DB_PATH), "brevo-ingest-manifest.json");
@@ -148,9 +177,44 @@ export const BREVO_ACCOUNTS: Array<{ platform: BrevoAccountPlatform; apiKeyEnv: 
 const PAGE_PACING_MS = 250;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** A cada N contatos, persiste o checkpoint em disco (durabilidade sem pagar
- *  o custo de 1 write por contato). */
-const CHECKPOINT_FLUSH_EVERY = 50;
+/** Acima disto o checkpoint é de outra rodada: relista e rebusca tudo. */
+export const CHECKPOINT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Teto da janela `startDate`/`endDate` (e a janela default do `GET`). */
+const STATS_WINDOW_DAYS = 90;
+
+export interface StatsWindow {
+  startDate: string;
+  endDate: string;
+}
+
+/**
+ * Pura — janelas a pedir ALÉM da default (últimos 90 dias) para cobrir desde
+ * `since`. Vazio quando a default já cobre. 1 dia de sobreposição nas duas
+ * pontas: a gravação é idempotente.
+ */
+export function olderStatsWindows(since: string | null, now: Date): StatsWindow[] {
+  const sinceMs = since ? Date.parse(since) : NaN;
+  if (Number.isNaN(sinceMs)) return [];
+  const day = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+  const defaultStart = now.getTime() - (STATS_WINDOW_DAYS - 1) * DAY_MS;
+  const out: StatsWindow[] = [];
+  for (let start = sinceMs - DAY_MS; start < defaultStart; start += STATS_WINDOW_DAYS * DAY_MS) {
+    const end = Math.min(start + STATS_WINDOW_DAYS * DAY_MS, defaultStart);
+    out.push({ startDate: day(start), endDate: day(end) });
+  }
+  return out;
+}
+
+/** Pura — desde quando faltam dados, pelo manifest anterior; sem registro
+ *  confiável, pelo último evento da plataforma no store. */
+export function coveredSince(
+  previous: IngestManifestEntry | undefined,
+  lastEventTs: string | null,
+): string | null {
+  return previous?.covered_until ?? (previous?.status === "ok" ? previous.fetched_at : undefined) ?? lastEventTs;
+}
 
 // ---------------------------------------------------------------------------
 // Checkpoint por conta (mesmo padrão de `clarice-sync-brevo.ts::Checkpoint`,
@@ -159,8 +223,10 @@ const CHECKPOINT_FLUSH_EVERY = 50;
 
 export interface BrevoIngestCheckpoint {
   listingComplete: boolean;
-  ids: Array<{ id: number; email: string }>;
+  ids: Array<{ id: number }>;
   doneIds: number[];
+  /** Início da enumeração; ausente (formato antigo) conta como vencido. */
+  startedAt?: string;
 }
 
 /** Nome do checkpoint embute o `listId` (#7199) — um checkpoint de
@@ -179,7 +245,9 @@ export function checkpointPathForAccount(dbPath: string, platform: BrevoAccountP
  *
  *  `brevoListContacts` (`lib/brevo-client.ts`, #7385) já bate o MESMO
  *  endpoint, mas devolve só `email[]` — aqui é preciso `{id, email}[]` (o
- *  `id` alimenta `GET /contacts/{id}` por contato e o checkpoint `doneIds`),
+ *  `id` alimenta `GET /contacts/{id}` por contato e o checkpoint `doneIds`;
+ *  o e-mail não vai pro checkpoint, para não sobreviver a um pedido de
+ *  exclusão),
  *  então não é um drop-in trivial; não reusado de propósito, registrado
  *  aqui pra quem for procurar duplicação de paginação Brevo. */
 export function contactsByListPath(listId: number, offset: number): string {
@@ -199,7 +267,7 @@ function saveCheckpoint(cp: BrevoIngestCheckpoint, path: string): void {
   writeFileAtomic(path, JSON.stringify(cp));
 }
 
-/** Enumera contatos (id + email) via `/contacts/lists/{listId}/contacts`,
+/** Enumera contatos (só o id) via `/contacts/lists/{listId}/contacts`,
  *  paginado, resumível, escopado à LISTA (#7199 — nunca a conta inteira). */
 async function enumerateContacts(
   apiKey: string,
@@ -208,8 +276,9 @@ async function enumerateContacts(
   checkpointPath: string,
 ): Promise<BrevoIngestCheckpoint> {
   if (existing?.listingComplete) return existing;
-  const ids: Array<{ id: number; email: string }> = existing?.ids ?? [];
+  const ids: Array<{ id: number }> = existing?.ids ?? [];
   const doneIds = existing?.doneIds ?? [];
+  const startedAt = existing?.startedAt ?? new Date().toISOString();
   let offset = ids.length;
   for (;;) {
     const { status, body } = await brevoGet(apiKey, contactsByListPath(listId, offset));
@@ -229,16 +298,16 @@ async function enumerateContacts(
           `fetchBrevoContactAttributeNames, #4532/#4634).`,
       );
     }
-    const cs = (body?.contacts ?? []) as Array<{ id: number; email?: string }>;
-    for (const c of cs) ids.push({ id: c.id, email: String(c.email ?? "").toLowerCase() });
+    const cs = (body?.contacts ?? []) as Array<{ id: number }>;
+    for (const c of cs) ids.push({ id: c.id });
     const complete = cs.length < 500;
-    saveCheckpoint({ listingComplete: complete, ids, doneIds }, checkpointPath);
+    saveCheckpoint({ listingComplete: complete, ids, doneIds, startedAt }, checkpointPath);
     console.error(`  📇 listando contatos… ${ids.length}`);
     if (complete) break;
     offset += 500;
     await sleep(PAGE_PACING_MS);
   }
-  return { listingComplete: true, ids, doneIds };
+  return { listingComplete: true, ids, doneIds, startedAt };
 }
 
 // ---------------------------------------------------------------------------
@@ -253,19 +322,50 @@ export interface AccountIngestResult {
   eventsNew: number;
   eventsAlreadyKnown: number;
   eventsSkippedNoTimestamp: number;
+  /** Ativos no store que saíram da lista, atualizados por id (#16557). */
+  contactsOutOfList: number;
 }
 
 export interface AccountIngestDeps {
-  fetchContact: (apiKey: string, id: number) => Promise<Record<string, any>>;
+  /** `null` = a Brevo respondeu 404 (contato não existe mais). */
+  fetchContact: (apiKey: string, id: number, window?: StatsWindow) => Promise<Record<string, any> | null>;
 }
 
 function makeRealDeps(): AccountIngestDeps {
   return {
-    fetchContact: async (apiKey, id) => {
-      const { body } = await brevoGet(apiKey, `/contacts/${id}`);
-      return body;
+    fetchContact: async (apiKey, id, window) => {
+      const query = window ? `?startDate=${window.startDate}&endDate=${window.endDate}` : "";
+      const { status, body } = await brevoGetWithNetworkRetry(apiKey, `/contacts/${id}${query}`);
+      return status === 404 ? null : body;
     },
   };
+}
+
+/** Assinantes `active` da plataforma sem NENHUM id na listagem atual, com os
+ *  ids Brevo de cada um. Sem e-mail = pedido de exclusão: não é consultado. */
+function activeOutsideListing(
+  db: DatabaseSync,
+  platform: BrevoAccountPlatform,
+  listed: Set<number>,
+): Array<{ subscriberId: number; ids: number[] }> {
+  const rows = db
+    .prepare(
+      `SELECT a.subscriber_id AS subscriberId, a.external_id AS externalId
+         FROM identity_alias a
+         JOIN subscription s ON s.subscriber_id = a.subscriber_id AND s.platform = a.platform
+        WHERE a.platform = ? AND s.status = 'active' AND a.external_id IS NOT NULL AND a.email IS NOT NULL`,
+    )
+    .all(platform) as Array<{ subscriberId: number; externalId: string }>;
+  const bySubscriber = new Map<number, Set<number>>();
+  for (const r of rows) {
+    const id = Number(r.externalId);
+    if (!Number.isInteger(id) || id <= 0) continue;
+    const ids = bySubscriber.get(r.subscriberId) ?? new Set<number>();
+    bySubscriber.set(r.subscriberId, ids.add(id));
+  }
+  return [...bySubscriber]
+    .filter(([, ids]) => ![...ids].some((id) => listed.has(id)))
+    .map(([subscriberId, ids]) => ({ subscriberId, ids: [...ids] }));
 }
 
 /**
@@ -281,13 +381,17 @@ export async function ingestAccount(
   platform: BrevoAccountPlatform,
   listId: number,
   dbPath: string,
-  opts: { concurrency?: number; limit?: number; deps?: AccountIngestDeps } = {},
+  opts: { concurrency?: number; limit?: number; deps?: AccountIngestDeps; since?: string | null; now?: Date } = {},
 ): Promise<AccountIngestResult> {
   const concurrency = opts.concurrency ?? 4;
   const deps = opts.deps ?? makeRealDeps();
   const checkpointPath = checkpointPathForAccount(dbPath, platform, listId);
 
+  const now = opts.now ?? new Date();
+  const windows = olderStatsWindows(opts.since ?? null, now);
+
   let loaded = loadCheckpoint(checkpointPath);
+  if (loaded && !(now.getTime() - Date.parse(loaded.startedAt ?? "") < CHECKPOINT_MAX_AGE_MS)) loaded = null;
   const cp = await enumerateContacts(apiKey, listId, loaded, checkpointPath);
   const done = new Set<number>(cp.doneIds);
   let pending = cp.ids.filter((c) => c.id && !done.has(c.id));
@@ -300,15 +404,32 @@ export async function ingestAccount(
   let eventsNew = 0;
   let eventsAlreadyKnown = 0;
   let eventsSkippedNoTimestamp = 0;
-  let sinceFlush = 0;
+  let contactsOutOfList = 0;
+
+  /** Busca (janelas antigas + default) e grava numa transação só. `false` = 404. */
+  const ingestOne = async (id: number): Promise<boolean> => {
+    const bodies: Array<Record<string, any>> = [];
+    for (const window of [...windows, undefined]) {
+      const body = await deps.fetchContact(apiKey, id, window);
+      if (body === null) return false;
+      bodies.push(body);
+    }
+    runInTransaction(db, () => {
+      for (const body of bodies) {
+        const result = ingestBrevoContact(db, platform, id, body, now.toISOString(), { listId });
+        eventsNew += result.newEvents;
+        eventsAlreadyKnown += result.alreadyKnown;
+        eventsSkippedNoTimestamp += result.skippedNoTimestamp;
+      }
+    });
+    return true;
+  };
+  const flush = (): void =>
+    saveCheckpoint({ listingComplete: true, ids: cp.ids, doneIds: [...done], startedAt: cp.startedAt }, checkpointPath);
 
   await pool(pending, concurrency, async (c) => {
     try {
-      const contact = await deps.fetchContact(apiKey, c.id);
-      const result = ingestBrevoContact(db, platform, c.id, contact);
-      eventsNew += result.newEvents;
-      eventsAlreadyKnown += result.alreadyKnown;
-      eventsSkippedNoTimestamp += result.skippedNoTimestamp;
+      await ingestOne(c.id);
       contactsProcessed++;
     } catch (e) {
       contactsFailed++;
@@ -316,13 +437,31 @@ export async function ingestAccount(
       return; // não marca done — re-rodar tenta de novo
     }
     done.add(c.id);
-    sinceFlush++;
-    if (sinceFlush >= CHECKPOINT_FLUSH_EVERY) {
-      sinceFlush = 0;
-      saveCheckpoint({ listingComplete: true, ids: cp.ids, doneIds: [...done] }, checkpointPath);
+  });
+  // Só no fim, nunca no meio: a gravação vai numa cópia de trabalho (#16557),
+  // e um processo morto a perderia com o checkpoint dizendo "feito".
+  flush();
+
+  // Com `--limit` a rodada é parcial de propósito: não mexe em quem está fora.
+  const outside = opts.limit ? [] : activeOutsideListing(db, platform, new Set(cp.ids.map((c) => c.id)));
+  await pool(outside, concurrency, async (o) => {
+    try {
+      let found = false;
+      for (const id of o.ids) found = (await ingestOne(id)) || found;
+      if (!found) {
+        db.prepare("UPDATE subscription SET status = ?, updated_at = ? WHERE subscriber_id = ? AND platform = ?").run(
+          BREVO_OUT_OF_LIST_STATUS,
+          now.toISOString(),
+          o.subscriberId,
+          platform,
+        );
+      }
+      contactsOutOfList++;
+    } catch (e) {
+      contactsFailed++;
+      console.error(`  ⚠️  contato fora da lista (subscriber ${o.subscriberId}): ${e instanceof Error ? e.message : String(e)}`);
     }
   });
-  saveCheckpoint({ listingComplete: true, ids: cp.ids, doneIds: [...done] }, checkpointPath);
 
   // Enumeração + processamento completos, nada pendente → limpa o
   // checkpoint (mesmo padrão de `clarice-sync-brevo.ts`: uma rodada futura
@@ -344,6 +483,7 @@ export async function ingestAccount(
     eventsNew,
     eventsAlreadyKnown,
     eventsSkippedNoTimestamp,
+    contactsOutOfList,
   };
 }
 
@@ -404,13 +544,22 @@ export async function main(
   }
   if (!existsSync(dbDir)) mkdirSync(dbDir, { recursive: true });
 
-  const db = openDiariaSubscribersDb(dbPath);
+  // #13649: grava numa cópia e instala no fim; o bisync não pega o `.db` no meio.
+  const stage = stageDbForAtomicUpdate(dbPath);
+  const db = openDiariaSubscribersDb(stage.workPath);
+  let attempted = false;
   let manifest = loadManifest(manifestPath);
   const results: AccountIngestResult[] = [];
 
   const accounts = accountFilter ? BREVO_ACCOUNTS.filter((a) => a.platform === accountFilter) : BREVO_ACCOUNTS;
 
   for (const account of accounts) {
+    const previous = manifest.entries.find((e) => e.id === account.platform);
+    const lastEvent = db.prepare("SELECT MAX(ts) AS ts FROM event WHERE platform = ?").get(account.platform) as {
+      ts: string | null;
+    };
+    const since = coveredSince(previous, lastEvent.ts);
+    const carried = since ? { covered_until: since } : {};
     const apiKey = process.env[account.apiKeyEnv];
     if (!apiKey) {
       console.error(`⚠️  ${account.apiKeyEnv} ausente no env — pulando conta ${account.platform}.`);
@@ -419,28 +568,38 @@ export async function main(
         status: "error",
         error: `${account.apiKeyEnv} ausente no env`,
         fetched_at: new Date().toISOString(),
+        ...carried,
       });
-      saveManifest(manifestPath, manifest);
+      process.exitCode = 1;
       continue;
     }
     console.error(`🔄 ingerindo conta ${account.platform}…`);
     try {
-      const result = await ingestAccount(db, apiKey, account.platform, account.listId, dbPath, { concurrency, limit });
+      attempted = true;
+      const result = await ingestAccount(db, apiKey, account.platform, account.listId, dbPath, {
+        concurrency,
+        limit,
+        since,
+      });
       results.push(result);
+      const complete = result.contactsFailed === 0 && limit === undefined;
+      if (result.contactsFailed > 0) process.exitCode = 1;
       manifest = upsertManifestEntry(manifest, {
         id: account.platform,
-        status: result.contactsFailed > 0 ? "partial" : "ok",
+        status: complete ? "ok" : "partial",
+        ...(complete ? {} : carried),
         counts: {
           contacts_listed: result.contactsListed,
           contacts_processed: result.contactsProcessed,
           contacts_failed: result.contactsFailed,
           events_new: result.eventsNew,
+          contacts_out_of_list: result.contactsOutOfList,
         },
         fetched_at: new Date().toISOString(),
       });
       console.error(
         `  ✅ ${account.platform}: ${result.contactsProcessed}/${result.contactsListed} contato(s) · ` +
-          `${result.eventsNew} evento(s) novo(s) · ${result.contactsFailed} falha(s)`,
+          `${result.eventsNew} evento(s) novo(s) · ${result.contactsOutOfList} fora da lista · ${result.contactsFailed} falha(s)`,
       );
     } catch (e) {
       console.error(`  ⚠️  ${account.platform} interrompida: ${e instanceof Error ? e.message : String(e)}. Re-rode pra continuar de onde parou.`);
@@ -449,16 +608,31 @@ export async function main(
         status: "partial",
         error: e instanceof Error ? e.message : String(e),
         fetched_at: new Date().toISOString(),
+        ...carried,
       });
+      process.exitCode = 1;
     }
-    saveManifest(manifestPath, manifest);
   }
 
   db.close();
 
   // #7204 (pós-#7249): último passo — refresca `event.edicao_canonica` com o
   // dado recém-ingerido (fail-soft, ver docstring de `runCanonicalEdicaoBackfillFailSoft`).
-  const canonicalEdicaoBackfill = runCanonicalEdicaoBackfillFailSoft(dbPath);
+  const canonicalEdicaoBackfill = runCanonicalEdicaoBackfillFailSoft(stage.workPath);
+
+  if (attempted) {
+    try {
+      commitStagedDbUpdate(stage);
+    } catch (e) {
+      // O checkpoint marca como feito o que acabou de ser descartado.
+      for (const a of accounts) rmSync(checkpointPathForAccount(dbPath, a.platform, a.listId), { force: true });
+      throw e;
+    }
+  } else {
+    discardStagedDbUpdate(stage);
+  }
+  // Só depois do store instalado: o manifest nunca afirma o que não foi gravado.
+  saveManifest(manifestPath, manifest);
 
   console.log(
     JSON.stringify(

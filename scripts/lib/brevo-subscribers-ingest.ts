@@ -52,6 +52,10 @@ export function extractBrevoContactAttributes(
   return out;
 }
 
+/** `subscription.status` de quem saiu da lista do canal (ou sumiu da conta)
+ *  sem descadastro registrado (#16557). */
+export const BREVO_OUT_OF_LIST_STATUS = "fora_da_lista";
+
 /** Único valor válido pra este builder (#7196: `brevo_clarice` nunca ingere
  *  no store da diária — mantido como alias de `Platform` em vez de literal
  *  solto pra deixar explícito que é um SUBCONJUNTO de `PLATFORMS`, não um
@@ -141,6 +145,9 @@ export function ingestBrevoContact(
   contactId: number,
   contact: Record<string, any>,
   now: string = new Date().toISOString(),
+  /** #16557 — lista do canal. Contato que responde sem ela em `listIds` e não
+   *  descadastrou vira `fora_da_lista`, nunca `active`. */
+  opts: { listId?: number } = {},
 ): BrevoContactIngestResult {
   const email = String(contact?.email ?? "").trim().toLowerCase();
   if (!email) {
@@ -164,7 +171,11 @@ export function ingestBrevoContact(
     subscriberId,
     platform,
     {
-      status: unsubscribed ? "unsubscribed" : "active",
+      status: unsubscribed
+        ? "unsubscribed"
+        : opts.listId !== undefined && Array.isArray(contact?.listIds) && !listIds.includes(opts.listId)
+          ? BREVO_OUT_OF_LIST_STATUS
+          : "active",
       enteredAt: typeof contact?.createdAt === "string" ? contact.createdAt : null,
       exitedAt: unsubscribed && typeof contact?.modifiedAt === "string" ? contact.modifiedAt : null,
       // `source` continua só a 1ª lista — mudar esse contrato afetaria

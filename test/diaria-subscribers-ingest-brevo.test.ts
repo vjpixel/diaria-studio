@@ -283,6 +283,8 @@ describe("main() — a única conta (brevo_diaria), fail-soft por key ausente", 
       if (origDiaria !== undefined) process.env.BREVO_DIARIA_API_KEY = origDiaria;
     }
 
+    assert.equal(process.exitCode, 1, "passo da task agendada: falha sai 1 (#16557)");
+    process.exitCode = 0;
     assert.equal(loadEnvCalls, 1, "main usa o loadEnv injetado, não o loadProjectEnv do checkout (#14075)");
     assert.equal(fetchCalls, 0, "sem key, nenhuma chamada de rede");
 

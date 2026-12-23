@@ -2286,6 +2286,11 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       // #10746). Sem bestEffort de propósito: Worker fora do ar ou 401 deixa a
       // unit failed e o alarme de units falhas avisa, mesmo com o roster ok.
       { key: "webhooks", script: "scripts/diaria-subscribers-ingest-kit-webhooks.ts", args: ["--write"] },
+      // #16557: Brevo diária depois do Kit, nunca em paralelo (o Kit recusa o
+      // commit se outro escritor mexer no store). Passo por último e sem
+      // bestEffort: falha da Brevo não desfaz o que o Kit já gravou, mas deixa
+      // a unit failed. Só `/v3/contacts/*`, fora do balde de campanhas.
+      { key: "ingest-brevo", script: "scripts/diaria-subscribers-ingest-brevo.ts" },
     ],
     logPath: "diaria-subscribers/.kit-roster-ingest.log",
     // Daily 04:25 BRT — depois da fronteira do dia (00:00 BRT) e antes do

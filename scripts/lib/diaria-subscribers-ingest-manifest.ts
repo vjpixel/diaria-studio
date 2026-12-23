@@ -29,6 +29,9 @@ export interface IngestManifestEntry {
   /** ISO timestamp da última tentativa (sucesso ou falha). */
   fetched_at?: string;
   error?: string;
+  /** Até quando os dados estão completos, quando a última tentativa não fechou
+   *  (Brevo, #16557): a próxima pede as estatísticas desde aqui. */
+  covered_until?: string;
 }
 
 export interface IngestManifest {

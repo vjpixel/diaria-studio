@@ -19,6 +19,8 @@ const el = {
   dbStatusValue: document.getElementById("db-status-value"),
   nodataBanner: document.getElementById("nodata-banner"),
 
+  ingestStatus: document.getElementById("ingest-status"),
+  ingestWarning: document.getElementById("ingest-warning"),
   searchForm: document.getElementById("search-form"),
   searchEmail: document.getElementById("search-email"),
   searchEmpty: document.getElementById("search-empty"),
@@ -92,6 +94,22 @@ function tile(label, value) {
 
 function platformBadge(platform) {
   return `<span class="assinantes-platform-badge">${escapeHtml(platform)}</span>`;
+}
+
+// ─── frescor do ingest (#16557) ──────────────────────────────────────────
+
+function renderIngest(ingest) {
+  if (!ingest || ingest.length === 0) return;
+  el.ingestStatus.hidden = false;
+  el.ingestStatus.textContent =
+    "Último ingest: " +
+    ingest.map((i) => `${i.platform} ${fmtTime(i.lastIngestAt)}${i.archived ? " (arquivo histórico)" : ""}`).join(" · ");
+  const stale = ingest.filter((i) => i.stale).map((i) => i.platform);
+  el.ingestWarning.hidden = stale.length === 0;
+  el.ingestWarning.textContent =
+    stale.length === 0
+      ? ""
+      : `⚠ Dado defasado (mais de 7 dias) em ${stale.join(", ")}: confira na própria plataforma antes de responder um leitor.`;
 }
 
 // ─── busca por e-mail ────────────────────────────────────────────────────
@@ -187,6 +205,7 @@ async function runSearch(email) {
       return;
     }
     el.nodataBanner.hidden = true;
+    renderIngest(data.ingest);
 
     if (data.subscribers.length === 0) {
       el.searchEmpty.hidden = false;
@@ -289,7 +308,11 @@ async function refreshCohort() {
 
     renderByPlatform(data.byPlatform);
     renderMigrations(data.migrations);
-    el.reactivationStat.textContent = `${data.reactivation.count} assinante(s) — ${data.reactivation.note}`;
+    renderIngest(data.ingest);
+    el.reactivationStat.textContent =
+      (data.reactivation.stale
+        ? `⚠ DADO DEFASADO (último ingest da Brevo: ${fmtTime(data.reactivation.lastIngestAt)}). `
+        : "") + `${data.reactivation.count} assinante(s) — ${data.reactivation.note}`;
     renderUnmatched(data.unmatched);
     renderAttributeCoverage(data.attributeCoverage);
 
