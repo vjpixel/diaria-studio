@@ -4,6 +4,9 @@
  * Regressão: o push nunca apaga em definitivo um arquivo do Drive; homônimo sem
  * registro no cache vira CONFLICT; cache ilegível interrompe a rodada intacto.
  * Sem Drive ao vivo: `fetch` mockado e credenciais falsas em dir temporário.
+ *
+ * Formato das respostas (`files[].id/name/modifiedTime`, `trashed`):
+ * https://developers.google.com/workspace/drive/api/reference/rest/v3/files
  */
 
 import { describe, it, beforeEach, afterEach } from "node:test";

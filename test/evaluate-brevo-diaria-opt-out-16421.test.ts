@@ -5,6 +5,9 @@
  * reclamação de spam na Brevo nunca pode criar, ativar ou confirmar o contato
  * no Kit, mesmo com a Beehiiv (arquivo, pode estar velha) em `active`.
  * Bloqueio administrativo e bounce seguem a proteção da #4630.
+ *
+ * Formato de `statistics` (`unsubscriptions.userUnsubscription`, `complaints`):
+ * https://developers.brevo.com/reference/get-contact-info
  */
 
 import { describe, it } from "node:test";
@@ -142,6 +145,17 @@ describe("pedido de saída nunca escreve no Kit (#16421)", () => {
     const { result, calls, saved } = await run({ statistics: UNSUB, push: false });
     assert.equal(result.unsubscribedNative, 1);
     assert.deepEqual(calls, { kitWrites: [], beehiivPuts: 0, unlinked: 0 });
+    assert.equal(saved.status, "in_brevo");
+  });
+
+  it("kit-sem-abertura: saída anterior à movimentação, sem blacklist, não tira a tag no Kit", async () => {
+    const { result, calls, saved } = await run({
+      statistics: { unsubscriptions: { userUnsubscription: [{ eventTime: "2000-01-01T00:00:00Z" }] } },
+      blacklisted: false,
+      subscriptionId: "kit-sem-abertura:900",
+    });
+    assert.deepEqual(calls.kitWrites, []);
+    assert.equal(result.kitSemAberturaPreexistingBlacklist, 0);
     assert.equal(saved.status, "in_brevo");
   });
 

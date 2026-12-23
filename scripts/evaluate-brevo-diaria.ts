@@ -2583,7 +2583,16 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
         // vale só pra bloqueio administrativo e bounce.
         const optedOut = nativeState.userUnsubscribed || nativeState.spamComplained === true;
         const blocked = nativeState.emailBlacklisted || optedOut;
-        if (blocked && isKitSemAberturaOrigin) {
+        // #16421 — no kit-sem-abertura, pedido de saída sem `emailBlacklisted`
+        // só entra aqui se for posterior à movimentação (ou sem data): o
+        // anterior cairia no ramo do #10536, que tira a tag e devolve a pessoa
+        // aos envios do Kit.
+        const kitSemAberturaExit =
+          nativeState.emailBlacklisted ||
+          (optedOut &&
+            (nativeState.blacklist_event_undated === true ||
+              isKitSemAberturaBlacklistNew(nativeState.blacklist_event_latest_at, contact.added_at)));
+        if (kitSemAberturaExit && isKitSemAberturaOrigin) {
           // #10437 — nunca toca a Beehiiv. A saída vale nas DUAS bases: o
           // contato segue `active` no Kit (só fora do segmento da diária pela
           // tag), e outros broadcasts do Kit pra base inteira (anual,
@@ -2771,7 +2780,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           // kitConfirmed === true cai direto pro bloco compartilhado de
           // auto-confirmação (Passo 1) abaixo — nunca reverte um contato já
           // ativo no Kit.
-        } else if (blocked) {
+        } else if (blocked && !isKitSemAberturaOrigin) {
           // #4630: `emailBlacklisted` sozinho mistura clique real de opt-out
           // (`userUnsubscription`) com qualquer ação admin-side/bounce
           // (`adminUnsubscription`) — e o bug original era nunca checar se a

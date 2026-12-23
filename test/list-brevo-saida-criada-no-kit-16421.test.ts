@@ -3,6 +3,9 @@
  *
  * A listagem é somente leitura: cruza store × Kit (`beehiiv-sync`) × Brevo e
  * o resumo do terminal nunca carrega e-mail.
+ *
+ * Formatos: https://developers.brevo.com/reference/get-contact-info e
+ * https://developers.kit.com/api-reference/subscribers/list-subscribers
  */
 
 import { describe, it } from "node:test";
