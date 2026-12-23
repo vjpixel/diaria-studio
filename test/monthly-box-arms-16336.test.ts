@@ -6,7 +6,8 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { refreshStaleProdutoBox, refreshStaleSegundoBox, runProdutoBox, runSegundoBox } from "../scripts/monthly-produto-box.ts";
@@ -152,5 +153,117 @@ describe("#16336 troca de box com teste A/B", () => {
     });
     assert.match(r.message ?? "", /DESFEITA/);
     assert.deepEqual([s.read(s.armA), s.read(s.armB), s.read(join(s.dir, "draft.md"))], before);
+  });
+});
+
+describe("#16354 pendência dos braços não some", () => {
+  /** Troca o segundo box (os dois slots partem de velho.md). */
+  const segundoConfig = { monthly_segundo_box: { snippet: "seg-velho.md", fallback: "seg-novo.md" } };
+  const segundoSwap = (s: ReturnType<typeof setup>) =>
+    refreshStaleSegundoBox(CYCLE, "2026-12-19", { rootDir: s.root, config: segundoConfig, renderPreview: s.renderPreview });
+  const pendingFile = (s: ReturnType<typeof setup>) => join(s.dir, "_internal/box-ab-pendente.json");
+  const abFile = (s: ReturnType<typeof setup>) => join(s.dir, "_internal/ab-test.json");
+
+  type Fixture = ReturnType<typeof setup>;
+  /** Cada caso quebra a conferência dos braços e devolve o conserto. */
+  const breakages: Record<string, (s: Fixture) => () => void> = {
+    "ab-test.json inválido": (s) => {
+      const good = s.read(abFile(s));
+      writeFileSync(abFile(s), "{");
+      return () => writeFileSync(abFile(s), good);
+    },
+    "HTML de braço ausente": (s) => {
+      const good = s.read(s.armB);
+      rmSync(s.armB);
+      return () => writeFileSync(s.armB, good);
+    },
+    "braços iguais": (s) => {
+      const good = s.read(s.armB);
+      writeFileSync(s.armB, s.read(s.armA));
+      return () => writeFileSync(s.armB, good);
+    },
+  };
+
+  for (const [name, breakIt] of Object.entries(breakages)) {
+    it(`conferência que falha (${name}): o envio seguinte ainda avisa e, corrigido, sincroniza`, () => {
+      const s = setup();
+      s.insertProduto();
+      s.startAb();
+      const fix = breakIt(s);
+      assert.match(s.produto().message ?? "", /ATENCAO.*não foi possível conferir/);
+
+      const second = s.produto();
+      assert.equal(second.status, "failed");
+      assert.match(second.message ?? "", /ATENCAO.*braços do teste A\/B/);
+
+      fix();
+      assert.deepEqual(s.produto(), { status: "fresh", message: null });
+      for (const path of [s.armA, s.armB]) {
+        assert.match(s.read(path), /example\.com\/novo/);
+        assert.doesNotMatch(s.read(path), /example\.com\/velho/);
+      }
+      assert.equal(existsSync(pendingFile(s)), false);
+    });
+  }
+
+  function pendingProdutoInB(bArm: (html: string) => string) {
+    const s = setup();
+    s.insertProduto();
+    writeFileSync(join(s.snippets, "seg-velho.md"), snippet("Segundo antigo", "seg-velho", "2026-12-15"));
+    writeFileSync(join(s.snippets, "seg-novo.md"), snippet("Segundo novo", "seg-novo"));
+    runSegundoBox({ cycle: CYCLE, monthlyDir: s.dir, config: segundoConfig, snippetsRoot: s.snippets, dryRun: false, todayIso: "2026-12-01", log: () => {} });
+    s.writeMain();
+    s.startAb(undefined, bArm(s.read(s.main)));
+    return s;
+  }
+
+  it("troca do segundo box não apaga a pendência do box de produto", () => {
+    // Braço B com o box de produto fora do formato (sem o kicker), segundo box normal.
+    const s = pendingProdutoInB(
+      (main) => `<p><a href="https://example.com/velho">oferta à mão</a></p>\n${main.slice(main.indexOf(renderKicker("Use Melhor")))}`,
+    );
+    assert.match(s.produto().message ?? "", /braço B \(b\.html\) NAO recebeu/);
+    assert.equal(segundoSwap(s).status, "refreshed");
+    assert.match(s.read(s.armB), /example\.com\/seg-novo/, "o segundo box do braço B foi trocado");
+    for (let i = 0; i < 2; i++) assert.match(s.produto().message ?? "", /ATENCAO: box de produto.*braço B/);
+  });
+
+  it("correção de texto que mantém o link antigo não limpa; tirar o link limpa", () => {
+    const s = setup();
+    s.insertProduto();
+    s.startAb(undefined, '<p><a href="https://example.com/velho">oferta à mao</a></p>');
+    s.produto();
+    writeFileSync(s.armB, '<p><a href="https://example.com/velho">oferta, à mão</a></p>');
+    assert.match(s.produto().message ?? "", /ATENCAO.*braço B/);
+    writeFileSync(s.armB, '<p><a href="https://example.com/novo">oferta nova</a></p>');
+    assert.deepEqual(s.produto(), { status: "fresh", message: null });
+    assert.equal(existsSync(pendingFile(s)), false);
+  });
+
+  it("fim do teste A/B com pendência aberta: silêncio e pendência apagada", () => {
+    for (const invalid of [false, true]) {
+      const s = setup();
+      s.insertProduto();
+      s.startAb(undefined, "<p>braço sem o box</p>");
+      if (invalid) writeFileSync(abFile(s), "{");
+      s.produto();
+      assert.equal(existsSync(pendingFile(s)), true);
+      rmSync(abFile(s));
+      assert.deepEqual(s.produto(), { status: "fresh", message: null });
+      assert.equal(existsSync(pendingFile(s)), false);
+    }
+  });
+
+  it("pendência no formato antigo ainda é lida e limpa quando o arquivo muda", () => {
+    const s = setup();
+    s.insertProduto();
+    s.startAb();
+    s.produto();
+    const sha = createHash("sha256").update(s.read(s.armB)).digest("hex");
+    writeFileSync(pendingFile(s), JSON.stringify({ produto: [{ arm: "b", path: s.armB, sha }] }));
+    assert.match(s.produto().message ?? "", /ATENCAO.*braço B \(b\.html\) não recebeu/);
+    writeFileSync(s.armB, "<p>corrigido</p>");
+    assert.deepEqual(s.produto(), { status: "fresh", message: null });
+    assert.equal(existsSync(pendingFile(s)), false);
   });
 });
