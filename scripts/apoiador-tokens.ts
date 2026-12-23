@@ -72,6 +72,14 @@ import {
   normalizeApoiadorEmail,
   type ApoiadorToken,
 } from "./lib/shared/apoiador-token.ts";
+import {
+  APOIADOR_KV_TTL_SEGUNDOS,
+  assertSegredoCoerente,
+  makeEpocaReader,
+  registrarRenovacao,
+  resolveApoiadorSecrets,
+  type EpocaDe,
+} from "./lib/apoiador-credenciais.ts";
 import type { SelectableKitSubscriber } from "./lib/shared/kit-apoio-tag.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -136,6 +144,8 @@ export function assertApoiadorTokenFieldReady(fieldKeys: readonly string[]): voi
 }
 
 export interface ApoiadorTokenDeps {
+  /** Época de revogação da pessoa (#16386); ausente = 0 (nunca revogada). */
+  epocaDe?: EpocaDe;
   /** Grava a entrada reversa em TODOS os KVs que resolvem o token. */
   putReverse: (token: ApoiadorToken, email: string) => Promise<void>;
   /** Grava as entradas do token de CONTEÚDO (#16024): reversa nos KVs que o
@@ -146,10 +156,12 @@ export interface ApoiadorTokenDeps {
 
 /** As gravações KV de produção dos dois tokens (usadas aqui e no `--test-send`
  *  de `publish-voto-tema-kit.ts`, #16344). */
-export function defaultApoiadorKvDeps(): Pick<ApoiadorTokenDeps, "putReverse" | "putConteudo"> {
-  const pollKv = resolveApoioPrefKvConfig();
-  const allowlistKv = { kvNamespaceId: readRetrospectivaNamespaceId("ALLOWLIST") };
+export function defaultApoiadorKvDeps(): Pick<ApoiadorTokenDeps, "epocaDe" | "putReverse" | "putConteudo"> {
+  const ttl = { expirationTtl: APOIADOR_KV_TTL_SEGUNDOS };
+  const pollKv = { ...resolveApoioPrefKvConfig(), ...ttl };
+  const allowlistKv = { kvNamespaceId: readRetrospectivaNamespaceId("ALLOWLIST"), ...ttl };
   return {
+    epocaDe: makeEpocaReader(),
     putReverse: async (token, email) => {
       await putTextToWorkerKV(apoiadorTokenKvKey(token), email, pollKv);
       await putTextToWorkerKV(apoiadorTokenKvKey(token), email, allowlistKv);
@@ -185,8 +197,9 @@ export async function writeApoiadorTokens(
   let failed = 0;
   for (const m of members) {
     try {
-      const token = await computeApoiadorToken(secret, m.email);
-      const conteudo = await computeApoiadorConteudoToken(secret, m.email);
+      const epoca = (await deps.epocaDe?.(m.email)) ?? 0;
+      const token = await computeApoiadorToken(secret, m.email, epoca);
+      const conteudo = await computeApoiadorConteudoToken(secret, m.email, epoca);
       await deps.putReverse(token, m.email);
       await deps.putConteudo(conteudo, m.email);
       if (m.currentToken === token && m.currentConteudoToken === conteudo) {
@@ -225,8 +238,10 @@ export async function main(rootDir: string = ROOT): Promise<void> {
     return;
   }
   assertApoiadorTokenFieldReady(await fetchKitCustomFieldKeys((path) => kitFetch(path, { config: kit.config })));
-  const secret = process.env.POLL_SECRET;
+  const secrets = resolveApoiadorSecrets();
+  const secret = secrets.atual;
   if (!secret || !secret.trim()) throw new ApoiadorTokensError("POLL_SECRET ausente — necessário para calcular o token.");
+  await assertSegredoCoerente(secrets, { registrar: true });
 
   const result = await writeApoiadorTokens(members, secret, {
     ...defaultApoiadorKvDeps(),
@@ -239,6 +254,7 @@ export async function main(rootDir: string = ROOT): Promise<void> {
     },
   });
   log(`concluído: ${result.written} gravado(s), ${result.skipped} já em dia, ${result.failed} falha(s).`);
+  await registrarRenovacao("apoiador", result.failed);
   if (result.failed > 0) process.exit(1);
 }
 

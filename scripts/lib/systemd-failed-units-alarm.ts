@@ -75,6 +75,29 @@ export const SYSTEMD_ALARM_EXTRA_UNITS: readonly SystemdAlarmExtraUnit[] = [
       "falha do OAuth do Gmail ou do gh parava a cobrança sem aviso. Temporária: sai daqui junto com as " +
       "units quando a #13742 e a #13373 fecharem (#16252)",
   },
+  // #16569: tarefas únicas do 300, scripts fora do repo. Saem daqui junto com
+  // as units depois que a de 05/02/2027 rodar.
+  {
+    unit: "leitura-anuncios-aula.service",
+    priority: "P2",
+    reason:
+      "leitura única em 01/01/2027 do teste dos anúncios da aula (fluxo-criativo#68); orienta a verba " +
+      "a partir de 04/01 e o único aviso de falha é um comentário do próprio editor, sem notificação (#16569)",
+  },
+  {
+    unit: "lembrete-entrevistas.service",
+    priority: "P2",
+    reason:
+      "envio único em 04/01/2027 do último lembrete de entrevista aos leitores (#15700); falha calada " +
+      "deixaria o lembrete sem sair (#16569)",
+  },
+  {
+    unit: "leitura-conteudo-autentico.service",
+    priority: "P2",
+    reason:
+      "leitura única em 05/02/2027 do teste de venda do Conteúdo Autêntico (fluxo-criativo#69); " +
+      "falha calada deixaria o resultado sem registro (#16569)",
+  },
 ];
 
 /** Padrão das units deste repo. */

@@ -52,6 +52,8 @@ import { loadResolvedFacebookPages, resolveFacebookPageForEntry } from "./lib/fa
 import { editionDir as editionDirPath } from "./lib/edition-paths.ts";
 import { discoverExtraSocialStores, lookbackEditions } from "./lib/social-reconcile-targets.ts"; // #13009
 export type { PostEntry, SocialPublished };
+import { resolveGraphPostId } from "./lib/facebook-publish-retry.ts";
+export { resolveGraphPostId };
 
 /**
  * #10458: credencial por entry (página do Facebook). `null` = sem credencial
@@ -96,35 +98,6 @@ export type FetchPostFn = (
   pageToken: string,
   apiVersion: string,
 ) => Promise<GraphPostResponse>;
-
-/**
- * Resolve o ID a consultar na Graph API a partir do `fb_post_id` persistido
- * (#3816).
- *
- * `publishPhoto()` (`publish-facebook.ts`) publica via `POST /{pageId}/photos`.
- * Para foto AGENDADA (`published=false` + `scheduled_publish_time`), a
- * resposta só traz `id` — o ID da FOTO — e não traz `post_id` (o ID composto
- * do post de página, `{pageId}_{photoId}`). O fallback `result.post_id ||
- * result.id` em `publish-facebook.ts` grava então o ID cru da foto em
- * `fb_post_id`.
- *
- * Consultar esse ID cru (`GET /{photoId}`) resolve pra um nó `photo`, que não
- * expõe os campos de post de página (`scheduled_publish_time`,
- * `is_published`) — daí o `(#100) Tried accessing nonexisting field`. O ID
- * composto `{pageId}_{photoId}` resolve pro nó `post` correto, com todos os
- * campos disponíveis.
- *
- * Se `fb_post_id` já contém `"_"` (já é o ID composto — `post_id` veio na
- * resposta original, ou é uma edição já gravada no formato correto), usa como
- * está — idempotente, nunca duplica o prefixo. Se `pageId` não estiver
- * disponível, retorna o id original (best-effort — sem `pageId` não dá pra
- * compor, e ler o ID cru é estritamente melhor que não ler nada).
- */
-export function resolveGraphPostId(fbPostId: string, pageId: string | undefined): string {
-  if (fbPostId.includes("_")) return fbPostId;
-  if (!pageId) return fbPostId;
-  return `${pageId}_${fbPostId}`;
-}
 
 /**
  * Fetch default — chama Graph API real. Pode ser substituído em testes.

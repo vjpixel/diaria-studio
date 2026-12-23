@@ -13,7 +13,7 @@
  */
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GhSpawnResult, GhRunFn } from "../scripts/lib/shared/gh-run.ts";
@@ -27,6 +27,7 @@ import {
   provesIpAllowlisted,
   AUTHORISED_IPS_URL,
   CHECK,
+  unrecognisedIpFingerprint,
   __setUnrecognisedIpAlarmTestOverrides,
   __resetUnrecognisedIpAlarmTestOverrides,
 } from "../scripts/lib/brevo-unrecognised-ip-alarm.ts";
@@ -41,6 +42,9 @@ const UNRECOGNISED_IP_BODY = JSON.stringify({
     ". If you performed this action make sure to add the new IP address in " +
     "this link: https://app.brevo.com/security/authorised_ips",
 });
+// Chave fictícia: o fingerprint usa HMAC do IP (#16482).
+process.env.POLL_SECRET = "segredo-de-teste";
+const FP = unrecognisedIpFingerprint("clarice", IP);
 const OTHER_401_BODY = JSON.stringify({ code: "unauthorized", message: "Key not found" });
 
 function makeFakeRun(): { run: GhRunFn; calls: string[][] } {
@@ -114,21 +118,39 @@ describe("buildUnrecognisedIpFinding (#6137, pura)", () => {
       hostIPv6: IP,
     });
     assert.equal(finding.check, CHECK);
-    assert.equal(finding.fingerprint, `clarice:${IP}`);
+    assert.equal(finding.fingerprint, FP);
     assert.equal(finding.family, "estado");
     assert.match(finding.title, /clarice/);
-    assert.match(finding.title, new RegExp(IP.replace(/[.:]/g, "\\$&")));
-    assert.match(finding.body, /Conta Brevo: clarice/);
-    assert.match(finding.body, new RegExp(`IP citado pela própria resposta: ${IP}`));
+        assert.match(finding.body, /Conta Brevo: clarice/);
+    assert.match(finding.body, /IPs citados pela própria resposta: 1 \(HMAC: [0-9a-f]{16}\)/);
     assert.match(finding.body, /https:\/\/api\.brevo\.com\/v3\/emailCampaigns\/178/);
     assert.match(finding.body, /2026-08-25T13:15:00\.000Z/);
-    assert.match(finding.body, /IPv4\s+203\.0\.113\.116/);
-    assert.match(finding.body, new RegExp(`IPv6\\s+${IP.replace(/[.:]/g, "\\$&")}`));
+    assert.match(finding.body, /IPs de saída do host resolvidos: 2 \(HMAC: /);
     assert.ok(finding.body.includes(AUTHORISED_IPS_URL));
     assert.equal(finding.priority, "P1");
   });
 
-  it("IPs não resolvidos (null) viram texto explicativo, nunca 'null' cru", () => {
+  it("#16482: título, corpo e fingerprint não contêm nenhum dos IPs", () => {
+    const params = {
+      account: "clarice" as const,
+      ip: "198.51.100.7",
+      endpoint: "https://api.brevo.com/v3/account",
+      timestamp: new Date(),
+      hostIPv4: "203.0.113.116",
+      hostIPv6: IP,
+    };
+    for (const env of [{ POLL_SECRET: "segredo-de-teste" }, {}]) {
+      const f = buildUnrecognisedIpFinding({ ...params, env });
+      const publico = `${f.title}\n${f.body}\n${f.fingerprint}`;
+      for (const ip of ["198.51.100.7", "203.0.113.116", IP]) assert.ok(!publico.includes(ip), ip);
+    }
+    const semChave = buildUnrecognisedIpFinding({ ...params, env: {} });
+    assert.equal(semChave.fingerprint, "clarice:ip");
+    assert.ok(!semChave.body.includes("HMAC"));
+    assert.match(semChave.body, /IPs de saída do host resolvidos: 2\n/);
+  });
+
+  it("#16482: IP do host não resolvido conta como zero, nunca 'null' cru", () => {
     const finding = buildUnrecognisedIpFinding({
       account: "diaria",
       ip: IP,
@@ -137,9 +159,8 @@ describe("buildUnrecognisedIpFinding (#6137, pura)", () => {
       hostIPv4: null,
       hostIPv6: null,
     });
-    assert.ok(!finding.body.includes("IPv4  null"));
-    assert.ok(!finding.body.includes("IPv6  null"));
-    assert.match(finding.body, /não resolvido/);
+    assert.ok(!finding.body.includes("null"));
+    assert.match(finding.body, /IPs de saída do host resolvidos: 0/);
   });
 
   it("#6156 P3: account 'desconhecida' nunca interpola BREVO_DESCONHECIDA_API_KEY (env var inexistente)", () => {
@@ -219,10 +240,10 @@ describe("reportUnrecognisedIpFinding (#6137, I/O injetado)", () => {
 
     const createCalls = calls.filter((a) => a[0] === "issue" && a[1] === "create");
     assert.equal(createCalls.length, 1);
-    assert.ok(createCalls[0].some((a) => a.includes(IP)));
+    assert.ok(!createCalls[0].some((a) => a.includes(IP)), "IP não vai ao gh");
 
     const state = loadUnrecognisedIpAlarmState(statePath);
-    assert.equal(state[`${CHECK}:clarice:${IP}`]?.issueNumber, 9001);
+    assert.equal(state[`${CHECK}:${FP}`]?.issueNumber, 9001);
   });
 
   it("2ª chamada com o MESMO fingerprint reusa — nunca cria uma 2ª issue", () => {
@@ -267,7 +288,7 @@ describe("reportUnrecognisedIpFinding (#6137, I/O injetado)", () => {
     assert.equal(closeCalls.length, 1, "2ª ausência consecutiva (closeAfterRuns=2) deveria fechar");
 
     const state = loadUnrecognisedIpAlarmState(statePath);
-    assert.ok(state[`${CHECK}:clarice:${IP}`]?.closedAt, "estado local deveria marcar closedAt");
+    assert.ok(state[`${CHECK}:${FP}`]?.closedAt, "estado local deveria marcar closedAt");
   });
 
   it("maybeReconcileResolvedFindings nunca toca conta sem achado rastreado (fast path sem I/O)", () => {
@@ -295,7 +316,7 @@ describe("reportUnrecognisedIpFinding (#6137, I/O injetado)", () => {
     assert.equal(calls.length, 0);
 
     const state = loadUnrecognisedIpAlarmState(statePath);
-    assert.equal(state[`${CHECK}:clarice:${IP}`]?.closedAt, null, "achado de clarice não deveria ter sido tocado");
+    assert.equal(state[`${CHECK}:${FP}`]?.closedAt, null, "achado de clarice não deveria ter sido tocado");
   });
 
   it("fail-soft: gh indisponível não lança (chamada Brevo real nunca é afetada)", () => {
@@ -309,6 +330,55 @@ describe("reportUnrecognisedIpFinding (#6137, I/O injetado)", () => {
       hostIPv6: null,
     });
     assert.doesNotThrow(() => reportUnrecognisedIpFinding(finding, { cwd: "/repo", run: failingRun, statePath }));
+  });
+});
+
+describe("#16482: issue aberta com o fingerprint antigo (conta:IP)", () => {
+  const finding = () =>
+    buildUnrecognisedIpFinding({
+      account: "clarice",
+      ip: IP,
+      endpoint: "https://api.brevo.com/v3/account",
+      timestamp: new Date(),
+      hostIPv4: null,
+      hostIPv6: null,
+    });
+
+  it("pelo estado local: reusa a issue e renomeia a chave", () => {
+    const dir = mkdtempSync(join(tmpdir(), "brevo-ip-legado-"));
+    try {
+      const statePath = join(dir, "state.json");
+      const legado = `${CHECK}:clarice:${IP}`;
+      writeFileSync(statePath, JSON.stringify({ [legado]: { issueNumber: 7, url: "u", missingStreak: 0, closedAt: null, family: "estado" } }));
+      const { run, calls } = makeFakeRun();
+      reportUnrecognisedIpFinding(finding(), { cwd: "/repo", run, statePath });
+      assert.equal(calls.filter((a) => a[1] === "create" || a[1] === "close").length, 0);
+      const state = loadUnrecognisedIpAlarmState(statePath);
+      assert.equal(state[`${CHECK}:${FP}`]?.issueNumber, 7);
+      assert.equal(state[legado], undefined);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("sem estado local: acha pelo marcador antigo, sem mandar o IP ao gh", () => {
+    const dir = mkdtempSync(join(tmpdir(), "brevo-ip-legado-"));
+    try {
+      const calls: string[][] = [];
+      const run: GhRunFn = (args: string[]) => {
+        calls.push(args);
+        const stdout =
+          args[1] === "list"
+            ? JSON.stringify([{ number: 7, url: "u", state: "OPEN", body: `<!-- alarm-finding: ${CHECK}:clarice:${IP} -->` }])
+            : "";
+        return { status: 0, stdout, stderr: "" };
+      };
+      reportUnrecognisedIpFinding(finding(), { cwd: "/repo", run, statePath: join(dir, "state.json") });
+      assert.equal(calls.filter((a) => a[1] === "create").length, 0);
+      assert.ok(!calls.flat().some((a) => a.includes(IP)));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -366,7 +436,7 @@ describe("wiring em brevo-client.ts (#6137)", () => {
 
     const createCalls = calls.filter((a) => a[0] === "issue" && a[1] === "create");
     assert.equal(createCalls.length, 1);
-    assert.ok(createCalls[0].some((a) => a.includes("clarice") && a.includes(IP)));
+    assert.ok(createCalls[0].some((a) => a.includes("clarice")) && !createCalls[0].some((a) => a.includes(IP)));
   });
 
   it("brevoGet com 401 unrecognised IP também produz achado (caminho separado de brevoRawFetch)", async () => {
@@ -462,7 +532,7 @@ describe("wiring em brevo-client.ts (#6137)", () => {
       "429 nunca deveria acionar comment/close da issue aberta",
     );
     const state = loadUnrecognisedIpAlarmState(statePath);
-    assert.equal(state[`${CHECK}:clarice:${IP}`]?.closedAt, null, "achado deveria continuar aberto após só 429s");
+    assert.equal(state[`${CHECK}:${FP}`]?.closedAt, null, "achado deveria continuar aberto após só 429s");
   });
 
   it("auto-close fim-a-fim (#6137): 401 cria a issue; chamadas 200 seguintes fecham sozinhas", async () => {
@@ -494,7 +564,7 @@ describe("wiring em brevo-client.ts (#6137)", () => {
     assert.equal(calls.filter((a) => a[0] === "issue" && a[1] === "close").length, 1);
 
     const state = loadUnrecognisedIpAlarmState(statePath);
-    assert.ok(state[`${CHECK}:clarice:${IP}`]?.closedAt);
+    assert.ok(state[`${CHECK}:${FP}`]?.closedAt);
   });
 
   it("#6156 P2: dedup em-processo limpa após auto-close — o MESMO IP bloqueado de novo reabre o alarme", async () => {
@@ -521,7 +591,7 @@ describe("wiring em brevo-client.ts (#6137)", () => {
     await __waitForPendingUnrecognisedIpWork();
     await brevoPost("fake-clarice-key", "/contacts", {});
     await __waitForPendingUnrecognisedIpWork();
-    assert.ok(loadUnrecognisedIpAlarmState(statePath)[`${CHECK}:clarice:${IP}`]?.closedAt);
+    assert.ok(loadUnrecognisedIpAlarmState(statePath)[`${CHECK}:${FP}`]?.closedAt);
 
     // 4: o MESMO IP é bloqueado de novo (ex: allowlist revertida) — sem a
     // limpeza do dedup em-processo, isto ficaria silenciado pra sempre neste

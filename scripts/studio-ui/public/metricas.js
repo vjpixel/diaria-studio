@@ -6,6 +6,7 @@
 // READ-ONLY: só lista + botão "Atualizar" (bypassa o cache de 10min via
 // ?refresh=1) — zero escrita, mesma disciplina de ads.js.
 
+import { escapeHtml } from "./html-escape.js";
 import { fmtValor } from "./metricas-format.js";
 
 const el = {
@@ -39,14 +40,6 @@ const el = {
   valorOrigemTbody: document.getElementById("valor-origem-tbody"),
   valorCacTbody: document.getElementById("valor-cac-tbody"),
 };
-
-function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 function setFetchStatus(status, label) {
   el.fetchDot.className = "dot " + status; // "ok" | "down" | ""

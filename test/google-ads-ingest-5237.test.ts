@@ -472,10 +472,10 @@ describe("#5237 — buildDefaultGaqlQuery (regressão: LAST_90_DAYS não existe)
     assert.doesNotMatch(q, /LAST_90_DAYS/);
   });
 
-  it("usa BETWEEN com um range explícito de 90 dias terminando hoje", () => {
+  it("usa BETWEEN com um range explícito de pelo menos 90 dias terminando hoje", () => {
     const q = buildDefaultGaqlQuery(NOW);
-    // 90 dias INCLUSIVE: 2026-08-17 menos 89 dias = 2026-05-20.
-    assert.match(q, /WHERE segments\.date BETWEEN '2026-05-20' AND '2026-08-17'/);
+    // 90 dias INCLUSIVE começam em 2026-05-20; o início recua ao dia 1 (#16519).
+    assert.match(q, /WHERE segments\.date BETWEEN '2026-05-01' AND '2026-08-17'/);
   });
 
   it("mantém as colunas que aggregateGaqlSpendByMonth consome", () => {
@@ -486,7 +486,7 @@ describe("#5237 — buildDefaultGaqlQuery (regressão: LAST_90_DAYS não existe)
 
   it("a janela é configurável e continua sem literal de data", () => {
     const q = buildDefaultGaqlQuery(NOW, 30);
-    assert.match(q, /BETWEEN '2026-07-19' AND '2026-08-17'/);
+    assert.match(q, /BETWEEN '2026-07-01' AND '2026-08-17'/);
     assert.doesNotMatch(q, /DURING/);
     assert.equal(DEFAULT_LOOKBACK_DAYS, 90);
   });
@@ -502,7 +502,7 @@ describe("#5237 — buildDefaultGaqlQuery (regressão: LAST_90_DAYS não existe)
     };
     await runGoogleAdsIngest(fetchImpl, { auth: AUTH, existingRows: [], now: NOW });
     assert.doesNotMatch(sentQuery, /DURING|LAST_90_DAYS/);
-    assert.match(sentQuery, /BETWEEN '2026-05-20' AND '2026-08-17'/);
+    assert.match(sentQuery, /BETWEEN '2026-05-01' AND '2026-08-17'/);
   });
 });
 

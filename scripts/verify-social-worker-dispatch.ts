@@ -74,12 +74,12 @@
  * Output: atualiza in-place `06-social-published.json` da edição informada.
  */
 
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import type { PostEntry, SocialPublished } from "./lib/social-published-store.ts";
+import { applyReconciledPosts, type PostEntry, type SocialPublished } from "./lib/social-published-store.ts";
 import type { VideoFallbackItem } from "./lib/worker-dlq-alarm.ts";
 import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
@@ -539,8 +539,10 @@ async function main(): Promise<number | void> {
     const published = JSON.parse(readFileSync(publishedPath, "utf8")) as SocialPublished;
     const { updated, changes } = await verifyWorkerDispatch(published, workerUrl, workerToken);
     if (changes > 0) {
-      writeFileSync(publishedPath, JSON.stringify(updated, null, 2) + "\n", "utf8");
-      console.log(`[verify-social-worker] ${changes} post(s) atualizados em ${publishedPath}`);
+      // #16431: sob o lock do store, só as entradas que mudaram aqui.
+      const { applied, skipped } = applyReconciledPosts(publishedPath, published.posts, updated.posts);
+      console.log(`[verify-social-worker] ${applied} post(s) atualizados em ${publishedPath}`);
+      for (const p of skipped) console.warn(`[verify-social-worker] AVISO: ${p.platform}/${p.destaque ?? "?"} mudou no arquivo durante a consulta; não sobrescrito (reavaliado na próxima rodada).`);
       // #11129: envio ambíguo no Worker — o post pode ter saído; o editor confere antes de refazer.
       for (const p of updated.posts.filter((x) => x.status === "send_unknown" && typeof x.worker_dlq_key === "string")) {
         console.warn(`[verify-social-worker] AVISO: ${p.platform}/${p.destaque ?? "?"} em envio ambíguo no Worker (${p.failure_reason ?? "send_unknown"}) — confira o perfil antes de refazer.`);

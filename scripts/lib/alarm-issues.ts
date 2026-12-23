@@ -112,7 +112,7 @@ import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { spawnGhSync, type GhSpawnResult } from "./shared/gh-run.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
-import { maskEmailsForPublic, publicAlarmFingerprint } from "./shared/email-mask.ts";
+import { maskEmailsForPublic, maskPersonalForPublic, publicAlarmFingerprint } from "./shared/email-mask.ts";
 import { isNodeTestContext, testContextRefusalMessage } from "./test-context-guard.ts";
 import { MANUAL_ROUTING_LABELS, parseWaitUntil } from "./issue-exec-track.ts";
 import { parseRouteIssueMarkerAtStart } from "./issue-route.ts";
@@ -557,11 +557,11 @@ export type GhRunFn = (args: string[], cwd: string) => GhSpawnResult;
 /**
  * #16358 — barreira central: todo argumento que este módulo entrega ao `gh`
  * (título, corpo, marcador, comentário, termo de busca) sai sem endereço de
- * e-mail, independente de o alarme emissor ter lembrado de mascarar. O
+ * e-mail nem de IP (#16482), independente de o alarme emissor ter lembrado de mascarar. O
  * repositório é público.
  */
 export function maskingGhRun(run: GhRunFn): GhRunFn {
-  return (args, cwd) => run(args.map((a) => maskEmailsForPublic(a)), cwd);
+  return (args, cwd) => run(args.map((a) => maskPersonalForPublic(a)), cwd);
 }
 
 /** Produção: `gh` de verdade, com o mesmo teto de tempo de
@@ -586,7 +586,7 @@ export function defaultAlarmGhRun(args: string[], cwd: string): GhSpawnResult {
     console.error(`[alarm-issues] ${message}`);
     return { status: 1, stdout: "", stderr: message };
   }
-  return spawnGhSync(args.map((a) => maskEmailsForPublic(a)), cwd);
+  return spawnGhSync(args.map((a) => maskPersonalForPublic(a)), cwd);
 }
 
 /** Teto de resultados de uma busca no GitHub. */

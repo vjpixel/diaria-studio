@@ -99,6 +99,7 @@ review_pr_discussion() { echo discussao; }
 review_snapshot() { :; }; review_project_rules() { :; }; review_material() { :; }
 log_infra_error() { echo "infra: $2"; }
 cleanup_review_work_dir() { :; }
+note_pre_review_failure() { :; }; RE_REVIEW_SHA=""
 PR=1 PR_TITLE=t PR_BODY=c REVIEW_WORK_DIR=/nao-usado REVIEW_WORK_TREE=/x REVIEW_CWD=. BASE_SHA=a HEAD_SHA=b INFRA_ERRORS=0
 for _ in 1; do
   set +e
@@ -130,6 +131,7 @@ function readBody(gh: string): string {
   const script = `set -euo pipefail
 gh() { ${gh}; }
 log_infra_error() { echo "infra: $2"; }
+note_pre_review_failure() { :; }
 PR=1 INFRA_ERRORS=0
 for _ in 1; do
 ${src.slice(start, end)}

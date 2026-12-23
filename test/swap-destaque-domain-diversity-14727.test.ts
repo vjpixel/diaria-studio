@@ -82,7 +82,7 @@ describe("domainDiversityStepsAfterDestaqueChange (#14727)", () => {
     assert.equal(steps.length, 1);
     assert.match(steps[0], /openai\.com aparece 3× na edição \(limite 2\)/);
     assert.match(steps[0], /#5735/);
-    assert.ok(steps[0].includes(`swap-destaque-link.ts --edition 261204 --destaque d1 --url ${ANTHROPIC_D1}`));
+    assert.ok(steps[0].includes(`swap-destaque-link.ts --edition 261204 --destaque d1 --url '${ANTHROPIC_D1}'`));
     assert.ok(!steps[0].includes("https://openai.com/blog/joint"));
     assert.ok(steps[0].includes("validate-domain-diversity.ts /x/02-reviewed.md"));
   });
@@ -153,7 +153,7 @@ describe("swap-destaque-link.ts — next_steps de diversidade (#14727)", () => {
         );
         assert.ok(result.next_steps && result.next_steps.length === 1, JSON.stringify(result.next_steps));
         assert.match(result.next_steps[0], /openai\.com aparece 3×/);
-        assert.ok(result.next_steps[0].includes(`--destaque d1 --url ${ANTHROPIC_D1}`));
+        assert.ok(result.next_steps[0].includes(`--destaque d1 --url '${ANTHROPIC_D1}'`));
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -216,7 +216,7 @@ describe("swap-destaque.ts — diversidade no rerenders_needed (#14727)", () => 
         const first = String(result.rerenders_needed[0]);
         assert.match(first, /Diversidade de domínio \(#5735/, `${extra.join(" ")}: ${first}`);
         assert.match(first, /openai\.com aparece 3×/);
-        assert.ok(first.includes(`--destaque d1 --url ${ANTHROPIC_D1}`));
+        assert.ok(first.includes(`--destaque d1 --url '${ANTHROPIC_D1}'`));
         assert.deepEqual(result.next_steps, result.rerenders_needed);
       }
     } finally {

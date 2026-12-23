@@ -1,0 +1,96 @@
+/**
+ * #16484: `revisao.js` chamava `escapeHtml` sem declarar nem importar, e a
+ * função que mostraria o erro da prévia lançava ReferenceError. `tsc` do repo
+ * não cobre `public/*.js` e não há eslint aqui, então o checker do TypeScript
+ * (já dependência) roda sobre os arquivos do front procurando nome não
+ * declarado e import inexistente.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import ts from "typescript";
+import { escapeHtml, escapeHtmlOrEmpty } from "../scripts/studio-ui/public/html-escape.js";
+
+const PUBLIC = resolve(import.meta.dirname, "..", "scripts", "studio-ui", "public");
+
+// 2304/2552/2580-2584/2591-2593: "Cannot find name"; 2662/2663: faltou this/classe;
+// 18004: shorthand sem valor; 2305/2307/2614: import de algo que não existe.
+const CODES = new Set([2304, 2552, 2580, 2581, 2582, 2583, 2584, 2591, 2592, 2593, 2662, 2663, 18004, 2305, 2307, 2614]);
+
+function undeclaredNames(files: string[], extra: Record<string, string> = {}): string[] {
+  const options: ts.CompilerOptions = {
+    allowJs: true,
+    checkJs: true,
+    noEmit: true,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    // Cada arquivo é um módulo: sem isto, função de um script sem import vira global dos outros.
+    moduleDetection: ts.ModuleDetectionKind.Force,
+    lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
+    types: [],
+  };
+  const host = ts.createCompilerHost(options);
+  const { fileExists, readFile } = host;
+  host.fileExists = (f) => f in extra || fileExists(f);
+  host.readFile = (f) => extra[f] ?? readFile(f);
+  const program = ts.createProgram([...files, ...Object.keys(extra)], options, host);
+  for (const f of files) assert.ok(program.getSourceFile(f), `fora do programa: ${f}`);
+  return ts
+    .getPreEmitDiagnostics(program)
+    .filter((d) => CODES.has(d.code))
+    .map((d) => {
+      const line = d.file ? d.file.getLineAndCharacterOfPosition(d.start ?? 0).line + 1 : 0;
+      return `${d.file?.fileName.split("/").pop()}:${line} ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`;
+    });
+}
+
+const jsFiles = readdirSync(PUBLIC, { recursive: true, encoding: "utf8" })
+  .filter((f) => f.endsWith(".js"))
+  .map((f) => join(PUBLIC, f).replaceAll("\\", "/"));
+
+describe("front do Studio: nome não declarado (#16484)", () => {
+  it("o detector pega nome que só existe em outro arquivo", () => {
+    const fake = "/virtual/a.js";
+    const other = "/virtual/b.js";
+    const found = undeclaredNames([], { [fake]: "escapeHtml('x');\n", [other]: "function escapeHtml() {}\n" });
+    assert.equal(found.length, 1, found.join("\n"));
+    assert.match(found[0], /^a\.js:1 .*escapeHtml/);
+  });
+
+  it("nenhum .js de public/ usa nome não declarado", () => {
+    assert.ok(jsFiles.length > 30);
+    assert.deepEqual(undeclaredNames(jsFiles), []);
+  });
+
+  it("só html-escape.js define o escape de HTML", () => {
+    const copias = jsFiles.filter((f) => /&(amp|lt);/.test(readFileSync(f, "utf8")) && /\.replace\(\/&\/g/.test(readFileSync(f, "utf8")));
+    assert.deepEqual(copias.map((f) => f.split("/").pop()), ["html-escape.js"]);
+  });
+
+  it("escapeHtml mantém o que cada tela mostrava para null/undefined", () => {
+    assert.equal(escapeHtml(`<a b="c">&`), "&lt;a b=&quot;c&quot;&gt;&amp;");
+    assert.equal(escapeHtml(null), "null");
+    assert.equal(escapeHtmlOrEmpty(null), "");
+    assert.equal(escapeHtmlOrEmpty(undefined), "");
+  });
+});
+
+describe("revisão: erro da prévia aparece escapado (#16484)", () => {
+  it("showPreviewError escreve a mensagem escapada no iframe", () => {
+    const src = readFileSync(join(PUBLIC, "revisao.js"), "utf8");
+    const sf = ts.createSourceFile("revisao.js", src, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    const fn = sf.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === "showPreviewError");
+    assert.ok(fn);
+    // Só injeta o que revisao.js de fato importa do módulo comum: sem o import, ReferenceError.
+    const importa = /import \{[^}]*\bescapeHtml\b[^}]*\} from "\.\/html-escape\.js"/.test(src);
+    const frame = { srcdoc: "", removeAttribute() {} };
+    const show = new Function("el", ...(importa ? ["escapeHtml"] : []), `${fn.getText(sf)}; return showPreviewError;`)(
+      { previewFrame: frame },
+      ...(importa ? [escapeHtml] : []),
+    ) as (err: unknown) => void;
+    show(new Error("<img src=x onerror=alert(1)>"));
+    assert.ok(frame.srcdoc.includes("Erro ao carregar preview: &lt;img src=x onerror=alert(1)&gt;"), frame.srcdoc);
+  });
+});

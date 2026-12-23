@@ -5,6 +5,8 @@
 // único affordance de ação é "Copiar comando" (clipboard local, nunca
 // dispara a skill). Mesmo padrão vanilla/sem-build de utms.js/integracoes.js.
 
+import { escapeHtmlOrEmpty as escapeHtml } from "./html-escape.js";
+
 const el = {
   fetchDot: document.getElementById("fetch-dot"),
   fetchLabel: document.getElementById("fetch-label"),
@@ -20,14 +22,6 @@ const el = {
 
 let data = { execMode: null, generatedAt: null, skills: [], errors: [], groupOrder: [], groupLabels: {} };
 const filters = { search: "" };
-
-function escapeHtml(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 function setFetchStatus(status, label) {
   el.fetchDot.className = "dot " + status;

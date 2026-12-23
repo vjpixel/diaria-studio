@@ -336,12 +336,12 @@ describe("#14555 — CLI e task agendada", () => {
 });
 
 describe("#14555 — runner real: processo codex sem API key no ambiente", { skip: process.platform === "win32" }, () => {
-  it("OPENAI_API_KEY/CODEX_API_KEY não chegam ao codex", async () => {
+  it("API key e credencial de outro serviço não chegam ao codex (#16566)", async () => {
     const bin = mkdtempSync(join(tmpdir(), "geo-codex-stub-"));
     const stub = join(bin, "codex");
     writeFileSync(
       stub,
-      '#!/bin/sh\ncat >/dev/null\necho "{\\"type\\":\\"item.completed\\",\\"item\\":{\\"type\\":\\"agent_message\\",\\"text\\":\\"openai=${OPENAI_API_KEY:-none} codex=${CODEX_API_KEY:-none}\\"}}"\n',
+      '#!/bin/sh\ncat >/dev/null\necho "{\\"type\\":\\"item.completed\\",\\"item\\":{\\"type\\":\\"agent_message\\",\\"text\\":\\"openai=${OPENAI_API_KEY:-none} codex=${CODEX_API_KEY:-none} outra=${SERVICO_FICTICIO_16566_API_KEY:-none}\\"}}"\n',
     );
     chmodSync(stub, 0o755);
     const savedPath = process.env.PATH;
@@ -350,12 +350,14 @@ describe("#14555 — runner real: processo codex sem API key no ambiente", { ski
     process.env.PATH = `${bin}${delimiter}${savedPath ?? ""}`;
     process.env.OPENAI_API_KEY = "sk-nao-pode-vazar";
     process.env.CODEX_API_KEY = "sk-nao-pode-vazar";
+    process.env.SERVICO_FICTICIO_16566_API_KEY = "nao-pode-vazar";
     try {
       const r = await queryCodex("q", CFG, defaultCodexRunner);
       assert.equal(r.ok, true, JSON.stringify(r));
-      if (r.ok) assert.equal(r.text, "openai=none codex=none");
+      if (r.ok) assert.equal(r.text, "openai=none codex=none outra=none");
     } finally {
       process.env.PATH = savedPath;
+      delete process.env.SERVICO_FICTICIO_16566_API_KEY;
       if (savedOpenai === undefined) delete process.env.OPENAI_API_KEY;
       else process.env.OPENAI_API_KEY = savedOpenai;
       if (savedCodex === undefined) delete process.env.CODEX_API_KEY;

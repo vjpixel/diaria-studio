@@ -975,8 +975,8 @@ export function collectCycleOutKeys(
 }
 
 /** Lê `segments/group-campaigns.json` do ciclo; ausente → histórico vazio. */
-function readGroupCampaignsHistory(cycle: string): GroupCampaignHistoryEntry[] {
-  const path = resolve(clariceSegmentsDir(cycle), "group-campaigns.json");
+function readGroupCampaignsHistory(cycle: string, segmentsDir = clariceSegmentsDir(cycle)): GroupCampaignHistoryEntry[] {
+  const path = resolve(segmentsDir, "group-campaigns.json");
   if (!existsSync(path)) return [];
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
@@ -1119,7 +1119,13 @@ export function parseCampaignIdArg(argv: string[]): number | undefined {
   return n;
 }
 
-export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+export async function main(
+  argv: string[] = process.argv.slice(2),
+  /** #16507: pastas do ciclo, só para teste com pasta temporária. */
+  dirs: { monthly?: (cycle: string) => string; segments?: (cycle: string) => string } = {},
+): Promise<void> {
+  const monthlyDirOf = dirs.monthly ?? resolveMonthlyDir;
+  const segmentsDirOf = dirs.segments ?? clariceSegmentsDir;
   const cycle = parseCycleArg(argv);
   if (!cycle) {
     console.error("--cycle {conteúdo}-{envio} é obrigatório (ex: --cycle 2605-06).");
@@ -1171,8 +1177,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     return;
   }
 
-  assertNoAbTestForSingleHtmlPath(resolveMonthlyDir(cycle), "clarice-reapply-scheduled-html.ts"); // #9308
-  const htmlPath = resolve(resolveMonthlyDir(cycle), "_internal", "cloudflare-preview.html");
+  assertNoAbTestForSingleHtmlPath(monthlyDirOf(cycle), "clarice-reapply-scheduled-html.ts"); // #9308
+  const htmlPath = resolve(monthlyDirOf(cycle), "_internal", "cloudflare-preview.html");
   if (!existsSync(htmlPath)) throw new Error(`HTML render não existe: ${htmlPath}`);
   // #8059: mesma reescrita de `clarice-schedule-group.ts` — o HTML sempre
   // carrega links Amazon com a tag `diaria-20` (audiência de casa do render
@@ -1182,7 +1188,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   // errada/ausente após a reescrita.
   const html = rewriteAmazonAffiliateTagsInText(readFileSync(htmlPath, "utf8"), "clarice");
   assertNoAmazonAffiliateTagIssues(html, "clarice");
-  const history = readGroupCampaignsHistory(cycle);
+  const history = readGroupCampaignsHistory(cycle, segmentsDirOf(cycle));
 
   if (checkDrift) {
     // #15077: só leitura — JSON no stdout (lido por clarice-envio-run.ts),
@@ -1191,7 +1197,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       cycle,
       html,
       history,
-      segmentsDir: clariceSegmentsDir(cycle),
+      segmentsDir: segmentsDirOf(cycle),
       listAll: () => fetchAllCampaigns(apiKey),
       getById: (id) => fetchCampaignById(apiKey, id),
     });
@@ -1241,7 +1247,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     toUpdate,
     allListed,
     history,
-    segmentsDir: clariceSegmentsDir(cycle),
+    segmentsDir: segmentsDirOf(cycle),
     newSwap,
   });
   for (const line of htmlLines) console.error(`  ${line}`);
@@ -1257,7 +1263,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   }
 
   // Persist intent before the first remote write, including failures after suspend.
-  if (newSwap) saveBoxSwap(clariceSegmentsDir(cycle), campaignIdArg!, newSwap);
+  if (newSwap) saveBoxSwap(segmentsDirOf(cycle), campaignIdArg!, newSwap);
   const { failedIds, aborted, notProcessed } = await runApplyBatch(apiKey, cycle, toUpdate, (c) => htmlByCampaign.get(c.id) ?? html);
 
   if (aborted) {

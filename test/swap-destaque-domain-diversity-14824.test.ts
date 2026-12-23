@@ -116,7 +116,7 @@ describe("domainDiversityStepsAfterDestaqueChange — fonte paga nunca sugerida 
     });
     assert.equal(steps.length, 1);
     assert.ok(!steps[0].includes(FT), steps[0]);
-    assert.ok(steps[0].includes(`--destaque d2 --url ${THEVERGE}`), steps[0]);
+    assert.ok(steps[0].includes(`--destaque d2 --url '${THEVERGE}'`), steps[0]);
   });
 
   it("só alternativa paga → sem sugestão de troca", () => {

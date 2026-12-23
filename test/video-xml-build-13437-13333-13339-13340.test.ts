@@ -225,10 +225,11 @@ describe("#13339/#13340: agregado, relatório e exemplos; padrões intactos", ()
     assert.deepEqual(detectPatterns(agg).map((p) => p.evidenceHash), detectPatterns(semDetalhe).map((p) => p.evidenceHash));
   });
 
-  it("exemplos da issue trazem duração, bloco, fala e o lado da tomada", () => {
+  it("exemplos da issue trazem duração, bloco e o lado da tomada, sem a fala (#16482)", () => {
     const ex = patternExamples(records);
     assert.match(ex.get("clipes-removidos")?.[0] ?? "", /clipe 1 \(20–25 s\) fora do final \(5\.00 s, bloco comentario\)/);
-    assert.match(ex.get("tomada-trocada")?.[0] ?? "", /\(tomada posterior, 7 s de distância, bloco comentario; XML "ele chega lá", final "ele chega lá"\)/);
+    assert.match(ex.get("tomada-trocada")?.[0] ?? "", /\(tomada posterior, 7 s de distância, bloco comentario\)/);
+    assert.doesNotMatch([...ex.values()].flat().join("\n"), /ele chega lá|"/);
   });
 });
 

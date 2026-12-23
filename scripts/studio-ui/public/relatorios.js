@@ -10,6 +10,8 @@
 // ganhar isso (a taxonomia `KIND_LABEL` já existia; só faltava o wiring,
 // mesmo padrão `filter-field` de integracoes.js/apoios.js/triagem.js).
 
+import { escapeHtml } from "./html-escape.js";
+
 const el = {
   fetchDot: document.getElementById("fetch-dot"),
   fetchLabel: document.getElementById("fetch-label"),
@@ -36,14 +38,6 @@ const KIND_LABEL = {
 function setFetchStatus(status, label) {
   el.fetchDot.className = "dot " + status; // "ok" | "down" | ""
   el.fetchLabel.textContent = label;
-}
-
-function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 function fmtTime(iso) {

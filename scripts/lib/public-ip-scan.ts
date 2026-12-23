@@ -8,6 +8,7 @@
  */
 import { isIP } from "node:net";
 import { isForbiddenIp } from "./safe-fetch.ts";
+import { VERSION_BEFORE } from "./shared/ip-mask.ts";
 
 /** Públicos aceitos: resolvedores, provedores de terceiros e enchimento. */
 export const PUBLIC_IP_EXCEPTIONS = new Set([
@@ -27,10 +28,6 @@ export const PUBLIC_IP_EXCEPTIONS = new Set([
 const IPV4 = /(?<![A-Za-z0-9.])\d{1,3}(?:\\*\.\d{1,3}){3}(?![A-Za-z0-9]|\\*\.\d)/g;
 // Só unicast global (2000::/3); aceita terminar em `::` e vir colado a `ip:`.
 const IPV6 = /(?<![\w.])(?<![0-9a-fA-F:]:)[23][0-9a-fA-F]{3}:[0-9a-fA-F:]*(?:[0-9a-fA-F]|::)(?!\w)/g;
-// Quatro partes que são versão: `Chrome/…`, `pacote-x==…`, `version …`, `versão …`, `v …`.
-const VERSION_BEFORE =
-  /(?:\b(?:Chrome|Chromium|Firefox|Edg|OPR|Safari|Version)\/|[A-Za-z0-9]-[A-Za-z0-9-]+==|(?<![A-Za-z])(?:version|vers[ãa]o|v)\.?\s*[:=]?\s*)$/i;
-
 export type IpFinding = { file: string; line: number; ip: string };
 
 export function isScannedForIps(file: string): boolean {

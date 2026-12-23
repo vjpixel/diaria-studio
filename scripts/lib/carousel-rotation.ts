@@ -1,6 +1,7 @@
 /**
- * carousel-rotation.ts (#16273) — rodízio dos três formatos de carrossel do
- * Instagram (animado, desenho e atual) entre D1, D2 e D3, e a comparação de
+ * carousel-rotation.ts (#16273) — rodízio dos três formatos de post do Instagram
+ * (animado = carrossel de vídeos, video = vídeo único, atual = carrossel de
+ * imagens; pedido do editor, 23/12/2026) entre D1, D2 e D3, e a comparação de
  * engajamento. Módulo puro; a produção e a coleta vivem em
  * `scripts/carrossel-rodizio.ts`.
  *
@@ -14,7 +15,7 @@ import { wilson } from "./anuncios-ranking.ts";
 import type { NarrativeFormat } from "./narrative-carousel.ts";
 
 export type CarouselFormat = NarrativeFormat | "atual";
-export const ROTATION_FORMATS: readonly CarouselFormat[] = ["animado", "desenho", "atual"];
+export const ROTATION_FORMATS: readonly CarouselFormat[] = ["animado", "video", "atual"];
 /** Edições até o rodízio completar uma volta (3 destaques x 5 dias da semana). */
 export const FULL_ROTATION_EDITIONS = 15;
 /** Posts medidos por formato antes de concluir (80% da volta): com menos, o horário pesa na conta. */

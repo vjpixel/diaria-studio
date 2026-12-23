@@ -134,11 +134,11 @@ async function hmacHex(secret: string, message: string): Promise<string> {
  * Token determinístico (32 hex). Lança com segredo ou e-mail vazios: segredo
  * vazio daria token forjável e e-mail vazio, um link que abre para "ninguém".
  */
-export async function computeApoiadorToken(secret: string, email: string): Promise<ApoiadorToken> {
+export async function computeApoiadorToken(secret: string, email: string, epoca = 0): Promise<ApoiadorToken> {
   if (!secret || !secret.trim()) throw new Error("computeApoiadorToken: segredo vazio.");
   const normalized = normalizeApoiadorEmail(email);
   if (!normalized) throw new Error("computeApoiadorToken: e-mail vazio.");
-  const full = await hmacHex(secret.trim(), `${TOKEN_CONTEXT}${normalized}`);
+  const full = await hmacHex(secret.trim(), `${TOKEN_CONTEXT}${normalized}${epoca ? `\u0000epoca:${epoca}` : ""}`);
   return full.slice(0, TOKEN_HEX_LEN) as ApoiadorToken;
 }
 
@@ -146,11 +146,11 @@ export async function computeApoiadorToken(secret: string, email: string): Promi
  * Token de CONTEÚDO (32 hex, só leitura, #16024). Mesmas garantias do token de
  * escrita: lança com segredo ou e-mail vazios.
  */
-export async function computeApoiadorConteudoToken(secret: string, email: string): Promise<ApoiadorToken> {
+export async function computeApoiadorConteudoToken(secret: string, email: string, epoca = 0): Promise<ApoiadorToken> {
   if (!secret || !secret.trim()) throw new Error("computeApoiadorConteudoToken: segredo vazio.");
   const normalized = normalizeApoiadorEmail(email);
   if (!normalized) throw new Error("computeApoiadorConteudoToken: e-mail vazio.");
-  const full = await hmacHex(secret.trim(), `${CONTEUDO_TOKEN_CONTEXT}${normalized}`);
+  const full = await hmacHex(secret.trim(), `${CONTEUDO_TOKEN_CONTEXT}${normalized}${epoca ? `\u0000epoca:${epoca}` : ""}`);
   return full.slice(0, TOKEN_HEX_LEN) as ApoiadorToken;
 }
 

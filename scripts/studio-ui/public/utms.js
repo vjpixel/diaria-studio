@@ -13,6 +13,7 @@
 // de propósito pra ser testável sem harness de DOM (mesmo padrão de
 // `revisao-guards.js`).
 
+import { escapeHtmlOrEmpty as escapeHtml } from "./html-escape.js";
 import { studioFetch } from "./studio-fetch.js";
 import { computeConversion, fmtPercent, mediumBreakdownText, sortRows } from "./utms-sort.js";
 
@@ -51,14 +52,6 @@ const sort = { column: null, direction: "asc" };
  * ▲/▼) das 3 colunas ordenáveis — atualizados juntos em `updateSortHeaders`. */
 const sortHeaderCells = document.querySelectorAll("th[data-sort-col]");
 const sortHeaderButtons = document.querySelectorAll("button[data-sort-col]");
-
-function escapeHtml(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 function setFetchStatus(status, label) {
   el.fetchDot.className = "dot " + status;

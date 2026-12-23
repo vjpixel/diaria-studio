@@ -11,6 +11,8 @@ Página do apoiador em `apoiador.diar.ia.br` (#15950): um link por pessoa que mo
 
 ## Token
 
+Validade, revogação por pessoa (época) e o segredo próprio opcional `APOIADOR_TOKEN_SECRET` (#16386): `docs/runbooks/poll-secret-rotation.md`, seção "Tokens de apoiador". As entradas reversas vencem em 730 dias e são renovadas a cada `--push`.
+
 `apoiador_token` = `HMAC-SHA256(POLL_SECRET, "apoiador:v1:" + e-mail)` em 32 hex (`scripts/lib/shared/apoiador-token.ts`). `scripts/apoiador-tokens.ts --push` grava a entrada reversa `apoiadortoken:{token}` nos KVs `POLL` e `ALLOWLIST` e o custom field `apoiador_token` no Kit (todos os níveis, inclusive `amigo`), e o par de conteúdo (seção "Dois escopos" abaixo).
 
 A página resolve em ordem: o token único; o `pref_token` antigo (24 hex, `preftoken:` no `POLL`); o `apoio_token` antigo (32 hex, `apoiotoken:` no `ALLOWLIST`). O `voto_token` (`polltoken:`) NÃO abre esta página: sai em todo envio da diária e circula encaminhado, e a página grava preferência. O gate de `retrospectiva.diar.ia.br` também aceita o token único (`apoiadortoken:` no `ALLOWLIST`), ao lado do `apoio_token`.
