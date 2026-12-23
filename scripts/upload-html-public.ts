@@ -1,21 +1,13 @@
 /**
  * upload-html-public.ts (#1178, #1239)
  *
- * Faz PUT de `_internal/newsletter-final.html` pro Worker draft Cloudflare,
- * onde fica acessível via GET por uma URL única por edição. Substitui o
- * fluxo chunk-html-base64 + javascript_tool push (consome ~80K tokens
- * por edição — Stage 4 newsletter playbook).
+ * Faz PUT de um HTML de preview (`_internal/newsletter-final.html` por default,
+ * ou `--html`) pro Worker draft Cloudflare, que o grava em KV
+ * (key=html:{edition}-{sufixo}, TTL 90d — #1782). Hoje o chamador vivo é o
+ * preview social da Etapa 5.
  *
- * Fluxo:
- *   1. Worker grava HTML em KV (key=html:{edition}, TTL 90d — #1782)
- *   2. Stage 4 playbook usa `fetch('https://draft.diaria.workers.dev/{edition}')`
- *      direto do browser
- *   3. Insert via `editor.commands.insertContent({type:'text', text: html})`
- *   → ~5K tokens total (vs ~80K antes)
- *
- * URL retornada (campo `url` no stdout) também serve pra editor revisar o
- * HTML online antes do paste — botões A/B do poll funcionam, imagens
- * carregam. Não substitui test email do Beehiiv (CSS final não está lá).
+ * A URL retornada (campo `url` no stdout) é para abrir por NAVEGAÇÃO: o GET não
+ * tem CORS (#16387), então não dá para buscá-la por `fetch` de outra origem.
  *
  * Uso:
  *   npx tsx scripts/upload-html-public.ts --edition 260514
@@ -403,6 +395,13 @@ export async function uploadHtml(args: {
       "[upload-html-public] WARN: Worker draft recusou a assinatura nova e não se identifica como v2; reenviando no formato antigo (conferir o deploy de workers/draft)\n",
     );
     res = await put(htmlPutSig(args.secret, versionedEdition));
+  }
+
+  // #16387: 413 não passa pelo fallback acima (só 401/403) — reenviar não ajuda.
+  if (res.status === 413) {
+    throw new Error(
+      `Worker PUT 413: HTML grande demais para o preview (${Buffer.byteLength(html, "utf8")} bytes; teto de 5 milhões de caracteres). Reduza o HTML (imagens embutidas em base64 são a causa usual) e reenvie.`,
+    );
   }
 
   if (!res.ok) {

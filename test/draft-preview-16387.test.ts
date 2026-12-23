@@ -11,7 +11,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import draftWorker, { handlePut } from "../workers/draft/src/index.ts";
-import { DRAFT_LEGACY_SIGNATURE_UNTIL_MS } from "../scripts/lib/shared/draft-auth.ts";
+import {
+  DRAFT_LEGACY_SIGNATURE_UNTIL_MS,
+  DRAFT_MAX_BODY_BYTES,
+  DRAFT_MAX_BODY_CHARS,
+} from "../scripts/lib/shared/draft-auth.ts";
 import { draftUrlSuffix, htmlPutSig, htmlPutSigV2, uploadHtml } from "../scripts/upload-html-public.ts";
 
 const SECRET = "segredo-de-teste-16387";
@@ -87,6 +91,71 @@ describe("assinatura por conteúdo e horário (#16387)", () => {
 
   it("horário não numérico dá 400", async () => {
     assert.equal((await put(makeEnv(), putReq("x", "ab", "agora"))).status, 400);
+  });
+});
+
+describe("teto do corpo (#16387)", () => {
+  const CHUNK = 1024 * 1024;
+  const TOTAL_CHUNKS = 64;
+
+  /** Corpo em stream que conta quanto foi puxado. */
+  function streamed(headers: Record<string, string>) {
+    const seen = { pulls: 0, cancelled: false };
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          seen.pulls++;
+          controller.enqueue(new Uint8Array(CHUNK));
+          if (seen.pulls === TOTAL_CHUNKS) controller.close();
+        },
+        cancel() {
+          seen.cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const init = {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${"0".repeat(64)}`, "X-Draft-Timestamp": TS, ...headers },
+      body,
+      duplex: "half",
+    };
+    return { req: new Request(`${BASE}/${KEY}`, init as RequestInit), seen };
+  }
+
+  it("com Content-Length acima do teto: 413 sem ler o corpo", async () => {
+    const { req, seen } = streamed({ "Content-Length": String(DRAFT_MAX_BODY_BYTES + 1) });
+    assert.equal(req.headers.get("content-length"), String(DRAFT_MAX_BODY_BYTES + 1));
+    assert.equal((await put(makeEnv(), req)).status, 413);
+    assert.equal(seen.pulls, 0);
+  });
+
+  it("sem Content-Length: 413 ao passar do teto, abortando a leitura", async () => {
+    const { req, seen } = streamed({});
+    assert.equal((await put(makeEnv(), req)).status, 413);
+    assert.ok(seen.cancelled);
+    assert.ok(seen.pulls <= DRAFT_MAX_BODY_BYTES / CHUNK + 2 && seen.pulls < TOTAL_CHUNKS, `pulls=${seen.pulls}`);
+  });
+
+  it("assinatura de tamanho errado: 403 sem ler o corpo", async () => {
+    const { req, seen } = streamed({ Authorization: "Bearer ab" });
+    assert.equal((await put(makeEnv(), req)).status, 403);
+    assert.equal(seen.pulls, 0);
+  });
+
+  it("aceita o limite em caracteres de 3 bytes (o maior corpo válido)", async () => {
+    const env = makeEnv();
+    const body = "\u20ac".repeat(DRAFT_MAX_BODY_CHARS);
+    assert.equal(Buffer.byteLength(body), DRAFT_MAX_BODY_BYTES - 3);
+    const res = await put(env, putReq(body, htmlPutSigV2(SECRET, KEY, body, TS), TS));
+    assert.equal(res.status, 200);
+    assert.equal(env.store.get(`html:${KEY}`)!.length, DRAFT_MAX_BODY_CHARS);
+  });
+
+  it("um caractere além do limite: 413", async () => {
+    const body = "x".repeat(DRAFT_MAX_BODY_CHARS + 1);
+    const res = await put(makeEnv(), putReq(body, htmlPutSigV2(SECRET, KEY, body, TS), TS));
+    assert.equal(res.status, 413);
   });
 });
 
@@ -190,6 +259,12 @@ describe("cliente novo contra o Worker novo e o antigo (#16387)", () => {
   it("recusa do Worker novo (relógio fora) não cai na assinatura antiga", async () => {
     const { error, seen } = await upload(newWorker(makeEnv(), NOW + 3600_000));
     assert.match(error!.message, /Worker PUT 403: .*timestamp outside window/);
+    assert.equal(seen.length, 1);
+  });
+
+  it("413 vira mensagem clara e não reenvia no formato antigo", async () => {
+    const { error, seen } = await upload(() => new Response("{}", { status: 413 }));
+    assert.match(error!.message, /grande demais/);
     assert.equal(seen.length, 1);
   });
 

@@ -26,6 +26,15 @@ export const DRAFT_MAX_SKEW_SECONDS = 5 * 60;
  */
 export const DRAFT_LEGACY_SIGNATURE_UNTIL_MS = Date.parse("2027-01-23T03:00:00Z");
 
+/** Teto do HTML gravado, em caracteres (`string.length`). */
+export const DRAFT_MAX_BODY_CHARS = 5 * 1024 * 1024;
+/**
+ * Teto em bytes, para recusar antes de ler tudo. Nunca recusa o que o teto de
+ * caracteres aceita: em UTF-8 cada caractere ocupa no máximo 3 bytes (par
+ * substituto: 4 bytes para 2), mais os 3 do BOM que a decodificação descarta.
+ */
+export const DRAFT_MAX_BODY_BYTES = 3 * DRAFT_MAX_BODY_CHARS + 3;
+
 export function draftPutMessage(key: string, bodySha256Hex: string, timestamp: string): string {
   return `draft-put:v2\n${key}\n${bodySha256Hex}\n${timestamp}`;
 }

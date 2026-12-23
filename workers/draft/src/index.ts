@@ -30,6 +30,8 @@ import {
   DRAFT_AUTH_VERSION,
   DRAFT_AUTH_VERSION_HEADER,
   DRAFT_LEGACY_SIGNATURE_UNTIL_MS,
+  DRAFT_MAX_BODY_BYTES,
+  DRAFT_MAX_BODY_CHARS,
   DRAFT_MAX_SKEW_SECONDS,
   DRAFT_TIMESTAMP_HEADER,
   draftPutMessage,
@@ -160,7 +162,37 @@ function putError(status: number, error: string, extra: Record<string, unknown> 
   return new Response(JSON.stringify({ error, ...extra }), { status, headers: PUT_HEADERS });
 }
 
-async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
+/**
+ * Lê o corpo contando bytes e desiste ao passar do teto (`null`), com ou sem
+ * `Content-Length` — no formato novo a leitura vem antes da conferência da
+ * assinatura, então não pode ser ilimitada.
+ */
+async function readBodyCapped(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (Number(request.headers.get("content-length") ?? "0") > DRAFT_MAX_BODY_BYTES) return null;
+  if (!request.body) return new Uint8Array(new ArrayBuffer(0));
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > DRAFT_MAX_BODY_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, "0"))
@@ -182,7 +214,8 @@ export async function handlePut(
   if (!sig) return putError(401, "missing Bearer token");
 
   const timestamp = request.headers.get(DRAFT_TIMESTAMP_HEADER);
-  let bytes: ArrayBuffer;
+  const tooLarge = () => putError(413, "body too large (>5MB)");
+  let bytes: Uint8Array<ArrayBuffer> | null;
   if (timestamp === null) {
     // Formato antigo (#16387): só a chave, com data de fim.
     if (nowMs >= DRAFT_LEGACY_SIGNATURE_UNTIL_MS) {
@@ -191,7 +224,8 @@ export async function handlePut(
       });
     }
     if (!(await hmacVerify(env.ADMIN_SECRET, `html:${key}`, sig))) return putError(403, "invalid signature");
-    bytes = await request.arrayBuffer();
+    bytes = await readBodyCapped(request);
+    if (!bytes) return tooLarge();
   } else {
     if (!/^\d{1,12}$/.test(timestamp)) return putError(400, "invalid timestamp");
     const skewSeconds = Math.round(nowMs / 1000) - Number(timestamp);
@@ -203,13 +237,16 @@ export async function handlePut(
         hint: "relógio da máquina que enviou está fora de hora (positivo = atrasado, negativo = adiantado); sincronize o relógio (no WSL: sudo hwclock -s) e reenvie",
       });
     }
-    bytes = await request.arrayBuffer();
+    // HMAC-SHA256 em hex tem 64 caracteres: recusa antes de ler o corpo.
+    if (sig.length !== 64) return putError(403, "invalid signature");
+    bytes = await readBodyCapped(request);
+    if (!bytes) return tooLarge();
     const message = draftPutMessage(key, await sha256Hex(bytes), timestamp);
     if (!(await hmacVerify(env.ADMIN_SECRET, message, sig))) return putError(403, "invalid signature");
   }
   const body = new TextDecoder().decode(bytes);
   if (!body) return putError(400, "empty body");
-  if (body.length > 5 * 1024 * 1024) return putError(413, "body too large (>5MB)");
+  if (body.length > DRAFT_MAX_BODY_CHARS) return tooLarge();
   await env.DRAFT.put(KV_PREFIX + key, body, { expirationTtl: TTL_SECONDS });
   return new Response(
     JSON.stringify({ ok: true, key, bytes: body.length, ttl_seconds: TTL_SECONDS }),
