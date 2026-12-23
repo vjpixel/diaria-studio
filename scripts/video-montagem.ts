@@ -164,7 +164,7 @@ import { readShareCue, shareTimeInPlan, SHARE_FILE } from "./lib/diaria/video-sh
  *       silences.json em que o corte cai (um ajuste de borda no mesmo silêncio reaproveita o trecho);
  *       fora de silêncio, o segundo inteiro. No Drive for desktop (I:), o build espera os trechos na
  *       nuvem com o tamanho do disco (sem .part) até --esperar-nuvem S (padrão 600; 0 = uma leitura,
- *       pela API com data/.credentials.json) e termina com `[ok] XML leve pronto` ou `[aviso] XML leve
+ *       pela API com ~/.config/diaria/.credentials.json) e termina com `[ok] XML leve pronto` ou `[aviso] XML leve
  *       AINDA NÃO pronto` (sem credenciais ou com --no-drive-api: [aviso] de não conferido).
  *       (#12102) o áudio dos clipes do XML (e da prévia) vem de `{AAMMDD}_audio_tratado-{chave}.wav`
  *       (`cleanAudioFileName`; a chave é o hash dos args do ffmpeg), o áudio do bruto com afftdn +
@@ -348,7 +348,7 @@ import { readShareCue, shareTimeInPlan, SHARE_FILE } from "./lib/diaria/video-sh
  * Modo local com raiz explícita fora do Drive for desktop (#13308, #13334), o 300 com
  * DIARIA_VIDEO_DRIVE_ROOT=/mnt/hd-sata/.../local-root: a vinheta é procurada em
  * {raiz}/_marca/{nome do MOV do config} e, faltando lá e no caminho do config, baixada da
- * _marca/ do Drive para essa pasta. Com data/.credentials.json presente (e sem --no-drive-api),
+ * _marca/ do Drive para essa pasta. Com ~/.config/diaria/.credentials.json presente (e sem --no-drive-api),
  * build/srt/preview sobem o que gravaram na pasta da edição (trechos/ na subpasta de mesmo
  * nome) como no modo API, em drive-uploads.json, e `upload` funciona; o build confere no fim
  * se todo arquivo do XML está no Drive e avisa o que falta. A raiz padrão (I:) nunca sobe pela

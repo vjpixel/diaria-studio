@@ -25,7 +25,7 @@
  *   npx tsx scripts/subscribe-redirect-drift-check.ts --dry-run      # avalia + imprime, NÃO persiste nem alarma
  *   npx tsx scripts/subscribe-redirect-drift-check.ts --to email@x   # override do destinatário do alarme
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` (mesmo requisito
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito
  * dos outros alarmes locais deste repo) — só necessário quando há drift pra
  * de fato enviar o e-mail; as checagens HTTP em si não precisam de
  * credencial nenhuma (GET público, com User-Agent de navegador — sem UA a

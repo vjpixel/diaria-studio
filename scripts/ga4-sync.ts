@@ -68,7 +68,7 @@
  * Env:
  *   GA4_PROPERTY_ID   obrigatório — Property ID NUMÉRICO (ex: 123456789),
  *                     não o Measurement ID (G-XXXXXXX). Ver docs/ga4-data-api-setup.md.
- *   data/.credentials.json  com o scope `analytics.readonly` — ver scripts/oauth-setup.ts.
+ *   ~/.config/diaria/.credentials.json  com o scope `analytics.readonly` — ver scripts/oauth-setup.ts.
  */
 
 import { writeFileSync, mkdirSync } from "node:fs";

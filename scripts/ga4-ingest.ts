@@ -77,7 +77,7 @@ export async function main(): Promise<number> {
   if ("missing" in configResult) {
     fallback(
       `variável(is) de ambiente ausente(s): ${configResult.missing.join(", ")}; ` +
-        "para ingerir agora use scripts/ga4-sync.ts (autentica por data/.credentials.json)",
+        "para ingerir agora use scripts/ga4-sync.ts (autentica por ~/.config/diaria/.credentials.json)",
     );
     return 0;
   }

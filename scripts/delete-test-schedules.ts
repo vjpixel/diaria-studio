@@ -13,7 +13,7 @@
  *
  * Pré-requisitos:
  *   - credencial da página de cada entry FB (#10458): a `diaria` usa
- *     FACEBOOK_PAGE_ACCESS_TOKEN (fallback data/.fb-credentials.json); as
+ *     FACEBOOK_PAGE_ACCESS_TOKEN (fallback ~/.config/diaria/.fb-credentials.json); as
  *     outras, a env var declarada em publishing.social.facebook.pages. Cada
  *     post é deletado com o token DA PÁGINA dele.
  *   - DIARIA_LINKEDIN_CRON_URL + DIARIA_LINKEDIN_CRON_TOKEN no env (LinkedIn)

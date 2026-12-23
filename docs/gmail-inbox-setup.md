@@ -1,6 +1,6 @@
 # Setup: Gmail inbox para `diariaeditor@gmail.com`
 
-O drain do inbox (`scripts/inbox-drain.ts`) lê e-mails pela **Gmail REST API com OAuth Google** — o token em `data/.credentials.json`, gerado por `scripts/oauth-setup.ts` (o mesmo token do Drive sync). **Não usa o conector Gmail MCP da claude.ai** desde a migração do subagente `inbox-drainer` para script (#1110, #10026). O OAuth é autorizado a **uma conta Google** — a conta pessoal do editor (`vjpixel@gmail.com`).
+O drain do inbox (`scripts/inbox-drain.ts`) lê e-mails pela **Gmail REST API com OAuth Google** — o token em `~/.config/diaria/.credentials.json`, gerado por `scripts/oauth-setup.ts` (o mesmo token do Drive sync). **Não usa o conector Gmail MCP da claude.ai** desde a migração do subagente `inbox-drainer` para script (#1110, #10026). O OAuth é autorizado a **uma conta Google** — a conta pessoal do editor (`vjpixel@gmail.com`).
 
 ## Método atual (#3217) — busca direta em Sent, zero setup
 
@@ -12,7 +12,7 @@ gmailQuery: "in:sent {to:diariaeditor@gmail.com to:diaria.editor@gmail.com}"
 
 **#3362 — os dois formatos (com/sem ponto) funcionam.** Gmail ignora pontos na *entrega* (`diariaeditor@gmail.com` e `diaria.editor@gmail.com` caem na mesma caixa), mas o operador de busca `to:` faz correspondência **literal** — não normaliza pontos. A query default usa `{ }` (OR do Gmail search) pra cobrir os dois formatos explicitamente; antes do #3362 só o formato sem ponto era capturado, e >2 meses de submissões pro formato com ponto foram perdidas silenciosamente.
 
-**Por que isso funciona sem nenhum setup do lado de `diariaeditor@gmail.com`:** o editor sempre tem uma cópia de qualquer e-mail que mandou na própria pasta Enviados (`Sent`) de `vjpixel@gmail.com`. Não há forward, filtro ou label nenhum no caminho — a única dependência é o token OAuth (`data/.credentials.json`) estar válido e autorizado na conta pessoal do editor.
+**Por que isso funciona sem nenhum setup do lado de `diariaeditor@gmail.com`:** o editor sempre tem uma cópia de qualquer e-mail que mandou na própria pasta Enviados (`Sent`) de `vjpixel@gmail.com`. Não há forward, filtro ou label nenhum no caminho — a única dependência é o token OAuth (`~/.config/diaria/.credentials.json`) estar válido e autorizado na conta pessoal do editor.
 
 ### Como enviar uma submissão
 
@@ -84,7 +84,7 @@ Esta seção fica só como referência histórica, para o cenário (fora de esco
 
 ### Opção B (histórica) — OAuth direto na conta `diariaeditor@gmail.com`
 
-O drain lê a conta autorizada no OAuth (`data/.credentials.json`), que é uma por vez — e o mesmo token serve o Drive sync. Trocar a conta afeta os dois.
+O drain lê a conta autorizada no OAuth (`~/.config/diaria/.credentials.json`), que é uma por vez — e o mesmo token serve o Drive sync. Trocar a conta afeta os dois.
 
 1. Ajuste `platform.config.json > inbox.editor_personal_email` para `diariaeditor@gmail.com` (sem isso o setup recusa a conta, #16381; o campo também define o destinatário dos alertas do watchdog) e rode `npx tsx scripts/oauth-setup.ts` autorizando com ela.
 2. Ajuste `platform.config.json`:

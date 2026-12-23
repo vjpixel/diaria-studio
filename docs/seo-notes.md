@@ -446,7 +446,7 @@ HTTP 200 em produção) — o ganho é modesto, mas o passo agora está de fato
 fechado.
 
 **Achado lateral: o aviso de 403 no docstring do script está desatualizado.**
-O token OAuth atual (`data/.credentials.json`) já tem escrita — os 3 `PUT`
+O token OAuth atual (`~/.config/diaria/.credentials.json`) já tem escrita — os 3 `PUT`
 passaram sem nenhuma reaprovação no browser. Quem for ler aquele docstring
 não deve concluir que precisa rodar `oauth-setup.ts` antes de tentar.
 

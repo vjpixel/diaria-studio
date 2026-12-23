@@ -42,7 +42,7 @@
  *   npx tsx scripts/ads-spend-ingest-alarm.ts --to email@x   # override do destinatário
  *   npx tsx scripts/ads-spend-ingest-alarm.ts --google-log-path X --meta-log-path Y  # override p/ teste manual
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` — só necessário pra
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` — só necessário pra
  * ENVIAR o alarme (mesmo requisito dos outros alarmes locais deste repo).
  *
  * Estado: `data/aquisicao/.ads-spend-ingest-alarm-issues.json` (tracking de

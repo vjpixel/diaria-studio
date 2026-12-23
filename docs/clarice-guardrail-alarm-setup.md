@@ -31,7 +31,7 @@ reavaliada/realarmada 2×.
 ## Setup (ação local one-time do editor)
 
 `local` — precisa do junction `data/` (Google Drive) + `BREVO_CLARICE_API_KEY` +
-`data/.credentials.json` com o scope `gmail.send`.
+`~/.config/diaria/.credentials.json` com o scope `gmail.send`.
 
 ```bash
 npx tsx scripts/setup-systemd-timers.ts --task Diaria-Clarice-Guardrail-Alarm

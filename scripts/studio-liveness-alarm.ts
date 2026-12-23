@@ -40,7 +40,7 @@
  *   npx tsx scripts/studio-liveness-alarm.ts --port 4174      # override da porta (default STUDIO_PORT || 4174)
  *   npx tsx scripts/studio-liveness-alarm.ts --timeout-ms 5000 # override do timeout do GET (default 5000)
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` — só necessário pra
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` — só necessário pra
  * ENVIAR o alarme (mesmo requisito dos outros alarmes locais deste repo).
  *
  * Estado: `data/.studio-liveness-alarm-state.json` (streak de falhas +

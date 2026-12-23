@@ -8,7 +8,7 @@
  *
  * Dependências verificadas:
  *
- *   1. OAuth Google Drive (`data/.credentials.json`)
+ *   1. OAuth Google Drive (`~/.config/diaria/.credentials.json`)
  *      Reutiliza `checkTokenHealth` de google-auth.ts (mesmo token cobre
  *      Drive + Gmail + upload de imagens sociais). Estado: ok | expired | missing.
  *
@@ -76,7 +76,7 @@ export interface LockCheckResult {
  * @param _now           Reservado para testes futuros (timestamp ms epoch).
  * @param tokenHealthFn  Injetável para testes — substitui checkTokenHealth por mock.
  *                       Útil para exercer o ramo "expired" sem precisar de
- *                       data/.credentials.json no disco (#633).
+ *                       ~/.config/diaria/.credentials.json no disco (#633).
  * @param credentialsPath Injetável para testes — substitui o path de
  *                       `data/.credentials.json` real. Default preserva o
  *                       comportamento de produção (#2846: torna o teste

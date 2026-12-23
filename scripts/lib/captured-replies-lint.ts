@@ -129,7 +129,7 @@ export function formatCapturedLintReport(
   const byIndex = new Map<number, CapturedLintIssue[]>();
   for (const i of issues) byIndex.set(i.index, [...(byIndex.get(i.index) ?? []), i]);
   const lines = [
-    `⚠️  captured-replies.json: ${byIndex.size} de ${threads.length} thread(s) com captura suspeita (#16110) — reler em FULL_CONTENT antes de confiar no filtro:`,
+    `⚠️  captured-replies.json: ${byIndex.size} de ${threads.length} thread(s) com captura suspeita (#16110) — conferir a thread no Gmail antes de confiar no filtro (não reler a thread inteira pelo conector, #15197):`,
   ];
   for (const [index, list] of byIndex) {
     const t = threads[index] ?? {};

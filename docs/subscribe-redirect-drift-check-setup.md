@@ -48,7 +48,7 @@ Fingerprint do conjunto de alvos pendentes (`data/subscribe-redirect-drift-check
 
 ## Setup (ação local one-time do editor — NÃO feito nesta unidade)
 
-Requer Linux/systemd + `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo, `npx tsx scripts/oauth-setup.ts` se ainda não tiver esse scope) — só necessário pra **enviar** o alarme quando há drift; as checagens HTTP em si são `GET`s públicos, sem credencial nenhuma. **Não** requer o junction `data/` pra rodar a checagem — só pra persistir `data/subscribe-redirect-drift-check/state.json` (idempotência).
+Requer Linux/systemd + `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo, `npx tsx scripts/oauth-setup.ts` se ainda não tiver esse scope) — só necessário pra **enviar** o alarme quando há drift; as checagens HTTP em si são `GET`s públicos, sem credencial nenhuma. **Não** requer o junction `data/` pra rodar a checagem — só pra persistir `data/subscribe-redirect-drift-check/state.json` (idempotência).
 
 ```bash
 npx tsx scripts/setup-systemd-timers.ts --task Diaria-Subscribe-Redirect-Drift-Check

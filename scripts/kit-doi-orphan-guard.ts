@@ -68,7 +68,7 @@
  * soft — sem form configurado não há como saber quem foi vinculado, então
  * não há base pra decidir órfão; nunca lança).
  *
- * `data/.credentials.json` com o scope `gmail.send` — só necessário quando
+ * `~/.config/diaria/.credentials.json` com o scope `gmail.send` — só necessário quando
  * há órfão novo pra de fato enviar o e-mail (mesmo requisito dos outros
  * alarmes locais deste repo).
  *

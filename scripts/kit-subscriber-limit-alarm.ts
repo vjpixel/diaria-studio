@@ -33,7 +33,7 @@
  * demais scripts REST Kit deste repo, nunca escrita: este script só chama
  * `GET /v4/account` e `GET /v4/subscribers` (ambos LEITURA).
  *
- * `data/.credentials.json` com o scope `gmail.send` — só necessário quando
+ * `~/.config/diaria/.credentials.json` com o scope `gmail.send` — só necessário quando
  * há um cruzamento NOVO pra de fato enviar o e-mail (mesmo requisito dos
  * outros alarmes locais deste repo).
  *

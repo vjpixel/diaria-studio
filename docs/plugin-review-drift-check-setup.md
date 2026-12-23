@@ -53,7 +53,7 @@ Fingerprint do conjunto de agentes `changed` (`data/plugin-review-drift-check/st
 
 ## Setup (ação local one-time do editor — NÃO feito nesta unidade)
 
-Requer Linux/systemd + `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) — só necessário pra **enviar** o alarme quando há drift; a leitura do arquivo em si não precisa de credencial nenhuma (leitura local de disco, sem rede). Requer o plugin `pr-review-toolkit` instalado na máquina que roda a task (ver `CLAUDE.md`, passo 3b do setup) — sem ele, a task roda e sai limpo (skip), sem erro.
+Requer Linux/systemd + `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) — só necessário pra **enviar** o alarme quando há drift; a leitura do arquivo em si não precisa de credencial nenhuma (leitura local de disco, sem rede). Requer o plugin `pr-review-toolkit` instalado na máquina que roda a task (ver `CLAUDE.md`, passo 3b do setup) — sem ele, a task roda e sai limpo (skip), sem erro.
 
 ```bash
 npx tsx scripts/setup-systemd-timers.ts --task Diaria-Plugin-Review-Drift-Check

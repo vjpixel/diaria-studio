@@ -391,7 +391,9 @@ regra a `gh issue|pr create|comment|edit --body-file`/`-F` (nega o nome
 genérico) e avisa, sem negar,
 quando o arquivo tem mais de 10 min: corpo recém-escrito nunca é velho, e um
 arquivo velho é o sinal de que a escrita do corpo novo falhou. Nome com
-expansão (`"$F"`) e `-`/stdin passam.
+expansão (`"$F"`) e `-`/stdin passam nessa checagem de nome, mas o guard de
+segredos exige conseguir ler o arquivo (#16378, item 29): no `gh`, passe o
+caminho literal.
 
 **`--body-file` grava; `--verify-body` só confere (#11930).** Para EDITAR o
 corpo (acrescentar `removal-declaration:`, trocar um `Closes`), reescrever o
@@ -720,10 +722,14 @@ contra o merge-base com `origin/master` e recusa o `gh pr create` acima de 500
 adições quando o corpo lido (`--body` literal ou `"$(cat <<'EOF' ... EOF)"`
 com o delimitador entre aspas, `--body-file` com arquivo, ou `--body-file -`
 com heredoc) não tem a linha. Corpo que só existe ao rodar (variável,
-`--body-file` com `$` no nome, `--fill`) vira aviso, não recusa: prefira
-`--body-file` com caminho literal (sem `$`) ou `--body-file -` com heredoc.
-O nome com `$RANDOM` do item 9 sempre cai em aviso: gere o número antes e
-escreva o caminho já expandido. No Git Bash do Windows, `/tmp` é um caminho do
+`--body-file` com `$` no nome, `--fill`) vira aviso nesse preflight, mas o
+guard de segredos (`block-gh-comment-secrets.mjs`, #16378) **recusa**
+`--body-file` que ele não consegue ler antes de o comando rodar (`$RANDOM`,
+`$(...)`, arquivo gravado na mesma chamada sem ser por heredoc). Grave o arquivo
+numa chamada anterior e passe o caminho literal (sem `$`), ou use
+`--body-file -` com heredoc.
+O nome com `$RANDOM` do item 9 vale só para gravar: no `gh`, escreva o
+caminho já expandido. No Git Bash do Windows, `/tmp` é um caminho do
 MSYS que o hook (Node) não resolve igual: use o scratchpad da sessão ou um
 caminho Windows absoluto.
 

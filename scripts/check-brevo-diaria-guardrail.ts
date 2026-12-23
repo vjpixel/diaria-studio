@@ -91,7 +91,7 @@
  *   npx tsx scripts/check-brevo-diaria-guardrail.ts --unpause      # limpa o latch (ação explícita do editor)
  *
  * Env: `platform.config.json → brevo_diaria.api_key_env` (BREVO_DIARIA_API_KEY).
- * Requer `data/.credentials.json` com o scope `gmail.send` pro alarme (mesmo
+ * Requer `~/.config/diaria/.credentials.json` com o scope `gmail.send` pro alarme (mesmo
  * requisito de `clarice-guardrail-alarm.ts`) — falha ao enviar e-mail é
  * best-effort (loga, não aborta o script — o estado já foi persistido, o
  * dado mais importante).

@@ -54,7 +54,7 @@ Depois do guard das 05:00 (o orçamento de retry+fallback do #5220 cabe folgado 
 
 ## Setup (ação local one-time do editor)
 
-Requer `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) — só necessário pra **enviar** o alarme quando há falha; a leitura dos relatórios em si não precisa de credencial nenhuma. Requer o junction `data/` (Google Drive) — o guard de registro (`requiredFile: clarice-subscribers/clarice-users.db`) já cobre isso.
+Requer `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) — só necessário pra **enviar** o alarme quando há falha; a leitura dos relatórios em si não precisa de credencial nenhuma. Requer o junction `data/` (Google Drive) — o guard de registro (`requiredFile: clarice-subscribers/clarice-users.db`) já cobre isso.
 
 Linux/systemd (via o registro declarativo `scripts/lib/scheduled-tasks.ts`, épica #4798 — única via, nenhuma tarefa `Diaria-*` roda no Windows):
 

@@ -5,7 +5,7 @@ Deployado e armado em 25/11/2026 (Worker com secrets Gmail, cron `*/5`, timer de
 ## Infra investigada
 
 Os alarmes locais usam Gmail API/OAuth (`scripts/lib/gmail-send.ts` e
-`google-auth.ts`), cujo token reside em `data/.credentials.json` no host.
+`google-auth.ts`), cujo token reside em `~/.config/diaria/.credentials.json` no host.
 Esse arquivo não existe automaticamente num Worker e não pode ser importado no
 bundle. O namespace existente `diaria-ops-state`, configurado em
 `platform.config.json`, já é consumido pelo Neo (#12982). O novo Worker usa
@@ -61,7 +61,7 @@ Registro do que foi feito, na ordem, para refazer se o Worker for recriado:
    declarado no TOML (passo 5), todo deploy deste Worker também arma o cron.
 2. Secrets `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`
    e `EDITOR_EMAIL`, gravados com `wrangler secret put` por stdin a partir do
-   mesmo token dos alarmes locais (`data/.credentials.json`, escopo
+   mesmo token dos alarmes locais (`~/.config/diaria/.credentials.json`, escopo
    `gmail.send` conferido), com autorização do editor para a custódia no Worker.
 3. No 300, `INFRA_300_HOSTNAME=300` (comparação exata com o hostname) vai como
    `Environment=` na unit instalada, não no `.env` (o `sync-env` regrava o
@@ -79,6 +79,8 @@ Registro do que foi feito, na ordem, para refazer se o Worker for recriado:
    e-mail de volta às 18:41Z. Os logs do Worker não foram lidos: os dois
    e-mails chegarem foi tomado como prova de OAuth/envio funcionando. Para
    repetir: parar só o timer (nunca o 300 inteiro).
+
+**Rotação do token do Google:** o Worker guarda cópia própria do `GOOGLE_REFRESH_TOKEN`. Depois de reemitir o token, regravar o secret e testar o envio (`docs/secret-rotation.md`, seção Google OAuth), senão o aviso de queda para de sair.
 
 Rollback: desligar o cron ANTES de qualquer outra coisa, por PR que volta o
 TOML a `crons = []` (desligar só no painel é desfeito pelo próximo deploy; se

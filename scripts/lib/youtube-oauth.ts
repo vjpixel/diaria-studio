@@ -1,7 +1,7 @@
 /**
  * youtube-oauth.ts (#10659) — miolo puro do OAuth do canal @diariabr.
  *
- * O token do YouTube é SEPARADO do `data/.credentials.json` (oauth-setup.ts):
+ * O token do YouTube é SEPARADO do `~/.config/diaria/.credentials.json` (oauth-setup.ts):
  * o canal pode pertencer a outra conta/conta de marca, e o escopo
  * `youtube.upload` é sensível — misturá-lo no token compartilhado do
  * Drive/Gmail faria qualquer re-consentimento daquele token exigir o canal.

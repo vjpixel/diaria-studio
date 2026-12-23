@@ -42,7 +42,7 @@
  *   npx tsx scripts/postmaster-campaign-spam-report.ts [--window-days 90] [--account-id 11130585] [--json]
  *
  * Env:
- *   data/.credentials.json  com o scope `postmaster.traffic.readonly` (ou
+ *   ~/.config/diaria/.credentials.json  com o scope `postmaster.traffic.readonly` (ou
  *                            `postmaster`) — mesmo requisito de
  *                            `postmaster-spam-sync.ts`. Ver scripts/oauth-setup.ts.
  *   BREVO_CLARICE_API_KEY   opcional — sem ela, o relatório sai só com

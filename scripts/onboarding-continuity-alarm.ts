@@ -50,7 +50,7 @@
  *
  * Env: nenhum — lê só `data/onboarding/store.json` (sem API) e
  * `platform.config.json` (`onboarding.kit_transport.enabled`, #7922), mais
- * `data/.credentials.json` com o scope `gmail.send` (só necessário pra
+ * `~/.config/diaria/.credentials.json` com o scope `gmail.send` (só necessário pra
  * ENVIAR o alarme).
  *
  * Estado: `data/onboarding/.continuity-alarm-issues.json` (tracking de
