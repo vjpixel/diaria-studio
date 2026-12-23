@@ -85,6 +85,7 @@ import {
   coalesceRefresh,
   normalizePostmasterSpamEntry,
   buildFatalErrorFallback,
+  genericFatalErrorResponse, // #16360
   readRefreshPending, // #5218
   isRefreshPendingDue, // #5218
   writeRefreshPending, // #5218
@@ -98,6 +99,8 @@ import { refreshEiaEngagement } from "./eia-refresh.ts";
 export * from "./eia-refresh.ts";
 // #4515: aba brevo_diaria — fetch fail-soft (nunca lança), ver docstring em brevo-diaria.ts.
 import { fetchBrevoDiariaTabData } from "./brevo-diaria.ts";
+// #16360: allowlist de campos das rotas /api lidas por automação.
+import { toPublicCampaign, toPublicPostmasterEntry } from "../../../scripts/lib/shared/brevo-dashboard-public.ts";
 
 const AUTH_COOKIE = 'cf-dash-auth'
 
@@ -159,27 +162,26 @@ export async function isAuthenticated(request: Request, env: Env): Promise<boole
 }
 
 /**
- * #3653 achado 1: resolve `?limit=` da rota `/api/campaigns` sem descartar um
- * `0` explícito. O padrão antigo (`Number(raw ?? "20") || 20`) colapsava
- * `Number("0")` (falsy) pro fallback 20 -- um `?limit=0` explícito nunca
- * chegava a `fetchRecentCampaigns` como `0`, retornando 20 campanhas mesmo
- * assim. Espelha `resolveDashboardLimit` de `scripts/clarice-schedule-ramp.ts`
- * (#3643 minor 2), que corrigiu o mesmo bug do lado do CLIENTE (a URL montada
- * pro fetch) -- mas sem este fix o Worker, do lado SERVIDOR, ainda ignorava o
- * `limit=0` que chegava na querystring, então o fix do cliente não tinha
- * efeito observável fim-a-fim pra esse valor específico. `raw` ausente ou
- * não-numérico → `fallback`. Clamp de 50 (`DASHBOARD_WORKER_CLAMP`, ver
- * `scripts/clarice-schedule-ramp.ts`) continua aplicado pelo caller.
+ * `?limit=` da rota `/api/campaigns`: inteiro de 1 a 50 (#16360). Ausente,
+ * vazio (#3659) ou não-inteiro cai em `fallback`; fora do intervalo é ajustado
+ * à borda, nunca recusado (consumidor pedindo mais de 50 segue recebendo 50;
+ * `0` vira 1, sem cair no default, #3653).
  */
-// #3659: `?limit=` com valor VAZIO explícito (`raw === ""`) precisa do mesmo
-// guard que `null` -- `Number("")` é `0` (não `NaN`), e `Number.isFinite(0)`
-// é `true`, então sem este guard `resolveCampaignsLimitParam("")` resolvia
-// pra `0` em vez do fallback, silenciosamente diferente de `?limit=0`
-// (0 explícito, intencional) que o #3653 corrigiu para ser respeitado.
 export function resolveCampaignsLimitParam(raw: string | null, fallback = 20): number {
-  if (raw === null || raw.trim().length === 0) return fallback;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : fallback;
+  const trimmed = raw?.trim() ?? "";
+  if (!/^[+-]?\d+$/.test(trimmed)) return fallback;
+  return Math.min(50, Math.max(1, Number(trimmed)));
+}
+
+/**
+ * #16360: chave do cache de borda de `/api/campaigns`, só com os parâmetros
+ * que mudam a resposta. Qualquer outro parâmetro cai na mesma entrada.
+ */
+export function campaignsCacheKey(url: URL, limit: number, includeScheduled: boolean): Request {
+  const key = new URL("/api/campaigns", url.origin);
+  key.searchParams.set("limit", String(limit));
+  if (includeScheduled) key.searchParams.set("includeScheduled", "1");
+  return new Request(key.toString());
 }
 
 export function loginPage(error = false): Response {
@@ -237,7 +239,7 @@ ${error ? '<p class="err">Token inválido. Tente novamente.</p>' : ''}
  * esta rota sem o parâmetro continua vendo só enviadas, byte a byte como antes.
  */
 async function buildCampaignsResponse(
-  request: Request,
+  cacheKey: Request,
   env: Env,
   isFresh: boolean,
   limit: number,
@@ -298,7 +300,7 @@ async function buildCampaignsResponse(
         })
       : [];
     const merged = includeScheduled ? [...campaigns, ...scheduled] : campaigns;
-    const response = new Response(JSON.stringify(merged, null, 2), {
+    const response = new Response(JSON.stringify(merged.map(toPublicCampaign), null, 2), { // #16360
       headers: {
         "Content-Type": "application/json",
         // Cache-Control: private impede proxies compartilhados de cachear metricas
@@ -315,7 +317,7 @@ async function buildCampaignsResponse(
     });
     if (!isFresh) {
       // Clonar antes de armazenar — Response só pode ser lida uma vez
-      await cache.put(request, response.clone());
+      await cache.put(cacheKey, response.clone());
     }
     return response;
   } catch (e) {
@@ -377,7 +379,8 @@ async function buildCampaignsResponse(
       "[#4533] /api/campaigns: sem fallback estruturado pra este erro -- servindo 502:",
       e instanceof Error ? (e.stack ?? e.message) : String(e),
     );
-    return new Response(`Brevo fetch error: ${e instanceof Error ? e.message : String(e)}`, { status: 502 });
+    // #16360: texto fixo — o detalhe fica só no log acima.
+    return new Response("Brevo fetch error", { status: 502 });
   } finally {
     if (lockAcquired) await releaseRefreshLock(env, path);
   }
@@ -692,7 +695,8 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
 
     // #2144: edge cache 5min via Cache API pras rotas cacheáveis.
     // fresh=1 → bypass completo: nem edge cache nem KV de stats imutáveis.
-    const requestedFresh = url.searchParams.get("fresh") === "1";
+    // #16360: sem credencial, `?fresh=1` é ignorado (cache e lock valem).
+    const requestedFresh = url.searchParams.get("fresh") === "1" && (await isAuthenticated(request, env));
     const isDashboardPath = path === "/" || path === "/index.html";
     // #5218 (Peça 2): fila "avisar quando atualizar" -- só relevante pra rota
     // do dashboard (é onde o banner de rate-limit com a CTA aparece). Lê o
@@ -709,9 +713,12 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     const isFresh = requestedFresh || autoFreshDue;
     const isCacheable = (path === "/" || path === "/index.html" || path === "/api/campaigns");
     const cache = caches.default;
+    const limit = resolveCampaignsLimitParam(url.searchParams.get("limit"));
+    const includeScheduled = url.searchParams.get("includeScheduled") === "1";
+    const cacheKey = path === "/api/campaigns" ? campaignsCacheKey(url, limit, includeScheduled) : request;
 
     if (isCacheable && !isFresh) {
-      const cached = await cache.match(request);
+      const cached = await cache.match(cacheKey);
       if (cached) return cached;
     }
 
@@ -733,18 +740,14 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       // que o #2144 já havia mitigado. Consumidores desta rota (ex: dashboard
       // Clarice migration lookup, ver CLAUDE.md) pedem poucas campanhas recentes
       // (`?limit=5`), não o histórico completo — não precisam da janela maior.
-      const limit = Math.min(50, resolveCampaignsLimitParam(url.searchParams.get("limit")));
-      // #4786: opt-in -- anexa campanhas AGENDADAS (status=queued, sem stats)
-      // ao array de resposta. Default (ausente) preserva o shape de sempre
-      // (só enviadas) -- ver docstring de buildCampaignsResponse pro porquê
-      // do filtro `status=sent` ser deliberado e não um bug a corrigir.
-      const includeScheduled = url.searchParams.get("includeScheduled") === "1";
+      // `includeScheduled` (#4786): opt-in que anexa as campanhas AGENDADAS (sem
+      // stats) ao array; ver docstring de buildCampaignsResponse.
       // #3644: buildCampaignsResponse roda o live-fetch (+ o lock KV cross-colo,
       // internamente) e SEMPRE resolve pra uma Response (nunca lança) — é o que
       // permite compartilhar a MESMA promise entre requests concorrentes via
       // coalesceRefresh (defesa primária, same-isolate). `?fresh=1` nunca
       // coalesce (bypassa cache/lock por design já existente).
-      const buildOnce = () => buildCampaignsResponse(request, env, isFresh, limit, includeScheduled);
+      const buildOnce = () => buildCampaignsResponse(cacheKey, env, isFresh, limit, includeScheduled);
       // #4786: sufixo SÓ quando includeScheduled=1 -- preserva a chave exata
       // `GET:/api/campaigns:{limit}` do caso default (travada em teste,
       // brevo-dashboard-thundering-herd-3644.test.ts), evitando coalescer
@@ -770,7 +773,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     if (path === "/api/postmaster-spam") {
       const raw = env.STATS_CACHE ? await env.STATS_CACHE.get(POSTMASTER_SPAM_KV_KEY, "json").catch(() => null) : null;
       const entry = normalizePostmasterSpamEntry(raw);
-      return new Response(JSON.stringify({ entry }), {
+      return new Response(JSON.stringify({ entry: toPublicPostmasterEntry(entry) }), { // #16360
         headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
       });
     }
@@ -882,6 +885,13 @@ export default withPageUsage("brevo-dashboard", {
       return await handleFetch(request, env);
     } catch (e) {
       try {
+        // #16360: o fallback com dado do KV é o PAINEL — só vai para quem está
+        // autenticado; as rotas /api e o anônimo recebem a página mínima.
+        const isApi = new URL(request.url).pathname.startsWith("/api/");
+        if (isApi || !(await isAuthenticated(request, env))) {
+          console.error("[#4187] exceção não-tratada:", e instanceof Error ? (e.stack ?? e.message) : e);
+          return genericFatalErrorResponse();
+        }
         return await buildFatalErrorFallback(env, e);
       } catch {
         return new Response("Dashboard indisponível. Tente novamente em instantes.", {

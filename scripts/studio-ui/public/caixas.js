@@ -28,6 +28,7 @@
 // (`PARA_ENCERRAR_SAVE_CONFLICT_CONFIRM_MESSAGE`) sobre a mesma chave de
 // `platform.config.json`.
 
+import { studioFetch } from "./studio-fetch.js";
 import {
   BOX_SAVE_CONFLICT_CONFIRM_MESSAGE,
   boxArchiveConfirmMessage,
@@ -170,7 +171,7 @@ function fmtTime(iso) {
 }
 
 async function fetchJson(url, opts) {
-  const res = await fetch(url, opts);
+  const res = await studioFetch(url, opts);
   let body = null;
   try {
     body = await res.json();

@@ -22,6 +22,7 @@ import {
   trustedThreadComments,
   type GhRunFn,
 } from "../scripts/desbloqueia-scan.ts";
+import { withOwnerAuthors } from "./_helpers/rest-authors.ts";
 
 const ISSUE_BODY = "Corpo da issue 42: falta o token X.";
 
@@ -62,7 +63,7 @@ function fakeGh(opts: { commentsFail?: boolean } = {}): { run: GhRunFn; calls: s
       stderr: "",
     };
   };
-  return { run, calls };
+  return { run: withOwnerAuthors(run), calls };
 }
 
 describe("#12388 — desbloqueia-scan devolve a thread que já leu", () => {

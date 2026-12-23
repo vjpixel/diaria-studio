@@ -27,6 +27,7 @@ import { stripHtmlBasic as stripHtml } from "./lib/strip-html.ts";
 import { getArg, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { describeFeedHttpFailure } from "./lib/anti-bot-challenge.ts";
+import { safeFetch, readFeedText } from "./lib/safe-fetch.ts"; // #16379, #16380
 
 // Re-export pra backward compat (test/fetch-rss.test.ts importa Article daqui).
 export { capArticles, MAX_ARTICLES_PER_SOURCE };
@@ -241,13 +242,12 @@ export async function fetchRss(opts: FetchOptions): Promise<FetchResult> {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(opts.url, {
+    const res = await safeFetch(opts.url, {
       headers: {
         "User-Agent": USER_AGENT,
         Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
       },
       signal: controller.signal,
-      redirect: "follow",
     });
 
     if (!res.ok) {
@@ -263,7 +263,7 @@ export async function fetchRss(opts: FetchOptions): Promise<FetchResult> {
       };
     }
 
-    const xml = await res.text();
+    const xml = await readFeedText(res);
     const { articles } = parseFeed(xml);
     const byWindow = filterByWindow(articles, days, now);
     // #685: logar artigos sem data no caller (não dentro da função pura filterByWindow)

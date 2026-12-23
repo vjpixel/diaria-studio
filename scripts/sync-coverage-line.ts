@@ -213,10 +213,14 @@ export function countSubmissionsFromArchive(
 ): number | null {
   const iso = deriveResearchDateISO(editionDir);
   if (!iso) return null;
-  const archivePath = join(archiveRoot, `${iso}.md`);
-  if (!existsSync(archivePath)) return null;
+  // #16428: o 2º arquivamento do dia vira `{iso}-2.md`; conta todos.
+  const archivePaths = [join(archiveRoot, `${iso}.md`)];
+  if (!existsSync(archivePaths[0])) return null;
+  for (let n = 2; existsSync(join(archiveRoot, `${iso}-${n}.md`)); n++) {
+    archivePaths.push(join(archiveRoot, `${iso}-${n}.md`));
+  }
   try {
-    return getTotalEditorSubmissions(archivePath, join(editionDir, "_internal"));
+    return getTotalEditorSubmissions(archivePaths, join(editionDir, "_internal"));
   } catch {
     return null;
   }

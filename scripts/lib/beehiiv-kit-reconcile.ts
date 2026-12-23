@@ -34,6 +34,7 @@
  * contagem bate.
  */
 
+import { maskEmail } from "./shared/email-mask.ts";
 import { createHash } from "node:crypto";
 
 /** Pure: normaliza um e-mail pra comparação — trim + lowercase. Mesma regra
@@ -178,18 +179,7 @@ export function decideGuardExitCode(result: ReconcileEmailSetsResult): GuardDeci
   return { exitCode: blocking ? 1 : 0, blocking, hasWarning };
 }
 
-/** Pure: mascara um e-mail pra saída que pode ir a stdout/log — mantém só o
- *  1º caractere do local-part + o domínio completo (ex: `joao@example.com`
- *  -> `j***@example.com`). Mesmo formato de `maskEmailForIssue` em
- *  `apoios-diff-alarm.ts` (não reimportado daqui de propósito: aquele
- *  módulo é do domínio apoio/Beehiiv-Kit-agnóstico só por acidente de onde
- *  nasceu; duplicar essa função de 3 linhas evita acoplar dois guards sem
- *  relação editorial entre si por um utilitário de string). */
-export function maskEmail(email: string): string {
-  const at = email.indexOf("@");
-  if (at <= 0) return email.length > 0 ? `${email[0]}***` : "***";
-  return `${email[0]}***${email.slice(at)}`;
-}
+export { maskEmail };
 
 /**
  * Pure: versão de `ReconcileEmailSetsResult` segura pra `--json` — mesma

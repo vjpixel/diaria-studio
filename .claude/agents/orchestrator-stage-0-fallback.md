@@ -183,15 +183,15 @@ Política de preservação: nunca remove entries do set (editor pode ter adicion
 
 Exit codes:
 - `0` → set OK ou foi atualizado (escrito no KV)
-- `2` (#1234 review) → `read_failed=true`: wrangler retornou null. Pode ser (a) KV virgem (primeira execução, raro pós-#1233) ou (b) wrangler down. Conservador: NÃO escreve pra evitar destruir entries manuais em transient failure.
+- `2` (#1234 review) → `read_failed=true`: a leitura de `valid_editions` falhou ou o valor está ilegível (chave ausente não conta, #16428). NÃO escreve pra evitar destruir entries manuais.
 - `!=0` outro → erro inesperado (wrangler crashed, etc).
 
 **HALT obrigatório em exit 2 (#1366; histórico: `docs/stage-0-incident-history.md` §0d.bis).** Warn-and-continue permitia silently rejection de **todos os votos** da edição em produção. Agora é halt obrigatório:
 
 ```bash
 npx tsx scripts/render-halt-banner.ts --stage "0 — Preflight" \
-  --reason "maintain-valid-editions read_failed=true — KV virgem ou wrangler offline" \
-  --action "rode \`npx tsx scripts/add-valid-edition.ts --edition AAMMDD\` pra popular o set e retentar"
+  --reason "maintain-valid-editions read_failed=true — leitura de valid_editions falhou ou valor ilegível" \
+  --action "corrija a causa impressa pelo script (rede/token do Cloudflare ou valor no KV) e retente"
 ```
 
 Em `auto_approve = true` (ex: `/diaria-edicao --no-gates`), mesmo halt — auto-approve não pode bypassar bug que invalida feature inteira de É IA?. Editor precisa rodar `add-valid-edition.ts` uma vez manual; após KV populado, runs futuros respeitam normal.

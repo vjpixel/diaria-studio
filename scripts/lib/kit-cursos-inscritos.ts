@@ -14,7 +14,8 @@
  *
  * Campos do form da aula (`workers/site/public/evento/delegueclaude/index.html`):
  * `fields[first_name]`, `email_address`, `fields[whatsapp]` (gravado como
- * `55DDXXXXXXXXX`) e `referrer` (URL da página, com as UTMs).
+ * `55DDXXXXXXXXX`), `fields[aula]` (turma, #16356) e `referrer` (URL da
+ * página, com as UTMs).
  *
  * Consumido por `scripts/list-kit-cursos-inscritos.ts`.
  */
@@ -22,9 +23,12 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import {
+  AVISO_TURMA,
+  TURMA_SEM_CAMPO,
   extractFormSubscriberUtm,
   loadKitCursosConfig,
   resolveKitCursosApiKey,
+  turmaDoInscrito,
   type FormSubscriberUtm,
   type KitCursosConfig,
 } from "./kit-cursos-utm.ts";
@@ -52,6 +56,8 @@ export interface Inscrito {
   origem: FormSubscriberUtm & { referrer: string | null };
   /** `active`, `inactive`, `bounced`, `complained`, `cancelled`. */
   estado: string;
+  /** Turma: valor de `fields.aula`, ou `sem-campo` (#16356). Ausente em snapshot anterior. */
+  turma?: string;
 }
 
 export interface InscritosPayload {
@@ -61,6 +67,11 @@ export interface InscritosPayload {
   fetched_at: string;
   total: number;
   por_estado: Record<string, number>;
+  /** Filtro aplicado; `null` = o form inteiro. `total`, `por_estado` e `inscritos` seguem o filtro. */
+  turma?: string | null;
+  /** Sempre o form inteiro, mesmo com filtro: o que ficou de fora aparece aqui. */
+  por_turma?: Record<string, number>;
+  aviso_turma?: string;
   inscritos: Inscrito[];
 }
 
@@ -85,6 +96,34 @@ export function toInscrito(sub: KitFormSubscriber): Inscrito {
     inscrito_em: nonEmpty(sub.added_at) ?? nonEmpty(sub.created_at),
     origem: { ...extractFormSubscriberUtm(sub), referrer: nonEmpty(sub.referrer) },
     estado: nonEmpty(sub.state) ?? "unknown",
+    turma: turmaDoInscrito(sub),
+  };
+}
+
+function contar<T>(itens: readonly T[], chave: (i: T) => string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const i of itens) out[chave(i)] = (out[chave(i)] ?? 0) + 1;
+  return out;
+}
+
+/**
+ * Restringe o payload a uma turma, recalculando `total` e `por_estado`;
+ * `por_turma` continua o do form inteiro. Item sem `turma` (snapshot anterior
+ * ao #16356) é `sem-campo`.
+ *
+ * @pure
+ */
+export function filtrarTurma(payload: InscritosPayload, turma: string): InscritosPayload {
+  const de = (i: Inscrito): string => i.turma ?? TURMA_SEM_CAMPO;
+  const inscritos = payload.inscritos.filter((i) => de(i) === turma);
+  return {
+    ...payload,
+    turma,
+    por_turma: payload.por_turma ?? contar(payload.inscritos, de),
+    aviso_turma: AVISO_TURMA,
+    total: inscritos.length,
+    por_estado: contar(inscritos, (i) => i.estado),
+    inscritos,
   };
 }
 
@@ -105,15 +144,16 @@ export function buildInscritosPayload(
     if (b.inscrito_em === null) return -1;
     return a.inscrito_em < b.inscrito_em ? -1 : 1;
   });
-  const porEstado: Record<string, number> = {};
-  for (const i of inscritos) porEstado[i.estado] = (porEstado[i.estado] ?? 0) + 1;
   return {
     account: "kit-cursos",
     form_id: form.id,
     label: form.label,
     fetched_at: fetchedAt,
     total: inscritos.length,
-    por_estado: porEstado,
+    por_estado: contar(inscritos, (i) => i.estado),
+    turma: null,
+    por_turma: contar(inscritos, (i) => i.turma ?? TURMA_SEM_CAMPO),
+    aviso_turma: AVISO_TURMA,
     inscritos,
   };
 }
@@ -163,6 +203,8 @@ export function resolveInscritosOutPath(out: string, root: string): string {
 export async function fetchKitCursosInscritos(
   opts: {
     formId?: number;
+    /** `AAAA-MM-DD` ou `sem-campo` (#16356). Omitido: o form inteiro. */
+    turma?: string;
     loadConfig?: () => KitCursosConfig;
     env?: Record<string, string | undefined>;
     listForm?: (formId: number, apiKey: string) => Promise<KitFormSubscriber[]>;
@@ -178,5 +220,6 @@ export async function fetchKitCursosInscritos(
     ((id: number, apiKey: string) =>
       listAllFormSubscribers(id, { apiKey }, { status: "all" }) as Promise<KitFormSubscriber[]>);
   const subs = await listForm(form.id, key.apiKey);
-  return buildInscritosPayload(form, subs, (opts.now ?? (() => new Date().toISOString()))());
+  const payload = buildInscritosPayload(form, subs, (opts.now ?? (() => new Date().toISOString()))());
+  return opts.turma === undefined ? payload : filtrarTurma(payload, opts.turma);
 }

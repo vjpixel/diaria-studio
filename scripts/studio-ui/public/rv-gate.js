@@ -10,6 +10,7 @@
 // SEM DOM mora em rv-gate-format.js (testável direto, ver
 // test/rv-gate-format.test.ts) — este arquivo só monta os nós.
 
+import { studioFetch } from "./studio-fetch.js";
 import {
   formatMetaDescription,
   formatWhatsappUrl,
@@ -258,7 +259,7 @@ function renderGenericStudy(questions) {
 async function answerGenericStudy(url, resposta) {
   if (!aammdd) return;
   try {
-    const res = await fetch(`/api/editions/${encodeURIComponent(aammdd)}/gate/generic-study`, {
+    const res = await studioFetch(`/api/editions/${encodeURIComponent(aammdd)}/gate/generic-study`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url, resposta }),
@@ -340,7 +341,7 @@ async function approveGate(force) {
   el.approveStatus.textContent = "Aprovando…";
   let res;
   try {
-    res = await fetch(`/api/editions/${encodeURIComponent(aammdd)}/gate/approve`, {
+    res = await studioFetch(`/api/editions/${encodeURIComponent(aammdd)}/gate/approve`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ force: !!force, content_hashes: lastContentHashes }),

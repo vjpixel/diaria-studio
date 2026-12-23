@@ -26,6 +26,7 @@ import { main as proseLintMain } from "../scripts/check-dependency-prose-lint.ts
 import { main as reconcileMain, buildReconcileReport } from "../scripts/reconcile-issue-dependencies.ts";
 import { runDesbloqueioScan } from "../scripts/desbloqueia-scan.ts";
 import { ensureContinuoLabel, CONTINUO_ESCALATED_LABEL_SPEC } from "../scripts/lib/continuo-labels.ts";
+import { withOwnerAuthors } from "./_helpers/rest-authors.ts";
 
 /** #11243: pulado só no Windows (Neo); no CI Linux e no `300` roda normal. */
 const SKIP_WIN32 = process.platform === "win32" && "#11243: CLI do continuo testado com gh falso (shim bash + PATH com ':'); no Windows o gh.exe real vence o shim. O CLI só roda no 300";
@@ -250,7 +251,7 @@ describe("#10901 — reconcile-issue-dependencies --repos", () => {
 
 describe("#10901 — desbloqueia-scan --repo", () => {
   function gh(calls: string[][]): GhRunFn {
-    return (args) => {
+    return withOwnerAuthors((args) => {
       calls.push(args);
       if (args[1] === "list") {
         return {
@@ -262,7 +263,7 @@ describe("#10901 — desbloqueia-scan --repo", () => {
         };
       }
       return { status: 0, stdout: JSON.stringify({ comments: [] }), stderr: "" };
-    };
+    });
   }
 
   it("repo do design: toda chamada gh com -R design e relatório com repo", () => {

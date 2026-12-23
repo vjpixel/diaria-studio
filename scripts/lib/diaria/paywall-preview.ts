@@ -30,6 +30,8 @@
  * o resultado e o resumo do fact-check o mostra no gate.
  */
 
+import { matchTagAttrEitherOrder, tagSegments } from "../html-linear.ts"; // #16380
+
 /** Sem `wordCount` declarado, texto com sinal de paywall abaixo disto é prévia. */
 export const PREVIEW_MAX_WORDS = 400;
 
@@ -86,16 +88,28 @@ function declaredWordCount(html: string): number | null {
   return best;
 }
 
+/** `itemprop="isAccessibleForFree"` seguido de `content="false"` na mesma tag. */
+function hasItempropNotFree(html: string): boolean {
+  for (const { openEnd, gt } of tagSegments(html, /itemprop\s*=\s*["']isAccessibleForFree["']/gi)) {
+    if (/content\s*=\s*["']false["']/i.test(html.slice(openEnd, gt === -1 ? undefined : gt))) return true;
+  }
+  return false;
+}
+
 /** @pure */
 export function detectPaywallSignals(html: string, text: string): string[] {
   const signals: string[] = [];
   if (/"isAccessibleForFree"\s*:\s*(?:"false"|false)/i.test(html)) signals.push("schema:isAccessibleForFree=false");
-  else if (/itemprop\s*=\s*["']isAccessibleForFree["'][^>]*content\s*=\s*["']false["']/i.test(html)) {
+  else if (hasItempropNotFree(html)) {
     signals.push("schema:isAccessibleForFree=false");
   }
-  const tier = html.match(/<meta[^>]+(?:property|name)\s*=\s*["']article:content_tier["'][^>]*content\s*=\s*["'](locked|metered)["']/i)
-    ?? html.match(/<meta[^>]+content\s*=\s*["'](locked|metered)["'][^>]*(?:property|name)\s*=\s*["']article:content_tier["']/i);
-  if (tier) signals.push(`meta:content_tier=${tier[1].toLowerCase()}`);
+  const tierSpec = {
+    tag: /<meta/gi,
+    key: /(?:property|name)\s*=\s*["']article:content_tier["']/gi,
+    value: /content\s*=\s*["'](?=(?:locked|metered)["'])/gi,
+  };
+  const tier = matchTagAttrEitherOrder(html, tierSpec);
+  if (tier) signals.push(`meta:content_tier=${tier.toLowerCase()}`);
   const hook = html.match(CLASS_HOOK);
   if (hook) signals.push(`html:${hook[1].toLowerCase()}`);
   const lower = text.toLowerCase();

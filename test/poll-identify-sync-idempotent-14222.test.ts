@@ -134,6 +134,7 @@ describe("POST /jogar/identify: re-sync silencioso é idempotente (#14222)", () 
   it("score:{email} pré-existente de outra origem soma com o anônimo uma vez só", async () => {
     const env = makeEnv({
       [`score:${EMAIL}`]: JSON.stringify({ total: 10, correct: 8, streak: 3, last_edition: "261120", nickname: "Ana" }),
+      [`identify-linked:${EMAIL}:${ANON}`]: "1", // #16370: par já confirmado
     });
     setAnon(env, 1, 1);
     await identify(env, "");

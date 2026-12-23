@@ -27,6 +27,9 @@ import {
 } from "../scripts/lib/placeholder-title-guard.ts";
 import { bodyCacheFilename } from "../scripts/lib/url-body-cache.ts";
 
+// #16379: o servidor local deste teste é loopback, que a busca segura recusa.
+process.env.DIARIA_SAFE_FETCH_ALLOW_HOSTS = "127.0.0.1";
+
 const STUB_301 =
   '<html><head><title>301 Moved Permanently</title></head><body><h1>Moved Permanently</h1></body></html>';
 const STUB_DOC_MOVED =

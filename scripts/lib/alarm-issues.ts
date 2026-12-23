@@ -112,6 +112,7 @@ import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { spawnGhSync, type GhSpawnResult } from "./shared/gh-run.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
+import { maskEmailsForPublic, publicAlarmFingerprint } from "./shared/email-mask.ts";
 import { isNodeTestContext, testContextRefusalMessage } from "./test-context-guard.ts";
 import { MANUAL_ROUTING_LABELS, parseWaitUntil } from "./issue-exec-track.ts";
 import { parseRouteIssueMarkerAtStart } from "./issue-route.ts";
@@ -268,6 +269,10 @@ export interface AlarmFinding {
    * `undefined` (default, todo check pré-existente): comportamento
    * IDÊNTICO ao anterior — nunca compara, nunca comenta em reuse. */
   contentSignature?: string;
+  /** #16358 — chaves que este achado usou em versões anteriores. Reconhecidas
+   * no estado local (renomeadas para a chave atual) e no marcador de issue já
+   * aberta, para a troca de chave não duplicar nem abandonar a issue. */
+  legacyFingerprints?: readonly string[];
 }
 
 export interface AlarmIssueResult {
@@ -456,7 +461,7 @@ export function aggregateNoisyFindings(findings: readonly AlarmFinding[], opts: 
 
 /** Pura — marcador de dedup embutido no corpo da issue (#5112 item 2). */
 export function alarmFindingMarker(check: string, fingerprint: string): string {
-  return `<!-- alarm-finding: ${check}:${fingerprint} -->`;
+  return `<!-- alarm-finding: ${maskEmailsForPublic(check)}:${publicAlarmFingerprint(fingerprint)} -->`;
 }
 
 // ─── Estado local (cache, NÃO autoritativo — #5112 item 2) ─────────────────
@@ -549,6 +554,16 @@ export function saveState<T>(state: T, statePath: string): void {
 
 export type GhRunFn = (args: string[], cwd: string) => GhSpawnResult;
 
+/**
+ * #16358 — barreira central: todo argumento que este módulo entrega ao `gh`
+ * (título, corpo, marcador, comentário, termo de busca) sai sem endereço de
+ * e-mail, independente de o alarme emissor ter lembrado de mascarar. O
+ * repositório é público.
+ */
+export function maskingGhRun(run: GhRunFn): GhRunFn {
+  return (args, cwd) => run(args.map((a) => maskEmailsForPublic(a)), cwd);
+}
+
 /** Produção: `gh` de verdade, com o mesmo teto de tempo de
  * `scripts/lib/shared/gh-run.ts` (nunca trava o event loop indefinidamente
  * se `gh auth` expirou ou a API do GitHub degradou).
@@ -571,7 +586,7 @@ export function defaultAlarmGhRun(args: string[], cwd: string): GhSpawnResult {
     console.error(`[alarm-issues] ${message}`);
     return { status: 1, stdout: "", stderr: message };
   }
-  return spawnGhSync(args, cwd);
+  return spawnGhSync(args.map((a) => maskEmailsForPublic(a)), cwd);
 }
 
 /**
@@ -591,31 +606,45 @@ export function findExistingAlarmIssue(
   cwd: string,
   run: GhRunFn = defaultAlarmGhRun,
   includeLabels = false,
+  legacyFingerprints: readonly string[] = [],
 ): { issueNumber: number; url: string; state: "OPEN" | "CLOSED"; body?: string; labels?: string[] } | null {
+  const safeRun = maskingGhRun(run);
   const marker = alarmFindingMarker(check, fingerprint);
-  const res = run(
-    [
-      "issue",
-      "list",
-      "--search",
-      `${check} ${fingerprint}`,
-      "--state",
-      "all",
-      "--json",
-      includeLabels ? "number,url,body,state,labels" : "number,url,body,state",
-      "--limit",
-      "30",
-    ],
-    cwd,
-  );
-  if (res.status !== 0) return null;
-  let issues: { number: number; url: string; body: string; state?: string; labels?: unknown }[];
-  try {
-    issues = JSON.parse(res.stdout) as { number: number; url: string; body: string; state?: string; labels?: unknown }[];
-  } catch {
-    return null;
-  }
-  const match = issues.find((i) => (i.body ?? "").includes(marker));
+  // Marcadores de antes da #16358/da troca de chave: casados só no cliente,
+  // nunca enviados ao `gh`.
+  const legacyMarkers = [fingerprint, ...legacyFingerprints]
+    .map((fp) => `<!-- alarm-finding: ${check}:${fp} -->`)
+    .filter((m) => m !== marker);
+  type Listed = { number: number; url: string; body: string; state?: string; labels?: unknown };
+  const list = (query: string): Listed[] | null => {
+    const res = safeRun(
+      [
+        "issue",
+        "list",
+        "--search",
+        query,
+        "--state",
+        "all",
+        "--json",
+        includeLabels ? "number,url,body,state,labels" : "number,url,body,state",
+        "--limit",
+        "30",
+      ],
+      cwd,
+    );
+    if (res.status !== 0) return null;
+    try {
+      return JSON.parse(res.stdout) as Listed[];
+    } catch {
+      return null;
+    }
+  };
+  const issues = list(`${check} ${publicAlarmFingerprint(fingerprint)}`);
+  if (!issues) return null;
+  const hasMarker = (i: Listed) => [marker, ...legacyMarkers].some((m) => (i.body ?? "").includes(m));
+  let match = issues.find(hasMarker);
+  // A busca pela chave nova não acha a issue gravada com a chave antiga.
+  if (!match && legacyMarkers.length > 0) match = list(check)?.find(hasMarker);
   if (!match) return null;
   // `state` ausente (mock antigo/gh degradado) trata como OPEN — nunca
   // fabrica um "CLOSED" que dispararia reopen sem necessidade.
@@ -771,7 +800,7 @@ export function fetchAlarmIssueState(
   cwd: string,
   run: GhRunFn = defaultAlarmGhRun,
 ): "OPEN" | "CLOSED" | null {
-  const res = run(["issue", "view", String(issueNumber), "--json", "state"], cwd);
+  const res = maskingGhRun(run)(["issue", "view", String(issueNumber), "--json", "state"], cwd);
   if (res.status !== 0) return null;
   try {
     const parsed = JSON.parse(res.stdout) as { state?: string };
@@ -962,7 +991,7 @@ function reopenAlarmIssue(
   // Sem o achado atual no comentário, quem lê a reabertura vê o motivo
   // antigo (em #7478-#7481, a lacuna de 23/08-03/09) e diagnostica errado.
   const comment =
-    `Achado voltou a reproduzir (fingerprint \`${finding.fingerprint}\`) — ` +
+    `Achado voltou a reproduzir (fingerprint \`${publicAlarmFingerprint(finding.fingerprint)}\`) — ` +
     "reabrindo automaticamente em vez de tratar como registrado (#5978).\n\n" +
     `Achado atual (o corpo da issue pode ser de uma ocorrência anterior):\n\n${finding.body}`;
   const res = run(["issue", "reopen", String(issueNumber), "--comment", comment], cwd);
@@ -989,7 +1018,7 @@ function commentAlarmIssueUpdated(
   cwd: string,
   run: GhRunFn,
 ): AlarmIssueResult {
-  const comment = `Achado atualizado (fingerprint \`${finding.fingerprint}\`):\n\n${finding.body}`;
+  const comment = `Achado atualizado (fingerprint \`${publicAlarmFingerprint(finding.fingerprint)}\`):\n\n${finding.body}`;
   const res = run(["issue", "comment", String(issueNumber), "--body", comment], cwd);
   if (res.status !== 0) {
     return {
@@ -1069,8 +1098,9 @@ export function ensureAlarmIssue(
     | { issueNumber: number; url: string; closedAt?: string | null; contentSignature?: string; routingLabels?: string }
     | undefined,
   cwd: string,
-  run: GhRunFn = defaultAlarmGhRun,
+  rawRun: GhRunFn = defaultAlarmGhRun,
 ): AlarmIssueResult {
+  const run = maskingGhRun(rawRun);
   if (cachedEntry) {
     if (cachedEntry.closedAt) {
       return reopenAlarmIssue(cachedEntry.issueNumber, cachedEntry.url, finding, cwd, run);
@@ -1107,7 +1137,14 @@ export function ensureAlarmIssue(
   }
 
   const wantedRouting = routingLabelsFor(finding);
-  const existing = findExistingAlarmIssue(finding.check, finding.fingerprint, cwd, run, wantedRouting.length > 0);
+  const existing = findExistingAlarmIssue(
+    finding.check,
+    finding.fingerprint,
+    cwd,
+    rawRun,
+    wantedRouting.length > 0,
+    finding.legacyFingerprints,
+  );
   if (existing) {
     if (existing.state === "CLOSED") {
       return reopenAlarmIssue(existing.issueNumber, existing.url, finding, cwd, run);
@@ -1148,7 +1185,7 @@ export function commentAlarmIssueResolved(
   run: GhRunFn = defaultAlarmGhRun,
 ): boolean {
   const body = `Não reproduz mais desde ${resolvedAt.toISOString()}.`;
-  const res = run(["issue", "comment", String(issueNumber), "--body", body], cwd);
+  const res = maskingGhRun(run)(["issue", "comment", String(issueNumber), "--body", body], cwd);
   return res.status === 0;
 }
 
@@ -1174,7 +1211,7 @@ export function closeAlarmIssue(
   run: GhRunFn = defaultAlarmGhRun,
 ): boolean {
   const comment = `Fechada automaticamente: achado não reproduz há ${closeAfterRuns} execuções consecutivas.`;
-  const res = run(["issue", "close", String(issueNumber), "--comment", comment, "--reason", "not planned"], cwd);
+  const res = maskingGhRun(run)(["issue", "close", String(issueNumber), "--comment", comment, "--reason", "not planned"], cwd);
   return res.status === 0;
 }
 
@@ -1246,8 +1283,9 @@ export function closeSupersededAlarmIssues(
   const closed: number[] = [];
   const failed: number[] = [];
   for (const issue of issues) {
-    const fp = extractAlarmFingerprintForCheck(issue.body ?? "", check);
+    const fp = extractAlarmFingerprintForCheck(issue.body ?? "", maskEmailsForPublic(check));
     if (fp === null || fp === currentFingerprint) continue;
+    if (currentFingerprint !== null && fp === publicAlarmFingerprint(currentFingerprint)) continue;
     const comment =
       currentFingerprint === null
         ? "Fechada automaticamente: o alarme rodou e não encontrou nenhum achado (#10062)."
@@ -1265,6 +1303,28 @@ export type AlarmReconcileAction =
   | { kind: "comment_resolved"; key: string; issueNumber: number }
   | { kind: "advance_streak"; key: string }
   | { kind: "close"; key: string; issueNumber: number };
+
+/**
+ * Pura (#16358) — renomeia a entry de estado gravada com uma chave antiga
+ * (`legacyFingerprints`) para a chave atual do achado, para a troca de chave
+ * não ser lida como "um achado sumiu e outro nasceu".
+ */
+export function migrateLegacyStateKeys(pending: readonly AlarmFinding[], state: AlarmIssuesState): AlarmIssuesState {
+  let out = state;
+  for (const f of pending) {
+    const key = alarmIssueStateKey(f.check, f.fingerprint);
+    if (out[key]) continue;
+    for (const legacy of f.legacyFingerprints ?? []) {
+      const legacyKey = alarmIssueStateKey(f.check, legacy);
+      const entry = out[legacyKey];
+      if (!entry) continue;
+      const { [legacyKey]: _old, ...rest } = out;
+      out = { ...rest, [key]: entry };
+      break;
+    }
+  }
+  return out;
+}
 
 /**
  * Pura — decide as ações necessárias pra reconciliar `pending` (achados
@@ -1324,7 +1384,7 @@ export function planAlarmReconciliation(
     actions.push({ kind: "ensure", finding });
   }
 
-  for (const [key, entry] of Object.entries(state)) {
+  for (const [key, entry] of Object.entries(migrateLegacyStateKeys(activePending, state))) {
     if (allowlistedKeys.has(key)) continue;
     if (pendingKeys.has(key)) continue;
     if (entry.closedAt) continue;
@@ -1411,15 +1471,16 @@ export function applyAlarmReconciliation(
   const run = opts.run ?? defaultAlarmGhRun;
   const now = opts.now ?? new Date();
   const allowlist = opts.allowlist ?? [];
-  const nextState: AlarmIssuesState = { ...state };
+  const migrated = migrateLegacyStateKeys(pending, state);
+  const nextState: AlarmIssuesState = { ...migrated };
   const findingOutcomes: AlarmFindingOutcome[] = [];
 
-  const actions = planAlarmReconciliation(pending, state, opts.closeAfterRuns, allowlist, opts.isAbsenceUnmeasured);
+  const actions = planAlarmReconciliation(pending, migrated, opts.closeAfterRuns, allowlist, opts.isAbsenceUnmeasured);
 
   for (const action of actions) {
     if (action.kind === "ensure") {
       const key = alarmIssueStateKey(action.finding.check, action.finding.fingerprint);
-      const cachedEntry = state[key];
+      const cachedEntry = migrated[key];
       const result = ensureAlarmIssue(
         action.finding,
         cachedEntry

@@ -81,6 +81,57 @@ export function formatEditionDate(edition: string): string {
 
 // ── HTML escape (#1083) ──────────────────────────────────────────────────────
 
+/**
+ * #16369: JSON para interpolar dentro de `<script>`. `JSON.stringify` não
+ * escapa `<`, `>` nem `&`, então uma string do valor podia fechar o bloco.
+ * Todo JSON em `<script>` deste Worker passa por aqui
+ * (lint em test/poll-json-for-script-16369.test.ts). O resultado continua
+ * sendo JSON/JS válido, com o mesmo valor.
+ */
+export function jsonForScript(value: unknown): string {
+  return (JSON.stringify(value) ?? "null").replace(
+    /[<>&\u2028\u2029]/g,
+    (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
+}
+
+/**
+ * #16370: página com um botão, para rotas que só gravam por POST. O link antigo
+ * (GET) abre esta página; nada muda até a pessoa clicar.
+ */
+export function renderPostButtonPage(opts: {
+  title: string;
+  message: string;
+  action: string;
+  hidden?: Array<[string, string]>;
+  button: string;
+}): Response {
+  const inputs = (opts.hidden ?? [])
+    .map(([name, value]) => `<input type="hidden" name="${htmlEscape(name)}" value="${htmlEscape(value)}">`)
+    .join("");
+  const html = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${htmlEscape(opts.title)}</title>
+<style>
+  body { font-family: ${DS_FONTS.sans}; font-size: 17px; max-width: 480px; margin: 60px auto; padding: 0 20px; text-align: center; color: ${DS_COLORS.ink}; background: ${DS_COLORS.paper}; }
+  p.msg { font-family: ${DS_FONTS.serif}; font-size: 1.2rem; line-height: 1.5; margin: 20px 0; }
+  button { padding: 12px 20px; background: ${DS_COLORS.ink}; color: ${DS_COLORS.paper}; border: none; border-radius: 4px; font-weight: 600; cursor: pointer; font-size: 1rem; font-family: ${DS_FONTS.sans}; }
+</style>
+</head>
+<body>
+<p class="msg">${htmlEscape(opts.message)}</p>
+<form method="POST" action="${htmlEscape(opts.action)}">${inputs}<button type="submit">${htmlEscape(opts.button)}</button></form>
+</body>
+</html>`;
+  return new Response(html, {
+    headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
 /** Escape HTML attribute/text — previne XSS quando valores user-controlled
  * (ex: email do subscriber) são interpolados no votePageHtml form. */
 export function htmlEscape(s: string): string {
@@ -1141,7 +1192,7 @@ export function renderNicknameFormHtml(
   return `<div class="nick-box">
   <p class="nick-title">Entre no ranking ${leaderboardPeriodWord}</p>
   <p class="nick-explain">Sem apelido você aparece como <code>${htmlEscape(maskEmail(nicknameForm.email))}</code> no ranking público.</p>
-  <form action="/set-name" method="GET" class="nick-form">
+  <form action="/set-name" method="POST" class="nick-form">
     <input type="hidden" name="email" value="${htmlEscape(nicknameForm.email)}">
     <input type="hidden" name="sig" value="${htmlEscape(nicknameForm.sig)}">
     ${brandHiddenInput(brand)}${signupPlacementHiddenInput(signupPlacement)}
@@ -1196,7 +1247,7 @@ export function renderSubscribeBoxHtml(
   <p class="nick-kicker">Você está no ranking como ${htmlEscape(box.nickname)}.</p>
   <p class="nick-title">Assine a ${applyBrandWordmark("diar.ia.br")}, de graça</p>
   <p class="nick-explain">Newsletter diária com as novidades de IA e como usar melhor as IAs — 5 minutos, de segunda a sexta. O par de imagens do "É IA?" vai junto, todo dia.</p>
-  <form action="/set-name" method="GET" class="nick-sub-form">
+  <form action="/set-name" method="POST" class="nick-sub-form">
     <input type="hidden" name="email" value="${htmlEscape(box.email)}">
     <input type="hidden" name="sig" value="${htmlEscape(box.sig)}">
     <input type="hidden" name="name" value="${htmlEscape(box.nickname)}">

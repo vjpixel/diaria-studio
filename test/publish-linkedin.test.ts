@@ -74,18 +74,19 @@ describe("postToMakeWebhook (#528)", () => {
   beforeEach(()=>{saved=globalThis.fetch;});
   afterEach(()=>{globalThis.fetch=saved;});
 
-  it("retry: 500 na 1a tentativa 200 na 2a", async()=>{
-    let n=0;
-    globalThis.fetch=async(_u:string|URL|Request,_o?:RequestInit)=>{n++;if(n===1)return new Response("E",{status:500});return new Response(JSON.stringify({accepted:true,request_id:"r"}),{status:200,headers:{"Content-Type":"application/json"}});};
-    const r=await postToMakeWebhook(webhookUrl,payload,2);
-    assert.equal(n,2); assert.equal(r.accepted,true);
-  });
-
-  it("lanca apos 2 tentativas sempre 500", async()=>{
+  // #16427: 5xx depois do envio é desconhecido — nunca 2º POST.
+  it("5xx: 1 POST só, erro ambíguo (não repete)", async()=>{
     let n=0;
     globalThis.fetch=async(_u:string|URL|Request,_o?:RequestInit)=>{n++;return new Response("E",{status:503});};
-    await assert.rejects(()=>postToMakeWebhook(webhookUrl,payload,2),/Make webhook HTTP 503/);
-    assert.equal(n,2);
+    await assert.rejects(()=>postToMakeWebhook(webhookUrl,payload,2),/send_unknown.*HTTP 503/);
+    assert.equal(n,1);
+  });
+
+  it("retry: 429 (4xx explícito) na 1a tentativa, 200 na 2a", async()=>{
+    let n=0;
+    globalThis.fetch=async(_u:string|URL|Request,_o?:RequestInit)=>{n++;if(n===1)return new Response("E",{status:429});return new Response(JSON.stringify({accepted:true,request_id:"r"}),{status:200,headers:{"Content-Type":"application/json"}});};
+    const r=await postToMakeWebhook(webhookUrl,payload,2);
+    assert.equal(n,2); assert.equal(r.accepted,true);
   });
 
   it("retorna accepted:true body vazio HTTP 200", async()=>{

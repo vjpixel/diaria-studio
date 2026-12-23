@@ -175,7 +175,7 @@ describe("wiring em continuo-pr-review.sh", () => {
   const review = readFileSync(resolve(ROOT, "hermes/scripts/continuo-pr-review.sh"), "utf8");
   it("o resolvedor roda antes da listagem de PRs do laço de review", () => {
     const call = review.indexOf("npx tsx scripts/continuo-resolve-stuck-prs.ts");
-    const list = review.indexOf("PR_NUMBERS=$(gh pr list");
+    const list = review.indexOf("PR_NUMBERS=$(gh api");
     assert.ok(call > 0, "continuo-pr-review.sh não chama o resolvedor");
     assert.ok(call < list, "o resolvedor tem de rodar antes do laço (PR fechada não é revisada de novo)");
   });

@@ -162,8 +162,8 @@ describe("continuo-pr-review.sh — PRs do vjpixel/diaria-design (#10900)", { sk
   });
 
   it("a listagem do design usa o mesmo filtro --jq da do studio (bot/* fora)", () => {
-    const studio = /^PR_NUMBERS=\$\(gh pr list --state open --json number,headRefName \\\n\s+--jq '([^']+)'\)/m.exec(src);
-    const design = /DESIGN_PR_NUMBERS=\$\(GH_REPO="\$DESIGN_REPO" gh pr list --state open --json number,headRefName \\\n\s+--jq '([^']+)'/m.exec(src);
+    const studio = /^PR_NUMBERS=\$\(gh api --paginate '[^']+' \\\n\s+--jq '([^']+)'\)/m.exec(src);
+    const design = /DESIGN_PR_NUMBERS=\$\(GH_REPO="\$DESIGN_REPO" gh api --paginate '[^']+' \\\n\s+--jq '([^']+)'/m.exec(src);
     assert.ok(studio && design, "não encontrei as duas listagens");
     assert.equal(design[1], studio[1]);
   });

@@ -272,6 +272,7 @@ import {
 import { appendSocialPosts, readSocialPublished, rewriteSocialPosts, PostEntry } from "./lib/social-published-store.ts";
 import { decideResumeOrRetry, formatRetryOutsideDispatch, parseRetryIdList, retryIdsOutsideDispatch, type ResumeRetryDecision } from "./lib/social-retry.ts"; // #13076; #13089
 import { notifyEditor } from "./lib/editor-notify.ts";
+import { closeLinkedInDocumentFallbackAlarm } from "./lib/linkedin-document-alarm.ts"; // #16351
 import { isNodeTestContext } from "./lib/test-context-guard.ts";
 import {
   deleteFromWorkerQueue,
@@ -1163,8 +1164,17 @@ export async function main(
     facebookPagesConfig?: unknown;
     /** #12394 — alarme ao editor no fallback do documento do LinkedIn (teste); default: `notifyEditor`. */
     notify?: typeof notifyEditor;
+    /** #16351 — `gh` do fechamento do alarme do documento (teste); default: o real, nunca sob o test runner. */
+    alarmGhRun?: Parameters<typeof closeLinkedInDocumentFallbackAlarm>[1];
   } = {},
 ) {
+  // #16351 — posts do LinkedIn enfileirados nesta invocação (os 2 modos).
+  const documentTally: WeeklyDocumentTally = { document: 0, other: 0 };
+  const closeDocumentAlarm = () => {
+    if (documentTally.document > 0 && documentTally.other === 0) {
+      closeLinkedInDocumentFallbackAlarm(LINKEDIN_DOCUMENT_FALLBACK_CHECK, opts.alarmGhRun);
+    }
+  };
   const dataRoot = opts.dataRoot ?? resolve(ROOT, "data");
   const { flags, values } = parseArgs(argv);
   const saturday = values["saturday"];
@@ -1324,12 +1334,13 @@ export async function main(
     console.log(
       '[publish-weekly-social] --mode both — rodando "highlights" e "clicked" em sequência (falha em um não impede o outro).',
     );
-    const okHighlights = await runOneMode("highlights", saturday, flags, values, dataRoot, opts);
-    const okClicked = await runOneMode("clicked", saturday, flags, values, dataRoot, opts);
+    const okHighlights = await runOneMode("highlights", saturday, flags, values, dataRoot, opts, documentTally);
+    const okClicked = await runOneMode("clicked", saturday, flags, values, dataRoot, opts, documentTally);
     if (!okHighlights || !okClicked) {
       process.exit(1);
       return;
     }
+    closeDocumentAlarm();
     return;
   }
 
@@ -1357,10 +1368,18 @@ export async function main(
     if (!okImages) process.exit(1);
     return;
   }
-  const ok = await runOneMode(mode, saturday, flags, values, dataRoot, opts);
+  const ok = await runOneMode(mode, saturday, flags, values, dataRoot, opts, documentTally);
   if (!ok) {
     process.exit(1);
+    return;
   }
+  closeDocumentAlarm();
+}
+
+/** #16351 — desfecho dos posts do LinkedIn tentados: com o documento PDF ou não. */
+export interface WeeklyDocumentTally {
+  document: number;
+  other: number;
 }
 
 /**
@@ -1551,6 +1570,7 @@ async function runOneMode(
     facebookPagesConfig?: unknown;
     notify?: typeof notifyEditor;
   },
+  documentTally?: WeeklyDocumentTally,
 ): Promise<boolean> {
   const editionsRoot = resolve(ROOT, values["editions-root"] ?? "data/editions");
   const beehiivPostsDir = resolve(dataRoot, "beehiiv-cache/posts");
@@ -2781,6 +2801,10 @@ async function runOneMode(
           console.error(`FAILED linkedin/${destaqueKey}: ${e.message}`);
           tagAndAppend({ platform: "linkedin", destaque: destaqueKey, url: null, status: "failed", scheduled_at: null, reason: e.message });
         }
+      }
+      if (documentTally) {
+        if (response?.format === "document") documentTally.document++;
+        else documentTally.other++;
       }
       if (response) {
         console.log(

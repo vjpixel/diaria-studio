@@ -871,6 +871,14 @@ export function recastPreviewNotFound(c: FactClaim, previews: Set<number>): Fact
   return { ...c, verdict: "SOURCE_UNREACHABLE", note: c.note ? `${prefix} ${c.note}` : prefix };
 }
 
+/** #16428: saída do agente em que TODOS os claims foram descartados não é "nada a verificar". */
+function assertSomeClaimUsable(raw: unknown, result: FactCheckResult): void {
+  const sent = (raw as { claims: unknown[] }).claims.length;
+  if (sent > 0 && result.claims.length === 0) {
+    throw new Error(`nenhum dos ${sent} claim(s) tem text/verdict/destaque válidos — re-despachar o fact-checker`);
+  }
+}
+
 /**
  * Valida e normaliza o output do subagente fact-checker.
  * Garante que o JSON tem o schema esperado antes de gravar.
@@ -888,9 +896,12 @@ export function normalizeFactCheckResult(
     throw new Error("fact-checker output não é um objeto JSON");
   }
   const obj = raw as Record<string, unknown>;
+  // #16428: sem `claims` não houve checagem; zero claims aprovaria o texto.
+  if (!Array.isArray(obj.claims)) {
+    throw new Error("fact-checker output sem a lista `claims` — re-despachar o fact-checker");
+  }
 
-  const claims: FactClaim[] = Array.isArray(obj.claims)
-    ? (obj.claims as FactClaim[])
+  const claims: FactClaim[] = (obj.claims as FactClaim[])
         .filter(
           // destaque: validar que é um número finito, OU o literal "secondary"
           // (#8992 — claim de item fora de D1-D3) (#2468 finding 2 + code-review).
@@ -932,9 +943,7 @@ export function normalizeFactCheckResult(
         // #12540: claim conferido só contra o article.summary nunca sai verde.
         .map(downgradeSummaryOnlyClaim)
         // #12537: fonte principal só em prévia de paywall nunca dá NOT_FOUND.
-        .map((c) => recastPreviewNotFound(c, previews))
-    : [];
-
+        .map((c) => recastPreviewNotFound(c, previews));
   const summary: FactCheckSummary = {
     total: claims.length,
     sustained: claims.filter((c) => c.verdict === "SUSTAINED").length,
@@ -1152,6 +1161,7 @@ export function mergePartialIntoResult(
   const previous = normalizeFactCheckResult(JSON.parse(readFileSync(prevPath, "utf8")) as unknown, edition, { manifest });
   const rawPartial = JSON.parse(readFileSync(partialPath, "utf8")) as unknown;
   const partial = normalizeFactCheckResult(rawPartial, edition, { manifest });
+  assertSomeClaimUsable(rawPartial, partial);
   const problems = partialCoverageProblems(
     scope.units,
     (rawPartial as { units?: unknown } | null)?.units,
@@ -1475,8 +1485,15 @@ async function main(): Promise<number | void> {
         `  Fact-check incremental (#14035): rechecado ${inc.units.join(", ")}; reaproveitado ${inc.reused.join(", ") || "(nada)"}.`,
       );
     } else {
-      const raw = JSON.parse(readFileSync(inputPath, "utf8")) as unknown;
-      result = normalizeFactCheckResult(raw, edition, { manifest });
+      try {
+        const raw = JSON.parse(readFileSync(inputPath, "utf8")) as unknown;
+        result = normalizeFactCheckResult(raw, edition, { manifest });
+        assertSomeClaimUsable(raw, result);
+      } catch (e) {
+        // #16428: aviso visível no gate (stdout); exit 1 segue não bloqueante.
+        console.log(formatFactCheckUnavailableMessage(`${(e as Error).message} (${inputPath})`));
+        return 1;
+      }
     }
     // #11671: carimbo do conteúdo checado. Preservado se já existe (re-rodar
     // --check-blocking depois de editar o texto NÃO recarimba — senão a

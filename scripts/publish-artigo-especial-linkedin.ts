@@ -96,6 +96,7 @@ import {
   decideChannelAction,
   buildDoneChannelState,
   buildFailedChannelState,
+  buildSkippedChannelState,
   withChannelState,
   type ArtigoEspecialChannel,
 } from "./lib/artigo-especial-state.ts";
@@ -199,7 +200,9 @@ export function channelForStoredDestaque(destaque: string): ArtigoEspecialChanne
 /** Pura: deriva o `ChannelStatus` agregado (Passo 0) a partir do `PostEntry`
  *  que `dispatchEntry` gravou. `draft`/`scheduled` (qualquer rota que saiu
  *  sem lançar) → `done`; `failed` → `failed`. */
-export function deriveChannelStatusFromPostEntry(entry: PostEntry): "done" | "failed" {
+export function deriveChannelStatusFromPostEntry(entry: PostEntry): "done" | "failed" | "unknown" {
+  // #16427: envio não confirmado não é publicado nem falha a repetir sozinha.
+  if (entry.status === "send_unknown") return "unknown";
   return entry.status === "failed" ? "failed" : "done";
 }
 
@@ -415,10 +418,19 @@ export async function runArtigoEspecialLinkedinDispatch(
     }
 
     const attemptedAt = new Date().toISOString();
+    const derived = deriveChannelStatusFromPostEntry(entry);
+    // "unknown" grava `skipped` (terminal sem --force) com o motivo — #16427.
     const channelState =
-      deriveChannelStatusFromPostEntry(entry) === "done"
+      derived === "done"
         ? buildDoneChannelState(attemptedAt, null)
-        : buildFailedChannelState(attemptedAt, entry.reason ?? "dispatch falhou");
+        : derived === "unknown"
+          ? buildSkippedChannelState(attemptedAt, entry.reason ?? "send_unknown: envio não confirmado")
+          : buildFailedChannelState(attemptedAt, entry.reason ?? "dispatch falhou");
+    if (derived === "unknown") {
+      console.error(
+        `[${target}] envio NÃO confirmado (send_unknown): conferir o LinkedIn. Se o post não saiu, rodar com --force --only ${target}.`,
+      );
+    }
     state = withChannelState(state, channel, channelState);
     writeArtigoEspecialState(statePath, state);
   }
@@ -491,7 +503,7 @@ export async function runArtigoEspecialLinkedinDispatch(
     }
   }
 
-  const failedCount = results.filter((r) => r.entry?.status === "failed").length;
+  const failedCount = results.filter((r) => r.entry?.status === "failed" || r.entry?.status === "send_unknown").length;
   return { results, failedCount };
 }
 

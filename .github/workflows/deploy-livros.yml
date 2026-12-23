@@ -31,7 +31,8 @@ name: Deploy livros Worker
 # (`wrangler secret put INDEXNOW_KEY --name livros`) — sem ele, `GET
 # /{key}.txt` não existe (ver `workers/livros/src/index.ts`
 # `Env.INDEXNOW_KEY`) e o ping falharia na checagem do arquivo de chave; o
-# secret de REPO `INDEXNOW_KEY` (usado abaixo pro valor da chave em si) já
+# secret `INDEXNOW_KEY` do GitHub Actions (usado abaixo pro valor da chave em si;
+# de repo até o editor movê-lo para o environment `production`, #16375) já
 # existe desde #4909, mas isso não configura o Worker sozinho — são dois
 # provisionamentos distintos (ver PR body do #5703 pro estado confirmado).
 
@@ -65,10 +66,11 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    environment: production # #16375
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # #5703: precisa do commit ANTERIOR ao push localmente pra `git
           # diff --name-only ${{ github.event.before }} ${{ github.sha }}`
@@ -84,7 +86,7 @@ jobs:
           DEPLOY_REF: ${{ github.ref_name }}
         run: bash scripts/check-deploy-ref-contains-master.sh "$DEPLOY_REF"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
           cache: 'npm'

@@ -199,8 +199,8 @@ describe("loadState / saveState (scripts/apoios-diff-alarm.ts, I/O)", () => {
 });
 
 describe("maskEmailForIssue (#5339)", () => {
-  it("mantém só o 1º caractere do local-part + domínio completo", () => {
-    assert.equal(maskEmailForIssue("joao@example.com"), "j***@example.com");
+  it("mantém só o 1º caractere do local-part, sem domínio nem arroba (#16358)", () => {
+    assert.equal(maskEmailForIssue("joao@example.com"), "j***[e-mail]");
   });
 
   it("e-mail sem @ (malformado) — mascara tudo menos o 1º caractere, fail-soft", () => {

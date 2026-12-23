@@ -123,8 +123,9 @@ identidade PARALELA ao token anônimo em `/vote` (nunca substitui o guard
 ```bash
 cd workers/poll
 openssl rand -hex 32 | npx wrangler secret put COOKIE_HMAC_SECRET
-# opcional — pode reusar o MESMO valor do secret homônimo de workers/cursos
-# (mesma decisão de design; worker/domínio diferentes, não precisa ser único)
+# NUNCA reaproveitar o valor do secret homônimo de workers/cursos ou
+# workers/artigos (#16374): cada Worker tem o seu. A sessão dá pesos diferentes
+# em cada um. A assinatura também leva o nome do Worker (`sess:v2:`).
 npx wrangler kv namespace create SUBSCRIBERS_KV
 # colar o id retornado em workers/poll/wrangler.toml, seção [[kv_namespaces]]
 # a população é a MESMA de CURSOS_SUBSCRIBERS (assinante ativo da diar.ia.br) —

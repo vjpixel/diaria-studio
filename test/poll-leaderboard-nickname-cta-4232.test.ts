@@ -31,6 +31,7 @@ import {
   resolveLeaderboardNicknameForm,
 } from "../workers/poll/src/leaderboard-routes.ts";
 import { makeTrackedKv } from "./_helpers/make-tracked-kv.ts";
+import { signSetName } from "../workers/poll/src/setname-sig.ts";
 
 const SECRET = "poll-secret";
 
@@ -83,7 +84,7 @@ describe("votePageHtml — link 'Ver ranking' carrega email+sig quando falta nic
 describe("resolveLeaderboardNicknameForm (#4232)", () => {
   it("sig válida + votante sem nickname → retorna {email, sig}", async () => {
     const email = "reader@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     const env = makeEnv({ [`score:${email}`]: JSON.stringify({ total: 3, correct: 2, nickname: null }) });
     const url = new URL(`https://poll.example/leaderboard?email=${encodeURIComponent(email)}&sig=${sig}`);
     const result = await resolveLeaderboardNicknameForm(url, env, "diaria");
@@ -107,7 +108,7 @@ describe("resolveLeaderboardNicknameForm (#4232)", () => {
 
   it("votante JÁ tem nickname → null (não reabre o form indevidamente)", async () => {
     const email = "reader@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     const env = makeEnv({ [`score:${email}`]: JSON.stringify({ total: 3, correct: 2, nickname: "JaTemNick" }) });
     const url = new URL(`https://poll.example/leaderboard?email=${encodeURIComponent(email)}&sig=${sig}`);
     const result = await resolveLeaderboardNicknameForm(url, env, "diaria");
@@ -116,7 +117,7 @@ describe("resolveLeaderboardNicknameForm (#4232)", () => {
 
   it("email sem voto registrado (score:{email} ausente) → null", async () => {
     const email = "nunca-votou@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     const env = makeEnv();
     const url = new URL(`https://poll.example/leaderboard?email=${encodeURIComponent(email)}&sig=${sig}`);
     const result = await resolveLeaderboardNicknameForm(url, env, "diaria");
@@ -132,7 +133,7 @@ describe("resolveLeaderboardNicknameForm (#4232)", () => {
   // leaderboard-routes.ts).
   it("#4250: 1ª leitura vazia (race do fast-path em voo) + retry já resolvido → CTA aparece (não perde o form pra quem acabou de votar)", async () => {
     const email = "reader@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     let calls = 0;
     const env: Env = {
       POLL: {
@@ -157,7 +158,7 @@ describe("resolveLeaderboardNicknameForm (#4232)", () => {
 
   it("#4250: score continua ausente mesmo após o retry → null (fail-closed preservado, sem regressão no caminho sem voto de verdade)", async () => {
     const email = "nunca-votou-de-verdade@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     let calls = 0;
     const env: Env = {
       POLL: {
@@ -178,7 +179,7 @@ describe("resolveLeaderboardNicknameForm (#4232)", () => {
 
   it("#4250: score já presente na 1ª leitura → NUNCA dispara o retry (caminho comum sem atraso extra)", async () => {
     const email = "reader@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     let calls = 0;
     const env: Env = {
       POLL: {
@@ -199,7 +200,7 @@ describe("resolveLeaderboardNicknameForm (#4232)", () => {
 
   it("brand 'web' → sempre null, mesmo com sig válida (defesa em profundidade — escopo #4232)", async () => {
     const email = "reader@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "web", email, "proven");
     const env = makeEnv({ [`score:${email}`]: JSON.stringify({ total: 3, correct: 2, nickname: null }) });
     const url = new URL(`https://poll.example/leaderboard?email=${encodeURIComponent(email)}&sig=${sig}`);
     const result = await resolveLeaderboardNicknameForm(url, env, "web");
@@ -213,7 +214,7 @@ describe("resolveLeaderboardNicknameForm (#4232)", () => {
     // opcional/decorativo (achado do silent-failure-hunter no review
     // consolidado do PR). Fail-closed real: a exceção nunca escapa.
     const email = "reader@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     const env: Env = {
       POLL: { get: async () => { throw new Error("kv boom"); } } as unknown as Env["POLL"],
       POLL_SECRET: SECRET,
@@ -229,7 +230,7 @@ describe("resolveLeaderboardNicknameForm (#4232)", () => {
 describe("handleLeaderboardByMonth — renderiza nick-box com sig válida da query string (#4232)", () => {
   it("sig válida + sem nickname → nick-box renderiza com email/sig corretos nos hidden inputs", async () => {
     const email = "reader@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     const env = makeEnv({
       "score-by-month:2020-01:ana@x.com": JSON.stringify({ total: 5, correct: 4, nickname: "Ana" }),
       [`score:${email}`]: JSON.stringify({ total: 3, correct: 2, nickname: null }),
@@ -238,7 +239,7 @@ describe("handleLeaderboardByMonth — renderiza nick-box com sig válida da que
     const res = await handleLeaderboardByMonth("2020-01", env, "diaria", undefined, url);
     const html = await res.text();
     assert.match(html, /<div class="nick-box">/);
-    assert.match(html, /<form action="\/set-name" method="GET" class="nick-form">/);
+    assert.match(html, /<form action="\/set-name" method="POST" class="nick-form">/);
     assert.match(html, new RegExp(`name="email" value="${email.replace(".", "\\.")}"`));
     assert.match(html, new RegExp(`name="sig" value="${sig}"`));
     // #4232 (achado do review consolidado — code-reviewer): página com
@@ -273,7 +274,7 @@ describe("handleLeaderboardByMonth — renderiza nick-box com sig válida da que
 
   it("votante já com nickname (mesmo com sig válida) → nick-box NÃO renderiza", async () => {
     const email = "reader@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     const env = makeEnv({ [`score:${email}`]: JSON.stringify({ total: 3, correct: 2, nickname: "JaTemNick" }) });
     const url = new URL(`https://poll.example/leaderboard/2020-01?email=${encodeURIComponent(email)}&sig=${sig}`);
     const res = await handleLeaderboardByMonth("2020-01", env, "diaria", undefined, url);
@@ -283,7 +284,7 @@ describe("handleLeaderboardByMonth — renderiza nick-box com sig válida da que
 
   it("KV.get de score:{email} lança → página inteira ainda renderiza 200 (sem nick-box), NÃO propaga 500 (achado do review consolidado #4232)", async () => {
     const email = "reader@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     const trackedKv = makeTrackedKv({
       "score-by-month:2020-01:ana@x.com": JSON.stringify({ total: 5, correct: 4, nickname: "Ana" }),
     });
@@ -314,7 +315,7 @@ describe("handleLeaderboardByMonth — renderiza nick-box com sig válida da que
 describe("handleLeaderboardByYear — mesmo mecanismo, brand clarice (ranking anual, #4232)", () => {
   it("sig válida + sem nickname → nick-box renderiza no leaderboard anual, com hidden inputs corretos", async () => {
     const email = "reader@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const env = makeEnv({
       "score-by-month:2026-05:ana@x.com": JSON.stringify({ total: 5, correct: 4, nickname: "Ana" }),
       [`score:${email}`]: JSON.stringify({ total: 3, correct: 2, nickname: null }),
@@ -323,7 +324,7 @@ describe("handleLeaderboardByYear — mesmo mecanismo, brand clarice (ranking an
     const res = await handleLeaderboardByYear("2026", env, "clarice", url);
     const html = await res.text();
     assert.match(html, /<div class="nick-box">/);
-    assert.match(html, /<form action="\/set-name" method="GET" class="nick-form">/);
+    assert.match(html, /<form action="\/set-name" method="POST" class="nick-form">/);
     assert.match(html, new RegExp(`name="email" value="${email.replace(".", "\\.")}"`));
     assert.match(html, new RegExp(`name="sig" value="${sig}"`));
     // #4232 (achado do review consolidado — code-reviewer): página com
@@ -351,7 +352,7 @@ describe("handleLeaderboardByYear — mesmo mecanismo, brand clarice (ranking an
 
   it("votante já com nickname (mesmo com sig válida) → nick-box NÃO renderiza", async () => {
     const email = "reader@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const env = makeEnv({ [`score:${email}`]: JSON.stringify({ total: 3, correct: 2, nickname: "JaTemNick" }) });
     const url = new URL(`https://poll.example/leaderboard/2026?email=${encodeURIComponent(email)}&sig=${sig}`);
     const res = await handleLeaderboardByYear("2026", env, "clarice", url);
@@ -367,7 +368,7 @@ describe("handleLeaderboardByYear — mesmo mecanismo, brand clarice (ranking an
     // que se sustenta no handler INTEIRO, não só isolado (já coberto em
     // resolveLeaderboardNicknameForm acima).
     const email = "anon-token@web.local";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "web", email, "proven");
     const env = makeEnv({ [`score:${email}`]: JSON.stringify({ total: 3, correct: 2, nickname: null }) });
     const url = new URL(`https://poll.example/leaderboard/2026?email=${encodeURIComponent(email)}&sig=${sig}`);
     const res = await handleLeaderboardByYear("2026", env, "web", url);

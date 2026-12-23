@@ -54,8 +54,55 @@ export function stripWranglerNotice(stdout: string): string {
     .trim();
 }
 
-export function wranglerKvGet(key: string): string | null {
-  const r = spawnSync(
+/** Leitura do KV que FALHOU (auth, rede, 5xx, wrangler quebrado). Nunca é o
+ *  mesmo que "a chave não existe": quem ia gravar precisa parar (#16428). */
+export class KvReadError extends Error {
+  constructor(key: string, detail: string) {
+    super(
+      `leitura da chave "${key}" no KV do poll falhou (${detail}). Nada foi gravado. ` +
+        "Confira a rede e o CLOUDFLARE_API_TOKEN (ou `npx wrangler whoami`) e rode de novo.",
+    );
+    this.name = "KvReadError";
+  }
+}
+
+export interface KvGetOutput {
+  status: number | null;
+  stdout?: string | null;
+  stderr?: string | null;
+  error?: Error;
+}
+
+// eslint-disable-next-line no-control-regex
+const ANSI_RE = /\u001b\[[0-9;]*m/g;
+
+/**
+ * Pura (#16428): valor (`string`), chave ausente (`null`) ou erro (lança).
+ *
+ * Formato conferido com o wrangler 4.128.0 e 4.172.0 contra um servidor local: com
+ * `--remote`, chave que não existe sai com exit 1 e, no stderr,
+ * `Failed to fetch .../storage/kv/namespaces/{ns}/values/{key} - 404: Not Found`;
+ * 401 e 500 saem com o mesmo exit e a mesma frase, só o status muda.
+ * `Value not found` com exit 0 é a mensagem de ausência do modo local.
+ */
+export function interpretKvGet(key: string, r: KvGetOutput): string | null {
+  if (r.error) throw new KvReadError(key, r.error.message);
+  const cleaned = stripWranglerNotice(r.stdout ?? "");
+  if (r.status === 0) {
+    if (cleaned === "Value not found") return null;
+    // Exit 0 sem valor não prova ausência.
+    if (cleaned.length === 0) throw new KvReadError(key, "wrangler saiu 0 sem devolver valor");
+    return cleaned;
+  }
+  const output = `${r.stderr ?? ""}\n${r.stdout ?? ""}`.replace(ANSI_RE, "");
+  const escapedKey = encodeURIComponent(key).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (new RegExp(`/storage/kv/namespaces/[^/\\s]+/values/${escapedKey} - 404\\b`).test(output)) return null;
+  const errorLine = output.split(/\r?\n/).find((l) => l.includes("ERROR"))?.trim();
+  throw new KvReadError(key, `exit ${r.status}${errorLine ? `: ${errorLine.slice(0, 300)}` : ""}`);
+}
+
+function runKvGet(key: string): KvGetOutput {
+  return spawnSync(
     `npx wrangler kv key get "${key}" --namespace-id=${POLL_KV_NAMESPACE_ID} --remote`,
     {
       cwd: WORKER_DIR,
@@ -65,10 +112,11 @@ export function wranglerKvGet(key: string): string | null {
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
-  if (r.status !== 0 || !r.stdout) return null;
-  // #1703: descartar o banner de notice antes do parse downstream.
-  const cleaned = stripWranglerNotice(r.stdout);
-  return cleaned.length > 0 ? cleaned : null;
+}
+
+/** Valor da chave, `null` se ela não existe; falha de leitura lança `KvReadError`. */
+export function wranglerKvGet(key: string, exec: (key: string) => KvGetOutput = runKvGet): string | null {
+  return interpretKvGet(key, exec(key));
 }
 
 /**
@@ -139,36 +187,38 @@ export interface ReadValidEditionsResult {
 /**
  * Lê o set atual `valid_editions` do KV remoto.
  *
- * - `{ editions: [], read_failed: false }` → key não existe ou está vazia (fail-open Worker)
+ * - `{ editions: [], read_failed: false }` → key não existe (fail-open Worker)
  * - `{ editions: [...], read_failed: false }` → key tem array válido
- * - `{ editions: [], read_failed: true }` → wrangler falhou. Caller deve abortar, não escrever.
+ * - `{ editions: [], read_failed: true }` → leitura falhou ou o valor não é um
+ *   array JSON. Caller deve abortar, não escrever.
  */
-export function readValidEditions(): ReadValidEditionsResult {
-  const raw = wranglerKvGet("valid_editions");
-  if (raw === null) {
-    // wranglerKvGet retorna null se r.status !== 0 ou !r.stdout.
-    // Key vazia gera stdout vazio que também vira null. Como distinguir?
-    // wrangler retorna "Value not found" no stderr quando key não existe vs
-    // erro de auth/rede que retorna outro status. Pra simplificar, tratamos
-    // null como "ambíguo" — read_failed=true pra ser conservador.
-    // Trade-off: primeira execução em KV virgem reporta read_failed,
-    // editor precisa forçar via flag (ou rodar add-valid-edition.ts uma vez).
+export function readValidEditions(
+  get: (key: string) => string | null = wranglerKvGet,
+): ReadValidEditionsResult {
+  try {
+    return { editions: parseValidEditions(get("valid_editions")), read_failed: false };
+  } catch (e) {
+    console.warn(`[poll-kv] ${(e as Error).message}`);
     return { editions: [], read_failed: true };
   }
+}
+
+/** Pura (#16428): `null` (chave ausente) → `[]`; valor que não é array JSON lança. */
+export function parseValidEditions(raw: string | null): string[] {
+  if (raw === null) return [];
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return {
-        editions: parsed.filter((x): x is string => typeof x === "string"),
-        read_failed: false,
-      };
-    }
-    console.warn(`[poll-kv] valid_editions not array: ${typeof parsed}`);
-    return { editions: [], read_failed: false }; // key existe mas com shape ruim — tratamos como vazia
+    parsed = JSON.parse(raw);
   } catch {
-    console.warn(`[poll-kv] valid_editions corrupted JSON: ${raw.slice(0, 100)}`);
-    return { editions: [], read_failed: false }; // key existe mas JSON quebrado — tratamos como vazia
+    parsed = undefined;
   }
+  if (!Array.isArray(parsed)) {
+    throw new Error(
+      `valid_editions no KV não é um array JSON (começa com ${JSON.stringify(raw.slice(0, 80))}). ` +
+        "Nada foi gravado. Confira o valor e regrave a lista com scripts/poll-kv-put.ts.",
+    );
+  }
+  return parsed.filter((x): x is string => typeof x === "string");
 }
 
 /**

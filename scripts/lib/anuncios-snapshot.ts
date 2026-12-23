@@ -75,9 +75,16 @@ export interface HotmartDados {
   linhas: HotmartLinha[];
 }
 
+/** A linha é do form e da turma que o produto conta? @pure */
+export function linhaDoKit(linha: KitLinha, kit: { formId: number; turma?: string }): boolean {
+  return linha.formId === kit.formId && linha.turma === kit.turma;
+}
+
 /** Inscrições por formulário e dia, já sem a equipe (#15446: por origem). */
 export interface KitLinha {
   formId: number;
+  /** Turma contada (#16356); ausente = o form inteiro. */
+  turma?: string;
   dia: string;
   /** Só as inscrições com origem de anúncio da Meta (o resultado que entra no custo). */
   inscricoes: number;
@@ -241,7 +248,8 @@ function parseHotmartLinha(x: unknown): HotmartLinha | null {
 
 function parseKitLinha(x: unknown): KitLinha | null {
   if (!isObj(x) || !isNum(x.formId) || !isDia(x.dia) || !isNum(x.inscricoes) || !isNum(x.organicas)) return null;
-  return { formId: x.formId, dia: x.dia, inscricoes: x.inscricoes, organicas: x.organicas };
+  const turma = typeof x.turma === "string" && x.turma !== "" ? { turma: x.turma } : {};
+  return { formId: x.formId, ...turma, dia: x.dia, inscricoes: x.inscricoes, organicas: x.organicas };
 }
 
 function parseLinhas<L>(v: unknown, parse: (x: unknown) => L | null): L[] | null {

@@ -75,6 +75,42 @@ export function isAlarmingDocumentFallback(reason: string | undefined): boolean 
   return typeof reason === "string" && /^(pdf_failed|document_rejected)(:|$)/.test(reason);
 }
 
+/** Entry de post no que a decisão de fechar o alarme precisa ler. */
+export interface DocumentPublicationEntry {
+  platform: string;
+  destaque: string;
+  subtype?: string;
+  status: string;
+  [key: string]: unknown;
+}
+
+/**
+ * Pure (#16351): `true` só quando TODOS os posts esperados da diária têm o
+ * documento PDF aceito, e ao menos um deles saiu nesta rodada. Publicação
+ * parcial (post faltando, em outro formato, falho ou de desfecho
+ * desconhecido) nunca conta. `reused` são as entries que a rodada só releu do
+ * store (retomada).
+ */
+export function allDailyDocumentsPublished(
+  results: readonly DocumentPublicationEntry[],
+  expected: readonly string[],
+  reused: ReadonlySet<DocumentPublicationEntry>,
+): boolean {
+  if (expected.length === 0) return false;
+  let fresh = false;
+  for (const id of expected) {
+    const mains = results.filter(
+      (r) => r.platform === "linkedin" && r.destaque === id && (r.subtype ?? "main") === "main",
+    );
+    if (mains.length !== 1) return false;
+    const post = mains[0];
+    if (!["draft", "scheduled", "published"].includes(post.status)) return false;
+    if (post.format !== "document" || post.fallback_used) return false;
+    if (!reused.has(post)) fresh = true;
+  }
+  return fresh;
+}
+
 /** Remove negrito markdown (`**`, `__`) e espaços duplicados. */
 function plainTitle(raw: string): string {
   return raw.replace(/\*\*|__/g, "").replace(/\s+/g, " ").trim();

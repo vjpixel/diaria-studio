@@ -23,7 +23,8 @@
  *      hora — cria um token de confirmação (`createPendingMerge`, UUID via
  *      `crypto.randomUUID()`, TTL 24h) e manda um e-mail transacional via
  *      Brevo (`sendMagicLinkEmail`) com o link `/confirm-merge?token=...`.
- *   3. `GET /confirm-merge` (`handleConfirmMerge`) valida o token (existe,
+ *   3. `GET /confirm-merge` mostra um botão e não consome nada (#16370);
+ *      o `POST` (`handleConfirmMerge`) valida o token (existe,
  *      não expirado — TTL do KV — , one-time-use via delete-on-read) e SÓ
  *      ENTÃO chama `performIdentifyMerge` (identify.ts) — a MESMA função
  *      usada pelo caminho sem-conflito, nunca duplicada.
@@ -39,9 +40,9 @@
  *     TTL 24h via `expirationTtl` do KV, one-time-use (delete imediato na
  *     leitura — replay do MESMO link sempre falha após o 1º uso, mesmo
  *     antes do TTL expirar).
- *   - Rate-limit por PAR (anonEmail atual, email alvo) — `checkMagicLinkSendRateLimit`
- *     — evita disparo em massa de e-mails de confirmação pra endereços
- *     arbitrários a partir de um único token anônimo. `hasPendingMerge`
+ *   - Teto por DESTINATÁRIO e global diário (#16370) —
+ *     `checkMagicLinkSendRateLimit` — trocar o `anonEmail` não abre balde novo.
+ *     `hasPendingMerge`
  *     evita reenvio duplicado enquanto o link anterior ainda está vivo
  *     (crítico pro `sync()` silencioso não gerar 1 e-mail por rodada
  *     jogada).
@@ -74,10 +75,10 @@
  * nunca no top-level de nenhum dos dois módulos.
  */
 import type { Env } from "./index";
-import { htmlEscape, safeParseKv } from "./lib";
+import { htmlEscape, safeParseKv, renderPostButtonPage } from "./lib";
 import { DS_COLORS, DS_FONTS } from "./ds-tokens.generated";
 import { performIdentifyMerge, type IdentifyMergeInput } from "./identify";
-import { buildSetCookieHeader } from "../../../scripts/lib/shared/session-cookie.ts";
+import { buildSetCookieHeader, parseCookieHeader } from "../../../scripts/lib/shared/session-cookie.ts";
 // #14138: sessão `confirmed` no navegador que CLICOU no link — emitida por
 // web-gate.ts (único módulo que chama `issueWebSessionCookie`, guard do
 // #6293). Ciclo de import seguro: só usado em request-time.
@@ -91,9 +92,21 @@ import { resolveSubscribeUtm, subscribeViaConfiguredBackend, JOGAR_IDENTIFY_MAGI
 /** TTL do token de confirmação — 24h (item 2 da issue). */
 export const MAGIC_LINK_TTL_SEC = 60 * 60 * 24;
 
-/** Teto de e-mails de confirmação por par (anonEmail atual, email alvo) por janela (item 5). */
+/** Teto de e-mails de confirmação por DESTINATÁRIO por janela (#16370: era por
+ * par, e o anonEmail é escolhido por quem pede). */
 export const MAGIC_LINK_SEND_RATE_LIMIT = 3;
 export const MAGIC_LINK_SEND_RATE_WINDOW_SEC = 60 * 60 * 24; // 24h
+
+/**
+ * #16370: teto de e-mails de confirmação por dia (UTC), somando todos os
+ * destinatários. O link só sai no jogo web, quando o e-mail digitado já tem
+ * ranking; o voto pelo e-mail da edição não passa por aqui, então o pico da
+ * manhã não consome este teto. A amostra de log do Worker disponível
+ * (23 a 26/08/2026) não tem nenhuma chamada a `/jogar/identify`. 50 deixa
+ * folga grande sobre isso e fica bem abaixo dos 300/dia do plano grátis da
+ * Brevo.
+ */
+export const MAGIC_LINK_GLOBAL_DAILY_LIMIT = 50;
 
 /** Forma genérica de UUID (v1-v5) — token gerado por `crypto.randomUUID()`
  * (sempre v4, mas o validador aceita a forma genérica por robustez, mesma
@@ -120,8 +133,10 @@ function identifyLinkedKey(email: string, anonEmail: string): string {
   return `identify-linked:${email}:${anonEmail}`;
 }
 
-function magicLinkSendRateKey(anonEmail: string, email: string): string {
-  return `rl:magiclink:${anonEmail}:${email}`;
+async function magicLinkRecipientKey(email: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(email.trim().toLowerCase()));
+  const hex = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `rl:magiclink:to:${hex}`;
 }
 
 /**
@@ -245,27 +260,32 @@ export interface MagicLinkRateLimitResult {
 }
 
 /**
- * #3996 (item 5): rate-limit de ENVIO por par (anonEmail atual, email alvo)
- * — independente do rate-limit geral de `/jogar/identify` (`checkIdentifyRateLimit`,
- * identify.ts, por IP). Este é mais estrito e por PAR: mesmo um IP dentro do
- * teto geral não pode martelar e-mails de confirmação pro MESMO alvo
- * repetidamente. `hasPendingMerge` (abaixo) já intercepta a maioria dos
- * reenvios (link ainda vivo) antes de chegar aqui — este teto é defesa em
- * profundidade pro caso do link anterior ter expirado/sido consumido e um
- * novo ciclo de tentativas começar.
+ * #3996 (item 5), #16370: teto de ENVIO por destinatário (hash do e-mail) e
+ * teto global diário. Independente do rate-limit por IP de `/jogar/identify`.
+ * Contador em KV (não atômico): rajada simultânea pode passar um pouco.
  */
 export async function checkMagicLinkSendRateLimit(
   kv: KVNamespace,
-  anonEmail: string,
   email: string,
   limit: number = MAGIC_LINK_SEND_RATE_LIMIT,
   windowSec: number = MAGIC_LINK_SEND_RATE_WINDOW_SEC,
+  globalLimit: number = MAGIC_LINK_GLOBAL_DAILY_LIMIT,
+  now: number = Date.now(),
 ): Promise<MagicLinkRateLimitResult> {
-  const key = magicLinkSendRateKey(anonEmail, email);
-  const raw = await kv.get(key);
+  const key = await magicLinkRecipientKey(email);
+  const globalKey = `rl:magiclink:global:${new Date(now).toISOString().slice(0, 10)}`;
+  const [raw, globalRaw] = await Promise.all([kv.get(key), kv.get(globalKey)]);
   const count = raw ? parseInt(raw, 10) || 0 : 0;
+  const globalCount = globalRaw ? parseInt(globalRaw, 10) || 0 : 0;
   if (count >= limit) return { allowed: false, count };
-  await kv.put(key, String(count + 1), { expirationTtl: windowSec });
+  if (globalCount >= globalLimit) {
+    console.error(JSON.stringify({ event: "magiclink_global_limit_reached", limit: globalLimit }));
+    return { allowed: false, count };
+  }
+  await Promise.all([
+    kv.put(key, String(count + 1), { expirationTtl: windowSec }),
+    kv.put(globalKey, String(globalCount + 1), { expirationTtl: MAGIC_LINK_SEND_RATE_WINDOW_SEC }),
+  ]);
   return { allowed: true, count: count + 1 };
 }
 
@@ -395,8 +415,8 @@ export function buildConfirmMergeUrl(requestUrl: string, token: string): string 
   return url.toString();
 }
 
+/** #16370: sem `name`; o e-mail não leva texto escolhido por quem pede. */
 export interface MagicLinkEmailInput {
-  name: string;
   email: string;
   confirmUrl: string;
 }
@@ -444,13 +464,12 @@ export async function sendMagicLinkEmail(
   if (!apiKey || !senderEmail) return { ok: false, status: 503, reason: "not_configured" };
 
   const senderName = env.BREVO_SENDER_NAME || "diar.ia.br — É IA?";
-  const greeting = input.name.trim() ? `Oi, ${htmlEscape(input.name.trim())}!` : "Oi!";
   const safeUrl = htmlEscape(input.confirmUrl);
   const body = {
     sender: { email: senderEmail, name: senderName },
-    to: [{ email: input.email, ...(input.name.trim() ? { name: input.name.trim() } : {}) }],
+    to: [{ email: input.email }],
     subject: "Confirme a migração do seu histórico no É IA?",
-    htmlContent: `<p>${greeting}</p><p>Detectamos que este e-mail já tem histórico no ranking do <strong>É IA?</strong>. Pra migrar o que você acabou de jogar neste navegador pro mesmo ranking, confirme clicando no link abaixo (vale por 24h):</p><p><a href="${safeUrl}">${safeUrl}</a></p><p>Se você não pediu isso, ignore este e-mail — nada muda no seu ranking.</p>`,
+    htmlContent: `<p>Oi!</p><p>Detectamos que este e-mail já tem histórico no ranking do <strong>É IA?</strong>. Pra migrar o que você acabou de jogar neste navegador pro mesmo ranking, confirme clicando no link abaixo (vale por 24h):</p><p><a href="${safeUrl}">${safeUrl}</a></p><p>Se você não pediu isso, ignore este e-mail — nada muda no seu ranking.</p>`,
   };
 
   let res: Response;
@@ -506,7 +525,31 @@ export function confirmMergeHtmlResponse(ok: boolean, message: string, setCookie
 }
 
 /**
- * Handler `GET /confirm-merge?token=...&brand=web` (#3996). Fluxo: valida a
+ * #16370: `GET /confirm-merge` só mostra o botão; não lê para consumir nem
+ * grava. Links já enviados (mesma URL) caem aqui e seguem valendo.
+ */
+export async function handleConfirmMergePage(url: URL, bEnv: Env, request?: Request): Promise<Response> {
+  const token = (url.searchParams.get("token") ?? "").trim();
+  if (!token || !isValidMagicLinkToken(token)) {
+    return confirmMergeHtmlResponse(false, "Link inválido.");
+  }
+  const raw = await bEnv.POLL.get(pendingMergeKey(token));
+  if (!raw) return confirmMergeHtmlResponse(false, "Link inválido, expirado ou já usado.");
+  const pending = safeParseKv<PendingMerge>(raw, "magiclink_page_parse_error", "pending-merge");
+  const nonce = parseCookieHeader(request?.headers.get("Cookie") ?? null, POSSESSION_NONCE_COOKIE);
+  const otherBrowser = !!pending?.deviceNonce && pending.deviceNonce !== nonce;
+  return renderPostButtonPage({
+    title: "É IA? — confirmação de ranking",
+    message:
+      "Confirme só se foi você que pediu para entrar no ranking com este e-mail." +
+      (otherBrowser ? " O pedido foi feito em outro navegador, e confirmar libera também aquele." : ""),
+    action: `/confirm-merge?token=${encodeURIComponent(token)}&brand=web`,
+    button: "Confirmar",
+  });
+}
+
+/**
+ * Handler `POST /confirm-merge?token=...&brand=web` (#3996). Fluxo: valida a
  * FORMA do token (UUID, antes de qualquer leitura de KV) → consome
  * (`consumePendingMerge` — one-time-use) → `performIdentifyMerge` (MESMA
  * função de identify.ts, nunca duplicada) → HTML de sucesso.

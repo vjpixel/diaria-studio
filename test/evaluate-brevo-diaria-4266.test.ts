@@ -871,12 +871,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     }
   });
 
-  it("beehiivStatus active E userUnsubscription genuína simultâneos → active vence, NUNCA unsubscribedNative (ordem de prioridade #4630)", async () => {
-    // Beehiiv já mostra active E a Brevo tem um userUnsubscription genuíno pro
-    // mesmo contato — cenário deliberadamente ambíguo pra travar a ORDEM de
-    // checagem que o cabeçalho do módulo declara: "1. Status Beehiiv atual...
-    // se já active, trata como auto-confirmação... NUNCA reverte um
-    // assinante já confirmado. 2. Só se não-active: userUnsubscription".
+  it("#16421: beehiivStatus active E userUnsubscription genuína → descadastro vence, nunca self-confirm (a #4630 vale só pra admin/bounce)", async () => {
     globalThis.fetch = (async (url: string | URL) => {
       const u = String(url);
       if (u.includes("subscriptions/by_email/")) return jsonRes(200, { data: { status: "active" } });
@@ -902,8 +897,8 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
         listId: 7,
         log: () => {},
       });
-      assert.equal(result.selfConfirmed, 1, "Beehiiv já active vence — ordem de prioridade #4630, item 1 antes do item 2");
-      assert.equal(result.unsubscribedNative, 0, "NUNCA reverte um assinante já confirmado, mesmo com userUnsubscription genuína presente");
+      assert.equal(result.selfConfirmed, 0);
+      assert.equal(result.unsubscribedNative, 1);
       assert.equal(result.failed, 0);
     } finally {
       restore();

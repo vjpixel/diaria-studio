@@ -21,6 +21,8 @@ export const NARRATIVE_MAX_SLIDES = 10;
 export interface NarrativeScene {
   titulo: string;
   texto: string;
+  /** Quem aparece na cena, em inglês ("the WOMAN and the AUTOMATON"; "no character, only two hands"). */
+  elenco: string;
   /** Descrição da cena e da ação, em inglês, para o gerador. */
   cena: string;
 }
@@ -59,7 +61,7 @@ export function parseNarrativeSpec(raw: unknown): NarrativeSpec {
     errors.push(`cenas: ${cenas.length}; use de ${NARRATIVE_MIN_SLIDES - 1} a ${NARRATIVE_MAX_SLIDES - 1} (o convite é o último slide)`);
   }
   cenas.forEach((c, i) => {
-    for (const k of ["titulo", "texto", "cena"] as const) if (!nonEmpty(c?.[k])) errors.push(`cenas[${i + 1}].${k} vazio`);
+    for (const k of ["titulo", "texto", "elenco", "cena"] as const) if (!nonEmpty(c?.[k])) errors.push(`cenas[${i + 1}].${k} vazio`);
   });
   if (errors.length) throw new Error(`spec inválida:\n- ${errors.join("\n- ")}`);
   return s as NarrativeSpec;
@@ -72,8 +74,9 @@ export function buildStoryboardPrompt(spec: NarrativeSpec, scene: NarrativeScene
   return [
     "Use the built-in image generation tool exactly once. Produce ONE landscape 4:3 image, at the highest resolution available: a storyboard sprite sheet for a feature film animated entirely in hand-painted oil on canvas, in the manner of Van Gogh, thick directional impasto, realistic expressive faces. It is a 4x4 grid of 16 equal 4:3 panels, no gaps, no borders, no captions, read left to right, top to bottom. Fixed camera, same scale, setting, people and clothes in all panels. ONE continuous action that only moves forward in small even steps: nothing appears suddenly, nothing goes back.",
     `CHARACTERS${hasReference ? " (the attached image shows them exactly; keep their faces and clothes)" : ""}: ${spec.personagens}`,
+    `CAST OF THIS SCENE: ONLY ${scene.elenco}. Nobody else from CHARACTERS appears in any panel, not even in the background: that list${hasReference ? " and the attached image are" : " is"} a costume reference, not the cast of this scene.`,
     `SCENE AND ACTION: ${scene.cena}`,
-    `Panels 14, 15 and 16 hold the final pose. Keep important elements away from the panel edges. ${NEVER}`,
+    `The action is COMPLETE by panel 13. Panels 13, 14, 15 and 16 are the SAME still final pose: nothing moves any more. Leave clear space above the heads and at every edge: the outer 8% of each panel is cropped. ${NEVER}`,
   ].join("\n");
 }
 

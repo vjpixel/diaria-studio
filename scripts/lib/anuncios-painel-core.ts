@@ -15,7 +15,7 @@
  *     aparecem à parte (`ResumoProduto.formKit`), fora do custo.
  */
 import { campanhaDoProduto, type ProdutoAnuncio } from "./anuncios-produtos-config.ts";
-import type { AnunciosSnapshot, FonteAnuncios, SecaoSnapshot } from "./anuncios-snapshot.ts";
+import { linhaDoKit, type AnunciosSnapshot, type FonteAnuncios, type SecaoSnapshot } from "./anuncios-snapshot.ts";
 
 export type PeriodoId = "hoje" | "7d" | "30d" | "teste";
 
@@ -228,11 +228,10 @@ export function resultadosNoPeriodo(
   if (produto.kit) {
     const dados = snapshot.kit.dados;
     if (!dados) return null;
-    const formId = produto.kit.formId;
     let n = 0;
     let organicas = 0;
     for (const l of dados.linhas) {
-      if (l.formId !== formId || !dentro(l.dia, p)) continue;
+      if (!linhaDoKit(l, produto.kit) || !dentro(l.dia, p)) continue;
       n += l.inscricoes;
       organicas += l.organicas;
     }

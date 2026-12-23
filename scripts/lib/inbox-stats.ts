@@ -171,7 +171,9 @@ export function countSubmissionSources(
   return { editorEmails: emails.size, newsletterSenders: senders.size };
 }
 
-function readSubmissionBlocks(path: string): Array<{ from: string; iso: string; subject: string }> {
+function readSubmissionBlocks(path: string | readonly string[]): Array<{ from: string; iso: string; subject: string }> {
+  // #16428: várias partes do arquivamento do mesmo dia contam juntas.
+  if (typeof path !== "string") return path.flatMap((p) => readSubmissionBlocks(p));
   try {
     return readFileSync(path, "utf8").split(/^## /m).slice(1).map((segment) => ({
       iso: segment.split("\n")[0].trim(),
@@ -181,7 +183,7 @@ function readSubmissionBlocks(path: string): Array<{ from: string; iso: string; 
   } catch { return []; }
 }
 
-export function countEditorSubmissions(inboxArchivePath: string, editorEmail?: string): number {
+export function countEditorSubmissions(inboxArchivePath: string | readonly string[], editorEmail?: string): number {
   const counts = countSubmissionSources(readSubmissionBlocks(inboxArchivePath), [], editorEmail);
   return counts.editorEmails + counts.newsletterSenders;
 }
@@ -210,7 +212,7 @@ export function readSubmissionCountFromMarker(internalDir: string): number | nul
 }
 
 export function getTotalEditorSubmissions(
-  inboxArchivePath: string,
+  inboxArchivePath: string | readonly string[],
   internalDir: string,
   editorEmail?: string,
 ): number {

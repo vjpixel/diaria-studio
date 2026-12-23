@@ -81,6 +81,7 @@
  * store ausente, tag `envio-brevo` inexistente, registro de broadcasts
  * ilegível).
  */
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -915,7 +916,7 @@ async function main(): Promise<void> {
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
   const push = hasFlag(argv, "push");
-  const log = (msg: string) => process.stderr.write(`[sync-kit-sem-abertura-to-brevo] ${msg}\n`);
+  const log = (msg: string) => process.stderr.write(`[sync-kit-sem-abertura-to-brevo] ${maskForLog(msg)}\n`);
 
   let cfg: KitSemAberturaPlatformConfig;
   try {
@@ -1013,7 +1014,7 @@ async function main(): Promise<void> {
 
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
-    process.stderr.write(`[sync-kit-sem-abertura-to-brevo] erro fatal: ${(e as Error).message}\n`);
+    process.stderr.write(maskForLog(`[sync-kit-sem-abertura-to-brevo] erro fatal: ${(e as Error).message}\n`));
     process.exitCode = 1;
   });
 }

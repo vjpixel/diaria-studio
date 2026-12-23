@@ -35,9 +35,10 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { isValidMonthlyCycle, monthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { computeMonthlySendAt, resolveMonthlySendSchedule } from "./lib/mensal/monthly-send-schedule.ts";
@@ -92,6 +93,30 @@ export interface ProdutoBoxRecord {
 export function todayIsoBrt(now: Date = new Date()): string {
   const p = datePartsInTz(now, BRT_TIMEZONE);
   return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+}
+
+/**
+ * #16173: gravação atômica (temporário + rename) do draft, dos registros e do
+ * restauro: uma falha no meio (disco cheio, E/S) deixa o arquivo anterior
+ * inteiro, nunca cortado. O `rename` troca o inode, então o symlink é seguido
+ * (grava no alvo) e a permissão do arquivo anterior é reaplicada.
+ */
+function writeKeepingFile(path: string, data: string | Buffer): void {
+  let target = path;
+  let mode: number | undefined;
+  try {
+    target = realpathSync(path);
+    mode = statSync(target).mode & 0o777;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+  writeFileAtomic(target, data, { mode });
+  if (mode === undefined) return;
+  try {
+    chmodSync(target, mode); // a umask pode ter reduzido o mode do temporário
+  } catch {
+    // montagem sem chmod: o conteúdo já está gravado
+  }
 }
 
 const ACTION_LOG: Record<ProdutoBoxInsertAction, string> = {
@@ -173,7 +198,7 @@ export function runProdutoBox(o: RunProdutoBoxOptions): number {
   mkdirSync(internal, { recursive: true });
   const recordPath = join(internal, PRODUTO_BOX_RECORD);
   const recordText = JSON.stringify(record, null, 2) + "\n";
-  writeFileSync(recordPath, recordText, "utf8");
+  writeKeepingFile(recordPath, recordText);
   o.onWrite?.(recordPath, Buffer.from(recordText, "utf8"));
 
   const draftPath = join(o.monthlyDir, "draft.md");
@@ -183,7 +208,7 @@ export function runProdutoBox(o: RunProdutoBoxOptions): number {
   }
   const res = insertProdutoBox(readFileSync(draftPath, "utf8"), parsed.body, { force: o.force });
   if (res.changed) {
-    writeFileSync(draftPath, res.draft, "utf8");
+    writeKeepingFile(draftPath, res.draft);
     o.onWrite?.(draftPath, Buffer.from(res.draft, "utf8"));
     log(`[produto-box] draft.md: ${ACTION_LOG[res.action]}`);
   } else {
@@ -313,20 +338,18 @@ function restoreOwned(files: TrackedFile[], renderStartedMs: number | null): Res
     try {
       const now = readOrNull(f.path);
       if (sameBytes(now, f.snapshot)) continue; // nada a desfazer
-      let ours: boolean;
-      if (f.owner === "swap") {
-        if (f.owned === undefined || sameBytes(f.owned, f.snapshot)) continue; // a troca não mexeu: mudança é alheia, nada a desfazer
-        ours = sameBytes(now, f.owned);
-      } else {
-        if (renderStartedMs === null) continue; // o filho nunca rodou: mudança é alheia
-        ours = ownsChildWrite(f, renderStartedMs);
-      }
+      // #16173: difere do snapshot sem escrita conhecida da troca = não dá para
+      // dizer que é nosso: preserva e RELATA, nunca pula calado.
+      const ours =
+        f.owner === "swap"
+          ? f.owned !== undefined && !sameBytes(f.owned, f.snapshot) && sameBytes(now, f.owned)
+          : ownsChildWrite(f, renderStartedMs);
       if (!ours) {
         rep.preserved.push(f.label);
         continue;
       }
       if (f.snapshot === null) rmSync(f.path, { force: true });
-      else writeFileSync(f.path, f.snapshot);
+      else writeKeepingFile(f.path, f.snapshot);
       rep.restored.push(f.label);
     } catch (e) {
       rep.errors.push(`${f.path}: ${(e as Error).message}`);
@@ -412,12 +435,14 @@ const PRESERVED_HINT: Record<string, string> = {
 
 /** Texto do relatório depois de um rollback: o que voltou, o que ficou e o que conferir. */
 function rollbackNote(rep: RestoreReport, cycle: string, hints: Record<string, string> = PRESERVED_HINT): string {
-  if (rep.errors.length) {
-    return ` ATENCAO: o restauro de ${rep.errors.length} arquivo(s) FALHOU (${rep.errors.join("; ")}); conferir draft.md, _internal/${PRODUTO_BOX_RECORD} e _internal/${PREVIEW_HTML_FILE} de ${cycle} antes do envio.`;
-  }
-  if (rep.preserved.length === 0) return " Draft, registro e HTML voltaram ao estado anterior; o proximo envio tenta de novo.";
+  const failed = rep.errors.length
+    ? ` ATENCAO: o restauro de ${rep.errors.length} arquivo(s) FALHOU (${rep.errors.join("; ")}); conferir draft.md, _internal/${PRODUTO_BOX_RECORD} e _internal/${PREVIEW_HTML_FILE} de ${cycle} antes do envio.`
+    : "";
+  if (!failed && rep.preserved.length === 0) return " Draft, registro e HTML voltaram ao estado anterior; o proximo envio tenta de novo.";
+  // #16173: erro de restauro e arquivos preservados vão juntos.
+  const kept = rep.preserved.length ? ` ATENCAO: ${rep.preserved.map((l) => hints[l] ?? `${l} mudou depois da troca e NAO foi restaurado`).join("; ")}.` : "";
   const back = rep.restored.length ? ` Voltaram ao estado anterior: ${rep.restored.join(", ")}.` : "";
-  return ` ATENCAO: ${rep.preserved.map((l) => hints[l] ?? `${l} mudou depois da troca e NAO foi restaurado`).join("; ")}.${back} O proximo envio tenta de novo.`;
+  return `${failed}${kept}${back} O proximo envio tenta de novo.`;
 }
 
 /**
@@ -637,9 +662,9 @@ export function runSegundoBox(o: {
   }
   if (o.dryRun) return;
   mkdirSync(join(o.monthlyDir, "_internal"), { recursive: true });
-  writeFileSync(join(o.monthlyDir, "_internal", SEGUNDO_BOX_RECORD), segundoBoxRecordText(box), "utf8");
+  writeKeepingFile(join(o.monthlyDir, "_internal", SEGUNDO_BOX_RECORD), segundoBoxRecordText(box));
   if (current === null) {
-    writeFileSync(draftPath, putSegundoBox(draft, box.body)!, "utf8");
+    writeKeepingFile(draftPath, putSegundoBox(draft, box.body)!);
     log(`[segundo-box] draft.md: ${box.name} inserido entre USE MELHOR e RADAR`);
   }
 }
@@ -710,7 +735,7 @@ function swapStaleSegundoBox(cycle: string, onIsoDate: string, deps: RefreshProd
     ]);
     tracked = files;
     const write = (i: 0 | 1, text: string): void => {
-      writeFileSync(files[i].path, text, "utf8");
+      writeKeepingFile(files[i].path, text);
       files[i].owned = Buffer.from(text, "utf8");
     };
     write(0, segundoBoxRecordText(wanted));

@@ -139,6 +139,16 @@
  * de auto-confirmação logo abaixo quando a decisão cai pra baixo (nunca um
  * 2º GET pro mesmo contato no mesmo run).
  *
+ * ### #16421 — pedido de saída vence qualquer status
+ *
+ * `userUnsubscription` ou reclamação de spam (`statistics.complaints`) é a
+ * pessoa pedindo pra sair. Desde a #11225 o Passo 1 ESCREVE no Kit, e o
+ * status da Beehiiv é só arquivo (pode estar velho), então a ordem descrita
+ * na #4630 acima não se aplica a esses dois sinais: o contato sai da fila pelo
+ * caminho de saída da origem, sem consultar status e sem nenhuma escrita que
+ * crie, ative ou confirme no Kit. A #4630 segue valendo pra bloqueio
+ * administrativo e bounce.
+ *
  * ### #4633 — HTTP 404 na propagação pra Beehiiv é falha PERMANENTE
  *
  * Achado ao vivo (260804, `walterhaoliveira.rj@gmail.com`): quando não
@@ -1973,14 +1983,19 @@ export interface RunEvaluationParams {
  * `terca_campaign_id` de `_internal/brevo-diaria-published.json` de cada
  * edição (layouts flat e nested, `enumerateEditionDirs`). É o que separa a
  * terça da semanal dividida de um envio de terça qualquer (transição #10533,
- * `--fora-da-segunda`) no score semanal. Pasta ausente/ilegível ⇒ conjunto
- * vazio: nenhuma terça conta, a direção que não suprime ninguém antes da hora.
+ * `--fora-da-segunda`) no score semanal. Pasta ausente ou state ilegível ⇒
+ * aquela terça fora: nenhuma terça conta, a direção que não suprime ninguém antes da hora.
  */
 export function collectTercaCampaignIds(editionsDir: string, log: (m: string) => void = () => {}): Set<number> {
   const ids = new Set<number>();
   for (const dir of enumerateEditionDirs(editionsDir).values()) {
-    const id = readBrevoDiariaPublished(dir)?.terca_campaign_id;
-    if (typeof id === "number") ids.add(id);
+    try {
+      const id = readBrevoDiariaPublished(dir)?.terca_campaign_id;
+      if (typeof id === "number") ids.add(id);
+    } catch (e) {
+      // #16446: só informa o score; edição ilegível não conta (não suprime ninguém).
+      log(`AVISO (#16446): ${(e as Error).message}`);
+    }
   }
   log(`semanal dividida (#11420): ${ids.size} campanha(s) de terça registrada(s) contam como semanal do grupo terça.`);
   return ids;
@@ -2565,7 +2580,24 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           // novo na próxima rodada. Não passa pra auto-confirmação/score.
           continue;
         }
-        if (nativeState.emailBlacklisted && isKitSemAberturaOrigin) {
+        // #16421 — descadastro pela pessoa ou reclamação de spam é pedido de
+        // saída: entra no Passo 0 mesmo sem `emailBlacklisted`, sai pelo
+        // caminho de saída da origem e NUNCA segue pro Passo 1/2 (que criam,
+        // ativam ou marcam como confirmado no Kit), qualquer que seja o status
+        // na Beehiiv/Kit. A proteção do #4630 ("nunca reverter confirmado")
+        // vale só pra bloqueio administrativo e bounce.
+        const optedOut = nativeState.userUnsubscribed || nativeState.spamComplained === true;
+        const blocked = nativeState.emailBlacklisted || optedOut;
+        // #16421 — no kit-sem-abertura, pedido de saída sem `emailBlacklisted`
+        // só entra aqui se for posterior à movimentação (ou sem data): o
+        // anterior cairia no ramo do #10536, que tira a tag e devolve a pessoa
+        // aos envios do Kit.
+        const kitSemAberturaExit =
+          nativeState.emailBlacklisted ||
+          (optedOut &&
+            (nativeState.blacklist_event_undated === true ||
+              isKitSemAberturaBlacklistNew(nativeState.blacklist_event_latest_at, contact.added_at)));
+        if (kitSemAberturaExit && isKitSemAberturaOrigin) {
           // #10437 — nunca toca a Beehiiv. A saída vale nas DUAS bases: o
           // contato segue `active` no Kit (só fora do segmento da diária pela
           // tag), e outros broadcasts do Kit pra base inteira (anual,
@@ -2671,7 +2703,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           }
           continue;
         }
-        if (nativeState.emailBlacklisted && isKitOrigin) {
+        if (blocked && isKitOrigin) {
           // #6340 item 4 fix B — contato de origem Kit NUNCA consulta nem
           // escreve na Beehiiv, nem aqui nem em nenhum outro ramo deste
           // bloco: a checagem "já confirmado?" que decide se um
@@ -2684,7 +2716,9 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           // `"not-kit"` inalcançável aqui via narrowing de `isKitOrigin`
           // (`kitParseResult.kind !== "not-kit"`), então nem compila um
           // `case "not-kit"` (fix C).
-          switch (kitParseResult.kind) {
+          // #16421 — quem pediu pra sair sai sem consultar o Kit: o estado lá
+          // não muda a decisão.
+          if (!optedOut) switch (kitParseResult.kind) {
             case "kit-malformed":
               log(
                 `warn: ${contact.email} tem beehiiv_subscription_id de origem Kit malformado ` +
@@ -2751,7 +2785,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           // kitConfirmed === true cai direto pro bloco compartilhado de
           // auto-confirmação (Passo 1) abaixo — nunca reverte um contato já
           // ativo no Kit.
-        } else if (nativeState.emailBlacklisted) {
+        } else if (blocked && !isKitSemAberturaOrigin) {
           // #4630: `emailBlacklisted` sozinho mistura clique real de opt-out
           // (`userUnsubscription`) com qualquer ação admin-side/bounce
           // (`adminUnsubscription`) — e o bug original era nunca checar se a
@@ -2762,12 +2796,16 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           // genuíno (`userUnsubscribed`) e ruído admin/bounce. Só se aplica a
           // contato de origem Beehiiv (`!isKitOrigin` — ver o `if` gêmeo
           // acima, #6340 item 4 fix B).
-          beehiivSubscription = await fetchBeehiivSubscription(publicationId, beehiivApiKey, contact.email).catch((e) => {
-            log(`warn: falha ao checar status Beehiiv de ${contact.email}: ${(e as Error).message}`);
-            statusCheckFailed = true;
-            return undefined;
-          });
-          beehiivStatus = beehiivSubscription === undefined ? undefined : (beehiivSubscription?.status ?? null);
+          // #16421 — quem pediu pra sair não consulta o status: cai nas saídas
+          // abaixo mesmo com a Beehiiv (arquivo, pode estar velha) em `active`.
+          if (!optedOut) {
+            beehiivSubscription = await fetchBeehiivSubscription(publicationId, beehiivApiKey, contact.email).catch((e) => {
+              log(`warn: falha ao checar status Beehiiv de ${contact.email}: ${(e as Error).message}`);
+              statusCheckFailed = true;
+              return undefined;
+            });
+            beehiivStatus = beehiivSubscription === undefined ? undefined : (beehiivSubscription?.status ?? null);
+          }
           if (statusCheckFailed) {
             failed++;
             failedContacts.push({ email: contact.email, reason: "falha ao checar status Beehiiv (Passo 0)" });

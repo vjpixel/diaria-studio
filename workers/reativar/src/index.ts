@@ -69,10 +69,10 @@
  * dois caminhos diferente aqui). Riscos aceitos pelo editor: encaminhamento
  * e scanners de link.
  *
- * O que NÃO mudou nem no caminho Kit: continua sem KV/rate-limit por IP.
- * Chamadas em massa à URL ainda geram e-mails de confirmação não solicitados —
- * é abuso de envio, não mais ativação indevida. Se o volume aparecer, é aí
- * que o rate-limit entra.
+ * **#16372 — sem token válido** (`handleRequest`): o GET só mostra uma página
+ * com botão; o POST tem limite por IP e teto por hora, só age em contato da
+ * lista Pending da Brevo, e a resposta é a mesma (texto e tempo) em todos os
+ * casos, com o trabalho depois dela. Com token válido, o clique segue num passo.
  *
  * ## Verificação ao vivo (#4476 item 3) — CONFIRMADA em 260802
  *
@@ -144,8 +144,13 @@ import { resolveKitCreateState, vincularKitDoiForm, extrairSubscriberId, mensage
 import { verifyReativarToken } from "../../../scripts/lib/shared/reativar-token.ts"; // #8194
 import { REATIVAR_CONFIRMOU_VIA_VALUE } from "../../../scripts/lib/shared/reativar-confirmou-via.ts"; // #8438
 import { PAGE_URL as CONFIRMADO_PAGE_URL, VIA_BREVO } from "../../../scripts/lib/shared/confirmado-page.ts"; // #8539
+import { checkKvRateLimit, clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts"; // #16372
 
 export interface Env {
+  /** #16372: contadores de pedidos SEM token (por IP e por hora). Declarado no
+   * `wrangler.toml`. Ausente ou com erro, o caminho sem token fica fechado;
+   * o clique com token não usa. */
+  RATE_LIMIT?: KVNamespace;
   /** Secret — `wrangler secret put BEEHIIV_API_KEY`. Sem ela, 503 amigável. */
   BEEHIIV_API_KEY?: string;
   /** Secret — `wrangler secret put BEEHIIV_PUBLICATION_ID`. */
@@ -253,8 +258,6 @@ export interface Env {
   KIT_CONFIRMOU_VIA_FIELD?: string;
 }
 
-const CORS_HEADERS = { "Access-Control-Allow-Origin": "*" } as const;
-
 /** Timeout explícito do fetch pra Beehiiv — mesmo racional de
  * `SUBSCRIBE_FETCH_TIMEOUT_MS` em `workers/poll/src/subscribe.ts` (#4438):
  * sem timeout, uma rede instável deixaria o `await` pendurado indefinidamente. */
@@ -354,7 +357,7 @@ export async function checkNativeUnsubscribePending(
     const body = (await res.json().catch(() => null)) as { emailBlacklisted?: boolean } | null;
     return body?.emailBlacklisted === true ? { status: "confirmed_pending" } : { status: "confirmed_not_pending" };
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_brevo_guard_failed", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_brevo_guard_failed", error: redactPii(String(e)) }));
     await incrementReativarAlarmCounter(env.REATIVAR_ALARM, REATIVAR_ALARM_COUNTER_KEYS.networkError);
     return { status: "unknown", reason: "network_error" }; // fail-open — ver cabeçalho do módulo
   }
@@ -474,7 +477,7 @@ export async function activateSubscription(
       try {
         body = (await getRes.json()) as { data?: { id?: string; status?: string } };
       } catch (e) {
-        console.error(JSON.stringify({ event: "reativar_response_parse_failed", step: "get", status: getRes.status, error: String(e) }));
+        console.error(JSON.stringify({ event: "reativar_response_parse_failed", step: "get", status: getRes.status, error: redactPii(String(e)) }));
         return { ok: false, status: 502, reason: "beehiiv_error" };
       }
       existing = body?.data?.id ? { id: body.data.id, status: body.data.status ?? "" } : null;
@@ -484,7 +487,7 @@ export async function activateSubscription(
       );
     }
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_fetch_failed", step: "get", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_fetch_failed", step: "get", error: redactPii(String(e)) }));
     return { ok: false, status: 502, reason: "beehiiv_error" };
   }
 
@@ -519,7 +522,7 @@ export async function activateSubscription(
         return { ok: false, status: delRes.status, reason: "beehiiv_error" };
       }
     } catch (e) {
-      console.error(JSON.stringify({ event: "reativar_fetch_failed", step: "delete", error: String(e) }));
+      console.error(JSON.stringify({ event: "reativar_fetch_failed", step: "delete", error: redactPii(String(e)) }));
       return { ok: false, status: 502, reason: "beehiiv_error" };
     }
   }
@@ -562,7 +565,7 @@ export async function activateSubscription(
       signal: AbortSignal.timeout(ACTIVATE_FETCH_TIMEOUT_MS),
     });
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_fetch_failed", step: "create", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_fetch_failed", step: "create", error: redactPii(String(e)) }));
     return { ok: false, status: 502, reason: "beehiiv_error" };
   }
   if (!res.ok) {
@@ -575,7 +578,7 @@ export async function activateSubscription(
     const body = (await res.json()) as { data?: { status?: string } };
     beehiivStatus = body.data?.status ?? null;
   } catch (e) {
-    console.warn(JSON.stringify({ event: "reativar_response_parse_failed", step: "create", status: res.status, error: String(e) }));
+    console.warn(JSON.stringify({ event: "reativar_response_parse_failed", step: "create", status: res.status, error: redactPii(String(e)) }));
   }
 
   // Estado transitório — 1 retry curto antes de aceitar como resultado final
@@ -599,7 +602,7 @@ export async function activateSubscription(
         console.warn(JSON.stringify({ event: "reativar_recheck_non_2xx", status: recheck.status }));
       }
     } catch (e) {
-      console.warn(JSON.stringify({ event: "reativar_recheck_failed", error: String(e) }));
+      console.warn(JSON.stringify({ event: "reativar_recheck_failed", error: redactPii(String(e)) }));
     }
   }
 
@@ -715,7 +718,7 @@ export async function activateSubscriptionKit(
       // nome errado) nos logs.
       const getBodyText = await getRes.text().catch(() => "<unreadable>");
       console.error(
-        JSON.stringify({ event: "reativar_kit_non_2xx", step: "get", status: getRes.status, body: getBodyText.slice(0, 500) }),
+        JSON.stringify({ event: "reativar_kit_non_2xx", step: "get", status: getRes.status, body: redactPii(getBodyText).slice(0, 500) }),
       );
       return { ok: false, status: getRes.status, reason: "beehiiv_error" };
     }
@@ -763,7 +766,7 @@ export async function activateSubscriptionKit(
       return { ok: true, status: 200, beehiivStatus: "active", alreadyActive: true };
     }
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "get", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "get", error: redactPii(String(e)) }));
     return { ok: false, status: 502, reason: "beehiiv_error" };
   }
 
@@ -881,7 +884,7 @@ export async function activateSubscriptionKit(
       signal: AbortSignal.timeout(ACTIVATE_FETCH_TIMEOUT_MS),
     });
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "create", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "create", error: redactPii(String(e)) }));
     return { ok: false, status: 502, reason: "beehiiv_error" };
   }
   if (!res.ok) {
@@ -889,7 +892,7 @@ export async function activateSubscriptionKit(
     // de só o status.
     const bodyText = await res.text().catch(() => "<unreadable>");
     console.error(
-      JSON.stringify({ event: "reativar_kit_non_2xx", step: "create", status: res.status, body: bodyText.slice(0, 500) }),
+      JSON.stringify({ event: "reativar_kit_non_2xx", step: "create", status: res.status, body: redactPii(bodyText).slice(0, 500) }),
     );
     return { ok: false, status: res.status, reason: "beehiiv_error" };
   }
@@ -908,7 +911,7 @@ export async function activateSubscriptionKit(
         referrer: `https://reativar.diar.ia.br/?utm_source=${encodeURIComponent(BREVO_DIARIA_REATIVAR_CLIQUE_UTM.source)}&utm_medium=${encodeURIComponent(BREVO_DIARIA_REATIVAR_CLIQUE_UTM.medium)}&utm_campaign=${encodeURIComponent(BREVO_DIARIA_REATIVAR_CLIQUE_UTM.campaign)}`,
         fetchImpl,
         timeoutMs: ACTIVATE_FETCH_TIMEOUT_MS,
-        log: (m) => console.error(JSON.stringify({ event: "reativar_kit_doi_link_failed", detail: m })),
+        log: (m) => console.error(JSON.stringify({ event: "reativar_kit_doi_link_failed", detail: redactPii(m) })),
       });
     } else {
       console.error(
@@ -961,7 +964,7 @@ export async function readKitSubscriberFields(
     if (!r.ok) {
       const t = await r.text().catch(() => "<unreadable>");
       console.error(
-        JSON.stringify({ event: "reativar_kit_non_2xx", step: "get_fields", status: r.status, body: t.slice(0, 300) }),
+        JSON.stringify({ event: "reativar_kit_non_2xx", step: "get_fields", status: r.status, body: redactPii(t).slice(0, 300) }),
       );
       return null;
     }
@@ -970,7 +973,7 @@ export async function readKitSubscriberFields(
     try {
       j = JSON.parse(text);
     } catch {
-      console.error(JSON.stringify({ event: "reativar_kit_origem_sem_fields", motivo: "json_invalido", body: text.slice(0, 300) }));
+      console.error(JSON.stringify({ event: "reativar_kit_origem_sem_fields", motivo: "json_invalido", body: redactPii(text).slice(0, 300) }));
       return null;
     }
     const f = j?.subscriber?.fields;
@@ -987,7 +990,7 @@ export async function readKitSubscriberFields(
     }
     return f;
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "get_fields", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "get_fields", error: redactPii(String(e)) }));
     return null;
   }
 }
@@ -1059,7 +1062,7 @@ async function promoteKitWithToken(
       });
       if (!link.ok) {
         const t = await link.text().catch(() => "<unreadable>");
-        console.error(JSON.stringify({ event: "reativar_kit_token_promote_failed", status: link.status, body: t.slice(0, 300) }));
+        console.error(JSON.stringify({ event: "reativar_kit_token_promote_failed", status: link.status, body: redactPii(t).slice(0, 300) }));
       }
       state = await readState();
     }
@@ -1077,14 +1080,14 @@ async function promoteKitWithToken(
         referrer: "https://reativar.diar.ia.br/?via=token-fallback",
         fetchImpl,
         timeoutMs: ACTIVATE_FETCH_TIMEOUT_MS,
-        log: (m) => console.error(JSON.stringify({ event: "reativar_kit_doi_link_failed", detail: m })),
+        log: (m) => console.error(JSON.stringify({ event: "reativar_kit_doi_link_failed", detail: redactPii(m) })),
       });
     } else if (state !== "active") {
       console.error(JSON.stringify({ event: "reativar_kit_token_nao_ativou", state }));
     }
     return { ok: true, status: 200, beehiivStatus: state };
   } catch (e) {
-    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "token_promote", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_kit_fetch_failed", step: "token_promote", error: redactPii(String(e)) }));
     return { ok: false, status: 502, reason: "beehiiv_error" };
   }
 }
@@ -1100,6 +1103,7 @@ body{font-family:system-ui,-apple-system,sans-serif;max-width:480px;margin:80px 
 h1{font-size:1.4rem;margin-bottom:0.5rem}
 p{color:#555;line-height:1.5}
 a{color:#0a5}
+button{font:inherit;padding:12px 24px;border:0;border-radius:6px;background:#00A0A0;color:#fff;cursor:pointer}
 </style></head>
 <body>${body}</body></html>`;
 }
@@ -1235,7 +1239,7 @@ export async function unlinkReativarFromBrevoList(
     // Falha REAL da Brevo (HTTP não-2xx ou exceção de rede) — console.error,
     // mesmo padrão de `reativar_beehiiv_non_2xx`/`reativar_fetch_failed`
     // acima. NUNCA propaga: a ativação Beehiiv já aconteceu e não é revertida.
-    console.error(JSON.stringify({ event: "reativar_brevo_unlink_failed", error: String(e) }));
+    console.error(JSON.stringify({ event: "reativar_brevo_unlink_failed", error: redactPii(String(e)) }));
   }
 }
 
@@ -1244,7 +1248,12 @@ export async function unlinkReativarFromBrevoList(
 function htmlResponse(html: string, status: number): Response {
   return new Response(html, {
     status,
-    headers: { ...CORS_HEADERS, "Content-Type": "text/html;charset=utf-8", "Cache-Control": "no-store, no-cache, must-revalidate" },
+    headers: {
+      "Content-Type": "text/html;charset=utf-8",
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+      // #16371: o link traz e-mail e token na URL; nada disso sai no Referer.
+      "Referrer-Policy": "no-referrer",
+    },
   });
 }
 
@@ -1283,9 +1292,9 @@ function confirmadoRedirectResponse(): Response {
   return new Response(null, {
     status: 303,
     headers: {
-      ...CORS_HEADERS,
       Location: CONFIRMADO_REDIRECT_URL,
       "Cache-Control": "no-store, no-cache, must-revalidate",
+      "Referrer-Policy": "no-referrer",
     },
   });
 }
@@ -1436,22 +1445,149 @@ export async function handleConfirm(
   return htmlResponse(renderNotConfirmedPage(), 200);
 }
 
+// ── sem token válido (#16372) ───────────────────────────────────────────
+
+/** Pedidos sem token por IP por hora. Sem token só chega link anterior ao
+ * #8194 ou falha de injeção, e a lista tem no máximo algumas centenas de
+ * contatos: 5 sobra para rede compartilhada. */
+export const TOKENLESS_IP_LIMIT = 5;
+/** Teto de pedidos sem token por hora, somando todos os IPs. */
+export const TOKENLESS_GLOBAL_LIMIT = 60;
+export const TOKENLESS_WINDOW_SEC = 3600;
+/** Fallback quando o secret `BREVO_DIARIA_LIST_ID` não existe: o mesmo valor de
+ * `platform.config.json` → `brevo_diaria.list_id` (travado por teste). */
+export const DEFAULT_BREVO_DIARIA_LIST_ID = 7;
+
+/** Página do GET sem token: não consulta nada, igual para qualquer endereço.
+ * O `<form>` sem `action` posta na própria URL (nada é refletido no HTML). */
+export function renderPedirConfirmacaoPage(): string {
+  return page(
+    "Confirmar inscrição",
+    `<h1>Confirme sua inscrição</h1><p>Para continuar, clique no botão abaixo.</p><form method="post"><button type="submit">Confirmar minha inscrição</button></form>`,
+  );
+}
+
+/** Resposta única do POST sem token. */
+export function renderPedidoRecebidoPage(): string {
+  return page(
+    "Pedido recebido",
+    `<h1>Pedido recebido</h1><p>Se houver uma confirmação pendente para este endereço, enviamos um e-mail com o próximo passo. Confira também o spam.</p><p>Se sua inscrição já está confirmada, não precisa fazer nada. Se não chegar nada em alguns minutos, cadastre-se em <a href="https://diar.ia.br">diar.ia.br</a>.</p>`,
+  );
+}
+
+export function renderMuitasTentativasPage(): string {
+  return page("Muitas tentativas", `<h1>Muitas tentativas</h1><p>Tente de novo em uma hora.</p>`);
+}
+
+/** `"allowed"` | `"limited"` | `"unavailable"` (sem binding ou KV com erro). O
+ * IP vem antes do teto: um IP já barrado não gasta o teto de todos. */
+async function checkTokenlessLimit(request: Request, env: Env): Promise<"allowed" | "limited" | "unavailable"> {
+  const kv = env.RATE_LIMIT;
+  if (!kv) {
+    console.error(JSON.stringify({ event: "reativar_rate_limit_indisponivel", motivo: "sem_binding" }));
+    return "unavailable";
+  }
+  try {
+    const ip = clientIpFromRequest(request);
+    const porIp = await checkKvRateLimit(kv, ip ? `rl:reativar:ip:${ip}` : "", TOKENLESS_IP_LIMIT, TOKENLESS_WINDOW_SEC);
+    if (!porIp.allowed) return "limited";
+    // Chave por hora cheia: a janela de `checkKvRateLimit` desliza a cada
+    // pedido aceito, e um teto global numa chave fixa nunca zeraria.
+    const hora = Math.floor(Date.now() / (TOKENLESS_WINDOW_SEC * 1000));
+    const global = await checkKvRateLimit(kv, `rl:reativar:global:${hora}`, TOKENLESS_GLOBAL_LIMIT, TOKENLESS_WINDOW_SEC);
+    return global.allowed ? "allowed" : "limited";
+  } catch (e) {
+    console.error(JSON.stringify({ event: "reativar_rate_limit_indisponivel", motivo: "erro_kv", error: redactPii(String(e)) }));
+    return "unavailable";
+  }
+}
+
+/** O contato está na lista Pending da Brevo? Qualquer dúvida (sem chave, erro,
+ * 404) é "não". Formato da resposta (`listIds: number[]`):
+ * https://developers.brevo.com/reference/get-contact-info */
+export async function isInBrevoPendingList(env: Env, email: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  const apiKey = env.BREVO_DIARIA_API_KEY;
+  if (!apiKey) {
+    console.error(JSON.stringify({ event: "reativar_sem_token_ignorado", motivo: "BREVO_DIARIA_API_KEY ausente" }));
+    return false;
+  }
+  const listId = Number(env.BREVO_DIARIA_LIST_ID || DEFAULT_BREVO_DIARIA_LIST_ID);
+  const base = env.BREVO_API_URL ?? "https://api.brevo.com/v3";
+  try {
+    const res = await fetchImpl(`${base}/contacts/${encodeURIComponent(email)}`, {
+      headers: { "api-key": apiKey, Accept: "application/json" },
+      signal: AbortSignal.timeout(ACTIVATE_FETCH_TIMEOUT_MS),
+    });
+    if (res.status === 404) return false;
+    if (!res.ok) {
+      console.error(JSON.stringify({ event: "reativar_sem_token_brevo_non_2xx", status: res.status }));
+      return false;
+    }
+    const body = (await res.json()) as { listIds?: number[] };
+    return Array.isArray(body.listIds) && body.listIds.includes(listId);
+  } catch (e) {
+    console.error(JSON.stringify({ event: "reativar_sem_token_brevo_failed", error: redactPii(String(e)) }));
+    return false;
+  }
+}
+
+/** Entrada do worker. Com token válido (#8194), `handleConfirm` como sempre;
+ * sem ele, o caminho neutro (#16372). */
+export async function handleRequest(
+  request: Request,
+  env: Env,
+  fetchImpl: typeof fetch = fetch,
+  ctx?: ExecutionContext,
+): Promise<Response> {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: { Allow: "GET, POST, OPTIONS" } });
+  }
+  if (request.method !== "GET" && request.method !== "POST") {
+    return new Response(JSON.stringify({ error: "method not allowed" }), {
+      status: 405,
+      headers: { "Content-Type": "application/json", Allow: "GET, POST, OPTIONS" },
+    });
+  }
+  const url = new URL(request.url);
+  const parsed = parseEmailParam(url);
+  const token = url.searchParams.get("t");
+  // E-mail ausente/malformado: `handleConfirm` responde 400 sem chamar nada.
+  if (!parsed.ok || (await verifyReativarToken(env.REATIVAR_SECRET, parsed.email, token))) {
+    return handleConfirm(url, env, fetchImpl, undefined, ctx, request.headers);
+  }
+  if (token) {
+    // Mesmo sinal de drift do REATIVAR_SECRET que `handleConfirm` loga.
+    console.warn(
+      JSON.stringify({ event: "reativar_token_presente_invalido", secretConfigurado: Boolean(env.REATIVAR_SECRET) }),
+    );
+  }
+  if (request.method === "GET") return htmlResponse(renderPedirConfirmacaoPage(), 200);
+
+  const limit = await checkTokenlessLimit(request, env);
+  if (limit === "limited") return htmlResponse(renderMuitasTentativasPage(), 429);
+  if (limit === "unavailable") return htmlResponse(renderErrorPage(), 503);
+
+  // Tudo que depende do endereço roda DEPOIS da resposta: o tempo dela não
+  // pode distinguir os casos. O resultado de `handleConfirm` é descartado.
+  const trabalho = (async () => {
+    if (!(await isInBrevoPendingList(env, parsed.email, fetchImpl))) return;
+    await handleConfirm(url, env, fetchImpl, undefined, undefined, request.headers);
+  })().catch((e) => console.error(JSON.stringify({ event: "reativar_sem_token_falhou", error: redactPii(String(e)) })));
+  if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(trabalho);
+  else await trabalho;
+  return htmlResponse(renderPedidoRecebidoPage(), 200);
+}
+
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+import { logRequestWithoutIdentity } from "../../../scripts/lib/shared/identity-request.ts";
+import { redactPii } from "../../../scripts/lib/shared/redact-pii.ts";
 export default withPageUsage("reativar", {
   // #5504 hotfix: `ctx` (ExecutionContext) OPCIONAL — 3º parâmetro padrão do
   // runtime Workers, threadeado até `handleConfirm` pra habilitar
   // `ctx.waitUntil()` no disparo CAPI sem atrasar a resposta ao usuário.
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
-    const url = new URL(request.url);
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: { ...CORS_HEADERS, "Access-Control-Allow-Methods": "GET, OPTIONS" } });
-    }
-    if (request.method !== "GET") {
-      return new Response(JSON.stringify({ error: "method not allowed" }), {
-        status: 405,
-        headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-      });
-    }
-    return handleConfirm(url, env, fetch, undefined, ctx, request.headers);
+    // #16371: no lugar do log de invocação, desligado no wrangler.toml.
+    logRequestWithoutIdentity("reativar_request", request);
+    return handleRequest(request, env, fetch, ctx);
   },
 });

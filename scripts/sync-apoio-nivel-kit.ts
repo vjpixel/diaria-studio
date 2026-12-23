@@ -62,6 +62,7 @@
  * Uso:
  *   npx tsx scripts/sync-apoio-nivel-kit.ts [--push] [--allow-partial] [--force-blast-radius]
  */
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -195,7 +196,7 @@ async function main(): Promise<void> {
   if (cycle.promoted.length > 0) {
     process.stderr.write(
       `${LOG_PREFIX} ${cycle.promoted.length} promessa(s) confirmada(s) como pagamento — ` +
-        `promovida(s) a contato: ${cycle.promoted.map((p) => `${p.name} <${p.email}>`).join(", ")}\n`,
+        `promovida(s) a contato: ${maskForLog(cycle.promoted.map((p) => `${p.name} <${p.email}>`).join(", "))}\n`,
     );
   }
   if (cycle.remainingPending.length > 0) {
@@ -246,7 +247,7 @@ async function main(): Promise<void> {
   if (overrides.length > 0) {
     process.stderr.write(
       `${LOG_PREFIX} ${overrides.length} override(s) manual(is) aplicado(s) de data/apoio-overrides.json: ` +
-        `${overrides.map((o) => `${o.email}→${o.nivel}`).join(", ")}\n`,
+        `${maskForLog(overrides.map((o) => `${o.email}→${o.nivel}`).join(", "))}\n`,
     );
   }
 
@@ -306,7 +307,7 @@ async function main(): Promise<void> {
       applied++;
     } catch (e) {
       failed++;
-      process.stderr.write(`${LOG_PREFIX} FALHA em ${entry.email}: ${(e as Error).message}\n`);
+      process.stderr.write(maskForLog(`${LOG_PREFIX} FALHA em ${entry.email}: ${(e as Error).message}\n`));
     }
   }
 
@@ -316,7 +317,7 @@ async function main(): Promise<void> {
 
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
-    process.stderr.write(`${LOG_PREFIX} erro fatal: ${(e as Error).message}\n`);
+    process.stderr.write(maskForLog(`${LOG_PREFIX} erro fatal: ${(e as Error).message}\n`));
     process.exit(1);
   });
 }

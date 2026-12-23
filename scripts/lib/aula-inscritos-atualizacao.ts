@@ -14,7 +14,8 @@
  * O que cada atualização grava, sempre em `data/aula-delegue/` (fora do git,
  * a lista tem dado pessoal):
  *   - `inscritos.json`: o payload do Kit (`InscritosPayload`), que a página do
- *     Studio lê sem chamar API nenhuma;
+ *     Studio lê sem chamar API nenhuma. Só a turma `sem-campo` (aula de 17/12,
+ *     #16356): o form também recebe as inscrições das aulas seguintes;
  *   - `inscritos.html`: a página avulsa de sempre (template do #15346);
  *   - `inscritos-status.json`: hora da última tentativa, do último dado bom e
  *     o erro da última tentativa, quando houve.
@@ -44,7 +45,8 @@ import {
   renderInscritosHtml,
   toContatos,
 } from "./aula-delegue.ts";
-import { fetchKitCursosInscritos, resolveInscritosOutPath, type InscritosPayload } from "./kit-cursos-inscritos.ts";
+import { TURMA_SEM_CAMPO } from "./kit-cursos-utm.ts";
+import { fetchKitCursosInscritos, filtrarTurma, resolveInscritosOutPath, type InscritosPayload } from "./kit-cursos-inscritos.ts";
 
 /** Caminhos relativos à raiz do repo. */
 export const AULA_INSCRITOS_PATHS = {
@@ -129,7 +131,10 @@ export function decidirIntervalo(
  * @pure
  */
 export function resolverFimDaAula(config: AnunciosConfig | null, formId: number): string | null {
-  const produto = config?.produtos.find((p) => p.resultado === "inscricao_kit" && p.kit?.formId === formId);
+  // #16356: o mesmo form serve outras aulas; produto com `kit.turma` de data é de outra.
+  const produto = config?.produtos.find(
+    (p) => p.resultado === "inscricao_kit" && p.kit?.formId === formId && (p.kit.turma ?? TURMA_SEM_CAMPO) === TURMA_SEM_CAMPO,
+  );
   return produto?.teste?.fim ?? null;
 }
 
@@ -294,9 +299,22 @@ export interface AtualizarInscritosOpts {
 }
 
 export type ResultadoAtualizacao =
-  | { estado: "ok"; total: number; noGrupo: number; orfas: string[]; outPath: string; coletadoEm: string }
+  | { estado: "ok"; total: number; deOutrasTurmas: number; noGrupo: number; orfas: string[]; outPath: string; coletadoEm: string }
   | { estado: "pulado"; motivo: "intervalo" | "trava"; nota: string }
   | { estado: "falhou"; erro: string };
+
+/** Inscritos do form que não são da turma do snapshot (0 em snapshot anterior ao #16356). @pure */
+export function deOutrasTurmas(payload: InscritosPayload): number {
+  const noForm = Object.values(payload.por_turma ?? {}).reduce((a, b) => a + b, 0);
+  return Math.max(0, noForm - payload.inscritos.length);
+}
+
+/** @pure */
+export function textoOutrasTurmas(n: number): string {
+  return n > 0
+    ? `${n} inscrito(s) do form são de outra turma e não entram nesta lista (quem se inscreveu nas duas aparece só na mais nova).`
+    : "";
+}
 
 const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -347,9 +365,11 @@ export async function atualizarInscritos(opts: AtualizarInscritosOpts): Promise<
     const grupo = carregarGrupo(opts.root, opts);
     const template = readFileSync(resolve(opts.root, opts.template ?? AULA_INSCRITOS_PATHS.template), "utf8");
     const buscar = opts.buscar ?? ((formId?: number) => fetchKitCursosInscritos({ formId }));
-    const payload = opts.deJson
+    const lido = opts.deJson
       ? parseInscritosSnapshot(JSON.parse(readFileSync(resolve(opts.root, opts.deJson), "utf8")))
       : await buscar(opts.formId);
+    // #16356: esta lista é a da aula de 17/12.
+    const payload = filtrarTurma(lido, TURMA_SEM_CAMPO);
     const contatos = toContatos(payload);
     const html = renderInscritosHtml(template, contatos, grupo, agora);
     // Só daqui em diante grava: até aqui qualquer falha deixa os arquivos bons intactos.
@@ -360,6 +380,7 @@ export async function atualizarInscritos(opts: AtualizarInscritosOpts): Promise<
     return {
       estado: "ok",
       total: contatos.length,
+      deOutrasTurmas: deOutrasTurmas(payload),
       noGrupo: contatos.filter((c) => grupo[c.id]).length,
       orfas: chavesOrfasDoGrupo(grupo, contatos),
       outPath,

@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { ClaudeSemanalGuardError, type ClaudeSemanalDraft } from "../scripts/lib/claude-semanal.ts";
 import { claudeSemanalPaths } from "../scripts/lib/claude-semanal-store.ts";
 import {
+  buildClaudeSemanalDescription,
   claudeSemanalExitCode,
   forceOverSentProblem,
   runClaudeSemanal,
@@ -199,5 +200,48 @@ describe("forceOverSentProblem (#14444)", () => {
     for (const s of ["scheduled", "sending", "outro", undefined]) {
       assert.ok(forceOverSentProblem({ status: s }, 1), String(s));
     }
+  });
+});
+
+describe("#16427 — --force sobre registro sem confirmação consulta o Kit", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "claude-semanal-16427-"));
+    writeFileSync(join(dir, "platform.config.json"), JSON.stringify({ kit_claude_semanal: CONFIG }));
+    const p = claudeSemanalPaths(dir, WEEK);
+    mkdirSync(p.internalDir, { recursive: true });
+    writeFileSync(p.draftPath, JSON.stringify(draft()));
+    writeFileSync(p.publishedPath, JSON.stringify({ status: "pending", week: WEEK, attemptedAt: NOW.toISOString(), items: [] }));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const force = (d: Partial<ClaudeSemanalDeps>) =>
+    runClaudeSemanal({ rootDir: dir, dataRoot: dir, week: WEEK, mode: { kind: "send", force: true }, log: () => {}, now: () => NOW, deps: d });
+  // `status`/`description` do item: https://developers.kit.com/api-reference/broadcasts/list-broadcasts
+  const found = (status: string) => async () => ({
+    broadcasts: [{ id: PRIOR_ID, status, description: buildClaudeSemanalDescription(WEEK) }],
+    truncated: false,
+  });
+
+  it("broadcast da tentativa perdida ainda agendado: recusa, sem 2º POST", async () => {
+    const calls: Calls = { created: [], gets: [] };
+    await assert.rejects(force({ ...deps(calls, {}), listBroadcasts: found("scheduled") }), ClaudeSemanalGuardError);
+    assert.equal(calls.created.length, 0);
+  });
+
+  it("listagem falha: recusa, sem POST", async () => {
+    const calls: Calls = { created: [], gets: [] };
+    const listBroadcasts = async () => {
+      throw new Error("ECONNRESET");
+    };
+    await assert.rejects(force({ ...deps(calls, {}), listBroadcasts }), ClaudeSemanalGuardError);
+    assert.equal(calls.created.length, 0);
+  });
+
+  it("nada com a descrição da semana: cria", async () => {
+    const calls: Calls = { created: [], gets: [] };
+    const res = await force({ ...deps(calls, {}), listBroadcasts: async () => ({ broadcasts: [], truncated: false }) });
+    assert.equal(res.kind, "enviado");
+    assert.equal(calls.created.length, 1);
   });
 });

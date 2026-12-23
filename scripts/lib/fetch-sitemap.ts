@@ -10,20 +10,16 @@
  * termina em `sitemap.xml`.
  */
 
-import { XMLParser } from "fast-xml-parser";
+import { parseSitemap, type SitemapEntry } from "./sitemap-parse.ts";
 import { capArticles, type Article } from "./article-cap.ts";
 // #2834: era byte-idêntico ao stripHtml de fetch-rss.ts — consolidado em
 // strip-html.ts como stripHtmlBasic.
 import { stripHtmlBasic as stripHtml } from "./strip-html.ts";
 import { describeFeedHttpFailure } from "./anti-bot-challenge.ts";
+import { safeFetch, readTextCapped, readFeedText } from "./safe-fetch.ts"; // #16379, #16380
+import { matchElement, matchTagAttr, MAX_META_CHARS } from "./html-linear.ts"; // #16380
 
-export interface SitemapEntry {
-  loc: string;
-  lastmod: string | null;
-  title?: string;
-  description?: string;
-  body_excerpt?: string;
-}
+export { parseSitemap, type SitemapEntry };
 
 export interface SitemapFetchResult {
   source: string;
@@ -38,61 +34,6 @@ export interface SitemapFetchResult {
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_DAYS = 4;
 const USER_AGENT = "DiariaBot/1.0 (+https://diar.ia.br)";
-
-const xmlParser = new XMLParser({
-  ignoreAttributes: false,
-  attributeNamePrefix: "@_",
-  alwaysCreateTextNode: false,
-  trimValues: true,
-  parseTagValue: false,
-});
-
-function coerceText(val: unknown): string {
-  if (val == null) return "";
-  if (typeof val === "string") return val;
-  if (typeof val === "number") return String(val);
-  if (typeof val === "object") {
-    const obj = val as Record<string, unknown>;
-    if ("#text" in obj) return coerceText(obj["#text"]);
-  }
-  return "";
-}
-
-/**
- * Parseia um sitemap.xml (formato `<urlset><url><loc/><lastmod/></url>...`)
- * e retorna a lista de entradas. Lança Error em XML malformado ou sem `<urlset>`.
- */
-export function parseSitemap(xml: string): SitemapEntry[] {
-  let parsed: unknown;
-  try {
-    parsed = xmlParser.parse(xml);
-  } catch (e) {
-    throw new Error(`sitemap XML inválido: ${(e as Error).message}`);
-  }
-  const root = parsed as Record<string, unknown>;
-  const urlset = root.urlset as Record<string, unknown> | undefined;
-  if (!urlset) {
-    throw new Error("sitemap não tem <urlset> (formato esperado: sitemap.xml)");
-  }
-  const urls = Array.isArray(urlset.url)
-    ? (urlset.url as unknown[])
-    : urlset.url
-      ? [urlset.url]
-      : [];
-
-  const entries: SitemapEntry[] = [];
-  for (const u of urls) {
-    const obj = u as Record<string, unknown>;
-    const loc = coerceText(obj.loc).trim();
-    if (!loc) continue;
-    const lastmodRaw = coerceText(obj.lastmod).trim();
-    entries.push({
-      loc,
-      lastmod: lastmodRaw || null,
-    });
-  }
-  return entries;
-}
 
 /**
  * #11401: data de publicação embutida no caminho (`/AAAA/MM/DD/`), comum em
@@ -185,34 +126,27 @@ export async function enrichEntry(
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(entry.loc, {
+    const res = await safeFetch(entry.loc, {
       headers: { "User-Agent": USER_AGENT },
       signal: ctrl.signal,
-      redirect: "follow",
     });
-    if (!res.ok) return entry;
-    const html = await res.text();
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return entry;
+    }
+    const html = await readTextCapped(res);
+    const meta = (key: RegExp) => matchTagAttr(html, { tag: /<meta/gi, key, value: /content=["']/gi });
 
-    const ogTitleMatch = html.match(
-      /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i,
-    );
-    const titleTagMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
     const title = stripHtml(
-      ogTitleMatch?.[1] ?? titleTagMatch?.[1] ?? "",
-    );
+      meta(/property=["']og:title["']/gi) ?? matchElement(html, /<title/gi, /<\/title>/gi) ?? "",
+    ).slice(0, MAX_META_CHARS);
 
-    const ogDescMatch = html.match(
-      /<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i,
-    );
-    const metaDescMatch = html.match(
-      /<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i,
-    );
     const description = stripHtml(
-      ogDescMatch?.[1] ?? metaDescMatch?.[1] ?? "",
-    );
+      meta(/property=["']og:description["']/gi) ?? meta(/name=["']description["']/gi) ?? "",
+    ).slice(0, MAX_META_CHARS);
 
-    const pMatch = html.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
-    const body_excerpt = pMatch ? stripHtml(pMatch[1]).slice(0, 500) : undefined;
+    const paragraph = matchElement(html, /<p/gi, /<\/p>/gi);
+    const body_excerpt = paragraph !== null ? stripHtml(paragraph).slice(0, 500) : undefined;
 
     return {
       ...entry,
@@ -281,15 +215,15 @@ export async function fetchSitemapEntries(opts: {
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let xml: string;
   try {
-    const res = await fetch(opts.url, {
+    const res = await safeFetch(opts.url, {
       headers: {
         "User-Agent": USER_AGENT,
         Accept: "application/xml, text/xml, */*",
       },
       signal: ctrl.signal,
-      redirect: "follow",
     });
     if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
       return {
         source: opts.sourceName,
         method: "sitemap",
@@ -298,7 +232,7 @@ export async function fetchSitemapEntries(opts: {
         error: describeFeedHttpFailure(res),
       };
     }
-    xml = await res.text();
+    xml = await readFeedText(res);
   } catch (e: unknown) {
     return {
       source: opts.sourceName,

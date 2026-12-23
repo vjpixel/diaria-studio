@@ -197,7 +197,7 @@ describe("GET /api/campaigns — erro de rede cru do fetch (#4533)", () => {
       const res = await worker.fetch(req, { BREVO_API_KEY: "k", STATS_CACHE: kv });
       assert.strictEqual(res.status, 502, "sem stale disponível, o 502 honesto continua sendo o comportamento correto");
       const text = await res.text();
-      assert.ok(text.includes("fetch failed"), "corpo do 502 deve conter a mensagem do erro cru");
+      assert.strictEqual(text, "Brevo fetch error", "#16360: corpo fixo — o detalhe do erro fica só no log");
     } finally {
       globalThis.fetch = origFetch;
     }

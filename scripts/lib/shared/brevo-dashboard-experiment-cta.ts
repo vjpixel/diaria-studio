@@ -26,6 +26,39 @@ import { escHtml, pickStats } from "./brevo-dashboard-sections-core.ts";
 import { twoProportionZTest, type ZTestResult } from "./two-proportion-test.ts";
 import { pct, cellClass, getCampaignLinksStats, brevoReportLink, STATUS_COLOR } from "./brevo-dashboard-render-links.ts";
 import { evaluateArmGuardrails, type ArmMetrics } from "./brevo-arm-guardrails.ts";
+
+/** Conversões coladas à mão (localStorage). Texto fixo: a CSP do Studio o libera por hash (#16368). */
+export const EXPERIMENT_CONVERSIONS_SCRIPT = `
+  (function() {
+    // O <script> vem logo depois do container da seção, que carrega os dados.
+    var box = document.currentScript.previousElementSibling;
+    var expId = box.getAttribute('data-experiment-id');
+    var delivered = JSON.parse(box.getAttribute('data-delivered'));
+    var inputs = Array.prototype.slice.call(document.querySelectorAll('.exp-conversions-input[data-experiment="' + expId + '"]'));
+    var output = document.getElementById('exp-conversions-output-' + expId);
+    function storageKey(armId) { return 'exp-conversions-' + expId + '-' + armId; }
+    function render() {
+      var lines = [];
+      inputs.forEach(function(inp) {
+        var armId = inp.getAttribute('data-arm');
+        var n = Number(inp.value);
+        if (inp.value !== '' && !isNaN(n) && delivered[armId] > 0) {
+          lines.push(armId.toUpperCase() + ': ' + (n / delivered[armId] * 100).toFixed(3) + '% (' + n + '/' + delivered[armId] + ')');
+        }
+      });
+      if (output) output.textContent = lines.length ? 'Taxa de conversão (cadastros ÷ entregues): ' + lines.join(' · ') : '';
+    }
+    inputs.forEach(function(inp) {
+      var saved = localStorage.getItem(storageKey(inp.getAttribute('data-arm')));
+      if (saved !== null) inp.value = saved;
+      inp.addEventListener('input', function() {
+        localStorage.setItem(storageKey(inp.getAttribute('data-arm')), inp.value);
+        render();
+      });
+    });
+    render();
+  })();
+  `;
 // #13994: ArmMetrics e os guardrails por braço moram em
 // scripts/lib/shared/brevo-arm-guardrails.ts (o pipeline importa de lá).
 // Reexportados aqui para o index e os testes do Worker seguirem iguais.
@@ -487,40 +520,12 @@ export function renderExperimentEvaluationSection(
     </label>`,
     )
     .join("\n");
-  const conversionsSection = `<div class="table-wrap" style="padding:12px;margin-top:12px;">
+  const conversionsSection = `<div class="table-wrap" style="padding:12px;margin-top:12px;" data-experiment-id="${escHtml(experiment.id)}" data-delivered="${escHtml(JSON.stringify(deliveredByArm))}">
     <p class="section-note">Conversões Beehiiv por braço (cola manualmente do Acquisition details — a dashboard não tem key do Beehiiv; avaliar automação depois). Salvo só neste navegador (localStorage), nunca enviado a nenhum servidor.</p>
     ${conversionsInputs}
     <p id="exp-conversions-output-${escHtml(experiment.id)}" class="section-note" style="margin-top:8px;"></p>
   </div>
-  <script>
-  (function() {
-    var expId = ${JSON.stringify(experiment.id)};
-    var delivered = ${JSON.stringify(deliveredByArm)};
-    var inputs = Array.prototype.slice.call(document.querySelectorAll('.exp-conversions-input[data-experiment="' + expId + '"]'));
-    var output = document.getElementById('exp-conversions-output-' + expId);
-    function storageKey(armId) { return 'exp-conversions-' + expId + '-' + armId; }
-    function render() {
-      var lines = [];
-      inputs.forEach(function(inp) {
-        var armId = inp.getAttribute('data-arm');
-        var n = Number(inp.value);
-        if (inp.value !== '' && !isNaN(n) && delivered[armId] > 0) {
-          lines.push(armId.toUpperCase() + ': ' + (n / delivered[armId] * 100).toFixed(3) + '% (' + n + '/' + delivered[armId] + ')');
-        }
-      });
-      if (output) output.textContent = lines.length ? 'Taxa de conversão (cadastros ÷ entregues): ' + lines.join(' · ') : '';
-    }
-    inputs.forEach(function(inp) {
-      var saved = localStorage.getItem(storageKey(inp.getAttribute('data-arm')));
-      if (saved !== null) inp.value = saved;
-      inp.addEventListener('input', function() {
-        localStorage.setItem(storageKey(inp.getAttribute('data-arm')), inp.value);
-        render();
-      });
-    });
-    render();
-  })();
-  </script>`;
+  <script>${EXPERIMENT_CONVERSIONS_SCRIPT}</script>`;
 
   return `<section class="phase2-section" id="${sectionId}">
   <h2 class="section-title">${escHtml(experiment.name)} — avaliação</h2>

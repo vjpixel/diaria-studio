@@ -497,13 +497,25 @@ npx tsx scripts/mark-retrospectiva-channel.ts --cycle $CYCLE --sync-email
   false`** (sem `public_url`: recompensa paga não vira página pública).
 - **Relê o broadcast e confere o `subscriber_filter` aplicado** — o 2xx não é
   prova. Divergência aborta ALTO gravando `kitAudienceVerified: false`
-  (registro de INCIDENTE); falha de rede na releitura vira `null` + aviso.
+  (registro de INCIDENTE); falha de rede na releitura vira `null`. Com envio
+  agendado, os dois casos DESAGENDAM o broadcast e abortam (#16427).
   No state por canal, os dois viram `email: failed` (`deriveEmailChannelState`
-  — "não confirmável" nunca é "ok"): conferir a audiência no painel e, se
-  estiver certa, `mark-retrospectiva-channel.ts --channel email --status done`.
+  — "não confirmável" nunca é "ok"): conferir a audiência no painel, reagendar
+  (ou `--update`) e, se estiver certa,
+  `mark-retrospectiva-channel.ts --channel email --status done`.
 - Aborta (exit 2) se: `kit_apoiadores.audience_tag` ausente, `KIT_API_KEY`
   ausente, tag inexistente/vazia, ou guard de idempotência (`kitBroadcastId`
   gravado ou ciclo `sent`; `--force` ignora).
+- **Criação sem confirmação (#16449):** a intenção é gravada antes do POST em
+  `_internal/apoiadores-kit-create-intent.json`. Se a resposta se perder, rodar
+  o mesmo comando de novo (sem `--force`): o script procura no Kit pela
+  descrição do ciclo e adota o único achado. Mais de um, ou Kit sem resposta,
+  recusa (exit 2); com a intenção aberta o `--update` também recusa.
+  Nada achado há menos de 10 minutos também recusa: repetir a partir do horário
+  impresso. Se o erro disser que a data da tentativa é ilegível, conferir o
+  painel do Kit e só então apagar o arquivo da intenção.
+- **Exit 3:** o broadcast adotado tem horário diferente do pedido (o state segue
+  o Kit). Rodar o `--update` impresso, se o pedido era o certo.
 
 **Rascunho** (`--draft`, ou regra tarde demais): test send no painel → escolher um dia SEM
 edição diária pesada (decisão 1 do #4482) → Send/Schedule pela UI → 4c.

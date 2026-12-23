@@ -51,6 +51,7 @@
  * sem `fetch` real (`test/onboarding-kit-pilot-7922.test.ts`).
  */
 
+import { redactEmails } from "./shared/email-mask.ts";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { CreateBroadcastInput, KitSubscriberFilter } from "./kit-broadcasts.ts";
@@ -74,17 +75,12 @@ export const PILOT_TAG_PREFIX = "onboarding-pilot-";
 export const PILOT_SUBSCRIPTION_PREFIX = "pilot:";
 
 const EMAIL_RE = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
-const EMAIL_ANYWHERE_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 
 function normEmail(e: string): string {
   return e.trim().toLowerCase();
 }
 
-/** Remove e-mails de uma string — o summary vai pra issue, e um
- *  `KitApiError` carrega o body da API, que pode ecoar e-mail. */
-export function redactEmails(s: string): string {
-  return s.replace(EMAIL_ANYWHERE_RE, "<email>");
-}
+export { redactEmails };
 
 /** Nome da tag de um lote do piloto. */
 export function buildPilotLotTagName(lotId: string): string {

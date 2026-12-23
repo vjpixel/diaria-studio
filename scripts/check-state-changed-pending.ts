@@ -79,6 +79,7 @@ import { formatIssueRef, ISSUE_REPOS_CONFIG_ROOT, legacyIssueNumber, loadIssueRe
 import type { IssueKey } from "./lib/issue-key.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
 import { GH_SPAWN_MAX_BUFFER } from "./lib/shared/gh-run.ts";
+import { fetchOpenItemAuthors } from "./lib/trusted-item-author.ts";
 
 /** #10407 — `claimed-por-outra-sessao` só conta na re-classificação numa
  * sessão develop (overnight/continuo não pegam develop/bloqueada, seria
@@ -180,7 +181,14 @@ export function fetchOpenIssuesForConvergence(cwd: string, repo?: string): Fetch
       error: `gh issue list retornou exatamente ${CONVERGENCE_ISSUE_LIMIT} issues (o limite) — resultado pode estar truncado, backlog aberto pode ser maior; tratando como fetch incompleto`,
     };
   }
-  return { issues };
+  if (issues.length === 0) return { issues };
+  // #16365: autor vem do REST (1 chamada paginada por repo). Falha de leitura
+  // segue o caminho de "não avaliado" acima.
+  const authors = fetchOpenItemAuthors(repo, (a) =>
+    spawnSync("gh", a, { cwd, encoding: "utf8", timeout: 30_000, maxBuffer: GH_SPAWN_MAX_BUFFER }),
+  );
+  if ("error" in authors) return { issues: [], error: authors.error };
+  return { issues: issues.map((i) => ({ ...i, author: authors.authors.get(i.number) ?? null })) };
 }
 
 export interface ForeignConvergenceScan {

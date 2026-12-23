@@ -71,6 +71,7 @@ import { resolveSafeEditRepo, SAFE_EDIT_CONFIG_ROOT } from "../scripts/lib/gh-pr
 import { main as syncLabelsMain, type GhRunner } from "../scripts/sync-issue-labels.ts";
 import { ROUTABLE_LABELS } from "../scripts/lib/issue-route.ts";
 import { dispatchRulesSection, readDispatchRules } from "./_helpers/dispatch-rules-text.ts";
+import { withOwnerAuthors } from "./_helpers/rest-authors.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DESIGN = "vjpixel/diaria-design";
@@ -129,6 +130,11 @@ function fakeGh(root: string, responses: Record<string, unknown>) {
       "  const n = /^\\d+$/.test(args[1] || '') ? args[1] : 'list';",
       "  const key = [sub, args[0], repo, n, json].join('_');",
       "  const map = JSON.parse(fs.readFileSync(process.env.GH_FAKE_RESP, 'utf8'));",
+      // #16365: leitura REST de autores — toda issue listada pelo fake é do dono.
+      "  if (sub === 'api' && args.some((a) => a.includes('/issues?state=open'))) {",
+      "    for (const [k, v] of Object.entries(map)) if (k.startsWith('issue_list_') && Array.isArray(v)) for (const i of v) console.log(JSON.stringify({ number: i.number, author_association: 'OWNER', user: { login: 'vjpixel', type: 'User' } }));",
+      "    process.exit(0);",
+      "  }",
       "  if (!(key in map)) { process.stderr.write('sem resposta: ' + key); process.exit(1); }",
       // Falha de PROCESSO (não de API): stdout acima do maxBuffer do spawnSync
       // vira `result.error` (ENOBUFS) — o mesmo caminho de spawn/timeout.
@@ -1064,7 +1070,8 @@ describe("#10618 fatia 4 — painel /triagem lê todos os repos de issue_repos",
       }
       return isDesign ? { status: 1, stdout: "", stderr: "boom" } : { status: 0, stdout: "[]", stderr: "" };
     };
-    const data = fetchTriageData(root, { run, now: () => 1000, forceRefresh: true });
+    const authored = withOwnerAuthors(run);
+    const data = fetchTriageData(root, { run: authored, now: () => 1000, forceRefresh: true });
     assert.equal(data.error, null);
     // O design falhou no `pr list`: o repo inteiro fica de fora, com aviso.
     assert.equal(data.issues.length, 1);
@@ -1088,7 +1095,8 @@ describe("#10618 fatia 4 — painel /triagem lê todos os repos de issue_repos",
       }
       return { status: 0, stdout: "[]", stderr: "" };
     };
-    const data = fetchTriageData(root, { run, now: () => 1000, forceRefresh: true });
+    const authored = withOwnerAuthors(run);
+    const data = fetchTriageData(root, { run: authored, now: () => 1000, forceRefresh: true });
     assert.equal(data.repoErrors, undefined);
     assert.deepEqual(
       data.issues.map((i) => [i.ref ?? `#${i.number}`, i.title]),
@@ -1115,19 +1123,19 @@ describe("#10618 fatia 4 — painel /triagem lê todos os repos de issue_repos",
       return { status: 0, stdout: "[]", stderr: "" };
     };
     const designCalls = () => seen.filter((a) => a.includes("-R")).length;
-    fetchTriageData(root, { run, now: () => 1000 });
+    fetchTriageData(root, { run: withOwnerAuthors(run), now: () => 1000 });
     assert.equal(designCalls(), 2);
     // Painel expirou (TTL 60s), o design não (5 min): só o studio é rebuscado.
-    const second = fetchTriageData(root, { run, now: () => 1000 + 61_000 });
+    const second = fetchTriageData(root, { run: withOwnerAuthors(run), now: () => 1000 + 61_000 });
     assert.equal(designCalls(), 2, "design servido do cache próprio");
     assert.ok(second.issues.some((i) => i.ref === `${DESIGN}#21`), "issue do design continua no painel");
     // Passados 5 min, o design volta a ser buscado; falha nunca é cacheada.
     designFails = true;
-    const third = fetchTriageData(root, { run, now: () => 1000 + 5 * 60_000 + 1 });
+    const third = fetchTriageData(root, { run: withOwnerAuthors(run), now: () => 1000 + 5 * 60_000 + 1 });
     assert.equal(designCalls(), 3);
     assert.equal(third.repoErrors?.length, 1);
     designFails = false;
-    fetchTriageData(root, { run, now: () => 1000 + 5 * 60_000 + 62_000 });
+    fetchTriageData(root, { run: withOwnerAuthors(run), now: () => 1000 + 5 * 60_000 + 62_000 });
     assert.equal(designCalls(), 5, "falha não cacheada: rebusca no refresh seguinte");
   });
 

@@ -481,7 +481,7 @@ describe("runEvaluation — Passo 0 (descadastro nativo) roteado por origem (#63
     }
   });
 
-  it("kit-origem, emailBlacklisted MAS já ativo no Kit → cai no bloco compartilhado de auto-confirmação (selfConfirmed), NUNCA tratado como unsub, e o Passo 1 reusa o mesmo GET (só 1 chamada ao Kit no run)", async () => {
+  it("kit-origem, bloqueio administrativo (sem userUnsubscription) MAS já ativo no Kit → cai no bloco compartilhado de auto-confirmação (selfConfirmed), NUNCA tratado como unsub, e o Passo 1 reusa o mesmo GET (só 1 chamada ao Kit no run)", async () => {
     let kitCalls = 0;
     let beehiivCalls = 0;
     globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
@@ -495,7 +495,7 @@ describe("runEvaluation — Passo 0 (descadastro nativo) roteado por origem (#63
         return kitSubscriberRes(323, "active", "kit-ja-ativo@b.com");
       }
       if (init?.method === "PUT") return jsonRes(200, {});
-      if (u.includes("/contacts/")) return blacklistedBrevoContactRes({ userUnsubscribed: true });
+      if (u.includes("/contacts/")) return blacklistedBrevoContactRes({ userUnsubscribed: false });
       throw new Error(`fetch inesperado: ${u} ${init?.method}`);
     }) as typeof fetch;
 
@@ -532,7 +532,7 @@ describe("runEvaluation — Passo 0 (descadastro nativo) roteado por origem (#63
       const u = String(url);
       if (u.includes("api.beehiiv.com")) throw new Error(`fetch Beehiiv NUNCA deveria rodar: ${u}`);
       if (u.includes("api.kit.com")) throw new Error(`fetch Kit NUNCA deveria rodar sem kitApiKey: ${u}`);
-      if (u.includes("/contacts/")) return blacklistedBrevoContactRes({ userUnsubscribed: true });
+      if (u.includes("/contacts/")) return blacklistedBrevoContactRes({ userUnsubscribed: false });
       throw new Error(`fetch inesperado: ${u}`);
     }) as typeof fetch;
 
@@ -569,7 +569,7 @@ describe("runEvaluation — Passo 0 (descadastro nativo) roteado por origem (#63
       const u = String(url);
       if (u.includes("api.beehiiv.com")) throw new Error(`fetch Beehiiv NUNCA deveria rodar: ${u}`);
       if (u.includes("api.kit.com")) throw new Error(`fetch Kit NUNCA deveria rodar pra id malformado: ${u}`);
-      if (u.includes("/contacts/")) return blacklistedBrevoContactRes({ userUnsubscribed: true });
+      if (u.includes("/contacts/")) return blacklistedBrevoContactRes({ userUnsubscribed: false });
       throw new Error(`fetch inesperado: ${u}`);
     }) as typeof fetch;
 
