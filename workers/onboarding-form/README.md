@@ -122,6 +122,9 @@ rota pública, `onboarding.followup.form_url`/`form_responses_url` no config,
 o custom field `form_sig` no Kit. Textos e perguntas aprovados (09/11/2026);
 falta só destravar os textos em `data/snippets`.
 
+`RESPONSES_TOKEN` precisa de 24 caracteres ou mais (#16388): com um token mais curto,
+`/api/respostas` responde 503 `responses_token_too_short` e o Worker registra `responses_token_curto`.
+
 O envio dos e-mails do formulário fica travado enquanto isso
 (`formContentGate` → `form_nao_configurado` / `texto_pendente` /
 `assinatura_nao_configurada`; `campo_assinatura_ausente` se o Kit não guardar

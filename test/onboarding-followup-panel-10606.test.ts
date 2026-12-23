@@ -177,9 +177,10 @@ describe("#10605 contrato do formulário", () => {
     ]);
   });
   it("endpoint de respostas exige o token; chave KV por e-mail normalizado", () => {
-    assert.equal(isAuthorizedResponsesRequest("Bearer abc", "abc"), true);
-    assert.equal(isAuthorizedResponsesRequest("Bearer abd", "abc"), false);
-    assert.equal(isAuthorizedResponsesRequest(null, "abc"), false);
+    const token = "token-de-teste-com-24-caracteres-ou-mais";
+    assert.equal(isAuthorizedResponsesRequest(`Bearer ${token}`, token), true);
+    assert.equal(isAuthorizedResponsesRequest(`Bearer ${token.slice(0, -1)}x`, token), false);
+    assert.equal(isAuthorizedResponsesRequest(null, token), false);
     assert.equal(isAuthorizedResponsesRequest("Bearer ", undefined), false);
     assert.equal(formResponseKey(" A@X.com"), "resp:a@x.com");
   });

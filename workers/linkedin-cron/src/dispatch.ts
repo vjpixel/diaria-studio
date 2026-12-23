@@ -58,8 +58,8 @@ export interface FireConfig {
   webhookUrl: string;
   pixelWebhookUrl?: string;
   /** #3903 — MAKE_WEBHOOK_API_KEY, enviado como header `x-make-apikey` em todo
-   * POST ao webhook Make (diaria ou pixel). Undefined = header omitido
-   * (migração incremental, scenario Make ainda sem auth configurada). */
+   * POST ao webhook Make (diaria ou pixel). Obrigatória (#16388): undefined =
+   * a entry vai pra DLQ sem POST. */
   apiKey?: string;
   instagram?: InstagramCreds;
   /** #10823 — 2ª conta do Instagram (vinculada à página VJ pixel), usada por
@@ -185,18 +185,20 @@ export function resolveLinkedInCreds(env: Env, now: Date = new Date()): LinkedIn
  * Dispara o post do LinkedIn via webhook Make.com (lógica idêntica à que
  * existia inline em fire.ts/durable-object.ts antes da extração #3817).
  *
- * `apiKey` (#3903): quando presente, enviado como header `x-make-apikey` —
- * reativa o `authenticationMethod` que o scenario Make ANTERIOR (2270381) já
- * tinha. Ausente = header omitido (migração incremental, sem auth ainda).
+ * `apiKey` (#3903): enviado como header `x-make-apikey`. #16388: obrigatória.
+ * Sem ela a entry vai pra DLQ sem nenhum `fetch` (a migração incremental acabou).
  */
 async function fireLinkedIn(entry: QueueEntry, webhookUrl: string, apiKey?: string): Promise<FireOutcome> {
   const action: QueueAction = entry.action ?? "post";
+  if (!apiKey) {
+    return { status: "dlq", reason: "config: MAKE_WEBHOOK_API_KEY ausente no Worker; webhook do Make não chamado sem autenticação (#16388)" };
+  }
   try {
     const res = await fetch(webhookUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(apiKey ? { "x-make-apikey": apiKey } : {}),
+        "x-make-apikey": apiKey,
       },
       body: JSON.stringify({
         text: entry.text,

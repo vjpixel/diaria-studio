@@ -983,14 +983,15 @@ ${renderBrandFooter(JOGAR_BRAND)}
     // pro /vote (comportamento nativo do form GET), busca a mesma URL via
     // fetch e injeta o resultado (mensagem + destaque visual da imagem
     // correta + card de compartilhamento) no slot reservado, sem sair de
-    // /jogar. QUALQUER falha de rede cai pra navegação nativa
-    // (window.location.href) — o voto NUNCA se perde por causa de um fetch
-    // que falhou (dedup no servidor cobre o retry).
+    // /jogar. Falha de rede, 429 ou 5xx (#16430): mantém o form e pede nova
+    // tentativa (dedup no servidor cobre o retry). Navegação nativa só sem
+    // fetch/DOMParser ou quando a resposta veio e não deu pra montar.
     // #3983: os botões são desabilitados e um indicador "Conferindo…" aparece
     // no clique — o /vote responde em dezenas de ms agora (fast-path do
     // backend, ver vote.ts), mas o indicador evita a sensação de travamento
     // em conexões mais lentas.
     var checkingEl = document.getElementById("jogar-checking");
+    var roundCounted = false; // nova tentativa não conta rodada de novo
     form.addEventListener("submit", function (ev) {
       ev.preventDefault();
       var choice = ev.submitter && ev.submitter.value;
@@ -1005,10 +1006,13 @@ ${renderBrandFooter(JOGAR_BRAND)}
       // ano de validade. Sem tentar checar sessão aqui (é HttpOnly, JS não
       // consegue ler) — se o jogador já está logado, o servidor ignora este
       // cookie (a checagem de sessão válida tem prioridade, ver handleJogarPage).
-      try {
-        var roundsPlayed = (parseInt(readCookie(${jsonForScript(ROUNDS_PLAYED_COOKIE)}), 10) || 0) + 1;
-        writeCookie(${jsonForScript(ROUNDS_PLAYED_COOKIE)}, String(roundsPlayed));
-      } catch (e) {}
+      if (!roundCounted) {
+        roundCounted = true;
+        try {
+          var roundsPlayed = (parseInt(readCookie(${jsonForScript(ROUNDS_PLAYED_COOKIE)}), 10) || 0) + 1;
+          writeCookie(${jsonForScript(ROUNDS_PLAYED_COOKIE)}, String(roundsPlayed));
+        } catch (e) {}
+      }
 
       var choiceButtons = form.querySelectorAll('button[type="submit"]');
       for (var bi = 0; bi < choiceButtons.length; bi++) choiceButtons[bi].disabled = true;
@@ -1024,14 +1028,29 @@ ${renderBrandFooter(JOGAR_BRAND)}
 
       function fallbackNativeNav() { window.location.href = voteUrl; }
 
+      // #16430: 429, 5xx ou falha de rede não registram o voto. Remove a marca
+      // "já votou", reabilita os botões e mantém o form pra tentar de novo.
+      function retryableFail() {
+        try { window.localStorage.removeItem(votedKey); } catch (e) {}
+        for (var ri = 0; ri < choiceButtons.length; ri++) choiceButtons[ri].disabled = false;
+        if (checkingEl) checkingEl.hidden = true;
+        resultSlot.innerHTML = '<p class="result-msg">Não deu pra registrar seu voto agora. Tente de novo em um minuto.</p>';
+        resultSlot.hidden = false;
+      }
+      var gotResponse = false;
+
       if (!resultSlot || typeof window.fetch !== "function" || typeof DOMParser === "undefined") {
         fallbackNativeNav();
         return;
       }
 
+      resultSlot.hidden = true;
       fetch(voteUrl).then(function (res) {
+        if (res.status === 429 || res.status >= 500) return null;
         return res.text();
       }).then(function (html) {
+        if (html === null) { retryableFail(); return; }
+        gotResponse = true;
         var parsed = new DOMParser().parseFromString(html, "text/html");
         var msgEl = parsed.querySelector(".msg");
         var imagesEl = parsed.querySelector(".result-images");
@@ -1058,7 +1077,11 @@ ${renderBrandFooter(JOGAR_BRAND)}
         // votou" acima (não reabre se já identificado; sync sempre tentado).
         if (identityForm && !isIdentifiedLocally()) identityForm.hidden = false;
         if (window.__jogarIdentify) window.__jogarIdentify.sync(email, edition);
-      }).catch(fallbackNativeNav);
+      }).catch(function () {
+        // Resposta já recebida e erro ao montar o resultado: navega nativo.
+        if (gotResponse) fallbackNativeNav();
+        else retryableFail();
+      });
     });
 
     // #3517: delegação de clique pro(s) botão(ões) de compartilhamento
@@ -1723,6 +1746,7 @@ ${renderIdentityFormBlock()}`;
   // desta rodada (setado em onChoice, lido em goNext) — decide se a
   // transição pra próxima rodada dispara o gate-check no servidor.
   var lastRoundsPlayed = 0;
+  var countedRound = -1; // nova tentativa da mesma rodada não conta de novo
   var results = {}; // originalIndex (string) -> true | false | null
 
   // #4005 (item 3): tamanho do 1º lote antes do placar parcial —
@@ -1829,8 +1853,8 @@ ${renderIdentityFormBlock()}`;
   // #3983 (reverte o modelo "Suspense" do #3595 — ver rationale no header da
   // seção acima): aguarda a resposta do /vote e extrai o veredito + o
   // destaque visual da imagem correta. 1 retry em falha de rede; NUNCA
-  // rejeita (resolve com null = "não deu pra confirmar") — a rodada cai no
-  // fallback de navegação nativa em vez de travar a sequência.
+  // rejeita (resolve com null = "não deu pra confirmar") — onChoice mantém a
+  // rodada e pede nova tentativa (#16430).
   function voteAndReveal(voteUrl, attempt) {
     if (typeof window.fetch !== "function" || typeof DOMParser === "undefined") {
       return Promise.resolve(null);
@@ -1887,7 +1911,7 @@ ${renderIdentityFormBlock()}`;
       };
     }).catch(function () {
       if (attempt < 1) return voteAndReveal(voteUrl, attempt + 1);
-      return null; // 2ª falha — cai no fallback de navegação nativa em onChoice
+      return null; // 2ª falha — onChoice decide
     });
   }
 
@@ -2004,12 +2028,17 @@ ${renderIdentityFormBlock()}`;
     // renderJogarPageHtml acima (não é prova de identidade, só sinaliza o
     // servidor pra gatear a PRÓXIMA transição se cruzar um múltiplo de
     // ROUNDS_NUDGE_INTERVAL e não houver sessão válida).
-    try {
-      lastRoundsPlayed = (parseInt(readCookie(${jsonForScript(ROUNDS_PLAYED_COOKIE)}), 10) || 0) + 1;
-      writeCookie(${jsonForScript(ROUNDS_PLAYED_COOKIE)}, String(lastRoundsPlayed));
-    } catch (e) {}
+    if (countedRound !== originalIndex) {
+      countedRound = originalIndex;
+      try {
+        lastRoundsPlayed = (parseInt(readCookie(${jsonForScript(ROUNDS_PLAYED_COOKIE)}), 10) || 0) + 1;
+        writeCookie(${jsonForScript(ROUNDS_PLAYED_COOKIE)}, String(lastRoundsPlayed));
+      } catch (e) {}
+    }
 
     setChoicesDisabled(true);
+    var prevMsgEl = document.getElementById("seq-round-result");
+    if (prevMsgEl) prevMsgEl.hidden = true;
     progressEl.textContent = "Par " + (originalIndex + 1) + " de " + total + " — conferindo…";
 
     var params = new URLSearchParams();
@@ -2020,15 +2049,26 @@ ${renderIdentityFormBlock()}`;
     var voteUrl = "/vote?" + params.toString();
 
     voteAndReveal(voteUrl, 0).then(function (result) {
-      if (result === null) {
-        // 2 falhas de rede seguidas — fallback: navega nativo pro /vote
-        // (sai da sequência, mas o dedup no servidor cobre a re-tentativa;
-        // o voto nunca se perde silenciosamente).
+      if (result === null && (typeof window.fetch !== "function" || typeof DOMParser === "undefined")) {
+        // Browser sem fetch/DOMParser: navega nativo pro /vote.
         window.location.href = voteUrl;
         return;
       }
-      // #4116: erro HTTP REAL do /vote (400/403/410, ou 5xx que já falhou o
-      // retry) — categoria distinta de "já votou". Antes os dois caíam no
+      // #16430: falha de rede (2x), 429 ou 5xx — o voto não foi confirmado.
+      // Não pula a rodada: reabilita os botões pra tentar de novo.
+      if (result === null || (result.httpError && (result.status === 429 || result.status >= 500))) {
+        console.error(JSON.stringify({ event: "seq_vote_retryable_error", edition: edition, status: result ? result.status : 0 }));
+        setChoicesDisabled(false);
+        progressEl.textContent = "Par " + (originalIndex + 1) + " de " + total;
+        var failEl = document.getElementById("seq-round-result");
+        if (failEl) {
+          failEl.innerHTML = '<p class="result-msg">Não deu pra registrar seu voto agora. Tente de novo em um minuto.</p>';
+          failEl.hidden = false;
+          if (failEl.scrollIntoView) failEl.scrollIntoView({ block: "center", behavior: "smooth" });
+        }
+        return;
+      }
+      // #4116: erro HTTP determinístico do /vote (400/403/410) — categoria distinta de "já votou". Antes os dois caíam no
       // mesmo branch abaixo e o log dizia seq_skip_already_voted_race,
       // escondendo falha de verdade. Aqui a rodada também é pulada (não dá
       // pra revelar sem resposta do servidor), mas o log diz a verdade e

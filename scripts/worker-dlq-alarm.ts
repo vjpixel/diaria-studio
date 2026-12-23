@@ -19,6 +19,9 @@
  * `platform.config.json`). Sem credencial ou com o Worker inacessível, sai 1
  * sem tocar issue nenhuma: um alarme que não consegue olhar não pode calar.
  *
+ * #16388: também acusa o teto diário de links mágicos do Worker `poll`
+ * (`lib/magic-link-limit-alarm.ts`, lê o KV com o `wrangler`).
+ *
  * Estado: `data/worker-dlq-alarm/alarm-issues.json`.
  */
 import { dirname, resolve } from "node:path";
@@ -27,6 +30,7 @@ import { applyCliAction, type CliSpec, getArg, hasFlag, isMainModule } from "./l
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
+  type AlarmFinding,
   applyAlarmReconciliation,
   loadAlarmIssuesState,
   planAlarmReconciliation,
@@ -34,6 +38,8 @@ import {
 } from "./lib/alarm-issues.ts";
 import { resolveSocialWorkerToken, resolveSocialWorkerUrlFromRoot } from "./lib/worker-queue-client.ts";
 import { fetchWorkerDlq, fetchWorkerVideoFallbacks } from "./verify-social-worker-dispatch.ts";
+import { wranglerKvGet } from "./lib/poll-kv.ts";
+import { buildMagicLinkLimitFindings } from "./lib/magic-link-limit-alarm.ts";
 import { DLQ_ALARM_LOOKBACK_DAYS, buildDlqAlarmFindings, buildVideoFallbackFindings, type DlqAlarmItem } from "./lib/worker-dlq-alarm.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -91,26 +97,55 @@ async function main(): Promise<number> {
 
   if (fallbacks.length > 0) console.log(`${LOG_PREFIX} ${fallbacks.length} carrossel(éis) com vídeo saíram parados.`);
   findings.push(...fallbacks);
+  // #16388: teto global de links mágicos (KV do Worker `poll`), lido só depois
+  // de registrar os achados da DLQ.
+  const register = hasFlag(process.argv, "dry-run") ? printDryRun : applyFindings;
+  const ok = registerThenReadExtra(findings, () => buildMagicLinkLimitFindings(wranglerKvGet, new Date()), register);
+  return failed || !ok ? 1 : 0;
+}
 
-  const state = loadAlarmIssuesState(STATE_PATH);
-  if (hasFlag(process.argv, "dry-run")) {
-    const actions = planAlarmReconciliation(findings, state, CLOSE_AFTER_RUNS);
-    for (const f of findings) console.log(`${LOG_PREFIX} --dry-run: ${f.title}`);
-    console.log(`${LOG_PREFIX} --dry-run: ${actions.map((a) => a.kind).join(", ") || "nenhuma ação"}; gh NÃO foi chamado.`);
-    return failed ? 1 : 0;
+/**
+ * Registra os achados da DLQ e só então lê a fonte extra (leitura lenta ou com
+ * falha não atrasa nem cala a DLQ). `false` se algo falhou.
+ */
+export function registerThenReadExtra(
+  findings: AlarmFinding[],
+  readExtra: () => AlarmFinding[],
+  register: (f: AlarmFinding[]) => boolean,
+): boolean {
+  const ok = register(findings);
+  let extra: AlarmFinding[];
+  try {
+    extra = readExtra();
+  } catch (e) {
+    console.error(`${LOG_PREFIX} leitura do teto de links mágicos falhou: ${(e as Error).message}`);
+    return false;
   }
+  return extra.length > 0 ? register(extra) && ok : ok;
+}
 
+function printDryRun(findings: AlarmFinding[]): boolean {
+  const state = loadAlarmIssuesState(STATE_PATH);
+  const actions = planAlarmReconciliation(findings, state, CLOSE_AFTER_RUNS);
+  for (const f of findings) console.log(`${LOG_PREFIX} --dry-run: ${f.title}`);
+  console.log(`${LOG_PREFIX} --dry-run: ${actions.map((a) => a.kind).join(", ") || "nenhuma ação"}; gh NÃO foi chamado.`);
+  return true;
+}
+
+function applyFindings(findings: AlarmFinding[]): boolean {
+  const state = loadAlarmIssuesState(STATE_PATH);
+  let ok = true;
   const { nextState, findingOutcomes } = applyAlarmReconciliation(findings, state, { cwd: ROOT, closeAfterRuns: CLOSE_AFTER_RUNS });
   saveAlarmIssuesState(nextState, STATE_PATH);
   for (const o of findingOutcomes) {
     if (o.action === "failed") {
-      failed = true;
+      ok = false;
       console.error(`${LOG_PREFIX} issue não criada/reusada (${o.fingerprint}): ${o.error}`);
     } else if (o.action !== "reused") {
       console.log(`${LOG_PREFIX} issue #${o.issueNumber} (${o.action}): ${o.url}`);
     }
   }
-  return failed ? 1 : 0;
+  return ok;
 }
 
 if (isMainModule(import.meta.url)) {

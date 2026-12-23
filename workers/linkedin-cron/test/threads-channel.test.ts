@@ -65,6 +65,7 @@ function mkEnv(overrides: Partial<Env> = {}): { env: Env; kv: MockKV } {
     LINKEDIN_QUEUE: kv as unknown as KVNamespace,
     DIARIA_TOKEN: "secret-token",
     MAKE_WEBHOOK_URL: "https://make.test/diaria",
+    MAKE_WEBHOOK_API_KEY: "test-make-key",
     ...overrides,
   } as Env;
   return { env, kv };
@@ -154,7 +155,7 @@ describe("#3944 Parte B backward-compat: entry sem `channel` continua indo pro w
     };
     try {
       const outcome = await fireQueueEntry(entry, {
-        webhookUrl: "https://make.test/diaria",
+        webhookUrl: "https://make.test/diaria", apiKey: "test-make-key",
         // threads presente mas não deve ser usado — entry não pediu esse canal
         threads: { userId: "acc", accessToken: "tok", apiVersion: "v1.0" },
       });
@@ -251,7 +252,7 @@ describe("#3944 Parte B Threads: sequência /threads → /threads_publish com os
     };
     try {
       const outcome = await fireQueueEntry(entry, {
-        webhookUrl: "https://make.test/diaria",
+        webhookUrl: "https://make.test/diaria", apiKey: "test-make-key",
         threads: { userId: "acc", accessToken: "tok", apiVersion: "v1.0" },
       });
       assert.equal(outcome.status, "dlq");
@@ -584,7 +585,7 @@ describe("#3944 Parte B alarm(): dispara Threads via fireQueueEntry (mesmo camin
         created_at: new Date().toISOString(),
         channel: "threads",
       },
-      webhookUrl: "https://make.test/diaria", // sempre presente (mesmo padrão do enqueue), ignorado pro threads
+      webhookUrl: "https://make.test/diaria", webhookApiKey: "test-make-key", // sempre presente (mesmo padrão do enqueue), ignorado pro threads
       threads: { userId: "acc", accessToken: "tok", apiVersion: "v1.0" },
     };
     await state.storage.put("payload", payload);
@@ -619,7 +620,7 @@ describe("#3944 Parte B alarm(): dispara Threads via fireQueueEntry (mesmo camin
         created_at: new Date().toISOString(),
         channel: "threads",
       },
-      webhookUrl: "https://make.test/diaria",
+      webhookUrl: "https://make.test/diaria", webhookApiKey: "test-make-key",
       // threads OMITIDO — simula deploy sem secrets configurados
     };
     await state.storage.put("payload", payload);

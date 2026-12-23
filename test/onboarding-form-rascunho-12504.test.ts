@@ -82,7 +82,7 @@ function kvEnv() {
       return { keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).sort().map((name) => ({ name })), list_complete: true };
     },
   };
-  return { kv, ttl, env: { ONBOARDING_FORM: ns as unknown as KVNamespace, RESPONSES_TOKEN: "tok", ONBOARDING_FORM_LINK_SECRET: SECRET } as Env };
+  return { kv, ttl, env: { ONBOARDING_FORM: ns as unknown as KVNamespace, RESPONSES_TOKEN: "token-de-teste-com-24-caracteres-ou-mais", ONBOARDING_FORM_LINK_SECRET: SECRET } as Env };
 }
 
 const draft = (email: string, answers: Record<string, string>, at = "2026-11-09T10:00:00.000Z", last: string | null = null): FormDraft => ({
@@ -219,7 +219,7 @@ describe("#12504 Worker", () => {
     const unauth = await worker.fetch(new Request("https://f.example/api/respostas?rascunhos=1"), env);
     assert.equal(unauth.status, 401);
     const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => worker.fetch(new Request(String(input), init), env)) as typeof fetch;
-    const drafts = await fetchAllFormDrafts("https://f.example/api/respostas", "tok", { fetchImpl });
+    const drafts = await fetchAllFormDrafts("https://f.example/api/respostas", "token-de-teste-com-24-caracteres-ou-mais", { fetchImpl });
     assert.deepEqual(drafts.map((d) => d.email), ["a@x.com"], "só rascunhos, nunca respostas");
     assert.equal(formDraftsUrl("https://f.example/api/respostas?historico=1"), "https://f.example/api/respostas?rascunhos=1");
     assert.throws(() => parseFormDraftsPage({ responses: [] }), /sem o array `drafts`/);
