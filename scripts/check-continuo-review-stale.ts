@@ -86,13 +86,13 @@ function readAttempts(file: string): ReReviewAttempts | null {
   }
 }
 
-function writeAttempts(file: string, state: ReReviewAttempts): boolean {
+function writeAttempts(attemptsFile: string, state: ReReviewAttempts): boolean {
   try {
-    mkdirSync(dirname(file), { recursive: true });
+    mkdirSync(dirname(attemptsFile), { recursive: true });
     // escrita atômica: leitor concorrente (o detector diário) nunca vê JSON truncado
-    const tmp = `${file}.${process.pid}.tmp`;
+    const tmp = `${attemptsFile}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(state));
-    renameSync(tmp, file);
+    renameSync(tmp, attemptsFile);
     return true;
   } catch {
     return false;

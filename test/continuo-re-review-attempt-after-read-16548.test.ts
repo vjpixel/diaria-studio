@@ -2,21 +2,21 @@
 // falha permanente termina (teto próprio, depois portão de merge).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   addPreReviewFailure,
   MAX_PRE_REVIEW_FAILURES,
   reReviewBlockedReason,
 } from "../scripts/lib/continuo-review-staleness.ts";
+import { FAKE_GH_SKIP_WIN32, fakeGhEnv, writeFakeGh } from "./_helpers/fake-gh.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SH = readFileSync(join(ROOT, "hermes", "scripts", "continuo-pr-review.sh"), "utf8");
 const CLI = join(ROOT, "scripts", "check-continuo-review-stale.ts");
-const SKIP_WIN32 = process.platform === "win32" && "#11243: gh falso em bash; o script roda no 300 (Linux)";
 
 describe("teto de falhas de leitura (#16548)", () => {
   it("falha não gasta tentativa e bloqueia só no teto", () => {
@@ -28,7 +28,7 @@ describe("teto de falhas de leitura (#16548)", () => {
     assert.equal(reReviewBlockedReason(state, 7, "outro"), null);
   });
 
-  it("CLI: --peek não consome, --record grava e o teto encerra o re-review", { skip: SKIP_WIN32 }, () => {
+  it("CLI: --peek não consome, --record grava e o teto encerra o re-review", { skip: FAKE_GH_SKIP_WIN32 }, () => {
     const dir = mkdtempSync(join(tmpdir(), "rereview-16548-"));
     try {
       const old = "a".repeat(40);
@@ -39,14 +39,14 @@ describe("teto de falhas de leitura (#16548)", () => {
         comments: [{ authorAssociation: "OWNER", body: `<!-- continuo-review: run=1 at=2026-01-01T00:00:00Z verdict=reject head=${old} -->` }],
       });
       writeFileSync(join(dir, "view.json"), view);
-      writeFileSync(join(dir, "gh"), `#!/usr/bin/env bash\ncat "${join(dir, "view.json")}"\n`);
-      chmodSync(join(dir, "gh"), 0o755);
+      writeFakeGh(dir, `#!/usr/bin/env bash\ncat "${join(dir, "view.json")}"\n`);
+      const env = fakeGhEnv(dir);
       const attempts = join(dir, "attempts.json");
       const run = (...args: string[]) =>
         spawnSync(process.execPath, ["--import", "tsx", CLI, "--pr", "7", "--attempts-file", attempts, ...args], {
           cwd: ROOT,
           encoding: "utf8",
-          env: { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}` },
+          env,
         });
       for (let i = 0; i < 3; i++) assert.equal(run("--peek", "--git-cwd", dir).status, 10);
       for (let i = 0; i < MAX_PRE_REVIEW_FAILURES; i++) {
