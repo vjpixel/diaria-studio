@@ -44,7 +44,8 @@ describe("#16411/#16429: texto de privacidade das páginas do site", () => {
     for (const p of alvo) {
       assert.ok(p.html.includes(LINK), `${p.rota}: falta o link da política de privacidade`);
       assert.doesNotMatch(p.html, /ficam só com a diar\.ia\.br|só para os avisos/i, p.rota);
-      assert.match(p.html, /medir anúncios na Meta/, `${p.rota}: não avisa o uso na Meta`);
+      assert.match(p.html, /medir e direcionar nossos anúncios na Meta/, `${p.rota}: não avisa medição e direcionamento na Meta`);
+      assert.doesNotMatch(p.html, /medir (os )?anúncios/i, `${p.rota}: fala só em medir`);
     }
   });
 
@@ -60,6 +61,9 @@ describe("#16411/#16429: texto de privacidade das páginas do site", () => {
   it("a política descreve os dois usos", () => {
     const politica = renderPrivacyPage();
     assert.match(politica, /o telefone e o primeiro nome também são enviados à Meta/);
+    assert.match(politica, /Direcionar nossos anúncios na Meta: usamos dados de visitas e cadastros e listas de assinantes/);
+    assert.match(politica, /A Meta também recebe dados para direcionar esses anúncios/);
+    assert.doesNotMatch(politica, /só para medir|para medir os anúncios|nem cedemos/);
     assert.match(politica, /código da visita\) e pode ser ligado à sua inscrição/);
   });
 });
