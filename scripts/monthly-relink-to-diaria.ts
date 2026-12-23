@@ -50,9 +50,11 @@
  * de aplicar o relink, só o modo manual.
  */
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { makeSitePageUrlResolver } from "./lib/edition-page-url.ts"; // #16183
+import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { readClariceAbTest } from "./lib/clarice-ab-test.ts";
 
 /** Hosts que nunca são reescritos para edição diária. */
 export const KEEP_HOSTS = [
@@ -137,6 +139,11 @@ export interface RelinkMaps {
   editionUrl: (edition: string) => string | null;
 }
 
+export interface BuildRelinkOptions {
+  /** #16289: troca só o `href` dos destaques, sem as normalizações do render. */
+  hrefOnly?: boolean;
+}
+
 export interface RelinkResult {
   html: string;
   relinked: number;
@@ -170,7 +177,13 @@ export interface RelinkResult {
  *   de saída da variante Beehiiv (audiência de apoiadores) ao canal Clarice.
  *   Mesmo padrão de `campaignOverride`, que já era parametrizável.
  */
-export function buildRelink(htmlIn: string, maps: RelinkMaps, campaignOverride?: string, sourceOverride?: string): RelinkResult {
+export function buildRelink(
+  htmlIn: string,
+  maps: RelinkMaps,
+  campaignOverride?: string,
+  sourceOverride?: string,
+  opts: BuildRelinkOptions = {},
+): RelinkResult {
   // Extrai SÓ o `clarice-{ciclo}`, descartando qualquer sufixo do primeiro link
   // que aparecer no HTML. Antes casava `[a-z0-9-]+` inteiro, o que funcionava
   // enquanto todo link tinha o mesmo `utm_campaign` puro — mas desde o #4040
@@ -230,6 +243,16 @@ export function buildRelink(htmlIn: string, maps: RelinkMaps, campaignOverride?:
       log.push(`  ${term.padEnd(46)} ← "${anchor.slice(0, 40)}…"  (ed ${ed})`);
       return `<a ${pre}href="${url.replace(/&/g, "&amp;")}"${post}>${inner}</a>`;
     });
+
+  // #16289: sobre um HTML já em uso só o `href` de destaque muda; as
+  // normalizações abaixo são do render.
+  if (opts.hrefOnly) {
+    return {
+      html, relinked, servico, naoMapeado, campaign, log, skipped,
+      beehiivNormalizados: 0, pollNormalizados: 0, ctaSuffixRemovidos: 0,
+      semUrlEdicao, edicoesSemUrl: [...edicoesSemUrl].sort(),
+    };
+  }
 
   const beehiivNormalizados = (html.match(/diaria\.beehiiv\.com/g) ?? []).length;
   html = html.replace(/https:\/\/diaria\.beehiiv\.com/g, "https://diar.ia.br");
@@ -348,6 +371,7 @@ export function relinkMonthlyEditionHtml(
   root: string,
   campaignOverride?: string,
   sourceOverride?: string, // #4510 — ver docstring de buildRelink
+  opts: BuildRelinkOptions = {},
 ): RelinkResult & { ambiguous: { url: string; editions: string[] }[]; resolverNotes: string[] } {
   const rawPath = resolve(monthlyDir, "_internal/raw-destaques.json");
   if (!existsSync(rawPath)) throw new Error(`não achei ${rawPath}`);
@@ -366,8 +390,50 @@ export function relinkMonthlyEditionHtml(
   // #16183: registro da página publicada primeiro, índice da Beehiiv de fallback.
   const { editionUrl, notes } = loadEditionUrlResolver(root, editionToPostId);
 
-  const r = buildRelink(html, { urlToEdition, servicoUrls, editionUrl }, campaignOverride, sourceOverride);
+  const r = buildRelink(html, { urlToEdition, servicoUrls, editionUrl }, campaignOverride, sourceOverride, opts);
   return { ...r, ambiguous, resolverNotes: notes };
+}
+
+/**
+ * #16289: os envios usam o `_internal/cloudflare-preview.html` já gravado. HTML
+ * gerado antes de uma correção do relink (#16183) seguia com os destaques
+ * apontando para o veículo, sem aviso. Antes de enviar, roda o relink sobre o
+ * HTML em uso (e sobre os braços do teste A/B) e grava só quando há `href` a
+ * trocar. Idempotente (link de `diar.ia.br` fica de fora). Nunca lança: falha
+ * vira aviso e o envio segue com o HTML como está.
+ *
+ * @returns linha para o relatório, ou `null` quando não há nada a dizer.
+ */
+export function relinkPreviewInUse(monthlyDir: string, root: string): string | null {
+  const lines: string[] = [];
+  const paths = [resolve(monthlyDir, "_internal", "cloudflare-preview.html")];
+  try {
+    const ab = readClariceAbTest(monthlyDir);
+    if (ab) paths.push(ab.arms.a, ab.arms.b);
+  } catch (e) {
+    lines.push(`ATENCAO: relink dos destaques não conferiu os HTMLs do teste A/B (${(e as Error).message}).`);
+  }
+  for (const path of paths) {
+    const name = basename(path);
+    try {
+      if (!existsSync(path)) continue;
+      const r = relinkMonthlyEditionHtml(readFileSync(path, "utf8"), monthlyDir, root, undefined, undefined, { hrefOnly: true });
+      if (r.relinked > 0) {
+        writeFileAtomic(path, r.html);
+        lines.push(`relink aplicado em ${name} antes do envio: ${r.relinked} link(s) de destaque saíram da fonte para a edição diária (#16289).`);
+      }
+      if (r.semUrlEdicao > 0) {
+        const notas = r.resolverNotes.length ? ` ${r.resolverNotes.join("; ")}.` : "";
+        lines.push(
+          `ATENCAO: ${name} vai com ${r.semUrlEdicao} link(s) de destaque na fonte, a página da edição não resolveu ` +
+            `(edições ${r.edicoesSemUrl.join(", ")}).${notas}`,
+        );
+      }
+    } catch (e) {
+      lines.push(`ATENCAO: relink dos destaques em ${name} FALHOU (${(e as Error).message}); o envio segue com o HTML como está e os destaques podem apontar para a fonte (#16289).`);
+    }
+  }
+  return lines.length ? lines.join(" ") : null;
 }
 
 // ---------------------------------------------------------------------------
