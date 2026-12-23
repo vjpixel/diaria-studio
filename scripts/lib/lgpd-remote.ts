@@ -30,6 +30,18 @@ import { maskEmail, redactEmails } from "./lgpd-forget-ledger.ts";
 import type { StoreResult, Subject } from "./lgpd-local.ts";
 import { FORM_HISTORY_PREFIX, formDraftKey, formResponseKey, normalizeFormEmail } from "./onboarding-form-contract.ts";
 import { buildPurgePlan } from "./purge-leaderboard-plan.ts";
+import { META_ADS_AD_ACCOUNT_ID } from "./meta-ads-ingest.ts";
+import {
+  dropFromRemovedState,
+  META_REMOVED_STATE,
+  MetaApiError,
+  metaEmailHash,
+  metaToken,
+  metaWriteToken,
+  readMetaPublicosConfig,
+  removeFromAudience,
+  resolveListAudiences,
+} from "./meta-publicos.ts";
 import { purgeScoreCounterDo, type PurgeScoreCounterFetchFn } from "./purge-score-counter-do.ts";
 import { deleteVotesAndAdjustStats } from "./purge-vote-stats.ts";
 import { apoioDesdeKvKey } from "./shared/apoiador-meses.ts";
@@ -55,6 +67,8 @@ export interface RemoteCtx {
   env: NodeJS.ProcessEnv;
   /** Comprovante (sem dado pessoal) de quando o Kit foi cancelado, entre rodadas. */
   cancelReceipt?: string;
+  /** `data/`, para tirar a pessoa do registro local das remoções da Meta. */
+  dataDir?: string;
   /** O Worker do É IA? é chamado por DoH (DNS local do editor); injetável em teste. */
   pollFetch?: PurgeScoreCounterFetchFn;
 }
@@ -192,6 +206,64 @@ export async function runBeehiiv(ctx: RemoteCtx): Promise<StoreResult> {
   }
   if (left > 0) return { status: "falhou", detail: `${left} assinatura(s) ainda aparecem depois do DELETE; rodar de novo` };
   return summary(ctx, count, "assinatura(s)");
+}
+
+// ── Meta: públicos de lista ───────────────────────────────────────────────
+
+const META_EXPIRA = "os de pixel/regra não são tocados: expiram pela janela de retenção de cada um";
+
+/**
+ * #16533. `conferir` = depende de gente (token, permissão, termos, id, resposta
+ * sem confirmação); `falhou` = a chamada deu erro e vale repetir. A Meta não
+ * devolve membros: `ok` é o pedido aceito, não a prova de que a pessoa estava lá.
+ *
+ * `conferir` e não `nao_verificado` de propósito: sem token de escrita, um
+ * `nao_verificado` pararia a limpeza local de TODO pedido. Em troca, o relatório
+ * (já na simulação) manda tirar as variantes à mão antes do `--execute`, que
+ * apaga os registros onde elas estão.
+ */
+export async function runMetaPublicos(ctx: RemoteCtx): Promise<StoreResult> {
+  const hashes = [...new Set([...ctx.subject.emails].map(metaEmailHash))];
+  if (ctx.execute && ctx.dataDir) dropFromRemovedState(resolve(ctx.dataDir, META_REMOVED_STATE), new Set(hashes));
+  const variants = `são ${ctx.subject.emails.size} endereço(s) desta pessoa, contando as variantes dos registros locais (não impressas)`;
+  const remove = `PASSO MANUAL: no Gerenciador de Anúncios, em Públicos, tirar TODOS de cada público de lista de clientes (ou recriar a lista sem eles); ${variants}`;
+  // Na execução já não há "antes": `falhou` segura os registros locais, `conferir` não.
+  const manualFor = (status: StoreResult["status"]) => {
+    if (!ctx.execute) return `${remove}. Faça ANTES do --execute, que apaga os registros onde as variantes estão`;
+    if (status === "falhou") return `${remove}. Os registros locais ficam enquanto houver falha: resolver e rodar de novo`;
+    return `${remove}. Esta execução apaga os registros locais: use os endereços anotados na simulação`;
+  };
+  const token = metaToken(ctx.env);
+  if (!token) return { status: "conferir", detail: `sem token da Meta no ambiente. ${manualFor("conferir")}; ${META_EXPIRA}` };
+  const { listIds, ignoredIds } = readMetaPublicosConfig(resolve(ROOT, "platform.config.json"));
+  const audiences = await resolveListAudiences({ accountId: META_ADS_AD_ACCOUNT_ID, token, configIds: listIds, ignoredIds });
+  const problems = [...audiences.pending];
+  // Na simulação não há como provar escrita; só com o token de leitura já se sabe que não há.
+  if (!ctx.execute && !metaWriteToken(ctx.env)) problems.push({ detail: "sem token de escrita (FB_ACCESS_TOKEN_PERMANENTE)", manual: true });
+  let done = 0;
+  for (const id of audiences.ids) {
+    if (!ctx.execute) continue;
+    try {
+      const { unconfirmed } = await removeFromAudience(id, hashes, token);
+      if (unconfirmed > 0) problems.push({ detail: `público ${id}: resposta sem num_received, sem confirmação`, manual: true });
+      else done++;
+    } catch (e) {
+      if (!(e instanceof MetaApiError)) throw e;
+      // Com token de escrita, a recusa só aparece aqui: falha, para as variantes não sumirem antes.
+      // 2635 (versão descontinuada) não se resolve neste pedido e segue manual.
+      const manual = e.manual && (!metaWriteToken(ctx.env) || e.code === 2635);
+      problems.push({ detail: `público ${id}: ${e.message}`, manual });
+    }
+  }
+  const summaryText = ctx.execute
+    ? `pedido de remoção aceito em ${done} de ${audiences.ids.length} público(s) de lista (a Meta não devolve membros)`
+    : `${audiences.ids.length} público(s) de lista receberiam o pedido de remoção; ${variants}: se a execução não conseguir remover, faltará tirá-las à mão, então anote-as antes`;
+  if (problems.length > 0) {
+    const status = problems.every((p) => p.manual) ? "conferir" : "falhou";
+    return { status, detail: `${summaryText}; ${problems.map((p) => p.detail).join("; ")}. ${manualFor(status)}; ${META_EXPIRA}` };
+  }
+  if (audiences.ids.length === 0) return { status: "nada", detail: `a conta não tem público de lista; ${META_EXPIRA}` };
+  return { status: "ok", detail: `${summaryText}; ${META_EXPIRA}` };
 }
 
 // ── Cloudflare KV ─────────────────────────────────────────────────────────

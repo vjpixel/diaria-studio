@@ -2287,10 +2287,13 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       // unit failed e o alarme de units falhas avisa, mesmo com o roster ok.
       { key: "webhooks", script: "scripts/diaria-subscribers-ingest-kit-webhooks.ts", args: ["--write"] },
       // #16557: Brevo diária depois do Kit, nunca em paralelo (o Kit recusa o
-      // commit se outro escritor mexer no store). Passo por último e sem
+      // commit se outro escritor mexer no store). Passo sem
       // bestEffort: falha da Brevo não desfaz o que o Kit já gravou, mas deixa
       // a unit failed. Só `/v3/contacts/*`, fora do balde de campanhas.
       { key: "ingest-brevo", script: "scripts/diaria-subscribers-ingest-brevo.ts" },
+      // #16533: tira das listas de público da Meta quem cancelou. Depois dos ingests,
+      // por último e sem bestEffort; desligado em meta_ads.remocao_cancelados sai 0.
+      { key: "meta-publicos", script: "scripts/meta-publicos-remove-cancelados.ts", args: ["--write"] },
     ],
     logPath: "diaria-subscribers/.kit-roster-ingest.log",
     // Daily 04:25 BRT — depois da fronteira do dia (00:00 BRT) e antes do

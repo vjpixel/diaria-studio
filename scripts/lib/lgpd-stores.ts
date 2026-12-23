@@ -44,6 +44,7 @@ export const LGPD_STORES: readonly StoreSpec[] = [
   { id: "kv-poll", action: "apagar", data: "email", where: "KV e contador do É IA?", env: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "POLL_SECRET", "ADMIN_SECRET"], kv: ["POLL"], reason: "votos, placar, apelido e vínculos das três marcas" },
   { id: "kv-formulario", action: "apagar", data: "email", where: "KV do formulário de onboarding", env: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], kv: ["ONBOARDING_FORM"], reason: "respostas, histórico e rascunho" },
   { id: "kv-kit-events", action: "apagar", data: "email", where: "KV de webhooks do Kit", env: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], kv: ["KIT_EVENTS"], reason: "eventos trazem o e-mail no valor" },
+  { id: "meta-publicos", action: "apagar", data: "hash", where: "Meta, públicos de lista da conta de anúncios, e o registro local das remoções", paths: ["meta-publicos"], env: ["FB_ACCESS_TOKEN_PERMANENTE", "META_ADS_ACCESS_TOKEN"], reason: "remove o hash do e-mail pela Marketing API; sem escrita, passo manual no relatório" },
 
   // ── locais ─────────────────────────────────────────────────────────────
   { id: "store-clarice", action: "minimizar", data: "email", where: "data/clarice-subscribers/clarice-users.db", tables: ["clarice_users", "priority_optin", "forget_requests"], paths: ["clarice-subscribers/clarice-users.db"], reason: "fica a linha suprimida e o pedido no ledger da Clarice (com o e-mail), senão o rebuild reimporta" },
@@ -60,7 +61,7 @@ export const LGPD_STORES: readonly StoreSpec[] = [
   { id: "stripe", action: "reter", data: "email", where: "Stripe (terceiro)", reason: "registro fiscal; pedir no painel o que não for obrigatório guardar" },
   { id: "apoia-se", action: "reter", data: "email", where: "apoia.se (terceiro)", reason: "controlador próprio do pagamento; encaminhar o pedido" },
   { id: "millionverifier", action: "reter", data: "email", where: "MillionVerifier (terceiro)", reason: "sem exclusão por API" },
-  { id: "anuncios", action: "reter", data: "hash", where: "Meta, Google e Microsoft", reason: "recebem hash para medição e, na Meta, também para direcionar anúncios; este comando não tira a pessoa das listas de público" },
+  { id: "anuncios", action: "reter", data: "hash", where: "Meta, Google e Microsoft", reason: "recebem hash para medição e, na Meta, também para direcionar anúncios; os públicos de lista da Meta são tratados em meta-publicos, os de pixel/regra expiram pela janela de retenção" },
   { id: "painel-cupons", action: "reter", data: "email", where: "KV do painel (uso de cupons)", kv: ["DASHBOARD_DATA"], reason: "cópia do Stripe refeita periodicamente; segue a retenção do Stripe" },
   { id: "logs-e-ttl", action: "reter", data: "identificador", where: "logs da Cloudflare e chaves KV com TTL", kv: ["RATE_LIMIT", "PAGE_USAGE", "DRAFT"], reason: "expiram sozinhos" },
   { id: "sem-pii", action: "reter", data: "identificador", where: "demais KV (conteúdo, painéis, filas)", kv: ["ARTICLES", "STATS_CACHE", "OPS_STATE", "LINKEDIN_QUEUE", "MEDIA"], reason: "não guardam e-mail de leitor" },
