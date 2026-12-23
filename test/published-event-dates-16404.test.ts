@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { findExpiredEventDates, todayBrt, visibleTextBlocks } from "../scripts/lib/published-event-dates.ts";
-import { listEventPages, scanEventPages, toAlarmFindings } from "../scripts/check-published-event-dates.ts";
+import { listEventPages, nextAccused, scanEventPages, toAlarmFindings } from "../scripts/check-published-event-dates.ts";
 
 const TODAY = "2026-12-23";
 const page = (body: string, head = "") => `<html><head>${head}</head><body>${body}</body></html>`;
@@ -87,6 +87,52 @@ describe("#16404 — data de evento vencida", () => {
     });
     assert.equal(scan.expired.size, 0);
     assert.ok(scan.unmeasured.has("/produto/delegueclaude"));
+  });
+
+  it("data sem ano já acusada não vira ano que vem e não fecha a issue", async () => {
+    const html = page("<p>Aula 17/10</p>");
+    const later = "2027-05-01";
+    assert.deepEqual(dates(html, "/evento/x", later), []);
+    const fetchPage = async (path: string) => ({ status: 200, body: path === "/evento/x" ? html : page("") });
+    const first = await scanEventPages(["/evento/x"], TODAY, fetchPage);
+    const stored = nextAccused({}, first);
+    assert.deepEqual(stored["/evento/x"], ["2026-10-17"]);
+    const second = await scanEventPages(["/evento/x"], later, fetchPage, stored);
+    assert.equal(second.expired.size, 1);
+    const fixed = await scanEventPages(["/evento/x"], later, async () => ({ status: 200, body: page("") }), stored);
+    assert.equal(nextAccused(stored, fixed)["/evento/x"], undefined);
+  });
+
+  it("200 vazio ou cortado é página não lida, e script.js vazio também", async () => {
+    for (const body of ["", "<html><body><p>Aula"]) {
+      const scan = await scanEventPages(["/evento/x"], TODAY, async () => ({ status: 200, body }));
+      assert.ok(scan.unmeasured.has("/evento/x"), JSON.stringify(body));
+      assert.deepEqual(nextAccused({ "/evento/x": ["2026-10-17"] }, scan), { "/evento/x": ["2026-10-17"] });
+    }
+    const scan = await scanEventPages(["/produto/delegueclaude"], TODAY, async (path) => ({
+      status: 200,
+      body: path.endsWith(".js") ? "" : page("<li data-bonus>Bônus até 21/12</li>"),
+    }));
+    assert.equal(scan.expired.size, 0);
+    assert.ok(scan.unmeasured.has("/produto/delegueclaude"));
+  });
+
+  it("dia de turma em andamento não é acusado; terminada a turma, é", () => {
+    for (const range of ["18 a 21/01", "de 18 a 21 de janeiro", "18/01 a 21/01/27"]) {
+      const html = page(`<p>Turma ${range}</p><p>Segunda, 18/01: ensinar</p><p>Aula 10/01</p>`);
+      assert.deepEqual(dates(html, "/produto/x", "2027-01-19"), ["2027-01-10"], range);
+      assert.ok(dates(html, "/produto/x", "2027-01-22").includes("2027-01-18"), range);
+    }
+  });
+
+  it("mês abreviado e ano com 2 dígitos são data; nota e proporção não", () => {
+    assert.deepEqual(dates(page("<p>17 out</p><p>18 de nov.</p><p>19/dez/26</p><p>20/11/26</p>")), [
+      "2026-10-17",
+      "2026-11-18",
+      "2026-11-20",
+      "2026-12-19",
+    ]);
+    assert.deepEqual(dates(page("<p>nota 10/12</p><p>9/10 pessoas</p><p>2 setores e 17 marcas</p>")), []);
   });
 
   it("varre evento, produto e quiz, nunca /p/", () => {

@@ -13,7 +13,7 @@
  *   npx tsx scripts/check-published-event-dates.ts            # checa + issues
  *   npx tsx scripts/check-published-event-dates.ts --dry-run  # só lê e imprime
  */
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyCliAction, hasFlag, isMainModule, type CliSpec } from "./lib/cli-args.ts";
@@ -22,6 +22,7 @@ import {
   applyAlarmReconciliation,
   loadAlarmIssuesState,
   saveAlarmIssuesState,
+  saveState,
   type AlarmFinding,
 } from "./lib/alarm-issues.ts";
 import {
@@ -36,6 +37,7 @@ import {
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC_DIR = resolve(ROOT, "workers", "site", "public");
 const STATE_PATH = resolve(ROOT, "data", "published-event-dates", "alarm-issues.json");
+const ACCUSED_PATH = resolve(ROOT, "data", "published-event-dates", "accused.json");
 const SITE = "https://diar.ia.br";
 const CHECK = "event-date-past";
 const LOG_PREFIX = "[event-dates]";
@@ -77,14 +79,36 @@ export interface EventDateScan {
   errors: string[];
 }
 
-export async function scanEventPages(paths: readonly string[], today: string, fetchPage: FetchPage): Promise<EventDateScan> {
+/** Página → datas acusadas na última rodada que a leu. */
+export type AccusedDates = Record<string, string[]>;
+
+function loadAccused(): AccusedDates {
+  // Arquivo corrompido lança: seguir sem ele poderia fechar a issue.
+  return existsSync(ACCUSED_PATH) ? (JSON.parse(readFileSync(ACCUSED_PATH, "utf8")) as AccusedDates) : {};
+}
+
+/** Página não lida mantém o registro anterior; página lida e limpa sai. */
+export function nextAccused(previous: AccusedDates, scan: EventDateScan): AccusedDates {
+  const kept = Object.entries(previous).filter(([path]) => scan.unmeasured.has(pageGroup(path)));
+  const current = [...scan.expired.values()].flat().map((p) => [p.path, p.dates.map((d) => d.date)] as const);
+  return Object.fromEntries([...kept, ...current]);
+}
+
+export async function scanEventPages(
+  paths: readonly string[],
+  today: string,
+  fetchPage: FetchPage,
+  accused: AccusedDates = {},
+): Promise<EventDateScan> {
   const scan: EventDateScan = { expired: new Map(), unmeasured: new Set(), errors: [] };
   const read = async (path: string): Promise<string | undefined> => {
     try {
       const { status, body } = await fetchPage(path);
-      if (status === 200) return body;
       if (status >= 300 && status < 400) return undefined;
-      scan.errors.push(`${path}: HTTP ${status}`);
+      // 200 vazio ou cortado não é "sem data": fecharia a issue.
+      const complete = path.endsWith(".js") ? body.trim() !== "" : /<\/html\s*>/i.test(body);
+      if (status === 200 && complete) return body;
+      scan.errors.push(`${path}: HTTP ${status}${status === 200 ? " com corpo vazio ou incompleto" : ""}`);
     } catch (e) {
       scan.errors.push(`${path}: ${(e as Error).message}`);
     }
@@ -106,7 +130,7 @@ export async function scanEventPages(paths: readonly string[], today: string, fe
     if (unreadOffers.has(pageGroup(path))) continue;
     const html = sources.get(path) ?? (await read(path));
     if (html === undefined) continue;
-    const dates = findExpiredEventDates({ path, html, today, sources });
+    const dates = findExpiredEventDates({ path, html, today, sources, accused: accused[path] });
     if (dates.length === 0) continue;
     const group = pageGroup(path);
     scan.expired.set(group, [...(scan.expired.get(group) ?? []), { path, dates }]);
@@ -146,7 +170,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const dryRun = hasFlag(argv, "dry-run");
   const today = todayBrt(new Date());
   const paths = listEventPages();
-  const scan = await scanEventPages(paths, today, fetchPublished);
+  const accused = loadAccused();
+  const scan = await scanEventPages(paths, today, fetchPublished, accused);
 
   console.log(`${LOG_PREFIX} ${paths.length} página(s), hoje ${today} (BRT).`);
   for (const pages of scan.expired.values()) {
@@ -156,6 +181,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   for (const error of scan.errors) console.error(`${LOG_PREFIX} não lida: ${error}`);
 
   if (!dryRun) {
+    saveState(nextAccused(accused, scan), ACCUSED_PATH);
     const unmeasuredKeys = new Set([...scan.unmeasured].map((g) => alarmIssueStateKey(CHECK, g)));
     // Oferta com página não lida e sem achado: a issue aberta fica como está.
     const { nextState, findingOutcomes } = applyAlarmReconciliation(toAlarmFindings(scan), loadAlarmIssuesState(STATE_PATH), {

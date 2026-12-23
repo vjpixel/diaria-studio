@@ -224,59 +224,75 @@ export function resolveLastArchiveRegenTimestamp(
 }
 
 function defaultRunGit(args: string[], cwd: string): { status: number | null; stdout: string } {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true }); // #13559
+  const result = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 }); // #13559
   return { status: result.status, stdout: result.stdout ?? "" };
 }
 
 /**
- * Timestamp (ISO 8601) do commit que introduziu `workers/site/public/p/{slug}/index.html`
+ * Timestamp (ISO 8601) do commit que ADICIONOU `workers/site/public/p/{slug}/index.html`
  * — quando a página de uma edição foi de fato publicada no repo, distinto
  * da data EDITORIAL (`resolveDate`/`resolveEditorialDate`, que é sobre o
  * conteúdo, não sobre quando o arquivo chegou em `master`). É este segundo
  * sinal que `checkArchiveIndexLinkConsistency` usa contra
  * `resolveLastArchiveRegenTimestamp` — comparar por data editorial sozinho
  * não distingue "publicada ontem, datada amanhã" (#8688) de "publicada hoje
- * às 14h, depois do regen das 06:00" (#8734): as duas têm data editorial ≤
- * hoje ou > hoje dependendo do caso, mas as DUAS ficam genuinamente sem
- * link até o próximo regen — o commit timestamp da própria página é a
- * única fonte que sabe disso com certeza, sem depender de qual convenção de
- * data o publicador de plantão seguiu.
+ * às 14h, depois do regen das 06:00" (#8734).
  *
- * `--first-parent`: usa o histórico de `master` (squash-merge é 1 commit
- * por PR nesta convenção — ver "Coordenação única de merges" no
- * CLAUDE.md), evita resolver um commit de branch de feature que nunca
- * chegou a master via um merge não-first-parent incomum.
+ * #16412: só o commit que adicionou (`--diff-filter=A`). Sem o filtro, um
+ * ajuste em lote nas páginas antigas fazia todas parecerem publicadas agora.
+ * Um único `git log` cobre `public/p` inteiro (um por página percorria o
+ * histórico a cada chamada). `--no-renames`: com o diretório como pathspec, um
+ * rename viraria `R` e sumiria do filtro; assim conta como adição no caminho
+ * novo. A saída vem do commit mais novo pro mais velho, então página apagada e
+ * recriada fica com a recriação.
  *
- * `loc` no formato `https://.../p/{slug}` — slug extraído do último
- * segmento do path. Retorna `null` se a URL não tiver esse formato, se o
- * arquivo nunca foi commitado, ou se o `git log` falhar (repo raso,
- * `.git` ausente) — chamador trata `null` como "sem sinal", nunca como
- * "publicada agora mesmo".
+ * `--first-parent`: histórico de `master` (squash-merge é 1 commit por PR),
+ * sem resolver commit de branch de feature.
+ *
+ * Devolve um resolvedor por `loc` (`https://.../p/{slug}`). `null` se a URL não
+ * tiver esse formato, se o arquivo nunca foi commitado, ou se o `git log`
+ * falhar — chamador trata `null` como "sem sinal", nunca como "publicada agora
+ * mesmo". O `git log` roda no 1º uso e vale enquanto o resolvedor existir.
  */
-export function resolvePagePublishedAt(
-  loc: string,
+export function createPagePublishedAtResolver(
   cwd: string,
   runGit: (args: string[], cwd: string) => { status: number | null; stdout: string } = defaultRunGit,
-): string | null {
-  let slug: string;
-  try {
-    const url = new URL(loc);
-    const segments = url.pathname.split("/").filter(Boolean);
+): (loc: string) => string | null {
+  let bySlug: Map<string, string> | undefined;
+  const load = (): Map<string, string> => {
+    const map = new Map<string, string>();
+    const result = runGit(
+      [
+        "-c", "core.quotePath=false",
+        "log", "--first-parent", "--diff-filter=A", "--no-renames", "--name-only", "--format=%x01%cI",
+        "--", "workers/site/public/p",
+      ],
+      cwd,
+    );
+    if (result.status !== 0) return map;
+    let date = "";
+    for (const line of result.stdout.split("\n")) {
+      if (line.startsWith("\x01")) {
+        date = line.slice(1).trim();
+        continue;
+      }
+      const slug = line.match(/^workers\/site\/public\/p\/([^/]+)\/index\.html$/)?.[1];
+      if (slug && date && !map.has(slug)) map.set(slug, date);
+    }
+    return map;
+  };
+
+  return (loc) => {
+    let segments: string[];
+    try {
+      segments = new URL(loc).pathname.split("/").filter(Boolean);
+    } catch {
+      return null;
+    }
     if (segments.length < 2 || segments[0] !== "p") return null;
-    slug = segments[1];
-  } catch {
-    return null;
-  }
-  if (!slug) return null;
-  const result = runGit(
-    // #16412: só o commit que ADICIONOU o arquivo. Sem o filtro, um ajuste em
-    // lote nas páginas antigas fazia todas parecerem publicadas agora.
-    ["log", "-1", "--first-parent", "--diff-filter=A", "--format=%cI", "--", `workers/site/public/p/${slug}/index.html`],
-    cwd,
-  );
-  if (result.status !== 0) return null;
-  const trimmed = result.stdout.trim();
-  return trimmed === "" ? null : trimmed;
+    bySlug ??= load();
+    return bySlug.get(segments[1]) ?? null;
+  };
 }
 
 /**

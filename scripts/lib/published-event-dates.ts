@@ -139,11 +139,27 @@ export function visibleTextBlocks(html: string): string[] {
     .filter(Boolean);
 }
 
+const ABBREVIATIONS = MONTHS.map((m) => m.slice(0, 3));
+
 /** `dd/mm` exige mês com 2 dígitos (`1/5` é contador de carrossel, `4/8` é
  * placar), salvo depois de "até", "em", "dia", "entre" ou "e". */
-const NUMERIC_RE = /(?<![\d/.,-])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?(?![\d/])/g;
-const WRITTEN_RE = new RegExp(`(?<![\\d/])(\\d{1,2})[ºo]? de (${MONTHS.join("|")})(?: de (\\d{4}))?`, "gi");
+const NUMERIC_RE = /(?<![\d/.,-])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\d/])/g;
+/** Mês por extenso ou abreviado ("17 de outubro", "17 out.", "17/out/26"). */
+const WRITTEN_RE = new RegExp(
+  `(?<![\\d/])(\\d{1,2})[ºo]?(?: de |/| )(${[...MONTHS, ...ABBREVIATIONS].join("|")})(?![\\p{L}])\\.?` +
+    `(?:(?: de |/)(\\d{4}|\\d{2})(?![\\dh:])| (\\d{4})(?!\\d))?`,
+  "giu",
+);
 const DATE_WORD_BEFORE_RE = /(?:^|\s)(?:até|em|dia|entre|e)\s$/i;
+/** Fração que não é data: "nota 10/12", "9/10 pessoas". */
+const SCORE_BEFORE_RE = /(?:^|\s)(?:nota|placar|pontuação|score):?\s(?:de\s)?$/i;
+const SCORE_AFTER_RE = /^\s+(?:pessoas|acertos|respostas|perguntas|pontos|estrelas|empresas|profissionais|usuários|brasileiros|casos|vezes)(?![\p{L}])/iu;
+/** "18 a 21/01", "de 18 a 21 de janeiro", "28/01 a 02/02". */
+const RANGE_RE = new RegExp(
+  `(?<![\\d/])(\\d{1,2})[ºo]?(?:/(\\d{2})| de (${MONTHS.join("|")}))? a ` +
+    `(\\d{1,2})[ºo]?(?:/(\\d{2})(?:/(\\d{4}|\\d{2}))?| de (${MONTHS.join("|")})(?: de (\\d{4}))?)(?![\\d/])`,
+  "gi",
+);
 
 interface RawDate {
   day: number;
@@ -152,43 +168,89 @@ interface RawDate {
   context: string;
 }
 
+function monthNumber(name: string): number {
+  return ABBREVIATIONS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
+}
+
+function fullYear(year: string | undefined): number | undefined {
+  if (!year) return undefined;
+  return year.length === 2 ? 2000 + Number(year) : Number(year);
+}
+
+function isValid(d: { day: number; month: number }): boolean {
+  return d.month >= 1 && d.month <= 12 && d.day >= 1 && d.day <= 31;
+}
+
 function rawDates(block: string): RawDate[] {
   const out: RawDate[] = [];
   for (const m of block.matchAll(NUMERIC_RE)) {
-    if (m[2].length < 2 && !m[3] && !DATE_WORD_BEFORE_RE.test(block.slice(0, m.index))) continue;
-    out.push({ day: Number(m[1]), month: Number(m[2]), year: m[3] ? Number(m[3]) : undefined, context: block });
+    const before = block.slice(0, m.index);
+    if (!m[3]) {
+      if (SCORE_BEFORE_RE.test(before) || SCORE_AFTER_RE.test(block.slice(m.index + m[0].length))) continue;
+      if (m[2].length < 2 && !DATE_WORD_BEFORE_RE.test(before)) continue;
+    }
+    out.push({ day: Number(m[1]), month: Number(m[2]), year: fullYear(m[3]), context: block });
   }
   for (const m of block.matchAll(WRITTEN_RE)) {
-    const month = MONTHS.indexOf(m[2].toLowerCase()) + 1;
-    out.push({ day: Number(m[1]), month, year: m[3] ? Number(m[3]) : undefined, context: block });
+    out.push({ day: Number(m[1]), month: monthNumber(m[2]), year: fullYear(m[3] ?? m[4]), context: block });
   }
-  return out.filter((d) => d.month >= 1 && d.month <= 12 && d.day >= 1 && d.day <= 31);
+  return out.filter(isValid);
 }
 
 function iso(year: number, month: number, day: number): string {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-/** Sem ano: o ano que a própria página dá a esse dia/mês; sem isso, a
- * ocorrência a menos de ~6 meses de hoje. */
-export function findDates(blocks: readonly string[], today: string): DateMention[] {
-  const raw = blocks.flatMap(rawDates);
+/**
+ * Ano de uma data sem ano, nesta ordem: o que a própria página dá a esse
+ * dia/mês; o de uma acusação anterior desse dia/mês (`accused`: sem isso, a
+ * data esquecida por mais de ~6 meses viraria "ano que vem" e a issue fecharia
+ * com a página ainda errada); a ocorrência a menos de ~6 meses de hoje.
+ */
+function yearResolver(raw: readonly RawDate[], today: string, accused: readonly string[]) {
   const explicit = new Map<string, number>();
-  for (const d of raw) {
-    if (d.year) explicit.set(`${d.month}-${d.day}`, Math.max(d.year, explicit.get(`${d.month}-${d.day}`) ?? 0));
-  }
+  const remember = (month: number, day: number, year: number) => {
+    const key = `${month}-${day}`;
+    explicit.set(key, Math.max(year, explicit.get(key) ?? 0));
+  };
+  for (const d of raw) if (d.year) remember(d.month, d.day, d.year);
+  const known = new Map(accused.map((date) => [date.slice(5), Number(date.slice(0, 4))]));
   const todayMs = Date.parse(today);
   const halfYear = 183 * 86_400_000;
-  return raw.map((d) => {
-    let year = d.year ?? explicit.get(`${d.month}-${d.day}`);
+  return (d: { day: number; month: number; year?: number }): string => {
+    let year = d.year ?? explicit.get(`${d.month}-${d.day}`) ?? known.get(iso(0, d.month, d.day).slice(-5));
     if (year === undefined) {
       year = Number(today.slice(0, 4));
       const diff = Date.parse(iso(year, d.month, 1)) - todayMs;
       if (diff > halfYear) year -= 1;
       else if (diff < -halfYear) year += 1;
     }
-    return { date: iso(year, d.month, d.day), context: d.context };
-  });
+    return iso(year, d.month, d.day);
+  };
+}
+
+export function findDates(blocks: readonly string[], today: string, accused: readonly string[] = []): DateMention[] {
+  const raw = blocks.flatMap(rawDates);
+  const resolve = yearResolver(raw, today, accused);
+  return raw.map((d) => ({ date: resolve(d), context: d.context }));
+}
+
+/** Intervalos declarados na página que ainda não terminaram (turma de vários dias). */
+function ongoingRanges(blocks: readonly string[], today: string): { start: string; end: string }[] {
+  const resolve = yearResolver(blocks.flatMap(rawDates), today, []);
+  return blocks.flatMap((block) =>
+    [...block.matchAll(RANGE_RE)].flatMap((m) => {
+      const endMonth = m[5] ? Number(m[5]) : monthNumber(m[7]);
+      const startMonth = m[2] ? Number(m[2]) : m[3] ? monthNumber(m[3]) : endMonth;
+      const last = { day: Number(m[4]), month: endMonth, year: fullYear(m[6] ?? m[8]) };
+      const first = { day: Number(m[1]), month: startMonth };
+      if (!isValid(last) || !isValid(first)) return [];
+      const end = resolve(last);
+      if (end < today) return [];
+      const endYear = Number(end.slice(0, 4));
+      return [{ start: iso(startMonth > endMonth ? endYear - 1 : endYear, startMonth, first.day), end }];
+    }),
+  );
 }
 
 function removeByAttribute(html: string, attr: string): string {
@@ -207,6 +269,8 @@ export interface PageCheckInput {
   /** Conteúdo publicado de outro arquivo, para o `requer` das exceções. */
   sources?: ReadonlyMap<string, string>;
   exceptions?: readonly EventDateException[];
+  /** Datas já acusadas nesta página em rodadas anteriores (`AAAA-MM-DD`). */
+  accused?: readonly string[];
 }
 
 /** Datas visíveis e vencidas da página, sem repetição, em ordem. O dia do
@@ -228,8 +292,11 @@ export function findExpiredEventDates(input: PageCheckInput): DateMention[] {
   const hiddenDates = new Set(active.flatMap((e) => e.escondido!.datas ?? []));
 
   const seen = new Map<string, DateMention>();
-  for (const mention of findDates(visibleTextBlocks(html), today)) {
+  const blocks = visibleTextBlocks(html);
+  const ongoing = ongoingRanges(blocks, today);
+  for (const mention of findDates(blocks, today, input.accused)) {
     if (mention.date >= today || hiddenDates.has(mention.date) || seen.has(mention.date)) continue;
+    if (ongoing.some((r) => mention.date >= r.start && mention.date <= r.end)) continue;
     if (applicable.some((e) => e.trecho?.test(mention.context))) continue;
     seen.set(mention.date, mention);
   }

@@ -14,6 +14,7 @@
  *      pro Kit numa página de índice inexistente — 404 mesmo).
  */
 
+import { spawnSync } from "node:child_process";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -35,7 +36,7 @@ import {
   monthLabel,
   resolveArchiveIndexCover,
   resolveLastArchiveRegenTimestamp,
-  resolvePagePublishedAt,
+  createPagePublishedAtResolver,
   isAfter,
 } from "../scripts/lib/site-archive-index.ts";
 import {
@@ -258,13 +259,14 @@ describe("artefato commitado — /archive não é mais 404 (#8353 item 2)", () =
     return entry ? resolveEditorialDate(entry, readPageHtml) : null;
   };
   const lastRegenAt = resolveLastArchiveRegenTimestamp(ROOT);
+  const resolvePublishedAt = createPagePublishedAtResolver(ROOT);
   // #15942: só as edições que o índice já deve conter (sem a de amanhã).
   const indexableCount = countIndexableEditions(
     editionLocs,
     resolveDate,
     brtDateString(),
     lastRegenAt,
-    (loc) => resolvePagePublishedAt(loc, ROOT),
+    resolvePublishedAt,
   );
 
   it("public/archive/index.html existe (a rota que respondia 404)", () => {
@@ -328,7 +330,7 @@ describe("artefato commitado — /archive não é mais 404 (#8353 item 2)", () =
       (loc) => linked.get(loc) ?? 0,
       brtDateString(),
       lastRegenAt,
-      (loc) => resolvePagePublishedAt(loc, ROOT),
+      resolvePublishedAt,
     );
     assert.deepEqual(
       missing,
@@ -581,55 +583,82 @@ describe("resolveLastArchiveRegenTimestamp (#8734)", () => {
   });
 });
 
-describe("resolvePagePublishedAt (#8734)", () => {
-  it("#16412: pergunta ao git pelo commit que adicionou a página, não pelo último que a tocou", () => {
-    let seen: string[] = [];
-    resolvePagePublishedAt("https://diar.ia.br/p/x", "/repo", (args) => {
-      seen = args;
-      return { status: 0, stdout: "2026-01-01T00:00:00Z\n" };
-    });
-    assert.ok(seen.includes("--diff-filter=A"), seen.join(" "));
-  });
+describe("createPagePublishedAtResolver (#8734, #16412)", () => {
+  const loc = (slug: string) => `https://diar.ia.br/p/${slug}`;
 
-  it("extrai o slug de https://.../p/{slug} e roda git log só pro arquivo daquela página", () => {
-    const fakeGit = (args: string[]) => {
-      assert.deepEqual(args, [
-        "log",
-        "-1",
-        "--first-parent",
-        "--diff-filter=A",
-        "--format=%cI",
-        "--",
-        "workers/site/public/p/minha-edicao/index.html",
-      ]);
-      return { status: 0, stdout: "2026-09-23T15:30:00-03:00\n" };
+  function repo(): { dir: string; git: (...args: string[]) => string; write: (slug: string, body: string, date: string) => void; commit: (date: string) => void } {
+    const dir = mkdtempSync(join(tmpdir(), "published-at-16412-"));
+    const run = (args: string[], env: Record<string, string> = {}) => {
+      const r = spawnSync("git", args, { cwd: dir, encoding: "utf8", env: { ...process.env, ...env } });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim();
     };
-    assert.equal(
-      resolvePagePublishedAt("https://diar.ia.br/p/minha-edicao", "/repo", fakeGit),
-      "2026-09-23T15:30:00-03:00",
-    );
+    run(["init", "-q", "-b", "master"]);
+    run(["config", "user.name", "t"]);
+    run(["config", "user.email", "t@example.com"]);
+    const commit = (date: string) => {
+      run(["add", "-A"]);
+      run(["commit", "-qm", date], { GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date });
+    };
+    return {
+      dir,
+      git: (...args) => run(args),
+      commit,
+      write: (slug, body, date) => {
+        const d = join(dir, "workers", "site", "public", "p", slug);
+        mkdirSync(d, { recursive: true });
+        writeFileSync(join(d, "index.html"), body);
+        commit(date);
+      },
+    };
+  }
+
+  it("data de adição: edição posterior não conta; rename e recriação contam; um git log só", () => {
+    const r = repo();
+    try {
+      const body = "conteudo longo o bastante para o git detectar rename\n".repeat(20);
+      r.write("a", body, "2026-01-01T00:00:00Z");
+      r.write("a", `${body}editada\n`, "2026-02-01T00:00:00Z");
+      r.write("velha", body.replace("longo", "outro"), "2026-03-01T00:00:00Z");
+      r.git("mv", "workers/site/public/p/velha", "workers/site/public/p/nova");
+      r.commit("2026-04-01T00:00:00Z");
+      r.write("volta", "1", "2026-05-01T00:00:00Z");
+      r.git("rm", "-q", "-r", "workers/site/public/p/volta");
+      r.commit("2026-06-01T00:00:00Z");
+      r.write("volta", "2", "2026-07-01T00:00:00Z");
+
+      let calls = 0;
+      const resolve = createPagePublishedAtResolver(r.dir, (args, cwd) => {
+        calls++;
+        const out = spawnSync("git", args, { cwd, encoding: "utf8" });
+        return { status: out.status, stdout: out.stdout };
+      });
+      const month = (slug: string) => resolve(loc(slug))?.slice(0, 7) ?? null;
+      assert.deepEqual(
+        ["a", "nova", "volta", "nunca"].map(month),
+        ["2026-01", "2026-04", "2026-07", null],
+      );
+      assert.equal(calls, 1);
+
+      // Clone raso: o único commit visível "adiciona" tudo, como o git log por arquivo.
+      const shallow = join(r.dir, "raso");
+      r.git("clone", "-q", "--depth", "1", `file://${r.dir}`, shallow);
+      assert.equal(createPagePublishedAtResolver(shallow)(loc("a"))?.slice(0, 7), "2026-07");
+    } finally {
+      rmSync(r.dir, { recursive: true, force: true });
+    }
   });
 
-  it("null para URL sem /p/{slug} (ex: /archive, /assinar)", () => {
-    const fakeGit = () => ({ status: 0, stdout: "should-not-be-called\n" });
-    assert.equal(resolvePagePublishedAt("https://diar.ia.br/archive", "/repo", fakeGit), null);
-    assert.equal(resolvePagePublishedAt("https://diar.ia.br/assinar", "/repo", fakeGit), null);
-  });
-
-  it("null para URL malformada (nunca lança)", () => {
-    const fakeGit = () => ({ status: 0, stdout: "x\n" });
-    assert.doesNotThrow(() => resolvePagePublishedAt("não-é-uma-url", "/repo", fakeGit));
-    assert.equal(resolvePagePublishedAt("não-é-uma-url", "/repo", fakeGit), null);
-  });
-
-  it("null quando o git log falha ou o path nunca foi commitado", () => {
-    const fakeGit = () => ({ status: 1, stdout: "" });
-    assert.equal(resolvePagePublishedAt("https://diar.ia.br/p/nunca-existiu", "/repo", fakeGit), null);
+  it("null para URL sem /p/{slug}, malformada, ou git log com falha", () => {
+    const resolve = createPagePublishedAtResolver("/repo", () => ({ status: 1, stdout: "" }));
+    for (const url of ["https://diar.ia.br/archive", "https://diar.ia.br/assinar", "não-é-uma-url", loc("x")]) {
+      assert.equal(resolve(url), null, url);
+    }
   });
 
   it("resolve de verdade contra o repo real (sem mock) — página existente no disco", () => {
-    const result = resolvePagePublishedAt("https://diar.ia.br/p/claude-opus-5-5-chega-dias-apos-alerta-de-amodei", ROOT);
-    assert.notEqual(result, null, "página publicada hoje deveria ter timestamp de commit resolvível");
+    const resolve = createPagePublishedAtResolver(ROOT);
+    assert.notEqual(resolve(loc("claude-opus-5-5-chega-dias-apos-alerta-de-amodei")), null);
   });
 });
 
