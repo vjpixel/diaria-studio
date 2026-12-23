@@ -17,7 +17,7 @@ import {
 
 const CANONICAL = {
   subscriber_id: "7bfa5666-27a9-4b14-8d1d-2a461af241b6",
-  email: "pedro_avelaneda@hotmail.com",
+  email: "leitor_um_teste@example.com",
   status: "opened",
   timestamp: "2025-09-09T12:00:33Z",
   total_clicked: 0,
@@ -57,7 +57,7 @@ describe("classifyEngagementRecord — classe B (schema list_post_click_subscrib
   it("shape FLAT (url/url_hash/clicked_at no nível do registro) → class click-identity, roteado (record: null)", () => {
     const clickRecord = {
       subscription_id: "sub_d0620b3e-f02d-40eb-8825-68626d9981a8",
-      email: "eduacquarone@gmail.com",
+      email: "leitor.eng@example.com",
       url: "https://eia.diar.ia.br/vote?choice=B",
       url_hash: "7989819519831038341",
       clicked_at: "2026-08-29T15:01:40Z",
@@ -81,7 +81,7 @@ describe("classifyEngagementRecord — classe B (schema list_post_click_subscrib
 describe("classifyEngagementRecord — classe C (e-mail em subscriber_id, #7181)", () => {
   it("sem chave email, subscriber_id contém '@' → class email-remapped, email preenchido, email_recuperado: true", () => {
     const r = classifyEngagementRecord({
-      subscriber_id: "robertachavesnegociosonline@gmail.com",
+      subscriber_id: "leitoranegociosficticia@example.com",
       status: "opened",
       timestamp: "2026-02-18T13:03:01Z",
       total_clicked: 0,
@@ -91,8 +91,8 @@ describe("classifyEngagementRecord — classe C (e-mail em subscriber_id, #7181)
     });
     assert.equal(r.class, "email-remapped");
     assert.equal(r.email_recuperado, true);
-    assert.equal(r.record?.email, "robertachavesnegociosonline@gmail.com");
-    assert.equal(r.record?.subscriber_id, "robertachavesnegociosonline@gmail.com", "subscriber_id original preservado");
+    assert.equal(r.record?.email, "leitoranegociosficticia@example.com");
+    assert.equal(r.record?.subscriber_id, "leitoranegociosficticia@example.com", "subscriber_id original preservado");
   });
 
   it("e-mail é normalizado pra lowercase no remap (mesma convenção de extractBeehiivIdentity)", () => {

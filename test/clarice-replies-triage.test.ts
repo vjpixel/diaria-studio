@@ -212,7 +212,7 @@ function seededDb() {
   const ins = db.prepare(
     "INSERT INTO clarice_users (email, tier, cohort, mv_bucket) VALUES (?, 1, 'assinantes-ativos', 'verified')",
   );
-  for (const e of ["c@x.com", "d@x.com", "filosofo.daniel@gmail.com"]) ins.run(e);
+  for (const e of ["c@x.com", "d@x.com", "leitor.ficticio@gmail.com"]) ins.run(e);
   recomputeDerived(db);
   return db;
 }
@@ -239,11 +239,11 @@ test("#12227 regressão: saída aplicada deixa send_eligible=0 NA HORA, sem espe
 
 test("#12227 saída de variante Gmail sem pontos suprime e blacklista o e-mail canônico do store", async () => {
   const db = seededDb();
-  const plan = buildTriagePlan([msg("descadastrar", { from: "filosofodaniel@gmail.com" })]);
+  const plan = buildTriagePlan([msg("descadastrar", { from: "leitorficticio@gmail.com" })]);
   const calls: string[] = [];
   await applyTriagePlan(plan, { db, blacklist: async (e) => void calls.push(e) });
-  assert.equal(eligibility(db, "filosofo.daniel@gmail.com").send_eligible, 0);
-  assert.deepEqual(calls, ["filosofo.daniel@gmail.com"]);
+  assert.equal(eligibility(db, "leitor.ficticio@gmail.com").send_eligible, 0);
+  assert.deepEqual(calls, ["leitor.ficticio@gmail.com"]);
   db.close();
 });
 
@@ -571,13 +571,13 @@ test("#12265 plano antigo sem saida_brevo_not_found ainda aplica", async () => {
 
 test("#12265 listagem mostra o e-mail canônico do store que o --apply vai usar", () => {
   const db = seededDb();
-  const plan = buildTriagePlan([msg("descadastrar", { from: "filosofodaniel@gmail.com" }), msg("descadastrar", { from: "c@x.com" })]);
+  const plan = buildTriagePlan([msg("descadastrar", { from: "leitorficticio@gmail.com" }), msg("descadastrar", { from: "c@x.com" })]);
   const canonical = resolveCanonicalTargets(db, plan);
   db.close();
-  assert.equal(canonical.get("filosofodaniel@gmail.com")?.email, "filosofo.daniel@gmail.com");
+  assert.equal(canonical.get("leitorficticio@gmail.com")?.email, "leitor.ficticio@gmail.com");
   assert.equal(canonical.has("c@x.com"), false, "match exato não polui a listagem");
   const text = renderPlanSummary(plan, canonical);
-  assert.match(text, /filosofodaniel@gmail\.com → filosofo\.daniel@gmail\.com/);
+  assert.match(text, /leitorficticio@gmail\.com → leitor\.ficticio@gmail\.com/);
 });
 
 test("#12265 regressão: --apply recusa plano cujas ações não batem com os itens (ou id adulterado)", async () => {

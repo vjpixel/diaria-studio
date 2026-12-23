@@ -771,7 +771,7 @@ describe("appendGroupListsRegistry (#3228)", () => {
 // #4577 — clarice-import-waves declarava sucesso só por a Brevo ter aceitado
 // o POST /contacts/import, sem NUNCA confirmar que o processo assíncrono
 // tinha terminado, nem que a lista de fato recebeu todos os contatos do CSV
-// enviado. Um contato (a15276@aecampo.pt) foi perdido em silêncio: o
+// enviado. Um contato (a00001@escola.example) foi perdido em silêncio: o
 // processo terminou 'completed', mas a lista ficou com menos contatos que o
 // CSV — só a reconciliação contra a contagem confirmada da Brevo pega isso.
 // ---------------------------------------------------------------------------
@@ -835,7 +835,7 @@ describe("importOneWave (#4577 — confirma o processo assíncrono + reconcilia 
   });
 
   // Cenário (b) da issue: processo 'completed', mas a lista confirma MENOS
-  // contatos que o CSV enviado (o caso real do a15276@aecampo.pt — o
+  // contatos que o CSV enviado (o caso real do a00001@escola.example — o
   // processo relata sucesso, a linha simplesmente não entrou). É esta
   // checagem — não o poll — que detecta o caso real.
   it("(b) completed com contagem confirmada MENOR que o CSV enviado → aborta nomeando a lista e o delta", async () => {
@@ -954,7 +954,7 @@ describe("importOneWave (#4577 — confirma o processo assíncrono + reconcilia 
 
   // #4764 — caso real: montando a onda d8 do ciclo 2607-08, o import
   // reconciliou 1915 confirmados contra 1916 enviados. O contato
-  // (m.afonso1208@gmail.com) tinha blacklist GLOBAL na conta Brevo — nunca
+  // (j.teste1208@example.com) tinha blacklist GLOBAL na conta Brevo — nunca
   // receberia o e-mail de qualquer forma, apagar/recriar a lista não
   // resolveria nada. `getListInfo` já trazia `totalBlacklisted: 1` na mesma
   // resposta; antes desta issue o código não usava o campo e tratava como

@@ -18,18 +18,18 @@ import {
 } from "../scripts/lib/clarice-sector.ts";
 
 test("sinal de domínio: sufixos regulados (.adv.br / .jus.br)", () => {
-  assert.equal(juridicoSignal("advocacia@chcadvocacia.adv.br"), "ambos"); // domínio E handle
-  assert.equal(juridicoSignal("contato@chcadvocacia.adv.br"), "dominio"); // só o domínio marca
+  assert.equal(juridicoSignal("advocacia@exemploadvocacia2.adv.br"), "ambos"); // domínio E handle
+  assert.equal(juridicoSignal("contato@exemploadvocacia2.adv.br"), "dominio"); // só o domínio marca
   assert.equal(juridicoSignal("fulano@escritorio.adv.br"), "dominio");
-  assert.equal(juridicoSignal("hrmelo@tjma.jus.br"), "dominio");
+  assert.equal(juridicoSignal("servidor@tjexemplo.jus.br"), "dominio");
   assert.equal(juridicoKind("fulano@escritorio.adv.br"), "escritorio");
-  assert.equal(juridicoKind("hrmelo@tjma.jus.br"), "tribunal");
+  assert.equal(juridicoKind("servidor@tjexemplo.jus.br"), "tribunal");
 });
 
 test("sinal de domínio: domínio próprio com marca jurídica", () => {
-  assert.equal(juridicoSignal("contato@silvaadvocacia.com.br"), "dominio");
-  assert.equal(juridicoSignal("info@fcm.law"), "dominio");
-  assert.equal(juridicoKind("contato@silvaadvocacia.com.br"), "dominio-proprio");
+  assert.equal(juridicoSignal("contato@exemploadvocacia.com.br"), "dominio");
+  assert.equal(juridicoSignal("info@exemplo.law"), "dominio");
+  assert.equal(juridicoKind("contato@exemploadvocacia.com.br"), "dominio-proprio");
 });
 
 test("sinal de handle: provedor genérico com marcador — o grosso do segmento", () => {
