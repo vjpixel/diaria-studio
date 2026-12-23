@@ -110,6 +110,8 @@
   },
   "apoio_gate_editor_emails": {
     "emails": ["vjpixel@gmail.com"],
+    "contact_ids": ["6d2a8e3f-0b5d-4115-859f-9016848cde52"],
+    "contact_ids_note": "#16186 (23/12/2026) — contatos do próprio editor no apoia.se cujo endereço não está em emails. Saem só do aviso de apoiador pago sem assinante ativo (apoios-diff-alarm.ts e sync-apoio-nivel-kit.ts); não entram nas allowlists.",
     "note": "#9491 (02/10/2026) — e-mails de editor/QA que entram SEMPRE nas allowlists dos gates de apoio, pra conferir o que o apoiador vê: Retrospectiva do Mês (KV ALLOWLIST do workers/retrospectiva, via scripts/build-apoiador-allowlist.ts --push) e Artigo Especial (KV ARTIGOS_APOIO_NIVEL do workers/artigos, via scripts/sync-artigos-apoio-kv.ts, gravado com nível patrono). Nunca hardcoded no Worker: ele só lê o KV. Fora do cálculo de blast radius; o diff do push marca como (editor). Mudar a lista exige rodar os dois scripts de novo pra valer em produção. Lógica: scripts/lib/apoio-gate-editor-emails.ts."
   },
   "kit_artigo_especial": {
