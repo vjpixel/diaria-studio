@@ -10,8 +10,8 @@
  *
  * NUNCA muta nada: não escreve em `~/.config/systemd/user/`, não chama
  * `systemctl` (nem `daemon-reload`/`enable`/`restart`). Religar os units
- * corrigidos é ação manual do editor — ver o comando de reparo impresso
- * no fim da saída quando `verdict !== "ok"`.
+ * corrigidos é comando de uma sessão que alcança o `300` (#16208) — ver o
+ * comando de reparo impresso no fim da saída quando `verdict !== "ok"`.
  *
  * Lógica pura em `scripts/lib/systemd-node-floor-guard.ts`
  * (`scanArmedUnitsNodeFloor`) — este arquivo é só apresentação + exit code.
@@ -62,7 +62,7 @@ export function formatReport(report: SystemdUnitsNodeFloorReport): string {
   }
   if (report.verdict === "below-floor") {
     lines.push("");
-    lines.push("Comando de reparo (ação MANUAL do editor — este guard não muta systemd):");
+    lines.push("Comando de reparo (a sessão com acesso ao 300 roda e confere, #16208; este guard não muta systemd):");
     lines.push(REPAIR_COMMAND);
   }
   return lines.join("\n");

@@ -627,8 +627,8 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // `SuccessExitStatus=75` real na unit systemd depois de
     // `npx tsx scripts/setup-systemd-timers.ts --task Diaria-Clarice-Guardrail-Alarm`
     // + copiar o `.service` regenerado pra `~/.config/systemd/user/` +
-    // `systemctl --user daemon-reload` no `300` (ação manual do editor,
-    // nenhum PR/CI regenera isso sozinho). Até esse passo rodar, o script
+    // `systemctl --user daemon-reload` no `300` (comando da sessão com acesso
+    // ao `300`, #16208; nenhum PR/CI regenera isso sozinho). Até esse passo rodar, o script
     // (`isExitCodeArmedForUnit`, #6695) detecta a unit desatualizada e
     // sai com 0 em vez de 75 — nunca `failed`, mas também sem o sinal fino
     // que este `successExitCodes` pretende habilitar. Ver

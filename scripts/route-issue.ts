@@ -72,6 +72,14 @@
  * `--sessao {continuo|overnight|develop}` grava em `ExecutionBlock.sessao`
  * (metadado informativo; default `"overnight"` quando omitido).
  *
+ * ## `--track bloqueada` por outra máquina avisa (#16246)
+ *
+ * Trabalho em Neo, Zen ou Mac é `develop`, com a máquina na razão. A label
+ * `windows` cobre Neo e Zen (ambos Windows); o Mac usa `develop-track`, que é
+ * o que `--track develop` aplica. Não há label por máquina. Razão de
+ * `bloqueada` que só aponta outra máquina roteia mesmo assim, com `warning`
+ * no resultado e no stderr (`detectOtherMachineOnlyBlock`).
+ *
  * ## `--track agendada` recusa razão que não é data (#7288 Parte A)
  *
  * `--reason` é validado contra 3 padrões de "isto não é uma data" (citação
@@ -277,6 +285,7 @@ import {
   detectIgnoredRecentUnblock,
   detectLiveExecutionResidue,
   detectNonDateReason,
+  detectOtherMachineOnlyBlock,
   type NonDateReasonFinding,
 } from "./lib/route-reason-guard.ts";
 import {
@@ -400,6 +409,9 @@ export interface RouteIssueResult {
    * (GitHub e registro). Ausente quando não havia nada a soltar. Falha aqui
    * não muda `ok`: o roteamento já valeu; a entrada sai com `ok: false`. */
   claimRelease?: RouteClaimReleaseEntry[];
+  /** #16246 — aviso que não recusa o roteamento (hoje: `bloqueada` cuja razão
+   * só aponta outra máquina). O CLI repete no stderr. */
+  warning?: string;
   error?: string;
 }
 
@@ -988,6 +1000,12 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
         endedSessions: options.endedSessions,
       });
 
+  // #16246 — só sem `--depends-on`/`--motivo` de outra causa já declarada.
+  const warning =
+    track === "bloqueada" && options.dependsOn === undefined && (!options.motivo || options.motivo === "execucao")
+      ? detectOtherMachineOnlyBlock(reasonTrimmed)
+      : null;
+
   return {
     ok: true,
     labelsAdded: toAdd,
@@ -998,6 +1016,7 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
     resolvedTrack,
     ...(issueClosed ? { issueClosed: true } : {}),
     ...(claimRelease.length > 0 ? { claimRelease } : {}),
+    ...(warning ? { warning } : {}),
   };
 }
 
@@ -1361,6 +1380,7 @@ async function main() {
   }
   const result = routeIssue(parsed);
   console.log(JSON.stringify(result, null, 2));
+  if (result.warning) console.error(`[route-issue] aviso: ${result.warning}`);
   for (const e of result.claimRelease ?? []) {
     if (!e.ok) console.error(`[route-issue] claim de ${e.kind || "?"} ${e.sessionId || "?"} não solta (${e.where}): ${e.detail ?? "sem detalhe"} (#13605)`);
   }
