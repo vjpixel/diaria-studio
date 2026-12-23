@@ -1291,11 +1291,22 @@ export function findProtectedPathWrite(command, opts = {}, depth = 0) {
 /** Trecho inicial do comando: `cd <literal>` ou `NOME=<literal>`, seguido de `;`, `&&` ou quebra de linha. */
 const LEADING_SEGMENT_RE = /^\s*(?:cd[ \t]+(?:"[^"$`\\\n]*"|'[^'\n]*'|[^\s;&|<>()$`'"\\]+)|([A-Za-z_]\w*)=(["']?)([A-Za-z0-9_./:@+,-]+)\2)[ \t]*(?:&&|;|\r?\n)/;
 
+/** Variáveis que o próprio bash reescreve: a atribuição no início não garante o valor. */
+const SHELL_REWRITTEN_VAR_RE =
+  /^(?:_|REPLY|RANDOM|SRANDOM|SECONDS|LINENO|PWD|OLDPWD|OPTARG|OPTIND|PPID|UID|EUID|GROUPS|SHLVL|HISTCMD|MAPFILE|PIPESTATUS|FUNCNAME|DIRSTACK|COLUMNS|LINES|HOSTNAME|HOSTTYPE|MACHTYPE|OSTYPE|SHELLOPTS|COPROC|(?:BASH|COMP|EPOCH|HIST|READLINE)\w*)$/;
+
+/**
+ * `.` (source) como palavra solta em qualquer posição (`then . x`, `! . x`,
+ * `command . x`, `\. x`). Casa de mais (`git add . `), o que só bloqueia.
+ */
+const DOT_SOURCE_RE = /(?:^|[\s;&|(){}!`<>])[\\'"]*\.['"]*(?=[ \t<])/;
+
 /**
  * `$S` / `${S}` quando `S` recebeu um literal no INÍCIO do próprio comando
  * (`S=scripts/x.ts; npx tsx $S`, #16203); `null` em qualquer dúvida. Vale só
  * uma atribuição: outra menção ao nome sem `$` (`S=...` de novo, `read S`,
- * `S+=`, `for S in`), `eval`/`source`/`.` ou `$S` entre aspas simples desfazem.
+ * `S+=`, `for S in`), `eval`/`source`/`.`, `$S` escapado ou entre aspas simples
+ * desfazem; variável que o bash reescreve (`_`, `REPLY`...) nunca vale.
  */
 function literalVarValue(token, command) {
   const m = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})$/.exec(token);
@@ -1307,9 +1318,9 @@ function literalVarValue(token, command) {
     if (seg[1] === name) value = seg[3];
     rest = rest.slice(seg[0].length);
   }
-  if (value === null) return null;
-  if (/\b(?:eval|source)\b|(?:^|[;&|\n({])[ \t]*\.[ \t]/.test(command)) return null;
-  if (command.includes(`'$${name}`) || command.includes(`'\${${name}`) || command.includes(`\\$${name}`)) return null;
+  if (value === null || SHELL_REWRITTEN_VAR_RE.test(name)) return null;
+  if (/\b(?:eval|source)\b/.test(command) || DOT_SOURCE_RE.test(command)) return null;
+  if (command.includes(`'$${name}`) || command.includes(`'\${${name}`) || command.includes(`\\$${name}`) || command.includes(`\\\${${name}`)) return null;
   const bare = command.match(new RegExp(`(?<![\\w$]|\\$\\{)${name}(?!\\w)`, "g")) ?? [];
   return bare.length === 1 ? value : null;
 }

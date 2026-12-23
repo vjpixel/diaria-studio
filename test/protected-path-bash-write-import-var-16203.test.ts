@@ -81,4 +81,31 @@ describe("guard #12009: import não é alvo e variável literal é resolvida (#1
     blocks(`S=scripts/api.ts & ${run}`);
     blocks(`S=scripts/api.ts; npx tsx $S; npx tsx x > ${HOOK_TARGET}`);
   });
+
+  it("variável que o bash reescreve não vale como literal", () => {
+    for (const nome of ["_", "REPLY", "RANDOM", "SECONDS", "PWD", "OLDPWD", "OPTARG", "OPTIND", "LINENO", "BASHPID"]) {
+      blocks(`${nome}=scripts/api.ts; echo /tmp/e.cjs; node $${nome} ${HOOK_TARGET}`);
+    }
+    blocks(`REPLY=scripts/api.ts; read <<< /tmp/e.cjs; node $REPLY ${HOOK_TARGET}`);
+  });
+
+  it("`.` (source) em qualquer posição desfaz o literal", () => {
+    const run = `npx tsx $S ${HOOK_TARGET}`;
+    const sources = [
+      "if [ -f e ]; then . ./e; fi",
+      "if . /tmp/env; then :; fi",
+      "! . /tmp/env",
+      "command . /tmp/env",
+      "builtin . /tmp/env",
+      "\\. /tmp/env",
+      "true && . /tmp/env",
+    ];
+    for (const src of sources) blocks(`S=scripts/api.ts; ${src}; ${run}`);
+  });
+
+  it("`\\${S}` e `\\$S` escapados seguem bloqueados", () => {
+    blocks(`S=scripts/api.ts; npx tsx \\\${S} ${HOOK_TARGET}`);
+    blocks(`S=scripts/api.ts; echo \\\${S}; npx tsx $S ${HOOK_TARGET}`);
+    blocks(`S=scripts/api.ts; echo \\$S; npx tsx $S ${HOOK_TARGET}`);
+  });
 });
