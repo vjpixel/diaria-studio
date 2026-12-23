@@ -35,12 +35,22 @@ Variáveis necessárias no `.env`: `KIT_API_KEY`, `KIT_CURSOS_API_KEY`, `BREVO_C
    - **1**: algum store falhou ou não foi verificado. Resolver cada `[falhou]` e `[nao_verificado]` e rodar de novo (repetir é seguro). Enquanto houver falha remota, os arquivos locais não são tocados; se a descoberta nos stores locais falhar, nada é apagado.
    - **2**: nada foi feito: argumento ou e-mail inválido, endereço digitado diferente nas duas vezes, `data/` ausente ou sem simulação recente para o endereço.
    - **3**: nenhum store tem o endereço; conferir a digitação. Se houver linhas `[conferir]`, abrir o que elas apontam.
-   - **4**: o endereço foi achado e há o que conferir à mão nas linhas `[conferir]` (arquivo que o comando não lê, registro em que só o endereço foi trocado, atributo no painel da Brevo).
+   - **4**: o endereço foi achado e há o que conferir à mão nas linhas `[conferir]`. Ver "Como conferir as linhas `[conferir]`".
 
-   O evento de cancelamento do Kit pode chegar depois: se `kv-kit-events` pedir nova rodada, **esperar alguns minutos** antes de repetir (sem ver o evento, o comando só libera 10 minutos depois do cancelamento). Uma "possível menção em binário" **não se resolve repetindo**: abrir o arquivo.
+   O evento de cancelamento do Kit pode chegar depois: se `kv-kit-events` pedir nova rodada, **esperar alguns minutos** antes de repetir (sem ver o evento, o comando só libera 10 minutos depois do cancelamento; o comprovante dessa espera fica em `data/lgpd/`, sem dado pessoal, e se estiver ilegível a espera recomeça). Uma "possível menção em binário" **não se resolve repetindo**: abrir o arquivo.
 6. Fazer à mão o que é `[retido]` e cabe fazer: painel do Stripe, apoia.se, MillionVerifier, correspondência no Gmail. O `run-log` que o comando olha é só o da máquina atual: nas outras, conferir à parte.
 7. Informar o pedido a quem recebeu os dados, para repetir a exclusão (LGPD, art. 18, §6º).
 8. Responder à pessoa: o que foi apagado, o que ficou retido e por quê. Dizer também que, **para não voltar a receber**, o endereço fica bloqueado (blacklist) na Brevo, como cancelado no Kit e, para quem recebia a Clarice News, no store e na lista de esquecimento dela. O comando não apaga backups nem versões antigas no Drive: **não dizer que foram apagados**.
+
+## Como conferir as linhas `[conferir]`
+
+A saída lista todos os nomes, em dois grupos. `arquivos-data` (também na simulação) olha as pastas tratadas; `varredura` (só na execução) olha o resto de `data/`, menos o que é retido.
+
+- **`arquivo com o endereço que precisa de mão`**: o comando achou a pessoa e não sabe reescrever o formato (`.patch`, `.yaml`, `.svg`...), ou trocou o endereço e deixou o registro. Abrir o arquivo, buscar a parte antes do `@`, apagar a linha ou o registro e rodar a simulação de novo. Sobra marcada como `possível menção em binário` pode ser de outro endereço: conferir abrindo.
+- **`formato que não consigo ler (N arquivos, sempre os mesmos)`**: binário, compactado, UTF-16, PDF, planilha, ZIP ou grande demais. O comando não sabe se a pessoa está ali, e a linha aparece em todo pedido (enquanto houver um desses arquivos, o código é 4). Conferir a lista inteira a cada pedido:
+  1. Gravar os endereços, um por linha, num arquivo temporário fora do repositório e de `data/` (não digitar o endereço na linha de comando). Sem linhas vazias: casariam com tudo.
+  2. Extrair o texto conforme o formato e buscar com `grep -a -i -F -f <arquivo-de-endereços>`: `pdftotext arquivo.pdf -` (pacote poppler), `unzip -p arquivo.xlsx` (também `.docx`, `.zip`), `tar -xzOf arquivo.tar.gz`, `zcat arquivo.gz`, `iconv -f UTF-16 -t UTF-8 arquivo`.
+  3. Achou: limpar à mão. Não conseguiu abrir: registrar no retorno ao pedido que o arquivo não foi conferido. Apagar o arquivo temporário.
 
 ## O que o comando faz
 
@@ -63,6 +73,6 @@ Isso só tira o pedido desse registro. A lista de esquecimento da Clarice não t
 ## Limites
 
 - A API v4 do Kit não apaga assinante: para apagar o registro inteiro, usar o painel.
-- A varredura final procura os endereços como informados e achados. Formato desconhecido, compactado (`.tar.gz`, `.db.gz`), ZIP, XLSX, PDF e UTF-16 não são lidos: aparecem como `[conferir]`.
+- A varredura final procura os endereços como informados e achados. Arquivo de extensão desconhecida que é UTF-8 sem byte nulo é lido como texto, mas não é reescrito. Binário, compactado (`.tar.gz`, `.db.gz`), ZIP, XLSX, PDF e UTF-16 não são lidos: aparecem como `[conferir]`.
 - Arquivo que perderia mais de 100 registros, que não é UTF-8 ou que tem inteiro grande demais não é reescrito e sai como falha, já na simulação.
 - Backups e versões antigas (inclusive no Drive) não são apagados pelo comando.

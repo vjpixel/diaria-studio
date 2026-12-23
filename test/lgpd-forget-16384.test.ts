@@ -34,7 +34,7 @@ import {
   redactEmails,
   removeForgetRequest,
 } from "../scripts/lib/lgpd-forget-ledger.ts";
-import { rewriteFile, runDataFiles, runRunLog, scrubText, type Subject } from "../scripts/lib/lgpd-local.ts";
+import { discoverSubject, isSuppressedClariceStore, rewriteFile, runDataFiles, runDiariaStore, runRunLog, scrubText, type Subject } from "../scripts/lib/lgpd-local.ts";
 import { insertBeehiivAliasIfMissing } from "../scripts/lib/beehiiv-subscribers-ingest.ts";
 import { eleitorHash } from "../scripts/lib/shared/voto-tema-core.ts";
 import { kvNamespaceId, TOKEN_NAMESPACES, tokenKvKeys } from "../scripts/lib/lgpd-remote.ts";
@@ -471,7 +471,8 @@ describe("comando de exclusão", () => {
     assert.match(first.out, /\[nao_verificado\] kv-kit-events.*rode de novo/);
     // Repetir na hora não basta: a espera fica num comprovante sem dado pessoal.
     assert.equal((await run(dir, sim, ["--execute"])).code, 1);
-    const receipt = join(receipts, readdirSync(receipts).find((f) => f.startsWith("diaria-lgpd-kitcancel-"))!);
+    // Fica em data/, não na pasta temporária: sobrevive a um reinício.
+    const receipt = join(dir, "lgpd", readdirSync(join(dir, "lgpd")).find((f) => f.startsWith("diaria-lgpd-kitcancel-"))!);
     const saved = readFileSync(receipt, "utf8");
     assert.ok(!saved.includes("@") && !saved.includes("77"), saved);
     writeFileSync(receipt, JSON.stringify({ since: new Date(Date.now() - 3600_000).toISOString(), count: 1 }));
@@ -885,7 +886,7 @@ describe("comando de exclusão", () => {
       ["clarice-subscribers/onda.tar.gz", gzipSync(EMAIL)],
       ["clarice-subscribers/copia.db.gz", gzipSync(EMAIL)],
       ["clarice-subscribers/u16.csv", Buffer.from(`\ufeffemail\n${EMAIL}\n`, "utf16le")],
-      ["pasta-nova/x.bin", Buffer.from("x")],
+      ["pasta-nova/x.bin", Buffer.from([0x78, 0x00])],
       ["pasta-nova/clarice-users.db.tar.gz", gzipSync("x")],
     ] as const) {
       mkdirSync(dirname(join(dir, path)), { recursive: true });
@@ -914,6 +915,145 @@ describe("comando de exclusão", () => {
   it("toda linha do plano aparece na saída", async () => {
     const { out } = await run(make(), newSim(), ["--execute"]);
     for (const store of LGPD_STORES) assert.match(out, new RegExp(`\\] ${store.id} \\(`), store.id);
+  });
+
+  // ── #16499 ──────────────────────────────────────────────────────────────
+
+  const subjectFor = (email: string): Subject => ({
+    emails: new Set([email]),
+    kitIds: new Set(),
+    keys: new Set([email]),
+    kitCancelledNow: new Set(),
+    token: () => "lgpd:x",
+  });
+  const put = (dir: string, path: string, content: string | Buffer) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content);
+  };
+
+  it("apelido, placar arquivado e log de voto da identidade anônima vinculada saem; o vínculo sai por último", async () => {
+    const dir = make();
+    const sim = newSim();
+    const poll = kvNamespaceId("poll", "POLL");
+    const anon = "0f0f0f0f-aaaa@web.eia.diaria.local";
+    const logId = createHmac("sha256", ENV.POLL_SECRET).update(`votelog:${anon}`).digest("hex");
+    const link = `${poll}|web:identify-linked:${EMAIL}:${anon}`;
+    const mine = [`web:nickname:apelido`, `web:score-archive:2026-10:${anon}`, `web:vote-log:2026-11:261101:${logId}`];
+    sim.kv.set(link, "1");
+    sim.kv.set(`${poll}|web:nickname:apelido`, anon);
+    sim.kv.set(`${poll}|web:score-archive:2026-10:${anon}`, "{}");
+    sim.kv.set(`${poll}|web:vote-log:2026-11:261101:${logId}`, "{}");
+    // Falha no meio: o vínculo fica, e é por ele que a repetição acha a identidade.
+    sim.kvFailDelete = "score-archive:";
+    const failed = await run(dir, sim, ["--execute"]);
+    assert.equal(failed.code, 1, failed.out);
+    assert.ok(sim.kv.has(link), "vínculo apagado antes do que depende dele");
+    sim.kvFailDelete = undefined;
+    const again = await run(dir, sim, ["--execute"]);
+    assert.equal(again.code, 0, again.out);
+    for (const k of mine) assert.ok(!sim.kv.has(`${poll}|${k}`), k);
+    assert.ok(!sim.kv.has(link));
+  });
+
+  it("texto de extensão desconhecida sem o endereço não impede a saída 0", async () => {
+    const dir = make();
+    put(dir, "clarice-subscribers/ajuste.patch", `+++ b/x\n+envio para ${OUTRA}\n`);
+    put(dir, "analysis/grafico.svg", "<svg><text>diar.ia.br</text></svg>");
+    put(dir, "pasta-nova/config.yaml", "a: 1\n");
+    const { code, out } = await run(dir, newSim(), ["--execute"]);
+    assert.equal(code, 0, out);
+    assert.ok(!out.includes("[conferir]"), out);
+  });
+
+  it("com o endereço em texto que o comando não reescreve sai 4, separado do que não se lê, sem corte na lista", async () => {
+    const dir = make();
+    put(dir, "analysis/nota.yaml", `contato: ${EMAIL}\n`);
+    put(dir, "pasta-nova/copia.patch", `+${EMAIL}\n`);
+    for (let i = 0; i < 60; i++) put(dir, `clarice-subscribers/plan-${String(i).padStart(2, "0")}.pdf`, "x");
+    const { code, out } = await run(dir, newSim(), ["--execute"]);
+    assert.equal(code, 4, out);
+    assert.match(out, /arquivos-data.*precisa de mão \(1\): analysis\/nota\.yaml; formato que não consigo ler \(60 arquivos, sempre os mesmos\)/);
+    assert.match(out, /varredura.*precisa de mão \(2\):/);
+    assert.match(out, /pasta-nova\/copia\.patch/);
+    assert.match(out, /plan-59\.pdf/);
+    assert.ok(!out.includes("e mais"), out);
+  });
+
+  it("endereço que só está em texto de extensão desconhecida não sai como não encontrado", async () => {
+    const dir = make();
+    put(dir, "analysis/nota.yaml", "contato: so-aqui@example.com\n");
+    const { code, out } = await call(dir, await gone(dir), [], "so-aqui@example.com");
+    assert.equal(code, 4, out);
+  });
+
+  it("no Windows a linha suprimida do store da Clarice também é reconhecida como retida", () => {
+    assert.ok(isSuppressedClariceStore("clarice-subscribers\\clarice-users.db"));
+    assert.ok(isSuppressedClariceStore("clarice-subscribers/clarice-users.db.conflict1"));
+    assert.ok(!isSuppressedClariceStore("clarice-subscribers\\clarice-users.db.gz"));
+    assert.ok(!isSuppressedClariceStore("pasta-nova\\clarice-users.db"));
+  });
+
+  it("comprovante da espera ilegível reinicia a espera, sem dado pessoal", async () => {
+    const dir = make();
+    const sim = newSim();
+    sim.webhook = false;
+    await run(dir, sim, ["--execute"]);
+    const name = readdirSync(join(dir, "lgpd")).find((f) => f.startsWith("diaria-lgpd-kitcancel-"))!;
+    const receipt = join(dir, "lgpd", name);
+    writeFileSync(receipt, "{quebrado");
+    const before = Date.now();
+    const again = await run(dir, sim, ["--execute"]);
+    assert.equal(again.code, 1, again.out);
+    assert.match(again.out, /\[nao_verificado\] kv-kit-events/);
+    const saved = readFileSync(receipt, "utf8");
+    assert.ok(Date.parse(JSON.parse(saved).since) >= before - 1000, saved);
+    assert.ok(!saved.includes("@"), saved);
+  });
+
+  it("arquivo sem o endereço não é relido entre a descoberta e a limpeza", () => {
+    const dir = make();
+    const subject = subjectFor(EMAIL);
+    const path = join(dir, "clarice-subscribers/sem.csv");
+    put(dir, "clarice-subscribers/sem.csv", `email\n${OUTRA}\n`);
+    assert.deepEqual(discoverSubject(dir, subject), []);
+    chmodSync(path, 0o000); // tamanho e mtime iguais: uma 2ª leitura daria erro
+    try {
+      const result = runDataFiles(dir, subject, false);
+      assert.notEqual(result.status, "falhou", result.detail);
+    } finally {
+      chmodSync(path, 0o600);
+    }
+  });
+
+  it("variante e id do Kit que só existem em cópia do SQLite entram na descoberta", () => {
+    const dir = make();
+    const email = "leitorficticio@gmail.com";
+    const variant = "leitor.ficticio@gmail.com";
+    const clarice = openClariceDb(join(dir, "clarice-subscribers/clarice-users.db.conflict1"));
+    clarice.prepare("INSERT INTO clarice_users (email, name) VALUES (?, ?)").run(variant, "Fulana");
+    clarice.close();
+    const db = openDiariaSubscribersDb(join(dir, "diaria-subscribers/diaria-subscribers.db.conflict1"));
+    ensureSubscriber(db, "kit", "99", "leitor.ficticio+kit@gmail.com");
+    db.close();
+    const subject = subjectFor(email);
+    assert.deepEqual(discoverSubject(dir, subject), []);
+    assert.ok(subject.emails.has(variant), [...subject.emails].join());
+    assert.ok(subject.emails.has("leitor.ficticio+kit@gmail.com"));
+    assert.ok(subject.kitIds.has("99"));
+  });
+
+  it("evento de webhook sem subscriber_id conta como registro, não como nada", () => {
+    const dir = make();
+    const email = "so-webhook@example.com";
+    const db = openDiariaSubscribersDb(join(dir, "diaria-subscribers/diaria-subscribers.db"));
+    db.prepare(
+      "INSERT INTO kit_webhook_event (subscriber_id, kit_subscriber_id, email, type, received_at, event_key, ingested_at) VALUES (NULL, '555', ?, 'bounce', '2026-11-01', 'ev:x', '2026-11-01')",
+    ).run(email);
+    const orphans = db.prepare("SELECT COUNT(*) AS n FROM kit_webhook_event WHERE subscriber_id IS NULL").get() as { n: number };
+    db.close();
+    assert.equal(orphans.n, 1, "fixture: evento sem subscriber_id");
+    const result = runDiariaStore(dir, subjectFor(email), false);
+    assert.equal(result.status, "ok", result.detail);
   });
 
   it("recusa o e-mail por argumento sem repeti-lo", async () => {

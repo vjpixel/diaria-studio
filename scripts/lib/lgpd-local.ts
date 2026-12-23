@@ -3,6 +3,7 @@
  * suas cópias), arquivos de texto e a varredura do que sobrou.
  */
 
+import { isUtf8 } from "node:buffer";
 import { chmodSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join, relative } from "node:path";
@@ -24,6 +25,8 @@ export interface Subject {
   kitCancelledNow: Set<string>;
   /** `lgpd:<hash>` — substitui o endereço onde um identificador é obrigatório. */
   token: (email: string) => string;
+  /** O que já se sabe de cada arquivo, para não relê-lo na mesma execução. */
+  scans?: Map<string, Scan>;
 }
 
 export function mentions(subject: Subject, text: string): boolean {
@@ -66,10 +69,12 @@ interface DiariaHit {
   ids: Set<number>;
   emails: Set<string>;
   kitIds: Set<string>;
+  /** Eventos de webhook da pessoa sem `subscriber_id`. */
+  orphanEvents: number;
 }
 
 function findInDiaria(db: DatabaseSync, subject: Subject): DiariaHit {
-  const hit: DiariaHit = { ids: new Set(), emails: new Set(), kitIds: new Set() };
+  const hit: DiariaHit = { ids: new Set(), emails: new Set(), kitIds: new Set(), orphanEvents: 0 };
   const rows = db.prepare("SELECT subscriber_id AS id, platform, external_id, email FROM identity_alias").all() as Array<{
     id: number;
     platform: string;
@@ -96,6 +101,7 @@ function findInDiaria(db: DatabaseSync, subject: Subject): DiariaHit {
   for (const w of webhooks) {
     if (!mentions(subject, w.email ?? "") && !(w.id != null && hit.ids.has(w.id))) continue;
     if (w.id != null) hit.ids.add(w.id);
+    else hit.orphanEvents++;
     hit.kitIds.add(w.kit);
     take(w.email);
   }
@@ -146,7 +152,7 @@ export function runDiariaStore(dataDir: string, subject: Subject, execute: boole
       } finally {
         reader.close();
       }
-      found += hit.ids.size;
+      found += hit.ids.size + hit.orphanEvents;
       if (!execute || (hit.ids.size === 0 && hit.emails.size === 0)) continue;
       const db = openSqlite(file);
       try {
@@ -160,7 +166,7 @@ export function runDiariaStore(dataDir: string, subject: Subject, execute: boole
   }
   if (errors.length > 0) return { status: "falhou", detail: errors.join("; ") };
   if (found === 0) return { status: "nada", detail: `${files.length} arquivo(s) sem registro` };
-  return { status: "ok", detail: `${found} assinante(s) ${execute ? "minimizado(s)" : "a minimizar"} em ${files.length} arquivo(s)` };
+  return { status: "ok", detail: `${found} registro(s) de assinante ou evento ${execute ? "minimizado(s)" : "a minimizar"} em ${files.length} arquivo(s)` };
 }
 
 // ── SQLite da Clarice ─────────────────────────────────────────────────────
@@ -190,14 +196,19 @@ export function discoverSubject(dataDir: string, subject: Subject, progress?: Pr
       problems.push(`${basename(file)}: ${(e as Error).message}`);
     }
   };
-  each(clariceDbPath(dataDir), (db) => {
-    for (const email of [...subject.emails]) for (const row of clariceRows(db, email)) subject.emails.add(row.toLowerCase());
-  });
-  each(join(dataDir, "diaria-subscribers/diaria-subscribers.db"), (db) => {
-    const hit = findInDiaria(db, subject);
-    for (const e of hit.emails) subject.emails.add(e);
-    for (const id of hit.kitIds) subject.kitIds.add(id);
-  });
+  // Cópias também: variante ou id do Kit que só ficou numa cópia precisa ser procurado no remoto.
+  for (const file of dbFiles(join(dataDir, "clarice-subscribers"), "clarice-users")) {
+    each(file, (db) => {
+      for (const email of [...subject.emails]) for (const row of clariceRows(db, email)) subject.emails.add(row.toLowerCase());
+    });
+  }
+  for (const file of dbFiles(join(dataDir, "diaria-subscribers"), "diaria-subscribers")) {
+    each(file, (db) => {
+      const hit = findInDiaria(db, subject);
+      for (const e of hit.emails) subject.emails.add(e);
+      for (const id of hit.kitIds) subject.kitIds.add(id);
+    });
+  }
   // Variante que só está em arquivo também precisa ser procurada no remoto.
   const files = new Set<string>();
   for (const spec of LGPD_STORES.filter((s) => s.paths)) {
@@ -207,10 +218,9 @@ export function discoverSubject(dataDir: string, subject: Subject, progress?: Pr
   }
   eachWithProgress([...files], progress, (file) => {
     try {
-      if (!TEXT_FORMATS.has(baseFormat(basename(file))) || statSync(file).size > MAX_TEXT_BYTES) return;
-      for (const e of emailsIn(asText(readFileSync(file)))) {
-        if (subject.keys.has(normalizeForgetEmail(e))) subject.emails.add(e.toLowerCase());
-      }
+      scanFile(file, subject, (found) => {
+        for (const e of found) subject.emails.add(e.toLowerCase());
+      });
     } catch (e) {
       problems.push(`${redactEmails(relative(dataDir, file))}: ${(e as Error).message}`);
     }
@@ -311,22 +321,77 @@ function decodeStrict(content: Buffer): string {
   }
 }
 
-/** Formato que o comando não sabe ler (desconhecido, compactado ou UTF-16): conferir à mão. */
-function unreadable(file: string): boolean {
-  if (PURE_MEDIA_RE.test(file) || statSync(file).size === 0) return false;
-  if (!TEXT_FORMATS.has(baseFormat(basename(file)))) return true;
-  if (statSync(file).size > MAX_TEXT_BYTES) return false;
-  const head = Buffer.alloc(2);
-  const fd = openSync(file, "r");
-  try {
-    readSync(fd, head, 0, 2, 0);
-  } finally {
-    closeSync(fd);
-  }
-  return isUtf16(isGzip(head) ? plain(readFileSync(file)) : head);
+/** Conteúdo codificado ou compactado: busca de texto não prova nada, mesmo num arquivo sem byte nulo. */
+const CLOSED_FORMATS = new Set(
+  "pdf zip xlsx xlsm xls docx doc pptx ppt ods odt odp tar tgz 7z rar bz2 xz zst br db sqlite".split(" "),
+);
+
+export interface Scan {
+  size: number;
+  mtimeMs: number;
+  /** `false` = binário, compactado, UTF-16 ou grande demais: o comando não lê. */
+  text: boolean;
+  /** A pessoa aparece; `undefined` = só a busca por trecho responde. */
+  hit?: boolean;
 }
 
-const listed = (names: string[]) => names.slice(0, 50).join(", ") + (names.length > 50 ? ` e mais ${names.length - 50}` : "");
+/** Texto a examinar, ou `null` quando o arquivo não se lê como texto. */
+function textContent(file: string, size: number): string | null {
+  const format = baseFormat(basename(file));
+  if (CLOSED_FORMATS.has(format)) return null;
+  if (TEXT_FORMATS.has(format)) {
+    const content = plain(readFileSync(file));
+    return isUtf16(content) ? null : content.toString("utf8");
+  }
+  if (size > MAX_TEXT_BYTES) return null;
+  // Extensão desconhecida: é texto se for UTF-8 válido sem byte nulo.
+  let content: Buffer = readFileSync(file);
+  if (isGzip(content)) {
+    try {
+      content = gunzipSync(content);
+    } catch {
+      return null;
+    }
+  }
+  return isUtf8(content) && !content.includes(0) ? content.toString("utf8") : null;
+}
+
+/**
+ * Classifica o arquivo e procura a pessoa, uma leitura por execução: enquanto
+ * tamanho e `mtime` não mudam, o resultado vale. `onFound` só roda numa leitura.
+ */
+function scanFile(file: string, subject: Subject, onFound?: (emails: string[]) => void): Scan {
+  const { size, mtimeMs } = statSync(file);
+  const cache = (subject.scans ??= new Map());
+  const known = cache.get(file);
+  if (known && known.size === size && known.mtimeMs === mtimeMs) return known;
+  let scan: Scan;
+  if (size > MAX_TEXT_BYTES && TEXT_FORMATS.has(baseFormat(basename(file)))) {
+    scan = { size, mtimeMs, text: true };
+  } else {
+    const content = textContent(file, size);
+    let candidates = content === null ? [] : emailsIn(content);
+    // Formato desconhecido: pontuação colada não esconde o endereço (`+endereço` numa linha de diff).
+    if (!TEXT_FORMATS.has(baseFormat(basename(file)))) candidates = candidates.flatMap((e) => [e, e.replace(/^[+'._-]+/, "")]);
+    const found = candidates.filter((e) => subject.keys.has(normalizeForgetEmail(e)));
+    if (found.length > 0) onFound?.(found);
+    scan = { size, mtimeMs, text: content !== null, hit: content === null ? undefined : found.length > 0 };
+  }
+  cache.set(file, scan);
+  return scan;
+}
+
+/** Arquivo que o comando não lê (mídia pura e vazio não contam). */
+const isClosed = (file: string, subject: Subject) =>
+  !PURE_MEDIA_RE.test(file) && statSync(file).size > 0 && !scanFile(file, subject).text;
+
+/** Os dois grupos da conferência manual, sempre com a lista completa. */
+function manualGroups(byHand: string[], unread: string[]): string[] {
+  const groups: string[] = [];
+  if (byHand.length > 0) groups.push(`arquivo com o endereço que precisa de mão (${byHand.length}): ${byHand.join(", ")}`);
+  if (unread.length > 0) groups.push(`formato que não consigo ler (${unread.length} arquivos, sempre os mesmos): ${unread.join(", ")}`);
+  return groups;
+}
 
 /**
  * Reescreve o arquivo por `transform`, preservando o modo. Se ele mudou entre a
@@ -583,28 +648,32 @@ function storePaths(dataDir: string, id: string): string[] {
   );
 }
 
-/** Conteúdo como texto, descomprimindo `.gz`. */
-function asText(content: Buffer): string {
-  return plain(content).toString("utf8");
-}
-
 export function runDataFiles(dataDir: string, subject: Subject, execute: boolean): StoreResult {
   if (!existsSync(dataDir)) return { status: "nao_verificado", detail: "data/ ausente" };
   const done: string[] = [];
   const errors: string[] = [];
-  const manual: string[] = [];
+  const byHand: string[] = [];
+  const unread: string[] = [];
+  let inText = 0;
   for (const root of storePaths(dataDir, "arquivos-data")) {
     for (const file of walk(root, hasOwnHandler)) {
       const format = baseFormat(basename(file));
       const name = redactEmails(relative(dataDir, file));
       try {
-        if (unreadable(file)) {
-          manual.push(name);
+        if (isClosed(file, subject)) {
+          if (fileMentions(file, subject)) byHand.push(`${name} (possível menção em binário)`);
+          else unread.push(name);
           continue;
         }
-        if (!TEXT_FORMATS.has(format)) continue;
-        if (statSync(file).size > MAX_TEXT_BYTES) throw new Error("arquivo grande demais para reescrever");
-        if (!mentions(subject, asText(readFileSync(file)))) continue;
+        if (PURE_MEDIA_RE.test(file) || statSync(file).size === 0) continue;
+        if (TEXT_FORMATS.has(format) && statSync(file).size > MAX_TEXT_BYTES) throw new Error("arquivo grande demais para reescrever");
+        if (!scanFile(file, subject).hit) continue;
+        // Texto de formato que o comando não sabe reescrever.
+        if (!TEXT_FORMATS.has(format)) {
+          byHand.push(name);
+          inText++;
+          continue;
+        }
         const flags = { review: false };
         const clean = (content: Buffer): Buffer | null => {
           const text = decodeStrict(content);
@@ -621,7 +690,7 @@ export function runDataFiles(dataDir: string, subject: Subject, execute: boolean
         if (execute) rewriteFile(file, clean);
         else clean(readFileSync(file));
         done.push(name);
-        if (flags.review) manual.push(`${name} (sobrou o registro, com o endereço trocado)`);
+        if (flags.review) byHand.push(`${name} (sobrou o registro, com o endereço trocado)`);
       } catch (e) {
         errors.push(`${name}: ${(e as Error).message}`);
       }
@@ -629,9 +698,10 @@ export function runDataFiles(dataDir: string, subject: Subject, execute: boolean
   }
   if (errors.length > 0) return { status: "falhou", detail: errors.join("; ") };
   const cleanedDetail = done.length ? `${done.length} arquivo(s) ${execute ? "limpo(s)" : "a limpar"}: ${done.join(", ")}` : "";
-  if (manual.length > 0) {
-    const detail = `${cleanedDetail ? `${cleanedDetail}; ` : ""}conferir à mão: ${listed(manual)}`;
-    return { status: "conferir", detail, found: done.length > 0 };
+  const groups = manualGroups(byHand, unread);
+  if (groups.length > 0) {
+    const detail = [cleanedDetail, ...groups].filter(Boolean).join("; ");
+    return { status: "conferir", detail, found: done.length > 0 || inText > 0 };
   }
   return done.length === 0 ? { status: "nada", detail: "sem registro" } : { status: "ok", detail: cleanedDetail };
 }
@@ -667,9 +737,8 @@ export function runRunLog(dataDir: string, subject: Subject, execute: boolean, m
 
 /** Busca no texto (inclusive `.gz`) pelo endereço inteiro; em binário, por trecho, em blocos. */
 function fileMentions(path: string, subject: Subject): boolean {
-  if (TEXT_FORMATS.has(baseFormat(basename(path))) && statSync(path).size <= MAX_TEXT_BYTES) {
-    return mentions(subject, asText(readFileSync(path)));
-  }
+  const { text, hit } = scanFile(path, subject);
+  if (text && hit !== undefined) return hit;
   const needles = [...subject.emails].flatMap((e) => [e, e.replace("@", "%40")]);
   const fd = openSync(path, "r");
   try {
@@ -690,6 +759,12 @@ function fileMentions(path: string, subject: Subject): boolean {
 const PURE_MEDIA_RE = /\.(jpe?g|png|webp|gif|mp4|mov|mp3|wav|m4a|ttf|woff2?)$/i;
 const MEDIA_RE = new RegExp(`${PURE_MEDIA_RE.source}|\\.(pdf|zip)$`, "i");
 
+/** A linha suprimida do store da Clarice fica, de propósito. `rel` é relativo a `data/`. */
+export function isSuppressedClariceStore(rel: string): boolean {
+  const path = rel.replace(/\\/g, "/"); // no Windows `relative` devolve barra invertida
+  return path.startsWith("clarice-subscribers/") && /^clarice-users\.db(?!.*\.gz$)/.test(path.slice(path.lastIndexOf("/") + 1));
+}
+
 /**
  * O que ainda cita a pessoa em `data/` depois da execução, fora do que é retido
  * de propósito. Pega store que ninguém declarou.
@@ -701,27 +776,36 @@ export function runResidual(dataDir: string, subject: Subject, progress?: Progre
     kept.has(p) ||
     PURE_MEDIA_RE.test(p) ||
     /^forget-(requests|ledger)\b/.test(basename(p)) ||
-    // A linha suprimida do store da Clarice fica, de propósito.
-    (relative(dataDir, p).startsWith("clarice-subscribers/") && /^clarice-users\.db(?!.*\.gz$)/.test(basename(p)));
+    isSuppressedClariceStore(relative(dataDir, p));
   const left: string[] = [];
   const errors: string[] = [];
   const maybe: string[] = [];
-  const manual: string[] = [];
+  const byHand: string[] = [];
+  const unread: string[] = [];
   // data/ é symlink para o Drive: listar os filhos segue o link.
   eachWithProgress(walk(dataDir, skip), progress, (file) => {
     const name = redactEmails(relative(dataDir, file));
     try {
-      const closed = !hasOwnHandler(file) && unreadable(file);
+      const ownHandler = hasOwnHandler(file);
+      const closed = !ownHandler && isClosed(file, subject);
+      if (!fileMentions(file, subject)) {
+        if (closed) unread.push(name);
+        return;
+      }
       // Em binário os campos vêm colados: o trecho pode ser de outro endereço.
-      if (fileMentions(file, subject)) (TEXT_FORMATS.has(baseFormat(basename(file))) && !closed ? left : maybe).push(name);
-      else if (closed) manual.push(name);
+      const rewritable = TEXT_FORMATS.has(baseFormat(basename(file)));
+      if (closed || (ownHandler && !rewritable)) maybe.push(name);
+      else (rewritable ? left : byHand).push(name);
     } catch (e) {
       errors.push(`${name}: ${(e as Error).message}`);
     }
   });
-  if (left.length > 0) return { status: "falhou", detail: `sobrou em ${left.length} arquivo(s): ${listed(left)}` };
-  if (maybe.length > 0) errors.push(`possível menção em binário, conferir à mão: ${listed(maybe)}`);
-  if (errors.length > 0) return { status: "nao_verificado", detail: errors.join("; ") };
-  if (manual.length > 0) return { status: "conferir", detail: `arquivo(s) que o comando não lê: ${listed(manual)}` };
+  const groups = manualGroups(byHand, unread);
+  if (left.length > 0) {
+    return { status: "falhou", detail: [`sobrou em ${left.length} arquivo(s): ${left.join(", ")}`, ...groups].join("; ") };
+  }
+  if (maybe.length > 0) errors.push(`possível menção em binário, conferir à mão: ${maybe.join(", ")}`);
+  if (errors.length > 0) return { status: "nao_verificado", detail: [...errors, ...groups].join("; ") };
+  if (groups.length > 0) return { status: "conferir", detail: groups.join("; "), found: byHand.length > 0 };
   return { status: "nada", detail: "nada sobrou fora do que é retido" };
 }
