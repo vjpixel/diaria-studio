@@ -13,7 +13,7 @@ import { facebookCheckpointDiagnostic } from "./lib/facebook-checkpoint.ts";
  *     [--skip-existing]     # pula posts já em 06-social-published.json
  *     [--reschedule]        # modo reschedule: alinha posts existentes ao
  *                           # horário canônico (DELETE + re-publish, idempotente)
- *     [--republish-missing] # com --reschedule: republica post que sumiu antes (#16512)
+ *     [--republish-missing d1,d3] # com --reschedule: republica, só nesses destaques, post que sumiu antes (#16512)
  *
  * Resume-aware: lê 06-social-published.json e pula posts facebook já publicados.
  * Append imediato após cada post para proteger contra crash.
@@ -29,7 +29,7 @@ import { facebookCheckpointDiagnostic } from "./lib/facebook-checkpoint.ts";
  * #16512: antes do DELETE o script lê `is_published` e `scheduled_publish_time`;
  * post publicado, a menos de 2 min de sair (ou com o horário passado) ou
  * ilegível é mantido (`reschedule_refused`). Post que já não existia é mantido e
- * marcado (`post_ausente_conferir`); `--republish-missing` o republica, só com a
+ * marcado (`post_ausente_conferir`); `--republish-missing d1` o republica, só com a
  * ausência provada. Recusas entram em `summary.failed`; o exit code segue 0.
  *
  * #10458: publica em TODA página habilitada de
@@ -61,6 +61,7 @@ import {
   isAmbiguousHttpStatus,
   lookupFacebookPostPresence,
   readFacebookScheduledState,
+  resolveGraphPostId,
   lookupFacebookScheduledPost,
   publishFacebookWithReconciliation,
   type FacebookPageLookupResult,
@@ -137,7 +138,6 @@ function parseArgs(argv: string[]): Record<string, string | boolean> {
   if (argv.includes("--schedule")) args.schedule = true;
   if (argv.includes("--skip-existing")) args["skip-existing"] = true;
   if (argv.includes("--reschedule")) args.reschedule = true;
-  if (argv.includes("--republish-missing")) args["republish-missing"] = true; // #16512
   // #1056 — tag entries com is_test:true pra delete-test-schedules safety
   if (argv.includes("--test-mode")) args["test-mode"] = true;
   // #725 bug #2: opt-out explícito do skip default.
@@ -156,6 +156,27 @@ function parseArgs(argv: string[]): Record<string, string | boolean> {
     if (!(k in args)) args[k] = v;
   }
   return args;
+}
+
+/**
+ * #16512: destaques de `--republish-missing`. Sem a flag, conjunto vazio; flag
+ * sem valor, com valor inválido ou sem `--reschedule` é erro.
+ */
+export function parseRepublishMissing(argv: readonly string[]): { destaques: Set<string> } | { error: string } {
+  const flag = "--republish-missing";
+  const usage = `${flag} exige os destaques a republicar (ex.: ${flag} d1 ou ${flag} d1,d3)`;
+  const destaques = new Set<string>();
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] !== flag && !argv[i].startsWith(`${flag}=`)) continue;
+    const raw = argv[i] === flag ? argv[i + 1] : argv[i].slice(flag.length + 1);
+    if (!raw || raw.startsWith("--")) return { error: `${usage}.` };
+    for (const d of raw.split(",")) {
+      if (!/^d[1-3]$/.test(d.trim())) return { error: `${usage}; recebido "${raw}".` };
+      destaques.add(d.trim());
+    }
+  }
+  if (destaques.size > 0 && !argv.includes("--reschedule")) return { error: `${flag} só vale com --reschedule.` };
+  return { destaques };
 }
 
 /**
@@ -381,7 +402,8 @@ export function needsReschedule(
  *
  * Retorna `false` (avaliar via needsReschedule) quando:
  *   - slot canônico está no futuro (drift de canônico futuro → reschedule normal), OU
- *   - `storedISO` está no passado (expirou → deve ser reagendado), OU
+ *   - `storedISO` está no passado (vai à avaliação: o reagendamento só segue se a
+ *     página ainda mostra o post agendado com folga, #16512), OU
  *   - `storedISO` é nulo/inválido (needsReschedule cobre este caso).
  *
  * Pure — exportado pra tests.
@@ -848,10 +870,11 @@ export async function rescheduleFacebookPosts(opts: {
    */
   now?: number;
   /**
-   * #16512 (`--republish-missing`): republica post que já não existia antes
-   * desta execução. Sem ela, o registro é mantido e marcado para conferência.
+   * #16512 (`--republish-missing d1,d2`): destaques cujo post que já não
+   * existia antes desta execução pode ser republicado. Fora deles, o registro é
+   * mantido e marcado para conferência.
    */
-  republishMissing?: boolean;
+  republishMissing?: ReadonlySet<string>;
   /** Injetável para testes: espera da reconciliação (#16427). */
   sleep?: (ms: number) => Promise<void>;
 }): Promise<{ rescheduled: number; skipped: number; failed: number; posts: PostEntry[] }> {
@@ -924,7 +947,8 @@ export async function rescheduleFacebookPosts(opts: {
     // corretamente via shift inicial e NÃO deve ser rescheduleado.
     //
     // Só rescheduleia quando o stored é genuinamente errado:
-    //   (a) stored no passado (expirou sem publicar — raro mas possível), OU
+    //   (a) stored no passado (#16512: a leitura da página decide — post
+    //       publicado ou com horário passado lá é mantido), OU
     //   (b) slot canônico está no FUTURO e driftou do stored (canônico != stored)
     //
     // (a) + (b) são cobertas por needsReschedule depois desta checagem.
@@ -1002,19 +1026,25 @@ export async function rescheduleFacebookPosts(opts: {
       results.push({ ...existing, reason });
       continue;
     }
+    // #16512: foto única grava o id cru da foto (#3816); leitura, DELETE e
+    // consulta usam o id composto do post de página.
+    const graphId = resolveGraphPostId(postId, opts.page.pageId);
+    const clock = () => opts.now ?? Date.now(); // hora de cada consulta, não a do início do laço
+    const republishAllowed = opts.republishMissing?.has(d) === true;
     const otherPostIds = () =>
       readSocialPublished(opts.publishedPath)
         .posts.map((p) => p.fb_post_id)
-        .filter((id): id is string => typeof id === "string" && id !== postId);
+        .filter((id): id is string => typeof id === "string" && id !== postId)
+        .map((id) => resolveGraphPostId(id, opts.page.pageId));
     const presenceOf = (scheduledUnix: number) =>
       lookupFacebookPostPresence({
         pageId: opts.page.pageId,
         pageToken: opts.page.token,
         apiVersion: opts.apiVersion,
-        postId,
+        postId: graphId,
         scheduledUnix,
         otherPostIds: otherPostIds(),
-        nowMs,
+        nowMs: clock(),
       });
     const keepForReview = (reason: string) => {
       const kept = { ...existing, reason };
@@ -1025,16 +1055,16 @@ export async function rescheduleFacebookPosts(opts: {
     const missingBefore = (detail: string) => {
       console.warn(
         `AVISO ${facebookLogLabel(slug, d)}: o post ${postId} não está na página e este reagendamento não o apagou (${detail}). ` +
-          "Nada foi republicado. Conferir a página; se ele deve voltar, repetir com --reschedule --republish-missing.",
+          `Nada foi republicado. Conferir a página; se ele deve voltar, repetir com --reschedule --republish-missing ${d}.`,
       );
       keepForReview(`post_ausente_conferir: ${detail}`);
     };
 
     const state = await readFacebookScheduledState({
-      postId,
+      postId: graphId,
       pageToken: opts.page.token,
       apiVersion: opts.apiVersion,
-      nowMs,
+      now: clock,
     });
     if (state.status === "refused") {
       const reason = `reschedule_refused: ${state.reason}`;
@@ -1044,7 +1074,7 @@ export async function rescheduleFacebookPosts(opts: {
       continue;
     }
     if (state.status === "missing") {
-      if (!opts.republishMissing) {
+      if (!republishAllowed) {
         missingBefore("a leitura respondeu que o post não existe");
         continue;
       }
@@ -1059,7 +1089,7 @@ export async function rescheduleFacebookPosts(opts: {
     } else {
       console.log(`DELETING ${facebookLogLabel(slug, d)} (was ${existing.scheduled_at}, target ${scheduleAt})...`);
       try {
-        await deleteFacebookPost(opts.page.token, opts.apiVersion, postId);
+        await deleteFacebookPost(opts.page.token, opts.apiVersion, graphId);
       } catch (e: any) {
         console.error(`Failed to delete ${facebookLogLabel(slug, d)}: ${e.message}`);
         const presence = await presenceOf(state.scheduledUnix);
@@ -1076,7 +1106,7 @@ export async function rescheduleFacebookPosts(opts: {
           keepForReview(`delete_unconfirmed: ${e.message} — consulta inconclusiva (${presence.error})`);
           continue;
         }
-        if (e instanceof FacebookDeleteError && e.refused && !opts.republishMissing) {
+        if (e instanceof FacebookDeleteError && e.refused && !republishAllowed) {
           missingBefore(`o DELETE foi recusado: ${e.message}`);
           continue;
         }
@@ -1127,6 +1157,11 @@ export async function rescheduleFacebookPosts(opts: {
 }
 
 async function main(): Promise<number | void> {
+  const republishMissing = parseRepublishMissing(process.argv.slice(2)); // #16512
+  if ("error" in republishMissing) {
+    console.error(`ERRO: ${republishMissing.error}`);
+    return 1;
+  }
   const args = parseArgs(process.argv.slice(2));
   const editionDir = resolveEditionDirArgOrExit(args["edition-dir"] as string | undefined, { root: ROOT }); // #9427
   const doSchedule = !!args.schedule;
@@ -1239,7 +1274,7 @@ async function main(): Promise<number | void> {
         apiVersion: api_version,
         dayOffsetOverride,
         isTest,
-        republishMissing: args["republish-missing"] === true, // #16512
+        republishMissing: republishMissing.destaques, // #16512
       });
       totals.rescheduled += result.rescheduled;
       totals.skipped += result.skipped;
