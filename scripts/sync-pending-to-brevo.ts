@@ -170,6 +170,7 @@ import { loadBeehiivConfig, beehiivApiBase } from "./lib/beehiiv-config.ts";
 import { hasFlag, isMainModule, getIntArg } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { hasMorePages } from "./sync-cursos-subscribers-kv.ts";
+import { assertNotForgotten, loadForgetGuard } from "./lib/lgpd-forget-ledger.ts";
 import { brevoPost, brevoGet } from "./lib/brevo-client.ts";
 import {
   DEFAULT_OUTPUT_PATH as ORIGIN_SCORES_CSV_PATH,
@@ -376,6 +377,7 @@ export function computeContactsToIngest(
   pending: BeehiivPendingSubscription[],
   store: BrevoDiariaStore,
   verifiedEmails: Set<string> | null = null,
+  isForgotten: (email: string) => boolean = loadForgetGuard().isForgotten, // #16384
 ): PendingToIngestEntry[] {
   const known = new Set(store.contacts.map((c) => c.email));
   const out: PendingToIngestEntry[] = [];
@@ -383,6 +385,7 @@ export function computeContactsToIngest(
   for (const p of pending) {
     if (known.has(p.email) || seen.has(p.email)) continue;
     if (verifiedEmails && !verifiedEmails.has(p.email)) continue;
+    if (isForgotten(p.email)) continue;
     seen.add(p.email);
     out.push({ email: p.email, beehiiv_subscription_id: buildOrigin("beehiiv", p.id) });
   }
@@ -725,6 +728,7 @@ export async function ingestContactToBrevo(
   listId: number,
   email: string,
 ): Promise<void> {
+  assertNotForgotten(email, "ingestContactToBrevo"); // #16384
   await brevoPost(apiKey, "/contacts", { email, listIds: [listId], updateEnabled: true });
   const check = await brevoGet(apiKey, `/contacts/${encodeURIComponent(email)}`);
   if (check.status !== 200) {
@@ -878,6 +882,9 @@ async function main(): Promise<number | void> {
 
   const store = readStore(DEFAULT_STORE_PATH);
   const toIngest = computeContactsToIngest(pending, store, verifiedEmails);
+  const forgetGuard = loadForgetGuard();
+  const refused = pending.filter((c) => forgetGuard.isForgotten(c.email)).length;
+  if (refused > 0) log(`${refused} contato(s) recusado(s): pediram exclusão de dados (#16384).`);
   log(
     `${toIngest.length} contato(s) novo(s) elegível(is) (dedup pelo store — ${store.contacts.length} já tratado(s)` +
       (verifiedEmails ? `; filtrado por ${verifiedEmails.size} e-mail(s) verificado(s) via MillionVerifier` : "; SEM filtro de MV — nenhuma verificação disponível") +

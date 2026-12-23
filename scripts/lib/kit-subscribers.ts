@@ -33,6 +33,7 @@
  */
 
 import { kitFetch } from "./kit-client.ts";
+import { assertNotForgotten } from "./lgpd-forget-ledger.ts";
 import type { KitConfig } from "./kit-config.ts";
 import type { KitPagination } from "./kit-client.ts";
 
@@ -65,6 +66,7 @@ export interface KitSubscriberAttribution {
 }
 
 export interface KitSubscriberSummary {
+  first_name?: string | null;
   id: number;
   email_address: string;
   state: string;
@@ -239,6 +241,7 @@ export async function createOrUpdateSubscriber(
   input: CreateOrUpdateSubscriberInput,
   config?: KitConfig,
 ): Promise<KitSubscriberSummary> {
+  assertNotForgotten(input.email_address, "createOrUpdateSubscriber"); // #16384
   const data = await kitFetch<{ subscriber: KitSubscriberSummary } | undefined>("/subscribers", {
     method: "POST",
     body: input,
