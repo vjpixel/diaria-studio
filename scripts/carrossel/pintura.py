@@ -76,23 +76,35 @@ def pontos(p):
     return np.float32([q.pt for q in k]).reshape(-1, 2), d
 
 
-def desvio(a, b):
-    """Quanto o cenário anda do painel `a` para o `b`, em px, ou None se não houver consenso.
+def casar(a, b):
+    """Pares de pontos iguais nos dois painéis: índices em cada um e o deslocamento."""
+    if a[1] is None or b[1] is None:
+        return np.zeros((0, 2), int), np.zeros((0, 2), np.float32)
+    m = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(a[1], b[1])
+    ij = np.array([(q.queryIdx, q.trainIdx) for q in m], int).reshape(-1, 2)
+    return ij, b[0][ij[:, 1]] - a[0][ij[:, 0]]
 
-    Procura o deslocamento com mais pontos de acordo: quem se mexe na cena não vota junto.
-    De lado quase não há desvio (as colunas saem iguais): deslocamento lateral é ação da cena."""
-    (pa, da), (pb, db) = pontos(a), pontos(b)
-    if da is None or db is None:
-        return None
-    m = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(da, db)
-    d = np.float32([pb[q.trainIdx] - pa[q.queryIdx] for q in m]).reshape(-1, 2)
+
+def cenario(p, vizinho):
+    """Pontos de `p` parados em relação ao painel vizinho da MESMA linha, onde o enquadramento não muda:
+    um personagem inteiro subindo contra a parede lisa somaria mais votos que o cenário."""
+    p = pontos(p)
+    ij, d = casar(p, pontos(vizinho))
+    ij = ij[(np.abs(d[:, 0]) <= 4) & (np.abs(d[:, 1]) <= 1.5)]
+    return (p[0][ij[:, 0]], p[1][ij[:, 0]]) if len(ij) else (p[0], None)
+
+
+def desvio(antes, a, b, depois):
+    """Quanto o cenário anda do painel `a` (fim de uma linha) para o `b` (começo da outra), em px,
+    ou None se não houver consenso. De lado quase não há desvio: as colunas saem iguais."""
+    _, d = casar(cenario(a, antes), cenario(b, depois))
     d = d[(np.abs(d[:, 1]) <= a.shape[0] * 0.12) & (np.abs(d[:, 0]) <= a.shape[1] * 0.015)]
-    if len(d) < 30:
+    if len(d) < 8:
         return None
     perto = np.abs(d[:, None] - d[None]).max(axis=2) <= 2
     votos = perto.sum(axis=1)
     melhor = int(np.argmax(votos))
-    return np.median(d[perto[melhor]], axis=0) if votos[melhor] >= max(20, len(d) * 0.2) else None
+    return np.median(d[perto[melhor]], axis=0) if votos[melhor] >= max(8, len(d) * 0.5) else None
 
 
 def estabilizar(ps, n=4):
@@ -102,7 +114,7 @@ def estabilizar(ps, n=4):
     ou embaixo. Esticar cada painel até o tamanho final fazia o quadro saltar na troca de linha."""
     acum = [np.zeros(2)]
     for r in range(1, n):
-        d = desvio(ps[r * n - 1], ps[r * n])
+        d = desvio(*ps[r * n - 2 : r * n + 2])
         if d is None:
             print(f"[aviso] linha {r + 1} do roteiro: não deu para conferir o enquadramento; pode haver salto")
             d = np.zeros(2)

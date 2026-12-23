@@ -45,6 +45,21 @@ for LINHA in range(4):
     depois = salto(firmes)
     assert antes > 8 and depois < 1, f"linha {LINHA + 1}: diferença {antes:.1f}, depois {depois:.1f}"
 
+# Folha regular, parede quase lisa e um personagem texturizado subindo por igual: nada a compensar.
+parede = np.full((390, 520, 3), 60, np.uint8)
+parede[:130] = FUNDO[:130]
+figura = cenario(3)[:180, :200]
+for passo in (3, 6, 10):
+    ps = []
+    for i in range(16):
+        c = parede.copy()
+        y = 205 - passo * i // 2
+        c[y : y + 180, 160:360] = figura
+        ps.append(c)
+    firmes = p.estabilizar(ps)
+    q = [x.astype(np.float32)[:100, :150] for x in firmes]
+    assert max(np.abs(q[4 * r] - q[4 * r - 1]).mean() for r in (1, 2, 3)) < 1, f"o personagem (passo {passo}) moveu o cenário"
+
 pose = cv2.resize(FUNDO, (p.AW, p.AH))
 # Ampliada 9% e fora do centro, como o gerador devolve: o limite antigo (8%) descartava.
 m = np.float32([[1.09, 0, -30], [0, 1.09, -40]])
