@@ -3,15 +3,13 @@
  *
  * O envio da diária é só Kit: o ramo `publishing.newsletter.backend = "beehiiv"`
  * e o canal paralelo Kit diária (#6114/#6126) saíram. Trava para não voltarem
- * por config ou por playbook, e cobre o guard que mudou de casa
- * (`resolveAudienceTagId`, usado por `kit-ramp-cohort.ts`).
+ * por config ou por playbook.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveAudienceTagId } from "../scripts/lib/kit-diaria-audience.ts";
 import { describeInvalidSkip, parseSkipFlag } from "../scripts/lib/publish-consent.ts";
 import { mainCli } from "../scripts/build-publish-consent.ts";
 import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
@@ -35,7 +33,7 @@ describe("#11225 canal Kit diária e ramo Beehiiv aposentados", () => {
     assert.equal(cfg.publishing.newsletter.backend, undefined);
     assert.equal(cfg.kit_diaria.enabled, undefined);
     assert.equal(cfg.kit_diaria.subscriber_filter_created_after, undefined);
-    assert.equal(typeof cfg.kit_diaria.audience_tag, "string", "kit-ramp-cohort e kit-gmail-warmup-ramp leem a tag");
+    assert.equal(typeof cfg.kit_diaria.audience_tag, "string", "o nome da tag da rampa fica registrado");
   });
 
   it("Stage 5 e Stage 6 não despacham a newsletter pela Beehiiv nem o canal paralelo", () => {
@@ -96,26 +94,5 @@ describe("#11225 canal Kit diária e ramo Beehiiv aposentados", () => {
     assert.doesNotMatch(read("docs/archive/beehiiv-playbook.md"), /GATE-BLOCKING/); // arquivado no #14048
     assert.equal(existsSync(resolve(ROOT, "scripts/check-whatsapp-slug-guard.ts")), false, "removido no #11775");
     assert.doesNotMatch(read(".claude/skills/diaria-5-publicacao/SKILL.md"), /guard de slug do bloco WhatsApp/);
-  });
-});
-
-describe("#6126 resolveAudienceTagId — o guard contra audiência inteira", () => {
-  it("tag inexistente (null) ⇒ recusa, citando o motivo real", () => {
-    const r = resolveAudienceTagId("rampa-kit", null);
-    assert.equal(r.ok, false);
-    if (!r.ok) {
-      assert.match(r.reason, /audiência INTEIRA/);
-      assert.match(r.reason, /rampa-kit/);
-    }
-  });
-
-  it("ids inválidos são recusados, inclusive 0, que é falsy e passaria num if solto", () => {
-    for (const bad of [0, -1, 1.5, Number.NaN]) {
-      assert.equal(resolveAudienceTagId("t", bad).ok, false, `id ${bad} deveria ser recusado`);
-    }
-  });
-
-  it("id válido passa", () => {
-    assert.deepEqual(resolveAudienceTagId("t", 7), { ok: true, tagId: 7 });
   });
 });

@@ -1316,8 +1316,8 @@ async function runContinue(deps: Stage0RunDeps, opts: Stage0RunOptions, report: 
   // recusou no 1º envio em massa pelo Kit (#6504) — esgotou. 195 foram
   // admitidos nas 6 ondas e os 116 restantes entraram na migração em bloco
   // do #7386, que zerou a Beehiiv (317 → 0 ativos). Sem coorte,
-  // `kit-gmail-warmup-ramp` só propõe onda de tamanho zero, todo dia, para
-  // sempre — e relatório que sempre diz "0" é ruído que se aprende a
+  // o script da rampa (removido no #16441) só propunha onda de tamanho zero,
+  // todo dia, para sempre — e relatório que sempre diz "0" é ruído que se aprende a
   // ignorar, não sinal.
   //
   // A `0o.1` FICA, e não é detalhe: `kit-provider-split` mede entrega e
