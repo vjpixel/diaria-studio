@@ -423,7 +423,8 @@ async function main(): Promise<number> {
     collectSlides(dir, spec.cenas, true, spec.formato);
     rmSync(videoRecord(dir), { force: true });
     const hash = videoInputsHash(dir, spec.cenas.length);
-    await runPython(python(), ["juntar", dir, String(spec.cenas.length), videoFile(dir)], PY_VIDEO);
+    const out = await runPython(python(), ["juntar", dir, String(spec.cenas.length), videoFile(dir)], PY_VIDEO);
+    if (out) console.warn(out);
     writeFileSync(videoRecord(dir), JSON.stringify({ hash }));
     console.log(`video.mp4: ${spec.cenas.length} cenas`);
     return 0;

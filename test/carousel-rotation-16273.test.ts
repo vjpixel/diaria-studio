@@ -44,6 +44,8 @@ describe("#16273 rodízio", () => {
     const p = buildPlan("261224", ["a", "b", "c"], formats, null);
     assert.deepEqual(p.itens.map((i) => i.formato), [...formats]);
     assert.deepEqual(buildPlan("261224", ["c", "b", "a"], formats, p).itens.map((i) => i.formato), ["atual", "video", "animado"]);
+    const antigo = { ...p, itens: p.itens.map((i) => (i.source_url === "b" ? { ...i, formato: "desenho" as const } : i)) };
+    assert.equal(buildPlan("261224", ["a", "b", "c"], formats, antigo).itens[1].formato, "video"); // formato que saiu do teste
     const swapped = buildPlan("261224", ["c", "x", "a"], formats, p);
     assert.equal(swapped.itens[1].formato, "video");
     assert.notEqual(swapped.itens[1].id, p.itens[1].id);
@@ -130,6 +132,8 @@ describe("#16273 medição", () => {
     const semInteracao = { data: insights.data.filter((m) => m.name !== "total_interactions") };
     assert.equal(toMeasurement(base, { children: { data: [{ media_type: "VIDEO" }] } }, semInteracao).total_interactions, 0);
   });
+  // Resposta real de GET /18094907435216226?fields=media_type,children{media_type} (Reels de 23/11/2026, consultado em
+  // 23/12/2026): media_type VIDEO, media_product_type REELS e sem `children`.
   it("vídeo único: o tipo é o do post, que não tem slides", () => {
     const video = { ...base, pedido: "video" as const, planejado: "video" as const };
     assert.equal(toMeasurement(video, { media_type: "VIDEO" }, insights).formato, "video");

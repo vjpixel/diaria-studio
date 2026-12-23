@@ -95,7 +95,7 @@ function writeJson(f: string, v: unknown): void {
 
 /** Pura: o plano da edição. Notícia que já tinha formato fica com ele, mesmo em outra posição. */
 export function buildPlan(edicao: string, urls: readonly string[], formats: readonly CarouselFormat[], previous: RotationPlan | null): RotationPlan {
-  const kept = new Map((previous?.itens ?? []).filter((i) => urls.includes(i.source_url)).map((i) => [i.source_url, i]));
+  const kept = new Map((previous?.itens ?? []).filter((i) => urls.includes(i.source_url) && formats.includes(i.formato)).map((i) => [i.source_url, i]));
   const free = [...formats];
   for (const i of kept.values()) {
     const at = free.indexOf(i.formato);

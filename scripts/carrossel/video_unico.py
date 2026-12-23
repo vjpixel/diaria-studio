@@ -352,8 +352,13 @@ def parte(pasta, cenas, ini, fim, saida):
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
     cmd += ["-c:v", "libx264", "-crf", "26", "-preset", "medium", "-pix_fmt", "yuv420p", saida]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    for q in quadros(pasta, cenas, ini, fim):
-        p.stdin.write(np.ascontiguousarray(q).tobytes())
+    try:
+        for q in quadros(pasta, cenas, ini, fim):
+            p.stdin.write(np.ascontiguousarray(q).tobytes())
+    except BaseException:
+        p.kill()  # solto, ele seguraria o arquivo e a mensagem real se perderia na limpeza da pasta
+        p.wait()
+        raise
     p.stdin.close()
     if p.wait():
         raise SystemExit(f"ffmpeg falhou ({p.returncode})")
@@ -389,6 +394,15 @@ def som(cenas, saida):
         w.writeframes((np.clip(pista, -1, 1) * 32000).astype("<i2").tobytes())
 
 
+def espera(p, prazo=600):
+    """Código de saída; parte travada é encerrada e conta como falha."""
+    try:
+        return p.wait(prazo)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        return p.wait() or 1
+
+
 def juntar(pasta, cenas, saida):
     cortes = [round(i * (cenas + 1) / PARTES) for i in range(PARTES + 1)]
     with tempfile.TemporaryDirectory() as tmp:
@@ -398,15 +412,21 @@ def juntar(pasta, cenas, saida):
             for a, b in zip(cortes, cortes[1:])
         ]
         # Espera todas antes de olhar o resultado: sair no meio apagaria a pasta das outras.
-        if any([p.wait() for p in ps]):
+        if any([espera(p) for p in ps]):
             raise SystemExit("uma das partes do vídeo falhou")
         som(cenas, at("som.wav"))
         with open(at("lista.txt"), "w") as f:
             f.writelines(f"file '{a}.mp4'\n" for a in cortes[:-1])
         cmd = ["ffmpeg", "-v", "error", "-y", "-f", "concat", "-i", "lista.txt", "-i", "som.wav", "-map", "0:v", "-map", "1:a"]
         cmd += ["-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", os.path.abspath(saida)]
-        if subprocess.run(cmd, cwd=tmp).returncode:
+        if subprocess.run(cmd, cwd=tmp, timeout=120).returncode:
             raise SystemExit("ffmpeg falhou ao juntar as partes")
+    # O concat sai com código 0 mesmo quando uma parte não abre: conta os quadros.
+    c = cv2.VideoCapture(saida)
+    n, esperado = int(c.get(cv2.CAP_PROP_FRAME_COUNT)), round(cenas * CENA * FPS) + round(FECHO * FPS)
+    c.release()
+    if n != esperado:
+        raise SystemExit(f"{saida}: {n} quadros, esperado {esperado}")
 
 
 if __name__ == "__main__":

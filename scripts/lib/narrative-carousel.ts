@@ -12,6 +12,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { canonicalize } from "./url-utils.ts";
+import type { WorkerQueuePayload } from "./worker-queue-client.ts";
 
 export const NARRATIVE_MANIFEST = "_internal/carrossel-narrativo.json";
 /** Slides ao todo, com o convite no fim (decisão do editor na #16273). */
@@ -136,6 +137,21 @@ export function manifestEntryProblem(e: Partial<NarrativeManifestEntry> | null |
   if (!e.media.every((m) => (m?.type === "image" || m?.type === "video") && isHttps(m.url)) || !e.stills.every(isHttps)) return "slide sem URL https";
   if (e.video !== undefined && (!isHttps(e.video?.url) || !isHttps(e.video?.cover))) return "vídeo sem URL https";
   return null;
+}
+
+/** Mídia do post na fila do Worker, conforme o formato. Reels não leva imagem: o Worker recusa os dois juntos (`validateReelsFields`). */
+export function instagramQueueMedia(
+  imageUrl: string,
+  imageUrls: string[],
+  narrative: NarrativeManifestEntry | null,
+): Pick<WorkerQueuePayload, "image_url" | "image_urls" | "carousel_media" | "media_type" | "video_url" | "cover_url"> {
+  if (narrative?.video) return { image_url: null, media_type: "REELS", video_url: narrative.video.url, cover_url: narrative.video.cover };
+  return {
+    image_url: imageUrl,
+    // #6005 Parte B: omitido sem carrossel; com 2 a 10 URLs o Worker vai pelo `fireInstagramCarousel` (#4153).
+    ...(imageUrls.length > 1 && { image_urls: imageUrls }),
+    ...(narrative?.media.some((m) => m.type === "video") && { carousel_media: narrative.media }),
+  };
 }
 
 /** Lê o manifesto. Ausente = `[]`; ilegível lança (o caller decide). */

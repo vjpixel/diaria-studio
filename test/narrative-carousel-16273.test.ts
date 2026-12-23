@@ -18,12 +18,14 @@ import { resolveVideoPython } from "../scripts/lib/diaria/video-montage-env.ts";
 import { checkAspect, generateWithCodex, recoverSessionImage, runWithTreeKill, turnCompleted } from "../scripts/codex-image.js";
 import {
   buildStoryboardPrompt,
+  instagramQueueMedia,
   manifestEntryProblem,
   NARRATIVE_MANIFEST,
   parseNarrativeSpec,
   resolveNarrativeCarousel,
   type NarrativeManifestEntry,
 } from "../scripts/lib/narrative-carousel.ts";
+import { isReelsEntry } from "../scripts/lib/social-feed-reconcile.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const scene = { titulo: "T", texto: "X", elenco: "the YOUNG MAN", cena: "a man opens a door" };
@@ -113,7 +115,21 @@ describe("#16273 resolveNarrativeCarousel", () => {
   it("publish-instagram manda os vídeos junto com os slides parados", () => {
     const src = readFileSync(join(ROOT, "scripts/publish-instagram.ts"), "utf8");
     assert.match(src, /narrative\s*\?\s*narrative\.stills/);
-    assert.match(src, /animated && { carousel_media: narrative!\.media }/);
+    assert.match(src, /instagramQueueMedia\(imageUrl, imageUrls, narrative\)/);
+    assert.match(src, /single && { media_type: "REELS" }/);
+    const e = entryFor("https://n.test/a");
+    assert.deepEqual(instagramQueueMedia("c", ["a", "b"], e), { image_url: "c", image_urls: ["a", "b"], carousel_media: e.media });
+    assert.deepEqual(instagramQueueMedia("c", ["a", "b"], null), { image_url: "c", image_urls: ["a", "b"] });
+    assert.deepEqual(instagramQueueMedia("c", ["c"], null), { image_url: "c" });
+  });
+  it("vídeo único vai como REELS que o Worker aceita, e a reconciliação acha o post no ar", () => {
+    const video = { url: "https://r2.test/v.mp4", cover: "https://r2.test/0.jpg" };
+    const media = instagramQueueMedia("https://x.test/c.jpg", ["a", "b"], { ...entryFor("https://n.test/a"), video });
+    assert.deepEqual(media, { image_url: null, media_type: "REELS", video_url: video.url, cover_url: video.cover });
+    const at = "2026-12-24T12:00:00-03:00";
+    const post = { platform: "instagram", destaque: "d2", url: null, status: "scheduled", scheduled_at: at, carousel_format: "video" };
+    assert.equal(isReelsEntry({ ...post, media_type: "REELS" } as never), true);
+    assert.equal(isReelsEntry(post as never), false);
   });
 });
 
