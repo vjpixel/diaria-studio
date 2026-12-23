@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 
 W, H, FPS = 1080, 1350, 24
-CAPA, CARD, FECHO = 4.5, 7.5, 4.7  # segundos da capa, de cada card e do convite: 39,2 s com 5 cenas (o Reels pela API recusa acima de ~40)
+CAPA, CARD, FECHO = 4.0, 6.5, 4.5  # segundos da capa, de cada card e do convite: 34,5 s com 5 cenas (o Reels pela API recusa acima de ~40)
 TROCA, ACAO = 1.25, 0.55  # duração das pinceladas; quando a ação da cena começa
 BATE0, BATE = 0.60, 0.60  # começo e duração da batida, já sobre a tinta nova
 TEXTO = BATE0 + BATE + 0.10  # fim da troca do texto
@@ -54,12 +54,12 @@ def sobrepor(x, texto, alfa=None):
 
 
 def pose(pinturas, t):
-    """Pintura t segundos depois de a ação começar: 8 por segundo, depois a última fica parada."""
+    """Pintura t segundos depois de a ação começar: 8 por segundo, depois a tinta segue viva a 3."""
     if t < 0:
         return pinturas[0]
     if t < 2:
         return pinturas[int(t * 8)]
-    return pinturas[15]
+    return pinturas[(14, 13, 15, 12)[int((t - 2) * 3) % 4]]
 
 
 # --- pinceladas ---

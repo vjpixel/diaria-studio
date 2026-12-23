@@ -1,7 +1,8 @@
 """pintura.py: recorta as folhas do carrossel narrativo e monta o slide animado (#16273).
 
 Chamado por `scripts/carrossel-narrativo.ts`. Cada cena tem 16 pinturas a óleo
-que só avançam, sem quadro interpolado: 2 s de ação e 2,5 s com a última parada.
+que só avançam, sem quadro interpolado: 2 s de ação e 2,5 s de final, em que as
+quatro últimas pinturas, da mesma pose, se alternam para a tinta continuar viva.
 
 Uso:
     python -P scripts/carrossel/pintura.py guias ROTEIRO.jpg PREFIXO
@@ -21,7 +22,7 @@ ARTE = (W, H)
 AW, AH = 648, 810  # tamanho em que as pinturas são alinhadas
 JX, JY, JW, JH = 5.4, 6.75, 637.2, 796.5  # janela de 1,35 dentro do alinhamento
 ACAO = [(i, 3) for i in range(16)]  # 8 pinturas por segundo
-FINAL = [(15, 60)]  # a última pintura fica parada
+FINAL = [(i, 6) for i in (14, 13, 15, 12, 14, 13, 15, 12, 14, 15)]  # 4 por segundo
 
 
 def ler(f):
@@ -220,17 +221,69 @@ def igualar_cor(pinturas, refs):
     return out
 
 
-def acalmar(out, ref):
-    """Só o que se move troca de pintura; o resto fica na última. Repintar o quadro inteiro 8 vezes por segundo fazia a tela tremer."""
+def movimento(ref):
+    """Máscara (0 a 1) do que está em outro lugar em relação à última pose."""
     cz = [cv2.GaussianBlur(cv2.cvtColor(x, cv2.COLOR_BGR2GRAY), (0, 0), 4).astype(np.float32) for x in ref]
     k = lambda n: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (n, n))
-    res = []
-    for x, c in zip(out[::-1], cz[::-1]):
+    out = []
+    for c in cz:
         m = (np.abs(c - cz[15]) > 9).astype(np.uint8)
-        m = cv2.dilate(cv2.morphologyEx(m, cv2.MORPH_OPEN, k(15)), k(91)).astype(np.float32)
-        m = cv2.GaussianBlur(m, (0, 0), 12)[..., None]
-        res.append(np.clip(out[15] * (1 - m) + x * m, 0, 255).astype(np.uint8))
-    return res[::-1]
+        m = cv2.dilate(cv2.morphologyEx(m, cv2.MORPH_OPEN, k(15)), k(61)).astype(np.float32)
+        out.append(cv2.GaussianBlur(m, (0, 0), 12)[..., None])
+    return out
+
+
+def passo(r, fim):
+    """Quanto o quadro `r` do roteiro está deslocado em relação ao último: o que não se move dá a maioria dos votos."""
+    _, d = casar(pontos(fim), pontos(r))
+    d = d[np.abs(d).max(axis=1) <= 45]
+    if len(d) < 12:
+        return np.zeros(2)
+    perto = np.abs(d[:, None] - d[None]).max(axis=2) <= 3
+    votos = perto.sum(axis=1)
+    k = int(np.argmax(votos))
+    return np.median(d[perto[k]], axis=0) if votos[k] >= 12 else np.zeros(2)
+
+
+def fluxo(alvo, x):
+    """Deslocamento suave que leva os contornos de `x` para os de `alvo`; a pincelada não entra na conta."""
+    g = lambda z: cv2.GaussianBlur(cv2.cvtColor(z, cv2.COLOR_BGR2GRAY), (0, 0), 5)
+    a, b = g(alvo), g(x)
+    f = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM).calc(a, b, None)
+    peso = np.hypot(cv2.Sobel(a, cv2.CV_32F, 1, 0), cv2.Sobel(a, cv2.CV_32F, 0, 1))
+    peso = np.where(np.abs(f).max(2) > 16, 0, peso) ** 2 + 1e-3
+    bl = lambda z: cv2.GaussianBlur(z, (0, 0), 18)
+    return np.dstack([bl(f[..., c] * peso) / (bl(peso) + 0.5) for c in (0, 1)])
+
+
+def firmar(out, ref):
+    """A pincelada muda na tela toda; contorno e tom, não. Os dois mudando de lugar a cada pintura faziam a tela tremer."""
+    des = [passo(r, ref[15]) for r in ref]
+    ref, out = ([cv2.warpAffine(x, np.float32([[1, 0, -d[0]], [0, 1, -d[1]]]), (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT) for x, d in zip(xs, des)] for xs in (ref, out))
+    ms = movimento(ref)
+    gx, gy = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
+
+    def leva(x, alvo):
+        for _ in range(2):
+            f = fluxo(alvo, x)
+            x = cv2.remap(x, gx + f[..., 0], gy + f[..., 1], cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT)
+        return x
+
+    base = leva(out[15], ref[15])
+    baixa = lambda z: cv2.GaussianBlur(z.astype(np.float32), (0, 0), 22)
+    tom, res = baixa(base), []
+    # Silhueta (contorno forte depois de apagar a pincelada): ali a pintura parada pesa mais.
+    c = cv2.GaussianBlur(cv2.cvtColor(base, cv2.COLOR_BGR2GRAY).astype(np.float32), (0, 0), 7)
+    c = np.hypot(cv2.Sobel(c, 5, 1, 0), cv2.Sobel(c, 5, 0, 1))
+    c = 0.65 * np.clip(cv2.GaussianBlur(np.clip(c / np.quantile(c, 0.97), 0, 1), (0, 0), 5) * 1.6, 0, 1)[..., None]
+    for x, r, m in zip(out, ref, ms):
+        # Onde nada se move, o alvo é a própria última pintura; no resto, a pose do roteiro.
+        alvo = np.clip(base * (1 - m) + r * m, 0, 255).astype(np.uint8)
+        x = leva(x, alvo).astype(np.float32)
+        x += (tom - baixa(x)) * (1 - m)
+        a = c * (1 - m)
+        res.append(np.clip(x * (1 - a) + base * a, 0, 255).astype(np.uint8))
+    return res
 
 
 def guias(roteiro, prefixo):
@@ -248,7 +301,10 @@ def montar(roteiro, prefixo, base, saida, final, prova):
         if not ok:
             print(f"[aviso] pintura {i + 1} não bate com a pose do roteiro: conferir a prova")
         out.append(encaixar(p, m, r))
-    out = acalmar(igualar_cor(out, ref), ref)
+    out = firmar(igualar_cor(out, ref), ref)
+    # Tira a faixa lisa das laterais, onde a pintura não cobre a pose; o pé do quadro fica no lugar.
+    zoom = np.float32([[1.07, 0, -0.035 * W], [0, 1.07, -0.07 * H]])
+    out = [cv2.warpAffine(x, zoom, (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT) for x in out]
     texto = ler_texto(base)
     out = [sombra(x) for x in out]
 
