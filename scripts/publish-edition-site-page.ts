@@ -503,7 +503,8 @@ export type PublishPageResult =
       noChanges?: boolean;
     }
   | { code: 2; reason: string }
-  | { code: 3; reason: string }
+  /** `prUrl`/`prNumber`: PR já aberta que a falha não pode apagar do state (#16481). */
+  | { code: 3; reason: string; prUrl?: string; prNumber?: number }
   | { code: 4; reason: string }
   | { code: 5; reason: string; tags: string[] };
 
@@ -2414,7 +2415,10 @@ export function commitAndPushSitePage(
     // #16481: a PR reaproveitada aqui é mergeada sozinha, e `--head` filtra só
     // pelo NOME da branch (PR de fork entra na resposta).
     const pushedSha = git(["rev-parse", "HEAD"], gitCwd).trim().split("\n")[0].trim();
-    const existing = findOwnSitePagePr(rootDir, branchName, pushedSha, gh, sleep);
+    const existing = findOwnSitePagePr(
+      rootDir, branchName, pushedSha, gh, sleep,
+      () => renewSitePublishLock(rootDir, lockSessionId, lock),
+    );
 
     if (existing.length > 0) {
       prNumber = existing[0].number;
@@ -2516,9 +2520,20 @@ export function commitAndPushSitePage(
   return { committed, pushed, prUrl, prNumber, prCreated, fetchStale, ...(noChanges ? { noChanges } : {}) };
 }
 
-/** Leituras do `gh pr list` enquanto o head da PR ainda não reflete o push. */
-const SITE_PR_HEAD_READ_ATTEMPTS = 5;
-const SITE_PR_HEAD_READ_DELAY_MS = 3_000;
+/**
+ * Leituras do `gh pr list` enquanto o head da PR ainda não reflete o push:
+ * 13 leituras, 60 s de espera. O lock (TTL de 2 min) é renovado a cada volta, e
+ * 60 s cabem, somados ao push, nos 120 s padrão do Bash que chama o script.
+ */
+const SITE_PR_HEAD_READ_ATTEMPTS = 13;
+const SITE_PR_HEAD_READ_DELAY_MS = 5_000;
+
+/** #16481: head da PR não alcançou o push. Carrega a PR para o state não a perder. */
+export class SitePrHeadMismatch extends Error {
+  constructor(message: string, readonly prUrl: string, readonly prNumber: number) {
+    super(message);
+  }
+}
 
 /**
  * #16481: a PR aberta desta branch que pode ser reaproveitada (e mergeada):
@@ -2532,6 +2547,7 @@ export function findOwnSitePagePr(
   pushedSha: string,
   gh: GhRunner = defaultGhRunner,
   sleep: SleepFn = defaultSleep,
+  renewLock: () => void = () => {},
 ): Array<{ number: number; url: string }> {
   for (let attempt = 1; ; attempt++) {
     const raw = gh(
@@ -2553,11 +2569,14 @@ export function findOwnSitePagePr(
     const match = own.filter((p) => pushedSha !== "" && p.headRefOid === pushedSha);
     if (match.length > 0) return match;
     if (attempt >= SITE_PR_HEAD_READ_ATTEMPTS) {
-      throw new Error(
+      throw new SitePrHeadMismatch(
         `PR #${own[0].number} de '${branchName}' não está no commit recém-enviado (${pushedSha || "?"}, ` +
           `PR em ${own[0].headRefOid ?? "?"}), não reaproveitada nem mergeada (#16481)`,
+        own[0].url,
+        own[0].number,
       );
     }
+    renewLock();
     sleep(SITE_PR_HEAD_READ_DELAY_MS);
   }
 }
@@ -3003,6 +3022,12 @@ export function publishEditionSitePage(
   try {
     publishResult = deps.publish(built.post.slug, sitemapRelPath, editionDir, removedPaths, redirect);
   } catch (e) {
+    if (e instanceof SitePrHeadMismatch) {
+      // O push passou: falta só o GitHub refletir o head (ou alguém conferir a PR).
+      const reason = `push feito, PR não reaproveitada: ${e.message}. Conferir a PR e re-rodar o script`;
+      deps.log(reason);
+      return { code: 3, reason, prUrl: e.prUrl, prNumber: e.prNumber };
+    }
     // #11673: a página foi gerada no worktree temporário, que sai junto com
     // a falha (no caminho legado/`--skip-publish` ela fica em `rootDir`). A
     // geração é determinística a partir dos insumos da edição: re-rodar o

@@ -45,6 +45,7 @@ import {
   publishEditionSitePage,
   readEditionInputs,
   commitAndPushSitePage,
+  SitePrHeadMismatch,
   productionDeps,
   createExecFileSyncLockRunner,
   needsShellForNpx,
@@ -1154,6 +1155,57 @@ describe("#6202 productionDeps — fiação real (#6202 review P2-G)", () => {
       ghCalls.some((c) => c[0] === "pr" && c[1] === "create"),
       "productionDeps amarra o GhRunner até gh pr create",
     );
+  });
+
+  describe("#16481 head da PR reaproveitada atrasado", () => {
+    const git: GitRunner = (args) => {
+      if (args[0] === "rev-parse") return args[1] === "--abbrev-ref" ? "master\n" : "deadbeef\ndeadbeef\n";
+      if (args[0] === "status") return " M workers/site/public/p/meu-slug/index.html\n";
+      if (args[0] === "diff") return "workers/site/public/p/meu-slug/index.html\n";
+      return "";
+    };
+    const url = "https://github.com/vjpixel/diaria-studio/pull/42";
+    const ghComHeads = (head: (leitura: number) => string) => {
+      let leituras = 0;
+      const gh: GhRunner = (args) => {
+        if (args[1] === "list" && args.includes("open")) {
+          return JSON.stringify([{ number: 42, url, isCrossRepository: false, baseRefName: "master", headRefOid: head(++leituras) }]);
+        }
+        return "[]";
+      };
+      return gh;
+    };
+
+    it("head velho na 1ª leitura e certo na 2ª: publica na PR", () => {
+      const { lock, calls } = makeLock();
+      const deps = productionDeps("/repo", git, ghComHeads((n) => (n === 1 ? "velho" : "deadbeef")), lock, makeSleep().sleep, undefined, undefined, 0);
+      const r = deps.publish("meu-slug");
+      assert.equal(r.prNumber, 42);
+      assert.equal(r.prCreated, false);
+      assert.ok(calls.length > 0);
+    });
+
+    it("desencontro permanente: espera ao menos 60 s renovando o lock e preserva a PR no resultado", () => {
+      let esperado = 0;
+      const locks: string[] = [];
+      const deps = productionDeps(
+        "/repo", git, ghComHeads(() => "velho"),
+        (args) => { locks.push(args[0]); return { ok: true, stdout: "", stderr: "" }; },
+        (ms) => { esperado += ms; },
+        undefined, undefined, 0,
+      );
+      let erro: unknown;
+      try { deps.publish("meu-slug"); } catch (e) { erro = e; }
+      assert.ok(erro instanceof SitePrHeadMismatch);
+      assert.ok(esperado >= 60_000 && esperado <= 90_000, `esperou ${esperado} ms`);
+      assert.ok(locks.filter((c) => c === "merge-lock-renew").length >= 12);
+
+      const { deps: paginas } = makeDeps({ publish: () => { throw erro; } });
+      const r = publishEditionSitePage("/x", paginas);
+      assert.equal(r.code, 3);
+      assert.equal((r as { prUrl?: string }).prUrl, url);
+      assert.equal((r as { prNumber?: number }).prNumber, 42);
+    });
   });
 
   it("publish() propaga falha do GitRunner injetado (commit divergente de origin/master, #7287)", () => {

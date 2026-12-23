@@ -324,38 +324,78 @@ describe("#16481 paths sensíveis derivados dos imports do portão", () => {
 });
 
 describe("#16481 nenhum script lista PRs sem conferir a origem", () => {
-  // Só exibem ou medem: nada é mergeado, fechado, descartado nem despachado.
-  const PERMITIDOS: Record<string, string> = {
-    "scripts/plan-record-merge.ts": "só PRs mergeadas",
-    "scripts/overnight-watchdog.ts": "só datas de merge",
-    "scripts/track-quality-report.ts": "métrica",
-    "scripts/check-revert-calibration-prs.ts": "métrica",
-    "scripts/studio-ui/studio-issues.ts": "exibição na UI local",
-    "scripts/lib/overnight-required-bash-commands.ts": "só a string do comando",
-  };
-  const CONFERE = /isCrossRepository|fetchTrustedOpenPrNumbers|isTrustedItemAuthor|isTrustedListedPr|isSameRepoPr/;
-  const LISTA_JS = /["'`]pr["'`]\s*,\s*["'`]list["'`]|(?:exec|execSync|spawnSync)\(\s*[`"']gh pr list/;
-  const semComentarios = (src: string, shell: boolean) =>
-    shell ? src.replace(/^\s*#.*$/gm, "") : src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  // Chamadas que não pedem `isCrossRepository`, uma a uma: [arquivo, trecho da
+  // chamada, motivo]. Pedir o campo não prova o filtro; o comportamento está
+  // nos testes acima.
+  const PERMITIDAS: Array<[string, string, string]> = [
+    ["scripts/plan-record-merge.ts", "'merged'", "só PRs mergeadas"],
+    ["scripts/overnight-watchdog.ts", '"mergedAt"', "só datas de merge"],
+    ["scripts/track-quality-report.ts", "mergeCommit", "métrica"],
+    ["scripts/track-quality-report.ts", "closedAt", "métrica"],
+    ["scripts/track-quality-report.ts", "revertedSha", "métrica"],
+    ["scripts/check-revert-calibration-prs.ts", "REVERT_CALIBRATION_BRANCH_PREFIX", "métrica"],
+    ["scripts/studio-ui/studio-issues.ts", "DEFAULT_ISSUE_REPO", "exibição na UI local"],
+    ["scripts/list-continuo-escalation-queue.ts", "allOpen", "origem por fetchTrustedOpenPrNumbers"],
+    ["scripts/continuo-resolve-stuck-prs.ts", "mergeable", "origem por fetchTrustedOpenPrNumbers"],
+    ["scripts/check-continuo-ci-fixer-candidate.ts", "headRefName,labels", "origem por fetchTrustedOpenPrNumbers"],
+    ["scripts/cleanup-merged-branches.ts", '"number,comments"', "comentários; a origem vem da lista com o campo"],
+    ["scripts/cleanup-merged-branches.ts", "headRefName,baseRefName", "fork a mais só preserva branch"],
+    ["scripts/cleanup-merged-worktrees.ts", '"open"', "PR aberta a mais só preserva o worktree"],
+    ["scripts/lib/merge-train-branch-delete.ts", '"--head", branch, "--state", "open"', "PR aberta a mais só preserva a branch"],
+    ["scripts/lib/merge-train-branch-delete.ts", '"--base", branch', "PR aberta a mais só preserva a branch"],
+  ];
 
-  it("todo `gh pr list` tem conferência ou está na lista, com motivo", () => {
-    const soltos: string[] = [];
-    let achados = 0;
+  /** Texto de cada chamada `pr list`: o array de args inteiro, ou a linha de shell. */
+  function chamadas(src: string, shell: boolean): string[] {
+    if (shell) {
+      const code = src.replace(/^\s*#.*$/gm, "").replace(/\\\n/g, " ");
+      return [...code.matchAll(/(?:^\s*|\$\()gh pr list\b[^\n]*/gm)].map((m) => m[0]);
+    }
+    const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    return [...code.matchAll(/["'`]pr["'`]\s*,\s*["'`]list["'`]|(?:exec|execSync|spawnSync)\(\s*[`"']gh pr list/g)].map((m) => {
+      if (m[0].includes("gh pr list")) return code.slice(m.index, code.indexOf("\n", m.index));
+      const open = code.lastIndexOf("[", m.index);
+      let depth = 0;
+      let end = open;
+      for (; end < code.length; end++) {
+        if (code[end] === "[") depth++;
+        else if (code[end] === "]" && --depth === 0) break;
+      }
+      // Campos em constante (`PR_LIST_FIELDS`): a declaração entra no texto.
+      const call = code.slice(open, end + 1);
+      const constantes = [...call.matchAll(/\b[A-Z][A-Z0-9_]+\b/g)]
+        .map(([nome]) => code.match(new RegExp(`const ${nome} =[^;]*;`))?.[0] ?? "");
+      return [call, ...constantes].join(" ");
+    });
+  }
+
+  it("cada chamada pede a origem ou está na lista, e a lista não sobra", () => {
+    const soltas: string[] = [];
+    const usadas = new Set<number>();
+    let achadas = 0;
     // Hooks ficam fora da varredura (decisão registrada na PR).
     for (const dir of ["scripts", "hermes"]) {
       for (const entry of readdirSync(join(ROOT, dir), { recursive: true, withFileTypes: true })) {
         if (!entry.isFile() || !/\.(ts|mjs|js|sh)$/.test(entry.name) || /\.test\./.test(entry.name)) continue;
         const abs = join(entry.parentPath, entry.name);
         if (abs.includes("node_modules")) continue;
-        const shell = entry.name.endsWith(".sh");
-        const code = semComentarios(readFileSync(abs, "utf8"), shell);
-        if (!(shell ? /\bgh pr list\b/ : LISTA_JS).test(code)) continue;
-        achados++;
         const rel = relative(ROOT, abs).replace(/\\/g, "/");
-        if (!CONFERE.test(code) && !(rel in PERMITIDOS)) soltos.push(rel);
+        for (const call of chamadas(readFileSync(abs, "utf8"), entry.name.endsWith(".sh"))) {
+          achadas++;
+          if (call.includes("isCrossRepository")) continue;
+          const i = PERMITIDAS.findIndex(([f, trecho], n) => !usadas.has(n) && f === rel && call.includes(trecho));
+          if (i >= 0) usadas.add(i);
+          else soltas.push(`${rel}: ${call.replace(/\s+/g, " ").slice(0, 120)}`);
+        }
       }
     }
-    assert.ok(achados > 15, `varredura achou só ${achados}`);
-    assert.deepEqual(soltos, []);
+    assert.ok(achadas > 30, `varredura achou só ${achadas}`);
+    assert.deepEqual(soltas, []);
+    assert.deepEqual(PERMITIDAS.filter((_, n) => !usadas.has(n)), [], "entrada da lista sem chamada");
+  });
+
+  it("uma chamada conferida não libera outra do mesmo arquivo", () => {
+    const src = 'gh(["pr", "list", "--json", "number,isCrossRepository"]);\ngh(["pr", "list", "--json", "number"]);';
+    assert.deepEqual(chamadas(src, false).map((c) => c.includes("isCrossRepository")), [true, false]);
   });
 });

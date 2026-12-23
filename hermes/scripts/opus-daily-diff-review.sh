@@ -124,9 +124,10 @@ review_material "$REPO" "$BASE_SHA..$HEAD_SHA" "$BASE_SHA..$HEAD_SHA" "$HEAD_SHA
   || material_failed "diff e commits"
 # #16481: título é texto de quem abriu; só entra o de autor com vínculo ou do
 # bot do Actions (mesmo filtro de TRUSTED_ITEM_AUTHOR_JQ_SELECT, travado por
-# teste). `gh issue list` não devolve a associação, por isso o REST.
+# teste), ou o aceito pelo editor com `autor-aceito`. `gh issue list` não
+# devolve a associação, por isso o REST.
 OPEN_ISSUES=$(gh api --paginate 'repos/{owner}/{repo}/issues?state=open&per_page=100' \
-  --jq '.[] | select(.pull_request | not) | select((.author_association // "") as $a | $a == "OWNER" or $a == "MEMBER" or $a == "COLLABORATOR" or (.user.login == "github-actions[bot]" and .user.type == "Bot")) | "#\(.number) \(.title)"') \
+  --jq '.[] | select(.pull_request | not) | select(([.labels[]?.name] | index("autor-aceito")) or ((.author_association // "") as $a | $a == "OWNER" or $a == "MEMBER" or $a == "COLLABORATOR" or (.user.login == "github-actions[bot]" and .user.type == "Bot"))) | "#\(.number) \(.title)"') \
   || material_failed "lista de issues abertas"
 review_delimit issues-abertas "$OPEN_ISSUES" > "$REVIEW_WORK_TREE/_revisao/issues-abertas.txt" \
   || material_failed "lista de issues abertas"
