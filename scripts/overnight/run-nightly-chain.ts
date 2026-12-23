@@ -361,9 +361,9 @@ export function readableTail(text: string, n = 8): string {
 /** Transcript final do review, relativo a `data/` (`$OUT_FILE` de `opus-daily-diff-review.sh`). */
 export const REVIEW_OUTPUT_REL = "continuo/last-daily-review-output.txt";
 
-/** Primeira linha `RESUMO-DAILY-REVIEW:` do texto (mesmo `grep -m1` do script), ou null. */
+/** Última linha que começa com `RESUMO-DAILY-REVIEW:` (mesmo `grep | tail -n 1` do script), ou null. */
 export function extractReviewSummary(text: string): string | null {
-  // Só a última linha que COMEÇA com o marcador: o corpo dos achados pode citá-lo.
+  // Vale a última porque o corpo dos achados, que vem antes, pode citar o marcador.
   const line = text.split(/\r?\n/).filter((l) => l.startsWith("RESUMO-DAILY-REVIEW:")).pop();
   return line ? capLine(line.trim()) : null;
 }
