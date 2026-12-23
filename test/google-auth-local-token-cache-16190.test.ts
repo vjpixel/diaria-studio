@@ -24,6 +24,7 @@ import {
   CREDENTIALS_PATH_TEST_OVERRIDE_ENV,
   TOKEN_CACHE_PATH_TEST_OVERRIDE_ENV,
 } from "../scripts/google-auth.ts";
+import { runOAuthSetup } from "../scripts/oauth-setup.ts";
 
 const HOUR = 3_600_000;
 let dir: string;
@@ -351,10 +352,50 @@ describe("compatibilidade com o formato antigo e com código velho (#16190)", ()
     assert.equal(readFileSync(credsPath, "utf8"), before);
   });
 
-  it("oauth-setup grava a conta nova e invalida o cache local", () => {
-    const src = readFileSync(join(import.meta.dirname, "..", "scripts", "oauth-setup.ts"), "utf8");
-    const write = src.indexOf("writeFileAtomic(CREDENTIALS_PATH");
-    const inval = src.indexOf("invalidateGoogleTokenCache();");
-    assert.ok(write > 0 && inval > write, "invalidateGoogleTokenCache() deve vir depois da gravação das credenciais");
+  /** Roda o setup real com Google falso; o "navegador" usa o fetch de verdade. */
+  async function setup(account: string): Promise<number> {
+    let state = "";
+    let browser: Promise<unknown> = Promise.resolve();
+    const result = runOAuthSetup({
+      clientId: "cid",
+      clientSecret: "csecret",
+      expectedAccount: "editor.teste@gmail.com",
+      credentialsPath: credsPath,
+      fetchImpl: (async (url: string | URL) =>
+        String(url).includes("oauth2.googleapis.com")
+          ? Response.json({ access_token: "novo-at", refresh_token: "rt-2", expires_in: 3600 })
+          : Response.json({ emailAddress: account })) as typeof fetch,
+      callback: {
+        port: 0,
+        log: () => {},
+        open: (u) => {
+          state = new URL(u).searchParams.get("state") ?? "";
+        },
+        onListening: (port) => {
+          browser = realFetch(`http://127.0.0.1:${port}/oauth/callback?code=abc&state=${state}`).then((r) => r.text());
+        },
+      },
+    });
+    try {
+      return await result;
+    } finally {
+      await browser;
+    }
+  }
+
+  it("oauth-setup grava a conta nova e invalida o cache local", async () => {
+    writeShared();
+    writeCache();
+    assert.equal(await setup("editor.teste@gmail.com"), 0);
+    assert.equal(JSON.parse(readFileSync(credsPath, "utf8")).refresh_token, "rt-2");
+    assert.equal(existsSync(cachePath), false);
+  });
+
+  it("oauth-setup com conta que não confere não grava nem invalida o cache", async () => {
+    const before = writeShared();
+    writeCache();
+    await assert.rejects(setup("outra.conta@gmail.com"), /difere da esperada/);
+    assert.equal(readFileSync(credsPath, "utf8"), before);
+    assert.equal(existsSync(cachePath), true);
   });
 });
