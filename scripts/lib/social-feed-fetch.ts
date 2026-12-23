@@ -22,7 +22,7 @@
 import type { FeedItem, FeedRead } from "./social-feed-reconcile.ts";
 import { parseFeedTime } from "./social-feed-reconcile.ts";
 import { defaultLinkedInApiVersion, restHeaders } from "./linkedin-personal.ts";
-import { META_GRAPH_VERSION, metaGraphBase } from "./shared/meta-graph.ts"; // #14124
+import { META_GRAPH_VERSION, metaGraphBase, safeNextPageUrl } from "./shared/meta-graph.ts"; // #14124
 
 export type FeedFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -123,6 +123,12 @@ export function parseLinkedInPage(body: unknown, nextUrl: string | null, pageSiz
 
 type Env = Record<string, string | undefined>;
 
+/** Lê uma página da Graph; o `next` só vale na mesma origem da URL pedida (#16393). */
+async function loadGraphPage(fetchFn: FeedFetch, url: string, headers: Record<string, string>, textField: "caption" | "text"): Promise<Page> {
+  const page = parseGraphPage(await getJson(fetchFn, url, headers), textField);
+  return { ...page, next: page.next && safeNextPageUrl(page.next, url) };
+}
+
 export async function fetchInstagramFeed(sinceIso: string, env: Env = process.env, fetchFn: FeedFetch = defaultFetch): Promise<FeedRead> {
   const id = env.INSTAGRAM_BUSINESS_ACCOUNT_ID;
   const token = env.INSTAGRAM_ACCESS_TOKEN;
@@ -130,7 +136,7 @@ export async function fetchInstagramFeed(sinceIso: string, env: Env = process.en
   const v = env.INSTAGRAM_API_VERSION || META_GRAPH_VERSION;
   const first = `${metaGraphBase(v)}/${id}/media?fields=id,permalink,timestamp,caption,media_product_type&limit=50`;
   const headers = { Authorization: `Bearer ${token}` };
-  return readFeedPages(first, async (url) => parseGraphPage(await getJson(fetchFn, url, headers), "caption"), sinceIso);
+  return readFeedPages(first, (url) => loadGraphPage(fetchFn, url, headers, "caption"), sinceIso);
 }
 
 export async function fetchThreadsFeed(sinceIso: string, env: Env = process.env, fetchFn: FeedFetch = defaultFetch): Promise<FeedRead> {
@@ -140,7 +146,7 @@ export async function fetchThreadsFeed(sinceIso: string, env: Env = process.env,
   const v = env.THREADS_API_VERSION || "v1.0";
   const first = `https://graph.threads.net/${v}/${id}/threads?fields=id,permalink,timestamp,text&limit=50`;
   const headers = { Authorization: `Bearer ${token}` };
-  return readFeedPages(first, async (url) => parseGraphPage(await getJson(fetchFn, url, headers), "text"), sinceIso);
+  return readFeedPages(first, (url) => loadGraphPage(fetchFn, url, headers, "text"), sinceIso);
 }
 
 export async function fetchLinkedInPageFeed(

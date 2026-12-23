@@ -42,3 +42,21 @@ export const META_GRAPH_HOST = "https://graph.facebook.com";
 export function metaGraphBase(version: string = META_GRAPH_VERSION): string {
   return `${META_GRAPH_HOST}/${version}`;
 }
+
+/**
+ * #16393: `paging.next` vem da resposta. Só a origem esperada é seguida, e o
+ * `access_token` que ele repete na query sai (o cursor fica): quem pagina
+ * manda o token no header. A mensagem de erro nunca cita a URL inteira.
+ */
+export function safeNextPageUrl(next: string, expectedOrigin: string = META_GRAPH_HOST): string {
+  const expected = new URL(expectedOrigin).origin;
+  let url: URL;
+  try {
+    url = new URL(next);
+  } catch {
+    throw new Error("Graph: paging.next não é uma URL");
+  }
+  if (url.origin !== expected) throw new Error(`Graph: paging.next fora de ${expected} (${url.origin})`);
+  url.searchParams.delete("access_token");
+  return url.toString();
+}
