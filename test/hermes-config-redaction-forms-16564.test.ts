@@ -75,6 +75,28 @@ describe("cópia redigida: formas de segredo (#16564)", () => {
     gone(`{"${token}":1}`, token);
   });
 
+  it("#16597: `auth` por alias para seção passa; para valor solto é redigido", () => {
+    const section = "x: &x\n  modo: oauth\nauth: *x\n";
+    assert.equal(redactConfigText(section).redacted, section);
+    gone(`x: &x ${V}\nauth: *x\n`);
+    gone(`x: &x ${V}\napi_key: *x\n`);
+    gone(`x: &x\n  api_key: ${V}\nauth: *x\n`);
+  });
+
+  it("#16597: modo de autenticação, diretório em pwd e atalho em frase ficam legíveis", () => {
+    for (const text of [
+      "auth: device_code\n",
+      "auth: oauth_external\n",
+      "pwd: /home/x/projeto\n",
+      "env:\n  PWD: /var/lib/x\n",
+      'nota: "atalho key: Ctrl+K abre a busca"\n',
+    ]) assert.equal(redactConfigText(text).redacted, text);
+    gone(`pwd: ${V}\n`);
+    gone(`pwd: /${V}\n`);
+    gone(`pass: /home/${V}\n`);
+    gone(`db_pwd: /home/${V}\n`);
+  });
+
   it("config comum segue legível", () => {
     const text = [
       "model:",

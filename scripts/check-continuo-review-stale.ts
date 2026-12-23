@@ -106,7 +106,7 @@ function record(file: string, kind: string, pr: number, sha: string | undefined)
   }
   const state = readAttempts(file);
   let next: ReReviewAttempts | null = null;
-  if (state && kind === "read-failure") next = addPreReviewFailure(state, pr, sha);
+  if (state && kind === "read-failure") next = addPreReviewFailure(state, pr, sha, Date.now());
   else if (state) {
     const consumed = consumeReReviewAttempt(state, pr, sha);
     next = consumed.allowed ? consumed.next : null;

@@ -30,6 +30,9 @@ const MEMORY_HOOK = join(HOOKS, "session-start-memory-sync-guard.mjs");
 const CONFIG_HOOK = join(HOOKS, "session-start-claude-config-sync.mjs");
 const SKIP_WIN32 = process.platform === "win32" && "usa symlink e HOME";
 
+// #16623: repo herdado do ambiente desviaria os `git` destes testes para fora do temporário.
+for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete process.env[name];
+
 let home: string;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "hooks-16525-"));

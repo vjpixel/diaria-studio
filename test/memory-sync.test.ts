@@ -26,6 +26,9 @@ import { runCli, type MemorySyncCliDeps } from "../scripts/memory-sync.ts";
 const SECRET = "segredo-ficticio-" + "0123456789";
 const scan: SecretScanner = (text) => (text.includes(SECRET) ? ["Ficticio"] : []);
 
+// #16623: repo herdado do ambiente desviaria os `git` destes testes para fora do temporário.
+for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete process.env[name];
+
 const ENV = {
   ...process.env,
   GIT_AUTHOR_NAME: "t",
@@ -186,8 +189,11 @@ describe("runMemorySync (#16525)", () => {
   it("abort que falha com o rebase pela metade vira rebase-stuck", () => {
     behind();
     const stuck: Spawner = (cmd, args, cwd) => {
-      if (args.includes("rebase")) return { status: 1, stdout: "", stderr: "falhou" };
-      if (args.includes("REBASE_HEAD")) return { status: 0, stdout: "abc", stderr: "" };
+      if (args.includes("rebase")) {
+        // #16623: rebase morto antes de parar num commit não deixa REBASE_HEAD.
+        mkdirSync(join(cwd, ".git", "rebase-merge"), { recursive: true });
+        return { status: 1, stdout: "", stderr: "falhou" };
+      }
       return spawner(cmd, args, cwd);
     };
     assert.equal(runMemorySync(b, stuck, scan).at(-1)!.step, "rebase-stuck");
@@ -209,6 +215,20 @@ describe("runMemorySync (#16525)", () => {
     git(a, "commit", "-qm", "a mão");
     assert.equal(last(a).step, "mass-delete-refused", "commit manual também é conferido");
     assert.equal(remoteFiles().filter((f) => /^m\d/.test(f)).length, 30);
+  });
+
+  it("#16623: memórias esvaziadas contam como remoção em massa", () => {
+    for (let i = 0; i < 30; i++) write(a, `m${i}.md`, `${i}\n`);
+    sync(a);
+    for (let i = 0; i < 25; i++) write(a, `m${i}.md`, "");
+    assert.equal(last(a).step, "mass-delete-refused");
+    git(a, "commit", "-qm", "a mão");
+    assert.equal(last(a).step, "mass-delete-refused", "commit manual também é conferido");
+    assert.equal(git(remote, "show", "master:m0.md"), "0");
+  });
+
+  it("#16623: os git do teste não herdam o repo do ambiente", () => {
+    assert.deepEqual(Object.keys(ENV).filter((k) => ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"].includes(k)), []);
   });
 
   it("apagar poucos arquivos sincroniza", () => {

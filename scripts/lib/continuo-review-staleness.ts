@@ -148,7 +148,7 @@ export function consumeReReviewAttempt(
   const used = Number.isInteger(state[key]) ? state[key] : 0;
   if (used >= max) return { allowed: false, next: state };
   // Sessão que começa zera as falhas de leitura deste SHA: só as seguidas contam.
-  const { [preReviewFailureKey(pr, sha)]: _failures, ...rest } = state;
+  const { [preReviewFailureKey(pr, sha)]: _failures, [preReviewFailureAtKey(pr, sha)]: _at, ...rest } = state;
   return { allowed: true, next: { ...rest, [key]: used + 1 } };
 }
 
@@ -158,6 +158,8 @@ export function consumeReReviewAttempt(
 export const MAX_PRE_REVIEW_FAILURES = 5;
 
 const preReviewFailureKey = (pr: number, sha: string): string => `${pr}@${sha}#leitura`;
+/** #16597: quando foi a última falha (epoch em ms). */
+const preReviewFailureAtKey = (pr: number, sha: string): string => `${pr}@${sha}#leitura-em`;
 
 /** Puro: cabe re-revisar `pr@sha`? `null` = sim; senão, o motivo de desistir. */
 export function reReviewBlockedReason(state: ReReviewAttempts, pr: number, sha: string): string | null {
@@ -169,9 +171,11 @@ export function reReviewBlockedReason(state: ReReviewAttempts, pr: number, sha: 
 }
 
 /** Puro: conta uma falha que impediu a sessão de começar (não gasta tentativa). */
-export function addPreReviewFailure(state: ReReviewAttempts, pr: number, sha: string): ReReviewAttempts {
+export function addPreReviewFailure(state: ReReviewAttempts, pr: number, sha: string, atMs?: number): ReReviewAttempts {
   const key = preReviewFailureKey(pr, sha);
-  return { ...state, [key]: (Number.isInteger(state[key]) ? state[key] : 0) + 1 };
+  const next = { ...state, [key]: (Number.isInteger(state[key]) ? state[key] : 0) + 1 };
+  if (atMs !== undefined) next[preReviewFailureAtKey(pr, sha)] = atMs;
+  return next;
 }
 
 // ── Verificação automática do fix #8445 (não depende de alguém lembrar) ────────
@@ -209,7 +213,9 @@ export interface StaleReviewFinding {
  *    implantado no checkout do cron, o arquivo de estado não grava, ou o merger
  *    está parado. Sem idade legível do HEAD não dá pra afirmar: não alarma.
  *  - `leitura-falha` (#16548): o merger tenta, mas a leitura da PR falha antes
- *    da sessão. No teto de falhas alarma sem depender da idade.
+ *    da sessão. No teto de falhas alarma sem depender da idade. Abaixo do teto,
+ *    se a última falha já passou de `silentHours` (#16597), o merger parou de
+ *    tentar: vale `merger-nao-tenta`.
  * Puro: sem I/O. `attempts` é o conteúdo de data/continuo/re-review-attempts.json.
  */
 export function evaluateStaleReviewHealth(
@@ -240,9 +246,15 @@ export function evaluateStaleReviewHealth(
     };
     const readFailures = attempts[preReviewFailureKey(p.pr, p.currentHeadSha)] ?? 0;
     const old = headAgeHours !== null && headAgeHours >= silentHours;
+    const failedAt = attempts[preReviewFailureAtKey(p.pr, p.currentHeadSha)];
+    const quiet = failedAt !== undefined && nowMs - failedAt >= silentHours * 3_600_000;
     if (attemptsUsed >= max) {
       findings.push({ ...base, kind: "re-review-esgotado" });
-    } else if (readFailures >= MAX_PRE_REVIEW_FAILURES || (readFailures > 0 && old)) {
+    } else if (readFailures >= MAX_PRE_REVIEW_FAILURES) {
+      findings.push({ ...base, kind: "leitura-falha" });
+    } else if (readFailures > 0 && quiet) {
+      findings.push({ ...base, kind: "merger-nao-tenta" });
+    } else if (readFailures > 0 && old) {
       findings.push({ ...base, kind: "leitura-falha" });
     } else if (attemptsUsed === 0 && headAgeHours !== null && headAgeHours >= silentHours) {
       findings.push({ ...base, kind: "merger-nao-tenta" });

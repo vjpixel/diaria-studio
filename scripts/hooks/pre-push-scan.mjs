@@ -198,18 +198,50 @@ function exemptEmails(commit, file, source, cwd, git) {
   for (const parent of parents) {
     // rename com edição: no pai o arquivo está no caminho de origem (#16431)
     const before = read(["show", `${parent}:${file}`]) ?? (source ? read(["show", `${parent}:${source}`]) : null);
-    for (const e of extractEmailsSet(before ?? "")) exempt.add(e);
+    // decodificado como as linhas novas, para o endereço que já existia seguir isento
+    for (const e of extractEmailsSet((before ?? "").split("\n").map(decodeEncodedEmails).join("\n"))) exempt.add(e);
   }
   const structural = addStructuralExemptions(new Map(), [file], commit, cwd, (args) => read(args));
   for (const e of structural.get(file) ?? []) exempt.add(e);
   return exempt;
 }
 
+/**
+ * #16623: `@` escrito em quoted-printable (`=40`) ou percent-encoding (`%40`)
+ * entre uma parte local e um domínio volta a ser `@`, e os pontos codificados
+ * da mesma linha voltam a ser pontos.
+ */
+const ENCODED_AT_RE = /(?<=[A-Za-z0-9._+-])(?:%40|=40)(?=((?:[A-Za-z][A-Za-z0-9-]*(?:\.|%2E|=2E))+[A-Za-z]{2,}))/gi;
+/** Extensão de arquivo no fim do que parece domínio, e o `min` que pode vir antes. */
+const FILE_EXTENSION_RE = /\.(?:png|jpe?g|gif|webp|avif|svg|ico|js|mjs|cjs|ts|tsx|css|map|json|html?|txt|xml|ya?ml|pdf|woff2?|mp[34]|gz)$/i;
+const MIN_SUFFIX_RE = /\.min$/i;
+/** Separadores codificados que, sem decodificar, grudam na parte local (`mailto%3A`). */
+const ENCODED_DELIMITER_RE = /(?:%|=)(?:20|22|26|27|28|29|2C|2F|3A|3B|3C|3D|3E|3F)/gi;
+
+/** Nome de arquivo (imagem 2x, pacote com versão), não domínio: sem a extensão não sobra ponto. */
+function isFileName(domain) {
+  const plain = domain.replace(/(?:%|=)2E/gi, ".");
+  const stem = plain.replace(FILE_EXTENSION_RE, "");
+  return stem !== plain && !stem.replace(MIN_SUFFIX_RE, "").includes(".");
+}
+
+export function decodeEncodedEmails(line) {
+  let found = false;
+  const decoded = line.replace(ENCODED_AT_RE, (at, domain) => {
+    if (isFileName(domain)) return at;
+    found = true;
+    return "@";
+  });
+  if (!found) return line;
+  return decoded.replace(ENCODED_DELIMITER_RE, " ").replace(/(?:%|=)2E/gi, ".").replace(/(?:%|=)2B/gi, "+");
+}
+
 /** Linhas adicionadas com e-mail não permitido (a mensagem do commit fica fora). */
 function piiFindings(chunk, sources, cwd, git) {
   const { commit, file, text } = chunk;
-  if (file === MESSAGE_LABEL || BINARY_RE.test(file) || !text.includes("@")) return [];
-  const lines = text.split("\n");
+  if (file === MESSAGE_LABEL || BINARY_RE.test(file)) return [];
+  const lines = text.split("\n").map(decodeEncodedEmails);
+  if (!lines.some((line) => line.includes("@"))) return [];
   if (countDisallowedEmailLines(lines) === 0) return []; // sem consultar os pais à toa
   const count = countDisallowedEmailLines(lines, exemptEmails(commit, file, sources.get(`${commit}\0${file}`), cwd, git));
   return count === 0 ? [] : [{ kind: "pii", name: PII_NAME, commit, file, count }];
