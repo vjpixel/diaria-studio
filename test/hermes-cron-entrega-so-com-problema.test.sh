@@ -180,7 +180,7 @@ assert_true \
 # `findings=`, justo o cenário do ramo "não pôde ser lido"). Agora o bloco
 # REAL roda contra um $OUT_FILE forjado, igual à seção do pr-review.
 DBLOCK="$TMPDIR/daily-delivery.sh"
-awk '/^RESUMO=\$\(command grep -m1 /,0' "$DAILY" > "$DBLOCK"
+awk '/^RESUMO=\$\(command grep /,0' "$DAILY" > "$DBLOCK"
 if [ ! -s "$DBLOCK" ]; then
   echo "FAIL: não extraiu o bloco de entrega de $DAILY (marcador RESUMO= mudou?)"
   exit 1
@@ -258,7 +258,7 @@ assert_true \
   "$(grep -qE 'tee "\$(OUT_FILE|STREAM_FILE)" >&2' "$DAILY" && echo 1 || echo 0)"
 assert_true \
   "daily-review: texto final extraído do evento result vai pro OUT_FILE, não pro stdout (#10699)" \
-  "$(grep -qE '"\$STREAM_FILE" > "\$OUT_FILE"' "$DAILY" && echo 1 || echo 0)"
+  "$(grep -qE '"\$STREAM_FILE" > "\$FINDINGS_FILE"' "$DAILY" && grep -qE 'publish-daily-findings\.mjs" .*> "\$OUT_FILE"' "$DAILY" && echo 1 || echo 0)"
 assert_true \
   "daily-review: gate do marcador RESUMO-DAILY-REVIEW preservado (exit 4, review incompleto)" \
   "$(grep -q 'exit 4' "$DAILY" && echo 1 || echo 0)"
@@ -282,9 +282,10 @@ cat > "$FAKEBIN/claude" <<'FAKE'
 cat >/dev/null
 case "$FAKE_MODE" in
   crash) echo '{"type":"system"}'; exit 3 ;;
-  is_error) echo '{"type":"result","is_error":true,"result":"RESUMO-DAILY-REVIEW: x"}' ;;
+  is_error) echo '{"type":"result","is_error":true,"structured_output":{"findings":[]}}' ;;
+  no_struct) echo '{"type":"result","result":"texto sem resultado estruturado"}' ;;
   truncated) echo '{"type":"system"}'; printf '{"type":"result","resu' ;;
-  ok) echo '{"type":"result","result":"RESUMO-DAILY-REVIEW: commits=1 findings=0"}' ;;
+  ok) echo '{"type":"result","structured_output":{"findings":[]}}' ;;
 esac
 FAKE
 chmod +x "$FAKEBIN/claude"
@@ -297,7 +298,10 @@ run_extract() {
   set +e
   FAKE_MODE="$1" PATH="$FAKEBIN:$PATH" bash -c "
     set -euo pipefail
-    STATE_DIR='$state' PROMPT='p'
+    STATE_DIR='$state' PROMPT='p' COVERAGE_FIELD='cobertura=total' REVIEW_WORK_TREE='$state' REVIEW_WORK_DIR='$state' RANGE_SHAS_FILE='$state/shas'
+    echo 0123456789012345678901234567890123456789 > '$state/shas'
+    : > '$state/regras.md'
+    source '$HERE/../hermes/scripts/lib/review-session.sh'
     source '$XBLOCK'
   " >/dev/null 2>"$state/stderr"
   rc=$?
@@ -307,7 +311,7 @@ run_extract() {
 out_of() { cat "$TMPDIR/state-$1/last-daily-review-output.txt"; }
 err_of() { cat "$TMPDIR/state-$1/stderr"; }
 
-for mode in crash is_error truncated; do
+for mode in crash is_error truncated no_struct; do
   RC=$(run_extract "$mode")
   assert_true "daily-review: cenário $mode sai não-zero (marco não avança)" \
     "$([ "$RC" -ne 0 ] && echo 1 || echo 0)"
@@ -320,8 +324,8 @@ RC=$(run_extract crash)
 assert_true "daily-review: claude não-zero propaga o rc original (124 = timeout fica distinguível)" \
   "$([ "$RC" -eq 3 ] && echo 1 || echo 0)"
 RC=$(run_extract ok)
-assert_true "daily-review: caminho feliz segue saindo 0 e grava só o texto do result" \
-  "$([ "$RC" -eq 0 ] && [ "$(out_of ok)" = 'RESUMO-DAILY-REVIEW: commits=1 findings=0' ] && echo 1 || echo 0)"
+assert_true "daily-review: caminho feliz segue saindo 0 e grava o resumo montado pelo script" \
+  "$([ "$RC" -eq 0 ] && [ "$(out_of ok)" = 'RESUMO-DAILY-REVIEW: commits=1 findings=0 issues_criadas=nenhuma issues_falharam=0 cobertura=total' ] && echo 1 || echo 0)"
 
 # ── watch-continuo-health.sh: portão de stdout executado de verdade ─────────
 WBLOCK="$TMPDIR/watch-delivery.sh"
