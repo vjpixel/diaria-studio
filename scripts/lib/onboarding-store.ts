@@ -119,6 +119,14 @@ export interface OnboardingEntry {
   /** ISO — quando o destino do e-mail 3 foi decidido (qualquer branch). */
   email3_decided_at: string | null;
   /**
+   * #16427: marcadas ANTES do POST à Brevo e limpas no sucesso ou na falha
+   * certa. Presentes = o envio pode ter saído (resposta perdida ou processo
+   * morto): a etapa não é reenviada até o editor conferir na Brevo.
+   */
+  email1_unconfirmed_at?: string | null;
+  email2_unconfirmed_at?: string | null;
+  email3_unconfirmed_at?: string | null;
+  /**
    * #7674: rótulo da recuperação MANUAL que criou esta entrada (ex.:
    * `"#7665"`, `"#7675"`), gravado pelo modo dirigido de
    * `onboarding-welcome-run.ts`. Ausente/`null` = entrada nasceu da

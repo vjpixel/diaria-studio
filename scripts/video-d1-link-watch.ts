@@ -293,7 +293,11 @@ async function main(): Promise<void> {
       edition: aammdd,
       stage: null,
       agent: "video-d1-link-watch",
-      level: failed ? "error" : outcome.status === "nao-publicado" ? "warn" : "info",
+      level: failed
+        ? "error"
+        : outcome.status === "nao-publicado" || (outcome.status === "aplicado" && outcome.results.some((r) => r.status === "unknown")) // #16427
+          ? "warn"
+          : "info",
       message: `video-d1-link-watch: ${outcome.status}`,
       details: outcome,
     },

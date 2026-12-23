@@ -755,7 +755,7 @@ export function pageSummary(plan: FacebookPagePlan, results: PostEntry[]): Faceb
   ];
 }
 
-async function rescheduleFacebookPosts(opts: {
+export async function rescheduleFacebookPosts(opts: {
   editionDir: string;
   publishedPath: string;
   socialMd: string;
@@ -772,6 +772,8 @@ async function rescheduleFacebookPosts(opts: {
    * Usado na checagem "canônico-passado + stored-futuro-válido → skip".
    */
   now?: number;
+  /** Injetável para testes: espera da reconciliação (#16427). */
+  sleep?: (ms: number) => Promise<void>;
 }): Promise<{ rescheduled: number; skipped: number; failed: number; posts: PostEntry[] }> {
   const published = readSocialPublished(opts.publishedPath);
   const slug = opts.page.slug;
@@ -914,47 +916,37 @@ async function rescheduleFacebookPosts(opts: {
     }
 
     // Re-publish at new time (using scheduleAt which has past-slot shift applied)
-    try {
-      console.log(`Re-publishing ${facebookLogLabel(slug, d)} at ${scheduleAt}...`);
-      const result = await publishPhoto(
-        opts.page.pageId,
-        opts.page.token,
-        opts.apiVersion,
-        imagePath,
-        caption,
-        scheduleAt,
-      );
-      const postId = result.post_id || result.id;
-      const postUrl = `https://www.facebook.com/${opts.page.pageId}/posts/${postId}`;
-      const newEntry: PostEntry = {
-        platform: "facebook",
-        page: slug, // #10458
-        destaque: d,
-        url: postUrl,
-        status: "scheduled",
-        scheduled_at: scheduleAt,
-        fb_post_id: postId,
-      };
-      if (opts.isTest) newEntry.is_test = true; // #1056
-      appendSocialPosts(opts.publishedPath, [newEntry]);
+    // #16427: mesmo envio com reconciliação do caminho normal (#14131) —
+    // resposta perdida consulta /scheduled_posts antes de qualquer 2º POST.
+    console.log(`Re-publishing ${facebookLogLabel(slug, d)} at ${scheduleAt}...`);
+    const outcome = await dispatchFacebookPost({
+      pageId: opts.page.pageId,
+      pageToken: opts.page.token,
+      apiVersion: opts.apiVersion,
+      caption,
+      scheduledAt: scheduleAt,
+      imagePath,
+      carouselImageUrls: null,
+      label: facebookLogLabel(slug, d),
+      sleep: opts.sleep,
+    });
+    const newEntry = facebookOutcomeEntry(outcome, {
+      pageId: opts.page.pageId,
+      pageSlug: slug, // #10458
+      destaque: d,
+      scheduledAt: scheduleAt,
+    });
+    if (newEntry.status === "failed") newEntry.reason = `delete_succeeded_but_repost_failed: ${newEntry.reason}`;
+    if (opts.isTest) newEntry.is_test = true; // #1056
+    appendSocialPosts(opts.publishedPath, [newEntry]);
+    results.push(newEntry);
+    if (newEntry.status === "scheduled") {
       rescheduled += 1;
-      results.push(newEntry);
-      console.log(`OK ${facebookLogLabel(slug, d)} — rescheduled to ${scheduleAt} — ${postUrl}`);
-    } catch (e: any) {
-      console.error(`Re-publish failed for ${facebookLogLabel(slug, d)}: ${e.message}`);
-      const lostEntry: PostEntry = {
-        platform: "facebook",
-        page: slug, // #10458
-        destaque: d,
-        url: null,
-        status: "failed",
-        scheduled_at: null,
-        reason: `delete_succeeded_but_repost_failed: ${e.message}`,
-      };
-      if (opts.isTest) lostEntry.is_test = true; // #1056
-      appendSocialPosts(opts.publishedPath, [lostEntry]);
+      console.log(`OK ${facebookLogLabel(slug, d)} — rescheduled to ${scheduleAt} — ${newEntry.url}`);
+    } else {
       failed += 1;
-      results.push(lostEntry);
+      console.error(`Re-publish failed for ${facebookLogLabel(slug, d)}: ${newEntry.reason}`);
+      if (newEntry.status === "send_unknown") console.warn(sendUnknownFacebookHint(facebookLogLabel(slug, d)));
     }
   }
 
