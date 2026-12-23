@@ -43,6 +43,8 @@ export type DependencyInstallStatus =
 export interface DependencyInstallResult {
   status: DependencyInstallStatus;
   detail: string;
+  /** #16418: o `skipped` veio do lock, com o `node_modules` defasado. */
+  blockedByLock?: boolean;
 }
 
 export interface NpmRun {
@@ -124,7 +126,11 @@ export function installDependenciesIfStale(root: string, deps: DependencyInstall
     }
 
     const lock = deps.lock ?? createFileLock(join(root, ".git", "diaria-npm-install.lock"));
-    if (!lock.acquire()) return { status: "skipped", detail: `outra instalação em curso (lock ${lock.path})` };
+    // #16418: não retomamos o lock por pid morto. O npm é filho do sync e pode
+    // sobreviver a ele; um segundo `npm install` no mesmo node_modules o corrompe.
+    if (!lock.acquire()) {
+      return { status: "skipped", blockedByLock: true, detail: `lock de instalação ocupado (${lock.path}); ${before.detail}` };
+    }
     try {
       const run = (deps.runInstall ?? runNpmInstall)(root, timeoutMs);
       if (run.status !== 0) return { status: "failed", detail: `npm install falhou (${run.detail}); ${before.detail}` };
