@@ -47,23 +47,36 @@ export interface RevogarDeps {
   poll: NamespaceKv;
   allowlist: NamespaceKv;
   log: (line: string) => void;
-  /** Injetável em teste. */
+  /** Injetáveis em teste. */
   esperar?: (ms: number) => Promise<void>;
+  agora?: () => number;
 }
 
 const ESPERA_MS = 5_000;
-/** 3 min: a documentação do KV fala em 60 s "ou mais" para a escrita aparecer. */
-const ESPERA_TENTATIVAS = 36;
+/** A documentação do KV fala em 60 s "ou mais" para a escrita aparecer. */
+const PRAZO_MS = 3 * 60_000;
 
 /** `true` quando a listagem e a leitura já mostram a época nova. */
 async function aguardarEpoca(deps: RevogarDeps, epocaKey: string, epoca: number): Promise<boolean> {
   const esperar = deps.esperar ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  for (let i = 0; i < ESPERA_TENTATIVAS; i++) {
+  const agora = deps.agora ?? Date.now;
+  // Prazo por relógio: o tempo das próprias chamadas ao KV conta.
+  const fim = agora() + PRAZO_MS;
+  while (agora() < fim) {
+    let timer: NodeJS.Timeout | undefined;
     try {
-      const chaves = await deps.kv.list(APOIADOR_EPOCA_KV_PREFIX);
-      if (chaves.includes(epocaKey) && (await deps.kv.get(epocaKey)) === String(epoca)) return true;
+      const [chaves, valor] = await Promise.race([
+        Promise.all([deps.kv.list(APOIADOR_EPOCA_KV_PREFIX), deps.kv.get(epocaKey)]),
+        // Chamada pendurada não segura o comando além do prazo.
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("prazo esgotado")), fim - agora());
+        }),
+      ]);
+      if (chaves.includes(epocaKey) && valor === String(epoca)) return true;
     } catch (e) {
       deps.log(`aviso: conferência da época falhou (${erroSemDadoPessoal(e)}).`);
+    } finally {
+      clearTimeout(timer);
     }
     await esperar(ESPERA_MS);
   }
@@ -100,6 +113,7 @@ export async function revogar(email: string, push: boolean, deps: RevogarDeps): 
   for (const [tipo, n] of porTipo) log(`  ${tipo} ${n}`);
   if (achadas === 0 && epoca === 0) {
     log("nenhum link encontrado para esse endereço (conferir a grafia e o e-mail do Kit); nada foi feito.");
+    log("Se você acabou de revogar, o KV ainda não mostra a época: aguardar alguns minutos e repetir, sem rodar geradores antes.");
     return 2;
   }
   if (!push) {

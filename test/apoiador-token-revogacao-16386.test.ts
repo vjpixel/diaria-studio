@@ -290,16 +290,20 @@ describe("revogação de uma pessoa", () => {
   it("listagem que não mostra a época no prazo sai 1 e manda não rodar geradores", async () => {
     const { poll, deps, out } = await cenario();
     let esperas = 0;
-    deps.kv = { ...poll.kv, list: async () => [] };
-    assert.equal(await revogar(EMAIL, true, { ...deps, esperar: async () => void esperas++ }), 1);
-    assert.equal(esperas, 36);
+    let relogio = 0;
+    // Cada listagem leva 25 s: o prazo de 3 min conta o tempo das chamadas.
+    deps.kv = { ...poll.kv, list: async () => ((relogio += 25_000), []) };
+    const esperar = async (ms: number) => void (esperas++, (relogio += ms));
+    assert.equal(await revogar(EMAIL, true, { ...deps, esperar, agora: () => relogio }), 1);
+    assert.equal(esperas, 6);
     assert.match(out.join("\n"), /NÃO rodar os geradores/);
     semDado(out);
   });
 
-  it("endereço sem link nenhum não grava época", async () => {
-    const { poll, deps } = await cenario();
+  it("endereço sem link nenhum não grava época e lembra da repetição após revogar", async () => {
+    const { poll, deps, out } = await cenario();
     assert.equal(await revogar("ninguem@example.com", true, deps), 2);
+    assert.match(out.join("\n"), /acabou de revogar.*aguardar/);
     assert.equal((await poll.kv.list(APOIADOR_EPOCA_KV_PREFIX)).length, 0);
   });
 
