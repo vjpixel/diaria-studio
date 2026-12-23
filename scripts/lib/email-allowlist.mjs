@@ -517,9 +517,18 @@ const EXACT_SET = new Set(
   Object.entries(EXACT).flatMap(([domain, locals]) => locals.trim().split(/\s+/).map((l) => `${l}@${domain}`)),
 );
 
+// Têm a forma de e-mail e não são: asset retina (`logo@2x.png`) e unit
+// systemd instanciada (`app@prod.service`). Só esses formatos: domínio real
+// seguido de extensão continua sendo endereço.
+const NOT_EMAIL = /@(?:\d+(?:\.\d+)?x\.(?:png|jpe?g|gif|webp|avif|svg|ico)|[^@.]+\.service)$/i;
+
+export function isNotAnEmail(token) {
+  return NOT_EMAIL.test(token);
+}
+
 /** `true` se o endereço pode aparecer no repo. */
 export function isAllowedEmail(email) {
   const e = String(email).toLowerCase();
   const domain = e.slice(e.lastIndexOf("@") + 1);
-  return RESERVED.test(domain) || DOMAINS.has(domain) || domain.endsWith(".diar.ia.br") || EXACT_SET.has(e);
+  return isNotAnEmail(e) || RESERVED.test(domain) || DOMAINS.has(domain) || domain.endsWith(".diar.ia.br") || EXACT_SET.has(e);
 }
