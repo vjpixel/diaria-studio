@@ -11,9 +11,12 @@
  *   LINKEDIN_PAGE_CLIENT_ID       opcional; default 77tlvy0623oq84
  *
  * Grava, SEM nunca imprimir valor, no Doppler e no `.env` local:
- *   LINKEDIN_ACCESS_TOKEN       token w_organization_social (60 dias; refresh_token: ver abaixo)
+ *   LINKEDIN_ACCESS_TOKEN       token w_organization_social (60 dias)
  *   LINKEDIN_AUTHOR_URN         urn:li:organization:{id} (via organizationAcls)
  *   LINKEDIN_TOKEN_EXPIRES_AT   ISO — o `doppler-token-expiry-alarm` vigia todo *_EXPIRES_AT
+ *   LINKEDIN_PAGE_REFRESH_TOKEN e LINKEDIN_PAGE_REFRESH_TOKEN_EXPIRES_AT
+ *                               só quando a troca traz refresh_token (#16245);
+ *                               usados por `linkedin-page-token-renew.ts`
  *
  * Redirect URL a cadastrar no app (aba Auth → "Authorized redirect URLs"):
  *   http://localhost:8767/linkedin/page-callback
@@ -26,7 +29,7 @@
  * URN com `wrangler secret put` e confere com `wrangler secret list` (#8816,
  * #16112). Refresh programático é INDEFINIDO pela doc (vale para parceiros MDP
  * aprovados); em 22/12/2026 a troca deste app devolveu um, válido por 365 dias.
- * O script imprime se veio, sem gravar nem mostrar o valor. `--skip-worker` pula o Worker.
+ * O script imprime se veio, sem nunca mostrar o valor. `--skip-worker` pula o Worker.
  *
  * Sem `--org`, usa o `LINKEDIN_AUTHOR_URN` configurado se ele estiver entre as
  * páginas administradas; sem os dois, avisa antes de abrir o navegador (#16250).
@@ -42,7 +45,8 @@ import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { defaultDopplerSet, persistSecrets } from "./lib/secret-persist.ts";
+import { defaultDopplerSet, type DopplerSet } from "./lib/secret-persist.ts";
+import { persistPageSecrets } from "./lib/linkedin-page-token-persist.ts";
 import { describeRefreshToken, makeWorkerSecretList, makeWorkerSecretPut, makeWranglerRun, persistWorkerSecrets, type WorkerSecretList, type WorkerSecretPut } from "./lib/linkedin-page-worker-secrets.ts";
 import { appendRenewalRecord, buildRenewalRecord, RENEWAL_RECORD_REL } from "./lib/linkedin-page-renewal-record.ts";
 import { waitForCode } from "./lib/oauth-local-redirect.ts";
@@ -54,6 +58,7 @@ import {
   LINKEDIN_PAGE_REDIRECT_PORT,
   LINKEDIN_PAGE_REDIRECT_URI,
   LINKEDIN_PAGE_SCOPES,
+  UNKNOWN_EXPIRY,
   fetchAdministeredOrgUrns,
   isOrganizationUrn,
   pickOrgUrn,
@@ -68,7 +73,7 @@ export type PageTokenSecrets = Record<string, string>;
 /** Persistência dupla (#16112): Doppler+.env e Worker, independentes. 0 ok, 2 Doppler, 3 Worker, 4 os dois. */
 export function persistEverywhere(a: {
   secrets: PageTokenSecrets;
-  dopplerSet: Parameters<typeof persistSecrets>[0]["dopplerSet"];
+  dopplerSet: DopplerSet;
   envPath: string;
   readEnv: (p: string) => string | null;
   writeEnv: (p: string, c: string) => void;
@@ -80,9 +85,12 @@ export function persistEverywhere(a: {
 }): number {
   const log = a.log ?? console.log;
   const err = a.err ?? console.error;
-  const r = persistSecrets({ secrets: a.secrets, dopplerSet: a.dopplerSet, envPath: a.envPath, readEnv: a.readEnv, writeEnv: a.writeEnv });
-  log("✔ .env local atualizado (token, URN e expiração).");
+  const r = persistPageSecrets({ secrets: a.secrets, dopplerSet: a.dopplerSet, envPath: a.envPath, readEnv: a.readEnv, writeEnv: a.writeEnv });
   let code = 0;
+  if (r.envError) {
+    err(`✖ .env local NÃO atualizado: ${r.envError}.`);
+    code = 2;
+  } else log(`✔ .env local atualizado (${Object.keys(a.secrets).join(", ")}).`);
   if (r.dopplerFailed.length > 0) {
     err(
       `✖ Doppler NÃO recebeu: ${r.dopplerFailed.join(", ")} (cwd ${process.cwd()}).\n` +
@@ -181,6 +189,7 @@ export async function main(deps: Partial<PageOauthDeps> = {}): Promise<number> {
     clientSecret,
     redirectUri: LINKEDIN_PAGE_REDIRECT_URI,
     requiredScope: "w_organization_social",
+    keepRefreshToken: true,
   });
 
   const apiVersion = (env.LINKEDIN_API_VERSION ?? "").trim() || defaultLinkedInApiVersion(new Date());
@@ -213,6 +222,14 @@ export async function main(deps: Partial<PageOauthDeps> = {}): Promise<number> {
       [LINKEDIN_PAGE_ENV.accessToken]: token.accessToken,
       [LINKEDIN_PAGE_ENV.authorUrn]: picked.urn,
       [LINKEDIN_PAGE_ENV.expiresAt]: expiresAt,
+      // Sem refresh_token na troca, o que já está gravado fica como está.
+      ...(token.refreshToken
+        ? {
+            [LINKEDIN_PAGE_ENV.refreshToken]: token.refreshToken,
+            [LINKEDIN_PAGE_ENV.refreshExpiresAt]:
+              token.refreshTokenExpiresInSec === undefined ? UNKNOWN_EXPIRY : computeExpiresAt(now, token.refreshTokenExpiresInSec).toISOString(),
+          }
+        : {}),
     },
     hasFlag(argv, "skip-worker"),
   );

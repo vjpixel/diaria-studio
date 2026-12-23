@@ -8,13 +8,15 @@
  * confere no fim que o Worker tem os dois secrets (`wrangler secret list`).
  *
  * Refresh programático: a troca deste app devolveu `refresh_token` (365 dias,
- * observado em 22/12/2026); a renovação automática é a #16245. A doc do LinkedIn ("Refresh Tokens with
+ * observado em 22/12/2026); a renovação automática é
+ * `linkedin-page-token-renew.ts` (#16245). A doc do LinkedIn ("Refresh Tokens with
  * OAuth 2.0", learn.microsoft.com/linkedin/shared/authentication/programmatic-refresh-tokens)
  * reserva o refresh a "approved Marketing Developer Platform (MDP) partners" e
  * diz que, se o app for autorizado, a troca do código devolve `refresh_token` e
  * `refresh_token_expires_in`. O `linkedin-page-oauth.ts` reporta, a cada
  * renovação, se o campo veio (`describeRefreshToken`) e registra isso em `data/`
- * (`linkedin-page-renewal-record.ts`, #16242), sem persistir nem imprimir o valor.
+ * (`linkedin-page-renewal-record.ts`, #16242), sem o valor. O valor vai só para o
+ * Doppler e o `.env` (#16245), nunca para o Worker nem para a saída.
  *
  * Tudo injetável (spawn); o valor do secret vai pelo stdin, nunca na linha de comando.
  */
@@ -110,7 +112,7 @@ export function describeRefreshToken(t: { hasRefreshToken?: boolean; refreshToke
   }
   const dias = t.refreshTokenExpiresInSec === undefined ? null : Math.floor(t.refreshTokenExpiresInSec / 86400);
   return (
-    `ℹ A troca do código TROUXE refresh_token (valor não gravado nem impresso; validade ${dias === null ? "não informada" : `${dias} dia(s)`}). ` +
-    "A renovação automática é a #16245."
+    `ℹ A troca do código TROUXE refresh_token (valor nunca impresso; validade ${dias === null ? "não informada" : `${dias} dia(s)`}). ` +
+    "A renovação automática usa ele: scripts/linkedin-page-token-renew.ts (#16245)."
   );
 }
