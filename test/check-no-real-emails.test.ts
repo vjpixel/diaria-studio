@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findDisallowedEmails, maskEmail, runCheck, scanFiles, scanTree } from "../scripts/check-no-real-emails.ts";
 import { isAllowedEmail } from "../scripts/lib/email-allowlist.mjs";
+import { findPublicIps } from "../scripts/lib/public-ip-scan.ts";
 
 // montados em runtime para não reprovar o próprio check
 const at = String.fromCharCode(64);
@@ -45,7 +46,8 @@ describe("check-no-real-emails (#16383)", () => {
   });
 
   it("a árvore do próprio repo passa", () => {
-    assert.deepEqual(scanTree(join(import.meta.dirname, "..")).map((f) => `${f.file}:${f.line}`), []);
+    const scan = scanFiles(join(import.meta.dirname, ".."));
+    assert.deepEqual([...scan.findings, ...scan.ips].map((f) => `${f.file}:${f.line}`), []);
   });
 });
 
@@ -77,5 +79,59 @@ describe("check-no-real-emails (#16432)", () => {
       assert.equal(isAllowedEmail(["pessoa.sintetica.16432", domain].join(at)), false, domain);
     }
     assert.equal(isAllowedEmail(["medico", "clinica.med.br"].join(at)), true);
+  });
+});
+
+describe("IP público em test/ e scripts/ (#16383)", () => {
+  // montados em runtime para não reprovar o próprio check
+  const v4 = [45, 67, 89, 10].join(".");
+  const v6 = ["2a00", "1450", "4001", "", "200e"].join(":");
+
+  it("reprova IPv4 e IPv6 públicos", () => {
+    for (const ip of [v4, v6]) {
+      assert.deepEqual(findPublicIps("test/a.ts", `x\nIP ${ip}. Fim`), [{ file: "test/a.ts", line: 2, ip }]);
+    }
+    assert.equal(findPublicIps("scripts/a.ts", `http://${v4}/x`).length, 1);
+  });
+
+  it("aceita documentação, privado, exceção, versão e outras pastas", () => {
+    const ok = "192.0.2.1 198.51.100.7 203.0.113.9 2001:db8::1 10.0.0.1 192.168.1.5 127.0.0.1 8.8.8.8";
+    assert.deepEqual(findPublicIps("test/a.ts", ok), []);
+    assert.deepEqual(findPublicIps("test/a.ts", `Chrome/${v4} pacote-x==${v4} 2026-09-07T10:13:27Z`), []);
+    assert.deepEqual(findPublicIps("docs/a.md", v4), []);
+  });
+
+  const v6End = ["2a00", "1450", "", ""].join(":");
+  for (const [nome, linha, ip] of [
+    ["pontos escapados", `/${v4.replaceAll(".", "\\.")}/`, v4],
+    ["caminho de URL", `https://example.com/ip/${v4}`, v4],
+    ["depois de ==", `ip==${v4}`, v4],
+    ["depois de _", `host_${v4}`, v4],
+    ["IPv6 terminado em ::", `rede ${v6End}`, v6End],
+    ["IPv6 colado a ip:", `ip:${v6}`, v6],
+  ]) {
+    it(`reprova: ${nome}`, () => {
+      assert.deepEqual(findPublicIps("test/a.ts", linha).map((f) => f.ip), [ip]);
+    });
+  }
+
+  for (const antes of ["version ", "versão ", "v ", "v. "]) {
+    it(`aceita versão de quatro partes depois de "${antes}"`, () => {
+      assert.deepEqual(findPublicIps("test/a.ts", `${antes}${v4}`), []);
+    });
+  }
+
+  it("runCheck reprova sem repetir o IP", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ips-16383-"));
+    try {
+      mkdirSync(join(dir, "test"));
+      writeFileSync(join(dir, "test", "a.ts"), `const ip = "${v4}";\n`);
+      const msgs: string[] = [];
+      assert.equal(runCheck(dir, ["test/a.ts"], (m) => msgs.push(m)), 1);
+      assert.match(msgs.join("\n"), /test\/a\.ts:1/);
+      assert.ok(!msgs.join("\n").includes(v4));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

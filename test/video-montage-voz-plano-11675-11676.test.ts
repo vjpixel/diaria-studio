@@ -150,12 +150,12 @@ describe("voz: duas vozes só com a outra falando de verdade (#11675)", () => {
     assert.equal(classifyVoices(f0s, E261030.map((r) => r[1])).twoVoices, false);
   });
 
-  it("entrevista com vão entre as vozes continua detectada (261029: Pixel ~160–167, Bruna ~205–232)", () => {
+  it("entrevista com vão entre as vozes continua detectada (261029: Pixel ~160–167, entrevistadora ~205–232)", () => {
     const pixel = [158, 163, 166, 161, 167, 160, 164, 162];
-    const bruna = [218, 225, 205, 232, 214];
-    const v = classifyVoices([...pixel, ...bruna], [...pixel.map(() => 6), ...bruna.map(() => 3)]);
+    const entrevistadora = [218, 225, 205, 232, 214];
+    const v = classifyVoices([...pixel, ...entrevistadora], [...pixel.map(() => 6), ...entrevistadora.map(() => 3)]);
     assert.equal(v.twoVoices, true);
-    assert.deepEqual(v.marks.map((m) => m?.label), [...pixel.map(() => "pixel"), ...bruna.map(() => "outra")]);
+    assert.deepEqual(v.marks.map((m) => m?.label), [...pixel.map(() => "pixel"), ...entrevistadora.map(() => "outra")]);
   });
 
   it("outra voz separada mas com poucos segundos de fala não é entrevista", () => {

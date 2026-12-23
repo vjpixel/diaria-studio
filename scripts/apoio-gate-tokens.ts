@@ -57,6 +57,14 @@ import {
   normalizeApoioGateEmail,
   type ApoioGateToken,
 } from "./lib/shared/apoio-gate-token.ts";
+import {
+  APOIADOR_KV_TTL_SEGUNDOS,
+  assertSegredoCoerente,
+  makeEpocaReader,
+  registrarRenovacao,
+  resolveApoiadorSecrets,
+  type EpocaDe,
+} from "./lib/apoiador-credenciais.ts";
 import type { SelectableKitSubscriber } from "./lib/shared/kit-apoio-tag.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -110,6 +118,8 @@ export function assertGateTokenFieldReady(fieldKeys: readonly string[]): void {
 }
 
 export interface GateTokenDeps {
+  /** Época de revogação da pessoa (#16386); ausente = 0 (nunca revogada). */
+  epocaDe?: EpocaDe;
   putReverse: (token: ApoioGateToken, email: string) => Promise<void>;
   patchKit: (id: number, token: ApoioGateToken) => Promise<void>;
 }
@@ -137,7 +147,7 @@ export async function writeGateTokens(
   let failed = 0;
   for (const m of members) {
     try {
-      const token = await computeApoioGateToken(secret, m.email);
+      const token = await computeApoioGateToken(secret, m.email, (await deps.epocaDe?.(m.email)) ?? 0);
       await deps.putReverse(token, m.email);
       if (m.currentToken === token) {
         skipped++;
@@ -170,17 +180,22 @@ export async function main(rootDir: string = ROOT): Promise<void> {
     return;
   }
   assertGateTokenFieldReady(await fetchKitCustomFieldKeys((path) => kitFetch(path, { config: kit.config })));
-  const secret = process.env.POLL_SECRET;
+  const secrets = resolveApoiadorSecrets();
+  const secret = secrets.atual;
   if (!secret || !secret.trim()) throw new ApoioGateTokensError("POLL_SECRET ausente — necessário para calcular o token.");
+  await assertSegredoCoerente(secrets, { registrar: true });
 
   const kv = { kvNamespaceId: readRetrospectivaNamespaceId("ALLOWLIST") };
   const result = await writeGateTokens(members, secret, {
-    putReverse: (token, email) => putTextToWorkerKV(apoioGateTokenKvKey(token), email, kv),
+    epocaDe: makeEpocaReader(),
+    putReverse: (token, email) =>
+      putTextToWorkerKV(apoioGateTokenKvKey(token), email, { ...kv, expirationTtl: APOIADOR_KV_TTL_SEGUNDOS }),
     patchKit: async (id, token) => {
       await updateSubscriberFields(id, { [APOIO_GATE_TOKEN_KIT_FIELD]: token }, kit.config);
     },
   });
   log(`concluído: ${result.written} gravado(s), ${result.skipped} já em dia, ${result.failed} falha(s).`);
+  await registrarRenovacao("gate", result.failed);
   if (result.failed > 0) process.exit(1);
 }
 

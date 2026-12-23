@@ -15,7 +15,7 @@ describe("findEmailMatchCandidates (#4490 causa 3)", () => {
     const candidates = findEmailMatchCandidates(
       "Carlos",
       ["carlos.prado@online.example.edu"],
-      [{ subscriptionId: "sub-1", email: "carlosprado@example.com" }, { subscriptionId: "sub-2", email: "outrapessoa@gmail.com" }],
+      [{ subscriptionId: "sub-1", email: "carlosprado@example.com" }, { subscriptionId: "sub-2", email: "leitor.ficticio@gmail.com" }],
     );
     assert.equal(candidates.length, 1);
     assert.equal(candidates[0].subscriptionId, "sub-1");

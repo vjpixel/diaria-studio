@@ -27,6 +27,14 @@
  */
 
 /**
+ * #16431: teto do texto externo que entra nas regexes de limpeza (aqui e em
+ * `clean-summary.ts`). Algumas custam o quadrado do tamanho em entrada
+ * malformada. Resumo de verdade tem poucos milhares de caracteres e passa
+ * inteiro; o excedente é cortado.
+ */
+export const MAX_DESCRIPTION_INPUT = 20_000;
+
+/**
  * Known PT-BR "read more" / "see also" navigation lead-ins. When found, the
  * description is cut BEFORE the phrase — everything from the lead-in onward
  * is unrelated navigation content (related-post titles, category links),
@@ -64,8 +72,9 @@ const G1_REPORT_CTA_RE =
  */
 export function stripG1ReportCta(text: string): string {
   if (!text) return text;
-  const out = text.replace(G1_REPORT_CTA_RE, " ");
-  if (out === text) return text;
+  const input = text.slice(0, MAX_DESCRIPTION_INPUT);
+  const out = input.replace(G1_REPORT_CTA_RE, " ");
+  if (out === input) return input;
   return out.replace(/\s{2,}/g, " ").trim();
 }
 
@@ -103,6 +112,6 @@ export function fixGluedAcronymDate(text: string): string {
  * glued-acronym-date artifact in what's left. @pure
  */
 export function sanitizeDescriptionBoilerplate(text: string): string {
-  const stripped = stripG1ReportCta(stripNavigationBoilerplate(text));
+  const stripped = stripG1ReportCta(stripNavigationBoilerplate(text.slice(0, MAX_DESCRIPTION_INPUT)));
   return fixGluedAcronymDate(stripped);
 }

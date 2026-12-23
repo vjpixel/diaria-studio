@@ -27,11 +27,11 @@ function mockKv(seed: Record<string, string> = {}): { kv: KvClient; store: Map<s
 describe("buildNicknameIndex (#3117)", () => {
   it("agrega score:* entries com nickname num índice normalizado→email", () => {
     const entries: ScoreEntry[] = [
-      { email: "ana@x.com", nickname: "Ana Cândida" },
+      { email: "ana@x.com", nickname: "Ana Fictícia" },
       { email: "bob@x.com", nickname: "Bob" },
     ];
     const { index, conflicts } = buildNicknameIndex(entries);
-    assert.equal(index.get("ana candida"), "ana@x.com");
+    assert.equal(index.get("ana ficticia"), "ana@x.com");
     assert.equal(index.get("bob"), "bob@x.com");
     assert.equal(conflicts.length, 0);
   });
@@ -48,11 +48,11 @@ describe("buildNicknameIndex (#3117)", () => {
 
   it("dois emails já com o mesmo apelido normalizado (pré-existente) → conflito reportado, first-come-wins", () => {
     const entries: ScoreEntry[] = [
-      { email: "primeiro@x.com", nickname: "Bruna Quevedo" },
-      { email: "segundo@x.com", nickname: "bruna  quevedo" }, // normaliza pro mesmo
+      { email: "primeiro@x.com", nickname: "Fulana Exemplo" },
+      { email: "segundo@x.com", nickname: "fulana  exemplo" }, // normaliza pro mesmo
     ];
     const { index, conflicts } = buildNicknameIndex(entries);
-    assert.equal(index.get("bruna quevedo"), "primeiro@x.com");
+    assert.equal(index.get("fulana exemplo"), "primeiro@x.com");
     assert.equal(conflicts.length, 1);
     assert.equal(conflicts[0].winner, "primeiro@x.com");
     assert.equal(conflicts[0].loser, "segundo@x.com");
@@ -72,7 +72,7 @@ describe("buildNicknameIndex (#3117)", () => {
 describe("migrateNicknameIndex (#3117, KV mockado)", () => {
   it("popula nickname:{normalizado} → email a partir de score:* existentes", async () => {
     const { kv, store } = mockKv({
-      "score:ana@x.com": JSON.stringify({ total: 3, nickname: "Ana Cândida" }),
+      "score:ana@x.com": JSON.stringify({ total: 3, nickname: "Ana Fictícia" }),
       "score:bob@x.com": JSON.stringify({ total: 1, nickname: "Bob" }),
       "score:semnick@x.com": JSON.stringify({ total: 1, nickname: null }),
     });
@@ -80,7 +80,7 @@ describe("migrateNicknameIndex (#3117, KV mockado)", () => {
     assert.equal(result.scanned, 3);
     assert.equal(result.written, 2);
     assert.equal(result.conflicts.length, 0);
-    assert.equal(store.get("nickname:ana candida"), "ana@x.com");
+    assert.equal(store.get("nickname:ana ficticia"), "ana@x.com");
     assert.equal(store.get("nickname:bob"), "bob@x.com");
     assert.equal(store.has("nickname:semnick@x.com"), false);
   });

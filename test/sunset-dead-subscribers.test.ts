@@ -513,8 +513,9 @@ describe("appendSunsetLog + applySunsetOne (push mockado)", () => {
 
   it("applySunsetOne ingere na Brevo + chama unsubscribe + ingere no store + grava log", async () => {
     let unsubscribeCalled = false;
-    const fetchImpl = (async (url: string | URL) => {
+    const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
       assert.match(String(url), /subscriptions\/by_email/);
+      if (!init?.method) return jsonRes(200, { data: { status: "active" } }); // #16431: reconferência
       unsubscribeCalled = true;
       return jsonRes(200, { data: { status: "inactive" } });
     }) as typeof fetch;
@@ -555,7 +556,8 @@ describe("appendSunsetLog + applySunsetOne (push mockado)", () => {
 
   it("#5843: falha na ingestão Brevo NÃO descadastra na Beehiiv nem toca o store", async () => {
     let unsubscribeCalled = false;
-    const fetchImpl = (async () => {
+    const fetchImpl = (async (_url: string | URL, init?: RequestInit) => {
+      if (!init?.method) return jsonRes(200, { data: { status: "active" } });
       unsubscribeCalled = true;
       return jsonRes(200, { data: { status: "inactive" } });
     }) as typeof fetch;
@@ -593,7 +595,8 @@ describe("appendSunsetLog + applySunsetOne (push mockado)", () => {
     // store, invisível pro dedup e pro evaluate. Órfão permanente, porque o
     // unsubscribe ter falhado não o traz de volta como candidato... e mesmo
     // quando traz, a divergência já existiu.
-    const fetchImpl = (async () => jsonRes(500, { message: "beehiiv fora do ar" })) as typeof fetch;
+    const fetchImpl = (async (_url: string | URL, init?: RequestInit) =>
+      init?.method ? jsonRes(500, { message: "beehiiv fora do ar" }) : jsonRes(200, { data: { status: "active" } })) as typeof fetch;
     const logPath = join(dir, "sunset-log.jsonl");
     const emptyStore: BrevoDiariaStore = { contacts: [] };
     const { result, nextStore } = await applySunsetOne({
@@ -617,7 +620,8 @@ describe("appendSunsetLog + applySunsetOne (push mockado)", () => {
   });
 
   it("#5843: falha só no log de auditoria não reverte ingestão nem unsubscribe já feitos", async () => {
-    const fetchImpl = (async () => jsonRes(200, { data: { status: "inactive" } })) as typeof fetch;
+    const fetchImpl = (async (_url: string | URL, init?: RequestInit) =>
+      jsonRes(200, { data: { status: init?.method ? "inactive" : "active" } })) as typeof fetch;
     // Diretório inexistente com um ARQUIVO no lugar do pai força o appendFileSync a lançar.
     const bloqueado = join(dir, "arquivo-nao-diretorio");
     writeFileSync(bloqueado, "x");
@@ -643,7 +647,8 @@ describe("appendSunsetLog + applySunsetOne (push mockado)", () => {
   });
 
   it("applySunsetOne devolve ok:false e não muda o store quando a INGESTÃO falha", async () => {
-    const fetchImpl = (async () => jsonRes(200, { data: { status: "inactive" } })) as typeof fetch;
+    const fetchImpl = (async (_url: string | URL, init?: RequestInit) =>
+      jsonRes(200, { data: { status: init?.method ? "inactive" : "active" } })) as typeof fetch;
     const logPath = join(dir, "sunset-log.jsonl");
     const emptyStore: BrevoDiariaStore = { contacts: [] };
     const { result, nextStore } = await applySunsetOne({

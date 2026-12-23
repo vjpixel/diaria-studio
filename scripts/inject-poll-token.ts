@@ -59,7 +59,13 @@ import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { computePollToken, pollTokenKvKey, type PollToken } from "./lib/shared/poll-token.ts";
-import { putTextToWorkerKV, type CloudflareKVConfig } from "./lib/cloudflare-kv-upload.ts";
+import {
+  getTextFromWorkerKV,
+  listWorkerKVKeys,
+  putTextToWorkerKV,
+  type CloudflareKVConfig,
+} from "./lib/cloudflare-kv-upload.ts";
+import { carregarEpocasDoEnvio, type CredenciaisKv } from "./lib/apoiador-credenciais.ts";
 
 loadProjectEnv(); // #1219 — carrega .env antes de ler process.env.
 
@@ -267,9 +273,17 @@ export async function run(args: {
    * usada por `wranglerKvPut`-like helpers; `putTextToWorkerKV` já é
    * fetch-based e mockável (mesmo padrão de #4165/#4173). */
   putKv?: typeof putTextToWorkerKV;
+  /** Leitura das épocas de revogação (#16386); default: o KV de `kvConfig`. */
+  epocasKv?: Pick<CredenciaisKv, "get" | "list">;
 }): Promise<RunResult> {
   const { dryRun, force, apiOpts, secret, sinceHours, kvConfig } = args;
   const putKv = args.putKv ?? putTextToWorkerKV;
+  const epocaDe = await carregarEpocasDoEnvio(
+    args.epocasKv ?? {
+      list: (prefix) => listWorkerKVKeys(prefix, kvConfig),
+      get: (key) => getTextFromWorkerKV(key, kvConfig),
+    },
+  );
 
   if (!dryRun) {
     await ensureCustomField(apiOpts);
@@ -318,9 +332,16 @@ export async function run(args: {
       // até de chegar na resolução do token — quebraria 100% dos votos no
       // 1º dia pós-envio. Ver test/vote-token-e2e-4512.test.ts pro teste
       // end-to-end que combina esta escrita com o template.
-      const expectedToken = await computePollToken(secret, sub.email);
+      const current = sub.custom_fields?.find((f) => f.name === FIELD_TOKEN)?.value;
+      // #16386: sem saber a época, o que já está gravado fica (nem com --force):
+      // recalcular na época 0 reviveria um token revogado.
+      const epoca = await epocaDe(sub.email);
+      if (epoca === null && current) {
+        skippedAlready++;
+        continue;
+      }
+      const expectedToken = await computePollToken(secret, sub.email, epoca ?? 0);
       if (!force) {
-        const current = sub.custom_fields?.find((f) => f.name === FIELD_TOKEN)?.value;
         if (current === expectedToken) {
           skippedAlready++;
           continue;

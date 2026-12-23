@@ -611,7 +611,7 @@ export function inlineSignupScript(source: string = ""): string {
     }).then(function (r) {
       if (r.status === 200 && r.body && r.body.ok) {
         form.reset();
-        setStatus("Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
+        setStatus(r.body.confirm === false ? "Pronto! Sua assinatura já está valendo." : "Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
         var fields = form.querySelectorAll("input, button");
         for (var i = 0; i < fields.length; i++) { fields[i].disabled = true; fields[i].style.display = "none"; }
         if (status && status.scrollIntoView) status.scrollIntoView({ behavior: "smooth", block: "center" });

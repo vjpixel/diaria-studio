@@ -1,7 +1,7 @@
 /**
  * #9632 — automações confiavam em comentário de PR/issue de QUALQUER autor
  * (repo público). Cenário do incidente (05/10/2026): conta externa sem vínculo
- * (`@jlandon`, `authorAssociation: NONE`) comentando numa PR nossa. Aqui, o
+ * (`@conta-externa-exemplo`, `authorAssociation: NONE`) comentando numa PR nossa. Aqui, o
  * caso perigoso: o mesmo terceiro postando um comentário no formato de review
  * independente com `verdict=approve`, que antes satisfazia o gate de merge
  * autônomo do contínuo.
@@ -40,7 +40,7 @@ const rejectMarker = (run: string) =>
 const outsider = (id: string, body: string) => ({
   id,
   body,
-  author: { login: "jlandon" },
+  author: { login: "conta-externa-exemplo" },
   authorAssociation: "NONE",
 });
 const owner = (id: string, body: string) => ({

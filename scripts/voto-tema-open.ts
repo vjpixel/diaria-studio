@@ -42,6 +42,7 @@ import { findTagIdByName } from "./lib/kit-broadcasts.ts";
 import { fetchTagMembers } from "./lib/kit-apoio-tag-sync.ts";
 import { updateSubscriberFields } from "./lib/kit-subscribers.ts";
 import { computePollToken, pollTokenKvKey } from "./lib/shared/poll-token.ts";
+import { makeEpocaReader } from "./lib/apoiador-credenciais.ts";
 import { putTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { ballotKey, parseCicloVotacao, validarCedula, eleitorHash, type BallotTema, type CandidatoTema, prazoEncerrado } from "./lib/shared/voto-tema-core.ts";
 import {
@@ -182,6 +183,7 @@ async function runUnlocked(options: RunOptions): Promise<void> {
     if (!kit.ok) throw new VotoTemaGuardError(kit.reason);
     const secret = process.env.POLL_SECRET;
     if (!secret) throw new VotoTemaGuardError("POLL_SECRET ausente.");
+    const epocaDe = makeEpocaReader();
     const added = await addNewVoters({
       read: () => readBallotFromKv(ciclo, kv),
       closed: async () => (await readResultFromKv(ciclo, kv)) !== null,
@@ -191,7 +193,7 @@ async function runUnlocked(options: RunOptions): Promise<void> {
         return fetchTagMembers(tagId, kit.config);
       },
       prepare: async (member) => {
-        const token = await computePollToken(secret, member.email);
+        const token = await computePollToken(secret, member.email, await epocaDe(member.email));
         await putTextToWorkerKV(pollTokenKvKey(token), member.email, kv);
         await updateSubscriberFields(member.id, { [KIT_VOTO_TOKEN_FIELD]: token }, kit.config);
       },
@@ -265,11 +267,17 @@ async function runUnlocked(options: RunOptions): Promise<void> {
   }
   log(`eleitorado: ${members.length} apoiador(es) (tag "${tagName}", id=${tagId}).`);
 
+  // #16386: lidas antes de qualquer escrita; falha aqui aborta (nunca época 0
+  // por engano, que devolveria a vida ao token revogado).
+  const epocaDe = makeEpocaReader();
+  const epocas = new Map<string, number>();
+  for (const member of members) epocas.set(member.email, await epocaDe(member.email));
+
   const eleitoresHashes: string[] = [];
   let patched = 0;
   const failures: { email: string; error: string }[] = [];
   for (const member of members) {
-    const token = await computePollToken(pollSecret, member.email);
+    const token = await computePollToken(pollSecret, member.email, epocas.get(member.email));
     eleitoresHashes.push(await eleitorHash(member.email));
     try {
       // KV primeiro (ver docstring do módulo) — pior caso de falha aqui é

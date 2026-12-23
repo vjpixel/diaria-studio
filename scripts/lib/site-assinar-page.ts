@@ -274,7 +274,7 @@ ${renderAnalyticsHead()}
           // cadastro, com o e-mail já validado acima.
           ${pushSignupConversionEventJs("email", "r.body.event_id")}
           form.reset();
-          setStatus("Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
+          setStatus(r.body.confirm === false ? "Pronto! Sua assinatura já está valendo." : "Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
           var fields = form.querySelectorAll("input, button");
           for (var i = 0; i < fields.length; i++) { fields[i].disabled = true; fields[i].style.display = "none"; }
         } else if (r.status === 429) {

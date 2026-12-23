@@ -42,7 +42,7 @@ describe("#9250 links de unsubscribe/preferências nunca viram candidato", () =>
   it("reconhece o caso real e variantes comuns", () => {
     assert.ok(
       isNonContentUrl(
-        "https://buttondown.com/unsubscribe/876e0601-c931-40aa-be2a-0604660d23d1?email=2f33521b",
+        "https://buttondown.com/unsubscribe/00000000-0000-4000-8000-000000000000?email=00000000",
       ),
     );
     assert.ok(isNonContentUrl("https://example.substack.com/action/disable_email?token=x&type=unsubscribe"));
@@ -66,7 +66,7 @@ describe("#9250 links de unsubscribe/preferências nunca viram candidato", () =>
         subject: SUBJECT,
         urls: [
           "https://openai.com/index/introducing-gpt-6-1-sol",
-          "https://buttondown.com/unsubscribe/876e0601?email=2f33",
+          "https://buttondown.com/unsubscribe/00000000?email=0000",
         ],
       },
     ]);

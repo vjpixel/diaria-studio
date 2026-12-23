@@ -47,6 +47,7 @@
  * teria reaberto exatamente o que o #3996 fechou, só que através de uma UI
  * normal em vez de uma chamada de API forjada.
  */
+import { isBotSignup, signupCountry } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548
 import type { Env } from "./index";
 import { brandedNamespace, corsHeaders, json } from "./index";
 import {
@@ -496,6 +497,9 @@ export async function handleJogarGateSubscribe(
   if (isAnonymousWebIdentity(email)) return json({ ok: false, error: "invalid_email" }, 400, env);
   const name = typeof parsed.name === "string" ? parsed.name.trim().slice(0, 100) : "";
 
+  // #16560: só o opt-in dispara e-mail a terceiros; jogar sem assinar segue livre.
+  if (optin && isBotSignup(request)) return json({ ok: false, error: "signup_blocked" }, 403, env);
+
   const ip = clientIpFromRequest(request);
   const rl = await checkGateRateLimit(env.POLL, ip);
   if (!rl.allowed) return json({ ok: false, error: "rate_limited" }, 429, env);
@@ -519,7 +523,7 @@ export async function handleJogarGateSubscribe(
   const utm = resolveSubscribeUtm(sourceRaw || "jogar-gate");
   // #6291: seleção de backend via a ÚNICA função exportada — ver docstring
   // de `subscribeViaConfiguredBackend` em subscribe.ts.
-  const result = await subscribeViaConfiguredBackend(env, { name, email }, fetchImpl, utm);
+  const result = await subscribeViaConfiguredBackend(env, { name, email, country: signupCountry(request) }, fetchImpl, utm);
   if (!result.ok) {
     if (result.reason === "not_configured") return json({ ok: false, error: "subscribe_unavailable" }, 503, env);
     return json({ ok: false, error: "subscribe_failed" }, 502, env);

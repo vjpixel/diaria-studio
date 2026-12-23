@@ -85,8 +85,8 @@ jobs:
         run: npx tsx scripts/check-invariants.ts --static
       - name: No arrow glyph in reader-facing copy (#9721)
         run: npx tsx scripts/check-no-arrow-glyph.ts
-      # #16383: endereço de e-mail fora da allowlist, em qualquer pasta.
-      - name: No real email addresses in the tree (#16383)
+      # #16383: e-mail fora da allowlist em qualquer pasta; IP público em test/ e scripts/.
+      - name: No real email addresses or public IPs in the tree (#16383)
         run: npx tsx scripts/check-no-real-emails.ts
       # #14061: docs/README.md é gerado; doc novo/renomeado/apagado sem
       # regenerar reprova aqui. Fica no pr-checks (e não só no npm test)

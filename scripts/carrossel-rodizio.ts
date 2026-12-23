@@ -382,6 +382,33 @@ async function produce(ed: string, id: string): Promise<number> {
   }
 }
 
+/** #16431: o sha256 de cada arquivo que a prévia mostrou; mora na pasta do item. */
+export const PREVIEW_HASHES = "previa-hashes.json";
+const fileHash = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
+
+/** Pura: arquivos que não são mais os que a prévia mostrou (trocados, novos ou que sumiram). */
+export function previewMismatches(shown: Record<string, string>, current: Record<string, string>): string[] {
+  return [...new Set([...Object.keys(shown), ...Object.keys(current)])].filter((f) => shown[f] !== current[f]).sort();
+}
+
+/** `media` e `still` de cada slide, com o hash. */
+function slideHashes(dir: string): Record<string, string> {
+  const spec = parseNarrativeSpec(readJson(join(dir, "spec.json")));
+  const files = collectSlides(dir, spec.cenas, true, spec.formato).flatMap((s) => [s.media, s.still]);
+  return Object.fromEntries([...new Set(files)].map((f) => [basename(f), fileHash(f)]));
+}
+
+/** Recusa aprovar o que mudou depois da prévia; prévia sem hash passa com aviso. */
+export function assertMatchesPreview(item: { destaque: string; dir: string }): void {
+  const shown = readJson<Record<string, string>>(join(item.dir, PREVIEW_HASHES));
+  if (!shown) {
+    console.warn(`[aviso] ${item.destaque}: prévia sem hash dos slides (gerada antes do #16431, ou não gerada aqui): aprovando sem conferir`);
+    return;
+  }
+  const changed = previewMismatches(shown, slideHashes(item.dir));
+  if (changed.length) throw new Error(`${item.destaque}: ${changed.join(", ")} mudou depois da prévia: rode "previa" de novo, mostre ao editor e só então aprove`);
+}
+
 /** Escolhe os itens pedidos em `--destaques`, ou todos os que servem. */
 function pick(ed: string, value: string | undefined, stages: readonly ItemStage[]) {
   const usable = currentItems(ed).filter((i) => i.estado && stages.includes(i.estado.etapa));
@@ -396,6 +423,8 @@ function pick(ed: string, value: string | undefined, stages: readonly ItemStage[
 function approve(ed: string, value: string | undefined): number {
   const items = pick(ed, value, ["pronto", "aprovado", "recusado"]).filter((i) => value !== undefined || i.estado!.etapa === "pronto");
   if (!items.length) throw new Error("nenhum carrossel pronto para aprovar");
+  // #16431: todos conferidos antes do 1º upload.
+  for (const i of items) assertMatchesPreview(i);
   for (const i of items) {
     // O editor viu a prévia com os avisos: eles não barram mais.
     narrativo("subir", "--dir", i.dir, "--edition-dir", ed, "--aceitar-avisos");
@@ -451,12 +480,19 @@ function preview(ed: string): number {
   if (!sections.length) throw new Error(skipped.join("; "));
   function section(i: (typeof items)[number]): string {
     const spec = parseNarrativeSpec(readJson(join(i.dir, "spec.json")));
+    const hashes: Record<string, string> = {};
+    // Hash da cópia: é o que a prévia mostra.
+    const show = (src: string, name: string) => {
+      hashes[basename(src)] = fileHash(join(out, put(src, name)));
+      return name;
+    };
     const slides = collectSlides(i.dir, spec.cenas, true, spec.formato).map((s, k) => {
       const alt = esc(spec.cenas[k] ? `${spec.cenas[k].titulo} ${spec.cenas[k].texto}` : "Convite para assinar a diar.ia.br");
-      const still = put(s.still, `${i.id}-${k + 1}.jpg`);
+      const still = show(s.still, `${i.id}-${k + 1}.jpg`);
       if (s.media === s.still) return `<li><img src="${still}" alt="${alt}"></li>`;
-      return `<li><video src="${put(s.media, `${i.id}-${k + 1}.mp4`)}" poster="${still}" muted playsinline preload="metadata" aria-label="${alt}"></video></li>`;
+      return `<li><video src="${show(s.media, `${i.id}-${k + 1}.mp4`)}" poster="${still}" muted playsinline preload="metadata" aria-label="${alt}"></video></li>`;
     });
+    writeJson(join(i.dir, PREVIEW_HASHES), hashes);
     return `<section><h2>${i.destaque.toUpperCase()}: ${FORMAT_NAME[i.formato as NarrativeFormat]}</h2><p>${esc(spec.cenas[0].titulo)}</p><ol tabindex="0" aria-label="Carrossel do ${i.destaque.toUpperCase()}, ${slides.length} slides">${slides.join("")}</ol></section>`;
   }
   const html = readFileSync(join(ROOT, "scripts/carrossel/previa.html"), "utf8").replaceAll("{{edicao}}", basename(ed)).replace("{{secoes}}", () => sections.join("\n"));

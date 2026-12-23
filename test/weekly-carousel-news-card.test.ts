@@ -44,13 +44,13 @@ describe("resolveOrGenerateNewsCardUrl (cache + recomposição)", () => {
       // servir cache com tamanho desatualizado).
       // #5386: kvKey precisa casar com a allowlist `img-` do Worker (nunca
       // mais `weekly/{carouselKey}/{key}-4x5.jpg` — ver `poll-img-key-allowlist-weekly-5386.test.ts`).
-      assert.equal(result.url, "https://cdn.example.com/img-unknown-weekly-260815-highlights-260810-d1-62-4x5.jpg");
+      assert.equal(result.url, "https://cdn.example.com/img-unknown-weekly-260815-highlights-260810-d1-0de3376f-62-4x5.jpg");
       assert.equal(capturedInput.fontSize, 62);
       assert.equal(capturedInput.title, "Título do destaque");
       const cachePath = join(dataRoot, "weekly", "260815-highlights", "_internal", "06-news-cards.json");
       assert.ok(existsSync(cachePath));
       const cached = JSON.parse(readFileSync(cachePath, "utf8"));
-      assert.equal(cached["260810-d1-62"].url, result.url);
+      assert.equal(cached["260810-d1-0de3376f-62"].url, result.url);
     } finally {
       rmSync(dataRoot, { recursive: true, force: true });
     }

@@ -896,7 +896,7 @@ describe("main(): dispatch mockado", () => {
       assert.equal(parsed.carouselImageUrls.length, 4);
       assert.match(parsed.cover, /\/flat\/img-unknown-weekly-.*-clicked-cover-4x5\.jpg$/);
       assert.match(parsed.cta, /\/flat\/img-unknown-weekly-.*-clicked-cta-4x5\.jpg$/);
-      assert.match(parsed.items[0].imageUrl, /\/news\/img-unknown-weekly-271225-clicked-271220-d2-\d+-4x5\.jpg$/);
+      assert.match(parsed.items[0].imageUrl, /\/news\/img-unknown-weekly-271225-clicked-271220-d2-[0-9a-f]{8}-\d+-4x5\.jpg$/);
 
       assert.equal(existsSync(resolve(dataRoot, "weekly", saturdayStr, "06-weekly-published.json")), false);
     });
@@ -1037,8 +1037,8 @@ describe("main(): dispatch mockado", () => {
       // fontSize faz parte da chave/nome do arquivo (#5330 fleet review —
       // cache nunca serve tamanho desatualizado) — casa por padrão, não
       // valor exato, já que o tamanho depende da fórmula de wrap real.
-      assert.match(capturedBody.image_urls[1], /\/news\/img-unknown-weekly-271225-clicked-271220-d2-\d+-4x5\.jpg$/);
-      assert.match(capturedBody.image_urls[2], /\/news\/img-unknown-weekly-271225-clicked-271220-d1-\d+-4x5\.jpg$/);
+      assert.match(capturedBody.image_urls[1], /\/news\/img-unknown-weekly-271225-clicked-271220-d2-[0-9a-f]{8}-\d+-4x5\.jpg$/);
+      assert.match(capturedBody.image_urls[2], /\/news\/img-unknown-weekly-271225-clicked-271220-d1-[0-9a-f]{8}-\d+-4x5\.jpg$/);
       assert.match(capturedBody.image_urls[3], /\/flat\/img-unknown-weekly-.*-clicked-cta-4x5\.jpg$/);
       assert.equal(capturedBody.image_url, null);
 
@@ -1389,7 +1389,7 @@ describe("main(): dispatch mockado", () => {
       // título curto deste fixture (ficaria em TITLE_SIZE_MAX de verdade) —
       // se o override não tivesse efeito, a asserção abaixo falharia contra
       // o tamanho calculado de verdade, não contra 99.
-      assert.match(capturedBody.image_urls[1], /\/news\/img-unknown-weekly-271225-highlights-271220-d1-99-4x5\.jpg$/);
+      assert.match(capturedBody.image_urls[1], /\/news\/img-unknown-weekly-271225-highlights-271220-d1-[0-9a-f]{8}-99-4x5\.jpg$/);
     });
   });
 
@@ -1426,8 +1426,8 @@ describe("main(): dispatch mockado", () => {
       assert.equal(capturedBody.destaque, "weekly-highlights");
       assert.equal(capturedBody.image_urls.length, 4);
       assert.match(capturedBody.image_urls[0], /\/flat\/img-unknown-weekly-.*-highlights-cover-4x5\.jpg$/);
-      assert.match(capturedBody.image_urls[1], /\/news\/img-unknown-weekly-271225-highlights-271220-d1-\d+-4x5\.jpg$/);
-      assert.match(capturedBody.image_urls[2], /\/news\/img-unknown-weekly-271225-highlights-271221-d1-\d+-4x5\.jpg$/);
+      assert.match(capturedBody.image_urls[1], /\/news\/img-unknown-weekly-271225-highlights-271220-d1-[0-9a-f]{8}-\d+-4x5\.jpg$/);
+      assert.match(capturedBody.image_urls[2], /\/news\/img-unknown-weekly-271225-highlights-271221-d1-[0-9a-f]{8}-\d+-4x5\.jpg$/);
       assert.match(capturedBody.image_urls[3], /\/flat\/img-unknown-weekly-.*-highlights-cta-4x5\.jpg$/);
 
       // Agendado no PRÓPRIO sábado (dayOffset=0), não no domingo (dayOffset
@@ -1622,7 +1622,7 @@ describe("main(): dispatch mockado", () => {
       assert.match(capturedBody.text, /1\. Item de Radar vencedor[\s\S]*2\. D1 pouco clicado/);
       assert.equal(capturedBody.image_urls.length, 4);
       assert.equal(capturedBody.image_urls[1], "https://cdn.example.com/radar-card-gerado-sob-demanda.jpg");
-      assert.match(capturedBody.image_urls[2], /\/news\/img-unknown-weekly-271225-clicked-271220-d1-\d+-4x5\.jpg$/);
+      assert.match(capturedBody.image_urls[2], /\/news\/img-unknown-weekly-271225-clicked-271220-d1-[0-9a-f]{8}-\d+-4x5\.jpg$/);
       assert.equal(generatorCalls, 1, "gerador sob demanda deveria ser chamado exatamente 1x — nunca redundante pro D1, que já tinha card");
 
       const out = JSON.parse(readFileSync(resolve(dataRoot, "weekly", saturdayStr, "06-weekly-published.json"), "utf8"));
@@ -2568,7 +2568,7 @@ describe("main(): dispatch mockado", () => {
         { dataRoot, flatCardGenerator: fakeFlatCardGenerator, newsCardGenerator: fakeNewsCardGenerator },
       );
 
-      assert.match(capturedBody.image_urls[1], /\/news\/img-unknown-weekly-271225-highlights-271220-d1-62-4x5\.jpg$/);
+      assert.match(capturedBody.image_urls[1], /\/news\/img-unknown-weekly-271225-highlights-271220-d1-[0-9a-f]{8}-62-4x5\.jpg$/);
     });
 
     it("cards internos: título que NÃO cabe no piso fixo (62px) ABORTA o carrossel inteiro (status:failed pros 4 canais), reescrever é o fix indicado", async () => {

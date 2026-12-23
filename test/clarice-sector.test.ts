@@ -46,7 +46,7 @@ test("marcador delimitado: 'adv' dentro de palavra NÃO conta", () => {
   // Sem a delimitação, "advento"/"adverso"/"advindo" entrariam no segmento e
   // encheriam a lista de falso-positivo — o custo aqui é enviar para quem não
   // é do setor, num recorte cujo valor inteiro está na precisão.
-  assert.equal(isJuridicoEmail("advento@gmail.com"), false);
+  assert.equal(isJuridicoEmail("adventoficticio@example.com"), false);
   assert.equal(isJuridicoEmail("adverso.silva@gmail.com"), false);
   assert.equal(isJuridicoEmail("radvogado@gmail.com"), false); // não começa nem tem separador
   assert.equal(isJuridicoEmail("joao@advento.com.br"), false);

@@ -186,7 +186,7 @@ describe("overlay (cards de notícia do semanal, #14861)", () => {
       await resolveOrGenerateNewsCardUrl(dataRoot, "260815-highlights", { ...input, swipeIndicator: true }, generator);
       assert.deepEqual(seen, [undefined, true]); // 2 misses: o card com indicador não reusa o sem
       const cache = JSON.parse(readFileSync(join(dataRoot, "weekly", "260815-highlights", "_internal", "06-news-cards.json"), "utf8"));
-      assert.deepEqual(Object.keys(cache).sort(), ["260810-d1-62", "260810-d1-62-swipe"]);
+      assert.deepEqual(Object.keys(cache).sort().map((k) => k.replace(/-[0-9a-f]{8}-/, "-")), ["260810-d1-62", "260810-d1-62-swipe"]);
     } finally {
       rmSync(dataRoot, { recursive: true, force: true });
     }

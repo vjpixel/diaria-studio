@@ -16,7 +16,7 @@ import {
 } from "../scripts/lib/beehiiv-engagement-read.ts";
 
 const CANONICAL = {
-  subscriber_id: "7bfa5666-27a9-4b14-8d1d-2a461af241b6",
+  subscriber_id: "00000000-0000-4000-8000-000000000001",
   email: "leitor_um_teste@example.com",
   status: "opened",
   timestamp: "2025-09-09T12:00:33Z",
@@ -104,14 +104,14 @@ describe("classifyEngagementRecord — classe C (e-mail em subscriber_id, #7181)
 describe("classifyEngagementRecord — classe D (email: null, #7181)", () => {
   it("email ausente/null, subscriber_id não é e-mail → class no-email, has_email: false, record preservado", () => {
     const r = classifyEngagementRecord({
-      subscriber_id: "7bfa5666-27a9-4b14-8d1d-2a461af241b6",
+      subscriber_id: "00000000-0000-4000-8000-000000000001",
       email: null,
       status: "delivered",
       timestamp: "2026-01-01T00:00:00Z",
     });
     assert.equal(r.class, "no-email");
     assert.equal(r.has_email, false);
-    assert.equal(r.record?.subscriber_id, "7bfa5666-27a9-4b14-8d1d-2a461af241b6");
+    assert.equal(r.record?.subscriber_id, "00000000-0000-4000-8000-000000000001");
   });
 });
 
@@ -143,7 +143,7 @@ describe("readCanonicalEngagementRecords — separa usable de click-identity, co
     const clickRecord = { subscription_id: "sub_x", url: "https://x", url_hash: "1", clicked_at: "2026-01-01T00:00:00Z" };
     const stub = { subscriber_id: "s1" };
     const classC = { subscriber_id: "recuperavel@example.com", status: "opened" };
-    const classD = { subscriber_id: "7bfa5666", email: null, status: "delivered" };
+    const classD = { subscriber_id: "00000000", email: null, status: "delivered" };
     const malformed = { status: "delivered" };
     const result = readCanonicalEngagementRecords([CANONICAL, clickRecord, stub, classC, classD, malformed]);
 

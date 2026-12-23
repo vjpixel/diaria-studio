@@ -261,7 +261,7 @@
               // cadastro, com o e-mail já validado acima.
               try { window.dataLayer = window.dataLayer || []; window.dataLayer.push({ event: "signedUp", eventProps: { email: email, event_id: r.body.event_id } }); } catch (e) {}
               form.reset();
-              setStatus("Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
+              setStatus(r.body.confirm === false ? "Pronto! Sua assinatura já está valendo." : "Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
               // #6979 achado 4: mesmo tratamento de sucesso de /assinar —
               // desabilita E esconde os campos, não só o botão.
               var fields = form.querySelectorAll("input, button");

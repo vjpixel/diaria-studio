@@ -23,7 +23,7 @@
  *   #   ("cannot-verify" — nunca "ok" por omissão, regra #7776)
  */
 import { isMainModule } from "./lib/cli-args.ts";
-import { scanArmedUnitsNodeFloor, type SystemdUnitsNodeFloorReport } from "./lib/systemd-node-floor-guard.ts";
+import { ASK_BEFORE_RESTART, scanArmedUnitsNodeFloor, type SystemdUnitsNodeFloorReport } from "./lib/systemd-node-floor-guard.ts";
 
 /** Comando de reparo pronto pra colar — regenera os units a partir do
  * registro (agora com o guard de #7522 em `buildSystemdUnitFiles`, então só
@@ -63,6 +63,7 @@ export function formatReport(report: SystemdUnitsNodeFloorReport): string {
   if (report.verdict === "below-floor") {
     lines.push("");
     lines.push("Comando de reparo (a sessão com acesso ao 300 roda e confere, #16208; este guard não muta systemd):");
+    lines.push(ASK_BEFORE_RESTART);
     lines.push(REPAIR_COMMAND);
   }
   return lines.join("\n");
