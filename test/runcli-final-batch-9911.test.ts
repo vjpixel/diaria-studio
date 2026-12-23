@@ -27,7 +27,7 @@ import { CliExit } from "../scripts/lib/cli-exit.ts";
 import { verifyCohortList, mvOutputBase } from "../scripts/verify-emails-mv.ts";
 import { exitCodeFor } from "../scripts/studio/verify-remote-tunnel.ts";
 import { main as rampMain } from "../scripts/clarice-schedule-ramp.ts";
-import { waitForOAuthCode } from "../scripts/oauth-setup.ts";
+import { waitForCode } from "../scripts/lib/oauth-local-redirect.ts";
 
 /** #11243: pulado só no Windows (Neo); no CI Linux e no `300` roda normal. */
 const SKIP_WIN32 = process.platform === "win32" && "#11243: sinais POSIX; no Windows o SIGTERM vira TerminateProcess e o handler nunca roda";
@@ -216,12 +216,15 @@ describe("verify-emails-mv: Ctrl+C aborta os fetches pagos (#9911)", () => {
 });
 
 describe("oauth-setup: o callback libera os handles (#9911)", () => {
+  const OPTS = { authUrl: "https://x.invalid", state: "s", port: 0, path: "/oauth/callback", prompt: "p", log: () => {}, open: () => {} };
+
   it("resolve com o code e fecha o servidor", async () => {
     let port = 0;
-    const p = waitForOAuthCode(0, {
+    const p = waitForCode({
+      ...OPTS,
       onListening: (pt) => {
         port = pt;
-        void fetch(`http://127.0.0.1:${pt}/oauth/callback?code=abc123`).then((r) => r.text());
+        void fetch(`http://127.0.0.1:${pt}/oauth/callback?code=abc123&state=s`).then((r) => r.text());
       },
     });
     assert.equal(await p, "abc123");
@@ -232,14 +235,14 @@ describe("oauth-setup: o callback libera os handles (#9911)", () => {
   it("processo que só espera o callback termina sozinho (sem timer de 5 min nem socket pendurado)", () => {
     const dir = mkdtempSync(join(tmpdir(), "oauth-9911-"));
     try {
-      const mod = pathToFileURL(resolve(ROOT, "scripts/oauth-setup.ts")).href;
+      const mod = pathToFileURL(resolve(ROOT, "scripts/lib/oauth-local-redirect.ts")).href;
       const fixture = join(dir, "wait.ts");
       writeFileSync(
         fixture,
         `import { request } from "node:http";\n` +
-          `import { waitForOAuthCode } from ${JSON.stringify(mod)};\n` +
+          `import { waitForCode } from ${JSON.stringify(mod)};\n` +
           `const q = process.argv[2];\n` +
-          `waitForOAuthCode(0, { onListening: (p) => { request("http://127.0.0.1:" + p + "/oauth/callback?" + q, (r) => r.resume()).end(); } })\n` +
+          `waitForCode({ authUrl: "https://x.invalid", state: "s", port: 0, path: "/oauth/callback", prompt: "p", log: () => {}, open: () => {}, onListening: (p) => { request("http://127.0.0.1:" + p + "/oauth/callback?state=s&" + q, (r) => r.resume()).end(); } })\n` +
           `  .then((c) => { process.exitCode = c === "ok" ? 0 : 3; }, () => { process.exitCode = 4; });\n`,
       );
       for (const [query, code] of [["code=ok", 0], ["error=access_denied", 4]] as const) {

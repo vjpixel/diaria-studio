@@ -443,7 +443,7 @@ describe("buildAnunciosPage (#15349)", () => {
   it("sessão sem data/ renderiza 'sem dados' e nunca coleta, nem com fresh", async () => {
     const html = await buildAnunciosPage({ rootDir: root, fresh: true, fontes: nuncaChamar });
     assert.match(html, /id="anuncios-nodata"/);
-    assert.match(html, /window\.STUDIO_PAGE = "anuncios";/);
+    assert.match(html, /data-studio-page="anuncios"/);
     assert.match(html, /id="app-nav"/);
     assert.ok(!existsSync(join(root, "data")));
   });

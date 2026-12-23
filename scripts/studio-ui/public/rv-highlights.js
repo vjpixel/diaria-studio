@@ -20,6 +20,7 @@
 // Módulo independente (mesma convenção de import isolado do #3559/#6447
 // Fatia 1) — só depende do DOM estático declarado em revisao.html.
 
+import { studioFetch } from "./studio-fetch.js";
 import { SAVE_CONFLICT_CONFIRM_MESSAGE } from "./revisao-guards.js";
 import {
   isTitleTooLong,
@@ -224,7 +225,7 @@ async function saveCard(state, statusEl, saveBtn) {
 
   let res;
   try {
-    res = await fetch(`/api/editions/${encodeURIComponent(aammdd)}/review/reviewed/highlights/${state.n}`, {
+    res = await studioFetch(`/api/editions/${encodeURIComponent(aammdd)}/review/reviewed/highlights/${state.n}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -283,7 +284,7 @@ async function saveCardForce(state, statusEl, saveBtn, payload) {
   statusEl.textContent = "Sobrescrevendo…";
   let res;
   try {
-    res = await fetch(`/api/editions/${encodeURIComponent(aammdd)}/review/reviewed/highlights/${state.n}`, {
+    res = await studioFetch(`/api/editions/${encodeURIComponent(aammdd)}/review/reviewed/highlights/${state.n}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...payload, force: true }),

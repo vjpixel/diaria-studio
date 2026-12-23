@@ -47,7 +47,7 @@
  * via `scripts/lib/shared/{design-tokens,curadoria-page,seo-meta}.ts` —
  * mesmo padrão de `cursos.diar.ia.br`/`livros.diar.ia.br` (#3698).
  */
-import type { SitemapEntry } from "../../../scripts/lib/fetch-sitemap.ts";
+import type { SitemapEntry } from "../../../scripts/lib/sitemap-parse.ts";
 import { FONTS } from "../../../scripts/lib/shared/design-tokens.ts";
 import {
   renderCuradoriaRootStyles,

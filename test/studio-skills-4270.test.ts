@@ -344,7 +344,7 @@ describe("#4270 — contrato HTTP (/skills e /api/skills)", () => {
     const res = await fetch(new URL("/skills", server.url));
     assert.equal(res.status, 200);
     const body = await res.text();
-    assert.ok(body.includes('window.STUDIO_PAGE = "skills";'));
+    assert.ok(body.includes('data-studio-page="skills"'));
     assert.ok(body.includes('src="/skills.js"'));
   });
 

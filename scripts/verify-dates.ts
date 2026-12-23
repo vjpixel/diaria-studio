@@ -31,6 +31,7 @@ import type { VerifyDateOptions } from "./lib/verify-options.ts";
 import { extractDateFromBody, normalizeDate } from "./lib/extract-date.ts"; // #1554 P2
 import { isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
+import { safeFetch, readTextCapped } from "./lib/safe-fetch.ts"; // #16379, #16380
 
 const DEFAULT_ARXIV_MARGIN_MONTHS = 1;
 
@@ -124,10 +125,9 @@ async function extractPublishedDate(
     try {
       // Usamos `fetch` (undici global) em vez de `undici.request` para seguir
       // redirects automaticamente (303/301/302 são comuns em nature.com etc).
-      const res = await fetch(url, {
+      const res = await safeFetch(url, {
         method: "GET",
         signal: ctrl.signal,
-        redirect: "follow",
         headers: {
           "user-agent": BROWSER_UA,
           accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -145,7 +145,7 @@ async function extractPublishedDate(
         return { date: null, note: `HTTP ${res.status}`, cacheHit };
       }
 
-      body = await res.text();
+      body = await readTextCapped(res);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
       return { date: null, note: msg, cacheHit };

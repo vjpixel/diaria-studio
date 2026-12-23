@@ -34,6 +34,8 @@ import { sanitizeDescriptionBoilerplate } from "./lib/sanitize-description-boile
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { shouldDiscardSummary } from "./lib/summary-matches-title.ts"; // #8594
 import { logEvent } from "./lib/run-log.ts";
+import { safeDispatcher, validateUrl, readUndiciTextCapped } from "./lib/safe-fetch.ts"; // #16379, #16380
+import { matchElement, matchTagAttr, tagSegments, MAX_META_CHARS } from "./lib/html-linear.ts"; // #16380
 import { isAmbiguousRedirectStubTitle, isRedirectStubTitle } from "./lib/placeholder-title-guard.ts"; // #10843, #10908
 
 // ---------------------------------------------------------------------------
@@ -172,28 +174,17 @@ function decodeHtmlEntities(input: string): string {
 function extractMetaContent(html: string, name: string, attr: "name" | "property"): string | null {
   // Match content quoted with " or ', and match the same quote on both sides
   // so apostrophes inside double-quoted values aren't treated as boundaries.
-  const variants = [
-    new RegExp(
-      `<meta[^>]+${attr}=["']${name}["'][^>]+content="([^"]*)"`,
-      "i",
-    ),
-    new RegExp(
-      `<meta[^>]+${attr}=["']${name}["'][^>]+content='([^']*)'`,
-      "i",
-    ),
-    new RegExp(
-      `<meta[^>]+content="([^"]*)"[^>]+${attr}=["']${name}["']`,
-      "i",
-    ),
-    new RegExp(
-      `<meta[^>]+content='([^']*)'[^>]+${attr}=["']${name}["']`,
-      "i",
-    ),
-  ];
-  for (const re of variants) {
-    const m = html.match(re);
-    if (m) {
-      const cleaned = decodeHtmlEntities(m[1]).trim();
+  const key = new RegExp(`${attr}=["']${name}["']`, "gi");
+  const variants = [false, true].flatMap((valueFirst) =>
+    [
+      { value: /content="/gi, stop: /"/ },
+      { value: /content='/gi, stop: /'/ },
+    ].map((v) => ({ tag: /<meta/gi, key, ...v, valueFirst, allowEmpty: true })),
+  );
+  for (const spec of variants) {
+    const value = matchTagAttr(html, spec);
+    if (value !== null) {
+      const cleaned = decodeHtmlEntities(value).trim();
       if (cleaned.length > 0) return cleaned;
     }
   }
@@ -201,10 +192,10 @@ function extractMetaContent(html: string, name: string, attr: "name" | "property
 }
 
 function extractTitleTag(html: string): string | null {
-  const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  if (!m) return null;
+  const inner = matchElement(html, /<title/gi, /<\/title>/gi);
+  if (inner === null) return null;
   // Collapse whitespace; many sites pad <title> with newlines.
-  const cleaned = decodeHtmlEntities(m[1]).replace(/\s+/g, " ").trim();
+  const cleaned = decodeHtmlEntities(inner).replace(/\s+/g, " ").trim();
   return cleaned.length > 0 ? cleaned : null;
 }
 
@@ -246,13 +237,22 @@ export function isRedirectStubHtmlForArticle(html: string, article: InboxArticle
 export const META_REFRESH_MAX_DELAY_S = 10;
 
 export function extractMetaRefreshUrl(html: string, baseUrl: string): string | null {
-  const tag = html.match(/<meta[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/i)?.[0];
+  let tag: string | undefined;
+  for (const { start, gt } of tagSegments(html, /<meta/gi)) {
+    if (gt === -1) break;
+    const candidate = html.slice(start, gt + 1);
+    if (/http-equiv\s*=\s*["']?refresh/i.test(candidate)) {
+      tag = candidate;
+      break;
+    }
+  }
   if (!tag) return null;
   const content =
     tag.match(/content\s*=\s*"([^"]*)"/i)?.[1] ??
     tag.match(/content\s*=\s*'([^']*)'/i)?.[1] ??
     tag.match(/content\s*=\s*([^\s>]+)/i)?.[1];
-  if (!content) return null;
+  // Teto: a regex abaixo retrocede em espaço longo, e refresh real é curto.
+  if (!content || content.length > 4096) return null;
   const m = decodeHtmlEntities(content).match(
     /^\s*(\d+(?:\.\d+)?)\s*[;,]\s*(?:url\s*=\s*)?["']?([^"']+?)["']?\s*$/i,
   );
@@ -281,7 +281,7 @@ export function extractMetadata(html: string): PageMetadata {
     extractMetaContent(html, "twitter:description", "name") ??
     extractMetaContent(html, "description", "name");
 
-  return { title, summary };
+  return { title: title?.slice(0, MAX_META_CHARS) ?? null, summary: summary?.slice(0, MAX_META_CHARS) ?? null };
 }
 
 /**
@@ -382,8 +382,10 @@ export async function fetchHtml(
   try {
     let current = url;
     for (let hop = 0; hop <= maxRedirects; hop++) {
+      if (validateUrl(current) !== null) return null; // #16379: cada salto, inclusive meta refresh
       const res = await request(current, {
         method: "GET",
+        dispatcher: safeDispatcher,
         signal: ctrl.signal,
         headers: { "user-agent": userAgent, accept: "text/html,*/*" },
       });
@@ -403,7 +405,7 @@ export async function fetchHtml(
         await res.body.dump().catch(() => {});
         return null;
       }
-      const body = await res.body.text();
+      const body = await readUndiciTextCapped(res.body);
       // #10843 (C): página 200 que só redireciona via meta refresh (ex:
       // "Redirecting..." do blog.google). Só segue quando a página não tem
       // título utilizável — artigo real com refresh periódico fica como está.
