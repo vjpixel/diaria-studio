@@ -12,6 +12,11 @@
  */
 
 import { decodeTextEntities } from "./decode-text-entities.ts"; // #14680
+import { matchTagAttrEitherOrder, matchTextElement, MAX_META_CHARS } from "./html-linear.ts"; // #16380
+import { safeFetch, readTextCapped } from "./safe-fetch.ts"; // #16379
+
+const meta = (body: string, key: RegExp) =>
+  matchTagAttrEitherOrder(body, { tag: /<meta/gi, key, value: /content=["']/gi });
 
 export interface OgMetadata {
   title: string | null;
@@ -30,28 +35,18 @@ export function extractOgFromBody(body: string): OgMetadata {
   try {
     // og:title primeiro, <title> como fallback
     const ogTitle =
-      body.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1] ??
-      body.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i)?.[1] ??
-      body.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1] ??
-      null;
+      meta(body, /property=["']og:title["']/gi) ?? matchTextElement(body, /<title/gi, "</title>");
 
     // og:description primeiro, <meta name="description"> como fallback
     const ogDescription =
-      body.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i)?.[1] ??
-      body.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:description["']/i)?.[1] ??
-      body.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i)?.[1] ??
-      body.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i)?.[1] ??
-      null;
+      meta(body, /property=["']og:description["']/gi) ?? meta(body, /name=["']description["']/gi);
 
     // og:article:published_time (mais comum em editorial sites)
-    const publishedTime =
-      body.match(/<meta[^>]+property=["']article:published_time["'][^>]+content=["']([^"']+)["']/i)?.[1] ??
-      body.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']article:published_time["']/i)?.[1] ??
-      null;
+    const publishedTime = meta(body, /property=["']article:published_time["']/gi);
 
     return {
-      title: ogTitle ? decodeEntities(ogTitle.trim()) : null,
-      description: ogDescription ? decodeEntities(ogDescription.trim()) : null,
+      title: ogTitle ? decodeEntities(ogTitle.trim().slice(0, MAX_META_CHARS)) : null,
+      description: ogDescription ? decodeEntities(ogDescription.trim().slice(0, MAX_META_CHARS)) : null,
       publishedTime: publishedTime ? publishedTime.trim() : null,
     };
   } catch {
@@ -87,19 +82,25 @@ export async function fetchOgMetadata(
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
 
   try {
-    const res = await fetchFn(url, {
-      method: "GET",
-      signal: ctrl.signal,
-      redirect: "follow",
-      headers: {
-        "user-agent": BROWSER_UA,
-        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "accept-language": "pt-BR,pt;q=0.9,en;q=0.8",
+    const res = await safeFetch(
+      url,
+      {
+        method: "GET",
+        signal: ctrl.signal,
+        headers: {
+          "user-agent": BROWSER_UA,
+          accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "accept-language": "pt-BR,pt;q=0.9,en;q=0.8",
+        },
       },
-    });
+      { fetchImpl: fetchFn },
+    );
 
-    if (res.status >= 400) return null;
-    const body = await res.text();
+    if (res.status >= 400) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
+    const body = await readTextCapped(res);
     return extractOgFromBody(body);
   } catch {
     return null;
