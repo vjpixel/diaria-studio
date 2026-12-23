@@ -60,7 +60,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
   esperado: HTTP 200 com lista de modelos.
 - **Downtime esperado:** ~30 segundos.
 - **Cadência sugerida:** a cada 90 dias ou se houver suspeita de vazamento.
-- **Fallback temporário:** alternar `platform.config.json > image_generator` para `"cloudflare"` enquanto rotaciona (requer `CLOUDFLARE_*` configurados).
+- **Fallback temporário:** nenhum ajuste de imagem é necessário: a geração de imagens não usa esta key (ver `docs/antigravity-image.md`).
 
 ### Google OAuth (`data/.credentials.json`)
 
@@ -143,10 +143,10 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 
 ### `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN`
 
-- **Para que serve:** alternativa gratuita ao Codex/Gemini pra geração de imagens (Stage 3) quando `platform.config.json > image_generator = "cloudflare"`.
+- **Para que serve:** acesso à API da Cloudflare em scripts manuais (`redate-edition.ts`, `d1-locks-setup.ts`) e em `cloudflare-image.js`, que só roda à mão com `--allow-paid-api`. Não entra na geração de imagens da pipeline (#16277).
 - **Onde gerar:**
   - Account ID: visível em qualquer URL `dash.cloudflare.com/{account_id}/...`.
-  - Token: [Cloudflare → My Profile → API Tokens](https://dash.cloudflare.com/profile/api-tokens) → "Create Token" com scope **Workers AI**.
+  - Token: [Cloudflare → My Profile → API Tokens](https://dash.cloudflare.com/profile/api-tokens) → "Create Token" com o scope do uso (**Workers KV Storage** para `redate-edition.ts`, **D1 Edit** para `d1-locks-setup.ts`, **Workers AI** só para o `cloudflare-image.js` manual).
 - **Onde atualizar:** `.env` local.
 - **Como testar:**
   ```bash
@@ -171,7 +171,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
   ```
   esperado: `"success": true` e `result.id` começando com `2f71911b`. O secret do GitHub não pode ser lido de volta: para conferir o do CI, rodar o mesmo `curl` num step temporário de workflow (imprime só o `result.id`) ou regravar o secret com o valor do `.env` (`gh secret set CLOUDFLARE_WORKERS_TOKEN`).
 - **Onde atualizar ao rotacionar:** Doppler (e `npm run sync-env` em cada máquina) **e** `gh secret set CLOUDFLARE_WORKERS_TOKEN` no repo. Atualizar só um dos dois é a divergência do incidente acima.
-- **Não confundir com `CLOUDFLARE_API_TOKEN`** (seção acima): aquele é o token de Workers AI da geração de imagens, outro token.
+- **Não confundir com `CLOUDFLARE_API_TOKEN`** (seção acima): aquele é o token dos scripts manuais, outro token.
 
 ### Beehiiv MCP OAuth
 
@@ -213,7 +213,7 @@ Tabela de mapeamento erro → credencial:
 | `Gmail API error (401)` ou `reason: "auth_expired"` no inbox drain | Google OAuth refresh_token | `npx tsx scripts/check-google-token.ts`; re-rodar `oauth-setup.ts` |
 | `reason: "local_error"` (legado `gmail_mcp_error`) no inbox drain | Nenhuma — falha local (config, gravação de `data/inbox.md`/cursor) | Ler o campo `error` e corrigir a causa local |
 | Erro de auth em `mcp__claude_ai_Gmail__*` (`review-test-email`) | Gmail MCP | Re-conectar em claude.ai |
-| `PERMISSION_DENIED` em image gen | Gemini API key | Rotação seção Gemini |
+| `codex-image.js` ou `antigravity-image.js` falha no Stage 3 | Login do Codex ou do `agy` | `codex login`, ou refazer o login do `agy` (`docs/codex-image-setup.md`, `docs/antigravity-image.md`) |
 | `Authentication error` em Cloudflare | `CLOUDFLARE_API_TOKEN` | Rotação seção CF |
 | Clarice retorna 401/403 | `CLARICE_API_KEY` | Rotação seção Clarice |
 | `/diaria-atualiza-audiencia` falha auth | Beehiiv MCP | Re-conectar em claude.ai |
@@ -225,9 +225,10 @@ Tabela de mapeamento erro → credencial:
 |---|---|---|
 | Facebook Page token | Posts FB não saem da janela ideal de horário | Editor publica manual via Meta Business Suite (texto + imagem `04-d{N}.jpg`) |
 | Google OAuth | Drive sync para; revisão pelo celular não funciona; inbox editorial não drena (`auth_expired`) | Continuar a edição sem sync; revisar no terminal |
-| Login Codex expirado | Imagens caem no fallback (`codex.fallback`, Gemini) — legenda reflete o gerador efetivo (#9095) | `codex login` na máquina; se o Gemini também falhar, setar `image_generator: "cloudflare"` |
-| Gemini API key | Fallback do Codex e tradução do É IA? falham (imagens só quebram se o Codex também cair) | Rotacionar; ou `codex.fallback: "cloudflare"` (se CF estiver válido) |
-| Cloudflare token | Idem (se Gemini também falhou) | Reusar imagens de outra edição como placeholder |
+| Login Codex expirado | Destaques 2:1 caem no `agy` (`codex.fallback`) e a legenda reflete o gerador efetivo (#9095); o card 4:5 não tem reserva e o Stage 3 para com erro | `codex login` na máquina e re-rodar o Stage 3 |
+| Login do `agy` expirado | É IA? cai no Codex (`antigravity.fallback`); o 2:1 fica sem reserva | Refazer o login do `agy` (`docs/antigravity-image.md`) |
+| Gemini API key | Tradução do É IA? e embeddings do topic-cluster falham; nenhuma imagem depende dela | Rotacionar |
+| Cloudflare API token | Scripts manuais (`redate-edition.ts`, `d1-locks-setup.ts`) falham; nenhuma imagem depende dele | Rotacionar |
 | Clarice | Stage 2 trava no diff | Pular revisão Clarice e seguir com texto bruto do writer |
 | Beehiiv MCP | Dedup base não atualiza | Aceitar risco de repetir 1-2 links da última edição (ou aguardar) |
 | Gmail MCP | `review-test-email` não lê o e-mail de teste | Editor confere o e-mail de teste à mão na parada de agendamento (Etapa 6) |

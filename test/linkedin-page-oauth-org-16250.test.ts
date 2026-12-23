@@ -1,4 +1,16 @@
-/** #16250 — sem --org, a página vem do LINKEDIN_AUTHOR_URN configurado; sem os dois, avisa antes do navegador. */
+/**
+ * #16250 — sem --org, a página vem do LINKEDIN_AUTHOR_URN configurado; sem os dois, avisa antes do navegador.
+ *
+ * Formato das respostas simuladas, na doc oficial (consultada em 2026-12-23):
+ * - token: `access_token`, `expires_in`, `scope` ("URL-encoded, space-delimited");
+ *   https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow
+ * - `refresh_token`/`refresh_token_expires_in` só vêm se o app tem refresh
+ *   programático habilitado (parceiros MDP);
+ *   https://learn.microsoft.com/en-us/linkedin/shared/authentication/programmatic-refresh-tokens
+ * - `organizationAcls`: a página vem em `elements[].organization` ou em
+ *   `elements[].organizationTarget` (a doc usa os dois);
+ *   https://learn.microsoft.com/en-us/linkedin/marketing/community-management/organizations/organization-access-control-by-role
+ */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
@@ -9,7 +21,7 @@ import { pickOrgUrn, preConsentOrgWarning } from "../scripts/lib/linkedin-page-o
 const A = "urn:li:organization:1";
 const B = "urn:li:organization:2";
 
-async function run(env: Record<string, string>, argv: string[] = []) {
+async function run(env: Record<string, string>, argv: string[] = [], field = "organization", scope = "w_organization_social") {
   const events: string[] = [];
   let saved: Record<string, string> | null = null;
   const code = await main({
@@ -20,8 +32,8 @@ async function run(env: Record<string, string>, argv: string[] = []) {
       new Response(
         JSON.stringify(
           String(url).includes("organizationAcls")
-            ? { elements: [{ organization: A }, { organization: B }] }
-            : { access_token: "AT", expires_in: 5184000, scope: "w_organization_social" },
+            ? { elements: [{ [field]: A }, { [field]: B }] }
+            : { access_token: "AT", expires_in: 5184000, scope },
         ),
         { status: 200 },
       ),
@@ -54,6 +66,17 @@ describe("conta com 2 páginas (#16250)", () => {
     const r = await run({ LINKEDIN_AUTHOR_URN: "urn:li:organization:9" });
     assert.equal(r.code, 1);
     assert.equal(r.saved, null);
+  });
+
+  it("#16337: página em `organizationTarget` é reconhecida", async () => {
+    const r = await run({ LINKEDIN_AUTHOR_URN: B }, [], "organizationTarget");
+    assert.equal(r.code, 0);
+    assert.equal(r.saved?.LINKEDIN_AUTHOR_URN, B);
+  });
+
+  it("#16337: `scope` URL-encoded, como a doc descreve, não recusa o token", async () => {
+    const r = await run({ LINKEDIN_AUTHOR_URN: B }, [], "organization", "r_organization_social%20w_organization_social");
+    assert.equal(r.code, 0);
   });
 
   it("--org vence o URN configurado", async () => {

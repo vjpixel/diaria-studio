@@ -7,7 +7,7 @@ Pipeline Claude Code fim-a-fim para produção da newsletter **[diar.ia.br](http
 - **Runtime**: [Claude Code](https://claude.com/claude-code) CLI como orquestrador.
 - **Linguagem**: TypeScript + Node 22.18 ou superior (recomendado: a versão do `.nvmrc`, a mesma da CI).
 - **MCPs**: Clarice (revisão de PT-BR), Gmail (inbox editorial e e-mail de teste), Claude in Chrome (publicação web), Google Ads e Doppler (opcionais). A Beehiiv é só arquivo histórico desde o #11225: a conta segue com posts, site, estatísticas e assinantes arquivados, mas não envia e o pipeline não depende dela.
-- **APIs**: Kit v4 (newsletter; o conector MCP do Kit não é usado, #15273), Brevo (edição diária para reativação e digest mensal), Google Gemini (imagens), Facebook Graph, Buffer (X e TikTok), YouTube (vídeos) e Google Drive (digest mensal e vídeo bruto).
+- **APIs**: Kit v4 (newsletter; o conector MCP do Kit não é usado, #15273), Brevo (edição diária para reativação e digest mensal), Google Gemini (tradução e embeddings; imagens saem por assinatura, via Codex CLI e `agy`), Facebook Graph, Buffer (X e TikTok), YouTube (vídeos) e Google Drive (digest mensal e vídeo bruto).
 - **Cloudflare Workers**: site, páginas públicas, votação do "É IA?", fila de agendamento social e dashboards (ver [Workers](#workers)).
 - **CI**: GitHub Actions com typecheck, testes (em 4 shards) e smoke; cada Worker tem seu workflow de deploy.
 
@@ -92,7 +92,7 @@ Etapa 2  Escrita      writer-destaque ×3 || social-writer || social-curto
                       → merge → writer-pool → humanizador ×2 → Clarice ×2
                       → 02-reviewed.md + 03-social.md [gate]
 
-Etapa 3  Imagens      É IA? + imagem por destaque (Gemini por padrão) + carrosséis
+Etapa 3  Imagens      É IA? + imagem por destaque (Codex e `agy`) + carrosséis
                       → 01-eia.md + 04-d{1,2,3}-2x1.jpg + cards 4x5 [gate]
 
 Etapa 4  Revisão      pré-render (HTML + upload de imagens + close-poll) → checagem de fatos
