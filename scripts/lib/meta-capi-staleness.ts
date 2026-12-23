@@ -1,47 +1,47 @@
 /**
  * scripts/lib/meta-capi-staleness.ts (#7776, follow-up do #5504)
  *
- * Lógica PURA + I/O de rede injetável do alarme periódico que compara
- * `server_last_fired_time` do dataset (pixel) da Meta contra `now` —
- * fecha o gap descrito na issue: `META_CAPI_ACCESS_TOKEN` nunca foi setado
- * em nenhum dos 3 workers que chamam `sendCompleteRegistrationEvent`
- * (`scripts/lib/shared/meta-capi.ts`), e nada no projeto observava isso —
- * o fail-soft funcionou exatamente como escrito, mas sem detecção.
+ * Lógica PURA + I/O de rede injetável do alarme periódico que confere se a
+ * Meta Conversions API segue entregando eventos de servidor ao dataset
+ * (pixel). A CAPI é fail-soft por design (`scripts/lib/shared/meta-capi.ts`),
+ * então sem este alarme nada no projeto enxerga um envio parado.
  *
- * ## Duas checagens independentes, mesma unidade
+ * ## Fonte da leitura (#16625)
  *
- * 1. **Leitura do dataset** (`fetchDatasetServerLastFiredTime`) — GET
- *    `{dataset_id}?fields=server_last_fired_time` no Graph API, mesmo
- *    campo que `ads_get_dataset_details` (MCP) expôs ao vivo na issue
- *    (`"1969-12-31T16:00:00-0800"` = epoch 0 = nunca disparou). Usa o
- *    MESMO `META_CAPI_ACCESS_TOKEN` do `.env` local que
- *    `scripts/meta-capi-batch-send.ts` já lê via `process.env` — um
- *    system user com acesso ao dataset tipicamente também pode LER as
- *    stats dele (não é uma 2ª credencial nova).
- * 2. **Staleness pura** (`computeCapiStaleness`) — decide se o timestamp
- *    lido conta como "parado" — sem tocar rede, testável com qualquer
- *    string/epoch injetado.
+ * `GET {dataset_id}/stats?aggregation=event&event_source=SERVER_ONLY`. O campo
+ * usado antes (`server_last_fired_time`) não consta da referência do AdsPixel.
+ * Referências conferidas em 23/12/2026:
+ *   - https://developers.facebook.com/docs/marketing-api/reference/ads-pixel/stats/
+ *     (`event_source` = `SERVER_ONLY`, `start_time`/`end_time`, dados de até
+ *     7 dias, erros 100/190/200/368/80004);
+ *   - https://developers.facebook.com/docs/marketing-api/reference/ads-pixel-stats-result/
+ *     (linha `{aggregation, start_time, data}`, `start_time` = início da hora);
+ *   - SDK oficial, `adobjects/adspixelstats.py` (item de `data`: `value`,
+ *     `count`).
+ * A documentação não traz exemplo de resposta: o formato não foi conferido
+ * numa resposta real. Formato fora do esperado vira `cannot-verify`.
  *
- * ## Fail-soft do PRÓPRIO alarme (obrigatório, mesmo padrão dos demais
- * alarmes do repo — `context/overnight-dispatch-rules.md`)
+ * O "último evento de servidor" é o maior `start_time` com `count > 0`
+ * (precisão de hora). Como a borda só cobre 7 dias, lista vazia NÃO prova que
+ * nunca houve disparo: é `cannot-verify`, nunca `stale`.
  *
- * Sem `META_CAPI_ACCESS_TOKEN` no `.env` local, sem rede, ou resposta HTTP
- * não-2xx da Meta: o alarme conclui "não dá pra verificar agora" e SAI
- * LIMPO — nunca produz um alarme falso a partir de uma leitura que ele não
- * conseguiu fazer. Isso é DIFERENTE do achado que este alarme detecta (CAPI
- * configurada mas sem disparar) — a distinção fica em
- * `MetaCapiStalenessVerdict` (`"cannot-verify"` vs. `"stale"`/`"ok"`).
+ * ## Fail-soft do PRÓPRIO alarme
+ *
+ * Leitura que não aconteceu nunca vira alarme de envio parado. Ela é contada
+ * à parte: `CANNOT_VERIFY_ALARM_THRESHOLD` execuções seguidas abrem issue
+ * própria (#16625, `scripts/meta-capi-staleness-alarm.ts`).
  *
  * @module
  */
 
 import { META_ADS_GRAPH_VERSION } from "./shared/meta-graph.ts"; // #14124
 
-/** Dias sem `server_last_fired_time` avançar antes de considerar "parado".
- * O uso normal (dezenas de cadastros/dia, confirmado ao vivo na issue via
- * `last_fired_time` do pixel client-side) faz este threshold generoso —
- * mesmo um dia fraco de cadastros não deveria cruzar 2 dias parado. */
+/** Dias sem evento de servidor antes de considerar "parado". O uso normal
+ * (dezenas de cadastros/dia) faz este threshold generoso. */
 export const DEFAULT_CAPI_STALENESS_THRESHOLD_DAYS = 2;
+
+/** Execuções seguidas sem conseguir verificar que abrem issue (#16625). */
+export const CANNOT_VERIFY_ALARM_THRESHOLD = 3;
 
 // ---------------------------------------------------------------------------
 // Staleness pura
@@ -49,37 +49,105 @@ export const DEFAULT_CAPI_STALENESS_THRESHOLD_DAYS = 2;
 
 export interface CapiStalenessCheck {
   isStale: boolean;
-  /** `true` quando o dataset nunca disparou um evento server-side —
-   * `serverLastFiredTime` ausente, ou epoch 0 (o valor "nunca disparou" que
-   * a Meta devolve — `"1969-12-31T16:00:00-0800"` na issue, `getTime() ===
-   * 0` em qualquer timezone). */
-  neverFired: boolean;
-  /** `null` quando `neverFired` — não há "dias desde" um disparo que nunca
-   * aconteceu. */
-  daysSinceLastFired: number | null;
+  daysSinceLastFired: number;
 }
 
 /**
- * Avalia se `serverLastFiredTime` (valor cru devolvido pelo Graph API, ou
- * `null` se a leitura falhou/o campo veio ausente) está STALE em relação a
- * `now`, com o threshold em dias.
+ * Avalia se o último evento de servidor está STALE em relação a `now`.
  *
  * @pure
  */
 export function computeCapiStaleness(
-  serverLastFiredTime: string | null,
+  serverLastFiredTime: string,
   now: Date,
   thresholdDays: number = DEFAULT_CAPI_STALENESS_THRESHOLD_DAYS,
 ): CapiStalenessCheck {
-  if (!serverLastFiredTime) {
-    return { isStale: true, neverFired: true, daysSinceLastFired: null };
+  const daysSinceLastFired = Math.floor((now.getTime() - new Date(serverLastFiredTime).getTime()) / 86_400_000);
+  return { isStale: daysSinceLastFired > thresholdDays, daysSinceLastFired };
+}
+
+// ---------------------------------------------------------------------------
+// Token e motivo de falha
+// ---------------------------------------------------------------------------
+
+/** #16625 — token só de leitura em variável própria; o de envio é a
+ * alternativa quando a nova está ausente ou vazia. */
+export function resolveCapiReadToken(env: Record<string, string | undefined>): string | undefined {
+  return env.META_CAPI_READ_TOKEN?.trim() || env.META_CAPI_ACCESS_TOKEN?.trim() || undefined;
+}
+
+export type CannotVerifyReason = "not_configured" | "meta_error" | "network_error" | "no_data" | "unexpected_response";
+
+/** `transient` passa sozinha; `permanent` exige mexer em permissão/token;
+ * `inconclusive` = a Meta respondeu 200 sem nada que permita concluir. */
+export type CannotVerifyClass = "transient" | "permanent" | "inconclusive";
+
+export interface MetaErrorDetail {
+  status?: number;
+  code?: number;
+  subcode?: number;
+  /** Já sanitizada (`sanitizeMetaMessage`). */
+  message?: string;
+}
+
+/** Códigos de falha passageira da Graph API (indisponibilidade e limite de
+ * uso): https://developers.facebook.com/docs/graph-api/guides/error-handling/
+ * (1, 2, 4, 17, 341, 368) e a referência do `/stats` (80004); 32 e 613 são os
+ * demais limites de uso da Graph API. */
+const TRANSIENT_META_CODES = new Set([1, 2, 4, 17, 32, 341, 368, 613, 80004]);
+
+export function classifyCannotVerify(reason: CannotVerifyReason, detail: MetaErrorDetail = {}): CannotVerifyClass {
+  if (reason === "network_error") return "transient";
+  if (reason === "no_data" || reason === "unexpected_response") return "inconclusive";
+  if (reason === "not_configured") return "permanent";
+  if (detail.code !== undefined && TRANSIENT_META_CODES.has(detail.code)) return "transient";
+  if (detail.status !== undefined && (detail.status >= 500 || detail.status === 429)) return "transient";
+  return "permanent";
+}
+
+/** A mensagem vai para log e para issue em repositório PÚBLICO: tira token,
+ * URL, e-mail, ids longos, menções e quebras de linha. */
+export function sanitizeMetaMessage(raw: string, token?: string): string {
+  let out = raw;
+  if (token) out = out.split(token).join("[token]");
+  return out
+    .replace(/https?:\/\/\S+/gi, "[url]")
+    .replace(/\b(access_token|input_token)=[^\s&"']+/gi, "$1=[token]")
+    .replace(/\bEA[A-Za-z0-9_-]{20,}/g, "[token]")
+    .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, "[email]")
+    .replace(/\d{9,}/g, "[id]")
+    .replace(/[`@<>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+}
+
+/** Uma linha com motivo, HTTP, código e mensagem da Meta. */
+export function describeCannotVerify(reason: CannotVerifyReason, detail: MetaErrorDetail = {}): string {
+  const parts: string[] = [reason];
+  if (detail.status !== undefined) parts.push(`HTTP ${detail.status}`);
+  if (detail.code !== undefined) {
+    parts.push(`código ${detail.code}${detail.subcode !== undefined ? `/${detail.subcode}` : ""}`);
   }
-  const fired = new Date(serverLastFiredTime);
-  if (isNaN(fired.getTime()) || fired.getTime() === 0) {
-    return { isStale: true, neverFired: true, daysSinceLastFired: null };
+  if (detail.message) parts.push(`"${detail.message}"`);
+  return parts.join(", ");
+}
+
+/** O que dizer ao editor, por motivo e classe. */
+export function cannotVerifyGuidance(reason: CannotVerifyReason, failureClass: CannotVerifyClass): string {
+  if (reason === "not_configured") {
+    return "Falha permanente: não há token no .env da máquina da task. Preencha META_CAPI_READ_TOKEN (permissão ads_read e acesso ao pixel no Gerenciador de Negócios).";
   }
-  const daysSinceLastFired = Math.floor((now.getTime() - fired.getTime()) / 86_400_000);
-  return { isStale: daysSinceLastFired > thresholdDays, neverFired: false, daysSinceLastFired };
+  if (reason === "no_data") {
+    return "A Meta respondeu sem nenhum evento de servidor nos últimos 7 dias. O envio pode estar parado (ou o token não enxerga os eventos): confira no Events Manager a data do último evento de servidor.";
+  }
+  if (reason === "unexpected_response") {
+    return "A Meta respondeu num formato que o alarme não reconhece: conferir scripts/lib/meta-capi-staleness.ts contra a referência do /stats.";
+  }
+  if (failureClass === "transient") {
+    return "Falha passageira (rede, erro 5xx ou limite de uso): costuma passar sozinha. Se esta issue não fechar em alguns dias, confira a rede da máquina e o status da Meta.";
+  }
+  return "Falha permanente (permissão ou token): gere um token com ads_read e acesso ao pixel no Gerenciador de Negócios e grave em META_CAPI_READ_TOKEN no .env da máquina da task.";
 }
 
 // ---------------------------------------------------------------------------
@@ -87,73 +155,127 @@ export function computeCapiStaleness(
 // ---------------------------------------------------------------------------
 
 export type MetaCapiDatasetReadResult =
-  | { ok: true; serverLastFiredTime: string | null }
-  | { ok: false; reason: "not_configured" | "meta_error" | "network_error"; status?: number };
+  | { ok: true; serverLastFiredTime: string }
+  | { ok: false; reason: CannotVerifyReason; detail: MetaErrorDetail };
 
 export interface FetchDatasetStalenessOptions {
-  /** `META_CAPI_ACCESS_TOKEN` — `undefined`/`""` é "não configurado", nunca
-   * erro (mesmo contrato de `SendMetaCapiEventOptions` em meta-capi.ts). */
+  /** Ver `resolveCapiReadToken`; `undefined`/`""` é "não configurado". */
   accessToken: string | undefined;
   datasetId?: string;
   apiVersion?: string;
-  /** Override do host base — só pra teste (evita mock de `fetchImpl` só
-   * pra trocar o domínio). Default: `https://graph.facebook.com/{apiVersion}`. */
+  /** Override do host base — só pra teste. */
   apiBaseUrl?: string;
   fetchImpl?: typeof fetch;
 }
 
-/** Mesmo dataset padrão de `META_CAPI_DEFAULT_DATASET_ID`
- * (`scripts/lib/shared/meta-capi.ts`) — duplicado aqui de propósito (a
- * raiz de `scripts/lib/` PODE importar de `shared/`, como faz acima com
- * `shared/meta-graph.ts` desde o #14124; a cópia vale só porque este módulo
- * é `scripts/lib/` puro e só roda em Node — usa `process.env` via o script
- * CLI, nunca no runtime Workers, e o dataset daqui não precisa seguir o
- * `shared/` do Worker). Não é secret
- * (é público em qualquer página que carregue o pixel via `fbq('init', ...)`)
- * — mesmo racional documentado em `meta-capi.ts`. */
+/** Mesmo dataset de `META_CAPI_DEFAULT_DATASET_ID`
+ * (`scripts/lib/shared/meta-capi.ts`), duplicado de propósito: este módulo só
+ * roda em Node e não precisa seguir o `shared/` do Worker. Não é secret. */
 export const META_CAPI_STALENESS_DEFAULT_DATASET_ID = "1285191740325112";
 
 const DEFAULT_API_VERSION = META_ADS_GRAPH_VERSION;
 const DEFAULT_FETCH_TIMEOUT_MS = 8000;
+/** A referência limita os dados a 7 dias; 1h de folga para não cair fora. */
+const STATS_WINDOW_MS = 7 * 86_400_000 - 3_600_000;
+const STATS_MAX_PAGES = 30;
+
+interface StatsPage {
+  data?: unknown;
+  paging?: { next?: unknown; cursors?: { after?: unknown } };
+}
+
+/** `start_time` (ms) mais recente entre as linhas com `count > 0`; `null` se
+ * nenhuma linha da página tiver os dois campos legíveis. */
+function latestFiredMs(rows: unknown[]): number | null {
+  let latest: number | null = null;
+  for (const row of rows as Array<{ start_time?: unknown; data?: unknown } | null>) {
+    if (!Array.isArray(row?.data) || typeof row.start_time !== "string") continue;
+    const fired = (row.data as Array<{ count?: unknown } | null>).some((s) => Number(s?.count) > 0);
+    const ms = Date.parse(row.start_time);
+    if (fired && !isNaN(ms) && (latest === null || ms > latest)) latest = ms;
+  }
+  return latest;
+}
+
+async function readMetaError(res: Response, token: string): Promise<MetaErrorDetail> {
+  const detail: MetaErrorDetail = { status: res.status };
+  try {
+    const body = (await res.json()) as { error?: { message?: unknown; code?: unknown; error_subcode?: unknown } };
+    const error = body?.error;
+    if (typeof error?.code === "number") detail.code = error.code;
+    if (typeof error?.error_subcode === "number") detail.subcode = error.error_subcode;
+    if (typeof error?.message === "string") detail.message = sanitizeMetaMessage(error.message, token);
+  } catch {
+    // corpo não-JSON: o status HTTP já classifica a falha.
+  }
+  return detail;
+}
 
 /**
- * GET `{dataset_id}?fields=server_last_fired_time` — lê o timestamp mais
- * recente de evento SERVER-SIDE do dataset (distinto de `last_fired_time`,
- * que inclui o pixel client-side — ver achado da issue #7776). Nunca lança:
- * qualquer falha de rede/parse volta como `MetaCapiDatasetReadResult` com
- * `ok: false`, mesmo padrão fail-soft de `sendMetaCapiEvent`
- * (`scripts/lib/shared/meta-capi.ts`).
+ * Lê o último evento SERVER-SIDE do dataset. Nunca lança: falha de rede, de
+ * HTTP ou de formato volta como `ok: false`.
  */
 export async function fetchDatasetServerLastFiredTime(
   options: FetchDatasetStalenessOptions,
+  now: Date,
+  thresholdDays: number = DEFAULT_CAPI_STALENESS_THRESHOLD_DAYS,
 ): Promise<MetaCapiDatasetReadResult> {
-  if (!options.accessToken) return { ok: false, reason: "not_configured" };
+  const token = options.accessToken;
+  if (!token) return { ok: false, reason: "not_configured", detail: {} };
 
   const datasetId = options.datasetId ?? META_CAPI_STALENESS_DEFAULT_DATASET_ID;
   const apiVersion = options.apiVersion ?? DEFAULT_API_VERSION;
   const base = options.apiBaseUrl ?? `https://graph.facebook.com/${apiVersion}`;
   const fetchImpl = options.fetchImpl ?? fetch;
+  const query = new URLSearchParams({
+    aggregation: "event",
+    event_source: "SERVER_ONLY",
+    start_time: String(Math.floor((now.getTime() - STATS_WINDOW_MS) / 1000)),
+  });
 
-  let res: Response;
-  try {
-    // Token vai no header Authorization, nunca na query string (#7893,
-    // mesmo padrão do #7779) — evita vazamento via log que capture a URL
-    // completa (head_sampling_rate, String(err) de exceção de fetch).
-    res = await fetchImpl(`${base}/${datasetId}?fields=server_last_fired_time`, {
-      signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
-      headers: { Authorization: `Bearer ${options.accessToken}` },
-    });
-  } catch {
-    return { ok: false, reason: "network_error" };
+  let latest: number | null = null;
+  let sawRows = false;
+  let truncated = false;
+  for (let page = 1; ; page++) {
+    let res: Response;
+    try {
+      // Token no header Authorization, nunca na query string (#7893). Por isso
+      // a paginação segue o cursor, nunca a URL de `paging.next`.
+      res = await fetchImpl(`${base}/${datasetId}/stats?${query}`, {
+        signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch {
+      return { ok: false, reason: "network_error", detail: {} };
+    }
+    if (!res.ok) return { ok: false, reason: "meta_error", detail: await readMetaError(res, token) };
+
+    let body: StatsPage;
+    try {
+      body = (await res.json()) as StatsPage;
+    } catch {
+      return { ok: false, reason: "unexpected_response", detail: { status: res.status } };
+    }
+    if (!Array.isArray(body?.data)) return { ok: false, reason: "unexpected_response", detail: { status: res.status } };
+    if (body.data.length > 0) sawRows = true;
+    const pageLatest = latestFiredMs(body.data);
+    if (pageLatest !== null && (latest === null || pageLatest > latest)) latest = pageLatest;
+
+    if (!body.paging?.next) break;
+    const after = body.paging.cursors?.after;
+    if (typeof after !== "string" || page >= STATS_MAX_PAGES) {
+      truncated = true;
+      break;
+    }
+    query.set("after", after);
   }
-  if (!res.ok) return { ok: false, reason: "meta_error", status: res.status };
-  try {
-    const json = (await res.json()) as { server_last_fired_time?: unknown };
-    const serverLastFiredTime = typeof json.server_last_fired_time === "string" ? json.server_last_fired_time : null;
-    return { ok: true, serverLastFiredTime };
-  } catch {
-    return { ok: false, reason: "meta_error", status: res.status };
+
+  // Leitura parcial só serve para afirmar que há evento recente.
+  if (truncated && (latest === null || computeCapiStaleness(new Date(latest).toISOString(), now, thresholdDays).isStale)) {
+    return { ok: false, reason: "unexpected_response", detail: { message: "paginação incompleta" } };
   }
+  if (latest === null) return { ok: false, reason: sawRows ? "unexpected_response" : "no_data", detail: {} };
+  return { ok: true, serverLastFiredTime: new Date(latest).toISOString() };
 }
 
 // ---------------------------------------------------------------------------
@@ -164,15 +286,12 @@ export type MetaCapiStalenessVerdict = "ok" | "stale" | "cannot-verify";
 
 export interface MetaCapiStalenessEvaluation {
   verdict: MetaCapiStalenessVerdict;
-  /** `null` quando `verdict === "cannot-verify"` (leitura falhou antes de
-   * chegar a computar staleness). */
+  /** `null` quando `verdict === "cannot-verify"`. */
   check: CapiStalenessCheck | null;
   serverLastFiredTime: string | null;
-  /** Motivo de `cannot-verify` — `null` nos outros vereditos. Fail-soft
-   * honesto: distingue "não configurado" (esperado até o editor setar o
-   * secret) de "configurado mas a leitura falhou" (defeito ativo, mesma
-   * distinção que #7776 pede pro caminho de ENVIO). */
-  cannotVerifyReason: "not_configured" | "meta_error" | "network_error" | null;
+  /** `null` nos outros vereditos. */
+  cannotVerifyReason: CannotVerifyReason | null;
+  cannotVerifyDetail?: MetaErrorDetail;
 }
 
 /**
@@ -184,9 +303,15 @@ export async function evaluateMetaCapiStaleness(
   now: Date,
   thresholdDays: number = DEFAULT_CAPI_STALENESS_THRESHOLD_DAYS,
 ): Promise<MetaCapiStalenessEvaluation> {
-  const read = await fetchDatasetServerLastFiredTime(options);
+  const read = await fetchDatasetServerLastFiredTime(options, now, thresholdDays);
   if (!read.ok) {
-    return { verdict: "cannot-verify", check: null, serverLastFiredTime: null, cannotVerifyReason: read.reason };
+    return {
+      verdict: "cannot-verify",
+      check: null,
+      serverLastFiredTime: null,
+      cannotVerifyReason: read.reason,
+      cannotVerifyDetail: read.detail,
+    };
   }
   const check = computeCapiStaleness(read.serverLastFiredTime, now, thresholdDays);
   return {
@@ -195,6 +320,35 @@ export async function evaluateMetaCapiStaleness(
     serverLastFiredTime: read.serverLastFiredTime,
     cannotVerifyReason: null,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Contagem de "não foi possível verificar" (#16625)
+// ---------------------------------------------------------------------------
+
+export interface CannotVerifyStreak {
+  streak: number;
+  /** A falha mais grave da sequência (`transient` < `inconclusive` <
+   * `permanent`): um 5xx no meio de um problema de permissão não troca o
+   * diagnóstico nem abre uma segunda issue. */
+  worst: { reason: CannotVerifyReason; failureClass: CannotVerifyClass; description: string } | null;
+}
+
+export function emptyCannotVerifyStreak(): CannotVerifyStreak {
+  return { streak: 0, worst: null };
+}
+
+const CLASS_RANK: Record<CannotVerifyClass, number> = { transient: 0, inconclusive: 1, permanent: 2 };
+
+export function advanceCannotVerifyStreak(
+  previous: CannotVerifyStreak,
+  reason: CannotVerifyReason,
+  detail: MetaErrorDetail = {},
+): CannotVerifyStreak {
+  const failureClass = classifyCannotVerify(reason, detail);
+  const current = { reason, failureClass, description: describeCannotVerify(reason, detail) };
+  const keep = previous.worst && CLASS_RANK[previous.worst.failureClass] > CLASS_RANK[failureClass];
+  return { streak: previous.streak + 1, worst: keep ? previous.worst : current };
 }
 
 // ---------------------------------------------------------------------------
@@ -232,22 +386,17 @@ export function buildMetaCapiStalenessAlarmEmail(
   evaluation: MetaCapiStalenessEvaluation,
   issueLines: string,
 ): { subject: string; body: string } {
-  const check = evaluation.check;
-  const detail = check?.neverFired
-    ? "o dataset NUNCA registrou um evento server-side (server_last_fired_time em epoch 0)."
-    : `o último evento server-side foi há ${check?.daysSinceLastFired} dia(s) (server_last_fired_time: ${evaluation.serverLastFiredTime}).`;
+  const detail = `o último evento server-side foi há ${evaluation.check?.daysSinceLastFired} dia(s) (${evaluation.serverLastFiredTime}).`;
   return {
     subject: "⚠️ Diaria-Meta-Capi-Staleness-Alarm: CompleteRegistration server-side parado",
     body:
       `A Meta Conversions API (#5504) não está entregando eventos — ${detail}\n\n` +
-      `Causa mais provável (confirmada na origem, #7776): META_CAPI_ACCESS_TOKEN não está setado em um ` +
-      `ou mais dos 3 workers (poll, cursos, reativar). Verifique com:\n\n` +
+      `Confira se META_CAPI_ACCESS_TOKEN segue setado e válido nos 3 workers (poll, cursos, reativar):\n\n` +
       `  cd workers/poll && npx wrangler secret list\n` +
       `  cd workers/cursos && npx wrangler secret list\n` +
       `  cd workers/reativar && npx wrangler secret list\n\n` +
       `Setar o secret é ação de credencial do editor (wrangler secret put META_CAPI_ACCESS_TOKEN em cada ` +
-      `worker) — este alarme só detecta, não corrige. Verificar depois de setar: server_last_fired_time ` +
-      `deve sair de epoch 0/parar de envelhecer em alguns cadastros reais.` +
+      `worker) — este alarme só detecta, não corrige.` +
       issueLines,
   };
 }

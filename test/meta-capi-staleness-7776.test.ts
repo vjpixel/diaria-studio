@@ -1,12 +1,17 @@
 /**
- * test/meta-capi-staleness-7776.test.ts (#7776, follow-up do #5504)
+ * test/meta-capi-staleness-7776.test.ts (#7776, follow-up do #5504; #16625)
  *
- * Cobre `scripts/lib/meta-capi-staleness.ts`: staleness pura
- * (`computeCapiStaleness`), leitura de rede injetável
- * (`fetchDatasetServerLastFiredTime`, mock — NUNCA chama a Meta ao vivo) e
- * o veredito consolidado (`evaluateMetaCapiStaleness`). Cenários exigidos
- * explicitamente pelo dispatch: dataset nunca disparou (epoch 0), disparou
- * há N dias, disparou recentemente, e API indisponível.
+ * Cobre `scripts/lib/meta-capi-staleness.ts`: staleness pura, leitura de rede
+ * injetável (mock, NUNCA chama a Meta ao vivo) e o veredito consolidado.
+ *
+ * Fonte do formato das fixtures do `/stats` (conferida em 23/12/2026):
+ *   - https://developers.facebook.com/docs/marketing-api/reference/ads-pixel/stats/
+ *     (`event_source=SERVER_ONLY`, `start_time`, janela de 7 dias, `data` + `paging`);
+ *   - https://developers.facebook.com/docs/marketing-api/reference/ads-pixel-stats-result/
+ *     (linha `{aggregation, start_time, data}`);
+ *   - facebook-python-business-sdk, `adobjects/adspixelstats.py` (`value`, `count`).
+ * A documentação não traz resposta de exemplo; as fixtures são montadas a
+ * partir desses campos, não de uma resposta real.
  */
 
 import { describe, it } from "node:test";
@@ -15,225 +20,171 @@ import {
   computeCapiStaleness,
   fetchDatasetServerLastFiredTime,
   evaluateMetaCapiStaleness,
+  resolveCapiReadToken,
+  classifyCannotVerify,
+  sanitizeMetaMessage,
   shouldSendMetaCapiStalenessAlarm,
   markMetaCapiStalenessAlarmed,
   emptyMetaCapiStalenessAlarmState,
   buildMetaCapiStalenessAlarmEmail,
   DEFAULT_CAPI_STALENESS_THRESHOLD_DAYS,
   META_CAPI_STALENESS_DEFAULT_DATASET_ID,
+  type MetaCapiStalenessEvaluation,
 } from "../scripts/lib/meta-capi-staleness.ts";
 
 const NOW = new Date("2026-09-09T12:00:00Z");
+const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString();
+
+const row = (start_time: string, count = 3) => ({
+  aggregation: "event",
+  start_time,
+  data: [{ value: "CompleteRegistration", count }],
+});
+const respond = (body: unknown, status = 200) =>
+  (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+const read = (fetchImpl: typeof fetch) => fetchDatasetServerLastFiredTime({ accessToken: "s3cr3to", fetchImpl }, NOW);
 
 describe("#7776 — computeCapiStaleness", () => {
-  it("dataset nunca disparou (serverLastFiredTime null) → neverFired + isStale", () => {
-    const r = computeCapiStaleness(null, NOW, 2);
-    assert.deepEqual(r, { isStale: true, neverFired: true, daysSinceLastFired: null });
+  it("acima do threshold é stale; no threshold não (fronteira: >, não >=)", () => {
+    assert.deepEqual(computeCapiStaleness(daysAgo(5), NOW, 2), { isStale: true, daysSinceLastFired: 5 });
+    assert.deepEqual(computeCapiStaleness(daysAgo(2), NOW, 2), { isStale: false, daysSinceLastFired: 2 });
   });
 
-  it("epoch 0 (o valor 'nunca disparou' que a Meta devolve, ex: 1969-12-31T16:00:00-0800) → neverFired + isStale", () => {
-    const r = computeCapiStaleness("1969-12-31T16:00:00-0800", NOW, 2);
-    assert.deepEqual(r, { isStale: true, neverFired: true, daysSinceLastFired: null });
-  });
-
-  it("epoch 0 em UTC puro também conta", () => {
-    const r = computeCapiStaleness("1970-01-01T00:00:00Z", NOW, 2);
-    assert.equal(r.neverFired, true);
-    assert.equal(r.isStale, true);
-  });
-
-  it("disparou há N dias, ACIMA do threshold → isStale true, neverFired false", () => {
-    const fiveDaysAgo = new Date(NOW.getTime() - 5 * 86_400_000).toISOString();
-    const r = computeCapiStaleness(fiveDaysAgo, NOW, 2);
-    assert.equal(r.neverFired, false);
-    assert.equal(r.isStale, true);
-    assert.equal(r.daysSinceLastFired, 5);
-  });
-
-  it("disparou recentemente (dentro do threshold) → isStale false", () => {
-    const today = new Date(NOW.getTime() - 3600_000).toISOString(); // 1h atrás
-    const r = computeCapiStaleness(today, NOW, 2);
-    assert.equal(r.neverFired, false);
-    assert.equal(r.isStale, false);
-    assert.equal(r.daysSinceLastFired, 0);
-  });
-
-  it("exatamente no threshold (não excedeu) → não é stale (fronteira: > thresholdDays, não >=)", () => {
-    const twoDaysAgo = new Date(NOW.getTime() - 2 * 86_400_000).toISOString();
-    const r = computeCapiStaleness(twoDaysAgo, NOW, 2);
-    assert.equal(r.isStale, false);
-    assert.equal(r.daysSinceLastFired, 2);
-  });
-
-  it("string inválida (não-parseável) → tratada como neverFired (fail-toward-alarming, não crash)", () => {
-    const r = computeCapiStaleness("não é uma data", NOW, 2);
-    assert.equal(r.neverFired, true);
-    assert.equal(r.isStale, true);
-  });
-
-  it("usa DEFAULT_CAPI_STALENESS_THRESHOLD_DAYS quando thresholdDays é omitido", () => {
-    const withinDefault = new Date(NOW.getTime() - (DEFAULT_CAPI_STALENESS_THRESHOLD_DAYS - 1) * 86_400_000).toISOString();
-    const r = computeCapiStaleness(withinDefault, NOW);
-    assert.equal(r.isStale, false);
+  it("usa o threshold padrão quando omitido", () => {
+    assert.equal(computeCapiStaleness(daysAgo(DEFAULT_CAPI_STALENESS_THRESHOLD_DAYS + 1), NOW).isStale, true);
   });
 });
 
-describe("#7776 — fetchDatasetServerLastFiredTime (rede injetável, nunca lança)", () => {
-  it("sem accessToken → not_configured, NENHUMA chamada de rede", async () => {
-    let called = false;
-    const fetchImpl = (async () => {
-      called = true;
-      return new Response("{}", { status: 200 });
+describe("#16625 — leitura do /stats de eventos de servidor", () => {
+  it("pede SERVER_ONLY nos últimos 7 dias, token só no header (#7893)", async () => {
+    const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
+      const u = new URL(String(url));
+      assert.equal(u.pathname.endsWith(`/${META_CAPI_STALENESS_DEFAULT_DATASET_ID}/stats`), true);
+      assert.equal(u.searchParams.get("event_source"), "SERVER_ONLY");
+      assert.equal(u.searchParams.get("aggregation"), "event");
+      const window = NOW.getTime() / 1000 - Number(u.searchParams.get("start_time"));
+      assert.ok(window > 6 * 86_400 && window < 7 * 86_400);
+      assert.doesNotMatch(u.href, /access_token=|segredo/);
+      assert.equal((init?.headers as Record<string, string>).Authorization, "Bearer segredo");
+      return new Response(JSON.stringify({ data: [row(daysAgo(0))] }), { status: 200 });
     }) as unknown as typeof fetch;
-    const r = await fetchDatasetServerLastFiredTime({ accessToken: undefined, fetchImpl });
-    assert.deepEqual(r, { ok: false, reason: "not_configured" });
-    assert.equal(called, false);
+    const r = await fetchDatasetServerLastFiredTime({ accessToken: "segredo", fetchImpl }, NOW);
+    assert.equal(r.ok, true);
   });
 
-  it("caminho feliz — Meta responde 200 com server_last_fired_time", async () => {
+  it("usa a hora mais recente com count > 0, inclusive em página seguinte", async () => {
+    let calls = 0;
     const fetchImpl = (async (url: string | URL) => {
-      assert.match(String(url), new RegExp(META_CAPI_STALENESS_DEFAULT_DATASET_ID));
-      return new Response(JSON.stringify({ id: "x", server_last_fired_time: "2026-09-09T10:00:00-0700" }), {
-        status: 200,
-      });
+      calls++;
+      const second = new URL(String(url)).searchParams.get("after") === "c1";
+      const body = second
+        ? { data: [row(daysAgo(1)), row(daysAgo(0), 0)] }
+        : { data: [row(daysAgo(4))], paging: { next: "https://x", cursors: { after: "c1" } } };
+      return new Response(JSON.stringify(body), { status: 200 });
     }) as unknown as typeof fetch;
-    const r = await fetchDatasetServerLastFiredTime({ accessToken: "tok", fetchImpl });
-    assert.deepEqual(r, { ok: true, serverLastFiredTime: "2026-09-09T10:00:00-0700" });
+    assert.deepEqual(await read(fetchImpl), { ok: true, serverLastFiredTime: daysAgo(1) });
+    assert.equal(calls, 2);
   });
 
-  it("caminho feliz — campo ausente na resposta vira serverLastFiredTime:null (nunca lança)", async () => {
-    const fetchImpl = (async () => new Response(JSON.stringify({ id: "x" }), { status: 200 })) as unknown as typeof fetch;
-    const r = await fetchDatasetServerLastFiredTime({ accessToken: "tok", fetchImpl });
-    assert.deepEqual(r, { ok: true, serverLastFiredTime: null });
+  it("paginação sem cursor: não afirma stale a partir de leitura parcial", async () => {
+    const r = await read(respond({ data: [row(daysAgo(4))], paging: { next: "https://x" } }));
+    assert.equal(r.ok, false);
   });
 
-  it("Meta retorna erro HTTP (ex: token inválido) → meta_error com status, NUNCA lança", async () => {
-    const fetchImpl = (async () => new Response(JSON.stringify({ error: "bad token" }), { status: 401 })) as unknown as typeof fetch;
-    const r = await fetchDatasetServerLastFiredTime({ accessToken: "tok-invalido", fetchImpl });
-    assert.deepEqual(r, { ok: false, reason: "meta_error", status: 401 });
+  it("200 sem evento nenhum é cannot-verify, nunca 'nunca disparou'", async () => {
+    const r = await evaluateMetaCapiStaleness({ accessToken: "tok", fetchImpl: respond({ data: [] }) }, NOW);
+    assert.equal(r.verdict, "cannot-verify");
+    assert.equal(r.cannotVerifyReason, "no_data");
   });
 
-  it("rede indisponível (fetch lança) → network_error, NUNCA propaga a exceção", async () => {
-    const fetchImpl = (async () => {
+  it("200 em formato inesperado é cannot-verify", async () => {
+    for (const body of [{ id: "x" }, { data: [{ count: 1 }] }]) {
+      const r = await read(respond(body));
+      assert.equal(!r.ok && r.reason, "unexpected_response");
+    }
+    const html = (async () => new Response("<html>", { status: 200 })) as unknown as typeof fetch;
+    const r = await read(html);
+    assert.equal(!r.ok && r.reason, "unexpected_response");
+  });
+
+  it("evento recente → ok; antigo → stale", async () => {
+    const ok = await evaluateMetaCapiStaleness({ accessToken: "tok", fetchImpl: respond({ data: [row(daysAgo(0))] }) }, NOW);
+    assert.equal(ok.verdict, "ok");
+    const old = await evaluateMetaCapiStaleness({ accessToken: "tok", fetchImpl: respond({ data: [row(daysAgo(5))] }) }, NOW);
+    assert.equal(old.verdict, "stale");
+    assert.equal(old.check?.daysSinceLastFired, 5);
+  });
+
+  it("400 (#100) traz código e mensagem sanitizada, classificados como permanentes", async () => {
+    const r = await read(
+      respond({ error: { code: 100, message: "(#100) Missing Permission s3cr3to https://g.co/?access_token=s3cr3to" } }, 400),
+    );
+    assert.ok(!r.ok && r.reason === "meta_error");
+    if (!r.ok) {
+      assert.equal(r.detail.code, 100);
+      assert.match(r.detail.message!, /Missing Permission/);
+      assert.doesNotMatch(r.detail.message!, /s3cr3to|https/);
+      assert.equal(classifyCannotVerify(r.reason, r.detail), "permanent");
+    }
+  });
+
+  it("rede, 5xx e limite de uso são passageiros", () => {
+    assert.equal(classifyCannotVerify("network_error"), "transient");
+    assert.equal(classifyCannotVerify("meta_error", { status: 503 }), "transient");
+    assert.equal(classifyCannotVerify("meta_error", { status: 400, code: 80004 }), "transient");
+    assert.equal(classifyCannotVerify("meta_error", { status: 400, code: 190 }), "permanent");
+  });
+
+  it("rede fora (fetch lança) e sem token não lançam", async () => {
+    const boom = (async () => {
       throw new Error("ECONNREFUSED");
     }) as unknown as typeof fetch;
-    const r = await fetchDatasetServerLastFiredTime({ accessToken: "tok", fetchImpl });
-    assert.deepEqual(r, { ok: false, reason: "network_error" });
+    const r = await read(boom);
+    assert.equal(!r.ok && r.reason, "network_error");
+    const none = await evaluateMetaCapiStaleness({ accessToken: undefined, fetchImpl: boom }, NOW);
+    assert.equal(none.cannotVerifyReason, "not_configured");
   });
 
-  it("resposta 200 com corpo não-JSON → meta_error, NUNCA lança", async () => {
-    const fetchImpl = (async () => new Response("<html>não é json</html>", { status: 200 })) as unknown as typeof fetch;
-    const r = await fetchDatasetServerLastFiredTime({ accessToken: "tok", fetchImpl });
-    assert.equal(r.ok, false);
-    if (!r.ok) assert.equal(r.reason, "meta_error");
+  it("token de leitura tem precedência; vazio cai no de envio", () => {
+    assert.equal(resolveCapiReadToken({ META_CAPI_READ_TOKEN: "r", META_CAPI_ACCESS_TOKEN: "s" }), "r");
+    assert.equal(resolveCapiReadToken({ META_CAPI_READ_TOKEN: "", META_CAPI_ACCESS_TOKEN: "s" }), "s");
+    assert.equal(resolveCapiReadToken({}), undefined);
   });
 
-  it("#7893 — token vai no header Authorization, nunca na query string", async () => {
-    const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
-      const headers = init?.headers as Record<string, string> | undefined;
-      assert.equal(headers?.Authorization, "Bearer segredo-nao-vaza");
-      const urlStr = String(url);
-      assert.doesNotMatch(urlStr, /access_token=/);
-      // A URL, mesmo capturada bruta (ex: por um `String(err)` de exceção
-      // de fetch), nunca contém o token — só o header carrega o segredo.
-      assert.doesNotMatch(urlStr, /segredo-nao-vaza/);
-      return new Response(JSON.stringify({ server_last_fired_time: null }), { status: 200 });
-    }) as unknown as typeof fetch;
-    const r = await fetchDatasetServerLastFiredTime({ accessToken: "segredo-nao-vaza", fetchImpl });
-    assert.deepEqual(r, { ok: true, serverLastFiredTime: null });
+  it("sanitiza token longo, e-mail, id e menção", () => {
+    const out = sanitizeMetaMessage(`EAAB${"x".repeat(30)} a@example.com 123456789012 @fulano\n\`y\``);
+    assert.equal(out, "[token] [email] [id] fulano y");
   });
 });
 
-describe("#7776 — evaluateMetaCapiStaleness (veredito consolidado)", () => {
-  it("API indisponível → cannot-verify, NUNCA 'stale' (fail-soft do próprio alarme: nunca alarme falso a partir de leitura que falhou)", async () => {
-    const fetchImpl = (async () => {
-      throw new Error("timeout");
-    }) as unknown as typeof fetch;
-    const r = await evaluateMetaCapiStaleness({ accessToken: "tok", fetchImpl }, NOW);
-    assert.equal(r.verdict, "cannot-verify");
-    assert.equal(r.cannotVerifyReason, "network_error");
-    assert.equal(r.check, null);
-  });
+const evalStale: MetaCapiStalenessEvaluation = {
+  verdict: "stale",
+  check: { isStale: true, daysSinceLastFired: 7 },
+  serverLastFiredTime: "2026-09-02T00:00:00Z",
+  cannotVerifyReason: null,
+};
 
-  it("sem token → cannot-verify com reason not_configured (distinto de erro de rede)", async () => {
-    const r = await evaluateMetaCapiStaleness({ accessToken: undefined }, NOW);
-    assert.equal(r.verdict, "cannot-verify");
-    assert.equal(r.cannotVerifyReason, "not_configured");
-  });
-
-  it("dataset nunca disparou (epoch 0 lido da Meta) → verdict stale, neverFired true", async () => {
-    const fetchImpl = (async () =>
-      new Response(JSON.stringify({ server_last_fired_time: "1969-12-31T16:00:00-0800" }), { status: 200 })) as unknown as typeof fetch;
-    const r = await evaluateMetaCapiStaleness({ accessToken: "tok", fetchImpl }, NOW);
-    assert.equal(r.verdict, "stale");
-    assert.equal(r.check?.neverFired, true);
-  });
-
-  it("disparou recentemente → verdict ok", async () => {
-    const recent = new Date(NOW.getTime() - 3600_000).toISOString();
-    const fetchImpl = (async () =>
-      new Response(JSON.stringify({ server_last_fired_time: recent }), { status: 200 })) as unknown as typeof fetch;
-    const r = await evaluateMetaCapiStaleness({ accessToken: "tok", fetchImpl }, NOW, 2);
-    assert.equal(r.verdict, "ok");
-  });
-
-  it("disparou há muitos dias → verdict stale, neverFired false", async () => {
-    const old = new Date(NOW.getTime() - 10 * 86_400_000).toISOString();
-    const fetchImpl = (async () =>
-      new Response(JSON.stringify({ server_last_fired_time: old }), { status: 200 })) as unknown as typeof fetch;
-    const r = await evaluateMetaCapiStaleness({ accessToken: "tok", fetchImpl }, NOW, 2);
-    assert.equal(r.verdict, "stale");
-    assert.equal(r.check?.neverFired, false);
-    assert.equal(r.check?.daysSinceLastFired, 10);
-  });
-});
-
-describe("#7776 — idempotência do e-mail (1x/dia-calendário, mesmo padrão de ads-spend-ingest-alarm)", () => {
-  it("estado vazio + verdict stale → deve enviar", () => {
-    const evalStale = { verdict: "stale" as const, check: { isStale: true, neverFired: true, daysSinceLastFired: null }, serverLastFiredTime: null, cannotVerifyReason: null };
+describe("#7776 — idempotência do e-mail (1x/dia-calendário)", () => {
+  it("envia no 1º dia, não reenvia no mesmo, reenvia no seguinte", () => {
     assert.equal(shouldSendMetaCapiStalenessAlarm(evalStale, emptyMetaCapiStalenessAlarmState(), NOW), true);
-  });
-
-  it("já alarmado hoje → não reenvia", () => {
-    const evalStale = { verdict: "stale" as const, check: { isStale: true, neverFired: true, daysSinceLastFired: null }, serverLastFiredTime: null, cannotVerifyReason: null };
-    const state = markMetaCapiStalenessAlarmed(NOW);
-    assert.equal(shouldSendMetaCapiStalenessAlarm(evalStale, state, NOW), false);
-  });
-
-  it("alarmado ONTEM, hoje ainda stale → reenvia (novo dia-calendário)", () => {
-    const evalStale = { verdict: "stale" as const, check: { isStale: true, neverFired: true, daysSinceLastFired: null }, serverLastFiredTime: null, cannotVerifyReason: null };
+    assert.equal(shouldSendMetaCapiStalenessAlarm(evalStale, markMetaCapiStalenessAlarmed(NOW), NOW), false);
     const yesterday = new Date(NOW.getTime() - 86_400_000);
-    const state = markMetaCapiStalenessAlarmed(yesterday);
-    assert.equal(shouldSendMetaCapiStalenessAlarm(evalStale, state, NOW), true);
+    assert.equal(shouldSendMetaCapiStalenessAlarm(evalStale, markMetaCapiStalenessAlarmed(yesterday), NOW), true);
   });
 
-  it("verdict ok → nunca envia, independente do estado", () => {
-    const evalOk = { verdict: "ok" as const, check: { isStale: false, neverFired: false, daysSinceLastFired: 0 }, serverLastFiredTime: "x", cannotVerifyReason: null };
-    assert.equal(shouldSendMetaCapiStalenessAlarm(evalOk, emptyMetaCapiStalenessAlarmState(), NOW), false);
-  });
-
-  it("verdict cannot-verify → nunca envia (fail-soft: leitura que falhou nunca dispara alarme)", () => {
-    const evalCannot = { verdict: "cannot-verify" as const, check: null, serverLastFiredTime: null, cannotVerifyReason: "network_error" as const };
-    assert.equal(shouldSendMetaCapiStalenessAlarm(evalCannot, emptyMetaCapiStalenessAlarmState(), NOW), false);
+  it("verdict ok ou cannot-verify nunca envia", () => {
+    for (const verdict of ["ok", "cannot-verify"] as const) {
+      const e = { ...evalStale, verdict };
+      assert.equal(shouldSendMetaCapiStalenessAlarm(e, emptyMetaCapiStalenessAlarmState(), NOW), false);
+    }
   });
 });
 
 describe("#7776 — buildMetaCapiStalenessAlarmEmail", () => {
-  it("nunca disparou → menciona epoch 0 explicitamente", () => {
-    const { subject, body } = buildMetaCapiStalenessAlarmEmail(
-      { verdict: "stale", check: { isStale: true, neverFired: true, daysSinceLastFired: null }, serverLastFiredTime: null, cannotVerifyReason: null },
-      "",
-    );
+  it("cita a contagem de dias e o secret", () => {
+    const { subject, body } = buildMetaCapiStalenessAlarmEmail(evalStale, "");
     assert.match(subject, /Meta-Capi-Staleness-Alarm/);
-    assert.match(body, /NUNCA registrou/);
-    assert.match(body, /META_CAPI_ACCESS_TOKEN/);
-  });
-
-  it("disparou há N dias → cita a contagem de dias no corpo", () => {
-    const { body } = buildMetaCapiStalenessAlarmEmail(
-      { verdict: "stale", check: { isStale: true, neverFired: false, daysSinceLastFired: 7 }, serverLastFiredTime: "2026-09-02T00:00:00Z", cannotVerifyReason: null },
-      "",
-    );
     assert.match(body, /7 dia\(s\)/);
+    assert.match(body, /META_CAPI_ACCESS_TOKEN/);
   });
 });

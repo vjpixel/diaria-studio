@@ -2,10 +2,10 @@
 /**
  * scripts/meta-capi-staleness-alarm.ts (#7776, follow-up do #5504)
  *
- * Task diária (DECLARADA, NÃO ARMADA — ver `scripts/lib/scheduled-tasks.ts`,
- * `Diaria-Meta-Capi-Staleness-Alarm`): compara `server_last_fired_time` do
- * dataset (pixel) `1285191740325112` da Meta contra `now` e alarma quando
- * passar de `DEFAULT_CAPI_STALENESS_THRESHOLD_DAYS` dias sem disparar —
+ * Task diária (ver `scripts/lib/scheduled-tasks.ts`,
+ * `Diaria-Meta-Capi-Staleness-Alarm`): lê o último evento de SERVIDOR do
+ * dataset (pixel) `1285191740325112` da Meta (borda `/stats`, #16625) e alarma
+ * quando passar de `DEFAULT_CAPI_STALENESS_THRESHOLD_DAYS` dias —
  * fecha o gap descrito na issue: a CAPI é fail-soft por design
  * (`scripts/lib/shared/meta-capi.ts`), então token ausente/inválido nunca
  * quebra um cadastro, mas também nunca deixou rastro nenhum até este
@@ -18,11 +18,12 @@
  *
  * ## Fail-soft do PRÓPRIO alarme
  *
- * Sem `META_CAPI_ACCESS_TOKEN` no `.env` local (situação ATUAL — o secret
- * nunca foi setado em nenhum worker, e a leitura via Graph API usa o mesmo
- * token localmente) ou com a Meta indisponível: sai limpo com aviso
- * honesto, NUNCA um alarme falso. `verdict === "cannot-verify"` é
- * distinto de `"stale"` de propósito — ver docstring do lib.
+ * Sem token ou com a Meta indisponível: sai 0, NUNCA alarme de envio parado.
+ * `verdict === "cannot-verify"` é distinto de `"stale"` de propósito. Mas a
+ * cegueira também é avisada (#16625): `CANNOT_VERIFY_ALARM_THRESHOLD`
+ * execuções seguidas sem verificar abrem uma issue própria, e uma leitura boa
+ * zera a contagem. Só conta onde a task roda de verdade: com `--dry-run`, em
+ * CI ou sem `data/`, nada é aberto nem gravado.
  *
  * Uso:
  *   npx tsx scripts/meta-capi-staleness-alarm.ts               # avalia + alarma se necessário
@@ -36,11 +37,13 @@
  * ANTES da leitura do dataset e não depende de token. Estado próprio:
  * `data/aquisicao/.meta-graph-version-alarm-issues.json`.
  *
- * Env: `META_CAPI_ACCESS_TOKEN` (leitura do dataset) + `~/.config/diaria/.credentials.json`
- * com o scope `gmail.send` (só necessário pra ENVIAR o alarme).
+ * Env: `META_CAPI_READ_TOKEN` (leitura do dataset; `META_CAPI_ACCESS_TOKEN`
+ * quando ausente) + `~/.config/diaria/.credentials.json` com o scope
+ * `gmail.send` (só necessário pra ENVIAR o alarme).
  *
- * Estado: `data/aquisicao/.meta-capi-staleness-alarm-issues.json` (tracking
- * de issue por achado, `alarm-issues.ts`).
+ * Estado em `data/aquisicao/`: `.meta-capi-staleness-alarm-issues.json` (issue
+ * de envio parado), `.meta-capi-cannot-verify.json` (contagem) e
+ * `.meta-capi-cannot-verify-alarm-issues.json` (issue da cegueira).
  *
  * **E-mail (#7960, migrado do estado próprio `lastAlarmedDay` pro portão
  * `notifyEditor`):** severidade `"acao"` (staleness — não é dos 5 canais
@@ -60,6 +63,13 @@ import { applyCliAction, type CliSpec, hasFlag, getArg, isMainModule } from "./l
 import {
   evaluateMetaCapiStaleness,
   buildMetaCapiStalenessAlarmEmail,
+  resolveCapiReadToken,
+  advanceCannotVerifyStreak,
+  emptyCannotVerifyStreak,
+  describeCannotVerify,
+  cannotVerifyGuidance,
+  CANNOT_VERIFY_ALARM_THRESHOLD,
+  type CannotVerifyStreak,
   type MetaCapiStalenessEvaluation,
 } from "./lib/meta-capi-staleness.ts";
 import { metaGraphVersionFindings, type MetaGraphVersionRecord } from "./lib/meta-graph-version-expiry.ts";
@@ -69,6 +79,7 @@ import {
   applyAlarmReconciliation,
   emptyAlarmIssuesState,
   saveAlarmIssuesState,
+  saveState,
   type AlarmFinding,
   type AlarmIssuesState,
   type AlarmFindingOutcome,
@@ -76,8 +87,11 @@ import {
 } from "./lib/alarm-issues.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const AQUISICAO_DIR = join(ROOT, "data", "aquisicao");
-const ALARM_ISSUES_STATE_PATH = join(AQUISICAO_DIR, ".meta-capi-staleness-alarm-issues.json");
+const DATA_DIR = join(ROOT, "data");
+const AQUISICAO_DIR = join(DATA_DIR, "aquisicao");
+const ALARM_ISSUES_STATE_FILE = ".meta-capi-staleness-alarm-issues.json";
+const CANNOT_VERIFY_STREAK_FILE = ".meta-capi-cannot-verify.json";
+const CANNOT_VERIFY_ISSUES_STATE_FILE = ".meta-capi-cannot-verify-alarm-issues.json";
 const VERSION_ALARM_STATE_PATH = join(AQUISICAO_DIR, ".meta-graph-version-alarm-issues.json");
 const PLATFORM_CONFIG_PATH = resolve(ROOT, "platform.config.json");
 const LOG_PREFIX = "[meta-capi-staleness-alarm]";
@@ -101,15 +115,12 @@ function loadAlarmIssuesState(statePath: string): AlarmIssuesState {
 }
 
 export function toAlarmFinding(evaluation: MetaCapiStalenessEvaluation): AlarmFinding {
-  const fingerprint = evaluation.check?.neverFired ? "never-fired" : "stale";
-  const detail = evaluation.check?.neverFired
-    ? "o dataset nunca registrou um evento server-side (server_last_fired_time em epoch 0)"
-    : `o último evento server-side foi há ${evaluation.check?.daysSinceLastFired} dia(s)`;
+  const detail = `o último evento server-side foi há ${evaluation.check?.daysSinceLastFired} dia(s)`;
   return {
     check: "meta-capi-staleness",
-    fingerprint,
-    // #5553 — condição RE-CHECÁVEL (volta a firing assim que o secret for
-    // setado e um cadastro real acontecer): resolve sozinha.
+    fingerprint: "stale",
+    // #5553 — condição RE-CHECÁVEL (volta a firing assim que o envio voltar):
+    // resolve sozinha.
     family: "estado",
     title: "[diar.ia.br] Meta Conversions API parada — CompleteRegistration server-side não dispara",
     body: [
@@ -118,9 +129,9 @@ export function toAlarmFinding(evaluation: MetaCapiStalenessEvaluation): AlarmFi
       "",
       `Sinal: ${detail}.`,
       "",
-      "Causa mais provável (confirmada na origem, #7776): META_CAPI_ACCESS_TOKEN não está setado em um ou",
-      "mais dos 3 workers (poll, cursos, reativar). Ação de credencial ao vivo do editor — ver corpo da #7776",
-      "pro procedimento (`wrangler secret put META_CAPI_ACCESS_TOKEN` em cada worker).",
+      "Conferir se META_CAPI_ACCESS_TOKEN segue setado e válido nos 3 workers (poll, cursos, reativar).",
+      "Ação de credencial do editor, procedimento no corpo da #7776",
+      "(`wrangler secret put META_CAPI_ACCESS_TOKEN` em cada worker).",
       "",
       "Esta issue é criada automaticamente pelo alarme e será",
       "comentada/fechada sozinha quando o achado deixar de reproduzir por",
@@ -129,6 +140,46 @@ export function toAlarmFinding(evaluation: MetaCapiStalenessEvaluation): AlarmFi
     labels: ["bug"],
     priority: "P2",
   };
+}
+
+/** #16625: a issue da cegueira: o alarme não consegue ler o dataset. */
+export function toCannotVerifyFinding(state: CannotVerifyStreak): AlarmFinding {
+  const worst = state.worst!;
+  return {
+    check: "meta-capi-cannot-verify",
+    // Um achado por classe de falha; a classe só sobe dentro da sequência.
+    fingerprint: worst.failureClass,
+    family: "estado",
+    title: "[diar.ia.br] Alarme da CAPI sem conseguir verificar o envio de eventos",
+    body: [
+      "Achado automático do `Diaria-Meta-Capi-Staleness-Alarm` (#16625).",
+      "",
+      `${state.streak} execuções seguidas sem conseguir ler os eventos de servidor do dataset.`,
+      "Enquanto isso, um envio parado não é avisado. Isso não quer dizer que o envio esteja parado.",
+      "",
+      `Motivo: \`${worst.description}\``,
+      "",
+      cannotVerifyGuidance(worst.reason, worst.failureClass),
+      "",
+      "Fecha sozinha depois de leituras boas",
+      `(${CLOSE_ALARM_ISSUE_AFTER_RUNS} execuções sem o achado).`,
+    ].join("\n"),
+    labels: ["bug"],
+    priority: "P2",
+  };
+}
+
+// Contagem ilegível recomeça do zero, com o motivo no log.
+function loadCannotVerifyStreak(path: string): CannotVerifyStreak {
+  if (!existsSync(path)) return emptyCannotVerifyStreak();
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf8")) as CannotVerifyStreak;
+    if (Number.isInteger(raw?.streak)) return raw;
+    throw new Error("formato inesperado");
+  } catch (e) {
+    console.error(`${LOG_PREFIX} contagem ilegível em ${path} — recomeçando do zero: ${(e as Error).message}`);
+    return emptyCannotVerifyStreak();
+  }
 }
 
 export interface VersionExpiryCheckOptions {
@@ -207,6 +258,74 @@ export interface MainDeps {
   /** Injetado no teste; sem ele, carrega o `.env` e usa `process.env`. */
   env?: Record<string, string | undefined>;
   checkVersion?: typeof checkMetaGraphVersionExpiry;
+  /** Injetáveis só para teste. */
+  now?: Date;
+  dataDir?: string;
+  fetchImpl?: typeof fetch;
+  run?: GhRunFn;
+  notify?: typeof notifyEditorForOutcomes;
+}
+
+interface ReconcileOptions {
+  findings: AlarmFinding[];
+  statePath: string;
+  now: Date;
+  emailTo?: string;
+  run?: GhRunFn;
+  notify?: typeof notifyEditorForOutcomes;
+  buildEmail: (issueLines: string) => { subject: string; body: string };
+}
+
+/** Abre/reusa/fecha as issues de um estado e avisa o editor das novas. */
+async function reconcileAndNotify(options: ReconcileOptions): Promise<void> {
+  const state = loadAlarmIssuesState(options.statePath);
+  if (options.findings.length === 0 && Object.keys(state).length === 0) return;
+  const { nextState, findingOutcomes } = applyAlarmReconciliation(options.findings, state, {
+    cwd: ROOT,
+    closeAfterRuns: CLOSE_ALARM_ISSUE_AFTER_RUNS,
+    now: options.now,
+    run: options.run,
+  });
+  saveAlarmIssuesState(nextState, options.statePath);
+  for (const outcome of findingOutcomes) {
+    if (outcome.action === "failed") {
+      // Sem issue não há aviso: sair 1 faz a unit falhar.
+      console.error(`${LOG_PREFIX} issue não criada/reusada: ${outcome.error}`);
+      process.exitCode = 1;
+    } else {
+      console.log(`${LOG_PREFIX} issue #${outcome.issueNumber} (${outcome.action}): ${outcome.url}`);
+    }
+  }
+  if (findingOutcomes.length === 0) return;
+
+  const result = await (options.notify ?? notifyEditorForOutcomes)(
+    findingOutcomes,
+    "acao",
+    (qualifying) => {
+      const issueLines =
+        "\n\nIssues:\n" +
+        qualifying
+          .map((r) => (r.action === "failed" ? `  - falha ao criar/reusar (${r.error})` : `  - #${r.issueNumber} (${r.url})`))
+          .join("\n");
+      return options.buildEmail(issueLines);
+    },
+    {
+      cwd: ROOT,
+      platformConfigPath: PLATFORM_CONFIG_PATH,
+      emailTo: options.emailTo,
+      // #8271: um achado por ocorrência, não um conjunto persistente que
+      // precisa cutucar toda execução — reexecução reusa a issue e não
+      // re-emite e-mail sob `email_policy: "legacy"`.
+      legacyResendIntent: "dedupe-new-occurrences-only",
+    },
+  );
+  if (result.qualifying.length === 0) {
+    console.log(`${LOG_PREFIX} política '${result.emailPolicy}': nenhum e-mail necessário pra este outcome.`);
+  } else if (result.emailSent) {
+    console.log(`${LOG_PREFIX} e-mail de alarme enviado.`);
+  } else {
+    console.error(`${LOG_PREFIX} falha ao enviar e-mail: ${result.emailError}`);
+  }
 }
 
 export async function main(deps: MainDeps = {}): Promise<void> {
@@ -221,102 +340,81 @@ export async function main(deps: MainDeps = {}): Promise<void> {
   const isDryRun = hasFlag(argv, "dry-run");
   const toOverride = getArg(argv, "to");
 
-  const now = new Date();
-  // #16620 — antes da leitura do dataset, que sai cedo sem token. Falha aqui
-  // marca a execução e não impede a checagem da CAPI.
+  const now = deps.now ?? new Date();
+  // #16620 — antes da leitura do dataset. Falha aqui marca a execução e não
+  // impede a checagem da CAPI.
   try {
     await (deps.checkVersion ?? checkMetaGraphVersionExpiry)({ now, dryRun: isDryRun, emailTo: toOverride });
   } catch (e) {
     console.error(`${LOG_PREFIX} checagem de versão da Graph falhou:`, e);
     process.exitCode = 1;
   }
-  const accessToken = env.META_CAPI_ACCESS_TOKEN;
-  const evaluation = await evaluateMetaCapiStaleness({ accessToken }, now);
+  const evaluation = await evaluateMetaCapiStaleness(
+    { accessToken: resolveCapiReadToken(env), fetchImpl: deps.fetchImpl },
+    now,
+  );
+  if (evaluation.verdict === "cannot-verify") {
+    console.log(
+      `${LOG_PREFIX} não foi possível verificar: ` +
+        describeCannotVerify(evaluation.cannotVerifyReason!, evaluation.cannotVerifyDetail),
+    );
+  } else {
+    console.log(
+      `${LOG_PREFIX} verdict=${evaluation.verdict} ultimo_evento_servidor=${evaluation.serverLastFiredTime} ` +
+        `daysSinceLastFired=${evaluation.check?.daysSinceLastFired}`,
+    );
+  }
+
+  // #16625 — só conta, abre ou grava onde a task roda de verdade.
+  const dataDir = deps.dataDir ?? DATA_DIR;
+  if (isDryRun || env.CI || !existsSync(dataDir)) {
+    const why = isDryRun ? "--dry-run" : env.CI ? "CI" : "sem data/";
+    console.log(`${LOG_PREFIX} ${why}: gh NÃO foi chamado, estado NÃO gravado, e-mail NÃO avaliado.`);
+    return;
+  }
+
+  const stateDir = join(dataDir, "aquisicao");
+  const streakPath = join(stateDir, CANNOT_VERIFY_STREAK_FILE);
+  const common = { now, emailTo: toOverride, run: deps.run, notify: deps.notify };
+  const cannotVerifyIssuesPath = join(stateDir, CANNOT_VERIFY_ISSUES_STATE_FILE);
 
   if (evaluation.verdict === "cannot-verify") {
-    // Fail-soft honesto: não dá pra concluir nada — nunca alarma a partir
-    // de uma leitura que não aconteceu. Mesmo racional dos demais alarmes
-    // do repo (`context/overnight-dispatch-rules.md`).
-    console.log(
-      `${LOG_PREFIX} não foi possível verificar (${evaluation.cannotVerifyReason}) — nenhum alarme, nada gravado.`,
+    // Não toca a issue de envio parado: leitura que não aconteceu não prova
+    // que ele voltou.
+    const streak = advanceCannotVerifyStreak(
+      loadCannotVerifyStreak(streakPath),
+      evaluation.cannotVerifyReason!,
+      evaluation.cannotVerifyDetail,
     );
-    if (evaluation.cannotVerifyReason === "not_configured") {
-      console.log(
-        `${LOG_PREFIX} META_CAPI_ACCESS_TOKEN ausente do .env local — mesmo token que ` +
-          `scripts/meta-capi-batch-send.ts já lê via process.env.`,
-      );
-    }
+    saveState(streak, streakPath);
+    console.log(`${LOG_PREFIX} ${streak.streak} execução(ões) seguida(s) sem verificar.`);
+    // Abaixo do limite a reconciliação não roda: ela fecharia uma issue aberta.
+    if (streak.streak < CANNOT_VERIFY_ALARM_THRESHOLD) return;
+    await reconcileAndNotify({
+      ...common,
+      findings: [toCannotVerifyFinding(streak)],
+      statePath: cannotVerifyIssuesPath,
+      buildEmail: (issueLines) => ({
+        subject: "⚠️ Diaria-Meta-Capi-Staleness-Alarm: sem conseguir verificar o envio",
+        body: toCannotVerifyFinding(streak).body + issueLines,
+      }),
+    });
     return;
   }
 
-  console.log(
-    `${LOG_PREFIX} verdict=${evaluation.verdict} server_last_fired_time=${evaluation.serverLastFiredTime ?? "null"} ` +
-      `neverFired=${evaluation.check?.neverFired} daysSinceLastFired=${evaluation.check?.daysSinceLastFired ?? "null"}`,
-  );
-
-  const alarmFindings: AlarmFinding[] = evaluation.verdict === "stale" ? [toAlarmFinding(evaluation)] : [];
-  const alarmState = loadAlarmIssuesState(ALARM_ISSUES_STATE_PATH);
-
-  if (isDryRun) {
-    const actions = planAlarmReconciliation(alarmFindings, alarmState, CLOSE_ALARM_ISSUE_AFTER_RUNS);
-    console.log(
-      `${LOG_PREFIX} --dry-run: ${actions.length} ação(ões) de issue seriam tomadas ` +
-        `(${actions.map((a) => a.kind).join(", ") || "nenhuma"}) — gh NÃO foi chamado, estado NÃO gravado, e-mail NÃO avaliado.`,
-    );
-    return;
-  }
-
-  const { nextState, findingOutcomes } = applyAlarmReconciliation(alarmFindings, alarmState, {
-    cwd: ROOT,
-    closeAfterRuns: CLOSE_ALARM_ISSUE_AFTER_RUNS,
+  saveState(emptyCannotVerifyStreak(), streakPath);
+  await reconcileAndNotify({
+    ...common,
+    findings: [],
+    statePath: cannotVerifyIssuesPath,
+    buildEmail: () => ({ subject: "", body: "" }),
   });
-  saveAlarmIssuesState(nextState, ALARM_ISSUES_STATE_PATH);
-  for (const outcome of findingOutcomes) {
-    if (outcome.action === "failed") {
-      console.error(`${LOG_PREFIX} issue não criada/reusada: ${outcome.error}`);
-    } else {
-      console.log(`${LOG_PREFIX} issue #${outcome.issueNumber} (${outcome.action}): ${outcome.url}`);
-    }
-  }
-
-  if (findingOutcomes.length === 0) {
-    console.log(`${LOG_PREFIX} sem staleness — nenhum alarme necessário.`);
-    return;
-  }
-
-  const result = await notifyEditorForOutcomes(
-    findingOutcomes,
-    "acao",
-    (qualifying) => {
-      const issueLines =
-        "\n\nIssues:\n" +
-        qualifying
-          .map((r) => (r.action === "failed" ? `  - falha ao criar/reusar (${r.error})` : `  - #${r.issueNumber} (${r.url})`))
-          .join("\n");
-      return buildMetaCapiStalenessAlarmEmail(evaluation, issueLines);
-    },
-    {
-      cwd: ROOT,
-      platformConfigPath: PLATFORM_CONFIG_PATH,
-      emailTo: toOverride,
-      // #8271: fingerprint é "never-fired"/"stale" (`toAlarmFinding`) — uma
-      // ocorrência por dia de staleness, não um conjunto persistente que
-      // precisa cutucar toda execução enquanto não resolvido (diferente de
-      // on-hold-vencimento-alarm.ts/route-marker-staleness-alarm.ts, que
-      // mantêm o default). Reexecução no MESMO dia reusa a issue (`action:
-      // "reused"`) e não deve re-emitir e-mail sob `email_policy: "legacy"`
-      // — era esse o dedup que o estado próprio `lastAlarmedDay` fazia
-      // antes da migração #8251.
-      legacyResendIntent: "dedupe-new-occurrences-only",
-    },
-  );
-  if (result.qualifying.length === 0) {
-    console.log(`${LOG_PREFIX} política '${result.emailPolicy}': nenhum e-mail necessário pra este outcome.`);
-  } else if (result.emailSent) {
-    console.log(`${LOG_PREFIX} e-mail de alarme enviado.`);
-  } else {
-    console.error(`${LOG_PREFIX} falha ao enviar e-mail: ${result.emailError}`);
-  }
+  await reconcileAndNotify({
+    ...common,
+    findings: evaluation.verdict === "stale" ? [toAlarmFinding(evaluation)] : [],
+    statePath: join(stateDir, ALARM_ISSUES_STATE_FILE),
+    buildEmail: (issueLines) => buildMetaCapiStalenessAlarmEmail(evaluation, issueLines),
+  });
 }
 
 if (isMainModule(import.meta.url)) {
