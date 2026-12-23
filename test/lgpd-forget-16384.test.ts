@@ -986,6 +986,16 @@ describe("comando de exclusão", () => {
     assert.equal(code, 4, out);
   });
 
+  it("endereço colado a outro texto, em extensão desconhecida, ainda pede conferência", async () => {
+    for (const content of [`to=mailto%3A${EMAIL}\n`, `${EMAIL}.antigo\n`, `+${EMAIL}\n`]) {
+      const dir = make();
+      put(dir, "analysis/colado.patch", content);
+      const { code, out } = await run(dir, newSim(), ["--execute"]);
+      assert.equal(code, 4, out);
+      assert.match(out, /precisa de mão \(1\): analysis\/colado\.patch/);
+    }
+  });
+
   it("no Windows a linha suprimida do store da Clarice também é reconhecida como retida", () => {
     assert.ok(isSuppressedClariceStore("clarice-subscribers\\clarice-users.db"));
     assert.ok(isSuppressedClariceStore("clarice-subscribers/clarice-users.db.conflict1"));

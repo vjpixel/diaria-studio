@@ -372,10 +372,17 @@ function scanFile(file: string, subject: Subject, onFound?: (emails: string[]) =
     const content = textContent(file, size);
     let candidates = content === null ? [] : emailsIn(content);
     // Formato desconhecido: pontuação colada não esconde o endereço (`+endereço` numa linha de diff).
-    if (!TEXT_FORMATS.has(baseFormat(basename(file)))) candidates = candidates.flatMap((e) => [e, e.replace(/^[+'._-]+/, "")]);
+    const unknown = !TEXT_FORMATS.has(baseFormat(basename(file)));
+    if (unknown) candidates = candidates.flatMap((e) => [e, e.replace(/^[+'._-]+/, "")]);
     const found = candidates.filter((e) => subject.keys.has(normalizeForgetEmail(e)));
     if (found.length > 0) onFound?.(found);
-    scan = { size, mtimeMs, text: content !== null, hit: content === null ? undefined : found.length > 0 };
+    let hit = found.length > 0;
+    // E o trecho também conta (endereço colado a outro texto): nada ali é reescrito, só pede conferência.
+    if (!hit && unknown && content !== null) {
+      const lower = content.toLowerCase();
+      hit = [...subject.keys].some((k) => lower.includes(k) || lower.includes(k.replace("@", "%40")));
+    }
+    scan = { size, mtimeMs, text: content !== null, hit: content === null ? undefined : hit };
   }
   cache.set(file, scan);
   return scan;
