@@ -601,9 +601,6 @@ export async function handleJogarIdentify(
 
   const { email, anonEmail, name, edition } = v;
 
-  const problem = cleanNickname(name) ? await nicknameProblem(bEnv, email, cleanNickname(name)) : null;
-  if (problem) return json({ ok: false, error: problem }, problem === "nickname_taken" ? 409 : 400, bEnv);
-
   // #3996/#16370: e-mail que já tem ranking só recebe merge direto se o par
   // (email, anonEmail) já foi confirmado ou se este navegador provou posse.
   // Vale também para `name` vazio (re-sync silencioso). Par anterior ao #3996
@@ -611,6 +608,12 @@ export async function handleJogarIdentify(
   // migração dele; os pontos anônimos seguem guardados até o clique).
   const orphan =
     (await hasOrphanHistory(bEnv, email, anonEmail)) && !(await hasEmailPossession(request, bEnv, email));
+  // O apelido só é avaliado aqui no merge direto: sem posse provada, a resposta
+  // não diz nada sobre o apelido daquele e-mail (quem decide é o merge, após o
+  // clique, em performIdentifyMerge).
+  const cleanName = cleanNickname(name);
+  const problem = !orphan && cleanName ? await nicknameProblem(bEnv, email, cleanName) : null;
+  if (problem) return json({ ok: false, error: problem }, problem === "nickname_taken" ? 409 : 400, bEnv);
   if (orphan) {
     // #4311: `optin` precisa viajar junto — sem isto o consentimento do form
     // era descartado em silêncio (o `return` aqui acontece ANTES do bloco de

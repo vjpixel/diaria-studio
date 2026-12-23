@@ -71,6 +71,14 @@ describe("/jogar/identify sem prova de posse (#16370)", () => {
     assert.equal(f.bodies.length, 1, "um e-mail por par pendente");
   });
 
+  it("sem posse, a resposta não varia conforme o apelido informado", async () => {
+    const env = makeEnv({ [`score:${EMAIL}`]: score("Dona"), "nickname:ana": "outra@example.com" });
+    for (const name of ["Dona", "Ana", "eu"]) {
+      const res = await handleJogarIdentify(identify({ name }), env, { fetchImpl: fakeFetch().fn });
+      assert.deepEqual(await res.json(), { ok: true, pending: true });
+    }
+  });
+
   it("par já confirmado segue somando no re-sync, sem perder o apelido", async () => {
     const env = makeEnv({
       [`score:${EMAIL}`]: score("Dona"),
