@@ -13,7 +13,7 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (206 arquivos)
+## Índice (207 arquivos)
 
 ### `docs/` (190)
 
@@ -230,6 +230,12 @@
 | [`archive/spike-1113-embeddings-filtro2.md`](./archive/spike-1113-embeddings-filtro2.md) | Spike #1113 — Embeddings pra Filtro 2 de research-reviewer | Status: arquivado — issue #1113 fechada, decisão hold indefinido. A proposta de substituir o Filtro 2 (Haiku pinned) por embeddings nunca foi implementada; não… |
 | [`archive/spike-275-beehiiv-automation.md`](./archive/spike-275-beehiiv-automation.md) | Spike #275 — Beehiiv automation: investigação Phase 1 | Status: arquivado — issue #275 fechada. Os selectors/achados desta Phase 1 alimentaram a Phase 2 (implementação de `publish-newsletter`), que por sua vez foi… |
 | [`archive/tier2-orchestrator-scoping.md`](./archive/tier2-orchestrator-scoping.md) | Scoping Tier 2 — orquestradores determinísticos (#5192) | Continuação de #5191 (Tier 1). Trabalho de scoping puro — nenhum código implementado nesta unidade (2 das 4 candidatas já foram implementadas por outras… |
+
+### `docs/decisoes/` (1)
+
+| Doc | Título | Primeira linha |
+|---|---|---|
+| [`decisoes/onboarding-tema-conteudo-16308.md`](./decisoes/onboarding-tema-conteudo-16308.md) | Tema de criação de conteúdo no onboarding (#16308) | Decisão editorial de 22/12/2026, registrada pelo proprietário na issue #16308: “Criar posts e conteúdo com IA sem perder o próprio estilo”. A opção é distinta… |
 
 ### `docs/experiments/` (1)
 
