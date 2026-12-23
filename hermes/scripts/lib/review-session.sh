@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# review-session.sh (#16366) — o que as sessões de review automático
+# (`continuo-pr-review.sh`, `opus-daily-diff-review.sh`) podem fazer.
+#
+# A sessão só LÊ e devolve um resultado estruturado; quem roda `git` e `gh` é
+# o script. Por isso ela não tem shell, escrita nem `gh`:
+#
+#   - `--restricted`: ignora os settings de usuário/projeto/local (as `allow`
+#     do `.claude/settings.json` não valem aqui; `--allowedTools` sozinho não
+#     as retirava) e prende as ferramentas de arquivo ao diretório de trabalho;
+#   - `--tools`: só leitura de arquivo e consulta de documentação;
+#   - `--permission-mode dontAsk`: o que não está liberado é negado;
+#   - `--strict-mcp-config` sem `--mcp-config`: nenhum servidor MCP;
+#   - diretório de trabalho: cópia descartável só dos arquivos versionados
+#     (`review_snapshot`), sem `.env`, `data/` ou symlinks.
+#
+# Não adicionar `Bash` nem regra `allow` de `Read` (a regra liberaria leitura
+# fora do diretório de trabalho). Regra de Bash por padrão de comando não
+# serve: não cobre `bash -c` nem as opções de escrita do próprio `git`.
+#
+# Sourced pelos scripts; não roda nada ao ser carregado.
+
+REVIEW_LIB_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+
+# `enabledPlugins` é o mesmo corte de `headless-context-trim.sh` (#14950),
+# junto aqui porque o CLI recebe um `--settings` só (paridade travada em teste).
+# shellcheck disable=SC2034
+REVIEW_SESSION_SETTINGS_JSON='{"enabledPlugins":{"marketing@synced":false,"adobe-for-creativity@synced":false},"permissions":{"allow":["WebSearch","WebFetch(domain:developers.facebook.com)","WebFetch(domain:developers.google.com)","WebFetch(domain:developers.kit.com)","WebFetch(domain:developers.brevo.com)","WebFetch(domain:developers.buffer.com)","WebFetch(domain:developers.cloudflare.com)","WebFetch(domain:docs.github.com)","WebFetch(domain:code.claude.com)"],"deny":["Bash","Write","Edit","NotebookEdit","Agent","mcp__*","Read(**/.env*)"]}}'
+
+# shellcheck disable=SC2034
+REVIEW_SESSION_FLAGS=(
+  --restricted
+  --tools "Read,Grep,Glob,WebSearch,WebFetch"
+  --permission-mode dontAsk
+  --strict-mcp-config
+  --settings "$REVIEW_SESSION_SETTINGS_JSON"
+)
+
+# Veredito de uma PR (`continuo-pr-review.sh`).
+# shellcheck disable=SC2034
+REVIEW_VERDICT_SCHEMA='{"type":"object","properties":{"verdict":{"type":"string","enum":["approve","reject"]},"comment":{"type":"string","minLength":1}},"required":["verdict","comment"],"additionalProperties":false}'
+
+# Achados do review diário (`opus-daily-diff-review.sh`).
+# shellcheck disable=SC2034
+REVIEW_FINDINGS_SCHEMA='{"type":"object","properties":{"commits":{"type":"integer"},"findings":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string","minLength":1},"body":{"type":"string","minLength":1},"type":{"type":"string","enum":["bug","enhancement"]},"priority":{"type":"string","enum":["P0","P1","P2","P3"]},"commit":{"type":"string"}},"required":["title","body","type","priority","commit"],"additionalProperties":false}}},"required":["commits","findings"],"additionalProperties":false}'
+
+# Envolve texto vindo de fora em delimitadores com um código sorteado na hora.
+# O texto não fecha o bloco porque não tem como conhecer o código; na hipótese
+# de já contê-lo, sorteia outro.
+# Uso: review_delimit RÓTULO TEXTO
+review_delimit() {
+  local label="$1" text="$2" nonce=""
+  while :; do
+    nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+    [ "${#nonce}" -eq 32 ] || return 1
+    case "$text" in *"$nonce"*) ;; *) break ;; esac
+  done
+  printf '<<<DADO-EXTERNO %s %s>>>\n%s\n<<<FIM-DADO-EXTERNO %s %s>>>\n' "$label" "$nonce" "$text" "$label" "$nonce"
+}
+
+# Cópia descartável dos arquivos de texto versionados de REF: o diretório de
+# trabalho da sessão. Symlinks são apagados (apontariam para fora dela).
+# Uso: review_snapshot REPO REF DESTINO
+review_snapshot() {
+  local repo="$1" ref="$2" dest="$3"
+  mkdir -p "$dest" || return 1
+  git -C "$repo" archive "$ref" -- . \
+    ':(exclude)*.jpg' ':(exclude)*.jpeg' ':(exclude)*.png' ':(exclude)*.webp' ':(exclude)*.gif' \
+    ':(exclude)*.mp3' ':(exclude)*.mp4' ':(exclude)*.ttf' ':(exclude)*.otf' ':(exclude)*.woff' \
+    ':(exclude)*.woff2' ':(exclude)*.pdf' | tar -x -C "$dest" || return 1
+  find "$dest" -type l -delete
+}
+
+# Grava em DESTINO o que a sessão precisa da mudança, no lugar de dar `git` a
+# ela: `diff.patch`, `commits.txt` e, em `head/`, a versão nova dos arquivos
+# alterados. O sufixo `.pr-head` impede que um `CLAUDE.md` ou regra vindos da
+# mudança sejam carregados como instrução.
+# Uso: review_material REPO DIFF_RANGE LOG_RANGE HEAD_SHA DESTINO
+review_material() {
+  local repo="$1" diff_range="$2" log_range="$3" head="$4" dest="$5" text="" path=""
+  mkdir -p "$dest/head" || return 1
+  text=$(git -C "$repo" diff --no-ext-diff --no-textconv --no-color "$diff_range") || return 1
+  review_delimit diff "$text" > "$dest/diff.patch" || return 1
+  text=$(git -C "$repo" log --no-color --format='%H %s' "$log_range") || return 1
+  review_delimit commits "$text" > "$dest/commits.txt" || return 1
+  while IFS= read -r -d '' path; do
+    case "/$path/" in *"/../"*|//*) continue ;; esac
+    mkdir -p "$dest/head/$(dirname "$path")" || return 1
+    # Arquivo removido ou submódulo não tem blob no HEAD: fica só no diff.
+    git -C "$repo" cat-file blob "$head:$path" > "$dest/head/$path.pr-head" 2>/dev/null \
+      || rm -f "$dest/head/$path.pr-head"
+  done < <(git -C "$repo" diff --no-renames --name-only -z "$diff_range")
+}
+
+# Texto escrito pela sessão antes de ir ao GitHub (repo público): sem abrir
+# comentário HTML (os marcadores que os gates leem são só do script) e com
+# segredo de formato conhecido redigido. Falha se a redação falhar.
+review_sanitize_public() {
+  # Aspas em "$escaped": sem elas o bash 5.2 expande `&` para o trecho casado.
+  local escaped='&lt;!--' text=""
+  text="${1//<!--/"$escaped"}"
+  printf '%s' "${text:0:60000}" | node "$REVIEW_LIB_DIR/../../../.claude/hooks/lib/secret-patterns.mjs" redact
+}
+
+# Lê o veredito da saída `--output-format json` da sessão. Imprime uma linha
+# JSON `{verdict, comment}`; nada se a sessão não devolveu um resultado válido.
+review_extract_verdict() {
+  jq -Rrc 'fromjson? | select(type == "object" and .type == "result" and .is_error != true)
+    | .structured_output
+    | select(type == "object" and (.verdict == "approve" or .verdict == "reject"))
+    | select((.comment | type) == "string" and (.comment | length) > 0)' "$1" | tail -n 1
+}
+
+# Publica o review: texto da sessão saneado + marcador montado pelo script.
+# Uso: review_publish_comment PR VEREDITO_JSON MARKER_PREFIX MARKER_SUFFIX
+review_publish_comment() {
+  local pr="$1" json="$2" prefix="$3" suffix="$4" verdict="" comment=""
+  verdict=$(printf '%s' "$json" | jq -r '.verdict') || return 1
+  case "$verdict" in approve|reject) ;; *) return 1 ;; esac
+  comment=$(printf '%s' "$json" | jq -r '.comment') || return 1
+  comment=$(review_sanitize_public "$comment") || return 1
+  [ -n "$comment" ] || return 1
+  gh pr comment "$pr" --body "$comment
+
+${prefix}${verdict}${suffix}" >&2
+}
