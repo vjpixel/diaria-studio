@@ -76,6 +76,7 @@ export function assinantesDoStore(
     return {
       subscriberId,
       emails: lista.map((a) => a.email),
+      // Brevo diária entra de propósito: quem está nela recebe a newsletter (#16557).
       assinaturas: s.map(({ status, entered_at, exited_at }) => ({ status, entered_at, exited_at })),
       origem: resolveSubscriberAttribution(s).utmSource,
     };

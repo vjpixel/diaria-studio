@@ -18,6 +18,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { computeCancelados, main, type StoreRow } from "../scripts/meta-publicos-remove-cancelados.ts";
+import { BREVO_OUT_OF_LIST_STATUS } from "../scripts/lib/brevo-subscribers-ingest.ts";
 import { ensureSubscriber, openDiariaSubscribersDb, upsertSubscription } from "../scripts/lib/diaria-subscribers-db.ts";
 import { runMetaPublicos, type RemoteCtx } from "../scripts/lib/lgpd-remote.ts";
 import { metaEmailHash, readMetaPublicosConfig, resolveListAudiences } from "../scripts/lib/meta-publicos.ts";
@@ -208,6 +209,12 @@ describe("passo do pedido de exclusão", () => {
 
 describe("quem cancelou", () => {
   const row = (subscriberId: number, email: string, platform: string, status: string): StoreRow => ({ subscriberId, email, platform, status });
+
+  it("`fora_da_lista` da Brevo diária (#16557) não é cancelamento: ninguém sai dos públicos por isso", () => {
+    const got = computeCancelados([row(1, "fora@example.com", "brevo_diaria", BREVO_OUT_OF_LIST_STATUS)], []);
+    assert.equal(got.cancelled.size, 0);
+    assert.equal(got.forgotten.size, 0);
+  });
 
   it("cancelado sai; ativo, confirmação pendente e bounce não", () => {
     const got = computeCancelados(

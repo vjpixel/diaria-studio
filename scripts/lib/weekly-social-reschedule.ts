@@ -49,7 +49,7 @@
 
 import type { PostEntry } from "./social-published-store.ts";
 import { resolvePostPage } from "./social-published-store.ts";
-import { lookupFacebookPostPresence } from "./facebook-publish-retry.ts";
+import { lookupFacebookPostPresence, resolveGraphPostId } from "./facebook-publish-retry.ts";
 
 /** Plataformas cujo agendamento mora na fila do Worker `diaria-linkedin-cron`. */
 export const WORKER_QUEUE_PLATFORMS = ["instagram", "threads", "linkedin"] as const;
@@ -561,10 +561,12 @@ export async function deleteFacebookScheduledPost(
 ): Promise<CancelOutcome> {
   const timedFetch: typeof fetch = (url, init) =>
     fetchImpl(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(timeoutMs) });
+  // #16600: foto única agendada é gravada com o id cru (#3816).
+  const postId = resolveGraphPostId(fbPostId, context.pageId);
   let problem: string;
   let refused = false;
   try {
-    const res = await timedFetch(`https://graph.facebook.com/${apiVersion}/${encodeURIComponent(fbPostId)}`, {
+    const res = await timedFetch(`https://graph.facebook.com/${apiVersion}/${encodeURIComponent(postId)}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${pageToken}` },
     });
@@ -579,14 +581,14 @@ export async function deleteFacebookScheduledPost(
     pageId: context.pageId,
     pageToken,
     apiVersion,
-    postId: fbPostId,
+    postId,
     scheduledUnix: Math.floor(Date.parse(context.scheduledAt) / 1000),
-    otherPostIds: context.otherPostIds,
+    otherPostIds: context.otherPostIds?.map((id) => resolveGraphPostId(id, context.pageId)),
     fetchImpl: timedFetch,
   });
   if (presence.status === "absent") return { alreadyGone: refused };
   const why = presence.status === "exists" ? "o post segue na página" : `consulta inconclusiva (${presence.error})`;
-  throw new Error(`${problem} — apagamento de ${fbPostId} não confirmado: ${why}. Conferir os posts agendados da página.`);
+  throw new Error(`${problem} — apagamento de ${postId} não confirmado: ${why}. Conferir os posts agendados da página.`);
 }
 
 /** Pure: corpo `{ "success": true }` do `DELETE` de page-post. */

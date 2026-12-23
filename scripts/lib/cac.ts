@@ -142,7 +142,9 @@ export function applyOrigemOverride(
   if (origemIndex.size === 0) return subs;
   return subs.map((sub) => {
     const entry = origemIndex.get(normalizeEmail(sub.email));
-    if (!entry) return sub;
+    // `created: 0` = sem data de cadastro (ex.: só na Brevo, #16557): não
+    // ganha canal.
+    if (!entry || sub.created === 0) return sub;
     return { ...sub, utm_source: entry.utm_source, referring_site: entry.referring_site };
   });
 }

@@ -109,6 +109,9 @@ export type FacebookRetractOutcome =
   | { outcome: "not_found" }
   | { outcome: "error"; error: string };
 
+/** #16600: a Graph usa o mesmo erro para post inexistente e falta de permissão. */
+export const FACEBOOK_NOT_FOUND_DETAIL = "post inexistente ou sem permissão (a Graph responde o mesmo erro nos dois casos)";
+
 /**
  * Lê o post e só apaga se ainda não saiu e falta mais que `FB_MIN_LEAD_SEC`.
  * Objeto inexistente = ambíguo (não autoriza re-despacho). Nunca lança.
@@ -195,11 +198,9 @@ export async function executeRetraction(targets: readonly RetractTarget[], confi
       continue;
     }
     const r = await deps.retractFacebook(t.entry, t.identifier as string);
-    results.push({
-      ...base,
-      status: r.outcome,
-      ...(r.outcome === "refused" ? { detail: r.reason } : r.outcome === "error" ? { detail: r.error } : {}),
-    });
+    const detail =
+      r.outcome === "refused" ? r.reason : r.outcome === "error" ? r.error : r.outcome === "not_found" ? FACEBOOK_NOT_FOUND_DETAIL : undefined;
+    results.push({ ...base, status: r.outcome, ...(detail ? { detail } : {}) });
   }
   return results;
 }

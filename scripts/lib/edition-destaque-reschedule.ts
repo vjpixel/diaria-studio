@@ -220,10 +220,9 @@ async function moveWorker(m: Move, queued: QueueListItem, parentAt: string | und
   deps.record({ ...m.entry, scheduled_at: m.newAt, worker_queue_key: newKey });
 }
 
-async function moveFacebook(m: Move, deps: RescheduleDeps): Promise<void> {
+async function moveFacebook(m: Move, message: string, deps: RescheduleDeps): Promise<void> {
   const page = resolvePostPage(m.entry);
   const oldId = m.entry.fb_post_id as string;
-  const message = await deps.fbMessage(page, oldId);
   assertStillSafe(m, deps.now());
   const created = await deps.fbPublish(page, m.entry.destaque, message, m.newAt);
   if (created.kind === "failed") {
@@ -302,11 +301,22 @@ export async function executeDestaqueReschedule(
     }
     queued.set(m, item);
   }
+  // #16600: a legenda do Facebook também é lida antes, para uma leitura que
+  // falhe não deixar o destaque com os outros canais já movidos.
+  const messages = new Map<Move, string>();
+  for (const m of moves) {
+    if (m.entry.platform !== "facebook") continue;
+    try {
+      messages.set(m, await deps.fbMessage(resolvePostPage(m.entry), m.entry.fb_post_id as string));
+    } catch (e) {
+      throw new Error(`${label(m.entry)}: ${(e as Error).message} Nada foi alterado.`);
+    }
+  }
   for (const m of moves) {
     const item = queued.get(m);
     const parent = moves.find((o) => isMainOf(o.entry, m.entry));
     if (item) await moveWorker(m, item, parent?.newAt, deps);
-    else await moveFacebook(m, deps);
+    else await moveFacebook(m, messages.get(m) as string, deps);
     deps.log(`OK ${label(m.entry)}: ${m.entry.scheduled_at} => ${m.newAt}`);
   }
   if (videoComment) await moveVideoComment(videoComment, deps);
