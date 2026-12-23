@@ -304,18 +304,19 @@ describe("resgate do contínuo", () => {
 
 describe("read-hermes-session-status.ts: --fields só reduz", () => {
   it("campo fora da lista é ignorado", () => {
-    const dataDir = join(ROOT, "data");
-    mkdirSync(dataDir, { recursive: true });
-    const dir = mkdtempSync(join(dataDir, "tmp-hermes-status-16431-"));
+    // #16506: raiz `~/.hermes` de um HOME temporário, nunca o `data/` real.
+    const home = mkdtempSync(join(tmpdir(), "hermes-status-16431-"));
+    mkdirSync(join(home, ".hermes"));
+    const dir = join(home, ".hermes");
     try {
       const file = join(dir, "sessions.json");
       writeFileSync(file, JSON.stringify({ s: { last_status: "ok", campo_livre: "valor-interno" } }));
-      const r = spawnSync(process.execPath, ["--import", "tsx", "scripts/read-hermes-session-status.ts", "--path", file, "--fields", "last_status,campo_livre"], { cwd: ROOT, encoding: "utf8" });
+      const r = spawnSync(process.execPath, ["--import", "tsx", "scripts/read-hermes-session-status.ts", "--path", file, "--fields", "last_status,campo_livre"], { cwd: ROOT, encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home } });
       assert.equal(r.status, 0, r.stderr);
       assert.deepEqual(JSON.parse(r.stdout), { s: { last_status: "ok" } });
       assert.match(r.stderr, /ignorado\(s\): campo_livre/);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
     }
   });
 });

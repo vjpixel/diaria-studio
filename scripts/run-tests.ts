@@ -334,6 +334,7 @@ import { join, relative } from "node:path";
 import { createHash } from "node:crypto";
 import { listTestFiles } from "./assert-test-discovery.ts";
 import { isMainModule, getArg } from "./lib/cli-args.ts";
+import { withTestSuiteBarrier } from "./lib/test-suite-preload.mjs";
 
 /** Batches de 150 arquivos: bem abaixo do teto de ~32767 chars do Windows
  *  mesmo com paths absolutos longos (150 × ~150 chars ≈ 22.500), com folga
@@ -361,6 +362,30 @@ export const BATCH_SIZE = 150;
 export function cleanChildEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const { NODE_TEST_CONTEXT: _ctx, NODE_TEST_WORKER_ID: _wid, ...rest } = env;
   return rest;
+}
+
+/** #16506: variável de credencial, por SEGMENTO do nome (`GIT_AUTHOR_NAME` e
+ *  `SSH_AUTH_SOCK` não casam). Os nomes exatos cobrem credencial sem segmento
+ *  revelador no nome. */
+const CREDENTIAL_SEGMENT_RE = /(^|_)(KEY|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD_SECRET|COOKIE|CREDENTIAL|CREDENTIALS|DSN|WEBHOOK)(_|$)/i;
+const CREDENTIAL_NAMES = new Set([
+  "GOOGLE_ADS_SERVICE_ACCOUNT_JSON",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "GOOGLE_CLIENT_ID",
+  "APOIA_SE_API_SECRET",
+  "MAKE_LINKEDIN_WEBHOOK_URL",
+]);
+
+export function isCredentialEnvName(name: string): boolean {
+  return CREDENTIAL_NAMES.has(name) || CREDENTIAL_SEGMENT_RE.test(name);
+}
+
+/** #16506: ambiente dos processos de teste — `cleanChildEnv` sem credencial
+ *  nenhuma e com a barreira da suíte (marca, `.env` fora, preload de rede e
+ *  `data/`). Máquina com `.env` carregado no shell roda como a CI. */
+export function suiteChildEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const kept = Object.fromEntries(Object.entries(cleanChildEnv(env)).filter(([name]) => !isCredentialEnvName(name)));
+  return withTestSuiteBarrier(kept);
 }
 
 /** #7753: `SpawnSyncOptions` do `@types/node` não declara `detached` (só
@@ -999,7 +1024,7 @@ export function bisectHangingBatch(
     // `--test-isolation=process` que o SIGKILL do timeout, sozinho, não mata.
     // #7934: só no POSIX; no Windows `detached` abria uma janela por batch.
     ...batchSpawnIsolation(),
-    env: cleanChildEnv(),
+    env: suiteChildEnv(),
   };
   const result = spawn(process.execPath, ["--import", "tsx", "--test", ...extraArgs, ...batch], bisectSpawnOpts);
   const spawnTimedOut = Boolean(result.error) && (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
@@ -1212,7 +1237,7 @@ export function processChunkedBatches(
       // NODE_TEST_CONTEXT/NODE_TEST_WORKER_ID herdados (processo pai já
       // rodando dentro de outro `node --test`) pro batch, senão o `--test`
       // deste grandchild se recusa a rodar ("run() called recursively").
-      env: cleanChildEnv(),
+      env: suiteChildEnv(),
     };
     let reporterArgs: string[] = [];
     if (fileExitDiagnostics) {

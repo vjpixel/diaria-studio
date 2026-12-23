@@ -5,12 +5,11 @@
  * (`scripts/write-hermes-config.ts`) — verbo único de escrita de config de
  * runtime do Hermes (backup, validate/smoke/revert, eco redigido).
  *
- * Os testes E2E do CLI operam sob `data/` (raiz `diaria-studio`, sempre
- * `enabled: true`) — nunca sob `~/.hermes`/`~/hermes-agent` reais, que numa
- * máquina de desenvolvimento podem ser diretórios de produção de verdade.
+ * Os testes E2E do CLI operam sob a raiz `~/.hermes` de um HOME temporário
+ * (#16506) — nunca sob o `data/` real nem o `~/.hermes` de produção.
  */
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve, basename } from "node:path";
@@ -232,17 +231,20 @@ describe("CLI write-hermes-config.ts", { skip: SKIP_WIN32 }, () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const script = resolve(repoRoot, "scripts/write-hermes-config.ts");
 
+  // #16506: a raiz `~/.hermes` da allowlist, sob um HOME temporário — nunca o
+  // `data/` real do checkout.
+  const fakeHome = mkdtempSync(join(tmpdir(), "hermes-writer-home-"));
+  after(() => rmSync(fakeHome, { recursive: true, force: true }));
+
   function runCli(args: string[]) {
-    return spawnSync(process.execPath, ["--import", "tsx", script, ...args], { cwd: repoRoot, encoding: "utf8" });
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome };
+    return spawnSync(process.execPath, ["--import", "tsx", script, ...args], { cwd: repoRoot, encoding: "utf8", env });
   }
 
   function withTmpDataDir<T>(fn: (dir: string) => T): T {
-    // data/ é gitignored e não existe em clone fresco (CI): cria antes do
-    // mkdtemp em vez de depender de outro teste do mesmo shard tê-la criado
-    // (#14003). Só o tmp dir é removido no finally, nunca data/ inteira.
-    const dataDir = join(repoRoot, "data");
-    mkdirSync(dataDir, { recursive: true });
-    const dir = mkdtempSync(join(dataDir, "tmp-write-hermes-config-test-"));
+    const allowedRoot = join(fakeHome, ".hermes");
+    mkdirSync(allowedRoot, { recursive: true });
+    const dir = mkdtempSync(join(allowedRoot, "tmp-write-hermes-config-test-"));
     try {
       return fn(dir);
     } finally {
@@ -613,7 +615,7 @@ describe("CLI write-hermes-config.ts", { skip: SKIP_WIN32 }, () => {
       return spawnSync(process.execPath, ["--import", "tsx", script, ...args], {
         cwd: repoRoot,
         encoding: "utf8",
-        env: { ...process.env, [FABRICATION_ENV]: stubCmd },
+        env: { ...process.env, [FABRICATION_ENV]: stubCmd, HOME: fakeHome, USERPROFILE: fakeHome },
       });
     }
 

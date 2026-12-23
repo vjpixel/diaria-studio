@@ -46,6 +46,8 @@
  * nunca dispara fora de teste.
  */
 
+import { TEST_SUITE_ENV } from "./test-suite-preload.mjs";
+
 /**
  * `true` quando o processo atual está rodando sob o test runner nativo do
  * Node (`node --test` / `npx tsx --test`). Pura — sem I/O; aceita `env`
@@ -54,6 +56,23 @@
  */
 export function isNodeTestContext(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.NODE_TEST_CONTEXT != null && env.NODE_TEST_CONTEXT !== "";
+}
+
+/**
+ * #16506: `true` quando o processo pertence à suíte — sob o test runner ou
+ * com a marca `DIARIA_TEST_SUITE` que o `run-tests.ts` define (e que os netos
+ * sem `NODE_TEST_CONTEXT` herdam). Nada fora da suíte define nenhuma das duas.
+ */
+export function isTestSuite(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[TEST_SUITE_ENV] === "1" || isNodeTestContext(env);
+}
+
+/** #16506: recusa para CLI externa que usa login guardado na máquina. */
+export function testSuiteRefusalMessage(detail: string): string {
+  return (
+    `RECUSADO (#16506): contexto de teste detectado (${TEST_SUITE_ENV}/NODE_TEST_CONTEXT) — ` +
+    `${detail} não roda na suíte. Injete o runner/exec falso, ou rode fora do test runner.`
+  );
 }
 
 /**

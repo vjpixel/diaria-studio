@@ -7,7 +7,7 @@
  * `scripts/lib/hermes-session-status.ts`).
  */
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
@@ -85,10 +85,15 @@ describe("CLI read-hermes-session-status.ts", { skip: SKIP_WIN32 }, () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const script = resolve(repoRoot, "scripts/read-hermes-session-status.ts");
 
+  // #16506: a raiz `~/.hermes` da allowlist, sob um HOME temporário.
+  const fakeHome = mkdtempSync(join(tmpdir(), "hermes-status-home-"));
+  after(() => rmSync(fakeHome, { recursive: true, force: true }));
+
   function runCli(args: string[]) {
     return spawnSync(process.execPath, ["--import", "tsx", script, ...args], {
       cwd: repoRoot,
       encoding: "utf8",
+      env: { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome },
     });
   }
 
@@ -119,13 +124,10 @@ describe("CLI read-hermes-session-status.ts", { skip: SKIP_WIN32 }, () => {
     assert.match(r.stderr, /não existe/);
   });
 
-  // data/ é gitignored e não existe em clone fresco (CI): cria antes do
-  // mkdtemp em vez de depender de outro teste do mesmo shard (#14003).
-  // Quem chama remove só o tmp dir, nunca data/ inteira.
   function mkTmpDataDir(): string {
-    const dataDir = join(repoRoot, "data");
-    mkdirSync(dataDir, { recursive: true });
-    return mkdtempSync(join(dataDir, "tmp-hermes-session-status-test-"));
+    const allowedRoot = join(fakeHome, ".hermes");
+    mkdirSync(allowedRoot, { recursive: true });
+    return mkdtempSync(join(allowedRoot, "tmp-hermes-session-status-test-"));
   }
 
   it("CAMINHO DE SUCESSO E2E: path permitido + sessions.json válido -> exit 0, stdout é o JSON redigido esperado", () => {

@@ -870,7 +870,7 @@ describe("main() — Passo 1, ingestão de roster (#7174)", () => {
     const manifestPath = resolve(tmp, "data/diaria-subscribers/kit-ingest-manifest.json");
     const capturaLogPath = resolve(tmp, "data/metrics/captura-log.jsonl");
 
-    await main(["--db", dbPath, "--manifest", manifestPath, "--captura-log", capturaLogPath, "--write"], {
+    await main(["--db", dbPath, "--manifest", manifestPath, "--captura-log", capturaLogPath, "--kit-active-history", resolve(tmp, "data/metrics/kit-active-history.jsonl"), "--write"], {
       listAllBroadcasts: async () => [],
       readOnboardingExclusion: neutralOnboardingExclusion,
       fetchAudience: async () => ({ emails: [], descartadas: 0 }),
@@ -958,8 +958,8 @@ describe("main() — Passo 1, ingestão de roster (#7174)", () => {
       listAllRosterSubscribers: async () => [makeKitSub()],
     };
 
-    await main(["--db", dbPath, "--manifest", manifestPath, "--captura-log", capturaLogPath, "--write"], deps);
-    await main(["--db", dbPath, "--manifest", manifestPath, "--captura-log", capturaLogPath, "--write"], deps);
+    await main(["--db", dbPath, "--manifest", manifestPath, "--captura-log", capturaLogPath, "--kit-active-history", resolve(tmp, "data/metrics/kit-active-history.jsonl"), "--write"], deps);
+    await main(["--db", dbPath, "--manifest", manifestPath, "--captura-log", capturaLogPath, "--kit-active-history", resolve(tmp, "data/metrics/kit-active-history.jsonl"), "--write"], deps);
 
     const db = openDiariaSubscribersDb(dbPath);
     assert.equal(getStoreCounts(db).subscriptions, 1, "subscription não duplica na 2ª rodada");

@@ -54,13 +54,18 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+import { isTestSuite } from "./test-context-guard.ts";
 import { createKvRestOps, type KvOps } from "./cloudflare-kv-rest.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 /** `data/` é gitignored (junction do Google Drive) — mesma convenção do resto do
  *  projeto (ex: `brevo-diaria-store.ts`). Path override só existe pra teste. */
-export const DEFAULT_RATE_STATE_PATH = resolve(ROOT, "data/brevo-rate-state.json");
+export const DEFAULT_RATE_STATE_PATH = isTestSuite()
+  ? // #16506: a suíte nunca lê nem grava a cota real (a guarda de envio decide por ela).
+    resolve(tmpdir(), `diaria-suite-${process.pid}`, "brevo-rate-state.json")
+  : resolve(ROOT, "data/brevo-rate-state.json");
 
 export interface BrevoCampaignQuotaState {
   /** `x-sib-ratelimit-remaining` mais recente observado na família /emailCampaigns*. */

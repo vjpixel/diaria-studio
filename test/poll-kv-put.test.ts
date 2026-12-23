@@ -74,16 +74,16 @@ describe("poll-kv-put.ts (#1237)", () => {
     const file = join(dir, "val.json");
     try {
       writeFileSync(file, '{"total":2,"voted_a":1}', "utf8");
-      // Sem CLOUDFLARE_WORKERS_TOKEN o wrangler vai falhar — mas validamos só
-      // que chega no passo do wrangler (exit != 2 = parsing passou).
+      // #16506: na suíte o wrangler é recusado antes de criar o processo, então
+      // parsing/validação passam (nunca exit 2) e nada chega ao KV.
       const r = run([
         "--key",
         "test:fake",
         "--path",
         file,
       ]);
-      // Pode ser 1 (wrangler falhou) ou 0 (se ambiente tem auth) — mas NÃO 2.
-      assert.notEqual(r.status, 2, "parsing/validação deve passar antes do wrangler");
+      assert.equal(r.status, 1, r.stderr);
+      assert.match(r.stderr, /RECUSADO \(#16506\)/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -317,6 +317,7 @@ describe("compareTitleWithReport (#5521)", () => {
 // ---------------------------------------------------------------------------
 
 describe("register-report.ts: guard de contagem (#5521)", () => {
+  let tmpRoot: string;
   let reportDir: string;
   let reportPath: string;
 
@@ -349,6 +350,7 @@ describe("register-report.ts: guard de contagem (#5521)", () => {
         "--id", "zz-test-5521",
         "--title", title,
         "--html-path", htmlPath,
+        "--root", tmpRoot,
       ],
       {
         cwd: ROOT,
@@ -360,35 +362,25 @@ describe("register-report.ts: guard de contagem (#5521)", () => {
   };
 
   beforeEach(() => {
-    // Precisa viver dentro do ROOT (register-report resolve --html-path contra
-    // ele), então NÃO há isolamento por tmpdir aqui — daí o sufixo aleatório,
-    // pra duas execuções concorrentes não disputarem o mesmo diretório.
-    const suffix = mkdtempSync(join(tmpdir(), "reg-5521-")).split("-").pop();
-    reportDir = join(ROOT, "data", `tmp-test-5521-${suffix}`);
+    // register-report resolve --html-path contra `--root`: raiz temporária,
+    // nunca o registro real de relatórios (#16506).
+    tmpRoot = mkdtempSync(join(tmpdir(), "reg-5521-"));
+    reportDir = join(tmpRoot, "data", "tmp-test-5521");
     mkdirSync(reportDir, { recursive: true });
     writeFileSync(join(reportDir, "report.md"), REPORT_260816E, "utf-8");
-    reportPath = `data/tmp-test-5521-${suffix}/report.md`;
+    reportPath = "data/tmp-test-5521/report.md";
   });
 
   /** Linhas deste teste que porventura tenham sido registradas (#14135: em qualquer arquivo do registro). */
   const registeredLines = (): string[] =>
-    listRegistryFiles(ROOT).flatMap((p) =>
+    listRegistryFiles(tmpRoot).flatMap((p) =>
       readFileSync(p, "utf-8")
         .split("\n")
         .filter((l) => l.includes("zz-test-5521")),
     );
 
   afterEach(() => {
-    try { rmSync(reportDir, { recursive: true, force: true }); } catch { /* ignore */ }
-    // `data/reports/index.jsonl` é o registro REAL (sincronizado por OneDrive,
-    // alimenta o /relatorios do editor). O caminho "relatório ausente" abaixo
-    // chega a `registerReport` de propósito — então limpar é obrigatório.
-    for (const registryPath of listRegistryFiles(ROOT)) {
-      const kept = readFileSync(registryPath, "utf-8")
-        .split("\n")
-        .filter((l) => !l.includes("zz-test-5521"));
-      writeFileSync(registryPath, kept.join("\n"), "utf-8");
-    }
+    rmSync(tmpRoot, { recursive: true, force: true });
   });
 
   it("REGRESSÃO: título divergente sai 1 e não registra nada", () => {

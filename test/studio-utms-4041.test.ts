@@ -513,7 +513,7 @@ describe("#4041 — contrato HTTP (/utms e /api/utms)", () => {
   let server: StudioServer;
   let root: string;
   const savedEnv: Record<string, string | undefined> = {};
-  const CLEARED = ["BEEHIIV_API_KEY", "BEEHIIV_PUBLICATION_ID", "BREVO_CLARICE_API_KEY"];
+  const CLEARED = ["BEEHIIV_API_KEY", "BEEHIIV_PUBLICATION_ID", "BREVO_CLARICE_API_KEY", "KIT_API_KEY"];
 
   before(async () => {
     // Mesma dupla proteção do #3848: limpa credencial real da máquina pra que

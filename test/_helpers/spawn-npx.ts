@@ -31,6 +31,15 @@ export const isWindows = process.platform === "win32";
 // Em Windows, usamos sempre 'npx' mas com shell:true pra resolver via cmd.exe
 export const NPX = "npx";
 
+/**
+ * #16506: `npx tsx` com `cwd` fora do repo não acha o `tsx` local e busca no
+ * registry, que a suíte bloqueia. `tsx` roda direto do `node_modules` do repo.
+ */
+const TSX_LOADER = import.meta.resolve("tsx");
+
 export function spawnNpx(args: string[], opts: SpawnSyncOptions = {}) {
+  if (args[0] === "tsx") {
+    return spawnSync(process.execPath, ["--import", TSX_LOADER, ...args.slice(1)], opts);
+  }
   return spawnSync(NPX, args, { shell: isWindows, ...opts });
 }

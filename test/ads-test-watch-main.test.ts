@@ -64,6 +64,7 @@ function baseDeps(dir: string, overrides: Partial<AdsTestWatchDeps> = {}): Parti
     plannedDailyBudgetBRL: 100,
     now: () => new Date("2026-08-26T06:30:00.000Z"),
     notify: async () => fakeNotifyResult(),
+    fetchAutoSpend: async () => new Map(), // #16506: nunca as APIs de anúncio reais
     runBuildOrigemMap: () => {
       calls.push("origem");
       return true;
