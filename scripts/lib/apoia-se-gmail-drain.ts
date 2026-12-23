@@ -43,6 +43,15 @@
  * separado do inbox editorial — são drains independentes, de queries e
  * propósitos diferentes. Único cursor pras 2 famílias de notificação (mesma
  * busca cobre ambas).
+ *
+ * **Thread não lida segura o cursor (#16428):** `last_drain_iso` só avança
+ * numa rodada que leu todas as threads. Enquanto houver falha, o cursor guarda
+ * o id das mensagens já processadas (para não processar em dobro) e o id das
+ * threads que falharam (relidas mesmo se saírem da 1ª página da busca). Falha
+ * que se repete aparece em `failed_threads` no resultado, com a contagem.
+ * Exceção: 404 no `threads/{id}` é definitivo (thread apagada). O id vai para
+ * `gone_thread_ids` no cursor, sai uma única vez em `gone_threads` no resultado
+ * e não segura o cursor.
  */
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -147,6 +156,17 @@ export function parsePromessaEmail(bodyText: string): PromessaNotification | nul
 
 export interface GmailDrainCursor {
   last_drain_iso: string | null;
+  /** #16428: mensagens já processadas enquanto o cursor está retido. */
+  processed_message_ids?: string[];
+  /** #16428: threads não lidas, com o nº de rodadas seguidas em que falharam. */
+  failed_threads?: FailedThread[];
+  /** #16428: threads que deram 404 (apagadas) — não são mais lidas nem avisadas. */
+  gone_thread_ids?: string[];
+}
+
+export interface FailedThread {
+  id: string;
+  attempts: number;
 }
 
 export function gmailDrainCursorPath(rootDir: string): string {
@@ -179,7 +199,7 @@ export function saveGmailDrainCursor(rootDir: string, cursor: GmailDrainCursor):
 // Quarentena de mensagens não-parseadas (#4171)
 // ---------------------------------------------------------------------------
 //
-// O cursor SEMPRE avança, mesmo quando uma mensagem não bate nenhum dos 2
+// O cursor avança mesmo quando uma mensagem não bate nenhum dos 2
 // templates (decisão do coordenador, #4171: travar o cursor numa mensagem
 // cronicamente não-parseável congelaria o drain inteiro para sempre — pior
 // failure mode que perder 1 mensagem). A mitigação é registrar o messageId
@@ -237,11 +257,20 @@ function extractTextBody(part: TextBodyPart): string {
   return "";
 }
 
+class GmailApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 async function gmailRequest<T>(path: string, gmailFetch: typeof gFetch): Promise<T> {
   const res = await gmailFetch(`${GMAIL_API}/${path}`);
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`Gmail API error (${res.status}) at ${path}: ${body}`);
+    throw new GmailApiError(res.status, `Gmail API error (${res.status}) at ${path}: ${body}`);
   }
   return res.json() as Promise<T>;
 }
@@ -280,8 +309,12 @@ export interface DrainApoiaSeResult {
    * transiente — mesmo `isAuthExpiredError` de inbox-drain.ts. */
   auth_expired?: boolean;
   /** Threads que falharam ao carregar (parse/rede) — fail-soft por thread,
-   * não derruba o drain inteiro. */
+   * não derruba o drain inteiro, mas segura o cursor (#16428). */
   errors?: number;
+  /** #16428: quais falharam e há quantas rodadas seguidas. Ausente sem falha. */
+  failed_threads?: FailedThread[];
+  /** #16428: threads que deram 404 NESTA rodada (aviso único). */
+  gone_threads?: string[];
   /** #4171: mensagens que casaram a QUERY (subject "novo apoio"/"nova
    * promessa") mas não bateram nenhum dos 2 parsers de corpo — nunca eram
    * contadas antes (o bug-driver desta issue: uma promessa real sumiu sem
@@ -295,8 +328,8 @@ export interface DrainApoiaSeResult {
 /**
  * Busca + parseia notificações de "novo apoio" novas desde o cursor. Nunca
  * lança — falha de busca (rede, auth) vira `skipped: true` com `reason`;
- * falha de thread individual é contada em `errors` e pulada (mesmo padrão de
- * `iterateThreads` em inbox-drain.ts). Mensagem que casa a query mas não bate
+ * falha de thread individual é contada em `errors`, listada em `failed_threads`
+ * e pulada, sem avançar o cursor (#16428). Mensagem que casa a query mas não bate
  * nenhum dos 2 templates de corpo é contada em `unparsed` e seu messageId vai
  * pra `unparsed-quarantine.jsonl` (#4171) — o cursor avança por cima dela do
  * mesmo jeito (ver comentário na seção "Quarentena" acima pro rationale).
@@ -330,16 +363,33 @@ export async function drainApoiaSeNotifications(
   const notifications: ApoioNotification[] = [];
   const promessas: DrainedPromessa[] = [];
   let mostRecentIso: string | null = null;
-  let errors = 0;
   let unparsed = 0;
+  const processed = new Set(cursor.processed_message_ids ?? []);
+  const previousAttempts = new Map((cursor.failed_threads ?? []).map((t) => [t.id, t.attempts]));
+  const failedThreads: FailedThread[] = [];
+  const gone = new Set(cursor.gone_thread_ids ?? []);
+  const newlyGone: string[] = [];
+  // Thread que falhou antes é relida mesmo se já não vier na busca.
+  const threadIds = new Set([...threads.map((t) => t.id), ...previousAttempts.keys()]);
 
-  for (const thread of threads) {
+  for (const threadId of threadIds) {
+    if (gone.has(threadId)) continue;
     let full;
     try {
-      const raw = await gmailRequest<unknown>(`threads/${thread.id}?format=full`, gmailFetch);
+      const raw = await gmailRequest<unknown>(`threads/${threadId}?format=full`, gmailFetch);
       full = parseGmailThread(raw);
-    } catch {
-      errors += 1;
+    } catch (err) {
+      // Só o 404 da própria thread é definitivo; 401/403/429/5xx e rede retêm.
+      if (err instanceof GmailApiError && err.status === 404) {
+        gone.add(threadId);
+        newlyGone.push(threadId);
+        console.error(`[apoia-se-gmail-drain] thread ${threadId} não existe mais (404) — deixa de ser lida.`);
+        continue;
+      }
+      const attempts = (previousAttempts.get(threadId) ?? 0) + 1;
+      failedThreads.push({ id: threadId, attempts });
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[apoia-se-gmail-drain] thread ${threadId} não lida (${attempts}ª rodada seguida): ${msg.slice(0, 200)}`);
       continue;
     }
 
@@ -348,6 +398,9 @@ export async function drainApoiaSeNotifications(
       const iso = new Date(dateMs).toISOString();
       if (lastDrain && iso <= lastDrain) continue;
       if (!mostRecentIso || iso > mostRecentIso) mostRecentIso = iso;
+      // Já entrou numa rodada em que o cursor ficou retido (#16428).
+      if (processed.has(msg.id)) continue;
+      processed.add(msg.id);
 
       const body = extractTextBody(msg.payload);
       const parsed = parseApoioNotificationEmail(body);
@@ -373,24 +426,30 @@ export async function drainApoiaSeNotifications(
       unparsed += 1;
       appendUnparsedQuarantine(rootDir, {
         messageId: msg.id,
-        // `thread.id` (do loop externo, o mesmo id usado pra buscar
+        // `threadId` (do loop externo, o mesmo id usado pra buscar
         // `threads/{id}?format=full`) — não `msg.threadId`, que é opcional
         // no schema e nem sempre vem preenchido no payload da mensagem.
-        threadId: thread.id,
+        threadId,
         receivedAtIso: iso,
         bodySnippet: body.slice(0, 200),
       });
     }
   }
 
-  saveGmailDrainCursor(rootDir, { last_drain_iso: mostRecentIso ?? lastDrain });
+  saveGmailDrainCursor(rootDir, {
+    ...(failedThreads.length > 0
+      ? { last_drain_iso: lastDrain, processed_message_ids: [...processed], failed_threads: failedThreads }
+      : { last_drain_iso: mostRecentIso ?? lastDrain }),
+    ...(gone.size > 0 ? { gone_thread_ids: [...gone] } : {}),
+  });
 
   return {
     notifications,
     ...(promessas.length > 0 ? { promessas } : {}),
     most_recent_iso: mostRecentIso,
     skipped: false,
-    ...(errors > 0 ? { errors } : {}),
+    ...(failedThreads.length > 0 ? { errors: failedThreads.length, failed_threads: failedThreads } : {}),
+    ...(newlyGone.length > 0 ? { gone_threads: newlyGone } : {}),
     ...(unparsed > 0 ? { unparsed } : {}),
   };
 }
