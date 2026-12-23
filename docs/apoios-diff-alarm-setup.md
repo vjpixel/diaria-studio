@@ -27,6 +27,8 @@ o editor confirma o endereço que a pessoa lê, adiciona ao `emails` do contato
 (painel Apoios) e roda `/diaria-apoios-sync --push`. Gera issue própria
 (`apoios-sem-assinante`, P2) e e-mail próprio; a issue, pública, leva só
 contagem e `contactId`, o nome vai só no e-mail. Contato sem nível não entra.
+Contato do próprio editor também não (`apoio_gate_editor_emails` no
+`platform.config.json`, por `emails` ou `contact_ids`, #16186).
 Casamento por `+` não é feito (candidatos só no stderr do sync, #16067 item 3).
 
 ## Guard de leitura degradada do Kit e `--accept-kit-baseline` (#16081, #16086)

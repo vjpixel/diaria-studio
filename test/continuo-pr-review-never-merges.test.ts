@@ -5,14 +5,13 @@
  * órfã (`hermes-diaria-continuo/SKILL.md` §3 passo 3, #6823) tinha
  * autoridade de merge. O #6926 muda isso (PR #6901: 10h29 parada, único
  * merger sem agendador), mas preserva a propriedade mecânica central: **o
- * MODELO nunca mergeia nada** — `--allowedTools` da sessão `claude -p`
- * continua sem qualquer pattern que permita `gh pr merge` (verificado
- * abaixo). O que muda é que o SCRIPT BASH, depois que a sessão do modelo já
+ * MODELO nunca mergeia nada** — a sessão `claude -p` não tem como rodar
+ * comando (verificado abaixo). O que muda é que o SCRIPT BASH, depois que a sessão do modelo já
  * saiu, agora PODE chamar `gh pr merge` de verdade — mas só atrás do
  * portão determinístico de `scripts/check-continuo-merge-gate.ts`
  * (`GATE_RC -eq 0`), nunca incondicional. Este arquivo trava as DUAS
- * metades: o modelo continua sem a ferramenta (nunca regride pro estado
- * pré-#6926), e o merge que o bash ganhou está estruturalmente gated, não
+ * metades: o modelo continua sem a ferramenta (desde o #16366, sem shell
+ * nenhum), e o merge que o bash ganhou está estruturalmente gated, não
  * solto em algum canto do script.
  */
 
@@ -29,42 +28,13 @@ function readScript(): string {
   return readFileSync(SCRIPT_PATH, "utf8");
 }
 
-/** Achado do review da PR #6871 (P2, confiança alta): checar só a AUSÊNCIA
- *  da substring "gh pr merge" é frágil — um `Bash(gh:*)` ou `Bash(*)` futuro
- *  daria merge sem conter esse literal. Extrai os patterns `Bash(...)`
- *  individuais de dentro de `--allowedTools "..."` e valida cada um contra
- *  uma ALLOWLIST POSITIVA de patterns conhecidos-seguros — qualquer pattern
- *  fora da lista (inclusive um genérico demais tipo `Bash(gh:*)`) falha o
- *  teste, não só os que citam merge literalmente. */
-const SAFE_BASH_PATTERNS = new Set([
-  "Bash(git diff:*)",
-  "Bash(git log:*)",
-  "Bash(git show:*)",
-  "Bash(gh pr view:*)",
-  "Bash(gh pr diff:*)",
-  "Bash(gh pr comment:*)",
-]);
-
-function extractAllowedToolsValue(src: string): string {
-  const m = src.match(/--allowedTools\s+"([^"]+)"/);
-  assert.ok(m, "não encontrou --allowedTools \"...\" no script");
-  return m![1];
-}
-
 describe("continuo-pr-review.sh — modelo nunca mergeia, bash só mergeia atrás do gate (#6865/#6926)", () => {
-  it("--allowedTools só contém patterns Bash(...) da allowlist positiva (nunca um pattern genérico demais que vazaria merge)", () => {
-    const value = extractAllowedToolsValue(readScript());
-    const parts = value.split(",");
-    const bashPatterns = parts.filter((p) => p.startsWith("Bash("));
-    assert.ok(bashPatterns.length > 0, "esperava pelo menos 1 pattern Bash(...)");
-    for (const pattern of bashPatterns) {
-      assert.ok(
-        SAFE_BASH_PATTERNS.has(pattern),
-        `pattern '${pattern}' não está na allowlist positiva de patterns seguros — ` +
-          `mesmo sem conter 'pr merge' literal, um pattern genérico (ex: Bash(gh:*)) vazaria capacidade de merge. ` +
-          `Patterns permitidos: ${[...SAFE_BASH_PATTERNS].join(", ")}`,
-      );
-    }
+  it("a sessão não tem shell: nem --allowedTools nem comando Bash liberado (#16366)", () => {
+    // O argv real e o conteúdo do --settings são conferidos em
+    // test/review-session-restricted-16366.test.ts.
+    const src = readScript();
+    assert.doesNotMatch(src, /^\s*--allowedTools/m);
+    assert.match(src, /^\s*"\$\{REVIEW_SESSION_FLAGS\[@\]\}" \\$/m);
   });
 
   it("nenhuma menção a `gh pr merge` aparece DENTRO do texto do $PROMPT como instrução positiva (só negação, ou fora do prompt)", () => {

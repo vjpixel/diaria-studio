@@ -150,7 +150,7 @@ describe("hermes/scripts/opus-daily-diff-review.sh — gate do marcador de resum
     const source = readSource("hermes/scripts/opus-daily-diff-review.sh");
     assert.match(
       source,
-      /if ! command grep -q "RESUMO-DAILY-REVIEW:" "\$OUT_FILE"; then/,
+      /if ! command grep -q "\^RESUMO-DAILY-REVIEW:" "\$OUT_FILE"; then/,
       "o gate do marcador RESUMO-DAILY-REVIEW não usa `command grep` — aqui a direção de " +
         "falha já é segura (grep quebrado => marco NÃO avança), mas o `command` fecha o " +
         "caso mesmo assim, pra não depender de sorte de direção",

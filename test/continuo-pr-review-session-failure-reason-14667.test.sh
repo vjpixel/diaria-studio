@@ -92,7 +92,7 @@ assert_true "script real: o ramo CLAUDE_RC!=0 chama record_review_session_failur
 assert_true "script real: a saída da sessão vai pro arquivo E pro stderr em tempo real (tee)" \
   "$(grep -q -- '--effort low 2>&1 | tee "\$REVIEW_OUT_FILE" >&2)' "$SCRIPT" && echo 1 || echo 0)"
 assert_true "script real: trap apaga o arquivo temporário se o script morrer na sessão" \
-  "$(grep -q "trap 'cleanup_review_out_file' EXIT" "$SCRIPT" && grep -q 'trap - EXIT TERM INT' "$SCRIPT" && echo 1 || echo 0)"
+  "$(grep -q "trap 'cleanup_review_out_file; cleanup_review_work_dir' EXIT" "$SCRIPT" && grep -q 'trap - EXIT TERM INT' "$SCRIPT" && echo 1 || echo 0)"
 
 # Caso 5: `tail -c` cortando um caractere UTF-8 multibyte no início do trecho
 # não pode perder a linha do JSONL (o `jq --arg` troca o byte inválido por
