@@ -269,7 +269,8 @@ describe("#10761 — YouTube no convite social", () => {
     const painel = tables.at(-1)?.[0] ?? "";
     assert.match(painel, /border-radius:12px/);
     // #11483: o link do YouTube vira o ícone, com o nome da rede no alt.
-    assert.match(painel, /href="https:\/\/www\.youtube\.com\/@diariabr\?sub_confirmation=1"[^>]*><img src="https:\/\/diar\.ia\.br\/icons\/social\/youtube\.png"[^>]*alt="YouTube"/);
+    // #16329: no rodapé da diária ele leva a UTM `youtube-rodape`.
+    assert.match(painel, /href="https:\/\/www\.youtube\.com\/@diariabr\?sub_confirmation=1&amp;utm_source=newsletter&amp;utm_medium=email&amp;utm_campaign=youtube-rodape"[^>]*><img src="https:\/\/diar\.ia\.br\/icons\/social\/youtube\.png"[^>]*alt="YouTube"/);
     assert.match(painel, /Siga a /);
   });
 

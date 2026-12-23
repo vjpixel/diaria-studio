@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import {
   SOCIAL_INVITE,
   SOCIAL_INVITE_PREFIX,
+  withRodapeLinkUtm,
   SOCIAL_INVITE_LEGACY,
   SOCIAL_INVITE_ICON_KEYS,
   CURADORIA_PILLS,
@@ -74,9 +75,10 @@ describe("#11483 — render diário", () => {
 
   it("cada ícone linka a URL da rede", () => {
     const box = painel(renderEncerrar(encerrarWith(SOCIAL_INVITE)));
-    const parsed = parseSocialInviteIcons(SOCIAL_INVITE)!;
+    // #16329: o rodapé da diária acrescenta a UTM `youtube-rodape` no render.
+    const parsed = parseSocialInviteIcons(withRodapeLinkUtm(SOCIAL_INVITE))!;
     for (const { url, icon } of parsed.links) {
-      const re = new RegExp(`<a href="${url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^>]*><img src="${socialInviteIconUrl(icon!).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`);
+      const re = new RegExp(`<a href="${url.replaceAll("&", "&amp;").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^>]*><img src="${socialInviteIconUrl(icon!).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`);
       assert.match(box, re);
     }
   });

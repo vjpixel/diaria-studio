@@ -42,6 +42,7 @@ import {
   DIARIA_AMAZON_LOJA_URL,
   DIARIA_ARQUIVO_URL,
   DIARIA_EIA_URL,
+  DIARIA_CLARICE_PRECOS_URL,
 } from "../canonical-urls.ts";
 import {
   CURSOS_RODAPE_UTM,
@@ -49,6 +50,8 @@ import {
   EQUIPAMENTOS_RODAPE_UTM,
   ARQUIVO_RODAPE_UTM,
   JOGAR_RODAPE_UTM,
+  CLARICE_RODAPE_UTM, // #16329
+  YOUTUBE_RODAPE_UTM, // #16329
 } from "./utm-registry.ts"; // #4536/#4553 — UTM da direção newsletter → curadoria; JOGAR_RODAPE_UTM #4550; EQUIPAMENTOS_RODAPE_UTM #4968
 
 /**
@@ -292,6 +295,31 @@ function withRodapeUtm(
   utm: { source: string; medium: string; campaign: string },
 ): string {
   return `${url}?utm_source=${utm.source}&utm_medium=${utm.medium}&utm_campaign=${utm.campaign}`;
+}
+
+/** #16329: links do rodapé que também aparecem, iguais, em caixas. */
+const RODAPE_SHARED_LINKS = [
+  [DIARIA_CLARICE_PRECOS_URL, CLARICE_RODAPE_UTM],
+  [DIARIA_YOUTUBE_SUBSCRIBE_URL, YOUTUBE_RODAPE_UTM],
+] as const;
+
+/**
+ * #16329: põe a UTM `*-rodape` nos destinos de link markdown que o PARA
+ * ENCERRAR da diária divide com as caixas. Aplicado no RENDER
+ * (`renderEncerrar`), não nas constantes: o mensal, o site e as caixas usam
+ * os mesmos endereços, e o crédito da Clarice vem de `data/snippets/`. As
+ * duas URLs já têm query (`via=diaria`, `sub_confirmation=1`), então a UTM
+ * entra com `&`. Só troca a URL exata: link que já traz outro parâmetro fica.
+ */
+export function withRodapeLinkUtm(markdown: string): string {
+  return RODAPE_SHARED_LINKS.reduce(
+    (text, [url, utm]) =>
+      text.replaceAll(
+        `](${url})`,
+        `](${url}&utm_source=${utm.source}&utm_medium=${utm.medium}&utm_campaign=${utm.campaign})`,
+      ),
+    markdown,
+  );
 }
 
 /**
