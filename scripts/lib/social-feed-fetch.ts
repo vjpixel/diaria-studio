@@ -21,7 +21,7 @@
 
 import type { FeedItem, FeedRead } from "./social-feed-reconcile.ts";
 import { parseFeedTime } from "./social-feed-reconcile.ts";
-import { THREADS_API_ORIGINS } from "./threads-api.ts";
+import { threadsNextPage } from "./threads-api.ts";
 import { defaultLinkedInApiVersion, restHeaders } from "./linkedin-personal.ts";
 import { META_GRAPH_VERSION, metaGraphBase, safeNextPageUrl } from "./shared/meta-graph.ts"; // #14124
 
@@ -36,6 +36,8 @@ const FEED_START = "1970-01-01T00:00:00.000Z";
 interface Page {
   items: FeedItem[];
   next: string | null;
+  /** #16494: há (ou pode haver) mais posts e não dá pra pedir. */
+  partial?: boolean;
 }
 
 async function getJson(fetchFn: FeedFetch, url: string, headers: Record<string, string>): Promise<unknown> {
@@ -62,6 +64,7 @@ export async function readFeedPages(
   const items: FeedItem[] = [];
   let url: string | null = firstUrl;
   let pages = 0;
+  let partial = false;
   try {
     while (url && pages < maxPages) {
       const page = await loadPage(url);
@@ -69,6 +72,7 @@ export async function readFeedPages(
       items.push(...page.items);
       const oldest = page.items.reduce((m, it) => Math.min(m, parseFeedTime(it.timestamp)), Infinity);
       url = page.next;
+      partial = page.partial === true;
       if (page.items.length === 0 || oldest < sinceMs) break;
     }
   } catch (e) {
@@ -78,8 +82,9 @@ export async function readFeedPages(
     const ms = parseFeedTime(it.timestamp);
     return Number.isFinite(ms) ? Math.min(m, ms) : m;
   }, Infinity);
-  // Sem próxima página: o feed acabou, então cobre desde sempre.
-  const coveredSince = url === null ? FEED_START : Number.isFinite(oldestAll) ? new Date(oldestAll).toISOString() : null;
+  // Sem próxima página: o feed acabou, então cobre desde sempre. Leitura
+  // parcial (#16494) só cobre até o item mais antigo lido.
+  const coveredSince = url === null && !partial ? FEED_START : Number.isFinite(oldestAll) ? new Date(oldestAll).toISOString() : null;
   return { items, coveredSince, error: null };
 }
 
@@ -124,13 +129,13 @@ export function parseLinkedInPage(body: unknown, nextUrl: string | null, pageSiz
 
 type Env = Record<string, string | undefined>;
 
-/** Lê uma página da Graph; o `next` só vale nas origens `allowed` (#16393). */
+/** Lê uma página da Graph do Instagram; o `next` só vale na origem `allowed` (#16393). */
 async function loadGraphPage(
   fetchFn: FeedFetch,
   url: string,
   headers: Record<string, string>,
   textField: "caption" | "text",
-  allowed: string | readonly string[] = url,
+  allowed: string = url,
 ): Promise<Page> {
   const page = parseGraphPage(await getJson(fetchFn, url, headers), textField);
   return { ...page, next: page.next && safeNextPageUrl(page.next, allowed) };
@@ -146,14 +151,25 @@ export async function fetchInstagramFeed(sinceIso: string, env: Env = process.en
   return readFeedPages(first, (url) => loadGraphPage(fetchFn, url, headers, "caption"), sinceIso);
 }
 
+/** Itens por página pedidos ao Threads. */
+export const THREADS_FEED_PAGE_SIZE = 50;
+
+/** Página do Threads: sem `paging.next`, segue por `cursors.after` (#16494). */
+async function loadThreadsPage(fetchFn: FeedFetch, url: string, headers: Record<string, string>): Promise<Page> {
+  const body = await getJson(fetchFn, url, headers);
+  const { items } = parseGraphPage(body, "text");
+  const n = threadsNextPage(url, body, (body as { data: unknown[] }).data.length, THREADS_FEED_PAGE_SIZE);
+  return { items, next: n.url, partial: n.partial };
+}
+
 export async function fetchThreadsFeed(sinceIso: string, env: Env = process.env, fetchFn: FeedFetch = defaultFetch): Promise<FeedRead> {
   const id = env.THREADS_USER_ID;
   const token = env.THREADS_ACCESS_TOKEN;
   if (!id || !token) return { items: [], coveredSince: null, error: "credencial ausente (THREADS_USER_ID, THREADS_ACCESS_TOKEN)" };
   const v = env.THREADS_API_VERSION || "v1.0";
-  const first = `https://graph.threads.net/${v}/${id}/threads?fields=id,permalink,timestamp,text&limit=50`;
+  const first = `https://graph.threads.net/${v}/${id}/threads?fields=id,permalink,timestamp,text&limit=${THREADS_FEED_PAGE_SIZE}`;
   const headers = { Authorization: `Bearer ${token}` };
-  return readFeedPages(first, (url) => loadGraphPage(fetchFn, url, headers, "text", THREADS_API_ORIGINS), sinceIso);
+  return readFeedPages(first, (url) => loadThreadsPage(fetchFn, url, headers), sinceIso);
 }
 
 export async function fetchLinkedInPageFeed(

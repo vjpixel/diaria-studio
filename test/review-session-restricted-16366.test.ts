@@ -256,11 +256,13 @@ describe("#16366 — texto publicado não menciona ninguém", () => {
   it("põe @nome entre crases fora de código, e não mexe em e-mail nem código", () => {
     assert.equal(sanitizePublicText("ver @param, @types/node e @fulano."), "ver `@param`, `@types/node` e `@fulano`.");
     assert.equal(sanitizePublicText("(@org/time)"), "(`@org/time`)");
-    for (const intacto of ["a@b.com", "`@param x`", "``a ` @b``", "```ts\n/** @param x */\n```\n", "~~~\n@x\n~~~", "```\n@sem-fim"]) {
+    for (const intacto of ["a@b.com", "`@param x`", "``a ` @b``", "```ts\n/** @param x */\n```\n", "~~~\n@x\n~~~"]) {
       assert.equal(sanitizePublicText(intacto), intacto, intacto);
     }
     assert.equal(sanitizePublicText("`solta @a\n\n@b` fim"), "`solta `@a`\n\n`@b`` fim");
     assert.equal(sanitizePublicText("\\` @a `x`"), "\\` `@a` `x`");
+    // #16472: a cerca sem fim é fechada; a menção dentro dela segue intacta.
+    assert.equal(sanitizePublicText("```\n@sem-fim"), "```\n@sem-fim\n```");
   });
 
   it("o comentário da PR usa o mesmo sanitizador", () => {

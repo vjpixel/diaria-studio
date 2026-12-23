@@ -115,7 +115,17 @@ describe("installDependenciesIfStale (#16251)", () => {
       lock: { path: "x", acquire: () => false, release: () => {} },
     });
     assert.equal(r.status, "skipped");
+    // #16418: o skip por lock é marcado e diz o que está defasado.
+    assert.equal(r.blockedByLock, true);
+    assert.match(r.detail, /lock de instalação ocupado \(x\); /);
     assert.equal(calls.length, 0);
+  });
+
+  it("#16418: os outros skips não são marcados como lock, e lockfile igual nem consulta o lock", () => {
+    const lock = { path: "x", acquire: () => false, release: () => {} };
+    const fora = installDependenciesIfStale(checkout(["a", "b"], ["a"]), { isNeo: () => false, lock });
+    assert.equal(fora.blockedByLock, undefined);
+    assert.equal(installDependenciesIfStale(checkout(["a"], ["a"]), { isNeo: () => true, lock }).status, "up_to_date");
   });
 
   it("sync consumiu o orçamento de tempo: não começa a instalar", () => {

@@ -99,9 +99,9 @@ if [ "$DIFF_LINES" -gt "$MAX_DIFF_LINES" ]; then
   echo "[daily-review] AVISO: cobertura degradada — diff de $DIFF_LINES linhas excede o teto de $MAX_DIFF_LINES; priorizando scripts/lib/, publishers e hooks (ver RESUMO-DAILY-REVIEW no output para o campo cobertura=)" >&2
 fi
 
-# #6757: campo de cobertura do resumo — computado AQUI (determinístico), não
-# pelo modelo, pra nunca divergir do teto real; o prompt abaixo instrui o
-# Opus a copiar este valor literal, não recalcular.
+# #6757: campo de cobertura do resumo — computado AQUI (determinístico), nunca
+# pelo modelo, pra não divergir do teto real. Não vai no prompt: entra na linha
+# de resumo por `publish-daily-findings.mjs` (#16366).
 COVERAGE_FIELD=$(daily_review_coverage_field "$DIFF_LINES" "$MAX_DIFF_LINES")
 
 # #16366: material num diretório descartável (cópia do HEAD revisado, só

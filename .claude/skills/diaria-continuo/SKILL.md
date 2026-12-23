@@ -637,7 +637,8 @@ preempta a rodada inteira ao detectar a edição diária em curso.
    `context/overnight-dispatch-rules.md`), nunca ignorar e seguir pro sync.
 
    0b. **Sync propriamente dito** — rodar `npx tsx scripts/sync-code.ts`
-   (mesmo wrapper fail-soft do #2686 usado no Passo 0 de `/diaria-edicao`:
+   (Bash tool: `timeout: 570000`; no Neo o script também instala dependências,
+   #16251) (mesmo wrapper fail-soft do #2686 usado no Passo 0 de `/diaria-edicao`:
    fetch + `git checkout master && git pull --ff-only`). **Fail-soft
    invariável**: qualquer falha de sync (offline, divergência, conflito de
    stash) vira warning no log e o loop segue normalmente — nunca bloqueia.
