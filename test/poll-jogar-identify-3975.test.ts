@@ -284,6 +284,7 @@ describe("handleJogarIdentify (#3975)", () => {
     const env = makeEnv({
       "score:ana@x.com": JSON.stringify({ total: 10, correct: 8, streak: 3, last_edition: "260601", nickname: "Ana Original" }),
       ["score:" + ANON_A]: JSON.stringify({ total: 1, correct: 1, streak: 1, last_edition: "260615" }),
+      [`identify-linked:ana@x.com:${ANON_A}`]: "1", // #16370: par já confirmado
     });
     await handleJogarIdentify(identifyRequest({ name: "", email: "ana@x.com", anonEmail: ANON_A, optin: false, edition: "" }), env);
     const score = JSON.parse((await env.POLL.get("score:ana@x.com"))!);

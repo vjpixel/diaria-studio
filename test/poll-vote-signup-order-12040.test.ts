@@ -21,6 +21,7 @@ import {
 } from "../workers/poll/src/subscribe.ts";
 import { makeTrackedKv } from "./_helpers/make-tracked-kv.ts";
 import { makePollEnv } from "./_helpers/make-poll-env.ts";
+import { signSetName } from "../workers/poll/src/setname-sig.ts";
 
 const SECRET = "test-secret";
 
@@ -117,7 +118,7 @@ describe("/set-name: referringSite por braço do teste de ordem (#12040)", () =>
   async function setNameReferringSite(pos: string | null): Promise<string | undefined> {
     // handleSetName normaliza o e-mail pra minúsculas antes do hmacVerify.
     const email = `setname-${(pos ?? "none").toLowerCase()}@example.com`;
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const kv = makeTrackedKv({ [`clarice:score:${email}`]: JSON.stringify({ total: 1, nickname: null }) });
     const env = makePollEnv(kv);
     env.BEEHIIV_API_KEY = "test-key";
@@ -138,7 +139,7 @@ describe("/set-name: referringSite por braço do teste de ordem (#12040)", () =>
       return new Response(JSON.stringify({ data: { id: "sub_1" } }), { status: 201 });
     }) as typeof fetch;
     try {
-      const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+      const res = await worker.fetch(new Request(url.toString(), { method: "POST" }), env, {} as ExecutionContext);
       assert.equal(res.status, 302);
       assert.match(res.headers.get("Location") ?? "", /signup=subscribed/);
     } finally {

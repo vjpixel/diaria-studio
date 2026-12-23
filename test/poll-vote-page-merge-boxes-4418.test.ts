@@ -46,6 +46,7 @@ import {
 } from "../workers/poll/src/leaderboard-routes.ts";
 import { makeTrackedKv } from "./_helpers/make-tracked-kv.ts";
 import { makePollEnv } from "./_helpers/make-poll-env.ts";
+import { signSetName } from "../workers/poll/src/setname-sig.ts";
 
 const SECRET = "test-secret";
 
@@ -153,7 +154,7 @@ describe("§2 — nota de rodapé .nick-note removida em TODAS as superfícies; 
 
   it("leaderboard (renderNicknameFormHtml via handleLeaderboardByMonth)", async () => {
     const email = "reader@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const env = makeEnv({ POLL: makeTrackedKv({ [`score:${email}`]: JSON.stringify({ total: 1, nickname: null }) }) as unknown as KVNamespace });
     const url = new URL(`https://poll.example/leaderboard/2020-01?email=${encodeURIComponent(email)}&sig=${sig}`);
     const res = await handleLeaderboardByMonth("2020-01", env, "diaria", undefined, url);
@@ -200,7 +201,7 @@ describe("§2c — rótulo de botão por superfície (#4562, sucessor do teste a
 
   it("Caixa A via /leaderboard e2e: botão diz 'Salvar' (não autorreferente)", async () => {
     const email = "leaderboard-label@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const kv = makeTrackedKv({ [`clarice:score:${email}`]: JSON.stringify({ total: 1, nickname: null }) });
     const env = makePollEnv(kv);
     const url = new URL(`https://poll.test/leaderboard?brand=clarice&email=${encodeURIComponent(email)}&sig=${sig}`);
@@ -329,7 +330,7 @@ describe("§2b — Caixa B escapa o apelido (XSS, #4418)", () => {
 describe("§2b — Caixa B funciona sem JS (#4418)", () => {
   it("form GET /set-name, optin=on fixo, apelido em hidden; secundário é link puro", () => {
     const html = renderSubscribeBoxHtml({ email: "a@x.com", sig: "sig", nickname: "Ana" }, "clarice");
-    assert.match(html, /<form action="\/set-name" method="GET" class="nick-sub-form">/);
+    assert.match(html, /<form action="\/set-name" method="POST" class="nick-sub-form">/);
     assert.match(html, /<input type="hidden" name="optin" value="on">/);
     assert.match(html, /<input type="hidden" name="name" value="Ana">/);
     assert.doesNotMatch(html, /fetch\(/);
@@ -342,7 +343,7 @@ describe("§2b — Caixa B funciona sem JS (#4418)", () => {
 describe("§2c/§3 — /set-name: sucesso 302 pro leaderboard da marca (#4418)", () => {
   it("sucesso: 302, email+sig preservados na URL de destino, Cache-Control no-store", async () => {
     const email = "sucesso@example.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const kv = makeTrackedKv({ [`clarice:score:${email}`]: JSON.stringify({ total: 1, nickname: null }) });
     const env = makePollEnv(kv);
     const url = new URL("https://poll.test/set-name");
@@ -350,7 +351,7 @@ describe("§2c/§3 — /set-name: sucesso 302 pro leaderboard da marca (#4418)",
     url.searchParams.set("name", "Nome Novo");
     url.searchParams.set("sig", sig);
     url.searchParams.set("brand", "clarice");
-    const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await worker.fetch(new Request(url.toString(), { method: "POST" }), env, {} as ExecutionContext);
     assert.equal(res.status, 302);
     const loc = res.headers.get("Location") ?? "";
     assert.match(loc, /\/leaderboard\?brand=clarice/);
@@ -377,7 +378,7 @@ describe("§3 — telas de erro do /set-name NUNCA redirecionam nem mostram caix
 
   it("'Vote primeiro antes de definir nickname' (sem score, 400): sem nick-box", async () => {
     const email = "semvoto@example.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     const env = makeEnv();
     const url = new URL("https://poll.test/set-name");
     url.searchParams.set("email", email);
@@ -391,7 +392,7 @@ describe("§3 — telas de erro do /set-name NUNCA redirecionam nem mostram caix
 
   it("'Nome vazio' (400): sem nick-box", async () => {
     const email = "nomevazio@example.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     const env = makeEnv();
     const url = new URL("https://poll.test/set-name");
     url.searchParams.set("email", email);
@@ -405,7 +406,7 @@ describe("§3 — telas de erro do /set-name NUNCA redirecionam nem mostram caix
 
   it("'Esse apelido já está em uso' (409): form de retry mínimo (#1774) SEM checkbox nem Caixa B", async () => {
     const email = "retry@example.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     const kv = makeTrackedKv({
       "score:bruna@x.com": JSON.stringify({ total: 5, nickname: "Bruna" }),
       "nickname:bruna": "bruna@x.com",
@@ -430,7 +431,7 @@ describe("§3 — telas de erro do /set-name NUNCA redirecionam nem mostram caix
 describe("§2c — cadastro na Beehiiv é fail-soft: apelido persiste, tela reporta o erro (#4418)", () => {
   it("Beehiiv NÃO configurada (secrets ausentes) → apelido persiste, signup=failed no redirect, faixa reporta o erro", async () => {
     const email = "falha@example.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const kv = makeTrackedKv({ [`clarice:score:${email}`]: JSON.stringify({ total: 1, nickname: null }) });
     const env = makePollEnv(kv);
     const url = new URL("https://poll.test/set-name");
@@ -439,7 +440,7 @@ describe("§2c — cadastro na Beehiiv é fail-soft: apelido persiste, tela repo
     url.searchParams.set("sig", sig);
     url.searchParams.set("brand", "clarice");
     url.searchParams.set("optin", "on");
-    const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await worker.fetch(new Request(url.toString(), { method: "POST" }), env, {} as ExecutionContext);
     assert.equal(res.status, 302);
     const loc = res.headers.get("Location") ?? "";
     assert.match(loc, /signup=failed/);
@@ -456,7 +457,7 @@ describe("§2c — cadastro na Beehiiv é fail-soft: apelido persiste, tela repo
 
   it("Beehiiv sucesso (mock) → score.optin=true, signup=subscribed no redirect, faixa confirma a assinatura", async () => {
     const email = "sucesso-beehiiv@example.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const kv = makeTrackedKv({ [`clarice:score:${email}`]: JSON.stringify({ total: 1, nickname: null }) });
     const env = makePollEnv(kv);
     env.BEEHIIV_API_KEY = "test-key";
@@ -473,7 +474,7 @@ describe("§2c — cadastro na Beehiiv é fail-soft: apelido persiste, tela repo
       new Response(JSON.stringify({ data: { id: "sub_1" } }), { status: 201 })) as typeof fetch;
     let loc = "";
     try {
-      const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+      const res = await worker.fetch(new Request(url.toString(), { method: "POST" }), env, {} as ExecutionContext);
       assert.equal(res.status, 302);
       loc = res.headers.get("Location") ?? "";
     } finally {
@@ -504,7 +505,7 @@ describe("§2c — cadastro na Beehiiv é fail-soft: apelido persiste, tela repo
     // (ainda não gravado), porque o `worker.fetch` inteiro estaria preso no
     // await da Beehiiv nesse ponto.
     const email = "hang-beehiiv@example.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const kv = makeTrackedKv({ [`clarice:score:${email}`]: JSON.stringify({ total: 1, nickname: null }) });
     const env = makePollEnv(kv);
     env.BEEHIIV_API_KEY = "test-key";
@@ -544,7 +545,7 @@ describe("§2c — cadastro na Beehiiv é fail-soft: apelido persiste, tela repo
       // Não aguardamos a resolução completa do request (ela nunca viria —
       // é esse o ponto do teste). Disparamos e aguardamos o evento
       // determinístico "fetch foi chamado" em vez de um timeout fixo.
-      void worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+      void worker.fetch(new Request(url.toString(), { method: "POST" }), env, {} as ExecutionContext);
       await fetchStarted;
 
       assert.ok(fetchCalled, "a chamada à Beehiiv deveria ter sido iniciada (não pulada) — senão o teste não prova nada sobre o hang");
@@ -557,7 +558,7 @@ describe("§2c — cadastro na Beehiiv é fail-soft: apelido persiste, tela repo
 
   it("brand diaria: optin=on é ignorado (sem checkbox nessa marca) — nunca chama a Beehiiv", async () => {
     const email = "diaria-optin@example.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     const kv = makeTrackedKv({ [`score:${email}`]: JSON.stringify({ total: 1, nickname: null }) });
     const env = makePollEnv(kv);
     env.BEEHIIV_API_KEY = "test-key";
@@ -575,7 +576,7 @@ describe("§2c — cadastro na Beehiiv é fail-soft: apelido persiste, tela repo
       throw new Error("não deveria ser chamado — brand diaria não oferece assinatura aqui");
     }) as typeof fetch;
     try {
-      const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+      const res = await worker.fetch(new Request(url.toString(), { method: "POST" }), env, {} as ExecutionContext);
       assert.equal(res.status, 302);
       assert.doesNotMatch(res.headers.get("Location") ?? "", /signup=/);
     } finally {
@@ -655,7 +656,7 @@ describe("§3 — faixa de confirmação renderiza de fato no HTML do leaderboar
 describe("§2c — self-highlight server-side no leaderboard da clarice (#4418)", () => {
   it("email+sig válidos marcam a linha daquele e-mail e só ela", async () => {
     const email = "self@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const monthSlug = currentMonthSlugBrt(new Date());
     const kv = makeTrackedKv({
       [`clarice:score-by-month:${monthSlug}:self@x.com`]: JSON.stringify({ nickname: "Self", correct: 1, total: 1 }),
@@ -702,7 +703,7 @@ describe("§2c — self-highlight server-side no leaderboard da clarice (#4418)"
 
   it("data-uid continua NÃO emitido fora do brand web, mesmo com self-highlight ativo (guard #4162 intacto)", async () => {
     const email = "self@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const monthSlug = currentMonthSlugBrt(new Date());
     const kv = makeTrackedKv({
       [`clarice:score-by-month:${monthSlug}:self@x.com`]: JSON.stringify({ nickname: "Self", correct: 1, total: 1 }),
@@ -716,7 +717,7 @@ describe("§2c — self-highlight server-side no leaderboard da clarice (#4418)"
 
   it("resolveLeaderboardViewerEmail: brand web sempre null (usa identidade local, não link assinado)", async () => {
     const email = "self@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "web", email, "proven");
     const env = makeEnv();
     const url = new URL(`https://poll.example/leaderboard?email=${encodeURIComponent(email)}&sig=${sig}`);
     assert.equal(await resolveLeaderboardViewerEmail(url, env, "web"), null);
@@ -745,7 +746,7 @@ describe("§2b — resolveLeaderboardSubscribeBox: resolver da Caixa B (#4418, R
   // leaderboard NUNCA renderiza a Caixa B.
   it("clarice, apelido salvo, sem opt-in, sig válida → retorna a Caixa B", async () => {
     const email = "leaderboard-sub@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const env = makeEnv({ POLL: makeTrackedKv({ [`score:${email}`]: JSON.stringify({ total: 1, nickname: "Leo" }) }) as unknown as KVNamespace });
     const url = new URL(`https://poll.example/leaderboard?email=${encodeURIComponent(email)}&sig=${sig}`);
     const result = await resolveLeaderboardSubscribeBox(url, env, "clarice");
@@ -754,7 +755,7 @@ describe("§2b — resolveLeaderboardSubscribeBox: resolver da Caixa B (#4418, R
 
   it("clarice, já com opt-in → null (não reoferece)", async () => {
     const email = "ja-optin@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const env = makeEnv({ POLL: makeTrackedKv({ [`score:${email}`]: JSON.stringify({ total: 1, nickname: "Leo", optin: true }) }) as unknown as KVNamespace });
     const url = new URL(`https://poll.example/leaderboard?email=${encodeURIComponent(email)}&sig=${sig}`);
     assert.equal(await resolveLeaderboardSubscribeBox(url, env, "clarice"), null);
@@ -762,7 +763,7 @@ describe("§2b — resolveLeaderboardSubscribeBox: resolver da Caixa B (#4418, R
 
   it("diaria → sempre null (não oferece assinatura)", async () => {
     const email = "diaria-nosub@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     const env = makeEnv({ POLL: makeTrackedKv({ [`score:${email}`]: JSON.stringify({ total: 1, nickname: "Leo" }) }) as unknown as KVNamespace });
     const url = new URL(`https://poll.example/leaderboard?email=${encodeURIComponent(email)}&sig=${sig}`);
     assert.equal(await resolveLeaderboardSubscribeBox(url, env, "diaria"), null);
@@ -776,7 +777,7 @@ describe("§2b — resolveLeaderboardSubscribeBox: resolver da Caixa B (#4418, R
   // mesmo assim, NENHUM html de Caixa B chega na resposta.
   it("leaderboard e2e: clarice com apelido salvo, sem opt-in → Caixa B NUNCA renderiza (#4562, autorreferente)", async () => {
     const email = "leaderboard-sub-e2e@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     // Sanity (env direto, chave CRUA — mesmo padrão dos testes do resolver
     // acima): prova que o resolver de fato encontraria a Caixa B pra este
     // cenário, então a ausência abaixo (via router, chave `clarice:`
@@ -825,7 +826,7 @@ describe("§2b — resolveLeaderboardSubscribeBox: resolver da Caixa B (#4418, R
 describe("#4438 — checkbox de opt-in chega no /leaderboard pra clarice, ausente pra diaria (achado pr-test-analyzer)", () => {
   it("clarice, sem apelido, sig válida → checkbox de opt-in presente na Caixa A do leaderboard", async () => {
     const email = "leaderboard-optin-clarice@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "clarice", email, "proven");
     const kv = makeTrackedKv({
       [`clarice:score:${email}`]: JSON.stringify({ total: 1, nickname: null }),
     });
@@ -839,7 +840,7 @@ describe("#4438 — checkbox de opt-in chega no /leaderboard pra clarice, ausent
 
   it("diaria, sem apelido, sig válida → checkbox de opt-in AUSENTE na Caixa A do leaderboard (marca não oferece assinatura aqui)", async () => {
     const email = "leaderboard-optin-diaria@x.com";
-    const sig = await hmacSign(SECRET, `setname:${email}`);
+    const sig = await signSetName(SECRET, "diaria", email, "proven");
     const kv = makeTrackedKv({
       [`score:${email}`]: JSON.stringify({ total: 1, nickname: null }),
     });
