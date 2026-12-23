@@ -11,10 +11,9 @@
  *   Páginas do Facebook e da conta profissional do Instagram (publishers,
  *   coleta de seguidores, probes do Studio, Worker `linkedin-cron`).
  * - `META_ADS_GRAPH_VERSION`: Conversions API (CAPI), insights da conta de
- *   anúncios e Lead Ads (Worker `meta-leads`). Ficou numa versão anterior
- *   desde que entrou e nunca foi migrada junto com a social; unificar as duas
- *   é uma troca de versão de API (mudança de comportamento), fora do escopo
- *   da centralização.
+ *   anúncios e Lead Ads (Worker `meta-leads`). Separada da social porque
+ *   cada troca é uma mudança de comportamento da API, conferida no changelog
+ *   contra o que este lado usa (#16620).
  *
  * Threads (`graph.threads.net`, `v1.0`) é outra API com versionamento
  * próprio e fica em `scripts/lib/threads-api.ts`.
@@ -26,14 +25,29 @@
  * `test/meta-graph-version-14124.test.ts`, que também reprova um literal de
  * versão novo fora deste módulo.
  *
+ * Cada constante tem ao lado a data em que a versão sai do ar (#16620). Ao
+ * trocar a versão, atualizar a data e `META_GRAPH_VERSIONS_CHECKED_ON`: quem
+ * avisa é `scripts/lib/meta-graph-version-expiry.ts`, rodado pela task
+ * `Diaria-Meta-Capi-Staleness-Alarm`. Fontes:
+ * https://developers.facebook.com/documentation/development/graph-api/changelog
+ * https://developers.facebook.com/documentation/ads-commerce/marketing-api/marketing-api-changelog
+ *
  * Módulo puro, sem I/O: roda em Node e no runtime dos Workers.
  */
 
+/** Dia em que as datas abaixo foram conferidas na documentação da Meta. */
+export const META_GRAPH_VERSIONS_CHECKED_ON = "2026-12-23";
+
 /** Versão da Graph API social (Facebook Pages + Instagram Graph). */
 export const META_GRAPH_VERSION = "v25.0";
+/** Data da Graph API. A da Marketing API v25.0 (23/02/2027) não vale aqui:
+ * este lado só chama Páginas e Instagram. */
+export const META_GRAPH_VERSION_EXPIRES_ON: string | null = "2028-07-29";
 
 /** Versão da Graph API usada por CAPI, Ads insights e Lead Ads. */
-export const META_ADS_GRAPH_VERSION = "v21.0";
+export const META_ADS_GRAPH_VERSION = "v27.0";
+/** `null`: a Meta ainda não anunciou a data (nem Graph nem Marketing API). */
+export const META_ADS_GRAPH_VERSION_EXPIRES_ON: string | null = null;
 
 /** Host da Graph API, sem versão. */
 export const META_GRAPH_HOST = "https://graph.facebook.com";

@@ -29,6 +29,13 @@
  *   npx tsx scripts/meta-capi-staleness-alarm.ts --dry-run      # avalia + imprime, NÃO envia/persiste
  *   npx tsx scripts/meta-capi-staleness-alarm.ts --to email@x   # override do destinatário
  *
+ * ## Expiração das versões da Graph API (#16620)
+ *
+ * A mesma task avisa quando uma versão registrada em `lib/shared/meta-graph.ts`
+ * está a 60 dias ou menos de sair do ar (`checkMetaGraphVersionExpiry`). Roda
+ * ANTES da leitura do dataset e não depende de token. Estado próprio:
+ * `data/aquisicao/.meta-graph-version-alarm-issues.json`.
+ *
  * Env: `META_CAPI_ACCESS_TOKEN` (leitura do dataset) + `~/.config/diaria/.credentials.json`
  * com o scope `gmail.send` (só necessário pra ENVIAR o alarme).
  *
@@ -55,6 +62,7 @@ import {
   buildMetaCapiStalenessAlarmEmail,
   type MetaCapiStalenessEvaluation,
 } from "./lib/meta-capi-staleness.ts";
+import { metaGraphVersionFindings, type MetaGraphVersionRecord } from "./lib/meta-graph-version-expiry.ts";
 import { notifyEditorForOutcomes } from "./lib/editor-notify.ts";
 import {
   planAlarmReconciliation,
@@ -64,11 +72,13 @@ import {
   type AlarmFinding,
   type AlarmIssuesState,
   type AlarmFindingOutcome,
+  type GhRunFn,
 } from "./lib/alarm-issues.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const AQUISICAO_DIR = join(ROOT, "data", "aquisicao");
 const ALARM_ISSUES_STATE_PATH = join(AQUISICAO_DIR, ".meta-capi-staleness-alarm-issues.json");
+const VERSION_ALARM_STATE_PATH = join(AQUISICAO_DIR, ".meta-graph-version-alarm-issues.json");
 const PLATFORM_CONFIG_PATH = resolve(ROOT, "platform.config.json");
 const LOG_PREFIX = "[meta-capi-staleness-alarm]";
 const CLOSE_ALARM_ISSUE_AFTER_RUNS = 2;
@@ -121,6 +131,67 @@ export function toAlarmFinding(evaluation: MetaCapiStalenessEvaluation): AlarmFi
   };
 }
 
+export interface VersionExpiryCheckOptions {
+  now: Date;
+  dryRun: boolean;
+  emailTo?: string;
+  statePath?: string;
+  /** Injetáveis só para teste. */
+  records?: readonly MetaGraphVersionRecord[];
+  run?: GhRunFn;
+  notify?: typeof notifyEditorForOutcomes;
+}
+
+/** #16620 — abre (uma vez por versão) a issue de versão da Graph perto de
+ * expirar. Devolve os outcomes desta execução. */
+export async function checkMetaGraphVersionExpiry(options: VersionExpiryCheckOptions): Promise<AlarmFindingOutcome[]> {
+  const findings = metaGraphVersionFindings(options.now, options.records);
+  const statePath = options.statePath ?? VERSION_ALARM_STATE_PATH;
+  const state = loadAlarmIssuesState(statePath);
+  if (options.dryRun) {
+    const actions = planAlarmReconciliation(findings, state, CLOSE_ALARM_ISSUE_AFTER_RUNS);
+    console.log(
+      `${LOG_PREFIX} --dry-run (versão da Graph): ${actions.map((a) => a.kind).join(", ") || "nenhuma ação"}.`,
+    );
+    return [];
+  }
+  if (findings.length === 0 && Object.keys(state).length === 0) return [];
+  const { nextState, findingOutcomes } = applyAlarmReconciliation(findings, state, {
+    cwd: ROOT,
+    closeAfterRuns: CLOSE_ALARM_ISSUE_AFTER_RUNS,
+    now: options.now,
+    run: options.run,
+  });
+  saveAlarmIssuesState(nextState, statePath);
+  for (const o of findingOutcomes) {
+    if (o.action === "failed") console.error(`${LOG_PREFIX} issue de versão da Graph não criada/reusada: ${o.error}`);
+    else console.log(`${LOG_PREFIX} versão da Graph: issue #${o.issueNumber} (${o.action}).`);
+  }
+  if (findingOutcomes.length === 0) return findingOutcomes;
+  const result = await (options.notify ?? notifyEditorForOutcomes)(
+    findingOutcomes,
+    "acao",
+    (qualifying) => ({
+      subject: "⚠️ Versão da Graph API da Meta perto de expirar",
+      body: [
+        ...findings.map((f) => f.title),
+        "",
+        ...qualifying.map((r) => (r.action === "failed" ? `falha ao criar issue (${r.error})` : `#${r.issueNumber} (${r.url})`)),
+      ].join("\n"),
+    }),
+    {
+      cwd: ROOT,
+      platformConfigPath: PLATFORM_CONFIG_PATH,
+      emailTo: options.emailTo,
+      legacyResendIntent: "dedupe-new-occurrences-only",
+    },
+  );
+  if (result.qualifying.length > 0 && !result.emailSent) {
+    console.error(`${LOG_PREFIX} falha ao enviar e-mail de versão da Graph: ${result.emailError}`);
+  }
+  return findingOutcomes;
+}
+
 /** Flags aceitas; o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12503). */
 export const CLI_SPEC: CliSpec = {
   script: "scripts/meta-capi-staleness-alarm.ts",
@@ -140,6 +211,14 @@ async function main(): Promise<void> {
   const toOverride = getArg(argv, "to");
 
   const now = new Date();
+  // #16620 — antes da leitura do dataset, que sai cedo sem token. Falha aqui
+  // marca a execução e não impede a checagem da CAPI.
+  try {
+    await checkMetaGraphVersionExpiry({ now, dryRun: isDryRun, emailTo: toOverride });
+  } catch (e) {
+    console.error(`${LOG_PREFIX} checagem de versão da Graph falhou:`, e);
+    process.exitCode = 1;
+  }
   const accessToken = process.env.META_CAPI_ACCESS_TOKEN;
   const evaluation = await evaluateMetaCapiStaleness({ accessToken }, now);
 

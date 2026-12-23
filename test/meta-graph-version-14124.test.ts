@@ -5,7 +5,7 @@
  * Este teste trava três coisas:
  *
  * 1. Os valores e as URLs geradas são os mesmos de antes da centralização
- *    (`v25.0` social, `v21.0` CAPI/Ads/Lead Ads), e os defaults antigos
+ *    (`v25.0` social, `v27.0` CAPI/Ads/Lead Ads desde o #16620), e os defaults antigos
  *    (`DEFAULT_FACEBOOK_API_VERSION`, `META_CAPI_DEFAULT_API_VERSION`,
  *    `DEFAULT_GRAPH_API_VERSION` do `meta-leads`) apontam para as constantes.
  * 2. Os `wrangler.toml`, que não importam TS, declaram o mesmo valor.
@@ -34,13 +34,13 @@ const MODULE = "scripts/lib/shared/meta-graph.ts";
 describe("meta-graph (#14124) — valores e URLs idênticos aos de antes", () => {
   it("as versões são as que estavam literais no código", () => {
     assert.equal(META_GRAPH_VERSION, "v25.0");
-    assert.equal(META_ADS_GRAPH_VERSION, "v21.0");
+    assert.equal(META_ADS_GRAPH_VERSION, "v27.0");
   });
 
   it("metaGraphBase monta a mesma base que os literais montavam", () => {
     assert.equal(META_GRAPH_HOST, "https://graph.facebook.com");
     assert.equal(metaGraphBase(), "https://graph.facebook.com/v25.0");
-    assert.equal(metaGraphBase(META_ADS_GRAPH_VERSION), "https://graph.facebook.com/v21.0");
+    assert.equal(metaGraphBase(META_ADS_GRAPH_VERSION), "https://graph.facebook.com/v27.0");
     assert.equal(metaGraphBase("v26.0"), "https://graph.facebook.com/v26.0");
   });
 
