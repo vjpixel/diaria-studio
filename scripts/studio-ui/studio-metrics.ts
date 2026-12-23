@@ -93,7 +93,9 @@ import {
   loadAllSubscriberStateSnapshots,
   loadDoiFormStatuses,
   findLatestResolvedDoiCohort,
+  findLatestAberturaCohort,
 } from "../lib/subscriber-state-snapshot.ts";
+import { ABERTURA_DEFINICAO_DESDE, fimJanelaSafraMs, loadAberturaDataSafe } from "../lib/primeira-abertura.ts";
 import { classifyAcquisition, type AcquisitionClass } from "../lib/metrics/acquisition-class.ts";
 import { aggregateMeasuredRowsByCanal, normalizeEmail } from "../lib/cac.ts";
 import { readMonthCacheDetailed } from "../lib/apoia-se.ts";
@@ -973,8 +975,9 @@ export interface DoiBaselineInput {
 
 /** Quantas datas de snapshot o painel lê — cobre a busca da safra mais
  *  recente resolvida (`findLatestResolvedDoiCohort`, até 14 dias para trás)
- *  mais o snapshot de maturação, sem carregar o histórico inteiro. */
-const DOI_BASELINE_SNAPSHOT_DATES = 21;
+ *  mais o snapshot de maturação e a safra de abertura de 30 dias (#16571), sem
+ *  carregar o histórico inteiro. */
+const DOI_BASELINE_SNAPSHOT_DATES = 50;
 
 /**
  * Lê os snapshots diários do Kit (`data/subscriber-state-snapshots/kit/`) e
@@ -983,6 +986,11 @@ const DOI_BASELINE_SNAPSHOT_DATES = 21;
  * `indeterminado` para sempre mesmo com a métrica ligada no
  * `check-metrics-health.ts` (#8552). Sem snapshot nenhum (sessão sem `data/`)
  * devolve `null` e o baseline cai no comportamento antigo. Nunca lança.
+ *
+ * #16571: a safra de `ABERTURA_DEFINICAO_DESDE` em diante é medida por
+ * primeira abertura (7 dias no valor, 30 na decomposição). Enquanto nenhuma
+ * safra nova podia ter fechado a janela, mostra a última de confirmação, com a
+ * data dela.
  */
 export function loadDoiBaselineInput(dataDir: string): DoiBaselineInput | null {
   try {
@@ -990,8 +998,24 @@ export function loadDoiBaselineInput(dataDir: string): DoiBaselineInput | null {
     const dates = listSubscriberStateSnapshotDates(root).slice(-DOI_BASELINE_SNAPSHOT_DATES);
     if (dates.length === 0) return null;
     const snapshots = loadAllSubscriberStateSnapshots(root, dates);
+    const latest = dates[dates.length - 1];
+    if (Date.parse(`${latest}T23:59:59-03:00`) >= fimJanelaSafraMs(ABERTURA_DEFINICAO_DESDE, 7)) {
+      const aberturas = loadAberturaDataSafe(resolve(dataDir, "diaria-subscribers", "diaria-subscribers.db"));
+      const d7 = findLatestAberturaCohort(snapshots, aberturas, 7);
+      const d30 = findLatestAberturaCohort(snapshots, aberturas, 30);
+      return {
+        janela: janelaDia(d7.cohortDate ?? latest),
+        deps: {
+          abertura: {
+            d7: d7.result,
+            ...(d30.cohortDate ? { d30: { ...d30.result, safra: d30.cohortDate } } : {}),
+          },
+        },
+      };
+    }
+    const antigas = new Map([...snapshots].filter(([d]) => d < ABERTURA_DEFINICAO_DESDE));
     const statuses = loadDoiFormStatuses(root, dates);
-    const found = findLatestResolvedDoiCohort(snapshots, statuses);
+    const found = findLatestResolvedDoiCohort(antigas, statuses);
     if (found.cohortDate === null) {
       return { janela: janelaDia(dates[dates.length - 1]), deps: { motivoIndeterminado: found.motivoIndeterminado } };
     }

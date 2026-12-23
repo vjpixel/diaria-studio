@@ -43,6 +43,12 @@ import { join, dirname } from "node:path";
 import { REATIVAR_CONFIRMOU_VIA_FIELD_NAME } from "./shared/reativar-confirmou-via.ts";
 import { KIT_ORIGEM_CADASTRO_FIELD_NAME } from "./shared/kit-signup-origin.ts";
 import { classifyCanalPago } from "./subscriber-confirmation-report.ts";
+import {
+  ABERTURA_DEFINICAO_DESDE,
+  fimJanelaSafraMs,
+  statusAbertura,
+  type AberturaData,
+} from "./primeira-abertura.ts";
 
 /** Nome de diretório de snapshot: `YYYY-MM-DD` — mesmo regex de
  *  `beehiiv-backup-snapshots.ts`. */
@@ -495,5 +501,82 @@ export function findLatestResolvedDoiCohort(
     motivoIndeterminado:
       `nenhuma safra resolvida nas últimas ${maxLookbackDays} datas de snapshot` +
       (motivoMaisRecente ? ` (mais recente: ${motivoMaisRecente})` : ""),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Safra de primeira abertura (#16571) — substitui a de confirmação a partir de
+// ABERTURA_DEFINICAO_DESDE
+// ---------------------------------------------------------------------------
+
+export interface AberturaCohortResult {
+  /** Só quem tem dado de abertura na janela. Vazio = ver `motivoIndeterminado`. */
+  cohort: Array<{ id: number; abriu: boolean; canal: string }>;
+  /** Cadastros da safra sem dado de abertura (fora do denominador). */
+  semDado: number;
+  motivoIndeterminado?: string;
+}
+
+/**
+ * Safra = TODOS os cadastros do dia `cohortDate` (BRT), vistos em qualquer
+ * snapshot desse dia em diante; o canal sai do primeiro em que aparecem
+ * (`resolveCohortCanal`). Só resolve quando o store já alcançou o fim da
+ * janela do último cadastro possível do dia. @pure
+ */
+export function buildAberturaCohort(
+  snapshotsByDate: ReadonlyMap<string, readonly SubscriberStateRecord[]>,
+  cohortDate: string,
+  data: AberturaData | null,
+  dias: number,
+): AberturaCohortResult {
+  const vazio = (motivoIndeterminado: string, semDado = 0): AberturaCohortResult => ({ cohort: [], semDado, motivoIndeterminado });
+  if (!data || data.alcanceMs === null) {
+    return vazio("sem dado de abertura: store de assinantes ausente ou sem aberturas do Kit ingeridas");
+  }
+  if (data.alcanceMs < fimJanelaSafraMs(cohortDate, dias)) {
+    return vazio(`janela de ${dias} dias da safra de ${cohortDate} ainda não passou (ou as aberturas dela não foram ingeridas)`);
+  }
+  const dates = [...snapshotsByDate.keys()].filter((d) => d >= cohortDate).sort();
+  const snapshots = dates.map((d) => new Map(snapshotsByDate.get(d)!.map((r) => [r.id, r])));
+  const births = new Map<number, { rec: SubscriberStateRecord; snapshot: number }>();
+  snapshots.forEach((byId, i) => {
+    for (const r of byId.values()) {
+      if (!births.has(r.id) && brtDayKey(r.created_at) === cohortDate) births.set(r.id, { rec: r, snapshot: i });
+    }
+  });
+  if (births.size === 0) return vazio(`nenhum cadastro de ${cohortDate} nos snapshots do Kit`);
+  const cohort: AberturaCohortResult["cohort"] = [];
+  let semDado = 0;
+  for (const [id, { rec, snapshot }] of births) {
+    const status = statusAbertura(data, id, rec.created_at, dias);
+    if (status !== "abriu" && status !== "nao-abriu") {
+      semDado++;
+      continue;
+    }
+    cohort.push({ id, abriu: status === "abriu", canal: resolveCohortCanal(id, rec, snapshots.slice(snapshot + 1)) });
+  }
+  if (cohort.length === 0) return vazio(`safra de ${cohortDate}: nenhum dos ${births.size} cadastro(s) tem dado de abertura`, semDado);
+  return { cohort, semDado };
+}
+
+/**
+ * A safra de abertura mais recente que resolve (painel), só a partir de
+ * ABERTURA_DEFINICAO_DESDE, andando para trás nas datas de snapshot. @pure
+ */
+export function findLatestAberturaCohort(
+  snapshotsByDate: ReadonlyMap<string, readonly SubscriberStateRecord[]>,
+  data: AberturaData | null,
+  dias: number,
+): { cohortDate: string | null; result: AberturaCohortResult } {
+  const dates = [...snapshotsByDate.keys()].filter((d) => d >= ABERTURA_DEFINICAO_DESDE).sort();
+  let motivo: string | undefined;
+  for (const date of dates.reverse()) {
+    const result = buildAberturaCohort(snapshotsByDate, date, data, dias);
+    if (result.cohort.length > 0) return { cohortDate: date, result };
+    motivo = result.motivoIndeterminado;
+  }
+  return {
+    cohortDate: null,
+    result: { cohort: [], semDado: 0, motivoIndeterminado: motivo ?? `nenhuma safra desde ${ABERTURA_DEFINICAO_DESDE} nos snapshots` },
   };
 }

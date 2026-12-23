@@ -32,3 +32,12 @@ Comparar por canal, sobre coorte madura (7 dias ou mais): `signedUp` x pageview 
 ## Promoção a primária
 
 Só depois de 27/09, no Google e na Meta ao mesmo tempo, com o import cobrindo bem (dedup Meta do #8572 já fechado; o import é #8555/#8543). O alvo de custo é recalibrado sobre confirmado (comentário de 20/09 na issue: ~R$ 3,50), e o atraso de 7 a 14 dias da confirmação exige o modelo de atraso construído antes, com a ação secundária rodando 2 a 3 semanas.
+
+## Cadastro do Brasil sem confirmação (#16563, #16571)
+
+Desde 23/12/2026 o cadastro do Brasil nasce `active`. Para essas pessoas a "confirmação" é o próprio cadastro.
+
+**Medidas (mudaram).** `doi-confirmacao-dia` e `ads-confirmation-phase2-report.ts` passam a medir quem abriu alguma edição enviada em até 7 e 30 dias do cadastro, por canal (`scripts/lib/primeira-abertura.ts`). Safras anteriores a 23/12 seguem pela confirmação. A safra só entra quando o store de assinantes alcança o fim da janela; cadastro sem abertura lida sai como "sem dado", fora do denominador. Cada envio é lido uma vez, na ingestão seguinte, então a taxa é um piso; a abertura do Kit inclui a automática do Apple Mail. A queda do `check-metrics-health` só compara safras da definição nova.
+
+**Eventos enviados às plataformas (não mudaram).** `SubscriptionConfirmed` (Meta) e a conversão de confirmação do Google Ads continuam saindo, inclusive para quem nasceu `active`. Segundo a thread da #8543 (18/10/2026), a otimização das duas plataformas aponta para eles. Aposentar ou trocar é decisão do editor (#16571).
+
