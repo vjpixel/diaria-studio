@@ -8,7 +8,7 @@
  * alguma diverge. Task `Diaria-Systemd-Units-Drift-Alarm`. Lógica pura em
  * `scripts/lib/systemd-units-drift-alarm.ts`.
  *
- * #16513: a mesma execução confere que o `gh` do serviço do Hermes resolve
+ * #16513: a mesma execução confere que o `gh` das units do Hermes resolve
  * para `hermes/scripts/gh-wrapper.mjs` (`hermesGhWrapperAlarm`, issue própria).
  *
  * SÓ LEITURA do systemd: não escreve unit, não chama `systemctl`. Rearmar
@@ -172,7 +172,7 @@ export interface HermesGhAlarmDeps extends Pick<DriftAlarmDeps, "repoRootAbs" | 
 }
 
 /**
- * #16513: o `gh` do serviço do Hermes resolve para o wrapper? Alarme próprio
+ * #16513: o `gh` das units do Hermes resolve para o wrapper? Alarme próprio
  * (issue separada da de units divergentes). 0 = conferido ou sem Hermes na
  * máquina; 1 = não deu para conferir ou registrar (nada é fechado).
  */
@@ -189,7 +189,7 @@ export async function hermesGhWrapperAlarm(isDryRun: boolean, deps: HermesGhAlar
     return 0;
   }
   if (result.status === "ok") {
-    console.log(`${LOG_PREFIX} gh do Hermes resolve para o wrapper (${result.resolved}).`);
+    console.log(`${LOG_PREFIX} gh resolve para o wrapper em ${result.services.join(", ")}.`);
     if (!isDryRun) logClose(closeSuperseded(HERMES_GH_WRAPPER_CHECK, null, repoRootAbs));
     return 0;
   }

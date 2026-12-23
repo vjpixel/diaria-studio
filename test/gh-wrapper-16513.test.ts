@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -215,9 +216,10 @@ describe("#16513: gh do serviço do Hermes resolve para o wrapper", () => {
     assert.equal(parseServicePath("Environment="), null);
   });
 
+  const realpath = (p: string) => (p === "/w/gh" ? join("/repo", "hermes/scripts/gh-wrapper.mjs") : p);
+  const base = { realpath, resolveGh: (p: string) => `${p.split(":")[0]}/gh` };
+
   it("ok, not-wrapper, sem serviço e não verificável", () => {
-    const realpath = (p: string) => (p === "/w/gh" ? join("/repo", "hermes/scripts/gh-wrapper.mjs") : p);
-    const base = { realpath, resolveGh: (p: string) => `${p.split(":")[0]}/gh` };
     assert.equal(checkHermesGhWrapper("/repo", { ...base, showService: shown("/w:/usr/bin") }).status, "ok");
     assert.equal(checkHermesGhWrapper("/repo", { ...base, showService: shown("/usr/bin:/w") }).status, "not-wrapper");
     assert.equal(checkHermesGhWrapper("/repo", { showService: () => "LoadState=not-found\n" }).status, "no-service");
@@ -225,6 +227,28 @@ describe("#16513: gh do serviço do Hermes resolve para o wrapper", () => {
       throw new Error("x");
     };
     assert.equal(checkHermesGhWrapper("/repo", { showService: boom }).status, "cannot-verify");
+  });
+
+  it("confere o gateway e o dashboard: basta um fora para alarmar", () => {
+    const seen: string[] = [];
+    const showService = (service: string) => {
+      seen.push(service);
+      return shown(service === "hermes-dashboard.service" ? "/usr/bin" : "/w:/usr/bin")();
+    };
+    const r = checkHermesGhWrapper("/repo", { ...base, showService });
+    assert.deepEqual(seen, ["hermes-gateway.service", "hermes-dashboard.service"]);
+    assert.equal(r.status === "not-wrapper" && r.service, "hermes-dashboard.service");
+  });
+
+  it("o drop-in põe o diretório do wrapper na frente do PATH", () => {
+    const conf = readFileSync(join(ROOT, "hermes/systemd/gh-wrapper.conf"), "utf8");
+    const path = /^Environment="PATH=([^"]*)"$/m.exec(conf)?.[1].split(":") ?? [];
+    assert.match(path[0], /\/hermes\/bin$/);
+    assert.ok(path.includes("/usr/bin"), "o resto do PATH da unit continua lá");
+  });
+
+  it("hermes/bin/gh é o wrapper", { skip: SKIP_WIN32 }, () => {
+    assert.equal(realpathSync(join(ROOT, "hermes/bin/gh")), realpathSync(WRAPPER));
   });
 
   it("resolve no disco só arquivo executável", { skip: SKIP_WIN32 }, () => {
@@ -262,14 +286,16 @@ describe("#16513: gh do serviço do Hermes resolve para o wrapper", () => {
         return { listed: true, closed: [], failed: [] };
       },
     };
-    const bad = { status: "not-wrapper" as const, resolved: "/usr/bin/gh", path: "/usr/bin" };
+    const bad = { status: "not-wrapper" as const, service: "hermes-gateway.service", resolved: "/usr/bin/gh" };
     assert.equal(await hermesGhWrapperAlarm(false, { ...deps, check: () => bad }), 0);
     assert.equal(notified.length, 1);
-    assert.match(buildHermesGhWrapperAlarm(bad, "/repo").body, /ln -sfn/);
+    const body = buildHermesGhWrapperAlarm(bad, "/repo").body;
+    assert.match(body, /gh-wrapper\.conf/);
+    assert.doesNotMatch(body, /\.local\/bin/);
     assert.equal(await hermesGhWrapperAlarm(true, { ...deps, check: () => bad }), 0);
     assert.equal(notified.length, 1, "dry-run não notifica");
     closed.length = 0;
-    const ok = () => ({ status: "ok" as const, resolved: "/w/gh" });
+    const ok = () => ({ status: "ok" as const, services: ["hermes-gateway.service"] });
     assert.equal(await hermesGhWrapperAlarm(false, { ...deps, check: ok }), 0);
     assert.deepEqual(closed, [null]);
     closed.length = 0;

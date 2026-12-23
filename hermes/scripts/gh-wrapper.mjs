@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // hermes/scripts/gh-wrapper.mjs (#8884)
 //
-// Wrapper de `gh` instalado no PATH do `300` NA FRENTE do binário real (ex.:
-// `~/.local/bin/gh` -> este arquivo, ver `hermes/README.md`). Fecha as duas
+// Wrapper de `gh` posto NA FRENTE do binário real no PATH das units do Hermes
+// (`hermes/bin/gh` -> este arquivo, ver `hermes/README.md`). Fecha as duas
 // brechas que `.claude/hooks/block-gh-comment-secrets.mjs` (#8827) deixou
 // conhecidas e documentadas:
 //
@@ -152,7 +152,7 @@ function main() {
  * `import.meta.url` é sempre o caminho REAL resolvido pelo Node (ele segue
  * symlinks ao carregar o módulo ES); `process.argv[1]` é o caminho como foi
  * INVOCADO — que é o symlink, não o alvo, quando instalado como documentado
- * (`ln -sf .../gh-wrapper.mjs ~/.local/bin/gh`). Comparar os dois direto
+ * (symlink `hermes/bin/gh`). Comparar os dois direto
  * (string contra string) nunca bate nesse caso, e `main()` nunca roda — é
  * exatamente o bug do #8900. Resolver `process.argv[1]` via `realpathSync`
  * antes de comparar corrige as duas formas de invocação (caminho direto e

@@ -3,9 +3,10 @@
  *
  * O wrapper `hermes/scripts/gh-wrapper.mjs` é a checagem de segredo do `gh`
  * para agente que roda fora do Claude Code, e só vale se o `gh` achado no PATH
- * do serviço do Hermes for ele. Instalação é manual (`hermes/README.md`), por
- * isso a conferência é recorrente: roda junto do
- * `Diaria-Systemd-Units-Drift-Alarm` (`scripts/systemd-units-drift-alarm.ts`).
+ * das units do Hermes for ele. A instalação é um drop-in manual
+ * (`hermes/systemd/gh-wrapper.conf`, `hermes/README.md`), por isso a
+ * conferência é recorrente: roda junto do `Diaria-Systemd-Units-Drift-Alarm`
+ * (`scripts/systemd-units-drift-alarm.ts`).
  *
  * Só leitura: `systemctl --user show` e `stat`.
  */
@@ -14,12 +15,12 @@ import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 export const HERMES_GH_WRAPPER_CHECK = "hermes-gh-wrapper";
-export const HERMES_SERVICE = "hermes-gateway.service";
+export const HERMES_SERVICES = ["hermes-gateway.service", "hermes-dashboard.service"];
 export const WRAPPER_RELATIVE_PATH = "hermes/scripts/gh-wrapper.mjs";
 
 export type HermesGhStatus =
-  | { status: "ok"; resolved: string }
-  | { status: "not-wrapper"; resolved: string | null; path: string }
+  | { status: "ok"; services: string[] }
+  | { status: "not-wrapper"; service: string; resolved: string | null }
   | { status: "no-service" }
   | { status: "cannot-verify"; reason: string };
 
@@ -61,44 +62,71 @@ export function parseServicePath(shown: string): string | null {
   return path;
 }
 
+/**
+ * Toda unit do Hermes que existe na máquina precisa resolver para o wrapper.
+ * A primeira que não resolve decide; uma que não dá pra conferir só decide se
+ * nenhuma outra falhar.
+ */
 export function checkHermesGhWrapper(repoRootAbs: string, deps: HermesGhDeps = {}): HermesGhStatus {
   const realpath = deps.realpath ?? realpathSync;
-  let shown: string;
-  try {
-    shown = (deps.showService ?? showService)(HERMES_SERVICE);
-  } catch (e) {
-    return { status: "cannot-verify", reason: `systemctl falhou: ${(e as Error).message}` };
-  }
-  if (/^LoadState=not-found$/m.test(shown)) return { status: "no-service" };
-  const path = parseServicePath(shown);
-  if (!path) return { status: "cannot-verify", reason: `${HERMES_SERVICE} sem PATH em Environment` };
-  const resolved = (deps.resolveGh ?? resolveGhInPath)(path);
-  if (resolved) {
+  const ok: string[] = [];
+  let unknown: string | null = null;
+  for (const service of HERMES_SERVICES) {
+    let shown: string;
     try {
-      if (realpath(resolved) === realpath(join(repoRootAbs, WRAPPER_RELATIVE_PATH))) return { status: "ok", resolved };
+      shown = (deps.showService ?? showService)(service);
     } catch (e) {
-      return { status: "cannot-verify", reason: `realpath falhou: ${(e as Error).message}` };
+      unknown ??= `systemctl falhou em ${service}: ${(e as Error).message}`;
+      continue;
     }
+    if (/^LoadState=not-found$/m.test(shown)) continue;
+    const path = parseServicePath(shown);
+    if (!path) {
+      unknown ??= `${service} sem PATH em Environment`;
+      continue;
+    }
+    const resolved = (deps.resolveGh ?? resolveGhInPath)(path);
+    if (!resolved) return { status: "not-wrapper", service, resolved };
+    try {
+      if (realpath(resolved) !== realpath(join(repoRootAbs, WRAPPER_RELATIVE_PATH))) {
+        return { status: "not-wrapper", service, resolved };
+      }
+    } catch (e) {
+      unknown ??= `realpath falhou em ${service}: ${(e as Error).message}`;
+      continue;
+    }
+    ok.push(service);
   }
-  return { status: "not-wrapper", resolved, path };
+  if (unknown) return { status: "cannot-verify", reason: unknown };
+  return ok.length > 0 ? { status: "ok", services: ok } : { status: "no-service" };
+}
+
+/** Comandos de instalação (os mesmos de `hermes/README.md`). */
+export function installCommands(repoRootAbs: string): string[] {
+  return [
+    "for s in hermes-gateway hermes-dashboard; do",
+    "  mkdir -p ~/.config/systemd/user/$s.service.d",
+    `  cp ${join(repoRootAbs, "hermes/systemd/gh-wrapper.conf")} ~/.config/systemd/user/$s.service.d/`,
+    "done",
+    "systemctl --user daemon-reload",
+    "systemctl --user restart hermes-gateway hermes-dashboard",
+  ];
 }
 
 export function buildHermesGhWrapperAlarm(
   result: Extract<HermesGhStatus, { status: "not-wrapper" }>,
   repoRootAbs: string,
 ): { subject: string; body: string; fingerprint: string } {
-  const wrapper = join(repoRootAbs, WRAPPER_RELATIVE_PATH);
   return {
-    subject: "O gh do serviço do Hermes não passa pelo wrapper",
-    fingerprint: `resolve:${result.resolved ?? "nenhum"}`,
+    subject: "O gh do Hermes não passa pelo wrapper",
+    fingerprint: `${result.service}:${result.resolved ?? "nenhum"}`,
     body: [
-      `No PATH de ${HERMES_SERVICE}, \`gh\` resolve para \`${result.resolved ?? "nada"}\`, não para \`${wrapper}\` (#16513).`,
+      `No PATH de ${result.service}, \`gh\` resolve para \`${result.resolved ?? "nada"}\`, não para \`${WRAPPER_RELATIVE_PATH}\` (#16513).`,
       "",
       "Instalar (no `300`):",
       "",
       "```bash",
-      "mkdir -p ~/.local/bin",
-      `ln -sfn ${wrapper} ~/.local/bin/gh`,
+      ...installCommands(repoRootAbs),
       "```",
       "",
       "Conferir: `npx tsx scripts/systemd-units-drift-alarm.ts --dry-run` (no checkout principal).",

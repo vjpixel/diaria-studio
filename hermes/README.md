@@ -150,36 +150,40 @@ abertas por desenho:
    já expandido, o valor real chega até ele.
 2. **Agente Hermes (GLM) fora do Claude Code** — o tick do contínuo roda o
    Hermes com a ferramenta de terminal dele, e hooks do harness não se
-   aplicam a esse processo. Um wrapper no `PATH` intercepta qualquer
-   processo que rode `gh` — Hermes, cron, ou um script solto no `300`.
+   aplicam a esse processo. Um wrapper no `PATH` do Hermes intercepta
+   qualquer processo que rode `gh` a partir dele.
 
-**Instalação (no `300`, 1x), depois que o checkout principal tiver o código:**
+**Instalação (no `300`, 1x), depois que o checkout principal tiver o código.**
+Vale só para o Hermes: `hermes/bin/gh` (symlink versionado para o wrapper) entra
+na frente do `PATH` de `hermes-gateway` e `hermes-dashboard` por drop-in
+(`hermes/systemd/gh-wrapper.conf`). Reiniciar as units interrompe o que o Hermes
+estiver rodando.
 
 ```bash
-mkdir -p ~/.local/bin
-ln -sfn /home/vjpixel/diaria-studio/hermes/scripts/gh-wrapper.mjs ~/.local/bin/gh
+for s in hermes-gateway hermes-dashboard; do
+  mkdir -p ~/.config/systemd/user/$s.service.d
+  cp /home/vjpixel/diaria-studio/hermes/systemd/gh-wrapper.conf ~/.config/systemd/user/$s.service.d/
+done
+systemctl --user daemon-reload
+systemctl --user restart hermes-gateway hermes-dashboard
 ```
 
 **Verificação:**
 
 ```bash
-ls -l ~/.local/bin/gh
-which gh                 # ~/.local/bin/gh
-gh --version             # repassa ao gh real
+systemctl --user show -p Environment hermes-gateway hermes-dashboard   # PATH começa em hermes/bin
 cd /home/vjpixel/diaria-studio && npx tsx scripts/systemd-units-drift-alarm.ts --dry-run
 ```
 
-A última linha confere o PATH do `hermes-gateway.service` e a task
-`Diaria-Systemd-Units-Drift-Alarm` repete a conferência todo dia (issue de
-alarme se o `gh` de lá deixar de ser o wrapper, #16513).
+A task `Diaria-Systemd-Units-Drift-Alarm` repete a segunda conferência todo dia e
+abre issue de alarme se o `gh` de uma das duas units deixar de ser o wrapper
+(#16513). Ela lê o `PATH` declarado na unit, não o de um shell aberto por dentro
+do Hermes.
 
-**Alcance:** vale para todo processo com `~/.local/bin` no `PATH` antes do `gh`
-real (Hermes, shells interativos, sessões do Claude Code). As units `diaria-*`
-não têm esse diretório no `PATH` e seguem com o `gh` do sistema. O wrapper só
-procura o `gh` real DEPOIS da própria entrada no `PATH`, então o shim
-`codex-lane/bin/gh`, que fica antes, não entra em laço com ele. **Este link PODE
-ser um symlink de verdade** (ao contrário dos stubs do topo): o guard de
-traversal do cron do Hermes audita só o `--script` de um job, nunca o `PATH`.
+Sessões do Claude Code, shells e as demais units não mudam. Não criar
+`~/.local/bin/gh`. O wrapper só procura o `gh` real DEPOIS da própria entrada no
+`PATH`, então o shim `codex-lane/bin/gh`, que fica antes, não entra em laço com
+ele. O custo por chamada não foi medido.
 
 Comando que publica é recusado quando o wrapper não consegue ler um arquivo, o
 stdin ou um `.env` existente.
