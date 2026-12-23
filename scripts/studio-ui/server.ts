@@ -264,6 +264,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ACCESS_JWT_HEADER, checkRequest, createAccessVerifier, loadGuardConfig, type GuardConfig } from "./request-guard.ts";
+import { PANEL_CSP, PREVIEW_CSP, REPORT_CSP } from "./page-csp.ts";
 import { loadProjectEnv } from "../lib/env-loader.ts";
 // #3867: chamada explícita — hoje `.env` já carrega de forma
 // TRANSITIVA porque `dashboard-clarice.ts` (importado abaixo) chama
@@ -435,6 +437,10 @@ const PUBLIC_DIR = resolve(__dirname, "public");
 const AAMMDD_RE = /^[0-9]{6}$/;
 
 export interface StudioServerOptions {
+  /** Allowlist de Host e config do Access (#16367); default: variáveis de ambiente. */
+  guardConfig?: GuardConfig;
+  /** `fetch` do JWKS do Access, injetável em teste. */
+  accessFetchImpl?: typeof fetch;
   /** Porta fixa; omitida ou `0` = porta efêmera OS-assigned (útil em testes). */
   port?: number;
   /** Raiz do projeto (onde `data/` mora) — injetável pra testes apontarem pra um tmpdir. */
@@ -635,11 +641,11 @@ function handleApiReports(rootDir: string, res: ServerResponse): void {
 function handleReportContent(rootDir: string, id: string, res: ServerResponse): void {
   const entry = getReportById(rootDir, id);
   if (!entry) {
-    sendHtml(res, 404, `<!doctype html><p>relatório não encontrado: ${escHtmlLite(id)}</p>`);
+    sendHtml(res, 404, `<!doctype html><p>relatório não encontrado: ${escHtmlLite(id)}</p>`, REPORT_CSP);
     return;
   }
   const rendered = resolveReportHtml(rootDir, entry);
-  sendHtml(res, rendered.ok ? 200 : 404, rendered.html);
+  sendHtml(res, rendered.ok ? 200 : 404, rendered.html, REPORT_CSP);
 }
 
 /** Coleta o corpo da request em memória, com um teto de bytes pra evitar que
@@ -658,9 +664,10 @@ function handleTokensCss(res: ServerResponse): void {
   res.end(css);
 }
 
-function sendHtml(res: ServerResponse, status: number, html: string): void {
+function sendHtml(res: ServerResponse, status: number, html: string, csp: string = PANEL_CSP): void {
   const body = Buffer.from(html, "utf8");
   res.writeHead(status, {
+    "Content-Security-Policy": csp,
     "Content-Type": "text/html; charset=utf-8",
     "Content-Length": body.length,
   });
@@ -890,7 +897,7 @@ function handleReviewLint(rootDir: string, aammdd: string, slug: string, res: Se
 
 function handleReviewPreview(rootDir: string, aammdd: string, res: ServerResponse): void {
   const preview = buildReviewPreviewHtml(editionDirFor(rootDir, aammdd), aammdd);
-  sendHtml(res, preview.ok ? 200 : 422, preview.html);
+  sendHtml(res, preview.ok ? 200 : 422, preview.html, PREVIEW_CSP);
 }
 
 /** #3663: preview HTML do conteúdo social (`03-social.md`), análogo ao
@@ -900,7 +907,7 @@ function handleReviewPreview(rootDir: string, aammdd: string, res: ServerRespons
  * (`text/html`) do preview de e-mail. */
 function handleReviewSocialPreview(rootDir: string, aammdd: string, res: ServerResponse): void {
   const preview = buildSocialPreviewHtml(editionDirFor(rootDir, aammdd), aammdd);
-  sendHtml(res, preview.ok ? 200 : 422, preview.html);
+  sendHtml(res, preview.ok ? 200 : 422, preview.html, PREVIEW_CSP);
 }
 
 /** #6447 Fatia 3: `POST /api/editions/:aammdd/review/:slug/preview-draft` —
@@ -1554,7 +1561,15 @@ export async function startStudioServer(opts: StudioServerOptions = {}): Promise
   const apoiosGmailDrain = opts.apoiosGmailDrain;
   const integrationsFetchImpl = opts.integrationsFetchImpl;
 
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+  // #16367: allowlist e Access lidos 1x no boot (mudou o .env, reinicie).
+  const guard = opts.guardConfig ?? loadGuardConfig();
+  const verifyAccess =
+    guard.access && guard.access !== "incomplete"
+      ? createAccessVerifier(guard.access, { fetchImpl: opts.accessFetchImpl })
+      : null;
+  let warnedNoAccess = false;
+
+  const route = (req: IncomingMessage, res: ServerResponse): void => {
     try {
       const urlPath = (req.url ?? "/").split("?")[0];
       // #15967/#15998: registra só DEPOIS de a rota resolver (404/405 = rota
@@ -2139,6 +2154,41 @@ export async function startStudioServer(opts: StudioServerOptions = {}): Promise
     } catch (e) {
       sendJson(res, 500, { error: (e as Error).message });
     }
+  };
+
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    // Padrão de TODA resposta; quem serve HTML sobrescreve a CSP no writeHead.
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
+
+    const refuse = (error: string): void => {
+      console.warn(`[studio-server] 403 ${req.method} ${(req.url ?? "/").split("?")[0]}: ${error}`);
+      req.resume();
+      sendJson(res, 403, { error });
+    };
+    const decision = checkRequest(req, guard);
+    if (!decision.ok) return refuse(decision.error);
+    if (!decision.accessHost) return route(req, res);
+    if (guard.access === "incomplete") {
+      return refuse("Cloudflare Access configurado pela metade: defina STUDIO_ACCESS_TEAM_DOMAIN e STUDIO_ACCESS_AUD juntos.");
+    }
+    if (!verifyAccess) {
+      if (!warnedNoAccess) {
+        warnedNoAccess = true;
+        console.warn(
+          "[studio-server] host público sem validação do JWT do Access (STUDIO_ACCESS_TEAM_DOMAIN/STUDIO_ACCESS_AUD ausentes); " +
+            "o Access na borda segue sendo o único controle.",
+        );
+      }
+      return route(req, res);
+    }
+    const token = req.headers[ACCESS_JWT_HEADER];
+    verifyAccess(Array.isArray(token) ? token[0] : token)
+      .then((result) => {
+        if (!result.ok) return refuse(`Cloudflare Access não confirmado neste host (${result.reason}).`);
+        route(req, res);
+      })
+      .catch((e) => refuse(`Cloudflare Access não confirmado neste host (${(e as Error).message}).`));
   });
 
   await new Promise<void>((resolvePromise, reject) => {

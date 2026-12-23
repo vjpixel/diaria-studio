@@ -34,6 +34,8 @@
 // contato — não tem mais botão próprio (era o "Atualizar" antigo, que
 // confundia: parecia buscar e-mails novos mas só relia o snapshot).
 
+import { studioFetch } from "./studio-fetch.js";
+
 const el = {
   fetchDot: document.getElementById("fetch-dot"),
   fetchLabel: document.getElementById("fetch-label"),
@@ -147,7 +149,7 @@ function statusBadge(status) {
   if (status.label === "apoiou_e_parou" && status.lastPaidMonth) {
     extra = ` (até ${escapeHtml(status.lastPaidMonth)})`;
   }
-  return `<span class="status-badge status-${status.label}">${escapeHtml(label)}${extra}</span>`;
+  return `<span class="status-badge status-${escapeHtml(status.label)}">${escapeHtml(label)}${extra}</span>`;
 }
 
 // #3612: taxa de abertura histórica da Beehiiv (arquivo, sem atualização) — sinal independente do status de apoio,
@@ -397,7 +399,7 @@ async function refreshApoios() {
   el.refreshBtn.setAttribute("aria-busy", "true");
   setFetchStatus("", "buscando e-mails novos e status na apoia.se…");
   try {
-    const res = await fetch("/api/apoios/refresh", { method: "POST" });
+    const res = await studioFetch("/api/apoios/refresh", { method: "POST" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     data = await res.json();
     setFetchStatus(data.error ? "down" : "ok", data.error ? "erro apoia.se" : "ok");
@@ -456,7 +458,7 @@ el.editForm.addEventListener("submit", async (ev) => {
     notes: el.editNotes.value,
   };
   try {
-    const res = await fetch(`/api/apoios/contacts/${encodeURIComponent(id)}`, {
+    const res = await studioFetch(`/api/apoios/contacts/${encodeURIComponent(id)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),

@@ -24,6 +24,80 @@
 
 import { COLORS as DS_COLORS, FONTS as DSF } from "./design-tokens.ts";
 import type { DashboardData, SourceHealthEntry, OvernightRun, CtrByCategoryRow, StubSection, UseMelhorSummary, PollEiaSummary, TopClickedRecentSummary, AudienceSummary, StudioSnapshot } from "./diaria-dashboard-types.ts";
+/** Abas do painel da diária. Texto fixo: a CSP do Studio o libera por hash (#16368). */
+export const DIARIA_TABS_SCRIPT = `
+/* #2622: progressive enhancement — deep-link (hash<->aba) + aria-selected. Sem JS, o CSS-only puro segue funcionando. */
+(function () {
+  var radios = Array.prototype.slice.call(document.querySelectorAll('.tab-radios'));
+  if (!radios.length) return;
+  var labels = Array.prototype.slice.call(document.querySelectorAll('.tab-label'));
+  function panelOf(radio) {
+    var lbl = document.querySelector('.tab-label[for="' + radio.id + '"]');
+    return lbl ? lbl.getAttribute('aria-controls') : null;
+  }
+  function syncAria() {
+    labels.forEach(function (lbl) {
+      var r = document.getElementById(lbl.getAttribute('for'));
+      lbl.setAttribute('aria-selected', r && r.checked ? 'true' : 'false');
+    });
+  }
+  function applyHash() {
+    var h = (location.hash || '').replace(/^#/, '');
+    if (!h) return;
+    var matched = radios.filter(function (r) { return r.id === h || panelOf(r) === h; })[0];
+    if (matched) matched.checked = true;
+  }
+  radios.forEach(function (r) {
+    r.addEventListener('change', function () {
+      if (!r.checked) return;
+      var pid = panelOf(r);
+      if (pid && history.replaceState) history.replaceState(null, '', '#' + pid);
+      syncAria();
+    });
+  });
+  window.addEventListener('hashchange', function () { applyHash(); syncAria(); });
+  applyHash();
+  syncAria();
+})();
+`;
+
+/** Botão "Atualizar É IA?" (só no studio-server). Texto fixo: a CSP do Studio o libera por hash (#16368). */
+export const DIARIA_EIA_REFRESH_SCRIPT = `
+(function () {
+  var btn = document.getElementById('eia-refresh-btn');
+  if (!btn) return;
+  var status = document.getElementById('eia-refresh-status');
+  var originalText = btn.textContent;
+  btn.addEventListener('click', function () {
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    btn.textContent = 'Atualizando É IA?…';
+    if (status) status.textContent = 'isso pode levar alguns segundos…';
+    fetch('/api/painel/eia/refresh?force=1', { method: 'POST', headers: { 'X-Studio-Request': '1' } })
+      .then(function (res) {
+        return res.json().then(function (body) { return { httpOk: res.ok, status: res.status, body: body }; });
+      })
+      .then(function (r) {
+        if (!r.httpOk || !r.body || r.body.ok !== true) {
+          var msg = (r.body && r.body.error) ? r.body.error : ('HTTP ' + r.status);
+          if (status) status.textContent = 'Falha: ' + msg;
+          btn.disabled = false;
+          btn.setAttribute('aria-busy', 'false');
+          btn.textContent = originalText;
+          return;
+        }
+        location.reload();
+      })
+      .catch(function (e) {
+        if (status) status.textContent = 'Falha: ' + (e && e.message ? e.message : e);
+        btn.disabled = false;
+        btn.setAttribute('aria-busy', 'false');
+        btn.textContent = originalText;
+      });
+  });
+})();
+`;
+
 
 
 // ─── Helpers inline (espelham scripts/lib/ctr-utils.ts) ──────────────────────
@@ -542,7 +616,7 @@ export interface RenderDashboardOptions {
    *
    * #3853: a mesma flag agora TAMBÉM liga o menu de navegação unificado do
    * Studio (assets `tokens.generated.css`/`style.css`/`nav.css`, o container
-   * `#app-nav`, e `window.STUDIO_PAGE` + `nav.js`) — `/painel/diaria` deixa
+   * `#app-nav`, e `data-studio-page` + `nav.js`) — `/painel/diaria` deixa
    * de ser um documento autocontido à parte e passa a participar do
    * shell/nav compartilhado do Studio, exatamente como qualquer outra página
    * (`triagem.html` etc.). Pelo
@@ -598,7 +672,7 @@ function renderStudioNavContainerHtml(studioMode: boolean): string {
   if (!studioMode) return "";
   return `
 <header class="statusbar">
-  <nav id="app-nav" class="app-nav" aria-label="Navegação do Studio"></nav>
+  <nav id="app-nav" class="app-nav" aria-label="Navegação do Studio" data-studio-page="painel-diaria"></nav>
   <div class="statusbar-item">
     <span class="label">Painel</span>
     <span class="value">Dashboard diária</span>
@@ -607,9 +681,9 @@ function renderStudioNavContainerHtml(studioMode: boolean): string {
 }
 
 /**
- * #3853: `window.STUDIO_PAGE` + `nav.js`, no fim do `<body>` — mesma
+ * #3853: `data-studio-page` + `nav.js`, no fim do `<body>` — mesma
  * ordem/padrão de qualquer página Studio (ver
- * `scripts/studio-ui/public/triagem.html`). `nav.js` lê `window.STUDIO_PAGE`
+ * `scripts/studio-ui/public/triagem.html`). `nav.js` lê `data-studio-page`
  * pra resolver o item ativo do menu (`resolveActiveNavId`, `nav-core.js`) —
  * o id `"painel-diaria"` precisa existir em `NAV_ITEMS` (movido de
  * `DASHBOARD_LINKS` nesta mesma issue, ver `nav-core.js`). Vazio fora do
@@ -618,7 +692,6 @@ function renderStudioNavContainerHtml(studioMode: boolean): string {
 function renderStudioNavScriptsHtml(studioMode: boolean): string {
   if (!studioMode) return "";
   return `
-<script>window.STUDIO_PAGE = "painel-diaria";</script>
 <script src="/nav.js" type="module"></script>`;
 }
 
@@ -1234,41 +1307,7 @@ ${audienceSection}
   Dashboard Operacional diar.ia.br — dados locais via KV push (<code>build-diaria-dashboard-data.ts --push</code>).<br>
   Dados brutos em <a href="/api/data" style="color:var(--brand)">/api/data</a>. Schema v${data.schema_version ?? 1}.
 </p>
-<script>
-/* #2622: progressive enhancement — deep-link (hash<->aba) + aria-selected. Sem JS, o CSS-only puro segue funcionando. */
-(function () {
-  var radios = Array.prototype.slice.call(document.querySelectorAll('.tab-radios'));
-  if (!radios.length) return;
-  var labels = Array.prototype.slice.call(document.querySelectorAll('.tab-label'));
-  function panelOf(radio) {
-    var lbl = document.querySelector('.tab-label[for="' + radio.id + '"]');
-    return lbl ? lbl.getAttribute('aria-controls') : null;
-  }
-  function syncAria() {
-    labels.forEach(function (lbl) {
-      var r = document.getElementById(lbl.getAttribute('for'));
-      lbl.setAttribute('aria-selected', r && r.checked ? 'true' : 'false');
-    });
-  }
-  function applyHash() {
-    var h = (location.hash || '').replace(/^#/, '');
-    if (!h) return;
-    var matched = radios.filter(function (r) { return r.id === h || panelOf(r) === h; })[0];
-    if (matched) matched.checked = true;
-  }
-  radios.forEach(function (r) {
-    r.addEventListener('change', function () {
-      if (!r.checked) return;
-      var pid = panelOf(r);
-      if (pid && history.replaceState) history.replaceState(null, '', '#' + pid);
-      syncAria();
-    });
-  });
-  window.addEventListener('hashchange', function () { applyHash(); syncAria(); });
-  applyHash();
-  syncAria();
-})();
-</script>
+<script>${DIARIA_TABS_SCRIPT}</script>
 ${opts.studioMode === true ? renderEiaRefreshScript() : ""}${renderStudioNavScriptsHtml(opts.studioMode === true)}
 </body>
 </html>`;
@@ -1292,39 +1331,5 @@ ${opts.studioMode === true ? renderEiaRefreshScript() : ""}${renderStudioNavScri
  * levar alguns segundos com muitas edições).
  */
 function renderEiaRefreshScript(): string {
-  return `<script>
-(function () {
-  var btn = document.getElementById('eia-refresh-btn');
-  if (!btn) return;
-  var status = document.getElementById('eia-refresh-status');
-  var originalText = btn.textContent;
-  btn.addEventListener('click', function () {
-    btn.disabled = true;
-    btn.setAttribute('aria-busy', 'true');
-    btn.textContent = 'Atualizando É IA?…';
-    if (status) status.textContent = 'isso pode levar alguns segundos…';
-    fetch('/api/painel/eia/refresh?force=1', { method: 'POST' })
-      .then(function (res) {
-        return res.json().then(function (body) { return { httpOk: res.ok, status: res.status, body: body }; });
-      })
-      .then(function (r) {
-        if (!r.httpOk || !r.body || r.body.ok !== true) {
-          var msg = (r.body && r.body.error) ? r.body.error : ('HTTP ' + r.status);
-          if (status) status.textContent = 'Falha: ' + msg;
-          btn.disabled = false;
-          btn.setAttribute('aria-busy', 'false');
-          btn.textContent = originalText;
-          return;
-        }
-        location.reload();
-      })
-      .catch(function (e) {
-        if (status) status.textContent = 'Falha: ' + (e && e.message ? e.message : e);
-        btn.disabled = false;
-        btn.setAttribute('aria-busy', 'false');
-        btn.textContent = originalText;
-      });
-  });
-})();
-</script>`;
+  return `<script>${DIARIA_EIA_REFRESH_SCRIPT}</script>`;
 }

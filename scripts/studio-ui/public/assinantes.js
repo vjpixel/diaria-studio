@@ -9,6 +9,7 @@
 // ação, com a ação ao lado (assinantes-actions.js, lógica pura e testada); o
 // contexto sem ação vive no <details> "Detalhes".
 
+import { studioFetch } from "./studio-fetch.js";
 import { escapeHtml, actionItemsHtml, panelState, stageBreakdownRows } from "./assinantes-actions.js";
 import { formSummaryHtml, formQuestionsHtml, formOpenAnswersHtml, conversaHtml, formUnavailableText } from "./formulario-parcial.js";
 
@@ -606,7 +607,7 @@ async function refreshOnboardingViaBrevo() {
     b.textContent = "Consultando a Brevo…";
   }
   try {
-    const res = await fetch("/api/onboarding/funnel/refresh-brevo", { method: "POST" });
+    const res = await studioFetch("/api/onboarding/funnel/refresh-brevo", { method: "POST" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     renderOnboardingData(await res.json());
   } catch (e) {

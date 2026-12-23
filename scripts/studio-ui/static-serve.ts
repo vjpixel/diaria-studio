@@ -26,11 +26,10 @@
  * **Headers de segurança (#3891, item 10).** `X-Content-Type-Options:
  * nosniff` + uma CSP básica (`default-src 'self'`, restrito ao próprio
  * processo) em toda resposta — defesa em profundidade barata mesmo atrás do
- * Cloudflare Access/tunnel. `'unsafe-inline'` em script/style continua
- * liberado porque os HTMLs já têm `<script>window.STUDIO_PAGE=...</script>`
- * e atributos `style="display:none"` inline sem infra de nonce nesta fatia
- * — não vale reescrever isso agora só pra endurecer a CSP além do que o
- * item pedia.
+ * Cloudflare Access/tunnel. Script inline é PROIBIDO (#16368): página nova
+ * passa dado por `data-*`; `'unsafe-inline'` resta só em style, pelos
+ * atributos `style="display:none"` dos HTMLs. Páginas server-rendered usam
+ * as políticas de `page-csp.ts`.
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -62,7 +61,8 @@ export function mimeFor(path: string): string {
 export const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
   "Content-Security-Policy":
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; " +
+    "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
 };
 
 /** ETag fraco (`W/"..."`) derivado de `mtime+size` — barato (sem ler nem

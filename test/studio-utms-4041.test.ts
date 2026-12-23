@@ -540,7 +540,7 @@ describe("#4041 — contrato HTTP (/utms e /api/utms)", () => {
     const res = await fetch(new URL("/utms", server.url));
     assert.equal(res.status, 200);
     const body = await res.text();
-    assert.ok(body.includes('window.STUDIO_PAGE = "utms";'));
+    assert.ok(body.includes('data-studio-page="utms"'));
     assert.ok(body.includes('src="/utms.js"'));
   });
 
