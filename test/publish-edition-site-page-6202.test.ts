@@ -625,7 +625,7 @@ describe("#6202/#6598 commitAndPushSitePage — branch dedicada + PR, nunca push
       // #10266: rev-parse/ls-remote/update-ref = dropStaleTrackingRef antes do push.
       // #7287: 2 rev-parse agora — abbrev-ref (nome, pro checkout de volta) +
       // HEAD/origin-master (o guard em si, por commit).
-      ["rev-parse", "rev-parse", "checkout", "add", "status", "diff", "commit", "rev-parse", "ls-remote", "update-ref", "push", "checkout"],
+      ["rev-parse", "rev-parse", "checkout", "add", "status", "diff", "commit", "rev-parse", "ls-remote", "update-ref", "push", "rev-parse", "checkout"],
     );
     const revParseCall = calls[0];
     const guardCall = calls[1];
@@ -909,7 +909,7 @@ describe("#6202/#6598 commitAndPushSitePage — branch dedicada + PR, nunca push
       diff: () => "workers/site/public/p/abc\n",
     });
     const { gh, calls: ghCalls } = makeGh({
-      "pr list": () => JSON.stringify([{ number: 42, url: "https://github.com/vjpixel/diaria-studio/pull/42" }]),
+      "pr list": () => JSON.stringify([{ number: 42, isCrossRepository: false, baseRefName: "master", headRefOid: "deadbeef", url: "https://github.com/vjpixel/diaria-studio/pull/42" }]),
     });
     const r = commitAndPushSitePage("/repo", "abc", git, undefined, gh, makeLock().lock, makeSleep().sleep);
     assert.equal(r.prCreated, false, "PR existente reusado, não criado de novo");
@@ -1148,7 +1148,7 @@ describe("#6202 productionDeps — fiação real (#6202 review P2-G)", () => {
     assert.equal(result.prUrl, "https://github.com/vjpixel/diaria-studio/pull/1");
     assert.deepEqual(
       calls.map((c) => c[0]),
-      ["rev-parse", "rev-parse", "checkout", "add", "status", "diff", "commit", "rev-parse", "ls-remote", "update-ref", "push", "checkout"],
+      ["rev-parse", "rev-parse", "checkout", "add", "status", "diff", "commit", "rev-parse", "ls-remote", "update-ref", "push", "rev-parse", "checkout"],
     );
     assert.ok(
       ghCalls.some((c) => c[0] === "pr" && c[1] === "create"),

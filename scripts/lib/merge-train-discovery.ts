@@ -8,6 +8,7 @@
  * `discoverOpenPrs`/`parsePrsArg` entre os dois CLIs.
  */
 
+import { isSameRepoDependabotPr, isTrustedListedPr } from "./trusted-item-author.ts";
 import { spawnSync } from "node:child_process";
 import { evaluatePrChecksGate, isPrChecksGateGreen } from "./pr-checks-gate.ts";
 
@@ -98,7 +99,7 @@ const OPEN_PR_LIST_LIMIT = 500;
  * uso sob demanda, não num loop apertado).
  */
 export function discoverOpenPrs(cwd: string, logPrefix: string): number[] {
-  const res = runGh(["pr", "list", "--state", "open", "--json", "number", "--limit", String(OPEN_PR_LIST_LIMIT)], cwd);
+  const res = runGh(["pr", "list", "--state", "open", "--json", "number,isCrossRepository,author", "--limit", String(OPEN_PR_LIST_LIMIT)], cwd);
   if (!res.ok) {
     throw new Error(`gh pr list falhou: ${res.error}`);
   }
@@ -114,10 +115,19 @@ export function discoverOpenPrs(cwd: string, logPrefix: string): number[] {
 
   const numbers: number[] = [];
   let malformed = 0;
+  let ignored = 0;
   for (const p of parsed) {
+    // #16481: o trem mergeia; fork, autor sem vínculo ou campo ausente fica fora.
+    if (!isTrustedListedPr(p) && !isSameRepoDependabotPr(p)) {
+      ignored++;
+      continue;
+    }
     const n = typeof p === "object" && p !== null && "number" in p ? Number((p as { number: unknown }).number) : NaN;
     if (Number.isFinite(n)) numbers.push(n);
     else malformed++;
+  }
+  if (ignored > 0) {
+    console.error(`${logPrefix}: ${ignored} PR(s) de fork, de autor sem vínculo ou sem os campos ignorada(s) (#16481)`);
   }
   if (malformed > 0) {
     console.error(`${logPrefix}: gh pr list devolveu ${malformed} entrada(s) sem "number" válido — ignoradas.`);

@@ -192,6 +192,7 @@ interface PrRecord {
   headRefName: string;
   state: string;
   headRefOid?: string;
+  isCrossRepository?: boolean;
 }
 
 const KNOWN_PR_STATES: ReadonlySet<string> = new Set<PrState>(["OPEN", "CLOSED", "MERGED"]);
@@ -205,7 +206,7 @@ interface BranchPrs {
 function fetchAllPrStates(cwd: string): Map<string, BranchPrs> {
   const out = execFileSync(
     "gh",
-    ["pr", "list", "--state", "all", "--json", "headRefName,state,headRefOid", "--limit", String(GH_PR_LIST_LIMIT)],
+    ["pr", "list", "--state", "all", "--json", "headRefName,state,headRefOid,isCrossRepository", "--limit", String(GH_PR_LIST_LIMIT)],
     { cwd, encoding: "utf8" },
   );
   const records = JSON.parse(out) as PrRecord[];
@@ -218,6 +219,8 @@ function fetchAllPrStates(cwd: string): Map<string, BranchPrs> {
     // sinal (equivalente a "PR não encontrada" pra fins de classificação,
     // fail-closed).
     if (!KNOWN_PR_STATES.has(r.state)) continue;
+    // #16481: PR de fork (ou sem o campo) não decide o destino de branch nossa.
+    if (r.isCrossRepository !== false) continue;
     const prs = map.get(r.headRefName) ?? { states: [], mergedHeadOids: [] };
     prs.states.push(r.state as PrState);
     if (r.state === "MERGED" && r.headRefOid) prs.mergedHeadOids.push(r.headRefOid);

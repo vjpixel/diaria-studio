@@ -31,7 +31,9 @@ export function findOrigin(commit, gh = defaultGh) {
   const unknown = { pr: "desconhecida", trilha: "desconhecida" };
   if (!commit) return unknown;
   try {
-    const [pr] = JSON.parse(gh(["pr", "list", "--search", commit, "--state", "all", "--json", "number,headRefName"]));
+    const listed = JSON.parse(gh(["pr", "list", "--search", commit, "--state", "all", "--json", "number,headRefName,isCrossRepository"]));
+    // #16481: PR de fork citando o commit não é a origem dele.
+    const pr = listed.find((p) => p.isCrossRepository === false);
     if (!pr) return unknown;
     const prefix = String(pr.headRefName).split("/")[0];
     return { pr: String(pr.number), trilha: ["continuo", "overnight", "develop"].includes(prefix) ? prefix : "other" };

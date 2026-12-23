@@ -639,8 +639,8 @@ QUEUE_AGE_H_THRESHOLD=12
 # indisponível (gh falhou, sem marcador, sem head) = fail-open NA DIREÇÃO DO
 # ALARME: a PR conta (o pior caso é um alarme a mais, nunca uma fila travada
 # muda).
-QUEUE_RAW_JSON=$(gh pr list --state open --json number,headRefName,createdAt,isDraft,labels \
-  --jq '[.[] | select(.headRefName | startswith("bot/") | not) | select(.isDraft | not) | select(any(.labels[]; .name == "retido-para-editor") | not)]' 2>/dev/null)
+QUEUE_RAW_JSON=$(gh pr list --state open --json number,headRefName,createdAt,isDraft,labels,isCrossRepository \
+  --jq '[.[] | select(.isCrossRepository != true) | select(.headRefName | startswith("bot/") | not) | select(.isDraft | not) | select(any(.labels[]; .name == "retido-para-editor") | not)]' 2>/dev/null)
 QUEUE_GH_RC=$?
 QUEUE_JSON=""
 if [ "$QUEUE_GH_RC" -eq 0 ] && [ -n "$QUEUE_RAW_JSON" ]; then

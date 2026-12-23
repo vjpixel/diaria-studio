@@ -78,7 +78,7 @@ describe("findExistingAlarmIssue (#5112 item 2 — fallback de dedup por marcado
   it("acha issue existente cujo body contém o marcador exato", () => {
     const marker = alarmFindingMarker(FINDING_A.check, FINDING_A.fingerprint);
     const run: GhRunFn = () =>
-      ok(JSON.stringify([{ number: 5101, url: "https://github.com/x/y/issues/5101", body: `algo\n\n${marker}\n` }]));
+      ok(JSON.stringify([{ number: 5101, url: "https://github.com/x/y/issues/5101", author: { login: "vjpixel", is_bot: false }, body: `algo\n\n${marker}\n` }]));
     const found = findExistingAlarmIssue(FINDING_A.check, FINDING_A.fingerprint, CWD, run);
     assert.deepEqual(found, { issueNumber: 5101, url: "https://github.com/x/y/issues/5101", state: "OPEN" });
   });
@@ -136,7 +136,7 @@ describe("ensureAlarmIssue (#5112)", () => {
     const marker = alarmFindingMarker(FINDING_A.check, FINDING_A.fingerprint);
     const run: GhRunFn = (args) => {
       if (args[0] === "issue" && args[1] === "list") {
-        return ok(JSON.stringify([{ number: 777, url: "https://github.com/x/y/issues/777", body: marker }]));
+        return ok(JSON.stringify([{ number: 777, url: "https://github.com/x/y/issues/777", author: { login: "vjpixel", is_bot: false }, body: marker }]));
       }
       throw new Error("não deveria criar quando já existe");
     };
@@ -338,7 +338,7 @@ describe("ensureAlarmIssue — reabre issue fechada em vez de reusar silenciosam
       if (args[0] === "issue" && args[1] === "list") {
         return ok(
           JSON.stringify([
-            { number: 5826, url: "https://github.com/x/y/issues/5826", body: marker, state: "CLOSED" },
+            { number: 5826, url: "https://github.com/x/y/issues/5826", author: { login: "vjpixel", is_bot: false }, body: marker, state: "CLOSED" },
           ]),
         );
       }
@@ -357,7 +357,7 @@ describe("ensureAlarmIssue — reabre issue fechada em vez de reusar silenciosam
     const marker = alarmFindingMarker(FINDING_A.check, FINDING_A.fingerprint);
     const run: GhRunFn = (args) => {
       if (args[0] === "issue" && args[1] === "list") {
-        return ok(JSON.stringify([{ number: 999, url: "https://github.com/x/y/issues/999", body: marker, state: "OPEN" }]));
+        return ok(JSON.stringify([{ number: 999, url: "https://github.com/x/y/issues/999", author: { login: "vjpixel", is_bot: false }, body: marker, state: "OPEN" }]));
       }
       throw new Error("não deveria chamar reopen pra issue já aberta");
     };
@@ -620,7 +620,7 @@ describe("ensureAlarmIssue — contentSignature divergente vira comentário, nun
     const marker = `<!-- alarm-finding: ${AGGREGATE_FINDING.check}:${AGGREGATE_FINDING.fingerprint} -->`;
     const run: GhRunFn = (args) => {
       if (args[0] === "issue" && args[1] === "list") {
-        return ok(JSON.stringify([{ number: 6573, url: "https://x/6573", body: `corpo antigo\n\n${marker}\n`, state: "OPEN" }]));
+        return ok(JSON.stringify([{ number: 6573, url: "https://x/6573", author: { login: "vjpixel", is_bot: false }, body: `corpo antigo\n\n${marker}\n`, state: "OPEN" }]));
       }
       throw new Error(`unexpected (sem cachedEntry, nunca deveria comentar/reabrir): ${args.join(" ")}`);
     };
@@ -1076,7 +1076,7 @@ describe("applyAlarmReconciliation (#5112) — cenários fim-a-fim da issue", ()
     let createCalled = false;
     const run: GhRunFn = (args) => {
       if (args[0] === "issue" && args[1] === "list") {
-        return ok(JSON.stringify([{ number: 555, url: "https://github.com/x/y/issues/555", body: marker }]));
+        return ok(JSON.stringify([{ number: 555, url: "https://github.com/x/y/issues/555", author: { login: "vjpixel", is_bot: false }, body: marker }]));
       }
       if (args[0] === "issue" && args[1] === "create") {
         createCalled = true;

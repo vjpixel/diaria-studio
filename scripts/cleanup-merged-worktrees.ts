@@ -784,12 +784,13 @@ export function checkBranchMergedViaGh(branch: string, cwd: string): boolean {
   try {
     const result = spawnSync(
       "gh",
-      ["pr", "list", "--head", branch, "--state", "merged", "--json", "number", "--limit", "1"],
+      ["pr", "list", "--head", branch, "--state", "merged", "--json", "number,isCrossRepository", "--limit", "20"],
       { cwd, encoding: "utf8", timeout: GH_TIMEOUT_MS },
     );
     if (result.status !== 0) return false;
     const parsed = JSON.parse(result.stdout ?? "[]") as unknown[];
-    return Array.isArray(parsed) && parsed.length > 0;
+    // #16481: PR de fork com o mesmo nome não autoriza remover o worktree.
+    return Array.isArray(parsed) && parsed.some((p) => (p as { isCrossRepository?: unknown }).isCrossRepository === false);
   } catch {
     return false;
   }

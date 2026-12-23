@@ -33,7 +33,7 @@ function fakeGh(opts: { listOpenFails?: boolean } = {}) {
       const rows = alarms
         .filter((a) => query.length <= 256 && terms.every((t) => a.body.includes(t)))
         .filter((a) => !openOnly || a.state === "OPEN")
-        .map((a) => ({ ...a, url: `https://github.com/o/r/issues/${a.number}` }));
+        .map((a) => ({ ...a, author: { login: "vjpixel", is_bot: false }, url: `https://github.com/o/r/issues/${a.number}` }));
       return out(JSON.stringify(rows));
     }
     if (args[0] === "issue" && args[1] === "create") {

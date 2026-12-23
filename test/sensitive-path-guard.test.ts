@@ -317,6 +317,9 @@ describe("#16364 — infraestrutura e portão de merge são sensíveis", () => {
     "scripts/gh-pr-update-branch.ts",
     "scripts/lib/session-registry.ts",
     "scripts/lib/pr-merge-state.ts",
+    // #16481
+    "scripts/lib/sessions/merge-lock.ts",
+    ".mcp.json",
   ]) {
     it(`${p} exige revisão humana`, () => assert.equal(isSensitivePath(p), true));
   }

@@ -28,7 +28,7 @@ const RUNNING = { __typename: "CheckRun", status: "IN_PROGRESS", conclusion: nul
 const FAILING = { __typename: "CheckRun", status: "COMPLETED", conclusion: "FAILURE" };
 
 function view(entries: unknown[], state = "OPEN"): string {
-  return JSON.stringify({ statusCheckRollup: entries, mergeable: "MERGEABLE", state });
+  return JSON.stringify({ isCrossRepository: false, baseRefName: "master", statusCheckRollup: entries, mergeable: "MERGEABLE", state });
 }
 
 /** Relógio falso: avança só quando `sleep` é chamado. */

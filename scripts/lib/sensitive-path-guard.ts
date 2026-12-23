@@ -137,13 +137,13 @@ export const SENSITIVE_RULES: readonly SensitiveRule[] = [
   // humano mudaria quem decide os próximos merges.
   {
     id: "infra-automacao",
-    pattern: "{.github,.claude,hermes,scripts/mcp}/**",
-    reason: "workflows, hooks/agents/skills, scripts que o `300` executa e servidores MCP — mudam o que roda com credencial",
+    pattern: "{.github,.claude,hermes,scripts/mcp,scripts/lib/sessions}/**",
+    reason: "workflows, hooks/agents/skills, scripts que o `300` executa, servidores MCP e as claims/locks que o portão consulta",
   },
   {
     id: "dependencias",
-    pattern: "{package,package-lock}.json",
-    reason: "dependências e scripts de instalação — entram no `npm ci` de todo worktree e do CI",
+    pattern: "{package,package-lock,.mcp}.json",
+    reason: "dependências, scripts de instalação e servidores MCP — entram no `npm ci` e em toda sessão do projeto",
   },
   {
     id: "portao-continuo",

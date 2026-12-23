@@ -51,8 +51,9 @@ const defaultRunner: CommandRunner = (cmd, args, opts) => {
   return { status: r.status, stdout: r.stdout ?? "", stderr: (r.stderr ?? "").toString(), error: r.error };
 };
 
-// #12950 item 3: `isDraft`/`labels` alimentam `orphanPrAction`.
-const JSON_FIELDS = "number,title,body,headRefName,author,updatedAt,statusCheckRollup,isDraft,labels";
+// #12950 item 3: `isDraft`/`labels` alimentam `orphanPrAction`; #16481:
+// `isCrossRepository` + `author` dizem se a PR pode ser tocada sem humano.
+const JSON_FIELDS = "number,title,body,headRefName,author,updatedAt,statusCheckRollup,isDraft,labels,isCrossRepository";
 
 /**
  * Busca todas as PRs abertas do repo (limite alto — 300 — porque este

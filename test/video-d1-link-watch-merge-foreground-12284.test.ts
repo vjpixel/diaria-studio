@@ -136,7 +136,7 @@ describe("#12284 — publisher com --no-merge-waiter não dispara waiter destaca
     const gh: GhRunner = (args) => {
       if (args[1] === "list") return "[]";
       if (args[1] === "create") return "https://github.com/vjpixel/diaria-studio/pull/12345\n";
-      if (args[1] === "view") return JSON.stringify({ statusCheckRollup: [RUNNING], mergeable: "MERGEABLE", state: "OPEN" });
+      if (args[1] === "view") return JSON.stringify({ isCrossRepository: false, baseRefName: "master", statusCheckRollup: [RUNNING], mergeable: "MERGEABLE", state: "OPEN" });
       throw new Error(`gh inesperado: ${args.join(" ")}`);
     };
     const result = productionDeps("/repo", git, gh, lock, () => {}, undefined, deferredMergeWaiterSpawner, 0).publish(

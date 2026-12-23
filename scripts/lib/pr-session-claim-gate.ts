@@ -25,9 +25,11 @@ export function checkPrSessionClaims(
  * PRs antigas/sem identidade não recebem nenhuma exclusão implícita. */
 export function checkContinuoPrSessionClaims(
   repoRoot: () => string, body: unknown, repo = DEFAULT_ISSUE_REPO, now = Date.now(),
+  /** #16481: PR do próprio repo e de autor confiável. Sem isso o marcador do corpo não vale. */
+  authorTrusted = false,
 ): { ok: boolean; reason: string } {
   try {
-    const owners = typeof body === "string"
+    const owners = authorTrusted && typeof body === "string"
       ? [...body.matchAll(/^<!-- continuo-owner-session: ([A-Za-z0-9_-]+) -->$/gm)].map(m => m[1])
       : [];
     if (owners.length > 1) return { ok: false, reason: "identidade da sessão dona da PR ambígua" };

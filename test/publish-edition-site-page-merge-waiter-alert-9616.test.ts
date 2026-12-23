@@ -30,7 +30,7 @@ const FAILING = { __typename: "CheckRun", status: "COMPLETED", conclusion: "FAIL
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
 
 function view(entries: unknown[], state = "OPEN", headRefOid?: string): string {
-  return JSON.stringify({ statusCheckRollup: entries, mergeable: "MERGEABLE", state, headRefOid });
+  return JSON.stringify({ isCrossRepository: false, baseRefName: "master", statusCheckRollup: entries, mergeable: "MERGEABLE", state, headRefOid });
 }
 
 const PR_URL = "https://github.com/vjpixel/diaria-studio/pull/9588";

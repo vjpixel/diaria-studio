@@ -262,13 +262,14 @@ function buildHasOpenPr(
     if (!repoAllowed(repo)) return null;
     const result = spawnSync(
       "gh",
-      ["pr", "list", ...repoArgs(repo), "--state", "open", "--search", `#${issueNumber}`, "--json", "number"],
+      ["pr", "list", ...repoArgs(repo), "--state", "open", "--search", `#${issueNumber}`, "--json", "number,isCrossRepository"],
       { cwd: repoRoot, encoding: "utf8", timeout: 15_000 },
     );
     if (result.error || result.status !== 0 || !result.stdout) return null;
     try {
-      const parsed = JSON.parse(result.stdout) as Array<{ number?: number }>;
-      return Array.isArray(parsed) && parsed.length > 0;
+      const parsed = JSON.parse(result.stdout) as Array<{ isCrossRepository?: boolean }>;
+      // #16481: PR de fork citando a issue não é "tem PR aberta".
+      return Array.isArray(parsed) && parsed.some((p) => p.isCrossRepository !== true);
     } catch {
       return null;
     }

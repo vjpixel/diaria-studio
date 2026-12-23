@@ -129,9 +129,9 @@ function listOpenRescuePrs(): OpenPrSummary[] | null {
         "--state",
         "open",
         "--json",
-        "number,headRefName",
+        "number,headRefName,isCrossRepository",
         "--jq",
-        '[.[] | select(.headRefName | startswith("continuo/rescue-"))]',
+        '[.[] | select(.isCrossRepository != true) | select(.headRefName | startswith("continuo/rescue-"))]',
       ],
       { encoding: "utf8", timeout: 30_000 },
     );

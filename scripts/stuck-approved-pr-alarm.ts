@@ -40,6 +40,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
 import { findExistingAlarmIssue } from "./lib/alarm-issues.ts";
+import { publicPrTitle } from "./lib/trusted-item-author.ts";
 import { spawnGhSync } from "./lib/shared/gh-run.ts";
 import { isDefaultIssueRepo, loadIssueRepos } from "./lib/issue-repos.ts";
 import {
@@ -61,6 +62,8 @@ const LOG_PREFIX = "[stuck-approved-pr-alarm]";
 const ALARM_CHECK = "stuck-approved-pr-alarm";
 
 interface GhPrListEntry {
+  isCrossRepository?: boolean;
+  author?: { login?: string; is_bot?: boolean } | null;
   number: number;
   title: string;
   body?: string | null;
@@ -84,7 +87,7 @@ export function listOpenPrsBasic(cwd: string = ROOT, repo?: string): StuckApprov
   const res = spawnGhSync(
     [
       "pr", "list", ...repoArgs, "--state", "open",
-      "--json", "number,title,body,isDraft,labels,createdAt,mergeable,statusCheckRollup,reviewDecision,headRefOid",
+      "--json", "number,title,body,isDraft,labels,createdAt,mergeable,statusCheckRollup,reviewDecision,headRefOid,isCrossRepository,author",
       "--limit", "100",
     ],
     cwd,
@@ -96,7 +99,8 @@ export function listOpenPrsBasic(cwd: string = ROOT, repo?: string): StuckApprov
     return entries.map((e) => ({
       number: e.number,
       ...(repoArgs.length > 0 ? { repo } : {}),
-      title: e.title,
+      // #16481: a issue do alarme é pública; título de terceiro não é copiado.
+      title: publicPrTitle(e),
       body: typeof e.body === "string" ? e.body : null,
       isDraft: e.isDraft === true,
       labels: (e.labels ?? []).map((l) => (typeof l?.name === "string" ? l.name : "")).filter((n) => n !== ""),
