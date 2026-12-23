@@ -93,6 +93,8 @@ import {
   DEFAULT_LAST_N,
   extractEditionBoxUsages,
   findPostForEdition,
+  formatAllZeroClicksWarning, // #16309
+  readEditionBroadcastRef, // #16309
   isPostNeverEnriched, // #5153
   loadSnippets,
   loadUnifiedPostsCache, // #6185 — cache Beehiiv + Kit, fail-soft nos dois lados
@@ -1061,12 +1063,14 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     aammddList,
     readReviewedMd,
     snippets: diariaSnippets,
-    findPost: (aammdd) => findPostForEdition(aammdd, posts),
+    findPost: (aammdd) => findPostForEdition(aammdd, posts, readEditionBroadcastRef(dirsByAammdd.get(aammdd))),
   });
   // #10174: caixa vencida sai do ranking.
   const ranked = [...history.values()]
     .map((h) => scoreBox(h, autoCfg.recentWindow, autoCfg.priorWindow))
     .filter((r) => !isExpired(r.file));
+  const zeroWarning = formatAllZeroClicksWarning(ranked.map((r) => r.avgUniqueVerifiedClicks));
+  if (zeroWarning) process.stderr.write(`[select-boxes-by-clicks] warn — ${zeroWarning}\n`);
 
   // #6748: slot 3 fora de `activeSlots` em TODOS os arrays abaixo — nunca
   // entra em `slotsToAuto` (não é ranqueado/escolhido), nunca é elegível a

@@ -117,6 +117,9 @@ export interface SnippetInfo {
    * `findTemplatePlaceholder`) — o caminho do box não substitui marcador e o
    * leitor o veria cru. Ausente = `false`. */
   templatePlaceholderBody?: boolean;
+  /** #16309: corpo sem o header — desempate entre snippets com a mesma URL
+   * completa. Opcional por back-compat de fixtures literais. */
+  body?: string;
 }
 
 export function parseSnippetContent(file: string, content: string): SnippetInfo {
@@ -145,6 +148,7 @@ export function parseSnippetContent(file: string, content: string): SnippetInfo 
     runtimeExcluded,
     rawHtmlBody,
     templatePlaceholderBody,
+    body,
   };
 }
 
@@ -206,7 +210,7 @@ export function matchSnippetForBox(
     const candidates = snippets.filter((s) => s.urls.includes(baseUrl));
     if (candidates.length === 0) continue;
     if (candidates.length === 1) return { snippet: candidates[0], url: rawUrl };
-    const best = pickBestCandidate(rawUrl, baseUrl, candidates);
+    const best = pickBestCandidate(boxText, rawUrl, baseUrl, candidates);
     if (best) return { snippet: best, url: rawUrl };
     fallback ??= { snippet: candidates[0], url: rawUrl };
   }
@@ -229,7 +233,12 @@ function queryPairs(raw: string): Set<string> {
 
 /** Desempate de `matchSnippetForBox` entre candidatos com a mesma base-URL.
  * `null` = nenhum sinal (box sem query compartilhada com nenhum candidato). */
-function pickBestCandidate(rawUrl: string, baseUrl: string, candidates: SnippetInfo[]): SnippetInfo | null {
+function pickBestCandidate(
+  boxText: string,
+  rawUrl: string,
+  baseUrl: string,
+  candidates: SnippetInfo[],
+): SnippetInfo | null {
   const fullKey = toFullUrlKey(rawUrl);
   const boxPairs = queryPairs(rawUrl);
   const scoreOf = (s: SnippetInfo): number => {
@@ -247,7 +256,20 @@ function pickBestCandidate(rawUrl: string, baseUrl: string, candidates: SnippetI
   const top = Math.max(...scored.map((x) => x.score));
   if (top <= 0) return null;
   const tied = scored.filter((x) => x.score === top).map((x) => x.s);
-  return tied.find((s) => !isSnippetCopyFile(s.file)) ?? tied[0];
+  const originals = tied.filter((s) => !isSnippetCopyFile(s.file));
+  // #16309: mesma URL completa (caixa permanente e a sazonal da mesma oferta):
+  // decide o texto do box. `sort` estável: empate mantém a ordem dada.
+  const boxWords = wordsOf(boxText);
+  const overlap = (s: SnippetInfo): number => {
+    const words = wordsOf(s.body ?? "");
+    const shared = [...words].filter((w) => boxWords.has(w)).length;
+    return shared / (words.size + boxWords.size - shared || 1);
+  };
+  return (originals.length > 0 ? originals : tied).sort((a, b) => overlap(b) - overlap(a))[0];
+}
+
+function wordsOf(text: string): Set<string> {
+  return new Set(text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []);
 }
 
 /** #16293: páginas que caixas DIFERENTES compartilham (comparadas sem query e
@@ -278,7 +300,8 @@ export function boxDestinationKey(urls: readonly string[]): string | null {
  * base-URL (#9104). Sem match entre elas, tenta todas (pin de outra audiência). */
 export function matchBoxSnippet(boxText: string, snippets: SnippetInfo[]): SnippetInfo | null {
   const diaria = snippets.filter(isSnippetEligibleForDiaria);
-  return (matchSnippetForBox(boxText, diaria) ?? matchSnippetForBox(boxText, snippets))?.snippet ?? null;
+  const boxSnippets = snippets.filter((s) => !isNonBoxSnippet(s.file, s));
+  return (matchSnippetForBox(boxText, diaria) ?? matchSnippetForBox(boxText, boxSnippets))?.snippet ?? null;
 }
 
 export type BoxSlot = 0 | 1 | 2 | 3;
@@ -311,10 +334,13 @@ export interface BoxUsage {
  * `null` nunca soma clique). */
 export function extractEditionBoxUsages(reviewedMd: string, snippets: SnippetInfo[]): BoxUsage[] {
   const out: BoxUsage[] = [];
+  // #16309: o que não é caixa (onboarding, "Para encerrar") tem os mesmos
+  // links e ficava com o histórico da caixa de verdade.
+  const boxSnippets = snippets.filter((s) => !isNonBoxSnippet(s.file, s));
   for (const [slot, extractor] of SLOT_EXTRACTORS) {
     const boxText = extractor(reviewedMd);
     if (!boxText) continue;
-    const match = matchSnippetForBox(boxText, snippets);
+    const match = matchSnippetForBox(boxText, boxSnippets);
     if (match) {
       out.push({ slot, boxText, snippet: match.snippet, url: match.url });
     } else {
