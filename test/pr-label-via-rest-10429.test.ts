@@ -20,8 +20,8 @@ import { addPrLabelsRest, type GhRunFn } from "../scripts/lib/gh-pr-safe-edit.ts
 
 const ROOT = join(import.meta.dirname, "..");
 
-/** `gh pr edit` com alvo de PR (placeholder, N, número ou variável) e `--add-label` no mesmo comando. */
-const FORBIDDEN = /gh pr edit\s+(?:\{N\}|\{pr\}|N|\d+|\$\{?\w+\}?)\s+[^`\n]*--add-label/;
+/** `gh pr edit` com alvo de PR (placeholder, N, número ou variável) e `--add-label`/`--remove-label` no mesmo comando. */
+const FORBIDDEN = /gh pr edit\s+(?:\{N\}|\{pr\}|N|\d+|\$\{?\w+\}?)\s+[^`\n]*--(?:add|remove)-label/;
 const EXEMPT = /nunca|#6292|#10429/i;
 
 function findPrEditAddLabelInstructions(content: string): string[] {
@@ -47,6 +47,7 @@ describe("instruções de label em PR não usam gh pr edit --add-label (#10429)"
   it("detector pega a forma antiga da SKILL do overnight (cenário real do incidente)", () => {
     const old = "decide que uma PR precisa do editor, rodar `gh pr edit {N} --add-label retido-para-editor` além do comentário.";
     assert.equal(findPrEditAddLabelInstructions(old).length, 1);
+    assert.equal(findPrEditAddLabelInstructions("liberar com `gh pr edit {N} --remove-label retido-para-editor`").length, 1);
   });
 
   it("detector ignora linha que proíbe o comando", () => {
@@ -54,7 +55,7 @@ describe("instruções de label em PR não usam gh pr edit --add-label (#10429)"
     assert.equal(findPrEditAddLabelInstructions("`gh issue edit N --add-label x` é issue, não PR").length, 0);
   });
 
-  it("skills, agents, context/ e CLAUDE.md não instruem gh pr edit --add-label", () => {
+  it("skills, agents, context/ e CLAUDE.md não instruem gh pr edit --add-label/--remove-label", () => {
     const files = [
       ...walkMd(join(ROOT, ".claude/skills")),
       ...walkMd(join(ROOT, ".claude/agents")),
@@ -68,7 +69,7 @@ describe("instruções de label em PR não usam gh pr edit --add-label (#10429)"
         violations.push(`${relative(ROOT, f)}:${v}`);
       }
     }
-    assert.deepEqual(violations, [], `use scripts/lib/gh-pr-safe-edit.ts --pr N --add-label:\n${violations.join("\n")}`);
+    assert.deepEqual(violations, [], `use scripts/lib/gh-pr-safe-edit.ts --pr N --add-label/--remove-label:\n${violations.join("\n")}`);
   });
 
   it("regra 31 do dispatch-rules aponta o helper", () => {

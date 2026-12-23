@@ -21,8 +21,8 @@
  * falhou".
  *
  * A escrita funciona normalmente pela API REST (`PATCH /repos/{o}/{r}/pulls/{n}`
- * pro corpo, `POST /repos/{o}/{r}/issues/{n}/labels` pras labels) — é o que
- * este módulo usa, SEMPRE seguido de releitura pós-escrita comparando o
+ * pro corpo, `POST`/`DELETE /repos/{o}/{r}/issues/{n}/labels` pras labels,
+ * #16341) — é o que este módulo usa, SEMPRE seguido de releitura pós-escrita comparando o
  * valor esperado contra o que o GitHub de fato gravou. Se a releitura não
  * bater, a função falha alto (`ok: false` + `error` explicando o que foi
  * pedido vs. o que foi lido de volta) — nunca reporta sucesso sem confirmar.
@@ -166,6 +166,120 @@ export function addPrLabelsRest(
     };
   }
   return { ok: true };
+}
+
+/** Labels atuais da PR (`gh pr view`); falha se a PR ou o repo não existem. */
+function readPrLabels(
+  pr: number,
+  cwd: string,
+  ghRun: GhRunFn,
+  repo?: string,
+): { ok: true; labels: Set<string> } | { ok: false; error: string } {
+  const r = ghRun(["pr", "view", String(pr), ...repoArgs(repo), "--json", "labels", "--jq", ".labels[].name"], cwd);
+  if (r.status !== 0) return { ok: false, error: r.stderr.trim() || "gh pr view falhou" };
+  // Nome de label é case-insensitive no GitHub: compara em minúsculas.
+  return { ok: true, labels: new Set(r.stdout.split("\n").map((l) => l.trim().toLowerCase()).filter(Boolean)) };
+}
+
+/**
+ * Remove labels de um PR via REST + verifica pós-escrita (#16341). O critério
+ * de sucesso é o estado lido de volta, não o status do DELETE: label que já
+ * não está na PR conta como sucesso, e PR/repo inexistente falha na leitura
+ * prévia, antes de qualquer escrita (o 404 do DELETE sozinho não distingue os
+ * dois casos).
+ */
+export function removePrLabelsRest(
+  pr: number,
+  labels: readonly string[],
+  cwd: string,
+  ghRun: GhRunFn = defaultGhRun,
+  repo?: string,
+): SafeEditResult {
+  if (labels.length === 0) return { ok: true };
+
+  const before = readPrLabels(pr, cwd, ghRun, repo);
+  if (!before.ok) {
+    return { ok: false, error: `não consegui ler as labels da ${prLabelInRepo(pr, repo)}, nada foi removido: ${before.error}` };
+  }
+  const present = labels.filter((l) => before.labels.has(l.toLowerCase()));
+  if (present.length === 0) return { ok: true };
+
+  const deleteErrors: string[] = [];
+  for (const label of present) {
+    // O nome vai no path: `:` e espaço (ex.: `editorial-signoff:approved`) precisam de encoding.
+    const del = ghRun(["api", "-X", "DELETE", `${repoPath(repo)}/issues/${pr}/labels/${encodeURIComponent(label)}`], cwd);
+    if (del.status !== 0) {
+      deleteErrors.push(`DELETE ${label}: ${del.stderr.trim() || del.stdout.trim() || "sem saída"}`);
+    }
+  }
+  const detail = deleteErrors.length > 0 ? ` (${deleteErrors.join("; ")})` : "";
+
+  const after = readPrLabels(pr, cwd, ghRun, repo);
+  if (!after.ok) {
+    return { ok: false, error: `remoção tentada mas releitura pós-escrita falhou: ${after.error}${detail}` };
+  }
+  const remaining = present.filter((l) => after.labels.has(l.toLowerCase()));
+  if (remaining.length > 0) {
+    return {
+      ok: false,
+      error: `${remaining.length} label(s) continuam na ${prLabelInRepo(pr, repo)} depois do DELETE: ${remaining.join(", ")}${detail}`,
+    };
+  }
+  return { ok: true };
+}
+
+function splitLabels(raw: string | undefined): string[] {
+  return (raw ?? "")
+    .split(",")
+    .map((l) => l.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Lê `--add-label`/`--remove-label`. Recusa o que o `parseArgs` descartaria em
+ * silêncio (flag sem valor ou repetida, #16341) e a mesma label nas duas.
+ */
+export function parseLabelFlags(
+  argv: readonly string[],
+  values: Record<string, string>,
+  flags: ReadonlySet<string>,
+): { add: string[]; remove: string[] } | { error: string } {
+  for (const key of ["add-label", "remove-label"]) {
+    const count = argv.filter((a) => a === `--${key}` || a.startsWith(`--${key}=`)).length;
+    if (count > 1) return { error: `--${key} repetido; passe uma vez só, separando por vírgula (--${key} a,b).` };
+    if ((flags.has(key) || values[key] !== undefined) && splitLabels(values[key]).length === 0) {
+      return { error: `--${key} foi passado sem label.` };
+    }
+  }
+  const add = splitLabels(values["add-label"]);
+  const remove = splitLabels(values["remove-label"]);
+  const removeKeys = new Set(remove.map((l) => l.toLowerCase()));
+  const both = add.filter((l) => removeKeys.has(l.toLowerCase()));
+  if (both.length > 0) {
+    return { error: `a mesma label está em --add-label e --remove-label: ${both.join(", ")}.` };
+  }
+  return { add, remove };
+}
+
+/** Aplica `add` e depois `remove`; se o `add` falhar, o erro diz que o `remove` não rodou. */
+export function editPrLabelsRest(
+  pr: number,
+  { add, remove }: { add: readonly string[]; remove: readonly string[] },
+  cwd: string,
+  ghRun: GhRunFn = defaultGhRun,
+  repo?: string,
+): SafeEditResult {
+  const added = addPrLabelsRest(pr, add, cwd, ghRun, repo);
+  if (!added.ok) {
+    return remove.length === 0
+      ? added
+      : { ok: false, error: `${added.error} | --remove-label (${remove.join(", ")}) NÃO foi executado.` };
+  }
+  const removed = removePrLabelsRest(pr, remove, cwd, ghRun, repo);
+  if (!removed.ok && add.length > 0) {
+    return { ok: false, error: `--add-label (${add.join(", ")}) aplicado, mas a remoção falhou: ${removed.error}` };
+  }
+  return removed;
 }
 
 // ─── Corpo cita as issues da PR (#10698) ─────────────────────────────────
@@ -396,17 +510,17 @@ export function parseIssuesFlag(raw: string | undefined): number[] | null {
  * #11930: `--verify-body` só CONFERE o corpo atual da PR — nunca grava. Na
  * rodada 261102b (PR #11915) uma linha `removal-declaration:` foi "editada"
  * com `--verify-body`, o helper saiu com sucesso e a edição não persistiu.
- * Combinar `--verify-body` com escrita (`--body-file`/`--body`/`--add-label`, #11934) é sempre
+ * Combinar `--verify-body` com escrita (`--body-file`/`--body`/`--add-label`/`--remove-label`, #11934) é sempre
  * engano de modo: recusa com erro em vez de conferir o corpo velho e sair 0.
  * Devolve a mensagem de erro, ou `null` se a combinação é válida.
  */
 export function verifyBodyConflictError(values: Record<string, string>, flags: Set<string>): string | null {
   if (!flags.has("verify-body") && values["verify-body"] === undefined) return null;
-  const novos = ["body-file", "body", "add-label"].filter((k) => values[k] !== undefined || flags.has(k));
+  const novos = ["body-file", "body", "add-label", "remove-label"].filter((k) => values[k] !== undefined || flags.has(k));
   if (novos.length === 0) return null;
   return (
     `--verify-body só confere o corpo atual da PR e NÃO grava; não combina com ${novos.map((k) => `--${k}`).join("/")}. ` +
-    `Para gravar, rode sem --verify-body (--body-file arquivo.md já faz a mesma conferência antes de escrever; --add-label grava a label); ` +
+    `Para gravar, rode sem --verify-body (--body-file arquivo.md já faz a mesma conferência antes de escrever; --add-label/--remove-label gravam a label); ` +
     `depois, se quiser, --verify-body sozinho (#11930).`
   );
 }
@@ -420,11 +534,12 @@ export function verifyBodyConflictError(values: Record<string, string>, flags: S
  */
 export function bodyFileAddLabelConflictError(values: Record<string, string>, flags: Set<string>): string | null {
   const has = (k: string) => values[k] !== undefined || flags.has(k);
-  if (!has("add-label") || !(has("body-file") || has("body"))) return null;
+  const labelFlags = ["add-label", "remove-label"].filter(has).map((k) => `--${k}`).join("/");
+  if (!labelFlags || !(has("body-file") || has("body"))) return null;
   const corpo = has("body-file") ? "--body-file" : "--body";
   return (
-    `${corpo} e --add-label não combinam numa chamada só (o corpo era gravado e a label descartada em silêncio, #11937). ` +
-    `Rode em duas chamadas: --pr N --body-file arquivo.md e depois --pr N --add-label a,b.`
+    `${corpo} e ${labelFlags} não combinam numa chamada só (o corpo era gravado e a label descartada em silêncio, #11937). ` +
+    `Rode em duas chamadas: --pr N --body-file arquivo.md e depois --pr N ${labelFlags} a,b.`
   );
 }
 
@@ -439,15 +554,16 @@ function usage(): string {
     "Uso:\n" +
     "  npx tsx scripts/lib/gh-pr-safe-edit.ts --pr N [--repo owner/name] --body-file arquivo.md [--issues N,M] [--allow-missing-issue-marker]\n" +
     "  npx tsx scripts/lib/gh-pr-safe-edit.ts --pr N [--repo owner/name] --verify-body [--issues N,M] [--worktree DIR]\n" +
-    "  npx tsx scripts/lib/gh-pr-safe-edit.ts --pr N [--repo owner/name] --add-label a,b,c\n" +
+    "  npx tsx scripts/lib/gh-pr-safe-edit.ts --pr N [--repo owner/name] [--add-label a,b,c] [--remove-label d,e]\n" +
     "--repo: PR de outro repo de issue_repos (ex.: vjpixel/diaria-design, #10618); sem ele, o repo do cwd.\n" +
-    "Substitui `gh pr edit --body`/`--add-label` (falha em silêncio, #6292) por REST + verificação pós-escrita.\n" +
+    "Substitui `gh pr edit --body`/`--add-label`/`--remove-label` (falha em silêncio, #6292) por REST + verificação pós-escrita.\n" +
+    "--remove-label relê a PR depois do DELETE; label que já não está lá conta como sucesso (#16341).\n" +
     "--body-file recusa corpo que não cita (Closes/REFS) as issues da PR — da branch, ou de --issues (#10698).\n" +
     "--verify-body confere o corpo ATUAL da PR do mesmo jeito; rodar logo após `gh pr create`.\n" +
-    "  SÓ CONFERE, NÃO GRAVA (#11930): para editar o corpo use --body-file; combinado com --body-file/--body/--add-label é recusado (#11934).\n" +
+    "  SÓ CONFERE, NÃO GRAVA (#11930): para editar o corpo use --body-file; combinado com --body-file/--body/--add-label/--remove-label é recusado (#11934).\n" +
     "  Também confere que o headRefOid da PR é o HEAD local (#11566) — do checkout em --worktree (default cwd);\n" +
     "  checkout em outra branch, fora do git ou só ATRÁS da PR (HEAD local ancestral do da PR) só gera aviso.\n" +
-    "--body-file e --add-label são chamadas separadas: os dois juntos são recusados (#11937)."
+    "--body-file e --add-label/--remove-label são chamadas separadas: juntos são recusados (#11937)."
   );
 }
 
@@ -570,18 +686,20 @@ async function main() {
     return;
   }
 
-  if (values["add-label"]) {
-    const labels = values["add-label"]
-      .split(",")
-      .map((l) => l.trim())
-      .filter(Boolean);
-    const result = addPrLabelsRest(pr, labels, cwd, defaultGhRun, repo);
+  const labelEdit = parseLabelFlags(argv, values, flags);
+  if ("error" in labelEdit) {
+    console.error(`[gh-pr-safe-edit] ${labelEdit.error}\n\n${usage()}`);
+    process.exitCode = 1;
+    return;
+  }
+  if (labelEdit.add.length > 0 || labelEdit.remove.length > 0) {
+    const result = editPrLabelsRest(pr, labelEdit, cwd, defaultGhRun, repo);
     console.log(JSON.stringify(result));
     if (!result.ok) process.exitCode = 1;
     return;
   }
 
-  console.error(`[gh-pr-safe-edit] nada a fazer — passe --body-file ou --add-label.\n\n${usage()}`);
+  console.error(`[gh-pr-safe-edit] nada a fazer — passe --body-file, --add-label ou --remove-label.\n\n${usage()}`);
   process.exitCode = 1;
 }
 

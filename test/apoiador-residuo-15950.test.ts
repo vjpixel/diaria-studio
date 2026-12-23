@@ -9,6 +9,7 @@
  *      e-mail (`voto_token`);
  *   3. contagem de meses da Hora Prática e da caneca (Núcleo).
  */
+import { runInNewContext } from "node:vm";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -419,7 +420,7 @@ describe("#15950 resíduo — voto do tema na página", () => {
     assert.match(r.body, /Tema de janeiro/);
     assert.match(r.body, /Agentes no dia a dia/);
     assert.match(r.body, /28\/12\/2026 às 09:00/);
-    assert.match(r.body, /action="\/votar\?t=[0-9a-f]{32}#voto"/);
+    assert.match(r.body, /action="\/votar\?t=[0-9a-f]{32}&amp;cedula=2701#voto"/);
     assert.match(r.body, /name="ciclo" value="2701"/);
     assert.match(r.body, />Votar</);
     assert.doesNotMatch(r.body, /→|←/);
@@ -504,6 +505,65 @@ describe("#15950 resíduo — voto do tema na página", () => {
     assert.equal(res.status, 303);
     assert.equal(res.headers.get("location"), `/?t=${"e".repeat(32)}#voto`);
     assert.deepEqual(f.poll.puts, []);
+  });
+
+  it("#16344: aba reaberta depois do voto mantém a cédula de quem não tem nível sincronizado", async () => {
+    const f = await worker();
+    f.nivel.data.clear();
+    const t = await tokenOf(CONSELHO);
+    await votar(t, [["ciclo", "2701"], ["opcao", "2"]], f.env);
+    const res = await apoiadorWorker.fetch(new Request(`https://apoiador.diar.ia.br/votar?t=${t}&cedula=2701`), f.env);
+    assert.equal(res.headers.get("location"), `/?t=${t}&cedula=2701#voto`);
+    const url = new URL(res.headers.get("location") as string, "https://apoiador.diar.ia.br");
+    const body = await (await handleGet(new Request(url), f.env, () => AGORA)).text();
+    assert.match(body, /value="2" checked/);
+    assert.doesNotMatch(body, /Seu voto não foi registrado|<script>/);
+    // `cedula` não abre a cédula para quem não é eleitor, nem em link só de leitura.
+    const fora = await handleGet(new Request(`https://apoiador.diar.ia.br/?t=${await tokenOf(CLUBE)}&cedula=2701`), f.env, () => AGORA);
+    assert.doesNotMatch(await fora.text(), /Tema de janeiro|Seu voto não foi registrado/);
+  });
+
+  it("#16344: link com opção e sem ciclo não diz que a votação fechou", async () => {
+    const f = await worker();
+    const url = `https://apoiador.diar.ia.br/?t=${await tokenOf(CONSELHO)}&opcao=1`;
+    const body = await (await handleGet(new Request(url), f.env, () => AGORA)).text();
+    assert.match(body, /o link veio incompleto/);
+    assert.doesNotMatch(body, /já ter encerrado|<script>/);
+    assert.match(body, /Tema de janeiro/);
+  });
+
+  it("#16344: com duas cédulas abertas o link abre e grava a do próprio ciclo", async () => {
+    const f = await worker();
+    const ballot = JSON.parse(f.poll.data.get(ballotKey("2701")) as string) as BallotTema;
+    f.poll.data.set(ballotKey("2702"), JSON.stringify({ ...ballot, titulo: "Tema de fevereiro" }));
+    const t = await tokenOf(CONSELHO);
+    assert.match((await getPage(t, f.env)).body, /Tema de fevereiro/);
+    const doLink = await clicar(CONSELHO, f.env, "2701", "1");
+    assert.match(doLink, /Tema de janeiro/);
+    assert.doesNotMatch(doLink, /Tema de fevereiro/);
+    assert.match(doLink, /name="ciclo" value="2701"/);
+    await votar(t, [["ciclo", "2701"], ["opcao", "1"]], f.env);
+    assert.ok(f.poll.data.has(voteKey("2701", CONSELHO)));
+    assert.ok(!f.poll.data.has(voteKey("2702", CONSELHO)));
+  });
+
+  it("#16344: o script de autoenvio envia uma vez e tira a intenção de voto da URL", async () => {
+    const f = await worker();
+    const body = await clicar(CONSELHO, f.env, "2701", "2");
+    const script = /<script>([\s\S]*?)<\/script>/.exec(body)?.[1] as string;
+    const rodar = (temForm: boolean) => {
+      let envios = 0;
+      const urls: string[] = [];
+      runInNewContext(script, {
+        URL,
+        location: { href: "https://apoiador.diar.ia.br/?t=abc&ciclo=2701&opcao=2#voto" },
+        history: { replaceState: (_s: unknown, _t: string, u: string) => urls.push(u) },
+        document: { getElementById: (id: string) => (temForm && id === "form-voto" ? { submit: () => envios++ } : null) },
+      });
+      return { envios, urls };
+    };
+    assert.deepEqual(rodar(true), { envios: 1, urls: ["/?t=abc&cedula=2701#voto"] });
+    assert.deepEqual(rodar(false), { envios: 0, urls: [] });
   });
 
   it("quem não é do eleitorado nunca vê a seção (nem que existe votação)", async () => {

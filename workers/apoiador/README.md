@@ -6,6 +6,7 @@ Página do apoiador em `apoiador.diar.ia.br` (#15950): um link por pessoa que mo
 |---|---|
 | `GET /?t=TOKEN` | resolve o token, mostra nível, bônus (com o arquivo da Retrospectiva, do Manual de Bolso, do Atualiza AI e do Claude em Dia), próximo nível e o formulário de e-mails |
 | `POST /?t=TOKEN` | grava a escolha de e-mails |
+| `GET /votar?t=TOKEN` | 303 de volta à página, sem votar (aba reaberta depois do voto); `cedula=AAMM` é mantido |
 | `POST /votar?t=TOKEN` | grava o voto do tema do mês (#15950); as duas rotas POST são as únicas que escrevem, GET nunca grava (scanners de link de e-mail) |
 
 ## Token
@@ -22,7 +23,7 @@ O token sai do e-mail do Kit. O nível vem de `apoio:{sha256(email)}` no KV `ART
 
 A seção aparece só para quem está no eleitorado da cédula aberta e some quando não há cédula, quando há resultado final ou quando o prazo passou. É a MESMA urna do link antigo (`voto_token` em `especial.diar.ia.br/votacao/...`), hoje reserva do e-mail: cédula `tema:ballot:{ciclo}`, voto `tema:vote:{ciclo}:{email}` e resultado `tema:result:{ciclo}` no KV `POLL`, lógica de `voto-tema-core.ts`. Votar na página e pelo e-mail grava a mesma chave, e o último clique vence. O eleitorado é o gravado na abertura (hash dos e-mails); quem não é eleitor nunca vê a seção. A contagem parcial aparece para quem pode votar. Falha de leitura do KV esconde a seção e mantém bônus e preferências; falha de escrita responde 503.
 
-O botão de cada opção no e-mail da votação abre `/?t=...&ciclo=AAMM&opcao=N#voto`. O GET nunca grava: a página marca a opção e um script envia o formulário (o "1 clique" da #8371); sem JS, a pessoa confirma no botão. Por esse link só a cédula e o eleitorado decidem (sem o filtro de nível, como no link antigo). Todo clique que não vira voto ganha um aviso com o motivo: votação fechada, opção inexistente, falha de leitura ou link só de leitura. `GET /votar` (aba restaurada) volta à página sem votar.
+O botão de cada opção no e-mail da votação abre `/?t=...&ciclo=AAMM&opcao=N#voto`. O GET nunca grava: a página marca a opção e um script envia o formulário (o "1 clique" da #8371); sem JS, a pessoa confirma no botão. Por esse link só a cédula e o eleitorado decidem (sem o filtro de nível, como no link antigo). Todo clique que não vira voto ganha um aviso com o motivo: votação fechada, opção inexistente, falha de leitura, link incompleto (sem o ciclo) ou link só de leitura. O formulário envia para `/votar?t=...&cedula=AAMM`, e `GET /votar` (aba restaurada) volta a `/?t=...&cedula=AAMM` sem votar: `cedula` só mostra aquela cédula, sem o filtro de nível, para quem votou sem nível sincronizado não perder a cédula de vista.
 
 ## Meses da caneca
 
@@ -65,6 +66,8 @@ Com token de leitura a página mostra nível e bônus com o arquivo, sem o e-mai
 
    O mesmo interruptor liga o token único nos links de ENTREGA do `publish-manual-de-bolso-kit.ts` (aviso do guia e convite da Hora Prática): o link vira um `<a>` por ramo, com a condicional `{% if subscriber.apoiador_conteudo_token != blank %}...{% else %}...{% endif %}` por fora (o `<a>` do ramo de conteúdo leva `{{ subscriber.apoiador_conteudo_token }}`, o do ramo `else` leva o `apoio_token` de reserva; nenhum `href` leva `{% %}`; nunca o `apoiador_token` de escrita, #16024), e o `--push` confere antes do rascunho que o campo `apoiador_conteudo_token` existe em `GET /v4/custom_fields` e que todo membro da tag tem um dos dois tokens. Com a opção ausente ou `false`, o link é o `apoio_token` de antes.
 6. Rodar `npx tsx scripts/apoiador-nucleo-desde.ts` (dry-run) e `--push` para a contagem de meses do Núcleo.
+
+Depois do rollout, apoiador novo recebe os tokens e a data do Núcleo pelo Passo 4 do `/diaria-apoios-sync` (#16343), que roda os dois scripts com os outros geradores.
 
 ## Retirada dos tokens antigos (não feita)
 
