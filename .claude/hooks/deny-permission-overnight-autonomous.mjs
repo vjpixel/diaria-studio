@@ -24,7 +24,9 @@ const PREFIX =
   "Pedido de permissão negado: rodada overnight em fase autônoma, ninguém vai aprovar (#16639). ";
 const SEM_ALTERNATIVA =
   "Não reformule o comando para contornar. Sem alternativa: subagente devolve a unidade com o motivo; " +
-  "o coordenador comenta na issue, marca a unidade como pulada e segue com o resto.";
+  "o coordenador comenta na issue, marca a unidade como pulada e segue com o resto. " +
+  "Se a rodada já acabou e o editor está nesta sessão, encerre o marker: " +
+  "`npx tsx scripts/overnight-session-marker.ts --end`.";
 
 /** Alternativa conhecida para a chamada negada, ou `null`. */
 export function alternativeFor(toolName, toolInput) {

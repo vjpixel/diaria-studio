@@ -41,10 +41,14 @@ const REQUEST_PATTERNS = [
   /\?(?=$|[\s)\]*_.,;:!—])/m,
   /(?<!\p{L})me (avise|diga|confirme|responda|conte|informe|mande|passe|envie|fale)(?!\p{L})/iu,
   /(?<!\p{L})(basta|é só) (você )?(me )?(dizer|avisar|responder|falar)(?!\p{L})/iu,
+  // "me avisa" coloquial só em início de oração: "essa sessão me avisa" é relato.
+  /(^|[.:;!,—(]\s*|\*\*\s*|(?<!\p{L})(então|aí|só|depois) )me (avisa|diz|fala)(?!\p{L})/imu,
+  /(?<!\p{L})fico no aguardo(?!\p{L})/iu,
+  /(?<!\p{L})(deixo|fica) ((a )?(escolha|decisão) (com você|para você|pra você|a seu critério)|com você a (escolha|decisão))(?!\p{L})/iu,
   /(?<!\p{L})você (decide|escolhe)(?!\p{L})/iu,
   /(?<!\p{L})se (você )?(concordar|preferir|quiser)(?!\p{L})[^.;!\n]*(?<!\p{L})(responda|diga|avise|fale|confirme|peça)(?!\p{L})/iu,
   /(^|[.:;]\s+|\*\*)(responda|confirme|decida)(?!\p{L})/imu,
-  /(?<!\p{L})(aguardo|aguardando|espero|esperando|preciso|precisamos) (d[ea] |pel[ao] |a |o )?(sua|seu) (resposta|decisão|confirmação|aprovação|ok|aval)(?!\p{L})/iu,
+  /(?<!\p{L})(aguardo|aguardando|espero|esperando|preciso|precisamos) (d[ea] |pel[ao] |a |o )?(sua|seu) (resposta|retorno|decisão|confirmação|aprovação|ok|aval)(?!\p{L})/iu,
   /(?<!\p{L})preciso que você (me )?(confirme|decida|responda|aprove|escolha|libere|diga)(?!\p{L})/iu,
 ];
 

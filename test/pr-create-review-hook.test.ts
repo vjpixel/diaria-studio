@@ -1107,7 +1107,7 @@ describe("isOvernightRoundActive (#3322)", () => {
     it("marker por-sessão stale não conta; um corrompido não derruba os demais", () => {
       const root = freshRoot();
       writeNamed(root, ".active-session-host-a.sess-A.json", {
-        started_at: new Date(NOW - 25 * ONE_HOUR_MS).toISOString(),
+        started_at: new Date(NOW - 8 * 24 * ONE_HOUR_MS).toISOString(),
         session_id: "sess-A",
       });
       const dir = join(root, "data", "overnight");

@@ -5,10 +5,11 @@
  */
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { localMachineTag } from "../.claude/hooks/lib/overnight-autonomous-session.mjs";
+import { activeSessionPath, startSession } from "../scripts/overnight-session-marker.ts";
+import { localMachineTag, shouldBlockAskUserQuestion } from "../.claude/hooks/lib/overnight-autonomous-session.mjs";
 import { alternativeFor, decide as decidePermission } from "../.claude/hooks/deny-permission-overnight-autonomous.mjs";
 import {
   decide as decideStop,
@@ -70,7 +71,7 @@ describe("PermissionRequest na fase autônoma (#16639)", () => {
     ["marker de outra sessão", marker({ session_id: "outra" })],
     ["marker sem session_id", marker({ session_id: undefined })],
     ["briefing", marker({ phase: "briefing" })],
-    ["vencido", marker({ started_at: "2026-12-20T00:00:00Z" })],
+    ["vencido", marker({ started_at: "2026-12-10T00:00:00Z" })],
   ] as const) {
     it(`${name}: comportamento atual`, () => {
       assert.equal(decidePermission(forcePush, { repoRoot: tempRepo(m), now: NOW }), null);
@@ -84,6 +85,41 @@ describe("PermissionRequest na fase autônoma (#16639)", () => {
     assert.match(alt("git push origin HEAD:master")!, /master/);
     assert.match(alt("git push --no-verify origin x")!, /no-verify/);
     assert.equal(alt("rm -f arquivo"), null);
+  });
+});
+
+describe("idade do marker (#16639)", () => {
+  const HOUR = 60 * 60 * 1000;
+  const aged = (hours: number, extra: Record<string, unknown> = {}) =>
+    marker({ started_at: new Date(NOW - hours * HOUR).toISOString(), ...extra });
+
+  for (const [name, m, active] of [
+    ["próprio com 27h", aged(27), true],
+    ["próprio com mais de 7 dias", aged(7 * 24 + 1), false],
+    ["de outra sessão com 27h", aged(27, { session_id: "outra" }), false],
+    ["anônimo com 27h", aged(27, { session_id: undefined }), false],
+  ] as const) {
+    it(`${name}: ${active ? "os três hooks agem" : "nenhum age"}`, () => {
+      const repoRoot = tempRepo(m);
+      assert.equal(shouldBlockAskUserQuestion(m, NOW, SID), active);
+      assert.equal(decidePermission(forcePush, { repoRoot, now: NOW }) !== null, active);
+      const stop = { session_id: SID, last_assistant_message: "Posso seguir?" };
+      assert.equal(decideStop(stop, { repoRoot, now: NOW }) !== null, active);
+    });
+  }
+
+  it("--start de outra rodada preserva o marker de 27h e poda o de mais de 7 dias", () => {
+    const root = tempRepo();
+    startSession(root, new Date(NOW - 8 * 24 * HOUR).toISOString(), "morta");
+    startSession(root, new Date(NOW - 27 * HOUR).toISOString(), "longa");
+    startSession(root, new Date(NOW).toISOString(), "nova");
+    assert.equal(existsSync(activeSessionPath(root, undefined, "longa")), true);
+    assert.equal(existsSync(activeSessionPath(root, undefined, "morta")), false);
+  });
+
+  it("a negativa diz como encerrar o marker de rodada acabada", () => {
+    const out = decidePermission(forcePush, { repoRoot: tempRepo(marker()), now: NOW });
+    assert.match(out!.hookSpecificOutput.decision.message, /overnight-session-marker\.ts --end/);
   });
 });
 
@@ -101,6 +137,12 @@ const DEVOLVIDAS = [
   "Se preferir que ele apague, me avise.",
   "#16384: o contato é apagado de vez. Mantém?",
   'Se preferir antes, feche o Studio no Neo e me diga "pode mergear o sharp".',
+  "Me avisa se quiser outra ordem.",
+  "Se preferir outra ordem, me diz.",
+  "Qualquer coisa, me fala.",
+  "Aguardo seu retorno.",
+  "Fico no aguardo.",
+  "Deixo a escolha com você.",
 ];
 
 const PASSAM = [

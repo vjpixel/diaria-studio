@@ -131,10 +131,11 @@ import { stripQuotedSpans } from "./lib/shell-quote-strip.mjs";
 import { ANY_NON_STUDIO_REPO, isForeignRepo } from "./lib/gh-target-repo.mjs";
 import { runsGhPrCreate } from "./lib/gh-pr-create-command.mjs";
 
-// 24h — comfortably above the longest observed round (~16h, rodada 260611) while
-// still bounding "stuck active forever" to at most a day if Fase 2's cleanup is
-// ever skipped (crash, kill -9, etc).
+// 24h bounds "stuck active forever" for another session's (or an anonymous)
+// marker if Fase 2's cleanup is ever skipped. The caller's OWN marker only
+// expires after 7 days (#16639): rounds run past 27h and nothing renews it.
 const MAX_SESSION_AGE_MS = 24 * 60 * 60 * 1000;
+const OWN_SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Sanitiza o hostname pra um nome de arquivo seguro. Nunca lança — "unknown" em falha. */
 function localMachineTag() {
@@ -244,7 +245,8 @@ export function isOvernightRoundActive(
         const startedAtMs = Date.parse(marker.started_at);
         if (!Number.isFinite(startedAtMs)) return false;
         const ageMs = now - startedAtMs;
-        if (!(ageMs >= 0 && ageMs <= MAX_SESSION_AGE_MS)) return false;
+        const own = Boolean(marker.session_id) && marker.session_id === callerSessionId;
+        if (!(ageMs >= 0 && ageMs <= (own ? OWN_SESSION_MAX_AGE_MS : MAX_SESSION_AGE_MS))) return false;
         if (marker.session_id === undefined || marker.session_id === null) return true;
         return callerSessionId === marker.session_id;
       } catch {

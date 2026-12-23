@@ -19,7 +19,7 @@ import {
   shouldBlockAskUserQuestion,
 } from "../block-askuserquestion-overnight-autonomous.mjs";
 
-export { localMachineTag };
+export { localMachineTag, shouldBlockAskUserQuestion };
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 

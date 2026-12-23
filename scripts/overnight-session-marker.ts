@@ -115,12 +115,19 @@ import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 export type OvernightPhase = "briefing" | "autonomous";
 
 /**
- * Mesmo teto de staleness dos dois hooks consumidores (`MAX_SESSION_AGE_MS`
- * em `pr-create-review.mjs`/`block-askuserquestion-overnight-autonomous.mjs`).
- * Usado aqui por `readPhase` (agregação multi-marker, #9347) e pela poda de
- * markers por-sessão abandonados em `startSession`.
+ * Teto de staleness que os hooks consumidores aplicam a marker de OUTRA sessão
+ * (`MAX_SESSION_AGE_MS` em `pr-create-review.mjs`/
+ * `block-askuserquestion-overnight-autonomous.mjs`). Usado aqui por `readPhase`
+ * (agregação multi-marker, #9347).
  */
 export const MAX_SESSION_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Teto do marker para a PRÓPRIA sessão nos hooks (#16639). A poda do
+ * `startSession` usa este: apagar aos 24h o marker de uma rodada longa ainda
+ * viva desarmaria os guards dela.
+ */
+export const OWN_SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Sanitiza o hostname pra um nome de arquivo seguro. Nunca lança — string vazia em falha. */
 export function machineTag(): string {
@@ -195,11 +202,11 @@ function readMarkerFile(path: string): Record<string, unknown> | null {
   }
 }
 
-function isFresh(marker: Record<string, unknown>, now: number): boolean {
+function isFresh(marker: Record<string, unknown>, now: number, maxAgeMs: number = MAX_SESSION_AGE_MS): boolean {
   const startedAtMs = Date.parse(String(marker.started_at));
   if (!Number.isFinite(startedAtMs)) return false;
   const ageMs = now - startedAtMs;
-  return ageMs >= 0 && ageMs <= MAX_SESSION_AGE_MS;
+  return ageMs >= 0 && ageMs <= maxAgeMs;
 }
 
 /**
@@ -226,7 +233,7 @@ function isFresh(marker: Record<string, unknown>, now: number): boolean {
  * outra rodada viva: (1) migração — um marker LEGADO cujo `session_id` é o
  * desta mesma sessão (rodada iniciada antes do #9347 e retomada agora) é
  * removido, pra não sobrar cópia duplicada; (2) markers por-sessão de OUTRAS
- * sessões já stale (>24h, sem `started_at` válido, ou JSON corrompido) são
+ * sessões já stale (>7 dias, sem `started_at` válido, ou JSON corrompido) são
  * podados — uma rodada que crashou sem `--end` nunca mais teria o arquivo
  * sobrescrito, ao contrário do legado.
  */
@@ -248,7 +255,7 @@ export function startSession(repoRoot: string, startedAtIso: string, sessionId?:
         if (m && m.session_id === sessionId) rmSync(other, { force: true });
         continue;
       }
-      if (Number.isFinite(now) && (!m || !isFresh(m, now))) rmSync(other, { force: true });
+      if (Number.isFinite(now) && (!m || !isFresh(m, now, OWN_SESSION_MAX_AGE_MS))) rmSync(other, { force: true });
     } catch {
       // Poda é best-effort — nunca derruba o --start.
     }
