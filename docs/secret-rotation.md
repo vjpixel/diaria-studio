@@ -162,15 +162,15 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 - **Qual token é:** o token da Cloudflare chamado **"Edit Cloudflare Workers"**, ID começando com `2f71911b` (o valor nunca vai para o repo). Tem, entre outras, a permissão **Workers R2 Storage Write**, que o deploy de Worker com binding R2 exige (#11412).
 - **Onde mora:** em **dois** lugares, que precisam ter o **mesmo valor**:
   1. Doppler/`.env` (`CLOUDFLARE_WORKERS_TOKEN`), lido por dezenas de scripts locais (escrita em KV, `worker-drift-check.ts`, `eia-compose.ts`, `publish-daily-brevo.ts` etc.; `grep -rl CLOUDFLARE_WORKERS_TOKEN scripts/` lista todos).
-  2. Secret de repo do GitHub `CLOUDFLARE_WORKERS_TOKEN`, que os workflows de deploy (`.github/workflows/deploy-worker.yml` e os `deploy-*.yml` standalone) passam ao `wrangler` como `CLOUDFLARE_API_TOKEN`.
+  2. Secret do GitHub Actions `CLOUDFLARE_WORKERS_TOKEN` (de repo; no environment `production` depois da migração do #16375), que os workflows de deploy (`.github/workflows/deploy-worker.yml` e os `deploy-*.yml` standalone) passam ao `wrangler` como `CLOUDFLARE_API_TOKEN`.
 - **Por que isto está escrito:** a #11412 ficou bloqueada de 28/10 a 04/11/2026 com `Authentication error [code: 10000]` no R2, diagnosticada como "o token não tem permissão R2". O token do `.env`/Doppler já tinha a permissão; o secret do GitHub, gravado em 01/07, guardava **outro** token. Em 04/11 o secret foi trocado pelo valor do `.env`. Antes de concluir "falta permissão", conferir se os dois lugares têm o mesmo token.
 - **Como conferir qual token está em uso** (devolve o ID, nunca o valor):
   ```bash
   curl -s -H "Authorization: Bearer $CLOUDFLARE_WORKERS_TOKEN" \
     "https://api.cloudflare.com/client/v4/user/tokens/verify"
   ```
-  esperado: `"success": true` e `result.id` começando com `2f71911b`. O secret do GitHub não pode ser lido de volta: para conferir o do CI, rodar o mesmo `curl` num step temporário de workflow (imprime só o `result.id`) ou regravar o secret com o valor do `.env` (`gh secret set CLOUDFLARE_WORKERS_TOKEN`).
-- **Onde atualizar ao rotacionar:** Doppler (e `npm run sync-env` em cada máquina) **e** `gh secret set CLOUDFLARE_WORKERS_TOKEN` no repo. Atualizar só um dos dois é a divergência do incidente acima.
+  esperado: `"success": true` e `result.id` começando com `2f71911b`. O secret do GitHub não pode ser lido de volta: para conferir o do CI, rodar o mesmo `curl` num step temporário de workflow (imprime só o `result.id`) ou regravar o secret com o valor do `.env` (`gh secret set CLOUDFLARE_WORKERS_TOKEN`; com o segredo já no environment `production`, #16375, acrescentar `--env production`).
+- **Onde atualizar ao rotacionar:** Doppler (e `npm run sync-env` em cada máquina) **e** `gh secret set CLOUDFLARE_WORKERS_TOKEN` no repo (ou com `--env production`, depois da migração do #16375). Atualizar só um dos dois é a divergência do incidente acima.
 - **Não confundir com `CLOUDFLARE_API_TOKEN`** (seção acima): aquele é o token dos scripts manuais, outro token.
 
 ### Beehiiv MCP OAuth

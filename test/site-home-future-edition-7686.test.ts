@@ -157,7 +157,7 @@ describe("#7686 guard — o workflow que regenera a home existe e roda no horár
     const reusable = readFileSync(".github/workflows/deploy-worker.yml", "utf8");
     assert.match(
       reusable,
-      /- uses: actions\/checkout@v4\s*\n\s+with:\s*\n\s+ref:\s*\$\{\{\s*inputs\.ref\s*\}\}/,
+      /- uses: actions\/checkout@[0-9a-f]{40}[^\n]*\n\s+with:\s*\n\s+ref:\s*\$\{\{\s*inputs\.ref\s*\}\}/,
       "deploy-worker.yml precisa repassar `inputs.ref` pro checkout, senão o `ref:` do caller é ignorado em silêncio",
     );
     assert.match(

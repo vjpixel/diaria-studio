@@ -233,10 +233,8 @@ describe("docs/README.md commitado (#14061)", () => {
   it("weekly-bug-heatmap.yml regenera o índice e o inclui na PR do bot", () => {
     const wf = readFileSync(join(ROOT, ".github", "workflows", "weekly-bug-heatmap.yml"), "utf8");
     assert.match(wf, /npx tsx scripts\/docs-index\.ts --write/);
-    const add = wf.match(/add-paths:\s*\|\n((?:\s+\S.*\n)+)/);
-    assert.ok(add, "add-paths em bloco");
-    assert.match(add![1], /docs\/README\.md/);
-    assert.match(add![1], /docs\/bug-heatmap\.md/);
+    // #16376: a PR do bot sai por `gh`; o `git add` leva os dois arquivos.
+    assert.match(wf, /^\s*git add -- docs\/bug-heatmap\.md docs\/README\.md\s*$/m);
   });
 
   it("o --check está armado no pr-checks.yml (roda também em PR só de docs)", () => {
