@@ -117,7 +117,7 @@
  *
  * #4517: fora de `--dry-run`, requer também `POLL_SECRET` +
  * `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_WORKERS_TOKEN` no ambiente (mesmas
- * credenciais que `inject-poll-token.ts`, Beehiiv, já usa) — sem elas o
+ * credenciais de KV do Worker `poll`) — sem elas o
  * script aborta ANTES de criar a campanha, nunca cai de volta pro
  * `{{ contact.EMAIL }}` cru.
  */

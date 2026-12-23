@@ -31,7 +31,7 @@
  *    `summarizeAiCrawler403`): soma, nas últimas 24h, as respostas 403 da
  *    zona para requisições com `verifiedBotCategory = "AI Crawler"`
  *    (dataset `httpRequestsAdaptiveGroups`, dimensões confirmadas liberadas
- *    no plano Free em 22/08/2026 — ver `scripts/probe-cf-zone-analytics.ts`).
+ *    no plano Free em 22/08/2026 — sonda única da #5247, removido na #16520).
  *    Amazonbot fica de fora: é bloqueado DE PROPÓSITO (política seletiva).
  *
  * Só 403 alarma na sonda. Outro status de erro (5xx, rede, timeout) vira
@@ -251,7 +251,7 @@ export function parseAiCrawler403Payload(json: unknown): AiCrawler403Row[] | nul
 
 /** Consulta os 403 de "AI Crawler" das últimas 24h. NUNCA lança. Note que a
  * negativa de autorização POR CAMPO chega como HTTP 200 com `errors[]`
- * (medido em 22/08/2026, ver `probe-cf-zone-analytics.ts`) — tratada como
+ * (medido em 22/08/2026 pela sonda da #5247) — tratada como
  * `error`, não como "zero 403". */
 export async function fetchAiCrawler403Rows(
   zoneTag: string,

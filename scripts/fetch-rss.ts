@@ -22,7 +22,7 @@ import { capArticles, MAX_ARTICLES_PER_SOURCE, type Article } from "./lib/articl
 import { truncateAtBoundary } from "./lib/truncate-at-boundary.ts";
 // #2834: era byte-idêntico ao stripHtml de lib/fetch-sitemap.ts — consolidado
 // em lib/strip-html.ts como stripHtmlBasic (nome distinto do stripHtml
-// anchor-preserving de auto-forward-newsletters.ts/capture-newsletter-urls.ts).
+// anchor-preserving de capture-newsletter-urls.ts).
 import { stripHtmlBasic as stripHtml } from "./lib/strip-html.ts";
 import { getArg, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";

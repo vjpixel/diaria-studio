@@ -3,7 +3,7 @@
  * record-source-runs.ts (PLURAL)
  *
  * Registra N execuções de source-researcher/discovery-searcher em batch.
- * Substitui N invocações seriais de `record-source-run.ts` quando o
+ * Substitui N invocações seriais do CLI single (removido na #16520) quando o
  * orchestrator já tem os resultados agregados.
  *
  * Uso:

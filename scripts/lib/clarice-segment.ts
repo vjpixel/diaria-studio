@@ -18,8 +18,8 @@
  *     decrescente (safra mensal mais nova primeiro), depois caudão; cohort
  *     nulo/desconhecido por último. `tier` permanece no `StoreRow` como coluna
  *     LEGADO read-only (cutover da fase C — ingest novo não escreve mais
- *     `tier`; `tierRank` foi removida deste módulo, ver `cohort-order-dryrun.ts`
- *     pro oráculo independente que ainda a usa).
+ *     `tier`; `tierRank` foi removida deste módulo; os testes
+ *     mantêm um oráculo local).
  *
  * Desempate estável por email ASC em todos os grupos → output determinístico
  * (reproduzível, pré-requisito do pipeline).

@@ -811,7 +811,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   // `--refetch-window-days 0` de propósito (ex: "nunca reaproveitar cache
   // nesta rodada de validação") tinha o pedido ignorado sem aviso. Mesmo
   // idioma pré-existente em clarice-build-waves-store.ts/clarice-sync-brevo.ts/
-  // cohort-order-dryrun.ts — não corrigido ali (fora de escopo desta issue),
+  // outros scripts da época — não corrigido ali (fora de escopo desta issue),
   // só aqui. `getIntArg` distingue ausente (→ default) de presente-e-inválido
   // (→ lança, nunca "0 abc" virando NaN→default em silêncio).
   const refetchWindowDays = getIntArg(argv, "refetch-window-days") ?? DEFAULT_REFETCH_WINDOW_DAYS;

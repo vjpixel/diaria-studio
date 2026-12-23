@@ -11,7 +11,7 @@
  * só ver o resultado final.
  *
  * Substitui (eventualmente) `_internal/cost.md` (visível só pós-pipeline) +
- * `stage-timing.ts` standalone (rodado no fim).
+ * o medidor por mtime (`stage-timing`, removido na #16520).
  *
  * Uso:
  *   # Inicializar (todos stages = pending) — chamado pelo orchestrator no Stage 0:

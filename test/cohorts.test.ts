@@ -18,9 +18,8 @@ import {
 import { EDITOR_SEED_EMAILS } from "../scripts/lib/editor-copy.ts";
 
 // Oráculo LOCAL de `tierRank` (#2857 fase C — a função viveu exportada em
-// clarice-segment.ts até a fase B, removida no cutover; o único consumidor de
-// produção que ainda precisava dela, scripts/cohort-order-dryrun.ts, ganhou a
-// própria cópia inline). Réplica idêntica só pra provar a propriedade de
+// clarice-segment.ts até a fase B, removida no cutover; o último consumidor de
+// produção, um dry-run one-shot, saiu na #16520). Réplica idêntica só pra provar a propriedade de
 // equivalência abaixo — não reimporta nada de produção.
 function tierRank(t: number | null): number {
   return t == null ? Number.POSITIVE_INFINITY : t;

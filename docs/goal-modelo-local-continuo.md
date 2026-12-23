@@ -4,6 +4,11 @@ Material de apoio para o `/goal` que busca o modelo local ideal da skill
 `hermes-diaria-continuo` no 300. Reúne o que já foi medido em 06/09/2026
 para que a sessão do goal **parta daqui em vez de redescobrir**.
 
+> Os scripts do harness (`scripts/model-bench/probe.py`, `adherence.py`,
+> `run-fase2.sh`, `truncation-alarm.py`, `stub-tick/fase3.sh` e
+> `restore-safe.sh`) foram removidos na #16520. As menções abaixo são registro
+> do que foi medido; o código fica no histórico do git.
+
 ## O workload (não confunda com "resolver issues")
 
 A skill v0.5.0 é **arquitetura delegada**. O modelo local é **orquestrador**:

@@ -6,7 +6,7 @@
  * fuso) — extraído pra não duplicar entre `clarice-sync-brevo.ts`
  * (`collectDeliveredStats`, valida ANTES de aceitar um candidato de data da
  * Brevo — que vem como `AAAA-MM-DD HH:MM:SS`, sem milissegundos nem fuso) e
- * `repair-clarice-last-sent-at-format.ts` (detecta o que JÁ corrompeu — mas
+ * o reparo one-shot da #8033, removido na #16520 (detectava o que JÁ corrompeu — mas
  * também usa o regex pra reconhecer o que JÁ está correto, e a maioria do
  * store tem o formato completo `AAAA-MM-DDTHH:MM:SS.SSSZ` de
  * `latestEventTime`/`toISOString()`, `brevo-stats.ts`). Ancorado nas duas

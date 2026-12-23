@@ -159,7 +159,7 @@ Desde #1044, o orchestrator-stage-1 1c chama `scripts/fetch-poll-stats.ts` diret
 
 O eia-composer não precisa fazer nada aqui — o arquivo já existe quando o composer roda, ou não existe (Worker indisponível, edição anterior sem stats) e o writer trata como "Aguardando respostas".
 
-(Fluxo legacy `compute-eia-poll-stats.ts` deprecated em #1044 — Worker já agrega via counter no /vote.)
+(Fluxo legacy `compute-eia-poll-stats.ts`, removido na #16520, deprecated em #1044 — Worker já agrega via counter no /vote.)
 
 `composed_at` em ISO UTC. `edition` é o `AAMMDD`. Os outros campos vêm direto da Wikimedia API response do passo 1.
 

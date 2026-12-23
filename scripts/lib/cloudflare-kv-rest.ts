@@ -31,8 +31,8 @@
  *
  * `fetchFn` é injetável pra teste (nenhum teste fala com a Cloudflare real).
  * Outros pontos que falam com o KV por REST têm cada um sua cópia inline
- * (`migrate-nickname-index.ts`, `rebuild-stats.ts`, `backfill-score-by-month.ts`,
- * `backfill-seq-state.ts`, `coupon-clarice-class.ts`,
+ * (`migrate-nickname-index.ts`, `rebuild-stats.ts`,
+ * `coupon-clarice-class.ts`,
  * `build-diaria-dashboard-data.ts`, `lib/cloudflare-kv-upload.ts` — conferido
  * por `grep storage/kv/namespaces` em 27/10/2026); migrá-los pra cá fica fora
  * deste escopo.

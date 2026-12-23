@@ -1,8 +1,8 @@
 /**
  * test/google-ads-enhanced-conversions-7770.test.ts (#7770)
  *
- * Cobre `scripts/lib/google-ads-enhanced-conversions.ts` e o CLI
- * `scripts/upload-google-ads-enhanced-conversions.ts`:
+ * Cobre `scripts/lib/google-ads-enhanced-conversions.ts` (o CLI de
+ * upload direto saiu na #16520):
  *   - normalização/hash de e-mail (SHA-256, valor conhecido);
  *   - filtro de e-mail de teste do editor (`vjpixel+...@gmail.com`,
  *     inclusive o exemplo `vjpixel+gtm-teste*` citado na própria issue);
@@ -33,7 +33,6 @@ import {
   type SignupRecordInput,
   type ValidatedConversion,
 } from "../scripts/lib/google-ads-enhanced-conversions.ts";
-import { main as uploadMain, loadSignupRecords } from "../scripts/upload-google-ads-enhanced-conversions.ts";
 
 // ---------------------------------------------------------------------------
 // Normalização + hash de e-mail
@@ -371,137 +370,5 @@ describe("#7770 — parseSignupJson", () => {
     assert.equal(records[0].gclid, undefined);
     assert.equal(records[0].wbraid, undefined);
     assert.equal(records[0].gbraid, undefined);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// CLI (scripts/upload-google-ads-enhanced-conversions.ts)
-// ---------------------------------------------------------------------------
-
-function withTempFile(content: string, ext: string, fn: (path: string) => Promise<void> | void): Promise<void> | void {
-  const dir = mkdtempSync(join(tmpdir(), "diaria-eca-test-"));
-  const path = join(dir, `input${ext}`);
-  writeFileSync(path, content, "utf8");
-  try {
-    return fn(path);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-describe("#7770 — CLI upload-google-ads-enhanced-conversions", () => {
-  it("exige --conversion-action-id (exit 1, sem chamar rede)", async () => {
-    await withTempFile(JSON.stringify([{ email: "a@example.com", signupTimestamp: BEFORE_CUTOFF }]), ".json", async (path) => {
-      const fetchMock = mock.fn(async () => {
-        throw new Error("fetch NÃO deveria ser chamado");
-      });
-      const code = await uploadMain(["--input", path], fetchMock as unknown as typeof fetch);
-      assert.equal(code, 1);
-      assert.equal(fetchMock.mock.callCount(), 0);
-    });
-  });
-
-  it("exige --input (exit 1, sem chamar rede)", async () => {
-    const fetchMock = mock.fn(async () => {
-      throw new Error("fetch NÃO deveria ser chamado");
-    });
-    const code = await uploadMain(["--conversion-action-id", "999"], fetchMock as unknown as typeof fetch);
-    assert.equal(code, 1);
-    assert.equal(fetchMock.mock.callCount(), 0);
-  });
-
-  it("dry-run (default) NÃO faz nenhuma chamada de rede e sai 0", async () => {
-    await withTempFile(
-      JSON.stringify([{ email: "leitor@example.com", signupTimestamp: BEFORE_CUTOFF }]),
-      ".json",
-      async (path) => {
-        const fetchMock = mock.fn(async () => {
-          throw new Error("fetch NÃO deveria ser chamado em dry-run");
-        });
-        const code = await uploadMain(
-          ["--input", path, "--conversion-action-id", "999999999", "--customer-id", "2369219639"],
-          fetchMock as unknown as typeof fetch,
-        );
-        assert.equal(code, 0);
-        assert.equal(fetchMock.mock.callCount(), 0);
-      },
-    );
-  });
-
-  it("lote com timestamp pós-corte sai 1, sem chamar rede, mesmo em modo --send", async () => {
-    await withTempFile(
-      JSON.stringify([{ email: "leitor@example.com", signupTimestamp: AFTER_CUTOFF }]),
-      ".json",
-      async (path) => {
-        const fetchMock = mock.fn(async () => {
-          throw new Error("fetch NÃO deveria ser chamado quando o corte rejeita o lote");
-        });
-        const code = await uploadMain(
-          ["--input", path, "--conversion-action-id", "999999999", "--customer-id", "2369219639", "--send"],
-          fetchMock as unknown as typeof fetch,
-        );
-        assert.equal(code, 1);
-        assert.equal(fetchMock.mock.callCount(), 0);
-      },
-    );
-  });
-
-  it("--send sem env vars sai 1 antes de chamar rede", async () => {
-    const savedEnv: Record<string, string | undefined> = {};
-    for (const key of ["GOOGLE_ADS_CLIENT_ID", "GOOGLE_ADS_CLIENT_SECRET", "GOOGLE_ADS_REFRESH_TOKEN", "GOOGLE_ADS_DEVELOPER_TOKEN", "GOOGLE_ADS_LOGIN_CUSTOMER_ID"]) {
-      savedEnv[key] = process.env[key];
-      delete process.env[key];
-    }
-    try {
-      await withTempFile(
-        JSON.stringify([{ email: "leitor@example.com", signupTimestamp: BEFORE_CUTOFF }]),
-        ".json",
-        async (path) => {
-          const fetchMock = mock.fn(async () => {
-            throw new Error("fetch NÃO deveria ser chamado sem credenciais");
-          });
-          const code = await uploadMain(
-            ["--input", path, "--conversion-action-id", "999999999", "--customer-id", "2369219639", "--send"],
-            fetchMock as unknown as typeof fetch,
-          );
-          assert.equal(code, 1);
-          assert.equal(fetchMock.mock.callCount(), 0);
-        },
-      );
-    } finally {
-      for (const [key, value] of Object.entries(savedEnv)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-    }
-  });
-
-  it("loadSignupRecords lê CSV com cabeçalho email,signup_timestamp", () => {
-    const csv = "email,signup_timestamp\nleitor@example.com,2026-09-05T14:30:00-03:00\n";
-    const records = loadSignupRecords("input.csv", csv);
-    assert.equal(records.length, 1);
-    assert.equal(records[0].email, "leitor@example.com");
-    assert.equal(records[0].signupTimestamp, "2026-09-05T14:30:00-03:00");
-  });
-
-  it("loadSignupRecords lê coluna gclid opcional (#8023), ausente em linha sem click id", () => {
-    const csv =
-      "email,signup_timestamp,gclid\n" +
-      "leitor1@example.com,2026-09-05T14:30:00-03:00,Cj0KCQjw-abc\n" +
-      "leitor2@example.com,2026-09-05T14:30:00-03:00,\n";
-    const records = loadSignupRecords("input.csv", csv);
-    assert.equal(records.length, 2);
-    assert.equal(records[0].gclid, "Cj0KCQjw-abc");
-    assert.equal(records[1].gclid, undefined);
-  });
-
-  it("loadSignupRecords aceita cabeçalho GCLID totalmente maiúsculo (#8023 review)", () => {
-    const csv = "email,signup_timestamp,GCLID\nleitor@example.com,2026-09-05T14:30:00-03:00,Cj0KCQjw-xyz\n";
-    const records = loadSignupRecords("input.csv", csv);
-    assert.equal(records[0].gclid, "Cj0KCQjw-xyz");
-  });
-
-  it("loadSignupRecords lança em extensão não reconhecida", () => {
-    assert.throws(() => loadSignupRecords("input.txt", "qualquer coisa"));
   });
 });

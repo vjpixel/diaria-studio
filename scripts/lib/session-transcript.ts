@@ -238,8 +238,7 @@ export interface ParsedTranscriptFile {
  * sem `message.id` (formato antigo/fixture) continua contando uma vez cada,
  * como antes. **Quebra de série histórica:** custo/tokens calculados antes de
  * 19/10/2026 a partir deste parser estão inflados e não são comparáveis com
- * os de depois; recalcular com `recompute-stage-costs.ts` dá o número
- * deduplicado.
+ * os de depois (o recálculo one-shot da #9122 foi aplicado em 01/10).
  */
 export function parseTranscriptFile(filePath: string): ParsedTranscriptFile {
   let content: string;

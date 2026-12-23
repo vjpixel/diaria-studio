@@ -1681,7 +1681,7 @@ export function renderEIA(eia: EIA, esp: Esp = "beehiiv"): string {
   // dele", suja o leaderboard). O Worker resolvia o token de volta pro e-mail
   // real via KV logo no início de `handleVote` (workers/poll/src/vote.ts) —
   // ver header de `scripts/lib/shared/poll-token.ts` pro design completo. O
-  // custom field Beehiiv `poll_token` era populado por `scripts/inject-poll-token.ts`
+  // custom field Beehiiv `poll_token` era populado pelo injetor Beehiiv (removido na #16520)
   // (mesmo mecanismo — mas propósito distinto — do extinto `poll_sig`/
   // `inject-poll-sig.ts`, #1083, removido em #1186).
   //
@@ -1717,7 +1717,7 @@ export function renderEIA(eia: EIA, esp: Esp = "beehiiv"): string {
   // prêmio**, então alguém votar no lugar de outra pessoa não causa dano —
   // não há aposta, só ranking de diversão. O custo do token, em compensação,
   // era real: `{{poll_token}}` depende de um custom field populado por
-  // assinante (`scripts/inject-poll-token.ts`), que nunca chegou a rodar ao
+  // assinante (injetor Beehiiv, removido na #16520), que nunca chegou a rodar ao
   // vivo; com o campo inexistente a Beehiiv marca "Invalid merge tag" e TODA a
   // base vota com a mesma identidade degenerada — quebra pior do que o
   // vazamento que o token evitava.

@@ -237,7 +237,7 @@ export interface UpdateMonthPayload {
    * storage do DO pra `seq:{monthSlug}` ainda não existe — mesmo racional de
    * `kvBaseline` acima (nunca sobrescreve estado real já gravado no DO).
    * Cobre o caso de um mês self-healed por `handleJogarSeqState` (jogar.ts)
-   * ou populado pelo backfill one-shot (`scripts/backfill-seq-state.ts`)
+   * ou populado pelo backfill one-shot da #4443 (script removido na #16520)
    * ANTES deste DO ser tocado por um voto real. */
   seqKvBaseline?: SeqMonthMap | null;
 }

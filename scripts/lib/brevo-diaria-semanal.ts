@@ -30,7 +30,7 @@
  * impede que esquecer essa ordem tire a edição de alguém. O MESMO modo
  * efetivo decide o score do `evaluate-brevo-diaria.ts` (só pontua por
  * semanal quando a Brevo de fato é semanal) e trava o `--apply` do
- * `restore-brevo-semanal-suppressed.ts`.
+ * restore one-shot da #11226 (removido na #16520).
  *
  * ## Divisão segunda/terça (acima de `split_threshold`, #11286)
  *

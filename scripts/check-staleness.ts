@@ -88,7 +88,7 @@ function imageToPromptPath(filename: string): string | null {
  * Deriva as entradas de check de imagem de destaque da fonte canônica
  * (REQUIRED_IMAGES_BASE / REQUIRED_IMAGES_D3 de stage-3.ts), filtrando
  * para apenas imagens `04-*`. Analogia direta com o que #2366 fez no
- * validate-stage-3-completeness.ts — evita divergência quando REQUIRED_IMAGES_*
+ * validador antigo do stage 3 (removido na #16520) — evita divergência quando REQUIRED_IMAGES_*
  * ganhar novos heroes (como 04-d2-2x1.jpg em #2133/#2141, 04-d3-2x1.jpg).
  * #2400: corrige omissão de 04-d2-2x1.jpg / 04-d3-2x1.jpg nos STAGE_CHECKS.
  */

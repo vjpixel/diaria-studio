@@ -48,8 +48,7 @@
  * índice até o editor decidir.
  */
 
-// #2130: extensão `.ts` intencional (convenção tsx do repo) — ver mesma nota
-// em backfill-score-by-month.ts.
+// #2130: extensão `.ts` intencional (convenção tsx do repo).
 import "dotenv/config";
 import { normalizeNickname } from "./lib/shared/poll-core.ts";
 // #2834: isMainModule as isEntryModule — alias pra evitar colisão com a const
@@ -180,7 +179,7 @@ export async function migrateNicknameIndex(
   return { scanned: scoreKeys.length, written, conflicts };
 }
 
-// ── CLI (Cloudflare REST API — mesmo padrão de backfill-score-by-month.ts) ──
+// ── CLI (Cloudflare REST API — mesmo padrão de rebuild-stats.ts) ──
 
 async function main(): Promise<void> {
   const ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID;

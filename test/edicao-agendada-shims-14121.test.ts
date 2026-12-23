@@ -12,6 +12,9 @@
  *   3. os shims `.ps1` apontam para um alvo que existe e repassam
  *      argumentos e exit code (comportamental só onde há PowerShell);
  *   4. units geradas a partir de agora apontam para o caminho novo.
+ * Na #16520 saíram os shims sem chamador (setup/arm do systemd e
+ * calc-next-edition-date, este também no diretório novo); os CLIs de setup e
+ * arm seguem cobertos abaixo pelo caminho novo.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -33,12 +36,9 @@ const MOVED = [
   "run-scheduled-edicao.ts",
   "run-scheduled-edicao.ps1",
   "setup-edicao-schedule.ps1",
-  "setup-edicao-schedule-systemd.ts",
-  "arm-edicao-schedule-systemd.ts",
-  "calc-next-edition-date.ts",
 ] as const;
 
-/** Citações históricas de arquivos removidos ANTES do #14121 (não são do rename). */
+/** Citações históricas de arquivos já removidos (antes do #14121, ou pela #16520). */
 const HISTORICAL_REMOVED = new Set([
   "scripts/overnight/setup-watchdog-schedule.ps1", // removido no #5115
   "scripts/overnight/run-resume-social-260827.ps1", // one-off de 260827, nunca versionado
@@ -97,7 +97,7 @@ describe("#14121 — caminhos antigos de scripts/overnight/ continuam resolvendo
 });
 
 describe("#14121 — shims .ts re-exportam o módulo novo e rodam o mesmo CLI", () => {
-  for (const f of ["run-scheduled-edicao.ts", "setup-edicao-schedule-systemd.ts", "arm-edicao-schedule-systemd.ts"]) {
+  for (const f of ["run-scheduled-edicao.ts"]) {
     it(`${f}: mesmas exportações, por identidade, mais o runCli`, async () => {
       const oldMod = await import(pathToFileURL(join(OLD_DIR, f)).href);
       const newMod = await import(pathToFileURL(join(NEW_DIR, f)).href);
@@ -154,17 +154,8 @@ describe("#14121 — shims .ts re-exportam o módulo novo e rodam o mesmo CLI", 
     }
   });
 
-  it("calc-next-edition-date: o caminho antigo imprime o mesmo AAMMDD do novo", () => {
-    const run = (p: string) =>
-      execFileSync(process.execPath, ["--import", "tsx", p], { cwd: ROOT, encoding: "utf8" });
-    const viaOld = run(join(OLD_DIR, "calc-next-edition-date.ts"));
-    const viaNew = run(join(NEW_DIR, "calc-next-edition-date.ts"));
-    assert.match(viaOld, /^\d{6}$/);
-    assert.equal(viaOld, viaNew);
-  });
-
-  it("arm-edicao-schedule-systemd: o caminho antigo roda o CLI (sem ação = uso + exit 2, nunca systemctl)", () => {
-    const r = spawnSync(process.execPath, ["--import", "tsx", join(OLD_DIR, "arm-edicao-schedule-systemd.ts")], {
+  it("arm-edicao-schedule-systemd: roda o CLI (sem ação = uso + exit 2, nunca systemctl)", () => {
+    const r = spawnSync(process.execPath, ["--import", "tsx", join(NEW_DIR, "arm-edicao-schedule-systemd.ts")], {
       cwd: ROOT,
       encoding: "utf8",
     });
@@ -172,12 +163,12 @@ describe("#14121 — shims .ts re-exportam o módulo novo e rodam o mesmo CLI", 
     assert.match(r.stderr, /Uso: arm-edicao-schedule-systemd\.ts --arm \| --disarm/);
   });
 
-  it("setup-edicao-schedule-systemd: o caminho antigo gera os units, com ExecStart no caminho novo", () => {
+  it("setup-edicao-schedule-systemd: gera os units, com ExecStart no caminho novo", () => {
     const out = mkdtempSync(join(tmpdir(), "edicao-shim-14121-"));
     try {
       const r = spawnSync(
         process.execPath,
-        ["--import", "tsx", join(OLD_DIR, "setup-edicao-schedule-systemd.ts"), "--out-dir", out, "--node-bin", process.execPath],
+        ["--import", "tsx", join(NEW_DIR, "setup-edicao-schedule-systemd.ts"), "--out-dir", out, "--node-bin", process.execPath],
         { cwd: ROOT, encoding: "utf8" },
       );
       assert.equal(r.status, 0, r.stderr + r.stdout);

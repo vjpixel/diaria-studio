@@ -453,7 +453,7 @@ export async function findSubscriberByEmail(email: string, config?: KitConfig): 
  * **Confirmado com clique real em 26/08/2026** (#6185) — nome E tipo dos 4
  * campos, contra o broadcast `25609304` (piloto Patronos, 5 destinatários).
  * A ressalva que vivia aqui desde 24/08 ("nunca verificados, a conta não tem
- * envio") caiu: `scripts/kit-verify-click-fields.ts` devolveu exit 0 com os 4
+ * envio") caiu: a sonda da #6185 (removido na #16520) devolveu exit 0 com os 4
  * presentes e bem tipados. Amostra travada em
  * `test/fixtures/kit-broadcast-click-6185.json`.
  *

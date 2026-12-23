@@ -226,7 +226,6 @@ const BATCH_3 = [
   "scripts/clarice-plan-wave.ts",
   "scripts/clarice-stripe-delta.ts",
   "scripts/delete-test-schedules.ts",
-  "scripts/inject-poll-token.ts",
   "scripts/sync-cursos-subscribers-kv.ts",
 ];
 
@@ -246,8 +245,6 @@ describe("3º lote migrado (#9911)", () => {
   const cases: Array<[string, string, string[], Record<string, string>, number]> = [
     ["delete-test-schedules sem --edition-dir", "scripts/delete-test-schedules.ts", [], {}, 2],
     ["delete-test-schedules com edição sem 06-social-published.json", "scripts/delete-test-schedules.ts", ["--edition-dir", "test/__nao-existe-9911__"], {}, 2],
-    ["inject-poll-token sem --force-orphan", "scripts/inject-poll-token.ts", ["--dry-run"], {}, 1],
-    ["inject-poll-token com --since-hours inválido", "scripts/inject-poll-token.ts", ["--since-hours", "abc"], {}, 1],
     ["clarice-stripe-delta com --from-csv inexistente", "scripts/clarice-stripe-delta.ts", ["--from-csv", "/nao/existe-9911.csv"], {}, 1],
     ["clarice-stripe-delta sem STRIPE_API_KEY", "scripts/clarice-stripe-delta.ts", [], { STRIPE_API_KEY: "" }, 1],
     ["clarice-plan-wave com --target-volume inválido", "scripts/clarice-plan-wave.ts", ["--cycle", "2610-10", "--target-volume", "abc"], {}, 1],

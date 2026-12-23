@@ -6,8 +6,8 @@
  *
  * Desde #1186, a URL de voto usa modo merge-tag (sem sig HMAC) —
  * `inject-poll-sig.ts` foi removido. #4487: a merge tag de identidade virou
- * `{{poll_token}}` (token opaco por assinante, populado por
- * `scripts/inject-poll-token.ts`) — era `{{email}}` cru até então. As
+ * `{{poll_token}}` (token opaco por assinante; o injetor
+ * Beehiiv foi removido na #16520) — era `{{email}}` cru até então. As
  * pré-condições agora são:
  *   1. newsletter-final.html existe e tem a merge tag de identidade do voto
  *      (`{{poll_token}}`, ou `{{email}}` legado)

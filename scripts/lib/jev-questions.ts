@@ -163,7 +163,7 @@ export const HIGHLIGHT_THEMES_GRAYZONE_8417: JevQuestionSpec = {
  * `docs/jev.md`): `about_ai` (IA é o assunto principal, não menção lateral)
  * e `audience_fit` (interessa ao público leitor, ver
  * `context/audience-profile.md`). Diferente de #8414 (1 pergunta), esta
- * medição precisa das DUAS respostas por item — `jev-eval-pool-relevance.ts`
+ * medição precisa das DUAS respostas por item — a medição da #8418 (removido na #16520)
  * busca as duas specs por id e passa `[a.question, b.question]` numa única
  * chamada `askJev`. Texto EXATO da issue #8418 — nenhum ajuste pós-corpus.
  */

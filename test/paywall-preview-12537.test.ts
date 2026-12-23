@@ -5,7 +5,7 @@
  * inteiro de prévia, a condição 1 da proposta ("lido inteiro") não tem como
  * ser garantida.
  *
- * Casos medidos ao vivo em 10/11/2026 (`measure-paywall-discards.ts --fetch`):
+ * Casos medidos ao vivo em 10/11/2026 (medição one-off, removido na #16520):
  * Bloomberg serve ~250 palavras com `isAccessibleForFree: false` +
  * `article:content_tier=metered` (prévia); Fortune/Business Insider marcam
  * `isAccessibleForFree: false` mas mandam o texto inteiro no HTML (~700-2.500
@@ -29,11 +29,6 @@ import {
   type FactCheckResult,
   type ManifestEntry,
 } from "../scripts/run-fact-checker.ts";
-import {
-  editionsInWindow,
-  extractPaywallDiscards,
-  summarizePaywallDiscards,
-} from "../scripts/measure-paywall-discards.ts";
 
 const words = (n: number) => Array.from({ length: n }, (_, i) => `palavra${i}`).join(" ");
 
@@ -151,37 +146,5 @@ describe("#12537 — gate do fact-check mostra a prévia", () => {
     const out = formatGateSummary(result, { manifest });
     assert.match(out, /não é verde pleno/);
     assert.doesNotMatch(out, /Todos os claims verificados sem divergências/);
-  });
-});
-
-describe("#12537 — medição dos descartes por paywall", () => {
-  const verifyAll = [
-    { url: "https://www.bloomberg.com/a", verdict: "paywall", note: "known-paywall domain" },
-    { url: "https://canaltech.com.br/b", verdict: "paywall", note: "browser marker: assinantes" },
-    { url: "https://the-decoder.com/c", verdict: "paywall", note: "marker: subscribe now" },
-    { url: "https://ok.test/d", verdict: "accessible" },
-  ];
-
-  it("extrai só os vereditos paywall e separa domínio de marcador", () => {
-    const d = extractPaywallDiscards("261105", verifyAll);
-    assert.deepEqual(d.map((x) => [x.host, x.origin]), [
-      ["bloomberg.com", "domain"],
-      ["canaltech.com.br", "marker"],
-      ["the-decoder.com", "marker"],
-    ]);
-    assert.deepEqual(extractPaywallDiscards("261105", { not: "array" }), []);
-  });
-
-  it("resume por origem, host e nota (browser marker agrupa com marker)", () => {
-    const s = summarizePaywallDiscards([...extractPaywallDiscards("261105", verifyAll), ...extractPaywallDiscards("261106", verifyAll)], 2, 2);
-    assert.equal(s.total, 6);
-    assert.equal(s.unique_urls, 3);
-    assert.deepEqual(s.by_origin, { domain: 2, marker: 4 });
-    assert.deepEqual(s.by_note.map((n) => n.note), ["known-paywall domain", "marker: assinantes", "marker: subscribe now"]);
-  });
-
-  it("janela de dias filtra por AAMMDD e ignora pastas que não são edição", () => {
-    const now = new Date(Date.UTC(2026, 10, 10));
-    assert.deepEqual(editionsInWindow(["261112", "261001", "260901", "replay-x", "261110"], 60, now), ["261001", "261110", "261112"]);
   });
 });

@@ -181,7 +181,7 @@ const CLICK_ID_PREFIX_TO_ORIGEM_PAGA: Readonly<Record<string, string>> = {
  * aqui o campo era "puramente informativo... nunca consumido por lógica de
  * negócio" — decisão revista por esta issue). O prefixo do `click_id`
  * identifica a plataforma sem ambiguidade — precedente de inferência por
- * prefixo: `scripts/backfill-kit-attribution.ts` (esse é backfill
+ * prefixo: o backfill da #6318, removido na #16520 (aquele era
  * retroativo; esta função cobre o caminho de captura NOVO, em tempo real).
  *
  * `origemPaga` já preenchido com a MESMA plataforma que o `click_id` indica

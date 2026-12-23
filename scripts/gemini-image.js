@@ -139,7 +139,7 @@ export const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-nano-banana-2.1';
 // `node` puro quebraria em qualquer versão de Node abaixo da que suporta
 // type-stripping nativo sem flag (o floor declarado do repo, `engines.node
 // >=22.5.0`, é anterior a isso) — precedente documentado em
-// `backfill-score-by-month.ts` pro caso inverso (`.ts` importando `.ts`,
+// um backfill one-shot (removido na #16520) pro caso inverso (`.ts` importando `.ts`,
 // seguro só porque o runner ali é sempre `tsx`).
 // #15026: o Node resolve symlink/junction ao montar `import.meta.url`, mas
 // `process.argv[1]` guarda o caminho digitado; sem o fallback por realpath o

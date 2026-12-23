@@ -7,7 +7,7 @@
  *   2. TTL 24h pós-upsert: upsertOwnEntryInSnapshot grava com 86400s (24h — igual ao
  *      compute path). TTL 300s foi o bug; veja #2129.
  *   3. Redirect do leaderboard YYMM-MM → anual é 302 (não 301 cacheável permanentemente).
- *   4. backfill-score-by-month.ts: editionToMonthSlug local aceita ciclo YYMM-MM.
+ *   4. editionToMonthSlug (backfill one-shot removido na #16520) aceita ciclo YYMM-MM.
  */
 
 import { describe, it } from "node:test";

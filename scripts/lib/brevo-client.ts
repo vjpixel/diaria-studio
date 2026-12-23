@@ -902,7 +902,7 @@ const COMMITTED_LOOKUP_RETRY_DELAYS_MS = [3000, 8000];
 /**
  * #3682: entrypoint recomendado pros consumidores de exclusão de audiência
  * (`weekly-send-plan-audience.ts`, `clarice-schedule-ramp.ts`,
- * `cohort-order-dryrun.ts`) — união de `queued` + `sent`, buscados em
+ * e o build de segmento) — união de `queued` + `sent`, buscados em
  * paralelo. Um contato comprometido com QUALQUER campanha do ciclo (agendada
  * OU já disparada) deve ser excluído da próxima seleção; `sends_count=0`
  * local não é confiável sozinho pra nenhum dos dois casos.
@@ -976,7 +976,7 @@ export async function fetchQueuedAndCommittedCampaignListIds(
   // try/catch: config malformado lança alto, nunca encolhe o guard em
   // silêncio. Ponto central — todo consumidor do Set `committed`
   // (`fetchCommittedCampaignListIds`, clarice-plan-wave, schedule-ramp,
-  // weekly-send-plan-audience, cohort-order-dryrun, build-segment) passa aqui.
+  // weekly-send-plan-audience, build-segment) passa aqui.
   const historyListId = resolveClariceHistoryListIdForGuard();
   let lastErr: unknown;
   for (let attempt = 0; ; attempt++) {

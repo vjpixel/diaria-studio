@@ -1,29 +1,14 @@
 /**
  * scripts/lib/google-ads-conversion-sender.ts (#8555)
  *
- * Parte de ENVIO extraída de `scripts/upload-google-ads-enhanced-conversions.ts`
- * (#7770) pra ser compartilhada com o lote de confirmação
- * (`scripts/upload-google-ads-confirmations.ts`): resolução do resource name
- * da ação de conversão, montagem da config de auth a partir do ambiente,
- * renovação do access token e o POST `uploadClickConversions`. O CLI antigo
- * fica por cima, só com parsing de input e mensagens.
+ * Montagem da config de auth da Google Ads API a partir do ambiente. Nasceu
+ * junto do envio extraído do uploader da #7770; o uploader e as funções de
+ * envio sem chamador foram removidos na #16520.
  *
- * Nenhuma função aqui lê o ambiente sozinha nem toca disco: `env` e
- * `fetchFn` são injetados, então tudo é testável com mocks — nunca há
- * chamada de rede em teste.
- *
- * Guard de publicação (`context/overnight-dispatch-rules.md` item 1): este
- * módulo É o caminho de escrita na Google Ads API. Só é alcançado por CLIs em
- * modo `--send` explícito; nenhum teste ou sessão de desenvolvimento o
- * executa contra a API real.
+ * Nada aqui lê o ambiente sozinho nem toca disco: `env` é injetado.
  */
 
-import { refreshGoogleAdsAccessToken, type GoogleAdsAuthConfig } from "./google-ads-ingest.ts";
-import {
-  resolveConversionActionResourceName,
-  uploadClickConversions,
-  type UploadClickConversionsPayload,
-} from "./google-ads-enhanced-conversions.ts";
+import type { GoogleAdsAuthConfig } from "./google-ads-ingest.ts";
 
 export const REQUIRED_SEND_ENV_VARS = [
   "GOOGLE_ADS_CLIENT_ID",
@@ -54,63 +39,4 @@ export function authConfigFromEnv(
       apiVersion: env.GOOGLE_ADS_API_VERSION,
     },
   };
-}
-
-/** Resolve o resource name da ação. Id cru exige `customerId`. @pure */
-export function resolveActionResourceName(
-  conversionActionId: string,
-  customerId: string | undefined,
-): { ok: true; resourceName: string } | { ok: false; error: string } {
-  if (conversionActionId.startsWith("customers/")) return { ok: true, resourceName: conversionActionId };
-  if (!customerId) {
-    return {
-      ok: false,
-      error:
-        "--conversion-action-id não é um resource name completo e nem --customer-id nem " +
-        "GOOGLE_ADS_CUSTOMER_ID estão definidos — não dá pra montar 'customers/{id}/conversionActions/{id}'.",
-    };
-  }
-  return { ok: true, resourceName: resolveConversionActionResourceName(customerId, conversionActionId) };
-}
-
-export type SendPayloadResult =
-  | { ok: true; response: unknown }
-  | { ok: false; stage: "customer-id" | "env" | "token" | "upload"; error: string; missing?: string[] };
-
-/**
- * Renova o token e faz o POST do payload. Nunca lança; toda falha vira
- * `{ ok: false, stage, error }`. `stage` diz onde parou (nada foi enviado em
- * `customer-id`/`env`/`token`).
- */
-export async function sendConversionPayload(opts: {
-  fetchFn: typeof fetch;
-  env: Env;
-  customerId: string | undefined;
-  payload: UploadClickConversionsPayload;
-}): Promise<SendPayloadResult> {
-  if (!opts.customerId) {
-    return {
-      ok: false,
-      stage: "customer-id",
-      error: "--send requer --customer-id ou GOOGLE_ADS_CUSTOMER_ID no ambiente (usado no header login-customer-id/no path da chamada).",
-    };
-  }
-  const configResult = authConfigFromEnv(opts.env, opts.customerId);
-  if ("missing" in configResult) {
-    return {
-      ok: false,
-      stage: "env",
-      error: `--send requer as variáveis de ambiente ausentes: ${configResult.missing.join(", ")}.`,
-      missing: configResult.missing,
-    };
-  }
-  const tokenResult = await refreshGoogleAdsAccessToken(opts.fetchFn, configResult.auth);
-  if ("error" in tokenResult) {
-    return { ok: false, stage: "token", error: `falha ao renovar access token: ${tokenResult.error}` };
-  }
-  const uploadResult = await uploadClickConversions(opts.fetchFn, configResult.auth, tokenResult.accessToken, opts.payload);
-  if (!uploadResult.ok) {
-    return { ok: false, stage: "upload", error: `upload falhou: ${uploadResult.error}` };
-  }
-  return { ok: true, response: uploadResult.response };
 }

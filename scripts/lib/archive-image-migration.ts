@@ -16,7 +16,7 @@
  * lança — degrada pra mapa vazio, que é exatamente "nenhuma imagem migrada
  * ainda", o estado inicial legítimo).
  *
- * **Quem POPULA o mapa**: `scripts/migrate-archive-beehiiv-images.ts` — CLI
+ * **Quem POPULOU o mapa**: o one-shot da #8364 (removido na #16520), CLI
  * que baixa os bytes de `media.beehiiv.com`, sobe pro KV `POLL` via
  * `uploadImageToWorkerKV` (mesmo helper que `upload-images-public.ts` já
  * usa) e grava a entrada aqui. Essa parte exige `CLOUDFLARE_ACCOUNT_ID` +

@@ -252,7 +252,7 @@ export interface BrevoDiariaContact {
      * confirmação) e a releitura confirmou `active`. Status `promoted_beehiiv`. */
     | "click_kit_activated"
     /** #11226 — contato suprimido por score que voltou à semanal da Brevo
-     * (`restore-brevo-semanal-suppressed.ts`: tinha >= 1 abertura). Status
+     * (restore one-shot da #11226: tinha >= 1 abertura). Status
      * `in_brevo` de novo; `suppressed_at` (a supressão original) é preservado. */
     | "restored_to_semanal"
     /** #11221 (premissa B do review) — status `suppressed`: um
@@ -699,27 +699,6 @@ export function applyKitSemAberturaFrioFromSuppressed(
     contacts: store.contacts.map((c) => {
       if (c.email !== norm || c.status !== "suppressed" || c.resolution_reason !== "kit_sem_abertura_aguardando_frio") return c;
       return { ...c, status: "converted_to_kit", converted_to_kit_at: now, resolution_reason: "kit_sem_abertura_frio" };
-    }),
-  };
-}
-
-/**
- * #11226 — devolve à semanal da Brevo um contato SUPRIMIDO POR SCORE
- * (`suppressed` + `score_threshold`) que tinha >= 1 abertura (o caller decide
- * a elegibilidade e já desfez o blacklist na Brevo). Volta a `in_brevo`, com
- * o motivo `restored_to_semanal` + `restored_to_semanal_at` pra auditoria;
- * `suppressed_at` é preservado. Qualquer outro status/motivo: noop.
- */
-export function applyRestoredToSemanal(
-  store: BrevoDiariaStore,
-  email: string,
-  now: string = new Date().toISOString(),
-): BrevoDiariaStore {
-  const norm = normalizeEmail(email);
-  return {
-    contacts: store.contacts.map((c) => {
-      if (c.email !== norm || c.status !== "suppressed" || c.resolution_reason !== "score_threshold") return c;
-      return { ...c, status: "in_brevo", resolution_reason: "restored_to_semanal", restored_to_semanal_at: now };
     }),
   };
 }
