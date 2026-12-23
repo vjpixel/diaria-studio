@@ -66,6 +66,7 @@ describe("#15273 toInscrito", () => {
         referrer: `${AULA}?utm_source=instagram&utm_medium=nextags&utm_campaign=aula-delegueclaude`,
       },
       estado: "active",
+      turma: "sem-campo",
     });
   });
 
@@ -197,6 +198,7 @@ describe("#15273 parseListInscritosArgs", () => {
   it("aceita --form e --out, nas formas com espaço e com =", () => {
     assert.deepEqual(parseListInscritosArgs(["--form", "10285964", "--out", "data/x.json"]), {
       formId: 10285964,
+      turma: undefined,
       out: "data/x.json",
       help: false,
     });

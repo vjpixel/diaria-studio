@@ -20,7 +20,7 @@ import {
 } from "../src/graph.ts";
 import { createKitSubscriberFromLead } from "../src/kit.ts";
 import { META_LEADS_UTM } from "../src/utm.ts";
-import { redactPii } from "../src/redact.ts";
+import { redactPii } from "../../../scripts/lib/shared/redact-pii.ts";
 import {
   handleVerify,
   handleWebhookPost,

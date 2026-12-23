@@ -79,6 +79,278 @@ import { renderBrevoDiariaTabPanel, type BrevoDiariaTabData } from "./brevo-dash
 // funções em chart-svg.ts — ver docstring de `renderOpenRateByDaySection`
 // abaixo pro racional completo da retirada.
 import { renderOpenRateChartSvg } from "./brevo-dashboard-chart-svg.ts";
+/** Paginação da aba de envios. Texto fixo: a CSP do Studio o libera por hash (#16368). */
+export const ENVIOS_PAGINATION_SCRIPT = `
+(function() {
+  var PER_PAGE = 10;
+  var tbody = document.getElementById('envios-tbody');
+  var pagination = document.getElementById('envios-pagination');
+  var prevBtn = document.getElementById('envios-prev');
+  var nextBtn = document.getElementById('envios-next');
+  var pageInfo = document.getElementById('envios-page-info');
+  if (!tbody || !pagination || !prevBtn || !nextBtn || !pageInfo) return;
+
+  // Collect data rows only (exclude .links-row accordion TRs — each data row is
+  // paired with an immediately-following .links-row sibling that must travel with it).
+  var allRows = Array.prototype.filter.call(tbody.children, function(el) {
+    return el.tagName === 'TR' && !el.classList.contains('links-row');
+  });
+  var totalRows = allRows.length;
+  var totalPages = Math.max(1, Math.ceil(totalRows / PER_PAGE));
+
+  if (totalRows <= PER_PAGE) {
+    pagination.style.display = 'none';
+    return; // hide controls — ≤ PER_PAGE campaigns
+  }
+
+  pagination.style.display = 'flex';
+  var currentPage = 1;
+
+  function showPage(page) {
+    currentPage = page;
+    var start = (page - 1) * PER_PAGE;
+    var end = start + PER_PAGE;
+    for (var i = 0; i < allRows.length; i++) {
+      var visible = (i >= start && i < end);
+      allRows[i].style.display = visible ? '' : 'none';
+      // Also show/hide the paired .links-row sibling that follows each data row.
+      var next = allRows[i].nextElementSibling;
+      if (next && next.classList.contains('links-row')) {
+        next.style.display = visible ? '' : 'none';
+      }
+    }
+    pageInfo.textContent = 'Página ' + page + ' de ' + totalPages;
+    prevBtn.disabled = page <= 1;
+    prevBtn.setAttribute('aria-disabled', page <= 1 ? 'true' : 'false');
+    nextBtn.disabled = page >= totalPages;
+    nextBtn.setAttribute('aria-disabled', page >= totalPages ? 'true' : 'false');
+  }
+
+  prevBtn.addEventListener('click', function() { if (currentPage > 1) showPage(currentPage - 1); });
+  nextBtn.addEventListener('click', function() { if (currentPage < totalPages) showPage(currentPage + 1); });
+
+  showPage(1);
+})();
+`;
+
+/** Abas do painel Clarice. Texto fixo: a CSP do Studio o libera por hash (#16368). */
+export const BREVO_TABS_SCRIPT = `
+/* #2622: progressive enhancement — deep-link (hash<->aba) + aria-selected. Sem JS, o CSS-only puro segue funcionando. */
+(function () {
+  var radios = Array.prototype.slice.call(document.querySelectorAll('.tab-radios'));
+  if (!radios.length) return;
+  var labels = Array.prototype.slice.call(document.querySelectorAll('.tab-label'));
+  function panelOf(radio) {
+    var lbl = document.querySelector('.tab-label[for="' + radio.id + '"]');
+    return lbl ? lbl.getAttribute('aria-controls') : null;
+  }
+  function syncAria() {
+    labels.forEach(function (lbl) {
+      var r = document.getElementById(lbl.getAttribute('for'));
+      lbl.setAttribute('aria-selected', r && r.checked ? 'true' : 'false');
+    });
+  }
+  function applyHash() {
+    var h = (location.hash || '').replace(/^#/, '');
+    if (!h) return;
+    var matched = radios.filter(function (r) { return r.id === h || panelOf(r) === h; })[0];
+    if (matched) matched.checked = true;
+  }
+  radios.forEach(function (r) {
+    r.addEventListener('change', function () {
+      if (!r.checked) return;
+      var pid = panelOf(r);
+      if (pid && history.replaceState) history.replaceState(null, '', '#' + pid);
+      syncAria();
+    });
+  });
+  window.addEventListener('hashchange', function () { applyHash(); syncAria(); });
+  applyHash();
+  syncAria();
+})();
+`;
+
+/** Tooltip do gráfico de abertura por dia. Texto fixo: a CSP do Studio o libera por hash (#16368). */
+export const DAY_OPENRATE_CHART_SCRIPT = `
+(function() {
+  var svg = document.getElementById('day-openrate-svg');
+  var wrap = svg ? svg.closest('.chart-wrap') : null;
+  var tooltip = document.getElementById('day-openrate-tooltip');
+  var crosshair = svg ? document.getElementById('day-openrate-crosshair') : null;
+  if (!svg || !wrap || !tooltip || !crosshair) return;
+
+  var hitRects = Array.prototype.slice.call(svg.querySelectorAll('.chart-hit-rect'));
+  if (!hitRects.length) return;
+
+  // #5640 B6: mirror aria-live — opcional (não bloqueia o resto do widget
+  // se faltar; degrada pra "sem anúncio de leitor de tela", nunca lança).
+  var live = document.getElementById('day-openrate-live');
+
+  var activeIdx = null;
+  // #5640 B5: sticky — true depois de um clique numa coluna; enquanto
+  // locked, hover (mouseenter/mousemove) deixa de trocar o dia mostrado,
+  // só Esc/clique-fora/clique-na-mesma-coluna soltam.
+  var locked = false;
+
+  // #5640 B3: destaque do ponto ativo — aumenta o raio dos 2 marcadores
+  // (delivered + openRate) do dia sob o ponteiro; decisão de implementação
+  // (a issue deixava em aberto): NÃO reduz a opacidade do resto da série —
+  // preserva a leitura de tendência do gráfico inteiro enquanto o leitor
+  // navega, e evita reabrir a discussão de contraste AA documentada acima.
+  function setMarkerHighlight(idx, active) {
+    var markers = svg.querySelectorAll('.chart-marker[data-day-index="' + idx + '"]');
+    for (var i = 0; i < markers.length; i++) {
+      var m = markers[i];
+      var baseR = parseFloat(m.getAttribute('data-r')) || 3;
+      m.setAttribute('r', String(active ? baseR + 3 : baseR));
+    }
+  }
+
+  function buildTooltipHtml(rect) {
+    var dayLabel = rect.getAttribute('data-daylabel') || '';
+    var html = '<strong>' + dayLabel + '</strong>';
+    if (rect.getAttribute('data-hasdata') !== '1') {
+      html += 'Sem envio neste dia.';
+      return html;
+    }
+    var count = rect.getAttribute('data-count') || '0';
+    var delivered = Number(rect.getAttribute('data-delivered') || 0);
+    var opens = Number(rect.getAttribute('data-opens') || 0);
+    var openRate = rect.getAttribute('data-openrate') || '0';
+    html += count + (count === '1' ? ' campanha' : ' campanhas')
+      + ' · Delivered ' + delivered.toLocaleString('pt-BR')
+      + ' · Opens ' + opens.toLocaleString('pt-BR')
+      + ' · Open rate ' + openRate + '%';
+    // Valor da linha tracejada + gap real-esperado: sem isto o leitor só
+    // consegue estimar a distância entre as duas curvas a olho, e leitor de
+    // tela (que espelha este texto) não a percebe de jeito nenhum.
+    var expectedAttr = rect.getAttribute('data-expected');
+    if (expectedAttr !== null) {
+      var gap = Number(openRate) - Number(expectedAttr);
+      html += ' · Esperado ' + expectedAttr + '%'
+        + ' (' + (gap >= 0 ? '+' : '') + gap.toFixed(1) + ' p.p.)';
+    }
+    if (rect.getAttribute('data-smallsample') === '1') {
+      html += '<small>Amostra pequena — menos de 2 campanhas enviadas neste dia.</small>';
+    }
+    if (rect.getAttribute('data-immature') === '1') {
+      html += '<small>Dia ainda dentro da janela de maturação (menos de 48h) — o open rate pode subir.</small>';
+    }
+    return html;
+  }
+
+  // #5640 B4: flip de posição perto das bordas — nunca deixa o tooltip
+  // escapar do card (clamp horizontal contra a largura de .chart-wrap) nem
+  // cobrir o ponto que descreve (por default fica ACIMA da coluna inteira;
+  // se não houver espaço no topo do card, desce pra ABAIXO da coluna).
+  function positionTooltip(rect) {
+    var wrapRect = wrap.getBoundingClientRect();
+    var rectBox = rect.getBoundingClientRect();
+    var centerX = rectBox.left + rectBox.width / 2 - wrapRect.left;
+    var tw = tooltip.offsetWidth;
+    var th = tooltip.offsetHeight;
+    var left = centerX - tw / 2;
+    var maxLeft = wrap.clientWidth - tw - 4;
+    if (left < 4) left = 4;
+    if (left > maxLeft) left = Math.max(4, maxLeft);
+    var top = rectBox.top - wrapRect.top - th - 10;
+    if (top < 4) top = rectBox.bottom - wrapRect.top + 10;
+    tooltip.style.left = left + 'px';
+    tooltip.style.top = top + 'px';
+  }
+
+  function activate(idx) {
+    if (activeIdx === idx) return;
+    if (activeIdx !== null) setMarkerHighlight(activeIdx, false);
+    activeIdx = idx;
+    setMarkerHighlight(idx, true);
+    var rect = hitRects[idx];
+    var x = rect.getAttribute('data-x');
+    crosshair.setAttribute('x1', x);
+    crosshair.setAttribute('x2', x);
+    crosshair.style.opacity = '1';
+    tooltip.innerHTML = buildTooltipHtml(rect);
+    tooltip.classList.add('is-visible');
+    positionTooltip(rect);
+    // #5640 B6: mirror aria-live — MESMA frase que o tooltip de mouse
+    // mostra, lida do próprio DOM (.textContent depois do innerHTML
+    // acima) em vez de reimplementar a formatação de buildTooltipHtml.
+    if (live) live.textContent = tooltip.textContent;
+  }
+
+  function deactivate() {
+    if (activeIdx !== null) setMarkerHighlight(activeIdx, false);
+    activeIdx = null;
+    crosshair.style.opacity = '0';
+    tooltip.classList.remove('is-visible');
+    if (live) live.textContent = '';
+  }
+
+  // #5640 B5: sticky — clique numa coluna fixa; clique na mesma coluna,
+  // Esc ou clique fora do card soltam.
+  function lock(idx) {
+    locked = true;
+    activate(idx);
+  }
+  function unlock() {
+    locked = false;
+  }
+
+  hitRects.forEach(function(rect, idx) {
+    rect.addEventListener('mouseenter', function() { if (!locked) activate(idx); });
+    rect.addEventListener('mousemove', function() { if (!locked) activate(idx); });
+    rect.addEventListener('click', function(e) {
+      e.stopPropagation();
+      if (locked && activeIdx === idx) {
+        unlock();
+        deactivate();
+      } else {
+        lock(idx);
+      }
+    });
+  });
+  svg.addEventListener('mouseleave', function() { if (!locked) deactivate(); });
+  svg.addEventListener('blur', function() { if (!locked) deactivate(); });
+
+  document.addEventListener('click', function(e) {
+    if (!locked) return;
+    if (wrap.contains(e.target)) return;
+    unlock();
+    deactivate();
+  });
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape' && locked) {
+      unlock();
+      deactivate();
+    }
+  });
+
+  // #5640 B6: teclado — ←/→ andam dia a dia, Home/End vão pras pontas, Esc
+  // sai do modo de navegação (some o tooltip/crosshair, mantém o foco no
+  // svg pra retomar com uma seta). keyboardIdx guarda a última posição
+  // navegada mesmo depois de Esc, pra retomar de onde parou.
+  var keyboardIdx = 0;
+  svg.addEventListener('keydown', function(e) {
+    var key = e.key;
+    if (key !== 'ArrowRight' && key !== 'ArrowLeft' && key !== 'Home' && key !== 'End' && key !== 'Escape') return;
+    e.preventDefault();
+    if (key === 'Escape') {
+      unlock();
+      deactivate();
+      return;
+    }
+    var base = activeIdx !== null ? activeIdx : keyboardIdx;
+    var next = base;
+    if (key === 'ArrowRight') next = Math.min(base + 1, hitRects.length - 1);
+    else if (key === 'ArrowLeft') next = Math.max(base - 1, 0);
+    else if (key === 'Home') next = 0;
+    else if (key === 'End') next = hitRects.length - 1;
+    keyboardIdx = next;
+    activate(next);
+  });
+})();
+`;
+
 
 /**
  * #3082: rótulo pra 2ª linha (<small>) da célula "Lista" na tabela Envios —
@@ -1155,58 +1427,7 @@ ${rows || `<tr><td colspan="10" style="text-align:center;color:${DS.ink};opacity
   <button id="envios-next" aria-label="Próxima página"
     style="padding:4px 12px;border:1px solid var(--rule);border-radius:4px;background:var(--paper-alt);color:var(--ink);cursor:pointer;">Próxima ›</button>
 </div>
-<script>
-(function() {
-  var PER_PAGE = 10;
-  var tbody = document.getElementById('envios-tbody');
-  var pagination = document.getElementById('envios-pagination');
-  var prevBtn = document.getElementById('envios-prev');
-  var nextBtn = document.getElementById('envios-next');
-  var pageInfo = document.getElementById('envios-page-info');
-  if (!tbody || !pagination || !prevBtn || !nextBtn || !pageInfo) return;
-
-  // Collect data rows only (exclude .links-row accordion TRs — each data row is
-  // paired with an immediately-following .links-row sibling that must travel with it).
-  var allRows = Array.prototype.filter.call(tbody.children, function(el) {
-    return el.tagName === 'TR' && !el.classList.contains('links-row');
-  });
-  var totalRows = allRows.length;
-  var totalPages = Math.max(1, Math.ceil(totalRows / PER_PAGE));
-
-  if (totalRows <= PER_PAGE) {
-    pagination.style.display = 'none';
-    return; // hide controls — ≤ PER_PAGE campaigns
-  }
-
-  pagination.style.display = 'flex';
-  var currentPage = 1;
-
-  function showPage(page) {
-    currentPage = page;
-    var start = (page - 1) * PER_PAGE;
-    var end = start + PER_PAGE;
-    for (var i = 0; i < allRows.length; i++) {
-      var visible = (i >= start && i < end);
-      allRows[i].style.display = visible ? '' : 'none';
-      // Also show/hide the paired .links-row sibling that follows each data row.
-      var next = allRows[i].nextElementSibling;
-      if (next && next.classList.contains('links-row')) {
-        next.style.display = visible ? '' : 'none';
-      }
-    }
-    pageInfo.textContent = 'Página ' + page + ' de ' + totalPages;
-    prevBtn.disabled = page <= 1;
-    prevBtn.setAttribute('aria-disabled', page <= 1 ? 'true' : 'false');
-    nextBtn.disabled = page >= totalPages;
-    nextBtn.setAttribute('aria-disabled', page >= totalPages ? 'true' : 'false');
-  }
-
-  prevBtn.addEventListener('click', function() { if (currentPage > 1) showPage(currentPage - 1); });
-  nextBtn.addEventListener('click', function() { if (currentPage < totalPages) showPage(currentPage + 1); });
-
-  showPage(1);
-})();
-</script>
+<script>${ENVIOS_PAGINATION_SCRIPT}</script>
 </section>
   </div><!-- /panel-envios -->
 
@@ -1254,41 +1475,7 @@ ${couponTabHtml}
 Open rate calculado sobre <em>delivered</em>; CTOR = cliques únicos ÷ <em>aberturas</em> (opens); bounce, unsub e spam sobre <em>sent</em>. Em cada coluna de métrica, a linha de cima é a taxa e a linha de baixo é o count absoluto. Passe o mouse nos headers pra ver detalhes de cada coluna.<br>
 Em Opens, a taxa à esquerda é o total (com Apple MPP e bots, como na Brevo Web UI); entre parênteses (quando há dado de MPP), a taxa sem Apple MPP (ainda pode incluir outros bots) e, quando disponível, a taxa trackable — aberturas com pixel real (trackableViews ÷ delivered), sinal mais limpo de engajamento real por excluir MPP e outros bots que não disparam pixel. Dados brutos em <code>/api/campaigns</code>.<br>
 Cells em <span class="alert-label">vermelho</span> indicam que a métrica cruzou o threshold de circuit breaker (open <15%, bounce hard ≥2% ou total ≥5%, unsub ≥3%, spam ≥0,3%). <strong>Vermelho sempre significa "ruim"</strong> em toda a página — inclusive na aba Contatos, tabela Cohorts, onde o critério é desvio desfavorável de mais de ${COHORT_DEVIATION_THRESHOLD_PP}pp da média da coluna em vez de circuit breaker (ver nota da própria tabela). Spam (nesta tabela, desde #4970) é o PICO por campanha lido do Google Postmaster Tools v2 — não mais <em>complaints</em> da Brevo, que subconta o spam real em ~120× (#4063/#4972) e por isso nunca colorira aqui antes do #4970. "Aguardando publicação" = campanha recente demais pro Postmaster já ter publicado (~2-3 dias de atraso); "Sem dado atribuível" = campanha antiga sem leitura encontrada — nenhum dos dois é 0% inventado.</p>
-<script>
-/* #2622: progressive enhancement — deep-link (hash<->aba) + aria-selected. Sem JS, o CSS-only puro segue funcionando. */
-(function () {
-  var radios = Array.prototype.slice.call(document.querySelectorAll('.tab-radios'));
-  if (!radios.length) return;
-  var labels = Array.prototype.slice.call(document.querySelectorAll('.tab-label'));
-  function panelOf(radio) {
-    var lbl = document.querySelector('.tab-label[for="' + radio.id + '"]');
-    return lbl ? lbl.getAttribute('aria-controls') : null;
-  }
-  function syncAria() {
-    labels.forEach(function (lbl) {
-      var r = document.getElementById(lbl.getAttribute('for'));
-      lbl.setAttribute('aria-selected', r && r.checked ? 'true' : 'false');
-    });
-  }
-  function applyHash() {
-    var h = (location.hash || '').replace(/^#/, '');
-    if (!h) return;
-    var matched = radios.filter(function (r) { return r.id === h || panelOf(r) === h; })[0];
-    if (matched) matched.checked = true;
-  }
-  radios.forEach(function (r) {
-    r.addEventListener('change', function () {
-      if (!r.checked) return;
-      var pid = panelOf(r);
-      if (pid && history.replaceState) history.replaceState(null, '', '#' + pid);
-      syncAria();
-    });
-  });
-  window.addEventListener('hashchange', function () { applyHash(); syncAria(); });
-  applyHash();
-  syncAria();
-})();
-</script>
+<script>${BREVO_TABS_SCRIPT}</script>
 </body>
 </html>`;
 }
@@ -2662,184 +2849,6 @@ export function renderOpenRateByDaySection(
   ${legendNote}
   ${expectedNote}
   ${tableFallbackNote}
-<script>
-(function() {
-  var svg = document.getElementById('day-openrate-svg');
-  var wrap = svg ? svg.closest('.chart-wrap') : null;
-  var tooltip = document.getElementById('day-openrate-tooltip');
-  var crosshair = svg ? document.getElementById('day-openrate-crosshair') : null;
-  if (!svg || !wrap || !tooltip || !crosshair) return;
-
-  var hitRects = Array.prototype.slice.call(svg.querySelectorAll('.chart-hit-rect'));
-  if (!hitRects.length) return;
-
-  // #5640 B6: mirror aria-live — opcional (não bloqueia o resto do widget
-  // se faltar; degrada pra "sem anúncio de leitor de tela", nunca lança).
-  var live = document.getElementById('day-openrate-live');
-
-  var activeIdx = null;
-  // #5640 B5: sticky — true depois de um clique numa coluna; enquanto
-  // locked, hover (mouseenter/mousemove) deixa de trocar o dia mostrado,
-  // só Esc/clique-fora/clique-na-mesma-coluna soltam.
-  var locked = false;
-
-  // #5640 B3: destaque do ponto ativo — aumenta o raio dos 2 marcadores
-  // (delivered + openRate) do dia sob o ponteiro; decisão de implementação
-  // (a issue deixava em aberto): NÃO reduz a opacidade do resto da série —
-  // preserva a leitura de tendência do gráfico inteiro enquanto o leitor
-  // navega, e evita reabrir a discussão de contraste AA documentada acima.
-  function setMarkerHighlight(idx, active) {
-    var markers = svg.querySelectorAll('.chart-marker[data-day-index="' + idx + '"]');
-    for (var i = 0; i < markers.length; i++) {
-      var m = markers[i];
-      var baseR = parseFloat(m.getAttribute('data-r')) || 3;
-      m.setAttribute('r', String(active ? baseR + 3 : baseR));
-    }
-  }
-
-  function buildTooltipHtml(rect) {
-    var dayLabel = rect.getAttribute('data-daylabel') || '';
-    var html = '<strong>' + dayLabel + '</strong>';
-    if (rect.getAttribute('data-hasdata') !== '1') {
-      html += 'Sem envio neste dia.';
-      return html;
-    }
-    var count = rect.getAttribute('data-count') || '0';
-    var delivered = Number(rect.getAttribute('data-delivered') || 0);
-    var opens = Number(rect.getAttribute('data-opens') || 0);
-    var openRate = rect.getAttribute('data-openrate') || '0';
-    html += count + (count === '1' ? ' campanha' : ' campanhas')
-      + ' · Delivered ' + delivered.toLocaleString('pt-BR')
-      + ' · Opens ' + opens.toLocaleString('pt-BR')
-      + ' · Open rate ' + openRate + '%';
-    // Valor da linha tracejada + gap real-esperado: sem isto o leitor só
-    // consegue estimar a distância entre as duas curvas a olho, e leitor de
-    // tela (que espelha este texto) não a percebe de jeito nenhum.
-    var expectedAttr = rect.getAttribute('data-expected');
-    if (expectedAttr !== null) {
-      var gap = Number(openRate) - Number(expectedAttr);
-      html += ' · Esperado ' + expectedAttr + '%'
-        + ' (' + (gap >= 0 ? '+' : '') + gap.toFixed(1) + ' p.p.)';
-    }
-    if (rect.getAttribute('data-smallsample') === '1') {
-      html += '<small>Amostra pequena — menos de 2 campanhas enviadas neste dia.</small>';
-    }
-    if (rect.getAttribute('data-immature') === '1') {
-      html += '<small>Dia ainda dentro da janela de maturação (menos de 48h) — o open rate pode subir.</small>';
-    }
-    return html;
-  }
-
-  // #5640 B4: flip de posição perto das bordas — nunca deixa o tooltip
-  // escapar do card (clamp horizontal contra a largura de .chart-wrap) nem
-  // cobrir o ponto que descreve (por default fica ACIMA da coluna inteira;
-  // se não houver espaço no topo do card, desce pra ABAIXO da coluna).
-  function positionTooltip(rect) {
-    var wrapRect = wrap.getBoundingClientRect();
-    var rectBox = rect.getBoundingClientRect();
-    var centerX = rectBox.left + rectBox.width / 2 - wrapRect.left;
-    var tw = tooltip.offsetWidth;
-    var th = tooltip.offsetHeight;
-    var left = centerX - tw / 2;
-    var maxLeft = wrap.clientWidth - tw - 4;
-    if (left < 4) left = 4;
-    if (left > maxLeft) left = Math.max(4, maxLeft);
-    var top = rectBox.top - wrapRect.top - th - 10;
-    if (top < 4) top = rectBox.bottom - wrapRect.top + 10;
-    tooltip.style.left = left + 'px';
-    tooltip.style.top = top + 'px';
-  }
-
-  function activate(idx) {
-    if (activeIdx === idx) return;
-    if (activeIdx !== null) setMarkerHighlight(activeIdx, false);
-    activeIdx = idx;
-    setMarkerHighlight(idx, true);
-    var rect = hitRects[idx];
-    var x = rect.getAttribute('data-x');
-    crosshair.setAttribute('x1', x);
-    crosshair.setAttribute('x2', x);
-    crosshair.style.opacity = '1';
-    tooltip.innerHTML = buildTooltipHtml(rect);
-    tooltip.classList.add('is-visible');
-    positionTooltip(rect);
-    // #5640 B6: mirror aria-live — MESMA frase que o tooltip de mouse
-    // mostra, lida do próprio DOM (.textContent depois do innerHTML
-    // acima) em vez de reimplementar a formatação de buildTooltipHtml.
-    if (live) live.textContent = tooltip.textContent;
-  }
-
-  function deactivate() {
-    if (activeIdx !== null) setMarkerHighlight(activeIdx, false);
-    activeIdx = null;
-    crosshair.style.opacity = '0';
-    tooltip.classList.remove('is-visible');
-    if (live) live.textContent = '';
-  }
-
-  // #5640 B5: sticky — clique numa coluna fixa; clique na mesma coluna,
-  // Esc ou clique fora do card soltam.
-  function lock(idx) {
-    locked = true;
-    activate(idx);
-  }
-  function unlock() {
-    locked = false;
-  }
-
-  hitRects.forEach(function(rect, idx) {
-    rect.addEventListener('mouseenter', function() { if (!locked) activate(idx); });
-    rect.addEventListener('mousemove', function() { if (!locked) activate(idx); });
-    rect.addEventListener('click', function(e) {
-      e.stopPropagation();
-      if (locked && activeIdx === idx) {
-        unlock();
-        deactivate();
-      } else {
-        lock(idx);
-      }
-    });
-  });
-  svg.addEventListener('mouseleave', function() { if (!locked) deactivate(); });
-  svg.addEventListener('blur', function() { if (!locked) deactivate(); });
-
-  document.addEventListener('click', function(e) {
-    if (!locked) return;
-    if (wrap.contains(e.target)) return;
-    unlock();
-    deactivate();
-  });
-  document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape' && locked) {
-      unlock();
-      deactivate();
-    }
-  });
-
-  // #5640 B6: teclado — ←/→ andam dia a dia, Home/End vão pras pontas, Esc
-  // sai do modo de navegação (some o tooltip/crosshair, mantém o foco no
-  // svg pra retomar com uma seta). keyboardIdx guarda a última posição
-  // navegada mesmo depois de Esc, pra retomar de onde parou.
-  var keyboardIdx = 0;
-  svg.addEventListener('keydown', function(e) {
-    var key = e.key;
-    if (key !== 'ArrowRight' && key !== 'ArrowLeft' && key !== 'Home' && key !== 'End' && key !== 'Escape') return;
-    e.preventDefault();
-    if (key === 'Escape') {
-      unlock();
-      deactivate();
-      return;
-    }
-    var base = activeIdx !== null ? activeIdx : keyboardIdx;
-    var next = base;
-    if (key === 'ArrowRight') next = Math.min(base + 1, hitRects.length - 1);
-    else if (key === 'ArrowLeft') next = Math.max(base - 1, 0);
-    else if (key === 'Home') next = 0;
-    else if (key === 'End') next = hitRects.length - 1;
-    keyboardIdx = next;
-    activate(next);
-  });
-})();
-</script>
+<script>${DAY_OPENRATE_CHART_SCRIPT}</script>
 </section>`;
 }

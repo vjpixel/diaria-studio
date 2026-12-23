@@ -213,9 +213,18 @@ async function runUnlocked(options: RunOptions): Promise<void> {
 
   const kvConfig = resolveVotoTemaKvConfig();
 
-  if (!dryRun) {
-    const already = await readBallotFromKv(ciclo, kvConfig).catch(() => null);
-    if (already && !force) {
+  // #16428: erro na leitura NÃO é "não há cédula". Com --force a leitura não decide nada.
+  if (!dryRun && !force) {
+    let already: BallotTema | null;
+    try {
+      already = await readBallotFromKv(ciclo, kvConfig);
+    } catch (e) {
+      throw new VotoTemaGuardError(
+        `não consegui ler a cédula do ciclo ${ciclo} no KV (${(e as Error).message}). Nada foi gravado. ` +
+          "Confira a rede/credenciais Cloudflare e rode de novo; --force só se a intenção for reabrir a votação.",
+      );
+    }
+    if (already) {
       throw new VotoTemaGuardError(
         `já existe uma cédula gravada para o ciclo ${ciclo} — recusando sobrescrever. Use --force se for ` +
           "intencional (recalcula tokens de TODOS os eleitores, invalidando links já enviados).",

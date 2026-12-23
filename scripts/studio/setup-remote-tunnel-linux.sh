@@ -19,7 +19,8 @@
 #      não é automatizável).
 #   3. Cria (ou reusa) o tunnel nomeado.
 #   4. Gera ~/.cloudflared/config.yml com o ingress.
-#   5. Roteia o DNS do hostname (se --hostname foi passado).
+#   5. Roteia o DNS do hostname (se --hostname E --access-confirmed foram
+#      passados: o DNS só é criado depois de o Access já existir, #16367).
 #   6. Gera um token de conector (`cloudflared tunnel token`) e grava em
 #      ~/.cloudflared/token (chmod 600) -- NUNCA no repo, NUNCA na linha de
 #      comando do systemd (achado ao vivo #4808: --token expõe o segredo em
@@ -39,7 +40,7 @@
 # contra o PRÓPRIO conector, contradizendo a idempotência prometida acima).
 #
 # Uso:
-#   ./scripts/studio/setup-remote-tunnel-linux.sh --hostname studio.diar.ia.br [--port 4174] [--dry-run]
+#   ./scripts/studio/setup-remote-tunnel-linux.sh --hostname studio.diar.ia.br [--access-confirmed] [--port 4174] [--dry-run]
 #   ./scripts/studio/setup-remote-tunnel-linux.sh --unregister   # remove o service (não desfaz o tunnel/DNS)
 set -euo pipefail
 
@@ -49,6 +50,7 @@ PORT=4174
 DRY_RUN=0
 UNREGISTER=0
 FORCE=0
+ACCESS_CONFIRMED=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -58,6 +60,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1; shift ;;
     --unregister) UNREGISTER=1; shift ;;
     --force) FORCE=1; shift ;;
+    --access-confirmed) ACCESS_CONFIRMED=1; shift ;;
     *) echo "Argumento desconhecido: $1" >&2; exit 1 ;;
   esac
 done
@@ -120,10 +123,10 @@ if [ "$DRY_RUN" = "1" ]; then
   echo "[--dry-run] Pararia aqui a verificação de pré-requisitos. Próximos passos (não executados):"
   echo "  3. $CLOUDFLARED_BIN tunnel create $TUNNEL_NAME (ou reusar, se já existir)"
   echo "  4. gerar $CONFIG_PATH (ingress -> http://127.0.0.1:$PORT)"
-  if [ -n "$HOSTNAME_ARG" ]; then
+  if [ -n "$HOSTNAME_ARG" ] && [ "$ACCESS_CONFIRMED" = "1" ]; then
     echo "  5. $CLOUDFLARED_BIN tunnel route dns $TUNNEL_NAME $HOSTNAME_ARG"
   else
-    echo "  5. (pulado — sem --hostname) $CLOUDFLARED_BIN tunnel route dns $TUNNEL_NAME <hostname>"
+    echo "  5. (pulado — falta --hostname ou --access-confirmed) $CLOUDFLARED_BIN tunnel route dns $TUNNEL_NAME <hostname>"
   fi
   echo "  6. gerar token de conector em $TOKEN_PATH (chmod 600)"
   echo "  7. registrar service '$UNIT_FILE' (systemd --user, Restart=always)"
@@ -192,6 +195,11 @@ step "5/7 — DNS"
 if [ -z "$HOSTNAME_ARG" ]; then
   echo "Nenhum --hostname informado — pulando o roteamento DNS."
   echo "Rode de novo com --hostname studio.diar.ia.br pra completar."
+elif [ "$ACCESS_CONFIRMED" != "1" ]; then
+  echo "DNS NÃO criado: primeiro crie a Access Application para $HOSTNAME_ARG no painel"
+  echo "Cloudflare (docs/studio-ui-remote-setup.md, passo 4) e rode de novo com"
+  echo "--access-confirmed. Um hostname publicado sem Access fica aberto à internet."
+  echo "(Hostname que já tem o DNS criado não é afetado.)"
 else
   echo "Roteando $HOSTNAME_ARG -> tunnel $TUNNEL_NAME..."
   if ! "$CLOUDFLARED_BIN" tunnel route dns "$TUNNEL_NAME" "$HOSTNAME_ARG" 2>&1; then
@@ -239,9 +247,9 @@ echo "Iniciar agora (requer diaria-studio-server.service já ativo -- ver"
 echo "setup-studio-service-linux.sh):"
 echo "  systemctl --user start diaria-studio-tunnel.service"
 echo ""
-echo "PRÓXIMO PASSO (fora deste script, no painel Cloudflare):"
-echo "  Configurar o Cloudflare Access na frente do hostname -- ver docs/studio-ui-remote-setup.md."
-echo "  Sem isso, o hostname fica exposto (mesmo atrás do tunnel) -- Access é o que exige login."
+echo "Cloudflare Access: o DNS só é criado com --access-confirmed (passo 5) --"
+echo "  ver docs/studio-ui-remote-setup.md. Hostname diferente de studio.diar.ia.br"
+echo "  também precisa de STUDIO_REMOTE_URL no .env, senão o Studio responde 403."
 echo ""
 echo "Depois de configurar o Access, valide com:"
 echo "  npx tsx scripts/studio/verify-remote-tunnel.ts --url https://${HOSTNAME_ARG:-'<hostname>'}"

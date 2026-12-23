@@ -133,7 +133,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
-import { canonicalizeGmail } from "./lib/canonicalize-gmail.ts";
+import { canonicalizeGmail, parseFromAddress } from "./lib/canonicalize-gmail.ts";
 import { formatCapturedLintReport, lintCapturedReplies } from "./lib/captured-replies-lint.ts";
 import {
   CAMPAIGN_REPLY_TO_ADDRESSES,
@@ -188,6 +188,8 @@ export interface CapturedReply {
    * substância — ver docstring do módulo. Ausente no input; preenchido por
    * `filterSubscriberReplies`. */
   trivial?: boolean;
+  /** #16426: header `From` ambíguo — sem rascunho nem ação automática, o editor confere. */
+  senderUntrusted?: boolean;
   /** #15197: tamanho do `body` CAPTURADO quando a saída de
    * `filterSubscriberReplies` o encurtou (citação/assinatura cortadas ou
    * teto `REPLY_BODY_OUTPUT_MAX_CHARS`). Ausente quando o corpo saiu inteiro. */
@@ -272,8 +274,7 @@ const REPLY_PREFIX_RE = /^\s*re(s)?\s*(\[\d+\])?\s*:/i;
 
 /** Extrai só o email do header From (`"Nome" <email>` → `email`). */
 export function extractEmail(from: string): string {
-  const m = from.match(/<([^>]+)>/);
-  return (m ? m[1] : from).trim().toLowerCase();
+  return parseFromAddress(from).address.toLowerCase(); // #16426: leitor único
 }
 
 /**
@@ -325,6 +326,8 @@ function senderSubjectExclusion(msg: { subject?: string; from?: string }): Exclu
   if (!REPLY_PREFIX_RE.test(subject)) return "subject_not_reply";
   const email = extractEmail(msg.from ?? "");
   if (!email) return "sender_missing";
+  // #16426: remetente ambíguo nunca é descartado pelo endereço — vai pra revisão.
+  if (parseFromAddress(msg.from ?? "").untrusted) return null;
   if (AUTOMATED_FROM_RE.test(email)) return "sender_automated";
   if (isEditorAddress(email)) return "sender_editor";
   return null;
@@ -592,6 +595,7 @@ function toClariceNewsReply(t: CapturedReply): ClariceNewsReply {
     subject: t.subject ?? "",
     date: t.date ?? "",
     body: t.body ?? "",
+    from_untrusted: parseFromAddress(t.from ?? "").untrusted,
   });
   return {
     ...base,
@@ -1161,6 +1165,7 @@ export function filterSubscriberReplies(
         ...t,
         ...(t.body === undefined ? {} : compactReplyBody(t.body)),
         trivial: isTrivialReply(stripQuotedAndSignature(t.body)),
+        ...(parseFromAddress(t.from ?? "").untrusted ? { senderUntrusted: true } : {}),
       };
     });
   return {
@@ -1216,6 +1221,8 @@ export interface RepliesDraftPartition {
   alreadyReplied: CapturedReply[];
   /** #15130: thread com rascunho não enviado (de uma passada anterior). */
   pendingDraft: CapturedReply[];
+  /** #16426: remetente não confiável — revisão humana. */
+  needsReview: CapturedReply[];
 }
 
 /**
@@ -1230,9 +1237,10 @@ export interface RepliesDraftPartition {
  * passada seguinte, pela mesma exceção, criaria outro.
  */
 export function partitionRepliesForDrafting(replies: readonly CapturedReply[]): RepliesDraftPartition {
-  const out: RepliesDraftPartition = { draftable: [], trivial: [], alreadyReplied: [], pendingDraft: [] };
+  const out: RepliesDraftPartition = { draftable: [], trivial: [], alreadyReplied: [], pendingDraft: [], needsReview: [] };
   for (const r of replies) {
-    if (r.hasPendingDraft) out.pendingDraft.push(r);
+    if (r.senderUntrusted) out.needsReview.push(r);
+    else if (r.hasPendingDraft) out.pendingDraft.push(r);
     else if (r.trivial) out.trivial.push(r);
     else if (r.alreadyRepliedByEditor) out.alreadyReplied.push(r);
     else out.draftable.push(r);
@@ -1605,6 +1613,13 @@ async function main(): Promise<void> {
     );
     for (const r of draftable) {
       console.error(`  ${r.from} — "${(r.subject ?? "").slice(0, 60)}"`);
+    }
+    // #16426: nunca some nem vira rascunho sozinho.
+    if (partition.needsReview.length > 0) {
+      console.error(
+        `  ⚠️ ${partition.needsReview.length} resposta(s) com remetente não confiável — conferir no Gmail (pode conter pedido de saída): ` +
+          partition.needsReview.map((r) => `${r.from} — "${(r.subject ?? "").slice(0, 60)}"`).join("; "),
+      );
     }
     // #4095: reply trivial (só saudação/agradecimento/emoji, sem substância)
     // aparece agregada numa linha — não gera rascunho, mas não some em

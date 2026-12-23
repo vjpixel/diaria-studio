@@ -155,7 +155,7 @@ describe("GET /apoios + /api/apoios + CRUD (#3602)", () => {
     // nunca só o GET — era a confusão original: "Atualizar" parecia buscar
     // e-mails novos mas só relia o snapshot.
     assert.match(js, /refreshBtn\.addEventListener\("click", \(\) => refreshApoios\(\)\)/);
-    assert.ok(js.includes('fetch("/api/apoios/refresh", { method: "POST" })'), "refreshApoios deve chamar o POST");
+    assert.ok(js.includes('studioFetch("/api/apoios/refresh", { method: "POST" })'), "refreshApoios deve chamar o POST");
     assert.ok(!js.includes("refreshStatusBtn"), "nenhuma referência ao botão antigo deve sobrar no JS");
     // Feedback de progresso: botão desabilitado + rótulo trocado enquanto roda.
     assert.ok(js.includes('el.refreshBtn.textContent = "Atualizando…"'), "o botão deve indicar progresso");

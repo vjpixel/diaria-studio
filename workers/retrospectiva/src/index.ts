@@ -96,8 +96,8 @@ import {
 } from "../../../scripts/lib/shared/retrospectiva-path.ts"; // #7658
 import { renderCuradoriaRobotsTxt } from "../../../scripts/lib/shared/robots-txt.ts"; // #4777
 import { resolveWorkersDevRedirect } from "../../../scripts/lib/shared/workers-dev-redirect.ts"; // #5104
-import { verifySubscriberViaKitByEmail } from "../../../scripts/lib/shared/subscriber-verify.ts"; // #6048
-import { checkKvRateLimit, clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts"; // #4052
+import { sha256Hex, verifySubscriberViaKitByEmail } from "../../../scripts/lib/shared/subscriber-verify.ts"; // #6048
+import { checkKvDistinctRateLimit, checkKvRateLimit, clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts"; // #4052, #16373
 import {
   deriveDescription,
   extractMetaDescription,
@@ -144,7 +144,8 @@ export interface Env {
   ALLOWLIST?: KVNamespace;
   /** Rate-limit do gate por IP. Opcional — ausência nunca bloqueia a request,
    *  só desliga o rate-limit (fail-open no MECANISMO de defesa, nunca no
-   *  conteúdo servido — os gates continuam fail-closed). */
+   *  conteúdo servido — os gates continuam fail-closed). Exceção (#16373):
+   *  no `?email=` dos gates de APOIO, erro do KV presente responde 429. */
   RATE_LIMIT?: KVNamespace;
   KIT_API_KEY?: string;
   /** #14576: `"true"` mantém o `?email=` antigo aceito nos gates de APOIO
@@ -264,6 +265,37 @@ function robotsResponse(): Response {
  *  Kit (`?email=` presente num path de gate de cadastro). */
 export const GATE_RATE_LIMIT = 8;
 export const GATE_RATE_WINDOW_SEC = 3600; // 1h
+
+/**
+ * #16373: limite por IP dos gates de APOIO quando a identidade vem do
+ * `?email=`, com a mesma chave nos três handlers. Conta e-mails DIFERENTES
+ * (recarregar ou baixar o PDF do mesmo link não consome), guardados como hash.
+ * O caminho por token nunca passa aqui. Erro do KV fecha (o link com token
+ * segue abrindo); sem o binding, segue a política de `RATE_LIMIT` no `Env`.
+ */
+async function apoioEmailLimited(request: Request, env: Env, identity: ApoioIdentity): Promise<boolean> {
+  if (identity.via !== "email" || !env.RATE_LIMIT) return false;
+  const ip = clientIpFromRequest(request);
+  if (!ip) return false;
+  try {
+    const member = (await sha256Hex(identity.email)).slice(0, 16);
+    const rl = await checkKvDistinctRateLimit(
+      env.RATE_LIMIT,
+      `rl:retrospectiva-apoio-email:${ip}`,
+      member,
+      GATE_RATE_LIMIT,
+      GATE_RATE_WINDOW_SEC,
+    );
+    return !rl.allowed;
+  } catch (e) {
+    console.error(`[retrospectiva] rate limit do ?email= indisponível: ${e instanceof Error ? e.message : e}`);
+    return true;
+  }
+}
+
+function apoioLimitedResponse(canonical: string): Response {
+  return htmlResponse(anual.renderRateLimited(canonical), 429);
+}
 
 /** Lê o HTML completo da edição. `null` se ausente ou erro de leitura. */
 export async function loadArticle(env: Env, path: string): Promise<string | null> {
@@ -450,6 +482,7 @@ async function handleApoio(request: Request, env: Env, classified: Retrospectiva
     return apoioTeaserResponse(env, path, canonical);
   }
   if (querEntrar) return entrada();
+  if (await apoioEmailLimited(request, env, identity)) return apoioLimitedResponse(canonical);
 
   // Allowlist fail-closed: ausente/corrompida/binding não configurado → `null`
   // → NINGUÉM passa. Nunca serve a edição paga por erro de leitura.
@@ -494,6 +527,9 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
 
   if (!normalized || url.searchParams.has("entrar")) {
     return htmlResponse(acceptsEmailParam(env) ? manual.renderManualEmailForm(aamm) : manual.renderManualUseEmailLink(aamm));
+  }
+  if (await apoioEmailLimited(request, env, identity)) {
+    return apoioLimitedResponse(`${RETROSPECTIVA_HOST}${url.pathname}`);
   }
 
   let raw: string | null = null;
@@ -580,12 +616,17 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
  * Atualiza AI e Claude em Dia (#16298): mesmo gate de apoio, fail-closed, com a
  * allowlist do produto. Edição só vem do KV; sem trecho público.
  */
-async function handleSemanal(url: URL, env: Env, produto: SemanalProduto): Promise<Response> {
+async function handleSemanal(request: Request, env: Env, produto: SemanalProduto): Promise<Response> {
+  const url = new URL(request.url);
   const data = semanalDataDoPath(url.pathname);
   if (!data) return htmlResponse(semanal.renderSemanalNaoEncontrada(produto), 404);
-  const { email } = await resolveApoioIdentity(url, env);
+  const identity = await resolveApoioIdentity(url, env);
+  const { email } = identity;
   if (!email || url.searchParams.has("entrar")) {
     return htmlResponse(semanal.renderSemanalEntrada(produto, data, acceptsEmailParam(env)));
+  }
+  if (await apoioEmailLimited(request, env, identity)) {
+    return apoioLimitedResponse(`${RETROSPECTIVA_HOST}${url.pathname}`);
   }
   const { allowlistKey } = SEMANAIS[produto];
   let allowlist: string[] | null = null;
@@ -641,7 +682,7 @@ export async function handleGet(request: Request, env: Env, fetchImpl: typeof fe
 
   // #16298: idem para os semanais do apoio.
   const semanalProduto = semanalProdutoDoPath(url.pathname);
-  if (semanalProduto) return handleSemanal(url, env, semanalProduto);
+  if (semanalProduto) return handleSemanal(request, env, semanalProduto);
 
   const classified = classifyRetrospectivaPath(url.pathname);
 
@@ -659,33 +700,40 @@ export async function handleGet(request: Request, env: Env, fetchImpl: typeof fe
 }
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+import { hardenIdentityResponse, logRequestWithoutIdentity } from "../../../scripts/lib/shared/identity-request.ts";
 export default withPageUsage("retrospectiva", {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-
-    // Hosts legados: 301 pro path novo, preservando a query (UTM). Antes de
-    // qualquer outra coisa — inclusive de `/robots.txt`, que no host antigo
-    // deve apontar pro canônico.
-    if (url.host === LEGACY_ANUAL_HOST || url.host === LEGACY_MENSAL_HOST) {
-      const novo = legacyRedirectPath(url.host, url.pathname, url.search);
-      return Response.redirect(`${RETROSPECTIVA_HOST}${novo ?? "/"}`, 301);
-    }
-
-    const redirect = resolveWorkersDevRedirect(request.url, new URL(RETROSPECTIVA_HOST).host, request.method);
-    if (redirect.shouldRedirect) {
-      return Response.redirect(redirect.location, redirect.status);
-    }
-
-    if (request.method !== "GET") {
-      return new Response(
-        JSON.stringify({ error: "method not allowed", allowed: ["GET"] }),
-        { status: 405, headers: { "Content-Type": "application/json" } },
-      );
-    }
-    if (url.pathname === "/sitemap.xml") return sitemapResponse();
-    if (url.pathname === "/robots.txt") return robotsResponse();
-    return handleGet(request, env);
+    // #16371: no lugar do log de invocação, desligado no wrangler.toml.
+    logRequestWithoutIdentity("retrospectiva_request", request);
+    return hardenIdentityResponse(request, await routeRequest(request, env), [APOIO_GATE_TOKEN_QUERY_PARAM]);
   },
 });
+
+async function routeRequest(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+
+  // Hosts legados: 301 pro path novo, preservando a query (UTM). Antes de
+  // qualquer outra coisa — inclusive de `/robots.txt`, que no host antigo
+  // deve apontar pro canônico.
+  if (url.host === LEGACY_ANUAL_HOST || url.host === LEGACY_MENSAL_HOST) {
+    const novo = legacyRedirectPath(url.host, url.pathname, url.search);
+    return Response.redirect(`${RETROSPECTIVA_HOST}${novo ?? "/"}`, 301);
+  }
+
+  const redirect = resolveWorkersDevRedirect(request.url, new URL(RETROSPECTIVA_HOST).host, request.method);
+  if (redirect.shouldRedirect) {
+    return Response.redirect(redirect.location, redirect.status);
+  }
+
+  if (request.method !== "GET") {
+    return new Response(
+      JSON.stringify({ error: "method not allowed", allowed: ["GET"] }),
+      { status: 405, headers: { "Content-Type": "application/json" } },
+    );
+  }
+  if (url.pathname === "/sitemap.xml") return sitemapResponse();
+  if (url.pathname === "/robots.txt") return robotsResponse();
+  return handleGet(request, env);
+}
 
 export { normalizeEmail };

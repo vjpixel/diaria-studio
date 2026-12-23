@@ -39,6 +39,7 @@
  * (`test/lib-boundary.test.ts`, #5899); `ContactWithStatus` e `MonthSnapshot`
  * do painel satisfazem os dois.
  */
+import { maskForLog } from "./shared/email-mask.ts";
 import { type ApoioNivel, isApoioNivel } from "./shared/apoio-nivel-types.ts";
 import { previousMonthKey } from "./apoio-month-key.ts";
 import { findEmailMatchCandidates, type EmailMatchCandidate } from "./apoio-email-heuristics.ts";
@@ -415,7 +416,7 @@ export function evaluateBlastRadiusGuard(
 
 /** Relatório do diff, comum ao dry-run e ao `--push` de `sync-apoio-nivel-kit.ts`. */
 export function logDiff(diff: ApoioTagDiffResult, removalsBlocked: boolean, logPrefix = DEFAULT_LOG_PREFIX): void {
-  const log = (msg: string) => process.stderr.write(`${logPrefix} ${msg}\n`);
+  const log = (msg: string) => process.stderr.write(`${logPrefix} ${maskForLog(msg)}\n`);
 
   log(`${diff.toApply.length} adição(ões)/troca(s) de nível:`);
   for (const e of diff.toApply) {
@@ -469,7 +470,7 @@ export function logDiff(diff: ApoioTagDiffResult, removalsBlocked: boolean, logP
 }
 
 export function logBlastRadiusGuard(guard: BlastRadiusGuardResult, logPrefix = DEFAULT_LOG_PREFIX): void {
-  const log = (msg: string) => process.stderr.write(`${logPrefix} ${msg}\n`);
+  const log = (msg: string) => process.stderr.write(`${logPrefix} ${maskForLog(msg)}\n`);
   const pct = (guard.ratio * 100).toFixed(1);
   log(
     `guard de blast radius: ${guard.removalCount} remoção(ões) de ${guard.currentWithLevelCount} ` +

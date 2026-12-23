@@ -35,7 +35,7 @@
  * feed não espera nem precisa do arquivo histórico inteiro; isso já é
  * coberto pela página HTML da raiz e por `/sitemap.xml`.
  */
-import type { SitemapEntry } from "../../../scripts/lib/fetch-sitemap.ts";
+import type { SitemapEntry } from "../../../scripts/lib/sitemap-parse.ts";
 import { resolveEditions, esc, PAGE_URL, FEED_URL, type TitlesCacheMap } from "./render-archive.ts";
 
 export { FEED_URL };

@@ -1078,7 +1078,7 @@ async function runContinue(deps: Stage0RunDeps, opts: Stage0RunOptions, report: 
   if (maintainResult.code !== 0) {
     const reason =
       maintainResult.code === 2
-        ? "maintain-valid-editions read_failed=true — KV virgem ou wrangler offline"
+        ? "maintain-valid-editions read_failed=true — leitura de valid_editions falhou ou valor ilegível"
         : `maintain-valid-editions falhou inesperadamente (exit ${maintainResult.code})`;
     const action = `rode \`npx tsx scripts/add-valid-edition.ts --edition ${opts.edition}\` pra popular o set e retentar`;
     const banner = deps.exec("scripts/render-halt-banner.ts", ["--stage", "0 — Preflight", "--reason", reason, "--action", action]);

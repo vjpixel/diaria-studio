@@ -31,6 +31,7 @@
  *   npx tsx scripts/sync-apoio-especial-tag-kit.ts --push
  *   npx tsx scripts/sync-apoio-especial-tag-kit.ts --push --force-blast-radius
  */
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -89,7 +90,7 @@ if (isMainModule(import.meta.url)) {
     // Guard (config malformada/ausente) sai com 2, como todo o resto do canal;
     // erro real sai com 1.
     const guard = e instanceof ArtigoEspecialKitGuardError;
-    process.stderr.write(`${LOG_PREFIX} ${guard ? "ERRO" : "erro fatal"}: ${(e as Error).message}\n`);
+    process.stderr.write(maskForLog(`${LOG_PREFIX} ${guard ? "ERRO" : "erro fatal"}: ${(e as Error).message}\n`));
     process.exit(guard ? 2 : 1);
   });
 }

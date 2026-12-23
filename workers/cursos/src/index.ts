@@ -38,6 +38,7 @@
  * KV: `CURSOS_SUBSCRIBERS` — populado por `scripts/sync-cursos-subscribers-kv.ts`
  * (chave `subscriber:{sha256(email)}`, ver `lib/shared/subscriber-verify.ts`).
  */
+import { clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts"; // #16373
 import { CURSOS_FULL_HTML } from "./courses-full.generated.ts";
 import { renderGatePage } from "./gate-page.ts";
 import { checkGateRateLimit, checkGateSubscriber, shouldRecheckEmailVerification } from "./gate.ts";
@@ -198,6 +199,19 @@ function html(body: string, extraHeaders: Record<string, string> = {}): Response
  * promete cobertura e não entrega (travado por `test/cursos-worker-first.test.ts`). */
 export const GATED_INDEX_PATHS = ["/", "/index.html"];
 
+/** #16373: limite por IP do `?email=` em `/`. Fecha em erro do KV, sem
+ * derrubar o caminho do cookie de quem já tem sessão. */
+async function emailParamAllowed(request: Request, env: Env): Promise<boolean> {
+  try {
+    const rl = await checkGateRateLimit(env.CURSOS_SUBSCRIBERS, clientIpFromRequest(request));
+    if (!rl.allowed) console.warn("[cursos] ?email= acima do limite por IP — servindo teaser");
+    return rl.allowed;
+  } catch (err) {
+    console.error("[cursos] rate limit do ?email= indisponível — servindo teaser:", err);
+    return false;
+  }
+}
+
 /** Handler do index — resolve qual variante servir. Path A (`?email=`) tem
  * prioridade sobre o cookie (a newsletter é a fonte de verdade mais fresca);
  * cookie é o fallback pra navegação subsequente na mesma sessão.
@@ -280,7 +294,9 @@ async function handleIndex(request: Request, env: Env): Promise<Response> {
     // teaser caso contrário) — nunca um throw, nunca resposta diferente.
     if (canIssueSession && emailParam && isValidEmailFormat(emailParam)) {
       const shouldRecheck = await shouldRecheckEmailVerification(env.CURSOS_SUBSCRIBERS, emailParam);
-      if (shouldRecheck) {
+      // #16373: mesmo balde por IP do `/gate/verify`. Estourado (ou KV com
+      // erro), não consulta nem emite sessão: segue para o cookie e o teaser.
+      if (shouldRecheck && (await emailParamAllowed(request, env))) {
         const outcome = await checkGateSubscriber(env, emailParam);
         if (outcome.status === "active") {
           // #4320: contraparte do log de "não confirmado" logo abaixo — sem
@@ -459,69 +475,75 @@ async function handleGateVerify(request: Request, env: Env): Promise<Response> {
 }
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+import { hardenIdentityResponse } from "../../../scripts/lib/shared/identity-request.ts";
 export default withPageUsage("cursos", {
   // #5504 hotfix: `ctx` (ExecutionContext) OPCIONAL — 3º parâmetro padrão do
   // runtime Workers, threadeado até `handleGateSubscribe` pra habilitar
   // `ctx.waitUntil()` no disparo CAPI sem atrasar a resposta ao usuário.
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
-    // #5097 item D: fecha o host genérico `cursos.diaria.workers.dev` —
-    // confirmado ao vivo (#5097) servindo 200 com o conteúdo INTEIRO em
-    // paralelo ao host canônico. Redirect ANTES de qualquer outra lógica
-    // (gate, cookie, CORS) — nenhuma delas deveria rodar quando a resposta
-    // certa é só redirecionar. #5104: método explícito — `POST /gate/verify`/
-    // `/gate/subscribe`/`/gate/logout` precisam de 308 (preserva corpo no
-    // retry do cliente), não 301 (vira GET sem corpo por spec HTTP).
-    const redirect = resolveWorkersDevRedirect(request.url, new URL(DIARIA_CURSOS_URL).host, request.method);
-    if (redirect.shouldRedirect) {
-      return Response.redirect(redirect.location, redirect.status);
-    }
-
-    const url = new URL(request.url);
-    const runtimeEnv: Env = { ...env, _requestOrigin: request.headers.get("Origin") };
-
-    // #4558 Parte C: log estruturado (Workers Logs) quando o Referer aponta
-    // pra um dos 4 assistentes de IA — complemento barato ao monitor de
-    // citação (scripts/geo-citation-monitor.ts). Nunca bloqueia a resposta.
-    try {
-      const aiHost = matchAiReferrerHost(request.headers.get("Referer"));
-      if (aiHost) logAiReferrerHit("cursos", aiHost, url.pathname);
-    } catch {
-      // logging nunca derruba a página.
-    }
-
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders(runtimeEnv) });
-    }
-
-    // #5703: arquivo de chave do IndexNow — mesmo padrão de
-    // `workers/arquivo/src/index.ts` (#4909 item 2). Só casa quando
-    // `env.INDEXNOW_KEY` está configurada; ausente, este `if` nunca é
-    // verdadeiro e o path cai no fallback normal (`env.ASSETS.fetch`),
-    // idêntico ao comportamento anterior a esta rota existir.
-    const indexNowKey = matchIndexNowKeyPath(url.pathname, env.INDEXNOW_KEY);
-    if (indexNowKey) {
-      return new Response(indexNowKey, {
-        status: 200,
-        headers: { "Content-Type": "text/plain;charset=utf-8", "Cache-Control": "public, max-age=3600" },
-      });
-    }
-
-    if (GATED_INDEX_PATHS.includes(url.pathname) && request.method === "GET") {
-      return applyEventHighlightExpiry(await handleIndex(request, runtimeEnv), Date.now());
-    }
-    if (url.pathname === "/gate" && request.method === "GET") {
-      return html(renderGatePage());
-    }
-    if (url.pathname === "/gate/verify" && request.method === "POST") {
-      return handleGateVerify(request, runtimeEnv);
-    }
-    if (url.pathname === "/gate/subscribe" && request.method === "POST") {
-      return handleGateSubscribe(request, runtimeEnv, {}, ctx);
-    }
-    if (url.pathname === "/gate/logout" && request.method === "POST") {
-      return json({ ok: true }, 200, runtimeEnv, { "Set-Cookie": clearSessionCookieHeader() });
-    }
-
-    return env.ASSETS.fetch(request);
+    // #16371: resposta a URL com e-mail sai sem GTM e sem Referer.
+    return hardenIdentityResponse(request, await routeRequest(request, env, ctx));
   },
 });
+
+async function routeRequest(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+  // #5097 item D: fecha o host genérico `cursos.diaria.workers.dev` —
+  // confirmado ao vivo (#5097) servindo 200 com o conteúdo INTEIRO em
+  // paralelo ao host canônico. Redirect ANTES de qualquer outra lógica
+  // (gate, cookie, CORS) — nenhuma delas deveria rodar quando a resposta
+  // certa é só redirecionar. #5104: método explícito — `POST /gate/verify`/
+  // `/gate/subscribe`/`/gate/logout` precisam de 308 (preserva corpo no
+  // retry do cliente), não 301 (vira GET sem corpo por spec HTTP).
+  const redirect = resolveWorkersDevRedirect(request.url, new URL(DIARIA_CURSOS_URL).host, request.method);
+  if (redirect.shouldRedirect) {
+    return Response.redirect(redirect.location, redirect.status);
+  }
+
+  const url = new URL(request.url);
+  const runtimeEnv: Env = { ...env, _requestOrigin: request.headers.get("Origin") };
+
+  // #4558 Parte C: log estruturado (Workers Logs) quando o Referer aponta
+  // pra um dos 4 assistentes de IA — complemento barato ao monitor de
+  // citação (scripts/geo-citation-monitor.ts). Nunca bloqueia a resposta.
+  try {
+    const aiHost = matchAiReferrerHost(request.headers.get("Referer"));
+    if (aiHost) logAiReferrerHit("cursos", aiHost, url.pathname);
+  } catch {
+    // logging nunca derruba a página.
+  }
+
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders(runtimeEnv) });
+  }
+
+  // #5703: arquivo de chave do IndexNow — mesmo padrão de
+  // `workers/arquivo/src/index.ts` (#4909 item 2). Só casa quando
+  // `env.INDEXNOW_KEY` está configurada; ausente, este `if` nunca é
+  // verdadeiro e o path cai no fallback normal (`env.ASSETS.fetch`),
+  // idêntico ao comportamento anterior a esta rota existir.
+  const indexNowKey = matchIndexNowKeyPath(url.pathname, env.INDEXNOW_KEY);
+  if (indexNowKey) {
+    return new Response(indexNowKey, {
+      status: 200,
+      headers: { "Content-Type": "text/plain;charset=utf-8", "Cache-Control": "public, max-age=3600" },
+    });
+  }
+
+  if (GATED_INDEX_PATHS.includes(url.pathname) && request.method === "GET") {
+    return applyEventHighlightExpiry(await handleIndex(request, runtimeEnv), Date.now());
+  }
+  if (url.pathname === "/gate" && request.method === "GET") {
+    return html(renderGatePage());
+  }
+  if (url.pathname === "/gate/verify" && request.method === "POST") {
+    return handleGateVerify(request, runtimeEnv);
+  }
+  if (url.pathname === "/gate/subscribe" && request.method === "POST") {
+    return handleGateSubscribe(request, runtimeEnv, {}, ctx);
+  }
+  if (url.pathname === "/gate/logout" && request.method === "POST") {
+    return json({ ok: true }, 200, runtimeEnv, { "Set-Cookie": clearSessionCookieHeader() });
+  }
+
+  return env.ASSETS.fetch(request);
+}

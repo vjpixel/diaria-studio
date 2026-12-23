@@ -1880,10 +1880,13 @@ async function runPostGate(deps: Stage1RunDeps, opts: Stage1RunOptions, report: 
   if (deps.existsSync(inboxPath)) {
     const now = opts.nowIso ? new Date(opts.nowIso) : deps.now();
     const stamp = isoDateOnly(now);
-    deps.renameFile(inboxPath, resolve(inboxArchiveDir, `${stamp}.md`));
+    // #16428: nunca sobrescreve um arquivamento do mesmo dia; ganha sufixo.
+    let archiveName = `${stamp}.md`;
+    for (let n = 2; deps.existsSync(resolve(inboxArchiveDir, archiveName)); n++) archiveName = `${stamp}-${n}.md`;
+    deps.renameFile(inboxPath, resolve(inboxArchiveDir, archiveName));
     // #13841: cabeçalho padrão, não 0 bytes — arquivo vazio some no Drive sync e derruba o §1h
     deps.writeFile(inboxPath, "# Inbox Editorial — diar.ia.br\n\n<!-- entries abaixo -->\n");
-    report.note(`✅ inbox arquivado em data/inbox-archive/${stamp}.md.`);
+    report.note(`✅ inbox arquivado em data/inbox-archive/${archiveName}.`);
   }
 
   // --- stage-status + captura de custo ---

@@ -17,8 +17,12 @@ saíram. No Kit, a audiência de envio é tag, nunca segmento (ver
 ## Passo 1 — dry-run
 
 ```
-npx tsx scripts/sync-apoio-nivel-kit.ts
+npx tsx scripts/sync-apoio-nivel-kit.ts --show-emails
 ```
+
+Os syncs mascaram o e-mail no log por padrão (#16392); `--show-emails` mostra o
+endereço completo, necessário para o editor conferir o diff (vale também para as
+projeções de tag do Passo 4).
 
 Sem `--push`, nada é escrito no Kit. Pode escrever LOCALMENTE
 (`contacts.jsonl`, `pending-promises.jsonl`), porque roda antes dois mecanismos

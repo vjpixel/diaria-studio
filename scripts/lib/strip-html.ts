@@ -23,6 +23,8 @@
  *   em vez de href) — escopo e contrato diferentes, não é duplicata.
  */
 
+import { stripTags } from "./html-linear.ts"; // #16380
+
 /** Preserva hrefs de `<a>` como texto inline; normaliza `<br>`/tags de bloco → newline. */
 export function stripHtml(html: string): string {
   // Replace <a href="..."> with the URL followed by a space
@@ -31,7 +33,7 @@ export function stripHtml(html: string): string {
   text = text.replace(/<\/(p|div|tr|li)>/gi, "\n");
   text = text.replace(/<br\s*\/?>/gi, "\n");
   // Strip remaining tags
-  text = text.replace(/<[^>]+>/g, " ");
+  text = stripTags(text, " ");
   // Decode common HTML entities
   text = text
     .replace(/&amp;/g, "&")
@@ -47,8 +49,7 @@ export function stripHtml(html: string): string {
 
 /** Strip raso: remove tags primeiro, decodifica entidades comuns, colapsa espaços em 1 linha. */
 export function stripHtmlBasic(input: string): string {
-  return input
-    .replace(/<[^>]+>/g, " ")
+  return stripTags(input, " ")
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")

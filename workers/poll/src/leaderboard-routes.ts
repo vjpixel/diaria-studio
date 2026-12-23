@@ -1,4 +1,5 @@
 import type { Env } from "./index";
+import { verifySetNameSig } from "./setname-sig"; // #16370
 import { rankEntries, partitionLeaderboardForDisplay, type LeaderboardEntry } from "./leaderboard";
 import {
   type Brand,
@@ -647,7 +648,7 @@ export async function resolveLeaderboardNicknameForm(
   if (!email || !sig) return null;
   if (!isValidVoteEmailFormat(email)) return null;
 
-  const valid = await hmacVerify(env.POLL_SECRET, `setname:${email}`, sig);
+  const valid = await verifySetNameSig(env.POLL_SECRET, brand, email, sig);
   if (!valid) {
     // Log (não bloqueia) — distingue "sig inválida/expirada" das demais
     // causas de `null` (sem voto, já tem nickname), que são estado normal e
@@ -656,7 +657,7 @@ export async function resolveLeaderboardNicknameForm(
     // email entre votePageHtml (quem assina) e esta função (quem verifica)
     // ficaria invisível em produção — "a CTA parou de aparecer" sem nenhum
     // log pra correlacionar.
-    console.error(JSON.stringify({ event: "leaderboard_nickname_form_invalid_sig", email }));
+    console.error(JSON.stringify({ event: "leaderboard_nickname_form_invalid_sig", email_domain: email.split("@")[1] ?? "unknown" }));
     return null;
   }
 
@@ -679,7 +680,7 @@ export async function resolveLeaderboardNicknameForm(
     if (!score || score.nickname) return null; // sem voto registrado (mesmo após o retry), ou já tem nickname
     return { email, sig };
   } catch (e) {
-    console.error(JSON.stringify({ event: "leaderboard_nickname_form_kv_error", email, error: String(e) }));
+    console.error(JSON.stringify({ event: "leaderboard_nickname_form_kv_error", email_domain: email.split("@")[1] ?? "unknown", error: String(e) }));
     return null;
   }
 }
@@ -719,7 +720,7 @@ export async function resolveLeaderboardSubscribeBox(
   // `resolveLeaderboardViewerEmail` logo abaixo — try/catch cobrindo TODO o
   // caminho pós-validação de forma, não só a leitura de KV.
   try {
-    const valid = await hmacVerify(env.POLL_SECRET, `setname:${email}`, sig);
+    const valid = await verifySetNameSig(env.POLL_SECRET, brand, email, sig);
     if (!valid) return null; // já logado por resolveLeaderboardNicknameForm no mesmo request (sig igual)
 
     const raw = await env.POLL.get(`score:${email}`);
@@ -766,7 +767,7 @@ export async function resolveLeaderboardViewerEmail(
   if (!email || !sig) return null;
   if (!isValidVoteEmailFormat(email)) return null;
   try {
-    const valid = await hmacVerify(env.POLL_SECRET, `setname:${email}`, sig);
+    const valid = await verifySetNameSig(env.POLL_SECRET, brand, email, sig);
     return valid ? email : null;
   } catch (e) {
     // #4418 self-review: email_domain, nunca o e-mail cru (mesmo padrão do

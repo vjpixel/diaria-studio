@@ -1011,6 +1011,8 @@ describe("ExecTrackMatch — união cobre todo valor que o runtime emite (#6200)
 // ---------------------------------------------------------------------------
 
 describe("classifyExecTrackFromListItem (#7018)", () => {
+  const OWNER = { authorAssociation: "OWNER", login: "vjpixel", type: "User" };
+
   it("REGRESSÃO: item de gh issue list SEM a chave 'body' lança, nunca degrada pra overnight", () => {
     // Cenário exato do #7018: issue com aguardando-ate futuro no corpo,
     // mas a varredura que gerou este item rodou sem 'body' no --json — a
@@ -1029,7 +1031,7 @@ describe("classifyExecTrackFromListItem (#7018)", () => {
 
   it("item com body: null classifica normalmente (corpo vazio de verdade, não erro)", () => {
     const track = classifyExecTrackFromListItem(
-      { number: 1, labels: [], body: null, state: "OPEN" },
+      { number: 1, labels: [], body: null, state: "OPEN", restAuthor: OWNER },
       { now: NOW },
     );
     assert.equal(track, "overnight");
@@ -1042,6 +1044,7 @@ describe("classifyExecTrackFromListItem (#7018)", () => {
         labels: [{ name: "bug" }],
         body: "<!-- aguardando-ate: 2026-09-05 -->",
         state: "OPEN",
+        restAuthor: OWNER,
       },
       { now: NOW },
     );
@@ -1050,7 +1053,7 @@ describe("classifyExecTrackFromListItem (#7018)", () => {
 
   it("labels como array de string (não só {name}) também normaliza", () => {
     const track = classifyExecTrackFromListItem(
-      { number: 2, labels: ["windows"], body: "", state: "OPEN" },
+      { number: 2, labels: ["windows"], body: "", state: "OPEN", restAuthor: OWNER },
       { now: NOW },
     );
     assert.equal(track, "develop");

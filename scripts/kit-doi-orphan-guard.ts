@@ -52,6 +52,7 @@
  *   npx tsx scripts/kit-doi-orphan-guard.ts               # avalia + persiste + alarma se NOVO
  *   npx tsx scripts/kit-doi-orphan-guard.ts --dry-run      # avalia + imprime, NÃO persiste nem alarma
  *   npx tsx scripts/kit-doi-orphan-guard.ts --to email@x   # override do destinatário
+ *   npx tsx scripts/kit-doi-orphan-guard.ts --show-emails  # endereço completo no log (#16392)
  *
  * ## Config/env
  *
@@ -89,6 +90,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
+import { maskForLog, SHOW_EMAILS_FLAG } from "./lib/shared/email-mask.ts";
 import { applyCliAction, type CliSpec, hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
 import { notifyEditorForOutcomes } from "./lib/editor-notify.ts";
 import { resolveEditorEmail } from "./lib/inbox-stats.ts";
@@ -168,12 +170,13 @@ export function toAlarmFinding(orphan: KitDoiOrphan): AlarmFinding {
     check: fingerprint,
     fingerprint,
     family: "estado",
-    title: `[diar.ia.br] cadastro Kit preso em inactive sem confirmação (double opt-in) — ${orphan.email_address}`,
+    title: `[diar.ia.br] cadastro Kit preso em inactive sem confirmação (double opt-in) — assinante Kit ${orphan.id}`,
     body: [
       "Achado automático do alarme `Diaria-Kit-Doi-Orphan-Guard`",
       "(`scripts/kit-doi-orphan-guard.ts`).",
       "",
-      `Assinante órfão: ${orphan.email_address} (id ${orphan.id}) — criado em ${orphan.created_at}, ${orphan.ageHours.toFixed(1)}h atrás.`,
+      // #16358: repo público — só o id do Kit; o endereço vai no e-mail ao editor.
+      `Assinante órfão: id ${orphan.id} no Kit — criado em ${orphan.created_at}, ${orphan.ageHours.toFixed(1)}h atrás.`,
       "",
       "Resgate manual (Ação 1 da issue #6810 — decisão do editor, envia",
       "e-mail real a este assinante):",
@@ -194,7 +197,7 @@ export function toAlarmFinding(orphan: KitDoiOrphan): AlarmFinding {
 /** Flags aceitas; o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12503). */
 export const CLI_SPEC: CliSpec = {
   script: "scripts/kit-doi-orphan-guard.ts",
-  booleans: ["dry-run"],
+  booleans: ["dry-run", SHOW_EMAILS_FLAG],
   values: ["to"],
 };
 
@@ -247,7 +250,7 @@ async function main(): Promise<void> {
 
   console.log(`${LOG_PREFIX} ${orphans.length} órfão(s) pendente(s) (>= 48h, nunca vinculado ao form).`);
   for (const o of orphans) {
-    console.log(`${LOG_PREFIX}   - ${o.email_address} (id ${o.id}, ${o.ageHours.toFixed(1)}h)`);
+    console.log(maskForLog(`${LOG_PREFIX}   - ${o.email_address} (id ${o.id}, ${o.ageHours.toFixed(1)}h)`));
   }
 
   const state = loadState();
@@ -291,7 +294,7 @@ async function main(): Promise<void> {
   if (isDryRun) {
     if (orphans.length > 0) {
       const { subject, body } = buildKitDoiOrphanAlarmEmail(orphans, now, issueRefs);
-      console.log(`${LOG_PREFIX} --dry-run: enviaria e-mail pra ${toOverride || resolveEditorEmail(PLATFORM_CONFIG_PATH)}:\n--- subject ---\n${subject}\n--- body ---\n${body}`);
+      console.log(maskForLog(`${LOG_PREFIX} --dry-run: enviaria e-mail pra ${toOverride || resolveEditorEmail(PLATFORM_CONFIG_PATH)}:\n--- subject ---\n${subject}\n--- body ---\n${body}`));
     } else {
       console.log(`${LOG_PREFIX} nenhum e-mail necessário (sem órfão pendente).`);
     }

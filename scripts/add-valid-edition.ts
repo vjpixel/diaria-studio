@@ -21,32 +21,27 @@
 import "dotenv/config"; // #1379 — carrega CLOUDFLARE_API_TOKEN do .env pra wrangler
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { isValidEditionDir } from "./lib/edition-utils.ts"; // #1811
-import { wranglerKvGet, wranglerKvPut } from "./lib/poll-kv.ts";
+import { parseValidEditions, wranglerKvGet, wranglerKvPut } from "./lib/poll-kv.ts";
 
 // #1086: Node 24 introduziu mudança em spawnSync que quebra .cmd files no
 // Windows com EINVAL. shell:true (em poll-kv.ts) contorna (chama via cmd.exe)
 // e os argumentos são seguros aqui (edition validado via regex ^\d{6}$;
 // namespace/account são constantes; value é JSON.stringify de array de strings).
 
-export function run(args: {
-  edition: string;
-  remove: boolean;
-}): { previous: string[]; current: string[]; changed: boolean } {
+export function run(
+  args: { edition: string; remove: boolean },
+  deps: { get: (key: string) => string | null; put: (key: string, value: string) => void } = {
+    get: wranglerKvGet,
+    put: wranglerKvPut,
+  },
+): { previous: string[]; current: string[]; changed: boolean } {
   const { edition, remove } = args;
   if (!isValidEditionDir(edition)) {
     throw new Error(`--edition deve ser AAMMDD (data de calendário válida), recebido: "${edition}"`);
   }
 
-  const raw = wranglerKvGet("valid_editions");
-  let previous: string[] = [];
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) previous = parsed.filter((x) => typeof x === "string");
-    } catch {
-      console.warn(`[add-valid-edition] valid_editions corrupted, starting fresh: ${raw.slice(0, 100)}`);
-    }
-  }
+  // #16428: falha de leitura (ou valor ilegível) lança; só chave ausente vira [].
+  const previous = parseValidEditions(deps.get("valid_editions"));
 
   const current = new Set(previous);
   const hadEdition = current.has(edition);
@@ -59,7 +54,7 @@ export function run(args: {
   const changed = remove ? hadEdition : !hadEdition;
 
   if (changed) {
-    wranglerKvPut("valid_editions", JSON.stringify(currentArr));
+    deps.put("valid_editions", JSON.stringify(currentArr));
   }
 
   return { previous, current: currentArr, changed };
@@ -75,7 +70,13 @@ function main(): void {
     process.exit(1);
   }
 
-  const result = run({ edition, remove });
+  let result: ReturnType<typeof run>;
+  try {
+    result = run({ edition, remove });
+  } catch (e) {
+    console.error(`[add-valid-edition] ${(e as Error).message}`);
+    process.exit(1);
+  }
   const action = remove ? "remove" : "add";
   const status = result.changed ? "applied" : "noop";
   console.log(

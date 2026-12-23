@@ -664,7 +664,7 @@
     "account_id": 3035159,
     "api_key_env": "KIT_CURSOS_API_KEY",
     "utm_forms": [
-      { "id": 10285964, "label": "Aula 17/12 - Delegue ao Claude" }
+      { "id": 10285964, "label": "Aulas Delegue ao Claude (17/12 e 14/01)" }
     ],
     "note": "#15012 — conta Kit dos CURSOS (separada da diaria, KIT_API_KEY = account 2873431). scripts/count-subscriptions-by-utm.ts le os inscritos de cada form de utm_forms com a key de api_key_env e conta a UTM de referrer_utm_parameters (reserva: query string do referrer), a parte da diaria. Form novo de evento ou curso cuja inscricao precise de medicao por UTM entra nesta lista. O outro form dessa conta em 09/12/2026, 10285907 (Newsletter site), nao esta na lista: entra aqui se a medicao precisar dele."
   },

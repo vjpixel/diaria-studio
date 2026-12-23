@@ -13,7 +13,7 @@
 // #3853: /painel/diaria passou a ser página nativa do menu (item
 // "painel-diaria" em NAV_ITEMS, abaixo) — `renderDashboardHtml`
 // (`workers/diaria-dashboard/src/index.ts`) agora injeta os assets
-// compartilhados (tokens/nav) + `#app-nav` + `window.STUDIO_PAGE`
+// compartilhados (tokens/nav) + `#app-nav` + `data-studio-page`
 // QUANDO `studioMode: true`, gate que só `dashboard-diaria.ts` (studio-server)
 // liga — o deploy de produção do MESMO Worker (studioMode false/ausente)
 // continua servindo o documento autocontido de sempre, sem esses assets.
@@ -41,7 +41,7 @@ export const NAV_GROUPS = [
 ];
 
 /** Destinos de PÁGINA do Studio (item ativo é decidido por `pageIds`,
- * comparado contra `window.STUDIO_PAGE`). `href: null` significa "resolvido
+ * comparado contra `data-studio-page`). `href: null` significa "resolvido
  * em runtime" (hoje só `revisao`, que depende da edição corrente — não tem
  * rota bare `/revisao`, só `/revisao/:aammdd`, #3559). */
 export const NAV_ITEMS = [
@@ -110,7 +110,7 @@ export const DASHBOARD_LINKS = [
 ];
 
 /** Resolve qual item de NAV_ITEMS está ativo pra um dado `pageId`
- * (tipicamente `window.STUDIO_PAGE`) — pura, sem DOM, testável direto.
+ * (tipicamente `data-studio-page`) — pura, sem DOM, testável direto.
  * `null` quando `pageId` não corresponde a nenhum item conhecido. */
 export function resolveActiveNavId(pageId) {
   const item = NAV_ITEMS.find((i) => i.pageIds.includes(pageId));

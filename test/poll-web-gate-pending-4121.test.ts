@@ -47,7 +47,7 @@ import {
   WEB_SESSION_COOKIE,
   ROUNDS_PLAYED_COOKIE,
 } from "../workers/poll/src/web-gate.ts";
-import { signSessionCookie } from "../scripts/lib/shared/session-cookie.ts";
+import { legacySessionCookie } from "./_helpers/legacy-session-cookie.ts";
 import { makeTrackedKv } from "./_helpers/make-tracked-kv.ts";
 
 const makeEnv = (overrides: Partial<Env> = {}): Env & { POLL: ReturnType<typeof makeTrackedKv> } => ({
@@ -81,12 +81,11 @@ describe("#4121: readWebSession — marcador pending/confirmed embutido no paylo
     assert.deepEqual(session, { email: "a@b.com", pending: false });
   });
 
-  it("cookie LEGADO (emitido antes do #4121, sem o prefixo pending:) → tratado como confirmed", async () => {
-    // Simula um cookie assinado pré-#4121: signSessionCookie direto com o
-    // e-mail cru, sem passar por issueWebSessionCookie/o prefixo novo.
-    const legacyValue = await signSessionCookie("s", "legado@example.com", 3600);
+  it("cookie sem contexto (pré-#16374) → vale como pending, nunca confirmed", async () => {
+    // Assinatura sem contexto (#16374), e-mail cru sem o prefixo do #4121.
+    const legacyValue = legacySessionCookie("s", "legado@example.com", 3600);
     const session = await readWebSession("s", `${WEB_SESSION_COOKIE}=${encodeURIComponent(legacyValue)}`);
-    assert.deepEqual(session, { email: "legado@example.com", pending: false }, "ausência do marcador deve ser tratada como confirmed (decisão do editor #4121)");
+    assert.deepEqual(session, { email: "legado@example.com", pending: true }, "pode ter saído de outro Worker com o mesmo segredo");
   });
 
   it("readWebSessionEmail (retrocompat) retorna o e-mail independente do estado", async () => {
@@ -178,9 +177,9 @@ describe("#4121: GET /vote?brand=web — override de identidade só com sessão 
     assert.ok(!env.POLL._map.has(`web:vote:260701:${VALID_EMAIL}`));
   });
 
-  it("cookie LEGADO (sem marcador, pré-#4121) → continua sobrepondo (tratado como confirmed)", async () => {
+  it("cookie sem contexto (pré-#16374) → não sobrepõe o token anônimo (vale como pending)", async () => {
     const env = makeEnv();
-    const legacyValue = await signSessionCookie("cookie-secret", "legado@example.com", 3600);
+    const legacyValue = legacySessionCookie("cookie-secret", "legado@example.com", 3600);
     const res = await worker.fetch(
       new Request(`https://poll.test/vote?email=${encodeURIComponent(VALID_EMAIL)}&edition=260701&choice=A&brand=web`, {
         headers: { Cookie: `${WEB_SESSION_COOKIE}=${encodeURIComponent(legacyValue)}` },
@@ -188,7 +187,8 @@ describe("#4121: GET /vote?brand=web — override de identidade só com sessão 
       env,
     );
     assert.equal(res.status, 200);
-    assert.ok(env.POLL._map.has("web:vote:260701:legado@example.com"), "cookie legado sem marcador deve continuar sobrepondo (retrocompat)");
+    assert.ok(env.POLL._map.has(`web:vote:260701:${VALID_EMAIL}`));
+    assert.ok(!env.POLL._map.has("web:vote:260701:legado@example.com"));
   });
 });
 

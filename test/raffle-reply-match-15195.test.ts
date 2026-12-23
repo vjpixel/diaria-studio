@@ -126,7 +126,9 @@ describe("CLI raffle-reply-match.ts (#15195): sempre imprime o veredito", () => 
     writeFileSync(join(ed, "_internal", "intentional-error.json"), JSON.stringify(ERR));
     const reply = join(dir, "reply.txt");
     writeFileSync(reply, "Oi!\nO erro é OppenAI, o certo é OpenAI.\n");
-    return { dir, ed, reply, jsonl: join(dir, "none.jsonl"), registry: join(dir, "raffle-numbers.json") };
+    const pass = join(dir, "captured-replies.json");
+    writeFileSync(pass, JSON.stringify([{ thread_id: "t1", from: "Leitor <leitor@x.com>" }]));
+    return { dir, ed, reply, pass, jsonl: join(dir, "none.jsonl"), registry: join(dir, "raffle-numbers.json") };
   }
   const run = (args: string[]) =>
     spawnSync(process.execPath, ["--import", "tsx", join(root, "scripts", "raffle-reply-match.ts"), ...args], {
@@ -136,7 +138,7 @@ describe("CLI raffle-reply-match.ts (#15195): sempre imprime o veredito", () => 
 
   it("cenário da issue (261209): acerto aloca, grava e imprime o número", () => {
     const s = setup();
-    const r = run(["--edition", "261209", "--edition-dir", s.ed, "--reply-file", s.reply, "--jsonl", s.jsonl, "--allocate", "--email", "leitor@x.com", "--registry", s.registry]);
+    const r = run(["--edition", "261209", "--edition-dir", s.ed, "--reply-file", s.reply, "--jsonl", s.jsonl, "--allocate", "--in", s.pass, "--thread-id", "t1", "--registry", s.registry]);
     assert.equal(r.status, 0, r.stderr);
     const v = JSON.parse(r.stdout.trim());
     assert.equal(v.hit, true);
@@ -159,7 +161,7 @@ describe("CLI raffle-reply-match.ts (#15195): sempre imprime o veredito", () => 
   it("registro ilegível: exit 1 e não sobrescreve", () => {
     const s = setup();
     writeFileSync(s.registry, "{ corrompido");
-    const r = run(["--edition", "261209", "--edition-dir", s.ed, "--reply-file", s.reply, "--jsonl", s.jsonl, "--allocate", "--email", "leitor@x.com", "--registry", s.registry]);
+    const r = run(["--edition", "261209", "--edition-dir", s.ed, "--reply-file", s.reply, "--jsonl", s.jsonl, "--allocate", "--in", s.pass, "--thread-id", "t1", "--registry", s.registry]);
     assert.equal(r.status, 1);
     assert.equal(readFileSync(s.registry, "utf8"), "{ corrompido");
   });
@@ -212,7 +214,7 @@ describe("playbooks apontam os CLIs versionados (#15195)", () => {
     const step4 = replies.slice(replies.indexOf("\n4. Para **cada** resposta"), replies.indexOf("\n5. **Apresentar no gate**"));
     assert.ok(step4.length > 0, "passo 4 do §0-replies não encontrado");
     assert.ok(step4.includes("npx tsx scripts/raffle-reply-match.ts --edition"), "passo 4.3 sem o CLI");
-    assert.ok(step4.includes("--allocate --email"), "passo 4.4 sem o --allocate do CLI");
+    assert.ok(step4.includes("--allocate --in"), "passo 4.4 sem o --allocate do CLI");
     assert.doesNotMatch(step4, /allocateRaffleNumber\(loadRaffleRegistry/, "passo 4.4 ainda manda montar a alocação à mão");
   });
 

@@ -1,7 +1,7 @@
 // nav.js (#3849) — menu de navegação unificado do Studio: montagem real no
 // DOM (mount point `#app-nav`, presente em toda página — nenhuma marcação de
 // item duplicada por página, só o container vazio + um
-// `<script>window.STUDIO_PAGE = "...";</script>` inline que identifica a
+// atributo `data-studio-page` que identifica a (#16368: sem script inline)
 // página atual pro item ativo). Toda a lógica testável (lista de destinos,
 // item ativo, href de Revisão, o HTML do nav em si) mora em `nav-core.js`
 // (#633, mesmo padrão de `revisao-guards.js`/`revisao.js`) — este arquivo só
@@ -30,7 +30,7 @@ async function fetchState() {
 async function mountNav() {
   const container = document.getElementById("app-nav");
   if (!container) return;
-  const pageId = window.STUDIO_PAGE ?? null;
+  const pageId = container.dataset.studioPage ?? null;
   const activeId = resolveActiveNavId(pageId);
   // Só precisa da edição corrente quando "Revisão" está potencialmente
   // visível/precisa de href — mas buscar sempre é mais simples e barato

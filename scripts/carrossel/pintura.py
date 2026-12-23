@@ -71,8 +71,69 @@ def filetes(p):
     return lado(h), lado(h[::-1]), lado(v), lado(v[::-1])
 
 
+def pontos(p):
+    k, d = cv2.ORB_create(1500).detectAndCompute(cv2.cvtColor(p, cv2.COLOR_BGR2GRAY), None)
+    return np.float32([q.pt for q in k]).reshape(-1, 2), d
+
+
+def casar(a, b):
+    """Pares de pontos iguais nos dois painéis: índices em cada um e o deslocamento."""
+    if a[1] is None or b[1] is None:
+        return np.zeros((0, 2), int), np.zeros((0, 2), np.float32)
+    m = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(a[1], b[1])
+    ij = np.array([(q.queryIdx, q.trainIdx) for q in m], int).reshape(-1, 2)
+    return ij, b[0][ij[:, 1]] - a[0][ij[:, 0]]
+
+
+def cenario(p, vizinho):
+    """Pontos de `p` parados em relação ao painel vizinho da MESMA linha, onde o enquadramento não muda:
+    um personagem inteiro subindo contra a parede lisa somaria mais votos que o cenário."""
+    p = pontos(p)
+    ij, d = casar(p, pontos(vizinho))
+    ij = ij[(np.abs(d[:, 0]) <= 4) & (np.abs(d[:, 1]) <= 1.5)]
+    return (p[0][ij[:, 0]], p[1][ij[:, 0]]) if len(ij) else (p[0], None)
+
+
+def desvio(antes, a, b, depois):
+    """Quanto o cenário anda do painel `a` (fim de uma linha) para o `b` (começo da outra), em px,
+    ou None se não houver consenso. De lado quase não há desvio: as colunas saem iguais."""
+    _, d = casar(cenario(a, antes), cenario(b, depois))
+    d = d[(np.abs(d[:, 1]) <= a.shape[0] * 0.12) & (np.abs(d[:, 0]) <= a.shape[1] * 0.015)]
+    if len(d) < 8:
+        return None
+    perto = np.abs(d[:, None] - d[None]).max(axis=2) <= 2
+    votos = perto.sum(axis=1)
+    melhor = int(np.argmax(votos))
+    return np.median(d[perto[melhor]], axis=0) if votos[melhor] >= max(8, len(d) * 0.5) else None
+
+
+def estabilizar(ps, n=4):
+    """Os painéis na mesma escala e com o cenário parado.
+
+    O gerador faz uma linha da folha ~5% mais baixa que as outras, com a cena cortada em cima
+    ou embaixo. Esticar cada painel até o tamanho final fazia o quadro saltar na troca de linha."""
+    acum = [np.zeros(2)]
+    for r in range(1, n):
+        d = desvio(*ps[r * n - 2 : r * n + 2])
+        if d is None:
+            print(f"[aviso] linha {r + 1} do roteiro: não deu para conferir o enquadramento; pode haver salto")
+            d = np.zeros(2)
+        acum.append(acum[-1] + d)
+    des = np.round(acum).astype(int)
+    x0, y0 = (-des).max(axis=0).clip(0)
+    x1 = min(p.shape[1] - des[i // n][0] for i, p in enumerate(ps))
+    y1 = min(p.shape[0] - des[i // n][1] for i, p in enumerate(ps))
+    w, h = x1 - x0, y1 - y0
+    if min(w / ps[0].shape[1], h / ps[0].shape[0]) < 0.8:
+        raise SystemExit("o enquadramento do roteiro muda demais entre as linhas: refazer o roteiro")
+    # Mesmo formato da arte, sem esticar; a sobra sai por igual dos dois lados.
+    lw, lh = min(w, round(h * ARTE[0] / ARTE[1])), min(h, round(w * ARTE[1] / ARTE[0]))
+    x0, y0 = x0 + (w - lw) // 2, y0 + (h - lh) // 2
+    return [p[y0 + dy : y0 + dy + lh, x0 + dx : x0 + dx + lw] for i, p in enumerate(ps) for dx, dy in [des[i // n]]]
+
+
 def poses(roteiro):
-    return [cv2.resize(p, ARTE, interpolation=cv2.INTER_LANCZOS4) for p in paineis(ler(roteiro), 4, 10)]
+    return [cv2.resize(p, ARTE, interpolation=cv2.INTER_LANCZOS4) for p in estabilizar(paineis(ler(roteiro), 4, 10))]
 
 
 def grade(ims, col, tam):
@@ -85,14 +146,18 @@ def cinza(x):
 
 
 def alinhar(p, ref):
-    """Transformação que leva a pintura para o lugar da pose, e se é confiável."""
+    """Transformação que leva a pintura para o lugar da pose, e se é confiável.
+
+    Medido em 5 cenas (#16273): par certo tem correlação de 0,78 a 0,96 e ajuste de até 0,09;
+    pintura de outra cena fica abaixo de 0,35. Pose vizinha da mesma cena pode passar: a prova
+    continua valendo."""
     q = cv2.resize(p, (AW, AH), interpolation=cv2.INTER_AREA if p.shape[1] >= AW else cv2.INTER_LANCZOS4)
     m = np.eye(2, 3, dtype=np.float32)
     try:
-        _, m = cv2.findTransformECC(cinza(ref), cinza(q), m, cv2.MOTION_AFFINE, (3, 150, 1e-6), None, 9)
+        cc, m = cv2.findTransformECC(cinza(ref), cinza(q), m, cv2.MOTION_AFFINE, (3, 150, 1e-6), None, 9)
     except cv2.error:
         return np.eye(2, 3, dtype=np.float32), False
-    ok = np.abs(m[:, :2] - np.eye(2)).max() <= 0.08 and np.abs(m[:, 2]).max() <= AW * 0.08
+    ok = cc >= 0.7 and np.abs(m[:, :2] - np.eye(2)).max() <= 0.12 and np.abs(m[:, 2]).max() <= AW * 0.12
     return (m, True) if ok else (np.eye(2, 3, dtype=np.float32), False)
 
 

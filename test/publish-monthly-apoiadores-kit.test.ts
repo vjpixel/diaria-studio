@@ -155,6 +155,11 @@ function makeSpy(overrides: Partial<ApoiadoresKitDeps> = {}, existing: Apoiadore
     },
     readState: () => existing,
     writeState: (dir, state) => written.push({ dir, state }),
+    // #16449: sem intenção aberta por padrão (os casos vivem em publish-monthly-apoiadores-intent-16449).
+    readIntent: () => null,
+    writeIntent: () => {},
+    clearIntent: () => {},
+    listBroadcasts: async () => ({ broadcasts: [], truncated: false }),
     findTagId: async () => 42,
     countTagMembers: async () => 7,
     createBroadcast: async (input) => {
@@ -852,7 +857,7 @@ describe("#7867 item 1 — main() com --schedule", () => {
     assert.equal(spy.written[0].state.status, "sent");
   });
 
-  it("#7867 review (PR #7882): releitura NÃO CONFIRMÁVEL (verified:null) + --schedule NUNCA marca 'sent'", async () => {
+  it("#7867 review (PR #7882): releitura NÃO CONFIRMÁVEL (verified:null) + --schedule desagenda e NUNCA marca 'sent' (#16427)", async () => {
     // Regressão do achado do silent-failure-hunter: `verified` tem 3
     // estados (true/false/null), e só `false` lançava antes do fix — `null`
     // (rede falhou na releitura) caía direto no `markSent = scheduleAt !==
@@ -873,14 +878,19 @@ describe("#7867 item 1 — main() com --schedule", () => {
       ];
       mockProcessExit();
 
+      const patches: UpdateBroadcastInput[] = [];
       const spy = makeSpy({
         getBroadcast: async () => {
           throw new Error("ECONNRESET");
         },
+        updateBroadcast: async (id, input) => {
+          patches.push(input);
+          return { id };
+        },
       });
-      await main(root, spy.deps);
+      await assert.rejects(main(root, spy.deps), /AUDIÊNCIA NÃO CONFIRMADA.*id=999.*DESAGENDE À MÃO/s);
 
-      assert.equal(exitCode, null, "releitura que falha na REDE não aborta — o broadcast já existe de qualquer jeito");
+      assert.deepEqual(patches, [{ send_at: null }], "tenta desagendar");
       assert.equal(spy.written.length, 1);
       assert.equal(
         spy.written[0].state.status,
@@ -1354,7 +1364,11 @@ describe("#11813 — main() --update", () => {
     assert.match(String(error), /o PATCH foi aceito, mas a releitura falhou/);
     assert.match(String(error), /Kit 502 na releitura/);
     assert.equal(exitCode, null);
-    assert.equal(kit.patches.length, 1);
+    // #16427: audiência não confirmada com envio na fila → tenta desagendar, e
+    // sem releitura o erro traz o id e pede a ação manual.
+    assert.equal(kit.patches.length, 2);
+    assert.deepEqual(kit.patches[1].input, { send_at: null });
+    assert.match(String(error), /id=555.*DESAGENDE À MÃO/);
     assert.equal(spy.created.length, 0);
     assert.equal(spy.written.length, 1);
     assert.equal(spy.written[0].state.status, "draft_prepared");

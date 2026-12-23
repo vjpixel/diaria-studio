@@ -39,6 +39,7 @@
  * visibilidade — nunca tratado como falha aqui).
  */
 
+import { dashboardRequestInit } from "./lib/clarice-dashboard-auth.ts"; // #16360
 import { getArg, getIntArg, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import {
@@ -112,7 +113,7 @@ export async function checkSemaphore(
   limit: number,
   fetchImpl: typeof fetch = fetch,
 ): Promise<SemaphoreCheckResult> {
-  const res = await fetchImpl(`${dashboardUrl}/api/campaigns?limit=${limit}`);
+  const res = await fetchImpl(`${dashboardUrl}/api/campaigns?limit=${limit}`, dashboardRequestInit(dashboardUrl));
   if (!res.ok) {
     // #9991: corpo não lido segura o socket e a saída via exitCode.
     await res.body?.cancel().catch(() => {});

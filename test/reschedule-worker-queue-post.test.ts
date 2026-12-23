@@ -6,6 +6,9 @@
  * incidente que motivou o #6607 (duplicatas na fila do Worker
  * `diaria-linkedin-cron`). `globalThis.fetch` é sempre monkeypatchado, sem
  * rede real (mesmo padrão de `test/apoia-se-probe.test.ts`).
+ *
+ * #16427: o fluxo deixou de apagar antes de enfileirar; os casos de ordem
+ * (original ausente, POST falho, corrida) vivem em `resposta-perdida-16427.test.ts`.
  */
 
 import { describe, it, beforeEach, afterEach } from "node:test";
@@ -112,65 +115,6 @@ describe("reschedule-worker-queue-post main()", () => {
     "--token",
     "tok",
   ];
-
-  it("DELETE 404 → aborta o re-enqueue, exit 3, POST nunca chamado", async () => {
-    let postCalled = false;
-    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
-      if (init?.method === "DELETE") {
-        return jsonResponse(404, { error: "key not found" });
-      }
-      postCalled = true;
-      return jsonResponse(200, { queued: true, key: "queue:d1:260828b", scheduled_at: "x", destaque: "d1" });
-    }) as typeof fetch;
-
-    const code = await main(baseArgs);
-    assert.equal(code, 3);
-    assert.equal(postCalled, false, "POST /queue não deveria ter sido chamado após DELETE 404");
-    assert.ok(errors.some((e) => /ABORTADO/.test(e)));
-  });
-
-  it("DELETE 200 → prossegue para re-enqueue, exit 0", async () => {
-    let deleteCalled = false;
-    let postCalled = false;
-    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
-      if (init?.method === "DELETE") {
-        deleteCalled = true;
-        return jsonResponse(200, { deleted: true, key: "queue:d1:260828" });
-      }
-      postCalled = true;
-      return jsonResponse(200, { queued: true, key: "queue:d1:260828", scheduled_at: "2026-08-29T13:00:00Z", destaque: "d1" });
-    }) as typeof fetch;
-
-    const code = await main(baseArgs);
-    assert.equal(code, 0);
-    assert.ok(deleteCalled);
-    assert.ok(postCalled);
-    assert.ok(logs.some((l) => /reenqueued/.test(l)));
-  });
-
-  it("DELETE 200 + POST falho → lança ATENÇÃO com key e payload (não perde em silêncio, #6702)", async () => {
-    const seenMethods: string[] = [];
-    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
-      const method = init?.method ?? "";
-      seenMethods.push(method);
-      if (method === "DELETE") {
-        return jsonResponse(200, { deleted: true, key: "queue:d1:260828" });
-      }
-      return new Response("upstream unavailable", { status: 503 });
-    }) as typeof fetch;
-
-    await assert.rejects(
-      main(baseArgs),
-      (err: Error) => {
-        assert.match(err.message, /JÁ FOI DELETADA/);
-        assert.match(err.message, /queue:d1:260828/);
-        assert.match(err.message, /"text":"hello"/); // payload completo pra re-enfileirar à mão
-        assert.match(err.message, /503/); // erro original preservado
-        return true;
-      },
-    );
-    assert.equal(seenMethods.filter((m) => m === "POST").length, 2, "re-enqueue deve esgotar as 2 tentativas");
-  });
 
   it("sem --worker-url/--token (nem env) → exit 2, sem chamar fetch", async () => {
     delete process.env.DIARIA_LINKEDIN_CRON_URL;

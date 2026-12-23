@@ -9,7 +9,8 @@
  * statusCheckRollup, comments, body, additions, deletions, labels), 1 chamada
  * paginada `gh api .../pulls/{n}/files` (ver nota abaixo sobre por que NÃO
  * é `gh pr view --json files`), 1 chamada `gh issue view` por issue
- * referenciada pelo corpo (tipicamente 0 ou 1), 1 chamada paginada
+ * referenciada pelo corpo (tipicamente 0 ou 1), 1 chamada REST
+ * `gh api .../pulls/{n}` (associação do autor, #16364), 1 chamada paginada
  * `gh api graphql` das threads de review (#15008), e imprime o veredito como
  * JSON.
  *
@@ -69,6 +70,7 @@ import { spawnSync } from "node:child_process";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { evaluatePrChecksGate } from "./lib/pr-checks-gate.ts";
 import { classifyChangedPaths } from "./lib/sensitive-path-guard.ts";
+import { isTrustedItemAuthor, itemAuthorFromRest } from "./lib/trusted-item-author.ts";
 import { extractIndependentReviewVerdict, extractIndependentReviewHeadSha } from "./lib/pr-review-authenticity.ts";
 import { extractClosingIssueNumbers, computeSupersededVerdict } from "./lib/continuo-superseded-check.ts";
 import { evaluateContinuoMergeGate, parseOpenThreadAuthors, type ContinuoMergeGateResult } from "./lib/continuo-merge-gate.ts";
@@ -90,6 +92,7 @@ export const EFFORT_DIFF_LINE_THRESHOLD = 500;
 
 interface GhPrViewPayload {
   isDraft?: unknown;
+  isCrossRepository?: unknown;
   headRefOid?: unknown;
   mergeable?: unknown;
   statusCheckRollup?: unknown;
@@ -203,7 +206,7 @@ function run(): number {
 
   const cwd = process.cwd();
   const prView = ghJson<GhPrViewPayload>(
-    ["pr", "view", String(prNumber), "--json", "isDraft,headRefOid,mergeable,statusCheckRollup,comments,body,additions,deletions,labels"],
+    ["pr", "view", String(prNumber), "--json", "isDraft,isCrossRepository,headRefOid,mergeable,statusCheckRollup,comments,body,additions,deletions,labels"],
     cwd,
   );
 
@@ -212,7 +215,17 @@ function run(): number {
     return 3;
   }
 
+  // #16364: `gh pr view` não traz a associação do autor. Falha de leitura é
+  // erro (exit 3), como a leitura principal; campo ausente na resposta escala.
+  const restPr = ghJson<unknown>(["api", `repos/{owner}/{repo}/pulls/${prNumber}`], cwd);
+  if (!restPr.ok) {
+    console.error(`[check-continuo-merge-gate] PR #${prNumber}: erro ao buscar autor — ${restPr.reason}`);
+    return 3;
+  }
+  const authorTrusted = isTrustedItemAuthor(itemAuthorFromRest(restPr.data));
+
   const payload = prView.data;
+  const isCrossRepository = typeof payload.isCrossRepository === "boolean" ? payload.isCrossRepository : null;
   const currentHeadSha = typeof payload.headRefOid === "string" ? payload.headRefOid : null;
   const initialChecks = evaluatePrChecksGate(payload.statusCheckRollup, {
     mergeable: typeof payload.mergeable === "string" ? payload.mergeable : undefined,
@@ -253,6 +266,8 @@ function run(): number {
   ) ? payload.labels.some((label) => label.name === "bloqueio-execucao") : null;
   const openThreadAuthors = fetchOpenThreadAuthors(prNumber, cwd);
   const gateResult = evaluateContinuoMergeGate({
+    isCrossRepository,
+    authorTrusted,
     isDraft,
     bloqueioExecucao,
     superseded: supersededVerdict.superseded,
@@ -277,6 +292,8 @@ function run(): number {
     action: result.action,
     reason: result.reason,
     details: {
+      isCrossRepository,
+      authorTrusted,
       isDraft,
       bloqueioExecucao,
       sessionClaims: claims,

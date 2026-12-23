@@ -19,6 +19,10 @@
  * é o que fecha esse caso; os sinais 1 e 2 são os de sempre, reconferidos no
  * último instante em vez de só na composição da onda.
  *
+ * Além deles, confere o AUTOR da issue (#16365): autor sem vínculo (ou campo
+ * ausente) e sem a label `autor-aceito` sai `autor-sem-vinculo` (exit 1, sem
+ * claim). Leitura que falha sai `cannot-verify`.
+ *
  * Uso:
  *   npx tsx scripts/check-pre-dispatch-claim.ts --issues A,B --session-id ID [--kind overnight --announce]
  *   npx tsx scripts/check-pre-dispatch-claim.ts --issues A,B --session-id ID --release
@@ -41,9 +45,11 @@
  * Saída (stdout): JSON `{ issues: PreDispatchIssueResult[] }`.
  * Exit codes (modo checagem):
  *   0 — todas `livre`: dispatch normal.
- *   1 — alguma `ocupada` (e nenhuma `cannot-verify`): pular a unidade da issue
- *       ocupada (`claimed-por-outra-sessao`; com só `pr-aberta`, seguir o
- *       `orphanAction` do item 28 de context/overnight-coordinator-rules.md).
+ *   1 — alguma `ocupada` ou `autor-sem-vinculo` (e nenhuma `cannot-verify`):
+ *       pular a unidade. `ocupada` = `claimed-por-outra-sessao` (com só
+ *       `pr-aberta`, seguir o `orphanAction` do item 28 de
+ *       context/overnight-coordinator-rules.md); `autor-sem-vinculo` = triagem
+ *       humana.
  *   2 — alguma `cannot-verify`, ou uso incorreto. NUNCA tratar como livre.
  * Falha ao GRAVAR o marcador (`--announce`/`--release`) não muda o exit code:
  * sai como `announce.error` no JSON e em stderr (o registro local segue
@@ -60,6 +66,7 @@ import { assessOpenPrCoverage, type OpenPrCheckResult } from "./lib/issue-open-p
 import { fetchOpenPrs, type FetchOpenPrsResult } from "./lib/gh-open-pr-fetch.ts";
 import { formatIssueRef, legacyIssueNumber, parseIssueRef, type IssueRef } from "./lib/issue-repos.ts";
 import { isIssueClaimedByOther, readSessionLifecycleEvents, sessionsRegistryUnverifiableReason } from "./lib/session-registry.ts";
+import { AUTHOR_ACCEPTED_LABEL, isTrustedItemAuthor, itemAuthorFromRest } from "./lib/trusted-item-author.ts";
 import {
   assessGithubClaims,
   endedSessionsFromLifecycle,
@@ -124,12 +131,12 @@ export interface Deps {
   endedSessions?: () => ReadonlyMap<string, string>;
 }
 
-export type PreDispatchVerdict = "livre" | "ocupada" | "cannot-verify";
+export type PreDispatchVerdict = "livre" | "ocupada" | "autor-sem-vinculo" | "cannot-verify";
 
 export interface PreDispatchIssueResult {
   issue: string;
   verdict: PreDispatchVerdict;
-  /** `registry`, `github-claim`, `pr-aberta`, `github-claim-race`. */
+  /** `registry`, `github-claim`, `pr-aberta`, `github-claim-race`, `autor-sem-vinculo`. */
   reasons: string[];
   registryClaim?: { kind: string; sessionId: string } | null;
   githubClaim?: GithubClaimMarker | null;
@@ -144,17 +151,23 @@ export function combineVerdict(signals: {
   registry: { kind: string; sessionId: string } | null | undefined;
   github: GithubClaimMarker | null | undefined;
   openPr: OpenPrCheckResult | undefined;
+  /** #16365: `true` pode trabalhar; `false` autor sem vínculo; `undefined`
+   * a leitura falhou. */
+  author: boolean | undefined;
 }): { verdict: PreDispatchVerdict; reasons: string[] } {
   const reasons: string[] = [];
   if (signals.registry) reasons.push("registry");
   if (signals.github) reasons.push("github-claim");
   if (signals.openPr?.verdict === "open-pr-covers-scope") reasons.push("pr-aberta");
+  if (signals.author === false) reasons.push("autor-sem-vinculo");
   const unverifiable =
+    signals.author === undefined ||
     signals.registry === undefined ||
     signals.github === undefined ||
     signals.openPr === undefined ||
     signals.openPr.verdict === "cannot-verify";
   if (unverifiable) return { verdict: "cannot-verify", reasons };
+  if (signals.author === false) return { verdict: "autor-sem-vinculo", reasons };
   return { verdict: reasons.length > 0 ? "ocupada" : "livre", reasons };
 }
 
@@ -176,6 +189,23 @@ function fetchIssueComments(
     return { comments: parsed.comments };
   } catch (e) {
     return { comments: null, error: `JSON malformado de gh issue view: ${(e as Error).message}` };
+  }
+}
+
+/** #16365: a issue pode virar trabalho autônomo? REST, porque `gh issue view`
+ * não traz a associação do autor. */
+function fetchIssueAuthorOk(runner: Runner, cwd: string, ref: IssueRef): { ok: boolean } | { error: string } {
+  const repo = legacyIssueNumber(ref) === null ? ref.repo : "{owner}/{repo}";
+  const r = runner("gh", ["api", `repos/${repo}/issues/${ref.number}`], { cwd });
+  if (r.error) return { error: `gh não pôde ser executado: ${r.error.message}` };
+  if (r.status !== 0) return { error: `gh api issues saiu com status ${r.status}: ${r.stderr.trim()}` };
+  try {
+    const parsed = JSON.parse(r.stdout) as { number?: unknown; labels?: Array<{ name?: unknown }> };
+    if (typeof parsed?.number !== "number") return { error: "gh api issues sem o campo `number`" };
+    const accepted = Array.isArray(parsed.labels) && parsed.labels.some((l) => l?.name === AUTHOR_ACCEPTED_LABEL);
+    return { ok: accepted || isTrustedItemAuthor(itemAuthorFromRest(parsed)) };
+  } catch (e) {
+    return { error: `JSON malformado de gh api issues: ${(e as Error).message}` };
   }
 }
 
@@ -321,7 +351,11 @@ export function main(argv: string[], cwd: string, deps: Deps = {}): number {
       });
     }
 
-    const { verdict, reasons } = combineVerdict({ registry, github, openPr });
+    const authorRes = fetchIssueAuthorOk(runner, cwd, ref);
+    if ("error" in authorRes) errors.push(authorRes.error);
+    const author = "error" in authorRes ? undefined : authorRes.ok;
+
+    const { verdict, reasons } = combineVerdict({ registry, github, openPr, author });
     const top = openPr?.verdict === "open-pr-covers-scope" ? openPr.matches.find((m) => m.matchKind !== "mention-only") : undefined;
     const res: PreDispatchIssueResult = {
       issue: label,
@@ -351,7 +385,7 @@ export function main(argv: string[], cwd: string, deps: Deps = {}): number {
 
   console.log(JSON.stringify({ issues: results }, null, 2));
   if (results.some((r) => r.verdict === "cannot-verify")) return 2;
-  if (results.some((r) => r.verdict === "ocupada")) return 1;
+  if (results.some((r) => r.verdict === "ocupada" || r.verdict === "autor-sem-vinculo")) return 1;
   return 0;
 }
 

@@ -28,7 +28,8 @@
  * Uso inválido (`--report` sem `--primary-count`) sai 2.
  */
 
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
+import { AUTHOR_ACCEPTED_LABEL, fetchOpenItemAuthors, isTrustedItemAuthor } from "./lib/trusted-item-author.ts";
 import { hasFlag, isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { buildDualQueueReportLines, FORK_REPO, InvalidForkIssuesJsonError, parseForkIssuesJson } from "./lib/hermes-fork-issue-queue.ts";
 import type { ForkIssueSummary } from "./lib/hermes-fork-issue-queue.ts";
@@ -51,7 +52,17 @@ function fetchForkIssues(): { ok: true; issues: ForkIssueSummary[] } | { ok: fal
     return { ok: false, reason: `gh issue list falhou: ${err.stderr ?? err.message}` };
   }
   try {
-    return { ok: true, issues: parseForkIssuesJson(raw) };
+    const issues = parseForkIssuesJson(raw);
+    if (issues.length === 0) return { ok: true, issues };
+    // #16365: o fork também é público. Issue de autor sem vínculo não entra na fila.
+    const authors = fetchOpenItemAuthors(FORK_REPO, (a) => spawnSync("gh", a, { encoding: "utf8", timeout: 30_000 }));
+    if ("error" in authors) return { ok: false, reason: authors.error };
+    return {
+      ok: true,
+      issues: issues.filter(
+        (i) => i.labels.includes(AUTHOR_ACCEPTED_LABEL) || isTrustedItemAuthor(authors.authors.get(i.number)),
+      ),
+    };
   } catch (e) {
     if (e instanceof InvalidForkIssuesJsonError) {
       return { ok: false, reason: e.message };

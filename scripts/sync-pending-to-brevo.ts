@@ -160,6 +160,7 @@
  * partir de sessão autônoma). Validado só via testes com fetch mockado.
  */
 
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -780,7 +781,7 @@ async function main(): Promise<number | void> {
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
   const push = hasFlag(argv, "push");
-  const log = (msg: string) => process.stderr.write(`[sync-pending-to-brevo] ${msg}\n`);
+  const log = (msg: string) => process.stderr.write(`[sync-pending-to-brevo] ${maskForLog(msg)}\n`);
 
   // #5351 Parte A — guard ANTES de qualquer I/O externo (inclui os reads
   // locais de CSV logo abaixo, que são baratos mas não são o ponto — o que
@@ -961,6 +962,6 @@ if (isMainModule(import.meta.url)) {
   // await fetch — runCli grava process.exitCode (1 no erro fatal), nunca
   // process.exit().
   runCli(main, {
-    onError: (e) => process.stderr.write(`[sync-pending-to-brevo] erro fatal: ${(e as Error).message}\n`),
+    onError: (e) => process.stderr.write(maskForLog(`[sync-pending-to-brevo] erro fatal: ${(e as Error).message}\n`)),
   });
 }

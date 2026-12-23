@@ -100,7 +100,7 @@
  *      truncado do share token, ver header de share.ts).
  */
 import type { Env } from "./index";
-import { htmlEscape, PUBLIC_GAME_BASE_URL, PUBLIC_GAME_DISPLAY_HOST } from "./lib";
+import { jsonForScript, htmlEscape, PUBLIC_GAME_BASE_URL, PUBLIC_GAME_DISPLAY_HOST } from "./lib";
 import { DS_COLORS, DS_FONTS } from "./ds-tokens.generated";
 import { resolveJogarEdition } from "./jogar";
 import { shareButtonScript } from "./share";
@@ -319,7 +319,7 @@ export function renderEmbedPageHtml(opts: EmbedPageOptions): string {
     }
   }
 
-  var edition = ${JSON.stringify(edition)};
+  var edition = ${jsonForScript(edition)};
   var token = getOrCreateToken();
   var email = token + "@web.eia.diaria.local";
   var emailInput = document.getElementById("embed-email");
@@ -347,7 +347,7 @@ export function renderEmbedPageHtml(opts: EmbedPageOptions): string {
 
       var params = new URLSearchParams();
       params.set("edition", edition);
-      params.set("brand", ${JSON.stringify(EMBED_BRAND)});
+      params.set("brand", ${jsonForScript(EMBED_BRAND)});
       params.set("email", email);
       params.set("choice", choice);
       var voteUrl = "/vote?" + params.toString();

@@ -36,6 +36,7 @@
  *   inofensiva (este runner está prestes a populá-la), lá ela seria um filtro
  *   que casa com ninguém ou, pior, um envio sem filtro.
  */
+import { maskForLog } from "./shared/email-mask.ts";
 import type { KitConfig } from "./kit-config.ts";
 import { KitApiError } from "./kit-client.ts";
 import { listAllKitSubscribers } from "./kit-subscribers.ts";
@@ -202,7 +203,9 @@ export function logDiff(diff: TagMembershipDiff, log: (msg: string) => void): vo
 }
 
 export async function runKitApoioTagSync(options: KitApoioTagSyncOptions): Promise<KitApoioTagSyncResult> {
-  const { tagName, niveis, push, forceBlastRadius, config, log } = options;
+  const { tagName, niveis, push, forceBlastRadius, config } = options;
+  // #16392: e-mail mascarado no log, salvo `--show-emails`.
+  const log = (msg: string) => options.log(maskForLog(msg));
   const deps = options.deps ?? defaultSyncDeps;
 
   log(`lendo assinantes do Kit (níveis alvo: ${niveis.join(", ")})…`);

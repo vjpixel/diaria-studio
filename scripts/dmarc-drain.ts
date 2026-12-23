@@ -99,6 +99,8 @@ import {
   parseDmarcXml,
   aggregateDmarcReports,
   renderDmarcSummaryText,
+  ALLOWED_DMARC_DOMAINS,
+  MAX_DMARC_ATTACHMENTS_PER_RUN,
   type DmarcAggregateReport,
   type DmarcDomainSummary,
 } from "./lib/dmarc-report.ts";
@@ -109,6 +111,7 @@ import {
   type AlarmFinding,
   type AlarmIssuesState,
 } from "./lib/alarm-issues.ts";
+import { isAuthenticatedSender, type MailHeader } from "./lib/sender-auth.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const GMAIL_API = "https://www.googleapis.com/gmail/v1/users/me";
@@ -202,6 +205,7 @@ interface RawPart {
   filename?: string;
   body?: { data?: string; attachmentId?: string };
   parts?: RawPart[];
+  headers?: MailHeader[];
 }
 
 function collectAttachmentParts(part: RawPart, out: RawPart[]): void {
@@ -211,33 +215,56 @@ function collectAttachmentParts(part: RawPart, out: RawPart[]): void {
   for (const child of part.parts ?? []) collectAttachmentParts(child, out);
 }
 
+export interface FetchAttachmentsResult {
+  attachments: DmarcAttachment[];
+  /** Mensagens com anexo cujo remetente não passou na autenticação. */
+  refusedSenders: number;
+  /** Anexos não baixados por excederem `MAX_DMARC_ATTACHMENTS_PER_RUN`. */
+  overLimit: number;
+}
+
 /**
  * Busca no Gmail e baixa os bytes crus de todo anexo que parece relatório
- * DMARC, dentro da query dada. Único ponto de I/O de rede do módulo —
- * `fetchReports` recebe isso como dependência injetável.
+ * DMARC, dentro da query dada. A autenticação do remetente é conferida antes
+ * de abrir o anexo (#16420). Único ponto de I/O de rede do módulo;
+ * `request` é a costura de teste.
  */
-export async function fetchDmarcAttachments(query: string): Promise<DmarcAttachment[]> {
+export async function fetchDmarcAttachments(
+  query: string,
+  request: <T>(path: string) => Promise<T> = gmailRequest,
+): Promise<FetchAttachmentsResult> {
   const params = new URLSearchParams({ q: query, maxResults: "100" });
-  const raw = await gmailRequest<unknown>(`threads?${params}`);
+  const raw = await request<unknown>(`threads?${params}`);
   const list = parseGmailThreadsList(raw);
   const threadIds = (list.threads ?? []).map((t) => t.id);
 
-  const attachments: DmarcAttachment[] = [];
+  const result: FetchAttachmentsResult = { attachments: [], refusedSenders: 0, overLimit: 0 };
   for (const threadId of threadIds) {
-    const thread = await gmailRequest<{ messages?: Array<{ id: string; payload: RawPart }> }>(`threads/${threadId}?format=full`);
+    const thread = await request<{ messages?: Array<{ id: string; payload: RawPart }> }>(`threads/${threadId}?format=full`);
     for (const msg of thread.messages ?? []) {
       const parts: RawPart[] = [];
       collectAttachmentParts(msg.payload, parts);
+      if (parts.length === 0) continue;
+      const headers = msg.payload.headers ?? [];
+      const from = headers.find((h) => h.name.toLowerCase() === "from")?.value ?? "";
+      if (!isAuthenticatedSender(headers, from)) {
+        result.refusedSenders++;
+        continue;
+      }
       for (const part of parts) {
         const attachmentId = part.body?.attachmentId;
         if (!attachmentId) continue;
-        const att = await gmailRequest<{ data?: string }>(`messages/${msg.id}/attachments/${attachmentId}`);
+        if (result.attachments.length >= MAX_DMARC_ATTACHMENTS_PER_RUN) {
+          result.overLimit++;
+          continue;
+        }
+        const att = await request<{ data?: string }>(`messages/${msg.id}/attachments/${attachmentId}`);
         if (!att.data) continue;
-        attachments.push({ buf: decodeBase64Url(att.data), filename: part.filename ?? "(sem nome)", messageId: msg.id });
+        result.attachments.push({ buf: decodeBase64Url(att.data), filename: part.filename ?? "(sem nome)", messageId: msg.id });
       }
     }
   }
-  return attachments;
+  return result;
 }
 
 export interface FetchReportsResult {
@@ -246,6 +273,10 @@ export interface FetchReportsResult {
    * derrubam o drain inteiro, mas ficam auditáveis (ex: ZIP corrompido,
    * relatório de formato inesperado). */
   errors: Array<{ filename: string; messageId: string; error: string }>;
+  refusedSenders: number;
+  overLimit: number;
+  /** Relatórios de domínio fora de `ALLOWED_DMARC_DOMAINS`, ignorados. */
+  ignoredDomains: number;
 }
 
 /**
@@ -258,20 +289,30 @@ export interface FetchReportsResult {
  */
 export async function fetchReports(
   query: string,
-  fetchAttachmentsImpl: (query: string) => Promise<DmarcAttachment[]> = fetchDmarcAttachments,
+  fetchAttachmentsImpl: (query: string) => Promise<DmarcAttachment[] | FetchAttachmentsResult> = fetchDmarcAttachments,
 ): Promise<FetchReportsResult> {
-  const attachments = await fetchAttachmentsImpl(query);
+  const fetched = await fetchAttachmentsImpl(query);
+  const { attachments, refusedSenders, overLimit } = Array.isArray(fetched)
+    ? { attachments: fetched, refusedSenders: 0, overLimit: Math.max(0, fetched.length - MAX_DMARC_ATTACHMENTS_PER_RUN) }
+    : fetched;
+  let ignoredDomains = 0;
   const reports: DmarcAggregateReport[] = [];
   const errors: FetchReportsResult["errors"] = [];
-  for (const att of attachments) {
+  for (const att of attachments.slice(0, MAX_DMARC_ATTACHMENTS_PER_RUN)) {
     try {
-      const xml = unwrapDmarcAttachment(att.buf);
-      reports.push(parseDmarcXml(xml));
+      const report = parseDmarcXml(unwrapDmarcAttachment(att.buf));
+      if (ALLOWED_DMARC_DOMAINS.has(report.domain)) reports.push(report);
+      else ignoredDomains++;
     } catch (e) {
       errors.push({ filename: att.filename, messageId: att.messageId, error: (e as Error).message });
     }
   }
-  return { reports, errors };
+  return { reports, errors, refusedSenders, overLimit, ignoredDomains };
+}
+
+/** Motivo de um erro de leitura sem repetir nada do anexo recebido (#16420). */
+export function parseErrorReason(error: string): string {
+  return /^(XML DMARC inválido|ZIP|relatório acima)/.test(error) ? error : "falha ao ler o anexo";
 }
 
 // ─── Alarme: volume não-autenticado ─────────────────────────────────────────
@@ -311,6 +352,7 @@ export function alignedPctAlarmFloorFor(domain: string): number {
 export function alarmFindingsFor(summaries: DmarcDomainSummary[]): AlarmFinding[] {
   const findings: AlarmFinding[] = [];
   for (const s of summaries) {
+    if (!ALLOWED_DMARC_DOMAINS.has(s.domain)) continue; // #16420
     const unalignedCount = s.totalMessages - s.alignedMessages;
     // Guard load-bearing mesmo parecendo redundante com o piso abaixo
     // (achado do fleet review pré-merge, #6690): `pct()` em dmarc-report.ts
@@ -442,7 +484,13 @@ async function main(): Promise<void> {
 
   console.log(`${LOG_PREFIX} ${result.reports.length} relatório(s) desempacotado(s), ${result.errors.length} erro(s) de parsing`);
   for (const err of result.errors) {
-    console.error(`${LOG_PREFIX}   erro: msg=${err.messageId} anexo="${err.filename}": ${err.error}`);
+    console.error(`${LOG_PREFIX}   erro: msg=${err.messageId}: ${parseErrorReason(err.error)}`);
+  }
+  if (result.refusedSenders + result.ignoredDomains + result.overLimit > 0) {
+    console.warn(
+      `${LOG_PREFIX} recusados: ${result.refusedSenders} mensagem(ns) sem autenticação do remetente, ` +
+        `${result.ignoredDomains} relatório(s) de outro domínio, ${result.overLimit} anexo(s) acima do limite da rodada`,
+    );
   }
 
   const summaries = aggregateDmarcReports(result.reports);
@@ -450,6 +498,14 @@ async function main(): Promise<void> {
 
   if (isDryRun) {
     console.log(`${LOG_PREFIX} --dry-run: não escrevendo output nem alarmando.`);
+    return;
+  }
+
+  // #16420: nada aceito havendo recusa não é "rodada limpa" — não reconciliar
+  // (fecharia alarme aberto) e sair com erro, para a task acusar.
+  if (result.reports.length === 0 && result.refusedSenders + result.ignoredDomains + result.errors.length > 0) {
+    console.error(`${LOG_PREFIX} nenhum relatório aceito — alarmes e série não atualizados.`);
+    process.exitCode = 1;
     return;
   }
 

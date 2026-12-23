@@ -22,9 +22,13 @@ Sem assinatura HMAC (mesmo padrão do link de voto "É IA?" desde a decisão
 
 ## Rotas
 
-- `GET /?email=X` → confirma a assinatura na Beehiiv, retorna página HTML de
-  sucesso/erro.
-- `OPTIONS /` → preflight CORS.
+- `GET /?email=X&t=TOKEN` (token válido, #8194) → confirma num passo.
+- `GET /?email=X` sem token válido → página com botão; não consulta nada.
+- `POST /?email=X` sem token válido (#16372) → limite de 5 por IP por hora e 60
+  no total por hora; só age se o contato está na lista Pending da Brevo
+  (`BREVO_DIARIA_API_KEY` obrigatória neste caminho); a resposta é sempre a
+  mesma e o trabalho roda depois dela.
+- `OPTIONS /` → 204, sem CORS.
 
 ## Deploy (one-time setup)
 
@@ -76,8 +80,8 @@ npx wrangler deploy
 # → confirma URL no output: https://reativar.diaria.workers.dev
 ```
 
-Sem KV namespace — o Worker não guarda estado (cada request é uma chamada
-stateless à API da Beehiiv/Brevo).
+KV `RATE_LIMIT` (contadores dos pedidos sem token, chaves `rl:reativar:*`,
+sem e-mail). Sem o binding ou com o KV fora, o caminho sem token responde 503.
 
 ## Guard de descadastro nativo pendente (#4538 item B)
 

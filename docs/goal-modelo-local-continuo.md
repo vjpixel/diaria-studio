@@ -233,7 +233,8 @@ qualquer um dos dois como entrada de planejamento.
 `~/.hermes/config.yaml` — recusa (exit 1, nada é tocado) qualquer escrita
 que mude `model.default` pro modelo local (`qwen`/`custom/`/`ollama/`)
 enquanto `hermes/scripts/detect-tick-claim-fabrication.py --json` reportar
-`status=fabrication_suspected`. Escritas que não mexem em `model.default`
+`status=fabrication_suspected`, ou quando a checagem não consegue dar
+veredito depois de 3 tentativas (#16428). Escritas que não mexem em `model.default`
 passam direto; `--force-model-promotion` (com `--reason` justificando)
 sobrepõe o bloqueio pra quando o operador já investigou e decide seguir
 mesmo assim. Miolo puro + racional completo:

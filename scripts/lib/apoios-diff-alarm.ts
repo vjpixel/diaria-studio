@@ -30,6 +30,8 @@
  * depois de ele ter sido resolvido e reaparecer.
  */
 
+import { maskEmailForIssue, privateHmac } from "./shared/email-mask.ts";
+
 export interface DiffAlarmEntrySummary {
   email: string;
   contactName: string;
@@ -50,9 +52,10 @@ export function hasPendingDiff(input: DiffAlarmInput): boolean {
   return input.toApply.length > 0 || input.toRemove.length > 0;
 }
 
-/** Pure: fingerprint estável (determinístico, independente da ordem de
- * chegada) do diff pendente — usado pra idempotência. */
-export function computeDiffFingerprint(input: DiffAlarmInput): string {
+/** Pure: o conjunto ordenado do diff em texto claro — a chave usada até a
+ * #16358. Contém e-mail: só serve para alimentar o HMAC e para reconhecer
+ * estado/issue antigos; nunca vai a texto publicado. */
+export function computeLegacyDiffFingerprint(input: DiffAlarmInput): string {
   const key = (prefix: "+" | "-", e: DiffAlarmEntrySummary): string =>
     `${prefix}${e.email}:${e.fromLevel ?? "-"}>${e.toLevel ?? "-"}`;
   const applyKeys = input.toApply.map((e) => key("+", e)).sort();
@@ -60,19 +63,24 @@ export function computeDiffFingerprint(input: DiffAlarmInput): string {
   return [...applyKeys, ...removeKeys].join("|");
 }
 
-/** Pure (#5339): mascara um e-mail pra uso em texto que pode virar PÚBLICO
- * (issue GitHub, `vjpixel/diaria-studio` é repo público) — diferente do
- * corpo deste alarme (canal privado, Gmail do editor), que sempre mostra o
- * e-mail completo. Mantém só o 1º caractere do local-part + o domínio
- * completo (ex: `joao@example.com` -> `j***@example.com`) — o suficiente
- * pro editor reconhecer de relance sem publicar o e-mail inteiro de um
- * assinante/apoiador numa issue indexável. E-mail sem `@` (dado malformado,
- * nunca deveria acontecer) mascara tudo menos o 1º caractere, fail-soft. */
-export function maskEmailForIssue(email: string): string {
-  const at = email.indexOf("@");
-  if (at <= 0) return email.length > 0 ? `${email[0]}***` : "***";
-  return `${email[0]}***${email.slice(at)}`;
+/** Pure: chave sem identidade (só as transições de nível) — usada quando o
+ * ambiente não tem o segredo do HMAC. */
+export function computeAnonymousDiffFingerprint(input: DiffAlarmInput): string {
+  const key = (kind: "add" | "rm", e: DiffAlarmEntrySummary): string =>
+    `${kind}:${e.fromLevel ?? "nenhum"}~${e.toLevel ?? "nenhum"}`;
+  return `sem-chave:${[...input.toApply.map((e) => key("add", e)), ...input.toRemove.map((e) => key("rm", e))].sort().join(",")}`;
 }
+
+/** Pure (dado `env`): fingerprint estável (determinístico, independente da
+ * ordem de chegada) do diff pendente — usado pra idempotência. HMAC-SHA256 do
+ * conjunto ordenado (#16358); sem o segredo, chave sem identidade. */
+export function computeDiffFingerprint(input: DiffAlarmInput, env: NodeJS.ProcessEnv = process.env): string {
+  return (
+    privateHmac("apoios-diff", computeLegacyDiffFingerprint(input), env) ?? computeAnonymousDiffFingerprint(input)
+  );
+}
+
+export { maskEmailForIssue };
 
 export interface ApoiosDiffAlarmState {
   /** Fingerprint do diff já alarmado (ou `null` — sem diff pendente
@@ -269,7 +277,7 @@ export function buildNotSubscribedAlarmEmail(
     "",
     "Para resolver: confirme com a pessoa o endereço que ela lê, adicione-o ao",
     "`emails` do contato (painel Apoios) e rode /diaria-apoios-sync --push. Os",
-    "candidatos aparecem no stderr de `sync-apoio-nivel-kit.ts` (dry-run).",
+    "candidatos aparecem no stderr de `sync-apoio-nivel-kit.ts --show-emails` (dry-run).",
     "",
     "Este alarme NUNCA liga e-mails sozinho — só avisa.",
   );
