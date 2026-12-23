@@ -5,7 +5,8 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +23,8 @@ import { applySunsetOne } from "../scripts/sunset-dead-subscribers.ts";
 import { ASK_BEFORE_RESTART } from "../scripts/lib/systemd-node-floor-guard.ts";
 import { formatReport } from "../scripts/systemd-node-floor-guard.ts";
 import { assertMatchesPreview, PREVIEW_HASHES, previewMismatches } from "../scripts/carrossel-rodizio.ts";
+
+import { slideInputsHash, slideRecordPath } from "../scripts/carrossel-narrativo.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -254,6 +257,29 @@ describe("carrossel: aprovar confere os hashes da prévia", () => {
     assert.doesNotThrow(() => assertMatchesPreview({ destaque: "d1", dir }));
     assert.match(warns.join("\n"), /sem hash/);
     assert.equal(existsSync(join(dir, PREVIEW_HASHES)), false);
+  });
+
+  it("slide trocado depois da prévia é recusado", () => {
+    const cena = { titulo: "t", texto: "x", elenco: "e", cena: "c" };
+    const spec = { formato: "desenho", source_url: "https://example.com/a", personagens: "p", cenas: [cena, cena, cena, cena, cena] };
+    writeFileSync(join(dir, "spec.json"), JSON.stringify(spec));
+    mkdirSync(join(dir, "pintura"));
+    const shown: Record<string, string> = {};
+    const put = (name: string) => {
+      writeFileSync(join(dir, name), name);
+      shown[name] = createHash("sha256").update(name).digest("hex");
+    };
+    put("convite.jpg");
+    spec.cenas.forEach((c, i) => {
+      const n = i + 1;
+      put(`slide-${n}.jpg`);
+      writeFileSync(join(dir, `roteiro-${n}.jpg`), "r");
+      writeFileSync(slideRecordPath(dir, n), JSON.stringify({ hash: slideInputsHash(dir, c, n, "desenho"), avisos: "" }));
+    });
+    writeFileSync(join(dir, PREVIEW_HASHES), JSON.stringify(shown));
+    assert.doesNotThrow(() => assertMatchesPreview({ destaque: "d1", dir }));
+    writeFileSync(join(dir, "slide-2.jpg"), "outra imagem");
+    assert.throws(() => assertMatchesPreview({ destaque: "d1", dir }), /slide-2\.jpg mudou depois da prévia/);
   });
 
   it("prévia grava os hashes e o aprovar confere antes do 1º upload", () => {
