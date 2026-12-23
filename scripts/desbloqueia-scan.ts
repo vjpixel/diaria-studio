@@ -146,7 +146,7 @@ import {
 } from "./lib/desbloqueia-scan.ts";
 import { latestExecutionBlockFor } from "./lib/issue-decisions.ts";
 import { isTrustedCommentAuthor, trustedCommentBodies } from "./lib/trusted-comment-author.ts";
-import { fetchOpenItemAuthors, type ItemAuthor } from "./lib/trusted-item-author.ts";
+import { AUTHOR_ACCEPTED_LABEL, fetchOpenItemAuthors, type ItemAuthor } from "./lib/trusted-item-author.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DEFAULT_ISSUE_REPO, ISSUE_REPOS_CONFIG_ROOT, formatIssueRef, resolveRepoFlag } from "./lib/issue-repos.ts";
@@ -418,6 +418,13 @@ export type DesbloqueioScanReportWithRefs = Omit<DesbloqueioScanReport, Candidat
   [K in CandidateGroups]: DesbloqueioCandidateWithRef[];
 } & { foraDoEscopoTracks: ForaDoEscopoItemWithRef[] };
 
+/** #16365 — issue barrada só pelo autor. Fora de todos os grupos de pergunta. */
+export interface AutorSemVinculoItem {
+  number: number;
+  ref: string;
+  destrava: string;
+}
+
 /** #10935 — anexa `ref` (`owner/repo#N` do repo varrido, inclusive o
  * default) a cada candidata de cada grupo. Puro; não muda mais nada. */
 export function withIssueRefs(report: DesbloqueioScanReport, repo: string): DesbloqueioScanReportWithRefs {
@@ -509,7 +516,7 @@ export function runDesbloqueioScan(
     /** Injetável só pra teste — ver `GhRunFn`. */
     runGh?: GhRunFn;
   } = {},
-): DesbloqueioScanReportWithRefs & { repo?: string; threadsDir?: string } {
+): DesbloqueioScanReportWithRefs & { repo?: string; threadsDir?: string; autorSemVinculo: AutorSemVinculoItem[] } {
   const limit = opts.limit ?? 500;
   const baseRunGh = opts.runGh ?? spawnGhSync;
   // #10901: toda chamada `gh` escopada no repo varrido com `-R` (no default
@@ -644,6 +651,13 @@ export function runDesbloqueioScan(
     ...(scanRepo === DEFAULT_ISSUE_REPO ? {} : { repo: scanRepo }),
     ...(threadsDir ? { threadsDir } : {}),
     ...report,
+    autorSemVinculo: foraDaPassada1
+      .filter((f) => f.matched === "author:sem-vinculo")
+      .map((f) => ({
+        number: f.number,
+        ref: formatIssueRef({ repo: scanRepo, number: f.number }),
+        destrava: `um colaborador aplicar a label ${AUTHOR_ACCEPTED_LABEL} (responder pergunta não destrava)`,
+      })),
     // Une o que a passada 1 rejeitou com o que o miolo rejeitou. Os dois
     // conjuntos são disjuntos por construção (o miolo só vê o que passou),
     // mas somar é o que faz `foraDoEscopo` significar de fato "toda issue

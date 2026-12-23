@@ -91,7 +91,7 @@ describe("regressão do #6214/#6255 — o caminho que quebrou o acervo é sensí
 
 describe("classifyChangedPaths", () => {
   it("diff sem caminho sensível → sensitive:false", () => {
-    const result = classifyChangedPaths(["scripts/lib/session-registry.ts", "test/x.test.ts", "CLAUDE.md"]);
+    const result = classifyChangedPaths(["scripts/lib/cli-args.ts", "test/x.test.ts", "CLAUDE.md"]);
     assert.equal(result.sensitive, false);
     assert.deepEqual(result.hits, []);
     assert.equal(result.clean.length, 3);
@@ -292,7 +292,7 @@ describe("higiene das regras", () => {
   });
 
   it("nenhuma regra casa com um arquivo de teste ou com CLAUDE.md", () => {
-    for (const p of ["test/qualquer.test.ts", "CLAUDE.md", "scripts/lib/session-registry.ts"]) {
+    for (const p of ["test/qualquer.test.ts", "CLAUDE.md", "scripts/lib/cli-args.ts"]) {
       assert.equal(isSensitivePath(p), false, `${p} não deveria ser barrado`);
     }
   });
@@ -311,6 +311,12 @@ describe("#16364 — infraestrutura e portão de merge são sensíveis", () => {
     "scripts/lib/sensitive-path-guard.ts",
     "scripts/lib/trusted-item-author.ts",
     "scripts/lib/pr-review-authenticity.ts",
+    "scripts/check-pr-review-authenticity.ts",
+    "scripts/check-pr-retido-gate.ts",
+    "scripts/check-pr-checks-gate.ts",
+    "scripts/gh-pr-update-branch.ts",
+    "scripts/lib/session-registry.ts",
+    "scripts/lib/pr-merge-state.ts",
   ]) {
     it(`${p} exige revisão humana`, () => assert.equal(isSensitivePath(p), true));
   }

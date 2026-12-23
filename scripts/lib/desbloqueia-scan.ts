@@ -391,6 +391,10 @@ export function resolveDesbloqueioEscopo(
   // Vetada pela whitelist AAARRR: destrava editando `aarrr-whitelist.json`,
   // não respondendo pergunta — nunca vira candidata a AskUserQuestion.
   if (matched === "label:aarrr-fora-da-whitelist") return null;
+  // #16365: autor sem vínculo só destrava com a label `autor-aceito`; resposta
+  // a pergunta não muda a trilha, então nunca vira candidata. O CLI a lista no
+  // grupo `autorSemVinculo`.
+  if (matched === "author:sem-vinculo") return null;
   if (track === "bloqueada" || track === "develop") return { escopo: track, track, matched };
   // #7694 — `overnight` só entra pelo bucket `·sem sinal`. Com sinal
   // positivo (trade-off-real, alarm-evento, triada-overnight) já foi triado.

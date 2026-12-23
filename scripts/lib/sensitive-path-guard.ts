@@ -153,8 +153,8 @@ export const SENSITIVE_RULES: readonly SensitiveRule[] = [
   {
     id: "portao-libs",
     pattern:
-      "scripts/{check-pr-checks-gate,lib/sensitive-path-guard,lib/trusted-comment-author,lib/trusted-item-author,lib/pr-review-authenticity,lib/pr-checks-gate,lib/pr-retido-para-editor,lib/pr-session-claim-gate,lib/mergeable-reread}.ts",
-    reason: "módulos que o portão de merge autônomo consulta para decidir",
+      "scripts/{check-pr-checks-gate,check-pr-review-authenticity,check-pr-retido-gate,gh-pr-update-branch,lib/session-registry,lib/pr-merge-state,lib/sensitive-path-guard,lib/trusted-comment-author,lib/trusted-item-author,lib/pr-review-authenticity,lib/pr-checks-gate,lib/pr-retido-para-editor,lib/pr-session-claim-gate,lib/mergeable-reread}.ts",
+    reason: "scripts e módulos que o portão de merge autônomo consulta para decidir (inclusive o merge lock)",
   },
 ];
 

@@ -26,6 +26,7 @@ import {
 } from "../scripts/lib/issue-exec-track.ts";
 import { findMissingConvergenceIssues } from "../scripts/lib/state-changed-tracker.ts";
 import { parseIssues } from "../scripts/studio-ui/studio-issues.ts";
+import { runDesbloqueioScan } from "../scripts/desbloqueia-scan.ts";
 import { formatIssueThread, readIssueThread } from "../scripts/read-issue-thread.ts";
 
 const author = (authorAssociation: string | null, login = "alguem", type = "User"): ItemAuthor => ({
@@ -194,4 +195,61 @@ exit 9
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe("desbloqueia: issue barrada por autor não vira pergunta", () => {
+  it("vai para o grupo autorSemVinculo, com o que destrava, sem ler a thread", () => {
+    const calls: string[][] = [];
+    const report = runDesbloqueioScan(".", {
+      runGh: (args) => {
+        calls.push(args);
+        if (args[0] === "api") {
+          const line = JSON.stringify({ number: 7, author_association: "NONE", user: { login: "x", type: "User" } });
+          return { status: 0, stdout: line, stderr: "" };
+        }
+        const issue = { number: 7, title: "t", labels: [{ name: "external-blocker" }], body: "", state: "OPEN" };
+        return { status: 0, stdout: JSON.stringify([issue]), stderr: "" };
+      },
+    });
+    assert.deepEqual(report.autorSemVinculo.map((i) => i.number), [7]);
+    assert.match(report.autorSemVinculo[0].destrava, /autor-aceito/);
+    assert.deepEqual(report.precisaPergunta, []);
+    assert.deepEqual(report.bloqueioConfirmado, []);
+    assert.equal(calls.some((c) => c[1] === "view"), false);
+  });
+});
+
+describe("merge gate (CLI) confere a origem da PR (#16364)", () => {
+  const run = (isCrossRepository: boolean, association: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "gate-origem-16364-"));
+    try {
+      const view = JSON.stringify({ isDraft: false, isCrossRepository, headRefOid: "a".repeat(40), mergeable: "MERGEABLE", additions: 1, deletions: 0, files: [], labels: [], body: "", comments: [], reviews: [] });
+      const rest = JSON.stringify({ author_association: association, user: { login: "u", type: "User" } });
+      writeFakeGh(
+        dir,
+        `#!/usr/bin/env bash
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then echo '${view}'; exit 0; fi
+if [ "$1" = "api" ] && [ "$2" = "repos/{owner}/{repo}/pulls/5" ]; then echo '${rest}'; exit 0; fi
+exit 1
+`,
+      );
+      const r = spawnSync(process.execPath, ["--import", "tsx", "scripts/check-continuo-merge-gate.ts", "--pr", "5"], {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+        encoding: "utf8",
+        env: fakeGhEnv(dir),
+      });
+      assert.ok(r.stdout.trim().startsWith("{"), `exit ${r.status}: ${r.stderr}`);
+      return JSON.parse(r.stdout.trim().split("\n")[0]) as { action: string; reason: string };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  for (const [name, fork, assoc] of [["fork", true, "OWNER"], ["autor sem vínculo", false, "NONE"]] as const) {
+    it(`${name} → escalate pelo portão de origem`, { skip: FAKE_GH_SKIP_WIN32 }, () => {
+      const out = run(fork, assoc);
+      assert.equal(out.action, "escalate");
+      assert.match(out.reason, /#16364/);
+    });
+  }
 });
