@@ -23,11 +23,18 @@ export function magicLinkAlarmDays(now: Date): string[] {
   return [new Date(now.getTime() - 86_400_000), now].map((d) => d.toISOString().slice(0, 10));
 }
 
-/** `get` devolve `null` para chave ausente e LANÇA em falha de leitura. */
+/** `get` devolve `null` para chave ausente e LANÇA em falha de leitura.
+ * Valor não numérico também LANÇA (#16503): o alarme não pode calar. */
 export function buildMagicLinkLimitFindings(get: (key: string) => string | null, now: Date): AlarmFinding[] {
   return magicLinkAlarmDays(now).flatMap((day): AlarmFinding[] => {
-    const count = Number(get(magicLinkGlobalKey(day)) ?? 0);
-    if (!(count >= MAGIC_LINK_DAILY_LIMIT)) return [];
+    const key = magicLinkGlobalKey(day);
+    const raw = get(key);
+    if (raw === null) return [];
+    const count = Number(raw);
+    if (raw.trim() === "" || !Number.isFinite(count)) {
+      throw new Error(`contador ${key} não numérico: ${JSON.stringify(raw.slice(0, 40))}`);
+    }
+    if (count < MAGIC_LINK_DAILY_LIMIT) return [];
     return [{
       check: "magiclink-global-limit",
       fingerprint: `magiclink-global-limit:${day}`,

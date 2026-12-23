@@ -144,15 +144,23 @@ function terminalConflictBody(state: FiredOrAmbiguous, base: Record<string, unkn
   });
 }
 
+/** Parte do env do Worker que o DO lê. */
+export interface SchedulerEnv {
+  ALERT_WEBHOOK_URL?: string;
+  LINKEDIN_QUEUE?: KVNamespace;
+  /** #16503 — chave atual do webhook do Make; vence a capturada no payload. */
+  MAKE_WEBHOOK_API_KEY?: string;
+}
+
 export class LinkedInScheduler {
   private state: DurableObjectState;
   /** #13099 — LINKEDIN_QUEUE guarda o histórico sem credenciais.
    *  #12372 item 2 — `ALERT_WEBHOOK_URL`, pro alerta de fallback do
    *  documento. O runtime passa o env do Worker como 2º argumento; os testes
    *  que constroem o DO só com `state` seguem válidos (alerta vai pro log). */
-  private env: { ALERT_WEBHOOK_URL?: string; LINKEDIN_QUEUE?: KVNamespace; MAKE_WEBHOOK_API_KEY?: string };
+  private env: SchedulerEnv;
 
-  constructor(state: DurableObjectState, env?: { ALERT_WEBHOOK_URL?: string; LINKEDIN_QUEUE?: KVNamespace }) {
+  constructor(state: DurableObjectState, env?: SchedulerEnv) {
     this.state = state;
     this.env = env ?? {};
   }
@@ -626,8 +634,9 @@ export class LinkedInScheduler {
     const outcome = await fireQueueEntry(entry, {
       webhookUrl,
       pixelWebhookUrl,
-      // #16388: payload armado antes de a chave existir usa a do env atual.
-      apiKey: webhookApiKey ?? this.env.MAKE_WEBHOOK_API_KEY,
+      // #16503: a chave do env vale sobre a do payload (rotação depois do
+      // enqueue); a do payload só entra na falta dela. `||`: vazia é ausente.
+      apiKey: this.env.MAKE_WEBHOOK_API_KEY || webhookApiKey || undefined,
       instagram,
       instagramVjpixel,
       threads,

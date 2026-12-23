@@ -1028,13 +1028,16 @@ ${renderBrandFooter(JOGAR_BRAND)}
 
       function fallbackNativeNav() { window.location.href = voteUrl; }
 
-      // #16430: 429, 5xx ou falha de rede não registram o voto. Remove a marca
+      // #16430: 429, 5xx ou falha de rede não confirmam o voto. Remove a marca
       // "já votou", reabilita os botões e mantém o form pra tentar de novo.
-      function retryableFail() {
+      // #16497: só na falha de rede entra o link pro /vote (fetch bloqueado
+      // com navegação livre); em 429/5xx a navegação cairia no mesmo erro.
+      function retryableFail(networkFailure) {
         try { window.localStorage.removeItem(votedKey); } catch (e) {}
         for (var ri = 0; ri < choiceButtons.length; ri++) choiceButtons[ri].disabled = false;
         if (checkingEl) checkingEl.hidden = true;
-        resultSlot.innerHTML = '<p class="result-msg">Não deu pra registrar seu voto agora. Tente de novo em um minuto.</p>';
+        var alt = networkFailure ? ' Ou <a href="' + voteUrl + '">vote por aqui</a>.' : "";
+        resultSlot.innerHTML = '<p class="result-msg">Não deu pra confirmar seu voto agora. Tente de novo em um minuto.' + alt + '</p>';
         resultSlot.hidden = false;
       }
       var gotResponse = false;
@@ -1049,7 +1052,7 @@ ${renderBrandFooter(JOGAR_BRAND)}
         if (res.status === 429 || res.status >= 500) return null;
         return res.text();
       }).then(function (html) {
-        if (html === null) { retryableFail(); return; }
+        if (html === null) { retryableFail(false); return; }
         gotResponse = true;
         var parsed = new DOMParser().parseFromString(html, "text/html");
         var msgEl = parsed.querySelector(".msg");
@@ -1080,7 +1083,7 @@ ${renderBrandFooter(JOGAR_BRAND)}
       }).catch(function () {
         // Resposta já recebida e erro ao montar o resultado: navega nativo.
         if (gotResponse) fallbackNativeNav();
-        else retryableFail();
+        else retryableFail(true);
       });
     });
 
@@ -1747,6 +1750,7 @@ ${renderIdentityFormBlock()}`;
   // transição pra próxima rodada dispara o gate-check no servidor.
   var lastRoundsPlayed = 0;
   var countedRound = -1; // nova tentativa da mesma rodada não conta de novo
+  var failedRound = -1; // #16497: rodada com falha anterior de confirmação
   var results = {}; // originalIndex (string) -> true | false | null
 
   // #4005 (item 3): tamanho do 1º lote antes do placar parcial —
@@ -1908,6 +1912,8 @@ ${renderIdentityFormBlock()}`;
         msgHtml: msgEl ? msgEl.innerHTML : "",
         aiSide: aiSide,
         eiaMetaHtml: eiaMetaEl ? eiaMetaEl.outerHTML : "",
+        alreadyVoted: text.indexOf("Você já votou") === 0,
+        retried: attempt > 0,
       };
     }).catch(function () {
       if (attempt < 1) return voteAndReveal(voteUrl, attempt + 1);
@@ -2059,10 +2065,13 @@ ${renderIdentityFormBlock()}`;
       if (result === null || (result.httpError && (result.status === 429 || result.status >= 500))) {
         console.error(JSON.stringify({ event: "seq_vote_retryable_error", edition: edition, status: result ? result.status : 0 }));
         setChoicesDisabled(false);
+        failedRound = originalIndex;
         progressEl.textContent = "Par " + (originalIndex + 1) + " de " + total;
         var failEl = document.getElementById("seq-round-result");
         if (failEl) {
-          failEl.innerHTML = '<p class="result-msg">Não deu pra registrar seu voto agora. Tente de novo em um minuto.</p>';
+          // #16497: link pro /vote só na falha de rede (result === null).
+          var alt = result === null ? ' Ou <a href="' + voteUrl + '">vote por aqui</a>.' : "";
+          failEl.innerHTML = '<p class="result-msg">Não deu pra confirmar seu voto agora. Tente de novo em um minuto.' + alt + '</p>';
           failEl.hidden = false;
           if (failEl.scrollIntoView) failEl.scrollIntoView({ block: "center", behavior: "smooth" });
         }
@@ -2076,6 +2085,15 @@ ${renderIdentityFormBlock()}`;
       if (result.httpError) {
         console.error(JSON.stringify({ event: "seq_vote_http_error", edition: edition, status: result.status }));
         advance();
+        return;
+      }
+      // #16497: a conexão pode cair depois de o voto ser gravado. Se a rodada
+      // teve falha antes e o /vote responde "já votou", mostra a resposta em
+      // vez de pular em silêncio (sem pontuar: o placar da tela não muda).
+      if (result.alreadyVoted && (result.retried || failedRound === originalIndex)) {
+        progressEl.textContent = "Par " + (originalIndex + 1) + " de " + total;
+        renderRoundResult(result);
+        if (window.__jogarIdentify) window.__jogarIdentify.sync(email, edition);
         return;
       }
       if (result.correct === null) {
