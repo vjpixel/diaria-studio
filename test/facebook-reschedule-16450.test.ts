@@ -22,6 +22,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rescheduleFacebookPosts } from "../scripts/publish-facebook.ts";
+import { lookupFacebookPostPresence } from "../scripts/lib/facebook-publish-retry.ts";
 
 const real = { fetch: globalThis.fetch, log: console.log, error: console.error, warn: console.warn };
 const dirs: string[] = [];
@@ -51,6 +52,9 @@ interface Opts {
   getPost?: () => Response;
   scheduled?: () => Response;
   published?: () => Response;
+  /** #16512: leitura de `is_published` antes do DELETE. */
+  preRead?: () => Response;
+  republishMissing?: boolean;
 }
 
 function setup(o: Opts = {}) {
@@ -88,6 +92,10 @@ function setup(o: Opts = {}) {
       calls.push(`feed:${[...form!.keys()].filter((k) => k.startsWith("attached_media")).length}`);
       return json({ id: "1_9" });
     }
+    if (path === "1_2" && url.searchParams.get("fields") === "is_published,scheduled_publish_time") {
+      calls.push("READ");
+      return (o.preRead ?? (() => json({ id: "1_2", is_published: false, scheduled_publish_time: Date.parse(STORED_AT) / 1000 })))();
+    }
     calls.push(`GET ${path}`);
     if (path === "1_2") return (o.getPost ?? gone)();
     if (path === "1/scheduled_posts") return (o.scheduled ?? (() => json({ data: [] })))();
@@ -104,6 +112,7 @@ function setup(o: Opts = {}) {
       config: { publishing: { social: { timezone: "America/Sao_Paulo", fallback_schedule: { d1_time: "10:00", day_offset: 0 } } } },
       page: { slug: "diaria", pageId: "1", token: "t", missing: [] } as never,
       apiVersion: "v25.0",
+      republishMissing: o.republishMissing,
       sleep: async () => {},
     });
   const stored = () => JSON.parse(readFileSync(publishedPath, "utf8")).posts[0];
@@ -119,7 +128,7 @@ describe("#16450 — reagendar mantém o formato do original", () => {
       const t = setup({ entry, images: allSlides });
       const r = await t.run();
       assert.equal(r.rescheduled, 1);
-      assert.deepEqual(t.calls, ["DELETE", ...Array(5).fill("photo:url"), "feed:5"]);
+      assert.deepEqual(t.calls, ["READ", "DELETE", ...Array(5).fill("photo:url"), "feed:5"]);
       assert.equal(t.stored().media_format, "carousel");
       assert.equal(t.stored().fb_post_id, "1_9");
     });
@@ -143,7 +152,7 @@ describe("#16450 — reagendar mantém o formato do original", () => {
   it("registrado como foto: continua foto mesmo com slides disponíveis", async () => {
     const t = setup({ entry: { media_format: "photo" }, images: allSlides });
     await t.run();
-    assert.deepEqual(t.calls, ["DELETE", "photo:source"]);
+    assert.deepEqual(t.calls, ["READ", "DELETE", "photo:source"]);
     assert.equal(t.stored().media_format, "photo");
   });
 });
@@ -153,7 +162,7 @@ describe("#16450 — DELETE sem resposta", () => {
     const t = setup({ del: lost });
     const r = await t.run();
     assert.equal(r.rescheduled, 1);
-    assert.deepEqual(t.calls, ["DELETE", "GET 1_2", "GET 1/scheduled_posts", "GET 1/published_posts", "photo:source"]);
+    assert.deepEqual(t.calls, ["READ", "DELETE", "GET 1_2", "GET 1/scheduled_posts", "GET 1/published_posts", "photo:source"]);
     assert.equal(t.stored().fb_post_id, "1_9");
     assert.match(t.output(), /o post 1_2 não existe mais na página — republicando/);
   });
@@ -191,7 +200,7 @@ describe("#16450 — DELETE sem resposta", () => {
     const t = setup({ del: lost, getPost: () => json({ id: "1_2" }) });
     const r = await t.run();
     assert.equal(r.posts[0].reason, "delete_failed: fetch failed");
-    assert.deepEqual(t.calls, ["DELETE", "GET 1_2"]);
+    assert.deepEqual(t.calls, ["READ", "DELETE", "GET 1_2"]);
   });
 });
 
@@ -206,7 +215,7 @@ describe("#16470 — 2xx sem success: true não vale direto", () => {
       const t = setup({ del, getPost: () => json({ id: "1_2" }) });
       const r = await t.run();
       assert.equal(r.failed, 1);
-      assert.deepEqual(t.calls, ["DELETE", "GET 1_2"]);
+      assert.deepEqual(t.calls, ["READ", "DELETE", "GET 1_2"]);
       assert.equal(t.stored().fb_post_id, "1_2");
     });
 
@@ -217,4 +226,92 @@ describe("#16470 — 2xx sem success: true não vale direto", () => {
       assert.equal(t.stored().fb_post_id, "1_9");
     });
   }
+});
+
+// `is_published` (bool) e `scheduled_publish_time` (timestamp Unix) de page-post:
+// https://developers.facebook.com/docs/graph-api/reference/page-post/
+describe("#16512 — post que já saiu ou sumiu não é republicado", () => {
+  const PAST = "2020-01-01T00:00:00.000Z";
+  const wrote = (calls: string[]) => calls.some((c) => c === "DELETE" || c.startsWith("photo") || c.startsWith("feed"));
+  const info = (o: Record<string, unknown>) => () => json({ id: "1_2", ...o });
+
+  for (const [label, preRead, detail] of [
+    ["publicado, horário no passado", info({ is_published: true, scheduled_publish_time: Date.parse(PAST) / 1000 }), /já publicado/],
+    ["prestes a sair", info({ is_published: false, scheduled_publish_time: Math.floor(Date.now() / 1000) + 60 }), /menos de 120s/],
+    ["sem is_published", info({ scheduled_publish_time: Date.parse(STORED_AT) / 1000 }), /sem is_published/],
+    ["sem scheduled_publish_time", info({ is_published: false }), /sem scheduled_publish_time/],
+    ["leitura sem resposta", lost, /leitura do post falhou/],
+    ["leitura com 500", () => json({ error: { code: 1 } }, 500), /leitura do post HTTP 500/],
+  ] as const) {
+    it(`${label}: nenhum DELETE e nenhum POST`, async () => {
+      const t = setup({ entry: { scheduled_at: PAST }, preRead });
+      const r = await t.run();
+      assert.equal(r.failed, 1);
+      assert.ok(!wrote(t.calls), t.calls.join(","));
+      assert.match(String(r.posts[0].reason), /^reschedule_refused: /);
+      assert.match(String(r.posts[0].reason), detail);
+      assert.equal(t.stored().fb_post_id, "1_2");
+    });
+  }
+
+  for (const [label, opts] of [
+    ["a leitura diz que não existe", { preRead: gone }],
+    ["o DELETE responde que não existe", { del: gone }],
+  ] as const) {
+    it(`${label}: sem a opção, nenhum POST e o registro fica marcado`, async () => {
+      const t = setup(opts);
+      const r = await t.run();
+      assert.equal(r.failed, 1);
+      assert.ok(!t.calls.some((c) => c.startsWith("photo") || c.startsWith("feed")));
+      assert.equal(t.stored().status, "scheduled");
+      assert.equal(t.stored().fb_post_id, "1_2");
+      assert.match(String(t.stored().reason), /^post_ausente_conferir: /);
+      assert.match(t.output(), /--republish-missing/);
+    });
+
+    it(`${label}: com --republish-missing e ausência provada, um POST`, async () => {
+      const t = setup({ ...opts, republishMissing: true });
+      const r = await t.run();
+      assert.equal(r.rescheduled, 1);
+      assert.equal(t.calls.filter((c) => c.startsWith("photo")).length, 1);
+    });
+  }
+
+  it("com --republish-missing e horário no passado: ausência não se prova, nenhum POST", async () => {
+    const t = setup({ entry: { scheduled_at: PAST }, preRead: gone, republishMissing: true });
+    const r = await t.run();
+    assert.equal(r.failed, 1);
+    assert.ok(!wrote(t.calls));
+    assert.match(String(t.stored().reason), /ausência não provada .*já passou/);
+  });
+
+  it("DELETE com 503 e post ausente: um POST", async () => {
+    const t = setup({ del: () => json({ error: { code: 2 } }, 503) });
+    const r = await t.run();
+    assert.equal(r.rescheduled, 1);
+    assert.equal(t.calls.filter((c) => c.startsWith("photo")).length, 1);
+  });
+});
+
+describe("#16512 — lookupFacebookPostPresence", () => {
+  it("horário agendado no passado: inconclusive, nunca absent", async () => {
+    const res = await lookupFacebookPostPresence({
+      pageId: "1",
+      pageToken: "t",
+      apiVersion: "v25.0",
+      postId: "1_2",
+      scheduledUnix: 1000,
+      nowMs: 2_000_000,
+      fetchImpl: (async (u: string) => (String(u).includes("/1_2?") ? gone() : json({ data: [] }))) as typeof fetch,
+    });
+    assert.equal(res.status, "inconclusive");
+  });
+});
+
+describe("#16512 — a flag chega do CLI", () => {
+  it("--republish-missing é repassado pelo main()", () => {
+    const src = readFileSync(new URL("../scripts/publish-facebook.ts", import.meta.url), "utf8");
+    assert.match(src, /republishMissing: args\["republish-missing"\] === true/);
+    assert.match(src, /argv\.includes\("--republish-missing"\)/);
+  });
 });

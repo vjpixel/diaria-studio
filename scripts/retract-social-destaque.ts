@@ -52,6 +52,7 @@ import {
   socialEntryKey,
   type ResolvedFacebookPage,
 } from "./lib/facebook-pages.ts";
+import { checkFacebookScheduledInfo, FB_MIN_LEAD_SEC } from "./lib/facebook-publish-retry.ts"; // #16512
 import { META_GRAPH_VERSION } from "./lib/shared/meta-graph.ts"; // #14124
 import {
   cancelWorkerQueueEntryConditional,
@@ -62,8 +63,7 @@ import {
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** Folga mínima até o horário agendado do Facebook para apagar com segurança. */
-export const FB_MIN_LEAD_SEC = 120;
+export { FB_MIN_LEAD_SEC };
 
 export const RETRACT_CHANNELS = ["facebook", "linkedin", "instagram", "threads", "twitter"] as const;
 export type RetractChannel = (typeof RETRACT_CHANNELS)[number];
@@ -135,13 +135,8 @@ export async function retractFacebookScheduledPost(
     const res = await fetchImpl(`${base}?fields=is_published,scheduled_publish_time`, { headers });
     const body = await res.text();
     if (!res.ok) return isGone(res.status, body) ? { outcome: "not_found" } : { outcome: "error", error: `GET HTTP ${res.status}: ${body.slice(0, 200)}` };
-    const info = JSON.parse(body) as { is_published?: unknown; scheduled_publish_time?: unknown };
-    if (info.is_published !== false) return { outcome: "refused", reason: "post já publicado (is_published != false)" };
-    const when = typeof info.scheduled_publish_time === "number" ? info.scheduled_publish_time : Number(info.scheduled_publish_time);
-    if (!Number.isFinite(when)) return { outcome: "refused", reason: "sem scheduled_publish_time legível" };
-    if (when - now.getTime() / 1000 <= FB_MIN_LEAD_SEC) {
-      return { outcome: "refused", reason: `sai em menos de ${FB_MIN_LEAD_SEC}s — não apagar no limite` };
-    }
+    const check = checkFacebookScheduledInfo(JSON.parse(body) as { is_published?: unknown; scheduled_publish_time?: unknown }, now.getTime());
+    if (!check.ok) return { outcome: "refused", reason: check.reason };
     const del = await fetchImpl(base, { method: "DELETE", headers });
     const delBody = await del.text();
     if (del.ok) return { outcome: "cancelled" };
