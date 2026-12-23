@@ -11,7 +11,7 @@
  *
  * DIR tem o `spec.json` (`NarrativeSpec`, scripts/lib/narrative-carousel.ts):
  *   { "source_url": "https://…", "personagens": "…", "referencia": "personagens.jpg",
- *     "cenas": [{ "titulo": "…", "texto": "…", "cena": "…" }] }
+ *     "cenas": [{ "titulo": "…", "texto": "…", "elenco": "…", "cena": "…" }] }
  *
  * Depois do `roteiro`, conferir cada `roteiro-N.jpg` ANTES de pintar: no piloto,
  * 5 de 6 folhas precisaram de correção (rosto trocado, movimento para trás).
@@ -19,7 +19,7 @@
  * que o `publish-instagram.ts --schedule` lê: só rodar com o visual aprovado.
  * Cena alterada na spec depois do roteiro dá erro até o `--refazer`; slide feito
  * de texto ou pintura antigos não sobe.
- * Consumo: 5 imagens do Codex por cena.
+ * Consumo: 5 imagens do Codex por cena, mais 1 a cada chamada que termina sem imagem (repete 1 vez).
  */
 import "dotenv/config";
 import { spawn } from "node:child_process";
@@ -150,6 +150,17 @@ function runPython(python: string, args: string[]): Promise<string> {
   });
 }
 
+/** Repete uma vez quando o Codex termina sem gravar imagem; qualquer outro erro sobe na hora. */
+export async function retryNoImage(fn: () => Promise<unknown>, warn: (msg: string) => void = (m) => console.warn(m)): Promise<void> {
+  try {
+    await fn();
+  } catch (e) {
+    if (!(e as Error).message.startsWith("NO_IMAGE_FILE")) throw e;
+    warn(`${(e as Error).message}; repetindo uma vez`);
+    await fn();
+  }
+}
+
 /** Uma imagem do Codex. As referências vão por uma pasta temporária: o CLI não aceita espaço no caminho. */
 async function codex(prompt: string, out: string, refs: string[]): Promise<void> {
   const cfg = (JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")) as { codex?: object }).codex ?? {};
@@ -161,7 +172,7 @@ async function codex(prompt: string, out: string, refs: string[]): Promise<void>
       return f;
     });
     const t0 = Date.now();
-    await generateWithCodex({ raw_prompt: prompt, final_width: 2160, final_height: 1600, max_aspect_mismatch: 1.04, reference_images }, out, cfg);
+    await retryNoImage(() => generateWithCodex({ raw_prompt: prompt, final_width: 2160, final_height: 1600, max_aspect_mismatch: 1.04, reference_images }, out, cfg));
     console.log(`${basename(out)}: ${Math.round((Date.now() - t0) / 1000)} s`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -317,7 +328,10 @@ async function main(): Promise<number> {
       writeFileSync(paintedFrom(n), storyboardHash(n));
       const ks = [0, 1, 2, 3].filter((k) => !existsSync(paintFile(dir, n, k)));
       if (!ks.length) skipped([n]);
-      else await runPython(python(), ["guias", at(`roteiro-${n}.jpg`), join(wip, `guia-${n}`)]);
+      else {
+        const avisos = await runPython(python(), ["guias", at(`roteiro-${n}.jpg`), join(wip, `guia-${n}`)]);
+        if (avisos) console.warn(`cena ${n}: ${avisos}`);
+      }
       todo.push(...ks.map((k) => ({ n, k })));
     }
     return report(await runPool(todo, limit, ({ n, k }) => codex(PAINT_PROMPT, paintFile(dir, n, k), [join(wip, `guia-${n}-${k}.jpg`)])));
