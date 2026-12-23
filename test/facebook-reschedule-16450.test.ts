@@ -11,7 +11,8 @@
  * - erro `code 100` + `error_subcode 33` ("does not exist, cannot be loaded due
  *   to missing permissions, or does not support this operation"):
  *   https://developers.facebook.com/documentation/business-messaging/messenger-platform/error-codes
- * - `code 200` = erro de permissão (mesma referência de page-post).
+ * - `code 200` = erro de permissão, e os campos `id`/`scheduled_publish_time`
+ *   dos itens de `/scheduled_posts` (mesma referência de page-post).
  */
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -163,6 +164,7 @@ describe("#16450 — DELETE sem resposta", () => {
       { scheduled: () => json({ data: [], paging: { next: "https://graph.facebook.com/next" } }) },
       /mais de uma página/,
     ],
+    ["item agendado sem horário", { scheduled: () => json({ data: [{ id: "1_8" }] }) }, /sem horário legível no item 1_8/],
     [
       "outro post no mesmo horário",
       { scheduled: () => json({ data: [{ id: "1_7", scheduled_publish_time: Date.parse(STORED_AT) / 1000 }] }) },

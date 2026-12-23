@@ -232,7 +232,10 @@ export async function lookupFacebookPostPresence(input: {
     for (const it of data.data as FbScheduledPostLite[]) {
       const id = typeof it?.id === "string" ? it.id : "";
       if (id === input.postId || id.endsWith(`_${input.postId}`)) return { status: "exists" };
-      if (Number(it?.scheduled_publish_time) === input.scheduledUnix && !others.has(id)) {
+      if (others.has(id)) continue;
+      const time = Number(it?.scheduled_publish_time);
+      if (!Number.isFinite(time)) return inconclusive(`scheduled_posts sem horário legível no item ${id || "sem id"}`);
+      if (time === input.scheduledUnix) {
         return inconclusive(`há um post agendado no mesmo horário (${id || "sem id"}) que pode ser este`);
       }
     }
