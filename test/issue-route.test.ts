@@ -456,6 +456,17 @@ describe("routeIssue — fluxo feliz", () => {
     assert.equal(gh.state.comments.length, 1);
   });
 
+  it("#16204: --motivo dependencia sem --depends-on nem marcador no corpo é recusado sem escrita", () => {
+    const opts = { issue: 49, track: "bloqueada" as RouteTrack, motivo: "dependencia" as const, reason: "espera a outra", cwd: "/tmp" };
+    const without = fakeGh({ labels: [], body: "", state: "OPEN", comments: [] });
+    const refused = routeIssue({ ...opts, ghRun: without.run });
+    assert.equal(refused.ok, false);
+    assert.match(refused.error ?? "", /depends-on/);
+    assert.ok(!without.calls.some((c) => c[1] === "edit" || c[1] === "comment"));
+    const withMarker = fakeGh({ labels: [], body: "<!-- depends-on: #5 -->", state: "OPEN", comments: [] });
+    assert.equal(routeIssue({ ...opts, ghRun: withMarker.run }).ok, true);
+  });
+
   it("#16204: rota A, B, A com o mesmo motivo termina com o marcador em A", () => {
     const gh = fakeGh({ labels: [], body: "", state: "OPEN", comments: [] });
     const go = (track: RouteTrack, reason: string) =>

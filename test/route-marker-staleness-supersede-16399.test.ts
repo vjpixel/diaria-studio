@@ -1,7 +1,11 @@
 /**
  * #16399 — com cobertura parcial o alarme substitui a issue anterior sem
  * perder o achado que não pôde ser relido. `gh` falso em memória: `issue
- * list/create/close/reopen` no formato que `alarm-issues.ts` consome.
+ * list/create/close` no formato que `alarm-issues.ts` consome.
+ *
+ * O fake respeita `--search`: consulta com mais de 256 caracteres devolve `[]`
+ * com exit 0 (reproduzido ao vivo com 340 e 681; limite documentado em
+ * https://docs.github.com/en/search-github/getting-started-with-searching-on-github/troubleshooting-search-queries#limitations-on-query-length).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -24,7 +28,10 @@ function fakeGh(opts: { listOpenFails?: boolean } = {}) {
     if (args[0] === "issue" && args[1] === "list") {
       const openOnly = flag("--state") === "open";
       if (openOnly && opts.listOpenFails) return { status: 1, stdout: "", stderr: "HTTP 502" };
+      const query = args.includes("--search") ? flag("--search").replace(/ in:body$/, "") : "";
+      const terms = query.split(/\s+/).filter(Boolean).map((t) => t.replace(/"/g, ""));
       const rows = alarms
+        .filter((a) => query.length <= 256 && terms.every((t) => a.body.includes(t)))
         .filter((a) => !openOnly || a.state === "OPEN")
         .map((a) => ({ ...a, url: `https://github.com/o/r/issues/${a.number}` }));
       return out(JSON.stringify(rows));
@@ -120,6 +127,26 @@ describe("#16399 — issue de alarme em cobertura parcial", () => {
     await runOnce(gh, issues, { 11: "OPEN", 22: "CLOSED", 33: "UNKNOWN" });
     assert.equal(gh.open().length, 1);
     assert.doesNotMatch(gh.open()[0].body, /#1 — issue 1/);
+  });
+
+  it("mesmo conjunto com fingerprint longo não cria segunda issue", async () => {
+    const many = Array.from({ length: 12 }, (_, i) => agendada(1000 + i, 11));
+    const gh = fakeGh();
+    await runOnce(gh, many, { 11: "CLOSED" });
+    await runOnce(gh, many, { 11: "CLOSED" });
+    assert.ok(gh.alarms[0].body.match(/<!-- alarm-finding: (.*) -->/)![1].length > 256);
+    assert.equal(gh.alarms.length, 1);
+  });
+
+  it("duplicata de mesmo fingerprint é fechada, sem dizer que o conjunto mudou", async () => {
+    const gh = fakeGh();
+    await runOnce(gh, issues, { 11: "CLOSED" });
+    gh.alarms.push({ ...gh.alarms[0], number: 101 });
+    await runOnce(gh, issues, { 11: "CLOSED" });
+    assert.equal(gh.open().length, 1);
+    assert.equal(gh.closeComments.length, 1);
+    assert.match(gh.closeComments[0], /duplicada/);
+    assert.doesNotMatch(gh.closeComments[0], /mudou/);
   });
 
   it("sem conseguir listar as abertas, cobertura parcial não fecha nada", async () => {

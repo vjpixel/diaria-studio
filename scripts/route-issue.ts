@@ -734,6 +734,20 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
     }
   }
 
+  // #16204 (review) — `dependencia-aberta` sem marcador `depends-on:` no corpo
+  // é tirada por `reconcile-issue-dependencies.ts` no dia seguinte, e a issue
+  // volta à fila sem a dependência ter fechado.
+  if (
+    options.motivo === "dependencia" &&
+    options.dependsOn === undefined &&
+    parseDependsOn(fetchedBefore.data.body, issue).length === 0
+  ) {
+    return failResult(
+      `--motivo dependencia na issue ${issueLabel} exige --depends-on N ou o marcador "<!-- depends-on: #N -->" no corpo ` +
+        `(#7137): sem ele o reconciliador remove a label no dia seguinte. Nenhuma escrita realizada.`,
+    );
+  }
+
   // Resolve `--motivo`: explícito > dependência (#7270, se --depends-on foi
   // passado) > auto-derivado (#6197 3b) > undefined (genérico).
   const motivo =
