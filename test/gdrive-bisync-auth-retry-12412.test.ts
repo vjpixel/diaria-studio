@@ -226,7 +226,7 @@ describe("documentação do resync automático (#12444)", () => {
 
   it("o registry diz que a exclusão de node_modules depende de um --resync manual com o timer parado", () => {
     assert.ok(block, "bloco diaria-gdrive-bisync no registry");
-    assert.match(block, /node_modules[^*]*\*\*Essa exclusão só vale depois de `sh scripts\/systemd\/gdrive-bisync\.sh --resync` rodado uma vez no `300`, com o timer parado/);
+    assert.match(block, /node_modules[^*]*\*\*Essa exclusão só vale depois de `sh scripts\/systemd\/gdrive-bisync\.sh --resync --resync-mode newer` \(antes, o mesmo comando com `--dry-run`\) rodado uma vez no `300`, com o timer parado/);
   });
 
   it("o registry registra o trade-off do resync automático e não lista --max-delete como trava dele", () => {

@@ -30,7 +30,7 @@ A resposta é **só um objeto JSON**, sem comentário nem cerca de código:
 
 - `personagens`: de 1 a 3 figuras inventadas, cada uma com nome em maiúsculas (WOMAN, AUTOMATON, SCHOLAR), idade, rosto, cabelo, roupa e cor marcante. Nunca descreva uma pessoa real, nem a insinue: quem é citado na notícia aparece só no texto. Empresa e modelo de IA viram um símbolo, como um autômato de latão. Objeto importante também é descrito aqui.
 - `elenco`: quem aparece naquela cena ("the WOMAN and the AUTOMATON"; "only two hands, no face"). O gerador tende a pôr todo mundo em toda cena.
-- `cena`: plano, lugar, posição de cada um e a ação. Alterne planos abertos e próximos. Prefira 1 ou 2 figuras.
+- `cena`: plano, lugar, posição de cada um e a ação. Alterne planos abertos e próximos. Prefira 1 ou 2 figuras. Sempre inclua "a wide empty band, one fifth of the frame, above the tallest head": as bordas são cortadas na montagem.
 - FORMATO `animado`: uma ação só, contínua e visível, que avança e termina (uma porta que se abre, um papel que se desenrola, um olho que acende). Diga como começa e como termina ("End: ..."). Nada que vá e volte. Se objetos mudam um a um, dê a contagem exata em cada fileira dos 16 painéis, com a última fileira inteira igual ao final.
 - FORMATO `desenho`: o instante mais expressivo, parado.
 - Sem letras, números, telas legíveis, logotipos, gráficos, céu em redemoinho, lua ou estrelas. Celular e computador aparecem de costas ou de lado.

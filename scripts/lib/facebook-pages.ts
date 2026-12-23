@@ -32,8 +32,8 @@
  * (`resolvePostPage`) — edições publicadas antes deste módulo seguem válidas.
  */
 
+import { FB_CREDENTIALS_FILE, resolveSecretFile } from "./secret-files.ts";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { composeUtmContentOnProjectLinks } from "./use-melhor-dispatch.ts";
 import { DEFAULT_FACEBOOK_PAGE_SLUG, resolvePostPage } from "./social-published-store.ts";
 import { META_GRAPH_VERSION } from "./shared/meta-graph.ts";
@@ -148,10 +148,10 @@ export function resolveFacebookPages(
   });
 }
 
-/** Lê `data/.fb-credentials.json` (legado) best-effort — ausente/corrompido → `{}`. */
+/** Lê `.fb-credentials.json` (legado; `~/.config/diaria/` ou `data/`, #16377) best-effort — ausente/corrompido → `{}`. */
 export function readFacebookCredentialsFile(root: string): FacebookCredentialsFile {
   try {
-    return JSON.parse(readFileSync(resolve(root, "data/.fb-credentials.json"), "utf8")) as FacebookCredentialsFile;
+    return JSON.parse(readFileSync(resolveSecretFile(FB_CREDENTIALS_FILE, root), "utf8")) as FacebookCredentialsFile;
   } catch {
     return {};
   }

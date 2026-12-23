@@ -35,7 +35,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -108,6 +108,13 @@ export const MACHINE_LOCAL_ENV_KEYS: readonly string[] = [
   "DOPPLER_MCP_TOKEN",
   "DIARIA_VIDEO_CACHE_DIR",
 ];
+
+/** #16377: `.env` e backup só para o dono. O `rm` antes garante que um temp
+ * órfão de outra execução não empreste a permissão dele ao novo conteúdo. */
+function writeSecretFile(path: string, content: string): void {
+  rmSync(path, { force: true });
+  writeFileSync(path, content, { encoding: "utf8", mode: 0o600 });
+}
 
 /**
  * Lançado quando o `.env` local tem chave(s) ausentes no snapshot do
@@ -296,7 +303,7 @@ export function syncEnv(
     }
 
     try {
-      writeFileSync(backupTmpPath, existingContent, "utf8");
+      writeSecretFile(backupTmpPath, existingContent);
       renameSync(backupTmpPath, backupPath);
     } catch (err) {
       // Limpeza best-effort do .tmp do backup — nunca deixa uma falha
@@ -313,7 +320,7 @@ export function syncEnv(
     }
   }
 
-  writeFileSync(tmpPath, content, "utf8");
+  writeSecretFile(tmpPath, content);
   renameSync(tmpPath, envPath);
 }
 

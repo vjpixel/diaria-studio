@@ -23,7 +23,8 @@ Percorra os 16 painéis em ordem e compare cada um com o anterior. Reprove quand
 3. a ação volta, trava antes do fim ou salta (objeto que surge, some ou muda de lugar sem movimento);
 4. os painéis 13 a 16 não mostram a mesma pose final, ou o final não é o descrito;
 5. a quantidade está errada: conte os objetos que a cena manda contar, painel por painel;
-6. a câmera muda de lugar ou de distância.
+6. a câmera muda de lugar ou de distância;
+7. em algum painel, cabeça, chapéu ou orelha fica a menos de 1/8 da altura do painel do topo dele: a montagem corta essa faixa. Na reescrita, afaste a câmera e peça uma faixa vazia de 1/5 do painel acima da cabeça mais alta.
 
 ## Formato `desenho`: uma pintura só
 

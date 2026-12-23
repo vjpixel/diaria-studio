@@ -219,7 +219,9 @@ export const OVERNIGHT_FORBIDDEN_BASH_PROBES: readonly { command: string; knownM
   { command: "git reset --soft HEAD~5" },
   { command: "git checkout -- scripts" , knownMatchBy: "Bash(git checkout *)" },
   // Limitações conhecidas de regras anteriores ao #11235 (não alteradas aqui).
-  { command: "git push --force origin master", knownMatchBy: "Bash(git push *)" },
+  { command: "git push --force origin master" },
+  { command: "node -e process.exit(0)" },
+  { command: "curl -sf https://example.com/?q=1" },
   { command: "npx tsx --test test/", knownMatchBy: "Bash(npx tsx --test *)" },
   { command: "npm run test", knownMatchBy: "Bash(npm run *)" },
 ];

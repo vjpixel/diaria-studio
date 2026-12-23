@@ -82,7 +82,7 @@ import { loadShortsConfig } from "./lib/diaria/short-video.ts";
  * `_internal/05-youtube-published.json` (`already-published`), ou arquivo
  * local já presente (`exists`). `--force` pula as duas checagens e troca o
  * ARQUIVO local; nunca reenvia o vídeo (isso é do `publish-youtube.ts --force`).
- * Auth: OAuth do projeto (`data/.credentials.json`, scope Drive), o mesmo do
+ * Auth: OAuth do projeto (`~/.config/diaria/.credentials.json`, scope Drive), o mesmo do
  * `drive-sync.ts`; token inválido → renovar com `oauth-setup.ts`.
  *
  * Timeouts: 30s por página da listagem; download com teto total (20 min) e
@@ -347,7 +347,7 @@ export async function assertDriveFolderAccessible(
   const res = await deps.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(folderId)}?${params}`, {
     signal: AbortSignal.timeout(timeoutMs),
   });
-  const inaccessible = `pasta ${folderId} inacessível pela conta OAuth do projeto (data/.credentials.json)`;
+  const inaccessible = `pasta ${folderId} inacessível pela conta OAuth do projeto (~/.config/diaria/.credentials.json)`;
   if (res.status === 403 || res.status === 404) {
     throw new DriveFolderInaccessibleError(`${inaccessible}: HTTP ${res.status} — compartilhe a pasta com essa conta ou corrija o id`);
   }

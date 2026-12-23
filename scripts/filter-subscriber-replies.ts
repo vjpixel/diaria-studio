@@ -58,8 +58,8 @@
  *    `_internal/brevo-diaria-published.json` + snippets de onboarding +
  *    `--campaign-subjects <json>` opcional).
  *  - `alreadyRepliedByEditor` (opcional no input, passthrough): `true` quando
- *    o thread já tem uma mensagem SENT do editor (o playbook §0-replies
- *    calcula isso a partir de `get_thread`, fora do escopo puro deste
+ *    há mensagem SENT/do editor posterior à do leitor (a captura do §0-replies
+ *    calcula isso sobre a thread, fora do escopo puro deste
  *    módulo). Marcado em cada reply que sobra em `replies[]`, análogo a
  *    `trivial` — não remove do array (o crédito de erro intencional ainda
  *    roda), só sinaliza pro consumidor pular a criação de rascunho
@@ -200,6 +200,8 @@ export interface CapturedReply {
   snippet?: string;
   /** #16110: o subagente de captura marca quando só conseguiu um corpo cortado. */
   body_truncated?: boolean;
+  /** #16363: há texto abaixo/intercalado na citação, ou nada antes dela: nunca `trivial`, o gate nomeia. */
+  text_after_quote?: boolean;
   /** #16110: gravado por `--annotate`: `reply` (passou no filtro) ou `excluded`. */
   filter_status?: "reply" | "excluded";
   /** #16110: gravado por `--annotate`: código estável do motivo da exclusão. */
@@ -259,6 +261,11 @@ const AUTOMATED_FROM_RE =
  */
 const EDITOR_ADDRESSES = ["vjpixel@gmail.com", "pixel@memelab.com.br", "diariaeditor@gmail.com"];
 const EDITOR_CANON = new Set(EDITOR_ADDRESSES.map((a) => canonicalizeGmail(a)));
+
+/** `true` se o e-mail é de remetente automático (mailer-daemon, no-reply, plataforma de envio). */
+export function isAutomatedAddress(email: string): boolean {
+  return AUTOMATED_FROM_RE.test(email);
+}
 
 /** `true` se o e-mail é de um endereço do editor (canonicalizado). */
 export function isEditorAddress(email: string): boolean {
@@ -585,7 +592,7 @@ function toClariceNewsReply(t: CapturedReply): ClariceNewsReply {
   // pedido de saída sumiria na contagem — fica `ambiguo`, para conferir.
   const base = { thread_id: t.thread_id, message_id: t.message_id, displayFrom: t.from,
     alreadyRepliedByEditor: t.alreadyRepliedByEditor, from, subject: t.subject ?? "", date: t.date };
-  if (!(t.body ?? "").trim()) {
+  if (!(t.body ?? "").trim() || (t.text_after_quote && !stripQuotedAndSignature(t.body))) {
     return { ...base, kind: "ambiguo", reason: "corpo não capturado — conferir no Gmail", data_deletion: false };
   }
   const c = classifyReply({
@@ -608,6 +615,22 @@ function toClariceNewsReply(t: CapturedReply): ClariceNewsReply {
 /** #9158: teto da amostra de remetentes descartados pelo check de `to`. */
 export const DROPPED_BY_TO_SAMPLE_MAX = 10;
 
+/** Rótulo de cabeçalho do Outlook, com ou sem `*` de negrito (`*De:* x`, `*De*: x`). */
+const outlookLabel = (names: string): string => `[ \\t]*\\*?[ \\t]*(?:${names})[ \\t]*\\*?[ \\t]*:`;
+
+/**
+ * #8952/#16363: bloco de cabeçalhos do Outlook: `De:` seguido de `Enviado:`/
+ * `Enviada em:`/`Sent:`, ou de `Data:` junto com `Para:`/`Assunto:` e com `@`
+ * no `De:` ou número no `Data:` (sem isso é texto comum do leitor). Fonte usada também por
+ * `capture-subscriber-replies.ts`.
+ */
+export const OUTLOOK_HEADER_SOURCE =
+  `^${outlookLabel("de|from")}(?:` +
+  `.*\\n(?:.*\\n){0,4}?${outlookLabel("enviad[ao](?:[ \\t]+em)?|sent")}` +
+  `|(?=.*\\n(?:.*\\n){0,4}?${outlookLabel("para|assunto|to|subject")})(?:` +
+  `.*@.*\\n(?:.*\\n){0,4}?${outlookLabel("data|date")}` +
+  `|.*\\n(?:.*\\n){0,4}?${outlookLabel("data|date")}.*\\d))`;
+
 /**
  * #4095: linha de header que introduz o bloco citado ("Em {data}, {nome}
  * escreveu:" / "No dia {data}, {nome} escreveu:" / Outlook-EN "On {data},
@@ -615,7 +638,9 @@ export const DROPPED_BY_TO_SAMPLE_MAX = 10;
  * original da newsletter, tipicamente sem prefixo `>` quando o cliente cola a
  * citação como texto rico em vez de blockquote) — não só a linha em si.
  */
-const QUOTE_HEADER_RE = /^\s*(?:em|no dia|on)\s+.{0,160}?(?:escreveu|wrote)\s*:\s*$/im;
+const QUOTE_HEADER_RE =
+  // 2ª forma: atribuição quebrada depois do `<e-mail>`, com "escreveu:" sozinho embaixo.
+  /^\s*(?:em|no dia|on)\s+.{0,160}?(?:(?:escreveu|wrote)|<[^<>\n]+@[^<>\n]+>[^\S\n]*\n[^\S\n]*(?:escreveu|wrote))\s*:\s*$/im;
 
 /**
  * #4095: assinatura de app mobile ("Enviado do meu iPhone/Android", "Sent
@@ -636,7 +661,7 @@ const PLAIN_SIGNATURE_DELIM_RE = /^--\s*$/m;
  * até 3 linhas, pra tolerar quebra de linha do cliente) por "Enviado:"/"Sent:"
  * pra reconhecer o boundary — não exige as 4 linhas completas.
  */
-const OUTLOOK_HEADER_BLOCK_RE = /^\s*(?:de|from):.*\n(?:.*\n){0,2}?\s*(?:enviado|sent):/im;
+const OUTLOOK_HEADER_BLOCK_RE = new RegExp(OUTLOOK_HEADER_SOURCE, "im");
 
 /**
  * #8952: separador visual que o Outlook insere antes do bloco citado quando
@@ -650,6 +675,12 @@ const OUTLOOK_RULE_RE = /^_{10,}\s*$/m;
  * inserem antes da citação.
  */
 const ORIGINAL_MESSAGE_MARKER_RE = /^-{3,}\s*(?:original message|mensagem original)\s*-{3,}\s*$/im;
+
+/** Corta o texto na assinatura (app mobile ou `--`), se houver. */
+export function stripSignature(text: string): string {
+  const cut = Math.min(...[MOBILE_SIGNATURE_RE, PLAIN_SIGNATURE_DELIM_RE].map((re) => re.exec(text)?.index ?? Infinity));
+  return (cut === Infinity ? text : text.slice(0, cut)).trim();
+}
 
 /**
  * #4095: reduz o corpo bruto de um reply (que vem de `get_thread` com
@@ -1164,7 +1195,7 @@ export function filterSubscriberReplies(
       return {
         ...t,
         ...(t.body === undefined ? {} : compactReplyBody(t.body)),
-        trivial: isTrivialReply(stripQuotedAndSignature(t.body)),
+        trivial: !t.text_after_quote && isTrivialReply(stripQuotedAndSignature(t.body)),
         ...(parseFromAddress(t.from ?? "").untrusted ? { senderUntrusted: true } : {}),
       };
     });

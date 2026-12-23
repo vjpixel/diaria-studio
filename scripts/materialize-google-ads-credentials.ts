@@ -32,7 +32,7 @@
  * `scripts/lib/google-ads-credentials.ts` — este arquivo só faz I/O.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -123,6 +123,8 @@ export function fetchFromDopplerDirectly(): string | null {
  * setar no `writeFileSync`. */
 function writeFileAtomic(path: string, content: string, mode?: number): void {
   const tmpPath = `${path}.tmp`;
+  // Temp órfão de outra execução emprestaria a permissão dele ao novo conteúdo.
+  rmSync(tmpPath, { force: true });
   writeFileSync(tmpPath, content, mode !== undefined ? { encoding: "utf8", mode } : "utf8");
   renameSync(tmpPath, path);
 }
@@ -198,7 +200,7 @@ export function main(): number {
       );
     }
     if (updated !== current) {
-      writeFileAtomic(envPath, updated);
+      writeFileAtomic(envPath, updated, 0o600);
       console.log("[materialize-google-ads-credentials] .env atualizado: GOOGLE_APPLICATION_CREDENTIALS aponta pro arquivo acima.");
       if (rewroteServiceAccountJson) {
         console.log(

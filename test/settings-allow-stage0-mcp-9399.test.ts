@@ -41,6 +41,7 @@ describe("settings.json allowlist do Stage 0 headless (#9399)", () => {
     const writes = allow.filter((t) =>
       /^mcp__claude_ai_(Gmail|Beehiiv)__(send|create|delete|save|edit|update|reply|forward|trash)/.test(t),
     );
-    assert.deepEqual(writes, []);
+    // #16363: criar rascunho é permitido (não envia nada); envio segue fora.
+    assert.deepEqual(writes, ["mcp__claude_ai_Gmail__create_draft"]);
   });
 });

@@ -80,18 +80,18 @@ No Neo, confere se cada task `critical` do registro rodaria lá numa queda do `3
 
 Converter `$1` (AAMMDD) para ISO date interno:
 ```bash
-node -e "const s='$1';process.stdout.write('20'+s.slice(0,2)+'-'+s.slice(2,4)+'-'+s.slice(4,6))"
+npx tsx scripts/date-calc.ts --iso $1
 ```
 Armazenar o resultado como `$ISO` (ex: `260423` → `2026-04-23`). Usar `$ISO` em todo Date math abaixo.
 
 1. **Janela = 4 dias corridos terminando em D+0** (#315).
    Stage 1 roda em D+0 (dia antes da publicação). Endpoint superior = D+0 = `$ISO − 1 dia`.
    ```bash
-   node -e "const d=new Date('$ISO');d.setUTCDate(d.getUTCDate()-1);process.stdout.write(d.toISOString().slice(0,10))"
+   npx tsx scripts/date-calc.ts --base-date $ISO --minus-days 1
    ```
    Armazenar como `WINDOW_END`. `window_days = 4` fixo.
    ```bash
-   node -e "const d=new Date('$WINDOW_END');d.setUTCDate(d.getUTCDate()-3);process.stdout.write(d.toISOString().slice(0,10))"
+   npx tsx scripts/date-calc.ts --base-date $WINDOW_END --minus-days 3
    ```
    Armazenar como `window_start`.
 
@@ -114,14 +114,14 @@ Logar `window_days` efetiva com `source: "arg" | "default"` pra rastreabilidade 
 
 ## Passo 1b — Rascunhar respostas a assinantes (§0-replies, #7166/#7168)
 
-**Roda AQUI, no top-level desta sessão — nunca dentro do subprocesso spawnado no Passo 2.** Desde o #5744 os Stages 1-3 rodam num processo `claude -p` próprio (`scripts/run-edition-stages.ts`), que **não tem os conectores nativos claude.ai** (Gmail/Beehiiv/Chrome MCP só existem numa sessão interativa). §0-replies é 100% MCP — tentá-lo lá dentro (mesmo com `pre_gate=true` via `--session-supervised`) sempre falhou por falta de MCP, e é por isso que a seção parou de rodar desde o #5744 sem que ninguém notasse por ~2 semanas (#7166). A partir daqui, `--session-supervised` deixa de ter esse papel — não repassar a intenção de rodar §0-replies pro Passo 2; ela é decidida e executada aqui mesmo.
+**Roda AQUI, no top-level desta sessão — nunca dentro do subprocesso spawnado no Passo 2.** Desde o #5744 os Stages 1-3 rodam num processo `claude -p` próprio (`scripts/run-edition-stages.ts`), que **não tem os conectores nativos claude.ai** (Gmail/Beehiiv/Chrome MCP só existem numa sessão interativa). §0-replies depende do conector do Gmail (`create_draft`) — tentá-lo lá dentro (mesmo com `pre_gate=true` via `--session-supervised`) sempre falhou por falta de MCP, e é por isso que a seção parou de rodar desde o #5744 sem que ninguém notasse por ~2 semanas (#7166). A partir daqui, `--session-supervised` deixa de ter esse papel — não repassar a intenção de rodar §0-replies pro Passo 2; ela é decidida e executada aqui mesmo.
 
 **Condição pra rodar:** roda **sempre que `--no-gates` NÃO foi passado** à invocação original de `/diaria-edicao` (editor presente) — equivalente a `shouldRunRepliesAtTopLevel(noGatesPassado)` (`scripts/lib/replies-top-level-gate.ts`, travado em teste). Com `--no-gates`: pular a seção inteira — **mesmo pulo, sempre logado**, ver parágrafo de skip abaixo (não existe caso "pular sem log" nesta seção: qualquer skip, por qualquer motivo, loga).
 
 **Quando a condição bate**, seguir os passos 1-5 de `.claude/agents/orchestrator-stage-0-replies.md` § "0-replies. Rascunhar respostas a assinantes" (#14030: a seção saiu de `orchestrator-stage-0-preflight.md`) **exatamente como descritos ali**, com 2 ajustes:
 
 1. **`{EDITION_DIR}`** ainda pode não existir em disco neste ponto (a criação acontece dentro do Stage 1, que só é spawnado no Passo 2 seguinte) — resolver o path via `npx tsx scripts/lib/find-current-edition.ts --resolve {AAMMDD}` (funciona mesmo pra edição nova, sem exigir que o diretório já exista) e `mkdir -p {EDITION_DIR}/_internal` antes de escrever `captured-replies.json`.
-2. **Query de busca (passo 1 da seção referenciada, #7168):** usar `npx tsx -e "import { buildRepliesSearchQuery } from './scripts/lib/newsletter-reply-addresses.ts'; console.log(buildRepliesSearchQuery())"` em vez da string fixa `to:vjpixel@gmail.com subject:(Re OR Res) newer_than:7d` — a lista de endereços cobre agora `vjpixel@gmail.com`, `oi@news.diar.ia.br` (Kit) e `oi@reativa.diar.ia.br` (Brevo diária), com janela default de 14d. Backend de envio novo → adicionar 1 linha em `KNOWN_NEWSLETTER_REPLY_ADDRESSES` (mesmo arquivo).
+2. **Captura (passo 1 da seção referenciada, #16363):** é o script `capture-subscriber-replies.ts` (Gmail REST), que monta a query de `buildRepliesSearchQuery()` sozinho. Nenhum subagente nem o top-level abre as threads pelo conector; o MCP do Gmail só entra no `create_draft`.
 
 **Skip (Gmail MCP indisponível, OU `--no-gates` foi passado): sempre logar antes de pular, nunca em silêncio** (#7166 item B — a causa da regressão de 2 semanas foi justamente um skip que não logou). Rodar diretamente (sem round-trip por `-e`/`join`, que quebraria o quoting do shell na mensagem/JSON de `--details`):
 ```bash

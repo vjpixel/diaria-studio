@@ -144,7 +144,7 @@ export function classifyCreateResponse(status: number, body: string): RegisterCl
   if (b.includes("ACCESS_TOKEN_SCOPE_INSUFFICIENT") || b.includes("insufficient authentication scopes")) {
     return classify(
       "scope_insufficient",
-      "O token em data/.credentials.json foi emitido sem o scope postmaster.domain. " +
+      "O token em ~/.config/diaria/.credentials.json foi emitido sem o scope postmaster.domain. " +
         "Rode `npx tsx scripts/oauth-setup.ts` e reaprove no browser (#4539).",
     );
   }

@@ -309,7 +309,7 @@ export function localDriveUploadFor(o: { mode: "local" | "api"; explicitRoot: st
   // #13628: `desktopRoot` só no teste do `main` (a raiz temporária faz o papel do I: do Neo).
   const desktop = o.desktopRoot ?? DEFAULT_DRIVE_ROOT;
   if (sameRoot(o.explicitRoot, desktop)) return { enabled: false, reason: `raiz ${desktop} é a do Drive for desktop` };
-  if (!o.credentials) return { enabled: false, reason: "sem data/.credentials.json (OAuth do projeto)" };
+  if (!o.credentials) return { enabled: false, reason: "sem ~/.config/diaria/.credentials.json (OAuth do projeto)" };
   return { enabled: true, reason: `raiz explícita ${o.explicitRoot} fora do Drive for desktop` };
 }
 
