@@ -47,6 +47,7 @@ import type { Env } from "./index";
 // (bindings vivos do ESM resolvem o ciclo).
 import { corsHeaders, json, brandedNamespace } from "./index";
 import {
+  jsonForScript, // #16369
   AAMMDD_RE,
   BRAND_INFO,
   brandKvPrefix, // #4035: handleJogarSeqState precisa ler a chave vote:* BRANDED (web:vote:*)
@@ -521,6 +522,12 @@ export function identityFormScript(): string {
       } else if (r.status === 429) {
         setStatus("Muitas tentativas. Tente de novo mais tarde.", false);
         if (btn) btn.disabled = false;
+      } else if (r.body && r.body.error === "nickname_taken") {
+        setStatus("Esse apelido já está em uso. Escolha outro.", false);
+        if (btn) btn.disabled = false;
+      } else if (r.body && r.body.error === "invalid_name") {
+        setStatus("Esse apelido não é permitido. Escolha outro.", false);
+        if (btn) btn.disabled = false;
       } else {
         setStatus("Não deu pra entrar no ranking agora. Tente de novo.", false);
         if (btn) btn.disabled = false;
@@ -576,7 +583,7 @@ export function inlineSignupScript(source: string = ""): string {
       email: email,
       optin: true,
       website: val('input[name="website"]') || "",
-      source: ${JSON.stringify(source)}
+      source: ${jsonForScript(source)}
     };
     if (typeof window.fetch !== "function") {
       setStatus("Seu navegador não suporta o cadastro direto. Use o link de assinatura acima.", false);
@@ -905,7 +912,7 @@ ${renderBrandFooter(JOGAR_BRAND)}
     return t;
   }
 
-  var edition = ${JSON.stringify(edition)};
+  var edition = ${jsonForScript(edition)};
   var token = getOrCreateToken();
   var email = token + "@web.eia.diaria.local";
   var emailInput = document.getElementById("jogar-email");
@@ -939,7 +946,7 @@ ${renderBrandFooter(JOGAR_BRAND)}
   // (#jogar-gate-box, web-gate.ts) NO LUGAR deste form — id resolvido
   // server-side pra que o resto deste bloco (reveal/hide/sync, idêntico nos
   // 2 casos) não precise saber qual dos dois foi renderizado.
-  var identityForm = document.getElementById(${JSON.stringify(postWeb ? "jogar-gate-box" : "jogar-identity-form")});
+  var identityForm = document.getElementById(${jsonForScript(postWeb ? "jogar-gate-box" : "jogar-identity-form")});
   // #3975: identityFormScript já escondeu o form + mostrou "jogando como
   // {email}" no load da página SE o jogador já está identificado — não
   // reabrir o form nesse caso, só disparar o re-sync silencioso (sync() é
@@ -999,8 +1006,8 @@ ${renderBrandFooter(JOGAR_BRAND)}
       // consegue ler) — se o jogador já está logado, o servidor ignora este
       // cookie (a checagem de sessão válida tem prioridade, ver handleJogarPage).
       try {
-        var roundsPlayed = (parseInt(readCookie(${JSON.stringify(ROUNDS_PLAYED_COOKIE)}), 10) || 0) + 1;
-        writeCookie(${JSON.stringify(ROUNDS_PLAYED_COOKIE)}, String(roundsPlayed));
+        var roundsPlayed = (parseInt(readCookie(${jsonForScript(ROUNDS_PLAYED_COOKIE)}), 10) || 0) + 1;
+        writeCookie(${jsonForScript(ROUNDS_PLAYED_COOKIE)}, String(roundsPlayed));
       } catch (e) {}
 
       var choiceButtons = form.querySelectorAll('button[type="submit"]');
@@ -1009,7 +1016,7 @@ ${renderBrandFooter(JOGAR_BRAND)}
 
       var params = new URLSearchParams();
       params.set("edition", edition);
-      params.set("brand", ${JSON.stringify(JOGAR_BRAND)});
+      params.set("brand", ${jsonForScript(JOGAR_BRAND)});
       params.set("email", email);
       params.set("choice", choice);
       var voteUrl = "/vote?" + params.toString();
@@ -1616,7 +1623,7 @@ ${renderIdentityFormBlock()}`;
 
   const scriptHtml = total === 0 ? "" : `<script>
 (function () {
-  var editions = ${JSON.stringify(editions)};
+  var editions = ${jsonForScript(editions)};
   var total = editions.length;
 
   var choicesEl = document.getElementById("seq-choices");
@@ -1723,7 +1730,7 @@ ${renderIdentityFormBlock()}`;
   // batchContinued vira true assim que o jogador clica "Continuar jogando" —
   // sem isso, renderRound() mostraria o placar parcial de novo ao alcançar o
   // MESMO round (5) depois de retomar (round não muda no clique, só o guard).
-  var BATCH_SIZE = ${JSON.stringify(SEQ_INITIAL_BATCH_SIZE)};
+  var BATCH_SIZE = ${jsonForScript(SEQ_INITIAL_BATCH_SIZE)};
   var batchContinued = false;
 
   function updateProgress(originalIndex) {
@@ -1998,8 +2005,8 @@ ${renderIdentityFormBlock()}`;
     // servidor pra gatear a PRÓXIMA transição se cruzar um múltiplo de
     // ROUNDS_NUDGE_INTERVAL e não houver sessão válida).
     try {
-      lastRoundsPlayed = (parseInt(readCookie(${JSON.stringify(ROUNDS_PLAYED_COOKIE)}), 10) || 0) + 1;
-      writeCookie(${JSON.stringify(ROUNDS_PLAYED_COOKIE)}, String(lastRoundsPlayed));
+      lastRoundsPlayed = (parseInt(readCookie(${jsonForScript(ROUNDS_PLAYED_COOKIE)}), 10) || 0) + 1;
+      writeCookie(${jsonForScript(ROUNDS_PLAYED_COOKIE)}, String(lastRoundsPlayed));
     } catch (e) {}
 
     setChoicesDisabled(true);
@@ -2007,7 +2014,7 @@ ${renderIdentityFormBlock()}`;
 
     var params = new URLSearchParams();
     params.set("edition", edition);
-    params.set("brand", ${JSON.stringify(JOGAR_BRAND)});
+    params.set("brand", ${jsonForScript(JOGAR_BRAND)});
     params.set("email", email);
     params.set("choice", choice);
     var voteUrl = "/vote?" + params.toString();
@@ -2338,7 +2345,9 @@ export async function handleJogarPage(url: URL, env: Env, request?: Request): Pr
         // contexto do identify quanto o destino a preservar pós-skip/cadastro
         // (`navigationTargetEdition` abaixo, propagado pro skip-link e pro
         // goToGame() em renderJogarGatePage/web-gate.ts).
-        const seqCtxEdition = url.searchParams.get("seq_ctx_edition");
+        // #16369: só formato de edição; fora dele, tratado como ausente.
+        const rawSeqCtx = url.searchParams.get("seq_ctx_edition");
+        const seqCtxEdition = rawSeqCtx && AAMMDD_RE.test(rawSeqCtx) ? rawSeqCtx : null;
         const rawEdition = url.searchParams.get("edition");
         const genuineEdition = !seqCtxEdition && rawEdition && AAMMDD_RE.test(rawEdition) ? rawEdition : null;
         const gateEdition = seqCtxEdition ?? genuineEdition;
@@ -2859,7 +2868,7 @@ ${renderBrandFooter(JOGAR_BRAND)}
   // sequência (#3595) já usa. Token é read-ONLY aqui (nunca cria um novo) —
   // visitante sem token ainda não jogou NADA, então "—" (default
   // server-rendered) já é a resposta correta sem precisar de fetch.
-  var editions = ${JSON.stringify(editions)};
+  var editions = ${jsonForScript(editions)};
   if (!editions.length) return;
   function readCookie(name) {
     var m = document.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]*)"));
@@ -3078,7 +3087,7 @@ ${renderInlineSignupFormBlock()}`;
 
   const scriptHtml = total === 0 ? "" : `<script>
 (function () {
-  var editions = ${JSON.stringify(editions)};
+  var editions = ${jsonForScript(editions)};
   var total = editions.length;
   var round = 0;
   var score = 0;

@@ -48,6 +48,7 @@ import workerDefault from "../workers/poll/src/index.ts";
 import { isValidRebuildStatsEdition } from "../scripts/rebuild-stats.ts";
 import { makeTrackedKv } from "./_helpers/make-tracked-kv.ts";
 import { makePollEnv } from "./_helpers/make-poll-env.ts";
+import { signSetName } from "../workers/poll/src/setname-sig.ts";
 
 // ── safeParseKv — helper puro (#3298) ───────────────────────────────────────
 
@@ -172,7 +173,7 @@ describe("handleSetName — score:{email} corrompido falha graciosamente, não c
   it("score:{email} corrompido → 400 amigável (não 500)", async () => {
     const kv = makeTrackedKv({ "score:setname-corrupt@x.com": "{corrupted score for setname" });
     const env = makePollEnv(kv);
-    const sig = await hmacSign("test-secret", "setname:setname-corrupt@x.com");
+    const sig = await signSetName("test-secret", "diaria", "setname-corrupt@x.com", "proven");
     const url = new URL("https://poll.diaria.workers.dev/set-name");
     url.searchParams.set("email", "setname-corrupt@x.com");
     url.searchParams.set("name", "Nome Teste");
@@ -180,7 +181,7 @@ describe("handleSetName — score:{email} corrompido falha graciosamente, não c
 
     let res: Response;
     try {
-      res = await workerDefault.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+      res = await workerDefault.fetch(new Request(url.toString(), { method: "POST" }), env, {} as ExecutionContext);
     } catch (e) {
       assert.fail(`score:{email} corrompido não deve lançar exceção não-capturada: ${String(e)}`);
       return;
@@ -198,7 +199,7 @@ describe("handleSetName → propagateNicknameByMonth — entry mensal corrompida
       "score-by-month:2026-07:setname-ok@x.com": "{corrupted month entry for propagate",
     });
     const env = makePollEnv(kv);
-    const sig = await hmacSign("test-secret", "setname:setname-ok@x.com");
+    const sig = await signSetName("test-secret", "diaria", "setname-ok@x.com", "proven");
     const url = new URL("https://poll.diaria.workers.dev/set-name");
     url.searchParams.set("email", "setname-ok@x.com");
     url.searchParams.set("name", "Novo Nome");
@@ -206,7 +207,7 @@ describe("handleSetName → propagateNicknameByMonth — entry mensal corrompida
 
     let res: Response;
     try {
-      res = await workerDefault.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+      res = await workerDefault.fetch(new Request(url.toString(), { method: "POST" }), env, {} as ExecutionContext);
     } catch (e) {
       assert.fail(`entry mensal corrompida não deve abortar handleSetName com exceção: ${String(e)}`);
       return;
@@ -303,12 +304,12 @@ describe("handleSetName — valida formato de email ANTES da verificação de si
     const kv = makeTrackedKv();
     const env = makePollEnv(kv);
     const maliciousEmail = "evil:tag@x.com";
-    const sig = await hmacSign("test-secret", `setname:${maliciousEmail}`);
+    const sig = await signSetName("test-secret", "diaria", maliciousEmail, "proven");
     const url = new URL("https://poll.diaria.workers.dev/set-name");
     url.searchParams.set("email", maliciousEmail);
     url.searchParams.set("name", "Nome");
     url.searchParams.set("sig", sig);
-    const res = await workerDefault.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await workerDefault.fetch(new Request(url.toString(), { method: "POST" }), env, {} as ExecutionContext);
     assert.equal(res.status, 400, "deve ser rejeitado por formato, mesmo com sig HMAC válido");
   });
 });

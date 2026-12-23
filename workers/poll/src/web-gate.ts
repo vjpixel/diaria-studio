@@ -62,7 +62,7 @@ import {
   signSessionCookie,
   verifySessionCookie,
 } from "../../../scripts/lib/shared/session-cookie.ts";
-import { brandKvPrefix, isValidVoteEmailFormat, isAnonymousWebIdentity, WEB_TOKEN_DOMAIN } from "./lib"; // #4121: isAnonymousWebIdentity fecha o gap do domínio reservado no gate
+import { AAMMDD_RE, jsonForScript, brandKvPrefix, isValidVoteEmailFormat, isAnonymousWebIdentity, WEB_TOKEN_DOMAIN } from "./lib"; // #4121: isAnonymousWebIdentity fecha o gap do domínio reservado no gate
 import { subscribeViaConfiguredBackend, resolveSubscribeUtm, type SubscribeDeps } from "./subscribe"; // #6291: função única, ramifica por SUBSCRIBE_BACKEND internamente
 import { hasDevicePossessionProof, POSSESSION_NONCE_COOKIE } from "./magic-link"; // #6293/#14138: só o navegador que pediu o link E teve o clique confirmado vira "confirmed"
 import { DS_COLORS, DS_FONTS } from "./ds-tokens.generated";
@@ -566,7 +566,9 @@ export function renderJogarGatePage(
   // sync(), ver identityFormScript/jogar.ts), mas o jogador veria "você ainda
   // não aparece no ranking" por mais 1 rodada — o mesmo sintoma do bug
   // original, só que temporário em vez de permanente.
-  const gateEdition = identifyContextEdition ?? "";
+  // #16369: os dois chamadores (handleJogarPage e /jogar/gate) passam valor de
+  // query string; fora do formato de edição, é tratado como ausente.
+  const gateEdition = identifyContextEdition && AAMMDD_RE.test(identifyContextEdition) ? identifyContextEdition : "";
   // #4268 (achado ao vivo, editor, 260728): o gate encontrado NO MEIO da
   // sequência (goNext em jogar.ts) repassa `edition=editions[0]` pra cá —
   // mas isso é só o contexto do identify acima (GATE_EDITION), NUNCA deveria
@@ -612,7 +614,7 @@ export function renderJogarGatePage(
   // lê esse param nesta request específica, não grava cookie/sessão nenhuma)
   // — a próxima transição de rodada volta a checar o servidor e pode gatear
   // de novo (nudge recorrente, não permanente; decisão do editor).
-  const navSuffix = navigationTargetEdition ? `&edition=${encodeURIComponent(navigationTargetEdition)}` : "";
+  const navSuffix = navigationTargetEdition && AAMMDD_RE.test(navigationTargetEdition) ? `&edition=${encodeURIComponent(navigationTargetEdition)}` : "";
   const skipHref = `/jogar?v=${Date.now()}&skip_gate=1${navSuffix}`;
   return `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -651,7 +653,7 @@ export function renderJogarGatePage(
 (function () {
   var form = document.getElementById("gate-form");
   var msg = document.getElementById("gate-msg");
-  var GATE_EDITION = ${JSON.stringify(gateEdition)};
+  var GATE_EDITION = ${jsonForScript(gateEdition)};
   function setMsg(text, cls) {
     msg.textContent = text;
     msg.className = cls || "";
@@ -667,7 +669,7 @@ export function renderJogarGatePage(
     var token = null;
     try { token = window.localStorage.getItem("eia_web_token"); } catch (e) {}
     if (!token) token = readCookie("eia_web_token");
-    return token ? token + "@" + ${JSON.stringify(WEB_TOKEN_DOMAIN)} : "";
+    return token ? token + "@" + ${jsonForScript(WEB_TOKEN_DOMAIN)} : "";
   }
   // #4253 item 6 (bugfix): aciona a MESMA máquina de identificação que o
   // form de identidade do jogo já usa (POST /jogar/identify, identify.ts) —
@@ -685,6 +687,7 @@ export function renderJogarGatePage(
   // mas segue o jogo igual" — os dois casos redirecionavam em silêncio pro
   // jogo sem explicar nada, mesmo já existindo a mensagem certa pra isso em
   // identityFormScript/jogar.ts).
+  // #16370: apelido recusado não perde a identificação; repete sem nome.
   function identifyAfterGate(email, name) {
     var anonEmail = getAnonEmail();
     if (!anonEmail || typeof window.fetch !== "function") return Promise.resolve({ pending: false });
@@ -695,6 +698,7 @@ export function renderJogarGatePage(
     }).then(function (res) {
       return res.json().then(function (d) { return d; }, function () { return null; });
     }).then(function (d) {
+      if (name && d && (d.error === "nickname_taken" || d.error === "invalid_name")) return identifyAfterGate(email, "");
       // pending=true = histórico órfão detectado, merge aguardando
       // confirmação por link mágico — NÃO marca como identificado ainda
       // (mesma disciplina de identityFormScript/jogar.ts).
@@ -710,7 +714,7 @@ export function renderJogarGatePage(
     // string literal via JSON.stringify) — vazio na sequência (#4268 intocado),
     // "&edition=X" só quando o gate foi alcançado via link de edição única
     // de verdade.
-    window.location.href = "/jogar?v=" + Date.now() + ${JSON.stringify(navSuffix)};
+    window.location.href = "/jogar?v=" + Date.now() + ${jsonForScript(navSuffix)};
   }
   // Achado do review consolidado: sem isso, um histórico órfão (#3996)
   // redirecionava em silêncio pro jogo, sem avisar que o merge ficou
@@ -865,6 +869,7 @@ export function jogarGateBoxScript(source: string = "jogar-postweb"): string {
   // verify/subscribe darem certo. optin SEMPRE false aqui: o opt-in de
   // newsletter já foi resolvido por gate/verify (assinante existente) ou
   // gate/subscribe (cadastro novo) antes desta chamada.
+  // #16370: apelido recusado não perde a identificação; repete sem nome.
   function identifyAfterGate(email, name) {
     var anonEmail = window.__jogarSessionEmail || "";
     var edition = window.__jogarRepresentativeEdition || "";
@@ -876,6 +881,7 @@ export function jogarGateBoxScript(source: string = "jogar-postweb"): string {
     }).then(function (res) {
       return res.json().then(function (d) { return d; }, function () { return null; });
     }).then(function (d) {
+      if (name && d && (d.error === "nickname_taken" || d.error === "invalid_name")) return identifyAfterGate(email, "");
       if (d && d.ok && d.pending) return { pending: true };
       return { pending: false };
     }).catch(function () { return { pending: false }; });
@@ -918,7 +924,7 @@ export function jogarGateBoxScript(source: string = "jogar-postweb"): string {
       return window.fetch("/jogar/gate/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email, name: name, optin: optin, website: website, source: ${JSON.stringify(source)} })
+        body: JSON.stringify({ email: email, name: name, optin: optin, website: website, source: ${jsonForScript(source)} })
       }).then(function (r2) { return r2.json(); }).then(function (data2) {
         if (data2 && data2.ok && !data2.sessionUnavailable) { return identifyAfterGate(email, name).then(function (r) { afterIdentify(email, r); }); }
         // sessionUnavailable: a Beehiiv aceitou a assinatura, mas o worker não

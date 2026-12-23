@@ -111,7 +111,7 @@ describe("#14138: prova de posse do gate amarrada ao dispositivo", () => {
   it("cenário da issue: depois de V clicar no link, OUTRO navegador digitando o e-mail de V recebe só PENDING e não vota como V", async () => {
     const { worker, env, pollKv } = await setup();
     const { token } = await victimRequestsLink(worker, env, pollKv);
-    const confirm = await worker.fetch(new Request(`https://poll.test/confirm-merge?token=${token}&brand=web`), env as never);
+    const confirm = await worker.fetch(new Request(`https://poll.test/confirm-merge?token=${token}&brand=web`, { method: "POST" }), env as never);
     assert.equal(confirm.status, 200);
 
     // Atacante: navegador sem nenhum cookie, só o e-mail de V.
@@ -136,7 +136,7 @@ describe("#14138: prova de posse do gate amarrada ao dispositivo", () => {
     const before = await gateVerify(worker, env, VICTIM, nonceCookie);
     assert.deepEqual(await sessionOf(before), { email: VICTIM, pending: true }, "antes do clique, o nonce não prova nada");
 
-    await worker.fetch(new Request(`https://poll.test/confirm-merge?token=${token}&brand=web`), env as never);
+    await worker.fetch(new Request(`https://poll.test/confirm-merge?token=${token}&brand=web`, { method: "POST" }), env as never);
 
     const after = await gateVerify(worker, env, VICTIM, nonceCookie);
     assert.deepEqual(await sessionOf(after), { email: VICTIM, pending: false }, "o desktop que pediu o link vira confirmed");
@@ -145,7 +145,7 @@ describe("#14138: prova de posse do gate amarrada ao dispositivo", () => {
   it("o navegador que CLICOU no link sai CONFIRMED na própria resposta do /confirm-merge", async () => {
     const { worker, env, pollKv } = await setup();
     const { token } = await victimRequestsLink(worker, env, pollKv);
-    const confirm = await worker.fetch(new Request(`https://poll.test/confirm-merge?token=${token}&brand=web`), env as never);
+    const confirm = await worker.fetch(new Request(`https://poll.test/confirm-merge?token=${token}&brand=web`, { method: "POST" }), env as never);
     assert.equal(confirm.status, 200);
     assert.deepEqual(await sessionOf(cookiePair(confirm.headers.get("Set-Cookie"))), { email: VICTIM, pending: false });
   });
@@ -153,7 +153,7 @@ describe("#14138: prova de posse do gate amarrada ao dispositivo", () => {
   it("nonce provado para OUTRO e-mail não promove o e-mail de V (o atacante não reaproveita a própria prova)", async () => {
     const { worker, env, pollKv } = await setup();
     const { nonceCookie, token } = await victimRequestsLink(worker, env, pollKv);
-    await worker.fetch(new Request(`https://poll.test/confirm-merge?token=${token}&brand=web`), env as never);
+    await worker.fetch(new Request(`https://poll.test/confirm-merge?token=${token}&brand=web`, { method: "POST" }), env as never);
 
     const { subscriberKvKey } = await import("../scripts/lib/shared/subscriber-verify.ts");
     const other = "outra-pessoa@example.com";
