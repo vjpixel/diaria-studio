@@ -99,8 +99,11 @@ export function writeFileAtomic(
 
   try {
     const mode = opts.mode ?? existingMode(absTarget);
-    // `| 0o200`: o fsync abaixo abre o temp para escrita.
-    const modeOpt = mode !== undefined ? { mode: mode | 0o200 } : {};
+    // Permissão herdada leva `| 0o200`, porque o fsync abaixo abre o temp para
+    // escrita. A pedida em `opts.mode` vai crua: 0444 segue recusando a escrita
+    // (contrato de monthly-produto-box.ts, #16173).
+    const tmpMode = opts.mode ?? (mode !== undefined ? mode | 0o200 : undefined);
+    const modeOpt = tmpMode !== undefined ? { mode: tmpMode } : {};
     if (typeof content === "string") {
       writeFileSync(tmpPath, content, { encoding, ...modeOpt });
     } else {
