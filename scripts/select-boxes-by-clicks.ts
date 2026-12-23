@@ -812,10 +812,13 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   let slot0Pin = scheduledAll.get(0) ?? null;
   const scheduledBySlot = new Map<1 | 2, ScheduledBoxPin>();
   for (const [s, p] of scheduledAll) if (s !== 0) scheduledBySlot.set(s, p);
+  // #16312: `exclude_files` vale em toda a janela, mesmo quando a caixa do pin
+  // não sai (vencida, repetida ou slot inativo).
+  const scheduledExclude = new Set<string>([...scheduledAll.values()].flatMap((p) => p.excludeFiles));
   for (const [slot, pin] of [...scheduledBySlot]) {
     if (!activeSlots.includes(slot)) {
       process.stderr.write(
-        `[select-boxes-by-clicks] warn — scheduled_pins: slot ${slot} inativo nesta edição (sem D3); \`${pin.file}\` não sai (#14334)\n`,
+        `[select-boxes-by-clicks] warn — scheduled_pins: slot ${slot} inativo nesta edição (sem D3); \`${pin.file}\` não sai (#14334); o exclude_files dele segue valendo (#16312)\n`,
       );
       scheduledBySlot.delete(slot);
       continue;
@@ -866,7 +869,7 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
       }
       if (!jaPinada && !isBlocked(pinnedSlot2) && effective.slot0 !== pinnedSlot2) {
         const slot1Fixed = scheduledBySlot.has(1) || (autoCfg.pinnedSlots.has(1) && !!effective.slot1 && !isBlocked(effective.slot1));
-        const excluded = [...scheduledBySlot.values()].some((p) => p.excludeFiles.includes(pinnedSlot2));
+        const excluded = scheduledExclude.has(pinnedSlot2);
         if (slot1Fixed || excluded) {
           process.stderr.write(
             `[select-boxes-by-clicks] warn — Retrospectiva fora desta edição: o slot 2 é do rodízio de livros e ${slot1Fixed ? "o slot 1 já tem caixa fixa" : "um pin com janela a exclui"} (#16243)\n`,
@@ -910,9 +913,6 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     }
   }
 
-  const scheduledExclude = new Set<string>();
-  for (const pin of scheduledBySlot.values()) for (const f of pin.excludeFiles) scheduledExclude.add(f);
-  if (slot0Pin) for (const f of slot0Pin.excludeFiles) scheduledExclude.add(f);
   const isScheduled = (s: 1 | 2): boolean => scheduledBySlot.has(s);
   const scheduledRecord = (slot: 1 | 2): SlotSelectionRecord => ({
     slot,
