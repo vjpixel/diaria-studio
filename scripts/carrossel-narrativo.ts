@@ -8,6 +8,7 @@
  *   npx tsx scripts/carrossel-narrativo.ts roteiro --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4]
  *   npx tsx scripts/carrossel-narrativo.ts pintar  --dir DIR [--cenas …] [--refazer] [--paralelo 4]
  *   npx tsx scripts/carrossel-narrativo.ts montar  --dir DIR [--cenas …] [--cta CTA.jpg] [--python EXE]
+ *   npx tsx scripts/carrossel-narrativo.ts juntar  --dir DIR   (só `"formato": "video"`: os slides viram um vídeo)
  *   npx tsx scripts/carrossel-narrativo.ts subir   --dir DIR --edition-dir EDICAO [--aceitar-avisos]
  *
  * DIR tem o `spec.json` (`NarrativeSpec`, scripts/lib/narrative-carousel.ts):
@@ -22,7 +23,8 @@
  * de texto ou pintura antigos não sobe.
  * Consumo: 5 imagens do Codex por cena, mais 1 a cada chamada que termina sem imagem (repete 1 vez).
  * Com `"formato": "desenho"` na spec (cena parada), 1 imagem por cena: o `roteiro`
- * já é a pintura final e o `pintar` não se aplica.
+ * já é a pintura final e o `pintar` não se aplica. Com `"video"`, o consumo é o do
+ * animado e o `juntar` faz a transição padrão (`scripts/carrossel/video_unico.py`).
  */
 import "dotenv/config";
 import { spawn } from "node:child_process";
@@ -60,6 +62,7 @@ import { canonicalize } from "./lib/url-utils.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PY = join(ROOT, "scripts/carrossel/pintura.py");
+const PY_VIDEO = join(ROOT, "scripts/carrossel/video_unico.py");
 const W = 1080;
 const H = 1350;
 /** Onde a pintura começa (igual a TOPO em pintura.py) e a última linha de base do texto. */
@@ -152,17 +155,17 @@ export async function composeStill(art: string, base: string, out: string): Prom
   await sharp(base).composite([{ input: crop, left: 0, top: ART_TOP }]).jpeg({ quality: 92 }).toFile(out);
 }
 
-/** Roda a pintura.py e devolve a saída (os avisos de alinhamento). */
-function runPython(python: string, args: string[]): Promise<string> {
+/** Roda a pintura.py (ou outro script) e devolve a saída (os avisos de alinhamento). */
+function runPython(python: string, args: string[], script = PY): Promise<string> {
   return new Promise((ok, fail) => {
-    const p = spawn(python, ["-P", PY, ...args], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+    const p = spawn(python, ["-P", script, ...args], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
     let out = "";
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (out += d));
     p.on("error", (e) => fail(new Error(`${python}: ${e.message}`)));
     p.on("close", (code) => {
       if (code === 0) ok(out.trim());
-      else fail(new Error(`pintura.py ${args[0]} (exit ${code}): ${out.trim().slice(-600)}`));
+      else fail(new Error(`${basename(script)} ${args[0]} (exit ${code}): ${out.trim().slice(-600)}`));
     });
   });
 }
@@ -219,6 +222,22 @@ export function slideInputsHash(dir: string, scene: NarrativeScene, n: number, f
 /** Registro do slide montado; só existe depois de um `montar` que deu certo. */
 export const slideRecordPath = (dir: string, n: number) => join(dir, "pintura", `slide-${n}.json`);
 
+const videoFile = (dir: string) => join(dir, "video.mp4");
+const videoRecord = (dir: string) => join(dir, "pintura", "video.json");
+
+/** Do que o vídeo único é feito: os slides montados e o convite. */
+export function videoInputsHash(dir: string, total: number): string {
+  return sha(...Array.from({ length: total }, (_, k) => readFileSync(join(dir, `slide-${k + 1}.mp4`))), readFileSync(join(dir, "convite.jpg")));
+}
+
+/** Vídeo único da pasta. Lança se faltar ou se for de slides antigos. */
+export function collectVideo(dir: string, total: number): string {
+  const rec = existsSync(videoFile(dir)) ? readText(videoRecord(dir)) : null;
+  if (!rec) throw new Error('falta o vídeo único: rode "juntar"');
+  if ((JSON.parse(rec) as { hash: string }).hash !== videoInputsHash(dir, total)) throw new Error('vídeo único feito de slides antigos: rode "juntar"');
+  return videoFile(dir);
+}
+
 /** Slides na ordem, com o convite no fim. Lança se faltar arquivo, se o slide for de texto ou pintura antigos, ou se tiver aviso não aceito. */
 export function collectSlides(dir: string, cenas: NarrativeScene[], acceptWarnings = false, formato: NarrativeFormat = "animado"): Array<{ media: string; still: string }> {
   const slides = Array.from({ length: cenas.length }, (_, i) => ({ media: join(dir, `slide-${i + 1}.${formato === "desenho" ? "jpg" : "mp4"}`), still: join(dir, `slide-${i + 1}.jpg`) }));
@@ -241,6 +260,7 @@ async function upload(dir: string, spec: NarrativeSpec, editionDir: string, acce
   if (!/^\d{6}$/.test(edition) || !existsSync(join(editionDir, "_internal"))) throw new Error(`--edition-dir: ${editionDir} não é uma edição`);
   if (!approvedUrls(editionDir).includes(canonicalize(spec.source_url))) throw new Error(`source_url não é destaque da ${edition}: ${spec.source_url}`);
   const slides = collectSlides(dir, spec.cenas, acceptWarnings, spec.formato);
+  const single = spec.formato === "video" ? collectVideo(dir, spec.cenas.length) : null;
   const cfg = loadR2UploadConfig(process.env);
   if (!cfg.ready) throw new Error(`R2 sem configuração: ${cfg.missing.join(", ")}`);
   const deps = { fetch: (u: string, i?: RequestInit) => fetch(u, i), now: () => new Date() };
@@ -254,15 +274,16 @@ async function upload(dir: string, spec: NarrativeSpec, editionDir: string, acce
   };
   const entry: NarrativeManifestEntry = { source_url: spec.source_url, media: [], stills: [] };
   for (const s of slides) {
-    const media = await put(s.media);
+    const media = await put(single ? s.still : s.media);
     entry.media.push(media);
-    entry.stills.push(s.still === s.media ? media.url : (await put(s.still)).url);
+    entry.stills.push(single || s.still === s.media ? media.url : (await put(s.still)).url);
   }
+  if (single) entry.video = { url: (await put(single)).url, cover: entry.stills[0] };
   const problem = manifestEntryProblem(entry);
   if (problem) throw new Error(`manifesto inválido: ${problem}`);
   const others = readNarrativeManifest(editionDir).filter((e) => canonicalize(e.source_url) !== canonicalize(entry.source_url));
   writeFileSync(join(editionDir, NARRATIVE_MANIFEST), JSON.stringify([...others, entry], null, 2) + "\n");
-  console.log(`${NARRATIVE_MANIFEST}: ${entry.media.length} slides de ${entry.source_url}`);
+  console.log(`${NARRATIVE_MANIFEST}: ${single ? "vídeo único" : `${entry.media.length} slides`} de ${entry.source_url}`);
   if (existsSync(join(editionDir, "_internal/06-social-published.json"))) {
     console.warn("[aviso] a Etapa 5 já rodou nesta edição: post do Instagram já agendado não muda sozinho");
   }
@@ -288,8 +309,8 @@ async function main(): Promise<number> {
   }
   const { positional, values, flags } = parseArgs(process.argv.slice(2));
   const step = positional[0];
-  if (!values.dir || !["personagens", "roteiro", "pintar", "montar", "subir"].includes(step ?? "")) {
-    console.error("Uso: carrossel-narrativo.ts personagens|roteiro|pintar|montar|subir --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4] [--cta F] [--edition-dir E] [--aceitar-avisos]");
+  if (!values.dir || !["personagens", "roteiro", "pintar", "montar", "juntar", "subir"].includes(step ?? "")) {
+    console.error("Uso: carrossel-narrativo.ts personagens|roteiro|pintar|montar|juntar|subir --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4] [--cta F] [--edition-dir E] [--aceitar-avisos]");
     return 2;
   }
   const dir = resolve(values.dir);
@@ -324,7 +345,7 @@ async function main(): Promise<number> {
   const hash = (n: number) => sha(prompt(n), ref ? readFileSync(ref) : "");
   const hashFile = (n: number) => join(wip, `roteiro-${n}.sha`);
   // Em todos os passos: spec mudada depois do roteiro não pode chegar ao `subir`.
-  const used = step === "subir" ? parseScenes(undefined, spec.cenas.length) : scenes;
+  const used = step === "subir" || step === "juntar" ? parseScenes(undefined, spec.cenas.length) : scenes;
   const ready = used.filter((n) => !(step === "roteiro" && redo) && existsSync(at(`roteiro-${n}.jpg`)));
   const stale = staleScenes(ready, (n) => readText(hashFile(n)), hash);
   if (stale.length) throw new Error(`a spec mudou depois do roteiro das cenas ${stale.join(", ")}: rode "roteiro --cenas ${stale.join(",")} --refazer"`);
@@ -341,7 +362,7 @@ async function main(): Promise<number> {
   }
 
   const absent = scenes.filter((n) => !existsSync(at(`roteiro-${n}.jpg`)));
-  if (step !== "subir" && absent.length) throw new Error(`sem roteiro das cenas ${absent.join(", ")}`);
+  if (step !== "subir" && step !== "juntar" && absent.length) throw new Error(`sem roteiro das cenas ${absent.join(", ")}`);
 
   const paintedFrom = (n: number) => join(wip, `tinta-${n}.sha`);
   const storyboardHash = (n: number) => sha(readFileSync(at(`roteiro-${n}.jpg`)));
@@ -395,6 +416,17 @@ async function main(): Promise<number> {
     if (values.cta) await sharp(resolve(values.cta)).resize(W, H).jpeg({ quality: 92 }).toFile(at("convite.jpg"));
     else if (!existsSync(at("convite.jpg"))) console.warn('[aviso] sem convite.jpg: passe --cta com o "04-d*-carousel-cta-4x5.jpg" da edição');
     return report(failures);
+  }
+
+  if (step === "juntar") {
+    if (spec.formato !== "video") throw new Error('juntar só vale com "formato": "video" na spec');
+    collectSlides(dir, spec.cenas, true, spec.formato);
+    rmSync(videoRecord(dir), { force: true });
+    const hash = videoInputsHash(dir, spec.cenas.length);
+    await runPython(python(), ["juntar", dir, String(spec.cenas.length), videoFile(dir)], PY_VIDEO);
+    writeFileSync(videoRecord(dir), JSON.stringify({ hash }));
+    console.log(`video.mp4: ${spec.cenas.length} cenas`);
+    return 0;
   }
 
   if (!values["edition-dir"]) throw new Error("subir exige --edition-dir");

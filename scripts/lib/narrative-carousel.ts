@@ -17,6 +17,8 @@ export const NARRATIVE_MANIFEST = "_internal/carrossel-narrativo.json";
 /** Slides ao todo, com o convite no fim (decisão do editor na #16273). */
 export const NARRATIVE_MIN_SLIDES = 6;
 export const NARRATIVE_MAX_SLIDES = 10;
+/** Vídeo único: 5 s por cena + 5,2 s de convite. A API do Instagram recusa Reels acima de ~40 s (#10893). */
+export const VIDEO_MAX_SCENES = 6;
 
 export interface NarrativeScene {
   titulo: string;
@@ -26,8 +28,11 @@ export interface NarrativeScene {
   /** Descrição da cena e da ação, em inglês, para o gerador. */
   cena: string;
 }
-/** `animado`: 16 pinturas por cena, em vídeo. `desenho`: uma pintura parada por cena. */
-export type NarrativeFormat = "animado" | "desenho";
+/**
+ * `animado`: 16 pinturas por cena, um vídeo por slide. `video`: as mesmas cenas num vídeo só.
+ * `desenho`: uma pintura parada por cena (fora do rodízio desde 23/12/2026).
+ */
+export type NarrativeFormat = "animado" | "video" | "desenho";
 export interface NarrativeSpec {
   /** Ausente = `animado`. */
   formato?: NarrativeFormat;
@@ -48,6 +53,8 @@ export interface NarrativeManifestEntry {
   media: NarrativeMediaItem[];
   /** Os mesmos slides parados, na mesma ordem. */
   stills: string[];
+  /** Formato `video`: sai como Reels. `media` e `stills` ficam com os slides parados. */
+  video?: { url: string; cover: string };
 }
 
 const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
@@ -59,12 +66,13 @@ export function parseNarrativeSpec(raw: unknown): NarrativeSpec {
   if (!nonEmpty(s.source_url) || !/^https?:\/\//.test(s.source_url)) errors.push("source_url: URL da notícia do destaque");
   if (!nonEmpty(s.personagens)) errors.push("personagens: descrição fixa dos personagens, em inglês");
   if (s.referencia !== undefined && !nonEmpty(s.referencia)) errors.push("referencia: caminho de imagem");
-  if (s.formato !== undefined && s.formato !== "animado" && s.formato !== "desenho") errors.push('formato: "animado" ou "desenho"');
+  if (s.formato !== undefined && !["animado", "video", "desenho"].includes(s.formato)) errors.push('formato: "animado", "video" ou "desenho"');
   const cenas = Array.isArray(s.cenas) ? s.cenas : [];
   const total = cenas.length + 1; // + convite
   if (total < NARRATIVE_MIN_SLIDES || total > NARRATIVE_MAX_SLIDES) {
     errors.push(`cenas: ${cenas.length}; use de ${NARRATIVE_MIN_SLIDES - 1} a ${NARRATIVE_MAX_SLIDES - 1} (o convite é o último slide)`);
   }
+  if (s.formato === "video" && cenas.length > VIDEO_MAX_SCENES) errors.push(`cenas: ${cenas.length}; no vídeo único use até ${VIDEO_MAX_SCENES} (limite de 40 s do Reels)`);
   cenas.forEach((c, i) => {
     for (const k of ["titulo", "texto", "elenco", "cena"] as const) if (!nonEmpty(c?.[k])) errors.push(`cenas[${i + 1}].${k} vazio`);
   });
@@ -126,6 +134,7 @@ export function manifestEntryProblem(e: Partial<NarrativeManifestEntry> | null |
   if (e.media.length < NARRATIVE_MIN_SLIDES || e.media.length > NARRATIVE_MAX_SLIDES) return `${e.media.length} slides`;
   if (e.stills.length !== e.media.length) return `${e.media.length} slides e ${e.stills.length} parados`;
   if (!e.media.every((m) => (m?.type === "image" || m?.type === "video") && isHttps(m.url)) || !e.stills.every(isHttps)) return "slide sem URL https";
+  if (e.video !== undefined && (!isHttps(e.video?.url) || !isHttps(e.video?.cover))) return "vídeo sem URL https";
   return null;
 }
 
