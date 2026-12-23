@@ -25,6 +25,23 @@ Gera, em `data/aula-delegue/` (fora do git):
 `--so inscritos` ou `--so anuncios` roda só uma parte. Tudo é leitura: nada
 pausa anúncio nem muda orçamento.
 
+## Turmas no mesmo form (#16356)
+
+O form 10285964 recebe a aula de 17/12 e a de 14/01. O que separa é o campo
+personalizado `aula`: `2027-01-14` na de 14/01, sem valor (`sem-campo`) na de
+17/12. O campo guarda só o último valor, então quem se inscreveu nas duas
+aparece só na de 14/01.
+
+- Lista por turma: `npx tsx scripts/list-kit-cursos-inscritos.ts --turma 2027-01-14`
+  (ou `--turma sem-campo`). A saída traz `por_turma` com o form inteiro.
+- Contagem por UTM: `npx tsx scripts/count-subscriptions-by-utm.ts --turma 2027-01-14`.
+- A página e o Studio de "Inscritos da aula de 17/12" mostram só `sem-campo`.
+- Painel de anúncios: o produto da aula de 14/01 em `data/anuncios/produtos.json`
+  precisa de `"kit": { "form_id": 10285964, "turma": "2027-01-14" }`.
+- Envio e lembrete: nenhum script deste repo envia para esse form. Envio feito
+  no Kit para uma aula não pode usar o form inteiro como público: filtre pelo
+  campo `aula` (tag ou segmento).
+
 ## Inscritos: sozinho, no terminal e no Studio (#15447, #15438)
 
 A lista de inscritos não depende mais de rodar o script à mão:

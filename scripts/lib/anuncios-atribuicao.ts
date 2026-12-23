@@ -18,7 +18,7 @@
  */
 import { campanhaDoProduto, type ProdutoAnuncio } from "./anuncios-produtos-config.ts";
 import { classificarSrc, resolverPeriodo, type OrigemVenda, type PeriodoId } from "./anuncios-painel-core.ts";
-import type { AnunciosSnapshot } from "./anuncios-snapshot.ts";
+import { linhaDoKit, type AnunciosSnapshot } from "./anuncios-snapshot.ts";
 
 export const ORIGENS_ORDEM: readonly OrigemVenda[] = ["meta", "newsletter", "linkedin", "outros", "sem_origem"];
 
@@ -139,7 +139,7 @@ export function evolucaoDoProduto(produto: ProdutoAnuncio, snap: AnunciosSnapsho
   } else if (produto.kit && snap.kit.dados) {
     fonteResultado = true;
     for (const l of snap.kit.dados.linhas) {
-      if (l.formId === produto.kit.formId && dentro(l.dia, periodo)) res.set(l.dia, (res.get(l.dia) ?? 0) + l.inscricoes);
+      if (linhaDoKit(l, produto.kit) && dentro(l.dia, periodo)) res.set(l.dia, (res.get(l.dia) ?? 0) + l.inscricoes);
     }
   }
   const diasSet = new Set<string>([...gasto.keys(), ...res.keys()]);
