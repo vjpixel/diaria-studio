@@ -871,6 +871,14 @@ export function recastPreviewNotFound(c: FactClaim, previews: Set<number>): Fact
   return { ...c, verdict: "SOURCE_UNREACHABLE", note: c.note ? `${prefix} ${c.note}` : prefix };
 }
 
+/** #16428: saída do agente em que TODOS os claims foram descartados não é "nada a verificar". */
+function assertSomeClaimUsable(raw: unknown, result: FactCheckResult): void {
+  const sent = (raw as { claims: unknown[] }).claims.length;
+  if (sent > 0 && result.claims.length === 0) {
+    throw new Error(`nenhum dos ${sent} claim(s) tem text/verdict/destaque válidos — re-despachar o fact-checker`);
+  }
+}
+
 /**
  * Valida e normaliza o output do subagente fact-checker.
  * Garante que o JSON tem o schema esperado antes de gravar.
@@ -1153,6 +1161,7 @@ export function mergePartialIntoResult(
   const previous = normalizeFactCheckResult(JSON.parse(readFileSync(prevPath, "utf8")) as unknown, edition, { manifest });
   const rawPartial = JSON.parse(readFileSync(partialPath, "utf8")) as unknown;
   const partial = normalizeFactCheckResult(rawPartial, edition, { manifest });
+  assertSomeClaimUsable(rawPartial, partial);
   const problems = partialCoverageProblems(
     scope.units,
     (rawPartial as { units?: unknown } | null)?.units,
@@ -1479,10 +1488,7 @@ async function main(): Promise<number | void> {
       try {
         const raw = JSON.parse(readFileSync(inputPath, "utf8")) as unknown;
         result = normalizeFactCheckResult(raw, edition, { manifest });
-        const sent = (raw as { claims: unknown[] }).claims.length;
-        if (result.claims.length === 0 && sent > 0) {
-          throw new Error(`nenhum dos ${sent} claim(s) tem text/verdict/destaque válidos — re-despachar o fact-checker`);
-        }
+        assertSomeClaimUsable(raw, result);
       } catch (e) {
         // #16428: aviso visível no gate (stdout); exit 1 segue não bloqueante.
         console.log(formatFactCheckUnavailableMessage(`${(e as Error).message} (${inputPath})`));
