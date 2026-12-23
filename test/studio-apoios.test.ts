@@ -1633,14 +1633,14 @@ describe("refreshApoiosData (#3859)", () => {
     }
   });
 
-  it("promessa cujo e-mail JÁ é apoiador confirmado (Marinobre — curadoria manual #3602) não duplica e mantém o status confirmado", async () => {
-    const cacheDir = mkdtempSync(join(tmpdir(), "studio-apoios-refresh-promessa-marinobre-"));
+  it("promessa cujo e-mail JÁ é apoiador confirmado (Beltrana — curadoria manual #3602) não duplica e mantém o status confirmado", async () => {
+    const cacheDir = mkdtempSync(join(tmpdir(), "studio-apoios-refresh-promessa-beltrana-"));
     try {
       writeFileSync(
         join(cacheDir, "2026-07.json"),
-        JSON.stringify({ "marinobre@x.com": { isBacker: true, isPaidThisMonth: true, thisMonthPaidValue: 25 } }),
+        JSON.stringify({ "beltrana@example.com": { isBacker: true, isPaidThisMonth: true, thisMonthPaidValue: 25 } }),
       );
-      const existing = makeContact({ id: "c1", name: "Marinobre", emails: ["marinobre@x.com"] });
+      const existing = makeContact({ id: "c1", name: "Beltrana", emails: ["beltrana@example.com"] });
       let calls = 0;
       const fetchImpl = (async () => {
         calls++;
@@ -1649,7 +1649,7 @@ describe("refreshApoiosData (#3859)", () => {
       const gmailDrain = async (): Promise<DrainApoiaSeResult> => ({
         notifications: [],
         promessas: [
-          { name: "Marinobre", email: "MARINOBRE@X.COM", value: 25, receivedAtIso: "2026-07-10T00:00:00.000Z" },
+          { name: "Beltrana", email: "BELTRANA@EXAMPLE.COM", value: 25, receivedAtIso: "2026-07-10T00:00:00.000Z" },
         ],
         most_recent_iso: "2026-07-10T00:00:00Z",
         skipped: false,
@@ -1669,7 +1669,7 @@ describe("refreshApoiosData (#3859)", () => {
       assert.equal(calls, 0);
       assert.equal(result.contacts.length, 1);
       assert.equal(result.contacts[0].id, "c1");
-      assert.equal(result.contacts[0].name, "Marinobre"); // nome original, não sobrescrito
+      assert.equal(result.contacts[0].name, "Beltrana"); // nome original, não sobrescrito
       assert.equal(result.contacts[0].status.label, "apoiando");
       assert.equal(result.contacts[0].status.monthlyValue, 25);
     } finally {
@@ -1898,13 +1898,13 @@ describe("importNewApoiadoresFromGmail (#3859 metade 1)", () => {
   it("email novo (nenhum contato existente tem ele) cria 1 contato com a nota padrão", () => {
     const { contacts, mutated, imported } = importNewApoiadoresFromGmail(
       [],
-      [{ name: "Monica", email: "sintetica@gmail.com", value: 5 }],
+      [{ name: "Fulana", email: "fulana@example.com", value: 5 }],
     );
     assert.equal(mutated, true);
     assert.equal(imported, 1);
     assert.equal(contacts.length, 1);
-    assert.equal(contacts[0].name, "Monica");
-    assert.deepEqual(contacts[0].emails, ["sintetica@gmail.com"]);
+    assert.equal(contacts[0].name, "Fulana");
+    assert.deepEqual(contacts[0].emails, ["fulana@example.com"]);
     assert.equal(contacts[0].notes, "importado automaticamente via e-mail apoia.se");
   });
 
@@ -1966,14 +1966,14 @@ describe("importPendingApoiadoresFromGmail (#3912)", () => {
     assert.match(contacts[0].notes, /17\/07/);
   });
 
-  it("caso comprovado 260722: promessa de e-mail JÁ cadastrado (Marinobre — curadoria manual #3602) NÃO duplica", () => {
-    const existing = makeContact({ id: "c1", name: "Marinobre", emails: ["marinobre@x.com"] });
-    const promessa = makePromessa({ name: "Marinobre (nome no e-mail)", email: "MARINOBRE@X.COM", value: 25 });
+  it("caso comprovado 260722: promessa de e-mail JÁ cadastrado (Beltrana — curadoria manual #3602) NÃO duplica", () => {
+    const existing = makeContact({ id: "c1", name: "Beltrana", emails: ["beltrana@example.com"] });
+    const promessa = makePromessa({ name: "Beltrana (nome no e-mail)", email: "BELTRANA@EXAMPLE.COM", value: 25 });
     const { contacts, mutated, imported } = importPendingApoiadoresFromGmail([existing], [promessa]);
     assert.equal(mutated, false);
     assert.equal(imported, 0);
     assert.equal(contacts.length, 1);
-    assert.equal(contacts[0].name, "Marinobre");
+    assert.equal(contacts[0].name, "Beltrana");
     assert.equal(contacts[0].notes, ""); // nota original preservada, não sobrescrita
   });
 

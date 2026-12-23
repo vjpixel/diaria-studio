@@ -133,7 +133,7 @@ describe("findContactByEmail", () => {
   it("miss real (nenhum candidato em nenhuma forma) → null com candidates vazio", () => {
     const db = openClariceDb(":memory:");
     db.prepare("INSERT INTO clarice_users (email) VALUES (?)").run(
-      "outrapessoa@gmail.com",
+      "ficticio16383@gmail.com",
     );
     const r = findContactByEmail(db, "ninguem.aqui@gmail.com");
     assert.equal(r.matchType, null);
@@ -239,7 +239,7 @@ describe("lookupCsvBackfill", () => {
 
   it("miss real (email ausente do índice) → null", () => {
     const idx: CsvBackfillIndex = new Map([
-      ["outrapessoa@gmail.com", { created: null }],
+      ["ficticio16383@gmail.com", { created: null }],
     ]);
     assert.equal(lookupCsvBackfill(idx, "ninguem.aqui@gmail.com"), null);
   });
@@ -1228,11 +1228,11 @@ test("recomputeDerived: deriva cohort (slug de safra) a partir de created (maio/
 
 test("recomputeDerived: pagante (tier 1/2) NUNCA vira lead — cohort fixo mesmo com created de lead (#2857 fase B.1, achado #1 do dry-run)", () => {
   const db = openClariceDb(":memory:");
-  // Réplica do achado real do dry-run: alyne.siqueira, tier=1, created
+  // Réplica do achado real do dry-run: fulana.exemplo, tier=1, created
   // 2026-06-04 — sob a precedência ANTIGA (safra > tier), created pós-epoch
   // rebaixava o assinante pra 'leads-2026-06'.
   db.prepare("INSERT INTO clarice_users (email, created, tier) VALUES (?, ?, ?)").run(
-    "alyne-like@x.com", "2026-06-04T00:00:00.000Z", 1,
+    "fulana@x.com", "2026-06-04T00:00:00.000Z", 1,
   );
   db.prepare("INSERT INTO clarice_users (email, created, tier) VALUES (?, ?, ?)").run(
     "ex-recente@x.com", "2026-06-04T00:00:00.000Z", 2,
@@ -1243,7 +1243,7 @@ test("recomputeDerived: pagante (tier 1/2) NUNCA vira lead — cohort fixo mesmo
   const cohortOf = (email: string) =>
     (db.prepare("SELECT cohort FROM clarice_users WHERE email = ?").get(email) as any).cohort;
 
-  assert.equal(cohortOf("alyne-like@x.com"), "assinantes-ativos", "tier=1 nunca vira leads-2026-06, mesmo com created recente");
+  assert.equal(cohortOf("fulana@x.com"), "assinantes-ativos", "tier=1 nunca vira leads-2026-06, mesmo com created recente");
   assert.equal(cohortOf("ex-recente@x.com"), "ex-assinantes", "tier=2 nunca vira lead, mesmo com created recente");
 
   db.close();

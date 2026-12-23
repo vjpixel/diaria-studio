@@ -65,7 +65,7 @@ function jsonResponse(status: number, body: unknown): Response {
 function pendingPromise(overrides: Partial<PendingPromise> = {}): PendingPromise {
   return {
     name: "Marina",
-    email: "fabiana@example.com",
+    email: "fulana@example.com",
     value: 50,
     receivedAtIso: "2026-08-02T21:45:00.000Z",
     ...overrides,
@@ -645,10 +645,10 @@ describe("reconcilePendingPromises (#4490 causa 4)", () => {
     });
 
     assert.equal(result.promoted.length, 1);
-    assert.equal(result.promoted[0].email, "fabiana@example.com");
+    assert.equal(result.promoted[0].email, "fulana@example.com");
     assert.deepEqual(result.remainingPromises, []);
     assert.equal(result.contacts.length, 1);
-    assert.equal(result.contacts[0].emails[0], "fabiana@example.com");
+    assert.equal(result.contacts[0].emails[0], "fulana@example.com");
     assert.equal(result.contacts[0].name, "Marina");
     assert.match(result.contacts[0].notes, /apoia\.se/);
   });
@@ -666,7 +666,7 @@ describe("reconcilePendingPromises (#4490 causa 4)", () => {
 
     assert.deepEqual(result.promoted, []);
     assert.equal(result.remainingPromises.length, 1);
-    assert.equal(result.remainingPromises[0].email, "fabiana@example.com");
+    assert.equal(result.remainingPromises[0].email, "fulana@example.com");
     assert.deepEqual(result.contacts, []);
   });
 
@@ -717,7 +717,7 @@ describe("reconcilePendingPromises (#4490 causa 4)", () => {
     // Popula o cache do mês corrente com um "false" ANTES da reconciliação
     // (ex: `buildApoiosData` já rodou nesta mesma invocação do script).
     const { checkBacker } = await import("../scripts/lib/apoia-se.ts");
-    await checkBacker("fabiana@example.com", { env: TEST_APOIA_ENV, cacheDir: tmpDir, fetchImpl, now, limiter: fastPromiseLimiter });
+    await checkBacker("fulana@example.com", { env: TEST_APOIA_ENV, cacheDir: tmpDir, fetchImpl, now, limiter: fastPromiseLimiter });
     assert.equal(calls, 1);
 
     const result = await reconcilePendingPromises([], [pendingPromise()], {
@@ -735,7 +735,7 @@ describe("reconcilePendingPromises (#4490 causa 4)", () => {
   it("promessa não duplica contato já existente (dedup por e-mail, mesma disciplina de importNewApoiadoresFromGmail)", async () => {
     const fetchImpl = (async () =>
       jsonResponse(200, { isBacker: true, isPaidThisMonth: true, thisMonthPaidValue: 50 })) as unknown as typeof fetch;
-    const existingContact = contact("existing", ["fabiana@example.com"], { label: "nao_apoia" });
+    const existingContact = contact("existing", ["fulana@example.com"], { label: "nao_apoia" });
 
     const result = await reconcilePendingPromises([existingContact], [pendingPromise()], {
       env: TEST_APOIA_ENV,

@@ -54,7 +54,7 @@ describe("renderLeaderboardTop1Row — link mensal (#1345)", () => {
   it("com líderes + slug → 'Veja o ranking completo' linka /leaderboard/{slug} (#9236)", () => {
     const html = renderLeaderboardTop1Row(
       baseEia({
-        leaderboardPodium: [{ nickname: "Davyd", rank: 1 }],
+        leaderboardPodium: [{ nickname: "Sicrano", rank: 1 }],
         leaderboardPeriod: "Maio",
         leaderboardPeriodSlug: "2026-05",
       }),
@@ -63,13 +63,13 @@ describe("renderLeaderboardTop1Row — link mensal (#1345)", () => {
     assert.match(html, new RegExp(`href="${LB}/2026-05"`));
     assert.match(html, />Veja o ranking completo<\/a>/);
     assert.match(html, /<strong>🎉 Os campeões do É IA\? em maio:<\/strong>/);
-    assert.match(html, /🥇 Davyd/);
+    assert.match(html, /🥇 Sicrano/);
   });
 
   it("com líderes sem slug → bloco sem link de ranking (back-compat)", () => {
     const html = renderLeaderboardTop1Row(
       baseEia({
-        leaderboardPodium: [{ nickname: "Davyd", rank: 1 }],
+        leaderboardPodium: [{ nickname: "Sicrano", rank: 1 }],
         leaderboardPeriod: "Maio",
       }),
       STYLE,
@@ -77,23 +77,23 @@ describe("renderLeaderboardTop1Row — link mensal (#1345)", () => {
     assert.doesNotMatch(html, /\/leaderboard\//);
     assert.doesNotMatch(html, /Veja o ranking completo/);
     assert.match(html, /<strong>🎉 Os campeões do É IA\? em maio:<\/strong>/);
-    assert.match(html, /🥇 Davyd/);
+    assert.match(html, /🥇 Sicrano/);
   });
 
   it("pódio com 3 → 🥇/🥈/🥉 na ordem por acertos (#1646 → #9236)", () => {
     const html = renderLeaderboardTop1Row(
       baseEia({
         leaderboardPodium: [
-          { nickname: "Bruna Quevedo", rank: 1 },
-          { nickname: "Joshu", rank: 2 },
-          { nickname: "Ana Cândida", rank: 3 },
+          { nickname: "Fulana Exemplo", rank: 1 },
+          { nickname: "Beltrano", rank: 2 },
+          { nickname: "Ana Fictícia", rank: 3 },
         ],
         leaderboardPeriod: "Maio",
         leaderboardPeriodSlug: "2026-05",
       }),
       STYLE,
     );
-    assert.match(html, /🥇 Bruna Quevedo<\/p>\s*<p[^>]*>🥈 Joshu<\/p>\s*<p[^>]*>🥉 Ana Cândida<\/p>/);
+    assert.match(html, /🥇 Fulana Exemplo<\/p>\s*<p[^>]*>🥈 Beltrano<\/p>\s*<p[^>]*>🥉 Ana Fictícia<\/p>/);
     // sem percentuais no texto (#1646)
     assert.doesNotMatch(html, /%/);
   });
@@ -121,9 +121,9 @@ describe("renderLeaderboardLinkRow — link persistente (#1970)", () => {
 
 describe("renderEIA — bloco de campeões no box do É IA? sem duplicar link de ranking (#9236)", () => {
   const PODIUM = [
-    { nickname: "Bruna Quevedo", rank: 1 },
+    { nickname: "Fulana Exemplo", rank: 1 },
     { nickname: "Robin", rank: 2 },
-    { nickname: "perli…@***", rank: 3 },
+    { nickname: "fulan…@***", rank: 3 },
   ];
 
   it("pódio + slug → bloco completo, 1 só link de ranking (o do mês), sem a linha compacta", () => {
@@ -131,9 +131,9 @@ describe("renderEIA — bloco de campeões no box do É IA? sem duplicar link de
       baseEia({ leaderboardPodium: PODIUM, leaderboardPeriod: "Setembro", leaderboardPeriodSlug: "2026-09" }),
     );
     assert.match(html, /🎉 Os campeões do É IA\? em setembro:/);
-    assert.match(html, /🥇 Bruna Quevedo/);
+    assert.match(html, /🥇 Fulana Exemplo/);
     assert.match(html, /🥈 Robin/);
-    assert.match(html, /🥉 perli…@\*\*\*/);
+    assert.match(html, /🥉 fulan…@\*\*\*/);
     assert.equal((html.match(/Veja o ranking completo/g) ?? []).length, 1);
     assert.match(html, new RegExp(`href="${LB}/2026-09"`));
     assert.doesNotMatch(html, /Veja o ranking de quem mais acerta/, "link persistente suprimido quando o bloco já linka o ranking");

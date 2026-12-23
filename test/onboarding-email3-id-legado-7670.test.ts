@@ -45,7 +45,7 @@ function spawnScript(args: string[], env: NodeJS.ProcessEnv) {
   });
 }
 
-const KIT_ID = 4264399626;
+const KIT_ID = 4000000001;
 const EMAIL = "legado@example.com";
 
 /**

@@ -47,7 +47,7 @@ function hotmartPayload(overrides: Record<string, unknown> = {}) {
     data: {
       affiliate: false,
       product: { id: 8576469, name: "Crie conteúdo com identidade usando IA" },
-      buyer_ip: "200.100.50.25",
+      buyer_ip: "198.51.100.25",
       buyer: { name: "Fulana de Tal", email: "fulana@example.com", phone: "5511999998888", document: "12345678900" },
       offer: { code: "o8hknz2x" },
       checkout_country: { name: "Brasil", iso: "BR" },
@@ -63,7 +63,7 @@ const NAO_GRAVAR = [
   "Fulana",
   "fulana@example.com",
   "5511999998888",
-  "200.100.50.25",
+  "198.51.100.25",
   "12345678900",
   "segredo-pessoal",
   "Crie conteúdo",

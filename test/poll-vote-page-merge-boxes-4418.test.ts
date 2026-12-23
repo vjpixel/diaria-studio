@@ -408,14 +408,14 @@ describe("§3 — telas de erro do /set-name NUNCA redirecionam nem mostram caix
     const email = "retry@example.com";
     const sig = await signSetName(SECRET, "diaria", email, "proven");
     const kv = makeTrackedKv({
-      "score:bruna@x.com": JSON.stringify({ total: 5, nickname: "Bruna" }),
-      "nickname:bruna": "bruna@x.com",
+      "score:fulana@x.com": JSON.stringify({ total: 5, nickname: "Fulana" }),
+      "nickname:fulana": "fulana@x.com",
       [`score:${email}`]: JSON.stringify({ total: 1, nickname: null }),
     });
     const env = makePollEnv(kv);
     const url = new URL("https://poll.test/set-name");
     url.searchParams.set("email", email);
-    url.searchParams.set("name", "Bruna");
+    url.searchParams.set("name", "Fulana");
     url.searchParams.set("sig", sig);
     const res = await handleSetName(url, env);
     assert.equal(res.status, 409);

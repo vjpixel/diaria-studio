@@ -192,9 +192,9 @@ describe("main() CLI (#2725 integração)", () => {
 
   const PODIUM_JSON = JSON.stringify({
     podium: [
-      { nickname: "jorgemartinsfilho", rank: 1 },
-      { nickname: "Bruna Quevedo", rank: 2 },
-      { nickname: "perli…@***", rank: 3 },
+      { nickname: "fulanodetalexemplo", rank: 1 },
+      { nickname: "Fulana Exemplo", rank: 2 },
+      { nickname: "fulan…@***", rank: 3 },
     ],
   });
 
@@ -228,7 +228,7 @@ describe("main() CLI (#2725 integração)", () => {
       assert.match(written, /dia 2 de julho, das 13h30 às 14h/);
       // #9236: nada do pódio no markdown da região de intro.
       assert.doesNotMatch(written, /Os campeões do É IA\?/);
-      assert.doesNotMatch(written, /jorgemartinsfilho/);
+      assert.doesNotMatch(written, /fulanodetalexemplo/);
       assert.doesNotMatch(written, /ranking completo/);
       // #9242: o e-mail mascarado do pódio (`@***`) não chega ao markdown.
       assert.doesNotMatch(written, /@\*\*\*/);

@@ -1,9 +1,9 @@
 /**
  * test/video-montage-entrevista-11507.test.ts (#11507) — vídeo gravado como
- * entrevista (261029): a Bruna pergunta, o Pixel responde, sem título nem
+ * entrevista (261029): a entrevistadora pergunta, o Pixel responde, sem título nem
  * resumo gravados. Dois ajustes manuais que a montagem passa a fazer:
  *   1. voz provável de cada segmento pela F0 mediana (Pixel ~160–167 Hz,
- *      Bruna ~205–232 Hz; o trecho 5:49–5:56 que parecia do Pixel era ~205 Hz);
+ *      entrevistadora ~205–232 Hz; o trecho 5:49–5:56 que parecia do Pixel era ~205 Hz);
  *   2. formato `entrevista`, com as sequências sem título/resumo (antes o
  *      `build` acusava bloco faltando e as `sequences` saíram à mão).
  */
@@ -71,13 +71,13 @@ describe("F0 por autocorrelação (#11507)", () => {
 });
 
 describe("vozes por segmento (#11507)", () => {
-  // A entrevista da 261029, comprimida: Bruna pergunta, Pixel responde (mais tempo), e o resumo dela a ~205 Hz.
+  // A entrevista da 261029, comprimida: entrevistadora pergunta, Pixel responde (mais tempo), e o resumo dela a ~205 Hz.
   const parts: Array<[number, number]> = [
-    [218, 2], // Bruna pergunta
+    [218, 2], // entrevistadora pergunta
     [163, 6], // Pixel
-    [225, 1.5], // Bruna
+    [225, 1.5], // entrevistadora
     [160, 5], // Pixel
-    [205, 1.5], // o "resumo" da Bruna que parecia do Pixel
+    [205, 1.5], // o "resumo" da entrevistadora que parecia do Pixel
     [166, 4], // Pixel
     [188, 1.5], // ambígua
   ];

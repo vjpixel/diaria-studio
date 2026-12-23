@@ -103,7 +103,7 @@ describe("#8442 — watch-continuo-health.sh: veredito do review mais recente po
     const gh = `cat <<'JSON'\n${JSON.stringify({
       comments: [
         { authorAssociation: "OWNER", body: `review\n\n${verdictComment("reject", "deadbeef", "run-1")}` },
-        { authorAssociation: "NONE", author: { login: "jlandon" }, body: verdictComment("approve", "deadbeef", "run-x") },
+        { authorAssociation: "NONE", author: { login: "conta-externa-exemplo" }, body: verdictComment("approve", "deadbeef", "run-x") },
         { body: verdictComment("approve", "deadbeef", "run-y") },
       ],
     })}\nJSON\n`;

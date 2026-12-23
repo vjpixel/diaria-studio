@@ -278,7 +278,7 @@ export interface StackedIntroCalloutResult {
 const DESTAQUE_MARKER_RE = /^\*\*DESTAQUE/;
 const PARA_STARTS_BOLD_RE = /^\*\*\S/;
 const PARA_ENDS_BOLD_RE = /\*\*\s*$/;
-// #9231: e-mail mascarado (`perli…@***`, 3º colocado dos campeões do É IA?)
+// #9231: e-mail mascarado (`fulan…@***`, 3º colocado dos campeões do É IA?)
 // termina em `***` — sem neutralizar, `PARA_ENDS_BOLD_RE` lê o fim do
 // parágrafo como fechamento do bloco bold, o bloco é dado como fechado cedo
 // demais e o sub-cabeçalho `**Sorteio**` seguinte conta como 2ª abertura.

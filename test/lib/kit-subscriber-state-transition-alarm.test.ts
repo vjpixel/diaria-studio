@@ -110,7 +110,7 @@ describe("toStateTransitionAlarmFindings (#7660)", () => {
   it("apoiador aparece no título, e a finding é P1/evento (nunca fecha sozinha)", () => {
     const [f] = toStateTransitionAlarmFindings([
       {
-        id: 4264399626,
+        id: 4000000001,
         address: "pedro@x.com",
         fromState: "active",
         toState: "complained",
@@ -189,7 +189,7 @@ describe("detectKitDisappearances (#7660, 3º comentário)", () => {
 
   it("NÃO exige estado anterior `active` — o caso real sumiu estando `complained`", () => {
     const prev: KitStateTransitionSnapshotEntry[] = [
-      { id: 4264399626, state: "complained", address: "pedro@x.com", apoioNivel: "apoiador" },
+      { id: 4000000001, state: "complained", address: "pedro@x.com", apoioNivel: "apoiador" },
     ];
     const res = detectKitDisappearances(prev, [], NOW);
     assert.equal(res.length, 1);
@@ -298,7 +298,7 @@ describe("onboardingCorrelationLines (#7660, 1º comentário)", () => {
 
 describe("mesmo assinante nos DOIS eventos, como no caso de origem (#7660)", () => {
   it("transição alertada não impede o alarme do desaparecimento posterior do mesmo id", () => {
-    const id = 4264399626;
+    const id = 4000000001;
     const transicao = {
       id,
       address: "pedro@x.com",

@@ -82,15 +82,15 @@ describe("renderLeaderboardTop1Row (#1160 followup → #9236 bloco de campeões 
     const r = renderLeaderboardTop1Row(
       makeEia({
         leaderboardPodium: [
-          { nickname: "Davyd", rank: 1 },
-          { nickname: "Luisao P", rank: 1 },
-          { nickname: "Vanessa", rank: 1 },
+          { nickname: "Sicrano", rank: 1 },
+          { nickname: "Fulano P", rank: 1 },
+          { nickname: "Ciclana", rank: 1 },
         ],
         leaderboardPeriod: "Maio",
       }),
       PSTYLE,
     );
-    assert.match(text(r), /🥇 Davyd 🥇 Luisao P 🥇 Vanessa$/);
+    assert.match(text(r), /🥇 Sicrano 🥇 Fulano P 🥇 Ciclana$/);
   });
 
   it("5 leitores no podium (2 ouros + 1 prata + 2 bronzes): medalhas em ordem", () => {
@@ -163,16 +163,16 @@ describe("renderLeaderboardTop1Row (#1160 followup → #9236 bloco de campeões 
     const r = renderLeaderboardTop1Row(
       makeEia({
         leaderboardPodium: [
-          { nickname: "Bruna Quevedo", rank: 1 },
+          { nickname: "Fulana Exemplo", rank: 1 },
           { nickname: "Robin", rank: 2 },
-          { nickname: "perli…@***", rank: 3 },
+          { nickname: "fulan…@***", rank: 3 },
         ],
         leaderboardPeriod: "Setembro",
         leaderboardPeriodSlug: "2026-09",
       }),
       PSTYLE,
     );
-    assert.match(r, />🥉 perli…@\*\*\*<\/p>/);
+    assert.match(r, />🥉 fulan…@\*\*\*<\/p>/);
     assert.equal((r.match(/<strong>/g) ?? []).length, 1, "só o título é <strong>");
     assert.equal((r.match(/<\/strong>/g) ?? []).length, 1);
     assert.doesNotMatch(r, /<em>/);

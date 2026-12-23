@@ -97,7 +97,7 @@ describe("parseRaffleRegistry / loadRaffleRegistry (#2724)", () => {
       ];
       const result = allocateRaffleNumber(
         originalEntries,
-        { cycle: "2606", email: "joshu@example.com", edition: "260629" },
+        { cycle: "2606", email: "beltrano@example.com", edition: "260629" },
         "2026-06-29T12:00:00.000Z",
       );
       assert.equal(result.isNew, true);
@@ -108,14 +108,14 @@ describe("parseRaffleRegistry / loadRaffleRegistry (#2724)", () => {
 
       const loaded = loadRaffleRegistry(path);
       assert.equal(loaded.length, 2, "deve persistir AMBAS entries — a original + a recém-alocada");
-      assert.ok(loaded.some((e) => e.email === "joshu@example.com" && e.number === 2));
+      assert.ok(loaded.some((e) => e.email === "beltrano@example.com" && e.number === 2));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 });
 
-describe("matchesIntentionalError (#2724) — caso real Caco 260629", () => {
+describe("matchesIntentionalError (#2724) — caso real Ciclano 260629", () => {
   // Erro real declarado: papéis de Sol/Luna invertidos no "Por que isso importa" do D2.
   const ERROR_260629 = {
     category: "attribution",
@@ -124,7 +124,7 @@ describe("matchesIntentionalError (#2724) — caso real Caco 260629", () => {
     correct_value: "Sol é o modelo de geração de imagem, Luna é o de geração de texto",
   };
 
-  it("acerta quando a reply identifica corretamente o erro (caso Caco)", () => {
+  it("acerta quando a reply identifica corretamente o erro (caso Ciclano)", () => {
     const body =
       "Oi Pixel! Acho que vi o erro de hoje: vocês trocaram Sol e Luna no Por que isso importa do D2 — Sol é geração de imagem, não Luna.";
     assert.equal(matchesIntentionalError(body, ERROR_260629), true);
@@ -142,7 +142,7 @@ describe("matchesIntentionalError (#2724) — caso real Caco 260629", () => {
     assert.equal(matchesIntentionalError(body, ERROR_260629), false);
   });
 
-  it("caso real Edson 'Macrosoft fora do prazo' — fora do prazo, deve ficar como não-acerto no fluxo (matching em si pode bater, prazo é responsabilidade do orchestrator)", () => {
+  it("caso real Mengano 'Macrosoft fora do prazo' — fora do prazo, deve ficar como não-acerto no fluxo (matching em si pode bater, prazo é responsabilidade do orchestrator)", () => {
     const body = "Acho que o erro foi chamar a Microsoft de Macrosoft, mas só vi isso agora, depois do prazo.";
     const error = {
       category: "ortografico",
@@ -153,7 +153,7 @@ describe("matchesIntentionalError (#2724) — caso real Caco 260629", () => {
     assert.equal(matchesIntentionalError(body, error), true);
   });
 
-  it("caso real Caco 'valuation' — não-acerto, sem overlap com o erro real", () => {
+  it("caso real Ciclano 'valuation' — não-acerto, sem overlap com o erro real", () => {
     const body = "Achei que o erro intencional era sobre o valuation da empresa estar errado.";
     assert.equal(matchesIntentionalError(body, ERROR_260629), false);
   });
@@ -243,7 +243,7 @@ describe("extractPreviousEditionRevealFromPublishedContent (#3210)", () => {
     const remoteError = extractPreviousEditionRevealFromPublishedContent(PUBLISHED_260710);
     assert.ok(remoteError, "fallback deve recuperar o erro a partir do conteúdo publicado");
 
-    // 3. Match: a reply do leitor (caso real Caco) deve bater contra o erro
+    // 3. Match: a reply do leitor (caso real Ciclano) deve bater contra o erro
     //    recuperado via fallback, exatamente como bateria contra dados locais.
     const replyBody = "Acho que o erro foi chamar o MIT de universidade britânica — é americana!";
     assert.equal(matchesIntentionalError(replyBody, remoteError!), true);
@@ -281,7 +281,7 @@ describe("allocateRaffleNumber (#2724)", () => {
   it("aloca número sequencial novo", () => {
     const result = allocateRaffleNumber(
       [],
-      { cycle: "2606", email: "joshu@example.com", nickname: "Caco", edition: "260629" },
+      { cycle: "2606", email: "beltrano@example.com", nickname: "Ciclano", edition: "260629" },
       "2026-06-29T12:00:00.000Z",
     );
     assert.equal(result.isNew, true);
@@ -295,7 +295,7 @@ describe("allocateRaffleNumber (#2724)", () => {
     ];
     const result = allocateRaffleNumber(existing, {
       cycle: "2606",
-      email: "joshu@example.com",
+      email: "beltrano@example.com",
       edition: "260629",
     });
     assert.equal(result.entry.number, 8);
@@ -304,12 +304,12 @@ describe("allocateRaffleNumber (#2724)", () => {
   it("idempotência: mesma edição pro mesmo email não realoca — reprocessar a mesma reply não duplica (#achado-260716, revisão do #2724 item 4)", () => {
     const first = allocateRaffleNumber(
       [],
-      { cycle: "2606", email: "joshu@example.com", edition: "260629" },
+      { cycle: "2606", email: "beltrano@example.com", edition: "260629" },
       "2026-06-29T12:00:00.000Z",
     );
     const second = allocateRaffleNumber(
       first.entries,
-      { cycle: "2606", email: "JOSHU@example.com", edition: "260629" }, // case diferente, MESMA edição
+      { cycle: "2606", email: "BELTRANO@example.com", edition: "260629" }, // case diferente, MESMA edição
       "2026-06-30T12:00:00.000Z",
     );
     assert.equal(second.isNew, false);
@@ -317,10 +317,10 @@ describe("allocateRaffleNumber (#2724)", () => {
     assert.equal(second.entries.length, 1); // não duplicou
   });
 
-  it("caso real Caco 260716: mesmo email, mesmo ciclo, edição DIFERENTE → ganha número NOVO (regra confirmada com o editor: 1 número por acerto, não por pessoa)", () => {
+  it("caso real Ciclano 260716: mesmo email, mesmo ciclo, edição DIFERENTE → ganha número NOVO (regra confirmada com o editor: 1 número por acerto, não por pessoa)", () => {
     const first = allocateRaffleNumber(
       [],
-      { cycle: "2607", email: "acertador@example.com", nickname: "Caco", edition: "260709" },
+      { cycle: "2607", email: "acertador@example.com", nickname: "Ciclano", edition: "260709" },
       "2026-07-10T02:36:43.268Z",
     );
     assert.equal(first.entry.number, 1);
@@ -328,7 +328,7 @@ describe("allocateRaffleNumber (#2724)", () => {
     const second = allocateRaffleNumber(first.entries, {
       cycle: "2607",
       email: "acertador@example.com",
-      nickname: "Caco",
+      nickname: "Ciclano",
       edition: "260716", // edição diferente, mesmo ciclo
     });
     assert.equal(second.isNew, true, "acerto numa edição diferente do mesmo ciclo deve gerar número novo");
@@ -357,8 +357,8 @@ describe("matchesIntentionalError (#8751) — resposta terse com a palavra corri
     correct_value: "ChatGPT",
   };
 
-  it("caso real Jone 260923: só cita a palavra certa, sem contexto descritivo → acerto", () => {
-    const body = "Bom dia, ChatGPT Work, e não ChatGTP Work Gratidão, Jone";
+  it("caso real Fulano 260923: só cita a palavra certa, sem contexto descritivo → acerto", () => {
+    const body = "Bom dia, ChatGPT Work, e não ChatGTP Work Gratidão, Fulano";
     // description tem "chatgpt"/"work" — tirar pra reproduzir o cenário que falhava
     assert.equal(
       matchesIntentionalError(body, { ...ERR, description: "nome do produto da OpenAI trocado", location: "destaque sol luna" }),

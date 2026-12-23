@@ -117,7 +117,7 @@ const scopedGhRun: GhRunFn = (args, cwd) => spawnGhSync(args, cwd, BREVO_ALARM_G
 // ─── Detecção (pura) ────────────────────────────────────────────────────────
 
 /** Formato observado ao vivo (#6124): "...using an unrecognised IP address
- * 2804:1b3:a941:cb3a:9a28:a6ff:fe0c:1af7. If you performed..." — casa IPv4 e
+ * 2001:db8:aaaa:bbbb:cccc:dddd:eeee:1111. If you performed..." — casa IPv4 e
  * IPv6 (dígitos hex + ':' + '.'). */
 const UNRECOGNISED_IP_RE = /unrecognised IP address\s+([0-9a-fA-F:.]+)/i;
 

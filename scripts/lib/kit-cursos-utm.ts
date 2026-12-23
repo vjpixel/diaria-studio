@@ -2,7 +2,7 @@
  * kit-cursos-utm.ts (#15012)
  *
  * Parte pura da contagem por UTM na conta Kit dos CURSOS (account 3035159),
- * separada da conta da diária (`KIT_API_KEY`, account 2873431). A inscrição
+ * separada da conta da diária (`KIT_API_KEY`). A inscrição
  * na aula (`/evento/delegueclaude`) posta direto no form público
  * `app.kit.com/forms/{id}/subscriptions` dessa conta, com a URL da página
  * (UTMs incluídas) no campo `referrer`. O Kit grava o `referrer` cru e a

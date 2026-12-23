@@ -196,7 +196,7 @@ describe("#5107 Grupo B — 'leaderboard' nunca aparece como texto visível pro 
     it("renderLeaderboardTop1Row — com pódio", () => {
       const html = renderLeaderboardTop1Row(
         baseEia({
-          leaderboardPodium: [{ nickname: "Davyd", rank: 1 }],
+          leaderboardPodium: [{ nickname: "Sicrano", rank: 1 }],
           leaderboardPeriod: "Maio",
           leaderboardPeriodSlug: "2026-05",
         }),
