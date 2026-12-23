@@ -33,8 +33,9 @@ name: Deploy site Worker
 #      index.html` — o modo `--archive-pages` de `ping-indexnow.ts`
 #      (`buildArchivePagesIndexNowPayload`), generalização do modo hub do
 #      arquivo pra um host com MUITAS páginas individuais em vez de hubs
-#      temáticos. Requer o secret de REPO `INDEXNOW_KEY` (mesmo dos outros
-#      3 — usado abaixo pro valor da chave em si); sem ele, o step roda e
+#      temáticos. Requer o secret `INDEXNOW_KEY` do GitHub Actions (mesmo dos
+#      outros 3, usado abaixo pro valor da chave em si; de repo até o editor
+#      movê-lo para o environment `production`, #16375); sem ele, o step roda e
 #      sai 0 sem pingar. **Requer TAMBÉM o secret `INDEXNOW_KEY`
 #      PROVISIONADO NESTE WORKER** (`wrangler secret put INDEXNOW_KEY
 #      --name diaria-site`, mesmo padrão de cursos/livros, ver comentário

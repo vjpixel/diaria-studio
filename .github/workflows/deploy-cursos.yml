@@ -40,8 +40,9 @@ name: Deploy cursos Worker
 # Requer o secret `INDEXNOW_KEY` PROVISIONADO NESTE WORKER (`wrangler secret
 # put INDEXNOW_KEY --name cursos`) — sem ele, `GET /{key}.txt` não existe
 # (ver `workers/cursos/src/index.ts` `Env.INDEXNOW_KEY`) e o ping falharia na
-# checagem do arquivo de chave; o secret de REPO `INDEXNOW_KEY` (usado abaixo
-# pro valor da chave em si) já existe desde #4909, mas isso não configura o
+# checagem do arquivo de chave; o secret `INDEXNOW_KEY` do GitHub Actions (usado
+# abaixo pro valor da chave em si; de repo até o editor movê-lo para o environment
+# `production`, #16375) já existe desde #4909, mas isso não configura o
 # Worker sozinho — são dois provisionamentos distintos (ver PR body do #5703
 # pro estado confirmado).
 

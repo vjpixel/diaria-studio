@@ -32,6 +32,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          # Sem `ref`, um workflow_dispatch de outra branch levaria os commits
+          # dela para a PR que o passo de merge leva para master.
+          ref: master
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -70,6 +73,14 @@ jobs:
 
           if [ -z "$(git status --porcelain -- docs/bug-heatmap.md docs/README.md)" ]; then
             echo "Heatmap sem mudança, nada a fazer."
+            # master já tem o conteúdo: PR do bot que ficou aberta (check
+            # vermelho) está obsoleta. PR de fork com o mesmo nome de branch
+            # não é do bot; falha ao fechar não derruba a rodada.
+            OLD=$(gh pr list --head "$BRANCH" --base master --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
+            if [ -n "$OLD" ]; then
+              gh pr close "$OLD" --delete-branch --comment "Regen sem mudança em relação a master: PR obsoleta." \
+                || echo "::warning::Não consegui fechar a PR obsoleta #$OLD."
+            fi
             exit 0
           fi
 
@@ -80,12 +91,12 @@ jobs:
           git commit -m "chore(heatmap): weekly regen (#1014)"
           git push --force origin "$BRANCH"
 
-          PR=$(gh pr list --head "$BRANCH" --base master --state open --json number --jq '.[0].number // empty')
+          PR=$(gh pr list --head "$BRANCH" --base master --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
           if [ -z "$PR" ]; then
             gh pr create --base master --head "$BRANCH" \
               --title "chore(heatmap): weekly regen $RUN_ID" \
               --body "Regen automático semanal do docs/bug-heatmap.md (#1014). Mergeada pelo próprio workflow (#8489)."
-            PR=$(gh pr list --head "$BRANCH" --base master --state open --json number --jq '.[0].number // empty')
+            PR=$(gh pr list --head "$BRANCH" --base master --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
           fi
           if [ -z "$PR" ]; then
             echo "PR de $BRANCH não encontrada depois do gh pr create." >&2

@@ -70,6 +70,18 @@ describe("weekly-bug-heatmap.yml: a PR semanal se fecha sozinha (#8489)", () => 
     );
   });
 
+  it("o checkout fixa ref: master (dispatch de outra branch não leva os commits dela para a PR mergeada)", () => {
+    const checkout = steps.find((s) => /uses:\s*actions\/checkout@/.test(s));
+    assert.ok(checkout, "passo de checkout não encontrado");
+    assert.match(checkout, /^\s*ref:\s*master\s*$/m);
+  });
+
+  it("só PR do próprio repo é considerada (fork com branch homônima não é mergeada nem fechada)", () => {
+    const lists = prStep!.match(/gh pr list[^\n]*/g) ?? [];
+    assert.ok(lists.length > 0);
+    for (const l of lists) assert.match(l, /isCrossRepository \| not/);
+  });
+
   it("o id do passo de abertura da PR casa com o id usado na expressão do merge (desalinhar PULA o merge em silêncio, workflow verde)", () => {
     const id = prStep!.match(/^\s*id:\s*(\S+)\s*$/m)?.[1];
     assert.ok(
