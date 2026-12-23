@@ -99,6 +99,31 @@ describe("#16625 — 'não foi possível verificar' vira issue na 3ª vez", () =
     assert.match(of("create")[0]!.join("\n"), /Falha permanente/);
   });
 
+  it("400 ×3 seguido de vazio ×3: a mesma issue passa a dizer que o envio pode estar parado", async () => {
+    const empty = (async () => new Response(JSON.stringify({ data: [] }), { status: 200 })) as unknown as typeof fetch;
+    for (let i = 0; i < 3; i++) await exec(forbidden);
+    for (let i = 0; i < 3; i++) await exec(empty);
+    assert.equal(of("create").length, 1);
+    const comments = of("comment").map((a) => a.join("\n"));
+    assert.equal(comments.length, 1, "um comentário na mudança, nenhum por execução");
+    assert.match(comments[0]!, /envio pode estar parado/);
+    assert.doesNotMatch(comments[0]!, /não quer dizer que o envio esteja parado/);
+  });
+
+  it("leitura com último evento antigo abre a issue de envio parado", async () => {
+    const old = (async () =>
+      new Response(
+        JSON.stringify({
+          data: [{ aggregation: "event", start_time: "2026-12-18T19:00:00+0000", data: [{ value: "CompleteRegistration", count: 2 }] }],
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+    await exec(old);
+    assert.equal(of("create").length, 1);
+    assert.match(of("create")[0]!.join("\n"), /Meta Conversions API parada/);
+    assert.match(of("create")[0]!.join("\n"), /há 5 dia/);
+  });
+
   it("três falhas passageiras também contam, e a issue diz que é passageira", async () => {
     for (let i = 0; i < 3; i++) await exec(unavailable);
     assert.match(of("create")[0]!.join("\n"), /Falha passageira/);

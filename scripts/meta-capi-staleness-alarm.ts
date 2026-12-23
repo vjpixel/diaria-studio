@@ -37,9 +37,10 @@
  * ANTES da leitura do dataset e não depende de token. Estado próprio:
  * `data/aquisicao/.meta-graph-version-alarm-issues.json`.
  *
- * Env: `META_CAPI_READ_TOKEN` (leitura do dataset; `META_CAPI_ACCESS_TOKEN`
- * quando ausente) + `~/.config/diaria/.credentials.json` com o scope
- * `gmail.send` (só necessário pra ENVIAR o alarme).
+ * Env: `META_CAPI_READ_TOKEN` (opcional), `META_ADS_ACCESS_TOKEN` ou
+ * `META_CAPI_ACCESS_TOKEN`, o primeiro preenchido (leitura do dataset) +
+ * `~/.config/diaria/.credentials.json` com o scope `gmail.send` (só necessário
+ * pra ENVIAR o alarme).
  *
  * Estado em `data/aquisicao/`: `.meta-capi-staleness-alarm-issues.json` (issue
  * de envio parado), `.meta-capi-cannot-verify.json` (contagem) e
@@ -67,7 +68,6 @@ import {
   advanceCannotVerifyStreak,
   emptyCannotVerifyStreak,
   describeCannotVerify,
-  cannotVerifyGuidance,
   CANNOT_VERIFY_ALARM_THRESHOLD,
   type CannotVerifyStreak,
   type MetaCapiStalenessEvaluation,
@@ -142,24 +142,27 @@ export function toAlarmFinding(evaluation: MetaCapiStalenessEvaluation): AlarmFi
   };
 }
 
-/** #16625: a issue da cegueira: o alarme não consegue ler o dataset. */
+/** #16625: a issue da cegueira (o alarme não consegue ler o dataset). */
 export function toCannotVerifyFinding(state: CannotVerifyStreak): AlarmFinding {
-  const worst = state.worst!;
+  const diagnosis = state.diagnosis!;
   return {
     check: "meta-capi-cannot-verify",
-    // Um achado por classe de falha; a classe só sobe dentro da sequência.
-    fingerprint: worst.failureClass,
+    // Uma issue só; mudança de diagnóstico vira comentário nela.
+    fingerprint: "cannot-verify",
+    contentSignature: diagnosis.signature,
     family: "estado",
     title: "[diar.ia.br] Alarme da CAPI sem conseguir verificar o envio de eventos",
     body: [
       "Achado automático do `Diaria-Meta-Capi-Staleness-Alarm` (#16625).",
       "",
       `${state.streak} execuções seguidas sem conseguir ler os eventos de servidor do dataset.`,
-      "Enquanto isso, um envio parado não é avisado. Isso não quer dizer que o envio esteja parado.",
+      diagnosis.reason === "no_data"
+        ? "Enquanto isso, um envio parado não é avisado."
+        : "Enquanto isso, um envio parado não é avisado. Isso não quer dizer que o envio esteja parado.",
       "",
-      `Motivo: \`${worst.description}\``,
+      `Motivo: \`${diagnosis.description}\``,
       "",
-      cannotVerifyGuidance(worst.reason, worst.failureClass),
+      diagnosis.guidance,
       "",
       "Fecha sozinha depois de leituras boas",
       `(${CLOSE_ALARM_ISSUE_AFTER_RUNS} execuções sem o achado).`,

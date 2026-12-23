@@ -18,8 +18,11 @@
  *     (linha `{aggregation, start_time, data}`, `start_time` = início da hora);
  *   - SDK oficial, `adobjects/adspixelstats.py` (item de `data`: `value`,
  *     `count`).
- * A documentação não traz exemplo de resposta: o formato não foi conferido
- * numa resposta real. Formato fora do esperado vira `cannot-verify`.
+ * A documentação não traz exemplo de resposta. O formato foi conferido num GET
+ * real em 23/12/2026 (v27.0, token com `ads_read`): uma linha por hora COM
+ * evento, `start_time` como `2026-12-23T19:00:00+0000`, `count` numérico,
+ * `paging.cursors.after` + `paging.next`, e cerca de 1 h de atraso na última
+ * hora. Formato fora disso vira `cannot-verify`.
  *
  * O "último evento de servidor" é o maior `start_time` com `count > 0`
  * (precisão de hora). Como a borda só cobre 7 dias, lista vazia NÃO prova que
@@ -70,10 +73,16 @@ export function computeCapiStaleness(
 // Token e motivo de falha
 // ---------------------------------------------------------------------------
 
-/** #16625 — token só de leitura em variável própria; o de envio é a
- * alternativa quando a nova está ausente ou vazia. */
+/** #16625 — token de leitura, o primeiro preenchido: a variável própria
+ * (opcional), o de anúncios (`ads_read`, lê o `/stats`) e, por último, o de
+ * envio (que responde 400 "Missing Permission"). */
 export function resolveCapiReadToken(env: Record<string, string | undefined>): string | undefined {
-  return env.META_CAPI_READ_TOKEN?.trim() || env.META_CAPI_ACCESS_TOKEN?.trim() || undefined;
+  return (
+    env.META_CAPI_READ_TOKEN?.trim() ||
+    env.META_ADS_ACCESS_TOKEN?.trim() ||
+    env.META_CAPI_ACCESS_TOKEN?.trim() ||
+    undefined
+  );
 }
 
 export type CannotVerifyReason = "not_configured" | "meta_error" | "network_error" | "no_data" | "unexpected_response";
@@ -133,10 +142,14 @@ export function describeCannotVerify(reason: CannotVerifyReason, detail: MetaErr
   return parts.join(", ");
 }
 
-/** O que dizer ao editor, por motivo e classe. */
-export function cannotVerifyGuidance(reason: CannotVerifyReason, failureClass: CannotVerifyClass): string {
+/** O que dizer ao editor, por motivo, classe e erro da Meta. */
+export function cannotVerifyGuidance(
+  reason: CannotVerifyReason,
+  failureClass: CannotVerifyClass,
+  detail: MetaErrorDetail = {},
+): string {
   if (reason === "not_configured") {
-    return "Falha permanente: não há token no .env da máquina da task. Preencha META_CAPI_READ_TOKEN (permissão ads_read e acesso ao pixel no Gerenciador de Negócios).";
+    return "Falha permanente: não há token no .env da máquina da task. Preencha META_ADS_ACCESS_TOKEN ou META_CAPI_READ_TOKEN (permissão ads_read e acesso ao pixel no Gerenciador de Negócios).";
   }
   if (reason === "no_data") {
     return "A Meta respondeu sem nenhum evento de servidor nos últimos 7 dias. O envio pode estar parado (ou o token não enxerga os eventos): confira no Events Manager a data do último evento de servidor.";
@@ -147,7 +160,11 @@ export function cannotVerifyGuidance(reason: CannotVerifyReason, failureClass: C
   if (failureClass === "transient") {
     return "Falha passageira (rede, erro 5xx ou limite de uso): costuma passar sozinha. Se esta issue não fechar em alguns dias, confira a rede da máquina e o status da Meta.";
   }
-  return "Falha permanente (permissão ou token): gere um token com ads_read e acesso ao pixel no Gerenciador de Negócios e grave em META_CAPI_READ_TOKEN no .env da máquina da task.";
+  // O código 100 também é "parâmetro inválido": aí trocar o token não resolve.
+  if (detail.code === 100 && !/missing permission/i.test(detail.message ?? "")) {
+    return "Falha permanente (parâmetro inválido no pedido): conferir a consulta em scripts/lib/meta-capi-staleness.ts contra a referência do /stats. Não é caso de trocar o token.";
+  }
+  return "Falha permanente (permissão ou token): o alarme usa META_CAPI_READ_TOKEN, META_ADS_ACCESS_TOKEN ou META_CAPI_ACCESS_TOKEN, nessa ordem, do .env da máquina da task. O primeiro preenchido precisa de ads_read e acesso ao pixel no Gerenciador de Negócios.";
 }
 
 // ---------------------------------------------------------------------------
@@ -184,17 +201,23 @@ interface StatsPage {
   paging?: { next?: unknown; cursors?: { after?: unknown } };
 }
 
-/** `start_time` (ms) mais recente entre as linhas com `count > 0`; `null` se
- * nenhuma linha da página tiver os dois campos legíveis. */
-function latestFiredMs(rows: unknown[]): number | null {
+/** `latest`: `start_time` (ms) mais recente com `count > 0`. `unreadable`:
+ * alguma linha sem os campos esperados (linha legível zerada não é isso). */
+function scanRows(rows: unknown[]): { latest: number | null; unreadable: boolean } {
   let latest: number | null = null;
+  let unreadable = false;
   for (const row of rows as Array<{ start_time?: unknown; data?: unknown } | null>) {
-    if (!Array.isArray(row?.data) || typeof row.start_time !== "string") continue;
-    const fired = (row.data as Array<{ count?: unknown } | null>).some((s) => Number(s?.count) > 0);
-    const ms = Date.parse(row.start_time);
-    if (fired && !isNaN(ms) && (latest === null || ms > latest)) latest = ms;
+    const ms = typeof row?.start_time === "string" ? Date.parse(row.start_time) : NaN;
+    const items = row?.data;
+    if (isNaN(ms) || !Array.isArray(items)) {
+      unreadable = true;
+      continue;
+    }
+    const counts = (items as Array<{ count?: unknown } | null>).map((s) => s?.count);
+    if (counts.some((c) => typeof c !== "number")) unreadable = true;
+    if (counts.some((c) => typeof c === "number" && c > 0) && (latest === null || ms > latest)) latest = ms;
   }
-  return latest;
+  return { latest, unreadable };
 }
 
 async function readMetaError(res: Response, token: string): Promise<MetaErrorDetail> {
@@ -234,7 +257,7 @@ export async function fetchDatasetServerLastFiredTime(
   });
 
   let latest: number | null = null;
-  let sawRows = false;
+  let unreadable = false;
   let truncated = false;
   for (let page = 1; ; page++) {
     let res: Response;
@@ -257,9 +280,9 @@ export async function fetchDatasetServerLastFiredTime(
       return { ok: false, reason: "unexpected_response", detail: { status: res.status } };
     }
     if (!Array.isArray(body?.data)) return { ok: false, reason: "unexpected_response", detail: { status: res.status } };
-    if (body.data.length > 0) sawRows = true;
-    const pageLatest = latestFiredMs(body.data);
-    if (pageLatest !== null && (latest === null || pageLatest > latest)) latest = pageLatest;
+    const scan = scanRows(body.data);
+    unreadable ||= scan.unreadable;
+    if (scan.latest !== null && (latest === null || scan.latest > latest)) latest = scan.latest;
 
     if (!body.paging?.next) break;
     const after = body.paging.cursors?.after;
@@ -274,7 +297,7 @@ export async function fetchDatasetServerLastFiredTime(
   if (truncated && (latest === null || computeCapiStaleness(new Date(latest).toISOString(), now, thresholdDays).isStale)) {
     return { ok: false, reason: "unexpected_response", detail: { message: "paginação incompleta" } };
   }
-  if (latest === null) return { ok: false, reason: sawRows ? "unexpected_response" : "no_data", detail: {} };
+  if (latest === null) return { ok: false, reason: unreadable ? "unexpected_response" : "no_data", detail: {} };
   return { ok: true, serverLastFiredTime: new Date(latest).toISOString() };
 }
 
@@ -328,17 +351,21 @@ export async function evaluateMetaCapiStaleness(
 
 export interface CannotVerifyStreak {
   streak: number;
-  /** A falha mais grave da sequência (`transient` < `inconclusive` <
-   * `permanent`): um 5xx no meio de um problema de permissão não troca o
-   * diagnóstico nem abre uma segunda issue. */
-  worst: { reason: CannotVerifyReason; failureClass: CannotVerifyClass; description: string } | null;
+  /** O diagnóstico vigente: o da última falha, exceto que uma `transient` não
+   * apaga um diagnóstico anterior que não era passageiro. */
+  diagnosis: {
+    reason: CannotVerifyReason;
+    failureClass: CannotVerifyClass;
+    description: string;
+    guidance: string;
+    /** Motivo + código: quando muda, a issue aberta recebe comentário. */
+    signature: string;
+  } | null;
 }
 
 export function emptyCannotVerifyStreak(): CannotVerifyStreak {
-  return { streak: 0, worst: null };
+  return { streak: 0, diagnosis: null };
 }
-
-const CLASS_RANK: Record<CannotVerifyClass, number> = { transient: 0, inconclusive: 1, permanent: 2 };
 
 export function advanceCannotVerifyStreak(
   previous: CannotVerifyStreak,
@@ -346,9 +373,15 @@ export function advanceCannotVerifyStreak(
   detail: MetaErrorDetail = {},
 ): CannotVerifyStreak {
   const failureClass = classifyCannotVerify(reason, detail);
-  const current = { reason, failureClass, description: describeCannotVerify(reason, detail) };
-  const keep = previous.worst && CLASS_RANK[previous.worst.failureClass] > CLASS_RANK[failureClass];
-  return { streak: previous.streak + 1, worst: keep ? previous.worst : current };
+  const current = {
+    reason,
+    failureClass,
+    description: describeCannotVerify(reason, detail),
+    guidance: cannotVerifyGuidance(reason, failureClass, detail),
+    signature: `${reason}:${detail.code ?? ""}`,
+  };
+  const keep = failureClass === "transient" && previous.diagnosis && previous.diagnosis.failureClass !== "transient";
+  return { streak: previous.streak + 1, diagnosis: keep ? previous.diagnosis : current };
 }
 
 // ---------------------------------------------------------------------------

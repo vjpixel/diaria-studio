@@ -10,8 +10,11 @@
  *   - https://developers.facebook.com/docs/marketing-api/reference/ads-pixel-stats-result/
  *     (linha `{aggregation, start_time, data}`);
  *   - facebook-python-business-sdk, `adobjects/adspixelstats.py` (`value`, `count`).
- * A documentação não traz resposta de exemplo; as fixtures são montadas a
- * partir desses campos, não de uma resposta real.
+ * A documentação não traz resposta de exemplo. O formato das fixtures segue um
+ * GET real de 23/12/2026 (v27.0, token com `ads_read`): linhas
+ * `{start_time, aggregation, data:[{value, count}]}` só para horas com evento,
+ * `start_time` como `2026-12-23T19:00:00+0000`, `paging.cursors.after` +
+ * `paging.next`. Valores e contagens são inventados.
  */
 
 import { describe, it } from "node:test";
@@ -22,6 +25,7 @@ import {
   evaluateMetaCapiStaleness,
   resolveCapiReadToken,
   classifyCannotVerify,
+  cannotVerifyGuidance,
   sanitizeMetaMessage,
   shouldSendMetaCapiStalenessAlarm,
   markMetaCapiStalenessAlarmed,
@@ -34,6 +38,9 @@ import {
 
 const NOW = new Date("2026-09-09T12:00:00Z");
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString();
+
+/** `start_time` no formato da resposta real: `2026-09-09T11:00:00+0000`. */
+const metaTime = (iso: string) => iso.replace(/\.\d{3}Z$/, "+0000");
 
 const row = (start_time: string, count = 3) => ({
   aggregation: "event",
@@ -72,14 +79,14 @@ describe("#16625 — leitura do /stats de eventos de servidor", () => {
     assert.equal(r.ok, true);
   });
 
-  it("usa a hora mais recente com count > 0, inclusive em página seguinte", async () => {
+  it("segue paging.next pelo cursor after e usa a hora mais recente com count > 0", async () => {
     let calls = 0;
     const fetchImpl = (async (url: string | URL) => {
       calls++;
       const second = new URL(String(url)).searchParams.get("after") === "c1";
       const body = second
-        ? { data: [row(daysAgo(1)), row(daysAgo(0), 0)] }
-        : { data: [row(daysAgo(4))], paging: { next: "https://x", cursors: { after: "c1" } } };
+        ? { data: [row(metaTime(daysAgo(1))), row(daysAgo(0), 0)], paging: { cursors: { after: "c2" } } }
+        : { data: [row(metaTime(daysAgo(4)))], paging: { next: "https://x", cursors: { after: "c1" } } };
       return new Response(JSON.stringify(body), { status: 200 });
     }) as unknown as typeof fetch;
     assert.deepEqual(await read(fetchImpl), { ok: true, serverLastFiredTime: daysAgo(1) });
@@ -95,6 +102,13 @@ describe("#16625 — leitura do /stats de eventos de servidor", () => {
     const r = await evaluateMetaCapiStaleness({ accessToken: "tok", fetchImpl: respond({ data: [] }) }, NOW);
     assert.equal(r.verdict, "cannot-verify");
     assert.equal(r.cannotVerifyReason, "no_data");
+  });
+
+  it("linha legível zerada ou sem itens é no_data, não formato desconhecido", async () => {
+    for (const data of [[row(daysAgo(0), 0)], [{ ...row(daysAgo(0)), data: [] }]]) {
+      const r = await read(respond({ data }));
+      assert.equal(!r.ok && r.reason, "no_data");
+    }
   });
 
   it("200 em formato inesperado é cannot-verify", async () => {
@@ -145,10 +159,20 @@ describe("#16625 — leitura do /stats de eventos de servidor", () => {
     assert.equal(none.cannotVerifyReason, "not_configured");
   });
 
-  it("token de leitura tem precedência; vazio cai no de envio", () => {
-    assert.equal(resolveCapiReadToken({ META_CAPI_READ_TOKEN: "r", META_CAPI_ACCESS_TOKEN: "s" }), "r");
-    assert.equal(resolveCapiReadToken({ META_CAPI_READ_TOKEN: "", META_CAPI_ACCESS_TOKEN: "s" }), "s");
+  it("ordem do token: leitura, anúncios, envio; vazio passa adiante", () => {
+    const all = { META_CAPI_READ_TOKEN: "r", META_ADS_ACCESS_TOKEN: "a", META_CAPI_ACCESS_TOKEN: "s" };
+    assert.equal(resolveCapiReadToken(all), "r");
+    assert.equal(resolveCapiReadToken({ ...all, META_CAPI_READ_TOKEN: "" }), "a");
+    assert.equal(resolveCapiReadToken({ META_CAPI_ACCESS_TOKEN: "s" }), "s");
     assert.equal(resolveCapiReadToken({}), undefined);
+  });
+
+  it("código 100 só manda mexer no token quando é Missing Permission", () => {
+    const perm = cannotVerifyGuidance("meta_error", "permanent", { code: 100, message: "(#100) Missing Permission" });
+    const param = cannotVerifyGuidance("meta_error", "permanent", { code: 100, message: "(#100) Invalid parameter" });
+    assert.match(perm, /permissão ou token/);
+    assert.match(param, /parâmetro inválido/);
+    assert.match(param, /Não é caso de trocar o token/);
   });
 
   it("sanitiza token longo, e-mail, id e menção", () => {
