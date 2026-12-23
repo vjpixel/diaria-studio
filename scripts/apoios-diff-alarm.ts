@@ -51,6 +51,8 @@
  *
  * Estado (idempotência): `data/apoios-diff-alarm-state.json`.
  */
+import { createHash } from "node:crypto";
+import { maskForLog, SHOW_EMAILS_FLAG } from "./lib/shared/email-mask.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,6 +75,8 @@ import {
   advanceState,
   hasPendingDiff,
   computeDiffFingerprint,
+  computeAnonymousDiffFingerprint,
+  computeLegacyDiffFingerprint,
   buildApoiosDiffAlarmEmail,
   maskEmailForIssue,
   summarizeNotSubscribed,
@@ -215,9 +219,18 @@ export function toAlarmFinding(input: DiffAlarmInput): AlarmFinding {
     `${CLOSE_ALARM_ISSUE_AFTER_RUNS} execuções consecutivas (mesmo padrão de #5112).`,
   );
 
+  const fingerprint = computeDiffFingerprint(input);
+  const anonymous = computeAnonymousDiffFingerprint(input);
+  // Sem o segredo, a chave não distingue quem entrou/saiu: a assinatura local
+  // (nunca enviada ao GitHub) faz a mudança do conjunto virar comentário.
+  const coarse = fingerprint === anonymous;
+
   return {
     check: "apoios-diff",
-    fingerprint: computeDiffFingerprint(input),
+    fingerprint,
+    // #16358: transição da chave em texto claro (e da chave sem identidade).
+    legacyFingerprints: [computeLegacyDiffFingerprint(input), ...(coarse ? [] : [anonymous])],
+    ...(coarse ? { contentSignature: createHash("sha256").update(computeLegacyDiffFingerprint(input)).digest("hex") } : {}),
     // #5553 — condição RE-CHECÁVEL (o diff pendente é recomputado toda
     // execução); resolve sozinho quando alguém aplica/o diff esvazia.
     family: "estado",
@@ -269,7 +282,7 @@ export function toNotSubscribedFinding(entries: readonly NotSubscribedAlarmEntry
 /** Flags aceitas; o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12503). */
 export const CLI_SPEC: CliSpec = {
   script: "scripts/apoios-diff-alarm.ts",
-  booleans: ["dry-run", "accept-kit-baseline"],
+  booleans: ["dry-run", "accept-kit-baseline", SHOW_EMAILS_FLAG],
   values: ["to"],
 };
 
@@ -280,6 +293,9 @@ async function main(): Promise<void> {
     return;
   }
   loadProjectEnv(ROOT);
+  if (!process.env.POLL_SECRET?.trim()) {
+    console.error(`${LOG_PREFIX} aviso: POLL_SECRET ausente — a chave da issue usa só as transições de nível, sem identidade.`);
+  }
   const argv = process.argv.slice(2);
   const isDryRun = hasFlag(argv, "dry-run");
   const toOverride = getArg(argv, "to");
@@ -325,7 +341,7 @@ async function main(): Promise<void> {
   if (cycle.promoted.length > 0) {
     console.error(
       `${LOG_PREFIX} ${cycle.promoted.length} promessa(s) confirmada(s) como pagamento — ` +
-        `promovida(s) a contato: ${cycle.promoted.map((p) => `${p.name} <${p.email}>`).join(", ")}`,
+        `promovida(s) a contato: ${maskForLog(cycle.promoted.map((p) => `${p.name} <${p.email}>`).join(", "))}`,
     );
   }
   if (cycle.remainingPending.length > 0) {
@@ -436,7 +452,7 @@ async function main(): Promise<void> {
     if (isDryRun) {
       const { subject, body } = buildApoiosDiffAlarmEmail(input, guardWarnings, issueRef);
       const to = toOverride || resolveEditorEmail(PLATFORM_CONFIG_PATH);
-      console.log(`${LOG_PREFIX} --dry-run: enviaria e-mail pra ${to}:\n--- subject ---\n${subject}\n--- body ---\n${body}`);
+      console.log(maskForLog(`${LOG_PREFIX} --dry-run: enviaria e-mail pra ${to}:\n--- subject ---\n${subject}\n--- body ---\n${body}`));
     } else {
       // #7960: e-mail decidido a partir do OUTCOME de `applyAlarmReconciliation`
       // (`findingOutcome`, calculado acima), não mais do `shouldAlarm(state, input)`
@@ -468,7 +484,7 @@ async function main(): Promise<void> {
     if (isDryRun) {
       const { subject, body } = buildNotSubscribedAlarmEmail(notSubscribedEntries);
       const to = toOverride || resolveEditorEmail(PLATFORM_CONFIG_PATH);
-      console.log(`${LOG_PREFIX} --dry-run: enviaria e-mail pra ${to}:\n--- subject ---\n${subject}\n--- body ---\n${body}`);
+      console.log(maskForLog(`${LOG_PREFIX} --dry-run: enviaria e-mail pra ${to}:\n--- subject ---\n${subject}\n--- body ---\n${body}`));
     } else {
       const nsRef = notSubscribedOutcome
         ? { issueNumber: notSubscribedOutcome.issueNumber, url: notSubscribedOutcome.url, action: notSubscribedOutcome.action, error: notSubscribedOutcome.error }

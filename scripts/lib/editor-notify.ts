@@ -75,6 +75,7 @@ import {
 } from "./alarm-issues.ts";
 import { sendPushNotification, type PushMessage } from "./push-notify.ts";
 import { logEvent, type RunLogEvent } from "./run-log.ts";
+import { maskEmailsInText } from "./shared/email-mask.ts";
 
 export type NotifySeverity = "urgente" | "acao" | "info" | "silencio";
 
@@ -406,7 +407,7 @@ export async function notifyEditor(
         stage: null,
         agent: finding.check,
         level: "error",
-        message: `ensureAlarmIssue falhou pra ${finding.check}:${finding.fingerprint}`,
+        message: maskEmailsInText(`ensureAlarmIssue falhou pra ${finding.check}:${finding.fingerprint}`),
         details: { error: issue.error },
       },
       rootDir,

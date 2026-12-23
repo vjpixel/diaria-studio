@@ -233,7 +233,7 @@ describe("buildFatalErrorFallback (#4187) — catch de última instância nunca 
 describe("worker.fetch() — guard de última instância end-to-end (#4187)", () => {
   const TOKEN = "fatal-fallback-test-token";
 
-  it("exceção sintética não relacionada à Brevo (request.headers.get malformado) → 200 com dado stale, NUNCA rejeita", async () => {
+  it("exceção sintética não relacionada à Brevo, requisição autenticada → 200 com dado stale, NUNCA rejeita", async () => {
     const { kv } = makeKvMock({
       [LASTGOOD_CAMPAIGNS_KEY]: JSON.stringify({
         campaigns: [staleCampaign],
@@ -242,28 +242,25 @@ describe("worker.fetch() — guard de última instância end-to-end (#4187)", ()
       }),
     });
     const env = { BREVO_API_KEY: "k", STATS_CACHE: kv, AUTH_TOKEN: TOKEN };
-    // Request "malformada" propositalmente -- headers.get lança de forma
-    // sintética, simulando QUALQUER exceção não-tratada que escape de um
-    // ponto do roteamento sem catch específico (o caso real do #4187 pode
-    // ter sido outro ponto -- o que importa aqui é que NENHUM ponto deveria
-    // deixar isso propagar até o runtime).
-    const evilRequest = {
-      url: "http://localhost/",
-      headers: { get: () => { throw new Error("synthetic isAuthenticated failure"); } },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any;
-
-    // A garantia central: fetch() NUNCA rejeita (isso é o que "Error 1101"
-    // significaria em produção -- uma exceção que sobe até o runtime).
+    // Cache API que lança: simula QUALQUER exceção não-tratada que escape de um
+    // ponto do roteamento sem catch específico (#4187). Autenticada porque o
+    // fallback com dado do KV é o painel (#16360).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const fetchPromise = worker.fetch(evilRequest, env as any);
-    await assert.doesNotReject(async () => fetchPromise);
-    const resp = await fetchPromise;
-    // Como há dado stale no KV, o catch de última instância degrada pra 200.
-    assert.strictEqual(resp.status, 200);
-    const body = await resp.text();
-    assert.ok(body.includes("Erro inesperado"), "banner de erro inesperado presente na resposta real da rota");
-    assert.ok(body.includes("Clarice News 2607-08"), "dado stale real chega até a resposta HTTP");
+    const g = globalThis as any;
+    const previousCaches = g.caches;
+    g.caches = { default: { match: async () => { throw new Error("synthetic cache failure"); }, put: async () => {} } };
+    try {
+      const request = new Request("http://localhost/", { headers: { Authorization: `Bearer ${TOKEN}` } });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const resp = await worker.fetch(request, env as any);
+      // Como há dado stale no KV, o catch de última instância degrada pra 200.
+      assert.strictEqual(resp.status, 200);
+      const body = await resp.text();
+      assert.ok(body.includes("Erro inesperado"), "banner de erro inesperado presente na resposta real da rota");
+      assert.ok(body.includes("Clarice News 2607-08"), "dado stale real chega até a resposta HTTP");
+    } finally {
+      g.caches = previousCaches;
+    }
   });
 
   it("mesma exceção sintética, SEM dado stale no KV → 500 explicativo, ainda sem rejeitar", async () => {

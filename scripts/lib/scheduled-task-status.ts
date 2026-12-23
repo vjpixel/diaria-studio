@@ -54,6 +54,7 @@
  * @see scripts/studio-ui/studio-tasks.ts (consumidor — camada de leitura da página /tarefas)
  */
 
+import { maskEmailsForPublic } from "./shared/email-mask.ts";
 import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readSync, statSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -368,7 +369,9 @@ const SECRET_PATTERNS: RegExp[] = [
 /** Redige possíveis secrets e trunca mantendo o TRECHO FINAL (a parte mais
  * recente/relevante de um log de execução). @pure */
 export function sanitizeLogExcerpt(raw: string, maxChars: number): string {
-  let text = raw;
+  // #16392: endereço primeiro — senão a redação de token longo comeria o
+  // local-part e deixaria o domínio.
+  let text = maskEmailsForPublic(raw);
   for (const re of SECRET_PATTERNS) {
     text = text.replace(re, (_match, prefix?: string) => (prefix ? `${prefix}[REDACTED]` : "[REDACTED]"));
   }

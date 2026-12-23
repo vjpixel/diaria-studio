@@ -46,6 +46,7 @@
 export const BREVO_RATE_LIMIT_GENERAL_RPH = 100; // "todos os outros endpoints" (emailCampaigns*, account)
 export const BREVO_RATE_LIMIT_CONTACTS_RPH = 36000; // /v3/contacts/*
 
+import { toPublicCampaign } from "./brevo-dashboard-public.ts"; // #16360
 import type { Env, BrevoCampaign, BrevoGlobalStats, BrevoCampaignStats, BrevoList, BrevoLinksStats, EngagementCohorts, MvStatus, MvGroupStatus, ContactsSummary, EiaEngagementSummary, EiaEngagementEdition, CohortStatsRow, PostmasterSpamEntry, PostmasterCampaignSpamRecord, LinkSectionMap, ClariceHourTestKvState, MonthlyTotalsArchive } from "./brevo-dashboard-types.ts"; // #4970: PostmasterCampaignSpamRecord; #5189: ClariceHourTestKvState; #8115: MonthlyTotalsArchive
 import { COHORTS_KV_KEY, MV_STATUS_KV_KEY, CONTACTS_SUMMARY_KV_KEY, EIA_ENGAGEMENT_KV_KEY, POSTMASTER_SPAM_KV_KEY, HOUR_TEST_KV_KEY, RECENT_STATS_TTL, MID_RANGE_STATS_TTL, linkSectionsKvKey, linkTitlesKvKey } from "./brevo-dashboard-types.ts"; // #4198: linkTitlesKvKey; #5189: HOUR_TEST_KV_KEY; #6720 Fatia C: MID_RANGE_STATS_TTL
 import { fetchCouponUsage, type CouponUsageReport } from "../stripe-coupons.ts";
@@ -1673,7 +1674,7 @@ export async function buildUpstreamErrorCampaignsJsonFallback(
   const rawScheduled =
     includeScheduled && Array.isArray(staleCampaignsRaw?.scheduled) ? staleCampaignsRaw!.scheduled! : [];
   const staleGeneratedAt = typeof staleCampaignsRaw?.generatedAt === "string" ? staleCampaignsRaw.generatedAt : null;
-  const merged = [...rawCampaigns.slice(0, limit), ...rawScheduled];
+  const merged = [...rawCampaigns.slice(0, limit), ...rawScheduled].map(toPublicCampaign); // #16360
   return new Response(JSON.stringify(merged, null, 2), {
     headers: {
       "Content-Type": "application/json",
@@ -1779,7 +1780,7 @@ export async function buildInflightCoalescedCampaignsJson(
   if (!Array.isArray(rawCampaigns) || rawCampaigns.length === 0) return null;
   const rawScheduled =
     includeScheduled && Array.isArray(staleCampaignsRaw?.scheduled) ? staleCampaignsRaw!.scheduled! : [];
-  const merged = [...rawCampaigns.slice(0, limit), ...rawScheduled];
+  const merged = [...rawCampaigns.slice(0, limit), ...rawScheduled].map(toPublicCampaign); // #16360
   return new Response(JSON.stringify(merged, null, 2), {
     headers: {
       "Content-Type": "application/json",

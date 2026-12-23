@@ -40,16 +40,12 @@ import {
   type FollowupStepKind,
 } from "./onboarding-followup.ts";
 
+import { maskEmail, maskEmailsInText } from "./shared/email-mask.ts";
+
 const PILOT_SUBSCRIPTION_PREFIX = "pilot:";
 const PILOT_TAG_PREFIX = "onboarding-pilot-";
 
-/** `a***@dominio` — mesmo padrão de `maskEmail` (beehiiv-kit-reconcile.ts). */
-export function maskEmail(email: string): string {
-  const e = String(email ?? "");
-  const at = e.indexOf("@");
-  if (at <= 0) return e.length > 0 ? `${e[0]}***` : "***";
-  return `${e[0]}***${e.slice(at)}`;
-}
+export { maskEmail };
 
 export type OnboardingEmailStep = "email1" | "email2" | "email3" | FollowupStepKind;
 
@@ -357,11 +353,11 @@ export function buildFollowupPanel(
   if (kitFails >= 2) alerts.push({ kind: "kit_streak", etapa: "E-mails 1/2/3 (transporte Kit)", mensagem: `${kitFails} rodadas --send seguidas com falha` });
   const e3Fails = store.consecutive_email3_failures ?? 0;
   if (e3Fails >= 2) {
-    alerts.push({ kind: "email3_brevo_streak", etapa: "E-mail 3 (Brevo)", mensagem: `${e3Fails} rodadas seguidas com falha${store.last_email3_error ? `: ${maskInText(store.last_email3_error)}` : ""}` });
+    alerts.push({ kind: "email3_brevo_streak", etapa: "E-mail 3 (Brevo)", mensagem: `${e3Fails} rodadas seguidas com falha${store.last_email3_error ? `: ${maskEmailsInText(store.last_email3_error)}` : ""}` });
   }
   const fFails = followup.consecutive_failed_runs ?? 0;
   if (fFails >= 2) {
-    alerts.push({ kind: "followup_streak", etapa: "Sequências de apoio/formulário", mensagem: `${fFails} rodadas seguidas com falha${lastRun?.error ? `: ${maskInText(lastRun.error)}` : ""}` });
+    alerts.push({ kind: "followup_streak", etapa: "Sequências de apoio/formulário", mensagem: `${fFails} rodadas seguidas com falha${lastRun?.error ? `: ${maskEmailsInText(lastRun.error)}` : ""}` });
   }
   // #10652: excedente do teto que não cabe na janela — aparece já na 1ª rodada,
   // sem esperar o contador de rodadas falhas.
@@ -388,7 +384,7 @@ export function buildFollowupPanel(
   for (const lot of [...kitLots, ...fLots]) {
     if (lot.schedule_failed === true && lot.status !== "cancelled") {
       const step = lot.kind in STEP_LABELS ? (lot.kind as OnboardingEmailStep) : undefined;
-      alerts.push({ kind: "lot_schedule_failed", step, etapa: step ? STEP_LABELS[step] : lot.kind, mensagem: `lote ${lot.lot_id}: broadcast não agendado e não apagado (${maskInText(lot.last_error ?? "sem detalhe")})` });
+      alerts.push({ kind: "lot_schedule_failed", step, etapa: step ? STEP_LABELS[step] : lot.kind, mensagem: `lote ${lot.lot_id}: broadcast não agendado e não apagado (${maskEmailsInText(lot.last_error ?? "sem detalhe")})` });
     }
   }
 
@@ -411,7 +407,4 @@ export function buildFollowupPanel(
   };
 }
 
-/** Mascara qualquer e-mail dentro de um texto livre (erro de lote etc.). */
-export function maskInText(text: string): string {
-  return String(text).replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (m) => maskEmail(m));
-}
+export { maskEmailsInText as maskInText };

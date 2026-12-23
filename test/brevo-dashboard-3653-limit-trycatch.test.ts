@@ -120,8 +120,8 @@ describe("resolveCampaignsLimitParam (#3653 achado 1)", () => {
     assert.equal(resolveCampaignsLimitParam(null), 20);
   });
 
-  it('raw="0" explícito -> 0 (bug original: Number("0") || 20 colapsava silenciosamente pra 20)', () => {
-    assert.equal(resolveCampaignsLimitParam("0"), 0);
+  it('raw="0" explícito -> 1, o piso de #16360 (bug original: Number("0") || 20 colapsava pra 20)', () => {
+    assert.equal(resolveCampaignsLimitParam("0"), 1);
   });
 
   // #3659: raw="" (querystring `?limit=` sem valor) -> Number("") é 0 (não NaN),
@@ -158,7 +158,7 @@ describe("resolveCampaignsLimitParam (#3653 achado 1)", () => {
 // limit=0 upstream, não 20 silenciosamente)
 // ---------------------------------------------------------------------------
 describe("GET /api/campaigns?limit=0 (#3653 achado 1)", () => {
-  it("Worker chama a Brevo com limit=0 na URL -- não cai no fallback 20", async () => {
+  it("Worker chama a Brevo com limit=1 (piso de #16360) -- não cai no fallback 20", async () => {
     const capturedUrls: string[] = [];
     const origFetch = globalThis.fetch;
     globalThis.fetch = (async (url: unknown) => {
@@ -173,8 +173,8 @@ describe("GET /api/campaigns?limit=0 (#3653 achado 1)", () => {
       const listingCall = capturedUrls.find((u) => u.includes("/v3/emailCampaigns?status=sent"));
       assert.ok(listingCall, "deveria ter chamado a listagem de campanhas da Brevo");
       assert.ok(
-        listingCall!.includes("limit=0"),
-        `esperado limit=0 na URL pedida à Brevo (Worker deve respeitar o 0 explícito) -- veio: ${listingCall}`,
+        listingCall!.includes("limit=1&"),
+        `esperado limit=1 na URL pedida à Brevo -- veio: ${listingCall}`,
       );
       assert.ok(
         !listingCall!.includes("limit=20"),
