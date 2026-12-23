@@ -193,7 +193,8 @@ export async function handlePut(
 }
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
-export default withPageUsage("draft", {
+import { withSecurityHeaders } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+export default withSecurityHeaders(withPageUsage("draft", {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
@@ -217,4 +218,4 @@ export default withPageUsage("draft", {
       },
     );
   },
-});
+}));
