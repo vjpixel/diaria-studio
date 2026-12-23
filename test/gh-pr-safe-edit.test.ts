@@ -29,8 +29,12 @@ import {
   VERIFY_BODY_READ_ONLY_NOTICE,
   verifyBodyConflictError,
   bodyFileAddLabelConflictError,
+  editPrLabelsRest,
+  parseLabelFlags,
+  removePrLabelsRest,
   type GhRunFn,
 } from "../scripts/lib/gh-pr-safe-edit.ts";
+import { parseArgs } from "../scripts/lib/cli-args.ts";
 import { spawnGhSync, type GhSpawnResult } from "../scripts/lib/shared/gh-run.ts";
 import { FAKE_GH_SKIP_WIN32, fakeGhEnv, writeFakeGh } from "./_helpers/fake-gh.ts";
 
@@ -607,5 +611,121 @@ fi
     assert.ok(r.stderr.includes(VERIFY_BODY_READ_ONLY_NOTICE), r.stderr);
     // o gh falso falha → o helper segue fail-closed (exit 1), mas o aviso já saiu.
     assert.equal(r.status, 1);
+  });
+});
+
+describe("removePrLabelsRest (#16341)", () => {
+  /** gh em memória: `labels` é o estado da PR; DELETE só tira se `deleteWorks`. */
+  function fakePr(initial: string[], { deleteWorks = true, exists = true } = {}) {
+    let labels = [...initial];
+    const calls: string[][] = [];
+    const run: GhRunFn = (args) => {
+      calls.push(args);
+      if (!exists) return fail("gh: Not Found (HTTP 404)");
+      if (args[0] === "pr") return ok(labels.map((l) => `${l}\n`).join(""));
+      if (args[2] === "POST") {
+        labels.push(...args.filter((a) => a.startsWith("labels[]=")).map((a) => a.slice("labels[]=".length)));
+        return ok("[]");
+      }
+      if (!deleteWorks) return fail("gh: Forbidden (HTTP 403)");
+      const name = decodeURIComponent(args[3].split("/labels/")[1]);
+      labels = labels.filter((l) => l !== name);
+      return ok("[]");
+    };
+    const deletes = () => calls.filter((c) => c[2] === "DELETE").map((c) => c[3]);
+    return { run, calls, deletes, labels: () => labels };
+  }
+
+  it("DELETE por REST com nome codificado, confirma via releitura, nunca `pr edit`", () => {
+    const pr = fakePr(["editorial-signoff:approved", "a label/x", "bug"]);
+    const r = removePrLabelsRest(7, ["editorial-signoff:approved", "a label/x"], "/repo", pr.run);
+    assert.deepEqual(r, { ok: true });
+    assert.deepEqual(pr.deletes(), [
+      "repos/{owner}/{repo}/issues/7/labels/editorial-signoff%3Aapproved",
+      "repos/{owner}/{repo}/issues/7/labels/a%20label%2Fx",
+    ]);
+    assert.deepEqual(pr.labels(), ["bug"]);
+    assert.ok(pr.calls.every((c) => !(c[0] === "pr" && c[1] === "edit")));
+  });
+
+  it("label que continua na releitura → ok:false com o erro do DELETE", () => {
+    const pr = fakePr(["retido-para-editor"], { deleteWorks: false });
+    const r = removePrLabelsRest(7, ["retido-para-editor"], "/repo", pr.run);
+    assert.equal(r.ok, false);
+    assert.match(r.error ?? "", /continuam.*retido-para-editor.*HTTP 403/);
+  });
+
+  it("DELETE com status 0 mas label ainda lá → ok:false", () => {
+    const run: GhRunFn = (args) => (args[0] === "pr" ? ok("retido-para-editor\n") : ok("[]"));
+    assert.equal(removePrLabelsRest(7, ["retido-para-editor"], "/repo", run).ok, false);
+  });
+
+  it("label ausente → sucesso sem DELETE", () => {
+    const pr = fakePr(["bug"]);
+    assert.deepEqual(removePrLabelsRest(7, ["retido-para-editor"], "/repo", pr.run), { ok: true });
+    assert.deepEqual(pr.deletes(), []);
+  });
+
+  it("404 do DELETE com a label já removida por outro (corrida) → sucesso", () => {
+    let reads = 0;
+    const run: GhRunFn = (args) =>
+      args[0] === "pr" ? ok(reads++ === 0 ? "bug\n" : "") : fail("gh: Label does not exist (HTTP 404)");
+    assert.deepEqual(removePrLabelsRest(7, ["bug"], "/repo", run), { ok: true });
+  });
+
+  it("PR/repo inexistente é erro, sem DELETE", () => {
+    const pr = fakePr([], { exists: false });
+    const r = removePrLabelsRest(999999, ["bug"], "/repo", pr.run);
+    assert.equal(r.ok, false);
+    assert.match(r.error ?? "", /nada foi removido.*404/);
+    assert.deepEqual(pr.deletes(), []);
+  });
+
+  it("releitura pós-DELETE que falha → ok:false", () => {
+    let reads = 0;
+    const run: GhRunFn = (args) => (args[0] !== "pr" ? ok("[]") : reads++ === 0 ? ok("bug\n") : fail("rede"));
+    assert.match(removePrLabelsRest(7, ["bug"], "/repo", run).error ?? "", /releitura pós-escrita falhou: rede/);
+  });
+
+  it("--repo vai no path do DELETE e nas leituras", () => {
+    const pr = fakePr(["bug"]);
+    removePrLabelsRest(7, ["bug"], "/repo", pr.run, "vjpixel/diaria-design");
+    assert.deepEqual(pr.deletes(), ["repos/vjpixel/diaria-design/issues/7/labels/bug"]);
+    assert.ok(pr.calls.filter((c) => c[0] === "pr").every((c) => c.join(" ").includes("-R vjpixel/diaria-design")));
+  });
+
+  it("add + remove na mesma chamada executam os dois", () => {
+    const pr = fakePr(["retido-para-editor"]);
+    const r = editPrLabelsRest(7, { add: ["bug"], remove: ["retido-para-editor"] }, "/repo", pr.run);
+    assert.deepEqual(r, { ok: true });
+    assert.deepEqual(pr.labels(), ["bug"]);
+  });
+
+  it("add que falha diz que o remove não rodou", () => {
+    const run: GhRunFn = () => fail("boom");
+    const r = editPrLabelsRest(7, { add: ["a"], remove: ["b"] }, "/repo", run);
+    assert.match(r.error ?? "", /boom.*--remove-label \(b\) NÃO foi executado/);
+  });
+
+  it("parseLabelFlags recusa o que seria descartado em silêncio", () => {
+    const parse = (argv: string[]) => {
+      const { values, flags } = parseArgs(argv);
+      return parseLabelFlags(argv, values, flags);
+    };
+    assert.deepEqual(parse(["--add-label", "a,b", "--remove-label", "c"]), { add: ["a", "b"], remove: ["c"] });
+    for (const argv of [
+      ["--add-label", "a", "--remove-label"],
+      ["--remove-label", ","],
+      ["--remove-label", "a", "--remove-label", "b"],
+      ["--remove-label=a", "--remove-label", "b"],
+      ["--add-label", "Bug", "--remove-label", "bug"],
+    ]) {
+      assert.ok("error" in parse(argv), argv.join(" "));
+    }
+  });
+
+  it("--remove-label não combina com --body-file nem --verify-body", () => {
+    assert.match(bodyFileAddLabelConflictError({ "body-file": "x.md", "remove-label": "a" }, new Set())!, /--body-file e --remove-label/);
+    assert.match(verifyBodyConflictError({ "remove-label": "a" }, new Set(["verify-body"]))!, /--remove-label/);
   });
 });

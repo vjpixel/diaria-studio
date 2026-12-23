@@ -5,6 +5,7 @@ import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { applyBoxPin, serializeConfigSurgically, type BoxesDivulgacaoConfig } from "./lib/box-slot-pin.ts";
 import { readBallotInput } from "./voto-tema-open.ts";
+import { avisosPinsSobreFixada, todayBrt } from "./update-recompensa-box.ts";
 import { formatPrazo, parseCicloVotacao, validarCedula } from "./lib/shared/voto-tema-core.ts";
 
 export const VOTO_BOX = "voto-tema-divulgacao.md";
@@ -69,11 +70,15 @@ export function updateVotoBox(o: { root: string; ciclo: string; push?: boolean; 
     const input = readBallotInput(resolve(base, o.ciclo, "ballot.json"));
     const seed = buildVotoBox(o.ciclo, input);
     if (Date.parse(input.prazo!) <= now.getTime()) throw new Error("Prazo encerrado; não divulgar votação fechada.");
-    const warning = Date.parse(input.prazo!) - now.getTime() < 48 * 3600000
+    let warning = Date.parse(input.prazo!) - now.getTime() < 48 * 3600000
       ? "AVISO: menos de 48h para sync de apoio, tag, token e entrega do link; não prometer participação neste ciclo.\n" : "";
     const body = o.copy ? readFileSync(o.copy, "utf8").replace(/<!--[\s\S]*?-->/g, "").trim() : seed.split("-->\n")[1].trim();
     validateVotoCopy(body, input);
     const content = seed.split("-->")[0] + "-->\n\n" + body + "\n";
+    // #16279: pin de recompensa já gravado vence este pin comum. Avisar, não sumir calado.
+    for (const a of avisosPinsSobreFixada(original, { file: VOTO_BOX, expires: boxExpiry(input.prazo!) }, todayBrt(now))) {
+      warning += `${a}\n`;
+    }
     if (o.push) {
       if (!o.copy) throw new Error("--push exige --copy revisada por Humanizador + Clarice.");
       const claim: Claim = state?.ciclo === o.ciclo ? state : {

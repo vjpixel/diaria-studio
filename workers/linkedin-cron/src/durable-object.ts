@@ -2,7 +2,7 @@ import { recordDispatch } from "./dispatch-record";
 import type { QueueEntry, ReelsContainerRef } from "./index";
 import { CLAIM_TTL_MS, sameQueueContent } from "./index";
 import { fireQueueEntry, pickReelsContainer, type InstagramCreds, type ThreadsCreds, type LinkedInCreds } from "./dispatch";
-import { alertLinkedInDocumentFallback } from "./maintenance";
+import { alertInstagramVideoFallback, alertLinkedInDocumentFallback } from "./maintenance";
 
 // ── LinkedInScheduler — Durable Object (#1168) ────────────────────────────
 
@@ -728,6 +728,9 @@ export class LinkedInScheduler {
       // #12372 item 2 — o documento falhou e o carrossel saiu no lugar: alerta.
       if (outcome.documentFallback) {
         await alertLinkedInDocumentFallback(this.env, key, entry, outcome.documentFallback);
+      }
+      if (outcome.videoFallback) {
+        await alertInstagramVideoFallback(this.env, key, entry, outcome.videoFallback); // #16273
       }
       // KV entry permanece até o cron path a encontrar e deletar (com idempotência:
       // cron verifica DO /status, vê fired:true, deleta KV sem re-disparar webhook).

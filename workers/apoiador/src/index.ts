@@ -6,6 +6,7 @@
  *
  * Rotas:
  *   GET  /?t=TOKEN → resolve o token, mostra bônus + preferências
+ *   GET  /votar?t=TOKEN → 303 de volta à página, sem votar (aba reaberta)
  *   POST /?t=TOKEN → grava a escolha de e-mails
  *   POST /votar?t=TOKEN → grava o voto do tema do mês (as duas únicas rotas que escrevem)
  *
@@ -57,6 +58,7 @@ import {
 import { APOIO_GATE_TOKEN_KV_PREFIX } from "../../../scripts/lib/shared/apoio-gate-token.ts";
 import { kindsDoNivel } from "../../../scripts/lib/shared/apoiador-beneficios.ts";
 import type { ApoiadorTokenOrigem } from "../../../scripts/lib/shared/apoiador-token.ts";
+import { parseCicloVotacao } from "../../../scripts/lib/shared/voto-tema-core.ts";
 import { renderCuradoriaRobotsTxt } from "../../../scripts/lib/shared/robots-txt.ts"; // #4777
 import {
   apoioDesdeKvKey,
@@ -66,8 +68,8 @@ import {
 } from "../../../scripts/lib/shared/apoiador-meses.ts";
 import { BENEFICIO_SEMANAL, beneficiosDoNivel, type SemanaisIndice } from "../../../scripts/lib/shared/apoiador-beneficios.ts";
 import { parseSemanalIndex, semanalIndexKvKey } from "../../../scripts/lib/shared/semanais-apoio.ts"; // #16298
-import { renderApoiadorErroPage, renderApoiadorPage, type VotacaoPagina } from "./pagina.ts";
-import { lerVotacaoAberta, registrarVoto } from "./voto.ts";
+import { renderApoiadorErroPage, renderApoiadorPage, type AvisoVoto, type VotacaoPagina } from "./pagina.ts";
+import { lerVotacaoAberta, lerVotacaoDoCiclo, registrarVoto } from "./voto.ts";
 
 export interface Env {
   /** `apoiadortoken:`, `apoiadorconteudo:` e `preftoken:` (entradas reversas),
@@ -135,6 +137,7 @@ type Resolved =
       nivelIndisponivel: boolean;
     }
   | { ok: false; response: Response };
+type ResolvedOk = Extract<Resolved, { ok: true }>;
 
 const MSG_SO_LEITURA =
   "Este link é só de leitura e não altera preferências nem voto. Para mudar suas escolhas, abra o link “Seus benefícios e preferências de e-mail” no rodapé de um e-mail da diar.ia.br.";
@@ -289,10 +292,59 @@ async function readOptouts(env: Env, email: string): Promise<ApoioEmailKind[]> {
   return parsePrefRecord(await env.POLL.get(await prefRecordKvKey(email)))?.optouts ?? [];
 }
 
+interface VotoDaVisita {
+  votacao: VotacaoPagina | null;
+  aviso: AvisoVoto | null;
+}
+
+/**
+ * A seção de voto de um GET (#15950). Com `ciclo`/`opcao` na URL (botão do e-mail
+ * da votação), lê a cédula daquele ciclo e marca a opção; todo clique que não
+ * pode virar voto ganha um aviso, inclusive falha de leitura, que nunca se passa
+ * por votação encerrada. Sem o link, é a seção de sempre.
+ *
+ * `cedula` (sem `ciclo`/`opcao`) é a volta de quem já passou por `/votar`
+ * (#16344): mostra aquela cédula sem aviso, e, como pelo link do e-mail, só a
+ * cédula e o eleitorado decidem, mesmo sem o nível sincronizado.
+ */
+async function lerVotoDaVisita(url: URL, env: Env, resolved: ResolvedOk, now: Date): Promise<VotoDaVisita> {
+  const ciclo = url.searchParams.get("ciclo");
+  const opcao = url.searchParams.get("opcao");
+  const porLink = ciclo !== null || opcao !== null;
+  // Voto grava: sem escrita a seção nem é lida (#16024).
+  if (!resolved.escrita) return { votacao: null, aviso: porLink ? "leitura" : null };
+  const daPagina = () => lerVotacao(env, resolved.email, resolved.nivel, now);
+  if (!porLink) {
+    const cedula = url.searchParams.get("cedula");
+    if (cedula === null) return { votacao: await daPagina(), aviso: null };
+    try {
+      const votacao = await lerVotacaoDoCiclo(env.POLL, resolved.email, cedula, now);
+      return { votacao: votacao ?? (await daPagina()), aviso: null };
+    } catch (e) {
+      console.error(`[apoiador] falha lendo a cédula da volta: ${e instanceof Error ? e.message : e}`);
+      return { votacao: await daPagina(), aviso: null };
+    }
+  }
+  // Sem o ciclo não há cédula a julgar: nunca dizer que a votação fechou (#16344).
+  if (!ciclo) return { votacao: await daPagina(), aviso: "incompleto" };
+  let votacao: VotacaoPagina | null;
+  try {
+    votacao = await lerVotacaoDoCiclo(env.POLL, resolved.email, ciclo, now);
+  } catch (e) {
+    console.error(`[apoiador] falha lendo a votação do link: ${e instanceof Error ? e.message : e}`);
+    return { votacao: null, aviso: "indisponivel" };
+  }
+  if (!votacao) return { votacao: await daPagina(), aviso: "fechada" };
+  const escolha = votacao.opcoes.find((o) => String(o.n) === opcao);
+  if (!escolha) return { votacao, aviso: "opcao" };
+  return { votacao: { ...votacao, escolhaDoEmail: escolha.n }, aviso: null };
+}
+
 export async function handleGet(request: Request, env: Env, now: () => Date = () => new Date()): Promise<Response> {
   const resolved = await resolveRequest(request, env);
   if (!resolved.ok) return resolved.response;
   const agora = now();
+  const voto = await lerVotoDaVisita(new URL(request.url), env, resolved, agora);
   return html(
     renderApoiadorPage({
       emailMascarado: maskEmail(resolved.email),
@@ -305,8 +357,8 @@ export async function handleGet(request: Request, env: Env, now: () => Date = ()
       semanais: await lerSemanais(env, resolved.nivel),
       grupoNucleo: await lerGrupoNucleo(env, resolved.nivel, resolved.escrita),
       salvo: false,
-      // Voto grava: sem escrita a seção nem é lida (#16024).
-      votacao: resolved.escrita ? await lerVotacao(env, resolved.email, resolved.nivel, agora) : null,
+      votacao: voto.votacao,
+      avisoVoto: voto.aviso,
       // A data de entrada no Núcleo é dado pessoal: link de conteúdo encaminhado não a mostra (#16024).
       contagem: resolved.escrita ? await lerContagem(env, resolved.email, resolved.nivel, agora) : null,
     }),
@@ -439,7 +491,15 @@ export default {
     }
     if (url.pathname === "/votar") {
       if (request.method === "POST") return handleVotar(request, env);
-      return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
+      // Aba restaurada ou endereço reaberto depois do voto: volta à página, sem votar.
+      if (request.method === "GET" || request.method === "HEAD") {
+        const t = url.searchParams.get(APOIADOR_TOKEN_QUERY_PARAM);
+        const cedula = parseCicloVotacao(url.searchParams.get("cedula") ?? "");
+        const volta = cedula ? `&cedula=${cedula}` : "";
+        const destino = t === null ? "/" : `/?${APOIADOR_TOKEN_QUERY_PARAM}=${encodeURIComponent(t)}${volta}#voto`;
+        return new Response(null, { status: 303, headers: { ...HTML_HEADERS, Location: destino } });
+      }
+      return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD, POST" } });
     }
     if (url.pathname !== "/" && url.pathname !== "") {
       return new Response("Not found", { status: 404, headers: { "X-Robots-Tag": "noindex" } });

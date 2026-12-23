@@ -143,8 +143,9 @@ import { monthlyDir as resolveMonthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { unblockOrphanedSentOrQueuedEmails } from "./clarice-build-segment.ts"; // #9761
 import { readGroupCsvEmails } from "./clarice-unblock-orphaned-selections.ts"; // #9761
 import { writeWaveReleasedMarker } from "./lib/clarice-wave-released.ts"; // #9761
-import { readProdutoBoxLiveWarning, refreshStaleProdutoBox } from "./monthly-produto-box.ts"; // #14962
+import { readProdutoBoxLiveWarning, refreshStaleProdutoBox, refreshStaleSegundoBox } from "./monthly-produto-box.ts"; // #14962
 import type { QueuedHtmlDriftReport } from "./clarice-reapply-scheduled-html.ts"; // #15077
+import { relinkPreviewInUse } from "./monthly-relink-to-diaria.ts"; // #16289
 
 // #5048 — mesmo achado do #4983 (script irmão clarice-novos-run.ts): este é o
 // processo ORQUESTRADOR, invocado sob systemd --user (task Diaria-Clarice-Envio,
@@ -368,6 +369,12 @@ export interface EnvioRunDeps {
    * HTML antes de montar a onda. Devolve a linha de aviso ou `null`. Opcional:
    * ausente = não troca (testes). Só roda quando a rodada escreve. */
   refreshProdutoBox?: (cycle: string, sendIsoDate: string) => string | null;
+  /** #16290 — o mesmo para o segundo box (entre USE MELHOR e RADAR). */
+  refreshSegundoBox?: (cycle: string, sendIsoDate: string) => string | null;
+  /** #16289 — relink dos destaques sobre o HTML em uso antes de montar a onda.
+   * Devolve a linha do relatório ou `null`. Opcional: ausente = não roda
+   * (testes). Nunca roda em `--plan-only`, nunca bloqueia. */
+  relinkPreview?: (cycle: string) => string | null;
   /** #15077 — roda `clarice-reapply-scheduled-html.ts --check-drift` (só
    * leitura) para o ciclo: o HTML das campanhas já na fila ainda bate com o
    * render atual? Opcional: ausente = não checa (testes). Só avisa, nunca
@@ -474,6 +481,8 @@ export function productionDeps(rootDir: string = ROOT): EnvioRunDeps {
       decisionDriftReportLines(() => fetchOpenIssuesWithTrustedComments(rootDir), productionToggleReader(rootDir)),
     readProdutoBoxWarning: (cycle, sendIsoDate) => readProdutoBoxLiveWarning(cycle, sendIsoDate, { rootDir }),
     refreshProdutoBox: (cycle, sendIsoDate) => refreshStaleProdutoBox(cycle, sendIsoDate, { rootDir }).message,
+    refreshSegundoBox: (cycle, sendIsoDate) => refreshStaleSegundoBox(cycle, sendIsoDate, { rootDir }).message,
+    relinkPreview: (cycle) => relinkPreviewInUse(resolveMonthlyDir(cycle), rootDir),
     checkQueuedHtmlDrift: (cycle: string) =>
       realExec(rootDir)(QUEUED_HTML_DRIFT_SCRIPT, ["--cycle", cycle, "--check-drift"]),
   };
@@ -990,8 +999,14 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
     // #16109: antes do aviso, troca sozinho o box desatualizado (não em --plan-only, que não escreve).
     const refreshMsg = opts.planOnly ? null : deps.refreshProdutoBox?.(cycle, sendDate);
     if (refreshMsg) report.note(`⚠️  ${refreshMsg}`);
+    // #16290: depois do box de produto, que re-renderiza o mesmo HTML.
+    const segundoMsg = opts.planOnly ? null : deps.refreshSegundoBox?.(cycle, sendDate);
+    if (segundoMsg) report.note(`⚠️  ${segundoMsg}`);
     const boxWarning = deps.readProdutoBoxWarning?.(cycle, sendDate);
     if (boxWarning) report.note(`⚠️  ${boxWarning}`);
+    // #16289: antes da checagem da fila, para ela comparar com o HTML já corrigido.
+    const relinkMsg = opts.planOnly ? null : deps.relinkPreview?.(cycle);
+    if (relinkMsg) report.note(`⚠️  ${relinkMsg}`);
     // #15077: o HTML das campanhas já na fila (agendadas em rodadas
     // anteriores) congela na criação; troca de box/draft depois disso não
     // chega a elas. Checagem só de leitura, ANTES dos retornos antecipados

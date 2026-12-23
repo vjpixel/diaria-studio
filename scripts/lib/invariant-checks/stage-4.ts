@@ -38,6 +38,7 @@ import {
   checkBoxDivulgacaoRawHtml,
   checkBoxDivulgacaoRuntimeExcluded,
   checkBoxLivroSemBox,
+  checkBoxRepeatedFromPreviousEdition,
   checkBoxRetrospectivaAfterDay15,
   checkBoxSelectionConfigDrift,
 } from "./stage-4/boxes.ts";
@@ -190,6 +191,7 @@ export {
   checkBoxDivulgacaoExpiry,
   checkBoxRetrospectivaAfterDay15,
   checkBoxLivroSemBox,
+  checkBoxRepeatedFromPreviousEdition,
 } from "./stage-4/boxes.ts";
 export {
   NEWSLETTER_HTML_SIZE_WARN_BYTES,
@@ -600,6 +602,13 @@ export const STAGE_4_RULES: InvariantRule[] = [
     source_issue: "#16106",
     stage: 4,
     run: (editionDir: string) => checkBoxRetrospectivaAfterDay15(editionDir),
+  },
+  {
+    id: "box-repetida-da-edicao-anterior",
+    description: "caixa presente num slot do 02-reviewed.md que já saiu na edição anterior — pega a troca manual no gate (#16293, warning-only)",
+    source_issue: "#16293",
+    stage: 4,
+    run: (editionDir: string) => checkBoxRepeatedFromPreviousEdition(editionDir),
   },
   {
     id: "box-livro-sem-box",

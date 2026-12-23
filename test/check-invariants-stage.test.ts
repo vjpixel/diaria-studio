@@ -303,16 +303,12 @@ describe("Stage 0 invariants", () => {
     }
   });
 
-  it("image-generator-key-set falha quando gemini config + GEMINI_API_KEY ausente (#1370)", () => {
+  it("image-generator-key-set passa com o platform.config.json vivo, sem key de API (#16277)", () => {
     const original = process.env.GEMINI_API_KEY;
     delete process.env.GEMINI_API_KEY;
     try {
       const rule = STAGE_0_RULES.find((r) => r.id === "image-generator-key-set")!;
-      const v = rule.run("");
-      // platform.config.json: gemini, ou codex com fallback gemini (#9088) — ambos exigem GEMINI_API_KEY
-      assert.ok(v.length >= 1, "Esperava violation pra image_generator=gemini sem key");
-      assert.equal(v[0].severity, "error");
-      assert.match(v[0].message, /GEMINI_API_KEY/);
+      assert.deepEqual(rule.run(""), []);
     } finally {
       if (original !== undefined) process.env.GEMINI_API_KEY = original;
     }
@@ -324,20 +320,6 @@ describe("Stage 0 invariants", () => {
     const v = rule.run("");
     // .mcp.json atual deve ter mcpServers: {} (clarice movido pra user scope)
     assert.equal(v.length, 0, `Esperava 0 violations com .mcp.json limpo, achei: ${v.map((x) => x.message).join("|")}`);
-  });
-
-  // #1396 — gemini-model-valid
-  it("gemini-model-valid skipa silently quando GEMINI_API_KEY ausente (#1396)", () => {
-    const original = process.env.GEMINI_API_KEY;
-    delete process.env.GEMINI_API_KEY;
-    try {
-      const rule = STAGE_0_RULES.find((r) => r.id === "gemini-model-valid")!;
-      const v = rule.run("");
-      // sem key, outro rule (image-generator-key-set) cobre — não duplicar
-      assert.equal(v.length, 0);
-    } finally {
-      if (original !== undefined) process.env.GEMINI_API_KEY = original;
-    }
   });
 });
 

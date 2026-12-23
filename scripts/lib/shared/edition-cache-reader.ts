@@ -187,6 +187,9 @@ export interface UnifiedCachedPost {
    * não decide "publicado o suficiente pra quê").
    */
   public?: boolean;
+  /** #16309: id do broadcast Kit, o mesmo que o Stage 5 grava em
+   *  `_internal/newsletter-kit-published.json`. Ausente no lado Beehiiv. */
+  broadcast_id?: number;
 }
 
 /** Cliques por link no vocabulário Beehiiv — shape estruturalmente
@@ -437,6 +440,7 @@ export function normalizeKitBroadcast(b: RawKitBroadcastFile): UnifiedCachedPost
     content: b.content ? { free: { web: b.content } } : undefined,
     stats,
     public: b.public,
+    broadcast_id: b.id,
   };
 }
 

@@ -209,7 +209,7 @@ export const SITEMAP_EXCLUDED_PATHS: readonly SitemapExclusion[] = [
   {
     path: "/evento/delegueclaude",
     reason:
-      "inscrição da aula gratuita de 17/12/2026, já realizada: o Worker redireciona (302) para " +
+      "inscrição temporária da aula gratuita: depois da aula, o Worker redireciona (302) para " +
       "/produto/delegueclaude, que é a URL do sitemap",
   },
 ];

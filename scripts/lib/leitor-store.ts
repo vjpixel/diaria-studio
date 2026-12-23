@@ -813,7 +813,7 @@ export function summarizeStoreLeitores(
   platforms: readonly Platform[] = LEITOR_DIARIA_PLATFORMS,
   /** Injetável — default é a soma por-plataforma de sempre
    *  (`computeStoreLeitorInput`). `summarizeStoreLeitoresCanonicalDedup`
-   *  (#7204) passa `computeStoreLeitorInputCanonicalDedup` aqui em vez de
+   *  (#16311) passa o cálculo em lote aqui em vez de
    *  duplicar todo este loop só pra trocar a fonte de `LeitorInput`. */
   computeInput: (
     db: DatabaseSync,
@@ -821,6 +821,8 @@ export function summarizeStoreLeitores(
     caps: PlatformCapabilities,
     platforms: readonly Platform[],
   ) => LeitorInput = computeStoreLeitorInput,
+  /** Compartilha a leitura em lote com o cálculo canônico (#16311). */
+  subscriptionsBySubscriber = getAllSubscriptionsBySubscriber(db),
 ): StoreLeitorSummary {
   const caps = detectPlatformCapabilities(db, platforms);
   const allPlatforms = getAllSubscriberPlatforms(db);
@@ -837,7 +839,7 @@ export function summarizeStoreLeitores(
     const input = computeInput(db, subscriberId, caps, platforms);
     if (input.status === "active") totalActive++;
     if (isLeitorV1(input, thresholds)) leitores++;
-    const subs = getSubscriptionsForSubscriber(db, subscriberId);
+    const subs = subscriptionsBySubscriber.get(subscriberId) ?? [];
     if (!subs.some((s) => platforms.includes(s.platform))) missingSubscription++;
   }
 
@@ -874,7 +876,8 @@ export function summarizeStoreLeitores(
  * pela EDIÇÃO CANÔNICA (#7204) — a mesma pessoa recebendo a MESMA edição do
  * dia por 2+ plataformas conta 1, não 2 (ver `diaria-subscribers-edicao-
  * canonica.ts` pro porquê da chave `AAMMDD` e a heurística de derivação).
- * Constrói `canonicalMap` 1x (1 scan de `event`, não 1 por subscriber) e
+ * Carrega eventos, aliases e assinaturas em lote (#16311), sem consultas
+ * por assinante. Constrói `canonicalMap` 1x e
  * delega o resto pra `summarizeStoreLeitores` via `computeInput` injetável —
  * mesmo shape de retorno (`StoreLeitorSummary`), só a fonte do `LeitorInput`
  * muda.
@@ -893,8 +896,18 @@ export function summarizeStoreLeitoresCanonicalDedup(
   platforms: readonly Platform[] = LEITOR_DIARIA_PLATFORMS,
 ): StoreLeitorSummary {
   const canonicalMap = buildCanonicalEdicaoMapFromEvents(db);
-  return summarizeStoreLeitores(db, thresholds, platforms, (d, subscriberId, caps, plats) =>
-    computeStoreLeitorInputCanonicalDedup(d, subscriberId, caps, canonicalMap, plats),
+  const eventsBySubscriber = getAllEventsBySubscriber(db);
+  const aliasesBySubscriber = getAllAliasesBySubscriber(db);
+  const subscriptionsBySubscriber = getAllSubscriptionsBySubscriber(db);
+  return summarizeStoreLeitores(
+    db, thresholds, platforms,
+    (_db, subscriberId, caps, plats) => computeStoreLeitorInputCanonicalDedupBatched(
+      eventsBySubscriber.get(subscriberId) ?? [],
+      aliasesBySubscriber.get(subscriberId) ?? [],
+      subscriptionsBySubscriber.get(subscriberId) ?? [],
+      caps, canonicalMap, plats,
+    ),
+    subscriptionsBySubscriber,
   );
 }
 

@@ -77,6 +77,13 @@ ignorado e box de livro não disputa o slot 1. Abaixo do mínimo nada muda. O
 Stage 2 (stderr do stitch) e o gate 4 (`box-livro-sem-box`) avisam livro sem
 box e box quebrado.
 
+**Produto nosso na diária (#16296, pedido do editor de 22/12/2026):** caixa
+de produto nosso nunca leva cupom aberto e sempre cita o desconto de quem
+apoia (mesmo valor da contribuição; texto do benefício em
+`scripts/lib/shared/apoiador-beneficios.ts`, `desconto-curso`, que hoje cobre
+só o Conteúdo Autêntico com IA). O cupom individual que o apoiador pede por
+e-mail continua. Cupom de produto de terceiro (ex.: Clarice.ai) não muda.
+
 **Box de produto da mensal (#14703): `monthly_produto_box.snippet`.** O
 espaço entre o D2 e o D3 da edição mensal é sempre um box `**DIVULGAÇÃO**`
 de produto nosso, lido do snippet que essa chave aponta e posto no draft por
@@ -85,12 +92,26 @@ dia do cupom/oferta, obrigatório quando há cupom), `cupom:` e `preco:`
 opcionais. Cupom que vence antes da data de envio do ciclo vira aviso no
 gate 4; link sem destino reprova o lint da mensal.
 
-**A anti-repetição vale só pros candidatos automáticos, não pro fallback
-(#9217, decisão do editor).** Quando nenhum candidato sobra, o slot cai em
-`boxes_divulgacao.slotN` — e esse fallback PODE repetir a caixa (ou o
-evento) da edição anterior. É intencional: repetir é preferível a deixar o
-slot vazio. O fallback só é recusado por audiência/duplicado/evento DENTRO
-da mesma edição (#9155).
+**Caixa que saiu numa edição não sai em nenhum slot da seguinte (#16293,
+regra do editor de 22/12/2026; substitui o #9217).** Vale para escolha
+automática, fixada (`pinned_slots`), agendada (`scheduled_pins`), fallback,
+automação desligada e troca manual no gate. A comparação é com o
+`02-reviewed.md` da edição anterior (sexta conta para segunda), não com o
+`box-selection.json`. Sem outra caixa elegível, o slot sai vazio. Na prática:
+
+- caixa fixada que acabou de sair dá lugar à seleção automática, e volta na
+  edição seguinte (a Retrospectiva fixada alterna, de 1 a 15);
+- `scheduled_pins` com dias seguidos para a mesma caixa: a segunda edição não
+  a leva (aviso no Stage 2);
+- evento repetido também barra candidato automático e fallback, não um pin;
+- troca manual é acusada no gate 4 (`box-repetida-da-edicao-anterior`).
+
+"A mesma caixa" é o mesmo arquivo ou o mesmo destino: as URLs do corpo sem
+query, fora as páginas que caixas diferentes compartilham (home, apoia.se,
+preços da Clarice; lista em `GENERIC_DESTINATIONS`, `scripts/lib/box-usage.ts`).
+
+`boxes_fixos` ("Convide um amigo") e PARA ENCERRAR não ocupam slot e ficam
+de fora.
 
 **Duas caixas com a mesma URL completa** (ex.: `workshop-x.md` e
 `workshop-x-copia.md`, `utm_content` incluído) disputam os mesmos cliques no
@@ -332,6 +353,30 @@ por slot).
   (livros/clarice/alexa-plus/apoio/recomendação de leitura/indicação de
   ferramenta), ou via leitura fixa fora do slot config
   (encerramento-social-apoio).
+
+## Boxes de recompensa de apoio (#16279)
+
+Toda recompensa de apoio criada com edição própria gera um box para a
+diar.ia.br e/ou a Clarice News. A skill que produz a recompensa grava o box,
+mostra a prévia no gate que já tem e avisa no fim se terminou sem ele. As
+recompensas sem edição própria (nome na página, desconto, caneca) ficam no
+box geral `apoio-divulgacao.md`.
+
+- **Conteúdo:** o mês, o tema, o que a pessoa leva, o nível mínimo (sem valor
+  em reais) e um CTA sem seta. O link vai ao apoia.se ou à página com gate,
+  nunca ao conteúdo fechado.
+- **Header obrigatório:** `audiencia:` (`diaria` ou `clarice`, um arquivo por
+  destino, com UTM do canal), `ciclo:` e `expires:`.
+- **Arquivos:** Ligando os Tokens usa `retrospectiva-apoiadores.md`
+  (`update-retrospectiva-box.ts`). Manual de Bolso e Hora Prática usam
+  `manual-de-bolso-{apoiadores,clarice}.md` e
+  `hora-pratica-{apoiadores,clarice}.md` (`update-recompensa-box.ts`,
+  `/diaria-manual-bolso`). O Manual vence no fim do mês de entrega; a Hora
+  Prática, na data do evento.
+- **Entrada na edição:** na diária, `scheduled_pins` no slot 1, a partir do dia
+  16, em dias úteis alternados, pulando data em que o slot já é de outra caixa
+  (agendada, ou fixada e não vencida). Na Clarice News, só por
+  `monthly_produto_box.schedule`, se o editor trocar o produto configurado.
 
 ## Relação com #3212/#3476
 
