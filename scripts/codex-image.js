@@ -15,8 +15,9 @@
 // ~/.codex/config.toml (gpt-6-sol), então o modelo é SEMPRE explícito:
 // platform.config.json > codex.model (default gpt-5.6-luna).
 //
-// GUARD: nunca cair em API key pay-per-token — OPENAI_API_KEY/CODEX_API_KEY são
-// removidas do ambiente do subprocesso (mesma lógica do #5608 pro Claude).
+// GUARD: o subprocesso só recebe as variáveis permitidas (#16566,
+// `lib/codex-env.js`): nenhuma credencial do `.env` e nenhuma API key
+// pay-per-token (mesma lógica do #5608 pro Claude).
 //
 // Falha barulhenta: exit ≠ 0 se o Codex não gravar o arquivo. Nunca sucesso sem imagem.
 
@@ -28,16 +29,14 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { buildResizeOptions } from './gemini-image.js';
+import { sanitizedCodexEnv } from './lib/codex-env.js';
 
 export const DEFAULTS = { model: 'gpt-5.6-luna', reasoning_effort: 'low', timeout_seconds: 300 };
-export const STRIPPED_ENV_VARS = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_API_BASE'];
 export const MAX_ASPECT_MISMATCH = 1.5; // razão fonte/alvo (ou inversa) acima disso = proporção errada
 const OUT_NAME = 'image.png';
 
 export function sanitizedEnv(env) {
-  const out = { ...env };
-  for (const k of STRIPPED_ENV_VARS) delete out[k];
-  return out;
+  return sanitizedCodexEnv(env);
 }
 
 export function targetAspectText(w, h) {

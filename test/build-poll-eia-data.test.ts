@@ -13,7 +13,9 @@
  * (com fixture) e exclusão dos votos de teste do editor.
  */
 
-import { describe, test } from "node:test";
+import { describe, mock, test } from "node:test";
+import https from "node:https";
+import { EventEmitter } from "node:events";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -651,29 +653,37 @@ describe("refreshPollEiaSummaryLocal (#3861)", () => {
   });
 
   test("regressão (guard de publicação): NUNCA chama o push pro KV do clarice-dashboard, mesmo com credenciais Cloudflare presentes", async () => {
-    // O push real (pushEiaEngagementToBrevoKv) usa node:https, não
-    // globalThis.fetch — o stub abaixo cobre só as chamadas ao worker poll.
-    // A prova estrutural de que o push nunca é acionado é que
-    // refreshPollEiaSummaryLocal simplesmente não referencia
-    // pushEiaEngagementToBrevoKv/discoverMonthlyCycles em lugar nenhum do seu
-    // corpo — este teste fixa o comportamento observável (nenhuma env var
-    // de Cloudflare é sequer lida: o resultado não muda com ou sem elas).
+    // O push (`pushEiaEngagementToBrevoKv`) usa `https.request`, não `fetch`:
+    // o stub registra cada chamada e falha a requisição, sem rede.
+    const { refreshPollEiaSummaryLocal, pushEiaEngagementToBrevoKv } = await import("../scripts/build-poll-eia-data.ts");
+    const hosts: string[] = [];
+    const request = mock.method(https, "request", (opts: { hostname?: string }) => {
+      hosts.push(String(opts.hostname));
+      const req = new EventEmitter() as EventEmitter & { write(): void; end(): void };
+      req.write = () => {};
+      req.end = () => void queueMicrotask(() => req.emit("error", new Error("sem rede em teste")));
+      return req as never;
+    });
     const restore = installFetchStub();
     const origAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
     const origToken = process.env.CLOUDFLARE_WORKERS_TOKEN;
+    const origWarn = console.warn;
+    console.warn = () => {};
     process.env.CLOUDFLARE_ACCOUNT_ID = "fake-account-id";
     process.env.CLOUDFLARE_WORKERS_TOKEN = "fake-token";
     try {
-      const { refreshPollEiaSummaryLocal } = await import("../scripts/build-poll-eia-data.ts");
       const rootDir = mkdtempSync(join(tmpdir(), "poll-eia-refresh-guard-"));
       mkdirSync(join(rootDir, "data", "editions", "260418"), { recursive: true });
       const result = await refreshPollEiaSummaryLocal({ rootDir, workerUrl: "https://poll.example.com" });
       assert.equal(result.ok, true, "regenera o arquivo local normalmente, independente de credenciais Cloudflare");
-      // Se o push remoto tivesse sido disparado por engano, o resultado
-      // ainda seria {ok:true} (o push é fire-and-forget/fail-soft do CLI) —
-      // a prova real é de código: refreshPollEiaSummaryLocal não importa
-      // nem referencia pushEiaEngagementToBrevoKv (ver docstring da função).
+      assert.deepEqual(hosts, [], "o refresh local não pode escrever na Cloudflare");
+
+      // Controle: o mesmo stub enxerga o push quando ele é chamado.
+      await pushEiaEngagementToBrevoKv(result.summary!);
+      assert.deepEqual(hosts, ["api.cloudflare.com"]);
     } finally {
+      request.mock.restore();
+      console.warn = origWarn;
       restore();
       if (origAccount !== undefined) process.env.CLOUDFLARE_ACCOUNT_ID = origAccount; else delete process.env.CLOUDFLARE_ACCOUNT_ID;
       if (origToken !== undefined) process.env.CLOUDFLARE_WORKERS_TOKEN = origToken; else delete process.env.CLOUDFLARE_WORKERS_TOKEN;

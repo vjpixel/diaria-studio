@@ -123,20 +123,44 @@ describe("retractFacebookScheduledPost (#12961)", () => {
   }
   it("agendado com folga: apaga", async () => {
     const f = fake({ is_published: false, scheduled_publish_time: nowSec + 3600 });
-    assert.deepEqual(await retractFacebookScheduledPost("p", "t", "v25.0", now, f.impl), { outcome: "cancelled" });
+    assert.deepEqual(await retractFacebookScheduledPost("p", "1", "t", "v25.0", now, f.impl), { outcome: "cancelled" });
     assert.deepEqual(f.calls, ["GET", "DELETE"]);
   });
   it("já publicado: recusa sem DELETE", async () => {
     const f = fake({ is_published: true });
-    assert.equal((await retractFacebookScheduledPost("p", "t", "v25.0", now, f.impl)).outcome, "refused");
+    assert.equal((await retractFacebookScheduledPost("p", "1", "t", "v25.0", now, f.impl)).outcome, "refused");
     assert.deepEqual(f.calls, ["GET"]);
   });
   it("sai em menos que a folga: recusa", async () => {
     const f = fake({ is_published: false, scheduled_publish_time: nowSec + FB_MIN_LEAD_SEC - 1 });
-    assert.equal((await retractFacebookScheduledPost("p", "t", "v25.0", now, f.impl)).outcome, "refused");
+    assert.equal((await retractFacebookScheduledPost("p", "1", "t", "v25.0", now, f.impl)).outcome, "refused");
   });
-  it("objeto inexistente (código 100) é not_found, nunca cancelled", async () => {
-    const f = fake({ error: { code: 100 } }, 400);
-    assert.equal((await retractFacebookScheduledPost("p", "t", "v25.0", now, f.impl)).outcome, "not_found");
+  it("objeto inexistente (código 100, subcódigo 33) é not_found, nunca cancelled", async () => {
+    const f = fake({ error: { code: 100, error_subcode: 33 } }, 400);
+    assert.equal((await retractFacebookScheduledPost("p", "1", "t", "v25.0", now, f.impl)).outcome, "not_found");
+  });
+
+  // Fixture da #3816 (resposta real): o nó `photo` (id cru) recusa os campos de
+  // post com `#100 nonexisting field`; o id composto `{page}_{foto}` devolve.
+  const nonexistingField = { error: { message: "(#100) Tried accessing nonexisting field (is_published)", type: "OAuthException", code: 100 } };
+
+  it("foto única (id cru no registro): lê e apaga pelo id composto", async () => {
+    const urls: string[] = [];
+    const impl = (async (u: string, init?: RequestInit) => {
+      const path = new URL(String(u)).pathname.split("/").pop()!;
+      urls.push(`${init?.method ?? "GET"} ${path}`);
+      if ((init?.method ?? "GET") === "DELETE") return new Response(JSON.stringify({ success: true }));
+      return path === "1_999"
+        ? new Response(JSON.stringify({ is_published: false, scheduled_publish_time: nowSec + 3600 }))
+        : new Response(JSON.stringify(nonexistingField), { status: 400 });
+    }) as unknown as typeof fetch;
+    assert.deepEqual(await retractFacebookScheduledPost("999", "1", "t", "v25.0", now, impl), { outcome: "cancelled" });
+    assert.deepEqual(urls, ["GET 1_999", "DELETE 1_999"]);
+  });
+
+  it("`#100 nonexisting field` é erro, nunca ausência", async () => {
+    const f = fake(nonexistingField, 400);
+    assert.equal((await retractFacebookScheduledPost("999", "1", "t", "v25.0", now, f.impl)).outcome, "error");
+    assert.deepEqual(f.calls, ["GET"]);
   });
 });

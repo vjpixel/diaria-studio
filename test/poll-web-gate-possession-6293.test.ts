@@ -68,6 +68,24 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+const stripComments = (src: string) => src.replace(/\/\*[\s\S]*?\*\/|(?<!:)\/\/.*$/gm, "");
+
+/** 3º argumento (estado da sessão) de cada chamada de `issueWebSessionCookie`. */
+function sessionStates(src: string): string[] {
+  return [...stripComments(src).matchAll(/(?<!function )issueWebSessionCookie\(([^;]*?)\);/gs)].map((m) =>
+    m[1].split(",").slice(2).join(",").trim(),
+  );
+}
+
+/** O que pode virar `confirmed` sem passar por `hasDevicePossessionProof`. */
+function unguardedSessionStates(src: string): string[] {
+  const allowed = new Set(['"pending"', 'possessionProven ? "confirmed" : "pending"']);
+  const forged = [...stripComments(src).matchAll(/\bpossessionProven\s*=(?!=)\s*([^;]+);/g)]
+    .map((m) => m[1].trim())
+    .filter((v) => v !== "false" && !v.startsWith("await hasDevicePossessionProof("));
+  return [...sessionStates(src).filter((s) => !allowed.has(s)), ...forged];
+}
+
 describe("#6293: invariante estrutural — só web-gate.ts emite sessão, e só com posse provada vira confirmed", () => {
   it("nenhum arquivo de workers/poll/src FORA de web-gate.ts chama issueWebSessionCookie", () => {
     const files = walk(join(REPO_ROOT, "workers/poll/src"));
@@ -81,23 +99,8 @@ describe("#6293: invariante estrutural — só web-gate.ts emite sessão, e só 
   });
 
   it("todo call site de issueWebSessionCookie que pode virar 'confirmed' está condicionado à prova de posse", () => {
-    // #6293 (review): `issueWebSessionCookie` NÃO tem mais default pro 3º
-    // argumento — um call site que o omitisse hoje é ERRO DE COMPILAÇÃO
-    // (`npx tsc`), não algo que este teste em runtime precise checar. O que
-    // sobra pra checar aqui, e que o compilador não garante, é semântico:
-    // QUAL valor o 3º argumento resolve, não SE ele foi passado.
-    //
-    // HONESTIDADE SOBRE O QUE ESTA REGEX GARANTE (review, achado de
-    // comment-analyzer): isto é casamento de padrão sobre NOMES DE VARIÁVEL
-    // (`possessionProven`), não uma prova
-    // semântica de que o valor realmente veio do KV. Renomear a variável
-    // (refactor correto) QUEBRA este teste — falso positivo. Um
-    // `const possessionProven = true;` hardcoded PASSA este teste — falso
-    // negativo. É defesa em profundidade sobre o teste comportamental
-    // fim-a-fim abaixo (que exercita o caminho real), não substituto dele —
-    // exatamente o tipo de comentário que promete mais do que entrega que a
-    // #6293 existe pra corrigir; não empreste a este guard mais confiança
-    // do que ele tem.
+    // Casamento de texto sobre o fonte, não prova semântica: renomear
+    // `possessionProven` quebra o teste. Complementa o teste fim-a-fim abaixo.
     const src = readFileSync(WEB_GATE_PATH, "utf8");
     // #14138: a porta do clique no link mágico (`issueConfirmedSessionAfterMagicLink`)
     // é o ÚNICO call site com `"confirmed"` literal permitido — o clique em
@@ -106,22 +109,19 @@ describe("#6293: invariante estrutural — só web-gate.ts emite sessão, e só 
     const magicLinkDoor = /export function issueConfirmedSessionAfterMagicLink\([^)]*\)[^{]*\{\s*return issueWebSessionCookie\(secret, email, "confirmed"\);\s*\}/;
     assert.match(src, magicLinkDoor, "porta do magic link mudou de forma — revisar este guard");
     const scanned = src.replace(magicLinkDoor, "");
-    const callSites = [...scanned.matchAll(/issueWebSessionCookie\([^;]*?\);/gs)];
-    assert.ok(callSites.length >= 3, "esperado >=3 call sites conhecidos (verify, subscribe sem optin, subscribe com optin)");
-
-    for (const match of callSites) {
-      const call = match[0];
-      const resolvesToConfirmedLiteral = /"confirmed"/.test(call);
-      const resolvesViaTernary = /possessionProven/.test(call);
-      if (resolvesToConfirmedLiteral || resolvesViaTernary) {
-        assert.match(
-          call,
-          /possessionProven/,
-          `call site que pode resolver pra "confirmed" sem checar a prova de posse: ${call}`,
-        );
-      }
-    }
+    assert.ok(sessionStates(scanned).length >= 3, "esperado >=3 call sites conhecidos (verify, subscribe sem optin, subscribe com optin)");
+    assert.deepEqual(unguardedSessionStates(scanned), []);
   });
+
+  for (const [label, bad] of [
+    ["estado passado por variável", 'const state = "confirmed";\nawait issueWebSessionCookie(secret, email, state);'],
+    ["literal confirmed", 'await issueWebSessionCookie(secret, email, "confirmed");'],
+    ["prova forjada", 'possessionProven = true;\nawait issueWebSessionCookie(secret, email, possessionProven ? "confirmed" : "pending");'],
+  ] as const) {
+    it(`caso ruim conhecido é reprovado: ${label} (#16507)`, () => {
+      assert.notDeepEqual(unguardedSessionStates(bad), []);
+    });
+  }
 
   it("hasDevicePossessionProof é de fato chamado antes de qualquer call site condicionado a ele", () => {
     const src = readFileSync(WEB_GATE_PATH, "utf8");

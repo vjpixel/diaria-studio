@@ -176,6 +176,97 @@ export async function lookupFacebookScheduledPost(input: {
   }
 }
 
+/** Folga mínima até o horário agendado do Facebook para apagar com segurança. */
+export const FB_MIN_LEAD_SEC = 120;
+
+export type FacebookScheduleCheck = { ok: true; scheduledUnix: number } | { ok: false; reason: string };
+
+/**
+ * Pure (#16512): a leitura de `is_published` e `scheduled_publish_time`
+ * autoriza apagar? Só com `is_published: false` e mais de `FB_MIN_LEAD_SEC`
+ * até sair. Campo ausente ou ilegível nunca autoriza. Campos de page-post
+ * (`bool` e timestamp Unix):
+ * https://developers.facebook.com/docs/graph-api/reference/page-post/
+ */
+export function checkFacebookScheduledInfo(
+  info: { is_published?: unknown; scheduled_publish_time?: unknown },
+  nowMs: number,
+): FacebookScheduleCheck {
+  if (info.is_published === true) return { ok: false, reason: "post já publicado (is_published: true)" };
+  if (info.is_published !== false) return { ok: false, reason: "sem is_published legível" };
+  const when = typeof info.scheduled_publish_time === "number" ? info.scheduled_publish_time : Number(info.scheduled_publish_time);
+  if (!Number.isFinite(when)) return { ok: false, reason: "sem scheduled_publish_time legível" };
+  if (when - nowMs / 1000 <= FB_MIN_LEAD_SEC) {
+    return { ok: false, reason: `sai em menos de ${FB_MIN_LEAD_SEC}s ou o horário já passou — não apagar` };
+  }
+  return { ok: true, scheduledUnix: when };
+}
+
+export type FacebookScheduledState =
+  | { status: "scheduled"; scheduledUnix: number }
+  | { status: "refused"; reason: string }
+  /** A Graph respondeu que o objeto não existe (ou não há permissão). */
+  | { status: "missing" };
+
+/**
+ * #16512: estado do post antes de um `DELETE`. Leitura que falha é `refused`.
+ * Nunca lança.
+ */
+export async function readFacebookScheduledState(input: {
+  postId: string;
+  pageToken: string;
+  apiVersion: string;
+  /** Relógio (ms), lido depois da resposta. */
+  now?: () => number;
+  fetchImpl?: typeof fetch;
+}): Promise<FacebookScheduledState> {
+  const fetchImpl = input.fetchImpl ?? fetch;
+  try {
+    const res = await fetchImpl(
+      `https://graph.facebook.com/${input.apiVersion}/${encodeURIComponent(input.postId)}?fields=is_published,scheduled_publish_time`,
+      { headers: { Authorization: `Bearer ${input.pageToken}` }, signal: AbortSignal.timeout(30_000) },
+    );
+    const body = (await res.json()) as { is_published?: unknown; scheduled_publish_time?: unknown; error?: unknown };
+    if (isMissingFacebookObjectError(body.error)) return { status: "missing" };
+    if (!res.ok || body.error) {
+      return { status: "refused", reason: `leitura do post HTTP ${res.status}: ${JSON.stringify(body.error ?? body).slice(0, 200)}` };
+    }
+    const check = checkFacebookScheduledInfo(body, (input.now ?? Date.now)());
+    return check.ok ? { status: "scheduled", scheduledUnix: check.scheduledUnix } : { status: "refused", reason: check.reason };
+  } catch (e) {
+    return { status: "refused", reason: `leitura do post falhou: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/**
+ * Resolve o ID a consultar na Graph API a partir do `fb_post_id` persistido
+ * (#3816).
+ *
+ * `publishPhoto()` (`publish-facebook.ts`) publica via `POST /{pageId}/photos`.
+ * Para foto AGENDADA (`published=false` + `scheduled_publish_time`), a
+ * resposta só traz `id` — o ID da FOTO — e não traz `post_id` (o ID composto
+ * do post de página, `{pageId}_{photoId}`). O fallback `result.post_id ||
+ * result.id` em `publish-facebook.ts` grava então o ID cru da foto em
+ * `fb_post_id`.
+ *
+ * Consultar esse ID cru (`GET /{photoId}`) resolve pra um nó `photo`, que não
+ * expõe os campos de post de página (`scheduled_publish_time`,
+ * `is_published`) — daí o `(#100) Tried accessing nonexisting field`. O ID
+ * composto `{pageId}_{photoId}` resolve pro nó `post` correto, com todos os
+ * campos disponíveis.
+ *
+ * Se `fb_post_id` já contém `"_"` (já é o ID composto — `post_id` veio na
+ * resposta original, ou é uma edição já gravada no formato correto), usa como
+ * está — idempotente, nunca duplica o prefixo. Se `pageId` não estiver
+ * disponível, retorna o id original (best-effort — sem `pageId` não dá pra
+ * compor, e ler o ID cru é estritamente melhor que não ler nada).
+ */
+export function resolveGraphPostId(fbPostId: string, pageId: string | undefined): string {
+  if (fbPostId.includes("_")) return fbPostId;
+  if (!pageId) return fbPostId;
+  return `${pageId}_${fbPostId}`;
+}
+
 export type FacebookPostPresence =
   | { status: "exists" }
   | { status: "absent" }
@@ -216,6 +307,9 @@ export function isMissingFacebookObjectError(error: unknown): boolean {
  *    que já foi ao ar responde 200 no passo 1 e não chega aqui.
  *
  * Qualquer outra resposta é `inconclusive`. Nunca lança.
+ *
+ * #16512: com o horário agendado no passado, `absent` não sai — o post pode ter
+ * ido ao ar e sido retirado.
  */
 export async function lookupFacebookPostPresence(input: {
   pageId: string;
@@ -226,6 +320,8 @@ export async function lookupFacebookPostPresence(input: {
   scheduledUnix: number;
   otherPostIds?: readonly string[];
   fetchImpl?: typeof fetch;
+  /** Relógio (ms), injetável em teste. */
+  nowMs?: number;
 }): Promise<FacebookPostPresence> {
   const fetchImpl = input.fetchImpl ?? fetch;
   const base = `https://graph.facebook.com/${input.apiVersion}`;
@@ -239,6 +335,9 @@ export async function lookupFacebookPostPresence(input: {
       return inconclusive(`GET do post HTTP ${res.status}: ${JSON.stringify(body.error ?? body).slice(0, 200)}`);
     }
     if (!Number.isFinite(input.scheduledUnix)) return inconclusive("entrada sem horário agendado para conferir na listagem");
+    if (input.scheduledUnix <= (input.nowMs ?? Date.now()) / 1000) {
+      return inconclusive("o horário agendado já passou: o post pode ter ido ao ar");
+    }
 
     const list = await fetchImpl(`${base}/${input.pageId}/scheduled_posts?fields=id,scheduled_publish_time&limit=100`, init);
     if (!list.ok) {

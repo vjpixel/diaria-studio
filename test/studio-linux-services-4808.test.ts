@@ -64,6 +64,22 @@ describe("setup-studio-service-linux.sh (#4808)", () => {
   });
 });
 
+/** Linhas que tocam o token fora das formas que não mostram o conteúdo. */
+function linesExposingToken(script: string): string[] {
+  const touchesToken = /\$\{?TOKEN_PATH\b|cloudflared\/token\b|CLOUDFLARED_DIR\}?\/token\b|tunnel token\b/;
+  const safe = [
+    /^TOKEN_PATH="\$CLOUDFLARED_DIR\/token"$/,
+    /^chmod 600 "\$TOKEN_PATH"$/,
+    /^"\$CLOUDFLARED_BIN" tunnel token "\$TUNNEL_NAME" > "\$TOKEN_PATH"$/,
+    /^ExecStart=.* --token-file \$TOKEN_PATH \$TUNNEL_NAME$/,
+    /^echo "(?:(?!\$\(|`).)*"$/, // texto com o caminho, sem substituição de comando
+  ];
+  return script
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => !l.startsWith("#") && touchesToken.test(l) && !safe.some((re) => re.test(l)));
+}
+
 describe("setup-remote-tunnel-linux.sh (#4808)", () => {
   const source = readFileSync(TUNNEL_SCRIPT, "utf8");
 
@@ -86,16 +102,22 @@ describe("setup-remote-tunnel-linux.sh (#4808)", () => {
   });
 
   it("o token nunca é escrito no config.yml nem impresso depois de gravado", () => {
-    const afterTokenWrite = source.split('"6/7')[1] ?? "";
-    assert.match(afterTokenWrite, /chmod 600 "\$TOKEN_PATH"/);
-    // Garantir que a linha que grava o token não também o imprime (regressão
-    // de segurança se alguém adicionar um `echo $TOKEN`/`cat` de debug ali).
-    const tokenWriteLine = source
-      .split("\n")
-      .find((l) => l.includes("tunnel token") && l.includes(">"));
-    assert.ok(tokenWriteLine, "esperava a linha que redireciona `tunnel token` pro arquivo");
-    assert.doesNotMatch(tokenWriteLine!, /\becho\b/);
+    assert.match(source.split('"6/7')[1] ?? "", /chmod 600 "\$TOKEN_PATH"/);
+    assert.deepEqual(linesExposingToken(source), []);
   });
+
+  for (const bad of [
+    'cat "$TOKEN_PATH"',
+    'echo "token: $(cat "$TOKEN_PATH")"',
+    'echo "token: $(< "${TOKEN_PATH}")"',
+    'cp "$TOKEN_PATH" "$CONFIG_PATH"',
+    '"$CLOUDFLARED_BIN" tunnel token "$TUNNEL_NAME" | tee "$TOKEN_PATH"',
+    'head -1 ~/.cloudflared/token',
+  ]) {
+    it(`caso ruim conhecido é reprovado: ${bad} (#16507)`, () => {
+      assert.deepEqual(linesExposingToken(`${source}\n${bad}\n`), [bad]);
+    });
+  }
 
   it("achado ao vivo: guard recusa iniciar se já há conector ativo de outra origem, sem --force", () => {
     assert.match(source, /GUARD/i);
