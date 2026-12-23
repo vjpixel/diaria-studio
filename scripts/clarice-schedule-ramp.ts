@@ -127,6 +127,7 @@ import { monthlyDir as resolveMonthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { checkEiaGuard, applyVerifyResults } from "./clarice-schedule-sends.ts";
 import { findExistingConflicts, normalizeImportCsv, countRows, type WaveDef } from "./clarice-import-waves.ts";
 import { ensureEditorCopyRow } from "./lib/editor-copy.ts"; // #3455 / #3643 bug 3
+import { dashboardRequestInit } from "./lib/clarice-dashboard-auth.ts"; // #16360
 import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { SEND_HOUR_UTC } from "./lib/clarice-wave-plan.ts"; // #7047
@@ -312,7 +313,7 @@ export async function fetchPostmasterSpamEntryDetailed(
   fetchFn: typeof fetch = fetch,
 ): Promise<PostmasterSpamEntryFetchResult> {
   try {
-    const res = await fetchFn(`${dashboardUrl}/api/postmaster-spam`);
+    const res = await fetchFn(`${dashboardUrl}/api/postmaster-spam`, dashboardRequestInit(dashboardUrl));
     if (!res.ok) {
       // #9991/#9911: com runCli o processo só sai com o loop vazio — libera o socket.
       await res.body?.cancel().catch(() => {});
@@ -553,7 +554,7 @@ export async function resolveAutoRampVolumes(
   limit: number,
   fetchImpl: typeof fetch = fetch,
 ): Promise<AutoRampVolumeResult> {
-  const res = await fetchImpl(`${dashboardUrl}/api/campaigns?limit=${limit}`);
+  const res = await fetchImpl(`${dashboardUrl}/api/campaigns?limit=${limit}`, dashboardRequestInit(dashboardUrl));
   if (!res.ok) {
     // #9991/#9911: com runCli o processo só sai com o loop vazio — libera o socket.
     await res.body?.cancel().catch(() => {});

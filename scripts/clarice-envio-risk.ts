@@ -61,6 +61,7 @@ import {
   type OpenRateTrendResult,
   type OpenRateTrendPoint,
 } from "./lib/clarice-envio-policy.ts";
+import { dashboardRequestInit } from "./lib/clarice-dashboard-auth.ts"; // #16360
 import { getArg, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
@@ -195,7 +196,10 @@ export async function fetchRiskSnapshot(opts: FetchRiskSnapshotOptions): Promise
   // campanha agendada sem stats reais poluindo a agregação (diferente de
   // clarice-plan-wave.ts, que PRECISA de includeScheduled=1 pra enxergar o
   // próprio agendamento; aqui o interesse é só saúde histórica de envio).
-  const res = await fetchFn(`${opts.dashboardUrl}/api/campaigns?limit=${DEFAULT_DASHBOARD_LIMIT}`);
+  const res = await fetchFn(
+    `${opts.dashboardUrl}/api/campaigns?limit=${DEFAULT_DASHBOARD_LIMIT}`,
+    dashboardRequestInit(opts.dashboardUrl),
+  );
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});
     // #5220 — mesma distinção de `clarice-plan-wave.ts` (#5058): 429/503 é

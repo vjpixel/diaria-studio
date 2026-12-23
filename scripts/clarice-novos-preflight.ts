@@ -31,7 +31,9 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { dashboardRequestInit } from "./lib/clarice-dashboard-auth.ts"; // #16360
 import { runCli } from "./lib/cli-exit.ts";
+import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
   monthlyDir,
   resolveLatestMonthlyCycleFromDisk,
@@ -95,9 +97,9 @@ async function fetchLastSentNovos(
   dashboardUrl: string,
   fetchFn: typeof fetch,
 ): Promise<DashboardCampaign | null> {
-  const res = await fetchFn(`${dashboardUrl.replace(/\/$/, "")}/api/campaigns?limit=50`, {
+  const res = await fetchFn(`${dashboardUrl.replace(/\/$/, "")}/api/campaigns?limit=50`, dashboardRequestInit(dashboardUrl, {
     signal: AbortSignal.timeout(10_000),
-  });
+  }));
   if (!res.ok) {
     // #9991: corpo descartado precisa ser cancelado, senão o socket segura o processo.
     await res.body?.cancel().catch(() => {});
@@ -269,6 +271,7 @@ export async function runPreflight(argv: string[], overrides: PreflightMainOverr
 }
 
 if (isMainModule(import.meta.url)) {
+  loadProjectEnv(ROOT); // #16360: credencial do dashboard vem do `.env`
   // #9911: runCli grava process.exitCode em vez de chamar process.exit (o script faz fetch opcional).
   void runCli(() => runPreflight(process.argv.slice(2)), {
     onError: (e) => console.error("[clarice-novos-preflight] erro:", e),
