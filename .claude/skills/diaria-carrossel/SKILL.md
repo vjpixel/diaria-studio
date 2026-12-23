@@ -20,7 +20,7 @@ npx tsx scripts/carrossel-rodizio.ts status --edition-dir {EDITION_DIR}
 ```
 
 - `itens` vazio, ou algum `falhou`/`não iniciado` → `npx tsx scripts/carrossel-rodizio.ts iniciar --edition-dir {EDITION_DIR}` (retoma de onde parou; exige o gate 4 aprovado). `detalhe` diz o motivo; "esta máquina não produz" = rodar esta skill no Neo.
-- `produzindo` → leva cerca de 30 minutos. Dizer isso e parar; não fazer polling. Log em `_internal/carrossel/{item}/producao.log`.
+- `produzindo` → leva de 30 minutos a 1h30, conforme a velocidade do Codex. Dizer isso e parar; não fazer polling. Log em `_internal/carrossel/{item}/producao.log`.
 - `aguardando_aprovacao` com destaques → passo 2.
 
 ## 2. Prévia e aprovação
@@ -42,7 +42,7 @@ npx tsx scripts/carrossel-rodizio.ts recusar --edition-dir {EDITION_DIR} --desta
 
 `aprovar` sobe os slides e grava o manifesto que o `publish-instagram.ts` lê. **Se a Etapa 5 já rodou**, o post agendado não muda sozinho: `retract-social-destaque.ts --edition-dir {EDITION_DIR} --destaque dN --channels instagram --confirm` e, só com o cancelamento confirmado, `publish-instagram.ts --edition-dir {EDITION_DIR} --schedule`.
 
-Pedido de mudança numa cena: editar `cena`/`elenco` na spec, `carrossel-narrativo.ts roteiro --dir {item} --cenas N --refazer`, conferir a imagem, `pintar`, `montar` e refazer a prévia (`docs/carrossel-narrativo.md`).
+Pedido de mudança numa cena: editar `cena`/`elenco` na spec, `carrossel-narrativo.ts roteiro --dir {item} --cenas N --refazer`, conferir a imagem, `pintar`, `montar` e refazer a prévia (`docs/carrossel-narrativo.md`). Mudança feita depois do `aprovar` só vale com um novo `aprovar`.
 
 ## 3. Placar do teste
 
@@ -50,4 +50,4 @@ Pedido de mudança numa cena: editar `cena`/`elenco` na spec, `carrossel-narrati
 npx tsx scripts/carrossel-rodizio.ts medir
 ```
 
-Mede os posts com 7 dias ou mais (`data/metrics/carrossel-rodizio.jsonl`) e compara interações por conta alcançada. Repetir a `Conclusão` como veio: com poucos posts ela diz que é cedo, e "sem diferença clara" não vira preferência por um formato. Exit 1 = algum post não medido, aviso apenas. Encerrar o teste é decisão do editor: `publishing.social.instagram.rodizio_carrossel.enabled: false`.
+O `iniciar` de cada edição já mede sozinho; aqui é para ver o placar. Mede os posts com 7 dias ou mais (`data/metrics/carrossel-rodizio.jsonl`) e compara interações por conta alcançada. Repetir a `Conclusão` como veio: com poucos posts ela diz que é cedo, e "sem diferença clara" não vira preferência por um formato. Exit 1 = algum post não medido, aviso apenas. Encerrar o teste é decisão do editor: `publishing.social.instagram.rodizio_carrossel.enabled: false`.

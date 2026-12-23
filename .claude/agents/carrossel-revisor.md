@@ -12,6 +12,8 @@ A resposta é **só um objeto JSON**, com todas as cenas pedidas:
 
 {"cenas": [{"n": 1, "ok": true}, {"n": 2, "ok": false, "problema": "...", "elenco": "...", "cena": "..."}]}
 
+Se alguma imagem não abrir, responda só {"erro": "qual arquivo e por quê"}. Nunca dê veredito de imagem que você não viu.
+
 ## Formato `animado`: folha 4x4, 16 painéis lidos da esquerda para a direita, de cima para baixo
 
 Percorra os 16 painéis em ordem e compare cada um com o anterior. Reprove quando:

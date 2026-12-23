@@ -39,7 +39,9 @@ import {
   type CarouselFormat,
   type RotationMeasurement,
 } from "./lib/carousel-rotation.ts";
-import { askProjectAgent } from "./lib/claude-agent-call.ts";
+import { AgentCallError, askProjectAgent } from "./lib/claude-agent-call.ts";
+// @ts-expect-error — módulo JS sem tipos
+import { codexFallbackPaths } from "./codex-image.js";
 import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { resolveVideoPython } from "./lib/diaria/video-montage-env.ts";
@@ -60,8 +62,8 @@ const ROTATION_METRICS = "data/metrics/carrossel-rodizio.jsonl";
 const MAX_REVIEW_ROUNDS = 3;
 const MAX_SPEC_TRIES = 3;
 const LLM_TIMEOUT_MS = 10 * 60_000;
-/** Produção sem sinal há mais que isto, vista de outra máquina, conta como morta. */
-const STALE_MS = 90 * 60_000;
+/** Produção sem sinal há mais que isto conta como morta (outra máquina, ou PID reaproveitado depois de reiniciar). */
+const STALE_MS = 2 * 3600_000;
 
 export interface RotationItem {
   /** Pasta do item dentro de `_internal/carrossel/`; ligada à notícia, não à posição. */
@@ -112,11 +114,12 @@ export function buildPlan(edicao: string, urls: readonly string[], formats: read
 /** Pura: produção registrada que não está mais viva vira falha. */
 export function effectiveState(s: ItemState | null, now: number, host: string, alive: (pid: number) => boolean): ItemState | null {
   if (s?.etapa !== "produzindo") return s;
-  const dead = s.host === host ? !alive(s.pid) : now - Date.parse(s.atualizado) > STALE_MS;
+  const dead = now - Date.parse(s.atualizado) > STALE_MS || (s.host === host && !alive(s.pid));
   return dead ? { ...s, etapa: "falhou", detalhe: `a produção parou no meio (${s.detalhe})` } : s;
 }
 
 const pidAlive = (pid: number) => {
+  if (!(pid > 0)) return false; // kill(0, 0) sempre "acha" um processo
   try {
     process.kill(pid, 0);
     return true;
@@ -138,7 +141,12 @@ function currentItems(ed: string): Array<RotationItem & { destaque: string; dir:
   if (!plan) return [];
   return approvedUrls(ed).flatMap((url, k) => {
     const i = plan.itens.find((x) => x.source_url === url);
-    return i ? [{ ...i, destaque: `d${k + 1}`, dir: itemDir(ed, i), estado: i.formato === "atual" ? null : loadState(itemDir(ed, i)) }] : [];
+    if (!i) return [];
+    const dir = itemDir(ed, i);
+    const estado = i.formato === "atual" ? null : loadState(dir);
+    // Avisos relidos dos slides: um `montar` à mão depois da produção pode ter criado ou resolvido algum.
+    if (estado && ["pronto", "aprovado", "recusado"].includes(estado.etapa)) estado.avisos = slideWarnings(dir);
+    return [{ ...i, destaque: `d${k + 1}`, dir, estado }];
   });
 }
 
@@ -148,7 +156,8 @@ const platformConfig = () => JSON.parse(readFileSync(join(ROOT, "platform.config
 function missingTools(formats: readonly CarouselFormat[]): string[] {
   const ok = (cmd: string, args: string[], shell = false) => spawnSync(cmd, args, { windowsHide: true, timeout: 30_000, shell }).status === 0;
   const missing: string[] = [];
-  if (!ok("codex", ["login", "status"], process.platform === "win32")) missing.push("Codex sem login");
+  const win = process.platform === "win32";
+  if (!["codex", ...(codexFallbackPaths() as string[])].some((bin) => ok(bin, ["login", "status"], win))) missing.push("Codex ausente ou sem login");
   if (formats.includes("animado")) {
     const py = resolveVideoPython({ env: process.env.DIARIA_VIDEO_PYTHON, platform: process.platform, home: homedir(), exists: existsSync }).python;
     if (!ok(py, ["-c", "import cv2, numpy"])) missing.push("Python sem OpenCV");
@@ -157,7 +166,9 @@ function missingTools(formats: readonly CarouselFormat[]): string[] {
   return missing;
 }
 
-function start(ed: string): number {
+async function start(ed: string): Promise<number> {
+  // O id do post vive 30 dias no Worker: medir a cada edição, sem depender de alguém lembrar.
+  await measure().catch((e: Error) => console.warn(`[aviso] medição não rodou: ${e.message}`));
   const edicao = basename(ed);
   const urls = approvedUrls(ed);
   const formats = rotationFor(readRotationConfig(platformConfig()), edicao, urls.length);
@@ -183,6 +194,7 @@ function start(ed: string): number {
       stdio: ["ignore", log, log],
       windowsHide: true,
     });
+    child.on("error", (e) => saveState(i.dir, "falhou", `não consegui abrir o processo: ${e.message}`));
     writeJson(statePath(i.dir), { etapa: "produzindo", detalhe: "começando", avisos: [], pid: child.pid ?? 0, host: hostname(), atualizado: new Date().toISOString() } satisfies ItemState);
     child.unref();
   }
@@ -191,13 +203,14 @@ function start(ed: string): number {
 }
 
 function printStatus(ed: string): void {
-  const itens = currentItems(ed).map((i) => ({
-    destaque: i.destaque,
-    formato: i.formato,
-    etapa: i.formato === "atual" ? "carrossel de sempre" : (i.estado?.etapa ?? "não iniciado"),
-    detalhe: i.estado?.detalhe ?? "",
-    avisos: i.estado?.avisos ?? [],
-  }));
+  const known = currentItems(ed);
+  // Notícia trocada depois do plano aparece como não iniciada, em vez de sumir da lista.
+  const itens = !existsSync(join(ed, ROTATION_PLAN)) ? [] : approvedUrls(ed).map((_, k) => {
+    const destaque = `d${k + 1}`;
+    const i = known.find((x) => x.destaque === destaque);
+    if (!i) return { destaque, formato: null, etapa: "não iniciado", detalhe: "notícia fora do plano: rode iniciar", avisos: [] };
+    return { destaque, formato: i.formato, etapa: i.formato === "atual" ? "carrossel de sempre" : (i.estado?.etapa ?? "não iniciado"), detalhe: i.estado?.detalhe ?? "", avisos: i.estado?.avisos ?? [] };
+  });
   const pendentes = itens.filter((i) => i.etapa === "pronto").map((i) => i.destaque);
   console.log(JSON.stringify({ edicao: basename(ed), itens, aguardando_aprovacao: pendentes, produzindo: itens.filter((i) => i.etapa === "produzindo").map((i) => i.destaque) }, null, 2));
 }
@@ -236,6 +249,7 @@ async function writeSpec(dir: string, item: RotationItem, facts: string): Promis
       if (!found.length) return spec;
       problems = `${found.join("\n")}\n\nVersão anterior:\n${JSON.stringify(raw)}`;
     } catch (e) {
+      if (e instanceof AgentCallError) throw e;
       problems = (e as Error).message;
     }
     console.log(`roteirista, tentativa ${t}: ${problems.slice(0, 600)}`);
@@ -259,7 +273,7 @@ export function parseReview(reply: ReviewReply, asked: readonly number[]): Revie
 }
 
 /** Imagens ao mesmo tempo em cada carrossel; são dois por edição, então o dobro no total. */
-const PARALLEL = "2";
+const PARALLEL = "4";
 /** Passo que gera imagem: retoma uma vez o que faltou (o que ficou pronto é pulado). */
 function paint(...args: string[]): void {
   const full = [...args, "--paralelo", PARALLEL];
@@ -279,8 +293,11 @@ function narrativo(...args: string[]): string {
   return out;
 }
 
-const slideWarnings = (dir: string, total: number) =>
-  Array.from({ length: total }, (_, i) => ({ n: i + 1, avisos: readJson<{ avisos: string }>(slideRecordPath(dir, i + 1))?.avisos ?? "" })).filter((s) => s.avisos);
+const warnedSlides = (dir: string) =>
+  parseNarrativeSpec(readJson(join(dir, "spec.json"))).cenas
+    .map((_, k) => ({ n: k + 1, avisos: readJson<{ avisos: string }>(slideRecordPath(dir, k + 1))?.avisos ?? "" }))
+    .filter((s) => s.avisos);
+const slideWarnings = (dir: string) => warnedSlides(dir).map((a) => `slide ${a.n}: ${a.avisos}`);
 
 async function produce(ed: string, id: string): Promise<number> {
   const item = currentItems(ed).find((i) => i.id === id);
@@ -306,7 +323,7 @@ async function produce(ed: string, id: string): Promise<number> {
       paint("roteiro", "--dir", dir, "--cenas", pending.join(","));
       const spec = parseNarrativeSpec(readJson(specFile));
       for (const n of pending) await sharp(join(dir, `roteiro-${n}.jpg`)).resize(1600).jpeg({ quality: 85 }).toFile(join(dir, `revisao-${n}.jpg`));
-      const verdict = parseReview(
+      const review = () => parseReview(
         askAgent<ReviewReply>(
           "carrossel-revisor",
           `FORMATO: ${item.formato}\nPERSONAGENS: ${spec.personagens}\nREFERENCIA: personagens.jpg\n\n` + pending.map((n) => `CENA ${n}: arquivo revisao-${n}.jpg\nelenco: ${spec.cenas[n - 1].elenco}\ncena: ${spec.cenas[n - 1].cena}`).join("\n\n"),
@@ -315,9 +332,16 @@ async function produce(ed: string, id: string): Promise<number> {
         ),
         pending,
       );
+      let verdict: ReviewReply["cenas"];
+      try {
+        verdict = review();
+      } catch (e) {
+        if (e instanceof AgentCallError) throw e;
+        console.warn(`revisor: ${(e as Error).message}; perguntando de novo`);
+        verdict = review();
+      }
       const bad = verdict.filter((v) => !v.ok);
       for (const v of bad) console.log(`cena ${v.n} reprovada: ${v.problema}`);
-      if (bad.length && round >= MAX_REVIEW_ROUNDS) throw new Error(`roteiro reprovado ${round} vezes: ${bad.map((v) => `cena ${v.n} (${v.problema})`).join("; ")}`);
       for (const v of bad) {
         spec.cenas[v.n - 1] = { ...spec.cenas[v.n - 1], cena: v.cena!, elenco: v.elenco?.trim() || spec.cenas[v.n - 1].elenco };
         rmSync(join(dir, `roteiro-${v.n}.jpg`), { force: true });
@@ -325,22 +349,23 @@ async function produce(ed: string, id: string): Promise<number> {
       if (bad.length) writeJson(specFile, spec);
       pending = bad.map((v) => v.n);
       writeJson(reviewed, pending);
+      // Só depois de trocar a descrição e apagar a imagem: a retomada não pode reavaliar a mesma imagem reprovada.
+      if (bad.length && round >= MAX_REVIEW_ROUNDS) throw new Error(`roteiro reprovado ${round} vezes: ${bad.map((v) => `cena ${v.n} (${v.problema})`).join("; ")}`);
     }
 
     const total = parseNarrativeSpec(readJson(specFile)).cenas.length;
     step(item.formato === "animado" ? "pintando os quadros" : "montando os slides");
     paint("pintar", "--dir", dir);
     narrativo("montar", "--dir", dir, "--cta", join(ed, `04-${item.destaque}-carousel-cta-4x5.jpg`));
-    let avisos = slideWarnings(dir, total);
+    const avisos = warnedSlides(dir);
     if (avisos.length) {
       const cenas = avisos.map((a) => a.n).join(",");
       step(`repintando as cenas ${cenas}`);
       for (const a of avisos) for (const k of [0, 1, 2, 3]) rmSync(join(dir, "pintura", `tinta-${a.n}-${k}.jpg`), { force: true });
       paint("pintar", "--dir", dir, "--cenas", cenas);
       narrativo("montar", "--dir", dir, "--cenas", cenas);
-      avisos = slideWarnings(dir, total);
     }
-    saveState(dir, "pronto", `${total + 1} slides`, avisos.map((a) => `slide ${a.n}: ${a.avisos}`));
+    saveState(dir, "pronto", `${total + 1} slides`, slideWarnings(dir));
     return 0;
   } catch (e) {
     console.error((e as Error).stack);
@@ -368,8 +393,17 @@ function approve(ed: string, value: string | undefined): number {
     narrativo("subir", "--dir", i.dir, "--edition-dir", ed, "--aceitar-avisos");
     saveState(i.dir, "aprovado", i.estado!.detalhe, i.estado!.avisos);
   }
+  warnIfQueued(ed, items.map((i) => i.destaque));
   printStatus(ed);
   return 0;
+}
+
+/** Aprovar ou recusar só muda o manifesto: post que a Etapa 5 já agendou continua como estava. */
+function warnIfQueued(ed: string, destaques: string[]): void {
+  const file = join(ed, "_internal/06-social-published.json");
+  if (!existsSync(file)) return;
+  const queued = readSocialPublished(file).posts.filter((p) => p.platform === "instagram" && destaques.includes(p.destaque) && p.status === "scheduled");
+  for (const p of queued) console.warn(`[aviso] ${p.destaque} já está agendado no Instagram e NÃO mudou: cancele com retract-social-destaque.ts --destaque ${p.destaque} --channels instagram --confirm e reagende.`);
 }
 
 function refuse(ed: string, value: string | undefined): number {
@@ -379,6 +413,7 @@ function refuse(ed: string, value: string | undefined): number {
   const rest = manifest.filter((e) => !urls.has(canonicalize(e.source_url)));
   if (rest.length !== manifest.length) writeJson(join(ed, NARRATIVE_MANIFEST), rest);
   for (const i of items) saveState(i.dir, "recusado", i.estado!.detalhe, i.estado!.avisos);
+  warnIfQueued(ed, items.map((i) => i.destaque));
   printStatus(ed);
   return 0;
 }
@@ -396,7 +431,17 @@ function preview(ed: string): number {
     if (!files.includes(name)) files.push(name);
     return name;
   };
-  const sections = items.map((i) => {
+  const skipped: string[] = [];
+  const sections = items.flatMap((i) => {
+    try {
+      return [section(i)];
+    } catch (e) {
+      skipped.push(`${i.destaque}: ${(e as Error).message}`);
+      return [];
+    }
+  });
+  if (!sections.length) throw new Error(skipped.join("; "));
+  function section(i: (typeof items)[number]): string {
     const spec = parseNarrativeSpec(readJson(join(i.dir, "spec.json")));
     const slides = collectSlides(i.dir, spec.cenas, true, spec.formato).map((s, k) => {
       const alt = esc(spec.cenas[k] ? `${spec.cenas[k].titulo} ${spec.cenas[k].texto}` : "Convite para assinar a diar.ia.br");
@@ -405,35 +450,39 @@ function preview(ed: string): number {
       return `<li><video src="${put(s.media, `${i.id}-${k + 1}.mp4`)}" poster="${still}" muted playsinline preload="metadata" aria-label="${alt}"></video></li>`;
     });
     return `<section><h2>${i.destaque.toUpperCase()}: ${FORMAT_NAME[i.formato as NarrativeFormat]}</h2><p>${esc(spec.cenas[0].titulo)}</p><ol tabindex="0" aria-label="Carrossel do ${i.destaque.toUpperCase()}, ${slides.length} slides">${slides.join("")}</ol></section>`;
-  });
+  }
   const html = readFileSync(join(ROOT, "scripts/carrossel/previa.html"), "utf8").replaceAll("{{edicao}}", basename(ed)).replace("{{secoes}}", () => sections.join("\n"));
   writeFileSync(join(out, "index.html"), html);
-  console.log(JSON.stringify({ dir: out, arquivos: files, titulo: `Carrosséis ${basename(ed)}` }, null, 2));
+  console.log(JSON.stringify({ dir: out, arquivos: files, titulo: `Carrosséis ${basename(ed)}`, fora_da_previa: skipped }, null, 2));
   return 0;
 }
 
-const METRICS = ["reach", "views", "likes", "comments", "saved", "shares", "total_interactions"] as const;
+const METRICS = ["reach", "total_interactions", "views", "likes", "comments", "saved", "shares"] as const;
+/** As que a comparação usa. As outras ficam `null` quando a Meta não as devolve. */
+const REQUIRED_METRICS: readonly string[] = ["reach", "total_interactions"];
 
 /** Pura: monta a linha de medição a partir das respostas da Graph API. */
 export function toMeasurement(
-  base: Pick<RotationMeasurement, "edicao" | "destaque" | "media_id" | "medido_em"> & { pedido: CarouselFormat },
+  base: Pick<RotationMeasurement, "edicao" | "destaque" | "media_id" | "medido_em"> & { pedido: CarouselFormat; planejado: CarouselFormat | null },
   media: { permalink?: string; timestamp?: string; children?: { data?: Array<{ media_type?: string }> } },
   insights: { data?: Array<{ name?: string; values?: Array<{ value?: unknown }> }> },
 ): RotationMeasurement {
   const value = (k: string) => {
     const v = insights.data?.find((m) => m.name === k)?.values?.[0]?.value;
-    if (typeof v !== "number") throw new Error(`insights sem ${k}`);
-    return v;
+    if (typeof v === "number") return v;
+    if (REQUIRED_METRICS.includes(k)) throw new Error(`insights sem ${k}`);
+    return null;
   };
-  const { pedido, ...rest } = base;
+  const { pedido, planejado, ...rest } = base;
   const kinds = (media.children?.data ?? []).map((c) => c.media_type);
-  if (!kinds.length) throw new Error("post sem slides na resposta");
+  // Sem o tipo não dá para saber se o vídeo saiu: melhor medir de novo depois que gravar errado.
+  if (!kinds.length || kinds.some((k) => !k)) throw new Error("resposta sem o tipo de cada slide");
   return {
     ...rest,
-    formato: pedido === "animado" && !kinds.includes("VIDEO") ? "animado_parado" : pedido,
+    formato: pedido === "animado" && !kinds.includes("VIDEO") ? "animado_parado" : pedido === "atual" && planejado !== "atual" ? "atual_reserva" : pedido,
     permalink: media.permalink ?? null,
     publicado_em: media.timestamp ?? "",
-    ...(Object.fromEntries(METRICS.map((k) => [k, value(k)])) as Record<(typeof METRICS)[number], number>),
+    ...(Object.fromEntries(METRICS.map((k) => [k, value(k)])) as Pick<RotationMeasurement, (typeof METRICS)[number]>),
   };
 }
 
@@ -443,6 +492,16 @@ async function getJson(url: string, init: RequestInit, label: string): Promise<R
   // Nunca pôr a URL no erro: ela leva o token.
   if (!r.ok || !body) throw new Error(`${label}: HTTP ${r.status} ${typeof body?.error === "object" ? (body.error.message ?? "") : ""}`.trim());
   return body;
+}
+
+/** Registro ilegível de uma edição não pode derrubar a medição das outras. */
+function postsOf(ed: string) {
+  try {
+    return readSocialPublished(join(ed, "_internal/06-social-published.json")).posts;
+  } catch (e) {
+    console.warn(`[aviso] ${basename(ed)} fora da medição: ${(e as Error).message}`);
+    return [];
+  }
 }
 
 async function measure(): Promise<number> {
@@ -457,11 +516,12 @@ async function measure(): Promise<number> {
   const due = [...enumerateEditionDirs(join(ROOT, "data/editions"))]
     .filter(([ed]) => ed >= cfg.inicio)
     .flatMap(([edicao, dir]) =>
-      existsSync(join(dir, "_internal/06-social-published.json"))
-        ? readSocialPublished(join(dir, "_internal/06-social-published.json"))
-            .posts.filter((p) => p.platform === "instagram" && typeof p.carousel_format === "string" && typeof p.worker_queue_key === "string" && p.status !== "deleted")
+      // Só edição que entrou no rodízio: depois de encerrado, os posts de sempre não inflam o `atual`.
+      existsSync(join(dir, ROTATION_PLAN)) && existsSync(join(dir, "_internal/06-social-published.json"))
+        ? postsOf(dir)
+            .filter((p) => p.platform === "instagram" && typeof p.carousel_format === "string" && typeof p.worker_queue_key === "string" && p.status !== "deleted")
             .filter((p) => Date.now() - Date.parse(p.scheduled_at ?? "") >= MEASURE_AFTER_DAYS * 86_400_000 && !done.has(`${edicao}/${p.destaque}`))
-            .map((p) => ({ edicao, destaque: p.destaque, pedido: p.carousel_format as CarouselFormat, key: p.worker_queue_key as string }))
+            .map((p) => ({ edicao, destaque: p.destaque, pedido: p.carousel_format as CarouselFormat, planejado: currentItems(dir).find((i) => i.destaque === p.destaque)?.formato ?? null, key: p.worker_queue_key as string }))
         : [],
     );
   const worker = resolveSocialWorkerUrl(platformConfig()).replace(/\/$/, "");
@@ -476,7 +536,7 @@ async function measure(): Promise<number> {
       const media_id = (rec.items as Array<{ post_id?: string | null }> | undefined)?.[0]?.post_id;
       if (!media_id) throw new Error("sem o id do post no registro do envio");
       const [media, insights] = await Promise.all([graph(`${media_id}?fields=permalink,timestamp,children{media_type}`, "post"), graph(`${media_id}/insights?metric=${METRICS.join(",")}`, "insights")]);
-      const row = toMeasurement({ edicao: d.edicao, destaque: d.destaque, pedido: d.pedido, media_id, medido_em: new Date().toISOString() }, media, insights);
+      const row = toMeasurement({ edicao: d.edicao, destaque: d.destaque, pedido: d.pedido, planejado: d.planejado, media_id, medido_em: new Date().toISOString() }, media, insights);
       mkdirSync(dirname(file), { recursive: true });
       appendFileSync(file, JSON.stringify(row) + "\n");
       rows.push(row);

@@ -8,9 +8,9 @@ O Instagram alterna **animado**, **desenho** e **atual** (o carrossel de 5 slide
 
 1. Depois do "sim" do gate 4, `carrossel-rodizio.ts iniciar` grava `_internal/carrossel/plano.json` e dispara um processo por carrossel. O `carrossel-roteirista` escreve a história a partir do `03-social.md` (a newsletter pode ter o erro intencional), o `carrossel-revisor` confere as imagens (até 3 rodadas) e o script pinta e monta.
 2. O editor aprova a prévia no `/diaria-carrossel AAMMDD`, antes da Etapa 5. Sem aprovação, com falha ou sem tempo, sai o atual.
-3. `carrossel-rodizio.ts medir` coleta alcance e interações 7 dias depois do post, em `data/metrics/carrossel-rodizio.jsonl`, e compara interações por conta alcançada com faixa de 95%. Animado que saiu parado fica fora da comparação.
+3. `carrossel-rodizio.ts medir` coleta alcance e interações 7 dias depois do post, em `data/metrics/carrossel-rodizio.jsonl`, e compara interações por conta alcançada com faixa de 95%. A faixa considera a variação entre posts. Só há conclusão com 15 edições e 12 posts de cada formato. Ficam fora o animado que saiu parado e o atual que saiu no lugar de outro formato. O `iniciar` de cada edição mede sozinho, porque o id do post expira em 30 dias.
 
-O formato acompanha a notícia: inverter destaques depois do plano não troca as histórias. Consumo por edição: cerca de 35 imagens do Codex com 5 cenas em cada carrossel, mais as refeitas. A produção roda onde houver Codex logado, ffmpeg, Georgia e Python com OpenCV; numa máquina sem isso o item fica `falhou` com o motivo, e o `/diaria-carrossel` no Neo retoma.
+O formato acompanha a notícia: inverter destaques depois do plano não troca as histórias. Consumo por edição: cerca de 32 imagens do Codex com 5 cenas em cada carrossel, mais as refeitas (medido em 22 e 23/12/2026: 36 imagens gastaram de 3% a 5% da cota semanal). O tempo depende do serviço: de 1 a 7 minutos por imagem, então a produção leva de 30 minutos a 1h30. A produção roda onde houver Codex logado, ffmpeg, Georgia e Python com OpenCV; numa máquina sem isso o item fica `falhou` com o motivo, e o `/diaria-carrossel` no Neo retoma.
 
 As outras redes seguem com o carrossel atual nos três destaques.
 

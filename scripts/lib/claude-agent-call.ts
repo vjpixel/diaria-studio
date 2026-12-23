@@ -4,7 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { callClaudeCli } from "./claude-cli-subprocess.ts";
+import { callClaudeCli, ClaudeCliError } from "./claude-cli-subprocess.ts";
 import { parseAgentModelSpec, stripAgentFrontmatter } from "./prompt-regression-eval.ts";
 
 /** Primeiro objeto JSON da resposta. */
@@ -15,20 +15,25 @@ export function parseJsonReply<T>(text: string): T {
   return JSON.parse(text.slice(a, b + 1)) as T;
 }
 
+/** A chamada em si falhou (login, limite de uso, prazo): repetir com outro texto não adianta. */
+export class AgentCallError extends Error {}
+
 export interface AgentCallOptions {
   rootDir: string;
   /** Pasta em que o agente roda: as ferramentas só enxergam o que está nela. */
   cwd: string;
   tools: readonly string[];
   timeoutMs: number;
+  call?: typeof callClaudeCli;
 }
 
 export function askProjectAgent<T>(agent: string, input: string, opts: AgentCallOptions): T {
   const md = readFileSync(join(opts.rootDir, ".claude", "agents", `${agent}.md`), "utf8");
   const spec = parseAgentModelSpec(md);
   if (!spec.model) throw new Error(`${agent}.md sem model`);
-  return parseJsonReply<T>(
-    callClaudeCli(`${stripAgentFrontmatter(md).trim()}\n\n---\n\n${input}`, {
+  let reply: string;
+  try {
+    reply = (opts.call ?? callClaudeCli)(`${stripAgentFrontmatter(md).trim()}\n\n---\n\n${input}`, {
       cwd: opts.cwd,
       model: spec.model,
       effort: spec.effort,
@@ -36,6 +41,11 @@ export function askProjectAgent<T>(agent: string, input: string, opts: AgentCall
       timeoutMs: opts.timeoutMs,
       tools: opts.tools,
       strictMcpConfig: true,
-    }),
-  );
+    });
+  } catch (e) {
+    // O ClaudeCliError deixa a causa (limite de uso, login) só em stderr/stdout.
+    const cause = e instanceof ClaudeCliError && !e.timedOut ? (e.stderr || e.stdout).trim().slice(-400) : "";
+    throw new AgentCallError(`${agent}: ${cause || (e as Error).message}`);
+  }
+  return parseJsonReply<T>(reply);
 }

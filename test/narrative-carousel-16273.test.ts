@@ -15,7 +15,7 @@ import sharp from "sharp";
 import { collectSlides, parseScenes, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, staleScenes } from "../scripts/carrossel-narrativo.ts";
 import { resolveVideoPython } from "../scripts/lib/diaria/video-montage-env.ts";
 // @ts-expect-error — módulo JS sem tipos
-import { checkAspect, generateWithCodex } from "../scripts/codex-image.js";
+import { checkAspect, generateWithCodex, recoverSessionImage } from "../scripts/codex-image.js";
 import {
   buildStoryboardPrompt,
   manifestEntryProblem,
@@ -194,6 +194,20 @@ describe("#16273 produção", () => {
     n = 0;
     await retryNoImage(falha("CODEX_TIMEOUT após 600s", 1), () => {});
     assert.equal(n, 2);
+  });
+
+  it("aproveita a única imagem da sessão que o Codex não copiou; com duas, não adivinha", () => {
+    const root = mkdtempSync(join(tmpdir(), "cx-"));
+    const id = "01a2a268-c091-72c1-8096-987c7a1fbf78";
+    mkdirSync(join(root, id));
+    writeFileSync(join(root, id, "exec-1.png"), "um");
+    const out = join(root, "image.png");
+    const stdout = JSON.stringify({ type: "thread.started", thread_id: id });
+    assert.equal(recoverSessionImage(out, stdout, root), true);
+    assert.equal(readFileSync(out, "utf8"), "um");
+    writeFileSync(join(root, id, "exec-2.png"), "dois");
+    assert.equal(recoverSessionImage(out, stdout, root), false);
+    assert.equal(recoverSessionImage(out, "", root), false);
   });
 
   it("pasta temporária presa no Windows não esconde o erro real do Codex", async (t) => {

@@ -17,6 +17,8 @@ export type CarouselFormat = NarrativeFormat | "atual";
 export const ROTATION_FORMATS: readonly CarouselFormat[] = ["animado", "desenho", "atual"];
 /** Edições até o rodízio completar uma volta (3 destaques x 5 dias da semana). */
 export const FULL_ROTATION_EDITIONS = 15;
+/** Posts medidos por formato antes de concluir (80% da volta): com menos, o horário pesa na conta. */
+export const MIN_POSTS_PER_FORMAT = 12;
 /** Dias entre o post e a medição: todo post é medido com a mesma idade mínima. */
 export const MEASURE_AFTER_DAYS = 7;
 
@@ -46,18 +48,21 @@ export function rotationFor(cfg: RotationConfig, edition: string, destaques: num
 export interface RotationMeasurement {
   edicao: string;
   destaque: string;
-  /** Formato que de fato saiu. `animado_parado` = os vídeos falharam e saíram os slides parados. */
-  formato: CarouselFormat | "animado_parado";
+  /**
+   * Formato que de fato saiu. Fora da comparação: `animado_parado` (os vídeos falharam e saíram os
+   * slides parados) e `atual_reserva` (era a vez de outro formato, que não ficou pronto ou não foi aprovado).
+   */
+  formato: CarouselFormat | "animado_parado" | "atual_reserva";
   media_id: string;
   permalink: string | null;
   publicado_em: string;
   medido_em: string;
   reach: number;
-  views: number;
-  likes: number;
-  comments: number;
-  saved: number;
-  shares: number;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  saved: number | null;
+  shares: number | null;
   total_interactions: number;
 }
 
@@ -76,10 +81,25 @@ export interface FormatSummary {
 export interface RotationReport {
   resumo: FormatSummary[];
   edicoes: number;
+  /** Posts fora da comparação (`animado_parado` e `atual_reserva`). */
+  excluidos: number;
   conclusao: string;
 }
 
 const Z_95 = 1.96;
+
+/**
+ * Faixa de 95% da taxa. A notícia pesa mais que o acaso de cada pessoa, então vale
+ * a variação entre posts; Wilson só entra quando ela é menor (poucos posts, tudo zero).
+ */
+function rateInterval(rs: readonly RotationMeasurement[], reach: number, interacoes: number): FormatSummary["faixa"] {
+  const w = wilson(Math.min(interacoes, reach), reach, Z_95);
+  if (!w || rs.length < 2) return w;
+  const taxa = interacoes / reach;
+  const ss = rs.reduce((a, r) => a + (r.total_interactions - taxa * r.reach) ** 2, 0);
+  const half = (Z_95 * Math.sqrt((ss * rs.length) / (rs.length - 1))) / reach;
+  return { piso: Math.max(0, Math.min(w.piso, taxa - half)), teto: Math.max(w.teto, taxa + half) };
+}
 
 /** Compara os formatos. Só há vencedor quando a faixa dele não encosta em nenhuma outra. */
 export function summarizeRotation(rows: readonly RotationMeasurement[]): RotationReport {
@@ -95,7 +115,7 @@ export function summarizeRotation(rows: readonly RotationMeasurement[]): Rotatio
       reachPorPost: rs.length ? reach / rs.length : 0,
       interacoes,
       taxa: reach > 0 ? interacoes / reach : null,
-      faixa: wilson(Math.min(interacoes, reach), reach, Z_95),
+      faixa: rateInterval(rs, reach, interacoes),
     };
   });
   const edicoes = new Set(rows.map((r) => r.edicao)).size;
@@ -103,10 +123,12 @@ export function summarizeRotation(rows: readonly RotationMeasurement[]): Rotatio
   const others = resumo.filter((r) => r !== best);
   const clear = best.faixa !== null && others.every((o) => o.faixa !== null && best.faixa!.piso > o.faixa.teto);
   let conclusao: string;
+  const short = resumo.filter((r) => r.posts < MIN_POSTS_PER_FORMAT);
   if (edicoes < FULL_ROTATION_EDITIONS) conclusao = `cedo para concluir: ${edicoes} de ${FULL_ROTATION_EDITIONS} edições medidas`;
+  else if (short.length) conclusao = `cedo para concluir: faltam posts de ${short.map((r) => `${r.formato} (${r.posts} de ${MIN_POSTS_PER_FORMAT})`).join(" e ")}`;
   else if (clear) conclusao = `${best.formato} tem mais interações por conta alcançada, fora da margem de erro`;
   else conclusao = "sem diferença clara: as faixas se encostam, a amostra não separa os formatos";
-  return { resumo, edicoes, conclusao };
+  return { resumo, edicoes, excluidos: rows.filter((r) => !(ROTATION_FORMATS as readonly string[]).includes(r.formato)).length, conclusao };
 }
 
 const pct = (n: number) => `${(n * 100).toFixed(1).replace(".", ",")}%`;
@@ -119,6 +141,7 @@ export function formatRotationReport(rep: RotationReport): string {
           (r.taxa !== null && r.faixa ? `, ${pct(r.taxa)} por conta alcançada (faixa ${pct(r.faixa.piso)} a ${pct(r.faixa.teto)})` : "")
         : `${r.formato}: nenhum post medido`,
     ),
+    ...(rep.excluidos ? [`Fora da conta: ${rep.excluidos} posts em que não saiu o formato da vez`] : []),
     `Conclusão: ${rep.conclusao}.`,
   ].join("\n");
 }

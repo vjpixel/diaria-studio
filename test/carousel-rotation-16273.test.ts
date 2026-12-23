@@ -6,7 +6,8 @@ import { describe, it } from "node:test";
 import sharp from "sharp";
 import { buildPlan, effectiveState, parseReview, sourceText, textProblems, toMeasurement, type ItemState } from "../scripts/carrossel-rodizio.ts";
 import { composeStill } from "../scripts/carrossel-narrativo.ts";
-import { parseJsonReply } from "../scripts/lib/claude-agent-call.ts";
+import { AgentCallError, askProjectAgent, parseJsonReply } from "../scripts/lib/claude-agent-call.ts";
+import { ClaudeCliError } from "../scripts/lib/claude-cli-subprocess.ts";
 import { FULL_ROTATION_EDITIONS, readRotationConfig, rotationFor, summarizeRotation, type RotationMeasurement } from "../scripts/lib/carousel-rotation.ts";
 import { buildStillPrompt, parseNarrativeSpec, type NarrativeSpec } from "../scripts/lib/narrative-carousel.ts";
 
@@ -57,7 +58,14 @@ describe("#16273 produção automática", () => {
     assert.equal(effectiveState(st({}), now, "neo", () => true)!.etapa, "produzindo");
     assert.equal(effectiveState(st({ host: "300" }), now, "neo", () => false)!.etapa, "produzindo");
     assert.equal(effectiveState(st({ host: "300" }), now + 3 * 3600_000, "neo", () => false)!.etapa, "falhou");
+    assert.equal(effectiveState(st({}), now + 3 * 3600_000, "neo", () => true)!.etapa, "falhou"); // PID reaproveitado
     assert.equal(effectiveState(st({ etapa: "aprovado" }), now, "neo", () => false)!.etapa, "aprovado");
+  });
+  it("falha do Claude mostra a causa e não é confundida com texto recusado", () => {
+    const call = () => {
+      throw new ClaudeCliError("claude CLI falhou", { status: 1, stdout: "", stderr: "usage limit reached", command: "claude" });
+    };
+    assert.throws(() => askProjectAgent("carrossel-roteirista", "x", { rootDir: ROOT, cwd: ROOT, tools: [], timeoutMs: 1, call }), (e: Error) => e instanceof AgentCallError && /usage limit/.test(e.message));
   });
   it("lê os fatos do post e dos cards, sem hashtag nem comentário", () => {
     const md = "# Social\n\n## d1\n<!-- x -->\nTexto do post.\n\n#IA #x\n\n## d1-cards\n\nUm.\n\nDois.\n\n## d2\nOutro.\n";
@@ -97,13 +105,21 @@ describe("#16273 produção automática", () => {
 });
 
 describe("#16273 medição", () => {
+  // Formato das respostas: developers.facebook.com/docs/instagram-platform/reference/instagram-media/insights
+  // e resposta real de /{id}?fields=children{media_type} e /{id}/insights (post D2 da 261222, consultado em 23/12/2026).
   const insights = { data: ["reach", "views", "likes", "comments", "saved", "shares", "total_interactions"].map((name, i) => ({ name, values: [{ value: 10 + i }] })) };
-  const base = { edicao: "261224", destaque: "d1", media_id: "1", medido_em: "x", pedido: "animado" as const };
+  const base = { edicao: "261224", destaque: "d1", media_id: "1", medido_em: "x", pedido: "animado" as const, planejado: "animado" as const };
   it("animado que saiu parado não conta como animado; métrica ausente é erro, não zero", () => {
     assert.equal(toMeasurement(base, { children: { data: [{ media_type: "VIDEO" }] } }, insights).formato, "animado");
     assert.equal(toMeasurement(base, { children: { data: [{ media_type: "IMAGE" }] } }, insights).formato, "animado_parado");
+    const atual = { ...base, pedido: "atual" as const };
+    assert.equal(toMeasurement(atual, { children: { data: [{ media_type: "IMAGE" }] } }, insights).formato, "atual_reserva");
+    assert.equal(toMeasurement({ ...atual, planejado: "atual" }, { children: { data: [{ media_type: "IMAGE" }] } }, insights).formato, "atual");
     assert.throws(() => toMeasurement(base, { children: { data: [{ media_type: "IMAGE" }] } }, { data: [] }), /reach/);
-    assert.throws(() => toMeasurement(base, {}, insights), /slides/);
+    assert.throws(() => toMeasurement(base, {}, insights), /slide/);
+    assert.throws(() => toMeasurement(base, { children: { data: [{}] } }, insights), /slide/);
+    const semSaved = { data: insights.data.filter((m) => m.name !== "saved") };
+    assert.equal(toMeasurement(base, { children: { data: [{ media_type: "VIDEO" }] } }, semSaved).saved, null);
   });
   const rows = (n: number, rate: Record<string, number>, reach: number) =>
     Array.from({ length: n }, (_, e) => ["animado", "desenho", "atual"].map((formato) => ({ edicao: String(e), destaque: "d1", formato, reach, total_interactions: Math.round(reach * rate[formato]) }) as unknown as RotationMeasurement)).flat();
@@ -112,6 +128,11 @@ describe("#16273 medição", () => {
     assert.match(summarizeRotation(rows(5, { animado: 0.3, desenho: 0.1, atual: 0.1 }, 1000)).conclusao, /cedo/);
     assert.match(summarizeRotation(rows(15, { animado: 0.15, desenho: 0.1, atual: 0.1 }, 14)).conclusao, /sem diferença clara/);
     assert.match(summarizeRotation(rows(15, { animado: 0.3, desenho: 0.1, atual: 0.1 }, 1000)).conclusao, /^animado/);
+    // Uma notícia que explode não elege o formato: a variação entre posts alarga a faixa.
+    const viral = rows(15, { animado: 0.1, desenho: 0.1, atual: 0.1 }, 1000).map((r, i) => (i === 0 ? { ...r, reach: 9000, total_interactions: 3000 } : r));
+    assert.match(summarizeRotation(viral).conclusao, /sem diferença clara/);
+    const semAnimado = rows(15, { animado: 0.3, desenho: 0.1, atual: 0.1 }, 1000).filter((r) => r.formato !== "animado");
+    assert.match(summarizeRotation(semAnimado).conclusao, /faltam posts de animado/);
   });
 });
 
