@@ -191,13 +191,17 @@ const INGEST_MANIFESTS: Partial<Record<Platform, string>> = {
   brevo_diaria: "brevo-ingest-manifest.json",
 };
 
-/** Manifest ausente não acusa nada; ilegível conta como parcial. */
+/** Manifest ausente não acusa nada; ilegível conta como parcial. O do Kit tem
+ *  1 entry por broadcast, e uma falha que saiu da listagem nunca é retentada:
+ *  só valem as tentadas na última rodada (`fetched_at` >= `generated_at`). */
 function ingestIsPartial(dir: string | null, platform: Platform): boolean {
   const file = INGEST_MANIFESTS[platform];
   if (!dir || !file || !existsSync(join(dir, file))) return false;
   try {
     const manifest = JSON.parse(readFileSync(join(dir, file), "utf8")) as IngestManifest;
-    return manifest.entries.some((e) => e.status !== "ok");
+    return manifest.entries.some(
+      (e) => e.status !== "ok" && (platform !== "kit" || (e.fetched_at ?? "") >= manifest.generated_at),
+    );
   } catch {
     return true;
   }

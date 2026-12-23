@@ -21,6 +21,7 @@ import {
   ingestAccount,
   main,
   olderStatsWindows,
+  OUT_OF_LIST_RECHECK_MAX,
   type StatsWindow,
 } from "../scripts/diaria-subscribers-ingest-brevo.ts";
 import {
@@ -31,10 +32,17 @@ import {
   upsertSubscription,
 } from "../scripts/lib/diaria-subscribers-db.ts";
 import { appendForgetRequest } from "../scripts/lib/lgpd-forget-ledger.ts";
-import { buildSubscribersCohortData, searchSubscribersByEmail } from "../scripts/studio-ui/studio-subscribers.ts";
+import {
+  buildAcquisitionCohortData,
+  buildApoiadorCohortData,
+  buildSubscribersCohortData,
+  getIngestFreshness,
+  searchSubscribersByEmail,
+} from "../scripts/studio-ui/studio-subscribers.ts";
 import { registrosFromStore } from "../scripts/lib/metrics/acquisition-store-deps.ts";
 import { buildCacCompatibleSubscribersFromStore } from "../scripts/lib/leitor-store.ts";
 import { loadFunnelInputFromStore } from "../scripts/lib/metrics/channel-cohort-funnel-store.ts";
+import { applyOrigemOverride } from "../scripts/lib/cac.ts";
 import { SCHEDULED_TASKS } from "../scripts/lib/scheduled-tasks.ts";
 
 const NOW = new Date("2026-12-23T12:00:00.000Z");
@@ -293,8 +301,109 @@ describe("Brevo diária não é cadastro (correção da revisão)", () => {
     const funnel = loadFunnelInputFromStore(db).people.map((p) => p.enteredAt).sort();
     assert.deepEqual(funnel, ["2026-12-20T12:00:00Z", null]);
     db.close();
-    const rows = buildSubscribersCohortData(root, { now: NOW });
-    assert.equal(rows.totalSubscribers, 2);
+    const cohort = buildAcquisitionCohortData(root);
+    assert.deepEqual(cohort.rows.map((r) => [r.day, r.total]), [["2026-12-20", 1]]);
+    assert.equal(cohort.subscribersWithoutEnteredAt, 1);
+    const apoiadores = buildApoiadorCohortData(root, { apoioContacts: [], apoioEnv: { campaign: "diaria" }, now: NOW });
+    assert.deepEqual(apoiadores.rows.map((r) => r.day), ["2026-12-20"]);
+    assert.equal(apoiadores.subscribersWithoutEnteredAt, 1);
+    rmSync(root, { recursive: true, force: true });
+  });
+});
+
+describe("corte do relatório de CAC e canal por origem", () => {
+  it("só na Brevo desde 11/12 fica fora de um corte em 01/10; leitor visto antes do corte fica", () => {
+    const { root, dbPath } = makeStore();
+    const db = openDiariaSubscribersDb(dbPath);
+    const at = (enteredAt: string) => ({ status: "active", enteredAt, exitedAt: null, source: null });
+    const only = ensureSubscriber(db, "brevo_diaria", "1", "sobrebrevo@example.com", NOW.toISOString());
+    upsertSubscription(db, only, "brevo_diaria", at("2026-12-11T12:00:00Z"), NOW.toISOString());
+    const reader = ensureSubscriber(db, "kit", "2", "leitor@example.com", NOW.toISOString());
+    upsertSubscription(db, reader, "kit", at("2026-12-20T12:00:00Z"), NOW.toISOString());
+    upsertSubscription(db, reader, "brevo_diaria", at("2026-09-10T12:00:00Z"), NOW.toISOString());
+    const cut = buildCacCompatibleSubscribersFromStore(db, undefined, { eventsBeforeMs: Date.parse("2026-10-01T00:00:00Z") });
+    assert.deepEqual(cut.map((r) => r.email), ["leitor@example.com"]);
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("applyOrigemOverride não dá canal a quem está sem data de cadastro", () => {
+    const sub = { email: "a@example.com", status: "active", utm_source: "brevo_list:7", utm_medium: "", utm_campaign: "", referring_site: "" };
+    const index = new Map([["a@example.com", { utm_source: "google-ads", referring_site: "" }]]);
+    const run = (created: number) => applyOrigemOverride([{ ...sub, created }], index)[0].utm_source;
+    assert.equal(run(0), "brevo_list:7");
+    assert.equal(run(1_765_000_000), "google-ads");
+  });
+});
+
+describe("teto, commit e aviso do Kit", () => {
+  it(`reconsulta no máximo ${OUT_OF_LIST_RECHECK_MAX} por rodada, os mais antigos primeiro`, async () => {
+    const { root, dbPath } = makeStore();
+    const db = openDiariaSubscribersDb(dbPath);
+    for (let id = 1; id <= OUT_OF_LIST_RECHECK_MAX + 1; id++) {
+      const at = new Date(Date.parse("2026-11-01T00:00:00Z") + id * 60_000).toISOString();
+      const s = seed(db, id, `c${id}@example.com`, "brevo_diaria", at);
+      upsertSubscription(db, s, "brevo_diaria", { status: "fora_da_lista", enteredAt: null, exitedAt: null, source: null }, at);
+    }
+    const fetched: number[] = [];
+    await withListing([], () =>
+      ingestAccount(db, "fake", "brevo_diaria", LIST, dbPath, {
+        now: NOW,
+        deps: { fetchContact: async (_k, id) => (fetched.push(id), null) },
+      }),
+    );
+    assert.equal(OUT_OF_LIST_RECHECK_MAX, 200);
+    assert.equal(fetched.length, 200);
+    assert.ok(!fetched.includes(201));
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("commit recusado não deixa ninguém marcado como feito", async () => {
+    const { root, dir, dbPath } = makeStore();
+    openDiariaSubscribersDb(dbPath).close();
+    const orig = { fetch: globalThis.fetch, key: process.env.BREVO_DIARIA_API_KEY, exit: process.exitCode };
+    process.env.BREVO_DIARIA_API_KEY = "fake";
+    globalThis.fetch = (async (url: string) => {
+      if (String(url).includes("/lists/")) return new Response(JSON.stringify({ contacts: [{ id: 1 }] }));
+      // Outro escritor mexe no store definitivo durante a rodada.
+      const other = openDiariaSubscribersDb(dbPath);
+      seed(other, 99, "outro@example.com", "kit", NOW.toISOString());
+      other.close();
+      return new Response(JSON.stringify({ email: "a@example.com", listIds: [LIST] }));
+    }) as typeof fetch;
+    try {
+      await assert.rejects(
+        main(["--db", dbPath, "--manifest", join(dir, "brevo-ingest-manifest.json")], { loadEnv: () => {} }),
+        /mudou durante a atualização/,
+      );
+      const checkpoint = checkpointPathForAccount(dbPath, "brevo_diaria", LIST);
+      assert.deepEqual(JSON.parse(readFileSync(checkpoint, "utf8")).doneIds, []);
+    } finally {
+      globalThis.fetch = orig.fetch;
+      process.exitCode = orig.exit;
+      if (orig.key === undefined) delete process.env.BREVO_DIARIA_API_KEY;
+      else process.env.BREVO_DIARIA_API_KEY = orig.key;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("falha antiga do Kit que saiu da listagem não deixa o aviso para sempre", () => {
+    const { root, dir, dbPath } = makeStore();
+    const db = openDiariaSubscribersDb(dbPath);
+    const kit = (fetchedAt: string) => {
+      writeFileSync(
+        join(dir, "kit-ingest-manifest.json"),
+        JSON.stringify({
+          generated_at: "2026-12-23T07:25:00.000Z",
+          entries: [{ id: "1", status: "partial", fetched_at: fetchedAt }],
+        }),
+      );
+      return getIngestFreshness(db, NOW, dir).find((i) => i.platform === "kit")!.partial;
+    };
+    assert.equal(kit("2026-10-01T00:00:00.000Z"), false);
+    assert.equal(kit("2026-12-23T07:26:00.000Z"), true);
+    db.close();
     rmSync(root, { recursive: true, force: true });
   });
 });
@@ -411,6 +520,7 @@ describe("checkpoint, falha persistente e parcial", () => {
     assert.deepEqual(entry.failures["2"], { since, runs: 3 });
     assert.ok(entry.covered_until > since);
     assert.equal(calls.filter((c) => c.startsWith("/v3/contacts/1?")).length, 0, "quem deu certo não repede janela antiga");
+    assert.ok(calls.some((c) => c.startsWith("/v3/contacts/2?startDate=2026-09-04")), "quem falhou busca desde o próprio since");
     const db = openDiariaSubscribersDb(dbPath);
     seed(db, 9, "z@example.com", "brevo_diaria", NOW.toISOString());
     db.close();
