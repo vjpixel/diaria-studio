@@ -100,7 +100,7 @@ function hasGlyph(text: string): boolean {
  */
 const NUMBER_CLOSERS = String.raw`(?:<\/[a-z][^<>]*>|[*_])*`;
 /** Número com moeda/sinal opcional: `18%`, `US$ 10`, `R$ 5`, `-3`. */
-const SIGNED_NUMBER = String.raw`(?:R\$|US\$|\$|[-+−])?[ \t]*\d`;
+const SIGNED_NUMBER = String.raw`(?:(?:R\$|US\$|\$|[-+−])[ \t]*)?\d`;
 /**
  * Alvo numérico logo após a seta (#9731, restrito no #9735):
  *  - link markdown cujo rótulo é SÓ número: `[18%](u)`, `[R$ 5](u)`, `[-3](u)`;
@@ -116,7 +116,7 @@ const NUMERIC_ARROW_TARGET =
   String.raw`|(?:<(?!a\b)[a-z][^<>]*>)*[ \t]*${SIGNED_NUMBER})`;
 /** `normalizeNumericArrows`: número (com fechamentos) + seta + alvo numérico. */
 const NUMERIC_TRANSITION_RE = (): RegExp =>
-  new RegExp(String.raw`(\d%?${NUMBER_CLOSERS})[ \t]*→[ \t]*(?=${NUMERIC_ARROW_TARGET})`, "gi");
+  new RegExp(String.raw`(\d%?${NUMBER_CLOSERS})[ \t]*→[ \t]*(?![ \t])(?=${NUMERIC_ARROW_TARGET})`, "gi");
 
 /**
  * Transição numérica (número dos dois lados, tags inline permitidas no
@@ -249,7 +249,7 @@ export function stripCtaArrows(text: string): string {
       // verdade, número dos DOIS lados (`5,4% → [18%](u)`, ver
       // normalizeNumericArrows). #9731: antes bastava o texto anterior terminar
       // em dígito (`Leia as 3 → [dicas](u)`) pra seta passar crua ao leitor.
-      .replace(new RegExp(`(?<![ \\t])(?:${NOT_AFTER_NUMBER}|(?![ \\t]+→[ \\t]+${NUMERIC_ARROW_TARGET}))[ \\t]+→[ \\t]+(?=<a[\\s>]|\\[)`, "gi"), ": ")
+      .replace(new RegExp(`(?<![ \\t])(?:${NOT_AFTER_NUMBER}|(?![ \\t]+→[ \\t]+(?![ \\t])${NUMERIC_ARROW_TARGET}))[ \\t]+→[ \\t]+(?=<a[\\s>]|\\[)`, "gi"), ": ")
   );
 }
 

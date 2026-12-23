@@ -19,7 +19,12 @@ const VERSION_CONTEXT = 64;
 
 /** Pure: o trecho que termina em `index` marca o que vem a seguir como versão. */
 export function isVersionAt(text: string, index: number): boolean {
-  return VERSION_BEFORE.test(text.slice(Math.max(0, index - VERSION_CONTEXT), index));
+  const start = Math.max(0, index - VERSION_CONTEXT);
+  let window = text.slice(start, index);
+  // Corte no meio de uma palavra: sem a letra anterior, o fim de `srv` passaria
+  // por `v ` e o IP ficaria sem máscara. A palavra partida é descartada.
+  if (start > 0 && /\w/.test(text[start - 1])) window = window.replace(/^\w+/, "");
+  return VERSION_BEFORE.test(window);
 }
 
 const IPV6_CANDIDATE = /(?<![\p{L}\p{N}_.])[0-9A-Fa-f]*:[0-9A-Fa-f]*:[0-9A-Fa-f:.]*/gu;

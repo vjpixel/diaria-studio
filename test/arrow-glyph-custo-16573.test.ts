@@ -34,6 +34,20 @@ describe("setas: custo linear (#16573)", () => {
     assertLinear(normalizeArrowsForSite, '<a rel="next" ', 2_500);
   });
 
+  it("cresce sem explodir com espaços depois da seta", () => {
+    const time = (espacos: number): number => {
+      const texto = `1→${" ".repeat(espacos)}x e a →${" ".repeat(espacos)}x`;
+      const inicio = performance.now();
+      stripCtaArrows(texto);
+      normalizeArrowsForSite(texto);
+      return performance.now() - inicio;
+    };
+    // cúbico daria ~512x para 8x a entrada
+    const base = Math.max(time(250), 20);
+    const grande = time(2_000);
+    assert.ok(grande < 30 * base, `${base.toFixed(0)}ms -> ${grande.toFixed(0)}ms`);
+  });
+
   it("tags bem formadas e espaços seguem tratados como antes", () => {
     assert.equal(stripCtaArrows('<p class="x">→ <a href="/u">Ver  →</a></p>'), '<p class="x"><a href="/u">Ver</a></p>');
     assert.equal(stripCtaArrows("Veja o ranking   →   [aqui](u)"), "Veja o ranking: [aqui](u)");
