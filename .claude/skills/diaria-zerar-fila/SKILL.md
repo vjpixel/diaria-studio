@@ -271,7 +271,7 @@ PR de outro repo (ex: vjpixel/diaria-design): o lock é POR REPO (#10618) — `-
 
 ## Passo 0 — antes de qualquer coisa
 
-1. `npx tsx scripts/sync-code.ts` — a rodada não pode começar com código defasado.
+1. `npx tsx scripts/sync-code.ts` — a rodada não pode começar com código defasado. (Bash tool: `timeout: 570000`; no Neo o script também instala dependências, #16251.)
 2. **Registrar posse da janela** — `register --kind develop`, e anunciar às sessões vivas (ver "Posse da janela"). Sem isso você não mergeia, e o contrato desta skill não se cumpre.
 3. `npx tsx scripts/fetch-open-issues-for-triage.ts` — o snapshot de partida, já com `execTrack` por issue. **Nunca fixar números de issue nesta skill**: eles envelhecem em horas e viram desinformação (mesmo erro que o #6928 corrigiu na cadência do contínuo, registrada errada duas vezes).
 4. `npx tsx scripts/lib/session-registry.ts list-active` — quem mais está trabalhando, e o que já reivindicou. Se `is-claimed` disser que o `300` pegou, pular e seguir.

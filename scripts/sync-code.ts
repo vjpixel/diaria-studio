@@ -67,7 +67,8 @@
 
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defaultSpawn, describeFfRefusal, syncCode } from "./lib/git-sync.ts";
+import { isMainModule } from "./lib/cli-args.ts";
+import { defaultSpawn, describeFfRefusal, syncCode, type GitSyncResult } from "./lib/git-sync.ts";
 import { installDependenciesIfStale } from "./lib/sync-code-install.ts";
 import {
   assessAutostashPileup,
@@ -87,174 +88,197 @@ import { assessCodeFreshness, formatCodeFreshnessBanner } from "./lib/sync-code-
  */
 const STALE_AUTOSTASH_ALARM_THRESHOLD = 3;
 
-const result = syncCode();
+export interface SyncCodeCliDeps {
+  sync?: () => GitSyncResult;
+  install?: typeof installDependenciesIfStale;
+}
 
-// #9887: só com o alarme armado, distingue pileup CRESCENDO (esta rodada
-// criou/preservou um autostash, ou há um recente) de RESÍDUO HISTÓRICO (pilha
-// parada desde antes dos fixes #8991/#9107, só falta limpeza manual). 1 spawn
-// extra (`git stash list --format`), fora do lock do sync — leitura pura.
-const autostashPileup: AutostashPileupAssessment | null =
-  result.stale_autostash_count >= STALE_AUTOSTASH_ALARM_THRESHOLD
-    ? assessAutostashPileup(listAutostashDates(defaultSpawn), {
-        now: new Date(),
-        createdThisRun: result.preserved_stash !== null,
-      })
-    : null;
+/** Exportada para o teste da ligação (#16418) rodar sem git nem npm. */
+export function main(deps: SyncCodeCliDeps = {}): void {
+  const sync = deps.sync ?? syncCode;
+  const install = deps.install ?? installDependenciesIfStale;
 
-// #9925: veredito único "a edição vai rodar com o código atual?" — vai no JSON
-// (`code_freshness`) e decide o banner de código defasado/não verificado.
-const codeFreshness = assessCodeFreshness(result);
+  const result = sync();
 
-// #16251: fora dos outcomes em que nada foi sincronizado por este processo
-// (worktree recusado, ou outro sync em curso, que fará a própria conferência).
-const dependencies =
-  result.outcome === "worktree_refused" || result.outcome === "sync_in_progress"
-    ? null
-    : installDependenciesIfStale(resolve(dirname(fileURLToPath(import.meta.url)), ".."), {
-        elapsedMs: process.uptime() * 1000,
+  // #9887: só com o alarme armado, distingue pileup CRESCENDO (esta rodada
+  // criou/preservou um autostash, ou há um recente) de RESÍDUO HISTÓRICO (pilha
+  // parada desde antes dos fixes #8991/#9107, só falta limpeza manual). 1 spawn
+  // extra (`git stash list --format`), fora do lock do sync — leitura pura.
+  const autostashPileup: AutostashPileupAssessment | null =
+    result.stale_autostash_count >= STALE_AUTOSTASH_ALARM_THRESHOLD
+      ? assessAutostashPileup(listAutostashDates(defaultSpawn), {
+          now: new Date(),
+          createdThisRun: result.preserved_stash !== null,
+        })
+      : null;
+
+  // #9925: veredito único "a edição vai rodar com o código atual?" — vai no JSON
+  // (`code_freshness`) e decide o banner de código defasado/não verificado.
+  const codeFreshness = assessCodeFreshness(result);
+
+  // #16251: fora dos outcomes em que nada foi sincronizado por este processo
+  // (worktree recusado, ou outro sync em curso, que fará a própria conferência).
+  const dependencies =
+    result.outcome === "worktree_refused" || result.outcome === "sync_in_progress"
+      ? null
+      : install(resolve(dirname(fileURLToPath(import.meta.url)), ".."), {
+          elapsedMs: process.uptime() * 1000,
+        });
+  if (dependencies?.status === "failed") {
+    result.warnings.push(
+      `[sync-code] WARN (#16251): dependências não instaladas — ${dependencies.detail}. ` +
+        `A edição segue; rode 'npm install' no checkout principal.`,
+    );
+  }
+  // #16418: o lock só é consultado com o `node_modules` defasado; processo morto
+  // no meio da instalação o deixa preso até `LOCK_STALE_MS`, e o skip era calado.
+  if (dependencies?.blockedByLock) {
+    result.warnings.push(
+      `[sync-code] WARN (#16418): dependências não instaladas — ${dependencies.detail}. ` +
+        `A edição segue. Se não houver 'npm install' rodando, o lock sobrou de uma instalação interrompida: ` +
+        `apague esse diretório e rode o sync de novo.`,
+    );
+  }
+
+  // Sempre imprime JSON do resultado para o orchestrator logar
+  console.log(
+    JSON.stringify(
+      { ...result, code_freshness: codeFreshness, ...(dependencies ? { dependencies } : {}), ...(autostashPileup ? { autostash_pileup: autostashPileup } : {}) },
+      null,
+      2,
+    ),
+  );
+
+  // #8690: marker por edição (fail-soft — falha de escrita só avisa).
+  const editionDirIdx = process.argv.indexOf("--edition-dir");
+  const editionDir = editionDirIdx !== -1 ? process.argv[editionDirIdx + 1] : undefined;
+  if (editionDir) {
+    try {
+      writeSyncCodeMarker(editionDir, {
+        ran_at: new Date().toISOString(),
+        outcome: result.outcome,
+        commits_behind: result.commits_behind,
+        up_to_date: result.up_to_date,
       });
-if (dependencies?.status === "failed") {
-  result.warnings.push(
-    `[sync-code] WARN (#16251): dependências não instaladas — ${dependencies.detail}. ` +
-      `A edição segue; rode 'npm install' no checkout principal.`,
-  );
-}
+    } catch (e) {
+      process.stderr.write(`aviso (#8690): falha ao gravar marker de sync-code em ${editionDir}: ${(e as Error).message}\n`);
+    }
+  }
 
-// Sempre imprime JSON do resultado para o orchestrator logar
-console.log(
-  JSON.stringify(
-    { ...result, code_freshness: codeFreshness, ...(dependencies ? { dependencies } : {}), ...(autostashPileup ? { autostash_pileup: autostashPileup } : {}) },
-    null,
-    2,
-  ),
-);
+  // Warnings humanos no stderr (sem duplicar o JSON)
+  if (result.warnings.length > 0) {
+    for (const w of result.warnings) {
+      process.stderr.write(w + "\n");
+    }
+  }
 
-// #8690: marker por edição (fail-soft — falha de escrita só avisa).
-const editionDirIdx = process.argv.indexOf("--edition-dir");
-const editionDir = editionDirIdx !== -1 ? process.argv[editionDirIdx + 1] : undefined;
-if (editionDir) {
-  try {
-    writeSyncCodeMarker(editionDir, {
-      ran_at: new Date().toISOString(),
-      outcome: result.outcome,
-      commits_behind: result.commits_behind,
-      up_to_date: result.up_to_date,
-    });
-  } catch (e) {
-    process.stderr.write(`aviso (#8690): falha ao gravar marker de sync-code em ${editionDir}: ${(e as Error).message}\n`);
+  // #6090: banner de código defasado — NÃO bloqueia (fail-soft preservado),
+  // só para de ser invisível. #9925: também quando a defasagem NÃO pôde ser
+  // confirmada (fetch falhou/expirou, lock, medição -1) — antes só saía com
+  // `commits_behind > 0`, e o "não sei" passava calado.
+  const freshnessBanner = formatCodeFreshnessBanner(codeFreshness, result);
+  if (freshnessBanner) {
+    process.stderr.write(freshnessBanner);
+  }
+
+  // #8719 (24/09/2026): o banner de "conflito de stash pop deixado no disco"
+  // (#6668, outcome "stash_pop_conflict") foi removido — este script nunca
+  // mais chama `git stash pop` automático, então esse outcome não existe mais
+  // (ver scripts/lib/git-sync.ts). O banner "STASH PRESERVADO" logo abaixo
+  // (`result.preserved_stash`) cobre o caso atual: qualquer stash que este
+  // sync cria fica preservado e sinalizado, nunca despopado sozinho.
+
+  // #6800: banner mais forte ainda — este outcome é um ESTADO ABSORVENTE, não
+  // um warning transitório. Sem intervenção manual, TODA chamada futura de
+  // sync-code.ts bate no mesmo muro (git stash recusa rodar com caminhos
+  // unmerged) — o checkout fica defasado indefinidamente, silenciosamente,
+  // até alguém notar (reproduzido ao vivo: 14 commits de atraso, #6800).
+  if (result.outcome === "preexisting_unmerged_state") {
+    process.stderr.write(
+      `\n🧟 ESTADO ABSORVENTE — sync vai continuar falhando pra sempre sem intervenção manual.\n` +
+        `   Caminho(s) já em UU/AA/etc no índice (sobra de um stash pop conflitante de uma\n` +
+        `   rodada ANTERIOR, não desta — ou um merge/rebase manual em curso nesta checkout\n` +
+        `   compartilhada) — git checkout/git stash recusam rodar nesse estado, então NENHUMA\n` +
+        `   chamada futura deste script se recupera sozinha.\n` +
+        `   Resolva: git status --porcelain | grep -E '^(DD|AU|UD|UA|DU|AA|UU)' pra listar,\n` +
+        `   depois git checkout HEAD -- <arquivo> (descarta o lado local, fica com upstream)\n` +
+        `   ou resolva os marcadores manualmente + git add <arquivo>.\n` +
+        `   Confira git stash list e git status antes de qualquer ação destrutiva — pode haver\n` +
+        `   conteúdo genuinamente não-mergeado (merge/rebase em progresso) preservado ali.\n\n`,
+    );
+  }
+
+  // #7740: banner — um stash deste sync ficou preservado sem ser despopado
+  // automaticamente. Cobre os outcomes que os banners #6800 acima NÃO cobrem
+  // (#8719: `synced_stash_preserved`, `ff_failed` com stash criado,
+  // `stash_partial_failure_unrecovered`) — o vazamento que a #7740 descreve
+  // era exatamente este: o stash ficava pra trás sem nenhum sinal legível
+  // apontando de volta pra ele. O stash em si já é identificável
+  // em `git stash list` pela mensagem (ver `GIT_SYNC_STASH_MESSAGE`, gravada no
+  // próprio stash desde este fix) — o banner só garante que o operador VEJA
+  // isso agora, não precise descobrir via análise forense depois (como a #7740
+  // precisou fazer pros 248 acumulados).
+  if (result.preserved_stash) {
+    process.stderr.write(
+      `\n📦 STASH PRESERVADO (não recuperado) — outcome '${result.outcome}'.\n` +
+        `   ref: ${result.preserved_stash.ref ?? "(não capturado)"} | mensagem identificável: ` +
+        `'${result.preserved_stash.message}'.\n` +
+        `   Localizar: git stash list | grep -F '${result.preserved_stash.message}'\n` +
+        // #7740: com `ref` capturado, `git stash show -p <sha>` funciona direto.
+        // SEM ele, NÃO sugerir `git stash show -p '<mensagem>'`: git resolve
+        // revisão, não mensagem, e o comando falha com "is not a valid
+        // reference" (verificado ao vivo no review da PR #7791 — a 1ª versão
+        // deste banner afirmava o contrário e estava errada). O caminho que
+        // funciona é achar o índice pela mensagem e usar o `stash@{N}`.
+        `   Resolver: ${
+          result.preserved_stash.ref
+            ? `git stash show -p ${result.preserved_stash.ref}`
+            : `ache o índice com o 'git stash list' acima e rode git stash show -p 'stash@{N}'`
+        } ; git status ; git diff — NÃO 'git stash drop' até revisar.\n\n`,
+    );
+  }
+
+  // #9276: config da edição editada localmente — sync pulado pra não stashá-la.
+  if (result.outcome === "protected_config_dirty") {
+    process.stderr.write(
+      `\n🛑 SYNC PULADO — config local editada (${result.dirty_config?.join(", ") ?? "config"}).\n` +
+        `   O ff-only recusou e stashar tiraria a config de que esta edição depende (#9276).\n` +
+        `   Config e HEAD intocados; o código segue defasado de origin/master.\n` +
+        // #9690: o motivo da recusa decide a ação — a config pode nem ser a colisão.
+        (result.ff_refusal ? `   Motivo da recusa (#9690): ${describeFfRefusal(result.ff_refusal)}.\n` : "") +
+        `   Commite/abra PR da config (ou descarte-a) — ou resolva o arquivo que colide — e rode o sync de novo.\n\n`,
+    );
+  }
+
+  // #7336: banner — sync foi recusado por rodar dentro de um worktree de
+  // agente. Ainda fail-soft (exit 0 abaixo, inalterado) — o chamador que
+  // invocou este script de dentro de um worktree provavelmente tem um bug de
+  // cwd (ex: outra sessão usando o worktree isolado de um agente como cwd),
+  // não este script.
+  if (result.outcome === "worktree_refused") {
+    process.stderr.write(
+      `\n🚧 SYNC RECUSADO — rodando dentro de um worktree de agente (.claude/worktrees/**), não o\n` +
+        `   checkout principal. Nenhum comando git foi executado (#7336) — sync de código só faz\n` +
+        `   sentido no checkout compartilhado. Se isto rodou por engano a partir do worktree de\n` +
+        `   OUTRA sessão, é um bug de cwd em quem chamou este script, não deste.\n\n`,
+    );
+  }
+
+  // #8719: banner de PILEUP — vários autostashes deste módulo acumulados em
+  // `git stash list` ao longo de várias rodadas (não só esta). Fail-soft
+  // (exit 0 abaixo, inalterado) — este script só torna o pileup visível, não
+  // decide o que fazer com os stashes acumulados nem investiga a causa raiz
+  // (fora de escopo por decisão explícita da própria issue #8719).
+  // #9887: o texto (ativo × histórico) vem de `formatAutostashPileupBanner`.
+  if (autostashPileup) {
+    process.stderr.write(
+      formatAutostashPileupBanner(result.stale_autostash_count, STALE_AUTOSTASH_ALARM_THRESHOLD, autostashPileup),
+    );
   }
 }
 
-// Warnings humanos no stderr (sem duplicar o JSON)
-if (result.warnings.length > 0) {
-  for (const w of result.warnings) {
-    process.stderr.write(w + "\n");
-  }
+if (isMainModule(import.meta.url)) {
+  main();
+  // Sempre exit 0 — fail-soft (#2686: falha de sync nunca bloqueia a edição)
+  process.exit(0);
 }
-
-// #6090: banner de código defasado — NÃO bloqueia (fail-soft preservado),
-// só para de ser invisível. #9925: também quando a defasagem NÃO pôde ser
-// confirmada (fetch falhou/expirou, lock, medição -1) — antes só saía com
-// `commits_behind > 0`, e o "não sei" passava calado.
-const freshnessBanner = formatCodeFreshnessBanner(codeFreshness, result);
-if (freshnessBanner) {
-  process.stderr.write(freshnessBanner);
-}
-
-// #8719 (24/09/2026): o banner de "conflito de stash pop deixado no disco"
-// (#6668, outcome "stash_pop_conflict") foi removido — este script nunca
-// mais chama `git stash pop` automático, então esse outcome não existe mais
-// (ver scripts/lib/git-sync.ts). O banner "STASH PRESERVADO" logo abaixo
-// (`result.preserved_stash`) cobre o caso atual: qualquer stash que este
-// sync cria fica preservado e sinalizado, nunca despopado sozinho.
-
-// #6800: banner mais forte ainda — este outcome é um ESTADO ABSORVENTE, não
-// um warning transitório. Sem intervenção manual, TODA chamada futura de
-// sync-code.ts bate no mesmo muro (git stash recusa rodar com caminhos
-// unmerged) — o checkout fica defasado indefinidamente, silenciosamente,
-// até alguém notar (reproduzido ao vivo: 14 commits de atraso, #6800).
-if (result.outcome === "preexisting_unmerged_state") {
-  process.stderr.write(
-    `\n🧟 ESTADO ABSORVENTE — sync vai continuar falhando pra sempre sem intervenção manual.\n` +
-      `   Caminho(s) já em UU/AA/etc no índice (sobra de um stash pop conflitante de uma\n` +
-      `   rodada ANTERIOR, não desta — ou um merge/rebase manual em curso nesta checkout\n` +
-      `   compartilhada) — git checkout/git stash recusam rodar nesse estado, então NENHUMA\n` +
-      `   chamada futura deste script se recupera sozinha.\n` +
-      `   Resolva: git status --porcelain | grep -E '^(DD|AU|UD|UA|DU|AA|UU)' pra listar,\n` +
-      `   depois git checkout HEAD -- <arquivo> (descarta o lado local, fica com upstream)\n` +
-      `   ou resolva os marcadores manualmente + git add <arquivo>.\n` +
-      `   Confira git stash list e git status antes de qualquer ação destrutiva — pode haver\n` +
-      `   conteúdo genuinamente não-mergeado (merge/rebase em progresso) preservado ali.\n\n`,
-  );
-}
-
-// #7740: banner — um stash deste sync ficou preservado sem ser despopado
-// automaticamente. Cobre os outcomes que os banners #6800 acima NÃO cobrem
-// (#8719: `synced_stash_preserved`, `ff_failed` com stash criado,
-// `stash_partial_failure_unrecovered`) — o vazamento que a #7740 descreve
-// era exatamente este: o stash ficava pra trás sem nenhum sinal legível
-// apontando de volta pra ele. O stash em si já é identificável
-// em `git stash list` pela mensagem (ver `GIT_SYNC_STASH_MESSAGE`, gravada no
-// próprio stash desde este fix) — o banner só garante que o operador VEJA
-// isso agora, não precise descobrir via análise forense depois (como a #7740
-// precisou fazer pros 248 acumulados).
-if (result.preserved_stash) {
-  process.stderr.write(
-    `\n📦 STASH PRESERVADO (não recuperado) — outcome '${result.outcome}'.\n` +
-      `   ref: ${result.preserved_stash.ref ?? "(não capturado)"} | mensagem identificável: ` +
-      `'${result.preserved_stash.message}'.\n` +
-      `   Localizar: git stash list | grep -F '${result.preserved_stash.message}'\n` +
-      // #7740: com `ref` capturado, `git stash show -p <sha>` funciona direto.
-      // SEM ele, NÃO sugerir `git stash show -p '<mensagem>'`: git resolve
-      // revisão, não mensagem, e o comando falha com "is not a valid
-      // reference" (verificado ao vivo no review da PR #7791 — a 1ª versão
-      // deste banner afirmava o contrário e estava errada). O caminho que
-      // funciona é achar o índice pela mensagem e usar o `stash@{N}`.
-      `   Resolver: ${
-        result.preserved_stash.ref
-          ? `git stash show -p ${result.preserved_stash.ref}`
-          : `ache o índice com o 'git stash list' acima e rode git stash show -p 'stash@{N}'`
-      } ; git status ; git diff — NÃO 'git stash drop' até revisar.\n\n`,
-  );
-}
-
-// #9276: config da edição editada localmente — sync pulado pra não stashá-la.
-if (result.outcome === "protected_config_dirty") {
-  process.stderr.write(
-    `\n🛑 SYNC PULADO — config local editada (${result.dirty_config?.join(", ") ?? "config"}).\n` +
-      `   O ff-only recusou e stashar tiraria a config de que esta edição depende (#9276).\n` +
-      `   Config e HEAD intocados; o código segue defasado de origin/master.\n` +
-      // #9690: o motivo da recusa decide a ação — a config pode nem ser a colisão.
-      (result.ff_refusal ? `   Motivo da recusa (#9690): ${describeFfRefusal(result.ff_refusal)}.\n` : "") +
-      `   Commite/abra PR da config (ou descarte-a) — ou resolva o arquivo que colide — e rode o sync de novo.\n\n`,
-  );
-}
-
-// #7336: banner — sync foi recusado por rodar dentro de um worktree de
-// agente. Ainda fail-soft (exit 0 abaixo, inalterado) — o chamador que
-// invocou este script de dentro de um worktree provavelmente tem um bug de
-// cwd (ex: outra sessão usando o worktree isolado de um agente como cwd),
-// não este script.
-if (result.outcome === "worktree_refused") {
-  process.stderr.write(
-    `\n🚧 SYNC RECUSADO — rodando dentro de um worktree de agente (.claude/worktrees/**), não o\n` +
-      `   checkout principal. Nenhum comando git foi executado (#7336) — sync de código só faz\n` +
-      `   sentido no checkout compartilhado. Se isto rodou por engano a partir do worktree de\n` +
-      `   OUTRA sessão, é um bug de cwd em quem chamou este script, não deste.\n\n`,
-  );
-}
-
-// #8719: banner de PILEUP — vários autostashes deste módulo acumulados em
-// `git stash list` ao longo de várias rodadas (não só esta). Fail-soft
-// (exit 0 abaixo, inalterado) — este script só torna o pileup visível, não
-// decide o que fazer com os stashes acumulados nem investiga a causa raiz
-// (fora de escopo por decisão explícita da própria issue #8719).
-// #9887: o texto (ativo × histórico) vem de `formatAutostashPileupBanner`.
-if (autostashPileup) {
-  process.stderr.write(
-    formatAutostashPileupBanner(result.stale_autostash_count, STALE_AUTOSTASH_ALARM_THRESHOLD, autostashPileup),
-  );
-}
-
-// Sempre exit 0 — fail-soft (#2686: falha de sync nunca bloqueia a edição)
-process.exit(0);
