@@ -24,6 +24,7 @@ on:
       - 'scripts/lib/shared/identity-request.ts'
       - 'scripts/lib/shared/redact-pii.ts'
       - 'scripts/lib/shared/security-headers.ts'
+      - 'scripts/lib/shared/draft-auth.ts'
   workflow_dispatch:
 
 concurrency:

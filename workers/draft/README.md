@@ -2,7 +2,7 @@
 
 Worker dedicado pra hospedar HTML preview da newsletter diar.ia.br.
 
-URL: `https://draft.diaria.workers.dev/{edition}`
+URL: `https://draft.diaria.workers.dev/{edition}-{32 hex}` (#16387; URLs antigas, de sufixo curto, seguem servidas até o TTL)
 
 ## Por que existe
 
@@ -10,8 +10,8 @@ Separação de responsabilidade — o Worker `poll` (`https://poll.diaria.worker
 
 ## Rotas
 
-- `GET /{key}` → retorna HTML armazenado no KV
-- `PUT /{key}` → grava HTML (auth via HMAC ADMIN_SECRET, TTL 90d — #1782)
+- `GET /{key}` → retorna HTML armazenado no KV (`noindex`, `no-referrer`, sem CORS: só por navegação)
+- `PUT /{key}` → grava HTML (TTL 90d — #1782). Auth HMAC com ADMIN_SECRET sobre chave, hash do corpo e horário, janela de 5 minutos (`scripts/lib/shared/draft-auth.ts`, #16387). A assinatura antiga (só a chave) vale até 23/01/2027
 - `OPTIONS /{key}` → preflight CORS
 
 ## Deploy (one-time setup)

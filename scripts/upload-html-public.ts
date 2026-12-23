@@ -23,13 +23,14 @@
  *   [--editions-dir <path>]  # override do editions root — só para testes (#3491)
  *
  * Env:
- *   ADMIN_SECRET ou POLL_ADMIN_SECRET — HMAC pra autenticar o PUT
+ *   ADMIN_SECRET ou POLL_ADMIN_SECRET — HMAC pra autenticar o PUT e derivar o
+ *   sufixo da URL (#16387: assinatura em `lib/shared/draft-auth.ts`)
  *   DRAFT_WORKER_URL (default: https://draft.diaria.workers.dev)
  *
  * Output stdout (JSON):
  *   {
  *     "edition": "260514",
- *     "url": "https://draft.diaria.workers.dev/260514",
+ *     "url": "https://draft.diaria.workers.dev/260514-{32 hex}",
  *     "bytes": 28341,
  *     "ttl_seconds": 7776000
  *   }
@@ -47,14 +48,36 @@ import { runCli } from "./lib/cli-exit.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { mtimeMs } from "./lib/mtime.ts"; // #2048 item 10: helper compartilhado (catch→null)
 import { resolveEditionDir } from "./lib/find-current-edition.ts"; // #3491: layout flat+nested
+import {
+  DRAFT_AUTH_VERSION_HEADER,
+  DRAFT_TIMESTAMP_HEADER,
+  draftPutMessage,
+} from "./lib/shared/draft-auth.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DRAFT_WORKER_URL =
   process.env.DRAFT_WORKER_URL ?? "https://draft.diaria.workers.dev";
 
-/** HMAC(ADMIN_SECRET, "html:{key}") — Worker valida com hmacVerify mesmo input. */
+/**
+ * Assinatura ANTIGA, HMAC("html:{key}"). Só sai quando o Worker no ar ainda é o
+ * anterior ao #16387 (ver `uploadHtml`).
+ */
 export function htmlPutSig(secret: string, key: string): string {
   return createHmac("sha256", secret).update(`html:${key}`).digest("hex");
+}
+
+/** Assinatura do PUT (#16387): chave, hash do corpo e horário (epoch s). */
+export function htmlPutSigV2(secret: string, key: string, body: string, timestamp: string): string {
+  const bodyHash = createHash("sha256").update(body, "utf8").digest("hex");
+  return createHmac("sha256", secret).update(draftPutMessage(key, bodyHash, timestamp)).digest("hex");
+}
+
+/**
+ * Sufixo de 128 bits da URL (#16387). HMAC e não hash puro: não se deriva a URL
+ * a partir de um palpite do conteúdo, e o mesmo conteúdo segue na mesma URL.
+ */
+export function draftUrlSuffix(secret: string, edition: string, html: string): string {
+  return createHmac("sha256", secret).update(`draft-url:v1\n${edition}\n${html}`).digest("hex").slice(0, 32);
 }
 
 export interface UploadHtmlResult {
@@ -287,6 +310,8 @@ export async function uploadHtml(args: {
   workerUrl?: string;
   dryRun?: boolean;
   fetchImpl?: typeof fetch;
+  /** Relógio em ms (teste). */
+  now?: () => number;
   /**
    * #1914: por padrão envolve o HTML em `wrapForPreview` (a daily sobe um
    * FRAGMENTO de body). A mensal já gera um documento HTML completo
@@ -308,8 +333,8 @@ export async function uploadHtml(args: {
 
   // #1494: content-hash versioning — each different content gets a unique URL.
   // Eliminates browser/edge cache issues when re-uploading updated HTML.
-  const contentHash = createHash("md5").update(html).digest("hex").slice(0, 6);
-  const versionedEdition = `${args.edition}-${contentHash}`;
+  // #16387: o sufixo também torna a URL não adivinhável.
+  const versionedEdition = `${args.edition}-${draftUrlSuffix(args.secret, args.edition, html)}`;
   const url = buildDraftUrl(workerUrl, versionedEdition);
 
   // #1277: fail-loud se HTML ainda tem placeholders {{IMG:...}} não-substituídas.
@@ -356,16 +381,29 @@ export async function uploadHtml(args: {
     };
   }
 
-  const sig = htmlPutSig(args.secret, versionedEdition);
   const fetchFn = args.fetchImpl ?? fetch;
-  const res = await fetchFn(url, {
-    method: "PUT",
-    headers: {
-      Authorization: `Bearer ${sig}`,
-      "Content-Type": "text/html; charset=utf-8",
-    },
-    body: html,
+  const put = (sig: string, extra: Record<string, string> = {}) =>
+    fetchFn(url, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${sig}`,
+        "Content-Type": "text/html; charset=utf-8",
+        ...extra,
+      },
+      body: html,
+    });
+  const timestamp = String(Math.round((args.now ?? Date.now)() / 1000));
+  let res = await put(htmlPutSigV2(args.secret, versionedEdition, html, timestamp), {
+    [DRAFT_TIMESTAMP_HEADER]: timestamp,
   });
+  // #16387: recusa sem o header de versão = Worker ainda no formato antigo
+  // (deploy falhou ou atrasou). Recusa do Worker novo nunca cai aqui.
+  if ((res.status === 401 || res.status === 403) && !res.headers?.get(DRAFT_AUTH_VERSION_HEADER)) {
+    process.stderr.write(
+      "[upload-html-public] WARN: Worker draft recusou a assinatura nova e não se identifica como v2; reenviando no formato antigo (conferir o deploy de workers/draft)\n",
+    );
+    res = await put(htmlPutSig(args.secret, versionedEdition));
+  }
 
   if (!res.ok) {
     const body = (await res.text()).slice(0, 500);
