@@ -169,8 +169,8 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
   curl -s -H "Authorization: Bearer $CLOUDFLARE_WORKERS_TOKEN" \
     "https://api.cloudflare.com/client/v4/user/tokens/verify"
   ```
-  esperado: `"success": true` e `result.id` começando com `2f71911b`. O secret do GitHub não pode ser lido de volta: para conferir o do CI, rodar o mesmo `curl` num step temporário de workflow (imprime só o `result.id`) ou regravar o secret com o valor do `.env` (`gh secret set CLOUDFLARE_WORKERS_TOKEN`).
-- **Onde atualizar ao rotacionar:** Doppler (e `npm run sync-env` em cada máquina) **e** `gh secret set CLOUDFLARE_WORKERS_TOKEN` no repo. Atualizar só um dos dois é a divergência do incidente acima.
+  esperado: `"success": true` e `result.id` começando com `2f71911b`. O secret do GitHub não pode ser lido de volta: para conferir o do CI, rodar o mesmo `curl` num step temporário de workflow (imprime só o `result.id`) ou regravar o secret com o valor do `.env` (`gh secret set CLOUDFLARE_WORKERS_TOKEN`; com o segredo já no environment `production`, #16375, acrescentar `--env production`).
+- **Onde atualizar ao rotacionar:** Doppler (e `npm run sync-env` em cada máquina) **e** `gh secret set CLOUDFLARE_WORKERS_TOKEN` no repo (ou com `--env production`, depois da migração do #16375). Atualizar só um dos dois é a divergência do incidente acima.
 - **Não confundir com `CLOUDFLARE_API_TOKEN`** (seção acima): aquele é o token dos scripts manuais, outro token.
 
 ### Beehiiv MCP OAuth

@@ -11,7 +11,7 @@
  * O que este guard protege, além da presença do passo — os 3 modos de falha
  * SILENCIOSA desse desenho:
  *
- * 1. `id: cpr` sumir do passo `create-pull-request`: o `if:` do passo de
+ * 1. `id: cpr` sumir do passo que abre a PR: o `if:` do passo de
  *    merge passa a avaliar `steps.cpr.outputs.*` como string vazia, o passo
  *    é PULADO e o workflow segue VERDE — a fila volta a encher sem nenhum
  *    sinal vermelho. Por isso o teste casa o id declarado no passo com o id
@@ -58,23 +58,23 @@ function extractSteps(yamlText: string): string[] {
 
 const yamlText = readFileSync(WORKFLOW_PATH, "utf8");
 const steps = extractSteps(yamlText);
-const prStep = steps.find((s) => /uses:\s*peter-evans\/create-pull-request/.test(s));
+const prStep = steps.find((s) => /gh pr create/.test(s));
 const mergeStep = steps.find((s) => /gh pr merge/.test(s));
 
 describe("weekly-bug-heatmap.yml: a PR semanal se fecha sozinha (#8489)", () => {
   it("existe um passo que mergeia a PR criada", () => {
-    assert.ok(prStep, "passo create-pull-request não encontrado");
+    assert.ok(prStep, "passo de abertura da PR não encontrado");
     assert.ok(
       mergeStep,
       "nenhum passo roda 'gh pr merge' — a PR semanal volta a ficar aberta pra sempre (#8489)",
     );
   });
 
-  it("o id do passo create-pull-request casa com o id usado na expressão do merge (desalinhar PULA o merge em silêncio, workflow verde)", () => {
+  it("o id do passo de abertura da PR casa com o id usado na expressão do merge (desalinhar PULA o merge em silêncio, workflow verde)", () => {
     const id = prStep!.match(/^\s*id:\s*(\S+)\s*$/m)?.[1];
     assert.ok(
       id,
-      "passo create-pull-request perdeu o 'id:' — steps.<id>.outputs vira vazio e o merge é pulado sem falhar",
+      "passo de abertura da PR perdeu o 'id:' — steps.<id>.outputs vira vazio e o merge é pulado sem falhar",
     );
     assert.match(
       mergeStep!,
