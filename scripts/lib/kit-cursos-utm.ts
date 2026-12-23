@@ -92,8 +92,35 @@ export function resolveKitCursosApiKey(
   return { ok: true, apiKey };
 }
 
+// ── turma (#16356) ───────────────────────────────────────────────────────
+
+/**
+ * O mesmo form (10285964) recebe mais de uma aula, separadas pelo campo
+ * personalizado `aula` (data AAAA-MM-DD). Quem se inscreveu só na aula de
+ * 17/12 não tem valor no campo: é a turma `sem-campo`, contada à parte e
+ * nunca descartada em silêncio. Na resposta real (23/12/2026) o campo vem
+ * como chave presente com `null`; ausente e vazio contam igual.
+ */
+export const TURMA_SEM_CAMPO = "sem-campo";
+
+export const AVISO_TURMA =
+  "O campo aula guarda só o último valor: quem se inscreveu em mais de uma aula aparece só na mais nova. " +
+  `"${TURMA_SEM_CAMPO}" = inscrições sem o campo (aula de 17/12).`;
+
+/** @pure */
+export function turmaDoInscrito(sub: { fields?: Record<string, string | null> | null }): string {
+  return sub.fields?.aula?.trim() || TURMA_SEM_CAMPO;
+}
+
+/** Valida `--turma`/`kit.turma`: erro de digitação viraria contagem zero. @pure */
+export function ehTurmaValida(v: string): boolean {
+  return v === TURMA_SEM_CAMPO || /^\d{4}-\d{2}-\d{2}$/.test(v);
+}
+
 /** Os campos de atribuição que o form endpoint devolve por assinante. */
 export interface KitFormSubscriberReferrer {
+  /** Campos personalizados (só `aula` é lido aqui). */
+  fields?: Record<string, string | null> | null;
   referrer?: string | null;
   referrer_utm_parameters?: Partial<Record<"source" | "medium" | "campaign" | "term" | "content", string | null>> | null;
 }

@@ -42,7 +42,7 @@ import { META_ADS_GRAPH_VERSION, metaGraphBase } from "./shared/meta-graph.ts";
 import { acaoGuardada, acoesConfiguradas } from "./anuncios-funil.ts";
 import { EFFECTIVE_STATUS_TODOS, ehPosicionamentoPrincipal } from "./meta-posicionamentos.ts";
 import { ORIGENS_META } from "./anuncios-painel-core.ts";
-import { extractFormSubscriberUtm, type KitFormSubscriberReferrer } from "./kit-cursos-utm.ts";
+import { extractFormSubscriberUtm, turmaDoInscrito, type KitFormSubscriberReferrer } from "./kit-cursos-utm.ts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -495,18 +495,37 @@ export async function coletarKit(
     const linhas: KitLinha[] = [];
     let equipeDescontada = 0;
     const tagsLidas = new Map<number, ReadonlySet<string>>();
+    // #16356: dois produtos podem apontar o mesmo form. Uma leva de linhas por
+    // (form, turma), senão quem consome somaria a mesma inscrição duas vezes.
+    // A equipe da chave é a união das tags e dos ids de todos os produtos dela.
+    type Chave = { formId: number; turma?: string; tagIds: Set<number>; equipeIds: number[] };
+    const porChave = new Map<string, Chave>();
     for (const f of formularios) {
-      let emails: ReadonlySet<string> = new Set();
-      if (f.tagEquipeId) {
-        if (!tagsLidas.has(f.tagEquipeId)) {
-          const lidos = await fonte.listarEmailsDaTag(f.tagEquipeId);
-          tagsLidas.set(f.tagEquipeId, new Set(lidos.map((e) => e.trim().toLowerCase())));
+      const chave = `${f.formId}/${f.turma ?? ""}`;
+      const c = porChave.get(chave) ?? { formId: f.formId, turma: f.turma, tagIds: new Set<number>(), equipeIds: [] };
+      if (f.tagEquipeId) c.tagIds.add(f.tagEquipeId);
+      c.equipeIds.push(...f.equipeIds);
+      porChave.set(chave, c);
+    }
+    const inscritosDoForm = new Map<number, readonly KitInscritoBruto[]>();
+    for (const f of porChave.values()) {
+      const emails = new Set<string>();
+      for (const tagId of f.tagIds) {
+        if (!tagsLidas.has(tagId)) {
+          const lidos = await fonte.listarEmailsDaTag(tagId);
+          tagsLidas.set(tagId, new Set(lidos.map((e) => e.trim().toLowerCase())));
         }
-        emails = tagsLidas.get(f.tagEquipeId)!;
+        for (const e of tagsLidas.get(tagId)!) emails.add(e);
       }
       const equipe: EquipeKit = { emails, ids: new Set(f.equipeIds) };
-      const r = agregarInscricoes(f.formId, await fonte.listarFormulario(f.formId), equipe, periodo);
-      linhas.push(...r.linhas);
+      let inscritos = inscritosDoForm.get(f.formId);
+      if (!inscritos) {
+        inscritos = await fonte.listarFormulario(f.formId);
+        inscritosDoForm.set(f.formId, inscritos);
+      }
+      const daTurma = f.turma === undefined ? inscritos : inscritos.filter((s) => turmaDoInscrito(s) === f.turma);
+      const r = agregarInscricoes(f.formId, daTurma, equipe, periodo);
+      linhas.push(...(f.turma === undefined ? r.linhas : r.linhas.map((l) => ({ ...l, turma: f.turma }))));
       equipeDescontada += r.equipeDescontada;
     }
     return { ok: true, dados: { ...vazio, linhas, equipeDescontada } };

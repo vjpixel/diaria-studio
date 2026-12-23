@@ -47,6 +47,11 @@
  * }
  * ```
  *
+ * `kit.turma` (opcional, #16356): quando o mesmo form recebe mais de uma aula,
+ * conta só os inscritos com esse `fields.aula` (`AAAA-MM-DD`) ou sem o campo
+ * (`sem-campo`). O campo guarda só o último valor, e a data usada é a da
+ * entrada no form.
+ *
  * `acoes_meta` (opcional, fatia 2): `action_type` da Meta que o funil e o
  * ranking leem para `rolagem` (rolagem de 50%, conversão personalizada; sem
  * ele a etapa aparece "sem medição"), `checkout` e `resultado` (inscrição
@@ -58,6 +63,7 @@
  * `loadAnunciosConfig`.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { ehTurmaValida } from "./kit-cursos-utm.ts";
 import { resolve } from "node:path";
 
 /** Caminho da configuração, relativo a `data/`. */
@@ -83,7 +89,8 @@ export interface ProdutoAnuncio {
   /** Só em `venda_hotmart`. `ofertas` vazio = qualquer oferta do produto. */
   hotmart: { produtoId: number; ofertas: string[] } | null;
   /** Só em `inscricao_kit`. */
-  kit: { formId: number; tagEquipeId: number | null; equipeIds: number[] } | null;
+  /** `turma` (#16356): `fields.aula` (AAAA-MM-DD) ou `sem-campo`; ausente = o form inteiro. */
+  kit: { formId: number; tagEquipeId: number | null; equipeIds: number[]; turma?: string } | null;
   campanhas: { prefixoNome: string | null; incluir: string[]; excluir: string[] };
   conversaoMeta: string | null;
   /** Meta de custo por resultado (R$). */
@@ -201,7 +208,11 @@ export function parseProduto(raw: unknown, indice: number): { ok: true; produto:
     if (!formId) return { ok: false, motivo: `${onde} (${id}): inscricao_kit exige kit.form_id (inteiro)` };
     const equipeIds = idsDoKit(k?.equipe_ids);
     if (!equipeIds) return { ok: false, motivo: `${onde} (${id}): kit.equipe_ids deve ser lista de ids numéricos do Kit` };
-    kit = { formId, tagEquipeId: k ? inteiroPositivo(k.tag_equipe_id) : null, equipeIds };
+    const turma = texto(k?.turma);
+    if (k?.turma != null && (!turma || !ehTurmaValida(turma))) {
+      return { ok: false, motivo: `${onde} (${id}): kit.turma deve ser AAAA-MM-DD ou sem-campo` };
+    }
+    kit = { formId, tagEquipeId: k ? inteiroPositivo(k.tag_equipe_id) : null, equipeIds, ...(turma ? { turma } : {}) };
   }
 
   const c = isObj(raw.campanhas) ? raw.campanhas : {};
