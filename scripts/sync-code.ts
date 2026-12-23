@@ -15,7 +15,10 @@
  * resultado vai no campo `dependencies` do JSON; falha vira aviso.
  *
  * Uso:
- *   npx tsx scripts/sync-code.ts [--edition-dir <dir>]
+ *   npx tsx scripts/sync-code.ts [--edition-dir <dir>] [--install-deps]
+ *
+ * #16658: `--install-deps` estende a instalação do #16251 a qualquer máquina
+ * (usada pelo Passo 0 de `/diaria-desbloqueia`).
  *
  * #8690: com `--edition-dir`, grava `_internal/05-sync-code.json` (ver
  * `scripts/lib/sync-code-marker.ts`) — o invariant `sync-code-ran` do Stage 5
@@ -91,12 +94,14 @@ const STALE_AUTOSTASH_ALARM_THRESHOLD = 3;
 export interface SyncCodeCliDeps {
   sync?: () => GitSyncResult;
   install?: typeof installDependenciesIfStale;
+  argv?: string[];
 }
 
 /** Exportada para o teste da ligação (#16418) rodar sem git nem npm. */
 export function main(deps: SyncCodeCliDeps = {}): void {
   const sync = deps.sync ?? syncCode;
   const install = deps.install ?? installDependenciesIfStale;
+  const argv = deps.argv ?? process.argv;
 
   const result = sync();
 
@@ -123,6 +128,7 @@ export function main(deps: SyncCodeCliDeps = {}): void {
       ? null
       : install(resolve(dirname(fileURLToPath(import.meta.url)), ".."), {
           elapsedMs: process.uptime() * 1000,
+          anyMachine: argv.includes("--install-deps"),
         });
   if (dependencies?.status === "failed") {
     result.warnings.push(
@@ -150,8 +156,8 @@ export function main(deps: SyncCodeCliDeps = {}): void {
   );
 
   // #8690: marker por edição (fail-soft — falha de escrita só avisa).
-  const editionDirIdx = process.argv.indexOf("--edition-dir");
-  const editionDir = editionDirIdx !== -1 ? process.argv[editionDirIdx + 1] : undefined;
+  const editionDirIdx = argv.indexOf("--edition-dir");
+  const editionDir = editionDirIdx !== -1 ? argv[editionDirIdx + 1] : undefined;
   if (editionDir) {
     try {
       writeSyncCodeMarker(editionDir, {

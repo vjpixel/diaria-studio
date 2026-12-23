@@ -89,6 +89,12 @@ describe("installDependenciesIfStale (#16251)", () => {
     assert.equal(calls.length, 0);
   });
 
+  it("#16658: `anyMachine` instala fora do Neo", () => {
+    const { d, calls } = deps();
+    installDependenciesIfStale(checkout(["a", "b"], ["a"]), { ...d, isNeo: () => false, anyMachine: true });
+    assert.equal(calls.length, 1);
+  });
+
   it("worktree vinculado (.git arquivo): não instala", () => {
     const root = checkout(["a", "b"], ["a"]);
     rmSync(join(root, ".git"), { recursive: true });

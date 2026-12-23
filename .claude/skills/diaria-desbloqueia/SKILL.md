@@ -104,6 +104,34 @@ decisão que esta sessão acabou de postar: rotear `develop` logo depois dela
 exige citá-la.
 
 
+## Passo 0 — sincronizar o checkout antes do scan (#16658)
+
+Numa máquina que não roda edição todo dia, a skill, o scan e o
+`route-issue.ts` podem ser versões antigas, e nada avisa: em 23/12/2026 a
+rodada começou 451 commits atrás do master. Este passo vem depois do preflight
+de ambiente e antes de qualquer scan, roteamento ou pergunta. Tudo em
+foreground.
+
+1. Medir: `git rev-parse HEAD` (guardar como `{antes}`),
+   `git branch --show-current`,
+   `git status --porcelain --untracked-files=no`, `git fetch origin master` e
+   `git rev-list --count HEAD..origin/master`.
+2. **Árvore limpa e em `master`:** rodar, com `timeout: 570000`,
+   `npx tsx scripts/sync-code.ts --install-deps`. Rodar mesmo com 0 commits de
+   atraso: `--install-deps` instala as dependências quando o
+   `package-lock.json` não bate com o `node_modules`, em qualquer máquina. Ler
+   `code_freshness`, `commits_behind`, `dependencies` e os avisos do JSON.
+3. **Árvore suja ou outra branch** (checkout compartilhado, #6509): não
+   sincronizar, não trocar de branch e não stashar.
+4. **Se não der para atualizar** (caso do item 3, sync que falhou ou não
+   confirmou `fresh`, fetch com erro, dependências não instaladas): avisar no
+   terminal na hora, com o número de commits atrás (ou "não medido") e o
+   motivo, repetir a linha no resumo (Passo 5) e seguir.
+5. **Se o SKILL.md mudou com o sync**
+   (`git diff --name-only {antes} HEAD -- .claude/skills/diaria-desbloqueia/SKILL.md`
+   não vazio): reler o arquivo inteiro com `Read` antes de seguir. O texto já
+   carregado é o antigo.
+
 ## Requisito central — ler tudo antes de perguntar QUALQUER coisa
 
 Este projeto grava decisão durável em **comentário**, não só no corpo da
@@ -697,6 +725,7 @@ Terminar com um resumo, não uma lista de comandos executados:
 /diaria-desbloqueia — resumo
 
 Par efetivo: {model}/{effort} — ok | saiu do pinado (tally …) | sonda indisponível ({motivo})
+Checkout: em dia | atualizado ({n} commits) | DEFASADO ({n} commits ou "não medido": motivo)
 Varridas: N candidatas (bloqueada/develop/·sem sinal/fora-de-rodada)
   {A} já destravadas pela thread — {A1} re-roteadas sem pergunta,
        {A2} já roteadas depois da decisão, sem rotear nem comentar (#13704)

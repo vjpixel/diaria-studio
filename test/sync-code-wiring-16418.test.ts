@@ -44,6 +44,22 @@ function run(t: TestContext, dependencies: DependencyInstallResult, outcome: Git
 }
 
 describe("sync-code.ts: ligação da instalação de dependências (#16418)", () => {
+  it("#16658: `--install-deps` liga `anyMachine`; sem a flag fica desligado", (t) => {
+    const seen: (boolean | undefined)[] = [];
+    t.mock.method(console, "log", () => {});
+    for (const argv of [["--install-deps"], []]) {
+      main({
+        argv,
+        sync: () => syncResult("synced"),
+        install: (_root, d) => {
+          seen.push(d?.anyMachine);
+          return { status: "up_to_date", detail: "ok" };
+        },
+      });
+    }
+    assert.deepEqual(seen, [true, false]);
+  });
+
   it("instalou: campo `dependencies` no JSON, sem aviso", (t) => {
     const dep: DependencyInstallResult = { status: "installed", detail: "ok" };
     const r = run(t, dep);

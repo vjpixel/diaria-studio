@@ -15,6 +15,9 @@
  * faria o próximo ff-only recusar).
  *
  * Fail-soft: nada aqui lança nem bloqueia a edição.
+ *
+ * #16658: `anyMachine` (flag `--install-deps` do sync) instala também fora do
+ * Neo, para a `/diaria-desbloqueia`; as demais guardas continuam valendo.
  */
 import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, lstatSync, openSync, readFileSync } from "node:fs";
@@ -54,6 +57,8 @@ export interface NpmRun {
 
 export interface DependencyInstallDeps {
   isNeo?: () => boolean;
+  /** #16658: instala em qualquer máquina, não só no Neo. */
+  anyMachine?: boolean;
   runInstall?: (root: string, timeoutMs: number) => NpmRun;
   lock?: SyncLock;
   /** Tempo que o processo já gastou (o fetch pode levar minutos). */
@@ -112,7 +117,7 @@ export function runNpmInstall(root: string, timeoutMs: number): NpmRun {
 
 export function installDependenciesIfStale(root: string, deps: DependencyInstallDeps = {}): DependencyInstallResult {
   try {
-    if (!(deps.isNeo ?? isNeoMachine)()) return { status: "skipped", detail: "só roda no Neo" };
+    if (!deps.anyMachine && !(deps.isNeo ?? isNeoMachine)()) return { status: "skipped", detail: "só roda no Neo" };
     if (isLinkedWorktree(root)) return { status: "skipped", detail: "worktree: nunca instala fora do checkout principal" };
     const link = checkNodeModulesSymlink(root);
     if (link.blocked) return { status: "skipped", detail: link.reason };
