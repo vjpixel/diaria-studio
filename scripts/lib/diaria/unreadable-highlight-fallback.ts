@@ -274,10 +274,6 @@ export function planUnreadableHighlightFallback(input: FallbackInput): Unreadabl
   });
   if (unread.length === 0) return [];
 
-  const used = new Set(currentUrls.filter(Boolean).map(urlKey));
-  const finalSlots: unknown[] = [...highlights];
-  const out: UnreadableAction[] = [];
-
   const candidates: Array<{ bucket: string; item: unknown }> = [];
   for (const it of ((input.capped as { runners_up?: unknown[] } | null)?.runners_up ?? []) as unknown[]) {
     candidates.push({ bucket: "runners_up", item: it });
@@ -289,20 +285,27 @@ export function planUnreadableHighlightFallback(input: FallbackInput): Unreadabl
   pool.sort((a, b) => score(b.item) - score(a.item));
   candidates.push(...pool);
 
-  // Posições que ainda vão sair: não servem de comparação de assunto (#16253).
-  const leaving = new Set(
-    unread
-      .filter(({ pos }) => !isEditorSubmitted(highlights[pos]) && !findEquivalentSource(input.extras, pos + 1, currentUrls[pos], input.sourcesDir))
-      .map((u) => u.pos),
-  );
-  const sameStoryOf = (item: unknown, pos: number): SameStory | undefined => {
-    const text = input.candidateTexts?.get(urlKey(itemUrl(item)));
-    for (const [j, other] of finalSlots.entries()) {
-      if (j === pos || leaving.has(j) || !itemUrl(other)) continue;
-      const signal = sameStorySignal(other, item, text);
-      if (signal) return { destaque: j + 1, url: itemUrl(other), title: itemTitle(other), signal };
-    }
-    return undefined;
+  // Uma passada do plano. `staying`: posições que ficam por falta de candidato.
+  const planPass = (staying: ReadonlySet<number>): UnreadableAction[] => {
+    const used = new Set(currentUrls.filter(Boolean).map(urlKey));
+    const finalSlots: unknown[] = [...highlights];
+    const out: UnreadableAction[] = [];
+
+    // Posições que ainda vão sair: não servem de comparação de assunto (#16253).
+    const leaving = new Set(
+      unread
+        .filter(({ pos }) => !isEditorSubmitted(highlights[pos]) && !findEquivalentSource(input.extras, pos + 1, currentUrls[pos], input.sourcesDir))
+        .map((u) => u.pos)
+        .filter((pos) => !staying.has(pos)),
+    );
+    const sameStoryOf = (item: unknown, pos: number): SameStory | undefined => {
+      const text = input.candidateTexts?.get(urlKey(itemUrl(item)));
+      for (const [j, other] of finalSlots.entries()) {
+        if (j === pos || leaving.has(j) || !itemUrl(other)) continue;
+        const signal = sameStorySignal(other, item, text);
+        if (signal) return { destaque: j + 1, url: itemUrl(other), title: itemTitle(other), signal };
+      }
+      return undefined;
   };
 
   for (const { pos, reason } of unread) {
@@ -353,6 +356,18 @@ export function planUnreadableHighlightFallback(input: FallbackInput): Unreadabl
     });
   }
   return out;
+  };
+
+  // #16402: quem termina sem candidato FICA na edição e precisa valer na
+  // comparação de assunto, inclusive dos slots decididos antes dele. Refaz o
+  // plano até não surgir posição nova (o conjunto só cresce: no máximo 3 voltas).
+  const staying = new Set<number>();
+  for (;;) {
+    const out = planPass(staying);
+    const added = out.filter((a) => a.action === "no_candidate" && !staying.has(a.destaque - 1));
+    if (added.length === 0) return out;
+    for (const a of added) staying.add(a.destaque - 1);
+  }
 }
 
 /** Evento gravado no log (a ação + quando). */

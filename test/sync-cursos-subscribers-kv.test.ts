@@ -102,7 +102,7 @@ describe("diffStaleSubscriberKeys (#4381)", () => {
   });
 
   it("todas as chaves são stale quando o conjunto ativo fica vazio (ex: API da Beehiiv devolveu lista vazia por engano)", async () => {
-    // Cenário de maior risco de dano: se `fetchActiveSubscriberEmails` algum
+    // Cenário de maior risco de dano: se a leitura da fonte algum
     // dia devolver [] por um bug/API quebrada, o diff apagaria TODO o KV.
     // Este teste documenta o comportamento atual (sem guard adicional) — não
     // é uma afirmação de que é seguro, é um registro do que a função faz hoje
@@ -533,32 +533,23 @@ describe("evaluateKvEmptyGuard (#7338)", () => {
 });
 
 describe("fetchActiveSubscriberEmailsForBackend (#7338 follow-up — reprodução ao vivo pós-#7463, 05/09/2026)", () => {
-  it("backend=beehiiv chama só o fetcher Beehiiv, nunca o Kit", async () => {
-    let beehiivCalls = 0;
+  it("#16428: backend=beehiiv é recusado sem ler nada — o caminho antigo tratava 403/404 como lista completa", async () => {
     let kitCalls = 0;
-    const emails = await fetchActiveSubscriberEmailsForBackend("beehiiv", {
-      fetchBeehiiv: async () => {
-        beehiivCalls++;
-        return ["a@example.com"];
-      },
-      fetchKit: async () => {
-        kitCalls++;
-        return ["b@example.com"];
-      },
-    });
-    assert.deepEqual(emails, ["a@example.com"]);
-    assert.equal(beehiivCalls, 1);
+    await assert.rejects(
+      fetchActiveSubscriberEmailsForBackend("beehiiv", {
+        fetchKit: async () => {
+          kitCalls++;
+          return ["b@example.com"];
+        },
+      }),
+      /não é mais fonte/,
+    );
     assert.equal(kitCalls, 0);
   });
 
-  it("backend=kit chama só o fetcher Kit, nunca o Beehiiv — é exatamente o caso real #7338: Beehiiv zerada (0 ativos) pela migração #7386/#7388, subscriber_backend virou \"kit\" no #7395, e o script ANTES deste fix ignorava essa chave e continuava lendo a Beehiiv vazia", async () => {
-    let beehiivCalls = 0;
+  it("backend=kit chama só o fetcher Kit, — é exatamente o caso real #7338: Beehiiv zerada (0 ativos) pela migração #7386/#7388, subscriber_backend virou \"kit\" no #7395, e o script ANTES deste fix ignorava essa chave e continuava lendo a Beehiiv vazia", async () => {
     let kitCalls = 0;
     const emails = await fetchActiveSubscriberEmailsForBackend("kit", {
-      fetchBeehiiv: async () => {
-        beehiivCalls++;
-        return [];
-      },
       fetchKit: async () => {
         kitCalls++;
         return ["c@example.com", "d@example.com"];
@@ -566,6 +557,5 @@ describe("fetchActiveSubscriberEmailsForBackend (#7338 follow-up — reproduçã
     });
     assert.deepEqual(emails, ["c@example.com", "d@example.com"]);
     assert.equal(kitCalls, 1);
-    assert.equal(beehiivCalls, 0);
   });
 });

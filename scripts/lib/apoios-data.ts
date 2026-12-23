@@ -116,7 +116,7 @@
  * aparece em `error` (mesmo canal fail-soft acima) pra o editor perceber que
  * algo chegou e não foi entendido. Mesmo tratamento pra `drainResult.errors`
  * (threads que falharam ao carregar), que antes deste fix também nunca
- * chegava ao payload do refresh.
+ * chegava ao payload do refresh. Thread não lida segura o cursor (#16428).
  *
  * **Grupo "ainda não pagou esse mês" + valor/nível/segmentos no card (#4437):**
  * a Visão por grupo só listava `status.label === "apoiando"` — quem apoia há
@@ -1201,7 +1201,10 @@ export async function refreshApoiosData(rootDir: string, opts: RefreshApoiosData
           );
         }
         if (threadErrorCount > 0) {
-          parts.push(`${threadErrorCount} thread(s) do Gmail falharam ao carregar`);
+          const stuck = (drainResult.failed_threads ?? []).map((t) => `${t.id} (${t.attempts}x)`).join(", ");
+          parts.push(
+            `${threadErrorCount} thread(s) do Gmail falharam ao carregar${stuck ? `: ${stuck}` : ""} — cursor do drain retido até ler`,
+          );
         }
         gmailDrainError = parts.join(" — ");
       }

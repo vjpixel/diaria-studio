@@ -283,6 +283,12 @@ export async function runApoioReconciliationCycle(
         contacts = updated;
         notificationsImported = imported;
       }
+      // #16428: thread não lida segura o cursor do drain; o aviso é o que
+      // impede uma falha permanente de passar em silêncio.
+      if (drainResult.errors) {
+        const stuck = (drainResult.failed_threads ?? []).map((t) => `${t.id} (${t.attempts}x)`).join(", ");
+        warning = `${drainResult.errors} thread(s) do Gmail não lida(s)${stuck ? `: ${stuck}` : ""} — cursor do drain retido até ler.`;
+      }
       const drained = drainResult.promessas ?? [];
       if (drained.length > 0) {
         promessasDrained = drained.length;
@@ -312,7 +318,8 @@ export async function runApoioReconciliationCycle(
     if (e instanceof ApoiaSeAuthError) {
       authError = e.message;
     } else {
-      warning = `reconciliação de promessas pendentes falhou (${(e as Error).message}) — seguindo sem ela.`;
+      const failure = `reconciliação de promessas pendentes falhou (${(e as Error).message}) — seguindo sem ela.`;
+      warning = warning ? `${warning} | ${failure}` : failure;
     }
   }
 

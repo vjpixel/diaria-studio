@@ -42,7 +42,7 @@ describe("evaluateContinuoCoherence — admite (baixa coerência, caso feliz)", 
     const r = evaluateContinuoCoherence({
       ...base,
       issueTitle: "computeNextWaveSize trata lastWaveSize<=0 como null",
-      issueBody: "Bug pontual em scripts/kit-ramp-cohort.ts:42 — causa óbvia, 1 arquivo, sem dependência de outra PR.",
+      issueBody: "Bug pontual em scripts/sync-kit-frio.ts:42 — causa óbvia, 1 arquivo, sem dependência de outra PR.",
     });
     assert.equal(r.admit, true);
     assert.deepEqual(r.reasons, []);

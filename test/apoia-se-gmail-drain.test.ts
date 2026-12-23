@@ -825,3 +825,77 @@ describe("templates novos da apoia.se — email entre parênteses (#15698)", () 
     assert.equal(parsePromessaEmail("A <a@x.com> recém prometeu um apoio de R$ *10*")?.value, 10);
   });
 });
+
+// ─── thread não lida segura o cursor (#16428) ───────────────────────────
+
+describe("drainApoiaSeNotifications — thread não lida (#16428)", () => {
+  const line = (who: string) =>
+    `${who} <${who.toLowerCase()}@example.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$10* !`;
+  const OLD = "1752652800000";
+  const NEW = "1752739200000";
+  const CURSOR = "2025-07-01T00:00:00.000Z";
+
+  /** Gmail falso: `bad` (mensagem mais antiga) falha enquanto `state.broken`. */
+  function fakeGmail(state: { broken: boolean; listed: string[] }, read: string[] = []) {
+    return (async (url: string | URL) => {
+      const u = String(url);
+      if (u.includes("/threads?")) {
+        return new Response(JSON.stringify({ threads: state.listed.map(makeThreadSummary) }), { status: 200 });
+      }
+      const id = u.match(/threads\/([^?]+)/)![1];
+      read.push(id);
+      if (id === "bad" && state.broken) return new Response("boom", { status: 500 });
+      const messages =
+        id === "bad"
+          ? [makePlainMessage("m-bad", OLD, line("Antigo"))]
+          : [makePlainMessage("m-good", NEW, line("Recente"))];
+      return new Response(JSON.stringify({ id, messages }), { status: 200 });
+    }) as typeof fetch;
+  }
+
+  async function withRoot(fn: (root: string) => Promise<void>) {
+    const root = mkdtempSync(join(tmpdir(), "apoia-gmail-16428-"));
+    try {
+      saveGmailDrainCursor(root, { last_drain_iso: CURSOR });
+      await fn(root);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("não avança o cursor; a próxima rodada relê sem repetir o que já entrou", async () => {
+    await withRoot(async (root) => {
+      const state = { broken: true, listed: ["good", "bad"] };
+      const gmailFetch = fakeGmail(state);
+
+      const first = await drainApoiaSeNotifications(root, { gmailFetch });
+      assert.deepEqual(first.notifications.map((n) => n.name), ["Recente"]);
+      assert.equal(loadGmailDrainCursor(root).last_drain_iso, CURSOR);
+
+      state.broken = false;
+      const second = await drainApoiaSeNotifications(root, { gmailFetch });
+      assert.deepEqual(second.notifications.map((n) => n.name), ["Antigo"]);
+      assert.equal(second.errors, undefined);
+      assert.deepEqual(loadGmailDrainCursor(root), { last_drain_iso: new Date(Number(NEW)).toISOString() });
+    });
+  });
+
+  it("falha que se repete aparece no resultado, mesmo depois de a thread sair da busca", async () => {
+    await withRoot(async (root) => {
+      const state = { broken: true, listed: ["good", "bad"] };
+      const read: string[] = [];
+      const gmailFetch = fakeGmail(state, read);
+
+      await drainApoiaSeNotifications(root, { gmailFetch });
+      state.listed = ["good"];
+      read.length = 0;
+      const second = await drainApoiaSeNotifications(root, { gmailFetch });
+
+      assert.deepEqual(read, ["good", "bad"]);
+      assert.equal(second.notifications.length, 0);
+      assert.equal(second.errors, 1);
+      assert.deepEqual(second.failed_threads, [{ id: "bad", attempts: 2 }]);
+      assert.equal(loadGmailDrainCursor(root).last_drain_iso, CURSOR);
+    });
+  });
+});

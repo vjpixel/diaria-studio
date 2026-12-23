@@ -69,6 +69,23 @@ describe("runApoioReconciliationCycle (self-review consolidado do PR #4503)", ()
   });
   afterEach(() => rmSync(rootDir, { recursive: true, force: true }));
 
+  it("#16428: thread do Gmail não lida vira aviso no ciclo, com o id e a contagem", async () => {
+    const result = await runApoioReconciliationCycle(rootDir, {
+      contacts: [],
+      env: TEST_APOIA_ENV,
+      drainImpl: async () => ({
+        notifications: [],
+        most_recent_iso: null,
+        skipped: false,
+        errors: 1,
+        failed_threads: [{ id: "t-presa", attempts: 3 }],
+      }),
+    });
+
+    assert.match(result.warning ?? "", /t-presa \(3x\)/);
+    assert.equal(result.authError, null);
+  });
+
   // ── achado crítico 1 ────────────────────────────────────────────────────
 
   it("achado crítico 1: notificação de pagamento CONFIRMADO vira contato novo no ciclo automatizado", async () => {
