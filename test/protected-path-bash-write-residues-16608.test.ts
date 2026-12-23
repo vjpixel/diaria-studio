@@ -114,6 +114,22 @@ describe("escritas reconhecidas (#16608)", () => {
 
 });
 
+// Sem distinguir origem de destino numa cópia: toda cópia que cita caminho
+// protegido segue negada.
+describe("cópia com caminho protegido (#16608)", () => {
+  const cases: [string, string][] = [
+    ["destino protegido", 'copyFileSync(join(dir, "x"), ".claude/hooks/x.mjs");'],
+    ["destino protegido em join", 'cpSync(src, join(root, ".claude", "hooks"), { recursive: true });'],
+    ["destino vindo de env", 'copyFileSync(".claude/hooks/lib/x.mjs", process.env.DESTINO);'],
+    ["destino vindo de argv", 'copyFileSync(".claude/hooks/lib/x.mjs", process.argv[2]);'],
+    ["destino em template com variável", 'copyFileSync(".claude/hooks/lib/x.mjs", `${base}/x.mjs`);'],
+    ["chdir e destino relativo", 'process.chdir(base);\ncopyFileSync(".claude/hooks/lib/x.mjs", "x.mjs");'],
+  ];
+  for (const [nome, code] of cases) {
+    it(`${nome}: bloqueia`, () => assert.equal(codeWritesProtectedPath(code), true, code));
+  }
+});
+
 // O padrão de `require(` montado só pesa para script de fora do projeto rodado
 // de um cwd que alcança o `.claude/` de outro checkout.
 describe("`require(` com outro `require(` dentro conta (#16608)", () => {
