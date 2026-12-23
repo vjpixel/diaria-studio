@@ -153,6 +153,7 @@ import { computeAvailableSlots, computeCurrentActiveCount, ingestContactToBrevo 
 import { loadBrevoDiariaTarget } from "./lib/brevo-diaria-target.ts";
 import { buildOrigin } from "./lib/shared/brevo-diaria-origin.ts"; // #6678
 import { loadProjectEnv } from "./lib/env-loader.ts";
+import { fetchBeehiivSubscriptionStatus } from "./evaluate-brevo-diaria.ts"; // #16431
 import {
   avisoApoiosIndisponiveis,
   loadApoiadoresAtivos,
@@ -512,7 +513,13 @@ export function appendSunsetLog(entry: SunsetLogEntry, path: string = DEFAULT_SU
  */
 export type PushOneResult =
   | { email: string; ok: true; warnings?: string[] }
-  | { email: string; ok: false; error: string };
+  | {
+      email: string;
+      ok: false;
+      error: string;
+      /** #16431: fora da rodada porque o status mudou desde o snapshot; não é falha. */
+      skipped?: true;
+    };
 
 /**
  * I/O — aplica sunset a 1 candidato: ingestão real na lista Brevo, unsubscribe
@@ -574,6 +581,25 @@ export async function applySunsetOne(params: {
     now = new Date().toISOString(),
     ingest = ingestContactToBrevo,
   } = params;
+  // #16431: a seleção vem de um snapshot de até SNAPSHOT_MAX_AGE_DAYS. Quem se
+  // descadastrou (ou mudou de status) depois dele não pode entrar na lista da
+  // Brevo. Sem confirmar `active` agora (404, erro, outro status), não aplica.
+  let currentStatus: string | null;
+  try {
+    currentStatus = await fetchBeehiivSubscriptionStatus(publicationId, beehiivApiKey, input.email, fetchImpl);
+  } catch (e) {
+    return {
+      result: { email: input.email, ok: false, error: `status atual não conferido: ${(e as Error).message}` },
+      nextStore: store,
+    };
+  }
+  if (currentStatus !== "active") {
+    return {
+      result: { email: input.email, ok: false, skipped: currentStatus ? true : undefined, error: `status atual na Beehiiv é ${currentStatus ?? "inexistente"}, não "active"` },
+      nextStore: store,
+    };
+  }
+
   // FASE 1 — a única mutação externa que ainda pode ser abortada sem deixar
   // rastro: se a Brevo recusar, ninguém foi tocado em lugar nenhum.
   try {
@@ -965,6 +991,9 @@ async function main(): Promise<void> {
         warned++;
         log(`    ⚠ ${result.email}: ${w}`);
       }
+    } else if (result.skipped) {
+      log(`  ${result.email} — fora da rodada: ${result.error}`);
+      pushFailedSkipped.push({ email: result.email, reason: `status_changed: ${result.error}` });
     } else {
       failed++;
       log(`  FALHA em ${result.email}: ${result.error}`);

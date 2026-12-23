@@ -14,7 +14,7 @@
  * que destoa visualmente quando os 5 cards ficam lado a lado no carrossel.
  *
  * Cache: `data/weekly/{carouselKey}/_internal/06-news-cards.json`, chave
- * `{editionDate}-{destaque}-{fontSize}` — idempotente, mesmo padrão de
+ * `{editionDate}-{destaque}-{hash de título+categoria}-{fontSize}[-swipe]` — idempotente, mesmo padrão de
  * `weekly-flat-card.ts`/`weekly-instagram-ondemand-card.ts`. `fontSize` faz
  * parte da chave de propósito (#5330 fleet review, achado de correctness):
  * `carouselFontSize` é recalculado do zero a cada `main()` a partir do SET
@@ -23,8 +23,14 @@
  * tamanho comum. Sem `fontSize` na chave, um item que não mudou de posição
  * serviria uma imagem cacheada no tamanho ANTIGO, quebrando a padronização
  * visual em silêncio — exatamente o bug que este módulo existe pra evitar.
+ *
+ * #16431: o título e a categoria entram na chave como hash. Entradas gravadas
+ * antes (sem hash) ficam no arquivo sem uso: um re-run daquela semana gera e
+ * sobe o card de novo, numa chave KV nova, sem tocar na imagem que um post já
+ * agendado usa. Máquina com código antigo segue lendo as chaves antigas.
  */
 
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,9 +58,13 @@ function newsCardsCachePath(dataRoot: string, carouselKey: string): string {
   return resolve(dataRoot, "weekly", carouselKey, "_internal", "06-news-cards.json");
 }
 
-function cacheKey(input: Pick<NewsCardRecomposeInput, "editionDate" | "destaque" | "fontSize" | "swipeIndicator">): string {
-  // #14861: sufixo só com o indicador ligado — desligado, a chave (e o cache) de antes vale igual.
-  return `${input.editionDate}-${input.destaque}-${input.fontSize}${input.swipeIndicator ? "-swipe" : ""}`;
+function cacheKey(input: Pick<NewsCardRecomposeInput, "editionDate" | "destaque" | "title" | "category" | "fontSize" | "swipeIndicator">): string {
+  // #16431: título e categoria são desenhados no card; sem eles na chave, um
+  // texto corrigido reaproveitava a arte antiga.
+  const text = createHash("sha256").update(JSON.stringify([input.title, input.category])).digest("hex").slice(0, 8);
+  // #14861: sufixo `-swipe` só com o indicador ligado. Data e destaque seguem
+  // no começo: `gen-weekly-carousel-pdf` ordena pela chave.
+  return `${input.editionDate}-${input.destaque}-${text}-${input.fontSize}${input.swipeIndicator ? "-swipe" : ""}`;
 }
 
 function readNewsCardUrl(dataRoot: string, carouselKey: string, key: string): { url: string | null; corruptError?: string } {
