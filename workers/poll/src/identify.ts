@@ -50,6 +50,7 @@
  * se o par já foi confirmado ou se o navegador provou posse; o apelido passa
  * pelas mesmas regras de `/set-name`; a rota grava sempre no brand `web`.
  */
+import { isBotSignup, signupCountry } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548
 import type { Env } from "./index";
 import { corsHeaders, json } from "./index";
 import { readWebSession } from "./web-gate"; // #16370: sessão confirmada é prova de posse
@@ -592,6 +593,9 @@ export async function handleJogarIdentify(
     return json({ ok: false, error: v.error }, v.status, bEnv);
   }
 
+  // #16560: mesmo bloqueio de robô dos outros cadastros.
+  if (v.optin && isBotSignup(request)) return json({ ok: false, error: "signup_blocked" }, 403, bEnv);
+
   const ip =
     request.headers.get("CF-Connecting-IP") ||
     request.headers.get("X-Forwarded-For") ||
@@ -635,7 +639,7 @@ export async function handleJogarIdentify(
       const utm = resolveSubscribeUtm("jogar-identify");
       // #6291: seleção de backend via a ÚNICA função exportada — ver
       // docstring de `subscribeViaConfiguredBackend` em subscribe.ts.
-      const result = await subscribeViaConfiguredBackend(bEnv, { name, email }, fetchImpl, utm);
+      const result = await subscribeViaConfiguredBackend(bEnv, { name, email, country: signupCountry(request) }, fetchImpl, utm);
       subscribed = result.ok;
       if (!subscribed) {
         // #4311 (item 3): antes só a EXCEÇÃO (catch abaixo) deixava rastro —

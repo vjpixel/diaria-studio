@@ -35,7 +35,8 @@ import {
 import { resolveVisitorId, warnExternalIdFieldMissingOnce } from "../../../scripts/lib/shared/visitor-id.ts"; // #8978
 import { applyKitSignupOriginField } from "../../../scripts/lib/shared/kit-signup-origin.ts"; // #6048
 import { isAllowedClientUtmSource, resolveOrigemPagaWithClickIdFallback } from "../../../scripts/lib/shared/client-utm-allowlist.ts"; // #7535 (Camada 1), #8553
-import { resolveKitCreateState, vincularKitDoiForm, extrairSubscriberId, mensagemSubscriberIdAusente } from "../../../scripts/lib/shared/kit-doi.ts"; // #7723
+import { isNewKitSubscriber, resolveKitCreateState, vincularKitDoiForm, extrairSubscriberId, mensagemSubscriberIdAusente } from "../../../scripts/lib/shared/kit-doi.ts"; // #7723
+import { isBotSignup, isDirectSignupCountry, signupCountry } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548/#16560
 import { issueSessionCookie } from "./cookie.ts";
 
 export const SUBSCRIBE_RATE_LIMIT = 5;
@@ -322,7 +323,7 @@ async function subscribeToBeehiiv(
  */
 async function subscribeToKit(
   env: Env,
-  input: { name: string; email: string },
+  input: { name: string; email: string; country?: string },
   fetchImpl: typeof fetch = fetch,
   origemPaga: string = "",
   origin: SubscribeOrigin = { referrer: "", clickId: "", externalId: "" },
@@ -365,7 +366,7 @@ async function subscribeToKit(
   // fora do rollout OU quando o form configurado é inutilizável: criar
   // `inactive` sem caminho de confirmação prende o assinante para sempre
   // (#6565), que é pior que não ter DOI.
-  const createState = resolveKitCreateState(env.KIT_DOI_FORM_ID, "cursos");
+  const createState = resolveKitCreateState(env.KIT_DOI_FORM_ID, "cursos", console.error, input.country);
 
   const body: Record<string, unknown> = {
     email_address: input.email,
@@ -410,7 +411,12 @@ async function subscribeToKit(
     // caminho — nunca quando `createState === "active"` (worker fora do
     // rollout, ou form inutilizável), mesmo com KIT_DOI_FORM_ID configurado
     // por engano. Best-effort: nunca falha a assinatura.
-    if (createState === "inactive") {
+    // #8548: e-mail que JÁ existia segue confirmando, mesmo no cadastro
+    // direto: o upsert não promove `inactive`, e a sessão `confirmed` abaixo
+    // não pode sair para quem só digitou o e-mail de um assinante.
+    const needsConfirmation =
+      createState === "inactive" || (isDirectSignupCountry(input.country) && !(await isNewKitSubscriber(res)));
+    if (needsConfirmation) {
       const extraido = await extrairSubscriberId(res);
       if (extraido.ok) {
         await vincularKitDoiForm({
@@ -429,7 +435,7 @@ async function subscribeToKit(
         console.error(`[cursos] ${mensagemSubscriberIdAusente(extraido, input.email, res.status)}`);
       }
     }
-    return { ok: true, status: res.status, beehiivStatus: createState };
+    return { ok: true, status: res.status, beehiivStatus: needsConfirmation ? "inactive" : createState };
   }
   // #6048 (achado ao vivo no worker poll, 25/08/2026): branch de erro não-2xx
   // era o único ponto silencioso aqui (o catch de exceção já logava) — foi
@@ -468,7 +474,8 @@ function resolveBackend(env: Pick<Env, "SUBSCRIBE_BACKEND">): "beehiiv" | "kit" 
  */
 export async function subscribeViaConfiguredBackend(
   env: Env,
-  input: { name: string; email: string },
+  // #8548: `country` decide se entra direto; sem ele, confirma o e-mail.
+  input: { name: string; email: string; country?: string },
   fetchImpl: typeof fetch = fetch,
   origemPaga: string = "",
   origin: SubscribeOrigin = { referrer: "", clickId: "", externalId: "" },
@@ -512,6 +519,12 @@ export async function handleGateSubscribe(
   if (!v.ok) {
     if (v.error === "honeypot") return json({ ok: true }, 200, env);
     return json({ ok: false, error: v.error }, v.status, env);
+  }
+
+  // #16560: mesmo bloqueio de robô do worker `poll`.
+  if (isBotSignup(request)) {
+    console.log(JSON.stringify({ event: "signup_blocked_bot", country: signupCountry(request) }));
+    return json({ ok: false, error: "signup_blocked" }, 403, env);
   }
 
   const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "";
@@ -564,7 +577,7 @@ export async function handleGateSubscribe(
   // #6291: seleção de backend via a ÚNICA função exportada — ver docstring
   // de `subscribeViaConfiguredBackend` acima.
   const backend = resolveBackend(env);
-  const result = await subscribeViaConfiguredBackend(env, { name: v.name, email: v.email }, fetchImpl, origemPaga, origin);
+  const result = await subscribeViaConfiguredBackend(env, { name: v.name, email: v.email, country: signupCountry(request) }, fetchImpl, origemPaga, origin);
   if (!result.ok) {
     // #4305: os dois ramos abaixo eram a MESMA classe de falha muda que este
     // PR corrigiu no `COOKIE_HMAC_SECRET` — 503/502 e ninguém avisado. O

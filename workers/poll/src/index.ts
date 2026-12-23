@@ -21,6 +21,7 @@
  *   ADMIN_SECRET  → HMAC key para endpoint admin
  */
 
+import { isBotSignup, PROVEN_EMAIL_COUNTRY, signupCountry } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548
 import { rankEntries, type LeaderboardEntry } from "./leaderboard";
 import {
   currentYearBrt, // achado no review de PR #4441: nomeia o caso "só quero o ano em BRT", antes duplicado via .slice(0,4)
@@ -1464,7 +1465,7 @@ export function renderSetNameButtonPage(url: URL): Response {
   });
 }
 
-export async function handleSetName(url: URL, env: Env, brand: Brand = "diaria"): Promise<Response> {
+export async function handleSetName(url: URL, env: Env, brand: Brand = "diaria", request?: Request): Promise<Response> {
   const email = url.searchParams.get("email")?.toLowerCase().trim();
   const name = url.searchParams.get("name")?.trim();
   const sig = url.searchParams.get("sig");
@@ -1589,7 +1590,12 @@ export async function handleSetName(url: URL, env: Env, brand: Brand = "diaria")
   // sem ter assinado de fato, não é). `signupOutcome` alimenta a faixa de
   // confirmação no leaderboard (resolveSetNameConfirmationBanner, lib.ts —
   // consumida por leaderboard-routes.ts).
-  const optinRequested = brand === "clarice" && url.searchParams.get("optin") === "on";
+  // #8548: só a assinatura `proven` prova a posse do e-mail. A `first` sai no
+  // HTML do voto para qualquer e-mail digitado, então segue o país do request e
+  // o bloqueio de robô (#16560), como os outros formulários.
+  const signupCountryCode = sigLevel === "proven" ? PROVEN_EMAIL_COUNTRY : request ? signupCountry(request) : "";
+  const blockedBot = sigLevel !== "proven" && !!request && isBotSignup(request);
+  const optinRequested = brand === "clarice" && url.searchParams.get("optin") === "on" && !blockedBot;
   let signupOutcome: "subscribed" | "failed" | null = null;
   if (optinRequested) {
     try {
@@ -1603,7 +1609,7 @@ export async function handleSetName(url: URL, env: Env, brand: Brand = "diaria")
       const utm = { ...VOTE_CLARICE_INLINE_UTM, referringSite, origemPaga: "" };
       // #6291: seleção de backend via a ÚNICA função exportada — ver
       // docstring de `subscribeViaConfiguredBackend` em subscribe.ts.
-      const result = await subscribeViaConfiguredBackend(env, { name: cleanName, email }, fetch, utm);
+      const result = await subscribeViaConfiguredBackend(env, { name: cleanName, email, country: signupCountryCode }, fetch, utm);
       if (result.ok) {
         score.optin = true;
         signupOutcome = "subscribed";
@@ -2199,7 +2205,7 @@ async function routeRequest(request: Request, url: URL, path: string, env: Env, 
       const target = new URL(url);
       for (const [key, value] of new URLSearchParams(await request.text())) target.searchParams.set(key, value);
       const formBrand = parseBrandParam(target.searchParams.get("brand"));
-      return handleSetName(target, brandedEnv(env, formBrand), formBrand);
+      return handleSetName(target, brandedEnv(env, formBrand), formBrand, request);
     }
     // #4038: 4º arg `env` (cru) — mesmo padrão de handleVote (rawEnv, #3600) —
     // handleAdminCorrect precisa dele pra gravar correct:{edition} na chave
