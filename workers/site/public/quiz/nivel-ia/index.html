@@ -147,6 +147,10 @@ try {
 // Link da inscrição: repassa as UTMs da visita (newsletter, anúncio), com "-quiz-nivel" no utm_content,
 // e, depois do resultado, o nível medido, a autoavaliação e a sessão (vão para campos do Kit na inscrição).
 const NIVEL_NOME = {1: "basico", 2: "intermediario", 3: "avancado"};
+// Até o fim da aula gratuita, o resultado convida para ela; depois, para a turma paga (#16322).
+// A mesma hora de DELEGUE_AULA_FIM em workers/site/src/index.ts, que tira a inscrição do ar.
+const AULA_FIM = Date.parse("2027-01-14T21:00:00-03:00");
+function aulaAberta(){ return Date.now() < AULA_FIM; }
 function linkAula(nivel){
   const q = new URLSearchParams(location.search), o = new URLSearchParams();
   ["utm_source", "utm_medium", "utm_campaign", "utm_term", "fbclid"].forEach((k) => { const v = q.get(k); if (v) o.set(k, v); });
@@ -158,7 +162,7 @@ function linkAula(nivel){
     if (auto) o.set("quiz_auto", NIVEL_NOME[auto]);
     o.set("quiz_sessao", sessao);
   }
-  return "/produto/delegueclaude/?" + o.toString().replace(/&/g, "&amp;");
+  return (aulaAberta() ? "/evento/delegueclaude?" : "/produto/delegueclaude/?") + o.toString().replace(/&/g, "&amp;");
 }
 // De onde a pessoa veio, gravado junto com o resultado: as UTMs da visita e,
 // sem UTM, o domínio da página anterior (ex.: www.linkedin.com). Só valores
@@ -396,12 +400,19 @@ function resultado(){
   // Último resultado guardado no navegador: a inscrição o lê se a pessoa voltar sem o link do quiz.
   try { localStorage.setItem("quizNivelResultado", JSON.stringify({nivel, auto, sessao, t: Date.now()})); } catch (e) {}
   const ganho = foco ? ` Seu maior ganho agora está em ${AREAS_TXT[foco.t]}.` : "";
-  const curso = `<div class="card oferta">
+  const aula = `<div class="card oferta">
+      <h2 style="font-size:clamp(24px,4vw,30px)">Aula gratuita e ao vivo: quinta, 14 de janeiro, às 19h</h2>
+      <p>Você vê na prática como passar uma tarefa do seu trabalho para a IA: do pedido em uma linha à conferência antes de mandar o resultado ao cliente. A demonstração é no Claude, e o método vale para a IA que você usa.</p>
+      ${foco ? `<p>Leve a sua dúvida sobre ${AREAS_TXT[foco.t]}, o ponto em que você mais errou aqui: as perguntas ficam para o fim da aula.</p>` : ""}
+      <div class="row centro"><div class="cta"><a class="btn" href="${LINK_AULA}" target="_blank" rel="noopener">Quero me inscrever</a><span class="hint">Inscrição gratuita.</span></div></div>
+    </div>`;
+  const turma = `<div class="card oferta">
       <h2 style="font-size:clamp(24px,4vw,30px)">Turma ao vivo: de 18 a 21 de janeiro, das 19h às 21h</h2>
       <p>Em quatro noites, você passa uma tarefa do seu trabalho para o Claude: do pedido em uma linha à conferência antes de usar o resultado. Tem exercício na hora, e você não precisa programar.</p>
       ${foco ? `<p>Leve a sua dúvida sobre ${AREAS_TXT[foco.t]}, o ponto em que você mais errou aqui: dá para perguntar ao vivo nos encontros.</p>` : ""}
       <div class="row centro"><div class="cta"><a class="btn" href="${LINK_AULA}" target="_blank" rel="noopener">Conhecer a turma</a><span class="hint">R$ 297, com 30 dias de garantia.</span></div></div>
     </div>`;
+  const curso = aulaAberta() ? aula : turma;
   if (nivel === 1){
     titulo = "Nível básico";
     texto = "Você usa a IA como um chat: pergunta, recebe a resposta e ajusta na mão. Funciona, mas cada tarefa começa do zero, porque a IA não sabe o seu jeito de trabalhar nem conhece os seus clientes." + ganho;
@@ -413,7 +424,9 @@ function resultado(){
   } else {
     titulo = "Nível avançado";
     texto = "Você domina o que importa para delegar com segurança: pedido claro, conferência pela fonte e configuração revisada quando o trabalho muda. O teste agora é ter uma tarefa rodando toda semana, no mesmo padrão, sem explicar tudo de novo.";
-    oferta = `<p class="nota" style="margin-top:28px">Se ainda falta essa tarefa rodando toda semana, a <a href="${LINK_AULA}" target="_blank" rel="noopener">turma ao vivo de 18 a 21 de janeiro, das 19h às 21h,</a> é para montar uma. Custa R$ 297, com 30 dias de garantia.</p>`;
+    oferta = aulaAberta()
+      ? `<p class="nota" style="margin-top:28px">Se ainda falta essa tarefa rodando toda semana, a <a href="${LINK_AULA}" target="_blank" rel="noopener">aula gratuita de 14 de janeiro, às 19h,</a> mostra ao vivo como delegar uma.</p>`
+      : `<p class="nota" style="margin-top:28px">Se ainda falta essa tarefa rodando toda semana, a <a href="${LINK_AULA}" target="_blank" rel="noopener">turma ao vivo de 18 a 21 de janeiro, das 19h às 21h,</a> é para deixar uma pronta. Custa R$ 297, com 30 dias de garantia.</p>`;
   }
   registrar(nivel, n, total);
   const destacar = nivel < 3 && foco ? foco.t : 0;

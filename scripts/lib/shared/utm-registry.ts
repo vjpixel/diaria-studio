@@ -681,7 +681,7 @@ export const QUIZ_NIVEL_IA_PATH = "/quiz/nivel-ia";
 /** URL absoluta do quiz, base das superfícies externas que apontam pra ele (#15179). */
 export const QUIZ_NIVEL_IA_URL = `https://diar.ia.br${QUIZ_NIVEL_IA_PATH}`;
 
-/** Path da página de inscrição da aula gratuita do Delegue ao Claude (17/12/2026). */
+/** Path da página de inscrição da aula gratuita do Delegue ao Claude (14/01/2027). */
 export const DELEGUECLAUDE_AULA_PATH = "/evento/delegueclaude";
 
 /** URL absoluta da aula, base do link "Aula Delegue ao Claude" do canal do YouTube (#15179). */
@@ -860,6 +860,25 @@ export const JOGAR_RODAPE_UTM = {
   source: "newsletter",
   medium: "email",
   campaign: "jogar-rodape",
+} as const;
+
+/**
+ * #16329: links do crédito de ferramentas (Clarice) e do convite social
+ * (YouTube) no rodapé da diária. Sem campanha própria eles eram idênticos aos
+ * das caixas, o ESP somava os cliques e o ranking das caixas contava o rodapé.
+ * O sufixo `-rodape` é o que `box-click-report.ts` descarta.
+ */
+export const CLARICE_RODAPE_UTM = {
+  source: "newsletter",
+  medium: "email",
+  campaign: "clarice-rodape",
+} as const;
+
+/** Ícone do YouTube no convite social — ver `CLARICE_RODAPE_UTM` acima. */
+export const YOUTUBE_RODAPE_UTM = {
+  source: "newsletter",
+  medium: "email",
+  campaign: "youtube-rodape",
 } as const;
 
 /**
@@ -1869,6 +1888,28 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
       "'cursos-rodape'/'livros-rodape'/'equipamentos-rodape'/'arquivo-rodape' acima. Antes desta issue o " +
       "jogo não tinha NENHUM link de entrada a partir do rodapé da newsletter " +
       "(a única menção, o link de arquivo do gabarito, mora em 'eia-arquivo-newsletter').",
+    status: "ativo",
+  },
+  {
+    id: "clarice-rodape",
+    label: "Link da Clarice no PARA ENCERRAR (e-mail diário)",
+    source: CLARICE_RODAPE_UTM.source,
+    medium: CLARICE_RODAPE_UTM.medium,
+    campaignPattern: CLARICE_RODAPE_UTM.campaign,
+    originFile: "scripts/lib/shared/encerramento-snippet.ts",
+    description:
+      "Crédito de ferramentas do rodapé, aplicado no render (mantém via=diaria). Separa o clique do rodapé do clique das caixas da Clarice (#16329).",
+    status: "ativo",
+  },
+  {
+    id: "youtube-rodape",
+    label: "Ícone do YouTube no PARA ENCERRAR (e-mail diário)",
+    source: YOUTUBE_RODAPE_UTM.source,
+    medium: YOUTUBE_RODAPE_UTM.medium,
+    campaignPattern: YOUTUBE_RODAPE_UTM.campaign,
+    originFile: "scripts/lib/shared/encerramento-snippet.ts",
+    description:
+      "Convite social do rodapé, aplicado no render (mantém sub_confirmation=1). Separa o clique do rodapé do clique das caixas do YouTube (#16329).",
     status: "ativo",
   },
   {

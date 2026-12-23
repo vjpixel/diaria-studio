@@ -57,8 +57,10 @@ async function sendAlert(env: Pick<Env, "ALERT_WEBHOOK_URL">, text: string, extr
       body: JSON.stringify({ text, content: text, ...extra }),
       signal: AbortSignal.timeout(15_000),
     });
+    if (!res.ok) console.error(`[alerta] webhook respondeu HTTP ${res.status}: alerta não entregue`);
     return res.ok;
-  } catch {
+  } catch (e) {
+    console.error(`[alerta] webhook falhou (${(e as Error).name}): alerta não entregue`);
     return false;
   }
 }
@@ -87,6 +89,30 @@ export async function alertLinkedInDocumentFallback(
     return await sendAlert(env, text, { kind: "linkedin-document-fallback", key, destaque: entry.destaque, document_url: entry.document_url });
   } catch (e) {
     console.error(`[document-fallback] alerta falhou: ${(e as Error).message}`);
+    return false;
+  }
+}
+
+/**
+ * #16273 — alerta do carrossel com vídeo do Instagram que saiu parado. Mesmo
+ * racional do alerta do documento acima: o post não se perde, e sem aviso o
+ * formato animado poderia nunca estar saindo. Sem `ALERT_WEBHOOK_URL` só vira
+ * log: o aviso garantido é o registro `video-fallback:` (`recordDispatch`), que
+ * o alarme agendado transforma em issue. Nunca lança.
+ */
+export async function alertInstagramVideoFallback(
+  env: Pick<Env, "ALERT_WEBHOOK_URL">,
+  key: string,
+  entry: Pick<QueueEntry, "destaque">,
+  reason: string,
+): Promise<boolean> {
+  try {
+    const text =
+      `[video-fallback] diar.ia.br: os vídeos do carrossel do Instagram falharam e o post saiu com os slides parados ` +
+      `(key=${key}, destaque=${entry.destaque}). Motivo: ${reason.slice(0, 300)}.`;
+    return await sendAlert(env, text, { kind: "instagram-video-fallback", key, destaque: entry.destaque });
+  } catch (e) {
+    console.error(`[video-fallback] alerta falhou: ${(e as Error).message}`);
     return false;
   }
 }

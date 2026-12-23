@@ -297,26 +297,39 @@ describe("#16164: o render real tem limite de tempo", () => {
   const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
   it("filho que não termina: ok:false dentro do limite, morto, e sem gravar depois do rollback", async () => {
+    // #16313: a tentativa só vale se o filho SINALIZOU que subiu (gravou o
+    // `pid`) antes do kill. Morto ainda no boot do tsx (máquina carregada),
+    // o limite dobra; os relógios do filho contam a partir do sinal.
     const root = fakeRoot(`
       import { writeFileSync } from "node:fs";
       writeFileSync(process.env.FAKE_PID_FILE, String(process.pid));
-      setTimeout(() => writeFileSync(process.env.FAKE_LATE_FILE, "gravou depois"), 2500);
-      setTimeout(() => process.exit(0), 3000);
+      setTimeout(() => writeFileSync(process.env.FAKE_LATE_FILE, "gravou depois"), Number(process.env.FAKE_LATE_MS));
+      setTimeout(() => process.exit(0), 120000);
     `);
     process.env.FAKE_PID_FILE = join(root, "pid");
     process.env.FAKE_LATE_FILE = join(root, "late.html");
-    const t0 = Date.now();
-    const r = realRenderPreview(root, { timeoutMs: 800 })(CYCLE);
-    const took = Date.now() - t0;
+    let timeoutMs = 800;
+    let r: { ok: boolean; detail?: string };
+    let took: number;
+    for (;;) {
+      process.env.FAKE_LATE_MS = String(timeoutMs + 1500);
+      const t0 = Date.now();
+      r = realRenderPreview(root, { timeoutMs })(CYCLE);
+      took = Date.now() - t0;
+      if (existsSync(join(root, "pid")) || timeoutMs >= 25_600) break;
+      timeoutMs *= 2;
+    }
+    assert.ok(existsSync(join(root, "pid")), `o filho não subiu nem com ${timeoutMs} ms`);
     assert.equal(r.ok, false);
-    assert.match(r.detail, /nao terminou em 1s e foi encerrado \(SIGKILL\)/);
-    assert.ok(took < 2400, `devolveu em ${took} ms, antes de o filho terminar sozinho`);
+    assert.match(r.detail ?? "", /nao terminou em \d+s e foi encerrado \(SIGKILL\)/);
+    assert.ok(took < 100_000, `devolveu em ${took} ms, antes de o filho terminar sozinho`);
     const pid = Number(readFileSync(join(root, "pid"), "utf8"));
     assert.throws(() => process.kill(pid, 0), /ESRCH/, "o filho já morreu quando o spawnSync devolve");
-    await sleep(3300);
+    await sleep(timeoutMs + 1800);
     assert.equal(existsSync(join(root, "late.html")), false, "nada é gravado depois do kill");
     delete process.env.FAKE_PID_FILE;
     delete process.env.FAKE_LATE_FILE;
+    delete process.env.FAKE_LATE_MS;
     rmSync(root, { recursive: true, force: true });
   });
 

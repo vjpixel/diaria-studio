@@ -61,13 +61,14 @@ export async function fetchAdministeredOrgUrns(fetchFn: FetchFn, accessToken: st
     throw new Error(`organizationAcls falhou (HTTP ${res.status}) — o token tem rw_organization_admin?`);
   }
   const text = await res.text();
-  let data: { elements?: Array<{ organization?: string }> };
+  let data: { elements?: Array<{ organization?: string; organizationTarget?: string }> };
   try {
     data = JSON.parse(text);
   } catch {
     throw new Error(`organizationAcls: resposta não-JSON (HTTP ${res.status})`);
   }
-  const urns = (data.elements ?? []).map((e) => e.organization ?? "").filter(isOrganizationUrn);
+  // A doc usa os DOIS nomes para a página, inclusive no exemplo desta mesma consulta (#16337).
+  const urns = (data.elements ?? []).map((e) => e.organization ?? e.organizationTarget ?? "").filter(isOrganizationUrn);
   return [...new Set(urns)];
 }
 

@@ -1,0 +1,152 @@
+/**
+ * narrative-carousel.ts (#16273) — carrossel narrativo pintado.
+ *
+ * Módulo puro + leitura do manifesto: spec do editor, prompts do Codex e a
+ * resolução do que o Instagram publica. A produção (Codex, OpenCV, R2) vive em
+ * `scripts/carrossel-narrativo.ts`.
+ *
+ * O manifesto (`_internal/carrossel-narrativo.json`) é indexado pela URL da
+ * NOTÍCIA, nunca por D1/D2/D3: trocar a ordem dos destaques depois de subir os
+ * slides não pode pôr a história de um no post do outro.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { canonicalize } from "./url-utils.ts";
+
+export const NARRATIVE_MANIFEST = "_internal/carrossel-narrativo.json";
+/** Slides ao todo, com o convite no fim (decisão do editor na #16273). */
+export const NARRATIVE_MIN_SLIDES = 6;
+export const NARRATIVE_MAX_SLIDES = 10;
+
+export interface NarrativeScene {
+  titulo: string;
+  texto: string;
+  /** Descrição da cena e da ação, em inglês, para o gerador. */
+  cena: string;
+}
+export interface NarrativeSpec {
+  source_url: string;
+  /** Personagens fixos (rosto, roupa, cores), em inglês: vai em todo prompt. */
+  personagens: string;
+  /** Imagem de referência dos personagens, relativa à pasta do carrossel. */
+  referencia?: string;
+  cenas: NarrativeScene[];
+}
+
+export interface NarrativeMediaItem {
+  type: "image" | "video";
+  url: string;
+}
+export interface NarrativeManifestEntry {
+  source_url: string;
+  media: NarrativeMediaItem[];
+  /** Os mesmos slides parados, na mesma ordem. */
+  stills: string[];
+}
+
+const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+
+/** Valida a spec escrita à mão. Lança com todos os problemas de uma vez. */
+export function parseNarrativeSpec(raw: unknown): NarrativeSpec {
+  const s = (raw ?? {}) as Partial<NarrativeSpec>;
+  const errors: string[] = [];
+  if (!nonEmpty(s.source_url) || !/^https?:\/\//.test(s.source_url)) errors.push("source_url: URL da notícia do destaque");
+  if (!nonEmpty(s.personagens)) errors.push("personagens: descrição fixa dos personagens, em inglês");
+  if (s.referencia !== undefined && !nonEmpty(s.referencia)) errors.push("referencia: caminho de imagem");
+  const cenas = Array.isArray(s.cenas) ? s.cenas : [];
+  const total = cenas.length + 1; // + convite
+  if (total < NARRATIVE_MIN_SLIDES || total > NARRATIVE_MAX_SLIDES) {
+    errors.push(`cenas: ${cenas.length}; use de ${NARRATIVE_MIN_SLIDES - 1} a ${NARRATIVE_MAX_SLIDES - 1} (o convite é o último slide)`);
+  }
+  cenas.forEach((c, i) => {
+    for (const k of ["titulo", "texto", "cena"] as const) if (!nonEmpty(c?.[k])) errors.push(`cenas[${i + 1}].${k} vazio`);
+  });
+  if (errors.length) throw new Error(`spec inválida:\n- ${errors.join("\n- ")}`);
+  return s as NarrativeSpec;
+}
+
+const NEVER = "No letters, digits or symbols, no swirling sky, no moon or stars. Save the result as image.png in the current directory. Do not draw or edit with code.";
+
+/** Folha 4x4 com as 16 poses da cena. `hasReference`: a imagem dos personagens vai anexada. */
+export function buildStoryboardPrompt(spec: NarrativeSpec, scene: NarrativeScene, hasReference: boolean): string {
+  return [
+    "Use the built-in image generation tool exactly once. Produce ONE landscape 4:3 image, at the highest resolution available: a storyboard sprite sheet for a feature film animated entirely in hand-painted oil on canvas, in the manner of Van Gogh, thick directional impasto, realistic expressive faces. It is a 4x4 grid of 16 equal 4:3 panels, no gaps, no borders, no captions, read left to right, top to bottom. Fixed camera, same scale, setting, people and clothes in all panels. ONE continuous action that only moves forward in small even steps: nothing appears suddenly, nothing goes back.",
+    `CHARACTERS${hasReference ? " (the attached image shows them exactly; keep their faces and clothes)" : ""}: ${spec.personagens}`,
+    `SCENE AND ACTION: ${scene.cena}`,
+    `Panels 14, 15 and 16 hold the final pose. Keep important elements away from the panel edges. ${NEVER}`,
+  ].join("\n");
+}
+
+/** Repintura de uma guia 2x2: mesma pose, pinceladas novas. */
+export const PAINT_PROMPT = [
+  "Use the built-in image generation tool exactly once. The attached image is a 2x2 sheet with 4 consecutive film frames; it is the POSE GUIDE. Repaint the sheet as 4 finished frames of a feature film in which every single frame is a separate oil painting on canvas, in the manner of Van Gogh. Produce ONE landscape 4:3 image at the highest resolution available: the same 2x2 grid of 4 equal panels, no gaps, no borders, no captions.",
+  "Like rotoscoping: in each panel keep EXACTLY the pose, position, outline, scale, framing, faces, clothes, number of people, light and colors of the corresponding guide panel. Do not make the four panels more alike or more different in pose than the guide.",
+  "What is new is the paint. Every panel is painted from scratch with its own fresh brushwork: thick, loaded, clearly separated impasto strokes, long and directional, following the form of faces, cloth, wood, stone and ground, with visible ridges and flecks of broken color. The strokes sit in different places in each panel, also in the still background, so that the paint seems alive when the frames play. Crisp, no smooth gradients, no blur, no photographic texture.",
+  NEVER,
+].join("\n");
+
+function isHttps(u: unknown): u is string {
+  return typeof u === "string" && /^https:\/\//.test(u);
+}
+
+/** Motivo de uma entrada do manifesto não poder ser publicada, ou `null`. */
+export function manifestEntryProblem(e: Partial<NarrativeManifestEntry> | null | undefined): string | null {
+  if (!e || !nonEmpty(e.source_url)) return "sem source_url";
+  if (!Array.isArray(e.media) || !Array.isArray(e.stills)) return "sem media/stills";
+  if (e.media.length < NARRATIVE_MIN_SLIDES || e.media.length > NARRATIVE_MAX_SLIDES) return `${e.media.length} slides`;
+  if (e.stills.length !== e.media.length) return `${e.media.length} slides e ${e.stills.length} parados`;
+  if (!e.media.every((m) => (m?.type === "image" || m?.type === "video") && isHttps(m.url)) || !e.stills.every(isHttps)) return "slide sem URL https";
+  return null;
+}
+
+/** Lê o manifesto. Ausente = `[]`; ilegível lança (o caller decide). */
+export function readNarrativeManifest(editionDir: string): NarrativeManifestEntry[] {
+  const path = resolve(editionDir, NARRATIVE_MANIFEST);
+  if (!existsSync(path)) return [];
+  const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
+  if (!Array.isArray(parsed)) throw new Error(`${NARRATIVE_MANIFEST}: esperado um array`);
+  return parsed as NarrativeManifestEntry[];
+}
+
+/** URLs dos destaques aprovados, na ordem D1..D3. */
+export function approvedUrls(editionDir: string): string[] {
+  const approved = JSON.parse(readFileSync(resolve(editionDir, "_internal/01-approved.json"), "utf8")) as {
+    highlights?: Array<{ url?: string; article?: { url?: string } }>;
+  };
+  return (approved.highlights ?? []).map((h) => canonicalize(h?.url ?? h?.article?.url ?? ""));
+}
+
+/**
+ * Carrossel narrativo do destaque, ou `null` (sai o carrossel de sempre).
+ * Tudo ou nada, e nunca derruba o canal: manifesto quebrado vira aviso.
+ */
+export function resolveNarrativeCarousel(
+  editionDir: string,
+  destaque: string,
+  warn: (msg: string) => void = (m) => console.warn(m),
+): NarrativeManifestEntry | null {
+  const fallback = "sai o carrossel de sempre (#16273)";
+  const n = /^d([1-3])$/.exec(destaque)?.[1];
+  if (!n) return null;
+  try {
+    const entries = readNarrativeManifest(editionDir);
+    if (entries.length === 0) return null;
+    const urls = approvedUrls(editionDir);
+    const same = (e: NarrativeManifestEntry) => canonicalize(e?.source_url ?? "");
+    if (n === "1") {
+      for (const e of entries) if (!urls.includes(same(e))) warn(`[carrossel-narrativo] ${e?.source_url} não é destaque desta edição: não sai (#16273)`);
+    }
+    const url = urls[Number(n) - 1];
+    const entry = url ? entries.find((e) => same(e) === url) : undefined;
+    if (!entry) return null;
+    const problem = manifestEntryProblem(entry);
+    if (problem) {
+      warn(`[carrossel-narrativo] ${destaque}: ${problem} no manifesto — ${fallback}`);
+      return null;
+    }
+    return entry;
+  } catch (e) {
+    warn(`[carrossel-narrativo] ${destaque}: ${(e as Error).message} — ${fallback}`);
+    return null;
+  }
+}

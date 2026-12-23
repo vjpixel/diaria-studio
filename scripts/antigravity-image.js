@@ -7,29 +7,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { buildResizeOptions } from './gemini-image.js';
+import { ALLOWED_ENV_VARS, sanitizedEnv } from './lib/antigravity-env.js';
 import { buildCodexPrompt, checkAspect, parseCliArgs, runWithTreeKill } from './codex-image.js';
 
 export const DEFAULTS = { model: 'gemini-4-neon-low', timeout_seconds: 180 };
-/**
- * O `agy` roda com `--dangerously-skip-permissions` e o prompt leva texto de
- * terceiros (descrição da Wikimedia). Por isso o ambiente é uma lista do que
- * PASSA, não do que sai: nenhuma chave do `.env` (Kit, Brevo, Cloudflare...)
- * nem roteamento de API paga chega ao subprocesso, inclusive as futuras.
- */
-export const ALLOWED_ENV_VARS = [
-  'PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA',
-  'PROGRAMDATA', 'ALLUSERSPROFILE', 'PUBLIC', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432',
-  'COMMONPROGRAMFILES', 'COMMONPROGRAMFILES(X86)', 'COMMONPROGRAMW6432', 'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'OS',
-  'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'USERNAME', 'USERDOMAIN', 'COMPUTERNAME',
-  'TEMP', 'TMP', 'TMPDIR', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM',
-  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
-  'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS',
-];
-
-export function sanitizedEnv(env) {
-  // Nome de variável não diferencia maiúsculas no Windows (`Path`, `SystemRoot`).
-  return Object.fromEntries(Object.entries(env).filter(([k]) => ALLOWED_ENV_VARS.includes(k.toUpperCase())));
-}
+export { ALLOWED_ENV_VARS, sanitizedEnv };
 
 /** Folga do kill externo sobre o `--print-timeout`, para o agy encerrar sozinho e dizer por quê. */
 const KILL_GRACE_MS = 15_000;
@@ -49,6 +31,12 @@ export function parseAntigravityResult(stdout) {
     throw new Error(`ANTIGRAVITY_FAILED: status diferente de SUCCESS (${String(result?.status).slice(0, 60)}): ${String(result?.response ?? result?.error ?? '').slice(0, 200)}`);
   }
   return result;
+}
+
+/** Começo e fim da resposta, para caber no corte de 400 chars do run-log (#16294). */
+export function excerpt(response, side = 140) {
+  const text = String(response ?? '').trim();
+  return text.length <= side * 2 ? text : `${text.slice(0, side)} […] ${text.slice(-side)}`;
 }
 
 async function defaultRun(args, cwd, timeoutMs) {
@@ -80,7 +68,8 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
     const png = path.join(tmp, 'image.png');
     if (!fs.existsSync(png)) {
       // Cota de imagem esgotada sai com exit 0 e SUCCESS; a causa só vem na prosa.
-      throw new Error(`NO_IMAGE_FILE: Antigravity terminou sem gravar image.png: ${String(result.response ?? '').trim().slice(-300)}`);
+      // #16294: a causa pode vir no começo ou no fim da resposta; guardar os dois.
+      throw new Error(`NO_IMAGE_FILE: Antigravity terminou sem gravar image.png: ${excerpt(result.response)}`);
     }
     const stat = fs.lstatSync(png);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('ANTIGRAVITY_INVALID_FILE: image.png deve ser arquivo regular');

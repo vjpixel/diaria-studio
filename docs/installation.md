@@ -53,7 +53,7 @@ cp .env.example .env
 | Variável | Pra que serve | Como obter |
 |---|---|---|
 | `CLARICE_API_KEY` | MCP Clarice (revisão PT-BR) | conta Clarice.ai |
-| `GEMINI_API_KEY` | Gerador padrão de imagens desde #15090 (fallback: Codex CLI com login ChatGPT, `docs/codex-image-setup.md`), tradução do É IA?, embeddings do topic-cluster | https://aistudio.google.com/apikey |
+| `GEMINI_API_KEY` | Só texto: tradução do É IA? e embeddings do topic-cluster. Não gera imagem (#16277, seção 7) | https://aistudio.google.com/apikey |
 | `GOOGLE_CLIENT_ID` | Gmail inbox-drain + upload de imagens sociais | Console Cloud → Credentials → OAuth Client ID (Desktop app) |
 | `GOOGLE_CLIENT_SECRET` | idem | mesma tela |
 
@@ -192,13 +192,22 @@ Pra Stage 6 publicação no Facebook.
 
 ---
 
-## 7. Gemini API (imagens)
+## 7. Geração de imagens (Codex e `agy`)
 
-1. `GEMINI_API_KEY` no `.env` (seção 3).
-2. Validar:
+A pipeline gera imagem só por assinatura, sem API paga (#16277). Não há chave para configurar.
+
+| Uso | Gerador | Reserva |
+|---|---|---|
+| Destaque 2:1 | Codex | `agy` |
+| Card 4:5 | Codex | nenhuma |
+| É IA? | `agy` | Codex |
+
+1. Codex CLI: instalar e rodar `codex login` com a conta ChatGPT ([`codex-image-setup.md`](./codex-image-setup.md)).
+2. `agy` (Antigravity): instalar o CLI oficial, fazer login com a conta Google da assinatura e deixá-lo no PATH ([`antigravity-image.md`](./antigravity-image.md)).
+3. Validar os dois logins (o preflight do Stage 0 roda os mesmos comandos):
    ```bash
-   /diaria-4-eai 260425   # edição de teste
-   # deve baixar Wikimedia POTD + gerar versão IA
+   codex login status
+   agy usage
    ```
 
 ---
@@ -261,8 +270,8 @@ Opcional (pode rodar depois da 1ª edição):
 ### `Template 'Default' not found` no Beehiiv
 - Nome do template em `platform.config.json.publishing.newsletter.template` não bate com dashboard Beehiiv. Verificar case-sensitive.
 
-### Imagens do Stage 4 não geram
-- `GEMINI_API_KEY` ausente ou inválida. Rodar `/diaria-4-eai` isolado e ver erro.
+### Imagens do Stage 3 não geram
+- Login do Codex ou do `agy` expirado (seção 7): `codex login` ou refazer o login do `agy`. Para testar isolado, `/diaria-3-imagens AAMMDD eia` (ou `d1`/`d2`/`d3`) e ver o erro.
 
 ### `/diaria-inbox` retorna `label_created_empty`
 - Label `Diaria` não tinha emails. Configurar filtro (seção 4.3, opção A passo 2).
@@ -289,4 +298,4 @@ Opcional (pode rodar depois da 1ª edição):
 
 - [`browser-publish-setup.md`](./browser-publish-setup.md) — Claude in Chrome (seção 8 resumida aqui).
 - [`gmail-inbox-setup.md`](./gmail-inbox-setup.md) — inbox editorial (seção 4.3 resumida aqui).
-- [`comfyui-setup.md`](./comfyui-setup.md) — Stable Diffusion local (alternativa ao Gemini; raro usar hoje).
+- [`comfyui-setup.md`](./comfyui-setup.md) — Stable Diffusion local (alternativa local ao Codex e ao `agy`; raro usar hoje).

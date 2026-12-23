@@ -9,6 +9,10 @@
  * os membros de `diaria-test-email`, broadcast filtrado relido ANTES de
  * agendar. Tudo com mocks: nenhum Kit/KV real.
  */
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { computeApoiadorConteudoToken, computeApoiadorToken } from "../scripts/lib/shared/apoiador-token.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -30,6 +34,7 @@ import {
 import {
   TEST_SEND_DELAY_MS,
   renderVotoTemaEmailHtml,
+  run,
   runTestSend,
   type TestSendDeps,
 } from "../scripts/publish-voto-tema-kit.ts";
@@ -140,6 +145,18 @@ describe("e-mail da votação — 1 link por opção, escape e paleta (#11198)",
       assert.equal(html.match(re)?.length, 1);
     }
   });
+  it("página do apoiador ligada: um <a> por ramo, com o voto_token de reserva (#15950)", () => {
+    const novo = renderVotoTemaEmailHtml("2611", ballot, true);
+    for (const n of [1, 2]) {
+      assert.ok(novo.includes(
+        `href="https://apoiador.diar.ia.br/?t={{ subscriber.apoiador_token }}&amp;ciclo=2611&amp;opcao=${n}#voto"`,
+      ));
+      assert.ok(novo.includes(`/votacao/2611/${n}?t={{ subscriber.voto_token }}`));
+    }
+    assert.equal(novo.match(/{% if subscriber\.apoiador_token != blank %}<a [^>]*>[^<]*<\/a>{% else %}<a [^>]*>[^<]*<\/a>{% endif %}/g)?.length, 2);
+    for (const m of novo.matchAll(/href="([^"]*)"/g)) assert.doesNotMatch(m[1], /{%/);
+    assert.doesNotMatch(html, /apoiador\.diar\.ia\.br/);
+  });
   it("escapa título, descrição e proponente", () => {
     assert.doesNotMatch(html, /<b>&<\/b>|<script>/);
     assert.match(html, /A &lt;b&gt;&amp;&lt;\/b&gt;/);
@@ -150,6 +167,8 @@ describe("e-mail da votação — 1 link por opção, escape e paleta (#11198)",
     assert.doesNotMatch(html, /(background|border)[^;"]*#00A0A0/i);
   });
 });
+
+const SEGREDO = "segredo-de-teste-com-tamanho-suficiente-123";
 
 describe("runTestSend — test-send da merge tag voto_token (#9261)", () => {
   const TAG_ID = 77;
@@ -163,6 +182,18 @@ describe("runTestSend — test-send da merge tag voto_token (#9261)", () => {
       findTagIdByName: async (name) => (name === KIT_TEST_SEND_TAG_NAME ? TAG_ID : null),
       fetchTagMembers: async () => [{ id: 5, email: "teste@example.com" }],
       computeToken: async () => "b".repeat(24),
+      apoiador: {
+        secret: SEGREDO,
+        fieldKeys: async () => ["voto_token", "apoiador_token", "apoiador_conteudo_token"],
+        putReverse: async (token, email) => {
+          calls.push("kv-escrita");
+          kv.set(`apoiadortoken:${token}`, email);
+        },
+        putConteudo: async (token, email) => {
+          calls.push("kv-conteudo");
+          kv.set(`apoiadorconteudo:${token}`, email);
+        },
+      },
       putKv: async (k, v) => {
         calls.push("kv");
         kv.set(k, v);
@@ -201,6 +232,41 @@ describe("runTestSend — test-send da merge tag voto_token (#9261)", () => {
     assert.equal(r.broadcastId, 999);
   });
 
+  it("página do apoiador ligada: o membro de teste recebe os três tokens e o e-mail leva o link novo (#15950, #16344)", async () => {
+    const m = mkDeps();
+    const logs: string[] = [];
+    await runTestSend("2610", ballot, m.deps, (s) => logs.push(s), true);
+    assert.deepEqual(m.calls, ["kv", "kv-escrita", "kv-conteudo", "kit-field", "create", "schedule"]);
+    const escrita = await computeApoiadorToken(SEGREDO, "teste@example.com");
+    const conteudo = await computeApoiadorConteudoToken(SEGREDO, "teste@example.com");
+    assert.equal(m.kv.get(`apoiadortoken:${escrita}`), "teste@example.com");
+    assert.equal(m.kv.get(`apoiadorconteudo:${conteudo}`), "teste@example.com");
+    assert.deepEqual(m.fields.get(5), {
+      voto_token: "b".repeat(24),
+      apoiador_token: escrita,
+      apoiador_conteudo_token: conteudo,
+    });
+    assert.match(m.created!.content, /apoiador\.diar\.ia\.br\/\?t=\{\{ subscriber\.apoiador_token \}\}/);
+    assert.match(logs.join("\n"), /o endereço é https:\/\/apoiador\.diar\.ia\.br/);
+    assert.match(logs.join("\n"), /Seu voto não foi registrado/);
+  });
+
+  it("#16344: custom field ausente no Kit recusa antes de qualquer gravação ou broadcast", async () => {
+    const m = mkDeps();
+    m.deps.apoiador.fieldKeys = async () => ["voto_token", "apoiador_conteudo_token"];
+    await assert.rejects(runTestSend("2610", ballot, m.deps, () => {}, true), /apoiador_token.*não existe/);
+    assert.deepEqual(m.calls, []);
+  });
+
+  it("#16344: falha no KV do token do apoiador não cria broadcast", async () => {
+    const m = mkDeps();
+    m.deps.apoiador.putReverse = async () => {
+      throw new Error("KV 500");
+    };
+    await assert.rejects(runTestSend("2610", ballot, m.deps, () => {}, true), /nenhum broadcast criado.*KV 500/);
+    assert.ok(!m.calls.includes("create") && !m.calls.includes("kit-field"));
+  });
+
   it("filtro divergente na releitura → lança e NÃO agenda", async () => {
     const m = mkDeps({ getBroadcast: async () => ({ subscriber_filter: [] }) });
     await assert.rejects(runTestSend("2610", ballot, m.deps, () => {}), /NÃO foi agendado/);
@@ -219,6 +285,34 @@ describe("runTestSend — test-send da merge tag voto_token (#9261)", () => {
     const vazia = mkDeps({ fetchTagMembers: async () => [] });
     await assert.rejects(runTestSend("2610", ballot, vazia.deps, () => {}), /vazia/);
     assert.deepEqual([...semTag.calls, ...vazia.calls], []);
+  });
+});
+
+describe("run — a chave apoio_preferencias.pagina_apoiador chega ao e-mail (#16344)", () => {
+  async function linksDoDryRun(paginaApoiador: boolean): Promise<string> {
+    const root = mkdtempSync(join(tmpdir(), "voto-run-"));
+    try {
+      const real = JSON.parse(readFileSync(new URL("../platform.config.json", import.meta.url), "utf8"));
+      real.apoio_preferencias.pagina_apoiador = paginaApoiador;
+      writeFileSync(join(root, "platform.config.json"), JSON.stringify(real));
+      const logs: string[] = [];
+      await run({
+        ciclo: "2610",
+        audience: "eleitorado",
+        dataDir: root,
+        rootDir: root,
+        dryRun: true,
+        log: (m) => logs.push(m),
+        readBallot: async () => ({ titulo: "T", opcoes: OPCOES, eleitores: [], aberta_em: "x", prazo: FUTURO }),
+      });
+      return logs.find((l) => l.includes("links de voto")) ?? "";
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+  it("ligada: link da página; desligada: voto_token", async () => {
+    assert.match(await linksDoDryRun(true), /página do apoiador/);
+    assert.match(await linksDoDryRun(false), /links de voto: voto_token\./);
   });
 });
 

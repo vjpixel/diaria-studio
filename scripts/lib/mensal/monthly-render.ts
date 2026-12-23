@@ -517,6 +517,57 @@ export function htmlHasKicker(html: string, label: string): boolean {
 }
 
 /**
+ * Pure (#16290): trecho do HTML com o box "Divulgação" entre os kickers
+ * "Use Melhor" e "Radar"; `""` = sem box ali. HTML sem os dois kickers volta
+ * inteiro (formato desconhecido: não dá para recortar).
+ */
+export function htmlSegundoBoxSlot(html: string): string {
+  const useMelhor = html.indexOf(kickerLabelTail("Use Melhor"));
+  const radar = html.indexOf(kickerLabelTail("Radar"), useMelhor);
+  if (useMelhor < 0 || radar < 0) return html;
+  const box = html.lastIndexOf(kickerLabelTail("Divulgação"), radar);
+  return box > useMelhor ? html.slice(box, radar) : "";
+}
+
+export interface HtmlBlock {
+  start: number;
+  end: number;
+  html: string;
+}
+
+/** Fim (exclusivo) da `<table>` que abre em `start`, contando as aninhadas; `-1` = sem fechamento. */
+function tableEnd(html: string, start: number): number {
+  const re = /<table\b|<\/table>/g;
+  re.lastIndex = start;
+  let depth = 0;
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    depth += m[0] === "</table>" ? -1 : 1;
+    if (depth === 0) return re.lastIndex;
+  }
+  return -1;
+}
+
+/**
+ * Pure (#16336): blocos "Divulgação" (kicker + caixa, como `renderDivulgacaoBox`
+ * os desenha). `slot` separa o box de produto (antes do "Use Melhor") do segundo
+ * box (depois dele); HTML sem esse kicker não é recortado.
+ */
+export function htmlDivulgacaoBoxes(html: string, slot: "produto" | "segundo"): HtmlBlock[] {
+  const useMelhor = html.indexOf(kickerLabelTail("Use Melhor"));
+  const label = kickerLabelTail("Divulgação");
+  const blocks: HtmlBlock[] = [];
+  for (let at = html.indexOf(label); at >= 0; at = html.indexOf(label, at + label.length)) {
+    if (useMelhor >= 0 && (at < useMelhor) !== (slot === "produto")) continue;
+    const start = html.lastIndexOf("<table", at);
+    const kickerEnd = start < 0 ? -1 : tableEnd(html, start);
+    const boxStart = kickerEnd < 0 ? -1 : html.indexOf("<table", kickerEnd);
+    const end = boxStart < 0 ? -1 : tableEnd(html, boxStart);
+    if (end > 0) blocks.push({ start, end, html: html.slice(start, end) });
+  }
+  return blocks;
+}
+
+/**
  * Renders blank-line-separated blocks. Cada bloco é renderizado como `<p>`
  * por padrão, ou como `<ul>` / `<ol>` se todas as linhas forem itens de lista.
  *

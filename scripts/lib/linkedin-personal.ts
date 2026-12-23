@@ -228,7 +228,8 @@ export async function exchangeCodeForToken(
     throw new Error(`troca de código falhou (HTTP ${res.status}): ${data.error_description ?? "sem descrição"}`);
   }
   const scope = data.scope ?? "";
-  if (!scope.split(/[\s,]+/).includes(requiredScope)) {
+  // A doc descreve `scope` como lista "URL-encoded, space-delimited" (#16337).
+  if (!scope.split(/(?:[\s,+]|%20|%2C)+/i).includes(requiredScope)) {
     throw new Error(
       requiredScope === "w_member_social"
         ? `token emitido SEM w_member_social (scope="${scope}") — confira se o app tem o produto "Share on LinkedIn" aprovado`

@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (206 arquivos)
+## Índice (207 arquivos)
 
-### `docs/` (190)
+### `docs/` (191)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -45,6 +45,7 @@
 | [`browser-publish-setup.md`](./browser-publish-setup.md) | Claude in Chrome — setup e onde a pipeline usa o navegador | Setup da extensão Claude in Chrome e lista do que ainda passa pelo navegador logado do editor. Reescrito no #14061: a versão anterior descrevia a publicação da… |
 | [`bug-heatmap.md`](./bug-heatmap.md) | Bug Heatmap — diar.ia.br |  |
 | [`cac-report-setup.md`](./cac-report-setup.md) | Custo por leitor por canal (`scripts/cac-report.ts`) + `/ads` no Studio | Onde botar o orçamento de aquisição (R$ 4.000+/mês, decisão do editor 260814 — teto de CAC revogado, o custo ranqueia, não reprova). A tela `/ads` do Studio… |
+| [`carrossel-narrativo.md`](./carrossel-narrativo.md) | Carrossel narrativo pintado (#16273) | Formato animado do carrossel do Instagram: a notícia contada em 6 a 10 slides, cada cena com 16 pinturas a óleo que só avançam, e o convite para assinar no… |
 | [`clarice-brevo-cluster-audit.md`](./clarice-brevo-cluster-audit.md) | Auditoria do cluster Clarice/Brevo (#7122, fatia 10 do épico #7112) | Data: 02/09/2026. Escopo: os 94 scripts + 111 testes (~76.033 LOC) citados pela issue de origem, cobrindo o programa Clarice News (digest mensal enviado via… |
 | [`clarice-campaign-box-swap.md`](./clarice-campaign-box-swap.md) | Troca de box por campanha Clarice (#12249) | Uso supervisionado pelo editor, como os demais modos de reapply: |
 | [`clarice-dashboard-access-setup.md`](./clarice-dashboard-access-setup.md) | clarice-dashboard — access setup | Cookie-token auth gates the entire dashboard. A single shared token is configured as a Worker secret and validated via a `cf-dash-auth` cookie (HttpOnly… |
@@ -67,7 +68,7 @@
 | [`claude-md-uso-e-sessoes.md`](./claude-md-uso-e-sessoes.md) | Como usar e sessões (texto integral) | Texto integral das regras que o `CLAUDE.md` resume (#14042). O `CLAUDE.md` é carregado em toda sessão e todo dispatch de subagente; ele guarda a regra em 1-3… |
 | [`claude-pilot-design.md`](./claude-pilot-design.md) | Piloto: newsletter focada em Claude (Anthropic ecossistema) — Design (#60) | Versão: draft 2026-05-08 · Owner: Pixel · Status: pre-launch experiment design |
 | [`claude-session-version-drift-alarm-setup.md`](./claude-session-version-drift-alarm-setup.md) | Alarme de drift de versão em sessão Claude Code de vida longa | Isto é um alarme SEM POLÍTICA (opção 3 do #6927, decisão do editor). Ele não reinicia sessão nenhuma, não desliga o auto-update, e não escolhe entre as duas… |
-| [`codex-image-setup.md`](./codex-image-setup.md) | Codex como gerador de imagens (#9088) | `platform.config.json → image_generator = "codex"` gera as imagens (Stage 1 É IA? e Stage 3 destaques) pelo Codex CLI, que usa a assinatura ChatGPT — sem… |
+| [`codex-image-setup.md`](./codex-image-setup.md) | Codex como gerador de imagens (#9088) | `platform.config.json → image_generator = "codex"` (padrão desde #16277) gera as imagens pelo Codex CLI, que usa a assinatura ChatGPT, sem cobrança por uso… |
 | [`cohorts-schedule.md`](./cohorts-schedule.md) | Agendamento do crawl de coortes de engajamento (#2426, só v2 desde #9330) | A tabela de Coortes de engajamento do clarice-dashboard é um snapshot pré-computado: o dashboard só lê o KV (`cohorts:engagement`); quem popula é… |
 | [`comfyui-setup.md`](./comfyui-setup.md) | ComfyUI Setup — diar.ia.br Studio | Guia para instalar e configurar o ComfyUI com LoRA Van Gogh impasto para geração das imagens da newsletter. |
 | [`context-caching-audit-3438.md`](./context-caching-audit-3438.md) | Auditoria de context caching — `context/` (#3438) | Medições refeitas em 260809 — ver `docs/token-usage-audit-260809.md`. `context/` passou de 24 arquivos / 204.888 bytes para 36 / 277.077 (+35% em 24 dias); o… |

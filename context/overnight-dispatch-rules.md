@@ -397,7 +397,7 @@ expansão (`"$F"`) e `-`/stdin passam.
 corpo (acrescentar `removal-declaration:`, trocar um `Closes`), reescrever o
 arquivo e rodar `--body-file`; o `--verify-body` não escreve nada e avisa isso
 em stderr. `--verify-body` combinado com `--body-file`, `--body` ou
-`--add-label` (#11934) sai `exit 1` sem tocar a PR. `--body-file` (ou `--body`) com `--add-label` na mesma chamada
+`--add-label`/`--remove-label` (#11934) sai `exit 1` sem tocar a PR. `--body-file` (ou `--body`) com `--add-label`/`--remove-label` na mesma chamada
 também sai `exit 1` (#11937). Corpo e label são duas chamadas (histórico:
 `docs/rodadas-autonomas-historico.md#dr-11930`).
 
@@ -759,7 +759,7 @@ devolve `id`, `path`, `line`, `body` e `author_association` de cada um
 (nunca `gh api .../comments` à mão, fora do allow list do modo agendado,
 #11235).
 
-## 31. Label em PR: sempre via REST com releitura, nunca `gh pr edit --add-label` (#10429)
+## 31. Label em PR: sempre via REST com releitura, nunca `gh pr edit --add-label`/`--remove-label` (#10429, #16341)
 
 `gh pr edit --add-label` monta uma mutação GraphQL que consulta
 `projectCards` (Projects classic, descontinuado) e **não aplica a label** —
@@ -773,7 +773,16 @@ npx tsx scripts/lib/gh-pr-safe-edit.ts --pr N --add-label label-a,label-b
 
 O helper usa `gh api -X POST repos/{owner}/{repo}/issues/N/labels -f
 "labels[]=..."` e relê as labels da PR depois; sai `exit 1` se alguma não
-apareceu. Rodada autônoma usa sempre o helper: `gh api` à mão não está no
+apareceu. Para TIRAR label (ex.: `retido-para-editor` depois do ok do
+editor, nunca por decisão do agente):
+
+```
+npx tsx scripts/lib/gh-pr-safe-edit.ts --pr N --remove-label label-a,label-b
+```
+
+Usa `DELETE .../issues/N/labels/{nome}`, relê a PR e sai `exit 1` se alguma
+continuar lá; label que já não está na PR conta como sucesso. `--add-label` e
+`--remove-label` podem ir na mesma chamada, com labels diferentes. Rodada autônoma usa sempre o helper: `gh api` à mão não está no
 allow list do modo agendado (#11235). Só numa sessão interativa sem `npx`
 o equivalente manual é o mesmo `gh api` seguido de `gh pr view N --json
 labels` para conferir. Mesma regra do corpo (item 29, `--body-file`). Trava:

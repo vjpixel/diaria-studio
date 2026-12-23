@@ -178,7 +178,7 @@ export function renderMonthlyApoiadoresKitEmail(cycle: string): RenderedMonthlyA
   const platformConfigPath = resolve(ROOT, "platform.config.json");
   const imageGenerator: string = existsSync(platformConfigPath)
     ? resolveImageGenerator(JSON.parse(readFileSync(platformConfigPath, "utf8")), "2x1") // #16125
-    : "gemini";
+    : "codex"; // #16277
   const destaqueImageCaption = captionForGenerator(resolveEditionImageGenerator(monthlyDir, imageGenerator)) /* #9095 */;
 
   let { subject, previewText, html } = draftToEmailApoiadoresKit(

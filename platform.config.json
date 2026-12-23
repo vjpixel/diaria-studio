@@ -93,8 +93,15 @@
     "snippet": "conteudo-autentico-news65.md",
     "schedule": [],
     "utm_source": "clarice",
-    "schedule_note": "#14962 (decisão do editor, 07/12/2026) — quiz até 17/12, depois NEWS65. 08/12/2026 (pedido do editor): o quiz deu lugar ao box da aula gratuita de 17/12 (aula-delegue-claude-1712.md), mesma janela. schedule: lista {snippet, until AAAA-MM-DD}; a 1ª entrada com until >= hoje (BRT) vale, senão o snippet acima. O snippet pode ser de divulgação comum (sem label **DIVULGAÇÃO**, CTA sem seta): o parser põe o label e a seta. utm_source: valor que troca o utm_source dos links do box que já têm o parâmetro (o quiz nasceu com utm_source=diaria). Os envios novos e a rampa avisam no relatório quando o box do draft vence ou a agenda aponta outro snippet; a troca é monthly-produto-box.ts --cycle {ciclo} --force + re-render. #16115 (22/12/2026): a entrada da aula de 17/12 venceu e saiu do schedule (o snippet foi para data/snippets/_arquivo/); schedule [] = vale sempre o snippet acima.",
-    "note": "#14703 (03/12/2026, pedido do editor) — o box entre o D2 e o D3 da edição mensal (Clarice News) vende sempre um produto nosso, escolhido por ciclo: snippet em data/snippets/ (label **DIVULGAÇÃO**, CTA no formato → [texto](url)). scripts/monthly-produto-box.ts (passo 2a-4 do /diaria-mensal) põe o box no draft, no lugar do antigo **CADASTRO** (#12040); o convite à diária segue no APRESENTAÇÃO e no PARA ENCERRAR. Header do snippet: expires: AAAA-MM-DD (último dia do cupom/oferta, obrigatório quando há cupom), cupom: e preco: opcionais; cupom que vence antes do envio (monthly_send_schedule) vira aviso no gate da Etapa 4. Trocar de produto = trocar esta chave. lint-monthly-draft.ts reprova draft sem o box ou com link sem destino. Ciclo 2611-12: Conteúdo Autêntico com IA, cupom NEWS65 (R$ 19,95), válido até 31/12/2026."
+    "schedule_note": "#14962 (decisão do editor, 07/12/2026) — quiz até 17/12, depois o snippet acima (o cupom NEWS65 saiu dele, #16296). 08/12/2026 (pedido do editor): o quiz deu lugar ao box da aula gratuita de 17/12 (aula-delegue-claude-1712.md), mesma janela. schedule: lista {snippet, until AAAA-MM-DD}; a 1ª entrada com until >= hoje (BRT) vale, senão o snippet acima. O snippet pode ser de divulgação comum (sem label **DIVULGAÇÃO**, CTA sem seta): o parser põe o label e a seta. utm_source: valor que troca o utm_source dos links do box que já têm o parâmetro (o quiz nasceu com utm_source=diaria). Os envios novos e a rampa avisam no relatório quando o box do draft vence ou a agenda aponta outro snippet; a troca é monthly-produto-box.ts --cycle {ciclo} --force + re-render. #16115 (22/12/2026): a entrada da aula de 17/12 venceu e saiu do schedule (o snippet foi para data/snippets/_arquivo/); schedule [] = vale sempre o snippet acima.",
+    "note": "#14703 (03/12/2026, pedido do editor) — o box entre o D2 e o D3 da edição mensal (Clarice News) vende sempre um produto nosso, escolhido por ciclo: snippet em data/snippets/ (label **DIVULGAÇÃO**, CTA no formato → [texto](url)). scripts/monthly-produto-box.ts (passo 2a-4 do /diaria-mensal) põe o box no draft, no lugar do antigo **CADASTRO** (#12040); o convite à diária segue no APRESENTAÇÃO e no PARA ENCERRAR. Header do snippet: expires: AAAA-MM-DD (último dia do cupom/oferta, obrigatório quando há cupom), cupom: e preco: opcionais; cupom que vence antes do envio (monthly_send_schedule) vira aviso no gate da Etapa 4. Trocar de produto = trocar esta chave. lint-monthly-draft.ts reprova draft sem o box ou com link sem destino. Ciclo 2611-12: Conteúdo Autêntico com IA. #16296 (22/12/2026): sem cupom aberto e sem preço promocional; o botão vai para a página do produto. O nome do snippet ainda traz 'news65' (rename pendente, o arquivo vive em data/snippets/)."
+  },
+  "monthly_segundo_box": {
+    "snippet": null,
+    "fallback": "clarice-livros-divulgacao.md",
+    "fallback_title": "Curadoria de livros sobre IA",
+    "utm_source": "clarice",
+    "note": "#16290 — segundo box **DIVULGAÇÃO** da mensal, entre USE MELHOR e RADAR. snippet null = box escrito à mão (nada é inserido nem trocado). Para um box com data (evento, oferta): criar o snippet em data/snippets/ com expires: AAAA-MM-DD, apontar em snippet e rodar monthly-produto-box.ts --cycle {ciclo}; vencido, os envios novos e a rampa trocam pelo fallback (sem data) e re-renderizam o HTML. fallback_title: título posto no fallback de um parágrafo só."
   },
   "kit_apoiadores": {
     "audience_tag": "apoio-retrospectiva",
@@ -123,6 +130,8 @@
   "apoio_preferencias": {
     "enabled": true,
     "piloto_niveis": ["amigo", "apoiador", "mantenedor", "patrono"],
+    "pagina_apoiador": true,
+    "pagina_apoiador_note": "#15950 (22/12/2026, aprovado pelo editor) — liga a página apoiador.diar.ia.br nos e-mails do apoio: rodapé (apoiador_token), links de entrega (apoiador_conteudo_token) e botões de voto do tema. Quem não tem o token novo cai no link antigo. false volta tudo ao formato anterior.",
     "diaria": {
       "enabled": true,
       "optout_tag": "optout-diaria",
@@ -266,7 +275,7 @@
     "note_11202": "#11202 (26/10/2026, pedido do editor) — slot 1 pinado em voto-tema-divulgacao.md (votação do tema do Artigo Especial, ciclo 2611, expires: 2026-10-27). A partir de 261028 o pin vencido cai na seleção automática; reverter para slot1 amazon-loja-divulgacao.md + pinned_slots [] (follow-up em #11200). Revertido em #12107.",
     "note_10303": "#10303 (15/10/2026, decisão do editor) — slot 2 despinado: com [1, 2] o slot 2 ficava fora do ranking E da anti-repetição e repetiu livros-divulgacao.md em 261014/261015/261016. Só o slot 1 (evento) fica pinado; o slot 2 volta à seleção por cliques com anti-repetição. Pins temporários do Artigo Especial/Retrospectiva (box-slot-pin.ts, #9474) seguem adicionando 2 aqui enquanto vigoram.",
     "note_8895": "#8895 (16/10/2026) — a imersão agente-ia (17/10) passou: a caixa do evento (agente-ia-um-mes-em-uma-hora.md) saiu do slot 1 e foi arquivada em data/snippets/_arquivo/. Sem evento em curso, o slot 1 também foi despinado (pin de caixa permanente repete a mesma caixa toda edição, o bug do #10303) e volta à seleção por cliques; amazon-loja-divulgacao.md é só o fallback quando não há candidato. Próximo evento pina o slot 1 de novo (1 aqui + a caixa no slot1).",
-    "note": "#4626 — seleção automática dos slots 1/2 de boxes_divulgacao por cliques (últimas last_n edições) + tendência de queda (recent_window vs prior_window aparições) + anti-repetição vs. edição imediatamente anterior. pinned_slots: lista de slots (1/2) que ficam MANUAIS — o valor em boxes_divulgacao.slotN acima vale como está, sem entrar no ranking/anti-repetição (editor pina um slot escrevendo o número aqui). Slot 0 nunca participa (fora de escopo — #4274); slot 3 nunca participa desde o #6748 (eliminado, ver boxes_divulgacao.note_slot3). Sem candidato elegível (histórico insuficiente/tudo excluído) cede pro valor já configurado em boxes_divulgacao, nunca quebra. Resultado registrado em _internal/box-selection.json por edição, mostrado no resumo do Stage 4 (informativo, sem gate). enabled:false volta ao comportamento 100% manual pré-#4626. Ver scripts/select-boxes-by-clicks.ts."
+    "note": "#4626 — seleção automática dos slots 1/2 de boxes_divulgacao por cliques (últimas last_n edições) + tendência de queda (recent_window vs prior_window aparições) + anti-repetição vs. edição anterior (#16293, 22/12/2026, substitui o #9217: caixa que saiu no 02-reviewed.md da edição anterior não sai em nenhum slot, nem fixada, agendada ou fallback; sem outra elegível o slot fica vazio). pinned_slots: lista de slots (1/2) que ficam MANUAIS — o valor em boxes_divulgacao.slotN acima vale como está, sem entrar no ranking (salvo se saiu na edição anterior, #16293) (editor pina um slot escrevendo o número aqui). Slot 0 nunca participa (fora de escopo — #4274); slot 3 nunca participa desde o #6748 (eliminado, ver boxes_divulgacao.note_slot3). Sem candidato elegível (histórico insuficiente/tudo excluído) cede pro valor já configurado em boxes_divulgacao, nunca quebra. Resultado registrado em _internal/box-selection.json por edição, mostrado no resumo do Stage 4 (informativo, sem gate). enabled:false volta ao comportamento 100% manual pré-#4626. Ver scripts/select-boxes-by-clicks.ts."
   },
   "boxes_fixos": {
     "convite_amigo": "convite-amigo-whatsapp.md",
@@ -309,8 +318,8 @@
     "email_policy": "urgent_only",
     "note": "#7957 — rollout reversível do portão scripts/lib/editor-notify.ts. 'legacy' (default): todo script já migrado pra notifyEditor manda e-mail em qualquer achado 'acao'/'urgente' tratado com sucesso (preserva o comportamento pré-#7957 de sempre e-mailar). 'urgent_only': só 'urgente' com issue RECÉM-CRIADA manda e-mail — o regime alvo da #7957. Trocar pra 'urgent_only' quando a migração dos ~44 scripts (item 3) estiver completa e o silêncio novo tiver sido validado."
   },
-  "image_generator": "gemini",
-  "image_generator_note": "#15090 (decisão do editor, 08/12/2026) — Gemini padrão (gemini.model, 2:1 em 1K via 21:9 + crop, 4:5 em 2K nativo, #15089), Codex de fallback (gemini.fallback). O plano novo do editor cobre a API do Gemini; custo estimado ~US$ 7,60/mês, acima da referência de ~US$ 50/ano do princípio Zero custo recorrente, aceito por decisão do editor. codex.fallback segue configurado só para o caso de voltar a image_generator=codex; o fallback nunca encadeia (resolveImageFallback, scripts/lib/image-backends.ts).",
+  "image_generator": "codex",
+  "image_generator_note": "#16277 (regra do editor, 22/12/2026) — nenhuma imagem por API paga, nem como fallback. 2:1: Codex (entrega 1774x887, reduz para 1600x800), com o agy de reserva (codex.fallback; 1344x756, ampliado ~1,19x). 4:5: só Codex (o agy não chega a 1080x1350); se falhar, a etapa para com erro. É IA?: agy com Codex de reserva (#16125). gemini, openai e cloudflare são recusados pelo schema; uso manual pago só com --allow-paid-api nos scripts. Ver docs/antigravity-image.md.",
   "image_generator_by_use": {
     "eia": "antigravity"
   },
@@ -323,7 +332,7 @@
     "model": "gpt-5.6-luna",
     "reasoning_effort": "low",
     "timeout_seconds": 300,
-    "fallback": "gemini"
+    "fallback": "antigravity"
   },
   "geo_citation_monitor_codex": {
     "model": "gpt-5.6-luna",
@@ -336,7 +345,6 @@
   },
   "gemini": {
     "model": "gemini-nano-banana-2.1",
-    "fallback": "codex",
     "translate_model": "gemini-flash-latest",
     "embedding_model": "gemini-embedding-001"
   },
