@@ -317,7 +317,7 @@ function main(): void {
   console.log(JSON.stringify(result, null, 2));
 
   if (result.outcome === "clean") {
-    if (result.leftOut?.length) process.stderr.write(`\n⚠ ${result.message}\n`);
+    if (result.leftOut?.length || result.message.includes("ATENÇÃO")) process.stderr.write(`\n⚠ ${result.message}\n`);
     // #8588: árvore já estava limpa — ainda assim pode haver commit(s)
     // órfão(s) já feitos direto em master antes desta chamada (o bug que
     // #8588 mediu: o guard de árvore suja nunca detectaria isso sozinho,

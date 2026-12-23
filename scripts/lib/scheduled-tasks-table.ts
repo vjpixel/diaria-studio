@@ -340,8 +340,11 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
   {
     name: "Diaria-Home-Meta-Check",
     failover: "skip",
-    description: "smoke-test dos eixos de drift da home diar.ia.br (og:title, self-links http, rotulos EN, host legado, porta na URL)",
-    steps: [{ key: "check", script: "scripts/home-meta-check.ts" }],
+    description: "smoke-test dos eixos de drift da home diar.ia.br (og:title, self-links http, rotulos EN, host legado, porta na URL) e datas de evento vencidas em /evento, /produto e /quiz",
+    steps: [
+      { key: "check", script: "scripts/home-meta-check.ts" },
+      { key: "event-dates", script: "scripts/check-published-event-dates.ts" }, // #16404
+    ],
     logPath: "home-meta-check/.meta-check.log",
     // Diária 09:35 (#5113, decisão do editor 260812 — mudou de "a cada 6h").
     // O argumento não é custo (4 GETs numa home pública é irrelevante) — é
@@ -365,7 +368,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     schedule: { kind: "daily", hour: 9, minute: 35 },
     // 1ª task registrada depois do cutover systemd da épica #4798, sem
     // contraparte Windows/.ps1 (#5005).
-    issue: "#4557, #5005, #5113",
+    issue: "#4557, #5005, #5113, #16404",
   },
   {
     name: "Diaria-Brevo-Diaria-Guardrail",

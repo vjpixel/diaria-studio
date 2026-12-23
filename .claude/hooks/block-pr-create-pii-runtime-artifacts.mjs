@@ -179,6 +179,15 @@ export function resolveBaseRef(cwd) {
   return null;
 }
 
+/** #16431: aviso de que o guard falhou (stderr + `systemMessage`); não bloqueia. */
+export function reportGuardFailure(err) {
+  const message =
+    `AVISO: o guard de PII/artefato de runtime (#6753) falhou e NÃO auditou a branch: ${err?.message ?? err}. ` +
+    "Confira o diff à mão antes de publicar.";
+  process.stderr.write(`${message}\n`);
+  process.stdout.write(JSON.stringify({ systemMessage: message }));
+}
+
 function denyWith(reason) {
   process.stdout.write(
     JSON.stringify({
@@ -373,7 +382,11 @@ if (
       // Ver `resolveRepoRootCandidates` pro porquê (o valor antigo era cego a
       // worktree e fazia o guard julgar a branch errada).
       const cwd = resolveGitRoot(resolveRepoRootCandidates(payload.cwd, hookDir, command));
-      if (cwd === null) return; // fail-open: nenhum candidato é repo git
+      if (cwd === null) {
+        // fail-open, mas avisado (#16431): sem saída, "não olhei" passava por limpo.
+        reportGuardFailure(new Error("nenhum candidato é repo git (git rev-parse falhou)"));
+        return;
+      }
       // #10618: este guard vale pra PR de QUALQUER repo (inclusive o
       // vjpixel/diaria-design) — é guard de segurança (PII/artefato de
       // runtime), não regra editorial do diaria-studio. Não pular por repo.
@@ -450,9 +463,11 @@ if (
         );
       }
       // Sem findings: não emitir nada — cai no fluxo normal de permissão.
-    } catch {
+    } catch (err) {
       // Fail-open, sempre: um hook quebrado não pode travar `gh pr create`
-      // legítimo de uma sessão coordenadora ou interativa comum.
+      // legítimo de uma sessão coordenadora ou interativa comum. Mas nunca em
+      // silêncio (#16431): a PR segue sem auditoria e quem abre precisa saber.
+      reportGuardFailure(err);
     }
   });
 }

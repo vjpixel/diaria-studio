@@ -1228,17 +1228,37 @@ describe("#10560 — gh shim (merge recusado, pr create só de continuo/*, guard
     assert.equal(realCalls(), before);
   });
 
-  // Review da PR #10583 (P3): fail-open continua, mas com rastro em stderr.
-  it("guard de PII que quebra: gh pr create segue (fail-open) com AVISO em stderr", () => {
-    const r2 = join(tmp, "ghrepo-piibroken");
-    initRepo(r2);
-    mkdirSync(join(r2, ".claude/hooks"), { recursive: true });
-    writeFileSync(join(r2, ".claude/hooks/block-pr-create-pii-runtime-artifacts.mjs"), 'throw new Error("boom-pii");\n');
-    assert.equal(sh("git", ["checkout", "-q", "-b", "continuo/fix-10560-pii"], r2).status, 0);
-    const res = gh(["pr", "create", "--title", "t3", "--body", "b"], r2);
-    assert.equal(res.status, 0, res.stderr);
-    assert.match(res.stderr, /AVISO: guard de PII\/artefato de runtime falhou \(rc=\d+\).*boom-pii/);
-    assert.match(realCalls(), /pr create --title t3/);
+  it("#16431: guard de PII que não roda recusa o gh pr create com mensagem clara", () => {
+    for (const [name, hook, expected] of [
+      ["lanca", 'throw new Error("boom-pii");\n', /sem a checagem de dado pessoal \(o hook saiu com rc=\d+.*boom-pii/],
+      ["malformado", 'process.stdout.write("{quebrado");\n', /JSON malformado/],
+      ["catch", 'process.stdout.write(JSON.stringify({ systemMessage: "guard falhou" }));\n', /guard falhou/],
+    ] as const) {
+      const r2 = join(tmp, `ghrepo-pii-${name}`);
+      initRepo(r2);
+      mkdirSync(join(r2, ".claude/hooks"), { recursive: true });
+      writeFileSync(join(r2, ".claude/hooks/block-pr-create-pii-runtime-artifacts.mjs"), hook);
+      assert.equal(sh("git", ["checkout", "-q", "-b", "continuo/fix-10560-pii"], r2).status, 0);
+      const before = realCalls();
+      const res = gh(["pr", "create", "--title", "t3", "--body", "b"], r2);
+      assert.equal(res.status, 3, res.stderr);
+      assert.match(res.stderr, expected);
+      assert.match(res.stderr, /Rode o mesmo comando de novo/);
+      assert.equal(realCalls(), before);
+    }
+  });
+
+  it("#16431: --head de outra branch é recusado (a checagem lê a atual)", () => {
+    const r3 = join(tmp, "ghrepo-head");
+    initRepo(r3);
+    assert.equal(sh("git", ["checkout", "-q", "-b", "continuo/fix-10560-atual"], r3).status, 0);
+    const before = realCalls();
+    for (const head of [["--head", "continuo/fix-10560-outra"], ["--head=continuo/fix-10560-outra"], ["-Hcontinuo/fix-10560-outra"]]) {
+      const res = gh(["pr", "create", "--title", "t", "--body", "b", ...head], r3);
+      assert.equal(res.status, 3, res.stderr);
+      assert.match(res.stderr, /a checagem de dado pessoal lê a branch atual/);
+    }
+    assert.equal(realCalls(), before);
   });
 
   it("comando qualquer passa direto (argv intacto)", () => {

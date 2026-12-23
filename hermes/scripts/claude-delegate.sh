@@ -494,19 +494,44 @@ SAW_CONFIG_ERROR_SIGNAL=0
 # o caso comum: a própria chave desta invocação) e, como rede de segurança,
 # qualquer string com o prefixo sk-or- (cobre uma chave DIFERENTE da usada
 # nesta tentativa — rotação concorrente, token de outra invocação citado em
-# texto gerado pelo modelo). Best-effort/fail-soft: falha do sed (arquivo
-# lido por outro processo no mesmo instante, disco cheio) nunca aborta a
-# cadeia — o pior caso é "log não redigido nesta tentativa", nunca
-# "delegação perdida por causa de higiene de log".
+# texto gerado pelo modelo). Falha do sed (disco cheio, permissão) nunca aborta
+# a cadeia, mas o log NÃO é guardado sem redação (#16431): o conteúdo sai.
+discard_unredacted_log() {
+  local target="$1" src sig=""
+  # Os sinais que os classificadores de falha leem são guardados antes de
+  # apagar, em frases fixas (nada do log original). No elo codex, só as linhas
+  # de erro da CLI contam (#10586); `ERROR:` sobrevive a essa redução.
+  if declare -F is_codex_lane_model >/dev/null && is_codex_lane_model "${MODEL:-}"; then
+    src=$(codex_lane_cli_error_lines "$target" 2>/dev/null || true)
+  else
+    src=$(cat "$target" 2>/dev/null || true)
+  fi
+  if command grep -qE "Exceeded USD budget" "$target" 2>/dev/null; then sig+=$'Exceeded USD budget\n'; fi
+  if command grep -qiE 'model not found|invalid model|not a valid model|no endpoints found|no allowed providers' <<<"$src"; then
+    sig+=$'ERROR: model not found\n'
+  fi
+  if command grep -qiE "rate.?limit|too many requests|quota exceeded|usage limit|http.{0,10}429|status.{0,10}429|429.{0,10}(too many|rate)|\\(429\\)" <<<"$src" \
+      || { [ -n "${CODEX_LANE_QUOTA_RE:-}" ] && command grep -qiE "$CODEX_LANE_QUOTA_RE" <<<"$src"; }; then
+    sig+=$'ERROR: rate limit\n'
+  fi
+  { : > "$target"; } 2>/dev/null || rm -f "$target" 2>/dev/null || true
+  if [ -s "$target" ]; then
+    echo "[claude-openrouter] AVISO: redação de $target falhou e não consegui apagar o arquivo — ele pode conter a chave, apague à mão (#16431)" >&2
+    return 0
+  fi
+  { printf '[claude-openrouter] log descartado: a redação falhou (#16431)\n%s' "$sig" > "$target"; } 2>/dev/null || true
+  echo "[claude-openrouter] AVISO: redação de $target falhou — conteúdo descartado (#16431)" >&2
+}
+
 redact_secrets_in_file() {
   local target="$1"
   [ -s "$target" ] || return 0
   if [ -n "${KEY:-}" ]; then
     local esc_key
     esc_key=$(printf '%s' "$KEY" | sed -e 's/[.[\*^$/&|]/\\&/g')
-    sed -i "s|$esc_key|[REDACTED_OPENROUTER_KEY]|g" "$target" 2>/dev/null || true
+    sed -i "s|$esc_key|[REDACTED_OPENROUTER_KEY]|g" "$target" 2>/dev/null || discard_unredacted_log "$target"
   fi
-  sed -i -E 's/sk-or-[A-Za-z0-9_-]{10,}/[REDACTED_OPENROUTER_KEY]/g' "$target" 2>/dev/null || true
+  sed -i -E 's/sk-or-[A-Za-z0-9_-]{10,}/[REDACTED_OPENROUTER_KEY]/g' "$target" 2>/dev/null || discard_unredacted_log "$target"
 }
 
 model_in_openrouter_catalog() {

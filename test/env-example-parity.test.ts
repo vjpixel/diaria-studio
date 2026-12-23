@@ -28,6 +28,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   // #16384: redireciona o registro de exclusões em teste; no .env apontaria o guard para o arquivo errado.
   LGPD_FORGET_LEDGER_PATH: "override de teste do registro de exclusões",
+  // Definida pelo GitHub Actions (check-editorial-signoff, #16431).
+  GITHUB_REPOSITORY: "CI",
   // Sinal interno hook → CLI do preflight do `gh pr create` (#14216), nunca no .env.
   DIARIA_PREFLIGHT_BODY_UNKNOWN: "sinal interno do hook block-pr-create-preflight",
   // Override de teste do safe-fetch (#16379): só vale com NODE_TEST_CONTEXT e só para loopback.

@@ -19,6 +19,7 @@ import {
   extractEmailsSet,
   isRuntimeArtifactPath,
   parseNameStatus,
+  unquoteGitPath,
 } from "../lib/pii-diff-check.mjs";
 
 const ZERO = /^0+$/;
@@ -36,6 +37,14 @@ function runGit(args, cwd) {
   const r = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   if (r.status !== 0) throw new Error(`git ${args.includes("log") ? "log" : args[0]} falhou: ${(r.stderr || r.error?.message || "").trim()}`);
   return r.stdout;
+}
+
+/** Caminho de destino do cabeçalho `diff --…`, sem a citação do git; sem casar, a linha crua. */
+function diffHeaderPath(line) {
+  const quoted = line.match(/^diff --git .* ("b\/(?:\\.|[^"\\])*")$/)?.[1];
+  if (quoted) return unquoteGitPath(quoted).slice(2);
+  const path = line.match(/^diff --(?:git (?:a\/.*?|"a\/(?:\\.|[^"\\])*") b\/|cc |combined )(.*)$/)?.[1];
+  return path === undefined ? line : unquoteGitPath(path);
 }
 
 /**
@@ -77,7 +86,7 @@ export function addedChunks(log) {
     // qualquer `diff --` abre arquivo; o regex só tira o nome (sem casar, vale a linha crua)
     if (line.startsWith("diff --")) {
       mode = "header";
-      open(line.match(/^diff --(?:git a\/.*? b\/|cc |combined )(.*)$/)?.[1] ?? line);
+      open(diffHeaderPath(line));
       continue;
     }
     const hunk = line.match(/^(@{2,}) /);
@@ -118,7 +127,10 @@ function logPatches(range, cwd, git, warn) {
     "core.quotePath=false",
     "-c",
     "diff.noprefix=false",
+    "-c",
+    "diff.renames=true", // rename sim, cópia não, seja qual for a config do usuário (#16431)
     "log",
+    "--find-renames",
     "--src-prefix=a/",
     "--dst-prefix=b/",
     "--no-color",
@@ -139,8 +151,8 @@ function logPatches(range, cwd, git, warn) {
   }
 }
 
-/** Arquivos novos (ou destino de rename) que são artefato de execução. */
-function artifactFindings(log) {
+/** Linhas do `--raw`: `{ commit, status, path, from? }`. */
+function rawEntries(log) {
   const out = [];
   let commit = "";
   let inPatch = false; // mensagem de commit não é lida como status
@@ -151,13 +163,21 @@ function artifactFindings(log) {
       continue;
     }
     if (line === PATCH) inPatch = true;
-    const raw = inPatch ? line.match(/^:+[^\t]* ([AR][A-Z0-9]*\t.*)$/) : null;
+    const raw = inPatch ? line.match(/^:+[^\t]* ([ARC][A-Z0-9]*\t.*)$/) : null;
     if (!raw) continue;
-    for (const { path } of parseNameStatus(raw[1])) {
-      if (isRuntimeArtifactPath(path)) out.push({ kind: "artifact", name: ARTIFACT_NAME, commit, file: path });
-    }
+    // em rename/cópia a linha traz origem e destino
+    const columns = raw[1].split("\t");
+    const from = columns.length > 2 ? unquoteGitPath(columns[1]) : undefined;
+    for (const entry of parseNameStatus(raw[1])) out.push({ commit, from, ...entry });
   }
   return out;
+}
+
+/** Arquivos novos (ou destino de rename/cópia) que são artefato de execução. */
+function artifactFindings(entries) {
+  return entries
+    .filter(({ path }) => isRuntimeArtifactPath(path))
+    .map(({ commit, path }) => ({ kind: "artifact", name: ARTIFACT_NAME, commit, file: path }));
 }
 
 /**
@@ -165,7 +185,7 @@ function artifactFindings(log) {
  * master num merge), mais os das isenções estruturais (#9414). Sem leitura
  * possível, nada é isento.
  */
-function exemptEmails(commit, file, cwd, git) {
+function exemptEmails(commit, file, source, cwd, git) {
   const read = (args) => {
     try {
       return git(args, cwd);
@@ -176,7 +196,9 @@ function exemptEmails(commit, file, cwd, git) {
   const exempt = new Set();
   const [, ...parents] = (read(["rev-list", "--parents", "-n", "1", commit]) ?? "").trim().split(/\s+/);
   for (const parent of parents) {
-    for (const e of extractEmailsSet(read(["show", `${parent}:${file}`]) ?? "")) exempt.add(e);
+    // rename com edição: no pai o arquivo está no caminho de origem (#16431)
+    const before = read(["show", `${parent}:${file}`]) ?? (source ? read(["show", `${parent}:${source}`]) : null);
+    for (const e of extractEmailsSet(before ?? "")) exempt.add(e);
   }
   const structural = addStructuralExemptions(new Map(), [file], commit, cwd, (args) => read(args));
   for (const e of structural.get(file) ?? []) exempt.add(e);
@@ -184,12 +206,12 @@ function exemptEmails(commit, file, cwd, git) {
 }
 
 /** Linhas adicionadas com e-mail não permitido (a mensagem do commit fica fora). */
-function piiFindings(chunk, cwd, git) {
+function piiFindings(chunk, sources, cwd, git) {
   const { commit, file, text } = chunk;
   if (file === MESSAGE_LABEL || BINARY_RE.test(file) || !text.includes("@")) return [];
   const lines = text.split("\n");
   if (countDisallowedEmailLines(lines) === 0) return []; // sem consultar os pais à toa
-  const count = countDisallowedEmailLines(lines, exemptEmails(commit, file, cwd, git));
+  const count = countDisallowedEmailLines(lines, exemptEmails(commit, file, sources.get(`${commit}\0${file}`), cwd, git));
   return count === 0 ? [] : [{ kind: "pii", name: PII_NAME, commit, file, count }];
 }
 
@@ -233,11 +255,13 @@ export function scanPush(stdin, { remote = "origin", cwd, envSecrets = [], git =
     }
     const add = (f) => found.set(`${f.name}\0${f.commit}\0${f.file}`, f);
     const diffs = logPatches(range, cwd, git, warn);
+    const entries = rawEntries(diffs);
+    const sources = new Map(entries.filter((e) => e.from).map((e) => [`${e.commit}\0${e.path}`, e.from]));
     for (const chunk of addedChunks(diffs)) {
       for (const name of findSecrets(chunk.text, envSecrets)) add({ name, commit: chunk.commit, file: chunk.file });
-      piiFindings(chunk, cwd, git).forEach(add);
+      piiFindings(chunk, sources, cwd, git).forEach(add);
     }
-    artifactFindings(diffs).forEach(add);
+    artifactFindings(entries).forEach(add);
   }
   return [...found.values()];
 }
