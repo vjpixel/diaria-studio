@@ -435,7 +435,8 @@ describe("#16432: nenhuma linha adicionada é descartada", () => {
     it(`nome com ${label}`, () => {
       const found = inRepo({ "0.txt": "limpo\n", [name]: `${stripe}\n` }, [["core.protectNTFS", "false"]]);
       assert.equal(found.length, 1);
-      assert.match(found[0], /^diff --git "a\//);
+      // #16431: a citação do git é desfeita, o nome chega como o arquivo se chama
+      assert.equal(found[0], name);
     });
   }
   it("diff.noprefix", () => {

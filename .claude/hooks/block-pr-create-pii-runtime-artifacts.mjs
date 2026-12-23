@@ -179,6 +179,15 @@ export function resolveBaseRef(cwd) {
   return null;
 }
 
+/** #16431: aviso de que o guard falhou (stderr + `systemMessage`); não bloqueia. */
+export function reportGuardFailure(err) {
+  const message =
+    `AVISO: o guard de PII/artefato de runtime (#6753) falhou e NÃO auditou a branch: ${err?.message ?? err}. ` +
+    "Confira o diff à mão antes de publicar.";
+  process.stderr.write(`${message}\n`);
+  process.stdout.write(JSON.stringify({ systemMessage: message }));
+}
+
 function denyWith(reason) {
   process.stdout.write(
     JSON.stringify({
@@ -450,9 +459,11 @@ if (
         );
       }
       // Sem findings: não emitir nada — cai no fluxo normal de permissão.
-    } catch {
+    } catch (err) {
       // Fail-open, sempre: um hook quebrado não pode travar `gh pr create`
-      // legítimo de uma sessão coordenadora ou interativa comum.
+      // legítimo de uma sessão coordenadora ou interativa comum. Mas nunca em
+      // silêncio (#16431): a PR segue sem auditoria e quem abre precisa saber.
+      reportGuardFailure(err);
     }
   });
 }

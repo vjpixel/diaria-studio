@@ -21,6 +21,8 @@ import {
   DEFAULT_SENSITIVE_CONFIG_KEYS,
   REASON_SIDE_SUFFIX,
   UnsafeMultilineSecretError,
+  UnsafeRedactionError,
+  configFormatFromPath,
   buildBackupFileName,
   findMostRecentBackup,
   formatBackupTimestamp,
@@ -186,25 +188,52 @@ describe("redactConfigText", () => {
     assert.deepEqual(matchedKeys, []);
   });
 
-  it("chave sem valor seguida de ITEM DE SEQUÊNCIA (`- `) continua passando intacta", () => {
-    const text = ["token:", "  - a", "  - b"].join("\n");
-    const { redacted } = redactConfigText(text, ["token"]);
-    assert.equal(redacted, text);
+  it("#16431: lista sob chave sensível tem os itens redigidos", () => {
+    const { redacted, matchedKeys } = redactConfigText(["token:", "  - a1b2", "  - c3d4", "model: x"].join("\n"), ["token"]);
+    assert.equal(redacted, ["token:", "  - <redacted>", "  - <redacted>", "model: x"].join("\n"));
+    assert.deepEqual(matchedKeys, ["token"]);
+    assert.equal(redactConfigText("api_keys:\n- abc123", []).redacted, "api_keys:\n- <redacted>");
+    assert.equal(redactConfigText("api_keys: [abc123, def456]").redacted, "api_keys: <redacted>");
   });
 
-  it("GAP CONHECIDO (achado BAIXO, não corrigido de propósito): `- api_key: valor` dentro de item de sequência não é redigido, nem falsamente reportado como redigido", () => {
-    const text = "keys:\n  - api_key: sk-live-abc\n    label: prod";
-    const { redacted, matchedKeys } = redactConfigText(text, ["api_key"]);
-    // Passa intacto — nem redige nem levanta erro. Documentado como gap
-    // conhecido no achado BAIXO 5 do fleet review (#6817): a regex de
-    // topo (`^(\s*)([A-Za-z0-9_.-]+)\s*:`) não casa com `- api_key: ...`
-    // porque a linha começa com `- `, não com a chave. Diferente do
-    // achado CRÍTICO 2 (block scalar), aqui não há falsa alegação de
-    // sucesso — matchedKeys fica vazio, então quem ler o resumo do CLI vê
-    // "nenhuma casou" e sabe que nada foi tocado.
-    assert.equal(redacted, text);
-    assert.deepEqual(matchedKeys, []);
-    assert.ok(redacted.includes("sk-live-abc"), "gap conhecido: valor sensível em item de sequência passa intacto");
+  it("#16431: chave em item de lista é redigida", () => {
+    const { redacted, matchedKeys } = redactConfigText("keys:\n  - api_key: valor-ficticio\n    label: prod", ["api_key"]);
+    assert.equal(redacted, "keys:\n  - api_key: <redacted>\n    label: prod");
+    assert.deepEqual(matchedKeys, ["api_key"]);
+  });
+
+  it("#16431: chave composta casa por sufixo; contagem de tokens não", () => {
+    const text = 'bot_token: abc\nclient-secret: def\n"openrouter_api_key": ghi\nsmtp_password: jkl\nmax_tokens: 4096';
+    const { redacted } = redactConfigText(text);
+    assert.equal(
+      redacted,
+      'bot_token: <redacted>\nclient-secret: <redacted>\n"openrouter_api_key": <redacted>\nsmtp_password: <redacted>\nmax_tokens: 4096',
+    );
+  });
+
+  it("#16431: JSON é redigido por chave, em qualquer profundidade", () => {
+    const text = JSON.stringify({ jobs: [{ bot_token: "abc", env: { API_KEY: "def" }, name: "n" }], api_keys: ["ghi"] });
+    const { redacted } = redactConfigText(text);
+    assert.deepEqual(JSON.parse(redacted), {
+      jobs: [{ bot_token: "<redacted>", env: { API_KEY: "<redacted>" }, name: "n" }],
+      api_keys: "<redacted>",
+    });
+  });
+
+  it("#16431: forma que não dá pra redigir por linha recusa a cópia", () => {
+    for (const text of [
+      "extra: {api_key: abc}",
+      "- {token: abc}",
+      "token: abc\n  continuacao",
+      'token: "abre\nfecha"',
+      "token: &a |\n  linha",
+      "token:\n  - value: abc",
+    ]) {
+      assert.throws(() => redactConfigText(text), UnsafeRedactionError, text);
+    }
+    assert.throws(() => redactConfigText("{quebrado", undefined, "json"), UnsafeRedactionError);
+    assert.equal(configFormatFromPath("x/.env"), null);
+    assert.equal(configFormatFromPath("x/config.yaml.tmp"), null);
   });
 });
 

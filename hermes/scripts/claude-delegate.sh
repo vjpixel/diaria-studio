@@ -494,19 +494,22 @@ SAW_CONFIG_ERROR_SIGNAL=0
 # o caso comum: a própria chave desta invocação) e, como rede de segurança,
 # qualquer string com o prefixo sk-or- (cobre uma chave DIFERENTE da usada
 # nesta tentativa — rotação concorrente, token de outra invocação citado em
-# texto gerado pelo modelo). Best-effort/fail-soft: falha do sed (arquivo
-# lido por outro processo no mesmo instante, disco cheio) nunca aborta a
-# cadeia — o pior caso é "log não redigido nesta tentativa", nunca
-# "delegação perdida por causa de higiene de log".
+# texto gerado pelo modelo). Falha do sed (disco cheio, permissão) nunca aborta
+# a cadeia, mas o log NÃO é guardado sem redação (#16431): o conteúdo sai.
+discard_unredacted_log() {
+  { printf '[claude-openrouter] log descartado: a redação falhou (#16431)\n' > "$1"; } 2>/dev/null || rm -f "$1" || true
+  echo "[claude-openrouter] AVISO: redação de $1 falhou — conteúdo descartado (#16431)" >&2
+}
+
 redact_secrets_in_file() {
   local target="$1"
   [ -s "$target" ] || return 0
   if [ -n "${KEY:-}" ]; then
     local esc_key
     esc_key=$(printf '%s' "$KEY" | sed -e 's/[.[\*^$/&|]/\\&/g')
-    sed -i "s|$esc_key|[REDACTED_OPENROUTER_KEY]|g" "$target" 2>/dev/null || true
+    sed -i "s|$esc_key|[REDACTED_OPENROUTER_KEY]|g" "$target" 2>/dev/null || discard_unredacted_log "$target"
   fi
-  sed -i -E 's/sk-or-[A-Za-z0-9_-]{10,}/[REDACTED_OPENROUTER_KEY]/g' "$target" 2>/dev/null || true
+  sed -i -E 's/sk-or-[A-Za-z0-9_-]{10,}/[REDACTED_OPENROUTER_KEY]/g' "$target" 2>/dev/null || discard_unredacted_log "$target"
 }
 
 model_in_openrouter_catalog() {

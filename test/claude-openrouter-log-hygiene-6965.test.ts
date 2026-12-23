@@ -22,7 +22,9 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -137,19 +139,24 @@ describe("claude-delegate.sh — item 2: redação de segredo antes de persistir
     );
   });
 
-  it("a redação de STDERR_ONLY_LOG é fail-soft (sed com fallback, nunca aborta sob set -e)", () => {
-    const fnStart = source.indexOf("redact_secrets_in_file() {");
-    const fnEnd = source.indexOf("\n}", fnStart);
-    const body = source.slice(fnStart, fnEnd);
-    const sedLines = body.split("\n").filter((l) => l.includes("sed -i"));
-    assert.ok(sedLines.length > 0, "nenhuma linha sed -i encontrada na função de redação");
-    for (const line of sedLines) {
-      assert.match(
-        line,
-        /\|\|\s*true/,
-        `linha de redação sem fallback: ${line} — falha do sed (disco cheio, leitor ` +
-          "concorrente) não pode abortar a cadeia por causa de higiene de log",
-      );
+  it("#16431: se o sed falha, o log é descartado em vez de guardado sem redação (e nada aborta)", { skip: process.platform === "win32" }, () => {
+    const fns = ["discard_unredacted_log", "redact_secrets_in_file"].map((name) => {
+      const start = source.indexOf(`${name}() {`);
+      return source.slice(start, source.indexOf("\n}", start) + 2);
+    });
+    const dir = mkdtempSync(join(tmpdir(), "redact-16431-"));
+    try {
+      const log = join(dir, "attempt.log");
+      for (const key of ["", "chave-ficticia"]) {
+        writeFileSync(log, "conteudo-sensivel chave-ficticia\n");
+        const script = `set -euo pipefail\nsed() { case "$*" in *-i*) return 1;; *) command sed "$@";; esac; }\nKEY='${key}'\n${fns.join("\n")}\nredact_secrets_in_file '${log}'\necho seguiu`;
+        const r = spawnSync("bash", ["-c", script], { encoding: "utf8" });
+        assert.equal(r.status, 0, r.stderr);
+        assert.match(r.stdout, /seguiu/);
+        assert.doesNotMatch(readFileSync(log, "utf8"), /conteudo-sensivel|chave-ficticia/);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

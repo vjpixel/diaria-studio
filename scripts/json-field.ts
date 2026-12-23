@@ -10,11 +10,13 @@
  * sai `null`). Arquivo ilegível ou campo ausente: imprime `--default` (vazio),
  * exit 0 — o mesmo do `try/catch` que substitui. `--truthy` imprime `1` ou `0`.
  * `--set`: `--value` é lido como JSON e, se não for, como string. Falha de
- * leitura sai exit 1 (nunca recria o arquivo).
+ * leitura sai exit 1 (nunca recria o arquivo). `--set` recusa caminho
+ * protegido do harness (#16431); `--get` continua livre.
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { isProtectedPath } from "./lib/protected-path-bash-write.mjs";
 
 export function getField(data: unknown, path: string): unknown {
   let cur: unknown = data;
@@ -56,6 +58,10 @@ function main(): void {
   }
   const read = (): unknown => JSON.parse(readFileSync(file === "-" ? 0 : file, "utf8"));
   if (values.set) {
+    if (file !== "-" && isProtectedPath(file, process.cwd())) {
+      console.error(`json-field: ${file} é caminho protegido; --set recusado (#12009)`);
+      process.exit(1);
+    }
     const data = read() as Record<string, unknown>;
     setField(data, values.set, parseValue(values.value));
     writeFileSync(file, JSON.stringify(data, null, 2), "utf8");

@@ -373,6 +373,18 @@ export function addStructuralExemptions(baseEmailsByFile, touchedPaths, ref, cwd
   return baseEmailsByFile;
 }
 
+/** Desfaz a citação em C que o git aplica a nome com caractere especial (#16431). */
+export function unquoteGitPath(path) {
+  if (path.length < 2 || !path.startsWith('"') || !path.endsWith('"')) return path;
+  const escapes = { a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+  const bytes = [];
+  for (const m of path.slice(1, -1).matchAll(/\\([0-7]{3})|\\(.)|([^\\]+)/g)) {
+    if (m[1]) bytes.push(parseInt(m[1], 8));
+    else bytes.push(...Buffer.from(m[2] ? (escapes[m[2]] ?? m[2]) : m[3], "utf8"));
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
 /**
  * Parse de `git diff --name-status <base> <head>` — devolve
  * `{ status, path }[]`. Renomeações (`R100\told\tnew`) resolvem `path` pro
@@ -386,7 +398,8 @@ export function parseNameStatus(text) {
     const parts = line.split("\t");
     const status = parts[0];
     if (!status) continue;
-    const path = status.startsWith("R") || status.startsWith("C") ? parts[2] : parts[1];
+    const moved = status.startsWith("R") || status.startsWith("C");
+    const path = unquoteGitPath((moved ? parts[2] : parts[1]) ?? "");
     if (path) out.push({ status, path });
   }
   return out;

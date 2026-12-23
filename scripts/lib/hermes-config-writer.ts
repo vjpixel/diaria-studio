@@ -47,8 +47,9 @@
 
 /** Chaves cujo VALOR é substituído por `<redacted>` na saída de
  * `redactConfigText`, independente de indentação/aninhamento — casamento é
- * pelo nome da chave (parte antes do primeiro `:` na linha, trimmed),
- * nunca pelo caminho completo no YAML (schema desconhecido a priori). */
+ * pelo nome da chave, nunca pelo caminho completo (schema desconhecido a
+ * priori). Além desta lista, chave que TERMINA em um `SENSITIVE_KEY_SUFFIXES`
+ * também é redigida (#16431). */
 export const DEFAULT_SENSITIVE_CONFIG_KEYS: readonly string[] = [
   "password_hash",
   "password",
@@ -58,6 +59,8 @@ export const DEFAULT_SENSITIVE_CONFIG_KEYS: readonly string[] = [
   "secret",
   "auth_token",
 ];
+
+export const SENSITIVE_KEY_SUFFIXES: readonly string[] = ["token", "secret", "key", "password"];
 
 /** Sanitiza `motivo` pra um trecho de nome de arquivo seguro — minúsculas,
  * `[^a-z0-9]` vira `-`, hífens repetidos colapsam, sem hífen nas pontas.
@@ -153,18 +156,21 @@ export interface RedactionResult {
   readonly matchedKeys: readonly string[];
 }
 
+/** `redactConfigText` não consegue garantir a redação: o CLI não gera cópia. */
+export class UnsafeRedactionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsafeRedactionError";
+  }
+}
+
 /**
- * Lançado por `redactConfigText` quando uma chave sensível carrega um valor
- * MULTI-LINHA (block scalar `|`/`>`, ou uma continuação indentada sem
- * marcador que não é mapeamento/sequência aninhados) — casos em que a
- * redação line-based só reescreveria a linha da CHAVE, deixando o segredo
- * de verdade intacto nas linhas seguintes enquanto `matchedKeys` reportaria
- * sucesso. Fail loud é a única opção segura: um parser YAML de verdade
- * resolveria isso, mas este módulo não carrega um como dependência (ver
- * docstring do módulo) — então o CLI aborta o eco em vez de produzir um
- * documento que AFIRMA falsamente estar seguro.
+ * Chave sensível com valor MULTI-LINHA (block scalar `|`/`>`, aspas ou coleção
+ * aberta, continuação indentada, item de lista composto): a redação line-based
+ * deixaria o valor nas linhas seguintes enquanto `matchedKeys` reportaria
+ * sucesso. Fail loud é a única opção segura sem um parser YAML.
  */
-export class UnsafeMultilineSecretError extends Error {
+export class UnsafeMultilineSecretError extends UnsafeRedactionError {
   constructor(
     readonly key: string,
     readonly lineNumber: number,
@@ -174,95 +180,172 @@ export class UnsafeMultilineSecretError extends Error {
   }
 }
 
-/** Indicador de block/folded scalar YAML na posição de valor: `|`, `>`,
- * com modificadores opcionais de chomping (`+`/`-`) e/ou indentação
- * explícita (1 dígito) — ex: `|`, `|-`, `|2`, `>+`. */
-const BLOCK_SCALAR_INDICATOR = /^[|>][+-]?\d*$/;
+export type ConfigFormat = "yaml" | "json";
 
-/** `true` sse a linha (já sem `\n`) tem conteúdo não-vazio depois do
- * trim — usado pra pular linhas em branco ao procurar a próxima linha
- * "real" abaixo de uma chave sem valor na própria linha. */
-function isBlankLine(line: string): boolean {
-  return line.trim().length === 0;
+/** Formato pelo nome do arquivo; `null` = desconhecido, sem cópia (#16431). */
+export function configFormatFromPath(path: string): ConfigFormat | null {
+  if (/\.ya?ml$/i.test(path)) return "yaml";
+  if (/\.json$/i.test(path)) return "json";
+  return null;
+}
+
+/** Indicador de block/folded scalar YAML: `|`, `>`, com chomping/indentação e comentário. */
+const BLOCK_SCALAR_INDICATOR = /^[|>][+-]?\d*[+-]?(\s+#.*)?$/;
+
+/** `prefixo` (indentação e `- ` de lista), aspas, chave, resto. */
+const YAML_KEY_LINE = /^(\s*(?:-\s+)*)(["']?)([A-Za-z0-9_.-]+)\2\s*:(.*)$/;
+
+const YAML_SEQUENCE_ITEM = /^(\s*)-(\s+|$)(.*)$/;
+
+function isNoise(line: string): boolean {
+  const t = line.trim();
+  return t.length === 0 || t.startsWith("#");
 }
 
 function leadingWhitespace(line: string): string {
   return /^(\s*)/.exec(line)?.[1] ?? "";
 }
 
-/** Primeira linha não-branca em `lines` estritamente depois do índice
- * `fromIndex` — `undefined` se não houver nenhuma (chave sensível vazia é
- * a última coisa do arquivo, nada a inspecionar). */
-function findNextNonBlankLine(lines: readonly string[], fromIndex: number): string | undefined {
+/** Índice da próxima linha com conteúdo depois de `fromIndex`, ou -1. */
+function nextContentLine(lines: readonly string[], fromIndex: number): number {
   for (let i = fromIndex + 1; i < lines.length; i++) {
-    if (!isBlankLine(lines[i])) return lines[i];
+    if (!isNoise(lines[i])) return i;
   }
-  return undefined;
+  return -1;
+}
+
+function makeKeyMatcher(sensitiveKeys: readonly string[]) {
+  const exact = new Map(sensitiveKeys.map((k) => [k.toLowerCase(), k]));
+  return {
+    /** Nome a reportar quando o valor da chave é sempre segredo; `null` se não é. */
+    scalar(key: string): string | null {
+      const lower = key.toLowerCase();
+      return exact.get(lower) ?? (SENSITIVE_KEY_SUFFIXES.some((s) => lower.endsWith(s)) ? key : null);
+    },
+    /** Plural (`api_keys`, `tokens`): só coleção é segredo (`max_tokens: 100` não). */
+    collection(key: string): string | null {
+      return SENSITIVE_KEY_SUFFIXES.some((s) => key.toLowerCase().endsWith(`${s}s`)) ? key : null;
+    },
+  };
+}
+
+type KeyMatcher = ReturnType<typeof makeKeyMatcher>;
+
+function redactJson(text: string, match: KeyMatcher): RedactionResult {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new UnsafeRedactionError("JSON ilegível — sem como redigir, recusando eco");
+  }
+  const matched = new Set<string>();
+  const walk = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(walk);
+    if (value === null || typeof value !== "object") return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, v]) => {
+        const name =
+          match.scalar(key) ?? (v !== null && typeof v === "object" ? match.collection(key) : null);
+        if (name === null || v === null || v === "" || typeof v === "boolean") return [key, walk(v)];
+        matched.add(name);
+        return [key, "<redacted>"];
+      }),
+    );
+  };
+  const redacted = JSON.stringify(walk(data), null, 2) + (text.endsWith("\n") ? "\n" : "");
+  return { redacted, matchedKeys: [...matched] };
+}
+
+/** Redige os itens escalares da lista que começa em `start` (sob `key`). */
+function redactSequence(lines: string[], start: number, keyIndent: number, key: string): void {
+  const itemIndent = leadingWhitespace(lines[start]).length;
+  for (let i = start; i !== -1; i = nextContentLine(lines, i)) {
+    const indent = leadingWhitespace(lines[i]).length;
+    const item = YAML_SEQUENCE_ITEM.exec(lines[i]);
+    if (indent < itemIndent || (indent === itemIndent && !item && indent <= keyIndent)) return;
+    const value = item?.[3].trim() ?? "";
+    // item composto (mapa, sublista, bloco) ou continuação: não dá pra redigir por linha
+    if (!item || indent !== itemIndent || value === "" || /^(-\s|[|>{[])/.test(value) || YAML_KEY_LINE.test(value)) {
+      throw new UnsafeMultilineSecretError(key, i + 1);
+    }
+    lines[i] = `${item[1]}- <redacted>`;
+  }
+}
+
+/** Valor escalar que não termina na própria linha (aspas ou coleção aberta). */
+function isUnterminated(value: string): boolean {
+  const open = value[0];
+  if (open === '"' || open === "'") {
+    return !new RegExp(`^${open}(?:\\\\.|[^${open}\\\\]|'')*${open}(\\s+#.*)?$`).test(value);
+  }
+  if (open === "{" || open === "[") return !/[}\]](\s+#.*)?$/.test(value);
+  return false;
 }
 
 /**
- * Redige valores de chaves sensíveis num texto YAML — line-based (não
- * parseia o YAML de verdade, o repo não tem parser YAML como dependência
- * hoje — ver docstring do CLI). Casa `<indentação>chave:<resto da linha>`
- * contra `sensitiveKeys` (nome da chave = trecho entre a indentação e o
- * primeiro `:`, comparado case-insensitive); substitui o resto da linha
- * por ` <redacted>`. Linhas que não têm esse formato (comentários, listas)
- * passam intactas — `redactConfigText` é deliberadamente conservador:
- * prefere deixar uma linha ambígua como está a arriscar corromper YAML
- * válido tentando reescrevê-lo estruturalmente.
+ * Redige valores de chaves sensíveis num texto de config. JSON é parseado; YAML
+ * é line-based (o repo não tem parser YAML como dependência). Formato que não
+ * dá pra redigir com segurança LANÇA `UnsafeRedactionError` — o eco nunca
+ * afirma estar redigido sem estar (#6817, #16431):
  *
- * Duas formas de valor MULTI-LINHA são detectadas e fazem a função LANÇAR
- * `UnsafeMultilineSecretError` em vez de fingir que redigiu (#6817,
- * achado de review de segurança 260904 — ver docstring da exceção):
+ *   - block/folded scalar, aspas/coleção aberta ou continuação indentada;
+ *   - item de lista composto sob chave sensível;
+ *   - chave sensível dentro de mapa inline (`{api_key: x}`).
  *
- *   1. block/folded scalar explícito (`chave: |`, `chave: >-`, etc);
- *   2. `chave:` sem valor na própria linha, seguida de uma linha mais
- *      indentada que NÃO tem cara de mapeamento (`sub-chave:`) nem de
- *      item de sequência (`- `) — essa forma só é válida YAML como
- *      continuação de escalar plano, que não tem marcador nenhum pra
- *      distinguir "segredo continuando" de "mapeamento aninhado".
- *
- * Sub-chave sob uma chave sensível SEM valor na linha (`token:` seguido de
- * `  value: abc`) continua passando intacta — ela só é redigida se o NOME
- * da sub-chave (`value`) também estiver em `sensitiveKeys`; `token: abc`
- * não redige `value` por associação com o pai.
+ * Sub-chave sob chave sensível SEM valor na linha (`token:` seguido de
+ * `  value: abc`) passa intacta: só é redigida se o NOME dela for sensível.
  */
-export function redactConfigText(text: string, sensitiveKeys: readonly string[] = DEFAULT_SENSITIVE_CONFIG_KEYS): RedactionResult {
-  const keysLower = new Set(sensitiveKeys.map((k) => k.toLowerCase()));
+export function redactConfigText(
+  text: string,
+  sensitiveKeys: readonly string[] = DEFAULT_SENSITIVE_CONFIG_KEYS,
+  format: ConfigFormat = /^\s*[[{]/.test(text) ? "json" : "yaml",
+): RedactionResult {
+  const match = makeKeyMatcher(sensitiveKeys);
+  if (format === "json") return redactJson(text, match);
+
   const matched = new Set<string>();
-  const rawLines = text.split("\n");
-  const outLines = rawLines.map((line, idx) => {
-    const m = /^(\s*)([A-Za-z0-9_.-]+)\s*:(.*)$/.exec(line);
-    if (!m) return line;
-    const [, indent, key, rest] = m;
-    if (!keysLower.has(key.toLowerCase())) return line;
-    const canonicalKey = sensitiveKeys.find((k) => k.toLowerCase() === key.toLowerCase()) ?? key;
-    const trimmedRest = rest.trim();
+  const lines = text.split("\n");
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx];
+    if (isNoise(line)) continue;
 
-    if (trimmedRest.length === 0) {
-      // Sem valor na própria linha: bloco aninhado abaixo (seguro, sub-
-      // chaves se redigem por si) OU continuação de escalar plano
-      // multi-linha (inseguro — segredo real ficaria intacto). A forma da
-      // PRÓXIMA linha não-branca decide: mais indentada e SEM cara de
-      // mapeamento/sequência = continuação ambígua, aborta.
-      const nextLine = findNextNonBlankLine(rawLines, idx);
-      if (nextLine !== undefined) {
-        const nextIndent = leadingWhitespace(nextLine);
-        const isDeeper = nextIndent.length > indent.length;
-        const looksLikeMappingOrSequence = /^\s*(?:[A-Za-z0-9_.-]+\s*:|-\s)/.test(nextLine);
-        if (isDeeper && !looksLikeMappingOrSequence) {
-          throw new UnsafeMultilineSecretError(canonicalKey, idx + 1);
-        }
+    // mapa inline: as chaves de dentro não passam pela regra por linha
+    const flow = /(?:^\s*(?:-\s+)+|:\s+)(?:[&!]\S*\s+)*([[{].*)$/.exec(line)?.[1];
+    for (const inner of flow?.matchAll(/[{,[]\s*["']?([A-Za-z0-9_.-]+)["']?\s*:/g) ?? []) {
+      const name = match.scalar(inner[1]);
+      if (name !== null) throw new UnsafeMultilineSecretError(name, idx + 1);
+    }
+
+    const m = YAML_KEY_LINE.exec(line);
+    if (!m) continue;
+    const [, prefix, quote, key, rest] = m;
+    const scalarName = match.scalar(key);
+    const name = scalarName ?? match.collection(key);
+    if (name === null) continue;
+    // âncora, tag e comentário não são o valor
+    const value = rest.trim().replace(/^(?:[&!]\S*(?:\s+|$))+/, "").replace(/^#.*$/, "");
+    const next = nextContentLine(lines, idx);
+    const nextIndent = next === -1 ? -1 : leadingWhitespace(lines[next]).length;
+
+    if (value === "") {
+      if (next === -1) continue;
+      if (YAML_SEQUENCE_ITEM.test(lines[next]) && nextIndent >= prefix.length) {
+        // plural com itens compostos (`keys:` de mapas): as chaves de cada item se redigem por si
+        if (scalarName === null && YAML_KEY_LINE.test(lines[next])) continue;
+        redactSequence(lines, next, prefix.length, name);
+        matched.add(name);
+      } else if (nextIndent > prefix.length && !YAML_KEY_LINE.test(lines[next])) {
+        throw new UnsafeMultilineSecretError(name, idx + 1);
       }
-      return line;
+      continue;
     }
 
-    if (BLOCK_SCALAR_INDICATOR.test(trimmedRest)) {
-      throw new UnsafeMultilineSecretError(canonicalKey, idx + 1);
+    if (scalarName === null && !/^[[{|>]/.test(value)) continue; // plural com escalar
+    if (BLOCK_SCALAR_INDICATOR.test(value) || isUnterminated(value) || nextIndent > prefix.length) {
+      throw new UnsafeMultilineSecretError(name, idx + 1);
     }
-
-    matched.add(canonicalKey);
-    return `${indent}${key}: <redacted>`;
-  });
-  return { redacted: outLines.join("\n"), matchedKeys: [...matched] };
+    matched.add(name);
+    lines[idx] = `${prefix}${quote}${key}${quote}: <redacted>`;
+  }
+  return { redacted: lines.join("\n"), matchedKeys: [...matched] };
 }

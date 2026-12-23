@@ -19,6 +19,11 @@
  *    automática; não há caminho de código neste repo que aplique essa
  *    label sozinho, de propósito). Sem a label → `exit 1`, PR fica
  *    bloqueada aguardando o editor.
+ * 3. A label vale para o head que estava na branch quando foi aplicada
+ *    (#16431): o evento `labeled` (issue events) dá a hora, a activity API do
+ *    repositório dá o head naquela hora (timestamps do servidor). Commit
+ *    posterior que mude a superfície calibrável → `exit 1` até o editor
+ *    remover e reaplicar a label. Merge do master na branch não invalida.
  *
  * **Este workflow NASCE PENDENTE de virar required check** — #7978 pede
  * explicitamente NÃO alterar a proteção de branch/required-checks do repo
@@ -39,11 +44,13 @@
  *   2 — input inválido / erro de git ou gh CLI irrecuperável
  */
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { isMainModule } from "./lib/cli-args.ts";
 import type { PrCheckSpawnFn } from "./lib/spawn-types.ts";
-import { CALIBRATION_ALLOWLIST, isCalibrationTouchingFile } from "./lib/calibration-file-allowlist.ts";
-import { gitDiffTouchedLines, gitMergeBase, gitShowFileAtSha } from "./lib/diff-touched-lines.ts";
+import { CALIBRATION_ALLOWLIST, extractCalibratedBlocks, isCalibrationTouchingFile } from "./lib/calibration-file-allowlist.ts";
+import { gitDiffRemovedLines, gitDiffTouchedLines, gitMergeBase, gitShowFileAtSha } from "./lib/diff-touched-lines.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 export const SIGNOFF_LABEL = "editorial-signoff:approved";
@@ -56,7 +63,8 @@ function getChangedFiles(baseSha: string, headSha: string, spawnFn: SpawnFn): st
   // gitDiffTouchedLines/gitShowFileAtSha abaixo, que aceitam cwd).
   // #9411: 3 pontos (merge-base) — só o que a PR tocou, não o que o master
   // ganhou depois da criação do branch.
-  const r = spawnFn("git", ["diff", "--name-only", `${baseSha}...${headSha}`], { encoding: "utf8" });
+  // #16431: sem rename, tirar o arquivo calibrável do lugar aparece como remoção dele.
+  const r = spawnFn("git", ["diff", "--name-only", "--no-renames", `${baseSha}...${headSha}`], { encoding: "utf8" });
   if (r.status !== 0) throw new Error(`git diff --name-only falhou: ${r.stderr}`);
   return r.stdout.split("\n").map((s) => s.trim()).filter(Boolean);
 }
@@ -106,6 +114,7 @@ export function evaluateCalibrationTouch(
   getTouchedLines: (path: string) => Set<number>,
   getNewContent: (path: string) => string | null,
   getOldContent: (path: string) => string | null = () => null,
+  getRemovedLines: (path: string) => Set<number> = () => new Set(),
 ): CalibrationTouchCheck {
   const allowlistPaths = new Set(CALIBRATION_ALLOWLIST.map((e) => e.path));
   const touchedPaths: string[] = [];
@@ -114,9 +123,125 @@ export function evaluateCalibrationTouch(
     const touchedLines = getTouchedLines(path);
     const newContent = getNewContent(path);
     const oldContent = getOldContent(path);
-    if (isCalibrationTouchingFile(path, touchedLines, newContent, oldContent)) touchedPaths.push(path);
+    if (isCalibrationTouchingFile(path, touchedLines, newContent, oldContent, getRemovedLines(path))) touchedPaths.push(path);
   }
   return { touchedPaths };
+}
+
+interface Activity {
+  after: string;
+  timestamp: string;
+}
+
+/**
+ * Head da branch no momento `labeledAt`: o `after` da atividade mais recente
+ * até ali. Formato de `GET /repos/{o}/{r}/activity`
+ * (docs.github.com/en/rest/repos/repos#list-repository-activities).
+ */
+export function headAtTime(activities: readonly Activity[], labeledAt: string): string | null {
+  const limit = Date.parse(labeledAt);
+  let best: { at: number; sha: string } | null = null;
+  for (const a of activities) {
+    const at = Date.parse(a.timestamp);
+    if (Number.isNaN(at) || at > limit || /^0*$/.test(a.after)) continue;
+    if (!best || at > best.at) best = { at, sha: a.after };
+  }
+  return best?.sha ?? null;
+}
+
+function ghLines(args: string[], spawnFn: SpawnFn): string[] {
+  const r = spawnFn("gh", ["api", ...args], { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`[#7978] INFRA: gh api ${args.join(" ")} falhou: ${r.stderr}`);
+  return r.stdout.split("\n").map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * Head aprovado: o da branch quando a label foi aplicada pela última vez.
+ * `null` quando a API não mostra o evento ou o head daquela hora.
+ */
+export function getApprovedHeadSha(prNumber: string, repo: string, spawnFn: SpawnFn = spawnSync as SpawnFn): string | null {
+  // issue events: `labeled` traz `created_at` e `label.name` (docs.github.com/en/rest/issues/events)
+  const labeledAt = ghLines(
+    [
+      "--paginate",
+      `repos/${repo}/issues/${prNumber}/events?per_page=100`,
+      "--jq",
+      `.[] | select(.event == "labeled" and .label.name == "${SIGNOFF_LABEL}") | .created_at`,
+    ],
+    spawnFn,
+  ).sort().at(-1);
+  if (!labeledAt) return null;
+  const [headRepo, headRef] = ghLines([`repos/${repo}/pulls/${prNumber}`, "--jq", ".head.repo.full_name, .head.ref"], spawnFn);
+  if (!headRepo || !headRef) return null;
+  const activities = ghLines(
+    [
+      "--paginate",
+      `repos/${headRepo}/activity?ref=${encodeURIComponent(`refs/heads/${headRef}`)}&per_page=100`,
+      "--jq",
+      ".[] | {after, timestamp} | tojson",
+    ],
+    spawnFn,
+  ).map((line) => JSON.parse(line) as Activity);
+  return headAtTime(activities, labeledAt);
+}
+
+/** `git merge-file`: `null` quando há conflito. */
+function merge3(ours: string, base: string, theirs: string): string | null {
+  const dir = mkdtempSync(join(tmpdir(), "signoff-"));
+  try {
+    const files = [ours, base, theirs].map((text, i) => {
+      const file = join(dir, String(i));
+      writeFileSync(file, text);
+      return file;
+    });
+    const r = spawnSync("git", ["merge-file", "-p", ...files], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    return r.status === 0 ? r.stdout : null;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** O que do arquivo é calibração: o conteúdo inteiro, ou só os blocos CALIBRATED. */
+function calibrationSurface(path: string, content: string | null): string | null {
+  const entry = CALIBRATION_ALLOWLIST.find((e) => e.path === path);
+  if (content === null || entry?.kind !== "marked-blocks") return content;
+  const lines = content.split("\n");
+  return extractCalibratedBlocks(content)
+    .map((b) => lines.slice(b.startLine - 1, b.endLine).join("\n"))
+    .join("\n");
+}
+
+/**
+ * Paths cuja superfície calibrável no head não é a aprovada. O esperado é a
+ * versão aprovada mais o que o master trouxe depois (merge de 3 vias); conflito
+ * conta como mudança.
+ */
+export function changedSinceApproval(
+  paths: readonly string[],
+  read: {
+    approved: (path: string) => string | null;
+    approvedBase: (path: string) => string | null;
+    head: (path: string) => string | null;
+    headBase: (path: string) => string | null;
+  },
+): string[] {
+  return paths.filter((path) => {
+    const ours = read.approved(path);
+    const base = read.approvedBase(path);
+    const now = read.head(path);
+    const newBase = read.headBase(path);
+    let expected: string | null;
+    if (ours === base) expected = newBase;
+    else if (newBase === base || ours === newBase) expected = ours;
+    else if (ours === null || base === null || newBase === null) return true;
+    else expected = merge3(ours, base, newBase);
+    if (expected === null && now !== null) return true;
+    return calibrationSurface(path, expected) !== calibrationSurface(path, now);
+  });
+}
+
+function hasCommit(sha: string): boolean {
+  return spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd: ROOT }).status === 0;
 }
 
 async function main(): Promise<void> {
@@ -146,6 +271,7 @@ async function main(): Promise<void> {
     (path) => gitDiffTouchedLines(ROOT, baseSha, headSha, path),
     (path) => gitShowFileAtSha(ROOT, headSha, path),
     (path) => gitShowFileAtSha(ROOT, mergeBaseSha, path),
+    (path) => gitDiffRemovedLines(ROOT, baseSha, headSha, path),
   );
 
   if (check.touchedPaths.length === 0) {
@@ -166,7 +292,31 @@ async function main(): Promise<void> {
   }
 
   if (labels.includes(SIGNOFF_LABEL)) {
-    console.log(`[#7978] Sign-off presente (label "${SIGNOFF_LABEL}") — passa.`);
+    const approved = getApprovedHeadSha(prNumber, process.env.GITHUB_REPOSITORY || "{owner}/{repo}");
+    // force-push tira o commit aprovado do checkout: tenta buscá-lo pelo sha
+    if (approved && !hasCommit(approved)) spawnSync("git", ["fetch", "--quiet", "origin", approved], { cwd: ROOT });
+    if (!approved || !hasCommit(approved)) {
+      console.error(
+        `[#7978] BLOQUEADO — não consegui determinar qual head foi aprovado${approved ? ` (${approved} fora do checkout)` : ""}. ` +
+          `O editor precisa remover e reaplicar a label "${SIGNOFF_LABEL}".`,
+      );
+      process.exit(1);
+    }
+    const approvedBase = gitMergeBase(ROOT, baseSha, approved);
+    const changed = changedSinceApproval(check.touchedPaths, {
+      approved: (path) => gitShowFileAtSha(ROOT, approved, path),
+      approvedBase: (path) => gitShowFileAtSha(ROOT, approvedBase, path),
+      head: (path) => gitShowFileAtSha(ROOT, headSha, path),
+      headBase: (path) => gitShowFileAtSha(ROOT, mergeBaseSha, path),
+    });
+    if (changed.length > 0) {
+      console.error(
+        `[#7978] BLOQUEADO — a label "${SIGNOFF_LABEL}" foi aplicada no commit ${approved.slice(0, 10)} e ` +
+          `${changed.join(", ")} mudou depois. O editor precisa remover e reaplicar a label.`,
+      );
+      process.exit(1);
+    }
+    console.log(`[#7978] Sign-off presente (label "${SIGNOFF_LABEL}", head aprovado ${approved.slice(0, 10)}) — passa.`);
     process.exit(0);
     return;
   }
