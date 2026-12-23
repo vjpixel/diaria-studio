@@ -11,8 +11,8 @@
  * Duas exceções, as duas medidas de 11 a 23/12/2026 cruzando o país do request
  * (analytics da Cloudflare) com o estado do assinante no Kit (#16560):
  *
- *   1. **Fora do Brasil, a confirmação continua.** De 272 cadastros de fora,
- *      225 nunca confirmaram, 16 voltaram e 14 viraram reclamação de spam:
+ *   1. **Fora do Brasil, a confirmação continua.** De 232 cadastros de fora,
+ *      189 nunca confirmaram, 16 voltaram e 10 viraram reclamação de spam:
  *      robô inscrevendo o e-mail de terceiros, um IP por cadastro (por isso o
  *      rate-limit por IP não pega).
  *   2. **Fora do Brasil E com Chrome de mais de um ano, é barrado.** 274 dos
