@@ -51,6 +51,10 @@ describe("#12951: hooks do studio reconhecem checkout de outro repo", () => {
     git(foreign, "remote", "add", "origin", join(tmp, "algum-clone-local"));
     cpSync(join(ROOT, ".claude", "hooks"), join(studio, ".claude", "hooks"), { recursive: true });
     cpSync(join(ROOT, ".claude", "hooks"), join(studioClone, ".claude", "hooks"), { recursive: true });
+    // #16383: o guard de PII importa a allowlist de scripts/lib.
+    for (const dir of [studio, studioClone]) {
+      cpSync(join(ROOT, "scripts", "lib", "email-allowlist.mjs"), join(dir, "scripts", "lib", "email-allowlist.mjs"));
+    }
     studioWt = join(tmp, "studio-wt");
     git(studio, "worktree", "add", "-q", "-b", "wt", studioWt);
     // Os hooks copiados não foram commitados: o worktree só ganha o diretório.

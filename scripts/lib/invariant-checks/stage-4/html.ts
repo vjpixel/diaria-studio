@@ -271,7 +271,7 @@ export function checkKitFixtureAudit(
   env: NodeJS.ProcessEnv = process.env,
 ): InvariantViolation[] {
   const scriptPath = resolve(ROOT, "scripts", "audit-kit-fixtures.ts");
-  const result = spawnSync(process.execPath, ["--import", "tsx", scriptPath], { encoding: "utf8", env });
+  const result = spawnSync(process.execPath, ["--import", "tsx", scriptPath], { encoding: "utf8", env, windowsHide: true });
   const stdout = (result.stdout || "").trim();
   const stderr = (result.stderr || "").trim();
 

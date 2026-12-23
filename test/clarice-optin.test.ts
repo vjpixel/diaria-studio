@@ -16,11 +16,11 @@ import { resolveOptinEmail, main } from "../scripts/clarice-optin.ts";
 test("#2861 resolveOptinEmail: variante sem-pontos com match único → resolve pro canônico do store, com notice", () => {
   const db = openClariceDb(":memory:");
   db.prepare("INSERT INTO clarice_users (email, tier) VALUES (?, ?)").run(
-    "filosofo.daniel@gmail.com",
+    "leitor.ficticio@gmail.com",
     1,
   );
-  const r = resolveOptinEmail(db, "filosofodaniel@gmail.com");
-  assert.equal(r.email, "filosofo.daniel@gmail.com", "grava o email CANÔNICO do store, não o literal informado");
+  const r = resolveOptinEmail(db, "leitorficticio@gmail.com");
+  assert.equal(r.email, "leitor.ficticio@gmail.com", "grava o email CANÔNICO do store, não o literal informado");
   assert.ok(r.notice, "emite notice mostrando a resolução");
   assert.equal(r.warning, undefined);
   db.close();
@@ -66,10 +66,10 @@ test("#2861 resolveOptinEmail: match AMBÍGUO (2+ candidatos) → grava literal 
 test("#2861 resolveOptinEmail: domínio não-Gmail com pontos não normaliza → miss real, warning", () => {
   const db = openClariceDb(":memory:");
   db.prepare("INSERT INTO clarice_users (email) VALUES (?)").run(
-    "filosofo.daniel@empresa.com.br",
+    "leitor.ficticio@empresa.com.br",
   );
-  const r = resolveOptinEmail(db, "filosofodaniel@empresa.com.br");
-  assert.equal(r.email, "filosofodaniel@empresa.com.br");
+  const r = resolveOptinEmail(db, "leitorficticio@empresa.com.br");
+  assert.equal(r.email, "leitorficticio@empresa.com.br");
   assert.ok(r.warning);
   db.close();
 });
@@ -137,21 +137,21 @@ test("#2861 main add: grava o email CANÔNICO em priority_optin quando há match
 
   const seed = openClariceDb(dbPath);
   seed.prepare("INSERT INTO clarice_users (email, tier) VALUES (?, ?)").run(
-    "filosofo.daniel@gmail.com",
+    "leitor.ficticio@gmail.com",
     1,
   );
   seed.close();
 
-  main(["add", "filosofodaniel@gmail.com", "--db", dbPath]);
+  main(["add", "leitorficticio@gmail.com", "--db", dbPath]);
 
   const check = openClariceDb(dbPath);
   const rows = check.prepare("SELECT email FROM priority_optin").all() as Array<{ email: string }>;
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].email, "filosofo.daniel@gmail.com", "priority_optin guarda o canônico, não a variante sem-pontos");
+  assert.equal(rows[0].email, "leitor.ficticio@gmail.com", "priority_optin guarda o canônico, não a variante sem-pontos");
 
   const contact = check
     .prepare("SELECT priority_points FROM clarice_users WHERE email = ?")
-    .get("filosofo.daniel@gmail.com") as { priority_points: number };
+    .get("leitor.ficticio@gmail.com") as { priority_points: number };
   assert.equal(contact.priority_points, 40, "recomputeDerived aplicou o boost +40 na linha certa (não órfão)");
   check.close();
 });
@@ -205,36 +205,36 @@ test("#2921 main remove: remove de variante Gmail resolve pro canônico e efetiv
 
   const seed = openClariceDb(dbPath);
   seed.prepare("INSERT INTO clarice_users (email, tier) VALUES (?, ?)").run(
-    "filosofo.daniel@gmail.com",
+    "leitor.ficticio@gmail.com",
     1,
   );
   seed.close();
 
   // add da variante SEM pontos → resolve e grava o canônico COM pontos.
-  main(["add", "filosofodaniel@gmail.com", "--db", dbPath]);
+  main(["add", "leitorficticio@gmail.com", "--db", dbPath]);
 
   let check = openClariceDb(dbPath);
   let rows = check.prepare("SELECT email FROM priority_optin").all() as Array<{ email: string }>;
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].email, "filosofo.daniel@gmail.com");
+  assert.equal(rows[0].email, "leitor.ficticio@gmail.com");
   let contact = check
     .prepare("SELECT priority_points FROM clarice_users WHERE email = ?")
-    .get("filosofo.daniel@gmail.com") as { priority_points: number };
+    .get("leitor.ficticio@gmail.com") as { priority_points: number };
   assert.equal(contact.priority_points, 40, "boost aplicado após o add");
   check.close();
 
   // remove da MESMA variante SEM pontos (o editor digita do mesmo jeito) —
-  // antes do fix, isto rodava DELETE ... WHERE email = 'filosofodaniel@gmail.com'
-  // e casava 0 linhas (a linha real é 'filosofo.daniel@gmail.com'), deixando o
+  // antes do fix, isto rodava DELETE ... WHERE email = 'leitorficticio@gmail.com'
+  // e casava 0 linhas (a linha real é 'leitor.ficticio@gmail.com'), deixando o
   // boost +40 órfão e ativo.
-  main(["remove", "filosofodaniel@gmail.com", "--db", dbPath]);
+  main(["remove", "leitorficticio@gmail.com", "--db", dbPath]);
 
   check = openClariceDb(dbPath);
   rows = check.prepare("SELECT email FROM priority_optin").all() as Array<{ email: string }>;
   assert.equal(rows.length, 0, "remove da variante deve apagar a linha canônica (não casar 0 linhas)");
   contact = check
     .prepare("SELECT priority_points FROM clarice_users WHERE email = ?")
-    .get("filosofo.daniel@gmail.com") as { priority_points: number };
+    .get("leitor.ficticio@gmail.com") as { priority_points: number };
   assert.equal(contact.priority_points, 0, "boost +40 removido — recomputeDerived rodou após o delete real");
   check.close();
 });

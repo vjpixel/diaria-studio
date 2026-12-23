@@ -64,7 +64,7 @@ function jsonResponse(status: number, body: unknown): Response {
 
 function pendingPromise(overrides: Partial<PendingPromise> = {}): PendingPromise {
   return {
-    name: "Fabiana",
+    name: "Marina",
     email: "fabiana@example.com",
     value: 50,
     receivedAtIso: "2026-08-02T21:45:00.000Z",
@@ -498,18 +498,18 @@ describe("diffApoioTags — caso 5: apoiador que não é assinante (#4273)", () 
 
   // #4490 causa 3: candidatos heurísticos quando não casa por e-mail exato.
   it("gera candidato heurístico (local-part normalizado) quando o e-mail assinante difere só por pontuação", () => {
-    const c = contact("murilo", ["murilo.sarno@online.uscs.edu.br"], {
+    const c = contact("carlos", ["carlos.prado@online.example.edu"], {
       label: "apoiando",
       monthlyValue: 20,
-      matchedEmail: "murilo.sarno@online.uscs.edu.br",
+      matchedEmail: "carlos.prado@online.example.edu",
     });
-    c.name = "Murilo";
+    c.name = "Carlos";
     const desired = computeDesiredApoioLevels([c], [], NO_HISTORY_MONTH);
-    const current: ApoioSubscriberSnapshot[] = [sub("sub-1", "murilosarno@gmail.com", "")];
+    const current: ApoioSubscriberSnapshot[] = [sub("sub-1", "carlosprado@example.com", "")];
     const diff = diffApoioTags(desired, current);
     assert.equal(diff.notSubscribed.length, 1);
     assert.equal(diff.notSubscribed[0].candidates.length, 1);
-    assert.equal(diff.notSubscribed[0].candidates[0].email, "murilosarno@gmail.com");
+    assert.equal(diff.notSubscribed[0].candidates[0].email, "carlosprado@example.com");
     // Nunca vira ação automática — só reportado.
     assert.equal(diff.toApply.length, 0);
   });
@@ -619,7 +619,7 @@ describe("evaluateBlastRadiusGuard (#4436)", () => {
 
 // ── reconcilePendingPromises (#4490 causa 4) ─────────────────────────────
 //
-// Cenário motivador da issue: Fabiana prometeu R$50, o pagamento já estava
+// Cenário motivador da issue: Marina prometeu R$50, o pagamento já estava
 // confirmado na API minutos depois — sem reconciliação automática, ela nunca
 // entraria no CRM. `checkBacker` é sempre exercitado com `fetchImpl` mockado
 // e `cacheDir` isolado em tmpdir — nunca rede real.
@@ -649,7 +649,7 @@ describe("reconcilePendingPromises (#4490 causa 4)", () => {
     assert.deepEqual(result.remainingPromises, []);
     assert.equal(result.contacts.length, 1);
     assert.equal(result.contacts[0].emails[0], "fabiana@example.com");
-    assert.equal(result.contacts[0].name, "Fabiana");
+    assert.equal(result.contacts[0].name, "Marina");
     assert.match(result.contacts[0].notes, /apoia\.se/);
   });
 

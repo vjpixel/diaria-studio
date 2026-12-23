@@ -155,6 +155,10 @@ export const AGENT_EVAL_EXCLUDED_AGENTS: readonly AgentEvalExclusion[] = [
     ["claude-semanal-writer"],
     "e-mail semanal do Claude para assinantes (#14329, skill /diaria-claude-semanal: resumo + como usar por item) — saída validada mecanicamente por lib/claude-semanal.ts (fontes oficiais, dedup entre semanas, volume, tetos, sem markdown/URL/seta), humanizada, passada pela Clarice e revisada pelo editor no gate antes do agendamento; sem fixture de replay ainda.",
   ),
+  ...excludedGroup(
+    ["carrossel-roteirista", "carrossel-revisor"],
+    "carrossel narrativo do Instagram (#16273) — spec validada mecanicamente por lib/narrative-carousel.ts e carrossel-rodizio.ts (campos, contagem de cenas, texto que cabe, sem travessão/link), veredito do revisor validado por parseReview, e o editor aprova a prévia no /diaria-carrossel antes de publicar; sem fixture de replay ainda.",
+  ),
   ...excludedGroup(["title-picker"], "fallback de escolha entre títulos JÁ escritos por writer-destaque — não gera texto novo, os graders de texto não discriminam nada aqui."),
 ];
 

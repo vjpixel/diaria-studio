@@ -1276,7 +1276,7 @@ describe("isUnsubstitutedMergeTag (#2262)", () => {
     assert.equal(isUnsubstitutedMergeTag("bar}}baz"), true);
   });
   it("email real NÃO é flagado", () => {
-    assert.equal(isUnsubstitutedMergeTag("rejane.emilio@gmail.com"), false);
+    assert.equal(isUnsubstitutedMergeTag("nome.ficticio@example.com"), false);
     assert.equal(isUnsubstitutedMergeTag("a+tag@dominio.com.br"), false);
   });
 });

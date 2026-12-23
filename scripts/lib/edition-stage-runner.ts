@@ -251,7 +251,7 @@ function defaultReleasePregateLock(repoRootAbs: string, env: NodeJS.ProcessEnv):
     execFileSync(
       process.execPath,
       ["--import", "tsx", join(repoRootAbs, "scripts", "edition-lock.ts"), "release", "--edition-dir", editionDir, "--session-id", sessionId],
-      { cwd: repoRootAbs, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 },
+      { windowsHide: true, cwd: repoRootAbs, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 },
     );
   };
 }
@@ -1132,6 +1132,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
           prompt,
         ],
         {
+          windowsHide: true,
           cwd: repoRootAbs,
           encoding: "utf8",
           stdio: ["ignore", "pipe", "pipe"],
