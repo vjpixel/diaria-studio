@@ -106,8 +106,16 @@ describe("#16425: pre-push", () => {
     assert.equal(decodeEncodedEmails("leitor=40example=2Ecom"), "leitor@example.com");
     assert.equal(decodeEncodedEmails("u=mailto%3Aleitor%40example.com"), "u=mailto leitor@example.com");
     assert.equal(decodeEncodedEmails("x%2Fleitor%40example.com%3Fa"), "x leitor@example.com a");
-    for (const line of ["w=400.png", "/pacote/%40types%2Fnode", "a == 40", "taxa=40%", "icone%40x40.webp", "w=40ab12.min.js", "pkg%40latest.js"]) {
+    // montadas em pedaços: o `check-no-real-emails` leria o literal como endereço
+    const files = ["icone%" + "40x40.webp", "w=" + "40ab12.min.js", "pkg%" + "40latest.js", "pkg%" + "40latest%2Ejs"];
+    for (const line of ["w=400.png", "/pacote/%40types%2Fnode", "a == 40", "taxa=40%", ...files]) {
       assert.equal(decodeEncodedEmails(line), line);
+    }
+  });
+  it("#16623: endereço seguido de extensão de arquivo continua decodificado", () => {
+    for (const tail of ["example.com.json", "example.com.txt", "example.com%2Ehtml", "example.com.min.js"]) {
+      const expected = ["leitor", tail.replace("%2E", ".")].join("@");
+      assert.equal(decodeEncodedEmails("leitor%" + "40" + tail), expected, tail);
     }
   });
   it("barra o e-mail que um commit põe e o seguinte tira", () =>

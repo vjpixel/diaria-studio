@@ -1408,7 +1408,9 @@ function pythonJoinArgsStayInside(rest, temp, relative) {
  * atribuição é `mkdtemp()`/`tmpdir()` ou um `join` a partir de outro nome
  * assim, e o nome não é religado (`reboundNames`). Em Python, os demais
  * argumentos do `join` têm de ficar dentro dele; `relative` são os nomes que só
- * recebem literal relativo e servem de argumento.
+ * recebem literal relativo e servem de argumento. Limite conhecido: argumento
+ * que vem de laço (`for n in [...]`) não é comprovado, então a escrita é negada
+ * mesmo sob diretório temporário, se o script citar `.claude/`.
  */
 function tempRootedNames(code, python) {
   const temp = new Set();
