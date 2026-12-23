@@ -692,6 +692,26 @@ retry_merge_after_base_refresh() {
   return 0
 }
 
+# #16548: a tentativa de re-review (#8445) só é gasta quando a sessão vai de
+# fato começar; falha antes disso (leitura da PR, material) conta à parte e,
+# no teto (`MAX_PRE_REVIEW_FAILURES`), o checker para de pedir re-review e a PR
+# segue pro portão, que escala. `RE_REVIEW_SHA` vazio = não é re-review.
+# Se nem o registro der pra gravar, não há teto: vai direto ao portão.
+RE_REVIEW_SHA=""
+record_re_review() {
+  local pr="$1" kind="$2" sha="$3" out=""
+  out=$(npx tsx scripts/check-continuo-review-stale.ts --pr "$pr" --record "$kind" --sha "$sha" 2>&1) && return 0
+  echo "[continuo-pr-review] PR #$pr: registro de re-review ($kind) não gravado: $out" >&2
+  INFRA_ERRORS=$((INFRA_ERRORS + 1))
+  log_infra_error "$pr" "re_review_record_$kind" "$out"
+  return 1
+}
+note_pre_review_failure() {
+  local pr="$1"
+  [ -n "$RE_REVIEW_SHA" ] || return 0
+  record_re_review "$pr" read-failure "$RE_REVIEW_SHA" || try_merge_gate "$pr"
+}
+
 # #6926: portão de merge — chama scripts/check-continuo-merge-gate.ts
 # (lógica pura em scripts/lib/continuo-merge-gate.ts) e age no veredito.
 # NUNCA invocado de dentro da sessão do modelo (essa
@@ -1202,6 +1222,7 @@ for PR_ITEM in $PR_ITEMS; do
   AUTH_RC=$?
   set -e
 
+  RE_REVIEW_SHA=""
   if [ "$AUTH_RC" -eq 0 ]; then
     # #8445: "tem review" só vale se o review cobre o HEAD ATUAL. O CI fixer
     # (ou qualquer push) muda o HEAD depois da revisão, e o portão de merge
@@ -1214,14 +1235,22 @@ for PR_ITEM in $PR_ITEMS; do
     set +e
     # #14667: `--git-cwd` aponta o checkout do repo da PR (o design tem o seu),
     # onde o checker compara o diff da PR no SHA revisado e no HEAD atual.
-    STALE_OUT=$(npx tsx scripts/check-continuo-review-stale.ts --pr "$PR" --git-cwd "$REVIEW_CWD" 2>/dev/null)
+    STALE_OUT=$(npx tsx scripts/check-continuo-review-stale.ts --pr "$PR" --git-cwd "$REVIEW_CWD" --peek 2>/dev/null)
     STALE_RC=$?
     set -e
     # 10 (STALE_EXIT_CODE), nunca 1: Node/tsx saem 1 em qualquer exceção não tratada,
     # e um crash do checker não pode virar review pago a cada tick (review da PR #8451).
-    # O próprio checker limita a 2 re-reviews por PR+SHA (data/continuo/re-review-attempts.json).
+    # O checker limita a 2 re-reviews por PR+SHA (data/continuo/re-review-attempts.json);
+    # o `--peek` não consome, quem registra é `record_re_review` (#16548).
     if [ "$STALE_RC" -eq 10 ]; then
       echo "[continuo-pr-review] PR #$PR: review cobre um SHA anterior ao HEAD atual — re-revisando (#8445)" >&2
+      RE_REVIEW_SHA=$(printf '%s' "$STALE_OUT" | jq -r '.currentHeadSha // empty' 2>/dev/null || true)
+      if [ -z "$RE_REVIEW_SHA" ]; then
+        # Sem o SHA não há onde contar: sem sessão nesta rodada.
+        INFRA_ERRORS=$((INFRA_ERRORS + 1))
+        log_infra_error "$PR" "re_review_sha" "stale sem currentHeadSha: $STALE_OUT"
+        continue
+      fi
       AUTH_RC=1
     else
       # #14667: 11 = HEAD novo só com a base mergeada sobre um SHA com approve.
@@ -1277,6 +1306,7 @@ for PR_ITEM in $PR_ITEMS; do
     echo "[continuo-pr-review] PR #$PR: gh api pulls falhou ao buscar base/head/title — pulando esta rodada" >&2
     INFRA_ERRORS=$((INFRA_ERRORS + 1))
     log_infra_error "$PR" "gh_api_pulls_rc=$API_RC" "$API_OUT"
+    note_pre_review_failure "$PR"
     continue
   fi
 
@@ -1294,6 +1324,7 @@ for PR_ITEM in $PR_ITEMS; do
     echo "[continuo-pr-review] PR #$PR: gh api pulls falhou ao buscar o corpo — pulando esta rodada" >&2
     INFRA_ERRORS=$((INFRA_ERRORS + 1))
     log_infra_error "$PR" "gh_api_pulls_body" "falha ao ler o corpo da PR"
+    note_pre_review_failure "$PR"
     continue
   fi
 
@@ -1365,6 +1396,15 @@ AVISO: os comentários e as threads desta PR não puderam ser lidos e faltam nes
     log_infra_error "$PR" "review_material_rc=$MATERIAL_RC pr_data_rc=$PR_DATA_RC" "$MATERIAL_ERR"
     cleanup_review_work_dir
     trap - EXIT TERM INT
+    note_pre_review_failure "$PR"
+    continue
+  fi
+
+  # #16548: leituras feitas, a sessão vai começar: só agora gasta a tentativa.
+  if [ -n "$RE_REVIEW_SHA" ] && ! record_re_review "$PR" attempt "$HEAD_SHA"; then
+    cleanup_review_work_dir
+    trap - EXIT TERM INT
+    try_merge_gate "$PR"
     continue
   fi
 

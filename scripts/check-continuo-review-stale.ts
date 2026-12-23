@@ -23,6 +23,12 @@
  *       Teto de MAX_RE_REVIEW_ATTEMPTS por PR+SHA (estado em --attempts-file).
  *       `--carry-over-only` (#14773): stale sem transporte sai 0 em vez de 10 e
  *       não consome tentativa (a volta no mesmo tick só quer o 11).
+ *       `--peek` (#16548): mesmo veredito, sem consumir; o chamador registra
+ *       depois de ler a PR, com `--record`.
+ *       `--record attempt|read-failure --pr N --sha SHA` (#16548): sem `gh`;
+ *       grava a tentativa (antes da sessão) ou a falha de leitura. 0 = gravado,
+ *       3 = não gravado (teto, arquivo ilegível ou sem escrita). Após
+ *       MAX_PRE_REVIEW_FAILURES falhas o `--peek` sai 0 e a PR vai ao portão.
  */
 import { spawnSync } from "node:child_process";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
@@ -30,6 +36,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  addPreReviewFailure,
   attemptsFilePath,
   buildCarryOverCommentBody,
   CARRY_OVER_EXIT_CODE,
@@ -37,6 +44,7 @@ import {
   decideReviewCarryOver,
   evaluateReviewStaleness,
   parsePatchIdOutput,
+  reReviewBlockedReason,
   STALE_EXIT_CODE,
   type ReReviewAttempts,
 } from "./lib/continuo-review-staleness.ts";
@@ -69,6 +77,45 @@ export function prDiffPatchId(cwd: string, baseRef: string, sha: string): string
   return parsePatchIdOutput(pid.stdout);
 }
 
+/** `null` = arquivo ilegível: NUNCA zera o teto. */
+function readAttempts(file: string): ReReviewAttempts | null {
+  try {
+    return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as ReReviewAttempts) : {};
+  } catch {
+    return null;
+  }
+}
+
+function writeAttempts(file: string, state: ReReviewAttempts): boolean {
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    // escrita atômica: leitor concorrente (o detector diário) nunca vê JSON truncado
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(state));
+    renameSync(tmp, file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function record(file: string, kind: string, pr: number, sha: string | undefined): never {
+  if (!sha || (kind !== "attempt" && kind !== "read-failure")) {
+    console.error("[check-continuo-review-stale] uso: --record attempt|read-failure --pr N --sha SHA");
+    process.exit(2);
+  }
+  const state = readAttempts(file);
+  let next: ReReviewAttempts | null = null;
+  if (state && kind === "read-failure") next = addPreReviewFailure(state, pr, sha);
+  else if (state) {
+    const consumed = consumeReReviewAttempt(state, pr, sha);
+    next = consumed.allowed ? consumed.next : null;
+  }
+  const recorded = next !== null && writeAttempts(file, next);
+  console.log(JSON.stringify({ pr, sha, record: kind, recorded }));
+  process.exit(recorded ? 0 : 3);
+}
+
 function main(): void {
   const { values, flags } = parseArgs(process.argv.slice(2));
   const pr = Number(values["pr"]);
@@ -76,6 +123,10 @@ function main(): void {
     console.error("[check-continuo-review-stale] uso: --pr N");
     process.exit(2);
   }
+  // mesma resolução (relativa ao REPO, nunca ao cwd) do detector check-continuo-stale-review-health.ts —
+  // se divergissem, o detector leria um arquivo diferente do que o merger grava.
+  const attemptsFile = resolve(values["attempts-file"] ?? attemptsFilePath(REPO_ROOT));
+  if (values["record"] || flags.has("record")) record(attemptsFile, values["record"] ?? "", pr, values["sha"]);
   const res = spawnSync("gh", ["pr", "view", String(pr), "--json", "headRefOid,baseRefName,comments"], {
     encoding: "utf8",
     timeout: 30_000,
@@ -137,34 +188,16 @@ function main(): void {
   }
   // stale: só re-revisa se ainda há tentativa pra este PR+SHA, e só se conseguir
   // GRAVAR o consumo — sem persistência não há teto, e sem teto o laço de custo volta.
-  // mesma resolução (relativa ao REPO, nunca ao cwd) do detector check-continuo-stale-review-health.ts —
-  // se divergissem, o detector leria um arquivo diferente do que o merger grava.
-  const attemptsFile = resolve(values["attempts-file"] ?? attemptsFilePath(REPO_ROOT));
-  let state: ReReviewAttempts = {};
-  try {
-    if (existsSync(attemptsFile)) state = JSON.parse(readFileSync(attemptsFile, "utf8")) as ReReviewAttempts;
-  } catch {
+  const state = readAttempts(attemptsFile);
+  if (!state) {
     // Estado ilegível NUNCA reseta o teto: zerar aqui reabriria o laço de custo que o teto
     // existe pra impedir. Caminho seguro (sem re-review); o gate escala como sempre.
     console.log(JSON.stringify({ pr, ...result, reReview: false, currentHeadSha, reviewedHeadSha, reason: result.reason + " — arquivo de estado das tentativas ilegível, mantendo caminho seguro" }));
     process.exit(0);
   }
-  const { allowed, next } = consumeReReviewAttempt(state, pr, currentHeadSha);
-  let persisted = false;
-  if (allowed) {
-    try {
-      mkdirSync(dirname(attemptsFile), { recursive: true });
-      // escrita atômica: leitor concorrente (o detector diário) nunca vê JSON truncado
-      const tmp = `${attemptsFile}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(next));
-      renameSync(tmp, attemptsFile);
-      persisted = true;
-    } catch {
-      persisted = false;
-    }
-  }
-  const reReview = allowed && persisted;
-  console.log(JSON.stringify({ pr, ...result, reReview, currentHeadSha, reviewedHeadSha, ...(allowed ? {} : { reason: result.reason + " — tentativas esgotadas pra este SHA, mantendo caminho seguro" }) }));
+  const blocked = reReviewBlockedReason(state, pr, currentHeadSha);
+  const reReview = !blocked && (flags.has("peek") || writeAttempts(attemptsFile, consumeReReviewAttempt(state, pr, currentHeadSha).next));
+  console.log(JSON.stringify({ pr, ...result, reReview, currentHeadSha, reviewedHeadSha, ...(blocked ? { reason: `${result.reason} — ${blocked}, mantendo caminho seguro` } : {}) }));
   process.exit(reReview ? STALE_EXIT_CODE : 0);
 }
 

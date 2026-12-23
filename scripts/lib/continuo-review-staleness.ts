@@ -150,6 +150,28 @@ export function consumeReReviewAttempt(
   return { allowed: true, next: { ...state, [key]: used + 1 } };
 }
 
+// ── Falha antes da sessão de review (#16548) ──────────────────────────────────
+
+/** Falhas de leitura/preparo por PR+SHA antes de desistir do re-review (~10h de cron). */
+export const MAX_PRE_REVIEW_FAILURES = 5;
+
+const preReviewFailureKey = (pr: number, sha: string): string => `${pr}@${sha}#leitura`;
+
+/** Puro: cabe re-revisar `pr@sha`? `null` = sim; senão, o motivo de desistir. */
+export function reReviewBlockedReason(state: ReReviewAttempts, pr: number, sha: string): string | null {
+  if (!consumeReReviewAttempt(state, pr, sha).allowed) return "tentativas esgotadas pra este SHA";
+  if ((state[preReviewFailureKey(pr, sha)] ?? 0) >= MAX_PRE_REVIEW_FAILURES) {
+    return `${MAX_PRE_REVIEW_FAILURES} falhas de leitura antes da sessão pra este SHA`;
+  }
+  return null;
+}
+
+/** Puro: conta uma falha que impediu a sessão de começar (não gasta tentativa). */
+export function addPreReviewFailure(state: ReReviewAttempts, pr: number, sha: string): ReReviewAttempts {
+  const key = preReviewFailureKey(pr, sha);
+  return { ...state, [key]: (Number.isInteger(state[key]) ? state[key] : 0) + 1 };
+}
+
 // ── Verificação automática do fix #8445 (não depende de alguém lembrar) ────────
 
 /** 2 ticks do merger (cron de 120m): se a PR está `stale`, sem nenhuma tentativa
