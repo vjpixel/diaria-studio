@@ -64,16 +64,6 @@ que vai executar o pipeline; `agy` deve estar no PATH. O subprocesso remove
 do ambiente tudo que não está em `ALLOWED_ENV_VARS`
 (`scripts/lib/antigravity-env.js`, nenhuma chave do `.env` passa) e usa
 `--sandbox`, porque o prompt leva texto de terceiros.
-
-O subprocesso também recebe um HOME descartável (#16382), criado a cada
-chamada com só a credencial do `agy` (`AGY_CREDENTIAL_FILES`, link para o
-original; cópia 600 onde não dá para criar link) e apagado ao final, inclusive
-em erro e sinal. Login no cofre do sistema não depende do HOME. Os nomes dos
-arquivos de credencial vêm de relatos de terceiros e o isolamento ainda não foi
-exercitado com o CLI real: se o `agy usage` do preflight passar a falhar numa
-máquina logada, conferir onde o `agy` gravou o token. A falha cai no Codex.
-HOME isolado não impede leitura por caminho absoluto; o alcance do `--sandbox`
-segue sem medição.
 Ausência de CLI/login, timeout ou falta de imagem falham com exit diferente
 de zero, permitindo que os chamadores acionem seu fallback configurado.
 Não configurar API key como solução para falha de autenticação.

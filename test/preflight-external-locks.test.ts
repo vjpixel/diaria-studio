@@ -372,12 +372,7 @@ describe("sonda do agy (#16294)", () => {
         return { status: 0, stdout: "", stderr: "" };
       }) as never);
       assert.equal(env.KIT_API_KEY, undefined);
-      // #16382: fora o HOME e afins (trocados por um diretório descartável), é o
-      // mesmo ambiente.
-      const semPerfil = (e: Record<string, string | undefined>) =>
-        Object.fromEntries(Object.entries(e).filter(([k]) => !/^(HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|XDG_(CONFIG|DATA|CACHE)_HOME)$/i.test(k)));
-      assert.deepEqual(semPerfil(env), semPerfil(sanitizedEnv(process.env)));
-      assert.notEqual(env.HOME, process.env.HOME);
+      assert.deepEqual(env, sanitizedEnv(process.env));
     } finally {
       if (orig !== undefined) process.env.KIT_API_KEY = orig; else delete process.env.KIT_API_KEY;
     }
