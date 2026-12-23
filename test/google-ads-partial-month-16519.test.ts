@@ -26,7 +26,17 @@ const DAYS = [
   "2026-10-02",
 ];
 
-/** A API falsa aplica o `BETWEEN` da query, como a real. */
+/**
+ * A API falsa aplica o `BETWEEN` da query, como a real. Formato da resposta:
+ *  - `results[]`: https://developers.google.com/google-ads/api/rest/common/search
+ *  - chaves em lowerCamelCase (`costMicros`):
+ *    https://developers.google.com/google-ads/api/rest/design/json-mappings
+ *  - `segments.date` em yyyy-MM-dd:
+ *    https://developers.google.com/google-ads/api/fields/v21/segments#segments.date
+ *  - `metrics.cost_micros` é INT64, que o JSON de protobuf serializa como string:
+ *    https://developers.google.com/google-ads/api/fields/v21/metrics#metrics.cost_micros
+ *    e https://protobuf.dev/programming-guides/json/
+ */
 const api: FetchLike = async (url, init) => {
   if (url.includes("oauth2")) return new Response(JSON.stringify({ access_token: "t" }), { status: 200 });
   const { query } = JSON.parse(String(init?.body)) as { query: string };
