@@ -123,29 +123,121 @@ describe("#16427 — reagendar na fila do Worker", () => {
     assert.equal(calls.length, 1);
   });
 
-  it("original disparou no meio → a nova é cancelada", async () => {
-    quiet();
-    const cancelled: string[] = [];
-    worker({
-      post: accepted(),
-      cancel: (k) => {
-        if (k === KEY) return json({ cancelled: false, key: k }, 404);
-        cancelled.push(k);
-        return json({ cancelled: true, key: k });
-      },
-    });
-    assert.equal(await reschedule(args), 1);
-    assert.deepEqual(cancelled, [NEW_KEY]);
-  });
+  // Corpos do `POST /queue-cancel/:key` como o Worker responde (`conditionalQueueDelete`).
+  const cancelOk = (k: string) =>
+    json({ deleted: true, conditional: true, key: k, do_alarm_cancelled: true, kv_deleted: true, tombstoned: false });
+  const cancel404 = (k: string) => json({ error: "key not found", key: k }, 404);
+  const cancel409 = (k: string, reason: string, marks: Record<string, unknown>) =>
+    json({ ...marks, deleted: false, refused: true, reason, key: k }, 409);
+  const cancel502 = (k: string) => json({ deleted: false, key: k, error: "DO cancel respondeu 500 — nada alterado" }, 502);
 
-  it("cancelamento da original sem confirmação → erro com as duas keys", async () => {
+  const captureErrors = () => {
     quiet();
     const errors: string[] = [];
     console.error = (m: string) => void errors.push(m);
-    worker({ post: accepted(), cancel: () => new Response("boom", { status: 500 }) });
+    return () => errors.join("\n");
+  };
+  const cancelledKeys = (calls: { path: string }[]) =>
+    calls.filter((c) => c.path.startsWith("/queue-cancel/")).map((c) => decodeURIComponent(c.path.slice("/queue-cancel/".length)));
+
+  it("caminho feliz sem idempotency_key: enfileira com chave derivada, cancela a original, exit 0", async () => {
+    quiet();
+    const out: string[] = [];
+    console.log = (m: string) => void out.push(m);
+    const { idempotency_key: _drop, ...semChave } = ORIGINAL;
+    const calls = worker({ list: [semChave], post: accepted(), cancel: cancelOk });
+    assert.equal(await reschedule(args), 0);
+    assert.match(String(calls.find((c) => c.path === "/queue")!.body!.idempotency_key), /^resched:[0-9a-f]{32}$/);
+    assert.deepEqual(cancelledKeys(calls), [KEY]);
+    assert.equal(JSON.parse(out.join("\n")).deleted_old_key, KEY);
+  });
+
+  for (const [reason, marks] of [
+    ["already_fired", { fired: true }],
+    ["send_unknown", { fired: true, send_unknown: "timeout" }],
+  ] as const) {
+    it(`original disparou (409 ${reason}) → a nova é cancelada`, async () => {
+      const errors = captureErrors();
+      const calls = worker({ post: accepted(), cancel: (k) => (k === KEY ? cancel409(k, reason, marks) : cancelOk(k)) });
+      assert.equal(await reschedule(args), 1);
+      assert.deepEqual(cancelledKeys(calls), [KEY, NEW_KEY]);
+      assert.match(errors(), /ABORTADO: a original .* já disparou .*foi cancelada/);
+    });
+  }
+
+  it("original disparou e o cancelamento da nova falha → erro com as duas keys", async () => {
+    const errors = captureErrors();
+    worker({
+      post: accepted(),
+      cancel: (k) => (k === KEY ? cancel409(k, "already_fired", { fired: true }) : cancel502(k)),
+    });
     assert.equal(await reschedule(args), 1);
-    assert.match(errors.join("\n"), /AS DUAS/);
-    assert.ok(errors.join("\n").includes(KEY) && errors.join("\n").includes(NEW_KEY));
+    assert.match(errors(), /cancelamento da nova falhou \(error\)\. AS DUAS/);
+    assert.ok(errors().includes(KEY) && errors().includes(NEW_KEY));
+  });
+
+  for (const [label, respond] of [
+    ["404 (disparou, foi removida ou KV defasado)", cancel404],
+    ["409 fire_in_progress", (k: string) => cancel409(k, "fire_in_progress", { claiming: true })],
+  ] as const) {
+    it(`sem prova de disparo, ${label} → a nova NÃO é cancelada`, async () => {
+      const errors = captureErrors();
+      const calls = worker({ post: accepted(), cancel: respond });
+      assert.equal(await reschedule(args), 1);
+      assert.deepEqual(cancelledKeys(calls), [KEY]);
+      assert.match(errors(), /não dá para saber se a original .*foi MANTIDA.*Payload:/);
+      assert.ok(errors().includes(KEY) && errors().includes(NEW_KEY));
+    });
+  }
+
+  for (const [outcome, respond] of [
+    ["error", cancel502],
+    ["unconfirmed", (k: string) => json({ deleted: true, key: k })],
+  ] as const) {
+    it(`cancelamento da original sem confirmação (${outcome}) → erro com as duas keys`, async () => {
+      const errors = captureErrors();
+      const calls = worker({ post: accepted(), cancel: respond });
+      assert.equal(await reschedule(args), 1);
+      assert.deepEqual(cancelledKeys(calls), [KEY]);
+      assert.match(errors(), new RegExp(`não se confirmou \\(${outcome}\\)\\. AS DUAS`));
+      assert.ok(errors().includes(KEY) && errors().includes(NEW_KEY));
+    });
+  }
+
+  for (const [flag, value] of [
+    ["--image-url", "https://example.com/nova.jpg"],
+    ["--image-urls", "https://example.com/1.jpg,https://example.com/2.jpg"],
+  ]) {
+    it(`POST sem resposta trocando só ${flag} no mesmo horário: a original não conta como a nova`, async () => {
+      const errors = captureErrors();
+      const calls = worker({
+        post: () => {
+          throw timeout();
+        },
+      });
+      const sameTime = ["--key", KEY, "--scheduled-at", ORIGINAL.scheduled_at, ...args.slice(4), flag, value];
+      assert.equal(await reschedule(sameTime), 1);
+      assert.match(errors(), /DESCONHECIDO/);
+      assert.deepEqual(cancelledKeys(calls), []);
+    });
+  }
+
+  it("POST sem resposta mas a fila mostra a nova → cancela a original, exit 0", async () => {
+    quiet();
+    // Como o Worker grava: mesmos campos do pedido, `image_url: null` e campos de estado.
+    let stored: Record<string, unknown> | undefined;
+    const items: unknown[] = [ORIGINAL];
+    const calls = worker({
+      list: items,
+      post: (body) => {
+        stored ??= { ...body, image_url: body.image_url ?? null, created_at: "2026-11-11T00:00:00.000Z", retry_count: 0, key: NEW_KEY };
+        if (!items.includes(stored)) items.push(stored);
+        throw timeout();
+      },
+      cancel: cancelOk,
+    });
+    assert.equal(await reschedule(args), 0);
+    assert.deepEqual(cancelledKeys(calls), [KEY]);
   });
 
   it("POST sem resposta e fila sem a nova → desconhecido, original intocada", async () => {
@@ -324,5 +416,7 @@ describe("#16427 — onboarding", () => {
     assert.equal(result.unconfirmed, 0);
     assert.equal(a.email1_unconfirmed_at, null);
     assert.equal(a.email1_sent_at, null);
+    const plan = buildRunPlan({ entries: [a], statsById: {}, nowSec: 1_700_000_100, email2Days: 3, email3Days: 10, email3GraceDays: 10, snippets: { ...snippets, 1: { assunto: "a", body: "<p>x</p>", hasPendingMarker: false } as never } });
+    assert.deepEqual(plan.actions.map((x) => x.kind), ["email1"]);
   });
 });

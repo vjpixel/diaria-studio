@@ -19,7 +19,9 @@
  * junto no pedido novo — antes só texto/imagem iam, e um comentário virava post
  * novo na página. Ordem: enfileira a NOVA, confirma, e só então cancela a
  * original pelo cancelamento condicional (`POST /queue-cancel/:key`, que recusa
- * se ela já saiu ou está saindo). Se a original já saiu, a nova é cancelada. A
+ * se ela já saiu ou está saindo). A nova só é cancelada com prova de que a
+ * original disparou; em dúvida (404, disparo em andamento) ela fica e o erro
+ * traz as duas keys e o que conferir. A
  * original nunca é apagada antes de a nova estar confirmada, e qualquer estado
  * em que as duas possam estar vivas é erro alto com as duas keys.
  *
@@ -88,6 +90,17 @@ function isCertainRefusal(e: unknown): boolean {
   if (!(e instanceof WorkerQueueError)) return false;
   if (e.status >= 400 && e.status < 500) return true;
   return e.status === 503 && /(reschedule_cancel_failed|reels_container_clear_failed)/.test(e.body);
+}
+
+/**
+ * A entry lida da fila é o pedido que foi mandado? Compara todos os campos dos
+ * dois lados (menos os de estado): o que o pedido pode mudar (horário, texto,
+ * destaque, imagem) e o que ele tira (`image_urls`). Ausente e `null` são iguais.
+ */
+function isRequestedEntry(entry: QueueItem, payload: Record<string, unknown>): boolean {
+  const fields = new Set([...Object.keys(payload), ...Object.keys(entry)]);
+  for (const f of WORKER_STATE_FIELDS) fields.delete(f);
+  return [...fields].every((f) => JSON.stringify(entry[f] ?? null) === JSON.stringify(payload[f] ?? null));
 }
 
 function parseArgs(argv: string[]): Record<string, string> {
@@ -199,12 +212,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // Resposta perdida: a nova pode ter sido gravada. Consultar antes de decidir.
     let found: QueueItem | undefined;
     try {
-      found = (await listQueue(workerUrl, token)).find(
-        (i) =>
-          i.idempotency_key === payload.idempotency_key &&
-          i.scheduled_at === scheduledAt &&
-          i.text === payload.text,
-      );
+      found = (await listQueue(workerUrl, token)).find((i) => isRequestedEntry(i, payload));
     } catch (listErr) {
       console.error(`[reschedule-worker-queue-post] releitura da fila falhou: ${(listErr as Error).message}`);
     }
@@ -232,26 +240,32 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 
   const bothAlive =
     `AS DUAS ENTRIES PODEM ESTAR VIVAS: original ${key} e nova ${created.key}. Confira GET /list e cancele uma à mão AGORA.`;
-  if (cancel.outcome === "not_found" && created.duplicate) {
-    // A nova já existia (tentativa anterior), e essa tentativa pode ter sido
-    // quem removeu a original: cancelar a nova agora poderia perder o post.
+  // Única prova de que a original disparou: o DO dela dizer que sim (ou que o
+  // envio terminou ambíguo, e aí a nova seria um 2º envio de algo que pode ter saído).
+  if (cancel.outcome === "refused" && (cancel.reason === "already_fired" || cancel.reason === "send_unknown")) {
+    const rollback = await cancelWorkerQueueEntryConditional(workerUrl, token, created.key);
+    if (rollback.outcome === "cancelled") {
+      console.error(
+        `ABORTADO: a original ${key} já disparou (${cancel.reason}). A nova ${created.key} foi cancelada; ` +
+          `nada vai sair em dobro. Confira a rede. ${retryNote}`,
+      );
+      return 1;
+    }
     console.error(
-      `ATENÇÃO: a nova ${created.key} está na fila e a original ${key} não está mais. Não dá para saber se ela ` +
-        "foi removida pelo reagendamento ou se publicou: confira a rede e, se publicou, cancele a nova.",
+      `A original já disparou (${cancel.reason}) e o cancelamento da nova falhou (${rollback.outcome}). ${bothAlive}`,
     );
     return 1;
   }
   if (cancel.outcome === "not_found" || cancel.outcome === "refused") {
-    const why = cancel.outcome === "refused" ? cancel.reason : "não está mais na fila";
-    const rollback = await cancelWorkerQueueEntryConditional(workerUrl, token, created.key);
-    if (rollback.outcome === "cancelled") {
-      console.error(
-        `ABORTADO: a original ${key} já saiu ou está saindo (${why}). A nova ${created.key} foi cancelada; ` +
-          "nada vai sair em dobro. Confira a rede.",
-      );
-      return 1;
-    }
-    console.error(`A original já saiu ou está saindo (${why}) e o cancelamento da nova falhou (${rollback.outcome}). ${bothAlive}`);
+    // `not_found` é ambíguo (disparou, foi removida pelo próprio reagendamento
+    // ou KV defasado) e `fire_in_progress` pode ser só uma reserva: cancelar a
+    // nova aqui poderia tirar o post da fila.
+    const why = cancel.outcome === "refused" ? `o Worker recusou: ${cancel.reason}` : "não está na fila";
+    console.error(
+      `ATENÇÃO: não dá para saber se a original ${key} disparou (${why}). A nova ${created.key} foi MANTIDA. ` +
+        "Confira a rede, o 06-social-published.json e o GET /list: se a original publicou ou ainda está na fila, " +
+        `cancele uma das duas; se não, deixe a nova. ${retryNote}`,
+    );
     return 1;
   }
   console.error(`O cancelamento da original não se confirmou (${cancel.outcome}). ${bothAlive}`);
