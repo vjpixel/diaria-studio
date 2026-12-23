@@ -132,7 +132,7 @@ export function checkAspect(srcW, srcH, dstW, dstH, who = 'Codex', max = MAX_ASP
 export function killProcessTree(child, {
   platform = process.platform,
   killFn = process.kill,
-  execTaskkill = (pid) => spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore' }),
+  execTaskkill = (pid) => spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true }),
 } = {}) {
   if (!child || !child.pid) return;
   if (platform === 'win32') {
@@ -148,7 +148,7 @@ export function killProcessTree(child, {
  * Resolve com o mesmo shape de `spawnSync` ({ status, stdout, stderr, error }),
  * `error.code === 'ETIMEDOUT'` no timeout — `generateWithCodex` não muda.
  */
-export function runWithTreeKill(cmd, args, { cwd, input, timeoutMs, env, shell = false, spawnFn = spawn, killTree = killProcessTree }) {
+export function runWithTreeKill(cmd, args, { cwd, input, timeoutMs, env, shell = false, spawnFn = spawn, killTree = killProcessTree, isDone }) {
   return new Promise((resolvePromise) => {
     let child;
     try {
@@ -175,7 +175,15 @@ export function runWithTreeKill(cmd, args, { cwd, input, timeoutMs, env, shell =
       const error = Object.assign(new Error(`timeout após ${timeoutMs}ms`), { code: 'ETIMEDOUT' });
       finish({ status: null, error });
     }, timeoutMs);
-    child.stdout?.on('data', (d) => { stdout += d; });
+    child.stdout?.on('data', (d) => {
+      stdout += d;
+      // #16273: destacado no Windows, o Codex termina o turno e o processo fica
+      // preso num comando de shell que nunca volta. Turno completo = acabou.
+      if (isDone?.(stdout) && !settled) {
+        finish({ status: 0, error: undefined });
+        killTree(child);
+      }
+    });
     child.stderr?.on('data', (d) => { stderr += d; });
     child.on('error', (error) => finish({ status: null, error }));
     child.on('close', (status) => finish({ status, error: undefined }));
@@ -198,8 +206,13 @@ export function codexFallbackPaths(platform = process.platform, home = os.homedi
   return [path.posix.join(home, '.npm-global', 'bin', 'codex'), path.posix.join(home, '.local', 'bin', 'codex')];
 }
 
+/** O `codex exec --json` já imprimiu o fim do turno? */
+export function turnCompleted(stdout) {
+  return /^\{"type":"turn\.completed"/m.test(stdout);
+}
+
 async function defaultRun(args, prompt, cwd, timeoutMs) {
-  const opts = { cwd, input: prompt, timeoutMs, env: sanitizedEnv(process.env) };
+  const opts = { cwd, input: prompt, timeoutMs, env: sanitizedEnv(process.env), isDone: turnCompleted };
   // #9097: preferir o binário real (codex.exe nativo / binário Linux) ao wrapper.
   const r = await runWithTreeKill('codex', args, opts);
   // Windows com instalação npm expõe só codex.cmd (exige shell; args são todos literais seguros).
@@ -220,7 +233,10 @@ async function defaultRun(args, prompt, cwd, timeoutMs) {
 
 // #12877: o arquivo copiado pelo agente só é confiável se seus bytes vierem
 // do diretório da sessão retornada pelo CLI, nunca de "o PNG mais recente".
-export function verifySessionImage(png, stdout, generatedImagesDir = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'generated_images')) {
+const defaultGeneratedImagesDir = () => path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'generated_images');
+
+/** Pasta das imagens geradas NESTA sessão do Codex, pelo ID que ele imprime. */
+function sessionImagesDir(stdout, generatedImagesDir) {
   const sessions = [];
   for (const line of String(stdout || '').split('\n')) {
     let event;
@@ -231,11 +247,28 @@ export function verifySessionImage(png, stdout, generatedImagesDir = path.join(p
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessions[0])) {
     throw new Error('CODEX_IMAGE_PROVENANCE: ID de sessão ausente ou inválido');
   }
-  const dir = path.join(generatedImagesDir, sessions[0]);
+  return path.join(generatedImagesDir, sessions[0]);
+}
+
+/**
+ * #16273: às vezes o Codex gera a imagem e termina sem copiá-la. Se a sessão
+ * gerou exatamente uma, usa ela em vez de gastar outra; senão `false`.
+ */
+export function recoverSessionImage(png, stdout, generatedImagesDir = defaultGeneratedImagesDir()) {
+  let dir;
+  try { dir = sessionImagesDir(stdout, generatedImagesDir); } catch { return false; }
+  const found = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.endsWith('.png')) : [];
+  if (found.length !== 1) return false;
+  fs.copyFileSync(path.join(dir, found[0]), png);
+  return true;
+}
+
+export function verifySessionImage(png, stdout, generatedImagesDir = defaultGeneratedImagesDir()) {
+  const dir = sessionImagesDir(stdout, generatedImagesDir);
   const bytes = fs.readFileSync(png);
   const matches = fs.existsSync(dir) && fs.readdirSync(dir, { withFileTypes: true }).some((entry) =>
     entry.isFile() && entry.name.endsWith('.png') && fs.readFileSync(path.join(dir, entry.name)).equals(bytes));
-  if (!matches) throw new Error(`CODEX_IMAGE_PROVENANCE: ${OUT_NAME} não corresponde à sessão ${sessions[0]}`);
+  if (!matches) throw new Error(`CODEX_IMAGE_PROVENANCE: ${OUT_NAME} não corresponde à sessão ${path.basename(dir)}`);
 }
 
 /** Gera a imagem; lança Error em qualquer falha. `run` injetável para teste.
@@ -250,22 +283,33 @@ export async function generateWithCodex(sd, outPath, userCfg = {}, run = default
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-img-'));
   try {
     const r = await run(buildCodexArgs(cfg, refs), sd.raw_prompt ?? buildCodexPrompt(sd), tmp, cfg.timeout_seconds * 1000); // run pode ser async (#9097)
-    if (r.error && r.error.code === 'ETIMEDOUT') throw new Error(`CODEX_TIMEOUT após ${cfg.timeout_seconds}s`);
-    if (r.error) throw new Error(`CODEX_SPAWN_FAILED: ${r.error.message}`);
-    if (r.status !== 0) throw new Error(`CODEX_FAILED exit=${r.status}: ${String(r.stderr || r.stdout).slice(-500)}`);
-    const png = path.join(tmp, OUT_NAME);
-    if (!fs.existsSync(png)) throw new Error(`NO_IMAGE_FILE: Codex terminou sem gravar ${OUT_NAME}`);
-    verifySessionImage(png, r.stdout, generatedImagesDir);
-    const meta = await sharp(png).metadata();
+    const pngPath = path.join(tmp, OUT_NAME);
+    // Preso num comando depois de gerar: a imagem da sessão ainda serve.
+    const rescued = r.error?.code === 'ETIMEDOUT' && recoverSessionImage(pngPath, r.stdout, generatedImagesDir);
+    if (r.error && r.error.code === 'ETIMEDOUT' && !rescued) throw new Error(`CODEX_TIMEOUT após ${cfg.timeout_seconds}s`);
+    if (r.error && !rescued) throw new Error(`CODEX_SPAWN_FAILED: ${r.error.message}`);
+    if (r.status !== 0 && !rescued) throw new Error(`CODEX_FAILED exit=${r.status}: ${String(r.stderr || r.stdout).slice(-500)}`);
+    if (!fs.existsSync(pngPath) && !recoverSessionImage(pngPath, r.stdout, generatedImagesDir)) throw new Error(`NO_IMAGE_FILE: Codex terminou sem gravar ${OUT_NAME}`);
+    verifySessionImage(pngPath, r.stdout, generatedImagesDir);
+    const meta = await sharp(pngPath).metadata();
     const bad = checkAspect(meta.width, meta.height, sd.final_width, sd.final_height, undefined, sd.max_aspect_mismatch);
     if (bad) throw new Error(bad);
-    let pipeline = sharp(png);
+    let pipeline = sharp(pngPath);
     if (sd.final_width && sd.final_height) {
       pipeline = pipeline.resize(sd.final_width, sd.final_height, buildResizeOptions());
     }
-    await pipeline.jpeg({ quality: 90 }).toFile(outPath);
+    // Grava ao lado e renomeia: processo morto no meio não deixa JPEG parcial que a retomada tomaria por pronto.
+    const partial = `${outPath}.parcial`;
+    await pipeline.jpeg({ quality: 90 }).toFile(partial);
+    fs.renameSync(partial, outPath);
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    // #16273: no Windows o processo recém-morto ainda segura a pasta (EPERM). A
+    // limpeza nunca pode esconder o erro real nem descartar imagem já gravada.
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (e) {
+      console.error(`[aviso] pasta temporária do Codex não removida: ${e.message}`);
+    }
   }
 }
 

@@ -1797,7 +1797,7 @@ const PODIUM_MEDALS: Record<number, string> = { 1: "🥇", 2: "🥈", 3: "🥉" 
  *   🎉 Os campeões do É IA? em setembro:
  *   🥇 Davyd
  *   🥈 Luisao P
- *   🥉 Vanessa
+ *   🥉 Renata
  *   Veja o ranking completo   (→ /leaderboard/{YYYY-MM})
  *
  * Empates mantêm o rank do worker (dense rank) e repetem a medalha; rank fora

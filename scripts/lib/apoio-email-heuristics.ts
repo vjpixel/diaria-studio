@@ -10,10 +10,10 @@
  *
  *   | Apoiador | apoia.se                        | assinatura                 |
  *   |----------|----------------------------------|-----------------------------|
- *   | MURILO   | murilo.sarno@online.uscs.edu.br  | murilosarno@gmail.com       |
- *   | Vanessa  | creek.soup.8q@icloud.com (alias) | vanessaventuracontato@gmail.com |
- *   | Hugo     | oliveira.pena.h@gmail.com        | behiiv@hugopenna.com (domínio próprio) |
- *   | Fabiana  | fbartholo@hotmail.com            | fabartholo@gmail.com (typo/variação) |
+ *   | CARLOS   | carlos.prado@…  | carlosprado@…       |
+ *   | Renata  | alias.oculto.8q@… (alias) | renataandradecontato@… |
+ *   | Caio     | santos.rocha.h@…        | news@… (domínio próprio) |
+ *   | Marina  | mcardoso@…            | macardoso@… (typo/variação) |
  *
  * Este módulo NUNCA decide um vínculo sozinho — só GERA candidatos (com o
  * motivo da suspeita) pra apresentar ao editor, que confirma manualmente
@@ -25,16 +25,16 @@
  * — evita listar o mesmo candidato 2x com motivos redundantes):
  *
  *   (a) local-part normalizado (sem pontuação/case) idêntico — cobre Gmail
- *       dot-insensitivity e variação de maiúsculas (ex: MURILO).
+ *       dot-insensitivity e variação de maiúsculas (ex: CARLOS).
  *   (b) nome do contato aparece no local-part do e-mail assinante, ou
- *       vice-versa — cobre alias que preserva o primeiro nome (ex: Vanessa).
+ *       vice-versa — cobre alias que preserva o primeiro nome (ex: Renata).
  *   (c) domínio do e-mail assinante não é um provedor público comum E é
  *       textualmente parecido (Levenshtein) com o nome do contato — cobre
- *       domínio próprio (ex: Hugo, hugopenna.com).
+ *       domínio próprio (ex: Caio, caiorocha.com).
  *   (d) local-part do e-mail assinante é textualmente parecido (Levenshtein,
  *       distância pequena relativa ao tamanho) com QUALQUER e-mail já
- *       conhecido do contato — cobre typo/variação de grafia (ex: Fabiana,
- *       fbartholo vs fabartholo).
+ *       conhecido do contato — cobre typo/variação de grafia (ex: Marina,
+ *       mcardoso vs macardoso).
  */
 
 import { registrableDomainFromHostname } from "./registrable-domain.ts";

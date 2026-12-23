@@ -325,8 +325,8 @@ function migrateSchema(db: DatabaseSync): void {
 //
 // Incidente de processo (260702): um diagnóstico fez lookup por MATCH EXATO no
 // store e concluiu que 4 contatos "não eram clientes Stripe" — errado, os 4
-// estavam no Stripe com a variante COM pontos do Gmail (`filosofo.daniel@` vs
-// a resposta recebida `filosofodaniel@`), um deles assinante ativo T01. A
+// estavam no Stripe com a variante COM pontos do Gmail (`leitor.ficticio@` vs
+// a resposta recebida `leitorficticio@`), um deles assinante ativo T01. A
 // conclusão falsa foi relayada ao editor como fato e só caiu quando ele
 // contestou. Classe do erro: tratar AUSÊNCIA de match exato como PROVA de
 // ausência — extensão do princípio #573 (validar antes de relayar) para

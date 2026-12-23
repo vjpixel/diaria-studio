@@ -32,7 +32,7 @@ async function fixtureRun(w: number, h: number, extra: { status?: number; skipFi
   const buf = readFileSync(src);
   const session = "01234567-1234-1234-1234-123456789abc";
   mkdirSync(join(dir, session));
-  writeFileSync(join(dir, session, "generated.png"), buf);
+  if (!extra.skipFile) writeFileSync(join(dir, session, "generated.png"), buf); // com imagem na sessão ela é reaproveitada (#16273)
   const calls: { args: string[]; prompt: string }[] = [];
   const run = (args: string[], prompt: string, cwd: string) => {
     calls.push({ args, prompt });

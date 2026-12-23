@@ -115,7 +115,7 @@
  *
  * ### #4630 — `emailBlacklisted` bruto NÃO é sinal suficiente de descadastro genuíno
  *
- * Achado ao vivo (260804, `marcelo.nunes@safra.com.br`): `emailBlacklisted`
+ * Achado ao vivo (260804, `paulo.teste@…`): `emailBlacklisted`
  * na Brevo pode vir de `adminUnsubscription` (bounce, ação admin-side) OU
  * `userUnsubscription` (clique real no link de opt-out) — a API mistura as
  * duas causas no mesmo booleano. O bug original tratava as duas igual, E
@@ -151,7 +151,7 @@
  *
  * ### #4633 — HTTP 404 na propagação pra Beehiiv é falha PERMANENTE
  *
- * Achado ao vivo (260804, `walterhaoliveira.rj@gmail.com`): quando não
+ * Achado ao vivo (260804, `leitorficticio.rj@…`): quando não
  * existe (e nunca vai existir) um registro Beehiiv pro e-mail do contato, a
  * chamada de `unsubscribeInBeehiiv` retorna HTTP 404 — diferente de uma
  * falha transitória (5xx, timeout), que se resolve numa próxima tentativa.
@@ -308,7 +308,7 @@
  *
  * ## Reconciliação de órfãos (#4579)
  *
- * Achado da issue: `brunopierro2@gmail.com` estava vinculado à lista Brevo
+ * Achado da issue: `contato.orfao2@…` estava vinculado à lista Brevo
  * (`listIds` incluindo o `list_id` deste canal) e recebendo envios, mas
  * **ausente de `contacts.json` inteiro** — nunca foi ingerido pelo store por
  * nenhum caminho (`sync-pending-to-brevo.ts` grava o store; um contato
@@ -721,12 +721,48 @@ export function isKitSemAberturaBlacklistNew(blacklistEventLatestAt: string | nu
   return eventMs >= addedMs;
 }
 
+/** #16457 — esperas entre as repetições da leitura de estado em erro de rede. */
+export const STATE_READ_RETRY_DELAYS_MS = [1000, 3000];
+/** #16457 — teto de repetições por rodada: numa queda geral, o consumo não se multiplica. */
+export const STATE_READ_RETRY_BUDGET = 10;
+
+export interface StateReadRetry {
+  /** Repetições que ainda cabem na rodada (decrementado a cada uma). */
+  remaining: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/**
+ * #16457 — `brevoGet` (429 e 5xx já repetem lá dentro) + repetição quando o
+ * `fetch` lança sem resposta: erro de rede (`TypeError`) ou timeout. Só GET.
+ * Esgotadas as tentativas ou o teto da rodada, relança o mesmo erro.
+ */
+async function readContactWithRetry(apiKey: string, path: string, retry: StateReadRetry | undefined) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await brevoGet(apiKey, path);
+    } catch (e) {
+      const delay = STATE_READ_RETRY_DELAYS_MS[attempt];
+      const noResponse = e instanceof TypeError || (e as Error)?.name === "TimeoutError";
+      if (!noResponse || delay === undefined || !retry || retry.remaining <= 0) throw e;
+      retry.remaining--;
+      console.error(`⚠️  leitura de estado na Brevo sem resposta (${(e as Error).message}) — repetindo em ${delay}ms (#16457)`);
+      await (retry.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(delay);
+    }
+  }
+}
+
 export async function fetchBrevoContactState(
   apiKey: string,
   email: string,
-  opts: { semanalDesdeMs?: number; nowMs?: number; semanalTercaCampaignIds?: ReadonlySet<number> } = {},
+  opts: {
+    semanalDesdeMs?: number;
+    nowMs?: number;
+    semanalTercaCampaignIds?: ReadonlySet<number>;
+    retry?: StateReadRetry;
+  } = {},
 ): Promise<BrevoContactState> {
-  const res = await brevoGet(apiKey, `/contacts/${encodeURIComponent(email)}`);
+  const res = await readContactWithRetry(apiKey, `/contacts/${encodeURIComponent(email)}`, opts.retry);
   if (res.status !== 200) {
     throw new Error(`GET /contacts/${email} falhou (HTTP ${res.status}) — não foi possível ler estado.`);
   }
@@ -1738,7 +1774,7 @@ export async function fetchBrevoListEmails(apiKey: string, listId: number): Prom
  * "conhecido", mesmo que o `unlinkFromBrevoList` correspondente tenha
  * falhado silenciosamente e ele ainda apareça vinculado na Brevo). Retorna
  * só os e-mails presentes na Brevo que NUNCA foram ingeridos no store — o
- * caso do #4579 (`brunopierro2@gmail.com`: vinculado à lista, recebendo
+ * caso do #4579 (`contato.orfao2@…`: vinculado à lista, recebendo
  * envios, mas ausente de `contacts.json` inteiro, então `runEvaluation`
  * nunca o avalia, já que `main()` só itera `status === "in_brevo"`).
  *
@@ -1952,6 +1988,8 @@ export interface RunEvaluationParams {
   semanalTercaCampaignIds?: ReadonlySet<number>;
   /** #11226 — relógio injetável do score semanal (maturação). Default `Date.now()`. */
   nowMs?: number;
+  /** #16457 — espera das repetições de leitura, injetável para teste. */
+  sleep?: (ms: number) => Promise<void>;
   /**
    * #11226 — form de SISTEMA do Kit que promove `inactive` a `active` sem
    * e-mail (o mesmo `KIT_ACTIVATE_FORM_ID` do worker `reativar`, #8194,
@@ -2459,6 +2497,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
   let keptApoiosIndisponiveis = 0; // #16244
   let kept = 0;
   let failed = 0;
+  const stateReadRetry: StateReadRetry = { remaining: STATE_READ_RETRY_BUDGET, sleep: params.sleep }; // #16457
   const failedContacts: FailedContact[] = []; // #8724
   const beehiivStatusUnavailable: { email: string; reason: string }[] = []; // #12543
   let kitAutoConfirmSkipped = 0;
@@ -2571,6 +2610,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
             semanalDesdeMs,
             nowMs: nowMsForScore,
             semanalTercaCampaignIds, // #11420
+            retry: stateReadRetry, // #16457
           });
         } catch (e) {
           log(`warn: falha ao checar estado Brevo de ${contact.email}: ${(e as Error).message}`);

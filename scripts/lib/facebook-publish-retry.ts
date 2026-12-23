@@ -176,6 +176,76 @@ export async function lookupFacebookScheduledPost(input: {
   }
 }
 
+export type FacebookPostPresence =
+  | { status: "exists" }
+  | { status: "absent" }
+  | { status: "inconclusive"; error: string };
+
+/**
+ * #16450: o post agendado ainda existe? Usado quando o `DELETE` do
+ * `--reschedule` não confirma. `absent` autoriza republicar, então exige as duas
+ * provas:
+ *
+ * 1. `GET /{post-id}?fields=id` responde erro `code 100` + `error_subcode 33`.
+ *    Na documentação da Meta esse par é "Object with ID * does not exist, cannot
+ *    be loaded due to missing permissions, or does not support this operation"
+ *    (https://developers.facebook.com/documentation/business-messaging/messenger-platform/error-codes)
+ *    — sozinho NÃO separa "não existe" de "sem permissão".
+ * 2. `GET /{page-id}/scheduled_posts` responde (o token lê os agendados da
+ *    página), lista completa, sem o id e sem outro post no mesmo horário (o id
+ *    guardado pode ser o da foto, que a listagem não devolve). Posts de
+ *    `otherPostIds` (as outras entradas do registro) não contam como o mesmo.
+ *
+ * Qualquer outra resposta é `inconclusive`. Nunca lança.
+ */
+export async function lookupFacebookPostPresence(input: {
+  pageId: string;
+  pageToken: string;
+  apiVersion: string;
+  postId: string;
+  /** Horário agendado guardado no registro (segundos Unix). */
+  scheduledUnix: number;
+  otherPostIds?: readonly string[];
+  fetchImpl?: typeof fetch;
+}): Promise<FacebookPostPresence> {
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const base = `https://graph.facebook.com/${input.apiVersion}`;
+  const init = { headers: { Authorization: `OAuth ${input.pageToken}` } };
+  const inconclusive = (error: string): FacebookPostPresence => ({ status: "inconclusive", error });
+  try {
+    const res = await fetchImpl(`${base}/${encodeURIComponent(input.postId)}?fields=id`, init);
+    const body = (await res.json()) as { id?: unknown; error?: { code?: unknown; error_subcode?: unknown } };
+    if (res.ok && !body.error && typeof body.id === "string") return { status: "exists" };
+    if (body.error?.code !== 100 || body.error?.error_subcode !== 33) {
+      return inconclusive(`GET do post HTTP ${res.status}: ${JSON.stringify(body.error ?? body).slice(0, 200)}`);
+    }
+    if (!Number.isFinite(input.scheduledUnix)) return inconclusive("entrada sem horário agendado para conferir na listagem");
+
+    const list = await fetchImpl(`${base}/${input.pageId}/scheduled_posts?fields=id,scheduled_publish_time&limit=100`, init);
+    if (!list.ok) {
+      await list.body?.cancel();
+      return inconclusive(`scheduled_posts HTTP ${list.status}`);
+    }
+    const data = (await list.json()) as { data?: unknown; error?: unknown; paging?: { next?: unknown } };
+    if (data.error || !Array.isArray(data.data)) return inconclusive("scheduled_posts sem `data`");
+    const others = new Set(input.otherPostIds ?? []);
+    for (const it of data.data as FbScheduledPostLite[]) {
+      const id = typeof it?.id === "string" ? it.id : "";
+      if (id === input.postId || id.endsWith(`_${input.postId}`)) return { status: "exists" };
+      if (others.has(id)) continue;
+      const time = Number(it?.scheduled_publish_time);
+      if (!Number.isFinite(time)) return inconclusive(`scheduled_posts sem horário legível no item ${id || "sem id"}`);
+      if (time === input.scheduledUnix) {
+        return inconclusive(`há um post agendado no mesmo horário (${id || "sem id"}) que pode ser este`);
+      }
+    }
+    if (data.paging?.next) return inconclusive("scheduled_posts tem mais de uma página de resultados");
+    return { status: "absent" };
+  } catch (e) {
+    return inconclusive(e instanceof Error ? e.message : String(e));
+  }
+}
+
 export type FacebookPublishOutcome =
   | { kind: "created"; result: { id: string; post_id?: string }; recovered?: "page_lookup"; attempts: number }
   /** Nada foi criado (provado): o re-run é seguro. */

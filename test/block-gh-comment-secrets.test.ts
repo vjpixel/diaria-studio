@@ -76,11 +76,11 @@ describe("evaluate (#8827 — regressão do vazamento da PR #8800)", () => {
     assert.equal(evaluate('gh pr comment 8800 --body "LGTM"', "/"), null);
     assert.equal(evaluate(`echo ${OR_KEY} > /dev/null`, "/"), null);
   });
-  it("arquivo ilegível é fail-open", () => {
+  it("#16378: arquivo de corpo ilegível é negado", () => {
     const r = evaluate("gh pr comment 1 --body-file nope.md", "/", () => {
       throw new Error("ENOENT");
     });
-    assert.equal(r, null);
+    assert.match(r ?? "", /#16378/);
   });
 });
 

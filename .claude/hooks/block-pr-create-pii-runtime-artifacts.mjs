@@ -39,8 +39,9 @@
 //      `*-backup*/`, `*dump*`, `.cache/`, `*.tmp`). Estes NUNCA deveriam
 //      estar versionados (mesmo invariante do CLAUDE.md — `data/` é
 //      link pro Google Drive com `.gitignore` blanket).
-//   2. **PII de e-mail em linha ADICIONADA** (`EMAIL_RE`) fora de um path de
-//      fixture/teste declarado (`isFixturePath`) — escaneia só as linhas
+//   2. **PII de e-mail em linha ADICIONADA** (`EMAIL_RE`). Em teste/fixture
+//      (`isFixturePath`) só passa o que está em `scripts/lib/email-allowlist.mjs`
+//      (#16383). Escaneia só as linhas
 //      `+` do diff acumulado (não o arquivo inteiro), porque a maioria dos
 //      arquivos do repo já tem e-mails legítimos e ESTÁVEIS em partes não
 //      tocadas por esta PR (config do projeto, endereço interno em
@@ -82,6 +83,7 @@ import { stripQuotedSpans } from "./lib/shell-quote-strip.mjs";
 import { normalizeMsysPath } from "./lib/msys-path.mjs";
 import { ghPrSegments, repoFromCwdOrigin, withoutMessageHeredocs } from "./lib/gh-target-repo.mjs";
 import { runsGhPrCreate } from "./lib/gh-pr-create-command.mjs";
+import { isAllowedEmail } from "../../scripts/lib/email-allowlist.mjs";
 
 /**
  * Remove o CONTEÚDO de spans entre aspas (simples ou duplas), preservando
@@ -184,9 +186,10 @@ export function isRuntimeArtifactPath(path) {
   return RUNTIME_ARTIFACT_PATH_PATTERNS.some((re) => re.test(normalized));
 }
 
-/** Paths de fixture/teste declarados — nunca entram na checagem de PII
- * (#6753 item 2, "fora de fixture declarada"). Cobre a convenção real do
- * repo: `test/**`, `*.test.ts`/`*.spec.ts`, `__fixtures__/`, `fixtures/`. */
+/** Paths de fixture/teste declarados. #16383: não são mais isentos da checagem
+ * de PII, só podem usar o que a allowlist de `scripts/lib/email-allowlist.mjs`
+ * aceita. Cobre a convenção real do repo: `test/**`, `*.test.ts`/`*.spec.ts`,
+ * `__fixtures__/`, `fixtures/`. */
 export function isFixturePath(path) {
   if (typeof path !== "string" || path === "") return false;
   const normalized = path.replaceAll("\\", "/");
@@ -337,9 +340,8 @@ export function readBaseEmailSet(path, base, cwd, gitRunner) {
  * (`undefined`) como "nenhuma isenção extra", que é o comportamento
  * fail-closed desejado sem precisar de um 3º estado explícito no Map.
  *
- * Não busca base para path já isento por `isFixturePath` — economiza um
- * `git show` que o resultado nunca usaria (fixture nunca entra na checagem
- * de PII, com ou sem base).
+ * Não busca base para teste/fixture: ali o critério é a allowlist (#16383),
+ * sem isenção por e-mail já presente no arquivo.
  */
 export function buildBaseEmailsByFile(nameStatusEntries, touchedPaths, base, cwd, gitRunner) {
   const map = new Map();
@@ -563,7 +565,10 @@ export function findDangerousDiffContent(nameStatusEntries, addedLinesByFile, ba
   }
 
   for (const [path, lines] of addedLinesByFile.entries()) {
-    if (isFixturePath(path)) continue;
+    // #16383: teste/fixture deixou de ser isento. Ali passa o que a allowlist
+    // do repo aceita (fictício, projeto, institucional); fora de teste o
+    // critério segue o de sempre.
+    const fixture = isFixturePath(path);
     // #7244: isento fixo (`ALLOWLISTED_EMAILS`) dispensa só a linha cujos
     // ÚNICOS e-mails são literais de placeholder de UI. #7822: isento POR
     // ARQUIVO (`baseEmailsByFile.get(path)`) dispensa também os e-mails já
@@ -573,12 +578,19 @@ export function findDangerousDiffContent(nameStatusEntries, addedLinesByFile, ba
     // por padrão (fail-closed). Nenhum dos dois é isenção por domínio (nem
     // RFC 2606): ver o porquê na docstring de `ALLOWLISTED_EMAILS`.
     const baseEmails = baseEmailsByFile.get(path);
-    const emailLines = lines.filter((l) => EMAIL_RE.test(l) && !isEmailLineFullyExempt(l, baseEmails));
+    const emailLines = lines.filter(
+      (l) =>
+        EMAIL_RE.test(l) &&
+        !isEmailLineFullyExempt(l, baseEmails) &&
+        !(fixture && (l.match(new RegExp(EMAIL_RE, "g")) ?? []).every(isAllowedEmail)),
+    );
     if (emailLines.length > 0) {
       findings.push({
         path,
         kind: "pii-email",
-        detail: `${emailLines.length} linha(s) adicionada(s) com padrão de e-mail fora de fixture/teste declarado`,
+        detail: fixture
+          ? `${emailLines.length} linha(s) de teste/fixture com e-mail fora de scripts/lib/email-allowlist.mjs (use example.com)`
+          : `${emailLines.length} linha(s) adicionada(s) com padrão de e-mail fora de fixture/teste declarado`,
       });
     }
   }

@@ -235,6 +235,7 @@ export function callClaudeCli(prompt: string, opts: ClaudeCliCallOptions): strin
   const command = `${bin} ${args.join(" ")} <prompt ${prompt.length} chars> (stdin)`;
   try {
     return execFn(bin, args, {
+      windowsHide: true,
       cwd: opts.cwd,
       encoding: "utf8",
       input: prompt,

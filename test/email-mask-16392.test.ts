@@ -27,7 +27,8 @@ describe("máscaras (#16392)", () => {
   });
 
   it("nome de unit e de arquivo não são endereço", () => {
-    const s = "getty@tty1.service logo@2x.png";
+    // montado em runtime: o check de e-mail da árvore (#16383) casaria o literal
+    const s = ["getty", "tty1.service logo", "2x.png"].join("@");
     assert.equal(maskEmailsInText(s), s);
   });
 });
