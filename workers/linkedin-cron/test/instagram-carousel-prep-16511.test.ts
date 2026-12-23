@@ -2,16 +2,20 @@
  * #16511 — o carrossel com vídeo é montado antes do horário. Em 23/12/2026 o
  * container pai levou mais que o teto do disparo e o post saiu parado.
  * Formatos da Graph: os mesmos de `instagram-carousel-video-16273.test.ts`,
- * que cita a documentação da Meta.
+ * que cita a documentação da Meta. `LIMIT` é a resposta real capturada em
+ * 23/12/2026 (HTTP 403, só o fbtrace_id foi retirado).
  */
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { CAROUSEL_PREP_GRACE_MS, CAROUSEL_PREP_LEAD_MS } from "../src/carousel-prep.ts";
 import { LinkedInScheduler } from "../src/durable-object.ts";
-import type { QueueEntry } from "../src/index.ts";
+import { __test__, type Env, type QueueEntry } from "../src/index.ts";
+import { fireQueueEntry, type FireOutcome, type PreparedCarousel } from "../src/dispatch.ts";
 
 const MIN = 60_000;
+const LIMIT = { error: { message: "(#4) Application request limit reached", code: 4, type: "OAuthException", is_transient: true } };
+const CREDS = { igUserId: "acc", accessToken: "tok", apiVersion: "v25.0" };
 const VIDEOS = Array.from({ length: 8 }, (_, i) => ({ type: "video" as const, url: `https://r2.test/${i}.mp4` }));
 const IMAGES = Array.from({ length: 9 }, (_, i) => `https://r2.test/${i}.jpg`);
 const realFetch = globalThis.fetch;
@@ -44,10 +48,10 @@ function makeDo() {
     return (await res.json()) as Record<string, unknown>;
   };
   return {
-    map, call, alarmAt: () => alarmAt,
+    map, call, obj, alarmAt: () => alarmAt,
     arm: (e: QueueEntry) => call("/arm", {
       key: "queue:x", entry: e, webhookUrl: "https://make.test", scheduledAtMs: Date.parse(e.scheduled_at),
-      instagram: { igUserId: "acc", accessToken: "tok", apiVersion: "v25.0" },
+      instagram: CREDS, instagramVjpixel: { ...CREDS, igUserId: "pixel" },
     }),
     async run(until: number) {
       while (alarmAt !== null && alarmAt <= until) {
@@ -62,14 +66,14 @@ function makeDo() {
 
 function graph(status: (id: string, createdAt: number) => string) {
   const created = new Map<string, { at: number; type: string; children?: string; caption?: string | null; image: boolean }>();
-  const polls = { n: 0, limitUntil: 0 };
+  const polls = { n: 0, limitUntil: 0, account: "" };
   const published: Array<{ at: number; id: string; videos: number; caption?: string | null }> = [];
   globalThis.fetch = (async (input: string, init?: RequestInit) => {
     const params = init?.body as URLSearchParams;
     const reply = (d: unknown) => new Response(JSON.stringify(d), { status: 200 });
+    if (input.includes("fields=status_code")) polls.n++;
+    if (now < polls.limitUntil) return new Response(JSON.stringify(LIMIT), { status: 403 });
     if (input.includes("fields=status_code")) {
-      polls.n++;
-      if (now < polls.limitUntil) return new Response(JSON.stringify({ error: { code: 4, message: "(#4) Application request limit reached" } }), { status: 403 });
       const id = input.split("/").pop()!.split("?")[0];
       return reply({ status_code: status(created.get(id)!.type + ":" + id, created.get(id)!.at) });
     }
@@ -80,6 +84,7 @@ function graph(status: (id: string, createdAt: number) => string) {
       return reply({ id: "post" });
     }
     const id = `c${created.size + 1}`;
+    polls.account = input.split("/").at(-2)!;
     created.set(id, { at: now, type: params.get("media_type") ?? "IMAGE", children: params.get("children") ?? undefined, caption: params.get("caption"), image: params.has("image_url") });
     return reply({ id });
   }) as typeof fetch;
@@ -144,6 +149,7 @@ describe("#16511 montagem antecipada do carrossel com vídeo", () => {
     assert.deepEqual(slow.published.map((p) => [p.at, p.videos]), [[fireAt, 8]]);
     assert.ok(slow.polls.n <= 40, `consultas: ${slow.polls.n}`);
 
+    // O limite vale para o app inteiro: criação, consulta e publish.
     const limited = graph(() => "FINISHED");
     const d2 = makeDo();
     const fire2 = now + 20 * MIN;
@@ -152,6 +158,62 @@ describe("#16511 montagem antecipada do carrossel com vídeo", () => {
     await d2.run(fire2);
     assert.deepEqual(limited.published.map((p) => [p.at, p.videos]), [[fire2, 8]]);
     assert.equal(limited.created.size, 10);
+  });
+
+  it("um arquivo que falha por erro passageiro não recria os outros", async () => {
+    const g = graph(() => "FINISHED");
+    const inner = globalThis.fetch;
+    let n = 0;
+    globalThis.fetch = (async (u: string, i?: RequestInit) => {
+      if (++n === 3) throw new TypeError("fetch failed");
+      return inner(u, i);
+    }) as typeof fetch;
+    const d = makeDo();
+    const fireAt = now + 20 * MIN;
+    await d.arm(entry(fireAt));
+    await d.run(fireAt);
+    assert.deepEqual(g.published.map((p) => p.videos), [8]);
+    assert.equal(g.created.size, 10);
+    const parent = [...g.created.values()].find((c) => c.type === "CAROUSEL")!;
+    assert.equal(g.created.get(parent.children!.split(",")[8])!.image, true, "a ordem dos slides se mantém");
+  });
+
+  it("publica pela conta da entry (vjpixel)", async () => {
+    const g = graph(() => "FINISHED");
+    const d = makeDo();
+    const fireAt = now + 20 * MIN;
+    await d.arm(entry(fireAt, { ig_account: "vjpixel" }));
+    await d.run(fireAt);
+    assert.equal(g.published.length, 1);
+    assert.equal(g.polls.account, "pixel");
+  });
+
+  it("fim da tolerância com o pai ainda montando: usa o container que existe, sem remontar", async () => {
+    let pending = true;
+    const g = graph((id) => (id.startsWith("CAROUSEL") && pending ? "IN_PROGRESS" : "FINISHED"));
+    const d = makeDo();
+    const fireAt = now + 20 * MIN;
+    await d.arm(entry(fireAt));
+    await d.run(fireAt + CAROUSEL_PREP_GRACE_MS - 1);
+    assert.equal(g.published.length, 0);
+    pending = false;
+    await d.run(fireAt + CAROUSEL_PREP_GRACE_MS + MIN);
+    assert.deepEqual(g.published.map((p) => p.videos), [8]);
+    assert.equal(g.created.size, 10);
+  });
+
+  it("desistiu: re-armar o mesmo conteúdo recomeça a montagem", async () => {
+    let bad = true;
+    const g = graph((id) => (id.startsWith("VIDEO") && bad ? "ERROR" : "FINISHED"));
+    const d = makeDo();
+    const fireAt = now + 20 * MIN;
+    await d.arm(entry(fireAt));
+    await d.run(fireAt - 1);
+    assert.equal((d.map.get("carousel_prep") as { gave_up?: boolean }).gave_up, true);
+    bad = false;
+    await d.arm(entry(fireAt));
+    await d.run(fireAt + 2 * MIN);
+    assert.deepEqual(g.published.map((p) => p.videos), [8]);
   });
 
   it("container pronto que venceu é montado de novo", async () => {
@@ -179,7 +241,7 @@ describe("#16511 montagem antecipada do carrossel com vídeo", () => {
     now = fireAt + CAROUSEL_PREP_GRACE_MS;
     const claim = await d.call("/claim");
     assert.equal(claim.claimed, true);
-    assert.equal(claim.carousel_container, parent);
+    assert.deepEqual(claim.carousel_container, { id: parent, ready: true });
   });
 
   it("cancelado ou com texto novo durante a montagem: o passo em andamento não grava nada", async () => {
@@ -206,11 +268,78 @@ describe("#16511 montagem antecipada do carrossel com vídeo", () => {
     assert.deepEqual(g.published.map((p) => p.caption), ["Legenda nova"]);
   });
 
+  it("limite na hora de publicar: o cron repete o publish do mesmo container pelo fireDueItems", async () => {
+    const g = graph(() => "FINISHED");
+    const d = makeDo();
+    const fireAt = now + 20 * MIN;
+    const e = entry(fireAt);
+    await d.arm(e);
+    await d.run(fireAt - 1);
+    g.polls.limitUntil = fireAt + 2 * MIN;
+    await d.run(fireAt);
+    assert.equal(g.published.length, 0);
+    assert.equal(d.map.has("send_unknown"), false);
+
+    const kv = new Map([["queue:x", JSON.stringify(e)]]);
+    const env = {
+      LINKEDIN_QUEUE: {
+        get: async (k: string) => kv.get(k) ?? null,
+        put: async (k: string, v: string) => void kv.set(k, v),
+        delete: async (k: string) => void kv.delete(k),
+        list: async ({ prefix = "" } = {}) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }),
+      },
+      LINKEDIN_SCHEDULER: {
+        idFromName: (n: string) => n,
+        get: () => ({ fetch: (u: string, i?: RequestInit) => d.obj.fetch(new Request(u, i)) }),
+      },
+      INSTAGRAM_BUSINESS_ACCOUNT_ID: "acc", INSTAGRAM_ACCESS_TOKEN: "tok",
+    } as unknown as Env;
+    now = fireAt + MIN;
+    await __test__.fireDueItems(env);
+    assert.equal(g.published.length, 0, "antes da tolerância o cron não pega");
+    now = fireAt + CAROUSEL_PREP_GRACE_MS;
+    await __test__.fireDueItems(env);
+    await __test__.fireDueItems(env);
+    assert.deepEqual(g.published.map((p) => p.videos), [8]);
+    assert.equal(g.created.size, 10, "nada foi remontado");
+    assert.equal(kv.has("queue:x"), false);
+  });
+
   it("carrossel só de imagens: o alarm continua no horário", async () => {
     const d = makeDo();
     const fireAt = now + 60 * MIN;
     await d.arm(entry(fireAt, { carousel_media: undefined }));
     assert.equal(d.alarmAt(), fireAt);
     assert.equal(d.map.has("carousel_prep"), false);
+  });
+});
+
+describe("#16511 disparo com container já montado", () => {
+  /** Dispara com o pai `old` já criado, no status dado. */
+  async function fire(status: string, prepared: Partial<PreparedCarousel>): Promise<{ out: FireOutcome; g: ReturnType<typeof graph> }> {
+    const g = graph((id) => (id === "CAROUSEL:old" ? status : "FINISHED"));
+    g.created.set("old", { at: now, type: "CAROUSEL", children: "", image: false });
+    const out = await fireQueueEntry(entry(now), { webhookUrl: "", instagram: CREDS, carouselContainer: { id: "old", ...prepared } });
+    return { out, g };
+  }
+
+  it("já publicado: não publica de novo", async () => {
+    const { out, g } = await fire("PUBLISHED", { ready: true });
+    assert.equal(out.status, "fired");
+    assert.equal(g.published.length, 0);
+  });
+
+  it("esteve pronto e voltou a IN_PROGRESS: publicação em andamento, nada é refeito", async () => {
+    const { out, g } = await fire("IN_PROGRESS", { ready: true });
+    assert.equal(out.status, "send_unknown");
+    assert.equal(g.published.length, 0);
+    assert.equal(g.created.size, 1);
+  });
+
+  it("motivo da montagem que falhou chega ao alerta da versão parada", async () => {
+    graph((id) => (id.startsWith("VIDEO") ? "ERROR" : "FINISHED"));
+    const out = await fireQueueEntry(entry(now), { webhookUrl: "", instagram: CREDS, carouselContainer: { note: "HTTP 400: vídeo recusado" } });
+    assert.equal(out.status, "fired");
+    assert.match((out as { videoFallback?: string }).videoFallback ?? "", /montagem antecipada: HTTP 400: vídeo recusado/);
   });
 });

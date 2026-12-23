@@ -1,4 +1,4 @@
-import type { InstagramCreds } from "./dispatch";
+import { isGraphTransientError, type GraphErrorBody, type InstagramCreds, type PreparedCarousel } from "./dispatch";
 import { FETCH_TIMEOUT_MS, type CarouselMediaItem, type QueueEntry } from "./index";
 
 /**
@@ -13,10 +13,16 @@ import { FETCH_TIMEOUT_MS, type CarouselMediaItem, type QueueEntry } from "./ind
 export const CAROUSEL_PREP_LEAD_MS = 10 * 60_000;
 /** Depois do horário: quanto o post ainda espera a montagem antes de seguir o caminho sem ela. */
 export const CAROUSEL_PREP_GRACE_MS = 6 * 60_000;
-/** Cada passo consulta no máximo os arquivos que ainda faltam, um a um, e para
- * no primeiro pendente. Consultar os 9 a cada 5 s estourou o limite de chamadas
- * do app (erro 4 da Graph, medido em 23/12/2026) e cegou a montagem. */
-export const CAROUSEL_PREP_STEP_MS = 15_000;
+/**
+ * Intervalo entre os passos. Cada passo consulta no máximo os arquivos que ainda
+ * faltam, um a um, e para no primeiro pendente. Consultar os 9 a cada 5 s
+ * estourou o limite de chamadas do app (erro 4 da Graph, medido em 23/12/2026).
+ */
+export function prepStepMs(prep: CarouselPrep, now: number): number {
+  const early = now < prep.fire_at - 2 * 60_000;
+  if (prep.blocked) return early ? 60_000 : 30_000;
+  return early ? 30_000 : 15_000;
+}
 export const CAROUSEL_PREP_MAX_ATTEMPTS = 3;
 
 export interface CarouselPrep {
@@ -24,12 +30,15 @@ export interface CarouselPrep {
   token: string;
   fire_at: number;
   attempts: number;
-  children?: string[];
+  /** Ids na ordem dos slides; `null` = ainda não criado. */
+  children?: Array<string | null>;
   /** Quantos dos primeiros `children` já estão FINISHED. */
   children_done?: number;
   parent?: string;
   /** `parent` está FINISHED. */
   ready?: boolean;
+  /** O último passo foi recusado por algo que passa sozinho (limite de chamadas, 5xx, rede). */
+  blocked?: boolean;
   /** Tentativas esgotadas: o disparo segue sem container pronto. */
   gave_up?: boolean;
   last_error?: string;
@@ -46,62 +55,101 @@ export function newCarouselPrep(fireAt: number): CarouselPrep {
 
 export const prepSettled = (p: CarouselPrep) => p.ready === true || p.gave_up === true;
 
+/** Falha que passa sozinha: não gasta tentativa nem descarta o que já foi criado. */
+class TransientError extends Error {}
+
+/** `code` 1 e 2 da Graph são erro temporário do lado da Meta, mesmo com HTTP 400
+ * (developers.facebook.com/docs/graph-api/guides/error-handling/). */
+const isTransient = (status: number, error?: GraphErrorBody) =>
+  status >= 500 || status === 429 || error?.code === 1 || error?.code === 2 || isGraphTransientError(error);
+
+async function graph(url: string, init: RequestInit): Promise<{ id?: string; status_code?: string }> {
+  let res: Response;
+  let text: string;
+  try {
+    res = await fetch(url, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    text = await res.text();
+  } catch (e) {
+    throw new TransientError(`rede: ${(e as Error).message}`);
+  }
+  let data: { id?: string; status_code?: string; error?: GraphErrorBody } | null = null;
+  try { data = JSON.parse(text); } catch { /* corpo ilegível: cai no erro abaixo */ }
+  if (res.ok && data && !data.error) return data;
+  const reason = `HTTP ${res.status}: ${data?.error?.message ?? text.slice(0, 200)}`;
+  if (isTransient(res.status, data?.error)) throw new TransientError(reason);
+  throw new Error(reason);
+}
+
 async function createContainer(creds: InstagramCreds, params: Record<string, string>): Promise<string> {
-  const res = await fetch(`https://graph.facebook.com/${creds.apiVersion}/${creds.igUserId}/media`, {
+  const data = await graph(`https://graph.facebook.com/${creds.apiVersion}/${creds.igUserId}/media`, {
     method: "POST",
     body: new URLSearchParams({ ...params, access_token: creds.accessToken }),
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
-  const text = await res.text();
-  let data: { id?: string; error?: { message?: string } } = {};
-  try { data = JSON.parse(text); } catch { /* cai no erro abaixo */ }
-  if (!res.ok || !data?.id) throw new Error(`HTTP ${res.status}: ${data?.error?.message ?? text.slice(0, 200)}`);
+  if (!data.id) throw new Error("criação do container sem id");
   return data.id;
 }
 
-/** Um passo da montagem. Nunca publica e nunca lança: falha volta ao começo, até `CAROUSEL_PREP_MAX_ATTEMPTS`. */
+/** Criações em paralelo (o Worker abre até 6 conexões por vez). */
+const CREATE_BATCH = 5;
+
+/** Um passo da montagem. Nunca publica e nunca lança: recusa definitiva volta ao
+ * começo, até `CAROUSEL_PREP_MAX_ATTEMPTS`; falha passageira repete o passo. */
 export async function advanceCarouselPrep(
   prep: CarouselPrep, media: CarouselMediaItem[], caption: string, creds: InstagramCreds,
 ): Promise<CarouselPrep> {
-  const base = `https://graph.facebook.com/${creds.apiVersion}`;
-  // Consulta que não respondeu (rede, limite de chamadas) não é falha do vídeo:
-  // fica no log e o próximo passo consulta de novo.
+  const { blocked: _blocked, ...current } = prep;
+  const next: CarouselPrep = { ...current };
   const finished = async (id: string): Promise<boolean> => {
-    let status: string | undefined;
-    try {
-      const res = await fetch(`${base}/${id}?fields=status_code`, {
-        headers: { Authorization: `Bearer ${creds.accessToken}` },
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      });
-      const text = await res.text();
-      if (res.ok) status = (JSON.parse(text) as { status_code?: string }).status_code;
-      if (!status) console.warn(`[carousel-prep] status de ${id} sem resposta: HTTP ${res.status} ${text.slice(0, 200)}`);
-    } catch (e) {
-      console.warn(`[carousel-prep] status de ${id} sem resposta: ${(e as Error).message}`);
-    }
+    const { status_code: status } = await graph(`https://graph.facebook.com/${creds.apiVersion}/${id}?fields=status_code`, {
+      headers: { Authorization: `Bearer ${creds.accessToken}` },
+    });
     if (status === "ERROR" || status === "EXPIRED") throw new Error(`container ${id}: ${status}`);
     return status === "FINISHED";
   };
   try {
-    if (!prep.children) {
-      const children = await Promise.all(media.map((m) => createContainer(creds, {
-        ...(m.type === "video" ? { media_type: "VIDEO", video_url: m.url } : { image_url: m.url }),
-        is_carousel_item: "true",
-      })));
-      return { ...prep, children };
+    const children = [...(prep.children ?? media.map(() => null))];
+    if (children.includes(null)) {
+      const missing = children.flatMap((c, i) => (c === null ? [i] : []));
+      for (let at = 0; at < missing.length; at += CREATE_BATCH) {
+        const batch = missing.slice(at, at + CREATE_BATCH);
+        const made = await Promise.allSettled(batch.map((i) => createContainer(creds, {
+          ...(media[i].type === "video" ? { media_type: "VIDEO", video_url: media[i].url } : { image_url: media[i].url }),
+          is_carousel_item: "true",
+        })));
+        made.forEach((m, k) => { if (m.status === "fulfilled") children[batch[k]] = m.value; });
+        next.children = children;
+        const failed = made.flatMap((m) => (m.status === "rejected" ? [m.reason as Error] : []));
+        if (failed.length > 0) throw failed.find((e) => !(e instanceof TransientError)) ?? failed[0];
+      }
+      return next;
     }
     if (!prep.parent) {
-      let done = prep.children_done ?? 0;
-      while (done < prep.children.length && await finished(prep.children[done])) done++;
-      if (done < prep.children.length) return { ...prep, children_done: done };
-      return { ...prep, children_done: done, parent: await createContainer(creds, { media_type: "CAROUSEL", children: prep.children.join(","), caption }) };
+      while ((next.children_done ?? 0) < children.length) {
+        if (!(await finished(children[next.children_done ?? 0]!))) return next;
+        next.children_done = (next.children_done ?? 0) + 1;
+      }
+      next.parent = await createContainer(creds, { media_type: "CAROUSEL", children: children.join(","), caption });
+      return next;
     }
-    return (await finished(prep.parent)) ? { ...prep, ready: true } : prep;
+    if (await finished(prep.parent)) next.ready = true;
+    return next;
   } catch (e) {
+    const last_error = (e as Error).message;
+    if (e instanceof TransientError) return { ...next, blocked: true, last_error };
     const attempts = prep.attempts + 1;
     return {
-      token: prep.token, fire_at: prep.fire_at, attempts, last_error: (e as Error).message,
+      token: prep.token, fire_at: prep.fire_at, attempts, last_error,
       ...(attempts >= CAROUSEL_PREP_MAX_ATTEMPTS && { gave_up: true }),
     };
   }
+}
+
+/** O que o disparo recebe da montagem, pronta ou não. */
+export function preparedFrom(prep: CarouselPrep | undefined): PreparedCarousel | undefined {
+  if (!prep) return undefined;
+  return {
+    ...(prep.parent && { id: prep.parent }),
+    ...(prep.ready && { ready: true }),
+    ...(prep.last_error && !prep.ready && { note: prep.last_error }),
+  };
 }

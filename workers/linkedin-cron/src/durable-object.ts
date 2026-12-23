@@ -3,8 +3,8 @@ import type { QueueEntry, ReelsContainerRef } from "./index";
 import { CLAIM_TTL_MS, sameQueueContent } from "./index";
 import { fireQueueEntry, pickReelsContainer, type InstagramCreds, type ThreadsCreds, type LinkedInCreds } from "./dispatch";
 import {
-  advanceCarouselPrep, needsCarouselPrep, newCarouselPrep, prepSettled,
-  CAROUSEL_PREP_GRACE_MS, CAROUSEL_PREP_LEAD_MS, CAROUSEL_PREP_STEP_MS, type CarouselPrep,
+  advanceCarouselPrep, needsCarouselPrep, newCarouselPrep, preparedFrom, prepSettled, prepStepMs,
+  CAROUSEL_PREP_GRACE_MS, CAROUSEL_PREP_LEAD_MS, type CarouselPrep,
 } from "./carousel-prep";
 import { alertInstagramVideoFallback, alertLinkedInDocumentFallback } from "./maintenance";
 
@@ -337,7 +337,9 @@ export class LinkedInScheduler {
         // #16511 — carrossel com vídeo: o alarm acorda antes, para montar.
         let alarmAt = scheduledAtMs;
         if (needsCarouselPrep(payload.entry) && carouselCreds(payload)) {
-          if (!(await this.state.storage.get<CarouselPrep>("carousel_prep"))) {
+          // Uma montagem que desistiu recomeça no re-arm (`POST /rearm`).
+          const kept = await this.state.storage.get<CarouselPrep>("carousel_prep");
+          if (!kept || kept.gave_up) {
             await this.state.storage.put("carousel_prep", newCarouselPrep(scheduledAtMs));
           }
           alarmAt = Math.max(Date.now(), scheduledAtMs - CAROUSEL_PREP_LEAD_MS);
@@ -488,7 +490,7 @@ export class LinkedInScheduler {
         claimed,
         ...(claimToken !== null && { claim_token: claimToken }),
         ...(reelsContainer && { reels_container: reelsContainer }),
-        ...(prep?.ready && { carousel_container: prep.parent }),
+        ...(prep && { carousel_container: preparedFrom(prep) }),
         ...(armedEntry && { entry: armedEntry }),
       }), {
         status: 200,
@@ -627,8 +629,8 @@ export class LinkedInScheduler {
       return true;
     }
     const next = await advanceCarouselPrep(prep, payload.entry.carousel_media ?? [], payload.entry.text, creds);
-    if (next.last_error && next.attempts > prep.attempts) {
-      console.error(`[DO carousel-prep] ${payload.key} tentativa ${next.attempts} falhou: ${next.last_error}`);
+    if (next.last_error && (next.blocked || next.attempts > prep.attempts)) {
+      console.error(`[DO carousel-prep] ${payload.key} ${next.blocked ? "espera" : `tentativa ${next.attempts} falhou`}: ${next.last_error}`);
     }
     // `/cancel` ou `/arm` com outro conteúdo podem ter entrado durante os
     // fetches: o alarm e o estado já são deles, este passo não grava nada.
@@ -636,7 +638,7 @@ export class LinkedInScheduler {
       const current = await this.state.storage.get<CarouselPrep>("carousel_prep");
       if (current?.token !== prep.token) return;
       await this.state.storage.put("carousel_prep", next);
-      await this.state.storage.setAlarm(prepSettled(next) ? Math.max(Date.now(), next.fire_at) : Date.now() + CAROUSEL_PREP_STEP_MS);
+      await this.state.storage.setAlarm(prepSettled(next) ? Math.max(Date.now(), next.fire_at) : Date.now() + prepStepMs(next, Date.now()));
     });
     return true;
   }
@@ -694,7 +696,7 @@ export class LinkedInScheduler {
       instagramVjpixel,
       threads,
       linkedin,
-      ...(prep?.ready && { carouselContainer: prep.parent }),
+      carouselContainer: preparedFrom(prep),
     });
 
     await recordDispatch(this.env.LINKEDIN_QUEUE, key, entry, outcome);

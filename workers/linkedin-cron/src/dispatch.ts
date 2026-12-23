@@ -81,7 +81,14 @@ export interface FireConfig {
   carouselDeadlineMs?: number;
   /** #16511 — container pai do carrossel com vídeo, montado antes do horário
    * (`carousel-prep.ts`). Ausente = o disparo monta tudo na hora. */
-  carouselContainer?: string;
+  carouselContainer?: PreparedCarousel;
+}
+
+/** #16511 — `ready`: já foi visto FINISHED. `note`: o que travou a montagem. */
+export interface PreparedCarousel {
+  id?: string;
+  ready?: boolean;
+  note?: string;
 }
 
 export type DispatchMetadata = {
@@ -983,7 +990,7 @@ async function fireInstagram(
   reelsPollIntervalMs?: number,
   reelsPollDeadlineMs?: number,
   carouselDeadlineMs?: number,
-  carouselContainer?: string,
+  carouselContainer?: PreparedCarousel,
 ): Promise<FireOutcome> {
   if (entry.media_type === "REELS") {
     return fireInstagramReels(
@@ -1727,7 +1734,7 @@ async function containerWasPublished(base: string, containerId: string, accessTo
 }
 
 /** `status_code` do container, ou `null` quando a consulta não respondeu (≠ "não publicado"). */
-export async function readContainerStatus(base: string, containerId: string, accessToken: string): Promise<string | null> {
+async function readContainerStatus(base: string, containerId: string, accessToken: string): Promise<string | null> {
   try {
     const res = await fetch(`${base}/${containerId}?fields=status_code`, {
       headers: { Authorization: `Bearer ${accessToken}` },
@@ -2172,6 +2179,8 @@ const CONTAINER_NOT_PUBLISHED = new Set(["FINISHED", "ERROR", "EXPIRED"]);
 
 /** #16273 — fatia do teto do carrossel reservada aos vídeos; o resto fica para os slides parados. */
 export const CAROUSEL_VIDEO_BUDGET_SHARE = 0.65;
+/** #16511 — espera entre consultas do container pai que chegou ao disparo sem estar pronto. */
+const PREPARED_POLL_INTERVAL_MS = 10_000;
 
 /**
  * #16273 — carrossel do Instagram com vídeo. Usa o mesmo fluxo de
@@ -2196,25 +2205,51 @@ async function fireInstagramMediaCarousel(
   creds: InstagramCreds,
   firstComment?: string,
   deadlineMs: number = CAROUSEL_PREPUBLISH_DEADLINE_MS,
-  prepared?: string,
+  prepared?: PreparedCarousel,
 ): Promise<FireOutcome> {
   const total = carouselBudget(deadlineMs);
   const videoBudget = carouselBudget(deadlineMs * CAROUSEL_VIDEO_BUDGET_SHARE);
-  // #16511 — container já montado: só publica. Vencido ou recusado pela Meta
-  // (ERROR/EXPIRED/IN_PROGRESS), monta de novo; sem resposta, tenta publicar.
+  // #16511 — container já montado: só publica (sem resposta de status, tenta
+  // publicar). Vencido ou recusado pela Meta (ERROR/EXPIRED), monta de novo.
   const base = `https://graph.facebook.com/${creds.apiVersion}`;
-  const ready = prepared ? await readContainerStatus(base, prepared, creds.accessToken) : null;
-  if (prepared && ready === "PUBLISHED") return { status: "fired", containerId: prepared };
-  const outcome = prepared && (ready === "FINISHED" || ready === null)
-    ? await publishInstagramContainer(base, creds, prepared, {
-        label: "Instagram carrossel: media_publish",
-        idSuffix: `(parent_id=${prepared}, montado antes)`,
-        definiteFailure: "dlq",
-        firstComment,
-        notReadyBudget: videoBudget,
-      })
-    : await fireInstagramCarousel(media, caption, creds, firstComment, videoBudget);
+  const parent = prepared?.id;
+  const parentStatus = parent ? await readContainerStatus(base, parent, creds.accessToken) : null;
+  if (parent && parentStatus === "PUBLISHED") {
+    console.warn(`[instagram-carousel] container ${parent} já estava PUBLISHED: tratado como disparado, sem republicar (#16511).${firstComment ? " O 1º comentário não sai: falta o id da mídia." : ""}`);
+    return { status: "fired", containerId: parent };
+  }
+  let outcome: FireOutcome;
+  if (!parent || parentStatus === "ERROR" || parentStatus === "EXPIRED") {
+    outcome = await fireInstagramCarousel(media, caption, creds, firstComment, videoBudget);
+  } else if (parentStatus === "IN_PROGRESS" && prepared.ready) {
+    // Já tinha ficado pronto: IN_PROGRESS agora é uma publicação em andamento
+    // (volta anterior que caiu depois do publish). Montar outro duplicaria o post.
+    return {
+      status: "send_unknown",
+      containerId: parent,
+      reason: `${SEND_UNKNOWN_PREFIX} container ${parent} pronto voltou a IN_PROGRESS: uma publicação anterior pode estar em andamento`,
+    };
+  } else {
+    const waited = parentStatus === "IN_PROGRESS"
+      ? await pollInstagramContainerStatus(base, parent, creds.accessToken, 20, PREPARED_POLL_INTERVAL_MS, videoBudget.left())
+      : { ok: true as const };
+    outcome = waited.ok
+      ? await publishInstagramContainer(base, creds, parent, {
+          label: "Instagram carrossel: media_publish",
+          idSuffix: `(parent_id=${parent}, montado antes)`,
+          definiteFailure: "dlq",
+          firstComment,
+          notReadyBudget: videoBudget,
+        })
+      : { status: "dlq", reason: `Instagram carrossel: container pai montado antes (id=${parent}) — ${waited.reason}` };
+    // Limite de chamadas: a Meta recusou sem publicar e o container vale 24 h.
+    // `failed` deixa o cron repetir o publish do MESMO container.
+    if (outcome.status === "dlq" && outcome.publishErrorCode !== undefined && GRAPH_RATE_LIMIT_CODES.has(outcome.publishErrorCode)) {
+      return { ...outcome, status: "failed" };
+    }
+  }
   if (outcome.status !== "dlq") return outcome;
+  if (prepared?.note) outcome = { ...outcome, reason: `${outcome.reason} | montagem antecipada: ${prepared.note}` };
   if (outcome.containerId) {
     // O publish foi chamado: só segue com prova de que o post não saiu.
     const status = await readContainerStatus(base, outcome.containerId, creds.accessToken);
