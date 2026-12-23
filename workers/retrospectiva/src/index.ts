@@ -144,7 +144,8 @@ export interface Env {
   ALLOWLIST?: KVNamespace;
   /** Rate-limit do gate por IP. Opcional — ausência nunca bloqueia a request,
    *  só desliga o rate-limit (fail-open no MECANISMO de defesa, nunca no
-   *  conteúdo servido — os gates continuam fail-closed). */
+   *  conteúdo servido — os gates continuam fail-closed). Exceção (#16373):
+   *  no `?email=` dos gates de APOIO, erro do KV presente responde 429. */
   RATE_LIMIT?: KVNamespace;
   KIT_API_KEY?: string;
   /** #14576: `"true"` mantém o `?email=` antigo aceito nos gates de APOIO
