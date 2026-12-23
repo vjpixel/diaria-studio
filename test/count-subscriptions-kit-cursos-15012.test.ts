@@ -159,7 +159,7 @@ describe("#15012 fetchKitCursosForms (fail-soft, sem rede)", () => {
     assert.match(skipped, /\[skipped\] KIT_CURSOS_API_KEY/);
     const ok = formatKitCursosSection({
       status: "ok",
-      forms: [{ account: "kit-cursos", form_id: 10285964, label: "Aula", ...aggregateFormSubscribers([{ referrer: `${AULA}?utm_source=instagram&utm_medium=nextags&utm_campaign=aula-delegueclaude` }]) }],
+      forms: [{ account: "kit-cursos", form_id: 10285964, label: "Aula", turma: null, porTurma: {}, ...aggregateFormSubscribers([{ referrer: `${AULA}?utm_source=instagram&utm_medium=nextags&utm_campaign=aula-delegueclaude` }]) }],
     });
     assert.match(ok, /form 10285964 — Aula \(1 inscritos\)/);
     assert.match(ok, /source\/medium\/campaign/);

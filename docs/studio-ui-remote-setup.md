@@ -9,7 +9,7 @@ Duas peças, cada uma numa camada diferente:
 1. **Cloudflare Tunnel** (`cloudflared`) — conexão de saída da máquina do editor pra borda Cloudflare. Não expõe nenhuma porta na rede local/roteador; o hostname público só existe enquanto o `cloudflared` está rodando e conectado.
 2. **Cloudflare Access** — proxy de autenticação **na borda**, configurado no painel Cloudflare (Zero Trust), na frente do hostname. Exige OTP por e-mail (ou IdP) de um allowlist antes de deixar QUALQUER requisição chegar no tunnel.
 
-**Access não é implementado em código.** Não há autenticação própria no `studio-server.ts` — isso duplicaria o que o Access já resolve na borda, com mais superfície de bug (senha/token pra vazar, sessão pra gerenciar) e zero ganho. O `studio-server` continua sem noção nenhuma de "quem está logado" — ele só serve loopback, ponto.
+**O login é do Access, não do código.** Não há senha nem sessão própria no `studio-server.ts`. O servidor só confere de onde vem cada pedido (seção abaixo) e, quando configurado, que o JWT do Access é válido.
 
 ---
 
@@ -56,12 +56,14 @@ Requer `loginctl enable-linger $USER` já feito (ver Pré-requisitos) — senão
 
 ### 3. Rodar o script de setup do tunnel
 
+**Antes, crie a Access Application do passo 4** (ela não depende do DNS existir). O script só roteia o DNS com `--access-confirmed`.
+
 O `.ps1` do Windows (`scripts/studio/setup-remote-tunnel.ps1`) foi removido no #5115 (cutover final) — nenhuma tarefa `Diaria-*` roda mais no Windows. Ele seguia o mesmo roteiro conceitual de 6 passos do script Linux abaixo (instalar → login → criar tunnel → gerar config → DNS → armar o processo de longa duração via task no Task Scheduler).
 
 **Linux:**
 ```bash
 ./scripts/studio/setup-remote-tunnel-linux.sh --hostname studio.diar.ia.br --dry-run   # ver o plano
-./scripts/studio/setup-remote-tunnel-linux.sh --hostname studio.diar.ia.br             # executar
+./scripts/studio/setup-remote-tunnel-linux.sh --hostname studio.diar.ia.br --access-confirmed   # executar
 systemctl --user start diaria-studio-tunnel.service                                    # iniciar agora
 ```
 
@@ -105,6 +107,33 @@ O script faz uma requisição **sem nenhum cookie/header de autenticação** con
 - `0` — protegido corretamente (Access está bloqueando).
 - `1` — **VAZAMENTO**: o conteúdo real respondeu sem autenticação. Revisar a policy do Access no painel imediatamente.
 - `2` — resposta ambígua ou erro de rede — tratado como falha por segurança (não confirma proteção).
+
+---
+
+## Quem o servidor aceita (`request-guard.ts`, #16367)
+
+| Caminho de acesso | `Host` que chega | Precisa liberar? |
+|---|---|---|
+| Navegador ou script na própria máquina (inclui o alarme de liveness) | `127.0.0.1:4174`, `localhost:4174`, `[::1]` | não (qualquer porta) |
+| Encaminhamento SSH (`ssh -L 8080:127.0.0.1:4174 <máquina>`) | `localhost:8080` | não |
+| Tunnel (celular, outra máquina) | `studio.diar.ia.br` | não |
+| Outro hostname público | o hostname | `STUDIO_REMOTE_URL` |
+| Proxy seu (ex.: `tailscale serve`, nome `*.ts.net`) | o nome do proxy | `STUDIO_ALLOWED_HOSTS` |
+
+O server escuta só em loopback, então LAN e IP do Tailscale não chegam nele direto. Outro `Host` recebe **403** com a instrução de como liberar. As variáveis vão no `.env` do checkout que roda o Studio e valem depois de `systemctl --user restart diaria-studio-server.service`.
+
+Escrita (PUT/POST) vinda de navegador precisa ser da mesma origem e levar o header `X-Studio-Request: 1` (o front usa `public/studio-fetch.js`). Script sem `Origin` não precisa de nada.
+
+### Validar o JWT do Access
+
+Desligado enquanto as duas variáveis faltarem (o server avisa no log na primeira requisição do host público). Para ligar:
+
+```bash
+STUDIO_ACCESS_TEAM_DOMAIN=<time>.cloudflareaccess.com   # Zero Trust -> Settings
+STUDIO_ACCESS_AUD=<AUD tag>                             # Access -> Applications -> a do Studio -> Overview
+```
+
+Vale para `studio.diar.ia.br` e o host de `STUDIO_REMOTE_URL`; loopback nunca exige. Se a renovação das chaves do Access falhar, a última chave obtida vale por até 24h (com aviso no log); depois disso, ou sem nenhuma chave, o host público é recusado. Com só uma das duas, o host público é recusado. Depois de reiniciar, abra o Studio pelo celular: se der 403, o motivo vem na resposta; para voltar atrás, apague as duas linhas e reinicie.
 
 ---
 

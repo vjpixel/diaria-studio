@@ -20,7 +20,7 @@ Simplesmente mande um e-mail (ou encaminhe um artigo/newsletter) de `vjpixel@gma
 
 ### Setup
 
-1. Confirmar que o token OAuth Google está válido: `npx tsx scripts/check-google-token.ts` (exit 0 = ok). Ausente ou expirado → `npx tsx scripts/oauth-setup.ts`, autorizando com `vjpixel@gmail.com`.
+1. Confirmar que o token OAuth Google está válido: `npx tsx scripts/check-google-token.ts` (exit 0 = ok). Ausente ou expirado → `npx tsx scripts/oauth-setup.ts`, autorizando com `vjpixel@gmail.com`. O script confere a conta autorizada contra `platform.config.json > inbox.editor_personal_email` e não grava o token de outra (#16381). Por túnel SSH: `ssh -L 8765:localhost:8765` (o callback escuta só em 127.0.0.1).
 2. Confirmar `platform.config.json > inbox.enabled: true`. `gmailQuery` pode ficar omitido (usa o default `in:sent {to:diariaeditor@gmail.com to:diaria.editor@gmail.com}`) ou setado explicitamente.
 3. Nada a configurar em `diariaeditor@gmail.com` — a conta nem precisa ter forwarding, filtro ou label.
 
@@ -86,7 +86,7 @@ Esta seção fica só como referência histórica, para o cenário (fora de esco
 
 O drain lê a conta autorizada no OAuth (`data/.credentials.json`), que é uma por vez — e o mesmo token serve o Drive sync. Trocar a conta afeta os dois.
 
-1. Rodar `npx tsx scripts/oauth-setup.ts` autorizando com `diariaeditor@gmail.com`.
+1. Ajuste `platform.config.json > inbox.editor_personal_email` para `diariaeditor@gmail.com` (sem isso o setup recusa a conta, #16381; o campo também define o destinatário dos alertas do watchdog) e rode `npx tsx scripts/oauth-setup.ts` autorizando com ela.
 2. Ajuste `platform.config.json`:
    ```json
    "inbox": {

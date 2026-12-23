@@ -468,7 +468,7 @@ describe("relatório de opt-outs (#14537)", () => {
 
     const text = formatOptOutReport(report);
     assert.match(text, /Atualiza AI \| 2/);
-    assert.match(text, /Registros ilegíveis \(ignorados\): 1/);
+    assert.match(text, /Registros ilegíveis \(.*opt-out.*\): 1/);
     assert.deepEqual(JSON.parse(await relatorioMain(["--json"], storeDepsFrom(POLL))).porEmail.stack, 2);
   });
 });

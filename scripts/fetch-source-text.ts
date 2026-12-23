@@ -9,9 +9,9 @@
  *   npx tsx scripts/fetch-source-text.ts <url> [--out arquivo.txt]
  *   (sem --out: imprime o texto no stdout)
  *
- * Segurança: só http(s); bloqueia localhost/loopback/IP privado/link-local na
- * URL inicial e em CADA redirect (redirect manual, máx. 5). Não resolve DNS
- * (rebinding fora de escopo). O texto baixado é DADO NÃO CONFIÁVEL.
+ * Segurança: a busca passa por `lib/safe-fetch.ts` (só http(s), recusa de
+ * endereço interno em cada salto e pelo IP resolvido, redirect máx. 5, corpo
+ * com teto). O texto baixado é DADO NÃO CONFIÁVEL.
  *
  * Exit codes:
  *   0 — texto extraído (e gravado, se --out)
@@ -24,10 +24,22 @@ import { dirname } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { assessPaywallPreview, type PaywallPreviewResult } from "./lib/diaria/paywall-preview.ts";
+import {
+  safeFetch,
+  readBytesCapped,
+  validateUrl,
+  isForbiddenHost,
+  ForbiddenUrlError,
+  RedirectLimitError,
+  MAX_HTML_BYTES,
+} from "./lib/safe-fetch.ts";
+import { replaceTags, stripComments, stripElements, stripTags } from "./lib/html-linear.ts";
+
+export { validateUrl, isForbiddenHost };
 
 export const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
-export const MAX_BODY_BYTES = 2 * 1024 * 1024;
+export const MAX_BODY_BYTES = MAX_HTML_BYTES;
 export const MAX_TEXT_CHARS = 2 * 1024 * 1024;
 export const MAX_REDIRECTS = 5;
 const BLOCKED_STATUSES = new Set([401, 403, 429, 451]);
@@ -49,7 +61,7 @@ function safeCodePoint(n: number): string {
  */
 function numberOrderedLists(html: string): string {
   const counters: number[] = [];
-  return html.replace(/<(\/?)(ol|li)\b([^>]*)>/gi, (m, close: string, tag: string, attrs: string) => {
+  return replaceTags(html, ["ol", "li"], (m, close, tag, attrs) => {
     if (tag.toLowerCase() === "ol") {
       if (close) counters.pop();
       else {
@@ -70,11 +82,11 @@ function numberOrderedLists(html: string): string {
 
 /** HTML -> texto do corpo: remove script/style/nav/footer/aside/comentários/tags, decodifica entidades, normaliza espaços. */
 export function htmlToText(html: string): string {
-  let s = numberOrderedLists(html).replace(/<!--[\s\S]*?-->/g, " ");
-  s = s.replace(/<(script|style|noscript|svg|template|nav|footer|aside|form)\b[\s\S]*?<\/\1\s*>/gi, " ");
+  let s = stripComments(numberOrderedLists(html), " ");
+  s = stripElements(s, ["script", "style", "noscript", "svg", "template", "nav", "footer", "aside", "form"], " ");
   s = s.replace(/\r?\n/g, " ");
   s = s.replace(/<\/(p|div|li|h[1-6]|tr|section|article|blockquote)\s*>|<br\s*\/?>/gi, "\n");
-  s = s.replace(/<[^>]+>/g, " ");
+  s = stripTags(s, " ");
   s = s.replace(/&#(\d+);/g, (_, n) => safeCodePoint(Number(n)));
   s = s.replace(/&#x([0-9a-f]+);/gi, (_, n) => safeCodePoint(parseInt(n, 16)));
   s = s.replace(/&([a-z]+);/gi, (m, n) => ENTITIES[n.toLowerCase()] ?? m);
@@ -83,42 +95,6 @@ export function htmlToText(html: string): string {
     .map((l) => l.replace(/[ \t ]+/g, " ").trim())
     .filter(Boolean)
     .join("\n");
-}
-
-/** true se o host é localhost, loopback, privado, link-local ou não-roteável. */
-export function isForbiddenHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (h === "localhost" || h.endsWith(".localhost") || h === "0.0.0.0") return true;
-  const m = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (m) {
-    const [a, b] = [Number(m[1]), Number(m[2])];
-    return (
-      a === 127 || a === 10 || a === 0 ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 169 && b === 254)
-    );
-  }
-  if (h.includes(":")) {
-    if (h === "::1" || h === "::") return true;
-    if (/^f[cd]/.test(h) || /^fe[89ab]/.test(h)) return true;
-    const v4 = h.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (v4) return isForbiddenHost(v4[1]);
-  }
-  return false;
-}
-
-/** Retorna mensagem de erro se a URL não pode ser buscada; null se ok. */
-export function validateUrl(url: string): string | null {
-  let u: URL;
-  try {
-    u = new URL(url);
-  } catch {
-    return "URL inválida";
-  }
-  if (u.protocol !== "http:" && u.protocol !== "https:") return `esquema não permitido: ${u.protocol}`;
-  if (isForbiddenHost(u.hostname)) return `host proibido (loopback/privado/link-local): ${u.hostname}`;
-  return null;
 }
 
 export type FetchTextResult =
@@ -151,31 +127,16 @@ export async function fetchSourceText(
   fetchImpl: typeof fetch = fetch,
 ): Promise<FetchTextResult> {
   try {
-    let current = url;
-    let res: Response | undefined;
-    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const bad = validateUrl(current);
-      if (bad) return { ok: false, kind: "error", message: bad };
-      res = await fetchImpl(current, {
+    const res = await safeFetch(
+      url,
+      {
         headers: {
           "User-Agent": BROWSER_UA,
           Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
         },
-        redirect: "manual",
-        signal: AbortSignal.timeout(20000),
-      });
-      if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
-        // #9991: todo caminho que não lê o corpo o cancela. Sem `process.exit`
-        // no CLI, um corpo pendente (PDF de vários MB) segura o socket e a
-        // saída até o timeout de 20s.
-        await res.body?.cancel().catch(() => {});
-        if (hop === MAX_REDIRECTS) return { ok: false, kind: "error", message: "redirects demais" };
-        current = new URL(res.headers.get("location")!, current).toString();
-        continue;
-      }
-      break;
-    }
-    if (!res) return { ok: false, kind: "error", message: "sem resposta" };
+      },
+      { fetchImpl, maxRedirects: MAX_REDIRECTS, hopTimeoutMs: 20000 },
+    );
     const ct = res.headers.get("content-type") ?? "";
     const early: FetchTextResult | null = BLOCKED_STATUSES.has(res.status)
       ? { ok: false, kind: "blocked", status: res.status, message: blockedMessage(res.status) }
@@ -188,9 +149,11 @@ export async function fetchSourceText(
       await res.body?.cancel().catch(() => {});
       return early;
     }
-    const buf = new Uint8Array(await res.arrayBuffer());
-    let truncated = buf.length > MAX_BODY_BYTES;
-    const slice = truncated ? buf.subarray(0, MAX_BODY_BYTES) : buf;
+    // #9991: todo caminho que não lê o corpo o cancela (acima); quem passa do
+    // teto tem o resto do stream cancelado pela leitura (#16380).
+    const read = await readBytesCapped(res, MAX_BODY_BYTES);
+    const slice = read.bytes;
+    let truncated = read.truncated;
     let body: string;
     try {
       body = new TextDecoder(charsetOf(ct)).decode(slice);
@@ -207,6 +170,9 @@ export async function fetchSourceText(
     const paywall = assessPaywallPreview(isMarkup ? body : "", text);
     return { ok: true, status: res.status, text, bytes: Buffer.byteLength(text, "utf8"), truncated, paywall };
   } catch (e) {
+    if (e instanceof ForbiddenUrlError || e instanceof RedirectLimitError) {
+      return { ok: false, kind: "error", message: e.message };
+    }
     return { ok: false, kind: "error", message: `erro: ${(e as Error).message}` };
   }
 }

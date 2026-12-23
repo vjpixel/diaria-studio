@@ -123,6 +123,7 @@
  */
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -224,45 +225,61 @@ export function brevoDiariaPublishedPath(editionDir: string): string {
   return resolve(editionDir, "_internal", "brevo-diaria-published.json");
 }
 
+export class BrevoDiariaStateUnreadableError extends Error {
+  constructor(path: string, reason: string) {
+    super(
+      `${path} existe mas ${reason}. Não dá para saber se a campanha Brevo desta edição já foi criada ou ` +
+        "agendada, então nada é feito. Confira o painel da Brevo (Campaigns) e corrija o arquivo (ou restaure " +
+        "pelo Drive) antes de rodar de novo; só apague se não houver campanha desta edição.",
+    );
+    this.name = "BrevoDiariaStateUnreadableError";
+  }
+}
+
 /**
- * Lê `_internal/brevo-diaria-published.json`. Tolerante (#5677, mesmo
- * padrão de `readApoiadoresState` em `monthly-apoiadores-state.ts`):
- * ausente/corrompido/shape inesperado → `null` ("nenhuma campanha criada
- * ainda pra esta edição"), nunca lança — um estado ilegível não deveria
- * travar o publisher, só reabrir a janela de criar uma campanha nova (o
- * pior caso é o mesmo de antes do #5677 existir).
+ * Lê `_internal/brevo-diaria-published.json`. `null` só quando o arquivo não
+ * existe ("nenhuma campanha criada ainda pra esta edição"). Ilegível, JSON
+ * quebrado ou fora do formato LANÇA `BrevoDiariaStateUnreadableError`
+ * (#16446, mesma regra de `readApoiadoresState`): tratá-lo como ausente
+ * liberaria uma 2ª campanha da mesma edição. Quem só informa captura e avisa.
  */
 export function readBrevoDiariaPublished(editionDir: string): BrevoDiariaPublished | null {
   const path = brevoDiariaPublishedPath(editionDir);
-  if (!existsSync(path)) return null;
+  let parsed: Partial<BrevoDiariaPublished>;
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<BrevoDiariaPublished>;
-    if (typeof parsed.campaign_id !== "number") return null;
-    if (parsed.status !== "draft" && parsed.status !== "test_sent" && parsed.status !== "scheduled") return null;
-    return {
-      campaign_id: parsed.campaign_id,
-      subject: typeof parsed.subject === "string" ? parsed.subject : "",
-      preview_text: typeof parsed.preview_text === "string" ? parsed.preview_text : "",
-      status: parsed.status,
-      list_id: typeof parsed.list_id === "number" ? parsed.list_id : 0,
-      test_email: typeof parsed.test_email === "string" ? parsed.test_email : undefined,
-      test_sent_at: typeof parsed.test_sent_at === "string" ? parsed.test_sent_at : undefined,
-      scheduled_at: typeof parsed.scheduled_at === "string" ? parsed.scheduled_at : undefined,
-      created_at: typeof parsed.created_at === "string" ? parsed.created_at : "",
-      ...(typeof parsed.terca_list_id === "number" ? { terca_list_id: parsed.terca_list_id } : {}),
-      ...(typeof parsed.terca_campaign_id === "number" ? { terca_campaign_id: parsed.terca_campaign_id } : {}),
-      ...(typeof parsed.terca_scheduled_at === "string" ? { terca_scheduled_at: parsed.terca_scheduled_at } : {}),
-    };
-  } catch {
-    return null;
+    parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<BrevoDiariaPublished>;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new BrevoDiariaStateUnreadableError(path, `não pôde ser lido/parseado como JSON (${(e as Error).message})`);
   }
+  if (typeof parsed?.campaign_id !== "number") {
+    throw new BrevoDiariaStateUnreadableError(path, "tem shape inesperado (campaign_id ausente ou não numérico)");
+  }
+  if (parsed.status !== "draft" && parsed.status !== "test_sent" && parsed.status !== "scheduled") {
+    throw new BrevoDiariaStateUnreadableError(path, `tem status inválido ("${String(parsed.status)}")`);
+  }
+  return {
+    campaign_id: parsed.campaign_id,
+    subject: typeof parsed.subject === "string" ? parsed.subject : "",
+    preview_text: typeof parsed.preview_text === "string" ? parsed.preview_text : "",
+    status: parsed.status,
+    list_id: typeof parsed.list_id === "number" ? parsed.list_id : 0,
+    test_email: typeof parsed.test_email === "string" ? parsed.test_email : undefined,
+    test_sent_at: typeof parsed.test_sent_at === "string" ? parsed.test_sent_at : undefined,
+    scheduled_at: typeof parsed.scheduled_at === "string" ? parsed.scheduled_at : undefined,
+    created_at: typeof parsed.created_at === "string" ? parsed.created_at : "",
+    ...(typeof parsed.terca_list_id === "number" ? { terca_list_id: parsed.terca_list_id } : {}),
+    ...(typeof parsed.terca_campaign_id === "number" ? { terca_campaign_id: parsed.terca_campaign_id } : {}),
+    ...(typeof parsed.terca_scheduled_at === "string" ? { terca_scheduled_at: parsed.terca_scheduled_at } : {}),
+  };
 }
 
 /** Escreve o state file (`_internal/` criado se faltar). */
 export function writeBrevoDiariaPublished(editionDir: string, state: BrevoDiariaPublished): void {
   const internalDir = resolve(editionDir, "_internal");
   mkdirSync(internalDir, { recursive: true });
-  writeFileSync(brevoDiariaPublishedPath(editionDir), JSON.stringify(state, null, 2) + "\n");
+  // #16446: atômico, para uma queda no meio não deixar o state ilegível.
+  writeFileAtomic(brevoDiariaPublishedPath(editionDir), JSON.stringify(state, null, 2) + "\n");
 }
 
 export type CreateCampaignDecision = { action: "create" } | { action: "reuse"; campaignId: number };
@@ -945,6 +962,8 @@ export async function main(rootDirOverride?: string): Promise<void> {
   }
 
   const editionDir = resolveEditionDirArgOrExit(editionDirArg, { root: rootDir }); // #9427
+  // #16446: state ilegível para aqui, antes de qualquer escrita na Brevo.
+  if (!dryRun) readBrevoDiariaPublished(editionDir);
 
   // #11226 — regime semanal: só a edição de segunda sai pela Brevo. Checado
   // ANTES de renderizar, pra o dry-run já mostrar a recusa. `--fora-da-segunda`

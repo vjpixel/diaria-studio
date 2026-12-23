@@ -470,7 +470,7 @@ async function handleHotmartVendas(request: Request, env: Env, reqUrl: URL): Pro
 /**
  * Quiz "Qual seu nível no uso de chatbots de IA?": `POST /quiz/nivel-ia/resultado` grava
  * um resultado (nível, acertos, total, rodada, sessão aleatória e a marca de
- * teste do editor), sem nenhum dado pessoal, com a data e a hora do servidor.
+ * teste do editor, origem e id da visita), sem nome nem e-mail, com a data e a hora do servidor.
  * Público e sem autenticação, como um formulário: o corpo é pequeno e
  * validado por allowlist. Desde o #14826 exige `Origin` do apex e
  * `Content-Type: application/json` (403/415), recusa pelo `Content-Length`

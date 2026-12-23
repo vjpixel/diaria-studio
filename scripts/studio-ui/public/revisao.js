@@ -13,6 +13,7 @@
 // demanda (botões), lendo sempre o que está SALVO no disco — não o
 // conteúdo ainda-não-salvo do textarea (documentado no hint da UI).
 
+import { studioFetch } from "./studio-fetch.js";
 import {
   shouldConfirmDivergenceGuard,
   DIVERGENCE_CONFIRM_MESSAGE,
@@ -218,7 +219,7 @@ function fmtTime(iso) {
 }
 
 async function fetchJson(url, opts) {
-  const res = await fetch(url, opts);
+  const res = await studioFetch(url, opts);
   let body = null;
   try { body = await res.json(); } catch { /* corpo não-JSON — ok pra alguns erros */ }
   return { ok: res.ok, status: res.status, body };
@@ -528,10 +529,18 @@ async function saveCurrent() {
   }
 }
 
+/** Parágrafo `.hint` com texto vindo do servidor: nunca como HTML (#16368). */
+function appendHint(container, text) {
+  const p = document.createElement("p");
+  p.className = "hint";
+  p.textContent = text;
+  container.appendChild(p);
+}
+
 function renderDiff(diffBody) {
   el.diffView.innerHTML = "";
   if (!diffBody || !diffBody.ok) {
-    el.diffView.innerHTML = `<p class="hint">Erro ao computar diff: ${(diffBody && diffBody.error) || "falha desconhecida"}</p>`;
+    appendHint(el.diffView, `Erro ao computar diff: ${(diffBody && diffBody.error) || "falha desconhecida"}`);
     return;
   }
   if (diffBody.isEmpty) {
@@ -570,7 +579,7 @@ function renderLints(report) {
     return;
   }
   if (report.note) {
-    el.lintResults.innerHTML = `<p class="hint">${report.note}</p>`;
+    appendHint(el.lintResults, report.note);
     return;
   }
   if (!report.checks || report.checks.length === 0) {
@@ -646,7 +655,7 @@ function showPreviewError(err) {
   el.previewFrame.removeAttribute("src");
   el.previewFrame.srcdoc =
     '<p style="font-family:sans-serif;padding:1rem;color:#c0392b">Erro ao carregar preview: ' +
-    String((err && err.message) || err) +
+    escapeHtml(String((err && err.message) || err)) +
     "</p>";
 }
 

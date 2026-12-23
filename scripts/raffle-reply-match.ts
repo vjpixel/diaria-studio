@@ -23,7 +23,10 @@
  * Uso:
  *   npx tsx scripts/raffle-reply-match.ts --edition AAMMDD --reply-file corpo.txt \
  *     [--edition-dir DIR] [--error-file erro.json] [--jsonl data/intentional-errors.jsonl] \
- *     [--allocate --email X [--nickname N] [--registry data/raffle-numbers.json]]
+ *     [--allocate --in {passada.json} --thread-id ID [--nickname-file F] [--registry data/raffle-numbers.json]]
+ *
+ * O e-mail do leitor sai da passada pelo `--thread-id` e o apelido de um
+ * arquivo (#16423): campo que vem de fora não entra na linha de comando.
  *
  * Exit codes:
  *   0  veredito emitido (acertou ou não)
@@ -34,6 +37,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { readCapturedSender } from "./lib/captured-reply-lookup.ts";
 import { loadIntentionalErrors, type IntentionalError } from "./lib/intentional-errors.ts";
 import {
   allocateRaffleNumber,
@@ -154,6 +158,11 @@ export function loadRaffleRegistryStrict(path: string): RaffleEntry[] {
   return parseRaffleRegistry(raw);
 }
 
+/** Primeira linha não vazia do arquivo de apelido; vazio = sem apelido. */
+function readNickname(path: string): string | undefined {
+  return readFileSync(path, "utf8").split(/\r?\n/).map((l) => l.trim()).find(Boolean);
+}
+
 function readJsonObject(path: string): IntentionalErrorForMatch {
   const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -164,19 +173,30 @@ function readJsonObject(path: string): IntentionalErrorForMatch {
 
 const USAGE =
   "Uso: raffle-reply-match.ts --edition AAMMDD --reply-file F [--edition-dir DIR] [--error-file F] " +
-  "[--jsonl data/intentional-errors.jsonl] [--allocate --email X [--nickname N] [--registry data/raffle-numbers.json]]";
+  "[--jsonl data/intentional-errors.jsonl] [--allocate --in PASSADA --thread-id ID [--nickname-file F] [--registry data/raffle-numbers.json]]";
 
 function main(): void {
   const { values, flags } = parseArgs(process.argv.slice(2));
   const edition = values.edition ?? "";
   const replyFile = values["reply-file"];
   const allocate = flags.has("allocate");
-  if (!/^\d{6}$/.test(edition) || !replyFile || (allocate && !values.email)) {
+  const inArg = values.in;
+  const threadId = values["thread-id"];
+  if (
+    !/^\d{6}$/.test(edition) ||
+    !replyFile ||
+    (allocate && (!inArg || !threadId)) ||
+    // #16423: flags antigas recusadas em vez de ignoradas em silêncio.
+    "email" in values ||
+    "nickname" in values
+  ) {
     console.error(USAGE);
     process.exit(2);
   }
 
   let replyBody: string;
+  let email = "";
+  let nickname: string | undefined;
   let errorFile: IntentionalErrorForMatch | null = null;
   let localJson: IntentionalErrorForMatch | null = null;
   const registryPath = values.registry ?? "data/raffle-numbers.json";
@@ -184,6 +204,11 @@ function main(): void {
   try {
     if (allocate) registryEntries = loadRaffleRegistryStrict(registryPath);
     replyBody = readFileSync(replyFile, "utf8");
+    if (allocate) {
+      email = readCapturedSender(inArg!, threadId!).email;
+      const nicknameFile = values["nickname-file"];
+      if (nicknameFile) nickname = readNickname(nicknameFile);
+    }
     if (values["error-file"]) errorFile = readJsonObject(values["error-file"]);
     if (values["edition-dir"]) {
       const p = join(values["edition-dir"], "_internal", "intentional-error.json");
@@ -200,7 +225,7 @@ function main(): void {
     edition,
     replyBody,
     resolved,
-    allocate: allocate ? { email: values.email!, nickname: values.nickname, registry: registryEntries } : undefined,
+    allocate: allocate ? { email, nickname, registry: registryEntries } : undefined,
   });
 
   if (registry) {

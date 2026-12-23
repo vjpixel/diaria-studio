@@ -13,6 +13,7 @@
 // de propósito pra ser testável sem harness de DOM (mesmo padrão de
 // `revisao-guards.js`).
 
+import { studioFetch } from "./studio-fetch.js";
 import { computeConversion, fmtPercent, mediumBreakdownText, sortRows } from "./utms-sort.js";
 
 const el = {
@@ -219,7 +220,7 @@ async function editRow(id) {
   if (status === null) return;
 
   try {
-    const res = await fetch(`/api/utms/${encodeURIComponent(id)}`, {
+    const res = await studioFetch(`/api/utms/${encodeURIComponent(id)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ description, note, status: status.trim() }),

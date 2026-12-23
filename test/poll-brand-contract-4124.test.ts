@@ -102,6 +102,7 @@ import { fileURLToPath } from "node:url";
 import worker, { hmacSign } from "../workers/poll/src/index.ts";
 import { makeTrackedKv } from "./_helpers/make-tracked-kv.ts";
 import { makePollEnv } from "./_helpers/make-poll-env.ts";
+import { signSetName } from "../workers/poll/src/setname-sig.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const INDEX_TS = join(ROOT, "workers", "poll", "src", "index.ts");
@@ -172,7 +173,8 @@ function brandAwareHandlers(body: string): string[] {
   const re = /return\s+(handle\w+)\((.*)\);/g;
   for (let m = re.exec(body); m; m = re.exec(body)) {
     const [, handlerName, args] = m;
-    const hasBrandArg = /\bbEnv\b/.test(args) || /\bbrand\b/.test(args);
+    // #16370: `brandedEnv(env, "web")`/`brandedEnv(env, formBrand)` também contam.
+    const hasBrandArg = /\bbEnv\b/.test(args) || /\bbrand\b/.test(args) || /\bbrandedEnv\(/.test(args);
     if (hasBrandArg && !found.includes(handlerName)) found.push(handlerName);
   }
   return found;
@@ -205,6 +207,7 @@ const ROUTE_COVERAGE: RouteEntry[] = [
   { handler: "handleAdminCorrect", routeMarkers: [/\bhandleAdminCorrect\b/, /\/admin\/correct(\?|["'`])/] },
   { handler: "handleJogarIdentify", routeMarkers: [/\bhandleJogarIdentify\b/, /\/jogar\/identify(\?|["'`])/] },
   { handler: "handleConfirmMerge", routeMarkers: [/\bhandleConfirmMerge\b/, /\/confirm-merge(\?|["'`])/] },
+  { handler: "handleConfirmMergePage", routeMarkers: [/\bhandleConfirmMergePage\b/, /\/confirm-merge(\?|["'`])/] },
 ];
 
 /** Marker de brand de PREFIXO NÃO-VAZIO — nunca `diaria` sozinho (prefixo ""). */
@@ -476,13 +479,13 @@ describe("cobertura adicionada pelo #4124: GET /leaderboard/top1 com brand não-
   });
 });
 
-describe("cobertura adicionada pelo #4124: GET /set-name com brand não-default", () => {
+describe("cobertura adicionada pelo #4124: POST /set-name com brand não-default", () => {
   it("brand=clarice: grava nickname em score:{email} sob o prefixo clarice:, nunca na chave crua", async () => {
     const kv = makeTrackedKv({
       "clarice:score:ana@x.com": JSON.stringify({ total: 3, correct: 2 }),
     });
     const env = makePollEnv(kv);
-    const sig = await hmacSign(env.POLL_SECRET, "setname:ana@x.com");
+    const sig = await signSetName(env.POLL_SECRET, "clarice", "ana@x.com", "proven");
 
     const url = new URL("https://poll.test/set-name");
     url.searchParams.set("email", "ana@x.com");
@@ -490,7 +493,7 @@ describe("cobertura adicionada pelo #4124: GET /set-name com brand não-default"
     url.searchParams.set("sig", sig);
     url.searchParams.set("brand", "clarice");
 
-    const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await worker.fetch(new Request(url.toString(), { method: "POST" }), env, {} as ExecutionContext);
     assert.equal(res.status, 302); // #4418: sucesso navega pro leaderboard da marca
 
     const updated = JSON.parse((await kv.get("clarice:score:ana@x.com"))!);
@@ -506,7 +509,7 @@ describe("cobertura adicionada pelo #4124: GET /set-name com brand não-default"
       "nickname:leo": "leo-diaria@x.com",
     });
     const env = makePollEnv(kv);
-    const sig = await hmacSign(env.POLL_SECRET, "setname:leo@x.com");
+    const sig = await signSetName(env.POLL_SECRET, "web", "leo@x.com", "proven");
 
     const url = new URL("https://poll.test/set-name");
     url.searchParams.set("email", "leo@x.com");
@@ -514,7 +517,7 @@ describe("cobertura adicionada pelo #4124: GET /set-name com brand não-default"
     url.searchParams.set("sig", sig);
     url.searchParams.set("brand", "web");
 
-    const res = await worker.fetch(new Request(url.toString()), env, {} as ExecutionContext);
+    const res = await worker.fetch(new Request(url.toString(), { method: "POST" }), env, {} as ExecutionContext);
     assert.equal(res.status, 302, "dedup de nickname do brand diaria não deve vazar pro brand web"); // #4418: sucesso navega
 
     const updated = JSON.parse((await kv.get("web:score:leo@x.com"))!);

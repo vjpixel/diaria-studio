@@ -13,6 +13,10 @@ import worker, { type Env } from "../workers/cursos/src/index.ts";
 import { subscriberKvKey, sha256Hex } from "../scripts/lib/shared/subscriber-verify.ts";
 import { CURSOS_SESSION_COOKIE, issueSessionCookie, readSession } from "../workers/cursos/src/cookie.ts";
 import { CURSOS_FULL_HTML } from "../workers/cursos/src/courses-full.generated.ts";
+import { stripGtmLoader } from "../scripts/lib/shared/identity-request.ts";
+
+// #16371: resposta a `?email=` sai sem o GTM.
+const FULL_SEM_GTM = stripGtmLoader(CURSOS_FULL_HTML);
 import { emailVerifyCooldownKey } from "../workers/cursos/src/gate.ts";
 import { CURSOS_ALARM_COUNTER_KEYS } from "../scripts/lib/shared/cursos-alarm-counters.ts";
 import { makeTrackedKvNamespace } from "./_helpers/make-tracked-kv.ts";
@@ -87,7 +91,7 @@ describe("workers/cursos GET / (#4052)", () => {
       new Request(`https://cursos.diar.ia.br/?email=${encodeURIComponent(email)}`),
       env,
     );
-    assert.equal(await res.text(), CURSOS_FULL_HTML);
+    assert.equal(await res.text(), FULL_SEM_GTM);
     assert.match(getCookieHeader(res) ?? "", /HttpOnly/);
   });
 
@@ -501,7 +505,7 @@ describe("workers/cursos: gate no follow-up #4305", () => {
       new Request(`https://cursos.diar.ia.br/index.html?email=${encodeURIComponent(email)}`),
       env,
     );
-    assert.equal(await res.text(), CURSOS_FULL_HTML);
+    assert.equal(await res.text(), FULL_SEM_GTM);
     assert.match(getCookieHeader(res) ?? "", /HttpOnly/);
   });
 
@@ -1000,7 +1004,7 @@ describe("workers/cursos: cooldown do branch ?email= (#4390)", () => {
     map.delete(emailVerifyCooldownKey(emailHash));
 
     const third = await worker.fetch(req(), env);
-    assert.equal(await third.text(), CURSOS_FULL_HTML, "após o cooldown expirar, o branch ?email= deve desbloquear");
+    assert.equal(await third.text(), FULL_SEM_GTM, "após o cooldown expirar, o branch ?email= deve desbloquear");
     assert.match(getCookieHeader(third) ?? "", /HttpOnly/, "desbloqueio deve emitir cookie de sessão");
     assert.equal(getSubscriberGetCalls(), 2, "checkGateSubscriber deveria ter rodado de novo só após o cooldown expirar");
   });
@@ -1039,7 +1043,7 @@ describe("workers/cursos: cooldown do branch ?email= (#4390)", () => {
       new Request(`https://cursos.diar.ia.br/?email=${encodeURIComponent(email)}`),
       env,
     );
-    assert.equal(await res.text(), CURSOS_FULL_HTML);
+    assert.equal(await res.text(), FULL_SEM_GTM);
     assert.match(getCookieHeader(res) ?? "", /HttpOnly/);
   });
 });

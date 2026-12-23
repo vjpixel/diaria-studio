@@ -21,20 +21,20 @@
  * entre dois modelos PAGOS) passa direto — `detectsModelPromotionToLocal`
  * devolve `isPromotion: false` e o guard não interfere.
  *
- * ## Por que fail-open em `indeterminate`/`error`
+ * ## `indeterminate` passa, `error` recusa
  *
  * O detector de fabricação (`hermes/scripts/detect-tick-claim-fabrication.py`,
- * #7537) já documenta que `indeterminate` é um estado LEGÍTIMO e comum —
- * job pausado, 1º tick, nenhuma sessão pra correlacionar. Bloquear a
- * promoção nesses casos tornaria o guard num bloqueio permanente por falta
- * de dado, não uma checagem do alarme real. Só `fabrication_suspected`
- * (status explícito, positivo) bloqueia. `error` (detector não rodou —
- * `python3` ausente, JSON malformado, timeout) também não bloqueia, pelo
- * mesmo racional de "infra indisponível não é sinal de fabricação" que as
- * checagens do `watch-continuo-health.sh` já seguem (indeterminado ali
- * incrementa `FAILS`, nunca vira alarme). O escape hatch `--force-model-
- * promotion` no CLI cobre o caso em que o operador já investigou e decidiu
- * seguir mesmo com o alarme ativo (fail-closed não é fail-permanente).
+ * #7537) documenta que `indeterminate` é um estado LEGÍTIMO e comum — job
+ * pausado, 1º tick, nenhuma sessão pra correlacionar —, e
+ * `tick_failed_provider` é falha do provider, não fabricação: os dois passam.
+ * `error` (a checagem não produziu veredito: `python3` ausente, saída
+ * não-JSON, timeout) é repetido poucas vezes (rede transitória) e, se
+ * persistir, RECUSA a promoção (#16428). Recusar só deixa `config.yaml` como
+ * está, não para rodada nenhuma; `--force-model-promotion` segue como saída
+ * para quem já investigou.
+ *
+ * O detector sai com exit ≠ 0 nos vereditos que não são `ok` (2, 3, 4) com o
+ * JSON no stdout; por isso o stdout do erro do `execSync` também é lido.
  */
 import { execSync } from "node:child_process";
 
@@ -106,7 +106,12 @@ export function detectsModelPromotionToLocal(
   return { isPromotion, oldModel, newModel };
 }
 
-export type FabricationStatus = "ok" | "fabrication_suspected" | "indeterminate" | "error";
+export type FabricationStatus =
+  | "ok"
+  | "fabrication_suspected"
+  | "indeterminate"
+  | "tick_failed_provider"
+  | "error";
 
 export interface FabricationCheckResult {
   readonly status: FabricationStatus;
@@ -124,29 +129,44 @@ const defaultExec: ExecFn = (cmd) => execSync(cmd, { encoding: "utf8" });
  * Roda `cmd` (default: `python3 hermes/scripts/detect-tick-claim-
  * fabrication.py --json`, mas o caller decide o comando exato — ver
  * `CONTINUO_MODEL_PROMOTION_FABRICATION_CMD` em `write-hermes-config.ts`)
- * e interpreta o `status` do JSON de saída. Qualquer falha — comando não
- * encontrado, saída não-JSON, campo `status` ausente/desconhecido — vira
- * `status: "error"`, NUNCA `"ok"` nem `"fabrication_suspected"` por
- * default (fail-soft nunca finge um veredito que não foi computado).
+ * e interpreta o `status` do JSON de saída, inclusive quando o comando sai
+ * com exit ≠ 0 e o JSON veio no stdout. Qualquer falha sem veredito — comando
+ * não encontrado, saída não-JSON, `status` ausente/desconhecido — vira
+ * `status: "error"`.
  */
 export function checkFabricationAlarm(cmd: string, exec: ExecFn = defaultExec): FabricationCheckResult {
   let raw: string;
+  let execError: string | undefined;
   try {
     raw = exec(cmd);
   } catch (e) {
-    return { status: "error", raw: (e as Error).message };
+    execError = (e as Error).message;
+    raw = String((e as { stdout?: unknown }).stdout ?? "");
   }
   try {
     const parsed = JSON.parse(raw) as { status?: unknown };
     const status = parsed?.status;
-    if (status === "ok" || status === "fabrication_suspected" || status === "indeterminate") {
+    if (
+      status === "ok" ||
+      status === "fabrication_suspected" ||
+      status === "indeterminate" ||
+      status === "tick_failed_provider"
+    ) {
       return { status, raw };
     }
-    return { status: "error", raw };
   } catch {
-    return { status: "error", raw };
+    // saída não-JSON: cai no error abaixo
   }
+  return { status: "error", raw: execError ?? raw };
 }
+
+/** Tentativas e pausa entre elas quando a checagem sai `error` (#16428). */
+export const FABRICATION_CHECK_ATTEMPTS = 3;
+export const FABRICATION_CHECK_RETRY_MS = 2000;
+
+const defaultSleep = (ms: number): void => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
 
 export interface PromotionGuardVerdict {
   readonly allowed: boolean;
@@ -167,6 +187,7 @@ export function evaluateModelPromotionGuard(
   newContent: string,
   fabricationCheckCmd: string,
   exec?: ExecFn,
+  sleep: (ms: number) => void = defaultSleep,
 ): PromotionGuardVerdict {
   const detection = detectsModelPromotionToLocal(oldContent, newContent);
   if (!detection.isPromotion) {
@@ -176,7 +197,22 @@ export function evaluateModelPromotionGuard(
       detection,
     };
   }
-  const fabricationCheck = checkFabricationAlarm(fabricationCheckCmd, exec);
+  let fabricationCheck = checkFabricationAlarm(fabricationCheckCmd, exec);
+  for (let i = 1; i < FABRICATION_CHECK_ATTEMPTS && fabricationCheck.status === "error"; i++) {
+    sleep(FABRICATION_CHECK_RETRY_MS);
+    fabricationCheck = checkFabricationAlarm(fabricationCheckCmd, exec);
+  }
+  if (fabricationCheck.status === "error") {
+    return {
+      allowed: false,
+      reason:
+        `promoção de "${detection.newModel}" a model.default BLOQUEADA — a checagem de fabricação não ` +
+        `concluiu em ${FABRICATION_CHECK_ATTEMPTS} tentativas (${fabricationCheck.raw.slice(0, 200)}). Nada foi ` +
+        `escrito. Rode hermes/scripts/detect-tick-claim-fabrication.py --json, corrija a falha e tente de novo.`,
+      detection,
+      fabricationCheck,
+    };
+  }
   if (fabricationCheck.status === "fabrication_suspected") {
     return {
       allowed: false,

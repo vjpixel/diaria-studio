@@ -178,7 +178,7 @@ const ORIGEM = (() => {
   } catch (e) {}
   return Object.keys(o).length ? o : null;
 })();
-// Registro dos resultados no site (sem dado pessoal). ?teste=1 marca este
+// Registro dos resultados no site (sem nome nem e-mail; leva o código da visita, que liga à inscrição). ?teste=1 marca este
 // navegador como do editor; ?teste=0 tira a marca.
 const MARCA = "quizNivelDono";
 try {
@@ -455,7 +455,7 @@ function resultado(){
       ${oferta}
       ${mais}
       <div class="row centro"><button class="btn sec" id="refazer">Recomeçar do zero</button></div>
-      <p class="nota">Guardamos só a sua autoavaliação, as respostas, o nível, a data e a hora deste resultado, sem nenhum dado seu.${DONO ? " Este navegador está marcado como teste do editor." : ""}</p>
+      <p class="nota">Guardamos a sua autoavaliação, as respostas, o resultado, a data e a hora, o link ou site por onde você chegou e um código da visita. Se você se inscrever, este resultado pode ser ligado à sua inscrição. Veja a <a href="https://arquivo.diar.ia.br/privacidade" target="_blank" rel="noopener">política de privacidade</a>.${DONO ? " Este navegador está marcado como teste do editor." : ""}</p>
     </div>`;
   $("#refazer").addEventListener("click", iniciar);
   $("#mais")?.addEventListener("click", maisPerguntas);

@@ -48,13 +48,23 @@ export function utmSourceMatchesPrefix(source: string, prefix: string): boolean 
   return source === prefix || source.startsWith(`${prefix}-`);
 }
 
+/** #16420: tamanho máximo de um `utm_source` aceito do cliente. */
+export const CLIENT_UTM_SOURCE_MAX_LENGTH = 64;
+const CLIENT_UTM_SOURCE_RE = new RegExp(`^[a-z0-9._-]{1,${CLIENT_UTM_SOURCE_MAX_LENGTH}}$`);
+
+/** Pure (#16420): normaliza o valor do cliente; `""` se fora do formato aceito. */
+function normalizeClientUtmSource(rawSource: unknown): string {
+  const s = typeof rawSource === "string" ? rawSource.trim().toLowerCase() : "";
+  return CLIENT_UTM_SOURCE_RE.test(s) ? s : "";
+}
+
 /**
  * Pure: `true` só quando `rawSource` é uma string não-vazia IGUAL a um
  * prefixo da allowlist, ou que começa com `"{prefixo}-"` (fronteira de
  * traço — `"googleadsxyz"` não casa `"google-ads"` por substring solta).
  */
 export function isAllowedClientUtmSource(rawSource: unknown): boolean {
-  const s = typeof rawSource === "string" ? rawSource.trim().toLowerCase() : "";
+  const s = normalizeClientUtmSource(rawSource);
   if (!s) return false;
   return CLIENT_UTM_SOURCE_ALLOWED_PREFIXES.some((prefix) => utmSourceMatchesPrefix(s, prefix));
 }
@@ -81,7 +91,7 @@ export const CLIENT_UTM_SOCIAL_SOURCE_PREFIXES = [
 
 /** Pure (#9283): mesma regra de fronteira de traço de `isAllowedClientUtmSource`. */
 export function isAllowedClientSocialUtmSource(rawSource: unknown): boolean {
-  const s = typeof rawSource === "string" ? rawSource.trim().toLowerCase() : "";
+  const s = normalizeClientUtmSource(rawSource);
   if (!s) return false;
   return CLIENT_UTM_SOCIAL_SOURCE_PREFIXES.some((prefix) => s === prefix || s.startsWith(`${prefix}-`));
 }
@@ -106,7 +116,7 @@ export const CLIENT_UTM_INTERNAL_ORGANIC_SOURCES = ["retrospectiva-mensal", "ret
 
 /** Pure (#9502): mesma regra de fronteira de traço das outras listas. */
 export function isAllowedClientInternalUtmSource(rawSource: unknown): boolean {
-  const s = typeof rawSource === "string" ? rawSource.trim().toLowerCase() : "";
+  const s = normalizeClientUtmSource(rawSource);
   if (!s) return false;
   return CLIENT_UTM_INTERNAL_ORGANIC_SOURCES.some((prefix) => s === prefix || s.startsWith(`${prefix}-`));
 }
@@ -135,7 +145,7 @@ export const CLIENT_UTM_BIO_SOURCES: readonly string[] = [
 
 /** Pure (#13068): mesma regra de fronteira de traço das outras listas. */
 export function isAllowedClientBioUtmSource(rawSource: unknown): boolean {
-  const s = typeof rawSource === "string" ? rawSource.trim().toLowerCase() : "";
+  const s = normalizeClientUtmSource(rawSource);
   if (!s) return false;
   return CLIENT_UTM_BIO_SOURCES.some((prefix) => utmSourceMatchesPrefix(s, prefix));
 }

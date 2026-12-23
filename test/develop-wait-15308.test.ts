@@ -21,6 +21,7 @@ import {
   clearTriageCache,
   type GhRunFn,
 } from "../scripts/studio-ui/studio-issues.ts";
+import { withOwnerAuthors } from "./_helpers/rest-authors.ts";
 
 const adiada = (pedido_em: string, acao = "gravar o vídeo de teste") =>
   formatAcaoAdiadaMarker({ pedido_em, acao, motivo: "agora não", sessao: "develop" });
@@ -163,7 +164,7 @@ describe("fetchTriageData com sub-rótulo de Develop (#15308)", () => {
       }
       return { status: 0, stdout: "[]", stderr: "" };
     };
-    return { run, calls };
+    return { run: withOwnerAuthors(run), calls };
   }
 
   it("separa espera editor de espera sessão sem mudar o execTrack", () => {
@@ -214,7 +215,7 @@ describe("fetchTriageData com sub-rótulo de Develop (#15308)", () => {
       calls.push(args);
       return { status: 0, stdout: args[0] === "issue" ? JSON.stringify([{ number: 1, title: "c", url: "u", state: "OPEN", labels: [] }]) : "[]", stderr: "" };
     };
-    fetchTriageData("/tmp/dw-d", { run, now: () => 1000 });
+    fetchTriageData("/tmp/dw-d", { run: withOwnerAuthors(run), now: () => 1000 });
     assert.equal(calls.filter((c) => c[0] === "api").length, 0);
   });
 });

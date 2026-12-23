@@ -10,7 +10,7 @@
  * página server-renderiza uma listagem estática de TODAS as edições
  * publicadas, com `<a href>` reais — sem JS client-side, sem paginação —
  * reusando a mesma fonte de dados do sitemap oficial (#761,
- * `scripts/lib/fetch-sitemap.ts`).
+ * `scripts/lib/sitemap-parse.ts`).
  *
  * Deliberadamente simples: sem `[assets]` (o Worker ganhou 1 binding KV no
  * #4902 e a var `INDEXNOW_KEY` no #4909 — não é mais "sem KV, sem secrets"
@@ -59,7 +59,7 @@
  * de diar.ia.br (Beehiiv Website Builder — 3rd-party hosted, não é código
  * deste repo) pra que o Googlebot de fato a descubra. Ver PR body de #4105.
  */
-import { parseSitemap, type SitemapEntry } from "../../../scripts/lib/fetch-sitemap.ts";
+import { parseSitemap, type SitemapEntry } from "../../../scripts/lib/sitemap-parse.ts";
 import { renderCuradoriaRobotsTxt } from "../../../scripts/lib/shared/robots-txt.ts";
 import { matchAiReferrerHost, logAiReferrerHit } from "../../../scripts/lib/shared/ai-referrer-log.ts"; // #4558 Parte C
 import {

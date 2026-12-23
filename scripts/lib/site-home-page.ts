@@ -27,7 +27,7 @@
 
 import { stripHtmlBasic } from "./strip-html.ts";
 import { escHtml } from "./html-escape.ts";
-import { parseSitemap, type SitemapEntry } from "./fetch-sitemap.ts";
+import { parseSitemap, type SitemapEntry } from "./sitemap-parse.ts";
 import { HUB_META } from "./shared/hub-meta.ts";
 import { COLORS } from "./shared/design-tokens.ts";
 import { WORDMARK_DISPLAY_SEGMENTS } from "./shared/brand-wordmark.ts";

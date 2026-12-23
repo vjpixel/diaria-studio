@@ -120,33 +120,25 @@ describe("hasOrphanHistory (#3996)", () => {
 
 // ── checkMagicLinkSendRateLimit ──────────────────────────────────────────────
 
-describe("checkMagicLinkSendRateLimit (#3996)", () => {
-  it("permite até o teto, bloqueia depois — por PAR (anonEmail, email)", async () => {
+describe("checkMagicLinkSendRateLimit (#3996, #16370)", () => {
+  it("permite até o teto, bloqueia depois — por destinatário", async () => {
     const env = makeEnv();
     for (let i = 0; i < MAGIC_LINK_SEND_RATE_LIMIT; i++) {
-      const r = await checkMagicLinkSendRateLimit(env.POLL, ANON_A, "ana@x.com");
+      const r = await checkMagicLinkSendRateLimit(env.POLL, "ana@x.com");
       assert.equal(r.allowed, true, `tentativa ${i + 1} deveria passar`);
     }
-    const blocked = await checkMagicLinkSendRateLimit(env.POLL, ANON_A, "ana@x.com");
+    const blocked = await checkMagicLinkSendRateLimit(env.POLL, "ana@x.com");
     assert.equal(blocked.allowed, false);
+    const other = await checkMagicLinkSendRateLimit(env.POLL, "bia@x.com");
+    assert.equal(other.allowed, true, "outro destinatário tem balde próprio");
   });
 
-  it("par diferente (outro anonEmail OU outro email) tem teto independente", async () => {
+  it("grava com expirationTtl e sem o e-mail na chave", async () => {
     const env = makeEnv();
-    for (let i = 0; i < MAGIC_LINK_SEND_RATE_LIMIT; i++) {
-      await checkMagicLinkSendRateLimit(env.POLL, ANON_A, "ana@x.com");
-    }
-    const otherAnon = await checkMagicLinkSendRateLimit(env.POLL, ANON_B, "ana@x.com");
-    assert.equal(otherAnon.allowed, true, "anonEmail diferente não compartilha o balde");
-    const otherEmail = await checkMagicLinkSendRateLimit(env.POLL, ANON_A, "bia@x.com");
-    assert.equal(otherEmail.allowed, true, "email diferente não compartilha o balde");
-  });
-
-  it("grava com expirationTtl (janela real, não permanente)", async () => {
-    const env = makeEnv();
-    await checkMagicLinkSendRateLimit(env.POLL, ANON_A, "ana@x.com", 3, 3600);
-    const put = env.POLL.puts.find((p) => p.key === `rl:magiclink:${ANON_A}:ana@x.com`);
+    await checkMagicLinkSendRateLimit(env.POLL, "ana@x.com", 3, 3600);
+    const put = env.POLL.puts.find((p) => p.key.startsWith("rl:magiclink:to:"));
     assert.ok(put);
+    assert.doesNotMatch(put!.key, /ana@x\.com/);
     assert.equal(put!.opts?.expirationTtl, 3600);
   });
 });
@@ -227,7 +219,7 @@ describe("sendMagicLinkEmail (#3996) — fetchImpl NUNCA real (#633)", () => {
   it("not_configured quando BREVO_API_KEY ausente", async () => {
     const env = makeEnv();
     const { fn, calls } = makeFakeFetch();
-    const result = await sendMagicLinkEmail(env, { name: "Ana", email: "ana@x.com", confirmUrl: "https://x/confirm" }, fn);
+    const result = await sendMagicLinkEmail(env, { email: "ana@x.com", confirmUrl: "https://x/confirm" }, fn);
     assert.deepEqual(result, { ok: false, status: 503, reason: "not_configured" });
     assert.equal(calls.length, 0, "nunca chama a Brevo sem secret configurado");
   });
@@ -235,7 +227,7 @@ describe("sendMagicLinkEmail (#3996) — fetchImpl NUNCA real (#633)", () => {
   it("not_configured quando BREVO_SENDER_EMAIL ausente (mesmo com API key presente)", async () => {
     const env = makeEnv({}, { BREVO_API_KEY: "key-123" });
     const { fn, calls } = makeFakeFetch();
-    const result = await sendMagicLinkEmail(env, { name: "Ana", email: "ana@x.com", confirmUrl: "https://x/confirm" }, fn);
+    const result = await sendMagicLinkEmail(env, { email: "ana@x.com", confirmUrl: "https://x/confirm" }, fn);
     assert.equal(result.reason, "not_configured");
     assert.equal(calls.length, 0);
   });
@@ -243,7 +235,7 @@ describe("sendMagicLinkEmail (#3996) — fetchImpl NUNCA real (#633)", () => {
   it("configurado: chama api.brevo.com/v3/smtp/email com header api-key + payload correto", async () => {
     const env = makeEnv({}, { BREVO_API_KEY: "key-123", BREVO_SENDER_EMAIL: "editor@diar.ia.br", BREVO_SENDER_NAME: "Diar.ia" });
     const { fn, calls } = makeFakeFetch();
-    const result = await sendMagicLinkEmail(env, { name: "Ana", email: "ana@x.com", confirmUrl: "https://eia.diar.ia.br/confirm-merge?token=abc&brand=web" }, fn);
+    const result = await sendMagicLinkEmail(env, { email: "ana@x.com", confirmUrl: "https://eia.diar.ia.br/confirm-merge?token=abc&brand=web" }, fn);
     assert.equal(result.ok, true);
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, "https://api.brevo.com/v3/smtp/email");
@@ -259,7 +251,7 @@ describe("sendMagicLinkEmail (#3996) — fetchImpl NUNCA real (#633)", () => {
   it("resposta HTTP de erro da Brevo (ex: 401) vira ok:false reason brevo_error", async () => {
     const env = makeEnv({}, { BREVO_API_KEY: "bad-key", BREVO_SENDER_EMAIL: "editor@diar.ia.br" });
     const { fn } = makeFakeFetch(() => new Response(JSON.stringify({ message: "unauthorized" }), { status: 401 }));
-    const result = await sendMagicLinkEmail(env, { name: "", email: "ana@x.com", confirmUrl: "https://x/confirm" }, fn);
+    const result = await sendMagicLinkEmail(env, { email: "ana@x.com", confirmUrl: "https://x/confirm" }, fn);
     assert.equal(result.ok, false);
     assert.equal(result.reason, "brevo_error");
     assert.equal(result.status, 401);
@@ -268,14 +260,14 @@ describe("sendMagicLinkEmail (#3996) — fetchImpl NUNCA real (#633)", () => {
   it("erro de REDE (fetch lança) vira ok:false status 502 — nunca propaga a exceção", async () => {
     const env = makeEnv({}, { BREVO_API_KEY: "key", BREVO_SENDER_EMAIL: "editor@diar.ia.br" });
     const fn = (async () => { throw new Error("network down"); }) as unknown as typeof fetch;
-    const result = await sendMagicLinkEmail(env, { name: "", email: "ana@x.com", confirmUrl: "https://x/confirm" }, fn);
+    const result = await sendMagicLinkEmail(env, { email: "ana@x.com", confirmUrl: "https://x/confirm" }, fn);
     assert.deepEqual(result, { ok: false, status: 502, reason: "brevo_error" });
   });
 
-  it("nome vazio: greeting genérico, sem 'name' no destinatário", async () => {
+  it("greeting genérico, sem 'name' no destinatário (#16370)", async () => {
     const env = makeEnv({}, { BREVO_API_KEY: "key", BREVO_SENDER_EMAIL: "editor@diar.ia.br" });
     const { fn, calls } = makeFakeFetch();
-    await sendMagicLinkEmail(env, { name: "", email: "ana@x.com", confirmUrl: "https://x/confirm" }, fn);
+    await sendMagicLinkEmail(env, { email: "ana@x.com", confirmUrl: "https://x/confirm" }, fn);
     const body = JSON.parse(String(calls[0].init?.body));
     assert.equal(body.to[0].name, undefined);
     assert.match(body.htmlContent, /^<p>Oi!<\/p>/);
@@ -467,29 +459,24 @@ describe("handleJogarIdentify com histórico órfão (#3996)", () => {
     assert.equal(score.total, 23, "merge imediato aconteceu (20 + 3)");
   });
 
-  it("REGRESSÃO CRÍTICA (achado de self-review): re-sync SILENCIOSO (name vazio) NUNCA aciona o link mágico, mesmo com histórico pré-existente NÃO-linkado — evita quebrar silenciosamente o re-sync automático de todo jogador identificado ANTES do #3996 (identify-linked não existia pra eles)", async () => {
+  it("re-sync com name vazio e par nunca confirmado pede o link, sem mexer na pontuação (#16370)", async () => {
+    const original = JSON.stringify({ total: 10, correct: 8, streak: 3, last_edition: "260601", nickname: "Ana Original" });
     const env = makeEnv(
       {
-        "score:ana@x.com": JSON.stringify({ total: 10, correct: 8, streak: 3, last_edition: "260601", nickname: "Ana Original" }),
+        "score:ana@x.com": original,
         [`score:${ANON_A}`]: JSON.stringify({ total: 1, correct: 1, streak: 1, last_edition: "260615" }),
       },
       { BREVO_API_KEY: "key", BREVO_SENDER_EMAIL: "editor@diar.ia.br" },
     );
-    // Nota: `identify-linked:ana@x.com:{ANON_A}` NUNCA foi gravado — simula
-    // exatamente o estado de um jogador identificado antes do #3996 existir.
     const { fn, calls } = makeFakeFetch();
     const res = await handleJogarIdentify(
       identifyRequest({ name: "", email: "ana@x.com", anonEmail: ANON_A, optin: false, edition: "" }),
       env,
       { fetchImpl: fn },
     );
-    const body = await res.json() as { ok: boolean; subscribed?: boolean; pending?: boolean };
-    assert.equal(body.pending, undefined, "NUNCA deve virar pending — sync silencioso não pode ficar preso esperando confirmação que o jogador não sabe que precisa dar");
-    assert.equal(calls.length, 0, "nenhum e-mail de confirmação disparado por um re-sync automático");
-
-    const score = JSON.parse((await env.POLL.get("score:ana@x.com"))!);
-    assert.equal(score.total, 11, "merge imediato aconteceu — soma 10+1, mesmo comportamento da Fase A original (#3975)");
-    assert.equal(score.nickname, "Ana Original", "nickname preservado (name vazio não sobrescreve)");
+    assert.deepEqual(await res.json(), { ok: true, pending: true });
+    assert.equal(calls.length, 1);
+    assert.equal(await env.POLL.get("score:ana@x.com"), original);
   });
 
   it("SEM histórico prévio (1ª identificação, qualquer device) — Fase A intocada: merge imediato, sem link mágico", async () => {

@@ -221,13 +221,13 @@ function main(): void {
 
   console.log(JSON.stringify(result, null, 2));
 
-  // #1234 review: read_failed = wrangler down OU KV vazia (ambiguidade
-  // intencional — conservador). Sair com exit 2 pra orchestrator detectar
+  // #1234/#16428: read_failed = leitura falhou ou valor ilegível (chave
+  // ausente não conta). Sair com exit 2 pra orchestrator detectar
   // e logar warn. Orquestrador no playbook trata como warning (não bloqueia).
   if (result.read_failed) {
     console.error(
-      "\n⚠️ readValidEditions retornou read_failed=true. KV pode estar vazia (primeira execução) OU wrangler falhou. " +
-        "Pra forçar reset em KV virgem, rodar `add-valid-edition.ts --edition AAMMDD` uma vez manualmente.",
+      "\n⚠️ readValidEditions retornou read_failed=true: a leitura de valid_editions falhou ou o valor está " +
+        "ilegível (motivo acima). Nada foi gravado. Corrija a causa e rode de novo.",
     );
     process.exit(2);
   }

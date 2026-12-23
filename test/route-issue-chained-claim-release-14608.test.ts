@@ -69,6 +69,7 @@ function fakeGh(comments: Comment[]): { run: GhRunFn; comments: Comment[] } {
       state.comments.push({ body: args[args.indexOf("--body") + 1], authorAssociation: "OWNER", createdAt: NOW.toISOString() });
       return { status: 0, stdout: "", stderr: "" };
     }
+    if (args[0] === "api") return { status: 0, stdout: JSON.stringify({ number: 14432, author_association: "OWNER" }), stderr: "" };
     throw new Error(`unexpected gh args: ${args.join(" ")}`);
   };
   return { run, comments: state.comments };
@@ -135,6 +136,7 @@ describe("#14608 — route-issue encadeado recebe --session-id e solta a própri
     const after = assessGithubClaims(gh.comments, { excludeSessionId: DEVELOP, now: NOW.getTime() });
     assert.equal(after?.claimedByOther, null, "claim solta no GitHub");
     const verdict = combineVerdict({
+      author: true,
       registry: null,
       github: after?.claimedByOther,
       openPr: { verdict: "no-open-pr", issueNumber: 14432, matches: [], recommendation: "" },

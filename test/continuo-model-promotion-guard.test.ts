@@ -161,11 +161,11 @@ describe("evaluateModelPromotionGuard", () => {
     assert.equal(r.allowed, true);
   });
 
-  it("promoção + detector indisponível (erro) -> permitido (fail-open, infra != fabricação)", () => {
+  it("promoção + detector indisponível (erro) -> bloqueado depois das tentativas (#16428)", () => {
     const exec = () => {
       throw new Error("python3 ausente");
     };
-    const r = evaluateModelPromotionGuard(localPromotion.old, localPromotion.new, "cmd", exec);
-    assert.equal(r.allowed, true);
+    const r = evaluateModelPromotionGuard(localPromotion.old, localPromotion.new, "cmd", exec, () => {});
+    assert.equal(r.allowed, false);
   });
 });

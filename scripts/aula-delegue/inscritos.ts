@@ -46,6 +46,7 @@ import {
   decidirAgendado,
   hojeBrt,
   resolverFimDaAula,
+  textoOutrasTurmas,
   type AtualizarInscritosOpts,
   type DecisaoAgendado,
   type ResultadoAtualizacao,
@@ -99,6 +100,7 @@ export async function runInscritos(
     process.stderr.write(`[aula-delegue/inscritos] AVISO: ${r.orfas.length} chave(s) do mapa do grupo não casam com nenhum inscrito: ${r.orfas.join(", ")}\n`);
   }
   process.stderr.write(`[aula-delegue/inscritos] ${r.total} inscritos, ${r.noGrupo} no grupo → ${r.outPath}\n`);
+  if (r.deOutrasTurmas > 0) process.stderr.write(`[aula-delegue/inscritos] ${textoOutrasTurmas(r.deOutrasTurmas)}\n`);
   return r;
 }
 

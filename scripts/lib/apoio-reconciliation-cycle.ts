@@ -48,6 +48,7 @@
  *
  * Fail-soft pra tudo, EXCETO `ApoiaSeAuthError` — nunca lança.
  */
+import { maskForLog } from "./shared/email-mask.ts";
 import {
   ApoiaSeAuthError,
   checkBacker,
@@ -139,7 +140,7 @@ export async function reconcilePendingPromises(
         throw e;
       }
       process.stderr.write(
-        `${LOG_PREFIX} aviso: falha ao reconsultar promessa de ${promise.email} (${(e as Error).message}) — mantendo pendente.\n`,
+        maskForLog(`${LOG_PREFIX} aviso: falha ao reconsultar promessa de ${promise.email} (${(e as Error).message}) — mantendo pendente.\n`),
       );
       remainingPromises.push(promise);
       continue;
@@ -159,9 +160,11 @@ export async function reconcilePendingPromises(
       if (isStalePromise(promise, now)) {
         stale.push(promise);
         process.stderr.write(
-          `${LOG_PREFIX} aviso: promessa de ${promise.name} <${promise.email}> pendente há mais de ` +
-            `${STALE_PROMISE_THRESHOLD_DAYS} dias (recebida em ${promise.receivedAtIso}) sem confirmar pagamento — ` +
-            "possível e-mail errado ou desistência; segue no store, mas vale investigar manualmente.\n",
+          maskForLog(
+            `${LOG_PREFIX} aviso: promessa de ${promise.name} <${promise.email}> pendente há mais de ` +
+              `${STALE_PROMISE_THRESHOLD_DAYS} dias (recebida em ${promise.receivedAtIso}) sem confirmar pagamento — ` +
+              "possível e-mail errado ou desistência; segue no store, mas vale investigar manualmente.\n",
+          ),
         );
       }
     }

@@ -548,7 +548,7 @@ describe("#4065/#4418: cadastro (checkbox de opt-in, Caixa A fundida) na tela de
     assert.match(html, /<div class="nick-box">/);
     assert.match(html, /<label class="nick-optin"><input type="checkbox" name="optin" value="on">/);
     // Continua sem JS: form GET pro /set-name, não fetch.
-    assert.match(html, /<form action="\/set-name" method="GET" class="nick-form">/);
+    assert.match(html, /<form action="\/set-name" method="POST" class="nick-form">/);
     assert.doesNotMatch(html, /fetch\("\/jogar\/subscribe"/);
   });
 

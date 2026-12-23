@@ -69,6 +69,7 @@ import { computeScheduledAt } from "./compute-social-schedule.ts";
 import { isNoVideoEdition } from "./lib/diaria/d1-no-video.ts"; // #15025: sem vídeo, sem desvio do vertical
 import { destaqueScheduledIn, recordDailyRotationFailSoft, useMelhorScheduledIn } from "./lib/social-schedule-rotation-record.ts"; // #10305, #10541
 import { CONFIG } from "./lib/config.ts";
+import { isAmbiguousHttpStatus, isPreSendNetworkError } from "./lib/facebook-publish-retry.ts"; // #16427 — mesma classificação de falha certa x ambígua
 import { logEvent } from "./lib/run-log.ts";
 import { outrosCount as _outrosCount, resolveOutrosCountFromEditionDir } from "./lib/outros-count.ts";
 import { extractPlatformSection, parseDestaqueHeaders } from "./lint-social-md.ts"; // #2343: reuso de section split + parse de ## dN
@@ -141,6 +142,7 @@ import {
   linkedInIdempotencyNamespaceForDir,
   isAlarmingDocumentFallback,
   linkedInDailyDocumentFallbackFingerprint,
+  allDailyDocumentsPublished, // #16351
   prepareDailyLinkedInDocument,
   resolveLinkedInDocumentTitle,
   clampLinkedInDocumentTitle, // #13847 — título do documento do 4º post
@@ -153,6 +155,7 @@ import { uploadImageToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { archiveUploadedFileToR2 } from "./lib/public-images-archive.ts";
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
+import { closeLinkedInDocumentFallbackAlarm } from "./lib/linkedin-document-alarm.ts"; // #16351
 import { isNodeTestContext } from "./lib/test-context-guard.ts";
 
 // ── Helpers ───────────────────────────────────────────────────────────
@@ -536,8 +539,22 @@ export function classifyImageCache(
 }
 
 /**
- * Envia payload ao webhook Make.com com retry (até `maxAttempts` tentativas).
- * Retorna a resposta parseada ou lança em falha total.
+ * #16427 — o POST ao Make pode ter sido aceito (timeout, conexão caída, 5xx ou
+ * corpo ilegível): não há consulta possível, então nunca repetir sozinho.
+ */
+export class MakeWebhookAmbiguousError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MakeWebhookAmbiguousError";
+  }
+}
+
+/**
+ * Envia payload ao webhook Make.com. Retorna a resposta parseada ou lança.
+ *
+ * #16427: só repete (até `maxAttempts`) a falha CERTA — erro anterior ao envio
+ * (DNS, conexão recusada) ou 4xx. Resposta perdida lança
+ * `MakeWebhookAmbiguousError` na hora, sem 2º POST.
  *
  * `apiKey` (#3903): quando presente, enviado como header `x-make-apikey` —
  * reativa o `authenticationMethod` que o scenario Make ANTERIOR (2270381) já
@@ -551,24 +568,44 @@ export async function postToMakeWebhook(
   maxAttempts = 2,
   apiKey?: string,
 ): Promise<MakeWebhookResponse> {
+  // URL vazia/inválida: nada sai da máquina (a Retrospectiva passa "" de propósito).
+  if (!URL.canParse(webhookUrl)) throw new Error("make_webhook_failed: URL do webhook ausente ou inválida");
   let lastError: Error | null = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const ambiguous = (why: string) =>
+      new MakeWebhookAmbiguousError(
+        `send_unknown: ${why} — o Make pode ter recebido o post. Conferir o LinkedIn e o histórico do cenário ` +
+          "antes de refazer (#16427).",
+      );
     try {
-      const res = await fetch(webhookUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(apiKey ? { "x-make-apikey": apiKey } : {}),
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(CONFIG.timeouts.makeWebhook),
-      });
+      let res: Response;
+      try {
+        res = await fetch(webhookUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(apiKey ? { "x-make-apikey": apiKey } : {}),
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(CONFIG.timeouts.makeWebhook),
+        });
+      } catch (e) {
+        if (isPreSendNetworkError(e)) throw e;
+        throw ambiguous(e instanceof Error ? e.message : String(e));
+      }
       if (!res.ok) {
-        const body = await res.text();
-        throw new Error(`Make webhook HTTP ${res.status}: ${body.slice(0, 300)}`);
+        const body = await res.text().catch(() => "");
+        const msg = `Make webhook HTTP ${res.status}: ${body.slice(0, 300)}`;
+        if (isAmbiguousHttpStatus(res.status)) throw ambiguous(msg);
+        throw new Error(msg);
       }
       // Make.com pode retornar 200 com body vazio ou JSON
-      const text = await res.text();
+      let text: string;
+      try {
+        text = await res.text();
+      } catch (e) {
+        throw ambiguous(`resposta ${res.status} ilegível (${e instanceof Error ? e.message : String(e)})`);
+      }
       if (!text.trim()) return { accepted: true };
       try {
         return JSON.parse(text) as MakeWebhookResponse;
@@ -579,6 +616,7 @@ export async function postToMakeWebhook(
     } catch (e) {
       lastError = e instanceof Error ? e : new Error(String(e));
       console.error(`[publish-linkedin] attempt ${attempt} failed: ${lastError.message}`);
+      if (lastError instanceof MakeWebhookAmbiguousError) break;
       if (attempt < maxAttempts) {
         await new Promise((r) => setTimeout(r, 2000));
       }
@@ -1018,7 +1056,8 @@ export async function dispatchEntry(
       destaque: d,
       subtype,
       url: null,
-      status: "failed",
+      // #16427: resposta perdida do Make é `send_unknown` (a retomada pula).
+      status: e instanceof MakeWebhookAmbiguousError ? "send_unknown" : "failed",
       scheduled_at: scheduledAt,
       route,
       reason: msg,
@@ -1450,6 +1489,8 @@ async function main(): Promise<number | void> {
   }
 
   const results: PostEntry[] = [];
+  // #16351 — entries só relidas do store nesta rodada (não provam publicação nova).
+  const reused = new Set<PostEntry>();
   const ctx: DispatchContext = {
     publishedPath,
     webhookUrl,
@@ -1586,6 +1627,7 @@ async function main(): Promise<number | void> {
       if (existing) {
         console.log(`SKIP linkedin/${d}/main — already ${existing.status}`);
         results.push(existing);
+        reused.add(existing);
       } else {
         let text: string;
         try {
@@ -1714,6 +1756,7 @@ async function main(): Promise<number | void> {
       if (existing) {
         console.log(`SKIP linkedin/um/main — already ${existing.status}`);
         results.push(existing);
+        reused.add(existing);
       } else {
         let umImages: Record<string, { url?: string }> | undefined;
         try {
@@ -1785,13 +1828,29 @@ async function main(): Promise<number | void> {
   // Fail-soft: o post já está na fila no formato do fallback.
   if (!isTest) await alarmLinkedInDocumentFallbacks(results, editionDate);
 
+  // #16351 — publicação completa (sem --only) e real, com todos os documentos
+  // aceitos: o alarme não reproduz mais. 4º post com `skip` conta como parcial.
+  if (!isTest && !onlyArg && doSchedule && !documentOptOut && useMelhorSummary.status !== "skip") {
+    const expected = useMelhorSummary.status === "ready" ? [...destaques, "um"] : destaques;
+    if (destaques.length >= 2 && allDailyDocumentsPublished(results, expected, reused)) {
+      closeLinkedInDocumentFallbackAlarm(LINKEDIN_DAILY_DOCUMENT_FALLBACK_CHECK);
+    }
+  }
+
   // Sumário final
   const summary = {
     total: results.length,
     draft: results.filter((r) => r.status === "draft").length,
     scheduled: results.filter((r) => r.status === "scheduled").length,
     failed: results.filter((r) => r.status === "failed").length,
+    send_unknown: results.filter((r) => r.status === "send_unknown").length, // #16427
   };
+  for (const r of results.filter((x) => x.status === "send_unknown")) {
+    console.warn(
+      `AVISO linkedin/${r.destaque}/${resolveSubtype(r)}: envio não confirmado (send_unknown). Conferir o LinkedIn; se o ` +
+        "post não saiu, trocar o status desta entry para failed em 06-social-published.json e re-rodar.",
+    );
+  }
 
   // #10305 (self-review #10417 finding 3): registro do teste rotativo gravado pelo próprio
   // agendamento, não só pelo passo 5c-3d do playbook. Idempotente entre os 4 publicadores; nunca lança.

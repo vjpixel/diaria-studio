@@ -60,7 +60,7 @@ import { readFileSync } from "node:fs";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { updateBroadcast, listSegments, type KitSubscriberFilter } from "./lib/kit-broadcasts.ts";
-import { DIARIA_AUDIENCE_SEGMENTS_RETRY, hasBrevoDiariaCampaign, resolveDiariaAudience, verifyDiariaAudienceFilter, type DiariaExclusionSegmentConfig } from "./lib/kit-diaria-audience.ts"; // #10437, #13982
+import { DIARIA_AUDIENCE_SEGMENTS_RETRY, brevoDiariaCampaignPresence, resolveDiariaAudience, verifyDiariaAudienceFilter, type DiariaExclusionSegmentConfig } from "./lib/kit-diaria-audience.ts"; // #10437, #13982
 import { readKitSemAberturaInBrevoCount } from "./lib/kit-sem-abertura.ts"; // #10437
 import { getBroadcast } from "./lib/kit-client.ts";
 import { readPublishedState, writePublishedState, type KitNewsletterPublished } from "./publish-newsletter-kit.ts";
@@ -339,7 +339,7 @@ export async function main(
       listSegments: () =>
         listSegments(undefined, { ...DIARIA_AUDIENCE_SEGMENTS_RETRY, ...(opts.sleep ? { sleep: opts.sleep } : {}) }),
     },
-    { movedToBrevoCount: moved.count, brevoCampaignPublished: hasBrevoDiariaCampaign(editionDir) },
+    { movedToBrevoCount: moved.count, brevoCampaignPublished: brevoDiariaCampaignPresence(editionDir) },
   );
   if (!audience.ok && audience.reason_kind === "network") {
     // #13982 — falha transitória: exit próprio, mesma recusa (nada agendado).

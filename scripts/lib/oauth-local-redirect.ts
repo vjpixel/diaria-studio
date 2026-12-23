@@ -3,7 +3,8 @@
  *
  * Servidor de callback local do OAuth (authorization code + redirect para
  * `http://localhost:{porta}{path}`) e abertura do navegador, compartilhados
- * por `scripts/linkedin-personal-oauth.ts` e `scripts/linkedin-page-oauth.ts`.
+ * por `scripts/linkedin-personal-oauth.ts`, `scripts/linkedin-page-oauth.ts` e
+ * `scripts/oauth-setup.ts` (Google, #16381).
  * Antes eram duas cópias que só mudavam porta, path e mensagem, e divergiram:
  * a do perfil pessoal escrevia "Pronto" no navegador antes de comparar o
  * `state`, então um callback rejeitado aparecia como sucesso.
@@ -48,15 +49,19 @@ export function renderOAuthCallbackPage(ok: boolean): string {
   );
 }
 
-/** Abre a URL no navegador padrão. */
+/**
+ * Abre a URL no navegador padrão. Sem navegador (ex.: sessão SSH) o filho
+ * emite `error`: é ignorado, porque a URL já foi impressa.
+ */
 export function openBrowser(url: string, spawnFn: typeof spawn = spawn): void {
   // Sem cmd.exe: o `&` da query string cortaria a URL (mesmo racional de
   // google-ads-associate-token.ts).
-  if (process.platform === "win32") {
-    spawnFn("rundll32", ["url.dll,FileProtocolHandler", url], { shell: false, stdio: "ignore", detached: true }).unref();
-  } else {
-    spawnFn(process.platform === "darwin" ? "open" : "xdg-open", [url], { stdio: "ignore", detached: true }).unref();
-  }
+  const child =
+    process.platform === "win32"
+      ? spawnFn("rundll32", ["url.dll,FileProtocolHandler", url], { shell: false, stdio: "ignore", detached: true })
+      : spawnFn(process.platform === "darwin" ? "open" : "xdg-open", [url], { stdio: "ignore", detached: true });
+  child.on?.("error", () => {});
+  child.unref();
 }
 
 export interface WaitForCodeOptions {
