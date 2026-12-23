@@ -269,7 +269,9 @@ export function resolvePagePublishedAt(
   }
   if (!slug) return null;
   const result = runGit(
-    ["log", "-1", "--first-parent", "--format=%cI", "--", `workers/site/public/p/${slug}/index.html`],
+    // #16412: só o commit que ADICIONOU o arquivo. Sem o filtro, um ajuste em
+    // lote nas páginas antigas fazia todas parecerem publicadas agora.
+    ["log", "-1", "--first-parent", "--diff-filter=A", "--format=%cI", "--", `workers/site/public/p/${slug}/index.html`],
     cwd,
   );
   if (result.status !== 0) return null;

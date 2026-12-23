@@ -582,12 +582,22 @@ describe("resolveLastArchiveRegenTimestamp (#8734)", () => {
 });
 
 describe("resolvePagePublishedAt (#8734)", () => {
+  it("#16412: pergunta ao git pelo commit que adicionou a página, não pelo último que a tocou", () => {
+    let seen: string[] = [];
+    resolvePagePublishedAt("https://diar.ia.br/p/x", "/repo", (args) => {
+      seen = args;
+      return { status: 0, stdout: "2026-01-01T00:00:00Z\n" };
+    });
+    assert.ok(seen.includes("--diff-filter=A"), seen.join(" "));
+  });
+
   it("extrai o slug de https://.../p/{slug} e roda git log só pro arquivo daquela página", () => {
     const fakeGit = (args: string[]) => {
       assert.deepEqual(args, [
         "log",
         "-1",
         "--first-parent",
+        "--diff-filter=A",
         "--format=%cI",
         "--",
         "workers/site/public/p/minha-edicao/index.html",
