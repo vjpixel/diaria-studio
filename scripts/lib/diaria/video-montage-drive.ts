@@ -16,7 +16,7 @@
  *
  * Funções puras (testadas) + IO com `driveFetch` injetável. Auth em produção:
  * `gFetchRetry`/`gFetch` (`scripts/google-auth.ts`: OAuth do projeto em
- * `data/.credentials.json`, scope Drive).
+ * `~/.config/diaria/.credentials.json`, scope Drive).
  */
 
 import { existsSync, mkdirSync, readFileSync, statSync, statfsSync, writeFileSync } from "node:fs";

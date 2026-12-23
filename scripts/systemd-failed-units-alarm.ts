@@ -40,7 +40,7 @@
  *   npx tsx scripts/systemd-failed-units-alarm.ts --dry-run      # avalia + imprime, NÃO envia nem persiste
  *   npx tsx scripts/systemd-failed-units-alarm.ts --to email@x   # override do destinatário
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` — só necessário pra
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` — só necessário pra
  * ENVIAR o alarme (mesmo requisito dos outros alarmes locais deste repo).
  *
  * Estado: `data/.systemd-failed-units-alarm-state.json` (dedup do e-mail) +

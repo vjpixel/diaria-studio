@@ -46,7 +46,7 @@
  * antigo só aplica o plano antigo (nunca o que o editor não viu).
  *
  * Leitura da caixa (`ReplyReader`, injetável):
- *   - default: Gmail REST (`gFetch`, `data/.credentials.json`, o mesmo OAuth
+ *   - default: Gmail REST (`gFetch`, `~/.config/diaria/.credentials.json`, o mesmo OAuth
  *     de `dmarc-drain.ts`, cuja caixa recebe o `rua=mailto:pixel@diar.ia.br`).
  *     Busca `messages?q=to:pixel@diar.ia.br subject:"Notícias do mês sobre
  *     IA" newer_than:{N}d`. PREMISSA não verificada nesta sessão (sem
@@ -81,6 +81,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
+import { GOOGLE_CREDENTIALS_FILE, resolveSecretFile } from "./lib/secret-files.ts";
 import {
   DEFAULT_DB_PATH,
   describeStoreFile,
@@ -668,7 +669,7 @@ export async function main(
   if (messages.length === 0) {
     console.error(
       `⚠️  nenhuma resposta encontrada (query: ${inputPath ? `--input ${inputPath}` : query}). ` +
-        `Se esperava respostas, confira se a conta OAuth de data/.credentials.json recebe ${DEFAULT_REPLY_TO}.`,
+        `Se esperava respostas, confira se a conta OAuth de ${resolveSecretFile(GOOGLE_CREDENTIALS_FILE)} recebe ${DEFAULT_REPLY_TO}.`,
     );
   }
   const plan = buildTriagePlan(messages, { query: inputPath ? null : query });

@@ -27,7 +27,7 @@
  * script sai 0 sem checar nada (fail-soft — nunca falha o timer systemd por
  * rodar num SO onde a técnica não se aplica).
  *
- * Env: precisa de `data/.credentials.json` com o scope `gmail.send` só
+ * Env: precisa de `~/.config/diaria/.credentials.json` com o scope `gmail.send` só
  * quando há achado pra de fato enviar o e-mail; a checagem em si (`ps` +
  * `readlink`) não depende de nenhuma credencial. Persistir o estado de
  * idempotência precisa do junction `data/`.

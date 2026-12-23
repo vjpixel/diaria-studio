@@ -45,7 +45,7 @@
  *
  * Env: mesmas credenciais do `sync-apoio-nivel-kit.ts` dry-run
  * (Kit via `resolveKitConfig`, APOIA_SE_API_KEY/APOIA_SE_API_SECRET/APOIA_SE_CAMPAIGN)
- * + `data/.credentials.json` com o scope `gmail.send` (mesmo requisito de
+ * + `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito de
  * `clarice-guardrail-alarm.ts`/`cursos-error-alarm.ts`) + o junction `data/`
  * (Google Drive) pra `contacts.jsonl` e o cache apoia.se.
  *

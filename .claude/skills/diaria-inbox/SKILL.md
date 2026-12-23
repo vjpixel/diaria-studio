@@ -15,7 +15,7 @@ Roda o mesmo drain que o Stage 1 executa automaticamente.
 
 ## Como funciona
 
-O script `scripts/inbox-drain.ts` usa a **Gmail REST API com OAuth** (`data/.credentials.json`, gerado por `scripts/oauth-setup.ts`) — não usa MCP. Ele busca na pasta **Enviados** da conta autorizada no OAuth (hoje `vjpixel@gmail.com`) os e-mails endereçados a `diariaeditor@gmail.com` **ou** `diaria.editor@gmail.com` (o operador `to:` do Gmail não normaliza pontos, #3362), desde o cursor em `data/inbox-cursor.json`. Não depende de label, filtro ou forward (#3217). A query pode ser sobrescrita em `platform.config.json` → `inbox.gmailQuery`.
+O script `scripts/inbox-drain.ts` usa a **Gmail REST API com OAuth** (`~/.config/diaria/.credentials.json`, gerado por `scripts/oauth-setup.ts`) — não usa MCP. Ele busca na pasta **Enviados** da conta autorizada no OAuth (hoje `vjpixel@gmail.com`) os e-mails endereçados a `diariaeditor@gmail.com` **ou** `diaria.editor@gmail.com` (o operador `to:` do Gmail não normaliza pontos, #3362), desde o cursor em `data/inbox-cursor.json`. Não depende de label, filtro ou forward (#3217). A query pode ser sobrescrita em `platform.config.json` → `inbox.gmailQuery`.
 
 ## Execução
 

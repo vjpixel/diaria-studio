@@ -470,7 +470,7 @@ export interface StudioServerOptions {
   /** Drain de Gmail injetável pra `POST /api/apoios/refresh` (#3859 metade 1)
    * — sem isso, `handleApiApoiosRefresh` chama `refreshApoiosData` sem
    * `opts.gmailDrain`, caindo no default real (`drainApoiaSeNotifications`),
-   * que lê `data/.credentials.json` por um path fixo (`google-auth.ts`,
+   * que lê `~/.config/diaria/.credentials.json` por um path fixo (`google-auth.ts`,
    * resolvido a partir do próprio módulo, não de `rootDir`) — um teste com
    * `rootDir` isolado (tmpdir) ainda assim bate no Gmail REAL se a máquina
    * tiver credenciais válidas (achado em produção: `test/studio-apoios-page.test.ts`

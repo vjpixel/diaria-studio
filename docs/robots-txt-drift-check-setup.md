@@ -55,7 +55,7 @@ Fingerprint do conjunto de hosts pendentes (`data/robots-txt-drift-check/state.j
 
 ## Setup (ação local one-time do editor — NÃO feito nesta unidade)
 
-Requer Linux/systemd + `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) — só necessário pra **enviar** o alarme quando há drift; a checagem HTTP em si é um `GET` público, sem credencial nenhuma. **Não** requer o junction `data/` para descobrir hosts (lê `workers/*/wrangler.toml`, local ao checkout) — só precisa dele para persistir `data/robots-txt-drift-check/state.json` (idempotência). O antigo `.ps1` de setup do Windows foi removido no #5115 (cutover final).
+Requer Linux/systemd + `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) — só necessário pra **enviar** o alarme quando há drift; a checagem HTTP em si é um `GET` público, sem credencial nenhuma. **Não** requer o junction `data/` para descobrir hosts (lê `workers/*/wrangler.toml`, local ao checkout) — só precisa dele para persistir `data/robots-txt-drift-check/state.json` (idempotência). O antigo `.ps1` de setup do Windows foi removido no #5115 (cutover final).
 
 ```bash
 npx tsx scripts/setup-systemd-timers.ts --task Diaria-Robots-Txt-Drift-Check

@@ -76,7 +76,7 @@ const BEST_EFFORT_SOCIALS = new Set(["instagram", "threads", "twitter"]);
  * HABILITADAS (helper único `facebook-pages.ts`) e checar a credencial de
  * cada uma pela MESMA resolução do publisher (`resolveFacebookPages`): env var
  * e, só pra página default (`diaria`), o fallback legado
- * `data/.fb-credentials.json` (#10542 item 3 — antes o check olhava só env e
+ * `~/.config/diaria/.fb-credentials.json` (#10542 item 3 — antes o check olhava só env e
  * acusava "publish-facebook pula só esta página" quando o post saía normal).
  *
  * Severidade espelha a falha isolada do `publish-facebook.ts`: se pelo menos

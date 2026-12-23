@@ -33,7 +33,7 @@
  *   npx tsx scripts/gtm-drift-check.ts --dry-run      # avalia + imprime, NÃO persiste/alarma/toca gh
  *   npx tsx scripts/gtm-drift-check.ts --to email@x   # override do destinatário do alarme
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` — só necessário
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` — só necessário
  * quando há drift pra de fato enviar o e-mail; a checagem HTTP em si não
  * precisa de credencial nenhuma (GET público, sem auth). `gh` CLI
  * autenticado — só necessário pra criar/comentar/fechar issue (#5112); sem

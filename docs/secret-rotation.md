@@ -2,7 +2,7 @@
 
 Este doc é o ponto único de consulta quando alguma credencial expira, é revogada, ou precisa rotação proativa. Cobre as credenciais usadas pela pipeline da diar.ia.br.
 
-> As 3 credenciais desta tabela que moram em env var (`CLARICE_API_KEY`, `GEMINI_API_KEY`, `CLOUDFLARE_API_TOKEN`) agora sincronizam entre máquinas via Doppler — ao rotacionar, atualizar o valor no vault e rodar `npm run sync-env` em cada máquina em vez de editar `.env` à mão em cada uma. Google OAuth e Facebook Page token são arquivos de credencial (`data/.credentials.json`, `data/.fb-credentials.json`), não `.env` vars — continuam fora do Doppler de propósito. Detalhes: `docs/doppler-env-sync.md` (#5149).
+> As 3 credenciais desta tabela que moram em env var (`CLARICE_API_KEY`, `GEMINI_API_KEY`, `CLOUDFLARE_API_TOKEN`) agora sincronizam entre máquinas via Doppler — ao rotacionar, atualizar o valor no vault e rodar `npm run sync-env` em cada máquina em vez de editar `.env` à mão em cada uma. Google OAuth e Facebook Page token são arquivos de credencial (`~/.config/diaria/.credentials.json`, `~/.config/diaria/.fb-credentials.json`), não `.env` vars — continuam fora do Doppler de propósito (o refresh token do Google tem ainda uma cópia como secret do Worker `infra-watchdog`, ver a seção dele). Detalhes: `docs/doppler-env-sync.md` (#5149).
 
 > Em emergência (edição em produção e algo está quebrando agora): pula direto pro [Playbook emergencial](#playbook-emergencial) no fim deste doc.
 
@@ -64,7 +64,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 
 ### Google OAuth (`~/.config/diaria/.credentials.json`)
 
-- **Para que serve:** Drive sync (Stage 0/1/2/3/4 entre gates) + Gmail inbox drain (Stage 1).
+- **Para que serve:** Drive sync (Stage 0/1/2/3/4 entre gates) + Gmail inbox drain (Stage 1) + e-mail do vigia externo do 300 (Worker `infra-watchdog`).
 - **Onde gerar:**
   1. [Google Cloud Console → Credentials](https://console.cloud.google.com/apis/credentials) — criar OAuth 2.0 Client ID tipo "Desktop app" (caso `GOOGLE_CLIENT_ID`/`SECRET` estejam faltando).
   2. Rodar setup único:
@@ -73,6 +73,15 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
      ```
      Abre browser → consent screen → grava `~/.config/diaria/.credentials.json` (0600) com `access_token` + `refresh_token`.
 - **Onde atualizar:** o arquivo `~/.config/diaria/.credentials.json` desta máquina (#16377: um token por máquina, fora de `data/`; rodar o setup em cada uma). `data/.credentials.json` só é lido enquanto o novo não existir; depois da cópia, editar ou apagar o de `data/` não tem efeito.
+- **Cópia fora das máquinas: Worker `infra-watchdog` (#16491).** O vigia externo do 300 manda os e-mails "[infra] 300 sem heartbeat", "sem acesso a {host}" e "voltou" com os secrets `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` (escopo `gmail.send`) e `EDITOR_EMAIL`, gravados no próprio Worker. Ele não lê arquivo nem `.env`: **revogado o token antigo, o aviso de queda do 300 deixa de sair, e isso só aparece no log do Worker.** É o único consumidor do token fora das máquinas (nenhum outro Worker nem secret do GitHub Actions o usa). Depois de reemitir o token, na máquina onde o `oauth-setup.ts` rodou (sem o arquivo ou sem o campo, o comando para antes de gravar; o `wrangler` aceitaria um valor vazio):
+  ```bash
+  cd workers/infra-watchdog
+  T=$(node -p 'JSON.parse(require("fs").readFileSync(require("os").homedir()+"/.config/diaria/.credentials.json","utf8")).refresh_token || process.exit(1)') \
+    && [ -n "$T" ] && printf %s "$T" | npx wrangler secret put GOOGLE_REFRESH_TOKEN; unset T
+  ```
+  Se o client OAuth também mudou, regravar `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` do mesmo jeito (`wrangler secret put`, valor pelo stdin ou pelo prompt).
+- **Como testar o envio do vigia:** o Worker não tem rota para disparar e-mail; o teste é o ensaio de `docs/infra-300-watchdog.md` (passo 6): no 300, `systemctl --user stop diaria-infra-300-heartbeat.timer` por mais de 20 min, conferir a chegada do "[infra] 300 sem heartbeat", religar com `systemctl --user start diaria-infra-300-heartbeat.timer` e conferir o "[infra] 300 voltou". Parar só o timer, nunca o 300.
+- **Mesmo client, outro token:** o `YOUTUBE_REFRESH_TOKEN` usa o mesmo client OAuth. Se a revogação for do acesso do app inteiro na Conta Google, conferir o YouTube também e reemitir com `scripts/youtube-oauth-setup.ts` se falhar.
 - **Access token fica fora do arquivo (#16190).** O arquivo guarda client e refresh token; o access token (1h) vive num cache local por máquina em `~/.cache/diaria/google-access-token.json` (0600; `XDG_CACHE_HOME` respeitado), ignorado se for de outro refresh token/client e apagado pelo `oauth-setup.ts`. Renovar o token não regrava mais o arquivo. O `oauth-setup.ts` segue gravando `access_token`/`expiry_ms` no arquivo de propósito (código antigo em outra máquina ainda lê esses campos).
 - **Como testar:**
   ```bash
@@ -209,7 +218,7 @@ Tabela de mapeamento erro → credencial:
 |---|---|---|
 | `OAuthException` ou `code: 190` | Facebook Page token | Rotação seção FB acima |
 | `OAuthException`/`code: 190` em item `channel="instagram"` (DLQ do Worker) ou em `publish-instagram.ts` | `INSTAGRAM_ACCESS_TOKEN` | Rotação seção Instagram acima (usuário do sistema, nunca Graph Explorer) |
-| `invalid_grant` | Google OAuth refresh_token | Re-rodar `oauth-setup.ts` |
+| `invalid_grant` | Google OAuth refresh_token | Re-rodar `oauth-setup.ts` e regravar o secret do Worker `infra-watchdog` (seção Google OAuth) |
 | `Gmail API error (401)` ou `reason: "auth_expired"` no inbox drain | Google OAuth refresh_token | `npx tsx scripts/check-google-token.ts`; re-rodar `oauth-setup.ts` |
 | `reason: "local_error"` (legado `gmail_mcp_error`) no inbox drain | Nenhuma — falha local (config, gravação de `data/inbox.md`/cursor) | Ler o campo `error` e corrigir a causa local |
 | Erro de auth em `mcp__claude_ai_Gmail__*` (`review-test-email`) | Gmail MCP | Re-conectar em claude.ai |

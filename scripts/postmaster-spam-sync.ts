@@ -181,7 +181,7 @@
  *   npx tsx scripts/postmaster-spam-sync.ts [--window-days 10] [--dry-run]
  *
  * Env:
- *   data/.credentials.json  com o scope `postmaster.traffic.readonly` (ou o
+ *   ~/.config/diaria/.credentials.json  com o scope `postmaster.traffic.readonly` (ou o
  *                            mais amplo `postmaster`) — ver
  *                            scripts/oauth-setup.ts. Token emitido antes do
  *                            #4704 não tem o scope novo; falha com 403

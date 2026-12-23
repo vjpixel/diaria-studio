@@ -121,6 +121,7 @@
       "Bash(git push *:master*)",
       "Bash(git push * master*)",
       "Bash(git push *:refs/heads/master*)",
+      "Bash(git push *--no-verify*)",
       "mcp__playwright__*",
       "mcp__stable-diffusion-local__*"
     ]

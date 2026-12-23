@@ -41,6 +41,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule, getStringArg } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
+import { GOOGLE_CREDENTIALS_FILE, resolveSecretFile } from "./lib/secret-files.ts";
 import { runGa4Ingest, type Ga4AuthConfig, type Ga4RunReportRequest } from "./lib/ga4-ingest.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -77,7 +78,7 @@ export async function main(): Promise<number> {
   if ("missing" in configResult) {
     fallback(
       `variável(is) de ambiente ausente(s): ${configResult.missing.join(", ")}; ` +
-        "para ingerir agora use scripts/ga4-sync.ts (autentica por data/.credentials.json)",
+        `para ingerir agora use scripts/ga4-sync.ts (autentica por ${resolveSecretFile(GOOGLE_CREDENTIALS_FILE)})`,
     );
     return 0;
   }

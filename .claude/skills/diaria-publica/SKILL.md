@@ -422,7 +422,7 @@ Convenção: `data/editions/{AAMM}/{AAMMDD}/diaria-comentada-{AAMMDD}-short.mp4`
 npx tsx scripts/fetch-drive-video.ts --edition {AAMMDD} --orientation vertical
 ```
 
-Escolhe o corte `_Outras redes_` da pasta `Final/` (ou, sem ela, o vertical "final" da regra antiga) e imprime em `next_command` o comando abaixo com o `FILE_ID` pronto. Ele não baixa nada sozinho; com o short já no disco, `next_command` é o plano do `publish-shorts.ts` sobre ele. O download usa o OAuth do próprio projeto (`data/.credentials.json`), não o conector; o script exige `02-reviewed.md` antes de baixar.
+Escolhe o corte `_Outras redes_` da pasta `Final/` (ou, sem ela, o vertical "final" da regra antiga) e imprime em `next_command` o comando abaixo com o `FILE_ID` pronto. Ele não baixa nada sozinho; com o short já no disco, `next_command` é o plano do `publish-shorts.ts` sobre ele. O download usa o OAuth do próprio projeto (`~/.config/diaria/.credentials.json`), não o conector; o script exige `02-reviewed.md` antes de baixar.
 
 ```bash
 npx tsx scripts/publish-shorts.ts {AAMMDD} --from-drive {FILE_ID}

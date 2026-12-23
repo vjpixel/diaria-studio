@@ -21,7 +21,7 @@
  *   npx tsx scripts/clarice-envio-guard-alarm.ts --dry-run      # avalia + imprime, NÃO envia nem persiste
  *   npx tsx scripts/clarice-envio-guard-alarm.ts --to email@x   # override do destinatário
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` (mesmo requisito
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito
  * dos outros alarmes locais deste repo) — só necessário pra ENVIAR o alarme;
  * a leitura dos relatórios não precisa de credencial nenhuma.
  *

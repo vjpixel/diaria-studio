@@ -29,7 +29,7 @@
  *   npx tsx scripts/meta-capi-staleness-alarm.ts --dry-run      # avalia + imprime, NÃO envia/persiste
  *   npx tsx scripts/meta-capi-staleness-alarm.ts --to email@x   # override do destinatário
  *
- * Env: `META_CAPI_ACCESS_TOKEN` (leitura do dataset) + `data/.credentials.json`
+ * Env: `META_CAPI_ACCESS_TOKEN` (leitura do dataset) + `~/.config/diaria/.credentials.json`
  * com o scope `gmail.send` (só necessário pra ENVIAR o alarme).
  *
  * Estado: `data/aquisicao/.meta-capi-staleness-alarm-issues.json` (tracking

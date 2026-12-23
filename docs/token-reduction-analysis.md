@@ -37,7 +37,7 @@ Cada email de newsletter em HTML chega com 80–112k chars (HTML + inline CSS
 nada além de fallback de extração de URL.
 
 **Corte implementado:** `scripts/fetch-newsletter-threads.ts` (#2452)
-- Usa Gmail REST API diretamente (OAuth via `data/.credentials.json`, mesmo
+- Usa Gmail REST API diretamente (OAuth via `~/.config/diaria/.credentials.json`, mesmo
   mecanismo do `inbox-drain.ts`)
 - Extrai somente `text/plain` (fallback: HTML stripped + truncado a 8000 chars)
 - Escreve `CapturedThread[]` JSON compacto via Bash call
@@ -233,7 +233,7 @@ Depois (passo 3 novo):
 ## 5. Instruções de Uso
 
 ```bash
-# Testar localmente (requer data/.credentials.json configurado):
+# Testar localmente (requer ~/.config/diaria/.credentials.json configurado):
 npx tsx scripts/fetch-newsletter-threads.ts \
   --senders "cyberman@mail.beehiiv.com,dan@tldrnewsletter.com" \
   --since-hours 48 \

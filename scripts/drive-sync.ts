@@ -25,7 +25,7 @@
  *   { ok: false, error: ..., ... }    # exit 2 (token expirado/auth falha)
  *
  * Cache: data/drive-cache.json (estrutura documentada em .claude/agents/drive-syncer.md)
- * Credenciais: data/.credentials.json (gerado por scripts/oauth-setup.ts)
+ * Credenciais: ~/.config/diaria/.credentials.json (gerado por scripts/oauth-setup.ts)
  *
  * #2833: o cliente Drive de baixo nível (upload/download/cache/3-way-merge/
  * archive/folder-resolution) foi extraído pra scripts/lib/drive-sync-core.ts

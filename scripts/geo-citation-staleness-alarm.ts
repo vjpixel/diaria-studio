@@ -26,7 +26,7 @@
  *              `apoios-diff-alarm.ts`/`clarice-opens-catchup-alarm.ts`.
  *   --to       override do destinatário (default: resolveEditorEmail).
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` + o junction
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` + o junction
  * `data/` (Google Drive) — mesmo requisito dos demais alarmes por e-mail do
  * repo. NÃO requer nenhuma das API keys de provider GEO — só lê o histórico
  * já escrito, nunca chama os providers.

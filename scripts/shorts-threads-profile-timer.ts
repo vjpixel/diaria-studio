@@ -44,7 +44,7 @@
  * Só age com `publishing.shorts.threads_profile_via_timer: true` (default
  * false): a task fica registrada e o editor liga o config junto com o arme no
  * 300. Pré-requisitos no 300: `THREADS_PERSONAL_*` e os secrets do R2 no
- * `.env`, e o OAuth do Drive (`data/.credentials.json`).
+ * `.env`, e o OAuth do Drive (`~/.config/diaria/.credentials.json`).
  *
  * Uso: npx tsx scripts/shorts-threads-profile-timer.ts [--edition AAMMDD] [--dry-run]
  *   --dry-run: decide e imprime os comandos, sem publicar e sem alarme (lê o Drive).

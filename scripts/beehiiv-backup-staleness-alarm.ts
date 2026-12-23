@@ -38,7 +38,7 @@
  *   npx tsx scripts/beehiiv-backup-staleness-alarm.ts --to email@x   # override do destinatário
  *   npx tsx scripts/beehiiv-backup-staleness-alarm.ts --root data/beehiiv-backup --state data/beehiiv-backup/staleness-alarm-state.json
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` (mesmo requisito
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito
  * dos outros alarmes locais) pra ENVIAR o alarme; `R2_ACCOUNT_ID` +
  * `R2_BACKUP_*` pro check remoto (no `.env` do 300, que a task systemd lê).
  * Requer o junction `data/` (Google Drive) pra ler os snapshots e persistir o

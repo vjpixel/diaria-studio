@@ -48,7 +48,7 @@ Rode manualmente `/diaria-linkedin-semanal --publish-monday {AAMMDD da próxima 
 
 ## Setup (ação local one-time do editor — NÃO feito nesta unidade)
 
-Requer `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) — só necessário pra **enviar** o alarme; a checagem de existência do artefato em si não precisa de credencial nenhuma.
+Requer `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) — só necessário pra **enviar** o alarme; a checagem de existência do artefato em si não precisa de credencial nenhuma.
 
 **Sem `.ps1`/Task Scheduler de propósito** — nenhuma tarefa `Diaria-*` roda no Windows (decisão do editor 260811, #5074). Linux/systemd:
 

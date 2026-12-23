@@ -44,7 +44,7 @@
  *   npx tsx scripts/robots-txt-drift-check.ts --dry-run      # avalia + imprime, NÃO persiste nem alarma
  *   npx tsx scripts/robots-txt-drift-check.ts --to email@x   # override do destinatário do alarme
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` — só necessário
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` — só necessário
  * quando há drift pra de fato enviar o e-mail; a checagem HTTP em si é um
  * GET público sem credencial nenhuma. Não precisa do junction `data/` pra
  * descobrir hosts (lê `workers/*​/wrangler.toml`, local ao checkout) — só

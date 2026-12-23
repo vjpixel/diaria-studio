@@ -3,7 +3,7 @@
  *
  * Drena notificações de "novo apoio" da apoia.se direto do Gmail pessoal
  * (mesmo mecanismo REST não-MCP de `scripts/inbox-drain.ts` — `gFetch` +
- * `data/.credentials.json`, ver `scripts/google-auth.ts`). Desbloqueia a
+ * `~/.config/diaria/.credentials.json`, ver `scripts/google-auth.ts`). Desbloqueia a
  * metade 1 da issue #3859: o bloqueio original ("studio-server headless sem
  * acesso a Gmail") era falso — o projeto já tem esse caminho REST funcionando
  * pro inbox editorial, e ele independe de qualquer MCP.

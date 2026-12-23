@@ -17,7 +17,7 @@
  *   npx tsx scripts/stale-red-pr-alarm.ts --threshold-hours 4    # default 3
  *
  * Env: `gh` autenticado (mesmo requisito de `alarm-issues.ts`) +
- * `data/.credentials.json` com o scope `gmail.send` só pra ENVIAR (sob
+ * `~/.config/diaria/.credentials.json` com o scope `gmail.send` só pra ENVIAR (sob
  * `email_policy: "urgent_only"`, que é o default de `resolveEmailPolicy`,
  * a issue "acao" nunca dispara e-mail — só a issue em si).
  *

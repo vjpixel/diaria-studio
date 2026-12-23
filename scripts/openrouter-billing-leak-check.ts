@@ -22,7 +22,7 @@
  *   npx tsx scripts/openrouter-billing-leak-check.ts --to email@x
  *
  * Env: `OPENROUTER_MANAGEMENT_KEY` (Doppler/.env) pro endpoint de activity;
- * `data/.credentials.json` com scope `gmail.send` só quando há alarme a
+ * `~/.config/diaria/.credentials.json` com scope `gmail.send` só quando há alarme a
  * enviar. Estado: `data/openrouter-billing-leak/state.json`.
  *
  * Exit codes: 0 = leu e avaliou sem vazamento; 1 = erro de execução OU

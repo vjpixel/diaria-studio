@@ -71,7 +71,7 @@
  * `beehiiv-sync.ts`, o diretório não existe. Tratado como "nada a
  * detectar", não como erro: a Parte 1 (regen mecânica, que só depende de
  * código já commitado) roda mesmo assim; só a Parte 2 é pulada com aviso em
- * stderr e exit 0. `data/.credentials.json` com o scope `gmail.send` só é
+ * stderr e exit 0. `~/.config/diaria/.credentials.json` com o scope `gmail.send` só é
  * necessário quando há pendência vencida pra de fato alarmar.
  *
  * Estado: `data/entities/staleness-state.json` (idempotência do alarme +
