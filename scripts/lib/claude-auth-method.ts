@@ -244,6 +244,7 @@ export function checkClaudeAuthMethod(
   try {
     raw = String(
       execFn(claudeBin, ["auth", "status", "--json"], {
+        windowsHide: true,
         encoding: "utf8",
         env,
         timeout: opts.timeoutMs ?? 30_000,

@@ -243,7 +243,7 @@ function log(
  */
 export function createStderrCapturingExecFileSync(onStderr: (stderr: string) => void): typeof execFileSync {
   return ((file: string, args?: readonly string[], options?: Parameters<typeof spawnSync>[2]) => {
-    const r = spawnSync(file, args ?? [], options ?? {});
+    const r = spawnSync(file, args ?? [], { ...options, windowsHide: true });
     const stderr = r.stderr == null ? "" : String(r.stderr);
     try {
       onStderr(stderr);

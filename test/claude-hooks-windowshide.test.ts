@@ -1190,6 +1190,7 @@ const DETACHED_CHILD_ENTRYPOINTS = [
   "eia-compose.ts", // stage-1-run §1d
   "prewarm-verify-cache.ts", // stage-1-run §1e-bis
   "serve-preview.ts", // --detach (#9678)
+  "carrossel-rodizio.ts", // iniciar, depois do gate 4 (#16273)
 ];
 
 const RELATIVE_IMPORT_RE = /(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["'](\.{1,2}\/[^"']+)["']/g;

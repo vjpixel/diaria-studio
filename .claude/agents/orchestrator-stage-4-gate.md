@@ -338,6 +338,12 @@ npx tsx scripts/update-stage-status.ts --edition-dir {EDITION_DIR}/ --stage 4 --
 ```
 Liberar a trava da edição (#10309, standalone, exit ≠ 0 é log-only): `npx tsx scripts/edition-lock.ts release --edition-dir {EDITION_DIR} --complete-stage 4`. O tombstone preserva o sinal de conclusão até o sentinel sincronizar nos outros hosts.
 
+**Rodízio do carrossel do Instagram (#16273) — fail-soft, nunca segura o fechamento.** Só com o sentinel escrito (o texto está final); vale também em `auto_approve`, porque nada vai ao ar sem a aprovação do editor no `/diaria-carrossel`:
+```bash
+npx tsx scripts/carrossel-rodizio.ts iniciar --edition-dir {EDITION_DIR}
+```
+Define os formatos do dia e dispara a produção em segundo plano, em processos próprios (de 30 min a 1h30, só assinaturas do Codex e do Claude). Não esperar nem fazer polling. Exit ≠ 0 ou item `falhou` → logar warn e seguir: sai o carrossel de sempre.
+
 **Derivar pedidos editoriais do diff (#5731).** No gate de aprovação (`sim` ou `auto_approve`), derivar os pedidos comparando snapshots pós-Stage 2 vs estado atual:
 ```bash
 npx tsx scripts/derive-editor-requests.ts derive-stage4 --edition {AAMMDD}
@@ -373,6 +379,9 @@ Próximos passos (#10943, #11208, #12591, #12750), nesta ordem — abra uma sess
   1. /diaria-video-roteiro {AAMMDD} (roteiro de fala do vídeo do D1, antes de gravar)
   2. /diaria-video-montagem {AAMMDD} (depois de gravar o vídeo do D1; monta o XML do Premiere)
   3. /diaria-publica {AAMMDD}{ --skip "{skip_channels}" se --skip foi passado a /diaria-edicao} (depois de exportar do Premiere para {AAMMDD}/Final/: horizontal, depois as Etapas 5 e 6 na mesma sessão, depois o vertical)
+
+Carrosséis do Instagram (#16273): em produção, de 30 min a 1h30. Depois disso, /diaria-carrossel {AAMMDD} mostra a prévia para você
+aprovar, antes do passo 3. Sem aprovação sai o carrossel de sempre. (Omitir se `iniciar` disse que o rodízio está desligado.)
 
 A Etapa 5 não publica sem o link do vídeo no D1 (#12588). Sem vídeo hoje: npx tsx scripts/set-d1-no-video.ts {AAMMDD}
 (depois o upload em modo newsletter e o re-render do HTML) e /diaria-5-publicacao {AAMMDD}{ --skip "{skip_channels}" se --skip foi passado a /diaria-edicao}.
