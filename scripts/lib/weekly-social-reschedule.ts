@@ -530,6 +530,9 @@ export interface FacebookDeleteContext {
   otherPostIds?: readonly string[];
 }
 
+/** #16503: prazo de cada requisição à Graph no apagamento de post agendado. */
+export const FACEBOOK_REQUEST_TIMEOUT_MS = 30_000;
+
 /**
  * DELETE do post agendado do Facebook na Graph API. Token no header, nunca na
  * query string (#7779).
@@ -544,6 +547,9 @@ export interface FacebookDeleteContext {
  * `alreadyGone`: o `DELETE` recusou (4xx) e a consulta mostrou que o post já
  * não existia. Resposta perdida ou 2xx sem `success` confirmados contam como
  * apagados por esta chamada (`false`).
+ *
+ * #16503: cada requisição (DELETE e consultas) expira em `timeoutMs`; DELETE
+ * sem resposta cai na consulta, como qualquer exceção do `fetch`.
  */
 export async function deleteFacebookScheduledPost(
   fbPostId: string,
@@ -551,11 +557,14 @@ export async function deleteFacebookScheduledPost(
   apiVersion: string,
   context: FacebookDeleteContext,
   fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = FACEBOOK_REQUEST_TIMEOUT_MS,
 ): Promise<CancelOutcome> {
+  const timedFetch: typeof fetch = (url, init) =>
+    fetchImpl(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(timeoutMs) });
   let problem: string;
   let refused = false;
   try {
-    const res = await fetchImpl(`https://graph.facebook.com/${apiVersion}/${encodeURIComponent(fbPostId)}`, {
+    const res = await timedFetch(`https://graph.facebook.com/${apiVersion}/${encodeURIComponent(fbPostId)}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${pageToken}` },
     });
@@ -573,7 +582,7 @@ export async function deleteFacebookScheduledPost(
     postId: fbPostId,
     scheduledUnix: Math.floor(Date.parse(context.scheduledAt) / 1000),
     otherPostIds: context.otherPostIds,
-    fetchImpl,
+    fetchImpl: timedFetch,
   });
   if (presence.status === "absent") return { alreadyGone: refused };
   const why = presence.status === "exists" ? "o post segue na página" : `consulta inconclusiva (${presence.error})`;
