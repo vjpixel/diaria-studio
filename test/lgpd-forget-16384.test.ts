@@ -1033,12 +1033,12 @@ describe("comando de exclusão", () => {
     clarice.prepare("INSERT INTO clarice_users (email, name) VALUES (?, ?)").run(variant, "Fulana");
     clarice.close();
     const db = openDiariaSubscribersDb(join(dir, "diaria-subscribers/diaria-subscribers.db.conflict1"));
-    ensureSubscriber(db, "kit", "99", "leitor.ficticio+kit@gmail.com");
+    ensureSubscriber(db, "kit", "99", "leitor.ficticio+x@gmail.com");
     db.close();
     const subject = subjectFor(email);
     assert.deepEqual(discoverSubject(dir, subject), []);
     assert.ok(subject.emails.has(variant), [...subject.emails].join());
-    assert.ok(subject.emails.has("leitor.ficticio+kit@gmail.com"));
+    assert.ok(subject.emails.has("leitor.ficticio+x@gmail.com"));
     assert.ok(subject.kitIds.has("99"));
   });
 
