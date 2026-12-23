@@ -12,7 +12,7 @@ Runbook de quando alguém pede para ter os dados apagados (#16384). Para quem s�
 
 Rodar fora do horário das tasks agendadas (`docs/scheduled-tasks-registry.md`), que escrevem nos mesmos arquivos.
 
-Variáveis necessárias no `.env`: `KIT_API_KEY`, `KIT_CURSOS_API_KEY`, `BREVO_CLARICE_API_KEY`, `BREVO_DIARIA_API_KEY`, `BEEHIIV_API_KEY` (e a publicação, `BEEHIIV_PUBLICATION_ID` ou `platform.config.json`), `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `POLL_SECRET`, `ADMIN_SECRET`; `LGPD_FORGET_KEY` é opcional. Sem alguma, o store sai `[nao_verificado]`.
+Variáveis necessárias no `.env`: `KIT_API_KEY`, `KIT_CURSOS_API_KEY`, `BREVO_CLARICE_API_KEY`, `BREVO_DIARIA_API_KEY`, `BEEHIIV_API_KEY` (e a publicação, `BEEHIIV_PUBLICATION_ID` ou `platform.config.json`), `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `POLL_SECRET`, `ADMIN_SECRET`, `FB_ACCESS_TOKEN_PERMANENTE` (token da Meta com `ads_management`; `META_ADS_ACCESS_TOKEN` só lista e a remoção é recusada); `LGPD_FORGET_KEY` é opcional. Sem alguma, o store sai `[nao_verificado]`.
 
 1. Confirmar que o pedido veio do próprio endereço. Se não, responder pedindo que escreva dele.
 2. Na máquina com `data/` e `.env` completo, simular:
@@ -38,7 +38,7 @@ Variáveis necessárias no `.env`: `KIT_API_KEY`, `KIT_CURSOS_API_KEY`, `BREVO_C
    - **4**: o endereço foi achado e há o que conferir à mão nas linhas `[conferir]`. Ver "Como conferir as linhas `[conferir]`".
 
    O evento de cancelamento do Kit pode chegar depois: se `kv-kit-events` pedir nova rodada, **esperar alguns minutos** antes de repetir (sem ver o evento, o comando só libera 10 minutos depois do cancelamento; o comprovante dessa espera fica em `data/lgpd/`, sem dado pessoal, e se estiver ilegível a espera recomeça). Uma "possível menção em binário" **não se resolve repetindo**: abrir o arquivo.
-6. Fazer à mão o que é `[retido]` e cabe fazer: painel do Stripe, apoia.se, MillionVerifier, correspondência no Gmail. O `run-log` que o comando olha é só o da máquina atual: nas outras, conferir à parte.
+6. Se `meta-publicos` sair `[conferir]` (sem token, permissão, termos de público ou público de origem não reconhecida) ou `[falhou]`, resolver e rodar de novo, ou fazer o passo manual: no Gerenciador de Anúncios, em Públicos, tirar o endereço de cada público de lista de clientes (ou recriar a lista sem ele). Fazer à mão também o que é `[retido]` e cabe fazer: painel do Stripe, apoia.se, MillionVerifier, correspondência no Gmail. O `run-log` que o comando olha é só o da máquina atual: nas outras, conferir à parte.
 7. Informar o pedido a quem recebeu os dados, para repetir a exclusão (LGPD, art. 18, §6º).
 8. Responder à pessoa: o que foi apagado, o que ficou retido e por quê. Dizer também que, **para não voltar a receber**, o endereço fica bloqueado (blacklist) na Brevo, como cancelado no Kit e, para quem recebia a Clarice News, no store e na lista de esquecimento dela. O comando não apaga backups nem versões antigas no Drive: **não dizer que foram apagados**.
 
@@ -57,6 +57,16 @@ A saída lista todos os nomes, em dois grupos. `arquivos-data` (também na simul
 A lista dos stores, com a ação e o motivo de cada um, é `scripts/lib/lgpd-stores.ts`. Store novo com e-mail entra lá; o teste `test/lgpd-forget-16384.test.ts` cobra tabelas SQLite, bindings KV, funções de chave e contas configuradas, e a varredura final do comando aponta arquivo de `data/` que ainda cite a pessoa.
 
 O `run-log` não é alterado: o comando só avisa onde a pessoa aparece.
+
+## Públicos de anúncio da Meta
+
+Decisão do editor (23/12/2026): quem cancela a newsletter **ou** pede exclusão sai das listas de público enviadas à Meta (#16533).
+
+- **Quais públicos:** os que a conta de anúncios lista como `subtype` `CUSTOM` (lista enviada), mais os ids de `meta_ads.publicos_lista` em `platform.config.json`. Públicos de pixel e de regra não são tocados: expiram pela janela de retenção de cada um. Origem não reconhecida vira pendência no relatório.
+- **Como:** `DELETE /{id}/users` da Marketing API, com o e-mail em SHA-256 ([guia](https://developers.facebook.com/docs/marketing-api/audiences/guides/custom-audiences)). A Meta não devolve os membros: pedido aceito não prova que a pessoa estava lá.
+- **Pedido de exclusão:** o passo `meta-publicos` do `lgpd-forget.ts`.
+- **Cancelamento:** `scripts/meta-publicos-remove-cancelados.ts`, último passo da task `Diaria-Kit-Roster-Ingest`, **desligado até** `meta_ads.remocao_cancelados.enabled` ser `true`. Sem `--write` só simula. Quem segue assinando (Kit ativo ou com confirmação pendente, ou Brevo diária ativa) nunca é removido. Quem volta a assinar não é recolocado: entra na próxima lista que o editor subir.
+- **Subir lista:** o repositório não envia lista à Meta; quem sobe é o editor, à mão. A lista leva **só assinantes ativos**, sem quem cancelou ou pediu exclusão. Depois de subir ou acrescentar endereços num público **que já existia**, rodar `npx tsx scripts/meta-publicos-remove-cancelados.ts --write --reenviar`: o job não repete quem já pediu para tirar. Público novo (id novo) é tratado sozinho.
 
 ## Registro e novo cadastro
 

@@ -30,6 +30,15 @@ import { maskEmail, redactEmails } from "./lgpd-forget-ledger.ts";
 import type { StoreResult, Subject } from "./lgpd-local.ts";
 import { FORM_HISTORY_PREFIX, formDraftKey, formResponseKey, normalizeFormEmail } from "./onboarding-form-contract.ts";
 import { buildPurgePlan } from "./purge-leaderboard-plan.ts";
+import { META_ADS_AD_ACCOUNT_ID } from "./meta-ads-ingest.ts";
+import {
+  MetaApiError,
+  metaEmailHash,
+  metaToken,
+  readMetaPublicosConfig,
+  removeFromAudience,
+  resolveListAudiences,
+} from "./meta-publicos.ts";
 import { purgeScoreCounterDo, type PurgeScoreCounterFetchFn } from "./purge-score-counter-do.ts";
 import { deleteVotesAndAdjustStats } from "./purge-vote-stats.ts";
 import { apoioDesdeKvKey } from "./shared/apoiador-meses.ts";
@@ -192,6 +201,46 @@ export async function runBeehiiv(ctx: RemoteCtx): Promise<StoreResult> {
   }
   if (left > 0) return { status: "falhou", detail: `${left} assinatura(s) ainda aparecem depois do DELETE; rodar de novo` };
   return summary(ctx, count, "assinatura(s)");
+}
+
+// ── Meta: públicos de lista ───────────────────────────────────────────────
+
+const META_EXPIRA = "os de pixel/regra não são tocados: expiram pela janela de retenção de cada um";
+const META_MANUAL =
+  "PASSO MANUAL: no Gerenciador de Anúncios, em Públicos, tirar o endereço de cada público de lista de clientes (ou recriar a lista sem ele)";
+
+/**
+ * #16533. `conferir` = depende de gente (token, permissão, termos, id); `falhou`
+ * = a chamada deu erro e vale repetir. A Meta não devolve membros: `ok` é o
+ * pedido aceito, não a prova de que a pessoa estava lá.
+ */
+export async function runMetaPublicos(ctx: RemoteCtx): Promise<StoreResult> {
+  const token = metaToken(ctx.env);
+  if (!token) return { status: "conferir", detail: `sem token da Meta no ambiente. ${META_MANUAL}; ${META_EXPIRA}` };
+  const { listIds } = readMetaPublicosConfig(resolve(ROOT, "platform.config.json"));
+  const audiences = await resolveListAudiences({ accountId: META_ADS_AD_ACCOUNT_ID, token, configIds: listIds });
+  const hashes = [...new Set([...ctx.subject.emails].map(metaEmailHash))];
+  const problems = [...audiences.pending];
+  let done = 0;
+  for (const id of audiences.ids) {
+    if (!ctx.execute) continue;
+    try {
+      await removeFromAudience(id, hashes, token);
+      done++;
+    } catch (e) {
+      if (!(e instanceof MetaApiError)) throw e;
+      problems.push({ detail: `público ${id}: ${e.message}`, manual: e.manual });
+    }
+  }
+  const summaryText = ctx.execute
+    ? `pedido de remoção aceito em ${done} de ${audiences.ids.length} público(s) de lista (a Meta não devolve membros)`
+    : `${audiences.ids.length} público(s) de lista receberiam o pedido de remoção (permissão de escrita só é testada na execução)`;
+  if (problems.length > 0) {
+    const status = problems.every((p) => p.manual) ? "conferir" : "falhou";
+    return { status, detail: `${summaryText}; ${problems.map((p) => p.detail).join("; ")}. ${META_MANUAL}; ${META_EXPIRA}` };
+  }
+  if (audiences.ids.length === 0) return { status: "nada", detail: `a conta não tem público de lista; ${META_EXPIRA}` };
+  return { status: "ok", detail: `${summaryText}; ${META_EXPIRA}` };
 }
 
 // ── Cloudflare KV ─────────────────────────────────────────────────────────

@@ -1,0 +1,274 @@
+/**
+ * meta-publicos-16533.test.ts (#16533) — públicos de lista da Meta. Só `fetch`
+ * simulado, com o contrato de:
+ *   remover  DELETE /{audience}/users, payload {schema: EMAIL_SHA256, data}
+ *            https://developers.facebook.com/docs/marketing-api/audiences/guides/custom-audiences
+ *            resposta audience_id/num_received/num_invalid_entries
+ *            https://developers.facebook.com/docs/marketing-api/reference/custom-audience/users/
+ *   listar   GET /act_{id}/customaudiences → {data, paging}
+ *            https://developers.facebook.com/docs/marketing-api/reference/ad-account/customaudiences/
+ *   subtype  https://developers.facebook.com/docs/marketing-api/reference/custom-audience/
+ *   erros    200/1870090 termos não aceitos, 80003 limite (páginas acima)
+ */
+
+import { after, afterEach, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { computeCancelados, main, type StoreRow } from "../scripts/meta-publicos-remove-cancelados.ts";
+import { ensureSubscriber, openDiariaSubscribersDb, upsertSubscription } from "../scripts/lib/diaria-subscribers-db.ts";
+import { runMetaPublicos, type RemoteCtx } from "../scripts/lib/lgpd-remote.ts";
+import { metaEmailHash, readMetaPublicosConfig, resolveListAudiences } from "../scripts/lib/meta-publicos.ts";
+import { SCHEDULED_TASKS } from "../scripts/lib/scheduled-tasks.ts";
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const SAIU = "saiu@example.com";
+const FICA = "fica@example.com";
+
+interface Sim {
+  audiences: { id: string; subtype?: string }[];
+  deletes: { id: string; schema: string; data: string[] }[];
+  methods: string[];
+  deleteError?: { status: number; code: number; subcode?: number; message: string };
+  listError?: boolean;
+  invalid?: number;
+}
+
+const newSim = (over: Partial<Sim> = {}): Sim => ({
+  audiences: [{ id: "111", subtype: "CUSTOM" }, { id: "222", subtype: "WEBSITE" }, { id: "333", subtype: "LOOKALIKE" }],
+  deletes: [],
+  methods: [],
+  ...over,
+});
+
+function fakeFetch(sim: Sim): typeof fetch {
+  return (async (input: unknown, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    const method = init.method ?? "GET";
+    sim.methods.push(method);
+    assert.equal(url.host, "graph.facebook.com");
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    if (method === "GET") {
+      assert.match(url.pathname, /\/act_\d+\/customaudiences$/);
+      if (sim.listError) return json({ error: { code: 1, message: "fora do ar" } }, 500);
+      return json({ data: sim.audiences, paging: {} });
+    }
+    assert.equal(method, "DELETE");
+    const id = /\/(\d+)\/users$/.exec(url.pathname)![1];
+    const form = new URLSearchParams(String(init.body));
+    const payload = JSON.parse(form.get("payload")!) as { schema: string; data: string[] };
+    assert.equal(form.get("access_token"), "tok-fake");
+    if (sim.deleteError) {
+      const { status, code, subcode, message } = sim.deleteError;
+      return json({ error: { code, error_subcode: subcode, message } }, status);
+    }
+    sim.deletes.push({ id, ...payload });
+    return json({ audience_id: id, num_received: payload.data.length, num_invalid_entries: sim.invalid ?? 0 });
+  }) as typeof fetch;
+}
+
+describe("normalização e públicos de lista", () => {
+  it("hash = SHA-256 do e-mail sem espaços e em minúsculas", () => {
+    assert.equal(metaEmailHash("  Saiu@Example.COM "), sha(SAIU));
+  });
+
+  it("só lista enviada entra; origem desconhecida vira pendência; id de config entra", async () => {
+    const sim = newSim({ audiences: [{ id: "111", subtype: "CUSTOM" }, { id: "222", subtype: "WEBSITE" }, { id: "444" }] });
+    const got = await resolveListAudiences({ accountId: "1", token: "tok-fake", configIds: ["999"], fetchImpl: fakeFetch(sim) });
+    assert.deepEqual(got.ids.sort(), ["111", "999"]);
+    assert.equal(got.pending.length, 1);
+    assert.match(got.pending[0].detail, /444/);
+  });
+
+  it("falha ao listar é pendência, não lista vazia", async () => {
+    const got = await resolveListAudiences({ accountId: "1", token: "tok-fake", configIds: [], fetchImpl: fakeFetch(newSim({ listError: true })) });
+    assert.equal(got.pending.length, 1);
+    assert.equal(got.pending[0].manual, false);
+  });
+
+  it("id mal escrito na configuração lança; o padrão vem desligado", () => {
+    const dir = mkdtempSync(join(tmpdir(), "meta-cfg-16533-"));
+    const path = join(dir, "c.json");
+    writeFileSync(path, JSON.stringify({ meta_ads: { publicos_lista: [123] } }));
+    assert.throws(() => readMetaPublicosConfig(path), /publicos_lista/);
+    rmSync(dir, { recursive: true, force: true });
+    assert.equal(readMetaPublicosConfig("platform.config.json").removeCancelled, false);
+  });
+
+  it("a task diária tem o passo, com --write", () => {
+    const step = SCHEDULED_TASKS.find((t) => t.name === "Diaria-Kit-Roster-Ingest")!.steps.at(-1)!;
+    assert.equal(step.script, "scripts/meta-publicos-remove-cancelados.ts");
+    assert.deepEqual(step.args, ["--write"]);
+  });
+});
+
+describe("passo do pedido de exclusão", () => {
+  const real = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = real;
+  });
+  const ctx = (execute: boolean, env: NodeJS.ProcessEnv = { FB_ACCESS_TOKEN_PERMANENTE: "tok-fake" }): RemoteCtx => ({
+    subject: { emails: new Set([SAIU]), kitIds: new Set(), keys: new Set([SAIU]), kitCancelledNow: new Set(), token: () => "x" },
+    execute,
+    env,
+  });
+  const run = (sim: Sim, execute = true) => {
+    globalThis.fetch = fakeFetch(sim);
+    return runMetaPublicos(ctx(execute));
+  };
+
+  it("remove o hash certo só dos públicos de lista e diz que os de pixel expiram", async () => {
+    const sim = newSim();
+    const result = await run(sim);
+    assert.equal(result.status, "ok");
+    assert.deepEqual(sim.deletes, [{ id: "111", schema: "EMAIL_SHA256", data: [sha(SAIU)] }]);
+    assert.match(result.detail, /expiram/);
+    assert.ok(!result.detail.includes(SAIU));
+  });
+
+  it("dry-run não remove", async () => {
+    const sim = newSim();
+    await run(sim, false);
+    assert.deepEqual(sim.methods, ["GET"]);
+  });
+
+  it("sem token: passo manual, nunca completo", async () => {
+    const result = await runMetaPublicos(ctx(true, {}));
+    assert.equal(result.status, "conferir");
+    assert.match(result.detail, /PASSO MANUAL/);
+  });
+
+  it("permissão ou termos: passo manual; limite de chamadas: falha a repetir", async () => {
+    const terms = await run(newSim({ deleteError: { status: 400, code: 200, subcode: 1870090, message: "terms" } }));
+    assert.equal(terms.status, "conferir");
+    assert.match(terms.detail, /200\/1870090.*PASSO MANUAL/);
+    const limit = await run(newSim({ deleteError: { status: 400, code: 80003, message: "too many" } }));
+    assert.equal(limit.status, "falhou");
+  });
+
+  it("2xx com entrada inválida e falha ao listar não passam por sucesso", async () => {
+    assert.equal((await run(newSim({ invalid: 1 }))).status, "falhou");
+    assert.equal((await run(newSim({ listError: true }))).status, "falhou");
+  });
+});
+
+describe("quem cancelou", () => {
+  const row = (subscriberId: number, email: string, platform: string, status: string): StoreRow => ({ subscriberId, email, platform, status });
+
+  it("cancelado sai; ativo, confirmação pendente e bounce não", () => {
+    const got = computeCancelados(
+      [row(1, "beehiiv-saiu@example.com", "beehiiv", "inactive"), row(2, "bounce@example.com", "kit", "bounced")],
+      [
+        { email_address: SAIU, state: "cancelled" },
+        { email_address: FICA, state: "active" },
+        { email_address: "pendente@example.com", state: "inactive" },
+      ],
+    );
+    assert.deepEqual([...got.cancelled].sort(), [sha(SAIU), sha("beehiiv-saiu@example.com")].sort());
+  });
+
+  it("ativo em outro lugar, ou voltou no Kit depois do store, nunca é removido", () => {
+    const got = computeCancelados(
+      [
+        row(1, FICA, "beehiiv", "inactive"),
+        row(2, "brevo@example.com", "kit", "cancelled"),
+        row(2, "brevo@example.com", "brevo_diaria", "active"),
+        row(3, "a.b@gmail.com", "kit", "cancelled"),
+      ],
+      [{ email_address: FICA, state: "active" }, { email_address: "ab@gmail.com", state: "active" }],
+    );
+    assert.equal(got.cancelled.size, 0);
+    assert.equal(got.vetoed, 3);
+  });
+
+  it("`active` do Beehiiv (arquivo) não segura quem cancelou no Kit", () => {
+    const got = computeCancelados([row(1, SAIU, "beehiiv", "active")], [{ email_address: SAIU, state: "cancelled" }]);
+    assert.deepEqual([...got.cancelled], [sha(SAIU)]);
+  });
+});
+
+describe("job de cancelados", () => {
+  const dir = mkdtempSync(join(tmpdir(), "meta-pub-16533-"));
+  const dbPath = join(dir, "s.db");
+  const statePath = join(dir, "removidos.json");
+  const db = openDiariaSubscribersDb(dbPath);
+  upsertSubscription(db, ensureSubscriber(db, "kit", "1", SAIU), "kit", {
+    status: "cancelled", enteredAt: null, exitedAt: null, source: null,
+  });
+  db.close();
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const run = async (sim: Sim, args: string[], state = "cancelled", over: Record<string, unknown> = {}) => {
+    const lines: string[] = [];
+    const code = await main(args, {
+      env: { KIT_API_KEY: "k", FB_ACCESS_TOKEN_PERMANENTE: "tok-fake" },
+      log: (l) => lines.push(l),
+      dbPath,
+      statePath,
+      config: { listIds: [], removeCancelled: true },
+      listKit: async () => [{ email_address: SAIU, state }, { email_address: FICA, state: "active" }] as never,
+      fetchImpl: fakeFetch(sim),
+      ...over,
+    });
+    return { code, out: lines.join("\n") };
+  };
+
+  it("desligado: --write não chama nada", async () => {
+    const sim = newSim();
+    const { code, out } = await run(sim, ["--write"], "cancelled", { config: { listIds: [], removeCancelled: false } });
+    assert.equal(code, 0);
+    assert.match(out, /desligado/);
+    assert.deepEqual(sim.methods, []);
+  });
+
+  it("simulação não remove nem grava", async () => {
+    const sim = newSim();
+    assert.equal((await run(sim, [])).code, 0);
+    assert.deepEqual(sim.methods, ["GET"]);
+    assert.equal(existsSync(statePath), false);
+  });
+
+  it("falha na remoção sai 1 e não marca como removido", async () => {
+    const sim = newSim({ deleteError: { status: 500, code: 2650, message: "falhou" } });
+    const { code, out } = await run(sim, ["--write"]);
+    assert.equal(code, 1);
+    assert.match(out, /FALHA/);
+    assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")), { "111": [] });
+  });
+
+  it("remove uma vez, não repete, --reenviar repete; registro sem e-mail", async () => {
+    const sim = newSim();
+    assert.equal((await run(sim, ["--write"])).code, 0);
+    assert.equal((await run(sim, ["--write"])).code, 0);
+    assert.deepEqual(sim.deletes, [{ id: "111", schema: "EMAIL_SHA256", data: [sha(SAIU)] }]);
+    assert.ok(!readFileSync(statePath, "utf8").includes("@"));
+    await run(sim, ["--write", "--reenviar"]);
+    assert.equal(sim.deletes.length, 2);
+  });
+
+  it("voltou a assinar: avisa, sai do registro e um novo cancelamento remove de novo", async () => {
+    const sim = newSim();
+    const back = await run(sim, ["--write"], "active");
+    assert.match(back.out, /voltaram a assinar/);
+    assert.deepEqual(sim.deletes, []);
+    assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")), { "111": [] });
+    await run(sim, ["--write"]);
+    assert.equal(sim.deletes.length, 1);
+  });
+
+  it("Kit sem ninguém na base ou store ausente: não remove", async () => {
+    const sim = newSim();
+    assert.equal((await run(sim, ["--write"], "cancelled", { listKit: async () => [] })).code, 1);
+    assert.equal((await run(sim, ["--write"], "cancelled", { dbPath: join(dir, "nao-existe.db") })).code, 1);
+    assert.deepEqual(sim.methods, []);
+  });
+
+  it("origem de público desconhecida deixa a rodada incompleta", async () => {
+    const sim = newSim({ audiences: [{ id: "444" }] });
+    const { code, out } = await run(sim, ["--write"]);
+    assert.equal(code, 1);
+    assert.match(out, /PENDÊNCIA.*444/);
+  });
+});

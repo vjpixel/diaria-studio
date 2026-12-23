@@ -2286,6 +2286,9 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       // #10746). Sem bestEffort de propósito: Worker fora do ar ou 401 deixa a
       // unit failed e o alarme de units falhas avisa, mesmo com o roster ok.
       { key: "webhooks", script: "scripts/diaria-subscribers-ingest-kit-webhooks.ts", args: ["--write"] },
+      // #16533: tira das listas de público da Meta quem cancelou. Por último e
+      // sem bestEffort; desligado em meta_ads.remocao_cancelados sai 0.
+      { key: "meta-publicos", script: "scripts/meta-publicos-remove-cancelados.ts", args: ["--write"] },
     ],
     logPath: "diaria-subscribers/.kit-roster-ingest.log",
     // Daily 04:25 BRT — depois da fronteira do dia (00:00 BRT) e antes do

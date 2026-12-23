@@ -11,6 +11,7 @@
  *            https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/values/methods/get/
  *            https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/values/methods/update/
  *            https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/values/methods/delete/
+ *   Meta     GET /act_{id}/customaudiences e DELETE /{id}/users (test/meta-publicos-16533.test.ts)
  *   É IA?    `handleAdminPurgeScoreDo` em workers/poll/src/index.ts: corpo {email, brand, sig},
  *            sig = HMAC(ADMIN_SECRET, "purge-score-do:{brand}:{email}")
  */
@@ -163,6 +164,8 @@ interface Sim {
   brevoNumber?: boolean;
   /** Um único endereço conhecido pelo Kit (default: EMAIL). */
   known?: string;
+  /** Status de erro nas chamadas à Meta. */
+  metaFails?: number;
 }
 
 function install(sim: Sim): () => void {
@@ -196,6 +199,10 @@ function install(sim: Sim): () => void {
         Object.assign(sub!.fields, body.fields);
       }
       return json({ subscriber: { ...sub, email_address: EMAIL } });
+    }
+    if (url.host === "graph.facebook.com") {
+      if (sim.metaFails) return json({ error: { code: 2, message: "fora do ar" } }, sim.metaFails);
+      return method === "GET" ? json({ data: [{ id: "111", subtype: "CUSTOM" }], paging: {} }) : json({ audience_id: "111" });
     }
     if (url.host === "api.brevo.com") {
       const account = headers.get("api-key")!;
@@ -255,6 +262,7 @@ const ENV = {
   BEEHIIV_API_KEY: "beehiiv",
   CLOUDFLARE_ACCOUNT_ID: "conta",
   CLOUDFLARE_API_TOKEN: "token",
+  META_ADS_ACCESS_TOKEN: "token-meta",
 };
 
 const newSim = (): Sim => ({
@@ -445,6 +453,21 @@ describe("comando de exclusão", () => {
     assert.ok(!out.includes("leitora"), out);
     sim.fail.clear();
     assert.equal((await run(dir, sim, ["--execute"])).code, 0);
+  });
+
+  it("Meta: sem token o relatório não termina completo (4); com erro da API sai 1 (#16533)", async () => {
+    const dir = make();
+    await call(dir, newSim(), [], EMAIL);
+    const semToken = await call(dir, newSim(), ["--execute"], `${EMAIL}\n${EMAIL}`, { ...ENV, META_ADS_ACCESS_TOKEN: undefined });
+    assert.equal(semToken.code, 4, semToken.out);
+    assert.match(semToken.out, /\[conferir\] meta-publicos.*PASSO MANUAL/);
+    const outro = make();
+    const sim = newSim();
+    sim.metaFails = 500;
+    const erro = await run(outro, sim, ["--execute"]);
+    assert.equal(erro.code, 1, erro.out);
+    assert.match(erro.out, /\[falhou\] meta-publicos/);
+    assert.match(erro.out, /\[nao_verificado\] store-clarice/);
   });
 
   it("votação do tema, arquivo de placar e log de voto saem do KV", async () => {
