@@ -141,6 +141,7 @@ import {
   linkedInIdempotencyNamespaceForDir,
   isAlarmingDocumentFallback,
   linkedInDailyDocumentFallbackFingerprint,
+  allDailyDocumentsPublished, // #16351
   prepareDailyLinkedInDocument,
   resolveLinkedInDocumentTitle,
   clampLinkedInDocumentTitle, // #13847 — título do documento do 4º post
@@ -153,6 +154,7 @@ import { uploadImageToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { archiveUploadedFileToR2 } from "./lib/public-images-archive.ts";
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
+import { closeLinkedInDocumentFallbackAlarm } from "./lib/linkedin-document-alarm.ts"; // #16351
 import { isNodeTestContext } from "./lib/test-context-guard.ts";
 
 // ── Helpers ───────────────────────────────────────────────────────────
@@ -1450,6 +1452,8 @@ async function main(): Promise<number | void> {
   }
 
   const results: PostEntry[] = [];
+  // #16351 — entries só relidas do store nesta rodada (não provam publicação nova).
+  const reused = new Set<PostEntry>();
   const ctx: DispatchContext = {
     publishedPath,
     webhookUrl,
@@ -1586,6 +1590,7 @@ async function main(): Promise<number | void> {
       if (existing) {
         console.log(`SKIP linkedin/${d}/main — already ${existing.status}`);
         results.push(existing);
+        reused.add(existing);
       } else {
         let text: string;
         try {
@@ -1714,6 +1719,7 @@ async function main(): Promise<number | void> {
       if (existing) {
         console.log(`SKIP linkedin/um/main — already ${existing.status}`);
         results.push(existing);
+        reused.add(existing);
       } else {
         let umImages: Record<string, { url?: string }> | undefined;
         try {
@@ -1784,6 +1790,15 @@ async function main(): Promise<number | void> {
   // não saiu. Um por motivo (fingerprint pelo código, reusa a mesma issue).
   // Fail-soft: o post já está na fila no formato do fallback.
   if (!isTest) await alarmLinkedInDocumentFallbacks(results, editionDate);
+
+  // #16351 — publicação completa (sem --only) e real, com todos os documentos
+  // aceitos: o alarme não reproduz mais. 4º post com `skip` conta como parcial.
+  if (!isTest && !onlyArg && doSchedule && !documentOptOut && useMelhorSummary.status !== "skip") {
+    const expected = useMelhorSummary.status === "ready" ? [...destaques, "um"] : destaques;
+    if (destaques.length >= 2 && allDailyDocumentsPublished(results, expected, reused)) {
+      closeLinkedInDocumentFallbackAlarm(LINKEDIN_DAILY_DOCUMENT_FALLBACK_CHECK);
+    }
+  }
 
   // Sumário final
   const summary = {
