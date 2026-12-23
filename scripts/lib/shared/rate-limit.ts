@@ -40,3 +40,38 @@ export async function checkKvRateLimit(
 export function clientIpFromRequest(request: Request): string {
   return request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "";
 }
+
+/**
+ * #16373: variante que conta MEMBROS DISTINTOS por chave em vez de pedidos.
+ * Repetir o mesmo membro (recarregar a página, abrir o PDF do mesmo link) não
+ * consome o limite; o `limit + 1`-ésimo membro diferente é recusado. Serve para
+ * limite por IP onde o IP é compartilhado (escritório, operadora móvel).
+ *
+ * `member` é gravado como está: quem chama passa um hash, nunca dado pessoal.
+ * A janela reinicia a cada membro novo aceito (mesma semântica deslizante de
+ * `checkKvRateLimit`). Valor ilegível na chave conta como lista vazia. Erro do
+ * KV propaga; quem chama decide se abre ou fecha.
+ */
+export async function checkKvDistinctRateLimit(
+  kv: KVNamespace,
+  key: string,
+  member: string,
+  limit: number,
+  windowSec: number,
+): Promise<RateLimitResult> {
+  const raw = await kv.get(key);
+  let seen: string[] = [];
+  if (raw) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) seen = parsed.filter((v): v is string => typeof v === "string");
+    } catch {
+      seen = [];
+    }
+  }
+  if (seen.includes(member)) return { allowed: true, count: seen.length };
+  if (seen.length >= limit) return { allowed: false, count: seen.length };
+  seen.push(member);
+  await kv.put(key, JSON.stringify(seen), { expirationTtl: windowSec });
+  return { allowed: true, count: seen.length };
+}

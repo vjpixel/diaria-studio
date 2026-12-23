@@ -38,6 +38,7 @@
  * KV: `CURSOS_SUBSCRIBERS` — populado por `scripts/sync-cursos-subscribers-kv.ts`
  * (chave `subscriber:{sha256(email)}`, ver `lib/shared/subscriber-verify.ts`).
  */
+import { clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts"; // #16373
 import { CURSOS_FULL_HTML } from "./courses-full.generated.ts";
 import { renderGatePage } from "./gate-page.ts";
 import { checkGateRateLimit, checkGateSubscriber, shouldRecheckEmailVerification } from "./gate.ts";
@@ -198,6 +199,19 @@ function html(body: string, extraHeaders: Record<string, string> = {}): Response
  * promete cobertura e não entrega (travado por `test/cursos-worker-first.test.ts`). */
 export const GATED_INDEX_PATHS = ["/", "/index.html"];
 
+/** #16373: limite por IP do `?email=` em `/`. Fecha em erro do KV, sem
+ * derrubar o caminho do cookie de quem já tem sessão. */
+async function emailParamAllowed(request: Request, env: Env): Promise<boolean> {
+  try {
+    const rl = await checkGateRateLimit(env.CURSOS_SUBSCRIBERS, clientIpFromRequest(request));
+    if (!rl.allowed) console.warn("[cursos] ?email= acima do limite por IP — servindo teaser");
+    return rl.allowed;
+  } catch (err) {
+    console.error("[cursos] rate limit do ?email= indisponível — servindo teaser:", err);
+    return false;
+  }
+}
+
 /** Handler do index — resolve qual variante servir. Path A (`?email=`) tem
  * prioridade sobre o cookie (a newsletter é a fonte de verdade mais fresca);
  * cookie é o fallback pra navegação subsequente na mesma sessão.
@@ -280,7 +294,9 @@ async function handleIndex(request: Request, env: Env): Promise<Response> {
     // teaser caso contrário) — nunca um throw, nunca resposta diferente.
     if (canIssueSession && emailParam && isValidEmailFormat(emailParam)) {
       const shouldRecheck = await shouldRecheckEmailVerification(env.CURSOS_SUBSCRIBERS, emailParam);
-      if (shouldRecheck) {
+      // #16373: mesmo balde por IP do `/gate/verify`. Estourado (ou KV com
+      // erro), não consulta nem emite sessão: segue para o cookie e o teaser.
+      if (shouldRecheck && (await emailParamAllowed(request, env))) {
         const outcome = await checkGateSubscriber(env, emailParam);
         if (outcome.status === "active") {
           // #4320: contraparte do log de "não confirmado" logo abaixo — sem

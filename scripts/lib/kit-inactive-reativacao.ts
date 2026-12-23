@@ -32,7 +32,8 @@
  *   form de SISTEMA `KIT_ACTIVATE_FORM_ID` (9839463) e promove a `active`
  *   sem e-mail nenhum — o equivalente exato a clicar no link do DOI. Medido:
  *   `inactive` -> `active`, mesmo id, mesmo `created_at`.
- * - SEM token (`t=` vazio, link copiado/reencaminhado): re-vincula ao
+ * - SEM token (`t=` vazio, link copiado/reencaminhado): desde o #16372 o
+ *   worker pede o clique num botão antes; depois re-vincula ao
  *   `KIT_DOI_FORM_ID` e segue `inactive`, com id e `created_at` intactos —
  *   ou seja, continua elegível pro Brevo se já tinha passado das 72h.
  *   Medido: o re-vínculo NÃO disparou um 2º e-mail de confirmação (probe
