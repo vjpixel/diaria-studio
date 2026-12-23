@@ -35,7 +35,7 @@ export function buildMagicLinkLimitFindings(get: (key: string) => string | null,
       body: [
         `O contador global de links mágicos do Worker \`poll\` chegou a ${MAGIC_LINK_DAILY_LIMIT} em ${day} (UTC).`,
         "",
-        "Até o contador expirar, ninguém recebe o link de confirmação e a tela continua mostrando \"pendente\".",
+        "Até a virada do dia UTC (21h BRT), ninguém recebe o link de confirmação e a tela continua mostrando \"pendente\".",
         "",
         "Conferir nos logs do Worker (`magiclink_global_limit_reached`) se foi uso legítimo (subir o teto) ou abuso.",
       ].join("\n"),

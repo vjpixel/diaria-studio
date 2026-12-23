@@ -101,6 +101,9 @@ export function interpretKvGet(key: string, r: KvGetOutput): string | null {
   throw new KvReadError(key, `exit ${r.status}${errorLine ? `: ${errorLine.slice(0, 300)}` : ""}`);
 }
 
+/** Teto da leitura: um wrangler pendurado não pode travar o chamador. */
+export const KV_GET_TIMEOUT_MS = 60_000;
+
 function runKvGet(key: string): KvGetOutput {
   return spawnSync(
     `npx wrangler kv key get "${key}" --namespace-id=${POLL_KV_NAMESPACE_ID} --remote`,
@@ -110,6 +113,7 @@ function runKvGet(key: string): KvGetOutput {
       env: { ...process.env, CLOUDFLARE_ACCOUNT_ID },
       shell: true,
       stdio: ["ignore", "pipe", "pipe"],
+      timeout: KV_GET_TIMEOUT_MS,
     },
   );
 }

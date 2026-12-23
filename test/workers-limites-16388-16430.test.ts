@@ -4,6 +4,7 @@
  * token mínimo no onboarding-form e alarme do teto de links mágicos.
  * (linkedin-cron: workers/linkedin-cron/test/{health-16388,make-webhook-auth}.test.ts.)
  */
+import { registerThenReadExtra } from "../scripts/worker-dlq-alarm.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { resolveWorkersDevRedirect } from "../scripts/lib/shared/workers-dev-redirect.ts";
@@ -160,5 +161,28 @@ describe("alarme do teto de links mágicos (#16388)", () => {
     assert.deepEqual(buildMagicLinkLimitFindings(() => "49", now), []);
     assert.deepEqual(buildMagicLinkLimitFindings(() => null, now), []);
     assert.throws(() => buildMagicLinkLimitFindings(() => { throw new Error("leitura"); }, now));
+  });
+});
+
+describe("worker-dlq-alarm: DLQ registrada antes de ler o KV (#16388)", () => {
+  const dlq = [{ fingerprint: "dlq" }] as never[];
+  it("falha de leitura do KV não cala a DLQ", () => {
+    const log: string[] = [];
+    const ok = registerThenReadExtra(
+      dlq,
+      () => {
+        log.push("kv");
+        throw new Error("timeout");
+      },
+      (f) => (log.push(`registro:${f.length}`), true),
+    );
+    assert.equal(ok, false);
+    assert.deepEqual(log, ["registro:1", "kv"]);
+  });
+  it("achado do KV é registrado depois", () => {
+    const seen: unknown[] = [];
+    const extra = [{ fingerprint: "magic" }] as never[];
+    assert.equal(registerThenReadExtra(dlq, () => extra, (f) => (seen.push(f), true)), true);
+    assert.deepEqual(seen, [dlq, extra]);
   });
 });

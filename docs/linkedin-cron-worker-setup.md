@@ -70,6 +70,11 @@ wrangler secret put DIARIA_TOKEN
 wrangler secret put MAKE_WEBHOOK_URL
 # Cola a URL do seu Scenario (gerada no passo "Copiar URL" de make-linkedin-setup.md).
 # Nunca cole/documente o valor real em texto commitado — #3903.
+
+# Chave do webhook Make (header x-make-apikey). Obrigatória (#16388): sem ela
+# o post vai para a DLQ sem chamar o Make.
+wrangler secret put MAKE_WEBHOOK_API_KEY
+# Cola o mesmo valor configurado no módulo Custom webhook do Scenario.
 ```
 
 ## Passo 4 — Deploy

@@ -393,7 +393,9 @@ describe("renderJogarSequencePageHtml (#3983) — reveal por rodada, reverte o S
   it("goNext esconde o resultado e chama advance() — sem reabilitar botões que a troca de rodada já substitui (no-op removido, self-review #3990)", () => {
     const html = renderJogarSequencePageHtml(["260601"]);
     assert.match(html, /resultEl\.hidden = true;\s*\n\s*resultEl\.innerHTML = "";/);
-    assert.doesNotMatch(html, /setChoicesDisabled\(false\)/, "advance()/renderRound() já substitui os botões — reabilitar aqui seria sempre um no-op");
+    // #16430: onChoice reabilita na falha de voto; dentro de goNext segue sem reabilitar.
+    const goNext = html.slice(html.indexOf("function goNext()"), html.indexOf('querySelector(".seq-next-btn")'));
+    assert.doesNotMatch(goNext, /setChoicesDisabled\(false\)/, "advance()/renderRound() já substitui os botões — reabilitar aqui seria sempre um no-op");
   });
 
   // #4054 follow-up (achado 260727, ao vivo): o gate por rodada (handleJogarPage)
@@ -436,9 +438,10 @@ describe("renderJogarSequencePageHtml (#3983) — reveal por rodada, reverte o S
     assert.match(html, /\.catch\(function \(\) \{ advance\(\); \}\)/, "fetch falhou → segue o jogo normalmente, não trava esperando o gate");
   });
 
-  it("fallback de rede: 2ª falha do /vote cai pra navegação nativa (nunca perde o voto silenciosamente)", () => {
+  // #16430: o comportamento (manter a rodada) está em poll-vote-failure-retry-16430.
+  it("navegação nativa pro /vote só quando o browser não tem fetch/DOMParser", () => {
     const html = renderJogarSequencePageHtml(["260601"]);
-    assert.match(html, /if \(result === null\) \{/);
+    assert.match(html, /if \(result === null && \(typeof window\.fetch !== "function" \|\| typeof DOMParser === "undefined"\)\) \{/);
     assert.match(html, /window\.location\.href = voteUrl;/);
   });
 

@@ -58,8 +58,8 @@ export interface FireConfig {
   webhookUrl: string;
   pixelWebhookUrl?: string;
   /** #3903 — MAKE_WEBHOOK_API_KEY, enviado como header `x-make-apikey` em todo
-   * POST ao webhook Make (diaria ou pixel). Undefined = header omitido
-   * (migração incremental, scenario Make ainda sem auth configurada). */
+   * POST ao webhook Make (diaria ou pixel). Obrigatória (#16388): undefined =
+   * a entry vai pra DLQ sem POST. */
   apiKey?: string;
   instagram?: InstagramCreds;
   /** #10823 — 2ª conta do Instagram (vinculada à página VJ pixel), usada por

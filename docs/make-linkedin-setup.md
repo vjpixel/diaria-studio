@@ -56,16 +56,16 @@ cd workers/linkedin-cron
 echo "https://hook.eu2.make.com/SEU_WEBHOOK_ID" | wrangler secret put MAKE_WEBHOOK_URL
 ```
 
-### Auth do webhook (opcional, recomendado — #3903)
+### Auth do webhook (obrigatória no Worker — #3903, #16388)
 
-O módulo **Webhooks → Custom webhook** do Make suporta `authenticationMethod` (header `x-make-apikey`) — o scenario ANTERIOR (`2270381`) já tinha isso configurado. Se você habilitar auth no scenario atual, configure o mesmo valor em:
+O módulo **Webhooks → Custom webhook** do Make suporta `authenticationMethod` (header `x-make-apikey`) — o scenario ANTERIOR (`2270381`) já tinha isso configurado. Habilite a auth no scenario e configure o mesmo valor em:
 
 ```bash
 MAKE_WEBHOOK_API_KEY=sua-chave-aqui                                  # .env (script)
 echo "sua-chave-aqui" | wrangler secret put MAKE_WEBHOOK_API_KEY     # Worker
 ```
 
-Sem a env var setada, o POST sai sem o header `x-make-apikey` (migração incremental — não bloqueia enquanto o scenario não tiver auth habilitada; ver warning no console de `publish-linkedin.ts`).
+No Worker a chave é obrigatória: sem o secret `MAKE_WEBHOOK_API_KEY`, o post vai para a DLQ sem chamar o Make (#16388). O `publish-linkedin.ts` local ainda aceita a falta da env var: o POST sai sem o header `x-make-apikey`, com warning no console.
 
 ---
 
