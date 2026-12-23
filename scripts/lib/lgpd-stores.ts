@@ -60,7 +60,7 @@ export const LGPD_STORES: readonly StoreSpec[] = [
   { id: "stripe", action: "reter", data: "email", where: "Stripe (terceiro)", reason: "registro fiscal; pedir no painel o que não for obrigatório guardar" },
   { id: "apoia-se", action: "reter", data: "email", where: "apoia.se (terceiro)", reason: "controlador próprio do pagamento; encaminhar o pedido" },
   { id: "millionverifier", action: "reter", data: "email", where: "MillionVerifier (terceiro)", reason: "sem exclusão por API" },
-  { id: "anuncios", action: "reter", data: "hash", where: "Meta, Google e Microsoft", reason: "recebem hash para medição; seguem a política de cada plataforma" },
+  { id: "anuncios", action: "reter", data: "hash", where: "Meta, Google e Microsoft", reason: "recebem hash para medição e, na Meta, também para direcionar anúncios; este comando não tira a pessoa das listas de público" },
   { id: "painel-cupons", action: "reter", data: "email", where: "KV do painel (uso de cupons)", kv: ["DASHBOARD_DATA"], reason: "cópia do Stripe refeita periodicamente; segue a retenção do Stripe" },
   { id: "logs-e-ttl", action: "reter", data: "identificador", where: "logs da Cloudflare e chaves KV com TTL", kv: ["RATE_LIMIT", "PAGE_USAGE", "DRAFT"], reason: "expiram sozinhos" },
   { id: "sem-pii", action: "reter", data: "identificador", where: "demais KV (conteúdo, painéis, filas)", kv: ["ARTICLES", "STATS_CACHE", "OPS_STATE", "LINKEDIN_QUEUE", "MEDIA"], reason: "não guardam e-mail de leitor" },

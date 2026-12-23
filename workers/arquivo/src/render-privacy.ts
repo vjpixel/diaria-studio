@@ -69,8 +69,8 @@ ${renderAnalyticsHead()}
   <li><strong>Interações com os e-mails</strong>: se a edição foi aberta e quais links foram clicados.</li>
   <li><strong>Respostas voluntárias</strong>: enquetes (como o "É IA?"), pesquisas e mensagens que você nos envia.</li>
   <li><strong>Dados de acesso às páginas</strong> do projeto: endereço de origem da visita, tipo de navegador e páginas vistas, em forma agregada.</li>
-  <li><strong>Dados técnicos do cadastro e da reativação</strong>: toda vez que você assina a newsletter ou reativa a assinatura por um link nosso, o endereço IP e a identificação técnica do navegador e do dispositivo (user agent) usados nesse momento são enviados à Meta, junto do seu e-mail em forma de hash (um código irreversível), só para medir se os anúncios geram cadastros. Isso acontece em todo cadastro e em toda reativação, tenha o seu navegador o cookie de medição da Meta ou não. Quando o cookie existe (por exemplo, depois de um anúncio ou de visitar uma página com o pixel da Meta), o identificador dele também vai para a Meta, e nesse caso o IP, o user agent e o identificador ficam guardados junto do seu cadastro.</li>
-  <li><strong>Inscrição na aula gratuita</strong>: nome, e-mail e WhatsApp, guardados no Kit. Depois da inscrição, o e-mail, o telefone e o primeiro nome também são enviados à Meta pelo pixel, em forma de hash, para medir os anúncios.</li>
+  <li><strong>Dados técnicos do cadastro e da reativação</strong>: toda vez que você assina a newsletter ou reativa a assinatura por um link nosso, o endereço IP e a identificação técnica do navegador e do dispositivo (user agent) usados nesse momento são enviados à Meta, junto do seu e-mail em forma de hash (um código irreversível), para medir se os anúncios geram cadastros e direcionar nossos anúncios. Isso acontece em todo cadastro e em toda reativação, tenha o seu navegador o cookie de medição da Meta ou não. Quando o cookie existe (por exemplo, depois de um anúncio ou de visitar uma página com o pixel da Meta), o identificador dele também vai para a Meta, e nesse caso o IP, o user agent e o identificador ficam guardados junto do seu cadastro.</li>
+  <li><strong>Inscrição na aula gratuita</strong>: nome, e-mail e WhatsApp, guardados no Kit. Depois da inscrição, o e-mail, o telefone e o primeiro nome também são enviados à Meta pelo pixel, em forma de hash, para medir e direcionar nossos anúncios.</li>
 </ul>
 
 <h2>Para que usamos</h2>
@@ -79,8 +79,9 @@ ${renderAnalyticsHead()}
   <li>Entender quais assuntos interessam, para decidir a pauta — é por isso que medimos abertura e clique.</li>
   <li>Manter a entregabilidade: e-mails inválidos são identificados e removidos para que a newsletter não caia em spam de quem quer lê-la.</li>
   <li>Medir de onde vêm os novos leitores, inclusive de anúncios, para saber onde vale investir.</li>
+  <li>Direcionar nossos anúncios na Meta: usamos dados de visitas e cadastros e listas de assinantes e de inscritos na aula para mostrar anúncios a essas pessoas, deixar de mostrá-los a elas ou encontrar pessoas com perfil parecido.</li>
 </ul>
-<p>Não vendemos, alugamos nem cedemos sua lista de contato a terceiros, e não usamos seus dados para publicidade de outras empresas.</p>
+<p>Não vendemos nem alugamos seus dados de contato, e não os usamos para publicidade de outras empresas. Esses dados são enviados aos serviços listados abaixo.</p>
 
 <h2>Com quem compartilhamos</h2>
 <p>Usamos serviços de terceiros para operar o projeto. Cada um recebe apenas o necessário para a função que exerce:</p>
@@ -90,7 +91,7 @@ ${renderAnalyticsHead()}
   <li><strong>Brevo</strong> — envio de campanhas de e-mail específicas, incluindo a edição mensal.</li>
   <li><strong>MillionVerifier</strong> — verifica se um endereço de e-mail existe, antes do envio.</li>
   <li><strong>Cloudflare</strong> — hospeda as páginas do projeto (arquivo, hubs temáticos, enquetes) e registra dados de acesso.</li>
-  <li><strong>Google, Meta e Microsoft</strong> — anúncios de divulgação da newsletter e medição de sua eficácia (incluindo confirmar que um cadastro feito depois de um anúncio realmente aconteceu).</li>
+  <li><strong>Google, Meta e Microsoft</strong> — anúncios de divulgação da newsletter e das nossas aulas, e medição de sua eficácia (incluindo confirmar que um cadastro feito depois de um anúncio realmente aconteceu). A Meta também recebe dados para direcionar esses anúncios.</li>
   <li><strong>apoia.se</strong> e <strong>Stripe</strong> — processam contribuições de quem apoia o projeto financeiramente. Não temos acesso aos dados do seu cartão.</li>
 </ul>
 
@@ -116,7 +117,7 @@ ${renderAnalyticsHead()}
 </ul>
 
 <h2>Cookies</h2>
-<p>As páginas próprias do projeto usam um identificador de visitante próprio e cookies de medição de anúncios (como os da Meta), para saber se um cadastro veio de um anúncio. Não usamos esses dados para publicidade de outras empresas; a Meta trata os dados do pixel conforme a política dela. O resultado do quiz de nível de IA guarda esse identificador (o código da visita) e pode ser ligado à sua inscrição, se você se inscrever. O site principal e os serviços de terceiros listados acima podem usar cookies próprios, sujeitos às políticas de cada um.</p>
+<p>As páginas próprias do projeto usam um identificador de visitante próprio e cookies de medição de anúncios (como os da Meta), para saber se um cadastro veio de um anúncio e, no caso da Meta, para direcionar nossos anúncios. Não usamos esses dados para publicidade de outras empresas; a Meta trata os dados do pixel conforme a política dela. O resultado do quiz de nível de IA guarda esse identificador (o código da visita) e pode ser ligado à sua inscrição, se você se inscrever. O site principal e os serviços de terceiros listados acima podem usar cookies próprios, sujeitos às políticas de cada um.</p>
 
 <h2>Crianças</h2>
 <p>O projeto não é dirigido a menores de 13 anos e não coleta dados dessa faixa etária de forma consciente.</p>
