@@ -79,7 +79,7 @@ const ANSI_RE = /\u001b\[[0-9;]*m/g;
 /**
  * Pura (#16428): valor (`string`), chave ausente (`null`) ou erro (lança).
  *
- * Formato conferido com o wrangler 4.128.0 contra um servidor local: com
+ * Formato conferido com o wrangler 4.128.0 e 4.172.0 contra um servidor local: com
  * `--remote`, chave que não existe sai com exit 1 e, no stderr,
  * `Failed to fetch .../storage/kv/namespaces/{ns}/values/{key} - 404: Not Found`;
  * 401 e 500 saem com o mesmo exit e a mesma frase, só o status muda.
