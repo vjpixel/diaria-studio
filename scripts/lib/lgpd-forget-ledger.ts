@@ -21,9 +21,10 @@
  */
 
 import { createHmac } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeFileAtomic } from "./atomic-write.ts";
 import { canonicalizeGmail } from "./canonicalize-gmail.ts";
 import { loadProjectEnv } from "./env-loader.ts";
 import { conflictCopiesOf } from "./sync-conflict-copy.ts";
@@ -55,17 +56,28 @@ export function decodeEmail(found: string): string {
   return found.replace(/(?:%|\\u00)([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
 }
 
+/** Resto de um escape colado antes do endereço (`\n`, `\u003c`, `%20`), que não é parte dele. */
+const GLUED_AFTER_BACKSLASH_RE = /^(?:u00(?:0a|0d|20|22|2c|3c|3d|3e)|[nrtbf])/i;
+const GLUED_AFTER_PERCENT_RE = /^(?:0a|0d|20|22|2c|3c|3d|3e)/i;
+
+/** Separa o que veio colado (escape e apóstrofos) do endereço em si. */
+function splitMatch(found: string, before: string): [string, string] {
+  const glued = before === "\\" ? GLUED_AFTER_BACKSLASH_RE : before === "%" ? GLUED_AFTER_PERCENT_RE : null;
+  let cut = glued?.exec(found)?.[0].length ?? 0;
+  cut += LEADING_QUOTES_RE.exec(found.slice(cut))?.[0].length ?? 0;
+  return [found.slice(0, cut), found.slice(cut)];
+}
+
 /** Troca todo endereço do texto pelo que `fn` devolver. */
 export function replaceEmails(text: string, fn: (email: string, raw: string) => string): string {
-  return text.replace(EMAIL_IN_TEXT_RE, (found) => {
-    const quote = LEADING_QUOTES_RE.exec(found)?.[0] ?? "";
-    const raw = found.slice(quote.length);
-    return quote + fn(decodeEmail(raw), raw);
+  return text.replace(EMAIL_IN_TEXT_RE, (found: string, offset: number) => {
+    const [prefix, raw] = splitMatch(found, text.charAt(offset - 1));
+    return prefix + fn(decodeEmail(raw), raw);
   });
 }
 
 export function emailsIn(text: string): string[] {
-  return (text.match(EMAIL_IN_TEXT_RE) ?? []).map((f) => decodeEmail(f.replace(LEADING_QUOTES_RE, "")));
+  return [...text.matchAll(EMAIL_IN_TEXT_RE)].map((m) => decodeEmail(splitMatch(m[0], text.charAt(m.index - 1))[1]));
 }
 
 export function maskEmail(email: string): string {
@@ -190,14 +202,18 @@ export function appendForgetRequest(
 /** Desfaz o pedido (quem pediu voltou a se cadastrar). Devolve quantas linhas saíram. */
 export function removeForgetRequest(path: string, email: string, key: string): number {
   const hash = hashForgetEmail(email, key);
-  readEntries(path); // linha inválida lança antes de reescrever
+  const id = keyId(key);
+  // Com outra chave o hash não bate: "não há pedido" seria falso.
+  if (readEntries(path).some((e) => e.key_id !== id)) {
+    throw new Error("o registro de exclusões foi gravado com outra chave; defina LGPD_FORGET_KEY com o valor antigo");
+  }
   let removed = 0;
   for (const file of [path, ...conflictCopiesOf(path).map((c) => c.path)].filter((f) => existsSync(f))) {
     const lines = readFileSync(file, "utf8").split(/\r?\n/).filter((l) => l.trim());
     const kept = lines.filter((l) => (JSON.parse(l) as LedgerEntry).hash !== hash);
     if (kept.length === lines.length) continue;
     removed += lines.length - kept.length;
-    writeFileSync(file, kept.map((l) => l + "\n").join(""), "utf8");
+    writeFileAtomic(file, kept.map((l) => l + "\n").join(""));
   }
   return removed;
 }

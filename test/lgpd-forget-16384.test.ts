@@ -32,6 +32,7 @@ import {
   emailsIn,
   loadForgetGuard,
   redactEmails,
+  removeForgetRequest,
 } from "../scripts/lib/lgpd-forget-ledger.ts";
 import { rewriteFile, runRunLog, scrubText, type Subject } from "../scripts/lib/lgpd-local.ts";
 import { insertBeehiivAliasIfMissing } from "../scripts/lib/beehiiv-subscribers-ingest.ts";
@@ -436,7 +437,7 @@ describe("comando de exclusão", () => {
     assert.equal((await run(dir, sim, ["--execute"])).code, 0);
   });
 
-  it(".gz é limpo e recomprimido; zip, xlsx e pdf são denunciados", async () => {
+  it(".gz é limpo e recomprimido; zip, xlsx e pdf saem como conferir (4)", async () => {
     const dir = make();
     const gz = join(dir, "clarice-subscribers/onda.csv.gz");
     writeFileSync(gz, gzipSync(`email\n${EMAIL}\n${OUTRA}\n`));
@@ -444,8 +445,8 @@ describe("comando de exclusão", () => {
     assert.equal(gunzipSync(readFileSync(gz)).toString(), `email\n${OUTRA}\n`);
     writeFileSync(join(dir, "clarice-subscribers/lista.xlsx"), "x");
     const { code, out } = await run(dir, newSim(), ["--execute"]);
-    assert.equal(code, 1);
-    assert.match(out, /\[nao_verificado\] arquivos-data.*lista\.xlsx/);
+    assert.equal(code, 4, out);
+    assert.match(out, /\[conferir\] arquivos-data.*lista\.xlsx/);
   });
 
   it("limpa a exportação do Stripe na raiz de data/ e não altera o run-log", async () => {
@@ -477,6 +478,59 @@ describe("comando de exclusão", () => {
     assert.equal((await call(dir, sim, ["--execute"], twice)).code, 2, "dry-run velho");
     assert.ok(!existsSync(join(dir, FORGET_LEDGER_RELATIVE)));
     assert.deepEqual(sim.calls.filter((c) => c.method !== "GET"), []);
+  });
+
+  it("evento atrasado do webhook: os stores locais esperam, e o id que só eles têm não se perde", async () => {
+    const dir = make();
+    const sim = newSim();
+    sim.webhook = false;
+    const db = join(dir, "diaria-subscribers/diaria-subscribers.db");
+    const contacts = readFileSync(join(dir, "brevo-diaria/contacts.json"), "utf8");
+    const first = await run(dir, sim, ["--execute"]);
+    assert.equal(first.code, 1, first.out);
+    assert.match(first.out, /\[nao_verificado\] store-diaria/);
+    assert.ok(readFileSync(db).includes(EMAIL), "store da diária intacto");
+    assert.equal(readFileSync(join(dir, "brevo-diaria/contacts.json"), "utf8"), contacts);
+    // Entre as rodadas o registro some do Kit: o id passa a existir só no store local.
+    sim.kit.clear();
+    const late = `${kvNamespaceId("kit-events", "KIT_EVENTS")}|ev:${new Date().toISOString()}:77:unsubscribe:yy`;
+    sim.kv.set(late, "{}");
+    const second = await run(dir, sim, ["--execute"]);
+    assert.equal(second.code, 0, second.out);
+    assert.ok(!sim.kv.has(late), "evento atrasado apagado");
+    assert.ok(!readFileSync(db).includes(EMAIL));
+  });
+
+  it("descoberta que falha aborta antes de apagar", async () => {
+    const dir = make();
+    writeFileSync(join(dir, "clarice-subscribers/clarice-users.db"), "não é um banco".repeat(100));
+    const sim = newSim();
+    const { code, out } = await run(dir, sim, ["--execute"]);
+    assert.equal(code, 1);
+    assert.match(out, /a descoberta falhou, nada foi apagado/);
+    assert.deepEqual(sim.calls.filter((c) => c.method !== "GET"), []);
+    assert.ok(readFileSync(join(dir, "brevo-diaria/contacts.json"), "utf8").includes(EMAIL));
+  });
+
+  it("pessoa que só existe em store retido não sai como não encontrada", async () => {
+    const dir = make();
+    const sim = newSim();
+    sim.beehiiv = false;
+    sim.kit.clear();
+    sim.kv.clear();
+    writeFileSync(join(dir, "apoia-se/contacts.jsonl"), `{"email":"soapoio@example.com"}\n`);
+    const { code, out } = await call(dir, sim, [], "soapoio@example.com");
+    assert.equal(code, 0, out);
+    assert.match(out, /\[retido\] apoio.*aparece em 1 arquivo/);
+  });
+
+  it("limpa data/aula-delegue", async () => {
+    const dir = make();
+    mkdirSync(join(dir, "aula-delegue"));
+    const path = join(dir, "aula-delegue/inscritos.json");
+    writeFileSync(path, JSON.stringify([{ email: EMAIL }, { email: OUTRA }]));
+    assert.equal((await run(dir, newSim(), ["--execute"])).code, 0);
+    assert.equal(readFileSync(path, "utf8"), JSON.stringify([{ email: OUTRA }]));
   });
 
   it("endereço que nenhum store tem sai 3; --desfazer tira do registro", async () => {
@@ -597,6 +651,33 @@ describe("registro de exclusões", () => {
 
   const subject: Subject = { emails: new Set([EMAIL]), kitIds: new Set(), keys: new Set([EMAIL]), kitCancelledNow: new Set(), token: () => "lgpd:x" };
 
+  it("CSV: endereço fora da coluna de e-mail não tira a linha de outra pessoa", () => {
+    const csv = `customer_email,Affiliate (metadata),valor\r\n${OUTRA},${EMAIL},10\r\nterceira@example.com,"${EMAIL}",20\r\n${EMAIL},,30\r\n`;
+    assert.equal(scrubText(subject, "csv", csv), `customer_email,Affiliate (metadata),valor\r\n${OUTRA},lgpd:x,10\r\nterceira@example.com,"lgpd:x",20\r\n`);
+    // Sem coluna de e-mail reconhecível, só um campo inteiro tira a linha.
+    assert.equal(scrubText(subject, "csv", `contato,nota\n${EMAIL},a\n${OUTRA},vide ${EMAIL}\n`), `contato,nota\n${OUTRA},vide lgpd:x\n`);
+    assert.throws(() => scrubText(subject, "csv", `email\n${`${EMAIL}\n`.repeat(21)}`), /mais de 20 registros/);
+  });
+
+  it("texto: linha que cita mais alguém fica, com token", () => {
+    assert.equal(scrubText(subject, "log", `envio ${EMAIL}\nlote ${EMAIL}, ${OUTRA}\n`), `lote lgpd:x, ${OUTRA}\n`);
+  });
+
+  it("extrator: escape colado antes do endereço não entra nele", () => {
+    for (const glue of ["\\u003c", "\\u0022", "%3C", "%22", "%20", "%3D", "%2C", "%0A", "\\n"]) {
+      assert.deepEqual(emailsIn(`x${glue}${EMAIL}`), [EMAIL], glue);
+    }
+    assert.equal(redactEmails(`q%3D${EMAIL}`), "q%3Dl***@e***");
+  });
+
+  it("--desfazer acusa chave trocada", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "lgpd-undo-")), "l.jsonl");
+    appendForgetRequest(path, EMAIL, "antiga", "2026-12-23", "t");
+    assert.throws(() => removeForgetRequest(path, EMAIL, "nova"), /outra chave/);
+    assert.equal(removeForgetRequest(path, EMAIL, "antiga"), 1);
+    rmSync(dirname(path), { recursive: true, force: true });
+  });
+
   it("JSON e JSONL: sai o registro da pessoa; dado alheio fica, com o endereço trocado", () => {
     const other = { email: OUTRA, nota: `indicada por ${EMAIL}` };
     const cleaned = JSON.parse(scrubText(subject, "json", JSON.stringify({ lote: 1, autor: EMAIL, itens: [{ email: EMAIL }, other] })));
@@ -636,6 +717,6 @@ describe("registro de exclusões", () => {
 
   it("texto do plano: sem número de issue, abandono de carrinho separado e pendente", () => {
     assert.ok(!LGPD_STORES.some((s) => /#\d|contratual|histórico do repositório/.test(s.reason + s.where)));
-    assert.match(LGPD_STORES.find((s) => s.id === "hotmart-abandono")!.reason, /DECISÃO PENDENTE/);
+    assert.match(LGPD_STORES.find((s) => s.id === "hotmart-abandono")!.reason, /retenção em revisão/);
   });
 });

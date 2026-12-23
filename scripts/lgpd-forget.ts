@@ -17,7 +17,8 @@
  *
  * Saída 0 = stores tratados ou retidos com motivo. 1 = algum falhou, sobrou
  * dado ou não pôde ser verificado. 2 = uso inválido, nada feito. 3 = nenhum
- * store tem o endereço. Repetir é seguro.
+ * store tem o endereço. 4 = tudo tratado, falta conferir à mão arquivos que o
+ * comando não abre. Repetir é seguro.
  */
 
 import { createHmac } from "node:crypto";
@@ -40,6 +41,7 @@ import {
 } from "./lib/lgpd-forget-ledger.ts";
 import {
   discoverSubject,
+  findRetained,
   runClariceStore,
   runDataFiles,
   runDiariaStore,
@@ -142,7 +144,13 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
       log("sem LGPD_FORGET_KEY nem POLL_SECRET; nada foi feito.");
       return 1;
     }
-    const removed = emails.reduce((n, e) => n + removeForgetRequest(ledger, e, key), 0);
+    let removed = 0;
+    try {
+      for (const e of emails) removed += removeForgetRequest(ledger, e, key);
+    } catch (e) {
+      log(`[falhou] registro: ${redactEmails((e as Error).message)}`);
+      return 1;
+    }
     log(removed ? `${removed} pedido(s) retirado(s) do registro.` : "não há pedido registrado para o endereço.");
     return removed ? 0 : 3;
   }
@@ -162,10 +170,12 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   }
 
   let bad = 0;
+  let manual = 0;
   let found = false;
   const report = (id: string, result: StoreResult) => {
     if (result.status === "falhou" || result.status === "nao_verificado") bad++;
-    if (result.status === "ok" && id !== "registro") found = true;
+    if (result.status === "conferir") manual++;
+    if ((result.status === "ok" || result.status === "conferir") && id !== "registro") found = true;
     const action = LGPD_STORES.find((s) => s.id === id)?.action;
     log(`[${result.status}] ${id}${action ? ` (${action})` : ""}: ${redactEmails(result.detail)}`);
   };
@@ -185,7 +195,13 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   log(`${execute ? "EXECUÇÃO" : "DRY-RUN (nenhum store é escrito; --execute para aplicar)"}: ${emails.map(maskEmail).join(", ")}`);
 
   const informed = subject.emails.size;
-  for (const problem of discoverSubject(dataDir, subject)) report("descoberta", { status: "falhou", detail: problem });
+  const problems = discoverSubject(dataDir, subject);
+  for (const problem of problems) report("descoberta", { status: "falhou", detail: problem });
+  // Sem as variantes e os ids, apagar o resto deixaria sobras que ninguém mais acha.
+  if (execute && problems.length > 0) {
+    log("INCOMPLETO: a descoberta falhou, nada foi apagado.");
+    return 1;
+  }
   log(`variantes de endereço achadas nos stores locais: ${subject.emails.size - informed}`);
 
   // O registro vem antes de apagar, para nenhum sync recriar o contato no meio.
@@ -213,7 +229,10 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   await run("kv-poll", () => runKvPoll(ctx));
   await run("kv-formulario", () => runKvForm(ctx));
 
-  // Os stores locais são de onde saem as variantes do endereço: só são limpos
+  // Depois de todo cancelamento: o webhook do Kit grava o e-mail de novo.
+  await run("kv-kit-events", () => runKvKitEvents(ctx, kit.status === "ok" || kit.status === "nada", startedAt));
+
+  // Os stores locais são de onde saem as variantes e os ids: só são limpos
   // depois que o remoto passou inteiro.
   if (execute && bad > badBeforeRemote) {
     for (const id of ["store-clarice", "store-diaria", "arquivos-data"]) {
@@ -229,15 +248,23 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   if ("found" in runLog && runLog.found) found = true;
 
   for (const spec of LGPD_STORES.filter((s) => s.action === "reter" && s.id !== "run-log")) {
-    report(spec.id, { status: "retido", detail: `${storeSpec(spec.id).where}: ${spec.reason}` });
+    await run(spec.id, () => {
+      const files = findRetained(dataDir, subject, spec.id);
+      if (files > 0) found = true;
+      const where = files > 0 ? `; aparece em ${files} arquivo(s)` : "";
+      return { status: "retido", detail: `${storeSpec(spec.id).where}: ${spec.reason}${where}` };
+    });
   }
-  await run("kv-kit-events", () => runKvKitEvents(ctx, kit.status === "ok" || kit.status === "nada", startedAt));
   if (execute) await run("varredura", () => runResidual(dataDir, subject));
 
   if (!execute && receipt) writeFileSync(receipt, "", { mode: 0o600 });
   if (bad > 0) {
     log(`INCOMPLETO: ${bad} item(ns) falharam ou não foram verificados.`);
     return 1;
+  }
+  if (manual > 0) {
+    log("TRATADO, falta conferir à mão os arquivos marcados [conferir].");
+    return 4;
   }
   if (!found) {
     log("NENHUM store tem este endereço: conferir se foi digitado certo.");

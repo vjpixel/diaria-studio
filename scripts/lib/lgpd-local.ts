@@ -27,11 +27,11 @@ export interface Subject {
 }
 
 export function mentions(subject: Subject, text: string): boolean {
-  // `\n` colado ao endereço num texto ainda serializado não é parte dele.
-  return emailsIn(text.replace(/\\[nrtbf]/g, " ")).some((e) => subject.keys.has(normalizeForgetEmail(e)));
+  return emailsIn(text).some((e) => subject.keys.has(normalizeForgetEmail(e)));
 }
 
-export type StoreStatus = "ok" | "nada" | "retido" | "nao_verificado" | "falhou";
+/** `conferir` = tratado, falta olhar à mão o que o comando não sabe abrir. */
+export type StoreStatus = "ok" | "nada" | "retido" | "conferir" | "nao_verificado" | "falhou";
 export interface StoreResult {
   status: StoreStatus;
   detail: string;
@@ -264,6 +264,8 @@ const TEXT_FORMATS = new Set(["csv", "tsv", "json", "jsonl", "txt", "md", "log",
 const OPAQUE_FORMATS = new Set(["zip", "xlsx", "pdf"]);
 const MAX_TEXT_BYTES = 300 * 1024 * 1024;
 const MAX_REMOVED_LINES = 20;
+/** Uma pessoa aparece em poucas linhas de um CSV; mais que isso pede olhar humano. */
+const MAX_REMOVED_RECORDS = 20;
 const MAX_REMOVED_CHARS = 64 * 1024;
 
 const isGzip = (b: Buffer) => b[0] === 0x1f && b[1] === 0x8b;
@@ -293,14 +295,20 @@ export function rewriteFile(path: string, transform: (content: Buffer) => Buffer
   throw new Error("arquivo mudando durante a limpeza; rode fora do horário das tasks");
 }
 
+interface CsvRecord {
+  /** Campos crus (com as aspas), sem o separador. */
+  fields: string[];
+  eol: string;
+}
+
 /** Registros de um CSV. Aspas só abrem no início do campo; sem fechamento, lança. */
-function csvRecords(text: string): string[] {
+function parseCsv(text: string): { delimiter: string; records: CsvRecord[] } {
   const header = text.split("\n", 1)[0];
   const delimiter = [",", ";", "\t"].sort((a, b) => header.split(b).length - header.split(a).length)[0];
-  const out: string[] = [];
+  const records: CsvRecord[] = [];
+  let fields: string[] = [];
   let start = 0;
   let quoted = false;
-  let fieldStart = true;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (quoted) {
@@ -310,26 +318,65 @@ function csvRecords(text: string): string[] {
       }
       continue;
     }
-    if (c === '"' && fieldStart) quoted = true;
-    else if (c === "\n") {
-      out.push(text.slice(start, i + 1));
+    if (c === '"' && i === start) quoted = true;
+    else if (c === delimiter || c === "\n") {
+      const crlf = c === "\n" && i > start && text[i - 1] === "\r";
+      fields.push(text.slice(start, crlf ? i - 1 : i));
       start = i + 1;
+      if (c === "\n") {
+        records.push({ fields, eol: crlf ? "\r\n" : "\n" });
+        fields = [];
+      }
     }
-    fieldStart = c === delimiter || c === "\n";
   }
   if (quoted) throw new Error("aspas sem fechamento no CSV; limpar à mão");
-  if (start < text.length) out.push(text.slice(start));
-  return out;
+  if (start < text.length || fields.length > 0) records.push({ fields: [...fields, text.slice(start)], eol: "" });
+  return { delimiter, records };
+}
+
+const fieldValue = (raw: string) => (raw.length > 1 && raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1).replace(/""/g, '"') : raw);
+
+/** Coluna ou chave que identifica o DONO do registro (não o afiliado ou indicador). */
+const isEmailName = (name: string) => /e-?mail/i.test(name) && !/afili|affil|referr|indica/i.test(name);
+
+/**
+ * A linha sai quando a coluna de e-mail é da pessoa (sem coluna reconhecível,
+ * quando um campo inteiro é o endereço). Nas outras colunas o endereço vira token.
+ */
+function scrubCsv(subject: Subject, text: string): string {
+  const { delimiter, records } = parseCsv(text);
+  const head = records[0]?.fields.map(fieldValue) ?? [];
+  // Sem cabeçalho, a primeira linha já é dado.
+  const columns = head.some((h) => emailsIn(h).length > 0) ? [] : head.flatMap((h, i) => (isEmailName(h) ? [i] : []));
+  let removed = 0;
+  const out = records.map(({ fields, eol }) => {
+    if (!fields.some((f) => mentions(subject, f))) return fields.join(delimiter) + eol;
+    const owner = columns.length > 0 ? columns.map((i) => fields[i] ?? "") : fields;
+    if (!owner.some((f) => isAddress(subject, fieldValue(f)))) {
+      return fields.map((f) => tokenize(subject, f)).join(delimiter) + eol;
+    }
+    const record = fields.join(delimiter);
+    if (record.length > MAX_REMOVED_CHARS || record.split("\n").length > MAX_REMOVED_LINES) {
+      throw new Error("registro a remover grande demais; limpar à mão");
+    }
+    if (++removed > MAX_REMOVED_RECORDS) throw new Error(`mais de ${MAX_REMOVED_RECORDS} registros a remover; limpar à mão`);
+    return "";
+  });
+  return out.join("");
 }
 
 /** Campo de identidade: chave com "email" no nome e valor igual ao endereço. */
 function isAddress(subject: Subject, value: unknown): boolean {
-  return typeof value === "string" && subject.keys.has(normalizeForgetEmail(decodeEmail(value.trim())));
+  if (typeof value !== "string") return false;
+  const whole = decodeEmail(value.trim());
+  const email = /<([^<>]+)>$/.exec(whole)?.[1] ?? whole; // "Nome <endereço>"
+  // `normalizeForgetEmail` extrai o endereço de um texto: aqui só vale o campo inteiro.
+  return !/\s/.test(email) && subject.keys.has(normalizeForgetEmail(email));
 }
 
 function isRecord(subject: Subject, node: unknown): boolean {
   if (!node || typeof node !== "object" || Array.isArray(node)) return false;
-  return Object.entries(node).some(([k, v]) => /e-?mail/i.test(k) && isAddress(subject, v));
+  return Object.entries(node).some(([k, v]) => isEmailName(k) && isAddress(subject, v));
 }
 
 /** Endereço em texto livre vira token: o registro pode ser de outra pessoa. */
@@ -381,14 +428,13 @@ export function scrubText(subject: Subject, format: string, text: string): strin
       })
       .join("");
   }
-  const csv = format === "csv" || format === "tsv";
-  return (csv ? csvRecords(text) : text.split(/(?<=\n)/))
-    .filter((record) => {
-      if (!mentions(subject, record)) return true;
-      if (record.length > MAX_REMOVED_CHARS || record.split("\n").length > MAX_REMOVED_LINES) {
-        throw new Error("registro a remover grande demais; limpar à mão");
-      }
-      return false;
+  if (format === "csv" || format === "tsv") return scrubCsv(subject, text);
+  // Texto e log: a linha só da pessoa sai; a que cita mais alguém fica, com token.
+  return text
+    .split(/(?<=\n)/)
+    .map((line) => {
+      if (!mentions(subject, line)) return line;
+      return emailsIn(line).every((e) => subject.keys.has(normalizeForgetEmail(e))) ? "" : tokenize(subject, line);
     })
     .join("");
 }
@@ -450,9 +496,16 @@ export function runDataFiles(dataDir: string, subject: Subject, execute: boolean
   if (errors.length > 0) return { status: "falhou", detail: errors.join("; ") };
   const cleanedDetail = done.length ? `${done.length} arquivo(s) ${execute ? "limpo(s)" : "a limpar"}: ${done.join(", ")}` : "";
   if (opaque.length > 0) {
-    return { status: "nao_verificado", detail: `${cleanedDetail ? `${cleanedDetail}; ` : ""}não lidos, conferir à mão: ${opaque.join(", ")}` };
+    return { status: "conferir", detail: `${cleanedDetail ? `${cleanedDetail}; ` : ""}não lidos, conferir à mão: ${opaque.join(", ")}` };
   }
   return done.length === 0 ? { status: "nada", detail: "sem registro" } : { status: "ok", detail: cleanedDetail };
+}
+
+/** Store retido: nada muda; diz em quantos arquivos a pessoa aparece. */
+export function findRetained(dataDir: string, subject: Subject, id: string): number {
+  return (storeSpec(id).paths ? storePaths(dataDir, id) : [])
+    .flatMap((root) => walk(root, (p) => MEDIA_RE.test(p)))
+    .filter((file) => fileMentions(file, subject)).length;
 }
 
 /** `run-log`: só avisa; com `mask`, troca o endereço por máscara. */

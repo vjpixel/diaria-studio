@@ -29,8 +29,9 @@ Rodar fora do horário das tasks agendadas (`docs/scheduled-tasks-registry.md`),
    O endereço é pedido duas vezes (num arquivo redirecionado, cada um aparece duas vezes).
 4. Ler o código de saída:
    - **0**: seguir.
-   - **1**: resolver cada `[falhou]` e `[nao_verificado]` e rodar de novo (repetir é seguro). Enquanto houver falha remota, os arquivos locais não são tocados.
+   - **1**: resolver cada `[falhou]` e `[nao_verificado]` e rodar de novo (repetir é seguro). Enquanto houver falha remota, os arquivos locais não são tocados; se a descoberta nos stores locais falhar, nada é apagado.
    - **3**: nenhum store tem o endereço; conferir a digitação.
+   - **4**: tudo tratado; falta abrir à mão os arquivos marcados `[conferir]`.
 
    O evento de cancelamento do Kit pode chegar depois: se `kv-kit-events` pedir nova rodada, rodar de novo em alguns minutos.
 5. Fazer à mão o que é `[retido]` e cabe fazer: painel do Stripe, apoia.se, MillionVerifier, correspondência no Gmail.
@@ -58,5 +59,6 @@ Isso só tira o pedido desse registro; a lista de esquecimento da Clarice (`clar
 ## Limites
 
 - A API v4 do Kit não apaga assinante: para apagar o registro inteiro, usar o painel.
-- A varredura final procura os endereços como informados e achados. ZIP, XLSX e PDF não são lidos: nas pastas tratadas, aparecem como não verificados.
+- A varredura final procura os endereços como informados e achados. ZIP, XLSX e PDF não são lidos: nas pastas tratadas, aparecem como `[conferir]`.
+- CSV que perderia mais de 20 linhas não é reescrito e sai como falha.
 - Cópias de segurança e versões antigas têm tratamento próprio.
