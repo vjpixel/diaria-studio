@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { localMachineTag } from "../.claude/hooks/block-askuserquestion-overnight-autonomous.mjs";
+import { localMachineTag } from "../.claude/hooks/lib/overnight-autonomous-session.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SID = "sessao-da-rodada";

@@ -1,3 +1,4 @@
+export function localMachineTag(): string;
 export function studioRootFromHook(): string;
 export function isOwnAutonomousRound(
   sessionId: string | null | undefined,

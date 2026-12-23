@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { localMachineTag } from "../.claude/hooks/block-askuserquestion-overnight-autonomous.mjs";
+import { localMachineTag } from "../.claude/hooks/lib/overnight-autonomous-session.mjs";
 import { alternativeFor, decide as decidePermission } from "../.claude/hooks/deny-permission-overnight-autonomous.mjs";
 import {
   decide as decideStop,
