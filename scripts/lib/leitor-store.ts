@@ -124,6 +124,7 @@ import {
   getSubscriptionsForSubscriber,
   getAllSubscriberPlatforms,
   getAllSubscriptionsBySubscriber,
+  acquisitionEnteredAt,
   getAllAliasesBySubscriber,
   getAllEventsBySubscriber,
   resolveSubscriberAttribution,
@@ -728,14 +729,15 @@ export function buildCacCompatibleSubscribersFromStore(
 
     const subs = subscriptionsBySubscriber.get(subscriberId) ?? [];
     const attribution = resolveSubscriberAttribution(subs);
-    const enteredMs = subs
-      .map((s) => s.entered_at)
-      .filter((v): v is string => typeof v === "string")
-      .map((v) => Date.parse(v))
-      .filter((ms) => Number.isFinite(ms));
+    const toMs = (values: Array<string | null>): number[] =>
+      values.map((v) => Date.parse(v ?? "")).filter((ms) => Number.isFinite(ms));
+    const enteredMs = toMs(acquisitionEnteredAt(subs));
     const created = enteredMs.length > 0 ? Math.floor(Math.min(...enteredMs) / 1000) : 0;
     // #8238: cadastro depois do corte não existia na data de corte.
-    if (cutoff != null && created * 1000 >= cutoff) continue;
+    // "Existia" vale para qualquer plataforma, Brevo inclusa; só `created` a
+    // exclui (#16557).
+    const seenMs = toMs(subs.map((s) => s.entered_at));
+    if (cutoff != null && seenMs.length > 0 && Math.min(...seenMs) >= cutoff) continue;
 
     const events = applyEventCutoff(eventsBySubscriber.get(subscriberId) ?? [], cutoff);
     const input = computeStoreLeitorInputCanonicalDedupBatched(

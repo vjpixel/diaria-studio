@@ -20,7 +20,7 @@
 
 import { allRows } from "../sqlite-rows.ts";
 import type { DatabaseSync } from "node:sqlite";
-import { getStoreCounts } from "../diaria-subscribers-db.ts";
+import { getStoreCounts, REACTIVATION_ONLY_PLATFORM } from "../diaria-subscribers-db.ts";
 import type { AcquisitionMetricDeps, AcquisitionRecordInput, Janela } from "./registry.ts";
 
 /**
@@ -102,8 +102,8 @@ export function registrosFromStore(db: DatabaseSync, janela: Janela): Acquisitio
          s.entered_at AS entered_at, s.source AS utm_source,
          s.utm_medium AS utm_medium, s.utm_channel AS utm_channel, s.referring_site AS referring_site
        FROM subscription s
-       WHERE s.entered_at IS NOT NULL`,
-    ));
+       WHERE s.entered_at IS NOT NULL AND s.platform != ?`,
+    ), REACTIVATION_ONLY_PLATFORM);
 
   const out: AcquisitionRecordInput[] = [];
   for (const row of rows) {
