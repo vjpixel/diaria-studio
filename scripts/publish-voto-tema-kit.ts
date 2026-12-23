@@ -68,6 +68,7 @@ import { fetchTagMembers } from "./lib/kit-apoio-tag-sync.ts";
 import type { KitTagMember } from "./lib/shared/kit-apoio-tag.ts";
 import { updateSubscriberFields } from "./lib/kit-subscribers.ts";
 import { computePollToken } from "./lib/shared/poll-token.ts";
+import { assertSegredoCoerente, makeEpocaReader, resolveApoiadorSecrets } from "./lib/apoiador-credenciais.ts";
 import { putTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { APOIO_EXCLUSIVE_PREVIEW_TEXT } from "./lib/shared/apoio-preview-text.ts";
 import { BOX, COLORS, FONTS, LAYOUT } from "./lib/shared/design-tokens.ts";
@@ -183,7 +184,7 @@ export interface TestSendDeps {
   computeToken: (email: string) => Promise<string>;
   /** Tokens da página do apoiador do membro de teste, só com ela ligada
    *  (#15950): os mesmos de `apoiador-tokens.ts`, nos mesmos KVs (#16344). */
-  apoiador: Pick<ApoiadorTokenDeps, "putReverse" | "putConteudo"> & {
+  apoiador: Pick<ApoiadorTokenDeps, "epocaDe" | "putReverse" | "putConteudo"> & {
     secret: string;
     /** Custom fields da conta do Kit (`GET /v4/custom_fields`). */
     fieldKeys: () => Promise<string[]>;
@@ -252,6 +253,7 @@ export async function runTestSend(
       [{ id: m.id, email: normalizeApoiadorEmail(m.email), currentToken: "", currentConteudoToken: "" }],
       deps.apoiador.secret,
       {
+        epocaDe: deps.apoiador.epocaDe,
         putReverse: deps.apoiador.putReverse,
         putConteudo: deps.apoiador.putConteudo,
         patchKit: (id, t) =>
@@ -359,15 +361,18 @@ export async function run(options: RunOptions): Promise<void> {
     const kc: KitConfig = kitResult.config;
     const pollSecret = process.env.POLL_SECRET;
     if (!pollSecret) throw new VotoTemaGuardError("POLL_SECRET ausente — necessário pra calcular o token de voto.");
+    const epocaDe = makeEpocaReader();
+    const secrets = resolveApoiadorSecrets();
+    if (paginaApoiador) await assertSegredoCoerente(secrets, { registrar: true });
     const result = await runTestSend(
       ciclo,
       ballot,
       {
         findTagIdByName: (name) => findTagIdByName(name, kc),
         fetchTagMembers: (id) => fetchTagMembers(id, kc),
-        computeToken: (email) => computePollToken(pollSecret, email),
+        computeToken: async (email) => computePollToken(pollSecret, email, await epocaDe(email)),
         apoiador: {
-          secret: pollSecret,
+          secret: secrets.atual ?? pollSecret,
           fieldKeys: () => fetchKitCustomFieldKeys((path) => kitFetch(path, { config: kc })),
           // Só resolve os KVs (e o namespace ALLOWLIST) quando a página está ligada.
           ...(paginaApoiador ? defaultApoiadorKvDeps() : { putReverse: async () => {}, putConteudo: async () => {} }),

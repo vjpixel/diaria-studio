@@ -25,6 +25,8 @@ const API_KEY = "fake_key";
 const SECRET = "test_secret";
 const BASE = "https://api.beehiiv.com";
 const KV_CFG: CloudflareKVConfig = { accountId: "acct", token: "kvtoken", kvNamespaceId: "ns_test" };
+/** Nenhuma revogação registrada (#16386). */
+const SEM_REVOGACAO = { list: async (): Promise<string[]> => [], get: async (): Promise<string | null> => null };
 
 let mockAgent: MockAgent;
 let originalDispatcher: Dispatcher;
@@ -136,6 +138,7 @@ describe("run() with --since-hours filter (#4487, espelha #1175)", () => {
       sinceHours: 96,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.equal(result.total_subscribers, 2);
@@ -187,6 +190,7 @@ describe("run() with --since-hours filter (#4487, espelha #1175)", () => {
       sinceHours: 96,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.equal(result.in_window, 1, "ISO parsed and recent kept");
@@ -228,6 +232,7 @@ describe("run() with --since-hours filter (#4487, espelha #1175)", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.equal(result.in_window, undefined);
@@ -267,6 +272,7 @@ describe("run() with --since-hours filter (#4487, espelha #1175)", () => {
       sinceHours: 96,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.equal(result.dry_run, true);
@@ -317,6 +323,7 @@ describe("run() with --since-hours filter (#4487, espelha #1175)", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.equal(result.patched, 1, "--force repatcha mesmo com valor já correto");
@@ -359,6 +366,7 @@ describe("run() with --since-hours filter (#4487, espelha #1175)", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.equal(result.patched, 0);
@@ -409,6 +417,7 @@ describe("run() with --since-hours filter (#4487, espelha #1175)", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.ok(capturedBody, "PATCH deveria ter sido chamado");
@@ -456,6 +465,7 @@ describe("run() with --since-hours filter (#4487, espelha #1175)", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.equal(result.patched, 1, "valor antigo (com domínio) nunca bate o token cru esperado — reescrito automaticamente");
@@ -498,6 +508,7 @@ describe("run() with --since-hours filter (#4487, espelha #1175)", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     // (a) entrada KV já foi escrita, mesmo com o PATCH falhando depois.
@@ -531,6 +542,7 @@ describe("run() with --since-hours filter (#4487, espelha #1175)", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
     assert.equal(retryResult.patched, 1, "retry após falha transitória completa normalmente, sem estado parcial bloqueando");
     assert.equal(retryResult.failed, 0);

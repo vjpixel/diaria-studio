@@ -72,6 +72,14 @@ import {
   resolveApoioPrefKvConfig,
 } from "./lib/apoio-preferencias-store.ts";
 import {
+  APOIADOR_KV_TTL_SEGUNDOS,
+  assertSegredoCoerente,
+  makeEpocaReader,
+  registrarRenovacao,
+  resolveApoiadorSecrets,
+  type EpocaDe,
+} from "./lib/apoiador-credenciais.ts";
+import {
   KIT_PREF_TOKEN_FIELD,
   appendApoioPrefFooter,
   computePrefToken,
@@ -109,6 +117,8 @@ export function selectPilotMembers(
 }
 
 export interface TokenDeps {
+  /** Época de revogação da pessoa (#16386); ausente = 0 (nunca revogada). */
+  epocaDe?: EpocaDe;
   putReverse: (token: PrefToken, email: string) => Promise<void>;
   patchKit: (id: number, token: PrefToken) => Promise<void>;
 }
@@ -136,7 +146,7 @@ export async function writePrefTokens(
   let failed = 0;
   for (const m of members) {
     try {
-      const token = await computePrefToken(secret, m.email);
+      const token = await computePrefToken(secret, m.email, (await deps.epocaDe?.(m.email)) ?? 0);
       await deps.putReverse(token, m.email);
       if (m.currentToken === token) {
         skipped++;
@@ -376,9 +386,11 @@ export async function main(rootDir: string = ROOT): Promise<void> {
     const kit = resolveKitConfig();
     if (!kit.ok) throw new ApoioPreferenciasError(kit.reason);
     const kc = kit.config;
+    const secrets = resolveApoiadorSecrets();
+    if (push) await assertSegredoCoerente(secrets, { registrar: true });
     await runPrefTestSend({
       push,
-      secret: process.env.POLL_SECRET,
+      secret: secrets.atual,
       deps: {
         findTagIdByName: (name) => findTagIdByName(name, kc),
         fetchTagMembers: (id) => fetchTagMembers(id, kc),
@@ -386,7 +398,9 @@ export async function main(rootDir: string = ROOT): Promise<void> {
         makeWriteDeps: () => {
           const kv = resolveApoioPrefKvConfig();
           return {
-            putReverse: (token, email) => putTextToWorkerKV(prefTokenKvKey(token), email, kv),
+            epocaDe: makeEpocaReader(),
+            putReverse: (token, email) =>
+              putTextToWorkerKV(prefTokenKvKey(token), email, { ...kv, expirationTtl: APOIADOR_KV_TTL_SEGUNDOS }),
             patchKit: async (id, token) => {
               await updateSubscriberFields(id, { [KIT_PREF_TOKEN_FIELD]: token }, kc);
             },
@@ -406,21 +420,27 @@ export async function main(rootDir: string = ROOT): Promise<void> {
   const kit = resolveKitConfig();
   if (!kit.ok) throw new ApoioPreferenciasError(kit.reason);
 
+  const secrets = resolveApoiadorSecrets();
+  // Com enabled=false o `runPrefTokens` recusa; nada é registrado antes disso.
+  if (push && config.enabled) await assertSegredoCoerente(secrets, { registrar: true });
   const result = await runPrefTokens({
     push,
     config,
     subs: await listAllKitSubscribers(kit.config),
-    secret: process.env.POLL_SECRET,
+    secret: secrets.atual,
     makeDeps: () => {
       const kv = resolveApoioPrefKvConfig();
       return {
-        putReverse: (token, email) => putTextToWorkerKV(prefTokenKvKey(token), email, kv),
+        epocaDe: makeEpocaReader(),
+        putReverse: (token, email) =>
+          putTextToWorkerKV(prefTokenKvKey(token), email, { ...kv, expirationTtl: APOIADOR_KV_TTL_SEGUNDOS }),
         patchKit: async (id, token) => {
           await updateSubscriberFields(id, { [KIT_PREF_TOKEN_FIELD]: token }, kit.config);
         },
       };
     },
   });
+  if (result) await registrarRenovacao("preferencias", result.failed);
   if (result && result.failed > 0) process.exit(1);
 }
 

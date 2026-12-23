@@ -105,11 +105,11 @@ async function hmacHex(secret: string, message: string): Promise<string> {
  * vazios: token de e-mail vazio seria um link que abre para "ninguém", e
  * segredo vazio daria token forjável.
  */
-export async function computeApoioGateToken(secret: string, email: string): Promise<ApoioGateToken> {
+export async function computeApoioGateToken(secret: string, email: string, epoca = 0): Promise<ApoioGateToken> {
   if (!secret || !secret.trim()) throw new Error("computeApoioGateToken: segredo vazio.");
   const normalized = normalizeApoioGateEmail(email);
   if (!normalized) throw new Error("computeApoioGateToken: e-mail vazio.");
-  const full = await hmacHex(secret.trim(), `${TOKEN_CONTEXT}${normalized}`);
+  const full = await hmacHex(secret.trim(), `${TOKEN_CONTEXT}${normalized}${epoca ? `\u0000epoca:${epoca}` : ""}`);
   return full.slice(0, TOKEN_HEX_LEN) as ApoioGateToken;
 }
 
