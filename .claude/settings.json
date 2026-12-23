@@ -329,6 +329,28 @@
               "${CLAUDE_PROJECT_DIR}/.claude/hooks/notify-sound.mjs",
               "stop"
             ]
+          },
+          {
+            "type": "command",
+            "command": "node",
+            "timeout": 10,
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/block-text-question-overnight-autonomous.mjs"
+            ]
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "timeout": 10,
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/deny-permission-overnight-autonomous.mjs"
+            ]
           }
         ]
       }

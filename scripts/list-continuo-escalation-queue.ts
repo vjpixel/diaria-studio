@@ -37,7 +37,7 @@
  *   - `fixer`               — conflito com o master, CI que não fecha
  *                             (fail/pending) ou draft sem bloqueio, sem
  *                             tentativa anterior de nenhum fixer: o coordenador
- *                             despacha `dev-fixer` (rebase + CI; draft verde é
+ *                             despacha `dev-fixer` (merge da base + CI; draft verde é
  *                             marcado ready) e marca a PR com
  *                             `mark-continuo-ci-fix-attempted.ts`;
  *   - `fechar-reabrir-issue`— conflito/CI parado AGORA com `continuo-ci-fix-tentado`

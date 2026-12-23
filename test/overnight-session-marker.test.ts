@@ -550,10 +550,10 @@ describe("marker por sessão — rodadas concorrentes na mesma máquina (#9347)"
     );
   });
 
-  it("--start poda marker por-sessão STALE (>24h) de rodada crashada, preserva o fresco", () => {
+  it("--start poda marker por-sessão STALE (>7 dias, #16639) de rodada crashada, preserva o fresco", () => {
     const root = freshRoot();
     const dead = "dead0000-aaaa-4bbb-8ccc-000000000003";
-    startSession(root, "2026-09-29T00:00:00.000Z", dead); // ~51h antes de T1
+    startSession(root, "2026-09-20T00:00:00.000Z", dead); // ~11 dias antes de T1
     startSession(root, T0, A);
     startSession(root, T1, B);
 

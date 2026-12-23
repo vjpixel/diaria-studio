@@ -43,7 +43,7 @@
  *                             de corrida do #7060 — fail/pass que resolveu segundos após o push do HEAD)
  *   3 = error                (gh falhou, PR inexistente, JSON malformado, payload sem statusCheckRollup)
  *   4 = blocked_by_conflict  (#6768 — PR CONFLICTING com a base; CI nunca vai rodar pra este SHA,
- *                             nenhuma espera resolve — precisa merge/rebase com a base primeiro)
+ *                             nenhuma espera resolve — precisa de merge da base primeiro)
  *   5 = claude_binary_error  (#7189 — a assinatura "claude native binary not installed" apareceu no
  *                             stdout/stderr do `gh pr view` (ou na mensagem de erro do próprio spawn).
  *                             NÃO é um veredito sobre o PR — é corrupção de ambiente/instalação do CLI
