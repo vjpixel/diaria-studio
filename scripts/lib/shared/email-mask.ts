@@ -4,7 +4,7 @@
  * Ponto único das máscaras de endereço de e-mail. Duas saídas, por destino:
  *
  *   - LOG local e painel (`maskEmail`, `maskEmailsInText`, `maskForLog`):
- *     `j***@example.com`. Mantém o domínio; o editor reconhece de relance.
+ *     1º caractere, `***` e o domínio. O editor reconhece de relance.
  *   - Texto PÚBLICO (issue do GitHub, excerpt de log que vira alarme:
  *     `maskEmailForIssue`, `maskEmailsForPublic`): `j***[e-mail]`. Sem o
  *     domínio (domínio próprio identifica a pessoa) e sem "@".
@@ -17,11 +17,11 @@ import { createHmac } from "node:crypto";
 export const SHOW_EMAILS_FLAG = "show-emails";
 
 // `%40` cobre o endereço que aparece codificado numa URL de erro de API. Os
-// sufixos excluídos são nomes de arquivo/unit (`x@y.service`, `logo@2x.png`).
+// sufixos excluídos são nomes de unit do systemd e de arquivo de imagem.
 const EMAIL_ANYWHERE_RE =
   /[\p{L}\p{N}._%+-]+(?:@|%40)[\p{L}\p{N}.-]+\.(?!(?:service|timer|socket|mount|target|slice|scope|path|png|jpe?g|gif|webp|svg)(?![\p{L}\p{N}]))\p{L}{2,}/giu;
 
-/** Pure: `joao@example.com` -> `j***@example.com`. Sem "@" (dado malformado),
+/** Pure: mantém o 1º caractere e o domínio. Sem "@" (dado malformado),
  *  mantém só o 1º caractere. */
 export function maskEmail(email: string): string {
   const e = String(email ?? "");
