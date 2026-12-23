@@ -1,4 +1,16 @@
-/** #16242 — cada renovação deixa em data/ se veio refresh_token e a validade; nunca valor de token. */
+/**
+ * #16242 — cada renovação deixa em data/ se veio refresh_token e a validade; nunca valor de token.
+ *
+ * Formato das respostas simuladas, na doc oficial (consultada em 2026-12-23):
+ * - token: `access_token`, `expires_in`, `scope` ("URL-encoded, space-delimited");
+ *   https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow
+ * - `refresh_token`/`refresh_token_expires_in` só vêm se o app tem refresh
+ *   programático habilitado (parceiros MDP);
+ *   https://learn.microsoft.com/en-us/linkedin/shared/authentication/programmatic-refresh-tokens
+ * - `organizationAcls`: a página vem em `elements[].organization` ou em
+ *   `elements[].organizationTarget` (a doc usa os dois);
+ *   https://learn.microsoft.com/en-us/linkedin/marketing/community-management/organizations/organization-access-control-by-role
+ */
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

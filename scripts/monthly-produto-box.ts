@@ -59,6 +59,7 @@ import { htmlSegundoBoxSlot, normalizeKnownUrl } from "./lib/mensal/monthly-rend
 import {
   boxHasLink,
   extractSegundoBox,
+  firstBoxLink,
   parseSegundoBox,
   putSegundoBox,
   resolveSegundoBoxConfig,
@@ -67,6 +68,7 @@ import {
   type SegundoBox,
   type SegundoBoxConfig,
 } from "./lib/mensal/monthly-segundo-box.ts"; // #16290
+import { pendingBoxArmsWarning, syncBoxToAbArms, type BoxSlot } from "./lib/mensal/monthly-box-arms.ts"; // #16336
 import { PREVIEW_HTML_FILE, PREVIEW_PUBLIC_IMAGES_FILE } from "./lib/mensal/monthly-preview-strict.ts"; // #16161
 import { BRT_TIMEZONE, datePartsInTz } from "./lib/next-edition-date.ts";
 import type { SnippetExpiry } from "./lib/shared/snippet-header.ts";
@@ -433,6 +435,21 @@ function rollbackNote(rep: RestoreReport, cycle: string, hints: Record<string, s
  * preservado e o relatório diz o que conferir.
  */
 export function refreshStaleProdutoBox(cycle: string, onIsoDate: string, deps: RefreshProdutoBoxDeps): RefreshProdutoBoxResult {
+  return withPendingArms(swapStaleProdutoBox(cycle, onIsoDate, deps), cycle, "produto", deps);
+}
+
+/**
+ * #16336: braço do teste A/B que ficou com o box antigo numa troca anterior
+ * segue avisado, mesmo com o HTML principal já em dia.
+ */
+function withPendingArms(result: RefreshProdutoBoxResult, cycle: string, slot: BoxSlot, deps: RefreshProdutoBoxDeps): RefreshProdutoBoxResult {
+  if (result.status === "refreshed" || result.message?.includes("braços do teste A/B")) return result;
+  const pending = pendingBoxArmsWarning(deps.monthlyDir ?? join(deps.rootDir, "data", "monthly", cycle), slot);
+  if (!pending) return result;
+  return { status: "failed", message: [result.message, pending].filter(Boolean).join(" ") };
+}
+
+function swapStaleProdutoBox(cycle: string, onIsoDate: string, deps: RefreshProdutoBoxDeps): RefreshProdutoBoxResult {
   const live = readProdutoBoxLiveWarning(cycle, onIsoDate, deps);
   if (live === null) return { status: "fresh", message: null };
   let tracked: TrackedFile[] | null = null; // #16161: preenchido antes de gravar qualquer coisa
@@ -529,6 +546,16 @@ export function refreshStaleProdutoBox(cycle: string, onIsoDate: string, deps: R
     }
     tracked = null;
     const extra = render.warnings?.length ? ` Avisos do preview: ${render.warnings.join(" | ")}.` : "";
+    const arms = syncBoxToAbArms({
+      monthlyDir: dir,
+      slot: "produto",
+      mainHtmlPath: files[2].path,
+      oldLink: previousBox === null ? null : firstBoxLink(previousBox),
+      newLink: target ? firstBoxLink(target.body) : null,
+    });
+    if (arms) {
+      return { status: "failed", message: `${arms} Box de produto ${cycle}: ${recordSnippet ?? "(sem registro)"} para ${wanted} só no HTML principal.${extra}${boxNote}` };
+    }
     return { status: "refreshed", message: `box de produto ${cycle} trocado sozinho antes do envio: ${recordSnippet ?? "(sem registro)"} para ${wanted}; HTML re-renderizado (#16109).${extra}${boxNote}` };
   } catch (e) {
     // #16161: o que já foi gravado volta; nunca lança para o envio. #16169: só o que ainda é da troca.
@@ -631,7 +658,8 @@ const SEGUNDO_BOX_HINTS: Record<string, string> = {
  */
 export function refreshStaleSegundoBox(cycle: string, onIsoDate: string, deps: RefreshProdutoBoxDeps): RefreshProdutoBoxResult {
   let warning: string | null = null; // snippet configurado que não serve
-  const result = swapStaleSegundoBox(cycle, onIsoDate, deps, (w) => (warning = w));
+  const swapped = swapStaleSegundoBox(cycle, onIsoDate, deps, (w) => (warning = w));
+  const result = withPendingArms(swapped, cycle, "segundo", deps);
   return warning ? { ...result, message: [warning, result.message].filter(Boolean).join(" ") } : result;
 }
 
@@ -697,6 +725,14 @@ function swapStaleSegundoBox(cycle: string, onIsoDate: string, deps: RefreshProd
       return { status: "failed", message: `ATENCAO: ${stale}; a troca por ${wanted.name} foi DESFEITA porque o HTML NAO foi re-renderizado (${render.detail}); o envio sai com o box antigo.${back}` };
     }
     const extra = render.warnings?.length ? ` Avisos do preview: ${render.warnings.join(" | ")}.` : "";
+    const arms = syncBoxToAbArms({
+      monthlyDir: dir,
+      slot: "segundo",
+      mainHtmlPath: htmlPath,
+      oldLink: rec.link,
+      newLink: wanted.link,
+    });
+    if (arms) return { status: "failed", message: `${arms} ${stale}; ${wanted.name} só no HTML principal.${extra}` };
     return { status: "refreshed", message: `${stale}; trocado sozinho por ${wanted.name} e HTML re-renderizado (#16290).${extra}` };
   } catch (e) {
     let back = "";

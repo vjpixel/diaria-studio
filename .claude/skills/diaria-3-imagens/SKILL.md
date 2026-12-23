@@ -5,7 +5,7 @@ description: Roda a Etapa 3 (É IA? + imagens de destaque). Uso — `/diaria-3-i
 
 # /diaria-3-imagens
 
-Dispara a Etapa 3 da edição diar.ia.br: coleta o resultado do `eia-composer` (disparado em background na Etapa 1) e gera as 3 imagens de destaque em estilo impasto Van Gogh via Gemini API.
+Dispara a Etapa 3 da edição diar.ia.br: coleta o resultado do `eia-composer` (disparado em background na Etapa 1) e gera as 3 imagens de destaque em estilo impasto Van Gogh pelo Codex CLI (2:1 com o `agy` de reserva; card 4:5 só no Codex), sem API paga (#16277).
 
 ## Argumentos
 
@@ -195,7 +195,7 @@ npx tsx scripts/pipeline-sentinel.ts write \
 
 ## Notas
 
-- Requer conexão com internet (Wikimedia API pública para É IA?, Gemini API para geração).
+- Requer conexão com internet (Wikimedia API pública para É IA?) e login do Codex CLI e do `agy` para gerar as imagens. É IA? sai pelo `agy` com Codex de reserva. Falha de login: `codex login` ou o login do `agy` (`docs/codex-image-setup.md`, `docs/antigravity-image.md`).
 - Se `01-eia-A.jpg`/`01-eia-B.jpg` já existirem, perguntar se quer regenerar.
 - Edições antigas (pré-#192) têm `01-eia-real.jpg`/`01-eia-ia.jpg` no lugar.
 - Para rodar como parte do pipeline completo, use `/diaria-edicao`.
