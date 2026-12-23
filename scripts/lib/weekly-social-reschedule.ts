@@ -48,7 +48,7 @@
 
 import type { PostEntry } from "./social-published-store.ts";
 import { resolvePostPage } from "./social-published-store.ts";
-import { lookupFacebookPostPresence } from "./facebook-publish-retry.ts";
+import { isMissingFacebookObjectError, lookupFacebookPostPresence } from "./facebook-publish-retry.ts";
 
 /** Plataformas cujo agendamento mora na fila do Worker `diaria-linkedin-cron`. */
 export const WORKER_QUEUE_PLATFORMS = ["instagram", "threads", "linkedin"] as const;
@@ -274,7 +274,9 @@ export async function executeWeeklyReschedule(targets: readonly RescheduleTarget
         cancelled,
         failedTarget: t,
         failure: "gone",
-        reason: `DELETE de ${targetLabel(t)} devolveu 404 — o post já disparou ou já tinha sido removido.`,
+        reason:
+          `DELETE de ${targetLabel(t)} ${t.kind === "facebook" ? "não achou o post (ausência confirmada)" : "devolveu 404"} — ` +
+          `o post já disparou ou já tinha sido removido.`,
       };
     }
     cancelled.push(t);
@@ -531,11 +533,10 @@ export interface FacebookDeleteContext {
   otherPostIds?: readonly string[];
 }
 
-/** Pure: o corpo é o erro `code 100` + `error_subcode 33` da Graph? */
-function isMissingObjectError(body: string): boolean {
+/** Pure: o corpo é um erro que pode significar "o objeto não existe"? */
+function isMissingObjectBody(body: string): boolean {
   try {
-    const error = (JSON.parse(body) as { error?: { code?: unknown; error_subcode?: unknown } })?.error;
-    return error?.code === 100 && error?.error_subcode === 33;
+    return isMissingFacebookObjectError((JSON.parse(body) as { error?: unknown })?.error);
   } catch {
     return false;
   }
@@ -545,15 +546,15 @@ function isMissingObjectError(body: string): boolean {
  * DELETE do post agendado do Facebook na Graph API. Token no header, nunca na
  * query string (#7779).
  *
- * #16470: `code 100` também é falta de permissão e parâmetro inválido. Fora do
- * 2xx, o post só conta como apagado quando `lookupFacebookPostPresence` prova a
- * ausência (`code 100` + `error_subcode 33` e `/scheduled_posts` lida por
- * inteiro, sem o id nem outro post no mesmo horário). A consulta roda para erro
- * 100/33, 404 e resposta perdida (exceção do `fetch` ou 5xx); qualquer outra
- * recusa lança direto. Sem prova, lança: o caller mantém a entrada e avisa.
+ * #16470: os códigos de "objeto inexistente" também são os de falta de
+ * permissão. Fora do 2xx, o post só conta como apagado quando
+ * `lookupFacebookPostPresence` prova a ausência (ver as três provas lá). A
+ * consulta roda para erro de `isMissingFacebookObjectError`, 404 e resposta
+ * perdida (exceção do `fetch` ou 5xx); qualquer outra recusa lança direto. Sem
+ * prova, lança: o caller mantém a entrada e avisa.
  *
- * `alreadyGone`: a Graph disse que o post já não existia (100/33 ou 404) e a
- * consulta confirmou. Resposta perdida confirmada conta como apagado por esta
+ * `alreadyGone`: a Graph disse que o post já não existia e a consulta
+ * confirmou. Resposta perdida confirmada conta como apagado por esta
  * chamada (`false`).
  */
 export async function deleteFacebookScheduledPost(
@@ -574,7 +575,7 @@ export async function deleteFacebookScheduledPost(
     const body = await res.text().catch(() => "");
     problem = `Graph API DELETE HTTP ${res.status}: ${body.slice(0, 300)}`;
     responseLost = res.status >= 500;
-    const maybeGone = res.status === 404 || (res.status === 400 && isMissingObjectError(body));
+    const maybeGone = res.status === 404 || (res.status === 400 && isMissingObjectBody(body));
     if (!responseLost && !maybeGone) throw new FacebookDeleteRefused(problem);
   } catch (e) {
     if (e instanceof FacebookDeleteRefused) throw e;

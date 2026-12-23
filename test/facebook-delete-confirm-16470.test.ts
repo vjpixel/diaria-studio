@@ -9,6 +9,10 @@
  *   missing permissions, or does not support this operation"), `code 100` sem
  *   subcódigo (parâmetro inválido) e `code 200` (permissão):
  *   https://developers.facebook.com/documentation/business-messaging/messenger-platform/error-codes
+ * - `{page}_{post}` inexistente → 400 `code 10` sem `error_subcode`
+ *   (`OAuthException`), id solto inexistente → 400 100/33, `/scheduled_posts` e
+ *   `/published_posts` → 200: GET real em 23/12/2026, Graph v25.0. A resposta a
+ *   um post apagado depois de existir NÃO foi medida.
  * - `DELETE /{post-id}` → `{ success }`, itens `id`/`scheduled_publish_time` de
  *   `/scheduled_posts`:
  *   https://developers.facebook.com/docs/graph-api/reference/page-post/
@@ -40,7 +44,10 @@ const lost = (): Response => {
   throw new TypeError("fetch failed");
 };
 
-function graph(o: { del: () => Response; getPost?: () => Response; scheduled?: () => Response }) {
+const code10 = () => json({ error: { message: "erro", type: "OAuthException", code: 10 } }, 400);
+const refused = () => graphError(200);
+
+function graph(o: { del: () => Response; getPost?: () => Response; scheduled?: () => Response; published?: () => Response }) {
   const calls: string[] = [];
   const fetchImpl = (async (url: string, init?: RequestInit) => {
     const u = new URL(String(url));
@@ -52,6 +59,10 @@ function graph(o: { del: () => Response; getPost?: () => Response; scheduled?: (
     if (u.pathname.endsWith("/scheduled_posts")) {
       calls.push("list");
       return (o.scheduled ?? (() => json({ data: [] })))();
+    }
+    if (u.pathname.endsWith("/published_posts")) {
+      calls.push("published");
+      return (o.published ?? (() => json({ data: [] })))();
     }
     calls.push("get");
     return (o.getPost ?? missing)();
@@ -94,6 +105,25 @@ describe("#16470 deleteFacebookScheduledPost", () => {
   it("100/33 e 404 com ausência confirmada: alreadyGone", async () => {
     assert.deepEqual(await run(graph({ del: missing })), { alreadyGone: true });
     assert.deepEqual(await run(graph({ del: () => new Response("", { status: 404 }) })), { alreadyGone: true });
+  });
+
+  it("code 10 com as duas listas ok: ausência confirmada", async () => {
+    const g = graph({ del: code10, getPost: code10 });
+    assert.deepEqual(await run(g), { alreadyGone: true });
+    assert.deepEqual(g.calls, ["delete", "get", "list", "published"]);
+  });
+
+  for (const [name, over] of [
+    ["/published_posts recusado", { published: refused }],
+    ["/scheduled_posts recusado", { scheduled: refused }],
+  ] as const) {
+    it(`code 10 com ${name}: lança`, async () => {
+      await assert.rejects(run(graph({ del: code10, getPost: code10, ...over })), /inconclusiva/);
+    });
+  }
+
+  it("code 10 com o id ainda na lista: o post existe", async () => {
+    await assert.rejects(run(graph({ del: code10, getPost: code10, scheduled: stillListed })), /segue na página/);
   });
 
   it("404 sem confirmação: lança", async () => {
@@ -162,7 +192,7 @@ describe("#16470 destaque: sem confirmação não apaga nem perde o registro", (
         deletes.push(id);
         return id === "old-fb" ? delOld() : json({ success: true });
       }
-      return u.pathname.endsWith("/scheduled_posts") ? json({ data: [] }) : getPost();
+      return /\/(scheduled|published)_posts$/.test(u.pathname) ? json({ data: [] }) : getPost();
     }) as unknown as typeof fetch;
     const deps = {
       fbMessage: async () => "legenda",
