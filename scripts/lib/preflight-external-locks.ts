@@ -45,7 +45,7 @@ import { loadProjectEnv } from "./env-loader.ts";
 import { redactSecrets } from "./redact-secrets.ts";
 import { hasFlag, isMainModule } from "./cli-args.ts";
 import { IMAGE_USES, resolveImageFallbackForUse, resolveImageGenerator, type ImageFallback, type ImageGeneratorName, type ImageUse } from "./image-backends.ts"; // #15090, #16125, #16277
-import { sanitizedEnv } from "./antigravity-env.js"; // #16294
+import { createIsolatedHome, sanitizedEnv } from "./antigravity-env.js"; // #16294
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -442,8 +442,9 @@ export interface ApiKeyLockOptions {
 
 /**
  * #16125: a cota da assinatura só aparece com o CLI instalado e a conta logada.
- * Mesmo ambiente da geração (`sanitizedEnv`, #16294), para não validar outra
- * conta. O "ok" exige a linha de cota (saída real do agy 1.6.1, 22/12/2026:
+ * Mesmo ambiente da geração (`sanitizedEnv` e HOME isolado, #16294/#16382),
+ * para não validar outra conta nem aprovar um login que a geração não enxerga.
+ * O "ok" exige a linha de cota (saída real do agy 1.6.1, 22/12/2026:
  * `Gemini Models\tWeekly Limit Remaining\t94%\t...`), não só exit 0: a saída sem
  * login não foi observada.
  *
@@ -452,9 +453,19 @@ export interface ApiKeyLockOptions {
  * e aí o fallback assume.
  */
 export function runAgyUsageStatus(spawnFn: typeof spawnSync = spawnSync): CodexStatusResult {
-  const env = sanitizedEnv(process.env) as NodeJS.ProcessEnv;
-  const r = spawnFn("agy", ["usage"], { encoding: "utf8", timeout: 30_000, windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"] });
-  return { status: r.status, stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? ""), error: r.error };
+  let isolated: ReturnType<typeof createIsolatedHome>;
+  try {
+    isolated = createIsolatedHome(sanitizedEnv(process.env));
+  } catch (error) {
+    return { status: null, stdout: "", stderr: "", error: error as Error };
+  }
+  try {
+    const env = isolated.env as NodeJS.ProcessEnv;
+    const r = spawnFn("agy", ["usage"], { encoding: "utf8", timeout: 30_000, windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"] });
+    return { status: r.status, stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? ""), error: r.error };
+  } finally {
+    isolated.cleanup();
+  }
 }
 
 /** Stage em que cada uso de imagem é gerado. */
