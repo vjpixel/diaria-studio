@@ -96,10 +96,13 @@ describe("#14030: ponteiro para o fallback no ponto em que o runner manda ler", 
     assert.match(sec, /0-replies skipped: headless --no-gates/);
     assert.match(sec, /0-replies skipped: Gmail MCP unavailable/);
   });
-  it("§0-replies passo 1 traz o comando que imprime a query real (Stage 6 e Stage 1 interativo seguem os passos 1-5)", () => {
+  it("§0-replies passo 1 captura por script, que usa a query real (#16363; Stage 6 e Stage 1 interativo seguem os passos 1-5)", () => {
     const replies = agent(S0_REPLIES);
-    const step1 = replies.slice(replies.indexOf("\n1. Buscar"), replies.indexOf("\n2. Para cada thread"));
-    assert.ok(step1.includes(`npx tsx -e "import { buildRepliesSearchQuery } from './scripts/lib/newsletter-reply-addresses.ts'; console.log(buildRepliesSearchQuery())"`));
+    const step1 = replies.slice(replies.indexOf("\n1. **Capturar"), replies.indexOf("\n2. O script"));
+    assert.match(step1, /npx tsx scripts\/capture-subscriber-replies\.ts --out/);
+    assert.match(step1, /buildRepliesSearchQuery\(\)/);
+    const script = readFileSync(new URL("../scripts/capture-subscriber-replies.ts", import.meta.url), "utf8");
+    assert.match(script, /buildRepliesSearchQuery\(\)/);
   });
   it("Stage 1: parágrafo Fallback manda ler orchestrator-stage-1-fallback.md", () => {
     const block = runnerBlock(agent(S1_MAIN));

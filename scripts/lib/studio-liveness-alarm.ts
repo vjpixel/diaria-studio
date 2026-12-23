@@ -179,8 +179,8 @@ export function buildStudioLivenessAlarmEmail(
       `\`active\` no systemd (zumbi de restart travado — ver #5759, incidente 260820) mesmo sem escutar ` +
       `a porta 4174. Se estiver assim, o tunnel (\`studio.diar.ia.br\`) responde 502.\n\n` +
       `Investigar: \`systemctl --user status diaria-studio-server.service\` e ` +
-      `\`journalctl --user -u diaria-studio-server.service -n 80\`. Religar/reiniciar é ação manual do ` +
-      `editor (este alarme nunca muta o serviço).\n\n` +
+      `\`journalctl --user -u diaria-studio-server.service -n 80\`. Religar/reiniciar é comando que a sessão ` +
+      `com acesso ao \`300\` roda, confere e comenta (#16208); este alarme nunca muta o serviço.\n\n` +
       `Achado automático de \`Diaria-Studio-Liveness-Alarm\` (\`scripts/studio-liveness-alarm.ts\`, #5759).${issueLine}`,
   };
 }

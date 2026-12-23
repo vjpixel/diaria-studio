@@ -20,7 +20,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 |---|---|---|
 | `beehiiv-key-set` | BEEHIIV_API_KEY env var presente quando read_backend=beehiiv (#895, #11225) | #895 |
 | `clarice-key-set` | CLARICE_API_KEY env var presente (#1370) | #1370 |
-| `drive-creds-valid` | data/.credentials.json existe e tem refresh_token (#121) | #121 |
+| `drive-creds-valid` | .credentials.json (~/.config/diaria ou data/) existe e tem refresh_token (#121) | #121 |
 | `image-generator-key-set` | gerador de imagem sem API paga em platform.config.json (#1370, #16277) | #1370 |
 | `linkedin-cron-creds-set` | DIARIA_LINKEDIN_CRON_URL + TOKEN presentes (#1370) | #1370 |
 | `mcp-binaries-exist` | stdio MCPs em .mcp.json apontam pra binários que existem (#1382) | #1382 |

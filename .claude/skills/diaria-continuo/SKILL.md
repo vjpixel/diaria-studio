@@ -52,6 +52,12 @@ implementando o que a resposta destrava e voltando ao passo 1. Ver "Loop
 invariável" abaixo.
 
 
+**Outra máquina é Develop (#16246, decisão do editor de 22/12/2026).** Issue
+com trabalho em máquina que não é o `300` (Neo, Zen, Mac) vai para
+`route-issue.ts --track develop` com a máquina citada na `--reason`, nunca para
+`bloqueada`. A label `windows` cobre Neo e Zen; o Mac usa `develop-track` (o
+que `--track develop` aplica). Não criar label por máquina.
+
 **Re-roteamento após releitura (#11301/#11315).** Em TODA chamada de
 `route-issue.ts` para issue existente, passar `--triaged-at "{triaged_at}"`.
 Depois de postar `decisao-editor` (ou outro marcador próprio), reler corpo,

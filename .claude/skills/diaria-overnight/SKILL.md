@@ -39,6 +39,12 @@ Esta skill só roda por invocação explícita do editor (`disable-model-invocat
 **Limitação documentada (confirmada contra a doc oficial do harness, `/en/skills#frontmatter-reference`):** o override de `model`/`effort` via frontmatter de skill vale **"pelo resto do turno atual"** — a sessão volta ao modelo/effort anteriores **"no seu próximo prompt"**. Não há mecanismo de hook (`UserPromptSubmit`/`PreToolUse`/etc.) que force troca de modelo/effort programaticamente; a única forma de trocar modelo é `/model` (manual) ou este campo de frontmatter (automático, mas escopado ao turno). O pin pode cair após hand-back (#9527); nunca dispensar a sonda. (histórico: docs/rodadas-autonomas-historico.md#ovn-9527) No modo interativo com fork-mode ligado (contexto de uso de desbloqueia/develop), o schema do Agent remove `run_in_background` e os subagentes rodam em background; em non-interactive `-p` ou fork-mode-off o parâmetro pode existir: se exposto e o próximo passo depende do resultado, usar o booleano `run_in_background: false` e conferir o retorno real. Não aplicar essa receita ao modo interativo com fork. Referência: https://code.claude.com/docs/en/sub-agents#run-subagents-in-foreground-or-background (consultada em 23/10/2026). Regra adicional: não encerrar o turno enquanto houver Agent pendente; aguardar as notificações dentro do turno. A transição deliberada da sonda do passo 1 continua válida antes do dispatch, e o launcher mantém o par da sessão.
 
 
+**Outra máquina é Develop (#16246, decisão do editor de 22/12/2026).** Issue
+com trabalho em máquina que não é o `300` (Neo, Zen, Mac) vai para
+`route-issue.ts --track develop` com a máquina citada na `--reason`, nunca para
+`bloqueada`. A label `windows` cobre Neo e Zen; o Mac usa `develop-track` (o
+que `--track develop` aplica). Não criar label por máquina.
+
 **Re-roteamento após releitura (#11301/#11315).** Em TODA chamada de
 `route-issue.ts` para issue existente, passar `--triaged-at "{triaged_at}"`.
 Depois de postar `decisao-editor` (ou outro marcador próprio), reler corpo,

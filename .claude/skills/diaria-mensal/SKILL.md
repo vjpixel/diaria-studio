@@ -97,14 +97,14 @@ Se `destaques_count < 3`, abortar.
 
 ```bash
 MONTHLY_INTERNAL=$(npx tsx -e "import { monthlyDir as d } from './scripts/lib/monthly-paths.ts'; console.log(d('$CYCLE') + '/_internal')" 2>/dev/null || echo "data/monthly/$CYCLE/_internal")
-node -e "const d=JSON.parse(require('fs').readFileSync('$MONTHLY_INTERNAL/raw-destaques.json','utf8')); const missing=d.destaques.filter(x=>x.score==null).length; console.log(missing===0?'scored':'missing:'+missing)"
+npx tsx scripts/validate-agent-output.ts --kind monthly-scores --file "$MONTHLY_INTERNAL/raw-destaques.json"
 ```
 
-Se `missing > 0`, disparar `scorer-monthly` via `Agent`:
+Se sair `missing:N`, disparar `scorer-monthly` via `Agent`:
 - `raw_path = data/monthly/$CYCLE/_internal/raw-destaques.json`
 - `out_path = data/monthly/$CYCLE/_internal/raw-destaques.json`
 
-O scorer sobrescreve o arquivo adicionando `score` a cada destaque.
+O scorer sobrescreve o arquivo adicionando `score` a cada destaque. Depois dele, rodar o mesmo comando de novo: exit ≠ 0 (JSON inválido) ou `missing:N` = redisparar o scorer 1x; persistindo, halt banner (#16362: o agente não tem Bash para validar o próprio output).
 
 ### 1c. Análise temática
 
@@ -297,12 +297,7 @@ diga o novo texto a qualquer momento antes da Etapa 5 (a troca reescreve
 **Ao fixar o subject** (o do writer, ou o texto novo do editor, que segue o mesmo formato sem mês nem ano), salvar a linha completa em `data/monthly/$CYCLE/_internal/02-chosen-subject.txt`:
 ```bash
 MONTHLY_DIR="data/monthly/$CYCLE"
-node -e "
-  const { readFileSync, writeFileSync } = require('fs');
-  const t = readFileSync('$MONTHLY_DIR/draft.md','utf8');
-  const m = t.match(/^\**ASSUNTO[^\n]*\n+\s*(?:\d+\.\s+)?(.+)/m);
-  if (m) writeFileSync('$MONTHLY_DIR/_internal/02-chosen-subject.txt', m[1].trim());
-"
+npx tsx scripts/monthly-save-chosen-subject.ts --dir "$MONTHLY_DIR"
 ```
 Isso salva o texto completo (ex: `diar.ia.br | 30 milhões de empregos em risco`). Qualquer reescrita posterior restaura exatamente essa linha no ASSUNTO.
 
@@ -347,9 +342,9 @@ SEL_JSON="data/monthly/$CYCLE/_internal/02-eia-selection.json"
 if [ ! -f "$SEL_JSON" ]; then
   npx tsx scripts/select-eia-edition.ts --month ${CYCLE:0:4} --cycle $CYCLE --out-json $SEL_JSON >/dev/null
 fi
-EAI_EDITION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$SEL_JSON','utf8')).edition)")
-SEL_SELECTION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('$SEL_JSON','utf8')).selection)")
-SEL_PCT=$(node -e "const j=JSON.parse(require('fs').readFileSync('$SEL_JSON','utf8')); console.log(j.pct_correct === null ? 'null' : j.pct_correct)")
+EAI_EDITION=$(npx tsx scripts/json-field.ts --file "$SEL_JSON" --get edition)
+SEL_SELECTION=$(npx tsx scripts/json-field.ts --file "$SEL_JSON" --get selection)
+SEL_PCT=$(npx tsx scripts/json-field.ts --file "$SEL_JSON" --get pct_correct)
 ```
 **Caminho PADRÃO (#6881 item 5): reusar o É IA? já gerado e aprovado da edição
 diária, nunca gerar do zero quando a edição já tem os 3 arquivos.** A edição
@@ -426,7 +421,7 @@ padrão aqui é sempre "encerrar o servidor anterior (best-effort — o PID pode
 estar morto, de uma sessão passada) → subir um novo", nunca tentar reusar a
 mesma URL entre sessões:
 ```bash
-OLD_PID=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync('data/monthly/$CYCLE/_internal/preview-server-url.json','utf8')).preview_url_pid||'')}catch(e){}")
+OLD_PID=$(npx tsx scripts/json-field.ts --file "data/monthly/$CYCLE/_internal/preview-server-url.json" --get preview_url_pid)
 [ -n "$OLD_PID" ] && npx tsx scripts/serve-preview.ts --stop-pid "$OLD_PID"
 
 npx tsx scripts/serve-preview.ts \
@@ -457,7 +452,7 @@ conseguir fechar a aba (não só matar o servidor — sem isso a aba fica órfã
 apontando pro loopback morto e o "Continuar de onde parei" do Chrome a reabre a
 cada restart):
 ```bash
-node -e "const p='data/monthly/$CYCLE/_internal/preview-server-url.json';const j=JSON.parse(require('fs').readFileSync(p,'utf8'));j.preview_url_tab_id={tab_id};require('fs').writeFileSync(p,JSON.stringify(j,null,2));"
+npx tsx scripts/json-field.ts --file "data/monthly/$CYCLE/_internal/preview-server-url.json" --set preview_url_tab_id --value {tab_id}
 ```
 
 ### Checkpoint Etapa 3 (#5321 — deixou de ser gate interativo)
@@ -545,7 +540,7 @@ npx tsx scripts/embed-images-base64.ts \
 
 **Re-servir localmente (#3546)** — mesmo padrão stop-old → serve-new da Etapa 3c (o conteúdo pode ter mudado desde 3c — `draft.md` editado no Drive/local, pull do 4a — então o servidor de lá fica STALE):
 ```bash
-OLD_PID=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync('data/monthly/$CYCLE/_internal/preview-server-url.json','utf8')).preview_url_pid||'')}catch(e){}")
+OLD_PID=$(npx tsx scripts/json-field.ts --file "data/monthly/$CYCLE/_internal/preview-server-url.json" --get preview_url_pid)
 [ -n "$OLD_PID" ] && npx tsx scripts/serve-preview.ts --stop-pid "$OLD_PID"
 
 npx tsx scripts/serve-preview.ts \
@@ -556,7 +551,7 @@ Rodar em foreground com `--detach` (nunca em background nem com `&`, #9686 — m
 
 **Checar `livros_promo` no manifest (#7862).** `monthly-preview-cloudflare.ts` já loga `warn: 04-livros-promo.jpg ausente` no stderr quando a captura (Chrome, roda só no `neo`) não rodou pro ciclo — mas esse warning saía só no log do script, DEPOIS do ponto em que o editor aprovaria o gate, então passava batido (2 ciclos seguidos, 2607-08 e 2608-09). Extrair pro banner do gate (4e) em vez de deixar só no log:
 ```bash
-LIVROS_PROMO_PRESENT=$(node -e "try{const j=JSON.parse(require('fs').readFileSync('data/monthly/$CYCLE/_internal/public-images.json','utf8'));console.log(j.images && j.images.livros_promo ? '1':'0')}catch(e){console.log('0')}")
+LIVROS_PROMO_PRESENT=$(npx tsx scripts/json-field.ts --file "data/monthly/$CYCLE/_internal/public-images.json" --get images.livros_promo --truthy)
 LIVROS_IN_DRAFT=$(grep -cE '^\**LIVROS\**\s*$' data/monthly/$CYCLE/draft.md)
 ```
 `LIVROS_PROMO_PRESENT=0` alimenta o item de aviso do resumo consolidado (4e) — nunca bloqueia (o box degrada com elegância pra só-texto, título/descrição/link intactos, sem `<img>` quebrado). Desde o #12040 o slot do `**LIVROS**` deixou de ter livro (hoje é o box de produto, #14703): o aviso só vale quando `LIVROS_IN_DRAFT` > 0 (ciclo antigo ou box colado à mão).
@@ -687,7 +682,7 @@ Em modo `local`, fechar a aba ANTES de matar o processo (best-effort, nunca bloq
    **Exceção consciente ao #738 (CLAUDE.md)** — #3732: o `claude-in-chrome` indisponível/desconectado AQUI (só neste passo de teardown pós-gate, nunca no fluxo principal da Etapa 4) não renderiza halt banner nem aguarda resposta. Racional: o gate humano já foi respondido (`sim` — o editor já aprovou) antes deste passo rodar; falhar a limpeza de uma aba órfã não deveria reverter ou travar uma aprovação que o editor já deu. O #738 nunca listou este passo de teardown como dependente do Chrome MCP. Mesmo padrão de exceção documentada já usado pro Gmail MCP no relatório final de `/diaria-overnight` (`.claude/skills/diaria-overnight/SKILL.md`, regra 4 da seção de relatório) e pro teardown equivalente do orchestrator diário (`.claude/agents/orchestrator-stage-4.md`, §4d) — não citar esta exceção como precedente fora deste passo específico de teardown.
 
 ```bash
-PID=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync('data/monthly/$CYCLE/_internal/preview-server-url.json','utf8')).preview_url_pid||'')}catch(e){}")
+PID=$(npx tsx scripts/json-field.ts --file "data/monthly/$CYCLE/_internal/preview-server-url.json" --get preview_url_pid)
 [ -n "$PID" ] && npx tsx scripts/serve-preview.ts --stop-pid "$PID"
 
 npx tsx scripts/pipeline-sentinel.ts write --edition $CYCLE --step 4 --dir "data/monthly/$CYCLE" --outputs "_internal/04-fact-check.json"
@@ -725,18 +720,7 @@ Warning se falhar, nunca bloqueia.
 Antes de rodar o script, verificar se `brevo_monthly.list_id` e `brevo_monthly.sender_email` estão preenchidos:
 
 ```bash
-node -e "
-  const c = JSON.parse(require('fs').readFileSync('platform.config.json','utf8')).brevo_monthly;
-  const missing = [];
-  if (!c.list_id) missing.push('list_id');
-  if (!c.sender_email) missing.push('sender_email');
-  if (missing.length) {
-    console.error('ERRO: campos não configurados em platform.config.json → brevo_monthly:', missing.join(', '));
-    console.error('Completar checklist de #653 antes de prosseguir.');
-    process.exit(1);
-  }
-  console.log('ok');
-"
+npx tsx scripts/check-brevo-monthly-config.ts
 ```
 
 Se falhar com `ERRO: campos não configurados`, apresentar ao editor:

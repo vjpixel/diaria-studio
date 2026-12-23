@@ -27,7 +27,7 @@ export { ALARM_EMAIL_NO_CREDENTIAL_LABEL };
 export const EMAIL_NO_CREDENTIAL_TITLE_PREFIX = "[e-mail sem credencial]";
 
 export const EMAIL_NO_CREDENTIAL_BODY_NOTE =
-  "**E-mail sem credencial:** `data/.credentials.json` não existe nesta máquina, então o e-mail deste alarme não sai; esta issue é o único aviso. Restaure a credencial (`npx tsx scripts/oauth-setup.ts` ou a sincronização do `data/`); o e-mail pendente é reenviado na execução seguinte do timer.";
+  "**E-mail sem credencial:** `~/.config/diaria/.credentials.json` não existe nesta máquina, então o e-mail deste alarme não sai; esta issue é o único aviso. Restaure a credencial (`npx tsx scripts/oauth-setup.ts` nesta máquina); o e-mail pendente é reenviado na execução seguinte do timer.";
 
 /** Injeção da checagem (testes); o default lê o disco via `googleCredentialsPresent`. */
 export interface EmailCredentialPreflightDeps {

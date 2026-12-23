@@ -52,4 +52,6 @@
 - diaria-studio-data/**/drive-cache*.json
 - diaria-studio-data/*safeBackup*
 - diaria-studio-data/**/*safeBackup*
+- diaria-studio-data/*credentials*.json*
+- diaria-studio-data/**/*credentials*.json*
 # END data-local-only

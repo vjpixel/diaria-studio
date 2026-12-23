@@ -7993,7 +7993,7 @@ export async function main(argv = process.argv.slice(2), deps?: MontageDriveDeps
     const cloud = mode === "local" && !flags.has("no-drive-api") && googleCredentialsPresent()
       ? makeDriveSession(edition, cacheDir, driveDeps(), configRootFolderId(values["folder-id"]))
       : null;
-    await reportTrechosNaNuvem(cloud, ctx.buildTrechos, esperarNuvemS, flags.has("no-drive-api") ? "--no-drive-api" : "sem data/.credentials.json (OAuth do projeto)", { ...(seams.cloudWait?.sleep ? { sleep: seams.cloudWait.sleep } : {}), ...(seams.cloudWait?.now ? { now: seams.cloudWait.now } : {}) });
+    await reportTrechosNaNuvem(cloud, ctx.buildTrechos, esperarNuvemS, flags.has("no-drive-api") ? "--no-drive-api" : "sem ~/.config/diaria/.credentials.json (OAuth do projeto)", { ...(seams.cloudWait?.sleep ? { sleep: seams.cloudWait.sleep } : {}), ...(seams.cloudWait?.now ? { now: seams.cloudWait.now } : {}) });
   }
   let fresh: ArchiveEntry[] = [];
   if (before && up && code === 0) {

@@ -6,7 +6,7 @@ import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runOAuthSetup } from "../scripts/oauth-setup.ts";
@@ -81,6 +81,7 @@ describe("oauth-setup (#16381)", () => {
     const r = await run({ email: "editorteste@gmail.com" }); // o Gmail ignora pontos
     assert.equal(r.code, 0, r.error);
     assert.equal(JSON.parse(readFileSync(creds, "utf8")).refresh_token, "rt");
+    if (process.platform !== "win32") assert.equal(statSync(creds).mode & 0o777, 0o600); // #16377
     assert.equal(r.authUrl.searchParams.get("redirect_uri"), "http://localhost:8765/oauth/callback");
     assert.ok(r.authUrl.searchParams.get("state"));
     assert.equal(r.authUrl.searchParams.get("code_challenge_method"), "S256");
