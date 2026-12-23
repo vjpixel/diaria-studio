@@ -44,10 +44,10 @@ describe("#16620 — aviso de expiração da versão da Graph", () => {
     assert.notEqual(a[0]!.fingerprint, metaGraphVersionFindings(daysLeft(10), [record({ version: "v100.0" })])[0]!.fingerprint);
   });
 
-  it("sem data anunciada: silêncio até 90 dias da conferência, depois pede reconferir", () => {
+  it("sem data anunciada: silêncio até 30 dias da conferência, depois pede reconferir", () => {
     const r = [record({ expiresOn: null, checkedOn: "2026-10-01" })];
-    assert.equal(metaGraphVersionFindings(at("2026-12-29"), r).length, 0);
-    assert.equal(metaGraphVersionFindings(at("2026-12-30"), r).length, 1);
+    assert.equal(metaGraphVersionFindings(at("2026-10-30"), r).length, 0);
+    assert.equal(metaGraphVersionFindings(at("2026-10-31"), r).length, 1);
   });
 
   it("data ilegível lança em vez de calar", () => {

@@ -23,7 +23,10 @@ import {
 import type { AlarmFinding } from "./alarm-issues.ts";
 
 export const WARN_DAYS = 60;
-export const RECHECK_DAYS = 90;
+/** 30 = 90 (mínimo que a Marketing API mantém a versão anterior depois de
+ * lançar a seguinte) menos `WARN_DAYS`: reconferir nesse passo garante os 60
+ * dias de antecedência. */
+export const RECHECK_DAYS = 30;
 
 export interface MetaGraphVersionRecord {
   constant: string;
