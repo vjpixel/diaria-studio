@@ -67,3 +67,6 @@ push. Se MERGED/CLOSED, parar, preservar os commits locais e devolver ao
 coordenador “PR já mergeada/fechada; abrir follow-up”, com os SHAs pendentes.
 Erro de consulta também bloqueia o push. Não abrir follow-up automaticamente.
 Primeiro push, antes de existir PR, segue o fluxo normal.
+
+Branch já enviado nunca é rebaseado nem recebe push forçado, com ou sem lease
+(item 9 das regras, #16639): commit e push normal, o trem atualiza com o master.

@@ -135,7 +135,8 @@ describe("shouldBlockAskUserQuestion — session-aware (#5156)", () => {
 
   it("marker COM session_id ainda respeita staleness/futuro — session match não sobrepõe os outros guards", () => {
     const staleMarker = {
-      started_at: new Date(NOW - 25 * ONE_HOUR_MS).toISOString(),
+      // #16639: o marker da própria sessão só vence em 7 dias.
+      started_at: new Date(NOW - 8 * 24 * ONE_HOUR_MS).toISOString(),
       phase: "autonomous",
       session_id: "sessao-overnight-abc",
     };

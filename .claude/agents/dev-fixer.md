@@ -27,7 +27,7 @@ issue + sufixo aleatório, item 9 das regras, #12169), ou sem arquivo:
 `npx tsc -p tsconfig.test.json --noEmit` e os testes afetados; commitar e dar
 push no mesmo branch (`git add <arquivos>`, `git commit -F <arquivo>`, `git
 push origin <branch>` (remote + branch explícitos: push sem eles é negado
-em worktree pelo hook `block-worktree-bare-push`, #7722), com cwd no worktree, item 9 das regras); retornar a lista de findings aplicados e recusados, com a
+em worktree pelo hook `block-worktree-bare-push`, #7722), com cwd no worktree, item 9 das regras; branch já enviado nunca é rebaseado nem recebe push forçado, #16639); retornar a lista de findings aplicados e recusados, com a
 seção "P2 pulados" (abaixo).
 
 **CI vermelho sem log (#14769):** se `gh run view --log-failed` vier vazio ou

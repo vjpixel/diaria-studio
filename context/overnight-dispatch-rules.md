@@ -296,6 +296,12 @@ rodados com cwd no próprio worktree (sem `cd X &&` e sem `git -C`, que pedem
 aprovação): `git add <arquivos>` (lista explícita, nunca `-A`), `git commit -F
 <arquivo-de-mensagem>` e `git push -u origin <branch>`.
 
+**Branch já enviado nunca é rebaseado nem recebe push forçado, com ou sem
+lease (#16639).** Commit e push normal; atualizar com a base é o wrapper de
+merge abaixo, ou fica para o trem. No overnight autônomo, todo pedido de
+permissão volta negado: siga a alternativa da mensagem; sem alternativa,
+devolva a unidade com o motivo, sem reformular o comando.
+
 **Atribuição do commit e da PR (#12535).** As linhas `Co-Authored-By` e
 `Claude-Session` seguem o system-reminder de atribuição da sua PRÓPRIA sessão,
 que nomeia o modelo que de fato escreveu o commit (os agents `dev-*` rodam

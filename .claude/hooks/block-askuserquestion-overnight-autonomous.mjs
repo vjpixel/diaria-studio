@@ -87,10 +87,12 @@ import { hostname } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// Mesmo valor de `pr-create-review.mjs` (`isOvernightRoundActive`) — uma
-// rodada abandonada/crashada não deve deixar a Fase autônoma "ativa" pra
-// sempre; 24h é confortavelmente acima da rodada mais longa observada (~16h).
+// Mesmos valores de `pr-create-review.mjs` (`isOvernightRoundActive`). 24h
+// vale para marker de outra sessão ou anônimo, para uma rodada abandonada não
+// bloquear a máquina. O da PRÓPRIA sessão não vence assim (#16639): rodada
+// passa de 27h e nada renova `started_at`; os 7 dias só barram lixo.
 const MAX_SESSION_AGE_MS = 24 * 60 * 60 * 1000;
+const OWN_SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Sanitiza o hostname pra um nome de arquivo seguro. Nunca lança — "unknown" em falha. */
 export function localMachineTag() {
@@ -198,7 +200,8 @@ export function readActiveMarkers(repoRoot = resolveMainRepoRoot(), machineTag =
  *      `phase` nenhum, e o fail-open aqui é deliberado: uma rodada pré-#4450
  *      em andamento não deve começar a bloquear no meio, sem aviso);
  *   3. `started_at` é uma data válida cuja idade cai dentro de
- *      `[0, MAX_SESSION_AGE_MS]` — mesmo guard de staleness/clock-skew de
+ *      `[0, MAX_SESSION_AGE_MS]` (`OWN_SESSION_MAX_AGE_MS` quando o marker é
+ *      da sessão da chamada) — mesmo guard de staleness/clock-skew de
  *      `isOvernightRoundActive` em `pr-create-review.mjs` (#3322): marker
  *      stale ou com timestamp no futuro nunca conta como "ativo";
  *   4. **(#5156) identidade de sessão**, com duas sub-regras:
@@ -233,7 +236,8 @@ export function shouldBlockAskUserQuestion(marker, now = Date.now(), callerSessi
   const startedAtMs = Date.parse(marker.started_at);
   if (!Number.isFinite(startedAtMs)) return false;
   const ageMs = now - startedAtMs;
-  if (!(ageMs >= 0 && ageMs <= MAX_SESSION_AGE_MS)) return false;
+  const own = Boolean(marker.session_id) && marker.session_id === callerSessionId;
+  if (!(ageMs >= 0 && ageMs <= (own ? OWN_SESSION_MAX_AGE_MS : MAX_SESSION_AGE_MS))) return false;
   if (marker.session_id === undefined || marker.session_id === null) return true;
   if (callerSessionId === undefined || callerSessionId === null) {
     try {

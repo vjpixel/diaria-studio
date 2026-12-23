@@ -63,7 +63,7 @@
  *                   levava o coordenador a esperar o timeout de 30 min do
  *                   #2381 achando que era CI lento — medido ao vivo no PR
  *                   #6765 (rodada overnight 260829b). Distinto de `pending`:
- *                   nenhuma espera resolve isso, só um merge/rebase com a
+ *                   nenhuma espera resolve isso, só um merge da
  *                   base. `mergeable` é opcional (2º parâmetro de
  *                   `evaluatePrChecksGate`) — quando omitido (chamadores
  *                   antigos, testes existentes) este veredito nunca é
@@ -397,7 +397,7 @@ export function evaluatePrChecksGate(
         pendingChecks: [],
         reason:
           "PR está CONFLICTING com a base e nenhum check chegou a ser registrado — o GitHub não computa o " +
-          "merge ref pra rodar `pull_request` neste SHA. Esperar CI aqui é inútil; resolver o conflito (merge/rebase com a base) primeiro.",
+          "merge ref pra rodar `pull_request` neste SHA. Esperar CI aqui é inútil; resolver o conflito (merge da base) primeiro.",
       };
     }
     return {
@@ -539,7 +539,7 @@ export function evaluatePrChecksGate(
         reason:
           "PR está CONFLICTING com a base e nenhum check registrado chegou a começar (todos ainda sem " +
           "`startedAt`) — o GitHub não computa o merge ref pra rodar `pull_request` neste SHA. Esperar CI " +
-          "aqui é inútil; resolver o conflito (merge/rebase com a base) primeiro.",
+          "aqui é inútil; resolver o conflito (merge da base) primeiro.",
       };
     }
     return {
