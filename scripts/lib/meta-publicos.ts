@@ -89,6 +89,19 @@ export function readMetaPublicosConfig(path: string): MetaPublicosConfig {
 /** Sob `data/`. Por público, SHA-256 de quem cancelou e já teve a remoção confirmada. */
 export const META_REMOVED_STATE = "meta-publicos/removidos.json";
 
+/**
+ * Sob `data/`, ao lado do registro. Por público, a data ISO da última remoção
+ * confirmada pelo job de cancelados. Sem dado pessoal.
+ */
+export const META_LAST_REMOVAL_STATE = "meta-publicos/ultima-remocao.json";
+
+/**
+ * Intervalo mínimo entre remoções do job num público: o guia da Meta avisa que
+ * POST/DELETE em `/users` pode reiniciar a fase de aprendizado de conjunto ativo.
+ * https://developers.facebook.com/docs/marketing-api/audiences/guides/custom-audiences
+ */
+export const META_REMOVAL_INTERVAL_DAYS = 7;
+
 /** Ausente = vazio. Ilegível LANÇA: melhor parar do que sobrescrever sem olhar. */
 export function readRemovedState(path: string): Record<string, string[]> {
   if (!existsSync(path)) return {};
