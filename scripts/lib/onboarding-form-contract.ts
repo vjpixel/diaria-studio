@@ -189,6 +189,11 @@ export const FORM_CONVERSA_SIM = "Sim, topo. Pode me escrever para combinar.";
  *  quebrar, contados à parte e ignorados no perfil. */
 export const LEGACY_FORM_ANSWER_IDS: readonly string[] = ["nivel_ia", "conteudo", "leitura_ingles", "produto_preco", "sugestao"];
 
+/** #16308: decisão editorial de 22/12/2026. Disponível somente na v5;
+ * a data de publicação efetiva é a implantação da v5, não a data do commit. */
+export const FORM_CONTENT_TOPIC = "Criar posts e conteúdo com IA sem perder o próprio estilo";
+export const FORM_CONTENT_TOPIC_NOTE = "Opção acrescentada em 22/12/2026 (v5); inexistente nas versões anteriores. A disponibilidade efetiva começa na implantação da v5; ausência anterior não indica desinteresse.";
+
 const FORMATOS = [
   "Curso online gravado, no meu ritmo",
   "Aula ou workshop ao vivo",
@@ -372,6 +377,7 @@ export const FORM_QUESTIONS: readonly FormQuestion[] = [
       "Aplicar IA no meu próprio negócio",
       "Programar com ajuda de IA",
       "Criar e editar imagens, vídeos e áudio com IA",
+      FORM_CONTENT_TOPIC,
       "Como levar IA para dentro de uma empresa",
       "Checar informações e evitar erros da IA",
       "Usar IA com segurança no trabalho (privacidade, regras e riscos)",
@@ -612,7 +618,7 @@ export interface FormResponsesPayload {
  * pergunta sem subir a versão quebra o teste. O Worker grava o número em
  * cada resposta (`FormResponse.form_version`).
  */
-export const FORM_VERSION = 4;
+export const FORM_VERSION = 5;
 
 /**
  * #14330: versão mais antiga cujas respostas entram nas contagens por opção
@@ -622,6 +628,8 @@ export const FORM_VERSION = 4;
  * `FORM_V4_ADDED_IDS`, então as respostas v3 seguem contando, e as perguntas
  * novas contam só quem as respondeu. Mudou uma pergunta existente (rótulo ou
  * opção)? Suba este número para `FORM_VERSION`: as contagens recomeçam.
+ * Exceção v5 (#16308): apenas acrescenta FORM_CONTENT_TOPIC; essa opção
+ * usa denominador próprio, somente de respostas v5, sem invalidar as antigas.
  * `test/onboarding-form-history-12490.test.ts` confere a premissa contra a
  * impressão digital da v3.
  */

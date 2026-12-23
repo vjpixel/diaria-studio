@@ -23,6 +23,8 @@
 
 import {
   FORM_QUESTIONS,
+  FORM_CONTENT_TOPIC,
+  formVersionOf,
   LEGACY_FORM_ANSWER_IDS,
   isChoiceQuestion,
   latestFormResponses,
@@ -73,6 +75,7 @@ export interface SurveyResponseRecord {
   answers: SurveyAnswerRecord[];
   /** #12504: rascunho de quem começou e não enviou (conta por pergunta, como as respostas). */
   draft?: boolean;
+  form_version?: number;
 }
 
 /** Prefixo do `id` das respostas vindas do formulário do onboarding. */
@@ -129,9 +132,9 @@ export function onboardingFormToSurveyResponses(
   // #12504 (decisão do editor de 09/11/2026): o rascunho de quem não enviou
   // entra também, por pergunta, com o último estado salvo; cada pessoa uma
   // vez só (a resposta enviada vence o rascunho, `unsentFormDrafts`).
-  const people: { answers: Readonly<Record<string, string>>; draft: boolean }[] = [
-    ...latestFormResponses(responses).map((r) => ({ answers: r.answers, draft: false })),
-    ...unsentFormDrafts(drafts, responses).map((d) => ({ answers: d.answers, draft: true })),
+  const people: { answers: Readonly<Record<string, string>>; draft: boolean; form_version: number }[] = [
+    ...latestFormResponses(responses).map((r) => ({ answers: r.answers, draft: false, form_version: formVersionOf(r) })),
+    ...unsentFormDrafts(drafts, responses).map((d) => ({ answers: d.answers, draft: true, form_version: formVersionOf(d) })),
   ];
   for (const r of people) {
     const answers: SurveyAnswerRecord[] = [];
@@ -151,6 +154,7 @@ export function onboardingFormToSurveyResponses(
           legacyOptionAnswers++;
           continue;
         }
+        if (q.id === "produto_tema" && answer === FORM_CONTENT_TOPIC && r.form_version < 5) continue;
         answers.push({ question_id: `form:${q.id}`, question_prompt: q.label, answer });
       }
     }
@@ -158,7 +162,7 @@ export function onboardingFormToSurveyResponses(
       emptyResponses++;
       continue;
     }
-    out.push({ id: `${ONBOARDING_FORM_RESPONSE_ID_PREFIX}${out.length + 1}`, answers, ...(r.draft ? { draft: true } : {}) });
+    out.push({ id: `${ONBOARDING_FORM_RESPONSE_ID_PREFIX}${out.length + 1}`, answers, form_version: r.form_version, ...(r.draft ? { draft: true } : {}) });
   }
   return { responses: out, unknownAnswers, legacyAnswers, legacyOptionAnswers, emptyResponses };
 }

@@ -42,6 +42,7 @@ import { editionsRoot } from "./lib/edition-paths.ts";
 // compatibilidade com testes e importadores externos.
 import { isAprofundeAnchor, isNonEditorialHost } from "./lib/ctr-utils.ts";
 import { isMainModule } from "./lib/cli-args.ts";
+import { FORM_CONTENT_TOPIC, FORM_CONTENT_TOPIC_NOTE } from "./lib/onboarding-form-contract.ts";
 import { SURVEY_MATCHERS, isOnboardingFormResponse, type SurveyResponseRecord } from "./lib/audience-survey-questions.ts";
 import {
   DEFAULT_DB_PATH,
@@ -238,8 +239,12 @@ function renderSupportDecisionCount(responses: BeehiivResponse[]): string[] {
 export function renderProductInterestSection(responses: BeehiivResponse[]): string[] {
   const formats = countAnswers(responses, SURVEY_MATCHERS.productFormats);
   const choice = countAnswers(responses, SURVEY_MATCHERS.productChoice);
-  const topics = countAnswers(responses, SURVEY_MATCHERS.courseTopics);
-  if (formats.length === 0 && choice.length === 0 && topics.length === 0) return [];
+  const topics = countAnswers(responses, SURVEY_MATCHERS.courseTopics).filter((t) => t.label !== FORM_CONTENT_TOPIC);
+  const eligible = responses.filter((r) => (r.form_version ?? 0) >= 5);
+  const contentBase = questionRespondents(eligible, SURVEY_MATCHERS.courseTopics);
+  const contentCount = eligible.filter((r) => r.answers.some((a) => SURVEY_MATCHERS.courseTopics.test(a.question_prompt) && a.answer === FORM_CONTENT_TOPIC)).length;
+  const contentTopics = contentBase.total ? [{ label: FORM_CONTENT_TOPIC, count: contentCount, weight: +(contentCount / contentBase.total).toFixed(3) }] : [];
+  if (formats.length === 0 && choice.length === 0 && topics.length === 0 && contentTopics.length === 0) return [];
   return [
     "",
     "## 4. Interesse em produtos (formulário do onboarding)",
@@ -248,6 +253,8 @@ export function renderProductInterestSection(responses: BeehiivResponse[]): stri
     ...surveyBlock("Formatos de interesse", formats, undefined, questionRespondents(responses, SURVEY_MATCHERS.productFormats)),
     ...surveyBlock("Formato escolhido se só um existisse", choice, undefined, questionRespondents(responses, SURVEY_MATCHERS.productChoice)),
     ...surveyBlock("Temas para aprender", topics, undefined, questionRespondents(responses, SURVEY_MATCHERS.courseTopics)),
+    "", FORM_CONTENT_TOPIC_NOTE,
+    ...surveyBlock("Criação de conteúdo (somente v5 em diante)", contentTopics, undefined, questionRespondents(eligible, SURVEY_MATCHERS.courseTopics)),
   ];
 }
 

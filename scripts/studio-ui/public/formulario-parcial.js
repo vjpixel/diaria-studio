@@ -49,7 +49,7 @@ export function formQuestionsHtml(perguntas) {
     .map((q) => {
       const tipo = q.tipo === "checkbox" ? "várias opções; % sobre quem respondeu" : "escolha única";
       const rows = q.opcoes
-        .map((o) => `<tr><td>${escapeHtml(o.opcao)}</td><td class="mono">${o.n}</td><td class="mono">${pct(o.n, q.responderam)}</td></tr>`)
+        .map((o) => `<tr><td>${escapeHtml(o.opcao)}${o.nota ? `<br><small>${escapeHtml(o.nota)} Base: ${o.responderam} responderam.</small>` : ""}</td><td class="mono">${o.n}</td><td class="mono">${pct(o.n, o.responderam ?? q.responderam)}</td></tr>`)
         .join("");
       const fora = q.fora_da_lista > 0 ? `<tr><td><em>fora da lista de opções</em></td><td class="mono">${q.fora_da_lista}</td><td></td></tr>` : "";
       return (

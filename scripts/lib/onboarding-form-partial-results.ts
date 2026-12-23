@@ -29,6 +29,8 @@
  */
 
 import {
+  FORM_CONTENT_TOPIC,
+  FORM_CONTENT_TOPIC_NOTE,
   FORM_NADA_DISSO,
   FORM_PAGA_DO_BOLSO,
   FORM_QUESTIONS,
@@ -53,6 +55,8 @@ export type FormResponseOrigin = "base" | "onboarding" | "sem_convite";
 export interface FormOptionCount {
   opcao: string;
   n: number;
+  responderam?: number;
+  nota?: string;
 }
 
 export interface FormChoiceTally {
@@ -326,7 +330,11 @@ export function buildFormPartialResults(responses: readonly FormResponse[], opts
       pergunta: q.label,
       tipo: q.kind,
       responderam,
-      opcoes: q.options.map((o) => ({ opcao: o, n: counts.get(o) ?? 0 })),
+      opcoes: q.options.map((o) => {
+        if (q.id !== "produto_tema" || o !== FORM_CONTENT_TOPIC) return { opcao: o, n: counts.get(o) ?? 0 };
+        const eligible = current.filter((r) => formVersionOf(r) >= 5 && chosenValues(q, r.answers[q.id] ?? "").length > 0);
+        return { opcao: o, n: eligible.filter((r) => chosenValues(q, r.answers[q.id]).includes(o)).length, responderam: eligible.length, nota: FORM_CONTENT_TOPIC_NOTE };
+      }),
       fora_da_lista: fora,
     });
     if (q.otherOption) {
