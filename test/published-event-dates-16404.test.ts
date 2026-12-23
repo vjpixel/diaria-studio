@@ -1,7 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { findExpiredEventDates, todayBrt, visibleTextBlocks } from "../scripts/lib/published-event-dates.ts";
-import { listEventPages, nextAccused, scanEventPages, toAlarmFindings } from "../scripts/check-published-event-dates.ts";
+import { listEventPages, nextAccused, saveAccused, scanEventPages, toAlarmFindings } from "../scripts/check-published-event-dates.ts";
 
 const TODAY = "2026-12-23";
 const page = (body: string, head = "") => `<html><head>${head}</head><body>${body}</body></html>`;
@@ -123,6 +125,27 @@ describe("#16404 — data de evento vencida", () => {
       assert.deepEqual(dates(html, "/produto/x", "2027-01-19"), ["2027-01-10"], range);
       assert.ok(dates(html, "/produto/x", "2027-01-22").includes("2027-01-18"), range);
     }
+  });
+
+  it("intervalo longo é prazo, não turma: a aula dentro dele é acusada", () => {
+    const html = page("<p>Inscrições de 01/12 a 20/01</p><p>Aula gratuita 17/12</p>");
+    // O início do prazo longo também não é isento.
+    assert.deepEqual(dates(html), ["2026-12-01", "2026-12-17"]);
+    const week = (end: string) => page(`<p>Turma de 18 a ${end}/01</p><p>Aula 18/01</p>`);
+    assert.deepEqual(dates(week("24"), "/produto/x", "2027-01-19"), []);
+    assert.deepEqual(dates(week("25"), "/produto/x", "2027-01-19"), ["2027-01-18"]);
+  });
+
+  it("falha ao gravar accused.json não lança e conta como erro da rodada", () => {
+    const scan = { expired: new Map(), unmeasured: new Set<string>(), errors: [] as string[] };
+    // Um arquivo no lugar da pasta: a gravação falha em qualquer máquina.
+    assert.doesNotThrow(() => saveAccused({}, scan, join(fileURLToPath(import.meta.url), "accused.json")));
+    assert.equal(scan.errors.length, 1);
+  });
+
+  it("o corpo da issue manda escrever o ano ao reutilizar dia e mês", async () => {
+    const scan = await scanEventPages(["/evento/x"], TODAY, async () => ({ status: 200, body: page("<p>Aula 17/12</p>") }));
+    assert.match(toAlarmFindings(scan)[0].body, /escreva o ano na página/);
   });
 
   it("mês abreviado e ano com 2 dígitos são data; nota e proporção não", () => {

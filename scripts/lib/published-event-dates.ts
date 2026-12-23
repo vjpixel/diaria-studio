@@ -235,7 +235,11 @@ export function findDates(blocks: readonly string[], today: string, accused: rea
   return raw.map((d) => ({ date: resolve(d), context: d.context }));
 }
 
-/** Intervalos declarados na página que ainda não terminaram (turma de vários dias). */
+/** Intervalo mais longo que ainda é uma turma. "Inscrições de 01/12 a 20/01" é
+ * um prazo, e não pode esconder a data de uma aula dentro dele. */
+const MAX_CLASS_DAYS = 7;
+
+/** Intervalos de turma (até `MAX_CLASS_DAYS` dias) que ainda não terminaram. */
 function ongoingRanges(blocks: readonly string[], today: string): { start: string; end: string }[] {
   const resolve = yearResolver(blocks.flatMap(rawDates), today, []);
   return blocks.flatMap((block) =>
@@ -248,7 +252,9 @@ function ongoingRanges(blocks: readonly string[], today: string): { start: strin
       const end = resolve(last);
       if (end < today) return [];
       const endYear = Number(end.slice(0, 4));
-      return [{ start: iso(startMonth > endMonth ? endYear - 1 : endYear, startMonth, first.day), end }];
+      const start = iso(startMonth > endMonth ? endYear - 1 : endYear, startMonth, first.day);
+      const days = (Date.parse(end) - Date.parse(start)) / 86_400_000 + 1;
+      return days <= MAX_CLASS_DAYS ? [{ start, end }] : [];
     }),
   );
 }

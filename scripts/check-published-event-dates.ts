@@ -94,6 +94,16 @@ export function nextAccused(previous: AccusedDates, scan: EventDateScan): Accuse
   return Object.fromEntries([...kept, ...current]);
 }
 
+/** Falha de gravação vira erro da rodada, sem impedir a reconciliação das issues. */
+export function saveAccused(previous: AccusedDates, scan: EventDateScan, path: string = ACCUSED_PATH): void {
+  try {
+    saveState(nextAccused(previous, scan), path);
+  } catch (e) {
+    console.error(`${LOG_PREFIX} datas acusadas não gravadas: ${(e as Error).message}`);
+    scan.errors.push(`accused.json: ${(e as Error).message}`);
+  }
+}
+
 export async function scanEventPages(
   paths: readonly string[],
   today: string,
@@ -157,7 +167,9 @@ export function toAlarmFindings(scan: EventDateScan): AlarmFinding[] {
         ...p.dates.map((d) => `  - ${d.date}: \`${d.context.slice(0, 120).replace(/`/g, "'")}\``),
       ]),
       "",
-      "Corrigir a página (ou tirá-la do ar). Data histórica legítima: declarar em",
+      "Corrigir a página (ou tirá-la do ar). Ao reutilizar o mesmo dia e mês em outro",
+      "ano, escreva o ano na página: sem ele, a data continua lida como a já acusada.",
+      "Data histórica legítima: declarar em",
       "`EVENT_DATE_EXCEPTIONS` (`scripts/lib/published-event-dates.ts`), com motivo.",
       "A issue fecha sozinha quando o achado some.",
     ].join("\n"),
@@ -181,7 +193,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   for (const error of scan.errors) console.error(`${LOG_PREFIX} não lida: ${error}`);
 
   if (!dryRun) {
-    saveState(nextAccused(accused, scan), ACCUSED_PATH);
+    saveAccused(accused, scan);
     const unmeasuredKeys = new Set([...scan.unmeasured].map((g) => alarmIssueStateKey(CHECK, g)));
     // Oferta com página não lida e sem achado: a issue aberta fica como está.
     const { nextState, findingOutcomes } = applyAlarmReconciliation(toAlarmFindings(scan), loadAlarmIssuesState(STATE_PATH), {
