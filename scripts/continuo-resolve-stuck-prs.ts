@@ -45,6 +45,7 @@ import {
   type StuckPrInput,
 } from "./lib/continuo-stuck-pr.ts";
 import { trustedCommentBodies } from "./lib/trusted-comment-author.ts";
+import { fetchTrustedOpenPrNumbers } from "./lib/trusted-item-author.ts";
 import { addPrLabelsRest } from "./lib/gh-pr-safe-edit.ts";
 import { evaluatePrRetido } from "./lib/pr-retido-para-editor.ts";
 import { classifyChangedPaths } from "./lib/sensitive-path-guard.ts";
@@ -253,8 +254,17 @@ function main(): void {
     return;
   }
 
+  // #16364: PR de fork ou de autor sem vínculo não é nossa — o resolvedor não
+  // atualiza, rotula, fecha nem comenta em issue a partir dela.
+  const trusted = fetchTrustedOpenPrNumbers(undefined, (a) => spawnGhSync(a, ROOT, GH_TIMEOUT_MS));
+  if ("error" in trusted) {
+    console.error(`${LOG} leitura de autores falhou — nada feito nesta rodada: ${trusted.error}`);
+    console.log(JSON.stringify({ checked: -1, actions: [] }));
+    return;
+  }
+
   const actions: { pr: number; kind: string; ok: boolean }[] = [];
-  for (const raw of prs.filter((p) => p.headRefName.startsWith("continuo/"))) {
+  for (const raw of prs.filter((p) => p.headRefName.startsWith("continuo/") && trusted.trusted.has(p.number))) {
     // #12460: draft do contínuo sem `bloqueio-execucao` ganha a label aqui,
     // pra o alarme de fila de `watch-continuo-health.sh` não a contar.
     const labelNames = raw.labels.map((l) => l.name);

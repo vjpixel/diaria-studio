@@ -132,6 +132,30 @@ export const SENSITIVE_RULES: readonly SensitiveRule[] = [
     reason:
       "primitivas de e-mail compartilhadas entre diária e mensal — uma mudança aqui atinge os dois pipelines de entrega de uma vez",
   },
+  // #16364 — infraestrutura: o que roda no CI, nas sessões e no próprio
+  // portão. O critério aqui não é a superfície pública: é que um merge sem
+  // humano mudaria quem decide os próximos merges.
+  {
+    id: "infra-automacao",
+    pattern: "{.github,.claude,hermes,scripts/mcp}/**",
+    reason: "workflows, hooks/agents/skills, scripts que o `300` executa e servidores MCP — mudam o que roda com credencial",
+  },
+  {
+    id: "dependencias",
+    pattern: "{package,package-lock}.json",
+    reason: "dependências e scripts de instalação — entram no `npm ci` de todo worktree e do CI",
+  },
+  {
+    id: "portao-continuo",
+    pattern: "scripts/**continuo*.ts",
+    reason: "o próprio portão de merge autônomo e o resto do contínuo — ele não aprova mudança em si mesmo",
+  },
+  {
+    id: "portao-libs",
+    pattern:
+      "scripts/{check-pr-checks-gate,check-pr-review-authenticity,check-pr-retido-gate,gh-pr-update-branch,lib/session-registry,lib/pr-merge-state,lib/sensitive-path-guard,lib/trusted-comment-author,lib/trusted-item-author,lib/pr-review-authenticity,lib/pr-checks-gate,lib/pr-retido-para-editor,lib/pr-session-claim-gate,lib/mergeable-reread}.ts",
+    reason: "scripts e módulos que o portão de merge autônomo consulta para decidir (inclusive o merge lock)",
+  },
 ];
 
 /**

@@ -35,6 +35,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { selectCiFixCandidate, type CiFixCandidatePr, type CiVerdict } from "./lib/continuo-ci-fixer-eligibility.ts";
+import { fetchTrustedOpenPrNumbers } from "./lib/trusted-item-author.ts";
 
 interface OpenPrRaw {
   number: number;
@@ -60,7 +61,13 @@ function listOpenContinuoPrs(): OpenPrRaw[] | null {
       ],
       { encoding: "utf8", timeout: 30_000 },
     );
-    return JSON.parse(out) as OpenPrRaw[];
+    const prs = JSON.parse(out) as OpenPrRaw[];
+    if (prs.length === 0) return prs;
+    // #16364: fork ou autor sem vínculo nunca é candidato a conserto (o
+    // fixer faz checkout e roda o código da branch).
+    const res = fetchTrustedOpenPrNumbers(undefined, (a) => spawnSync("gh", a, { encoding: "utf8", timeout: 30_000 }));
+    if ("error" in res) return null;
+    return prs.filter((p) => res.trusted.has(p.number));
   } catch {
     return null;
   }

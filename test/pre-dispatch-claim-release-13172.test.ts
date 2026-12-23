@@ -70,6 +70,7 @@ function racingRunner(
       posted.push({ args, input: o.input });
       return { status: 0, stdout: "", stderr: "" };
     }
+    if (args[0] === "api") return { status: 0, stdout: JSON.stringify({ number: 1, author_association: "OWNER" }), stderr: "" };
     throw new Error(`comando inesperado: ${args.join(" ")}`);
   };
 }
