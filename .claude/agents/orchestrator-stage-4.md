@@ -315,7 +315,7 @@ O composto do passo 2 (§4c.6) re-roda SOMENTE os lints do arquivo que o autofix
 - `mode: "rodizio-livros"` (#16243) → `Slot 2: {nome} — rodízio de livros.` com `file: null` → `Slot 2: vazio — nenhum box de livro elegível.` · `mode: "retrospectiva-slot1"` → `Slot 1: {file} — Retrospectiva (o slot 2 é do rodízio de livros).`
 - `mode: "fallback-no-candidates"` → `Slot N: {file} — mantido (sem dado suficiente pra seleção automática ainda).` · `mode: "fallback-ineligible"` (#9155) → `Slot N: vazio — fallback {rejectedFile} recusado ({rejectReason}: audiencia = outro canal, evento/duplicado = repete outro slot, repetida = saiu na edição anterior).`
 - `mode: "disabled"` com `file` preenchido → `Slot N: {file} — seleção automática desligada (boxes_divulgacao_auto.enabled=false).` · `mode: "disabled"` com `file: null` (#9195) → slot INATIVO nesta edição, não automação desligada: slot 2 → `Slot 2: inativo nesta edição (sem D3).` (edição de 2 destaques, #9175); slot 3 → `Slot 3: eliminado (#6748).` Nunca imprimir `null` nem "seleção automática desligada" nesse caso.
-- `replacedPins` (#16293), em qualquer `mode` → 1 linha extra por entrada: `Slot {slot}: pin {kind} {file} trocado — saiu na edição anterior.` (o do slot 0 vem no registro do slot 1.)
+- `replacedPins` (#16293), em qualquer `mode` → 1 linha por entrada: `Slot {slot}: pin {kind} {file} trocado — saiu na edição anterior.` (slot 0 vem no registro do slot 1)
 
 Rodar também `scripts/box-click-report.ts` — ranking bruto de cliques por box nas últimas edições (contexto adicional, mesmo sem decidir nada):
 
