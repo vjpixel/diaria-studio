@@ -1,4 +1,4 @@
-// Medição da aula gratuita "Delegue ao Claude" (17/12/2026), no mesmo pixel das outras páginas da diar.ia.br.
+// Medição da aula gratuita "Delegue ao Claude" (14/01/2027, antes 17/12/2026), no mesmo pixel das outras páginas da diar.ia.br.
 // Eventos próprios, com prefixo DelegueClaude: Visita (página de inscrição), Inscricao (formulário aceito pelo Kit)
 // e Confirmado (página /confirmado do fluxo antigo de 3 passos; desde #15193 o fluxo tem 2 passos, sem confirmação
 // de e-mail, e ela só recebe quem chega por link antigo, #15212) e GrupoWhatsapp (clique em "Entrar no grupo de avisos" na

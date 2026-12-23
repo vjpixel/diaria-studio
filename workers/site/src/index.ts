@@ -774,8 +774,13 @@ export const CONTEUDO_AUTENTICO_PATH = "/produto/conteudo-autentico";
 /** Versão para onde `CONTEUDO_AUTENTICO_PATH` redireciona. Trocar aqui ao trocar de versão. */
 export const CONTEUDO_AUTENTICO_VERSAO_ATIVA = "b";
 
-/** Páginas da inscrição na aula de 17/12/2026, que redirecionam para a turma. */
+/**
+ * Páginas da inscrição na aula gratuita do Delegue ao Claude. Ficam no ar até `DELEGUE_AULA_FIM`;
+ * depois, redirecionam para a turma.
+ */
 export const DELEGUE_TURMA_PATH = "/produto/delegueclaude";
+/** Fim da aula gratuita de 14/01/2027 (21h de Brasília). Trocar aqui, junto com as datas das páginas, na próxima aula. */
+export const DELEGUE_AULA_FIM = Date.parse("2027-01-14T21:00:00-03:00");
 export const DELEGUE_INSCRICAO_PATHS: ReadonlySet<string> = new Set([
   "/evento/delegueclaude",
   "/evento/delegueclaude/",
@@ -890,8 +895,8 @@ export default withPageUsage("site", {
       return Response.redirect(target.toString(), 302);
     }
 
-    // /evento/delegueclaude — a página de inscrição da aula gratuita de 17/12/2026
-    // perdeu a função depois da aula. A raiz e as duas páginas do fluxo de
+    // /evento/delegueclaude — página de inscrição da aula gratuita. Fica no ar até
+    // o fim da aula (`DELEGUE_AULA_FIM`). Depois, a raiz e as duas páginas do fluxo de
     // inscrição (`confirme`, `confirmado`) redirecionam (302) para a página da
     // turma, levando a query string inteira (UTMs e fbclid chegam ao `sck` do
     // checkout). Links antigos de anúncio, e-mail e quiz continuam valendo. Os
@@ -899,7 +904,8 @@ export default withPageUsage("site", {
     // turma ainda usa as fotos e o `medicao.js` de lá.
     if (
       (request.method === "GET" || request.method === "HEAD") &&
-      DELEGUE_INSCRICAO_PATHS.has(reqUrl.pathname)
+      DELEGUE_INSCRICAO_PATHS.has(reqUrl.pathname) &&
+      Date.now() >= DELEGUE_AULA_FIM
     ) {
       const target = new URL(DELEGUE_TURMA_PATH, reqUrl);
       target.search = reqUrl.search;
