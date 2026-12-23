@@ -21,6 +21,7 @@ import { deleteTextFromWorkerKV, getTextFromWorkerKV } from "./lib/cloudflare-kv
 import { resolveApoioPrefKvConfig } from "./lib/apoio-preferencias-store.ts";
 import { readRetrospectivaNamespaceId } from "./lib/shared/retrospectiva-kv-namespaces.ts";
 import {
+  APOIADOR_EPOCA_KV_PREFIX,
   apoiadorEpocaKvKey,
   assertSegredoCoerente,
   defaultCredenciaisKv,
@@ -46,6 +47,27 @@ export interface RevogarDeps {
   poll: NamespaceKv;
   allowlist: NamespaceKv;
   log: (line: string) => void;
+  /** Injetável em teste. */
+  esperar?: (ms: number) => Promise<void>;
+}
+
+const ESPERA_MS = 5_000;
+/** 3 min: a documentação do KV fala em 60 s "ou mais" para a escrita aparecer. */
+const ESPERA_TENTATIVAS = 36;
+
+/** `true` quando a listagem e a leitura já mostram a época nova. */
+async function aguardarEpoca(deps: RevogarDeps, epocaKey: string, epoca: number): Promise<boolean> {
+  const esperar = deps.esperar ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let i = 0; i < ESPERA_TENTATIVAS; i++) {
+    try {
+      const chaves = await deps.kv.list(APOIADOR_EPOCA_KV_PREFIX);
+      if (chaves.includes(epocaKey) && (await deps.kv.get(epocaKey)) === String(epoca)) return true;
+    } catch (e) {
+      deps.log(`aviso: conferência da época falhou (${erroSemDadoPessoal(e)}).`);
+    }
+    await esperar(ESPERA_MS);
+  }
+  return false;
 }
 
 export async function revogar(email: string, push: boolean, deps: RevogarDeps): Promise<number> {
@@ -84,8 +106,8 @@ export async function revogar(email: string, push: boolean, deps: RevogarDeps): 
     log("dry-run (default): nada gravado nem apagado. Use --push para revogar.");
     return 0;
   }
-  // A época primeiro: um gerador rodando em paralelo já deriva a nova. Se algo
-  // falhar depois, repetir apaga o que sobrou (todas as épocas anteriores).
+  // A época primeiro: gerador que começar depois já deriva a nova. Um que já
+  // estava rodando pode regravar; repetir apaga (todas as épocas anteriores).
   await deps.kv.put(epocaKey, String(epoca + 1));
   // Apaga tudo o que foi derivado, não só o que a leitura achou (KV é eventual).
   let falhas = 0;
@@ -100,11 +122,14 @@ export async function revogar(email: string, push: boolean, deps: RevogarDeps): 
       }
     }
   }
-  if (falhas > 0) {
-    log(`${falhas} entrada(s) NÃO apagada(s): rodar de novo.`);
-    return 1;
+  log("aguardando a época nova aparecer no KV (até 3 min)...");
+  const visivel = await aguardarEpoca(deps, epocaKey, epoca + 1);
+  if (falhas > 0) log(`${falhas} entrada(s) NÃO apagada(s): rodar de novo.`);
+  if (!visivel) {
+    log("a época nova NÃO apareceu no KV dentro do prazo. NÃO rodar os geradores nem o envio agora: rodar este comando de novo.");
   }
-  log("revogado. O KV pode levar até 60 s (ou mais) para refletir.");
+  if (falhas > 0 || !visivel) return 1;
+  log("revogado: a época nova já aparece no KV.");
   log("Links novos, se a pessoa segue apoiando: apoiador-tokens.ts, apoio-gate-tokens.ts e apoio-preferencias-tokens.ts, todos com --push.");
   log("Não fecha o `?email=` do gate da Retrospectiva: ver docs/runbooks/poll-secret-rotation.md.");
   log("O voto_token não é reemitido numa votação aberta: a pessoa vota pela página do apoiador (link novo).");

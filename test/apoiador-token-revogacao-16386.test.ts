@@ -13,6 +13,7 @@ import {
   APOIADOR_KV_TTL_SEGUNDOS,
   apoiadorEpocaKvKey,
   assertSegredoCoerente,
+  carregarEpocasDoEnvio,
   makeEpocaReader,
   parseEpoca,
   registrarRenovacao,
@@ -27,7 +28,12 @@ import { main as revogarMain, revogar, erroSemDadoPessoal, type NamespaceKv } fr
 import { defaultApoiadorKvDeps, writeApoiadorTokens } from "../scripts/apoiador-tokens.ts";
 import { writeGateTokens } from "../scripts/apoio-gate-tokens.ts";
 import { writePrefTokens } from "../scripts/apoio-preferencias-tokens.ts";
-import { toTokensRenewalFinding } from "../scripts/apoios-diff-alarm.ts";
+import { ausenciaNaoMedida, toTokensRenewalFinding } from "../scripts/apoios-diff-alarm.ts";
+import { alarmIssueStateKey, planAlarmReconciliation, type AlarmIssuesState } from "../scripts/lib/alarm-issues.ts";
+import { run as runBrevo } from "../scripts/inject-poll-token-brevo.ts";
+import { kvNamespaceId, runKvTokens, type RemoteCtx } from "../scripts/lib/lgpd-remote.ts";
+import { apoiadorTokenKvKey } from "../scripts/lib/shared/apoiador-token.ts";
+import { pollTokenKvKey } from "../scripts/lib/shared/poll-token.ts";
 
 const SECRET = "segredo-de-teste-16386";
 const NOVO = "segredo-proprio-de-apoiador-com-32-chars";
@@ -118,20 +124,17 @@ describe("época", () => {
     for (const ruim of ["", "0", "-1", "abc", "1.5"]) assert.throws(() => parseEpoca(ruim), /ilegível/);
   });
 
-  it("o leitor lista uma vez e só lê quem tem registro", async () => {
+  it("o leitor busca a chave direta, mesmo com a listagem defasada", async () => {
     const { kv } = memKv({ [await apoiadorEpocaKvKey(EMAIL)]: "2" });
-    const list = mock.method(kv, "list");
-    const get = mock.method(kv, "get");
+    kv.list = async () => [];
     const epocaDe = makeEpocaReader(kv);
     assert.equal(await epocaDe(EMAIL), 2);
     assert.equal(await epocaDe("outra@example.com"), 0);
-    assert.equal(list.mock.callCount(), 1);
-    assert.equal(get.mock.callCount(), 1);
   });
 
-  it("falha na listagem faz o gerador não gravar nada (nunca época 0 às cegas)", async () => {
+  it("falha na leitura faz o gerador não gravar nada (nunca época 0 às cegas)", async () => {
     const { kv } = memKv();
-    kv.list = async () => {
+    kv.get = async () => {
       throw new Error("KV fora");
     };
     let escritas = 0;
@@ -274,6 +277,26 @@ describe("revogação de uma pessoa", () => {
     assert.doesNotMatch(erroSemDadoPessoal(new Error(`read de 'apoiadortoken:${"a".repeat(32)}' ${EMAIL}`)), /@|a{24}/);
   });
 
+  it("só termina depois de a listagem mostrar a época nova", async () => {
+    const { poll, deps, out } = await cenario();
+    let listagens = 0;
+    let esperas = 0;
+    deps.kv = { ...poll.kv, list: async (p) => (++listagens < 4 ? [] : poll.kv.list(p)) };
+    assert.equal(await revogar(EMAIL, true, { ...deps, esperar: async () => void esperas++ }), 0);
+    assert.deepEqual([listagens, esperas], [4, 3]);
+    assert.match(out.join("\n"), /já aparece no KV/);
+  });
+
+  it("listagem que não mostra a época no prazo sai 1 e manda não rodar geradores", async () => {
+    const { poll, deps, out } = await cenario();
+    let esperas = 0;
+    deps.kv = { ...poll.kv, list: async () => [] };
+    assert.equal(await revogar(EMAIL, true, { ...deps, esperar: async () => void esperas++ }), 1);
+    assert.equal(esperas, 36);
+    assert.match(out.join("\n"), /NÃO rodar os geradores/);
+    semDado(out);
+  });
+
   it("endereço sem link nenhum não grava época", async () => {
     const { poll, deps } = await cenario();
     assert.equal(await revogar("ninguem@example.com", true, deps), 2);
@@ -284,5 +307,129 @@ describe("revogação de uma pessoa", () => {
     const { deps, out } = await cenario();
     assert.equal(await revogarMain([EMAIL], { input: EMAIL, revogar: deps }), 2);
     semDado(out);
+  });
+});
+
+describe("exclusão (LGPD) de quem foi revogado", () => {
+  /** KV REST em memória. Formatos: os mesmos endpoints citados em
+   *  test/lgpd-forget-16384.test.ts (developers.cloudflare.com/api/resources/kv/). */
+  function instalarKv(data: Map<string, string>, falharDelete = false) {
+    mock.method(globalThis, "fetch", async (input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const [, ns, resto] = /namespaces\/([^/]+)\/(.*)$/.exec(url.pathname)!;
+      const method = init?.method ?? "GET";
+      if (resto === "keys") {
+        const prefix = `${ns}|${url.searchParams.get("prefix") ?? ""}`;
+        const result = [...data.keys()].filter((k) => k.startsWith(prefix)).map((k) => ({ name: k.slice(ns.length + 1) }));
+        return Response.json({ success: true, result, result_info: { cursor: "" } });
+      }
+      const key = `${ns}|${decodeURIComponent(resto.slice("values/".length))}`;
+      if (method === "DELETE") {
+        if (falharDelete) return new Response("erro", { status: 500 });
+        data.delete(key);
+        return Response.json({ success: true });
+      }
+      if (method === "PUT") {
+        data.set(key, String(init?.body));
+        return Response.json({ success: true });
+      }
+      return data.has(key) ? new Response(data.get(key)) : new Response("não achada", { status: 404 });
+    });
+  }
+
+  const ENV = { POLL_SECRET: SECRET, CLOUDFLARE_ACCOUNT_ID: "conta", CLOUDFLARE_API_TOKEN: "token" };
+  const ctx = (env: NodeJS.ProcessEnv): RemoteCtx => ({
+    subject: { emails: new Set([EMAIL]), kitIds: new Set(), keys: new Set([EMAIL]), kitCancelledNow: new Set(), token: () => "lgpd:x" },
+    execute: true,
+    env,
+  });
+  const POLL = kvNamespaceId("poll", "POLL");
+
+  async function revogadoComSegredoProprio() {
+    const data = new Map<string, string>();
+    data.set(`${POLL}|${await apoiadorEpocaKvKey(EMAIL)}`, "1");
+    data.set(`${POLL}|${apoiadorTokenKvKey(await computeApoiadorToken(NOVO, EMAIL, 1))}`, EMAIL);
+    const marca = memKv();
+    await assertSegredoCoerente(resolveApoiadorSecrets({ APOIADOR_TOKEN_SECRET: NOVO }), { kv: marca.kv, registrar: true });
+    data.set(`${POLL}|${SEGREDO_MARCA_KV_KEY}`, marca.data.get(SEGREDO_MARCA_KV_KEY)!);
+    return data;
+  }
+
+  it("máquina sem o segredo não apaga nada; a repetição na certa apaga tudo e avisa", async () => {
+    const data = await revogadoComSegredoProprio();
+    const antes = [...data];
+    instalarKv(data);
+    const sem = await runKvTokens(ctx(ENV));
+    assert.equal(sem.status, "nao_verificado");
+    assert.deepEqual([...data], antes);
+    const com = await runKvTokens(ctx({ ...ENV, APOIADOR_TOKEN_SECRET: NOVO }));
+    assert.equal(com.status, "ok");
+    assert.match(com.detail, /havia revogação registrada/);
+    assert.deepEqual([...data.keys()], [`${POLL}|${SEGREDO_MARCA_KV_KEY}`]);
+  });
+
+  it("falha ao apagar uma entrada derivada preserva o registro de época", async () => {
+    const data = await revogadoComSegredoProprio();
+    instalarKv(data, true);
+    await assert.rejects(runKvTokens(ctx({ ...ENV, APOIADOR_TOKEN_SECRET: NOVO })));
+    assert.ok(data.has(`${POLL}|${await apoiadorEpocaKvKey(EMAIL)}`));
+  });
+});
+
+describe("injetor do envio diário (Brevo)", () => {
+  /** Listagem de contatos: https://developers.brevo.com/reference/get-contacts-from-list */
+  function instalarBrevo(contacts: Array<{ email: string; attributes: Record<string, string> }>) {
+    mock.method(globalThis, "fetch", async (_url: string | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "PUT") return new Response(null, { status: 204 });
+      return Response.json(String(_url).includes("/attributes") ? { attributes: [{ name: "POLL_TOKEN" }] } : { contacts, count: contacts.length });
+    });
+  }
+
+  async function rodar(epocasKv: Pick<CredenciaisKv, "get" | "list">, atual: string) {
+    instalarBrevo([{ email: EMAIL, attributes: { POLL_TOKEN: atual } }]);
+    const gravados = new Map<string, string>();
+    mock.method(console, "error", () => {});
+    const r = await runBrevo({
+      dryRun: false,
+      force: true,
+      apiOpts: { apiKey: "chave", listId: 1 },
+      secret: SECRET,
+      kvConfig: { kvNamespaceId: "ns" },
+      putKv: async (k, v) => void gravados.set(k, v),
+      epocasKv,
+    });
+    return { r, gravados };
+  }
+
+  it("quem foi revogado recebe o token da época nova, nunca o da 0", async () => {
+    const { kv } = memKv({ [await apoiadorEpocaKvKey(EMAIL)]: "1" });
+    const { gravados } = await rodar(kv, await computePollToken(SECRET, EMAIL));
+    assert.deepEqual([...gravados.keys()], [pollTokenKvKey(await computePollToken(SECRET, EMAIL, 1))]);
+  });
+
+  it("falha na leitura das épocas não para o envio nem regrava o token gravado", async () => {
+    const falha = async () => {
+      throw new Error("KV fora");
+    };
+    const { r, gravados } = await rodar({ list: falha, get: falha }, "token-gravado");
+    assert.deepEqual([r.failed, r.patched, gravados.size], [0, 0, 0]);
+  });
+
+  it("leitura pendurada estoura o limite em vez de atrasar", async () => {
+    const epocaDe = await carregarEpocasDoEnvio(
+      { list: () => new Promise<string[]>(() => {}), get: async () => null },
+      { limiteMs: 20, warn: () => {} },
+    );
+    assert.equal(await epocaDe(EMAIL), null);
+  });
+});
+
+describe("alarme de validade", () => {
+  it("erro de leitura não comenta nem fecha a issue aberta desse check", () => {
+    const state = {
+      [alarmIssueStateKey("apoio-tokens-vencendo", "x")]: { issueNumber: 1, missingStreak: 1, family: "estado" as const },
+    } as unknown as AlarmIssuesState;
+    assert.equal(planAlarmReconciliation([], state, 2, [], ausenciaNaoMedida(false))[0].kind, "close");
+    assert.deepEqual(planAlarmReconciliation([], state, 2, [], ausenciaNaoMedida(true)), []);
   });
 });

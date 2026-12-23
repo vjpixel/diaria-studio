@@ -306,6 +306,12 @@ export function toTokensRenewalFinding(vencendo: readonly RenovacaoVencendo[]): 
   };
 }
 
+/** Leitura das datas falhou = sinal não medido: a issue aberta não é comentada
+ *  como resolvida nem fechada. */
+export function ausenciaNaoMedida(leituraDeTokensFalhou: boolean): (key: string) => boolean {
+  return (key) => leituraDeTokensFalhou && key.startsWith("apoio-tokens-vencendo:");
+}
+
 /** Flags aceitas; o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12503). */
 export const CLI_SPEC: CliSpec = {
   script: "scripts/apoios-diff-alarm.ts",
@@ -442,9 +448,11 @@ async function main(): Promise<void> {
   const notSubscribedEntries = summarizeNotSubscribed(unmatched.kept);
   console.log(`${LOG_PREFIX} apoiador(es) pago(s) sem assinante ativo: ${notSubscribedEntries.length}.`);
   let tokensVencendo: RenovacaoVencendo[] = [];
+  let leituraDeTokensFalhou = false;
   try {
     tokensVencendo = await renovacoesVencendo();
   } catch (e) {
+    leituraDeTokensFalhou = true;
     console.error(`${LOG_PREFIX} aviso: validade dos tokens de apoiador não conferida: ${(e as Error).message}`);
   }
   const alarmFindings = [
@@ -459,7 +467,13 @@ async function main(): Promise<void> {
   let tokensOutcome: AlarmFindingOutcome | undefined;
 
   if (isDryRun) {
-    const actions = planAlarmReconciliation(alarmFindings, alarmState, CLOSE_ALARM_ISSUE_AFTER_RUNS);
+    const actions = planAlarmReconciliation(
+      alarmFindings,
+      alarmState,
+      CLOSE_ALARM_ISSUE_AFTER_RUNS,
+      [],
+      ausenciaNaoMedida(leituraDeTokensFalhou),
+    );
     console.log(
       `${LOG_PREFIX} --dry-run: ${actions.length} ação(ões) de issue seriam tomadas ` +
         `(${actions.map((a) => a.kind).join(", ") || "nenhuma"}) — gh NÃO foi chamado.`,
@@ -468,6 +482,7 @@ async function main(): Promise<void> {
     const { nextState, findingOutcomes } = applyAlarmReconciliation(alarmFindings, alarmState, {
       cwd: ROOT,
       closeAfterRuns: CLOSE_ALARM_ISSUE_AFTER_RUNS,
+      isAbsenceUnmeasured: ausenciaNaoMedida(leituraDeTokensFalhou),
     });
     saveAlarmIssuesState(nextState, ALARM_ISSUES_STATE_PATH);
     // Os outcomes vêm por achado pendente, não por posição fixa: casar por `check`.

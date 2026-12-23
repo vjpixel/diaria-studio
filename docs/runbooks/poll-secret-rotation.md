@@ -147,12 +147,12 @@ npx tsx scripts/apoiador-revogar.ts          # e-mail pelo stdin; dry-run
 npx tsx scripts/apoiador-revogar.ts --push
 ```
 
-Sobe a época da pessoa (`apoiadorepoca:{sha256(e-mail)}` no `POLL`) e apaga as entradas dela. O link antigo deixa de abrir (o KV pode levar até 60 s para propagar). Depois rodar o Passo 4 do `/diaria-apoios-sync` com `--push` para emitir os links novos, que só chegam à pessoa no próximo e-mail.
+Sobe a época da pessoa (`apoiadorepoca:{sha256(e-mail)}` no `POLL`), apaga as entradas dela e ESPERA (até 3 min) a época nova aparecer no KV. Só rodar os geradores depois de o comando terminar com `revogado`; se ele sair dizendo que a época não apareceu, rodar de novo antes de qualquer gerador ou envio. O link antigo deixa de abrir (o KV pode levar até 60 s para propagar). Depois rodar o Passo 4 do `/diaria-apoios-sync` com `--push` para emitir os links novos, que só chegam à pessoa no próximo e-mail.
 
 Limites:
 - O gate de `retrospectiva.diar.ia.br` ainda aceita `?email=` (`APOIO_GATE_ACCEPT_EMAIL`); revogar o token não fecha esse caminho.
-- `inject-poll-token-brevo.ts` deriva o `polltoken` na época 0. Se a pessoa estiver na lista da Brevo diária, o envio regrava a entrada antiga de voto.
-- O pedido de exclusão (`lgpd-forget.ts`) apaga o registro de época. Quem pede exclusão e volta a apoiar recebe o token da época 0.
+- Os injetores de `voto_token` (`inject-poll-token-brevo.ts`, no envio diário, e `inject-poll-token.ts`) usam a época. Se não conseguirem lê-la, mantêm o token já gravado; quem ainda não tem token recebe o da época 0, com aviso no log.
+- O pedido de exclusão (`lgpd-forget.ts`) apaga o registro de época (o registro de exclusões guarda só o hash do e-mail e sai no `--desfazer`, então a época não é levada para ele). Quem teve link revogado, pede exclusão e volta a apoiar recebe o token da época 0: o link vazado volta a abrir. Nesse caso, revogar de novo depois de rodar os geradores. A saída do `lgpd-forget.ts` avisa quando havia revogação.
 
 ### Vazaram os links em massa
 

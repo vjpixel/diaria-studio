@@ -100,22 +100,59 @@ export function parseEpoca(raw: string | null): number {
 
 export type EpocaDe = (email: string) => Promise<number>;
 
-/** Lista as épocas uma vez (quase sempre nenhuma) e lê só quem tem registro.
- *  Falha na listagem falha todas as chamadas: nada é gravado às cegas. */
-export function makeEpocaReader(kv?: CredenciaisKv): EpocaDe {
-  let resolvido: CredenciaisKv | undefined;
-  let chaves: Promise<Set<string>> | undefined;
+/** Lê a chave direta de quem vai ser gravado, nunca a listagem (que pode estar
+ *  defasada logo depois de uma revogação). Falha de leitura LANÇA. */
+export function makeEpocaReader(kv?: Pick<CredenciaisKv, "get">): EpocaDe {
+  let store: Pick<CredenciaisKv, "get"> | undefined;
   return async (email) => {
-    const store = (resolvido ??= kv ?? defaultCredenciaisKv());
-    // A chave antes da listagem: um `await` entre criar a promise e esperá-la
-    // deixaria a rejeição sem tratamento.
-    const key = await apoiadorEpocaKvKey(email);
-    chaves ??= store.list(APOIADOR_EPOCA_KV_PREFIX).then((k) => new Set(k));
-    if (!(await chaves).has(key)) return 0;
-    const raw = await store.get(key);
-    if (raw === null) throw new ApoiadorCredenciaisError("época listada e não lida no KV POLL; rodar de novo.");
-    return parseEpoca(raw);
+    store ??= kv ?? defaultCredenciaisKv();
+    return parseEpoca(await store.get(await apoiadorEpocaKvKey(email)));
   };
+}
+
+/** `null` = época desconhecida: o chamador mantém o que já está gravado. */
+export type EpocaDoEnvio = (email: string) => Promise<number | null>;
+
+/**
+ * Para o caminho de ENVIO (injetores de `voto_token`): uma listagem por rodada e
+ * leitura só de quem tem registro. Nunca lança nem passa de `limiteMs`: época
+ * ilegível vira `null` para a pessoa; listagem falha, para todos.
+ */
+export async function carregarEpocasDoEnvio(
+  kv: Pick<CredenciaisKv, "get" | "list">,
+  opts: { limiteMs?: number; warn?: (line: string) => void } = {},
+): Promise<EpocaDoEnvio> {
+  const warn = opts.warn ?? ((line: string) => console.error(line));
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const epocas = await Promise.race([
+      (async () => {
+        const lidas = new Map<string, number | null>();
+        for (const key of await kv.list(APOIADOR_EPOCA_KV_PREFIX)) {
+          try {
+            const raw = await kv.get(key);
+            lidas.set(key, raw === null ? null : parseEpoca(raw));
+          } catch (e) {
+            warn(`aviso: uma época de revogação não foi lida (${(e as Error).message}); o token gravado dessa pessoa fica.`);
+            lidas.set(key, null);
+          }
+        }
+        return lidas;
+      })(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("tempo esgotado")), opts.limiteMs ?? 10_000);
+      }),
+    ]);
+    return async (email) => {
+      const key = await apoiadorEpocaKvKey(email);
+      return epocas.has(key) ? (epocas.get(key) ?? null) : 0;
+    };
+  } catch (e) {
+    warn(`aviso: épocas de revogação não lidas (${(e as Error).message}); quem já tem token gravado fica com ele.`);
+    return async () => null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // ── validade das entradas reversas ────────────────────────────────────────
