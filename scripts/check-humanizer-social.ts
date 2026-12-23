@@ -579,7 +579,7 @@ function logTicLintEvent(editionDir: string, result: TicLintResult): void {
         "--message", message,
         "--details", details,
       ],
-      { encoding: "utf8", stdio: "ignore" },
+      { windowsHide: true, encoding: "utf8", stdio: "ignore" },
     );
     // Surface spawn errors (e.g. tsx resolver failure on Windows) without breaking prod.
     if (r.error) {

@@ -163,6 +163,14 @@ Vale para todos os escopos, inclusive `newsletter`: o D1 da newsletter também l
 
 O §5b-youtube do playbook (`stage5-youtube.ts`) **só lê** o link e registra o passo, com a mesma decisão deste Passo 0b, e sai 3 (halt antes do dispatch social) se o link faltar mesmo assim: desde o #12588 a Etapa 5 nunca busca nem sobe vídeo. Quem sobe o horizontal é só o `/diaria-publica`, depois do "pode publicar" (#11741). Não rodar `/diaria-publica` (nem os aliases `/diaria-publica-video`/`/diaria-youtube`/`/diaria-shorts`) de dentro desta skill: com o link faltando, o halt devolve a decisão ao editor.
 
+## Passo 0c — Carrosséis do teste de formatos (#16273)
+
+Só com `instagram` no dispatch. `npx tsx scripts/carrossel-rodizio.ts status --edition-dir {EDITION_DIR}`:
+
+- `aguardando_aprovacao` com destaques → executar aqui o §2 de `.claude/skills/diaria-carrossel/SKILL.md` (prévia e um clique do editor) antes do dispatch. Sem editor presente, não perguntar: sai o carrossel de sempre.
+- `produzindo` com destaques → não esperar; dizer no resumo que o destaque sai com o carrossel de sempre e que dá para trocar depois pelo `/diaria-carrossel`.
+- Resto, inclusive erro do comando → seguir. Nunca é halt.
+
 ## O que faz
 
 Você (top-level Claude Code) **lê `.claude/agents/orchestrator-stage-5.md` como playbook e executa diretamente**.

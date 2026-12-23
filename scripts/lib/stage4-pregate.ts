@@ -182,6 +182,7 @@ export type CheckRunner = (script: string, args: string[]) => CheckRun;
 
 export const defaultCheckRunner: CheckRunner = (script, args) => {
   const r = spawnSync(process.execPath, ["--import", "tsx", resolve(REPO_ROOT, "scripts", script), ...args], {
+    windowsHide: true,
     cwd: REPO_ROOT,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
