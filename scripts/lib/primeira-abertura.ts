@@ -28,8 +28,6 @@ import type { DatabaseSync } from "node:sqlite";
  *  (merge do #16563). Safras anteriores seguem medidas pela confirmação. */
 export const ABERTURA_DEFINICAO_DESDE = "2026-12-23";
 
-export const JANELAS_ABERTURA_DIAS = [7, 30] as const;
-
 const DIA_MS = 86_400_000;
 
 export interface AberturaData {
