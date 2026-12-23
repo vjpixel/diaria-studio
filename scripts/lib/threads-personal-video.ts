@@ -35,8 +35,7 @@
  * `--mark threads_profile=URL` registra o resultado de um `send_unknown`.
  */
 
-import { THREADS_API_BASE, THREADS_API_ORIGINS, THREADS_API_VERSION, ThreadsApiError, createThreadsContainer, fetchThreadsPermalink, publishThreadsContainer, waitForThreadsContainer, type ThreadsFetch } from "./threads-api.ts";
-import { safeNextPageUrl } from "./shared/meta-graph.ts";
+import { THREADS_API_BASE, THREADS_API_VERSION, ThreadsApiError, createThreadsContainer, fetchThreadsPermalink, publishThreadsContainer, threadsNextPage, waitForThreadsContainer, type ThreadsFetch } from "./threads-api.ts";
 import type { ShortPublishedEntry } from "./diaria/short-video.ts";
 
 export const THREADS_PROFILE_DESTINATION = "threads_profile";
@@ -174,6 +173,8 @@ export interface ThreadsProfilePost {
 
 /** Páginas lidas no máximo (50 posts cada): um dia do perfil pessoal cabe com folga. */
 export const THREADS_PROFILE_LIST_MAX_PAGES = 4;
+/** Posts por página pedidos na leitura do perfil. */
+export const THREADS_PROFILE_PAGE_SIZE = 50;
 
 /** A Threads API devolve `2026-10-28T09:31:02+0000`; `Date.parse` só garante o formato com `:`. */
 function normalizeThreadsTimestamp(raw: unknown): string | null {
@@ -185,8 +186,9 @@ function normalizeThreadsTimestamp(raw: unknown): string | null {
 /**
  * #11410: posts do perfil desde `sinceIso` (`GET /{user-id}/threads`, campos
  * `id,media_type,text,timestamp,permalink`, `since` em segundos). Só leitura.
+ * Sem `paging.next`, segue por `cursors.after` (`threadsNextPage`, #16494).
  * Qualquer falha (rede, HTTP, corpo ilegível, `error` no corpo, mais páginas do
- * que o teto) LANÇA: o chamador nunca pode tratar "não consegui ler" como
+ * que o teto, página cheia sem `next` nem `after`) LANÇA: o chamador nunca pode tratar "não consegui ler" como
  * "o perfil não tem o vídeo" (publicaria em duplicata).
  */
 export async function listThreadsProfilePosts(args: { creds: ThreadsPersonalCreds; sinceIso: string; fetch?: ThreadsFetch }): Promise<ThreadsProfilePost[]> {
@@ -194,15 +196,18 @@ export async function listThreadsProfilePosts(args: { creds: ThreadsPersonalCred
   const fetchFn = args.fetch ?? ((u: string, i?: RequestInit) => fetch(u, i));
   const sinceS = Math.floor(Date.parse(args.sinceIso) / 1000);
   if (!Number.isFinite(sinceS)) throw new Error(`threads_profile: sinceIso inválido (${args.sinceIso})`);
-  const params = new URLSearchParams({ fields: "id,media_type,text,timestamp,permalink", since: String(sinceS), limit: "50" });
+  const params = new URLSearchParams({ fields: "id,media_type,text,timestamp,permalink", since: String(sinceS), limit: String(THREADS_PROFILE_PAGE_SIZE) });
   let url: string | null = `${THREADS_API_BASE}/${creds.apiVersion}/${creds.userId}/threads?${params}`;
   const out: ThreadsProfilePost[] = [];
+  const overCap = () => new Error(`threads_profile: o perfil tem mais de ${THREADS_PROFILE_LIST_MAX_PAGES} páginas de posts desde ${args.sinceIso} — não deu pra conferir tudo`);
+  let confirming = false;
   for (let page = 0; url; page++) {
-    if (page >= THREADS_PROFILE_LIST_MAX_PAGES) throw new Error(`threads_profile: o perfil tem mais de ${THREADS_PROFILE_LIST_MAX_PAGES} páginas de posts desde ${args.sinceIso} — não deu pra conferir tudo`);
+    // Além do teto só o pedido que confirma o fim (#16494), que tem de vir vazio.
+    if (page >= THREADS_PROFILE_LIST_MAX_PAGES && !(confirming && page === THREADS_PROFILE_LIST_MAX_PAGES)) throw overCap();
     const res = await fetchFn(url, { method: "GET", headers: { Authorization: `Bearer ${creds.accessToken}` } });
     const raw = await res.text().catch(() => "");
     if (!res.ok) throw new Error(`threads_profile: leitura do perfil HTTP ${res.status}: ${raw.slice(0, 300)}`);
-    let data: { data?: unknown; paging?: { next?: unknown }; error?: unknown } | null;
+    let data: { data?: unknown; error?: unknown } | null;
     try {
       data = JSON.parse(raw);
     } catch {
@@ -210,6 +215,7 @@ export async function listThreadsProfilePosts(args: { creds: ThreadsPersonalCred
     }
     if (data?.error) throw new Error(`threads_profile: leitura do perfil com erro: ${JSON.stringify(data.error).slice(0, 300)}`);
     if (!Array.isArray(data?.data)) throw new Error("threads_profile: leitura do perfil sem lista de posts (data)");
+    if (page >= THREADS_PROFILE_LIST_MAX_PAGES && data.data.length > 0) throw overCap();
     for (const p of data.data as Array<Record<string, unknown>>) {
       if (typeof p?.id !== "string" || !p.id) continue;
       out.push({
@@ -220,8 +226,10 @@ export async function listThreadsProfilePosts(args: { creds: ThreadsPersonalCred
         permalink: typeof p.permalink === "string" && p.permalink ? p.permalink : null,
       });
     }
-    const next = data?.paging?.next;
-    url = typeof next === "string" && next ? safeNextPageUrl(next, THREADS_API_ORIGINS) : null; // #16393
+    const n = threadsNextPage(url, data, data.data.length, THREADS_PROFILE_PAGE_SIZE);
+    if (n.partial) throw new Error("threads_profile: página cheia sem paging.next nem cursors.after — leitura parcial do perfil, não deu pra conferir tudo");
+    url = n.url;
+    confirming = n.confirming;
   }
   return out;
 }

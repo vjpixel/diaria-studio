@@ -23,6 +23,8 @@
  * nos GET vai no header `Authorization: Bearer` — nunca na query string (#7779/#7893).
  */
 
+import { safeNextPageUrl } from "./shared/meta-graph.ts";
+
 export const THREADS_API_BASE = "https://graph.threads.net";
 /** As duas origens oficiais: o `paging.next` pode vir em qualquer uma (#16393). */
 export const THREADS_API_ORIGINS: readonly string[] = [THREADS_API_BASE, "https://graph.threads.com"];
@@ -100,6 +102,40 @@ async function postForm(fetchFn: ThreadsFetch, url: string, params: URLSearchPar
     throw new ThreadsApiError(`Threads ${label} response sem id: ${JSON.stringify(data)}`, "malformed_ok", res.status);
   }
   return data.id;
+}
+
+/** Próximo passo de uma leitura paginada de posts do Threads (#16494). */
+export interface ThreadsNextPage {
+  /** null = não há o que pedir a seguir. */
+  url: string | null;
+  /** Página cheia sem `next` nem `after`: pode haver mais e não dá pra pedir. */
+  partial: boolean;
+  /**
+   * Continuação por `after` a partir de página INCOMPLETA: provavelmente é o
+   * fim do feed, e o pedido seguinte só confirma (página vazia).
+   */
+  confirming: boolean;
+}
+
+/**
+ * #16494: os exemplos da documentação mostram só `paging.cursors`
+ * (https://developers.facebook.com/docs/threads/retrieve-and-discover-posts/retrieve-posts);
+ * uma resposta real de 23/12/2026 trouxe `paging` com `cursors{before,after}` e
+ * `next`. `next` é o caminho preferido; sem ele, segue por `cursors.after`.
+ * `next` fora das origens do Threads lança (#16393).
+ */
+export function threadsNextPage(currentUrl: string, body: unknown, rawCount: number, limit: number): ThreadsNextPage {
+  const paging = (body as { paging?: { next?: unknown; cursors?: { after?: unknown } } } | null)?.paging;
+  const done = { url: null, partial: false, confirming: false };
+  if (typeof paging?.next === "string" && paging.next) return { ...done, url: safeNextPageUrl(paging.next, THREADS_API_ORIGINS) };
+  if (rawCount === 0) return done;
+  const after = paging?.cursors?.after;
+  if (typeof after === "string" && after) {
+    const url = new URL(currentUrl);
+    url.searchParams.set("after", after);
+    return { url: url.toString(), partial: false, confirming: rawCount < limit };
+  }
+  return { ...done, partial: rawCount >= limit };
 }
 
 /** Passo 1: `POST /{threads-user-id}/threads` — devolve o id do container. */
