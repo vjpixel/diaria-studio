@@ -13,8 +13,8 @@
  * `ExecStart=` corrigido — mas só sob `--apply` (default é dry-run, mesmo
  * padrão de `scripts/apex-cutover.ts`). **Nunca chama `systemctl`** — nem
  * em `--apply`: recarregar o daemon e reiniciar as units que estavam
- * falhando continua ação manual do editor, comando impresso no fim do
- * `--apply`.
+ * falhando fica fora dele: é comando de uma sessão que alcança o `300`
+ * (#16208), impresso no fim do `--apply`.
  *
  * Fora de escopo (correção B do #7842): subir a versão do `/usr/bin/node`
  * do sistema em si — exige `sudo apt`/`nvm` de root, sem caminho sem
