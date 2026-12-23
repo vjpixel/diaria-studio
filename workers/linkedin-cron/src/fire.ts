@@ -4,6 +4,7 @@ import { buildDlqKey, MAX_RETRIES, DLQ_TTL_SECONDS, sameQueueContent } from "./i
 import {
   fireQueueEntry,
   pickReelsContainer,
+  type PreparedCarousel,
   resolveInstagramCreds,
   resolveInstagramVjpixelCreds,
   resolveThreadsCreds,
@@ -98,6 +99,7 @@ export async function fireDueItems(env: Env): Promise<{ fired: number; errors: n
     let doReelsContainer: ReelsContainerRef | null = null;
     // #14219 — token do claim deste cron; o `/release-claim` só libera com ele.
     let claimToken: string | undefined;
+    let carouselContainer: PreparedCarousel | undefined; // #16511 — montado pelo alarm antes do horário
     try {
       const doId = env.LINKEDIN_SCHEDULER.idFromName(k.name);
       const doStub = env.LINKEDIN_SCHEDULER.get(doId);
@@ -163,8 +165,9 @@ export async function fireDueItems(env: Env): Promise<{ fired: number; errors: n
       const claimRes = await doStub.fetch("https://do/claim", { method: "POST" });
       if (claimRes.ok) {
         const claimData = await claimRes.json() as {
-          claimed: boolean; claim_token?: string; reels_container?: ReelsContainerRef; entry?: QueueEntry;
+          claimed: boolean; claim_token?: string; reels_container?: ReelsContainerRef; carousel_container?: PreparedCarousel; entry?: QueueEntry;
         };
+        carouselContainer = claimData.carousel_container;
         doReelsContainer = claimData.reels_container ?? null;
         claimToken = claimData.claim_token;
         if (!claimData.claimed) {
@@ -269,6 +272,7 @@ export async function fireDueItems(env: Env): Promise<{ fired: number; errors: n
       instagramVjpixel: resolveInstagramVjpixelCreds(env), // #10823
       threads: resolveThreadsCreds(env),
       linkedin: resolveLinkedInCreds(env), // #8052
+      carouselContainer,
     };
     // #10922 — Reels: retoma o container de uma volta anterior (entry do KV ou DO).
     const resumeContainer = pickReelsContainer(entry.reels_container, doReelsContainer, Date.now());

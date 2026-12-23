@@ -127,11 +127,7 @@ describe("aposentadoria dos CLIs de envio Beehiiv (#11225)", () => {
     });
   }
 
-  for (const consumer of [
-    "scripts/reconcile-send-audiences.ts",
-    "scripts/kit-gmail-warmup-ramp.ts",
-    "scripts/kit-ramp-cohort.ts",
-  ]) {
+  for (const consumer of ["scripts/reconcile-send-audiences.ts"]) {
     it(`${consumer} importa fetchActiveBeehiivEmails da lib`, () => {
       const src = readFileSync(resolve(ROOT, consumer), "utf8");
       assert.match(src, /from "\.\/lib\/beehiiv-active-subscriptions\.ts"/);

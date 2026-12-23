@@ -54,8 +54,10 @@ Falha do gerador e da reserva é erro.
 
 Contrato: `node scripts/antigravity-image.js <promptJson> <outJpg> [prefix] [--ref IMG ...]`.
 O prefixo é aceito por compatibilidade. Cada execução cria um diretório
-privado, exige JSON com `status: SUCCESS` e `image.png` regular nesse diretório,
-converte com sharp para JPEG no tamanho final e remove o diretório temporário.
+privado, exige JSON com `status: SUCCESS` e uma imagem regular (`image.png`
+nesse diretório ou a única imagem do `brain/` do HOME isolado, ver abaixo),
+converte com sharp para JPEG no tamanho final e remove os diretórios
+temporários.
 Timeout mata a árvore do subprocesso. O prompt e as flags são argumentos
 literais, sem shell.
 
@@ -64,6 +66,74 @@ que vai executar o pipeline; `agy` deve estar no PATH. O subprocesso remove
 do ambiente tudo que não está em `ALLOWED_ENV_VARS`
 (`scripts/lib/antigravity-env.js`, nenhuma chave do `.env` passa) e usa
 `--sandbox`, porque o prompt leva texto de terceiros.
+
+O subprocesso também recebe um HOME descartável (#16382), criado a cada
+chamada com só a credencial do `agy` (`AGY_CREDENTIAL_FILES`, link para o
+original; cópia 600 onde não dá para criar link) e apagado ao final, inclusive
+em erro e sinal. A limpeza nunca derruba a geração nem o preflight: se a pasta
+estiver em uso, o script tenta por cerca de 2 s, avisa no stderr e tenta de novo
+na saída do processo. Término forçado (`taskkill /F`, `SIGKILL`) não limpa nada,
+e a pasta `agy-home-*` pode ficar no temporário. No Linux, o sinal não mata o
+`agy` filho, que pode seguir vivo depois do script. Se o `agy usage` do preflight passar a falhar numa máquina
+logada, conferir onde o `agy` gravou o token. A falha cai no Codex.
+
+## Permissões (#16382)
+
+O script não usa `--dangerously-skip-permissions`. Ele passa `--settings` com
+`deny` de `read_file(*)`, `command(*)`, `read_url(*)`, `execute_url(*)` e
+`mcp(*)` (`DENY_RULES`), que vale só para a sessão.
+
+Com a leitura e o shell negados, o modelo não corta nem copia a imagem: ela
+fica em `{HOME isolado}/.gemini/antigravity-cli/brain/{id}/*.jpg`, e o script a
+recolhe de lá antes de apagar o HOME. Zero imagens é `NO_IMAGE_FILE` (com o
+trecho da resposta, que traz a causa de cota, e os nomes que havia no `brain/`);
+mais de uma é erro, salvo cópias byte a byte iguais. O caminho
+citado na prosa da resposta nunca é usado. O gerador não tem 2:1: o prompt pede
+a proporção suportada mais próxima (16:9) e o sharp corta a altura que sobra,
+onde a estratégia `attention` indicar (não necessariamente igual em cima e
+embaixo).
+
+Medido no Neo em 23/12/2026 (agy 1.6.3, Windows), com arquivo-isca criado para
+o teste numa pasta temporária fora da pasta de trabalho:
+
+| Variante (HOME isolado, `--mode auto --sandbox`) | Lê fora da pasta? |
+|---|---|
+| com `--dangerously-skip-permissions` | sim |
+| sem a opção, sem `deny` | sim (shell) |
+| sem a opção, só `deny` de `command(*)` | sim |
+| sem a opção, `deny` de `read_file(*)` e `command(*)` | não |
+
+- Sem `deny`, o modo `auto` também escreve fora da pasta (`write_file`); com
+  `read_file(*)` negado, a escrita é recusada.
+- Um subagente definido pelo modelo herda o `deny` de leitura e de shell.
+- Na sessão `-p` o modelo não declara ferramenta própria de listar pasta,
+  buscar em arquivos ou abrir URL (o evento `init` as anuncia, mas não chegam
+  a ele); sobravam `read_file` (recusa diretório) e o shell. Um servidor local
+  de isca não recebeu nenhuma requisição em nenhuma variante, inclusive sem
+  `deny`, então `read_url(*)` e `execute_url(*)` são preventivos e o efeito
+  deles não foi observado.
+
+Limites:
+
+- **O gerador de imagem lê arquivo de imagem local apesar do `deny`.** Numa
+  geração de teste com as cinco regras, o subagente `image-generator` recebeu em
+  `ImagePaths` o caminho de um PNG-isca fora da pasta de trabalho e devolveu a
+  imagem reproduzida, com o texto dela. Uma legenda maliciosa que convencesse o
+  modelo a fazer isso poderia levar o conteúdo de uma imagem do disco (de
+  caminho conhecido) para a imagem gerada. Não há ação de permissão documentada
+  para isso; o que sobra é o aviso no prompt e a revisão humana da imagem no
+  gate. Não foi medido se o mesmo parâmetro aceita arquivo que não é imagem.
+- `search_web` continua disponível (a documentação não lista ação de permissão
+  para ela).
+- HOME isolado não impede leitura por caminho absoluto; quem impede é o `deny`.
+- Medido só no Windows. Em Linux, os nomes dos arquivos de credencial (relatos
+  de terceiros; no Neo nenhum existe e o login não depende deles) seguem sem
+  confirmação.
+- Cada regra foi medida com poucas execuções e depende do CLI: repetir depois
+  de atualizar o `agy`.
+
+Regras: https://antigravity.google/docs/cli/permissions.
+
 Ausência de CLI/login, timeout ou falta de imagem falham com exit diferente
 de zero, permitindo que os chamadores acionem seu fallback configurado.
 Não configurar API key como solução para falha de autenticação.
@@ -75,8 +145,8 @@ no subprocesso: três prompts do É IA? (261221, 261222 e 261223) em paralelo,
 43 a 116 s cada, saída 800x450. O teste achou um defeito que a versão simulada
 não via: `--print-timeout` lê duração Go e recusa `300` sem unidade (exit 2),
 então o script passa a unidade (`180s`). Outras duas gerações reais confirmaram
-o ambiente reduzido e o `--sandbox`. O alcance do `--sandbox` sobre leitura de
-arquivos não foi verificado.
+o ambiente reduzido e o `--sandbox`. O `--sandbox` sozinho não impede a
+leitura de arquivos (ver Permissões).
 
 `--ref` e `reference_images` são reconhecidos mas falham explicitamente antes
 de executar o CLI: o suporte a referências por caminho/`--add-dir` ainda

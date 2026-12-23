@@ -18,5 +18,9 @@ export function evaluate(
   command: unknown,
   cwd?: string,
   readFile?: (path: string) => string,
-  opts?: { envSecrets?: EnvSecret[]; env?: Record<string, string | undefined> },
+  opts?: {
+    envSecrets?: EnvSecret[];
+    env?: Record<string, string | undefined>;
+    listDir?: (dir: string) => string[];
+  },
 ): string | null;

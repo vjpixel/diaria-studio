@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { publishKitSemanalFrio, semanalSourceContentHash, type SemanalFrioPublishDeps } from "../scripts/publish-kit-semanal-frio.ts";
 import { buildTagFilter, type UpdateBroadcastInput } from "../scripts/lib/kit-broadcasts.ts";
 import { KIT_SEMANAL_FRIO_INTRO_TEXT, type KitSemanalFrioPublished } from "../scripts/lib/kit-frio.ts";
+import { stripPerguntaFrequencia, FREQUENCIA_MARKER_START, FREQUENCIA_MARKER_END } from "../scripts/lib/pergunta-frequencia.ts";
 
 const cfgFrioOn = {
   kit: {
@@ -254,5 +255,37 @@ describe("criação grava o hash da cópia (#11429)", () => {
       t.written.map((w) => w.source_content_hash),
       [OLD_HASH, OLD_HASH],
     );
+  });
+});
+
+describe("semanal de frio sem a pergunta de frequência (#16510)", () => {
+  const block = `${FREQUENCIA_MARKER_START}\n<tr><td><a href="https://diar.ia.br/frequencia/uma-vez-por-semana?ed=261102">Uma vez por semana</a></td></tr>\n${FREQUENCIA_MARKER_END}\n`;
+  const main = { ...NEW, content: `<p>topo</p>${block}<p>link certo</p>` };
+  const strippedHash = semanalSourceContentHash({ ...main, content: stripPerguntaFrequencia(main.content) });
+
+  it("criação copia sem o bloco e guarda o hash do conteúdo sem ele", async () => {
+    const t = kit({ own: null, mainContent: main });
+    let created: string | undefined;
+    t.d.createBroadcast = (async (input: { content?: string; subscriber_filter?: unknown }) => {
+      created = input.content;
+      t.bcs.set(11, { ...main, content: input.content!, status: "draft", send_at: null, subscriber_filter: input.subscriber_filter });
+      return { id: 11, ...t.bcs.get(11)! } as never;
+    }) as SemanalFrioPublishDeps["createBroadcast"];
+    const r = await publishKitSemanalFrio(MONDAY_DIR, cfgFrioOn, { push: true }, t.d);
+    assert.equal(r.code, 0);
+    assert.ok(created!.includes("link certo"));
+    assert.ok(!created!.includes("/frequencia/"));
+    assert.equal(t.written.at(-1)!.source_content_hash, strippedHash);
+  });
+
+  it("re-sincronização tira o bloco, e a rodada seguinte não acusa divergência", async () => {
+    const t = kit({ own: ownState("scheduled", OLD_HASH), mainContent: main });
+    const r = await publishKitSemanalFrio(MONDAY_DIR, cfgFrioOn, { push: true }, t.d);
+    assert.equal(r.status, "content_synced");
+    assert.ok(!t.contentPatches[0]!.input.content!.includes("/frequencia/"));
+    assert.equal(t.written.at(-1)!.source_content_hash, strippedHash);
+    const again = kit({ own: ownState("scheduled", strippedHash), mainContent: main });
+    assert.equal((await publishKitSemanalFrio(MONDAY_DIR, cfgFrioOn, { push: true }, again.d)).status, "already_done");
+    assert.deepEqual(again.contentPatches, []);
   });
 });
