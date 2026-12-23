@@ -470,7 +470,7 @@ export function buildBoxClickReport(opts: BuildReportOpts): BoxClickReport {
           aammdd,
           slot: usage.slot,
           snippet: key,
-          reason: `snippet '${usage.snippet.file}' usado, mas nenhum post Beehiiv cacheado bate com a data ${aammdd} (cache incompleto ou edição ainda não sincronizada)`,
+          reason: `snippet '${usage.snippet.file}' usado, mas o envio da edição ${aammdd} não está no cache (cache incompleto ou edição ainda não sincronizada)`,
         });
       }
 
