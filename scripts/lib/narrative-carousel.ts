@@ -72,7 +72,7 @@ export function parseNarrativeSpec(raw: unknown): NarrativeSpec {
   return s as NarrativeSpec;
 }
 
-const NEVER = "No letters, digits or symbols, no swirling sky, no moon or stars. Save the result as image.png in the current directory. Do not draw or edit with code.";
+const NEVER = "No letters, digits or symbols, no swirling sky, no moon or stars. Do not draw or edit with code. Do not run commands, read files or copy the image: generating it is the whole task.";
 
 /** Folha 4x4 com as 16 poses da cena. `hasReference`: a imagem dos personagens vai anexada. */
 export function buildStoryboardPrompt(spec: NarrativeSpec, scene: NarrativeScene, hasReference: boolean): string {

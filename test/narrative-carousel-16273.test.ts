@@ -15,7 +15,7 @@ import sharp from "sharp";
 import { collectSlides, parseScenes, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, staleScenes } from "../scripts/carrossel-narrativo.ts";
 import { resolveVideoPython } from "../scripts/lib/diaria/video-montage-env.ts";
 // @ts-expect-error — módulo JS sem tipos
-import { checkAspect, generateWithCodex, recoverSessionImage } from "../scripts/codex-image.js";
+import { checkAspect, generateWithCodex, recoverSessionImage, runWithTreeKill, turnCompleted } from "../scripts/codex-image.js";
 import {
   buildStoryboardPrompt,
   manifestEntryProblem,
@@ -194,6 +194,15 @@ describe("#16273 produção", () => {
     n = 0;
     await retryNoImage(falha("CODEX_TIMEOUT após 600s", 1), () => {});
     assert.equal(n, 2);
+  });
+
+  it("turno completo encerra mesmo com o processo preso", async () => {
+    const code = 'console.log(JSON.stringify({type:"turn.completed"})); setInterval(() => {}, 1000)';
+    const t0 = Date.now();
+    const r = await runWithTreeKill(process.execPath, ["-e", code], { timeoutMs: 20_000, env: process.env, isDone: turnCompleted });
+    assert.equal(r.status, 0);
+    assert.ok(Date.now() - t0 < 15_000);
+    assert.equal(turnCompleted('{"type":"item.completed","item":{"text":"turn.completed"}}'), false);
   });
 
   it("aproveita a única imagem da sessão que o Codex não copiou; com duas, não adivinha", () => {

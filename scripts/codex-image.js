@@ -148,7 +148,7 @@ export function killProcessTree(child, {
  * Resolve com o mesmo shape de `spawnSync` ({ status, stdout, stderr, error }),
  * `error.code === 'ETIMEDOUT'` no timeout — `generateWithCodex` não muda.
  */
-export function runWithTreeKill(cmd, args, { cwd, input, timeoutMs, env, shell = false, spawnFn = spawn, killTree = killProcessTree }) {
+export function runWithTreeKill(cmd, args, { cwd, input, timeoutMs, env, shell = false, spawnFn = spawn, killTree = killProcessTree, isDone }) {
   return new Promise((resolvePromise) => {
     let child;
     try {
@@ -175,7 +175,15 @@ export function runWithTreeKill(cmd, args, { cwd, input, timeoutMs, env, shell =
       const error = Object.assign(new Error(`timeout após ${timeoutMs}ms`), { code: 'ETIMEDOUT' });
       finish({ status: null, error });
     }, timeoutMs);
-    child.stdout?.on('data', (d) => { stdout += d; });
+    child.stdout?.on('data', (d) => {
+      stdout += d;
+      // #16273: destacado no Windows, o Codex termina o turno e o processo fica
+      // preso num comando de shell que nunca volta. Turno completo = acabou.
+      if (isDone?.(stdout) && !settled) {
+        finish({ status: 0, error: undefined });
+        killTree(child);
+      }
+    });
     child.stderr?.on('data', (d) => { stderr += d; });
     child.on('error', (error) => finish({ status: null, error }));
     child.on('close', (status) => finish({ status, error: undefined }));
@@ -198,8 +206,13 @@ export function codexFallbackPaths(platform = process.platform, home = os.homedi
   return [path.posix.join(home, '.npm-global', 'bin', 'codex'), path.posix.join(home, '.local', 'bin', 'codex')];
 }
 
+/** O `codex exec --json` já imprimiu o fim do turno? */
+export function turnCompleted(stdout) {
+  return /^\{"type":"turn\.completed"/m.test(stdout);
+}
+
 async function defaultRun(args, prompt, cwd, timeoutMs) {
-  const opts = { cwd, input: prompt, timeoutMs, env: sanitizedEnv(process.env) };
+  const opts = { cwd, input: prompt, timeoutMs, env: sanitizedEnv(process.env), isDone: turnCompleted };
   // #9097: preferir o binário real (codex.exe nativo / binário Linux) ao wrapper.
   const r = await runWithTreeKill('codex', args, opts);
   // Windows com instalação npm expõe só codex.cmd (exige shell; args são todos literais seguros).
