@@ -21,22 +21,30 @@
 // declara precisar dele, chama o core, e ou recusa ou repassa pro `gh` real
 // sem alterar nada.
 
-import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { constants as osConstants } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { isatty } from "node:tty";
 import { fileURLToPath } from "node:url";
-import { evaluateGhInvocation, requiresStdin } from "./lib/gh-wrapper-core.mjs";
+import { evaluateGhInvocation, readsImplicitStdin, requiresStdin } from "./lib/gh-wrapper-core.mjs";
 import { loadEnvSecrets } from "../../.claude/hooks/lib/env-secrets.mjs";
 
 /**
- * Acha o primeiro `gh` executável no PATH que NÃO seja este próprio wrapper
+ * Acha o `gh` real: o próximo do PATH que não seja este próprio wrapper
  * (comparando realpath — cobre tanto symlink quanto stub-com-exec apontando
  * pra este arquivo). `null` se não achar nenhum outro.
+ *
+ * #16513: quando o wrapper foi invocado por uma entrada do PATH
+ * (`deps.invokedPath`), a busca só olha os diretórios DEPOIS dela. Sem isso,
+ * um shim anterior no PATH que repassa pro próximo `gh`
+ * (`codex-lane/bin/gh`) e o wrapper se chamariam um ao outro sem fim.
  */
 export function findRealGh(pathEnv, selfRealPath, deps = {}) {
-  const { exists = existsSync, realpath = realpathSync } = deps;
+  const { exists = existsSync, realpath = realpathSync, invokedPath } = deps;
   const dirs = (pathEnv ?? "").split(":").filter(Boolean);
-  for (const dir of dirs) {
+  const own = invokedPath ? dirs.findIndex((dir) => resolve(dir, "gh") === invokedPath) : -1;
+  for (const dir of dirs.slice(own + 1)) {
     const candidate = join(dir, "gh");
     if (!exists(candidate)) continue;
     try {
@@ -49,6 +57,27 @@ export function findRealGh(pathEnv, selfRealPath, deps = {}) {
   return null;
 }
 
+/** Stdin inteiro; `undefined` quando não deu para ler (nunca vira texto vazio). */
+function readStdin() {
+  const chunks = [];
+  const buf = Buffer.alloc(65536);
+  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  let deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      const n = readSync(0, buf, 0, buf.length, null);
+      if (n === 0) return Buffer.concat(chunks);
+      chunks.push(Buffer.from(buf.subarray(0, n)));
+      deadline = Date.now() + 30_000;
+    } catch (err) {
+      if (err?.code === "EOF") return Buffer.concat(chunks);
+      // pipe não bloqueante sem dado ainda: espera um pouco e tenta de novo
+      if (err?.code !== "EAGAIN" || Date.now() > deadline) return undefined;
+      Atomics.wait(sleeper, 0, 0, 20);
+    }
+  }
+}
+
 function main() {
   const argv = process.argv.slice(2);
   let selfRealPath;
@@ -58,7 +87,7 @@ function main() {
     selfRealPath = fileURLToPath(import.meta.url);
   }
 
-  const realGh = findRealGh(process.env.PATH, selfRealPath);
+  const realGh = findRealGh(process.env.PATH, selfRealPath, { invokedPath: process.argv[1] });
   if (!realGh) {
     process.stderr.write(
       "gh-wrapper: não achei o `gh` real no PATH (fora do diretório deste wrapper). " +
@@ -67,26 +96,23 @@ function main() {
     process.exit(127);
   }
 
-  const needsStdin = requiresStdin(argv);
-  let stdinText;
-  if (needsStdin) {
-    try {
-      stdinText = readFileSync(0, "utf8");
-    } catch {
-      stdinText = "";
-    }
-  }
+  // Gist sem arquivo num terminal interativo não tem o que ler: o `gh` recusa.
+  const needsStdin = requiresStdin(argv) && !(readsImplicitStdin(argv) && isatty(0));
+  const stdinBuffer = needsStdin ? readStdin() : undefined;
 
+  const unreadableEnv = [];
+  const envSecrets = loadEnvSecrets(undefined, { onUnreadable: (f) => unreadableEnv.push(f) });
   const result = evaluateGhInvocation(argv, {
     readFileSync: (p) => readFileSync(p, "utf8"),
-    stdinText,
-    envSecrets: loadEnvSecrets(),
+    stdinText: needsStdin ? stdinBuffer?.toString("utf8") : "",
+    envSecrets,
+    unreadableEnv,
   });
 
   if (result.blocked && result.unreadable) {
     process.stderr.write(
       `gh-wrapper: bloqueado (#16378) — não consegui ler ${result.unreadable.join(", ")}, então o texto ` +
-        `não foi checado contra segredo. Confira o caminho e rode de novo.\n`,
+        `não foi checado contra segredo. Confira o caminho e a permissão e rode de novo.\n`,
     );
     process.exit(1);
   }
@@ -100,19 +126,21 @@ function main() {
     process.exit(1);
   }
 
-  // `stdio[0]` precisa ser `"pipe"` quando `input` é passado — `"inherit"`
-  // nos dois ao mesmo tempo faz o Node ignorar silenciosamente o `input`
-  // (confirmado ao vivo: sem isso o texto nunca chega ao `gh` real quando
-  // `needsStdin` é true).
-  const child = spawnSync(realGh, argv, {
+  // O stdin já lido é reenviado por pipe; nos demais casos o filho herda.
+  const child = spawn(realGh, argv, {
     stdio: [needsStdin ? "pipe" : "inherit", "inherit", "inherit"],
-    input: needsStdin ? stdinText : undefined,
   });
-  if (child.error) {
-    process.stderr.write(`gh-wrapper: falha ao executar \`gh\` real: ${child.error.message}\n`);
+  // Quem encerra o wrapper (timeout de um chamador) encerra o `gh` junto.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
+  child.on("error", (err) => {
+    process.stderr.write(`gh-wrapper: falha ao executar \`gh\` real: ${err.message}\n`);
     process.exit(1);
+  });
+  child.on("exit", (code, signal) => process.exit(code ?? 128 + (osConstants.signals[signal] ?? 0)));
+  if (needsStdin) {
+    child.stdin.on("error", () => {}); // `gh` que saiu sem ler o stdin
+    child.stdin.end(stdinBuffer);
   }
-  process.exit(child.status ?? 1);
 }
 
 /**

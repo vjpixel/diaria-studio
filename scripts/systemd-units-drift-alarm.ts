@@ -8,6 +8,9 @@
  * alguma diverge. Task `Diaria-Systemd-Units-Drift-Alarm`. Lógica pura em
  * `scripts/lib/systemd-units-drift-alarm.ts`.
  *
+ * #16513: a mesma execução confere que o `gh` do serviço do Hermes resolve
+ * para `hermes/scripts/gh-wrapper.mjs` (`hermesGhWrapperAlarm`, issue própria).
+ *
  * SÓ LEITURA do systemd: não escreve unit, não chama `systemctl`. Rearmar
  * segue manual (receita de `buildArmInstructions` em `setup-systemd-timers.ts`).
  *
@@ -34,6 +37,12 @@ import { applyCliAction, type CliSpec, getStringArg, hasFlag, isMainModule } fro
 import { notifyEditor, type NotifyEditorFinding, type NotifyEditorResult } from "./lib/editor-notify.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { SCHEDULED_TASKS, type ScheduledTaskDefinition } from "./lib/scheduled-tasks.ts";
+import {
+  buildHermesGhWrapperAlarm,
+  checkHermesGhWrapper,
+  HERMES_GH_WRAPPER_CHECK,
+  type HermesGhStatus,
+} from "./lib/hermes-gh-wrapper-check.ts";
 import { resolveCheckedSystemdNodeBinary } from "./lib/systemd-node-binary-checked.ts";
 import type { InstalledUnitDiff } from "./lib/systemd-node-binary.ts";
 import { systemdUserUnitDir } from "./lib/systemd-unit-exit-guard.ts";
@@ -157,9 +166,68 @@ export async function main(argv: string[], deps: DriftAlarmDeps = {}): Promise<n
   return 0;
 }
 
+/** Dependências do 2º check (teste). */
+export interface HermesGhAlarmDeps extends Pick<DriftAlarmDeps, "repoRootAbs" | "notify" | "closeSuperseded"> {
+  check?: (repoRootAbs: string) => HermesGhStatus;
+}
+
+/**
+ * #16513: o `gh` do serviço do Hermes resolve para o wrapper? Alarme próprio
+ * (issue separada da de units divergentes). 0 = conferido ou sem Hermes na
+ * máquina; 1 = não deu para conferir ou registrar (nada é fechado).
+ */
+export async function hermesGhWrapperAlarm(isDryRun: boolean, deps: HermesGhAlarmDeps = {}): Promise<number> {
+  const repoRootAbs = deps.repoRootAbs ?? ROOT;
+  const result = (deps.check ?? checkHermesGhWrapper)(repoRootAbs);
+  const closeSuperseded = deps.closeSuperseded ?? ((c, f, cwd) => closeSupersededAlarmIssues(c, f, cwd));
+  if (result.status === "cannot-verify") {
+    console.error(`${LOG_PREFIX} wrapper do gh não conferido: ${result.reason}`);
+    return 1;
+  }
+  if (result.status === "no-service") {
+    console.log(`${LOG_PREFIX} sem serviço do Hermes nesta máquina: wrapper do gh não se aplica.`);
+    return 0;
+  }
+  if (result.status === "ok") {
+    console.log(`${LOG_PREFIX} gh do Hermes resolve para o wrapper (${result.resolved}).`);
+    if (!isDryRun) logClose(closeSuperseded(HERMES_GH_WRAPPER_CHECK, null, repoRootAbs));
+    return 0;
+  }
+  const finding = buildHermesGhWrapperAlarm(result, repoRootAbs);
+  console.log(`${LOG_PREFIX} ${finding.subject}`);
+  if (isDryRun) {
+    console.log(`${LOG_PREFIX} --dry-run: registraria alarme:\n${finding.body}`);
+    return 0;
+  }
+  const notify = deps.notify ?? ((f, cwd) => notifyEditor(f, { cwd }));
+  const sent = await notify(
+    { check: HERMES_GH_WRAPPER_CHECK, severity: "acao", family: "estado", priority: "P2", ...finding },
+    repoRootAbs,
+  );
+  if (sent.issue?.action === "failed") {
+    console.error(`${LOG_PREFIX} ensureAlarmIssue falhou: ${sent.issue.error}`);
+    return 1;
+  }
+  logClose(closeSuperseded(HERMES_GH_WRAPPER_CHECK, finding.fingerprint, repoRootAbs));
+  return 0;
+}
+
+/** Os dois checks em sequência; a falha de um não impede o outro. */
+export async function runCli(
+  argv: string[],
+  deps: DriftAlarmDeps & HermesGhAlarmDeps = {},
+): Promise<number> {
+  const cliExit = applyCliAction(argv, CLI_SPEC);
+  if (cliExit !== null) return cliExit;
+  const drift = await main(argv, deps);
+  if (drift === 2) return drift; // worktree: o caminho do wrapper também seria o errado
+  const gh = await hermesGhWrapperAlarm(hasFlag(argv, "dry-run"), deps);
+  return Math.max(drift, gh);
+}
+
 if (isMainModule(import.meta.url)) {
   loadProjectEnv(ROOT);
-  main(process.argv.slice(2)).then(
+  runCli(process.argv.slice(2)).then(
     (code) => {
       process.exitCode = code;
     },
