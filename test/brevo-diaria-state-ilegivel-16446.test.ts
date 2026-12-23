@@ -17,7 +17,7 @@ import {
 import { runStage5BrevoDispatch, type Stage5BrevoDeps } from "../scripts/brevo-diaria-stage5-dispatch.ts";
 import { scheduleDailyBrevo, type ScheduleDailyBrevoDeps } from "../scripts/schedule-daily-brevo.ts";
 import { collectTercaCampaignIds } from "../scripts/evaluate-brevo-diaria.ts";
-import { detectScheduledSends } from "../scripts/lib/renumber-edition.ts";
+import { detectScheduledSends, unscheduleSends, type UnscheduleDeps } from "../scripts/lib/renumber-edition.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -109,4 +109,14 @@ describe("#16446 consumidores", () => {
     const brevo = sends.find((s) => s.what === "brevo-diaria");
     assert.match(brevo?.reschedule ?? "", /ilegível/);
   });
+
+  for (const content of ["{}", "null", "[]", '{"campaign_id":1,"status":"x"}']) {
+    it(`troca de data: JSON válido fora do formato (${content}) também é relatado`, async () => {
+      const dir = edition(content);
+      const brevo = detectScheduledSends(dir, "data/editions/261224").find((s) => s.what === "brevo-diaria");
+      assert.match(brevo?.reschedule ?? "", /ilegível/);
+      const out = await unscheduleSends(dir, {} as UnscheduleDeps);
+      assert.match(out.find((o) => o.what === "brevo-diaria")?.detail ?? "", /ilegível/);
+    });
+  }
 });

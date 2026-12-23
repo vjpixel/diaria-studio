@@ -511,6 +511,11 @@ npx tsx scripts/mark-retrospectiva-channel.ts --cycle $CYCLE --sync-email
   o mesmo comando de novo (sem `--force`): o script procura no Kit pela
   descrição do ciclo e adota o único achado. Mais de um, ou Kit sem resposta,
   recusa (exit 2); com a intenção aberta o `--update` também recusa.
+  Nada achado há menos de 10 minutos também recusa: repetir a partir do horário
+  impresso. Se o erro disser que a data da tentativa é ilegível, conferir o
+  painel do Kit e só então apagar o arquivo da intenção.
+- **Exit 3:** o broadcast adotado tem horário diferente do pedido (o state segue
+  o Kit). Rodar o `--update` impresso, se o pedido era o certo.
 
 **Rascunho** (`--draft`, ou regra tarde demais): test send no painel → escolher um dia SEM
 edição diária pesada (decisão 1 do #4482) → Send/Schedule pela UI → 4c.

@@ -85,7 +85,10 @@
  * para o state, ou quando a falha é certa (4xx, conexão recusada). Com ele
  * aberto, a reexecução procura no Kit pela `description` do ciclo: um achado é
  * adotado (e passa pela verificação de audiência); mais de um, ou consulta
- * impossível, recusa (exit 2).
+ * impossível, recusa (exit 2). Nenhum achado com a tentativa há menos de 10
+ * minutos (ou sem data válida) também recusa: a listagem pode atrasar e o POST
+ * pode ainda estar em processamento. Adotado com horário diferente do pedido, o
+ * state segue o que o Kit tem e o script sai com 3, mostrando o `--update`.
  *
  * ## `--update`: corrigir sem criar outro (#11813)
  *
@@ -222,7 +225,7 @@ export interface ApoiadoresKitDeps {
   writeIntent: (monthlyDirPath: string, intent: ApoiadoresCreateIntent) => void;
   clearIntent: (monthlyDirPath: string) => void;
   listBroadcasts: (config?: KitConfig) => Promise<{
-    broadcasts: Array<{ id: number; description?: string | null; status?: string; send_at?: string | null }>;
+    broadcasts: Array<{ id: number; description?: string | null; status?: string; send_at?: string | null; subject?: string }>;
     truncated: boolean;
   }>;
   /**
@@ -914,15 +917,20 @@ async function runUpdate(opts: {
 
 /**
  * #16449: procura no Kit o broadcast de uma criação sem confirmação. Devolve o
- * único achado, `null` se não há nenhum (listagem completa), e recusa (exit 2,
- * intenção mantida) se há mais de um ou se não deu para consultar.
+ * único achado, `null` se não há nenhum (listagem completa e tentativa antiga),
+ * e recusa (exit 2, intenção mantida) se há mais de um, se não deu para
+ * consultar ou se não há nenhum numa tentativa recente.
  */
+/** Antes disto, "nada na listagem" não prova que o Kit não criou. */
+const INTENT_SETTLE_MS = 10 * 60 * 1000;
+
 async function findApoiadoresIntentBroadcast(
   intent: ApoiadoresCreateIntent,
   deps: Pick<ApoiadoresKitDeps, "listBroadcasts">,
   kitConfig: KitConfig,
   log: (msg: string) => void,
-): Promise<{ id: number; send_at?: string | null } | null> {
+  now: Date,
+): Promise<{ id: number; send_at?: string | null; subject?: string } | null> {
   const refuse = (why: string): null => {
     log(
       `ERRO: criação sem confirmação em ${intent.attemptedAt} e ${why}. Nada foi criado. Confira no painel do Kit ` +
@@ -932,7 +940,7 @@ async function findApoiadoresIntentBroadcast(
     process.exit(2);
     return null;
   };
-  let found: { matches: Array<{ id: number; send_at?: string | null }>; truncated: boolean };
+  let found: { matches: Array<{ id: number; send_at?: string | null; subject?: string }>; truncated: boolean };
   try {
     found = await findKitBroadcastsByDescription(intent.description, () => deps.listBroadcasts(kitConfig));
   } catch (e) {
@@ -941,7 +949,23 @@ async function findApoiadoresIntentBroadcast(
   if (found.truncated) return refuse("a listagem de broadcasts do Kit veio truncada");
   const matches = found.matches.filter((b) => b.id !== intent.previousBroadcastId);
   if (matches.length > 1) return refuse(`o Kit tem ${matches.length} broadcasts do ciclo (ids ${matches.map((b) => b.id).join(", ")})`);
-  if (matches.length === 0) log("criação anterior sem confirmação: nada no Kit com a descrição do ciclo; criando.");
+  if (matches.length === 0) {
+    const attemptedMs = Date.parse(intent.attemptedAt);
+    const recent = Number.isNaN(attemptedMs) || now.getTime() - attemptedMs < INTENT_SETTLE_MS;
+    if (recent) {
+      const saida = Number.isNaN(attemptedMs)
+        ? `A data da tentativa é ilegível: confira no painel do Kit (Broadcasts, descrição "${intent.description}") e, ` +
+          `se não houver nenhum depois de 10 minutos, apague ${apoiadoresCreateIntentPath(monthlyDir(intent.cycle))} e rode de novo.`
+        : `Repita o mesmo comando a partir de ${new Date(attemptedMs + INTENT_SETTLE_MS).toISOString()} (UTC).`;
+      log(
+        `ERRO: criação sem confirmação há menos de 10 minutos e nada no Kit ainda; a listagem pode atrasar e o ` +
+          `pedido pode estar em processamento. Nada foi criado. ${saida}`,
+      );
+      process.exit(2);
+      return null;
+    }
+    log("criação anterior sem confirmação: nada no Kit com a descrição do ciclo; criando.");
+  }
   return matches[0] ?? null;
 }
 
@@ -1165,9 +1189,9 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
   }
 
   // #16449: com intenção aberta, procura no Kit antes de criar.
-  let adopted: { id: number; send_at?: string | null } | null = null;
+  let adopted: { id: number; send_at?: string | null; subject?: string } | null = null;
   if (intent) {
-    adopted = await findApoiadoresIntentBroadcast(intent, deps, kitConfig, log);
+    adopted = await findApoiadoresIntentBroadcast(intent, deps, kitConfig, log, (deps.now ?? (() => new Date()))());
     if (!adopted) {
       // Nada no Kit: a tentativa não criou. Volta a valer o guard normal.
       deps.clearIntent(dir);
@@ -1191,14 +1215,14 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
     created = { id: adopted.id };
     log(
       `broadcast da tentativa anterior ACHADO no Kit: id=${adopted.id} — adotado, nenhum broadcast novo criado. ` +
-        "Conteúdo e horário são os daquela tentativa; para aplicar os desta, rode depois com --update.",
+        "Conteúdo e horário são os que o Kit tem; para aplicar os desta, rode depois com --update.",
     );
   } else {
     try {
       deps.writeIntent(dir, {
         cycle,
         description: buildApoiadoresKitDescription(cycle),
-        attemptedAt: new Date().toISOString(),
+        attemptedAt: (deps.now ?? (() => new Date()))().toISOString(),
         scheduleAt,
         previousBroadcastId: existingState?.kitBroadcastId ?? null,
       });
@@ -1246,9 +1270,11 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
   // (rede), "não confirmável" — o state nunca vira `sent` pelo 2xx da criação.
   let sendConfirmation: KitSentConfirmation | null = null;
   let rereadSendAt: string | null | undefined;
+  let rereadSubject: string | undefined;
   try {
     const reread = await deps.getBroadcast(created.id, kitConfig);
     rereadSendAt = reread.send_at;
+    rereadSubject = reread.subject;
     verification = verifyAudienceFilter(reread.subscriber_filter, buildTagFilter(tagId));
     if (scheduleAt) sendConfirmation = confirmKitBroadcastSent(reread, created.id);
   } catch (e) {
@@ -1258,6 +1284,15 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
     }
   }
   if (verification.verified !== true) log(`AVISO: ${verification.reason}`);
+
+  // #16449: adotado, o assunto do state é o do broadcast, não o desta renderização.
+  const stateSubject = adopted ? (rereadSubject ?? adopted.subject ?? content.subject) : content.subject;
+  if (adopted && (stateSubject !== content.subject || (rereadSubject ?? adopted.subject) === undefined)) {
+    log(
+      `ATENÇÃO: o assunto do broadcast adotado ${stateSubject !== content.subject ? `é "${stateSubject}", DIFERENTE do atual "${content.subject}"` : "não veio do Kit (state grava o atual, sem confirmação)"}. ` +
+        `O HTML local (${rendered.htmlPath}) é da renderização atual e pode não ser o do broadcast: confira no painel.`,
+    );
+  }
 
   // #7867 item 1: com --schedule, o caminho FELIZ grava status "sent" direto
   // (via buildApoiadoresKitScheduledState) — dispensa --mark-sent. A
@@ -1270,7 +1305,7 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
           cycle,
           new Date().toISOString(),
           rendered.htmlPath,
-          content.subject,
+          stateSubject,
           created.id,
           scheduleAt as string, // markSent só é true quando scheduleAt existe (ver chamada abaixo)
           audienceVerified,
@@ -1280,7 +1315,7 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
           cycle,
           new Date().toISOString(),
           rendered.htmlPath,
-          content.subject,
+          stateSubject,
           created.id,
           audienceVerified,
         );
@@ -1401,6 +1436,19 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
         `${created.id} no Kit pela intenção gravada antes da criação e o adota, sem criar outro.`,
     );
     throw e;
+  }
+
+  // #16449: o Kit tem um horário diferente do pedido agora: o state já reflete o
+  // Kit, mas sair 0 esconderia um envio que vai (ou não vai) acontecer.
+  if (adopted && !sameInstant(scheduleAt, requestedScheduleAt)) {
+    const kitTem = scheduleAt ? `AGENDADO para ${scheduleAt} (vai sair)` : "um RASCUNHO (nada sai sozinho)";
+    const pedido = requestedScheduleAt ? `envio em ${requestedScheduleAt}` : "rascunho";
+    log(
+      `ERRO: o broadcast adotado id=${created.id} está como ${kitTem}, mas este comando pediu ${pedido}. ` +
+        `Para acertar: npx tsx scripts/publish-monthly-apoiadores-kit.ts --cycle ${cycle} --update ` +
+        (requestedScheduleAt ? `--schedule ${requestedScheduleAt}` : "--draft"),
+    );
+    process.exit(3);
   }
 }
 

@@ -51,6 +51,7 @@ interface KitItem {
   description: string;
   status: string;
   send_at: string | null;
+  subject?: string;
 }
 
 function world() {
@@ -64,6 +65,7 @@ function world() {
   let kitAccepts = true;
   let listError: Error | null = null;
   let truncated = false;
+  let now = new Date("2026-09-01T00:00:00Z");
   const deps: ApoiadoresKitDeps = {
     renderEmail: () => ({ cycle: CYCLE, yymm: "2607", subject: "s", previewText: "p", html: "<p>x</p>", htmlPath: "x.html" }),
     readState: () => state,
@@ -82,23 +84,24 @@ function world() {
       posts.push(input);
       const id = 1000 + posts.length;
       if (kitAccepts) {
-        kit.push({ id, description: input.description!, status: input.send_at ? "scheduled" : "draft", send_at: input.send_at ?? null });
+        kit.push({ id, description: input.description!, status: input.send_at ? "scheduled" : "draft", send_at: input.send_at ?? null, subject: input.subject });
       }
       if (createError) throw createError;
       return { id };
     },
     getBroadcast: async (id) => {
       const b = kit.find((x) => x.id === id)!;
-      return { subscriber_filter: [{ all: [{ type: "tag", ids: [42] }] }], status: b.status, send_at: b.send_at };
+      return { subscriber_filter: [{ all: [{ type: "tag", ids: [42] }] }], status: b.status, send_at: b.send_at, subject: b.subject };
     },
     updateBroadcast: async () => {
       throw new Error("não deveria atualizar");
     },
-    now: () => new Date("2026-09-01T00:00:00Z"),
+    now: () => now,
   };
+  let timing = ["--schedule", SEND_AT];
   const run = async (...extra: string[]) => {
     process.env.KIT_API_KEY = "fake_key";
-    process.argv = ["node", "x", "--cycle", CYCLE, "--schedule", SEND_AT, ...extra];
+    process.argv = ["node", "x", "--cycle", CYCLE, ...timing, ...extra];
     let exit: number | null = null;
     process.exit = ((code?: number) => {
       exit = code ?? 0;
@@ -121,6 +124,9 @@ function world() {
     run,
     kit,
     posts,
+    root,
+    setTiming: (args: string[]) => void (timing = args),
+    advance: (minutes: number) => void (now = new Date(now.getTime() + minutes * 60_000)),
     hasIntent: () => existsSync(apoiadoresCreateIntentPath(root)),
     state: () => state,
     set: (o: { createError?: Error | null; kitAccepts?: boolean; listError?: Error | null; truncated?: boolean; state?: ApoiadoresState }) => {
@@ -156,16 +162,40 @@ describe("#16449 resposta perdida na criação", () => {
     assert.equal(w.hasIntent(), false);
   });
 
-  it("adotado sem send_at no Kit é rascunho: não marca 'sent'", async () => {
+  it("pediu agendamento e adotou rascunho: state de rascunho, exit 3 e o --update certo", async () => {
     const w = await lostResponse();
     w.kit[0].send_at = null;
     w.kit[0].status = "draft";
     const r = await w.run();
-    assert.equal(r.error, null, r.error?.message);
-    assert.match(r.stderr, /está sem data no Kit/);
+    assert.equal(r.exit, 3);
+    assert.match(r.stderr, /RASCUNHO \(nada sai sozinho\).*--cycle 2607-08 --update --schedule 2026-09-15T10:00:00-03:00/s);
     assert.equal(w.state()?.status, "draft_prepared");
     assert.equal(w.state()?.kitBroadcastId, 1001);
     assert.equal(w.posts.length, 1);
+  });
+
+  it("pediu --draft e adotou agendado: state 'sent', exit 3 e o --update --draft", async () => {
+    const w = await lostResponse();
+    w.setTiming(["--draft"]);
+    const r = await w.run();
+    assert.equal(r.exit, 3);
+    assert.match(r.stderr, /vai sair\).*--cycle 2607-08 --update --draft/s);
+    assert.equal(w.state()?.status, "sent");
+  });
+
+  it("mesmo instante em outro fuso não é divergência", async () => {
+    const w = await lostResponse();
+    w.kit[0].send_at = "2026-09-15T13:00:00Z";
+    const r = await w.run();
+    assert.equal(r.exit, null, r.stderr);
+  });
+
+  it("assunto do broadcast adotado vai pro state, com aviso", async () => {
+    const w = await lostResponse();
+    w.kit[0].subject = "assunto da tentativa";
+    const r = await w.run();
+    assert.match(r.stderr, /é "assunto da tentativa", DIFERENTE do atual "s"/);
+    assert.equal(w.state()?.subject, "assunto da tentativa");
   });
 
   it("mais de um com a descrição do ciclo: recusa (exit 2) e mantém a intenção", async () => {
@@ -200,16 +230,47 @@ describe("#16449 resposta perdida na criação", () => {
     });
   }
 
-  it("nada no Kit: cria de novo", async () => {
+  async function nothingInKit() {
     const w = world();
     w.set({ kitAccepts: false, createError: networkError("ECONNRESET") });
     await w.run();
     w.set({ kitAccepts: true, createError: null });
+    return w;
+  }
+
+  it("nada no Kit e tentativa recente: recusa, mantém a intenção e diz quando repetir", async () => {
+    const w = await nothingInKit();
+    w.advance(9);
+    const r = await w.run();
+    assert.equal(r.exit, 2);
+    assert.match(r.stderr, /há menos de 10 minutos.*a partir de 2026-09-01T00:10:00\.000Z/s);
+    assert.equal(w.posts.length, 1);
+    assert.equal(w.hasIntent(), true);
+  });
+
+  it("nada no Kit e tentativa antiga: cria de novo", async () => {
+    const w = await nothingInKit();
+    w.advance(11);
     const r = await w.run();
     assert.match(r.stderr, /nada no Kit com a descrição do ciclo; criando/);
     assert.equal(w.posts.length, 2);
     assert.equal(w.state()?.kitBroadcastId, 1002);
   });
+
+  for (const attemptedAt of [undefined, "ontem"]) {
+    it(`attemptedAt ${attemptedAt ?? "ausente"} conta como recente, com a saída manual`, async () => {
+      const w = await nothingInKit();
+      writeFileSync(
+        apoiadoresCreateIntentPath(w.root),
+        JSON.stringify({ cycle: CYCLE, description: buildApoiadoresKitDescription(CYCLE), attemptedAt }),
+      );
+      w.advance(60);
+      const r = await w.run();
+      assert.equal(r.exit, 2);
+      assert.match(r.stderr, /data da tentativa é ilegível.*apague .*apoiadores-kit-create-intent\.json/s);
+      assert.equal(w.posts.length, 1);
+    });
+  }
 
   for (const [nome, error] of [
     ["4xx", new KitApiError("/broadcasts", 422, "invalid")],

@@ -202,13 +202,14 @@ export function readApoiadoresCreateIntent(monthlyDir: string): ApoiadoresCreate
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw new ApoiadoresStateUnreadableError(path, `não pôde ser lido/parseado como JSON (${(e as Error).message})`);
   }
-  if (typeof p?.cycle !== "string" || typeof p.description !== "string" || typeof p.attemptedAt !== "string") {
-    throw new ApoiadoresStateUnreadableError(path, "tem shape inesperado (cycle/description/attemptedAt)");
+  if (typeof p?.cycle !== "string" || typeof p.description !== "string") {
+    throw new ApoiadoresStateUnreadableError(path, "tem shape inesperado (cycle/description)");
   }
   return {
     cycle: p.cycle,
     description: p.description,
-    attemptedAt: p.attemptedAt,
+    // ausente/inválido = tentativa recente para quem reconcilia.
+    attemptedAt: typeof p.attemptedAt === "string" ? p.attemptedAt : "",
     scheduleAt: typeof p.scheduleAt === "string" ? p.scheduleAt : null,
     previousBroadcastId: typeof p.previousBroadcastId === "number" ? p.previousBroadcastId : null,
   };

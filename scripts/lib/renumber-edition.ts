@@ -687,6 +687,13 @@ export function completePendingGlobalStores(
   return report;
 }
 
+/** #16446: arquivo presente que não é um state válido (`scheduled` já é relatado à parte). */
+function brevoStateUnreadable(path: string, state: Record<string, unknown> | null): boolean {
+  if (!existsSync(path)) return false;
+  if (state?.status === "scheduled") return false;
+  return typeof state?.campaign_id !== "number" || (state.status !== "draft" && state.status !== "test_sent");
+}
+
 function readJson(p: string): Record<string, unknown> | null {
   if (!existsSync(p)) return null;
   try {
@@ -831,8 +838,8 @@ export function detectScheduledSends(stateDir: string, newDirRel: string): Sched
   // #12688 — a campanha da Brevo diária agendada também sai no dia antigo.
   const brevoPath = join(stateDir, "_internal", "brevo-diaria-published.json");
   const brevo = readJson(brevoPath);
-  if (!brevo && existsSync(brevoPath)) {
-    // #16446: ilegível não é "nada agendado".
+  if (brevoStateUnreadable(brevoPath, brevo)) {
+    // #16446: ilegível ou fora do formato não é "nada agendado".
     out.push({
       what: "brevo-diaria",
       scheduled_at: null,
@@ -1069,7 +1076,7 @@ export async function unscheduleSends(stateDir: string, deps: UnscheduleDeps, op
 
   const brevoPath = join(stateDir, "_internal", "brevo-diaria-published.json");
   const brevo = readJson(brevoPath);
-  if (!brevo && existsSync(brevoPath)) {
+  if (brevoStateUnreadable(brevoPath, brevo)) {
     out.push({ what: "brevo-diaria", result: "manual", detail: "state ilegível (#16446): conferir no painel da Brevo se há campanha agendada." });
   }
   if (brevo && brevo.status === "scheduled") {
