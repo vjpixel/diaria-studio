@@ -6,13 +6,14 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 
-import { collectSlides, parseScenes, renderTextBase, runPool, slideInputsHash, slideRecordPath } from "../scripts/carrossel-narrativo.ts";
+import { collectSlides, parseScenes, renderTextBase, runPool, slideInputsHash, slideRecordPath, staleScenes } from "../scripts/carrossel-narrativo.ts";
 // @ts-expect-error — módulo JS sem tipos
-import { generateWithCodex } from "../scripts/codex-image.js";
+import { checkAspect, generateWithCodex } from "../scripts/codex-image.js";
 import {
   buildStoryboardPrompt,
   manifestEntryProblem,
@@ -122,6 +123,31 @@ describe("#16273 produção", () => {
     record(1, "pintura 7 não bate");
     assert.throws(() => collectSlides(dir, cenas), /pintura 7 não bate/);
     assert.equal(collectSlides(dir, cenas, true).length, 3);
+  });
+  it("staleScenes: só o hash gravado e diferente conta", () => {
+    const rec: Record<number, string | null> = { 1: "a", 2: "velho", 3: null };
+    assert.deepEqual(staleScenes([1, 2, 3], (n) => rec[n], () => "a"), [2]);
+  });
+  it("CLI: --help não roda o passo; spec mudada depois do roteiro barra os passos seguintes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "narr-"));
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, ["--import", "tsx", "scripts/carrossel-narrativo.ts", ...args], { cwd: ROOT, encoding: "utf8" });
+    writeFileSync(join(dir, "spec.json"), JSON.stringify(spec));
+    const help = run("pintar", "--dir", dir, "--refazer", "--help");
+    assert.equal(help.status, 0);
+    assert.match(help.stdout, /--refazer/);
+    mkdirSync(join(dir, "pintura"));
+    for (const n of [1, 2, 3, 4, 5]) writeFileSync(join(dir, `roteiro-${n}.jpg`), "x");
+    writeFileSync(join(dir, "pintura/roteiro-2.sha"), "de outra spec");
+    for (const step of ["pintar", "montar", "subir"]) {
+      const r = run(step, "--dir", dir, "--edition-dir", dir);
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, /spec mudou depois do roteiro das cenas 2/, step);
+    }
+  });
+  it("folha 3:2 é recusada na tolerância do carrossel; 4:3 passa", () => {
+    assert.match(checkAspect(1536, 1024, 2160, 1600, undefined, 1.04) ?? "", /proporção errada/);
+    assert.equal(checkAspect(1448, 1086, 2160, 1600, undefined, 1.04), null);
   });
   it("parseScenes", () => {
     assert.deepEqual(parseScenes(undefined, 3), [1, 2, 3]);

@@ -147,6 +147,16 @@ describe("#16273 carrossel com vídeo no Instagram", () => {
     assert.equal(calls, 2);
   });
 
+  it("publish 400 com o container IN_PROGRESS: ainda pode sair, não publica de novo", async () => {
+    let tried = false;
+    const log = installGraph({
+      publish: () => ((tried = true), error400(36003, 2207009, "proporção")()),
+      status: () => (tried ? "IN_PROGRESS" : "FINISHED"),
+    });
+    assert.equal((await fireQueueEntry(entry(), CONFIG)).status, "send_unknown");
+    assert.equal(log.filter((l) => l.step === "publish").length, 1);
+  });
+
   it("publish 400 definitivo com o container não publicado: saem os slides parados", async () => {
     let n = 0;
     const log = installGraph({ publish: (id) => (++n === 1 ? error400(36003, 2207009, "proporção")() : reply({ id: `post-${id}` })) });

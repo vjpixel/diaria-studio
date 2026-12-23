@@ -26,7 +26,7 @@ export interface VideoFallbackRecord {
   reason: string;
 }
 
-// Whitelist only: never persist payload, credentials, URLs or platform error bodies.
+// `fired:` é whitelist (o motivo do `video-fallback:` fica, como o `last_error` da DLQ): never persist payload, credentials, URLs or platform error bodies.
 export async function recordDispatch(kv: KVNamespace | undefined, key: string, entry: QueueEntry, outcome: FireOutcome): Promise<void> {
   const record: DispatchRecord = {
     key, channel: entry.channel ?? "linkedin", destaque: entry.destaque,

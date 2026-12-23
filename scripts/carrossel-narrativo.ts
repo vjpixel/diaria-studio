@@ -31,7 +31,7 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 // @ts-expect-error — módulo JS sem tipos
 import { generateWithCodex } from "./codex-image.js";
-import { isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
+import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { resolveVideoPython } from "./lib/diaria/video-montage-env.ts";
 import {
@@ -77,6 +77,14 @@ export async function runPool<T>(items: readonly T[], limit: number, fn: (item: 
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
   return failures;
+}
+
+/** Cenas cujo hash gravado difere do atual. Sem hash gravado (arquivo de antes, ou posto à mão) vale como atual. */
+export function staleScenes(scenes: number[], recorded: (n: number) => string | null, current: (n: number) => string): number[] {
+  return scenes.filter((n) => {
+    const r = recorded(n);
+    return r !== null && r !== current(n);
+  });
 }
 
 /** `--cenas 2,5` → [2, 5]; ausente = todas. Lança fora do intervalo. */
@@ -153,7 +161,7 @@ async function codex(prompt: string, out: string, refs: string[]): Promise<void>
       return f;
     });
     const t0 = Date.now();
-    await generateWithCodex({ raw_prompt: prompt, final_width: 2160, final_height: 1600, max_aspect_mismatch: 1.12, reference_images }, out, cfg);
+    await generateWithCodex({ raw_prompt: prompt, final_width: 2160, final_height: 1600, max_aspect_mismatch: 1.04, reference_images }, out, cfg);
     console.log(`${basename(out)}: ${Math.round((Date.now() - t0) / 1000)} s`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -244,6 +252,10 @@ async function main(): Promise<number> {
     console.error(check.message);
     return 2;
   }
+  if (check.kind === "help" || ["-h", "--help"].includes(process.argv[2])) {
+    console.log(formatCliUsage(FLAGS));
+    return 0;
+  }
   const { positional, values, flags } = parseArgs(process.argv.slice(2));
   const step = positional[0];
   if (!values.dir || !["roteiro", "pintar", "montar", "subir"].includes(step ?? "")) {
@@ -269,15 +281,18 @@ async function main(): Promise<number> {
   };
   const skipped = (ns: number[]) => ns.length && console.log(`já prontas, puladas (use --refazer): cenas ${ns.join(", ")}`);
 
+  const ref = spec.referencia ? at(spec.referencia) : null;
+  if (ref && !existsSync(ref)) throw new Error(`referencia não encontrada: ${ref}`);
+  const prompt = (n: number) => buildStoryboardPrompt(spec, spec.cenas[n - 1], ref !== null);
+  const hash = (n: number) => sha(prompt(n), ref ? readFileSync(ref) : "");
+  const hashFile = (n: number) => join(wip, `roteiro-${n}.sha`);
+  // Em todos os passos: spec mudada depois do roteiro não pode chegar ao `subir`.
+  const used = step === "subir" ? parseScenes(undefined, spec.cenas.length) : scenes;
+  const ready = used.filter((n) => !(step === "roteiro" && redo) && existsSync(at(`roteiro-${n}.jpg`)));
+  const stale = staleScenes(ready, (n) => readText(hashFile(n)), hash);
+  if (stale.length) throw new Error(`a spec mudou depois do roteiro das cenas ${stale.join(", ")}: rode "roteiro --cenas ${stale.join(",")} --refazer"`);
+
   if (step === "roteiro") {
-    const ref = spec.referencia ? at(spec.referencia) : null;
-    if (ref && !existsSync(ref)) throw new Error(`referencia não encontrada: ${ref}`);
-    const prompt = (n: number) => buildStoryboardPrompt(spec, spec.cenas[n - 1], ref !== null);
-    const hash = (n: number) => sha(prompt(n), ref ? readFileSync(ref) : "");
-    const hashFile = (n: number) => join(wip, `roteiro-${n}.sha`);
-    const ready = scenes.filter((n) => !redo && existsSync(at(`roteiro-${n}.jpg`)));
-    const stale = ready.filter((n) => (readText(hashFile(n)) ?? hash(n)) !== hash(n));
-    if (stale.length) throw new Error(`a spec mudou depois do roteiro das cenas ${stale.join(", ")}: rode "roteiro --cenas ${stale.join(",")} --refazer"`);
     skipped(ready);
     return report(
       await runPool(scenes.filter((n) => !ready.includes(n)), limit, async (n) => {
@@ -291,14 +306,15 @@ async function main(): Promise<number> {
   const absent = scenes.filter((n) => !existsSync(at(`roteiro-${n}.jpg`)));
   if (step !== "subir" && absent.length) throw new Error(`sem roteiro das cenas ${absent.join(", ")}`);
 
+  const paintedFrom = (n: number) => join(wip, `tinta-${n}.sha`);
+  const storyboardHash = (n: number) => sha(readFileSync(at(`roteiro-${n}.jpg`)));
+
   if (step === "pintar") {
     const todo: Array<{ n: number; k: number }> = [];
     for (const n of scenes) {
       // Roteiro trocado (até à mão) invalida a pintura.
-      const from = join(wip, `tinta-${n}.sha`);
-      const hash = sha(readFileSync(at(`roteiro-${n}.jpg`)));
-      if (redo || (readText(from) ?? hash) !== hash) dropPaint(n);
-      writeFileSync(from, hash);
+      if (redo || staleScenes([n], (i) => readText(paintedFrom(i)), storyboardHash).length) dropPaint(n);
+      writeFileSync(paintedFrom(n), storyboardHash(n));
       const ks = [0, 1, 2, 3].filter((k) => !existsSync(paintFile(dir, n, k)));
       if (!ks.length) skipped([n]);
       else await runPython(python(), ["guias", at(`roteiro-${n}.jpg`), join(wip, `guia-${n}`)]);
@@ -308,6 +324,8 @@ async function main(): Promise<number> {
   }
 
   if (step === "montar") {
+    const old = staleScenes(scenes, (n) => readText(paintedFrom(n)), storyboardHash);
+    if (old.length) throw new Error(`pintura feita de outro roteiro nas cenas ${old.join(", ")}: rode "pintar --cenas ${old.join(",")}"`);
     await assertBrandSerifAvailable("carrossel-narrativo");
     const py = python();
     const failures = await runPool(scenes, 2, async (n) => {

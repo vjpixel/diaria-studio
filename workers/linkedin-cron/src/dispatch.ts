@@ -2161,6 +2161,8 @@ async function fireInstagramCarousel(
 
 /** #16273 — códigos da Graph para erro do lado da Meta, que chegam com HTTP 400. */
 const GRAPH_SERVER_ERROR_CODES = new Set([-1, 1, 2]);
+/** #16273 — `status_code` que prova que o container não foi ao ar. */
+const CONTAINER_NOT_PUBLISHED = new Set(["FINISHED", "ERROR", "EXPIRED"]);
 
 /** #16273 — fatia do teto do carrossel reservada aos vídeos; o resto fica para os slides parados. */
 export const CAROUSEL_VIDEO_BUDGET_SHARE = 0.65;
@@ -2198,7 +2200,10 @@ async function fireInstagramMediaCarousel(
     const status = await readContainerStatus(base, outcome.containerId, creds.accessToken);
     if (status === "PUBLISHED") return { status: "fired", containerId: outcome.containerId, httpStatus: outcome.httpStatus };
     const serverSide = outcome.publishErrorCode !== undefined && GRAPH_SERVER_ERROR_CODES.has(outcome.publishErrorCode);
-    if (status === null || serverSide) {
+    // IN_PROGRESS é "ainda publicando" no guia da Meta; só o 9007 (mídia ainda
+    // não disponível) o devolve sem nada ter sido publicado.
+    const notPublished = CONTAINER_NOT_PUBLISHED.has(status ?? "") || (status === "IN_PROGRESS" && outcome.publishErrorCode === 9007);
+    if (!notPublished || serverSide) {
       return {
         status: "send_unknown",
         containerId: outcome.containerId,
