@@ -91,7 +91,7 @@ describe("permissions do projeto (#16362, #16363)", () => {
     assert.deepEqual(allow.filter((r) => r.startsWith("mcp__") && r.includes("*")), []);
   });
 
-  it("enviar, responder, encaminhar, apagar e javascript_tool nunca em allow", () => {
+  it("enviar, responder, encaminhar e apagar em ask; javascript_tool fora de allow e de ask", () => {
     const sensitive = /__(send_message|reply|forward|trash_message|trash_thread|delete_draft|javascript_tool)$/;
     assert.deepEqual(allow.filter((r) => sensitive.test(r)), []);
     for (const conn of ["mcp__97acb66c-8605-4263-be7b-984868a4547a", "mcp__claude_ai_Gmail"]) {
@@ -99,6 +99,8 @@ describe("permissions do projeto (#16362, #16363)", () => {
         assert.ok(ask.includes(`${conn}__${tool}`), `${conn}__${tool}`);
       }
     }
-    assert.ok(ask.includes("mcp__claude-in-chrome__javascript_tool"));
+    // Desvio do plano da #16363: `ask` venceria o allow do settings.local.json e
+    // travaria a conferência desassistida do LinkedIn semanal.
+    assert.ok(!ask.includes("mcp__claude-in-chrome__javascript_tool"));
   });
 });

@@ -23,8 +23,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { gFetch } from "./google-auth.ts";
 import { extractTextPart, searchThreadIds } from "./fetch-newsletter-threads.ts";
-import { buildRepliesSearchQuery } from "./lib/newsletter-reply-addresses.ts";
-import { canonicalizeGmail } from "./lib/canonicalize-gmail.ts";
+import { buildRepliesSearchQuery, KNOWN_NEWSLETTER_REPLY_ADDRESSES } from "./lib/newsletter-reply-addresses.ts";
+import { canonicalizeGmail, parseFromAddress } from "./lib/canonicalize-gmail.ts";
+import { isEditorAddress } from "./filter-subscriber-replies.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { stripHtml } from "./lib/strip-html.ts";
 import type { GmailMessagePart } from "./lib/schemas/gmail.ts";
@@ -70,18 +71,25 @@ export interface SkippedThread {
  */
 const QUOTE_MARKERS: RegExp[] = [
   // "Em …, … <x@y> escreveu:" / "On … wrote:", quebrada em até 3 linhas.
-  /^[ \t]*(?:em|on)[ \t][^\n]*\d[^\n]*(?:\n(?=[ \t]*\S)[^\n]*){0,3}?\b(?:escreveu|wrote)[ \t]*:/im,
-  /^[ \t]*-{2,}[ \t]*(?:original message|mensagem original)[ \t]*-{2,}/im,
+  /^[ \t]*(?:em|on)[ \t][^\n]*\d[^\n]*(?:\n(?=[ \t]*\S)[^\n]*){0,3}?\b(?:escreveu|wrote)[ \t]*:/gim,
+  /^[ \t]*-{2,}[ \t]*(?:original message|mensagem original)[ \t]*-{2,}/gim,
   // Bloco do Outlook: De: … Enviado:
-  /^[ \t]*(?:de|from)[ \t]*:[^\n]*\n(?:[ \t]*[^\n:]{1,30}:[^\n]*\n){0,4}?[ \t]*(?:enviad[ao]|sent)[ \t]*:/im,
+  /^[ \t]*(?:de|from)[ \t]*:[^\n]*\n(?:[ \t]*[^\n:]{1,30}:[^\n]*\n){0,4}?[ \t]*(?:enviad[ao]|sent)[ \t]*:/gim,
 ];
+
+/**
+ * "Em 2020 ... ele escreveu:" é texto do leitor: a atribuição de citação traz
+ * também endereço, hora ou `<...>`.
+ */
+const ATTRIBUTION_EVIDENCE = /@|\b\d{1,2}:\d{2}\b|<[^<>\n]+>/;
 
 export function cutAtQuote(body: string): string {
   const text = body.replace(/\r\n?/g, "\n");
   let end = Infinity;
   let start = Infinity;
-  for (const re of QUOTE_MARKERS) {
-    const m = re.exec(text);
+  for (const [i, re] of QUOTE_MARKERS.entries()) {
+    // Só o 1º marcador (atribuição) pede evidência extra.
+    const m = [...text.matchAll(re)].find((x) => i > 0 || ATTRIBUTION_EVIDENCE.test(x[0]));
     if (m && m.index < start) {
       start = m.index;
       end = m.index + m[0].length;
@@ -111,8 +119,20 @@ function isoDate(msg: RestMessage): string {
 }
 
 /**
+ * `From` do editor ou do projeto, sem `SENT`: o editor escrevendo de outro
+ * endereço chega na INBOX. Header ambíguo nunca conta (#16426).
+ */
+function isOwnSender(msg: RestMessage): boolean {
+  const { address, untrusted } = parseFromAddress(header(msg, "From"));
+  if (untrusted) return false;
+  const canon = canonicalizeGmail(address);
+  return isEditorAddress(address) || KNOWN_NEWSLETTER_REPLY_ADDRESSES.some((a) => canonicalizeGmail(a) === canon);
+}
+
+/**
  * Converte uma thread REST no registro capturado. A mensagem é a mais recente do
- * LEITOR (nem enviada nem rascunho); sem nenhuma, a mais recente não-rascunho.
+ * LEITOR (nem enviada, nem rascunho, nem de endereço do editor/projeto); sem
+ * nenhuma, a mais recente não-rascunho.
  */
 export function toCapturedThread(
   thread: { id: string; messages?: RestMessage[] },
@@ -122,8 +142,12 @@ export function toCapturedThread(
     (a, b) => (Number(a.internalDate) || 0) - (Number(b.internalDate) || 0),
   );
   const nonDraft = sorted.filter((m) => !m.labelIds?.includes("DRAFT"));
-  const msg = nonDraft.filter((m) => !m.labelIds?.includes("SENT")).at(-1) ?? nonDraft.at(-1);
+  const msg =
+    nonDraft.filter((m) => !m.labelIds?.includes("SENT") && !isOwnSender(m)).at(-1) ?? nonDraft.at(-1);
   if (!msg) return null;
+  // Resposta do editor por outro endereço, DEPOIS da do leitor, também é respondida
+  // (antes dela pode ser a própria edição recebida pelo editor).
+  const answeredElsewhere = nonDraft.slice(nonDraft.indexOf(msg) + 1).some(isOwnSender);
   const raw = msg.payload ? extractTextPart(msg.payload) || htmlText(msg.payload) : "";
   return {
     thread_id: thread.id,
@@ -137,7 +161,7 @@ export function toCapturedThread(
     snippet: msg.snippet ?? "",
     // Corpo grande vem como anexo (sem `data`): não fingir que veio inteiro.
     ...(raw ? {} : { body_truncated: true }),
-    alreadyRepliedByEditor: sorted.some((m) => m.labelIds?.includes("SENT")),
+    alreadyRepliedByEditor: answeredElsewhere || sorted.some((m) => m.labelIds?.includes("SENT")),
     ...(draftThreadIds ? { hasPendingDraft: draftThreadIds.has(thread.id) } : {}),
   };
 }
