@@ -17,7 +17,7 @@ describe("platform-config schema (#632)", () => {
     const result = parsePlatformConfig({
       publication_id: "pub_abc123",
       drive_sync: true,
-      image_generator: "gemini",
+      image_generator: "codex",
       inbox: { enabled: true, gmailQuery: "in:sent to:diariaeditor@gmail.com", address: "test@test.com" },
       publishing: {
         newsletter: { platform: "beehiiv", template: "Default" },
@@ -28,13 +28,13 @@ describe("platform-config schema (#632)", () => {
       },
     });
     assert.equal(result.publication_id, "pub_abc123");
-    assert.equal(result.image_generator, "gemini");
+    assert.equal(result.image_generator, "codex");
   });
 
   it("rejeita image_generator inválido", () => {
     assert.throws(
       () => parsePlatformConfig({ image_generator: "dall-e-3" }),
-      /invalid_enum_value|invalid/i,
+      /gerador desconhecido/,
     );
   });
 

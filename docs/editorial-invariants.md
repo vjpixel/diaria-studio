@@ -4,7 +4,7 @@ Gerado por `npx tsx scripts/list-invariants.ts` a partir de `scripts/lib/invaria
 
 Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada stage. Violations com `severity: error` bloqueiam transição; `warning` só registra.
 
-**Total**: 167 invariants.
+**Total**: 166 invariants.
 
 ## Static (estrutura do repo)
 
@@ -21,8 +21,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `beehiiv-key-set` | BEEHIIV_API_KEY env var presente quando read_backend=beehiiv (#895, #11225) | #895 |
 | `clarice-key-set` | CLARICE_API_KEY env var presente (#1370) | #1370 |
 | `drive-creds-valid` | data/.credentials.json existe e tem refresh_token (#121) | #121 |
-| `gemini-model-valid` | platform.config.json > gemini.model resolve em /v1beta/models (#1396) | #1396 |
-| `image-generator-key-set` | API key do image_generator configurado em platform.config.json presente (#1370) | #1370 |
+| `image-generator-key-set` | gerador de imagem sem API paga em platform.config.json (#1370, #16277) | #1370 |
 | `linkedin-cron-creds-set` | DIARIA_LINKEDIN_CRON_URL + TOKEN presentes (#1370) | #1370 |
 | `mcp-binaries-exist` | stdio MCPs em .mcp.json apontam pra binários que existem (#1382) | #1382 |
 | `past-editions-raw-parseable` | data/past-editions-raw.json existe e parseável (#162) | #162 |

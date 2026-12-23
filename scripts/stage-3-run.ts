@@ -710,7 +710,7 @@ export async function runStage3(argv: string[], deps: Stage3RunDeps): Promise<St
       const cfg = JSON.parse(deps.readFile(resolve(deps.rootDir, "platform.config.json"))) as ImageGeneratorConfig;
       usesComfyUi = resolveImageGeneratorsInUse(cfg).includes("comfyui");
     } catch (e) {
-      report.note(`⚠️  platform.config.json ilegível ou inválido (${(e as Error).message}) — assumindo image_generator=gemini (default).`);
+      report.note(`⚠️  platform.config.json ilegível ou inválido (${(e as Error).message}) — assumindo image_generator=codex (default).`);
     }
     if (usesComfyUi && !deps.checkComfyUi()) {
       const reason = 'ComfyUI configurado (platform.config.json → image_generator="comfyui") mas http://127.0.0.1:8188/system_stats não respondeu.';

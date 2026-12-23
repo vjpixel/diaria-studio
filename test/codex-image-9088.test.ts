@@ -16,6 +16,7 @@ import {
 } from "../scripts/codex-image.js";
 import { parsePlatformConfig } from "../scripts/lib/schemas/platform-config.ts";
 import { resolveImageScriptName } from "../scripts/eia-compose.ts";
+import { IMAGE_FALLBACK_SCRIPTS } from "../scripts/lib/image-backends.ts";
 
 const SD = { positive: "a robot reading a newspaper", negative: "photorealistic", final_width: 1600, final_height: 800 };
 
@@ -114,19 +115,21 @@ describe("codex-image (#9088)", () => {
 
 describe("dispatch do backend codex (#9088)", () => {
   it("schema aceita image_generator=codex e bloco codex", () => {
-    const cfg = parsePlatformConfig({ image_generator: "codex", codex: { model: "gpt-5.6-luna", fallback: "gemini" } } as never);
+    const cfg = parsePlatformConfig({ image_generator: "codex", codex: { model: "gpt-5.6-luna", fallback: "antigravity" } } as never);
     assert.equal(cfg.image_generator, "codex");
-    assert.equal(cfg.codex?.fallback, "gemini");
+    assert.equal(cfg.codex?.fallback, "antigravity");
   });
 
   it("eia-compose despacha codex-image.js", () => {
     assert.equal(resolveImageScriptName("codex"), "scripts/codex-image.js");
   });
 
-  it("image-generate.ts mapeia codex → codex-image.js", () => {
+  it("image-generate.ts despacha pelo mapa único (#16277)", () => {
     const src = readFileSync(join(import.meta.dirname, "..", "scripts", "image-generate.ts"), "utf8");
-    assert.match(src, /generator === "codex"\s+\? "codex-image\.js"/);
+    assert.match(src, /const scriptName = IMAGE_FALLBACK_SCRIPTS\[generator\];/);
+    assert.equal(IMAGE_FALLBACK_SCRIPTS.codex, "codex-image.js");
   });
+
 });
 
 describe("proveniência da imagem (#12877)", () => {
