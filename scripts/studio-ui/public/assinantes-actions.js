@@ -10,13 +10,9 @@
 // studio-onboarding.ts) ou do POST de refresh, que acrescenta
 // `refreshErrors`/`refreshWarning`. Tipos em assinantes-actions.d.ts.
 
-export function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
+import { escapeHtml } from "./html-escape.js";
+
+export { escapeHtml };
 
 const TAREFAS_LINK = Object.freeze({ href: "/tarefas", label: "Ver log em Tarefas" });
 const CAIXAS_LINK = Object.freeze({ href: "/caixas", label: "Abrir Caixas" });

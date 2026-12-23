@@ -41,9 +41,11 @@
 
 export interface ClaudeSessionProcess {
   pid: number;
-  /** Linha de comando completa (`ps ... args=`), usada só pra exibição no
-   * e-mail — nunca para decidir status (isso é `ageSeconds` + `exeLinkTarget`). */
+  /** Linha de comando completa (`ps ... args=`). Fica local: nunca vai ao
+   * e-mail/issue (#16482), nem decide status (isso é `ageSeconds` + `exeLinkTarget`). */
   cmd: string;
+  /** Nome do executável (`ps -o comm=`). */
+  comm?: string;
   /** Idade do processo em segundos (`ps -o etimes=`). */
   ageSeconds: number;
 }
@@ -64,6 +66,7 @@ export type SessionDriftStatus =
 export interface SessionDriftEvaluation {
   pid: number;
   cmd: string;
+  comm?: string;
   ageHours: number;
   status: SessionDriftStatus;
   /** Alvo cru de `readlink /proc/<pid>/exe`, ou `null` quando a leitura
@@ -94,6 +97,7 @@ export function evaluateSessionDrift(
     return {
       pid: session.pid,
       cmd: session.cmd,
+      comm: session.comm,
       ageHours,
       status: "too-young",
       exeLinkTarget: null,
@@ -105,6 +109,7 @@ export function evaluateSessionDrift(
     return {
       pid: session.pid,
       cmd: session.cmd,
+      comm: session.comm,
       ageHours,
       status: "unresolved",
       exeLinkTarget: null,
@@ -116,6 +121,7 @@ export function evaluateSessionDrift(
     return {
       pid: session.pid,
       cmd: session.cmd,
+      comm: session.comm,
       ageHours,
       status: "drift",
       exeLinkTarget,
@@ -126,6 +132,7 @@ export function evaluateSessionDrift(
   return {
     pid: session.pid,
     cmd: session.cmd,
+    comm: session.comm,
     ageHours,
     status: "ok",
     exeLinkTarget,
@@ -265,8 +272,9 @@ export function buildClaudeSessionDriftAlarmEmail(
   for (const e of pending) {
     lines.push(
       `pid ${e.pid} (${e.ageHours.toFixed(1)}h) — ${e.status === "drift" ? "DRIFT confirmado" : "indeterminado"}`,
-      `  cmd: ${e.cmd}`,
-      `  exe: ${e.exeLinkTarget ?? "(não lido)"}`,
+      // #16482: a issue é pública — sem linha de comando nem caminho.
+      `  executável: ${e.comm ?? "claude"}`,
+      `  versão: ${e.exeLinkTarget?.match(/\d+\.\d+\.\d+/)?.[0] ?? "não identificada"}`,
       "",
     );
   }

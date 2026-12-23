@@ -44,6 +44,14 @@
  * achado ancorado a um ID imutável que nunca é reavaliado, como campanha
  * enviada em `clarice-guardrail-alarm.ts`).
  *
+ * ─── IP nunca vai à issue (#16482) ─────────────────────────────────────────
+ *
+ * O repositório é público: título, corpo e fingerprint levam só a quantidade e
+ * o HMAC com chave (`privateHmac`, `POLL_SECRET`; hash simples de IPv4 se
+ * reverte por força bruta). Sem a chave, só a quantidade, e o fingerprint vira
+ * `conta:ip` (1 issue aberta por conta). Os valores saem no log local. Entrada
+ * antiga (`conta:{IP}`) é reconhecida por `legacyFingerprints`.
+ *
  * ─── Seam de teste ───────────────────────────────────────────────────────
  *
  * `brevoRawFetch`/`brevoGet` chamam `maybeReportUnrecognisedIp` sem thread
@@ -60,6 +68,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { spawnGhSync } from "./shared/gh-run.ts";
+import { privateHmac } from "./shared/email-mask.ts";
 import {
   applyAlarmReconciliation,
   emptyAlarmIssuesState,
@@ -190,15 +199,31 @@ export interface UnrecognisedIpFindingParams {
   timestamp: Date;
   hostIPv4: string | null;
   hostIPv6: string | null;
+  env?: NodeJS.ProcessEnv;
 }
 
-/** Pura — monta o `AlarmFinding` completo. `fingerprint` é `conta:ip`
+/** Referência do IP que pode ir à issue: HMAC com chave, `null` sem a chave. */
+function ipRef(ip: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  return privateHmac("brevo-ip", ip.toLowerCase(), env)?.slice(0, 16) ?? null;
+}
+
+export function unrecognisedIpFingerprint(account: BrevoAccountLabel, ip: string, env: NodeJS.ProcessEnv = process.env): string {
+  const ref = ipRef(ip, env);
+  return ref ? `${account}:ip-${ref}` : `${account}:ip`;
+}
+
+/** Pura — monta o `AlarmFinding` completo. `fingerprint` é conta + HMAC do IP
  * (critério explícito da #6137: "dedup por fingerprint (conta + IP)") —
  * então um MESMO IP bloqueado gera 1 issue só, não importa quantas chamadas
  * falharam nem de qual script/unit vieram. */
 export function buildUnrecognisedIpFinding(params: UnrecognisedIpFindingParams): AlarmFinding {
   const { account, ip, endpoint, timestamp, hostIPv4, hostIPv6 } = params;
-  const fingerprint = `${account}:${ip}`;
+  const env = params.env ?? process.env;
+  const fingerprint = unrecognisedIpFingerprint(account, ip, env);
+  const comRef = (ips: readonly string[]) => {
+    const refs = ips.map((i) => ipRef(i, env)).filter((r) => r !== null);
+    return `${ips.length}${refs.length ? ` (HMAC: ${refs.join(", ")})` : ""}`;
+  };
   const tsIso = timestamp.toISOString();
   const envVar = ACCOUNT_API_KEY_ENV_VAR[account];
   // #6156 P3 — só monta o comando "pronto pra colar" quando a conta foi
@@ -214,21 +239,21 @@ export function buildUnrecognisedIpFinding(params: UnrecognisedIpFindingParams):
     'com corpo "unrecognised IP" (bloqueio de allowlist de IP por CONTA).',
     "",
     `Conta Brevo: ${account}`,
-    `IP citado pela própria resposta: ${ip}`,
+    `IPs citados pela própria resposta: ${comRef([ip])}`,
     `Endpoint: ${endpoint}`,
     `Timestamp: ${tsIso}`,
     "",
-    "IPs de saída do host que gerou este achado (IPv4 e IPv6), prontos pra",
-    `colar em ${AUTHORISED_IPS_URL}:`,
+    `IPs de saída do host resolvidos: ${comRef([hostIPv4, hostIPv6].filter((i) => i !== null))}`,
     "",
-    `  IPv4  ${hostIPv4 ?? "não resolvido (rede indisponível/timeout — ver o IP citado acima)"}`,
-    `  IPv6  ${hostIPv6 ?? "não resolvido (rede indisponível/timeout — ver o IP citado acima)"}`,
+    "Os endereços não entram nesta issue (repositório público, #16482). Estão no",
+    "log local da máquina que rodou a chamada: procure por",
+    "`[brevo-unrecognised-ip-alarm] IP bloqueado` (journal da unit ou terminal).",
     "",
     "Ação (só o editor pode — exige navegador logado na conta Brevo correta,",
     "não há endpoint de API pra gerenciar a allowlist):",
     "",
     `  1. Abrir ${AUTHORISED_IPS_URL} logado na conta ${account}.`,
-    "  2. Autorizar os DOIS IPs acima — mesmo que só um deles apareça no erro,",
+    "  2. Autorizar o IP bloqueado e os de saída (IPv4 e IPv6) do log local:",
     "     uma chamada seguinte pode sair pelo outro protocolo.",
     "  3. Confirmar com uma leitura real antes de fechar:",
     confirmLine,
@@ -240,8 +265,9 @@ export function buildUnrecognisedIpFinding(params: UnrecognisedIpFindingParams):
   return {
     check: CHECK,
     fingerprint,
+    legacyFingerprints: [...new Set([`${account}:${ip}`, `${account}:ip`])].filter((f) => f !== fingerprint),
     family: "estado",
-    title: `[diar.ia.br] Brevo bloqueou IP ${ip} da conta ${account} (401 unrecognised IP)`,
+    title: `[diar.ia.br] Brevo bloqueou 1 IP da conta ${account} (401 unrecognised IP)`,
     body,
     labels: ["bug"],
     // #6124 (causa original) foi P1 — bloqueio de allowlist paralisa TODA
@@ -417,8 +443,7 @@ export function maybeReconcileResolvedFindings(
 
     for (const [key, entry] of Object.entries(scopedNext)) {
       if (entry.closedAt && !scopedState[key]?.closedAt) {
-        const ip = key.slice(prefix.length);
-        reportedInProcess.delete(`${account}:${ip}`);
+        reportedInProcess.delete(key.slice(CHECK.length + 1));
       }
     }
   } catch (e) {
@@ -457,10 +482,15 @@ export async function maybeReportUnrecognisedIp(
     if (!ip) return; // 401 de outra causa (key inválida/revogada) — fora de escopo
 
     const account = resolveBrevoAccountLabel(apiKey);
-    const fingerprint = `${account}:${ip}`;
+    const fingerprint = unrecognisedIpFingerprint(account, ip);
     if (reportedInProcess.has(fingerprint)) return;
 
     const hostIps = testOverrides.hostIps ?? (await resolveHostOutboundIps());
+    // Único lugar com os valores: a issue leva só quantidade e HMAC (#16482).
+    console.error(
+      `[brevo-unrecognised-ip-alarm] IP bloqueado na conta ${account}: ${ip}; ` +
+        `saída do host: IPv4 ${hostIps.ipv4 ?? "não resolvido"}, IPv6 ${hostIps.ipv6 ?? "não resolvido"}`,
+    );
     const finding = buildUnrecognisedIpFinding({
       account,
       ip,

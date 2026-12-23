@@ -13,6 +13,7 @@
  * quando a rodada passa `--show-emails`.
  */
 import { createHmac } from "node:crypto";
+import { replaceIps } from "./ip-mask.ts";
 
 export const SHOW_EMAILS_FLAG = "show-emails";
 
@@ -47,6 +48,11 @@ export function maskEmailsForPublic(text: string): string {
   return String(text).replace(EMAIL_ANYWHERE_RE, (m) => maskEmailForIssue(m.replace(/%40/g, "@")));
 }
 
+/** Pure: barreira do texto público (issue de alarme): e-mail (#16358) e IP (#16482). */
+export function maskPersonalForPublic(text: string): string {
+  return replaceIps(maskEmailsForPublic(text), () => "[ip]");
+}
+
 /** Pure: troca todo endereço por `<email>`. */
 export function redactEmails(text: string): string {
   return String(text).replace(EMAIL_ANYWHERE_RE, "<email>");
@@ -69,12 +75,17 @@ export function privateHmac(scope: string, value: string, env: NodeJS.ProcessEnv
   return createHmac("sha256", secret).update(`${scope}\n${value}`).digest("hex");
 }
 
-/** Chave de achado segura para marcador/busca/comentário: cada endereço vira
- *  um token HMAC estável; sem o segredo, a máscara pública (dedup mais
- *  grosseiro, nunca o endereço). Sem endereço, devolve a chave intacta. */
+/** Chave de achado segura para marcador/busca/comentário: cada endereço
+ *  (e-mail ou IP) vira um token HMAC estável; sem o segredo, a máscara pública
+ *  (dedup mais grosseiro, nunca o endereço). Sem endereço, devolve a chave
+ *  intacta. */
 export function publicAlarmFingerprint(fingerprint: string, env: NodeJS.ProcessEnv = process.env): string {
-  return String(fingerprint).replace(EMAIL_ANYWHERE_RE, (m) => {
+  const semEmail = String(fingerprint).replace(EMAIL_ANYWHERE_RE, (m) => {
     const token = privateHmac("alarm-fingerprint", m.toLowerCase(), env);
     return token ? `email-${token.slice(0, 16)}` : maskEmailForIssue(m);
+  });
+  return replaceIps(semEmail, (ip) => {
+    const token = privateHmac("alarm-fingerprint", ip.toLowerCase(), env);
+    return token ? `ip-${token.slice(0, 16)}` : "[ip]";
   });
 }

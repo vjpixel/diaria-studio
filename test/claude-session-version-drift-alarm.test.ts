@@ -142,6 +142,24 @@ describe("claudeSessionDriftFindingKey / idempotência (#6927)", () => {
   });
 });
 
+describe("#16482: o alarme publica só PID, versão e executável", () => {
+  it("assunto, corpo e fingerprint não contêm linha de comando nem caminho", () => {
+    const session = {
+      pid: 4321,
+      comm: "claude",
+      cmd: "claude --remote-control --append-system-prompt texto-ficticio-privado",
+      ageSeconds: 100 * 3600,
+    };
+    const e = evaluateSessionDrift(session, "/home/fulano/.local/share/claude/versions/2.1.196 (deleted)", 24);
+    const { subject, body } = buildClaudeSessionDriftAlarmEmail([e], 24, new Date("2026-09-01T12:00:00Z"));
+    const publico = `${subject}\n${body}\n${claudeSessionDriftFindingKey([e])}`;
+    for (const valor of ["texto-ficticio-privado", "--append", "fulano", "/home/"]) assert.ok(!publico.includes(valor), valor);
+    assert.match(body, /pid 4321/);
+    assert.match(body, /executável: claude\n/);
+    assert.match(body, /versão: 2\.1\.196\n/);
+  });
+});
+
 describe("buildClaudeSessionDriftAlarmEmail (#6927)", () => {
   it("assunto cita drift quando há pelo menos 1 drift confirmado", () => {
     const { subject, body } = buildClaudeSessionDriftAlarmEmail([evalFixture()], 24, new Date("2026-09-01T12:00:00Z"));
@@ -235,6 +253,7 @@ describe("listLongLivedClaudeProcesses (#6927) — I/O", () => {
       pid: 3504141,
       ageSeconds: 136800,
       cmd: "/usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe --model sonnet --remote-control",
+      comm: "claude.exe",
     }]);
   });
 

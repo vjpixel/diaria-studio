@@ -32,6 +32,8 @@
 // `group` que aponta pra um id de `NAV_GROUPS`. Nenhum `href`/`id` mudou
 // (bookmarks e deep-links continuam válidos) — só apresentação e ordem.
 
+import { escapeHtml } from "./html-escape.js";
+
 /** Grupos visuais do menu, na ordem em que aparecem. */
 export const NAV_GROUPS = [
   { id: "edicao", label: "📰 Edição" },
@@ -123,14 +125,6 @@ export function resolveActiveNavId(pageId) {
  * Pura, testável direto. */
 export function resolveRevisaoHref(currentEdition) {
   return currentEdition ? `/revisao/${currentEdition}` : null;
-}
-
-function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 function renderNavItem(item, activeId, revisaoHref) {

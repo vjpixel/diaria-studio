@@ -147,7 +147,7 @@ export function listLongLivedClaudeProcesses(ops: SessionDiscoveryOps = defaultO
     const pid = Number(pidStr);
     const ageSeconds = Number(etimesStr);
     if (!Number.isFinite(pid) || !Number.isFinite(ageSeconds)) continue;
-    sessions.push({ pid, cmd, ageSeconds });
+    sessions.push({ pid, cmd, comm, ageSeconds });
   }
   return sessions;
 }
