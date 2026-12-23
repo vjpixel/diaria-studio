@@ -80,7 +80,7 @@ export const DEFAULT_SENSITIVE_CONFIG_KEYS: readonly string[] = [
 ];
 
 export const SENSITIVE_KEY_SUFFIXES: readonly string[] = [
-  "token", "secret", "key", "password", "passphrase", "passwd", "credentials",
+  "token", "secret", "key", "password", "passphrase", "passwd", "credentials", "credential",
 ];
 
 /** Sanitiza `motivo` pra um trecho de nome de arquivo seguro — minúsculas,
@@ -199,8 +199,18 @@ const REDACTED = "<redacted>";
 /** Cabeçalhos cujo valor é credencial. */
 const HEADER_KEYS = ["authorization", "proxy_authorization", "cookie", "set_cookie"];
 
-/** `scalar`: o valor é sempre segredo; `collection` (plural): contagem fica legível. */
-type KeyKind = "scalar" | "collection" | null;
+/** Nomes curtos, que também abrem seção ou nomeiam um modo (`auth: oauth`). */
+const WEAK_KEY = /(?:^|_)(?:pass|pwd|auth)$/;
+const AUTH_MODE = /^(none|off|on|basic|bearer|oauth2?|api[_-]?key|token|auto|jwt|sso|default|required|optional|disabled|enabled)$/i;
+
+/** Sufixo de ambiente ou versão, ignorado no nome (`api_key_prod`, `token_v2`). */
+const VARIANT_SUFFIX = /(?:_(?:prod|production|dev|staging|stage|test|live|old|new|backup|bak|v?\d+))+$/;
+
+/**
+ * `scalar`: o valor é sempre segredo; `collection` (plural): contagem fica
+ * legível; `weak`: só o valor solto é segredo, coleção é percorrida.
+ */
+type KeyKind = "scalar" | "collection" | "weak" | null;
 
 /** `API key`, `api-key` e `password_hash` casam como `api_key` e `password`. */
 function normalizeKey(key: string): string {
@@ -210,8 +220,9 @@ function normalizeKey(key: string): string {
 function makeKeyClassifier(sensitiveKeys: readonly string[]) {
   const exact = new Set([...sensitiveKeys, ...HEADER_KEYS].map(normalizeKey));
   return (key: string): KeyKind => {
-    const name = normalizeKey(key);
+    const name = normalizeKey(key).replace(VARIANT_SUFFIX, "");
     if (exact.has(name) || SENSITIVE_KEY_SUFFIXES.some((s) => name.endsWith(s))) return "scalar";
+    if (WEAK_KEY.test(name)) return "weak";
     return SENSITIVE_KEY_SUFFIXES.some((s) => name.endsWith(`${s}s`)) ? "collection" : null;
   };
 }
@@ -221,6 +232,7 @@ type Classify = ReturnType<typeof makeKeyClassifier>;
 /** Vazio e booleano não são segredo; sob plural, nem número (`max_tokens: 100`). */
 function isSecretScalar(kind: KeyKind, value: unknown): boolean {
   if (kind === null || value === null || value === undefined || value === "" || typeof value === "boolean") return false;
+  if (kind === "weak") return !AUTH_MODE.test(String(value));
   return !(kind === "collection" && /^\d+$/.test(String(value)));
 }
 
@@ -244,7 +256,9 @@ function redactColonPairs(text: string, classify: Classify, matched: Set<string>
     .replace(
       /^([ \t]*(?:#[ \t]*)?(?:-[ \t]+)?)(["']?)([A-Za-z_][\w.-]*)\2([ \t]*:)(?=[ \t"']|$)([ \t]*)(.*)$/gm,
       (all: string, lead: string, q: string, name: string, colon: string, gap: string, value: string, offset: number) => {
-        if (classify(name) === null) return all;
+        const kind = classify(name);
+        if (kind === null) return all;
+        if (kind === "weak" && (!value.trim() || /^[[{]/.test(value))) return all;
         if (/^[|>][+-]?\d*[ \t]*$/.test(value) || /^[[{](?![{\]}])/.test(value)) throw unsafe("valor sensível em várias partes dentro de texto");
         if (!value.trim()) {
           const next = text.slice(offset + all.length).match(/^\n([ \t]*)(\S.*)/);
@@ -260,10 +274,39 @@ function redactColonPairs(text: string, classify: Classify, matched: Set<string>
       /([{,][ \t]*)(["']?)([A-Za-z_][\w.-]*)\2([ \t]*:[ \t]*)("(?:\\.|[^"\\\n])*"|'[^'\n]*'|[^\s,{}[\]"']+|[[{])/g,
       (all: string, lead: string, q: string, name: string, colon: string, value: string) => {
         if (classify(name) === null) return all;
-        if (value === "[" || value === "{") throw unsafe("coleção sensível dentro de texto");
+        if (value === "[" || value === "{") {
+          if (classify(name) === "weak") return all;
+          throw unsafe("coleção sensível dentro de texto");
+        }
         return redactValue(name, value) ? `${lead}${q}${name}${q}${colon}"${REDACTED}"` : all;
       },
+    )
+    // No meio da frase (`use api_key: …`), só valor com cara de segredo.
+    .replace(
+      /(?<![\w./-])([A-Za-z_][\w.-]*)(:[ \t]*)(["'`]?)([^\s,;(){}[\]<>"'`]+)/g,
+      (all: string, name: string, colon: string, q: string, value: string) =>
+        looksSecret(value) && redactValue(name, value) ? `${name}${colon}${q}${REDACTED}` : all,
     );
+}
+
+/** Seis caracteres ou mais, com dígito, caixa alternada ou símbolo; `$VAR` e `NOME_DE_VAR` são referência. */
+const looksSecret = (value: string): boolean =>
+  value.length >= 6 && !value.startsWith("$") && !/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+\.?$/.test(value) &&
+  /\d|[a-z][A-Z]|[+=!@#%^&*]/.test(value);
+
+/** Par nome/valor num objeto JSON ou YAML solto no meio de um texto. */
+function redactInlinePairs(text: string, classify: Classify, matched: Set<string>): string {
+  return text.replace(/\{[^{}]*\}/g, (all) => {
+    let data: unknown;
+    try {
+      data = parse(all, { logLevel: "error" });
+    } catch {
+      return all;
+    }
+    if (data === null || typeof data !== "object" || !pairKind(Object.entries(data), classify)) return all;
+    const redacted = JSON.stringify(redactData(data, classify, matched));
+    return redacted === JSON.stringify(data) ? all : redacted;
+  });
 }
 
 /** Credencial dentro de um texto: `NOME=valor`, `--flag valor`, cabeçalho, URL, prefixo conhecido. */
@@ -276,7 +319,8 @@ function redactString(text: string, classify: Classify, matched: Set<string>): s
   const rules = text
     .replace(/^([ \t]*(?:#[ \t]*)?(?:export[ \t]+)?)([A-Za-z_][\w.-]*)([ \t]*=[ \t]*)(.+)$/gm, assignment)
     .replace(/()([A-Za-z_][\w.-]*)(=)("[^"\n]*"|'[^'\n]*'|[^\s"';&]+)/g, assignment)
-    .replace(/((?<![\w-])--?)([A-Za-z][\w-]*)([ \t]+)("[^"\n]*"|'[^'\n]*'|[^\s"';&|<>-][^\s"';&|<>]*)/g, assignment)
+    // Valor pode começar com hífen; só outra flag bem formada (ou `--`) fica de fora.
+    .replace(/((?<![\w-])--?)([A-Za-z][\w-]*)([ \t]+)("[^"\n]*"|'[^'\n]*'|(?!(?:--(?:[a-z][a-z0-9-]*)?|-[A-Za-z])(?:[=\s"';&|<>]|$))[^\s"';&|<>]+)/gm, assignment)
     .replace(
       /\b((?:proxy-)?authorization|(?:set-)?cookie|(?:x-[\w-]*?)?api-key|x-[\w-]*?(?:token|secret|key|auth))([ \t]*:[ \t]*)(?!["']?<redacted>)[^\n"']+/gi,
       (_, name, sep) => {
@@ -291,8 +335,13 @@ function redactString(text: string, classify: Classify, matched: Set<string>): s
     .replace(/(:\/\/[^/\s:@]*:)(?!<redacted>)[^/\s@]+@/g, (_, lead) => {
       matched.add("url");
       return `${lead}${REDACTED}@`;
+    })
+    // Só o usuário costuma ser um token; `git@` e os esquemas de SSH ficam.
+    .replace(/(?<![\w+.-])(?!(?:ssh|sftp|git\+ssh):)([a-z][\w+.-]*:\/\/)(?!git@|<redacted>)[^/\s:@?#"']+@/gi, (_, lead) => {
+      matched.add("url");
+      return `${lead}${REDACTED}@`;
     });
-  const out = redactColonPairs(rules, classify, matched);
+  const out = redactColonPairs(redactInlinePairs(rules, classify, matched), classify, matched);
   for (const provider of findSecrets(out)) matched.add(provider);
   const redacted = redactSecrets(out);
   assertNoStructuredSecret(redacted, classify);
@@ -317,7 +366,7 @@ function assertNoStructuredSecret(text: string, classify: Classify): void {
 }
 
 /** Chaves que dão o NOME de um par `{ name: X_TOKEN, value: … }`, e as do valor. */
-const PAIR_NAME_KEYS = ["name", "key", "env", "var", "variable"];
+const PAIR_NAME_KEYS = ["name", "key", "env", "var", "variable", "id"];
 const PAIR_VALUE_KEYS = ["value", "val"];
 
 /** Tipo de segredo do par nome/valor, pelo conteúdo da chave de nome. */
@@ -336,7 +385,7 @@ function flagKind(item: unknown, classify: Classify): KeyKind {
   return flag ? classify(flag[1]) : null;
 }
 
-const isFlag = (item: unknown): boolean => typeof item === "string" && item.startsWith("-");
+const isFlag = (item: unknown): boolean => typeof item === "string" && /^-(?:-(?:[a-z][a-z0-9-]*(?:=.*)?)?|[A-Za-z])$/.test(item);
 
 /** Redige um valor já parseado (JSON, ou YAML dentro de texto). */
 function redactData(value: unknown, classify: Classify, matched: Set<string>): unknown {
@@ -358,7 +407,9 @@ function redactData(value: unknown, classify: Classify, matched: Set<string>): u
     entries.map(([key, v]) => {
       const kind = classify(key) ?? (PAIR_VALUE_KEYS.includes(key.toLowerCase()) ? named : null);
       const secret =
-        v !== null && typeof v === "object" ? kind !== null && Object.keys(v).length > 0 : isSecretScalar(kind, v);
+        v !== null && typeof v === "object"
+          ? kind !== null && kind !== "weak" && Object.keys(v).length > 0
+          : isSecretScalar(kind, v);
       if (!secret) return [key, redactData(v, classify, matched)];
       matched.add(key);
       return [key, REDACTED];
@@ -403,7 +454,8 @@ function redactYamlDocument(doc: Document, classify: Classify, matched: Set<stri
   };
   const isSecretNode = (kind: KeyKind, node: unknown): boolean =>
     kind !== null &&
-    (isAlias(node) || (isCollection(node) ? node.items.length > 0 : isScalar(node) && isSecretScalar(kind, node.value)));
+    (isAlias(node) ||
+      (isCollection(node) ? kind !== "weak" && node.items.length > 0 : isScalar(node) && isSecretScalar(kind, node.value)));
   const replace = (node: unknown): Scalar => {
     redactAliasTargets(node);
     const replacement = new Scalar(REDACTED);

@@ -115,6 +115,8 @@ describe("alcance do bônus de fonte primária (#16229)", () => {
   it("#16355: post oficial nos mesmos domínios segue valendo", () => {
     check([
       "https://www.apple.com/br/newsroom/2026/12/um-anuncio-de-exemplo/",
+      "https://www.apple.com/chde/newsroom/2026/12/um-anuncio-de-exemplo/",
+      "https://www.apple.com/befr/newsroom/2026/12/um-anuncio-de-exemplo/",
       "https://nvidianews.nvidia.com/news/nvidia-announces-a-new-platform",
       "https://openai.com/index/ai-and-earnings-of-workers/",
       "https://n8n.io/blog/um-post-de-exemplo/",

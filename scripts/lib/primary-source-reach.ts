@@ -83,7 +83,8 @@ export function looksLikeOfficialPost(url: string): boolean {
   if (/^(@|%40)/.test(segments[0])) return false;
   if (host === "n8n.io" && segments[0] === "workflows") return false;
   // No site principal da Apple, só a sala de imprensa publica post; o resto é produto.
-  if (host === "apple.com" && segments[0] !== "newsroom") return false;
+  // `newsroom` pode vir depois de um prefixo de região (`/chde/newsroom/…`).
+  if (host === "apple.com" && !segments.slice(0, 2).some((s, i) => s === "newsroom" && segments.length > i + 1)) return false;
   // História de cliente é post, mesmo sob a seção comercial.
   if (segments[0] === "business" && segments[1] === "customer-stories") return segments.length > 2;
   if (FIXED_SECTIONS.has(segments[0])) return false;

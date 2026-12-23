@@ -9,6 +9,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   addPreReviewFailure,
+  consumeReReviewAttempt,
+  evaluateStaleReviewHealth,
   MAX_PRE_REVIEW_FAILURES,
   reReviewBlockedReason,
 } from "../scripts/lib/continuo-review-staleness.ts";
@@ -26,6 +28,26 @@ describe("teto de falhas de leitura (#16548)", () => {
     state = addPreReviewFailure(state, 7, "abc");
     assert.match(reReviewBlockedReason(state, 7, "abc") ?? "", /falhas de leitura/);
     assert.equal(reReviewBlockedReason(state, 7, "outro"), null);
+  });
+
+  it("leitura que falha vira leitura-falha no detector, não merger-nao-tenta", () => {
+    const probe = { pr: 7, headRefName: "x", currentHeadSha: "b".repeat(40), reviewedHeadSha: "a".repeat(40) };
+    const now = "2026-12-23T20:00:00Z";
+    const kinds = (failures: number, headCommittedAt: string) => {
+      let state = {};
+      for (let i = 0; i < failures; i++) state = addPreReviewFailure(state, 7, probe.currentHeadSha);
+      return evaluateStaleReviewHealth([{ ...probe, headCommittedAt }], state, now).map((f) => f.kind);
+    };
+    assert.deepEqual(kinds(1, "2026-12-23T10:00:00Z"), ["leitura-falha"]);
+    assert.deepEqual(kinds(MAX_PRE_REVIEW_FAILURES, "2026-12-23T19:00:00Z"), ["leitura-falha"]);
+    assert.deepEqual(kinds(1, "2026-12-23T19:00:00Z"), []);
+    assert.deepEqual(kinds(0, "2026-12-23T10:00:00Z"), ["merger-nao-tenta"]);
+  });
+
+  it("gravar a tentativa zera as falhas de leitura do SHA", () => {
+    let state = addPreReviewFailure(addPreReviewFailure({}, 7, "abc"), 7, "outro");
+    state = consumeReReviewAttempt(state, 7, "abc").next;
+    assert.deepEqual(state, { "7@abc": 1, "7@outro#leitura": 1 });
   });
 
   it("CLI: --peek não consome, --record grava e o teto encerra o re-review", { skip: FAKE_GH_SKIP_WIN32 }, () => {

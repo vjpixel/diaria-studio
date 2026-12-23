@@ -31,8 +31,10 @@ export function neutralizeMentions(text) {
 // Marcadores de citação e de lista antes de uma cerca na mesma linha.
 const CONTAINER = /^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]))[ \t]{0,4})+/;
 const FENCE = /^( *)(`{3,}|~{3,})(.*)/;
-// Leituras simultâneas do mesmo texto; acima disso, tudo vira prosa.
+// Leituras simultâneas do mesmo texto, e contêineres aninhados; acima disso,
+// tudo vira prosa.
 const MAX_READINGS = 16;
+const MAX_DEPTH = 32;
 
 /**
  * Contêineres de um prefixo (citação, ou item de lista com a largura exigida) e
@@ -75,6 +77,7 @@ function insideContainers(line, containers) {
  * quando o markdown não deixa claro em que contêiner a linha está.
  */
 function stepLine(reading, line) {
+  if (reading.deep) return [{ reading, code: false }];
   const { fence } = reading;
   if (fence) {
     const rest = insideContainers(line, fence.containers);
@@ -101,6 +104,24 @@ function stepLine(reading, line) {
   return openFence(reading, line, prefix, indent, empty);
 }
 
+/** Colunas de conteúdo dos itens de lista abertos, do mais externo ao mais interno. */
+function openItems(reading, prefix, indent, empty, list) {
+  if (!list) return [];
+  let items = reading.items;
+  const quoteAt = prefix.indexOf(">");
+  const markers = [...(quoteAt < 0 ? prefix : prefix.slice(0, quoteAt)).matchAll(/[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]{0,4}/g)];
+  if (markers.length) {
+    // Marcador no recuo `indent` fecha os itens cujo conteúdo começa depois dele.
+    items = items.filter((column) => column <= indent);
+    let width = 0;
+    for (const [part] of markers.slice(0, MAX_DEPTH)) items = [...items, (width += part.length)];
+    return items.slice(-MAX_DEPTH);
+  }
+  // Dedentado depois de linha vazia, ou início de outro bloco: o item acabou.
+  const ends = !empty && (reading.blank || !reading.para || quoteAt >= 0);
+  return ends ? items.filter((column) => column <= indent) : items;
+}
+
 /** Linha fora de cerca, lida com o `prefix` dado como marcadores de contêiner. */
 function openFence(reading, line, prefix, indent, empty) {
   let { list } = reading;
@@ -110,7 +131,8 @@ function openFence(reading, line, prefix, indent, empty) {
   if (marker) list = list ? Math.min(list, marker.length) : marker.length;
   else if (!empty && reading.blank && indent < list) list = 0;
   const ordered = prefix.match(/^( *)\d{1,9}[.)]/);
-  const next = { fence: null, list, blank: empty, para: !empty, ordered: ordered ? ordered[1].length : null };
+  const items = openItems(reading, prefix, indent, empty, list);
+  const next = { fence: null, list, items, blank: empty, para: !empty, ordered: ordered ? ordered[1].length : null };
   const mark = line.slice(prefix.length).match(FENCE);
   const opens = mark && mark[1].length <= (prefix || mark[1].length < list ? 3 : list + 3)
     && !(mark[2][0] === "`" && mark[3].includes("`"));
@@ -119,6 +141,7 @@ function openFence(reading, line, prefix, indent, empty) {
   let options;
   if (prefix) {
     const { containers, extra } = containersOf(prefix);
+    if (containers.length >= MAX_DEPTH) return [{ reading: { ...next, deep: true }, code: false }];
     // Recuo além dos marcadores pode ser um item de lista aberto antes.
     const inner = extra + column;
     options = quote && inner ? [containers, [...containers, inner]] : [containers];
@@ -131,7 +154,8 @@ function openFence(reading, line, prefix, indent, empty) {
     options = [[]];
   }
   // Só o item de lista torna cerca um recuo de 4+; sem ele, é código indentado.
-  const plain = !prefix && column > 3 ? [{ reading: next, code: false }] : [];
+  // Coluna igual à do conteúdo de um item aberto não deixa essa dúvida.
+  const plain = !prefix && column > 3 && !items.includes(column) ? [{ reading: next, code: false }] : [];
   return [...options.map((containers) => ({ reading: { ...next, fence: { mark: mark[2], containers } }, code: true })), ...plain];
 }
 
@@ -145,11 +169,12 @@ function openFence(reading, line, prefix, indent, empty) {
 function scanFences(text) {
   let out = "";
   let prose = "";
-  let readings = [{ fence: null, list: 0, blank: false, para: false, ordered: null }];
+  let readings = [{ fence: null, list: 0, items: [], blank: false, para: false, ordered: null }];
   let lost = false;
   for (const line of text.split(/(?<=\n)/)) {
     const steps = readings.flatMap((reading) => stepLine(reading, line));
     readings = [...new Map(steps.map((s) => [JSON.stringify(s.reading), s.reading])).values()];
+    lost ||= readings.some((reading) => reading.deep);
     if (readings.length > MAX_READINGS) {
       lost = true;
       readings = readings.slice(0, MAX_READINGS);
@@ -159,7 +184,7 @@ function scanFences(text) {
     if (code) {
       out += quoteMentions(prose) + line;
       prose = "";
-    } else if (disputed || /^ {4,}```/.test(line)) {
+    } else if (lost || disputed || /^ {4,}```/.test(line)) {
       // Sozinha, para as crases dela não formarem par com as de outra linha.
       out += quoteMentions(prose) + quoteMentions(line);
       prose = "";
