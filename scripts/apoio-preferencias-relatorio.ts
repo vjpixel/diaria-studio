@@ -32,7 +32,7 @@ export function formatOptOutReport(report: {
   const lines = [`Preferências gravadas: ${report.total}`, "", "E-mail | deixaram de receber"];
   for (const k of APOIO_EMAIL_KINDS) lines.push(`${APOIO_EMAIL_KIND_INFO[k].label} | ${report.porEmail[k]}`);
   if (report.invalid.length > 0) {
-    lines.push("", `Registros ilegíveis (ignorados): ${report.invalid.length}`);
+    lines.push("", `Registros ilegíveis (com valor gravado, contam como opt-out nos syncs; conferir): ${report.invalid.length}`);
   }
   return lines.join("\n");
 }

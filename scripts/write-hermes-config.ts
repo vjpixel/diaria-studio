@@ -268,7 +268,7 @@ function main(): void {
   // e só RODA a checagem de fabricação quando `detectsModelPromotionToLocal`
   // já confirma que esta escrita muda `model.default` pro modelo local —
   // ver `scripts/lib/continuo-model-promotion-guard.ts` pro racional
-  // completo (por que fail-open em indeterminate/error, escopo do guard).
+  // completo (indeterminate passa, error recusa; escopo do guard).
   if (base === "config.yaml" && !hasFlag(argv, "force-model-promotion")) {
     const fabricationCmd =
       process.env.CONTINUO_MODEL_PROMOTION_FABRICATION_CMD ??

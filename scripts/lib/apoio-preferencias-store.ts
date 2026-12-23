@@ -14,6 +14,9 @@
  * existe para evitar. Por isso `loadSyncOptOut` lança, e o CLI sai com
  * erro sem tocar no Kit. Com o piloto desligado o store nem é lido, e os
  * syncs seguem como antes.
+ *
+ * Um registro lido mas ILEGÍVEL (#16428) não derruba o sync: conta como
+ * opt-out de todos os e-mails daquele hash até alguém conferir a chave.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -71,34 +74,39 @@ export interface PrefStoreSnapshot {
   /** hash do e-mail → registro válido. */
   records: Map<string, ApoioPrefRecord>;
   /** Chaves cujo valor não é um registro válido (ou sumiu entre o list e o
-   *  get). Não derrubam a leitura, mas o caller avisa: cada uma é alguém
-   *  cuja escolha não está sendo respeitada. */
+   *  get). Não derrubam a leitura, mas o caller avisa: alguém precisa
+   *  conferir cada uma. */
   invalid: string[];
+  /** #16428: hashes com valor presente e ilegível; contam como opt-out. */
+  unreadable: Set<string>;
 }
 
 /** I/O: lê todas as escolhas gravadas. */
 export async function readPrefStore(deps: PrefStoreDeps): Promise<PrefStoreSnapshot> {
   const records = new Map<string, ApoioPrefRecord>();
   const invalid: string[] = [];
+  const unreadable = new Set<string>();
   for (const key of await deps.listKeys(APOIO_PREF_RECORD_PREFIX)) {
     const hash = hashFromPrefRecordKey(key);
     if (!hash) {
       invalid.push(key);
       continue;
     }
-    const record = parsePrefRecord(await deps.getText(key));
+    const raw = await deps.getText(key); // erro de leitura lança
+    const record = parsePrefRecord(raw);
     if (!record) {
       invalid.push(key);
+      if (raw !== null) unreadable.add(hash); // null = chave apagada: sem escolha
       continue;
     }
     records.set(hash, record);
   }
-  return { records, invalid };
+  return { records, invalid, unreadable };
 }
 
-/** Pure: hashes com opt-out para um e-mail. */
+/** Pure: hashes com opt-out para um e-mail (registro ilegível conta, #16428). */
 export function optOutHashesFor(snapshot: PrefStoreSnapshot, kind: ApoioEmailKind): Set<string> {
-  const out = new Set<string>();
+  const out = new Set<string>(snapshot.unreadable);
   for (const [hash, r] of snapshot.records) if (r.optouts.includes(kind)) out.add(hash);
   return out;
 }
@@ -135,7 +143,8 @@ export async function loadSyncOptOut(
   }
   if (snapshot.invalid.length > 0) {
     log(
-      `AVISO: ${snapshot.invalid.length} registro(s) de preferência ilegível(is), ignorado(s): ` +
+      `AVISO: ${snapshot.invalid.length} registro(s) de preferência ilegível(is). Quem tem valor gravado e ` +
+        `ilegível (${snapshot.unreadable.size}) conta como opt-out até alguém conferir; corrija ou apague no KV: ` +
         snapshot.invalid.join(", "),
     );
   }

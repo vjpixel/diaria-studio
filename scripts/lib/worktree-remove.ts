@@ -232,41 +232,57 @@ export function removeWorktreeDirSafely(dirPath: string): RemoveWorktreeDirResul
   return { removedLinks, errors, dirRemoved: !existsSync(dirPath) };
 }
 
-/**
- * `true` quando `dirPath` "parece uma casca de worktree removido" (#8209):
- * sem `.git` (arquivo OU diretório — um worktree de verdade tem um arquivo
- * `.git` apontando pra `main/.git/worktrees/{nome}`; o checkout principal
- * tem um diretório `.git`), e todo conteúdo não-link é só diretório (nunca
- * um arquivo real) — ou seja, o único conteúdo restante são as junctions/
- * symlinks + diretórios vazios que sobraram do bootstrap. Um diretório com
- * qualquer arquivo real (ex: o caso `review-fix-6048` citado na issue, cópia
- * do repo sem git) NUNCA é husk — só REPORTA, nunca apaga.
- */
-export function isHuskDirectory(dirPath: string): boolean {
-  if (!existsSync(dirPath)) return false;
-  if (existsSync(join(dirPath, ".git"))) return false;
+/** #16428: profundidade além da qual a varredura não garante que a pasta está vazia. */
+const HUSK_MAX_DEPTH = 8;
 
+export type HuskClassification = { kind: "husk" } | { kind: "not-husk" } | { kind: "unverifiable"; reason: string };
+
+/**
+ * Classifica `dirPath` como casca de worktree removido (#8209): sem `.git`
+ * (arquivo OU diretório — um worktree de verdade tem um arquivo `.git`
+ * apontando pra `main/.git/worktrees/{nome}`; o checkout principal tem um
+ * diretório `.git`), e todo conteúdo não-link é só diretório. Qualquer
+ * arquivo real (ex: o caso `review-fix-6048`, cópia do repo sem git) dá
+ * `not-husk`. Sem arquivo visto, mas com pasta ilegível ou funda demais
+ * (#16428), dá `unverifiable`: não se sabe se está vazia, então fica.
+ */
+export function classifyHuskDirectory(
+  dirPath: string,
+  readDir: (dir: string) => Dirent[] = (dir) => readdirSync(dir, { withFileTypes: true }),
+): HuskClassification {
+  if (!existsSync(dirPath)) return { kind: "not-husk" };
+  if (existsSync(join(dirPath, ".git"))) return { kind: "not-husk" };
+
+  let blind: string | undefined;
+  /** `true` = achou arquivo real. */
   function walk(dir: string, depth: number): boolean {
-    if (depth > 8) return true; // bounded — nunca deveria chegar aqui numa casca real
+    if (depth > HUSK_MAX_DEPTH) {
+      blind ??= `mais de ${HUSK_MAX_DEPTH} níveis em ${dir}`;
+      return false;
+    }
     let entries: Dirent[];
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return true;
+      entries = readDir(dir);
+    } catch (e) {
+      blind ??= `não consegui ler ${dir} (${(e as Error).message})`;
+      return false;
     }
     for (const entry of entries) {
       const full = join(dir, entry.name);
       if (isSymlinkOrJunction(full)) continue; // link é esperado numa casca
-      if (entry.isDirectory()) {
-        if (!walk(full, depth + 1)) return false;
-        continue;
-      }
-      return false; // arquivo real (não-link, não-diretório) — NÃO é casca
+      if (!entry.isDirectory()) return true; // arquivo real — NÃO é casca
+      if (walk(full, depth + 1)) return true;
     }
-    return true;
+    return false;
   }
 
-  return walk(dirPath, 0);
+  if (walk(dirPath, 0)) return { kind: "not-husk" };
+  return blind ? { kind: "unverifiable", reason: blind } : { kind: "husk" };
+}
+
+/** `true` só quando dá para afirmar que `dirPath` é uma casca (ver `classifyHuskDirectory`). */
+export function isHuskDirectory(dirPath: string): boolean {
+  return classifyHuskDirectory(dirPath).kind === "husk";
 }
 
 /**
@@ -274,10 +290,14 @@ export function isHuskDirectory(dirPath: string): boolean {
  * `.git`, conteúdo só diretórios/links — EXCLUINDO qualquer caminho em
  * `excludePaths` (tipicamente os worktrees ainda registrados em
  * `git worktree list`, pra nunca tratar um worktree VIVO como casca por um
- * `.git` momentaneamente ilegível). Fail-soft: diretório ilegível é
- * ignorado, nunca lança.
+ * `.git` momentaneamente ilegível). Fail-soft, nunca lança. Pasta que não dá
+ * para verificar (#16428) fica fora da lista e é relatada em `report`.
  */
-export function findWorktreeHusks(baseDir: string, excludePaths: ReadonlySet<string> = new Set()): string[] {
+export function findWorktreeHusks(
+  baseDir: string,
+  excludePaths: ReadonlySet<string> = new Set(),
+  report: (message: string) => void = (m) => console.warn(m),
+): string[] {
   let entries: Dirent[];
   try {
     entries = readdirSync(baseDir, { withFileTypes: true });
@@ -291,7 +311,11 @@ export function findWorktreeHusks(baseDir: string, excludePaths: ReadonlySet<str
     const full = join(baseDir, entry.name);
     // #14335: `git worktree list` dá `C:/...` e o `join` dá `C:\...` — comparar normalizado.
     if (isExcludedPath(full, excluded)) continue;
-    if (isHuskDirectory(full)) husks.push(full);
+    const verdict = classifyHuskDirectory(full);
+    if (verdict.kind === "husk") husks.push(full);
+    else if (verdict.kind === "unverifiable") {
+      report(`[worktree-remove] pasta PRESERVADA (#16428): ${full} — ${verdict.reason}. Confira e apague à mão se for o caso.`);
+    }
   }
   return husks;
 }
@@ -349,7 +373,8 @@ export function findPartialRemovalOrphans(
     const full = join(baseDir, entry.name);
     if (isExcludedPath(full, excluded)) continue;
     if (existsSync(join(full, ".git"))) continue;
-    if (isHuskDirectory(full)) continue;
+    // Casca ou pasta não verificável (#16428): não é sobra de remoção parcial.
+    if (classifyHuskDirectory(full).kind !== "not-husk") continue;
     const mtime = getMtimeMs(full);
     if (mtime === null || nowMs - mtime < minIdleMs) continue;
     orphans.push(full);

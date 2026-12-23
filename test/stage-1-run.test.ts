@@ -1557,6 +1557,20 @@ describe("runStage1 --phase post-gate", () => {
     });
   });
 
+  it("#16428: 2º arquivamento no mesmo dia ganha sufixo, nunca sobrescreve", async () => {
+    return withTmpRoot("stage-1-run-p5-archive-", async (root, editionDir) => {
+      nodeMkdirSync(resolve(root, "data", "inbox-archive"), { recursive: true });
+      writeFileSync(resolve(root, "data", "inbox-archive", "2026-04-23.md"), "primeiro", "utf8");
+      writeFileSync(resolve(root, "data", "inbox.md"), "segundo", "utf8");
+      const { exec } = makeFakeExec(happyHandlers());
+      const deps = { ...baseDeps(), ...tmpDeps(root, editionDir, { exec, now: () => new Date("2026-04-23T08:00:00Z") }) } as Stage1RunDeps;
+      const result = await runStage1(["--phase", "post-gate", "--edition", "260423", "--auto"], deps);
+      assert.equal(result.code, 0);
+      assert.equal(readFileSync(resolve(root, "data", "inbox-archive", "2026-04-23.md"), "utf8"), "primeiro");
+      assert.equal(readFileSync(resolve(root, "data", "inbox-archive", "2026-04-23-2.md"), "utf8"), "segundo");
+    });
+  });
+
   it("#9595 --auto: MESMO FATO em destaque aprovado sobe pro relatório do Stage 1", async () => {
     return withTmpRoot("stage-1-run-p5-samefact-", (root, editionDir) => {
       const url = "https://www.bra1.com.br/tecnologia/id-702240/deepfakes";
