@@ -24,6 +24,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { parseFromAddress } from "./canonicalize-gmail.ts";
 
 export type ReplyKind = "quero" | "saida" | "suporte" | "ruido" | "ambiguo";
 
@@ -42,6 +43,8 @@ export interface ReplyMessage {
   /** Endereço do remetente, já sem nome (`Fulano <a@b>` → `a@b`). */
   from: string;
   from_name?: string;
+  /** #16426: header `From` ambíguo — nunca decide ação automática. */
+  from_untrusted?: boolean;
   subject: string;
   /** ISO 8601. */
   date: string;
@@ -263,7 +266,17 @@ export function unwrapSoftLineBreaks(text: string): string {
     .join("\n\n");
 }
 
+/**
+ * #16426: remetente não confiável nunca é descartado nem age sozinho: sai como
+ * `ambiguo` (revisão humana), preservando o pedido de exclusão de dados.
+ */
 export function classifyReply(msg: ReplyMessage): ReplyClassification {
+  const c = classifyByContent(msg);
+  if (!msg.from_untrusted) return c;
+  return { ...c, kind: "ambiguo", reason: `remetente não confiável, conferir no Gmail (o texto indica ${c.kind}: ${c.reason})` };
+}
+
+function classifyByContent(msg: ReplyMessage): ReplyClassification {
   const cleaned = stripQuoted(msg.body);
   const norm = unwrapSoftLineBreaks(normalizeText(cleaned).trim());
   const out = (kind: ReplyKind, reason: string, data_deletion = false): ReplyClassification => ({
@@ -550,13 +563,15 @@ function htmlToText(html: string): string {
 }
 
 /** `Fulano <a@b.com>` → { email: "a@b.com", name: "Fulano" }. */
-export function parseFromHeader(value: string): { email: string; name?: string } {
-  const m = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(value);
-  if (m) {
-    const name = m[1].trim();
-    return { email: m[2].trim().toLowerCase(), ...(name ? { name } : {}) };
-  }
-  return { email: value.trim().toLowerCase() };
+export function parseFromHeader(value: string): { email: string; name?: string; untrusted?: true } {
+  const { address, untrusted } = parseFromAddress(value); // #16426: leitor único
+  const open = value.lastIndexOf("<");
+  const name = open > 0 ? value.slice(0, open).trim().replace(/^"+|"+$/g, "").trim() : "";
+  return {
+    email: address.toLowerCase(),
+    ...(name ? { name } : {}),
+    ...(untrusted ? { untrusted: true as const } : {}),
+  };
 }
 
 export function gmailMessageToReply(msg: GmailMessageLike): ReplyMessage {
@@ -572,6 +587,7 @@ export function gmailMessageToReply(msg: GmailMessageLike): ReplyMessage {
     thread_id: msg.threadId,
     from: from.email,
     ...(from.name ? { from_name: from.name } : {}),
+    ...(from.untrusted ? { from_untrusted: true } : {}),
     subject: headers["subject"] ?? "",
     date,
     body,

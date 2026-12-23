@@ -68,6 +68,7 @@
  * (`knownChannels`), sem gerar finding nenhum de `canal_desconhecido`.
  */
 
+import { createHash } from "node:crypto";
 import { resolveGroupKey } from "../cohort-engagement.ts";
 import { computeCtrPct, LEITOR_V1_THRESHOLDS } from "./leitor.ts";
 import type { BeehiivBackupSubscriber } from "./beehiiv-backup-snapshots.ts";
@@ -384,6 +385,20 @@ export function acquisitionAlarmLabels(findings: readonly AcquisitionHealthFindi
   return findings.every((f) => CODE_FIX_FINDING_TYPES.has(f.type)) ? [ALARM_ACTION_LABEL] : [];
 }
 
+const SAFE_CHANNEL_RE = /^[a-z0-9._-]{1,64}$/;
+
+/**
+ * #16420: o nome do canal vem de um cadastro público. Só o formato esperado
+ * vai para o achado (título, corpo e fingerprint do alarme); `referring_site`
+ * em forma de URL vira o host; o resto vira um rótulo com hash.
+ */
+export function safeChannelName(channel: string): string {
+  if (SAFE_CHANNEL_RE.test(channel)) return channel;
+  const host = channel.match(/^https?:\/\/([^/?#]+)/)?.[1];
+  if (host && SAFE_CHANNEL_RE.test(host)) return host;
+  return `canal-invalido-${createHash("sha256").update(channel).digest("hex").slice(0, 8)}`;
+}
+
 export interface DetectAcquisitionHealthResult {
   findings: AcquisitionHealthFinding[];
   /** Findings que TERIAM disparado mas foram suprimidos por divergência de
@@ -513,7 +528,8 @@ export function detectAcquisitionHealthFindings(
     }
   }
 
-  return { findings, suppressedFindings, nextCtrBelowBaseStreak };
+  const safe = (f: AcquisitionHealthFinding) => ({ ...f, channel: safeChannelName(f.channel) });
+  return { findings: findings.map(safe), suppressedFindings: suppressedFindings.map(safe), nextCtrBelowBaseStreak };
 }
 
 /** Fingerprint estável dos findings (tipo+canal, ordenado) — idempotência:

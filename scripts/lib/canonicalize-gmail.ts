@@ -26,15 +26,111 @@
 export const GMAIL_DOMAINS = new Set(["gmail.com", "googlemail.com"]);
 const EMAIL_TOKEN_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 
+export interface ParsedFrom {
+  /** Endereço real (o do ÚLTIMO `<...>` fora de aspas e comentários). Sem
+   * endereço reconhecível, a entrada trimada. */
+  address: string;
+  /** #16426: header ambíguo (mais de um endereço, outro endereço no nome de
+   * exibição, aspas/colchetes sem fechar) — não decidir nada automático por
+   * este remetente. */
+  untrusted: boolean;
+}
+
+/** Comparação de caixa (mesma regra de `canonicalizeGmail`, sem reparsear). */
+function canonicalBare(email: string): string {
+  const e = email.trim().toLowerCase();
+  const at = e.lastIndexOf("@");
+  if (at === -1) return e;
+  const domain = e.slice(at + 1);
+  if (!GMAIL_DOMAINS.has(domain)) return e;
+  return `${e.slice(0, at).replace(/\+.*$/, "").replace(/\./g, "")}@gmail.com`;
+}
+
+/**
+ * #16426: leitor único de endereço de um header `From`. O nome de exibição é
+ * livre e vem antes do endereço, então o que está entre aspas ou parênteses
+ * nunca é lido como endereço.
+ */
+export function parseFromAddress(from: string): ParsedFrom {
+  const input = String(from ?? "");
+  const angles: string[] = [];
+  let display = ""; // tudo fora de `<...>`, inclusive aspas e comentários
+  let unquoted = ""; // só o que está fora de aspas, comentários e `<...>`
+  let angle: string | null = null;
+  let inQuote = false;
+  let depth = 0;
+  for (let i = 0; i < input.length; i++) {
+    const c = input[i];
+    if (angle !== null) {
+      if (c === ">") {
+        angles.push(angle.trim());
+        angle = null;
+        display += " ";
+        unquoted += " ";
+      } else angle += c;
+      continue;
+    }
+    if ((inQuote || depth > 0) && c === "\\") {
+      display += input[++i] ?? "";
+      continue;
+    }
+    if (inQuote) {
+      if (c === '"') inQuote = false;
+      display += c === '"' ? " " : c;
+      continue;
+    }
+    if (depth > 0) {
+      if (c === "(") depth++;
+      else if (c === ")") depth--;
+      display += c === "(" || c === ")" ? " " : c;
+      continue;
+    }
+    if (c === '"') inQuote = true;
+    else if (c === "(") depth = 1;
+    else if (c === "<") {
+      angle = "";
+      continue;
+    } else {
+      display += c;
+      unquoted += c;
+      continue;
+    }
+    display += " ";
+    unquoted += " ";
+  }
+
+  let untrusted = false;
+  if (inQuote || depth > 0 || angle !== null) {
+    untrusted = true;
+    angles.length = 0;
+    for (const m of input.matchAll(/<([^<>]*)>/g)) angles.push(m[1].trim());
+    display = input.replace(/<[^<>]*>/g, " ");
+    unquoted = display;
+  }
+
+  const tokensIn = (text: string) => text.match(new RegExp(EMAIL_TOKEN_RE, "g")) ?? [];
+  if (angles.length > 0) {
+    const address = angles[angles.length - 1];
+    const real = canonicalBare(address);
+    untrusted =
+      untrusted ||
+      angles.length > 1 ||
+      /[\s,;]/.test(address) ||
+      tokensIn(display).some((t) => canonicalBare(t) !== real);
+    return { address, untrusted };
+  }
+  const bare = unquoted.match(EMAIL_TOKEN_RE) ?? input.match(EMAIL_TOKEN_RE);
+  untrusted = untrusted || new Set(tokensIn(input).map(canonicalBare)).size > 1;
+  return { address: (bare ? bare[0] : input).trim(), untrusted };
+}
+
 /**
  * Extrai o e-mail de um header From (`"Nome" <email>` → `email`), ou o 1º token
  * que pareça e-mail numa string solta. Sem match → devolve a entrada trimada.
+ * Quem decide algo automático pelo remetente usa `parseFromAddress`.
  */
 export function extractEmail(from: string): string {
-  const angle = from.match(/<([^>]+)>/);
-  if (angle) return angle[1].trim();
-  const bare = from.match(EMAIL_TOKEN_RE);
-  return (bare ? bare[0] : from).trim();
+  return parseFromAddress(from).address;
 }
 
 /** Forma canônica pra comparação (ver doc do módulo). */
