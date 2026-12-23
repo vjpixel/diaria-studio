@@ -418,63 +418,62 @@ const EXACT = {
     b-mai b-ramp-recente b-tie b0 b1 b2 b3 b4 backfill bad bad-json bad400 bar base bea beehiiv bel bia
     blacklisted blacklisted-ja-enviado blacklisted-nunca-enviado bloqueada bob bom bot botao bounce
     bounced brand-new brand-thread brevo brevo-only brien bruna bruno bug c c-jun c1 c2 caio carla carol
-    casa caudao-sem-created celeji certo ciclo cid clamp clarice clean clicou clube cold colide com-data
+    casa caudao-sem-created certo ciclo cid clamp clarice clean clicou clube cold colide com-data
     committed compartilhado comunidade concurrency confirmada confirmado confirmado-de-outro-jeito
     conselho contato conv convergido corrompido corrupt corrupt-all corrupt-choice corrupt-nick
-    corrupt-score corrupt2 cortado count created-invalido cristina cru custom-seed cut d dan dave dbl
-    dec decaido decay delivered-only dentro desconhecido dez diaria diaria-nosub disputa divergente
-    do-corrupt-month do-corrupt-score do400-score do500-month do500-score doi dois dono dora double dry
-    duas-listas duda dup dup-archive duplo e e2e-seq-4443 e2e-seq-admin-correct-4443
-    e2e-seq-clarice-4443 e2e-seq-concurrent-4443 ed editor edson eiameta ekaterini elig email empresa
-    empty eng engajado engajado-em-sent engajado-mas-unsub engajado-nv engajado-rejeitado equipe equipe1
-    equipe2 er err erro error-do estavel eva ex ex-recente exapoiador existe exit f falha falha-patch
-    falha-put falhou fallback fantasma far fastpath feito fica fila-fria first flip foo fora forgot form
-    form-sem-utm fraco fresh frio frio-rejeitado frio1 frio2 fulana fulana+news fulano fumaca g ghost
-    gold gone good guard guard4169 h hi hugo-apoia hugo-kit i igual in inativo inbrevo inc inconclusivo
-    inelegivel integration intruso iso-old iso-recent j ja ja-enviado ja-enviado-defasado ja-escolhido
-    ja-feito ja-optin ja-recebeu ja-recebeu-lag ja-verificado ja1 ja2 jaenviado javeio joao jogador jose
-    joshu jul jun k kelly kit kv l1 l2 l3 last late lead lead-antigo lead-nao-verificado lead-nomv
-    lead-recente lead-rejected lead-tier-desatualizado lead-unknown lead-unverified lead-verified
-    leaderboard-label leaderboard-optin-clarice leaderboard-optin-diaria leaderboard-sub
-    leaderboard-sub-e2e leadnaoverificado legacy legado legado-com-bug leitor leitor-a leitor-clarice
-    leitor-diaria leitor-fora-da-base leitor1 leitor2 leitor3 leitora lembro leo leo-diaria leu
-    lgpd13533 limpo livre lucas luisao m m1 m10 m2 m20 mai malformado mantenedor manual manual1 manual2
-    marinobre mbm medio meio menos-novo meu mid migrou missing-choice mixed.case mover muito muito-novo
-    multi n n0 na na-tag nabrevo nada name nan nana nao nao-abriu-em-queued nao-abriu-em-sent
-    nao-cadastrado nao-existe nao-leitor-b nao-vinculado naoapoia naoapoiador naobeehiiv naocadastrado
-    naodiz naoficou naokit naotemconta nasceu-no-kit nb nbounce nc nduplo near neg neg-2026 neg10-2024
-    neg10-2026 neg20-2026 nenhum new news newsletter1 newvoter nf nick nicolas ninguem no-lists
-    no-pending no-reply no-sig no-store no-store-nao no-timestamp nok noob not-verified nova novo
-    novo-menos10 novo-w3 novo1 novo2 novos-window npreso nraw nucleo nulla nullb nullpts nunca
-    nunca-consultado nunca-exportado nunca-listado nunca-pagou nunca-recebeu nunca-sincronizado
-    nunca-sobrescrito nunca-vinculado nunca-votou nunca-votou-de-verdade nunca.abre nunca.leu nv nvivo o
-    oi ok ok1 ok2 ok3 ok4 ok5 ok6 old old-stale one opens0 opens1 opens2 opt-out-administrativo optin
-    optout orfa orfao orfao1 orfao2 organico-backer organico-exit organico-plain orig orphan
-    orphan-sent-or-queued other out-old out-sent out-unknown outra outrapessoa outro outroemail p p0 p1
-    p1-novo p1-velho p10 p11 p2 p2-sem-conversa p2alto p2baixo p2baixo-mensal p3 p4 p5 p6 p7 p8 p9
-    pagante pagante-novo pagante-novo2 pagante-sem-mv pagante.nao.abre pagante1 pagante2 pago-backer
-    parou part partial partial2 participa patrono payer payer-antigo payer-novo payer-recente pedro
-    pendente pendente-novos pessoa pixel post pouco preciso preso primeira-tentativa primeiro principal
-    prod promoted propria-onda purge-bad-sig purge-clarice purge-default-brand purge-do-throws
-    purge-integ purge-missing-secret purge-no-binding qa quase quase25 quebra r r1 r2 r3 race ramp rampa
-    raw reader reader-a reader-b reader-c reader-d reader-e real reativou rec recebeu-em-agosto
-    recebeu-em-julho recebeu-em-junho recent recente reenvio renato reply retro retro2 retroativo retry
-    rm roberto ruim s s1 s2 safra-com-tier-residual sai saiu second secundario seed segredo segundo self
-    sem sem-abertura sem-aula sem-campo sem-cohort sem-created sem-cutoff sem-dado sem-data sem-lista
-    sem-nivel sem-nome sem-segmento sem-subscription sem-tier-com-created sem-vinculo semcohort
-    semcreated semdados semgabarito semnick semnome semtag semtier semvalor sequencia sequencia-fallback
-    sequencia-mensal sequencia-mensal-fallback setname-corrupt setname-ok shape-guard-month
-    shape-guard-score shape-guard-score-empty shape-guard-stats shared silver sim snap snapshot-guard
-    so-beehiiv so-clarice sobe sobrevo solo solo-4169 sonda spam st streak-clarice streak-clarice-gap
-    streak-daily streak-gap streak-three streak-weekend streak-wrong sumido sumiu sunset-permanente
-    super suppressed supr supri survivor t t01a t01b t02a t02b t03a t03b t04a t04b t05a t05b t06a t06b
-    t07a t07b t08a t08b t09a t09b t1 t10a t10b t1rej t2 tag test test-slot teste teste-algo third tres
-    trocou u u0 u000 u007 u1 u10 u11 u2 u3 u4 u5 u6 u7 u8 u9 um unattr unk unsub unsub-nunca-enviado
-    untagfail unverified user v v1 v2 v3 v4 vanessa vazio vazou velho velho1 velho2 vet veterano via-api
-    vinculado vinculado-aguardando-clique vinte5 vitima vivo voce volta voter-a voter-b voter-c voter1
-    voto w warm warm-committed warm-fresh web-user wiring x y y-ramp-antigo z z-engajado-alto z-novo
-    z-payer zebra zeca zero zero-2021 zero-2023 zero1 zero2 zoe zoo zz zzz-cadastrou-por-ultimo
-    zzz-mais-novo
+    corrupt-score corrupt2 cortado count created-invalido cru custom-seed cut d dan dave dbl dec decaido
+    decay delivered-only dentro desconhecido dez diaria diaria-nosub disputa divergente do-corrupt-month
+    do-corrupt-score do400-score do500-month do500-score doi dois dono dora double dry duas-listas duda
+    dup dup-archive duplo e e2e-seq-4443 e2e-seq-admin-correct-4443 e2e-seq-clarice-4443
+    e2e-seq-concurrent-4443 ed editor eiameta ekaterini elig email empresa empty eng engajado
+    engajado-em-sent engajado-mas-unsub engajado-nv engajado-rejeitado equipe equipe1 equipe2 er err
+    erro error-do estavel eva ex ex-recente exapoiador existe exit f falha falha-patch falha-put falhou
+    fallback fantasma far fastpath feito fica fila-fria first flip foo fora forgot form form-sem-utm
+    fraco fresh frio frio-rejeitado frio1 frio2 fulana fulana+news fulano g ghost gold gone good guard
+    guard4169 h hi hugo-apoia hugo-kit i igual in inativo inbrevo inc inconclusivo inelegivel
+    integration intruso iso-old iso-recent j ja ja-enviado ja-enviado-defasado ja-escolhido ja-feito
+    ja-optin ja-recebeu ja-recebeu-lag ja-verificado ja1 ja2 jaenviado javeio joao jogador jose jul jun
+    k kelly kit kv l1 l2 l3 last late lead lead-antigo lead-nao-verificado lead-nomv lead-recente
+    lead-rejected lead-tier-desatualizado lead-unknown lead-unverified lead-verified leaderboard-label
+    leaderboard-optin-clarice leaderboard-optin-diaria leaderboard-sub leaderboard-sub-e2e
+    leadnaoverificado legacy legado legado-com-bug leitor leitor-a leitor-clarice leitor-diaria
+    leitor-fora-da-base leitor1 leitor2 leitor3 leitora lembro leo leo-diaria leu lgpd13533 limpo livre
+    m m1 m10 m2 m20 mai malformado mantenedor manual manual1 manual2 marinobre mbm medio meio menos-novo
+    meu mid migrou missing-choice mixed.case mover muito muito-novo multi n n0 na na-tag nabrevo nada
+    name nan nana nao nao-abriu-em-queued nao-abriu-em-sent nao-cadastrado nao-existe nao-leitor-b
+    nao-vinculado naoapoia naoapoiador naobeehiiv naocadastrado naodiz naoficou naokit naotemconta
+    nasceu-no-kit nb nbounce nc nduplo near neg neg-2026 neg10-2024 neg10-2026 neg20-2026 nenhum new
+    news newsletter1 newvoter nf nick nicolas ninguem no-lists no-pending no-reply no-sig no-store
+    no-store-nao no-timestamp nok noob not-verified nova novo novo-menos10 novo-w3 novo1 novo2
+    novos-window npreso nraw nucleo nulla nullb nullpts nunca nunca-consultado nunca-exportado
+    nunca-listado nunca-pagou nunca-recebeu nunca-sincronizado nunca-sobrescrito nunca-vinculado
+    nunca-votou nunca-votou-de-verdade nunca.abre nunca.leu nv nvivo o oi ok ok1 ok2 ok3 ok4 ok5 ok6 old
+    old-stale one opens0 opens1 opens2 opt-out-administrativo optin optout orfa orfao orfao1 orfao2
+    organico-backer organico-exit organico-plain orig orphan orphan-sent-or-queued other out-old
+    out-sent out-unknown outra outrapessoa outro outroemail p p0 p1 p1-novo p1-velho p10 p11 p2
+    p2-sem-conversa p2alto p2baixo p2baixo-mensal p3 p4 p5 p6 p7 p8 p9 pagante pagante-novo
+    pagante-novo2 pagante-sem-mv pagante.nao.abre pagante1 pagante2 pago-backer parou part partial
+    partial2 participa patrono payer payer-antigo payer-novo payer-recente pedro pendente pendente-novos
+    pessoa pixel post pouco preciso preso primeira-tentativa primeiro principal prod promoted
+    propria-onda purge-bad-sig purge-clarice purge-default-brand purge-do-throws purge-integ
+    purge-missing-secret purge-no-binding qa quase quase25 quebra r r1 r2 r3 race ramp rampa raw reader
+    reader-a reader-b reader-c reader-d reader-e real reativou rec recebeu-em-agosto recebeu-em-julho
+    recebeu-em-junho recent recente reenvio reply retro retro2 retroativo retry rm ruim s s1 s2
+    safra-com-tier-residual sai saiu second secundario seed segredo segundo self sem sem-abertura
+    sem-aula sem-campo sem-cohort sem-created sem-cutoff sem-dado sem-data sem-lista sem-nivel sem-nome
+    sem-segmento sem-subscription sem-tier-com-created sem-vinculo semcohort semcreated semdados
+    semgabarito semnick semnome semtag semtier semvalor sequencia sequencia-fallback sequencia-mensal
+    sequencia-mensal-fallback setname-corrupt setname-ok shape-guard-month shape-guard-score
+    shape-guard-score-empty shape-guard-stats shared silver sim snap snapshot-guard so-beehiiv
+    so-clarice sobe sobrevo solo solo-4169 sonda spam st streak-clarice streak-clarice-gap streak-daily
+    streak-gap streak-three streak-weekend streak-wrong sumido sumiu sunset-permanente super suppressed
+    supr supri survivor t t01a t01b t02a t02b t03a t03b t04a t04b t05a t05b t06a t06b t07a t07b t08a
+    t08b t09a t09b t1 t10a t10b t1rej t2 tag test test-slot teste teste-algo third tres trocou u u0 u000
+    u007 u1 u10 u11 u2 u3 u4 u5 u6 u7 u8 u9 um unattr unk unsub unsub-nunca-enviado untagfail unverified
+    user v v1 v2 v3 v4 vazio vazou velho velho1 velho2 vet veterano via-api vinculado
+    vinculado-aguardando-clique vinte5 vitima vivo voce volta voter-a voter-b voter-c voter1 voto w warm
+    warm-committed warm-fresh web-user wiring x y y-ramp-antigo z z-engajado-alto z-novo z-payer zebra
+    zeca zero zero-2021 zero-2023 zero1 zero2 zoe zoo zz zzz-cadastrou-por-ultimo zzz-mais-novo
   `,
   "x.com.br": `
     a b exato ja novo o quase real teste-funil velho

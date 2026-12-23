@@ -103,7 +103,7 @@ export function ghBodyFileValues(command) {
     if (!isGhWord(w[i])) continue;
     i++;
     while (i < w.length && w[i].startsWith("-")) i += GH_VALUE_FLAGS.has(w[i]) ? 2 : 1;
-    if (!["issue", "pr"].includes(w[i]) || !["create", "comment", "edit"].includes(w[i + 1])) continue;
+    if (!["issue", "pr"].includes(w[i]) || !["create", "new", "comment", "edit"].includes(w[i + 1])) continue;
     const args = w.slice(i + 2);
     for (let k = 0; k < args.length; k++) {
       const a = args[k];
@@ -188,7 +188,7 @@ export function isGhPublishCommand(raw) {
   if (typeof raw !== "string") return false;
   const command = normalizeGh(raw);
   return (
-    /\bgh\s+(?:pr|issue)\s+(?:comment|create|edit|review|close)\b/.test(command) ||
+    /\bgh\s+(?:pr|issue)\s+(?:comment|create|new|edit|review|close)\b/.test(command) ||
     // #16227: o corpo do squash (`--body-file`) vira mensagem de commit pública.
     /\bgh\s+pr\s+merge\b/.test(command) ||
     /\bgh\s+release\s+(?:create|edit|upload)\b/.test(command) ||
@@ -412,7 +412,7 @@ export function requiredBodyFiles(command) {
           const at = v.match(/^[^=]+=@(.+)$/);
           if (at) out.push(at[1]);
         }
-      } else if (["issue", "pr"].includes(group) && ["create", "comment", "edit", "review", "merge", "close"].includes(sub)) {
+      } else if (["issue", "pr"].includes(group) && ["create", "new", "comment", "edit", "review", "merge", "close"].includes(sub)) {
         out.push(...flagValues(rest, BODY_FLAGS));
       } else if (group === "release" && ["create", "edit", "upload"].includes(sub)) {
         out.push(...flagValues(rest, ["--notes-file", "-F"]));

@@ -14,10 +14,11 @@ const ZERO = /^0+$/;
 const COMMIT = "\u0001commit ";
 const PATCH = "\u0001patch";
 export const MESSAGE_LABEL = "(mensagem do commit)";
+export const UNKNOWN_FILE_LABEL = "(arquivo desconhecido)";
 
 function runGit(args, cwd) {
   const r = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
-  if (r.status !== 0) throw new Error(`git ${args[0]} falhou: ${(r.stderr || r.error?.message || "").trim()}`);
+  if (r.status !== 0) throw new Error(`git ${args.includes("log") ? "log" : args[0]} falhou: ${(r.stderr || r.error?.message || "").trim()}`);
   return r.stdout;
 }
 
@@ -26,6 +27,9 @@ function runGit(args, cwd) {
  * foi removido não trava o push). `+++` só é cabeçalho antes do primeiro `@@`;
  * dentro do hunk, linha que começa com `++` é conteúdo. No formato combinado
  * (`--diff-merges=cc`) cada pai tem sua coluna de prefixo.
+ *
+ * Invariante: linha adicionada que o parser não souber atribuir a um arquivo é
+ * checada mesmo assim (sob `UNKNOWN_FILE_LABEL`), nunca descartada.
  */
 export function addedChunks(log) {
   const chunks = [];
@@ -54,10 +58,10 @@ export function addedChunks(log) {
       }
       continue;
     }
-    const diff = line.match(/^diff --(?:git a\/.*? b\/|cc |combined )(.*)$/);
-    if (diff) {
+    // qualquer `diff --` abre arquivo; o regex só tira o nome (sem casar, vale a linha crua)
+    if (line.startsWith("diff --")) {
       mode = "header";
-      open(diff[1]);
+      open(line.match(/^diff --(?:git a\/.*? b\/|cc |combined )(.*)$/)?.[1] ?? line);
       continue;
     }
     const hunk = line.match(/^(@{2,}) /);
@@ -66,10 +70,16 @@ export function addedChunks(log) {
       columns = hunk[1].length - 1;
       continue;
     }
-    if (mode !== "hunk" || !chunk) continue;
-    const prefix = line.slice(0, columns);
+    let added;
+    if (mode === "hunk") {
+      if (line.slice(0, columns).includes("+")) added = line.slice(columns);
+    } else if (line.startsWith("+") && !/^\+\+\+ (?:"?[ab]\/|\/dev\/null)/.test(line)) {
+      added = line.slice(1); // `+` antes de qualquer `@@` que não é o cabeçalho `+++`
+    }
+    if (added === undefined) continue;
+    if (!chunk) open(UNKNOWN_FILE_LABEL);
     // NUL fora: com `--text`, arquivo UTF-16 chega intercalado de NUL
-    if (prefix.includes("+")) chunk.lines.push(line.slice(columns).replaceAll("\0", ""));
+    chunk.lines.push(added.replaceAll("\0", ""));
   }
   return chunks.map(({ commit: c, file, lines }) => ({ commit: c, file, text: lines.join("\n") }));
 }
@@ -84,7 +94,14 @@ export function addedText(log) {
 /** `git log` das mudanças; git sem `remerge` (< 2.35) cai para `cc` com aviso. */
 function logPatches(range, cwd, git, warn) {
   const args = (merges) => [
+    // a config do usuário não muda o formato que o parser lê
+    "-c",
+    "core.quotePath=false",
+    "-c",
+    "diff.noprefix=false",
     "log",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
     "--no-color",
     "--no-ext-diff",
     "--no-textconv",

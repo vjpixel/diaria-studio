@@ -332,7 +332,7 @@ describe("#16432: o que o pre-push lê", () => {
     const git = (args: string[]) => (seen.push(args), "");
     scanPush(stdin, { git, remote: "https://github.com/o/r.git" });
     scanPush(stdin, { git, remote: "origin" });
-    const logs = seen.filter((a) => a[0] === "log");
+    const logs = seen.filter((a) => a.includes("log"));
     assert.ok(logs[0].includes("--remotes"));
     assert.ok(logs[1].includes("--remotes=origin"));
   });
@@ -393,5 +393,111 @@ describe("#16432: formatos acrescentados", () => {
     ["GitHub", "gh" + "r_" + fill(36)],
   ]) {
     it(`reconhece: ${name}`, () => assert.ok(findSecrets(`x ${sample} y`).includes(name)));
+  }
+});
+
+describe("#16432: nenhuma linha adicionada é descartada", () => {
+  const stripe = SAMPLES[0][1];
+  const sha = "c".repeat(40);
+  const zero = "0".repeat(40);
+  const UNKNOWN = "(arquivo desconhecido)";
+
+  /** Commit montado só com objetos do git: aceita nome que o disco recusaria. */
+  function commitTree(dir: string, files: Record<string, string>): string {
+    const run = (args: string[], input?: string) => {
+      const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, encoding: "utf8", input });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    const entries = Object.entries(files)
+      .map(([name, text]) => `100644 blob ${run(["hash-object", "-w", "--stdin"], text)}\t${name}\0`)
+      .join("");
+    return run(["commit-tree", run(["mktree", "-z"], entries), "-m", "c"]);
+  }
+  const scanHead = (dir: string, head: string) => scanPush(`refs/heads/b ${head} refs/heads/b ${zero}\n`, { cwd: dir });
+  const inRepo = (files: Record<string, string>, config: string[][] = []) => {
+    const { dir, git, rm } = tempRepo("prepush-nome-16432-");
+    try {
+      for (const c of config) git("config", ...c);
+      return scanHead(dir, commitTree(dir, files)).map((f) => f.file);
+    } finally {
+      rm();
+    }
+  };
+
+  it("acento no primeiro arquivo", () => {
+    assert.deepEqual(inRepo({ "edição.txt": `${stripe}\n` }), ["edição.txt"]);
+  });
+  it("acento no segundo, com o nome certo no achado", () => {
+    assert.deepEqual(inRepo({ "a.txt": "limpo\n", "edição.txt": `${stripe}\n` }), ["edição.txt"]);
+  });
+  for (const [label, name] of [["aspas", 'a"b.txt'], ["tab", "a\tb.txt"], ["barra invertida", "a\\b.txt"]]) {
+    it(`nome com ${label}`, () => {
+      const found = inRepo({ "0.txt": "limpo\n", [name]: `${stripe}\n` }, [["core.protectNTFS", "false"]]);
+      assert.equal(found.length, 1);
+      assert.match(found[0], /^diff --git "a\//);
+    });
+  }
+  it("diff.noprefix", () => {
+    assert.deepEqual(inRepo({ "x.txt": `${stripe}\n` }, [["diff.noprefix", "true"]]), ["x.txt"]);
+  });
+  it("diff.srcPrefix e diff.dstPrefix", () => {
+    assert.deepEqual(inRepo({ "x.txt": `${stripe}\n` }, [["diff.srcPrefix", "um/"], ["diff.dstPrefix", "dois/"]]), ["x.txt"]);
+  });
+  for (const merges of ["remerge", "cc"]) {
+    it(`merge com conflito em arquivo acentuado (${merges})`, () => {
+      const { dir, git, rm } = tempRepo("prepush-merge-nome-16432-");
+      const commit = (text: string) => {
+        writeFileSync(join(dir, "edição.txt"), `${text}\n`);
+        git("add", ".");
+        git("commit", "-q", "-m", "c");
+      };
+      try {
+        commit("base");
+        git("checkout", "-q", "-b", "b");
+        commit("da branch");
+        git("checkout", "-q", "master");
+        commit("do master");
+        git("update-ref", "refs/remotes/origin/master", "HEAD");
+        git("checkout", "-q", "b");
+        const pushed = git("rev-parse", "HEAD");
+        git("update-ref", "refs/remotes/origin/b", pushed);
+        assert.notEqual(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "master"], { cwd: dir }).status, 0);
+        commit(`resolvido ${stripe}`);
+        const realGit = (args: string[], cwd?: string) => {
+          if (merges === "cc" && args.includes("--diff-merges=remerge")) throw new Error("unknown value for --diff-merges: remerge");
+          const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+          assert.equal(r.status, 0, r.stderr);
+          return r.stdout;
+        };
+        const stdin = `refs/heads/b ${git("rev-parse", "HEAD")} refs/heads/b ${pushed}\n`;
+        const found = scanPush(stdin, { cwd: dir, git: realGit, warn: () => {} });
+        assert.deepEqual(found.map((f) => f.file), ["edição.txt"]);
+      } finally {
+        rm();
+      }
+    });
+  }
+  it("cabeçalho que o parser não entende: a linha ainda é checada", () => {
+    for (const patch of [
+      `diff --git x y\n@@ -0,0 +1 @@\n+${stripe}`,
+      `diff --outro "q\\303"\n@@ -0,0 +1 @@\n+${stripe}`,
+      `@@ -0,0 +1 @@\n+${stripe}`,
+      `+${stripe}`,
+    ]) {
+      const git = () => `\u0001commit ${sha}\nm\n\u0001patch\n${patch}\n`;
+      const found = scanPush(`refs/heads/b ${sha} refs/heads/b ${zero}\n`, { git });
+      assert.deepEqual(found.map((f) => f.name), ["Stripe"], patch);
+      assert.ok(found[0].file === UNKNOWN || found[0].file.startsWith("diff --"), found[0].file);
+    }
+  });
+});
+
+describe("#16432: aliases new", () => {
+  for (const cmd of ["gh pr new -t t --body-file /x/c-1234.md", "gh issue new -t t -F /x/c-1234.md"]) {
+    it(`nega ilegível: ${cmd}`, () => {
+      assert.ok(isGhPublishCommand(cmd));
+      assert.deepEqual(requiredBodyFiles(cmd), ["/x/c-1234.md"]);
+    });
   }
 });
