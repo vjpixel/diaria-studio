@@ -8,7 +8,7 @@
  * AGORA. Units já ARMADOS em `~/.config/systemd/user/` (copiados +
  * `systemctl --user enable` antes deste fix) continuam no disco exatamente
  * como nasceram, quebrados, e o gerador nunca mais roda sobre eles até o
- * editor religar manualmente.
+ * unit ser regenerada e religada.
  *
  * Achado ao vivo (#7522, 09/09/2026): 9 units em `300` apontavam pra
  * `/usr/bin/node` (Node 20.20.2 do sistema, abaixo do piso) — todas
@@ -30,10 +30,10 @@
  * binário `node` que não responde a `--version` (path quebrado, permissão)
  * viram `"cannot-verify"`, nunca `"ok"`.
  *
- * Só ARMAR (copiar unit corrigido + `daemon-reload` + `restart`) é ação
- * manual do editor (mesma convenção de todo `docs/*-setup.md` deste repo,
- * ver `systemd-unit-exit-guard.ts`) — este módulo NUNCA escreve em
- * `~/.config/systemd/user/` nem chama `systemctl`.
+ * ARMAR (copiar unit corrigido + `daemon-reload` + `restart`) é comando que a
+ * sessão com acesso ao `300` roda e confere (#16208); unit que envia ou
+ * publica conta como envio, perguntar ao editor antes. Este módulo NUNCA
+ * escreve em `~/.config/systemd/user/` nem chama `systemctl`.
  *
  * @see scripts/lib/systemd-units.ts (gerador — guard de units NOVOS)
  * @see scripts/lib/check-node-version.ts (piso mínimo, MIN_NODE_MAJOR/MINOR)

@@ -15,8 +15,8 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 | `CLARICE_API_KEY` | env var (`.env` + shell + `claude_desktop_config.json`) | Sem expiração nativa | `mcp__clarice__correct_text` retorna 401/403 |
 | `GEMINI_API_KEY` | env var (`.env`) | Sem expiração nativa | `scripts/gemini-image.js` (só manual) retorna 401/`PERMISSION_DENIED`, tradução do É IA? falha |
 | Login Codex (ChatGPT) | `~/.codex/auth.json` por máquina | Sessão pode expirar | preflight do Stage 0 (`codex login status`, #9093) marca `expired`; `codex-image.js` falha e o fallback assume |
-| Google OAuth (`refresh_token`) | `data/.credentials.json` | Raramente expira (revogação manual ou 6 meses sem uso) | `google-auth.ts` retorna `invalid_grant` |
-| Facebook Page token | `data/.fb-credentials.json` (`page_access_token`) | 60 dias se short-lived; nunca se long-lived com renew | `publish-facebook.ts` retorna 190 (`OAuthException`) |
+| Google OAuth (`refresh_token`) | `~/.config/diaria/.credentials.json` | Raramente expira (revogação manual ou 6 meses sem uso) | `google-auth.ts` retorna `invalid_grant` |
+| Facebook Page token | `~/.config/diaria/.fb-credentials.json` (`page_access_token`) | 60 dias se short-lived; nunca se long-lived com renew | `publish-facebook.ts` retorna 190 (`OAuthException`) |
 | `INSTAGRAM_ACCESS_TOKEN` | Doppler + `.env` (Neo e 300) + secret do Worker `diaria-linkedin-cron` | Sem expiração (token de usuário do sistema) | Itens `channel="instagram"` vão pra DLQ no Worker; `publish-instagram.ts` retorna 190 (`OAuthException`) |
 | `CLOUDFLARE_API_TOKEN` | env var (`.env`) | Sem expiração nativa (até revogação) | `cloudflare-image.js` retorna 401 / `Authentication error` |
 | `CLOUDFLARE_WORKERS_TOKEN` | Doppler + `.env` + **secret do GitHub** (deploy dos Workers no CI) | Sem expiração nativa (até revogação) | `wrangler deploy` no CI falha com `Authentication error [code: 10000]` |
@@ -62,7 +62,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 - **Cadência sugerida:** a cada 90 dias ou se houver suspeita de vazamento.
 - **Fallback temporário:** nenhum ajuste de imagem é necessário: a geração de imagens não usa esta key (ver `docs/antigravity-image.md`).
 
-### Google OAuth (`data/.credentials.json`)
+### Google OAuth (`~/.config/diaria/.credentials.json`)
 
 - **Para que serve:** Drive sync (Stage 0/1/2/3/4 entre gates) + Gmail inbox drain (Stage 1).
 - **Onde gerar:**
@@ -71,9 +71,9 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
      ```bash
      npx tsx scripts/oauth-setup.ts
      ```
-     Abre browser → consent screen → grava `data/.credentials.json` com `access_token` + `refresh_token`.
-- **Onde atualizar:** o arquivo `data/.credentials.json` (gitignored).
-- **Access token fica fora do arquivo (#16190).** O arquivo é sincronizado entre máquinas e só guarda client e refresh token; o access token (1h) vive num cache local por máquina em `~/.cache/diaria/google-access-token.json` (0600; `XDG_CACHE_HOME` respeitado), ignorado se for de outro refresh token/client e apagado pelo `oauth-setup.ts`. Renovar o token não regrava mais o arquivo, então deixa de gerar cópias `.conflictN`. O `oauth-setup.ts` segue gravando `access_token`/`expiry_ms` no arquivo de propósito (código antigo em outra máquina ainda lê esses campos).
+     Abre browser → consent screen → grava `~/.config/diaria/.credentials.json` (0600) com `access_token` + `refresh_token`.
+- **Onde atualizar:** o arquivo `~/.config/diaria/.credentials.json` desta máquina (#16377: um token por máquina, fora de `data/`; rodar o setup em cada uma). `data/.credentials.json` só é lido enquanto o novo não existir; depois da cópia, editar ou apagar o de `data/` não tem efeito.
+- **Access token fica fora do arquivo (#16190).** O arquivo guarda client e refresh token; o access token (1h) vive num cache local por máquina em `~/.cache/diaria/google-access-token.json` (0600; `XDG_CACHE_HOME` respeitado), ignorado se for de outro refresh token/client e apagado pelo `oauth-setup.ts`. Renovar o token não regrava mais o arquivo. O `oauth-setup.ts` segue gravando `access_token`/`expiry_ms` no arquivo de propósito (código antigo em outra máquina ainda lê esses campos).
 - **Como testar:**
   ```bash
   npx tsx -e 'import("./scripts/google-auth.ts").then(m => m.getAccessToken()).then(t => console.log("ok", t.slice(0,12)))'
@@ -83,7 +83,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 - **Downtime esperado:** ~3-5 minutos (re-consent no browser).
 - **Cadência sugerida:** sem rotação ativa necessária; só após revogação ou suspeita de comprometimento.
 
-### Facebook Page token (`data/.fb-credentials.json`)
+### Facebook Page token (`~/.config/diaria/.fb-credentials.json`)
 
 - **Para que serve:** publicação Stage 6 dos posts no Facebook (Page) via Graph API.
 - **Onde gerar:**
@@ -97,11 +97,11 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
          fb_exchange_token={short_lived_user_token}
      ```
      Depois `GET /me/accounts` retorna o `access_token` da Page.
-- **Onde atualizar:** `data/.fb-credentials.json` (gitignored), no campo `page_access_token`. Manter `page_id` e `api_version` inalterados se ainda válidos.
+- **Onde atualizar:** `~/.config/diaria/.fb-credentials.json` (0600; `data/.fb-credentials.json` só é lido enquanto o novo não existir, #16377), no campo `page_access_token`. Manter `page_id` e `api_version` inalterados se ainda válidos.
 - **Como testar:**
   ```bash
   npx tsx scripts/verify-facebook-posts.ts \
-    --post-id $(jq -r '.page_id' data/.fb-credentials.json)_TESTE \
+    --post-id $(jq -r '.page_id' ~/.config/diaria/.fb-credentials.json)_TESTE \
     --check-access-only
   ```
   ou simplesmente rodar `npx tsx scripts/publish-facebook.ts --dry-run` se houver flag.
@@ -162,15 +162,15 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 - **Qual token é:** o token da Cloudflare chamado **"Edit Cloudflare Workers"**, ID começando com `2f71911b` (o valor nunca vai para o repo). Tem, entre outras, a permissão **Workers R2 Storage Write**, que o deploy de Worker com binding R2 exige (#11412).
 - **Onde mora:** em **dois** lugares, que precisam ter o **mesmo valor**:
   1. Doppler/`.env` (`CLOUDFLARE_WORKERS_TOKEN`), lido por dezenas de scripts locais (escrita em KV, `worker-drift-check.ts`, `eia-compose.ts`, `publish-daily-brevo.ts` etc.; `grep -rl CLOUDFLARE_WORKERS_TOKEN scripts/` lista todos).
-  2. Secret de repo do GitHub `CLOUDFLARE_WORKERS_TOKEN`, que os workflows de deploy (`.github/workflows/deploy-worker.yml` e os `deploy-*.yml` standalone) passam ao `wrangler` como `CLOUDFLARE_API_TOKEN`.
+  2. Secret do GitHub Actions `CLOUDFLARE_WORKERS_TOKEN` (de repo; no environment `production` depois da migração do #16375), que os workflows de deploy (`.github/workflows/deploy-worker.yml` e os `deploy-*.yml` standalone) passam ao `wrangler` como `CLOUDFLARE_API_TOKEN`.
 - **Por que isto está escrito:** a #11412 ficou bloqueada de 28/10 a 04/11/2026 com `Authentication error [code: 10000]` no R2, diagnosticada como "o token não tem permissão R2". O token do `.env`/Doppler já tinha a permissão; o secret do GitHub, gravado em 01/07, guardava **outro** token. Em 04/11 o secret foi trocado pelo valor do `.env`. Antes de concluir "falta permissão", conferir se os dois lugares têm o mesmo token.
 - **Como conferir qual token está em uso** (devolve o ID, nunca o valor):
   ```bash
   curl -s -H "Authorization: Bearer $CLOUDFLARE_WORKERS_TOKEN" \
     "https://api.cloudflare.com/client/v4/user/tokens/verify"
   ```
-  esperado: `"success": true` e `result.id` começando com `2f71911b`. O secret do GitHub não pode ser lido de volta: para conferir o do CI, rodar o mesmo `curl` num step temporário de workflow (imprime só o `result.id`) ou regravar o secret com o valor do `.env` (`gh secret set CLOUDFLARE_WORKERS_TOKEN`).
-- **Onde atualizar ao rotacionar:** Doppler (e `npm run sync-env` em cada máquina) **e** `gh secret set CLOUDFLARE_WORKERS_TOKEN` no repo. Atualizar só um dos dois é a divergência do incidente acima.
+  esperado: `"success": true` e `result.id` começando com `2f71911b`. O secret do GitHub não pode ser lido de volta: para conferir o do CI, rodar o mesmo `curl` num step temporário de workflow (imprime só o `result.id`) ou regravar o secret com o valor do `.env` (`gh secret set CLOUDFLARE_WORKERS_TOKEN`; com o segredo já no environment `production`, #16375, acrescentar `--env production`).
+- **Onde atualizar ao rotacionar:** Doppler (e `npm run sync-env` em cada máquina) **e** `gh secret set CLOUDFLARE_WORKERS_TOKEN` no repo (ou com `--env production`, depois da migração do #16375). Atualizar só um dos dois é a divergência do incidente acima.
 - **Não confundir com `CLOUDFLARE_API_TOKEN`** (seção acima): aquele é o token dos scripts manuais, outro token.
 
 ### Beehiiv MCP OAuth
@@ -271,11 +271,11 @@ Calendário sugerido — colar no calendário do editor:
 
 ## Inventário de arquivos sensíveis
 
-Todos gitignored (verificar `.gitignore`):
+No repo, todos gitignored (verificar `.gitignore`); os dois de OAuth ficam fora dele (#16377):
 
 - `.env` — env vars locais (`.env.local` gitignored mas não mais lido, #4820 — migrar conteúdo pra `.env` se ainda existir localmente).
-- `data/.credentials.json` — Google OAuth.
-- `data/.fb-credentials.json` — Facebook Page token.
+- `~/.config/diaria/.credentials.json` — Google OAuth (legado: `data/.credentials.json`).
+- `~/.config/diaria/.fb-credentials.json` — Facebook Page token (legado: `data/.fb-credentials.json`).
 - `data/inbox.md` / `data/inbox-cursor.json` — pode conter PII (#102).
 - `data/run-log.jsonl` — pode citar URLs/headers em traces de erro.
 

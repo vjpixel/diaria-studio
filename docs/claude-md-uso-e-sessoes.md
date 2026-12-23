@@ -40,7 +40,7 @@ pergunta é "quais tasks existem?".**
 
 ## Só desbloqueio: `/diaria-desbloqueia`
 
-**Só desbloqueio, sem implementar:** `/diaria-desbloqueia [--issues N,M]` (#6628) — lê corpo + TODOS os comentários de cada issue `bloqueada`/`develop` antes de perguntar qualquer coisa (nunca repete pergunta já respondida em comentário anterior, `scripts/lib/issue-decisions.ts`), faz uma bateria batchada de `AskUserQuestion` só pro que a thread ainda não resolve, grava a resposta como comentário durável + re-rotea via `route-issue.ts`. Não implementa nada, não abre PR — a fila fica mais gorda pro `300` (#5751) ou pro próximo `/diaria-develop`.
+**Só desbloqueio, sem implementar:** `/diaria-desbloqueia [--issues N,M]` (#6628) — lê corpo + TODOS os comentários de cada issue `bloqueada`/`develop` antes de perguntar qualquer coisa (nunca repete pergunta já respondida em comentário anterior, `scripts/lib/issue-decisions.ts`), faz uma bateria batchada de `AskUserQuestion` só pro que a thread ainda não resolve, grava a resposta como comentário durável + re-rotea via `route-issue.ts`. Ação que é comando: a sessão roda o comando que alcança e confere (#16208). Não implementa nada, não abre PR — a fila fica mais gorda pro `300` (#5751) ou pro próximo `/diaria-develop`.
 
 ## Sessão interativa não faz o que o `300` faria sozinho
 

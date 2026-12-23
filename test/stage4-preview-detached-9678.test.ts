@@ -78,7 +78,7 @@ describe("#9678 — Stage 4 sobe os preview servers DESANEXADOS do harness", () 
     assert.match(text, /Artifact\(file_path: "\{social_embedded_realpath\}"/);
     assert.match(
       text,
-      /realpathSync\.native\(process\.argv\[1\]\)\)" \{EDITION_DIR\}\/_internal\/newsletter-final-embedded\.html` → `\{newsletter_embedded_realpath\}`/,
+      /file-util\.ts --realpath \{EDITION_DIR\}\/_internal\/newsletter-final-embedded\.html` → `\{newsletter_embedded_realpath\}`/,
       "o realpath da newsletter deve ser resolvido sobre newsletter-final-embedded.html",
     );
     assert.match(

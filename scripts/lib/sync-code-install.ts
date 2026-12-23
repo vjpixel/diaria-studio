@@ -1,0 +1,140 @@
+/**
+ * sync-code-install.ts (#16251)
+ *
+ * No Neo, instala as dependências quando o `package-lock.json` deixa de bater
+ * com o `node_modules` (um worker novo entra pelo sync e ninguém instalava: o
+ * check de prontidão marcava o failover como impossível).
+ *
+ * O gatilho é o ESTADO (mesma comparação do check de prontidão,
+ * `evaluateNodeModules`), não o diff do sync: cobre o lockfile trazido por
+ * outro pull e re-tenta depois de uma instalação que falhou.
+ *
+ * `npm install --no-save`, nunca `npm ci`: o `ci` apaga o `node_modules` do
+ * checkout principal, que outras sessões e o Studio server estão usando; o
+ * `--no-save` impede que o npm reescreva o lockfile e suje o checkout (o que
+ * faria o próximo ff-only recusar).
+ *
+ * Fail-soft: nada aqui lança nem bloqueia a edição.
+ */
+import { spawnSync } from "node:child_process";
+import { closeSync, existsSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { evaluateNodeModules } from "./failover/neo-readiness.ts";
+import { createFileLock, isAgentWorktreeCheckout, type SyncLock } from "./git-sync.ts";
+import { isNeoMachine } from "./machine-id.ts";
+import { checkNodeModulesSymlink } from "./worktree-node-modules-guard.ts";
+
+/**
+ * O Passo 0 chama o sync com timeout de 570s no Bash: a instalação usa o que
+ * sobrou, para o JSON ainda sair antes de o harness matar o processo.
+ */
+export const SYNC_TOTAL_BUDGET_MS = 540_000;
+export const INSTALL_MAX_TIMEOUT_MS = 300_000;
+export const INSTALL_MIN_TIMEOUT_MS = 60_000;
+
+export type DependencyInstallStatus =
+  /** Não se aplica: fora do Neo, worktree, `node_modules` por link, outra instalação em curso. */
+  | "skipped"
+  | "up_to_date"
+  | "installed"
+  | "failed";
+
+export interface DependencyInstallResult {
+  status: DependencyInstallStatus;
+  detail: string;
+}
+
+export interface NpmRun {
+  status: number | null;
+  detail: string;
+}
+
+export interface DependencyInstallDeps {
+  isNeo?: () => boolean;
+  runInstall?: (root: string, timeoutMs: number) => NpmRun;
+  lock?: SyncLock;
+  /** Tempo que o processo já gastou (o fetch pode levar minutos). */
+  elapsedMs?: number;
+}
+
+function readJson(path: string, ifCorrupt: unknown): unknown {
+  if (!existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return ifCorrupt;
+  }
+}
+
+function compare(root: string) {
+  const r = evaluateNodeModules(
+    readJson(join(root, "package-lock.json"), null),
+    readJson(join(root, "node_modules", ".package-lock.json"), {}),
+  );
+  // O texto do check manda `npm ci`, que aqui não se aplica.
+  return { status: r.status, detail: r.detail.replace(" (rode npm ci)", "") };
+}
+
+/** `.git` diretório = checkout próprio; worktree vinculado tem `.git` arquivo. */
+function isLinkedWorktree(root: string): boolean {
+  if (isAgentWorktreeCheckout(root)) return true;
+  try {
+    return !lstatSync(join(root, ".git")).isDirectory();
+  } catch {
+    return true; // sem como afirmar que é o checkout principal: não instala
+  }
+}
+
+export function runNpmInstall(root: string, timeoutMs: number): NpmRun {
+  // npm-cli.js pelo próprio node: `npm` no Windows é .cmd, e o timeout mataria só o cmd.exe.
+  const cli = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+  if (!existsSync(cli)) return { status: null, detail: `npm-cli.js não encontrado em ${cli}` };
+  const logPath = join(tmpdir(), "diaria-sync-npm-install.log");
+  // Saída em arquivo, não em pipe: o stdout do sync é JSON, e um neto do npm
+  // segurando o pipe travaria o spawnSync além do timeout.
+  const fd = openSync(logPath, "w");
+  try {
+    const r = spawnSync(process.execPath, [cli, "install", "--no-save", "--no-audit", "--no-fund"], {
+      cwd: root,
+      stdio: ["ignore", fd, fd],
+      timeout: timeoutMs,
+      windowsHide: true,
+    });
+    const why = r.error ? r.error.message : `exit ${r.status ?? r.signal}`;
+    return { status: r.status, detail: `${why}, log em ${logPath}` };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function installDependenciesIfStale(root: string, deps: DependencyInstallDeps = {}): DependencyInstallResult {
+  try {
+    if (!(deps.isNeo ?? isNeoMachine)()) return { status: "skipped", detail: "só roda no Neo" };
+    if (isLinkedWorktree(root)) return { status: "skipped", detail: "worktree: nunca instala fora do checkout principal" };
+    const link = checkNodeModulesSymlink(root);
+    if (link.blocked) return { status: "skipped", detail: link.reason };
+
+    const before = compare(root);
+    if (before.status !== "fail") return { status: "up_to_date", detail: before.detail };
+
+    const timeoutMs = Math.min(INSTALL_MAX_TIMEOUT_MS, SYNC_TOTAL_BUDGET_MS - (deps.elapsedMs ?? 0));
+    if (timeoutMs < INSTALL_MIN_TIMEOUT_MS) {
+      return { status: "failed", detail: `sem tempo para instalar depois do sync; ${before.detail}` };
+    }
+
+    const lock = deps.lock ?? createFileLock(join(root, ".git", "diaria-npm-install.lock"));
+    if (!lock.acquire()) return { status: "skipped", detail: `outra instalação em curso (lock ${lock.path})` };
+    try {
+      const run = (deps.runInstall ?? runNpmInstall)(root, timeoutMs);
+      if (run.status !== 0) return { status: "failed", detail: `npm install falhou (${run.detail}); ${before.detail}` };
+      const after = compare(root);
+      if (after.status === "fail") return { status: "failed", detail: `npm install terminou, mas ${after.detail}` };
+      return { status: "installed", detail: `npm install rodou porque ${before.detail}` };
+    } finally {
+      lock.release();
+    }
+  } catch (e) {
+    return { status: "failed", detail: `erro ao conferir/instalar dependências: ${(e as Error).message}` };
+  }
+}

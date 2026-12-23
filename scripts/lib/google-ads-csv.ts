@@ -104,7 +104,10 @@ export function findHeaderRowIndex(rows: string[][], anchors: RegExp[]): number 
  * @pure
  */
 export function parsePanelCsv(content: string, anchors: RegExp[]): PanelCsvParseResult {
-  const parsed = Papa.parse<string[]>(content, { skipEmptyLines: true });
+  // #16454: vírgula explícita. Sem `delimiter`, o papaparse escolhe pela
+  // consistência entre linhas, e com preâmbulo + campanhas "Search | BR | c1"
+  // ele pode escolher `|`, e o header some.
+  const parsed = Papa.parse<string[]>(content, { skipEmptyLines: true, delimiter: "," });
   const allRows = parsed.data;
 
   const headerIdx = findHeaderRowIndex(allRows, anchors);

@@ -523,7 +523,7 @@ describe("saída dos filhos persiste antes de o runner morrer", () => {
 
   it("review persiste eventos e valida apenas o resultado final", () => {
     const script = readFileSync(join(import.meta.dirname, "..", DAILY_REVIEW_SCRIPT), "utf8");
-    assert.match(script, /--output-format stream-json --verbose \| tee "\$STREAM_FILE"/);
+    assert.match(script, /--output-format stream-json --verbose\) \| tee "\$STREAM_FILE"/);
     const parser = script.match(/node -e '([\s\S]*?)' "\$STREAM_FILE"/);
     assert.ok(parser);
     const root = makeRepo();
@@ -534,9 +534,11 @@ describe("saída dos filhos persiste antes de o runner morrer", () => {
     };
     assert.equal(run([{ type: "assistant", text: "RESUMO-DAILY-REVIEW: fake" }]).status, 4);
     assert.equal(run([{ type: "result", is_error: true, result: "RESUMO-DAILY-REVIEW: fake" }]).status, 4);
-    const ok = run([{ type: "system" }, { type: "result", result: "RESUMO-DAILY-REVIEW: findings=0" }]);
+    // #16366: o parser exige o resultado estruturado; o resumo sai do publicador.
+    assert.equal(run([{ type: "result", result: "RESUMO-DAILY-REVIEW: fake" }]).status, 4);
+    const ok = run([{ type: "system" }, { type: "result", structured_output: { findings: [] } }]);
     assert.equal(ok.status, 0);
-    assert.equal(ok.stdout, "RESUMO-DAILY-REVIEW: findings=0");
+    assert.equal(ok.stdout, '{"findings":[]}');
   });
 });
 

@@ -91,6 +91,7 @@ import {
   type ApoioTagDiffEntry,
   type ApoioSubscriberSnapshot as ApoioLevelSnapshot,
 } from "./lib/apoio-nivel-sync.ts";
+import { excludeEditorContacts, readEditorContactIdentity } from "./lib/apoio-gate-editor-emails.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -270,7 +271,10 @@ async function main(): Promise<void> {
   const forceBlastRadius = hasFlag(argv, "force-blast-radius");
   const blastGuard = evaluateBlastRadiusGuard(diff.toRemove.length, current, forceBlastRadius);
 
-  logDiff(diff, removalsBlockedByPartialData, LOG_PREFIX);
+  // #16186: mesma regra do alarme diário para os contatos do editor.
+  const unmatched = excludeEditorContacts(diff.notSubscribed, readEditorContactIdentity(ROOT));
+  if (unmatched.ignored > 0) process.stderr.write(`${LOG_PREFIX} ${unmatched.ignored} contato(s) do editor ignorado(s).\n`);
+  logDiff({ ...diff, notSubscribed: unmatched.kept }, removalsBlockedByPartialData, LOG_PREFIX);
   logBlastRadiusGuard(blastGuard, LOG_PREFIX);
 
   if (!hasFlag(argv, "push")) {

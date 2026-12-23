@@ -137,9 +137,11 @@ npm run sync-env` aponta o binário direto, pulando PATH e o fallback fixo.
 
 ## O que está fora do vault (de propósito)
 
-- `data/.credentials.json` (Google OAuth) e `data/.fb-credentials.json`
-  (Facebook Page token) — não são env vars, são arquivos de credencial
-  gerados por fluxo OAuth local; continuam fora do Doppler.
+- `.credentials.json` (Google OAuth) e `.fb-credentials.json` (Facebook Page
+  token) — não são env vars, são arquivos de credencial gerados por fluxo OAuth
+  local; continuam fora do Doppler. Moram em `~/.config/diaria/`, um por
+  máquina (#16377); `data/` só é lida por compatibilidade enquanto o arquivo
+  não for movido, e os filtros do bisync excluem `*credentials*.json*`.
 - Segredos gerenciados pela claude.ai (Beehiiv MCP OAuth, Gmail MCP OAuth) —
   não passam por `.env`, ver `docs/secret-rotation.md`.
 

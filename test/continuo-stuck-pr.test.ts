@@ -180,12 +180,9 @@ describe("wiring em continuo-pr-review.sh", () => {
     assert.ok(call < list, "o resolvedor tem de rodar antes do laço (PR fechada não é revisada de novo)");
   });
   it("#8766: o prompt de review usa diff three-dot, nunca two-dot contra BASE_SHA", () => {
-    const prompt = review.slice(review.indexOf('PROMPT="'));
-    assert.match(prompt, /git diff \$BASE_SHA\.\.\.\$HEAD_SHA/);
-    // a única ocorrência two-dot permitida é a da própria advertência "Nunca use"
-    const twoDot = prompt.match(/git diff \$BASE_SHA\.\.\$HEAD_SHA/g) ?? [];
-    assert.equal(twoDot.length, 1);
-    assert.match(prompt, /Nunca use \\`git diff \$BASE_SHA\.\.\$HEAD_SHA\\`/);
+    // #16366: a sessão não roda git; o diff que ela lê é gerado pelo script.
+    assert.match(review, /review_material "\$REVIEW_CWD" "\$BASE_SHA\.\.\.\$HEAD_SHA" /);
+    assert.doesNotMatch(review, /review_material "\$REVIEW_CWD" "\$BASE_SHA\.\.\$HEAD_SHA"/);
   });
 });
 

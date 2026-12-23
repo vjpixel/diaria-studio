@@ -158,7 +158,7 @@ No 300 o bruto é baixado para `~/.cache/diaria-video-montagem/{AAMMDD}/bruto/`
 e o work dir (áudio, clipes da prévia) fica em `.../{AAMMDD}/work/` (em disco: o
 `/tmp` dele é tmpfs); o check pede 3x o tamanho do bruto livre nesse disco;
 apagar a pasta da edição depois do `/diaria-publica` libera o espaço.
-Auth: o OAuth do projeto (`data/.credentials.json`), o mesmo do
+Auth: o OAuth do projeto (`~/.config/diaria/.credentials.json`), o mesmo do
 `fetch-drive-video.ts`.
 
 ### Redução de ruído da faixa tratada: DeepFilterNet (#13234)

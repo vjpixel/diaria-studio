@@ -126,7 +126,7 @@ describe("orchestrator-stage-6.md §6b-replies — contagem única de já proces
   it("o N do gate soma as não abertas do passo 0 e result.alreadyProcessedCount", () => {
     assert.ok(start !== -1, "§6b-replies não encontrada");
     const gateLine = section.split("\n").find((l) => l.includes("já processada(s) no Passo 1b")) ?? "";
-    assert.match(gateLine, /não abertas do passo 0 \+ `result\.alreadyProcessedCount`/);
+    assert.match(gateLine, /puladas do passo 0 \(`skipped`\) \+ `result\.alreadyProcessedCount`/);
   });
 
   it("result.alreadyProcessedCount não vira linha própria do gate (só na soma)", () => {

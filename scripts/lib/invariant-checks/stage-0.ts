@@ -5,6 +5,7 @@
  * ausente — evita rodar 30min de pesquisa pra falhar no Stage 4.
  */
 
+import { GOOGLE_CREDENTIALS_FILE, resolveSecretFile } from "../secret-files.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -239,18 +240,18 @@ function checkMcpBinariesExist(): InvariantViolation[] {
 }
 
 /**
- * `data/.credentials.json` deve existir e ser parseável (Drive OAuth tokens).
+ * `.credentials.json` (`~/.config/diaria/` ou `data/`, #16377) deve existir e ser parseável (Drive OAuth tokens).
  * Sem ela, drive-sync falha cedo no Stage 1 (push após gate humano) ou tarde
  * (Stage 2/3/4 push) — melhor pegar no preflight.
  */
 function checkDriveCredsValid(): InvariantViolation[] {
-  const path = resolve(ROOT, "data/.credentials.json");
+  const path = resolveSecretFile(GOOGLE_CREDENTIALS_FILE);
   if (!existsSync(path)) {
     return [
       {
         rule: "drive-creds-valid",
         message:
-          "data/.credentials.json ausente — Drive sync vai falhar. " +
+          `${path} ausente — Drive sync vai falhar. ` +
           "Rode `npx tsx scripts/oauth-setup.ts` se nunca configurou.",
         source_issue: "#121",
         severity: "warning", // warning porque editor pode ter desligado Drive sync intencional
@@ -268,7 +269,7 @@ function checkDriveCredsValid(): InvariantViolation[] {
         {
           rule: "drive-creds-valid",
           message:
-            "data/.credentials.json sem refresh_token — token expira sem renew. " +
+            `${path} sem refresh_token — token expira sem renew. ` +
             "Re-rodar `npx tsx scripts/oauth-setup.ts` pra gerar novo.",
           source_issue: "#121",
           severity: "warning",
@@ -279,10 +280,10 @@ function checkDriveCredsValid(): InvariantViolation[] {
     return [
       {
         rule: "drive-creds-valid",
-        message: `data/.credentials.json não parseável: ${(e as Error).message}`,
+        message: `${path} não parseável: ${(e as Error).message}`,
         source_issue: "#121",
         severity: "error",
-        file: "data/.credentials.json",
+        file: path,
       },
     ];
   }
@@ -306,7 +307,7 @@ export const STAGE_0_RULES: InvariantRule[] = [
   },
   {
     id: "drive-creds-valid",
-    description: "data/.credentials.json existe e tem refresh_token (#121)",
+    description: ".credentials.json (~/.config/diaria ou data/) existe e tem refresh_token (#121)",
     source_issue: "#121",
     stage: 0,
     run: () => checkDriveCredsValid(),

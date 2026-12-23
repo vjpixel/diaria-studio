@@ -462,7 +462,7 @@ export function resolveUiTestSentAt(
       ok: false,
       reason:
         "--at <ISO> é obrigatório no --mark-ui-test-sent (capture com " +
-        "`node -e \"console.log(new Date().toISOString())\"` ANTES do clique em Send preview)",
+        "`npx tsx scripts/date-calc.ts --now` ANTES do clique em Send preview)",
     };
   }
   if (!ISO_WITH_ZONE_RE.test(raw)) {

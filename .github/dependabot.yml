@@ -1,0 +1,19 @@
+# #16376: atualização semanal e agrupada. As actions são fixadas por SHA; o
+# Dependabot atualiza o SHA e o comentário de versão juntos.
+version: 2
+updates:
+  # Um lockfile na raiz cobre os workspaces (workers/*).
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]

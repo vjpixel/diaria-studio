@@ -22,6 +22,13 @@
  * extras), nunca erro: a ausência de editores não pode bloquear o push dos
  * apoiadores. JSON malformado, por outro lado, LANÇA — não dá pra distinguir
  * "sem editores" de "arquivo quebrado" e o push tem de parar antes de gravar.
+ *
+ * #16186: a mesma chave também tira os contatos do editor do aviso "apoiador
+ * pago sem assinante ativo" (`excludeEditorContacts`, usado por
+ * `apoios-diff-alarm.ts` e `sync-apoio-nivel-kit.ts`). O editor pode estar no
+ * apoia.se com um endereço fora de `emails`; aí vale o `contact_ids` (id do
+ * contato no apoia.se), que não grava dado pessoal neste repo público e não
+ * mexe nas allowlists dos gates.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -57,21 +64,69 @@ export function parseApoioGateEditorEmails(config: unknown): string[] {
   return [...out].sort();
 }
 
-/** Lê `platform.config.json` de `rootDir`. Arquivo ausente → `[]`; JSON
- * inválido → lança (ver cabeçalho). */
-export function readApoioGateEditorEmails(rootDir: string): string[] {
+/** Identidade do editor para os avisos de apoio (#16186). */
+export interface EditorContactIdentity {
+  emails: readonly string[];
+  contactIds: readonly string[];
+}
+
+/** Pura: `apoio_gate_editor_emails.contact_ids` (ids de contato no apoia.se).
+ * Mesmo fail-soft de `parseApoioGateEditorEmails`.
+ *
+ * @pure
+ */
+export function parseApoioGateEditorContactIds(config: unknown): string[] {
+  if (!config || typeof config !== "object") return [];
+  const slice = (config as Record<string, unknown>)[APOIO_GATE_EDITOR_EMAILS_CONFIG_KEY];
+  if (!slice || typeof slice !== "object") return [];
+  const ids = (slice as Record<string, unknown>).contact_ids;
+  if (!Array.isArray(ids)) return [];
+  return [...new Set(ids.filter((i): i is string => typeof i === "string").map((i) => i.trim()).filter(Boolean))];
+}
+
+/**
+ * Pura: tira da lista os contatos do editor (por `contactId` ou por qualquer
+ * e-mail). Só eles: os demais seguem, na ordem. Identidade vazia não tira
+ * ninguém.
+ *
+ * @pure
+ */
+export function excludeEditorContacts<T extends { contactId: string; emails: readonly string[] }>(
+  contacts: readonly T[],
+  editor: EditorContactIdentity,
+): { kept: T[]; ignored: number } {
+  const ids = new Set(editor.contactIds);
+  const emails = new Set(editor.emails.map(normalizeGateEmail).filter(Boolean));
+  const kept = contacts.filter(
+    (c) => !ids.has(c.contactId) && !c.emails.some((e) => emails.has(normalizeGateEmail(e))),
+  );
+  return { kept, ignored: contacts.length - kept.length };
+}
+
+/** Arquivo ausente → `null`; JSON inválido → lança (ver cabeçalho). */
+function readPlatformConfig(rootDir: string): unknown {
   const path = resolve(rootDir, "platform.config.json");
-  if (!existsSync(path)) return [];
-  let parsed: unknown;
+  if (!existsSync(path)) return null;
   try {
-    parsed = JSON.parse(readFileSync(path, "utf8"));
+    return JSON.parse(readFileSync(path, "utf8"));
   } catch (e) {
     throw new Error(
       `${path} não pôde ser parseado (${(e as Error).message}) — sem ele não dá pra saber os e-mails de ` +
         `editor (${APOIO_GATE_EDITOR_EMAILS_CONFIG_KEY}). Conserte o JSON antes de rodar.`,
     );
   }
-  return parseApoioGateEditorEmails(parsed);
+}
+
+/** Lê `platform.config.json` de `rootDir`. Arquivo ausente → `[]`; JSON
+ * inválido → lança. */
+export function readApoioGateEditorEmails(rootDir: string): string[] {
+  return parseApoioGateEditorEmails(readPlatformConfig(rootDir));
+}
+
+/** E-mails e ids de contato do editor, mesma leitura e mesmas regras. */
+export function readEditorContactIdentity(rootDir: string): EditorContactIdentity {
+  const config = readPlatformConfig(rootDir);
+  return { emails: parseApoioGateEditorEmails(config), contactIds: parseApoioGateEditorContactIds(config) };
 }
 
 /**

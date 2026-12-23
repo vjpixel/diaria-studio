@@ -167,9 +167,9 @@ Em modo `local`, fechar as abas ANTES de matar os processos. Causa raiz da #3700
    **Exceção consciente ao #738 (#3732):** só neste teardown pós-gate, `claude-in-chrome` indisponível não renderiza halt banner nem aguarda resposta: o gate já foi respondido (→ fallback §4d teardown). Não citar como precedente fora daqui.
 
 ```bash
-NEWS_PID=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync('{EDITION_DIR}/_internal/04-newsletter-url.json','utf8')).newsletter_url_pid||'')}catch(e){}")
+NEWS_PID=$(npx tsx scripts/json-field.ts --file {EDITION_DIR}/_internal/04-newsletter-url.json --get newsletter_url_pid)
 [ -n "$NEWS_PID" ] && npx tsx scripts/serve-preview.ts --stop-pid "$NEWS_PID"
-SOCIAL_PID=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync('{EDITION_DIR}/_internal/05-social-preview.json','utf8')).social_preview_url_pid||'')}catch(e){}")
+SOCIAL_PID=$(npx tsx scripts/json-field.ts --file {EDITION_DIR}/_internal/05-social-preview.json --get social_preview_url_pid)
 [ -n "$SOCIAL_PID" ] && npx tsx scripts/serve-preview.ts --stop-pid "$SOCIAL_PID"
 ```
 Best-effort: `--stop-pid` com PID morto não é fatal; nunca bloquear o encerramento por isso nem pelo fechamento de aba (passos 1-3). **Artifacts (#6003) não fazem parte deste teardown**: sobrevivem à sessão.
@@ -310,9 +310,9 @@ Cenário: reestruturação que não é reorder puro nem inserção (ex.: "demove
 
 **Teardown dos preview servers locais (#3546) e das abas do Chrome (#3700)** — rodar aqui também no caminho `auto_approve = true` (gate pulado inteiramente, mas os servidores/abas de §4b sobem do mesmo jeito no pré-render). Se o editor já respondeu `sim` no gate humano, o teardown (fechamento de aba incluído — mesmo procedimento de §4d, passos 1-3) já rodou em §4d — idempotente, seguro repetir (mesmo bloco):
 ```bash
-NEWS_PID=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync('{EDITION_DIR}/_internal/04-newsletter-url.json','utf8')).newsletter_url_pid||'')}catch(e){}")
+NEWS_PID=$(npx tsx scripts/json-field.ts --file {EDITION_DIR}/_internal/04-newsletter-url.json --get newsletter_url_pid)
 [ -n "$NEWS_PID" ] && npx tsx scripts/serve-preview.ts --stop-pid "$NEWS_PID"
-SOCIAL_PID=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync('{EDITION_DIR}/_internal/05-social-preview.json','utf8')).social_preview_url_pid||'')}catch(e){}")
+SOCIAL_PID=$(npx tsx scripts/json-field.ts --file {EDITION_DIR}/_internal/05-social-preview.json --get social_preview_url_pid)
 [ -n "$SOCIAL_PID" ] && npx tsx scripts/serve-preview.ts --stop-pid "$SOCIAL_PID"
 ```
 
