@@ -143,14 +143,15 @@ describe("#9012 — Meta Ads ingest: retry de blip de rede + exit code fail-loud
     const fetchImpl = (async (url: string, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
       seen.push({ url, auth: headers.get("Authorization"), hasSignal: init?.signal instanceof AbortSignal });
-      if (url.startsWith("https://next.example/page2")) {
+      if (url.startsWith("https://graph.facebook.com/page2")) {
         page2Calls++;
         if (page2Calls === 1) throw new TypeError("fetch failed");
         return jsonResponse(200, OK_BODY);
       }
       return jsonResponse(200, {
         data: [{ date_start: "2026-09-27", spend: "10", clicks: "1", impressions: "10" }],
-        paging: { next: "https://next.example/page2" },
+        // Formato: https://developers.facebook.com/docs/graph-api/results
+        paging: { next: "https://graph.facebook.com/page2" },
       });
     }) as typeof fetch;
 
