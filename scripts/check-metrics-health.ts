@@ -17,6 +17,8 @@
  *     `scripts/lib/metrics/acquisition-store-deps.ts` (o mesmo par usado por
  *     `scripts/metrics-cli.ts`, #7295), 1 chamada de `computar()` por dia da
  *     janela.
+ *   - `doi-confirmacao-dia` desde 23/12/2026 (#16571) mede a primeira abertura em 7
+ *     dias; o descrito no item seguinte vale para as safras anteriores.
  *   - `doi-confirmacao-dia` (#8552) — calcula uma taxa real quando houver ≥2
  *     snapshots diários do Kit sob `data/subscriber-state-snapshots/kit/`
  *     (`scripts/subscriber-state-snapshot.ts` grava; nenhuma task agendada

@@ -180,6 +180,7 @@ describe("relatório da fase 2 (#16571)", () => {
     const texto = renderPhase2ReportText(r);
     assert.match(texto, /DEFINIÇÃO MUDA em 2026-12-23/);
     assert.match(texto, /1\/2 50\.0%/);
+    assert.match(texto, /Base das colunas de confirmação .*Meta 1,/);
   });
 
   it("sem store: sem dado, nunca 0%", () => {

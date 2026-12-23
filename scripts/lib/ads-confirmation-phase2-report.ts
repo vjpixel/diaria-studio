@@ -125,8 +125,8 @@ export interface Phase2ChannelRow {
   /**
    * Cobertura do import do canal "dono" (0..1): (importados pelo lote do canal
    * E `active` hoje) / confirmados. Desde #16571 numerador, denominador e
-   * `importCanalNaoAtivo` contam só cadastros anteriores ao corte. Numerador e denominador olham o MESMO
-   * estado atual, então nunca passa de 100% (#10412 — antes o numerador
+   * `importCanalNaoAtivo` contam só cadastros anteriores ao corte. Numerador e
+   * denominador olham o MESMO estado atual, então nunca passa de 100% (#10412 — antes o numerador
    * contava todo importado, inclusive quem saiu depois, e o denominador só os
    * `active`). Quem foi importado e saiu aparece em `importCanalNaoAtivo`.
    */
@@ -339,6 +339,11 @@ export function renderPhase2ReportText(r: Phase2Report): string {
     lines.push(
       `A DEFINIÇÃO MUDA em ${ABERTURA_DEFINICAO_DESDE}: o cadastro do Brasil passou a nascer ativo. ` +
         "Confirmados, taxa, pendentes, saíram e cobertura contam só cadastros anteriores; a partir da data, use a abertura abaixo.",
+    );
+    lines.push(
+      `Base das colunas de confirmação (cadastros anteriores a ${ABERTURA_DEFINICAO_DESDE}): ` +
+        r.rows.map((x) => `${LABEL[x.channel]} ${x.cadastrosConfirmacao}`).join(", ") +
+        ".",
     );
     lines.push("");
   }
