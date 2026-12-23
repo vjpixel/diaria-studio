@@ -79,6 +79,23 @@ const CAMPANHAS_FIXTURE = [
   "Total: Campanhas,,,,,,,,,,,\"958,01\"",
 ].join("\n");
 
+describe("#16454 — delimitador explícito", () => {
+  it("preâmbulo de 2 linhas e campanhas com | no nome: colunas certas", () => {
+    const csv = [
+      "Relatório de campanha",
+      "Todo o período",
+      "Campanha,Custo",
+      'Search | BR | c1,"10,00"',
+      'Search | BR | c2,"20,00"',
+      'Search | BR | c3,"30,00"',
+    ].join("\n");
+    const { rows, errors } = parseGoogleAdsCampanhasCsv(csv);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(rows[0], { campanha: "Search | BR | c1", custo: 10 });
+    assert.equal(rows.length, 3);
+  });
+});
+
 describe("#5503 — findHeaderRowIndex / parsePanelCsv", () => {
   it("acha o header por PRESENÇA de coluna, ignorando 2 linhas de preâmbulo livre", () => {
     const rows = [
