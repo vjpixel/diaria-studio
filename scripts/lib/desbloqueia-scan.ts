@@ -155,6 +155,7 @@
  */
 import {
   classifyExecTrackWithRule,
+  BLOCKED_LABELS_SET,
   ENGAVETADAS_LABELS,
   type ExecTrack,
   type ExecTrackInput,
@@ -599,16 +600,22 @@ function decideStatus(args: {
     return adiamentoSuprime ? "acao-adiada" : "bloqueio-confirmado";
   }
 
-  // #16350 — sem marcador de bloqueio, o corpo também documenta a condição.
+  if (adiamentoSuprime) return "acao-adiada";
+
+  // #16350 — o corpo só explica a label dedicada de dependência.
+  // Outros bloqueios e adiamentos precisam de avaliação independente.
+  const bloqueioIndependente = input.labels.some((label) =>
+    label !== "dependencia-aberta" &&
+    (BLOCKED_LABELS_SET.has(label) || label === "not-this-week" || label === "next-month")
+  );
+  // Sem marcador de bloqueio, o corpo também documenta a condição.
   // Só todas fechadas tornam o bloqueio obsoleto; estado não lido nunca libera.
   const bodyDeps = escopo === "bloqueada" ? parseDependsOn(input.body, input.number) : [];
-  if (bodyDeps.length > 0) {
+  if (input.labels.includes("dependencia-aberta") && !bloqueioIndependente && bodyDeps.length > 0) {
     return bodyDeps.every((n) => input.bodyDependencyStates?.get(n) === "closed")
       ? "bloqueio-obsoleto"
       : "bloqueio-confirmado";
   }
-
-  if (adiamentoSuprime) return "acao-adiada";
 
   // Sem marcador nenhum, o destino depende do BUCKET de origem — ver
   // `DesbloqueioEscopo`. Colapsar os três em `precisa-pergunta` jogaria o
@@ -698,7 +705,7 @@ export interface DesbloqueioScanReport {
    */
   foraDoEscopoTracks: ForaDoEscopoItem[];
   /**
-   * #7711 review — dependências (`condicao.tipo === "depends_on"`) cujo
+   * #7711 review — dependências (no corpo `depends-on` ou em `condicao.tipo === "depends_on"`) cujo
    * estado NÃO deu pra resolver: issue inexistente, `gh` sem rede, token
    * expirado, JSON malformado. Todas resolvem pra `"missing"`, que nunca
    * desbloqueia — direção segura —, mas sem este campo a diferença entre

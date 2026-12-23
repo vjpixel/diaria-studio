@@ -332,8 +332,8 @@ export function trustedThreadComments(comments: unknown): ThreadComment[] {
 }
 
 /**
- * #7707 — resolve o estado das issues apontadas por marcadores
- * `bloqueio-execucao` com `condicao.tipo === "depends_on"`.
+ * #7707/#16350 — resolve o estado das issues apontadas por `depends-on`
+ * no corpo ou por `bloqueio-execucao` com `condicao.tipo === "depends_on"`.
  *
  * A lista de abertas da passada 1 já responde "está aberta?" de graça; só as
  * que NÃO estão nela precisam de uma chamada, e só pra distinguir `closed`
