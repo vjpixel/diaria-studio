@@ -23,7 +23,9 @@
       ],
       "project": [
         "scripts/**/*.ts"
-      ]
+      ],
+      // #16391: carregado por caminho pelo scripts/mcp/run-doppler-mcp.mjs, sem import.
+      "ignoreDependencies": ["@dopplerhq/mcp-server"]
     },
     "workers/*": {
       "entry": ["src/index.ts", "test/**/*.test.ts"],

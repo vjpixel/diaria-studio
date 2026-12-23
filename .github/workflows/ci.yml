@@ -129,9 +129,35 @@ jobs:
       # quando o ffmpeg já existe, põe teto por comando e tenta 3 vezes; o
       # timeout-minutes do passo é o teto de fora (travado por
       # test/ci-install-ffmpeg-15101.test.ts).
+      # #16550: os .deb vêm do cache quando há; o espelho do Ubuntu só entra
+      # quando falta. Gravado logo após o install (não no fim do job), para um
+      # teste vermelho não impedir a gravação. A chave muda com a imagem do
+      # runner. PR lê o cache do master e o próprio; só grava no próprio.
+      - name: Chave do cache do ffmpeg
+        id: ffmpeg-key
+        run: echo "key=ffmpeg-debs-v1-${ImageOS:-linux}-${ImageVersion:-sem-versao}-${RUNNER_ARCH}" >> "$GITHUB_OUTPUT"
+      - name: Restore cache do ffmpeg
+        id: ffmpeg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          path: ${{ runner.temp }}/ffmpeg-debs
+          key: ${{ steps.ffmpeg-key.outputs.key }}
       - name: Install ffmpeg
+        id: ffmpeg
         timeout-minutes: 15
+        env:
+          FFMPEG_DEB_CACHE_DIR: ${{ runner.temp }}/ffmpeg-debs
         run: bash scripts/ci-install-ffmpeg.sh
+      - name: Save cache do ffmpeg
+        if: steps.ffmpeg.outputs.save == 'true' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          path: ${{ runner.temp }}/ffmpeg-debs
+          key: ${{ steps.ffmpeg-key.outputs.key }}
       - run: npm ci
       # #14003: typecheck e smoke não dependem do shard; rodam só no 1º.
       - name: Typecheck

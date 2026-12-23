@@ -5,7 +5,11 @@ import type { ChildProcess, SpawnOptions } from "node:child_process";
 export type EnvVars = Record<string, string | undefined>;
 
 export declare const PROJECT_ROOT: string;
+export declare const GOOGLE_ADS_MCP_COMMIT: string;
 export declare const GOOGLE_ADS_MCP_SPEC: string;
+export declare const DOPPLER_MCP_ENTRY: string;
+export declare const CHILD_ENV_BASE_KEYS: string[];
+export declare const GOOGLE_ADS_CHILD_KEYS: string[];
 export declare const GOOGLE_ADS_MCP_BIN: string;
 export declare const GOOGLE_ADS_ENV_KEYS: string[];
 export declare const DOPPLER_MCP_TOKEN_KEY: "DOPPLER_MCP_TOKEN";
@@ -39,9 +43,9 @@ export declare function resolveGoogleAdsLaunch(
 ): GoogleAdsLaunch | LaunchError;
 export declare function resolveDopplerLaunch(
   env: EnvVars,
-  opts?: { find?: (name: string) => string | null },
+  opts?: { root?: string; exists?: (p: string) => boolean; node?: string },
 ): DopplerLaunch | LaunchError;
-export declare function buildDopplerChildEnv(base: EnvVars, childEnv: EnvVars): EnvVars;
+export declare function buildChildEnv(base: EnvVars, keys?: readonly string[], childEnv?: EnvVars): EnvVars;
 
 export declare const CLARICE_API_KEY_KEY: "CLARICE_API_KEY";
 export declare const CLARICE_MCP_HEADER: "X-Clarice-Api-Key";

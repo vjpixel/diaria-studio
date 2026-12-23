@@ -18,7 +18,11 @@ import {
   GOOGLE_ADS_ENV_KEYS,
   GOOGLE_ADS_MCP_SPEC,
   PROJECT_ROOT,
-  buildDopplerChildEnv,
+  CHILD_ENV_BASE_KEYS,
+  DOPPLER_MCP_ENTRY,
+  GOOGLE_ADS_CHILD_KEYS,
+  GOOGLE_ADS_MCP_COMMIT,
+  buildChildEnv,
   buildSpawnSpec,
   divergentKeys,
   envWithProjectKeys,
@@ -163,36 +167,96 @@ describe("resolveGoogleAdsLaunch (#8994)", () => {
     const r = okOf(resolveGoogleAdsLaunch(CREDS, { find: (n: string) => (n === "pipx" ? "/bin/pipx" : null), exists: credsExist }));
     assert.equal(r.command, "/bin/pipx");
     assert.deepEqual(r.args, ["run", "--spec", GOOGLE_ADS_MCP_SPEC, "google-ads-mcp"]);
-    assert.match(r.warning ?? "", /pipx install git\+https:\/\/github\.com\/googleads\/google-ads-mcp\.git/);
+    assert.match(r.warning ?? "", /pipx install git\+https:\/\/github\.com\/googleads\/google-ads-mcp\.git@[0-9a-f]{40}/);
   });
   it("nem binário nem pipx → erro", () => {
     assert.ok(resolveGoogleAdsLaunch(CREDS, { find: () => null, exists: credsExist }).error);
   });
 });
 
-describe("resolveDopplerLaunch / buildDopplerChildEnv (#8994)", () => {
+describe("resolveDopplerLaunch (#8994, #16391)", () => {
+  const opts = { root: "/r", exists: () => true, node: "/bin/node" };
   it("token ausente → erro claro, não sobe servidor", () => {
-    const r = resolveDopplerLaunch({}, { find: () => "/bin/npx" });
+    const r = resolveDopplerLaunch({}, opts);
     assert.match(errorOf(r), /DOPPLER_MCP_TOKEN ausente — adicione ao \.env/);
     assert.equal(r.command, undefined);
   });
   it("token vazio conta como ausente", () => {
-    assert.ok(resolveDopplerLaunch({ DOPPLER_MCP_TOKEN: "" }, { find: () => "/bin/npx" }).error);
+    assert.ok(resolveDopplerLaunch({ DOPPLER_MCP_TOKEN: "" }, opts).error);
   });
   it("não cai para um DOPPLER_TOKEN pré-existente (escopo mais amplo)", () => {
-    assert.ok(resolveDopplerLaunch({ DOPPLER_TOKEN: "amplo" }, { find: () => "/bin/npx" }).error);
+    assert.ok(resolveDopplerLaunch({ DOPPLER_TOKEN: "amplo" }, opts).error);
   });
-  it("token presente → npx read-only com DOPPLER_TOKEN no filho", () => {
-    const r = okOf(resolveDopplerLaunch({ DOPPLER_MCP_TOKEN: "t" }, { find: () => "/bin/npx" }));
-    assert.equal(r.command, "/bin/npx");
-    assert.deepEqual(r.args, ["-y", "@dopplerhq/mcp-server", "--read-only"]);
+  it("token presente → node + binário local read-only, sem npx", () => {
+    const r = okOf(resolveDopplerLaunch({ DOPPLER_MCP_TOKEN: "t" }, opts));
+    assert.equal(r.command, "/bin/node");
+    assert.deepEqual(r.args, [join("/r", DOPPLER_MCP_ENTRY), "--read-only"]);
     assert.deepEqual(r.childEnv, { DOPPLER_TOKEN: "t" });
   });
-  it("buildDopplerChildEnv tira o token cru e childEnv vence DOPPLER_TOKEN herdado", () => {
-    const base = { PATH: "/bin", [DOPPLER_MCP_TOKEN_KEY]: "t", DOPPLER_TOKEN: "amplo" };
-    const out = buildDopplerChildEnv(base, { DOPPLER_TOKEN: "t" });
-    assert.deepEqual(out, { PATH: "/bin", DOPPLER_TOKEN: "t" });
-    assert.equal(base.DOPPLER_TOKEN, "amplo"); // não muta
+  it("pacote não instalado → erro mandando rodar npm ci", () => {
+    const r = resolveDopplerLaunch({ DOPPLER_MCP_TOKEN: "t" }, { ...opts, exists: () => false });
+    assert.match(errorOf(r), /npm ci/);
+  });
+});
+
+describe("#16391 versões fixadas", () => {
+  const pkg = JSON.parse(readFileSync(join(PROJECT_ROOT, "package.json"), "utf8"));
+  const lock = JSON.parse(readFileSync(join(PROJECT_ROOT, "package-lock.json"), "utf8"));
+  it("@dopplerhq/mcp-server é devDependency com versão exata, igual no lockfile e com integridade", () => {
+    const v = pkg.devDependencies["@dopplerhq/mcp-server"];
+    assert.match(v, /^\d+\.\d+\.\d+$/);
+    const entry = lock.packages["node_modules/@dopplerhq/mcp-server"];
+    assert.equal(entry.version, v);
+    assert.match(entry.integrity, /^sha512-/);
+  });
+  it("o spec git do google-ads-mcp termina em SHA de 40 caracteres", () => {
+    assert.match(GOOGLE_ADS_MCP_COMMIT, /^[0-9a-f]{40}$/);
+    assert.match(GOOGLE_ADS_MCP_SPEC, /\.git@[0-9a-f]{40}$/);
+  });
+  it("docs/setup.md instala o mesmo commit", () => {
+    const doc = readFileSync(join(PROJECT_ROOT, "docs/setup.md"), "utf8");
+    assert.ok(doc.includes(`pipx install --force ${GOOGLE_ADS_MCP_SPEC}`));
+  });
+});
+
+describe("#16391 buildChildEnv: o filho recebe só o necessário", () => {
+  const harness = {
+    PATH: "/bin",
+    HOME: "/h",
+    https_proxy: "http://p",
+    BREVO_API_KEY: "x",
+    ANTHROPIC_API_KEY: "x",
+    GITHUB_TOKEN: "x",
+    DOPPLER_TOKEN: "amplo",
+    DOPPLER_MCP_TOKEN: "t",
+  };
+  it("doppler: base + DOPPLER_TOKEN do childEnv; nenhuma outra credencial", () => {
+    assert.deepEqual(buildChildEnv(harness, [], { DOPPLER_TOKEN: "t" }), {
+      PATH: "/bin",
+      HOME: "/h",
+      https_proxy: "http://p",
+      DOPPLER_TOKEN: "t",
+    });
+    assert.equal(harness.DOPPLER_TOKEN, "amplo"); // não muta
+    assert.equal(buildChildEnv(harness).DOPPLER_TOKEN, undefined);
+    assert.equal(DOPPLER_MCP_TOKEN_KEY in buildChildEnv(harness), false);
+  });
+  it("google-ads: leva as chaves do servidor e nada de outra credencial", () => {
+    const creds = Object.fromEntries(GOOGLE_ADS_ENV_KEYS.map((k) => [k, "v"]));
+    const out = buildChildEnv({ ...harness, ...creds }, GOOGLE_ADS_CHILD_KEYS);
+    assert.deepEqual(out, { PATH: "/bin", HOME: "/h", https_proxy: "http://p", ...creds });
+  });
+  it("Windows: preserva o nome original (Path, SystemRoot, APPDATA, USERPROFILE)", () => {
+    const win = { Path: "C:\\n", SystemRoot: "C:\\W", APPDATA: "a", USERPROFILE: "u", ComSpec: "c", OUTRA: "x" };
+    const { OUTRA: _o, ...expected } = win;
+    assert.deepEqual(buildChildEnv(win), expected);
+    for (const k of ["SystemRoot", "APPDATA", "USERPROFILE"]) assert.ok(CHILD_ENV_BASE_KEYS.includes(k), k);
+  });
+  it("os dois entrypoints passam o filho por buildChildEnv", () => {
+    for (const f of ["run-doppler-mcp.mjs", "run-google-ads-mcp.mjs"]) {
+      const src = readFileSync(join(PROJECT_ROOT, "scripts/mcp", f), "utf8");
+      assert.match(src, /launch\(buildSpawnSpec\([^)]*\), buildChildEnv\(/, f);
+    }
   });
 });
 

@@ -17,8 +17,8 @@
  * mas VAZIO no ambiente conta como ausente (ver `mergeEnvNoOverride`).
  *
  * **Menor privilégio:** do `.env` só entram as chaves listadas pelo wrapper
- * (`pickKeys`), nunca o `.env` inteiro; o ambiente do harness é herdado
- * como está.
+ * (`pickKeys`), nunca o `.env` inteiro; e o filho (o servidor MCP) recebe só
+ * a lista de `buildChildEnv` (#16391), nunca o ambiente do harness inteiro.
  *
  * **Invariante de stdio:** é MCP sobre stdio — NADA aqui escreve em stdout.
  * Toda mensagem de diagnóstico vai pra stderr; stdout é do servidor.
@@ -37,8 +37,14 @@ import { parse as dotenvParse } from "dotenv";
 /** Root do projeto: 2 níveis acima de `scripts/mcp/` — independe do cwd com que o harness spawna. */
 export const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-/** Spec git do google-ads-mcp — o mesmo que `pipx install` recebe. */
-export const GOOGLE_ADS_MCP_SPEC = "git+https://github.com/googleads/google-ads-mcp.git";
+/**
+ * Spec git do google-ads-mcp — o mesmo que `pipx install` recebe. Fixado em
+ * commit (#16391): o servidor recebe credencial, e sem `@SHA` o que sobe é o
+ * HEAD do dia. O commit é o da tag v0.0.7 do repo oficial. Para atualizar:
+ * trocar o SHA aqui e em `docs/setup.md`, e reinstalar com `pipx install --force`.
+ */
+export const GOOGLE_ADS_MCP_COMMIT = "70f2665fda9e56b067428222929b9195d8573e01";
+export const GOOGLE_ADS_MCP_SPEC = `git+https://github.com/googleads/google-ads-mcp.git@${GOOGLE_ADS_MCP_COMMIT}`;
 export const GOOGLE_ADS_MCP_BIN = "google-ads-mcp";
 
 /** Chaves do `.env` repassadas ao servidor google-ads (ADC + config da conta). */
@@ -49,7 +55,67 @@ export const GOOGLE_ADS_ENV_KEYS = [
   "GOOGLE_APPLICATION_CREDENTIALS",
 ];
 
+/**
+ * O que o filho google-ads recebe além da base: as chaves do `.env`, o que o
+ * `pipx run` usa pra achar venv/cache e o que o gRPC usa pra proxy e CA.
+ */
+export const GOOGLE_ADS_CHILD_KEYS = [
+  ...GOOGLE_ADS_ENV_KEYS,
+  "PIPX_HOME",
+  "PIPX_BIN_DIR",
+  "PIPX_DEFAULT_PYTHON",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "GRPC_PROXY",
+  "NO_GRPC_PROXY",
+  "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH",
+];
+
 export const DOPPLER_MCP_TOKEN_KEY = "DOPPLER_MCP_TOKEN";
+
+/** Entrypoint do `@dopplerhq/mcp-server` (devDependency com versão exata, #16391), relativo à raiz. */
+export const DOPPLER_MCP_ENTRY = "node_modules/@dopplerhq/mcp-server/dist/index.js";
+
+/**
+ * Variáveis de sistema que qualquer servidor MCP filho recebe (#16391).
+ * Comparadas sem diferenciar maiúsculas (o Windows usa `Path`/`SystemRoot`, e
+ * os proxies aparecem nas duas caixas). Nenhuma delas é credencial do projeto.
+ */
+export const CHILD_ENV_BASE_KEYS = [
+  "PATH",
+  "HOME",
+  "LANG",
+  "LC_ALL",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  // proxy e CA corporativa
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "REQUESTS_CA_BUNDLE",
+  // Windows: sem elas o processo filho não sobe (Neo)
+  "SystemRoot",
+  "SystemDrive",
+  "windir",
+  "ComSpec",
+  "PATHEXT",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "USERPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "ProgramData",
+  "ProgramFiles",
+  "ProgramFiles(x86)",
+  "NUMBER_OF_PROCESSORS",
+  "PROCESSOR_ARCHITECTURE",
+];
 
 /** Var da key da Clarice — a mesma do REST (`scripts/clarice-correct.ts`). */
 export const CLARICE_API_KEY_KEY = "CLARICE_API_KEY";
@@ -179,8 +245,10 @@ export function resolveGoogleAdsLaunch(env, { find = (n) => findOnPath(n), exist
  * harness reportar só `CONNECTION_CLOSED`, sem dizer o porquê.
  * O token vira `DOPPLER_TOKEN` só no ambiente do filho; nunca cai para um
  * `DOPPLER_TOKEN` pré-existente (escopo mais amplo — ver docs/setup.md 5a).
+ * O servidor é o instalado pelo `npm ci` (devDependency com versão exata,
+ * #16391), nunca `npx -y` (que baixaria o que o registry tiver no dia).
  */
-export function resolveDopplerLaunch(env, { find = (n) => findOnPath(n) } = {}) {
+export function resolveDopplerLaunch(env, { root = PROJECT_ROOT, exists = existsSync, node = process.execPath } = {}) {
   const token = env[DOPPLER_MCP_TOKEN_KEY];
   if (!token) {
     return {
@@ -189,23 +257,23 @@ export function resolveDopplerLaunch(env, { find = (n) => findOnPath(n) } = {}) 
         `(Service Token SOMENTE LEITURA dedicado, ver docs/setup.md passo 5a).`,
     };
   }
-  const npx = find("npx");
-  if (!npx) return { error: `[run-doppler-mcp] "npx" não está no PATH.` };
-  return {
-    command: npx,
-    args: ["-y", "@dopplerhq/mcp-server", "--read-only"],
-    childEnv: { DOPPLER_TOKEN: token },
-  };
+  const entry = join(root, DOPPLER_MCP_ENTRY);
+  if (!exists(entry)) {
+    return { error: `[run-doppler-mcp] ${DOPPLER_MCP_ENTRY} não existe — rode \`npm ci\` na raiz do projeto.` };
+  }
+  return { command: node, args: [entry, "--read-only"], childEnv: { DOPPLER_TOKEN: token } };
 }
 
 /**
- * Ambiente do filho do doppler: tira o `DOPPLER_MCP_TOKEN` cru (o servidor
- * só precisa de `DOPPLER_TOKEN`) e aplica `childEnv` por cima — inclusive
- * sobre um `DOPPLER_TOKEN` herdado de escopo mais amplo.
+ * Ambiente do filho (#16391): só `CHILD_ENV_BASE_KEYS` + `keys` do ambiente
+ * recebido, com `childEnv` por cima. Nada mais atravessa — nem as outras
+ * credenciais que o harness carregue, nem um `DOPPLER_TOKEN` de escopo amplo.
  */
-export function buildDopplerChildEnv(base, childEnv) {
-  const { [DOPPLER_MCP_TOKEN_KEY]: _omit, ...rest } = base;
-  return { ...rest, ...childEnv };
+export function buildChildEnv(base, keys = [], childEnv = {}) {
+  const allowed = new Set([...CHILD_ENV_BASE_KEYS, ...keys].map((k) => k.toUpperCase()));
+  const out = {};
+  for (const [k, v] of Object.entries(base)) if (allowed.has(k.toUpperCase())) out[k] = v;
+  return { ...out, ...childEnv };
 }
 
 /**

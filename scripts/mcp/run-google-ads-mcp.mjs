@@ -9,7 +9,9 @@
  * stdio é do servidor — este arquivo só escreve em stderr. Ver mcp-wrapper-core.mjs.
  */
 import {
+  GOOGLE_ADS_CHILD_KEYS,
   GOOGLE_ADS_ENV_KEYS,
+  buildChildEnv,
   buildSpawnSpec,
   launch,
   loadEnvOrExit,
@@ -23,4 +25,4 @@ if (resolved.error) {
   process.exit(1);
 }
 if (resolved.warning) process.stderr.write(resolved.warning + "\n");
-launch(buildSpawnSpec(resolved.command, resolved.args), env);
+launch(buildSpawnSpec(resolved.command, resolved.args), buildChildEnv(env, GOOGLE_ADS_CHILD_KEYS));
