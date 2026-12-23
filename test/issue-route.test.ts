@@ -331,7 +331,8 @@ function fakeGh(initial: FakeIssueState): { run: GhRunFn; state: FakeIssueState;
           labels: state.labels.map((name) => ({ name })),
           body: state.body,
           state: state.state,
-          comments: state.comments.map((body) => ({ body })),
+          // o `gh` real sempre devolve `authorAssociation`.
+          comments: state.comments.map((body) => ({ body, authorAssociation: "OWNER", createdAt: "2026-08-01T00:00:00Z" })),
         }),
         stderr: "",
       };
@@ -453,6 +454,31 @@ describe("routeIssue — fluxo feliz", () => {
     assert.equal(first.commentAction, "posted");
     assert.equal(second.commentAction, "deduped");
     assert.equal(gh.state.comments.length, 1);
+  });
+
+  it("#16204: --motivo dependencia sem --depends-on nem marcador no corpo é recusado sem escrita", () => {
+    const opts = { issue: 49, track: "bloqueada" as RouteTrack, motivo: "dependencia" as const, reason: "espera a outra", cwd: "/tmp" };
+    const without = fakeGh({ labels: [], body: "", state: "OPEN", comments: [] });
+    const refused = routeIssue({ ...opts, ghRun: without.run });
+    assert.equal(refused.ok, false);
+    assert.match(refused.error ?? "", /depends-on/);
+    assert.ok(!without.calls.some((c) => c[1] === "edit" || c[1] === "comment"));
+    const withMarker = fakeGh({ labels: [], body: "<!-- depends-on: #5 -->", state: "OPEN", comments: [] });
+    assert.equal(routeIssue({ ...opts, ghRun: withMarker.run }).ok, true);
+  });
+
+  it("#16204: rota A, B, A com o mesmo motivo termina com o marcador em A", () => {
+    const gh = fakeGh({ labels: [], body: "", state: "OPEN", comments: [] });
+    const go = (track: RouteTrack, reason: string) =>
+      routeIssue({ issue: 48, track, reason, triagedAt: "2026-12-23T11:00:00Z", cwd: "/tmp", ghRun: gh.run, now: new Date("2026-12-23T12:00:00Z") });
+    assert.equal(go("overnight", "mecânico").commentAction, "posted");
+    const b = go("develop", "precisa do editor");
+    assert.equal(b.commentAction, "posted", b.error);
+    assert.equal(go("overnight", "mecânico").commentAction, "posted");
+    assert.equal(parseRouteIssueMarkerAtStart(gh.state.comments.at(-1) ?? ""), "overnight");
+    // Comentário sem marcador no fim da thread não reabre o dedup.
+    gh.state.comments.push("nota solta");
+    assert.equal(go("overnight", "mecânico").commentAction, "deduped");
   });
 });
 

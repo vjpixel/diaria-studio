@@ -589,6 +589,9 @@ export function defaultAlarmGhRun(args: string[], cwd: string): GhSpawnResult {
   return spawnGhSync(args.map((a) => maskEmailsForPublic(a)), cwd);
 }
 
+/** Teto de resultados de uma busca no GitHub. */
+export const ALARM_SEARCH_LIMIT = 1000;
+
 /**
  * Busca (fallback do cache local, #5112 item 2) uma issue — aberta OU
  * fechada, `--state all` — que já carregue o marcador exato deste
@@ -616,35 +619,37 @@ export function findExistingAlarmIssue(
     .map((fp) => `<!-- alarm-finding: ${check}:${fp} -->`)
     .filter((m) => m !== marker);
   type Listed = { number: number; url: string; body: string; state?: string; labels?: unknown };
-  const list = (query: string): Listed[] | null => {
-    const res = safeRun(
-      [
-        "issue",
-        "list",
-        "--search",
-        query,
-        "--state",
-        "all",
-        "--json",
-        includeLabels ? "number,url,body,state,labels" : "number,url,body,state",
-        "--limit",
-        "30",
-      ],
-      cwd,
-    );
-    if (res.status !== 0) return null;
-    try {
-      return JSON.parse(res.stdout) as Listed[];
-    } catch {
-      return null;
-    }
-  };
-  const issues = list(`${check} ${publicAlarmFingerprint(fingerprint)}`);
-  if (!issues) return null;
-  const hasMarker = (i: Listed) => [marker, ...legacyMarkers].some((m) => (i.body ?? "").includes(m));
-  let match = issues.find(hasMarker);
-  // A busca pela chave nova não acha a issue gravada com a chave antiga.
-  if (!match && legacyMarkers.length > 0) match = list(check)?.find(hasMarker);
+  // #16399: a busca leva só o `check`, nunca o fingerprint. Consulta com mais
+  // de 256 caracteres não é atendida pelo GitHub, e o `gh issue list --search`
+  // devolve `[]` com exit 0 (visto com fingerprints de 340 e 681 caracteres):
+  // https://docs.github.com/en/search-github/getting-started-with-searching-on-github/troubleshooting-search-queries#limitations-on-query-length
+  // O marcador completo é filtrado aqui. 1000 é o teto de resultados da busca
+  // do GitHub: um limite baixo esconderia a issue certa num `check` com muitas.
+  const res = safeRun(
+    [
+      "issue",
+      "list",
+      "--search",
+      `"${check}" in:body`,
+      "--state",
+      "all",
+      "--json",
+      includeLabels ? "number,url,body,state,labels" : "number,url,body,state",
+      "--limit",
+      String(ALARM_SEARCH_LIMIT),
+    ],
+    cwd,
+  );
+  if (res.status !== 0) return null;
+  let issues: Listed[];
+  try {
+    issues = JSON.parse(res.stdout) as Listed[];
+  } catch {
+    return null;
+  }
+  const matches = issues.filter((i) => [marker, ...legacyMarkers].some((m) => (i.body ?? "").includes(m)));
+  // Com mais de uma, a aberta vence: reabrir uma fechada duplicaria o alarme.
+  const match = matches.find((i) => i.state !== "CLOSED") ?? matches[0];
   if (!match) return null;
   // `state` ausente (mock antigo/gh degradado) trata como OPEN — nunca
   // fabrica um "CLOSED" que dispararia reopen sem necessidade.
@@ -929,7 +934,11 @@ function syncRoutingLabelsUnsafe(
   // já tratada em `hasManualRouting` acima. Chegando aqui a data venceu (ou o
   // marcador do corpo foi removido à mão): `classifyExecTrack` só dá `agendada`
   // com data futura, então o track é overnight e a issue está liberada (#16197).
-  if (routed !== null && routed !== "overnight" && routed !== "agendada") return undefined;
+  // #16204: `bloqueada` segue a mesma regra — quem segura é a label de
+  // bloqueio (`MANUAL_ROUTING_LABELS`, já conferida acima). Sem label, a
+  // dependência fechou (`reconcile-issue-dependencies.ts` não grava marcador
+  // novo) ou alguém desbloqueou à mão.
+  if (routed !== null && !["overnight", "agendada", "bloqueada"].includes(routed)) return undefined;
 
   // Self-heal (#5338): garante a label no repo antes; o POST em /labels também
   // cria label desconhecida, mas sem cor/descrição nossas.
@@ -1252,7 +1261,38 @@ export interface CloseSupersededResult {
 }
 
 /**
- * Fecha toda issue ABERTA deste `check` cujo fingerprint não é o
+ * Issues de alarme ABERTAS deste `check`, com o fingerprint do marcador e o
+ * corpo. `null` = a listagem falhou (nunca confundir com "nenhuma aberta").
+ */
+export function listOpenAlarmIssuesForCheck(
+  check: string,
+  cwd: string,
+  run: GhRunFn = defaultAlarmGhRun,
+): { number: number; fingerprint: string; body: string }[] | null {
+  const res = run(
+    ["issue", "list", "--label", ALARM_LABEL, "--state", "open", "--json", "number,body", "--limit", "200"],
+    cwd,
+  );
+  if (res.status !== 0) return null;
+  let issues: { number: number; body?: string | null }[];
+  try {
+    issues = JSON.parse(res.stdout) as { number: number; body?: string | null }[];
+    if (!Array.isArray(issues)) return null;
+  } catch {
+    return null;
+  }
+  const out: { number: number; fingerprint: string; body: string }[] = [];
+  for (const issue of issues) {
+    const body = issue.body ?? "";
+    const fingerprint = extractAlarmFingerprintForCheck(body, maskEmailsForPublic(check));
+    if (fingerprint !== null) out.push({ number: issue.number, fingerprint, body });
+  }
+  return out;
+}
+
+/**
+ * Fecha toda issue ABERTA deste `check` que não é a atual: com
+ * `currentIssueNumber`, todas menos ela; sem, as de fingerprint diferente do
  * `currentFingerprint` (`null` = nenhum achado nesta execução → fecha
  * todas). O conjunto de achados mudou ou zerou: a issue antiga descreve um
  * estado que não existe mais. Fail-soft: falha de listagem/fechamento
@@ -1262,34 +1302,36 @@ export interface CloseSupersededResult {
  * reavaliado por inteiro a cada execução (nenhum ruído de leitura que faça
  * o achado "piscar") — por isso fecha na 1ª execução em que não reproduz,
  * sem streak.
+ *
+ * ATENÇÃO: passar `currentIssueNumber` fecha TODAS as outras issues abertas
+ * do mesmo `check`. Alarme que abre uma issue por achado não deve passá-lo.
  */
 export function closeSupersededAlarmIssues(
   check: string,
   currentFingerprint: string | null,
   cwd: string,
   run: GhRunFn = defaultAlarmGhRun,
+  /** Issue que descreve o estado atual — citada no comentário de fechamento. */
+  currentIssueNumber?: number | null,
 ): CloseSupersededResult {
-  const res = run(
-    ["issue", "list", "--label", ALARM_LABEL, "--state", "open", "--json", "number,body", "--limit", "200"],
-    cwd,
-  );
-  if (res.status !== 0) return { closed: [], failed: [], listed: false };
-  let issues: { number: number; body?: string | null }[];
-  try {
-    issues = JSON.parse(res.stdout) as { number: number; body?: string | null }[];
-  } catch {
-    return { closed: [], failed: [], listed: false };
-  }
+  const open = listOpenAlarmIssuesForCheck(check, cwd, run);
+  if (open === null) return { closed: [], failed: [], listed: false };
   const closed: number[] = [];
   const failed: number[] = [];
-  for (const issue of issues) {
-    const fp = extractAlarmFingerprintForCheck(issue.body ?? "", maskEmailsForPublic(check));
-    if (fp === null || fp === currentFingerprint) continue;
-    if (currentFingerprint !== null && fp === publicAlarmFingerprint(currentFingerprint)) continue;
+  for (const issue of open) {
+    const fp = issue.fingerprint;
+    const sameSet =
+      currentFingerprint !== null && (fp === currentFingerprint || fp === publicAlarmFingerprint(currentFingerprint));
+    // #16399: sabendo qual é a atual, só ela fica — duplicata de mesmo
+    // fingerprint também fecha. Sem o número, o fingerprint é o que a protege.
+    if (currentIssueNumber ? issue.number === currentIssueNumber : sameSet) continue;
+    const where = currentIssueNumber ? `na #${currentIssueNumber}` : "em outra issue deste alarme";
     const comment =
       currentFingerprint === null
         ? "Fechada automaticamente: o alarme rodou e não encontrou nenhum achado (#10062)."
-        : "Fechada automaticamente: o conjunto de achados mudou — o estado atual está em outra issue deste alarme (#10062).";
+        : sameSet
+          ? `Fechada automaticamente: duplicada — o mesmo conjunto de achados está ${where} (#16399).`
+          : `Fechada automaticamente: o conjunto de achados mudou — o estado atual está ${where} (#10062).`;
     const closeRes = run(["issue", "close", String(issue.number), "--comment", comment, "--reason", "not planned"], cwd);
     (closeRes.status === 0 ? closed : failed).push(issue.number);
   }
