@@ -352,6 +352,7 @@ describe("#10941 — registro da task", () => {
 describe("#16427 — comentário aceito sem resposta", () => {
   const published = () => ({ ...fbScheduled("2026-10-23T09:00:00.000Z"), status: "published" });
 
+  // `data[].message`: https://developers.facebook.com/docs/graph-api/reference/object/comments
   function lossy(list: "tem" | "falha") {
     const base = makeFetch(["public"]);
     let posts = 0;

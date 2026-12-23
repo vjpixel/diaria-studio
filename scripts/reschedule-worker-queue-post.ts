@@ -142,7 +142,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     console.error(`ABORTADO: não deu para ler a fila (${(e as Error).message}) — nada foi alterado.`);
     return 4;
   }
-  if (!original) {
+  // Tombstone (`cancelled`) é post já cancelado: reagendar o ressuscitaria.
+  if (!original || original.cancelled === true) {
     console.error(
       `ABORTADO: key ${key} não está na fila — provavelmente já disparou. Nada foi enfileirado. ` +
         "Confirme o status real do post (06-social-published.json / a própria rede) antes de reagendar à mão.",
@@ -207,7 +208,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (!found) {
       console.error(
         `DESCONHECIDO: o pedido de reagendamento terminou sem resposta (${msg}) e a fila não mostra a entry nova. ` +
-          `Ela pode ter sido gravada mesmo assim. A original ${key} não foi apagada por este script. Confira GET /list ` +
+          `Ela pode ter sido gravada mesmo assim, e o Worker pode já ter cancelado a original ${key} (este script não a ` +
+          `apagou). Confira GET /list ` +
           `antes de qualquer envio manual; rodar este mesmo comando de novo não duplica (mesma idempotency_key). ${retryNote}`,
       );
       return 1;

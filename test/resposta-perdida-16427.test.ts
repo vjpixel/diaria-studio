@@ -4,6 +4,10 @@
  * Resposta perdida (o pedido chega ao destino e a resposta não volta) é
  * "desconhecido", nunca "falhou": a 2ª rodada não envia de novo. Toda rede é
  * `fetch` mockado.
+ *
+ * Formatos de resposta: Worker (`GET /list`, `POST /queue`, `/queue-cancel`)
+ * em `workers/linkedin-cron/src/index.ts`; Brevo `{ messageId }`
+ * (https://developers.brevo.com/reference/send-transac-email).
  */
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";

@@ -217,6 +217,7 @@ describe("#16427 — --force sobre registro sem confirmação consulta o Kit", (
 
   const force = (d: Partial<ClaudeSemanalDeps>) =>
     runClaudeSemanal({ rootDir: dir, dataRoot: dir, week: WEEK, mode: { kind: "send", force: true }, log: () => {}, now: () => NOW, deps: d });
+  // `status`/`description` do item: https://developers.kit.com/api-reference/broadcasts/list-broadcasts
   const found = (status: string) => async () => ({
     broadcasts: [{ id: PRIOR_ID, status, description: buildClaudeSemanalDescription(WEEK) }],
     truncated: false,

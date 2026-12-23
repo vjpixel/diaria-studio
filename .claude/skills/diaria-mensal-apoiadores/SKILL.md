@@ -497,10 +497,12 @@ npx tsx scripts/mark-retrospectiva-channel.ts --cycle $CYCLE --sync-email
   false`** (sem `public_url`: recompensa paga não vira página pública).
 - **Relê o broadcast e confere o `subscriber_filter` aplicado** — o 2xx não é
   prova. Divergência aborta ALTO gravando `kitAudienceVerified: false`
-  (registro de INCIDENTE); falha de rede na releitura vira `null` + aviso.
+  (registro de INCIDENTE); falha de rede na releitura vira `null`. Com envio
+  agendado, os dois casos DESAGENDAM o broadcast e abortam (#16427).
   No state por canal, os dois viram `email: failed` (`deriveEmailChannelState`
-  — "não confirmável" nunca é "ok"): conferir a audiência no painel e, se
-  estiver certa, `mark-retrospectiva-channel.ts --channel email --status done`.
+  — "não confirmável" nunca é "ok"): conferir a audiência no painel, reagendar
+  (ou `--update`) e, se estiver certa,
+  `mark-retrospectiva-channel.ts --channel email --status done`.
 - Aborta (exit 2) se: `kit_apoiadores.audience_tag` ausente, `KIT_API_KEY`
   ausente, tag inexistente/vazia, ou guard de idempotência (`kitBroadcastId`
   gravado ou ciclo `sent`; `--force` ignora).

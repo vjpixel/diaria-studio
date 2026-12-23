@@ -870,14 +870,22 @@ export async function executeBrevoSends(opts: {
     const step = action.kind === "email3_campaign" ? "email3" : action.kind;
     const snip = snippets[step === "email1" ? 1 : step === "email2" ? 2 : 3];
     if (!snip) continue;
-    let attempted = false;
-    const beforeSend = (): void => {
-      for (const e of targets) e[`${step}_unconfirmed_at`] = isoNow;
-      persist();
-      attempted = true;
-    };
     const clearMark = (): void => {
       for (const e of targets) e[`${step}_unconfirmed_at`] = null;
+    };
+    let attempted = false;
+    let persistError: unknown = null;
+    const beforeSend = (): void => {
+      for (const e of targets) e[`${step}_unconfirmed_at`] = isoNow;
+      try {
+        persist();
+      } catch (e) {
+        // Nada saiu: tira a marca e aborta a rodada.
+        persistError = e;
+        clearMark();
+        throw e;
+      }
+      attempted = true;
     };
     let failure: unknown = null;
     if (action.kind !== "email3_campaign") beforeSend();
@@ -918,6 +926,7 @@ export async function executeBrevoSends(opts: {
     } catch (e) {
       failure = e;
     }
+    if (persistError !== null) throw persistError;
     if (failure !== null) {
       const msg = (failure as Error).message;
       // Antes do POST (lista/contatos do e-mail 3) nada foi enviado.
