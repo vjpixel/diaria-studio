@@ -74,8 +74,8 @@ o trade-off na mesa:
     usam). **NUNCA bloqueia** — é observação pura, roda em paralelo ao hook
     que decide bloquear/permitir. Testado em
     `test/notify-continuo-askuserquestion.test.ts`. **Limitação residual
-    honesta:** funciona só se `~/.config/diaria/.credentials.json` (OAuth Google) estiver
-    configurado na máquina (`npx tsx scripts/oauth-setup.ts`) — sem ele, o
+    honesta:** funciona só se a credencial do OAuth Google (`~/.config/diaria/.credentials.json`, ou a de `data/` enquanto não copiada) estiver
+    configurada na máquina (`npx tsx scripts/oauth-setup.ts`) — sem ela, o
     hook é um no-op silencioso e o risco aceito original (travar sem aviso)
     volta a valer integralmente. **Credenciais presentes mas rejeitadas**
     (refresh token expirado/revogado, resposta HTTP não-2xx do envio) —
