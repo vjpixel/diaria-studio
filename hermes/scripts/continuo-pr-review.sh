@@ -1288,7 +1288,14 @@ for PR_ITEM in $PR_ITEMS; do
   # (editor: sem "revisando" — só resultado)
 
   # #16366: título e corpo entram no prompt só delimitados, como dado.
-  PR_BODY=$(gh api "repos/{owner}/{repo}/pulls/$PR" --jq '.body // ""' 2>/dev/null) || PR_BODY="(corpo indisponível)"
+  # #16472: sem o corpo não há veredito (aprovaria sem ler a justificativa do
+  # autor). Corpo vazio de verdade sai com rc 0 e segue.
+  if ! PR_BODY=$(gh api "repos/{owner}/{repo}/pulls/$PR" --jq '.body // ""'); then
+    echo "[continuo-pr-review] PR #$PR: gh api pulls falhou ao buscar o corpo — pulando esta rodada" >&2
+    INFRA_ERRORS=$((INFRA_ERRORS + 1))
+    log_infra_error "$PR" "gh_api_pulls_body" "falha ao ler o corpo da PR"
+    continue
+  fi
 
   # #6849: identidade de execução gerada AQUI, pelo processo externo — a
   # sessão de review abaixo só a conhece porque este script a passa no

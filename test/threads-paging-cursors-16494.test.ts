@@ -9,6 +9,8 @@
  *     https://developers.facebook.com/docs/graph-api/results
  *   - resposta real de 23/12/2026 (GET `/{user-id}/threads?limit=2`): `paging`
  *     veio com `cursors{before,after}` E `next`.
+ *   - GET real do revisor da PR #16544: a última página vem sem `next`, e o
+ *     pedido seguinte devolve `data: []` sem `paging`.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
