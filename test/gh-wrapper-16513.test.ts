@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { withoutGhCredentials, writeFakeGh } from "./_helpers/fake-gh.ts";
@@ -39,6 +39,8 @@ import { hermesGhWrapperAlarm } from "../scripts/systemd-units-drift-alarm.ts";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WRAPPER = join(ROOT, "hermes/scripts/gh-wrapper.mjs");
 const SKIP_WIN32 = process.platform === "win32" && "#11243: gh-wrapper só é instalado no 300 (Linux)";
+// separador do `Environment=PATH=` de uma unit: é o do systemd, não o da plataforma do teste
+const SYSTEMD_SEP = ":";
 // sintético, montado em runtime
 const KEY = "sk-or-v1-" + "a1b2c3d4".repeat(8);
 const GROUPS = ["pr", "issue", "release", "gist"];
@@ -144,7 +146,7 @@ describe("#16513: com o wrapper instalado, o gh se comporta igual", { skip: SKIP
   const env = (dir: string, extra: NodeJS.ProcessEnv = {}) =>
     withoutGhCredentials({
       ...process.env,
-      PATH: [join(dir, "wrap"), join(dir, "real"), dirname(process.execPath), "/bin"].join(":"),
+      PATH: [join(dir, "wrap"), join(dir, "real"), dirname(process.execPath), "/bin"].join(delimiter),
       ...extra,
     });
   function installed(run: (gh: (argv: string[], input?: Buffer) => ReturnType<typeof spawnSync>, dir: string) => void) {
@@ -266,7 +268,7 @@ describe("#16513: o wrapper não entra em laço com um shim anterior no PATH", {
       chmodSync(join(dir, "shim", "gh"), 0o755);
       symlinkSync(WRAPPER, join(dir, "wrap", "gh"));
       writeFakeGh(join(dir, "real"), `#!/bin/sh\necho "real $*"\nexit 4\n`);
-      const PATH = [join(dir, "shim"), join(dir, "wrap"), join(dir, "real"), dirname(process.execPath)].join(":");
+      const PATH = [join(dir, "shim"), join(dir, "wrap"), join(dir, "real"), dirname(process.execPath)].join(delimiter);
       const r = spawnSync(join(dir, "shim", "gh"), ["pr", "view", "1"], {
         env: withoutGhCredentials({ ...process.env, PATH }),
         encoding: "utf8",
@@ -344,7 +346,7 @@ describe("#16513: gh do serviço do Hermes resolve para o wrapper", () => {
 
   it("o drop-in põe o diretório do wrapper na frente do PATH", () => {
     const conf = readFileSync(join(ROOT, "hermes/systemd/gh-wrapper.conf"), "utf8");
-    const path = /^Environment="PATH=([^"]*)"$/m.exec(conf)?.[1].split(":") ?? [];
+    const path = /^Environment="PATH=([^"]*)"$/m.exec(conf)?.[1].split(SYSTEMD_SEP) ?? [];
     assert.match(path[0], /\/hermes\/bin$/);
     assert.ok(path.includes("/usr/bin"), "o resto do PATH da unit continua lá");
   });
