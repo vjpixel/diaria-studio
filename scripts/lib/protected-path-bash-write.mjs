@@ -1128,6 +1128,9 @@ const SHELL_WRITE_CMDS = "cp|mv|rm|tee|install|ln|rsync|scp|dd|touch|mkdir|rmdir
  */
 const WRITE_API_RES = [
   // Python
+  // #16608: um nível de parênteses no alvo (`open(os.path.join(d, "f"), "w")`).
+  /\bopen\s*\((?:(?!\bopen\s*\()(?:[^()]|\((?:(?!\bopen\s*\()[^()])*\)))*?(?:,\s*(?:mode\s*=\s*)?[rbt]?|\bmode\s*=\s*)['"][rbt]*[wax+]/,
+  /\bopenSync\s*\((?:(?!\bopenSync\s*\()(?:[^()]|\((?:(?!\bopenSync\s*\()[^()])*\)))*?,\s*['"][wa]/,
   /\bopen\s*\((?:(?!\bopen\s*\()[^)])*?,\s*(?:mode\s*=\s*)?[rbt]?['"][rbt]*[wax+]/,
   /\bopen\s*\((?:(?!\bopen\s*\()[^)])*?\bmode\s*=\s*['"][rbt]*[wax+]/,
   /\.write_(?:text|bytes)\s*\(/,
@@ -1175,7 +1178,8 @@ const OBFUSCATED_CODE_RES = [
   /\bString\.fromCharCode\b/,
   /\batob\s*\(|\bbase64\b|\bb64decode\b/,
   /\bgetattr\s*\(|\b__import__\s*\(/,
-  /\brequire\s*\(\s*[^'"`\s)](?:(?!\brequire\s*\()[^)])*\)|\brequire\s*\(\s*['"`][^'"`)]*['"`]\s*\+/,
+  // #16608: parar em outro `require(` conta como achado (um dentro do outro).
+  /\brequire\s*\(\s*[^'"`\s)](?:(?!\brequire\s*\()[^)])*(?:\)|(?=\brequire\s*\())|\brequire\s*\(\s*['"`][^'"`)]*['"`]\s*\+/,
 ];
 
 /**
@@ -1195,22 +1199,10 @@ const MODULE_IMPORT_RES = [
 
 const withoutModuleImports = (code) => MODULE_IMPORT_RES.reduce((c, re) => c.replace(re, "import()"), code);
 
-/**
- * #16608: o 1º argumento de `copyFileSync`/`cpSync` é a ORIGEM, só lida. Um
- * caminho protegido escrito ali (literal, ou `join`/`resolve` de literais e
- * nomes) não conta como citação. O destino, `rename`, e a origem guardada antes
- * numa variável ou lista seguem contando.
- */
-const COPY_ARG = String.raw`(?:'[^'\\\n]*'|"[^"\\\n]*"|[A-Za-z_][\w.]*(?:\(\s*[\w.]*\s*\))?)`;
-const COPY_SOURCE_RE = new RegExp(
-  String.raw`(\b(?:copyFileSync|cpSync)\s*\(\s*)(?:(?:path\.)?(?:join|resolve)\(\s*${COPY_ARG}(?:\s*,\s*${COPY_ARG})*\s*\)|'[^'\\\n]*'|"[^"\\\n]*")(?=\s*,)`,
-  "g",
-);
-
 /** Código que cita caminho protegido e usa alguma API de escrita. */
 export function codeWritesProtectedPath(code, cwd = "") {
   if (typeof code !== "string" || code === "") return false;
-  const cited = withoutModuleImports(code).replace(COPY_SOURCE_RE, "$1COPY_SOURCE");
+  const cited = withoutModuleImports(code);
   const cites = PROTECTED_IN_TEXT_RES.some((re) => re.test(cited)) || (cwd !== "" && isProtectedPath(".", cwd));
   if (!cites) return false;
   return WRITE_API_RES.some((re) => re.test(code));

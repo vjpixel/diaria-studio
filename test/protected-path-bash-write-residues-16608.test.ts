@@ -57,6 +57,8 @@ describe("join de Python (#16608)", () => {
   });
 
   it("literal ou nome relativo passa", () => {
+    // A escrita é reconhecida: o que libera é o destino comprovado.
+    assert.equal(codeWritesProtectedPath(`${PY_HEAD}\nopen(os.path.join(d, 'a', 'b.txt'), 'w')`), true);
     passes(py(`${PY_HEAD}\nopen(os.path.join(d, 'a', 'b.txt'), 'w')`));
     passes(py(`${PY_HEAD}\nSUB = 'a'\np = os.path.join(d, SUB, 'b.txt')  # fixture\nopen(p, 'w')`));
     passes(py(`${PY_HEAD}\nos.makedirs(os.path.join(d, 'a'))`));
@@ -101,32 +103,31 @@ describe("gravação condicional acumula (#16608)", () => {
   it("incondicional substitui", () => passes(`${write(bad)}${write(ok)}python3 /tmp/fix.py`));
 });
 
-describe("origem de copyFileSync/cpSync é só lida (#16608)", () => {
-  const passesCode = (code: string) => assert.equal(codeWritesProtectedPath(code), false, code);
-  const blocksCode = (code: string) => assert.equal(codeWritesProtectedPath(code), true, code);
+describe("escritas reconhecidas (#16608)", () => {
+  const writes = (code: string) => assert.equal(codeWritesProtectedPath(`P = '${SKILL}'\n${code}`), true, code);
 
-  it("caminho protegido na origem não conta", () => {
-    passesCode('copyFileSync(".claude/hooks/lib/x.mjs", join(dir, "x.mjs"));');
-    passesCode('copyFileSync(join(ROOT, ".claude/hooks/lib/x.mjs"), join(dir, "x.mjs"));');
-    passesCode('cpSync(join(ROOT, ".claude", "hooks"), dir, { recursive: true });');
-    passesCode('fs.copyFileSync(path.resolve(dirname(here), ".claude/hooks/x.mjs"), out);');
+  it("um nível de parênteses no alvo", () => {
+    writes("open(os.path.join(d, 'f'), 'w')");
+    writes("open(os.path.join(d, 'f'), mode='a')");
+    writes('fs.openSync(join(d, "f"), "w");');
   });
 
-  it("destino protegido, rename e move seguem negados", () => {
-    blocksCode('copyFileSync(join(dir, "x"), ".claude/hooks/x.mjs");');
-    blocksCode('cpSync(src, join(root, ".claude", "hooks"), { recursive: true });');
-    blocksCode('copyFileSync(".claude/hooks/a.mjs", ".claude/hooks/b.mjs");');
-    blocksCode('renameSync(".claude/hooks/a.mjs", join(dir, "a"));');
-    blocksCode('shutil.move(".claude/hooks/a.mjs", dir)');
-    blocksCode('copyFileSync(".claude/hooks/a.mjs", tmp);\nrmSync(".claude/hooks/a.mjs");');
-    blocksCode('const P = ".claude/hooks/a.mjs";\ncopyFileSync(P, tmp);');
-    blocksCode('copyFileSync(p = ".claude/hooks/a.mjs", tmp);\nwriteFileSync(p, "");');
-  });
+});
 
-  it("script novo rodado por tsx que só copia o hook passa", () => {
-    const body = 'copyFileSync(join(ROOT, ".claude/hooks/lib/x.mjs"), join(dir, "x.mjs"));';
-    const o = { ...opts, readFile: () => body, projectDirs: [] };
-    assert.equal(findProtectedPathWrite("npx tsx --test test/novo.test.ts", o), null);
+// O padrão de `require(` montado só pesa para script de fora do projeto rodado
+// de um cwd que alcança o `.claude/` de outro checkout.
+describe("`require(` com outro `require(` dentro conta (#16608)", () => {
+  const find16608 = (body: string) =>
+    findProtectedPathWrite("node /tmp/r.cjs", { ...opts, cwd: "/home/u/diaria-studio/.claude/worktrees", readFile: () => body });
+  it("aninhado ou sem fechar bloqueia", () => {
+    for (const body of ["require(pick(require(name)));", "require(x + require(y)"]) assert.notEqual(find16608(body), null, body);
+    assert.equal(find16608('const fs = require("node:fs");'), null);
+  });
+  it("muitos `require(` sem fechar não estouram o tempo", () => {
+    const t = performance.now();
+    find16608("require(x ".repeat(20000));
+    const ms = performance.now() - t;
+    assert.ok(ms < 1000, `${ms.toFixed(0)} ms`);
   });
 });
 
@@ -137,7 +138,7 @@ describe("tempo com entrada grande (#16608)", () => {
     codeWritesProtectedPath(code, "");
     return performance.now() - t;
   };
-  for (const unit of ["open(", "openSync(", "require(x ", "File.open(", "fileinput ", "copyFileSync(join(a,"]) {
+  for (const unit of ["open(", "open(a(", "open((a)", "openSync(", "openSync(a(", "File.open(", "fileinput "]) {
     it(`muitas repetições de \`${unit}\` sem fechar`, () => {
       const ms = timed(`P = '${SKILL}'\n${unit.repeat(20000)}`);
       assert.ok(ms < 1000, `${ms.toFixed(0)} ms`);

@@ -104,7 +104,9 @@ describe("#16425: pre-push", () => {
   it("#16623: decodifica só o que tem forma de endereço", () => {
     assert.equal(decodeEncodedEmails("to=leitor%40example%2Ecom"), "to=leitor@example.com");
     assert.equal(decodeEncodedEmails("leitor=40example=2Ecom"), "leitor@example.com");
-    for (const line of ["w=400.png", "/pacote/%40types%2Fnode", "a == 40", "taxa=40%"]) {
+    assert.equal(decodeEncodedEmails("u=mailto%3Aleitor%40example.com"), "u=mailto leitor@example.com");
+    assert.equal(decodeEncodedEmails("x%2Fleitor%40example.com%3Fa"), "x leitor@example.com a");
+    for (const line of ["w=400.png", "/pacote/%40types%2Fnode", "a == 40", "taxa=40%", "icone%40x40.webp", "w=40ab12.min.js", "pkg%40latest.js"]) {
       assert.equal(decodeEncodedEmails(line), line);
     }
   });

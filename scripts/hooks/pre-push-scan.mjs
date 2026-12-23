@@ -211,11 +211,21 @@ function exemptEmails(commit, file, source, cwd, git) {
  * entre uma parte local e um domínio volta a ser `@`, e os pontos codificados
  * da mesma linha voltam a ser pontos.
  */
-const ENCODED_AT_RE = /(?<=[A-Za-z0-9._+-])(?:%40|=40)(?=(?:[A-Za-z][A-Za-z0-9-]*(?:\.|%2E|=2E))+[A-Za-z]{2})/gi;
+const ENCODED_AT_RE = /(?<=[A-Za-z0-9._+-])(?:%40|=40)(?=((?:[A-Za-z][A-Za-z0-9-]*(?:\.|%2E|=2E))+[A-Za-z]{2,}))/gi;
+/** Final de nome de arquivo (`icone%40x40.webp`, `pkg%40latest.js`): não é domínio. */
+const FILE_EXTENSION_RE = /(?:\.|%2E|=2E)(?:png|jpe?g|gif|webp|avif|svg|ico|js|mjs|cjs|ts|tsx|css|map|json|html?|txt|xml|ya?ml|pdf|woff2?|mp[34]|gz)$/i;
+/** Separadores codificados que, sem decodificar, grudam na parte local (`mailto%3A`). */
+const ENCODED_DELIMITER_RE = /(?:%|=)(?:20|22|26|27|28|29|2C|2F|3A|3B|3C|3D|3E|3F)/gi;
 
 export function decodeEncodedEmails(line) {
-  const decoded = line.replace(ENCODED_AT_RE, "@");
-  return decoded === line ? line : decoded.replace(/%2E|=2E/gi, ".");
+  let found = false;
+  const decoded = line.replace(ENCODED_AT_RE, (at, domain) => {
+    if (FILE_EXTENSION_RE.test(domain)) return at;
+    found = true;
+    return "@";
+  });
+  if (!found) return line;
+  return decoded.replace(ENCODED_DELIMITER_RE, " ").replace(/(?:%|=)2E/gi, ".").replace(/(?:%|=)2B/gi, "+");
 }
 
 /** Linhas adicionadas com e-mail não permitido (a mensagem do commit fica fora). */
