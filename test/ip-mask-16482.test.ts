@@ -33,6 +33,23 @@ describe("replaceIps (#16482)", () => {
   });
 });
 
+describe("replaceIps: custo do contexto de versão (#16565)", () => {
+  for (const unit of ["192.0.2.1 ", "a-"]) {
+    it(`cresce sem explodir com ${JSON.stringify(unit)} repetido`, () => {
+      const time = (chars: number): number => {
+        const texto = `${unit.repeat(chars / unit.length)} 192.0.2.1 192.0.2.1`;
+        const inicio = performance.now();
+        mask(texto);
+        return performance.now() - inicio;
+      };
+      // 8x a entrada: linear dá ~8x, quadrático ~64x
+      const base = Math.max(time(10_000), 20);
+      const grande = time(80_000);
+      assert.ok(grande < 30 * base, `${base.toFixed(0)}ms -> ${grande.toFixed(0)}ms`);
+    });
+  }
+});
+
 describe("barreira comum das issues de alarme (#16482)", () => {
   it("nenhum argumento chega ao gh com IP", () => {
     const seen: string[] = [];

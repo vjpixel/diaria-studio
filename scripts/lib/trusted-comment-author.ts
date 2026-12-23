@@ -4,8 +4,8 @@
  * Fonte única de "quem pode falar com as automações" via comentário de
  * PR/issue. O repo é PÚBLICO: qualquer conta do GitHub comenta em PR/issue
  * (permissão `read`). Incidente de 05/10/2026: a conta externa `@conta-externa-exemplo`
- * postou numa PR nossa um "Fixed in `16fafd6e5`: ..." — commit inexistente,
- * texto sobre código que não é nosso (provável agente de IA dele na PR
+ * postou numa PR nossa um "Fixed in {hash}: ..." citando um commit
+ * inexistente, com texto sobre código que não é nosso (provável agente de IA dele na PR
  * errada). Sem dano, mas expôs que os consumidores de comentário filtravam
  * por TEXTO, nunca por AUTOR:
  *

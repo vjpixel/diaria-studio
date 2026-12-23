@@ -1586,7 +1586,7 @@ describe("refreshApoiosData (#3859)", () => {
 
   // ── #3912: promessa vira contato pendente e o MESMO refresh já tenta confirmar ──
 
-  it("caso exato da issue (Ivan, 260722): promessa importada como pendente E confirmada 'apoiando' no MESMO refresh", async () => {
+  it("caso exato da issue (Beltrano, #3912): promessa importada como pendente E confirmada 'apoiando' no MESMO refresh", async () => {
     const cacheDir = mkdtempSync(join(tmpdir(), "studio-apoios-refresh-promessa-beltrano-"));
     const root = mkdtempSync(join(tmpdir(), "studio-apoios-refresh-promessa-beltrano-root-"));
     try {

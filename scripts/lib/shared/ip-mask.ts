@@ -10,8 +10,17 @@
 import { isIP } from "node:net";
 
 /** Quatro partes que são versão: `Chrome/…`, `pacote-x==…`, `version …`, `versão …`, `v …`. */
-export const VERSION_BEFORE =
+const VERSION_BEFORE =
   /(?:\b(?:Chrome|Chromium|Firefox|Edg|OPR|Safari|Version)\/|[A-Za-z0-9]-[A-Za-z0-9-]+==|(?<![A-Za-z])(?:version|vers[ãa]o|v)\.?\s*[:=]?\s*)$/i;
+
+// Quanto do texto antes do IP o `VERSION_BEFORE` enxerga. Sem o corte, cada IP
+// relê o texto inteiro anterior (custo quadrático, #16565).
+const VERSION_CONTEXT = 64;
+
+/** Pure: o trecho que termina em `index` marca o que vem a seguir como versão. */
+export function isVersionAt(text: string, index: number): boolean {
+  return VERSION_BEFORE.test(text.slice(Math.max(0, index - VERSION_CONTEXT), index));
+}
 
 const IPV6_CANDIDATE = /(?<![\p{L}\p{N}_.])[0-9A-Fa-f]*:[0-9A-Fa-f]*:[0-9A-Fa-f:.]*/gu;
 const IPV4_CANDIDATE = /(?<![A-Za-z0-9.])\d{1,3}(?:\.\d{1,3}){3}(?![A-Za-z0-9]|\.\d)/g;
@@ -30,6 +39,6 @@ export function replaceIps(text: string, replace: (ip: string) => string): strin
     }
   });
   return v6.replace(IPV4_CANDIDATE, (ip: string, offset: number, whole: string) =>
-    isIP(ip) !== 4 || isLocal(ip) || VERSION_BEFORE.test(whole.slice(0, offset)) ? ip : replace(ip),
+    isIP(ip) !== 4 || isLocal(ip) || isVersionAt(whole, offset) ? ip : replace(ip),
   );
 }

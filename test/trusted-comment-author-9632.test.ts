@@ -73,7 +73,7 @@ describe("isTrustedCommentAuthor (#9632)", () => {
 
 describe("gate de merge do contínuo ignora autor sem vínculo (#9632)", () => {
   it("cenário do incidente: approve de terceiro como ÚNICO review NÃO satisfaz o gate", () => {
-    const comments = [outsider("IC_x", `Fixed in \`16fafd6e5\`: ...\n\n${approveMarker("fake")}`)];
+    const comments = [outsider("IC_x", `Fixed in \`abc123def\`: ...\n\n${approveMarker("fake")}`)];
     assert.equal(evaluatePrReviewAuthenticity(comments).verdict, "no_review");
     assert.match(evaluatePrReviewAuthenticity(comments).reason, /#9632/);
     assert.equal(extractIndependentReviewVerdict(comments), null);
