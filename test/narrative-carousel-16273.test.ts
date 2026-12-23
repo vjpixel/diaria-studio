@@ -12,18 +12,20 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 
-import { collectSlides, parseScenes, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, staleScenes } from "../scripts/carrossel-narrativo.ts";
+import { collectSlides, collectVideo, parseScenes, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, staleScenes, videoInputsHash } from "../scripts/carrossel-narrativo.ts";
 import { resolveVideoPython } from "../scripts/lib/diaria/video-montage-env.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { checkAspect, generateWithCodex, recoverSessionImage, runWithTreeKill, turnCompleted } from "../scripts/codex-image.js";
 import {
   buildStoryboardPrompt,
+  instagramQueueMedia,
   manifestEntryProblem,
   NARRATIVE_MANIFEST,
   parseNarrativeSpec,
   resolveNarrativeCarousel,
   type NarrativeManifestEntry,
 } from "../scripts/lib/narrative-carousel.ts";
+import { isReelsEntry } from "../scripts/lib/social-feed-reconcile.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const scene = { titulo: "T", texto: "X", elenco: "the YOUNG MAN", cena: "a man opens a door" };
@@ -47,6 +49,8 @@ describe("#16273 spec", () => {
     assert.equal(parseNarrativeSpec(spec).cenas.length, 5);
     assert.throws(() => parseNarrativeSpec({ ...spec, cenas: Array(4).fill(scene) }), /use de 5 a 9/);
     assert.throws(() => parseNarrativeSpec({ ...spec, cenas: Array(10).fill(scene) }), /use de 5 a 9/);
+    assert.equal(parseNarrativeSpec({ ...spec, formato: "video", cenas: Array(6).fill(scene) }).formato, "video");
+    assert.throws(() => parseNarrativeSpec({ ...spec, formato: "video", cenas: Array(7).fill(scene) }), /40 s/);
   });
   it("lista todos os problemas de uma vez", () => {
     assert.throws(
@@ -104,11 +108,28 @@ describe("#16273 resolveNarrativeCarousel", () => {
     const http = entryFor("https://n.test/a");
     http.media[0].url = "http://x.test/a";
     assert.match(manifestEntryProblem(http) ?? "", /https/i);
+    const video = { ...entryFor("https://n.test/a"), video: { url: "https://r2.test/v.mp4", cover: "https://r2.test/0.jpg" } };
+    assert.equal(manifestEntryProblem(video), null);
+    assert.match(manifestEntryProblem({ ...video, video: { url: "v.mp4", cover: "" } }) ?? "", /vídeo/);
   });
   it("publish-instagram manda os vídeos junto com os slides parados", () => {
     const src = readFileSync(join(ROOT, "scripts/publish-instagram.ts"), "utf8");
     assert.match(src, /narrative\s*\?\s*narrative\.stills/);
-    assert.match(src, /animated && { carousel_media: narrative!\.media }/);
+    assert.match(src, /instagramQueueMedia\(imageUrl, imageUrls, narrative\)/);
+    assert.match(src, /single && { media_type: "REELS" }/);
+    const e = entryFor("https://n.test/a");
+    assert.deepEqual(instagramQueueMedia("c", ["a", "b"], e), { image_url: "c", image_urls: ["a", "b"], carousel_media: e.media });
+    assert.deepEqual(instagramQueueMedia("c", ["a", "b"], null), { image_url: "c", image_urls: ["a", "b"] });
+    assert.deepEqual(instagramQueueMedia("c", ["c"], null), { image_url: "c" });
+  });
+  it("vídeo único vai como REELS que o Worker aceita, e a reconciliação acha o post no ar", () => {
+    const video = { url: "https://r2.test/v.mp4", cover: "https://r2.test/0.jpg" };
+    const media = instagramQueueMedia("https://x.test/c.jpg", ["a", "b"], { ...entryFor("https://n.test/a"), video });
+    assert.deepEqual(media, { image_url: null, media_type: "REELS", video_url: video.url, cover_url: video.cover });
+    const at = "2026-12-24T12:00:00-03:00";
+    const post = { platform: "instagram", destaque: "d2", url: null, status: "scheduled", scheduled_at: at, carousel_format: "video" };
+    assert.equal(isReelsEntry({ ...post, media_type: "REELS" } as never), true);
+    assert.equal(isReelsEntry(post as never), false);
   });
 });
 
@@ -132,6 +153,16 @@ describe("#16273 produção", () => {
     record(1, "pintura 7 não bate");
     assert.throws(() => collectSlides(dir, cenas), /pintura 7 não bate/);
     assert.equal(collectSlides(dir, cenas, true).length, 3);
+  });
+  it("collectVideo recusa vídeo ausente ou de slides antigos", () => {
+    const dir = mkdtempSync(join(tmpdir(), "narr-"));
+    mkdirSync(join(dir, "pintura"));
+    for (const f of ["slide-1.mp4", "slide-2.mp4", "convite.jpg", "video.mp4"]) writeFileSync(join(dir, f), "x");
+    assert.throws(() => collectVideo(dir, 2), /rode "juntar"/);
+    writeFileSync(join(dir, "pintura/video.json"), JSON.stringify({ hash: videoInputsHash(dir, 2) }));
+    assert.equal(collectVideo(dir, 2), join(dir, "video.mp4"));
+    writeFileSync(join(dir, "slide-2.mp4"), "novo");
+    assert.throws(() => collectVideo(dir, 2), /slides antigos/);
   });
   it("staleScenes: só o hash gravado e diferente conta", () => {
     const rec: Record<number, string | null> = { 1: "a", 2: "velho", 3: null };
@@ -234,6 +265,11 @@ describe("#16273 produção", () => {
   const semCv = spawnSync(py, ["-c", "import cv2, numpy"]).status !== 0 && "sem Python com OpenCV";
   it("pintura.py: linha mais baixa na folha não faz o cenário saltar; pintura certa casa, a de outra cena não", { skip: semCv }, () => {
     const r = spawnSync(py, ["-B", join(ROOT, "test/fixtures/pintura-estabilizar-16273.py"), join(ROOT, "scripts/carrossel")], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  });
+
+  it("video_unico.py: bate todas as letras na ordem, com o acento junto da linha", { skip: semCv }, () => {
+    const r = spawnSync(py, ["-B", join(ROOT, "test/fixtures/video-unico-16273.py"), join(ROOT, "scripts/carrossel")], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stdout + r.stderr);
   });
 

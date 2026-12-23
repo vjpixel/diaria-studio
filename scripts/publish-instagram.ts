@@ -66,7 +66,7 @@ import { decideResumeOrRetry, formatRetryOutsideDispatch, parseRetryIdList, retr
 import { extractPlatformSection, parseDestaqueHeaders } from "./lint-social-md.ts";
 import { selectSocialCardImageFile, missingSocialCardReason } from "./lib/select-social-card-image.ts"; // #4090 item 5, #12226
 import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts"; // #6005 Parte B
-import { resolveNarrativeCarousel } from "./lib/narrative-carousel.ts"; // #16273
+import { instagramQueueMedia, resolveNarrativeCarousel } from "./lib/narrative-carousel.ts"; // #16273
 import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893 — capa do carrossel com o indicador
 import { extractSection, extractDestaqueBlock, assertNoScaffolding } from "./lib/extract-section.ts"; // #2834 fonte única (era duplicada aqui/publish-threads.ts/lint-social-md.ts); #4309 — extração do `## dN` + guard de scaffolding
 import { toSocialPostText } from "./lib/social-post-text.ts"; // #6862 — Instagram não renderiza markdown; #10441 ponto único do texto de post
@@ -1048,7 +1048,8 @@ async function main(): Promise<number | void> {
       : resolveCarouselImageUrls(images, d, { swipeCover: isCarouselSwipeIndicatorEnabled() }) ?? [imageUrl];
 
     const animated = narrative?.media.some((m) => m.type === "video") ?? false;
-    if (animated && !doSchedule) console.warn(`[instagram] ${d}: carrossel animado só sai com --schedule; publicando os slides parados (#16273)`);
+    const single = narrative?.video ?? null; // #16273: formato `video`, sai como Reels
+    if ((animated || single) && !doSchedule) console.warn(`[instagram] ${d}: ${single ? "vídeo único" : "carrossel animado"} só sai com --schedule; publicando os slides parados (#16273)`);
 
     // #3817 — modo --schedule: enfileira no Worker em vez de publicar agora.
     // scheduled_at vem da MESMA fonte usada por Facebook/LinkedIn
@@ -1086,12 +1087,7 @@ async function main(): Promise<number | void> {
         const response = await enqueueDailyWorkerPost(workerUrl, workerToken, {
           idempotency_key: idempotencyKey,
           text: caption,
-          image_url: imageUrl,
-          // #6005 Parte B — omitido (undefined) quando não há carrossel,
-          // preservando o payload de sempre; presente (array 2-10) faz o
-          // Worker despachar pro caminho `fireInstagramCarousel` (#4153).
-          ...(imageUrls.length > 1 && { image_urls: imageUrls }),
-          ...(animated && { carousel_media: narrative!.media }), // #16273
+          ...instagramQueueMedia(imageUrl, imageUrls, narrative),
           scheduled_at: scheduledIso,
           destaque: d,
           channel: "instagram",
@@ -1115,7 +1111,8 @@ async function main(): Promise<number | void> {
             scheduled_at: scheduledIso,
             worker_queue_key: response.key,
             // #16273: lido pelo rodízio de formatos (`carrossel-rodizio.ts medir`).
-            ...(!umReady && imageUrls.length > 1 && { carousel_format: animated ? "animado" : narrative ? "desenho" : "atual" }),
+            ...(!umReady && imageUrls.length > 1 && { carousel_format: single ? "video" : animated ? "animado" : narrative ? "desenho" : "atual" }),
+            ...(single && { media_type: "REELS" }), // a reconciliação do feed (social-feed-reconcile) separa Reels por este campo
             ...(animated && { carousel_requested: "animado" }), // #16273: o pedido; se saiu parado, o Worker registra em /video-fallbacks
             ...(umReady?.firstComment && { first_comment_queued: true }), // #11724
           };

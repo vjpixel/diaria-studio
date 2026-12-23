@@ -149,7 +149,7 @@ export function tokenOverlap(a: Set<string>, b: Set<string>): number {
   return inter / Math.min(a.size, b.size);
 }
 
-function isReelsEntry(entry: PostEntry): boolean {
+export function isReelsEntry(entry: PostEntry): boolean {
   return entry.format === "reels" || entry.media_type === "REELS" || entry.destaque === "reels";
 }
 
