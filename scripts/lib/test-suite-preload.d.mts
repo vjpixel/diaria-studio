@@ -5,3 +5,4 @@ export declare const PRELOAD_IMPORT_FLAG: string;
 export declare const EMPTY_DOTENV_PATH: string;
 export declare function withTestSuiteBarrier(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
 export declare function isLocalHost(host: string | null | undefined): boolean;
+export declare function isRealDataPath(p: string | Buffer | URL): boolean;

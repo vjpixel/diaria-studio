@@ -17,6 +17,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { isCredentialEnvName, suiteChildEnv } from "../scripts/run-tests.ts";
 import { isLocalHost, PRELOAD_IMPORT_FLAG, TEST_SUITE_ENV } from "../scripts/lib/test-suite-preload.mjs";
 import { wranglerKvPut } from "../scripts/lib/poll-kv.ts";
+import { openClariceDb, openClariceDbReadOnly } from "../scripts/lib/clarice-db.ts";
+import { openDiariaSubscribersDb } from "../scripts/lib/diaria-subscribers-db.ts";
 import { runAgyUsageStatus, runCodexLoginStatus, runCodexRefreshProbe } from "../scripts/lib/preflight-external-locks.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -184,6 +186,108 @@ describe("#16506 — data/ real fechado", () => {
     );
     assert.equal(out, "true");
     assert.ok(existsSync(join(fake, "data", "sem-marca.txt")));
+  });
+});
+
+describe("#16506 — revisão da barreira", () => {
+  it("GIT_CONFIG_KEY_n fica: git segue funcionando com config por ambiente", () => {
+    const env = suiteChildEnv({
+      PATH: process.env.PATH,
+      SystemRoot: process.env.SystemRoot,
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "user.name",
+      GIT_CONFIG_VALUE_0: "Fulano Ficticio",
+    });
+    const r = spawnSync("git", ["config", "--get", "user.name"], { env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), "Fulano Ficticio");
+  });
+
+  it("*_PASS e *_PAT saem, PATH fica", () => {
+    for (const name of ["SMTP_PASS", "GITHUB_PAT"]) assert.equal(isCredentialEnvName(name), true, name);
+    for (const name of ["PATH", "NODE_PATH", "PATHEXT"]) assert.equal(isCredentialEnvName(name), false, name);
+  });
+
+  it("filho com a marca e NODE_OPTIONS próprio ainda carrega o preload", () => {
+    const out = child(`${PRELUDE}
+      import { spawnSync, execFile } from "node:child_process";
+      import { promisify } from "node:util";
+      const env = { ...process.env, NODE_OPTIONS: "--no-warnings" };
+      const args = ["-p", "process.env.NODE_OPTIONS"];
+      const a = spawnSync(process.execPath, args, { env, encoding: "utf8" }).stdout;
+      const b = (await promisify(execFile)(process.execPath, args, { env })).stdout;
+      console.log(a.includes("preload.mjs"), b.includes("preload.mjs"));`);
+    assert.equal(out, "true true");
+  });
+
+  it("mkdtemp, utimes, chmod e WriteStream em data/ são recusados", () => {
+    const out = child(`${PRELUDE}
+      const data = join(HERE, "data");
+      const file = join(data, "registro.jsonl");
+      for (const fn of [
+        () => fs.mkdtempSync(join(data, "tmp-")),
+        () => fs.promises.mkdtemp(join(data, "tmp-")),
+        () => fs.utimesSync(file, 0, 0),
+        () => fs.chmodSync(file, 0o600),
+        () => new fs.WriteStream(file),
+      ]) console.log(await msg(fn));
+      console.log(fs.readdirSync(data).join(","));`);
+    const lines = out.split("\n");
+    assert.equal(lines.length, 6);
+    for (const line of lines.slice(0, 5)) assert.match(line, /em data\/ real .* bloqueado/);
+    assert.doesNotMatch(lines[5], /tmp-/);
+  });
+
+  it(".env não vaza por stat, stream, open, readFile com callback, cópia ou loadEnvFile", () => {
+    const out = child(`${PRELUDE}
+      const env = join(HERE, ".env");
+      const cb = () => new Promise((ok, no) => fs.readFile(env, "utf8", (e, d) => (e ? no(e) : ok(d))));
+      const stream = () => new Promise((ok, no) => fs.createReadStream(env).on("error", no).on("data", ok));
+      for (const fn of [
+        () => fs.statSync(env),
+        () => fs.promises.stat(env),
+        () => fs.openSync(env, "r"),
+        () => fs.promises.open(env),
+        cb,
+        stream,
+        () => fs.copyFileSync(env, join(HERE, "copia")),
+        () => process.loadEnvFile(env),
+      ]) console.log((await msg(fn)).split(":")[0]);
+      console.log(fs.statSync(env, { throwIfNoEntry: false }) === undefined, process.env.FAKE_SERVICE_API_KEY ?? "ausente");`);
+    const lines = out.split("\n");
+    assert.equal(lines.pop(), "true ausente");
+    assert.deepEqual(lines, Array(8).fill("ENOENT"));
+  });
+
+  it("banco SQLite em data/ real não abre", () => {
+    const real = join(ROOT, "data", "clarice-subscribers", "ficticio-16506.db");
+    for (const open of [openClariceDb, openClariceDbReadOnly, openDiariaSubscribersDb]) {
+      assert.throws(() => open(real), /RECUSADO \(#16506\).*banco real/, open.name);
+    }
+    assert.equal(existsSync(real), false);
+  });
+
+  it("marca sem o preload avisa que a cota da Brevo mudou de lugar", () => {
+    const mod = pathToFileURL(join(ROOT, "scripts", "lib", "brevo-rate-state.ts")).href;
+    const run = () =>
+      spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", `await import("${mod}")`], {
+        encoding: "utf8",
+        env: suiteChildEnv(),
+      });
+    // O pai já está sob a barreira e a reinjeta em filho com a marca "1": o
+    // caso vazado parte de um processo que sai dela e religa só a marca.
+    const leaked = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        `process.env.${TEST_SUITE_ENV}="1";require("node:child_process").spawnSync(process.execPath,["--import",${JSON.stringify(import.meta.resolve("tsx"))},"--input-type=module","-e",${JSON.stringify(`await import("${mod}")`)}],{stdio:"inherit"})`,
+      ],
+      { encoding: "utf8", env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, [TEST_SUITE_ENV]: "" } },
+    );
+    assert.match(leaked.stderr, /cota da Brevo vem de .*diaria-suite-/);
+    const inSuite = run();
+    assert.equal(inSuite.status, 0, inSuite.stderr);
+    assert.doesNotMatch(inSuite.stderr, /cota da Brevo/);
   });
 });
 

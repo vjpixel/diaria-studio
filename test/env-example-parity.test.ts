@@ -40,6 +40,8 @@ const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   FORCE_COLOR: "terminal",
   NO_COLOR: "terminal",
   NODE_TEST_CONTEXT: "setada pelo runner do node --test",
+  NODE_OPTIONS: "Node",
+  DIARIA_TEST_SUITE: "marca da suíte (#16506), definida só pelo scripts/run-tests.ts, nunca no .env",
   CODEX_HOME: "variável do próprio Codex CLI (default ~/.codex)",
   XDG_CACHE_HOME: "sistema (padrão XDG; default ~/.cache), cache local do access token do Google (#16190)",
   // Harness do Claude Code e hooks deste repo.

@@ -367,7 +367,7 @@ export function cleanChildEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proc
 /** #16506: variável de credencial, por SEGMENTO do nome (`GIT_AUTHOR_NAME` e
  *  `SSH_AUTH_SOCK` não casam). Os nomes exatos cobrem credencial sem segmento
  *  revelador no nome. */
-const CREDENTIAL_SEGMENT_RE = /(^|_)(KEY|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD_SECRET|COOKIE|CREDENTIAL|CREDENTIALS|DSN|WEBHOOK)(_|$)/i;
+const CREDENTIAL_SEGMENT_RE = /(^|_)(KEY|APIKEY|TOKEN|SECRET|PASS|PAT|PASSWORD|PASSWD|PWD_SECRET|COOKIE|CREDENTIAL|CREDENTIALS|DSN|WEBHOOK)(_|$)/i;
 const CREDENTIAL_NAMES = new Set([
   "GOOGLE_ADS_SERVICE_ACCOUNT_JSON",
   "GOOGLE_APPLICATION_CREDENTIALS",
@@ -377,6 +377,9 @@ const CREDENTIAL_NAMES = new Set([
 ]);
 
 export function isCredentialEnvName(name: string): boolean {
+  // `GIT_CONFIG_KEY_n` é o NOME de uma opção do git: tirar só ele e deixar
+  // `GIT_CONFIG_COUNT`/`VALUE_n` faz todo `git` sair 128.
+  if (/^GIT_CONFIG_KEY_\d+$/.test(name)) return false;
   return CREDENTIAL_NAMES.has(name) || CREDENTIAL_SEGMENT_RE.test(name);
 }
 

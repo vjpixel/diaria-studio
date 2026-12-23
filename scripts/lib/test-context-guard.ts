@@ -46,7 +46,7 @@
  * nunca dispara fora de teste.
  */
 
-import { TEST_SUITE_ENV } from "./test-suite-preload.mjs";
+import { isRealDataPath, TEST_SUITE_ENV } from "./test-suite-preload.mjs";
 
 /**
  * `true` quando o processo atual está rodando sob o test runner nativo do
@@ -65,6 +65,16 @@ export function isNodeTestContext(env: NodeJS.ProcessEnv = process.env): boolean
  */
 export function isTestSuite(env: NodeJS.ProcessEnv = process.env): boolean {
   return env[TEST_SUITE_ENV] === "1" || isNodeTestContext(env);
+}
+
+/**
+ * #16506: o SQLite grava por código nativo, fora do alcance do preload; quem
+ * abre banco chama isto antes. Só sob a marca da suíte.
+ */
+export function assertNotRealDataDb(dbPath: string, env: NodeJS.ProcessEnv = process.env): void {
+  if (env[TEST_SUITE_ENV] === "1" && isRealDataPath(dbPath)) {
+    throw new Error(testSuiteRefusalMessage(`abrir o banco real ${dbPath}`));
+  }
 }
 
 /** #16506: recusa para CLI externa que usa login guardado na máquina. */

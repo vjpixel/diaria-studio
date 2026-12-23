@@ -11,6 +11,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { renameWithRetry } from "./atomic-write.ts";
 import { openClariceDb, recomputeDerived } from "./clarice-db.ts";
+import { assertNotRealDataDb } from "./test-context-guard.ts";
 import { forgetBrevoTargets, forgetInStore, readForgetLedger } from "./clarice-forget.ts";
 import { decodeEmail, emailsIn, maskEmail, normalizeForgetEmail, redactEmails, replaceEmails } from "./lgpd-forget-ledger.ts";
 import { LGPD_STORES, MASK_RUN_LOG, storeSpec } from "./lgpd-stores.ts";
@@ -46,6 +47,7 @@ export type Progress = (line: string) => void;
 
 function openSqlite(path: string, readOnly = false): DatabaseSync {
   const { DatabaseSync: Ctor } = createRequire(import.meta.url)("node:sqlite") as { DatabaseSync: typeof DatabaseSync };
+  assertNotRealDataDb(path);
   const db = new Ctor(path, { readOnly });
   db.exec("PRAGMA busy_timeout = 10000"); // task agendada escrevendo no mesmo banco
   return db;

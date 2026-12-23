@@ -54,6 +54,7 @@ import {
   isTestAccount,
 } from "./cohorts.ts";
 import { canonicalizeGmail, GMAIL_DOMAINS } from "./canonicalize-gmail.ts";
+import { assertNotRealDataDb } from "./test-context-guard.ts";
 
 // import.meta.dirname pode vir undefined em alguns loaders CJS (tsx eval / import
 // deep-relative) — fallback pra cwd evita throw no load do módulo. Scripts do
@@ -228,6 +229,7 @@ export function openClariceDb(dbPath: string = DEFAULT_DB_PATH): DatabaseSync {
   const { DatabaseSync: DatabaseSyncCtor } = createRequire(import.meta.url)(
     "node:sqlite",
   ) as { DatabaseSync: typeof DatabaseSync };
+  assertNotRealDataDb(dbPath);
   const db = new DatabaseSyncCtor(dbPath);
   db.exec("PRAGMA journal_mode = WAL;");
   // #3021/#6035: sem busy_timeout, um reader/writer que colide com a janela de
@@ -254,6 +256,7 @@ export function openClariceDbReadOnly(dbPath: string = DEFAULT_DB_PATH): Databas
   const { DatabaseSync: DatabaseSyncCtor } = createRequire(import.meta.url)(
     "node:sqlite",
   ) as { DatabaseSync: typeof DatabaseSync };
+  assertNotRealDataDb(dbPath);
   const db = new DatabaseSyncCtor(dbPath, { readOnly: true });
   try {
     db.exec(`PRAGMA busy_timeout = ${resolveBusyTimeoutMs()};`);

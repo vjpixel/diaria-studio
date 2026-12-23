@@ -78,10 +78,10 @@ function mainCheckoutOf(root) {
   }
 }
 
-function install() {
-  const win = process.platform === "win32";
-  const fold = (p) => (win ? p.toLowerCase() : p);
-  const roots = [ROOT, mainCheckoutOf(ROOT)].filter(Boolean);
+const fold = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
+
+/** `data/` deste checkout e do principal, com os realpaths (junção do Drive). */
+function realDataDirs(roots) {
   const realpathOrNull = (p) => {
     try {
       return fs.realpathSync(p);
@@ -89,7 +89,34 @@ function install() {
       return null;
     }
   };
-  const dataDirs = roots.flatMap((r) => [join(r, "data"), realpathOrNull(join(r, "data"))]).filter(Boolean).map(fold);
+  return roots.flatMap((r) => [join(r, "data"), realpathOrNull(join(r, "data"))]).filter(Boolean).map(fold);
+}
+
+const checkoutRoots = () => [ROOT, mainCheckoutOf(ROOT)].filter(Boolean);
+
+/** Caminho absoluto comparável, ou `null` quando não é caminho (descritor, URL inválida). */
+function asPath(p) {
+  try {
+    if (p instanceof URL) return fold(fileURLToPath(p));
+    if (typeof p === "string" || Buffer.isBuffer(p)) return fold(resolve(String(p)));
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+const isUnder = (abs, dirs) => abs !== null && dirs.some((d) => abs === d || abs.startsWith(d + sep));
+
+/** O caminho cai no `data/` real? Para gravador nativo (SQLite), que não passa pelo `fs`. */
+export function isRealDataPath(p) {
+  return isUnder(asPath(p), realDataDirs(checkoutRoots()));
+}
+
+const INSTALLED = Symbol.for(`diaria.testSuiteBarrier:${ROOT}`);
+
+function install() {
+  const roots = checkoutRoots();
+  const dataDirs = realDataDirs(roots);
   const envFiles = new Set(roots.map((r) => fold(join(r, ".env"))));
 
   const argvTest = /\.test\.[cm]?[jt]s$/.test(process.argv[1] ?? "") ? process.argv[1] : null;
@@ -140,29 +167,12 @@ function install() {
   }
 
   // ── disco ───────────────────────────────────────────────────────────────
-  const asPath = (p) => {
-    try {
-      if (p instanceof URL) return fold(fileURLToPath(p));
-      if (typeof p === "string" || Buffer.isBuffer(p)) return fold(resolve(String(p)));
-    } catch {
-      return null;
-    }
-    return null; // descritor numérico
-  };
-  const inData = (p) => {
-    const abs = asPath(p);
-    return abs !== null && dataDirs.some((d) => abs === d || abs.startsWith(d + sep));
-  };
+  const inData = (p) => isUnder(asPath(p), dataDirs);
   const isEnvFile = (p) => {
     const abs = asPath(p);
     return abs !== null && envFiles.has(abs);
   };
   const exists = fs.existsSync.bind(fs);
-  const enoent = (p) =>
-    Object.assign(new Error(`ENOENT: no such file or directory, open '${String(p)}' (.env oculto na suíte, #16506)`), {
-      code: "ENOENT",
-      path: String(p),
-    });
   const writesWithFlags = (flags) =>
     typeof flags === "number"
       ? (flags & (fs.constants.O_WRONLY | fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_TRUNC)) !== 0
@@ -184,6 +194,14 @@ function install() {
     symlink: [[1]],
     link: [[1]],
     open: [[0], (args) => !writesWithFlags(typeof args[1] === "function" ? "r" : args[1])],
+    mkdtemp: [[0]],
+    mkdtempDisposable: [[0]],
+    utimes: [[0]],
+    lutimes: [[0]],
+    chmod: [[0]],
+    lchmod: [[0]],
+    chown: [[0]],
+    lchown: [[0]],
   };
   const blocked = (name, args) => {
     const [targets, harmless] = WRITE_OPS[name];
@@ -224,20 +242,44 @@ function install() {
     return original(path, options);
   });
 
-  wrap(fs, "existsSync", (original) => (path) => (isEnvFile(path) ? false : original(path)));
-  wrap(fs, "readFileSync", (original) => (path, options) => {
-    if (isEnvFile(path)) throw enoent(path);
-    return original(path, options);
+  wrap(fs, "WriteStream", (Original) => {
+    return class WriteStream extends Original {
+      constructor(path, options) {
+        if (inData(path)) throw refuse(`WriteStream em data/ real (${String(path)})`);
+        super(path, options);
+      }
+    };
   });
-  wrap(fs.promises, "readFile", (original) => async (path, options) => {
-    if (isEnvFile(path)) throw enoent(path);
-    return original(path, options);
-  });
+
+  // ── `.env` invisível ────────────────────────────────────────────────────
+  // Leitura e consulta são desviadas para um caminho que não existe: cada API
+  // dá o próprio ENOENT (callback, `throwIfNoEntry`, evento do stream).
+  // Ficam de fora: a listagem do diretório e `node --env-file` (lido antes do preload).
+  const hidden = (p) => (isEnvFile(p) ? `${asPath(p)}.oculto-na-suite-16506` : p);
+  const hideFirstArg = (holder, key) =>
+    wrap(holder, key, (original) => (...args) => {
+      const opensToWrite = /^open/.test(key) && typeof args[1] !== "function" && writesWithFlags(args[1]);
+      if (args.length && !opensToWrite) args[0] = hidden(args[0]);
+      return original(...args);
+    });
+  for (const name of ["readFile", "stat", "lstat", "access", "open", "copyFile", "cp"]) {
+    hideFirstArg(fs, name);
+    hideFirstArg(fs, `${name}Sync`);
+    hideFirstArg(fs.promises, name);
+  }
+  hideFirstArg(fs, "existsSync");
+  hideFirstArg(fs, "createReadStream");
+  if (typeof process.loadEnvFile === "function") {
+    const loadEnvFile = process.loadEnvFile.bind(process);
+    process.loadEnvFile = (path = ".env") => loadEnvFile(hidden(path));
+  }
 
   // ── filhos com `env` próprio ────────────────────────────────────────────
   // Sem isto, `spawn(node, ..., { env: { PATH } })` nasceria sem a barreira.
-  // `DIARIA_TEST_SUITE` presente no env (mesmo vazia) é respeitada.
-  const inherit = (env) => (env && env[TEST_SUITE_ENV] === undefined ? withTestSuiteBarrier(env) : env);
+  // Vale também para quem traz a marca "1" com `NODE_OPTIONS` próprio. Outro
+  // valor (mesmo vazio) é saída explícita da barreira, e é respeitado.
+  const wantsBarrier = (env) => env[TEST_SUITE_ENV] === undefined || env[TEST_SUITE_ENV] === "1";
+  const inherit = (env) => (env && wantsBarrier(env) ? withTestSuiteBarrier(env) : env);
   const withInheritedOptions = (args) => {
     const i = args.findIndex((a, at) => at > 0 && a && typeof a === "object" && !Array.isArray(a) && a.env);
     if (i === -1) return args;
@@ -250,9 +292,11 @@ function install() {
   const originalSpawn = childProcess.ChildProcess.prototype.spawn;
   childProcess.ChildProcess.prototype.spawn = function guardedSpawn(options) {
     const pairs = options?.envPairs;
-    if (Array.isArray(pairs) && !pairs.some((p) => p.startsWith(`${TEST_SUITE_ENV}=`))) {
+    if (Array.isArray(pairs)) {
       const env = Object.fromEntries(pairs.map((p) => [p.slice(0, p.indexOf("=", 1)), p.slice(p.indexOf("=", 1) + 1)]));
-      options = { ...options, envPairs: Object.entries(withTestSuiteBarrier(env)).map(([k, v]) => `${k}=${v}`) };
+      if (wantsBarrier(env)) {
+        options = { ...options, envPairs: Object.entries(withTestSuiteBarrier(env)).map(([k, v]) => `${k}=${v}`) };
+      }
     }
     return originalSpawn.call(this, options);
   };
@@ -265,7 +309,6 @@ function install() {
   syncBuiltinESMExports();
 }
 
-const INSTALLED = Symbol.for("diaria.testSuiteBarrier");
 if (process.env[TEST_SUITE_ENV] === "1" && !globalThis[INSTALLED]) {
   globalThis[INSTALLED] = true;
   install();
