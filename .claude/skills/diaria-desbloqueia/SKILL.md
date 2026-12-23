@@ -325,10 +325,16 @@ Comentar não basta: rotear.
 npx tsx scripts/route-issue.ts --issue {ref} --triaged-at "{triaged_at}" --track bloqueada   --reason "{motivo do bloqueio-execucao já registrado na thread}"   # --motivo conta-de-terceiro (qualquer plataforma ou conta de terceiro) | beehiiv (só a Beehiiv) | kit | execucao — conforme a thread; `plataforma` foi aposentado e é recusado (#15657)
 ```
 
+Dependências `depends-on` no corpo também são verificadas. Sem marcador na
+thread, só explicam o bloqueio quando `dependencia-aberta` é a única label
+de bloqueio ou adiamento. Outros bloqueios seguem para avaliação própria;
+`acao-adiada` ativo continua suprimindo a pergunta.
+
 Se `dependenciasNaoResolvidas` no relatório não estiver vazio, o estado das
 dependências dessas issues **não** foi verificado (`gh` sem rede, token
-expirado, issue apagada) — elas aparecem como `bloqueio-confirmado` por
-segurança, não por confirmação. Não afirmar "bloqueio segue valendo" pra
+expirado, issue apagada). Isso nunca autoriza desbloqueio: sem outro
+bloqueio, aparecem como `bloqueio-confirmado` por segurança; com bloqueio
+independente, a avaliação dele continua pendente. Não afirmar "bloqueio segue valendo" pra
 elas sem rodar o scan de novo.
 
 Para cada issue em `bloqueioObsoleto` (#7707): a condição de desbloqueio já
