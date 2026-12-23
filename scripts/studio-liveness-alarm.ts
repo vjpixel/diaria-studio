@@ -20,7 +20,7 @@
  * **GUARD (invariável, mesmo padrão dos vizinhos):** este script NUNCA
  * chama `systemctl` com `start`/`stop`/`restart`/`enable`/`disable`, e
  * NUNCA reinicia o processo do Studio server sozinho — só reporta. Religar
- * é ação manual do editor, de propósito: reiniciar automaticamente
+ * é comando de uma sessão que alcança o `300` (#16208), de propósito: reiniciar automaticamente
  * mascararia o defeito em vez de expô-lo (a issue #5759 propõe
  * explicitamente NÃO fazer isso por default).
  *
@@ -160,16 +160,16 @@ export function toAlarmFinding(evaluation: StudioLivenessEvaluation): AlarmFindi
         "travado, ver incidente 260820 na issue) mesmo sem escutar a porta.",
       "",
       `Investigar: \`systemctl --user status ${SERVICE_UNIT}\` e ` +
-        `\`journalctl --user -u ${SERVICE_UNIT} -n 80\`. Religar/reiniciar é ação manual do editor ` +
-        "(este alarme nunca muta o serviço).",
+        `\`journalctl --user -u ${SERVICE_UNIT} -n 80\`. Religar/reiniciar é comando que a sessão com acesso ao \`300\` roda, confere e comenta ` +
+        "(#16208); este alarme nunca muta o serviço.",
       "",
       "Esta issue é criada automaticamente pelo alarme e será",
       "comentada/fechada sozinha quando o achado deixar de reproduzir por",
       `${CLOSE_ALARM_ISSUE_AFTER_RUNS} execuções consecutivas (mesmo padrão de #5112).`,
     ].join("\n"),
     // #7701 (review da PR #7726, P2): mesma classe do alarm-service-down do
-    // antigo alarme do OneDrive — a condição só normaliza por ação MANUAL do editor ("religar/
-    // reiniciar é ação manual", acima), então sem `alarm-acao` a issue nasce
+    // antigo alarme do OneDrive — a condição só normaliza quando alguém religa o serviço
+    // (comando de sessão, acima; #16208), então sem `alarm-acao` a issue nasce
     // `family:estado` e roteia fora-de-rodada: nenhuma overnight/develop a
     // pega, e o Studio fica no chão até alguém ler o alarme (foi o padrão do
     // #7503, 10h de baixa). Com o label, roteia pra overnight como ação.

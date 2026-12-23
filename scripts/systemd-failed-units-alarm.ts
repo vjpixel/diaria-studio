@@ -27,7 +27,8 @@
  *
  * **GUARD (invariável):** este script NUNCA chama `systemctl` com
  * `start`/`stop`/`restart`/`enable`/`disable` — só `list-units`/`show`
- * (leitura). Religar um serviço falho é ação manual do editor.
+ * (leitura). Religar um serviço falho fica fora do alarme: é comando de uma
+ * sessão que alcança o `300` (#16208).
  *
  * **Guard de máquina sem systemd `--user`** (sessão cloud, clone fresco, ou
  * qualquer máquina sem `systemctl`): a chamada falha com ENOENT — tratado
@@ -230,8 +231,8 @@ export function toAlarmFinding(
       ...(simultaneousNote ? ["", simultaneousNote] : []),
       "",
       `Investigar: \`${investigationCmd}\` e ` +
-        `\`systemctl --user status ${unitName}\`. Religar/reiniciar é ação manual do editor ` +
-        "(este alarme nunca muta o serviço).",
+        `\`systemctl --user status ${unitName}\`. Religar/reiniciar é comando que a sessão com acesso ao \`300\` roda, confere e comenta ` +
+        "(#16208); este alarme nunca muta o serviço.",
       "",
       "Esta issue é criada automaticamente pelo alarme e será",
       "comentada/fechada sozinha quando o achado deixar de reproduzir por",
