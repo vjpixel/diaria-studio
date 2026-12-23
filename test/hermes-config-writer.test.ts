@@ -141,10 +141,10 @@ describe("redactConfigText", () => {
     assert.deepEqual(matchedKeys, ["token"]);
   });
 
-  it("linha sem formato chave:valor passa intacta (comentário, lista, etc)", () => {
+  it("lista passa intacta; comentário não vai pra cópia (#16564)", () => {
     const text = "# comentário sobre token\nlista:\n- item de lista\ntoken: real-secret";
     const { redacted } = redactConfigText(text, ["token"]);
-    assert.match(redacted, /# comentário sobre token/);
+    assert.doesNotMatch(redacted, /comentário sobre token/);
     assert.match(redacted, /- item de lista/);
     assert.match(redacted, /token: <redacted>/);
   });
