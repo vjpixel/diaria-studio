@@ -8,9 +8,9 @@
 // (canonicalização do Gmail, classificação por domínio) acrescente o endereço
 // FICTÍCIO exato em `EXACT`. Nunca o de uma pessoa real.
 
-/** Reservados (RFC 2606/6761) e a variante em português. */
+/** Reservados (RFC 2606/6761). */
 const RESERVED =
-  /^(.+\.)?(test|invalid|example|local|localhost|tld)$|^(.+\.)?example\.(com|org|net|edu)(\.br)?$|^(.+\.)?(tj)?exemplo[a-z0-9-]*(\.[a-z]+){1,2}$/;
+  /^(.+\.)?(test|invalid|example|local|localhost|tld)$|^(.+\.)?example\.(com|org|net|edu)(\.br)?$/;
 
 /** Domínios de enchimento usados em teste, e os do próprio projeto. */
 const DOMAINS = new Set(
@@ -18,6 +18,8 @@ const DOMAINS = new Set(
   email.com x.com a.com b.com c.com d.com e.com f.com g.com h.com j.com t.com y.com z.com b.co
   y.com.br x.com.br d.com.br x.com.correct x.com.total x.org y.org bar.com foo.com qux.com qux.org
   ex.com test.com test.org outro.com dominio.com dominio.com.br empresa.com empresa.com.br
+  exemplo.com exemplo.com.br exemplo.law exemploadvocacia.adv.br exemploadvocacia.com.br
+  exemploadvocacia2.adv.br tjexemplo.jus.br
   escritorio.adv.br corp.com kit.example diar.ia.br diar.ia memelab.com.br
   advento.com.br agencia.com algum-dominio.com bikeexample.net clinica.med.br clrctest.com.br
   conta.com contest.com.br email.com.br email.computador.org endereco.avulso evil.com
@@ -71,7 +73,7 @@ const EXACT = {
     % a a.b a.b.c a.bc a.na+x ab ab.c abc advento adverso.silva advogado.fulano ago1 ago2 ago3 alguem
     alice alto ana ana.lgpd ana.silva anasilva2 apixel assinante.dup assinantedup ativo1 ativo2 b
     bia.forte biaforte bob bounced c carlos.lead carloslead cc.cc cccc comum comum1 comum2
-    contato.fulano d d.e d.i.a.r.i.a.editor de decaido diaria.editor diaria.editor+news
+    contato.fulano d d.e d.i.a.r.i.a.editor de decaido editor.teste editorteste outra.conta diaria.editor diaria.editor+news
     diaria.editor+x.y diariaeditor diariaeditor+news dobro dupla.a duplaa elig eng1 engajado-agendado
     engajado-alto engajado-baixo engajado-livre erro estranho falhou falhou1 falhou2 fantasma fica flaky
     fora foradoenvio fulano fulano.real fulano.secreto gemea.a gemeaa googledrive-conta

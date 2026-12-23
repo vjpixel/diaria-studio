@@ -18,6 +18,9 @@ function runGit(args, cwd) {
   return r.stdout;
 }
 
+// `--diff-merges=remerge`: de um merge entra só o que difere do merge automático
+// (resolução de conflito), nunca o que veio limpo do outro lado.
+
 /** Só mensagem e linhas `+`: remover um segredo antigo não pode travar o push. */
 export function addedText(log) {
   const out = [];
@@ -37,16 +40,17 @@ export function scanPush(stdin, { remote = "origin", cwd, envSecrets = [], git =
   for (const line of stdin.split("\n")) {
     const [localRef, localSha, , remoteSha] = line.trim().split(/\s+/);
     if (!localRef || !localSha || ZERO.test(localSha)) continue; // deleção
-    let range = [localSha, "--not", `--remotes=${remote}`];
+    // commit já publicado em algum ref do remoto (master trazido por merge) fica de fora
+    const range = [localSha, "--not", `--remotes=${remote}`];
     if (remoteSha && !ZERO.test(remoteSha)) {
       try {
         git(["cat-file", "-e", `${remoteSha}^{commit}`], cwd);
-        range = [`${remoteSha}..${localSha}`];
+        range.splice(2, 0, remoteSha);
       } catch {
-        // sha do remoto desconhecido aqui: fica o intervalo contra os refs remotos
+        // sha do remoto desconhecido aqui: ficam só os refs remotos
       }
     }
-    const log = git(["log", "--no-color", "--no-ext-diff", "--no-textconv", "--format=%x01commit%n%B", "-p", ...range, "--"], cwd);
+    const log = git(["log", "--no-color", "--no-ext-diff", "--no-textconv", "--format=%x01commit%n%B", "-p", "--diff-merges=remerge", ...range, "--"], cwd);
     for (const n of findSecrets(addedText(log), envSecrets)) found.add(n);
   }
   return [...found];

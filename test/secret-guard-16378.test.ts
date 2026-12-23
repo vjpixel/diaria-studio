@@ -1,4 +1,5 @@
 import { describe, it } from "node:test";
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -144,6 +145,40 @@ describe("#16378: pre-push", () => {
     assert.deepEqual(scanPush(stdin, { git: () => log(`+${stripe}`) }), ["Stripe"]);
     assert.deepEqual(scanPush(`(delete) ${"0".repeat(40)} refs/heads/b ${sha}\n`, { git: () => log(`+${stripe}`) }), []);
     assert.throws(() => scanPush(stdin, { git: () => { throw new Error("git"); } }));
+  });
+  it("merge: varre a resolução do conflito, não o que veio limpo do master", () => {
+    const dir = mkdtempSync(join(tmpdir(), "prepush-merge-16378-"));
+    const run = (...args: string[]) =>
+      spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=.nenhum", ...args], { cwd: dir, encoding: "utf8" });
+    const git = (...args: string[]) => {
+      const r = run(...args);
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    const commit = (file: string, text: string) => {
+      writeFileSync(join(dir, file), `${text}\n`);
+      git("add", file);
+      git("commit", "-q", "-m", file);
+    };
+    try {
+      git("init", "-q", "-b", "master");
+      commit("x", "base");
+      git("checkout", "-q", "-b", "b");
+      commit("x", "da branch");
+      const pushed = git("rev-parse", "HEAD");
+      git("update-ref", "refs/remotes/origin/b", pushed);
+      git("checkout", "-q", "master");
+      commit("x", "do master");
+      commit("antigo", SAMPLES[2][1]); // já publicado no master
+      git("update-ref", "refs/remotes/origin/master", "HEAD");
+      git("checkout", "-q", "b");
+      assert.notEqual(run("merge", "-q", "master").status, 0, "esperava conflito");
+      commit("x", `resolvido ${stripe}`);
+      const stdin = `refs/heads/b ${git("rev-parse", "HEAD")} refs/heads/b ${pushed}\n`;
+      assert.deepEqual(scanPush(stdin, { cwd: dir }), ["Stripe"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
   it("instala sem sobrescrever hook alheio, e o package.json arma no prepare", () => {
     const dir = mkdtempSync(join(tmpdir(), "hooks-16378-"));

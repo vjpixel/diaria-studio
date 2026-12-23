@@ -16,6 +16,9 @@ const OK = ["leitor", "example.com"].join(at);
 describe("check-no-real-emails (#16383)", () => {
   it("allowlist: fictício passa, desconhecido não", () => {
     assert.equal(isAllowedEmail(OK), true);
+    assert.equal(isAllowedEmail(["leitor", "exemplo.com"].join(at)), true);
+    // #16383: "exemplo..." só vale nos domínios listados, não como prefixo
+    assert.equal(isAllowedEmail(["pessoa", "exemplo-empresa-qualquer.com.br"].join(at)), false);
     assert.equal(isAllowedEmail(REAL), false);
     assert.equal(isAllowedEmail(GMAIL), false); // provedor de consumo: só endereço exato
   });
