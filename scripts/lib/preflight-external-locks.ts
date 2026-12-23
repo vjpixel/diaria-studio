@@ -452,7 +452,12 @@ export interface ApiKeyLockOptions {
  * e aí o fallback assume.
  */
 export function runAgyUsageStatus(spawnFn: typeof spawnSync = spawnSync): CodexStatusResult {
-  const isolated = createIsolatedHome(sanitizedEnv(process.env));
+  let isolated: ReturnType<typeof createIsolatedHome>;
+  try {
+    isolated = createIsolatedHome(sanitizedEnv(process.env));
+  } catch (error) {
+    return { status: null, stdout: "", stderr: "", error: error as Error };
+  }
   try {
     const env = isolated.env as NodeJS.ProcessEnv;
     const r = spawnFn("agy", ["usage"], { encoding: "utf8", timeout: 30_000, windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"] });

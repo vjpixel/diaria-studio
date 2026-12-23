@@ -111,10 +111,17 @@ trap 'rm -rf "$REVIEW_WORK_DIR"' EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 REVIEW_WORK_TREE="$REVIEW_WORK_DIR/tree"
-review_snapshot "$REPO" "$HEAD_SHA" "$REVIEW_WORK_TREE"
-review_material "$REPO" "$BASE_SHA..$HEAD_SHA" "$BASE_SHA..$HEAD_SHA" "$HEAD_SHA" "$REVIEW_WORK_TREE/_revisao"
-OPEN_ISSUES=$(gh issue list --state open --limit 500 --json number,title --jq '.[] | "#\(.number) \(.title)"')
-review_delimit issues-abertas "$OPEN_ISSUES" > "$REVIEW_WORK_TREE/_revisao/issues-abertas.txt"
+material_failed() {
+  echo "[daily-review] ERRO: falha ao preparar o material do review ($1) — marco NÃO avançado" >&2
+  exit 3
+}
+review_snapshot "$REPO" "$HEAD_SHA" "$REVIEW_WORK_TREE" || material_failed "cópia do HEAD"
+review_material "$REPO" "$BASE_SHA..$HEAD_SHA" "$BASE_SHA..$HEAD_SHA" "$HEAD_SHA" "$REVIEW_WORK_TREE/_revisao" \
+  || material_failed "diff e commits"
+OPEN_ISSUES=$(gh issue list --state open --limit 500 --json number,title --jq '.[] | "#\(.number) \(.title)"') \
+  || material_failed "lista de issues abertas"
+review_delimit issues-abertas "$OPEN_ISSUES" > "$REVIEW_WORK_TREE/_revisao/issues-abertas.txt" \
+  || material_failed "lista de issues abertas"
 
 PROMPT="Você é o review consolidado diário do diaria-studio. Revise o diff acumulado de $BASE_SHA a $HEAD_SHA, mergeado em sua maior parte por modelos não-Anthropic via fila autônoma — seu papel é pegar o que o gate leve por PR deixou passar.
 

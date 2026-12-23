@@ -1321,6 +1321,12 @@ for PR_ITEM in $PR_ITEMS; do
   # que ela lê.
   REVIEW_WORK_DIR=$(mktemp -d) || REVIEW_WORK_DIR=""
   REVIEW_WORK_TREE="$REVIEW_WORK_DIR/tree"
+  # HEAD de fork (ou nascido depois do fetch do tick) não está no checkout.
+  if ! git -C "$REVIEW_CWD" cat-file -e "$HEAD_SHA" 2>/dev/null \
+    || ! git -C "$REVIEW_CWD" cat-file -e "$BASE_SHA" 2>/dev/null; then
+    git -C "$REVIEW_CWD" fetch -q origin 2>/dev/null || true
+    git -C "$REVIEW_CWD" fetch -q origin "refs/pull/$PR/head" 2>/dev/null || true
+  fi
   set +e
   PR_DATA=$(review_delimit titulo "$PR_TITLE" && review_delimit corpo "$PR_BODY")
   MATERIAL_ERR=$( { [ -n "$REVIEW_WORK_DIR" ] \
