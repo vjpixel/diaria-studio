@@ -33,6 +33,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveEditorEmail } from "./lib/inbox-stats.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { checkEditorSender } from "./lib/sender-auth.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -51,14 +52,16 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export function extractTopicsFromInbox(inboxText: string, editorEmail: string): string[] {
   const topics: string[] = [];
   const seen = new Set<string>();
-  const lowerEditor = editorEmail.toLowerCase();
-
   const segments = inboxText.split(/^## /m).slice(1);
 
   for (const seg of segments) {
     // Verificar se é bloco do editor antes de procurar topic
     const fromMatch = seg.match(/^-\s*\*\*from:\*\*\s*(.+)$/m);
-    if (!fromMatch?.[1]?.toLowerCase().includes(lowerEditor)) continue;
+    if (!fromMatch) continue;
+    // #16426: mesmo critério do inject (endereço real + autenticação).
+    const auth = seg.match(/^-\s*\*\*auth:\*\*\s*(.*)$/m)?.[1].trim();
+    const check = checkEditorSender({ from: fromMatch[1].trim(), auth }, editorEmail);
+    if (check !== "editor" && check !== "editor-legacy") continue;
 
     const topicMatch = seg.match(/^-\s*\*\*topic:\*\*\s*(.+)$/m);
     if (!topicMatch) continue;

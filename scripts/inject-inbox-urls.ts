@@ -42,7 +42,8 @@ import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { basename, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripUrlTrailingPunct, URL_REGEX_RAW, canonicalize } from "./lib/url-utils.ts";
-import { canonicalizeGmail } from "./lib/canonicalize-gmail.ts";
+import { extractEmail } from "./lib/canonicalize-gmail.ts";
+import { checkEditorSender } from "./lib/sender-auth.ts";
 import { writeMarker } from "./lib/pipeline-state.ts";
 import { resolveEditorEmail, countSubmissionSources, countableCapturedNewsletters, loadApprovedSenderPredicate } from "./lib/inbox-stats.ts";
 import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
@@ -145,6 +146,8 @@ export interface InboxBlock {
   urls: string[];
   /** #12193: prévia do corpo (linha `- **raw:** > ...` do inbox-drain). */
   raw?: string;
+  /** #16426: veredito de autenticação gravado pelo drain (`- **auth:** ...`); ausente em bloco antigo. */
+  auth?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -165,6 +168,7 @@ export function parseInboxMd(text: string): InboxBlock[] {
     let from = "";
     let subject = "";
     let raw = "";
+    let auth: string | undefined;
     const urls: string[] = [];
 
     for (const line of lines) {
@@ -176,6 +180,11 @@ export function parseInboxMd(text: string): InboxBlock[] {
       const subjectMatch = line.match(/^-\s*\*\*subject:\*\*\s*(.+)$/);
       if (subjectMatch) {
         subject = subjectMatch[1].trim();
+        continue;
+      }
+      const authMatch = line.match(/^-\s*\*\*auth:\*\*\s*(.*)$/);
+      if (authMatch) {
+        auth ??= authMatch[1].trim();
         continue;
       }
       const rawMatch = line.match(/^-\s*\*\*raw:\*\*\s*>?\s*(.*)$/);
@@ -194,7 +203,7 @@ export function parseInboxMd(text: string): InboxBlock[] {
     }
 
     if (iso && (from || urls.length > 0)) {
-      blocks.push(raw ? { iso, from, subject, urls, raw } : { iso, from, subject, urls });
+      blocks.push({ iso, from, subject, urls, ...(raw ? { raw } : {}), ...(auth === undefined ? {} : { auth }) });
     }
   }
 
@@ -208,8 +217,11 @@ export function parseInboxMd(text: string): InboxBlock[] {
  * que tratava a forma com ponto como remetente diferente.
  */
 export function filterEditorBlocks(blocks: InboxBlock[], editorEmail: string): InboxBlock[] {
-  const canon = canonicalizeGmail(editorEmail);
-  return blocks.filter((b) => canonicalizeGmail(b.from) === canon);
+  // #16426: endereço real + header não ambíguo + autenticação (ver `checkEditorSender`).
+  return blocks.filter((b) => {
+    const check = checkEditorSender(b, editorEmail);
+    return check === "editor" || check === "editor-legacy";
+  });
 }
 
 /** Tracking-only URLs that aren't actual content (Beehiiv tracking, redirects, image CDNs). */
@@ -321,8 +333,12 @@ export function extractEditorUrls(blocks: InboxBlock[]): SyntheticInboxArticle[]
  * conforme regra `feedback_aggregators.md`.
  */
 export function filterNewsletterBlocks(blocks: InboxBlock[], editorEmail: string): InboxBlock[] {
-  const canon = canonicalizeGmail(editorEmail);
-  return blocks.filter((b) => canonicalizeGmail(b.from) !== canon);
+  // Complemento de `filterEditorBlocks`: bloco recusado como do editor segue
+  // no fluxo de remetente comum, nunca some.
+  return blocks.filter((b) => {
+    const check = checkEditorSender(b, editorEmail);
+    return check === "other" || check === "rejected";
+  });
 }
 
 /**
@@ -354,9 +370,9 @@ const AFFILIATE_PATH_PATTERNS: RegExp[] = [
 
 /** Extrai dominio raiz do sender header ("Cyberman <foo@bar.com>" → "bar.com"). */
 export function senderDomain(from: string): string {
-  const m = from.match(/<([^@>]+@([^>]+))>/) ?? from.match(/^[^<]*\b\S+@(\S+)/);
-  if (!m) return "";
-  const host = (m[2] ?? m[1] ?? "").trim();
+  const address = extractEmail(from); // #16426: leitor único
+  if (!address.includes("@")) return "";
+  const host = address.slice(address.lastIndexOf("@") + 1).trim();
   // Remove subdomínios comuns (mail., link., etc) — fica com root domain
   return host.replace(/^(mail|link|news|hello|notify|hi)\./i, "");
 }
@@ -371,8 +387,8 @@ export function senderDomain(from: string): string {
  * remetentes `@mail.beehiiv.com` distintos).
  */
 export function senderEmail(from: string): string {
-  const m = from.match(/<([^<>]+@[^<>]+)>/) ?? from.match(/([^\s<>]+@[^\s<>]+)/);
-  return (m?.[1] ?? "").trim().toLowerCase();
+  const address = extractEmail(from); // #16426: leitor único
+  return address.includes("@") ? address.toLowerCase() : "";
 }
 
 /** True se URL pertence ao domínio do sender (auto-promo da própria newsletter).
@@ -528,6 +544,18 @@ async function main(): Promise<void> {
   const allBlocks = parseInboxMd(inboxText);
   const editorBlocks = filterEditorBlocks(allBlocks, editorEmail);
   const injectedFromEditor = extractEditorUrls(editorBlocks);
+  // #16426: os dois casos que não são o caminho normal aparecem no log.
+  const rejectedBlocks = allBlocks.filter((b) => checkEditorSender(b, editorEmail) === "rejected");
+  if (rejectedBlocks.length > 0) {
+    console.error(
+      `[inject-inbox-urls] ⚠️ ${rejectedBlocks.length} bloco(s) com endereço do editor SEM autenticação ou com remetente ambíguo — ` +
+        `tratados como remetente comum (${rejectedBlocks.reduce((n, b) => n + b.urls.length, 0)} link(s)).`,
+    );
+  }
+  const legacyCount = allBlocks.filter((b) => checkEditorSender(b, editorEmail) === "editor-legacy").length;
+  if (legacyCount > 0) {
+    console.error(`[inject-inbox-urls] ${legacyCount} bloco(s) do editor em formato antigo (sem veredito de autenticação) — aceitos.`);
+  }
 
   // #1520: Load pre-captured newsletter articles if --captured-articles provided.
   // When present, skip newsletter extraction from inbox.md entirely — the
@@ -543,6 +571,8 @@ async function main(): Promise<void> {
     const absCapPath = resolve(ROOT, capturedArticlesPath);
     if (existsSync(absCapPath)) {
       injectedFromNewsletters = JSON.parse(readFileSync(absCapPath, "utf8"));
+      // #16426: a captura não vem do inbox.md — sem isto o bloco recusado sumiria.
+      injectedFromNewsletters.push(...extractNewsletterUrls(rejectedBlocks));
       newsletterSource = "captured-articles";
       // #1541: count distinct newsletter threads (not URLs) for the marker.
       // captured-newsletters.json has 1 entry per thread — that's the editorial
