@@ -133,7 +133,7 @@ describe("findContactByEmail", () => {
   it("miss real (nenhum candidato em nenhuma forma) → null com candidates vazio", () => {
     const db = openClariceDb(":memory:");
     db.prepare("INSERT INTO clarice_users (email) VALUES (?)").run(
-      "ficticio16383@gmail.com",
+      "leitor.ficticio@gmail.com",
     );
     const r = findContactByEmail(db, "ninguem.aqui@gmail.com");
     assert.equal(r.matchType, null);
@@ -239,7 +239,7 @@ describe("lookupCsvBackfill", () => {
 
   it("miss real (email ausente do índice) → null", () => {
     const idx: CsvBackfillIndex = new Map([
-      ["ficticio16383@gmail.com", { created: null }],
+      ["leitor.ficticio@gmail.com", { created: null }],
     ]);
     assert.equal(lookupCsvBackfill(idx, "ninguem.aqui@gmail.com"), null);
   });

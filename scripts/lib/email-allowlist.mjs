@@ -232,7 +232,7 @@ const EXACT = {
     vjpixel+test-preflight-microsoft-ads-preflight-2608 vjpixel+test1 vjpixel+test2 vjpixel+test3
     vjpixel+test4 vjpixel+test5 vjpixel+test7 vjpixel+test9 vjpixel+test99 vjpixel+teste
     vjpixel+teste2608 vjpixel+teste3 vjpixel+teste4 vjpixel+utm-microsoft vjpixel+utmprobe vjpixel+x w x
-    x.y xy2 y z z.antiga zantiga zero-antigo zz.teste.adv adventoficticio16383 ficticio16383 outro+ficticio16383
+    x.y xy2 y z z.antiga zantiga zero-antigo zz.teste.adv
   `,
   "gmail.com.br": `
     a

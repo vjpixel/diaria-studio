@@ -41,7 +41,7 @@ test("#2861 resolveOptinEmail: match exato não precisa de resolução (sem noti
 test("#2861 resolveOptinEmail: sem match nenhum → grava o literal informado, com warning", () => {
   const db = openClariceDb(":memory:");
   db.prepare("INSERT INTO clarice_users (email) VALUES (?)").run(
-    "ficticio16383@gmail.com",
+    "leitor.ficticio@gmail.com",
   );
   const r = resolveOptinEmail(db, "ninguem.aqui@gmail.com");
   assert.equal(r.email, "ninguem.aqui@gmail.com", "sem match → literal informado (nunca inventa resolução)");

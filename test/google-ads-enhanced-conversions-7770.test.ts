@@ -72,7 +72,7 @@ describe("#7770 — isEditorTestEmail", () => {
   it("NÃO casa o e-mail interno real (sem +) nem e-mails de terceiros", () => {
     assert.equal(isEditorTestEmail("vjpixel@gmail.com"), false);
     assert.equal(isEditorTestEmail("leitor@example.com"), false);
-    assert.equal(isEditorTestEmail("outro+ficticio16383@gmail.com"), false);
+    assert.equal(isEditorTestEmail("leitor.ficticio+x@gmail.com"), false);
   });
 });
 
