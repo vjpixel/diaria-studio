@@ -70,6 +70,7 @@ import {
   computeAlarmDiffInput,
 } from "./lib/apoio-nivel-sync.ts";
 import { fetchCurrentKitState } from "./sync-apoio-nivel-kit.ts";
+import { excludeEditorContacts, readEditorContactIdentity } from "./lib/apoio-gate-editor-emails.ts";
 import {
   emptyApoiosDiffAlarmState,
   advanceState,
@@ -409,7 +410,10 @@ async function main(): Promise<void> {
   // `toAlarmFinding` — nunca 1 issue por assinante, e-mail é mascarado no
   // corpo por ser repo PÚBLICO) ANTES de montar o e-mail. Roda toda execução
   // não-dry-run, independente de um e-mail novo disparar nesta rodada.
-  const notSubscribedEntries = summarizeNotSubscribed(diff.notSubscribed);
+  // #16186: o editor não precisa ser assinante; só os contatos dele saem.
+  const unmatched = excludeEditorContacts(diff.notSubscribed, readEditorContactIdentity(ROOT));
+  if (unmatched.ignored > 0) console.log(`${LOG_PREFIX} ${unmatched.ignored} contato(s) do editor ignorado(s).`);
+  const notSubscribedEntries = summarizeNotSubscribed(unmatched.kept);
   console.log(`${LOG_PREFIX} apoiador(es) pago(s) sem assinante ativo: ${notSubscribedEntries.length}.`);
   const alarmFindings = [
     ...(hasPendingDiff(input) ? [toAlarmFinding(input)] : []),
