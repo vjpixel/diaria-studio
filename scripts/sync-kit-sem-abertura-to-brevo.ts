@@ -81,7 +81,7 @@
  * store ausente, tag `envio-brevo` inexistente, registro de broadcasts
  * ilegível).
  */
-import { assertNotForgotten } from "./lib/lgpd-forget-ledger.ts";
+import { assertNotForgotten, loadForgetGuard, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts";
 import { maskForLog } from "./lib/shared/email-mask.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -195,6 +195,8 @@ export interface KitSemAberturaDeps {
    * defasado). `null`/vazio = não é apoiador. Lança se a leitura falhar.
    */
   getApoioNivel: (subscriberId: number) => Promise<string | null>;
+  /** #16499 — registro de exclusão (LGPD); ausente ⇒ o de `data/lgpd/`. Lança se ilegível. */
+  forgetGuard?: () => ForgetGuard;
   /** #16244 — apoiadores que este passo não move (produção sempre passa). */
   apoiadores: () => ProtecaoApoio;
   /**
@@ -241,6 +243,8 @@ export interface KitSemAberturaRunResult {
   reconciled?: number;
   /** #10536 — selecionados que já estavam `emailBlacklisted` na Brevo: ficam no Kit. */
   skippedBlacklisted?: number;
+  /** #16499 — ativos no Kit que pediram exclusão (LGPD): fora da rodada antes da seleção, não são falha. */
+  skippedForgotten?: number;
   /**
    * #10557 — órfãos (tag `envio-brevo` sem store) já `emailBlacklisted` na
    * Brevo: em vez de re-ingeridos, tiveram a tag removida no Kit (releitura
@@ -272,7 +276,12 @@ export async function runKitSemAberturaSync(
   deps: KitSemAberturaDeps,
 ): Promise<KitSemAberturaRunResult> {
   const { log } = deps;
-  const base = { selected: 0, moved: 0, failed: 0, deferred: 0 };
+  const base: { selected: number; moved: number; failed: number; deferred: number; skippedForgotten?: number } = {
+    selected: 0,
+    moved: 0,
+    failed: 0,
+    deferred: 0,
+  };
   const brevo = cfg.brevo_diaria;
   if (!isKitSemAberturaEnabled(brevo?.kit_sem_abertura)) {
     return { code: 0, disabled: true, dryRun: true, ...base, summary: "brevo_diaria.kit_sem_abertura.enabled = false — nada a fazer (#10437)." };
@@ -312,8 +321,21 @@ export async function runKitSemAberturaSync(
   const { sentIds, matureIds } = classifyDiariaBroadcasts(records, deps.nowMs);
   log(`registro da diária: ${records.length} broadcast(s), ${sentIds.length} enviado(s), ${matureIds.length} maduro(s) (>=48h).`);
 
+  let forgetGuard: ForgetGuard;
+  try {
+    forgetGuard = (deps.forgetGuard ?? loadForgetGuard)();
+  } catch (e) {
+    return { code: 2, dryRun: !push, ...base, summary: `registro de exclusões (LGPD) ilegível (${(e as Error).message}) — ninguém movido.` };
+  }
   const store = deps.readStore();
-  const actives = await deps.listKitActive();
+  const listed = await deps.listKitActive();
+  // #16499: fora antes de órfãos e seleção; a recusa na ingestão contaria como falha todo dia.
+  const actives = listed.filter((a) => !forgetGuard.isForgotten(a.email));
+  const skippedForgotten = listed.length - actives.length;
+  if (skippedForgotten > 0) {
+    base.skippedForgotten = skippedForgotten;
+    log(`${skippedForgotten} pulado(s) por LGPD.`);
+  }
   const nowIso = new Date(deps.nowMs).toISOString();
   let current = store;
   let failed = 0;
@@ -699,15 +721,17 @@ export async function runKitSemAberturaSync(
     deferred,
     skippedBlacklisted,
     orphansReturnedToKit,
+    ...(skippedForgotten > 0 ? { skippedForgotten } : {}),
     ...(replacementCapHit ? { backlogReplacementCapHit: true } : {}),
   };
 
+  const lgpdNote = skippedForgotten > 0 ? ` ${skippedForgotten} pulado(s) por LGPD.` : "";
   if (!push) {
     for (const c of toMove) log(`  + ${c.email} (kit ${c.id}, ${c.matureSends} envio(s) maduro(s), ${c.wave})`);
-    return { code: 0, dryRun: true, moved: 0, failed: 0, reconciled, ...counts, summary: "dry-run — nenhuma mutação." };
+    return { code: 0, dryRun: true, moved: 0, failed: 0, reconciled, ...counts, summary: `dry-run — nenhuma mutação.${lgpdNote}` };
   }
   if (toMove.length === 0) {
-    return { code: failed > 0 ? 1 : 0, dryRun: false, moved: 0, failed, reconciled, ...counts, summary: "nada a mover nesta rodada." };
+    return { code: failed > 0 ? 1 : 0, dryRun: false, moved: 0, failed, reconciled, ...counts, summary: `nada a mover nesta rodada.${lgpdNote}` };
   }
 
   const id = await resolveTag();
@@ -778,7 +802,7 @@ export async function runKitSemAberturaSync(
     ...counts,
     summary:
       `${moved} movido(s) pra Brevo, ${reconciled} reconciliado(s), ${skippedBlacklisted} já blacklisted na Brevo (mantido(s) no Kit), ` +
-      `${orphansReturnedToKit} órfão(s) blacklisted devolvido(s) ao Kit, ${failed} falha(s).`,
+      `${orphansReturnedToKit} órfão(s) blacklisted devolvido(s) ao Kit, ${failed} falha(s).${lgpdNote}`,
   };
 }
 

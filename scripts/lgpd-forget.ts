@@ -73,7 +73,7 @@ export interface LgpdDeps {
   env?: NodeJS.ProcessEnv;
   log?: (line: string) => void;
   pollFetch?: RemoteCtx["pollFetch"];
-  /** Onde fica o comprovante do dry-run (fora de `data/`, sem PII). */
+  /** Onde fica o comprovante do dry-run (fora de `data/`, sem PII). O do cancelamento no Kit fica em `data/lgpd/`. */
   receiptDir?: string;
 }
 
@@ -90,8 +90,8 @@ const STATUS_EFFECT: Record<StoreStatus, { failed?: true; manual?: true; found?:
 };
 
 /** Comprovante sem PII: o nome é o HMAC dos endereços e do diretório de dados. */
-function receiptPath(dir: string, kind: "dryrun" | "kitcancel", dataDir: string, keys: Set<string>, key: string): string {
-  const id = createHmac("sha256", key).update(`${kind}:${[...keys].sort().join(",")}|${dataDir}`).digest("hex").slice(0, 32);
+function receiptPath(dir: string, kind: "dryrun" | "kitcancel", scope: string, keys: Set<string>, key: string): string {
+  const id = createHmac("sha256", key).update(`${kind}:${[...keys].sort().join(",")}|${scope}`).digest("hex").slice(0, 32);
   return join(dir, `diaria-lgpd-${kind}-${id}`);
 }
 
@@ -232,7 +232,8 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   }
   if (execute && receipt) utimesSync(receipt, new Date(), new Date()); // repetir continua valendo
 
-  const cancelReceipt = key ? receiptPath(receiptDir, "kitcancel", dataDir, subject.keys, key) : undefined;
+  // Em data/: a espera sobrevive a um reinício e vale em qualquer máquina (sem o caminho no id).
+  const cancelReceipt = key ? receiptPath(join(dataDir, "lgpd"), "kitcancel", "", subject.keys, key) : undefined;
   const ctx: RemoteCtx = { subject, execute, env, pollFetch: deps.pollFetch, cancelReceipt };
   const badBeforeRemote = bad;
   const kit = await run("kit-diaria", () => runKit(ctx, "KIT_API_KEY"));
