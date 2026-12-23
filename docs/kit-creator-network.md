@@ -343,7 +343,7 @@ nos dois lados** — esperado, o perfil nasceu no dia. Recomendação da rede **
 O item (1) acima ("RESPONDIDO") afirmava como fato verificado que `source_type` é um enum
 fechado sem valor de Creator Network. Isso está **errado** — medido ao vivo hoje via
 `mcp__kit__filter_subscribers` (`include: [{type: "attribution"}]`, sem filtro de form):
-um assinante ativo (`leitor.b@example.com`, cadastrado 05/09) trouxe
+um assinante ativo (`leitor.b@…`, cadastrado 05/09) trouxe
 `attribution.source_type: "creator_network_referral"`, `source_mechanism:
 "smart_recommendation"`, `source_name: "Amanda Moita"` (nome de quem recomendou). **Não sei
 dizer se a Kit adicionou esse valor entre 02/09 e 06/09, ou se ele sempre existiu e a consulta

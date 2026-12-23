@@ -40,7 +40,7 @@ Isso simplifica drasticamente a automação: JS injection via `mcp__claude-in-ch
 
 ### Test email panel (collapsed por default)
 - 2 botões "Send test email" no DOM (zero size — accordion fechado).
-- Pre-fills: `vjpixel@gmail.com`, `leitora.a@example.com`.
+- Pre-fills: `vjpixel@gmail.com`, `leitora.a@…`.
 - Trigger pra abrir: ainda **não confirmado** — provável que seja "Preview" ou um chevron na sidebar. Phase 2 valida.
 
 ## Teste de viabilidade (live, draft real)

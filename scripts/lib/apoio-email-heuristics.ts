@@ -10,10 +10,10 @@
  *
  *   | Apoiador | apoia.se                        | assinatura                 |
  *   |----------|----------------------------------|-----------------------------|
- *   | CARLOS   | carlos.prado@online.example.edu  | carlosprado@example.com       |
- *   | Renata  | alias.oculto.8q@example.com (alias) | renataandradecontato@example.com |
- *   | Caio     | santos.rocha.h@example.com        | news@caiorocha.example (domínio próprio) |
- *   | Marina  | mcardoso@example.com            | macardoso@example.net (typo/variação) |
+ *   | CARLOS   | carlos.prado@…  | carlosprado@…       |
+ *   | Renata  | alias.oculto.8q@… (alias) | renataandradecontato@… |
+ *   | Caio     | santos.rocha.h@…        | news@… (domínio próprio) |
+ *   | Marina  | mcardoso@…            | macardoso@… (typo/variação) |
  *
  * Este módulo NUNCA decide um vínculo sozinho — só GERA candidatos (com o
  * motivo da suspeita) pra apresentar ao editor, que confirma manualmente
