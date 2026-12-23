@@ -186,8 +186,9 @@ export function buildAuthorizeUrl(clientId: string, state: string, opts: OAuthAp
 }
 
 /**
- * `hasRefreshToken`/`refreshTokenExpiresInSec` (#16112): só PRESENÇA e validade do
- * `refresh_token` da resposta, nunca o valor (não é persistido nem exposto).
+ * `hasRefreshToken`/`refreshTokenExpiresInSec` (#16112): presença e validade do
+ * `refresh_token` da resposta. O VALOR (`refreshToken`) só vem com
+ * `keepRefreshToken` (#16245, OAuth da página, que o persiste); nunca é impresso.
  */
 export type TokenExchange = {
   accessToken: string;
@@ -195,11 +196,12 @@ export type TokenExchange = {
   scope: string;
   hasRefreshToken?: boolean;
   refreshTokenExpiresInSec?: number;
+  refreshToken?: string;
 };
 
 export async function exchangeCodeForToken(
   fetchFn: FetchFn,
-  args: { code: string; clientId: string; clientSecret: string; redirectUri?: string; requiredScope?: string },
+  args: { code: string; clientId: string; clientSecret: string; redirectUri?: string; requiredScope?: string; keepRefreshToken?: boolean },
 ): Promise<TokenExchange> {
   const requiredScope = args.requiredScope ?? "w_member_social";
   const res = await fetchFn(
@@ -243,6 +245,7 @@ export async function exchangeCodeForToken(
     scope,
     hasRefreshToken,
     ...(hasRefreshToken && typeof data.refresh_token_expires_in === "number" ? { refreshTokenExpiresInSec: data.refresh_token_expires_in } : {}),
+    ...(hasRefreshToken && args.keepRefreshToken ? { refreshToken: data.refresh_token } : {}),
   };
 }
 

@@ -1589,6 +1589,21 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     issue: "#10772",
   },
   {
+    name: "Diaria-LinkedIn-Page-Token",
+    failover: "catchup",
+    description:
+      "renova o token de 60 dias da PÁGINA do LinkedIn com o refresh_token (#16245) e grava no Doppler, .env e no Worker diaria-linkedin-cron",
+    steps: [{ key: "renew", script: "scripts/linkedin-page-token-renew.ts" }],
+    logPath: "linkedin-page/.token-renew.log",
+    // Diária: só chama o LinkedIn quando faltam ≤21 dias (antes da faixa de 14
+    // dias em que o Diaria-Doppler-Token-Expiry-Alarm abre issue) ou quando a
+    // gravação anterior ficou incompleta. Sem LINKEDIN_PAGE_REFRESH_TOKEN sai 0
+    // dizendo o que falta. Exit 1 deixa a unit `failed`, que o alarme de units
+    // pega. Precisa de Doppler com escrita e de wrangler autenticado.
+    schedule: { kind: "daily", hour: 4, minute: 35 },
+    issue: "#16245",
+  },
+  {
     name: "Diaria-Hub-Staleness-Check",
     failover: "skip",
     description: "detecta edições publicadas que casam HUB_KEYWORD_PATTERNS mas não estão no dataset commitado do hub (persiste snapshot + alarma se >= 1 dia)",
