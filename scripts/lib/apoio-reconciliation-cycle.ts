@@ -289,6 +289,10 @@ export async function runApoioReconciliationCycle(
         const stuck = (drainResult.failed_threads ?? []).map((t) => `${t.id} (${t.attempts}x)`).join(", ");
         warning = `${drainResult.errors} thread(s) do Gmail não lida(s)${stuck ? `: ${stuck}` : ""} — cursor do drain retido até ler.`;
       }
+      if (drainResult.gone_threads?.length) {
+        const goneNote = `thread(s) do Gmail apagada(s) (404), não serão mais lidas: ${drainResult.gone_threads.join(", ")}.`;
+        warning = warning ? `${warning} | ${goneNote}` : goneNote;
+      }
       const drained = drainResult.promessas ?? [];
       if (drained.length > 0) {
         promessasDrained = drained.length;

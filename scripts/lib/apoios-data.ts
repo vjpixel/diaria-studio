@@ -1193,7 +1193,8 @@ export async function refreshApoiosData(rootDir: string, opts: RefreshApoiosData
       // entendido (mesmo raciocínio de #573 pra estado externo ambíguo).
       const unparsedCount = drainResult.unparsed ?? 0;
       const threadErrorCount = drainResult.errors ?? 0;
-      if (unparsedCount > 0 || threadErrorCount > 0) {
+      const goneThreads = drainResult.gone_threads ?? [];
+      if (unparsedCount > 0 || threadErrorCount > 0 || goneThreads.length > 0) {
         const parts: string[] = [];
         if (unparsedCount > 0) {
           parts.push(
@@ -1205,6 +1206,9 @@ export async function refreshApoiosData(rootDir: string, opts: RefreshApoiosData
           parts.push(
             `${threadErrorCount} thread(s) do Gmail falharam ao carregar${stuck ? `: ${stuck}` : ""} — cursor do drain retido até ler`,
           );
+        }
+        if (goneThreads.length > 0) {
+          parts.push(`thread(s) do Gmail apagada(s) (404), não serão mais lidas: ${goneThreads.join(", ")}`);
         }
         gmailDrainError = parts.join(" — ");
       }

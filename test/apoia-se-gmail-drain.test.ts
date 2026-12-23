@@ -427,7 +427,7 @@ describe("drainApoiaSeNotifications (#3859)", () => {
           });
         }
         if (u.includes("threads/bad")) {
-          return new Response(JSON.stringify({ message: "not found" }), { status: 404 });
+          return new Response(JSON.stringify({ message: "boom" }), { status: 500 });
         }
         return new Response(
           JSON.stringify({
@@ -898,4 +898,52 @@ describe("drainApoiaSeNotifications — thread não lida (#16428)", () => {
       assert.equal(loadGmailDrainCursor(root).last_drain_iso, CURSOR);
     });
   });
+
+  it("404 da própria thread avisa uma vez e não segura o cursor", async () => {
+    await withRoot(async (root) => {
+      const read: string[] = [];
+      const gmailFetch = (async (url: string | URL) => {
+        const u = String(url);
+        if (u.includes("/threads?")) {
+          return new Response(JSON.stringify({ threads: ["good", "gone"].map(makeThreadSummary) }), { status: 200 });
+        }
+        const id = u.match(/threads\/([^?]+)/)![1];
+        read.push(id);
+        if (id === "gone") return new Response("not found", { status: 404 });
+        return new Response(JSON.stringify({ id, messages: [makePlainMessage("m-good", NEW, line("Recente"))] }), {
+          status: 200,
+        });
+      }) as typeof fetch;
+
+      const first = await drainApoiaSeNotifications(root, { gmailFetch });
+      assert.deepEqual(first.gone_threads, ["gone"]);
+      assert.equal(first.errors, undefined);
+      assert.deepEqual(loadGmailDrainCursor(root), {
+        last_drain_iso: new Date(Number(NEW)).toISOString(),
+        gone_thread_ids: ["gone"],
+      });
+
+      read.length = 0;
+      const second = await drainApoiaSeNotifications(root, { gmailFetch });
+      assert.equal(second.gone_threads, undefined);
+      assert.equal(second.errors, undefined);
+      assert.deepEqual(read, ["good"]);
+    });
+  });
+
+  for (const status of [403, 429, 500]) {
+    it(`${status} na thread retém o cursor`, async () => {
+      await withRoot(async (root) => {
+        const gmailFetch = (async (url: string | URL) =>
+          String(url).includes("/threads?")
+            ? new Response(JSON.stringify({ threads: [makeThreadSummary("t")] }), { status: 200 })
+            : new Response("x", { status })) as typeof fetch;
+
+        const result = await drainApoiaSeNotifications(root, { gmailFetch });
+        assert.equal(result.errors, 1);
+        assert.equal(result.gone_threads, undefined);
+        assert.equal(loadGmailDrainCursor(root).last_drain_iso, CURSOR);
+      });
+    });
+  }
 });

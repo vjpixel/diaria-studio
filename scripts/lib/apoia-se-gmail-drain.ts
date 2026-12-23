@@ -49,6 +49,9 @@
  * o id das mensagens já processadas (para não processar em dobro) e o id das
  * threads que falharam (relidas mesmo se saírem da 1ª página da busca). Falha
  * que se repete aparece em `failed_threads` no resultado, com a contagem.
+ * Exceção: 404 no `threads/{id}` é definitivo (thread apagada). O id vai para
+ * `gone_thread_ids` no cursor, sai uma única vez em `gone_threads` no resultado
+ * e não segura o cursor.
  */
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -157,6 +160,8 @@ export interface GmailDrainCursor {
   processed_message_ids?: string[];
   /** #16428: threads não lidas, com o nº de rodadas seguidas em que falharam. */
   failed_threads?: FailedThread[];
+  /** #16428: threads que deram 404 (apagadas) — não são mais lidas nem avisadas. */
+  gone_thread_ids?: string[];
 }
 
 export interface FailedThread {
@@ -252,11 +257,20 @@ function extractTextBody(part: TextBodyPart): string {
   return "";
 }
 
+class GmailApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 async function gmailRequest<T>(path: string, gmailFetch: typeof gFetch): Promise<T> {
   const res = await gmailFetch(`${GMAIL_API}/${path}`);
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`Gmail API error (${res.status}) at ${path}: ${body}`);
+    throw new GmailApiError(res.status, `Gmail API error (${res.status}) at ${path}: ${body}`);
   }
   return res.json() as Promise<T>;
 }
@@ -299,6 +313,8 @@ export interface DrainApoiaSeResult {
   errors?: number;
   /** #16428: quais falharam e há quantas rodadas seguidas. Ausente sem falha. */
   failed_threads?: FailedThread[];
+  /** #16428: threads que deram 404 NESTA rodada (aviso único). */
+  gone_threads?: string[];
   /** #4171: mensagens que casaram a QUERY (subject "novo apoio"/"nova
    * promessa") mas não bateram nenhum dos 2 parsers de corpo — nunca eram
    * contadas antes (o bug-driver desta issue: uma promessa real sumiu sem
@@ -351,15 +367,25 @@ export async function drainApoiaSeNotifications(
   const processed = new Set(cursor.processed_message_ids ?? []);
   const previousAttempts = new Map((cursor.failed_threads ?? []).map((t) => [t.id, t.attempts]));
   const failedThreads: FailedThread[] = [];
+  const gone = new Set(cursor.gone_thread_ids ?? []);
+  const newlyGone: string[] = [];
   // Thread que falhou antes é relida mesmo se já não vier na busca.
   const threadIds = new Set([...threads.map((t) => t.id), ...previousAttempts.keys()]);
 
   for (const threadId of threadIds) {
+    if (gone.has(threadId)) continue;
     let full;
     try {
       const raw = await gmailRequest<unknown>(`threads/${threadId}?format=full`, gmailFetch);
       full = parseGmailThread(raw);
     } catch (err) {
+      // Só o 404 da própria thread é definitivo; 401/403/429/5xx e rede retêm.
+      if (err instanceof GmailApiError && err.status === 404) {
+        gone.add(threadId);
+        newlyGone.push(threadId);
+        console.error(`[apoia-se-gmail-drain] thread ${threadId} não existe mais (404) — deixa de ser lida.`);
+        continue;
+      }
       const attempts = (previousAttempts.get(threadId) ?? 0) + 1;
       failedThreads.push({ id: threadId, attempts });
       const msg = err instanceof Error ? err.message : String(err);
@@ -410,12 +436,12 @@ export async function drainApoiaSeNotifications(
     }
   }
 
-  saveGmailDrainCursor(
-    rootDir,
-    failedThreads.length > 0
+  saveGmailDrainCursor(rootDir, {
+    ...(failedThreads.length > 0
       ? { last_drain_iso: lastDrain, processed_message_ids: [...processed], failed_threads: failedThreads }
-      : { last_drain_iso: mostRecentIso ?? lastDrain },
-  );
+      : { last_drain_iso: mostRecentIso ?? lastDrain }),
+    ...(gone.size > 0 ? { gone_thread_ids: [...gone] } : {}),
+  });
 
   return {
     notifications,
@@ -423,6 +449,7 @@ export async function drainApoiaSeNotifications(
     most_recent_iso: mostRecentIso,
     skipped: false,
     ...(failedThreads.length > 0 ? { errors: failedThreads.length, failed_threads: failedThreads } : {}),
+    ...(newlyGone.length > 0 ? { gone_threads: newlyGone } : {}),
     ...(unparsed > 0 ? { unparsed } : {}),
   };
 }
