@@ -8,8 +8,8 @@ name: Refresh Coupons KV
 # — em volume alto isso estoura os limites de subrequest/CPU de um Cloudflare
 # Worker; o runner Node não tem esse teto.
 #
-# Secrets necessários (editor configura 1x em Settings > Secrets and variables >
-# Actions): STRIPE_API_KEY (chave restrita read-only), CLOUDFLARE_ACCOUNT_ID,
+# Secrets necessários (editor configura 1x em Settings > Environments >
+# production, #16375): STRIPE_API_KEY (chave restrita read-only), CLOUDFLARE_ACCOUNT_ID,
 # CLOUDFLARE_WORKERS_TOKEN. Se faltarem, o run falha com mensagem clara — sinal
 # visível no Actions, sem corromper o KV (o CLI aborta antes de escrever).
 
@@ -32,11 +32,12 @@ env:
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    environment: production # #16375
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
           cache: 'npm'

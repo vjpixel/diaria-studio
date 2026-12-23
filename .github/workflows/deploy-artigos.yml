@@ -65,10 +65,11 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    environment: production # #16375
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # #12118: workflow_dispatch de branch atrás do master publicaria código
       # defasado em produção. Ver scripts/check-deploy-ref-contains-master.sh.
@@ -77,7 +78,7 @@ jobs:
           DEPLOY_REF: ${{ github.ref_name }}
         run: bash scripts/check-deploy-ref-contains-master.sh "$DEPLOY_REF"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
           cache: 'npm'

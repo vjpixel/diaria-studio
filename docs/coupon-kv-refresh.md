@@ -33,7 +33,7 @@ com os e-mails (o dashboard é auth-gated, por design — ver #2748).
 
 ## Setup (editor, 1×)
 
-Em **Settings > Secrets and variables > Actions**, criar os secrets:
+Em **Settings > Secrets and variables > Actions**, criar os secrets (depois da migração do #16375, em **Settings > Environments > production**, com deploy só a partir de `master`):
 
 | Secret | Valor |
 |---|---|
