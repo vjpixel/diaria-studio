@@ -41,7 +41,7 @@ export interface HermesGhDeps {
 }
 
 function showService(service: string): string {
-  const props = ["LoadState", "Environment", "ActiveEnterTimestamp", "DropInPaths", "NeedDaemonReload"];
+  const props = ["LoadState", "Environment", "ActiveEnterTimestamp", "FragmentPath", "DropInPaths", "NeedDaemonReload"];
   return execFileSync("systemctl", ["--user", "show", "--timestamp=unix", ...props.flatMap((p) => ["-p", p]), service], {
     encoding: "utf8",
     timeout: 15_000,
@@ -74,10 +74,13 @@ export function parseServicePath(shown: string): string | null {
 /** O processo em execução é anterior à configuração que a unit declara hoje? */
 function needsRestart(shown: string, mtimeMs: (p: string) => number): boolean {
   if (/^NeedDaemonReload=yes$/m.test(shown)) return true;
-  const started = /^ActiveEnterTimestamp=@(\d+)/m.exec(shown)?.[1];
-  if (!started) return false; // parado: o próximo start já pega o drop-in
+  const raw = /^ActiveEnterTimestamp=(.*)$/m.exec(shown)?.[1].trim();
+  if (raw === "") return false; // parado: o próximo start já pega o drop-in
+  const started = /^@(\d+)/.exec(raw ?? "")?.[1];
+  if (!started) throw new Error(`ActiveEnterTimestamp fora do formato @N: ${raw ?? "ausente"}`);
+  const fragment = /^FragmentPath=(.*)$/m.exec(shown)?.[1].trim();
   const dropIns = (/^DropInPaths=(.*)$/m.exec(shown)?.[1] ?? "").split(/\s+/).filter(Boolean);
-  return dropIns.some((p) => mtimeMs(p) > (Number(started) + 1) * 1000);
+  return [...(fragment ? [fragment] : []), ...dropIns].some((p) => mtimeMs(p) > (Number(started) + 1) * 1000);
 }
 
 /**
@@ -126,7 +129,7 @@ export function checkHermesGhWrapper(repoRootAbs: string, deps: HermesGhDeps = {
         continue;
       }
     } catch (e) {
-      unknown ??= `drop-in ilegível em ${service}: ${(e as Error).message}`;
+      unknown ??= `não dá pra datar a configuração de ${service}: ${(e as Error).message}`;
       continue;
     }
     ok.push(service);

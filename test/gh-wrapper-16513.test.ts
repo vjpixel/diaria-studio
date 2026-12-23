@@ -283,7 +283,7 @@ describe("#16513: o wrapper não entra em laço com um shim anterior no PATH", {
 });
 
 describe("#16513: gh do serviço do Hermes resolve para o wrapper", () => {
-  const shown = (path: string) => () => `LoadState=loaded\nEnvironment="PATH=${path}" HERMES_HOME=/h\n`;
+  const shown = (path: string) => () => `LoadState=loaded\nEnvironment="PATH=${path}" HERMES_HOME=/h\nActiveEnterTimestamp=\n`;
 
   it("lê o PATH do `systemctl show`", () => {
     assert.equal(parseServicePath('Environment="PATH=/a:/b" X=1'), "/a:/b");
@@ -324,13 +324,29 @@ describe("#16513: gh do serviço do Hermes resolve para o wrapper", () => {
   });
 
   it("drop-in mais novo que o processo, ou daemon-reload pendente: falta reiniciar", () => {
-    const at = (extra: string) => () => `${shown("/w")()}ActiveEnterTimestamp=@1000\nDropInPaths=/d/x.conf\n${extra}`;
+    const loaded = shown("/w")().replace("ActiveEnterTimestamp=\n", "");
+    const at = (extra: string) => () => `${loaded}ActiveEnterTimestamp=@1000\nDropInPaths=/d/x.conf\n${extra}`;
     const run = (mtime: number, extra = "") =>
       checkHermesGhWrapper("/repo", { ...base, showService: at(extra), mtimeMs: () => mtime });
     assert.equal(run(900_000).status, "ok");
     const newer = run(2_000_000);
     assert.match(newer.status === "cannot-verify" ? newer.reason : "", /falta reiniciar/);
     assert.equal(run(900_000, "NeedDaemonReload=yes\n").status, "cannot-verify");
+  });
+
+  it("#16623: timestamp fora de @N não conta como serviço parado", () => {
+    const base2 = shown("/w")().replace("ActiveEnterTimestamp=\n", "");
+    for (const line of ["ActiveEnterTimestamp=Wed 2026-12-23 10:00:00 -03\n", ""]) {
+      const r = checkHermesGhWrapper("/repo", { ...base, showService: () => base2 + line });
+      assert.equal(r.status, "cannot-verify", line);
+    }
+  });
+
+  it("#16623: unit (FragmentPath) mais nova que o processo pede reinício", () => {
+    const loaded = shown("/w")().replace("ActiveEnterTimestamp=\n", "");
+    const showService = () => `${loaded}ActiveEnterTimestamp=@1000\nFragmentPath=/u/x.service\nDropInPaths=\n`;
+    const r = checkHermesGhWrapper("/repo", { ...base, showService, mtimeMs: () => 2_000_000 });
+    assert.match(r.status === "cannot-verify" ? r.reason : "", /falta reiniciar/);
   });
 
   it("confere o gateway e o dashboard: basta um fora para alarmar", () => {
