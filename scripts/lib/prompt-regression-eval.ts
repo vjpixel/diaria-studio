@@ -466,7 +466,7 @@ export function readAgentBodyAtGitRef(
   rootDir: string,
   agent: PromptEvalAgent,
   ref: string,
-  execFn: GitShowFn = ((args, opts) => execFileSync("git", args, { cwd: opts.cwd, encoding: opts.encoding }) as unknown as string),
+  execFn: GitShowFn = ((args, opts) => execFileSync("git", args, { cwd: opts.cwd, encoding: opts.encoding, windowsHide: true }) as unknown as string),
 ): string {
   const relPath = agentFileRelPath(agent);
   const raw = execFn(["show", `${ref}:${relPath}`], { cwd: rootDir, encoding: "utf8" });
@@ -477,7 +477,7 @@ export function readAgentModelSpecAtGitRef(
   rootDir: string,
   agent: PromptEvalAgent,
   ref: string,
-  execFn: GitShowFn = ((args, opts) => execFileSync("git", args, { cwd: opts.cwd, encoding: opts.encoding }) as unknown as string),
+  execFn: GitShowFn = ((args, opts) => execFileSync("git", args, { cwd: opts.cwd, encoding: opts.encoding, windowsHide: true }) as unknown as string),
 ): AgentModelSpec {
   return parseAgentModelSpec(execFn(["show", `${ref}:${agentFileRelPath(agent)}`], { cwd: rootDir, encoding: "utf8" }));
 }
