@@ -34,11 +34,11 @@
 // com o token presente no `.env`.
 import "dotenv/config";
 
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { PostEntry, SocialPublished } from "./lib/social-published-store.ts";
+import { applyReconciledPosts, type PostEntry, type SocialPublished } from "./lib/social-published-store.ts";
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 export type { PostEntry, SocialPublished };
@@ -217,8 +217,10 @@ async function main(): Promise<number | void> {
   const { updated, changes } = await verifyTwitterPublished(published, token);
 
   if (changes > 0) {
-    writeFileSync(publishedPath, JSON.stringify(updated, null, 2) + "\n", "utf8");
-    console.log(`✓ ${changes} post(s) atualizados em ${publishedPath}`);
+    // #16431: sob o lock do store, só as entradas que mudaram aqui.
+    const { applied, skipped } = applyReconciledPosts(publishedPath, published.posts, updated.posts);
+    console.log(`✓ ${applied} post(s) atualizados em ${publishedPath}`);
+    for (const p of skipped) console.warn(`[aviso] ${p.platform}/${p.destaque ?? "?"} mudou no arquivo durante a consulta; não sobrescrito (reavaliado na próxima rodada).`);
   } else {
     console.log("Nenhuma mudança de status detectada.");
   }

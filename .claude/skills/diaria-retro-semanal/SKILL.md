@@ -86,7 +86,7 @@ item RADAR/USE MELHOR, que não tem o teto de 52 chars dos destaques.
 4:5 NOVO pra cada D1/D2/D3 selecionado, nesse tamanho único — a partir da
 MESMA arte-base do card diário, mas **o `04-{destaque}-4x5.jpg` já publicado
 no feed diário nunca é sobrescrito** (arquivo/upload novo, cacheado por
-`{edição}-{destaque}-{fontSize}` em
+`{edição}-{destaque}-{hash do título e da categoria}-{fontSize}[-swipe]` em
 `data/weekly/{carouselKey}/_internal/06-news-cards.json` — `fontSize` faz
 parte da chave de propósito, um re-run com seleção diferente pode legitimamente
 mudar o tamanho comum). Item de RADAR (modo `clicked`) também recebe o mesmo

@@ -9,7 +9,7 @@
  */
 
 import { truncateAtBoundary } from "./truncate-at-boundary.ts";
-import { stripG1ReportCta } from "./sanitize-description-boilerplate.ts"; // #9401
+import { MAX_DESCRIPTION_INPUT, stripG1ReportCta } from "./sanitize-description-boilerplate.ts"; // #9401, #16431
 
 const MAX_SUMMARY_LENGTH = 200;
 
@@ -167,7 +167,7 @@ export function stripHtml(text: string): string {
   // This prevents &amp;lt; → &lt; → < (double-decode bypassing the tag strip).
 
   // 1. Substituir tags <a href="...">texto</a> completas → preserva texto interno.
-  let out = text.replace(/<a\s[^>]*>([\s\S]*?)<\/a>/gi, "$1");
+  let out = text.slice(0, MAX_DESCRIPTION_INPUT).replace(/<a\s[^>]*>([\s\S]*?)<\/a>/gi, "$1");
 
   // 2. Finding #5: block/inline-block elements → insert space before removing, so
   //    sentence boundaries don't collapse ("</p><p>" → " " not "").
@@ -284,7 +284,7 @@ export function stripFeedBoilerplate(text: string): string {
   if (!text) return text;
   // #9401: CTA do G1 ("🗒️ Tem alguma sugestão de reportagem? Envie para o g1 ·")
   // chega pelo summary do source-researcher, que nunca passa pelo enrich.
-  return stripG1ReportCta(text)
+  return stripG1ReportCta(text.slice(0, MAX_DESCRIPTION_INPUT))
     .replace(WORDPRESS_FOOTER_RE, "")
     .replace(SPACE_BEFORE_PUNCTUATION_RE, "$1$2")
     .trim();

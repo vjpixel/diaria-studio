@@ -43,18 +43,61 @@ function decodeCodePoint(cp: number, original: string): string {
  */
 const PRE_ARTICLE_WINDOW = 1500;
 
+/**
+ * #16431: limites antes das regexes sobre HTML de terceiro. 2 Mi é o teto que
+ * o download da página já aplica (`MAX_HTML_BYTES`, `safe-fetch.ts`).
+ */
+const MAX_SCAN_HTML = 2 * 1024 * 1024;
+const MAX_SCOPE_BLOCKS = 500;
+
+/**
+ * Mesmo resultado de `/<(script|style)\b[\s\S]*?<\/\1>/gi` → " ", sem
+ * reprocurar até o fim a cada abertura quando já se sabe que não há fechamento.
+ */
+function dropScriptStyle(html: string): string {
+  const open = /<(script|style)\b/gi;
+  const unclosed = new Set<string>();
+  let out = "";
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = open.exec(html))) {
+    const tag = m[1].toLowerCase();
+    if (unclosed.has(tag)) continue;
+    const close = new RegExp(`</${tag}>`, "gi");
+    close.lastIndex = open.lastIndex;
+    if (!close.exec(html)) {
+      unclosed.add(tag);
+      continue;
+    }
+    out += html.slice(last, m.index) + " ";
+    last = open.lastIndex = close.lastIndex;
+  }
+  return out + html.slice(last);
+}
+
+/**
+ * Tag vira " ". Depois do último `>` não há tag, e procurar ali custaria o
+ * quadrado do trecho numa sequência de `<`.
+ */
+function dropTags(html: string): string {
+  const end = html.lastIndexOf(">") + 1;
+  return html.slice(0, end).replace(/<[^>]+>/g, " ") + html.slice(end);
+}
+
 /** Blocos `<article>`/`<main>` com fechamento casado por profundidade (aninhamento ok). */
 function scopeBlocks(html: string): Array<{ start: number; end: number }> {
   const blocks: Array<{ start: number; end: number }> = [];
   const openRe = /<(article|main)\b/gi;
+  // Depois do último `>` nenhuma tag fecha.
+  const tags = html.slice(0, html.lastIndexOf(">") + 1);
   let m: RegExpExecArray | null;
-  while ((m = openRe.exec(html))) {
+  for (let seen = 0; seen < MAX_SCOPE_BLOCKS && (m = openRe.exec(tags)); seen++) {
     const tag = m[1].toLowerCase();
     const tagRe = new RegExp(`<(/?)${tag}\\b[^>]*>`, "gi");
     tagRe.lastIndex = m.index;
     let depth = 0;
     let t: RegExpExecArray | null;
-    while ((t = tagRe.exec(html))) {
+    while ((t = tagRe.exec(tags))) {
       depth += t[1] ? -1 : 1;
       if (depth === 0) {
         blocks.push({ start: m.index, end: t.index + t[0].length });
@@ -89,9 +132,7 @@ function articleScope(html: string): string {
 }
 
 function visibleText(html: string): string {
-  return articleScope(html)
-    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
+  return dropTags(dropScriptStyle(articleScope(html.slice(0, MAX_SCAN_HTML))))
     .replace(/&#x([0-9a-f]+);/gi, (e, n) => decodeCodePoint(parseInt(n, 16), e))
     .replace(/&#(\d+);/g, (e, n) => decodeCodePoint(Number(n), e))
     .replace(/&[a-zA-Z]+;/g, (e) => ENTITIES[e] ?? e)

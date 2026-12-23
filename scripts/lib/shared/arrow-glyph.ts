@@ -91,7 +91,7 @@ function hasGlyph(text: string): boolean {
  * Fechamentos permitidos entre o número da esquerda e a seta: tag HTML de
  * fechamento (`18%</b>`) e ênfase markdown (`**18%**`, `_18%_`, #9735).
  */
-const NUMBER_CLOSERS = String.raw`(?:<\/[a-z][^>]*>|\*\*|__|\*|_)*`;
+const NUMBER_CLOSERS = String.raw`(?:<\/[a-z][^>]*>|[*_])*`;
 /** Número com moeda/sinal opcional: `18%`, `US$ 10`, `R$ 5`, `-3`. */
 const SIGNED_NUMBER = String.raw`(?:R\$|US\$|\$|[-+−])?[ \t]*\d`;
 /**

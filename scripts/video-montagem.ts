@@ -692,6 +692,7 @@ import {
   driveCacheDir,
   driveModeFor,
   driveRelativePath,
+  driveLocalPath,
   ensureCachedFile,
   ensureChildFolder,
   localDriveUploadFor,
@@ -7509,7 +7510,7 @@ export async function fetchBruto(
   if (raw.duplicateNames.length) log(`[aviso] nomes repetidos entre os candidatos no Drive (${raw.duplicateNames.join(", ")}): renomeie para não confundir o cache`);
   const brutoDir = join(d.cacheDir, "bruto");
   // Mesmo caminho que o ensureCachedFile grava: `{cache}/bruto/{nome}`.
-  const target = join(brutoDir, raw.pick.name);
+  const target = driveLocalPath(brutoDir, raw.pick.name);
   const pre = transcribePrecheck(ctx, target, opts.fromAudio);
   if (pre.action === "conflict") throw new Error(pre.message);
   if (pre.action === "ready") {

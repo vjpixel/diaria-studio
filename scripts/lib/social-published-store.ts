@@ -206,6 +206,45 @@ export function rewriteSocialPosts(publishedPath: string, transform: (posts: Pos
 }
 
 /**
+ * #16431: grava o resultado de um reconciliador sem apagar o que outro
+ * processo gravou enquanto ele consultava a rede. `before` é a lista que o
+ * reconciliador leu, `after` a que ele devolveu (mesma ordem e tamanho).
+ * O arquivo é relido DENTRO do lock e só as entradas que o reconciliador
+ * mudou são trocadas, e só se ainda estiverem como ele as leu. Entrada que
+ * mudou no meio fica como está no disco e volta em `skipped`: a próxima
+ * reconciliação a reavalia.
+ */
+export function applyReconciledPosts(
+  publishedPath: string,
+  before: readonly PostEntry[],
+  after: readonly PostEntry[],
+): { applied: number; skipped: PostEntry[] } {
+  const pending = before.flatMap((old, i) => {
+    const next = after[i];
+    return JSON.stringify(old) === JSON.stringify(next) ? [] : [{ was: JSON.stringify(old), next }];
+  });
+  const skipped: PostEntry[] = [];
+  let applied = 0;
+  if (pending.length === 0) return { applied, skipped };
+  rewriteSocialPosts(publishedPath, (current) => {
+    const posts = [...current];
+    const used = new Set<number>();
+    for (const { was, next } of pending) {
+      const i = posts.findIndex((p, at) => !used.has(at) && JSON.stringify(p) === was);
+      if (i < 0) {
+        skipped.push(next);
+        continue;
+      }
+      used.add(i);
+      posts[i] = next;
+      applied++;
+    }
+    return posts;
+  });
+  return { applied, skipped };
+}
+
+/**
  * Reads the current state of 06-social-published.json under lock.
  * Use this instead of a plain readFileSync when you also intend to write.
  */
