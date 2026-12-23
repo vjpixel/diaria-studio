@@ -947,6 +947,41 @@ describe("buildCacCompatibleSubscribersFromStore — leitura única (#8292)", ()
     db.close();
   });
 
+  it("resumo canônico mantém equivalência e consultas constantes (#16311)", () => {
+    const queryCounts: number[] = [];
+    for (const n of [3, 30]) {
+      const db = openDiariaSubscribersDb(":memory:");
+      try {
+        seedSubscribers(db, n);
+        // Cobertura baixa, assinatura inativa, alias fora do filtro e
+        // subscriber sem eventos exercitam os fallbacks do resumo.
+        db.prepare("DELETE FROM subscription WHERE subscriber_id % 3 != 0").run();
+        db.prepare("UPDATE subscription SET status = 'unsubscribed' WHERE subscriber_id = 3").run();
+        ensureSubscriber(db, "brevo_diaria", "br-only", "brevo@x.com", NOW);
+        ensureSubscriber(db, "kit", "empty", "empty@x.com", NOW);
+        const canonicalMap = buildCanonicalEdicaoMapFromEvents(db);
+        const counter = countPrepareCalls(db);
+        for (const platforms of [LEITOR_DIARIA_PLATFORMS, ["kit"] as const]) {
+          const thresholds = { receivedMin: 1, ctrMinPct: 2 };
+          const before = counter.count();
+          const batched = summarizeStoreLeitoresCanonicalDedup(db, thresholds, platforms);
+          queryCounts.push(counter.count() - before);
+          const original = summarizeStoreLeitores(db, thresholds, platforms,
+            (d, id, caps, plats) => computeStoreLeitorInputCanonicalDedup(d, id, caps, canonicalMap, plats));
+          const { generated_at: _batchedTime, ...actual } = batched;
+          const { generated_at: _originalTime, ...expected } = original;
+          assert.deepEqual(actual, expected);
+          assert.equal(actual.subscription_data_coverage_low, true);
+          assert.equal(actual.leitores_v1, n / 3 - 1);
+        }
+      } finally {
+        db.close();
+      }
+    }
+    assert.equal(queryCounts[0], queryCounts[2], "SQL não deve crescer com os assinantes");
+    assert.equal(queryCounts[1], queryCounts[3], "SQL com filtro também deve ser constante");
+  });
+
   it("store vazio (sem subscribers) devolve lista vazia, nunca lança", () => {
     const db = openDiariaSubscribersDb(":memory:");
     const result = buildCacCompatibleSubscribersFromStore(db);
