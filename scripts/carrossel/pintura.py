@@ -67,7 +67,9 @@ def paineis(im, n, m):
         cortes = [0]
         for k in range(1, n):
             a, b = int(tam * k / n - tam * 0.022), int(tam * k / n + tam * 0.022)
-            cortes.append(a + int(np.argmax(d[a:b])) + 1)
+            # Mais peso perto da divisa exata: a borda de uma mesa no pé do quadro já passou por emenda e cortou 10% da cena.
+            peso = np.exp(-(((np.arange(a, b) - tam * k / n) / (tam * 0.006)) ** 2) / 2)
+            cortes.append(a + int(np.argmax(d[a:b] * peso)) + 1)
         return cortes + [tam]
 
     y, x = emendas(h, 0), emendas(w, 1)
@@ -84,7 +86,8 @@ def filetes(p):
     def lado(perfil):
         borda, vizinho = perfil[: len(perfil) // 25], np.median(perfil[len(perfil) // 25 : len(perfil) // 8])
         escuras = np.flatnonzero(borda < vizinho * 0.45)
-        return int(escuras[-1]) + 5 if len(escuras) else 0
+        # Filete é fino; faixa escura mais larga é a própria cena (o tampo da mesa abaixo de um papel claro).
+        return int(escuras[-1]) + 5 if len(escuras) and escuras[-1] < 10 else 0
 
     h, v = cz.mean(1), cz.mean(0)
     return lado(h), lado(h[::-1]), lado(v), lado(v[::-1])
