@@ -185,7 +185,9 @@ export async function main(argv: string[] = process.argv.slice(2), deps: ForgetC
   }
 
   console.log(JSON.stringify({ email, brevo_targets: targets, store, brevo }, null, 2));
-  return 0;
+  // #16384: atributo que a Brevo recusou zerar ficou lá; não é sucesso.
+  const stuck = "results" in brevo && Object.values(brevo.results).some((r) => r.status === "ok" && r.attributes_failed?.length);
+  return stuck ? 1 : 0;
 }
 
 function logBrevoResult(target: string, res: BrevoMinimizeResult): void {

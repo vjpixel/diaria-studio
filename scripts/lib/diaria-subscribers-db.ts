@@ -81,6 +81,7 @@
 // por tipo. A resolução real é lazy via createRequire dentro de
 // openDiariaSubscribersDb, depois de assertSupportedNodeVersion() já ter
 // dado a mensagem clara.
+import { loadForgetGuard, replaceEmails, type ForgetGuard } from "./lgpd-forget-ledger.ts";
 import { allRows } from "./sqlite-rows.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
@@ -878,6 +879,42 @@ export function openDiariaSubscribersDbSafe(
 // (fatias 3/4, ainda não implementadas neste módulo).
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Pedido de exclusão (#16384): quem está no registro não volta com e-mail
+// numa reingestão. Um guard por conexão, lido na primeira escrita.
+// ---------------------------------------------------------------------------
+
+const forgetState = new WeakMap<DatabaseSync, { guard: ForgetGuard; ids: Set<number> }>();
+
+function forgetStateOf(db: DatabaseSync): { guard: ForgetGuard; ids: Set<number> } {
+  let state = forgetState.get(db);
+  if (!state) forgetState.set(db, (state = { guard: loadForgetGuard(), ids: new Set() }));
+  return state;
+}
+
+/** Troca, num texto, o endereço de quem pediu exclusão por `lgpd:<hash>`. */
+function withoutForgotten(db: DatabaseSync, text: string): string {
+  const { guard } = forgetStateOf(db);
+  if (guard.size === 0) return text;
+  return replaceEmails(text, (email, raw) => (guard.isForgotten(email) ? guard.tokenFor(email) : raw));
+}
+
+/** Identidade sem o endereço de quem pediu exclusão, para quem grava alias. */
+export function identityWithoutForgotten(
+  db: DatabaseSync,
+  externalId: string | null,
+  email: string | null,
+): { externalId: string | null; email: string | null; forgotten: boolean } {
+  const { guard } = forgetStateOf(db);
+  if (email === null || !guard.isForgotten(email)) return { externalId, email, forgotten: false };
+  return { externalId: externalId === null ? guard.tokenFor(email) : withoutForgotten(db, externalId), email: null, forgotten: true };
+}
+
+/** Marca o subscriber para não receber atributos nesta conexão. */
+export function markForgottenSubscriber(db: DatabaseSync, subscriberId: number): void {
+  forgetStateOf(db).ids.add(subscriberId);
+}
+
 /**
  * Find-or-create do subscriber pra uma identidade `(platform, external_id,
  * email)`. Idempotente: reingestão da MESMA identidade (mesmos 3 campos)
@@ -932,7 +969,11 @@ export function ensureSubscriber(
       "ensureSubscriber: externalId e email não podem ser ambos null/vazio",
     );
   }
-  const normalizedEmail = email ? email.trim().toLowerCase() : null;
+  let normalizedEmail = email ? email.trim().toLowerCase() : null;
+  const identity = identityWithoutForgotten(db, externalId, normalizedEmail);
+  ({ externalId, email: normalizedEmail } = identity);
+  const { forgotten } = identity;
+  const { ids } = forgetStateOf(db);
 
   const existing = db
     .prepare(
@@ -941,7 +982,10 @@ export function ensureSubscriber(
     .get(platform, externalId, normalizedEmail) as
     | { subscriber_id: number }
     | undefined;
-  if (existing) return existing.subscriber_id;
+  if (existing) {
+    if (forgotten) ids.add(existing.subscriber_id);
+    return existing.subscriber_id;
+  }
 
   // Sem match exato: procura o "outro lado" da mesma pessoa dentro da MESMA
   // plataforma (roster com id ↔ evento sem id) — ver docstring acima. Se o
@@ -993,6 +1037,7 @@ export function ensureSubscriber(
        VALUES (?, ?, ?, ?, ?)`,
     ).run(subscriberId, platform, externalId, normalizedEmail, now);
     db.exec("RELEASE ensure_subscriber");
+    if (forgotten) ids.add(subscriberId);
     return subscriberId;
   } catch (err) {
     db.exec("ROLLBACK TO ensure_subscriber");
@@ -1109,9 +1154,9 @@ export function recordEvent(
       event.subscriberId,
       event.platform,
       event.type,
-      event.externalEventId,
+      withoutForgotten(db, event.externalEventId),
       event.edicao ?? null,
-      event.url ?? null,
+      event.url == null ? null : withoutForgotten(db, event.url),
       event.subtype ?? null,
       event.ts,
     );
@@ -1171,6 +1216,7 @@ export function upsertAttribute(
   value: string,
   now: string = new Date().toISOString(),
 ): void {
+  if (forgetStateOf(db).ids.has(subscriberId)) return; // atributo é dado pessoal
   db.prepare(
     `INSERT INTO subscriber_attribute (subscriber_id, platform, key, value, updated_at)
      VALUES (?, ?, ?, ?, ?)
@@ -1944,10 +1990,10 @@ export function recordKitWebhookEvent(
     .run(
       subscriberId,
       ev.kit_subscriber_id,
-      ev.email ? ev.email.trim().toLowerCase() : null,
+      ev.email && !forgetStateOf(db).guard.isForgotten(ev.email) ? ev.email.trim().toLowerCase() : null,
       ev.type,
       ev.state,
-      ev.url,
+      ev.url == null ? null : withoutForgotten(db, ev.url),
       ev.received_at,
       ev.key,
       now,

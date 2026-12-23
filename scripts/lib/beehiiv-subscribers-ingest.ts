@@ -89,6 +89,8 @@ import {
   upsertAttribute,
   coerceAttributeValue,
   type EventType,
+  identityWithoutForgotten,
+  markForgottenSubscriber,
 } from "./diaria-subscribers-db.ts";
 import type { BeehiivBackupSubscriber, BeehiivBackupCustomField } from "./beehiiv-backup-snapshots.ts";
 import { extractOrigemOriginalFromCustomFields } from "./shared/beehiiv-origem-original.ts";
@@ -250,13 +252,16 @@ export function extractBeehiivIdentity(record: BeehiivEngagementRecord): Beehiiv
  *  subscriber novo) — usado por `resolveOrCreateBeehiivSubscriber` pra
  *  registrar a combinação exata vista nesta linha, mesmo quando ela funde
  *  com um alias diferente do mesmo assinante. */
-function insertBeehiivAliasIfMissing(
+export function insertBeehiivAliasIfMissing(
   db: DatabaseSync,
   subscriberId: number,
   externalId: string | null,
   email: string | null,
   now: string,
 ): void {
+  const identity = identityWithoutForgotten(db, externalId, email); // #16384
+  ({ externalId, email } = identity);
+  if (identity.forgotten) markForgottenSubscriber(db, subscriberId);
   const existing = db
     .prepare(
       "SELECT id FROM identity_alias WHERE platform = 'beehiiv' AND external_id IS ? AND email IS ?",

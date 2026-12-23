@@ -29,6 +29,10 @@
   - `CLOUDFLARE_ACCOUNT_ID=5d15d8303325211d6976d73051f4b002`
 - Acesso ao bash + curl
 
+## Antes de rotacionar
+
+- Registro de exclusões LGPD (`docs/pedido-de-exclusao-lgpd.md`, #16384): se `LGPD_FORGET_KEY` estiver vazia, gravar nela o `POLL_SECRET` atual em todas as máquinas antes de trocar; se já tiver valor, NÃO alterar (o registro foi gravado com ele).
+
 ## Procedimento
 
 ### 1. Gerar novo secret
