@@ -52,6 +52,7 @@ import {
   socialEntryKey,
   type ResolvedFacebookPage,
 } from "./lib/facebook-pages.ts";
+import { checkFacebookScheduledInfo, FB_MIN_LEAD_SEC, isMissingFacebookObjectError, resolveGraphPostId } from "./lib/facebook-publish-retry.ts"; // #16512
 import { META_GRAPH_VERSION } from "./lib/shared/meta-graph.ts"; // #14124
 import {
   cancelWorkerQueueEntryConditional,
@@ -62,8 +63,7 @@ import {
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** Folga mínima até o horário agendado do Facebook para apagar com segurança. */
-export const FB_MIN_LEAD_SEC = 120;
+export { FB_MIN_LEAD_SEC };
 
 export const RETRACT_CHANNELS = ["facebook", "linkedin", "instagram", "threads", "twitter"] as const;
 export type RetractChannel = (typeof RETRACT_CHANNELS)[number];
@@ -111,22 +111,23 @@ export type FacebookRetractOutcome =
 
 /**
  * Lê o post e só apaga se ainda não saiu e falta mais que `FB_MIN_LEAD_SEC`.
- * 404/código 100 = ambíguo (não autoriza re-despacho). Nunca lança.
+ * Objeto inexistente = ambíguo (não autoriza re-despacho). Nunca lança.
  */
 export async function retractFacebookScheduledPost(
   fbPostId: string,
+  /** #16512: compõe o id do post quando o registro tem o id cru da foto (#3816). */
+  pageId: string,
   pageToken: string,
   apiVersion: string,
   now: Date,
   fetchImpl: typeof fetch = fetch,
 ): Promise<FacebookRetractOutcome> {
-  const base = `https://graph.facebook.com/${apiVersion}/${encodeURIComponent(fbPostId)}`;
+  const base = `https://graph.facebook.com/${apiVersion}/${encodeURIComponent(resolveGraphPostId(fbPostId, pageId))}`;
   const headers = { Authorization: `Bearer ${pageToken}` }; // nunca na query string (#7779)
-  const isGone = (status: number, body: string) => {
-    if (status === 404) return true;
-    if (status !== 400) return false;
+  // #16512: só o erro de objeto inexistente; `#100 nonexisting field` não é ausência.
+  const isGone = (body: string) => {
     try {
-      return (JSON.parse(body) as { error?: { code?: unknown } })?.error?.code === 100;
+      return isMissingFacebookObjectError((JSON.parse(body) as { error?: unknown })?.error);
     } catch {
       return false;
     }
@@ -134,18 +135,13 @@ export async function retractFacebookScheduledPost(
   try {
     const res = await fetchImpl(`${base}?fields=is_published,scheduled_publish_time`, { headers });
     const body = await res.text();
-    if (!res.ok) return isGone(res.status, body) ? { outcome: "not_found" } : { outcome: "error", error: `GET HTTP ${res.status}: ${body.slice(0, 200)}` };
-    const info = JSON.parse(body) as { is_published?: unknown; scheduled_publish_time?: unknown };
-    if (info.is_published !== false) return { outcome: "refused", reason: "post já publicado (is_published != false)" };
-    const when = typeof info.scheduled_publish_time === "number" ? info.scheduled_publish_time : Number(info.scheduled_publish_time);
-    if (!Number.isFinite(when)) return { outcome: "refused", reason: "sem scheduled_publish_time legível" };
-    if (when - now.getTime() / 1000 <= FB_MIN_LEAD_SEC) {
-      return { outcome: "refused", reason: `sai em menos de ${FB_MIN_LEAD_SEC}s — não apagar no limite` };
-    }
+    if (!res.ok) return isGone(body) ? { outcome: "not_found" } : { outcome: "error", error: `GET HTTP ${res.status}: ${body.slice(0, 200)}` };
+    const check = checkFacebookScheduledInfo(JSON.parse(body) as { is_published?: unknown; scheduled_publish_time?: unknown }, now.getTime());
+    if (!check.ok) return { outcome: "refused", reason: check.reason };
     const del = await fetchImpl(base, { method: "DELETE", headers });
     const delBody = await del.text();
     if (del.ok) return { outcome: "cancelled" };
-    return isGone(del.status, delBody) ? { outcome: "not_found" } : { outcome: "error", error: `DELETE HTTP ${del.status}: ${delBody.slice(0, 200)}` };
+    return isGone(delBody) ? { outcome: "not_found" } : { outcome: "error", error: `DELETE HTTP ${del.status}: ${delBody.slice(0, 200)}` };
   } catch (e) {
     return { outcome: "error", error: (e as Error).message ?? String(e) };
   }
@@ -277,7 +273,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     retractFacebook: async (entry, fbPostId) => {
       const page = resolveFacebookPageForEntry(entry, fb.pages);
       if (!page.ok) return { outcome: "error", error: page.reason };
-      return retractFacebookScheduledPost(fbPostId, page.page.token, fb.apiVersion, new Date());
+      return retractFacebookScheduledPost(fbPostId, page.page.pageId, page.page.token, fb.apiVersion, new Date());
     },
   });
 

@@ -1,6 +1,9 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { deleteFbPost, deleteLinkedinKey, parseArgs } from "../scripts/delete-test-schedules.ts";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { deleteFbPost, deleteLinkedinKey, parseArgs, selectDeleteTargets, main } from "../scripts/delete-test-schedules.ts";
 
 describe("parseArgs (#14304) — ordem das flags não muda o alvo", () => {
   it("--dry-run --platform linkedin mira só o LinkedIn (antes caía em all)", () => {
@@ -130,20 +133,11 @@ describe("deleteLinkedinKey (#1058)", () => {
 // ── #1056 — is_test filter safety logic ──
 
 describe("#1056 is_test filter (filterTargets safety)", () => {
-  // Replica a lógica do filter no main() pra testar isolado
-  // Filter rule: if requireIsTest, p.is_test must be true; status !== "deleted"; platform match
-  function filterTargets(
-    posts: Array<{ status: string; is_test?: boolean; platform: string; destaque: string }>,
+  const filterTargets = <T extends { status: string; is_test?: boolean; platform: string }>(
+    posts: T[],
     requireIsTest: boolean,
     platform: "all" | "facebook" | "linkedin" = "all",
-  ) {
-    return posts.filter((p) => {
-      if (p.status === "deleted") return false;
-      if (requireIsTest && p.is_test !== true) return false;
-      if (platform === "all") return true;
-      return p.platform === platform;
-    });
-  }
+  ) => selectDeleteTargets(posts, { requireIsTest, platform });
 
   const productionPosts = [
     { platform: "facebook", destaque: "d1", status: "scheduled" }, // sem is_test (produção real)
@@ -198,5 +192,40 @@ describe("#1056 is_test filter (filterTargets safety)", () => {
     const targets = filterTargets(testPosts, true, "linkedin");
     assert.equal(targets.length, 2, "Apenas linkedin de test");
     for (const t of targets) assert.equal(t.platform, "linkedin");
+  });
+});
+
+describe("#16507 main() só mira entries com is_test (dry-run, pasta temporária)", () => {
+  it("edição com um post real e um de teste: só o de teste entra", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "delete-test-16507-"));
+    mkdirSync(join(dir, "_internal"), { recursive: true });
+    writeFileSync(
+      join(dir, "_internal", "06-social-published.json"),
+      JSON.stringify({
+        posts: [
+          { platform: "facebook", destaque: "d1", status: "scheduled", fb_post_id: "1_2" },
+          { platform: "facebook", destaque: "d2", status: "scheduled", fb_post_id: "1_3", is_test: true },
+        ],
+      }),
+    );
+    const real = { fetch: globalThis.fetch, log: console.log, error: console.error };
+    const out: string[] = [];
+    let fetched = 0;
+    globalThis.fetch = (async () => {
+      fetched += 1;
+      throw new Error("sem rede em teste");
+    }) as typeof fetch;
+    console.log = (m: unknown) => void out.push(String(m));
+    console.error = () => {};
+    try {
+      await main(["--edition-dir", dir, "--dry-run"]);
+    } finally {
+      Object.assign(console, { log: real.log, error: real.error });
+      globalThis.fetch = real.fetch;
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const { results } = JSON.parse(out.join("\n"));
+    assert.deepEqual(results.map((r: { identifier: string }) => r.identifier), ["1_3"]);
+    assert.equal(fetched, 0);
   });
 });

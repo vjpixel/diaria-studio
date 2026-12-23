@@ -325,6 +325,9 @@ describe("#16427 — reagendamento do Facebook", () => {
     let deletes = 0;
     globalThis.fetch = (async (u: string, init?: RequestInit) => {
       const url = String(u);
+      // #16512: leitura antes do DELETE (`is_published`, `scheduled_publish_time`):
+      // https://developers.facebook.com/docs/graph-api/reference/page-post/
+      if (url.includes("fields=is_published")) return json({ is_published: false, scheduled_publish_time: 1_900_000_000 });
       if (init?.method === "DELETE") {
         deletes++;
         return json({ success: true });
