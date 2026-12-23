@@ -21,6 +21,8 @@ describe("apoios-sync: recompensas completas sem executar integrações (#16068)
       { script: "scripts/build-apoiador-allowlist.ts", args: "--manual-de-bolso [--push]" },
       { script: "scripts/apoio-gate-tokens.ts", args: "[--push]" },
       { script: "scripts/apoio-preferencias-tokens.ts", args: "[--push]" },
+      { script: "scripts/apoiador-tokens.ts", args: "[--push]" },
+      { script: "scripts/apoiador-nucleo-desde.ts", args: "[--push]" },
     ]);
     for (const { script } of commands) assert.ok(existsSync(resolve(root, script)), script);
     assert.ok(skill.indexOf("## Passo 3") < skill.indexOf("## Passo 4"));
@@ -82,10 +84,12 @@ describe("apoios-sync: recompensas completas sem executar integrações (#16068)
     assert.match(skill, /com "Não aplicar" as projeções rodam só em dry-run/);
   });
 
-  it("registra que apoiador-tokens.ts fica fora do Passo 4 (#16080)", () => {
-    assert.match(projections, /scripts\/apoiador-tokens\.ts/);
+  it("a página do apoiador entra no Passo 4, depois dos tokens antigos (#16343)", () => {
+    const ordem = commands.map((c) => c.script);
+    assert.ok(ordem.indexOf("scripts/apoiador-tokens.ts") > ordem.indexOf("scripts/apoio-preferencias-tokens.ts"));
     assert.match(projections, /apoiador_conteudo_token/);
-    assert.match(projections, /NÃO faz parte deste passo/);
-    assert.ok(!commands.some((c) => c.script === "scripts/apoiador-tokens.ts"));
+    assert.doesNotMatch(projections, /NÃO faz parte deste passo/);
+    // Quem deixa de apoiar: nada é apagado.
+    assert.match(projections, /não\s+apaga\s+token\s+de\s+quem\s+deixou\s+de\s+apoiar/);
   });
 });

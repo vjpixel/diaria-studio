@@ -131,11 +131,20 @@ O primeiro preenche `apoio_token` e a entrada reversa do link mágico; o segundo
 `piloto_niveis`: campo vazio fora do piloto não é falha a corrigir ampliando o
 público. Não criar campos, alterar config nem usar `--test-send` nesta skill.
 
-`scripts/apoiador-tokens.ts` (`apoiador_token`/`apoiador_conteudo_token`, #15950,
-#16024) NÃO faz parte deste passo. A página `apoiador.diar.ia.br` foi ligada em
-22/12/2026, e a inclusão está na #16343; até lá, rodar o dry-run dele junto e
-relatar quem está sem token (essa pessoa recebe os links antigos), nunca
-ampliando o passo à mão.
+Depois deles, a página `apoiador.diar.ia.br` (ligada em 22/12/2026, #16343):
+
+```
+npx tsx scripts/apoiador-tokens.ts [--push]
+npx tsx scripts/apoiador-nucleo-desde.ts [--push]
+```
+
+O primeiro preenche `apoiador_token` e `apoiador_conteudo_token` (todos os
+níveis) e as entradas KV dos dois; sem eles a pessoa recebe os links antigos. O
+token sai do e-mail, então rodar de novo não troca o de quem já tem. Também não
+apaga token de quem deixou de apoiar: o link segue abrindo, mas a página não
+mostra bônus nem voto depois que o sync do nível tira a pessoa. O segundo grava
+o início no Núcleo (contagem da caneca) a partir do `contacts.jsonl`; só
+adiciona e sobrescreve.
 
 Falha de config, campo ou segredo deve aparecer como pendência; não disparar
 e-mail para validar. Em caso de falha, atualizar o painel no Passo 5 e relatar
@@ -159,8 +168,9 @@ Só lê do Kit e grava `data/apoia-se/kit-segments.json` e
 ## Passo 6 — relatório final
 
 Apresentar ao editor:
-- Resultado de cada uma das cinco tags, duas allowlists e dois geradores de
-  tokens: aplicado, já em dia, dry-run ou pendente por guard/erro. Não imprimir
+- Resultado de cada uma das cinco tags, duas allowlists, três geradores de
+  tokens e do início no Núcleo: aplicado, já em dia, dry-run ou pendente por
+  guard/erro. Não imprimir
   valores de tokens no relatório.
 - Quantas mutações foram aplicadas e quantas falharam, em cada sync.
 - Apoiadores que **não casaram por e-mail exato** (`diff.notSubscribed`, #4490

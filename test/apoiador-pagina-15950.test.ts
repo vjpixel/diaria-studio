@@ -640,6 +640,37 @@ describe("#15950 — scripts/apoiador-tokens.ts", () => {
     assert.deepEqual(ordem, ["kv:a@x.com", "kit:1", "kv:b@x.com", "kv:c@x.com", "kit:3"]);
   });
 
+  it("#16343: rodar de novo não troca o token de ninguém nem volta ao Kit (roda em toda projeção)", async () => {
+    const kit = new Map<number, { escrita: string; conteudo: string }>();
+    const emails = ["a@x.com", "b@x.com"];
+    const rodar = () =>
+      writeApoiadorTokens(
+        emails.map((email, i) => ({
+          id: i + 1,
+          email,
+          currentToken: kit.get(i + 1)?.escrita ?? "",
+          currentConteudoToken: kit.get(i + 1)?.conteudo ?? "",
+        })),
+        SECRET,
+        {
+          putReverse: async () => {},
+          putConteudo: async () => {},
+          patchKit: async (id, tokens) => {
+            kit.set(id, tokens);
+          },
+        },
+        () => {},
+      );
+    assert.deepEqual(await rodar(), { written: 2, skipped: 0, failed: 0 });
+    const primeiro = structuredClone([...kit]);
+    assert.deepEqual(await rodar(), { written: 0, skipped: 2, failed: 0 });
+    assert.deepEqual([...kit], primeiro);
+    // E o token não depende do que está no Kit: campo apagado recebe o mesmo de antes.
+    kit.clear();
+    await rodar();
+    assert.deepEqual([...kit], primeiro);
+  });
+
   it("falha na entrada reversa nunca deixa o link no e-mail sem KV: o Kit não é tocado", async () => {
     let patched = 0;
     const r = await writeApoiadorTokens(
