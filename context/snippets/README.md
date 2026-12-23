@@ -333,6 +333,30 @@ por slot).
   ferramenta), ou via leitura fixa fora do slot config
   (encerramento-social-apoio).
 
+## Boxes de recompensa de apoio (#16279)
+
+Toda recompensa de apoio criada com edição própria gera um box para a
+diar.ia.br e/ou a Clarice News. A skill que produz a recompensa grava o box,
+mostra a prévia no gate que já tem e avisa no fim se terminou sem ele. As
+recompensas sem edição própria (nome na página, desconto, caneca) ficam no
+box geral `apoio-divulgacao.md`.
+
+- **Conteúdo:** o mês, o tema, o que a pessoa leva, o nível mínimo (sem valor
+  em reais) e um CTA sem seta. O link vai ao apoia.se ou à página com gate,
+  nunca ao conteúdo fechado.
+- **Header obrigatório:** `audiencia:` (`diaria` ou `clarice`, um arquivo por
+  destino, com UTM do canal), `ciclo:` e `expires:`.
+- **Arquivos:** Ligando os Tokens usa `retrospectiva-apoiadores.md`
+  (`update-retrospectiva-box.ts`). Manual de Bolso e Hora Prática usam
+  `manual-de-bolso-{apoiadores,clarice}.md` e
+  `hora-pratica-{apoiadores,clarice}.md` (`update-recompensa-box.ts`,
+  `/diaria-manual-bolso`). O Manual vence no fim do mês de entrega; a Hora
+  Prática, na data do evento.
+- **Entrada na edição:** na diária, `scheduled_pins` no slot 1, a partir do dia
+  16, em dias úteis alternados, pulando data em que o slot já é de outra caixa
+  (agendada, ou fixada e não vencida). Na Clarice News, só por
+  `monthly_produto_box.schedule`, se o editor trocar o produto configurado.
+
 ## Relação com #3212/#3476
 
 `#3212` resolveu o gap original: os 2 primeiros boxes (recomendação de
