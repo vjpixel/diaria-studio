@@ -472,6 +472,15 @@ describe("#10618 fatia 3 — CLI check-state-changed-pending varre o repo de out
       [
         "const fs = require('node:fs');",
         "const path = require('node:path');",
+        // #16365: leitura REST de autores (dono) das issues do repo pedido.
+        "if (process.argv[1] && path.basename(process.argv[1]) === 'api') {",
+        "  const url = process.argv.find((a) => a.startsWith('repos/'));",
+        "  const slug = url.split('/').slice(1, 3).join('/');",
+        "  const name = slug === '{owner}/{repo}' ? 'default' : slug.replace('/', '--');",
+        "  const issues = JSON.parse(fs.readFileSync(path.join(process.env.GH_FAKE_RESP_DIR, name + '.json'), 'utf8'));",
+        "  for (const i of issues) process.stdout.write(JSON.stringify({ number: i.number, author_association: 'OWNER', user: { login: 'vjpixel', type: 'User' } }) + String.fromCharCode(10));",
+        "  process.exit(0);",
+        "}",
         "if (process.argv[1] && path.basename(process.argv[1]) === 'issue') {",
         "  const args = process.argv.slice(2);",
         "  fs.appendFileSync(process.env.GH_FAKE_LOG, JSON.stringify(args) + '\\n');",

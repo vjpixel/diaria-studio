@@ -1,0 +1,111 @@
+/**
+ * trusted-item-author.ts (#16364, #16365)
+ *
+ * Fonte única de "quem pode ABRIR issue/PR que as automações trabalham
+ * sozinhas". Complementa `trusted-comment-author.ts` (#9632), que filtra
+ * comentários: aqui o alvo é o autor do item (título, corpo, diff).
+ *
+ * Confiável = `author_association` ∈ {OWNER, MEMBER, COLLABORATOR} OU o bot
+ * dos workflows deste repo (`github-actions[bot]`, tipo `Bot`; o GitHub o
+ * reporta como `CONTRIBUTOR`). Campo ausente = NÃO confiável (fail-closed).
+ * Levantamento de autores (issues e PRs de 08 a 12/2026): só `vjpixel`
+ * (OWNER) e `github-actions[bot]`.
+ *
+ * Para issue de autor sem vínculo, um colaborador aceita o item aplicando a
+ * label `AUTHOR_ACCEPTED_LABEL` (label só pode ser aplicada por quem tem
+ * permissão no repo; nenhum template a aplica).
+ *
+ * `gh issue list` não expõe a associação, então a leitura é REST, uma chamada
+ * paginada por repo (nunca uma por issue).
+ */
+import { TRUSTED_AUTHOR_ASSOCIATIONS } from "./trusted-comment-author.ts";
+
+/** Label com que um colaborador aceita uma issue de autor sem vínculo. */
+export const AUTHOR_ACCEPTED_LABEL = "autor-aceito";
+
+/** Bot dos workflows deste repo. Login com colchetes não é registrável por usuário. */
+export const TRUSTED_BOT_LOGIN = "github-actions[bot]";
+
+export interface ItemAuthor {
+  authorAssociation: string | null;
+  login: string | null;
+  /** `user.type` do REST (`User`, `Bot`, ...). */
+  type: string | null;
+}
+
+export function isTrustedItemAuthor(author: ItemAuthor | null | undefined): boolean {
+  if (!author) return false;
+  if (author.type === "Bot" && author.login === TRUSTED_BOT_LOGIN) return true;
+  return typeof author.authorAssociation === "string" && TRUSTED_AUTHOR_ASSOCIATIONS.includes(author.authorAssociation);
+}
+
+/** Autor de um item REST de issue/PR (`author_association` + `user`). Pura, nunca lança. */
+export function itemAuthorFromRest(node: unknown): ItemAuthor {
+  const n = (node ?? {}) as { author_association?: unknown; user?: { login?: unknown; type?: unknown } | null };
+  const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+  return { authorAssociation: str(n.author_association), login: str(n.user?.login), type: str(n.user?.type) };
+}
+
+/** Filtro jq equivalente a `isTrustedItemAuthor`, para quem lista pelo REST em
+ * shell (`continuo-pr-review.sh` repete o literal; paridade travada por teste). */
+export const TRUSTED_ITEM_AUTHOR_JQ_SELECT =
+  'select((.author_association // "") as $a | $a == "OWNER" or $a == "MEMBER" or $a == "COLLABORATOR" or (.user.login == "github-actions[bot]" and .user.type == "Bot"))';
+
+/** Executor de `gh` injetável. */
+export type GhApiRun = (args: string[]) => { status: number | null; stdout: string; stderr?: string; error?: Error };
+
+const ITEMS_JQ = ".[] | {number, author_association, user: {login: .user.login, type: .user.type}, head_repo: .head.repo.full_name, base_repo: .base.repo.full_name} | @json";
+
+function runItemList(path: string, run: GhApiRun): { items: Array<Record<string, unknown>> } | { error: string } {
+  const r = run(["api", "--paginate", path, "--jq", ITEMS_JQ]);
+  if (r.error) return { error: `gh não pôde ser executado: ${r.error.message}` };
+  if (r.status !== 0) return { error: `gh api ${path} saiu com status ${r.status}: ${(r.stderr ?? "").trim()}` };
+  try {
+    const items = r.stdout
+      .split("\n")
+      .filter((l) => l.trim() !== "")
+      .map((l) => {
+        const item = JSON.parse(l) as Record<string, unknown>;
+        if (typeof item?.number !== "number") throw new Error("item sem number");
+        return item;
+      });
+    return { items };
+  } catch (e) {
+    return { error: `JSON malformado de gh api ${path}: ${(e as Error).message}` };
+  }
+}
+
+function repoPath(repo: string | undefined): string {
+  return `repos/${repo ?? "{owner}/{repo}"}`;
+}
+
+/**
+ * Autor de todo item ABERTO do repo (issues e PRs), numa chamada paginada.
+ * `error` = a leitura falhou (o caller segue o próprio caminho de erro; nunca
+ * virar "fila inteira sem vínculo"). Item ausente do mapa com leitura ok =
+ * campo ausente, ou seja, não confiável.
+ */
+export function fetchOpenItemAuthors(
+  repo: string | undefined,
+  run: GhApiRun,
+): { authors: Map<number, ItemAuthor> } | { error: string } {
+  const res = runItemList(`${repoPath(repo)}/issues?state=open&sort=created&direction=asc&per_page=100`, run);
+  if ("error" in res) return res;
+  return { authors: new Map(res.items.map((i) => [i.number as number, itemAuthorFromRest(i)])) };
+}
+
+/**
+ * Números das PRs abertas que podem seguir sem humano: branch no próprio repo
+ * E autor confiável. PR de fork, de repo apagado ou sem os campos fica fora.
+ */
+export function fetchTrustedOpenPrNumbers(
+  repo: string | undefined,
+  run: GhApiRun,
+): { trusted: Set<number> } | { error: string } {
+  const res = runItemList(`${repoPath(repo)}/pulls?state=open&sort=created&direction=asc&per_page=100`, run);
+  if ("error" in res) return res;
+  const trusted = res.items.filter(
+    (i) => typeof i.head_repo === "string" && i.head_repo === i.base_repo && isTrustedItemAuthor(itemAuthorFromRest(i)),
+  );
+  return { trusted: new Set(trusted.map((i) => i.number as number)) };
+}

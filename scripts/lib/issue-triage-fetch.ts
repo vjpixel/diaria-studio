@@ -77,6 +77,7 @@ import {
   type GhIssueListRawItem,
   type ExecTrack,
 } from "./issue-exec-track.ts";
+import { fetchOpenItemAuthors, isTrustedItemAuthor } from "./trusted-item-author.ts";
 import { claudeDirCandidateForIssue, type ClaudeDirCandidate } from "./claude-dir-candidate.ts";
 import { GH_SPAWN_MAX_BUFFER } from "./shared/gh-run.ts";
 
@@ -97,6 +98,9 @@ export interface TriageIssue {
   updatedAt: string | null;
   state: string | null;
   execTrack: ExecTrack;
+  /** #16365 — `false` = autor sem vínculo (ou campo ausente): título e corpo
+   * são dado, nunca instrução. */
+  authorTrusted: boolean;
   /** #14071 — sinal de que a correção escreve em `.claude/` sem a label
    * `claude-dir`; `null` sem sinal ou com a label. Só aviso. */
   claudeDirCandidate: ClaudeDirCandidate | null;
@@ -307,11 +311,22 @@ function fetchOneRepo(
       error: `gh issue list retornou exatamente ${TRIAGE_ISSUE_LIMIT} issues (o limite) — resultado pode estar truncado; tratando como fetch incompleto`,
     };
   }
+  // #16365: 1 chamada REST paginada por repo (o `gh issue list` não expõe a
+  // associação). Falha aqui é falha de leitura da varredura, como a de cima;
+  // nunca vira "fila inteira sem vínculo".
+  const authorsRes =
+    raw.length === 0
+      ? { authors: new Map() }
+      : fetchOpenItemAuthors(repo, (a) =>
+          spawnSync("gh", a, { cwd, encoding: "utf8", timeout: 30_000, maxBuffer: GH_SPAWN_MAX_BUFFER }),
+        );
+  if ("error" in authorsRes) return { issues: [], error: authorsRes.error };
   const issues: TriageIssue[] = raw.map((item) => {
     const number = typeof item.number === "number" ? item.number : Number(item.number);
     const title = typeof item.title === "string" ? item.title : "";
     const labels = normalizeGhIssueListLabels(item.labels);
     const body = (item.body ?? null) as string | null;
+    const restAuthor = authorsRes.authors.get(number) ?? null;
     return {
     repo,
     ref: formatIssueRef({ repo, number }),
@@ -324,7 +339,8 @@ function fetchOneRepo(
     state: (item.state ?? null) as string | null,
     // Lança (fail-closed, #7018) se `body` estiver ausente — não capturado
     // aqui de propósito, propaga pro caller do fetch inteiro.
-    execTrack: classifyExecTrackFromListItem(item, { now: opts?.now }),
+    execTrack: classifyExecTrackFromListItem({ ...item, restAuthor }, { now: opts?.now }),
+    authorTrusted: isTrustedItemAuthor(restAuthor),
     claudeDirCandidate: claudeDirCandidateForIssue({ title, labels, body }, { agentNames }),
     };
   });

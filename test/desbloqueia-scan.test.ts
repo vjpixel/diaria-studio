@@ -39,7 +39,7 @@ import {
 import { MOTIVO_LABEL, formatRouteIssueMarker } from "../scripts/lib/issue-route.ts";
 import {
   resolveDependencyStates,
-  runDesbloqueioScan,
+  runDesbloqueioScan as runScan,
   type GhRunFn,
 } from "../scripts/desbloqueia-scan.ts";
 import {
@@ -51,6 +51,11 @@ import {
   formatExecutionBlockMarker,
   ROUTE_AGENDADA_MARKER,
 } from "../scripts/lib/issue-decisions.ts";
+import { withOwnerAuthors } from "./_helpers/rest-authors.ts";
+
+/** A leitura REST de autores (#16365) responde "dono" para todo fake daqui. */
+const runDesbloqueioScan: typeof runScan = (cwd, opts) =>
+  runScan(cwd, opts?.runGh ? { ...opts, runGh: withOwnerAuthors(opts.runGh) } : opts);
 
 function baseInput(overrides: Partial<DesbloqueioIssueInput> = {}): DesbloqueioIssueInput {
   return {

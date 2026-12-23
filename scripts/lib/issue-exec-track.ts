@@ -99,6 +99,7 @@
  */
 
 import { isBlockedByAarrrWhitelist, loadAarrrWhitelist } from "./aarrr-whitelist.ts";
+import { AUTHOR_ACCEPTED_LABEL, isTrustedItemAuthor, type ItemAuthor } from "./trusted-item-author.ts";
 
 /** Qual sessão consegue trabalhar a issue. Exclusivo — exatamente um valor
  * por issue, e a união dos seis cobre o backlog aberto inteiro.
@@ -123,6 +124,8 @@ export type ExecTrack = "overnight" | "develop" | "agendada" | "bloqueada" | "ep
  * (nenhuma label disse o contrário, ninguém olhou). #6200.
  *
  * - `state:closed`          — `state === "CLOSED"` (nunca candidata)
+ * - `author:sem-vinculo`    — autor sem vínculo ou campo ausente, sem a label
+ *                             `autor-aceito` → `bloqueada` (triagem humana, #16365)
  * - `label:on-hold`         — `OUT_OF_ROUND_LABELS` (1ª checagem)
  * - `label:wontfix`         — idem
  * - `label:external-blocker` — `BLOCKED_LABELS` com bloqueio real (2ª checagem do passo 2)
@@ -144,13 +147,14 @@ export type ExecTrack = "overnight" | "develop" | "agendada" | "bloqueada" | "ep
  * - `label:sem-direcao-acionavel` — idem
  * - `default`               — nenhuma label/marcador/marker decidiu; issue nasce `overnight` por construção
  *
- * O prefixo `label:` / `marker:` / `state:` / `default` é parte do contrato:
+ * O prefixo `label:` / `marker:` / `state:` / `author:` / `default` é parte do contrato:
  * o painel de Triagem filtra por categoria sem parsear o detalhe. Novas
  * categorias só entram com novos prefixos aqui — nunca literais novos sem
  * atualizar este tipo.
  */
 export type ExecTrackMatch =
   | "state:closed"
+  | "author:sem-vinculo"
   | "label:on-hold"
   | "label:wontfix"
   | "label:external-blocker"
@@ -192,6 +196,7 @@ export type ExecTrackMatch =
  */
 export const EXEC_TRACK_MATCH_CATALOG: readonly ExecTrackMatch[] = [
   "state:closed",
+  "author:sem-vinculo",
   "label:on-hold",
   "label:wontfix",
   "label:external-blocker",
@@ -641,6 +646,13 @@ export interface ExecTrackInput {
    * `scripts/studio-ui/studio-issues.ts` ter esquecido de propagá-lo).
    */
   state?: string | null;
+  /**
+   * #16365 — autor da issue. `undefined` (chave omitida) = o caller não
+   * avalia autoria (reconciliadores sobre labels). `null` ou campos ausentes =
+   * avaliado e não confirmado → `bloqueada`. Toda superfície que decide o que
+   * vira trabalho passa o campo (`classifyExecTrackFromListItem` sempre passa).
+   */
+  author?: ItemAuthor | null;
   /** Etapas AAARRR liberadas. Injetável pra teste; default = `aarrr-whitelist.json`. */
   aarrrWhitelist?: ReadonlySet<string>;
 }
@@ -737,6 +749,8 @@ export function formatWaitUntilLabel(date: Date, now: Date = new Date()): string
  *                         aqui, cai nas regras normais abaixo.
  *   1. `fora-de-rodada` — o editor tirou de circulação (`on-hold`/`wontfix`);
  *                         nada mais importa, nem "é uma épica" (passo 2).
+ *  1b. `bloqueada`      — (#16365) autor sem vínculo ou campo ausente, sem a
+ *                         label `autor-aceito`.
  *   2. `epica`          — (#6201 item 8) `epic-guarda-chuva` — issue `[ÉPICA]`
  *                         nunca implementada direto, delegada às
  *                         issues-filhas. Checado ANTES de `bloqueada`/
@@ -837,6 +851,13 @@ export function classifyExecTrackWithRule(input: ExecTrackInput): ExecTrackResul
 
   const outOfRound = labels.find((l) => OUT_OF_ROUND_LABELS.has(l));
   if (outOfRound) return { track: "fora-de-rodada", matched: `label:${outOfRound}`  };
+
+  // #16365 — issue de autor sem vínculo (ou sem o campo) não vira trabalho
+  // autônomo até um colaborador aceitá-la pela label. Vence tudo que vem
+  // depois: título e corpo são de terceiro, e labels podem vir de template.
+  if (input.author !== undefined && !has(AUTHOR_ACCEPTED_LABEL) && !isTrustedItemAuthor(input.author)) {
+    return { track: "bloqueada", matched: "author:sem-vinculo" };
+  }
 
   // #6201 item 8 — "é uma épica" vence sobre qualquer bloqueio/deferimento
   // real. Checado logo após `OUT_OF_ROUND_LABELS` (que ainda vence — o
@@ -972,6 +993,9 @@ export interface GhIssueListRawItem {
   labels?: Array<string | { name?: string } | null | undefined> | null;
   body?: unknown;
   state?: unknown;
+  /** Autor lido pelo REST (`trusted-item-author.ts`); o `gh issue list` não
+   * traz a associação. Ausente = não confiável (#16365). */
+  restAuthor?: ItemAuthor | null;
   [key: string]: unknown;
 }
 
@@ -1024,6 +1048,7 @@ export function classifyExecTrackFromListItem(
     labels: normalizeGhIssueListLabels(raw.labels),
     body: (raw.body ?? null) as string | null,
     state: (raw.state ?? null) as string | null,
+    author: raw.restAuthor ?? null,
     now: opts?.now,
   });
 }
@@ -1062,7 +1087,7 @@ export const EXEC_TRACK_EXPLAIN: Record<ExecTrack, string> = {
   agendada:
     "Agendada — tem data específica pra ser resolvida, registrada no marcador `aguardando-ate: AAAA-MM-DD`. Não está bloqueada por nada: é trabalho fazível que volta sozinho ao fluxo normal na data, sem ninguém precisar remover label. Adiamento sem data (`not-this-week`, `next-month`, `on-hold`) não é Agendada.",
   bloqueada:
-    "Bloqueada — nenhuma sessão destrava sozinha: etapa do funil (`aarrr:*`) fora de `aarrr-whitelist.json`, conta de terceiro, credencial, plataforma plan-gated, deferimento vago sem data (`not-this-week`, `next-month`), ou dependência de outra issue ainda aberta (label `dependencia-aberta`, #7137 — aplicada/removida por script a partir do marcador `depends-on: #N`, desarma sozinha quando a dependência fecha). Marcador `aguardando-ate:` com data futura é Agendada, não Bloqueada — a menos que um bloqueio real coexista. Exceção (#5694): `external-blocker` + `credencial-escopo` (credencial já existe, só falta escopo) não é Bloqueada — vira Develop.",
+    "Bloqueada — nenhuma sessão destrava sozinha: autor da issue sem vínculo com o repo (até a label `autor-aceito`, #16365), etapa do funil (`aarrr:*`) fora de `aarrr-whitelist.json`, conta de terceiro, credencial, plataforma plan-gated, deferimento vago sem data (`not-this-week`, `next-month`), ou dependência de outra issue ainda aberta (label `dependencia-aberta`, #7137 — aplicada/removida por script a partir do marcador `depends-on: #N`, desarma sozinha quando a dependência fecha). Marcador `aguardando-ate:` com data futura é Agendada, não Bloqueada — a menos que um bloqueio real coexista. Exceção (#5694): `external-blocker` + `credencial-escopo` (credencial já existe, só falta escopo) não é Bloqueada — vira Develop.",
   epica:
     "Épica — issue `[ÉPICA]` guarda-chuva (label `epic-guarda-chuva`, #5968), nunca implementada direto: fecha só quando as issues-filhas mergearem. Vence sobre bloqueio/deferimento real (#6201) — uma épica com `kit-migration`/`beehiiv`/etc. coexistindo continua Épica, não Bloqueada, exceto se o editor já tirou a issue de circulação (`on-hold`/`wontfix`, que vence até Épica).",
   "fora-de-rodada":
@@ -1129,6 +1154,10 @@ export const EXEC_TRACK_MATCH_REASON: Record<ExecTrackMatch, { short: string; lo
   "state:closed": {
     short: "issue fechada",
     long: "A issue está fechada — nunca é candidata a rodada nenhuma. Se apareceu na Triagem, o snapshot está defasado.",
+  },
+  "author:sem-vinculo": {
+    short: "autor sem vínculo",
+    long: "Issue aberta por conta sem vínculo com o repo (ou sem o campo de associação): título e corpo são de terceiro e não viram trabalho autônomo (#16365). Destrava um colaborador lendo a issue e aplicando a label `autor-aceito`.",
   },
   "label:on-hold": {
     short: "tirada de circulação",

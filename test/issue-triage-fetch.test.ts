@@ -66,6 +66,13 @@ function setupFakeGh(ghResponse: {
     [
       "const fs = require('node:fs');",
       "const path = require('node:path');",
+      // #16365: leitura REST de autores (dono) das issues do fake do mesmo repo.
+      "if (process.argv[1] && path.basename(process.argv[1]) === 'api') {",
+      "  const other = process.argv.some((a) => a.startsWith('repos/') && !a.startsWith('repos/vjpixel/diaria-studio/'));",
+      "  const file = other ? process.env.GH_FAKE_FOREIGN_RESPONSE_FILE : process.env.GH_FAKE_RESPONSE_FILE;",
+      "  for (const i of JSON.parse(fs.readFileSync(file, 'utf8'))) console.log(JSON.stringify({ number: i.number, author_association: 'OWNER', user: { login: 'vjpixel', type: 'User' } }));",
+      "  process.exit(0);",
+      "}",
       "if (process.argv[1] && path.basename(process.argv[1]) === 'issue') {",
       // Grava os argumentos recebidos (#7018 item 3) pra o teste assertar
       // qual comando `gh` de fato recebeu — ex: se `--search` foi incluído

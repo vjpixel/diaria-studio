@@ -73,6 +73,7 @@
 import { readFileSync } from "node:fs";
 import { writePlanJsonAtomic } from "./plan-local-shadow.ts";
 import { classifyExecTrack, type ExecTrackInput } from "./issue-exec-track.ts";
+import type { ItemAuthor } from "./trusted-item-author.ts";
 import { normalizeIssues, type IssuesBearing } from "./plan-issues-normalize.ts";
 import { isForeignPlanEntry, planEntryKey, studioNumberOfPlanEntry } from "./plan-issue-ref.ts";
 import { DEFAULT_ISSUE_REPO } from "./issue-repos.ts";
@@ -275,6 +276,8 @@ export interface ConvergenceScanIssue {
   number: number;
   labels: string[];
   body?: string | null;
+  /** #16365 — ver `ExecTrackInput.author`. */
+  author?: ItemAuthor | null;
 }
 
 export interface PlanWithGoal {
@@ -486,7 +489,7 @@ export function findMissingConvergenceIssues(
   const missing: number[] = [];
   for (const issue of openIssues) {
     if (known.has(issue.number)) continue;
-    const input: ExecTrackInput = { labels: issue.labels, body: issue.body, now };
+    const input: ExecTrackInput = { labels: issue.labels, body: issue.body, author: issue.author, now };
     const track = classifyExecTrack(input);
     if (track === "overnight" || track === "develop") {
       missing.push(issue.number);
@@ -590,7 +593,7 @@ export function findMissingForeignConvergenceKeys(
     if (bugsOnly && !issue.labels.includes("bug")) continue;
     if (priorityFilter && !issue.labels.some((l) => priorityFilter.includes(l))) continue;
     if (issuesFilterKeys && !issuesFilterKeys.has(key)) continue;
-    const track = classifyExecTrack({ labels: issue.labels, body: issue.body, now });
+    const track = classifyExecTrack({ labels: issue.labels, body: issue.body, author: issue.author, now });
     if (track === "overnight" || track === "develop") missing.push(key);
   }
   return missing.sort(compareIssueKeys);
@@ -749,7 +752,7 @@ export function findRetrackedUnworkedIssues(
     if (!motivo) continue;
     const open = byNumber.get(n);
     if (!open) continue;
-    const trackAtual = classifyExecTrack({ labels: open.labels, body: open.body, now: opts.now });
+    const trackAtual = classifyExecTrack({ labels: open.labels, body: open.body, author: open.author, now: opts.now });
     // #11301 item 2: bloqueio inicial pode ter sido removido por outra sessão.
     // O estado atual basta para exigir re-triagem; não escreve roteamento.
     if (motivo === "bloqueio-externo" ? trackAtual === "bloqueada" : !RETRACK_HOLE_TRACKS.has(trackAtual)) continue;
@@ -790,7 +793,7 @@ export function findRetrackedUnworkedForeignIssues(
     if (!motivo) continue;
     const open = byKey.get(key);
     if (!open) continue; // outro repo, ou issue fechada
-    const trackAtual = classifyExecTrack({ labels: open.labels, body: open.body, now: opts.now });
+    const trackAtual = classifyExecTrack({ labels: open.labels, body: open.body, author: open.author, now: opts.now });
     // #11301 item 2: bloqueio inicial pode ter sido removido por outra sessão.
     // O estado atual basta para exigir re-triagem; não escreve roteamento.
     if (motivo === "bloqueio-externo" ? trackAtual === "bloqueada" : !RETRACK_HOLE_TRACKS.has(trackAtual)) continue;
