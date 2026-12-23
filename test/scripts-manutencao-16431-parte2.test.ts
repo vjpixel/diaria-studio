@@ -60,6 +60,17 @@ describe("applyReconciledPosts (reconciliadores sob lock)", () => {
     assert.equal(read()[0].status, "scheduled");
   });
 
+  it("arquivo que sumiu no meio não é recriado vazio", (t) => {
+    const warns: string[] = [];
+    t.mock.method(console, "warn", (m: string) => void warns.push(m));
+    const r = applyReconciledPosts(file(), [post("d1", "scheduled")], [post("d1", "published")]);
+    assert.equal(r.applied, 0);
+    assert.deepEqual(r.skipped, [post("d1", "published")]);
+    assert.equal(existsSync(file()), false);
+    assert.equal(existsSync(file() + ".lock"), false);
+    assert.match(warns.join("\n"), /sumiu durante a reconciliação/);
+  });
+
   it("os dois reconciliadores gravam por ele, nunca por writeFileSync", () => {
     for (const s of ["verify-social-worker-dispatch.ts", "verify-twitter-posts.ts"]) {
       const src = readFileSync(join(ROOT, "scripts", s), "utf8");
@@ -110,6 +121,13 @@ describe("regex da seta sem ambiguidade", () => {
     assert.equal(normalizeNumericArrows(s), s);
     const s2 = `1${"__".repeat(40)}x → [ver](u)`;
     assert.equal(stripCtaArrows(s2), s2.replace(" → ", ": "));
+    assert.ok(Date.now() - t0 < 2000);
+  });
+
+  it("`</b` repetido sem `>` não custa o quadrado", () => {
+    const t0 = Date.now();
+    const s = "1</b".repeat(100_000) + " → x";
+    assert.equal(normalizeNumericArrows(s), s);
     assert.ok(Date.now() - t0 < 2000);
   });
 

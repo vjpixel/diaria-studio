@@ -493,7 +493,7 @@ function preview(ed: string): number {
       return `<li><video src="${show(s.media, `${i.id}-${k + 1}.mp4`)}" poster="${still}" muted playsinline preload="metadata" aria-label="${alt}"></video></li>`;
     });
     writeJson(join(i.dir, PREVIEW_HASHES), hashes);
-    return`<section><h2>${i.destaque.toUpperCase()}: ${FORMAT_NAME[i.formato as NarrativeFormat]}</h2><p>${esc(spec.cenas[0].titulo)}</p><ol tabindex="0" aria-label="Carrossel do ${i.destaque.toUpperCase()}, ${slides.length} slides">${slides.join("")}</ol></section>`;
+    return `<section><h2>${i.destaque.toUpperCase()}: ${FORMAT_NAME[i.formato as NarrativeFormat]}</h2><p>${esc(spec.cenas[0].titulo)}</p><ol tabindex="0" aria-label="Carrossel do ${i.destaque.toUpperCase()}, ${slides.length} slides">${slides.join("")}</ol></section>`;
   }
   const html = readFileSync(join(ROOT, "scripts/carrossel/previa.html"), "utf8").replaceAll("{{edicao}}", basename(ed)).replace("{{secoes}}", () => sections.join("\n"));
   writeFileSync(join(out, "index.html"), html);
