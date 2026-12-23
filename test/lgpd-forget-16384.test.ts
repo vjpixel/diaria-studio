@@ -17,7 +17,7 @@
  */
 
 import { after, before, describe, it } from "node:test";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, renameSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
@@ -202,7 +202,10 @@ function install(sim: Sim): () => void {
     }
     if (url.host === "graph.facebook.com") {
       if (sim.metaFails) return json({ error: { code: 2, message: "fora do ar" } }, sim.metaFails);
-      return method === "GET" ? json({ data: [{ id: "111", subtype: "CUSTOM" }], paging: {} }) : json({ audience_id: "111" });
+      if (method === "GET") return json({ data: [{ id: "111", subtype: "CUSTOM" }], paging: {} });
+      // Retorno documentado: https://developers.facebook.com/docs/marketing-api/reference/custom-audience/users/
+      const { data } = JSON.parse(new URLSearchParams(String(init.body)).get("payload")!) as { data: string[] };
+      return json({ audience_id: "111", session_id: "1", num_received: data.length, num_invalid_entries: 0, invalid_entry_samples: {} });
     }
     if (url.host === "api.brevo.com") {
       const account = headers.get("api-key")!;
@@ -262,7 +265,7 @@ const ENV = {
   BEEHIIV_API_KEY: "beehiiv",
   CLOUDFLARE_ACCOUNT_ID: "conta",
   CLOUDFLARE_API_TOKEN: "token",
-  META_ADS_ACCESS_TOKEN: "token-meta",
+  FB_ACCESS_TOKEN_PERMANENTE: "token-meta",
 };
 
 const newSim = (): Sim => ({
@@ -458,9 +461,14 @@ describe("comando de exclusão", () => {
   it("Meta: sem token o relatório não termina completo (4); com erro da API sai 1 (#16533)", async () => {
     const dir = make();
     await call(dir, newSim(), [], EMAIL);
-    const semToken = await call(dir, newSim(), ["--execute"], `${EMAIL}\n${EMAIL}`, { ...ENV, META_ADS_ACCESS_TOKEN: undefined });
+    const semToken = await call(dir, newSim(), ["--execute"], `${EMAIL}\n${EMAIL}`, { ...ENV, FB_ACCESS_TOKEN_PERMANENTE: undefined });
     assert.equal(semToken.code, 4, semToken.out);
-    assert.match(semToken.out, /\[conferir\] meta-publicos.*PASSO MANUAL/);
+    assert.match(semToken.out, /\[conferir\] meta-publicos.*PASSO MANUAL.*endereço\(s\).*ANTES do --execute/);
+    // Sem token a limpeza local acontece mesmo assim (pedido concluível).
+    assert.match(semToken.out, /\[ok\] store-diaria/);
+    // Só com o token de leitura, a simulação já avisa.
+    const leitura = await call(make(), newSim(), [], EMAIL, { ...ENV, FB_ACCESS_TOKEN_PERMANENTE: undefined, META_ADS_ACCESS_TOKEN: "so-leitura" });
+    assert.match(leitura.out, /\[conferir\] meta-publicos.*sem token de escrita/);
     const outro = make();
     const sim = newSim();
     sim.metaFails = 500;
@@ -468,6 +476,19 @@ describe("comando de exclusão", () => {
     assert.equal(erro.code, 1, erro.out);
     assert.match(erro.out, /\[falhou\] meta-publicos/);
     assert.match(erro.out, /\[nao_verificado\] store-clarice/);
+  });
+
+  it("tira os hashes da pessoa do registro local das remoções da Meta, também na cópia de conflito (#16533)", async () => {
+    const dir = make();
+    const [mine, other] = [EMAIL, OUTRA].map((e) => createHash("sha256").update(e).digest("hex"));
+    mkdirSync(join(dir, "meta-publicos"), { recursive: true });
+    for (const f of ["removidos.json", "removidos.json.conflict1"]) writeFileSync(join(dir, "meta-publicos", f), JSON.stringify({ "111": [mine, other] }));
+    const { code, out } = await run(dir, newSim(), ["--execute"]);
+    assert.equal(code, 0, out);
+    for (const f of ["removidos.json", "removidos.json.conflict1"]) {
+      assert.deepEqual(JSON.parse(readFileSync(join(dir, "meta-publicos", f), "utf8")), { "111": [other] }, f);
+    }
+    assert.deepEqual(LGPD_STORES.find((s) => s.id === "meta-publicos")!.paths, ["meta-publicos"]);
   });
 
   it("votação do tema, arquivo de placar e log de voto saem do KV", async () => {

@@ -34,6 +34,12 @@ interface Sim {
   deleteError?: { status: number; code: number; subcode?: number; message: string };
   listError?: boolean;
   invalid?: number;
+  /** `num_received` devolvido: número fixo, ou `null` para resposta sem o campo. */
+  received?: number | null;
+  /** Segunda página da listagem. */
+  page2?: { id: string; subtype: string }[];
+  nextUrl?: string;
+  urls?: string[];
 }
 
 const newSim = (over: Partial<Sim> = {}): Sim => ({
@@ -48,12 +54,16 @@ function fakeFetch(sim: Sim): typeof fetch {
     const url = new URL(String(input));
     const method = init.method ?? "GET";
     sim.methods.push(method);
+    (sim.urls ??= []).push(url.toString());
+    assert.match(url.pathname, /^\/v25\.0\//, "versão vigente da Marketing API");
     assert.equal(url.host, "graph.facebook.com");
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
     if (method === "GET") {
       assert.match(url.pathname, /\/act_\d+\/customaudiences$/);
       if (sim.listError) return json({ error: { code: 1, message: "fora do ar" } }, 500);
-      return json({ data: sim.audiences, paging: {} });
+      if (url.searchParams.get("after")) return json({ data: sim.page2, paging: {} });
+      const next = sim.nextUrl ?? (sim.page2 ? `https://graph.facebook.com/v25.0/act_1/customaudiences?after=c1&access_token=tok-fake` : undefined);
+      return json({ data: sim.audiences, paging: next ? { next } : {} });
     }
     assert.equal(method, "DELETE");
     const id = /\/(\d+)\/users$/.exec(url.pathname)![1];
@@ -65,7 +75,8 @@ function fakeFetch(sim: Sim): typeof fetch {
       return json({ error: { code, error_subcode: subcode, message } }, status);
     }
     sim.deletes.push({ id, ...payload });
-    return json({ audience_id: id, num_received: payload.data.length, num_invalid_entries: sim.invalid ?? 0 });
+    const received = sim.received === undefined ? payload.data.length : sim.received;
+    return json({ audience_id: id, ...(received === null ? {} : { num_received: received }), num_invalid_entries: sim.invalid ?? 0 });
   }) as typeof fetch;
 }
 
@@ -101,6 +112,35 @@ describe("normalização e públicos de lista", () => {
     const step = SCHEDULED_TASKS.find((t) => t.name === "Diaria-Kit-Roster-Ingest")!.steps.at(-1)!;
     assert.equal(step.script, "scripts/meta-publicos-remove-cancelados.ts");
     assert.deepEqual(step.args, ["--write"]);
+  });
+});
+
+describe("paginação, versão descontinuada e ids ignorados", () => {
+  const list = (sim: Sim, ignoredIds: string[] = []) =>
+    resolveListAudiences({ accountId: "1", token: "tok-fake", configIds: [], ignoredIds, fetchImpl: fakeFetch(sim) });
+
+  it("lê a página seguinte, sem levar o token na URL", async () => {
+    const sim = newSim({ page2: [{ id: "555", subtype: "CUSTOM" }] });
+    assert.deepEqual((await list(sim)).ids, ["111", "555"]);
+    assert.ok(!sim.urls![1].includes("tok-fake"));
+  });
+
+  it("paging.next de outro host vira pendência, sem chamada", async () => {
+    const sim = newSim({ nextUrl: "https://example.com/x" });
+    assert.equal((await list(sim)).pending.length, 1);
+    assert.equal(sim.methods.length, 1);
+  });
+
+  it("id ignorado não é pendência nem recebe remoção; repetido nas duas listas lança", async () => {
+    const got = await list(newSim({ audiences: [{ id: "111", subtype: "CUSTOM" }, { id: "444", subtype: "MULTI_DATA" }] }), ["111", "444"]);
+    assert.deepEqual(got, { ids: [], pending: [] });
+    const dir = mkdtempSync(join(tmpdir(), "meta-cfg2-16533-"));
+    const path = join(dir, "c.json");
+    writeFileSync(path, JSON.stringify({ meta_ads: { publicos_ignorados: ["9"] } }));
+    assert.deepEqual(readMetaPublicosConfig(path).ignoredIds, ["9"]);
+    writeFileSync(path, JSON.stringify({ meta_ads: { publicos_lista: ["9"], publicos_ignorados: ["9"] } }));
+    assert.throws(() => readMetaPublicosConfig(path), /publicos_ignorados/);
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 
@@ -146,6 +186,18 @@ describe("passo do pedido de exclusão", () => {
     assert.match(terms.detail, /200\/1870090.*PASSO MANUAL/);
     const limit = await run(newSim({ deleteError: { status: 400, code: 80003, message: "too many" } }));
     assert.equal(limit.status, "falhou");
+  });
+
+  it("recebimento parcial falha; resposta sem num_received não é sucesso", async () => {
+    assert.equal((await run(newSim({ received: 0 }))).status, "falhou");
+    const semCampo = await run(newSim({ received: null }));
+    assert.equal(semCampo.status, "conferir");
+    assert.match(semCampo.detail, /sem confirmação/);
+  });
+
+  it("versão descontinuada (2635) é passo manual", async () => {
+    const result = await run(newSim({ deleteError: { status: 400, code: 2635, message: "deprecated" } }));
+    assert.equal(result.status, "conferir");
   });
 
   it("2xx com entrada inválida e falha ao listar não passam por sucesso", async () => {
@@ -213,6 +265,7 @@ describe("job de cancelados", () => {
       dbPath,
       statePath,
       config: { listIds: [], removeCancelled: true },
+      forgetGuard: { size: 0, isForgotten: () => false, tokenFor: () => "x" },
       listKit: async () => [{ email_address: SAIU, state }, { email_address: FICA, state: "active" }] as never,
       fetchImpl: fakeFetch(sim),
       ...over,
@@ -261,6 +314,23 @@ describe("job de cancelados", () => {
     assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")), { "111": [] });
     await run(sim, ["--write"]);
     assert.equal(sim.deletes.length, 1);
+  });
+
+  it("resposta sem num_received não é registrada como removida", async () => {
+    writeFileSync(statePath, "{}");
+    const { code, out } = await run(newSim({ received: null }), ["--write"]);
+    assert.equal(code, 1);
+    assert.match(out, /sem confirmação/);
+    assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")), { "111": [] });
+  });
+
+  it("quem pediu exclusão é removido da Meta e o hash não é gravado", async () => {
+    writeFileSync(statePath, JSON.stringify({ "111": [sha(SAIU)] }));
+    const sim = newSim();
+    const forgetGuard = { size: 1, isForgotten: (e: string) => e === SAIU, tokenFor: () => "x" };
+    assert.equal((await run(sim, ["--write"], "cancelled", { forgetGuard })).code, 0);
+    assert.deepEqual(sim.deletes.map((d) => d.data), [[sha(SAIU)]]);
+    assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")), { "111": [] });
   });
 
   it("Kit sem ninguém na base ou store ausente: não remove", async () => {

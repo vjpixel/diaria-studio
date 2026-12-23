@@ -236,7 +236,7 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
 
   // Em data/: a espera sobrevive a um reinício e vale em qualquer máquina (sem o caminho no id).
   const cancelReceipt = key ? receiptPath(join(dataDir, "lgpd"), "kitcancel", "", subject.keys, key) : undefined;
-  const ctx: RemoteCtx = { subject, execute, env, pollFetch: deps.pollFetch, cancelReceipt };
+  const ctx: RemoteCtx = { subject, execute, env, pollFetch: deps.pollFetch, cancelReceipt, dataDir };
   const badBeforeRemote = bad;
   const kit = await run("kit-diaria", () => runKit(ctx, "KIT_API_KEY"));
   await run("kit-cursos", () => runKit(ctx, "KIT_CURSOS_API_KEY"));

@@ -44,7 +44,7 @@ export const LGPD_STORES: readonly StoreSpec[] = [
   { id: "kv-poll", action: "apagar", data: "email", where: "KV e contador do É IA?", env: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "POLL_SECRET", "ADMIN_SECRET"], kv: ["POLL"], reason: "votos, placar, apelido e vínculos das três marcas" },
   { id: "kv-formulario", action: "apagar", data: "email", where: "KV do formulário de onboarding", env: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], kv: ["ONBOARDING_FORM"], reason: "respostas, histórico e rascunho" },
   { id: "kv-kit-events", action: "apagar", data: "email", where: "KV de webhooks do Kit", env: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], kv: ["KIT_EVENTS"], reason: "eventos trazem o e-mail no valor" },
-  { id: "meta-publicos", action: "apagar", data: "hash", where: "Meta, públicos de lista da conta de anúncios", env: ["FB_ACCESS_TOKEN_PERMANENTE", "META_ADS_ACCESS_TOKEN"], reason: "remove o hash do e-mail pela Marketing API; sem escrita, passo manual no relatório" },
+  { id: "meta-publicos", action: "apagar", data: "hash", where: "Meta, públicos de lista da conta de anúncios, e o registro local das remoções", paths: ["meta-publicos"], env: ["FB_ACCESS_TOKEN_PERMANENTE", "META_ADS_ACCESS_TOKEN"], reason: "remove o hash do e-mail pela Marketing API; sem escrita, passo manual no relatório" },
 
   // ── locais ─────────────────────────────────────────────────────────────
   { id: "store-clarice", action: "minimizar", data: "email", where: "data/clarice-subscribers/clarice-users.db", tables: ["clarice_users", "priority_optin", "forget_requests"], paths: ["clarice-subscribers/clarice-users.db"], reason: "fica a linha suprimida e o pedido no ledger da Clarice (com o e-mail), senão o rebuild reimporta" },

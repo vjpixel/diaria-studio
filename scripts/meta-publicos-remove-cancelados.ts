@@ -22,10 +22,12 @@
  * novo. A pessoa NÃO é recolocada na lista por este script.
  *
  * O registro (`data/meta-publicos/removidos.json`) guarda só, por público, o
- * SHA-256 de quem segue cancelado e já teve a remoção aceita.
+ * SHA-256 de quem segue cancelado e já teve a remoção confirmada. Quem pediu
+ * exclusão (registro de `lgpd-forget`) segue `cancelled` no Kit: a remoção é
+ * reenviada a cada rodada e o hash dele NUNCA é gravado.
  */
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
@@ -33,20 +35,22 @@ import { isMainModule } from "./lib/cli-args.ts";
 import { DEFAULT_DB_PATH, openDiariaSubscribersDb } from "./lib/diaria-subscribers-db.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { listAllKitSubscribers, type KitSubscriberSummary } from "./lib/kit-subscribers.ts";
-import { normalizeForgetEmail, redactEmails } from "./lib/lgpd-forget-ledger.ts";
+import { loadForgetGuard, normalizeForgetEmail, redactEmails, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts";
 import { META_ADS_AD_ACCOUNT_ID } from "./lib/meta-ads-ingest.ts";
 import {
+  META_REMOVED_STATE,
   META_TOKEN_ENVS,
   metaEmailHash,
   metaToken,
   readMetaPublicosConfig,
+  readRemovedState,
   removeFromAudience,
   resolveListAudiences,
   type MetaPublicosConfig,
 } from "./lib/meta-publicos.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const DEFAULT_STATE_PATH = resolve(ROOT, "data/meta-publicos/removidos.json");
+const DEFAULT_STATE_PATH = resolve(ROOT, "data", META_REMOVED_STATE);
 
 export interface StoreRow {
   subscriberId: number;
@@ -65,6 +69,8 @@ const KIT_LIVE = new Set(["active", "inactive"]);
 export interface Cancelados {
   /** Hashes de quem cancelou e não está na base. */
   cancelled: Set<string>;
+  /** Parte de `cancelled` que pediu exclusão: remover, mas não registrar. */
+  forgotten: Set<string>;
   /** Hashes de quem está na base. */
   live: Set<string>;
   /** Cancelou num lugar e segue assinando em outro (não é removido). */
@@ -75,6 +81,7 @@ export interface Cancelados {
 export function computeCancelados(
   rows: readonly StoreRow[],
   kit: readonly Pick<KitSubscriberSummary, "email_address" | "state">[],
+  isForgotten: (email: string) => boolean = () => false,
 ): Cancelados {
   const liveKeys = new Set(kit.filter((s) => KIT_LIVE.has(s.state)).map((s) => normalizeForgetEmail(s.email_address)));
   const exited = new Map<string, Set<string>>(); // chave -> endereços como vistos
@@ -104,24 +111,24 @@ export function computeCancelados(
   }
   for (const { emails, exit } of people.values()) if (exit) for (const e of emails) addExit(e);
 
-  const out: Cancelados = { cancelled: new Set(), live: new Set(), vetoed: 0 };
+  const out: Cancelados = { cancelled: new Set(), forgotten: new Set(), live: new Set(), vetoed: 0 };
   const hashes = (email: string) => [metaEmailHash(email), metaEmailHash(normalizeForgetEmail(email))];
   for (const [key, emails] of exited) {
     if (liveKeys.has(key)) {
       out.vetoed++;
       continue;
     }
-    for (const e of emails) for (const h of hashes(e)) out.cancelled.add(h);
+    const forgotten = [...emails].some(isForgotten);
+    for (const e of emails) {
+      for (const h of hashes(e)) {
+        out.cancelled.add(h);
+        if (forgotten) out.forgotten.add(h);
+      }
+    }
   }
   const liveEmails = [...kit.map((s) => s.email_address), ...[...people.values()].flatMap((p) => [...p.emails])];
   for (const e of liveEmails) if (liveKeys.has(normalizeForgetEmail(e))) for (const h of hashes(e)) out.live.add(h);
   return out;
-}
-
-/** Ausente = vazio. Ilegível LANÇA: melhor parar do que sobrescrever sem olhar. */
-function readState(path: string): Record<string, string[]> {
-  if (!existsSync(path)) return {};
-  return JSON.parse(readFileSync(path, "utf8")) as Record<string, string[]>;
 }
 
 function readRows(dbPath: string): StoreRow[] {
@@ -144,6 +151,7 @@ export interface RemoveCanceladosDeps {
   dbPath?: string;
   statePath?: string;
   config?: MetaPublicosConfig;
+  forgetGuard?: ForgetGuard;
   listKit?: (apiKey: string) => Promise<Pick<KitSubscriberSummary, "email_address" | "state">[]>;
   fetchImpl?: typeof fetch;
 }
@@ -176,7 +184,7 @@ export async function main(argv: string[] = process.argv.slice(2), deps: RemoveC
     return 1;
   }
   const statePath = deps.statePath ?? DEFAULT_STATE_PATH;
-  const state = readState(statePath);
+  const state = readRemovedState(statePath);
   const listKit = deps.listKit ?? ((apiKey: string) => listAllKitSubscribers({ apiKey }, { status: "all" }));
   const kit = await listKit(kitKey);
   // Sem a base ao vivo não há quem proteger: não remover ninguém.
@@ -184,8 +192,10 @@ export async function main(argv: string[] = process.argv.slice(2), deps: RemoveC
     log("o Kit não devolveu nenhum assinante na base; nada foi feito.");
     return 1;
   }
-  const { cancelled, live, vetoed } = computeCancelados(readRows(dbPath), kit);
-  const audiences = await resolveListAudiences({ accountId: META_ADS_AD_ACCOUNT_ID, token, configIds: config.listIds, fetchImpl: deps.fetchImpl });
+  // Registro ilegível ou sem a chave LANÇA: gravaria o hash de quem pediu exclusão.
+  const guard = deps.forgetGuard ?? loadForgetGuard();
+  const { cancelled, forgotten, live, vetoed } = computeCancelados(readRows(dbPath), kit, guard.isForgotten);
+  const audiences = await resolveListAudiences({ accountId: META_ADS_AD_ACCOUNT_ID, token, configIds: config.listIds, ignoredIds: config.ignoredIds, fetchImpl: deps.fetchImpl });
   log(`${cancelled.size} hash(es) de quem cancelou; ${vetoed} endereço(s) com cancelamento seguem na base e ficam; ${audiences.ids.length} público(s) de lista.`);
 
   const returned = new Set(Object.values(state).flat().filter((h) => live.has(h)));
@@ -201,8 +211,8 @@ export async function main(argv: string[] = process.argv.slice(2), deps: RemoveC
     writeFileAtomic(statePath, JSON.stringify(next));
   };
   for (const id of audiences.ids) {
-    // Só fica no registro quem segue cancelado (quem voltou ou foi excluído sai).
-    const done = (state[id] ?? []).filter((h) => cancelled.has(h));
+    // Sai do registro quem voltou a assinar (ou não aparece mais) e quem pediu exclusão.
+    const done = (state[id] ?? []).filter((h) => cancelled.has(h) && !forgotten.has(h));
     const skip = new Set(argv.includes("--reenviar") ? [] : done);
     const todo = [...cancelled].filter((h) => !skip.has(h));
     if (!write) {
@@ -211,9 +221,14 @@ export async function main(argv: string[] = process.argv.slice(2), deps: RemoveC
     }
     next[id] = done;
     try {
-      if (todo.length > 0) await removeFromAudience(id, todo, token, deps.fetchImpl);
-      next[id] = [...new Set([...done, ...todo])];
-      log(`público ${id}: pedido de remoção aceito para ${todo.length} hash(es).`);
+      const { unconfirmed } = todo.length > 0 ? await removeFromAudience(id, todo, token, deps.fetchImpl) : { unconfirmed: 0 };
+      if (unconfirmed > 0) {
+        bad++;
+        log(`PENDÊNCIA: público ${id}: resposta sem num_received, sem confirmação; nada registrado, repete na próxima rodada.`);
+      } else {
+        next[id] = [...new Set([...done, ...todo.filter((h) => !forgotten.has(h))])];
+        log(`público ${id}: pedido de remoção aceito para ${todo.length} hash(es).`);
+      }
     } catch (e) {
       bad++;
       log(`FALHA no público ${id}: ${redactEmails((e as Error).message)}`);

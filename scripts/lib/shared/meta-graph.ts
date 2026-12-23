@@ -35,6 +35,13 @@ export const META_GRAPH_VERSION = "v25.0";
 /** Versão da Graph API usada por CAPI, Ads insights e Lead Ads. */
 export const META_ADS_GRAPH_VERSION = "v21.0";
 
+/**
+ * Versão usada pelos públicos personalizados (#16533). Própria porque a
+ * `META_ADS_GRAPH_VERSION` já passou da data de expiração na Marketing API:
+ * https://developers.facebook.com/docs/graph-api/changelog/versions/
+ */
+export const META_AUDIENCES_GRAPH_VERSION = "v25.0";
+
 /** Host da Graph API, sem versão. */
 export const META_GRAPH_HOST = "https://graph.facebook.com";
 
