@@ -18,10 +18,10 @@ workers_dev = true
 
 [vars]
 # Versão da Graph API usada em GET /{leadgen_id} — não secret, atualizar
-# aqui quando a Meta depreciar a versão atual (política de ~2 anos por
-# versão). Default no código (graph.ts::DEFAULT_GRAPH_API_VERSION) é o mesmo
+# aqui junto com META_ADS_GRAPH_VERSION (scripts/lib/shared/meta-graph.ts),
+# que guarda a data de expiração e é vigiada (#16620). Default no código (graph.ts::DEFAULT_GRAPH_API_VERSION) é o mesmo
 # valor — esta var só existe pra permitir override sem novo deploy de código.
-META_GRAPH_API_VERSION = "v21.0"
+META_GRAPH_API_VERSION = "v27.0"
 
 # Nomes dos custom fields no Kit — mesma convenção gate-por-ausência de
 # workers/poll/src/subscribe.ts (campo só é mandado se a var estiver

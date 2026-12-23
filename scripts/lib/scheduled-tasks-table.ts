@@ -3732,7 +3732,8 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       "compara server_last_fired_time do dataset Meta contra now -- a Conversions API do #5504 e " +
       "fail-soft por design (token ausente = no-op silencioso), entao sem este alarme nada no projeto " +
       "enxerga a CAPI parada -- achado ao vivo 09/09/2026: META_CAPI_ACCESS_TOKEN nunca foi setado " +
-      "em nenhum dos 3 workers (poll/cursos/reativar), #7776",
+      "em nenhum dos 3 workers (poll/cursos/reativar), #7776; avisa tambem versao da Graph API da Meta " +
+      "a 60 dias de expirar (#16620)",
     steps: [{ key: "alarm", script: "scripts/meta-capi-staleness-alarm.ts" }],
     logPath: "aquisicao/.meta-capi-staleness-alarm.log",
     // Diaria 20:05 BRT -- hora inteira livre no registro (nenhuma outra
