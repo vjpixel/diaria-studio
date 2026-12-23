@@ -414,7 +414,7 @@ describe("#5005 — Diaria-Home-Meta-Check registrada, systemd-only", () => {
     assert.ok(t, "Diaria-Home-Meta-Check ausente de SCHEDULED_TASKS");
     assert.deepEqual(
       t!.steps.map((s) => s.script),
-      ["scripts/home-meta-check.ts"],
+      ["scripts/home-meta-check.ts", "scripts/check-published-event-dates.ts"],
     );
     // #5113: diária 09:35 (mudou de "a cada 6h"; 09:35 e não 09:30 porque
     // 09:30 colide com Diaria-Hub-Staleness-Check, #5123).
