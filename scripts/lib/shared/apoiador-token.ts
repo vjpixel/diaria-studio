@@ -48,7 +48,8 @@
  * separar. Cada pessoa tem DOIS tokens:
  *
  *   - **escrita** (`apoiador_token`, `?t=` do rodapé): abre a página inteira e
- *     grava preferência e voto. Só viaja no link do rodapé dos e-mails;
+ *     grava preferência e voto. Só viaja no link do rodapé dos e-mails e nos
+ *     botões de voto do e-mail da votação (#15950), que também gravam;
  *   - **conteúdo** (`apoiador_conteudo_token`): HMAC com outro domínio
  *     (`apoiador-conteudo:v1:`), abre o gate do arquivo e, na página, só LEITURA
  *     (bônus, sem formulário, sem voto, sem e-mail mascarado). Todo link de

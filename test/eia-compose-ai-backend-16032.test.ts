@@ -16,22 +16,22 @@ const CFG = {
 describe("effectiveImageBackend (#16032)", () => {
   it("gerador conhecido volta igual", () => {
     assert.equal(effectiveImageBackend("codex"), "codex");
-    assert.equal(effectiveImageBackend("gemini"), "gemini");
+    assert.equal(effectiveImageBackend("antigravity"), "antigravity");
   });
-  it("openai/desconhecido cai no gemini, como o dispatch real", () => {
-    assert.equal(effectiveImageBackend("openai"), "gemini");
+  it("REGRESSÃO #16277: gerador pago ou desconhecido cai no codex, nunca numa API paga", () => {
+    for (const g of ["gemini", "openai", "cloudflare", "dalle"]) assert.equal(effectiveImageBackend(g), "codex");
   });
 });
 
 describe("resolveAiImageProvenance (#16032)", () => {
   it("sem fallback: backend e modelo do gerador primário", () => {
-    assert.deepEqual(resolveAiImageProvenance(effectiveImageBackend("gemini"), CFG), {
-      ai_backend: "gemini",
-      ai_model: "gemini-nano-banana-2.1",
+    assert.deepEqual(resolveAiImageProvenance(effectiveImageBackend("codex"), CFG), {
+      ai_backend: "codex",
+      ai_model: "gpt-5.6-luna",
     });
   });
-  it("REGRESSÃO: Gemini configurado falhou e o Codex gerou → grava codex, não gemini", () => {
-    const configured = effectiveImageBackend("gemini");
+  it("REGRESSÃO: agy configurado falhou e o Codex gerou → grava codex, não antigravity", () => {
+    const configured = effectiveImageBackend("antigravity");
     const usedAfterFallback = "codex"; // main() sobrescreve usedBackend com o fb
     assert.notEqual(usedAfterFallback, configured);
     assert.deepEqual(resolveAiImageProvenance(usedAfterFallback, CFG), {

@@ -9,7 +9,7 @@ import {
   parseAntigravityResult, generateWithAntigravity,
   // @ts-expect-error — módulo JS sem declaração de tipos
 } from '../scripts/antigravity-image.js';
-import { resolveImageFallback, IMAGE_FALLBACK_SCRIPTS, usesGeminiModel } from '../scripts/lib/image-backends.ts';
+import { resolveImageFallback, IMAGE_FALLBACK_SCRIPTS } from '../scripts/lib/image-backends.ts';
 import { parsePlatformConfig } from '../scripts/lib/schemas/platform-config.ts';
 import { resolveImageScriptName } from '../scripts/eia-compose.ts';
 import { imageCreditCaption } from '../scripts/lib/shared/image-tool-name.ts';
@@ -126,14 +126,14 @@ describe('Antigravity #16011', () => {
     assert.equal(parsePlatformConfig({ image_generator: 'antigravity', antigravity: { model: 'gemini-4-neon-low', fallback: 'codex' } }).image_generator, 'antigravity');
     assert.equal(resolveImageScriptName('antigravity'), 'scripts/antigravity-image.js');
     assert.equal(IMAGE_FALLBACK_SCRIPTS.antigravity, 'antigravity-image.js');
-    for (const gen of ['codex', 'gemini']) {
+    for (const gen of ['codex']) {
       const cfg = { image_generator: gen, [gen]: { fallback: 'antigravity' } };
       parsePlatformConfig(cfg);
       assert.equal(resolveImageFallback(cfg), 'antigravity');
     }
     assert.equal(resolveImageFallback({ image_generator: 'antigravity', antigravity: { fallback: 'codex' } }), 'codex');
     assert.equal(resolveImageFallback({ image_generator: 'antigravity', antigravity: { fallback: 'antigravity' } }), undefined);
-    assert.equal(usesGeminiModel({ image_generator: 'antigravity', antigravity: { fallback: 'gemini' } }), true);
+    assert.equal(resolveImageFallback({ image_generator: 'antigravity', antigravity: { fallback: 'gemini' } }), undefined);
     assert.equal(imageCreditCaption('antigravity'), 'Criada com Gemini');
   });
 });

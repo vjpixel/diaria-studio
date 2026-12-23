@@ -17,7 +17,7 @@ import {
 import { extractContent } from "../scripts/lib/newsletter-parse.ts";
 import { renderDestaque, imageGeneratorCredit } from "../scripts/lib/newsletter-render-html.ts";
 import { captionForGenerator } from "../scripts/lib/mensal/monthly-render.ts";
-import { usesGeminiModel, CODEX_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt } from "../scripts/lib/image-backends.ts";
+import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt } from "../scripts/lib/image-backends.ts";
 import { editionFromOutDir } from "../scripts/image-generate.ts";
 // @ts-expect-error — módulo .js sem tipos
 import { runWithTreeKill, killProcessTree } from "../scripts/codex-image.js";
@@ -123,28 +123,12 @@ describe("#9095 crédito reflete o gerador efetivo", () => {
   });
 });
 
-describe("#9094 gemini.model validado também como fallback do Codex", () => {
-  it("usesGeminiModel", () => {
-    assert.equal(usesGeminiModel({}), true);
-    assert.equal(usesGeminiModel({ image_generator: "gemini" }), true);
-    assert.equal(usesGeminiModel({ image_generator: "codex", codex: { fallback: "gemini" } }), true);
-    assert.equal(usesGeminiModel({ image_generator: "codex" }), false);
-    assert.equal(usesGeminiModel({ image_generator: "codex", codex: { fallback: "cloudflare" } }), false);
-    assert.equal(usesGeminiModel({ image_generator: "cloudflare" }), false);
-  });
-
-  it("validate-gemini-config e a invariante gemini-model-valid usam o predicado", () => {
-    assert.match(src("scripts/validate-gemini-config.ts"), /if \(!usesGeminiModel\(cfg\)\)/);
-    assert.match(src("scripts/lib/invariant-checks/stage-0.ts"), /if \(!usesGeminiModel\(cfg\)\) return \[\]/);
-  });
-});
-
 describe("#9110 item 5 mapa único de fallback", () => {
   it("eia-compose e image-generate usam IMAGE_FALLBACK_SCRIPTS (sem mapa inline, #15090)", () => {
     assert.match(src("scripts/eia-compose.ts"), /IMAGE_FALLBACK_SCRIPTS\[fb\]/);
     assert.doesNotMatch(src("scripts/eia-compose.ts"), /\{ gemini: "scripts\/gemini-image\.js"/);
     assert.match(src("scripts/image-generate.ts"), /IMAGE_FALLBACK_SCRIPTS\[fbBackend\]/); // #16125
-    assert.equal(CODEX_FALLBACK_SCRIPTS.gemini, "gemini-image.js");
+    assert.deepEqual(Object.keys(IMAGE_FALLBACK_SCRIPTS).sort(), ["antigravity", "codex", "comfyui"]); // #16277
   });
 
   it("fallback comfyui/cloudflare precisa de prompt EN (#4620); gemini/openai não", () => {

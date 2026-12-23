@@ -20,7 +20,9 @@ O token sai do e-mail do Kit. O nível vem de `apoio:{sha256(email)}` no KV `ART
 
 ## Voto do tema do mês
 
-A seção aparece só para quem está no eleitorado da cédula aberta e some quando não há cédula, quando há resultado final ou quando o prazo passou. É a MESMA urna do link do e-mail (`voto_token` em `especial.diar.ia.br/votacao/...`): cédula `tema:ballot:{ciclo}`, voto `tema:vote:{ciclo}:{email}` e resultado `tema:result:{ciclo}` no KV `POLL`, lógica de `voto-tema-core.ts`. Votar na página e pelo e-mail grava a mesma chave, e o último clique vence. O eleitorado é o gravado na abertura (hash dos e-mails); quem não é eleitor nunca vê a seção. A contagem parcial aparece para quem pode votar. Falha de leitura do KV esconde a seção e mantém bônus e preferências; falha de escrita responde 503.
+A seção aparece só para quem está no eleitorado da cédula aberta e some quando não há cédula, quando há resultado final ou quando o prazo passou. É a MESMA urna do link antigo (`voto_token` em `especial.diar.ia.br/votacao/...`), hoje reserva do e-mail: cédula `tema:ballot:{ciclo}`, voto `tema:vote:{ciclo}:{email}` e resultado `tema:result:{ciclo}` no KV `POLL`, lógica de `voto-tema-core.ts`. Votar na página e pelo e-mail grava a mesma chave, e o último clique vence. O eleitorado é o gravado na abertura (hash dos e-mails); quem não é eleitor nunca vê a seção. A contagem parcial aparece para quem pode votar. Falha de leitura do KV esconde a seção e mantém bônus e preferências; falha de escrita responde 503.
+
+O botão de cada opção no e-mail da votação abre `/?t=...&ciclo=AAMM&opcao=N#voto`. O GET nunca grava: a página marca a opção e um script envia o formulário (o "1 clique" da #8371); sem JS, a pessoa confirma no botão. Por esse link só a cédula e o eleitorado decidem (sem o filtro de nível, como no link antigo). Todo clique que não vira voto ganha um aviso com o motivo: votação fechada, opção inexistente, falha de leitura ou link só de leitura. `GET /votar` (aba restaurada) volta à página sem votar.
 
 ## Meses da caneca
 
@@ -44,7 +46,7 @@ Link de conteúdo (Retrospectiva, Manual de Bolso, Hora Prática, e-mail de entr
 
 | Token | Campo no Kit | Entrada KV | Escopo |
 |---|---|---|---|
-| `apoiador_token` (`HMAC "apoiador:v1:"`) | `apoiador_token` | `apoiadortoken:{token}` | escrita: preferências e voto. Só no link do rodapé |
+| `apoiador_token` (`HMAC "apoiador:v1:"`) | `apoiador_token` | `apoiadortoken:{token}` | escrita: preferências e voto. Só no link do rodapé e nos botões de voto do e-mail da votação (#15950) |
 | `apoiador_conteudo_token` (`HMAC "apoiador-conteudo:v1:"`) | `apoiador_conteudo_token` | `apoiadorconteudo:{token}` (reversa, `POLL` e `ALLOWLIST`) e `apoiadorconteudo-de:{sha256(email)}` (direta, `POLL`) | leitura: abre o gate e a página sem formulário |
 | `apoio_token` legado | `apoio_token` | `apoiotoken:{token}` | leitura (link de entrega já enviado) |
 | `pref_token` legado | `pref_token` | `preftoken:{token}` | escrita (só sai no rodapé) |
@@ -53,17 +55,17 @@ Com token de leitura a página mostra nível e bônus com o arquivo, sem o e-mai
 
 **Janela de compatibilidade.** O gate de `retrospectiva.diar.ia.br` segue aceitando `apoiadortoken:` (o gate só lê, então não dá escrita a ninguém) para os links de conteúdo já enviados com o token de escrita; nenhum envio novo o emite. Esses links antigos abrem o arquivo, e quem os usar em `apoiador.diar.ia.br` continua com escrita: o risco só some quando eles deixarem de circular. Retirar a aceitação do `apoiadortoken:` no gate é o passo seguinte, junto da retirada dos tokens antigos (abaixo).
 
-## Rollout (nada disto foi executado no PR)
+## Rollout (concluído em 22/12/2026)
 
 1. Criar os custom fields `apoiador_token` e `apoiador_conteudo_token` no Kit (painel; o Kit descarta campo desconhecido).
 2. `npx tsx scripts/apoiador-tokens.ts` (dry-run) e depois `--push`.
 3. Deploy deste Worker: o `[[routes]]` com `custom_domain = true` cria o DNS de `apoiador.diar.ia.br` no primeiro `wrangler deploy`. O deploy roda no merge pelo Actions (`.github/workflows/deploy-apoiador.yml`, caller fino de `deploy-worker.yml`) e o DNS é criado nesse primeiro deploy. Nunca comentar a rota depois (derruba o domínio).
 4. Conferir uma página real com o token de uma pessoa de teste (e a do vínculo: Kit com um e-mail, apoia.se com outro).
-5. Só então definir `apoio_preferencias.pagina_apoiador: true` no `platform.config.json`. O rodapé compartilhado dos e-mails do apoio passa a apontar para `apoiador.diar.ia.br/?t={{ subscriber.apoiador_token }}`. Quem ainda não tem o campo novo recebe o link antigo com `pref_token`; sem nenhum dos campos, o bloco não aparece. Campo ausente ou `false` mantém o rodapé antigo. Esta ativação não foi feita.
+5. Só então definir `apoio_preferencias.pagina_apoiador: true` no `platform.config.json`. O rodapé compartilhado dos e-mails do apoio passa a apontar para `apoiador.diar.ia.br/?t={{ subscriber.apoiador_token }}`. Quem ainda não tem o campo novo recebe o link antigo com `pref_token`; sem nenhum dos campos, o bloco não aparece. Campo ausente ou `false` mantém o rodapé antigo. Ligado em 22/12/2026, com a aprovação do editor.
 
    O mesmo interruptor liga o token único nos links de ENTREGA do `publish-manual-de-bolso-kit.ts` (aviso do guia e convite da Hora Prática): o link vira um `<a>` por ramo, com a condicional `{% if subscriber.apoiador_conteudo_token != blank %}...{% else %}...{% endif %}` por fora (o `<a>` do ramo de conteúdo leva `{{ subscriber.apoiador_conteudo_token }}`, o do ramo `else` leva o `apoio_token` de reserva; nenhum `href` leva `{% %}`; nunca o `apoiador_token` de escrita, #16024), e o `--push` confere antes do rascunho que o campo `apoiador_conteudo_token` existe em `GET /v4/custom_fields` e que todo membro da tag tem um dos dois tokens. Com a opção ausente ou `false`, o link é o `apoio_token` de antes.
 6. Rodar `npx tsx scripts/apoiador-nucleo-desde.ts` (dry-run) e `--push` para a contagem de meses do Núcleo.
 
 ## Retirada dos tokens antigos (não feita)
 
-`apoio_token`, `pref_token` e `voto_token` seguem preenchidos e valendo. Quando os e-mails com link antigo deixarem de circular, retirar os três campos, os três scripts e as três famílias de chave. O `voto_token` é o último: a página já vota (acima), mas o e-mail de abertura da votação (`publish-voto-tema-kit.ts`) ainda leva os links de voto por opção com `voto_token`, e trocá-los pelo link da página é um passo à parte.
+`apoio_token`, `pref_token` e `voto_token` seguem preenchidos e valendo. Quando os e-mails com link antigo deixarem de circular, retirar os três campos, os três scripts e as três famílias de chave. O `voto_token` é o último: a página já vota (acima) e o e-mail de abertura da votação (`publish-voto-tema-kit.ts`) leva o link da página, e usa `voto_token` só como reserva para quem não tem `apoiador_token`.

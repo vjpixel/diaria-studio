@@ -13,7 +13,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 | Credencial | Onde mora | Expiração típica | Sinal típico de falha |
 |---|---|---|---|
 | `CLARICE_API_KEY` | env var (`.env` + shell + `claude_desktop_config.json`) | Sem expiração nativa | `mcp__clarice__correct_text` retorna 401/403 |
-| `GEMINI_API_KEY` | env var (`.env`) | Sem expiração nativa | `scripts/gemini-image.js` retorna 401/`PERMISSION_DENIED` (só quando o fallback do Codex dispara), tradução do É IA? falha |
+| `GEMINI_API_KEY` | env var (`.env`) | Sem expiração nativa | `scripts/gemini-image.js` (só manual) retorna 401/`PERMISSION_DENIED`, tradução do É IA? falha |
 | Login Codex (ChatGPT) | `~/.codex/auth.json` por máquina | Sessão pode expirar | preflight do Stage 0 (`codex login status`, #9093) marca `expired`; `codex-image.js` falha e o fallback assume |
 | Google OAuth (`refresh_token`) | `data/.credentials.json` | Raramente expira (revogação manual ou 6 meses sem uso) | `google-auth.ts` retorna `invalid_grant` |
 | Facebook Page token | `data/.fb-credentials.json` (`page_access_token`) | 60 dias se short-lived; nunca se long-lived com renew | `publish-facebook.ts` retorna 190 (`OAuthException`) |
@@ -49,7 +49,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 
 ### `GEMINI_API_KEY`
 
-- **Para que serve:** gerador padrão de imagens desde #15090 (`platform.config.json > image_generator = "gemini"`, com o Codex de fallback em `gemini.fallback`), tradução do É IA? e embeddings do topic-cluster. Sem ela, as imagens caem no Codex.
+- **Para que serve:** texto apenas (tradução do É IA? e embeddings do topic-cluster). Nenhuma imagem sai por ela na pipeline (#16277); `gemini-image.js` só roda à mão, com `--allow-paid-api`.
 - **Onde gerar:** [Google AI Studio → Get API key](https://aistudio.google.com/app/apikey).
 - **Onde atualizar:** `.env` local.
 - **Como testar:**

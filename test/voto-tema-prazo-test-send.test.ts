@@ -9,6 +9,7 @@
  * os membros de `diaria-test-email`, broadcast filtrado relido ANTES de
  * agendar. Tudo com mocks: nenhum Kit/KV real.
  */
+import type { ApoiadorToken } from "../scripts/lib/shared/apoiador-token.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -140,6 +141,18 @@ describe("e-mail da votação — 1 link por opção, escape e paleta (#11198)",
       assert.equal(html.match(re)?.length, 1);
     }
   });
+  it("página do apoiador ligada: um <a> por ramo, com o voto_token de reserva (#15950)", () => {
+    const novo = renderVotoTemaEmailHtml("2611", ballot, true);
+    for (const n of [1, 2]) {
+      assert.ok(novo.includes(
+        `href="https://apoiador.diar.ia.br/?t={{ subscriber.apoiador_token }}&amp;ciclo=2611&amp;opcao=${n}#voto"`,
+      ));
+      assert.ok(novo.includes(`/votacao/2611/${n}?t={{ subscriber.voto_token }}`));
+    }
+    assert.equal(novo.match(/{% if subscriber\.apoiador_token != blank %}<a [^>]*>[^<]*<\/a>{% else %}<a [^>]*>[^<]*<\/a>{% endif %}/g)?.length, 2);
+    for (const m of novo.matchAll(/href="([^"]*)"/g)) assert.doesNotMatch(m[1], /{%/);
+    assert.doesNotMatch(html, /apoiador\.diar\.ia\.br/);
+  });
   it("escapa título, descrição e proponente", () => {
     assert.doesNotMatch(html, /<b>&<\/b>|<script>/);
     assert.match(html, /A &lt;b&gt;&amp;&lt;\/b&gt;/);
@@ -163,6 +176,7 @@ describe("runTestSend — test-send da merge tag voto_token (#9261)", () => {
       findTagIdByName: async (name) => (name === KIT_TEST_SEND_TAG_NAME ? TAG_ID : null),
       fetchTagMembers: async () => [{ id: 5, email: "teste@example.com" }],
       computeToken: async () => "b".repeat(24),
+      computeApoiadorToken: async () => "c".repeat(32) as unknown as ApoiadorToken,
       putKv: async (k, v) => {
         calls.push("kv");
         kv.set(k, v);
@@ -199,6 +213,17 @@ describe("runTestSend — test-send da merge tag voto_token (#9261)", () => {
     assert.match(m.created!.content, /\?t=\{\{ subscriber\.voto_token \}\}/);
     assert.equal(m.scheduled, new Date(Date.parse("2026-10-01T12:00:00Z") + TEST_SEND_DELAY_MS).toISOString());
     assert.equal(r.broadcastId, 999);
+  });
+
+  it("página do apoiador ligada: o membro de teste recebe os dois tokens e o e-mail leva o link novo (#15950)", async () => {
+    const m = mkDeps();
+    const logs: string[] = [];
+    await runTestSend("2610", ballot, m.deps, (s) => logs.push(s), true);
+    assert.deepEqual(m.calls, ["kv", "kv", "kit-field", "create", "schedule"]);
+    assert.equal(m.kv.get(`apoiadortoken:${"c".repeat(32)}`), "teste@example.com");
+    assert.deepEqual(m.fields.get(5), { voto_token: "b".repeat(24), apoiador_token: "c".repeat(32) });
+    assert.match(m.created!.content, /apoiador\.diar\.ia\.br\/\?t=\{\{ subscriber\.apoiador_token \}\}/);
+    assert.match(logs.join("\n"), /Seu voto não foi registrado/);
   });
 
   it("filtro divergente na releitura → lança e NÃO agenda", async () => {
