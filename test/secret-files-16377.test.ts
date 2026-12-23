@@ -4,9 +4,9 @@
  * Credenciais fora de `data/` com compatibilidade, excluídas do sync, e
  * permissão preservada na regravação. Hermético: tudo em mkdtemp.
  */
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFileAtomic } from "../scripts/lib/atomic-write.ts";
@@ -75,6 +75,24 @@ describe("caminho das credenciais (#16377)", () => {
     delete process.env[SECRETS_DIR_OVERRIDE_ENV];
     const exists = (p: string) => p.includes(join(".config", "diaria"));
     assert.ok(resolveSecretFile(G, REPO, exists).includes(join(".config", "diaria")));
+  });
+
+  it("avisa uma vez quando o arquivo de data/ é mais novo que o novo", () => {
+    const warn = mock.method(console, "warn", () => {});
+    try {
+      writeFileSync(join(secrets, G), "{}");
+      writeFileSync(legacyPath(G), "{}");
+      utimesSync(legacyPath(G), new Date(1_000_000), new Date(1_000_000));
+      resolveSecretFile(G, root);
+      assert.equal(warn.mock.callCount(), 0, "antigo mais velho: silêncio");
+      const later = new Date(Date.now() + 60_000);
+      utimesSync(legacyPath(G), later, later);
+      assert.equal(resolveSecretFile(G, root), join(secrets, G));
+      resolveSecretFile(G, root);
+      assert.equal(warn.mock.callCount(), 1);
+    } finally {
+      warn.mock.restore();
+    }
   });
 
   it("credencial legada do Facebook é lida dos dois lugares", () => {

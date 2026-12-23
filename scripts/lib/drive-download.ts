@@ -72,7 +72,7 @@ export async function fetchDriveFileMeta(
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (res.status === 403 || res.status === 404) {
-    throw new Error(`arquivo ${fileId} inacessível pela conta OAuth do projeto (data/.credentials.json): HTTP ${res.status} — compartilhe o arquivo com essa conta ou corrija o id`);
+    throw new Error(`arquivo ${fileId} inacessível pela conta OAuth do projeto (~/.config/diaria/.credentials.json): HTTP ${res.status} — compartilhe o arquivo com essa conta ou corrija o id`);
   }
   if (!res.ok) throw new Error(`metadado do arquivo do Drive falhou (${res.status}): ${(await res.text()).slice(0, 300)}`);
   const meta = (await res.json()) as { id?: string; name?: string; size?: string; mimeType?: string };

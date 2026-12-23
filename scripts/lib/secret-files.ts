@@ -7,7 +7,9 @@
  * para nenhuma máquina quebrar no merge.
  *
  * Ordem: `~/.config/diaria/{nome}`, se existir; senão `data/{nome}`, se
- * existir; senão o caminho novo (onde criar e o que citar no erro).
+ * existir; senão o caminho novo (onde criar e o que citar no erro). Com os
+ * dois presentes e o de `data/` mais novo, avisa uma vez no stderr (edição no
+ * caminho antigo não tem efeito).
  *
  * O diretório novo só é consultado quando `root` é o próprio repo (ou com o
  * override `DIARIA_SECRETS_DIR`): um `root` de fixture nunca pode alcançar a
@@ -16,7 +18,7 @@
  * `.claude/hooks/notify-continuo-askuserquestion.mjs` duplica esta resolução
  * (hook self-contained); a paridade é travada por `test/secret-files-16377.test.ts`.
  */
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -37,6 +39,22 @@ function sameDir(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+const warnedStale = new Set<string>();
+
+function warnIfLegacyNewer(current: string, legacy: string): void {
+  if (warnedStale.has(legacy)) return;
+  try {
+    if (statSync(legacy).mtimeMs <= statSync(current).mtimeMs) return;
+  } catch {
+    return; // sem o antigo (caso normal) ou sem stat: nada a comparar
+  }
+  warnedStale.add(legacy);
+  console.warn(
+    `aviso: ${legacy} é mais novo que ${current}, mas só o segundo é lido (#16377). ` +
+      "Se a mudança recente é a que vale, copie o arquivo para o caminho novo.",
+  );
+}
+
 export function resolveSecretFile(
   name: string,
   root: string = REPO_ROOT,
@@ -45,6 +63,9 @@ export function resolveSecretFile(
   const legacy = resolve(root, "data", name);
   if (!process.env[SECRETS_DIR_OVERRIDE_ENV] && !sameDir(root, REPO_ROOT)) return legacy;
   const current = join(secretsDir(), name);
-  if (exists(current)) return current;
+  if (exists(current)) {
+    warnIfLegacyNewer(current, legacy);
+    return current;
+  }
   return exists(legacy) ? legacy : current;
 }

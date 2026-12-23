@@ -440,7 +440,7 @@ test(
       assert.equal(out.output.action, "error");
       if (out.output.action === "error") {
         assert.equal(out.output.phase, "folder");
-        assert.match(out.output.error, /inacessível pela conta OAuth do projeto \(data\/\.credentials\.json\)/);
+        assert.match(out.output.error, /inacessível pela conta OAuth do projeto \(~\/\.config\/diaria\/\.credentials\.json\)/);
       }
       // Nem chega a listar.
       assert.ok(!calls.some((c) => new URL(c).pathname.endsWith("/files")));

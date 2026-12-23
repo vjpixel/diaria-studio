@@ -15,8 +15,8 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 | `CLARICE_API_KEY` | env var (`.env` + shell + `claude_desktop_config.json`) | Sem expiração nativa | `mcp__clarice__correct_text` retorna 401/403 |
 | `GEMINI_API_KEY` | env var (`.env`) | Sem expiração nativa | `scripts/gemini-image.js` (só manual) retorna 401/`PERMISSION_DENIED`, tradução do É IA? falha |
 | Login Codex (ChatGPT) | `~/.codex/auth.json` por máquina | Sessão pode expirar | preflight do Stage 0 (`codex login status`, #9093) marca `expired`; `codex-image.js` falha e o fallback assume |
-| Google OAuth (`refresh_token`) | `data/.credentials.json` | Raramente expira (revogação manual ou 6 meses sem uso) | `google-auth.ts` retorna `invalid_grant` |
-| Facebook Page token | `data/.fb-credentials.json` (`page_access_token`) | 60 dias se short-lived; nunca se long-lived com renew | `publish-facebook.ts` retorna 190 (`OAuthException`) |
+| Google OAuth (`refresh_token`) | `~/.config/diaria/.credentials.json` | Raramente expira (revogação manual ou 6 meses sem uso) | `google-auth.ts` retorna `invalid_grant` |
+| Facebook Page token | `~/.config/diaria/.fb-credentials.json` (`page_access_token`) | 60 dias se short-lived; nunca se long-lived com renew | `publish-facebook.ts` retorna 190 (`OAuthException`) |
 | `INSTAGRAM_ACCESS_TOKEN` | Doppler + `.env` (Neo e 300) + secret do Worker `diaria-linkedin-cron` | Sem expiração (token de usuário do sistema) | Itens `channel="instagram"` vão pra DLQ no Worker; `publish-instagram.ts` retorna 190 (`OAuthException`) |
 | `CLOUDFLARE_API_TOKEN` | env var (`.env`) | Sem expiração nativa (até revogação) | `cloudflare-image.js` retorna 401 / `Authentication error` |
 | `CLOUDFLARE_WORKERS_TOKEN` | Doppler + `.env` + **secret do GitHub** (deploy dos Workers no CI) | Sem expiração nativa (até revogação) | `wrangler deploy` no CI falha com `Authentication error [code: 10000]` |
@@ -62,7 +62,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 - **Cadência sugerida:** a cada 90 dias ou se houver suspeita de vazamento.
 - **Fallback temporário:** nenhum ajuste de imagem é necessário: a geração de imagens não usa esta key (ver `docs/antigravity-image.md`).
 
-### Google OAuth (`data/.credentials.json`)
+### Google OAuth (`~/.config/diaria/.credentials.json`)
 
 - **Para que serve:** Drive sync (Stage 0/1/2/3/4 entre gates) + Gmail inbox drain (Stage 1).
 - **Onde gerar:**
@@ -71,9 +71,9 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
      ```bash
      npx tsx scripts/oauth-setup.ts
      ```
-     Abre browser → consent screen → grava `data/.credentials.json` com `access_token` + `refresh_token`.
-- **Onde atualizar:** o arquivo `data/.credentials.json` (gitignored).
-- **Access token fica fora do arquivo (#16190).** O arquivo é sincronizado entre máquinas e só guarda client e refresh token; o access token (1h) vive num cache local por máquina em `~/.cache/diaria/google-access-token.json` (0600; `XDG_CACHE_HOME` respeitado), ignorado se for de outro refresh token/client e apagado pelo `oauth-setup.ts`. Renovar o token não regrava mais o arquivo, então deixa de gerar cópias `.conflictN`. O `oauth-setup.ts` segue gravando `access_token`/`expiry_ms` no arquivo de propósito (código antigo em outra máquina ainda lê esses campos).
+     Abre browser → consent screen → grava `~/.config/diaria/.credentials.json` (0600) com `access_token` + `refresh_token`.
+- **Onde atualizar:** o arquivo `~/.config/diaria/.credentials.json` desta máquina (#16377: um token por máquina, fora de `data/`; rodar o setup em cada uma). `data/.credentials.json` só é lido enquanto o novo não existir; depois da cópia, editar ou apagar o de `data/` não tem efeito.
+- **Access token fica fora do arquivo (#16190).** O arquivo guarda client e refresh token; o access token (1h) vive num cache local por máquina em `~/.cache/diaria/google-access-token.json` (0600; `XDG_CACHE_HOME` respeitado), ignorado se for de outro refresh token/client e apagado pelo `oauth-setup.ts`. Renovar o token não regrava mais o arquivo. O `oauth-setup.ts` segue gravando `access_token`/`expiry_ms` no arquivo de propósito (código antigo em outra máquina ainda lê esses campos).
 - **Como testar:**
   ```bash
   npx tsx -e 'import("./scripts/google-auth.ts").then(m => m.getAccessToken()).then(t => console.log("ok", t.slice(0,12)))'
@@ -83,7 +83,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 - **Downtime esperado:** ~3-5 minutos (re-consent no browser).
 - **Cadência sugerida:** sem rotação ativa necessária; só após revogação ou suspeita de comprometimento.
 
-### Facebook Page token (`data/.fb-credentials.json`)
+### Facebook Page token (`~/.config/diaria/.fb-credentials.json`)
 
 - **Para que serve:** publicação Stage 6 dos posts no Facebook (Page) via Graph API.
 - **Onde gerar:**
@@ -97,11 +97,11 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
          fb_exchange_token={short_lived_user_token}
      ```
      Depois `GET /me/accounts` retorna o `access_token` da Page.
-- **Onde atualizar:** `data/.fb-credentials.json` (gitignored), no campo `page_access_token`. Manter `page_id` e `api_version` inalterados se ainda válidos.
+- **Onde atualizar:** `~/.config/diaria/.fb-credentials.json` (0600; `data/.fb-credentials.json` só é lido enquanto o novo não existir, #16377), no campo `page_access_token`. Manter `page_id` e `api_version` inalterados se ainda válidos.
 - **Como testar:**
   ```bash
   npx tsx scripts/verify-facebook-posts.ts \
-    --post-id $(jq -r '.page_id' data/.fb-credentials.json)_TESTE \
+    --post-id $(jq -r '.page_id' ~/.config/diaria/.fb-credentials.json)_TESTE \
     --check-access-only
   ```
   ou simplesmente rodar `npx tsx scripts/publish-facebook.ts --dry-run` se houver flag.
@@ -271,11 +271,11 @@ Calendário sugerido — colar no calendário do editor:
 
 ## Inventário de arquivos sensíveis
 
-Todos gitignored (verificar `.gitignore`):
+No repo, todos gitignored (verificar `.gitignore`); os dois de OAuth ficam fora dele (#16377):
 
 - `.env` — env vars locais (`.env.local` gitignored mas não mais lido, #4820 — migrar conteúdo pra `.env` se ainda existir localmente).
-- `data/.credentials.json` — Google OAuth.
-- `data/.fb-credentials.json` — Facebook Page token.
+- `~/.config/diaria/.credentials.json` — Google OAuth (legado: `data/.credentials.json`).
+- `~/.config/diaria/.fb-credentials.json` — Facebook Page token (legado: `data/.fb-credentials.json`).
 - `data/inbox.md` / `data/inbox-cursor.json` — pode conter PII (#102).
 - `data/run-log.jsonl` — pode citar URLs/headers em traces de erro.
 

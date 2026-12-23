@@ -109,11 +109,6 @@ export const MACHINE_LOCAL_ENV_KEYS: readonly string[] = [
   "DIARIA_VIDEO_CACHE_DIR",
 ];
 
-/**
- * Lançado quando o `.env` local tem chave(s) ausentes no snapshot do
- * Doppler e `force` não foi passado. `keys` traz só os NOMES das variáveis
- * — nunca os valores (podem ser segredos).
- */
 /** #16377: `.env` e backup só para o dono. O `rm` antes garante que um temp
  * órfão de outra execução não empreste a permissão dele ao novo conteúdo. */
 function writeSecretFile(path: string, content: string): void {
@@ -121,6 +116,11 @@ function writeSecretFile(path: string, content: string): void {
   writeFileSync(path, content, { encoding: "utf8", mode: 0o600 });
 }
 
+/**
+ * Lançado quando o `.env` local tem chave(s) ausentes no snapshot do
+ * Doppler e `force` não foi passado. `keys` traz só os NOMES das variáveis
+ * — nunca os valores (podem ser segredos).
+ */
 export class LocalOnlyEnvKeysError extends Error {
   constructor(public readonly keys: readonly string[]) {
     super(

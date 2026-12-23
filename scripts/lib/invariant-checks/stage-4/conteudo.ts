@@ -485,7 +485,7 @@ export function checkCaptureFailedSubmissionCount(editionDir: string): Invariant
       message:
         `Captura de newsletters (Stage 0 passo 0b-bis) falhou: ${details.capture_error ?? "motivo desconhecido"}. ` +
         `A contagem de submissões da coverage line não é confiável (pode estar subcontada). ` +
-        `Reautenticar (ver data/.credentials.json / scripts/oauth-setup.ts) e re-rodar 0b-bis → ` +
+        `Reautenticar (ver ~/.config/diaria/.credentials.json / scripts/oauth-setup.ts) e re-rodar 0b-bis → ` +
         `inject-inbox-urls (Stage 1) → sync-coverage-line (Stage 2) antes de publicar.`,
       source_issue: "#2878",
       severity: "error",
