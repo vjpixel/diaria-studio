@@ -5,9 +5,8 @@
  * com teste A/B (`_internal/ab-test.json`) as campanhas `-VA`/`-VB` enviam os
  * HTMLs dos braços. Aqui o bloco do box novo, lido do preview recém-renderizado,
  * entra no lugar do bloco antigo de cada braço. Braço que não pôde ser trocado
- * vira `ATENCAO`, e o braço que ficou com o box antigo segue avisado nos envios
- * seguintes até o arquivo mudar (a troca do HTML principal não se repete). Nunca
- * lança.
+ * vira `ATENCAO` e segue avisado nos envios seguintes até o arquivo mudar (a
+ * troca do HTML principal não se repete). Nunca lança.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
@@ -19,7 +18,7 @@ import { boxHasLink } from "./monthly-segundo-box.ts";
 
 export type BoxSlot = "produto" | "segundo";
 
-/** Registro em `data/monthly/{ciclo}/_internal/` dos braços que ficaram com o box antigo. */
+/** Registro em `data/monthly/{ciclo}/_internal/` dos braços que não receberam o box novo. */
 export const ARM_PENDING_FILE = "box-ab-pendente.json";
 
 interface PendingArm {
@@ -86,7 +85,8 @@ export function syncBoxToAbArms(o: SyncBoxArmsInput): string | null {
       const old = o.oldLink ? blocks.filter((b) => carries(b.html, o.oldLink!)) : [];
       if (!fresh || old.length === 0) {
         const hasOld = !!o.oldLink && carries(html, o.oldLink);
-        if (hasOld) stale.push({ arm, path, sha: sha(html) });
+        // Sem localizar o box, não há como saber que o braço está em dia: fica pendente.
+        stale.push({ arm, path, sha: sha(html) });
         const reason = !fresh
           ? "o box novo não foi localizado no preview principal"
           : hasOld
@@ -122,7 +122,7 @@ export function syncBoxToAbArms(o: SyncBoxArmsInput): string | null {
   }
 }
 
-/** Aviso repetido enquanto um braço que ficou com o box antigo não muda. */
+/** Aviso repetido enquanto um braço que não recebeu o box novo não muda. */
 export function pendingBoxArmsWarning(monthlyDir: string, slot: BoxSlot): string | null {
   try {
     const list = readPending(join(monthlyDir, "_internal", ARM_PENDING_FILE))[slot] ?? [];
@@ -130,7 +130,7 @@ export function pendingBoxArmsWarning(monthlyDir: string, slot: BoxSlot): string
     const same = list.filter((p) => existsSync(p.path) && sha(readFileSync(p.path, "utf8")) === p.sha);
     if (!same.length) return null;
     const names = same.map((p) => `braço ${p.arm.toUpperCase()} (${basename(p.path)})`).join(", ");
-    return `ATENCAO: ${slotName[slot]} nos braços do teste A/B: ${names} segue com o box antigo; trocar à mão antes do envio.`;
+    return `ATENCAO: ${slotName[slot]} nos braços do teste A/B: ${names} não recebeu o box novo e pode sair com o antigo; conferir à mão antes do envio.`;
   } catch (e) {
     return `ATENCAO: ${slotName[slot]}: pendência dos braços do teste A/B ilegível (${(e as Error).message}); conferir os braços à mão.`;
   }

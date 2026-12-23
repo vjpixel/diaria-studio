@@ -98,8 +98,23 @@ describe("#16336 troca de box com teste A/B", () => {
 
     const again = s.produto();
     assert.equal(again.status, "failed");
-    assert.match(again.message ?? "", /ATENCAO.*braço B \(b\.html\) segue com o box antigo/);
+    assert.match(again.message ?? "", /ATENCAO.*braço B \(b\.html\) não recebeu o box novo/);
 
+    writeFileSync(s.armB, "<p>corrigido</p>");
+    assert.deepEqual(s.produto(), { status: "fresh", message: null });
+  });
+
+  it("box que saiu não localizado no braço: o aviso se repete até o arquivo mudar", () => {
+    const s = setup();
+    s.insertProduto();
+    s.startAb(undefined, "<p>braço sem o box</p>");
+    assert.match(s.produto().message ?? "", /braço B \(b\.html\) NAO recebeu.*não foi localizado/);
+    for (let i = 0; i < 2; i++) {
+      const again = s.produto();
+      assert.equal(again.status, "failed");
+      assert.match(again.message ?? "", /ATENCAO.*braço B \(b\.html\) não recebeu o box novo/);
+      assert.doesNotMatch(again.message ?? "", /braço A/);
+    }
     writeFileSync(s.armB, "<p>corrigido</p>");
     assert.deepEqual(s.produto(), { status: "fresh", message: null });
   });
