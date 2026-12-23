@@ -87,7 +87,7 @@ destino `fechar-redundante`, `fechar-para-issue` (só `kind: escalada`: draft
 com `bloqueio-execucao` sem escalada nunca fecha pela idade) e
 `fechar-reabrir-issue` (só com a tentativa de fixer há mais de 6h)
 (comentário na PR e na issue de origem, branch preservada, `gh pr reopen`
-desfaz). Destino `fixer` = `dev-fixer` na branch existente (rebase + CI;
+desfaz). Destino `fixer` = `dev-fixer` na branch existente (merge da base + CI;
 draft verde vira ready) e `npx tsx scripts/mark-continuo-ci-fix-attempted.ts --pr {N}`;
 destino `briefing` segue com o editor, inclusive PR retida (#10278) ou
 reivindicada por sessão viva. `failures[]` não vazio (exit 1) = reportar.

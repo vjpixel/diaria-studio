@@ -24,9 +24,11 @@ const PREFIX =
   "Pedido de permissão negado: rodada overnight em fase autônoma, ninguém vai aprovar (#16639). ";
 const SEM_ALTERNATIVA =
   "Não reformule o comando para contornar. Sem alternativa: subagente devolve a unidade com o motivo; " +
-  "o coordenador comenta na issue, marca a unidade como pulada e segue com o resto. " +
-  "Se a rodada já acabou e o editor está nesta sessão, encerre o marker: " +
-  "`npx tsx scripts/overnight-session-marker.ts --end`.";
+  "o coordenador comenta na issue, marca a unidade como pulada e segue com o resto.";
+// Só o coordenador recebe: um subagente leria isto como forma de desarmar os guards.
+const ENCERRAR_MARKER =
+  " Se a rodada já acabou e o editor está nesta sessão, encerre o marker: " +
+  "`npx tsx scripts/overnight-session-marker.ts --end` (nunca com a rodada em curso).";
 
 /** Alternativa conhecida para a chamada negada, ou `null`. */
 export function alternativeFor(toolName, toolInput) {
@@ -51,9 +53,9 @@ export function alternativeFor(toolName, toolInput) {
   return null;
 }
 
-export function buildDenyMessage(toolName, toolInput) {
+export function buildDenyMessage(toolName, toolInput, agentId) {
   const alternative = alternativeFor(toolName, toolInput);
-  return PREFIX + (alternative ? `${alternative} ` : "") + SEM_ALTERNATIVA;
+  return PREFIX + (alternative ? `${alternative} ` : "") + SEM_ALTERNATIVA + (agentId ? "" : ENCERRAR_MARKER);
 }
 
 /** Saída do hook para o payload, ou `null` (comportamento atual). */
@@ -62,7 +64,10 @@ export function decide(payload, options) {
   return {
     hookSpecificOutput: {
       hookEventName: "PermissionRequest",
-      decision: { behavior: "deny", message: buildDenyMessage(payload.tool_name, payload.tool_input) },
+      decision: {
+        behavior: "deny",
+        message: buildDenyMessage(payload.tool_name, payload.tool_input, payload.agent_id),
+      },
     },
   };
 }

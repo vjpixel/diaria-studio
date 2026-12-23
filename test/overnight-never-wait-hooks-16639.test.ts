@@ -119,7 +119,13 @@ describe("idade do marker (#16639)", () => {
 
   it("a negativa diz como encerrar o marker de rodada acabada", () => {
     const out = decidePermission(forcePush, { repoRoot: tempRepo(marker()), now: NOW });
-    assert.match(out!.hookSpecificOutput.decision.message, /overnight-session-marker\.ts --end/);
+    assert.match(out!.hookSpecificOutput.decision.message, /--end` \(nunca com a rodada em curso\)/);
+  });
+
+  it("subagente (agent_id) não recebe a instrução de encerrar o marker", () => {
+    const out = decidePermission({ ...forcePush, agent_id: "a1" }, { repoRoot: tempRepo(marker()), now: NOW });
+    assert.equal(out!.hookSpecificOutput.decision.behavior, "deny");
+    assert.doesNotMatch(out!.hookSpecificOutput.decision.message, /--end|overnight-session-marker/);
   });
 });
 

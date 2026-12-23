@@ -1104,6 +1104,16 @@ describe("isOvernightRoundActive (#3322)", () => {
       assert.equal(isOvernightRoundActive(root, "host-a", NOW, "sess-A"), false);
     });
 
+    it("marker da própria sessão com 27h segue ativo (#16639)", () => {
+      const root = freshRoot();
+      writeNamed(root, ".active-session-host-a.sess-A.json", {
+        started_at: new Date(NOW - 27 * ONE_HOUR_MS).toISOString(),
+        session_id: "sess-A",
+      });
+      assert.equal(isOvernightRoundActive(root, "host-a", NOW, "sess-A"), true);
+      assert.equal(isOvernightRoundActive(root, "host-a", NOW, "sess-develop"), false);
+    });
+
     it("marker por-sessão stale não conta; um corrompido não derruba os demais", () => {
       const root = freshRoot();
       writeNamed(root, ".active-session-host-a.sess-A.json", {
