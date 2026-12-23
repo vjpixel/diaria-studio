@@ -113,7 +113,7 @@ export interface TrainRunner {
   warn(message: string): void;
 }
 
-/** Runner real — `spawnSync`, timeout de 60s por chamada individual (não é
+/** Runner real — `spawnSync`, 300s para worktree add e 60s nas demais chamadas (não é
  * o timeout do POLLING de CI, que é orquestrado por `pollTrainCi` chamando
  * este `exec` várias vezes). */
 export function createRealTrainRunner(
@@ -127,7 +127,7 @@ export function createRealTrainRunner(
       const directTsx = platform === "win32" && cmd === "npx" && args[0] === "tsx";
       const executable = directTsx ? process.execPath : cmd;
       const spawnArgs = directTsx ? ["--import", "tsx", ...args.slice(1)] : args;
-      const r = spawn(executable, spawnArgs, { cwd: cwd ?? defaultCwd, encoding: "utf8", timeout: 60_000, maxBuffer: 20 * 1024 * 1024 });
+      const r = spawn(executable, spawnArgs, { cwd: cwd ?? defaultCwd, encoding: "utf8", timeout: cmd === "git" && args[0] === "worktree" && args[1] === "add" ? 300_000 : 60_000, maxBuffer: 20 * 1024 * 1024 });
       if (r.error) return { ok: false, stdout: "", stderr: (r.error as NodeJS.ErrnoException).code === "ENOENT"
         ? `executável não encontrado: ${executable} (cwd: ${cwd ?? defaultCwd}): ${r.error.message}`
         : r.error.message };
@@ -461,6 +461,8 @@ export interface IntegrationBranchResult {
   worktreePath: string;
   /** Presente só quando ok=false — o PR cujo merge conflitou. */
   conflictOnPr?: number;
+  /** Falha operacional, sem evidência de incompatibilidade entre PRs (#16486). */
+  infrastructureFailure?: boolean;
   error?: string;
   /** #15729: SHA (`FETCH_HEAD`) que a integração levou de cada PR do lote. É a
    * única prova de qual commit entrou no PR-trem: a limpeza da branch da
@@ -490,7 +492,7 @@ export function buildIntegrationBranch(
 
   const fetchBase = runner.exec("git", ["fetch", "origin", opts.baseBranch], opts.mainCwd);
   if (!fetchBase.ok) {
-    return { ok: false, branchName: opts.branchName, worktreePath, error: `git fetch base falhou: ${fetchBase.stderr}` };
+    return { ok: false, branchName: opts.branchName, worktreePath, infrastructureFailure: true, error: `git fetch base falhou: ${fetchBase.stderr}` };
   }
 
   const addWorktree = runner.exec(
@@ -499,7 +501,7 @@ export function buildIntegrationBranch(
     opts.mainCwd,
   );
   if (!addWorktree.ok) {
-    return { ok: false, branchName: opts.branchName, worktreePath, error: `git worktree add falhou: ${addWorktree.stderr}` };
+    return { ok: false, branchName: opts.branchName, worktreePath, infrastructureFailure: true, error: `git worktree add falhou: ${addWorktree.stderr}` };
   }
 
   const integratedShas: Record<number, string> = {};
@@ -510,7 +512,7 @@ export function buildIntegrationBranch(
     }
     const fetchPr = runner.exec("git", ["fetch", "origin", info.headRefName], worktreePath);
     if (!fetchPr.ok) {
-      return { ok: false, branchName: opts.branchName, worktreePath, conflictOnPr: pr, error: `git fetch da branch do PR #${pr} falhou: ${fetchPr.stderr}` };
+      return { ok: false, branchName: opts.branchName, worktreePath, infrastructureFailure: true, error: `git fetch da branch do PR #${pr} falhou: ${fetchPr.stderr}` };
     }
     // #15729: o SHA exato que este merge vai integrar. Ilegível = sem registro,
     // e sem registro a branch da unidade nunca é apagada.
@@ -534,13 +536,14 @@ export function buildIntegrationBranch(
         branchName: opts.branchName,
         worktreePath,
         conflictOnPr: pr,
-        error: `merge do PR #${pr} conflitou: ${merge.stderr}`,
+        infrastructureFailure: !/CONFLICT|conflito/i.test(merge.stdout + merge.stderr),
+        error: `merge do PR #${pr} falhou: ${merge.stderr || merge.stdout}`,
       };
     }
   }
 
   const push = runner.exec("git", ["push", "-u", "origin", opts.branchName], worktreePath);
-  if (!push.ok) return { ok: false, branchName: opts.branchName, worktreePath, error: `git push falhou: ${push.stderr}` };
+  if (!push.ok) return { ok: false, branchName: opts.branchName, worktreePath, infrastructureFailure: true, error: `git push falhou: ${push.stderr}` };
 
   return { ok: true, branchName: opts.branchName, worktreePath, integratedShas };
 }
@@ -988,7 +991,12 @@ export interface CleanupResult {
  * mas nunca fatal pro run.
  */
 export function cleanupIntegrationBranch(runner: TrainRunner, branchName: string, worktreePath: string, mainCwd: string): CleanupResult {
-  const removeWorktree = runner.exec("git", ["worktree", "remove", "--force", worktreePath], mainCwd);
+  let removeWorktree = runner.exec("git", ["worktree", "remove", "--force", worktreePath], mainCwd);
+  // Só o diretório descartável criado por este trem: Git exige força dupla
+  // quando um checkout interrompido deixou o lock "initializing" (#16486).
+  if (!removeWorktree.ok && /initializing/.test(removeWorktree.stderr)) {
+    removeWorktree = runner.exec("git", ["worktree", "remove", "--force", "--force", worktreePath], mainCwd);
+  }
   if (!removeWorktree.ok) {
     runner.warn(`git worktree remove --force falhou pra ${worktreePath} — diretório temp pode ficar órfão: ${removeWorktree.stderr}`);
   }
@@ -1160,6 +1168,9 @@ export interface RunMergeTrainOptions {
 export interface TrainBatchOutcome {
   batch: TrainBatch;
   /**
+   * `"indeterminate"` (#16486): também cobre falha de infraestrutura que
+   * persistiu após 3 tentativas do mesmo lote, sem bissecção.
+   *
    * `"indeterminate"` (#7064): o 1º veredito do CI do lote foi `fail`, mas a
    * reconfirmação (2ª execução, mesmo PR-trem/sha) discordou — a assinatura
    * da corrida do #7060 (merge ref ainda não recalculado), não prova de
@@ -1343,17 +1354,18 @@ const MAX_BASE_MOVED_RETRIES = 2;
  * atual); as 2 concordando em vermelho, ou timeout → descarta o PR-trem e
  * o worktree, bissecta, e os dois sub-lotes voltam pra fila (nunca
  * reprocessa o MESMO lote sem bissectar — anti-livelock, cada bissecção
- * estritamente reduz o tamanho até o piso de 1; a única exceção é o retry
- * de lock acima, que é um laço interno bounded, não uma re-entrada na
+ * estritamente reduz o tamanho até o piso de 1; retries de infraestrutura,
+ * base e lock são bounded. O retry de lock é um laço interno, não uma re-entrada na
  * fila); as 2 execuções DISCORDANDO vira `"indeterminate"` — terminal,
  * também sem reentrar na fila, mas sem bissectar (ver docstring de
  * `TrainBatchOutcome.status`).
  *
  * Falha de INTEGRAÇÃO (conflito de merge entre branches — diferente de
  * colisão de arquivo, que `composeTrainBatches` já garante que nunca
- * acontece dentro de um lote; isto é conteúdo semanticamente incompatível,
- * ou falha de rede no fetch/push) também bissecta em vez de abortar o
+ * acontece dentro de um lote; isto é conteúdo semanticamente incompatível) também bissecta em vez de abortar o
  * lote inteiro — o sub-lote menor pode não ter o mesmo problema.
+ * Infraestrutura repete o mesmo lote até 2 vezes; persistindo, termina
+ * indeterminate sem atribuir a falha aos PRs (#16486).
  */
 export async function runMergeTrain(
   runner: TrainRunner,
@@ -1385,6 +1397,7 @@ export async function runMergeTrain(
   // CI do PR-trem e o merge (bounded por MAX_BASE_MOVED_RETRIES).
   const staleSoloPrs = new Set<number>();
   const baseMovedRetries = new Map<string, number>();
+  const infrastructureRetries = new Map<string, number>();
 
   /** Lote que não pode seguir: bissecta (>=2) ou, no piso, vira `solo-failed`
    * terminal — `bisectBatch` lança em lote de 1, e um PR sozinho que falha
@@ -1462,6 +1475,19 @@ export async function runMergeTrain(
       // mas ainda assim é um diretório temp e uma branch local que não
       // devem sobreviver além deste lote.
       cleanupIntegrationBranch(runner, integ.branchName, integ.worktreePath, mainCwd);
+      if (integ.infrastructureFailure) {
+        const key = batch.prs.join(",");
+        const attempts = infrastructureRetries.get(key) ?? 0;
+        if (attempts < 2) {
+          infrastructureRetries.set(key, attempts + 1);
+          runner.warn(`infraestrutura falhou (${integ.error}) — repetindo o mesmo lote (${attempts + 1}/2)`);
+          await runner.sleep(5_000);
+          queue.unshift(batch);
+        } else {
+          outcomes.push({ batch, status: "indeterminate", detail: `infraestrutura falhou após 3 tentativas (${integ.error}); sem bissecção`, ciRuns: 0 });
+        }
+        continue;
+      }
       failOrBisect(batch, `integração falhou (${integ.error})`, 0);
       continue;
     }
