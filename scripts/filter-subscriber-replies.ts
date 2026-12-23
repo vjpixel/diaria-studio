@@ -89,6 +89,9 @@
  * `--earlier-capture <captured-replies.json>` (#16461): marca
  * `seenWithoutRecord` (e avisa no stderr) a resposta que já estava na captura
  * anterior e não foi excluída — o rascunho pode ter sido criado sem o registro.
+ * A já respondida só é marcada se a captura anterior a trazia com
+ * `alreadyRepliedByEditor: false` (conversas respondidas nunca vão ao ledger;
+ * sem isso o aviso nomearia todas as dos 14 dias).
  * `--record-processed <ledger.json>` (#9807, substitui o `--accumulate-into` do
  * #9792): modo SEPARADO, rodado DEPOIS do passo 4 de §0-replies (draft +
  * sorteio) — une as threads de `--in` ao ledger indicado (sem duplicar), pra
@@ -1136,9 +1139,15 @@ export function filterSubscriberReplies(
     return k !== null && seenKeys.has(k);
   };
   const alreadyProcessedCount = threads.filter(isAlreadyProcessed).length;
-  const earlierKeys = new Set(
-    (opts.earlierCapture ?? []).map(capturedReplyKey).filter((k): k is string => k !== null),
+  const earlier = new Map(
+    (opts.earlierCapture ?? []).map((t) => [capturedReplyKey(t), t.alreadyRepliedByEditor] as const),
   );
+  const isSeenWithoutRecord = (t: CapturedReply): boolean => {
+    const k = capturedReplyKey(t);
+    if (k === null || !earlier.has(k)) return false;
+    // Já respondida: só conta se ainda não estava na captura anterior (campo ausente não conta).
+    return t.alreadyRepliedByEditor !== true || earlier.get(k) === false;
+  };
   const humanReplies = threads.filter((t) => !isAlreadyProcessed(t) && passesSenderAndSubjectChecks(t));
   // #12947: resposta à Clarice News sai antes do check de `to` — senão o
   // `pixel@` sem assunto de campanha da diária a jogava em droppedByTo.
@@ -1208,7 +1217,7 @@ export function filterSubscriberReplies(
         ...(t.body === undefined ? {} : compactReplyBody(t.body)),
         trivial: !t.text_after_quote && isTrivialReply(stripQuotedAndSignature(t.body)),
         ...(parseFromAddress(t.from ?? "").untrusted ? { senderUntrusted: true } : {}),
-        ...(earlierKeys.has(capturedReplyKey(t) ?? "") ? { seenWithoutRecord: true } : {}),
+        ...(isSeenWithoutRecord(t) ? { seenWithoutRecord: true } : {}),
       };
     });
   return {
@@ -1668,8 +1677,8 @@ async function main(): Promise<void> {
     for (const r of draftable) {
       console.error(`  ${r.from} — "${(r.subject ?? "").slice(0, 60)}"`);
     }
-    // #16461: nomeadas — pode já existir rascunho sem registro. As já
-    // respondidas entram: acerto de sorteio ainda geraria rascunho (passo 4.6).
+    // #16461: nomeadas — pode já existir rascunho sem registro. As respondidas
+    // desde a captura anterior entram: acerto de sorteio geraria rascunho (4.6).
     const unrecorded = [...draftable, ...partition.alreadyReplied].filter((r) => r.seenWithoutRecord);
     if (unrecorded.length > 0) {
       console.error(

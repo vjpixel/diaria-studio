@@ -138,7 +138,7 @@ describe("ledger de respostas só depois do rascunho (#16461)", () => {
     const e = edition();
     try {
       const sent = { ...reply("t-acerto", 9), alreadyRepliedByEditor: true };
-      writeFileSync(e.early, JSON.stringify([reply("t-acerto", 9)]));
+      writeFileSync(e.early, JSON.stringify([{ ...reply("t-acerto", 9), alreadyRepliedByEditor: false }]));
       writeFileSync(e.pass, JSON.stringify([sent]));
       writeFileSync(
         join(e.dir, "_internal", "intentional-error.json"),
@@ -163,6 +163,27 @@ describe("ledger de respostas só depois do rascunho (#16461)", () => {
       assert.equal(res.status, 0, res.stderr);
       assert.match(res.stderr, /sem registro de rascunho.*t-acerto@example\.com/);
       assert.match(readFileSync(STAGE_0, "utf8"), /alreadyRepliedByEditor === true` com `allocation\.is_new === false`[^.]*não rascunhar/);
+      assert.match(readFileSync(STAGE_0, "utf8"), /número \{N\} já alocado, conferir em Enviados se foi informado/);
+    } finally {
+      rmSync(e.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("respondidas já na captura do Passo 1b não são nomeadas; só a respondida depois, sem registro", () => {
+    const e = edition();
+    try {
+      const old = [1, 2, 3, 4, 5].map((n) => ({ ...reply(`t-antiga-${n}`, n), alreadyRepliedByEditor: true }));
+      // Captura de antes do campo: já respondida agora, sem como saber se é de hoje.
+      const noField = reply("t-sem-campo", 7);
+      const today = reply("t-hoje", 8);
+      writeFileSync(e.early, JSON.stringify([...old, noField, { ...today, alreadyRepliedByEditor: false }]));
+      const now = [...old, ...[noField, today].map((r) => ({ ...r, alreadyRepliedByEditor: true }))];
+      writeFileSync(e.pass, JSON.stringify(now));
+      const res = run(stage6Filter(), e.dir);
+      assert.equal(res.status, 0, res.stderr);
+      const warning = res.stderr.split("\n").find((l) => l.includes("sem registro de rascunho")) ?? "";
+      assert.match(warning, /1 resposta\(s\).*t-hoje@example\.com/);
+      assert.doesNotMatch(warning, /t-antiga|t-sem-campo/);
     } finally {
       rmSync(e.dir, { recursive: true, force: true });
     }
@@ -180,7 +201,8 @@ describe("ledger de respostas só depois do rascunho (#16461)", () => {
     try {
       const pending = { ...reply("t-pendente", 9), hasPendingDraft: true };
       const sent = { ...reply("t-enviada", 10), alreadyRepliedByEditor: true };
-      writeFileSync(e.early, JSON.stringify([reply("t-pendente", 9), reply("t-enviada", 10)]));
+      const before = [reply("t-pendente", 9), reply("t-enviada", 10)];
+      writeFileSync(e.early, JSON.stringify(before.map((r) => ({ ...r, alreadyRepliedByEditor: false }))));
       writeFileSync(e.pass, JSON.stringify([pending, sent]));
       const res = run(stage6Filter(), e.dir);
       assert.equal(res.status, 0, res.stderr);
