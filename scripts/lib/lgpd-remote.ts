@@ -9,6 +9,15 @@ import { createHmac } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  APOIADOR_SECRET_ENV,
+  ApoiadorCredenciaisError,
+  apoiadorEpocaKvKey,
+  assertSegredoCoerente,
+  parseEpoca,
+  resolveApoiadorSecrets,
+} from "./apoiador-credenciais.ts";
+import { chavesDeToken } from "./apoiador-chaves.ts";
 import { beehiivApiBase, resolveBeehiivConfig } from "./beehiiv-config.ts";
 import { makeBrevoMinimizer, minimizeBrevoTargets } from "./clarice-forget.ts";
 import { createKvRestOps, type KvOps } from "./cloudflare-kv-rest.ts";
@@ -241,13 +250,33 @@ export const TOKEN_NAMESPACES = [
 export async function runKvTokens(ctx: RemoteCtx): Promise<StoreResult> {
   const secret = ctx.env.POLL_SECRET;
   if (!secret) return unverified("POLL_SECRET");
-  const keys: string[] = [];
-  for (const email of ctx.subject.emails) keys.push(...(await tokenKvKeys(secret, email.toLowerCase())));
+  const poll = kvOps(ctx, "poll", "POLL");
+  if (!poll) return unverified("CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN");
+  // #16386: quem foi revogado tem época > 0, e há tokens de cada época e de cada
+  // segredo. Época ilegível lança: derivar só a 0 deixaria entrada para trás.
+  const secrets = resolveApoiadorSecrets(ctx.env);
+  const keys = new Set<string>();
+  const epochKeys: string[] = [];
+  for (const email of ctx.subject.emails) {
+    const lower = email.toLowerCase();
+    const epochKey = await apoiadorEpocaKvKey(lower);
+    epochKeys.push(epochKey);
+    const derived = await chavesDeToken(secrets, lower, parseEpoca(await poll.get(epochKey)));
+    for (const k of [...(await tokenKvKeys(secret, lower)), ...derived.poll, ...derived.allowlist]) keys.add(k);
+  }
   let count = 0;
   for (const [worker, binding] of TOKEN_NAMESPACES) {
     const ops = kvOps(ctx, worker, binding);
     if (!ops) return unverified("CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN");
     count += await deleteExisting(ctx, ops, keys);
+  }
+  // Por último: se uma rodada falhar antes, a repetição ainda sabe as épocas.
+  count += await deleteExisting(ctx, poll, epochKeys);
+  try {
+    await assertSegredoCoerente(secrets, { kv: { get: poll.get, put: poll.put, list: poll.list } });
+  } catch (e) {
+    if (!(e instanceof ApoiadorCredenciaisError)) throw e;
+    return { status: "nao_verificado", detail: `${APOIADOR_SECRET_ENV} em uso no KV e ausente ou diferente aqui: entradas assinadas com ele não foram procuradas` };
   }
   return summary(ctx, count, "chave(s)");
 }

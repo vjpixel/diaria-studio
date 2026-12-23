@@ -132,6 +132,50 @@ unset POLL_SECRET_NEW POLL_SECRET_OLD
 
 Calendarize 6 meses à frente. Se Pixel quiser, adicionar lembrete via `cron` local ou um GitHub Action que abra uma issue auto-gerada `chore: POLL_SECRET rotation due` a cada 6 meses.
 
+## Tokens de apoiador (#16386)
+
+Cobre `apoiador_token`, `apoiador_conteudo_token`, `apoio_token` e `pref_token`. A rotação do `POLL_SECRET` sozinha NÃO revoga nenhum deles: a resolução é um lookup no KV, então o link vale enquanto a entrada existir.
+
+### Validade
+
+As entradas reversas dos três geradores são gravadas com `expiration_ttl` de 730 dias, renovado a cada `--push` (todas as entradas são reescritas, mesmo sem mudança no Kit). O prazo é longo porque o `/diaria-apoios-sync` é de invocação manual. A `Diaria-Apoios-Diff-Alarm` abre issue e avisa o editor quando faltam menos de 180 dias. `polltoken:` fica sem prazo (é a mesma família do É IA?). Chave gravada antes do #16386 segue sem prazo até o próximo `--push`. Quem deixou de apoiar não é mais regravado: a entrada vence 730 dias depois da última escrita, e a que foi gravada antes do #16386 nunca vence (apagar com `apoiador-revogar.ts`). O KV exige `expiration_ttl` de no mínimo 60 s e não expira chave gravada sem prazo ([documentação](https://developers.cloudflare.com/kv/api/write-key-value-pairs/)).
+
+### Vazou o link de uma pessoa
+
+```bash
+npx tsx scripts/apoiador-revogar.ts          # e-mail pelo stdin; dry-run
+npx tsx scripts/apoiador-revogar.ts --push
+```
+
+Sobe a época da pessoa (`apoiadorepoca:{sha256(e-mail)}` no `POLL`) e apaga as entradas dela. O link antigo deixa de abrir (o KV pode levar até 60 s para propagar). Depois rodar o Passo 4 do `/diaria-apoios-sync` com `--push` para emitir os links novos, que só chegam à pessoa no próximo e-mail.
+
+Limites:
+- O gate de `retrospectiva.diar.ia.br` ainda aceita `?email=` (`APOIO_GATE_ACCEPT_EMAIL`); revogar o token não fecha esse caminho.
+- `inject-poll-token-brevo.ts` deriva o `polltoken` na época 0. Se a pessoa estiver na lista da Brevo diária, o envio regrava a entrada antiga de voto.
+- O pedido de exclusão (`lgpd-forget.ts`) apaga o registro de época. Quem pede exclusão e volta a apoiar recebe o token da época 0.
+
+### Vazaram os links em massa
+
+1. Listar e apagar as entradas, por prefixo: `apoiadortoken:`, `apoiadorconteudo:`, `apoiadorconteudo-de:` (no `POLL` e no `ALLOWLIST`), `apoiotoken:` (`ALLOWLIST`), `preftoken:` e `polltoken:` (`POLL`).
+   ```bash
+   npx wrangler kv key list --namespace-id ID --prefix apoiadortoken: --remote > chaves.json
+   npx wrangler kv bulk delete chaves.json --namespace-id ID --remote
+   ```
+   Os ids estão no `wrangler.toml` de `workers/poll` e `workers/retrospectiva`. O arquivo tem tokens: não versionar e apagar depois. Apagar `polltoken:` também invalida os links de voto do É IA? já enviados.
+2. Configurar um `APOIADOR_TOKEN_SECRET` novo (abaixo). Sem segredo novo, a reemissão devolve os mesmos tokens.
+3. Rodar `apoiador-tokens.ts --push`, `apoio-gate-tokens.ts --push` e `apoio-preferencias-tokens.ts --push`. Os links antigos ficam mortos; os novos saem no próximo e-mail.
+
+### Segredo próprio (`APOIADOR_TOKEN_SECRET`)
+
+Opcional. Vazio, os geradores usam o `POLL_SECRET`, como antes. Nenhum Worker calcula o HMAC: não há segredo a publicar nem deploy.
+
+1. `openssl rand -hex 32` (mínimo de 32 caracteres) e gravar no `.env` (ou Doppler) de TODAS as máquinas que rodam geradores, revogação, exclusão ou `voto-tema-open.ts`.
+2. Rodar os três geradores com `--push`. Os links antigos seguem abrindo até vencer ou serem apagados.
+
+O primeiro `--push` grava `apoiadortokens:segredo` no `POLL` (impressão do segredo, não o valor). Depois disso, máquina sem o segredo ou com outro é recusada. Para trocar o segredo de propósito, apagar essa chave antes do `--push`. A exclusão (LGPD) deriva as chaves com o segredo atual e o `POLL_SECRET`: entradas de um segredo próprio anterior não são alcançadas e vencem pelo prazo.
+
+O `voto_token` continua no `POLL_SECRET` (formato comum ao É IA?) e recebe a época.
+
 ## Related
 
 - #1083 (closed) — implementação do `poll_sig` permanente que motivou a necessidade de rotação

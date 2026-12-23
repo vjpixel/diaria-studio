@@ -98,6 +98,7 @@ import {
   type AlarmFindingOutcome,
   type AlarmIssuesState,
 } from "./lib/alarm-issues.ts";
+import { renovacoesVencendo, type RenovacaoVencendo } from "./lib/apoiador-credenciais.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const STATE_PATH = resolve(ROOT, "data", "apoios-diff-alarm-state.json");
@@ -280,6 +281,31 @@ export function toNotSubscribedFinding(entries: readonly NotSubscribedAlarmEntry
   };
 }
 
+/** #16386: entradas token → e-mail de apoiador perto de vencer (o `--push` dos
+ *  geradores é manual, então o prazo precisa de aviso). */
+export function toTokensRenewalFinding(vencendo: readonly RenovacaoVencendo[]): AlarmFinding {
+  const menor = Math.min(...vencendo.map((v) => v.diasRestantes));
+  const lines = [
+    "Achado automático do alarme `Diaria-Apoios-Diff-Alarm` (#16386).",
+    "",
+    "Os links de apoiador já enviados param de abrir quando as entradas no KV vencem:",
+    "",
+    ...vencendo.map((v) => `  - ${v.gerador}: última renovação ${v.renovadoEm.slice(0, 10)}, restam ${v.diasRestantes} dia(s)`),
+    "",
+    "Resolver: rodar /diaria-apoios-sync e, no Passo 4, apoiador-tokens.ts,",
+    "apoio-gate-tokens.ts e apoio-preferencias-tokens.ts com --push.",
+  ];
+  return {
+    check: "apoio-tokens-vencendo",
+    fingerprint: vencendo.map((v) => `${v.gerador}:${v.renovadoEm}`).join("|"),
+    family: "estado",
+    title: `[diar.ia.br] links de apoiador vencem em ${menor} dia(s) sem renovação`,
+    body: lines.join("\n"),
+    labels: ["bug"],
+    priority: menor < 30 ? "P1" : "P2",
+  };
+}
+
 /** Flags aceitas; o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12503). */
 export const CLI_SPEC: CliSpec = {
   script: "scripts/apoios-diff-alarm.ts",
@@ -415,7 +441,14 @@ async function main(): Promise<void> {
   if (unmatched.ignored > 0) console.log(`${LOG_PREFIX} ${unmatched.ignored} contato(s) do editor ignorado(s).`);
   const notSubscribedEntries = summarizeNotSubscribed(unmatched.kept);
   console.log(`${LOG_PREFIX} apoiador(es) pago(s) sem assinante ativo: ${notSubscribedEntries.length}.`);
+  let tokensVencendo: RenovacaoVencendo[] = [];
+  try {
+    tokensVencendo = await renovacoesVencendo();
+  } catch (e) {
+    console.error(`${LOG_PREFIX} aviso: validade dos tokens de apoiador não conferida: ${(e as Error).message}`);
+  }
   const alarmFindings = [
+    ...(tokensVencendo.length > 0 ? [toTokensRenewalFinding(tokensVencendo)] : []),
     ...(hasPendingDiff(input) ? [toAlarmFinding(input)] : []),
     ...(notSubscribedEntries.length > 0 ? [toNotSubscribedFinding(notSubscribedEntries)] : []),
   ];
@@ -423,6 +456,7 @@ async function main(): Promise<void> {
   let issueRef: { issueNumber: number | null; url: string | null; action: string; error?: string } | undefined;
   let findingOutcome: AlarmFindingOutcome | undefined;
   let notSubscribedOutcome: AlarmFindingOutcome | undefined;
+  let tokensOutcome: AlarmFindingOutcome | undefined;
 
   if (isDryRun) {
     const actions = planAlarmReconciliation(alarmFindings, alarmState, CLOSE_ALARM_ISSUE_AFTER_RUNS);
@@ -439,7 +473,8 @@ async function main(): Promise<void> {
     // Os outcomes vêm por achado pendente, não por posição fixa: casar por `check`.
     findingOutcome = findingOutcomes.find((o) => o.check === "apoios-diff");
     notSubscribedOutcome = findingOutcomes.find((o) => o.check === "apoios-sem-assinante");
-    for (const o of [findingOutcome, notSubscribedOutcome]) {
+    tokensOutcome = findingOutcomes.find((o) => o.check === "apoio-tokens-vencendo");
+    for (const o of [findingOutcome, notSubscribedOutcome, tokensOutcome]) {
       if (!o) continue;
       if (o.action === "failed") {
         console.error(`${LOG_PREFIX} issue (${o.check}) não criada/reusada: ${o.error}`);
@@ -506,6 +541,19 @@ async function main(): Promise<void> {
       } else {
         console.error(`${LOG_PREFIX} falha ao enviar e-mail de apoiador sem assinante: ${result.emailError}`);
       }
+    }
+  }
+
+  if (tokensOutcome && tokensVencendo.length > 0) {
+    const finding = toTokensRenewalFinding(tokensVencendo);
+    const result = await notifyEditorForOutcomes(
+      [tokensOutcome],
+      "acao",
+      () => ({ subject: finding.title, body: `${finding.body}\n\n${tokensOutcome?.url ?? ""}` }),
+      { cwd: ROOT, platformConfigPath: PLATFORM_CONFIG_PATH, emailTo: toOverride, legacyResendIntent: "dedupe-new-occurrences-only" },
+    );
+    if (result.qualifying.length > 0 && !result.emailSent) {
+      console.error(`${LOG_PREFIX} falha ao enviar e-mail de validade dos tokens: ${result.emailError}`);
     }
   }
 
