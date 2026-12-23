@@ -36,6 +36,14 @@ export const PRODUTO_BOX_LABEL_LINE = `**${PRODUTO_BOX_LABEL}**`;
 /** Registro do passo em `data/monthly/{ciclo}/_internal/` (lido pelo lint). */
 export const PRODUTO_BOX_RECORD = "produto-box.json";
 
+/**
+ * #16174: texto do box que está no `cloudflare-preview.html` gravado, em
+ * `_internal/`. Escrito pelo preview a cada render aprovado; é o que a troca
+ * automática desconta (o draft pode já ter outro box). Ciclo sem o arquivo
+ * segue deduzindo pelo draft.
+ */
+export const PRODUTO_BOX_RENDERED = "produto-box-rendered.json";
+
 /** Chave de topo do `platform.config.json` que aponta o snippet do ciclo. */
 export const PRODUTO_BOX_CONFIG_KEY = "monthly_produto_box";
 

@@ -119,6 +119,7 @@ import { brevoPost, brevoGet, brevoDelete, resolveOrCreateBrevoFolder, BrevoRate
 import { assertBrevoCampaignPayloadTemplateValid } from "./lib/brevo-template-lint.ts";
 import { isPreSendNetworkError } from "./lib/facebook-publish-retry.ts"; // #16427
 import { isMainModule } from "./lib/cli-args.ts";
+import { loadForgetGuard, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts"; // #16499
 import { CliExit, runCli } from "./lib/cli-exit.ts";
 import { readTopVideoRecord, TOP_VIDEO_RECORD_RELPATH } from "./lib/onboarding-top-video.ts";
 
@@ -860,16 +861,30 @@ export async function executeBrevoSends(opts: {
   isoNow: string;
   notes: string[];
   persist: () => void;
+  /** #16499 — registro de exclusão (LGPD); ausente ⇒ o de `data/lgpd/`. Lança se ilegível. */
+  forgetGuard?: () => ForgetGuard;
 }): Promise<{ email3Ok: boolean; email3Failed: string | null; unconfirmed: number }> {
   const { snippets, apiKey, cfg, sender, nowSec, isoNow, notes, persist } = opts;
   let email3Ok = false;
   let email3Failed: string | null = null;
   let unconfirmed = 0;
   for (const action of opts.actions) {
-    const targets = action.kind === "email3_campaign" ? action.entries : [action.entry];
+    let targets = action.kind === "email3_campaign" ? action.entries : [action.entry];
     const step = action.kind === "email3_campaign" ? "email3" : action.kind;
     const snip = snippets[step === "email1" ? 1 : step === "email2" ? 2 : 3];
     if (!snip) continue;
+    if (action.kind === "email3_campaign") {
+      // #16499: consultado antes do POST /contacts. Registro ilegível lança e a rodada para.
+      const guard = (opts.forgetGuard ?? loadForgetGuard)();
+      const forgotten = targets.filter((e) => guard.isForgotten(e.email));
+      for (const e of forgotten) {
+        e.email3_state = "skipped_inactive";
+        e.email3_decided_at = isoNow;
+      }
+      if (forgotten.length > 0) notes.push(`${forgotten.length} pulado(s) por LGPD no e-mail 3`);
+      targets = targets.filter((e) => !forgotten.includes(e));
+      if (targets.length === 0) continue;
+    }
     const clearMark = (): void => {
       for (const e of targets) e[`${step}_unconfirmed_at`] = null;
     };
@@ -911,14 +926,14 @@ export async function executeBrevoSends(opts: {
           cfg,
           sender,
           snippet: snip,
-          entries: action.entries,
+          entries: targets,
           nowSec,
           isoNow,
           beforeSend,
         });
         clearMark();
         process.stderr.write(
-          `[onboarding] email3 CAMPANHA AGENDADA id=${campaignId} lista=${listId} cohort=${action.entries.length}\n`,
+          `[onboarding] email3 CAMPANHA AGENDADA id=${campaignId} lista=${listId} cohort=${targets.length}\n`,
         );
         notes.push(`campanha ${campaignId} agendada (lista ${listId}) — envio automático (#10603)`);
         email3Ok = true;

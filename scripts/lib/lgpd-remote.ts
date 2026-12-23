@@ -6,7 +6,7 @@
  */
 
 import { createHmac } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beehiivApiBase, resolveBeehiivConfig } from "./beehiiv-config.ts";
@@ -286,17 +286,23 @@ export async function runKvPoll(ctx: RemoteCtx): Promise<StoreResult> {
   const adminSecret = ctx.env.ADMIN_SECRET || ctx.env.POLL_ADMIN_SECRET;
   const problems: string[] = [];
   let count = 0;
+  // Identidades de cada marca, inclusive as anônimas vinculadas: apelido, placar
+  // arquivado e log de voto delas também saem.
+  const known = new Map<string, Set<string>>();
+  const links: string[] = [];
   for (const brand of POLL_BRANDS) {
     const bp = brand === "diaria" ? "" : `${brand}:`;
+    const mine = new Set(identities);
+    known.set(brand, mine);
     // Listagens repetidas por identidade: uma leitura por prefixo.
     const listed = new Map<string, Promise<string[]>>();
     const cached = {
       get: ops.get,
       list: (p: string) => listed.get(p) ?? listed.set(p, ops.list(p)).get(p)!,
     };
-    const nicknameKeys = await ops.list(`${bp}nickname:`);
     for (const identity of identities) {
       const plan = await buildPurgePlan(cached, bp, identity, null);
+      for (const matched of plan.matchedEmails) mine.add(matched);
       const votes = plan.plans.flatMap((p) => p.voteKeys);
       const rest = plan.plans.flatMap((p) => [...(p.scoreExists ? [p.scoreKey] : []), ...p.sbmKeys, ...p.seqKeys]);
       // Listadas, não derivadas dos votos: numa repetição os votos já saíram.
@@ -326,29 +332,33 @@ export async function runKvPoll(ctx: RemoteCtx): Promise<StoreResult> {
       // Antes dos votos e do score-by-month: é deles que a repetição tira o que apagar.
       for (const key of [...counted, ...snapshots]) await ops.delete(key);
       await deleteVotesAndAdjustStats(ops, votes, bp);
+      for (const key of [...rest, ...pending]) await ops.delete(key);
       // Sem o contador tratado, o vínculo com a identidade anônima fica: é por ele que o rerun a acha.
-      for (const key of [...rest, ...pending, ...(counterOk ? plan.identifyLinkedKeys : [])]) await ops.delete(key);
+      if (counterOk) links.push(...plan.identifyLinkedKeys);
       // De novo: um acesso ao placar no meio do caminho regrava o snapshot.
       for (const key of snapshots) await ops.delete(key);
     }
-    for (const key of nicknameKeys) {
+    for (const key of await ops.list(`${bp}nickname:`)) {
       const owner = await ops.get(key);
-      if (!owner || !identities.has(owner.trim().toLowerCase())) continue;
+      if (!owner || !mine.has(owner.trim().toLowerCase())) continue;
       count++;
       if (ctx.execute) await ops.delete(key);
     }
   }
   count += await runTema(ctx, ops);
-  const logIds = [...ctx.subject.emails].map((e) => createHmac("sha256", secret).update(`votelog:${e.toLowerCase()}`).digest("hex"));
   for (const brand of POLL_BRANDS) {
     const bp = brand === "diaria" ? "" : `${brand}:`;
+    const mine = known.get(brand)!;
+    const logIds = [...mine].map((e) => createHmac("sha256", secret).update(`votelog:${e}`).digest("hex"));
     const keys = [
-      ...(await ops.list(`${bp}score-archive:`)).filter((k) => [...identities].some((i) => k.endsWith(`:${i}`))),
+      ...(await ops.list(`${bp}score-archive:`)).filter((k) => [...mine].some((i) => k.endsWith(`:${i}`))),
       ...(await ops.list(`${bp}vote-log:`)).filter((k) => logIds.some((h) => k.endsWith(`:${h}`))),
     ];
     count += keys.length;
     if (ctx.execute) for (const key of keys) await ops.delete(key);
   }
+  // Por último: se a rodada falhar antes, a repetição ainda acha a identidade anônima pelo vínculo.
+  if (ctx.execute) for (const key of links) await ops.delete(key);
   if (problems.length > 0) return { status: "falhou", detail: problems.join("; ") };
   if (ctx.execute && !adminSecret) return { status: "nao_verificado", detail: "KV tratado; ADMIN_SECRET ausente, contador do É IA? não apagado" };
   return summary(ctx, count, "chave(s)");
@@ -374,9 +384,18 @@ interface CancelReceipt {
   count: number;
 }
 
-function readCancelReceipt(path: string | undefined): CancelReceipt | null {
-  if (!path || !existsSync(path)) return null;
-  return JSON.parse(readFileSync(path, "utf8")) as CancelReceipt;
+/** `null` = não há comprovante; `"ilegivel"` = há e não se sabe desde quando: a espera recomeça. */
+function readCancelReceipt(path: string | undefined): CancelReceipt | "ilegivel" | null {
+  if (!path) return null;
+  try {
+    const receipt = JSON.parse(readFileSync(path, "utf8")) as Partial<CancelReceipt> | null;
+    if (receipt && Number.isFinite(Date.parse(receipt.since ?? "")) && typeof receipt.count === "number") {
+      return receipt as CancelReceipt;
+    }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+  }
+  return "ilegivel";
 }
 
 /**
@@ -386,8 +405,13 @@ function readCancelReceipt(path: string | undefined): CancelReceipt | null {
 export async function runKvKitEvents(ctx: RemoteCtx, kitVerified: boolean, since: string): Promise<StoreResult> {
   // Gravado antes de tudo: a espera precisa sobreviver a uma falha e à próxima rodada.
   const now = ctx.subject.kitCancelledNow.size;
-  const pending = now > 0 ? { since, count: now } : readCancelReceipt(ctx.cancelReceipt);
-  if (now > 0 && ctx.cancelReceipt) writeFileSync(ctx.cancelReceipt, JSON.stringify(pending), { mode: 0o600 });
+  const saved = now > 0 ? null : readCancelReceipt(ctx.cancelReceipt);
+  const restart = now > 0 || saved === "ilegivel";
+  const pending = restart ? { since, count: now || Math.max(1, ctx.subject.kitIds.size) } : (saved as CancelReceipt | null);
+  if (restart && ctx.execute && ctx.cancelReceipt) {
+    mkdirSync(dirname(ctx.cancelReceipt), { recursive: true });
+    writeFileSync(ctx.cancelReceipt, JSON.stringify(pending), { mode: 0o600 });
+  }
   const ops = kvOps(ctx, "kit-events", "KIT_EVENTS");
   if (!ops) return unverified("CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN");
   if (ctx.subject.kitIds.size === 0) {
