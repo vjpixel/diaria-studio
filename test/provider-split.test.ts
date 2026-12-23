@@ -30,7 +30,7 @@ function entregaTotal(input: Omit<ProviderSplitInput, "delivered">): ProviderSpl
 
 describe("emailDomain", () => {
   it("normaliza caixa e espaço em volta", () => {
-    assert.equal(emailDomain("  Pessoa@Gmail.COM "), "gmail.com");
+    assert.equal(emailDomain("  Leitor.Ficticio@Gmail.COM "), "gmail.com");
   });
 
   it("usa o ÚLTIMO @ (endereço com @ no local part citado)", () => {

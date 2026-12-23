@@ -461,9 +461,9 @@ describe("applyEngagement — guard schema-fora-do-canonico (#7460)", () => {
   it("<50% de linhas stub não dispara o guard — as boas são gravadas, as stub descartadas", () => {
     const { outDir } = setup();
     const records = [
-      { subscriber_id: "7bfa5666-27a9-4b14-8d1d-2a461af241b6", email: "a@x.com", status: "opened", timestamp: "2026-01-01T00:00:00Z" },
-      { subscriber_id: "8bfa5666-27a9-4b14-8d1d-2a461af241b7", email: "b@x.com", status: "delivered", timestamp: "2026-01-01T00:00:00Z" },
-      { subscriber_id: "9bfa5666-27a9-4b14-8d1d-2a461af241b8", email: "c@x.com", status: "delivered", timestamp: "2026-01-01T00:00:00Z" },
+      { subscriber_id: "00000000-0000-4000-8000-000000000001", email: "a@x.com", status: "opened", timestamp: "2026-01-01T00:00:00Z" },
+      { subscriber_id: "00000000-0000-4000-8000-000000000002", email: "b@x.com", status: "delivered", timestamp: "2026-01-01T00:00:00Z" },
+      { subscriber_id: "00000000-0000-4000-8000-000000000003", email: "c@x.com", status: "delivered", timestamp: "2026-01-01T00:00:00Z" },
       { subscriber_id: "s1" }, // 1 stub em 4 = 25%, abaixo do threshold de 50%
     ];
     const result = applyEngagement(JSON.stringify({ engagement: records }), { postId: "post_1", outDir });
@@ -493,7 +493,7 @@ describe("applyEngagement — guard schema-fora-do-canonico (#7460)", () => {
       url_hash: "123",
       clicked_at: "2026-08-29T15:01:40Z",
     };
-    const goodLine = { subscriber_id: "7bfa5666-27a9-4b14-8d1d-2a461af241b6", email: "a@x.com", status: "opened", timestamp: "2026-01-01T00:00:00Z" };
+    const goodLine = { subscriber_id: "00000000-0000-4000-8000-000000000001", email: "a@x.com", status: "opened", timestamp: "2026-01-01T00:00:00Z" };
     const result = applyEngagement(JSON.stringify({ engagement: [clickLine, goodLine] }), { postId: "post_1", outDir });
     assert.equal(result.status, "ok");
     assert.equal(result.after_count, 1, "só a linha canônica fica no jsonl de engagement");

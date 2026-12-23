@@ -22,7 +22,7 @@ import {
 } from "../scripts/lib/onboarding-seed.ts";
 
 function kit(email: string, over: Partial<SeedKitSubscriber> = {}): SeedKitSubscriber {
-  return { id: 4264399626, email, state: "active", created_at: "2026-09-08T10:13:27Z", ...over };
+  return { id: 4000000001, email, state: "active", created_at: "2026-09-08T10:13:27Z", ...over };
 }
 function kitMap(...subs: SeedKitSubscriber[]): Map<string, SeedKitSubscriber> {
   return new Map(subs.map((s) => [s.email.toLowerCase(), s]));
@@ -82,14 +82,14 @@ test("#7675: coorte que já recebeu o e-mail 1 pelo Kit entra com a data preench
 test("subscription_id semeado é o id NUMÉRICO do Kit, nunca um sub_... da Beehiiv (#7670)", () => {
   const plan = planSeed({
     emails: ["a@x.com"],
-    kitByEmail: kitMap(kit("a@x.com", { id: 4264399626 })),
+    kitByEmail: kitMap(kit("a@x.com", { id: 4000000001 })),
     existingByEmail: storeMap(),
     existingById: idMap(),
     seedEmail1SentAt: null,
     seededBy: "#7665",
   });
   assert.equal(plan.ok, true);
-  assert.equal(plan.entries[0].subscription_id, "4264399626");
+  assert.equal(plan.entries[0].subscription_id, "4000000001");
   assert.ok(!plan.entries[0].subscription_id.startsWith("sub_"));
 });
 

@@ -1,8 +1,8 @@
 /**
  * test/lint-checks-agradecimento-hardcoded.test.ts (#4359, regressão #633)
  *
- * `context/snippets/agradecimento-apoiadores.md` continha o nome "Mônica
- * Herculano" hardcoded desde a edição 260729, sobrevivendo a pelo menos 2
+ * `context/snippets/agradecimento-apoiadores.md` continha o nome "Antônia
+ * Exemplo" hardcoded desde a edição 260729, sobrevivendo a pelo menos 2
  * edições consecutivas (260729→260730→260731) sem o editor perceber — o
  * arquivo deveria voltar ao placeholder `{apoiadores}` a cada edição, e
  * nada acusava a divergência.
@@ -21,11 +21,11 @@ import assert from "node:assert/strict";
 import { checkAgradecimentoHardcoded } from "../scripts/lib/lint-checks/agradecimento-hardcoded.ts";
 
 describe("checkAgradecimentoHardcoded (#4359)", () => {
-  it("flags a hardcoded name — placeholder ausente, ok: false (caso real: Mônica Herculano)", () => {
-    const raw = "**Agradeço ao novo apoiador: **Mônica Herculano**. Seu apoio ajuda a manter essa curadoria diária de pé!**";
+  it("flags a hardcoded name — placeholder ausente, ok: false (caso real: Antônia Exemplo)", () => {
+    const raw = "**Agradeço ao novo apoiador: **Antônia Exemplo**. Seu apoio ajuda a manter essa curadoria diária de pé!**";
     const result = checkAgradecimentoHardcoded(raw);
     assert.equal(result.ok, false, "nome hardcoded deveria ser flagrado");
-    assert.equal(result.name, "Mônica Herculano");
+    assert.equal(result.name, "Antônia Exemplo");
   });
 
   it("passa (ok: true) na versão com o placeholder {apoiadores}", () => {

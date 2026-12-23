@@ -64,12 +64,12 @@ describe("loadApoioOverrides", () => {
       writeFileSync(
         join(dir, "data/apoio-overrides.json"),
         JSON.stringify([
-          { email: "  Bruna@Example.com ", nivel: "patrono", motivo: "fixado manualmente", desde: "2026-09-25" },
+          { email: "  Fulana@Example.com ", nivel: "patrono", motivo: "fixado manualmente", desde: "2026-09-25" },
         ]),
       );
       const result = loadApoioOverrides(dir);
       assert.equal(result.length, 1);
-      assert.equal(result[0].email, "bruna@example.com");
+      assert.equal(result[0].email, "fulana@example.com");
       assert.equal(result[0].nivel, "patrono");
       assert.equal(result[0].motivo, "fixado manualmente");
       assert.equal(result[0].desde, "2026-09-25");
@@ -221,24 +221,24 @@ describe("applyApoioOverrides", () => {
   });
 
   it("(a) adiciona nível pra quem NÃO está no apoia.se (sem entrada correspondente em desired)", () => {
-    const desired: DesiredLevelLike[] = []; // Bruna não existe no apoia.se
+    const desired: DesiredLevelLike[] = []; // Fulana não existe no apoia.se
     const overrides: ApoioOverrideEntry[] = [
-      { email: "bruna@example.com", nivel: "patrono", motivo: "Bruna Quevedo — fixado manualmente (#8820)", desde: "2026-09-25" },
+      { email: "fulana@example.com", nivel: "patrono", motivo: "Fulana Exemplo — fixado manualmente (#8820)", desde: "2026-09-25" },
     ];
     const result = applyApoioOverrides(desired, overrides);
     assert.equal(result.length, 1);
-    assert.equal(result[0].contactId, "override:bruna@example.com");
+    assert.equal(result[0].contactId, "override:fulana@example.com");
     assert.equal(result[0].level, "patrono");
     assert.equal(result[0].unresolved, false);
-    assert.deepEqual(result[0].emails, ["bruna@example.com"]);
-    assert.equal(result[0].contactName, "Bruna Quevedo — fixado manualmente (#8820)");
+    assert.deepEqual(result[0].emails, ["fulana@example.com"]);
+    assert.equal(result[0].contactName, "Fulana Exemplo — fixado manualmente (#8820)");
   });
 
   it("(b) override sobrevive quando a pessoa some da base do apoia.se (mesma simulação: desired vazio a cada rodada)", () => {
     // Rodada 1: pessoa ainda aparece na base do apoia.se com nível "amigo".
-    const desiredRound1 = [desiredEntry({ contactId: "c-apoiase", level: "amigo", emails: ["bruna@example.com"] })];
+    const desiredRound1 = [desiredEntry({ contactId: "c-apoiase", level: "amigo", emails: ["fulana@example.com"] })];
     const overrides: ApoioOverrideEntry[] = [
-      { email: "bruna@example.com", nivel: "patrono", motivo: "fixado", desde: "2026-09-01" },
+      { email: "fulana@example.com", nivel: "patrono", motivo: "fixado", desde: "2026-09-01" },
     ];
     const resultRound1 = applyApoioOverrides(desiredRound1, overrides);
     assert.equal(resultRound1.length, 1);
@@ -251,7 +251,7 @@ describe("applyApoioOverrides", () => {
     const resultRound2 = applyApoioOverrides(desiredRound2, overrides);
     assert.equal(resultRound2.length, 1);
     assert.equal(resultRound2[0].level, "patrono");
-    assert.equal(resultRound2[0].contactId, "override:bruna@example.com");
+    assert.equal(resultRound2[0].contactId, "override:fulana@example.com");
   });
 
   it("override substitui o nível calculado quando casa por email com um contato existente", () => {
