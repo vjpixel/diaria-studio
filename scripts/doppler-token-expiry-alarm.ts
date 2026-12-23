@@ -35,7 +35,10 @@ export const DEDICATED_EXPIRY_ALARM_KEYS: ReadonlySet<string> = new Set([LINKEDI
 export const RENEWAL_COMMANDS: Readonly<Record<string, string>> = {
   LINKEDIN_TOKEN_EXPIRES_AT:
     `Renove com um comando só, no Neo, logado como admin da página: \`${RENEW_COMMAND}\` ` +
-    "(grava Doppler, .env e os secrets do Worker linkedin-cron e confere no fim; só falta aprovar o consentimento no navegador). ",
+    "(grava Doppler, .env e os secrets do Worker linkedin-cron e confere no fim; só falta aprovar o consentimento no navegador). " +
+    "Com o refresh_token gravado, a task Diaria-LinkedIn-Page-Token renova sozinha: se este alarme abriu, veja o log dela. ",
+  [LINKEDIN_PAGE_ENV.refreshExpiresAt]:
+    `O refresh_token da página não se renova: a validade conta do consentimento. Rode no Neo, logado como admin da página: \`${RENEW_COMMAND}\`. `,
 };
 
 /** `pageRenewalNote` (#16242): o que o registro das renovações da página diz, citado no corpo do campo dela. */
@@ -46,6 +49,9 @@ export function evaluateDopplerExpiries(
 ): AlarmFinding[] {
   const keys = new Set(Object.keys(env).filter((key) => /^[A-Z][A-Z0-9_]*_EXPIRES_AT$/.test(key)));
   if (env.THREADS_PERSONAL_ACCESS_TOKEN?.trim()) keys.add("THREADS_PERSONAL_TOKEN_EXPIRES_AT");
+  // #16245: o refresh_token só é vigiado depois de existir no vault.
+  if (env[LINKEDIN_PAGE_ENV.refreshToken]?.trim()) keys.add(LINKEDIN_PAGE_ENV.refreshExpiresAt);
+  else if (!env[LINKEDIN_PAGE_ENV.refreshExpiresAt]?.trim()) keys.delete(LINKEDIN_PAGE_ENV.refreshExpiresAt);
   for (const key of DEDICATED_EXPIRY_ALARM_KEYS) keys.delete(key);
   return [...keys].sort().flatMap((key): AlarmFinding[] => {
     const raw = env[key]?.trim();
