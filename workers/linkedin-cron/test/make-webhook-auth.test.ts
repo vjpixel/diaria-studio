@@ -380,3 +380,42 @@ describe("#3903 alarm(): payload.webhookApiKey chega no header x-make-apikey do 
     }
   });
 });
+
+describe("#16503 alarm(): a chave do env vence a do payload", () => {
+  async function fire(envKey: string | undefined, payloadKey: string | undefined) {
+    const originalFetch = globalThis.fetch;
+    const sent: Array<string | undefined> = [];
+    globalThis.fetch = (async (_url: string | Request, init?: RequestInit) => {
+      sent.push((init?.headers as Record<string, string>)["x-make-apikey"]);
+      return new Response("", { status: 200 });
+    }) as typeof fetch;
+    const state = new SimpleDOState();
+    const scheduler = new LinkedInScheduler(state as unknown as DurableObjectState, { MAKE_WEBHOOK_API_KEY: envKey });
+    const now = new Date().toISOString();
+    await state.storage.put("payload", {
+      key: "queue:test:uuid-16503",
+      entry: { text: "post", image_url: null, scheduled_at: now, destaque: "d1", created_at: now },
+      webhookUrl: "https://make.example.com/diaria",
+      ...(payloadKey !== undefined && { webhookApiKey: payloadKey }),
+    } satisfies DoStoredPayload);
+    try {
+      await scheduler.alarm();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    return sent;
+  }
+
+  it("alarm armado com chave antiga usa a do env", async () => {
+    assert.deepEqual(await fire("nova", "antiga"), ["nova"]);
+  });
+  it("chave vazia no payload usa a do env", async () => {
+    assert.deepEqual(await fire("nova", ""), ["nova"]);
+  });
+  it("env vazio cai na chave do payload", async () => {
+    assert.deepEqual(await fire("", "do-payload"), ["do-payload"]);
+  });
+  it("as duas vazias: nenhum fetch", async () => {
+    assert.deepEqual(await fire("", ""), []);
+  });
+});

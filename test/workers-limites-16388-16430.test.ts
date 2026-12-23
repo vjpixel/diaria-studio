@@ -162,6 +162,12 @@ describe("alarme do teto de links mágicos (#16388)", () => {
     assert.deepEqual(buildMagicLinkLimitFindings(() => null, now), []);
     assert.throws(() => buildMagicLinkLimitFindings(() => { throw new Error("leitura"); }, now));
   });
+
+  it("contador não numérico lança em vez de ler como abaixo do teto (#16503)", () => {
+    for (const bad of ["abc", "", "  ", "50x", "NaN"]) {
+      assert.throws(() => buildMagicLinkLimitFindings(() => bad, now), /não numérico/, JSON.stringify(bad));
+    }
+  });
 });
 
 describe("worker-dlq-alarm: DLQ registrada antes de ler o KV (#16388)", () => {
