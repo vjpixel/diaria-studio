@@ -113,6 +113,30 @@ function visao(
 }
 
 /**
+ * A votação de UM ciclo, para quem chega pelo botão do e-mail (#15950): só a
+ * cédula e o eleitorado decidem, como no link antigo. `null` = não está aberta
+ * ou a pessoa não é eleitora. Falha de leitura propaga.
+ */
+export async function lerVotacaoDoCiclo(
+  kv: KVNamespace,
+  email: string,
+  cicloRaw: string,
+  now: Date = new Date(),
+): Promise<VotacaoPagina | null> {
+  const ciclo = parseCicloVotacao(cicloRaw);
+  const ballot = ciclo ? await cedulaAberta(kv, ciclo, now) : null;
+  if (!ciclo || !ballot || !(await autorizarEleitor(email, ballot.eleitores))) return null;
+  return visaoDaPessoa(kv, email, ciclo, ballot);
+}
+
+async function visaoDaPessoa(kv: KVNamespace, email: string, ciclo: string, ballot: BallotTema): Promise<VotacaoPagina> {
+  const listados = await listVotos(kv, ciclo);
+  const meu = await readJson<Partial<VotoRegistrado>>(kv, voteKey(ciclo, email));
+  const meuVoto = meu && typeof meu.opcao === "number" ? meu.opcao : null;
+  return visao(ciclo, ballot, listados.map((l) => l.voto), meuVoto);
+}
+
+/**
  * A votação aberta para ESTA pessoa, ou `null` (sem cédula aberta, ou pessoa
  * fora do eleitorado). Falha de leitura do KV propaga: o caller decide se a
  * página abre sem a seção (GET) ou recusa (POST).
@@ -126,10 +150,7 @@ export async function lerVotacaoAberta(
     const ballot = await cedulaAberta(kv, ciclo, now);
     if (!ballot) continue;
     if (!(await autorizarEleitor(email, ballot.eleitores))) return null;
-    const listados = await listVotos(kv, ciclo);
-    const meu = await readJson<Partial<VotoRegistrado>>(kv, voteKey(ciclo, email));
-    const meuVoto = meu && typeof meu.opcao === "number" ? meu.opcao : null;
-    return visao(ciclo, ballot, listados.map((l) => l.voto), meuVoto);
+    return visaoDaPessoa(kv, email, ciclo, ballot);
   }
   return null;
 }

@@ -130,6 +130,8 @@
   "apoio_preferencias": {
     "enabled": true,
     "piloto_niveis": ["amigo", "apoiador", "mantenedor", "patrono"],
+    "pagina_apoiador": true,
+    "pagina_apoiador_note": "#15950 (22/12/2026, aprovado pelo editor) — liga a página apoiador.diar.ia.br nos e-mails do apoio: rodapé (apoiador_token), links de entrega (apoiador_conteudo_token) e botões de voto do tema. Quem não tem o token novo cai no link antigo. false volta tudo ao formato anterior.",
     "diaria": {
       "enabled": true,
       "optout_tag": "optout-diaria",

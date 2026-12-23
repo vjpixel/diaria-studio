@@ -33,7 +33,7 @@ editor.
 | Eleitorado | Conselho + Núcleo (sem preço na copy, decisão #11200), tag Kit `apoio-voto-tema` (`platform.config.json` → `kit_votacao.audience_tag`) |
 | Mecanismo | 1 clique, link único por pessoa (token opaco, mesmo formato do "É IA?") |
 | Cédula | O editor propõe os N candidatos (sem rodada prévia de coleta) — `data/artigo-especial/votacao/{aamm}/ballot.json` |
-| Destino do clique | Página de resultado parcial — vota e já vê o placar |
+| Destino do clique | Página do apoiador (`apoiador.diar.ia.br`, desde 22/12/2026, #15950): vota e já vê o placar. Quem não tem `apoiador_token` no Kit cai na página antiga de resultado parcial, com o `voto_token` |
 | Troca de voto | Permitida — último clique vence |
 | Visibilidade do placar | Contagem pública, nunca quem votou |
 | Empate | NÃO resolvido automaticamente — `voto-tema-close.ts` recusa declarar vencedor e sai com exit 3; decisão editorial via `--forcar-vencedor N` |
@@ -84,8 +84,9 @@ npx tsx scripts/voto-tema-open.ts --ciclo AAMM --push
 **Antes do 1º uso real, rodar o teste decisivo da merge tag** — desde #9261
 automatizado: `npx tsx scripts/publish-voto-tema-kit.ts --ciclo AAMM --test-send --push`
 (token para os membros de `diaria-test-email`, broadcast `[TESTE]` filtrado,
-releitura do filtro, agendado +2 min; o link deve abrir a página "não pertence
-ao eleitorado", nunca a de "tag não resolvida"). Procedimento manual original (corpo da
+releitura do filtro, agendado +2 min; o link deve abrir a página do apoiador com
+"Seu voto não foi registrado", nunca "Não foi possível abrir sua página"; se o
+endereço de teste for de um eleitor, o clique vota de verdade). Procedimento manual original (corpo da
 #8371 — a #8371 não confirmou isto ao vivo, é o único desconhecido de
 plataforma do plano): criar o custom field `voto_token` no Kit (se ainda
 não existir), popular o do próprio editor, mandar um broadcast de teste
