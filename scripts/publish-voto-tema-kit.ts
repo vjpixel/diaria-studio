@@ -81,7 +81,7 @@ import {
   resolveVotoTemaKvConfig,
   resolveVotoTemaTagName,
 } from "./lib/voto-tema-channel.ts";
-import { APOIADOR_HOST, APOIADOR_TOKEN_KIT_FIELD } from "./lib/shared/apoiador-token.ts";
+import { APOIADOR_HOST, APOIADOR_TOKEN_KIT_FIELD, apoiadorTokenKvKey, computeApoiadorToken, type ApoiadorToken } from "./lib/shared/apoiador-token.ts";
 import { loadApoioPreferenciasConfig } from "./lib/apoio-preferencias-store.ts";
 import { VOTO_TEMA_PENDENTE_TAG } from "./voto-tema-lembrete.ts";
 import { ballotInputPath } from "./voto-tema-open.ts";
@@ -118,8 +118,7 @@ function linkDeVoto(ciclo: string, n: number, paginaApoiador: boolean, anchor: (
 }
 
 /** Pura — corpo HTML do e-mail: kicker + título + prazo (painel bege) + 1
- *  card contorno por opção da cédula, cada botão levando
- *  `?t={{ subscriber.voto_token }}`. Tabelas com estilo inline e tokens do DS
+ *  card contorno por opção da cédula, cada botão com o link de `linkDeVoto`. Tabelas com estilo inline e tokens do DS
  *  (teal só como texto: ponto do kicker + link do placar; botão cheio em ink
  *  numa célula de tabela, pro Outlook manter padding; font-size ∈ {12,16,22,26}). @pure */
 export function renderVotoTemaEmailHtml(ciclo: string, ballot: BallotTema, paginaApoiador = false): string {
@@ -173,6 +172,8 @@ export interface TestSendDeps {
   findTagIdByName: (name: string) => Promise<number | null>;
   fetchTagMembers: (tagId: number) => Promise<KitTagMember[]>;
   computeToken: (email: string) => Promise<string>;
+  /** `apoiador_token` do membro de teste, só com a página do apoiador ligada (#15950). */
+  computeApoiadorToken: (email: string) => Promise<ApoiadorToken>;
   putKv: (key: string, value: string) => Promise<void>;
   updateSubscriberFields: (id: number, fields: Record<string, string>) => Promise<void>;
   createBroadcast: (input: CreateBroadcastInput) => Promise<{ id: number }>;
@@ -214,16 +215,25 @@ export async function runTestSend(
   for (const m of members) {
     const token = await deps.computeToken(m.email);
     await deps.putKv(pollTokenKvKeyMirror(token), m.email);
-    await deps.updateSubscriberFields(m.id, { [KIT_VOTO_TOKEN_FIELD]: token });
+    const fields: Record<string, string> = { [KIT_VOTO_TOKEN_FIELD]: token };
+    // #15950: sem `apoiador_token` o e-mail cairia no ramo antigo e o teste
+    // passaria sem exercitar o link que vai para o eleitorado.
+    if (paginaApoiador) {
+      const apoiador = await deps.computeApoiadorToken(m.email);
+      await deps.putKv(apoiadorTokenKvKey(apoiador), m.email);
+      fields[APOIADOR_TOKEN_KIT_FIELD] = apoiador;
+    }
+    await deps.updateSubscriberFields(m.id, fields);
   }
-  log(`token "${KIT_VOTO_TOKEN_FIELD}" garantido para ${members.length} membro(s) de "${KIT_TEST_SEND_TAG_NAME}".`);
+  const tokens = paginaApoiador ? `${KIT_VOTO_TOKEN_FIELD}" e "${APOIADOR_TOKEN_KIT_FIELD}` : KIT_VOTO_TOKEN_FIELD;
+  log(`token "${tokens}" garantido para ${members.length} membro(s) de "${KIT_TEST_SEND_TAG_NAME}".`);
 
   const filter = buildTestSendFilter(tagId);
   const created = await deps.createBroadcast({
     subject: `[TESTE] Vote no tema do mês`,
     content: renderVotoTemaEmailHtml(ciclo, ballot, paginaApoiador),
     preview_text: APOIO_EXCLUSIVE_PREVIEW_TEXT,
-    description: buildVotoTemaKitDescription(ciclo, "test-send da merge tag voto_token, #9261"),
+    description: buildVotoTemaKitDescription(ciclo, "test-send das merge tags de voto, #9261"),
     send_at: null,
     subscriber_filter: filter,
     public: false,
@@ -248,7 +258,9 @@ export async function runTestSend(
   await deps.updateBroadcast(created.id, { send_at: sendAt });
   log(
     `broadcast de teste id=${created.id} agendado para ${sendAt} (só tag "${KIT_TEST_SEND_TAG_NAME}"). ` +
-      'Ao clicar, a página esperada é "não pertence ao eleitorado" (token substituído); "tag de e-mail não resolvida" = merge tag falhou.',
+      (paginaApoiador
+        ? 'Ao clicar, a página esperada é a do apoiador com "Seu voto não foi registrado" (token substituído, fora do eleitorado); "Não foi possível abrir sua página" = merge tag falhou. Endereço que é eleitor vota de verdade.'
+        : 'Ao clicar, a página esperada é "não pertence ao eleitorado" (token substituído); "tag de e-mail não resolvida" = merge tag falhou.'),
   );
   return { broadcastId: created.id, tagId, members: members.length, sendAt };
 }
@@ -303,6 +315,7 @@ export async function run(options: RunOptions): Promise<void> {
         findTagIdByName: (name) => findTagIdByName(name, kc),
         fetchTagMembers: (id) => fetchTagMembers(id, kc),
         computeToken: (email) => computePollToken(pollSecret, email),
+        computeApoiadorToken: (email) => computeApoiadorToken(pollSecret, email),
         putKv: async (key, value) => {
           await putTextToWorkerKV(key, value, kvConfig);
         },

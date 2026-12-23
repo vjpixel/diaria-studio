@@ -66,8 +66,8 @@ import {
 } from "../../../scripts/lib/shared/apoiador-meses.ts";
 import { BENEFICIO_SEMANAL, beneficiosDoNivel, type SemanaisIndice } from "../../../scripts/lib/shared/apoiador-beneficios.ts";
 import { parseSemanalIndex, semanalIndexKvKey } from "../../../scripts/lib/shared/semanais-apoio.ts"; // #16298
-import { renderApoiadorErroPage, renderApoiadorPage, type VotacaoPagina } from "./pagina.ts";
-import { lerVotacaoAberta, registrarVoto } from "./voto.ts";
+import { renderApoiadorErroPage, renderApoiadorPage, type AvisoVoto, type VotacaoPagina } from "./pagina.ts";
+import { lerVotacaoAberta, lerVotacaoDoCiclo, registrarVoto } from "./voto.ts";
 
 export interface Env {
   /** `apoiadortoken:`, `apoiadorconteudo:` e `preftoken:` (entradas reversas),
@@ -135,6 +135,7 @@ type Resolved =
       nivelIndisponivel: boolean;
     }
   | { ok: false; response: Response };
+type ResolvedOk = Extract<Resolved, { ok: true }>;
 
 const MSG_SO_LEITURA =
   "Este link é só de leitura e não altera preferências nem voto. Para mudar suas escolhas, abra o link “Seus benefícios e preferências de e-mail” no rodapé de um e-mail da diar.ia.br.";
@@ -289,27 +290,43 @@ async function readOptouts(env: Env, email: string): Promise<ApoioEmailKind[]> {
   return parsePrefRecord(await env.POLL.get(await prefRecordKvKey(email)))?.optouts ?? [];
 }
 
+interface VotoDaVisita {
+  votacao: VotacaoPagina | null;
+  aviso: AvisoVoto | null;
+}
+
 /**
- * Pure (#15950): a opção clicada no e-mail da votação (`&ciclo=AAMM&opcao=N`).
- * `null` = a página foi aberta sem link de voto. Só vale para a votação aberta
- * do MESMO ciclo e para uma opção que existe na cédula.
+ * A seção de voto de um GET (#15950). Com `ciclo`/`opcao` na URL (botão do e-mail
+ * da votação), lê a cédula daquele ciclo e marca a opção; todo clique que não
+ * pode virar voto ganha um aviso, inclusive falha de leitura, que nunca se passa
+ * por votação encerrada. Sem o link, é a seção de sempre.
  */
-export function escolhaDoEmail(url: URL, votacao: VotacaoPagina | null): { valida: number | null } | null {
+async function lerVotoDaVisita(url: URL, env: Env, resolved: ResolvedOk, now: Date): Promise<VotoDaVisita> {
   const ciclo = url.searchParams.get("ciclo");
   const opcao = url.searchParams.get("opcao");
-  if (ciclo === null || opcao === null) return null;
-  if (!votacao || votacao.ciclo !== ciclo || !/^\d{1,4}$/.test(opcao)) return { valida: null };
-  const n = Number(opcao);
-  return { valida: votacao.opcoes.some((o) => o.n === n) ? n : null };
+  const porLink = ciclo !== null || opcao !== null;
+  // Voto grava: sem escrita a seção nem é lida (#16024).
+  if (!resolved.escrita) return { votacao: null, aviso: porLink ? "leitura" : null };
+  const daPagina = () => lerVotacao(env, resolved.email, resolved.nivel, now);
+  if (!porLink) return { votacao: await daPagina(), aviso: null };
+  let votacao: VotacaoPagina | null;
+  try {
+    votacao = await lerVotacaoDoCiclo(env.POLL, resolved.email, ciclo ?? "", now);
+  } catch (e) {
+    console.error(`[apoiador] falha lendo a votação do link: ${e instanceof Error ? e.message : e}`);
+    return { votacao: null, aviso: "indisponivel" };
+  }
+  if (!votacao) return { votacao: await daPagina(), aviso: "fechada" };
+  const escolha = votacao.opcoes.find((o) => String(o.n) === opcao);
+  if (!escolha) return { votacao, aviso: "opcao" };
+  return { votacao: { ...votacao, escolhaDoEmail: escolha.n }, aviso: null };
 }
 
 export async function handleGet(request: Request, env: Env, now: () => Date = () => new Date()): Promise<Response> {
   const resolved = await resolveRequest(request, env);
   if (!resolved.ok) return resolved.response;
   const agora = now();
-  // Voto grava: sem escrita a seção nem é lida (#16024).
-  const votacao = resolved.escrita ? await lerVotacao(env, resolved.email, resolved.nivel, agora) : null;
-  const escolha = resolved.escrita ? escolhaDoEmail(new URL(request.url), votacao) : null;
+  const voto = await lerVotoDaVisita(new URL(request.url), env, resolved, agora);
   return html(
     renderApoiadorPage({
       emailMascarado: maskEmail(resolved.email),
@@ -322,9 +339,8 @@ export async function handleGet(request: Request, env: Env, now: () => Date = ()
       semanais: await lerSemanais(env, resolved.nivel),
       grupoNucleo: await lerGrupoNucleo(env, resolved.nivel, resolved.escrita),
       salvo: false,
-      // Voto automático só na cédula do ciclo do link; outra aberta aparece sem opção marcada por ele.
-      votacao: votacao && { ...votacao, escolhaDoEmail: escolha?.valida ?? null },
-      votoIndisponivel: escolha !== null && escolha.valida === null,
+      votacao: voto.votacao,
+      avisoVoto: voto.aviso,
       // A data de entrada no Núcleo é dado pessoal: link de conteúdo encaminhado não a mostra (#16024).
       contagem: resolved.escrita ? await lerContagem(env, resolved.email, resolved.nivel, agora) : null,
     }),
@@ -457,7 +473,13 @@ export default {
     }
     if (url.pathname === "/votar") {
       if (request.method === "POST") return handleVotar(request, env);
-      return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
+      // Aba restaurada ou endereço reaberto depois do voto: volta à página, sem votar.
+      if (request.method === "GET" || request.method === "HEAD") {
+        const t = url.searchParams.get(APOIADOR_TOKEN_QUERY_PARAM);
+        const destino = t === null ? "/" : `/?${APOIADOR_TOKEN_QUERY_PARAM}=${encodeURIComponent(t)}#voto`;
+        return new Response(null, { status: 303, headers: { ...HTML_HEADERS, Location: destino } });
+      }
+      return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD, POST" } });
     }
     if (url.pathname !== "/" && url.pathname !== "") {
       return new Response("Not found", { status: 404, headers: { "X-Robots-Tag": "noindex" } });

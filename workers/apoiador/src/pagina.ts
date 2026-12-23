@@ -94,15 +94,19 @@ export interface VotacaoPagina {
   opcoes: Array<{ n: number; titulo: string; descricao: string; votos: number }>;
 }
 
-/** Quem clicou numa opção do e-mail e não tem votação aberta precisa saber que o
- *  clique não valeu (#15950). */
-export const AVISO_VOTO_INDISPONIVEL =
-  "Seu voto não foi registrado: esta votação não está aberta para você agora. Ela pode já ter encerrado.";
+/** Quem clicou numa opção do e-mail e não teve o voto dado precisa saber que o
+ *  clique não valeu, e por quê (#15950). */
+export const AVISOS_VOTO = {
+  fechada: "Seu voto não foi registrado: esta votação não está aberta para você agora. Ela pode já ter encerrado.",
+  opcao: "Seu voto não foi registrado: a opção do link não existe nesta votação. Escolha uma abaixo.",
+  indisponivel: "Seu voto não foi registrado: não consegui abrir a votação agora. Clique de novo no link do e-mail em alguns minutos.",
+  leitura: "Seu voto não foi registrado: este link é só de leitura. Vote pelo e-mail da votação.",
+} as const;
+export type AvisoVoto = keyof typeof AVISOS_VOTO;
 
 export interface ApoiadorPageOptions {
-  /** Chegou por um link de voto do e-mail, mas aquele voto não pode ser dado (outro
-   *  ciclo, encerrada, opção inexistente ou falha de leitura). */
-  votoIndisponivel?: boolean;
+  /** Chegou por um link de voto do e-mail, mas aquele voto não pode ser dado. */
+  avisoVoto?: AvisoVoto | null;
   /** E-mail já mascarado (`maskEmail`), nunca o endereço inteiro. */
   emailMascarado: string;
   /** `null` = o nível ainda não está na tabela de sync (ver `README.md`). */
@@ -239,7 +243,7 @@ export function renderVotacao(v: VotacaoPagina, token: string, votoSalvo: boolea
   const proprio = pendente
     ? " A opção que você escolheu no e-mail está marcada: confirme no botão."
     : v.meuVoto !== null && !votoSalvo ? " Seu voto atual está marcado; mudar vale até o fim." : "";
-  return `<h2 id="voto">Voto do tema do mês</h2>
+  return `<h2>Voto do tema do mês</h2>
      <div class="voto">
        <p class="sub"><strong>${htmlEscape(v.titulo)}</strong>.${prazo}${proprio} Parcial: ${v.total} ${v.total === 1 ? "voto" : "votos"}.</p>
        ${aviso}
@@ -287,10 +291,11 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
     ? `${renderSecaoBonus(renderBonus(opts.nivel, opts.tokenConteudo, opts.contagem, opts.semanais, opts.grupoNucleo))}
      ${renderProximo(opts.nivel)}`
     : "";
-  const votoPerdido = opts.votoIndisponivel === true
-    ? `<div class="erro"${opts.votacao ? "" : ' id="voto"'}>${htmlEscape(AVISO_VOTO_INDISPONIVEL)}</div>`
-    : "";
-  const votacao = votoPerdido + (opts.votacao ? renderVotacao(opts.votacao, opts.token, opts.votoSalvo === true) : "");
+  // A âncora `#voto` do link envolve o aviso e a cédula: o aviso nunca fica acima da tela.
+  const voto =
+    (opts.avisoVoto ? `<div class="erro">${htmlEscape(AVISOS_VOTO[opts.avisoVoto])}</div>` : "") +
+    (opts.votacao ? renderVotacao(opts.votacao, opts.token, opts.votoSalvo === true) : "");
+  const votacao = voto && `<div id="voto">${voto}</div>`;
   const leitura = opts.somenteLeitura === true;
   const form = leitura
     ? `<h2>Seus e-mails</h2>

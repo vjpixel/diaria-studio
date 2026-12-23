@@ -48,7 +48,7 @@ import {
   selectNucleoDesdeRows,
   writeNucleoDesde,
 } from "../scripts/apoiador-nucleo-desde.ts";
-import { handleGet, handleVotar, type Env as ApoiadorEnv } from "../workers/apoiador/src/index.ts";
+import apoiadorWorker, { handleGet, handleVotar, type Env as ApoiadorEnv } from "../workers/apoiador/src/index.ts";
 import type { SelectableKitSubscriber } from "../scripts/lib/shared/kit-apoio-tag.ts";
 
 const SECRET = "segredo-de-teste-com-tamanho-suficiente-123";
@@ -461,13 +461,49 @@ describe("#15950 resíduo — voto do tema na página", () => {
     for (const [ciclo, opcao] of [["2612", "1"], ["2701", "9"], ["2701", "1x"]]) {
       const body = await clicar(CONSELHO, f.env, ciclo, opcao);
       assert.match(body, aviso, `${ciclo}/${opcao}`);
+      assert.match(body, /<div id="voto"><div class="erro">/);
       assert.doesNotMatch(body, /<script>/);
     }
+    assert.match(await clicar(CONSELHO, f.env, "2701", "9"), /a opção do link não existe/);
     assert.match(await clicar(CLUBE, f.env, "2701", "1"), aviso);
     const vencida = await clicar(CONSELHO, f.env, "2701", "1", new Date("2026-12-29T12:00:00-03:00"));
     assert.match(vencida, aviso);
     assert.doesNotMatch(vencida, /<script>/);
     assert.doesNotMatch((await getPage(await tokenOf(CLUBE), f.env)).body, aviso);
+  });
+
+  it("falha do KV no link de voto nunca se passa por votação encerrada", async () => {
+    const f = await worker();
+    f.poll.listDown = true;
+    const body = await clicar(CONSELHO, f.env, "2701", "1");
+    assert.match(body, /não consegui abrir a votação agora/);
+    assert.doesNotMatch(body, /já ter encerrado|<script>/);
+  });
+
+  it("eleitor da cédula vota pelo link mesmo sem o nível sincronizado, como no link antigo", async () => {
+    const f = await worker();
+    f.nivel.data.clear();
+    const body = await clicar(CONSELHO, f.env, "2701", "1");
+    assert.match(body, /value="1" checked/);
+    assert.match(body, /<script>/);
+  });
+
+  it("link só de leitura com opção: avisa, não mostra a cédula e não vota", async () => {
+    const f = await worker();
+    const t = "d".repeat(32);
+    f.poll.data.set(`apoiadorconteudo:${t}`, CONSELHO);
+    const res = await handleGet(new Request(`https://apoiador.diar.ia.br/?t=${t}&ciclo=2701&opcao=1`), f.env, () => AGORA);
+    const body = await res.text();
+    assert.match(body, /este link é só de leitura/);
+    assert.doesNotMatch(body, /Tema de janeiro|<script>|action="\/votar/);
+  });
+
+  it("GET /votar volta à página sem votar", async () => {
+    const f = await worker();
+    const res = await apoiadorWorker.fetch(new Request(`https://apoiador.diar.ia.br/votar?t=${"e".repeat(32)}`), f.env);
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get("location"), `/?t=${"e".repeat(32)}#voto`);
+    assert.deepEqual(f.poll.puts, []);
   });
 
   it("quem não é do eleitorado nunca vê a seção (nem que existe votação)", async () => {

@@ -20,9 +20,9 @@ O token sai do e-mail do Kit. O nível vem de `apoio:{sha256(email)}` no KV `ART
 
 ## Voto do tema do mês
 
-A seção aparece só para quem está no eleitorado da cédula aberta e some quando não há cédula, quando há resultado final ou quando o prazo passou. É a MESMA urna do link do e-mail (`voto_token` em `especial.diar.ia.br/votacao/...`): cédula `tema:ballot:{ciclo}`, voto `tema:vote:{ciclo}:{email}` e resultado `tema:result:{ciclo}` no KV `POLL`, lógica de `voto-tema-core.ts`. Votar na página e pelo e-mail grava a mesma chave, e o último clique vence. O eleitorado é o gravado na abertura (hash dos e-mails); quem não é eleitor nunca vê a seção. A contagem parcial aparece para quem pode votar. Falha de leitura do KV esconde a seção e mantém bônus e preferências; falha de escrita responde 503.
+A seção aparece só para quem está no eleitorado da cédula aberta e some quando não há cédula, quando há resultado final ou quando o prazo passou. É a MESMA urna do link antigo (`voto_token` em `especial.diar.ia.br/votacao/...`), hoje reserva do e-mail: cédula `tema:ballot:{ciclo}`, voto `tema:vote:{ciclo}:{email}` e resultado `tema:result:{ciclo}` no KV `POLL`, lógica de `voto-tema-core.ts`. Votar na página e pelo e-mail grava a mesma chave, e o último clique vence. O eleitorado é o gravado na abertura (hash dos e-mails); quem não é eleitor nunca vê a seção. A contagem parcial aparece para quem pode votar. Falha de leitura do KV esconde a seção e mantém bônus e preferências; falha de escrita responde 503.
 
-O botão de cada opção no e-mail da votação abre `/?t=...&ciclo=AAMM&opcao=N#voto`. O GET nunca grava: a página marca a opção e um script envia o formulário (o "1 clique" da #8371); sem JS, a pessoa confirma no botão. Se a votação daquele ciclo não está aberta para ela, a página diz que o voto não foi registrado.
+O botão de cada opção no e-mail da votação abre `/?t=...&ciclo=AAMM&opcao=N#voto`. O GET nunca grava: a página marca a opção e um script envia o formulário (o "1 clique" da #8371); sem JS, a pessoa confirma no botão. Por esse link só a cédula e o eleitorado decidem (sem o filtro de nível, como no link antigo). Todo clique que não vira voto ganha um aviso com o motivo: votação fechada, opção inexistente, falha de leitura ou link só de leitura. `GET /votar` (aba restaurada) volta à página sem votar.
 
 ## Meses da caneca
 
@@ -46,7 +46,7 @@ Link de conteúdo (Retrospectiva, Manual de Bolso, Hora Prática, e-mail de entr
 
 | Token | Campo no Kit | Entrada KV | Escopo |
 |---|---|---|---|
-| `apoiador_token` (`HMAC "apoiador:v1:"`) | `apoiador_token` | `apoiadortoken:{token}` | escrita: preferências e voto. Só no link do rodapé |
+| `apoiador_token` (`HMAC "apoiador:v1:"`) | `apoiador_token` | `apoiadortoken:{token}` | escrita: preferências e voto. Só no link do rodapé e nos botões de voto do e-mail da votação (#15950) |
 | `apoiador_conteudo_token` (`HMAC "apoiador-conteudo:v1:"`) | `apoiador_conteudo_token` | `apoiadorconteudo:{token}` (reversa, `POLL` e `ALLOWLIST`) e `apoiadorconteudo-de:{sha256(email)}` (direta, `POLL`) | leitura: abre o gate e a página sem formulário |
 | `apoio_token` legado | `apoio_token` | `apoiotoken:{token}` | leitura (link de entrega já enviado) |
 | `pref_token` legado | `pref_token` | `preftoken:{token}` | escrita (só sai no rodapé) |
@@ -68,4 +68,4 @@ Com token de leitura a página mostra nível e bônus com o arquivo, sem o e-mai
 
 ## Retirada dos tokens antigos (não feita)
 
-`apoio_token`, `pref_token` e `voto_token` seguem preenchidos e valendo. Quando os e-mails com link antigo deixarem de circular, retirar os três campos, os três scripts e as três famílias de chave. O `voto_token` é o último: a página já vota (acima), mas o e-mail de abertura da votação (`publish-voto-tema-kit.ts`) leva o link da página, e usa `voto_token` só como reserva para quem não tem `apoiador_token`.
+`apoio_token`, `pref_token` e `voto_token` seguem preenchidos e valendo. Quando os e-mails com link antigo deixarem de circular, retirar os três campos, os três scripts e as três famílias de chave. O `voto_token` é o último: a página já vota (acima) e o e-mail de abertura da votação (`publish-voto-tema-kit.ts`) leva o link da página, e usa `voto_token` só como reserva para quem não tem `apoiador_token`.

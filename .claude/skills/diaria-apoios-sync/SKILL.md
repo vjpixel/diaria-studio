@@ -132,10 +132,10 @@ O primeiro preenche `apoio_token` e a entrada reversa do link mágico; o segundo
 público. Não criar campos, alterar config nem usar `--test-send` nesta skill.
 
 `scripts/apoiador-tokens.ts` (`apoiador_token`/`apoiador_conteudo_token`, #15950,
-#16024) NÃO faz parte deste passo: quando a página `apoiador.diar.ia.br` for
-ligada, rodar o dry-run dele junto e decidir a inclusão (nova entrada de comando
-e atualização do teste `test/apoios-sync-projecoes-16068.test.ts`) em issue
-própria, nunca ampliando o passo à mão.
+#16024) NÃO faz parte deste passo. A página `apoiador.diar.ia.br` foi ligada em
+22/12/2026, e a inclusão está na #16343; até lá, rodar o dry-run dele junto e
+relatar quem está sem token (essa pessoa recebe os links antigos), nunca
+ampliando o passo à mão.
 
 Falha de config, campo ou segredo deve aparecer como pendência; não disparar
 e-mail para validar. Em caso de falha, atualizar o painel no Passo 5 e relatar
