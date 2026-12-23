@@ -133,7 +133,11 @@ checkout principal a partir de dentro de um worktree. **Nunca symlinkar `node_mo
 ## 4. Disciplina de testes (#2959) — NUNCA a suíte completa local
 
 Testes locais = **`npx tsc --noEmit`** (typecheck) **+ só os arquivos de teste
-afetados/novos** (`npx tsx --test test/<arquivo-tocado>.test.ts test/lib-boundary.test.ts`).
+afetados/novos** (`npm run test:file -- test/<arquivo-tocado>.test.ts test/lib-boundary.test.ts`).
+O `test:file` roda só os arquivos passados, sob a mesma barreira da suíte (sem
+credencial, sem rede externa, sem escrita em `data/` nem no `.env`, #16618);
+`npx tsx --test` direto fica fora dela e não é usado. `scripts/run-tests.ts`
+com nomes de arquivo NÃO filtra: soma-os à suíte inteira.
 **NUNCA `npm test` completo local** — o CI já roda a suíte inteira como gate
 autoritativo antes do merge (#636/#633); repetir os ~11k testes/~3min no
 worktree é redundante e é justamente o comando que dispara o auto-background do
@@ -146,7 +150,7 @@ full-run local for genuinamente necessário (raro — mudança ampla em
 por `| tail -40` pra forçar o resultado a voltar na própria chamada.
 
 **Subagente que tocar QUALQUER arquivo listado em `ORCHESTRATOR_FILES` no topo
-de `test/orchestrator-prompt.test.ts` roda `NODE_TEST_SNAPSHOTS=1 npx tsx --test test/orchestrator-prompt.test.ts`
+de `test/orchestrator-prompt.test.ts` roda `npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts`
 antes do push (#634).** Não confiar em enumerar os caminhos à mão aqui (#6767;
 histórico: `docs/rodadas-autonomas-historico.md#dr-6767`). Ler o array `ORCHESTRATOR_FILES` do teste é sempre a fonte
 correta — hoje ele inclui `orchestrator.md` e `orchestrator-stage-{0-preflight,
@@ -158,7 +162,7 @@ antes do push — inclusive quando a mudança nasceu de sincronizar um
 arquivo do orchestrator "de propósito" para o guard se aplicar).
 
 **O snapshot regenerado ENTRA no commit (#14928).** Com
-`NODE_TEST_SNAPSHOTS=1`, o teste passa e REESCREVE
+`--update-snapshots`, o teste passa e REESCREVE
 `test/__snapshots__/orchestrator-prompt.snap.json` em silêncio quando o
 playbook mudou. Logo depois, rodar `git status`: se o snapshot aparece
 modificado, ele vai no `git add` junto com o playbook. Esquecido, o CI
@@ -184,7 +188,7 @@ estáticos pra scripted ganha `main=`/`src/index.ts` e passa a ser membro de
 nenhum `test/*.ts`; histórico: `docs/rodadas-autonomas-historico.md#dr-7056`). Antes do push, rodar `npx tsx
 scripts/which-set-guards.ts` (sem args — usa `git diff` contra
 `origin/master`/`master`; aceita `--files a,b` pra uma lista explícita) e
-incluir o(s) `testFiles` que ele apontar na chamada de `npx tsx --test`
+incluir o(s) `testFiles` que ele apontar na chamada de `npm run test:file`
 acima. Registro dos guards de conjunto conhecidos vive em
 `scripts/which-set-guards.ts` (`SET_GUARDS`), não repetido aqui — mesma
 razão do `ORCHESTRATOR_FILES` logo acima: o array pode crescer sem que a
@@ -312,7 +316,7 @@ system-reminder da sua sessão.
 `docs/overnight-nightly-chain.md`):** `git -C <dir> ...`, `cd <dir> && git
 ...`, `git merge`, `node --test`, `node --import tsx --test`, `npx --no-install
 tsx` e `node_modules/.bin/tsx`, `gh api` cru, e laço `for` com variável. Use a
-forma canônica: `git` com cwd no worktree, `npx tsx --test` depois do `npm ci`
+forma canônica: `git` com cwd no worktree, `npm run test:file -- <arquivos>` depois do `npm ci`
 do próprio worktree (nunca o `tsx` do checkout principal), `npx tsx
 scripts/gh-pr-update-branch.ts --pr N [--repo owner/name]` para atualizar a
 branch da PR com a base. Se a forma canônica for negada, não tente as

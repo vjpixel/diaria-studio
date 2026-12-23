@@ -1596,6 +1596,11 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
     head = basename(args[k]);
     args = args.slice(k + 1);
   }
+  // `npm run test:file` (#16618) executa os operandos como `tsx --test`.
+  if (head === "npm" && args[0] === "run" && args[1] === "test:file") {
+    head = "tsx";
+    args = ["--test", ...args.slice(2).filter((a) => a !== "--")];
+  }
   if (head === "cd" || head === "pushd") {
     const target = args.find((a) => !a.startsWith("-"));
     if (target && target !== "-") return { cwd: isAnchored(toPosix(target)) || !cwd ? target : `${toPosix(cwd)}/${target}` };

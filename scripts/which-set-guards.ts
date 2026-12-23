@@ -363,7 +363,7 @@ export interface SetGuardHit {
 export interface SetGuardReport {
   readonly triggered: boolean;
   readonly hits: readonly SetGuardHit[];
-  /** `testFiles` de todos os hits, deduplicado — pronto pra colar num `npx tsx --test`. */
+  /** `testFiles` de todos os hits, deduplicado — pronto pra colar num `npm run test:file --`. */
   readonly testFilesToRun: readonly string[];
 }
 
@@ -409,7 +409,7 @@ export function formatReport(report: SetGuardReport): string {
   });
   return (
     `which-set-guards: ${report.hits.length} guard(s) de conjunto afetado(s):\n${lines.join("\n")}\n\n` +
-    `Rode antes do push:\n  npx tsx --test ${report.testFilesToRun.join(" ")}`
+    `Rode antes do push:\n  npm run test:file -- ${report.testFilesToRun.join(" ")}`
   );
 }
 

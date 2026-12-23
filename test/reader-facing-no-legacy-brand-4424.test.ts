@@ -40,7 +40,7 @@
  *     workspace Diar.ia se houver seletor"): mesma categoria. O playbook foi
  *     arquivado em `docs/archive/beehiiv-playbook.md`, fora desta varredura.
  *   - `test/__snapshots__/ds-golden-full-render.snap.json`: regenerado via
- *     `NODE_TEST_SNAPSHOTS=1 npx tsx --test test/ds-golden-full-render.test.ts`,
+ *     `npm run test:file -- --update-snapshots test/ds-golden-full-render.test.ts`,
  *     nunca editado à mão — não faz sentido um guard estático aqui (o próprio
  *     teste de snapshot já falha se o HTML gerado divergir).
  */

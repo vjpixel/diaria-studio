@@ -121,7 +121,7 @@ Quando a issue de follow-up (#5010) for aberta pra ligar isto de fato:
    `orchestrator-stage-0-preflight.md`/`orchestrator-stage-3.md` já fazem
    parcialmente (ver como eles introduzem `stage-0-run.ts`/`stage-3-run.ts`
    como o caminho principal, preservando a prosa como fallback/referência).
-5. **Rodar `NODE_TEST_SNAPSHOTS=1 npx tsx --test test/orchestrator-prompt.test.ts`**
+5. **Rodar `npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts`**
    (regra #634, `context/overnight-dispatch-rules.md` item 4) antes do
    push — qualquer edição em `.claude/agents/orchestrator-*.md` passa por
    esse teste.

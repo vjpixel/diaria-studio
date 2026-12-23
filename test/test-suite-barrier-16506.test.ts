@@ -295,6 +295,58 @@ describe("#16506 — revisão da barreira", () => {
   });
 });
 
+describe("#16618 — ajustes da barreira", () => {
+  it(".env não se escreve, nem parecendo ausente", () => {
+    const out = child(`${PRELUDE}
+      const env = join(HERE, ".env");
+      for (const fn of [
+        () => writeFileSync(env, "x"),
+        () => writeFile(env, "x"),
+        () => fs.appendFileSync(env, "x"),
+        () => fs.openSync(env, "w"),
+        () => fs.createWriteStream(env),
+        () => new fs.WriteStream(env),
+        () => fs.copyFileSync(join(HERE, "data", "registro.jsonl"), env),
+        () => fs.renameSync(env, join(HERE, "env-movido")),
+        () => fs.rmSync(env, { force: true }),
+      ]) console.log(await msg(fn));`);
+    // `rm` de um `.env` que existe é recusado como os demais.
+    const lines = out.split("\n");
+    assert.equal(lines.length, 9);
+    for (const line of lines) assert.match(line, /em \.env real .* bloqueado/);
+    assert.equal(readFileSync(join(fake, ".env"), "utf8"), "FAKE_SERVICE_API_KEY=valor-ficticio\n");
+  });
+
+  it("fs.WriteStream sem new continua funcionando e recusando data/", () => {
+    const out = child(`${PRELUDE}
+      const end = (s) => new Promise((ok, no) => s.on("error", no).on("close", ok).end("ok"));
+      await end(fs.WriteStream(join(HERE, "fora-1.txt")));
+      const inherited = Object.create(fs.WriteStream.prototype);
+      fs.WriteStream.call(inherited, join(HERE, "fora-2.txt"));
+      await end(inherited);
+      console.log(fs.readFileSync(join(HERE, "fora-1.txt"), "utf8") + fs.readFileSync(join(HERE, "fora-2.txt"), "utf8"));
+      console.log(await msg(() => fs.WriteStream(join(HERE, "data", "registro.jsonl"))));`);
+    const lines = out.split("\n");
+    assert.equal(lines[0], "okok");
+    assert.match(lines[1], /WriteStream em data\/ real .* bloqueado/);
+  });
+
+  it("DIARIA_TEST_SUITE_PRELOAD herdada sem a marca é ignorada e descartada", () => {
+    const stale = { [TEST_SUITE_PRELOAD_ENV]: fakePreload() };
+    const env = suiteChildEnv({ PATH: process.env.PATH, ...stale });
+    assert.notEqual(env[TEST_SUITE_PRELOAD_ENV], fakePreload());
+    assert.ok(!env.NODE_OPTIONS?.includes(fakePreload()));
+    const mod = pathToFileURL(join(ROOT, "scripts", "lib", "test-suite-preload.mjs")).href;
+    const r = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", `const m = await import(${JSON.stringify(mod)}); console.log(m.PRELOAD_IMPORT_FLAG);`],
+      { encoding: "utf8", env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, [TEST_SUITE_ENV]: "", ...stale } },
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), `--import=${mod}`);
+  });
+});
+
 describe("#16506 — cópia do preload", () => {
   it("script de um checkout copiado escreve no data/ dele; o do original segue recusado", () => {
     const copy = mkdtempSync(join(tmpdir(), "suite-barrier-copia-16506-"));

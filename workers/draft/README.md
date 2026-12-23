@@ -35,7 +35,7 @@ npx wrangler deploy
 ## Tests
 
 ```bash
-node --import tsx --test test/workers-draft.test.ts
+npm run test:file -- test/workers-draft.test.ts
 ```
 
 Cobre handlers GET/PUT, auth HMAC, validação de input, CORS preflight.

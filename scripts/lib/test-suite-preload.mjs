@@ -10,10 +10,13 @@
  *  - rede: conexão TCP/TLS (logo `fetch`, `http`, `https`) só para host local;
  *  - `data/` do checkout (e do checkout principal, num worktree): escrita
  *    recusada;
- *  - `.env` desses checkouts: invisível (`existsSync` falso, leitura ENOENT);
+ *  - `.env` desses checkouts: invisível (`existsSync` falso, leitura ENOENT)
+ *    e escrita recusada (#16618);
  *  - filho criado com `env` próprio herda a marca e este preload.
  *
  * É `.mjs` sem dependência: roda antes do loader do `tsx`.
+ *
+ * Arquivo avulso passa pela mesma barreira com `npm run test:file` (#16618).
  *
  * `DIARIA_TEST_SUITE_LOG=<arquivo>` registra cada recusa (diagnóstico de qual
  * teste ainda tenta sair do isolamento, mesmo quando o código engole o erro).
@@ -36,7 +39,10 @@ const SELF = pathToFileURL(fileURLToPath(import.meta.url)).href;
 // A raiz protegida é a do checkout que abriu a suíte. Uma cópia deste módulo
 // (teste que copia `scripts/` para um tmpdir) não se instala nem protege a
 // própria raiz: tudo abaixo deriva do original.
-const ORIGINAL = process.env[TEST_SUITE_PRELOAD_ENV] || SELF;
+// A variável só vale junto da marca: exportada solta num shell, apontaria a
+// barreira para outro checkout e deixaria este aberto (#16618).
+const inheritedPreload = (env) => (env[TEST_SUITE_ENV] === "1" ? env[TEST_SUITE_PRELOAD_ENV] : undefined);
+const ORIGINAL = inheritedPreload(process.env) || SELF;
 const HERE = fileURLToPath(ORIGINAL);
 const ROOT = resolve(dirname(HERE), "..", "..");
 export const PRELOAD_IMPORT_FLAG = `--import=${ORIGINAL}`;
@@ -49,7 +55,7 @@ export const EMPTY_DOTENV_PATH = join(dirname(HERE), "test-suite.empty");
  */
 export function withTestSuiteBarrier(env) {
   const current = env.NODE_OPTIONS ?? "";
-  const preload = env[TEST_SUITE_PRELOAD_ENV] || ORIGINAL;
+  const preload = inheritedPreload(env) || ORIGINAL;
   const flag = `--import=${preload}`;
   return {
     ...env,
@@ -213,11 +219,14 @@ function install() {
     chown: [[0]],
     lchown: [[0]],
   };
+  // `.env` também não se escreve: ele parece ausente, e um "cria se não
+  // existe" sobrescreveria o real (#16618).
+  const protectedLabel = (p) => (inData(p) ? "data/" : isEnvFile(p) ? ".env" : null);
   const blocked = (name, args) => {
     const [targets, harmless] = WRITE_OPS[name];
-    const hit = targets.find((i) => inData(args[i]));
+    const hit = targets.find((i) => protectedLabel(args[i]));
     if (hit === undefined || harmless?.(args)) return null;
-    return refuse(`${name} em data/ real (${String(args[hit])})`);
+    return refuse(`${name} em ${protectedLabel(args[hit])} real (${String(args[hit])})`);
   };
   const wrap = (holder, key, make) => {
     const original = holder[key];
@@ -247,18 +256,26 @@ function install() {
       return original(...args);
     });
   }
+  const refuseStream = (api, path) => {
+    const label = protectedLabel(path);
+    if (label) throw refuse(`${api} em ${label} real (${String(path)})`);
+  };
   wrap(fs, "createWriteStream", (original) => (path, options) => {
-    if (inData(path)) throw refuse(`createWriteStream em data/ real (${String(path)})`);
+    refuseStream("createWriteStream", path);
     return original(path, options);
   });
 
+  // Função, não `class`: bibliotecas no estilo `graceful-fs` chamam
+  // `WriteStream` sem `new`, com `this` herdado do protótipo (#16618).
   wrap(fs, "WriteStream", (Original) => {
-    return class WriteStream extends Original {
-      constructor(path, options) {
-        if (inData(path)) throw refuse(`WriteStream em data/ real (${String(path)})`);
-        super(path, options);
-      }
-    };
+    function WriteStream(path, options) {
+      refuseStream("WriteStream", path);
+      if (new.target) return Reflect.construct(Original, [path, options], new.target);
+      if (this instanceof WriteStream) return Reflect.apply(Original, this, [path, options]);
+      return new WriteStream(path, options);
+    }
+    WriteStream.prototype = Original.prototype;
+    return Object.setPrototypeOf(WriteStream, Original);
   });
 
   // ── `.env` invisível ────────────────────────────────────────────────────

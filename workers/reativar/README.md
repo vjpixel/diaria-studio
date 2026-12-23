@@ -101,7 +101,7 @@ de uma checagem que cobre um edge case raro (população cap 300).
 ## Tests
 
 ```bash
-node --import tsx --test test/reativar-worker-4476.test.ts
+npm run test:file -- test/reativar-worker-4476.test.ts
 ```
 
 Cobre parse/validação do `?email=`, a chamada de ativação (fetch mockado —
