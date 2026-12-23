@@ -122,6 +122,49 @@ export function unquotePorcelainPath(path: string): string {
   return Buffer.from(bytes).toString("utf8");
 }
 
+/** Linha do porcelain em conflito de merge (`git help status`, "unmerged"). */
+export function isUnmerged(line: string): boolean {
+  return /^(DD|AU|UD|UA|DU|AA|UU) /.test(line);
+}
+
+/** `true` sse o índice não ficou com arquivo ADICIONADO fora das pastas de
+ * código (#16431), conferido depois do `git reset` dos excluídos. */
+function indexOutsideCode(spawn: SpawnFn, allowed: readonly string[]): { ok: true } | { ok: false; detail: string } {
+  const res = spawn("git", ["diff", "--cached", "--name-only", "-z", "--find-renames", "--diff-filter=A"]);
+  if (res.status !== 0) return { ok: false, detail: `git diff --cached falhou: ${res.stderr.trim()}` };
+  const left = res.stdout
+    .split("\0")
+    .filter((p) => p && !allowed.includes(p) && !RESCUE_CODE_DIRS.some((dir) => p.startsWith(dir)));
+  return left.length === 0 ? { ok: true } : { ok: false, detail: `continuam no índice: ${left.join(", ")}` };
+}
+
+/** Branches de resgate que nunca foram publicadas (sem upstream e sem ref
+ * remota): sem relistar, só o tick que as criou avisaria (#16431). */
+export function listLocalOnlyRescueBranches(spawn: SpawnFn): string[] | null {
+  const list = (ref: string, format: string): string[] | null => {
+    const res = spawn("git", ["for-each-ref", `--format=${format}`, ref]);
+    return res.status === 0 ? res.stdout.split("\n").filter((l) => l.trim()) : null;
+  };
+  const local = list("refs/heads/continuo/", "%(refname:short)\t%(upstream)");
+  const remoteRefs = list("refs/remotes/origin/continuo/", "%(refname:lstrip=3)");
+  if (local === null || remoteRefs === null) return null; // falha do git não é "nenhuma"
+  const remote = new Set(remoteRefs);
+  return local
+    .map((line) => line.split("\t"))
+    .filter(([name, upstream]) => name.startsWith("continuo/rescue-") && !upstream && !remote.has(name))
+    .map(([name]) => name);
+}
+
+function localOnlyWarning(spawn: SpawnFn): string {
+  const branches = listLocalOnlyRescueBranches(spawn);
+  if (branches === null) {
+    return " ATENÇÃO (#16431): não consegui listar as branches de resgate só local (git for-each-ref falhou).";
+  }
+  return branches.length === 0
+    ? ""
+    : ` ATENÇÃO (#16431): branch(es) de resgate só local, sem cópia no remoto: ${branches.join(", ")}.`;
+}
+
 /** Separa (puro) os arquivos NOVOS (`??`, `A` ou ` A` de `git add -N`, nunca
  * commitados) fora de `RESCUE_CODE_DIRS` do que pode entrar no commit de
  * resgate. `indexOnly` são os `AD`: a única cópia está no índice. */
@@ -135,7 +178,8 @@ export function splitOutsideCode(lines: readonly string[]): {
   const rest: string[] = [];
   for (const line of lines) {
     const path = unquotePorcelainPath(line.slice(3));
-    const isNew = line.startsWith("??") || line.startsWith("A") || line.startsWith(" A");
+    // conflito de merge (`AA`, `AU`) não é arquivo novo (#16431)
+    const isNew = !isUnmerged(line) && (line.startsWith("??") || line.startsWith("A") || line.startsWith(" A"));
     if (!isNew || RESCUE_CODE_DIRS.some((dir) => path.startsWith(dir))) rest.push(line);
     else if (line.startsWith("AD")) indexOnly.push(path);
     else outside.push(path);
@@ -360,7 +404,7 @@ export function rescueOrphanedWork(
       return { outcome: "rescue_failed", message: `git status --porcelain falhou: ${statusRes.stderr.trim()}` };
     }
     if (!hasUncommittedWork(statusRes.stdout)) {
-      return { outcome: "clean", message: "checkout compartilhado limpo — nada a recuperar." };
+      return { outcome: "clean", message: `checkout compartilhado limpo — nada a recuperar.${localOnlyWarning(spawn)}` };
     }
 
     // #11544: rascunho de corpo de review (`.rv*.md`, `.review-*.md`, `.dr-*`)
@@ -373,7 +417,7 @@ export function rescueOrphanedWork(
         outcome: "clean",
         message:
           `checkout compartilhado só tem rascunho(s) de review, não resgatado(s) (#11544): ` +
-          `${split.scratch.join(", ")}.`,
+          `${split.scratch.join(", ")}.${localOnlyWarning(spawn)}`,
       };
     }
 
@@ -410,6 +454,16 @@ export function rescueOrphanedWork(
       };
     }
 
+    const unmerged = split.work.filter(isUnmerged).map((line) => unquotePorcelainPath(line.slice(3)));
+    if (unmerged.length > 0) {
+      return {
+        outcome: "rescue_failed",
+        message:
+          `resgate não feito, checkout e índice intocados: arquivo(s) em conflito de merge ` +
+          `(${unmerged.join(", ")}). Resolver à mão antes de rodar de novo (#16431).`,
+      };
+    }
+
     const { outside, rest, indexOnly } = splitOutsideCode(split.work);
     // commitar o índice publicaria o arquivo, e tirá-lo do índice o apagaria
     if (indexOnly.length > 0 && rest.length > 0) {
@@ -431,12 +485,20 @@ export function rescueOrphanedWork(
               `(${outside.join(", ")}) — investigar antes de qualquer git commit (#16425).`,
           };
         }
+        const index = indexOutsideCode(spawn, indexOnly);
+        if (!index.ok) {
+          return {
+            outcome: "rescue_failed",
+            message: `${index.detail} — investigar antes de qualquer git commit (#16431).`,
+          };
+        }
       }
       return {
         outcome: "clean",
         leftOut: [...outside, ...indexOnly],
         message:
-          `nada a resgatar no checkout compartilhado.${outsideWarning(outside)}${indexOnlyWarning(indexOnly)}`,
+          `nada a resgatar no checkout compartilhado.${outsideWarning(outside)}${indexOnlyWarning(indexOnly)}` +
+          localOnlyWarning(spawn),
       };
     }
 
@@ -475,6 +537,16 @@ export function rescueOrphanedWork(
             `investigar manualmente antes de trocar de branch (#11544).`,
         };
       }
+    }
+
+    const index = indexOutsideCode(spawn, []);
+    if (!index.ok) {
+      return {
+        outcome: "rescue_failed",
+        message:
+          `${index.detail} na branch ${plan.branchName} — trabalho staged mas NÃO commitado, investigar ` +
+          `manualmente antes de trocar de branch (#16431).`,
+      };
     }
 
     const commitRes = spawn("git", ["commit", "-m", plan.commitMessage]);

@@ -97,7 +97,8 @@ import {
   formatBackupTimestamp,
   redactConfigText,
   REASON_SIDE_SUFFIX,
-  UnsafeMultilineSecretError,
+  UnsafeRedactionError,
+  configFormatFromPath,
 } from "./lib/hermes-config-writer.ts";
 
 const LOG_PREFIX = "[write-hermes-config]";
@@ -365,9 +366,11 @@ function main(): void {
       const sensitiveKeys = sensitiveKeysValue ? sensitiveKeysValue.split(",").map((k) => k.trim()).filter(Boolean) : undefined;
       let redaction: { redacted: string; matchedKeys: readonly string[] } | undefined;
       try {
-        redaction = redactConfigText(newContent, sensitiveKeys);
+        const format = configFormatFromPath(path);
+        if (!format) throw new UnsafeRedactionError(`formato de ${path} não reconhecido (só .yaml, .yml e .json)`);
+        redaction = redactConfigText(newContent, sensitiveKeys, format);
       } catch (e) {
-        if (!(e instanceof UnsafeMultilineSecretError)) throw e;
+        if (!(e instanceof UnsafeRedactionError)) throw e;
         // FAIL LOUD, nunca produzir um eco que MENTE sobre estar seguro
         // (o achado que motivou isto: a versão anterior redigia só a
         // linha da chave de um block scalar YAML, deixando o segredo

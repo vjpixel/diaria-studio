@@ -161,6 +161,12 @@ function gitRequired(args: string[], cwd = process.cwd()): GitRequiredResult {
   }
 }
 
+/** Commit da branch local; `null` quando não deu pra ler (fail-closed). */
+function localBranchSha(branch: string, cwd: string): string | null {
+  const r = gitRequired(["rev-parse", "--verify", `refs/heads/${branch}`], cwd);
+  return r.ok && r.stdout ? r.stdout : null;
+}
+
 function isAncestorOfMaster(branch: string, cwd: string): boolean {
   try {
     execFileSync("git", ["merge-base", "--is-ancestor", branch, "origin/master"], { cwd, stdio: "ignore" });
@@ -185,18 +191,25 @@ function checkPorcelainStatus(path: string, cwd: string): PorcelainStatus {
 interface PrRecord {
   headRefName: string;
   state: string;
+  headRefOid?: string;
 }
 
 const KNOWN_PR_STATES: ReadonlySet<string> = new Set<PrState>(["OPEN", "CLOSED", "MERGED"]);
 
-function fetchAllPrStates(cwd: string): Map<string, PrState[]> {
+interface BranchPrs {
+  states: PrState[];
+  /** #16431: head de cada PR MERGED — o único commit que autoriza apagar a branch. */
+  mergedHeadOids: string[];
+}
+
+function fetchAllPrStates(cwd: string): Map<string, BranchPrs> {
   const out = execFileSync(
     "gh",
-    ["pr", "list", "--state", "all", "--json", "headRefName,state", "--limit", String(GH_PR_LIST_LIMIT)],
+    ["pr", "list", "--state", "all", "--json", "headRefName,state,headRefOid", "--limit", String(GH_PR_LIST_LIMIT)],
     { cwd, encoding: "utf8" },
   );
   const records = JSON.parse(out) as PrRecord[];
-  const map = new Map<string, PrState[]>();
+  const map = new Map<string, BranchPrs>();
   for (const r of records) {
     // Estado fora do vocabulário conhecido (typo do lado do gh, ou um
     // valor futuro do GitHub) nunca vira "MERGED" por acidente — só é
@@ -205,9 +218,10 @@ function fetchAllPrStates(cwd: string): Map<string, PrState[]> {
     // sinal (equivalente a "PR não encontrada" pra fins de classificação,
     // fail-closed).
     if (!KNOWN_PR_STATES.has(r.state)) continue;
-    const list = map.get(r.headRefName) ?? [];
-    list.push(r.state as PrState);
-    map.set(r.headRefName, list);
+    const prs = map.get(r.headRefName) ?? { states: [], mergedHeadOids: [] };
+    prs.states.push(r.state as PrState);
+    if (r.state === "MERGED" && r.headRefOid) prs.mergedHeadOids.push(r.headRefOid);
+    map.set(r.headRefName, prs);
   }
   return map;
 }
@@ -291,7 +305,7 @@ async function main(): Promise<void> {
   );
 
   // Passo 4 — 1 chamada gh pra todas.
-  let prStatesByBranch: Map<string, PrState[]>;
+  let prStatesByBranch: Map<string, BranchPrs>;
   try {
     prStatesByBranch = fetchAllPrStates(cwd);
   } catch (e) {
@@ -302,10 +316,15 @@ async function main(): Promise<void> {
 
   // Passo 5 — classifica branches.
   const branchDecisions = new Map<string, CleanupDecision>();
+  const classifiedShas = new Map<string, string | null>();
   for (const branch of allBranches) {
+    const localSha = localBranchSha(branch, cwd);
+    classifiedShas.set(branch, localSha);
     const decision = classifyBranchForCleanup({
       branch,
-      prStates: prStatesByBranch.get(branch) ?? [],
+      prStates: prStatesByBranch.get(branch)?.states ?? [],
+      mergedHeadOids: prStatesByBranch.get(branch)?.mergedHeadOids ?? [],
+      localSha,
       isAncestorOfMaster: isAncestorOfMaster(branch, cwd),
     });
     branchDecisions.set(branch, decision);
@@ -416,6 +435,11 @@ async function main(): Promise<void> {
   let removedBranches = 0;
   for (const [branch, d] of deletableBranchEntries) {
     if (d.verdict !== "safe-delete") continue;
+    // #16431: commit novo entre a classificação e aqui → não apaga.
+    if (localBranchSha(branch, cwd) !== classifiedShas.get(branch)) {
+      console.error(`${LOG_PREFIX} pulando ${branch}: mudou desde a classificação.`);
+      continue;
+    }
     const deleteResult = execFileSyncCaptured(["branch", "-D", branch], cwd);
     removalResults.push(deleteResult);
     if (deleteResult.ok) {

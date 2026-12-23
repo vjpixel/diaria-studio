@@ -110,8 +110,10 @@ export function extractCalibratedBlocks(content: string): CalibratedBlock[] {
  * decide se essa mudança conta como calibração de verdade.
  *
  * Para `ts-file`/`rubric.json`: sempre `true` se o path está na allowlist
- * e tem pelo menos 1 linha tocada. Para `marked-blocks`: `true` se alguma
- * linha tocada cai DENTRO de algum bloco CALIBRATED do arquivo NOVO, OU se
+ * e tem pelo menos 1 linha tocada ou removida (`removedLines`, numeradas no
+ * arquivo ANTIGO, #16431). Para `marked-blocks`: `true` se alguma linha
+ * tocada cai DENTRO de algum bloco CALIBRATED do arquivo NOVO, se alguma
+ * removida caía dentro de um bloco do ANTIGO, OU se
  * algum bloco que existia no arquivo ANTIGO (`oldContent`) sumiu no novo —
  * achado de review do #7978 (alta confiança): sem essa 2ª checagem, um
  * PR que APAGA os marcadores `CALIBRATED:*` e muda o valor de bônus na
@@ -120,7 +122,7 @@ export function extractCalibratedBlocks(content: string): CalibratedBlock[] {
  * contra as linhas tocadas, então `touchesCalibration` dava `false` pro
  * exato cenário que o gate existe pra impedir.
  */
-export function isCalibrationTouchingFile(path: string, touchedLines: ReadonlySet<number>, newContent: string | null, oldContent: string | null = null): boolean {
+export function isCalibrationTouchingFile(path: string, touchedLines: ReadonlySet<number>, newContent: string | null, oldContent: string | null = null, removedLines: ReadonlySet<number> = new Set()): boolean {
   const entry = CALIBRATION_ALLOWLIST.find((e) => e.path === path);
   if (!entry) return false;
 
@@ -144,7 +146,14 @@ export function isCalibrationTouchingFile(path: string, touchedLines: ReadonlySe
     }
   }
 
-  if (touchedLines.size === 0) return false;
+  if (entry.kind === "marked-blocks" && oldContent !== null && removedLines.size > 0) {
+    const oldBlocks = extractCalibratedBlocks(oldContent);
+    for (const line of removedLines) {
+      if (oldBlocks.some((b) => line >= b.startLine && line <= b.endLine)) return true;
+    }
+  }
+
+  if (touchedLines.size === 0) return entry.kind === "ts-file" && removedLines.size > 0;
 
   if (entry.kind === "ts-file") return true;
 
