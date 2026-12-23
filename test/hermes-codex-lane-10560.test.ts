@@ -1214,6 +1214,8 @@ describe("#10560 — gh shim (merge recusado, pr create só de continuo/*, guard
     cpSync(join(ROOT, ".claude/hooks/lib/gh-pr-create-command.mjs"), join(r, ".claude/hooks/lib/gh-pr-create-command.mjs"));
     // #14321: normalizeMsysPath saiu do guard de PII para lib/msys-path.mjs.
     cpSync(join(ROOT, ".claude/hooks/lib/msys-path.mjs"), join(r, ".claude/hooks/lib/msys-path.mjs"));
+    // #16383: allowlist de e-mail importada pelo guard de PII.
+    cpSync(join(ROOT, "scripts/lib/email-allowlist.mjs"), join(r, "scripts/lib/email-allowlist.mjs"));
     writeFileSync(join(r, "_prbody.md"), "corpo solto\n");
     assert.equal(sh("git", ["add", "_prbody.md"], r).status, 0);
     assert.equal(sh("git", ["commit", "-q", "-m", "artefato"], r).status, 0);

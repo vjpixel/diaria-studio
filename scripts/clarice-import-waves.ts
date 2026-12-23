@@ -23,7 +23,7 @@
  * de fato enviadas — antes desta correção, o script declarava sucesso assim
  * que a Brevo aceitava o POST, sem nunca confirmar nem o término do processo
  * nem se todos os contatos entraram (um contato foi perdido em silêncio dessa
- * forma — `a15276@aecampo.pt`, 04/08/2026). Processo `failed`/timeout, ou
+ * forma — `a00001@…`, 04/08/2026). Processo `failed`/timeout, ou
  * contagem confirmada menor que a enviada, abortam a invocação inteira
  * (exit ≠ 0) antes de registrar a lista como importada.
  *
@@ -443,7 +443,7 @@ const fetchExistingLists = brevoListAllLists;
 // Até aqui (#4577), `main()` disparava `POST /contacts/import`, imprimia o
 // `processId` e declarava sucesso — sem NUNCA confirmar que o processo
 // assíncrono da Brevo tinha terminado, nem que tinha terminado com sucesso.
-// Um contato (`a15276@aecampo.pt`) foi descartado pela Brevo em silêncio no
+// Um contato (`a00001@…`) foi descartado pela Brevo em silêncio no
 // meio do processamento: o processo terminou `completed`, mas a lista ficou
 // com menos contatos que o CSV enviado — nada no script pegava isso.
 //
@@ -567,7 +567,7 @@ export interface ImportOneResult {
   listName: string;
   /** #4577 item 4: contagem CONFIRMADA pela Brevo pós-import (`totalSubscribers`
    *  da lista recém-criada), não a contagem de linhas enviadas — é essa
-   *  distinção que o `a15276@aecampo.pt` real teria exposto. */
+   *  distinção que o `a00001@…` real teria exposto. */
   count: number;
   /** Linhas de fato enviadas no CSV (reais + cópias do editor) — referência
    *  pra auditoria; `count` acima é a fonte de verdade pós-reconciliação. */
@@ -717,13 +717,13 @@ export function editorCopyShortfallWarning(
  * extra.
  *
  * #4577 item 3: processo `completed` NÃO garante que toda linha entrou — é
- * exatamente o caso real (`a15276@aecampo.pt`: processo completou, contagem
+ * exatamente o caso real (`a00001@…`: processo completou, contagem
  * ficou menor) que só a reconciliação contra `getListInfo` pega. Divergência
  * (`totalSubscribers < sentCount`) lança nomeando a lista e o delta.
  *
  * #4720: a divergência de contagem sozinha só diz "N perdido(s)" — o operador
  * tinha que paginar a lista à mão e diffar contra o CSV pra saber QUEM (caso
- * real: `aluno225370@epad.edu.pt`, 2 listas descartadas antes do diagnóstico
+ * real: `aluno000003@…`, 2 listas descartadas antes do diagnóstico
  * manual). `listContactEmails` (barato aqui — só roda no caminho de erro)
  * pagina os membros de fato e `findMissingContacts` nomeia o(s) contato(s).
  * Diagnóstico é best-effort: se a própria paginação falhar, a mensagem de
@@ -748,7 +748,7 @@ export function editorCopyShortfallWarning(
  * (best-effort, nomeando quem foi suprimido via o mesmo diagnóstico do
  * #4720) e seguir normalmente, sem abortar nem pedir pra apagar a lista
  * (recriar a lista não resolveria nada: o mesmo contato blacklistado
- * reapareceria "perdido" pra sempre). Caso real: `m.afonso1208@gmail.com`,
+ * reapareceria "perdido" pra sempre). Caso real: `j.teste1208@…`,
  * ciclo 2607-08 — a lista #112 foi apagada por engano achando que era o
  * bug do #4577/#4720; só na 2ª tentativa, idêntica, ficou claro que era
  * blacklist, não drop. `totalBlacklisted` ausente (fake de teste antigo,

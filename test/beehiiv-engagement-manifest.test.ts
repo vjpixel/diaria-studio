@@ -321,7 +321,7 @@ describe("reconcileManifestWithDisk — auditoria contra o disco (#7197)", () =>
 describe("validateEngagementLine — guard de shape por linha (#7417)", () => {
   const good = {
     subscriber_id: "0987bafd-e2db-49dd-b63d-3bbd5d8f6f6b",
-    email: "orobobraga@gmail.com",
+    email: "leitor.oro@example.com",
     status: "opened",
     timestamp: "2026-03-18T07:14:36Z",
   };
@@ -375,7 +375,7 @@ describe("validateEngagementLine — guard de shape por linha (#7417)", () => {
 describe("reconcileShapeViolations — a 4ª checagem do #7417", () => {
   const goodLine = {
     subscriber_id: "0987bafd-e2db-49dd-b63d-3bbd5d8f6f6b",
-    email: "orobobraga@gmail.com",
+    email: "leitor.oro@example.com",
     status: "delivered",
     timestamp: "2026-03-18T07:14:36Z",
   };

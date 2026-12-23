@@ -9,8 +9,8 @@
  * incrementava `failed`, e `brevo-diaria-stage5-dispatch.ts` trata
  * `failed > 0` do passo `evaluate-brevo-diaria --push` como falha do passo
  * inteiro — bloqueando o dispatch do canal Brevo diária pra edição inteira
- * por causa de 2 de 109 contatos (colorao1948@gmail.com,
- * regianeaguiardecastro@gmail.com, 22-23/09/2026).
+ * por causa de 2 de 109 contatos (leitor1948@example.com,
+ * leitoranomelongoficticio@example.com, 22-23/09/2026).
  *
  * Correção: `decideKitPromotionAction` (pura) decide, a partir do estado
  * ATUAL do contato no Kit, se a promoção deve tentar o POST ("promote") ou
@@ -94,18 +94,18 @@ describe("runEvaluation — promoção pro Kit checa o estado ANTES do POST (#87
       if (u.includes("api.kit.com/v4/subscribers") && u.includes("email_address=")) {
         // getKitSubscriberByEmail (status=all) — contato já existe, inactive.
         return jsonRes(200, {
-          subscribers: [{ id: 4293671997, email_address: "colorao1948@gmail.com", state: "inactive", created_at: "2026-09-13T00:00:00.000Z" }],
+          subscribers: [{ id: 4293671997, email_address: "leitor1948@example.com", state: "inactive", created_at: "2026-09-13T00:00:00.000Z" }],
         });
       }
       if (u.includes("api.kit.com") && (init?.method ?? "GET") !== "GET") {
         kitPostCalls++;
-        return jsonRes(200, { subscriber: { id: 4293671997, email_address: "colorao1948@gmail.com", state: "inactive", created_at: "x" } });
+        return jsonRes(200, { subscriber: { id: 4293671997, email_address: "leitor1948@example.com", state: "inactive", created_at: "x" } });
       }
       return highOpenRateBrevoContactRes();
     }) as typeof fetch;
 
     try {
-      const contacts = [contact("colorao1948@gmail.com")];
+      const contacts = [contact("leitor1948@example.com")];
       const result = await runEvaluation({
         apoiadores: "sem-protecao",
         contacts,
@@ -123,7 +123,7 @@ describe("runEvaluation — promoção pro Kit checa o estado ANTES do POST (#87
       assert.equal(result.failed, 0, "estado esperado, NUNCA conta como failed — é o próprio bug que bloqueava o dispatch");
       assert.equal(result.awaitingKitConfirmation, 1);
       assert.equal(result.failedContacts.length, 0);
-      const stored = findContact(result.store, "colorao1948@gmail.com");
+      const stored = findContact(result.store, "leitor1948@example.com");
       assert.equal(stored!.status, "in_brevo", "permanece in_brevo, aguardando auto-confirmação (Passo 1) resolver por conta própria");
       // #8753: o início da espera fica registrado no store (base do alarme).
       assert.ok(stored!.awaiting_kit_confirmation_since, "awaiting_kit_confirmation_since deve ser gravado");

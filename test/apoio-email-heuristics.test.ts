@@ -2,8 +2,8 @@
  * test/apoio-email-heuristics.test.ts (#4490 causa 3)
  *
  * Regressão pura pra `scripts/lib/apoio-email-heuristics.ts` — nenhuma rede,
- * nenhum I/O. Cobre os 4 casos reais citados na issue #4490 (MURILO, Vanessa,
- * Hugo, Fabiana) mais o caso "sem match nenhum" (nunca inventa candidato).
+ * nenhum I/O. Cobre os 4 casos reais citados na issue #4490 (CARLOS, Renata,
+ * Caio, Marina) mais o caso "sem match nenhum" (nunca inventa candidato).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -11,39 +11,39 @@ import assert from "node:assert/strict";
 import { findEmailMatchCandidates } from "../scripts/lib/apoio-email-heuristics.ts";
 
 describe("findEmailMatchCandidates (#4490 causa 3)", () => {
-  it("(a) local-part normalizado sem pontuação — MURILO", () => {
+  it("(a) local-part normalizado sem pontuação — CARLOS", () => {
     const candidates = findEmailMatchCandidates(
-      "Murilo",
-      ["murilo.sarno@online.uscs.edu.br"],
-      [{ subscriptionId: "sub-1", email: "murilosarno@gmail.com" }, { subscriptionId: "sub-2", email: "outrapessoa@gmail.com" }],
+      "Carlos",
+      ["carlos.prado@online.example.edu"],
+      [{ subscriptionId: "sub-1", email: "carlosprado@example.com" }, { subscriptionId: "sub-2", email: "outrapessoa@gmail.com" }],
     );
     assert.equal(candidates.length, 1);
     assert.equal(candidates[0].subscriptionId, "sub-1");
-    assert.equal(candidates[0].email, "murilosarno@gmail.com");
+    assert.equal(candidates[0].email, "carlosprado@example.com");
     assert.equal(candidates[0].reason, "local-part");
     assert.match(candidates[0].detail, /local-part normalizado/);
   });
 
-  it("(b) nome do contato aparece no local-part — Vanessa", () => {
+  it("(b) nome do contato aparece no local-part — Renata", () => {
     const candidates = findEmailMatchCandidates(
-      "Vanessa",
-      ["creek.soup.8q@icloud.com"],
-      [{ subscriptionId: "sub-1", email: "vanessaventuracontato@gmail.com" }],
+      "Renata",
+      ["alias.oculto.8q@example.com"],
+      [{ subscriptionId: "sub-1", email: "renataandradecontato@example.com" }],
     );
     assert.equal(candidates.length, 1);
-    assert.equal(candidates[0].email, "vanessaventuracontato@gmail.com");
+    assert.equal(candidates[0].email, "renataandradecontato@example.com");
     assert.equal(candidates[0].reason, "name-in-local-part");
     assert.match(candidates[0].detail, /nome do contato aparece no local-part/);
   });
 
-  it("(c) domínio próprio similar ao nome do contato — Hugo", () => {
+  it("(c) domínio próprio similar ao nome do contato — Caio", () => {
     const candidates = findEmailMatchCandidates(
-      "Hugo Pena",
-      ["oliveira.pena.h@gmail.com"],
-      [{ subscriptionId: "sub-1", email: "behiiv@hugopenna.com" }],
+      "Caio Rocha",
+      ["santos.rocha.h@example.com"],
+      [{ subscriptionId: "sub-1", email: "news@caiorocha.example" }],
     );
     assert.equal(candidates.length, 1);
-    assert.equal(candidates[0].email, "behiiv@hugopenna.com");
+    assert.equal(candidates[0].email, "news@caiorocha.example");
     assert.equal(candidates[0].reason, "own-domain");
     assert.match(candidates[0].detail, /domínio.*parece pessoal/);
   });
@@ -58,16 +58,16 @@ describe("findEmailMatchCandidates (#4490 causa 3)", () => {
     assert.deepEqual(candidates, []);
   });
 
-  it("(d) local-part parecido (typo/variação) com e-mail já conhecido — Fabiana", () => {
+  it("(d) local-part parecido (typo/variação) com e-mail já conhecido — Marina", () => {
     const candidates = findEmailMatchCandidates(
-      "Fabiana",
-      ["fbartholo@hotmail.com"],
-      [{ subscriptionId: "sub-1", email: "fabartholo@gmail.com" }],
+      "Marina",
+      ["mcardoso@example.com"],
+      [{ subscriptionId: "sub-1", email: "macardoso@example.net" }],
     );
     assert.equal(candidates.length, 1);
-    assert.equal(candidates[0].email, "fabartholo@gmail.com");
+    assert.equal(candidates[0].email, "macardoso@example.net");
     assert.equal(candidates[0].reason, "typo-variant");
-    assert.match(candidates[0].detail, /parecido com fbartholo@hotmail\.com/);
+    assert.match(candidates[0].detail, /parecido com mcardoso@example\.com/);
   });
 
   it("sem match nenhum — nunca inventa candidato", () => {
@@ -83,12 +83,12 @@ describe("findEmailMatchCandidates (#4490 causa 3)", () => {
   });
 
   it("nunca duplica o mesmo assinante mesmo se batesse em mais de uma heurística", () => {
-    // "murilo.sarno" bate (a) local-part normalizado E teoricamente poderia
+    // "carlos.sarno" bate (a) local-part normalizado E teoricamente poderia
     // bater (b)/(d) — só 1 entrada deve sair pra este subscriptionId.
     const candidates = findEmailMatchCandidates(
-      "Murilo Sarno",
-      ["murilo.sarno@online.uscs.edu.br"],
-      [{ subscriptionId: "sub-1", email: "murilosarno@gmail.com" }],
+      "Carlos Prado",
+      ["carlos.prado@online.example.edu"],
+      [{ subscriptionId: "sub-1", email: "carlosprado@example.com" }],
     );
     assert.equal(candidates.length, 1);
   });

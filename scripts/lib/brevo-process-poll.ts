@@ -11,7 +11,7 @@
  * `/contacts/import` — antes desta issue, `clarice-import-waves.ts` disparava
  * o import e declarava sucesso assim que a Brevo aceitava o POST, sem nunca
  * confirmar que o processo assíncrono tinha terminado (nem se tinha terminado
- * com sucesso) — um contato (`a15276@aecampo.pt`) foi perdido em silêncio
+ * com sucesso) — um contato (`a00001@…`) foi perdido em silêncio
  * porque nada checava o processo nem a contagem final da lista.
  *
  * `pollExportUntilDone` em `clarice-engagement-cohorts-v2.ts` agora é um

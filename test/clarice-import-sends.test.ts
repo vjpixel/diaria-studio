@@ -220,7 +220,7 @@ describe("importOneSend (#4602 — confirma o processo assíncrono + reconcilia 
 
   // Cenário (b) da issue: processo 'completed', mas a lista confirma MENOS
   // contatos que o CSV enviado — o mesmo caso real do #4577
-  // (a15276@aecampo.pt) poderia acontecer em qualquer envio dNN da rampa
+  // (a00001@escola.example) poderia acontecer em qualquer envio dNN da rampa
   // diária, não só nas waves.
   it("(b) completed com contagem confirmada MENOR que o CSV enviado → aborta nomeando a lista e o delta", async () => {
     // #14366: a lista real mostra o leitor b@x.com ausente — com todos os
