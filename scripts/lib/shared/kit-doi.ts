@@ -207,6 +207,25 @@ export function mensagemSubscriberIdAusente(
   );
 }
 
+/** Folga entre a criação no Kit e a leitura da resposta. */
+const NEW_SUBSCRIBER_WINDOW_MS = 5 * 60 * 1000;
+
+/**
+ * `true` quando a resposta do `POST /v4/subscribers` é de assinante NOVO.
+ *
+ * 201 é novo e 200 é e-mail que já existia. O 202 (mais de 10 campos, comum em
+ * cadastro vindo de anúncio) não distingue os dois, então decide o
+ * `created_at`. Sem ele, conta como existente: a pessoa confirma o e-mail, em
+ * vez de a página afirmar uma assinatura que talvez não valha.
+ */
+export async function isNewKitSubscriber(res: Response, now: number = Date.now()): Promise<boolean> {
+  if (res.status === 201) return true;
+  if (res.status !== 202) return false;
+  const corpo = (await res.clone().json().catch(() => null)) as { subscriber?: { created_at?: unknown } } | null;
+  const criado = Date.parse(String(corpo?.subscriber?.created_at ?? ""));
+  return Number.isFinite(criado) && Math.abs(now - criado) <= NEW_SUBSCRIBER_WINDOW_MS;
+}
+
 export interface VincularDoiFormOpts {
   apiKey: string;
   base: string;

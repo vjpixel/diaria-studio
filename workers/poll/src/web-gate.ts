@@ -47,7 +47,7 @@
  * teria reaberto exatamente o que o #3996 fechou, só que através de uma UI
  * normal em vez de uma chamada de API forjada.
  */
-import { signupCountry } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548
+import { isBotSignup, signupCountry } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548
 import type { Env } from "./index";
 import { brandedNamespace, corsHeaders, json } from "./index";
 import {
@@ -496,6 +496,9 @@ export async function handleJogarGateSubscribe(
   // um cookie "confirmado" cujo e-mail herda o domínio da identidade anônima.
   if (isAnonymousWebIdentity(email)) return json({ ok: false, error: "invalid_email" }, 400, env);
   const name = typeof parsed.name === "string" ? parsed.name.trim().slice(0, 100) : "";
+
+  // #16560: só o opt-in dispara e-mail a terceiros; jogar sem assinar segue livre.
+  if (optin && isBotSignup(request)) return json({ ok: false, error: "signup_blocked" }, 403, env);
 
   const ip = clientIpFromRequest(request);
   const rl = await checkGateRateLimit(env.POLL, ip);

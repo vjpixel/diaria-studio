@@ -13,7 +13,7 @@ import {
   isDirectSignupCountry,
   signupCountry,
 } from "../scripts/lib/shared/signup-policy.ts";
-import { resolveKitCreateState } from "../scripts/lib/shared/kit-doi.ts";
+import { isNewKitSubscriber, resolveKitCreateState } from "../scripts/lib/shared/kit-doi.ts";
 
 const CHROME = (v: number) =>
   `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v}.0.0.0 Safari/537.36`;
@@ -58,6 +58,12 @@ describe("signup-policy — país e robô", () => {
     assert.equal(signupCountry(req(null)), "");
     assert.equal(signupCountry(req("XX")), "");
     assert.equal(signupCountry(req("T1")), "");
+  });
+
+  it("com request.cf, o cabeçalho do cliente não vale", () => {
+    const comCf = (cf: unknown) => Object.assign(req("BR"), { cf });
+    assert.equal(signupCountry(comCf({ country: "US" })), "US");
+    assert.equal(signupCountry(comCf({})), "");
   });
 
   it("só o Brasil entra direto; país desconhecido confirma", () => {
@@ -121,6 +127,80 @@ describe("worker cursos", () => {
     const input = { name: "", email: "novo@example.com", country: "BR" };
     assert.equal((await subscribeViaConfiguredBackend(env, input, kitMock(201).fn)).beehiivStatus, "active");
     assert.equal((await subscribeViaConfiguredBackend(env, input, kitMock(200).fn)).beehiivStatus, "inactive");
+  });
+});
+
+describe("resposta do Kit: novo ou já existente", () => {
+  const now = Date.parse("2026-12-23T18:00:00Z");
+  const res = (status: number, createdAt?: string) =>
+    new Response(JSON.stringify({ subscriber: { id: 1, created_at: createdAt } }), { status });
+
+  it("201 é novo e 200 é existente; no 202 decide o created_at", async () => {
+    assert.equal(await isNewKitSubscriber(res(201), now), true);
+    assert.equal(await isNewKitSubscriber(res(200, "2026-12-23T17:59:59Z"), now), false);
+    assert.equal(await isNewKitSubscriber(res(202, "2026-12-23T17:59:58Z"), now), true);
+    assert.equal(await isNewKitSubscriber(res(202, "2026-09-18T12:00:00Z"), now), false);
+    assert.equal(await isNewKitSubscriber(res(202), now), false);
+  });
+});
+
+describe("outros formulários do poll", () => {
+  const EMAIL = "vitima@example.com";
+  const SECRET = "segredo-de-teste";
+
+  /** Cria no KV o score que o /set-name exige e devolve o que foi ao Kit. */
+  async function setName(level: "proven" | "first", country: string, ua = CHROME(159)) {
+    const { handleSetName } = await import("../workers/poll/src/index.ts");
+    const { signSetName } = await import("../workers/poll/src/setname-sig.ts");
+    const url = new URL("https://poll.diar.ia.br/set-name");
+    const sig = await signSetName(SECRET, "clarice", EMAIL, level);
+    for (const [k, v] of Object.entries({ email: EMAIL, name: "Ana", sig, brand: "clarice", optin: "on" })) {
+      url.searchParams.set(k, v);
+    }
+    const env = pollEnv();
+    env.POLL_SECRET = SECRET;
+    env.POLL.delete = async () => undefined;
+    env.POLL.list = async () => ({ keys: [], list_complete: true });
+    await env.POLL.put(`score:${EMAIL}`, JSON.stringify({ total: 1, nickname: null }));
+    const kit = kitMock();
+    const original = globalThis.fetch;
+    globalThis.fetch = kit.fn;
+    try {
+      await handleSetName(url, env, "clarice", req(country, ua));
+    } finally {
+      globalThis.fetch = original;
+    }
+    return kit.calls.filter((c) => c.url.endsWith("/subscribers"));
+  }
+
+  it("/set-name: assinatura `first` não prova posse, então vale o país e o bloqueio de robô", async () => {
+    assert.equal((await setName("first", "US"))[0].body.state, "inactive");
+    assert.equal((await setName("first", "BR"))[0].body.state, "active");
+    assert.equal((await setName("first", "US", CHROME(134))).length, 0);
+  });
+
+  it("/set-name: link assinado recebido no e-mail entra direto de qualquer país", async () => {
+    assert.equal((await setName("proven", "PT"))[0].body.state, "active");
+  });
+
+  it("/jogar/gate/subscribe e /jogar/identify barram o robô antes do Kit", async () => {
+    const { handleJogarGateSubscribe } = await import("../workers/poll/src/web-gate.ts");
+    const { handleJogarIdentify } = await import("../workers/poll/src/identify.ts");
+    const corpo = (extra: object) =>
+      new Request("https://eia.diar.ia.br/x", {
+        method: "POST",
+        headers: { "CF-IPCountry": "SE", "User-Agent": CHROME(134), "Content-Type": "application/json" },
+        body: JSON.stringify({ email: EMAIL, optin: true, ...extra }),
+      });
+    const kit = kitMock();
+    const gate = await handleJogarGateSubscribe(corpo({}), pollEnv(), { fetchImpl: kit.fn });
+    const identify = await handleJogarIdentify(
+      corpo({ name: "Ana", anonEmail: "33333333-3333-4333-8333-333333333333@web.eia.diaria.local" }),
+      pollEnv(),
+      { fetchImpl: kit.fn },
+    );
+    assert.deepEqual([gate.status, identify.status], [403, 403]);
+    assert.equal(kit.calls.length, 0);
   });
 });
 

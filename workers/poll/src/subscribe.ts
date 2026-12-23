@@ -78,6 +78,7 @@ import { isBotSignup, isDirectSignupCountry, signupCountry } from "../../../scri
 import {
   resolveKitCreateState,
   vincularKitDoiForm,
+  isNewKitSubscriber,
   extrairSubscriberId,
   mensagemSubscriberIdAusente,
 } from "../../../scripts/lib/shared/kit-doi.ts"; // #7723
@@ -938,11 +939,11 @@ async function subscribeToKit(
     // subscriber foi de fato criado `inactive` por este caminho — nunca
     // quando `createState === "active"` (worker fora do rollout), mesmo com
     // KIT_DOI_FORM_ID configurado por engano/antecipação.
-    // #8548: e-mail que JÁ existia (200) segue pelo form de confirmação mesmo
+    // #8548: e-mail que JÁ existia segue pelo form de confirmação mesmo
     // no cadastro direto: o upsert com `state: "active"` não promove quem está
     // `inactive` (medido, #8194), então dizer "já está ativa" seria falso.
     const needsConfirmation =
-      createState === "inactive" || (isDirectSignupCountry(input.country) && res.status === 200);
+      createState === "inactive" || (isDirectSignupCountry(input.country) && !(await isNewKitSubscriber(res)));
     if (needsConfirmation) {
       const extraido = await extrairSubscriberId(res);
       if (extraido.ok) {

@@ -50,7 +50,7 @@
  * se o par já foi confirmado ou se o navegador provou posse; o apelido passa
  * pelas mesmas regras de `/set-name`; a rota grava sempre no brand `web`.
  */
-import { signupCountry } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548
+import { isBotSignup, signupCountry } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548
 import type { Env } from "./index";
 import { corsHeaders, json } from "./index";
 import { readWebSession } from "./web-gate"; // #16370: sessão confirmada é prova de posse
@@ -592,6 +592,9 @@ export async function handleJogarIdentify(
     if (v.error === "honeypot") return json({ ok: true }, 200, bEnv);
     return json({ ok: false, error: v.error }, v.status, bEnv);
   }
+
+  // #16560: mesmo bloqueio de robô dos outros cadastros.
+  if (v.optin && isBotSignup(request)) return json({ ok: false, error: "signup_blocked" }, 403, bEnv);
 
   const ip =
     request.headers.get("CF-Connecting-IP") ||

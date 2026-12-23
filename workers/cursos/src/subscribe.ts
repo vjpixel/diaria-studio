@@ -35,7 +35,7 @@ import {
 import { resolveVisitorId, warnExternalIdFieldMissingOnce } from "../../../scripts/lib/shared/visitor-id.ts"; // #8978
 import { applyKitSignupOriginField } from "../../../scripts/lib/shared/kit-signup-origin.ts"; // #6048
 import { isAllowedClientUtmSource, resolveOrigemPagaWithClickIdFallback } from "../../../scripts/lib/shared/client-utm-allowlist.ts"; // #7535 (Camada 1), #8553
-import { resolveKitCreateState, vincularKitDoiForm, extrairSubscriberId, mensagemSubscriberIdAusente } from "../../../scripts/lib/shared/kit-doi.ts"; // #7723
+import { isNewKitSubscriber, resolveKitCreateState, vincularKitDoiForm, extrairSubscriberId, mensagemSubscriberIdAusente } from "../../../scripts/lib/shared/kit-doi.ts"; // #7723
 import { isBotSignup, isDirectSignupCountry, signupCountry } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548/#16560
 import { issueSessionCookie } from "./cookie.ts";
 
@@ -411,11 +411,11 @@ async function subscribeToKit(
     // caminho — nunca quando `createState === "active"` (worker fora do
     // rollout, ou form inutilizável), mesmo com KIT_DOI_FORM_ID configurado
     // por engano. Best-effort: nunca falha a assinatura.
-    // #8548: e-mail que JÁ existia (200) segue confirmando, mesmo no cadastro
+    // #8548: e-mail que JÁ existia segue confirmando, mesmo no cadastro
     // direto: o upsert não promove `inactive`, e a sessão `confirmed` abaixo
     // não pode sair para quem só digitou o e-mail de um assinante.
     const needsConfirmation =
-      createState === "inactive" || (isDirectSignupCountry(input.country) && res.status === 200);
+      createState === "inactive" || (isDirectSignupCountry(input.country) && !(await isNewKitSubscriber(res)));
     if (needsConfirmation) {
       const extraido = await extrairSubscriberId(res);
       if (extraido.ok) {

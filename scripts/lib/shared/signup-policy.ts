@@ -27,8 +27,8 @@
 /** Países cujo cadastro nasce `active`, sem e-mail de confirmação. */
 export const DIRECT_SIGNUP_COUNTRIES: readonly string[] = ["BR"];
 
-/** Para quem chegou por link assinado ou mágico, recebido no próprio e-mail: a
- * posse já está provada, então entra direto de qualquer país. */
+/** Para quem marcou o opt-in na tela aberta por um link assinado recebido no
+ * próprio e-mail (posse provada): entra direto de qualquer país. */
 export const PROVEN_EMAIL_COUNTRY = DIRECT_SIGNUP_COUNTRIES[0];
 
 /** Maior versão do Chrome tratada como robô quando vem de fora do Brasil.
@@ -38,9 +38,11 @@ export const BOT_CHROME_MAX_MAJOR = 140;
 /** País do visitante, em maiúsculas, ou `""` quando não dá para saber.
  * `XX` (desconhecido) e `T1` (Tor) da Cloudflare não são país. */
 export function signupCountry(request: Request): string {
+  // Com `cf` presente (todo request real no Worker), só ele vale: o cabeçalho
+  // poderia vir do cliente. O cabeçalho serve a teste e ambiente local.
   const cf = (request as Request & { cf?: { country?: unknown } }).cf;
-  const raw = typeof cf?.country === "string" && cf.country
-    ? cf.country
+  const raw = cf
+    ? (typeof cf.country === "string" ? cf.country : "")
     : request.headers.get("CF-IPCountry") ?? "";
   const country = raw.trim().toUpperCase();
   return /^[A-Z]{2}$/.test(country) && country !== "XX" ? country : "";
