@@ -1835,6 +1835,7 @@ function handleRobotsTxt(): Response {
 // existem mas inacessíveis via Worker (KV TTL eventually expira sozinho).
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+import { hardenIdentityResponse } from "../../../scripts/lib/shared/identity-request.ts";
 export default withPageUsage("poll", {
   // #3983: 3º parâmetro `ctx` (ExecutionContext), OPCIONAL — o Workers
   // runtime sempre injeta um real em produção; testes (Node, sem runtime CF)
@@ -1914,7 +1915,9 @@ export default withPageUsage("poll", {
     // de parceiros via CSP `frame-ancestors`, ver embed.ts); toda outra rota
     // recebe "nunca embutível" por padrão — ver rationale completo em
     // `applyFrameDenyHeaders` acima.
-    return path === "/embed" ? response : applyFrameDenyHeaders(response);
+    // #16371: URL com e-mail ou assinatura → sem GTM e sem Referer.
+    const safe = await hardenIdentityResponse(request, response);
+    return path === "/embed" ? safe : applyFrameDenyHeaders(safe);
   },
   // #1077 → #1345: cron de reset mensal removido. Leaderboard agora é
   // indexado por publication date (score-by-month:{YYYY-MM}:{email}); reset

@@ -85,7 +85,9 @@ export interface RawLogEvent {
 export function extractUrl(event: RawLogEvent): string | null {
   const msg = event?.source?.message;
   if (typeof msg !== "string") return null;
-  const m = msg.match(/https?:\/\/\S+/);
+  // `"` encerra a URL: no log estruturado do `reativar` (#16371) ela vem dentro
+  // de um JSON; numa URL de request o caractere sai sempre como `%22`.
+  const m = msg.match(/https?:\/\/[^\s"]+/);
   return m ? m[0] : null;
 }
 

@@ -21,7 +21,7 @@ export const ARTIGOS_SESSION_COOKIE = "diaria_especial_session";
 export const ARTIGOS_SESSION_TTL_SEC = 30 * 24 * 60 * 60;
 
 export async function issueSessionCookie(secret: string, email: string): Promise<string> {
-  const value = await signSessionCookie(secret, email, ARTIGOS_SESSION_TTL_SEC);
+  const value = await signSessionCookie(secret, "artigos", email, ARTIGOS_SESSION_TTL_SEC);
   return buildSetCookieHeader(ARTIGOS_SESSION_COOKIE, value, ARTIGOS_SESSION_TTL_SEC);
 }
 
@@ -29,7 +29,7 @@ export async function issueSessionCookie(secret: string, email: string): Promise
 export async function readSessionEmail(secret: string, cookieHeader: string | null): Promise<string | null> {
   const raw = parseCookieHeader(cookieHeader, ARTIGOS_SESSION_COOKIE);
   if (!raw) return null;
-  const result = await verifySessionCookie(secret, raw);
+  const result = await verifySessionCookie(secret, "artigos", raw);
   return result.ok ? result.email : null;
 }
 

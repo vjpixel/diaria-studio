@@ -1,5 +1,7 @@
 /**
- * workers/meta-leads/src/redact.ts (#7769, achado P2/alta do review da PR #7777)
+ * scripts/lib/shared/redact-pii.ts (#7769, achado P2/alta do review da PR #7777;
+ * movido de `workers/meta-leads/src/redact.ts` no #16371 para o `reativar`
+ * redigir os erros do Kit com a mesma regra)
  *
  * O corpo de erro devolvido por Kit/Graph é embutido no `reason`, que vai
  * pro `console.error` e pro corpo da resposta HTTP. Erro de validação do
@@ -18,7 +20,13 @@
  *  redigir agressivamente, não validar endereço — um falso positivo aqui só
  *  torna a mensagem de erro um pouco mais opaca, enquanto um falso negativo
  *  vaza PII. */
-const EMAIL_RE = /[^\s"'<>@,;:()[\]{}]+@[^\s"'<>@,;:()[\]{}]+\.[A-Za-z]{2,}/g;
+const EMAIL_RE = /[^\s"'<>@,;:()[\]{}]+(?:@|%40)[^\s"'<>@,;:()[\]{}]+\.[A-Za-z]{2,}/gi;
+
+/** Só os e-mails, para valores em que uma sequência de dígitos é dado legítimo
+ *  (ex: `utm_campaign` com data). */
+export function redactEmails(text: string): string {
+  return text.replace(EMAIL_RE, "[email redigido]");
+}
 
 /** Telefone: 8+ dígitos seguidos, tolerando separadores comuns. Formulário
  *  instantâneo da Meta oferece campo de telefone, então ele pode aparecer no
@@ -48,7 +56,7 @@ function escapeRegExp(value: string): string {
  *                     substituídos por marcador.
  */
 export function redactPii(text: string, knownNames: readonly string[] = []): string {
-  let redacted = text.replace(EMAIL_RE, "[email redigido]").replace(PHONE_RE, "[telefone redigido]");
+  let redacted = redactEmails(text).replace(PHONE_RE, "[telefone redigido]");
   for (const name of knownNames) {
     const trimmed = name.trim();
     if (!trimmed) continue;

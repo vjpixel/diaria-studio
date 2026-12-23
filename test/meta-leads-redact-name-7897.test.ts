@@ -10,7 +10,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { redactPii } from "../workers/meta-leads/src/redact.ts";
+import { redactPii } from "../scripts/lib/shared/redact-pii.ts";
 import { createKitSubscriberFromLead } from "../workers/meta-leads/src/kit.ts";
 
 describe("redactPii — knownNames (#7897)", () => {

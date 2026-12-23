@@ -41,7 +41,7 @@ export async function issueSessionCookie(
   state: CursosSessionState = "confirmed",
 ): Promise<string> {
   const payload = state === "pending" ? `${PENDING_PREFIX}${email}` : email;
-  const value = await signSessionCookie(secret, payload, CURSOS_SESSION_TTL_SEC);
+  const value = await signSessionCookie(secret, "cursos", payload, CURSOS_SESSION_TTL_SEC);
   return buildSetCookieHeader(CURSOS_SESSION_COOKIE, value, CURSOS_SESSION_TTL_SEC);
 }
 
@@ -60,7 +60,7 @@ export interface CursosSession {
 export async function readSession(secret: string, cookieHeader: string | null): Promise<CursosSession | null> {
   const raw = parseCookieHeader(cookieHeader, CURSOS_SESSION_COOKIE);
   if (!raw) return null;
-  const result = await verifySessionCookie(secret, raw);
+  const result = await verifySessionCookie(secret, "cursos", raw);
   if (!result.ok) return null;
   if (result.email.startsWith(PENDING_PREFIX)) {
     return { email: result.email.slice(PENDING_PREFIX.length), pending: true };
