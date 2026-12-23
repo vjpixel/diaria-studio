@@ -146,6 +146,7 @@ function mkEnvWithDO(token = "secret-token", webhook = "https://make.test/webhoo
     LINKEDIN_QUEUE: kv as unknown as KVNamespace,
     DIARIA_TOKEN: token,
     MAKE_WEBHOOK_URL: webhook,
+    MAKE_WEBHOOK_API_KEY: "test-make-key",
     LINKEDIN_SCHEDULER: doNamespace.namespace,
   };
   return { env, kv, doNamespace };
@@ -185,6 +186,7 @@ function mkEnv(token = "secret-token", webhook = "https://make.test/webhook"): {
     LINKEDIN_QUEUE: kv as unknown as KVNamespace,
     DIARIA_TOKEN: token,
     MAKE_WEBHOOK_URL: webhook,
+    MAKE_WEBHOOK_API_KEY: "test-make-key",
   };
   return { env, kv };
 }
@@ -574,7 +576,7 @@ describe("#883 handleHealth O(1) via lex-sortable keys", () => {
     };
 
     const res = await workerDefault.fetch(
-      new Request("https://w.test/health", { method: "GET" }),
+      new Request("https://w.test/health", { method: "GET", headers: { "X-Diaria-Token": "secret-token" } }),
       env,
     );
     assert.equal(res.status, 200);
@@ -606,7 +608,7 @@ describe("#883 handleHealth O(1) via lex-sortable keys", () => {
       return realGet(k);
     };
     const res = await workerDefault.fetch(
-      new Request("https://w.test/health", { method: "GET" }),
+      new Request("https://w.test/health", { method: "GET", headers: { "X-Diaria-Token": "secret-token" } }),
       env,
     );
     const data = (await res.json()) as { next_scheduled: { scheduled_at: string } | null };
@@ -623,7 +625,7 @@ describe("#883 handleHealth O(1) via lex-sortable keys", () => {
       return realGet(k);
     };
     const res = await workerDefault.fetch(
-      new Request("https://w.test/health", { method: "GET" }),
+      new Request("https://w.test/health", { method: "GET", headers: { "X-Diaria-Token": "secret-token" } }),
       env,
     );
     const data = (await res.json()) as { queue_size: number; next_scheduled: unknown };
@@ -1022,6 +1024,7 @@ describe("#8303 handleEnqueue: channel=linkedin com carrossel (image_urls>1) exi
       LINKEDIN_QUEUE: kv as unknown as KVNamespace,
       DIARIA_TOKEN: "secret-token",
       MAKE_WEBHOOK_URL: "https://make.test/webhook",
+      MAKE_WEBHOOK_API_KEY: "test-make-key",
       LINKEDIN_ACCESS_TOKEN: "li-token",
       LINKEDIN_AUTHOR_URN: "urn:li:organization:12345",
     };
@@ -1468,7 +1471,7 @@ describe("#1168 LinkedInScheduler DO: /arm cria alarm no scheduledAtMs", () => {
       scheduledAtMs: futureMs,
       key: "queue:2026-12-01T17:00:00.000Z:test-uuid",
       entry,
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     };
 
     const req = new Request("https://do/arm", {
@@ -1498,7 +1501,7 @@ describe("#1168 LinkedInScheduler DO: /arm cria alarm no scheduledAtMs", () => {
 
     // Arm first
     state.storage.alarmMs = Date.now() + 60_000;
-    state.storage.store.set("payload", { key: "k", entry: {}, webhookUrl: "x" });
+    state.storage.store.set("payload", { key: "k", entry: {}, webhookUrl: "x", webhookApiKey: "test-make-key" });
 
     const req = new Request("https://do/cancel", { method: "POST" });
     const res = await scheduler.fetch(req);
@@ -1530,7 +1533,7 @@ describe("#1168 LinkedInScheduler DO: /arm cria alarm no scheduledAtMs", () => {
     await state.storage.put("payload", {
       key: "queue:past-key",
       entry,
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
 
     // Mock fetch pra simular sucesso
@@ -1568,7 +1571,7 @@ describe("#1168 LinkedInScheduler DO: alarm() dispara webhook e é idempotente",
     await state.storage.put("payload", {
       key: "queue:2026-12-01T17:00:00.000Z:uuid-alarm",
       entry,
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
 
     let capturedBody: unknown;
@@ -1606,7 +1609,7 @@ describe("#1168 LinkedInScheduler DO: alarm() dispara webhook e é idempotente",
     await state.storage.put("payload", {
       key: "queue:test-key",
       entry,
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
     // Pré-seta fired=true (simula que o alarm já rodou 1x)
     await state.storage.put("fired", true);
@@ -1647,7 +1650,7 @@ describe("#1168 LinkedInScheduler DO: alarm() dispara webhook e é idempotente",
     await state.storage.put("payload", {
       key: "queue:test-pixel",
       entry,
-      webhookUrl: "https://make.test/diaria",
+      webhookUrl: "https://make.test/diaria", webhookApiKey: "test-make-key",
       pixelWebhookUrl: "https://make.test/pixel",
     } satisfies DoStoredPayload);
 
@@ -1689,7 +1692,7 @@ describe("#1168 LinkedInScheduler DO: alarm() dispara webhook e é idempotente",
     await state.storage.put("payload", {
       key: "queue:test-alarm-comment-diaria",
       entry,
-      webhookUrl: "https://make.test/diaria",
+      webhookUrl: "https://make.test/diaria", webhookApiKey: "test-make-key",
       pixelWebhookUrl: "https://make.test/pixel",
     } satisfies DoStoredPayload);
 
@@ -1724,7 +1727,7 @@ describe("#1168 LinkedInScheduler DO: alarm() dispara webhook e é idempotente",
     await state.storage.put("payload", {
       key: "queue:test-alarm-comment-nodefault",
       entry,
-      webhookUrl: "https://make.test/diaria",
+      webhookUrl: "https://make.test/diaria", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
 
     let fetchCalls = 0;
@@ -1757,7 +1760,7 @@ describe("#1168 LinkedInScheduler DO: alarm() dispara webhook e é idempotente",
     await state.storage.put("payload", {
       key: "queue:test-fail",
       entry,
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
 
     const savedFetch = globalThis.fetch;
@@ -1811,6 +1814,7 @@ describe("#1168 handleEnqueue: arma DO alarm após KV put", () => {
       LINKEDIN_QUEUE: kv as unknown as KVNamespace,
       DIARIA_TOKEN: "secret-token",
       MAKE_WEBHOOK_URL: "https://make.test/webhook",
+      MAKE_WEBHOOK_API_KEY: "test-make-key",
       // LINKEDIN_SCHEDULER ausente — TS permitido via cast
       LINKEDIN_SCHEDULER: null as unknown as DurableObjectNamespace,
     };
@@ -2011,6 +2015,7 @@ describe("#1168 compat: item KV legacy ainda processado pelo cron fallback", () 
       LINKEDIN_QUEUE: kv as unknown as KVNamespace,
       DIARIA_TOKEN: "secret-token",
       MAKE_WEBHOOK_URL: "https://make.test/webhook",
+      MAKE_WEBHOOK_API_KEY: "test-make-key",
       LINKEDIN_SCHEDULER: doNamespace.namespace,
     };
 
@@ -2060,7 +2065,7 @@ describe("#2219 Bug 1: DELETE /queue/:key cancela alarm do DO", () => {
     await doState.storage.put("payload", {
       key: queueKey,
       entry,
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
 
     // Verifica que alarm está armado antes do DELETE
@@ -2095,6 +2100,7 @@ describe("#2219 Bug 1: DELETE /queue/:key cancela alarm do DO", () => {
       LINKEDIN_QUEUE: kv as unknown as KVNamespace,
       DIARIA_TOKEN: "secret-token",
       MAKE_WEBHOOK_URL: "https://make.test/webhook",
+      MAKE_WEBHOOK_API_KEY: "test-make-key",
       LINKEDIN_SCHEDULER: {
         idFromName: () => { throw new Error("binding unavailable"); },
         get: () => { throw new Error("binding unavailable"); },
@@ -2174,7 +2180,7 @@ describe("#2219 Bug 2: claim atômico — exatamente 1 post quando cron+alarm co
     await state.storage.put("payload", {
       key: "queue:test-concurrent-alarm-wins",
       entry,
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
 
     let webhookCallCount = 0;
@@ -2219,7 +2225,7 @@ describe("#2219 Bug 2: claim atômico — exatamente 1 post quando cron+alarm co
     await state.storage.put("payload", {
       key: "queue:test-concurrent-cron-wins",
       entry,
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
 
     let webhookCallCount = 0;
@@ -2271,7 +2277,7 @@ describe("#2219 Bug 2: claim atômico — exatamente 1 post quando cron+alarm co
     await state.storage.put("payload", {
       key: "queue:test-concurrent",
       entry,
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
 
     let webhookCallCount = 0;
@@ -2361,7 +2367,7 @@ describe("#2219 Bug 3: two-phase state — item não perdido em crash mid-flight
     await state.storage.put("payload", {
       key: "queue:two-phase-key",
       entry,
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
 
     const savedFetch = globalThis.fetch;
@@ -2391,7 +2397,7 @@ describe("#2219 Bug 3: two-phase state — item não perdido em crash mid-flight
     await state.storage.put("payload", {
       key: "queue:fail-key",
       entry,
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
 
     const savedFetch = globalThis.fetch;
@@ -2648,7 +2654,7 @@ describe("#2219 Bug 3 fix: DELETE /queue cancela DO ANTES de deletar KV", () => 
     };
 
     doState.storage.alarmMs = Date.now() + 3600_000;
-    await doState.storage.put("payload", { key: queueKey, entry, webhookUrl: "x" } satisfies DoStoredPayload);
+    await doState.storage.put("payload", { key: queueKey, entry, webhookUrl: "x", webhookApiKey: "test-make-key" } satisfies DoStoredPayload);
     doNamespace.stubs.set(queueKey, { scheduler: doScheduler, state: doState });
 
     const req = authedRequest(`https://w.test/queue/${encodeURIComponent(queueKey)}`, { method: "DELETE" });
@@ -2681,7 +2687,7 @@ describe("#2219 Bug 4 fix: alarm() para sem postar quando claim não pode ser ga
     await state.storage.put("payload", {
       key: "queue:test-claim-lost",
       entry: { text: "t", image_url: null, scheduled_at: past, destaque: "d1", created_at: past, retry_count: 0 },
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
 
     let webhookCalled = false;
@@ -2869,7 +2875,7 @@ describe("#2230 Bug 1: alarm() sucesso → fired durável + payload deletado (se
     await state.storage.put("payload", {
       key: "queue:test-fired-durable",
       entry,
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
 
     let webhookCalls = 0;
@@ -2992,7 +2998,7 @@ describe("#2230 Bug 2: handleQueueDelete — delete garantido (retry + tombstone
     const doState = new MockDOState();
     const doScheduler = new LinkedInScheduler(doState as unknown as DurableObjectState);
     doState.storage.alarmMs = Date.now() + 3600_000;
-    await doState.storage.put("payload", { key: queueKey, entry, webhookUrl: "x" } satisfies DoStoredPayload);
+    await doState.storage.put("payload", { key: queueKey, entry, webhookUrl: "x", webhookApiKey: "test-make-key" } satisfies DoStoredPayload);
     doNamespace.stubs.set(queueKey, { scheduler: doScheduler, state: doState });
 
     // Mock KV.delete para sempre falhar
@@ -3033,7 +3039,7 @@ describe("#2230 Bug 2: handleQueueDelete — delete garantido (retry + tombstone
     const doStatePast = new MockDOState();
     const doSchedulerPast = new LinkedInScheduler(doStatePast as unknown as DurableObjectState);
     // Simula um DO que pode ter sido re-armado (com payload presente) — cron deve chamá-lo com /cancel
-    await doStatePast.storage.put("payload", { key: pastKey, entry, webhookUrl: "x" } satisfies DoStoredPayload);
+    await doStatePast.storage.put("payload", { key: pastKey, entry, webhookUrl: "x", webhookApiKey: "test-make-key" } satisfies DoStoredPayload);
     doStatePast.storage.alarmMs = Date.now() + 3600_000;
     doNamespace.stubs.set(pastKey, { scheduler: doSchedulerPast, state: doStatePast });
 
@@ -3140,7 +3146,7 @@ describe("#2230 Bug 3: alarm() usa tryClaim() diretamente — sem nested blockCo
     await state.storage.put("payload", {
       key: "queue:test-no-self-fetch",
       entry: { text: "t", image_url: null, scheduled_at: past, destaque: "d1", created_at: past, retry_count: 0 },
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
 
     const savedFetch = globalThis.fetch;
@@ -3164,7 +3170,7 @@ describe("#2230 Bug 3: alarm() usa tryClaim() diretamente — sem nested blockCo
     await state.storage.put("payload", {
       key: "queue:test-tryClaim-concurrent",
       entry: { text: "exactly once", image_url: null, scheduled_at: past, destaque: "d2", created_at: past, retry_count: 0 },
-      webhookUrl: "https://make.test/webhook",
+      webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
 
     let webhookCalls = 0;
@@ -3215,7 +3221,7 @@ describe("#2235 cron path: /status-set-fired com retry (sem double-post via alar
     const doState = new MockDOState();
     // Pré-popula payload como se o alarm tivesse sido armado
     await doState.storage.put("payload", {
-      key: queueKey, entry, webhookUrl: "https://make.test/webhook",
+      key: queueKey, entry, webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
     const doScheduler = new LinkedInScheduler(doState as unknown as DurableObjectState);
 
@@ -3285,7 +3291,7 @@ describe("#2235 cron path: /status-set-fired com retry (sem double-post via alar
     const doState = new MockDOState();
     const doScheduler = new LinkedInScheduler(doState as unknown as DurableObjectState);
     await doState.storage.put("payload", {
-      key: queueKey, entry, webhookUrl: "https://make.test/webhook",
+      key: queueKey, entry, webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
     // claiming=true com claimed_at expirado → alarm pode re-clamar via TTL
     await doState.storage.put("claiming", true);
@@ -3342,7 +3348,7 @@ describe("#2235 cron path: /status-set-fired com retry (sem double-post via alar
 
     const doState = new MockDOState();
     await doState.storage.put("payload", {
-      key: queueKey, entry, webhookUrl: "https://make.test/webhook",
+      key: queueKey, entry, webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key",
     } satisfies DoStoredPayload);
     const doScheduler = new LinkedInScheduler(doState as unknown as DurableObjectState);
     doNamespace.stubs.set(queueKey, { scheduler: doScheduler, state: doState });
@@ -3773,7 +3779,7 @@ describe("#12961 POST /queue-cancel/:key", () => {
     const doScheduler = new LinkedInScheduler(doState as unknown as DurableObjectState);
     doNamespace.stubs.set(queueKey, { scheduler: doScheduler, state: doState });
     doState.storage.alarmMs = Date.now() + 3600_000;
-    await doState.storage.put("payload", { key: queueKey, entry, webhookUrl: "https://make.test/webhook" } satisfies DoStoredPayload);
+    await doState.storage.put("payload", { key: queueKey, entry, webhookUrl: "https://make.test/webhook", webhookApiKey: "test-make-key" } satisfies DoStoredPayload);
     if (marks.fired) await doState.storage.put("fired", true);
     if (marks.send_unknown) await doState.storage.put("send_unknown", marks.send_unknown);
     if (marks.claiming) {
@@ -3835,6 +3841,7 @@ describe("#12961 POST /queue-cancel/:key", () => {
       LINKEDIN_QUEUE: kv as unknown as KVNamespace,
       DIARIA_TOKEN: "secret-token",
       MAKE_WEBHOOK_URL: "https://make.test/webhook",
+      MAKE_WEBHOOK_API_KEY: "test-make-key",
       LINKEDIN_SCHEDULER: {
         idFromName: () => { throw new Error("binding unavailable"); },
         get: () => { throw new Error("binding unavailable"); },

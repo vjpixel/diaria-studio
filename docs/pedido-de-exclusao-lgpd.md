@@ -1,0 +1,78 @@
+# Pedido de exclusão de dados (LGPD)
+
+Runbook de quando alguém pede para ter os dados apagados (#16384). Para quem só quer parar de receber, o link de cancelamento do rodapé resolve.
+
+## Prazo
+
+- Responder em até **15 dias** da data do pedido. É o prazo interno: a LGPD (Lei 13.709/2018) fixa 15 dias para a declaração de acesso (art. 19, II) e, para eliminação, manda atender de imediato ou responder com as razões (art. 18, §4º), nos prazos do regulamento (§5º). Fonte: <https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm>.
+- A Resolução CD/ANPD nº 2/2022 (art. 14) dá prazo em dobro a agentes de pequeno porte. O enquadramento do projeto não foi avaliado; não contar com ele. <https://www.gov.br/anpd/pt-br/acesso-a-informacao/institucional/atos-normativos/regulamentacoes_anpd/resolucao-cd-anpd-no-2-de-27-de-janeiro-de-2022>
+- A [página de privacidade](https://arquivo.diar.ia.br/privacidade) promete o direito de pedir exclusão pelo e-mail de contato e não cita prazo.
+
+## Passos
+
+Rodar fora do horário das tasks agendadas (`docs/scheduled-tasks-registry.md`), que escrevem nos mesmos arquivos.
+
+Variáveis necessárias no `.env`: `KIT_API_KEY`, `KIT_CURSOS_API_KEY`, `BREVO_CLARICE_API_KEY`, `BREVO_DIARIA_API_KEY`, `BEEHIIV_API_KEY` (e a publicação, `BEEHIIV_PUBLICATION_ID` ou `platform.config.json`), `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `POLL_SECRET`, `ADMIN_SECRET`; `LGPD_FORGET_KEY` é opcional. Sem alguma, o store sai `[nao_verificado]`.
+
+1. Confirmar que o pedido veio do próprio endereço. Se não, responder pedindo que escreva dele.
+2. Na máquina com `data/` e `.env` completo, simular:
+
+   ```bash
+   npx tsx scripts/lgpd-forget.ts
+   ```
+
+   O comando pede o e-mail no prompt. Se a pessoa usa mais de um, redirecionar um arquivo com um por linha e apagar o arquivo depois. Não há opção `--email`, de propósito.
+3. **Ler a saída da simulação antes de aplicar**: quais stores têm o endereço, o que seria limpo e o que já falha. Resolver o que falhar.
+4. Aplicar, em até 24 horas, **na mesma máquina e com os mesmos endereços**:
+
+   ```bash
+   npx tsx scripts/lgpd-forget.ts --execute
+   ```
+
+   O endereço é pedido duas vezes (num arquivo redirecionado, cada um aparece duas vezes).
+5. Ler o código de saída (vale também para a simulação):
+   - **0**: seguir.
+   - **1**: algum store falhou ou não foi verificado. Resolver cada `[falhou]` e `[nao_verificado]` e rodar de novo (repetir é seguro). Enquanto houver falha remota, os arquivos locais não são tocados; se a descoberta nos stores locais falhar, nada é apagado.
+   - **2**: nada foi feito: argumento ou e-mail inválido, endereço digitado diferente nas duas vezes, `data/` ausente ou sem simulação recente para o endereço.
+   - **3**: nenhum store tem o endereço; conferir a digitação. Se houver linhas `[conferir]`, abrir o que elas apontam.
+   - **4**: o endereço foi achado e há o que conferir à mão nas linhas `[conferir]`. Ver "Como conferir as linhas `[conferir]`".
+
+   O evento de cancelamento do Kit pode chegar depois: se `kv-kit-events` pedir nova rodada, **esperar alguns minutos** antes de repetir (sem ver o evento, o comando só libera 10 minutos depois do cancelamento; o comprovante dessa espera fica em `data/lgpd/`, sem dado pessoal, e se estiver ilegível a espera recomeça). Uma "possível menção em binário" **não se resolve repetindo**: abrir o arquivo.
+6. Fazer à mão o que é `[retido]` e cabe fazer: painel do Stripe, apoia.se, MillionVerifier, correspondência no Gmail. O `run-log` que o comando olha é só o da máquina atual: nas outras, conferir à parte.
+7. Informar o pedido a quem recebeu os dados, para repetir a exclusão (LGPD, art. 18, §6º).
+8. Responder à pessoa: o que foi apagado, o que ficou retido e por quê. Dizer também que, **para não voltar a receber**, o endereço fica bloqueado (blacklist) na Brevo, como cancelado no Kit e, para quem recebia a Clarice News, no store e na lista de esquecimento dela. O comando não apaga backups nem versões antigas no Drive: **não dizer que foram apagados**.
+
+## Como conferir as linhas `[conferir]`
+
+A saída lista todos os nomes, em dois grupos. `arquivos-data` (também na simulação) olha as pastas tratadas; `varredura` (só na execução) olha o resto de `data/`, menos o que é retido.
+
+- **`arquivo com o endereço que precisa de mão`**: o comando achou a pessoa e não sabe reescrever o formato (`.patch`, `.yaml`, `.svg`...), ou trocou o endereço e deixou o registro. Abrir o arquivo, buscar a parte antes do `@`, apagar a linha ou o registro e rodar a simulação de novo. Sobra marcada como `possível menção em binário` pode ser de outro endereço: conferir abrindo.
+- **`formato que não consigo ler (N arquivos, sempre os mesmos)`**: binário, compactado, UTF-16, PDF, planilha, ZIP ou grande demais. O comando não sabe se a pessoa está ali, e a linha aparece em todo pedido (enquanto houver um desses arquivos, o código é 4). Conferir a lista inteira a cada pedido:
+  1. Gravar os endereços, um por linha, num arquivo temporário fora do repositório e de `data/` (não digitar o endereço na linha de comando). Sem linhas vazias: casariam com tudo.
+  2. Extrair o texto conforme o formato e buscar com `grep -a -i -F -f <arquivo-de-endereços>`: `pdftotext arquivo.pdf -` (pacote poppler), `unzip -p arquivo.xlsx` (também `.docx`, `.zip`), `tar -xzOf arquivo.tar.gz`, `zcat arquivo.gz`, `iconv -f UTF-16 -t UTF-8 arquivo`.
+  3. Achou: limpar à mão. Não conseguiu abrir: registrar no retorno ao pedido que o arquivo não foi conferido. Apagar o arquivo temporário.
+
+## O que o comando faz
+
+A lista dos stores, com a ação e o motivo de cada um, é `scripts/lib/lgpd-stores.ts`. Store novo com e-mail entra lá; o teste `test/lgpd-forget-16384.test.ts` cobra tabelas SQLite, bindings KV, funções de chave e contas configuradas, e a varredura final do comando aponta arquivo de `data/` que ainda cite a pessoa.
+
+O `run-log` não é alterado: o comando só avisa onde a pessoa aparece.
+
+## Registro e novo cadastro
+
+O pedido fica em `data/lgpd/forget-ledger.jsonl` como HMAC do e-mail normalizado (minúsculas, sem espaços; no Gmail, sem pontos e sem `+alias`; nos demais domínios o `+alias` é outro endereço). A chave é `LGPD_FORGET_KEY` ou, na falta dela, `POLL_SECRET`. **Antes de rotacionar o `POLL_SECRET`, gravar o valor antigo em `LGPD_FORGET_KEY`** em todas as máquinas; com a chave errada os syncs que consultam o registro param com erro.
+
+Se a própria pessoa voltar a se cadastrar, retirar o pedido (o endereço é pedido duas vezes):
+
+```bash
+npx tsx scripts/lgpd-forget.ts --desfazer
+```
+
+Isso só tira o pedido desse registro. A lista de esquecimento da Clarice não tem comando de retirada, e a supressão nas plataformas de envio é à parte.
+
+## Limites
+
+- A API v4 do Kit não apaga assinante: para apagar o registro inteiro, usar o painel.
+- A varredura final procura os endereços como informados e achados. Arquivo de extensão desconhecida que é UTF-8 sem byte nulo é lido como texto, mas não é reescrito. Binário, compactado (`.tar.gz`, `.db.gz`), ZIP, XLSX, PDF e UTF-16 não são lidos: aparecem como `[conferir]`.
+- Arquivo que perderia mais de 100 registros, que não é UTF-8 ou que tem inteiro grande demais não é reescrito e sai como falha, já na simulação.
+- Backups e versões antigas (inclusive no Drive) não são apagados pelo comando.

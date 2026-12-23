@@ -50,7 +50,7 @@ import type { KitConfig } from "./kit-config.ts";
 import { META_ADS_AD_ACCOUNT_ID } from "./meta-ads-ingest.ts";
 import type { ChannelDailyMetric, ChannelDailySignup } from "./ads-campaign-economics.ts";
 import { isEditorTestEmail } from "./google-ads-enhanced-conversions.ts";
-import { META_ADS_GRAPH_VERSION } from "./shared/meta-graph.ts"; // #14124
+import { META_ADS_GRAPH_VERSION, safeNextPageUrl } from "./shared/meta-graph.ts"; // #14124
 import { EDITOR_WORKSPACE_EMAIL } from "./editor-copy.ts";
 
 export interface ChannelFetchResult {
@@ -405,7 +405,11 @@ export async function fetchMetaAdsChannelMetrics(
     allRows.push(...data);
     const next = payload?.paging?.next;
     if (!next || typeof next !== "string") break;
-    url = next;
+    try {
+      url = safeNextPageUrl(next, base); // #16393
+    } catch (e) {
+      return { metrics: [], fetchedAt: null, error: `Graph API (Meta Ads insights): ${(e as Error).message}` };
+    }
   }
 
   return { metrics: normalizeMetaAdsInsightsRows(allRows, canal), fetchedAt: now.toISOString(), error: null };
@@ -541,7 +545,11 @@ export async function fetchMetaAdsCompleteRegistrationDaily(
     allRows.push(...data);
     const next = payload?.paging?.next;
     if (!next || typeof next !== "string") break;
-    url = next;
+    try {
+      url = safeNextPageUrl(next, base); // #16393
+    } catch (e) {
+      return { counts: [], discardedCount: 0, fetchedAt: null, error: `Graph API (Meta Ads insights, actions): ${(e as Error).message}` };
+    }
   }
 
   const { counts, discardedCount } = extractMetaCompleteRegistrationDaily(allRows);

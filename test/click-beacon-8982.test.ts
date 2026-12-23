@@ -13,7 +13,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   parseClickBeaconBody,
@@ -21,6 +21,7 @@ import {
   CLICK_BEACON_FIELD_MAX,
   CLICK_BEACON_ENDPOINT,
   CLICK_BEACON_NAV_DELAY_MS,
+  AGENTE_IA_VARIANTS,
 } from "../scripts/lib/shared/click-beacon.ts";
 import { buildMetaCapiCustomEvent, sendMetaCapiCustomEvent } from "../scripts/lib/shared/meta-capi.ts";
 import worker from "../workers/site/src/index.ts";
@@ -101,7 +102,7 @@ describe("validateClickBeacon (#8982)", () => {
       ok: false,
       error: "invalid_variant",
     });
-    assert.deepEqual(validateClickBeacon({ variant: "f", posicao: "", eventId: "e", externalId: "", fbc: "", fbp: "", origem: "", utmCampaign: "", utmContent: "" }), {
+    assert.deepEqual(validateClickBeacon({ variant: "g", posicao: "", eventId: "e", externalId: "", fbc: "", fbp: "", origem: "", utmCampaign: "", utmContent: "" }), {
       ok: false,
       error: "invalid_variant",
     });
@@ -288,5 +289,32 @@ describe("CLICK_BEACON_NAV_DELAY_MS vs workers/site/public/evento/agente-ia/scri
       new RegExp(`setTimeout\\(go,\\s*${CLICK_BEACON_NAV_DELAY_MS}\\)`),
       `script.js precisa navegar em até ${CLICK_BEACON_NAV_DELAY_MS}ms — atualize o hardcode ou esta constante juntos`,
     );
+  });
+});
+
+describe("#16395 — o beacon aceita toda variante publicada", () => {
+  const root = join(import.meta.dirname, "..", "workers", "site", "public", "evento", "agente-ia");
+  const published = readdirSync(root, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && existsSync(join(root, d.name, "index.html")))
+    .map((d) => d.name)
+    .sort();
+  const variantOf = (page: string): string => /data-variante="([^"]*)"/.exec(readFileSync(page, "utf8"))?.[1] ?? "";
+
+  it("a lista aceita é igual às pastas publicadas (página nova ou removida exige atualizar a lista)", () => {
+    assert.deepEqual([...AGENTE_IA_VARIANTS].sort(), published);
+  });
+
+  it("o data-variante de cada página publicada passa na validação", () => {
+    for (const page of published.map((v) => join(v, "index.html"))) {
+      const variant = variantOf(join(root, page));
+      const r = validateClickBeacon(parseClickBeaconBody(JSON.stringify({ variant, event_id: "e1" })));
+      assert.equal(r.ok, true, `${page}: variante "${variant}" recusada`);
+    }
+  });
+
+  it("entrada continua restrita: nada de texto livre", () => {
+    for (const variant of ["g", "aa", "a,b", "assets", "1", " "]) {
+      assert.equal(validateClickBeacon(parseClickBeaconBody(JSON.stringify({ variant, event_id: "e1" }))).ok, false, variant);
+    }
   });
 });

@@ -49,6 +49,7 @@ import {
   parseProdutoBoxSnippet,
   PRODUTO_BOX_CONFIG_KEY,
   PRODUTO_BOX_RECORD,
+  PRODUTO_BOX_RENDERED,
   produtoBoxExpiryWarning,
   produtoBoxLinkProblems,
   produtoBoxLiveWarning,
@@ -283,7 +284,8 @@ export interface RenderPreviewResult {
  * existia). `owner`:
  * - `swap`: gravado pelo próprio `runProdutoBox` (registro e draft); `owned` =
  *   os bytes que ele gravou (via `onWrite`), `undefined` = não gravou nada.
- * - `child`: gravado pelo processo filho do preview (HTML e manifesto). Ele não
+ * - `child`: gravado pelo processo filho do preview (HTML, manifesto e o texto
+ *   do box renderizado, #16174). Ele não
  *   reporta o que gravou; ver `ownsChildWrite`.
  */
 interface TrackedFile {
@@ -358,6 +360,24 @@ function restoreOwned(files: TrackedFile[], renderStartedMs: number | null): Res
   return rep;
 }
 
+/**
+ * #16174: o box que o último render aprovado pôs no HTML. `null` = sem registro
+ * (ciclo renderizado antes do #16174), registro ilegível ou render sem box: o
+ * chamador deduz pelo draft, como antes.
+ */
+function readRenderedBox(monthlyDir: string): string | null {
+  try {
+    const j = JSON.parse(readFileSync(join(monthlyDir, "_internal", PRODUTO_BOX_RENDERED), "utf8")) as { body?: unknown } | null;
+    return typeof j?.body === "string" && j.body.trim() ? j.body : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Arquivo do filho do preview, rastreado pelos dois rollbacks (#16174). */
+const renderedBoxFile = (monthlyDir: string) =>
+  ({ path: join(monthlyDir, "_internal", PRODUTO_BOX_RENDERED), label: PRODUTO_BOX_RENDERED, owner: "child" }) as const;
+
 export interface RefreshProdutoBoxResult {
   /** `fresh`: nada a trocar; `refreshed`: box trocado e HTML re-renderizado;
    * `failed`: precisava trocar e não deu (aviso com destaque);
@@ -431,6 +451,7 @@ const PRESERVED_HINT: Record<string, string> = {
   [PRODUTO_BOX_RECORD]: `_internal/${PRODUTO_BOX_RECORD} mudou fora da troca e NAO foi restaurado: conferir se aponta o box que esta no draft`,
   [PREVIEW_HTML_FILE]: `_internal/${PREVIEW_HTML_FILE} foi regravado fora desta troca e NAO foi restaurado: conferir que corresponde ao draft (monthly-preview-cloudflare.ts --cycle)`,
   [PREVIEW_PUBLIC_IMAGES_FILE]: `_internal/${PREVIEW_PUBLIC_IMAGES_FILE} foi regravado fora desta troca e NAO foi restaurado: conferir junto com o HTML`,
+  [PRODUTO_BOX_RENDERED]: `_internal/${PRODUTO_BOX_RENDERED} foi regravado fora desta troca e NAO foi restaurado: conferir junto com o HTML`,
 };
 
 /** Texto do relatório depois de um rollback: o que voltou, o que ficou e o que conferir. */
@@ -516,8 +537,10 @@ function swapStaleProdutoBox(cycle: string, onIsoDate: string, deps: RefreshProd
       { path: join(dir, "draft.md"), label: "draft.md", owner: "swap" },
       { path: join(dir, "_internal", PREVIEW_HTML_FILE), label: PREVIEW_HTML_FILE, owner: "child" },
       { path: join(dir, "_internal", PREVIEW_PUBLIC_IMAGES_FILE), label: PREVIEW_PUBLIC_IMAGES_FILE, owner: "child" },
+      renderedBoxFile(dir),
     ]);
     tracked = files;
+    // #16174: o registro do render diz o que está no HTML no ar; sem ele, deduz (abaixo).
     // #16169: o box a descontar é o que está no HTML NO AR, não o do draft. Se o draft já
     // tem o corpo do box desejado (rollback anterior que preservou o draft do editor), o
     // HTML e o registro ainda são os do box antigo: vale o corpo do snippet do registro.
@@ -527,7 +550,7 @@ function swapStaleProdutoBox(cycle: string, onIsoDate: string, deps: RefreshProd
     const draftBox = draftBefore ? extractProdutoBoxText(draftBefore.toString("utf8").replace(/\r\n/g, "\n")) : null;
     const oldSnippetBody = bodyOf(recordSnippet)?.body ?? null;
     const draftHasWanted = !!draftBox && !!target && draftBox.includes(target.body);
-    const previousBox = draftHasWanted ? oldSnippetBody : (draftBox ?? oldSnippetBody);
+    const previousBox = readRenderedBox(dir) ?? (draftHasWanted ? oldSnippetBody : (draftBox ?? oldSnippetBody));
     const boxNote = previousBox === null
       ? ` Aviso: o box antigo (${recordSnippet ?? "sem registro"}) nao foi encontrado no draft nem em data/snippets; o preview compara sem descontar o box que sai e pode reprovar por imagem ou link dele.`
       : "";
@@ -732,6 +755,7 @@ function swapStaleSegundoBox(cycle: string, onIsoDate: string, deps: RefreshProd
       { path: draftPath, label: "draft.md", owner: "swap" },
       { path: htmlPath, label: PREVIEW_HTML_FILE, owner: "child" },
       { path: join(dir, "_internal", PREVIEW_PUBLIC_IMAGES_FILE), label: PREVIEW_PUBLIC_IMAGES_FILE, owner: "child" },
+      renderedBoxFile(dir),
     ]);
     tracked = files;
     const write = (i: 0 | 1, text: string): void => {

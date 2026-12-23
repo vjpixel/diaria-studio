@@ -2962,9 +2962,12 @@ async function cancelForReschedule(args: {
       const r = await deleteFromWorkerQueue(workerUrl, workerToken, key, "publish-weekly-social");
       return { alreadyGone: r.alreadyGone };
     },
-    deleteFacebookPost: async (page, fbPostId) => {
+    deleteFacebookPost: async (page, fbPostId, scheduledAt) => {
       const pg = pages.find((p) => p.slug === page)!;
-      return deleteFacebookScheduledPost(fbPostId, pg.token, fbApiVersion);
+      const otherPostIds = readSocialPublished(publishedPath)
+        .posts.map((p) => p.fb_post_id)
+        .filter((id): id is string => typeof id === "string" && id !== fbPostId);
+      return deleteFacebookScheduledPost(fbPostId, pg.token, fbApiVersion, { pageId: pg.pageId, scheduledAt, otherPostIds });
     },
     now: args.clock,
     rewrite: (transform) => rewriteSocialPosts(publishedPath, transform),

@@ -62,6 +62,7 @@ function mkEnv(overrides: Partial<Env> = {}): { env: Env; kv: MockKV } {
     LINKEDIN_QUEUE: kv as unknown as KVNamespace,
     DIARIA_TOKEN: "secret-token",
     MAKE_WEBHOOK_URL: "https://make.test/diaria",
+    MAKE_WEBHOOK_API_KEY: "test-make-key",
     ...overrides,
   } as Env;
   return { env, kv };
@@ -182,7 +183,7 @@ describe("#3817 backward-compat: entry sem `channel` continua indo pro webhook M
     };
     try {
       const outcome = await fireQueueEntry(entry, {
-        webhookUrl: "https://make.test/diaria",
+        webhookUrl: "https://make.test/diaria", apiKey: "test-make-key",
         // instagram presente mas não deve ser usado — entry não pediu esse canal
         instagram: { igUserId: "acc", accessToken: "tok", apiVersion: "v25.0" },
       });
@@ -294,7 +295,7 @@ describe("#3817 Instagram: sequência /media → /media_publish com os parâmetr
     };
     try {
       const outcome = await fireQueueEntry(entry, {
-        webhookUrl: "https://make.test/diaria",
+        webhookUrl: "https://make.test/diaria", apiKey: "test-make-key",
         instagram: { igUserId: "acc", accessToken: "tok", apiVersion: "v25.0" },
       });
       assert.equal(outcome.status, "dlq");
@@ -647,7 +648,7 @@ describe("#3817 alarm(): dispara Instagram via fireQueueEntry (mesmo caminho do 
         created_at: new Date().toISOString(),
         channel: "instagram",
       },
-      webhookUrl: "https://make.test/diaria", // sempre presente (mesmo padrão do enqueue), ignorado pro instagram
+      webhookUrl: "https://make.test/diaria", webhookApiKey: "test-make-key", // sempre presente (mesmo padrão do enqueue), ignorado pro instagram
       instagram: { igUserId: "acc", accessToken: "tok", apiVersion: "v25.0" },
     };
     await state.storage.put("payload", payload);
@@ -682,7 +683,7 @@ describe("#3817 alarm(): dispara Instagram via fireQueueEntry (mesmo caminho do 
         created_at: new Date().toISOString(),
         channel: "instagram",
       },
-      webhookUrl: "https://make.test/diaria",
+      webhookUrl: "https://make.test/diaria", webhookApiKey: "test-make-key",
       // instagram OMITIDO — simula deploy sem secrets configurados
     };
     await state.storage.put("payload", payload);
@@ -719,7 +720,7 @@ describe("#3817 alarm(): dispara Instagram via fireQueueEntry (mesmo caminho do 
         created_at: new Date().toISOString(),
         // channel OMITIDO de propósito
       },
-      webhookUrl: "https://make.test/diaria",
+      webhookUrl: "https://make.test/diaria", webhookApiKey: "test-make-key",
     };
     await state.storage.put("payload", payload);
 

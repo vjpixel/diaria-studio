@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (207 arquivos)
+## Índice (208 arquivos)
 
-### `docs/` (191)
+### `docs/` (192)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -152,6 +152,7 @@
 | [`overnight-token-analysis-3327.md`](./overnight-token-analysis-3327.md) | `/diaria-overnight` — análise de consumo de tokens (#3327) | Medições refeitas em 260809 — ver `docs/token-usage-audit-260809.md`. Os números abaixo são da rodada 260711, sob o regime `DEFAULT_EFFORT = "low"` do #3326 (1… |
 | [`overnight-watchdog-setup.md`](./overnight-watchdog-setup.md) | Watchdog de Stall Overnight | O watchdog detecta stall em rodadas overnight de forma independente do coordenador. O coordenador é event-driven — não roda entre eventos, então se todos os… |
 | [`page-usage-tracking.md`](./page-usage-tracking.md) | Rastreio de uso das páginas (#15967) | Coleta para decidir o que deletar. A remoção é outra issue, só depois de 60 dias de dado. |
+| [`pedido-de-exclusao-lgpd.md`](./pedido-de-exclusao-lgpd.md) | Pedido de exclusão de dados (LGPD) | Runbook de quando alguém pede para ter os dados apagados (#16384). Para quem só quer parar de receber, o link de cancelamento do rodapé resolve. |
 | [`pipeline-detail.md`](./pipeline-detail.md) | Pipeline — detalhe por etapa (scripts/subagentes/outputs) | Movido do `CLAUDE.md` na rodada de enxugamento do #8228. A fonte viva desse detalhe são os playbooks `.claude/agents/orchestrator-stage-{0-preflight… |
 | [`plugin-review-drift-check-setup.md`](./plugin-review-drift-check-setup.md) | Drift-check do system prompt do plugin `pr-review-toolkit` | `REVIEW_AGENT = "pr-review-toolkit:code-reviewer"` (`.claude/hooks/pr-create-review.mjs`) resolve pra um arquivo do marketplace, fora deste repo: |
 | [`post-schedule-edit.md`](./post-schedule-edit.md) | Correção de texto após a Etapa 6 | Depois de editar e revisar `02-reviewed.md`, use explicitamente a pasta da edição: |

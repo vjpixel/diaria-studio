@@ -54,7 +54,7 @@ export function renewalRecordNote(path: string): string {
     const head = `Registro das renovações (${where}): a última, de ${r.renewedAt.slice(0, 10)},`;
     if (!r.hasRefreshToken) return `${head} NÃO trouxe refresh_token. `;
     const until = isIso(r.refreshTokenExpiresAt) ? `válido até ${r.refreshTokenExpiresAt.slice(0, 10)}` : "validade não informada";
-    return `${head} trouxe refresh_token (${until}); a renovação automática é a #16245. `;
+    return `${head} trouxe refresh_token (${until}); renovação automática: \`linkedin-page-token-renew.ts\` (#16245). `;
   } catch (e) {
     if ((e as NodeJS.ErrnoException)?.code === "ENOENT") return `Registro das renovações (${where}): ainda não há nenhum nesta máquina. `;
     return `Registro das renovações (${where}): ilegível. `;

@@ -1,7 +1,7 @@
 // scripts/hooks/pre-push-scan.mjs (#16378)
 //
 // Corpo do pre-push: passa a mensagem e as linhas ADICIONADAS de cada commit
-// que sai pelo mesmo `findSecrets` do guard de texto publicado (padrões de
+// (e a mensagem de tag anotada, #16473) que sai pelo mesmo `findSecrets` do guard de texto publicado (padrões de
 // provedor + valores do `.env`). Falha do git ou `.env` ilegível recusa o
 // push. Escape consciente: `git push --no-verify`.
 
@@ -14,6 +14,7 @@ const ZERO = /^0+$/;
 const COMMIT = "\u0001commit ";
 const PATCH = "\u0001patch";
 export const MESSAGE_LABEL = "(mensagem do commit)";
+export const TAG_LABEL = "(mensagem da tag)";
 export const UNKNOWN_FILE_LABEL = "(arquivo desconhecido)";
 
 function runGit(args, cwd) {
@@ -121,13 +122,26 @@ function logPatches(range, cwd, git, warn) {
   }
 }
 
+/** #16473: conteúdo da tag anotada e das tags aninhadas nela (`git log` não mostra). */
+function tagObjects(sha, cwd, git) {
+  const out = [];
+  for (let next = sha; next; ) {
+    if (git(["cat-file", "-t", next], cwd).trim() !== "tag") break;
+    if (out.length >= 10) throw new Error(`mais de 10 tags aninhadas a partir de ${sha}`);
+    const text = git(["cat-file", "tag", next], cwd);
+    out.push({ sha: next, text });
+    next = text.match(/^object ([0-9a-f]+)/)?.[1];
+  }
+  return out;
+}
+
 /** Achados `{ name, commit, file }` nos commits descritos pelo stdin do pre-push. */
 export function scanPush(stdin, { remote = "origin", cwd, envSecrets = [], git = runGit, warn = console.error } = {}) {
   const found = new Map();
   // push para URL: não há refs de rastreio com esse nome, vale qualquer remoto
   const remotes = remote && !/[\\/:]/.test(remote) ? `--remotes=${remote}` : "--remotes";
   for (const line of stdin.split("\n")) {
-    const [localRef, localSha, , remoteSha] = line.trim().split(/\s+/);
+    const [localRef, localSha, remoteRef, remoteSha] = line.trim().split(/\s+/);
     if (!localRef || !localSha || ZERO.test(localSha)) continue; // deleção
     // commit já publicado em algum ref do remoto (master trazido por merge) fica de fora
     const range = [localSha, "--not", remotes];
@@ -137,6 +151,13 @@ export function scanPush(stdin, { remote = "origin", cwd, envSecrets = [], git =
         range.splice(2, 0, remoteSha);
       } catch {
         // sha do remoto desconhecido aqui: ficam só os refs remotos
+      }
+    }
+    if (localRef.startsWith("refs/tags/") || remoteRef?.startsWith("refs/tags/")) {
+      for (const tag of tagObjects(localSha, cwd, git)) {
+        for (const name of findSecrets(tag.text, envSecrets)) {
+          found.set(`${name}\0${tag.sha}`, { name, commit: tag.sha, file: TAG_LABEL });
+        }
       }
     }
     for (const chunk of addedChunks(logPatches(range, cwd, git, warn))) {

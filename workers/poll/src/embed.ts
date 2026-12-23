@@ -369,14 +369,27 @@ export function renderEmbedPageHtml(opts: EmbedPageOptions): string {
         form.hidden = true;
       }
 
+      // #16430: 429, 5xx ou falha de rede não registram o voto. Remove a marca
+      // "já votou" e mantém o form pra tentar de novo.
+      function retryableFail() {
+        try { window.localStorage.removeItem(votedKey); } catch (e) {}
+        resultSlot.innerHTML = '<p class="result-msg">Não deu pra registrar seu voto agora. Tente de novo em um minuto.</p>';
+        resultSlot.hidden = false;
+      }
+      var gotResponse = false;
+
       if (!resultSlot || typeof window.fetch !== "function" || typeof DOMParser === "undefined") {
         fallbackLink();
         return;
       }
 
+      resultSlot.hidden = true;
       fetch(voteUrl).then(function (res) {
+        if (res.status === 429 || res.status >= 500) return null;
         return res.text();
       }).then(function (html) {
+        if (html === null) { retryableFail(); return; }
+        gotResponse = true;
         var parsed = new DOMParser().parseFromString(html, "text/html");
         var msgEl = parsed.querySelector(".msg");
         var shareCardEl = parsed.querySelector("#jogar-share-card");
@@ -388,7 +401,10 @@ export function renderEmbedPageHtml(opts: EmbedPageOptions): string {
         resultSlot.hidden = false;
         form.hidden = true;
         if (subscribeCta) subscribeCta.hidden = false;
-      }).catch(fallbackLink);
+      }).catch(function () {
+        if (gotResponse) fallbackLink();
+        else retryableFail();
+      });
     });
   }
 })();

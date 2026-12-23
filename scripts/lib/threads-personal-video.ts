@@ -35,7 +35,8 @@
  * `--mark threads_profile=URL` registra o resultado de um `send_unknown`.
  */
 
-import { THREADS_API_BASE, THREADS_API_VERSION, ThreadsApiError, createThreadsContainer, fetchThreadsPermalink, publishThreadsContainer, waitForThreadsContainer, type ThreadsFetch } from "./threads-api.ts";
+import { THREADS_API_BASE, THREADS_API_ORIGINS, THREADS_API_VERSION, ThreadsApiError, createThreadsContainer, fetchThreadsPermalink, publishThreadsContainer, waitForThreadsContainer, type ThreadsFetch } from "./threads-api.ts";
+import { safeNextPageUrl } from "./shared/meta-graph.ts";
 import type { ShortPublishedEntry } from "./diaria/short-video.ts";
 
 export const THREADS_PROFILE_DESTINATION = "threads_profile";
@@ -220,7 +221,7 @@ export async function listThreadsProfilePosts(args: { creds: ThreadsPersonalCred
       });
     }
     const next = data?.paging?.next;
-    url = typeof next === "string" && next ? next : null;
+    url = typeof next === "string" && next ? safeNextPageUrl(next, THREADS_API_ORIGINS) : null; // #16393
   }
   return out;
 }

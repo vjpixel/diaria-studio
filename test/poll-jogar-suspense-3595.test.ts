@@ -343,11 +343,11 @@ describe("renderJogarSequencePageHtml — reveal imediato por rodada (#3983, rev
     assert.doesNotMatch(html, /knownWrongIndices/);
   });
 
-  it("voteAndReveal nunca rejeita — 1 retry, depois resolve null (onChoice cai pro fallback de navegação nativa, nunca trava a rodada)", () => {
+  it("voteAndReveal nunca rejeita — 1 retry, depois resolve null (onChoice mantém a rodada e pede nova tentativa, #16430)", () => {
     const html = renderJogarSequencePageHtml(["260601"]);
     assert.match(html, /function voteAndReveal\(voteUrl, attempt\)/);
     assert.match(html, /if \(attempt < 1\) return voteAndReveal\(voteUrl, attempt \+ 1\);/);
-    assert.match(html, /if \(result === null\) \{/);
+    assert.match(html, /if \(result === null \|\| \(result\.httpError/);
   });
 
   it("consulta /jogar/seq-state ANTES de montar a play list (skip-and-credit, AINDA VÁLIDO — #3983 não mexe nisso)", () => {

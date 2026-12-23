@@ -30,7 +30,7 @@ function fakeDeps(over: Partial<RescheduleDeps> = {}) {
     cancel: async (key) => (calls.push(`cancel ${key}`), { outcome: "cancelled", key, kvDeleted: true, tombstoned: false }),
     fbMessage: async () => "legenda",
     fbPublish: async () => (calls.push("fbPublish"), { kind: "created", id: "new-fb", url: "u" }),
-    fbExists: async () => true,
+    fbPresence: async () => ({ status: "exists" }),
     fbDelete: async (_p, id) => void calls.push(`fbDelete ${id}`),
     record: (e) => void records.push(e),
     now: () => NOW,
@@ -248,7 +248,7 @@ test("Facebook send_unknown: antigo fica, registro barra a re-execução", async
 test("DELETE lançou mas o antigo sumiu: mantém o novo", async () => {
   const { deps, records } = fakeDeps({
     fbDelete: async () => { throw new Error("timeout"); },
-    fbExists: async () => false,
+    fbPresence: async () => ({ status: "absent" }),
   });
   await executeDestaqueReschedule(plan().moves.filter((m) => m.entry.platform === "facebook"), deps);
   assert.equal(records[0].fb_post_id, "new-fb");

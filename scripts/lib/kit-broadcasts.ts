@@ -268,17 +268,13 @@ export async function untagSubscriber(tagId: number, subscriberId: number, confi
  * topo daquele módulo): a listagem `GET /tags/{id}/subscribers` (direção
  * tag→assinantes) mediu 180s de atraso e mentiu "lista completa" durante a
  * janela; esta rota (direção assinante→tags) não mostrou atraso na mesma
- * medição. Usada por `kit-gmail-warmup-ramp.ts` (#6504 item 2) pra confirmar
- * que cada `tagSubscriber` da onda de fato pegou antes de marcar o
- * endereço como "devolvido" no estado local — nunca confia só no 2xx da
- * mutação, mesma disciplina do resto do módulo.
+ * medição. Usada pra confirmar que um `tagSubscriber` de fato pegou — nunca
+ * confia só no 2xx da mutação, mesma disciplina do resto do módulo.
  *
  * #7296: mesmo nesta direção, um caller que confirma logo após um `--push`
  * da MESMA onda pode ver um 404 (assinante ainda não indexado nas leituras)
- * — classificar como PENDENTE de propagação, nunca como endereço inválido.
- * `kit-gmail-warmup-ramp.ts` (`confirmTaggedEmails`/`confirmWavePropagation`)
- * já segue essa disciplina: erro de leitura vira "ainda não confirmado",
- * nunca aborta nem marca o endereço como inválido.
+ * — classificar como PENDENTE de propagação, nunca como endereço inválido:
+ * erro de leitura vira "ainda não confirmado".
  */
 export async function listSubscriberTags(subscriberId: number, config?: KitConfig): Promise<KitTag[]> {
   // #10437 (fleet review): envelope sem `tags` LANÇA em vez de virar `[]`, e a

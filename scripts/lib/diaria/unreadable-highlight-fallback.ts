@@ -274,10 +274,6 @@ export function planUnreadableHighlightFallback(input: FallbackInput): Unreadabl
   });
   if (unread.length === 0) return [];
 
-  const used = new Set(currentUrls.filter(Boolean).map(urlKey));
-  const finalSlots: unknown[] = [...highlights];
-  const out: UnreadableAction[] = [];
-
   const candidates: Array<{ bucket: string; item: unknown }> = [];
   for (const it of ((input.capped as { runners_up?: unknown[] } | null)?.runners_up ?? []) as unknown[]) {
     candidates.push({ bucket: "runners_up", item: it });
@@ -289,70 +285,89 @@ export function planUnreadableHighlightFallback(input: FallbackInput): Unreadabl
   pool.sort((a, b) => score(b.item) - score(a.item));
   candidates.push(...pool);
 
-  // Posições que ainda vão sair: não servem de comparação de assunto (#16253).
-  const leaving = new Set(
-    unread
-      .filter(({ pos }) => !isEditorSubmitted(highlights[pos]) && !findEquivalentSource(input.extras, pos + 1, currentUrls[pos], input.sourcesDir))
-      .map((u) => u.pos),
-  );
-  const sameStoryOf = (item: unknown, pos: number): SameStory | undefined => {
-    const text = input.candidateTexts?.get(urlKey(itemUrl(item)));
-    for (const [j, other] of finalSlots.entries()) {
-      if (j === pos || leaving.has(j) || !itemUrl(other)) continue;
-      const signal = sameStorySignal(other, item, text);
-      if (signal) return { destaque: j + 1, url: itemUrl(other), title: itemTitle(other), signal };
+  // Uma passada do plano. `staying`: posições que ficam por falta de candidato.
+  const planPass = (staying: ReadonlySet<number>): UnreadableAction[] => {
+    const used = new Set(currentUrls.filter(Boolean).map(urlKey));
+    const finalSlots: unknown[] = [...highlights];
+    const out: UnreadableAction[] = [];
+
+    // Posições que ainda vão sair: não servem de comparação de assunto (#16253).
+    const leaving = new Set(
+      unread
+        .filter(({ pos }) => !isEditorSubmitted(highlights[pos]) && !findEquivalentSource(input.extras, pos + 1, currentUrls[pos], input.sourcesDir))
+        .map((u) => u.pos)
+        .filter((pos) => !staying.has(pos)),
+    );
+    const sameStoryOf = (item: unknown, pos: number): SameStory | undefined => {
+      const text = input.candidateTexts?.get(urlKey(itemUrl(item)));
+      for (const [j, other] of finalSlots.entries()) {
+        if (j === pos || leaving.has(j) || !itemUrl(other)) continue;
+        const signal = sameStorySignal(other, item, text);
+        if (signal) return { destaque: j + 1, url: itemUrl(other), title: itemTitle(other), signal };
+      }
+      return undefined;
+    };
+
+    for (const { pos, reason } of unread) {
+      const h = highlights[pos];
+      const url = currentUrls[pos];
+      const destaque = pos + 1;
+      const eq = findEquivalentSource(input.extras, destaque, url, input.sourcesDir);
+      if (eq) {
+        out.push({ action: "equivalent_source", destaque, url, reason, equivalent_url: eq.url, equivalent_path: eq.path });
+        continue;
+      }
+      if (isEditorSubmitted(h)) {
+        out.push({ action: "editor_submitted_kept", destaque, url, reason });
+        continue;
+      }
+      const negativeRequired = isNegative(h) && !finalSlots.some((x, j) => j !== pos && isNegative(x));
+      const eligible = candidates.filter(({ bucket, item }) => {
+        const u = itemUrl(item);
+        if (input.failedSwaps?.has(candidateKey(bucket, u))) return false;
+        if (!u || used.has(urlKey(u)) || failedKeys.has(urlKey(u))) return false;
+        if (failedHosts.has(hostOf(u))) return false;
+        if (isDemotedElsewhere(item)) return false;
+        if (exceedsDomainCap(u, input.capped, finalSlots, pos, url)) return false;
+        if (!readSourceReadability(item).readable) return false;
+        if (negativeRequired && !isNegative(item)) return false;
+        return true;
+      });
+      // #16253: o que repete o assunto de outro destaque só entra sem alternativa.
+      const fresh = eligible.find(({ item }) => !sameStoryOf(item, pos));
+      const pick = fresh ?? eligible[0];
+      if (!pick) {
+        out.push({ action: "no_candidate", destaque, url, reason, negative_required: negativeRequired });
+        continue;
+      }
+      const sameStory = fresh ? undefined : sameStoryOf(pick.item, pos);
+      leaving.delete(pos); // o substituto conta na comparação dos próximos slots
+      const pickUrl = itemUrl(pick.item);
+      used.add(urlKey(pickUrl));
+      finalSlots[pos] = pick.item;
+      out.push({
+        action: "replaced",
+        destaque,
+        url,
+        title: itemTitle(h),
+        reason,
+        replacement: { bucket: pick.bucket, url: pickUrl, title: itemTitle(pick.item), negative_required: negativeRequired },
+        ...(sameStory ? { same_story: sameStory } : {}),
+      });
     }
-    return undefined;
+    return out;
   };
 
-  for (const { pos, reason } of unread) {
-    const h = highlights[pos];
-    const url = currentUrls[pos];
-    const destaque = pos + 1;
-    const eq = findEquivalentSource(input.extras, destaque, url, input.sourcesDir);
-    if (eq) {
-      out.push({ action: "equivalent_source", destaque, url, reason, equivalent_url: eq.url, equivalent_path: eq.path });
-      continue;
-    }
-    if (isEditorSubmitted(h)) {
-      out.push({ action: "editor_submitted_kept", destaque, url, reason });
-      continue;
-    }
-    const negativeRequired = isNegative(h) && !finalSlots.some((x, j) => j !== pos && isNegative(x));
-    const eligible = candidates.filter(({ bucket, item }) => {
-      const u = itemUrl(item);
-      if (input.failedSwaps?.has(candidateKey(bucket, u))) return false;
-      if (!u || used.has(urlKey(u)) || failedKeys.has(urlKey(u))) return false;
-      if (failedHosts.has(hostOf(u))) return false;
-      if (isDemotedElsewhere(item)) return false;
-      if (exceedsDomainCap(u, input.capped, finalSlots, pos, url)) return false;
-      if (!readSourceReadability(item).readable) return false;
-      if (negativeRequired && !isNegative(item)) return false;
-      return true;
-    });
-    // #16253: o que repete o assunto de outro destaque só entra sem alternativa.
-    const fresh = eligible.find(({ item }) => !sameStoryOf(item, pos));
-    const pick = fresh ?? eligible[0];
-    if (!pick) {
-      out.push({ action: "no_candidate", destaque, url, reason, negative_required: negativeRequired });
-      continue;
-    }
-    const sameStory = fresh ? undefined : sameStoryOf(pick.item, pos);
-    leaving.delete(pos); // o substituto conta na comparação dos próximos slots
-    const pickUrl = itemUrl(pick.item);
-    used.add(urlKey(pickUrl));
-    finalSlots[pos] = pick.item;
-    out.push({
-      action: "replaced",
-      destaque,
-      url,
-      title: itemTitle(h),
-      reason,
-      replacement: { bucket: pick.bucket, url: pickUrl, title: itemTitle(pick.item), negative_required: negativeRequired },
-      ...(sameStory ? { same_story: sameStory } : {}),
-    });
+  // #16402: quem termina sem candidato FICA na edição e precisa valer na
+  // comparação de assunto, inclusive dos slots decididos antes dele. Refaz o
+  // plano até não surgir posição nova (o conjunto só cresce: no máximo 3 voltas).
+  const staying = new Set<number>();
+  for (;;) {
+    const out = planPass(staying);
+    const added = out.filter((a) => a.action === "no_candidate" && !staying.has(a.destaque - 1));
+    if (added.length === 0) return out;
+    for (const a of added) staying.add(a.destaque - 1);
   }
-  return out;
 }
 
 /** Evento gravado no log (a ação + quando). */

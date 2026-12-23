@@ -35,7 +35,7 @@ function kvEnv() {
       return { keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true };
     },
   };
-  return { kv, env: { ONBOARDING_FORM: ns as unknown as KVNamespace, RESPONSES_TOKEN: "tok", ONBOARDING_FORM_LINK_SECRET: SECRET } as Env };
+  return { kv, env: { ONBOARDING_FORM: ns as unknown as KVNamespace, RESPONSES_TOKEN: "token-de-teste-com-24-caracteres-ou-mais", ONBOARDING_FORM_LINK_SECRET: SECRET } as Env };
 }
 
 /** Todas as obrigatórias com a 1ª opção, como um envio válido. */

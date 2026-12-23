@@ -557,7 +557,7 @@ describe("#10657 Worker: só grava com assinatura válida para o e-mail", () => 
         return { keys: [], list_complete: true, cursor: undefined };
       },
     };
-    const e = { ONBOARDING_FORM: ns as unknown as KVNamespace, RESPONSES_TOKEN: "tok", ...(secret !== null ? { ONBOARDING_FORM_LINK_SECRET: secret } : {}) } as Env;
+    const e = { ONBOARDING_FORM: ns as unknown as KVNamespace, RESPONSES_TOKEN: "token-de-teste-com-24-caracteres-ou-mais", ...(secret !== null ? { ONBOARDING_FORM_LINK_SECRET: secret } : {}) } as Env;
     return { e, puts };
   }
   /** Respostas mínimas válidas: as obrigatórias com a 1ª opção. */
@@ -685,7 +685,7 @@ describe("#10657 Worker: só grava com assinatura válida para o e-mail", () => 
 
   it("/api/respostas NÃO depende do segredo do link (senão viraria 'respostas indisponíveis' no executor)", async () => {
     const { e } = env(null);
-    const res = await worker.fetch(new Request("https://form.example/api/respostas", { headers: { authorization: "Bearer tok" } }), e);
+    const res = await worker.fetch(new Request("https://form.example/api/respostas", { headers: { authorization: "Bearer token-de-teste-com-24-caracteres-ou-mais" } }), e);
     assert.equal(res.status, 200);
     // #12509: a página leva `next_cursor` (null = última).
     assert.deepEqual(await res.json(), { responses: [], next_cursor: null });

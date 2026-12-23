@@ -205,8 +205,9 @@ removeu `sync-beehiiv-subscribers-kit.ts` (com a task
 e `diaria-retro-semanal`, `verify-clicks-enrichment.ts`, `apply-mcp-clicks.ts`). A 4ª
 removeu os `sync-apoio-*-beehiiv.ts` e `apoio-segments-canonical.ts`: a lógica
 de nível foi para `scripts/lib/apoio-nivel-sync.ts`, o alarme, a
-`/diaria-apoios-sync` e o painel Apoios passaram para o Kit, e o
-`kit-ramp-cohort.ts` ficou, lendo os ativos por `fetchActiveBeehiivEmails`.
+`/diaria-apoios-sync` e o painel Apoios passaram para o Kit. Os scripts da
+rampa Beehiiv → Kit saíram depois (#16441): criavam inscritos no Kit a partir
+dos ativos da Beehiiv sem consultar descadastros e reclamações da Brevo.
 
 Fora das fatias já feitas: plano/assinatura da conta (item 6, ação do
 editor depois de um export completo). O ramo

@@ -1277,3 +1277,29 @@ describe("#10533: movidos sem campanha Brevo", () => {
     assert.equal(brevoDiariaCampaignPresence(d), true);
   });
 });
+
+describe("registro de exclusão (LGPD) na ida para a Brevo (#16499)", () => {
+  const guard = (email: string) => () => ({ size: 1, isForgotten: (e: string) => e === email, tokenFor: () => "lgpd:x" });
+
+  it("quem pediu exclusão é pulado antes da seleção: não é ingerido, nem conta como falha", async () => {
+    const { deps, calls } = fakeDeps({ forgetGuard: guard("mover@x.com") });
+    const r = await runKitSemAberturaSync(cfg(true, true), { push: true }, deps);
+    assert.equal(r.code, 0, r.summary);
+    assert.equal(r.failed, 0);
+    assert.equal(r.selected, 0);
+    assert.equal(r.skippedForgotten, 1);
+    assert.match(r.summary, /1 pulado\(s\) por LGPD/);
+    assert.deepEqual(calls, []);
+  });
+
+  it("registro ilegível: precondição, ninguém movido", async () => {
+    const { deps, calls } = fakeDeps({
+      forgetGuard: () => {
+        throw new Error("linha 1 inválida no registro de exclusões");
+      },
+    });
+    const r = await runKitSemAberturaSync(cfg(true, true), { push: true }, deps);
+    assert.equal(r.code, 2);
+    assert.deepEqual(calls, []);
+  });
+});

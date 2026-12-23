@@ -627,6 +627,7 @@ escritor por fase, o `300` só cria e o Neo só atualiza).
 | Diaria-Shorts-Threads-Profile | daily 06:33 | armada | `scripts/shorts-threads-profile-timer.ts` | `shorts/.threads-profile-timer.log` | `editions` | G4, G1, G10 |
 | Diaria-Shorts-Threads-Profile-Catchup | interval 1h | armada | `scripts/shorts-threads-profile-timer.ts` | `shorts/.threads-profile-timer-catchup.log` | `editions` | G4, G1, G10 |
 | Diaria-Shorts-Cortes | interval 1h | armada | `scripts/shorts-corte-timer.ts` | `shorts/.corte-timer.log` | `editions` | G4, G1, G10 |
+| Diaria-LinkedIn-Page-Token | daily 04:35 | armada | `scripts/linkedin-page-token-renew.ts` | `linkedin-page/.token-renew.log` |  | G10 |
 | Diaria-Threads-Personal-Token | daily 04:20 | armada | `scripts/threads-personal-token-refresh.ts` | `threads-personal/.token-refresh.log` |  | G10 |
 | Diaria-Hub-Staleness-Check | weekly Sunday 09:33 | armada | `scripts/hub-staleness-check.ts` | `hubs/.staleness-check.log` |  | G10 |
 | Diaria-Entity-Pages-Regen | daily 09:40 | armada | `scripts/regenerate-entity-pages.ts` | `entities/.regen.log` |  | G1, G10 |

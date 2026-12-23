@@ -182,19 +182,38 @@ export type FacebookPostPresence =
   | { status: "inconclusive"; error: string };
 
 /**
+ * Pure (#16470): o erro da Graph pode significar "o objeto não existe"? Depende
+ * do formato do id (GET real em 23/12/2026, Graph v25.0, token de página):
+ *
+ * - `{page}_{post}` inexistente → 400 `code 10` sem `error_subcode`
+ *   (`OAuthException`);
+ * - id solto inexistente → 400 `code 100` + `error_subcode 33`
+ *   (`GraphMethodException`).
+ *
+ * Nos dois casos o código também é o de falta de permissão
+ * (https://developers.facebook.com/documentation/business-messaging/messenger-platform/error-codes):
+ * é só a 1ª prova, nunca basta sozinho. NÃO foi medida a resposta a um post
+ * apagado depois de existir.
+ */
+export function isMissingFacebookObjectError(error: unknown): boolean {
+  const e = error as { code?: unknown; error_subcode?: unknown } | null | undefined;
+  return (e?.code === 100 && e.error_subcode === 33) || (e?.code === 10 && e.error_subcode === undefined);
+}
+
+/**
  * #16450: o post agendado ainda existe? Usado quando o `DELETE` do
- * `--reschedule` não confirma. `absent` autoriza republicar, então exige as duas
+ * reagendamento não confirma. `absent` autoriza republicar, então exige as três
  * provas:
  *
- * 1. `GET /{post-id}?fields=id` responde erro `code 100` + `error_subcode 33`.
- *    Na documentação da Meta esse par é "Object with ID * does not exist, cannot
- *    be loaded due to missing permissions, or does not support this operation"
- *    (https://developers.facebook.com/documentation/business-messaging/messenger-platform/error-codes)
- *    — sozinho NÃO separa "não existe" de "sem permissão".
+ * 1. `GET /{post-id}?fields=id` responde um erro de
+ *    `isMissingFacebookObjectError`.
  * 2. `GET /{page-id}/scheduled_posts` responde (o token lê os agendados da
  *    página), lista completa, sem o id e sem outro post no mesmo horário (o id
  *    guardado pode ser o da foto, que a listagem não devolve). Posts de
  *    `otherPostIds` (as outras entradas do registro) não contam como o mesmo.
+ * 3. `GET /{page-id}/published_posts?fields=id&limit=1` responde 200: o token
+ *    lê a página agora, então o erro do passo 1 não é permissão perdida. Post
+ *    que já foi ao ar responde 200 no passo 1 e não chega aqui.
  *
  * Qualquer outra resposta é `inconclusive`. Nunca lança.
  */
@@ -214,9 +233,9 @@ export async function lookupFacebookPostPresence(input: {
   const inconclusive = (error: string): FacebookPostPresence => ({ status: "inconclusive", error });
   try {
     const res = await fetchImpl(`${base}/${encodeURIComponent(input.postId)}?fields=id`, init);
-    const body = (await res.json()) as { id?: unknown; error?: { code?: unknown; error_subcode?: unknown } };
+    const body = (await res.json()) as { id?: unknown; error?: unknown };
     if (res.ok && !body.error && typeof body.id === "string") return { status: "exists" };
-    if (body.error?.code !== 100 || body.error?.error_subcode !== 33) {
+    if (!isMissingFacebookObjectError(body.error)) {
       return inconclusive(`GET do post HTTP ${res.status}: ${JSON.stringify(body.error ?? body).slice(0, 200)}`);
     }
     if (!Number.isFinite(input.scheduledUnix)) return inconclusive("entrada sem horário agendado para conferir na listagem");
@@ -240,6 +259,14 @@ export async function lookupFacebookPostPresence(input: {
       }
     }
     if (data.paging?.next) return inconclusive("scheduled_posts tem mais de uma página de resultados");
+
+    const published = await fetchImpl(`${base}/${input.pageId}/published_posts?fields=id&limit=1`, init);
+    if (!published.ok) {
+      await published.body?.cancel();
+      return inconclusive(`published_posts HTTP ${published.status}`);
+    }
+    const publishedData = (await published.json()) as { data?: unknown; error?: unknown };
+    if (publishedData.error || !Array.isArray(publishedData.data)) return inconclusive("published_posts sem `data`");
     return { status: "absent" };
   } catch (e) {
     return inconclusive(e instanceof Error ? e.message : String(e));

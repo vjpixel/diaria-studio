@@ -48,7 +48,7 @@ import { verifyDispatchRecord, VIDEO_FALLBACK_PREFIX, type DispatchRecord, type 
  *   POST   /queue       → adiciona item à fila. Auth: header X-Diaria-Token
  *   DELETE /queue/:key  → cleanup — remove entry específica da queue (auth, #1058)
  *   POST   /rearm       → re-arma alarms DO pra items KV legacy (auth, #1168)
- *   GET    /health      → debug — quantos items na fila, próximo agendado
+ *   GET    /health      → status e hora; com X-Diaria-Token, também a fila (#16388)
  *   GET    /list        → debug — lista completa (auth required)
  *   GET    /dlq         → debug — lista dead-letter queue (auth required)
  *   DELETE /dlq/:key    → cleanup — remove entry específica do DLQ (auth required, #894 P2-B)
@@ -65,9 +65,9 @@ import { verifyDispatchRecord, VIDEO_FALLBACK_PREFIX, type DispatchRecord, type 
  *   DIARIA_TOKEN                   → header X-Diaria-Token pra autenticar /queue, /list e /dlq
  *   MAKE_WEBHOOK_URL               → URL do webhook Make (Scenario A "Integration LinkedIn")
  *   MAKE_WEBHOOK_API_KEY            → (#3903) header x-make-apikey enviado no POST ao webhook
- *                                    Make acima. Opcional — migração incremental: ausente = POST
- *                                    sem o header (comportamento atual). Reativa o
- *                                    authenticationMethod que o scenario ANTERIOR (2270381) já tinha.
+ *                                    Make acima. Obrigatória (#16388): ausente = a entry vai pra
+ *                                    DLQ sem POST. Reativa o authenticationMethod que o scenario
+ *                                    ANTERIOR (2270381) já tinha.
  *   INSTAGRAM_BUSINESS_ACCOUNT_ID  → (#3817) conta @diar.ia.br pra channel="instagram"
  *   INSTAGRAM_ACCESS_TOKEN         → (#3817) token de página com escopo instagram_content_publish
  *   INSTAGRAM_VJPIXEL_ACCOUNT_ID   → (#10823) conta do Instagram vinculada à página VJ pixel
@@ -103,8 +103,9 @@ export interface Env {
   // se ausente, items com webhook_target="pixel" vão pra DLQ com reason claro.
   MAKE_PIXEL_WEBHOOK_URL?: string;
   // #3903 — header x-make-apikey enviado em todo POST ao webhook Make (diaria
-  // e pixel). Opcional pra backward-compat: ausente = POST sem o header
-  // (comportamento atual, sem auth) — ver dispatch.ts::fireLinkedIn.
+  // e pixel). Obrigatória (#16388): ausente = a entry vai pra DLQ sem POST —
+  // ver dispatch.ts::fireLinkedIn. O tipo segue opcional porque o secret pode
+  // faltar em runtime.
   MAKE_WEBHOOK_API_KEY?: string;
   // #1168 — Durable Object namespace pra alarms por item.
   LINKEDIN_SCHEDULER: DurableObjectNamespace;
@@ -1422,7 +1423,11 @@ async function handleEnqueue(request: Request, env: Env): Promise<Response> {
  * (`queue:{uuid}`) que exige get() pra ler scheduled_at — mas só consultamos
  * a primeira key da lista, não o cluster inteiro, então worst case é 1 read.
  */
-async function handleHealth(env: Env): Promise<Response> {
+async function handleHealth(request: Request, env: Env): Promise<Response> {
+  // #16388: anônimo não recebe a fila nem consome leitura de KV. Token errado
+  // cai na mesma resposta (nunca 401: a rota segue servindo de sonda de vida).
+  if (!isAuthorized(request, env)) return json({ status: "ok", server_time: new Date().toISOString() });
+
   const list = await env.LINKEDIN_QUEUE.list({ prefix: "queue:" });
   let nextScheduled: { key: string; scheduled_at: string; destaque: string } | null = null;
 
@@ -1888,7 +1893,7 @@ export default {
       return handleEnqueue(request, await withRefreshedThreadsToken(env));
     }
     if (path === "/health" && request.method === "GET") {
-      return handleHealth(env);
+      return handleHealth(request, env);
     }
     if (path === "/fired" && request.method === "GET") {
       if (!isAuthorized(request, env)) return json({ error: "unauthorized" }, 401);

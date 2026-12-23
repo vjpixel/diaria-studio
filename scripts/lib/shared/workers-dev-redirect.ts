@@ -95,7 +95,15 @@ export function resolveWorkersDevRedirect(
   if (!url.hostname.endsWith(".workers.dev")) {
     return { shouldRedirect: false, location: null };
   }
-  const target = new URL(url.pathname + url.search, `https://${canonicalHost}`);
+  // #16430: o destino nasce da base canônica e só recebe caminho e query por
+  // atribuição; o caminho pedido nunca é reinterpretado como URL relativa.
+  const base = new URL(`https://${canonicalHost}`);
+  const target = new URL(base);
+  target.pathname = url.pathname;
+  target.search = url.search;
+  if (target.host !== base.host) {
+    return { shouldRedirect: true, location: base.toString(), status: SAFE_REDIRECT_METHODS.has(method.toUpperCase()) ? 301 : 308 };
+  }
   const status: 301 | 308 = SAFE_REDIRECT_METHODS.has(method.toUpperCase()) ? 301 : 308;
   return { shouldRedirect: true, location: target.toString(), status };
 }

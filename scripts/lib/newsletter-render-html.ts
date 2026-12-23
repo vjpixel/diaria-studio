@@ -43,6 +43,17 @@ import { VOTE_TOKEN_DOMAIN } from "./shared/poll-token.ts"; // #4487: domínio r
 import { deriveEditionUrl, appendUtmToEditionUrl, BEEHIIV_BASE_URL } from "./edition-url.ts"; // #4570: bloco WhatsApp aponta pra URL da edição (seoSlug(D1)), não mais pra home; BEEHIIV_BASE_URL (#5794): bloco "Convide um amigo" aponta pra HOME, não pra edição
 import type { AprofundeItem, HubLink } from "./destaques-parse.ts"; // #3920 / #4907
 
+import {
+  perguntaFrequenciaAtiva,
+  frequenciaUrl,
+  FREQUENCIA_OPCOES,
+  FREQUENCIA_TITULO,
+  FREQUENCIA_INTRO,
+  FREQUENCIA_RODAPE,
+  FREQUENCIA_MARKER_START,
+  FREQUENCIA_MARKER_END,
+  type PerguntaFrequenciaConfig,
+} from "./pergunta-frequencia.ts"; // #16510
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 // #1936: design system canônico (vjpixel/diaria-design) — valores inline via
@@ -531,6 +542,40 @@ export interface RenderOpts {
    * `renderConviteAmigo`): quando fornecido, lê `data/snippets/` a partir
    * deste root em vez da raiz real do repo. Produção nunca passa. */
   rootDir?: string;
+  /** #16510 — override de teste; ausente, lê `pergunta_frequencia` do
+   *  `platform.config.json`. Só tem efeito com `esp: "kit"`. */
+  perguntaFrequencia?: PerguntaFrequenciaConfig | null;
+}
+
+/** #16510: `pergunta_frequencia` do config; ilegível = sem bloco. */
+function configuredPerguntaFrequencia(): PerguntaFrequenciaConfig | null {
+  try {
+    return JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8")).pergunta_frequencia ?? null;
+  } catch (e) {
+    console.error(`[render] pergunta_frequencia não lida (${(e as Error).message}) — edição sai sem o bloco.`);
+    return null;
+  }
+}
+
+/** #16510: caixa com os três botões, entre os marcadores que o acervo remove. */
+export function renderPerguntaFrequencia(edition: string): string {
+  const pills = FREQUENCIA_OPCOES.map(
+    (o) => `<a href="${esc(frequenciaUrl(o.slug, edition))}" style="${CTA_BUTTON_STYLE_MULTI}">${esc(o.label)}</a>`,
+  ).join(" "); // o espaço separa os botões onde a margem de inline é ignorada (Outlook)
+  return `${FREQUENCIA_MARKER_START}
+<tr><td class="pad" style="padding:8px ${LAYOUT.sidePad}px 0;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${SURFACE};border-radius:12px;">
+    <tr><td style="padding:16px 20px 0;">
+      ${renderBoxSerifTitle(FREQUENCIA_TITULO)}
+      ${renderBoxParagraph(FREQUENCIA_INTRO, "0")}
+    </td></tr>
+    <tr><td style="padding:16px 20px 0;text-align:center;">${pills}</td></tr>
+    <tr><td style="padding:8px 20px 16px;">
+      ${renderBoxParagraph(FREQUENCIA_RODAPE, "0")}
+    </td></tr>
+  </table>
+</td></tr>
+${FREQUENCIA_MARKER_END}`;
 }
 
 /** Remove emoji/símbolo + espaço do início do label (DS usa ponto ●, não emoji). */
@@ -2781,6 +2826,15 @@ function renderHTMLUnsanitized(content: NewsletterContent, opts: RenderOpts): st
   // padding de topo de página (não é o 1º bloco do email).
   if (content.coverageLineTrailer) {
     parts.push(renderCoverageTrailer(content.coverageLineTrailer));
+  }
+
+  // #16510: pergunta de frequência, no topo e antes do D1. Só no Kit (o voto
+  // é o clique registrado por assinante), e só durante a janela do config.
+  if (opts.esp === "kit") {
+    const cfg = opts.perguntaFrequencia !== undefined ? opts.perguntaFrequencia : configuredPerguntaFrequencia();
+    if (perguntaFrequenciaAtiva(content.eia.edition, cfg)) {
+      parts.push(renderPerguntaFrequencia(content.eia.edition));
+    }
   }
 
   // #5232: teto de DIVULGACAO_BOX_CAP boxes por edição, com rotação

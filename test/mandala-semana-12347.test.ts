@@ -355,9 +355,10 @@ describe("Graph API — 200 sem data é erro (#12347, review P2b)", () => {
     assert.match(r.error ?? "", /ilegível/);
   });
 
+  // `paging.next` (URL completa): https://developers.facebook.com/docs/graph-api/results
   it("fetchGraphPosts: soma skipped e segue paginando quando a página só tem itens inválidos", async () => {
     const pages = [
-      { data: [{ timestamp: "2026-11-04T10:00:00+0000" }], paging: { next: "p2" } },
+      { data: [{ timestamp: "2026-11-04T10:00:00+0000" }], paging: { next: "https://graph.facebook.com/v25.0/1/media?after=p2" } },
       { data: [{ permalink: "https://www.instagram.com/p/A/", timestamp: "2026-10-28T10:00:00+0000" }] },
     ];
     let i = 0;
@@ -366,8 +367,9 @@ describe("Graph API — 200 sem data é erro (#12347, review P2b)", () => {
     assert.deepEqual([r.posts.length, r.skipped, r.truncated, i], [1, 1, false, 2]);
   });
 
+  // Mesmo formato de `paging.next`: https://developers.facebook.com/docs/graph-api/results
   it("fetchGraphPosts: teto de páginas com next pendente marca truncated", async () => {
-    const page = { data: [{ permalink: "https://www.instagram.com/p/A/", timestamp: "2026-11-04T10:00:00+0000" }], paging: { next: "again" } };
+    const page = { data: [{ permalink: "https://www.instagram.com/p/A/", timestamp: "2026-11-04T10:00:00+0000" }], paging: { next: "https://graph.facebook.com/v25.0/1/media?after=again" } };
     const r = await fetchGraphPosts("2026-10-29T00:00:00-03:00", env, (async () => res(page)) as typeof fetch);
     assert.equal(r.truncated, true);
   });

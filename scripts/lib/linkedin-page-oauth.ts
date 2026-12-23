@@ -22,7 +22,16 @@ export const LINKEDIN_PAGE_ENV = {
   expiresAt: "LINKEDIN_TOKEN_EXPIRES_AT",
   clientId: "LINKEDIN_PAGE_CLIENT_ID",
   clientSecret: "LINKEDIN_PAGE_CLIENT_SECRET",
+  refreshToken: "LINKEDIN_PAGE_REFRESH_TOKEN",
+  refreshExpiresAt: "LINKEDIN_PAGE_REFRESH_TOKEN_EXPIRES_AT",
 } as const;
+
+/**
+ * Gravado em `refreshExpiresAt` quando a troca traz `refresh_token` sem
+ * validade: ilegível de propósito, para o alarme avisar em vez de herdar a
+ * validade do token anterior.
+ */
+export const UNKNOWN_EXPIRY = "desconhecido";
 
 /** Client ID do app da página — público (aparece na URL de autorização). */
 export const LINKEDIN_PAGE_DEFAULT_CLIENT_ID = "77tlvy0623oq84";

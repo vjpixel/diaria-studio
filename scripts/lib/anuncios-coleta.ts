@@ -38,7 +38,7 @@ import { KIT_CRITERIO } from "./anuncios-snapshot.ts";
 import { brtDay } from "./shared/hotmart-abandono.ts";
 import { HOTMART_VENDAS_PATH, type VendaRecord } from "./shared/hotmart-vendas.ts";
 import { parseRespostaVendas, planejarJanelas } from "./hotmart-vendas-espelho.ts";
-import { META_ADS_GRAPH_VERSION, metaGraphBase } from "./shared/meta-graph.ts";
+import { META_ADS_GRAPH_VERSION, metaGraphBase, safeNextPageUrl } from "./shared/meta-graph.ts";
 import { acaoGuardada, acoesConfiguradas } from "./anuncios-funil.ts";
 import { EFFECTIVE_STATUS_TODOS, ehPosicionamentoPrincipal } from "./meta-posicionamentos.ts";
 import { ORIGENS_META } from "./anuncios-painel-core.ts";
@@ -195,7 +195,11 @@ async function buscarPaginasMeta(fonte: FonteMeta, urlInicial: string, rotulo: s
     if (Array.isArray(payload?.data)) rows.push(...payload.data);
     const next = payload?.paging?.next;
     if (typeof next !== "string" || !next) break;
-    url = next;
+    try {
+      url = safeNextPageUrl(next, urlInicial); // #16393
+    } catch (e) {
+      return { ok: false, erro: semToken(`Meta: ${(e as Error).message}`, fonte.accessToken) };
+    }
   }
   return { ok: true, rows };
 }

@@ -15,14 +15,17 @@
  *   - Token de longa duração e refresh (`GET /refresh_access_token?grant_type=th_refresh_token`,
  *     token com ≥24h e ainda válido; devolve outro token de 60 dias):
  *     https://developers.facebook.com/docs/threads/get-started/long-lived-tokens
- *   A doc atual usa o host graph.threads.com; o repo (script e Worker) segue em
- *   graph.threads.net, que continua respondendo — mantido por paridade.
+ *   A API atende em graph.threads.com e em graph.threads.net
+ *   (https://developers.facebook.com/documentation/threads/overview); o repo
+ *   (script e Worker) chama graph.threads.net, mantido por paridade.
  *
  * Token: nos POST vai no corpo (form), como sempre foi em `publish-threads.ts`;
  * nos GET vai no header `Authorization: Bearer` — nunca na query string (#7779/#7893).
  */
 
 export const THREADS_API_BASE = "https://graph.threads.net";
+/** As duas origens oficiais: o `paging.next` pode vir em qualquer uma (#16393). */
+export const THREADS_API_ORIGINS: readonly string[] = [THREADS_API_BASE, "https://graph.threads.com"];
 export const THREADS_API_VERSION = "v1.0";
 /** Limite de caracteres do texto de um post no Threads. */
 export const THREADS_TEXT_MAX_CHARS = 500;

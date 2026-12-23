@@ -6,7 +6,7 @@
  * `FB_ACCESS_TOKEN_PERMANENTE` (Doppler / `.env`).
  */
 
-import { META_ADS_GRAPH_VERSION, META_GRAPH_HOST, metaGraphBase } from "../lib/shared/meta-graph.ts";
+import { META_ADS_GRAPH_VERSION, metaGraphBase, safeNextPageUrl } from "../lib/shared/meta-graph.ts";
 
 export const GRAPH = metaGraphBase(META_ADS_GRAPH_VERSION);
 
@@ -41,22 +41,6 @@ function lerComToken(url: string | URL, fetchImpl: typeof fetch): Promise<Respon
   });
 }
 
-/**
- * `paging.next` vem da resposta: só a origem da Graph é seguida, e o
- * `access_token` que ele repete na query sai (o cursor fica).
- */
-export function proximaPagina(next: string): string {
-  let u: URL;
-  try {
-    u = new URL(next);
-  } catch {
-    throw new Error("Graph: paging.next não é uma URL");
-  }
-  if (u.origin !== META_GRAPH_HOST) throw new Error(`Graph: paging.next fora de ${META_GRAPH_HOST} (${u.origin})`);
-  u.searchParams.delete("access_token");
-  return u.toString();
-}
-
 /** Lista paginada (`data` + `paging.next`). */
 export async function graphList(caminho: string, params: Record<string, string>, fetchImpl: typeof fetch = fetch): Promise<any[]> {
   const itens: any[] = [];
@@ -64,7 +48,7 @@ export async function graphList(caminho: string, params: Record<string, string>,
   while (url) {
     const j = await lerJson(await lerComToken(url, fetchImpl), caminho);
     itens.push(...(j.data ?? []));
-    url = j.paging?.next ? proximaPagina(j.paging.next) : undefined;
+    url = j.paging?.next ? safeNextPageUrl(j.paging.next) : undefined;
   }
   return itens;
 }

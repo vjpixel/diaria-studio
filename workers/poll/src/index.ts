@@ -1686,24 +1686,37 @@ export async function handleSetName(url: URL, env: Env, brand: Brand = "diaria")
   });
 }
 
+/** #16388: primeiro mês consultado. Anterior a qualquer voto no índice mensal. */
+const FIRST_SCORE_MONTH = { year: 2024, month: 1 };
+
+/** Slugs `AAAA-MM` de `FIRST_SCORE_MONTH` até 2 meses depois de `now`. */
+export function scoreMonthSlugs(now: Date = new Date()): string[] {
+  const end = now.getUTCFullYear() * 12 + now.getUTCMonth() + 2;
+  const slugs: string[] = [];
+  for (let n = FIRST_SCORE_MONTH.year * 12 + FIRST_SCORE_MONTH.month - 1; n <= end; n++) {
+    slugs.push(`${Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, "0")}`);
+  }
+  return slugs;
+}
+
 /**
- * #1345: lista todas as `score-by-month:*:{email}` keys do subscriber e
- * atualiza nickname em cada. Costo: 1 list + N gets + N puts (N = meses
- * em que o subscriber votou). Volume baixo na prática (~12 meses/ano).
+ * #1345: atualiza o nickname em cada `score-by-month:{slug}:{email}` do
+ * assinante. #16388: lê as chaves por nome, mês a mês, em vez de listar o
+ * prefixo inteiro (custo que crescia com o total de jogadores).
  */
 async function propagateNicknameByMonth(
   env: Env,
   email: string,
   nickname: string,
 ): Promise<void> {
-  // KV não suporta suffix filter; precisa listar todas as score-by-month:*
-  // e filtrar pelo email. Em escala pequena (≤12 meses × 1 email) é OK.
-  // #1345 followup: list paginado via listAllKeys pra cobrir caso >1000 keys.
-  const suffix = `:${email}`;
   const slugsTouched = new Set<string>();
-  for await (const keyName of listAllKeys(env, "score-by-month:")) {
-    if (!keyName.endsWith(suffix)) continue;
-    const raw = await env.POLL.get(keyName);
+  const found = await Promise.all(
+    scoreMonthSlugs().map(async (slug) => {
+      const keyName = `score-by-month:${slug}:${email}`;
+      return { slug, keyName, raw: await env.POLL.get(keyName) };
+    }),
+  );
+  for (const { slug, keyName, raw } of found) {
     if (!raw) continue;
     // #3298: 1 entry mensal corrompida derrubava a propagação INTEIRA de
     // nickname (loop inteiro abortado por 1 registro malformado) — skip
@@ -1713,11 +1726,7 @@ async function propagateNicknameByMonth(
     if (entry.nickname === nickname) continue; // no-op
     entry.nickname = nickname;
     await env.POLL.put(keyName, JSON.stringify(entry));
-    // Extrair slug pra invalidar snapshot correspondente. Key formato:
-    // "score-by-month:{slug}:{email}" — split em 3 partes (limit não
-    // confiável pq email pode ter ":").
-    const slugMatch = keyName.match(/^score-by-month:(\d{4}-\d{2}):/);
-    if (slugMatch) slugsTouched.add(slugMatch[1]);
+    slugsTouched.add(slug);
   }
   // #1348: invalidate snapshot de cada slug afetado. Próximo read recompute fresh.
   for (const slug of slugsTouched) {
@@ -1834,6 +1843,7 @@ function handleRobotsTxt(): Response {
 // period — todos URLs antigos com TTL 12h já expiraram. Keys no KV ainda
 // existem mas inacessíveis via Worker (KV TTL eventually expira sozinho).
 
+import { checkKvRateLimit } from "../../../scripts/lib/shared/rate-limit.ts"; // #16388
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 import { hardenIdentityResponse } from "../../../scripts/lib/shared/identity-request.ts";
 export default withPageUsage("poll", {
@@ -1923,6 +1933,52 @@ export default withPageUsage("poll", {
   // indexado por publication date (score-by-month:{YYYY-MM}:{email}); reset
   // não é mais necessário — meses são naturalmente isolados.
 });
+
+/** #16388: pedidos por IP por minuto em `/vote` e `/set-name` (um balde cada).
+ * Folgado de propósito: o voto da newsletter chega de redes corporativas e de
+ * proxies de e-mail, com muita gente atrás do mesmo IP. */
+export const VOTE_RATE_LIMIT_PER_MIN = 60;
+
+/** #16388: contagem do minuto corrente neste isolate (ver `isIpRateLimited`). */
+const isolateHits = { minute: -1, counts: new Map<string, number>() };
+
+/**
+ * #16388: `true` quando o IP estourou o limite do minuto corrente. Janela FIXA
+ * (o minuto vai na chave): com a janela deslizante de `checkKvRateLimit`, um IP
+ * compartilhado com tráfego contínuo nunca zeraria.
+ *
+ * Dois contadores. O do KV vale entre isolates, mas o KV aceita cerca de 1
+ * escrita por segundo na mesma chave e lê com atraso: numa rajada ele conta a
+ * menos. O do isolate cobre a rajada. Ambos são aproximados. Sem IP, ou com o
+ * KV falhando, o pedido passa: perder voto legítimo é pior que deixar passar
+ * excesso.
+ */
+export async function isIpRateLimited(request: Request, kv: KVNamespace, route: "vote" | "setname", now: number = Date.now()): Promise<boolean> {
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (!ip) return false;
+  const minute = Math.floor(now / 60_000);
+  if (isolateHits.minute !== minute) {
+    isolateHits.minute = minute;
+    isolateHits.counts.clear();
+  }
+  const local = (isolateHits.counts.get(`${route}:${ip}`) ?? 0) + 1;
+  isolateHits.counts.set(`${route}:${ip}`, local);
+  if (local > VOTE_RATE_LIMIT_PER_MIN) return true;
+  try {
+    const { allowed } = await checkKvRateLimit(kv, `rl:${route}:${ip}:${minute}`, VOTE_RATE_LIMIT_PER_MIN, 120);
+    return !allowed;
+  } catch (e) {
+    console.error(JSON.stringify({ event: "poll_rate_limit_unavailable", route, error: String(e) }));
+    return false;
+  }
+}
+
+function rateLimitedResponse(brand: Brand): Response {
+  return new Response(votePageHtml("Muitas tentativas seguidas. Aguarde um minuto e clique de novo.", false, null, null, null, brand), {
+    status: 429,
+    headers: { "Content-Type": "text/html;charset=utf-8", "Retry-After": "60", "Cache-Control": "no-store" },
+  });
+}
 
 /**
  * #3521: dispatch de rotas extraído de `fetch()` pra permitir pós-processar
@@ -2039,11 +2095,15 @@ async function routeRequest(request: Request, url: URL, path: string, env: Env, 
     if (votePathMatch && request.method === "GET") {
       const canonicalVoteUrl = new URL(url);
       canonicalVoteUrl.pathname = "/vote";
+      if (await isIpRateLimited(request, env.POLL, "vote")) return rateLimitedResponse(brand);
       canonicalVoteUrl.searchParams.set("edition", votePathMatch[1]);
       canonicalVoteUrl.searchParams.set("choice", votePathMatch[2]);
       return handleVote(canonicalVoteUrl, bEnv, brand, env, ctx, request);
     }
-    if (path === "/vote" && request.method === "GET") return handleVote(url, bEnv, brand, env, ctx, request);
+    if (path === "/vote" && request.method === "GET") {
+      if (await isIpRateLimited(request, env.POLL, "vote")) return rateLimitedResponse(brand);
+      return handleVote(url, bEnv, brand, env, ctx, request);
+    }
     // #4118: 4º arg `env` (cru) — handleStats lê o gabarito `correct:{edition}`
     // dele (brand-independente, mesmo padrão de handleVote/#3600 e
     // handleAdminCorrect/#4038); `stats:{edition}` continua via `bEnv` (branded).
@@ -2130,6 +2190,7 @@ async function routeRequest(request: Request, url: URL, path: string, env: Env, 
     // #16370: GET não grava; abre uma página com o botão que faz o POST.
     if (path === "/set-name" && request.method === "GET") return renderSetNameButtonPage(url);
     if (path === "/set-name" && request.method === "POST") {
+      if (await isIpRateLimited(request, env.POLL, "setname")) return rateLimitedResponse(brand);
       // O formulário manda os campos no corpo; a marca sai deles.
       const target = new URL(url);
       for (const [key, value] of new URLSearchParams(await request.text())) target.searchParams.set(key, value);
