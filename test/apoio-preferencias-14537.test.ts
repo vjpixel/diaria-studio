@@ -220,8 +220,10 @@ describe("#14537 — store lido pelos syncs", () => {
     );
     assert.equal(snap.records.size, 1);
     assert.deepEqual(snap.invalid.sort(), ["apoiopref:sem-hash", bad].sort());
-    assert.deepEqual([...optOutHashesFor(snap, "stack")], [await prefEmailHash("ana@x.com")]);
-    assert.equal(optOutHashesFor(snap, "retrospectiva").size, 0);
+    // #16428: o registro ilegível conta como opt-out de todos os e-mails.
+    const bia = await prefEmailHash("bia@x.com");
+    assert.deepEqual([...optOutHashesFor(snap, "stack")].sort(), [await prefEmailHash("ana@x.com"), bia].sort());
+    assert.deepEqual([...optOutHashesFor(snap, "retrospectiva")], [bia]);
   });
 
   it("piloto desligado: não lê o store (nem chama o KV)", async () => {

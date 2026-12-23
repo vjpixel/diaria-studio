@@ -225,8 +225,7 @@ export function brevoDiariaPublishedPath(editionDir: string): string {
 }
 
 /**
- * Lê `_internal/brevo-diaria-published.json`. Tolerante (#5677, mesmo
- * padrão de `readApoiadoresState` em `monthly-apoiadores-state.ts`):
+ * Lê `_internal/brevo-diaria-published.json`. Tolerante (#5677):
  * ausente/corrompido/shape inesperado → `null` ("nenhuma campanha criada
  * ainda pra esta edição"), nunca lança — um estado ilegível não deveria
  * travar o publisher, só reabrir a janela de criar uma campanha nova (o

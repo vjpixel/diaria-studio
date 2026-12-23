@@ -47,24 +47,13 @@
  * bloqueada por padrão (`decidePrepareAction`), destravável com `--force`
  * pra cobrir o caso legítimo "preciso reenviar uma correção".
  *
- * Fail-soft por design (mesmo padrão de `clarice-novos-state.ts`/
- * `clarice-envio-enabled.ts`): leitura tolerante — arquivo ausente/corrompido/
- * shape inesperado vira `null` ("nunca preparado"), nunca lança. Desde
- * #4572/#4593 (guard de idempotência do Passo 2 Brevo, ver `brevoCampaignId`
- * abaixo) essa tolerância tem uma consequência nova: um state file que
- * EXISTIA mas ficou corrompido/malformado é indistinguível de "nunca
- * preparado" pro caller, o que reabriria a janela de campanha Brevo
- * duplicada que o guard existe pra fechar. `readApoiadoresState` continua
- * retornando `null` nesse caso (não muda o contrato — mudar pra fail-closed
- * afetaria também o dedup legado do Passo 1, que é propositalmente tolerante
- * e de baixo risco), mas agora emite um aviso em stderr quando o arquivo
- * EXISTE e falha ao ser lido/parseado (diferente de simplesmente ausente,
- * que é silencioso e esperado) — visibilidade mínima pro operador notar
- * antes de confiar cegamente num "nunca preparado" que na verdade é "não
- * consegui ler o que já existia".
+ * Só arquivo AUSENTE vira `null` ("nunca preparado"). Arquivo presente mas
+ * ilegível, JSON quebrado ou shape inesperado LANÇA
+ * `ApoiadoresStateUnreadableError` (#16428): tratá-lo como "nunca preparado"
+ * apagaria o `kitBroadcastId`/status `sent` e liberaria um segundo broadcast.
  */
 
-import { existsSync, readFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { writeFileAtomic } from "../atomic-write.ts";
 
@@ -133,36 +122,36 @@ export function apoiadoresStatePath(monthlyDir: string): string {
   return resolve(monthlyDir, "_internal", STATE_FILENAME);
 }
 
+export class ApoiadoresStateUnreadableError extends Error {
+  constructor(path: string, reason: string) {
+    super(
+      `${path} existe mas ${reason}. Não dá para saber se o broadcast deste ciclo já foi criado ou enviado, ` +
+        "então nada é feito. Confira o painel do Kit (Broadcasts) e corrija o arquivo (ou restaure pelo Drive) " +
+        "antes de rodar de novo; só apague se nenhum broadcast existir para o ciclo.",
+    );
+    this.name = "ApoiadoresStateUnreadableError";
+  }
+}
+
 /**
- * Lê o state file. Tolerante: ausente/corrompido/shape inesperado → `null`
- * (nunca lança) — "nunca preparado". Arquivo AUSENTE é o caso esperado
- * (silencioso, sem log — todo ciclo começa assim). Arquivo PRESENTE mas
- * ilegível/malformado é anômalo (corrupção, escrita concorrente truncada,
- * edição manual quebrada) — emite um aviso em stderr antes de retornar
- * `null`, pra não mascarar silenciosamente um estado real perdido (ver
- * docstring do módulo, #4572/#4593: essa perda agora pode reabrir a janela
- * de campanha Brevo duplicada que o guard de idempotência existe pra fechar).
+ * Lê o state file. `null` só quando o arquivo não existe ("nunca preparado").
+ * Qualquer outro caso ilegível lança `ApoiadoresStateUnreadableError`.
  */
 export function readApoiadoresState(monthlyDir: string): ApoiadoresState | null {
   const path = apoiadoresStatePath(monthlyDir);
-  if (!existsSync(path)) return null;
-  const warn = (reason: string) =>
-    process.stderr.write(
-      `[monthly-apoiadores-state] AVISO: ${path} existe mas ${reason} — tratando como "nunca preparado" ` +
-        "(fail-soft), mas isso pode mascarar um brevoCampaignId ou status 'sent' já gravado. Confira o arquivo " +
-        "manualmente antes de rodar de novo qualquer um dos scripts que leem este state — " +
-        "send-monthly-apoiadores.ts (Passo 1/3) ou publish-monthly-apoiadores-kit.ts (Passo 2).\n",
-    );
+  let parsed: Partial<ApoiadoresState>;
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<ApoiadoresState>;
-    if (typeof parsed.cycle !== "string" || typeof parsed.preparedAt !== "string") {
-      warn("tem shape inesperado (cycle/preparedAt ausente ou não-string)");
-      return null;
-    }
-    if (parsed.status !== "draft_prepared" && parsed.status !== "sent") {
-      warn(`tem status inválido ("${String(parsed.status)}")`);
-      return null;
-    }
+    parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<ApoiadoresState>;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new ApoiadoresStateUnreadableError(path, `não pôde ser lido/parseado como JSON (${(e as Error).message})`);
+  }
+  if (typeof parsed?.cycle !== "string" || typeof parsed.preparedAt !== "string") {
+    throw new ApoiadoresStateUnreadableError(path, "tem shape inesperado (cycle/preparedAt ausente ou não-string)");
+  }
+  if (parsed.status !== "draft_prepared" && parsed.status !== "sent") {
+    throw new ApoiadoresStateUnreadableError(path, `tem status inválido ("${String(parsed.status)}")`);
+  }
     return {
       cycle: parsed.cycle,
       status: parsed.status,
@@ -175,10 +164,6 @@ export function readApoiadoresState(monthlyDir: string): ApoiadoresState | null 
       kitBroadcastId: typeof parsed.kitBroadcastId === "number" ? parsed.kitBroadcastId : null,
       kitAudienceVerified: typeof parsed.kitAudienceVerified === "boolean" ? parsed.kitAudienceVerified : null,
     };
-  } catch (e) {
-    warn(`não pôde ser lido/parseado como JSON (${(e as Error).message})`);
-    return null;
-  }
 }
 
 /** Escreve o state file (escrita atômica, mesmo padrão do resto do projeto). Cria `_internal/` se faltar. */
