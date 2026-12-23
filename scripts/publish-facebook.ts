@@ -19,7 +19,8 @@ import { facebookCheckpointDiagnostic } from "./lib/facebook-checkpoint.ts";
  *
  * --reschedule (#123): a Graph API não permite editar `scheduled_publish_time`
  * de posts existentes em apps sem capabilities aprovadas. Workaround oficial:
- * DELETE + re-publish. Este modo lê os posts FB já em 06-social-published.json
+ * DELETE + re-publish. A republicação sai no formato do original (carrossel ou
+ * foto, `media_format` no registro, #16450). Este modo lê os posts FB já em 06-social-published.json
  * com status `scheduled`, calcula o horário esperado a partir do config, e pra
  * cada post fora-do-horário deleta + republica. Posts já no horário certo são
  * pulados (idempotente).
@@ -51,6 +52,7 @@ import {
   FacebookPublishError,
   fetchForFacebookPublish,
   isAmbiguousHttpStatus,
+  lookupFacebookPostPresence,
   lookupFacebookScheduledPost,
   publishFacebookWithReconciliation,
   type FacebookPageLookupResult,
@@ -76,6 +78,7 @@ import { runCli } from "./lib/cli-exit.ts";
 import { insertVideoLinkLine } from "./lib/diaria/d1-video-link.ts"; // #10772
 import { readD1VideoUrlForPosts as readD1VideoUrl } from "./lib/diaria/d1-video-link-file.ts"; // #10772; no-video.json vence a URL (#12588)
 import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts"; // #6095 — carrossel diário reusado (Instagram já usa este helper)
+import { CAROUSEL_SLIDE_SLOTS, carouselImageKeys, carouselSlideFilename } from "./lib/daily-carousel-card.ts"; // #16450
 import { resolveEditionDirArgOrExit } from "./lib/resolve-edition-dir-arg.ts"; // #9427
 import { readResolvedEditionUrl } from "./lib/edition-url.ts"; // #11724 — permalink da edição no 4º post
 import {
@@ -680,8 +683,16 @@ export async function dispatchFacebookCarousel(input: {
  */
 export function facebookOutcomeEntry(
   outcome: FacebookPublishOutcome,
-  ctx: { pageId: string; pageSlug: string; destaque: string; scheduledAt: string | null },
+  ctx: {
+    pageId: string;
+    pageSlug: string;
+    destaque: string;
+    scheduledAt: string | null;
+    /** #16450: formato enviado, lido pelo `--reschedule`. */
+    format?: FacebookPostFormat;
+  },
 ): PostEntry {
+  const format = ctx.format && { media_format: ctx.format };
   if (outcome.kind === "created") {
     const postId = outcome.result.post_id || outcome.result.id;
     return {
@@ -693,6 +704,7 @@ export function facebookOutcomeEntry(
       scheduled_at: ctx.scheduledAt,
       fb_post_id: postId,
       ...(outcome.recovered && { recovered: outcome.recovered }), // #14131
+      ...format,
     };
   }
   return {
@@ -703,6 +715,34 @@ export function facebookOutcomeEntry(
     status: outcome.kind,
     scheduled_at: outcome.kind === "send_unknown" ? ctx.scheduledAt : null,
     reason: outcome.reason,
+    ...format,
+  };
+}
+
+export type FacebookPostFormat = "carousel" | "photo";
+
+/**
+ * #16450: como republicar um destaque no formato do original. `media_format`
+ * vem do registro; entrada sem o campo (anterior a ele) é carrossel quando os
+ * slides estão completos, e foto só quando não há rastro de carrossel. `error`
+ * = não dá para repetir o original: o caller não o apaga.
+ */
+export function planFacebookRepost(
+  existing: PostEntry,
+  editionDir: string,
+  images: Record<string, { url?: string }> | undefined,
+): { format: "carousel"; urls: string[] } | { format: "photo" } | { error: string } {
+  const d = existing.destaque;
+  if (existing.media_format === "photo") return { format: "photo" };
+  const urls = resolveCarouselImageUrls(images, d, { ctaNetwork: "facebook" });
+  if (urls) return { format: "carousel", urls };
+  const hasTrace =
+    CAROUSEL_SLIDE_SLOTS.some(
+      (slot) => images?.[carouselImageKeys(d).slides[slot]]?.url || existsSync(resolve(editionDir, carouselSlideFilename(d, slot))),
+    );
+  if (existing.media_format !== "carousel" && !hasTrace) return { format: "photo" };
+  return {
+    error: `carrossel_incompleto: faltam slides de ${d} em 06-public-images.json — original mantido. Rodar upload-images-public.ts --mode social e repetir o --reschedule.`,
   };
 }
 
@@ -788,6 +828,7 @@ export async function rescheduleFacebookPosts(opts: {
     return { rescheduled: 0, skipped: 0, failed: 0, posts: [] };
   }
 
+  const publicImages = loadPublicImagesFile(resolve(opts.editionDir, "06-public-images.json")); // #16450
   let rescheduled = 0;
   let skipped = 0;
   let failed = 0;
@@ -798,8 +839,8 @@ export async function rescheduleFacebookPosts(opts: {
 
   for (const existing of fbPosts) {
     const d = existing.destaque;
-    // #9568: o 4º post ("um") não é re-alinhado aqui — o reschedule re-sobe a
-    // foto local do destaque e não conhece o carrossel/UTM do "um". Mantém o
+    // #9568: o 4º post ("um") não é re-alinhado aqui — o reschedule não
+    // conhece o carrossel/UTM do "um". Mantém o
     // agendamento original; pra mudar, apagar e re-rodar o dispatch normal.
     if (d === "um") {
       console.log(`SKIP ${facebookLogLabel(slug, "um")} (reschedule): 4º post não é re-alinhado por --reschedule (#9568) — agendamento original mantido.`);
@@ -887,11 +928,20 @@ export async function rescheduleFacebookPosts(opts: {
       continue;
     }
 
+    // #16450: republica no formato do original. Tudo que a republicação precisa
+    // é conferido AQUI, antes do DELETE.
+    const repost = planFacebookRepost(existing, opts.editionDir, publicImages.images);
+    if ("error" in repost) {
+      console.error(`SKIP ${facebookLogLabel(slug, d)}: ${repost.error}`);
+      failed += 1;
+      results.push({ ...existing, reason: repost.error });
+      continue;
+    }
     // #4090 self-review: seletor compartilhado (mesmo critério nos 3 call
     // sites). #12226: só o card 4:5, sem fallback pro 1:1 — ausente falha alto.
     const imageFile = selectSocialCardImageFile(opts.editionDir, d);
     const imagePath = resolve(opts.editionDir, imageFile);
-    if (!existsSync(imagePath)) {
+    if (repost.format === "photo" && !existsSync(imagePath)) {
       const reason = missingSocialCardReason(d);
       console.error(`ERROR: ${reason}`);
       failed += 1;
@@ -899,20 +949,48 @@ export async function rescheduleFacebookPosts(opts: {
       continue;
     }
 
-    // DELETE first, then re-publish. If DELETE fails, we don't proceed (would
-    // create a duplicate). If re-publish fails after DELETE, log and mark
-    // failed — better to know the post is gone than have stale data.
+    // DELETE first, then re-publish. Sem a confirmação do DELETE, só republica
+    // se o post comprovadamente não existe mais (#16450). If re-publish fails
+    // after DELETE, log and mark failed — better to know the post is gone than
+    // have stale data.
+    const postId = typeof existing.fb_post_id === "string" ? existing.fb_post_id : "";
+    console.log(`DELETING ${facebookLogLabel(slug, d)} (was ${existing.scheduled_at}, target ${scheduleAt})...`);
+    if (!postId) {
+      const reason = "delete_failed: fb_post_id ausente — não dá pra deletar";
+      console.error(`Failed to delete ${facebookLogLabel(slug, d)}: ${reason}`);
+      failed += 1;
+      results.push({ ...existing, reason });
+      continue;
+    }
     try {
-      console.log(`DELETING ${facebookLogLabel(slug, d)} (was ${existing.scheduled_at}, target ${scheduleAt})...`);
-      if (!existing.fb_post_id) {
-        throw new Error(`fb_post_id ausente — não dá pra deletar`);
-      }
-      await deleteFacebookPost(opts.page.token, opts.apiVersion, existing.fb_post_id as string);
+      await deleteFacebookPost(opts.page.token, opts.apiVersion, postId);
     } catch (e: any) {
       console.error(`Failed to delete ${facebookLogLabel(slug, d)}: ${e.message}`);
-      failed += 1;
-      results.push({ ...existing, reason: `delete_failed: ${e.message}` });
-      continue;
+      const presence = await lookupFacebookPostPresence({
+        pageId: opts.page.pageId,
+        pageToken: opts.page.token,
+        apiVersion: opts.apiVersion,
+        postId,
+        scheduledUnix: existing.scheduled_at ? isoToUnix(existing.scheduled_at) : NaN,
+        otherPostIds: readSocialPublished(opts.publishedPath)
+          .posts.map((p) => p.fb_post_id)
+          .filter((id): id is string => typeof id === "string" && id !== postId),
+      });
+      if (presence.status !== "absent") {
+        const kept = { ...existing, reason: `delete_failed: ${e.message}` };
+        if (presence.status === "inconclusive") {
+          kept.reason = `delete_unconfirmed: ${e.message} — consulta inconclusiva (${presence.error})`;
+          console.warn(
+            `AVISO ${facebookLogLabel(slug, d)}: não deu para saber se o post ${postId} foi apagado (${presence.error}). ` +
+              "Nada foi republicado. Conferir os posts agendados da página e repetir o --reschedule.",
+          );
+          appendSocialPosts(opts.publishedPath, [kept]);
+        }
+        failed += 1;
+        results.push(kept);
+        continue;
+      }
+      console.warn(`AVISO ${facebookLogLabel(slug, d)}: o post ${postId} não existe mais na página — republicando (#16450).`);
     }
 
     // Re-publish at new time (using scheduleAt which has past-slot shift applied)
@@ -926,7 +1004,7 @@ export async function rescheduleFacebookPosts(opts: {
       caption,
       scheduledAt: scheduleAt,
       imagePath,
-      carouselImageUrls: null,
+      carouselImageUrls: repost.format === "carousel" ? repost.urls : null,
       label: facebookLogLabel(slug, d),
       sleep: opts.sleep,
     });
@@ -935,6 +1013,7 @@ export async function rescheduleFacebookPosts(opts: {
       pageSlug: slug, // #10458
       destaque: d,
       scheduledAt: scheduleAt,
+      format: repost.format,
     });
     if (newEntry.status === "failed") newEntry.reason = `delete_succeeded_but_repost_failed: ${newEntry.reason}`;
     if (opts.isTest) newEntry.is_test = true; // #1056
@@ -1261,7 +1340,13 @@ async function main(): Promise<number | void> {
         carouselImageUrls,
         label: facebookLogLabel(page.slug, d),
       });
-      const entry = facebookOutcomeEntry(outcome, { pageId: page.pageId, pageSlug: page.slug, destaque: d, scheduledAt });
+      const entry = facebookOutcomeEntry(outcome, {
+        pageId: page.pageId,
+        pageSlug: page.slug,
+        destaque: d,
+        scheduledAt,
+        format: carouselImageUrls ? "carousel" : "photo", // #16450
+      });
       if (outcome.kind === "created") {
         tagAndAppend(entry);
         results.push(entry);
