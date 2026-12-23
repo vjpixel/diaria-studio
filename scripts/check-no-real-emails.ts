@@ -3,8 +3,8 @@
  *
  * Varre a árvore versionada INTEIRA (inclusive `test/`) e falha quando aparece
  * um endereço de e-mail fora de `scripts/lib/email-allowlist.mjs`. O repo é
- * público. A saída mostra o endereço mascarado, para o log da CI não virar
- * mais uma cópia.
+ * público. A saída mostra só arquivo e linha, para o log da CI não virar mais
+ * uma cópia (#16513). `@` codificado (URL, escape, entidade) conta como `@`.
  *
  * A mesma passada reprova IP público em `test/` e `scripts/`
  * (`lib/public-ip-scan.ts`).
@@ -25,21 +25,28 @@ const EMAIL = new RegExp(EMAIL_RE as RegExp, "g");
 
 export type Finding = { file: string; line: number; email: string };
 
-export function maskEmail(email: string): string {
-  const [local, domain] = email.split("@");
-  return `${local.slice(0, 2)}***@${domain}`;
+/**
+ * `@` escrito de outra forma: URL (`%40`, inclusive recodificado), escape de
+ * string (`\u0040`, `\u{40}`, `\x40`) e entidade HTML (#16513).
+ */
+const ENCODED_AT = /%(?:25)*40|\\+u0040|\\+u\{0*40\}|\\+x40|&#0*64;|&#x0*40;|&commat;/gi;
+
+/** Pure: troca cada forma codificada de `@` pelo caractere, sem mexer nas linhas. */
+export function decodeAtSigns(content: string): string {
+  return content.replace(ENCODED_AT, "@");
 }
 
 /** Pure: endereços fora da allowlist no conteúdo de um arquivo. */
 export function findDisallowedEmails(file: string, content: string): Finding[] {
-  if (!content.includes("@")) return [];
+  const decoded = decodeAtSigns(content);
+  if (!decoded.includes("@")) return [];
   const exempt = new Set<string>();
   for (const rule of STRUCTURAL_EMAIL_EXEMPTIONS as { file: string; jsonPath: string[]; shape?: string }[]) {
     if (rule.file !== file) continue;
     for (const e of extractStructurallyExemptEmails(content, rule.jsonPath, rule.shape) ?? []) exempt.add(e);
   }
   const out: Finding[] = [];
-  content.split("\n").forEach((text, i) => {
+  decoded.split("\n").forEach((text, i) => {
     for (const m of text.matchAll(EMAIL)) {
       const email = m[0].toLowerCase();
       if (!isAllowedEmail(email) && !exempt.has(email)) out.push({ file, line: i + 1, email });
@@ -109,7 +116,7 @@ export function runCheck(root: string, files?: string[], log: (message: string) 
     log("[#16383] nenhum endereço fora da allowlist.");
   } else {
     log(`[#16383] ${findings.length} endereço(s) fora da allowlist (scripts/lib/email-allowlist.mjs):`);
-    for (const f of findings) log(`  ${f.file}:${f.line} ${maskEmail(f.email)}`);
+    for (const f of findings) log(`  ${f.file}:${f.line}`);
     log("Troque por um endereço de example.com; endereço de pessoa real nunca entra no repo.");
   }
   if (ips.length > 0) {

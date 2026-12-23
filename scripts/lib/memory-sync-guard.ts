@@ -52,7 +52,8 @@
  * de ser lido (mesmo raciocínio da issue sobre ruído). A distinção
  * "cannot-verify ≠ ok" continua sendo respeitada — é um valor de retorno
  * verdadeiro, testável, nunca maquiado como sucesso — só a decisão de
- * SURGIR como aviso visível é que é exclusiva do `"not-connected"`.
+ * SURGIR como aviso visível é que é exclusiva de `"not-connected"` e, em
+ * `"ok"`, de pendência local ou sync parado (#16525, `buildMemoryPendingWarning`).
  */
 
 import { existsSync, statSync, type Stats } from "node:fs";
@@ -171,8 +172,7 @@ export function checkMemorySyncGuardOnDisk(
  * — só chamada pelo hook quando `status === "not-connected"` (ver
  * docstring do módulo: `"cannot-verify"` fica silencioso de propósito, é o
  * caso comum/esperado em sessão cloud/CI/worktree). `null` pra qualquer
- * outro status — deixa explícito que o caller não deveria surgir aviso
- * fora do caso `"not-connected"`.
+ * outro status; o aviso de pendência do `"ok"` é `buildMemoryPendingWarning`.
  */
 export function buildMemorySyncGuardWarning(result: MemorySyncGuardResult, memoryDir: string): string | null {
   if (result.status !== "not-connected") return null;
@@ -183,4 +183,73 @@ export function buildMemorySyncGuardWarning(result: MemorySyncGuardResult, memor
     `Setup de 1x nesta máquina: docs/claude-config-sync.md §"Política de \`memory/\`" ` +
     `(bloco "nas demais máquinas").`
   );
+}
+
+// ─── Pendência local e disparo no início de sessão (#16525) ────────────────
+
+/** Sem sincronização bem-sucedida há mais que isto é sinal de sync parado. */
+export const STALE_SYNC_DAYS = 3;
+/** Intervalo mínimo entre duas tentativas disparadas por início de sessão. */
+export const AUTOSTART_DEBOUNCE_MS = 60 * 60 * 1000;
+
+/** `null` = o `git` falhou: não dá para afirmar que não há pendência. */
+export interface MemoryPending {
+  /** Arquivos com mudança não commitada. */
+  dirty: number | null;
+  /** Commits locais que o remoto (último visto) não tem. */
+  unpushed: number | null;
+}
+
+/** `git` sobre o repo de memória: stdout, ou `null` se falhou. Nunca usa rede. */
+export type MemoryGit = (args: string[]) => string | null;
+
+export function probeMemoryPending(git: MemoryGit): MemoryPending {
+  const status = git(["status", "--porcelain"]);
+  const dirty = status === null ? null : status.split("\n").filter((l) => l.trim()).length;
+  const branch = git(["symbolic-ref", "--short", "-q", "HEAD"])?.trim();
+  const count = branch ? git(["rev-list", "--count", `refs/remotes/origin/${branch}..HEAD`]) : null;
+  const unpushed = count === null || !Number.isFinite(Number(count)) ? null : Number(count);
+  return { dirty, unpushed };
+}
+
+/** `sync`: o que o último resultado gravado diz. `null` = nada a avisar. */
+export function buildMemoryPendingWarning(
+  pending: MemoryPending,
+  sync: { failedStep: string | null; lastOkAt: string | null },
+  memoryDir: string,
+  nowMs: number = Date.now(),
+): string | null {
+  const parts: string[] = [];
+  if (sync.failedStep) parts.push(`a última sincronização falhou em ${sync.failedStep}`);
+  if (pending.dirty === null || pending.unpushed === null) {
+    parts.push("não deu para conferir se há pendência local (o git falhou)");
+  }
+  if (pending.dirty) parts.push(`${pending.dirty} arquivo(s) sem commit`);
+  if (pending.unpushed) parts.push(`${pending.unpushed} commit(s) sem push`);
+  const lastOk = sync.lastOkAt ? Date.parse(sync.lastOkAt) : NaN;
+  if (Number.isNaN(lastOk)) parts.push("nenhuma sincronização bem-sucedida registrada");
+  else if (nowMs - lastOk > STALE_SYNC_DAYS * 86_400_000) {
+    parts.push(`última sincronização bem-sucedida há ${Math.floor((nowMs - lastOk) / 86_400_000)} dias`);
+  }
+  if (parts.length === 0) return null;
+  return (
+    `Memória local (${memoryDir}) com pendência de sync (#16525): ${parts.join("; ")}. ` +
+    `Conferir com \`npx tsx scripts/memory-sync.ts --memory-dir "${memoryDir}"\`.`
+  );
+}
+
+/**
+ * Início de sessão dispara o sync? Não no `300` (a task sincroniza), não em
+ * teste, e no máximo uma vez por hora.
+ */
+export function shouldAutostartMemorySync(input: {
+  connected: boolean;
+  hasSyncTask: boolean;
+  testContext: boolean;
+  lastAttemptAt: string | null;
+  nowMs: number;
+}): boolean {
+  if (!input.connected || input.hasSyncTask || input.testContext) return false;
+  const last = input.lastAttemptAt ? Date.parse(input.lastAttemptAt) : NaN;
+  return Number.isNaN(last) || input.nowMs - last >= AUTOSTART_DEBOUNCE_MS;
 }

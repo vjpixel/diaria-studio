@@ -336,9 +336,9 @@ test("#13573 Brevo: minimiza sem apagar — blacklist, sai das listas, zera text
     get: async () => ({ status: 200, body: { listIds: [3], attributes: { NOME: "Maria" } } }),
     put: async (p, b) => void puts.push([p, b]),
   });
-  const r = await min("a+b@x.com");
+  const r = await min("a+b@example.com");
   assert.equal(r.status, "ok");
-  assert.equal(puts[0][0], "/contacts/a%2Bb%40x.com");
+  assert.equal(puts[0][0], "/contacts/a%2Bb%40example.com");
   assert.deepEqual(puts[0][1], { emailBlacklisted: true, unlinkListIds: [3] }, "1º PUT: só supressão");
   assert.deepEqual(puts[1][1], { attributes: { NOME: "" } }, "2º PUT: atributos");
 

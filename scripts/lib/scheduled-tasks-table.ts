@@ -3192,7 +3192,12 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       "reconciliação diária do backlog aberto — corrige mecanicamente marcador aguardando-ate: em conflito com " +
       "label de deferimento (padrões 1/2), e alarma (sem corrigir) label de bloqueio herdada de mãe pra filha " +
       "e checkbox aberto em issue fora-de-rodada (padrões 3/4)",
-    steps: [{ key: "reconcile", script: "scripts/backlog-reconcile.ts" }],
+    steps: [
+      { key: "reconcile", script: "scripts/backlog-reconcile.ts" },
+      // #16525: chamador diário do sync da memória no `300`. Vai depois; falha
+      // abre alarme próprio e só derruba a task se o alarme não registrar.
+      { key: "memory-sync", script: "scripts/memory-sync.ts", args: ["--auto", "--alarm"] },
+    ],
     logPath: "backlog-reconcile/.reconcile.log",
     // 10:10 BRT — fim do cluster matinal de checks/alarmes 09:00-10:20 (ver
     // grep de `kind: "daily"` neste arquivo) sem colidir com nenhuma outra

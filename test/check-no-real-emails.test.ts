@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findDisallowedEmails, maskEmail, runCheck, scanFiles, scanTree } from "../scripts/check-no-real-emails.ts";
+import { decodeAtSigns, findDisallowedEmails, runCheck, scanFiles, scanTree } from "../scripts/check-no-real-emails.ts";
 import { isAllowedEmail } from "../scripts/lib/email-allowlist.mjs";
 import { findPublicIps } from "../scripts/lib/public-ip-scan.ts";
 
@@ -30,8 +30,32 @@ describe("check-no-real-emails (#16383)", () => {
     }
   });
 
-  it("a mensagem não repete o endereço inteiro", () => {
-    assert.ok(!maskEmail(REAL).includes("sintetica"));
+  it("#16513: endereço codificado em URL, escape ou entidade reprova", () => {
+    const [local, domain] = REAL.split(at);
+    const bs = String.fromCharCode(92);
+    const pct = String.fromCharCode(37);
+    const forms = [`${pct}40`, `${pct}2540`, `${bs}u0040`, `${bs}${bs}u0040`, `${bs}u{40}`, `${bs}x40`, "&#64;", "&#x40;", "&commat;"];
+    for (const form of forms) {
+      const found = findDisallowedEmails("x.json", `ok\nruim ${local}${form}${domain}`);
+      assert.deepEqual(found, [{ file: "x.json", line: 2, email: REAL }], form);
+    }
+    assert.equal(decodeAtSigns(`${pct}41 ${bs}u0041 &#65;`), `${pct}41 ${bs}u0041 &#65;`);
+    assert.deepEqual(findDisallowedEmails("x.json", `leitor${pct}40example.com`), []);
+  });
+
+  it("#16513: a saída traz só arquivo e linha", () => {
+    const dir = mkdtempSync(join(tmpdir(), "emails-16513-"));
+    try {
+      writeFileSync(join(dir, "a.txt"), `x\n${REAL}\n`);
+      const out: string[] = [];
+      assert.equal(runCheck(dir, ["a.txt"], (m) => out.push(m)), 1);
+      const text = out.join("\n");
+      assert.match(text, /^  a\.txt:2$/m);
+      for (const part of REAL.split(at)) assert.ok(!text.includes(part), part);
+      assert.ok(!text.includes("pe***"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("scanTree lê os arquivos do disco", () => {

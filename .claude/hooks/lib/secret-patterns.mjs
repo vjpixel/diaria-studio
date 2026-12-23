@@ -103,7 +103,14 @@ if (isMain) {
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (c) => (raw += c));
   process.stdin.on("end", () => {
-    const envSecrets = loadEnvSecrets();
+    const unreadable = [];
+    const envSecrets = loadEnvSecrets(undefined, { onUnreadable: (f) => unreadable.push(f) });
+    // #16513: `.env` presente e ilegível = valores não comparados. Sai com erro
+    // e sem texto no stdout, para quem chama não publicar.
+    if (unreadable.length > 0) {
+      process.stderr.write(`secret-patterns (#16513): não li ${unreadable.join(", ")}; texto não checado.\n`);
+      process.exit(3);
+    }
     if (mode === "redact") {
       process.stdout.write(redactSecrets(raw, envSecrets));
       process.exit(0);
