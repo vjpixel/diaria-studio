@@ -128,6 +128,27 @@ describe("runPrecompute — scripts/clarice-dashboard-precompute.ts (#5217)", ()
     assert.equal(capturedAuth, "Bearer tok123");
   });
 
+  it("200 com a página de login real do Worker falha e indica a configuração (#16407)", async () => {
+    const fakeFetch = (async (_url: unknown, init?: RequestInit) =>
+      worker.fetch(new Request("http://localhost/", init), makeEnv({ auth: TOKEN }))
+    ) as typeof fetch;
+    const result = await runPrecompute("wrong-token", fakeFetch);
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 200);
+    assert.match(result.error ?? "", /página de login/);
+    assert.match(result.error ?? "", /CLARICE_DASHBOARD_AUTH_TOKEN/);
+    assert.ok(!result.error?.includes("wrong-token"));
+  });
+
+  it("200 com o dashboard real autenticado continua sendo sucesso (#16407)", async () => {
+    const fakeFetch = (async (_url: unknown, init?: RequestInit) =>
+      worker.fetch(new Request("http://localhost/", init), makeEnv({ auth: TOKEN }))
+    ) as typeof fetch;
+    assert.deepEqual(await runPrecompute(TOKEN, fakeFetch), {
+      ok: true, status: 200, error: null,
+    });
+  });
+
   it("status não-200 → { ok: false, status, error }", async () => {
     const fakeFetch = (async () => new Response("token inválido", { status: 401 })) as unknown as typeof fetch;
     const result = await runPrecompute("bad-token", fakeFetch);

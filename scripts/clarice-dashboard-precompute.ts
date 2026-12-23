@@ -95,6 +95,15 @@ export async function runPrecompute(
       const body = await res.text().catch(() => "");
       return { ok: false, status: res.status, error: body.slice(0, 300) };
     }
+    // #16407: o Worker também responde HTTP 200 quando exige login.
+    const body = await res.text();
+    if (/<title>clarice dashboard — login<\/title>/i.test(body)) {
+      return {
+        ok: false,
+        status: res.status,
+        error: "Dashboard retornou a página de login — verifique CLARICE_DASHBOARD_AUTH_TOKEN (inválido ou vencido).",
+      };
+    }
     return { ok: true, status: res.status, error: null };
   } catch (e) {
     return { ok: false, status: null, error: e instanceof Error ? e.message : String(e) };
