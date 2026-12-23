@@ -315,7 +315,7 @@ quando o tema é sobre a diar.ia.br, como no `o-jev`), gravada em
 
 3. **Conferência local**: `npx tsx scripts/build-artigo-especial-teaser.ts --check`
    (sem drift) e os testes do Worker de artigos
-   (`npx tsx --test test/artigo-especial-registry-sync-9226.test.ts test/artigo-especial-teaser-drift.test.ts test/artigos-sitemap-5126.test.ts test/site-global-nav-8497.test.ts`).
+   (`npm run test:file -- test/artigo-especial-registry-sync-9226.test.ts test/artigo-especial-teaser-drift.test.ts test/artigos-sitemap-5126.test.ts test/site-global-nav-8497.test.ts`).
    Abrir `workers/artigos/public/{ano}/{slug}/index.html` (teaser) no
    navegador e mostrar ao editor. → `mark --etapa html --status done`.
 

@@ -120,7 +120,7 @@ export function buildSnapshotDenyMessage(output) {
     truncateSnapshotOutput(output),
     "",
     "Se a mudança é intencional, atualize o snapshot e commite antes de reabrir `gh pr create`:",
-    "  NODE_TEST_SNAPSHOTS=1 npx tsx --test test/orchestrator-prompt.test.ts",
+    "  npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts",
     `Escape hatch (só pra falso positivo comprovado do guard, nunca pra contornar mudança real não revisada): ${SNAPSHOT_PR_GUARD_BYPASS_ENV}=1 gh pr create ... — fica registrado em data/run-log.jsonl (orchestrator_snapshot_pr_guard_bypassed), nunca silencioso.`,
   ].join("\n");
 }

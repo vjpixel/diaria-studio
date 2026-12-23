@@ -10,7 +10,7 @@
  * lista o que comprovadamente não carrega texto externo.
  *
  * Regenerar a lista (depois de revisar cada entrada nova):
- *   UPDATE_STUDIO_HTML_LINT=1 npx tsx --test test/studio-public-html-escape-16368.test.ts
+ *   UPDATE_STUDIO_HTML_LINT=1 npm run test:file -- test/studio-public-html-escape-16368.test.ts
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";

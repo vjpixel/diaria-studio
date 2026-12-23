@@ -136,6 +136,7 @@ Alarmes, envios e sincronizações recorrentes estão em [`docs/scheduled-tasks-
 
 ```bash
 npm test                  # suíte completa (node:test, mais de 3.800 arquivos)
+npm run test:file -- F    # só o(s) arquivo(s) F, sob a mesma barreira (sem credencial, rede ou data/)
 npm run typecheck         # tsc --noEmit
 npm run smoke             # smoke test end-to-end com fixture
 npm run sync-sources      # regenera context/sources.md de seed/sources.csv

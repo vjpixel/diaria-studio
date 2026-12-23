@@ -121,8 +121,8 @@ describe("orchestrator snapshot por playbook (#9709)", () => {
     const msg = formatSnapshotFailure(diffSnapshot(FILES, before, after));
     assert.match(msg, /orchestrator-stage-a\.md: hash mudou/);
     assert.ok(!msg.includes("orchestrator-stage-b.md"));
-    assert.ok(msg.includes("NODE_TEST_SNAPSHOTS=1 npx tsx --test test/orchestrator-prompt.test.ts"));
-    assert.equal(SNAPSHOT_UPDATE_COMMAND, "NODE_TEST_SNAPSHOTS=1 npx tsx --test test/orchestrator-prompt.test.ts");
+    assert.ok(msg.includes("npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts"));
+    assert.equal(SNAPSHOT_UPDATE_COMMAND, "npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts");
   });
 
   it("o .snap.json versionado está no formato v2 (uma entrada por playbook)", () => {

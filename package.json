@@ -39,6 +39,7 @@
     "generate-worker-tokens": "tsx scripts/generate-worker-tokens.ts",
     "pretest": "tsx scripts/generate-worker-tokens.ts && tsx scripts/assert-test-discovery.ts",
     "test": "tsx scripts/run-tests.ts",
+    "test:file": "tsx scripts/run-test-file.ts",
     "check-cursos-links": "tsx scripts/check-cursos-links.ts",
     "studio": "tsx scripts/studio-ui/server.ts",
     "sync-env": "tsx scripts/sync-env.ts"

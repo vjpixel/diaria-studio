@@ -72,14 +72,14 @@ export const OVERNIGHT_REQUIRED_BASH_COMMANDS: readonly RequiredBashCommand[] = 
   { command: "npx tsc --noEmit", source: "context/overnight-dispatch-rules.md", mention: "npx tsc --noEmit" },
   { command: "npx tsc -p tsconfig.test.json --noEmit", source: "context/overnight-dispatch-rules.md", mention: "npx tsc -p tsconfig.test.json --noEmit" },
   {
-    command: "npx tsx --test test/foo.test.ts test/lib-boundary.test.ts",
+    command: "npm run test:file -- test/foo.test.ts test/lib-boundary.test.ts",
     source: "context/overnight-dispatch-rules.md",
-    mention: "npx tsx --test test/<arquivo-tocado>.test.ts test/lib-boundary.test.ts",
+    mention: "npm run test:file -- test/<arquivo-tocado>.test.ts test/lib-boundary.test.ts",
   },
   {
-    command: "NODE_TEST_SNAPSHOTS=1 npx tsx --test test/orchestrator-prompt.test.ts",
+    command: "npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts",
     source: "context/overnight-dispatch-rules.md",
-    mention: "NODE_TEST_SNAPSHOTS=1 npx tsx --test test/orchestrator-prompt.test.ts",
+    mention: "npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts",
   },
 
   // Commit/push da unidade (subagente) e do fixer.
@@ -245,12 +245,12 @@ export const OVERNIGHT_PROBED_DENIED_FORMS: readonly { denied: string; use: stri
     use: "git add a.ts",
     why: "cwd já é o worktree; `git -C` pede aprovação (item 9 das regras)",
   },
-  { denied: "node --test test/a.test.ts", use: "npx tsx --test test/a.test.ts", why: "teste roda por `npx tsx --test`" },
-  { denied: "node --import tsx --test test/a.test.ts", use: "npx tsx --test test/a.test.ts", why: "idem" },
-  { denied: "npx --no-install tsx --test test/a.test.ts", use: "npx tsx --test test/a.test.ts", why: "idem" },
+  { denied: "node --test test/a.test.ts", use: "npm run test:file -- test/a.test.ts", why: "teste roda por `npm run test:file` (#16618)" },
+  { denied: "node --import tsx --test test/a.test.ts", use: "npm run test:file -- test/a.test.ts", why: "idem" },
+  { denied: "npx --no-install tsx --test test/a.test.ts", use: "npm run test:file -- test/a.test.ts", why: "idem" },
   {
     denied: "node_modules/.bin/tsx --test test/a.test.ts",
-    use: "npx tsx --test test/a.test.ts",
+    use: "npm run test:file -- test/a.test.ts",
     why: "idem; `node_modules` vem do `npm ci` do próprio worktree",
   },
   {
