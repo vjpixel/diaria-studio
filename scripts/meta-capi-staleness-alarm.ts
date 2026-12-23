@@ -164,8 +164,11 @@ export async function checkMetaGraphVersionExpiry(options: VersionExpiryCheckOpt
   });
   saveAlarmIssuesState(nextState, statePath);
   for (const o of findingOutcomes) {
-    if (o.action === "failed") console.error(`${LOG_PREFIX} issue de versão da Graph não criada/reusada: ${o.error}`);
-    else console.log(`${LOG_PREFIX} versão da Graph: issue #${o.issueNumber} (${o.action}).`);
+    if (o.action === "failed") {
+      // Sem issue não há aviso: sair 1 faz a unit falhar.
+      console.error(`${LOG_PREFIX} issue de versão da Graph não criada/reusada: ${o.error}`);
+      process.exitCode = 1;
+    } else console.log(`${LOG_PREFIX} versão da Graph: issue #${o.issueNumber} (${o.action}).`);
   }
   if (findingOutcomes.length === 0) return findingOutcomes;
   const result = await (options.notify ?? notifyEditorForOutcomes)(
@@ -176,7 +179,7 @@ export async function checkMetaGraphVersionExpiry(options: VersionExpiryCheckOpt
       body: [
         ...findings.map((f) => f.title),
         "",
-        ...qualifying.map((r) => (r.action === "failed" ? `falha ao criar issue (${r.error})` : `#${r.issueNumber} (${r.url})`)),
+        ...qualifying.map((r) => `#${r.issueNumber} (${r.url})`),
       ].join("\n"),
     }),
     {
@@ -199,14 +202,22 @@ export const CLI_SPEC: CliSpec = {
   values: ["to"],
 };
 
-async function main(): Promise<void> {
-  const cliExit = applyCliAction(process.argv.slice(2), CLI_SPEC);
+export interface MainDeps {
+  argv?: string[];
+  /** Injetado no teste; sem ele, carrega o `.env` e usa `process.env`. */
+  env?: Record<string, string | undefined>;
+  checkVersion?: typeof checkMetaGraphVersionExpiry;
+}
+
+export async function main(deps: MainDeps = {}): Promise<void> {
+  const argv = deps.argv ?? process.argv.slice(2);
+  const cliExit = applyCliAction(argv, CLI_SPEC);
   if (cliExit !== null) {
     process.exitCode = cliExit;
     return;
   }
-  loadProjectEnv(ROOT);
-  const argv = process.argv.slice(2);
+  if (!deps.env) loadProjectEnv(ROOT);
+  const env = deps.env ?? process.env;
   const isDryRun = hasFlag(argv, "dry-run");
   const toOverride = getArg(argv, "to");
 
@@ -214,12 +225,12 @@ async function main(): Promise<void> {
   // #16620 — antes da leitura do dataset, que sai cedo sem token. Falha aqui
   // marca a execução e não impede a checagem da CAPI.
   try {
-    await checkMetaGraphVersionExpiry({ now, dryRun: isDryRun, emailTo: toOverride });
+    await (deps.checkVersion ?? checkMetaGraphVersionExpiry)({ now, dryRun: isDryRun, emailTo: toOverride });
   } catch (e) {
     console.error(`${LOG_PREFIX} checagem de versão da Graph falhou:`, e);
     process.exitCode = 1;
   }
-  const accessToken = process.env.META_CAPI_ACCESS_TOKEN;
+  const accessToken = env.META_CAPI_ACCESS_TOKEN;
   const evaluation = await evaluateMetaCapiStaleness({ accessToken }, now);
 
   if (evaluation.verdict === "cannot-verify") {

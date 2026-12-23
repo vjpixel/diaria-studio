@@ -7,7 +7,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -16,7 +16,7 @@ import {
   META_GRAPH_VERSION_RECORDS,
   type MetaGraphVersionRecord,
 } from "../scripts/lib/meta-graph-version-expiry.ts";
-import { checkMetaGraphVersionExpiry } from "../scripts/meta-capi-staleness-alarm.ts";
+import { checkMetaGraphVersionExpiry, main } from "../scripts/meta-capi-staleness-alarm.ts";
 import type { GhRunFn } from "../scripts/lib/alarm-issues.ts";
 
 const record = (over: Partial<MetaGraphVersionRecord> = {}): MetaGraphVersionRecord => ({
@@ -59,6 +59,64 @@ describe("#16620 — aviso de expiração da versão da Graph", () => {
     const social = META_GRAPH_VERSION_RECORDS.filter((r) => r.constant === "META_GRAPH_VERSION");
     assert.equal(metaGraphVersionFindings(at("2028-05-29"), social).length, 0);
     assert.equal(metaGraphVersionFindings(at("2028-05-30"), social).length, 1);
+  });
+
+  it("dry-run não chama o gh nem grava estado", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "graph-version-16620-"));
+    const calls: string[][] = [];
+    const statePath = join(dir, "state.json");
+    try {
+      const out = await checkMetaGraphVersionExpiry({
+        now: daysLeft(50),
+        dryRun: true,
+        statePath,
+        records: [record()],
+        run: ((args: string[]) => {
+          calls.push(args);
+          return { status: 1, stdout: "", stderr: "" };
+        }) as GhRunFn,
+      });
+      assert.deepEqual(out, []);
+      assert.equal(calls.length, 0);
+      assert.equal(existsSync(statePath), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("gh falhando: outcome failed, saída 1, sem entrada no estado e sem e-mail de sucesso", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "graph-version-16620-"));
+    const statePath = join(dir, "state.json");
+    const before = process.exitCode;
+    try {
+      const out = await checkMetaGraphVersionExpiry({
+        now: daysLeft(50),
+        dryRun: false,
+        statePath,
+        records: [record()],
+        run: (() => ({ status: 1, stdout: "", stderr: "boom" })) as unknown as GhRunFn,
+        notify: (async () => ({ qualifying: [], emailSent: false, emailPolicy: "urgent_only" })) as never,
+      });
+      assert.equal(out[0]!.action, "failed");
+      assert.equal(process.exitCode, 1);
+      assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")), {});
+    } finally {
+      process.exitCode = before;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("main() chama o verificador mesmo sem META_CAPI_ACCESS_TOKEN", async () => {
+    const seen: boolean[] = [];
+    await main({
+      argv: [],
+      env: {},
+      checkVersion: async (o) => {
+        seen.push(o.dryRun);
+        return [];
+      },
+    });
+    assert.deepEqual(seen, [false]);
   });
 
   it("duas execuções criam uma issue só", async () => {
