@@ -12,6 +12,8 @@ Runbook de quando alguém pede para ter os dados apagados (#16384). Para quem s�
 
 Rodar fora do horário das tasks agendadas (`docs/scheduled-tasks-registry.md`), que escrevem nos mesmos arquivos.
 
+Variáveis necessárias no `.env`: `KIT_API_KEY`, `KIT_CURSOS_API_KEY`, `BREVO_CLARICE_API_KEY`, `BREVO_DIARIA_API_KEY`, `BEEHIIV_API_KEY` (e a publicação, `BEEHIIV_PUBLICATION_ID` ou `platform.config.json`), `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `POLL_SECRET`, `ADMIN_SECRET`; `LGPD_FORGET_KEY` é opcional. Sem alguma, o store sai `[nao_verificado]`.
+
 1. Confirmar que o pedido veio do próprio endereço. Se não, responder pedindo que escreva dele.
 2. Na máquina com `data/` e `.env` completo, simular:
 
@@ -20,23 +22,25 @@ Rodar fora do horário das tasks agendadas (`docs/scheduled-tasks-registry.md`),
    ```
 
    O comando pede o e-mail no prompt. Se a pessoa usa mais de um, redirecionar um arquivo com um por linha e apagar o arquivo depois. Não há opção `--email`, de propósito.
-3. Aplicar, em até 24 horas da simulação:
+3. **Ler a saída da simulação antes de aplicar**: quais stores têm o endereço, o que seria limpo e o que já falha. Resolver o que falhar.
+4. Aplicar, em até 24 horas, **na mesma máquina e com os mesmos endereços**:
 
    ```bash
    npx tsx scripts/lgpd-forget.ts --execute
    ```
 
    O endereço é pedido duas vezes (num arquivo redirecionado, cada um aparece duas vezes).
-4. Ler o código de saída:
+5. Ler o código de saída (vale também para a simulação):
    - **0**: seguir.
-   - **1**: resolver cada `[falhou]` e `[nao_verificado]` e rodar de novo (repetir é seguro). Enquanto houver falha remota, os arquivos locais não são tocados; se a descoberta nos stores locais falhar, nada é apagado.
-   - **3**: nenhum store tem o endereço; conferir a digitação.
-   - **4**: tudo tratado; falta abrir à mão os arquivos marcados `[conferir]`.
+   - **1**: algum store falhou ou não foi verificado. Resolver cada `[falhou]` e `[nao_verificado]` e rodar de novo (repetir é seguro). Enquanto houver falha remota, os arquivos locais não são tocados; se a descoberta nos stores locais falhar, nada é apagado.
+   - **2**: nada foi feito: argumento ou e-mail inválido, endereço digitado diferente nas duas vezes, `data/` ausente ou sem simulação recente para o endereço.
+   - **3**: nenhum store tem o endereço; conferir a digitação. Se houver linhas `[conferir]`, abrir o que elas apontam.
+   - **4**: o endereço foi achado e há o que conferir à mão nas linhas `[conferir]` (arquivo que o comando não lê, registro em que só o endereço foi trocado, atributo no painel da Brevo).
 
-   O evento de cancelamento do Kit pode chegar depois: se `kv-kit-events` pedir nova rodada, rodar de novo em alguns minutos.
-5. Fazer à mão o que é `[retido]` e cabe fazer: painel do Stripe, apoia.se, MillionVerifier, correspondência no Gmail.
-6. Informar o pedido a quem recebeu os dados, para repetir a exclusão (LGPD, art. 18, §6º).
-7. Responder à pessoa: o que foi apagado, o que ficou retido e por quê.
+   O evento de cancelamento do Kit pode chegar depois: se `kv-kit-events` pedir nova rodada, **esperar alguns minutos** antes de repetir (sem ver o evento, o comando só libera 10 minutos depois do cancelamento). Uma "possível menção em binário" **não se resolve repetindo**: abrir o arquivo.
+6. Fazer à mão o que é `[retido]` e cabe fazer: painel do Stripe, apoia.se, MillionVerifier, correspondência no Gmail. O `run-log` que o comando olha é só o da máquina atual: nas outras, conferir à parte.
+7. Informar o pedido a quem recebeu os dados, para repetir a exclusão (LGPD, art. 18, §6º).
+8. Responder à pessoa: o que foi apagado, o que ficou retido e por quê. Dizer também que, **para não voltar a receber**, o endereço fica bloqueado (blacklist) na Brevo, como cancelado no Kit e, para quem recebia a Clarice News, no store e na lista de esquecimento dela. O comando não apaga backups nem versões antigas no Drive: **não dizer que foram apagados**.
 
 ## O que o comando faz
 
@@ -54,11 +58,11 @@ Se a própria pessoa voltar a se cadastrar, retirar o pedido (o endereço é ped
 npx tsx scripts/lgpd-forget.ts --desfazer
 ```
 
-Isso só tira o pedido desse registro; a lista de esquecimento da Clarice (`clarice-forget.ts`) e a supressão nas plataformas de envio são à parte.
+Isso só tira o pedido desse registro. A lista de esquecimento da Clarice não tem comando de retirada, e a supressão nas plataformas de envio é à parte.
 
 ## Limites
 
 - A API v4 do Kit não apaga assinante: para apagar o registro inteiro, usar o painel.
-- A varredura final procura os endereços como informados e achados. ZIP, XLSX e PDF não são lidos: nas pastas tratadas, aparecem como `[conferir]`.
-- CSV que perderia mais de 20 linhas não é reescrito e sai como falha.
-- Cópias de segurança e versões antigas têm tratamento próprio.
+- A varredura final procura os endereços como informados e achados. Formato desconhecido, compactado (`.tar.gz`, `.db.gz`), ZIP, XLSX, PDF e UTF-16 não são lidos: aparecem como `[conferir]`.
+- Arquivo que perderia mais de 100 registros, que não é UTF-8 ou que tem inteiro grande demais não é reescrito e sai como falha, já na simulação.
+- Backups e versões antigas (inclusive no Drive) não são apagados pelo comando.

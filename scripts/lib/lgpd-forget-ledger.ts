@@ -21,7 +21,7 @@
  */
 
 import { createHmac } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./atomic-write.ts";
@@ -68,16 +68,47 @@ function splitMatch(found: string, before: string): [string, string] {
   return [found.slice(0, cut), found.slice(cut)];
 }
 
+const AT_RE = /@|%40|\\u0040/g;
+
+/**
+ * Ocorrências do extrator, olhando só em volta de cada `@`: a expressão é
+ * quadrática num trecho longo sem ele, e `data/` tem arquivos grandes.
+ * 400 antes e 800 depois cobrem parte local e domínio máximos, mesmo escapados.
+ */
+function emailMatches(text: string): { index: number; found: string }[] {
+  const out: { index: number; found: string }[] = [];
+  let from = 0;
+  let to = -1;
+  const flush = () => {
+    if (to < 0) return;
+    for (const m of text.slice(from, to).matchAll(EMAIL_IN_TEXT_RE)) out.push({ index: from + m.index, found: m[0] });
+  };
+  for (const at of text.matchAll(AT_RE)) {
+    const start = Math.max(0, at.index - 400);
+    if (start > to) {
+      flush();
+      from = start;
+    }
+    to = Math.min(text.length, at.index + 800);
+  }
+  flush();
+  return out;
+}
+
 /** Troca todo endereço do texto pelo que `fn` devolver. */
 export function replaceEmails(text: string, fn: (email: string, raw: string) => string): string {
-  return text.replace(EMAIL_IN_TEXT_RE, (found: string, offset: number) => {
-    const [prefix, raw] = splitMatch(found, text.charAt(offset - 1));
-    return prefix + fn(decodeEmail(raw), raw);
-  });
+  let out = "";
+  let last = 0;
+  for (const { index, found } of emailMatches(text)) {
+    const [prefix, raw] = splitMatch(found, text.charAt(index - 1));
+    out += text.slice(last, index) + prefix + fn(decodeEmail(raw), raw);
+    last = index + found.length;
+  }
+  return out + text.slice(last);
 }
 
 export function emailsIn(text: string): string[] {
-  return [...text.matchAll(EMAIL_IN_TEXT_RE)].map((m) => decodeEmail(splitMatch(m[0], text.charAt(m.index - 1))[1]));
+  return emailMatches(text).map((m) => decodeEmail(splitMatch(m.found, text.charAt(m.index - 1))[1]));
 }
 
 export function maskEmail(email: string): string {
@@ -114,12 +145,23 @@ interface LedgerEntry {
   source: string;
 }
 
+const ledgerFiles = (path: string) => [path, ...conflictCopiesOf(path).map((c) => c.path)];
+
+/** Só `ENOENT` é ausência: registro ilegível não pode virar "ninguém pediu exclusão". */
+function readIfPresent(file: string): string {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw e;
+  }
+}
+
 /** Principal + cópias de conflito do sync. Linha inválida LANÇA: pular seria esquecer um pedido. */
 function readEntries(path: string): LedgerEntry[] {
-  const files = [path, ...conflictCopiesOf(path).map((c) => c.path)].filter((f) => existsSync(f));
   const entries: LedgerEntry[] = [];
-  for (const file of files) {
-    readFileSync(file, "utf8")
+  for (const file of ledgerFiles(path)) {
+    readIfPresent(file)
       .split(/\r?\n/)
       .forEach((line, i) => {
         if (!line.trim()) return;
@@ -208,8 +250,8 @@ export function removeForgetRequest(path: string, email: string, key: string): n
     throw new Error("o registro de exclusões foi gravado com outra chave; defina LGPD_FORGET_KEY com o valor antigo");
   }
   let removed = 0;
-  for (const file of [path, ...conflictCopiesOf(path).map((c) => c.path)].filter((f) => existsSync(f))) {
-    const lines = readFileSync(file, "utf8").split(/\r?\n/).filter((l) => l.trim());
+  for (const file of ledgerFiles(path)) {
+    const lines = readIfPresent(file).split(/\r?\n/).filter((l) => l.trim());
     const kept = lines.filter((l) => (JSON.parse(l) as LedgerEntry).hash !== hash);
     if (kept.length === lines.length) continue;
     removed += lines.length - kept.length;

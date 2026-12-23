@@ -28,8 +28,8 @@ export interface StoreSpec {
 }
 
 /**
- * `run-log.jsonl` não tem cópia no Drive: o comando só avisa que a pessoa
- * aparece nele. `true` passa a trocar o endereço por máscara (decisão pendente).
+ * O comando só avisa que a pessoa aparece no `run-log`. `true` passa a trocar o
+ * endereço por máscara (decisão pendente).
  */
 export const MASK_RUN_LOG: boolean = false;
 
@@ -49,21 +49,23 @@ export const LGPD_STORES: readonly StoreSpec[] = [
   { id: "store-clarice", action: "minimizar", data: "email", where: "data/clarice-subscribers/clarice-users.db", tables: ["clarice_users", "priority_optin", "forget_requests"], paths: ["clarice-subscribers/clarice-users.db"], reason: "fica a linha suprimida e o pedido no ledger da Clarice (com o e-mail), senão o rebuild reimporta" },
   { id: "store-diaria", action: "minimizar", data: "email", where: "data/diaria-subscribers/diaria-subscribers.db e cópias", tables: ["identity_alias", "kit_webhook_event", "subscriber_attribute", "event", "subscriber", "subscription"], paths: ["diaria-subscribers"], reason: "e-mail e atributos saem; contagens ficam sem identificação" },
   { id: "arquivos-data", action: "apagar", data: "email", where: "CSV, JSON e JSONL sob data/", paths: ["brevo-diaria", "pending-reativacao", "kit-inativos-reativacao", "kit-frio", "kit-ramp", "kit", "kit-backup", "kit-cache", "kit-sub-state", "kit-gmail-warmup", "kit-delivery", "kit-subscriber-sync", "kit-subscriber-sync-state.json", "subscriber-state-snapshots", "onboarding", "meta-capi", "beehiiv-cache", "beehiiv-backup", "cursos-subscribers", "reconcile-send-audiences", "poll-reconcile", "clarice-subscribers", "clarice-replies", "clarice-studio-cache", "analysis", "aquisicao", "newsletter-intake", "contest-entries.jsonl", "audience-raw.json", "stripe-coupon-usage-*", "aula-delegue"], reason: "cópias de trabalho, inclusive checkpoints da MillionVerifier e exportações do Stripe" },
-  { id: "run-log", action: "reter", data: "email", where: "data/run-log.jsonl e run-log-segments", paths: ["run-log.jsonl", "run-log-segments"], reason: "registro de execução sem outra cópia; só avisa onde a pessoa aparece" },
+  { id: "run-log", action: "reter", data: "email", where: "data/run-log.jsonl e run-log-segments", paths: ["run-log.jsonl", "run-log-segments"], reason: "registro de execução; só avisa onde a pessoa aparece" },
 
   // ── retidos (o editor revisa) ──────────────────────────────────────────
   { id: "apoio", action: "reter", data: "email", where: "data/apoia-se, data/apoio-overrides.json", paths: ["apoia-se", "apoio-overrides.json"], reason: "registro de apoio pago: obrigação legal ou regulatória (LGPD art. 16, I)" },
   { id: "hotmart-vendas", action: "reter", data: "hash", where: "data/hotmart e registros de venda no KV", paths: ["hotmart"], reason: "registro fiscal de venda; guarda hash do e-mail" },
-  { id: "hotmart-abandono", action: "reter", data: "hash", where: "registros de abandono de carrinho no KV", reason: "retenção em revisão: não é registro fiscal, e hash sem chave não é anônimo" },
+  { id: "hotmart-abandono", action: "reter", data: "hash", where: "registros de abandono de carrinho no KV", reason: "retenção em revisão" },
   { id: "correspondencia", action: "reter", data: "email", where: "data/inbox.md, data/inbox-archive, data/editions, Gmail", paths: ["inbox.md", "inbox-archive", "editions"], reason: "conteúdo editorial e a própria correspondência do pedido; revisar à mão" },
+  { id: "controles", action: "reter", data: "email", where: "registros internos de controle", paths: ["lgpd", "auditoria-seguranca"], reason: "necessários para cumprir e comprovar o pedido" },
   { id: "stripe", action: "reter", data: "email", where: "Stripe (terceiro)", reason: "registro fiscal; pedir no painel o que não for obrigatório guardar" },
   { id: "apoia-se", action: "reter", data: "email", where: "apoia.se (terceiro)", reason: "controlador próprio do pagamento; encaminhar o pedido" },
-  { id: "millionverifier", action: "reter", data: "email", where: "MillionVerifier (terceiro)", reason: "sem exclusão por API no repo; pedir ao suporte" },
+  { id: "millionverifier", action: "reter", data: "email", where: "MillionVerifier (terceiro)", reason: "sem exclusão por API" },
   { id: "anuncios", action: "reter", data: "hash", where: "Meta, Google e Microsoft", reason: "recebem hash para medição; seguem a política de cada plataforma" },
+  { id: "painel-cupons", action: "reter", data: "email", where: "KV do painel (uso de cupons)", kv: ["DASHBOARD_DATA"], reason: "cópia do Stripe refeita periodicamente; segue a retenção do Stripe" },
   { id: "logs-e-ttl", action: "reter", data: "identificador", where: "logs da Cloudflare e chaves KV com TTL", kv: ["RATE_LIMIT", "PAGE_USAGE", "DRAFT"], reason: "expiram sozinhos" },
-  { id: "sem-pii", action: "reter", data: "identificador", where: "demais KV (conteúdo, painéis, filas)", kv: ["ARTICLES", "STATS_CACHE", "DASHBOARD_DATA", "OPS_STATE", "LINKEDIN_QUEUE", "MEDIA"], reason: "não guardam e-mail de leitor" },
+  { id: "sem-pii", action: "reter", data: "identificador", where: "demais KV (conteúdo, painéis, filas)", kv: ["ARTICLES", "STATS_CACHE", "OPS_STATE", "LINKEDIN_QUEUE", "MEDIA"], reason: "não guardam e-mail de leitor" },
   { id: "vote-dedup", action: "reter", data: "email", where: "Durable Object VoteDedup do É IA? (chave marca, edição e e-mail)", reason: "sem exclusão por API; guarda só o controle de voto repetido" },
-  { id: "copias-antigas", action: "reter", data: "email", where: "cópias e versões antigas", reason: "tratadas em processo próprio, fora deste comando" },
+  { id: "copias-antigas", action: "reter", data: "email", where: "cópias e versões antigas", reason: "fora do alcance deste comando; não informar à pessoa que foram apagadas" },
 ];
 
 export function storeSpec(id: string): StoreSpec {

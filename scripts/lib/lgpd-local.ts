@@ -35,7 +35,11 @@ export type StoreStatus = "ok" | "nada" | "retido" | "conferir" | "nao_verificad
 export interface StoreResult {
   status: StoreStatus;
   detail: string;
+  /** Algum registro ou arquivo da pessoa apareceu, num resultado que não é `ok`. */
+  found?: boolean;
 }
+
+export type Progress = (line: string) => void;
 
 function openSqlite(path: string, readOnly = false): DatabaseSync {
   const { DatabaseSync: Ctor } = createRequire(import.meta.url)("node:sqlite") as { DatabaseSync: typeof DatabaseSync };
@@ -51,7 +55,7 @@ function dbFiles(dir: string, stem: string): string[] {
   return readdirSync(dir, { recursive: true, encoding: "utf8" })
     .filter((f) => {
       const name = basename(f);
-      return name.startsWith(stem) && name.includes(".db") && !/-(wal|shm|journal)$/.test(name);
+      return name.startsWith(stem) && name.includes(".db") && !/-(wal|shm|journal)$|\.gz$/.test(name);
     })
     .map((f) => join(dir, f));
 }
@@ -171,7 +175,7 @@ function clariceRows(db: DatabaseSync, email: string): string[] {
 }
 
 /** Descoberta (somente leitura): variantes de endereço e ids do Kit nos stores locais. */
-export function discoverSubject(dataDir: string, subject: Subject): string[] {
+export function discoverSubject(dataDir: string, subject: Subject, progress?: Progress): string[] {
   const problems: string[] = [];
   const each = (file: string, fn: (db: DatabaseSync) => void) => {
     if (!existsSync(file)) return;
@@ -194,14 +198,42 @@ export function discoverSubject(dataDir: string, subject: Subject): string[] {
     for (const e of hit.emails) subject.emails.add(e);
     for (const id of hit.kitIds) subject.kitIds.add(id);
   });
+  // Variante que só está em arquivo também precisa ser procurada no remoto.
+  const files = new Set<string>();
+  for (const spec of LGPD_STORES.filter((s) => s.paths)) {
+    for (const root of storePaths(dataDir, spec.id)) {
+      for (const file of walk(root, (p) => hasOwnHandler(p) || PURE_MEDIA_RE.test(p))) files.add(file);
+    }
+  }
+  eachWithProgress([...files], progress, (file) => {
+    try {
+      if (!TEXT_FORMATS.has(baseFormat(basename(file))) || statSync(file).size > MAX_TEXT_BYTES) return;
+      for (const e of emailsIn(asText(readFileSync(file)))) {
+        if (subject.keys.has(normalizeForgetEmail(e))) subject.emails.add(e.toLowerCase());
+      }
+    } catch (e) {
+      problems.push(`${redactEmails(relative(dataDir, file))}: ${(e as Error).message}`);
+    }
+  });
   return problems;
+}
+
+function eachWithProgress(files: string[], progress: Progress | undefined, fn: (file: string) => void): void {
+  files.forEach((file, i) => {
+    if (i > 0 && i % 2000 === 0) progress?.(`${i} de ${files.length} arquivos lidos`);
+    fn(file);
+  });
 }
 
 /**
  * Store da Clarice, reaproveitando o #13573: só grava o pedido (que leva o
  * e-mail) quando a pessoa está no store ou existe na Brevo da Clarice.
  */
-export function runClariceStore(dataDir: string, subject: Subject, execute: boolean, inBrevoClarice: boolean): StoreResult {
+export function runClariceStore(
+  dataDir: string,
+  subject: Subject,
+  { execute, inBrevoClarice }: { execute: boolean; inBrevoClarice: boolean },
+): StoreResult {
   const path = clariceDbPath(dataDir);
   if (!existsSync(path)) return { status: "nao_verificado", detail: "store não encontrado" };
   const copies = dbFiles(join(dataDir, "clarice-subscribers"), "clarice-users").filter((f) => f !== path);
@@ -260,15 +292,41 @@ function baseFormat(name: string): string {
 }
 
 const TEXT_FORMATS = new Set(["csv", "tsv", "json", "jsonl", "txt", "md", "log", "html"]);
-/** Formatos que o comando não sabe abrir: aparecem como não verificados. */
-const OPAQUE_FORMATS = new Set(["zip", "xlsx", "pdf"]);
 const MAX_TEXT_BYTES = 300 * 1024 * 1024;
 const MAX_REMOVED_LINES = 20;
 /** Uma pessoa aparece em poucas linhas de um CSV; mais que isso pede olhar humano. */
-const MAX_REMOVED_RECORDS = 20;
+const MAX_REMOVED_RECORDS = 100;
 const MAX_REMOVED_CHARS = 64 * 1024;
 
 const isGzip = (b: Buffer) => b[0] === 0x1f && b[1] === 0x8b;
+const plain = (b: Buffer) => (isGzip(b) ? gunzipSync(b) : b);
+const isUtf16 = (b: Buffer) => (b[0] === 0xff && b[1] === 0xfe) || (b[0] === 0xfe && b[1] === 0xff);
+
+/** Para regravar: byte fora do UTF-8 viraria U+FFFD sem aviso. */
+function decodeStrict(content: Buffer): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(plain(content));
+  } catch {
+    throw new Error("arquivo que não é UTF-8 (ou gzip corrompido); limpar à mão");
+  }
+}
+
+/** Formato que o comando não sabe ler (desconhecido, compactado ou UTF-16): conferir à mão. */
+function unreadable(file: string): boolean {
+  if (PURE_MEDIA_RE.test(file) || statSync(file).size === 0) return false;
+  if (!TEXT_FORMATS.has(baseFormat(basename(file)))) return true;
+  if (statSync(file).size > MAX_TEXT_BYTES) return false;
+  const head = Buffer.alloc(2);
+  const fd = openSync(file, "r");
+  try {
+    readSync(fd, head, 0, 2, 0);
+  } finally {
+    closeSync(fd);
+  }
+  return isUtf16(isGzip(head) ? plain(readFileSync(file)) : head);
+}
+
+const listed = (names: string[]) => names.slice(0, 50).join(", ") + (names.length > 50 ? ` e mais ${names.length - 50}` : "");
 
 /**
  * Reescreve o arquivo por `transform`, preservando o modo. Se ele mudou entre a
@@ -336,30 +394,45 @@ function parseCsv(text: string): { delimiter: string; records: CsvRecord[] } {
 
 const fieldValue = (raw: string) => (raw.length > 1 && raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1).replace(/""/g, '"') : raw);
 
-/** Coluna ou chave que identifica o DONO do registro (não o afiliado ou indicador). */
-const isEmailName = (name: string) => /e-?mail/i.test(name) && !/afili|affil|referr|indica/i.test(name);
+/** Endereço de outra parte do registro (afiliado, indicador). */
+const OTHER_PARTY_RE = /afili|affil|referr|indica/i;
+
+/** Coluna ou chave que identifica o DONO do registro. */
+const isEmailName = (name: string) => /e-?mail|^(address|from|remetente)$/i.test(name) && !OTHER_PARTY_RE.test(name);
+
+/** Uma limpeza: quantos registros saíram e se sobrou registro da pessoa só com token. */
+interface Scrub {
+  subject: Subject;
+  removed: number;
+  review: boolean;
+}
+
+function countRemoval(scrub: Scrub): void {
+  if (++scrub.removed > MAX_REMOVED_RECORDS) throw new Error(`mais de ${MAX_REMOVED_RECORDS} registros a remover; limpar à mão`);
+}
 
 /**
  * A linha sai quando a coluna de e-mail é da pessoa (sem coluna reconhecível,
  * quando um campo inteiro é o endereço). Nas outras colunas o endereço vira token.
  */
-function scrubCsv(subject: Subject, text: string): string {
+function scrubCsv(scrub: Scrub, text: string): string {
+  const { subject } = scrub;
   const { delimiter, records } = parseCsv(text);
   const head = records[0]?.fields.map(fieldValue) ?? [];
   // Sem cabeçalho, a primeira linha já é dado.
   const columns = head.some((h) => emailsIn(h).length > 0) ? [] : head.flatMap((h, i) => (isEmailName(h) ? [i] : []));
-  let removed = 0;
   const out = records.map(({ fields, eol }) => {
     if (!fields.some((f) => mentions(subject, f))) return fields.join(delimiter) + eol;
     const owner = columns.length > 0 ? columns.map((i) => fields[i] ?? "") : fields;
     if (!owner.some((f) => isAddress(subject, fieldValue(f)))) {
+      if (fields.some((f, i) => isAddress(subject, fieldValue(f)) && !OTHER_PARTY_RE.test(head[i] ?? ""))) scrub.review = true;
       return fields.map((f) => tokenize(subject, f)).join(delimiter) + eol;
     }
     const record = fields.join(delimiter);
     if (record.length > MAX_REMOVED_CHARS || record.split("\n").length > MAX_REMOVED_LINES) {
       throw new Error("registro a remover grande demais; limpar à mão");
     }
-    if (++removed > MAX_REMOVED_RECORDS) throw new Error(`mais de ${MAX_REMOVED_RECORDS} registros a remover; limpar à mão`);
+    countRemoval(scrub);
     return "";
   });
   return out.join("");
@@ -384,32 +457,77 @@ function tokenize(subject: Subject, text: string): string {
   return replaceEmails(text, (e, raw) => (subject.keys.has(normalizeForgetEmail(e)) ? subject.token(e) : raw));
 }
 
-function scrubJson(subject: Subject, node: unknown): unknown {
+function scrubJson(scrub: Scrub, node: unknown): unknown {
+  const { subject } = scrub;
   if (typeof node === "string") return tokenize(subject, node);
+  const keep = (gone: boolean) => {
+    if (gone) countRemoval(scrub);
+    return !gone;
+  };
   if (Array.isArray(node)) {
-    return node.filter((v) => !isAddress(subject, v) && !isRecord(subject, v)).map((v) => scrubJson(subject, v));
+    return node.filter((v) => keep(isAddress(subject, v) || isRecord(subject, v))).map((v) => scrubJson(scrub, v));
   }
   if (!node || typeof node !== "object") return node;
-  return Object.fromEntries(
-    Object.entries(node)
-      .filter(([k, v]) => !isAddress(subject, k) && !isRecord(subject, v))
-      .map(([k, v]) => [tokenize(subject, k), scrubJson(subject, v)]),
-  );
+  const entries = Object.entries(node).filter(([k, v]) => keep(isAddress(subject, k) || isRecord(subject, v)));
+  if (entries.some(([k, v]) => isAddress(subject, v) && !OTHER_PARTY_RE.test(k))) scrub.review = true;
+  return Object.fromEntries(entries.map(([k, v]) => [tokenize(subject, k), scrubJson(scrub, v)]));
 }
 
 const dropped = (subject: Subject, node: unknown) => isAddress(subject, node) || isRecord(subject, node);
+const hasNested = (node: unknown) => !!node && typeof node === "object" && Object.values(node).some((v) => !!v && typeof v === "object");
 
-/** Remove a pessoa do conteúdo, por formato. */
-export function scrubText(subject: Subject, format: string, text: string): string {
-  if (format === "json") {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      // A mensagem do parser cita trechos do arquivo: não repassar.
-      throw new Error("JSON inválido; limpar à mão");
+/** Regravar arredondaria em silêncio um inteiro acima de 2^53 (id de plataforma). */
+function assertSafeNumbers(json: string): void {
+  const bare = json.replace(/"(?:\\.|[^"\\]+)*"/g, '""');
+  for (const [n] of bare.matchAll(/(?<![\d.eE+-])-?\d{16,}(?![\d.eE])/g)) {
+    if (!Number.isSafeInteger(Number(n))) throw new Error("inteiro grande demais para regravar; limpar à mão");
+  }
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    // A mensagem do parser cita trechos do arquivo: não repassar.
+    throw new Error("JSON inválido; limpar à mão");
+  }
+}
+
+const JSON_SCRIPT_RE = /(<script\b[^>]*\btype\s*=\s*["']?application\/json\b[^>]*>)([\s\S]*?)(<\/script\s*>)/gi;
+
+/** HTML: os blocos JSON são limpos como JSON; endereço fora deles vira token e pede conferência. */
+function scrubHtml(scrub: Scrub, text: string): string {
+  const { subject } = scrub;
+  const blocks: string[] = [];
+  const shell = text.replace(JSON_SCRIPT_RE, (whole, open: string, body: string, close: string) => {
+    let block = whole;
+    if (mentions(subject, body)) {
+      const parsed = parseJson(body);
+      assertSafeNumbers(body);
+      block = open + JSON.stringify(dropped(subject, parsed) ? {} : scrubJson(scrub, parsed)).replace(/</g, "\\u003c") + close;
     }
-    const cleaned = dropped(subject, parsed) ? {} : scrubJson(subject, parsed);
+    return `\0${blocks.push(block) - 1}\0`;
+  });
+  if (mentions(subject, shell)) scrub.review = true;
+  return tokenize(subject, shell).replace(/\0(\d+)\0/g, (_, i: string) => blocks[Number(i)]);
+}
+
+/** Remove a pessoa do conteúdo, por formato. `flags.review` sai `true` se algo pede conferência. */
+export function scrubText(subject: Subject, format: string, text: string, flags?: { review: boolean }): string {
+  const scrub: Scrub = { subject, removed: 0, review: false };
+  const out = scrubByFormat(scrub, format, text);
+  if (flags) flags.review ||= scrub.review;
+  return out;
+}
+
+function scrubByFormat(scrub: Scrub, format: string, text: string): string {
+  const { subject } = scrub;
+  if (format === "json") {
+    const parsed = parseJson(text);
+    assertSafeNumbers(text);
+    // O objeto do topo só sai inteiro se não carregar listas ou mapas de terceiros.
+    const whole = dropped(subject, parsed) && !hasNested(parsed);
+    const cleaned = whole ? {} : scrubJson(scrub, parsed);
     return JSON.stringify(cleaned, null, text.includes("\n") ? 2 : undefined) + (text.endsWith("\n") ? "\n" : "");
   }
   if (format === "jsonl") {
@@ -422,13 +540,18 @@ export function scrubText(subject: Subject, format: string, text: string): strin
         try {
           parsed = JSON.parse(line);
         } catch {
+          scrub.review = true;
           return tokenize(subject, line);
         }
-        return dropped(subject, parsed) ? "" : JSON.stringify(scrubJson(subject, parsed)) + eol;
+        assertSafeNumbers(line);
+        if (!dropped(subject, parsed)) return JSON.stringify(scrubJson(scrub, parsed)) + eol;
+        countRemoval(scrub);
+        return "";
       })
       .join("");
   }
-  if (format === "csv" || format === "tsv") return scrubCsv(subject, text);
+  if (format === "csv" || format === "tsv") return scrubCsv(scrub, text);
+  if (format === "html") return scrubHtml(scrub, text);
   // Texto e log: a linha só da pessoa sai; a que cita mais alguém fica, com token.
   return text
     .split(/(?<=\n)/)
@@ -448,7 +571,7 @@ function walk(path: string, skip: (p: string) => boolean): string[] {
 /** Os SQLite têm tratamento próprio; os ledgers guardam o pedido. */
 function hasOwnHandler(path: string): boolean {
   const name = basename(path);
-  return /\.db([.-]|$)/.test(name) || /^forget-(requests|ledger)\b/.test(name);
+  return (/\.db([.-]|$)/.test(name) && !/\.gz$/i.test(name)) || /^forget-(requests|ledger)\b/.test(name);
 }
 
 /** Caminhos de um store; `nome-*` casa arquivos na raiz de `data/`. */
@@ -462,32 +585,43 @@ function storePaths(dataDir: string, id: string): string[] {
 
 /** Conteúdo como texto, descomprimindo `.gz`. */
 function asText(content: Buffer): string {
-  return (isGzip(content) ? gunzipSync(content) : content).toString("utf8");
+  return plain(content).toString("utf8");
 }
 
 export function runDataFiles(dataDir: string, subject: Subject, execute: boolean): StoreResult {
   if (!existsSync(dataDir)) return { status: "nao_verificado", detail: "data/ ausente" };
   const done: string[] = [];
   const errors: string[] = [];
-  const opaque: string[] = [];
+  const manual: string[] = [];
   for (const root of storePaths(dataDir, "arquivos-data")) {
     for (const file of walk(root, hasOwnHandler)) {
       const format = baseFormat(basename(file));
       const name = redactEmails(relative(dataDir, file));
-      if (OPAQUE_FORMATS.has(format)) opaque.push(name);
-      if (!TEXT_FORMATS.has(format)) continue;
       try {
+        if (unreadable(file)) {
+          manual.push(name);
+          continue;
+        }
+        if (!TEXT_FORMATS.has(format)) continue;
         if (statSync(file).size > MAX_TEXT_BYTES) throw new Error("arquivo grande demais para reescrever");
         if (!mentions(subject, asText(readFileSync(file)))) continue;
-        done.push(name);
-        if (!execute) continue;
-        rewriteFile(file, (content) => {
-          const text = asText(content);
+        const flags = { review: false };
+        const clean = (content: Buffer): Buffer | null => {
+          const text = decodeStrict(content);
           if (!mentions(subject, text)) return null;
-          const cleaned = scrubText(subject, format, text);
+          // Apagar uma variante que o remoto não procurou deixaria o contato lá.
+          if (emailsIn(text).some((e) => subject.keys.has(normalizeForgetEmail(e)) && !subject.emails.has(e.toLowerCase()))) {
+            throw new Error("variante de endereço não vista na descoberta; rode de novo");
+          }
+          const cleaned = scrubText(subject, format, text, flags);
           if (mentions(subject, cleaned)) throw new Error("sobrou referência; limpar à mão");
           return isGzip(content) ? gzipSync(cleaned) : Buffer.from(cleaned, "utf8");
-        });
+        };
+        // No dry-run a limpeza roda sem gravar: a falha aparece antes de apagar o remoto.
+        if (execute) rewriteFile(file, clean);
+        else clean(readFileSync(file));
+        done.push(name);
+        if (flags.review) manual.push(`${name} (sobrou o registro, com o endereço trocado)`);
       } catch (e) {
         errors.push(`${name}: ${(e as Error).message}`);
       }
@@ -495,17 +629,21 @@ export function runDataFiles(dataDir: string, subject: Subject, execute: boolean
   }
   if (errors.length > 0) return { status: "falhou", detail: errors.join("; ") };
   const cleanedDetail = done.length ? `${done.length} arquivo(s) ${execute ? "limpo(s)" : "a limpar"}: ${done.join(", ")}` : "";
-  if (opaque.length > 0) {
-    return { status: "conferir", detail: `${cleanedDetail ? `${cleanedDetail}; ` : ""}não lidos, conferir à mão: ${opaque.join(", ")}` };
+  if (manual.length > 0) {
+    const detail = `${cleanedDetail ? `${cleanedDetail}; ` : ""}conferir à mão: ${listed(manual)}`;
+    return { status: "conferir", detail, found: done.length > 0 };
   }
   return done.length === 0 ? { status: "nada", detail: "sem registro" } : { status: "ok", detail: cleanedDetail };
 }
 
 /** Store retido: nada muda; diz em quantos arquivos a pessoa aparece. */
-export function findRetained(dataDir: string, subject: Subject, id: string): number {
-  return (storeSpec(id).paths ? storePaths(dataDir, id) : [])
-    .flatMap((root) => walk(root, (p) => MEDIA_RE.test(p)))
-    .filter((file) => fileMentions(file, subject)).length;
+export function findRetained(dataDir: string, subject: Subject, id: string, progress?: Progress): number {
+  const files = (storeSpec(id).paths ? storePaths(dataDir, id) : []).flatMap((root) => walk(root, (p) => MEDIA_RE.test(p)));
+  let count = 0;
+  eachWithProgress(files, progress, (file) => {
+    if (fileMentions(file, subject)) count++;
+  });
+  return count;
 }
 
 /** `run-log`: só avisa; com `mask`, troca o endereço por máscara. */
@@ -517,7 +655,7 @@ export function runRunLog(dataDir: string, subject: Subject, execute: boolean, m
       found.push(redactEmails(relative(dataDir, file)));
       if (!mask || !execute) continue;
       rewriteFile(file, (content) => {
-        const text = replaceEmails(asText(content), (e, raw) => (subject.keys.has(normalizeForgetEmail(e)) ? maskEmail(e) : raw));
+        const text = replaceEmails(decodeStrict(content), (e, raw) => (subject.keys.has(normalizeForgetEmail(e)) ? maskEmail(e) : raw));
         return isGzip(content) ? gzipSync(text) : Buffer.from(text, "utf8");
       });
     }
@@ -549,34 +687,41 @@ function fileMentions(path: string, subject: Subject): boolean {
   }
 }
 
-const MEDIA_RE = /\.(jpe?g|png|webp|gif|mp4|mov|mp3|wav|m4a|pdf|zip|ttf|woff2?)$/i;
+const PURE_MEDIA_RE = /\.(jpe?g|png|webp|gif|mp4|mov|mp3|wav|m4a|ttf|woff2?)$/i;
+const MEDIA_RE = new RegExp(`${PURE_MEDIA_RE.source}|\\.(pdf|zip)$`, "i");
 
 /**
  * O que ainda cita a pessoa em `data/` depois da execução, fora do que é retido
  * de propósito. Pega store que ninguém declarou.
  */
-export function runResidual(dataDir: string, subject: Subject): StoreResult {
+export function runResidual(dataDir: string, subject: Subject, progress?: Progress): StoreResult {
   if (!existsSync(dataDir)) return { status: "nao_verificado", detail: "data/ ausente" };
-  const retained = LGPD_STORES.filter((s) => s.action === "reter").flatMap((s) => s.paths ?? []);
-  const kept = new Set([...retained, "lgpd", "auditoria-seguranca"].map((p) => join(dataDir, p)));
+  const kept = new Set(LGPD_STORES.filter((s) => s.action === "reter").flatMap((s) => s.paths ?? []).map((p) => join(dataDir, p)));
   const skip = (p: string) =>
-    kept.has(p) || MEDIA_RE.test(p) || /^(clarice-users\.db|forget-(requests|ledger)\b)/.test(basename(p));
+    kept.has(p) ||
+    PURE_MEDIA_RE.test(p) ||
+    /^forget-(requests|ledger)\b/.test(basename(p)) ||
+    // A linha suprimida do store da Clarice fica, de propósito.
+    (relative(dataDir, p).startsWith("clarice-subscribers/") && /^clarice-users\.db(?!.*\.gz$)/.test(basename(p)));
   const left: string[] = [];
   const errors: string[] = [];
   const maybe: string[] = [];
+  const manual: string[] = [];
   // data/ é symlink para o Drive: listar os filhos segue o link.
-  for (const file of walk(dataDir, skip)) {
+  eachWithProgress(walk(dataDir, skip), progress, (file) => {
+    const name = redactEmails(relative(dataDir, file));
     try {
+      const closed = !hasOwnHandler(file) && unreadable(file);
       // Em binário os campos vêm colados: o trecho pode ser de outro endereço.
-      if (fileMentions(file, subject)) {
-        (TEXT_FORMATS.has(baseFormat(basename(file))) ? left : maybe).push(redactEmails(relative(dataDir, file)));
-      }
+      if (fileMentions(file, subject)) (TEXT_FORMATS.has(baseFormat(basename(file))) && !closed ? left : maybe).push(name);
+      else if (closed) manual.push(name);
     } catch (e) {
-      errors.push(`${redactEmails(relative(dataDir, file))}: ${(e as Error).message}`);
+      errors.push(`${name}: ${(e as Error).message}`);
     }
-  }
-  if (left.length > 0) return { status: "falhou", detail: `sobrou em ${left.length} arquivo(s): ${left.join(", ")}` };
-  if (maybe.length > 0) errors.push(`possível menção em binário, conferir à mão: ${maybe.join(", ")}`);
+  });
+  if (left.length > 0) return { status: "falhou", detail: `sobrou em ${left.length} arquivo(s): ${listed(left)}` };
+  if (maybe.length > 0) errors.push(`possível menção em binário, conferir à mão: ${listed(maybe)}`);
   if (errors.length > 0) return { status: "nao_verificado", detail: errors.join("; ") };
+  if (manual.length > 0) return { status: "conferir", detail: `arquivo(s) que o comando não lê: ${listed(manual)}` };
   return { status: "nada", detail: "nada sobrou fora do que é retido" };
 }

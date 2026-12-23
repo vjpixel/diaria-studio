@@ -16,9 +16,9 @@
  * duas vezes; `--execute` exige um dry-run do mesmo endereço nas últimas 24h.
  *
  * Saída 0 = stores tratados ou retidos com motivo. 1 = algum falhou, sobrou
- * dado ou não pôde ser verificado. 2 = uso inválido, nada feito. 3 = nenhum
- * store tem o endereço. 4 = tudo tratado, falta conferir à mão arquivos que o
- * comando não abre. Repetir é seguro.
+ * dado ou não pôde ser verificado. 2 = uso inválido ou sem o dry-run exigido,
+ * nada feito. 3 = nenhum store tem o endereço (pode haver arquivo a conferir).
+ * 4 = endereço achado e há o que conferir à mão. Repetir é seguro.
  */
 
 import { createHmac } from "node:crypto";
@@ -48,6 +48,7 @@ import {
   runResidual,
   runRunLog,
   type StoreResult,
+  type StoreStatus,
   type Subject,
 } from "./lib/lgpd-local.ts";
 import {
@@ -78,10 +79,20 @@ export interface LgpdDeps {
 
 const DRY_RUN_TTL_MS = 24 * 60 * 60 * 1000;
 
-/** Arquivo vazio cujo nome é o HMAC dos endereços e do diretório de dados. */
-function receiptPath(dir: string, dataDir: string, keys: Set<string>, key: string): string {
-  const id = createHmac("sha256", key).update(`dry-run:${[...keys].sort().join(",")}|${dataDir}`).digest("hex").slice(0, 32);
-  return join(dir, `diaria-lgpd-dryrun-${id}`);
+/** O que cada estado conta no veredito. Estado novo sem linha aqui não compila. */
+const STATUS_EFFECT: Record<StoreStatus, { failed?: true; manual?: true; found?: true }> = {
+  ok: { found: true },
+  nada: {},
+  retido: {},
+  conferir: { manual: true },
+  nao_verificado: { failed: true },
+  falhou: { failed: true },
+};
+
+/** Comprovante sem PII: o nome é o HMAC dos endereços e do diretório de dados. */
+function receiptPath(dir: string, kind: "dryrun" | "kitcancel", dataDir: string, keys: Set<string>, key: string): string {
+  const id = createHmac("sha256", key).update(`${kind}:${[...keys].sort().join(",")}|${dataDir}`).digest("hex").slice(0, 32);
+  return join(dir, `diaria-lgpd-${kind}-${id}`);
 }
 
 const recent = (path: string) => existsSync(path) && Date.now() - statSync(path).mtimeMs < DRY_RUN_TTL_MS;
@@ -163,7 +174,8 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
     token: (e) => (key ? `lgpd:${hashForgetEmail(e, key).slice(0, 16)}` : "lgpd:removido"),
   };
   for (const e of [...subject.emails]) subject.emails.add(normalizeForgetEmail(e));
-  const receipt = key ? receiptPath(deps.receiptDir ?? tmpdir(), dataDir, subject.keys, key) : null;
+  const receiptDir = deps.receiptDir ?? tmpdir();
+  const receipt = key ? receiptPath(receiptDir, "dryrun", dataDir, subject.keys, key) : null;
   if (execute && receipt && !recent(receipt)) {
     log("rode antes o dry-run para este endereço (vale por 24 horas); nada foi feito.");
     return 2;
@@ -173,9 +185,10 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   let manual = 0;
   let found = false;
   const report = (id: string, result: StoreResult) => {
-    if (result.status === "falhou" || result.status === "nao_verificado") bad++;
-    if (result.status === "conferir") manual++;
-    if ((result.status === "ok" || result.status === "conferir") && id !== "registro") found = true;
+    const effect = STATUS_EFFECT[result.status];
+    if (effect.failed) bad++;
+    if (effect.manual) manual++;
+    if ((effect.found || result.found) && id !== "registro") found = true;
     const action = LGPD_STORES.find((s) => s.id === id)?.action;
     log(`[${result.status}] ${id}${action ? ` (${action})` : ""}: ${redactEmails(result.detail)}`);
   };
@@ -187,7 +200,7 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
     } catch (e) {
       result = { status: "falhou", detail: safeError(e, subject) };
     }
-    report(id, { status: result.status, detail: result.detail });
+    report(id, result);
     return result;
   };
 
@@ -195,7 +208,8 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   log(`${execute ? "EXECUÇÃO" : "DRY-RUN (nenhum store é escrito; --execute para aplicar)"}: ${emails.map(maskEmail).join(", ")}`);
 
   const informed = subject.emails.size;
-  const problems = discoverSubject(dataDir, subject);
+  const progress = (line: string) => log(`... ${line}`);
+  const problems = discoverSubject(dataDir, subject, progress);
   for (const problem of problems) report("descoberta", { status: "falhou", detail: problem });
   // Sem as variantes e os ids, apagar o resto deixaria sobras que ninguém mais acha.
   if (execute && problems.length > 0) {
@@ -218,7 +232,8 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   }
   if (execute && receipt) utimesSync(receipt, new Date(), new Date()); // repetir continua valendo
 
-  const ctx: RemoteCtx = { subject, execute, env, pollFetch: deps.pollFetch };
+  const cancelReceipt = key ? receiptPath(receiptDir, "kitcancel", dataDir, subject.keys, key) : undefined;
+  const ctx: RemoteCtx = { subject, execute, env, pollFetch: deps.pollFetch, cancelReceipt };
   const badBeforeRemote = bad;
   const kit = await run("kit-diaria", () => runKit(ctx, "KIT_API_KEY"));
   await run("kit-cursos", () => runKit(ctx, "KIT_CURSOS_API_KEY"));
@@ -229,48 +244,49 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   await run("kv-poll", () => runKvPoll(ctx));
   await run("kv-formulario", () => runKvForm(ctx));
 
-  // Depois de todo cancelamento: o webhook do Kit grava o e-mail de novo.
+  // Depois de todo cancelamento no Kit, que dispara o webhook com o e-mail.
   await run("kv-kit-events", () => runKvKitEvents(ctx, kit.status === "ok" || kit.status === "nada", startedAt));
 
-  // Os stores locais são de onde saem as variantes e os ids: só são limpos
-  // depois que o remoto passou inteiro.
+  // Dos stores locais saem variantes e ids: só são limpos se nenhum remoto
+  // falhou nem ficou sem verificação (um `conferir` não segura).
   if (execute && bad > badBeforeRemote) {
     for (const id of ["store-clarice", "store-diaria", "arquivos-data"]) {
       report(id, { status: "nao_verificado", detail: "não executado: há falha remota; resolver e rodar de novo" });
     }
   } else {
     const inBrevoClarice = "found" in brevoClarice && brevoClarice.found === true;
-    await run("store-clarice", () => runClariceStore(dataDir, subject, execute, inBrevoClarice));
+    await run("store-clarice", () => runClariceStore(dataDir, subject, { execute, inBrevoClarice }));
     await run("store-diaria", () => runDiariaStore(dataDir, subject, execute));
     await run("arquivos-data", () => runDataFiles(dataDir, subject, execute));
   }
   const runLog = await run("run-log", () => runRunLog(dataDir, subject, execute));
-  if ("found" in runLog && runLog.found) found = true;
 
   for (const spec of LGPD_STORES.filter((s) => s.action === "reter" && s.id !== "run-log")) {
     await run(spec.id, () => {
-      const files = findRetained(dataDir, subject, spec.id);
-      if (files > 0) found = true;
+      const files = findRetained(dataDir, subject, spec.id, progress);
       const where = files > 0 ? `; aparece em ${files} arquivo(s)` : "";
-      return { status: "retido", detail: `${storeSpec(spec.id).where}: ${spec.reason}${where}` };
+      return { status: "retido", detail: `${storeSpec(spec.id).where}: ${spec.reason}${where}`, found: files > 0 };
     });
   }
-  if (execute) await run("varredura", () => runResidual(dataDir, subject));
+  if (execute) await run("varredura", () => runResidual(dataDir, subject, progress));
 
-  if (!execute && receipt) writeFileSync(receipt, "", { mode: 0o600 });
+  // Sem a descoberta inteira o dry-run não viu o que a execução vai apagar.
+  if (!execute && receipt && problems.length === 0) writeFileSync(receipt, "", { mode: 0o600 });
   if (bad > 0) {
     log(`INCOMPLETO: ${bad} item(ns) falharam ou não foram verificados.`);
     return 1;
   }
-  if (manual > 0) {
-    log("TRATADO, falta conferir à mão os arquivos marcados [conferir].");
-    return 4;
-  }
+  // Antes do `conferir`: arquivo fechado não prova que o endereço existe.
   if (!found) {
     log("NENHUM store tem este endereço: conferir se foi digitado certo.");
+    if (manual > 0) log("Há ainda o que abrir à mão nas linhas [conferir] acima.");
     return 3;
   }
-  log("concluído.");
+  if (manual > 0) {
+    log(`${execute ? "TRATADO" : "SIMULAÇÃO, nada foi alterado"}; falta conferir à mão o que está nas linhas [conferir].`);
+    return 4;
+  }
+  log(execute ? "concluído." : "simulação concluída; nada foi alterado.");
   return 0;
 }
 

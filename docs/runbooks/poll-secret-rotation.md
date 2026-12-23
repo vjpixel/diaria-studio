@@ -31,7 +31,7 @@
 
 ## Antes de rotacionar
 
-- Registro de exclusões LGPD (`docs/pedido-de-exclusao-lgpd.md`, #16384): sem `LGPD_FORGET_KEY`, o registro usa o `POLL_SECRET`. Gravar o valor atual em `LGPD_FORGET_KEY` em todas as máquinas antes de trocar.
+- Registro de exclusões LGPD (`docs/pedido-de-exclusao-lgpd.md`, #16384): se `LGPD_FORGET_KEY` estiver vazia, gravar nela o `POLL_SECRET` atual em todas as máquinas antes de trocar; se já tiver valor, NÃO alterar (o registro foi gravado com ele).
 
 ## Procedimento
 

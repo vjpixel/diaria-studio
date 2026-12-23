@@ -3,10 +3,10 @@
  * Só fixtures em pasta temporária e `fetch` simulado. Contratos simulados:
  *   Kit v4   https://developers.kit.com/api-reference/subscribers/update-a-subscriber
  *            https://developers.kit.com/api-reference/subscribers/unsubscribe-subscriber
+ *            (202 assíncrono acima de 10 campos, na doc de update-a-subscriber)
  *   Beehiiv  https://developers.beehiiv.com/api-reference/subscriptions/get-by-email
  *            https://developers.beehiiv.com/api-reference/subscriptions/delete
  *   Brevo    https://developers.brevo.com/reference/get-contact-info (e update-contact)
- *            (202 assíncrono acima de 10 campos, na doc de update-a-subscriber)
  *   KV REST  https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/keys/methods/list/
  *            https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/values/methods/get/
  *            https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/values/methods/update/
@@ -19,13 +19,13 @@ import { after, before, describe, it } from "node:test";
 import { createHmac } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, renameSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { main } from "../scripts/lgpd-forget.ts";
 import { openClariceDb } from "../scripts/lib/clarice-db.ts";
-import { ensureSubscriber, openDiariaSubscribersDb, recordEvent, upsertAttribute } from "../scripts/lib/diaria-subscribers-db.ts";
+import { ensureSubscriber, openDiariaSubscribersDb, recordEvent, recordKitWebhookEvent, upsertAttribute } from "../scripts/lib/diaria-subscribers-db.ts";
 import {
   appendForgetRequest,
   FORGET_LEDGER_RELATIVE,
@@ -34,10 +34,13 @@ import {
   redactEmails,
   removeForgetRequest,
 } from "../scripts/lib/lgpd-forget-ledger.ts";
-import { rewriteFile, runRunLog, scrubText, type Subject } from "../scripts/lib/lgpd-local.ts";
+import { rewriteFile, runDataFiles, runRunLog, scrubText, type Subject } from "../scripts/lib/lgpd-local.ts";
 import { insertBeehiivAliasIfMissing } from "../scripts/lib/beehiiv-subscribers-ingest.ts";
 import { eleitorHash } from "../scripts/lib/shared/voto-tema-core.ts";
-import { kvNamespaceId } from "../scripts/lib/lgpd-remote.ts";
+import { kvNamespaceId, TOKEN_NAMESPACES, tokenKvKeys } from "../scripts/lib/lgpd-remote.ts";
+import { formHistoryKey } from "../scripts/lib/onboarding-form-contract.ts";
+import { main as buildClariceDb } from "../scripts/clarice-build-db.ts";
+import { main as clariceForget } from "../scripts/clarice-forget.ts";
 import { LGPD_STORES } from "../scripts/lib/lgpd-stores.ts";
 import { createOrUpdateSubscriber } from "../scripts/lib/kit-subscribers.ts";
 import { computeContactsToIngest, ingestContactToBrevo } from "../scripts/sync-pending-to-brevo.ts";
@@ -60,8 +63,8 @@ describe("o plano cobre todo store com e-mail", () => {
     const tables = planned((s) => s.tables);
     const found: string[] = [];
     for (const src of [...sources("scripts"), ...sources("workers")]) {
-      for (const m of src.matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*?)\n\s*\);/g)) {
-        if (/^\s*\w*email\w*\s+(TEXT|VARCHAR)/im.test(m[2])) found.push(m[1]);
+      for (const m of src.matchAll(/CREATE TABLE(?: IF NOT EXISTS)? (\w+)\s*\(([\s\S]*?)\)\s*(?:;|`|"|')/g)) {
+        if (/(?:^|,)\s*\w*email\w*\s+(TEXT|VARCHAR)/im.test(m[2])) found.push(m[1]);
       }
     }
     assert.ok(found.length >= 3, `varredura vazia: ${found}`);
@@ -90,8 +93,10 @@ describe("o plano cobre todo store com e-mail", () => {
     const dirs = ["scripts/lib", ...readdirSync(join(ROOT, "workers")).map((w) => `workers/${w}/src`)];
     for (const dir of dirs.filter((d) => existsSync(join(ROOT, d)))) {
       for (const src of sources(dir)) {
-        for (const m of src.matchAll(/function (\w*(?:Key|Prefix|KeyFor\w*))\(([^)]*)\)/g)) {
-          if (/email/i.test(m[2]) && m[1] !== "tokenKvKeys") names.add(m[1]);
+        const builders = /(?:function (\w*(?:Key|Prefix|KeyFor\w*))\s*|const (\w*(?:Key|Prefix|KeyFor\w*))\s*=\s*(?:async\s*)?)\(([^)]*)\)/g;
+        for (const m of src.matchAll(builders)) {
+          const name = m[1] ?? m[2];
+          if (/email/i.test(m[3]) && name !== "tokenKvKeys") names.add(name);
         }
       }
     }
@@ -107,8 +112,22 @@ describe("o plano cobre todo store com e-mail", () => {
       k10EmailKey: "",
       emailVerifyCooldownKey: "",
       magicLinkRecipientKey: "",
+      clariceClassKey: "", // cache de cupons do painel: store retido `painel-cupons`
     };
     assert.deepEqual([...names].filter((n) => !remote.includes(n in covered ? covered[n] : `${n}(`)), []);
+  });
+
+  it("chave KV montada direto nos Workers, e os namespaces de token", () => {
+    const remote = ["lgpd-remote.ts", "purge-leaderboard-plan.ts"].map((f) => readFileSync(join(ROOT, "scripts/lib", f), "utf8")).join("");
+    const prefixes = new Set<string>();
+    for (const worker of readdirSync(join(ROOT, "workers"))) {
+      if (!existsSync(join(ROOT, "workers", worker, "src"))) continue;
+      for (const src of sources(`workers/${worker}/src`)) {
+        for (const m of src.matchAll(/\b(?:put|get)\(\s*`((?:\$\{\w+\})?[\w-]+:)[^`]*\$\{[^}`]*email[^}`]*\}/gi)) prefixes.add(m[1].replace(/\$\{\w+\}/, ""));
+      }
+    }
+    assert.deepEqual([...prefixes].filter((p) => !remote.includes(p)), []);
+    assert.deepEqual(TOKEN_NAMESPACES.map(([, binding]) => binding), LGPD_STORES.find((s) => s.id === "kv-tokens")!.kv);
   });
 
   it("toda conta de e-mail configurada no platform.config.json", () => {
@@ -133,6 +152,17 @@ interface Sim {
   /** O cancelamento no Kit dispara o webhook, que grava o evento no KV. */
   webhook: boolean;
   beehiiv: boolean;
+  /** Kit responde 204 ao cancelamento e a assinatura segue ativa. */
+  kitIgnoresUnsubscribe?: boolean;
+  /** DELETE da Beehiiv: status de erro, ou 204 sem apagar. */
+  beehiivDelete?: 500 | 204;
+  /** DELETE do KV falha para a chave que contém este trecho. */
+  kvFailDelete?: string;
+  pollFails?: boolean;
+  /** Atributo não texto no contato Brevo. */
+  brevoNumber?: boolean;
+  /** Um único endereço conhecido pelo Kit (default: EMAIL). */
+  known?: string;
 }
 
 function install(sim: Sim): () => void {
@@ -148,10 +178,11 @@ function install(sim: Sim): () => void {
       const account = headers.get("x-kit-api-key")!;
       const sub = sim.kit.get(account);
       if (url.pathname === "/v4/subscribers") {
-        const hit = sub && url.searchParams.get("email_address") === EMAIL;
+        const hit = sub && url.searchParams.get("email_address") === (sim.known ?? EMAIL);
         return json({ subscribers: hit ? [{ ...sub, email_address: EMAIL }] : [] });
       }
       if (url.pathname.endsWith("/unsubscribe")) {
+        if (sim.kitIgnoresUnsubscribe) return new Response(null, { status: 204 });
         sub!.state = "cancelled";
         if (sim.webhook) {
           const at = new Date().toISOString();
@@ -171,20 +202,22 @@ function install(sim: Sim): () => void {
       if (sim.fail.has(account)) return json({ code: "bad", message: `contato ${EMAIL}` }, 400);
       const known = url.pathname.endsWith(encodeURIComponent(EMAIL));
       if (!known) return json({ message: "not found" }, 404);
-      if (!sim.brevo.has(account)) sim.brevo.set(account, { listIds: [3], attributes: { NOME: "Fulana" }, emailBlacklisted: false });
+      if (!sim.brevo.has(account)) sim.brevo.set(account, { listIds: [3], attributes: { NOME: "Fulana", ...(sim.brevoNumber ? { IDADE: 30 as unknown as string } : {}) }, emailBlacklisted: false });
       const contact = sim.brevo.get(account)!;
       if (method === "GET") return json(contact);
-      const body = JSON.parse(String(init.body)) as { attributes?: Record<string, string>; emailBlacklisted?: boolean };
+      const body = JSON.parse(String(init.body)) as { attributes?: Record<string, string>; emailBlacklisted?: boolean; unlinkListIds?: number[] };
       if (sim.brevoRejectsAttributes && body.attributes) return json({ message: "recusado" }, 400);
       if (!sim.brevoIgnoresWrites) {
         Object.assign(contact.attributes, body.attributes ?? {});
         if (body.emailBlacklisted) contact.emailBlacklisted = true;
+        contact.listIds = contact.listIds.filter((l) => !body.unlinkListIds?.includes(l));
       }
       return new Response(null, { status: 204 });
     }
     if (url.host === "api.beehiiv.com") {
       if (method === "DELETE") {
-        sim.beehiiv = false;
+        if (sim.beehiivDelete === 500) return json({ errors: [] }, 500);
+        if (!sim.beehiivDelete) sim.beehiiv = false;
         return new Response(null, { status: 204 });
       }
       return sim.beehiiv && url.pathname.endsWith(encodeURIComponent(EMAIL))
@@ -199,6 +232,7 @@ function install(sim: Sim): () => void {
         return json({ success: true, result, result_info: {} });
       }
       const key = `${namespace}|${decodeURIComponent(rest.slice("values/".length))}`;
+      if (method === "DELETE" && sim.kvFailDelete && key.includes(sim.kvFailDelete)) return json({ success: false, errors: [] }, 500);
       if (method === "DELETE") sim.kv.delete(key);
       if (method === "PUT") sim.kv.set(key, String(init.body));
       const value = sim.kv.get(key);
@@ -301,21 +335,22 @@ describe("comando de exclusão", () => {
   const receipts = mkdtempSync(join(tmpdir(), "lgpd-recibos-"));
   dirs.push(receipts);
 
-  async function call(dir: string, sim: Sim, args: string[], input: string) {
+  async function call(dir: string, sim: Sim, args: string[], input: string, env: NodeJS.ProcessEnv = ENV) {
     restore();
     restore = install(sim);
     process.env.LGPD_FORGET_LEDGER_PATH = join(dir, FORGET_LEDGER_RELATIVE);
     const lines: string[] = [];
     const code = await main(["--data-dir", dir, ...args], {
       input,
-      env: ENV,
+      env,
       receiptDir: receipts,
       log: (l) => lines.push(l),
       pollFetch: async (url, init) => {
         const body = JSON.parse(String(init?.body)) as { email: string; brand: string; sig: string };
         const sig = createHmac("sha256", ENV.ADMIN_SECRET).update(`purge-score-do:${body.brand}:${body.email}`).digest("hex");
         assert.ok(String(url).endsWith("/admin/purge-score-do") && body.sig === sig, "contrato do Worker");
-        return new Response('{"ok":true}', { headers: { "content-type": "application/json" } });
+        sim.calls.push({ method: "POST", url: `contador:${body.brand}` });
+        return new Response('{"ok":true}', { status: sim.pollFails ? 500 : 200, headers: { "content-type": "application/json" } });
       },
     });
     return { code, out: lines.join("\n") };
@@ -434,7 +469,14 @@ describe("comando de exclusão", () => {
     const first = await run(dir, sim, ["--execute"]);
     assert.equal(first.code, 1);
     assert.match(first.out, /\[nao_verificado\] kv-kit-events.*rode de novo/);
+    // Repetir na hora não basta: a espera fica num comprovante sem dado pessoal.
+    assert.equal((await run(dir, sim, ["--execute"])).code, 1);
+    const receipt = join(receipts, readdirSync(receipts).find((f) => f.startsWith("diaria-lgpd-kitcancel-"))!);
+    const saved = readFileSync(receipt, "utf8");
+    assert.ok(!saved.includes("@") && !saved.includes("77"), saved);
+    writeFileSync(receipt, JSON.stringify({ since: new Date(Date.now() - 3600_000).toISOString(), count: 1 }));
     assert.equal((await run(dir, sim, ["--execute"])).code, 0);
+    assert.ok(!existsSync(receipt));
   });
 
   it(".gz é limpo e recomprimido; zip, xlsx e pdf saem como conferir (4)", async () => {
@@ -503,9 +545,11 @@ describe("comando de exclusão", () => {
 
   it("descoberta que falha aborta antes de apagar", async () => {
     const dir = make();
-    writeFileSync(join(dir, "clarice-subscribers/clarice-users.db"), "não é um banco".repeat(100));
     const sim = newSim();
-    const { code, out } = await run(dir, sim, ["--execute"]);
+    const twice = `${EMAIL}\n${EMAIL}`;
+    await call(dir, sim, [], EMAIL);
+    writeFileSync(join(dir, "clarice-subscribers/clarice-users.db"), "não é um banco".repeat(100));
+    const { code, out } = await call(dir, sim, ["--execute"], twice);
     assert.equal(code, 1);
     assert.match(out, /a descoberta falhou, nada foi apagado/);
     assert.deepEqual(sim.calls.filter((c) => c.method !== "GET"), []);
@@ -600,6 +644,278 @@ describe("comando de exclusão", () => {
     assert.equal(code, 0, out);
   });
 
+  const kvKey = (worker: string, binding: string, key: string) => `${kvNamespaceId(worker, binding)}|${key}`;
+  const diariaDb = (dir: string) => join(dir, "diaria-subscribers/diaria-subscribers.db");
+  const gone = async (dir: string, sim = newSim()) => {
+    sim.beehiiv = false;
+    sim.kit.clear();
+    sim.kv.clear();
+    return sim;
+  };
+
+  it("linha e atributos de outra pessoa ficam; a da pessoa é minimizada, também nas cópias", async () => {
+    const dir = make();
+    const db = openDiariaSubscribersDb(diariaDb(dir));
+    const other = (db.prepare("SELECT subscriber_id AS id FROM identity_alias WHERE external_id = '88'").get() as { id: number }).id;
+    upsertAttribute(db, other, "kit", "first_name", "Beltrana");
+    db.close();
+    copyFileSync(diariaDb(dir), `${diariaDb(dir)}.conflict1`);
+    const clariceCopy = join(dir, "clarice-subscribers/clarice-users.db.backup-1");
+    copyFileSync(join(dir, "clarice-subscribers/clarice-users.db"), clariceCopy);
+    const { code, out } = await run(dir, newSim(), ["--execute"]);
+    assert.equal(code, 0, out);
+    for (const file of [join(dir, "clarice-subscribers/clarice-users.db"), clariceCopy]) {
+      const c = openClariceDb(file);
+      const name = (email: string) => (c.prepare("SELECT name FROM clarice_users WHERE email = ?").get(email) as { name: string | null }).name;
+      assert.ok(!name(EMAIL), file);
+      assert.equal(name(OUTRA), "Beltrana");
+      c.close();
+    }
+    for (const file of [diariaDb(dir), `${diariaDb(dir)}.conflict1`]) {
+      const d = openDiariaSubscribersDb(file);
+      const dump = JSON.stringify(["identity_alias", "subscriber_attribute"].map((t) => d.prepare(`SELECT * FROM ${t}`).all()));
+      d.close();
+      assert.ok(!dump.includes(EMAIL) && !dump.includes("Fulana"), dump);
+      assert.ok(dump.includes(OUTRA) && dump.includes("Beltrana"), dump);
+    }
+  });
+
+  it("webhook do Kit que chega depois não grava o e-mail; registro numa cópia de conflito vale", async () => {
+    const dir = make();
+    await run(dir, newSim(), ["--execute"]);
+    const ledger = join(dir, FORGET_LEDGER_RELATIVE);
+    renameSync(ledger, `${ledger}.conflict1`);
+    process.env.LGPD_FORGET_LEDGER_PATH = ledger;
+    assert.ok(loadForgetGuard(ledger).isForgotten(EMAIL), "cópia de conflito");
+    const db = openDiariaSubscribersDb(diariaDb(dir));
+    recordKitWebhookEvent(db, { kit_subscriber_id: "99", email: EMAIL, type: "click", state: "active", url: `https://x.test/?e=${EMAIL}`, received_at: "2026-11-03", key: "k9" });
+    const dump = JSON.stringify(["identity_alias", "kit_webhook_event"].map((t) => db.prepare(`SELECT * FROM ${t}`).all()));
+    db.close();
+    assert.ok(!dump.includes(EMAIL), dump);
+  });
+
+  it("ingestão do Stripe respeita quem só está no registro por hash", async () => {
+    const dir = make();
+    const solo = "leitor@empresa.com"; // example.com cai na auditoria de qualidade do store
+    const kept = "outro@empresa.com";
+    appendForgetRequest(join(dir, FORGET_LEDGER_RELATIVE), solo, ENV.POLL_SECRET, "2026-12-23", "t");
+    process.env.LGPD_FORGET_LEDGER_PATH = join(dir, FORGET_LEDGER_RELATIVE);
+    const src = mkdtempSync(join(tmpdir(), "lgpd-stripe-"));
+    dirs.push(src);
+    writeFileSync(
+      join(src, "stripe-customers-a.csv"),
+      `id,Email,Name,Created (UTC),Status\ncus_1,${solo},Terceira,2026-06-10 10:00,active\ncus_2,${kept},Beltrana,2026-06-10 10:00,active\n`,
+    );
+    const path = join(src, "clarice-users.db");
+    buildClariceDb(["--db", path, "--data-dir", src, "--forget-ledger", join(src, "forget-requests.jsonl")]);
+    const db = openClariceDb(path);
+    const emails = db.prepare("SELECT email FROM clarice_users").all().map((r) => (r as { email: string }).email);
+    db.close();
+    assert.ok(emails.includes(kept) && !emails.includes(solo), emails.join());
+  });
+
+  it("--desfazer de uma pessoa mantém o pedido da outra", async () => {
+    const dir = make();
+    const ledger = join(dir, FORGET_LEDGER_RELATIVE);
+    for (const e of [EMAIL, OUTRA]) appendForgetRequest(ledger, e, ENV.POLL_SECRET, "2026-12-23", "t");
+    assert.equal((await call(dir, newSim(), ["--desfazer"], `${EMAIL}\n${EMAIL}`)).code, 0);
+    const guard = loadForgetGuard(ledger);
+    assert.ok(!guard.isForgotten(EMAIL) && guard.isForgotten(OUTRA));
+  });
+
+  it("KV: tokens e histórico do formulário saem; apelido e voto de outra pessoa ficam; dry-run não apaga nada", async () => {
+    const dir = make();
+    const sim = newSim();
+    const mine: string[] = [];
+    for (const [worker, binding] of TOKEN_NAMESPACES) {
+      for (const key of await tokenKvKeys(ENV.POLL_SECRET, EMAIL)) mine.push(kvKey(worker, binding, key));
+    }
+    const logId = createHmac("sha256", ENV.POLL_SECRET).update(`votelog:${EMAIL}`).digest("hex");
+    for (const key of [
+      `vote:261102:${EMAIL}`,
+      `score:${EMAIL}`,
+      `score-by-month:2026-11:${EMAIL}`,
+      `counted:261101:${EMAIL}:stats`,
+      `seq:2026-11:${EMAIL}`,
+      `pending-for:${EMAIL}:1`,
+      `identify-migrated:${EMAIL}:1`,
+      `identify-migrated-month:2026-11:${EMAIL}:1`,
+      `tema:vote:2611:${EMAIL}`,
+      `score-archive:2026-10:${EMAIL}`,
+      `vote-log:2026-11:261101:${logId}`,
+    ]) mine.push(kvKey("poll", "POLL", key));
+    mine.push(kvKey("onboarding-form", "ONBOARDING_FORM", formHistoryKey(EMAIL, "2026-11-01T00:00:00.000Z")));
+    for (const key of mine) sim.kv.set(key, "{}");
+    sim.kv.set(kvKey("poll", "POLL", "nickname:fulana"), EMAIL);
+    const others = [kvKey("poll", "POLL", "nickname:beltrana"), kvKey("poll", "POLL", `vote:261101:${OUTRA}`), kvKey("poll", "POLL", `counted:261101:${OUTRA}:stats`)];
+    for (const key of others) sim.kv.set(key, OUTRA);
+    const before = [...sim.kv];
+    assert.equal((await run(dir, sim)).code, 0);
+    assert.deepEqual([...sim.kv], before);
+    assert.ok(!sim.calls.some((c) => c.method !== "GET"));
+    const { code, out } = await run(dir, sim, ["--execute"]);
+    assert.equal(code, 0, out);
+    assert.deepEqual(mine.filter((k) => sim.kv.has(k)), []);
+    assert.ok(!sim.kv.has(kvKey("poll", "POLL", "nickname:fulana")));
+    assert.deepEqual(others.filter((k) => !sim.kv.has(k)), []);
+    assert.ok(sim.calls.some((c) => c.url === "contador:diaria"), "contador do É IA? chamado");
+  });
+
+  it("contador do É IA? que falha preserva o vínculo com a identidade anônima", async () => {
+    const sim = newSim();
+    const link = kvKey("poll", "POLL", `identify-linked:${EMAIL}:abc@web.eia.diaria.local`);
+    sim.kv.set(link, "1");
+    sim.pollFails = true;
+    const { code, out } = await run(make(), sim, ["--execute"]);
+    assert.equal(code, 1, out);
+    assert.match(out, /\[falhou\] kv-poll.*contador/);
+    assert.ok(sim.kv.has(link));
+  });
+
+  it("DELETE do KV que falha no meio: repetir ainda acha counted e snapshot", async () => {
+    const dir = make();
+    const sim = newSim();
+    const counted = kvKey("poll", "POLL", `counted:261101:${EMAIL}:stats`);
+    const snap = kvKey("poll", "POLL", "leaderboard-snapshot:2026-11");
+    const month = kvKey("poll", "POLL", `score-by-month:2026-11:${EMAIL}`);
+    for (const k of [counted, snap, month]) sim.kv.set(k, "{}");
+    sim.kvFailDelete = "score-by-month";
+    assert.equal((await run(dir, sim, ["--execute"])).code, 1);
+    assert.ok(!sim.kv.has(counted) && !sim.kv.has(snap), "apagados antes");
+    sim.kvFailDelete = undefined;
+    sim.kv.set(counted, "{}");
+    assert.equal((await run(dir, sim, ["--execute"])).code, 0);
+    assert.ok(!sim.kv.has(counted) && !sim.kv.has(month), "sem o voto, counted é achado por listagem");
+  });
+
+  it("releituras: Beehiiv que erra ou não apaga, Kit que responde 204 e segue ativo", async () => {
+    for (const [patch, expected] of [
+      [{ beehiivDelete: 500 }, /\[falhou\] beehiiv.*HTTP 500/],
+      [{ beehiivDelete: 204 }, /\[falhou\] beehiiv.*ainda aparecem/],
+      [{ kitIgnoresUnsubscribe: true }, /\[falhou\] kit-diaria.*continua ativo/],
+    ] as const) {
+      const { code, out } = await run(make(), Object.assign(newSim(), patch), ["--execute"]);
+      assert.equal(code, 1, out);
+      assert.match(out, expected);
+    }
+  });
+
+  it("atributo não texto da Brevo vira conferir, não falha", async () => {
+    const { code, out } = await run(make(), Object.assign(newSim(), { brevoNumber: true }), ["--execute"]);
+    assert.equal(code, 4, out);
+    assert.match(out, /\[conferir\] brevo-clarice.*IDADE/);
+    assert.match(out, /\[ok\] arquivos-data/);
+  });
+
+  it("cada credencial ausente deixa o seu store não verificado", async () => {
+    const stores: Record<string, string> = {
+      KIT_API_KEY: "kit-diaria",
+      KIT_CURSOS_API_KEY: "kit-cursos",
+      BREVO_CLARICE_API_KEY: "brevo-clarice",
+      BREVO_DIARIA_API_KEY: "brevo-diaria",
+      BEEHIIV_API_KEY: "beehiiv",
+      CLOUDFLARE_ACCOUNT_ID: "kv-tokens",
+      CLOUDFLARE_API_TOKEN: "kv-formulario",
+      POLL_SECRET: "kv-tokens",
+      ADMIN_SECRET: "kv-poll",
+    };
+    const dir = make();
+    for (const [name, id] of Object.entries(stores)) {
+      const env: NodeJS.ProcessEnv = { ...ENV, LGPD_FORGET_KEY: "chave-do-registro", [name]: undefined };
+      const { code, out } = await call(dir, newSim(), [], EMAIL, env);
+      // ADMIN_SECRET só é usado ao apagar: no dry-run o KV é lido normalmente.
+      if (name !== "ADMIN_SECRET") {
+        assert.equal(code, 1, name);
+        assert.match(out, new RegExp(`\\[nao_verificado\\] ${id}`), name);
+      } else {
+        const sim = newSim();
+        const twice = `${EMAIL}\n${EMAIL}`;
+        await call(dir, sim, [], EMAIL);
+        const done = await call(dir, sim, ["--execute"], twice, env);
+        assert.match(done.out, /\[nao_verificado\] kv-poll.*ADMIN_SECRET/);
+      }
+    }
+  });
+
+  it("o dry-run de uma pessoa não libera a execução de outra", async () => {
+    const dir = make();
+    await call(dir, newSim(), [], EMAIL);
+    assert.equal((await call(dir, newSim(), ["--execute"], `${OUTRA}\n${OUTRA}`)).code, 2);
+  });
+
+  it("variante do Gmail que só está em arquivo é procurada no remoto", async () => {
+    const dir = make();
+    const typed = "leitorficticio@gmail.com";
+    const variant = "leitor.ficticio+x@gmail.com";
+    writeFileSync(join(dir, "brevo-diaria/variante.csv"), `email\n${variant}\n`);
+    const sim = Object.assign(newSim(), { known: variant });
+    const { code, out } = await call(dir, sim, [], typed);
+    assert.equal(code, 0, out);
+    assert.match(out, /variantes de endereço achadas nos stores locais: 1/);
+    assert.ok(sim.calls.some((c) => c.url.includes("api.kit.com") && c.url.includes(encodeURIComponent(variant))), "consulta remota");
+    const subject: Subject = { emails: new Set([typed]), kitIds: new Set(), keys: new Set([typed]), kitCancelledNow: new Set(), token: () => "lgpd:x" };
+    const result = runDataFiles(dir, subject, true);
+    assert.equal(result.status, "falhou");
+    assert.match(result.detail, /variante de endereço não vista/);
+    assert.ok(readFileSync(join(dir, "brevo-diaria/variante.csv"), "utf8").includes(variant), "nada gravado");
+  });
+
+  it("endereço errado sai 3 mesmo com arquivo que o comando não abre, e o dry-run não diz TRATADO", async () => {
+    const dir = make();
+    writeFileSync(join(dir, "clarice-subscribers/lista.xlsx"), "x");
+    const wrong = await call(dir, await gone(dir), [], "ninguem@example.com");
+    assert.equal(wrong.code, 3, wrong.out);
+    assert.match(wrong.out, /\[conferir\].*lista\.xlsx/);
+    const right = await run(dir, newSim());
+    assert.equal(right.code, 4, right.out);
+    assert.ok(!right.out.includes("TRATADO") && right.out.includes("SIMULAÇÃO"), right.out);
+  });
+
+  it("falha somada a conferir sai 1", async () => {
+    const sim = Object.assign(newSim(), { brevoNumber: true });
+    sim.fail.add("brevo-diaria");
+    const { code, out } = await run(make(), sim, ["--execute"]);
+    assert.match(out, /\[conferir\] brevo-clarice/);
+    assert.equal(code, 1, out);
+  });
+
+  it("formato desconhecido, compactado ou UTF-16 vira conferir, nos arquivos tratados e na varredura", async () => {
+    const dir = make();
+    for (const [path, content] of [
+      ["clarice-subscribers/onda.tar.gz", gzipSync(EMAIL)],
+      ["clarice-subscribers/copia.db.gz", gzipSync(EMAIL)],
+      ["clarice-subscribers/u16.csv", Buffer.from(`\ufeffemail\n${EMAIL}\n`, "utf16le")],
+      ["pasta-nova/x.bin", Buffer.from("x")],
+      ["pasta-nova/clarice-users.db.tar.gz", gzipSync("x")],
+    ] as const) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), content);
+    }
+    const { code, out } = await run(dir, newSim(), ["--execute"]);
+    assert.equal(code, 4, out);
+    for (const name of ["onda.tar.gz", "copia.db.gz", "u16.csv"]) assert.match(out, new RegExp(`\\[conferir\\] arquivos-data.*${name}`));
+    assert.match(out, /\[conferir\] varredura.*x\.bin/);
+    assert.match(out, /varredura.*clarice-users\.db\.tar\.gz/);
+  });
+
+  it("o dry-run já acusa o arquivo que não dá para limpar, sem gravar", async () => {
+    const dir = make();
+    const latin = join(dir, "clarice-subscribers/latin.csv");
+    const content = Buffer.from(`email,nome\n${EMAIL},a\n${OUTRA},Jos\u00e9\n`, "latin1");
+    writeFileSync(latin, content);
+    writeFileSync(join(dir, "clarice-subscribers/ids.json"), `[{"email":"${EMAIL}"},{"id":12345678901234567890}]`);
+    const { code, out } = await run(dir, newSim());
+    assert.equal(code, 1, out);
+    assert.match(out, /latin\.csv: arquivo que não é UTF-8/);
+    assert.match(out, /ids\.json: inteiro grande demais/);
+    assert.deepEqual(readFileSync(latin), content);
+  });
+
+  it("toda linha do plano aparece na saída", async () => {
+    const { out } = await run(make(), newSim(), ["--execute"]);
+    for (const store of LGPD_STORES) assert.match(out, new RegExp(`\\] ${store.id} \\(`), store.id);
+  });
+
   it("recusa o e-mail por argumento sem repeti-lo", async () => {
     const lines: string[] = [];
     assert.equal(await main([`--email=${EMAIL}`], { input: "", env: ENV, log: (l) => lines.push(l) }), 2);
@@ -621,10 +937,10 @@ describe("registro de exclusões", () => {
   it("maiúscula, espaço e alias do Gmail são a mesma pessoa; +alias de outro domínio não", () => {
     process.env.LGPD_FORGET_KEY = "chave";
     const path = join(dir, "a.jsonl");
-    appendForgetRequest(path, " Ana.Silva+news@GoogleMail.com ", "chave", "2026-12-23", "t");
+    appendForgetRequest(path, " Diaria.Editor+News@GoogleMail.com ", "chave", "2026-12-23", "t");
     appendForgetRequest(path, "ana@example.com", "chave", "2026-12-23", "t");
     const guard = loadForgetGuard(path);
-    assert.ok(guard.isForgotten("anasilva@gmail.com"));
+    assert.ok(guard.isForgotten("diariaeditor@gmail.com"));
     assert.ok(guard.isForgotten("  ANA@Example.com "));
     assert.ok(!guard.isForgotten("ana+news@example.com"));
   });
@@ -656,7 +972,7 @@ describe("registro de exclusões", () => {
     assert.equal(scrubText(subject, "csv", csv), `customer_email,Affiliate (metadata),valor\r\n${OUTRA},lgpd:x,10\r\nterceira@example.com,"lgpd:x",20\r\n`);
     // Sem coluna de e-mail reconhecível, só um campo inteiro tira a linha.
     assert.equal(scrubText(subject, "csv", `contato,nota\n${EMAIL},a\n${OUTRA},vide ${EMAIL}\n`), `contato,nota\n${OUTRA},vide lgpd:x\n`);
-    assert.throws(() => scrubText(subject, "csv", `email\n${`${EMAIL}\n`.repeat(21)}`), /mais de 20 registros/);
+    assert.throws(() => scrubText(subject, "csv", `email\n${`${EMAIL}\n`.repeat(101)}`), /mais de 100 registros/);
   });
 
   it("texto: linha que cita mais alguém fica, com token", () => {
@@ -713,6 +1029,59 @@ describe("registro de exclusões", () => {
     });
     assert.equal(readFileSync(path, "utf8"), "novo@example.com\n");
     assert.equal(statSync(path).mode & 0o777, 0o600);
+  });
+
+  it("HTML: o bloco JSON é limpo como JSON; endereço fora dele pede conferência", () => {
+    const flags = { review: false };
+    const block = (list: unknown[]) => `<p>x</p><script type="application/json" id="d">${JSON.stringify(list)}</script>`;
+    const person = { email: EMAIL, nome: "Fulana", fone: "000" };
+    assert.equal(scrubText(subject, "html", block([person, { email: OUTRA }]), flags), block([{ email: OUTRA }]));
+    assert.equal(flags.review, false);
+    assert.ok(!scrubText(subject, "html", `<td>${EMAIL}</td>`, flags).includes(EMAIL));
+    assert.equal(flags.review, true);
+  });
+
+  it("JSON e JSONL: teto de remoções; o topo com listas não sai inteiro; from e address são de dono", () => {
+    const many = Array.from({ length: 101 }, () => ({ email: EMAIL }));
+    assert.throws(() => scrubText(subject, "json", JSON.stringify(many)), /mais de 100/);
+    assert.throws(() => scrubText(subject, "jsonl", many.map((m) => JSON.stringify(m)).join("\n")), /mais de 100/);
+    const flags = { review: false };
+    const top = JSON.parse(scrubText(subject, "json", JSON.stringify({ email: EMAIL, itens: [{ email: OUTRA }] }), flags));
+    assert.deepEqual(top, { email: "lgpd:x", itens: [{ email: OUTRA }] });
+    assert.equal(flags.review, true);
+    for (const key of ["from", "address", "remetente"]) {
+      assert.equal(scrubText(subject, "json", JSON.stringify([{ [key]: `Fulana <${EMAIL}>`, t: 1 }])), "[]", key);
+    }
+    const other = { review: false };
+    scrubText(subject, "csv", `email,contato\n${OUTRA},${EMAIL}\n`, other);
+    assert.equal(other.review, true);
+    const affiliate = { review: false };
+    scrubText(subject, "csv", `email,affiliate\n${OUTRA},${EMAIL}\n`, affiliate);
+    assert.equal(affiliate.review, false);
+  });
+
+  it("texto longo sem @ não trava o extrator", () => {
+    const long = `${"a".repeat(3_000_000)} ${EMAIL} ${"b.".repeat(500_000)}`;
+    const start = Date.now();
+    assert.deepEqual(emailsIn(long), [EMAIL]);
+    assert.deepEqual(emailsIn("a".repeat(3_000_000)), []);
+    assert.ok(Date.now() - start < 10_000);
+  });
+
+  it("registro ilegível lança; só arquivo ausente conta como vazio", () => {
+    const path = join(dir, "pasta.jsonl");
+    mkdirSync(path);
+    assert.throws(() => loadForgetGuard(path), /EISDIR/);
+    assert.equal(loadForgetGuard(join(dir, "nao-existe.jsonl")).size, 0);
+  });
+
+  it("CLI da Clarice sai 1 quando a Brevo não zera um atributo", async () => {
+    const db = join(dir, "clarice.db");
+    openClariceDb(db).close();
+    const code = await clariceForget(["add", "--email", EMAIL, "--db", db, "--ledger", join(dir, "forget-requests.jsonl")], {
+      brevoMinimize: async () => ({ status: "ok", lists_unlinked: [], attributes_cleared: [], attributes_kept: [], attributes_failed: ["NOME"] }),
+    });
+    assert.equal(code, 1);
   });
 
   it("texto do plano: sem número de issue, abandono de carrinho separado e pendente", () => {

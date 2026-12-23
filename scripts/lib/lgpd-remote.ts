@@ -6,7 +6,7 @@
  */
 
 import { createHmac } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beehiivApiBase, resolveBeehiivConfig } from "./beehiiv-config.ts";
@@ -44,6 +44,8 @@ export interface RemoteCtx {
   subject: Subject;
   execute: boolean;
   env: NodeJS.ProcessEnv;
+  /** Comprovante (sem dado pessoal) de quando o Kit foi cancelado, entre rodadas. */
+  cancelReceipt?: string;
   /** O Worker do É IA? é chamado por DoH (DNS local do editor); injetável em teste. */
   pollFetch?: PurgeScoreCounterFetchFn;
 }
@@ -123,20 +125,27 @@ export async function runBrevo(
   const outcome = await minimizeBrevoTargets(await makeBrevoMinimizer(apiKey), targets);
   const { brevoGet } = await import("./brevo-client.ts");
   const left: string[] = [];
+  const kept = new Set<string>();
   let count = 0;
   for (const [email, res] of Object.entries(outcome.results)) {
     if (res.status !== "ok") continue;
     count++;
-    const stuck = [...(res.attributes_failed ?? []), ...res.attributes_kept];
+    const stuck = [...(res.attributes_failed ?? [])];
+    for (const k of res.attributes_kept) kept.add(k);
     // Releitura: 2xx não prova que os atributos saíram.
     const after = await brevoGet(apiKey, `/contacts/${encodeURIComponent(email)}`);
     const attributes = (after.body as { attributes?: Record<string, unknown> } | null)?.attributes ?? {};
+    if ((after.body as { listIds?: unknown[] } | null)?.listIds?.length) left.push("continua em lista");
     for (const k of res.attributes_cleared) if (attributes[k] != null && attributes[k] !== "" && !stuck.includes(k)) stuck.push(k);
     if (stuck.length > 0) left.push(`sobrou atributo: ${stuck.join(", ")}`);
     if ((after.body as { emailBlacklisted?: boolean } | null)?.emailBlacklisted === false) left.push("continua fora da blacklist");
   }
   if (left.length > 0) {
     return { status: "falhou", detail: `${left.join("; ")} (blacklist e listas já valeram; limpar no painel)`, found: true };
+  }
+  // Número, data e booleano o minimizador não zera: fica para o painel.
+  if (left.length === 0 && kept.size > 0) {
+    return { status: "conferir", detail: `blacklist e listas tratadas; atributo não texto, conferir no painel: ${[...kept].join(", ")}`, found: true };
   }
   return { ...summary(ctx, count, "contato(s)"), found: outcome.found };
 }
@@ -149,6 +158,7 @@ export async function runBeehiiv(ctx: RemoteCtx): Promise<StoreResult> {
   const base = `${beehiivApiBase()}/publications/${cfg.config.publicationId}/subscriptions`;
   const headers = { Authorization: `Bearer ${cfg.config.apiKey}` };
   let count = 0;
+  let left = 0;
   for (const email of ctx.subject.emails) {
     const got = await fetch(`${base}/by_email/${encodeURIComponent(email)}`, { headers });
     if (got.status === 404) {
@@ -166,7 +176,12 @@ export async function runBeehiiv(ctx: RemoteCtx): Promise<StoreResult> {
     const del = await fetch(`${base}/${encodeURIComponent(id)}`, { method: "DELETE", headers });
     await del.body?.cancel().catch(() => {});
     if (!del.ok && del.status !== 404) throw new Error(`Beehiiv DELETE assinatura: HTTP ${del.status}`);
+    // Releitura: 2xx não prova que a assinatura saiu.
+    const again = await fetch(`${base}/by_email/${encodeURIComponent(email)}`, { headers });
+    await again.body?.cancel().catch(() => {});
+    if (again.status !== 404) left++;
   }
+  if (left > 0) return { status: "falhou", detail: `${left} assinatura(s) ainda aparecem depois do DELETE; rodar de novo` };
   return summary(ctx, count, "assinatura(s)");
 }
 
@@ -216,7 +231,7 @@ export async function tokenKvKeys(secret: string, email: string): Promise<string
   ];
 }
 
-const TOKEN_NAMESPACES = [
+export const TOKEN_NAMESPACES = [
   ["poll", "POLL"],
   ["retrospectiva", "ALLOWLIST"],
   ["artigos", "ARTIGOS_APOIO_NIVEL"],
@@ -284,11 +299,15 @@ export async function runKvPoll(ctx: RemoteCtx): Promise<StoreResult> {
       const plan = await buildPurgePlan(cached, bp, identity, null);
       const votes = plan.plans.flatMap((p) => p.voteKeys);
       const rest = plan.plans.flatMap((p) => [...(p.scoreExists ? [p.scoreKey] : []), ...p.sbmKeys, ...p.seqKeys]);
-      const counted = plan.plans.flatMap((p) => p.countedKeys);
+      // Listadas, não derivadas dos votos: numa repetição os votos já saíram.
+      const counted = (await cached.list(`${bp}counted:`)).filter((k) =>
+        plan.matchedEmails.some((m) => ["stats", "score", "month"].some((kind) => k.endsWith(`:${m}:${kind}`))),
+      );
+      const snapshots = plan.slugsTouched.map((slug) => `${bp}leaderboard-snapshot:${slug}`);
       const pending = await ops.list(`${bp}pending-for:${identity}:`);
       rest.push(...(await ops.list(`${bp}identify-migrated:${identity}:`)));
       rest.push(...(await cached.list(`${bp}identify-migrated-month:`)).filter((k) => k.includes(`:${identity}:`)));
-      count += votes.length + rest.length + plan.identifyLinkedKeys.length + pending.length;
+      count += votes.length + rest.length + counted.length + plan.identifyLinkedKeys.length + pending.length;
       if (!ctx.execute) continue;
       // Contador (DO) antes do KV, e para toda identidade: depois de apagado o
       // KV não há como saber, num rerun, que o contador ficou para trás.
@@ -304,10 +323,13 @@ export async function runKvPoll(ctx: RemoteCtx): Promise<StoreResult> {
           problems.push(`contador ${brand}: ${res.error}`);
         }
       }
+      // Antes dos votos e do score-by-month: é deles que a repetição tira o que apagar.
+      for (const key of [...counted, ...snapshots]) await ops.delete(key);
       await deleteVotesAndAdjustStats(ops, votes, bp);
       // Sem o contador tratado, o vínculo com a identidade anônima fica: é por ele que o rerun a acha.
-      for (const key of [...rest, ...counted, ...pending, ...(counterOk ? plan.identifyLinkedKeys : [])]) await ops.delete(key);
-      for (const slug of plan.slugsTouched) await ops.delete(`${bp}leaderboard-snapshot:${slug}`);
+      for (const key of [...rest, ...pending, ...(counterOk ? plan.identifyLinkedKeys : [])]) await ops.delete(key);
+      // De novo: um acesso ao placar no meio do caminho regrava o snapshot.
+      for (const key of snapshots) await ops.delete(key);
     }
     for (const key of nicknameKeys) {
       const owner = await ops.get(key);
@@ -344,11 +366,28 @@ export async function runKvForm(ctx: RemoteCtx): Promise<StoreResult> {
   return summary(ctx, await deleteExisting(ctx, ops, keys), "chave(s)");
 }
 
+/** Sem ver o evento, quanto esperar desde o cancelamento antes de dar o KV por limpo. */
+const WEBHOOK_WAIT_MS = 10 * 60 * 1000;
+
+interface CancelReceipt {
+  since: string;
+  count: number;
+}
+
+function readCancelReceipt(path: string | undefined): CancelReceipt | null {
+  if (!path || !existsSync(path)) return null;
+  return JSON.parse(readFileSync(path, "utf8")) as CancelReceipt;
+}
+
 /**
  * Roda por último: o cancelamento no Kit dispara o webhook, que grava o e-mail
  * de novo. `since` é o início da execução.
  */
 export async function runKvKitEvents(ctx: RemoteCtx, kitVerified: boolean, since: string): Promise<StoreResult> {
+  // Gravado antes de tudo: a espera precisa sobreviver a uma falha e à próxima rodada.
+  const now = ctx.subject.kitCancelledNow.size;
+  const pending = now > 0 ? { since, count: now } : readCancelReceipt(ctx.cancelReceipt);
+  if (now > 0 && ctx.cancelReceipt) writeFileSync(ctx.cancelReceipt, JSON.stringify(pending), { mode: 0o600 });
   const ops = kvOps(ctx, "kit-events", "KIT_EVENTS");
   if (!ops) return unverified("CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN");
   if (ctx.subject.kitIds.size === 0) {
@@ -364,11 +403,12 @@ export async function runKvKitEvents(ctx: RemoteCtx, kitVerified: boolean, since
   };
   const keys = (await ops.list(KIT_EVENT_KEY_PREFIX)).filter((k) => ctx.subject.kitIds.has(parse(k).id));
   if (ctx.execute) for (const key of keys) await ops.delete(key);
-  const pending = [...ctx.subject.kitCancelledNow].filter(
-    (id) => !keys.some((k) => parse(k).id === id && parse(k).type === "unsubscribe" && parse(k).at >= since),
-  );
-  if (pending.length > 0) {
-    return { status: "nao_verificado", detail: "cancelado agora e o evento do webhook ainda não apareceu; rode de novo em alguns minutos" };
+  if (ctx.execute && pending) {
+    const seen = new Set(keys.map(parse).filter((e) => e.type === "unsubscribe" && e.at >= pending.since).map((e) => e.id));
+    if (seen.size < pending.count && Date.now() - Date.parse(pending.since) < WEBHOOK_WAIT_MS) {
+      return { status: "nao_verificado", detail: "cancelado há pouco e o evento do webhook ainda não apareceu; rode de novo em alguns minutos" };
+    }
+    if (ctx.cancelReceipt) rmSync(ctx.cancelReceipt, { force: true });
   }
   return summary(ctx, keys.length, "evento(s)");
 }
