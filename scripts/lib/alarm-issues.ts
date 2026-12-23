@@ -169,7 +169,7 @@ const ALARM_ACTION_LABEL_DESCRIPTION =
 
 /**
  * #14370 — label da issue de alarme aberta enquanto a credencial de envio de
- * e-mail (`data/.credentials.json`) falta na máquina que roda o alarme: o
+ * e-mail (`~/.config/diaria/.credentials.json`) falta na máquina que roda o alarme: o
  * e-mail não sai e a issue é o único canal (decisão do editor, briefing
  * 261128). Aplicada hoje pelos timers de Shorts do 300
  * (`scripts/lib/diaria/shorts-timer-email-preflight.ts`). Sem efeito em

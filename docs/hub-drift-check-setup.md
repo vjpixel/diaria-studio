@@ -46,7 +46,7 @@ Fingerprint do conjunto de hubs pendentes (`data/hub-drift-check/state.json`, me
 
 ## Setup (ação local one-time do editor — NÃO feito nesta unidade)
 
-Requer Linux/systemd + `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo, `npx tsx scripts/oauth-setup.ts` se ainda não tiver esse scope) — só necessário pra **enviar** o alarme quando há drift; a checagem HTTP em si é um `GET` público, sem credencial nenhuma. **Não** requer o junction `data/` para ler `HUB_META` (módulo do repo, local ao checkout) — só precisa dele para persistir `data/hub-drift-check/state.json` (idempotência). O antigo `.ps1` de setup do Windows foi removido no #5115 (cutover final).
+Requer Linux/systemd + `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo, `npx tsx scripts/oauth-setup.ts` se ainda não tiver esse scope) — só necessário pra **enviar** o alarme quando há drift; a checagem HTTP em si é um `GET` público, sem credencial nenhuma. **Não** requer o junction `data/` para ler `HUB_META` (módulo do repo, local ao checkout) — só precisa dele para persistir `data/hub-drift-check/state.json` (idempotência). O antigo `.ps1` de setup do Windows foi removido no #5115 (cutover final).
 
 ```bash
 npx tsx scripts/setup-systemd-timers.ts --task Diaria-Hub-Drift-Check

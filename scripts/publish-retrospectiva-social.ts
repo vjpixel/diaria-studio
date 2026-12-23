@@ -1529,7 +1529,7 @@ async function main(): Promise<void> {
 
   const workerUrl = resolveSocialWorkerUrl({ publishing: { social } }, { preferSlot: "instagram" });
   const workerToken = resolveSocialWorkerToken();
-  // #10458: credencial via helper único (env > data/.fb-credentials.json, este
+  // #10458: credencial via helper único (env > ~/.config/diaria/.fb-credentials.json, este
   // só pra `diaria`). A Retrospectiva publica em CADA página habilitada de
   // publishing.social.facebook.pages (decisão do editor, 19/10/2026 — igual
   // weekly e "É IA?"), com state e store por página. Página desligada é

@@ -10,7 +10,7 @@
  *
  * Pré-requisito (decisão do editor, #4546 comentário 03/ago): o scope
  * `webmasters` (leitura+escrita, sem sufixo `.readonly`) precisa estar no
- * `refresh_token` salvo em `data/.credentials.json` — já adicionado a
+ * `refresh_token` salvo em `~/.config/diaria/.credentials.json` — já adicionado a
  * `SCOPES` em `oauth-setup.ts` (#4565), mas **o token existente foi emitido
  * com o scope antigo e não ganha escrita sozinho**. Rodar
  * `npx tsx scripts/oauth-setup.ts` e reaprovar no browser é ação do editor,

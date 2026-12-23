@@ -5,7 +5,7 @@
  * #12578), para o que tem de nascer com o mesmo dono do resto da pasta:
  * a `{AAMMDD}/arquivo/` que o arquivamento de versões cria (#13610) e a
  * lixeira da `_superadas/` vazia que ele absorve. O OAuth do projeto
- * (`data/.credentials.json`, `scripts/google-auth.ts`) autentica como a
+ * (`~/.config/diaria/.credentials.json`, `scripts/google-auth.ts`) autentica como a
  * vjpixel, editora da pasta: com ele a `arquivo/` nascia com dono vjpixel e a
  * lixeira da `_superadas/` da diaria.editor voltava `403
  * insufficientFilePermissions` (decisão do editor de 19/11/2026: a

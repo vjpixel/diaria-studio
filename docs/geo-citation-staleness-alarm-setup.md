@@ -33,7 +33,7 @@ Um guard que só confirma "a task existe no agendador" cobre só o registro INIC
 
 ## Setup (ação local one-time do editor — NÃO feito nesta unidade)
 
-Requer Linux/systemd + junction `data/` (Google Drive) + `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo). **Não** requer nenhuma das API keys de provider GEO. Independente da task `Diaria-Geo-Citation-Monitor` já estar armada ou não — sem ela, este alarme só vai ler `history.jsonl` ausente e alarmar "nunca registrou nenhuma medição", que é exatamente o sinal correto nesse caso. O antigo `.ps1` do Windows foi removido no #5115 (cutover final).
+Requer Linux/systemd + junction `data/` (Google Drive) + `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo). **Não** requer nenhuma das API keys de provider GEO. Independente da task `Diaria-Geo-Citation-Monitor` já estar armada ou não — sem ela, este alarme só vai ler `history.jsonl` ausente e alarmar "nunca registrou nenhuma medição", que é exatamente o sinal correto nesse caso. O antigo `.ps1` do Windows foi removido no #5115 (cutover final).
 
 ```bash
 npx tsx scripts/setup-systemd-timers.ts --task Diaria-Geo-Citation-Staleness-Alarm

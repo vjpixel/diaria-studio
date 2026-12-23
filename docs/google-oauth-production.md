@@ -11,7 +11,7 @@
 
 ## Sintoma (#1973)
 
-O token OAuth do Google (`data/.credentials.json`) **expira a cada ~7 dias**, derrubando de uma vez:
+O token OAuth do Google (`~/.config/diaria/.credentials.json`) **expira a cada ~7 dias**, derrubando de uma vez:
 
 - `drive-sync.ts` (Stage 0/3/4) → `invalid_grant: Token has been expired or revoked`
 - `inbox-drain.ts` (Stage 1) → submissões do editor para o inbox editorial **perdidas**

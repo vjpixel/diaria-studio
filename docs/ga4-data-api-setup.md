@@ -23,7 +23,7 @@ Implementado nesta sessão, testável com mock, sem chamar a API real:
   (`analyticsdata.googleapis.com/v1beta`), reusando o MESMO padrão de auth já
   usado por `postmaster-v2-client.ts`/`seo-pull.ts` (`gFetch`/`getAccessToken`
   de `scripts/google-auth.ts`, refresh_token único em
-  `data/.credentials.json`) — não um mecanismo de auth novo (nada de service
+  `~/.config/diaria/.credentials.json`) — não um mecanismo de auth novo (nada de service
   account).
 - `scripts/ga4-sync.ts` — ingestão: puxa um relatório `overview` (sessions,
   pageviews, sessões engajadas, duração média por dia) e um `top-pages`

@@ -22,6 +22,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { gFetch } from "./google-auth.ts";
+import { GOOGLE_CREDENTIALS_FILE, resolveSecretFile } from "./lib/secret-files.ts";
 import { searchThreadIds } from "./fetch-newsletter-threads.ts";
 import {
   buildRepliesSearchQuery,
@@ -362,6 +363,11 @@ const defaultRequest: GmailRequest = async <T>(path: string): Promise<T> => {
   return (await res.json()) as T;
 };
 
+/** Aviso de caixa errada, com o caminho da credencial desta máquina (#16491). */
+export function wrongMailboxMessage(credentialsPath: string = resolveSecretFile(GOOGLE_CREDENTIALS_FILE)): string {
+  return `[capture-subscriber-replies] a credencial de ${credentialsPath} é de outra caixa que não a de inbox.editor_personal_email — nada capturado.`;
+}
+
 async function main(): Promise<void> {
   const { values } = parseArgs(process.argv.slice(2));
   if (!values.out) {
@@ -374,9 +380,7 @@ async function main(): Promise<void> {
   const expected = config.inbox?.editor_personal_email;
   const profile = await defaultRequest<{ emailAddress?: string }>("profile");
   if (expected && canonicalizeGmail(profile.emailAddress ?? "") !== canonicalizeGmail(expected)) {
-    console.error(
-      "[capture-subscriber-replies] a credencial de data/.credentials.json é de outra caixa que não a de inbox.editor_personal_email — nada capturado.",
-    );
+    console.error(wrongMailboxMessage());
     process.exit(EXIT_WRONG_MAILBOX);
   }
   const processed: Array<{ thread_id?: string; date?: string }> = [];

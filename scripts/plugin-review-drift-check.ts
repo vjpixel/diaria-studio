@@ -40,7 +40,7 @@
  * do review automatizado") — este check não deveria alarmar sobre uma
  * ausência que já tem fallback tratado.
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` — só necessário
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` — só necessário
  * quando há drift pra de fato enviar o e-mail; a leitura do arquivo em si
  * não precisa de credencial nenhuma (leitura local de disco).
  *

@@ -42,10 +42,21 @@ do calendário (mesmas condições do B, controle concorrente).
 
 ## Publicar no epic #8412
 
+São duas chamadas separadas, com o caminho do arquivo escrito por extenso (sem
+variável nem `$(...)`): o guard de segredos lê o arquivo antes de o comando rodar e
+recusa o que ainda não existe (#16378). Nome único (#12746): troque `261002` pela
+data do dia nas duas.
+
+1. Gravar o relatório:
+
 ```
-F=/tmp/jev-ab-8412-$(date +%s).md   # nome único (#12746)
-npx tsx scripts/jev-ab-report.ts --editions <lista> > "$F"
-gh issue comment 8412 --body-file "$F"
+npx tsx scripts/jev-ab-report.ts --editions <lista> > /tmp/jev-ab-8412-261002.md
+```
+
+2. Publicar:
+
+```
+gh issue comment 8412 --body-file /tmp/jev-ab-8412-261002.md
 ```
 
 Depois comentar em #8421 com o link e, cumprido o critério (uma edição inteira B + >=5/braço),

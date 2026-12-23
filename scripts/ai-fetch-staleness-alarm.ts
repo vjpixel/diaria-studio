@@ -23,7 +23,7 @@
  *   npx tsx scripts/ai-fetch-staleness-alarm.ts --dry-run      # avalia + imprime, NÃO envia nem persiste
  *   npx tsx scripts/ai-fetch-staleness-alarm.ts --to email@x   # override do destinatário
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` pra ENVIAR o
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` pra ENVIAR o
  * alarme — a checagem em si não precisa de credencial nenhuma. Requer o
  * junction `data/` (Google Drive) pra ler o histórico e persistir o state.
  *

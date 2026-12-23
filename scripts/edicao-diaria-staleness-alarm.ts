@@ -31,7 +31,7 @@
  *   npx tsx scripts/edicao-diaria-staleness-alarm.ts --dry-run      # avalia + imprime, NÃO envia nem persiste
  *   npx tsx scripts/edicao-diaria-staleness-alarm.ts --to email@x   # override do destinatário
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` — só necessário pra
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` — só necessário pra
  * ENVIAR o alarme.
  *
  * Estado: `data/.edicao-diaria-staleness-alarm-issues.json` (tracking de

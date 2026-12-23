@@ -34,7 +34,7 @@
  * Cursor: data/inbox-cursor.json  — { last_drain_iso: "2026-04-17T14:22:00Z" | null,
  *   failed_threads?: [{ id, since, attempts }] }  (#10030: threads que falharam e
  *   são re-buscadas por ID no próximo drain, até MAX_FAILED_THREAD_ATTEMPTS)
- * Credenciais: data/.credentials.json (gerado por scripts/oauth-setup.ts)
+ * Credenciais: ~/.config/diaria/.credentials.json (gerado por scripts/oauth-setup.ts)
  */
 
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";

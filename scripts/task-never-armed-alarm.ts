@@ -34,7 +34,7 @@
  *   npx tsx scripts/task-never-armed-alarm.ts --dry-run      # avalia + imprime, NÃO envia nem persiste
  *   npx tsx scripts/task-never-armed-alarm.ts --to email@x   # override do destinatário
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` — só necessário pra
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` — só necessário pra
  * ENVIAR o alarme (mesmo requisito dos outros alarmes locais deste repo).
  *
  * Estado: `data/.task-never-armed-alarm-issues.json` (tracking de issue por

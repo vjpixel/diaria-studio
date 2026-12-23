@@ -46,7 +46,7 @@ O guard de idempotência por data (`lastCheckedSnapshotDate === currentDate`) s�
 
 ## Setup (ação local one-time do editor — NÃO feito nesta unidade)
 
-Requer Linux/systemd + `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) pra ENVIAR o alarme — a leitura/detecção em si não precisa de credencial nenhuma, só do junction `data/` (Google Drive) pra ler `data/beehiiv-backup/` e persistir `data/acquisition-health/state.json`.
+Requer Linux/systemd + `~/.config/diaria/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) pra ENVIAR o alarme — a leitura/detecção em si não precisa de credencial nenhuma, só do junction `data/` (Google Drive) pra ler `data/beehiiv-backup/` e persistir `data/acquisition-health/state.json`.
 
 **NÃO armar via este worktree isolado** — o gerador de unit (`setup-systemd-timers.ts`) resolve `WorkingDirectory=`/`ExecStart=` a partir do path do script no momento em que roda; rodar de dentro de um worktree de PR geraria um unit apontando pro worktree, apagado no cleanup pós-merge. Rodar da checkout compartilhada DEPOIS do merge:
 

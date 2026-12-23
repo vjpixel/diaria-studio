@@ -81,7 +81,7 @@ limpar e reaparecer depois.
 
 `local` — precisa do junction `data/` (Google Drive) + credencial do Kit (`resolveKitConfig`) +
 `APOIA_SE_API_KEY`/`APOIA_SE_API_SECRET`/`APOIA_SE_CAMPAIGN` +
-`data/.credentials.json` com o scope `gmail.send`.
+`~/.config/diaria/.credentials.json` com o scope `gmail.send`.
 
 ```bash
 npx tsx scripts/setup-systemd-timers.ts --task Diaria-Apoios-Diff-Alarm

@@ -36,7 +36,7 @@
  * disciplina do `ps` propagando em `claude-session-version-drift-alarm.ts`,
  * achado de review #6953).
  *
- * Env: precisa de `data/.credentials.json` com o scope `gmail.send` só
+ * Env: precisa de `~/.config/diaria/.credentials.json` com o scope `gmail.send` só
  * quando há achado pra de fato enviar o e-mail. Persistir o cursor de
  * `driftSince`/idempotência precisa do junction `data/`.
  *

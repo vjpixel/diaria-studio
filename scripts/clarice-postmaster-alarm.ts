@@ -26,7 +26,7 @@
  *   npx tsx scripts/clarice-postmaster-alarm.ts --to email@x   # override do destinatário
  *   npx tsx scripts/clarice-postmaster-alarm.ts --dashboard-url URL
  *
- * Env: `data/.credentials.json` com o scope `gmail.send` — só necessário pra
+ * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` — só necessário pra
  * ENVIAR o alarme; a leitura do dashboard não precisa de credencial nenhuma.
  *
  * Estado (idempotência): `data/clarice-subscribers/postmaster-alarm-state.json` —
