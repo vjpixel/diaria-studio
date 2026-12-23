@@ -311,7 +311,10 @@ describe("semanal de frio sem a pergunta de frequência (#16510)", () => {
   it("link fora dos marcadores em dry-run não abre alarme", async () => {
     const solto = { ...NEW, content: '<a href="https://diar.ia.br/frequencia/os-dois?ed=261102">x</a>' };
     const t = kit({ own: null, mainContent: solto });
-    t.d.raiseAlarm = () => assert.fail("dry-run não abre alarme");
+    // Contador: um `assert.fail` aqui dentro seria engolido pelo try/catch do alarme.
+    let alarmes = 0;
+    t.d.raiseAlarm = () => void alarmes++;
     assert.equal((await publishKitSemanalFrio(MONDAY_DIR, cfgFrioOn, { push: false }, t.d)).code, 1);
+    assert.equal(alarmes, 0);
   });
 });

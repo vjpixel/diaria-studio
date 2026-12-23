@@ -11,7 +11,8 @@
  * Divergências: nenhum broadcast com a pergunta, `sent` vazio e filtro por link
  * que devolve ZERO pessoas num link com clique são erro. O último tem uma causa
  * legítima (o único votante da opção foi apagado do Kit): `--seguir-sem-votante`
- * apura o resto e avisa. Contagem diferente sem zerar vira aviso pelo mesmo
+ * apura o resto e avisa, só num link com 1 ou 2 cliques e com outro link do
+ * mesmo broadcast respondendo. Contagem diferente sem zerar vira aviso pelo mesmo
  * motivo: quem foi apagado sai do filtro e continua no número agregado.
  * Aberturas vazias e edição da janela já passada sem broadcast também avisam.
  *
@@ -60,6 +61,7 @@ import { apurarFrequencia, formatarResultado, type BroadcastVotos } from "./lib/
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const KIT_MIN_INTERVAL_MS = 600;
+const MAX_CLIQUES_APAGADOS = 2;
 
 export interface ResultadoDeps {
   /** Broadcasts enviados, todas as páginas. */
@@ -105,6 +107,7 @@ export async function coletarVotos(
     const edition = m[1];
     const votes: BroadcastVotos["votes"] = {};
     let comClique = 0;
+    const vazios: { msg: string; cliques: number }[] = [];
     for (const link of await deps.getLinkClicks(b.id)) {
       if (!link.url.includes("/frequencia/") || link.unique_clicks <= 0) continue;
       const parsed = parseFrequenciaUrl(link.url);
@@ -116,10 +119,7 @@ export async function coletarVotos(
       const emails = emailsDe(await deps.clickers(b.id, link.url), `broadcast ${b.id}, cliques em ${parsed.slug}`);
       if (emails.length === 0) {
         const msg = `broadcast ${b.id}, ${parsed.slug}: o Kit conta ${link.unique_clicks} clique(s) e o filtro por link não devolveu ninguém.`;
-        if (!opts.seguirSemVotante) {
-          throw new Error(`${msg} Se quem votou foi apagado do Kit, rode de novo com --seguir-sem-votante.`);
-        }
-        avisos.push(`${msg} Esses votos ficaram de fora (--seguir-sem-votante).`);
+        vazios.push({ msg, cliques: link.unique_clicks });
         continue;
       }
       if (emails.length !== link.unique_clicks) {
@@ -129,6 +129,17 @@ export async function coletarVotos(
       }
       // O mesmo link pode aparecer mais de uma vez na lista (variantes de URL).
       votes[parsed.slug] = [...(votes[parsed.slug] ?? []), ...emails];
+    }
+    // Vazio só é "votante apagado" com 1 ou 2 cliques e outro link respondendo;
+    // fora disso é o filtro que falhou.
+    for (const { msg, cliques } of vazios) {
+      if (cliques > MAX_CLIQUES_APAGADOS || vazios.length === comClique) {
+        throw new Error(`${msg} Não parece votante apagado (muitos cliques, ou todos os links vazios): conferir o filtro do Kit.`);
+      }
+      if (!opts.seguirSemVotante) {
+        throw new Error(`${msg} Se quem votou foi apagado do Kit, rode de novo com --seguir-sem-votante.`);
+      }
+      avisos.push(`${msg} Esses votos ficaram de fora (--seguir-sem-votante).`);
     }
     if (comClique === 0) avisos.push(`broadcast ${b.id} (${edition}): o Kit não lista clique em nenhum link da pergunta.`);
     const sent = emailsDe(await deps.audience(b.id, "sent"), `broadcast ${b.id}, enviados`);

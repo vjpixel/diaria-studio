@@ -174,11 +174,24 @@ test("coleta: aberturas vazias viram aviso", async () => {
 });
 
 test("coleta: único votante apagado do Kit só segue com --seguir-sem-votante, sem o voto", async () => {
-  const deps = fakeDeps({ clickers: async () => drain() });
-  await assert.rejects(coletarVotos("261224", deps), /--seguir-sem-votante/);
-  const got = await coletarVotos("261224", deps, { seguirSemVotante: true });
-  assert.deepEqual(got.broadcasts.map((x) => x.votes), [{}]);
-  assert.match(got.avisos.join("\n"), /ficaram de fora/);
+  const doisLinks = (cliquesVazio: number) =>
+    fakeDeps({
+      getLinkClicks: async () =>
+        [
+          { url: link, unique_clicks: cliquesVazio },
+          { url: frequenciaUrl("os-dois", "261224"), unique_clicks: 1 },
+        ] as never,
+      clickers: async (_id, url) => (url === link ? drain() : drain("2@x.com")),
+    });
+  await assert.rejects(coletarVotos("261224", doisLinks(1)), /--seguir-sem-votante/);
+  for (const n of [1, 2]) {
+    const got = await coletarVotos("261224", doisLinks(n), { seguirSemVotante: true });
+    assert.deepEqual(got.broadcasts.map((x) => x.votes), [{ "os-dois": ["2@x.com"] }]);
+    assert.match(got.avisos.join("\n"), /ficaram de fora/);
+  }
+  const seguir = { seguirSemVotante: true };
+  await assert.rejects(coletarVotos("261224", doisLinks(3), seguir), /Não parece votante apagado/);
+  await assert.rejects(coletarVotos("261224", fakeDeps({ clickers: async () => drain() }), seguir), /todos os links vazios/);
 });
 
 test("coleta: voto de endereço de teste é avisado e continua na conta; leitura falha vira aviso", async () => {

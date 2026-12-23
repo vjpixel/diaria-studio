@@ -647,6 +647,16 @@ describe("buildReviewPreviewHtml (#3559)", () => {
     assert.equal(preview.ok, true);
     assert.match(preview.html, /\{\{IMG:04-d2-2x1\.jpg\}\}/);
   });
+
+  it("#16537: a pergunta de frequência aparece só nas edições da janela", () => {
+    for (const [edition, leva] of [["261231", true], ["260716", false]] as const) {
+      const dir = edition === "260716" ? editionDir : makeEdition(root, edition);
+      writeFileSync(resolve(dir, "02-reviewed.md"), TWO_DESTAQUES_MD, "utf8");
+      const preview = buildReviewPreviewHtml(dir);
+      assert.equal(preview.ok, true);
+      assert.equal(preview.html.includes(`/frequencia/os-dois?ed=${edition}`), leva, edition);
+    }
+  });
 });
 
 describe("buildSocialPreviewHtml (#3663)", () => {
