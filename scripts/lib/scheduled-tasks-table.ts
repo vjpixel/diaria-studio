@@ -2293,6 +2293,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       { key: "ingest-brevo", script: "scripts/diaria-subscribers-ingest-brevo.ts" },
       // #16533: tira das listas de público da Meta quem cancelou. Depois dos ingests,
       // por último e sem bestEffort; desligado em meta_ads.remocao_cancelados sai 0.
+      // Cada público recebe no máximo um envio a cada 7 dias (o próprio script controla).
       { key: "meta-publicos", script: "scripts/meta-publicos-remove-cancelados.ts", args: ["--write"] },
     ],
     logPath: "diaria-subscribers/.kit-roster-ingest.log",
