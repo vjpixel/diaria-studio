@@ -474,7 +474,10 @@ describe("comando de exclusão", () => {
     // Fica em data/, não na pasta temporária: sobrevive a um reinício.
     const receipt = join(dir, "lgpd", readdirSync(join(dir, "lgpd")).find((f) => f.startsWith("diaria-lgpd-kitcancel-"))!);
     const saved = readFileSync(receipt, "utf8");
-    assert.ok(!saved.includes("@") && !saved.includes("77"), saved);
+    // Só horário e contagem. Procurar "77" no texto cru falhava quando os milissegundos o continham.
+    const fields = JSON.parse(saved) as Record<string, unknown>;
+    assert.deepEqual(Object.keys(fields).sort(), ["count", "since"], saved);
+    for (const v of Object.values(fields)) assert.ok(![77, "77", EMAIL].includes(v as string | number), saved);
     writeFileSync(receipt, JSON.stringify({ since: new Date(Date.now() - 3600_000).toISOString(), count: 1 }));
     assert.equal((await run(dir, sim, ["--execute"])).code, 0);
     assert.ok(!existsSync(receipt));
