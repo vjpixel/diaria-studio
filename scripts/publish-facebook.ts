@@ -437,6 +437,28 @@ async function deleteFacebookPost(
   }
 }
 
+/** Formulário do `POST /{page-id}/photos` do post agendado (#505, #16507). */
+export function buildFacebookPhotoForm(input: {
+  imageBuffer: Buffer;
+  caption: string;
+  pageToken: string;
+  scheduledAt: string | null;
+}): FormData {
+  const formData = new FormData();
+  const blob = new Blob([new Uint8Array(input.imageBuffer)], { type: "image/jpeg" });
+  formData.append("source", blob, "post.jpg");
+  formData.append("caption", input.caption);
+  formData.append("access_token", input.pageToken);
+
+  // Always unpublished — prevents immediate live publication when called without scheduledAt.
+  // Timing validation (min 10 min ahead) is the caller's responsibility via validateScheduledTime().
+  formData.append("published", "false");
+  if (input.scheduledAt) {
+    formData.append("scheduled_publish_time", String(isoToUnix(input.scheduledAt)));
+  }
+  return formData;
+}
+
 async function publishPhoto(
   pageId: string,
   pageToken: string,
@@ -447,20 +469,7 @@ async function publishPhoto(
 ): Promise<{ id: string; post_id?: string }> {
   const url = `https://graph.facebook.com/${apiVersion}/${pageId}/photos`;
 
-  const formData = new FormData();
-  const imageBuffer = readFileSync(imagePath);
-  const blob = new Blob([imageBuffer], { type: "image/jpeg" });
-  formData.append("source", blob, "post.jpg");
-  formData.append("caption", caption);
-  formData.append("access_token", pageToken);
-
-  // Always unpublished — prevents immediate live publication when called without scheduledAt.
-  // Timing validation (min 10 min ahead) is the caller's responsibility via validateScheduledTime().
-  formData.append("published", "false");
-  if (scheduledAt) {
-    const unixTs = isoToUnix(scheduledAt);
-    formData.append("scheduled_publish_time", String(unixTs));
-  }
+  const formData = buildFacebookPhotoForm({ imageBuffer: readFileSync(imagePath), caption, pageToken, scheduledAt });
 
   // #14131: erro classificado — 5xx/timeout/resposta ilegível é ambíguo (o
   // post pode ter sido criado) e o caller consulta a página antes de repetir.

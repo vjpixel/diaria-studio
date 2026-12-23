@@ -27,6 +27,15 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WRANGLER_TOML_PATH = resolve(ROOT, "workers", "reativar", "wrangler.toml");
 
+/** Nomes dos blocos `[env.*]` que fixam `SUBSCRIBE_BACKEND` diferente de `kit`. */
+function envBlocksOverridingBackend(toml: string): string[] {
+  // #16507: um bloco vai até o próximo cabeçalho OU o fim do arquivo.
+  return toml
+    .split(/^(?=\[)/m)
+    .filter((block) => block.startsWith("[env.") && /^SUBSCRIBE_BACKEND\s*=\s*"(?!kit")/m.test(block))
+    .map((block) => block.slice(1, block.indexOf("]")));
+}
+
 describe("workers/reativar/wrangler.toml — SUBSCRIBE_BACKEND fixo em kit (#7894)", () => {
   it("declara SUBSCRIBE_BACKEND = \"kit\" no [vars] de produção", () => {
     const toml = readFileSync(WRANGLER_TOML_PATH, "utf8");
@@ -47,15 +56,15 @@ describe("workers/reativar/wrangler.toml — SUBSCRIBE_BACKEND fixo em kit (#789
     // valor), esse ambiente reativaria o caminho legado sem-DOI em produção
     // real caso seja promovido por engano.
     const toml = readFileSync(WRANGLER_TOML_PATH, "utf8");
-    const envBlocks = [...toml.matchAll(/^\[env\.([^\]]+)\]([\s\S]*?)(?=^\[|\z)/gm)];
-    for (const [, envName, body] of envBlocks) {
-      const overridesBackend = /^SUBSCRIBE_BACKEND\s*=\s*"(?!kit")/m.test(body);
-      assert.equal(
-        overridesBackend,
-        false,
-        `[env.${envName}] sobrescreve SUBSCRIBE_BACKEND pra um valor diferente de "kit" — reabre o caminho ` +
-          `Beehiiv legado sem-DOI nesse ambiente (#7894)`,
-      );
-    }
+    assert.deepEqual(
+      envBlocksOverridingBackend(toml),
+      [],
+      `[env.*] sobrescreve SUBSCRIBE_BACKEND pra um valor diferente de "kit" — reabre o caminho Beehiiv legado sem-DOI (#7894)`,
+    );
+  });
+
+  it("caso ruim conhecido: o último bloco do arquivo também é lido (#16507)", () => {
+    const bad = '[vars]\nSUBSCRIBE_BACKEND = "kit"\n\n[env.staging.vars]\nSUBSCRIBE_BACKEND = "beehiiv"\n';
+    assert.deepEqual(envBlocksOverridingBackend(bad), ["env.staging.vars"]);
   });
 });
