@@ -449,7 +449,9 @@ export async function main(argv: string[] = process.argv.slice(2)) {
     const removed = unblockOrphanedSentOrQueuedEmails(segDir, cycle, orphans);
     // #9761: marca as ondas nunca importadas como LIBERADAS — import-waves e
     // schedule-group passam a recusá-las (retomar = envio duplo).
-    for (const group of neverImported.groups) {
+    // #16428: sem e-mail liberado (ex.: um -lists.json ilegível zerou a liberação) a
+    // onda não pode ser marcada como liberada, ou os contatos somem do relatório.
+    for (const group of neverImported.emails.length > 0 ? neverImported.groups : []) {
       if (isWaveReleased(segDir, group)) continue;
       writeWaveReleasedMarker(segDir, {
         group,

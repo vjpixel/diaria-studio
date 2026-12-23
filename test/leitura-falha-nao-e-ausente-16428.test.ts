@@ -170,6 +170,26 @@ describe("#16428 clarice-unblock: arquivo ilegível não libera nada", () => {
     assert.deepEqual(readGroupCsvEmails(segDir, "nao-existe"), []);
   });
 
+  it("-lists.json ilegível não marca a onda como liberada", async () => {
+    const base = tmp();
+    const { clariceSegmentsDir } = await import("../scripts/lib/clarice-paths.ts");
+    const segDir = clariceSegmentsDir("2609-10", base);
+    mkdirSync(segDir, { recursive: true });
+    const old = new Date(Date.now() - 30 * 24 * 3600_000);
+    const file = (name: string, content: string) => {
+      writeFileSync(join(segDir, name), content);
+      utimesSync(join(segDir, name), old, old);
+    };
+    file("sent-or-queued.json", JSON.stringify({ cycle: "2609-10", emails: ["presa@example.com", "solta@example.com"] }));
+    file("d1-seg05-manifest.json", '[{"file":"d1-seg05-A.csv"}]');
+    file("d1-seg05-A.csv", "email\npresa@example.com\n");
+    file("d2-ter06-manifest.json", "[]");
+    file("d2-ter06-lists.json", "{corrompido");
+
+    await unblock(["--cycle", "2609-10", "--base-dir", base, "--lock-root-dir", base, "--apply"]);
+    assert.equal(existsSync(join(segDir, "d1-seg05-released.json")), false);
+  });
+
   it("manifest corrompido de onda importada não libera os contatos dela", () => {
     const dir = tmp();
     writeFileSync(join(dir, "d1-seg05-manifest.json"), "[]");
