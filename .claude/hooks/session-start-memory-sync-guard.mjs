@@ -50,9 +50,10 @@
 // TRI-ESTADO (regra inegociável do dispatch — ver scripts/lib/memory-sync-guard.ts)
 // ─────────────────────────────────────────────────────────────────────────
 //
-//   - "ok": diretório existe, tem `.git` E `_index.json` -> silencioso.
+//   - "ok": diretório existe, tem `.git` E `_index.json` -> só avisa se houver
+//     pendência local ou sync parado (#16525).
 //   - "not-connected": diretório existe mas falta `.git` e/ou
-//     `_index.json` -> ÚNICO status que emite aviso (additionalContext).
+//     `_index.json` -> avisa (additionalContext).
 //   - "cannot-verify": diretório ausente (sessão cloud/CI/worktree efêmero
 //     — o caso comum) ou ilegível -> silencioso de propósito (ver
 //     docstring de `scripts/lib/memory-sync-guard.ts`: alarmar em toda
@@ -73,15 +74,17 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Espelham as constantes de scripts/lib/memory-sync-guard.ts.
-const STALE_COMMIT_DAYS = 7;
+const STALE_SYNC_DAYS = 3;
 const AUTOSTART_DEBOUNCE_MS = 60 * 60 * 1000;
 
 function memoryGit(memoryDir, args) {
+  const env = { ...process.env };
+  delete env.GIT_INDEX_FILE; // herdado, faria o status ler o índice de outro repo
   try {
     return execFileSync(
       "git",
       ["--no-optional-locks", `--git-dir=${join(memoryDir, ".git")}`, `--work-tree=${memoryDir}`, ...args],
-      { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
+      { env, encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
     );
   } catch {
     return null;
@@ -89,24 +92,28 @@ function memoryGit(memoryDir, args) {
 }
 
 // Espelha probeMemoryPending().
-function probeMemoryPending(git, nowMs) {
-  const count = (s) => (s ?? "").split("\n").filter((l) => l.trim()).length;
-  const dirty = count(git(["status", "--porcelain"]));
+function probeMemoryPending(git) {
+  const status = git(["status", "--porcelain"]);
+  const dirty = status === null ? null : status.split("\n").filter((l) => l.trim()).length;
   const branch = git(["symbolic-ref", "--short", "-q", "HEAD"])?.trim();
-  const unpushed = branch ? Number(git(["rev-list", "--count", `refs/remotes/origin/${branch}..HEAD`]) ?? 0) || 0 : 0;
-  const at = Number(git(["log", "-1", "--format=%ct"]) ?? NaN);
-  const lastCommitAgeDays = Number.isFinite(at) && at > 0 ? Math.floor((nowMs - at * 1000) / 86_400_000) : null;
-  return { dirty, unpushed, lastCommitAgeDays };
+  const count = branch ? git(["rev-list", "--count", `refs/remotes/origin/${branch}..HEAD`]) : null;
+  const unpushed = count === null || !Number.isFinite(Number(count)) ? null : Number(count);
+  return { dirty, unpushed };
 }
 
 // Espelha buildMemoryPendingWarning().
-function buildPendingWarning(pending, failedStep, memoryDir) {
+function buildPendingWarning(pending, sync, memoryDir, nowMs) {
   const parts = [];
-  if (failedStep) parts.push(`a última sincronização falhou em ${failedStep}`);
-  if (pending.dirty > 0) parts.push(`${pending.dirty} arquivo(s) sem commit`);
-  if (pending.unpushed > 0) parts.push(`${pending.unpushed} commit(s) sem push`);
-  if (pending.lastCommitAgeDays !== null && pending.lastCommitAgeDays > STALE_COMMIT_DAYS) {
-    parts.push(`último commit há ${pending.lastCommitAgeDays} dias`);
+  if (sync.failedStep) parts.push(`a última sincronização falhou em ${sync.failedStep}`);
+  if (pending.dirty === null || pending.unpushed === null) {
+    parts.push("não deu para conferir se há pendência local (o git falhou)");
+  }
+  if (pending.dirty) parts.push(`${pending.dirty} arquivo(s) sem commit`);
+  if (pending.unpushed) parts.push(`${pending.unpushed} commit(s) sem push`);
+  const lastOk = sync.lastOkAt ? Date.parse(sync.lastOkAt) : NaN;
+  if (Number.isNaN(lastOk)) parts.push("nenhuma sincronização bem-sucedida registrada");
+  else if (nowMs - lastOk > STALE_SYNC_DAYS * 86_400_000) {
+    parts.push(`última sincronização bem-sucedida há ${Math.floor((nowMs - lastOk) / 86_400_000)} dias`);
   }
   if (parts.length === 0) return null;
   return (
@@ -217,8 +224,9 @@ function run(rawStdin) {
   let warning = buildWarning(result, memoryDir);
   if (result.status === "ok") {
     const status = readSyncStatus(memoryDir);
-    const pending = probeMemoryPending((args) => memoryGit(memoryDir, args), Date.now());
-    warning = buildPendingWarning(pending, status && !status.ok ? status.step : null, memoryDir);
+    const pending = probeMemoryPending((args) => memoryGit(memoryDir, args));
+    const sync = { failedStep: status && !status.ok ? status.step : null, lastOkAt: status?.lastOkAt ?? null };
+    warning = buildPendingWarning(pending, sync, memoryDir, Date.now());
     const start = shouldAutostartMemorySync({
       connected: true,
       hasSyncTask: existsSync(join(homedir(), ".config", "systemd", "user", "diaria-backlog-reconcile.timer")),

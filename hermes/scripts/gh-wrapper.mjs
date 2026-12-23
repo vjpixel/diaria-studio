@@ -10,8 +10,8 @@
 //      Claude Code só vê o TEXTO do comando antes da expansão do shell; este
 //      wrapper recebe o argv já expandido, então o valor real chega aqui.
 //   2. Agente Hermes (GLM) fora do Claude Code — hooks do harness não se
-//      aplicam a esse processo; um wrapper no PATH intercepta QUALQUER
-//      processo que rode `gh`, seja Hermes, cron ou script solto.
+//      aplicam a esse processo; o wrapper no PATH das units do Hermes
+//      intercepta o `gh` que elas rodarem.
 //
 // A lógica de decisão (o quê é "publica texto", quais argumentos carregam o
 // texto final, se algum tem formato de segredo) é toda em
@@ -22,12 +22,12 @@
 // sem alterar nada.
 
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { constants as osConstants } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isatty } from "node:tty";
 import { fileURLToPath } from "node:url";
-import { evaluateGhInvocation, readsImplicitStdin, requiresStdin } from "./lib/gh-wrapper-core.mjs";
+import { evaluateGhInvocation, readsImplicitStdin, requiresStdin, rewriteStdinPaths } from "./lib/gh-wrapper-core.mjs";
 import { loadEnvSecrets } from "../../.claude/hooks/lib/env-secrets.mjs";
 
 /**
@@ -79,7 +79,7 @@ function readStdin() {
 }
 
 function main() {
-  const argv = process.argv.slice(2);
+  const argv = rewriteStdinPaths(process.argv.slice(2));
   let selfRealPath;
   try {
     selfRealPath = realpathSync(fileURLToPath(import.meta.url));
@@ -103,7 +103,11 @@ function main() {
   const unreadableEnv = [];
   const envSecrets = loadEnvSecrets(undefined, { onUnreadable: (f) => unreadableEnv.push(f) });
   const result = evaluateGhInvocation(argv, {
-    readFileSync: (p) => readFileSync(p, "utf8"),
+    // Ler um pipe (`<(cmd)`) o consumiria e o `gh` receberia vazio: recusar.
+    readFileSync: (p) => {
+      if (!statSync(p).isFile()) throw new Error("não é arquivo regular");
+      return readFileSync(p, "utf8");
+    },
     stdinText: needsStdin ? stdinBuffer?.toString("utf8") : "",
     envSecrets,
     unreadableEnv,
@@ -112,7 +116,8 @@ function main() {
   if (result.blocked && result.unreadable) {
     process.stderr.write(
       `gh-wrapper: bloqueado (#16378) — não consegui ler ${result.unreadable.join(", ")}, então o texto ` +
-        `não foi checado contra segredo. Confira o caminho e a permissão e rode de novo.\n`,
+        `não foi checado contra segredo. Confira o caminho e a permissão e rode de novo. Caminho que não é ` +
+        `arquivo regular (ex.: \`<(cmd)\`) não é aceito: mande por stdin (\`-\`) ou grave num arquivo.\n`,
     );
     process.exit(1);
   }

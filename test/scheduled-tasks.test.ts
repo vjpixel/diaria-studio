@@ -1434,8 +1434,8 @@ describe("#6198 — Diaria-Backlog-Reconcile registrada, diária, systemd-only",
       t!.steps.map((s) => s.script),
       ["scripts/backlog-reconcile.ts", "scripts/memory-sync.ts"],
     );
-    // #16525: o sync da memória roda depois e não muda o resultado da task.
-    assert.equal(t!.steps[1].bestEffort, true);
+    // #16525: falha sem alarme registrado tem de aparecer no resultado da task.
+    assert.ok(!t!.steps[1].bestEffort);
     assert.deepEqual(t!.schedule, { kind: "daily", hour: 10, minute: 10 });
   });
 

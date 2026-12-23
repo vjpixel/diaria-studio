@@ -1,10 +1,11 @@
 /** Regressão #16513: formas que passavam pelo wrapper do `gh` sem checagem. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   closeSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -24,6 +25,7 @@ import {
   isPublishingInvocation,
   readsImplicitStdin,
   requiresStdin,
+  rewriteStdinPaths,
 } from "../hermes/scripts/lib/gh-wrapper-core.mjs";
 import { findRealGh } from "../hermes/scripts/gh-wrapper.mjs";
 import {
@@ -57,6 +59,32 @@ describe("#16513: `new` é `create`", () => {
   it("flag global antes de `new` não esconde o comando", () => {
     assert.equal(evaluateGhInvocation(["--repo", "o/r", "issue", "new", "--body", KEY]).blocked, true);
     assert.equal(evaluateGhInvocation(["pr", "-R", "o/r", "new", "-b", KEY]).blocked, true);
+  });
+});
+
+describe("#16513: repasse de envSecrets", () => {
+  it("valor do .env no corpo recusa, citando só o nome", () => {
+    const value = "valor-ficticio-" + "0123456789";
+    const r = evaluateGhInvocation(["pr", "comment", "1", "--body", `x ${value}`], {
+      envSecrets: [{ name: "FICTICIO", value }],
+    });
+    assert.deepEqual([r.blocked, r.secrets], [true, [".env:FICTICIO"]]);
+  });
+});
+
+describe("#16513: caminhos de stdin e pipes", () => {
+  it("/dev/stdin vira `-` no argv repassado, sem tocar texto literal", () => {
+    const cases: [string[], string[]][] = [
+      [["pr", "comment", "1", "--body-file", "/dev/stdin"], ["pr", "comment", "1", "--body-file", "-"]],
+      [["pr", "comment", "1", "--body-file=/dev/fd/0"], ["pr", "comment", "1", "--body-file=-"]],
+      [["pr", "comment", "1", "-F/dev/stdin"], ["pr", "comment", "1", "-F-"]],
+      [["api", "x", "-F", "body=@/dev/stdin"], ["api", "x", "-F", "body=@-"]],
+      [["api", "x", "--field=body=@/dev/stdin"], ["api", "x", "--field=body=@-"]],
+      [["api", "x", "-f", "body=@/dev/stdin"], ["api", "x", "-f", "body=@/dev/stdin"]],
+      [["gist", "create", "/dev/stdin"], ["gist", "create", "-"]],
+      [["pr", "comment", "1", "--body", "/dev/stdin"], ["pr", "comment", "1", "--body", "/dev/stdin"]],
+    ];
+    for (const [input, expected] of cases) assert.deepEqual(rewriteStdinPaths(input), expected, input.join(" "));
   });
 });
 
@@ -113,7 +141,13 @@ describe("#16513: .env e stdin ilegíveis", () => {
 
 describe("#16513: com o wrapper instalado, o gh se comporta igual", { skip: SKIP_WIN32 }, () => {
   /** Instala o wrapper por symlink num PATH temporário com um `gh` falso atrás. */
-  function installed(run: (gh: (argv: string[], input?: Buffer) => ReturnType<typeof spawnSync>) => void) {
+  const env = (dir: string, extra: NodeJS.ProcessEnv = {}) =>
+    withoutGhCredentials({
+      ...process.env,
+      PATH: [join(dir, "wrap"), join(dir, "real"), dirname(process.execPath), "/bin"].join(":"),
+      ...extra,
+    });
+  function installed(run: (gh: (argv: string[], input?: Buffer) => ReturnType<typeof spawnSync>, dir: string) => void) {
     const dir = mkdtempSync(join(tmpdir(), "gh-16513-pass-"));
     try {
       for (const d of ["wrap", "real"]) mkdirSync(join(dir, d));
@@ -123,13 +157,14 @@ describe("#16513: com o wrapper instalado, o gh se comporta igual", { skip: SKIP
         join(dir, "real"),
         `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a" >&2; done\ncat\nexit "\${FAKE_EXIT:-0}"\n`,
       );
-      const PATH = [join(dir, "wrap"), join(dir, "real"), dirname(process.execPath), "/bin"].join(":");
-      run((argv, input) =>
-        spawnSync(join(dir, "wrap", "gh"), argv, {
-          env: withoutGhCredentials({ ...process.env, PATH, FAKE_EXIT: argv.includes("run") ? "7" : "0" }),
-          input: input ?? Buffer.alloc(0),
-          timeout: 20_000,
-        }),
+      run(
+        (argv, input) =>
+          spawnSync(join(dir, "wrap", "gh"), argv, {
+            env: env(dir, { FAKE_EXIT: argv.includes("run") ? "7" : "0" }),
+            input: input ?? Buffer.alloc(0),
+            timeout: 20_000,
+          }),
+        dir,
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -160,6 +195,44 @@ describe("#16513: com o wrapper instalado, o gh se comporta igual", { skip: SKIP
         assert.deepEqual(r.stdout, bytes, argv.join(" "));
       }
     });
+  });
+
+  it("/dev/stdin chega ao gh como `-`, com o conteúdo", () => {
+    installed((gh) => {
+      const r = gh(["pr", "comment", "1", "--body-file", "/dev/stdin"], Buffer.from("texto limpo"));
+      assert.equal(r.status, 0, String(r.stderr));
+      assert.equal(String(r.stdout), "texto limpo");
+      assert.match(String(r.stderr), /--body-file\n-\n/);
+    });
+  });
+
+  it("<(cmd) é recusado antes de chamar o gh", () => {
+    installed((_gh, dir) => {
+      const script = 'exec gh pr comment 1 --body-file <(printf oi)';
+      const r = spawnSync("/bin/bash", ["-c", script], { env: env(dir), encoding: "utf8", timeout: 20_000 });
+      assert.equal(r.status, 1, r.stderr);
+      assert.match(r.stderr, /não é arquivo regular|arquivo regular/);
+      assert.equal(r.stdout, "");
+    });
+  });
+
+  it("SIGTERM no wrapper encerra o gh", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gh-16513-term-"));
+    try {
+      const mark = join(dir, "terminado");
+      writeFakeGh(dir, `#!/bin/sh\ntrap 'echo x > ${mark}; exit 0' TERM\necho pronto\nwhile :; do sleep 0.1; done\n`);
+      const child = spawn(process.execPath, [WRAPPER, "pr", "view", "1"], {
+        env: withoutGhCredentials({ ...process.env, PATH: `${dir}:/bin` }),
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      await new Promise((done) => child.stdout.once("data", done));
+      child.kill("SIGTERM");
+      await new Promise((done) => child.once("exit", done));
+      for (let i = 0; i < 50 && !existsSync(mark); i++) await new Promise((done) => setTimeout(done, 100));
+      assert.ok(existsSync(mark));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -217,16 +290,45 @@ describe("#16513: gh do serviço do Hermes resolve para o wrapper", () => {
   });
 
   const realpath = (p: string) => (p === "/w/gh" ? join("/repo", "hermes/scripts/gh-wrapper.mjs") : p);
-  const base = { realpath, resolveGh: (p: string) => `${p.split(":")[0]}/gh` };
+  const base = {
+    realpath,
+    resolveGh: (p: string) => `${p.split(":")[0]}/gh`,
+    exists: () => true,
+    hermesExpected: false,
+  };
 
   it("ok, not-wrapper, sem serviço e não verificável", () => {
     assert.equal(checkHermesGhWrapper("/repo", { ...base, showService: shown("/w:/usr/bin") }).status, "ok");
     assert.equal(checkHermesGhWrapper("/repo", { ...base, showService: shown("/usr/bin:/w") }).status, "not-wrapper");
-    assert.equal(checkHermesGhWrapper("/repo", { showService: () => "LoadState=not-found\n" }).status, "no-service");
+    const absent = () => "LoadState=not-found\n";
+    assert.equal(checkHermesGhWrapper("/repo", { ...base, showService: absent }).status, "no-service");
     const boom = () => {
       throw new Error("x");
     };
-    assert.equal(checkHermesGhWrapper("/repo", { showService: boom }).status, "cannot-verify");
+    assert.equal(checkHermesGhWrapper("/repo", { ...base, showService: boom }).status, "cannot-verify");
+  });
+
+  it("no 300, unit ausente não vale como conferido", () => {
+    const absent = () => "LoadState=not-found\n";
+    const expected = { ...base, hermesExpected: true };
+    assert.equal(checkHermesGhWrapper("/repo", { ...expected, showService: absent }).status, "cannot-verify");
+    const onlyGateway = (s: string) => (s === "hermes-gateway.service" ? shown("/w:/usr/bin")() : absent());
+    assert.equal(checkHermesGhWrapper("/repo", { ...base, showService: onlyGateway }).status, "cannot-verify");
+  });
+
+  it("wrapper ausente do checkout é not-wrapper", () => {
+    const r = checkHermesGhWrapper("/repo", { ...base, exists: () => false, showService: shown("/w") });
+    assert.equal(r.status, "not-wrapper");
+  });
+
+  it("drop-in mais novo que o processo, ou daemon-reload pendente: falta reiniciar", () => {
+    const at = (extra: string) => () => `${shown("/w")()}ActiveEnterTimestamp=@1000\nDropInPaths=/d/x.conf\n${extra}`;
+    const run = (mtime: number, extra = "") =>
+      checkHermesGhWrapper("/repo", { ...base, showService: at(extra), mtimeMs: () => mtime });
+    assert.equal(run(900_000).status, "ok");
+    const newer = run(2_000_000);
+    assert.match(newer.status === "cannot-verify" ? newer.reason : "", /falta reiniciar/);
+    assert.equal(run(900_000, "NeedDaemonReload=yes\n").status, "cannot-verify");
   });
 
   it("confere o gateway e o dashboard: basta um fora para alarmar", () => {

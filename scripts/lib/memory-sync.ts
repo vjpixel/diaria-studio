@@ -12,7 +12,9 @@
  *     enviado (o repo recebe texto livre);
  *   - só age se o diretório é a raiz do próprio repo;
  *   - o upstream é nomeado (`<remote> <branch>`): não depende de `branch.*`
- *     configurado na máquina.
+ *     configurado na máquina, e branch que não existe num remoto já povoado
+ *     não é criada;
+ *   - remoção em massa não é commitada nem enviada.
  *
  * Nunca lança: cada etapa que não permite seguir vira um outcome.
  */
@@ -31,6 +33,11 @@ export type MemorySyncStep =
   | "conflict-pending"
   | "conflict-markers"
   | "secret-refused"
+  | "mass-delete-refused"
+  | "branch-mismatch"
+  | "merge-check-failed"
+  | "rebase-stuck"
+  | "state-unavailable"
   | "scan-unavailable"
   | "no-changes"
   | "committed"
@@ -60,17 +67,33 @@ export const MANUAL_SETUP_INSTRUCTIONS = [
   "4. A partir daí a sincronização é automática (task no `300`, início de sessão nas demais).",
 ] as const;
 
-const NETWORK_ERROR = /could not resolve host|unable to access|connection (?:refused|reset|timed out)|timed out|network is unreachable|could not read from remote/i;
+const NETWORK_ERROR =
+  /could not resolve host|unable to access|connection (?:refused|reset|timed out)|timed out|etimedout|network is unreachable|could not read from remote/i;
+/** Recusa de credencial não passa sozinha, mesmo com cara de falha de rede. */
+const AUTH_ERROR = /\b40[13]\b|publickey|authentication failed|permission denied/i;
+
+/** Mais arquivos removidos que isto, ou mais que a fração do acervo, não sai sozinho. */
+export const MAX_DELETIONS = 20;
+export const MAX_DELETION_RATIO = 0.2;
+/** Abaixo disto a fração não conta: apagar 1 de 3 não é remoção em massa. */
+export const MIN_DELETIONS_FOR_RATIO = 5;
 
 function outcome(step: MemorySyncStep, r?: GitCommandResult, detail?: string): MemorySyncOutcome {
   const text = detail ?? (r ? (r.stderr || r.stdout).trim() : undefined);
   const o: MemorySyncOutcome = { step };
   if (text) o.detail = text;
-  if (text && NETWORK_ERROR.test(text)) o.transient = true;
+  if (text && NETWORK_ERROR.test(text) && !AUTH_ERROR.test(text)) o.transient = true;
   return o;
 }
 
 const DIFF_FLAGS = ["--text", "--no-color", "--no-ext-diff", "--no-textconv"];
+
+const hasConflictMarkers = (added: string) => /^\+<{7} /m.test(added) && /^\+>{7} /m.test(added);
+
+export function isMassDeletion(deleted: number, total: number): boolean {
+  if (deleted > MAX_DELETIONS) return true;
+  return deleted >= MIN_DELETIONS_FOR_RATIO && deleted > total * MAX_DELETION_RATIO;
+}
 
 function addedLines(diff: string): string {
   return diff
@@ -96,6 +119,17 @@ export function runMemorySync(
     if (found === null) return { step: "scan-unavailable" };
     return found.length > 0 ? { step: "secret-refused", detail: found.join(", ") } : null;
   };
+  /** Remoções de `diff <args>` contra o acervo em `base`. */
+  const refuseDeletions = (base: string, ...args: string[]): MemorySyncOutcome | null => {
+    const removed = git("diff", "--name-only", "-M", "--diff-filter=D", ...args);
+    const all = git("ls-tree", "-r", "--name-only", base);
+    if (removed.status !== 0 || all.status !== 0) return { step: "scan-unavailable" };
+    const count = (s: string) => s.split("\n").filter(Boolean).length;
+    const deleted = count(removed.stdout);
+    return isMassDeletion(deleted, count(all.stdout))
+      ? { step: "mass-delete-refused", detail: `${deleted} arquivo(s) removido(s)` }
+      : null;
+  };
 
   // `--show-cdup` vazio = raiz do repo. Sem isso, um diretório sem `.git`
   // dentro de outro repo commitaria no repo de fora.
@@ -115,12 +149,14 @@ export function runMemorySync(
 
   const add = git("add", "-A");
   if (add.status !== 0) return stop(outcome("commit-failed", add));
-  if (git("status", "--porcelain").stdout.trim()) {
+  const afterAdd = git("status", "--porcelain");
+  if (afterAdd.status !== 0) return stop(outcome("commit-failed", afterAdd));
+  if (afterAdd.stdout.trim()) {
     const staged = git("diff", "--cached", ...DIFF_FLAGS);
     if (staged.status !== 0) return stop({ step: "scan-unavailable" });
     const added = addedLines(staged.stdout);
-    if (/^\+<{7} /m.test(added) && /^\+>{7} /m.test(added)) return stop({ step: "conflict-markers" });
-    const refused = refuse(added);
+    if (hasConflictMarkers(added)) return stop({ step: "conflict-markers" });
+    const refused = refuse(added) ?? refuseDeletions("HEAD", "--cached");
     if (refused) return stop(refused);
     const message = `memory: auto-sync ${now().toISOString()}`;
     const commit = git("commit", "-m", message);
@@ -139,23 +175,36 @@ export function runMemorySync(
 
   const upstream = `refs/remotes/${remote}/${branch}`;
   const hasUpstream = git("rev-parse", "-q", "--verify", upstream).status === 0;
+  if (!hasUpstream) {
+    // Remoto que já tem branch e nenhuma com este nome: enviar criaria uma
+    // segunda linha de história que ninguém puxa.
+    const others = git("for-each-ref", "--format=%(refname)", `refs/remotes/${remote}/`);
+    if (others.status !== 0) return stop(outcome("fetch-failed", others));
+    if (others.stdout.trim()) return stop({ step: "branch-mismatch", detail: branch });
+  }
   const range = hasUpstream ? `${upstream}..HEAD` : "HEAD";
 
   // Também cobre commit feito à mão nesta máquina e ainda não enviado.
   const patches = git("log", "-p", "--format=", "--diff-merges=first-parent", ...DIFF_FLAGS, range);
   const messages = git("log", "--format=%B", range);
   if (patches.status !== 0 || messages.status !== 0) return stop({ step: "scan-unavailable" });
-  const refused = refuse(`${messages.stdout}\n${addedLines(patches.stdout)}`);
+  const outgoing = addedLines(patches.stdout);
+  if (hasConflictMarkers(outgoing)) return stop({ step: "conflict-markers" });
+  const refused =
+    refuse(`${messages.stdout}\n${outgoing}`) ?? (hasUpstream ? refuseDeletions(upstream, `${upstream}...HEAD`) : null);
   if (refused) return stop(refused);
 
   if (hasUpstream) {
     // exit 1 = o merge teria conflito; nada foi tocado.
     const trial = git("merge-tree", "--write-tree", "HEAD", upstream);
     if (trial.status === 1) return stop({ step: "conflict" });
+    if (trial.status !== 0) return stop(outcome("merge-check-failed", trial));
     const rebase = git("-c", "rebase.autoStash=false", "rebase", upstream);
     if (rebase.status !== 0) {
-      git("rebase", "--abort");
-      return stop(outcome("pull-rebase-failed", rebase));
+      const abort = git("rebase", "--abort");
+      // Sem rebase em andamento o abort também falha: aí não há o que destravar.
+      const stuck = abort.status !== 0 && git("rev-parse", "-q", "--verify", "REBASE_HEAD").status === 0;
+      return stop(stuck ? outcome("rebase-stuck", abort) : outcome("pull-rebase-failed", rebase));
     }
   }
 

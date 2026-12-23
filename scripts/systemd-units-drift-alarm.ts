@@ -11,7 +11,8 @@
  * #16513: a mesma execução confere que o `gh` das units do Hermes resolve
  * para `hermes/scripts/gh-wrapper.mjs` (`hermesGhWrapperAlarm`, issue própria).
  *
- * SÓ LEITURA do systemd: não escreve unit, não chama `systemctl`. Rearmar
+ * SÓ LEITURA do systemd: não escreve unit; o único `systemctl` é o `show` do
+ * check do Hermes. Rearmar
  * segue manual (receita de `buildArmInstructions` em `setup-systemd-timers.ts`).
  *
  * Só roda do CHECKOUT PRINCIPAL. De um worktree, o `WorkingDirectory=` e o
@@ -219,7 +220,13 @@ export async function runCli(
 ): Promise<number> {
   const cliExit = applyCliAction(argv, CLI_SPEC);
   if (cliExit !== null) return cliExit;
-  const drift = await main(argv, deps);
+  let drift: number;
+  try {
+    drift = await main(argv, deps);
+  } catch (e) {
+    console.error(`${LOG_PREFIX} check de units falhou: ${(e as Error).message}`);
+    drift = 1;
+  }
   if (drift === 2) return drift; // worktree: o caminho do wrapper também seria o errado
   const gh = await hermesGhWrapperAlarm(hasFlag(argv, "dry-run"), deps);
   return Math.max(drift, gh);

@@ -17,6 +17,7 @@ import {
   checkMemorySyncGuardOnDisk,
   probeMemoryPending,
   resolveMemoryDir,
+  shouldAutostartMemorySync,
 } from "../scripts/lib/memory-sync-guard.ts";
 import {
   DEFAULT_AUTOSYNC_DEBOUNCE_MS,
@@ -65,12 +66,9 @@ describe("paridade: guard de memória (#16525)", { skip: SKIP_WIN32 }, () => {
   function fromLib(dir: string): string | null {
     const result = checkMemorySyncGuardOnDisk(dir);
     if (result.status !== "ok") return buildMemorySyncGuardWarning(result, dir);
-    let failed: string | null = null;
     const statusPath = join(dir, ".git", "memory-sync-status.json");
-    if (existsSync(statusPath)) {
-      const s = JSON.parse(readFileSync(statusPath, "utf8"));
-      if (!s.ok) failed = s.step;
-    }
+    const s = existsSync(statusPath) ? JSON.parse(readFileSync(statusPath, "utf8")) : null;
+    const state = { failedStep: s && !s.ok ? s.step : null, lastOkAt: s?.lastOkAt ?? null };
     const git = (args: string[]) => {
       const r = spawnSync("git", [`--git-dir=${join(dir, ".git")}`, `--work-tree=${dir}`, ...args], {
         env: env(),
@@ -78,7 +76,7 @@ describe("paridade: guard de memória (#16525)", { skip: SKIP_WIN32 }, () => {
       });
       return r.status === 0 ? r.stdout : null;
     };
-    return buildMemoryPendingWarning(probeMemoryPending(git), failed, dir);
+    return buildMemoryPendingWarning(probeMemoryPending(git), state, dir);
   }
 
   function makeRepo(dir: string): void {
@@ -86,10 +84,7 @@ describe("paridade: guard de memória (#16525)", { skip: SKIP_WIN32 }, () => {
     for (const args of [["init", "-q", "-b", "master"]]) spawnSync("git", args, { cwd: dir, env: env() });
     writeFileSync(join(dir, "_index.json"), "{}\n");
     spawnSync("git", ["add", "-A"], { cwd: dir, env: env() });
-    const r = spawnSync("git", ["commit", "-qm", "seed"], {
-      cwd: dir,
-      env: env({ GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z", GIT_AUTHOR_DATE: "2020-01-01T00:00:00Z" }),
-    });
+    const r = spawnSync("git", ["commit", "-qm", "seed"], { cwd: dir, env: env() });
     assert.equal(r.status, 0);
   }
 
@@ -103,10 +98,47 @@ describe("paridade: guard de memória (#16525)", { skip: SKIP_WIN32 }, () => {
     writeFileSync(join(dir, "nova.md"), "x\n");
     writeFileSync(
       join(dir, ".git", "memory-sync-status.json"),
-      JSON.stringify({ at: new Date().toISOString(), step: "conflict", ok: false }),
+      JSON.stringify({ at: new Date().toISOString(), step: "conflict", ok: false, lastOkAt: "2020-01-01T00:00:00Z" }),
     );
     assert.equal(runHook(), fromLib(dir));
-    assert.match(runHook()!, /falhou em conflict.*sem commit.*último commit há/);
+    assert.match(runHook()!, /falhou em conflict.*não deu para conferir.*sem commit.*bem-sucedida há/);
+  });
+
+  /** Sem `NODE_TEST_CONTEXT`, o hook dispara o sync sobre o repo FICTÍCIO (sem remote). */
+  async function autostart(dir: string, waitMs: number): Promise<boolean> {
+    const clean = env();
+    delete clean.NODE_TEST_CONTEXT;
+    const r = spawnSync(process.execPath, [MEMORY_HOOK], {
+      input: JSON.stringify({ cwd }),
+      env: clean,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const status = join(dir, ".git", "memory-sync-status.json");
+    const lock = join(dir, ".git", "memory-sync.lock");
+    const until = Date.now() + waitMs;
+    while (Date.now() < until) {
+      if (existsSync(status) && !existsSync(lock)) return JSON.parse(readFileSync(status, "utf8")).step === "no-remote";
+      await new Promise((done) => setTimeout(done, 200));
+    }
+    return false;
+  }
+
+  it("disparo: igual a shouldAutostartMemorySync (#16525)", async () => {
+    const dir = resolveMemoryDir(cwd, home);
+    makeRepo(dir);
+    const base = { connected: true, testContext: false, lastAttemptAt: null, nowMs: Date.now() };
+
+    const timers = join(home, ".config", "systemd", "user");
+    mkdirSync(timers, { recursive: true });
+    writeFileSync(join(timers, "diaria-backlog-reconcile.timer"), "");
+    assert.equal(shouldAutostartMemorySync({ ...base, hasSyncTask: true }), false);
+    assert.equal(await autostart(dir, 4_000), false, "no 300 quem sincroniza é a task");
+
+    rmSync(timers, { recursive: true });
+    assert.equal(shouldAutostartMemorySync({ ...base, hasSyncTask: false }), true);
+    assert.equal(await autostart(dir, 60_000), true);
   });
 });
 

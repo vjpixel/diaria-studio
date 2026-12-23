@@ -3186,9 +3186,9 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       "e checkbox aberto em issue fora-de-rodada (padrões 3/4)",
     steps: [
       { key: "reconcile", script: "scripts/backlog-reconcile.ts" },
-      // #16525: chamador diário do sync da memória no `300`. Vai depois e é
-      // bestEffort (não muda o resultado da task); falha abre alarme próprio.
-      { key: "memory-sync", script: "scripts/memory-sync.ts", args: ["--auto", "--alarm"], bestEffort: true },
+      // #16525: chamador diário do sync da memória no `300`. Vai depois; falha
+      // abre alarme próprio e só derruba a task se o alarme não registrar.
+      { key: "memory-sync", script: "scripts/memory-sync.ts", args: ["--auto", "--alarm"] },
     ],
     logPath: "backlog-reconcile/.reconcile.log",
     // 10:10 BRT — fim do cluster matinal de checks/alarmes 09:00-10:20 (ver

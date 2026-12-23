@@ -44,12 +44,9 @@ sozinho.
 
 **`projects/{slug}/memory/`** também fica de fora, de propósito, apesar de
 ser o que mais dói perder entre máquinas (é o único que muda dentro de
-sessão). Memória pode conter decisão de negócio/custo sensível — mesma
-classe de dado que `data/` deste repo, que nunca vai pro GitHub sem
-revisão. Por ora a sincronização de memória é **manual** (copiar o arquivo
-à mão quando precisar levar uma memória específica pra outra máquina); a
-alternativa de um mecanismo assistido (diff + confirmação antes de
-empurrar) fica pra quando isso doer na prática.
+sessão). Memória pode conter decisão de negócio/custo sensível, por isso ela
+não vai no `claude-config`: tem um repo git próprio e privado, sincronizado
+sozinho (ver "Política de `memory/`" abaixo). Nada de copiar arquivo à mão.
 
 ## Propagação: automática desde o #6310 (era manual e silenciosa)
 
@@ -253,9 +250,27 @@ remoto e push. Conectar o repo é manual, 1x por máquina:
 cd <diretório de memória> && git init && git remote add origin <url-privada> \
   && git add -A && git commit -m "memory: seed inicial" && git push -u origin HEAD
 
-# nas demais, com o diretório de memória vazio (se já houver memória, copiar antes):
+# nas demais, com o diretório de memória vazio ou ausente:
 git clone <url-privada> <diretório de memória>
 ```
+
+Máquina que **já tem memória** (o `clone` recusa diretório com conteúdo), na
+ordem, sem descartar nada:
+
+```bash
+cd <diretório de memória>
+cp -a . ../memory.antes-de-conectar          # cópia de segurança
+git init -b <branch do remoto>                # hoje: master
+git remote add origin <url-privada>
+git fetch origin
+git reset origin/<branch>                     # só o índice; os arquivos locais ficam
+git branch --set-upstream-to=origin/<branch>
+git status --short                            # M = difere do remoto; D = só no remoto
+git ls-files -z --deleted | xargs -0 -r git checkout --   # traz o que só existe no remoto
+```
+
+Para cada `M`, comparar com `git diff <arquivo>` e juntar à mão (a versão local é
+a que está no arquivo). Depois rodar o sync; ele commita o que sobrou.
 
 **Quem chama (#16525):** no `300`, o 2º passo da task `Diaria-Backlog-Reconcile`
 (`--auto --alarm`, diário); nas demais máquinas, o hook do guard abaixo, em
@@ -269,6 +284,31 @@ segredo ou valor do `.env`, nem marcador de conflito, é commitado ou enviado.
 Falha abre a issue de alarme `memory-sync` no `300` (falha de rede só depois de
 2 dias) e, nas demais, aparece no aviso da sessão seguinte. O alarme não leva
 nome de arquivo nem conteúdo.
+
+Remoção de mais de 20 arquivos, ou de 20% do acervo (a partir de 5), não sai
+sozinha.
+
+**Quando para** (o nome é o `step` do alarme, do aviso de sessão e da saída do
+comando). Os comandos `git` rodam no diretório de memória:
+
+| step | o que fazer |
+|---|---|
+| `not-a-git-repo` | conectar a máquina (blocos acima) |
+| `detached-head` | `git status`; concluir ou `git rebase --abort`, depois `git switch <branch>` |
+| `conflict-pending` | há merge, cherry-pick ou revert pela metade: resolver e `git commit`, ou `--abort` |
+| `conflict-markers` | tirar as linhas `<<<<<<<`/`>>>>>>>` do arquivo; se já foram commitadas e não enviadas, corrigir e reescrever o commit (`git commit --amend`) |
+| `secret-refused` | tirar o segredo do arquivo; se já está num commit não enviado, `git reset --soft origin/<branch>`, corrigir e rodar o sync |
+| `scan-unavailable` | o `.env` existe mas não pôde ser lido: conferir a permissão |
+| `mass-delete-refused` | se a remoção é intencional, `git commit` e `git push` à mão; senão `git restore --staged . && git restore .` depois de copiar o que mudou |
+| `branch-mismatch` | a branch local não existe no remoto: `git branch -m <branch do remoto>` |
+| `conflict` | as duas máquinas mudaram o mesmo trecho: `git fetch && git rebase origin/<branch>`, resolver, `git rebase --continue`, rodar o sync |
+| `merge-check-failed` | `git` anterior ao 2.38: atualizar |
+| `pull-rebase-failed` | ler o motivo na saída do comando; os arquivos ficaram como antes |
+| `rebase-stuck` | `git status`, depois `git rebase --abort` à mão |
+| `commit-failed` | ler o motivo na saída (identidade do `git`, `index.lock` esquecido, disco) |
+| `no-remote` | `git remote add origin <url-privada>` |
+| `fetch-failed` / `push-failed` | rede ou credencial: `git fetch` à mão e ver a mensagem |
+| `state-unavailable` | não gravou trava ou resultado em `.git/`: conferir permissão e disco |
 
 À mão: `npx tsx scripts/memory-sync.ts --memory-dir <diretório de memória>`.
 `regenerate-memory-index.ts` recusa escrever quando o manifesto aponta para
@@ -339,8 +379,9 @@ do `not-connected`, o único status que corresponde a uma máquina real,
 usando memória, genuinamente fora do mecanismo.
 
 **Pendência (#16525):** em máquina conectada o hook também avisa quando há
-arquivo sem commit, commit sem push, último commit com mais de 7 dias ou a
-última sincronização falhou. Só `git` local, sem rede.
+arquivo sem commit, commit sem push, a última sincronização falhou, não há
+sincronização bem-sucedida registrada ou a última tem mais de 3 dias, e quando o
+`git` não deixa conferir. Só `git` local, sem rede.
 
 **Fail-soft total:** o hook não escreve nada em disco, nunca lança, e não
 conecta máquina nenhuma (não roda `git init`, não escreve `_index.json`). O

@@ -25,6 +25,14 @@ export interface MemorySyncStatus {
   failingSince?: string;
 }
 
+function unlinkIfPresent(path: string): void {
+  try {
+    unlinkSync(path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+}
+
 /** Devolve a função que solta a trava, ou `null` se outra execução a segura. */
 export function acquireMemorySyncLock(memoryDir: string, nowMs: number = Date.now()): (() => void) | null {
   const path = join(memoryDir, ".git", LOCK_FILE);
@@ -33,20 +41,15 @@ export function acquireMemorySyncLock(memoryDir: string, nowMs: number = Date.no
       const fd = openSync(path, "wx");
       writeSync(fd, String(process.pid));
       closeSync(fd);
-      return () => {
-        try {
-          unlinkSync(path);
-        } catch {
-          // já removida
-        }
-      };
+      return () => unlinkIfPresent(path);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       try {
         if (nowMs - statSync(path).mtimeMs < LOCK_STALE_MS) return null;
-        unlinkSync(path);
-      } catch {
+        unlinkIfPresent(path);
+      } catch (inner) {
         // sumiu entre as duas chamadas: tentar de novo
+        if ((inner as NodeJS.ErrnoException).code !== "ENOENT") throw inner;
       }
     }
   }
@@ -72,7 +75,10 @@ export function nextMemorySyncStatus(
   const status: MemorySyncStatus = { at, step: last.step, ok };
   if (last.transient) status.transient = true;
   status.lastOkAt = ok ? at : previous?.lastOkAt;
-  if (!ok) status.failingSince = previous?.failingSince ?? at;
+  if (!ok) {
+    const since = Date.parse(previous?.failingSince ?? "");
+    status.failingSince = since <= now.getTime() ? previous!.failingSince : at;
+  }
   return status;
 }
 

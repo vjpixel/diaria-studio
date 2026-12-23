@@ -8,13 +8,14 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runMemorySync, type SecretScanner, type Spawner } from "../scripts/lib/memory-sync.ts";
 import {
   acquireMemorySyncLock,
+  STATUS_FILE,
   nextMemorySyncStatus,
   readMemorySyncStatus,
   shouldAlarmMemorySync,
@@ -157,6 +158,97 @@ describe("runMemorySync (#16525)", () => {
     assert.ok(!remoteFiles().includes("nova.md"));
   });
 
+  it("branch local com outro nome não cria uma segunda branch no remoto", () => {
+    git(a, "checkout", "-q", "-b", "outra");
+    write(a, "nova.md", "x\n");
+    assert.equal(last(a).step, "branch-mismatch");
+    assert.equal(git(remote, "for-each-ref", "--format=%(refname:short)", "refs/heads/"), "master");
+  });
+
+  /** b atrasada em relação ao remoto, para o sync precisar de rebase. */
+  function behind(): void {
+    write(a, "de-a.md", "a\n");
+    sync(a);
+    write(b, "de-b.md", "b\n");
+  }
+  const failing = (match: (args: string[]) => boolean, status = 1): Spawner => (cmd, args, cwd) =>
+    match(args) ? { status, stdout: "", stderr: "falhou" } : spawner(cmd, args, cwd);
+
+  it("rebase que falha é abortado", () => {
+    behind();
+    const calls: string[] = [];
+    const failRebase = failing((x) => x.includes("rebase") && !x.includes("--abort"));
+    const o = runMemorySync(b, (c, x, d) => (calls.push(x.join(" ")), failRebase(c, x, d)), scan).at(-1)!;
+    assert.equal(o.step, "pull-rebase-failed");
+    assert.ok(calls.includes("rebase --abort"));
+  });
+
+  it("abort que falha com o rebase pela metade vira rebase-stuck", () => {
+    behind();
+    const stuck: Spawner = (cmd, args, cwd) => {
+      if (args.includes("rebase")) return { status: 1, stdout: "", stderr: "falhou" };
+      if (args.includes("REBASE_HEAD")) return { status: 0, stdout: "abc", stderr: "" };
+      return spawner(cmd, args, cwd);
+    };
+    assert.equal(runMemorySync(b, stuck, scan).at(-1)!.step, "rebase-stuck");
+  });
+
+  it("merge-tree que não roda não segue para o rebase", () => {
+    behind();
+    const o = runMemorySync(b, failing((x) => x[0] === "merge-tree", 129), scan).at(-1)!;
+    assert.equal(o.step, "merge-check-failed");
+    assert.ok(!existsSync(join(b, "de-a.md")));
+  });
+
+  it("remoção em massa não é commitada nem enviada", () => {
+    for (let i = 0; i < 30; i++) write(a, `m${i}.md`, `${i}\n`);
+    sync(a);
+    for (let i = 0; i < 25; i++) unlinkSync(join(a, `m${i}.md`));
+    assert.equal(last(a).step, "mass-delete-refused");
+    assert.equal(remoteFiles().filter((f) => /^m\d/.test(f)).length, 30);
+    git(a, "commit", "-qm", "a mão");
+    assert.equal(last(a).step, "mass-delete-refused", "commit manual também é conferido");
+    assert.equal(remoteFiles().filter((f) => /^m\d/.test(f)).length, 30);
+  });
+
+  it("apagar poucos arquivos sincroniza", () => {
+    for (let i = 0; i < 30; i++) write(a, `m${i}.md`, `${i}\n`);
+    sync(a);
+    for (let i = 0; i < 3; i++) unlinkSync(join(a, `m${i}.md`));
+    assert.deepEqual(steps(a), ["committed", "pushed"]);
+  });
+
+  it("corrida entre duas máquinas: o push perde, sem --force", () => {
+    write(b, "de-b.md", "b\n");
+    const pushes: string[][] = [];
+    const racing: Spawner = (cmd, args, cwd) => {
+      if (args[0] === "push") {
+        pushes.push(args);
+        write(a, "de-a.md", "a\n");
+        sync(a); // a outra máquina envia entre o fetch e o push desta
+      }
+      return spawner(cmd, args, cwd);
+    };
+    assert.equal(runMemorySync(b, racing, scan).at(-1)!.step, "push-failed");
+    assert.ok(remoteFiles().includes("de-a.md") && !remoteFiles().includes("de-b.md"));
+    assert.ok(!pushes.flat().some((x) => x.startsWith("--force") || x === "-f" || x.startsWith("+")));
+  });
+
+  it("marcador de conflito commitado à mão não sai da máquina", () => {
+    write(a, "nota.md", "<<<<<<< x\nu\n=======\nv\n>>>>>>> y\n");
+    git(a, "add", "-A");
+    git(a, "commit", "-qm", "a mão");
+    assert.equal(last(a).step, "conflict-markers");
+  });
+
+  it("recusa de credencial não é tratada como falha de rede", () => {
+    const denied: Spawner = (cmd, args, cwd) =>
+      args[0] === "fetch"
+        ? { status: 128, stdout: "", stderr: "Permission denied (publickey). Could not read from remote repository." }
+        : spawner(cmd, args, cwd);
+    assert.equal(runMemorySync(a, denied, scan).at(-1)!.transient, undefined);
+  });
+
   it("remoto inalcançável: falha marcada como transitória quando é de rede", () => {
     const offline: Spawner = (cmd, args, cwd) =>
       args[0] === "fetch"
@@ -190,6 +282,10 @@ describe("trava e estado (#16525)", () => {
     assert.equal(later.failingSince, t0.toISOString());
     assert.equal(shouldAlarmMemorySync(later, t3), true);
     assert.equal(shouldAlarmMemorySync(nextMemorySyncStatus(null, { step: "conflict" }, t0), t0), true);
+    for (const bad of ["lixo", "2030-01-01T00:00:00Z"]) {
+      const prev = { at: bad, step: "conflict" as const, ok: false, failingSince: bad };
+      assert.equal(nextMemorySyncStatus(prev, { step: "conflict" }, t0).failingSince, t0.toISOString(), bad);
+    }
   });
 });
 
@@ -219,12 +315,65 @@ describe("memory-sync CLI (#16525)", () => {
 
   it("falha: alarma sem nome de arquivo nem conteúdo", async () => {
     write(a, "nome-particular.md", `${SECRET}\n`);
-    assert.equal(await runCli(["--memory-dir", a, "--alarm"], deps()), 1);
+    assert.equal(await runCli(["--memory-dir", a, "--alarm"], deps()), 0, "registrada no alarme");
     assert.equal(calls.notified.length, 1);
     const sent = JSON.stringify(calls.notified[0]);
     assert.ok(!sent.includes("nome-particular") && !sent.includes(SECRET) && !sent.includes(root));
     assert.equal(readMemorySyncStatus(a)?.step, "secret-refused");
-    assert.equal(calls.closed, 0);
+    assert.equal(calls.closed, 1, "fecha só o alarme de etapa anterior");
+  });
+
+  it("scanner de verdade recusa chave sintética", async () => {
+    const key = "sk-or-v1-" + "a1b2c3d4".repeat(8);
+    write(a, "nota.md", `${key}\n`);
+    assert.equal(await runCli(["--memory-dir", a], { spawner, envFiles: [] }), 1);
+    assert.equal(readMemorySyncStatus(a)?.step, "secret-refused");
+    assert.ok(!remoteFiles().includes("nota.md"));
+  });
+
+  it(".env ilegível: não commita", async () => {
+    write(a, "nota.md", "x\n");
+    assert.equal(await runCli(["--memory-dir", a], { spawner, envFiles: [root] }), 1);
+    assert.equal(readMemorySyncStatus(a)?.step, "scan-unavailable");
+    assert.equal(git(a, "log", "--oneline").split("\n").length, 1);
+  });
+
+  it("trava ocupada sai 0 sem tocar o repo; a execução solta a dela", async () => {
+    write(a, "nova.md", "x\n");
+    const release = acquireMemorySyncLock(a)!;
+    assert.equal(await runCli(["--memory-dir", a], deps()), 0);
+    assert.equal(readMemorySyncStatus(a), null);
+    release();
+    assert.equal(await runCli(["--memory-dir", a], deps()), 0);
+    assert.ok(!existsSync(join(a, ".git", LOCK_FILE)));
+  });
+
+  it("trava ou status ingravável ainda alarma", async () => {
+    for (const name of [LOCK_FILE, STATUS_FILE]) {
+      calls.notified = [];
+      // diretório no lugar do arquivo: abrir/gravar falha
+      rmSync(join(a, ".git", name), { recursive: true, force: true });
+      mkdirSync(join(a, ".git", name, "x"), { recursive: true });
+      if (name === LOCK_FILE) utimesSync(join(a, ".git", name), new Date(0), new Date(0));
+      assert.equal(await runCli(["--memory-dir", a, "--alarm"], deps()), 0, name);
+      assert.equal(calls.notified[0]?.fingerprint, "state-unavailable", name);
+      rmSync(join(a, ".git", name), { recursive: true });
+    }
+  });
+
+  it("alarme que não registra derruba o passo da task", async () => {
+    write(a, "nota.md", `${SECRET}\n`);
+    const failed = (async () => ({ issue: { action: "failed", error: "x" } })) as never;
+    assert.equal(await runCli(["--memory-dir", a, "--alarm"], { ...deps(), notify: failed }), 1);
+    const thrown = (async () => {
+      throw new Error("x");
+    }) as never;
+    assert.equal(await runCli(["--memory-dir", a, "--alarm"], { ...deps(), notify: thrown }), 1);
+  });
+
+  it("sem remote é falha", async () => {
+    git(a, "remote", "remove", "origin");
+    assert.equal(await runCli(["--memory-dir", a], deps()), 1);
   });
 
   it("--auto numa máquina sem repo de memória sai 0 sem fazer nada", async () => {

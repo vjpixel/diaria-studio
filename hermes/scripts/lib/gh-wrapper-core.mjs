@@ -500,6 +500,28 @@ export function readsImplicitStdin(rawArgv) {
 /** Caminhos que significam stdin (o wrapper os trata como `-`, sem reler). */
 const STDIN_PATHS = new Set(["-", "/dev/stdin", "/dev/fd/0"]);
 
+const DEV_STDIN = /^\/dev\/(?:stdin|fd\/0)$/;
+
+/**
+ * `/dev/stdin` e `/dev/fd/0` viram `-` no argv repassado: o wrapper consome o
+ * stdin e o reenvia por um pipe que o `gh` não consegue reabrir pelo caminho.
+ */
+export function rewriteStdinPaths(argv) {
+  const cmd = normalizeArgv(argv)[0];
+  const isApi = cmd === "api";
+  const fileFlags = isApi ? API_FILE_FLAGS : NON_API_FILE_FLAGS;
+  return argv.map((token, i) => {
+    const prev = argv[i - 1];
+    if (DEV_STDIN.test(token) && (fileFlags.has(prev) || cmd === "gist")) return "-";
+    const attached = token.match(/^(--[a-z-]+|-F)(=?)\/dev\/(?:stdin|fd\/0)$/);
+    if (attached && fileFlags.has(attached[1])) return `${attached[1]}${attached[2]}-`;
+    const field = token.match(/^((?:--field=|-F=?)?[^=-][^=]*=@)\/dev\/(?:stdin|fd\/0)$/);
+    // `-f`/`--raw-field` manda o `@...` como texto: não reescrever.
+    if (isApi && field && (/^(?:--field=|-F)/.test(token) || prev === "-F" || prev === "--field")) return `${field[1]}-`;
+    return token;
+  });
+}
+
 /** #16378: arquivo ilegível entra em `unreadable` e o comando é recusado. */
 function safeRead(readFileSync, path, unreadable) {
   try {
