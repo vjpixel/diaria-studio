@@ -685,6 +685,6 @@
     "enabled": true,
     "first_edition": "261224",
     "editions": 5,
-    "note": "#16510 — bloco no topo do e-mail do Kit (antes do D1) nas primeiras N edicoes de dia util; some sozinho. Paginas em workers/site/public/frequencia/; resultado: npx tsx scripts/pergunta-frequencia-resultado.ts."
+    "note": "#16510 — bloco no topo do e-mail diario do Kit (antes do D1; a semanal de frio nao leva) nas primeiras N edicoes de dia util; some sozinho. Paginas em workers/site/public/frequencia/; resultado: npx tsx scripts/pergunta-frequencia-resultado.ts."
   }
 }

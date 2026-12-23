@@ -561,7 +561,7 @@ function configuredPerguntaFrequencia(): PerguntaFrequenciaConfig | null {
 export function renderPerguntaFrequencia(edition: string): string {
   const pills = FREQUENCIA_OPCOES.map(
     (o) => `<a href="${esc(frequenciaUrl(o.slug, edition))}" style="${CTA_BUTTON_STYLE_MULTI}">${esc(o.label)}</a>`,
-  ).join("");
+  ).join(" "); // o espaço separa os botões onde a margem de inline é ignorada (Outlook)
   return `${FREQUENCIA_MARKER_START}
 <tr><td class="pad" style="padding:8px ${LAYOUT.sidePad}px 0;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${SURFACE};border-radius:12px;">

@@ -6,9 +6,10 @@
  * para cada edição ter URL própria: o filtro por link do Kit casa a URL em
  * qualquer broadcast, e sem ele o voto de uma edição vazaria para outra.
  *
- * Só o HTML `esp: "kit"` leva o bloco (diária e, por cópia, a semanal da tag
- * `frio`). Como o acervo do site pode ser gerado a partir do conteúdo do Kit,
- * o bloco vai entre marcadores e `stripPerguntaFrequencia` o tira de lá.
+ * Só o HTML `esp: "kit"` da diária leva o bloco. A semanal da tag `frio` copia
+ * a diária e o remove (clicar em qualquer link a devolveria ao envio diário),
+ * e o acervo do site, que pode ser gerado a partir do conteúdo do Kit, também:
+ * por isso o bloco vai entre marcadores (`stripPerguntaFrequencia`).
  * Puro, sem I/O.
  */
 import { escHtml } from "./html-escape.ts";
@@ -79,7 +80,7 @@ export function perguntaFrequenciaAtiva(
   edition: string,
   config: PerguntaFrequenciaConfig | null | undefined,
 ): boolean {
-  if (!config?.enabled) return false;
+  if (config?.enabled !== true || !Number.isInteger(config.editions) || config.editions < 1) return false;
   const first = parseAammdd(config.first_edition);
   const current = parseAammdd(edition);
   if (first === null || current === null || current < first || !isWeekday(current)) return false;
@@ -87,7 +88,7 @@ export function perguntaFrequenciaAtiva(
   for (let ms = first; ms <= current; ms += 86_400_000) {
     if (isWeekday(ms) && ++count > config.editions) return false;
   }
-  return count >= 1;
+  return true;
 }
 
 export function stripPerguntaFrequencia(html: string): string {

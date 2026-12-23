@@ -1,13 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   perguntaFrequenciaAtiva,
   parseFrequenciaUrl,
   frequenciaUrl,
   buildFrequenciaPageHtml,
-  frequenciaPagePath,
   stripPerguntaFrequencia,
   FREQUENCIA_OPCOES,
 } from "../scripts/lib/pergunta-frequencia.ts";
@@ -30,6 +29,13 @@ test("janela: 5 dias úteis a partir da 261224, sem fim de semana", () => {
   assert.equal(perguntaFrequenciaAtiva("261224", { ...cfg, enabled: false }), false);
   assert.equal(perguntaFrequenciaAtiva("261224", undefined), false);
   assert.equal(on("xxxxxx"), false);
+  for (const editions of [undefined, "5", 0, -1, 2.5]) {
+    assert.equal(perguntaFrequenciaAtiva("261224", { ...cfg, editions } as never), false, String(editions));
+  }
+  assert.equal(perguntaFrequenciaAtiva("261224", { ...cfg, enabled: "true" } as never), false);
+  const virada = { ...cfg, first_edition: "261230" };
+  for (const d of ["261230", "261231", "270101", "270104", "270105"]) assert.equal(perguntaFrequenciaAtiva(d, virada), true, d);
+  assert.equal(perguntaFrequenciaAtiva("270106", virada), false);
 });
 
 test("config do repo liga a janela na 261224", () => {
@@ -82,68 +88,92 @@ test("link: caminho casa com UTM extra; outros hosts e edições ausentes não",
   assert.equal(parseFrequenciaUrl("https://diar.ia.br/frequencia/nunca?ed=261224"), null);
 });
 
-test("apuração: vale a edição mais recente; duas opções na mesma edição = indefinido", () => {
+test("apuração: edição mais recente vale; duas opções = indefinido; recorte só com 3+ edições", () => {
   const sent = ["a@x.com", "b@x.com", "c@x.com", "d@x.com"];
   const r = apurarFrequencia([
-    { edition: "261224", publico: "diaria", sent, opens: ["a@x.com"], votes: { "todo-dia": ["a@x.com", "b@x.com"] } },
-    {
-      edition: "261225",
-      publico: "diaria",
-      sent,
-      opens: ["A@x.com"],
-      votes: { "os-dois": ["A@x.com", "c@x.com"], "todo-dia": ["c@x.com"] },
-    },
-    { edition: "261224", publico: "frio", sent: ["f@x.com"], opens: [], votes: { "uma-vez-por-semana": ["f@x.com"] } },
+    { edition: "261224", sent, opens: ["a@x.com"], votes: { "todo-dia": ["a@x.com", "b@x.com"] } },
+    { edition: "261225", sent, opens: ["A@x.com"], votes: { "os-dois": ["A@x.com", "c@x.com"], "todo-dia": ["c@x.com"] } },
+    { edition: "261228", sent: [...sent.slice(0, 3), "n@x.com"], opens: [], votes: { "todo-dia": ["n@x.com"] } },
   ]);
-  assert.deepEqual(r.diaria.votos, { "todo-dia": 1, "uma-vez-por-semana": 0, "os-dois": 1, indefinido: 1 });
-  assert.equal(r.diaria.votantes, 2);
-  assert.equal(r.diaria.destinatarios, 4);
-  assert.equal(r.diaria.recorte.frequente["os-dois"], 1);
-  assert.equal(r.diaria.recorte.pouco["todo-dia"], 1);
-  assert.equal(r.frio.votos["uma-vez-por-semana"], 1);
+  assert.deepEqual(r.votos, { "todo-dia": 2, "uma-vez-por-semana": 0, "os-dois": 1, indefinido: 1 });
+  assert.equal(r.votantes, 3);
+  assert.equal(r.destinatarios, 5);
+  assert.equal(r.recorte.frequente["os-dois"], 1);
+  assert.equal(r.recorte.pouco["todo-dia"], 1);
+  assert.equal(r.recorte.sem_base["todo-dia"], 1);
+  assert.equal(r.recorte.sem_base.destinatarios, 2);
   assert.doesNotMatch(formatarResultado(r), /@/);
 });
 
-test("coleta: casa por caminho com UTM diferente, separa frio, ignora teste e broadcast sem o bloco", async () => {
-  const b = (id: number, extra: object = {}) => ({ id, subject: "s", send_at: "2026-12-24T09:00:00Z", description: null, ...extra });
-  const link = `${frequenciaUrl("todo-dia", "261224")}&utm_source=q${"x"}`;
-  const deps: ResultadoDeps = {
-    listCompleted: async () =>
-      [b(1), b(2, { description: "Semanal frio (#11221) — edição 261224" }), b(3, { subject: "[teste] s" }), b(4), b(5, { send_at: "2026-12-01T09:00:00Z" })] as never,
-    getContent: async (id) => (id === 4 ? "<p>sem bloco</p>" : `<a href="${frequenciaUrl("todo-dia", "261224")}">`),
-    getLinkClicks: async () => [{ url: link, unique_clicks: 1 }, { url: "https://example.com", unique_clicks: 9 }] as never,
-    clickers: async (id) => [`${id}@x.com`],
-    audience: async (id) => [`${id}@x.com`],
-    warn: () => assert.fail("sem aviso"),
-  };
-  const got = await coletarVotos("261224", deps);
-  assert.deepEqual(got.map((x) => [x.publico, x.votes["todo-dia"]]), [["diaria", ["1@x.com"]], ["frio", ["2@x.com"]]]);
+// Formato das respostas do Kit: resposta real vista em 23/12/2026 (broadcast
+// 27802876) — `send_at` ISO, `/broadcasts/{id}/clicks` com `url` + `unique_clicks`,
+// `/subscribers/filter` com `email_address` (já reduzido a `DrainResult`).
+const broadcast = (id: number, extra: object = {}) => ({
+  id,
+  subject: "s",
+  send_at: "2026-12-24T09:00:00Z",
+  ...extra,
 });
+const drain = (...emails: string[]) => ({ emails, descartadas: 0 });
+const link = `${frequenciaUrl("todo-dia", "261224")}&utm_source=q`;
+const fakeDeps = (over: Partial<ResultadoDeps> = {}): ResultadoDeps => ({
+  listCompleted: async () =>
+    [broadcast(1), broadcast(3, { subject: "[teste] s" }), broadcast(4), broadcast(5, { send_at: "2026-12-01T09:00:00Z" })] as never,
+  getContent: async (id) => (id === 4 ? "<p>sem bloco</p>" : `<a href="${frequenciaUrl("todo-dia", "261224")}">`),
+  getRecipients: async () => 1,
+  getLinkClicks: async () => [{ url: link, unique_clicks: 1 }, { url: "https://example.com", unique_clicks: 9 }] as never,
+  clickers: async () => drain("1@x.com"),
+  audience: async () => drain("1@x.com"),
+  ...over,
+});
+
+test("coleta: casa por caminho com UTM diferente; ignora teste, data anterior e broadcast sem o bloco", async () => {
+  const got = await coletarVotos("261224", fakeDeps());
+  assert.deepEqual(got.broadcasts.map((x) => x.votes["todo-dia"]), [["1@x.com"]]);
+  assert.deepEqual(got.avisos, []);
+});
+
+test("coleta: divergência vira aviso; zero do filtro e enviados vazios são erro", async () => {
+  const got = await coletarVotos(
+    "261224",
+    fakeDeps({ clickers: async () => ({ emails: ["1@x.com", "2@x.com"], descartadas: 1 }), getRecipients: async () => 7 }),
+  );
+  const avisos = got.avisos.join("\n");
+  assert.match(avisos, /filtro devolveu 2 e o Kit conta 1/);
+  assert.match(avisos, /1 linha\(s\) sem e-mail/);
+  assert.match(avisos, /stats\.recipients/);
+  assert.match(formatarResultado(apurarFrequencia(got.broadcasts), got.avisos), /AVISO: /);
+  await assert.rejects(coletarVotos("261224", fakeDeps({ clickers: async () => drain() })), /não devolveu ninguém/);
+  await assert.rejects(coletarVotos("261224", fakeDeps({ audience: async () => drain() })), /enviados veio vazio/);
+});
+
+const publicFile = (path: string) => resolve("workers/site/public", `.${path}`, "index.html");
 
 test("páginas: três rotas commitadas, noindex, iguais ao gerador, fora do sitemap", () => {
   const sitemap = readFileSync(resolve("workers/site/public/sitemap.xml"), "utf8");
   assert.ok(!sitemap.includes("/frequencia/"));
   for (const { slug, label } of FREQUENCIA_OPCOES) {
-    const html = readFileSync(resolve("workers/site/public", frequenciaPagePath(slug)), "utf8").replace(/\r\n/g, "\n");
+    const html = readFileSync(publicFile(`/frequencia/${slug}`), "utf8").replace(/\r\n/g, "\n");
     assert.equal(html, buildFrequenciaPageHtml(slug));
     assert.match(html, /<meta name="robots" content="noindex">/);
     assert.ok(html.includes(`Voto registrado: ${label}.`));
   }
 });
 
-test("Worker: serve a página da opção e devolve 404 para opção desconhecida", async () => {
+test("Worker: serve os arquivos reais de public/frequencia e 404 para opção desconhecida", async () => {
   const env = {
     ASSETS: {
       fetch: async (req: Request) => {
-        const slug = new URL(req.url).pathname.split("/")[2];
-        const known = FREQUENCIA_OPCOES.some((o) => o.slug === slug);
-        return known
-          ? new Response(buildFrequenciaPageHtml(slug as never), { headers: { "content-type": "text/html" } })
-          : new Response("nf", { status: 404 });
+        const file = publicFile(new URL(req.url).pathname);
+        return existsSync(file) ? new Response(readFileSync(file, "utf8")) : new Response("nf", { status: 404 });
       },
     },
   };
   const get = (p: string) => site.fetch(new Request(`https://diar.ia.br${p}`), env as never, { waitUntil() {} } as never);
-  for (const o of FREQUENCIA_OPCOES) assert.equal((await get(`/frequencia/${o.slug}?ed=261224`)).status, 200);
+  for (const o of FREQUENCIA_OPCOES) {
+    const res = await get(`/frequencia/${o.slug}?ed=261224`);
+    assert.equal(res.status, 200);
+    assert.ok((await res.text()).includes(`Voto registrado: ${o.label}.`));
+  }
   assert.equal((await get("/frequencia/nunca")).status, 404);
 });
