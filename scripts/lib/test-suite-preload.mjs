@@ -29,10 +29,17 @@ export const TEST_SUITE_ENV = "DIARIA_TEST_SUITE";
 /** Arquivo de teste que originou a árvore de processos (para a mensagem de recusa). */
 export const TEST_SUITE_FILE_ENV = "DIARIA_TEST_SUITE_FILE";
 export const TEST_SUITE_LOG_ENV = "DIARIA_TEST_SUITE_LOG";
+/** URL do preload de quem abriu a suíte; os descendentes herdam. */
+export const TEST_SUITE_PRELOAD_ENV = "DIARIA_TEST_SUITE_PRELOAD";
 
-const HERE = fileURLToPath(import.meta.url);
+const SELF = pathToFileURL(fileURLToPath(import.meta.url)).href;
+// A raiz protegida é a do checkout que abriu a suíte. Uma cópia deste módulo
+// (teste que copia `scripts/` para um tmpdir) não se instala nem protege a
+// própria raiz: tudo abaixo deriva do original.
+const ORIGINAL = process.env[TEST_SUITE_PRELOAD_ENV] || SELF;
+const HERE = fileURLToPath(ORIGINAL);
 const ROOT = resolve(dirname(HERE), "..", "..");
-export const PRELOAD_IMPORT_FLAG = `--import=${pathToFileURL(HERE).href}`;
+export const PRELOAD_IMPORT_FLAG = `--import=${ORIGINAL}`;
 export const EMPTY_DOTENV_PATH = join(dirname(HERE), "test-suite.empty");
 
 /**
@@ -42,11 +49,14 @@ export const EMPTY_DOTENV_PATH = join(dirname(HERE), "test-suite.empty");
  */
 export function withTestSuiteBarrier(env) {
   const current = env.NODE_OPTIONS ?? "";
+  const preload = env[TEST_SUITE_PRELOAD_ENV] || ORIGINAL;
+  const flag = `--import=${preload}`;
   return {
     ...env,
     [TEST_SUITE_ENV]: "1",
+    [TEST_SUITE_PRELOAD_ENV]: preload,
     DOTENV_CONFIG_PATH: env.DOTENV_CONFIG_PATH ?? EMPTY_DOTENV_PATH,
-    NODE_OPTIONS: current.includes(PRELOAD_IMPORT_FLAG) ? current : `${current} ${PRELOAD_IMPORT_FLAG}`.trim(),
+    NODE_OPTIONS: current.includes(flag) ? current : `${current} ${flag}`.trim(),
   };
 }
 
@@ -309,7 +319,7 @@ function install() {
   syncBuiltinESMExports();
 }
 
-if (process.env[TEST_SUITE_ENV] === "1" && !globalThis[INSTALLED]) {
+if (process.env[TEST_SUITE_ENV] === "1" && ORIGINAL === SELF && !globalThis[INSTALLED]) {
   globalThis[INSTALLED] = true;
   install();
 }

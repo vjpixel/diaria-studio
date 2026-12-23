@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isCredentialEnvName, suiteChildEnv } from "../scripts/run-tests.ts";
-import { isLocalHost, PRELOAD_IMPORT_FLAG, TEST_SUITE_ENV } from "../scripts/lib/test-suite-preload.mjs";
+import { isLocalHost, PRELOAD_IMPORT_FLAG, TEST_SUITE_ENV, TEST_SUITE_PRELOAD_ENV } from "../scripts/lib/test-suite-preload.mjs";
 import { wranglerKvPut } from "../scripts/lib/poll-kv.ts";
 import { openClariceDb, openClariceDbReadOnly } from "../scripts/lib/clarice-db.ts";
 import { openDiariaSubscribersDb } from "../scripts/lib/diaria-subscribers-db.ts";
@@ -34,6 +34,8 @@ before(() => {
 });
 after(() => rmSync(fake, { recursive: true, force: true }));
 
+const fakePreload = () => pathToFileURL(join(fake, "scripts", "lib", "preload.mjs")).href;
+
 /** Roda `code` (ESM) num filho com a barreira do checkout falso. */
 function child(code: string, extra: NodeJS.ProcessEnv = {}) {
   const script = join(fake, "probe.mjs");
@@ -45,7 +47,9 @@ function child(code: string, extra: NodeJS.ProcessEnv = {}) {
       PATH: process.env.PATH,
       SystemRoot: process.env.SystemRoot,
       [TEST_SUITE_ENV]: "1",
-      NODE_OPTIONS: `--import=${pathToFileURL(join(fake, "scripts", "lib", "preload.mjs")).href}`,
+      // O checkout falso faz o papel de quem abriu a suíte.
+      [TEST_SUITE_PRELOAD_ENV]: fakePreload(),
+      NODE_OPTIONS: `--import=${fakePreload()}`,
       ...extra,
     },
   });
@@ -288,6 +292,38 @@ describe("#16506 — revisão da barreira", () => {
     const inSuite = run();
     assert.equal(inSuite.status, 0, inSuite.stderr);
     assert.doesNotMatch(inSuite.stderr, /cota da Brevo/);
+  });
+});
+
+describe("#16506 — cópia do preload", () => {
+  it("script de um checkout copiado escreve no data/ dele; o do original segue recusado", () => {
+    const copy = mkdtempSync(join(tmpdir(), "suite-barrier-copia-16506-"));
+    try {
+      mkdirSync(join(copy, "scripts", "lib"), { recursive: true });
+      mkdirSync(join(copy, "data"));
+      // O nome original, como num `cpSync` de `scripts/`.
+      copyFileSync(join(ROOT, "scripts", "lib", "test-suite-preload.mjs"), join(copy, "scripts", "lib", "test-suite-preload.mjs"));
+      writeFileSync(
+        join(copy, "scripts", "probe.mjs"),
+        `import { isRealDataPath } from "./lib/test-suite-preload.mjs";
+        import fs from "node:fs";
+        import { spawnSync } from "node:child_process";
+        const [copyData, originalData, depth] = [process.argv[2], process.argv[3], process.argv[4]];
+        const msg = (fn) => { try { fn(); return "PASSOU"; } catch (e) { return e.code; } };
+        console.log(msg(() => fs.writeFileSync(copyData, "x")), msg(() => fs.writeFileSync(originalData, "x")),
+          isRealDataPath(copyData), isRealDataPath(originalData));
+        if (!depth) spawnSync(process.execPath, [process.argv[1], copyData, originalData, "1"],
+          { stdio: "inherit", env: { ...process.env, NODE_OPTIONS: "--no-warnings" } });`,
+      );
+      const out = child(`${PRELUDE}
+        import { spawnSync } from "node:child_process";
+        process.stdout.write(spawnSync(process.execPath, [${JSON.stringify(join(copy, "scripts", "probe.mjs"))},
+          ${JSON.stringify(join(copy, "data", "novo.txt"))}, join(HERE, "data", "registro.jsonl")], { encoding: "utf8" }).stdout);`);
+      assert.equal(out, "PASSOU ETESTSUITE false true\nPASSOU ETESTSUITE false true");
+      assert.equal(readFileSync(join(fake, "data", "registro.jsonl"), "utf8"), "linha-original\n");
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+    }
   });
 });
 
