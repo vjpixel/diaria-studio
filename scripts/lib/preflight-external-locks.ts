@@ -33,6 +33,7 @@
  *   npx tsx scripts/lib/preflight-external-locks.ts [--skip-oauth]
  */
 
+import { GOOGLE_CREDENTIALS_FILE, resolveSecretFile } from "./secret-files.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve, dirname, join } from "node:path";
@@ -86,7 +87,7 @@ export async function checkOAuthLock(
   fetchImpl: typeof fetch = fetch,
   _now?: number,
   tokenHealthFn?: (f: typeof fetch) => ReturnType<typeof checkTokenHealth>,
-  credentialsPath: string = resolve(ROOT, "data", ".credentials.json"),
+  credentialsPath: string = resolveSecretFile(GOOGLE_CREDENTIALS_FILE),
 ): Promise<LockCheckResult> {
   // Quando o tokenHealthFn é injetado (testes), pular o existsSync — o mock
   // simula o comportamento pós-credentials, incluindo expirado.
@@ -97,7 +98,7 @@ export async function checkOAuthLock(
       blocks_stages: [0, 1, 3, 4, 5],
       reauth_action:
         "npx tsx scripts/oauth-setup.ts  (re-autentica em ~1min; rode /diaria-inbox depois)",
-      detail: `data/.credentials.json ausente — nenhuma credencial OAuth encontrada`,
+      detail: `${credentialsPath} ausente — nenhuma credencial OAuth encontrada`,
     };
   }
 

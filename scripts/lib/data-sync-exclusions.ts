@@ -56,6 +56,9 @@ export const DATA_LOCAL_ONLY_PATTERNS: readonly string[] = [
   "inbox*.md",
   "drive-cache*.json",
   "*safeBackup*",
+  // #16377: credencial OAuth nunca atravessa máquinas; o `*` final cobre
+  // cópias de conflito (`.conflictN`) e temporários.
+  "*credentials*.json*",
 ];
 
 /** Nome da pasta de `data/` dentro do Drive. Os filtros casam a pasta em

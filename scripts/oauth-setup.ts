@@ -3,7 +3,7 @@
  *
  * Setup único de OAuth 2.0 para as APIs do Google (Drive + Gmail).
  * Abre o browser para o fluxo de consentimento e salva os tokens em
- * `data/.credentials.json`.
+ * `~/.config/diaria/.credentials.json` (#16377).
  *
  * Pré-requisitos:
  *   1. Crie um projeto no Google Cloud Console (console.cloud.google.com).
@@ -15,8 +15,8 @@
  *      Ou adicione ao seu .env local (não commitado).
  *   5. Execute: npx tsx scripts/oauth-setup.ts
  *
- * O script salva os tokens em `data/.credentials.json` (gitignored), e só
- * depois de conferir que a conta autorizada é a de
+ * O script salva os tokens em `~/.config/diaria/.credentials.json` (0600, fora
+ * de `data/`, #16377), e só depois de conferir que a conta autorizada é a de
  * `platform.config.json` → `inbox.editor_personal_email` (#16381): o
  * `inbox-drain.ts` lê os Enviados dela.
  *
@@ -57,9 +57,10 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { GOOGLE_CREDENTIALS_FILE, secretsDir } from "./lib/secret-files.ts";
 import { invalidateGoogleTokenCache } from "./lib/google-auth.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
@@ -67,8 +68,9 @@ import { waitForCode, type WaitForCodeOptions } from "./lib/oauth-local-redirect
 import { resolveEditorEmail } from "./lib/inbox-stats.ts";
 import { gmailEquivalent } from "./lib/canonicalize-gmail.ts";
 
+// #16377: fora de data/ (sincronizada pelo Drive); um token por máquina.
 const ROOT = resolve(import.meta.dirname, "..");
-const CREDENTIALS_PATH = resolve(ROOT, "data", ".credentials.json");
+const CREDENTIALS_PATH = join(secretsDir(), GOOGLE_CREDENTIALS_FILE);
 const REDIRECT_PORT = 8765;
 const REDIRECT_PATH = "/oauth/callback";
 const REDIRECT_URI = `http://localhost:${REDIRECT_PORT}${REDIRECT_PATH}`;
@@ -274,8 +276,8 @@ export async function runOAuthSetup(deps: OAuthSetupDeps): Promise<number> {
 
   await assertAuthorizedAccount(tokens.access_token, expectedAccount, fetchImpl);
 
-  // Garantir que data/ existe
-  mkdirSync(dirname(credentialsPath), { recursive: true });
+  // `mode` só vale para diretório criado agora.
+  mkdirSync(dirname(credentialsPath), { recursive: true, mode: 0o700 });
   const credentials = {
     client_id: clientId,
     client_secret: clientSecret,
@@ -291,16 +293,20 @@ export async function runOAuthSetup(deps: OAuthSetupDeps): Promise<number> {
 
   // #6799 (finding do code-reviewer, PR #6809): mesma escrita atômica de
   // `google-auth.ts::saveCredentials` — este é o OUTRO writer do mesmo
-  // `data/.credentials.json` compartilhado, e é justamente rodado durante
+  // arquivo de credenciais, e é justamente rodado durante
   // um incidente (o editor re-autentica aqui em resposta ao banner de token
   // expirado) — o momento em que um refresh concorrente de outro script via
   // Task Scheduler é mais provável, não menos.
-  writeFileAtomic(credentialsPath, JSON.stringify(credentials, null, 2) + "\n");
+  writeFileAtomic(credentialsPath, JSON.stringify(credentials, null, 2) + "\n", { mode: 0o600 });
   // #16190: conta nova = cache local do access token antigo descartado. Esta
   // escrita completa (com access_token/expiry_ms) segue de propósito: código
   // velho em outra máquina ainda lê esses campos.
   invalidateGoogleTokenCache();
   console.log(`\n✅ Tokens salvos em ${credentialsPath}`);
+  console.log(
+    "ℹ️  O token vale só nesta máquina (#16377): rode este setup também nas outras. " +
+      "Uma cópia antiga em data/.credentials.json deixa de ser lida aqui.",
+  );
   console.log("\nSetup concluído! Próximos passos:");
   console.log("  • drive-sync.ts e inbox-drain.ts agora funcionam automaticamente.");
   console.log("  • Para testar: npx tsx scripts/drive-sync.ts --mode push --edition-dir data/editions/YYMMDD/ --stage 0 --files ''");

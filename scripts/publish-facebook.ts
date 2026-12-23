@@ -1010,7 +1010,7 @@ async function main(): Promise<number | void> {
     if (defaultMissing) {
       console.error(
         `ERRO: credencial da página ${DEFAULT_FACEBOOK_PAGE_SLUG} incompleta (faltam: ${defaultMissing.missing.join(", ")}).\n` +
-          "Adicionar em .env (preferido) ou em data/.fb-credentials.json (legacy).\n" +
+          "Adicionar em .env (preferido) ou em ~/.config/diaria/.fb-credentials.json (legacy).\n" +
           `Page ID: ${DIARIA_FACEBOOK_PAGE_URL} → Sobre → ID da página. Token: https://developers.facebook.com/tools/explorer\n` +
           "(selecionar app + Page Diar.ia → Generate Page Access Token long-lived).",
       );

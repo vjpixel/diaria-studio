@@ -140,7 +140,7 @@ function fixFor(id: MontageEnvItemId, platform: string, python: string): string 
     case "opencv":
       return `uv pip install --python "${python}" -r scripts/video/montagem-requirements.txt (face/gaze indisponíveis; usar enquadramento manual)`;
     case "drive":
-      return "Drive for desktop com a diaria.editor montada (I:/Meu Drive/diaria-studio-video) ou OAuth do projeto válido (data/.credentials.json; renovar com scripts/oauth-setup.ts)";
+      return "Drive for desktop com a diaria.editor montada (I:/Meu Drive/diaria-studio-video) ou OAuth do projeto válido (~/.config/diaria/.credentials.json; renovar com scripts/oauth-setup.ts)";
     case "disk":
       return MONTAGE_DISK_FIX;
     case "deepfilter":

@@ -124,7 +124,7 @@ Setup único de OAuth. O mesmo refresh token cobre inbox-drain (submissões do e
    npx tsx scripts/oauth-setup.ts
    ```
 3. Browser abre no Google Consent Screen → autorizar.
-4. Token salvo em `data/.credentials.json` (gitignored).
+4. Token salvo em `~/.config/diaria/.credentials.json` (0600, um por máquina, #16377).
 
 Validar:
 
@@ -162,7 +162,7 @@ Setup único no Cloud Console (não precisa repetir por máquina):
 
 Validar:
 
-1. Apagar `data/.credentials.json`
+1. Apagar `~/.config/diaria/.credentials.json` (e `data/.credentials.json`, se ainda existir: ele volta a ser lido sem o novo)
 2. Rodar `npx tsx scripts/oauth-setup.ts`
 3. Consent screen deve mostrar **Diar.ia** (e logo, se configurado) — não
    "Projeto sem título".
@@ -176,7 +176,7 @@ Pra Stage 6 publicação no Facebook.
 1. Em https://developers.facebook.com/, criar um App (tipo Business).
 2. Adicionar produto **Pages API**.
 3. Obter **Page Access Token** de longa duração pra página Diar.ia.
-4. Criar `data/.fb-credentials.json`:
+4. Criar `~/.config/diaria/.fb-credentials.json` (no Linux, `chmod 700` no diretório e `600` no arquivo):
    ```json
    {
      "page_id": "839717705901271",
@@ -277,7 +277,7 @@ Opcional (pode rodar depois da 1ª edição):
 - Label `Diaria` não tinha emails. Configurar filtro (seção 4.3, opção A passo 2).
 
 ### `fb_post_id` missing depois de Stage 6
-- `data/.fb-credentials.json` ausente ou com token expirado. Revisar seção 6.
+- `~/.config/diaria/.fb-credentials.json` (ou o legado em `data/`) ausente ou com token expirado. Revisar seção 6.
 
 ### inbox-drain / upload de imagens sociais falham silenciosamente
 - Token OAuth caducou. `npx tsx scripts/oauth-setup.ts` de novo.
