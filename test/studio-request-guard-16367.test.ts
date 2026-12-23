@@ -10,7 +10,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startStudioServer, type StudioServer } from "../scripts/studio-ui/server.ts";
-import { checkRequest, createAccessVerifier, loadGuardConfig } from "../scripts/studio-ui/request-guard.ts";
+import { JWKS_MAX_STALE_MS, checkRequest, createAccessVerifier, loadGuardConfig } from "../scripts/studio-ui/request-guard.ts";
 import { PANEL_CSP, PANEL_INLINE_SCRIPTS, cspScriptHash } from "../scripts/studio-ui/page-csp.ts";
 import { SECURITY_HEADERS } from "../scripts/studio-ui/static-serve.ts";
 // @ts-ignore módulo .js do front, sem tipos
@@ -122,6 +122,46 @@ describe("JWT do Access (#16367)", () => {
   it("JWKS fora do ar recusa (falha fechado)", async () => {
     const down = createAccessVerifier({ teamDomain: TEAM, aud: AUD }, { fetchImpl: (async () => new Response("", { status: 500 })) as typeof fetch });
     assert.equal((await down(jwt())).ok, false);
+  });
+
+  it("renovação falhando usa a chave em cache até o prazo, com aviso; depois recusa", async () => {
+    let clock = Date.now();
+    let up = true;
+    let fetches = 0;
+    const warnings: string[] = [];
+    const flaky = (async () => {
+      fetches++;
+      if (!up) throw new Error("rede fora");
+      return new Response(JSON.stringify(jwks));
+    }) as typeof fetch;
+    const v = createAccessVerifier(
+      { teamDomain: TEAM, aud: AUD },
+      { fetchImpl: flaky, now: () => clock, warn: (m) => warnings.push(m) },
+    );
+    const token = () => jwt({ exp: Math.floor(clock / 1000) + 600 });
+    const start = clock;
+
+    assert.equal((await v(token())).ok, true);
+    up = false;
+    clock = start + 2 * 3_600_000;
+    assert.equal((await v(token())).ok, true);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /chave em cache/);
+    // logo após a falha não busca de novo
+    const before = fetches;
+    assert.equal((await v(token())).ok, true);
+    assert.equal(fetches, before);
+    // kid que o cache não tem continua recusado
+    assert.equal((await v(jwt({ exp: Math.floor(clock / 1000) + 600 }, { kid: "k2" }))).ok, false);
+
+    clock = start + JWKS_MAX_STALE_MS - 1;
+    assert.equal((await v(token())).ok, true);
+    clock = start + JWKS_MAX_STALE_MS;
+    assert.equal((await v(token())).ok, false, "prazo vencido falha fechado");
+
+    up = true;
+    clock += 60_000;
+    assert.equal((await v(token())).ok, true, "volta quando a busca volta");
   });
 });
 

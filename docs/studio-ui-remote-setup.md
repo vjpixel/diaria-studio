@@ -133,7 +133,7 @@ STUDIO_ACCESS_TEAM_DOMAIN=<time>.cloudflareaccess.com   # Zero Trust -> Settings
 STUDIO_ACCESS_AUD=<AUD tag>                             # Access -> Applications -> a do Studio -> Overview
 ```
 
-Vale para `studio.diar.ia.br` e o host de `STUDIO_REMOTE_URL`; loopback nunca exige. Com só uma das duas, o host público é recusado. Depois de reiniciar, abra o Studio pelo celular: se der 403, o motivo vem na resposta; para voltar atrás, apague as duas linhas e reinicie.
+Vale para `studio.diar.ia.br` e o host de `STUDIO_REMOTE_URL`; loopback nunca exige. Se a renovação das chaves do Access falhar, a última chave obtida vale por até 24h (com aviso no log); depois disso, ou sem nenhuma chave, o host público é recusado. Com só uma das duas, o host público é recusado. Depois de reiniciar, abra o Studio pelo celular: se der 403, o motivo vem na resposta; para voltar atrás, apague as duas linhas e reinicie.
 
 ---
 

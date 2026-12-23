@@ -185,27 +185,55 @@ const JWKS_TTL_MS = 60 * 60 * 1000;
 /** Intervalo mínimo entre buscas do JWKS (kid desconhecido não vira flood). */
 const JWKS_MIN_REFETCH_MS = 30 * 1000;
 const CLOCK_SKEW_S = 60;
+/**
+ * Prazo máximo, desde a última busca BEM-SUCEDIDA, em que uma chave em cache
+ * ainda vale quando renovar o JWKS falha. Depois dele, falha fechada. A Access
+ * troca de chave a cada 6 semanas e mantém a anterior por 7 dias.
+ */
+export const JWKS_MAX_STALE_MS = 24 * 60 * 60 * 1000;
 
 export function createAccessVerifier(
   config: AccessConfig,
-  opts: { fetchImpl?: typeof fetch; now?: () => number } = {},
+  opts: { fetchImpl?: typeof fetch; now?: () => number; warn?: (message: string) => void } = {},
 ): AccessVerifier {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const now = opts.now ?? Date.now;
   let keys: AccessJwk[] = [];
   let fetchedAt = -Infinity;
+  let failedAt = -Infinity;
+  const warn = opts.warn ?? ((message: string) => console.warn(message));
+
+  async function refresh(): Promise<void> {
+    const res = await fetchImpl(`${config.teamDomain}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) throw new Error(`JWKS HTTP ${res.status}`);
+    const body = (await res.json()) as { keys?: AccessJwk[] };
+    if (!Array.isArray(body.keys) || body.keys.length === 0) throw new Error("JWKS sem chaves");
+    keys = body.keys;
+    fetchedAt = now();
+  }
 
   async function keyFor(kid: string): Promise<AccessJwk | undefined> {
     const find = () => keys.find((k) => k.kid === kid);
     const age = now() - fetchedAt;
     if (find() && age < JWKS_TTL_MS) return find();
+    // Chave vencida mas ainda dentro do prazo: serve se a renovação falhar.
+    const stale = () => (now() - fetchedAt < JWKS_MAX_STALE_MS ? find() : undefined);
+    // Após uma falha, quem tem chave utilizável não espera outra busca já.
+    if (stale() && now() - failedAt < JWKS_MIN_REFETCH_MS) return stale();
     if (age >= JWKS_MIN_REFETCH_MS) {
-      const res = await fetchImpl(`${config.teamDomain}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(10_000) });
-      if (!res.ok) throw new Error(`JWKS HTTP ${res.status}`);
-      const body = (await res.json()) as { keys?: AccessJwk[] };
-      if (!Array.isArray(body.keys) || body.keys.length === 0) throw new Error("JWKS sem chaves");
-      keys = body.keys;
-      fetchedAt = now();
+      try {
+        await refresh();
+      } catch (e) {
+        failedAt = now();
+        const fallback = stale();
+        if (!fallback) throw e;
+        const hours = ((now() - fetchedAt) / 3_600_000).toFixed(1);
+        warn(
+          `[studio-server] falha ao renovar as chaves do Cloudflare Access (${(e as Error).message}); ` +
+            `usando a chave em cache, obtida há ${hours}h (vale até ${JWKS_MAX_STALE_MS / 3_600_000}h).`,
+        );
+        return fallback;
+      }
     }
     return find();
   }
