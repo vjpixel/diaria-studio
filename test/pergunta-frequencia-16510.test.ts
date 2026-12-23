@@ -40,7 +40,11 @@ test("janela: 5 dias úteis a partir da 261224, sem fim de semana", () => {
 
 test("config do repo liga a janela na 261224", () => {
   const real = JSON.parse(readFileSync(resolve("platform.config.json"), "utf8")).pergunta_frequencia;
-  assert.deepEqual([real.enabled, real.first_edition, real.editions], [true, "261224", 5]);
+  assert.deepEqual([real.enabled, real.first_edition, real.editions], [true, "261224", 6]);
+  for (const d of ["261224", "261225", "261228", "261229", "261230", "261231"]) {
+    assert.equal(perguntaFrequenciaAtiva(d, real), true, d);
+  }
+  for (const d of ["261223", "261226", "261227", "270101"]) assert.equal(perguntaFrequenciaAtiva(d, real), false, d);
 });
 
 const content = (edition: string) => ({
