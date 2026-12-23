@@ -10,6 +10,7 @@
  * uma casa: em 3 edições cada formato passa uma vez por cada destaque, e em 15
  * cada um passa uma vez por cada dia da semana em cada destaque.
  */
+import { createHash } from "node:crypto";
 import { businessDaysBetween } from "./acervo-staleness.ts";
 import { wilson } from "./anuncios-ranking.ts";
 import type { NarrativeFormat } from "./narrative-carousel.ts";
@@ -44,6 +45,34 @@ export function rotationFor(cfg: RotationConfig, edition: string, destaques: num
   if (!cfg.enabled || !/^\d{6}$/.test(edition) || edition < cfg.inicio) return null;
   const day = businessDaysBetween(iso(cfg.inicio), iso(edition));
   return Array.from({ length: destaques }, (_, slot) => ROTATION_FORMATS[(slot + day) % ROTATION_FORMATS.length]);
+}
+
+export interface RotationItem {
+  /** Pasta do item dentro de `_internal/carrossel/`; ligada à notícia, não à posição. */
+  id: string;
+  formato: CarouselFormat;
+  source_url: string;
+}
+export interface RotationPlan {
+  edicao: string;
+  itens: RotationItem[];
+}
+/** Pura: o plano da edição. Notícia que já tinha formato fica com ele, mesmo em outra posição. */
+export function buildPlan(edicao: string, urls: readonly string[], formats: readonly CarouselFormat[], previous: RotationPlan | null): RotationPlan {
+  const kept = new Map((previous?.itens ?? []).filter((i) => urls.includes(i.source_url) && formats.includes(i.formato)).map((i) => [i.source_url, i]));
+  const free = [...formats];
+  for (const i of kept.values()) {
+    const at = free.indexOf(i.formato);
+    if (at >= 0) free.splice(at, 1);
+  }
+  const itens = urls.map((source_url, slot): RotationItem => {
+    const old = kept.get(source_url);
+    if (old) return old;
+    // Sem plano anterior vale a posição; com ele, o formato que a notícia trocada deixou livre.
+    const formato = kept.size === 0 ? formats[slot] : (free.shift() ?? formats[slot]);
+    return { id: `${formato}-${createHash("sha256").update(source_url).digest("hex").slice(0, 8)}`, formato, source_url };
+  });
+  return { edicao, itens };
 }
 
 export interface RotationMeasurement {
