@@ -75,6 +75,8 @@ const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   DIARIA_SOCIAL_ROTATION_LOG: "path do log de rotação apontado por teste",
   PMAX_SWAP_PLAN_OUT: "path do plano apontado por teste",
   CONTINUO_MODEL_PROMOTION_FABRICATION_CMD: "comando fabricado pelos testes do write-hermes-config",
+  // Do próprio git.
+  GIT_SSH_COMMAND: "variável do git; memory-sync.ts só a preserva ou aplica o padrão sem prompt (#16525)",
 };
 
 /** Declaradas no `.env.example` sem leitor no código, de propósito. */
