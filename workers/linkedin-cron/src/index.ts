@@ -1,4 +1,4 @@
-import { verifyDispatchRecord, type DispatchRecord } from "./dispatch-record";
+import { verifyDispatchRecord, VIDEO_FALLBACK_PREFIX, type DispatchRecord, type VideoFallbackRecord } from "./dispatch-record";
 /**
  * diaria-linkedin-cron — Cloudflare Worker (#TBD)
  *
@@ -1913,6 +1913,17 @@ export default {
       const verification = url.searchParams.get("verify") === "true" && items[0]
         ? await verifyDispatchRecord(items[0], await withRefreshedThreadsToken(env)) : undefined;
       return json({ items, ...(verification && { verification }) });
+    }
+    // #16273 — lido por `scripts/worker-dlq-alarm.ts`, que abre issue.
+    if (path === "/video-fallbacks" && request.method === "GET") {
+      if (!isAuthorized(request, env)) return json({ error: "unauthorized" }, 401);
+      const { keys } = await env.LINKEDIN_QUEUE.list({ prefix: VIDEO_FALLBACK_PREFIX });
+      const items: VideoFallbackRecord[] = [];
+      for (const k of keys) {
+        const raw = await env.LINKEDIN_QUEUE.get(k.name);
+        if (raw) items.push(JSON.parse(raw) as VideoFallbackRecord);
+      }
+      return json({ items });
     }
     if (path === "/list" && request.method === "GET") {
       return handleList(request, env);

@@ -9,14 +9,14 @@ Script: `scripts/carrossel-narrativo.ts` (uso no cabeçalho). As imagens saem s�
 1. Criar uma pasta com `spec.json`: URL da notícia (a mesma do destaque em `01-approved.json`), personagens fixos, imagem de referência deles e as cenas (título, texto e ação).
 2. `roteiro`, e **conferir cada `roteiro-N.jpg` antes de pintar**: rosto trocado, movimento para trás, objeto no lugar errado. Corrigir a cena na spec e rodar `roteiro --cenas N --refazer`.
 3. `pintar` e `montar --cta {edição}/04-d1-carousel-cta-4x5.jpg`. Conferir `prova-N.jpg` e os vídeos. Texto que não cabe dá erro: reescrever, nunca encolher.
-4. Com o visual aprovado, `subir --edition-dir {edição}`, antes da Etapa 5.
+4. Com o visual aprovado, `subir --edition-dir {edição}`, antes da Etapa 5 e com o Worker já atualizado. Ele recusa notícia que não é destaque da edição, slide de texto ou pintura antigos e, sem `--aceitar-avisos`, pintura que não casou com o roteiro.
 
 Precisa de `ffmpeg`, Georgia instalada e do Python com OpenCV (o da montagem de vídeo).
 
 ## Publicação
 
-`subir` grava `_internal/carrossel-narrativo.json`. O `publish-instagram.ts --schedule` usa o carrossel do destaque cuja notícia é a do manifesto, então trocar a ordem dos destaques não troca as histórias. Sem manifesto, ou com ele incompleto, sai o carrossel de sempre.
+`subir` grava `_internal/carrossel-narrativo.json`. O `publish-instagram.ts --schedule` usa o carrossel do destaque cuja notícia é a do manifesto, então trocar a ordem dos destaques não troca as histórias. Sem manifesto, ou com ele incompleto, sai o carrossel de sempre. O registro local grava `carousel_requested: "animado"`: é o pedido, não a prova do que saiu.
 
-O Worker cria os slides de vídeo na Meta e, se algum falhar antes de o post existir, publica os mesmos slides parados e manda alerta. Medido em 22/12/2026 com 8 vídeos e 1 imagem, sem publicar: 84 s até o carrossel ficar pronto, para um teto de 130 s.
+O Worker cria os slides de vídeo na Meta e, se algum falhar antes de o post existir, publica os mesmos slides parados. O registro fica em `GET /video-fallbacks`, e o alarme `worker-dlq-alarm.ts` (a cada 6 h) abre uma issue. Se não der para provar que o post com vídeo não saiu, ele não publica a segunda versão: vai para a DLQ como envio ambíguo. Medido em 22/12/2026 com 8 vídeos e 1 imagem, sem publicar: 84 s até o carrossel ficar pronto, para um teto de 130 s.
 
 **Só o Instagram publica vídeo aqui.** Facebook, LinkedIn (PDF), TikTok, X e Threads seguem com o carrossel de sempre: TikTok e o multi-imagem do LinkedIn só aceitam imagem, e no Facebook a documentação não mostra vídeo misturado com fotos na página.

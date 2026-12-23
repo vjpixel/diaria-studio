@@ -16,6 +16,16 @@ export interface DispatchRecord {
   ig_account?: string;
 }
 
+/** #16273 — carrossel com vídeo que saiu com os slides parados. Chave própria,
+ * fora de `fired:`, para o alarme agendado listar sem ler todos os disparos. */
+export const VIDEO_FALLBACK_PREFIX = "video-fallback:";
+export interface VideoFallbackRecord {
+  key: string;
+  destaque: string;
+  scheduled_at: string;
+  reason: string;
+}
+
 // Whitelist only: never persist payload, credentials, URLs or platform error bodies.
 export async function recordDispatch(kv: KVNamespace | undefined, key: string, entry: QueueEntry, outcome: FireOutcome): Promise<void> {
   const record: DispatchRecord = {
@@ -31,6 +41,16 @@ export async function recordDispatch(kv: KVNamespace | undefined, key: string, e
   } catch {
     // Observability failure must never re-dispatch an already published post.
     console.error(JSON.stringify({ event: "dispatch_record_failed", key }));
+  }
+  if (outcome.status !== "fired" || !outcome.videoFallback) return;
+  const fallback: VideoFallbackRecord = {
+    key: `${VIDEO_FALLBACK_PREFIX}${key}`, destaque: entry.destaque, scheduled_at: entry.scheduled_at,
+    reason: outcome.videoFallback.slice(0, 500),
+  };
+  try {
+    await kv?.put(fallback.key, JSON.stringify(fallback), { expirationTtl: 30 * 86400 });
+  } catch {
+    console.error(JSON.stringify({ event: "video_fallback_record_failed", key }));
   }
 }
 

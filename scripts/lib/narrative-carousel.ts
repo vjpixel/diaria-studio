@@ -11,6 +11,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { canonicalize } from "./url-utils.ts";
 
 export const NARRATIVE_MANIFEST = "_internal/carrossel-narrativo.json";
 /** Slides ao todo, com o convite no fim (decisão do editor na #16273). */
@@ -107,6 +108,14 @@ export function readNarrativeManifest(editionDir: string): NarrativeManifestEntr
   return parsed as NarrativeManifestEntry[];
 }
 
+/** URLs dos destaques aprovados, na ordem D1..D3. */
+export function approvedUrls(editionDir: string): string[] {
+  const approved = JSON.parse(readFileSync(resolve(editionDir, "_internal/01-approved.json"), "utf8")) as {
+    highlights?: Array<{ url?: string; article?: { url?: string } }>;
+  };
+  return (approved.highlights ?? []).map((h) => canonicalize(h?.url ?? h?.article?.url ?? ""));
+}
+
 /**
  * Carrossel narrativo do destaque, ou `null` (sai o carrossel de sempre).
  * Tudo ou nada, e nunca derruba o canal: manifesto quebrado vira aviso.
@@ -122,12 +131,13 @@ export function resolveNarrativeCarousel(
   try {
     const entries = readNarrativeManifest(editionDir);
     if (entries.length === 0) return null;
-    const approved = JSON.parse(readFileSync(resolve(editionDir, "_internal/01-approved.json"), "utf8")) as {
-      highlights?: Array<{ url?: string; article?: { url?: string } }>;
-    };
-    const h = approved.highlights?.[Number(n) - 1];
-    const url = h?.url ?? h?.article?.url;
-    const entry = url ? entries.find((e) => e?.source_url === url) : undefined;
+    const urls = approvedUrls(editionDir);
+    const same = (e: NarrativeManifestEntry) => canonicalize(e?.source_url ?? "");
+    if (n === "1") {
+      for (const e of entries) if (!urls.includes(same(e))) warn(`[carrossel-narrativo] ${e?.source_url} não é destaque desta edição: não sai (#16273)`);
+    }
+    const url = urls[Number(n) - 1];
+    const entry = url ? entries.find((e) => same(e) === url) : undefined;
     if (!entry) return null;
     const problem = manifestEntryProblem(entry);
     if (problem) {

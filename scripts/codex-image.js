@@ -111,11 +111,11 @@ export function parseCliArgs(argv) {
   return { positional, refs };
 }
 
-export function checkAspect(srcW, srcH, dstW, dstH, who = 'Codex') {
+export function checkAspect(srcW, srcH, dstW, dstH, who = 'Codex', max = MAX_ASPECT_MISMATCH) {
   if (!dstW || !dstH) return null;
   const ratio = (srcW / srcH) / (dstW / dstH);
   const off = ratio >= 1 ? ratio : 1 / ratio;
-  return off > MAX_ASPECT_MISMATCH
+  return off > max
     ? `proporção errada: ${who} gerou ${srcW}x${srcH}, alvo ${dstW}x${dstH}`
     : null;
 }
@@ -238,8 +238,9 @@ export function verifySessionImage(png, stdout, generatedImagesDir = path.join(p
   if (!matches) throw new Error(`CODEX_IMAGE_PROVENANCE: ${OUT_NAME} não corresponde à sessão ${sessions[0]}`);
 }
 
-/** `sd.raw_prompt` (#16273) substitui o prompt montado: folhas de quadros têm instrução própria.
- * Gera a imagem; lança Error em qualquer falha. `run` injetável para teste. */
+/** Gera a imagem; lança Error em qualquer falha. `run` injetável para teste.
+ * #16273: `sd.raw_prompt` substitui o prompt montado (folhas de quadros têm instrução
+ * própria) e `sd.max_aspect_mismatch` aperta a tolerância de proporção. */
 export async function generateWithCodex(sd, outPath, userCfg = {}, run = defaultRun, generatedImagesDir) {
   const cfg = { ...DEFAULTS, ...userCfg };
   const refs = Array.isArray(sd.reference_images) ? sd.reference_images : [];
@@ -256,7 +257,7 @@ export async function generateWithCodex(sd, outPath, userCfg = {}, run = default
     if (!fs.existsSync(png)) throw new Error(`NO_IMAGE_FILE: Codex terminou sem gravar ${OUT_NAME}`);
     verifySessionImage(png, r.stdout, generatedImagesDir);
     const meta = await sharp(png).metadata();
-    const bad = checkAspect(meta.width, meta.height, sd.final_width, sd.final_height);
+    const bad = checkAspect(meta.width, meta.height, sd.final_width, sd.final_height, undefined, sd.max_aspect_mismatch);
     if (bad) throw new Error(bad);
     let pipeline = sharp(png);
     if (sd.final_width && sd.final_height) {

@@ -1047,6 +1047,8 @@ async function main(): Promise<number | void> {
       ? narrative.stills
       : resolveCarouselImageUrls(images, d, { swipeCover: isCarouselSwipeIndicatorEnabled() }) ?? [imageUrl];
 
+    if (narrative && !doSchedule) console.warn(`[instagram] ${d}: carrossel animado só sai com --schedule; publicando os slides parados (#16273)`);
+
     // #3817 — modo --schedule: enfileira no Worker em vez de publicar agora.
     // scheduled_at vem da MESMA fonte usada por Facebook/LinkedIn
     // (fallback_schedule: d1 18:00, d2 12:00, d3 21:00 — compute-social-schedule.ts, #10305).
@@ -1111,7 +1113,7 @@ async function main(): Promise<number | void> {
             status: "scheduled",
             scheduled_at: scheduledIso,
             worker_queue_key: response.key,
-            ...(narrative && { carousel_format: "animado" }), // #16273: base do comparativo de formatos
+            ...(narrative && { carousel_requested: "animado" }), // #16273: o pedido; se saiu parado, o Worker registra em /video-fallbacks
             ...(umReady?.firstComment && { first_comment_queued: true }), // #11724
           };
           tagAndAppend(entry);

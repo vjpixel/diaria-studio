@@ -80,6 +80,7 @@ import { fileURLToPath } from "node:url";
 
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import type { PostEntry, SocialPublished } from "./lib/social-published-store.ts";
+import type { VideoFallbackItem } from "./lib/worker-dlq-alarm.ts";
 import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { resolveSocialWorkerToken, resolveSocialWorkerUrlFromRoot } from "./lib/worker-queue-client.ts"; // #14062
@@ -160,6 +161,17 @@ export async function fetchWorkerDlq(
 ): Promise<WorkerDlqResponse> {
   const url = workerUrl.replace(/\/+$/, "") + "/dlq";
   return (await fetchJson(url, token)) as WorkerDlqResponse;
+}
+
+/** #16273 — carrosséis com vídeo do Instagram que saíram com os slides parados. */
+export async function fetchWorkerVideoFallbacks(
+  workerUrl: string,
+  token: string,
+  fetchJson: FetchJsonFn = defaultFetchJson,
+): Promise<VideoFallbackItem[]> {
+  const resp = (await fetchJson(workerUrl.replace(/\/+$/, "") + "/video-fallbacks", token)) as { items?: unknown };
+  if (!Array.isArray(resp.items)) throw new Error("resposta sem `items`");
+  return resp.items as VideoFallbackItem[];
 }
 
 export const DLQ_REASON_PLACEHOLDER =

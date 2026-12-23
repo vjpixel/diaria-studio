@@ -33,8 +33,8 @@ import {
   saveAlarmIssuesState,
 } from "./lib/alarm-issues.ts";
 import { resolveSocialWorkerToken, resolveSocialWorkerUrlFromRoot } from "./lib/worker-queue-client.ts";
-import { fetchWorkerDlq } from "./verify-social-worker-dispatch.ts";
-import { DLQ_ALARM_LOOKBACK_DAYS, buildDlqAlarmFindings, type DlqAlarmItem } from "./lib/worker-dlq-alarm.ts";
+import { fetchWorkerDlq, fetchWorkerVideoFallbacks } from "./verify-social-worker-dispatch.ts";
+import { DLQ_ALARM_LOOKBACK_DAYS, buildDlqAlarmFindings, buildVideoFallbackFindings, type DlqAlarmItem } from "./lib/worker-dlq-alarm.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const STATE_PATH = resolve(ROOT, "data", "worker-dlq-alarm", "alarm-issues.json");
@@ -75,22 +75,33 @@ async function main(): Promise<number> {
   const lookbackArg = getArg(argv, "lookback-days");
   const lookbackDays = lookbackArg ? Number(lookbackArg) : DLQ_ALARM_LOOKBACK_DAYS;
   const findings = buildDlqAlarmFindings(items, { now: new Date(), lookbackDays });
+  // #16273: falha aqui não cala a DLQ, mas a rodada sai 1.
+  let failed = false;
+  let fallbacks: ReturnType<typeof buildVideoFallbackFindings> = [];
+  try {
+    fallbacks = buildVideoFallbackFindings(await fetchWorkerVideoFallbacks(workerUrl, token), { now: new Date(), lookbackDays });
+  } catch (e) {
+    failed = true;
+    console.error(`${LOG_PREFIX} GET /video-fallbacks falhou: ${(e as Error).message}`);
+  }
   console.log(
     `${LOG_PREFIX} DLQ com ${items.length} entry(s); ${findings.length} nos últimos ${lookbackDays} dia(s)` +
       (findings.length > 0 ? `: ${findings.map((f) => f.fingerprint).join(", ")}` : "."),
   );
+
+  if (fallbacks.length > 0) console.log(`${LOG_PREFIX} ${fallbacks.length} carrossel(éis) com vídeo saíram parados.`);
+  findings.push(...fallbacks);
 
   const state = loadAlarmIssuesState(STATE_PATH);
   if (hasFlag(process.argv, "dry-run")) {
     const actions = planAlarmReconciliation(findings, state, CLOSE_AFTER_RUNS);
     for (const f of findings) console.log(`${LOG_PREFIX} --dry-run: ${f.title}`);
     console.log(`${LOG_PREFIX} --dry-run: ${actions.map((a) => a.kind).join(", ") || "nenhuma ação"}; gh NÃO foi chamado.`);
-    return 0;
+    return failed ? 1 : 0;
   }
 
   const { nextState, findingOutcomes } = applyAlarmReconciliation(findings, state, { cwd: ROOT, closeAfterRuns: CLOSE_AFTER_RUNS });
   saveAlarmIssuesState(nextState, STATE_PATH);
-  let failed = false;
   for (const o of findingOutcomes) {
     if (o.action === "failed") {
       failed = true;

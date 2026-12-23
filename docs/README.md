@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (206 arquivos)
+## Índice (207 arquivos)
 
-### `docs/` (190)
+### `docs/` (191)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -45,6 +45,7 @@
 | [`browser-publish-setup.md`](./browser-publish-setup.md) | Claude in Chrome — setup e onde a pipeline usa o navegador | Setup da extensão Claude in Chrome e lista do que ainda passa pelo navegador logado do editor. Reescrito no #14061: a versão anterior descrevia a publicação da… |
 | [`bug-heatmap.md`](./bug-heatmap.md) | Bug Heatmap — diar.ia.br |  |
 | [`cac-report-setup.md`](./cac-report-setup.md) | Custo por leitor por canal (`scripts/cac-report.ts`) + `/ads` no Studio | Onde botar o orçamento de aquisição (R$ 4.000+/mês, decisão do editor 260814 — teto de CAC revogado, o custo ranqueia, não reprova). A tela `/ads` do Studio… |
+| [`carrossel-narrativo.md`](./carrossel-narrativo.md) | Carrossel narrativo pintado (#16273) | Formato animado do carrossel do Instagram: a notícia contada em 6 a 10 slides, cada cena com 16 pinturas a óleo que só avançam, e o convite para assinar no… |
 | [`clarice-brevo-cluster-audit.md`](./clarice-brevo-cluster-audit.md) | Auditoria do cluster Clarice/Brevo (#7122, fatia 10 do épico #7112) | Data: 02/09/2026. Escopo: os 94 scripts + 111 testes (~76.033 LOC) citados pela issue de origem, cobrindo o programa Clarice News (digest mensal enviado via… |
 | [`clarice-campaign-box-swap.md`](./clarice-campaign-box-swap.md) | Troca de box por campanha Clarice (#12249) | Uso supervisionado pelo editor, como os demais modos de reapply: |
 | [`clarice-dashboard-access-setup.md`](./clarice-dashboard-access-setup.md) | clarice-dashboard — access setup | Cookie-token auth gates the entire dashboard. A single shared token is configured as a Worker secret and validated via a `cf-dash-auth` cookie (HttpOnly… |

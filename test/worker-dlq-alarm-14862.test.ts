@@ -17,6 +17,7 @@ import {
   DLQ_ALARM_LOOKBACK_DAYS,
   DLQ_ALARM_REASON_MAX,
   buildDlqAlarmFindings,
+  buildVideoFallbackFindings,
   dlqItemChannel,
   formatBrt,
   redactDlqReason,
@@ -39,6 +40,17 @@ const THREADS_UM: DlqAlarmItem = {
 };
 
 const NOW = new Date("2026-12-05T23:00:00Z");
+
+describe("#16273 — carrossel com vídeo que saiu parado", () => {
+  it("vira achado que manda não republicar; fora da janela não", () => {
+    const item = { key: "video-fallback:queue:x", destaque: "d1", scheduled_at: "2026-12-05T09:00:00-03:00", reason: "ERROR access_token=abc" };
+    const [f, ...rest] = buildVideoFallbackFindings([item, { ...item, key: "velho", scheduled_at: "2026-11-01T09:00:00-03:00" }], { now: NOW });
+    assert.equal(rest.length, 0);
+    assert.equal(f.fingerprint, item.key);
+    assert.match(f.body, /não republicar/);
+    assert.ok(!f.body.includes("abc"));
+  });
+});
 
 describe("#14862 — buildDlqAlarmFindings com a entry real da 261203", () => {
   it("vira um achado evento P2 com canal, peça, horário BRT e o motivo do Worker", () => {

@@ -92,8 +92,8 @@ def alinhar(p, ref):
         _, m = cv2.findTransformECC(cinza(ref), cinza(q), m, cv2.MOTION_AFFINE, (3, 150, 1e-6), None, 9)
     except cv2.error:
         return np.eye(2, 3, dtype=np.float32), False
-    ok = abs(m[0, 0] - 1) <= 0.08 and abs(m[1, 1] - 1) <= 0.08 and np.abs(m[:, 2]).max() <= AW * 0.08
-    return m, bool(ok)
+    ok = np.abs(m[:, :2] - np.eye(2)).max() <= 0.08 and np.abs(m[:, 2]).max() <= AW * 0.08
+    return (m, True) if ok else (np.eye(2, 3, dtype=np.float32), False)
 
 
 def encaixar(p, m, pose):

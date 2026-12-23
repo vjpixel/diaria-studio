@@ -10,7 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 
-import { collectSlides, parseScenes, renderTextBase, runPool } from "../scripts/carrossel-narrativo.ts";
+import { collectSlides, parseScenes, renderTextBase, runPool, slideInputsHash, slideRecordPath } from "../scripts/carrossel-narrativo.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { generateWithCodex } from "../scripts/codex-image.js";
 import {
@@ -73,6 +73,13 @@ describe("#16273 resolveNarrativeCarousel", () => {
     assert.equal(resolveNarrativeCarousel(edition(["https://n.test/a"]), "d1", silent), null);
     assert.equal(resolveNarrativeCarousel(edition(["https://n.test/a"], [entryFor("https://n.test/a")]), "um", silent), null);
   });
+  it("casa a URL sem barra final nem UTM, e avisa quando a notícia não é destaque", () => {
+    const m = [entryFor("https://n.test/a/?utm_source=x")];
+    assert.ok(resolveNarrativeCarousel(edition(["https://n.test/a"], m), "d1", silent));
+    const msgs: string[] = [];
+    assert.equal(resolveNarrativeCarousel(edition(["https://n.test/z"], m), "d1", (x) => msgs.push(x)), null);
+    assert.match(msgs.join(), /não é destaque/);
+  });
   it("manifesto ilegível ou incompleto avisa e cai no de sempre", () => {
     for (const m of ["{quebrado", [{ ...entryFor("https://n.test/a"), stills: [] }]]) {
       const msgs: string[] = [];
@@ -96,12 +103,25 @@ describe("#16273 resolveNarrativeCarousel", () => {
 });
 
 describe("#16273 produção", () => {
-  it("collectSlides é tudo ou nada", () => {
+  it("collectSlides recusa slide faltando, de texto ou pintura antigos, e com aviso", () => {
     const dir = mkdtempSync(join(tmpdir(), "narr-"));
-    for (const f of ["slide-1.mp4", "slide-1.jpg", "slide-2.mp4", "convite.jpg"]) writeFileSync(join(dir, f), "x");
-    assert.throws(() => collectSlides(dir, 2), /slide-2\.jpg/);
+    mkdirSync(join(dir, "pintura"));
+    const cenas = [scene, { ...scene, titulo: "T2" }];
+    for (const f of ["slide-1.mp4", "slide-1.jpg", "slide-2.mp4", "convite.jpg", "roteiro-1.jpg", "roteiro-2.jpg"]) writeFileSync(join(dir, f), "x");
+    for (const n of [1, 2]) for (const k of [0, 1, 2, 3]) writeFileSync(join(dir, "pintura", `tinta-${n}-${k}.jpg`), "x");
+    const record = (n: number, avisos = "") => writeFileSync(slideRecordPath(dir, n), JSON.stringify({ hash: slideInputsHash(dir, cenas[n - 1], n), avisos }));
+    assert.throws(() => collectSlides(dir, cenas), /slide-2\.jpg/);
     writeFileSync(join(dir, "slide-2.jpg"), "x");
-    assert.equal(collectSlides(dir, 2).length, 3);
+    record(1);
+    assert.throws(() => collectSlides(dir, cenas), /slide 2 desatualizado/);
+    record(2);
+    assert.equal(collectSlides(dir, cenas).length, 3);
+    assert.throws(() => collectSlides(dir, [cenas[0], { ...cenas[1], texto: "corrigido" }]), /slide 2 desatualizado/);
+    writeFileSync(join(dir, "pintura", "tinta-1-3.jpg"), "nova");
+    assert.throws(() => collectSlides(dir, cenas), /slide 1 desatualizado/);
+    record(1, "pintura 7 não bate");
+    assert.throws(() => collectSlides(dir, cenas), /pintura 7 não bate/);
+    assert.equal(collectSlides(dir, cenas, true).length, 3);
   });
   it("parseScenes", () => {
     assert.deepEqual(parseScenes(undefined, 3), [1, 2, 3]);
@@ -127,6 +147,7 @@ describe("#16273 produção", () => {
     const m = await sharp(await renderTextBase({ titulo: "Um título curto", texto: "Uma frase & meia." }, 2)).metadata();
     assert.deepEqual([m.width, m.height], [1080, 1350]);
     await assert.rejects(renderTextBase({ titulo: "Curto", texto: "palavra ".repeat(80) }, 2), /reescrever mais curto/);
+    await assert.rejects(renderTextBase({ titulo: "a".repeat(60), texto: "Curto" }, 2), /não cabe na largura/);
   });
   it("raw_prompt vai ao Codex sem o texto padrão", async () => {
     const dir = mkdtempSync(join(tmpdir(), "narr-"));

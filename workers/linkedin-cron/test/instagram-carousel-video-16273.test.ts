@@ -6,7 +6,8 @@ import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { fireQueueEntry } from "../src/dispatch.ts";
-import { validateCarouselMedia, type CarouselMediaItem, type QueueEntry } from "../src/index.ts";
+import { recordDispatch } from "../src/dispatch-record.ts";
+import worker, { validateCarouselMedia, type CarouselMediaItem, type QueueEntry } from "../src/index.ts";
 import { alertInstagramVideoFallback } from "../src/maintenance.ts";
 
 const CONFIG = { webhookUrl: "https://make.test/diaria", instagram: { igUserId: "acc", accessToken: "tok", apiVersion: "v25.0" } };
@@ -35,7 +36,15 @@ afterEach(() => {
 
 const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 
-/** Graph API de mentira; `status` decide o status_code por container e `publish` a resposta do publish. */
+/**
+ * Graph API de mentira. Formatos conferidos na documentação da Meta:
+ * `{id}` de `/media` e `/media_publish` e `status_code` do container em
+ * developers.facebook.com/docs/instagram-platform/content-publishing/ e
+ * .../instagram-graph-api/reference/ig-container/; erros 400 em
+ * .../instagram-graph-api/reference/error-codes/. O fluxo de sucesso (vídeo +
+ * imagem até o pai FINISHED) rodou contra a API real em 22/12/2026.
+ *
+ * `status` decide o status_code por container e `publish` a resposta do publish. */
 function installGraph(opts: { status?: (id: string, nth: number) => string; publish?: (id: string) => Response } = {}) {
   const log: Array<{ step: "child" | "status" | "parent" | "publish"; params: URLSearchParams; id: string }> = [];
   const polls = new Map<string, number>();
@@ -102,6 +111,67 @@ describe("#16273 carrossel com vídeo no Instagram", () => {
     assert.equal(outcome.status, "send_unknown");
     assert.equal(log.filter((l) => l.step === "publish").length, 1);
     assert.equal(log.filter((l) => l.step === "parent").length, 1);
+  });
+
+  const error400 = (code: number, sub: number, message: string) => () =>
+    reply({ error: { message, type: "OAuthException", code, error_subcode: sub } }, 400);
+
+  it("publish 400 com o container PUBLISHED: o post saiu, não publica de novo", async () => {
+    let published = false;
+    const log = installGraph({
+      publish: () => ((published = true), error400(-1, 2207001, "Instagram server error")()),
+      status: () => (published ? "PUBLISHED" : "FINISHED"),
+    });
+    const outcome = await fireQueueEntry(entry(), CONFIG);
+    assert.equal(outcome.status, "fired");
+    assert.equal((outcome as { videoFallback?: string }).videoFallback, undefined);
+    assert.equal(log.filter((l) => l.step === "publish").length, 1);
+  });
+
+  it("publish 400 de erro interno da Meta, ou sem status legível: ambíguo, não publica de novo", async () => {
+    let calls = 0;
+    const internal = installGraph({ publish: error400(-1, 2207001, "Instagram server error") });
+    assert.equal((await fireQueueEntry(entry(), CONFIG)).status, "send_unknown");
+    calls += internal.filter((l) => l.step === "publish").length;
+
+    let tried = false;
+    const unreadable = installGraph({
+      publish: () => ((tried = true), error400(9, 2207042, "limite de publicações")()),
+      status: () => (tried ? (undefined as never) : "FINISHED"),
+    });
+    const graph = globalThis.fetch;
+    globalThis.fetch = (async (u: string, init?: RequestInit) =>
+      tried && String(u).includes("fields=status_code") ? reply({}, 500) : graph(u, init)) as typeof fetch;
+    assert.equal((await fireQueueEntry(entry(), CONFIG)).status, "send_unknown");
+    calls += unreadable.filter((l) => l.step === "publish").length;
+    assert.equal(calls, 2);
+  });
+
+  it("publish 400 definitivo com o container não publicado: saem os slides parados", async () => {
+    let n = 0;
+    const log = installGraph({ publish: (id) => (++n === 1 ? error400(36003, 2207009, "proporção")() : reply({ id: `post-${id}` })) });
+    const outcome = await fireQueueEntry(entry(), CONFIG);
+    assert.equal(outcome.status, "fired");
+    assert.match((outcome as { videoFallback?: string }).videoFallback ?? "", /proporção/);
+    // Os parados também são criados todos antes da espera: sobra pouco tempo.
+    const after = log.slice(log.findIndex((l) => l.step === "publish") + 1).filter((l) => l.id !== "c4");
+    assert.deepEqual(after.map((l) => l.step), ["child", "child", "child", "status", "status", "status", "parent", "status", "publish"]);
+  });
+
+  it("fallback fica registrado e sai em GET /video-fallbacks; disparo normal não", async () => {
+    const kv = new Map<string, string>();
+    const LINKEDIN_QUEUE = {
+      put: async (k: string, v: string) => void kv.set(k, v),
+      get: async (k: string) => kv.get(k) ?? null,
+      list: async ({ prefix }: { prefix: string }) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }),
+    };
+    await recordDispatch(LINKEDIN_QUEUE as never, "queue:a", entry(), { status: "fired", postId: "1" });
+    await recordDispatch(LINKEDIN_QUEUE as never, "queue:b", entry(), { status: "fired", postId: "2", videoFallback: "vídeo 2 ERROR" });
+    const get = (token: string) =>
+      worker.fetch(new Request("https://w.test/video-fallbacks", { headers: { "X-Diaria-Token": token } }), { LINKEDIN_QUEUE, DIARIA_TOKEN: "t" } as never, {} as never);
+    assert.equal((await get("errado")).status, 401);
+    const { items } = (await (await get("t")).json()) as { items: Array<{ key: string; reason: string }> };
+    assert.deepEqual(items.map((i) => [i.key, i.reason]), [["video-fallback:queue:b", "vídeo 2 ERROR"]]);
   });
 
   it("as duas versões falham: dlq com os dois motivos, sem publicar", async () => {
