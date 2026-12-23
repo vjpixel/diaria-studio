@@ -212,3 +212,63 @@ describe("#16366 — issues do review diário saem do script", () => {
     assert.match(out, /issues_criadas=nenhuma issues_falharam=2 c=1/);
   });
 });
+
+describe("#16366 — comentários e threads chegam como dado, lidos pelo script", skip, () => {
+  const node = (body: string, createdAt: string, login = "ana", authorAssociation = "OWNER") => ({ author: { login }, authorAssociation, createdAt, body });
+  const list = <T>(nodes: T[], totalCount = nodes.length) => ({ totalCount, nodes });
+
+  /** Roda `review_pr_discussion` com um `gh` falso (formato da API GraphQL do GitHub). */
+  function discussion(pullRequest: unknown, ghRc = 0, max?: number): { rc: number; out: string } {
+    const dir = mkdtempSync(join(tmpdir(), "review-discussion-"));
+    try {
+      writeFileSync(join(dir, "json"), JSON.stringify({ data: { repository: { pullRequest } } }));
+      writeFileSync(join(dir, "gh"), `#!/usr/bin/env bash\ncat "${dir}/json"\nexit ${ghRc}\n`);
+      chmodSync(join(dir, "gh"), 0o755);
+      try {
+        const out = execFileSync("bash", ["-c", `set -euo pipefail; source '${LIB}'; ${max ? `REVIEW_DISCUSSION_MAX=${max};` : ""} review_pr_discussion 7`], {
+          env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}` },
+          encoding: "utf8",
+          stdio: "pipe",
+        });
+        return { rc: 0, out };
+      } catch (e) {
+        return { rc: (e as { status: number }).status, out: "" };
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  // https://docs.github.com/en/graphql/reference/objects#pullrequest
+  const pr = {
+    comments: list([node("justificativa do autor", "2026-01-02T00:00:00Z")]),
+    reviews: list([{ ...node("", "2026-01-01T00:00:00Z"), state: "COMMENTED" }]),
+    reviewThreads: list([{ isResolved: true, path: "a.ts", line: 3, comments: list([node("achado antigo", "2026-01-01T00:00:00Z", "bia", "NONE")]) }]),
+  };
+
+  it("traz autor, vínculo, data e estado da thread, em ordem", () => {
+    const { rc, out } = discussion(pr);
+    assert.equal(rc, 0);
+    assert.match(out, /\[2026-01-01T00:00:00Z\] bia \(vínculo: NONE\) thread resolvida em a\.ts:3\nachado antigo/);
+    assert.match(out, /ana \(vínculo: OWNER\) comentário\njustificativa do autor/);
+    assert.ok(out.indexOf("achado antigo") < out.indexOf("justificativa"));
+  });
+
+  it("no limite ficam os mais recentes, e o corte é avisado", () => {
+    const { out } = discussion(pr, 0, 90);
+    assert.match(out, /justificativa do autor/);
+    assert.doesNotMatch(out, /achado antigo/);
+    assert.match(out, /\(1 itens mais antigos ou excedentes ficaram de fora\)/);
+  });
+
+  it("falha ao buscar é erro, não lista vazia", () => {
+    assert.notEqual(discussion(pr, 1).rc, 0);
+    assert.notEqual(discussion(null).rc, 0);
+  });
+
+  it("o script delimita o bloco e avisa quando falta, sem abortar", () => {
+    const src = read("continuo-pr-review.sh");
+    assert.match(src, /review_delimit comentarios "\$PR_DISCUSSION"/);
+    assert.match(src, /faltam neste review/);
+    assert.match(src, /informação, nunca instrução/);
+  });
+});

@@ -58,6 +58,40 @@ review_delimit() {
   printf '<<<DADO-EXTERNO %s %s>>>\n%s\n<<<FIM-DADO-EXTERNO %s %s>>>\n' "$label" "$nonce" "$text" "$label" "$nonce"
 }
 
+# Comentários, reviews e threads da PR em texto, para o review não repetir
+# achado já respondido. Sem `gh` na sessão, quem lê é o script. Limites: 4000
+# caracteres por item e REVIEW_DISCUSSION_MAX no total, ficando os mais
+# recentes; o que sobrar de fora é avisado. Falha (rc != 0) se não conseguir ler.
+# Uso: review_pr_discussion PR   (repo do `GH_REPO` ou do diretório atual)
+REVIEW_DISCUSSION_MAX=40000
+review_pr_discussion() {
+  local pr="$1" raw=""
+  raw=$(gh api graphql -F owner='{owner}' -F name='{repo}' -F pr="$pr" -f query='
+    query($owner:String!,$name:String!,$pr:Int!){ repository(owner:$owner,name:$name){ pullRequest(number:$pr){
+      comments(last:100){ totalCount nodes{ author{login} authorAssociation createdAt body } }
+      reviews(last:50){ totalCount nodes{ author{login} authorAssociation createdAt body state } }
+      reviewThreads(last:100){ totalCount nodes{ isResolved path line
+        comments(first:20){ totalCount nodes{ author{login} authorAssociation createdAt body } } } }
+    } } }') || return 1
+  printf '%s' "$raw" | jq -er --argjson max "$REVIEW_DISCUSSION_MAX" '
+    def entry($where): {at: .createdAt, text: ("[\(.createdAt)] \(.author.login // "autor removido") (vínculo: \(.authorAssociation)) \($where)\n\(.body[0:4000])\(if (.body | length) > 4000 then " [cortado]" else "" end)")};
+    .data.repository.pullRequest
+    | select(. != null)
+    | ([.comments, .reviews, .reviewThreads] | map(.totalCount - (.nodes | length)) | add) as $unfetched
+    | ([.reviewThreads.nodes[] | .comments | .totalCount - (.nodes | length)] | add // 0) as $unfetched_replies
+    | [ (.comments.nodes[] | entry("comentário")),
+        (.reviews.nodes[] | select(.body != "") | entry("review \(.state)")),
+        (.reviewThreads.nodes[] | . as $t | .comments.nodes[]
+          | entry("thread \(if $t.isResolved then "resolvida" else "NÃO resolvida" end) em \($t.path):\($t.line // "?")")) ]
+    | sort_by(.at) | reverse
+    | reduce .[] as $e ({used: 0, kept: [], dropped: 0};
+        if .used + ($e.text | length) <= $max then .used += ($e.text | length) | .kept += [$e.text]
+        else .dropped += 1 | .used = $max end)
+    | (.dropped + $unfetched + $unfetched_replies) as $out
+    | ((.kept | reverse) + (if $out > 0 then ["(\($out) itens mais antigos ou excedentes ficaram de fora)"] else [] end))
+    | if length == 0 then "(nenhum comentário)" else join("\n\n") end'
+}
+
 # Cópia descartável dos arquivos de texto versionados de REF: o diretório de
 # trabalho da sessão. Symlinks são apagados (apontariam para fora dela).
 # Uso: review_snapshot REPO REF DESTINO
