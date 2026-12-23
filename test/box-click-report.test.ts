@@ -370,7 +370,7 @@ describe("buildBoxClickReport", () => {
     assert.equal(rows[0].total_unique_verified_clicks, 0);
     assert.equal(rows[0].editions_appeared, 1); // apareceu, mesmo sem dado de clique
     assert.equal(unmatchedBoxes.length, 1);
-    assert.match(unmatchedBoxes[0].reason, /nenhum post Beehiiv cacheado/);
+    assert.match(unmatchedBoxes[0].reason, /o envio da edição \d{6} não está no cache/);
   });
 
   it("ignora edições ausentes de 02-reviewed.md (readReviewedMd retorna null)", () => {
