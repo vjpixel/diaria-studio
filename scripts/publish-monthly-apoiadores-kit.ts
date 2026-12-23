@@ -80,6 +80,13 @@
  * aborta (exit 2). `--force` ignora os dois. Depois de criar, grava o id de
  * volta. `--dry-run` nunca lê nem grava o state.
  *
+ * **Criação sem confirmação (#16449).** Antes do POST grava
+ * `_internal/apoiadores-kit-create-intent.json`; o arquivo sai quando o id vai
+ * para o state, ou quando a falha é certa (4xx, conexão recusada). Com ele
+ * aberto, a reexecução procura no Kit pela `description` do ciclo: um achado é
+ * adotado (e passa pela verificação de audiência); mais de um, ou consulta
+ * impossível, recusa (exit 2).
+ *
  * ## `--update`: corrigir sem criar outro (#11813)
  *
  * `--force` cria um broadcast NOVO e deixa o anterior órfão — agendado, se já
@@ -121,7 +128,8 @@ import {
   type UpdateBroadcastInput,
   type KitSubscriberFilter,
 } from "./lib/kit-broadcasts.ts";
-import { getBroadcast } from "./lib/kit-client.ts";
+import { getBroadcast, listAllBroadcasts } from "./lib/kit-client.ts";
+import { findKitBroadcastsByDescription, isKitCreateCertainlyNotApplied } from "./lib/kit-create-reconcile.ts"; // #16449
 import { confirmKitBroadcastSent, type KitSentConfirmation } from "./lib/mensal/apoiadores-kit-sent-confirmation.ts";
 import {
   renderMonthlyApoiadoresKitEmail,
@@ -142,6 +150,11 @@ import {
   buildApoiadoresKitPublishedState,
   buildApoiadoresKitScheduledState,
   type ApoiadoresState,
+  readApoiadoresCreateIntent,
+  writeApoiadoresCreateIntent,
+  clearApoiadoresCreateIntent,
+  apoiadoresCreateIntentPath,
+  type ApoiadoresCreateIntent,
 } from "./lib/mensal/monthly-apoiadores-state.ts";
 import {
   decideMonthlySendAt,
@@ -204,6 +217,14 @@ export interface ApoiadoresKitDeps {
   findTagId: (name: string, config?: KitConfig) => Promise<number | null>;
   countTagMembers: (tagId: number, config?: KitConfig) => Promise<number>;
   createBroadcast: (input: CreateBroadcastInput, config?: KitConfig) => Promise<{ id: number }>;
+  /** #16449: intenção gravada antes do POST e a consulta que a reconcilia. */
+  readIntent: (monthlyDirPath: string) => ApoiadoresCreateIntent | null;
+  writeIntent: (monthlyDirPath: string, intent: ApoiadoresCreateIntent) => void;
+  clearIntent: (monthlyDirPath: string) => void;
+  listBroadcasts: (config?: KitConfig) => Promise<{
+    broadcasts: Array<{ id: number; description?: string | null; status?: string; send_at?: string | null }>;
+    truncated: boolean;
+  }>;
   /**
    * Releitura pós-criação (#7633) — o 2xx da criação NÃO é prova de que o
    * `subscriber_filter` pegou. Mesmo dep e mesma disciplina de
@@ -323,6 +344,10 @@ const defaultDeps: ApoiadoresKitDeps = {
   createBroadcast,
   getBroadcast,
   updateBroadcast,
+  readIntent: readApoiadoresCreateIntent,
+  writeIntent: writeApoiadoresCreateIntent,
+  clearIntent: clearApoiadoresCreateIntent,
+  listBroadcasts: (config) => listAllBroadcasts({ config }),
 };
 
 export type AudienceVerification =
@@ -887,6 +912,39 @@ async function runUpdate(opts: {
   );
 }
 
+/**
+ * #16449: procura no Kit o broadcast de uma criação sem confirmação. Devolve o
+ * único achado, `null` se não há nenhum (listagem completa), e recusa (exit 2,
+ * intenção mantida) se há mais de um ou se não deu para consultar.
+ */
+async function findApoiadoresIntentBroadcast(
+  intent: ApoiadoresCreateIntent,
+  deps: Pick<ApoiadoresKitDeps, "listBroadcasts">,
+  kitConfig: KitConfig,
+  log: (msg: string) => void,
+): Promise<{ id: number; send_at?: string | null } | null> {
+  const refuse = (why: string): null => {
+    log(
+      `ERRO: criação sem confirmação em ${intent.attemptedAt} e ${why}. Nada foi criado. Confira no painel do Kit ` +
+        `(Broadcasts, descrição "${intent.description}"): deixe no máximo um e rode de novo. Só apague ` +
+        `${apoiadoresCreateIntentPath(monthlyDir(intent.cycle))} se não houver nenhum.`,
+    );
+    process.exit(2);
+    return null;
+  };
+  let found: { matches: Array<{ id: number; send_at?: string | null }>; truncated: boolean };
+  try {
+    found = await findKitBroadcastsByDescription(intent.description, () => deps.listBroadcasts(kitConfig));
+  } catch (e) {
+    return refuse(`não foi possível consultar o Kit (${(e as Error).message})`);
+  }
+  if (found.truncated) return refuse("a listagem de broadcasts do Kit veio truncada");
+  const matches = found.matches.filter((b) => b.id !== intent.previousBroadcastId);
+  if (matches.length > 1) return refuse(`o Kit tem ${matches.length} broadcasts do ciclo (ids ${matches.map((b) => b.id).join(", ")})`);
+  if (matches.length === 0) log("criação anterior sem confirmação: nada no Kit com a descrição do ciclo; criando.");
+  return matches[0] ?? null;
+}
+
 export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = defaultDeps): Promise<void> {
   const rootDir = rootDirOverride ?? ROOT;
   loadProjectEnv(rootDir);
@@ -966,7 +1024,7 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
     }
   }
   if (sendAtResolution?.warning) log(`AVISO: ${sendAtResolution.warning}`);
-  const scheduleAt = sendAtResolution?.scheduleAt ?? null;
+  const requestedScheduleAt = sendAtResolution?.scheduleAt ?? null;
   if (sendAtResolution) log(`horário de envio: ${describeSendAtResolution(sendAtResolution)}`);
   const tagNameResolution = resolveApoiadoresTagName(platformConfig.kit_apoiadores);
   if (!tagNameResolution.ok) {
@@ -983,6 +1041,25 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
   const dir = monthlyDir(cycle);
   const existingState = dryRun ? null : deps.readState(dir);
   let updateBroadcastId: number | null = null;
+  // #16449: criação anterior sem confirmação. Tem precedência sobre o guard de
+  // idempotência: o broadcast pode existir no Kit sem estar no state.
+  let intent = dryRun ? null : deps.readIntent(dir);
+  if (
+    intent &&
+    existingState?.kitBroadcastId != null &&
+    existingState.kitBroadcastId !== intent.previousBroadcastId
+  ) {
+    deps.clearIntent(dir); // o state já registrou o broadcast daquela tentativa
+    intent = null;
+  }
+  if (intent && update) {
+    log(
+      `ERRO: há uma criação sem confirmação (${intent.attemptedAt}) pro ciclo ${cycle}; o --update poderia corrigir ` +
+        "o broadcast errado. Rode antes sem --update e sem --force: o script procura o broadcast no Kit.",
+    );
+    process.exit(2);
+    return;
+  }
   if (!dryRun && update) {
     const decision = decideUpdateKitAction(existingState);
     if (decision.action === "blocked") {
@@ -991,7 +1068,7 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
       return;
     }
     updateBroadcastId = decision.broadcastId;
-  } else if (!dryRun) {
+  } else if (!dryRun && !intent) {
     const decision = decidePublishKitAction(existingState, force);
     if (decision.action === "blocked") {
       log(`ERRO: ${decision.reason}`);
@@ -1031,7 +1108,7 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
     }
     log(
       `  Broadcast que SERIA criado: tag de audiência="${tagName}", ` +
-        `${scheduleAt ? `AGENDADO para ${scheduleAt}` : "rascunho (send_at: null)"}, public: false.`,
+        `${requestedScheduleAt ? `AGENDADO para ${requestedScheduleAt}` : "rascunho (send_at: null)"}, public: false.`,
     );
     return;
   }
@@ -1087,15 +1164,70 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
     return;
   }
 
-  const created = await deps.createBroadcast(
-    buildApoiadoresKitBroadcastInput(content, cycle, audience, scheduleAt),
-    kitConfig,
-  );
+  // #16449: com intenção aberta, procura no Kit antes de criar.
+  let adopted: { id: number; send_at?: string | null } | null = null;
+  if (intent) {
+    adopted = await findApoiadoresIntentBroadcast(intent, deps, kitConfig, log);
+    if (!adopted) {
+      // Nada no Kit: a tentativa não criou. Volta a valer o guard normal.
+      deps.clearIntent(dir);
+      const decision = decidePublishKitAction(existingState, force);
+      if (decision.action === "blocked") {
+        log(`ERRO: ${decision.reason}`);
+        process.exit(2);
+        return;
+      }
+    }
+  }
+  // Broadcast adotado: vale o horário dele, não o desta invocação.
+  const scheduleAt = adopted && intent ? (adopted.send_at ?? intent.scheduleAt) : requestedScheduleAt;
+
+  let created: { id: number };
+  if (adopted) {
+    created = { id: adopted.id };
+    log(
+      `broadcast da tentativa anterior ACHADO no Kit: id=${adopted.id} — adotado, nenhum broadcast novo criado. ` +
+        "Conteúdo e horário são os daquela tentativa; para aplicar os desta, rode depois com --update.",
+    );
+  } else {
+    try {
+      deps.writeIntent(dir, {
+        cycle,
+        description: buildApoiadoresKitDescription(cycle),
+        attemptedAt: new Date().toISOString(),
+        scheduleAt,
+        previousBroadcastId: existingState?.kitBroadcastId ?? null,
+      });
+    } catch (e) {
+      log(
+        `ERRO: não foi possível gravar a intenção antes de criar (${(e as Error).message}). Sem ela não há ` +
+          "proteção contra envio em dobro, então nada foi criado.",
+      );
+      process.exit(2);
+      return;
+    }
+    try {
+      created = await deps.createBroadcast(
+        buildApoiadoresKitBroadcastInput(content, cycle, audience, scheduleAt),
+        kitConfig,
+      );
+    } catch (e) {
+      if (isKitCreateCertainlyNotApplied(e)) {
+        deps.clearIntent(dir);
+        throw new Error(`o Kit não criou o broadcast (${(e as Error).message}). Pode rodar de novo.`);
+      }
+      throw new Error(
+        `o pedido de criação falhou sem confirmação (${(e as Error).message}): o Kit PODE ter criado o broadcast ` +
+          `"${buildApoiadoresKitDescription(cycle)}"${scheduleAt ? `, AGENDADO para ${scheduleAt}` : ""}. Rode o mesmo ` +
+          "comando de novo: o script procura no Kit e adota o que achar antes de criar outro.",
+      );
+    }
+  }
   log(
     scheduleAt
-      ? `broadcast criado: id=${created.id} (AGENDADO para ${scheduleAt}, audiência = tag "${tagName}" id=${tagId}) — ` +
+      ? `broadcast ${adopted ? "adotado" : "criado"}: id=${created.id} (AGENDADO para ${scheduleAt}, audiência = tag "${tagName}" id=${tagId}) — ` +
           "sem --mark-sent necessário no caminho automatizado."
-      : `broadcast criado: id=${created.id} (rascunho, audiência = tag "${tagName}" id=${tagId}) — test email, ` +
+      : `broadcast ${adopted ? "adotado" : "criado"}: id=${created.id} (rascunho, audiência = tag "${tagName}" id=${tagId}) — test email, ` +
           "conferência visual e disparo continuam sendo ação manual no painel do Kit.",
   );
 
@@ -1149,6 +1281,12 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
           audienceVerified,
         );
     deps.writeState(dir, state);
+    // #16449: o id está no state; a intenção já cumpriu o papel.
+    try {
+      deps.clearIntent(dir);
+    } catch (e) {
+      log(`AVISO: a intenção de criação não pôde ser apagada (${(e as Error).message}); o state já tem o id.`);
+    }
   };
 
   if (verification.verified === false || (scheduleAt && verification.verified === null)) {
@@ -1186,7 +1324,7 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
         `${acao} — no pior caso ele estaria mirando a base INTEIRA em vez da tag de apoiadores.` +
         (persistError
           ? ` ADICIONALMENTE, o state local não pôde ser gravado (${persistError}) — o guard de idempotência ` +
-            "NÃO vai reconhecer este broadcast e uma reexecução criaria um 2º rascunho."
+            "não registra este broadcast; a reexecução o procura no Kit pela intenção gravada antes de criar."
           : ` O id ficou gravado no state com kitAudienceVerified:${verification.verified} — uma reexecução é bloqueada pelo guard.`),
     );
   }
@@ -1255,9 +1393,8 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
   } catch (e) {
     log(
       `ERRO CRÍTICO: o broadcast Kit id=${created.id} FOI CRIADO, mas o registro de idempotência NÃO foi ` +
-        `salvo (${(e as Error).message}). NÃO reexecute este comando sem antes conferir o painel do Kit ` +
-        `(Broadcasts → Drafts) — reexecutar agora criaria um 2º rascunho duplicado, porque o guard não tem ` +
-        `como saber que id=${created.id} já existe.`,
+        `salvo (${(e as Error).message}). Confira o painel do Kit (Broadcasts). Uma reexecução procura o id=` +
+        `${created.id} no Kit pela intenção gravada antes da criação e o adota, sem criar outro.`,
     );
     throw e;
   }

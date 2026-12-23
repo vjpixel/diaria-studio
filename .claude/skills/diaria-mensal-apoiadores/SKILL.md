@@ -506,6 +506,11 @@ npx tsx scripts/mark-retrospectiva-channel.ts --cycle $CYCLE --sync-email
 - Aborta (exit 2) se: `kit_apoiadores.audience_tag` ausente, `KIT_API_KEY`
   ausente, tag inexistente/vazia, ou guard de idempotência (`kitBroadcastId`
   gravado ou ciclo `sent`; `--force` ignora).
+- **Criação sem confirmação (#16449):** a intenção é gravada antes do POST em
+  `_internal/apoiadores-kit-create-intent.json`. Se a resposta se perder, rodar
+  o mesmo comando de novo (sem `--force`): o script procura no Kit pela
+  descrição do ciclo e adota o único achado. Mais de um, ou Kit sem resposta,
+  recusa (exit 2); com a intenção aberta o `--update` também recusa.
 
 **Rascunho** (`--draft`, ou regra tarde demais): test send no painel → escolher um dia SEM
 edição diária pesada (decisão 1 do #4482) → Send/Schedule pela UI → 4c.

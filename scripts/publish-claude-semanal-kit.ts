@@ -74,6 +74,7 @@ import {
   type CreateBroadcastInput,
 } from "./lib/kit-broadcasts.ts";
 import { getBroadcast, KitApiError, listAllBroadcasts } from "./lib/kit-client.ts";
+import { findKitBroadcastsByDescription } from "./lib/kit-create-reconcile.ts"; // #16449
 import { resolveVerifiedAudience, type ResolvedAudience } from "./lib/shared/kit-apoio-tag.ts";
 import {
   CLAUDE_SEMANAL_CONFIG_KEY,
@@ -790,16 +791,16 @@ async function assertAmbiguousPriorWontSend(
 ): Promise<void> {
   if (broadcastId !== undefined) await assertPriorSentWontSend(broadcastId, week, deps, kitConfig, log);
   const description = buildClaudeSemanalDescription(week);
-  let listed: Awaited<ReturnType<ClaudeSemanalDeps["listBroadcasts"]>>;
+  let listed: { matches: Array<{ id: number; status?: string }>; truncated: boolean };
   try {
-    listed = await deps.listBroadcasts(kitConfig);
+    listed = await findKitBroadcastsByDescription(description, () => deps.listBroadcasts(kitConfig));
   } catch (e) {
     throw new ClaudeSemanalGuardError(
       `--force sobre a semana ${week}: não foi possível listar os broadcasts no Kit (${(e as Error).message}). ` +
         "Sem essa conferência o e-mail pode sair em dobro, então nada foi criado.",
     );
   }
-  for (const b of listed.broadcasts.filter((x) => x.description === description)) {
+  for (const b of listed.matches) {
     const problem = forceOverSentProblem(b, b.id);
     if (problem !== null) {
       throw new ClaudeSemanalGuardError(

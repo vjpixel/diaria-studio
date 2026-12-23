@@ -166,6 +166,10 @@ describe("#12739 — publisher: 'sent' só com agendamento confirmado na releitu
         renderEmail: () => ({ subject: "s", previewText: "p", html: "<p>x</p>", htmlPath: "x.html", yymm: "2609" }) as never,
         readState: () => null,
         writeState: (_dir, s) => written.push(s),
+        readIntent: () => null,
+        writeIntent: () => {},
+        clearIntent: () => {},
+        listBroadcasts: async () => ({ broadcasts: [], truncated: false }),
         findTagId: async () => 42,
         countTagMembers: async () => 9,
         createBroadcast: async (input) => {

@@ -46,8 +46,9 @@ export function collectBrevoDiariaSubjects(editionsRoot: string, maxEditions = D
     try {
       const parsed = JSON.parse(readFileSync(path, "utf8")) as { subject?: unknown };
       if (typeof parsed.subject === "string" && parsed.subject.trim()) out.push(parsed.subject);
-    } catch {
-      // corrompido → ignora (fail-soft; o filtro só perde essa edição)
+    } catch (e) {
+      // corrompido → avisa e segue (#16446; o filtro só perde essa edição)
+      process.stderr.write(`[campaign-reply-subjects] AVISO: ${path} ilegível (${(e as Error).message})\n`);
     }
   }
   return out;

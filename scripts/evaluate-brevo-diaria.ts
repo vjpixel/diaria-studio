@@ -1983,14 +1983,19 @@ export interface RunEvaluationParams {
  * `terca_campaign_id` de `_internal/brevo-diaria-published.json` de cada
  * edição (layouts flat e nested, `enumerateEditionDirs`). É o que separa a
  * terça da semanal dividida de um envio de terça qualquer (transição #10533,
- * `--fora-da-segunda`) no score semanal. Pasta ausente/ilegível ⇒ conjunto
- * vazio: nenhuma terça conta, a direção que não suprime ninguém antes da hora.
+ * `--fora-da-segunda`) no score semanal. Pasta ausente ou state ilegível ⇒
+ * aquela terça fora: nenhuma terça conta, a direção que não suprime ninguém antes da hora.
  */
 export function collectTercaCampaignIds(editionsDir: string, log: (m: string) => void = () => {}): Set<number> {
   const ids = new Set<number>();
   for (const dir of enumerateEditionDirs(editionsDir).values()) {
-    const id = readBrevoDiariaPublished(dir)?.terca_campaign_id;
-    if (typeof id === "number") ids.add(id);
+    try {
+      const id = readBrevoDiariaPublished(dir)?.terca_campaign_id;
+      if (typeof id === "number") ids.add(id);
+    } catch (e) {
+      // #16446: só informa o score; edição ilegível não conta (não suprime ninguém).
+      log(`AVISO (#16446): ${(e as Error).message}`);
+    }
   }
   log(`semanal dividida (#11420): ${ids.size} campanha(s) de terça registrada(s) contam como semanal do grupo terça.`);
   return ids;
