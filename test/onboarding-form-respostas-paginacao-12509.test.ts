@@ -68,7 +68,7 @@ function respEntries(n: number): Map<string, string> {
 
 function setup(entries: Map<string, string>) {
   const kv = fakeKv(entries);
-  const env = { ONBOARDING_FORM: kv.ns as unknown as KVNamespace, RESPONSES_TOKEN: "tok" } as Env;
+  const env = { ONBOARDING_FORM: kv.ns as unknown as KVNamespace, RESPONSES_TOKEN: "token-de-teste-com-24-caracteres-ou-mais" } as Env;
   // Cada chamada HTTP é uma invocação nova do Worker (o contador zera).
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     kv.resetInvocation();
@@ -82,7 +82,7 @@ const URL_RESP = "https://f.example/api/respostas";
 describe("#12509 /api/respostas paginado", () => {
   it("1200 chaves: nenhuma invocação passa de 1000 operações de KV e todas as respostas chegam", async () => {
     const { kv, fetchImpl } = setup(respEntries(1200));
-    const all = await fetchAllFormResponses(URL_RESP, "tok", { fetchImpl });
+    const all = await fetchAllFormResponses(URL_RESP, "token-de-teste-com-24-caracteres-ou-mais", { fetchImpl });
     assert.equal(all.length, 1200);
     assert.equal(new Set(all.map((r) => r.email)).size, 1200, "nenhuma resposta repetida entre páginas");
     assert.ok(kv.stats.maxOps <= KV_OPS_PER_INVOCATION, `pico de ${kv.stats.maxOps} operações numa invocação`);
@@ -104,7 +104,7 @@ describe("#12509 /api/respostas paginado", () => {
 
   it("a página traz next_cursor; a última, null; ?cursor= continua de onde parou", async () => {
     const { env } = setup(respEntries(FORM_RESPONSES_PAGE_SIZE + 3));
-    const auth = { headers: { authorization: "Bearer tok" } };
+    const auth = { headers: { authorization: "Bearer token-de-teste-com-24-caracteres-ou-mais" } };
     const p1 = (await (await worker.fetch(new Request(URL_RESP, auth), env)).json()) as { responses: FormResponse[]; next_cursor: string | null };
     assert.equal(p1.responses.length, FORM_RESPONSES_PAGE_SIZE);
     assert.equal(typeof p1.next_cursor, "string");
@@ -134,7 +134,7 @@ describe("#12509 /api/respostas paginado", () => {
       m.set(formHistoryKey("a@x.com", at), JSON.stringify({ email: "a@x.com", submitted_at: at, answers: {} }));
     }
     const { kv, fetchImpl } = setup(m);
-    const all = await fetchAllFormResponses(`${URL_RESP}?historico=1`, "tok", { fetchImpl });
+    const all = await fetchAllFormResponses(`${URL_RESP}?historico=1`, "token-de-teste-com-24-caracteres-ou-mais", { fetchImpl });
     assert.equal(all.length, 1100);
     assert.ok(kv.stats.maxOps <= KV_OPS_PER_INVOCATION);
   });
@@ -143,7 +143,7 @@ describe("#12509 /api/respostas paginado", () => {
     const m = respEntries(3);
     m.set(formResponseKey("zz@x.com"), "{lixo");
     const { fetchImpl } = setup(m);
-    const all = await fetchAllFormResponses(URL_RESP, "tok", { fetchImpl });
+    const all = await fetchAllFormResponses(URL_RESP, "token-de-teste-com-24-caracteres-ou-mais", { fetchImpl });
     assert.equal(all.length, 3);
   });
 
@@ -156,15 +156,15 @@ describe("#12509 /api/respostas paginado", () => {
         return null;
       },
     };
-    const env = { ONBOARDING_FORM: kv as unknown as KVNamespace, RESPONSES_TOKEN: "tok" } as Env;
-    const res = await worker.fetch(new Request(URL_RESP, { headers: { authorization: "Bearer tok" } }), env);
+    const env = { ONBOARDING_FORM: kv as unknown as KVNamespace, RESPONSES_TOKEN: "token-de-teste-com-24-caracteres-ou-mais" } as Env;
+    const res = await worker.fetch(new Request(URL_RESP, { headers: { authorization: "Bearer token-de-teste-com-24-caracteres-ou-mais" } }), env);
     assert.equal(res.status, 503);
     const body = (await res.json()) as { error: string; reason: string };
     assert.equal(body.error, "kv_failure");
     assert.match(body.reason, /Too many API requests/);
 
     const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => worker.fetch(new Request(String(input), init), env)) as typeof fetch;
-    await assert.rejects(fetchAllFormResponses(URL_RESP, "tok", { fetchImpl }), /HTTP 503 \(Too many API requests/);
+    await assert.rejects(fetchAllFormResponses(URL_RESP, "token-de-teste-com-24-caracteres-ou-mais", { fetchImpl }), /HTTP 503 \(Too many API requests/);
   });
 
   it("falha no meio: a 2ª página falhando lança, as respostas da 1ª não voltam sozinhas", async () => {
@@ -174,15 +174,15 @@ describe("#12509 /api/respostas paginado", () => {
       if (call === 1) return Response.json({ responses: [{ email: "a@x.com", submitted_at: "2026-11-09T00:00:00Z", answers: {} }], next_cursor: "c1" });
       return new Response("boom", { status: 500 });
     }) as typeof fetch;
-    await assert.rejects(fetchAllFormResponses(URL_RESP, "tok", { fetchImpl }), /HTTP 500/);
+    await assert.rejects(fetchAllFormResponses(URL_RESP, "token-de-teste-com-24-caracteres-ou-mais", { fetchImpl }), /HTTP 500/);
   });
 
   it("cursor repetido ou páginas sem fim: lança em vez de laço infinito", async () => {
     const loop = (async () => Response.json({ responses: [], next_cursor: "mesmo" })) as typeof fetch;
-    await assert.rejects(fetchAllFormResponses(URL_RESP, "tok", { fetchImpl: loop }), /repetido/);
+    await assert.rejects(fetchAllFormResponses(URL_RESP, "token-de-teste-com-24-caracteres-ou-mais", { fetchImpl: loop }), /repetido/);
     let n = 0;
     const endless = (async () => Response.json({ responses: [], next_cursor: `c${n++}` })) as typeof fetch;
-    await assert.rejects(fetchAllFormResponses(URL_RESP, "tok", { fetchImpl: endless, maxPages: 5 }), /5 páginas/);
+    await assert.rejects(fetchAllFormResponses(URL_RESP, "token-de-teste-com-24-caracteres-ou-mais", { fetchImpl: endless, maxPages: 5 }), /5 páginas/);
   });
 
   it("1ª chamada vai na URL configurada (sem cursor); as seguintes levam ?cursor=, preservando ?historico=1", async () => {
@@ -191,7 +191,7 @@ describe("#12509 /api/respostas paginado", () => {
       urls.push(String(input));
       return Response.json(urls.length === 1 ? { responses: [], next_cursor: "a b" } : { responses: [] });
     }) as typeof fetch;
-    await fetchAllFormResponses(`${URL_RESP}?historico=1`, "tok", { fetchImpl });
+    await fetchAllFormResponses(`${URL_RESP}?historico=1`, "token-de-teste-com-24-caracteres-ou-mais", { fetchImpl });
     assert.equal(urls[0], `${URL_RESP}?historico=1`);
     const second = new URL(urls[1]!);
     assert.equal(second.searchParams.get("historico"), "1");

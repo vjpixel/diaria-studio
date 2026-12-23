@@ -11,6 +11,8 @@
  * - erro `code 100` + `error_subcode 33` ("does not exist, cannot be loaded due
  *   to missing permissions, or does not support this operation"):
  *   https://developers.facebook.com/documentation/business-messaging/messenger-platform/error-codes
+ * - `{page}_{post}` inexistente → `code 10` sem subcódigo, e
+ *   `/published_posts` → `{ data }`: GET real em 23/12/2026, Graph v25.0.
  * - `code 200` = erro de permissão, e os campos `id`/`scheduled_publish_time`
  *   dos itens de `/scheduled_posts` (mesma referência de page-post).
  */
@@ -48,6 +50,7 @@ interface Opts {
   del?: () => Response;
   getPost?: () => Response;
   scheduled?: () => Response;
+  published?: () => Response;
 }
 
 function setup(o: Opts = {}) {
@@ -88,6 +91,7 @@ function setup(o: Opts = {}) {
     calls.push(`GET ${path}`);
     if (path === "1_2") return (o.getPost ?? gone)();
     if (path === "1/scheduled_posts") return (o.scheduled ?? (() => json({ data: [] })))();
+    if (path === "1/published_posts") return (o.published ?? (() => json({ data: [] })))();
     throw new Error(`rota inesperada: ${method} ${path}`);
   }) as typeof fetch;
 
@@ -149,7 +153,7 @@ describe("#16450 — DELETE sem resposta", () => {
     const t = setup({ del: lost });
     const r = await t.run();
     assert.equal(r.rescheduled, 1);
-    assert.deepEqual(t.calls, ["DELETE", "GET 1_2", "GET 1/scheduled_posts", "photo:source"]);
+    assert.deepEqual(t.calls, ["DELETE", "GET 1_2", "GET 1/scheduled_posts", "GET 1/published_posts", "photo:source"]);
     assert.equal(t.stored().fb_post_id, "1_9");
     assert.match(t.output(), /o post 1_2 não existe mais na página — republicando/);
   });
@@ -189,4 +193,28 @@ describe("#16450 — DELETE sem resposta", () => {
     assert.equal(r.posts[0].reason, "delete_failed: fetch failed");
     assert.deepEqual(t.calls, ["DELETE", "GET 1_2"]);
   });
+});
+
+// `DELETE /{post-id}` → `{ success: bool }`:
+// https://developers.facebook.com/docs/graph-api/reference/page-post/
+describe("#16470 — 2xx sem success: true não vale direto", () => {
+  for (const [label, del] of [
+    ["success: false", () => json({ success: false })],
+    ["corpo vazio", () => new Response("")],
+  ] as const) {
+    it(`${label}, post ainda lá: não republica`, async () => {
+      const t = setup({ del, getPost: () => json({ id: "1_2" }) });
+      const r = await t.run();
+      assert.equal(r.failed, 1);
+      assert.deepEqual(t.calls, ["DELETE", "GET 1_2"]);
+      assert.equal(t.stored().fb_post_id, "1_2");
+    });
+
+    it(`${label}, ausência confirmada: republica`, async () => {
+      const t = setup({ del });
+      const r = await t.run();
+      assert.equal(r.rescheduled, 1);
+      assert.equal(t.stored().fb_post_id, "1_9");
+    });
+  }
 });

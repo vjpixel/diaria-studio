@@ -47,6 +47,7 @@ import {
   type CsvBackfillIndex,
 } from "./lib/clarice-db.ts";
 import { DEFAULT_FORGET_LEDGER_PATH, importForgetLedger } from "./lib/clarice-forget.ts";
+import { loadForgetGuard } from "./lib/lgpd-forget-ledger.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DATA_DIR = resolve(ROOT, "data/clarice-subscribers");
@@ -91,7 +92,10 @@ function ingestStripe(
   // #13573: lista de esquecimento (LGPD) — o export do Stripe continua tendo
   // quem pediu exclusão de dados; nome/ids/cohort dele NÃO são regravados.
   // A linha mínima suprimida já está no store (minimizeForgottenRows).
-  const isForgotten = makeForgetMatcher(db);
+  const inClariceList = makeForgetMatcher(db);
+  // #16384: pedido registrado só por hash (a pessoa não estava neste store à época).
+  const registry = loadForgetGuard();
+  const isForgotten = (email: string) => inClariceList(email) || registry.isForgotten(email);
   // #2895: conta de teste do editor (vjpixel+test*@gmail.com) — exclusão
   // PERMANENTE na ingestão, nunca inserida/mantida no store (mesmo vindo do
   // universo Stripe completo). Filtrado ANTES do upsert — diferente de

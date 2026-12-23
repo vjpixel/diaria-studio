@@ -81,6 +81,7 @@
  * store ausente, tag `envio-brevo` inexistente, registro de broadcasts
  * ilegível).
  */
+import { assertNotForgotten } from "./lib/lgpd-forget-ledger.ts";
 import { maskForLog } from "./lib/shared/email-mask.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -849,6 +850,7 @@ export async function readBrevoBlacklisted(apiKey: string, email: string): Promi
 
 /** Ingest com o atributo de origem + releitura de lista E atributo. */
 async function ingestWithOrigin(apiKey: string, listId: number, email: string): Promise<void> {
+  assertNotForgotten(email, "sync-kit-sem-abertura"); // #16384: o chamador conta a falha só deste contato
   await brevoPost(apiKey, "/contacts", {
     email,
     listIds: [listId],

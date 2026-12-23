@@ -59,7 +59,7 @@ describe("#8052: channel=linkedin + image_urls[1] (não-carrossel) continua indo
     };
 
     try {
-      const outcome = await fireQueueEntry(entry, { webhookUrl: "https://make.test/diaria", linkedin: LINKEDIN_CREDS });
+      const outcome = await fireQueueEntry(entry, { webhookUrl: "https://make.test/diaria", apiKey: "test-make-key", linkedin: LINKEDIN_CREDS });
       assert.equal(outcome.status, "fired");
       assert.equal(calls.length, 1);
       assert.match(calls[0], /make\.test/);
@@ -89,7 +89,7 @@ describe("#8052: channel=linkedin + image_urls[>1] sem credenciais LinkedIn → 
     };
 
     try {
-      const outcome = await fireQueueEntry(entry, { webhookUrl: "https://make.test/diaria" });
+      const outcome = await fireQueueEntry(entry, { webhookUrl: "https://make.test/diaria", apiKey: "test-make-key" });
       assert.equal(outcome.status, "dlq");
       assert.match((outcome as { reason: string }).reason, /LINKEDIN_ACCESS_TOKEN|LINKEDIN_AUTHOR_URN|credenciais/i);
       assert.equal(fetchCalled, false, "não deveria ter tentado nenhum fetch");
@@ -144,7 +144,7 @@ describe("#8052: channel=linkedin + image_urls[>1] com credenciais → fireLinke
     };
 
     try {
-      const outcome = await fireQueueEntry(entry, { webhookUrl: "https://make.test/diaria", linkedin: LINKEDIN_CREDS });
+      const outcome = await fireQueueEntry(entry, { webhookUrl: "https://make.test/diaria", apiKey: "test-make-key", linkedin: LINKEDIN_CREDS });
       assert.equal(outcome.status, "fired");
 
       // 3× (initializeUpload + fetch bytes + PUT upload) + 1× POST /rest/posts = 10 chamadas
@@ -209,7 +209,7 @@ describe("#8052: channel=linkedin + image_urls[>1] com credenciais → fireLinke
     };
 
     try {
-      const outcome = await fireQueueEntry(entry, { webhookUrl: "https://make.test/diaria", linkedin: LINKEDIN_CREDS });
+      const outcome = await fireQueueEntry(entry, { webhookUrl: "https://make.test/diaria", apiKey: "test-make-key", linkedin: LINKEDIN_CREDS });
       assert.equal(outcome.status, "dlq");
       assert.match((outcome as { reason: string }).reason, /upload da imagem 2\/3/);
       assert.ok(!calls.includes("https://api.linkedin.com/rest/posts"), "nunca deveria chegar ao POST /rest/posts");

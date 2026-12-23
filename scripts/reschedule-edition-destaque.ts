@@ -37,6 +37,7 @@ import {
   type QueueListItem,
   type RescheduleDeps,
 } from "./lib/edition-destaque-reschedule.ts";
+import { lookupFacebookPostPresence } from "./lib/facebook-publish-retry.ts";
 import { dispatchFacebookPost, loadPublicImagesFile } from "./publish-facebook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -55,6 +56,11 @@ function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
     if (!workerUrl || !token) throw new Error("Worker não configurado (DIARIA_LINKEDIN_CRON_URL/TOKEN).");
     return workerUrl;
   };
+  const fbFetch: typeof fetch = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
+  const otherPostIds = (postId: string): string[] =>
+    readSocialPublished(publishedPath)
+      .posts.map((p) => p.fb_post_id)
+      .filter((id): id is string => typeof id === "string" && id !== postId);
   return {
     listQueue: async () => {
       const res = await fetch(`${worker().replace(/\/+$/, "")}/list`, {
@@ -97,19 +103,23 @@ function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
       const id = outcome.result.post_id || outcome.result.id;
       return { kind: "created", id, url: `https://www.facebook.com/${page.pageId}/posts/${id}` };
     },
-    fbExists: async (slug, postId) => {
-      const res = await fetch(`https://graph.facebook.com/${apiVersion}/${encodeURIComponent(postId)}?fields=id`, {
-        headers: { Authorization: `Bearer ${fbPage(slug).token}` },
-        signal: AbortSignal.timeout(30_000),
+    fbPresence: (slug, postId, scheduledAt) => {
+      const page = fbPage(slug);
+      return lookupFacebookPostPresence({
+        pageId: page.pageId,
+        pageToken: page.token,
+        apiVersion,
+        postId,
+        scheduledUnix: Math.floor(Date.parse(scheduledAt) / 1000),
+        otherPostIds: otherPostIds(postId),
+        fetchImpl: fbFetch,
       });
-      const body = (await res.json()) as { error?: { code?: number } };
-      if (res.ok) return true;
-      if (body.error?.code === 100) return false;
-      throw new Error(`Facebook GET ${postId} HTTP ${res.status}`);
     },
-    fbDelete: (slug, postId) => deleteFacebookScheduledPost(postId, fbPage(slug).token, apiVersion, (url, init) =>
-        fetch(url, { ...init, signal: AbortSignal.timeout(30_000) }),
-      ),
+    fbDelete: (slug, postId, scheduledAt) => {
+      const page = fbPage(slug);
+      const context = { pageId: page.pageId, scheduledAt, otherPostIds: otherPostIds(postId) };
+      return deleteFacebookScheduledPost(postId, page.token, apiVersion, context, fbFetch);
+    },
     record: (entry) => appendSocialPosts(publishedPath, [entry]),
     now: () => new Date(),
     log: (line) => console.log(line),
