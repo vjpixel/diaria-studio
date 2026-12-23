@@ -61,7 +61,7 @@ export const EDITOR_COPY_EMAIL = "vjpixel@gmail.com";
  * Cada endereço aqui é uma caixa de um PROVEDOR diferente; depois de cada
  * disparo o editor confere em qual aba a mensagem apareceu.
  *
- * **Reduzido de 5 pra 2 (16/09/2026, decisão do editor).** `apixel@gmail.com`
+ * **Reduzido de 5 pra 2 (16/09/2026, decisão do editor).** A caixa
  * (2ª caixa Gmail), `vjpixel@hotmail.com` (Microsoft) e `vjpixel@yahoo.com`
  * (Yahoo) saíram — eram os mesmos 3 endereços cuja presença dupla em Brevo+Kit
  * o #8180/#8183 tentaram tratar como sobreposição bloqueante antes de o

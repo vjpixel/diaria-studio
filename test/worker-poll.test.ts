@@ -345,13 +345,13 @@ describe("computePodium (#1160 followup — masked email fallback)", () => {
   it("entries sem nickname incluídas com email mascarado", () => {
     const r = computePodium([
       { email: "alice@example.com", nickname: "Alice", correct: 10, total: 10 },
-      { email: "becker.anacandida@example.com", nickname: null, correct: 9, total: 10 },
+      { email: "sicrana.exemplo@example.com", nickname: null, correct: 9, total: 10 },
       { email: "carol@example.com", nickname: "Carol", correct: 8, total: 10 },
     ]);
     assert.equal(r.length, 3);
     assert.deepEqual(r.map((e) => e.nickname), [
       "Alice",
-      "becke…@***", // #4253 item 5: maskEmail trunca local-part > 5 chars
+      "sicra…@***", // #4253 item 5: maskEmail trunca local-part > 5 chars
       "Carol",
     ]);
     assert.deepEqual(r.map((e) => e.rank), [1, 2, 3]);
@@ -1038,7 +1038,7 @@ describe("validação de apelidos (#1758)", () => {
       assert.equal(normalizeNickname("EU"), "eu");
     });
     it("dois apelidos equivalentes colidem", () => {
-      assert.equal(normalizeNickname("Bruna Quevedo"), normalizeNickname("bruna  quevedo"));
+      assert.equal(normalizeNickname("Fulana Exemplo"), normalizeNickname("fulana  exemplo"));
     });
 
     // #4122 (achado 3, decisão do editor 260727): homóglifos entre alfabetos
@@ -1075,7 +1075,7 @@ describe("validação de apelidos (#1758)", () => {
     for (const n of ["eu", "Eu", "EU", " eu ", "you", "admin", "diar.ia", "diar ia", "diaria", "teste", "Anônimo", "moderador"]) {
       it(`bloqueia "${n}"`, () => assert.equal(isBlacklistedNickname(n), true));
     }
-    for (const n of ["Bruna", "Joshu", "Ana Cândida", "euler", "euzinho"]) {
+    for (const n of ["Fulana", "Beltrano", "Ana Fictícia", "euler", "euzinho"]) {
       it(`permite "${n}"`, () => assert.equal(isBlacklistedNickname(n), false));
     }
   });
@@ -1093,7 +1093,7 @@ describe("validação de apelidos (#1758)", () => {
   });
 
   describe("validateNickname", () => {
-    it("OK → null", () => assert.equal(validateNickname("Bruna"), null));
+    it("OK → null", () => assert.equal(validateNickname("Fulana"), null));
     it("blacklist → mensagem", () => assert.match(validateNickname("Eu") ?? "", /não é permitido/i));
     it("emoji-only → mensagem", () => assert.match(validateNickname("🎉") ?? "", /letra ou número/i));
     // #1774 review: piso de tamanho.
@@ -1152,11 +1152,11 @@ describe("validação de apelidos (#1758)", () => {
       // mais scan de score:*. Índice pré-populado simula o estado pós-migração
       // (scripts/migrate-nickname-index.ts).
       const env = memEnv({
-        "score:bruna@x.com": JSON.stringify({ total: 5, nickname: "Bruna Quevedo" }),
-        "nickname:bruna quevedo": "bruna@x.com",
+        "score:fulana@x.com": JSON.stringify({ total: 5, nickname: "Fulana Exemplo" }),
+        "nickname:fulana exemplo": "fulana@x.com",
         "score:novo@x.com": JSON.stringify({ total: 1, nickname: null }),
       });
-      const res = await handleSetName(await setNameUrl("novo@x.com", "bruna  quevedo"), env);
+      const res = await handleSetName(await setNameUrl("novo@x.com", "fulana  exemplo"), env);
       assert.equal(res.status, 409);
       const after = JSON.parse(await env.POLL.get("score:novo@x.com") as string);
       assert.equal(after.nickname, null);
@@ -1164,7 +1164,7 @@ describe("validação de apelidos (#1758)", () => {
 
     it("apelido único e válido → 302 (redireciona pro leaderboard da marca), persiste + grava no índice (#4418 §2c/§3)", async () => {
       const env = memEnv({ "score:ana@x.com": JSON.stringify({ total: 3, nickname: null }) });
-      const res = await handleSetName(await setNameUrl("ana@x.com", "Ana Cândida"), env);
+      const res = await handleSetName(await setNameUrl("ana@x.com", "Ana Fictícia"), env);
       assert.equal(res.status, 302);
       const location = res.headers.get("Location") ?? "";
       // #4418: sucesso navega pro leaderboard — email+sig preservados
@@ -1175,8 +1175,8 @@ describe("validação de apelidos (#1758)", () => {
       assert.match(location, /name=Ana/);
       assert.equal(res.headers.get("Cache-Control"), "no-store");
       const after = JSON.parse(await env.POLL.get("score:ana@x.com") as string);
-      assert.equal(after.nickname, "Ana Cândida");
-      assert.equal(await env.POLL.get("nickname:ana candida"), "ana@x.com");
+      assert.equal(after.nickname, "Ana Fictícia");
+      assert.equal(await env.POLL.get("nickname:ana ficticia"), "ana@x.com");
     });
 
     it("re-setar o PRÓPRIO apelido (mesmo email) não colide consigo → 302", async () => {

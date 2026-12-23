@@ -58,7 +58,7 @@ import {
 
 const NEO = "I:/Meu Drive/diaria-studio-video";
 const MAC = "/Users/Shared/diaria-studio-video";
-const LOCAL = "/Users/bruna/diaria-video-local";
+const LOCAL = "/Users/fulana/diaria-video-local";
 const MAP: PremierePathMap = { from: NEO, to: MAC };
 const ED = "261125";
 

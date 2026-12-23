@@ -129,7 +129,7 @@ describe("janela de carência = 1 mês de competência (#7195)", () => {
     // Se `previousMonthKey` (ou a busca por ele) regredir e passar a aceitar
     // qualquer snapshot antigo, alguém que parou de pagar em julho ficaria
     // com o nível para sempre. Julho pago, agosto vazio, corrente setembro
-    // ⇒ tem que cair (é exatamente o caso real de lorrene/marinobre, #6925).
+    // ⇒ tem que cair (é exatamente o caso real de fulana/beltrana, #6925).
     const result = computeDesiredApoioLevels(
       [contact("c1", ["antigo@x.com"], { label: "nao_apoia" })],
       [monthSnapshot("2026-07", { "antigo@x.com": 25 }), monthSnapshot("2026-08", {})],

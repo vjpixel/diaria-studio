@@ -35,8 +35,7 @@
  * Promessa vira contato PENDENTE (não "apoiando" — quem decide isso é sempre
  * `checkBacker`, ver `scripts/lib/apoios-data.ts::importPendingApoiadoresFromGmail`)
  * pra que o próximo force-refresh tenha a chance de confirmar a conversão
- * mesmo quando a apoia.se NÃO reenvia um e-mail de "novo apoio" (caso
- * comprovado: Rui, 260722 — promessa converteu em pagamento sem 2º e-mail).
+ * mesmo quando a apoia.se NÃO reenvia um e-mail de "novo apoio" (comprovado em 260722 — promessa converteu em pagamento sem 2º e-mail).
  *
  * Cursor: `data/apoia-se/gmail-drain-cursor.json` — MESMO formato de
  * `data/inbox-cursor.json`: `{ last_drain_iso: string | null }`. Cursor

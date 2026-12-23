@@ -278,7 +278,7 @@ describe("#12188 fleet-review fixes", () => {
   it("items 1+6: discovery is audit-only, offers only bulk-service senders and counts the rest without address", () => {
     const discovered = [
       {thread_id: "d1", sender: "Letter <hello@newletter.ai>", subject: "Issue 1", date: "", list_unsubscribe: "<https://newletter.beehiiv.com/unsub>"},
-      {thread_id: "d2", sender: "Pessoa <pessoa@gmail.com>", subject: "Re: lista", date: "", list_id: "<grupo.googlegroups.com>"},
+      {thread_id: "d2", sender: "Pessoa <leitor.ficticio@gmail.com>", subject: "Re: lista", date: "", list_id: "<grupo.googlegroups.com>"},
       {thread_id: "d3", sender: "other@example.com", subject: "x", date: "", list_id: "<x.mcsv.net>"},
       {thread_id: "a", sender: "AI <ai@example.com>", subject: "dup", date: "", list_id: "<x.mcsv.net>"},
     ];
@@ -288,16 +288,16 @@ describe("#12188 fleet-review fixes", () => {
     assert.equal(result.discovery.rejeitados, 1);
     assert.equal(result.discovery.threads, 3, "thread já capturada não conta na descoberta");
     assert.equal(result.rows.length, 1, "descoberta nunca vira linha do intake");
-    assert.ok(!JSON.stringify(result).includes("pessoa@gmail.com"), "endereço fora de serviço conhecido nunca sai no relatório");
+    assert.ok(!JSON.stringify(result).includes("leitor.ficticio@gmail.com"), "endereço fora de serviço conhecido nunca sai no relatório");
   });
 
   it("item 6: rejection of a sender the gate did not offer never goes to the seed; null decision is a clear error", () => temp((dir) => {
     const path = resolve(dir, "senders.json"); writeFileSync(path, JSON.stringify(registry));
     const decision = {status: "rejeitado" as const, reason: "Gate 261105", decided_at: "2026-11-04"};
-    const out = applyDecisions(path, {"pessoa@gmail.com": decision, "hello@newletter.ai": decision}, new Set(["hello@newletter.ai"]));
+    const out = applyDecisions(path, {"leitor.ficticio@gmail.com": decision, "hello@newletter.ai": decision}, new Set(["hello@newletter.ai"]));
     assert.deepEqual(out, {applied: 1, skipped_rejections: 1});
     const saved = readFileSync(path, "utf8");
-    assert.ok(!saved.includes("pessoa@gmail.com"));
+    assert.ok(!saved.includes("leitor.ficticio@gmail.com"));
     assert.ok(saved.includes("hello@newletter.ai"));
     assert.throws(() => applyDecisions(path, {"x@example.com": null as never}), /sem objeto de decisão/);
     assert.equal(readFileSync(path, "utf8"), saved);

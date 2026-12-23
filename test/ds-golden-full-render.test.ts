@@ -161,8 +161,8 @@ const FULL_FIXTURE: NewsletterContent = {
     edition: "260999",
     prevResultLine: "Resultado da última edição: 73% acertaram",
     leaderboardPodium: [
-      { nickname: "Davyd", rank: 1 },
-      { nickname: "Luisao P", rank: 2 },
+      { nickname: "Sicrano", rank: 1 },
+      { nickname: "Fulano P", rank: 2 },
     ],
     leaderboardPeriod: "Maio",
     leaderboardPeriodSlug: "2026-05",
@@ -567,8 +567,8 @@ describe("ds-golden-full-render (#2108) — golden de página inteira do renderH
 
   it("leaderboard do mês renderiza com pódio e link histórico (#1160 → #9236 bloco de campeões)", () => {
     assert.ok(html.includes("Os campeões do É IA? em maio:"), "bloco de campeões ausente");
-    assert.ok(html.includes("🥇 Davyd"), "1º lugar ausente");
-    assert.ok(html.includes("🥈 Luisao P"), "2º lugar ausente");
+    assert.ok(html.includes("🥇 Sicrano"), "1º lugar ausente");
+    assert.ok(html.includes("🥈 Fulano P"), "2º lugar ausente");
     assert.ok(html.includes("Veja o ranking completo"), "link 'Veja o ranking completo' ausente");
     assert.ok(
       html.includes("eia.diar.ia.br/leaderboard/2026-05"), // #3701: domínio de marca (era poll.diaria.workers.dev)

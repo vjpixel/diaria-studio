@@ -66,7 +66,7 @@ export interface KitStateTransitionSnapshotEntry {
    * Passou a ser persistido quando o alarme ganhou a detecção de
    * DESAPARECIMENTO: quem sumiu da conta não está no snapshot ATUAL, então
    * o anterior é a ÚNICA fonte do endereço. Sem ele o alarme só saberia
-   * dizer "o id 4264399626 sumiu", que não é acionável por um humano.
+   * dizer "o id 4000000001 sumiu", que não é acionável por um humano.
    */
   address?: string;
   /**

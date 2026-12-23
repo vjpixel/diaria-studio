@@ -1,5 +1,5 @@
 /**
- * #11556: na edição 261029 o editor e a Bruna exportaram todas as versões em
+ * #11556: na edição 261029 o editor e a entrevistadora exportaram todas as versões em
  * `261029/Editados/` (`_Youtube_V1` … `_V5`, `_Instagram_V1` com prefixo
  * "edição 6" e `_Instagram_V2`) e não criaram `Final/`. O fetch respondia
  * `needs-editor` (2+ do mesmo destino) e o contorno foi copiar à mão para
