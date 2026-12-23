@@ -99,6 +99,7 @@ const DEVOLVIDAS = [
   "Se a aprovação não foi sua, me avise e eu desfaço.",
   "As duas primeiras já estão em andamento aqui; se preferir outra ordem, basta dizer que eu paro.",
   "Se preferir que ele apague, me avise.",
+  "#16384: o contato é apagado de vez. Mantém?",
   'Se preferir antes, feche o Studio no Neo e me diga "pode mergear o sharp".',
 ];
 

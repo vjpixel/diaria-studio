@@ -28,7 +28,8 @@ export function stripNonSpeech(text) {
   return String(text)
     .replace(/^[ \t]*(```|~~~)[\s\S]*?(^[ \t]*\1[^\n]*$|(?![\s\S]))/gm, " ")
     .replace(/`[^`\n]*`/g, " ")
-    .replace(/^[ \t]*[>#|].*$/gm, " ")
+    // Título exige espaço depois do `#`: linha que começa com "#16384" é fala.
+    .replace(/^[ \t]*(?:>|\||#{1,6}[ \t]).*$/gm, " ")
     .replace(/^[ \t]*\*\*(Por que|O que|Como|Quando|Onde|Qual)\b[^*\n]*\*\*:?[ \t]*$/gm, " ")
     .replace(/\[[^\]\n]*\]\([^)\n]*\)/g, " ")
     .replace(/https?:\/\/\S+/g, " ")
