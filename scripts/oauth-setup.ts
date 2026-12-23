@@ -221,6 +221,7 @@ export async function assertAuthorizedAccount(
     signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
     throw new Error(`não deu para conferir a conta autorizada (Gmail getProfile ${res.status}); nada foi gravado`);
   }
   const email = ((await res.json()) as { emailAddress?: unknown }).emailAddress;

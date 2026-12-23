@@ -76,11 +76,17 @@ export async function graphGet(id: string, fields: string, fetchImpl: typeof fet
 }
 
 /** Escrita: altera campanha/ad set AO VIVO. Só os CLIs com `--aplicar` chamam. */
-export async function graphPost(id: string, campos: Record<string, string>): Promise<any> {
-  const r = await fetch(`${GRAPH}/${id}`, {
-    method: "POST",
-    body: new URLSearchParams({ ...campos, access_token: token() }),
-    signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS),
-  });
+export async function graphPost(id: string, campos: Record<string, string>, fetchImpl: typeof fetch = fetch): Promise<any> {
+  const body = new URLSearchParams({ ...campos, access_token: token() });
+  let r: Response;
+  try {
+    r = await fetchImpl(`${GRAPH}/${id}`, { method: "POST", body, signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS) });
+  } catch (e) {
+    // Timeout ou queda depois do envio não provam que a alteração não valeu.
+    throw new Error(
+      `Graph ${id}: POST sem resposta (${(e as Error).message}). A Meta pode ter aplicado a alteração: releia o estado antes de repetir.`,
+      { cause: e },
+    );
+  }
   return lerJson(r, id);
 }

@@ -1,7 +1,7 @@
 /** #16393: nos GET o token vai no header e `paging.next` só é seguido na origem da Graph. */
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { graphGet, graphList, GRAPH } from "../scripts/aula-delegue/meta-graph.ts";
+import { graphGet, graphList, graphPost, GRAPH } from "../scripts/aula-delegue/meta-graph.ts";
 
 const TOKEN = "token-de-teste";
 
@@ -47,6 +47,13 @@ describe("aula-delegue/meta-graph (#16393)", () => {
     const f = fakeFetch([{ id: "9" }]);
     await graphGet("9", "status", f.fn);
     assertHeaderOnly(f.calls);
+  });
+
+  it("graphPost sem resposta avisa que a alteração pode ter sido aplicada", async () => {
+    const fn = (async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    }) as typeof fetch;
+    await assert.rejects(graphPost("9", { status: "PAUSED" }, fn), /pode ter aplicado a alteração: releia o estado antes de repetir/);
   });
 
   for (const next of ["https://outro.example/x?after=c", "http://graph.facebook.com/x?after=c"]) {
