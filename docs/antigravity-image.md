@@ -70,7 +70,11 @@ do ambiente tudo que não está em `ALLOWED_ENV_VARS`
 O subprocesso também recebe um HOME descartável (#16382), criado a cada
 chamada com só a credencial do `agy` (`AGY_CREDENTIAL_FILES`, link para o
 original; cópia 600 onde não dá para criar link) e apagado ao final, inclusive
-em erro e sinal. Se o `agy usage` do preflight passar a falhar numa máquina
+em erro e sinal. A limpeza nunca derruba a geração nem o preflight: se a pasta
+estiver em uso, o script tenta por cerca de 2 s, avisa no stderr e tenta de novo
+na saída do processo. Término forçado (`taskkill /F`, `SIGKILL`) não limpa nada,
+e a pasta `agy-home-*` pode ficar no temporário. No Linux, o sinal não mata o
+`agy` filho, que pode seguir vivo depois do script. Se o `agy usage` do preflight passar a falhar numa máquina
 logada, conferir onde o `agy` gravou o token. A falha cai no Codex.
 
 ## Permissões (#16382)
@@ -82,9 +86,12 @@ O script não usa `--dangerously-skip-permissions`. Ele passa `--settings` com
 Com a leitura e o shell negados, o modelo não corta nem copia a imagem: ela
 fica em `{HOME isolado}/.gemini/antigravity-cli/brain/{id}/*.jpg`, e o script a
 recolhe de lá antes de apagar o HOME. Zero imagens é `NO_IMAGE_FILE` (com o
-trecho da resposta, que traz a causa de cota); mais de uma é erro. O caminho
+trecho da resposta, que traz a causa de cota, e os nomes que havia no `brain/`);
+mais de uma é erro, salvo cópias byte a byte iguais. O caminho
 citado na prosa da resposta nunca é usado. O gerador não tem 2:1: o prompt pede
-a proporção suportada mais próxima (16:9) e o sharp corta topo e base.
+a proporção suportada mais próxima (16:9) e o sharp corta a altura que sobra,
+onde a estratégia `attention` indicar (não necessariamente igual em cima e
+embaixo).
 
 Medido no Neo em 23/12/2026 (agy 1.6.3, Windows), com arquivo-isca criado para
 o teste numa pasta temporária fora da pasta de trabalho:

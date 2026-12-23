@@ -452,10 +452,13 @@ export interface ApiKeyLockOptions {
  * `agy usage`. Com ele em 429 a sonda segue "ok"; a falha só surge na geração,
  * e aí o fallback assume.
  */
-export function runAgyUsageStatus(spawnFn: typeof spawnSync = spawnSync): CodexStatusResult {
+export function runAgyUsageStatus(
+  spawnFn: typeof spawnSync = spawnSync,
+  homeOptions?: Parameters<typeof createIsolatedHome>[1],
+): CodexStatusResult {
   let isolated: ReturnType<typeof createIsolatedHome>;
   try {
-    isolated = createIsolatedHome(sanitizedEnv(process.env));
+    isolated = createIsolatedHome(sanitizedEnv(process.env), homeOptions);
   } catch (error) {
     return { status: null, stdout: "", stderr: "", error: error as Error };
   }

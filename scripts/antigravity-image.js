@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { buildResizeOptions } from './gemini-image.js';
-import { ALLOWED_ENV_VARS, createIsolatedHome, sanitizedEnv } from './lib/antigravity-env.js';
+import { ALLOWED_ENV_VARS, createIsolatedHome, removeDirBestEffort, sanitizedEnv } from './lib/antigravity-env.js';
 import { checkAspect, parseCliArgs, runWithTreeKill } from './codex-image.js';
 
 export const DEFAULTS = { model: 'gemini-4-neon-low', timeout_seconds: 180 };
@@ -32,7 +32,10 @@ export function buildAntigravityArgs(cfg, prompt) {
     '--print-timeout', `${cfg.timeout_seconds}s`];
 }
 
-/** Proporções do gerador de imagem do `agy`; o 2:1 sai como 16:9 e é cortado pelo sharp. */
+/**
+ * Proporções do gerador de imagem do `agy`, conforme a saída do próprio `agy` em
+ * 23/12/2026 (#16382). O 2:1 não está na lista: sai como 16:9 e é cortado pelo sharp.
+ */
 const SUPPORTED_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9'];
 
 export function closestRatio(w, h) {
@@ -44,9 +47,20 @@ export function closestRatio(w, h) {
   return SUPPORTED_RATIOS.reduce((best, r) => (distance(r) < distance(best) ? r : best));
 }
 
+function gcd(a, b) {
+  return b ? gcd(b, a % b) : a;
+}
+
 export function buildAntigravityPrompt(sd) {
+  const { final_width: w, final_height: h } = sd;
+  const ratio = closestRatio(w, h);
+  const [a, b] = ratio.split(':').map(Number);
+  // Sem este aviso, a proporção pedida e a final (ex.: 2:1 na descrição) conflitam.
+  const crop = w && h && w * b !== h * a
+    ? ` Generate at ${ratio}; the image is cropped afterwards to the final ${w / gcd(w, h)}:${h / gcd(w, h)} proportion, so compose for that crop.`
+    : '';
   let p = 'Use the built-in image generation tool (generate_image) exactly once to create ONE image.\n'
-    + `Aspect ratio: ${closestRatio(sd.final_width, sd.final_height)}. The image must fill the entire canvas edge to edge, with no frame, border or visible canvas.\n\n`
+    + `Aspect ratio: ${ratio}.${crop} The image must fill the entire canvas edge to edge, with no frame, border or visible canvas.\n\n`
     + `Image description:\n${sd.positive}\n`;
   if (sd.negative) p += `\nDo NOT include any of the following: ${sd.negative}\n`;
   // As bordas de cima e de baixo podem ser cortadas no ajuste ao tamanho final.
@@ -71,6 +85,15 @@ export function findBrainImages(home) {
       .map((name) => path.join(brain, dir.name, name)));
 }
 
+/** Nomes de arquivo que havia no `brain/`, para o erro dizer o que veio no lugar da imagem. */
+function listBrainFiles(home) {
+  const brain = path.join(home, '.gemini', 'antigravity-cli', 'brain');
+  if (!fs.existsSync(brain)) return [];
+  return fs.readdirSync(brain, { recursive: true, withFileTypes: true })
+    .filter((e) => !e.isDirectory() && !path.relative(brain, e.parentPath).split(path.sep).some((part) => part.startsWith('.')))
+    .map((e) => e.name);
+}
+
 export function parseAntigravityResult(stdout) {
   let result;
   try { result = JSON.parse(String(stdout)); }
@@ -92,7 +115,7 @@ async function defaultRun(args, cwd, timeoutMs, env) {
   return runWithTreeKill('agy', args, { cwd, timeoutMs, env });
 }
 
-export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = defaultRun) {
+export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = defaultRun, cleanupOptions = {}) {
   const cfg = { ...DEFAULTS, ...userCfg };
   if (typeof cfg.model !== 'string' || !cfg.model.trim() ||
       !Number.isFinite(cfg.timeout_seconds) || cfg.timeout_seconds <= 0) {
@@ -106,7 +129,7 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
   let isolated;
   try {
     // #16382: o agy não recebe o HOME real, só a própria credencial.
-    isolated = createIsolatedHome(sanitizedEnv(process.env));
+    isolated = createIsolatedHome(sanitizedEnv(process.env), cleanupOptions);
     const prompt = buildAntigravityPrompt(sd);
     const r = await run(buildAntigravityArgs(cfg, prompt), tmp, cfg.timeout_seconds * 1000 + KILL_GRACE_MS, isolated.env);
     if (r.error?.code === 'ETIMEDOUT') throw new Error(`ANTIGRAVITY_TIMEOUT após ${cfg.timeout_seconds}s`);
@@ -115,17 +138,24 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
     const result = parseAntigravityResult(r.stdout);
     // Não interpretar caminhos na prosa de response: só `image.png` do diretório
     // desta geração ou a imagem gravada pelo gerador no HOME descartável.
-    let image = path.join(tmp, 'image.png');
-    if (!fs.existsSync(image)) {
-      const found = findBrainImages(isolated.home);
+    const local = path.join(tmp, 'image.png');
+    const found = fs.existsSync(local) ? [local] : findBrainImages(isolated.home);
+    if (!found.length) {
       // Cota de imagem esgotada sai com exit 0 e SUCCESS; a causa só vem na prosa.
       // #16294: a causa pode vir no começo ou no fim da resposta; guardar os dois.
-      if (!found.length) throw new Error(`NO_IMAGE_FILE: Antigravity terminou sem gravar imagem: ${excerpt(result.response)}`);
-      if (found.length > 1) throw new Error(`ANTIGRAVITY_AMBIGUOUS_IMAGE: ${found.length} imagens numa execução só (${found.map((f) => path.basename(f)).join(', ').slice(0, 200)})`);
-      [image] = found;
+      const others = listBrainFiles(isolated.home).join(', ').slice(0, 200);
+      throw new Error(`NO_IMAGE_FILE: Antigravity terminou sem gravar imagem: ${excerpt(result.response)}${others ? ` [brain/: ${others}]` : ''}`);
     }
-    const stat = fs.lstatSync(image);
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`ANTIGRAVITY_INVALID_FILE: ${path.basename(image)} deve ser arquivo regular`);
+    for (const file of found) {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`ANTIGRAVITY_INVALID_FILE: ${path.basename(file)} deve ser arquivo regular`);
+    }
+    const [image] = found;
+    // Cópias idênticas da mesma imagem não são ambiguidade.
+    const bytes = fs.readFileSync(image);
+    if (found.some((file) => !fs.readFileSync(file).equals(bytes))) {
+      throw new Error(`ANTIGRAVITY_AMBIGUOUS_IMAGE: ${found.length} imagens diferentes numa execução só (${found.map((f) => path.basename(f)).join(', ').slice(0, 200)})`);
+    }
     const meta = await sharp(image).metadata();
     const bad = checkAspect(meta.width, meta.height, sd.final_width, sd.final_height, 'Antigravity');
     if (bad) throw new Error(`ANTIGRAVITY_${bad}`);
@@ -135,8 +165,9 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
     }
     await pipeline.jpeg({ quality: 90 }).toFile(outPath);
   } finally {
+    // Nenhuma das duas lança: a falha de limpeza não troca o resultado.
     isolated?.cleanup();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    removeDirBestEffort(tmp, cleanupOptions);
   }
 }
 

@@ -9,10 +9,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
-import { AGY_CREDENTIAL_FILES, createIsolatedHome } from "../scripts/lib/antigravity-env.js";
+import { AGY_CREDENTIAL_FILES, createIsolatedHome, removeDirBestEffort } from "../scripts/lib/antigravity-env.js";
+import { runAgyUsageStatus } from "../scripts/lib/preflight-external-locks.ts";
 // @ts-expect-error script .js sem declaração de tipos
 import { buildAntigravityArgs, buildAntigravityPrompt, closestRatio, generateWithAntigravity } from "../scripts/antigravity-image.js";
 
@@ -90,21 +91,105 @@ describe("#16382 — HOME isolado para o agy", () => {
     }
   });
 
-  it("sinal de término apaga o HOME isolado", { skip: process.platform === "win32" }, () => {
+  it("sinal de término apaga todos os HOMEs isolados do processo", () => {
+    // `emit` dispara o handler também no Windows, onde não há sinal entre processos.
     const code = `
       const { createIsolatedHome } = await import('./scripts/lib/antigravity-env.js');
-      const iso = createIsolatedHome({ HOME: '/nao-existe' });
-      process.stdout.write(iso.home);
-      process.kill(process.pid, 'SIGTERM');
+      const a = createIsolatedHome({ HOME: '/nao-existe' });
+      const b = createIsolatedHome({ HOME: '/nao-existe' });
+      process.stdout.write(a.home + '\\n' + b.home);
+      process.emit('SIGTERM', 'SIGTERM');
       setTimeout(() => {}, 5000);`;
-    const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { cwd: ROOT, encoding: "utf8" });
-    assert.equal(r.signal, "SIGTERM", r.stderr);
-    assert.ok(r.stdout.includes("agy-home-"));
-    assert.equal(fs.existsSync(r.stdout), false);
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { cwd: ROOT, encoding: "utf8", timeout: 30_000 });
+    if (process.platform !== "win32") assert.equal(r.signal, "SIGTERM", r.stderr);
+    const homes = r.stdout.split("\n");
+    assert.equal(homes.length, 2, r.stderr);
+    for (const home of homes) assert.equal(fs.existsSync(home), false, home);
   });
 });
 
-/** Simula o `agy` 1.6.3 com shell e leitura negados: a imagem só existe no brain/ do HOME isolado. */
+/** `rm` que falha com EPERM enquanto `locked`, como uma pasta em uso no Windows. */
+function lockableRm() {
+  const state = { locked: true, calls: 0 };
+  const rm = (dir: string, options: { recursive: boolean; force: boolean }) => {
+    state.calls++;
+    if (state.locked) throw new Error("EPERM simulado");
+    fs.rmSync(dir, options);
+  };
+  return { state, rm };
+}
+
+describe("#16382 — falha de limpeza não troca o resultado", () => {
+  it("cleanup não lança, mantém os listeners e apaga numa nova tentativa", () => {
+    const before = process.listenerCount("exit");
+    const { state, rm } = lockableRm();
+    const iso = createIsolatedHome({ HOME: "/nao-existe" }, { rm, retryMs: 150 });
+    assert.equal(iso.cleanup(), false);
+    assert.ok(state.calls > 1, "tentou mais de uma vez");
+    assert.equal(process.listenerCount("exit"), before + 1);
+    state.locked = false;
+    assert.equal(iso.cleanup(), true);
+    assert.equal(process.listenerCount("exit"), before);
+    assert.equal(fs.existsSync(iso.home), false);
+  });
+
+  it("geração com sucesso fica de pé e o erro real não é escondido", () => withOut(async (out) => {
+    const { state, rm } = lockableRm();
+    let tmpDir = "";
+    let home = "";
+    const run = (response: string, image: boolean) => async (args: string[], cwd: string, ms: number, env: Record<string, string>) => {
+      tmpDir = cwd;
+      home = env.HOME;
+      return fakeAgy(async (brain) => { if (image) await jpg(brain, "abc"); }, response)(args, cwd, ms, env);
+    };
+    const leftovers: string[] = [];
+    try {
+      await generateWithAntigravity(sd, out, {}, run("done", true), { rm, retryMs: 0 });
+      leftovers.push(tmpDir, home);
+      assert.ok(fs.existsSync(out));
+      await assert.rejects(generateWithAntigravity(sd, out, {}, run("429 RESOURCE_EXHAUSTED", false), { rm, retryMs: 0 }), /NO_IMAGE_FILE.*RESOURCE_EXHAUSTED/);
+      leftovers.push(tmpDir, home);
+      assert.equal(state.calls, 4, "as duas pastas são tentadas em cada geração");
+    } finally {
+      state.locked = false; // a saída do processo apaga os HOMEs que ficaram
+      for (const dir of leftovers) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }));
+
+  it("a sonda do preflight devolve o resultado do agy mesmo sem conseguir limpar", () => {
+    const { state, rm } = lockableRm();
+    let home = "";
+    try {
+      const r = runAgyUsageStatus(((_c: string, _a: string[], o: { env: NodeJS.ProcessEnv }) => {
+        home = o.env.HOME!;
+        return { status: 0, stdout: "ok", stderr: "" };
+      }) as unknown as typeof spawnSync, { rm, retryMs: 0 });
+      assert.equal(r.status, 0);
+      assert.equal(r.stdout, "ok");
+    } finally {
+      state.locked = false;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("espera um processo soltar a pasta (EPERM real no Windows)", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-lock-"));
+    const child = spawn(process.execPath, ["-e", "process.stdout.write('ok'); setTimeout(() => {}, 700)"], { cwd: dir, stdio: ["ignore", "pipe", "ignore"] });
+    try {
+      await new Promise((resolve) => child.stdout.once("data", resolve));
+      assert.equal(removeDirBestEffort(dir, { retryMs: 5000 }), true);
+      assert.equal(fs.existsSync(dir), false);
+    } finally {
+      child.kill();
+    }
+  });
+});
+
+/**
+ * Simula o `agy` 1.6.3 com shell e leitura negados: a imagem só existe em
+ * `brain/{id}/*.jpg` do HOME isolado, layout medido no Neo (comentário de
+ * medição de 23/12/2026 na #16382), 1344x756.
+ */
 function fakeAgy(write: (brain: string) => Promise<void> | void, response = "done") {
   return async (_args: string[], _cwd: string, _ms: number, env: Record<string, string>) => {
     const brain = path.join(env.HOME, ".gemini", "antigravity-cli", "brain");
@@ -138,7 +223,7 @@ describe("#16382 — sem pular permissões, imagem recolhida do brain/", () => {
     assert.equal(args.includes("--dangerously-skip-permissions"), false);
     const { permissions } = JSON.parse(args[args.indexOf("--settings") + 1]);
     assert.deepEqual(permissions.allow, []);
-    for (const rule of ["read_file(*)", "command(*)"]) assert.ok(permissions.deny.includes(rule), rule);
+    assert.deepEqual(permissions.deny, ["read_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]);
     assert.ok(args.includes("--sandbox"));
   });
 
@@ -146,6 +231,8 @@ describe("#16382 — sem pular permissões, imagem recolhida do brain/", () => {
     const prompt: string = buildAntigravityPrompt(wide);
     assert.match(prompt, /Aspect ratio: 16:9\./);
     assert.doesNotMatch(prompt, /save it as|image\.png/);
+    assert.match(prompt, /cropped afterwards to the final 2:1 proportion/);
+    assert.doesNotMatch(buildAntigravityPrompt({ positive: "x", final_width: 800, final_height: 450 }), /cropped afterwards/);
     assert.deepEqual([[800, 450], [1080, 1350], [1024, 1024]].map(([w, h]) => closestRatio(w, h)), ["16:9", "3:4", "1:1"]);
   });
 
@@ -169,9 +256,25 @@ describe("#16382 — sem pular permissões, imagem recolhida do brain/", () => {
     }
   }));
 
-  it("duas imagens: erro", () => withOut(async (out) => {
+  it("duas cópias idênticas são aceitas", () => withOut(async (out) => {
+    await generateWithAntigravity(wide, out, {}, fakeAgy(async (brain) => {
+      const first = await jpg(brain, "a");
+      fs.mkdirSync(path.join(brain, "b"));
+      fs.copyFileSync(first, path.join(brain, "b", "b.jpg"));
+    }));
+    assert.ok(fs.existsSync(out));
+  }));
+
+  it("sem imagem, o erro lista o que havia no brain/", () => withOut(async (out) => {
+    await assert.rejects(generateWithAntigravity(wide, out, {}, fakeAgy((brain) => {
+      fs.mkdirSync(path.join(brain, "a"));
+      fs.writeFileSync(path.join(brain, "a", "saida.webp"), "x");
+    })), /NO_IMAGE_FILE.*\[brain\/: saida\.webp\]/);
+  }));
+
+  it("duas imagens diferentes: erro", () => withOut(async (out) => {
     await assert.rejects(
-      generateWithAntigravity(wide, out, {}, fakeAgy(async (brain) => { await jpg(brain, "a"); await jpg(brain, "b"); })),
+      generateWithAntigravity(wide, out, {}, fakeAgy(async (brain) => { await jpg(brain, "a"); await jpg(brain, "b", 800, 450); })),
       /ANTIGRAVITY_AMBIGUOUS_IMAGE/,
     );
     assert.equal(fs.existsSync(out), false);
@@ -179,6 +282,8 @@ describe("#16382 — sem pular permissões, imagem recolhida do brain/", () => {
 
   it("symlink no brain/ é recusado", () => withOut(async (out) => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "agy-alvo-"));
+    const target = path.join(outside, "alvo.txt");
+    fs.writeFileSync(target, "isca");
     try {
       await assert.rejects(
         generateWithAntigravity(wide, out, {}, fakeAgy((brain) => {
@@ -189,7 +294,7 @@ describe("#16382 — sem pular permissões, imagem recolhida do brain/", () => {
         /ANTIGRAVITY_INVALID_FILE/,
       );
       assert.equal(fs.existsSync(out), false);
-      assert.ok(fs.existsSync(outside));
+      assert.equal(fs.readFileSync(target, "utf8"), "isca");
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });
     }

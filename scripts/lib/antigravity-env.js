@@ -35,29 +35,80 @@ export const AGY_CREDENTIAL_FILES = [
   '.gemini/jetski-standalone-oauth-token',
 ];
 
+/** Pausa síncrona: a limpeza também roda em `exit` e em sinal, onde `await` não serve. */
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Apaga um diretório temporário sem nunca lançar: uma falha de limpeza não pode
+ * descartar imagem já gravada nem esconder o erro real (#16273, #16382). No
+ * Windows, pasta que é cwd de um processo recém-morto dá EPERM por instantes; o
+ * `maxRetries` do `rmSync` não teve efeito nesse caso, daí o laço próprio.
+ * Devolve `false` (com aviso no stderr) se não conseguiu dentro de `retryMs`.
+ */
+export function removeDirBestEffort(dir, { rm = fs.rmSync, retryMs = 2000 } = {}) {
+  const deadline = Date.now() + retryMs;
+  for (;;) {
+    try {
+      rm(dir, { recursive: true, force: true });
+      return true;
+    } catch (error) {
+      if (Date.now() >= deadline) {
+        const note = path.basename(dir).startsWith('agy-home-') ? ' (pode conter cópia da credencial)' : '';
+        console.error(`[aviso] pasta temporária do agy não removida${note}: ${dir}: ${error.message}`);
+        return false;
+      }
+      sleepSync(100);
+    }
+  }
+}
+
+/** Limpezas dos HOMEs ainda em disco neste processo; um sinal tem de rodar todas. */
+const pending = new Set();
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+
+function cleanupAll() {
+  for (const cleanup of [...pending]) cleanup();
+}
+
+function onSignal(signal) {
+  cleanupAll();
+  // Sem os nossos listeners, o sinal repassado volta a ter o efeito padrão.
+  for (const s of SIGNALS) process.removeListener(s, onSignal);
+  process.kill(process.pid, signal);
+}
+
+/** Um conjunto só de listeners, presente enquanto houver pasta por apagar. */
+function syncListeners() {
+  for (const s of SIGNALS) process.removeListener(s, onSignal);
+  process.removeListener('exit', cleanupAll);
+  if (!pending.size) return;
+  for (const s of SIGNALS) process.on(s, onSignal);
+  process.on('exit', cleanupAll);
+}
+
 /**
  * HOME descartável para o subprocesso `agy` (#16382): só a credencial dele
  * entra. Link simbólico, para a renovação de token ir ao arquivo original; sem
  * permissão de criar link (Windows), cópia 600 que nunca é escrita de volta.
- * `cleanup` apaga o diretório (o link, nunca o alvo); o chamador tem de chamá-la
- * em qualquer saída. Um sinal de término também limpa, antes de repassá-lo.
+ * `cleanup` apaga o diretório (o link, nunca o alvo) e nunca lança; o chamador
+ * tem de chamá-la em qualquer saída. Se ela falhar, a saída do processo e os
+ * sinais de término tentam de novo.
  */
-export function createIsolatedHome(env, { symlink = fs.symlinkSync } = {}) {
+export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs } = {}) {
   const realHome = env.HOME || env.USERPROFILE || os.homedir();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-home-'));
-  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
-  const onSignal = (signal) => {
-    cleanup();
-    process.kill(process.pid, signal);
-  };
   function cleanup() {
-    for (const s of signals) process.removeListener(s, onSignal);
-    process.removeListener('exit', cleanup);
-    // No Windows um processo recém-morto ainda segura a pasta por um instante.
-    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    const removed = removeDirBestEffort(home, { rm, retryMs });
+    if (removed) {
+      pending.delete(cleanup);
+      syncListeners();
+    }
+    return removed;
   }
-  for (const s of signals) process.once(s, onSignal);
-  process.once('exit', cleanup);
+  pending.add(cleanup);
+  syncListeners();
   try {
     for (const rel of AGY_CREDENTIAL_FILES) {
       const source = path.join(realHome, rel);
