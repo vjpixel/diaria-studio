@@ -5,6 +5,8 @@
  * Formato `{ data, paging: { cursors: { before, after }, next } }`:
  *   - exemplos da documentação, só com `cursors`:
  *     https://developers.facebook.com/docs/threads/retrieve-and-discover-posts/retrieve-posts
+ *   - `after` como parâmetro da paginação por cursor da Graph:
+ *     https://developers.facebook.com/docs/graph-api/results
  *   - resposta real de 23/12/2026 (GET `/{user-id}/threads?limit=2`): `paging`
  *     veio com `cursors{before,after}` E `next`.
  */

@@ -121,7 +121,9 @@ export interface ThreadsNextPage {
  * #16494: os exemplos da documentação mostram só `paging.cursors`
  * (https://developers.facebook.com/docs/threads/retrieve-and-discover-posts/retrieve-posts);
  * uma resposta real de 23/12/2026 trouxe `paging` com `cursors{before,after}` e
- * `next`. `next` é o caminho preferido; sem ele, segue por `cursors.after`.
+ * `next`. `next` é o caminho preferido; sem ele, segue por `cursors.after`
+ * (parâmetro `after` da paginação por cursor da Graph,
+ * https://developers.facebook.com/docs/graph-api/results).
  * `next` fora das origens do Threads lança (#16393).
  */
 export function threadsNextPage(currentUrl: string, body: unknown, rawCount: number, limit: number): ThreadsNextPage {
