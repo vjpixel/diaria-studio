@@ -10,12 +10,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runPrePush } from "../scripts/hooks/pre-push-scan.mjs";
-import {
-  countDisallowedEmailLines,
-  extractEmailsSet,
-  isEmailLineFullyExempt,
-  isRuntimeArtifactPath,
-} from "../.claude/hooks/block-pr-create-pii-runtime-artifacts.mjs";
+// @ts-expect-error hook .mjs sem declaração de tipos
+import { countDisallowedEmailLines, extractEmailsSet, isEmailLineFullyExempt, isRuntimeArtifactPath } from "../.claude/hooks/block-pr-create-pii-runtime-artifacts.mjs";
 import { findDisallowedEmails } from "../scripts/check-no-real-emails.ts";
 import {
   checkRescueBranch,
