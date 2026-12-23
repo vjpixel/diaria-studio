@@ -137,19 +137,19 @@ describe("handleGet — fallback novo→legado (#2046)", () => {
     assert.equal(res.status, 404);
   });
 
-  it("CORS header presente em 200 via fallback", async () => {
+  it("sem CORS em 200 via fallback (#16387)", async () => {
     const kv: MockKV = new Map([["html:m2605", "<html>legado</html>"]]);
     const env = makeEnv(kv);
     const res = await handleGet("/m2605-06", env as never);
     assert.equal(res.status, 200);
-    assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+    assert.equal(res.headers.get("Access-Control-Allow-Origin"), null);
   });
 
-  it("CORS header presente em 404", async () => {
+  it("sem CORS em 404 (#16387)", async () => {
     const kv: MockKV = new Map();
     const env = makeEnv(kv);
     const res = await handleGet("/m2605-06", env as never);
     assert.equal(res.status, 404);
-    assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+    assert.equal(res.headers.get("Access-Control-Allow-Origin"), null);
   });
 });

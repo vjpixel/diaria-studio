@@ -55,13 +55,13 @@ describe("handleGet (#1239)", () => {
     const body = await res.text();
     assert.match(body, /edition 260514/);
     assert.equal(res.headers.get("Content-Type"), "text/html; charset=utf-8");
-    assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+    assert.equal(res.headers.get("Access-Control-Allow-Origin"), null);
   });
 
   it("retorna 404 quando key não existe", async () => {
     const res = await handleGet("/260999", env as never);
     assert.equal(res.status, 404);
-    assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+    assert.equal(res.headers.get("Access-Control-Allow-Origin"), null);
   });
 
   it("retorna 404 quando path é apenas /", async () => {
