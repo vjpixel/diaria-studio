@@ -34,6 +34,8 @@ import {
   FRESH_MIN_INTERVAL_MS,
   atualizarInscritos,
   carregarGrupo,
+  deOutrasTurmas,
+  textoOutrasTurmas,
   lerInscritosSnapshot,
   lerInscritosStatus,
   marcarNoGrupo,
@@ -58,7 +60,10 @@ export function _resetAulaInscritosAtualizacao(): void {
 
 /** Texto que a página mostra sobre o resultado de uma atualização. @pure */
 export function notaDoResultado(r: ResultadoAtualizacao): string {
-  if (r.estado === "ok") return `Lista atualizada agora: ${r.total} inscritos, ${r.noGrupo} no grupo.`;
+  if (r.estado === "ok") {
+    const fora = textoOutrasTurmas(r.deOutrasTurmas);
+    return `Lista atualizada agora: ${r.total} inscritos, ${r.noGrupo} no grupo.${fora ? ` ${fora}` : ""}`;
+  }
   if (r.estado === "pulado") return r.nota;
   return `A atualização falhou: ${r.erro}. A página mostra o último dado gravado.`;
 }
@@ -138,6 +143,8 @@ export function renderAulaInscritosHtml(v: AulaInscritosView): string {
       blocos.push(`<section class="panel"><p class="hint">Sem dados ainda: clique em "Atualizar agora" para a primeira busca, ou rode <code>npm run inscritos</code>.</p></section>`);
     } else {
       contatos = toContatos(v.snapshot);
+      const fora = textoOutrasTurmas(deOutrasTurmas(v.snapshot));
+      if (fora) blocos.push(`<div class="panel an-nota" role="status">${escHtml(fora)}</div>`);
       blocos.push(`<section class="panel aula-lista">
       <div class="aula-kpis" id="aula-kpis"></div>
       <div class="aula-filtros" id="aula-filtros">

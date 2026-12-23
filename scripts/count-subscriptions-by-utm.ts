@@ -34,6 +34,8 @@
  * Flags:
  *   --source <nome>   Filtra para exibir detalhes só de uma fonte específica.
  *   --json            Emite o resultado como JSON (stdout) para uso em pipelines.
+ *   --turma <T>       Conta dos cursos: só a turma T (#16356), o valor de
+ *                     `fields.aula` (AAAA-MM-DD) ou `sem-campo`.
  *   --sem-cursos      Não lê a conta Kit dos cursos (#15012, ver abaixo).
  *
  * ## Saída
@@ -60,7 +62,9 @@
  * em `kit_cursos: { status: "ok"|"skipped"|"error", reason?, forms: [{
  * account: "kit-cursos", form_id, label, counts, campaignCounts,
  * mediumCounts, tripleCounts, total, fetched_at }] }`, com `tripleCounts`
- * contando `"{source}/{medium}/{campaign}"` (#15222). Conta todo inscrito do form
+ * contando `"{source}/{medium}/{campaign}"` (#15222). Cada form traz também
+ * `turma` (o filtro, ou `null`) e `porTurma` (inscritos do form inteiro por
+ * turma, #16356: o campo `aula` guarda só o último valor). Conta todo inscrito do form
  * (`status=all`), inclusive quem cancelou depois: o que se mede é inscrição.
  * `--sem-cursos` pula essa leitura. Key ausente = `status: "skipped"` (sai 0);
  * erro de API ou de config = `status: "error"` e exit 1, com a contagem da
@@ -74,7 +78,7 @@
  *   KIT_CURSOS_API_KEY        opcional — conta Kit dos cursos (#15012)
  *
  * Exit codes: 0=sucesso (inclusive conta dos cursos `skipped`), 1=erro de API
- * ou config inválida em `kit_cursos`, 2=credencial Beehiiv da conta da diária
+ * ou config inválida em `kit_cursos` (ou `--turma` inválida), 2=credencial Beehiiv da conta da diária
  * ausente (`loadBeehiivConfig`).
  */
 
@@ -84,7 +88,10 @@ import { isMainModule } from "./lib/cli-args.ts";
 import { listAllFormSubscribers, listAllKitSubscribers } from "./lib/kit-subscribers.ts";
 import type { KitConfig } from "./lib/kit-config.ts";
 import {
+  AVISO_TURMA,
+  ehTurmaValida,
   extractFormSubscriberUtm,
+  turmaDoInscrito,
   loadKitCursosConfig,
   resolveKitCursosApiKey,
   type KitCursosConfig,
@@ -441,6 +448,10 @@ export interface KitCursosFormResult extends FormUtmCountResult {
   account: "kit-cursos";
   form_id: number;
   label: string;
+  /** Filtro aplicado (#16356); `null` = todas as turmas. */
+  turma: string | null;
+  /** Inscritos do form inteiro por turma, mesmo com filtro. */
+  porTurma: Record<string, number>;
 }
 
 export type KitCursosResult =
@@ -485,6 +496,8 @@ export async function fetchKitCursosForms(
     loadConfig?: () => KitCursosConfig;
     env?: Record<string, string | undefined>;
     listForm?: (formId: number, apiKey: string) => Promise<KitFormSubscriberReferrer[]>;
+    /** Só esta turma (#16356). */
+    turma?: string;
   } = {},
 ): Promise<KitCursosResult> {
   let cfg: KitCursosConfig;
@@ -502,7 +515,17 @@ export async function fetchKitCursosForms(
   for (const f of cfg.forms) {
     try {
       const subs = await listForm(f.id, key.apiKey);
-      forms.push({ account: "kit-cursos", form_id: f.id, label: f.label, ...aggregateFormSubscribers(subs) });
+      const porTurma: Record<string, number> = {};
+      for (const s of subs) porTurma[turmaDoInscrito(s)] = (porTurma[turmaDoInscrito(s)] ?? 0) + 1;
+      const daTurma = deps.turma === undefined ? subs : subs.filter((s) => turmaDoInscrito(s) === deps.turma);
+      forms.push({
+        account: "kit-cursos",
+        form_id: f.id,
+        label: f.label,
+        turma: deps.turma ?? null,
+        porTurma,
+        ...aggregateFormSubscribers(daTurma),
+      });
     } catch (e) {
       return { status: "error", reason: `form ${f.id} (${f.label}): ${String(e)}`, forms };
     }
@@ -521,7 +544,10 @@ export function formatKitCursosSection(result: KitCursosResult): string {
   const lines: string[] = ["", "=== conta Kit dos cursos (separada da diária) ==="];
   if (result.status !== "ok") lines.push(`[${result.status}] ${result.reason}`);
   for (const f of result.forms) {
-    lines.push("", `form ${f.form_id} — ${f.label} (${f.total} inscritos)`);
+    const filtro = f.turma === null ? "" : `, turma ${f.turma}`;
+    lines.push("", `form ${f.form_id} — ${f.label} (${f.total} inscritos${filtro})`);
+    const turmas = Object.entries(f.porTurma).map(([t, n]) => `${t}=${n}`).join(", ");
+    if (turmas) lines.push(`por turma no form: ${turmas}. ${AVISO_TURMA}`);
     lines.push(formatCountsTable(f.tripleCounts, f.total, "source/medium/campaign", "inscritos"));
   }
   return lines.join("\n");
@@ -563,6 +589,8 @@ if (isMainModule(import.meta.url)) {
   const semCursos = args.includes("--sem-cursos");
   const sourceIdx = args.indexOf("--source");
   const filterSource = sourceIdx >= 0 ? args[sourceIdx + 1] : null;
+  const turmaIdx = args.indexOf("--turma");
+  const turma = turmaIdx >= 0 ? (args[turmaIdx + 1] ?? "") : undefined;
 
   // #7395 — este CLI ficava hardcoded no Beehiiv, sem checar
   // publishing.newsletter.subscriber_backend: com a Beehiiv zerada (#7386),
@@ -572,10 +600,13 @@ if (isMainModule(import.meta.url)) {
   const backend = resolveNewsletterSubscriberBackend();
 
   const main = async (): Promise<void> => {
+    if (turma !== undefined && !ehTurmaValida(turma)) {
+      throw new Error(`--turma deve ser AAAA-MM-DD ou sem-campo (recebido: ${turma || "nada"})`);
+    }
     const result = await fetchByBackend(backend);
     // #15012: a conta Kit dos cursos (inscrições da aula) vem depois e à parte;
     // nunca entra nos campos de topo, que seguem sendo só a diária.
-    const cursos = semCursos ? null : await fetchKitCursosForms();
+    const cursos = semCursos ? null : await fetchKitCursosForms({ turma });
 
     if (jsonMode) {
       const out = cursos ? { ...result, kit_cursos: cursos } : result;

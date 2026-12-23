@@ -42,7 +42,7 @@ import { META_ADS_GRAPH_VERSION, metaGraphBase } from "./shared/meta-graph.ts";
 import { acaoGuardada, acoesConfiguradas } from "./anuncios-funil.ts";
 import { EFFECTIVE_STATUS_TODOS, ehPosicionamentoPrincipal } from "./meta-posicionamentos.ts";
 import { ORIGENS_META } from "./anuncios-painel-core.ts";
-import { extractFormSubscriberUtm, type KitFormSubscriberReferrer } from "./kit-cursos-utm.ts";
+import { extractFormSubscriberUtm, turmaDoInscrito, type KitFormSubscriberReferrer } from "./kit-cursos-utm.ts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -495,7 +495,21 @@ export async function coletarKit(
     const linhas: KitLinha[] = [];
     let equipeDescontada = 0;
     const tagsLidas = new Map<number, ReadonlySet<string>>();
+    // #16356: dois produtos podem apontar o mesmo form. Uma leva de linhas por
+    // (form, turma), senão quem consome somaria a mesma inscrição duas vezes.
+    const porChave = new Map<string, (typeof formularios)[number]>();
     for (const f of formularios) {
+      const chave = `${f.formId}/${f.turma ?? ""}`;
+      const antes = porChave.get(chave);
+      porChave.set(
+        chave,
+        antes
+          ? { ...antes, tagEquipeId: antes.tagEquipeId ?? f.tagEquipeId, equipeIds: [...antes.equipeIds, ...f.equipeIds] }
+          : f,
+      );
+    }
+    const inscritosDoForm = new Map<number, readonly KitInscritoBruto[]>();
+    for (const f of porChave.values()) {
       let emails: ReadonlySet<string> = new Set();
       if (f.tagEquipeId) {
         if (!tagsLidas.has(f.tagEquipeId)) {
@@ -505,8 +519,14 @@ export async function coletarKit(
         emails = tagsLidas.get(f.tagEquipeId)!;
       }
       const equipe: EquipeKit = { emails, ids: new Set(f.equipeIds) };
-      const r = agregarInscricoes(f.formId, await fonte.listarFormulario(f.formId), equipe, periodo);
-      linhas.push(...r.linhas);
+      let inscritos = inscritosDoForm.get(f.formId);
+      if (!inscritos) {
+        inscritos = await fonte.listarFormulario(f.formId);
+        inscritosDoForm.set(f.formId, inscritos);
+      }
+      const daTurma = f.turma === undefined ? inscritos : inscritos.filter((s) => turmaDoInscrito(s) === f.turma);
+      const r = agregarInscricoes(f.formId, daTurma, equipe, periodo);
+      linhas.push(...(f.turma === undefined ? r.linhas : r.linhas.map((l) => ({ ...l, turma: f.turma }))));
       equipeDescontada += r.equipeDescontada;
     }
     return { ok: true, dados: { ...vazio, linhas, equipeDescontada } };
