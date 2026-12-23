@@ -40,6 +40,17 @@
  *   "proxy" é por ser pós-hoc e limitado ao que o transcript registra
  *   (exclui subagentes, #5413 — que têm evento próprio, `subagent_metrics`).
  *
+ * ## Só o thread principal (#16468) — quebra de série
+ *
+ * A janela do transcript inclui `{sessionId}/subagents/*.jsonl` (#7084); este
+ * script soma só as entradas com `isSidechain` falso. Até a #16468 os
+ * subagentes entravam aqui E no evento próprio deles: números anteriores (e
+ * qualquer fração de coordenador derivada deles) estão inflados e não são
+ * comparáveis. O evento novo leva `cumulative_scope: "main_thread"`. O
+ * `cumulative_tokens` de um evento sem esse campo NÃO vira base: numa sessão em
+ * andamento, a base é o thread principal do transcript até o `timestamp`
+ * daquele evento, sem delta negativo nem salto.
+ *
  * ## Fail-soft (mesma disciplina do capture-stage-usage #6170)
  *
  * Qualquer condição impeditiva — `CLAUDE_CODE_SESSION_ID` ausente, transcript
@@ -76,6 +87,7 @@ import {
   collectUsageInWindow,
   currentSessionId,
   resolveTranscriptsDir,
+  type UsageEntry,
 } from "./lib/session-transcript.ts";
 import { findTranscript } from "./lib/effective-model-probe.ts";
 import { editionMatches, resolveEmitterEdition } from "./lib/overnight-round-edition.ts";
@@ -88,6 +100,17 @@ export type CoordinatorKind = (typeof COORDINATOR_KINDS)[number];
 
 export const COORDINATOR_ESTIMATE_MESSAGE = "coordinator_tokens_estimate";
 
+export const MAIN_THREAD_SCOPE = "main_thread";
+
+/** Último checkpoint numerado da série, como lido do run-log. */
+export interface CoordinatorCheckpoint {
+  cumulative: number;
+  /** `false` = evento anterior à #16468: `cumulative` inclui os subagentes. */
+  mainThread: boolean;
+  /** `timestamp` do evento, quando legível. */
+  timestamp: string | null;
+}
+
 /** Detalhes que o evento carrega — sobrenome de cada via, consumido pelo aggregate. */
 export interface CoordinatorEstimateDetails {
   phase: string;
@@ -96,6 +119,8 @@ export interface CoordinatorEstimateDetails {
   source: "context_size_proxy" | "unavailable";
   /** Só em `ok`: total da sessão até o checkpoint (in+out, billed input inclui cache). */
   cumulative_tokens?: number;
+  /** Só em `ok`: o que `cumulative_tokens` soma (#16468). Ausente = série antiga, com subagentes. */
+  cumulative_scope?: typeof MAIN_THREAD_SCOPE;
   /** Só em `unavailable`: por que não mediu. */
   reason?: "no_session_id" | "session_file_not_found" | "no_usage_entries";
   /**
@@ -165,6 +190,16 @@ export function lastCoordinatorCumulativeBase(
   agent: CoordinatorKind,
   sessionId?: string | null,
 ): number | null {
+  return lastCoordinatorCheckpoint(lines, edition, agent, sessionId)?.cumulative ?? null;
+}
+
+/** Como `lastCoordinatorCumulativeBase`, com o escopo e o horário do evento (#16468). */
+export function lastCoordinatorCheckpoint(
+  lines: string[],
+  edition: string,
+  agent: CoordinatorKind,
+  sessionId?: string | null,
+): CoordinatorCheckpoint | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const trimmed = lines[i].trim();
     if (!trimmed) continue;
@@ -181,7 +216,7 @@ export function lastCoordinatorCumulativeBase(
     if (!editionMatches(rec.edition, edition, sessionId)) continue;
     if (rec.agent !== agent) continue;
     const details = rec.details as
-      | { tokens?: unknown; cumulative_tokens?: unknown; session_id?: unknown }
+      | { tokens?: unknown; cumulative_tokens?: unknown; cumulative_scope?: unknown; session_id?: unknown }
       | null
       | undefined;
     if (sessionId && details?.session_id !== sessionId) continue;
@@ -191,8 +226,11 @@ export function lastCoordinatorCumulativeBase(
     const delta = details?.tokens;
     if (typeof delta !== "number" || !Number.isFinite(delta)) continue;
     const cumulative = details?.cumulative_tokens;
-    if (typeof cumulative === "number" && Number.isFinite(cumulative)) return cumulative;
-    return delta;
+    return {
+      cumulative: typeof cumulative === "number" && Number.isFinite(cumulative) ? cumulative : delta,
+      mainThread: details?.cumulative_scope === MAIN_THREAD_SCOPE,
+      timestamp: typeof rec.timestamp === "string" ? rec.timestamp : null,
+    };
   }
   return null;
 }
@@ -241,6 +279,7 @@ export function estimateToDetails(
       tokens: estimate.tokens,
       source: "context_size_proxy",
       cumulative_tokens: estimate.cumulativeTokens,
+      cumulative_scope: MAIN_THREAD_SCOPE,
       session_id: estimate.sessionId,
     };
   }
@@ -274,6 +313,17 @@ export function locateSessionTranscriptsDir(sessionId: string, cwd: string, home
   return found ? dirname(found) : primary;
 }
 
+/** "Billed input" (input + cache) e output de um conjunto de entradas. */
+function sumUsage(entries: UsageEntry[]): { tokensIn: number; tokensOut: number } {
+  let tokensIn = 0;
+  let tokensOut = 0;
+  for (const e of entries) {
+    tokensIn += e.inputTokens + e.cacheCreationInputTokens + e.cacheReadInputTokens;
+    tokensOut += e.outputTokens;
+  }
+  return { tokensIn, tokensOut };
+}
+
 /**
  * Roda o estimate completo (leitura de transcript + run-log) e devolve o
  * resultado pronto pra virar evento. `rootDir`/`cwd`/`homeDir`/`env`
@@ -296,7 +346,7 @@ export function estimateCoordinatorUsage(opts: {
   const sessionId = opts.sessionId !== undefined ? opts.sessionId : currentSessionId(env);
 
   const logPath = resolveRunLogPath(rootDir);
-  const lastFiniteTokens = lastCoordinatorCumulativeBase(
+  const checkpoint = lastCoordinatorCheckpoint(
     readRunLogLines(logPath),
     edition,
     agent,
@@ -313,13 +363,24 @@ export function estimateCoordinatorUsage(opts: {
   } catch {
     return { status: "unavailable", reason: "session_file_not_found" };
   }
+  // #16468: subagentes têm evento próprio (`subagent_metrics`).
+  const main = window.entries.filter((e) => !e.isSidechain);
+  const totals = sumUsage(main);
+  let lastFiniteTokens: number | null = checkpoint?.cumulative ?? null;
+  if (checkpoint && !checkpoint.mainThread) {
+    // Evento antigo (com subagentes): a base é o thread principal até a hora
+    // dele. Sem hora legível, delta 0 em vez de recontar a sessão.
+    const at = Date.parse(checkpoint.timestamp ?? "");
+    const before = sumUsage(Number.isFinite(at) ? main.filter((e) => Date.parse(e.timestamp) <= at) : main);
+    lastFiniteTokens = before.tokensIn + before.tokensOut;
+  }
   return decideEstimate({
     sessionId,
     sessionFilter: window.sessionFilter,
     filterReason: window.sessionFilter === "all_sessions" ? window.filterReason : undefined,
-    usageEntries: window.entries.length,
-    tokensIn: window.tokensIn,
-    tokensOut: window.tokensOut,
+    usageEntries: main.length,
+    tokensIn: totals.tokensIn,
+    tokensOut: totals.tokensOut,
     lastFiniteTokens,
   });
 }
