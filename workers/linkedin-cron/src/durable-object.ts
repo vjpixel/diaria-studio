@@ -2,6 +2,10 @@ import { recordDispatch } from "./dispatch-record";
 import type { QueueEntry, ReelsContainerRef } from "./index";
 import { CLAIM_TTL_MS, sameQueueContent } from "./index";
 import { fireQueueEntry, pickReelsContainer, type InstagramCreds, type ThreadsCreds, type LinkedInCreds } from "./dispatch";
+import {
+  advanceCarouselPrep, needsCarouselPrep, newCarouselPrep, preparedFrom, prepSettled, prepStepMs,
+  CAROUSEL_PREP_GRACE_MS, CAROUSEL_PREP_LEAD_MS, type CarouselPrep,
+} from "./carousel-prep";
 import { alertInstagramVideoFallback, alertLinkedInDocumentFallback } from "./maintenance";
 
 // ── LinkedInScheduler — Durable Object (#1168) ────────────────────────────
@@ -64,6 +68,7 @@ export interface DoStoredPayload {
  *                 → 409 { armed: false, fired: true, send_unknown? } se o DO já disparou ou terminou ambíguo (#10992, #11238)
  *                 → 409 { armed: false, claiming: true } durante claim ativo (#11035)
  *                 → apaga `reels_container` se o conteúdo mudou (#11024)
+ *                 → carrossel com vídeo: alarm 10 min antes, para montar o container (#16511)
  *   GET  /idem    → { queue_key: string | null } — só no DO-índice `idem:{uuid}` (#10992)
  *   POST /idem    body: { queue_key } → grava a queue key atual da chave idempotente
  *   POST /cancel  → cancela alarm, limpa storage (para DELETE /queue/:key)
@@ -144,6 +149,11 @@ function terminalConflictBody(state: FiredOrAmbiguous, base: Record<string, unkn
   });
 }
 
+/** #16511 — a conta do Instagram que publica esta entry (mesma escolha de `fireQueueEntry`). */
+function carouselCreds(p: DoStoredPayload): InstagramCreds | undefined {
+  return p.entry.ig_account === "vjpixel" ? p.instagramVjpixel : p.instagram;
+}
+
 export class LinkedInScheduler {
   private state: DurableObjectState;
   /** #13099 — LINKEDIN_QUEUE guarda o histórico sem credenciais.
@@ -178,8 +188,14 @@ export class LinkedInScheduler {
    * dono de um claim vencido pelo TTL apagava o claim de quem o retomou e
    * uma 3ª volta disparava em paralelo.
    */
-  async tryClaimWithToken(): Promise<string | null> {
+  async tryClaimWithToken(fromAlarm = false): Promise<string | null> {
     return this.state.blockConcurrencyWhile(async () => {
+      // #16511 — o carrossel com vídeo é do alarm até vencer a tolerância: o
+      // cron não pode publicar enquanto a montagem corre. O próprio alarm só
+      // ganha o claim na hora de disparar (`prepareCarousel` cuida do resto).
+      const prep = await this.state.storage.get<CarouselPrep>("carousel_prep");
+      if (prep && Date.now() < prep.fire_at + CAROUSEL_PREP_GRACE_MS
+        && (!fromAlarm || !prepSettled(prep) || Date.now() < prep.fire_at)) return null;
       const alreadyClaiming = await this.state.storage.get<boolean>("claiming");
       if (await isFiredOrAmbiguous(this.state.storage)) return null; // #11238
       if (await this.state.storage.get<string>("dlq_reason")) return null; // #14218
@@ -196,6 +212,7 @@ export class LinkedInScheduler {
       await this.state.storage.put("claiming", true);
       await this.state.storage.put("claimed_at", Date.now());
       await this.state.storage.put("claim_token", token);
+      if (prep) await this.state.storage.put("carousel_prep", { ...prep, firings: (prep.firings ?? 0) + 1 });
       return token;
     });
   }
@@ -210,6 +227,8 @@ export class LinkedInScheduler {
     return this.state.blockConcurrencyWhile(async () => {
       if (token === undefined || token !== await this.state.storage.get<string>("claim_token")) return false;
       if (beforeRelease) await beforeRelease();
+      const prep = await this.state.storage.get<CarouselPrep>("carousel_prep");
+      if (prep?.firings) await this.state.storage.put("carousel_prep", { ...prep, firings: 0 }); // #16511 — este disparo terminou sem publicar
       await this.state.storage.delete("claiming");
       await this.state.storage.delete("claimed_at");
       await this.state.storage.delete("claim_token");
@@ -265,6 +284,7 @@ export class LinkedInScheduler {
       await this.state.storage.put("dlq_reason", reason);
       await this.state.storage.delete("payload");
       await this.state.storage.delete("reels_container");
+      await this.state.storage.delete("carousel_prep");
       if (ownsClaim) {
         await this.state.storage.delete("claiming");
         await this.state.storage.delete("claimed_at");
@@ -312,13 +332,25 @@ export class LinkedInScheduler {
         // velhos — no alarm e no cron, que o recebe do /claim. Só sobrevive se o
         // payload anterior existe e publica a mesma coisa (re-arm do mesmo item).
         const previous = await this.state.storage.get<DoStoredPayload>("payload");
-        if (!previous || !sameQueueContent(previous.entry, payload.entry)) {
+        const sameContent = previous !== undefined && sameQueueContent(previous.entry, payload.entry);
+        if (!sameContent) {
           await this.state.storage.delete("reels_container");
+          await this.state.storage.delete("carousel_prep");
+        }
+        // #16511 — carrossel com vídeo: o alarm acorda antes, para montar.
+        let alarmAt = scheduledAtMs;
+        if (needsCarouselPrep(payload.entry) && carouselCreds(payload)) {
+          // Uma montagem que desistiu recomeça no re-arm (`POST /rearm`).
+          const kept = await this.state.storage.get<CarouselPrep>("carousel_prep");
+          if (!kept || kept.gave_up) {
+            await this.state.storage.put("carousel_prep", newCarouselPrep(scheduledAtMs));
+          }
+          alarmAt = Math.max(Date.now(), scheduledAtMs - CAROUSEL_PREP_LEAD_MS);
         }
         await this.state.storage.put("payload", payload satisfies DoStoredPayload);
         await this.state.storage.delete("replacement_entry");
         // setAlarm sobrescreve alarm anterior — idempotente pra re-arm
-        await this.state.storage.setAlarm(scheduledAtMs);
+        await this.state.storage.setAlarm(alarmAt);
         if (ownsReplacement) {
           await this.state.storage.delete("replacement_token");
           await this.state.storage.delete("claiming");
@@ -449,6 +481,7 @@ export class LinkedInScheduler {
       // #10922 — quem ganhou o claim recebe o container de Reels que o alarm
       // deixou em processamento (o cron lê a entry do KV, que não o tem).
       const reelsContainer = claimed ? (await this.state.storage.get<ReelsContainerRef>("reels_container")) ?? null : null;
+      const prep = claimed ? await this.state.storage.get<CarouselPrep>("carousel_prep") : undefined; // #16511
       // #11107 — e a entry do payload armado (strongly consistent, ao contrário
       // do KV): o cron compara com a cópia do KV que leu ANTES do claim e não
       // dispara se um re-enqueue trocou o conteúdo nesse meio-tempo.
@@ -460,6 +493,7 @@ export class LinkedInScheduler {
         claimed,
         ...(claimToken !== null && { claim_token: claimToken }),
         ...(reelsContainer && { reels_container: reelsContainer }),
+        ...(prep && { carousel_container: preparedFrom(prep) }),
         ...(armedEntry && { entry: armedEntry }),
       }), {
         status: 200,
@@ -492,6 +526,7 @@ export class LinkedInScheduler {
       await this.state.storage.delete("payload");  // (#2230 bug 1 fix) payload limpo
       await this.state.storage.delete("replacement_entry"); // #11133
       await this.state.storage.delete("reels_container"); // #10922
+      await this.state.storage.delete("carousel_prep"); // #16511
       // #14219 — sem conferir o token: `fired=true` já faz todo claim ser
       // recusado, então apagar o claim de outra volta aqui não abre disparo.
       await this.state.storage.delete("claiming");
@@ -581,6 +616,36 @@ export class LinkedInScheduler {
     return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
   }
 
+  /**
+   * #16511 — um passo da montagem antecipada, quando o alarm não ganhou o
+   * claim. `false` = não era montagem (o cron ou outro alarm está com o post).
+   */
+  private async prepareCarousel(): Promise<boolean> {
+    const prep = await this.state.storage.get<CarouselPrep>("carousel_prep");
+    const payload = await this.state.storage.get<DoStoredPayload>("payload");
+    const creds = payload && carouselCreds(payload);
+    if (!prep || !payload || !creds || await isFiredOrAmbiguous(this.state.storage)) return false;
+    if (Date.now() >= prep.fire_at + CAROUSEL_PREP_GRACE_MS) return false;
+    if (prepSettled(prep)) {
+      if (Date.now() >= prep.fire_at) return false;
+      await this.state.storage.setAlarm(prep.fire_at);
+      return true;
+    }
+    const next = await advanceCarouselPrep(prep, payload.entry.carousel_media ?? [], payload.entry.text, creds);
+    if (next.last_error && (next.blocked || next.attempts > prep.attempts)) {
+      console.error(`[DO carousel-prep] ${payload.key} ${next.blocked ? "espera" : `tentativa ${next.attempts} falhou`}: ${next.last_error}`);
+    }
+    // `/cancel` ou `/arm` com outro conteúdo podem ter entrado durante os
+    // fetches: o alarm e o estado já são deles, este passo não grava nada.
+    await this.state.blockConcurrencyWhile(async () => {
+      const current = await this.state.storage.get<CarouselPrep>("carousel_prep");
+      if (current?.token !== prep.token) return;
+      await this.state.storage.put("carousel_prep", next);
+      await this.state.storage.setAlarm(prepSettled(next) ? Math.max(Date.now(), next.fire_at) : Date.now() + prepStepMs(next, Date.now()));
+    });
+    return true;
+  }
+
   async alarm(): Promise<void> {
     // (#2230 bug 3 fix) Claim atômico via tryClaim() DIRETAMENTE — sem self-fetch.
     // O self-fetch anterior (`this.fetch('/claim')`) criava nested blockConcurrencyWhile:
@@ -590,8 +655,9 @@ export class LinkedInScheduler {
     //
     // (#2219 bug 2) Claim atômico garante exactly-once com cron fallback:
     // blockConcurrencyWhile serializa alarm() e cron — apenas 1 ganha o claim.
-    const claimToken = await this.tryClaimWithToken();
+    const claimToken = await this.tryClaimWithToken(true);
     if (claimToken === null) {
+      if (await this.prepareCarousel()) return; // #16511
       console.log("[DO alarm] claim lost — cron already claimed or fired, skipping to avoid dup");
       return;
     }
@@ -611,6 +677,7 @@ export class LinkedInScheduler {
     const resumeContainer = pickReelsContainer(payload.entry.reels_container, storedContainer, Date.now());
     const entry: QueueEntry = resumeContainer ? { ...payload.entry, reels_container: resumeContainer } : payload.entry;
     const channel = entry.channel ?? "linkedin";
+    const prep = await this.state.storage.get<CarouselPrep>("carousel_prep"); // #16511
 
     // (#3817/#3944 Parte B) fireQueueEntry() é o ponto único de dispatch,
     // compartilhado com fireDueItems (cron path, fire.ts) — decide o branch
@@ -632,6 +699,7 @@ export class LinkedInScheduler {
       instagramVjpixel,
       threads,
       linkedin,
+      carouselContainer: preparedFrom(prep),
     });
 
     await recordDispatch(this.env.LINKEDIN_QUEUE, key, entry, outcome);
@@ -645,6 +713,7 @@ export class LinkedInScheduler {
       await this.state.storage.put("fired", true);
       await this.state.storage.delete("payload");
       await this.state.storage.delete("reels_container");
+      await this.state.storage.delete("carousel_prep");
       await this.state.storage.delete("claiming");
       await this.state.storage.delete("claimed_at");
       console.error(`[DO alarm] ${key} envio ambíguo, não refeito: ${outcome.reason} — cron move pra DLQ`);
@@ -709,6 +778,7 @@ export class LinkedInScheduler {
           await this.state.storage.put("fired", true);
           await this.state.storage.delete("payload");   // payload limpo — alarm re-entry posta nada
           await this.state.storage.delete("reels_container"); // #10922
+          await this.state.storage.delete("carousel_prep"); // #16511
           await this.state.storage.delete("claiming");
           await this.state.storage.delete("claimed_at");
           firedPersisted = true;
