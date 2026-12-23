@@ -363,7 +363,8 @@ export const REVIEW_OUTPUT_REL = "continuo/last-daily-review-output.txt";
 
 /** Primeira linha `RESUMO-DAILY-REVIEW:` do texto (mesmo `grep -m1` do script), ou null. */
 export function extractReviewSummary(text: string): string | null {
-  const line = text.split(/\r?\n/).find((l) => l.includes("RESUMO-DAILY-REVIEW:"));
+  // Só a última linha que COMEÇA com o marcador: o corpo dos achados pode citá-lo.
+  const line = text.split(/\r?\n/).filter((l) => l.startsWith("RESUMO-DAILY-REVIEW:")).pop();
   return line ? capLine(line.trim()) : null;
 }
 
