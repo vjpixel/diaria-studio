@@ -306,56 +306,56 @@ export function planUnreadableHighlightFallback(input: FallbackInput): Unreadabl
         if (signal) return { destaque: j + 1, url: itemUrl(other), title: itemTitle(other), signal };
       }
       return undefined;
-  };
+    };
 
-  for (const { pos, reason } of unread) {
-    const h = highlights[pos];
-    const url = currentUrls[pos];
-    const destaque = pos + 1;
-    const eq = findEquivalentSource(input.extras, destaque, url, input.sourcesDir);
-    if (eq) {
-      out.push({ action: "equivalent_source", destaque, url, reason, equivalent_url: eq.url, equivalent_path: eq.path });
-      continue;
+    for (const { pos, reason } of unread) {
+      const h = highlights[pos];
+      const url = currentUrls[pos];
+      const destaque = pos + 1;
+      const eq = findEquivalentSource(input.extras, destaque, url, input.sourcesDir);
+      if (eq) {
+        out.push({ action: "equivalent_source", destaque, url, reason, equivalent_url: eq.url, equivalent_path: eq.path });
+        continue;
+      }
+      if (isEditorSubmitted(h)) {
+        out.push({ action: "editor_submitted_kept", destaque, url, reason });
+        continue;
+      }
+      const negativeRequired = isNegative(h) && !finalSlots.some((x, j) => j !== pos && isNegative(x));
+      const eligible = candidates.filter(({ bucket, item }) => {
+        const u = itemUrl(item);
+        if (input.failedSwaps?.has(candidateKey(bucket, u))) return false;
+        if (!u || used.has(urlKey(u)) || failedKeys.has(urlKey(u))) return false;
+        if (failedHosts.has(hostOf(u))) return false;
+        if (isDemotedElsewhere(item)) return false;
+        if (exceedsDomainCap(u, input.capped, finalSlots, pos, url)) return false;
+        if (!readSourceReadability(item).readable) return false;
+        if (negativeRequired && !isNegative(item)) return false;
+        return true;
+      });
+      // #16253: o que repete o assunto de outro destaque só entra sem alternativa.
+      const fresh = eligible.find(({ item }) => !sameStoryOf(item, pos));
+      const pick = fresh ?? eligible[0];
+      if (!pick) {
+        out.push({ action: "no_candidate", destaque, url, reason, negative_required: negativeRequired });
+        continue;
+      }
+      const sameStory = fresh ? undefined : sameStoryOf(pick.item, pos);
+      leaving.delete(pos); // o substituto conta na comparação dos próximos slots
+      const pickUrl = itemUrl(pick.item);
+      used.add(urlKey(pickUrl));
+      finalSlots[pos] = pick.item;
+      out.push({
+        action: "replaced",
+        destaque,
+        url,
+        title: itemTitle(h),
+        reason,
+        replacement: { bucket: pick.bucket, url: pickUrl, title: itemTitle(pick.item), negative_required: negativeRequired },
+        ...(sameStory ? { same_story: sameStory } : {}),
+      });
     }
-    if (isEditorSubmitted(h)) {
-      out.push({ action: "editor_submitted_kept", destaque, url, reason });
-      continue;
-    }
-    const negativeRequired = isNegative(h) && !finalSlots.some((x, j) => j !== pos && isNegative(x));
-    const eligible = candidates.filter(({ bucket, item }) => {
-      const u = itemUrl(item);
-      if (input.failedSwaps?.has(candidateKey(bucket, u))) return false;
-      if (!u || used.has(urlKey(u)) || failedKeys.has(urlKey(u))) return false;
-      if (failedHosts.has(hostOf(u))) return false;
-      if (isDemotedElsewhere(item)) return false;
-      if (exceedsDomainCap(u, input.capped, finalSlots, pos, url)) return false;
-      if (!readSourceReadability(item).readable) return false;
-      if (negativeRequired && !isNegative(item)) return false;
-      return true;
-    });
-    // #16253: o que repete o assunto de outro destaque só entra sem alternativa.
-    const fresh = eligible.find(({ item }) => !sameStoryOf(item, pos));
-    const pick = fresh ?? eligible[0];
-    if (!pick) {
-      out.push({ action: "no_candidate", destaque, url, reason, negative_required: negativeRequired });
-      continue;
-    }
-    const sameStory = fresh ? undefined : sameStoryOf(pick.item, pos);
-    leaving.delete(pos); // o substituto conta na comparação dos próximos slots
-    const pickUrl = itemUrl(pick.item);
-    used.add(urlKey(pickUrl));
-    finalSlots[pos] = pick.item;
-    out.push({
-      action: "replaced",
-      destaque,
-      url,
-      title: itemTitle(h),
-      reason,
-      replacement: { bucket: pick.bucket, url: pickUrl, title: itemTitle(pick.item), negative_required: negativeRequired },
-      ...(sameStory ? { same_story: sameStory } : {}),
-    });
-  }
-  return out;
+    return out;
   };
 
   // #16402: quem termina sem candidato FICA na edição e precisa valer na
