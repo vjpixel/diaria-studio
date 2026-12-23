@@ -21,8 +21,8 @@
  * original pelo cancelamento condicional (`POST /queue-cancel/:key`, que recusa
  * se ela já saiu ou está saindo). A nova só é cancelada com prova de que a
  * original disparou; em dúvida (404, disparo em andamento) ela fica e o erro
- * traz as duas keys e o que conferir. A
- * original nunca é apagada antes de a nova estar confirmada, e qualquer estado
+ * traz as duas keys e o que conferir. A original nunca é apagada antes de a
+ * nova estar confirmada, e qualquer estado
  * em que as duas possam estar vivas é erro alto com as duas keys.
  *
  * Uso:
