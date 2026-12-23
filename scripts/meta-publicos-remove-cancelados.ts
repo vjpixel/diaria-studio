@@ -7,6 +7,12 @@
  *   npx tsx scripts/meta-publicos-remove-cancelados.ts --write    # remove
  *   ... --write --reenviar   # reenvia todos (depois de subir lista num público existente)
  *
+ * Cada público recebe no máximo um envio a cada 7 dias de calendário (UTC),
+ * contados da última remoção confirmada (`data/meta-publicos/ultima-remocao.json`),
+ * para não reiniciar o aprendizado dos conjuntos de anúncios. Falha não conta.
+ * `--reenviar` ignora o intervalo. Data ausente, ilegível ou no futuro: envia.
+ * O pedido de exclusão (`lgpd-forget`) remove na hora, sem este intervalo.
+ *
  * Passo da task `Diaria-Kit-Roster-Ingest`; com `--write` só age se
  * `meta_ads.remocao_cancelados.enabled` for `true` em platform.config.json.
  *
@@ -15,8 +21,10 @@
  * NUNCA sai quem está na base: `active`/`inactive` (confirmação pendente) no
  * Kit ao vivo, ou `active` na Brevo diária sem registro no Kit. Quem está no
  * Kit é decidido pelo Kit: a promoção tira da lista da Brevo sem bloquear, e o
- * store segue `active` lá. Bounce não é cancelamento. O Beehiiv é arquivo: o
- * `active` dele não vale como assinatura.
+ * store segue `active` lá. Bounce no Kit não é cancelamento. Na Brevo, porém,
+ * `emailBlacklisted` entra no store como `unsubscribed`
+ * (`lib/brevo-subscribers-ingest.ts`) e pode incluir bounce, que aqui conta como
+ * saída. O Beehiiv é arquivo: o `active` dele não vale como assinatura.
  *
  * Voltou a assinar: o registro local sai, e um novo cancelamento remove de
  * novo. A pessoa NÃO é recolocada na lista por este script.
@@ -24,11 +32,11 @@
  * O registro (`data/meta-publicos/removidos.json`) guarda só, por público, o
  * SHA-256 de quem segue cancelado e já teve a remoção confirmada. Quem pediu
  * exclusão (registro de `lgpd-forget`) segue `cancelled` no Kit: a remoção é
- * reenviada a cada rodada e o hash dele NUNCA é gravado.
+ * reenviada a cada envio do job e o hash dele NUNCA é gravado.
  */
 
-import { existsSync, mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { isMainModule } from "./lib/cli-args.ts";
@@ -38,6 +46,8 @@ import { listAllKitSubscribers, type KitSubscriberSummary } from "./lib/kit-subs
 import { loadForgetGuard, normalizeForgetEmail, redactEmails, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts";
 import { META_ADS_AD_ACCOUNT_ID } from "./lib/meta-ads-ingest.ts";
 import {
+  META_LAST_REMOVAL_STATE,
+  META_REMOVAL_INTERVAL_DAYS,
   META_REMOVED_STATE,
   META_TOKEN_ENVS,
   metaEmailHash,
@@ -146,7 +156,37 @@ function readRows(dbPath: string): StoreRow[] {
   }
 }
 
+const DAY_MS = 86_400_000;
+/** Dia de calendário (UTC): a task diária não escorrega para o 8º dia por segundos. */
+const dayOf = (ms: number) => Math.floor(ms / DAY_MS);
+
+/** Ilegível não para o job (só perde o intervalo): devolve vazio e avisa. */
+function readLastRemovals(path: string, log: (line: string) => void): Record<string, unknown> {
+  if (!existsSync(path)) return {};
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+  } catch {
+    // cai no aviso
+  }
+  log("AVISO: registro da última remoção ilegível; enviando sem intervalo.");
+  return {};
+}
+
+/** Data (AAAA-MM-DD) a partir da qual o público volta a receber; `null` = pode agora. */
+function waitUntil(id: string, last: unknown, now: Date, log: (line: string) => void): string | null {
+  if (last === undefined) return null;
+  const at = typeof last === "string" ? Date.parse(last) : Number.NaN;
+  if (Number.isNaN(at) || at > now.getTime()) {
+    log(`AVISO: público ${id}: data da última remoção ilegível ou no futuro; enviando sem intervalo.`);
+    return null;
+  }
+  const next = dayOf(at) + META_REMOVAL_INTERVAL_DAYS;
+  return dayOf(now.getTime()) >= next ? null : new Date(next * DAY_MS).toISOString().slice(0, 10);
+}
+
 export interface RemoveCanceladosDeps {
+  now?: () => Date;
   env?: NodeJS.ProcessEnv;
   log?: (line: string) => void;
   dbPath?: string;
@@ -207,20 +247,36 @@ export async function main(argv: string[] = process.argv.slice(2), deps: RemoveC
   let bad = audiences.pending.length;
   for (const p of audiences.pending) log(`PENDÊNCIA: ${p.detail}`);
   const next: Record<string, string[]> = { ...state };
-  const save = () => {
-    mkdirSync(dirname(statePath), { recursive: true });
-    writeFileAtomic(statePath, JSON.stringify(next));
+  const lastPath = resolve(dirname(statePath), basename(META_LAST_REMOVAL_STATE));
+  const last = readLastRemovals(lastPath, log);
+  const now = (deps.now ?? (() => new Date()))();
+  const resend = argv.includes("--reenviar");
+  const persist = (path: string, value: unknown) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileAtomic(path, JSON.stringify(value));
   };
   for (const id of audiences.ids) {
     // Sai do registro quem voltou a assinar (ou não aparece mais) e quem pediu exclusão.
     const done = (state[id] ?? []).filter((h) => cancelled.has(h) && !forgotten.has(h));
-    const skip = new Set(argv.includes("--reenviar") ? [] : done);
+    const skip = new Set(resend ? [] : done);
     const todo = [...cancelled].filter((h) => !skip.has(h));
     if (!write) {
       log(`público ${id}: ${todo.length} a remover (simulação).`);
       continue;
     }
-    next[id] = done;
+    // `--reenviar` zera registro e data ANTES de enviar: se falhar, a próxima rodada repete.
+    next[id] = resend ? [] : done;
+    if (resend) {
+      delete last[id];
+      persist(statePath, next);
+      persist(lastPath, last);
+    }
+    const until = resend || todo.length === 0 ? null : waitUntil(id, last[id], now, log);
+    if (until) {
+      log(`público ${id}: ${todo.length} hash(es) aguardando o intervalo; próxima remoção a partir de ${until}.`);
+      persist(statePath, next);
+      continue;
+    }
     try {
       const { unconfirmed } = todo.length > 0 ? await removeFromAudience(id, todo, token, deps.fetchImpl) : { unconfirmed: 0 };
       if (unconfirmed > 0) {
@@ -228,13 +284,15 @@ export async function main(argv: string[] = process.argv.slice(2), deps: RemoveC
         log(`PENDÊNCIA: público ${id}: resposta sem num_received, sem confirmação; nada registrado, repete na próxima rodada.`);
       } else {
         next[id] = [...new Set([...done, ...todo.filter((h) => !forgotten.has(h))])];
+        if (todo.length > 0) last[id] = now.toISOString();
         log(`público ${id}: pedido de remoção aceito para ${todo.length} hash(es).`);
       }
     } catch (e) {
       bad++;
       log(`FALHA no público ${id}: ${redactEmails((e as Error).message)}`);
     }
-    save();
+    persist(statePath, next);
+    persist(lastPath, last);
   }
   if (bad > 0) {
     log(`INCOMPLETO: ${bad} pendência(s) ou falha(s).`);

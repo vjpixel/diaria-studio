@@ -11,7 +11,7 @@
  *   erros    200/1870090 termos não aceitos, 80003 limite (páginas acima)
  */
 
-import { after, afterEach, describe, it } from "node:test";
+import { after, afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -106,8 +106,11 @@ describe("normalização e públicos de lista", () => {
     const path = join(dir, "c.json");
     writeFileSync(path, JSON.stringify({ meta_ads: { publicos_lista: [123] } }));
     assert.throws(() => readMetaPublicosConfig(path), /publicos_lista/);
+    writeFileSync(path, JSON.stringify({ meta_ads: {} }));
+    assert.equal(readMetaPublicosConfig(path).removeCancelled, false);
     rmSync(dir, { recursive: true, force: true });
-    assert.equal(readMetaPublicosConfig("platform.config.json").removeCancelled, false);
+    // Decisão do editor de 23/12/2026 (#16533): quem cancela sai das listas.
+    assert.equal(readMetaPublicosConfig("platform.config.json").removeCancelled, true);
   });
 
   it("a task diária tem o passo, com --write", () => {
@@ -320,7 +323,64 @@ describe("job de cancelados", () => {
     assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")), { "111": [] });
   });
 
+  const lastPath = join(dir, "ultima-remocao.json");
+  const at = (iso: string) => ({ now: () => new Date(iso) });
+  beforeEach(() => rmSync(lastPath, { force: true }));
+  const T0 = "2026-12-01T07:25:30.000Z";
+  const seed = (last: unknown) => {
+    writeFileSync(statePath, "{}");
+    writeFileSync(lastPath, typeof last === "string" ? last : JSON.stringify(last));
+  };
+
+  it("intervalo: 6 dias pula e diz a próxima data; 7 age, mesmo segundos antes da hora", async () => {
+    seed({ "111": T0 });
+    const sim = newSim();
+    const early = await run(sim, ["--write"], "cancelled", at("2026-12-07T07:25:00.000Z"));
+    assert.equal(early.code, 0);
+    assert.deepEqual(sim.deletes, []);
+    assert.match(early.out, /111: 1 hash\(es\) aguardando.*2026-12-08/);
+    assert.deepEqual(JSON.parse(readFileSync(lastPath, "utf8")), { "111": T0 });
+    await run(sim, ["--write"], "cancelled", at("2026-12-08T07:25:00.000Z"));
+    assert.equal(sim.deletes.length, 1);
+    assert.deepEqual(JSON.parse(readFileSync(lastPath, "utf8")), { "111": "2026-12-08T07:25:00.000Z" });
+  });
+
+  it("falha e resposta sem confirmação não contam para o intervalo", async () => {
+    for (const over of [{ deleteError: { status: 500, code: 2650, message: "x" } }, { received: null }]) {
+      writeFileSync(statePath, "{}");
+      rmSync(lastPath, { force: true });
+      assert.equal((await run(newSim(over), ["--write"], "cancelled", at(T0))).code, 1);
+      const sim = newSim();
+      await run(sim, ["--write"], "cancelled", at("2026-12-02T07:25:00.000Z"));
+      assert.equal(sim.deletes.length, 1);
+    }
+  });
+
+  it("--reenviar ignora o intervalo; se falhar, a rodada seguinte repete", async () => {
+    writeFileSync(statePath, JSON.stringify({ "111": [sha(SAIU)] }));
+    writeFileSync(lastPath, JSON.stringify({ "111": T0 }));
+    const failing = newSim({ deleteError: { status: 500, code: 2650, message: "x" } });
+    assert.equal((await run(failing, ["--write", "--reenviar"], "cancelled", at("2026-12-02T07:25:00.000Z"))).code, 1);
+    assert.ok(failing.methods.includes("DELETE"));
+    assert.deepEqual(JSON.parse(readFileSync(statePath, "utf8")), { "111": [] });
+    const sim = newSim();
+    await run(sim, ["--write"], "cancelled", at("2026-12-03T07:25:00.000Z"));
+    assert.equal(sim.deletes.length, 1);
+  });
+
+  it("data ilegível ou no futuro: avisa e age", async () => {
+    for (const last of ["{quebrado", { "111": "ontem" }, { "111": 5 }, { "111": "2027-01-01T00:00:00.000Z" }]) {
+      seed(last);
+      const sim = newSim();
+      const { code, out } = await run(sim, ["--write"], "cancelled", at(T0));
+      assert.equal(code, 0);
+      assert.match(out, /AVISO/);
+      assert.equal(sim.deletes.length, 1);
+    }
+  });
+
   it("remove uma vez, não repete, --reenviar repete; registro sem e-mail", async () => {
+    writeFileSync(statePath, "{}");
     const sim = newSim();
     assert.equal((await run(sim, ["--write"])).code, 0);
     assert.equal((await run(sim, ["--write"])).code, 0);
