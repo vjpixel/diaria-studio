@@ -12,15 +12,15 @@ describe("scorer-chunk: contexto obrigatório após Bash negado (#11560)", () =>
     assert.ok(!settings.permissions.deny.includes("Read"));
   });
 
-  it("manda ler contexto e input com Read e recuperar uma negativa de Bash", () => {
+  it("manda ler contexto e input com Read (sem shell desde o #16362)", () => {
     const context = prompt.split("## Contexto obrigatório")[1].split("## Processo")[0];
     assert.match(context, /releia \*\*com a ferramenta `Read`\*\*/);
     for (const file of ["context/audience-profile.md", "context/editorial-rules.md"]) {
       assert.ok(context.includes(file));
     }
     assert.match(context, /JSON de input/);
-    assert.match(context, /Não use `Bash`/);
-    assert.match(context, /Bash` já tiver sido negado.*refaça a leitura com `Read`/);
+    assert.doesNotMatch(prompt, /^tools: .*\bBash\b/m);
+    assert.match(context, /Você não tem shell/);
     assert.match(context, /offset`\/`limit/);
   });
 

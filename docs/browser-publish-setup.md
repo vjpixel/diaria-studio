@@ -56,7 +56,7 @@ No mesmo Chrome da extensão, com "manter conectado" marcado:
 
 ## 4. Permissões em `.claude/settings.json`
 
-O `allow` do projeto libera `navigate`, `read_page`, `get_page_text`, `find`, `form_input`, `upload_image`, `tabs_create_mcp`, `tabs_context_mcp` e `javascript_tool` do `mcp__claude-in-chrome__*`. Os cliques (`computer`) seguem pedindo confirmação, de propósito: é por eles que sai um envio.
+O `allow` do projeto libera `navigate`, `read_page`, `get_page_text`, `find`, `form_input`, `upload_image`, `tabs_create_mcp`, `tabs_context_mcp` do `mcp__claude-in-chrome__*`. Os cliques (`computer`) seguem pedindo confirmação, de propósito: é por eles que sai um envio. O `javascript_tool` também pede (#16363, está em `ask`): executa código na conta logada, enquanto a sessão lê texto de terceiro.
 
 ## 5. Problemas comuns
 

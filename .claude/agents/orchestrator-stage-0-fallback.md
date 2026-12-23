@@ -18,16 +18,16 @@ description: Fallback do Stage 0 do orchestrator diar.ia.br (#14030) — prosa d
   ```
 - Converter para ISO quando precisar de Date math:
   ```bash
-  Bash("node -e \"const s='{edition_date}';process.stdout.write('20'+s.slice(0,2)+'-'+s.slice(2,4)+'-'+s.slice(4,6))\"")
+  Bash("npx tsx scripts/date-calc.ts --iso {edition_date}")
   ```
   Armazenar como `edition_iso` (ex: `2026-04-23`).
 - **Calcular `anchor_iso` e `cutoff_iso` (#560).** A janela de pesquisa é ancorada em "agora" (data de execução), não na publication date. Edições agendadas pra publicar dias à frente (ex: /diaria-edicao chamado com data futura) **continuam pesquisando o que foi publicado nos últimos `window_days` dias do ponto de vista de quem está rodando**, não a janela futura entre `today` e `edition_date`.
   ```bash
-  Bash("node -e \"process.stdout.write(new Date().toISOString().slice(0,10))\"")
+  Bash("npx tsx scripts/date-calc.ts --today")
   ```
   Armazenar como `anchor_iso` (ex: `2026-05-04`). Calcular também `cutoff_iso = anchor_iso - window_days`:
   ```bash
-  Bash("node -e \"const a=new Date('{anchor_iso}T00:00:00Z');a.setUTCDate(a.getUTCDate()-{window_days});process.stdout.write(a.toISOString().slice(0,10))\"")
+  Bash("npx tsx scripts/date-calc.ts --from {anchor_iso} --minus-days {window_days}")
   ```
   Esses dois valores **substituem** `edition_iso` em qualquer prompt de agente de pesquisa (1f) e qualquer chamada a `filter-date-window.ts` (1o). `edition_iso` permanece só como identificador da edição.
 - Criar o diretório e subdiretório interno se não existirem: `Bash("mkdir -p {EDITION_DIR}/_internal")`.

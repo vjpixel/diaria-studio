@@ -20,19 +20,19 @@ Executa só a Etapa 1 da pipeline.
 
 Converter `$1` (AAMMDD) para ISO date interno:
 ```bash
-node -e "const s='$1';process.stdout.write('20'+s.slice(0,2)+'-'+s.slice(2,4)+'-'+s.slice(4,6))"
+npx tsx scripts/date-calc.ts --iso $1
 ```
 Armazenar como `$ISO`. Usar `$ISO` em todo Date math abaixo.
 
 1. **Janela = 4 dias corridos terminando hoje UTC** (#315, #576).
    O endpoint superior é a data de execução (hoje UTC), independente de `$ISO`. Garante cobertura de conteúdo publicado no mesmo dia em que rodamos retroativamente.
    ```bash
-   node -e "process.stdout.write(new Date().toISOString().slice(0,10))"
+   npx tsx scripts/date-calc.ts --today
    ```
    Armazenar como `WINDOW_END` (ex: `2026-05-05` quando rodamos em 2026-05-05, independente da edition_iso).
    `window_days = 4` (fixo, sem depender do dia da semana).
    ```bash
-   node -e "const d=new Date('$WINDOW_END');d.setUTCDate(d.getUTCDate()-3);process.stdout.write(d.toISOString().slice(0,10))"
+   npx tsx scripts/date-calc.ts --from $WINDOW_END --minus-days 3
    ```
    Armazenar como `window_start` (ex: `2026-04-25`).
 2. **Resolução de `window_days` (#1751 — sem gate obrigatório):**

@@ -100,7 +100,7 @@ O `$SLUG` sai daqui — o script o imprime no stdout (`slug`).
 
 Disparar `scorer-monthly` (o mesmo agente da mensal — rubrico mecânico, sem julgamento holístico) **em paralelo, um por mês**, cada um recebendo só os destaques daquele mês. São 12-13 chamadas concorrentes; mandar os ~670 destaques num prompt só não cabe.
 
-Cada instância devolve os destaques do seu mês com `score` (0–100). Fundir de volta em `_internal/raw-destaques.json`.
+Cada instância devolve os destaques do seu mês com `score` (0–100). Fundir de volta em `_internal/raw-destaques.json` e conferir (#16362): `npx tsx scripts/validate-agent-output.ts --kind monthly-scores --file {dir do ciclo}/_internal/raw-destaques.json` tem de imprimir `scored`; exit 1 ou `missing:N` = redisparar o scorer dos meses que faltam.
 
 ### 1c. Top-K por mês
 

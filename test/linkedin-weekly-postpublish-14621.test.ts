@@ -88,7 +88,12 @@ describe("#14621: roteiro sem a ferramenta computer", () => {
   it("toda ferramenta do Chrome citada no roteiro está na allowlist do projeto", () => {
     const cited = [...new Set(md.match(/mcp__claude-in-chrome__[a-z_]+/g) ?? [])];
     assert.ok(cited.length >= 5, `esperava a lista do ToolSearch no roteiro, achou ${cited.join(", ")}`);
-    for (const t of cited) assert.ok(allowed.has(t), `${t} citada no roteiro mas fora da allowlist (pediria permissão)`);
+    // #16363: javascript_tool é a exceção consciente (em `ask`), declarada no roteiro.
+    for (const t of cited) {
+      if (t === "mcp__claude-in-chrome__javascript_tool") continue;
+      assert.ok(allowed.has(t), `${t} citada no roteiro mas fora da allowlist (pediria permissão)`);
+    }
+    assert.match(md, /\*\*pede aprovação\*\*/);
   });
 
   it("confere no permalink com --post-snippet, sem fallback na página de atividade, e marca o início antes do Chrome", () => {
