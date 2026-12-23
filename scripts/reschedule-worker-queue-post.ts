@@ -74,7 +74,10 @@ async function listQueue(workerUrl: string, token: string): Promise<QueueItem[]>
     headers: { "X-Diaria-Token": token },
     signal: AbortSignal.timeout(CONFIG.timeouts.makeWebhook),
   });
-  if (!res.ok) throw new Error(`GET /list HTTP ${res.status}`);
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`GET /list HTTP ${res.status}`);
+  }
   const body = (await res.json()) as { items?: unknown };
   if (!Array.isArray(body.items)) throw new Error("GET /list sem `items` no corpo");
   return body.items as QueueItem[];
