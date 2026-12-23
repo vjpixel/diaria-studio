@@ -156,6 +156,18 @@ describe("#16449 resposta perdida na criação", () => {
     assert.equal(w.hasIntent(), false);
   });
 
+  it("adotado sem send_at no Kit é rascunho: não marca 'sent'", async () => {
+    const w = await lostResponse();
+    w.kit[0].send_at = null;
+    w.kit[0].status = "draft";
+    const r = await w.run();
+    assert.equal(r.error, null, r.error?.message);
+    assert.match(r.stderr, /está sem data no Kit/);
+    assert.equal(w.state()?.status, "draft_prepared");
+    assert.equal(w.state()?.kitBroadcastId, 1001);
+    assert.equal(w.posts.length, 1);
+  });
+
   it("mais de um com a descrição do ciclo: recusa (exit 2) e mantém a intenção", async () => {
     const w = await lostResponse();
     w.kit.push({ id: 7, description: buildApoiadoresKitDescription(CYCLE), status: "scheduled", send_at: SEND_AT });

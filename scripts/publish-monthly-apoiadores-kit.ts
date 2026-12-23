@@ -1179,8 +1179,12 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
       }
     }
   }
-  // Broadcast adotado: vale o horário dele, não o desta invocação.
-  const scheduleAt = adopted && intent ? (adopted.send_at ?? intent.scheduleAt) : requestedScheduleAt;
+  // Broadcast adotado: vale o horário que o Kit devolve, nunca o pedido. Sem
+  // `send_at` ele é rascunho; marcar 'sent' esconderia que nada vai sair.
+  const scheduleAt = adopted ? (adopted.send_at ?? null) : requestedScheduleAt;
+  if (adopted && !adopted.send_at && intent?.scheduleAt) {
+    log(`AVISO: a tentativa pediu envio em ${intent.scheduleAt}, mas o broadcast ${adopted.id} está sem data no Kit.`);
+  }
 
   let created: { id: number };
   if (adopted) {
