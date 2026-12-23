@@ -83,34 +83,34 @@ test("readApoiadoresState: diretório sem state file -> null (nunca preparado), 
   assert.equal(stderr, "", "arquivo AUSENTE é o caso esperado (todo ciclo começa assim) — nunca deveria logar aviso");
 });
 
-test("readApoiadoresState: JSON corrompido -> null (tolerante, nunca lança), COM aviso em stderr (#4572/#4593)", () => {
-  const dir = tmpMonthlyDir("apoiadores-state-corrupt-");
+test("readApoiadoresState: JSON corrompido -> lança, nunca 'nunca preparado' (#16428)", () => {
+  const dir = tmpMonthlyDir("apoiadores-state-bad-");
   writeFileSync(apoiadoresStatePath(dir), "{ não é json", "utf8");
-  let result: ApoiadoresState | null = null;
-  const stderr = captureStderr(() => { result = readApoiadoresState(dir); });
-  assert.equal(result, null);
-  assert.match(stderr, /AVISO/);
-  assert.match(stderr, /não pôde ser lido\/parseado/);
+  assert.throws(() => readApoiadoresState(dir), /não pôde ser lido\/parseado/);
 });
 
-test("readApoiadoresState: shape inesperado (status inválido) -> null, COM aviso em stderr (#4572/#4593)", () => {
-  const dir = tmpMonthlyDir("apoiadores-state-badshape-");
+test("readApoiadoresState: status inválido -> lança, nunca 'nunca preparado' (#16428)", () => {
+  const dir = tmpMonthlyDir("apoiadores-state-bad-");
   writeFileSync(apoiadoresStatePath(dir), JSON.stringify({ cycle: "2607-08", status: "queued", preparedAt: "x" }), "utf8");
-  let result: ApoiadoresState | null = null;
-  const stderr = captureStderr(() => { result = readApoiadoresState(dir); });
-  assert.equal(result, null);
-  assert.match(stderr, /AVISO/);
-  assert.match(stderr, /status inválido/);
+  assert.throws(() => readApoiadoresState(dir), /status inválido/);
 });
 
-test("readApoiadoresState: cycle/preparedAt ausentes -> null, COM aviso em stderr (#4572/#4593)", () => {
-  const dir = tmpMonthlyDir("apoiadores-state-noshape-");
+test("readApoiadoresState: cycle/preparedAt ausentes -> lança, nunca 'nunca preparado' (#16428)", () => {
+  const dir = tmpMonthlyDir("apoiadores-state-bad-");
   writeFileSync(apoiadoresStatePath(dir), JSON.stringify({ status: "draft_prepared" }), "utf8");
-  let result: ApoiadoresState | null = null;
-  const stderr = captureStderr(() => { result = readApoiadoresState(dir); });
-  assert.equal(result, null);
-  assert.match(stderr, /AVISO/);
-  assert.match(stderr, /shape inesperado/);
+  assert.throws(() => readApoiadoresState(dir), /shape inesperado/);
+});
+
+test("readApoiadoresState: JSON null -> lança, nunca 'nunca preparado' (#16428)", () => {
+  const dir = tmpMonthlyDir("apoiadores-state-bad-");
+  writeFileSync(apoiadoresStatePath(dir), "null", "utf8");
+  assert.throws(() => readApoiadoresState(dir), /shape inesperado/);
+});
+
+test("readApoiadoresState: state path ilegível (é um diretório) -> lança (#16428)", () => {
+  const dir = tmpMonthlyDir("apoiadores-state-eisdir-");
+  mkdirSync(apoiadoresStatePath(dir), { recursive: true });
+  assert.throws(() => readApoiadoresState(dir), /não pôde ser lido/);
 });
 
 test("readApoiadoresState: arquivo legado sem a chave brevoCampaignId -> brevoCampaignId null, SEM aviso (caso esperado, #4572/#4593)", () => {

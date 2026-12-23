@@ -2,8 +2,8 @@
  * artigo-especial-state.ts (#5979)
  *
  * Guard de idempotência por canal pra `/diaria-artigo-especial` — mesmo
- * padrão de `scripts/lib/mensal/monthly-apoiadores-state.ts` (leitura
- * fail-soft, escrita atômica), adaptado pra 3 canais independentes em vez de
+ * padrão de `scripts/lib/mensal/monthly-apoiadores-state.ts` (escrita
+ * atômica; a leitura aqui é fail-soft), adaptado pra 3 canais independentes em vez de
  * 1 fluxo linear: `apoiase` (post via Claude in Chrome), `linkedin_pagina` e
  * `linkedin_perfil` (dispatch via Worker/Make, ver
  * `publish-artigo-especial-linkedin.ts`), e `box` (rewrite do snippet +
@@ -90,8 +90,7 @@ export function artigoEspecialStatePath(dataDir: string, ano: string, slug: stri
 
 /**
  * Lê o state file. Fail-soft: ausente/corrompido/shape inesperado → estado
- * "vazio" (nenhum canal feito ainda) — nunca lança. Mesma disciplina de
- * `monthly-apoiadores-state.ts::readApoiadoresState`.
+ * "vazio" (nenhum canal feito ainda) — nunca lança.
  */
 export function readArtigoEspecialState(
   path: string,
