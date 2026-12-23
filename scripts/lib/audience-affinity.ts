@@ -30,7 +30,8 @@ import { resolve } from "node:path";
 import { mtimeMs } from "./mtime.ts";
 import { parseCtrFromCsv } from "../update-audience.ts";
 import { isTutorialAcademy, hasHowToBrSignal, isHowtoBrAllowlisted } from "./use-melhor-curation.ts"; // #2276 #2278
-import { loadAllSourcePrefixMap, resolveSourceBySpecificity, type SourcePrefixEntry } from "./use-melhor-sources.ts"; // #5665
+import { loadAllSourcePrefixMap, type SourcePrefixEntry } from "./use-melhor-sources.ts"; // #5665
+import { isPrimarySourceUrl, primaryOfficialDomains } from "./primary-source-reach.ts"; // #16229
 
 export const AUDIENCE_AFFINITY_FRESHNESS_DAYS = 30;
 const MS_PER_DAY = 86_400_000;
@@ -623,7 +624,9 @@ export function annotateHandsOnAllBuckets(
 
 /**
  * Anota `primary_source:true` em todos os buckets usando a fonte cadastrada
- * mais específica no seed. Independente de dados de audiência, o scorer recebe
+ * mais específica no seed ou, fora dos caminhos cadastrados, o domínio oficial
+ * de uma fonte primária (#16229, `primary-source-reach.ts`). Independente de
+ * dados de audiência, o scorer recebe
  * a marca determinística (inclusive quando `audience_affinity` antes ausente).
  */
 export function annotatePrimarySourceAllBuckets(
@@ -631,10 +634,10 @@ export function annotatePrimarySourceAllBuckets(
   entries: SourcePrefixEntry[] = loadAllSourcePrefixMap(),
 ): number {
   let count = 0;
+  const officialDomains = primaryOfficialDomains(entries);
   for (const items of Object.values(categorized)) {
     for (const item of items ?? []) {
-      const source = resolveSourceBySpecificity(item.url ?? "", entries);
-      if (!source?.primary) continue;
+      if (!isPrimarySourceUrl(item.url ?? "", entries, officialDomains)) continue;
       if (!item.audience_affinity) {
         item.audience_affinity = { affinity: 0, matched: [], hands_on: false };
       }
