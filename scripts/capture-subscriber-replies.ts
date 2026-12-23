@@ -22,10 +22,19 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { gFetch } from "./google-auth.ts";
-import { extractTextPart, searchThreadIds } from "./fetch-newsletter-threads.ts";
-import { buildRepliesSearchQuery, KNOWN_NEWSLETTER_REPLY_ADDRESSES } from "./lib/newsletter-reply-addresses.ts";
+import { searchThreadIds } from "./fetch-newsletter-threads.ts";
+import {
+  buildRepliesSearchQuery,
+  findUncoveredSenderAddresses,
+  KNOWN_NEWSLETTER_REPLY_ADDRESSES,
+} from "./lib/newsletter-reply-addresses.ts";
 import { canonicalizeGmail, parseFromAddress } from "./lib/canonicalize-gmail.ts";
-import { isEditorAddress } from "./filter-subscriber-replies.ts";
+import {
+  isAutomatedAddress,
+  isEditorAddress,
+  OUTLOOK_HEADER_SOURCE,
+  stripSignature,
+} from "./filter-subscriber-replies.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { stripHtml } from "./lib/strip-html.ts";
 import type { GmailMessagePart } from "./lib/schemas/gmail.ts";
@@ -56,6 +65,8 @@ export type CapturedReplyThread = {
   body_truncated?: boolean;
   alreadyRepliedByEditor: boolean;
   hasPendingDraft?: boolean;
+  /** Há texto do leitor abaixo/intercalado na citação, ou nada antes dela. */
+  text_after_quote?: boolean;
 };
 
 export interface SkippedThread {
@@ -71,10 +82,10 @@ export interface SkippedThread {
  */
 const QUOTE_MARKERS: RegExp[] = [
   // "Em …, … <x@y> escreveu:" / "On … wrote:", quebrada em até 3 linhas.
-  /^[ \t]*(?:em|on)[ \t][^\n]*\d[^\n]*(?:\n(?=[ \t]*\S)[^\n]*){0,3}?\b(?:escreveu|wrote)[ \t]*:/gim,
+  /^[ \t]*(?:em|no dia|on)[ \t][^\n]*\d[^\n]*(?:\n(?=[ \t]*\S)[^\n]*){0,3}?\b(?:escreveu|wrote)[ \t]*:[ \t]*$/gim,
   /^[ \t]*-{2,}[ \t]*(?:original message|mensagem original)[ \t]*-{2,}/gim,
-  // Bloco do Outlook: De: … Enviado:
-  /^[ \t]*(?:de|from)[ \t]*:[^\n]*\n(?:[ \t]*[^\n:]{1,30}:[^\n]*\n){0,4}?[ \t]*(?:enviad[ao]|sent)[ \t]*:/gim,
+  // Bloco do Outlook (PT/EN, com ou sem `*`).
+  new RegExp(OUTLOOK_HEADER_SOURCE, "gim"),
 ];
 
 /**
@@ -83,8 +94,19 @@ const QUOTE_MARKERS: RegExp[] = [
  */
 const ATTRIBUTION_EVIDENCE = /@|\b\d{1,2}:\d{2}\b|<[^<>\n]+>/;
 
-export function cutAtQuote(body: string): string {
-  const text = body.replace(/\r\n?/g, "\n");
+export const TEXT_AFTER_QUOTE_LABEL = "[texto abaixo ou intercalado na citação]";
+
+export interface SplitReply {
+  /** Corpo de uma mensagem sozinha: texto novo do leitor seguido da atribuição. */
+  body: string;
+  /** Só o texto do leitor, sem a atribuição. */
+  own: string;
+  marker: string;
+  textAfterQuote: boolean;
+}
+
+export function splitReply(raw: string): SplitReply {
+  const text = raw.replace(/\r\n?/g, "\n");
   let end = Infinity;
   let start = Infinity;
   for (const [i, re] of QUOTE_MARKERS.entries()) {
@@ -95,22 +117,60 @@ export function cutAtQuote(body: string): string {
       end = m.index + m[0].length;
     }
   }
-  return (end === Infinity ? text : text.slice(0, end)).trim();
+  if (end === Infinity) return { body: text.trim(), own: text.trim(), marker: "", textAfterQuote: false };
+  const before = text.slice(0, start).trim();
+  const marker = text.slice(start, end).trim();
+  // Só com citação prefixada por `>` dá para separar o que o leitor escreveu depois.
+  const tail = text.slice(end).split("\n").slice(1);
+  const extra = tail.some((l) => /^\s*>/.test(l)) ? tail.filter((l) => l.trim() && !/^\s*>/.test(l)) : [];
+  if (extra.length === 0) {
+    return { body: text.slice(0, end).trim(), own: before, marker, textAfterQuote: !stripSignature(before) };
+  }
+  // Antes da atribuição, para o filtro (que corta nela e na assinatura) não perder.
+  const own = [stripSignature(before), TEXT_AFTER_QUOTE_LABEL, ...extra].filter(Boolean).join("\n");
+  return { body: `${own}\n${marker}`, own, marker, textAfterQuote: true };
+}
+
+export function cutAtQuote(body: string): string {
+  return splitReply(body).body;
 }
 
 function header(msg: RestMessage, name: string): string {
   return msg.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? "";
 }
 
-function htmlText(part: GmailMessagePart): string {
-  if (part.mimeType === "text/html" && part.body?.data) {
-    return stripHtml(Buffer.from(part.body.data, "base64url").toString("utf8"));
+function isAttachment(part: GmailMessagePart): boolean {
+  const disposition = part.headers?.find((h) => h.name.toLowerCase() === "content-disposition")?.value ?? "";
+  return Boolean(part.filename) || /^\s*attachment/i.test(disposition) || part.mimeType === "message/rfc822";
+}
+
+/** Todas as partes `mime` que não são anexo, na ordem; `missing` = parte sem `data` (veio como anexo da API). */
+function textParts(part: GmailMessagePart, mime: string): { texts: string[]; missing: boolean } {
+  const out = { texts: [] as string[], missing: false };
+  const walk = (p: GmailMessagePart): void => {
+    if (isAttachment(p)) return;
+    if (p.mimeType === mime) {
+      if (p.body?.data) out.texts.push(Buffer.from(p.body.data, "base64url").toString("utf8"));
+      else if (p.body?.attachmentId) out.missing = true;
+    }
+    for (const child of p.parts ?? []) walk(child);
+  };
+  walk(part);
+  return out;
+}
+
+/** text/plain; só com espaços (ou ausente), o HTML sem tags. */
+function messageText(msg: RestMessage): { raw: string; truncated: boolean } {
+  if (!msg.payload) return { raw: "", truncated: true };
+  const plain = textParts(msg.payload, "text/plain");
+  let raw = plain.texts.join("\n");
+  let missing = plain.missing;
+  if (!raw.trim()) {
+    const html = textParts(msg.payload, "text/html");
+    raw = html.texts.map((t) => stripHtml(t)).join("\n");
+    missing ||= html.missing;
   }
-  for (const child of part.parts ?? []) {
-    const text = htmlText(child);
-    if (text) return text;
-  }
-  return "";
+  return { raw, truncated: missing || !raw.trim() };
 }
 
 function isoDate(msg: RestMessage): string {
@@ -129,26 +189,49 @@ function isOwnSender(msg: RestMessage): boolean {
   return isEditorAddress(address) || KNOWN_NEWSLETTER_REPLY_ADDRESSES.some((a) => canonicalizeGmail(a) === canon);
 }
 
+function senderOf(msg: RestMessage): string {
+  return canonicalizeGmail(parseFromAddress(header(msg, "From")).address);
+}
+
+/** Aviso automático (mailer-daemon, no-reply). Header ambíguo nunca conta (#16426). */
+function isAutomatedSender(msg: RestMessage): boolean {
+  const { address, untrusted } = parseFromAddress(header(msg, "From"));
+  return !untrusted && isAutomatedAddress(address);
+}
+
 /**
- * Converte uma thread REST no registro capturado. A mensagem é a mais recente do
- * LEITOR (nem enviada, nem rascunho, nem de endereço do editor/projeto); sem
- * nenhuma, a mais recente não-rascunho.
+ * Converte uma thread REST no registro capturado. Junta as mensagens do LEITOR
+ * posteriores à última do editor (o mesmo remetente da mais recente); já
+ * respondida, fica só a mais recente do leitor. Rascunho, lixeira e spam não
+ * contam; `null` quando nada sobra.
  */
 export function toCapturedThread(
   thread: { id: string; messages?: RestMessage[] },
   draftThreadIds: ReadonlySet<string> | null,
 ): CapturedReplyThread | null {
-  const sorted = [...(thread.messages ?? [])].sort(
-    (a, b) => (Number(a.internalDate) || 0) - (Number(b.internalDate) || 0),
-  );
-  const nonDraft = sorted.filter((m) => !m.labelIds?.includes("DRAFT"));
-  const msg =
-    nonDraft.filter((m) => !m.labelIds?.includes("SENT") && !isOwnSender(m)).at(-1) ?? nonDraft.at(-1);
+  const usable = [...(thread.messages ?? [])]
+    .sort((a, b) => (Number(a.internalDate) || 0) - (Number(b.internalDate) || 0))
+    .filter((m) => !m.labelIds?.some((l) => l === "DRAFT" || l === "TRASH" || l === "SPAM"));
+  const isEditor = (m: RestMessage): boolean => Boolean(m.labelIds?.includes("SENT")) || isOwnSender(m);
+  const readers = usable.filter((m) => !isEditor(m) && !isAutomatedSender(m));
+  const msg = readers.at(-1) ?? usable.at(-1);
   if (!msg) return null;
+  const at = usable.indexOf(msg);
   // Resposta do editor por outro endereço, DEPOIS da do leitor, também é respondida
   // (antes dela pode ser a própria edição recebida pelo editor).
-  const answeredElsewhere = nonDraft.slice(nonDraft.indexOf(msg) + 1).some(isOwnSender);
-  const raw = msg.payload ? extractTextPart(msg.payload) || htmlText(msg.payload) : "";
+  const answered =
+    Boolean(msg.labelIds?.includes("SENT")) || usable.slice(at + 1).some(isEditor);
+  const lastEditor = usable.map(isEditor).lastIndexOf(true);
+  const fresh = readers.filter((m) => usable.indexOf(m) > lastEditor && senderOf(m) === senderOf(msg));
+  const group = fresh.length ? fresh : [msg];
+  const texts = group.map(messageText);
+  const parts = texts.map((t) => splitReply(t.raw));
+  const last = parts[parts.length - 1];
+  // Juntas, só a atribuição da última fica: o filtro corta na primeira que achar.
+  const body =
+    parts.length === 1
+      ? last.body
+      : [...parts.slice(0, -1).map((p) => stripSignature(p.own)), last.own, last.marker].filter(Boolean).join("\n\n");
   return {
     thread_id: thread.id,
     message_id: msg.id,
@@ -156,12 +239,13 @@ export function toCapturedThread(
     to: header(msg, "To"),
     subject: header(msg, "Subject"),
     date: isoDate(msg),
-    body: cutAtQuote(raw),
+    body,
     view: "FULL_CONTENT",
     snippet: msg.snippet ?? "",
     // Corpo grande vem como anexo (sem `data`): não fingir que veio inteiro.
-    ...(raw ? {} : { body_truncated: true }),
-    alreadyRepliedByEditor: answeredElsewhere || sorted.some((m) => m.labelIds?.includes("SENT")),
+    ...(texts.some((t) => t.truncated) ? { body_truncated: true } : {}),
+    ...(parts.some((p) => p.textAfterQuote) ? { text_after_quote: true } : {}),
+    alreadyRepliedByEditor: answered,
     ...(draftThreadIds ? { hasPendingDraft: draftThreadIds.has(thread.id) } : {}),
   };
 }
@@ -180,12 +264,16 @@ export function capturedDates(records: ReadonlyArray<{ thread_id?: string; date?
 async function listDraftThreadIds(request: GmailRequest): Promise<Set<string>> {
   const ids = new Set<string>();
   const params = new URLSearchParams({ q: "newer_than:30d", maxResults: "100" });
+  const tokens = new Set<string>();
   for (;;) {
     const page = await request<{ drafts?: Array<{ message?: { threadId?: string } }>; nextPageToken?: string }>(
       `drafts?${params}`,
     );
     for (const d of page.drafts ?? []) if (d.message?.threadId) ids.add(d.message.threadId);
-    if (!page.nextPageToken || page.nextPageToken === params.get("pageToken")) return ids;
+    if (!page.nextPageToken) return ids;
+    // Lista incompleta não pode virar "sem rascunho".
+    if (tokens.has(page.nextPageToken)) throw new Error("Gmail repetiu pageToken em drafts.list");
+    tokens.add(page.nextPageToken);
     params.set("pageToken", page.nextPageToken);
   }
 }
@@ -194,7 +282,14 @@ export async function captureReplies(opts: {
   request: GmailRequest;
   processed?: ReadonlyArray<{ thread_id?: string; date?: string }>;
   query?: string;
-}): Promise<{ threads: CapturedReplyThread[]; skipped: SkippedThread[]; found: number; draftsError: string | null }> {
+}): Promise<{
+  threads: CapturedReplyThread[];
+  skipped: SkippedThread[];
+  unreadable: string[];
+  draftOnly: string[];
+  found: number;
+  draftsError: string | null;
+}> {
   const { request } = opts;
   const ids = await searchThreadIds(opts.query ?? buildRepliesSearchQuery(), 100, request);
   let drafts: Set<string> | null = null;
@@ -207,16 +302,22 @@ export async function captureReplies(opts: {
   const seen = capturedDates(opts.processed ?? []);
   const threads: CapturedReplyThread[] = [];
   const skipped: SkippedThread[] = [];
+  const unreadable: string[] = [];
+  const draftOnly: string[] = [];
   for (const id of ids) {
     const rest = await request<{ id: string; messages?: RestMessage[] }>(`threads/${id}?format=full`);
     const t = toCapturedThread(rest, drafts);
-    if (!t) continue;
+    if (!t) {
+      const all = rest.messages ?? [];
+      (all.length && all.every((m) => m.labelIds?.includes("DRAFT")) ? draftOnly : unreadable).push(id);
+      continue;
+    }
     const prev = seen.get(t.thread_id);
     // Data ausente/inválida dos dois lados: grava (nunca presumir repetição).
     if (prev !== undefined && Date.parse(t.date) <= prev) {
       skipped.push({
         thread_id: t.thread_id,
-        sender_domain: t.from.match(/@([^\s<>"]+)/)?.[1]?.toLowerCase() ?? "desconhecido",
+        sender_domain: parseFromAddress(t.from).address.split("@")[1]?.toLowerCase() || "desconhecido",
         date: t.date,
         captured_date: new Date(prev).toISOString(),
       });
@@ -224,7 +325,17 @@ export async function captureReplies(opts: {
     }
     threads.push(t);
   }
-  return { threads, skipped, found: ids.length, draftsError };
+  return { threads, skipped, unreadable, draftOnly, found: ids.length, draftsError };
+}
+
+/** Onde a resposta de cada canal do config chega (`reply_to`, senão `sender_email`) e a busca não cobre. */
+export function uncoveredReplyAddresses(config: Record<string, unknown>): string[] {
+  return findUncoveredSenderAddresses(
+    Object.values(config).map((v) => {
+      const channel = v as { sender_email?: string; reply_to?: string } | null;
+      return channel?.sender_email ? (channel.reply_to ?? channel.sender_email) : undefined;
+    }),
+  );
 }
 
 const defaultRequest: GmailRequest = async <T>(path: string): Promise<T> => {
@@ -260,6 +371,12 @@ async function main(): Promise<void> {
     }
   }
   const result = await captureReplies({ request: defaultRequest, processed });
+  const uncovered = uncoveredReplyAddresses(config as Record<string, unknown>);
+  if (uncovered.length) {
+    console.error(
+      `[capture-subscriber-replies] endereço de resposta fora da busca (KNOWN_NEWSLETTER_REPLY_ADDRESSES): ${uncovered.join(", ")}`,
+    );
+  }
   const out = resolve(values.out);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, JSON.stringify(result.threads, null, 2) + "\n", "utf8");
@@ -269,6 +386,10 @@ async function main(): Promise<void> {
       found: result.found,
       written: result.threads.length,
       skipped: result.skipped,
+      unreadable: result.unreadable,
+      draft_only: result.draftOnly,
+      text_after_quote: result.threads.filter((t) => t.text_after_quote).map((t) => t.thread_id),
+      uncovered_senders: uncovered,
       drafts_ok: result.draftsError === null,
       body_truncated: result.threads.filter((t) => t.body_truncated).length,
     }),

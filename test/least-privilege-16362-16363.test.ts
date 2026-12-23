@@ -94,11 +94,18 @@ describe("permissions do projeto (#16362, #16363)", () => {
   it("enviar, responder, encaminhar e apagar em ask; javascript_tool fora de allow e de ask", () => {
     const sensitive = /__(send_message|reply|forward|trash_message|trash_thread|delete_draft|javascript_tool)$/;
     assert.deepEqual(allow.filter((r) => sensitive.test(r)), []);
-    for (const conn of ["mcp__97acb66c-8605-4263-be7b-984868a4547a", "mcp__claude_ai_Gmail"]) {
+    for (const conn of [
+      "mcp__97acb66c-8605-4263-be7b-984868a4547a",
+      "mcp__claude_ai_Gmail",
+      "mcp__74ec9de8-4100-40fe-aa86-4e179fd242d1",
+      "mcp__855bf061-f9fb-42c5-be04-77834dbfd521",
+    ]) {
       for (const tool of ["send_message", "reply", "forward", "trash_message", "trash_thread"]) {
         assert.ok(ask.includes(`${conn}__${tool}`), `${conn}__${tool}`);
       }
     }
+    // Glob de conector pegaria a mensageria entre sessões (mcp__ccd_session_mgmt__send_message).
+    assert.deepEqual(ask.filter((r) => /^mcp__\*/.test(r)), []);
     // Desvio do plano da #16363: `ask` venceria o allow do settings.local.json e
     // travaria a conferência desassistida do LinkedIn semanal.
     assert.ok(!ask.includes("mcp__claude-in-chrome__javascript_tool"));
