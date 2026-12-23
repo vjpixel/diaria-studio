@@ -1320,6 +1320,11 @@ for PR_ITEM in $PR_ITEMS; do
   # diretório descartável (cópia do BASE, só arquivos versionados) e é dele
   # que ela lê.
   REVIEW_WORK_DIR=$(mktemp -d) || REVIEW_WORK_DIR=""
+  # Armado já aqui: a cópia tem ~140 MB em /tmp e um TERM no meio do preparo
+  # não pode deixá-la para trás.
+  trap 'cleanup_review_out_file; cleanup_review_work_dir' EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
   REVIEW_WORK_TREE="$REVIEW_WORK_DIR/tree"
   # HEAD de fork (ou nascido depois do fetch do tick) não está no checkout.
   if ! git -C "$REVIEW_CWD" cat-file -e "$HEAD_SHA" 2>/dev/null \
@@ -1340,6 +1345,7 @@ AVISO: os comentários e as threads desta PR não puderam ser lidos e faltam nes
   fi
   MATERIAL_ERR=$( { [ -n "$REVIEW_WORK_DIR" ] \
     && review_snapshot "$REVIEW_CWD" "$BASE_SHA" "$REVIEW_WORK_TREE" \
+    && review_project_rules "$REVIEW_CWD" "$BASE_SHA" "$REVIEW_WORK_DIR/regras.md" \
     && review_material "$REVIEW_CWD" "$BASE_SHA...$HEAD_SHA" "$BASE_SHA..$HEAD_SHA" "$HEAD_SHA" "$REVIEW_WORK_TREE/_revisao"; } 2>&1 )
   MATERIAL_RC=$?
   set -e
@@ -1348,6 +1354,7 @@ AVISO: os comentários e as threads desta PR não puderam ser lidos e faltam nes
     INFRA_ERRORS=$((INFRA_ERRORS + 1))
     log_infra_error "$PR" "review_material_rc=$MATERIAL_RC" "$MATERIAL_ERR"
     cleanup_review_work_dir
+    trap - EXIT TERM INT
     continue
   fi
 
@@ -1403,14 +1410,12 @@ VOCÊ NUNCA MERGEIA NADA. Decidir e mergear (\`gh pr merge\`) é responsabilidad
   # meio da sessão; é desarmado logo depois, antes do trap do merge lock
   # (#6934) que este mesmo loop arma mais abaixo.
   REVIEW_OUT_FILE=$(mktemp) || REVIEW_OUT_FILE=/dev/null
-  trap 'cleanup_review_out_file; cleanup_review_work_dir' EXIT
-  trap 'exit 143' TERM
-  trap 'exit 130' INT
   (cd "$REVIEW_WORK_TREE" && echo "$PROMPT" | env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL \
     -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX \
     ENABLE_CLAUDEAI_MCP_SERVERS=false \
     timeout 1800 claude -p \
     "${REVIEW_SESSION_FLAGS[@]}" \
+    --append-system-prompt-file "$REVIEW_WORK_DIR/regras.md" \
     --json-schema "$REVIEW_VERDICT_SCHEMA" --output-format json \
     --model claude-opus-5-6 --effort low 2>&1 | tee "$REVIEW_OUT_FILE" >&2)
   CLAUDE_RC=$?

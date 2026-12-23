@@ -25,7 +25,7 @@ REVIEW_LIB_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # `enabledPlugins` é o mesmo corte de `headless-context-trim.sh` (#14950),
 # junto aqui porque o CLI recebe um `--settings` só (paridade travada em teste).
 # shellcheck disable=SC2034
-REVIEW_SESSION_SETTINGS_JSON='{"enabledPlugins":{"marketing@synced":false,"adobe-for-creativity@synced":false},"permissions":{"allow":["WebSearch","WebFetch(domain:developers.facebook.com)","WebFetch(domain:developers.google.com)","WebFetch(domain:developers.kit.com)","WebFetch(domain:developers.brevo.com)","WebFetch(domain:developers.buffer.com)","WebFetch(domain:developers.cloudflare.com)","WebFetch(domain:docs.github.com)","WebFetch(domain:code.claude.com)"],"deny":["Bash","Write","Edit","NotebookEdit","Agent","mcp__*","Read(**/.env*)"]}}'
+REVIEW_SESSION_SETTINGS_JSON='{"enabledPlugins":{"marketing@synced":false,"adobe-for-creativity@synced":false},"permissions":{"allow":["WebSearch","WebFetch(domain:developers.facebook.com)","WebFetch(domain:developers.google.com)","WebFetch(domain:developers.kit.com)","WebFetch(domain:developers.brevo.com)","WebFetch(domain:developers.buffer.com)","WebFetch(domain:developers.cloudflare.com)","WebFetch(domain:docs.github.com)","WebFetch(domain:learn.microsoft.com)","WebFetch(domain:docs.x.com)","WebFetch(domain:developers.x.com)","WebFetch(domain:developers.tiktok.com)","WebFetch(domain:docs.stripe.com)","WebFetch(domain:code.claude.com)"],"deny":["Bash","Write","Edit","NotebookEdit","Agent","mcp__*","Read(**/.env*)"]}}'
 
 # shellcheck disable=SC2034
 REVIEW_SESSION_FLAGS=(
@@ -33,6 +33,8 @@ REVIEW_SESSION_FLAGS=(
   --tools "Read,Grep,Glob,WebSearch,WebFetch"
   --permission-mode dontAsk
   --strict-mcp-config
+  # Nada lê a transcrição destas sessões (o cwd é descartável): não gravar.
+  --no-session-persistence
   --settings "$REVIEW_SESSION_SETTINGS_JSON"
 )
 
@@ -42,7 +44,7 @@ REVIEW_VERDICT_SCHEMA='{"type":"object","properties":{"verdict":{"type":"string"
 
 # Achados do review diário (`opus-daily-diff-review.sh`).
 # shellcheck disable=SC2034
-REVIEW_FINDINGS_SCHEMA='{"type":"object","properties":{"commits":{"type":"integer"},"findings":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string","minLength":1},"body":{"type":"string","minLength":1},"type":{"type":"string","enum":["bug","enhancement"]},"priority":{"type":"string","enum":["P0","P1","P2","P3"]},"commit":{"type":"string"}},"required":["title","body","type","priority","commit"],"additionalProperties":false}}},"required":["commits","findings"],"additionalProperties":false}'
+REVIEW_FINDINGS_SCHEMA='{"type":"object","properties":{"findings":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string","minLength":1},"body":{"type":"string","minLength":1},"type":{"type":"string","enum":["bug","enhancement"]},"priority":{"type":"string","enum":["P0","P1","P2","P3"]},"commit":{"type":"string"}},"required":["title","body","type","priority","commit"],"additionalProperties":false}}},"required":["findings"],"additionalProperties":false}'
 
 # Envolve texto vindo de fora em delimitadores com um código sorteado na hora.
 # O texto não fecha o bloco porque não tem como conhecer o código; na hipótese
@@ -105,17 +107,32 @@ review_snapshot() {
   find "$dest" -type l -delete
 }
 
+# Grava em DESTINO o CLAUDE.md de REF, a ser passado por
+# `--append-system-prompt-file`: com `--restricted` o CLI não carrega CLAUDE.md
+# sozinho, e ele é o critério do review. REF é sempre código já mergeado (a base
+# da PR, ou o HEAD do master no diário), nunca a versão vinda da PR.
+# Uso: review_project_rules REPO REF DESTINO
+review_project_rules() {
+  local repo="$1" ref="$2" dest="$3"
+  if git -C "$repo" cat-file -e "$ref:CLAUDE.md" 2>/dev/null; then
+    { printf '# Regras do projeto (CLAUDE.md já mergeado), critério deste review\n\n'
+      git -C "$repo" cat-file blob "$ref:CLAUDE.md"; } > "$dest"
+  else
+    printf '# Este repositório não tem CLAUDE.md\n' > "$dest"
+  fi
+}
+
 # Grava em DESTINO o que a sessão precisa da mudança, no lugar de dar `git` a
-# ela: `diff.patch`, `commits.txt` e, em `head/`, a versão nova dos arquivos
-# alterados. O sufixo `.pr-head` impede que um `CLAUDE.md` ou regra vindos da
-# mudança sejam carregados como instrução.
+# ela: `diff.patch`, `commits.txt` (cada commit com os arquivos que tocou) e,
+# em `head/`, a versão nova dos arquivos alterados. O sufixo `.pr-head` marca
+# que um `CLAUDE.md` ou regra vindos da mudança são material, não instrução.
 # Uso: review_material REPO DIFF_RANGE LOG_RANGE HEAD_SHA DESTINO
 review_material() {
   local repo="$1" diff_range="$2" log_range="$3" head="$4" dest="$5" text="" path=""
   mkdir -p "$dest/head" || return 1
   text=$(git -C "$repo" diff --no-ext-diff --no-textconv --no-color "$diff_range") || return 1
   review_delimit diff "$text" > "$dest/diff.patch" || return 1
-  text=$(git -C "$repo" log --no-color --format='%H %s' "$log_range") || return 1
+  text=$(git -C "$repo" log --no-color --name-status --format='commit %H %s' "$log_range") || return 1
   review_delimit commits "$text" > "$dest/commits.txt" || return 1
   while IFS= read -r -d '' path; do
     case "/$path/" in *"/../"*|//*) continue ;; esac
@@ -126,14 +143,10 @@ review_material() {
   done < <(git -C "$repo" diff --no-renames --name-only -z "$diff_range")
 }
 
-# Texto escrito pela sessão antes de ir ao GitHub (repo público): sem abrir
-# comentário HTML (os marcadores que os gates leem são só do script) e com
-# segredo de formato conhecido redigido. Falha se a redação falhar.
+# Texto escrito pela sessão antes de ir ao GitHub (repo público): o mesmo
+# sanitizador das issues do diário (`public-text.mjs`). Falha se ele falhar.
 review_sanitize_public() {
-  # Aspas em "$escaped": sem elas o bash 5.2 expande `&` para o trecho casado.
-  local escaped='&lt;!--' text=""
-  text="${1//<!--/"$escaped"}"
-  printf '%s' "${text:0:60000}" | node "$REVIEW_LIB_DIR/../../../.claude/hooks/lib/secret-patterns.mjs" redact
+  printf '%s' "$1" | node "$REVIEW_LIB_DIR/public-text.mjs"
 }
 
 # Lê o veredito da saída `--output-format json` da sessão. Imprime uma linha

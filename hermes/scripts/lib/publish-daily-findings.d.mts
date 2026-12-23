@@ -6,5 +6,6 @@ export interface DailyFinding {
   commit: string;
 }
 export type GhRunner = (args: string[], input?: string) => string;
-export function findOrigin(commit: string, gh?: GhRunner): { pr: string; trilha: string };
-export function publishFindings(data: { commits: number; findings: DailyFinding[] }, coverage: string, gh?: GhRunner): string;
+export function rangeCommit(commit: string, rangeShas: string[]): string | null;
+export function findOrigin(commit: string | null, gh?: GhRunner): { pr: string; trilha: string };
+export function publishFindings(data: { findings: DailyFinding[] }, coverage: string, rangeShas: string[], gh?: GhRunner): string;

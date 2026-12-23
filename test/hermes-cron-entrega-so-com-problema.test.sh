@@ -180,7 +180,7 @@ assert_true \
 # `findings=`, justo o cenário do ramo "não pôde ser lido"). Agora o bloco
 # REAL roda contra um $OUT_FILE forjado, igual à seção do pr-review.
 DBLOCK="$TMPDIR/daily-delivery.sh"
-awk '/^RESUMO=\$\(command grep -m1 /,0' "$DAILY" > "$DBLOCK"
+awk '/^RESUMO=\$\(command grep /,0' "$DAILY" > "$DBLOCK"
 if [ ! -s "$DBLOCK" ]; then
   echo "FAIL: não extraiu o bloco de entrega de $DAILY (marcador RESUMO= mudou?)"
   exit 1
@@ -258,7 +258,7 @@ assert_true \
   "$(grep -qE 'tee "\$(OUT_FILE|STREAM_FILE)" >&2' "$DAILY" && echo 1 || echo 0)"
 assert_true \
   "daily-review: texto final extraído do evento result vai pro OUT_FILE, não pro stdout (#10699)" \
-  "$(grep -qE '"\$STREAM_FILE" > "\$OUT_FILE"' "$DAILY" && echo 1 || echo 0)"
+  "$(grep -qE '"\$STREAM_FILE" > "\$FINDINGS_FILE"' "$DAILY" && grep -qE 'publish-daily-findings\.mjs" .*> "\$OUT_FILE"' "$DAILY" && echo 1 || echo 0)"
 assert_true \
   "daily-review: gate do marcador RESUMO-DAILY-REVIEW preservado (exit 4, review incompleto)" \
   "$(grep -q 'exit 4' "$DAILY" && echo 1 || echo 0)"
@@ -282,10 +282,10 @@ cat > "$FAKEBIN/claude" <<'FAKE'
 cat >/dev/null
 case "$FAKE_MODE" in
   crash) echo '{"type":"system"}'; exit 3 ;;
-  is_error) echo '{"type":"result","is_error":true,"structured_output":{"commits":1,"findings":[]}}' ;;
+  is_error) echo '{"type":"result","is_error":true,"structured_output":{"findings":[]}}' ;;
   no_struct) echo '{"type":"result","result":"texto sem resultado estruturado"}' ;;
   truncated) echo '{"type":"system"}'; printf '{"type":"result","resu' ;;
-  ok) echo '{"type":"result","structured_output":{"commits":1,"findings":[]}}' ;;
+  ok) echo '{"type":"result","structured_output":{"findings":[]}}' ;;
 esac
 FAKE
 chmod +x "$FAKEBIN/claude"
@@ -298,7 +298,9 @@ run_extract() {
   set +e
   FAKE_MODE="$1" PATH="$FAKEBIN:$PATH" bash -c "
     set -euo pipefail
-    STATE_DIR='$state' PROMPT='p' COVERAGE_FIELD='cobertura=total' REVIEW_WORK_TREE='$state'
+    STATE_DIR='$state' PROMPT='p' COVERAGE_FIELD='cobertura=total' REVIEW_WORK_TREE='$state' REVIEW_WORK_DIR='$state' RANGE_SHAS_FILE='$state/shas'
+    echo 0123456789012345678901234567890123456789 > '$state/shas'
+    : > '$state/regras.md'
     source '$HERE/../hermes/scripts/lib/review-session.sh'
     source '$XBLOCK'
   " >/dev/null 2>"$state/stderr"

@@ -4,13 +4,13 @@
 // A sessão de review não tem `gh`: devolve os achados em JSON e este script
 // valida, redige e publica. O marcador `origem` e o resumo são montados aqui.
 //
-// Uso: node publish-daily-findings.mjs <achados.json> <campo-de-cobertura>
+// Uso: node publish-daily-findings.mjs <achados.json> <cobertura> <shas-do-range>
 // Stdout: relatório + última linha `RESUMO-DAILY-REVIEW: ...`.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { redactSecrets } from "../../../.claude/hooks/lib/secret-patterns.mjs";
+import { sanitizePublicText as sanitize } from "./public-text.mjs";
 
 const PREFIX = "[daily-review]";
 
@@ -18,16 +18,18 @@ function defaultGh(args, input) {
   return execFileSync("gh", args, { input, encoding: "utf8", timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
 }
 
-/** Sem abrir comentário HTML: os marcadores que os gates leem são só do script. */
-function sanitize(text, max) {
-  return redactSecrets(String(text).replaceAll("<!--", "&lt;!--")).slice(0, max);
-}
-
 const normalize = (title) => title.toLowerCase().replace(PREFIX, "").replace(/\s+/g, " ").trim();
+
+/** SHA completo do range que casa com o citado (prefixo único), ou null. */
+export function rangeCommit(commit, rangeShas) {
+  if (!/^[0-9a-f]{7,40}$/.test(commit)) return null;
+  const matches = rangeShas.filter((sha) => sha.startsWith(commit));
+  return matches.length === 1 ? matches[0] : null;
+}
 
 export function findOrigin(commit, gh = defaultGh) {
   const unknown = { pr: "desconhecida", trilha: "desconhecida" };
-  if (!/^[0-9a-f]{7,40}$/.test(commit)) return unknown;
+  if (!commit) return unknown;
   try {
     const [pr] = JSON.parse(gh(["pr", "list", "--search", commit, "--state", "all", "--json", "number,headRefName"]));
     if (!pr) return unknown;
@@ -38,9 +40,9 @@ export function findOrigin(commit, gh = defaultGh) {
   }
 }
 
-export function publishFindings(data, coverage, gh = defaultGh) {
-  if (!data || !Number.isInteger(data.commits) || !Array.isArray(data.findings)) {
-    throw new Error("resultado do review sem commits/findings");
+export function publishFindings(data, coverage, rangeShas, gh = defaultGh) {
+  if (!data || !Array.isArray(data.findings)) {
+    throw new Error("resultado do review sem findings");
   }
   const report = [];
   const created = [];
@@ -58,10 +60,9 @@ export function publishFindings(data, coverage, gh = defaultGh) {
         report.push(`- ${title}: já aberta (#${dup.number})`);
         continue;
       }
-      const commit = String(f.commit);
+      const commit = rangeCommit(String(f.commit), rangeShas);
       const origin = findOrigin(commit, gh);
-      const shown = /^[0-9a-f]{7,40}$/.test(commit) ? commit : "desconhecido";
-      const body = `${sanitize(f.body, 60000)}\n\n<!-- origem: pr=${origin.pr} trilha=${origin.trilha} commit=${shown} -->`;
+      const body = `${sanitize(f.body, 60000)}\n\n<!-- origem: pr=${origin.pr} trilha=${origin.trilha} commit=${commit ?? "desconhecida"} -->`;
       const url = gh(["issue", "create", "--title", title, "--body-file", "-", "--label", f.type, "--label", f.priority], body).trim();
       created.push(url);
       open.push({ number: url.split("/").pop(), title });
@@ -72,12 +73,13 @@ export function publishFindings(data, coverage, gh = defaultGh) {
     }
   }
   report.push(
-    `RESUMO-DAILY-REVIEW: commits=${data.commits} findings=${data.findings.length} issues_criadas=${created.join(",") || "nenhuma"} issues_falharam=${failed} ${coverage}`,
+    `RESUMO-DAILY-REVIEW: commits=${rangeShas.length} findings=${data.findings.length} issues_criadas=${created.join(",") || "nenhuma"} issues_falharam=${failed} ${coverage}`,
   );
   return report.join("\n") + "\n";
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [file, coverage = ""] = process.argv.slice(2);
-  process.stdout.write(publishFindings(JSON.parse(readFileSync(file, "utf8")), coverage));
+  const [file, coverage, shasFile] = process.argv.slice(2);
+  const rangeShas = readFileSync(shasFile, "utf8").split("\n").filter(Boolean);
+  process.stdout.write(publishFindings(JSON.parse(readFileSync(file, "utf8")), coverage, rangeShas));
 }

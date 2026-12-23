@@ -116,6 +116,10 @@ material_failed() {
   exit 3
 }
 review_snapshot "$REPO" "$HEAD_SHA" "$REVIEW_WORK_TREE" || material_failed "cópia do HEAD"
+review_project_rules "$REPO" "$HEAD_SHA" "$REVIEW_WORK_DIR/regras.md" || material_failed "CLAUDE.md"
+# SHAs do range: o script valida a origem de cada achado e conta os commits.
+RANGE_SHAS_FILE="$REVIEW_WORK_DIR/range-shas.txt"
+git rev-list "$BASE_SHA..$HEAD_SHA" > "$RANGE_SHAS_FILE" || material_failed "lista de commits"
 review_material "$REPO" "$BASE_SHA..$HEAD_SHA" "$BASE_SHA..$HEAD_SHA" "$HEAD_SHA" "$REVIEW_WORK_TREE/_revisao" \
   || material_failed "diff e commits"
 OPEN_ISSUES=$(gh issue list --state open --limit 500 --json number,title --jq '.[] | "#\(.number) \(.title)"') \
@@ -127,7 +131,7 @@ PROMPT="Você é o review consolidado diário do diaria-studio. Revise o diff ac
 
 Você só LÊ: não há shell, \`git\` nem \`gh\`, e nada que você escreva é publicado por você. O material está no seu diretório de trabalho:
 - \`_revisao/diff.patch\`: o diff do range (leia inteiro, em partes se for grande);
-- \`_revisao/commits.txt\`: os commits do range (sha e título);
+- \`_revisao/commits.txt\`: os commits do range, cada um com sha, título e os arquivos que tocou;
 - \`_revisao/issues-abertas.txt\`: as issues já abertas;
 - o resto do diretório é o repositório no estado $HEAD_SHA.
 
@@ -142,7 +146,7 @@ Procure, nesta ordem de prioridade:
 4. Falhas silenciosas (catch vazio, fallback que mascara erro).
 5. Contrato de API externa (#15868): quando o diff depende do formato da resposta de uma API externa (Graph/Meta, YouTube, Kit, Brevo, Buffer, Cloudflare...), confira esse formato na documentação oficial ou numa resposta real registrada, nunca contra o próprio código nem contra as fixtures de teste. Campo que o código EXIGE (um throw ou caminho de falha quando ele falta) e que a documentação não garante é finding de confiança alta, no mínimo P1 quando o código é publicador ou envio.
 
-RESULTADO: responda pelo schema. \`commits\` é o número de commits do range. Em \`findings\` vai CADA achado com confiança alta ou média (o SCRIPT abre uma issue para cada um, com o prefixo [daily-review] e o marcador de origem): \`title\`; \`body\` em markdown, citando arquivo:linha, o commit e a justificativa da prioridade; \`type\` (bug ou enhancement); \`priority\` (P0 a P3, regra do CLAUDE.md); \`commit\` (o sha, de \`_revisao/commits.txt\`, que introduziu o defeito). Não repita achado já coberto por uma issue de \`_revisao/issues-abertas.txt\`. Se nada de confiança alta/média, devolva \`findings\` vazio."
+RESULTADO: responda pelo schema. Em \`findings\` vai CADA achado com confiança alta ou média (o SCRIPT abre uma issue para cada um, com o prefixo [daily-review] e o marcador de origem): \`title\`; \`body\` em markdown, citando arquivo:linha, o commit e a justificativa da prioridade; \`type\` (bug ou enhancement); \`priority\` (P0 a P3, regra do CLAUDE.md); \`commit\` (o sha, de \`_revisao/commits.txt\`, que introduziu o defeito). Não repita achado já coberto por uma issue de \`_revisao/issues-abertas.txt\`. Se nada de confiança alta/média, devolva \`findings\` vazio."
 
 # Finding P1 do review do PR #6446: exit 0 do claude -p NÃO prova review
 # completo (pode parar cedo, gh pode falhar sem propagar rc). O marco só
@@ -166,6 +170,7 @@ CLAUDE_RC=0
   ENABLE_CLAUDEAI_MCP_SERVERS=false \
   timeout 5400 claude -p \
   "${REVIEW_SESSION_FLAGS[@]}" \
+  --append-system-prompt-file "$REVIEW_WORK_DIR/regras.md" \
   --json-schema "$REVIEW_FINDINGS_SCHEMA" \
   --model claude-opus-5-6 --effort high --output-format stream-json --verbose) | tee "$STREAM_FILE" >&2 || CLAUDE_RC=$?
 if [ "$CLAUDE_RC" -ne 0 ]; then
@@ -187,7 +192,7 @@ process.stdout.write(JSON.stringify(result.structured_output));
   exit 4
 fi
 # #16366: issues, marcador de origem e linha de resumo saem do script.
-if ! node "$REVIEW_LIB_DIR/publish-daily-findings.mjs" "$FINDINGS_FILE" "$COVERAGE_FIELD" > "$OUT_FILE"; then
+if ! node "$REVIEW_LIB_DIR/publish-daily-findings.mjs" "$FINDINGS_FILE" "$COVERAGE_FIELD" "$RANGE_SHAS_FILE" > "$OUT_FILE"; then
   echo "[daily-review] ERRO: publicação dos achados falhou — marco NÃO avançado (achados em $FINDINGS_FILE)" >&2
   exit 4
 fi
@@ -197,7 +202,7 @@ fi
 # `grep` falha junto. `command grep` bypassa a função e vai direto ao
 # binário do sistema, imune à quebra (ver hermes/scripts/claude-delegate.sh
 # pra docstring completa do mecanismo).
-if ! command grep -q "RESUMO-DAILY-REVIEW:" "$OUT_FILE"; then
+if ! command grep -q "^RESUMO-DAILY-REVIEW:" "$OUT_FILE"; then
   echo "[daily-review] ERRO: output não contém o marcador RESUMO-DAILY-REVIEW — review possivelmente incompleto; marco NÃO avançado (transcript em $OUT_FILE)" >&2
   exit 4
 fi
@@ -221,7 +226,7 @@ fi
 # Roda DEPOIS do gate `grep -q RESUMO-DAILY-REVIEW`, então não pode mascarar
 # review incompleto. Nenhum consumidor parseia `issues_criadas=`
 # programaticamente (só este grep, que é anterior) — verificado em 29/08/2026.
-sed -i '/RESUMO-DAILY-REVIEW:/{s|,\(https\?://\)|, \1|g; s|issues_criadas=\(https\?://\)|issues_criadas= \1|g}' "$OUT_FILE" || echo "[daily-review] AVISO: formatação de links do resumo falhou — cosmético, marco segue avançando" >&2
+sed -i '/^RESUMO-DAILY-REVIEW:/{s|,\(https\?://\)|, \1|g; s|issues_criadas=\(https\?://\)|issues_criadas= \1|g}' "$OUT_FILE" || echo "[daily-review] AVISO: formatação de links do resumo falhou — cosmético, marco segue avançando" >&2
 
 # Marco avança só depois do review completar sem erro (set -e garante).
 echo "$HEAD_SHA" > "$STATE_FILE"
@@ -240,7 +245,7 @@ echo "[daily-review] concluído — marco avançado para $HEAD_SHA" >&2
 # rastro acionável). Resumo ilegível/ausente TAMBÉM avisa: não se afirma
 # "está tudo bem" a partir de um resumo que não deu pra ler — silêncio ali
 # seria indistinguível de um dia limpo. Dia limpo de verdade: silêncio.
-RESUMO=$(command grep -m1 "RESUMO-DAILY-REVIEW:" "$OUT_FILE" || true)
+RESUMO=$(command grep "^RESUMO-DAILY-REVIEW:" "$OUT_FILE" | tail -n 1 || true)
 # `|| true` nos DOIS (achado P0 do review da #8454): o script roda sob
 # `set -euo pipefail`, e um `grep` sem match sai 1 — que o `pipefail`
 # propaga pro status da substituição e o `set -e` transforma em abort
