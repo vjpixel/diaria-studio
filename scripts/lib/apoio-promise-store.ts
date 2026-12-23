@@ -15,10 +15,10 @@
  * #4506 item 6 — ver CLAUDE.md) drenavam Gmail antes desta
  * unidade — então uma promessa que confirma pagamento SEM que ninguém
  * clique o botão manual nunca era promovida a contato, e a pessoa ficava
- * invisível ao sync pra sempre. Caso comprovado: Fabiana, 260802 (#4490) —
- * prometeu R$50 às 21:45, pagamento confirmado na API minutos depois, só
- * descoberta por investigação manual. Precedente: Rui, 260722 (#3912),
- * mesma classe de problema.
+ * invisível ao sync pra sempre. Caso comprovado (#4490): uma
+ * promessa teve o pagamento confirmado na API minutos depois e só foi
+ * descoberta por investigação manual. Precedente: #3912, mesma classe de
+ * problema.
  *
  * Fix: este módulo guarda as promessas NUM ARQUIVO PRÓPRIO
  * (`data/apoia-se/{campaign}/pending-promises.jsonl`) e

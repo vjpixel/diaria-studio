@@ -2,10 +2,10 @@
  * scripts/lib/diaria/video-voice.ts (#11507)
  *
  * Voz provável de cada segmento da decupagem, pela altura da voz (F0 mediana
- * do trecho). A 261029 foi gravada como entrevista: a Bruna pergunta, o Pixel
+ * do trecho). A 261029 foi gravada como entrevista: a entrevistadora pergunta, o Pixel
  * responde, e as falas dela saem da montagem. A decupagem não separava as
- * vozes; a atribuição foi lendo o texto, e um resumo da Bruna (5:49–5:56) pareceu
- * fala do Pixel até medir a F0: Pixel ~160–167 Hz, Bruna ~205–232 Hz, o trecho
+ * vozes; a atribuição foi lendo o texto, e um resumo da entrevistadora (5:49–5:56) pareceu
+ * fala do Pixel até medir a F0: Pixel ~160–167 Hz, entrevistadora ~205–232 Hz, o trecho
  * ~205 Hz.
  *
  * Sem dependência nova: F0 por autocorrelação normalizada, em quadros de

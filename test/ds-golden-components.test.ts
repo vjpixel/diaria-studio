@@ -61,8 +61,8 @@ const EIA_FIXTURE: EIA = {
   edition: "260999",
   prevResultLine: "Resultado da última edição: 73% acertaram",
   leaderboardPodium: [
-    { nickname: "Davyd", rank: 1 },
-    { nickname: "Luisao P", rank: 2 },
+    { nickname: "Sicrano", rank: 1 },
+    { nickname: "Fulano P", rank: 2 },
   ],
 };
 

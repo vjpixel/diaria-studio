@@ -11,7 +11,7 @@
  *   - `publishing.video.vinheta_logo.path`, que precisa morar dentro de
  *     `DEFAULT_DRIVE_ROOT`. Senão o tradutor do #12707 não a troca e ela chega
  *     offline no Mac;
- *   - `publishing.video.premiere_root`, a mesma pasta como o Mac da Bruna a vê:
+ *   - `publishing.video.premiere_root`, a mesma pasta como o Mac de edição a vê:
  *     o symlink `/Users/Shared/diaria-studio-video`, que mantém o e-mail da
  *     conta (parte do caminho do CloudStorage) fora do repo.
  *

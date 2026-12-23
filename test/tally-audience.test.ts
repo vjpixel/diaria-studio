@@ -36,14 +36,14 @@ describe("tallySubmissionToSurveyResponse", () => {
   it("escolha única (MULTIPLE_CHOICE): answer array de 1 item vira 1 entrada em answers", () => {
     const titleMap = buildQuestionTitleMap(QUESTIONS);
     const submission: TallySubmission = {
-      id: "VpD7XRl",
+      id: "sub0001",
       isCompleted: true,
       responses: [
         { id: "r1", questionId: "MJRLOp", answer: ["Entusiasta (sei diferenciar IA, Machine Learning e Deep Learning)"] },
       ],
     };
     const result = tallySubmissionToSurveyResponse(submission, titleMap);
-    assert.equal(result.id, "VpD7XRl");
+    assert.equal(result.id, "sub0001");
     assert.equal(result.status, undefined, "status omitido de propósito — Tally não tem conceito de assinante ativo");
     assert.deepEqual(result.answers, [
       {
@@ -103,7 +103,7 @@ describe("tallySubmissionToSurveyResponse", () => {
 });
 
 describe("tallySubmissionsPageToSurveyResponses", () => {
-  it("shape real confirmado ao vivo (24/08/2026, 1 submissão real do form de produção)", () => {
+  it("shape confirmado ao vivo (24/08/2026) no form de produção, com valores fictícios", () => {
     const realPage: TallySubmissionsListResponse = {
       page: 1,
       hasMore: false,
@@ -115,20 +115,20 @@ describe("tallySubmissionsPageToSurveyResponses", () => {
       ],
       submissions: [
         {
-          id: "VpD7XRl",
+          id: "sub0001",
           isCompleted: true,
           responses: [
-            { id: "p5bDAdV", questionId: "MJRLOp", answer: ["Entusiasta (sei diferenciar IA, Machine Learning e Deep Learning)"] },
-            { id: "1OA9KkM", questionId: "JJzLR4", answer: ["Notícias do mundo de IA", "Tutoriais práticos"] },
-            { id: "MPeEODY", questionId: "g7GLAl", answer: ["Tecnologia"] },
-            { id: "JG9ORdJ", questionId: "yEYxyB", answer: ["Engenharia/Software/Dados/TI"] },
+            { id: "resp001", questionId: "MJRLOp", answer: ["Resposta de nível fictícia"] },
+            { id: "resp002", questionId: "JJzLR4", answer: ["Interesse fictício A", "Interesse fictício B"] },
+            { id: "resp003", questionId: "g7GLAl", answer: ["Setor fictício"] },
+            { id: "resp004", questionId: "yEYxyB", answer: ["Área fictícia"] },
           ],
         },
       ],
     };
     const result = tallySubmissionsPageToSurveyResponses(realPage);
     assert.equal(result.length, 1);
-    assert.equal(result[0].id, "VpD7XRl");
+    assert.equal(result[0].id, "sub0001");
     assert.equal(result[0].answers.length, 5, "4 perguntas, 1 delas (checkboxes) com 2 respostas = 5 entradas");
   });
 

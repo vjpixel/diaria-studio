@@ -1366,7 +1366,7 @@ describe("#15308 — teto de adiamentos: 3+ acao-adiada seguidos viram decisão 
     const decisao = formatDecisionMarker({
       decided_at: "2026-12-02T00:00:00Z",
       pergunta: "destino da issue após 3 adiamentos",
-      resposta: "manter em develop: depende da Bruna",
+      resposta: "manter em develop: depende da Fulana",
       sessao: "develop",
     });
     assert.equal(contarAdiamentosSeguidos([...tres, decisao]).seguidos, 0);
@@ -1428,7 +1428,7 @@ describe("#15337 — agendar no teto zera a contagem de adiamentos", () => {
     adiada("2026-12-01T12:00:00Z"),
   ];
   // Comentário real de `route-issue.ts --track agendada` (`buildCommentBody`).
-  const rotaAgendada = `${formatRouteIssueMarker("agendada")}\n\nRoteado para **agendada** — aguardando a Bruna até 05/12.`;
+  const rotaAgendada = `${formatRouteIssueMarker("agendada")}\n\nRoteado para **agendada** — aguardando a Fulana até 05/12.`;
   // A data do agendamento já passou: o marcador no corpo não segura mais a issue.
   const now = new Date("2026-12-11T00:00:00Z");
   const bodyVencido = "<!-- aguardando-ate: 2026-12-05 -->\n\ncorpo";

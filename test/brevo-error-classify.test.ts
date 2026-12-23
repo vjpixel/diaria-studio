@@ -19,26 +19,26 @@ import {
 // `.brevo-sync-daily.log` linha 13633.
 const REAL_UNRECOGNISED_IP_BODY_TRUNCATED =
   '{"message":"We have detected you are using an unrecognised IP address ' +
-  "2804:1b3:a941:cb3a:9a28:a6ff:fe0c:1af7. If you performed this action make sure to add the new IP " +
+  "2001:db8:aaaa:bbbb:cccc:dddd:eeee:1111. If you performed this action make sure to add the new IP " +
   'address in this link: https://app';
 
 // Corpo COMPLETO (não truncado), do log `.envio-guard.log` linha 186.
 const REAL_UNRECOGNISED_IP_BODY_FULL =
   '{"message":"We have detected you are using an unrecognised IP address ' +
-  "2804:1b3:a941:cb3a:9a28:a6ff:fe0c:1af7. If you performed this action make sure to add the new IP " +
+  "2001:db8:aaaa:bbbb:cccc:dddd:eeee:1111. If you performed this action make sure to add the new IP " +
   'address in this link: https://app.brevo.com/security/authorised_ips","code":"unauthorized"}';
 
 describe("classifyBrevoError (#6035)", () => {
   it("401 com corpo REAL 'unrecognised IP' (truncado a 200 chars) => ip-nao-autorizado, IP extraído", () => {
     const r = classifyBrevoError(401, REAL_UNRECOGNISED_IP_BODY_TRUNCATED);
     assert.equal(r.errorClass, "ip-nao-autorizado");
-    assert.equal(r.ip, "2804:1b3:a941:cb3a:9a28:a6ff:fe0c:1af7");
+    assert.equal(r.ip, "2001:db8:aaaa:bbbb:cccc:dddd:eeee:1111");
   });
 
   it("401 com corpo REAL completo => mesmo IP extraído", () => {
     const r = classifyBrevoError(401, REAL_UNRECOGNISED_IP_BODY_FULL);
     assert.equal(r.errorClass, "ip-nao-autorizado");
-    assert.equal(r.ip, "2804:1b3:a941:cb3a:9a28:a6ff:fe0c:1af7");
+    assert.equal(r.ip, "2001:db8:aaaa:bbbb:cccc:dddd:eeee:1111");
   });
 
   it("401 com corpo de credencial inválida (sem menção a IP) => auth-invalida, sem IP", () => {
@@ -84,7 +84,7 @@ describe("formatBrevoApiError (#6035) — mensagem final acionável", () => {
     const msg = formatBrevoApiError("PUT", "/emailCampaigns/178/status", 401, REAL_UNRECOGNISED_IP_BODY_FULL);
     assert.match(msg, /Brevo API PUT \/emailCampaigns\/178\/status falhou \(401\)/);
     assert.ok(msg.includes(REAL_UNRECOGNISED_IP_BODY_FULL), "corpo cru precisa continuar presente pra debug");
-    assert.match(msg, /AÇÃO: adicione o IP 2804:1b3:a941:cb3a:9a28:a6ff:fe0c:1af7/);
+    assert.match(msg, /AÇÃO: adicione o IP 2001:db8:aaaa:bbbb:cccc:dddd:eeee:1111/);
     assert.ok(msg.includes(AUTHORISED_IPS_URL));
   });
 

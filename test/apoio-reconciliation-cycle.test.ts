@@ -53,8 +53,8 @@ function emptyDrain(): DrainApoiaSeResult {
 
 function pendingPromise(overrides: Partial<PendingPromise> = {}): PendingPromise {
   return {
-    name: "Fabiana",
-    email: "fabiana@example.com",
+    name: "Fulana",
+    email: "fulana@example.com",
     value: 50,
     receivedAtIso: "2026-08-02T21:45:00.000Z",
     ...overrides,
@@ -203,9 +203,9 @@ describe("runApoioReconciliationCycle (self-review consolidado do PR #4503)", ()
     // perdida — mesma classe do achado crítico 1: precisa continuar no
     // store de pendentes, mesmo que a reconciliação em si tenha abortado.
     assert.equal(result.remainingPending.length, 1);
-    assert.equal(result.remainingPending[0].email, "fabiana@example.com");
+    assert.equal(result.remainingPending[0].email, "fulana@example.com");
     const persistedPending = readFileSync(pendingPromisesPath(rootDir, "diaria"), "utf-8").trim();
-    assert.match(persistedPending, /fabiana@example\.com/);
+    assert.match(persistedPending, /fulana@example\.com/);
   });
 
   it("env apoia.se ausente é fail-soft (warning, nunca authError) e não lança", async () => {
@@ -265,7 +265,7 @@ describe("runApoioReconciliationCycle (self-review consolidado do PR #4503)", ()
     assert.equal(result.authError, null);
     assert.equal(result.warning, null, "erro transiente de UMA promessa não deve virar o warning genérico do ciclo inteiro");
     assert.equal(result.remainingPending.length, 1);
-    assert.equal(result.remainingPending[0].email, "fabiana@example.com");
+    assert.equal(result.remainingPending[0].email, "fulana@example.com");
     assert.ok(stderrOutput.includes("aviso"), `esperava um log de aviso — stderr: ${stderrOutput}`);
     assert.ok(
       stderrOutput.includes("f***@example.com"), // #16392: mascarado no log
@@ -275,7 +275,7 @@ describe("runApoioReconciliationCycle (self-review consolidado do PR #4503)", ()
     // Mantida no store persistido (mesmo comportamento de antes do #4503,
     // agora com o log acima).
     const persistedPending = readFileSync(pendingPromisesPath(rootDir, "diaria"), "utf-8").trim();
-    assert.match(persistedPending, /fabiana@example\.com/);
+    assert.match(persistedPending, /fulana@example\.com/);
   });
 
   it("drain pulado (Gmail indisponível) é fail-soft — reconciliação segue só com o store existente", async () => {
@@ -327,19 +327,19 @@ describe("runApoioReconciliationCycle (self-review consolidado do PR #4503)", ()
       contacts: [],
       env: TEST_APOIA_ENV,
       drainImpl,
-      pendingPromises: [pendingPromise()], // fabiana — já "lida" antes do drainImpl escrever
+      pendingPromises: [pendingPromise()], // fulana — já "lida" antes do drainImpl escrever
       checkOpts: { fetchImpl, limiter: fastLimiter, cacheDir: rootDir, now: new Date("2026-08-02T22:00:00Z") },
     });
 
     // A visão EM MEMÓRIA deste ciclo só conhece o que ele mesmo processou.
     assert.equal(result.remainingPending.length, 1);
-    assert.equal(result.remainingPending[0].email, "fabiana@example.com");
+    assert.equal(result.remainingPending[0].email, "fulana@example.com");
 
     // Mas o ARQUIVO final (merge-on-write) precisa conter as DUAS — descartar
     // a promessa do "2º writer" seria exatamente o silent-drop que a issue
     // #4506 item 1 existe pra fechar.
     const persisted = readFileSync(promisesPath, "utf-8");
-    assert.match(persisted, /fabiana@example\.com/);
+    assert.match(persisted, /fulana@example\.com/);
     assert.match(persisted, /concorrente@example\.com/);
   });
 
@@ -385,11 +385,11 @@ describe("runApoioReconciliationCycle (self-review consolidado do PR #4503)", ()
     });
 
     assert.equal(result.stale.length, 1);
-    assert.equal(result.stale[0].email, "fabiana@example.com");
+    assert.equal(result.stale[0].email, "fulana@example.com");
     // Nunca descartada — continua em remainingPending (e persistida).
     assert.equal(result.remainingPending.length, 1);
     const persisted = readFileSync(pendingPromisesPath(rootDir, "diaria"), "utf-8");
-    assert.match(persisted, /fabiana@example\.com/);
+    assert.match(persisted, /fulana@example\.com/);
   });
 
   it("#4506 item 2: promessa recente (< 90 dias) NÃO vira stale", async () => {

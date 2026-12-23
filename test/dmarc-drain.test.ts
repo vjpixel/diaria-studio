@@ -107,7 +107,7 @@ test("alarmFindingsFor (#6690): forwarding corporativo esporádico (alignedPct a
     spfRawPassPct: 99.5,
     dkimRawPassPct: 99.9,
     alignedPct: 99.7,
-    failedAlignmentSources: [{ sourceIp: "35.174.145.124", count: 8, reportedBy: ["google.com"] }],
+    failedAlignmentSources: [{ sourceIp: "198.51.100.124", count: 8, reportedBy: ["google.com"] }],
   };
   assert.deepEqual(alarmFindingsFor([summary]), []);
 });

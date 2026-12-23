@@ -82,7 +82,7 @@ export function raffleDateLabel(editionMonthSlug: string, dayOfMonth: number): s
  * função não recebe mais o pódio — o callout não depende dele.
  *
  * Efeito colateral desejado (#9242): sem apelidos de leitores na região de
- * intro, um e-mail mascarado `perli…@***` nunca mais soma `**` ímpar ao
+ * intro, um e-mail mascarado `fulan…@***` nunca mais soma `**` ímpar ao
  * markdown que `extractIntroCallout`/`stacked-intro-callouts` parseiam.
  *
  * O 1º parágrafo ("🎉 Sorteio") vira o título do callout (marcador 🎉 →
