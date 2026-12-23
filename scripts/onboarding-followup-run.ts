@@ -1014,13 +1014,22 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
   // store pra planejar: com `--send` tenta devolver o lote ao store (a leitura logo
   // abaixo já o vê, e `reconcileFollowupLots` decide o destino do broadcast); o que
   // não se resolve barra a etapa (recriar = e-mail em dobro). Ilegível lança.
-  const transport = send ? await import("./onboarding-kit-transport-run.ts") : null;
-  const pendingGuard = transport ? transport.guardPendingBroadcasts(storePath, { restore: true, target: FOLLOWUP_PENDING_BROADCAST_TARGET }) : null;
-  const ledger = transport ? transport.newProductionLotLedger() : null;
-  if (pendingGuard && pendingGuard.unresolved.length > 0) {
+  // #16175: o dry-run roda o mesmo guard com `restore: false` (não devolve lote
+  // nenhum ao store) para a prévia mostrar a etapa como barrada, sem alerta ao editor.
+  const transport = await import("./onboarding-kit-transport-run.ts");
+  const pendingGuard = transport.guardPendingBroadcasts(storePath, { restore: send, target: FOLLOWUP_PENDING_BROADCAST_TARGET });
+  const ledger = send ? transport.newProductionLotLedger() : null;
+  if (!send && pendingGuard.unresolved.length > 0) {
+    run.lots_unresolved = (run.lots_unresolved ?? 0) + pendingGuard.unresolved.length;
+    process.stderr.write(
+      `${LOG} dry-run (#16175): ${pendingGuard.unresolved.length} broadcast(s) criado(s) no Kit sem registro no store; etapas barradas: ${[...pendingGuard.blockedKinds].join(", ")}. ` +
+        `Motivos: ${pendingGuard.unresolved.map((u) => `${u.lot_id}: ${u.reason}`).join(" | ")}. Um --send tenta devolver o lote ao store antes de planejar; não apague o registro (${transport.pendingBroadcastSidecarPath(storePath, "followup")}) com base só nesta prévia.\n`,
+    );
+  }
+  if (send && pendingGuard.unresolved.length > 0) {
     process.stderr.write(
       `${LOG} ALERTA (#16168): ${pendingGuard.unresolved.length} broadcast(s) criado(s) no Kit sem registro no store; etapas barradas: ${[...pendingGuard.blockedKinds].join(", ")}. ` +
-        `Motivos: ${pendingGuard.unresolved.map((u) => `${u.lot_id}: ${u.reason}`).join(" | ")}. Grave o lote no store à mão, ou apague o registro (${transport!.pendingBroadcastSidecarPath(storePath, "followup")}) depois de conferir o broadcast no painel do Kit.\n`,
+        `Motivos: ${pendingGuard.unresolved.map((u) => `${u.lot_id}: ${u.reason}`).join(" | ")}. Grave o lote no store à mão, ou apague o registro (${transport.pendingBroadcastSidecarPath(storePath, "followup")}) depois de conferir o broadcast no painel do Kit.\n`,
     );
     // Falha da rodada enquanto o registro não se resolver, haja ou não destinatário devido hoje
     // (exit 1 e streak do alarme de continuidade): sem isto só o stderr falava.
@@ -1033,7 +1042,7 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
       priority: "P1",
       subject: `[diar.ia.br] Onboarding sequências: ${ids.length} broadcast(s) no Kit sem registro no store`,
       body:
-        `O store não aceitou a gravação de broadcast(s) já criado(s) no Kit e o registro de último recurso (${transport!.pendingBroadcastSidecarPath(storePath, "followup")}) não pôde ser devolvido ao store (#16168). ` +
+        `O store não aceitou a gravação de broadcast(s) já criado(s) no Kit e o registro de último recurso (${transport.pendingBroadcastSidecarPath(storePath, "followup")}) não pôde ser devolvido ao store (#16168). ` +
         `A etapa fica barrada: criar outro lote duplicaria o e-mail. Grave o lote no store à mão (ou apague o registro depois de conferir o broadcast no painel do Kit):\n\n` +
         pendingGuard.unresolved.map((u) => `- ${u.lot_id} (broadcast ${u.broadcast_id}): ${u.reason}`).join("\n"),
     });
@@ -1332,11 +1341,15 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
       continue;
     }
     if (!send) {
-      lotsOut.push({ kind, ...tagVariant, eligible: recipients.length, dry_run: true });
+      // #16175: a prévia marca a etapa como barrada (o --send não a criaria).
+      const barred = pendingGuard.blockedKinds.has(kind)
+        ? { skipped: "pending-broadcasts — há broadcast desta etapa criado no Kit sem registro no store; um --send tenta devolvê-lo ao store antes de planejar (#16175)" }
+        : {};
+      lotsOut.push({ kind, ...tagVariant, eligible: recipients.length, dry_run: true, ...barred });
       continue;
     }
     // #16168: etapa com broadcast criado no Kit e sem registro no store: nunca recriar.
-    if (pendingGuard?.blockedKinds.has(kind)) {
+    if (pendingGuard.blockedKinds.has(kind)) {
       run.lots_failed++;
       bump(kind, "falhou", recipients.length);
       lotsOut.push({ kind, ...tagVariant, eligible: recipients.length, failed: true, skipped: "pending-broadcasts — há broadcast desta etapa criado no Kit sem registro no store; resolva o registro antes de recriar (#16168)" });

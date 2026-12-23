@@ -23,9 +23,13 @@
  * reais, mesmo padrão de `parseSubscribeBody` (`workers/poll/src/subscribe.ts`).
  */
 
-/** Só uma letra de "a" a "e" (maiúscula ou minúscula) — mesma variante que `script.js` já deriva de
- * `document.body.dataset.variante`. */
-const VARIANT_RE = /^[a-e]$/i; // #9335: versão C recebe 100% do tráfego desde 01/10/2026; D (conteúdo com identidade) desde 04/10/2026; E (estrutura de 8 blocos) desde 13/10/2026
+/**
+ * Variantes publicadas em `workers/site/public/evento/agente-ia/` (o
+ * `data-variante` que o `script.js` manda). Lista explícita porque o Worker não
+ * lê o disco; `test/click-beacon-8982.test.ts` compara com as pastas
+ * publicadas, então página nova sem entrada aqui reprova o CI (#9335, #16395).
+ */
+export const AGENTE_IA_VARIANTS: readonly string[] = ["a", "b", "c", "d", "e", "f"];
 
 /** Mesmo teto de defesa em profundidade que `SUBSCRIBE_CLIENT_ORIGIN_MAX`
  * aplica a outros campos crus do cliente (workers/poll/src/subscribe.ts). */
@@ -95,7 +99,7 @@ export type ClickBeaconValidation =
  * Meta não casa os dois lados e o clique volta a contar 2x. Pure.
  */
 export function validateClickBeacon(p: ParsedClickBeacon): ClickBeaconValidation {
-  if (!VARIANT_RE.test(p.variant)) return { ok: false, error: "invalid_variant" };
+  if (!AGENTE_IA_VARIANTS.includes(p.variant.toLowerCase())) return { ok: false, error: "invalid_variant" };
   if (!p.eventId) return { ok: false, error: "missing_event_id" };
   return {
     ok: true,

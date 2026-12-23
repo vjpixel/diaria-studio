@@ -48,7 +48,7 @@ import { resolveImageGenerator } from "./lib/image-backends.ts"; // #16125
 import { loadProjectEnv } from "./lib/env-loader.ts";
 loadProjectEnv();
 
-import { readFileSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, existsSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { draftToEmail, eiaEditionFromYymm, parseEiaLegend, captionForGenerator } from "./lib/mensal/monthly-render.ts"; // #2018-fix: captionForGenerator centralizado
@@ -64,7 +64,8 @@ import {
   strictImageProblems,
   type PreviousHtmlBoxes,
 } from "./lib/mensal/monthly-preview-strict.ts"; // #16161
-import { extractProdutoBoxText } from "./lib/mensal/monthly-produto-box.ts"; // #16169
+import { extractProdutoBoxText, PRODUTO_BOX_RENDERED } from "./lib/mensal/monthly-produto-box.ts"; // #16169, #16174
+import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { fetchMonthlyEiaPrevResultLine } from "./lib/mensal/monthly-eia-prev-result.ts"; // #2948
 import {
   parseMonthlyCycleArg,
@@ -369,6 +370,22 @@ export async function runMonthlyPreview(o: RunMonthlyPreviewOptions): Promise<Ru
   // Quem publica pro editor é o top-level Claude Code via `Artifact` direto
   // sobre este arquivo (ver SKILL.md §3c/§4b) — este script só grava em disco.
   const { htmlPath, publicImagesPath } = writePreviewOutputs(internalDir, html, publicImages, dryRun);
+  if (!dryRun) {
+    // #16174: o box que este HTML leva, para a próxima troca automática descontar.
+    const renderedPath = resolve(internalDir, PRODUTO_BOX_RENDERED);
+    try {
+      writeFileAtomic(renderedPath, JSON.stringify({ body: extractProdutoBoxText(draft) }) + "\n");
+    } catch (e) {
+      // Registro de um render anterior descreveria outro HTML: sem ele a troca deduz pelo draft.
+      let stale = "";
+      try {
+        rmSync(renderedPath, { force: true });
+      } catch {
+        stale = `; o anterior não saiu, apagar _internal/${PRODUTO_BOX_RENDERED} à mão`;
+      }
+      warn(`registro do box renderizado não foi gravado (${(e as Error).message})${stale}`);
+    }
+  }
   return { ...base, ok: true, problems: [], htmlPath, publicImagesPath };
 }
 

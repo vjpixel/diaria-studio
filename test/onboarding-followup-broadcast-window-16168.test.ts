@@ -242,13 +242,48 @@ describe("#16168 — o broadcast criado nas sequências de apoio/formulário nã
     assert.equal(k.created(), 0);
   });
 
-  it("dry-run não toca no registro nem cria nada", async () => {
+  it("dry-run com registro ilegível aborta como o --send, sem tocar no registro (#16175)", async () => {
     const storePath = tempStore();
-    writeFileSync(pendingBroadcastSidecarPath(storePath, "followup"), "{ não é json");
+    const sidecar = pendingBroadcastSidecarPath(storePath, "followup");
+    writeFileSync(sidecar, "{ não é json");
     const k = fakeKit();
-    const r = await runFollowupRound({ storePath, send: false, cfg, snippets, nowMs: day(0) }, roundDeps(k));
+    await assert.rejects(() => runFollowupRound({ storePath, send: false, cfg, snippets, nowMs: day(0) }, roundDeps(k)), /ilegível/);
     assert.equal(k.created(), 0);
-    assert.ok(r.run);
+    assert.equal(readFileSync(sidecar, "utf8"), "{ não é json");
+  });
+
+  it("#16175: dry-run mostra a etapa como barrada quando há broadcast sem registro, sem restaurar nem alertar", async () => {
+    const storePath = tempStore();
+    let snapshot = "";
+    const k = fakeKit(() => {
+      snapshot = readFileSync(storePath, "utf8");
+      writeFileSync(storePath, "{ store recusando gravação");
+    });
+    const d = roundDeps(k);
+    const sent: unknown[] = [];
+    mock.timers.enable({ apis: ["Date"], now: day(0) });
+    try {
+      await assert.rejects(() => runFollowupRound({ storePath, send: true, cfg, snippets, nowMs: day(0) }, d), /CORROMPIDO/);
+      writeFileSync(storePath, snapshot);
+      mock.timers.setTime(day(1));
+      d.notify = (async (f: unknown) => void sent.push(f)) as unknown as FollowupRoundDeps["notify"];
+      const sidecar = pendingBroadcastSidecarPath(storePath, "followup");
+      const before = { store: readFileSync(storePath, "utf8"), sidecar: readFileSync(sidecar, "utf8") };
+      const r = await runFollowupRound({ storePath, send: false, cfg, snippets, nowMs: day(1) }, d);
+
+      const lots = r.lots as Array<{ kind?: string; dry_run?: boolean; skipped?: string }>;
+      const step = lots.find((l) => l.kind === "apoio90" && l.dry_run);
+      assert.ok(step, JSON.stringify(lots));
+      assert.match(step.skipped ?? "", /pending-broadcasts/);
+      assert.equal(r.run.lots_unresolved, 1);
+      assert.equal(r.run.lots_failed, 0, "nada foi tentado");
+      assert.equal(k.created(), 1, "só o do dia D");
+      assert.equal(sent.length, 0, "prévia não alerta o editor");
+      assert.equal(readFileSync(storePath, "utf8"), before.store, "store intocado");
+      assert.equal(readFileSync(sidecar, "utf8"), before.sidecar, "registro intocado");
+    } finally {
+      mock.timers.reset();
+    }
   });
 
   it("os dois registros não se misturam: o da escada ignora o das sequências e vice-versa", () => {
