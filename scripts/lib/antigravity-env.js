@@ -4,8 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 /**
- * O `agy` roda com `--dangerously-skip-permissions` e o prompt leva texto de
- * terceiros (descrição da Wikimedia). Por isso o ambiente é uma lista do que
+ * O prompt do `agy` leva texto de terceiros (descrição da Wikimedia). Por isso o ambiente é uma lista do que
  * PASSA, não do que sai: nenhuma chave do `.env` (Kit, Brevo, Cloudflare...)
  * nem roteamento de API paga chega ao subprocesso, inclusive as futuras.
  */
@@ -54,7 +53,8 @@ export function createIsolatedHome(env, { symlink = fs.symlinkSync } = {}) {
   function cleanup() {
     for (const s of signals) process.removeListener(s, onSignal);
     process.removeListener('exit', cleanup);
-    fs.rmSync(home, { recursive: true, force: true });
+    // No Windows um processo recém-morto ainda segura a pasta por um instante.
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
   for (const s of signals) process.once(s, onSignal);
   process.once('exit', cleanup);
