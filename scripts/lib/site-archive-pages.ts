@@ -23,6 +23,7 @@
  */
 
 import { escHtml } from "./html-escape.ts";
+import { stripPerguntaFrequencia } from "./pergunta-frequencia.ts"; // #16510
 import { loadPublishDateOverrides } from "./beehiiv-publish-date.ts";
 import type { UnifiedCachedPost } from "./shared/edition-cache-reader.ts";
 import { editionCtaBlock } from "./edition-page-cta.ts";
@@ -604,7 +605,8 @@ export function buildArchivePageHtml(post: ArchivePost, opts: BuildArchivePageHt
     articlePublishedTime,
   });
 
-  let html = rawHtml;
+  // #16510: o conteúdo pode vir do Kit; a pergunta de frequência é só do e-mail.
+  let html = stripPerguntaFrequencia(rawHtml);
 
   // Tier 1 do #7116 — dedup dos <style> byte-idênticos repetidos dentro da
   // MESMA página, ANTES de qualquer outra transformação. Ordem não importa

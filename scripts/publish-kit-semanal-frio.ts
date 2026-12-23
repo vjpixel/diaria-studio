@@ -98,6 +98,7 @@ import { isMondayEdition } from "./lib/brevo-diaria-semanal.ts";
 import { tryResolveEditionDirArg } from "./lib/resolve-edition-dir-arg.ts";
 import { readPublishedState, type KitNewsletterPublished } from "./publish-newsletter-kit.ts";
 import { raiseKitFrioAlarm, readSemanalFrioPause } from "./sync-kit-frio.ts";
+import { stripPerguntaFrequencia, FREQUENCIA_BASE_URL } from "./lib/pergunta-frequencia.ts"; // #16510
 import {
   KIT_FRIO_TAG_NAME,
   KIT_SEMANAL_FRIO_PUBLISHED_FILENAME,
@@ -178,7 +179,15 @@ interface SemanalSourceFields {
 
 function sourceFields(source: KitBroadcastDetail, fallbackPreview: string | null | undefined): SemanalSourceFields | null {
   if (!source.content) return null;
-  return { subject: source.subject, preview_text: source.preview_text ?? fallbackPreview ?? null, content: source.content };
+  // #16510: a pergunta de frequência não vai na semanal de frio — clicar em
+  // qualquer link devolve a pessoa ao envio diário (`kit-frio.ts`). Tirada
+  // aqui, o ponto único de cópia: criação e re-sincronização (e o
+  // `source_content_hash`) veem o mesmo conteúdo.
+  const content = stripPerguntaFrequencia(source.content);
+  if (content.includes(`${FREQUENCIA_BASE_URL}/`)) {
+    throw new Error(`broadcast principal ${source.id}: links da pergunta de frequência fora dos marcadores — semanal de frio não montada (#16510).`);
+  }
+  return { subject: source.subject, preview_text: source.preview_text ?? fallbackPreview ?? null, content };
 }
 
 /** Pura (#11429) — hash do que a semanal copiou do principal; muda quando a Etapa 5 corrige o principal. */

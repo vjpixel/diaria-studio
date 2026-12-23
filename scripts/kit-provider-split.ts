@@ -317,13 +317,19 @@ export function buildUrlClickFilterBody(broadcastId: number, url: string, after?
  * {@link fetchAudience} — só o corpo da requisição muda
  * ({@link buildUrlClickFilterBody} em vez de {@link buildAudienceFilterBody}).
  */
-export function fetchUrlClicks(broadcastId: number, url: string): Promise<DrainResult> {
+export function fetchUrlClicks(
+  broadcastId: number,
+  url: string,
+  opts: { beforeRequest?: () => Promise<void> } = {},
+): Promise<DrainResult> {
   return drainPages(
-    (after) =>
-      kitFetch<KitEngagedPage>("/subscribers/filter", {
+    async (after) => {
+      if (opts.beforeRequest) await opts.beforeRequest();
+      return kitFetch<KitEngagedPage>("/subscribers/filter", {
         method: "POST",
         body: buildUrlClickFilterBody(broadcastId, url, after),
-      }),
+      });
+    },
     `cliques em ${url}`,
   );
 }
