@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Tue, 22 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Wed, 23 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Teste: chatbot elogia segredo de falsa adolescente</title>
+      <link>https://diar.ia.br/p/teste-chatbot-elogia-segredo-de-falsa-adolescente</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/teste-chatbot-elogia-segredo-de-falsa-adolescente</guid>
+      <pubDate>Wed, 23 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Seu vídeo pode entregar o PIN do celular? | OpenAI e Anthropic negociam modelos inéditos</description>
+    </item>
     <item>
       <title>Agentes da OpenAI largam tarefa por poesia e &quot;casamento&quot;</title>
       <link>https://diar.ia.br/p/agentes-da-openai-largam-tarefa-por-poesia-e-casamento</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/claude-ganha-regra-contra-quem-o-maltrata</guid>
       <pubDate>Fri, 09 Oct 2026 09:00:00 GMT</pubDate>
       <description>Nvidia e Microsoft querem agentes no seu Windows | Anthropic põe o Claude para defender a rede elétrica</description>
-    </item>
-    <item>
-      <title>Haiku 5.5 supera o Sonnet 5 e custa até 95% menos</title>
-      <link>https://diar.ia.br/p/haiku-5-5-supera-o-sonnet-5-e-custa-ate-95-menos</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/haiku-5-5-supera-o-sonnet-5-e-custa-ate-95-menos</guid>
-      <pubDate>Thu, 08 Oct 2026 09:00:00 GMT</pubDate>
-      <description>Nano Banana 2.1 bate o Pro, mas tropeça no texto | Seu ChatGPT agora responde com telas interativas</description>
     </item>
   </channel>
 </rss>
