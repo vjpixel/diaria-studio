@@ -123,18 +123,22 @@ async function wrap(text: string, size: number, weight: number): Promise<string[
 }
 
 /** Fundo do slide com o texto. Texto que não cabe é REESCRITO, nunca encolhido: lança. */
-export async function renderTextBase(scene: Pick<NarrativeScene, "titulo" | "texto">, n: number): Promise<Buffer> {
-  const size = n === 1 ? 80 : 74;
-  let y = 86;
+export async function renderTextBase(scene: Pick<NarrativeScene, "titulo" | "texto">, n: number, total?: number): Promise<Buffer> {
+  // Capa: só o título, grande, sob um traço da marca. Cards: título menor, texto maior e a numeração.
+  const cover = n === 1;
+  const size = cover ? 82 : 56;
+  let y = cover ? 128 : 96;
   let svg = `<text x="${PAD}" y="68" font-family="Geist, 'Segoe UI', sans-serif" font-size="28" font-weight="600" fill="${COLORS.paper}">diar.ia.br</text>`;
+  if (cover) svg += `<rect x="${PAD}" y="96" width="120" height="10" fill="${COLORS.brand}"/>`;
+  else if (total) svg += `<text x="${W - PAD}" y="68" text-anchor="end" font-family="Geist, 'Segoe UI', sans-serif" font-size="28" font-weight="600" fill="${COLORS.paper}">${n}/${total}</text>`;
   for (const l of await wrap(scene.titulo, size, 700)) {
     y += size * 1.15;
     svg += `<text x="${PAD}" y="${y}" font-family="Georgia" font-size="${size}" font-weight="700" fill="${COLORS.paper}">${esc(l)}</text>`;
   }
-  y += 20;
-  for (const l of await wrap(scene.texto, 44, 400)) {
-    y += 44 * 1.32;
-    svg += `<text x="${PAD}" y="${y}" font-family="Georgia" font-size="44" fill="${COLORS.paper}">${esc(l)}</text>`;
+  y += 22;
+  for (const l of cover ? [] : await wrap(scene.texto, 48, 400)) {
+    y += 48 * 1.32;
+    svg += `<text x="${PAD}" y="${y}" font-family="Georgia" font-size="48" fill="${COLORS.paper}">${esc(l)}</text>`;
   }
   if (y > TEXT_BOTTOM) throw new Error(`slide ${n}: o texto passa ${Math.round(y - TEXT_BOTTOM)} px da faixa; reescrever mais curto`);
   return sharp({ create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
@@ -404,7 +408,7 @@ async function main(): Promise<number> {
     const failures = await runPool(scenes, 2, async (n) => {
       dropSlide(n);
       const base = join(wip, `base-${n}.png`);
-      writeFileSync(base, await renderTextBase(spec.cenas[n - 1], n));
+      writeFileSync(base, await renderTextBase(spec.cenas[n - 1], n, spec.cenas.length + 1));
       const hash = slideInputsHash(dir, spec.cenas[n - 1], n, spec.formato);
       if (still) {
         await composeStill(at(`roteiro-${n}.jpg`), base, at(`slide-${n}.jpg`));

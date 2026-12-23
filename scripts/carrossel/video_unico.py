@@ -14,21 +14,24 @@ import os
 import subprocess
 import sys
 import tempfile
-import wave
 
 import cv2
 import numpy as np
 
 W, H, FPS = 1080, 1350, 24
-CENA, FECHO = 5.0, 5.2  # segundos por cena e do convite
+CAPA, CARD, FECHO = 4.5, 7.5, 4.7  # segundos da capa, de cada card e do convite: 39,2 s com 5 cenas (o Reels pela API recusa acima de ~40)
 TROCA, ACAO = 1.25, 0.55  # duração das pinceladas; quando a ação da cena começa
-BATE0, BATE = 0.80, 0.90  # começo e duração da batida, já sobre a tinta nova
-TEXTO = BATE0 + BATE + 0.45  # fim da troca do texto
-CONV0, CONV = 1.10, 1.30  # começo e duração da batida do convite
+BATE0, BATE = 0.60, 0.60  # começo e duração da batida, já sobre a tinta nova
+TEXTO = BATE0 + BATE + 0.10  # fim da troca do texto
+CONV0, CONV = 1.05, 0.80  # começo e duração da batida do convite
 MARCA = 84  # linhas de cima com o nome da marca: não se movem
 QUADROS = 108  # quadros de cada slide (ACAO + FINAL de pintura.py)
 TAMANHOS = ((380, 96), (190, 50), (150, 46), (820, 150))
 PARTES = 3
+
+
+def dura(k):
+    return CARD if k else CAPA
 
 
 def f32(x):
@@ -51,12 +54,12 @@ def sobrepor(x, texto, alfa=None):
 
 
 def pose(pinturas, t):
-    """Pintura t segundos depois de a ação começar: 8 por segundo, depois a tinta segue viva a 4."""
+    """Pintura t segundos depois de a ação começar: 8 por segundo, depois a última fica parada."""
     if t < 0:
         return pinturas[0]
     if t < 2:
         return pinturas[int(t * 8)]
-    return pinturas[(14, 13, 15)[int((t - 2) * 4) % 3]]
+    return pinturas[15]
 
 
 # --- pinceladas ---
@@ -225,8 +228,8 @@ class Batida:
     def __init__(self, rng, pagina, papel, **faixa):
         self.pagina, self.papel = f32(pagina), papel
         self.caixas = letras(pagina, papel, **faixa)
-        self.dy = np.rint(rng.normal(0, 1.5, len(self.caixas))).astype(int)
-        self.falha = rng.uniform(0, 0.16, len(self.caixas))
+        self.dy = np.zeros(len(self.caixas), int)
+        self.falha = np.zeros(len(self.caixas))
 
     def compor(self, x, t, assenta):
         """`t`: fração batida. `assenta`: 0 a 1, passa para a página limpa."""
@@ -235,8 +238,6 @@ class Batida:
             if i > m:
                 break
             dy, f = (0, 0) if assenta > 0 else (self.dy[i], self.falha[i])
-            if m - i < 4:
-                f = -0.25  # letra recém-batida sai mais forte
             letra = np.clip(self.papel + (self.pagina[a:b, c:d] - self.papel) * (1 - f), 0, 255)
             alvo = x[a + dy : b + dy, c:d]
             alvo[:] = np.minimum(alvo, letra)
@@ -250,8 +251,8 @@ class BatidaSobre:
         self.texto = texto
         papel = np.float32([255, 255, 255])
         self.caixas = letras(np.repeat(255 * (1 - texto[0]), 3, 2), papel)
-        self.dy = np.rint(rng.normal(0, 1.5, len(self.caixas))).astype(int)
-        self.falha = rng.uniform(0, 0.16, len(self.caixas))
+        self.dy = np.zeros(len(self.caixas), int)
+        self.falha = np.zeros(len(self.caixas))
 
     def compor(self, x, t, assenta):
         cheia = self.texto[0]
@@ -331,22 +332,22 @@ def quadros(pasta, cenas, ini, fim):
                 if t > CONV0 + CONV + 0.45:
                     yield convite
                 else:
-                    velha = sobrepor(pose(antes[1], CENA + t - inicio(k - 1)), antes[0])
+                    velha = sobrepor(pose(antes[1], dura(k - 1) + t - inicio(k - 1)), antes[0])
                     yield np.clip(fecho.compor(velha, t), 0, 255).astype(np.uint8)
             return
         texto, pinturas = ler(k)
         if k:
             batida = BatidaSobre(rng, texto)
             repintura = Repintura(rng, pinceis, k, pinturas[0])
-        for n in range(round(CENA * FPS)):
+        for n in range(round(dura(k) * FPS)):
             t = n / FPS
             arte = pose(pinturas, t - inicio(k))
             if k and t < TROCA:
                 if n % 2 == 0:
                     repintura.avanca(t)
-                arte = repintura.compor(sobrepor(pose(antes[1], CENA + t - inicio(k - 1)), antes[0]), arte)
+                arte = repintura.compor(sobrepor(pose(antes[1], dura(k - 1) + t - inicio(k - 1)), antes[0]), arte)
             if k and t < TEXTO:
-                x = batida.compor(arte, max(-1, (t - BATE0) / BATE), np.clip((t - TEXTO + 0.30) / 0.25, 0, 1))
+                x = batida.compor(arte, max(-1, (t - BATE0) / BATE), np.clip((t - TEXTO + 0.08) / 0.08, 0, 1))
             else:
                 x = sobrepor(arte, texto)
             yield np.clip(x, 0, 255).astype(np.uint8)
@@ -369,34 +370,6 @@ def parte(pasta, cenas, ini, fim, saida):
         raise SystemExit(f"ffmpeg falhou ({p.returncode})")
 
 
-def som(cenas, saida):
-    """Pincel, cliques do papel e teclas; sem música."""
-    sr, rng = 44100, np.random.default_rng(16273)
-    pista = np.zeros(int((cenas * CENA + FECHO) * sr), np.float32)
-
-    def sopro(ini, dur, freq, vol):
-        m = int(dur * sr)
-        z = np.fft.rfft(rng.normal(0, 1, m))
-        fq = np.maximum(np.fft.rfftfreq(m, 1 / sr), 1)
-        z = np.fft.irfft(z * np.exp(-(np.log(fq / freq) ** 2) / 0.5), m)
-        z = z / np.abs(z).max() * np.sin(np.pi * np.linspace(0, 1, m) ** 0.6) ** 2 * vol
-        i = int(ini * sr)
-        pista[i : i + m] += f32(z)[: max(0, len(pista) - i)]
-
-    for k in range(1, cenas + 1):
-        t = k * CENA
-        for j in range(9):
-            sopro(t + j * 0.1 + rng.uniform(0, 0.02), rng.uniform(0.13, 0.24), rng.uniform(1300, 2800), rng.uniform(0.10, 0.22))
-        ini, dur = (BATE0, BATE) if k < cenas else (CONV0, CONV)
-        for j in range(26):
-            sopro(t + ini + j * dur / 26 + rng.uniform(0, 0.012), 0.028, rng.uniform(1500, 2300), rng.uniform(0.16, 0.30))
-    with wave.open(saida, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(sr)
-        w.writeframes((np.clip(pista, -1, 1) * 32000).astype("<i2").tobytes())
-
-
 def espera(p, prazo=600):
     """Código de saída; parte travada é encerrada e conta como falha."""
     try:
@@ -417,16 +390,15 @@ def juntar(pasta, cenas, saida):
         # Espera todas antes de olhar o resultado: sair no meio apagaria a pasta das outras.
         if any([espera(p) for p in ps]):
             raise SystemExit("uma das partes do vídeo falhou")
-        som(cenas, at("som.wav"))
         with open(at("lista.txt"), "w") as f:
             f.writelines(f"file '{a}.mp4'\n" for a in cortes[:-1])
-        cmd = ["ffmpeg", "-v", "error", "-y", "-f", "concat", "-i", "lista.txt", "-i", "som.wav", "-map", "0:v", "-map", "1:a"]
-        cmd += ["-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", os.path.abspath(saida)]
+        cmd = ["ffmpeg", "-v", "error", "-y", "-f", "concat", "-i", "lista.txt", "-map", "0:v"]
+        cmd += ["-c:v", "copy", "-an", "-movflags", "+faststart", os.path.abspath(saida)]
         if subprocess.run(cmd, cwd=tmp, timeout=120).returncode:
             raise SystemExit("ffmpeg falhou ao juntar as partes")
     # O concat sai com código 0 mesmo quando uma parte não abre: conta os quadros.
     c = cv2.VideoCapture(saida)
-    n, esperado = int(c.get(cv2.CAP_PROP_FRAME_COUNT)), round(cenas * CENA * FPS) + round(FECHO * FPS)
+    n, esperado = int(c.get(cv2.CAP_PROP_FRAME_COUNT)), sum(round(dura(k) * FPS) for k in range(cenas)) + round(FECHO * FPS)
     c.release()
     if n != esperado:
         raise SystemExit(f"{saida}: {n} quadros, esperado {esperado}")

@@ -1,8 +1,7 @@
 """pintura.py: recorta as folhas do carrossel narrativo e monta o slide animado (#16273).
 
 Chamado por `scripts/carrossel-narrativo.ts`. Cada cena tem 16 pinturas a óleo
-que só avançam, sem quadro interpolado: 2 s de ação e 2,5 s de final, em que as
-três últimas pinturas se alternam para a tinta continuar viva.
+que só avançam, sem quadro interpolado: 2 s de ação e 2,5 s com a última parada.
 
 Uso:
     python -P scripts/carrossel/pintura.py guias ROTEIRO.jpg PREFIXO
@@ -22,7 +21,7 @@ ARTE = (W, H)
 AW, AH = 648, 810  # tamanho em que as pinturas são alinhadas
 JX, JY, JW, JH = 5.4, 6.75, 637.2, 796.5  # janela de 1,35 dentro do alinhamento
 ACAO = [(i, 3) for i in range(16)]  # 8 pinturas por segundo
-FINAL = [(i, 6) for i in (14, 13, 15, 14, 13, 15, 14, 13, 15, 14)]  # 4 por segundo
+FINAL = [(15, 60)]  # a última pintura fica parada
 
 
 def ler(f):
@@ -221,6 +220,19 @@ def igualar_cor(pinturas, refs):
     return out
 
 
+def acalmar(out, ref):
+    """Só o que se move troca de pintura; o resto fica na última. Repintar o quadro inteiro 8 vezes por segundo fazia a tela tremer."""
+    cz = [cv2.GaussianBlur(cv2.cvtColor(x, cv2.COLOR_BGR2GRAY), (0, 0), 4).astype(np.float32) for x in ref]
+    k = lambda n: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (n, n))
+    res = []
+    for x, c in zip(out[::-1], cz[::-1]):
+        m = (np.abs(c - cz[15]) > 9).astype(np.uint8)
+        m = cv2.dilate(cv2.morphologyEx(m, cv2.MORPH_OPEN, k(15)), k(91)).astype(np.float32)
+        m = cv2.GaussianBlur(m, (0, 0), 12)[..., None]
+        res.append(np.clip(out[15] * (1 - m) + x * m, 0, 255).astype(np.uint8))
+    return res[::-1]
+
+
 def guias(roteiro, prefixo):
     r = poses(roteiro)
     for k in range(4):
@@ -236,7 +248,7 @@ def montar(roteiro, prefixo, base, saida, final, prova):
         if not ok:
             print(f"[aviso] pintura {i + 1} não bate com a pose do roteiro: conferir a prova")
         out.append(encaixar(p, m, r))
-    out = igualar_cor(out, ref)
+    out = acalmar(igualar_cor(out, ref), ref)
     texto = ler_texto(base)
     out = [sombra(x) for x in out]
 
