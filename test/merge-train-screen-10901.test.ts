@@ -141,7 +141,8 @@ describe("#10901 — run-merge-train ponta a ponta (gh falso)", { skip: process.
 
   it("--open com só um PR de base main → filtrado, exit 0, nada a fazer", () => {
     const r = runCli([...base, "--open"], {
-      FAKE_LIST: JSON.stringify([{ number: 31 }]),
+      // #16481: `gh pr list --json number,isCrossRepository,author` no gh 2.46, PR do dono.
+      FAKE_LIST: JSON.stringify([{ number: 31, isCrossRepository: false, author: { login: "vjpixel", is_bot: false } }]),
       // `--open` só lista PR com Gate 1 verde: o mesmo `gh pr view` serve as
       // duas leituras (statusCheckRollup e a triagem só-studio).
       FAKE_VIEW_31: JSON.stringify({
