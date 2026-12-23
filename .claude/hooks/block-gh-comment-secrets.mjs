@@ -20,8 +20,10 @@
 // `evaluateBodyFileName` abaixo); essa checagem roda depois e à parte da de
 // segredos.
 //
-// Fail-open em qualquer falha de parse/leitura, mesma filosofia dos hooks
-// irmãos, com o erro no stderr.
+// #16378: compara também com os valores reais do `.env`, e NEGA quando o
+// arquivo de corpo não pode ser lido (`requiredBodyFiles`) ou quando a checagem
+// quebra num comando que publica. Só o parse do payload segue fail-open, com o
+// erro no stderr.
 //
 // Duas brechas conhecidas e deliberadamente fora de escopo deste hook —
 // resolvidas por `hermes/scripts/gh-wrapper.mjs` (#8884), que compartilha os
@@ -35,6 +37,8 @@ import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import { SECRET_PATTERNS, findSecrets, redactSecrets } from "./lib/secret-patterns.mjs";
+import { loadEnvSecrets } from "./lib/env-secrets.mjs";
+import { normalizeMsysPath } from "./lib/msys-path.mjs";
 
 export { SECRET_PATTERNS, findSecrets, redactSecrets };
 
@@ -96,10 +100,10 @@ export function ghBodyFileValues(command) {
     // `nice`, `sudo`) e desce no `xargs`.
     const w = shellLib.resolveCommandWords(cmd.words);
     let i = 0;
-    if (w[i] !== "gh" && !/[\\/]gh(?:\.exe)?$/.test(w[i] ?? "")) continue;
+    if (!isGhWord(w[i])) continue;
     i++;
     while (i < w.length && w[i].startsWith("-")) i += GH_VALUE_FLAGS.has(w[i]) ? 2 : 1;
-    if (!["issue", "pr"].includes(w[i]) || !["create", "comment", "edit"].includes(w[i + 1])) continue;
+    if (!["issue", "pr"].includes(w[i]) || !["create", "new", "comment", "edit"].includes(w[i + 1])) continue;
     const args = w.slice(i + 2);
     for (let k = 0; k < args.length; k++) {
       const a = args[k];
@@ -162,14 +166,32 @@ export function evaluateBodyFileName(command, cwd, { statMtimeMs = (p) => statSy
   return {};
 }
 
+/** A palavra é o próprio `gh` (nome, caminho ou `gh.exe`)? */
+function isGhWord(word) {
+  return /(?:^|[\\/])gh(?:\.exe)?$/i.test(word ?? "");
+}
+
+/** `gh.exe` vira `gh` e as flags globais antes do subcomando somem, para os regex casarem. */
+function normalizeGh(command) {
+  let out = command.replace(/(?<![\w.-])gh(?:\.exe)?["']?(?=\s)/gi, "gh");
+  const GLOBAL_FLAGS =
+    /(\bgh(?:\s+(?:pr|issue|release|gist|api))?)(?:\s+(?:-R|--repo|--hostname)(?:=|\s*)(?:"[^"]*"|'[^']*'|[^\s"';&|]+))+/g;
+  for (let prev = null; prev !== out; ) {
+    prev = out;
+    out = out.replace(GLOBAL_FLAGS, "$1");
+  }
+  return out;
+}
+
 /** O comando publica texto no GitHub via `gh`? */
-export function isGhPublishCommand(command) {
-  if (typeof command !== "string") return false;
+export function isGhPublishCommand(raw) {
+  if (typeof raw !== "string") return false;
+  const command = normalizeGh(raw);
   return (
-    /\bgh\s+(?:pr|issue)\s+(?:comment|create|edit|review|close)\b/.test(command) ||
+    /\bgh\s+(?:pr|issue)\s+(?:comment|create|new|edit|review|close)\b/.test(command) ||
     // #16227: o corpo do squash (`--body-file`) vira mensagem de commit pública.
     /\bgh\s+pr\s+merge\b/.test(command) ||
-    /\bgh\s+release\s+(?:create|edit)\b/.test(command) ||
+    /\bgh\s+release\s+(?:create|edit|upload)\b/.test(command) ||
     /\bgh\s+gist\s+create\b/.test(command) ||
     // `gh api` só publica quando manda corpo (campo/arquivo) ou método de escrita.
     (/\bgh\s+api\b[\s\S]*(?:\/(?:comments|issues|pulls|reviews)\b|\bgraphql\b)/.test(command) &&
@@ -218,25 +240,259 @@ export function bodyFileArgs(command) {
   return out;
 }
 
-/** Decide: string de motivo quando bloqueia, `null` quando deixa passar. */
-export function evaluate(command, cwd, readFile = (p) => readFileSync(p, "utf8")) {
-  if (!isGhPublishCommand(command)) return null;
-  const found = new Set(findSecrets(command));
-  for (const f of bodyFileArgs(command)) {
-    try {
-      const p = isAbsolute(f) ? f : resolvePath(cwd || process.cwd(), f);
-      for (const n of findSecrets(readFile(p))) found.add(n);
-    } catch {
-      // arquivo ilegível: fail-open
+const BODY_FLAGS = ["--body-file", "-F"];
+
+/** Valores das flags `names` em `args` (formas `-F x`, `-Fx`, `-F=x`, `--body-file=x`). */
+function flagValues(args, names) {
+  const out = [];
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k];
+    if (a === "--") break;
+    for (const n of names) {
+      if (a === n) out.push(args[++k] ?? "");
+      else if (a.startsWith(`${n}=`)) out.push(a.slice(n.length + 1));
+      else if (!n.startsWith("--") && a.startsWith(n) && a.length > n.length) out.push(a.slice(n.length));
+      else continue;
+      break;
     }
   }
-  if (found.size === 0) return null;
-  return (
-    `Bloqueado (#8827): o texto que este comando publicaria no GitHub contém ` +
-    `o que parece um segredo (${[...found].join(", ")}). O repositório é público ` +
-    `e o provedor revoga a chave ao detectá-la. Remova o valor do corpo ` +
-    `(cite só o nome da variável, ex. OPENROUTER_API_KEY) e rode de novo.`
-  );
+  return out;
+}
+
+/**
+ * Comandos simples de `src`, só com o que o shell expande: saem o conteúdo de
+ * aspas simples, o corpo de heredoc com delimitador entre aspas e comentários.
+ * `$(...)` fica dentro do comando que o contém.
+ */
+function shellSegments(src) {
+  const segs = [];
+  const open = []; // `(` e `$(` abertos; guarda se estava entre aspas duplas
+  const heredocs = [];
+  let cur = "";
+  let dq = false;
+  const end = () => {
+    if (cur.trim()) segs.push(cur);
+    cur = "";
+  };
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === "\\") {
+      cur += ch + (src[++i] ?? "");
+    } else if (ch === "'" && !dq) {
+      const j = src.indexOf("'", i + 1);
+      const stop = j === -1 ? src.length : j;
+      // `bash -c '...'` e `eval '...'` executam o texto
+      if (/(?:\b(?:ba|z)?sh\s+(?:-\w+\s+)*-\w*c|\beval)\s+$/.test(cur)) segs.push(...shellSegments(src.slice(i + 1, stop)));
+      cur += "''";
+      i = stop;
+    } else if (ch === '"') {
+      dq = !dq;
+      cur += ch;
+    } else if (ch === "$" && src[i + 1] === "(") {
+      open.push(dq);
+      dq = false;
+      cur += "$(";
+      i++;
+    } else if (ch === "\n") {
+      while (heredocs.length) {
+        const { delim, quoted } = heredocs.shift();
+        while (i + 1 < src.length) {
+          let e = src.indexOf("\n", i + 1);
+          if (e === -1) e = src.length;
+          const line = src.slice(i + 1, e).replace(/\r$/, "");
+          i = e;
+          if (line.replace(/^\t+/, "") === delim) break;
+          if (!quoted) cur += `\n${line}`;
+        }
+      }
+      if (open.length === 0 && !dq) end();
+      else cur += ch;
+    } else if (dq) {
+      cur += ch;
+    } else if (ch === "(") {
+      open.push(false);
+      cur += ch;
+    } else if (ch === ")") {
+      if (open.length) dq = open.pop();
+      cur += ch;
+    } else if (ch === "<" && src[i + 1] === "<" && src[i + 2] !== "<") {
+      const m = src.slice(i).match(/^<<-?\s*(\\|["']?)([A-Za-z_][\w-]*)["']?/);
+      if (m) heredocs.push({ delim: m[2], quoted: m[1] !== "" });
+      const text = m ? m[0] : "<<";
+      cur += text;
+      i += text.length - 1;
+    } else if (ch === "#" && /(?:^|\s)$/.test(cur)) {
+      while (i + 1 < src.length && src[i + 1] !== "\n") i++;
+    } else if (open.length === 0 && (ch === ";" || ch === "|" || (ch === "&" && src[i + 1] !== ">" && !cur.endsWith(">")))) {
+      end();
+    } else {
+      cur += ch;
+    }
+  }
+  end();
+  return segs;
+}
+
+const CAT_SUBST = /\$\(\s*(?:cat\s+|<\s*)(?:"([^"]+)"|'([^']+)'|([^\s)|;&<>-][^\s)|;&<>]*))\s*\)/g;
+
+/**
+ * Arquivos de `$(cat ...)` que formam o que o `gh` publica: os que estão nos
+ * argumentos dele, e os atribuídos a variável usada numa flag de texto.
+ * `$(cat ...)` citado como texto ou em comando vizinho não conta.
+ */
+function substitutedFiles(command) {
+  const out = [];
+  const all = shellSegments(command);
+  const assigned = {};
+  for (const seg of all) {
+    for (const m of seg.matchAll(/(?:^|\s)([A-Za-z_]\w*)="?(?=\$\()/g)) {
+      const rest = seg.slice(m.index + m[0].length);
+      const cat = [...rest.matchAll(CAT_SUBST)].find((c) => c.index === 0);
+      if (cat) assigned[m[1]] = cat[1] ?? cat[2] ?? cat[3];
+    }
+  }
+  for (const seg of all) {
+    if (!isGhPublishCommand(seg)) continue;
+    for (const m of seg.matchAll(CAT_SUBST)) out.push(m[1] ?? m[2] ?? m[3]);
+    for (const m of seg.matchAll(
+      /(?:\s(?:--body|--title|--notes|--comment|--field|--raw-field|-[btncfF]))(?:=|\s*)"?(?:[\w.-]+=)?\$\{?([A-Za-z_]\w*)/g,
+    )) {
+      if (assigned[m[1]]) out.push(assigned[m[1]]);
+    }
+  }
+  return out;
+}
+
+const GIST_VALUE_FLAGS = new Set(["-d", "--desc", "-f", "--filename", "-r", "--remove"]);
+const RELEASE_VALUE_FLAGS = new Set(
+  ["-t", "--title", "-n", "--notes", "-F", "--notes-file", "--target", "--discussion-category", "--notes-start-tag", "-R", "--repo"],
+);
+
+/** Posicionais de `args`, pulando flags e os valores das que estão em `valueFlags`. */
+function positionals(args, valueFlags) {
+  const out = [];
+  for (let k = 0; k < args.length; k++) {
+    if (args[k] === "--") return [...out, ...args.slice(k + 1)];
+    if (args[k] !== "-" && args[k].startsWith("-")) {
+      if (valueFlags.has(args[k])) k++;
+    } else out.push(args[k]);
+  }
+  return out;
+}
+
+/**
+ * #16378: arquivos que o comando PRECISA que sejam legíveis, porque o conteúdo
+ * vira texto publicado. Mais estrito que `bodyFileArgs` (que varre `-f`/`-F` de
+ * qualquer comando da linha): só argumentos do próprio `gh`.
+ */
+export function requiredBodyFiles(command) {
+  if (!isGhPublishCommand(command)) return [];
+  const out = substitutedFiles(command);
+  if (!shellLib) {
+    // Sem tokenizer: toda flag longa de arquivo conta.
+    for (const m of command.matchAll(/(?:--body-file|--notes-file)(?:=|\s+)(?:"([^"]+)"|'([^']+)'|(\S+))/g)) {
+      out.push(m[1] ?? m[2] ?? m[3]);
+    }
+  } else {
+    for (const cmd of shellLib.tokenizeShell(command)) {
+      const w = shellLib.resolveCommandWords(cmd.words);
+      if (!isGhWord(w[0])) continue;
+      let i = 1;
+      while (i < w.length && w[i].startsWith("-")) i += GH_VALUE_FLAGS.has(w[i]) ? 2 : 1;
+      const group = w[i];
+      // `gh pr -R o/r comment`: flags globais também entre grupo e subcomando
+      let s = i + 1;
+      while (s < w.length && /^(?:-R|--repo|--hostname)/.test(w[s])) s += GH_VALUE_FLAGS.has(w[s]) ? 2 : 1;
+      const sub = w[s];
+      const rest = w.slice(s + 1);
+      if (group === "api") {
+        const args = w.slice(i + 1);
+        out.push(...flagValues(args, ["--input"]));
+        for (const v of flagValues(args, ["--field", "-F"])) {
+          const at = v.match(/^[^=]+=@(.+)$/);
+          if (at) out.push(at[1]);
+        }
+      } else if (["issue", "pr"].includes(group) && ["create", "new", "comment", "edit", "review", "merge", "close"].includes(sub)) {
+        out.push(...flagValues(rest, BODY_FLAGS));
+      } else if (group === "release" && ["create", "edit", "upload"].includes(sub)) {
+        out.push(...flagValues(rest, ["--notes-file", "-F"]));
+        // anexos: tudo depois da tag, sem o `#rótulo`
+        if (sub !== "edit") {
+          out.push(...positionals(rest, RELEASE_VALUE_FLAGS).slice(1).map((p) => p.replace(/(?<=.)#[^\\/]*$/, "")));
+        }
+      } else if (group === "gist" && sub === "create") {
+        out.push(...positionals(rest, GIST_VALUE_FLAGS));
+      }
+    }
+  }
+  return out.filter((v) => v && !STDIN_BODY_FILES.has(v));
+}
+
+/** Expande `~` e variáveis (atribuídas no comando ou do ambiente). `null` se sobrar expansão. */
+function expandPath(value, command, env) {
+  const assigned = {};
+  for (const m of command.matchAll(/(?:^|[;&|\n(]\s*)([A-Za-z_]\w*)=(?:"([^"$`]*)"|'([^']*)'|([^\s;&|"'$`()]+))(?=[ \t]*(?:$|[;&|\n)]))/g)) {
+    assigned[m[1]] = m[2] ?? m[3] ?? m[4];
+  }
+  let out = value.replace(/^~(?=[\\/])/, () => env.HOME ?? env.USERPROFILE ?? "~");
+  out = out.replace(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g, (m, a, b) => assigned[a ?? b] ?? env[a ?? b] ?? m);
+  return /[$`]/.test(out) ? null : out;
+}
+
+/** O próprio comando escreve `value` por heredoc: o conteúdo já está no texto checado. */
+function writtenByHeredoc(command, value) {
+  if (!command.includes("<<")) return false;
+  const v = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:>\\s*|\\btee\\s+)["']?${v}["']?(?=$|[\\s;&|<)])`).test(command);
+}
+
+/** Diretório dos `cd` literais do comando, para resolver caminho relativo. */
+function effectiveCwd(command, cwd) {
+  let dir = cwd || process.cwd();
+  for (const m of command.matchAll(/(?:^|[;&|\n(]\s*)cd\s+(?:"([^"$`]+)"|'([^']+)'|([^\s;&|"'$`()]+))/g)) {
+    dir = resolvePath(dir, normalizeMsysPath(m[1] ?? m[2] ?? m[3]));
+  }
+  return dir;
+}
+
+/** Decide: string de motivo quando bloqueia, `null` quando deixa passar. */
+export function evaluate(
+  command,
+  cwd,
+  readFile = (p) => readFileSync(p, "utf8"),
+  { envSecrets = [], env = process.env } = {},
+) {
+  if (!isGhPublishCommand(command)) return null;
+  const found = new Set(findSecrets(command, envSecrets));
+  const required = new Set(requiredBodyFiles(command));
+  const unreadable = [];
+  for (const f of new Set([...bodyFileArgs(command), ...required])) {
+    try {
+      const expanded = expandPath(f, command, env);
+      if (expanded === null) throw new Error("expansão não resolvida");
+      const p = normalizeMsysPath(expanded);
+      const abs = isAbsolute(p) ? p : resolvePath(effectiveCwd(command, cwd), p);
+      for (const n of findSecrets(readFile(abs), envSecrets)) found.add(n);
+    } catch {
+      if (required.has(f) && !writtenByHeredoc(command, f)) unreadable.push(f);
+    }
+  }
+  if (found.size > 0) {
+    return (
+      `Bloqueado (#8827): o texto que este comando publicaria no GitHub contém ` +
+      `o que parece um segredo (${[...found].join(", ")}). O repositório é público ` +
+      `e o provedor revoga a chave ao detectá-la. Remova o valor do corpo ` +
+      `(cite só o nome da variável, ex. OPENROUTER_API_KEY) e rode de novo.`
+    );
+  }
+  if (unreadable.length > 0) {
+    return (
+      `Bloqueado (#16378): não consegui ler o arquivo de corpo ${unreadable.join(", ")}, então o texto ` +
+      "não foi checado contra segredo. Grave o arquivo numa chamada anterior e passe o caminho literal " +
+      "(sem variável nem $(...)), ou use `--body-file - <<'EOF'`."
+    );
+  }
+  return null;
 }
 
 /**
@@ -271,7 +527,7 @@ if (isMain) {
  * CLI acima passa o `process.stdout.write` de sempre. O corpo mantém a
  * indentação de antes do #14045 para o diff ficar só nas bordas.
  */
-export function runHook(raw, write = (s) => process.stdout.write(s)) {
+export function runHook(raw, write = (s) => process.stdout.write(s), { envFiles } = {}) {
     try {
       const payload = JSON.parse(raw);
       if (payload.tool_name !== "Bash") return;
@@ -280,9 +536,20 @@ export function runHook(raw, write = (s) => process.stdout.write(s)) {
       // do #12746 nunca derruba esta (review da PR #12846).
       let reason = null;
       try {
-        reason = evaluate(command, payload.cwd);
+        const unread = [];
+        const envSecrets = loadEnvSecrets(envFiles, { onUnreadable: (f) => unread.push(f) });
+        reason = evaluate(command, payload.cwd, undefined, { envSecrets });
+        if (!reason && unread.length > 0 && isGhPublishCommand(command)) {
+          reason =
+            `Bloqueado (#16378): não li ${unread.join(", ")}, então o texto não foi checado contra os valores ` +
+            "do .env. Feche o programa que segura o arquivo (ou corrija a permissão) e rode de novo.";
+        }
       } catch (err) {
         process.stderr.write(`block-gh-comment-secrets (#8827): erro na checagem de segredos: ${err?.stack ?? err}\n`);
+        // #16378: comando que publica e não pôde ser checado é negado.
+        if (isGhPublishCommand(command)) {
+          reason = "Bloqueado (#16378): a checagem de segredos falhou neste comando que publica no GitHub (ver stderr).";
+        }
       }
       let bodyFile = {};
       try {
@@ -290,7 +557,9 @@ export function runHook(raw, write = (s) => process.stdout.write(s)) {
       } catch (err) {
         process.stderr.write(`block-gh-comment-secrets (#12746): erro na checagem de --body-file: ${err?.stack ?? err}\n`);
       }
-      reason = reason ?? bodyFile.deny;
+      // #16378: "não li o arquivo" cede ao motivo do #12746 (nome genérico),
+      // que é o conserto a fazer primeiro; segredo achado vem antes dos dois.
+      reason = reason?.startsWith("Bloqueado (#16378): não consegui ler") ? (bodyFile.deny ?? reason) : (reason ?? bodyFile.deny);
       if (reason) {
         write(
           JSON.stringify({

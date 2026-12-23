@@ -3,9 +3,13 @@ export function isPublishingInvocation(argv: string[]): boolean;
 export function requiresStdin(argv: string[]): boolean;
 export function collectTextsToCheck(
   argv: string[],
-  deps?: { readFileSync?: (path: string) => string; stdinText?: string },
+  deps?: { readFileSync?: (path: string) => string; stdinText?: string; unreadable?: string[] },
 ): string[];
 export function evaluateGhInvocation(
   argv: string[],
-  deps?: { readFileSync?: (path: string) => string; stdinText?: string },
-): { blocked: boolean; secrets?: string[] };
+  deps?: {
+    readFileSync?: (path: string) => string;
+    stdinText?: string;
+    envSecrets?: { name: string; value: string }[];
+  },
+): { blocked: boolean; secrets?: string[]; unreadable?: string[] };

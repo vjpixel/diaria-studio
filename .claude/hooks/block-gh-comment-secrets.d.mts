@@ -1,8 +1,11 @@
+export type EnvSecret = { name: string; value: string };
 export const SECRET_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }>;
-export function findSecrets(text: unknown): string[];
-export function redactSecrets(text: string): string;
+export function findSecrets(text: unknown, envSecrets?: EnvSecret[]): string[];
+export function redactSecrets(text: string, envSecrets?: EnvSecret[]): string;
 export function isGhPublishCommand(command: unknown): boolean;
 export function bodyFileArgs(command: string): string[];
+export function requiredBodyFiles(command: string): string[];
+export function runHook(raw: string, write?: (s: string) => void, opts?: { envFiles?: string[] }): void;
 export const BODY_FILE_STALE_MS: number;
 export function isUniqueBodyFileName(path: string): boolean;
 export function ghBodyFileValues(command: unknown): string[];
@@ -15,4 +18,5 @@ export function evaluate(
   command: unknown,
   cwd?: string,
   readFile?: (path: string) => string,
+  opts?: { envSecrets?: EnvSecret[]; env?: Record<string, string | undefined> },
 ): string | null;

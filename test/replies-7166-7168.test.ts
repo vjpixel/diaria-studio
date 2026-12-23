@@ -37,7 +37,7 @@ test("#7168: lista atual de endereços inclui oi@news.diar.ia.br (Kit) e oi@reat
   assert.ok(KNOWN_NEWSLETTER_REPLY_ADDRESSES.includes("vjpixel@gmail.com"));
 });
 
-test("#7168: fixture real (melina.ribeiro@gmail.com, To: oi@news.diar.ia.br) — filtro ANTIGO perdia, filtro ATUAL captura", () => {
+test("#7168: fixture real (leitora.resposta@example.com, To: oi@news.diar.ia.br) — filtro ANTIGO perdia, filtro ATUAL captura", () => {
   // Evidência ao vivo citada na issue #7168 (02/09/2026): thread com
   // toRecipients: ["oi@news.diar.ia.br"], resposta a "Re: Gates propõe
   // empregos só para humanos" (edição 260901).

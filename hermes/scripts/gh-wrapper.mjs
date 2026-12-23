@@ -26,6 +26,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { evaluateGhInvocation, requiresStdin } from "./lib/gh-wrapper-core.mjs";
+import { loadEnvSecrets } from "../../.claude/hooks/lib/env-secrets.mjs";
 
 /**
  * Acha o primeiro `gh` executável no PATH que NÃO seja este próprio wrapper
@@ -79,8 +80,16 @@ function main() {
   const result = evaluateGhInvocation(argv, {
     readFileSync: (p) => readFileSync(p, "utf8"),
     stdinText,
+    envSecrets: loadEnvSecrets(),
   });
 
+  if (result.blocked && result.unreadable) {
+    process.stderr.write(
+      `gh-wrapper: bloqueado (#16378) — não consegui ler ${result.unreadable.join(", ")}, então o texto ` +
+        `não foi checado contra segredo. Confira o caminho e rode de novo.\n`,
+    );
+    process.exit(1);
+  }
   if (result.blocked) {
     process.stderr.write(
       `gh-wrapper: bloqueado (#8884) — o texto que este comando publicaria no GitHub contém ` +

@@ -902,7 +902,7 @@ describe("#9792: --exclude-captured / previouslyCaptured (2ª passada de §0-rep
   };
   const evening = {
     thread_id: "t-noite",
-    from: "Silvano <silvanosp@gmail.com>",
+    from: "Noturno <nocturno@example.com>",
     to: "oi@news.diar.ia.br",
     subject: "Re: diar.ia.br — 06/10",
     date: "2026-10-06T22:00:00Z",

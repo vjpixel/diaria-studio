@@ -14,7 +14,7 @@
  * subscribers.ts`), com `globalThis.fetch` mockado pra simular o
  * comportamento REAL medido do Kit (`GET /forms/{id}/subscribers` sem
  * `status` devolve só `active`) — reproduz o falso positivo relatado ao
- * vivo (`maribmgv@uol.com.br`/`jessicadantasx@gmail.com`, ambos
+ * vivo (`leitora.doi@example.com`/`leitora.doi2@example.com`, ambos
  * `inactive` e vinculados ao form, acusados como órfãos pela versão sem
  * `status: "all"`) e confirma que o fix (`status: "all"` na chamada em
  * `scripts/kit-doi-orphan-guard.ts`) resolve.
@@ -273,7 +273,7 @@ describe("regressão #6810 — falso positivo sistemático (formSubscriberIds ma
   }
 
   // Cenário do achado ao vivo (01/09/2026): 1 inactive VINCULADO ao form
-  // (aguardando clique — legítimo, é o "maribmgv@uol.com.br" do relato) e 1
+  // (aguardando clique — legítimo, é o "leitora.doi@example.com" do relato) e 1
   // inactive NUNCA vinculado (órfão de verdade). Os dois `inactive`, os
   // dois > 48h.
   const allFormLinks = [

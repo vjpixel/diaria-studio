@@ -29,7 +29,7 @@ const CANONICAL = {
 
 const CLICK_LINE = {
   subscription_id: "sub_d0620b3e",
-  email: "eduacquarone@gmail.com",
+  email: "leitor.eng@example.com",
   url: "https://eia.diar.ia.br/vote?choice=B",
   url_hash: "7989819519831038341",
   clicked_at: "2026-08-29T15:01:40Z",

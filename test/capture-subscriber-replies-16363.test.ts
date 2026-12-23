@@ -274,7 +274,7 @@ describe("achados dos reviews da PR #16424", () => {
   it("sender_domain sai do endereço, não do nome de exibição", async () => {
     const req: GmailRequest = async <T>(path: string): Promise<T> => {
       if (!path.startsWith("threads/")) return request<T>(path);
-      return { id: "t1", messages: [read("m", 10, "a", ["INBOX"], '"eu@falso.com" <leitora@example.com>')] } as T;
+      return { id: "t1", messages: [read("m", 10, "a", ["INBOX"], '"eu@example.org" <leitora@example.com>')] } as T;
     };
     const r = await captureReplies({ request: req, processed: [{ thread_id: "t1", date: at(10) }] });
     assert.equal(r.skipped[0].sender_domain, "example.com");

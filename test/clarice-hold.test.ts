@@ -8,9 +8,9 @@ import { holdSegmentNames, parseHoldArg, applyHolds } from "../scripts/lib/clari
 // segmentEngajados ordena por priority_points DESC — a próxima build normal
 // mandaria pra eles PRIMEIRO.
 
-const juridico = { email: "juridico.foffano@gmail.com" };
-const advogado = { email: "mvsales.adv@gmail.com" };
-const escritorio = { email: "walter@advocaciabittar.adv.br" };
+const juridico = { email: "juridico.teste@gmail.com" };
+const advogado = { email: "zz.teste.adv@gmail.com" };
+const escritorio = { email: "nome@exemploadvocacia.adv.br" };
 const comum = { email: "fulano@gmail.com" };
 
 test("parseHoldArg: vazio/ausente não retém nada", () => {
