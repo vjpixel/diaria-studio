@@ -2,7 +2,8 @@
  * scripts/lib/google-auth.ts
  *
  * Módulo compartilhado de autenticação OAuth 2.0 para as APIs do Google.
- * Usa o refresh_token salvo em `data/.credentials.json` para obter um
+ * Usa o refresh_token salvo em `~/.config/diaria/.credentials.json` (ou, por
+ * compatibilidade, `data/.credentials.json`; #16377) para obter um
  * access_token válido. Renova automaticamente quando próximo de expirar.
  *
  * Sem dependências externas — usa fetch nativo do Node 18+.
@@ -15,11 +16,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { writeFileAtomic } from "./atomic-write.ts";
+import { GOOGLE_CREDENTIALS_FILE, resolveSecretFile } from "./secret-files.ts";
 
-// Raiz do repo: este arquivo mora em scripts/lib/, dois níveis abaixo.
-const ROOT = resolve(import.meta.dirname, "..", "..");
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 
 /**
@@ -35,7 +35,7 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const CREDENTIALS_PATH_TEST_OVERRIDE_ENV = "DIARIA_TEST_CREDENTIALS_PATH";
 
 function credentialsPath(): string {
-  return process.env[CREDENTIALS_PATH_TEST_OVERRIDE_ENV] || resolve(ROOT, "data", ".credentials.json");
+  return process.env[CREDENTIALS_PATH_TEST_OVERRIDE_ENV] || resolveSecretFile(GOOGLE_CREDENTIALS_FILE);
 }
 
 /**
@@ -126,7 +126,7 @@ function loadCredentials(): GoogleCredentials {
  * completa, nunca uma mistura parcial de duas escritas concorrentes.
  */
 function saveCredentials(creds: GoogleCredentials): void {
-  writeFileAtomic(credentialsPath(), JSON.stringify(creds, null, 2) + "\n");
+  writeFileAtomic(credentialsPath(), JSON.stringify(creds, null, 2) + "\n", { mode: 0o600 });
 }
 
 // ── #16190: cache local do access token ──────────────────────────────────────
