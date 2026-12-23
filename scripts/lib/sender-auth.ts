@@ -30,15 +30,21 @@ function alignedDomain(a: string, b: string): boolean {
   return a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
 }
 
-/** Cláusulas do header, sem os comentários entre parênteses. */
+/** Cláusulas do header, sem trechos entre aspas (vêm do envelope) nem comentários. */
 function clauses(value: string): string[] {
-  return value.replace(/\([^()]*\)/g, " ").split(";").map((c) => c.trim().toLowerCase());
+  return value
+    .replace(/"(?:\\.|[^"\\])*"/g, " ")
+    .replace(/\([^()]*\)/g, " ")
+    .split(";")
+    .map((c) => c.trim().toLowerCase());
 }
 
 /** `dmarc=pass` no veredito do Gmail para o domínio do `From`. */
 export function dmarcPassed(results: string, fromDomain: string): boolean {
-  return clauses(results).some((c) => {
-    if (!/^dmarc=pass\b/.test(c)) return false;
+  const dmarc = clauses(results).filter((c) => c.startsWith("dmarc="));
+  // Um resultado diferente de `pass` junto recusa.
+  if (dmarc.some((c) => !/^dmarc=pass\b/.test(c))) return false;
+  return dmarc.some((c) => {
     const headerFrom = c.match(/\bheader\.from=([a-z0-9.-]+)/)?.[1];
     return !headerFrom || alignedDomain(headerFrom, fromDomain);
   });

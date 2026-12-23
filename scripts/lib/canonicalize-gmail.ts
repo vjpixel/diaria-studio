@@ -26,6 +26,8 @@
 export const GMAIL_DOMAINS = new Set(["gmail.com", "googlemail.com"]);
 const EMAIL_TOKEN_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 
+const SINGLE_ADDRESS_RE = /^[^\s<>"(),;:@]+@[A-Za-z0-9.-]+\.[A-Za-z0-9-]*[A-Za-z0-9]$/;
+
 export interface ParsedFrom {
   /** Endereço real (o do ÚLTIMO `<...>` fora de aspas e comentários). Sem
    * endereço reconhecível, a entrada trimada. */
@@ -119,6 +121,8 @@ export function parseFromAddress(from: string): ParsedFrom {
       tokensIn(display).some((t) => canonicalBare(t) !== real);
     return { address, untrusted };
   }
+  // String que já é só um endereço sai inteira (ex: apóstrofo no local-part).
+  if (SINGLE_ADDRESS_RE.test(input.trim())) return { address: input.trim(), untrusted: false };
   const bare = unquoted.match(EMAIL_TOKEN_RE) ?? input.match(EMAIL_TOKEN_RE);
   untrusted = untrusted || new Set(tokensIn(input).map(canonicalBare)).size > 1;
   return { address: (bare ? bare[0] : input).trim(), untrusted };

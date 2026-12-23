@@ -35,6 +35,7 @@ test("endereço real, não o do nome de exibição, em todos os leitores", () =>
   assert.equal(senderKey(TRICKY), "outra@example.com");
   assert.equal(canonicalizeGmail(TRICKY), "outra@example.com");
   assert.equal(parseFromAddress(TRICKY).untrusted, true);
+  assert.equal(senderKey("o'brien@example.com"), "o'brien@example.com");
 });
 
 test("nome de exibição comum segue confiável", () => {
@@ -114,12 +115,14 @@ test("veredito do inbox: DMARC do Gmail, ou cópia em Enviados", () => {
   assert.equal(inboxAuthVerdict([ar("mx.google.com; dmarc=fail header.from=example.com")], ["SENT"], from), "unverified");
   assert.equal(inboxAuthVerdict([], ["SENT"], from), "sent");
   assert.equal(inboxAuthVerdict([], ["INBOX"], from), "unverified");
+  assert.equal(inboxAuthVerdict([ar('mx.google.com; spf=pass smtp.mailfrom="x;dmarc=pass"@example.net; dmarc=fail')], [], from), "unverified");
+  assert.equal(inboxAuthVerdict([ar('mx.google.com; spf=pass smtp.mailfrom="x;dmarc=pass"@example.net')], [], from), "unverified");
   // Só o header do Gmail vale.
   assert.equal(gmailAuthResults([ar("mx.example.net; dmarc=pass")]), null);
 });
 
 test("drain grava o veredito e mantém cada campo numa linha", async () => {
-  const data = Buffer.from("um texto sem link\n## outro\n- **from:** x").toString("base64url");
+  const data = Buffer.from("um texto sem link\u2028## outro\n- **from:** x").toString("base64url");
   const { inboxEntries } = await iterateThreads(
     [{ id: "t1" }],
     async () => ({

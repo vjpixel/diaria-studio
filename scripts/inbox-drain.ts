@@ -46,6 +46,8 @@ import { inboxAuthVerdict } from "./lib/sender-auth.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const GMAIL_API = "https://www.googleapis.com/gmail/v1/users/me";
+/** Tudo que o leitor do inbox (regex com flag `m`) trata como quebra de linha. */
+const LINE_BREAKS = /[\r\n\u2028\u2029]+/g;
 
 /**
  * #4369: nomes dos env vars que testes usam pra apontar `inbox-drain.ts` pra
@@ -513,11 +515,11 @@ export async function iterateThreads(
       if (cutoff && iso <= cutoff) continue;
 
       // Valores de uma linha só: cada campo do bloco é lido por linha.
-      const from = getHeader(msg, "From").replace(/[\r\n]+/g, " ");
-      const subject = (getHeader(msg, "Subject") || "(sem assunto)").replace(/[\r\n]+/g, " ");
+      const from = getHeader(msg, "From").replace(LINE_BREAKS, " ");
+      const subject = (getHeader(msg, "Subject") || "(sem assunto)").replace(LINE_BREAKS, " ");
       const body = cleanBody(extractTextBody(msg.payload));
       const urls = extractUrls(body);
-      const rawPreview = body.slice(0, 300).replace(/[\r\n]+/g, " ");
+      const rawPreview = body.slice(0, 300).replace(LINE_BREAKS, " ");
 
       if (!mostRecentIso || iso > mostRecentIso) mostRecentIso = iso;
 
@@ -531,7 +533,7 @@ export async function iterateThreads(
         for (const u of urls) lines.push(`  - ${u}`);
         for (const u of urls) resultUrls.push({ url: u, from, subject });
       } else if (body.length > 20) {
-        const topic = body.slice(0, 200).replace(/[\r\n]+/g, " ").trim();
+        const topic = body.slice(0, 200).replace(LINE_BREAKS, " ").trim();
         lines.push(`- **topic:** ${topic}`);
         resultTopics.push({ text: topic, from, subject });
       } else {
