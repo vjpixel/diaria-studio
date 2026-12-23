@@ -19,10 +19,10 @@ import wave
 import cv2
 import numpy as np
 
-W, H, TOPO, FPS = 1080, 1350, 550, 24
+W, H, FPS = 1080, 1350, 24
 CENA, FECHO = 5.0, 5.2  # segundos por cena e do convite
 TROCA, ACAO = 1.25, 0.55  # duração das pinceladas; quando a ação da cena começa
-SOBE, BATE0, BATE = 0.42, 0.40, 1.05  # papel subindo; começo e duração da batida
+BATE0, BATE = 0.80, 0.90  # começo e duração da batida, já sobre a tinta nova
 TEXTO = BATE0 + BATE + 0.45  # fim da troca do texto
 CONV0, CONV = 1.10, 1.30  # começo e duração da batida do convite
 MARCA = 84  # linhas de cima com o nome da marca: não se movem
@@ -35,24 +35,19 @@ def f32(x):
     return np.asarray(x, dtype=np.float32)
 
 
-def ler_cena(f):
-    """Texto (faixa de cima) e as 16 pinturas do slide."""
-    c = cv2.VideoCapture(f)
-    topo, pinturas, n = None, [], 0
-    while True:
-        ok, q = c.read()
-        if not ok:
-            break
-        if q.shape != (H, W, 3):
-            raise SystemExit(f"{f}: quadro {q.shape[1]}x{q.shape[0]}, esperado {W}x{H}")
-        if n == 0:
-            topo = q[:TOPO].copy()
-        if n < 48 and n % 3 == 1:
-            pinturas.append(q[TOPO:].copy())
-        n += 1
-    if n != QUADROS:
-        raise SystemExit(f"{f}: {n} quadros, esperado {QUADROS}")
-    return topo, pinturas
+def ler_cena(pasta, n):
+    """Camada de texto (alfa e cor) e as 16 pinturas da cena, sem texto."""
+    at = lambda f: os.path.join(pasta, "pintura", f)
+    texto = cv2.imdecode(np.fromfile(at(f"base-{n}.png"), np.uint8), cv2.IMREAD_UNCHANGED)
+    pinturas = np.load(at(f"limpa-{n}.npy"))
+    if texto is None or texto.shape != (H, W, 4) or pinturas.shape != (16, H, W, 3):
+        raise SystemExit(f"cena {n}: texto ou pinturas fora do formato; rode montar")
+    return (f32(texto[..., 3:]) / 255, f32(texto[..., :3])), pinturas
+
+
+def sobrepor(x, texto, alfa=None):
+    a = texto[0] if alfa is None else alfa
+    return f32(x) * (1 - a) + texto[1] * a
 
 
 def pose(pinturas, t):
@@ -187,7 +182,7 @@ class Repintura:
 # --- máquina de escrever ---
 
 
-def letras(pagina, papel, cima=MARCA, fim=TOPO, alt=12):
+def letras(pagina, papel, cima=MARCA, fim=600, alt=12):
     """Caixas (y0, y1, x0, x1) de cada letra, na ordem de leitura. Faixa baixa até `alt` é acento da linha de baixo."""
     tinta = np.clip((papel - f32(pagina)).max(2) / 200, 0, 1)
     tinta[:cima] = 0
@@ -248,15 +243,30 @@ class Batida:
         return x * (1 - assenta) + self.pagina * assenta if assenta > 0 else x
 
 
-def sobe(velho, papel, t):
-    """O papel sobe em 4 cliques."""
-    q = np.clip(t / SOBE, 0, 1) * 4
-    e = np.floor(q) + np.clip((q % 1) / 0.55, 0, 1) ** 0.6 if q < 4 else 4
-    d = int(e * (TOPO - 70) / 4)
-    x = np.broadcast_to(papel, velho.shape).astype(np.float32).copy()
-    if d < TOPO - MARCA:
-        x[MARCA : TOPO - d] = velho[MARCA + d : TOPO]
-    return x
+class BatidaSobre:
+    """O texto claro batido letra por letra sobre a pintura; a marca não se move."""
+
+    def __init__(self, rng, texto):
+        self.texto = texto
+        papel = np.float32([255, 255, 255])
+        self.caixas = letras(np.repeat(255 * (1 - texto[0]), 3, 2), papel)
+        self.dy = np.rint(rng.normal(0, 1.5, len(self.caixas))).astype(int)
+        self.falha = rng.uniform(0, 0.16, len(self.caixas))
+
+    def compor(self, x, t, assenta):
+        cheia = self.texto[0]
+        if assenta >= 1:
+            return sobrepor(x, self.texto)
+        alfa = np.zeros_like(cheia)
+        for i, (a, b, c, d) in enumerate(self.caixas):
+            if i > t * len(self.caixas):
+                break
+            z = alfa[a + self.dy[i] : b + self.dy[i], c:d]
+            z[:] = np.maximum(z, cheia[a:b, c:d] * (1 - self.falha[i]))
+        alfa = alfa * (1 - assenta) + cheia * assenta
+        alfa[:MARCA] = cheia[:MARCA]
+        cor = np.broadcast_to(self.texto[1].max((0, 1)), self.texto[1].shape)
+        return sobrepor(x, (cheia, cor), alfa)
 
 
 def cor_do_papel(pagina):
@@ -270,12 +280,12 @@ class Fecho:
     def __init__(self, rng, pinceis, convite):
         self.pinceis, self.papel = pinceis, cor_do_papel(convite)
         self.fila = []
-        for r in range(9):
+        for r in range(14):
             for j in range(3):
                 ida = r % 2 == 0
                 x = 120 + j * 420 if ida else W - 120 - j * 420
                 ang = (0 if ida else np.pi) + rng.normal(0, 0.035)
-                self.fila.append((r * 0.08 + j * 0.05, x, TOPO + 40 + r * 98 + rng.uniform(-7, 7), ang, int(rng.integers(8))))
+                self.fila.append((r * 0.052 + j * 0.05, x, 40 + r * 98 + rng.uniform(-7, 7), ang, int(rng.integers(8))))
         self.batida = Batida(rng, convite, self.papel, cima=0, fim=H, alt=2)
 
     def compor(self, velha, t):
@@ -295,9 +305,6 @@ class Fecho:
         a, brilho = np.maximum(a, alisa), brilho * (1 - alisa)
         tinta = np.clip(self.papel * (1 + np.minimum(brilho, 0.02) * 0.55), 0, 255)
         x = f32(velha) * (1 - a) + tinta * a
-        x[:TOPO] = sobe(f32(velha[:TOPO]), self.papel, t)
-        some = np.clip((t - 0.75) / 0.2, 0, 1)
-        x[:MARCA] = f32(velha[:MARCA]) * (1 - some) + self.papel * some
         if t <= CONV0:
             return x
         return self.batida.compor(x, (t - CONV0) / CONV, np.clip((t - CONV0 - CONV - 0.15) / 0.25, 0, 1))
@@ -308,7 +315,7 @@ class Fecho:
 
 def quadros(pasta, cenas, ini, fim):
     """Gera os quadros das partes [ini, fim); a parte `cenas` é o convite."""
-    ler = lambda k: ler_cena(os.path.join(pasta, f"slide-{k + 1}.mp4"))
+    ler = lambda k: ler_cena(pasta, k + 1)
     inicio = lambda k: ACAO if k else 0.35
     antes = ler(ini - 1) if ini else None
     for k in range(ini, fim):
@@ -324,28 +331,26 @@ def quadros(pasta, cenas, ini, fim):
                 if t > CONV0 + CONV + 0.45:
                     yield convite
                 else:
-                    velha = np.vstack([antes[0], pose(antes[1], CENA + t - inicio(k - 1))])
+                    velha = sobrepor(pose(antes[1], CENA + t - inicio(k - 1)), antes[0])
                     yield np.clip(fecho.compor(velha, t), 0, 255).astype(np.uint8)
             return
-        topo, pinturas = ler(k)
+        texto, pinturas = ler(k)
         if k:
-            papel = cor_do_papel(topo)
-            batida = Batida(rng, topo, papel)
+            batida = BatidaSobre(rng, texto)
             repintura = Repintura(rng, pinceis, k, pinturas[0])
         for n in range(round(CENA * FPS)):
             t = n / FPS
-            cima, arte = topo, pose(pinturas, t - inicio(k))
-            if k and t < TEXTO:
-                x = sobe(f32(antes[0]), papel, t)
-                x = batida.compor(x, (t - BATE0) / BATE, np.clip((t - TEXTO + 0.30) / 0.25, 0, 1))
-                x[: MARCA - 4] = topo[: MARCA - 4]
-                cima = np.clip(x, 0, 255).astype(np.uint8)
+            arte = pose(pinturas, t - inicio(k))
             if k and t < TROCA:
                 if n % 2 == 0:
                     repintura.avanca(t)
-                arte = np.clip(repintura.compor(pose(antes[1], CENA + t - inicio(k - 1)), arte), 0, 255).astype(np.uint8)
-            yield np.vstack([cima, arte])
-        antes = (topo, pinturas)
+                arte = repintura.compor(sobrepor(pose(antes[1], CENA + t - inicio(k - 1)), antes[0]), arte)
+            if k and t < TEXTO:
+                x = batida.compor(arte, max(-1, (t - BATE0) / BATE), np.clip((t - TEXTO + 0.30) / 0.25, 0, 1))
+            else:
+                x = sobrepor(arte, texto)
+            yield np.clip(x, 0, 255).astype(np.uint8)
+        antes = (texto, pinturas)
 
 
 def parte(pasta, cenas, ini, fim, saida):
@@ -382,8 +387,6 @@ def som(cenas, saida):
         t = k * CENA
         for j in range(9):
             sopro(t + j * 0.1 + rng.uniform(0, 0.02), rng.uniform(0.13, 0.24), rng.uniform(1300, 2800), rng.uniform(0.10, 0.22))
-        for j in range(4):
-            sopro(t + j * SOBE / 4, 0.035, 900, 0.30)
         ini, dur = (BATE0, BATE) if k < cenas else (CONV0, CONV)
         for j in range(26):
             sopro(t + ini + j * dur / 26 + rng.uniform(0, 0.012), 0.028, rng.uniform(1500, 2300), rng.uniform(0.16, 0.30))

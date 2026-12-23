@@ -24,11 +24,11 @@ Percorra os 16 painéis em ordem e compare cada um com o anterior. Reprove quand
 4. os painéis 13 a 16 não mostram a mesma pose final, ou o final não é o descrito;
 5. a quantidade está errada: conte os objetos que a cena manda contar, painel por painel;
 6. a câmera muda de lugar ou de distância;
-7. em algum painel, cabeça, chapéu ou orelha fica a menos de 1/8 da altura do painel do topo dele: a montagem corta essa faixa. Na reescrita, afaste a câmera e peça uma faixa vazia de 1/5 do painel acima da cabeça mais alta.
+7. em algum painel, cabeça, chapéu, rosto ou objeto da ação entra nos 40% de cima: o texto vai por cima dessa área. Na reescrita, afaste a câmera e peça figuras e objetos só nos 56% de baixo, com fundo vazio e escuro em cima.
 
 ## Formato `desenho`: uma pintura só
 
-Reprove por elenco errado, personagem diferente da referência, cena que não mostra o que a descrição pede, ou grade de painéis no lugar de uma imagem.
+Reprove por elenco errado, personagem diferente da referência, cena que não mostra o que a descrição pede, grade de painéis no lugar de uma imagem, rosto, objeto importante ou luz forte nos 40% de cima (o texto vai por cima dessa área).
 
 ## Nos dois
 

@@ -83,13 +83,18 @@ export function parseNarrativeSpec(raw: unknown): NarrativeSpec {
 
 const NEVER = "No letters, digits or symbols, no swirling sky, no moon or stars. Do not draw or edit with code. Do not run commands, read files or copy the image: generating it is the whole task.";
 
+/** A pintura ocupa a tela toda e o texto vai por cima: a parte de cima fica livre. */
+const COMPOSICAO =
+  "COMPOSITION OF EVERY PANEL: a headline will be laid over the top. Every figure, head and object stays inside the LOWER 56% of the panel; the UPPER 44% is only the natural continuation of the same background (wall, dark room, foliage in shadow), calm, dark and low in contrast, with no lamps, windows, faces, objects or bright spots there.";
+
 /** Folha 4x4 com as 16 poses da cena. `hasReference`: a imagem dos personagens vai anexada. */
 export function buildStoryboardPrompt(spec: NarrativeSpec, scene: NarrativeScene, hasReference: boolean): string {
   return [
-    "Use the built-in image generation tool exactly once. Produce ONE landscape 4:3 image, at the highest resolution available: a storyboard sprite sheet for a feature film animated entirely in hand-painted oil on canvas, in the manner of Van Gogh, thick directional impasto, realistic expressive faces. It is a 4x4 grid of 16 equal 4:3 panels, no gaps, no borders, no captions, read left to right, top to bottom. Fixed camera, same scale, setting, people and clothes in all panels. ONE continuous action that only moves forward in small even steps: nothing appears suddenly, nothing goes back.",
+    "Use the built-in image generation tool exactly once. Produce ONE portrait 4:5 image, at the highest resolution available: a storyboard sprite sheet for a feature film animated entirely in hand-painted oil on canvas, in the manner of Van Gogh, thick directional impasto, realistic expressive faces. It is a 4x4 grid of 16 equal portrait 4:5 panels, no gaps, no borders, no captions, read left to right, top to bottom. Fixed camera, same scale, setting, people and clothes in all panels. ONE continuous action that only moves forward in small even steps: nothing appears suddenly, nothing goes back.",
     `CHARACTERS${hasReference ? " (the attached image shows them exactly; keep their faces and clothes)" : ""}: ${spec.personagens}`,
     `CAST OF THIS SCENE: ONLY ${scene.elenco}. Nobody else from CHARACTERS appears in any panel, not even in the background: that list${hasReference ? " and the attached image are" : " is"} a costume reference, not the cast of this scene.`,
     `SCENE AND ACTION: ${scene.cena}`,
+    COMPOSICAO,
     `The action is COMPLETE by panel 13. Panels 13, 14, 15 and 16 are the SAME still final pose: nothing moves any more. Leave clear space above the heads and at every edge: the outer 8% of each panel is cropped. ${NEVER}`,
   ].join("\n");
 }
@@ -108,17 +113,18 @@ export function buildCastPrompt(spec: NarrativeSpec): string {
 /** Formato `desenho`: uma pintura só, já final, no momento que fecha a cena. */
 export function buildStillPrompt(spec: NarrativeSpec, scene: NarrativeScene, hasReference: boolean): string {
   return [
-    `Use the built-in image generation tool exactly once. Produce ONE landscape 4:3 image, at the highest resolution available: a single finished painting, ${PAINTED}, thick, clearly separated strokes that follow the form. One picture only: no grid, no panels, no borders, no captions.`,
+    `Use the built-in image generation tool exactly once. Produce ONE portrait 4:5 image, at the highest resolution available: a single finished painting, ${PAINTED}, thick, clearly separated strokes that follow the form. One picture only: no grid, no panels, no borders, no captions.`,
     `CHARACTERS${hasReference ? " (the attached image shows them exactly; keep their faces and clothes)" : ""}: ${spec.personagens}`,
     `CAST OF THIS PICTURE: ONLY ${scene.elenco}. Nobody else from CHARACTERS appears, not even in the background: that list${hasReference ? " and the attached image are" : " is"} a costume reference, not the cast.`,
     `SCENE: ${scene.cena}`,
+    COMPOSICAO,
     `If the scene describes an action, paint only its final moment. Leave clear space above the heads and at every edge: the outer 8% is cropped. ${NEVER}`,
   ].join("\n");
 }
 
 /** Repintura de uma guia 2x2: mesma pose, pinceladas novas. */
 export const PAINT_PROMPT = [
-  "Use the built-in image generation tool exactly once. The attached image is a 2x2 sheet with 4 consecutive film frames; it is the POSE GUIDE. Repaint the sheet as 4 finished frames of a feature film in which every single frame is a separate oil painting on canvas, in the manner of Van Gogh. Produce ONE landscape 4:3 image at the highest resolution available: the same 2x2 grid of 4 equal panels, no gaps, no borders, no captions.",
+  "Use the built-in image generation tool exactly once. The attached image is a 2x2 sheet with 4 consecutive film frames; it is the POSE GUIDE. Repaint the sheet as 4 finished frames of a feature film in which every single frame is a separate oil painting on canvas, in the manner of Van Gogh. Produce ONE portrait 4:5 image at the highest resolution available: the same 2x2 grid of 4 equal portrait panels, no gaps, no borders, no captions.",
   "Like rotoscoping: in each panel keep EXACTLY the pose, position, outline, scale, framing, faces, clothes, number of people, light and colors of the corresponding guide panel. Do not make the four panels more alike or more different in pose than the guide.",
   "What is new is the paint. Every panel is painted from scratch with its own fresh brushwork: thick, loaded, clearly separated impasto strokes, long and directional, following the form of faces, cloth, wood, stone and ground, with visible ridges and flecks of broken color. The strokes sit in different places in each panel, also in the still background, so that the paint seems alive when the frames play. Crisp, no smooth gradients, no blur, no photographic texture.",
   NEVER,

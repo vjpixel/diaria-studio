@@ -65,9 +65,8 @@ const PY = join(ROOT, "scripts/carrossel/pintura.py");
 const PY_VIDEO = join(ROOT, "scripts/carrossel/video_unico.py");
 const W = 1080;
 const H = 1350;
-/** Onde a pintura começa (igual a TOPO em pintura.py) e a última linha de base do texto. */
-const ART_TOP = 550;
-const TEXT_BOTTOM = ART_TOP - 20;
+/** Última linha de base do texto, que vai sobre a pintura em tela cheia. */
+const TEXT_BOTTOM = 560;
 const PAD = 80;
 
 /** Roda `fn` em até `limit` ao mesmo tempo; devolve as falhas em vez de parar as outras. */
@@ -125,24 +124,27 @@ async function wrap(text: string, size: number, weight: number): Promise<string[
 
 /** Fundo do slide com o texto. Texto que não cabe é REESCRITO, nunca encolhido: lança. */
 export async function renderTextBase(scene: Pick<NarrativeScene, "titulo" | "texto">, n: number): Promise<Buffer> {
-  const size = n === 1 ? 70 : 62;
+  const size = n === 1 ? 80 : 74;
   let y = 86;
-  let svg = `<text x="${PAD}" y="68" font-family="Geist, 'Segoe UI', sans-serif" font-size="28" font-weight="600" fill="${COLORS.brand}">diar.ia.br</text>`;
+  let svg = `<text x="${PAD}" y="68" font-family="Geist, 'Segoe UI', sans-serif" font-size="28" font-weight="600" fill="${COLORS.paper}">diar.ia.br</text>`;
   for (const l of await wrap(scene.titulo, size, 700)) {
     y += size * 1.15;
-    svg += `<text x="${PAD}" y="${y}" font-family="Georgia" font-size="${size}" font-weight="700" fill="${COLORS.ink}">${esc(l)}</text>`;
+    svg += `<text x="${PAD}" y="${y}" font-family="Georgia" font-size="${size}" font-weight="700" fill="${COLORS.paper}">${esc(l)}</text>`;
   }
   y += 20;
   for (const l of await wrap(scene.texto, 44, 400)) {
     y += 44 * 1.32;
-    svg += `<text x="${PAD}" y="${y}" font-family="Georgia" font-size="44" fill="${COLORS.ink}">${esc(l)}</text>`;
+    svg += `<text x="${PAD}" y="${y}" font-family="Georgia" font-size="44" fill="${COLORS.paper}">${esc(l)}</text>`;
   }
   if (y > TEXT_BOTTOM) throw new Error(`slide ${n}: o texto passa ${Math.round(y - TEXT_BOTTOM)} px da faixa; reescrever mais curto`);
-  return sharp({ create: { width: W, height: H, channels: 3, background: COLORS.paper } })
+  return sharp({ create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
     .composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">${svg}</svg>`), left: 0, top: 0 }])
     .png()
     .toBuffer();
 }
+
+/** Escurecimento suave atrás do texto (igual a `sombra` em pintura.py): 0,62 até 330 px, some em 700. */
+const SOMBRA = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><defs><linearGradient id="s" gradientUnits="userSpaceOnUse" x1="0" y1="330" x2="0" y2="700"><stop offset="0" stop-color="#080c24" stop-opacity="0.62"/><stop offset="1" stop-color="#080c24" stop-opacity="0"/></linearGradient></defs><rect width="${W}" height="700" fill="url(#s)"/></svg>`;
 
 /** Slide parado: a pintura sob o texto, sem a borda que o gerador deixa livre. */
 export async function composeStill(art: string, base: string, out: string): Promise<void> {
@@ -150,9 +152,9 @@ export async function composeStill(art: string, base: string, out: string): Prom
   const m = 0.03;
   const crop = await sharp(art)
     .extract({ left: Math.round(width * m), top: Math.round(height * m), width: Math.round(width * (1 - 2 * m)), height: Math.round(height * (1 - 2 * m)) })
-    .resize(W, H - ART_TOP, { fit: "cover" })
+    .resize(W, H, { fit: "cover" })
     .toBuffer();
-  await sharp(base).composite([{ input: crop, left: 0, top: ART_TOP }]).jpeg({ quality: 92 }).toFile(out);
+  await sharp(crop).composite([{ input: Buffer.from(SOMBRA), left: 0, top: 0 }, { input: base, left: 0, top: 0 }]).jpeg({ quality: 92 }).toFile(out);
 }
 
 /** Roda a pintura.py (ou outro script) e devolve a saída (os avisos de alinhamento). */
@@ -182,7 +184,7 @@ export async function retryNoImage(fn: () => Promise<unknown>, warn: (msg: strin
 }
 
 /** Uma imagem do Codex. As referências vão por uma pasta temporária: o CLI não aceita espaço no caminho. */
-async function codex(prompt: string, out: string, refs: string[]): Promise<void> {
+async function codex(prompt: string, out: string, refs: string[], [final_width, final_height] = [1728, 2160]): Promise<void> {
   const cfg = (JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")) as { codex?: object }).codex ?? {};
   // Folha de 16 poses com a máquina ocupada passa dos 300 s do padrão.
   const timeout_seconds = 600;
@@ -194,7 +196,7 @@ async function codex(prompt: string, out: string, refs: string[]): Promise<void>
       return f;
     });
     const t0 = Date.now();
-    await retryNoImage(() => generateWithCodex({ raw_prompt: prompt, final_width: 2160, final_height: 1600, max_aspect_mismatch: 1.04, reference_images }, out, { ...cfg, timeout_seconds }));
+    await retryNoImage(() => generateWithCodex({ raw_prompt: prompt, final_width, final_height, max_aspect_mismatch: 1.04, reference_images }, out, { ...cfg, timeout_seconds }));
     console.log(`${basename(out)}: ${Math.round((Date.now() - t0) / 1000)} s`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -337,7 +339,7 @@ async function main(): Promise<number> {
   if (step === "personagens") {
     if (!ref) throw new Error('a spec não tem "referencia"');
     if (existsSync(ref) && !redo) console.log("referencia já existe (use --refazer)");
-    else await codex(buildCastPrompt(spec), ref, []);
+    else await codex(buildCastPrompt(spec), ref, [], [2160, 1600]);
     return 0;
   }
   if (ref && !existsSync(ref)) throw new Error(`referencia não encontrada: ${ref}`);

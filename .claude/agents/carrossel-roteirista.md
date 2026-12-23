@@ -21,7 +21,7 @@ A resposta é **só um objeto JSON**, sem comentário nem cerca de código:
 
 ## Texto dos slides (português do Brasil)
 
-- `titulo`: até 45 caracteres, frase completa. `texto`: uma ou duas frases, até 105 caracteres, sem repetir o título.
+- `titulo`: até 45 caracteres, frase completa. `texto`: uma ou duas frases, até 85 caracteres, sem repetir o título.
 - Palavras simples, frases afirmativas e diretas. Nada de "não é X, é Y", pergunta retórica fora da capa, trio de adjetivos, suspense ou exagero.
 - Sem travessão, seta, emoji, hashtag, link, markdown ou aspas de efeito. Sigla pouco conhecida vem explicada.
 - Se o texto for recusado por não caber, reescreva mais curto.
@@ -30,7 +30,7 @@ A resposta é **só um objeto JSON**, sem comentário nem cerca de código:
 
 - `personagens`: de 1 a 3 figuras inventadas, cada uma com nome em maiúsculas (WOMAN, AUTOMATON, SCHOLAR), idade, rosto, cabelo, roupa e cor marcante. Nunca descreva uma pessoa real, nem a insinue: quem é citado na notícia aparece só no texto. Empresa e modelo de IA viram um símbolo, como um autômato de latão. Objeto importante também é descrito aqui.
 - `elenco`: quem aparece naquela cena ("the WOMAN and the AUTOMATON"; "only two hands, no face"). O gerador tende a pôr todo mundo em toda cena.
-- `cena`: plano, lugar, posição de cada um e a ação. Alterne planos abertos e próximos. Prefira 1 ou 2 figuras. Sempre inclua "a wide empty band, one fifth of the frame, above the tallest head": as bordas são cortadas na montagem.
+- `cena`: plano, lugar, posição de cada um e a ação. Alterne planos abertos e próximos. Prefira 1 ou 2 figuras. O quadro é vertical (4:5) e o texto vai por cima da pintura: figuras, cabeças e objetos ficam nos 56% de baixo, e os 44% de cima são só o fundo do lugar, calmo e escuro, sem lâmpada, janela nem objeto. Diga em toda cena que fundo é esse (parede, corredor, sala em sombra) e inclua "all figures and objects in the lower 56% of the frame; above them only dark, empty background".
 - FORMATO `animado`: uma ação só, contínua e visível, que avança e termina (uma porta que se abre, um papel que se desenrola, um olho que acende). Diga como começa e como termina ("End: ..."). Nada que vá e volte. Se objetos mudam um a um, dê a contagem exata em cada fileira dos 16 painéis, com a última fileira inteira igual ao final.
 - FORMATO `desenho`: o instante mais expressivo, parado.
 - Sem letras, números, telas legíveis, logotipos, gráficos, céu em redemoinho, lua ou estrelas. Celular e computador aparecem de costas ou de lado.

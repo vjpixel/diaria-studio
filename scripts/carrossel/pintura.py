@@ -17,10 +17,10 @@ import sys
 import cv2
 import numpy as np
 
-W, H, TOPO, FPS = 1080, 1350, 550, 24
-ARTE = (W, H - TOPO)
-AW, AH = 810, 600  # tamanho em que as pinturas são alinhadas
-JX, JY, JW, JH = 6.75, 5.0, 796.5, 590.0  # janela de 1,35 dentro do alinhamento
+W, H, FPS = 1080, 1350, 24
+ARTE = (W, H)
+AW, AH = 648, 810  # tamanho em que as pinturas são alinhadas
+JX, JY, JW, JH = 5.4, 6.75, 637.2, 796.5  # janela de 1,35 dentro do alinhamento
 ACAO = [(i, 3) for i in range(16)]  # 8 pinturas por segundo
 FINAL = [(i, 6) for i in (14, 13, 15, 14, 13, 15, 14, 13, 15, 14)]  # 4 por segundo
 
@@ -30,6 +30,25 @@ def ler(f):
     if im is None:
         raise SystemExit(f"imagem ilegível: {f}")
     return im
+
+
+def ler_texto(f):
+    """Camada de texto (RGBA) do slide."""
+    im = cv2.imdecode(np.fromfile(f, np.uint8), cv2.IMREAD_UNCHANGED)
+    if im is None or im.shape != (H, W, 4):
+        raise SystemExit(f"base ilegível ou fora de {W}x{H} com transparência: {f}")
+    return im
+
+
+def sobrepor(im, texto):
+    a = texto[..., 3:].astype(np.float32) / 255
+    return np.clip(im * (1 - a) + texto[..., :3] * a, 0, 255).astype(np.uint8)
+
+
+def sombra(im):
+    """Escurecimento suave atrás do texto: 0,62 até 330 px, some em 700 (igual a SOMBRA em carrossel-narrativo.ts)."""
+    a = 0.62 * np.clip((700 - np.arange(H, dtype=np.float32)) / 370, 0, 1)[:, None, None]
+    return np.clip(im * (1 - a) + np.float32([36, 12, 8]) * a, 0, 255).astype(np.uint8)
 
 
 def gravar(f, im, q=95):
@@ -202,7 +221,7 @@ def igualar_cor(pinturas, refs):
 def guias(roteiro, prefixo):
     r = poses(roteiro)
     for k in range(4):
-        gravar(f"{prefixo}-{k}.jpg", grade(r[4 * k : 4 * k + 4], 2, (724, 536)))
+        gravar(f"{prefixo}-{k}.jpg", grade(r[4 * k : 4 * k + 4], 2, (640, 800)))
 
 
 def montar(roteiro, prefixo, base, saida, final, prova):
@@ -215,15 +234,14 @@ def montar(roteiro, prefixo, base, saida, final, prova):
             print(f"[aviso] pintura {i + 1} não bate com a pose do roteiro: conferir a prova")
         out.append(encaixar(p, m, r))
     out = igualar_cor(out, ref)
-    fundo = ler(base)
-    if fundo.shape[:2] != (H, W):
-        raise SystemExit(f"base com {fundo.shape[1]}x{fundo.shape[0]}, esperado {W}x{H}")
+    texto = ler_texto(base)
+    out = [sombra(x) for x in out]
 
     def quadro(i):
-        f = fundo.copy()
-        f[TOPO:] = out[i]
-        return f
+        return sobrepor(out[i], texto)
 
+    # As pinturas sem texto, para o vídeo único bater o texto por cima.
+    np.save(base.replace("base-", "limpa-").replace(".png", ".npy"), np.stack(out))
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
     cmd += ["-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", saida]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
@@ -235,7 +253,7 @@ def montar(roteiro, prefixo, base, saida, final, prova):
     if p.wait():
         raise SystemExit(f"ffmpeg falhou ({p.returncode})")
     gravar(final, quadro(15), 92)
-    gravar(prova, grade(out, 4, (480, 356)), 90)
+    gravar(prova, grade(out, 4, (320, 400)), 90)
 
 
 if __name__ == "__main__":
