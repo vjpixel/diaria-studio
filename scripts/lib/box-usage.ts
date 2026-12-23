@@ -255,12 +255,13 @@ function pickBestCandidate(rawUrl: string, baseUrl: string, candidates: SnippetI
 const GENERIC_DESTINATIONS = new Set([
   "https://diar.ia.br",
   "https://apoia.se/diaria",
-  "https://clarice.ai/precos-planos",
+  // `via` só para o guard de links da Clarice (#1910); a comparação descarta a query
+  "https://clarice.ai/precos-planos?via=diaria",
   // destino definido pela query
   "https://amazon.com.br/s",
   "https://youtube.com/watch",
   "https://wa.me",
-]);
+].map(toBaseUrl));
 
 /** #16293: identidade de uma caixa pelo destino — o conjunto das URLs sem
  * query, fora as genéricas. Conjunto inteiro, não interseção: um link
