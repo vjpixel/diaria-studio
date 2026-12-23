@@ -45,6 +45,20 @@
  * `redact_secrets_in_file` em `claude-delegate.sh` já opera.
  */
 
+import {
+  type Alias,
+  type Document,
+  isAlias,
+  isCollection,
+  isNode,
+  isPair,
+  isScalar,
+  type Pair,
+  parseAllDocuments,
+  Scalar,
+  visit,
+} from "yaml";
+
 /** Chaves cujo VALOR é substituído por `<redacted>` na saída de
  * `redactConfigText`, independente de indentação/aninhamento — casamento é
  * pelo nome da chave, nunca pelo caminho completo (schema desconhecido a
@@ -164,22 +178,6 @@ export class UnsafeRedactionError extends Error {
   }
 }
 
-/**
- * Chave sensível com valor MULTI-LINHA (block scalar `|`/`>`, aspas ou coleção
- * aberta, continuação indentada, item de lista composto): a redação line-based
- * deixaria o valor nas linhas seguintes enquanto `matchedKeys` reportaria
- * sucesso. Fail loud é a única opção segura sem um parser YAML.
- */
-export class UnsafeMultilineSecretError extends UnsafeRedactionError {
-  constructor(
-    readonly key: string,
-    readonly lineNumber: number,
-  ) {
-    super(`não é seguro redigir valor multi-linha da chave "${key}" (linha ${lineNumber}) — recusando eco`);
-    this.name = "UnsafeMultilineSecretError";
-  }
-}
-
 export type ConfigFormat = "yaml" | "json";
 
 /** Formato pelo nome do arquivo; `null` = desconhecido, sem cópia (#16431). */
@@ -189,49 +187,61 @@ export function configFormatFromPath(path: string): ConfigFormat | null {
   return null;
 }
 
-/** Indicador de block/folded scalar YAML: `|`, `>`, com chomping/indentação e comentário. */
-const BLOCK_SCALAR_INDICATOR = /^[|>][+-]?\d*[+-]?(\s+#.*)?$/;
+const REDACTED = "<redacted>";
 
-/** `prefixo` (indentação e `- ` de lista), aspas, chave, resto. */
-const YAML_KEY_LINE = /^(\s*(?:-\s+)*)(["']?)([A-Za-z0-9_.-]+)\2\s*:(.*)$/;
+/** Cabeçalhos cujo valor é credencial. */
+const HEADER_KEYS = ["authorization", "proxy_authorization", "cookie", "set_cookie"];
 
-const YAML_SEQUENCE_ITEM = /^(\s*)-(\s+|$)(.*)$/;
+/** `scalar`: o valor é sempre segredo; `collection` (plural): contagem fica legível. */
+type KeyKind = "scalar" | "collection" | null;
 
-function isNoise(line: string): boolean {
-  const t = line.trim();
-  return t.length === 0 || t.startsWith("#");
+/** `API key`, `api-key` e `password_hash` casam como `api_key` e `password`. */
+function normalizeKey(key: string): string {
+  return key.trim().toLowerCase().replace(/[\s-]+/g, "_").replace(/_hash$/, "");
 }
 
-function leadingWhitespace(line: string): string {
-  return /^(\s*)/.exec(line)?.[1] ?? "";
-}
-
-/** Índice da próxima linha com conteúdo depois de `fromIndex`, ou -1. */
-function nextContentLine(lines: readonly string[], fromIndex: number): number {
-  for (let i = fromIndex + 1; i < lines.length; i++) {
-    if (!isNoise(lines[i])) return i;
-  }
-  return -1;
-}
-
-function makeKeyMatcher(sensitiveKeys: readonly string[]) {
-  const exact = new Map(sensitiveKeys.map((k) => [k.toLowerCase(), k]));
-  return {
-    /** Nome a reportar quando o valor da chave é sempre segredo; `null` se não é. */
-    scalar(key: string): string | null {
-      const lower = key.toLowerCase();
-      return exact.get(lower) ?? (SENSITIVE_KEY_SUFFIXES.some((s) => lower.endsWith(s)) ? key : null);
-    },
-    /** Plural (`api_keys`, `tokens`): só coleção é segredo (`max_tokens: 100` não). */
-    collection(key: string): string | null {
-      return SENSITIVE_KEY_SUFFIXES.some((s) => key.toLowerCase().endsWith(`${s}s`)) ? key : null;
-    },
+function makeKeyClassifier(sensitiveKeys: readonly string[]) {
+  const exact = new Set([...sensitiveKeys, ...HEADER_KEYS].map(normalizeKey));
+  return (key: string): KeyKind => {
+    const name = normalizeKey(key);
+    if (exact.has(name) || SENSITIVE_KEY_SUFFIXES.some((s) => name.endsWith(s))) return "scalar";
+    return SENSITIVE_KEY_SUFFIXES.some((s) => name.endsWith(`${s}s`)) ? "collection" : null;
   };
 }
 
-type KeyMatcher = ReturnType<typeof makeKeyMatcher>;
+type Classify = ReturnType<typeof makeKeyClassifier>;
 
-function redactJson(text: string, match: KeyMatcher): RedactionResult {
+/** Vazio e booleano não são segredo; sob plural, nem número (`max_tokens: 100`). */
+function isSecretScalar(kind: KeyKind, value: unknown): boolean {
+  if (kind === null || value === null || value === undefined || value === "" || typeof value === "boolean") return false;
+  return !(kind === "collection" && /^\d+$/.test(String(value)));
+}
+
+/** Credencial dentro de um texto: `NOME=valor`, cabeçalho, `Bearer x`, `user:senha@`. */
+function redactString(text: string, classify: Classify, matched: Set<string>): string {
+  const assignment = (all: string, lead: string, name: string, eq: string, value: string): string => {
+    if (value.startsWith(REDACTED) || !isSecretScalar(classify(name), value)) return all;
+    matched.add(name);
+    return `${lead}${name}${eq}${REDACTED}`;
+  };
+  return text
+    .replace(/^([ \t]*(?:export[ \t]+)?)([A-Za-z_][\w.-]*)([ \t]*=[ \t]*)(.+)$/gm, assignment)
+    .replace(/()([A-Za-z_][\w.-]*)(=)("[^"\n]*"|'[^'\n]*'|[^\s"';&]+)/g, assignment)
+    .replace(/\b((?:proxy-)?authorization|(?:set-)?cookie)([ \t]*:[ \t]*)(?!<redacted>)[^\n"']+/gi, (_, name, sep) => {
+      matched.add(name);
+      return `${name}${sep}${REDACTED}`;
+    })
+    .replace(/\b(Bearer)[ \t]+[A-Za-z0-9._~+/=-]{8,}/g, (_, scheme) => {
+      matched.add(scheme);
+      return `${scheme} ${REDACTED}`;
+    })
+    .replace(/(:\/\/[^/\s:@]+:)(?!<redacted>)[^/\s@]+@/g, (_, lead) => {
+      matched.add("url");
+      return `${lead}${REDACTED}@`;
+    });
+}
+
+function redactJson(text: string, classify: Classify): RedactionResult {
   let data: unknown;
   try {
     data = JSON.parse(text);
@@ -240,15 +250,17 @@ function redactJson(text: string, match: KeyMatcher): RedactionResult {
   }
   const matched = new Set<string>();
   const walk = (value: unknown): unknown => {
+    if (typeof value === "string") return redactString(value, classify, matched);
     if (Array.isArray(value)) return value.map(walk);
     if (value === null || typeof value !== "object") return value;
     return Object.fromEntries(
       Object.entries(value).map(([key, v]) => {
-        const name =
-          match.scalar(key) ?? (v !== null && typeof v === "object" ? match.collection(key) : null);
-        if (name === null || v === null || v === "" || typeof v === "boolean") return [key, walk(v)];
-        matched.add(name);
-        return [key, "<redacted>"];
+        const kind = classify(key);
+        const secret =
+          v !== null && typeof v === "object" ? kind !== null && Object.keys(v).length > 0 : isSecretScalar(kind, v);
+        if (!secret) return [key, walk(v)];
+        matched.add(key);
+        return [key, REDACTED];
       }),
     );
   };
@@ -256,96 +268,77 @@ function redactJson(text: string, match: KeyMatcher): RedactionResult {
   return { redacted, matchedKeys: [...matched] };
 }
 
-/** Redige os itens escalares da lista que começa em `start` (sob `key`). */
-function redactSequence(lines: string[], start: number, keyIndent: number, key: string): void {
-  const itemIndent = leadingWhitespace(lines[start]).length;
-  for (let i = start; i !== -1; i = nextContentLine(lines, i)) {
-    const indent = leadingWhitespace(lines[i]).length;
-    const item = YAML_SEQUENCE_ITEM.exec(lines[i]);
-    if (indent < itemIndent || (indent === itemIndent && !item && indent <= keyIndent)) return;
-    const value = item?.[3].trim() ?? "";
-    // item composto (mapa, sublista, bloco) ou continuação: não dá pra redigir por linha
-    if (!item || indent !== itemIndent || value === "" || /^(-\s|[|>{[])/.test(value) || YAML_KEY_LINE.test(value)) {
-      throw new UnsafeMultilineSecretError(key, i + 1);
-    }
-    lines[i] = `${item[1]}- <redacted>`;
-  }
-}
+/** Redige um documento YAML já parseado, no lugar. */
+function redactYamlDocument(doc: Document, classify: Classify, matched: Set<string>): void {
+  const unsafe = (why: string) => new UnsafeRedactionError(`não é seguro redigir este YAML (${why}), recusando eco`);
 
-/** Valor escalar que não termina na própria linha (aspas ou coleção aberta). */
-function isUnterminated(value: string): boolean {
-  const open = value[0];
-  if (open === '"' || open === "'") {
-    return !new RegExp(`^${open}(?:\\\\.|[^${open}\\\\]|'')*${open}(\\s+#.*)?$`).test(value);
-  }
-  if (open === "{" || open === "[") return !/[}\]](\s+#.*)?$/.test(value);
-  return false;
+  /** Âncora referida por um valor sensível também guarda o segredo. */
+  const redactAliasTargets = (node: unknown): void => {
+    const hit = (alias: Alias) => {
+      const target = alias.resolve(doc);
+      if (!isScalar(target)) throw unsafe("alias para coleção sob chave sensível");
+      target.value = REDACTED;
+    };
+    if (isAlias(node)) hit(node);
+    else if (isNode(node)) visit(node, { Alias: (_, alias) => hit(alias) });
+  };
+
+  const walkPair = (pair: Pair): void => {
+    const key = isAlias(pair.key) ? pair.key.resolve(doc) : pair.key;
+    if (!isScalar(key)) throw unsafe("chave que não é texto");
+    const name = String(key.value);
+    const kind = classify(name);
+    const value = pair.value;
+    const secret =
+      kind !== null &&
+      (isAlias(value) || (isCollection(value) ? value.items.length > 0 : isScalar(value) && isSecretScalar(kind, value.value)));
+    if (!secret) return walk(value);
+    redactAliasTargets(value);
+    const replacement = new Scalar(REDACTED);
+    if (isScalar(value) || isCollection(value)) replacement.anchor = value.anchor;
+    pair.value = replacement;
+    matched.add(name);
+  };
+
+  const walk = (node: unknown): void => {
+    if (isPair(node)) walkPair(node);
+    else if (isCollection(node)) node.items.forEach(walk);
+    else if (isScalar(node) && typeof node.value === "string") node.value = redactString(node.value, classify, matched);
+  };
+
+  walk(doc.contents);
 }
 
 /**
- * Redige valores de chaves sensíveis num texto de config. JSON é parseado; YAML
- * é line-based (o repo não tem parser YAML como dependência). Formato que não
- * dá pra redigir com segurança LANÇA `UnsafeRedactionError` — o eco nunca
- * afirma estar redigido sem estar (#6817, #16431):
- *
- *   - block/folded scalar, aspas/coleção aberta ou continuação indentada;
- *   - item de lista composto sob chave sensível;
- *   - chave sensível dentro de mapa inline (`{api_key: x}`).
- *
- * Sub-chave sob chave sensível SEM valor na linha (`token:` seguido de
- * `  value: abc`) passa intacta: só é redigida se o NOME dela for sensível.
+ * Redige valores sensíveis num texto de config, pela árvore (JSON ou YAML),
+ * nunca linha a linha. O que não parseia ou não dá pra redigir LANÇA
+ * `UnsafeRedactionError` — o eco nunca afirma estar redigido sem estar
+ * (#6817, #16431). Sem nada a redigir, devolve o texto (com `\n` no lugar de
+ * `\r\n`). Comentários são mantidos como estão.
  */
 export function redactConfigText(
   text: string,
   sensitiveKeys: readonly string[] = DEFAULT_SENSITIVE_CONFIG_KEYS,
   format: ConfigFormat = /^\s*[[{]/.test(text) ? "json" : "yaml",
 ): RedactionResult {
-  const match = makeKeyMatcher(sensitiveKeys);
-  if (format === "json") return redactJson(text, match);
+  const source = text.replace(/\r\n?/g, "\n");
+  const classify = makeKeyClassifier(sensitiveKeys);
+  if (format === "json") return redactJson(source, classify);
 
   const matched = new Set<string>();
-  const lines = text.split("\n");
-  for (let idx = 0; idx < lines.length; idx++) {
-    const line = lines[idx];
-    if (isNoise(line)) continue;
-
-    // mapa inline: as chaves de dentro não passam pela regra por linha
-    const flow = /(?:^\s*(?:-\s+)+|:\s+)(?:[&!]\S*\s+)*([[{].*)$/.exec(line)?.[1];
-    for (const inner of flow?.matchAll(/[{,[]\s*["']?([A-Za-z0-9_.-]+)["']?\s*:/g) ?? []) {
-      const name = match.scalar(inner[1]);
-      if (name !== null) throw new UnsafeMultilineSecretError(name, idx + 1);
+  try {
+    const parsed = parseAllDocuments(source);
+    const docs = Array.isArray(parsed) ? parsed : [];
+    for (const doc of docs) {
+      if (doc.errors.length > 0) throw new UnsafeRedactionError("YAML ilegível — sem como redigir, recusando eco");
+      redactYamlDocument(doc, classify, matched);
     }
-
-    const m = YAML_KEY_LINE.exec(line);
-    if (!m) continue;
-    const [, prefix, quote, key, rest] = m;
-    const scalarName = match.scalar(key);
-    const name = scalarName ?? match.collection(key);
-    if (name === null) continue;
-    // âncora, tag e comentário não são o valor
-    const value = rest.trim().replace(/^(?:[&!]\S*(?:\s+|$))+/, "").replace(/^#.*$/, "");
-    const next = nextContentLine(lines, idx);
-    const nextIndent = next === -1 ? -1 : leadingWhitespace(lines[next]).length;
-
-    if (value === "") {
-      if (next === -1) continue;
-      if (YAML_SEQUENCE_ITEM.test(lines[next]) && nextIndent >= prefix.length) {
-        // plural com itens compostos (`keys:` de mapas): as chaves de cada item se redigem por si
-        if (scalarName === null && YAML_KEY_LINE.test(lines[next])) continue;
-        redactSequence(lines, next, prefix.length, name);
-        matched.add(name);
-      } else if (nextIndent > prefix.length && !YAML_KEY_LINE.test(lines[next])) {
-        throw new UnsafeMultilineSecretError(name, idx + 1);
-      }
-      continue;
-    }
-
-    if (scalarName === null && !/^[[{|>]/.test(value)) continue; // plural com escalar
-    if (BLOCK_SCALAR_INDICATOR.test(value) || isUnterminated(value) || nextIndent > prefix.length) {
-      throw new UnsafeMultilineSecretError(name, idx + 1);
-    }
-    matched.add(name);
-    lines[idx] = `${prefix}${quote}${key}${quote}: <redacted>`;
+    if (matched.size === 0) return { redacted: source, matchedKeys: [] };
+    const out = docs.map((doc) => doc.toString({ lineWidth: 0 })).join("");
+    return { redacted: source.endsWith("\n") ? out : out.replace(/\n$/, ""), matchedKeys: [...matched] };
+  } catch (e) {
+    if (e instanceof UnsafeRedactionError) throw e;
+    // a mensagem do parser cita trechos do arquivo: não repassar
+    throw new UnsafeRedactionError("YAML que não dá pra redigir com segurança, recusando eco");
   }
-  return { redacted: lines.join("\n"), matchedKeys: [...matched] };
 }

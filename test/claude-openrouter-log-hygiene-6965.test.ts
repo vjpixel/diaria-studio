@@ -23,7 +23,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -156,6 +156,31 @@ describe("claude-delegate.sh — item 2: redação de segredo antes de persistir
         assert.doesNotMatch(readFileSync(log, "utf8"), /conteudo-sensivel|chave-ficticia/);
       }
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("#16431: o descarte guarda os sinais dos classificadores e não diz 'descartado' sem apagar", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+    const start = source.indexOf("discard_unredacted_log() {");
+    const fn = source.slice(start, source.indexOf("\n}", start) + 2);
+    const dir = mkdtempSync(join(tmpdir(), "redact-16431-sig-"));
+    try {
+      const log = join(dir, "attempt.log");
+      writeFileSync(log, "conteudo-sensivel\nHTTP 429 too many requests\nError: invalid model\nExceeded USD budget\n");
+      const run = (extra: string) =>
+        spawnSync("bash", ["-c", `set -euo pipefail\n${extra}\n${fn}\ndiscard_unredacted_log '${log}'`], { encoding: "utf8" });
+      assert.equal(run("").status, 0);
+      const out = readFileSync(log, "utf8");
+      assert.doesNotMatch(out, /conteudo-sensivel/);
+      for (const sinal of ["ERROR: rate limit", "ERROR: model not found", "Exceeded USD budget"]) assert.ok(out.includes(sinal), sinal);
+      // nem truncar (arquivo só leitura) nem remover (diretório só leitura) funcionam
+      writeFileSync(log, "conteudo-sensivel\n");
+      chmodSync(log, 0o400);
+      chmodSync(dir, 0o500);
+      const stuck = run("");
+      assert.match(stuck.stderr, /não consegui apagar/);
+      assert.doesNotMatch(stuck.stderr, /conteúdo descartado/);
+    } finally {
+      chmodSync(dir, 0o700);
       rmSync(dir, { recursive: true, force: true });
     }
   });

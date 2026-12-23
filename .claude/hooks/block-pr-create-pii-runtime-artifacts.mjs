@@ -382,7 +382,11 @@ if (
       // Ver `resolveRepoRootCandidates` pro porquê (o valor antigo era cego a
       // worktree e fazia o guard julgar a branch errada).
       const cwd = resolveGitRoot(resolveRepoRootCandidates(payload.cwd, hookDir, command));
-      if (cwd === null) return; // fail-open: nenhum candidato é repo git
+      if (cwd === null) {
+        // fail-open, mas avisado (#16431): sem saída, "não olhei" passava por limpo.
+        reportGuardFailure(new Error("nenhum candidato é repo git (git rev-parse falhou)"));
+        return;
+      }
       // #10618: este guard vale pra PR de QUALQUER repo (inclusive o
       // vjpixel/diaria-design) — é guard de segurança (PII/artefato de
       // runtime), não regra editorial do diaria-studio. Não pular por repo.

@@ -140,14 +140,16 @@ function indexOutsideCode(spawn: SpawnFn, allowed: readonly string[]): { ok: tru
 
 /** Branches de resgate que nunca foram publicadas (sem upstream e sem ref
  * remota): sem relistar, só o tick que as criou avisaria (#16431). */
-export function listLocalOnlyRescueBranches(spawn: SpawnFn): string[] {
+export function listLocalOnlyRescueBranches(spawn: SpawnFn): string[] | null {
   const list = (ref: string, format: string): string[] | null => {
     const res = spawn("git", ["for-each-ref", `--format=${format}`, ref]);
     return res.status === 0 ? res.stdout.split("\n").filter((l) => l.trim()) : null;
   };
   const local = list("refs/heads/continuo/", "%(refname:short)\t%(upstream)");
-  const remote = new Set(list("refs/remotes/origin/continuo/", "%(refname:lstrip=3)") ?? []);
-  return (local ?? [])
+  const remoteRefs = list("refs/remotes/origin/continuo/", "%(refname:lstrip=3)");
+  if (local === null || remoteRefs === null) return null; // falha do git não é "nenhuma"
+  const remote = new Set(remoteRefs);
+  return local
     .map((line) => line.split("\t"))
     .filter(([name, upstream]) => name.startsWith("continuo/rescue-") && !upstream && !remote.has(name))
     .map(([name]) => name);
@@ -155,6 +157,9 @@ export function listLocalOnlyRescueBranches(spawn: SpawnFn): string[] {
 
 function localOnlyWarning(spawn: SpawnFn): string {
   const branches = listLocalOnlyRescueBranches(spawn);
+  if (branches === null) {
+    return " ATENÇÃO (#16431): não consegui listar as branches de resgate só local (git for-each-ref falhou).";
+  }
   return branches.length === 0
     ? ""
     : ` ATENÇÃO (#16431): branch(es) de resgate só local, sem cópia no remoto: ${branches.join(", ")}.`;

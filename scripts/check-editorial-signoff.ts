@@ -75,27 +75,41 @@ function sleepMs(ms: number): Promise<void> {
 }
 
 /** Mesmo padrão de retry+backoff de check-pr-bugfix.ts::getPrLabels — 401/5xx/timeout transitórios não devem virar "sign-off ausente" por engano. */
-export async function getPrLabelsWithRetry(
-  prNumber: string,
-  spawnFn: SpawnFn = spawnSync as SpawnFn,
-  sleepFn: (ms: number) => Promise<void> = sleepMs,
-  maxAttempts = 3,
+async function ghWithRetry(
+  args: string[],
+  what: string,
+  spawnFn: SpawnFn,
+  sleepFn: (ms: number) => Promise<void>,
+  maxAttempts: number,
 ): Promise<string[]> {
   const backoffMs = [10_000, 20_000];
   let lastError = "";
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const r = spawnFn("gh", ["pr", "view", prNumber, "--json", "labels", "--jq", ".labels[].name"], { encoding: "utf8" });
+    const r = spawnFn("gh", args, { encoding: "utf8" });
     if (r.status === 0) {
       return r.stdout.split("\n").map((s) => s.trim()).filter(Boolean);
     }
     lastError = r.stderr || (r.status === null ? "processo morto por sinal" : `exit ${r.status}`);
     if (attempt < maxAttempts) {
       const delay = backoffMs[attempt - 1] ?? 30_000;
-      console.warn(`[#7978] tentativa ${attempt}/${maxAttempts} de consultar labels falhou (${lastError.trim()}). Aguardando ${delay / 1000}s...`);
+      console.warn(`[#7978] tentativa ${attempt}/${maxAttempts} de consultar ${what} falhou (${lastError.trim()}). Aguardando ${delay / 1000}s...`);
       await sleepFn(delay);
     }
   }
-  throw new Error(`[#7978] INFRA: não foi possível consultar labels da PR após ${maxAttempts} tentativas. Último erro: ${lastError.trim()}`);
+  throw new Error(
+    `[#7978] INFRA: não foi possível consultar ${what} após ${maxAttempts} tentativas; rode o workflow de novo. ` +
+      `Último erro: ${lastError.trim()}`,
+  );
+}
+
+export async function getPrLabelsWithRetry(
+  prNumber: string,
+  spawnFn: SpawnFn = spawnSync as SpawnFn,
+  sleepFn: (ms: number) => Promise<void> = sleepMs,
+  maxAttempts = 3,
+): Promise<string[]> {
+  const args = ["pr", "view", prNumber, "--json", "labels", "--jq", ".labels[].name"];
+  return ghWithRetry(args, "labels da PR", spawnFn, sleepFn, maxAttempts);
 }
 
 export interface CalibrationTouchCheck {
@@ -149,39 +163,41 @@ export function headAtTime(activities: readonly Activity[], labeledAt: string): 
   return best?.sha ?? null;
 }
 
-function ghLines(args: string[], spawnFn: SpawnFn): string[] {
-  const r = spawnFn("gh", ["api", ...args], { encoding: "utf8" });
-  if (r.status !== 0) throw new Error(`[#7978] INFRA: gh api ${args.join(" ")} falhou: ${r.stderr}`);
-  return r.stdout.split("\n").map((s) => s.trim()).filter(Boolean);
-}
-
 /**
  * Head aprovado: o da branch quando a label foi aplicada pela última vez.
  * `null` quando a API não mostra o evento ou o head daquela hora.
  */
-export function getApprovedHeadSha(prNumber: string, repo: string, spawnFn: SpawnFn = spawnSync as SpawnFn): string | null {
+export async function getApprovedHeadSha(
+  prNumber: string,
+  repo: string,
+  spawnFn: SpawnFn = spawnSync as SpawnFn,
+  sleepFn: (ms: number) => Promise<void> = sleepMs,
+): Promise<string | null> {
+  const ghLines = (what: string, args: string[]) => ghWithRetry(["api", ...args], what, spawnFn, sleepFn, 3);
   // issue events: `labeled` traz `created_at` e `label.name` (docs.github.com/en/rest/issues/events)
-  const labeledAt = ghLines(
+  const events = await ghLines(
+    "eventos da PR",
     [
       "--paginate",
       `repos/${repo}/issues/${prNumber}/events?per_page=100`,
       "--jq",
       `.[] | select(.event == "labeled" and .label.name == "${SIGNOFF_LABEL}") | .created_at`,
     ],
-    spawnFn,
-  ).sort().at(-1);
+  );
+  const labeledAt = events.sort().at(-1);
   if (!labeledAt) return null;
-  const [headRepo, headRef] = ghLines([`repos/${repo}/pulls/${prNumber}`, "--jq", ".head.repo.full_name, .head.ref"], spawnFn);
+  const [headRepo, headRef] = await ghLines("head da PR", [`repos/${repo}/pulls/${prNumber}`, "--jq", ".head.repo.full_name, .head.ref"]);
   if (!headRepo || !headRef) return null;
-  const activities = ghLines(
+  const lines = await ghLines(
+    "atividade da branch",
     [
       "--paginate",
       `repos/${headRepo}/activity?ref=${encodeURIComponent(`refs/heads/${headRef}`)}&per_page=100`,
       "--jq",
       ".[] | {after, timestamp} | tojson",
     ],
-    spawnFn,
-  ).map((line) => JSON.parse(line) as Activity);
+  );
+  const activities = lines.map((line) => JSON.parse(line) as Activity);
   return headAtTime(activities, labeledAt);
 }
 
@@ -234,7 +250,10 @@ export function changedSinceApproval(
     if (ours === base) expected = newBase;
     else if (newBase === base || ours === newBase) expected = ours;
     else if (ours === null || base === null || newBase === null) return true;
-    else expected = merge3(ours, base, newBase);
+    else {
+      expected = merge3(ours, base, newBase);
+      if (expected === null) return true; // conflito, mesmo com o arquivo apagado no head
+    }
     if (expected === null && now !== null) return true;
     return calibrationSurface(path, expected) !== calibrationSurface(path, now);
   });
@@ -292,7 +311,7 @@ async function main(): Promise<void> {
   }
 
   if (labels.includes(SIGNOFF_LABEL)) {
-    const approved = getApprovedHeadSha(prNumber, process.env.GITHUB_REPOSITORY || "{owner}/{repo}");
+    const approved = await getApprovedHeadSha(prNumber, process.env.GITHUB_REPOSITORY || "{owner}/{repo}");
     // force-push tira o commit aprovado do checkout: tenta buscá-lo pelo sha
     if (approved && !hasCommit(approved)) spawnSync("git", ["fetch", "--quiet", "origin", approved], { cwd: ROOT });
     if (!approved || !hasCommit(approved)) {

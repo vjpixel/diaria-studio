@@ -83,7 +83,11 @@ export function gitMergeBase(cwd: string, baseSha: string, headSha: string): str
 
 /** Lê o conteúdo de um arquivo em um SHA específico (`git show {sha}:{path}`). `null` se o arquivo não existir nesse SHA (deletado, ou criado só depois) — nunca lança pra esse caso, que é esperado. */
 export function gitShowFileAtSha(cwd: string, sha: string, path: string): string | null {
-  const result = spawnSync("git", ["show", `${sha}:${path}`], { cwd, encoding: "utf8" });
-  if (result.status !== 0) return null;
-  return result.stdout;
+  const git = (args: string[]) => spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const result = git(["show", `${sha}:${path}`]);
+  if (result.status === 0) return result.stdout;
+  // #16431: `null` é só "arquivo ausente naquele commit"; erro do git não vira ausência.
+  const tree = git(["ls-tree", "--full-tree", "--name-only", sha, "--", path]);
+  if (tree.status === 0 && tree.stdout.trim() === "") return null;
+  throw new Error(`git show ${sha}:${path} falhou: ${(tree.stderr || result.stderr || result.error?.message || "").trim()}`);
 }

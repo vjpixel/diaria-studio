@@ -230,6 +230,7 @@ if [ "$group" = "pr" ] && [ "$sub" = "create" ]; then
     esac
     case "$a" in
       --head=*) head_branch="${a#--head=}" ;;
+      -H?*) head_branch="${a#-H}"; head_branch="${head_branch#=}" ;;
     esac
     prev="$a"
   done
@@ -241,6 +242,11 @@ if [ "$group" = "pr" ] && [ "$sub" = "create" ]; then
     continuo/*) ;;
     *) refuse "gh pr create a partir de '${head_branch:-HEAD destacado}' — só branch continuo/fix-<issue>-<slug> (#6446/#8588)" ;;
   esac
+  # #16431: a checagem de dado pessoal lê a branch atual; --head de outra
+  # publicaria commits que ninguém olhou. A lane não usa --head.
+  current_branch=$(git symbolic-ref --short -q HEAD 2>/dev/null || true)
+  [ "$head_branch" = "$current_branch" ] \
+    || refuse "gh pr create --head '$head_branch' estando em '${current_branch:-HEAD destacado}' — a checagem de dado pessoal lê a branch atual. Rode no worktree de '$head_branch', sem --head (#16431)"
 
   # #16431: o repositório é público — checagem que não roda recusa a PR (antes
   # só avisava). Repo sem o hook usa a cópia do checkout deste shim.

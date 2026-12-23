@@ -13,7 +13,7 @@ import { runPrePush } from "../scripts/hooks/pre-push-scan.mjs";
 // @ts-expect-error hook .mjs sem declaração de tipos
 import { reportGuardFailure } from "../.claude/hooks/block-pr-create-pii-runtime-artifacts.mjs";
 import { CALIBRATION_ALLOWLIST, isCalibrationTouchingFile }from "../scripts/lib/calibration-file-allowlist.ts";
-import { parseRemovedLinesFromUnifiedZeroDiff } from "../scripts/lib/diff-touched-lines.ts";
+import { gitShowFileAtSha, parseRemovedLinesFromUnifiedZeroDiff } from "../scripts/lib/diff-touched-lines.ts";
 import { changedSinceApproval, getApprovedHeadSha, headAtTime, type SpawnFn as GhSpawn } from "../scripts/check-editorial-signoff.ts";
 import { safeFetch } from "../scripts/lib/safe-fetch.ts";
 import { rescueOrphanedWork, type SpawnFn, type SyncLock } from "../scripts/lib/continuo-tick-closure.ts";
@@ -94,7 +94,7 @@ describe("aprovação editorial vale só para o head aprovado", () => {
     assert.equal(headAtTime(activities, "2026-12-22T23:43:58Z"), "d537d616");
     assert.equal(headAtTime(activities, "2026-12-22T00:00:00Z"), null);
   });
-  it("usa a última aplicação da label", () => {
+  it("usa a última aplicação da label", async () => {
     const gh: GhSpawn = (_cmd, args) => {
       const url = args.find((a) => a.startsWith("repos/"))!;
       const stdout = url.includes("/events")
@@ -104,7 +104,16 @@ describe("aprovação editorial vale só para o head aprovado", () => {
           : "o/r\nbranch\n";
       return { status: 0, stdout, stderr: "" };
     };
-    assert.equal(getApprovedHeadSha("1", "o/r", gh), "cd31f20a");
+    assert.equal(await getApprovedHeadSha("1", "o/r", gh), "cd31f20a");
+  });
+  it("falha transitória do gh api é repetida; persistente pede para rodar de novo", async () => {
+    let calls = 0;
+    const flaky: GhSpawn = () => (++calls === 1 ? { status: 1, stdout: "", stderr: "502" } : { status: 0, stdout: "", stderr: "" });
+    const noSleep = async () => {};
+    assert.equal(await getApprovedHeadSha("1", "o/r", flaky, noSleep), null);
+    assert.equal(calls, 2);
+    const down: GhSpawn = () => ({ status: 1, stdout: "", stderr: "502" });
+    await assert.rejects(getApprovedHeadSha("1", "o/r", down, noSleep), /rode o workflow de novo/);
   });
 
   const path = "scripts/lib/coverage-bonus.ts";
@@ -125,6 +134,22 @@ describe("aprovação editorial vale só para o head aprovado", () => {
     assert.deepEqual(changed(approved.replace("x\n", "x2\n"), masterMoved), []);
     assert.deepEqual(changed(approved.replace("d\n", "d2\n"), approvedBase), [path]);
     assert.deepEqual(changed(approved.replace("x\n", "x3\n"), masterMoved), [path]);
+  });
+  it("conflito seguido de arquivo apagado no head é mudança", () => {
+    const masterConflict = approvedBase.replace("a\n", "a3\n");
+    const gone = changedSinceApproval([path], {
+      approved: () => approved,
+      approvedBase: () => approvedBase,
+      head: () => null,
+      headBase: () => masterConflict,
+    });
+    assert.deepEqual(gone, [path]);
+  });
+  it("gitShowFileAtSha: ausente é null, erro do git lança", () => {
+    withRepo(({ dir, git }) => {
+      assert.equal(gitShowFileAtSha(dir, git("rev-parse", "HEAD"), "nao-existe.ts"), null);
+      assert.throws(() => gitShowFileAtSha(dir, "1".repeat(40), "scripts/base.ts"), /git show .* falhou/);
+    });
   });
 });
 
@@ -222,6 +247,16 @@ describe("pre-push", () => {
       assert.ok(res.text.includes('docs/com "aspas".md: e-mail'), res.text);
       assert.ok(res.text.includes("scripts/_tmp_a\tb/x.json: artefato"), res.text);
     }));
+});
+
+describe("branches de resgate só locais", () => {
+  it("falha do for-each-ref é avisada, não vira 'nenhuma'", () => {
+    const spawn: SpawnFn = (_cmd, args) =>
+      args[0] === "for-each-ref" ? { status: 128, stdout: "", stderr: "fatal" } : { status: 0, stdout: "", stderr: "" };
+    const result = rescueOrphanedWork(spawn, "2026-12-23T12:00:00.000Z", LOCK);
+    assert.equal(result.outcome, "clean");
+    assert.match(result.message, /ATENÇÃO.*não consegui listar/);
+  });
 });
 
 describe("resgate do contínuo", () => {

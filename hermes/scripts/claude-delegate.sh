@@ -497,8 +497,30 @@ SAW_CONFIG_ERROR_SIGNAL=0
 # texto gerado pelo modelo). Falha do sed (disco cheio, permissão) nunca aborta
 # a cadeia, mas o log NÃO é guardado sem redação (#16431): o conteúdo sai.
 discard_unredacted_log() {
-  { printf '[claude-openrouter] log descartado: a redação falhou (#16431)\n' > "$1"; } 2>/dev/null || rm -f "$1" || true
-  echo "[claude-openrouter] AVISO: redação de $1 falhou — conteúdo descartado (#16431)" >&2
+  local target="$1" src sig=""
+  # Os sinais que os classificadores de falha leem são guardados antes de
+  # apagar, em frases fixas (nada do log original). No elo codex, só as linhas
+  # de erro da CLI contam (#10586); `ERROR:` sobrevive a essa redução.
+  if declare -F is_codex_lane_model >/dev/null && is_codex_lane_model "${MODEL:-}"; then
+    src=$(codex_lane_cli_error_lines "$target" 2>/dev/null || true)
+  else
+    src=$(cat "$target" 2>/dev/null || true)
+  fi
+  if command grep -qE "Exceeded USD budget" "$target" 2>/dev/null; then sig+=$'Exceeded USD budget\n'; fi
+  if command grep -qiE 'model not found|invalid model|not a valid model|no endpoints found|no allowed providers' <<<"$src"; then
+    sig+=$'ERROR: model not found\n'
+  fi
+  if command grep -qiE "rate.?limit|too many requests|quota exceeded|usage limit|http.{0,10}429|status.{0,10}429|429.{0,10}(too many|rate)|\\(429\\)" <<<"$src" \
+      || { [ -n "${CODEX_LANE_QUOTA_RE:-}" ] && command grep -qiE "$CODEX_LANE_QUOTA_RE" <<<"$src"; }; then
+    sig+=$'ERROR: rate limit\n'
+  fi
+  { : > "$target"; } 2>/dev/null || rm -f "$target" 2>/dev/null || true
+  if [ -s "$target" ]; then
+    echo "[claude-openrouter] AVISO: redação de $target falhou e não consegui apagar o arquivo — ele pode conter a chave, apague à mão (#16431)" >&2
+    return 0
+  fi
+  { printf '[claude-openrouter] log descartado: a redação falhou (#16431)\n%s' "$sig" > "$target"; } 2>/dev/null || true
+  echo "[claude-openrouter] AVISO: redação de $target falhou — conteúdo descartado (#16431)" >&2
 }
 
 redact_secrets_in_file() {

@@ -1248,6 +1248,19 @@ describe("#10560 — gh shim (merge recusado, pr create só de continuo/*, guard
     }
   });
 
+  it("#16431: --head de outra branch é recusado (a checagem lê a atual)", () => {
+    const r3 = join(tmp, "ghrepo-head");
+    initRepo(r3);
+    assert.equal(sh("git", ["checkout", "-q", "-b", "continuo/fix-10560-atual"], r3).status, 0);
+    const before = realCalls();
+    for (const head of [["--head", "continuo/fix-10560-outra"], ["--head=continuo/fix-10560-outra"], ["-Hcontinuo/fix-10560-outra"]]) {
+      const res = gh(["pr", "create", "--title", "t", "--body", "b", ...head], r3);
+      assert.equal(res.status, 3, res.stderr);
+      assert.match(res.stderr, /a checagem de dado pessoal lê a branch atual/);
+    }
+    assert.equal(realCalls(), before);
+  });
+
   it("comando qualquer passa direto (argv intacto)", () => {
     const res = gh(["issue", "list", "--state", "open"]);
     assert.equal(res.status, 0, res.stderr);
