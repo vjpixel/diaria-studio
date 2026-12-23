@@ -35,6 +35,7 @@ import {
   driveFindFolderInRoot,
   buildMultipartBody,
 } from "./drive-helpers.ts"; // #1308 itens 2, 4; #3573
+import { writeFileAtomic } from "./atomic-write.ts";
 import {
   parseDriveFileMetadata,
   parseDriveFileUploadResponse,
@@ -408,8 +409,23 @@ async function driveRenameFile(fileId: string, newName: string): Promise<void> {
 }
 
 /**
+ * Manda um arquivo para a lixeira do Drive (#16422). O sync nunca usa
+ * `DELETE`, que apaga em definitivo. 404 conta como já removido.
+ */
+export async function driveTrashFile(fileId: string): Promise<void> {
+  const res = await gFetchRetry(`${DRIVE_API}/files/${fileId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ trashed: true }),
+  });
+  if (!res.ok && res.status !== 404) {
+    throw new Error(`Drive trash error (${res.status}): ${await res.text()}`);
+  }
+}
+
+/**
  * #998: Máximo de versões `.vN` mantidas por arquivo. Após cada archive,
- * cleanup deleta as versões mais antigas (lowest N) acima desse limite. 3
+ * cleanup manda para a lixeira as versões mais antigas (lowest N) acima desse limite. 3
  * é compromisso entre histórico útil (editor pode revert algumas vezes) e
  * pasta limpa (não acumula 50+ versões em edição com muitos pushes).
  */
@@ -456,8 +472,8 @@ function escapeRegex(s: string): string {
 }
 
 /**
- * #998: Deleta arquivos `.vN` excedentes (mantém últimas MAX_ARCHIVES_PER_FILE).
- * Best-effort: falhas em deletes individuais são logadas mas não bloqueiam.
+ * #998: Manda os `.vN` excedentes para a lixeira (mantém últimas MAX_ARCHIVES_PER_FILE).
+ * Best-effort: falhas individuais são logadas mas não bloqueiam.
  */
 export async function cleanupOldArchives(
   base: string,
@@ -472,11 +488,8 @@ export async function cleanupOldArchives(
   const toDelete = archives.slice(0, archives.length - MAX_ARCHIVES_PER_FILE);
   for (const a of toDelete) {
     try {
-      const r = await gFetchRetry(`${DRIVE_API}/files/${a.id}`, { method: "DELETE" });
-      if (!r.ok && r.status !== 404) {
-        throw new Error(`HTTP ${r.status}: ${await r.text()}`);
-      }
-      console.error(`[drive-sync] cleanup: deleted old archive ${a.name} (${a.id})`);
+      await driveTrashFile(a.id);
+      console.error(`[drive-sync] cleanup: old archive moved to trash ${a.name} (${a.id})`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       result.warnings.push({
@@ -544,17 +557,39 @@ export async function driveExportFile(fileId: string, exportMimeType: string): P
 // Cache helpers
 // ---------------------------------------------------------------------------
 
-export function loadCache(): DriveCache {
-  if (!existsSync(CACHE_PATH)) return { editions: {} };
+/**
+ * Lê o cache. Arquivo ausente é cache vazio; arquivo presente e ilegível é
+ * erro (#16422): tratá-lo como vazio desligava a checagem de conflito e o
+ * `saveCache` do fim da rodada sobrescrevia o conteúdo.
+ */
+export function loadCache(path: string = CACHE_PATH): DriveCache {
+  let raw: string;
   try {
-    return JSON.parse(readFileSync(CACHE_PATH, "utf8")) as DriveCache;
-  } catch {
-    return { editions: {} };
+    raw = readFileSync(path, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { editions: {} };
+    throw new Error(`drive_cache_unreadable: não foi possível ler ${path} (${(err as Error).message})`);
   }
+  let parsed: unknown;
+  let motivo = "sem o objeto `editions`";
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    motivo = (err as Error).message;
+  }
+  const editions = (parsed as DriveCache | undefined)?.editions;
+  if (!editions || typeof editions !== "object" || Array.isArray(editions)) {
+    throw new Error(
+      `drive_cache_unreadable: ${path} corrompido (${motivo}). Nada foi sincronizado e o arquivo ficou intacto. ` +
+        "Restaure uma versão anterior, ou renomeie o arquivo para começar um cache novo " +
+        "(o push então acusa CONFLICT para o que já existe no Drive).",
+    );
+  }
+  return parsed as DriveCache;
 }
 
-export function saveCache(cache: DriveCache): void {
-  writeFileSync(CACHE_PATH, JSON.stringify(cache, null, 2), "utf8");
+export function saveCache(cache: DriveCache, path: string = CACHE_PATH): void {
+  writeFileAtomic(path, JSON.stringify(cache, null, 2));
 }
 
 // ---------------------------------------------------------------------------
