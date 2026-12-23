@@ -186,7 +186,7 @@ export function planRescueBranch(nowIso: string, discriminator: string = randomD
 }
 
 export type RescueOutcome =
-  | { outcome: "clean"; message: string }
+  | { outcome: "clean"; message: string; leftOut?: string[] }
   | { outcome: "rescued"; branch: string; message: string; checkoutBackFailed: boolean }
   | { outcome: "rescue_failed"; message: string }
   | { outcome: "conflict_markers_found"; message: string; files: string[] };
@@ -398,7 +398,23 @@ export function rescueOrphanedWork(
 
     const { outside, rest } = splitOutsideCode(split.work);
     if (rest.length === 0) {
-      return { outcome: "clean", message: `nada a resgatar no checkout compartilhado.${outsideWarning(outside)}` };
+      // arquivo novo já no índice sairia no próximo `git commit` do checkout
+      if (split.work.some((line) => line.startsWith("A"))) {
+        const res = spawn("git", ["--literal-pathspecs", "reset", "-q", "--", ...outside]);
+        if (res.status !== 0) {
+          return {
+            outcome: "rescue_failed",
+            message:
+              `git reset falhou (${res.stderr.trim()}) ao tirar do índice arquivo(s) fora das pastas de código ` +
+              `(${outside.join(", ")}) — investigar antes de qualquer git commit (#16425).`,
+          };
+        }
+      }
+      return {
+        outcome: "clean",
+        leftOut: outside,
+        message: `nada a resgatar no checkout compartilhado.${outsideWarning(outside)}`,
+      };
     }
 
     const plan = planRescueBranch(nowIso);
@@ -425,7 +441,8 @@ export function rescueOrphanedWork(
 
     const excluded = [...split.scratch, ...outside];
     if (excluded.length > 0) {
-      const unstageRes = spawn("git", ["reset", "-q", "--", ...excluded]);
+      // literal: nome de arquivo pode parecer pathspec (`:(x)a.txt`)
+      const unstageRes = spawn("git", ["--literal-pathspecs", "reset", "-q", "--", ...excluded]);
       if (unstageRes.status !== 0) {
         return {
           outcome: "rescue_failed",
@@ -659,9 +676,18 @@ export function rescueOrphanedMasterCommits(
       return { outcome: "clean", message: "master local já está em paridade com origin/master — nada a recuperar." };
     }
 
-    const plan = planMasterCommitRescueBranch(nowIso);
-    const branchCreateRes = spawn("git", ["branch", plan.branchName]);
-    if (branchCreateRes.status !== 0) {
+    // Reset recusado num tick anterior já deixou uma branch neste HEAD: reaproveita.
+    const existingRes = spawn("git", [
+      "for-each-ref",
+      "--points-at",
+      "HEAD",
+      "--format=%(refname:short)",
+      "refs/heads/continuo/rescue-master-*",
+    ]);
+    const existing = existingRes.status === 0 ? existingRes.stdout.trim().split("\n")[0] : "";
+    const plan = existing ? { branchName: existing } : planMasterCommitRescueBranch(nowIso);
+    const branchCreateRes = existing ? null : spawn("git", ["branch", plan.branchName]);
+    if (branchCreateRes && branchCreateRes.status !== 0) {
       return {
         outcome: "rescue_failed",
         message:

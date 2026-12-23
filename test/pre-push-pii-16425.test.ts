@@ -11,6 +11,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runPrePush } from "../scripts/hooks/pre-push-scan.mjs";
 import {
+  countDisallowedEmailLines,
+  extractEmailsSet,
+  isEmailLineFullyExempt,
+  isRuntimeArtifactPath,
+} from "../.claude/hooks/block-pr-create-pii-runtime-artifacts.mjs";
+import { findDisallowedEmails } from "../scripts/check-no-real-emails.ts";
+import {
   checkRescueBranch,
   pushRescueBranch,
   rescueOrphanedMasterCommits,
@@ -160,11 +167,72 @@ describe("#16425: resgate do contínuo", () => {
       assert.ok(!result.message.includes(EMAIL));
       assert.equal(r.git("show", "b:docs/nota.md"), EMAIL);
     }));
+  it("arquivo novo staged fora das pastas sai do índice mesmo sem nada a resgatar", () =>
+    withRepo((r) => {
+      r.git("checkout", "-q", "master");
+      r.write("solto.csv", "x");
+      r.git("add", "solto.csv");
+      const result = rescueOrphanedWork(r.spawn, undefined, LOCK);
+      assert.equal(result.outcome, "clean");
+      assert.deepEqual(result.outcome === "clean" ? result.leftOut : [], ["solto.csv"]);
+      assert.equal(r.git("diff", "--cached", "--name-only"), "");
+      assert.ok(existsSync(join(r.dir, "solto.csv")));
+    }));
+  it("nome com sintaxe de pathspec não trava o resgate", { skip: process.platform === "win32" }, () =>
+    withRepo((r) => {
+      r.git("checkout", "-q", "master");
+      r.write("scripts/novo.ts", "ok");
+      r.write(":(x)solto.txt", "x");
+      const result = rescueOrphanedWork(r.spawn, undefined, LOCK);
+      assert.equal(result.outcome, "rescued");
+      if (result.outcome === "rescued") assert.deepEqual(committed(r, result.branch), ["scripts/novo.ts"]);
+      r.git("checkout", "-q", "master");
+      r.write(":(y)outro.txt", "x");
+      r.git("--literal-pathspecs", "add", ":(y)outro.txt");
+      assert.equal(rescueOrphanedWork(r.spawn, undefined, LOCK).outcome, "clean");
+    }));
+  it("reset recusado não cria branch nova a cada tick", () =>
+    withRepo((r) => {
+      r.git("checkout", "-q", "master");
+      r.git("remote", "add", "origin", r.dir);
+      r.commit("scripts/direto.ts", "direto em master");
+      const spawn: SpawnFn = (cmd, args) => {
+        if (args[0] === "fetch") return { status: 0, stdout: "", stderr: "" };
+        if (args[0] === "reset") return { status: 1, stdout: "", stderr: "recusado" };
+        return r.spawn(cmd, args);
+      };
+      const first = rescueOrphanedMasterCommits(spawn, "2026-12-23T10:00:00.000Z", LOCK);
+      const second = rescueOrphanedMasterCommits(spawn, "2026-12-23T11:00:00.000Z", LOCK);
+      assert.equal(first.outcome === "rescued" && second.outcome === "rescued" && first.branch === second.branch, true);
+      assert.equal(r.git("branch", "--list", "continuo/*").split("\n").length, 1);
+    }));
   it("classifica caminho citado pelo porcelain", () => {
     assert.equal(unquotePorcelainPath('"a\\303\\247 b.txt"'), "aç b.txt");
     const split = splitOutsideCode(['?? "docs/a b.md"', "?? nova-pasta/", " M package.json"]);
     assert.deepEqual(split.outside, ["nova-pasta/"]);
     assert.equal(split.rest.length, 2);
+  });
+});
+
+describe("#16425: forma de e-mail", () => {
+  it("sequência longa com @ não custa tempo quadrático, e endereço colado ainda é achado", () => {
+    const long = "a".repeat(200_000);
+    const t = performance.now();
+    assert.equal(countDisallowedEmailLines([`${long} @`, `@${long}`]), 0);
+    assert.equal(countDisallowedEmailLines([`${long}${EMAIL}${"-".repeat(1000)}`]), 1);
+    assert.equal(extractEmailsSet(`${long}@${long}`).size, 0);
+    assert.ok(performance.now() - t < 5000);
+  });
+  it("asset retina, unit instanciada e código *-backup/*-dump passam; o resto não", () => {
+    const at = (domain: string) => ["app", domain].join("@");
+    for (const t of [at("2x.png"), at("prod.service")]) {
+      assert.equal(countDisallowedEmailLines([t]), 0, t);
+      assert.equal(isEmailLineFullyExempt(t, null), true, t);
+      assert.deepEqual(findDisallowedEmails("scripts/a.ts", t), [], t);
+    }
+    assert.equal(countDisallowedEmailLines([at("prod.services")]), 1);
+    for (const p of ["scripts/db-backup.ts", "scripts/kv-dump.mjs", "test/x-dump.test.ts"]) assert.ok(!isRuntimeArtifactPath(p), p);
+    for (const p of ["x/subs-backup.json", "x/subs_dump.csv", "dump.ts", "scripts/_tmp_a/b-dump.ts"]) assert.ok(isRuntimeArtifactPath(p), p);
   });
 });
 

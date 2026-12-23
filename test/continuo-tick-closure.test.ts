@@ -504,6 +504,7 @@ describe("rescueOrphanedMasterCommits (#8588)", () => {
       "git status": [ok("")],
       "git fetch": [ok()],
       "git rev-list": [ok(`${sha2}\n${sha1}\n`)],
+      "git for-each-ref": [ok()],
       "git branch": [ok()],
       "git reset": [ok()],
     });
@@ -527,6 +528,7 @@ describe("rescueOrphanedMasterCommits (#8588)", () => {
       "git status": [ok("")],
       "git fetch": [ok()],
       "git rev-list": [ok("abc123\n")],
+      "git for-each-ref": [ok()],
       "git branch": [fail("já existe uma branch com esse nome")],
     });
     const result = rescueOrphanedMasterCommits(spawn, "2026-09-21T23:20:00.000Z", NOOP_LOCK);
@@ -540,6 +542,7 @@ describe("rescueOrphanedMasterCommits (#8588)", () => {
       "git status": [ok("")],
       "git fetch": [ok()],
       "git rev-list": [ok("abc123\n")],
+      "git for-each-ref": [ok()],
       "git branch": [ok()],
       "git reset": [fail("local changes would be overwritten")],
     });
@@ -568,6 +571,7 @@ describe("rescueOrphanedMasterCommits (#8588)", () => {
       "git status": [ok("")],
       "git fetch": [ok()],
       "git rev-list": [ok("abc123\n")],
+      "git for-each-ref": [ok()],
       "git branch": [ok()],
       "git reset": [ok()],
     });
@@ -616,15 +620,15 @@ describe("#11544 rascunhos de review (.rv*.md) nunca viram PR de rescue", () => 
       "git grep": [fail()],
       "git checkout": [ok(), ok()],
       "git add": [ok()],
-      "git reset": [ok()],
+      "git --literal-pathspecs": [ok()],
       "git commit": [ok()],
     });
     const result = rescueOrphanedWork(spawn, "2026-10-28T20:40:35.000Z", NOOP_LOCK);
     assert.equal(result.outcome, "rescued");
     const addIdx = calls.findIndex((c) => c[1] === "add");
-    const resetIdx = calls.findIndex((c) => c[1] === "reset");
+    const resetIdx = calls.findIndex((c) => c[2] === "reset");
     const commitIdx = calls.findIndex((c) => c[1] === "commit");
-    assert.deepEqual(calls[resetIdx], ["git", "reset", "-q", "--", ".rv11490.md"]);
+    assert.deepEqual(calls[resetIdx], ["git", "--literal-pathspecs", "reset", "-q", "--", ".rv11490.md"]);
     assert.ok(addIdx < resetIdx && resetIdx < commitIdx);
   });
 
@@ -634,7 +638,7 @@ describe("#11544 rascunhos de review (.rv*.md) nunca viram PR de rescue", () => 
       "git grep": [fail()],
       "git checkout": [ok()],
       "git add": [ok()],
-      "git reset": [fail("index.lock")],
+      "git --literal-pathspecs": [fail("index.lock")],
     });
     const result = rescueOrphanedWork(spawn, "2026-10-28T20:40:35.000Z", NOOP_LOCK);
     assert.equal(result.outcome, "rescue_failed");
@@ -681,13 +685,13 @@ describe("#14700 scratch consumido pelo daily-review", () => {
       "git grep": [fail()],
       "git checkout": [ok(), ok()],
       "git add": [ok()],
-      "git reset": [ok()],
+      "git --literal-pathspecs": [ok()],
       "git commit": [ok()],
     });
     const result = rescueOrphanedWork(spawn, "2026-12-03T14:13:09.000Z", NOOP_LOCK);
     assert.equal(result.outcome, "rescued");
-    const resetIdx = calls.findIndex((c) => c[1] === "reset");
-    assert.deepEqual(calls[resetIdx], ["git", "reset", "-q", "--", ".daily-review-issue-body.md"]);
+    const resetIdx = calls.findIndex((c) => c[2] === "reset");
+    assert.deepEqual(calls[resetIdx], ["git", "--literal-pathspecs", "reset", "-q", "--", ".daily-review-issue-body.md"]);
     assert.ok(resetIdx < calls.findIndex((c) => c[1] === "commit"));
   });
 });

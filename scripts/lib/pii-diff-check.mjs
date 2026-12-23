@@ -7,7 +7,7 @@
 // com `git` injetado; nenhum I/O próprio. Os comentários que citam "o hook"
 // vêm do arquivo de origem.
 
-import { isAllowedEmail } from "./email-allowlist.mjs";
+import { isAllowedEmail, isNotAnEmail } from "./email-allowlist.mjs";
 
 /** Padrões de path que nunca deveriam estar versionados — artefato de
  * runtime (#6753). Casam contra o path RELATIVO ao repo (barras `/`, nunca
@@ -29,10 +29,10 @@ export const RUNTIME_ARTIFACT_PATH_PATTERNS = [
   /(^|\/)tmp_[^/]*(\/|$)/i,
   /^data\//i, // qualquer path sob data/ — CLAUDE.md: nada ali é pra ir pro repo
   /(^|\/)[\w.-]*-backup\d*\//i, // diretório *-backup*/ (scripts/_tmp_engagement_backup3/)
-  /(^|\/)[\w.-]*[-_]backups?\.[^/]+$/i, // arquivo bare *-backup.ext / *_backups.ext
+  /(^|\/)[\w.-]*[-_]backups?\.(?!(?:[^/]*\.)?(?:ts|mts|mjs)$)[^/]+$/i, // arquivo bare *-backup.ext / *_backups.ext
   /(^|\/)dumps?(\/|$)/i, // diretório (ou arquivo sem extensão) literalmente "dump"/"dumps"
   /(^|\/)dumps?\.[^/]+$/i, // arquivo bare "dump.ext"/"dumps.ext" (sem prefixo)
-  /(^|\/)[\w.-]*[-_]dumps?\.[^/]+$/i, // arquivo *-dump.ext / *_dumps.ext
+  /(^|\/)[\w.-]*[-_]dumps?\.(?!(?:[^/]*\.)?(?:ts|mts|mjs)$)[^/]+$/i, // arquivo *-dump.ext / *_dumps.ext
   /(^|\/)\.cache(\/|$)/i,
   /\.tmp$/i,
   // #6971 — rascunho de SESSÃO (corpo de PR, comentário de review, patch
@@ -80,7 +80,10 @@ export function isFixturePath(path) {
 /** Regex de detecção de e-mail — mesma forma usada em todo o repo
  * (`scripts/lib/canonicalize-gmail.ts` e afins), suficiente pra detecção
  * (não precisa de RFC completo pra este guard). */
-export const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+// Tamanhos limitados (parte local 64, domínio 253): sem isso, sequência longa
+// sem quebra custa tempo quadrático. Endereço colado em texto longo ainda casa,
+// pelo trecho final.
+export const EMAIL_RE = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}/;
 
 /**
  * Endereços que casam `EMAIL_RE` mas comprovadamente NÃO são PII de ninguém
@@ -155,6 +158,7 @@ export function isEmailLineFullyExempt(line, extraExemptSet) {
     const lower = m.toLowerCase();
     if (ALLOWLISTED_EMAILS.includes(lower)) return "";
     if (extraExemptSet && extraExemptSet.has(lower)) return "";
+    if (isNotAnEmail(lower)) return "";
     return m;
   });
   return !EMAIL_RE.test(stripped);
