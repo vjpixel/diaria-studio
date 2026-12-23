@@ -14,6 +14,8 @@
  */
 import { isAggregator } from "./aggregators.ts";
 import { realTitle } from "./newsletter-consensus.ts";
+import { safeFetch, readTextCapped } from "./safe-fetch.ts"; // #16379, #16380
+import { matchElement, tagSegments, MAX_META_CHARS } from "./html-linear.ts"; // #16380
 
 export const TITLE_FETCH_TIMEOUT_MS = 8000;
 const MAX_HTML_CHARS = 300_000;
@@ -35,23 +37,25 @@ function decodeEntities(s: string): string {
     return ENTITIES[e.toLowerCase()] ?? m;
   });
 }
-const clean = (s: string) => decodeEntities(s).replace(/\s+/g, " ").trim();
+const clean = (s: string) => decodeEntities(s).replace(/\s+/g, " ").trim().slice(0, MAX_META_CHARS);
 
 /** `og:title` primeiro (sem sufixo de site), `<title>` como fallback. */
 export function extractPageTitle(html: string): string | null {
   const head = html.slice(0, MAX_HTML_CHARS);
-  for (const tag of head.match(/<meta\b[^>]*>/gi) ?? []) {
+  for (const { start, gt } of tagSegments(head, /<meta\b/gi)) {
+    if (gt === -1) break;
+    const tag = head.slice(start, gt + 1);
     if (!/\b(?:property|name)\s*=\s*["']og:title["']/i.test(tag)) continue;
     const content = tag.match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
     const value = clean(content?.[1] ?? content?.[2] ?? "");
     if (value) return value;
   }
-  const t = head.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const value = t ? clean(t[1]) : "";
+  const t = matchElement(head, /<title/gi, /<\/title>/gi);
+  const value = t !== null ? clean(t) : "";
   return value || null;
 }
 
-export async function fetchPageTitle(url: string, fetchImpl: FetchLike = fetch as unknown as FetchLike,
+export async function fetchPageTitle(url: string, fetchImpl: FetchLike = safeFetch as unknown as FetchLike,
   timeoutMs = TITLE_FETCH_TIMEOUT_MS): Promise<TitleOutcome> {
   let parsed: URL;
   try { parsed = new URL(url); } catch { return {reason: "url_invalida"}; }
@@ -61,7 +65,7 @@ export async function fetchPageTitle(url: string, fetchImpl: FetchLike = fetch a
     const res = await fetchImpl(url, {headers: {"User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml"},
       signal: AbortSignal.timeout(timeoutMs), redirect: "follow"});
     if (!res.ok) return {reason: [401, 402, 403].includes(res.status) ? `acesso_negado_http_${res.status}` : `http_${res.status}`};
-    const title = extractPageTitle(await res.text());
+    const title = extractPageTitle(await readTextCapped(res as unknown as Response));
     if (!title) return {reason: "sem_titulo_na_pagina"};
     if (CHALLENGE_TITLE.test(title) || !realTitle(title)) return {reason: "titulo_generico_ou_desafio"};
     return {title};

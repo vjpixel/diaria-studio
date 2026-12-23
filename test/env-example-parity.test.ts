@@ -28,6 +28,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   // Sinal interno hook → CLI do preflight do `gh pr create` (#14216), nunca no .env.
   DIARIA_PREFLIGHT_BODY_UNKNOWN: "sinal interno do hook block-pr-create-preflight",
+  // Override de teste do safe-fetch (#16379): só vale com NODE_TEST_CONTEXT e só para loopback.
+  DIARIA_SAFE_FETCH_ALLOW_HOSTS: "override de teste para servidor local",
   // Sistema operacional / terminal / Node.
   PATH: "sistema",
   COMSPEC: "sistema (Windows)",

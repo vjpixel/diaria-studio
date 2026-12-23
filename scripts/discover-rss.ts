@@ -35,6 +35,8 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import Papa from "papaparse";
 import { fetchRss } from "./fetch-rss.ts";
+import { safeFetch, readTextCapped } from "./lib/safe-fetch.ts"; // #16379, #16380
+import { tagSegments } from "./lib/html-linear.ts"; // #16380
 import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 
@@ -122,10 +124,10 @@ export function extractFeedsFromHtml(html: string, baseUrl: string): string[] {
   const feeds: string[] = [];
   // Regex permissiva — atributos podem vir em qualquer ordem.
   // Captura tags <link ...> com rel=alternate + type=rss/atom.
-  const linkRe = /<link\s+([^>]+)\/?>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = linkRe.exec(html)) !== null) {
-    const attrs = match[1];
+  for (const { openEnd, gt } of tagSegments(html, /<link(?=\s)/gi)) {
+    if (gt === -1) break;
+    if (gt < openEnd + 2) continue;
+    const attrs = html.slice(openEnd, gt).trimStart();
     const isAlternate = /\brel\s*=\s*["']?alternate["']?/i.test(attrs);
     const isFeed = /\btype\s*=\s*["']?application\/(rss|atom)\+xml["']?/i.test(
       attrs,
@@ -151,13 +153,12 @@ async function fetchHtmlFeeds(url: string, timeoutMs: number): Promise<string[]>
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       headers: {
         "User-Agent": "DiariaBot/1.0 (+https://diar.ia.br) RSS discovery",
         Accept: "text/html, */*",
       },
       signal: controller.signal,
-      redirect: "follow",
     });
     const ct = res.headers.get("content-type") ?? "";
     if (!res.ok || (!ct.includes("html") && !ct.includes("xml"))) {
@@ -165,7 +166,7 @@ async function fetchHtmlFeeds(url: string, timeoutMs: number): Promise<string[]>
       await res.body?.cancel().catch(() => {});
       return [];
     }
-    const html = await res.text();
+    const html = await readTextCapped(res);
     return extractFeedsFromHtml(html, url);
   } catch {
     return [];

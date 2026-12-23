@@ -21,6 +21,9 @@ import {
 import { canonicalize } from "../scripts/lib/url-utils.ts";
 import type { CacheEntry } from "../scripts/lib/url-verify-cache.ts";
 
+// #16379: o servidor local deste teste é loopback, que a busca segura recusa.
+process.env.DIARIA_SAFE_FETCH_ALLOW_HOSTS = "127.0.0.1";
+
 function paragraphs(n: number, sentence: string): string {
   return Array.from({ length: n }, (_, i) => `<p>${sentence} Parágrafo ${i + 1} com mais detalhes do caso.</p>`).join("");
 }

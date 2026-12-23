@@ -20,6 +20,15 @@ import { runCli } from "./lib/cli-exit.ts";
 import { extractDateFromBody } from "./lib/extract-date.ts"; // #1554 P2 — populate published_date inline
 import { assessPaywallPreview } from "./lib/diaria/paywall-preview.ts"; // #12645
 import { htmlToText } from "./fetch-source-text.ts"; // #12645
+import {
+  safeFetch,
+  safeDispatcher,
+  validateUrl,
+  readUndiciTextCapped,
+  MAX_HTML_BYTES,
+} from "./lib/safe-fetch.ts"; // #16379, #16380
+import { guardBrowserPage } from "./lib/safe-browser.ts"; // #16379
+import { matchElement, matchTagAttrEitherOrder, matchTextElement, stripTags } from "./lib/html-linear.ts"; // #16380
 import { isVideoUrl } from "./lib/video-youtube-resolve.ts"; // #3288: fonte única — antes duplicada byte-a-byte aqui e em launch-heuristics.ts
 
 // #717 hypothesis #3: concorrência do browser fallback. Default 4 — Puppeteer
@@ -283,11 +292,11 @@ export const BROWSER_UA =
  * mencionam "404" no conteúdo (ex: "Como resolvi o erro 404 no nginx").
  */
 export function detectSoft404Title(body: string): string | null {
-  const titleMatch = body.match(/<title[^>]*>([^<]{1,200})<\/title>/);
-  if (!titleMatch) return null;
-  const title = titleMatch[1].toLowerCase();
+  const found = matchTextElement(body, /<title/g, "</title>", 200);
+  if (found === null) return null;
+  const title = found.toLowerCase();
   if (/\b(404|not found|not exist|página não encontrada|artigo não encontrado|conteúdo não encontrado|page not found|no such page)\b/.test(title)) {
-    return titleMatch[1].trim();
+    return found.trim();
   }
   return null;
 }
@@ -301,31 +310,37 @@ export function detectSoft404Title(body: string): string | null {
  * Retorna null se não encontrar fonte primária confiável.
  */
 async function resolveAggregator(url: string, aggregatorHost: string, timeoutMs: number): Promise<string | null> {
+  if (validateUrl(url) !== null) return null;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await request(url, {
       method: "GET",
+      dispatcher: safeDispatcher,
       signal: ctrl.signal,
       headers: { "user-agent": "Mozilla/5.0 (compatible; DiariaBot/1.0)" },
     });
     if (res.statusCode >= 400) return null;
 
-    const body = await res.body.text();
+    const body = await readUndiciTextCapped(res.body);
 
     // 1. og:url
-    const ogUrl =
-      body.match(/<meta[^>]+property=["']og:url["'][^>]+content=["']([^"']+)["']/i)?.[1] ??
-      body.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:url["']/i)?.[1];
+    const ogUrl = matchTagAttrEitherOrder(body, {
+      tag: /<meta/gi,
+      key: /property=["']og:url["']/gi,
+      value: /content=["']/gi,
+    });
     if (ogUrl) {
       const h = domain(ogUrl);
       if (h && h !== aggregatorHost && !SOCIAL_DOMAINS.has(h)) return canonicalize(ogUrl);
     }
 
     // 2. canonical
-    const canonical =
-      body.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i)?.[1] ??
-      body.match(/<link[^>]+href=["']([^"']+)["'][^>]+rel=["']canonical["']/i)?.[1];
+    const canonical = matchTagAttrEitherOrder(body, {
+      tag: /<link/gi,
+      key: /rel=["']canonical["']/gi,
+      value: /href=["']/gi,
+    });
     if (canonical) {
       const h = domain(canonical);
       if (h && h !== aggregatorHost && !SOCIAL_DOMAINS.has(h)) return canonicalize(canonical);
@@ -333,9 +348,7 @@ async function resolveAggregator(url: string, aggregatorHost: string, timeoutMs:
 
     // 3. Primeiro link externo em <article> ou <main>
     const contentArea =
-      body.match(/<article[^>]*>([\s\S]*?)<\/article>/i)?.[1] ??
-      body.match(/<main[^>]*>([\s\S]*?)<\/main>/i)?.[1] ??
-      body;
+      matchElement(body, /<article/gi, /<\/article>/gi) ?? matchElement(body, /<main/gi, /<\/main>/gi) ?? body;
 
     const externalLinks = [...contentArea.matchAll(/href=["'](https?:\/\/[^"'#?]+)["']/gi)]
       .map((m) => m[1])
@@ -361,9 +374,8 @@ async function resolveAggregator(url: string, aggregatorHost: string, timeoutMs:
  */
 async function followRedirects(url: string, timeoutMs: number): Promise<{ finalUrl: string; redirected: boolean }> {
   try {
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       method: "HEAD",
-      redirect: "follow",
       signal: AbortSignal.timeout(timeoutMs),
     });
     const finalUrl = canonicalize(res.url || url);
@@ -460,6 +472,10 @@ export async function verify(
 
   if (PAYWALL_DOMAINS.has(host)) return { verdict: "paywall", finalUrl: effectiveUrl, note: "known-paywall domain", ...(resolvedFrom ? { resolvedFrom } : {}) };
 
+  // #16379: endereço interno ou esquema que não é http(s) não é buscado.
+  const forbidden = validateUrl(effectiveUrl);
+  if (forbidden) return { verdict: "blocked", finalUrl: effectiveUrl, note: forbidden, ...(resolvedFrom ? { resolvedFrom } : {}) };
+
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
 
@@ -469,7 +485,7 @@ export async function verify(
     // hosts evita gerar `anti_bot` falso e vai direto pro GET.
     const bypassHead = shouldBypassHeadFor(host);
     if (!bypassHead) {
-      const head = await request(effectiveUrl, { method: "HEAD", signal: ctrl.signal });
+      const head = await request(effectiveUrl, { method: "HEAD", signal: ctrl.signal, dispatcher: safeDispatcher });
       if (head.statusCode >= 400) {
         const r = classifyHttpStatus(head.statusCode, host, "HEAD");
         // #899: anti_bot em HEAD é sinal de bot-blocking — segue pra GET com
@@ -490,6 +506,7 @@ export async function verify(
 
     const get = await request(effectiveUrl, {
       method: "GET",
+      dispatcher: safeDispatcher,
       signal: ctrl.signal,
       headers: { "user-agent": userAgent },
     });
@@ -500,12 +517,12 @@ export async function verify(
 
     // #717 hypothesis #1: persistir body raw pra verify-dates não re-fetchar.
     // Lê raw primeiro, depois deriva versão truncada/lowercase pros checks.
-    const rawBody = await get.body.text();
+    const rawBody = await readUndiciTextCapped(get.body);
     saveCachedBody(bodiesDir, effectiveUrl, rawBody);
     const body = rawBody.slice(0, 50_000).toLowerCase();
     const paywallNote = detectPaywallPreview(rawBody);
     if (paywallNote) return { verdict: "paywall", finalUrl: effectiveUrl, note: paywallNote, ...(resolvedFrom ? { resolvedFrom } : {}) };
-    if (body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").length < 500) {
+    if (stripTags(body, " ").replace(/\s+/g, " ").length < 500) {
       if (browser) return { ...(await verifyWithBrowser(url, browser, bodiesDir)), ...(resolvedFrom ? { resolvedFrom } : {}) };
       return { verdict: "uncertain", finalUrl: effectiveUrl, note: "body < 500 chars", ...(resolvedFrom ? { resolvedFrom } : {}) };
     }
@@ -603,9 +620,12 @@ async function verifyWithBrowser(
   timeoutMs = 20000
 ): Promise<VerifyResult> {
   const finalUrl = canonicalize(url);
+  const forbidden = validateUrl(finalUrl);
+  if (forbidden) return { verdict: "blocked", finalUrl, note: forbidden };
   let page;
   try {
     page = await browser.newPage();
+    await guardBrowserPage(page);
     await page.setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
     // Stealth evasions: hide WebDriver flag and mock chrome runtime
     await page.evaluateOnNewDocument(() => {
@@ -625,10 +645,11 @@ async function verifyWithBrowser(
       // com whatever the page rendered up to this point.
     }
 
-    const bodyText = await page.evaluate(() => document.body?.innerText ?? "");
+    // #16380: o mesmo teto do caminho HTTP (aqui em caracteres).
+    const bodyText = (await page.evaluate(() => document.body?.innerText ?? "")).slice(0, MAX_HTML_BYTES);
     // #12645: mesmo detector de prévia do path GET, com o HTML renderizado
     // (schema.org/meta/classe) e o texto visível (frase de corte + palavras).
-    const renderedHtml = await page.content();
+    const renderedHtml = (await page.content()).slice(0, MAX_HTML_BYTES);
     const browserPaywallNote = detectPaywallPreview(renderedHtml, bodyText);
     if (browserPaywallNote) {
       return { verdict: "paywall", finalUrl, note: `browser ${browserPaywallNote}` };
