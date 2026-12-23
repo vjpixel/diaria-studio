@@ -291,8 +291,8 @@ Vão para o Doppler (`diaria-studio` / `dev`), nunca para o repo:
   ambiente). Sem developer token, ou com `GOOGLE_APPLICATION_CREDENTIALS`
   vazio ou apontando pra arquivo inexistente, o wrapper sai com erro claro
   em vez de subir o servidor sem credencial. O wrapper usa o binário
-  `google-ads-mcp` instalado (`pipx install
-  git+https://github.com/googleads/google-ads-mcp.git`) e, se ele faltar, cai
+  `google-ads-mcp` instalado (`pipx install --force
+  git+https://github.com/googleads/google-ads-mcp.git@70f2665fda9e56b067428222929b9195d8573e01`, #16391) e, se ele faltar, cai
   em `pipx run --spec`, que é lento com cache frio. **Requer `pipx` para
   instalar** (Python ≥3.10) nas 3 máquinas — `pip install --user pipx &&
   pipx ensurepath`, reabrir o terminal (achado do #6450).

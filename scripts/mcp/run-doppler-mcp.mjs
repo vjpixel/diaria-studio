@@ -10,7 +10,7 @@
  */
 import {
   DOPPLER_MCP_TOKEN_KEY,
-  buildDopplerChildEnv,
+  buildChildEnv,
   buildSpawnSpec,
   launch,
   loadEnvOrExit,
@@ -23,4 +23,4 @@ if (resolved.error) {
   process.stderr.write(resolved.error + "\n");
   process.exit(1);
 }
-launch(buildSpawnSpec(resolved.command, resolved.args), buildDopplerChildEnv(merged, resolved.childEnv));
+launch(buildSpawnSpec(resolved.command, resolved.args), buildChildEnv(merged, [], resolved.childEnv));

@@ -104,7 +104,7 @@ describe("#15101 scripts/ci-install-ffmpeg.sh com apt-get falso", { skip: !canRu
     const dir = join(base, name);
     const bin = join(dir, "bin");
     spawnSync("mkdir", ["-p", bin]);
-    for (const tool of ["bash", "timeout", "sleep", "env", "cat", "echo", "touch", "chmod", "mkdir", "rm", "mv", "tee"]) {
+    for (const tool of ["bash", "timeout", "sleep", "env", "cat", "echo", "touch", "chmod", "mkdir", "rm", "mv", "tee", "cp", "sha256sum"]) {
       const p = which(tool).stdout.trim();
       if (p && p.startsWith("/")) symlinkSync(p, join(bin, tool));
     }
