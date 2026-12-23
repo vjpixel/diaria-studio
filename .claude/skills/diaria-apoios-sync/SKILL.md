@@ -142,7 +142,9 @@ O primeiro preenche `apoiador_token` e `apoiador_conteudo_token` (todos os
 níveis) e as entradas KV dos dois; sem eles a pessoa recebe os links antigos. O
 token sai do e-mail, então rodar de novo não troca o de quem já tem. Também não
 apaga token de quem deixou de apoiar: o link segue abrindo, mas a página não
-mostra bônus nem voto depois que o sync do nível tira a pessoa. O segundo grava
+mostra bônus nem voto depois que o sync do nível tira a pessoa (exceção: pelo
+botão do e-mail da votação, quem está no eleitorado da cédula aberta ainda
+vota). O segundo grava
 o início no Núcleo (contagem da caneca) a partir do `contacts.jsonl`; só
 adiciona e sobrescreve.
 
