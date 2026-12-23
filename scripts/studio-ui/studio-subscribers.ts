@@ -34,8 +34,9 @@
  * dados", nunca quebra.
  */
 
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import type { IngestManifest } from "../lib/diaria-subscribers-ingest-manifest.ts";
 import type { DatabaseSync } from "node:sqlite";
 import {
   openDiariaSubscribersDbSafe,
@@ -45,6 +46,7 @@ import {
   getSubscriberTimeline,
   getAliasesForSubscriber,
   getSubscriptionsForSubscriber,
+  acquisitionEnteredAt,
   getAttributesForSubscriber,
   getAllSubscriberPlatforms,
   getAllAttributeKeyCoverage,
@@ -180,9 +182,33 @@ export interface PlatformIngest {
   archived: boolean;
   /** Mais de `INGEST_STALE_DAYS` dias, ou nunca ingerida. */
   stale: boolean;
+  /** O manifest do ingest registra rodada incompleta (ou está ilegível). */
+  partial: boolean;
 }
 
-export function getIngestFreshness(db: DatabaseSync, now: Date = new Date()): PlatformIngest[] {
+const INGEST_MANIFESTS: Partial<Record<Platform, string>> = {
+  kit: "kit-ingest-manifest.json",
+  brevo_diaria: "brevo-ingest-manifest.json",
+};
+
+/** Manifest ausente não acusa nada; ilegível conta como parcial. */
+function ingestIsPartial(dir: string | null, platform: Platform): boolean {
+  const file = INGEST_MANIFESTS[platform];
+  if (!dir || !file || !existsSync(join(dir, file))) return false;
+  try {
+    const manifest = JSON.parse(readFileSync(join(dir, file), "utf8")) as IngestManifest;
+    return manifest.entries.some((e) => e.status !== "ok");
+  } catch {
+    return true;
+  }
+}
+
+export function getIngestFreshness(
+  db: DatabaseSync,
+  now: Date = new Date(),
+  /** Pasta dos manifests (a do `.db`). */
+  manifestDir: string | null = null,
+): PlatformIngest[] {
   const rows = db
     .prepare("SELECT platform, MAX(updated_at) AS last FROM subscription GROUP BY platform")
     .all() as Array<{ platform: string; last: string | null }>;
@@ -191,7 +217,8 @@ export function getIngestFreshness(db: DatabaseSync, now: Date = new Date()): Pl
     const lastIngestAt = byPlatform.get(platform) ?? null;
     const archived = platform === "beehiiv";
     const age = now.getTime() - Date.parse(lastIngestAt ?? "");
-    return { platform, lastIngestAt, archived, stale: !archived && !(age <= INGEST_STALE_DAYS * 86_400_000) };
+    const stale = !archived && !(age <= INGEST_STALE_DAYS * 86_400_000);
+    return { platform, lastIngestAt, archived, stale, partial: ingestIsPartial(manifestDir, platform) };
   });
 }
 
@@ -220,7 +247,7 @@ export function searchSubscribersByEmail(
       attributes: getAttributesForSubscriber(db, subscriberId),
       leitor: computeStoreLeitorResult(db, subscriberId, caps),
     }));
-    return { query: email, db: layer, subscribers, ingest: getIngestFreshness(db, opts.now), note: CROSS_PLATFORM_FLOOR_NOTE };
+    return { query: email, db: layer, subscribers, ingest: getIngestFreshness(db, opts.now, dirname(layer.dbPath)), note: CROSS_PLATFORM_FLOOR_NOTE };
   } finally {
     db.close();
   }
@@ -258,6 +285,8 @@ export interface ReactivationStat {
   count: number;
   /** #16557 — a contagem depende de dado Brevo com ingest defasado. */
   stale: boolean;
+  /** #16557 — a última rodada do ingest Brevo ficou incompleta. */
+  partial: boolean;
   lastIngestAt: string | null;
   note: string;
 }
@@ -300,7 +329,7 @@ export function buildSubscribersCohortData(
       totalSubscribers: 0,
       byPlatform: PLATFORMS.map((platform) => ({ platform, total: 0 })),
       migrations: [],
-      reactivation: { count: 0, stale: true, lastIngestAt: null, note: REACTIVATION_NOTE },
+      reactivation: { count: 0, stale: true, partial: false, lastIngestAt: null, note: REACTIVATION_NOTE },
       ingest: [],
       unmatched: null,
       attributeCoverage: [],
@@ -350,7 +379,7 @@ export function buildSubscribersCohortData(
 
     const migrations = [...pairCounts.values()].sort((x, y) => y.count - x.count);
 
-    const ingest = getIngestFreshness(db, opts.now);
+    const ingest = getIngestFreshness(db, opts.now, dirname(layer.dbPath));
     const brevo = ingest.find((i) => i.platform === "brevo_diaria")!;
 
     return {
@@ -363,6 +392,7 @@ export function buildSubscribersCohortData(
       reactivation: {
         count: reactivatedAndStayed,
         stale: brevo.stale,
+        partial: brevo.partial,
         lastIngestAt: brevo.lastIngestAt,
         note: REACTIVATION_NOTE,
       },
@@ -467,9 +497,7 @@ export function buildAcquisitionCohortData(
 
     for (const subscriberId of allSubscriberIds) {
       const subscriptions = bySubscriber.get(subscriberId) ?? [];
-      const enteredDates = subscriptions
-        .map((s) => s.entered_at)
-        .filter((v): v is string => v != null);
+      const enteredDates = acquisitionEnteredAt(subscriptions);
       if (enteredDates.length === 0) {
         subscribersWithoutEnteredAt++;
         continue;
@@ -677,7 +705,7 @@ export function buildApoiadorCohortData(
 
     for (const subscriberId of allSubscriberIds) {
       const subscriptions = bySubscriber.get(subscriberId) ?? [];
-      const enteredDates = subscriptions.map((s) => s.entered_at).filter((v): v is string => v != null);
+      const enteredDates = acquisitionEnteredAt(subscriptions);
       if (enteredDates.length === 0) {
         subscribersWithoutEnteredAt++;
         continue;

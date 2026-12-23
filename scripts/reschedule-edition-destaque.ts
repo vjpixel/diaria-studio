@@ -19,7 +19,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { editionDir } from "./lib/edition-paths.ts";
-import { appendSocialPosts, readSocialPublished } from "./lib/social-published-store.ts";
+import { appendSocialPosts, readSocialPublished, type PostEntry } from "./lib/social-published-store.ts";
 import {
   cancelWorkerQueueEntryConditional,
   postToWorkerQueue,
@@ -42,6 +42,21 @@ import { dispatchFacebookPost, loadPublicImagesFile } from "./publish-facebook.t
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
+/** #16600: compõe ANTES de filtrar, senão o próprio post, gravado na outra
+ *  forma (crua ou composta), sobra entre os "outros". */
+export function otherGraphPostIds(
+  posts: ReadonlyArray<PostEntry>,
+  postId: string,
+  compose: (id: string) => string,
+): string[] {
+  const self = compose(postId);
+  return posts
+    .map((p) => p.fb_post_id)
+    .filter((id): id is string => typeof id === "string")
+    .map(compose)
+    .filter((id) => id !== self);
+}
+
 export function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
   const workerUrl = resolveSocialWorkerUrlFromRoot(ROOT);
   const token = resolveSocialWorkerToken();
@@ -61,10 +76,7 @@ export function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
   // não tem `message`. Toda chamada à Graph usa o id composto.
   const graphId = (slug: string, postId: string): string => resolveGraphPostId(postId, fbPage(slug).pageId);
   const otherPostIds = (slug: string, postId: string): string[] =>
-    readSocialPublished(publishedPath)
-      .posts.map((p) => p.fb_post_id)
-      .filter((id): id is string => typeof id === "string" && id !== postId)
-      .map((id) => graphId(slug, id));
+    otherGraphPostIds(readSocialPublished(publishedPath).posts, postId, (id) => graphId(slug, id));
   return {
     listQueue: async () => {
       const res = await fetch(`${worker().replace(/\/+$/, "")}/list`, {

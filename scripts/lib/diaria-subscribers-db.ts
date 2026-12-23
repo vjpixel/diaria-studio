@@ -1603,6 +1603,18 @@ export function getAliasesForSubscriber(
     ), subscriberId);
 }
 
+/** Canal de reativação, não de aquisição: o `entered_at` dele (createdAt na
+ *  Brevo) nunca é data de cadastro (#16557). */
+export const REACTIVATION_ONLY_PLATFORM = "brevo_diaria";
+
+/** `entered_at` que valem como cadastro, sem o canal de reativação. */
+export function acquisitionEnteredAt(subs: ReadonlyArray<{ platform: string; entered_at: string | null }>): string[] {
+  return subs
+    .filter((s) => s.platform !== REACTIVATION_ONLY_PLATFORM)
+    .map((s) => s.entered_at)
+    .filter((v): v is string => typeof v === "string");
+}
+
 export interface SubscriptionRecord {
   platform: Platform;
   status: string | null;

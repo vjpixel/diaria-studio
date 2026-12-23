@@ -12,7 +12,7 @@ import { deleteFacebookScheduledPost } from "../scripts/lib/weekly-social-resche
 import { deleteFbPost } from "../scripts/delete-test-schedules.ts";
 import { executeRetraction, FACEBOOK_NOT_FOUND_DETAIL } from "../scripts/retract-social-destaque.ts";
 import { executeDestaqueReschedule, planDestaqueReschedule, type RescheduleDeps } from "../scripts/lib/edition-destaque-reschedule.ts";
-import { buildDeps } from "../scripts/reschedule-edition-destaque.ts";
+import { buildDeps, otherGraphPostIds } from "../scripts/reschedule-edition-destaque.ts";
 import { loadFacebookPagesConfig } from "../scripts/lib/facebook-pages.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -71,6 +71,12 @@ describe("reschedule-edition-destaque com id cru", () => {
       }
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("otherPostIds: o próprio post não sobra em nenhuma das duas formas", () => {
+    const compose = (id: string) => (id.includes("_") ? id : `1_${id}`);
+    const posts = [{ fb_post_id: "1_555" }, { fb_post_id: "555" }, { fb_post_id: "777" }, {}] as unknown as PostEntry[];
+    assert.deepEqual(otherGraphPostIds(posts, "555", compose), ["1_777"]);
   });
 
   it("leitura do Facebook falha antes de qualquer canal mudar", async () => {

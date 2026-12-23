@@ -103,13 +103,17 @@ function renderIngest(ingest) {
   el.ingestStatus.hidden = false;
   el.ingestStatus.textContent =
     "Último ingest: " +
-    ingest.map((i) => `${i.platform} ${fmtTime(i.lastIngestAt)}${i.archived ? " (arquivo histórico)" : ""}`).join(" · ");
+    ingest.map((i) => `${i.platform} ${fmtTime(i.lastIngestAt)}${i.archived ? " (arquivo histórico)" : ""}${i.partial ? " (PARCIAL)" : ""}`).join(" · ");
   const stale = ingest.filter((i) => i.stale).map((i) => i.platform);
-  el.ingestWarning.hidden = stale.length === 0;
-  el.ingestWarning.textContent =
-    stale.length === 0
-      ? ""
-      : `⚠ Dado defasado (mais de 7 dias) em ${stale.join(", ")}: confira na própria plataforma antes de responder um leitor.`;
+  const partial = ingest.filter((i) => i.partial).map((i) => i.platform);
+  const problems = [
+    ...(stale.length ? [`dado defasado (mais de 7 dias) em ${stale.join(", ")}`] : []),
+    ...(partial.length ? [`última rodada incompleta em ${partial.join(", ")}`] : []),
+  ];
+  el.ingestWarning.hidden = problems.length === 0;
+  el.ingestWarning.textContent = problems.length
+    ? `⚠ Atenção: ${problems.join("; ")}. Confira na própria plataforma antes de responder um leitor.`
+    : "";
 }
 
 // ─── busca por e-mail ────────────────────────────────────────────────────
@@ -312,7 +316,9 @@ async function refreshCohort() {
     el.reactivationStat.textContent =
       (data.reactivation.stale
         ? `⚠ DADO DEFASADO (último ingest da Brevo: ${fmtTime(data.reactivation.lastIngestAt)}). `
-        : "") + `${data.reactivation.count} assinante(s) — ${data.reactivation.note}`;
+        : data.reactivation.partial
+          ? "⚠ DADO PARCIAL (última rodada da Brevo incompleta). "
+          : "") + `${data.reactivation.count} assinante(s) — ${data.reactivation.note}`;
     renderUnmatched(data.unmatched);
     renderAttributeCoverage(data.attributeCoverage);
 

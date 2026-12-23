@@ -147,7 +147,9 @@ export function ingestBrevoContact(
   now: string = new Date().toISOString(),
   /** #16557 — lista do canal. Contato que responde sem ela em `listIds` e não
    *  descadastrou vira `fora_da_lista`, nunca `active`. */
-  opts: { listId?: number } = {},
+  /** `outOfListing`: o contato não veio na listagem, então resposta sem
+   *  `listIds` também não vale como `active`. */
+  opts: { listId?: number; outOfListing?: boolean } = {},
 ): BrevoContactIngestResult {
   const email = String(contact?.email ?? "").trim().toLowerCase();
   if (!email) {
@@ -173,7 +175,9 @@ export function ingestBrevoContact(
     {
       status: unsubscribed
         ? "unsubscribed"
-        : opts.listId !== undefined && Array.isArray(contact?.listIds) && !listIds.includes(opts.listId)
+        : opts.listId !== undefined &&
+            (opts.outOfListing || Array.isArray(contact?.listIds)) &&
+            !listIds.includes(opts.listId)
           ? BREVO_OUT_OF_LIST_STATUS
           : "active",
       enteredAt: typeof contact?.createdAt === "string" ? contact.createdAt : null,

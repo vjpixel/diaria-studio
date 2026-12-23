@@ -32,6 +32,9 @@ export interface IngestManifestEntry {
   /** Até quando os dados estão completos, quando a última tentativa não fechou
    *  (Brevo, #16557): a próxima pede as estatísticas desde aqui. */
   covered_until?: string;
+  /** Contatos que falharam (Brevo): desde quando faltam os dados de cada um e
+   *  há quantas rodadas seguidas falham. */
+  failures?: Record<string, { since: string | null; runs: number }>;
 }
 
 export interface IngestManifest {

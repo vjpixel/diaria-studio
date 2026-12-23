@@ -124,6 +124,7 @@ import {
   getSubscriptionsForSubscriber,
   getAllSubscriberPlatforms,
   getAllSubscriptionsBySubscriber,
+  acquisitionEnteredAt,
   getAllAliasesBySubscriber,
   getAllEventsBySubscriber,
   resolveSubscriberAttribution,
@@ -728,9 +729,7 @@ export function buildCacCompatibleSubscribersFromStore(
 
     const subs = subscriptionsBySubscriber.get(subscriberId) ?? [];
     const attribution = resolveSubscriberAttribution(subs);
-    const enteredMs = subs
-      .map((s) => s.entered_at)
-      .filter((v): v is string => typeof v === "string")
+    const enteredMs = acquisitionEnteredAt(subs)
       .map((v) => Date.parse(v))
       .filter((ms) => Number.isFinite(ms));
     const created = enteredMs.length > 0 ? Math.floor(Math.min(...enteredMs) / 1000) : 0;
