@@ -25,6 +25,11 @@ function quoteMentions(prose) {
 
 /** Põe `@nome` entre crases fora de código, para não notificar ninguém. */
 export function neutralizeMentions(text) {
+  return scanFences(text).out;
+}
+
+/** `text` com as menções neutralizadas e a cerca que ficou aberta no fim (ou null). */
+function scanFences(text) {
   let out = "";
   let prose = "";
   let fence = null;
@@ -41,20 +46,24 @@ export function neutralizeMentions(text) {
       prose += line;
     }
   }
-  return out + quoteMentions(prose);
+  return { out: out + quoteMentions(prose), fence };
 }
 
 /**
  * Corta, impede abrir comentário HTML (os marcadores que os gates leem são só
  * do script) e a linha de resumo do diário, redige segredo de formato conhecido
- * e neutraliza menções. O corte vem antes, para não desfazer as crases.
+ * e neutraliza menções. O corte vem antes, para não desfazer as crases. Cerca
+ * de código aberta (pelo corte ou já no texto) é fechada no fim (#16472): senão
+ * o que o script acrescenta depois (marcador, resumo) é renderizado como código.
  */
 export function sanitizePublicText(text, max = 60000) {
   const cut = String(text)
     .slice(0, max)
     .replaceAll("<!--", "&lt;!--")
     .replace(/RESUMO-DAILY-REVIEW/gi, "RESUMO DAILY REVIEW");
-  return neutralizeMentions(redactSecrets(cut));
+  const { out, fence } = scanFences(redactSecrets(cut));
+  if (!fence) return out;
+  return `${out}${out.endsWith("\n") ? "" : "\n"}${fence}`;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

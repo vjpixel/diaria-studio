@@ -1334,6 +1334,9 @@ for PR_ITEM in $PR_ITEMS; do
   fi
   set +e
   PR_DATA=$(review_delimit titulo "$PR_TITLE" && review_delimit corpo "$PR_BODY")
+  # #16472: o rc é conferido aqui; com a discussão anexada abaixo, PR_DATA
+  # nunca fica vazio e a falha do título/corpo passaria despercebida.
+  PR_DATA_RC=$?
   # Comentários e threads vão no mesmo bloco; sem eles o review segue, avisado.
   if PR_DISCUSSION=$(review_pr_discussion "$PR") && PR_DISCUSSION=$(review_delimit comentarios "$PR_DISCUSSION"); then
     PR_DATA="$PR_DATA
@@ -1349,10 +1352,10 @@ AVISO: os comentários e as threads desta PR não puderam ser lidos e faltam nes
     && review_material "$REVIEW_CWD" "$BASE_SHA...$HEAD_SHA" "$BASE_SHA..$HEAD_SHA" "$HEAD_SHA" "$REVIEW_WORK_TREE/_revisao"; } 2>&1 )
   MATERIAL_RC=$?
   set -e
-  if [ "$MATERIAL_RC" -ne 0 ] || [ -z "$PR_DATA" ]; then
-    echo "[continuo-pr-review] PR #$PR: falha ao preparar o material do review (rc=$MATERIAL_RC) — pulando esta rodada: $MATERIAL_ERR" >&2
+  if [ "$MATERIAL_RC" -ne 0 ] || [ "$PR_DATA_RC" -ne 0 ]; then
+    echo "[continuo-pr-review] PR #$PR: falha ao preparar o material do review (rc=$MATERIAL_RC, rc do título/corpo=$PR_DATA_RC) — pulando esta rodada: $MATERIAL_ERR" >&2
     INFRA_ERRORS=$((INFRA_ERRORS + 1))
-    log_infra_error "$PR" "review_material_rc=$MATERIAL_RC" "$MATERIAL_ERR"
+    log_infra_error "$PR" "review_material_rc=$MATERIAL_RC pr_data_rc=$PR_DATA_RC" "$MATERIAL_ERR"
     cleanup_review_work_dir
     trap - EXIT TERM INT
     continue

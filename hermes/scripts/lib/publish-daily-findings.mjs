@@ -35,7 +35,9 @@ export function findOrigin(commit, gh = defaultGh) {
     if (!pr) return unknown;
     const prefix = String(pr.headRefName).split("/")[0];
     return { pr: String(pr.number), trilha: ["continuo", "overnight", "develop"].includes(prefix) ? prefix : "other" };
-  } catch {
+  } catch (error) {
+    // #16472: sem o aviso, falha do `gh` fica igual a "PR não encontrada".
+    console.error(`[daily-review] AVISO: busca da PR do commit ${commit} falhou, origem fica "desconhecida": ${String(error.message).split("\n")[0]}`);
     return unknown;
   }
 }
