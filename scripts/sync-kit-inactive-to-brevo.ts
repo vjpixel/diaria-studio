@@ -102,6 +102,7 @@
  * Env: KIT_API_KEY (leitura) + platform.config.json → brevo_diaria.api_key_env (escrita).
  */
 
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -249,7 +250,7 @@ async function main(): Promise<void> {
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
   const push = hasFlag(argv, "push");
-  const log = (msg: string) => process.stderr.write(`[sync-kit-inactive-to-brevo] ${msg}\n`);
+  const log = (msg: string) => process.stderr.write(`[sync-kit-inactive-to-brevo] ${maskForLog(msg)}\n`);
 
   // #5351 Parte A (reusado do par Beehiiv) — guard ANTES de qualquer I/O externo.
   try {
@@ -391,7 +392,7 @@ async function main(): Promise<void> {
 
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
-    process.stderr.write(`[sync-kit-inactive-to-brevo] erro fatal: ${(e as Error).message}\n`);
+    process.stderr.write(maskForLog(`[sync-kit-inactive-to-brevo] erro fatal: ${(e as Error).message}\n`));
     process.exitCode = 1;
   });
 }

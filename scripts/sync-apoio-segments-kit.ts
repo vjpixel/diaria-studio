@@ -23,6 +23,7 @@
  * Uso:
  *   npx tsx scripts/sync-apoio-segments-kit.ts
  */
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -130,7 +131,7 @@ async function main(): Promise<void> {
 
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
-    process.stderr.write(`${LOG_PREFIX} erro fatal: ${(e as Error).message}\n`);
+    process.stderr.write(maskForLog(`${LOG_PREFIX} erro fatal: ${(e as Error).message}\n`));
     process.exitCode = 1;
   });
 }
