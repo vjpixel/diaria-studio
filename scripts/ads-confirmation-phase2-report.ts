@@ -140,9 +140,13 @@ export function runPhase2Report(
         "Rode no servidor 300 (onde data/ tem as fontes) ou passe --data-root.\n",
     };
   }
-  const aberturas = loadAberturaDataSafe(phase2Paths(dataRoot).subscribersDb);
+  const aberturas = loadAberturaDataSafe(phase2Paths(dataRoot).subscribersDb, since);
   if (!aberturas || aberturas.alcanceMs === null) {
     src.notes.push("store de assinantes ausente ou sem aberturas do Kit: colunas de abertura saem sem dado");
+  } else if (aberturas.manifestErro) {
+    src.notes.push(`${aberturas.manifestErro}: colunas de abertura saem como janela aberta`);
+  } else if (aberturas.lacunas.length > 0) {
+    src.notes.push(`${aberturas.lacunas.length} envio(s) não lido(s) pela ingestão do Kit: janelas que os incluem saem abertas`);
   }
   const report = buildPhase2Report({
     aberturas,

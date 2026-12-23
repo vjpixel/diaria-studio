@@ -47,6 +47,7 @@ import {
   ABERTURA_DEFINICAO_DESDE,
   fimJanelaSafraMs,
   statusAbertura,
+  lacunaNaJanela,
   type AberturaData,
 } from "./primeira-abertura.ts";
 
@@ -517,6 +518,44 @@ export interface AberturaCohortResult {
   motivoIndeterminado?: string;
 }
 
+interface IndiceNascimentos {
+  snapshots: Array<Map<number, SubscriberStateRecord>>;
+  /** Dia BRT do cadastro -> primeira aparição de cada id (snapshots em ordem). */
+  births: Map<string, Map<number, { rec: SubscriberStateRecord; snapshot: number }>>;
+}
+
+const indices = new WeakMap<object, IndiceNascimentos>();
+
+/**
+ * Uma passada só por carga de snapshots: o painel testa uma safra por data, e
+ * converter fuso por assinante e por snapshot a cada safra custava segundos.
+ * Cacheado pela identidade do mapa (que os chamadores não mutam depois).
+ */
+function indiceNascimentos(snapshotsByDate: ReadonlyMap<string, readonly SubscriberStateRecord[]>): IndiceNascimentos {
+  let indice = indices.get(snapshotsByDate);
+  if (indice) return indice;
+  const dates = [...snapshotsByDate.keys()].sort();
+  const snapshots = dates.map((d) => new Map(snapshotsByDate.get(d)!.map((r) => [r.id, r])));
+  const births: IndiceNascimentos["births"] = new Map();
+  const vistos = new Set<number>();
+  snapshots.forEach((byId, i) => {
+    for (const r of byId.values()) {
+      if (vistos.has(r.id)) continue;
+      const criado = Date.parse(r.created_at);
+      if (Number.isNaN(criado)) continue;
+      vistos.add(r.id);
+      // BRT = UTC-3, sem horário de verão.
+      const dia = new Date(criado - 3 * 3_600_000).toISOString().slice(0, 10);
+      let doDia = births.get(dia);
+      if (!doDia) births.set(dia, (doDia = new Map()));
+      doDia.set(r.id, { rec: r, snapshot: i });
+    }
+  });
+  indice = { snapshots, births };
+  indices.set(snapshotsByDate, indice);
+  return indice;
+}
+
 /**
  * Safra = TODOS os cadastros do dia `cohortDate` (BRT), vistos em qualquer
  * snapshot desse dia em diante; o canal sai do primeiro em que aparecem
@@ -536,15 +575,12 @@ export function buildAberturaCohort(
   if (data.alcanceMs < fimJanelaSafraMs(cohortDate, dias)) {
     return vazio(`janela de ${dias} dias da safra de ${cohortDate} ainda não passou (ou as aberturas dela não foram ingeridas)`);
   }
-  const dates = [...snapshotsByDate.keys()].filter((d) => d >= cohortDate).sort();
-  const snapshots = dates.map((d) => new Map(snapshotsByDate.get(d)!.map((r) => [r.id, r])));
-  const births = new Map<number, { rec: SubscriberStateRecord; snapshot: number }>();
-  snapshots.forEach((byId, i) => {
-    for (const r of byId.values()) {
-      if (!births.has(r.id) && brtDayKey(r.created_at) === cohortDate) births.set(r.id, { rec: r, snapshot: i });
-    }
-  });
-  if (births.size === 0) return vazio(`nenhum cadastro de ${cohortDate} nos snapshots do Kit`);
+  const inicioDia = Date.parse(`${cohortDate}T00:00:00-03:00`);
+  const lacuna = lacunaNaJanela(data, inicioDia, fimJanelaSafraMs(cohortDate, dias));
+  if (lacuna) return vazio(`safra de ${cohortDate}: ${lacuna}`);
+  const { snapshots, births: porDia } = indiceNascimentos(snapshotsByDate);
+  const births = porDia.get(cohortDate);
+  if (!births) return vazio(`nenhum cadastro de ${cohortDate} nos snapshots do Kit`);
   const cohort: AberturaCohortResult["cohort"] = [];
   let semDado = 0;
   for (const [id, { rec, snapshot }] of births) {

@@ -3,7 +3,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureSubscriber, openDiariaSubscribersDb, recordEvent } from "../scripts/lib/diaria-subscribers-db.ts";
@@ -16,10 +16,13 @@ import {
 import {
   buildAberturaCohort,
   findLatestAberturaCohort,
+  serializeSubscriberStateRecords,
   type SubscriberStateRecord,
 } from "../scripts/lib/subscriber-state-snapshot.ts";
 import { getMetric, type Janela } from "../scripts/lib/metrics/registry.ts";
-import { evaluateQuedaAbertura } from "../scripts/check-metrics-health.ts";
+import { diasSafraAbertura, evaluateQuedaAbertura } from "../scripts/check-metrics-health.ts";
+import { loadDoiBaselineInput } from "../scripts/studio-ui/studio-metrics.ts";
+import type { IngestManifestEntry } from "../scripts/lib/diaria-subscribers-ingest-manifest.ts";
 import { METRICS_HEALTH_THRESHOLDS, type MedicaoDia } from "../scripts/lib/metrics/health.ts";
 import { buildPhase2Report, renderPhase2ReportText } from "../scripts/lib/ads-confirmation-phase2-report.ts";
 
@@ -36,6 +39,8 @@ function aberturas(ids: number[], abriram: number[]): AberturaData {
       ["b2", Date.parse(at("2027-01-10"))],
     ]),
     alcanceMs: Date.parse(at("2027-01-10")),
+    manifestErro: null,
+    lacunas: [],
   };
 }
 
@@ -55,7 +60,7 @@ describe("statusAbertura (#16571)", () => {
   });
   it("sem envio registrado é sem dado, nunca não abriu", () => {
     assert.equal(statusAbertura(d, 99, criado, 7), "sem-dado");
-    assert.equal(statusAbertura({ porAssinante: new Map(), envios: new Map(), alcanceMs: null }, 1, criado, 7), "sem-dado");
+    assert.equal(statusAbertura({ ...d, envios: new Map(), alcanceMs: null }, 1, criado, 7), "sem-dado");
   });
   it("janela que o store não alcançou não entra", () => {
     assert.equal(statusAbertura(d, 1, criado, 30), "janela-aberta");
@@ -83,12 +88,17 @@ describe("loadAberturaData (#16571)", () => {
       ev(a, "open", "10", "2026-12-24");
       ev(b, "sent", "10", "2026-12-24");
       ev(b, "sent", "11", "2027-01-10"); // sem abertura lida
-      const data = loadAberturaData(db);
+      const data = loadAberturaData(db, { manifest: { generated_at: at("2027-01-11"), entries: [] } });
       db.close();
       assert.deepEqual([...data.envios.keys()], ["10"]);
       assert.equal(data.porAssinante.get(1)!.abertos.has("10"), true);
       assert.equal(data.porAssinante.get(2)!.abertos.size, 0);
-      assert.equal(loadAberturaDataSafe(path)!.porAssinante.size, 2);
+      const semManifest = loadAberturaDataSafe(path)!;
+      assert.equal(semManifest.porAssinante.size, 2);
+      assert.match(semManifest.manifestErro!, /ausente/);
+      assert.equal(statusAbertura(semManifest, 1, rec(1).created_at, 1), "janela-aberta");
+      writeFileSync(join(dir, "kit-ingest-manifest.json"), "{ quebrado");
+      assert.match(loadAberturaDataSafe(path)!.manifestErro!, /ilegível/);
       assert.equal(loadAberturaDataSafe(join(dir, "nao-existe.db")), null);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -187,5 +197,113 @@ describe("relatório da fase 2 (#16571)", () => {
     const texto = renderPhase2ReportText(buildPhase2Report(base));
     assert.match(texto, /Meta \| sem dado/);
     assert.doesNotMatch(texto, /0\/\d+ 0\.0%/);
+  });
+});
+
+describe("limites da janela (#16571)", () => {
+  const criado = "2026-12-23T12:00:00.000Z";
+  const inicio = Date.parse(criado);
+  const dia = 86_400_000;
+  const com = (envioMs: number): AberturaData => ({
+    porAssinante: new Map([[1, { enviados: new Set(["x"]), abertos: new Set(["x"]) }]]),
+    envios: new Map([["x", envioMs]]),
+    alcanceMs: inicio + 40 * dia,
+    manifestErro: null,
+    lacunas: [],
+  });
+  it("limite inferior: no instante do cadastro conta, 1 ms antes não", () => {
+    assert.equal(statusAbertura(com(inicio), 1, criado, 7), "abriu");
+    assert.equal(statusAbertura(com(inicio - 1), 1, criado, 7), "sem-dado");
+  });
+  it("limite superior: em 7 dias exatos conta, 1 ms depois não", () => {
+    assert.equal(statusAbertura(com(inicio + 7 * dia), 1, criado, 7), "abriu");
+    assert.equal(statusAbertura(com(inicio + 7 * dia + 1), 1, criado, 7), "sem-dado");
+  });
+  it("só envio fora da janela é sem dado, não 'não abriu'", () => {
+    assert.equal(statusAbertura(com(inicio + 20 * dia), 1, criado, 7), "sem-dado");
+  });
+});
+
+describe("ingestão parcial e envio de teste (#16571)", () => {
+  function carregar(entries: IngestManifestEntry[]): AberturaData {
+    const dir = mkdtempSync(join(tmpdir(), "abertura-parcial-16571-"));
+    try {
+      const db = openDiariaSubscribersDb(join(dir, "s.db"));
+      const a = ensureSubscriber(db, "kit", "1", "a@example.com", at("2026-12-23"));
+      for (const [edicao, dia] of [["10", "2026-12-24"], ["20", "2027-01-10"]] as const) {
+        for (const type of ["sent", "open"] as const) {
+          recordEvent(db, { subscriberId: a, platform: "kit", type, externalEventId: `${edicao}:${type}`, edicao, ts: at(dia) });
+        }
+      }
+      const data = loadAberturaData(db, { manifest: { generated_at: at("2027-01-11"), entries } });
+      db.close();
+      return data;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const criado = rec(1).created_at;
+
+  it("broadcast da janela com erro: janela aberta e safra indeterminada", () => {
+    const data = carregar([{ id: "11", status: "error", sent_at: at("2026-12-25"), fetched_at: at("2027-01-11") }]);
+    assert.equal(statusAbertura(data, 1, criado, 7), "janela-aberta");
+    const safra = buildAberturaCohort(new Map([["2026-12-23", [rec(1)]]]), "2026-12-23", data, 7);
+    assert.equal(safra.cohort.length, 0);
+    assert.match(safra.motivoIndeterminado!, /não lido/);
+  });
+
+  it("erro fora da janela ou partial só por link não bloqueia", () => {
+    const data = carregar([
+      { id: "9", status: "error", sent_at: at("2026-12-01") },
+      { id: "10", status: "partial", counts: { sent: 3, recipients_reportados: 3 }, sent_at: at("2026-12-24") },
+    ]);
+    assert.equal(statusAbertura(data, 1, criado, 7), "abriu");
+  });
+
+  it("[teste] não é edição nem avança o alcance", () => {
+    const data = carregar([{ id: "20", label: "[teste] edição", status: "ok" }]);
+    assert.deepEqual([...data.envios.keys()], ["10"]);
+    assert.equal(data.alcanceMs, Date.parse(at("2026-12-24")));
+  });
+});
+
+describe("casamento por e-mail e leitores (#16571)", () => {
+  it("evento em identidade do Kit sem id externo, mesmo e-mail, conta", () => {
+    const dir = mkdtempSync(join(tmpdir(), "abertura-email-16571-"));
+    try {
+      const db = openDiariaSubscribersDb(join(dir, "s.db"));
+      const a = ensureSubscriber(db, "kit", "1", "a@example.com", at("2026-12-23"));
+      // Identidade partida: 2º subscriber com o mesmo e-mail, sem external_id.
+      const ins = db.prepare("INSERT INTO subscriber (created_at, updated_at) VALUES (?, ?)");
+      const b = Number(ins.run(at("2026-12-23"), at("2026-12-23")).lastInsertRowid);
+      assert.notEqual(a, b);
+      db.prepare("INSERT INTO identity_alias (subscriber_id, platform, external_id, email, created_at) VALUES (?, 'kit', NULL, ?, ?)")
+        .run(b, "a@example.com", at("2026-12-23"));
+      recordEvent(db, { subscriberId: b, platform: "kit", type: "open", externalEventId: "o", edicao: "10", ts: at("2026-12-24") });
+      const data = loadAberturaData(db, { manifest: { generated_at: at("2026-12-25"), entries: [] } });
+      db.close();
+      assert.equal(data.porAssinante.get(1)!.abertos.has("10"), true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("o alarme recua 7 dias", () => {
+    assert.deepEqual(diasSafraAbertura(["2027-01-01", "2027-01-08"]), ["2026-12-25", "2027-01-01"]);
+  });
+
+  it("painel usa a abertura depois do corte", () => {
+    const dir = mkdtempSync(join(tmpdir(), "abertura-painel-16571-"));
+    try {
+      const snapDir = join(dir, "subscriber-state-snapshots", "kit", "2027-01-05");
+      mkdirSync(snapDir, { recursive: true });
+      writeFileSync(join(snapDir, "subscribers.jsonl"), serializeSubscriberStateRecords([rec(1)]));
+      const input = loadDoiBaselineInput(dir)!;
+      assert.ok(input.deps.abertura, "depois do corte o painel mede abertura");
+      assert.equal(input.deps.cohort, undefined);
+      assert.match(input.deps.abertura.d7.motivoIndeterminado!, /sem dado de abertura/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

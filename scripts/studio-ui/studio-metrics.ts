@@ -1000,7 +1000,8 @@ export function loadDoiBaselineInput(dataDir: string): DoiBaselineInput | null {
     const snapshots = loadAllSubscriberStateSnapshots(root, dates);
     const latest = dates[dates.length - 1];
     if (Date.parse(`${latest}T23:59:59-03:00`) >= fimJanelaSafraMs(ABERTURA_DEFINICAO_DESDE, 7)) {
-      const aberturas = loadAberturaDataSafe(resolve(dataDir, "diaria-subscribers", "diaria-subscribers.db"));
+      const dbPath = resolve(dataDir, "diaria-subscribers", "diaria-subscribers.db");
+      const aberturas = loadAberturaDataSafe(dbPath, ABERTURA_DEFINICAO_DESDE);
       const d7 = findLatestAberturaCohort(snapshots, aberturas, 7);
       const d30 = findLatestAberturaCohort(snapshots, aberturas, 30);
       return {

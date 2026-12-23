@@ -711,7 +711,7 @@ async function main(): Promise<void> {
       const snapshotDates = listSubscriberStateSnapshotDates(snapshotRoot);
       const snapshotsByDate = loadAllSubscriberStateSnapshots(snapshotRoot, snapshotDates);
       const doiStatuses = loadDoiFormStatuses(snapshotRoot, snapshotDates);
-      const aberturas = loadAberturaDataSafe(dbPath);
+      const aberturas = loadAberturaDataSafe(dbPath, ABERTURA_DEFINICAO_DESDE);
       let doiTemInsumoReal = false;
       const medicoes: MedicaoDia[] = [];
       for (const dia of diasSafraAbertura(dias)) {
