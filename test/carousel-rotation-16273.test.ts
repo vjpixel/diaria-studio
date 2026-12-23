@@ -18,9 +18,9 @@ const spec: NarrativeSpec = { source_url: "https://ex.com/a", personagens: "WOMA
 
 describe("#16273 rodízio", () => {
   it("anda uma casa por dia útil e pula o fim de semana", () => {
-    assert.deepEqual(rotationFor(cfg, "261224", 3), ["animado", "desenho", "atual"]); // quinta
-    assert.deepEqual(rotationFor(cfg, "261225", 3), ["desenho", "atual", "animado"]);
-    assert.deepEqual(rotationFor(cfg, "261228", 3), ["atual", "animado", "desenho"]); // segunda
+    assert.deepEqual(rotationFor(cfg, "261224", 3), ["animado", "video", "atual"]); // quinta
+    assert.deepEqual(rotationFor(cfg, "261225", 3), ["video", "atual", "animado"]);
+    assert.deepEqual(rotationFor(cfg, "261228", 3), ["atual", "animado", "video"]); // segunda
   });
   it("em 15 edições cada formato passa 1 vez por destaque e dia da semana", () => {
     const seen = new Set<string>();
@@ -40,12 +40,14 @@ describe("#16273 rodízio", () => {
     assert.equal(readRotationConfig(JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8"))).inicio, "261224");
   });
   it("o formato acompanha a notícia quando a ordem ou o destaque muda", () => {
-    const formats = ["animado", "desenho", "atual"] as const;
+    const formats = ["animado", "video", "atual"] as const;
     const p = buildPlan("261224", ["a", "b", "c"], formats, null);
     assert.deepEqual(p.itens.map((i) => i.formato), [...formats]);
-    assert.deepEqual(buildPlan("261224", ["c", "b", "a"], formats, p).itens.map((i) => i.formato), ["atual", "desenho", "animado"]);
+    assert.deepEqual(buildPlan("261224", ["c", "b", "a"], formats, p).itens.map((i) => i.formato), ["atual", "video", "animado"]);
+    const antigo = { ...p, itens: p.itens.map((i) => (i.source_url === "b" ? { ...i, formato: "desenho" as const } : i)) };
+    assert.equal(buildPlan("261224", ["a", "b", "c"], formats, antigo).itens[1].formato, "video"); // formato que saiu do teste
     const swapped = buildPlan("261224", ["c", "x", "a"], formats, p);
-    assert.equal(swapped.itens[1].formato, "desenho");
+    assert.equal(swapped.itens[1].formato, "video");
     assert.notEqual(swapped.itens[1].id, p.itens[1].id);
   });
 });
@@ -130,17 +132,25 @@ describe("#16273 medição", () => {
     const semInteracao = { data: insights.data.filter((m) => m.name !== "total_interactions") };
     assert.equal(toMeasurement(base, { children: { data: [{ media_type: "VIDEO" }] } }, semInteracao).total_interactions, 0);
   });
+  // Resposta real de GET /18094907435216226?fields=media_type,children{media_type} (Reels de 23/11/2026, consultado em
+  // 23/12/2026): media_type VIDEO, media_product_type REELS e sem `children`.
+  it("vídeo único: o tipo é o do post, que não tem slides", () => {
+    const video = { ...base, pedido: "video" as const, planejado: "video" as const };
+    assert.equal(toMeasurement(video, { media_type: "VIDEO" }, insights).formato, "video");
+    assert.throws(() => toMeasurement(video, { media_type: "CAROUSEL_ALBUM" }, insights), /esperado vídeo/);
+    assert.throws(() => toMeasurement(video, {}, insights), /sem o tipo/);
+  });
   const rows = (n: number, rate: Record<string, number>, reach: number) =>
-    Array.from({ length: n }, (_, e) => ["animado", "desenho", "atual"].map((formato) => ({ edicao: String(e), destaque: "d1", formato, reach, total_interactions: Math.round(reach * rate[formato]) }) as unknown as RotationMeasurement)).flat();
+    Array.from({ length: n }, (_, e) => ["animado", "video", "atual"].map((formato) => ({ edicao: String(e), destaque: "d1", formato, reach, total_interactions: Math.round(reach * rate[formato]) }) as unknown as RotationMeasurement)).flat();
   it("só conclui com a volta completa e faixas separadas", () => {
     assert.match(summarizeRotation([]).conclusao, /cedo/);
-    assert.match(summarizeRotation(rows(5, { animado: 0.3, desenho: 0.1, atual: 0.1 }, 1000)).conclusao, /cedo/);
-    assert.match(summarizeRotation(rows(15, { animado: 0.15, desenho: 0.1, atual: 0.1 }, 14)).conclusao, /sem diferença clara/);
-    assert.match(summarizeRotation(rows(15, { animado: 0.3, desenho: 0.1, atual: 0.1 }, 1000)).conclusao, /^animado/);
+    assert.match(summarizeRotation(rows(5, { animado: 0.3, video: 0.1, atual: 0.1 }, 1000)).conclusao, /cedo/);
+    assert.match(summarizeRotation(rows(15, { animado: 0.15, video: 0.1, atual: 0.1 }, 14)).conclusao, /sem diferença clara/);
+    assert.match(summarizeRotation(rows(15, { animado: 0.3, video: 0.1, atual: 0.1 }, 1000)).conclusao, /^animado/);
     // Uma notícia que explode não elege o formato: a variação entre posts alarga a faixa.
-    const viral = rows(15, { animado: 0.1, desenho: 0.1, atual: 0.1 }, 1000).map((r, i) => (i === 0 ? { ...r, reach: 9000, total_interactions: 3000 } : r));
+    const viral = rows(15, { animado: 0.1, video: 0.1, atual: 0.1 }, 1000).map((r, i) => (i === 0 ? { ...r, reach: 9000, total_interactions: 3000 } : r));
     assert.match(summarizeRotation(viral).conclusao, /sem diferença clara/);
-    const semAnimado = rows(15, { animado: 0.3, desenho: 0.1, atual: 0.1 }, 1000).filter((r) => r.formato !== "animado");
+    const semAnimado = rows(15, { animado: 0.3, video: 0.1, atual: 0.1 }, 1000).filter((r) => r.formato !== "animado");
     assert.match(summarizeRotation(semAnimado).conclusao, /faltam posts de animado/);
   });
 });
