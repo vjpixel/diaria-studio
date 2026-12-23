@@ -4,7 +4,7 @@ Gerado por `npx tsx scripts/list-invariants.ts` a partir de `scripts/lib/invaria
 
 Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada stage. Violations com `severity: error` bloqueiam transição; `warning` só registra.
 
-**Total**: 165 invariants.
+**Total**: 166 invariants.
 
 ## Static (estrutura do repo)
 
@@ -88,6 +88,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `box-divulgacao-raw-html` | box de divulgação (slot 0-3) do 02-reviewed.md com tag HTML crua (<p>, <a …) — o render escapa e o leitor vê as tags como texto (#12202) | #12202 |
 | `box-divulgacao-runtime-excluded` | slot de boxes_divulgacao aponta pra snippet runtime:false — injetaria conteúdo de doc/referência verbatim (#4504) | #4504 |
 | `box-livro-sem-box` | livro da curadoria (seed/books/livros-ia.json) sem box válido em data/snippets/, ou box quebrado — o rodízio do slot 2 fica defasado ou inativo (#16243, warning-only) | #16243 |
+| `box-repetida-da-edicao-anterior` | caixa presente num slot do 02-reviewed.md que já saiu na edição anterior — pega a troca manual no gate (#16293, warning-only) | #16293 |
 | `box-retrospectiva-apos-dia-15` | caixa da Retrospectiva (retrospectiva-apoiadores.md) presente nos slots 0/1/2 de uma edição com dia > 15 — a Retrospectiva só sai até o dia 15 do mês (#16106, warning-only) | #16106 |
 | `box-selection-config-drift` | boxes_divulgacao.slotN trocado no config depois do stitch, sem efeito no render (#9253, warning-only) | #9253 |
 | `capture-failed-submission-count` | captura de newsletters (0b-bis) falhou — coverage line não pode afirmar '0 submissões' (#2878); só aviso quando a edição não tem a linha (#15721) | #2878 |

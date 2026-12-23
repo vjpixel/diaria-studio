@@ -262,7 +262,7 @@ export const TASKKILL_BLOCK_REASON =
 //   - `git status --porcelain` falha ou estoura o timeout (`readGitPorcelainPaths`,
 //     4s) → **fail-OPEN** (`foreignDirtyPaths === null`, os dois guards
 //     devolvem `false`) — mesmo princípio de todo o resto do arquivo: um
-//     soluço de I/O do OneDrive/rede nunca pode travar Bash legítimo.
+//     soluço de I/O do sync/rede nunca pode travar Bash legítimo.
 //   - Árvore limpa, ou toda sujeira é da própria sessão chamadora →
 //     `foreignDirtyPaths.length === 0` → nunca bloqueia (o comando só
 //     arrisca o próprio trabalho do chamador, decisão dele).
@@ -406,7 +406,7 @@ function findOwnSessionFile(repoRoot, sessionId) {
  * `data/sessions/`, ou registro sem esses campos → `[]` — fail-CLOSED: sem
  * essa lista, o guard não tem como saber o que é seu, então trata tudo como
  * alheio (ver docblock da seção acima). Nunca lança — JSON malformado (uma
- * escrita concorrente truncada, corrupção do OneDrive) cai no mesmo `[]`.
+ * escrita concorrente truncada, corrupção do sync) cai no mesmo `[]`.
  */
 export function readOwnSessionPaths(repoRoot, sessionId) {
   if (typeof sessionId !== "string" || sessionId === "") return [];

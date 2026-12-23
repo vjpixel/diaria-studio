@@ -1031,14 +1031,9 @@ describe("#9175 resolveBoxesForEdition — slot 2 inativo em edição de 2 desta
   });
 });
 
-// ── #9217: fallback do config PODE repetir a caixa da edição anterior ───
-// Decisão do editor (briefing overnight 260930b): a anti-repetição entre
-// edições (`excludeFiles`/`excludeEventKeys`) só age sobre os candidatos
-// automáticos; o fallback `boxes_divulgacao.slotN` não é julgado contra a
-// edição anterior. Este teste TRAVA esse comportamento — mudar isso é decisão
-// editorial, não refactor.
-describe("#9217 resolveBoxesForEdition — fallback pode repetir a caixa de ontem", () => {
-  it("único candidato banido por anti-repetição -> slot cai no fallback, que é a MESMA caixa de ontem, e ela volta", () => {
+// ── #16293 (substitui o #9217): o fallback não repete a caixa de ontem ───
+describe("#16293 resolveBoxesForEdition — fallback não repete a caixa de ontem", () => {
+  it("único candidato banido por anti-repetição -> o fallback é a MESMA caixa de ontem: slot sai vazio", () => {
     const { editionsDir, postsDir, snippetsDir, cleanup } = setupEditionsFixture();
     try {
       writeSnippet(snippetsDir, "winner.md", "Winner", "https://x.com/winner");
@@ -1058,10 +1053,11 @@ describe("#9217 resolveBoxesForEdition — fallback pode repetir a caixa de onte
         snippetsDir,
       });
 
-      assert.equal(effective.slot1, "winner.md", "fallback repete a caixa da edição anterior (#9217)");
+      assert.equal(effective.slot1, null);
       const s1 = selection.find((s) => s.slot === 1)!;
-      assert.equal(s1.mode, "fallback-no-candidates");
-      assert.equal(s1.file, "winner.md");
+      assert.equal(s1.mode, "fallback-ineligible");
+      assert.equal(s1.rejectedFile, "winner.md");
+      assert.equal(s1.rejectReason, "repetida");
     } finally {
       cleanup();
     }

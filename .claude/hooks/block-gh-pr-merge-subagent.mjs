@@ -224,7 +224,7 @@ export const MERGE_LOCK_TTL_MS = 2 * 60 * 1000;
 /**
  * Tolerância de clock skew entre máquinas — duplicado de
  * `CLOCK_SKEW_TOLERANCE_MS` em `scripts/lib/session-registry.ts` (mesmo
- * racional: `data/sessions/` é compartilhado via OneDrive entre `Neo` e
+ * racional: `data/sessions/` é compartilhado via Google Drive entre `Neo` e
  * `300`, e relógios não perfeitamente sincronizados podem fazer um
  * timestamp genuinamente recente, escrito por OUTRA máquina, parecer "no
  * futuro" pra quem lê). **A cópia deste valor aqui era a lacuna real do
@@ -284,7 +284,7 @@ export const LOCK_HOLDER_CORRUPTED = "\u0000corrupted-merge-lock";
  * Por que a distinção `null`/`undefined` importa: o critério de aceite da
  * #6296 diz "coordenadora sem lock não mergeia", mas ler isso literalmente
  * sobre um estado INDETERMINADO transformaria uma falha transitória do
- * OneDrive (EBUSY/EPERM, que `session-registry.ts` já documenta como
+ * sync (EBUSY/EPERM, que `session-registry.ts` já documenta como
  * realista aqui) em bloqueio de merge legítimo. Estado desconhecido nunca
  * bloqueia; estado conhecido (ausente/expirado, OU corrompido), sim — cada um
  * pela razão oposta (ausente/expirado = sabidamente livre; corrompido =
@@ -307,7 +307,7 @@ export function readMergeLockHolder(repoRoot, now = Date.now(), repo = DIARIA_ST
   try {
     raw = readFileSync(path, "utf8");
   } catch {
-    // Existe mas a LEITURA falhou (EBUSY/EPERM do OneDrive, plausivelmente
+    // Existe mas a LEITURA falhou (EBUSY/EPERM do sync, plausivelmente
     // transitório) — indeterminado, nunca vira bloqueio por si só.
     return undefined;
   }
@@ -883,7 +883,7 @@ export function liveRecordFromConflictCopies(original, records) {
  * pra decidir a leniência "sou a única coordenadora, posso mergear sem lock"
  * (`holder === null && size <= 1` → permite). Esse `size` só é confiável na
  * medida em que a varredura que o produziu for confiável — e
- * `data/sessions/` mora numa junction OneDrive onde EBUSY/EPERM transitório é
+ * `data/sessions/` mora sob o link `data/` sincronizado, onde EBUSY/EPERM transitório é
  * realista (`session-registry.ts` já documenta isso pro merge lock). Uma
  * falha lendo UMA entre DUAS coordenadoras reais desta máquina fazia `size`
  * valer 1 quando era 2: a sobrevivente se achava sozinha e mergeava sem lock
@@ -922,7 +922,7 @@ export function liveRecordFromConflictCopies(original, records) {
  * quer o filtro; (b) contar QUANTAS coordenadoras ativas existem pra decidir
  * a leniência "sou a única, posso mergear sem lock" (`classifyMergeBlockCause`,
  * branch `holder === null`) — esse papel é cross-máquina por natureza,
- * porque o merge lock e o registro de sessão são compartilhados via OneDrive
+ * porque o merge lock e o registro de sessão são compartilhados via Google Drive
  * entre TODAS as máquinas do projeto. Com o filtro sempre ligado, uma
  * coordenadora viva só em OUTRA máquina fazia essa contagem valer 0/1
  * localmente, e a leniência liberava `gh pr merge` sem lock — o merge duplo
@@ -996,7 +996,7 @@ export function readActiveCoordinatorScan(repoRoot, now = Date.now(), opts = {})
     if (typeof record.sessionId !== "string" || record.sessionId === "") return false;
     // #5787 Defeito 2 / #6621: ignora sessões de outras máquinas — SÓ
     // quando `crossMachine` não foi pedido. `data/sessions/` é
-    // compartilhado via OneDrive; o chamador que precisa do conjunto
+    // compartilhado via Google Drive; o chamador que precisa do conjunto
     // GLOBAL (leniência de merge) passa `crossMachine: true` e este filtro
     // não se aplica.
     if (!crossMachine && (typeof record.machineTag !== "string" || record.machineTag !== myTag)) return false;
@@ -1028,7 +1028,7 @@ export function readActiveCoordinatorScan(repoRoot, now = Date.now(), opts = {})
     } catch (e) {
       // ENOENT = arquivo removido entre o readdir e a leitura, corrida
       // benigna (equivalente a "nunca existiu de fato"); qualquer OUTRO
-      // código (EBUSY/EPERM/EACCES do OneDrive) é falha de I/O real — a
+      // código (EBUSY/EPERM/EACCES do sync) é falha de I/O real — a
       // varredura pode estar subcontando coordenadoras genuinamente vivas.
       if (e?.code !== "ENOENT") degraded = true;
       continue;
@@ -1291,7 +1291,7 @@ export function readLiveSelfAuthorizationFor(repoRoot, sessionId, now = Date.now
  * (`machineTag()`), duplicada aqui porque o hook é self-contained (sem import
  * de `.ts`). #5787 Defeito 2: preciso comparar `record.machineTag` contra a
  * máquina onde o hook roda, já que `data/sessions/` é compartilhado via
- * OneDrive entre 300/Neo.
+ * Google Drive entre 300/Neo.
  */
 export function machineTag() {
   try {
@@ -1414,7 +1414,7 @@ export function classifyMergeBlockCause(activeCoordinatorSessionIds, callerSessi
   //     degradação, e era justamente o que escapava: o fix do Finding B só
   //     consultava `scanDegraded` no ramo `holder === null`, que exige
   //     `size > 0` — inalcançável quando a varredura não identificou
-  //     ninguém. Uma rodada real, ilegível por um soluço de I/O do OneDrive
+  //     ninguém. Uma rodada real, ilegível por um soluço de I/O do sync
   //     naquele instante, era tratada igual a "não há rodada".
   //
   // Bloquear aqui é o que o docblock deste arquivo promete ("prefere
@@ -1459,7 +1459,7 @@ export function classifyMergeBlockCause(activeCoordinatorSessionIds, callerSessi
   //     no ar, mesmo `--unattended`, volta a bloquear — o caminho dela é o
   //     #7303);
   //   - varredura CONFIÁVEL (`scanDegraded`) — sem isso, "só tem continuo"
-  //     pode ser uma `overnight` que o I/O do OneDrive não deixou ler, e a
+  //     pode ser uma `overnight` que o I/O do sync não deixou ler, e a
   //     regra deste arquivo é bloquear na dúvida;
   //   - chamador com registro `interactive` VIVO — é o que prova que não é
   //     subagente.
@@ -1578,21 +1578,21 @@ export function classifyMergeBlockCause(activeCoordinatorSessionIds, callerSessi
   //   - lock ausente E esta é a ÚNICA coordenadora (varredura confiável) →
   //     PERMITE. Não há com quem serializar, e bloquear aqui quebraria toda
   //     rodada solo — que é o caso comum — sem prevenir dano nenhum;
-  //   - estado do lock INDETERMINADO (`undefined`: I/O do OneDrive) →
+  //   - estado do lock INDETERMINADO (`undefined`: I/O do sync) →
   //     PERMITE. Nunca transformar falha transitória de leitura em bloqueio
   //     de merge legítimo — distinto do conteúdo CORROMPIDO acima, que é
   //     estado CONHECIDO (arquivo existe, não parseia).
   // Lock AUSENTE (`null`) ou INDETERMINADO (`undefined`): só permite quando
   // não há contenção real. O caso `undefined` entrou aqui no review cruzado
   // do #6303 (P2): `.merge-lock.json` mora no MESMO diretório sincronizado
-  // que os arquivos de sessão, então um soluço de I/O do OneDrive degrada os
+  // que os arquivos de sessão, então um soluço de I/O do sync degrada os
   // dois sinais junto — permitir sobre lock ilegível E varredura degradada
   // seria confiar em dois estados que ninguém conseguiu ler.
   // #11347: coordenadora identificada com lock próprio mantém a serialização
   // mesmo com registros de peers ilegíveis. Os demais casos bloqueiam, inclusive
   // com o lock INDETERMINADO (P2 do review cruzado): `.merge-lock.json` mora
   // no MESMO diretório sincronizado que os arquivos de sessão, então um
-  // soluço de I/O do OneDrive degrada os dois sinais junto, e permitir aí
+  // soluço de I/O do sync degrada os dois sinais junto, e permitir aí
   // seria confiar em dois estados que ninguém conseguiu ler.
   if (ctx.scanDegraded === true && !(isCoordinator && holder === callerSessionId)) return "scan-degraded";
 
@@ -1646,7 +1646,7 @@ export function shouldBlockGhPrMerge(activeCoordinatorSessionIds, callerSessionI
  *      ainda acrescenta `LOCK_CONTENTION_HINT` quando a causa REAL do
  *      bloqueio é de fato o lock — texto preciso em vez de só genérico.
  *   2. **"nesta máquina" era falso.** `data/sessions/*.json` é sincronizado
- *      via OneDrive entre as máquinas do projeto — uma sessão no `300`
+ *      via Google Drive entre as máquinas do projeto — uma sessão no `300`
  *      pode estar bloqueada por uma coordenadora rodando no `Neo`. O texto
  *      agora fala em registro COMPARTILHADO entre máquinas, nunca "nesta
  *      máquina".
@@ -1660,7 +1660,7 @@ export function shouldBlockGhPrMerge(activeCoordinatorSessionIds, callerSessionI
 export const BLOCK_REASON =
   "gh pr merge bloqueado pelo guard mecânico do overnight/develop (#5716): há uma rodada " +
   "/diaria-overnight, /diaria-develop ou /diaria-continuo ativa (registro COMPARTILHADO entre máquinas via " +
-  "OneDrive, data/sessions/*.json — não é necessariamente desta máquina) e esta chamada não pertence à " +
+  "Google Drive, data/sessions/*.json — não é necessariamente desta máquina) e esta chamada não pertence à " +
   "sessão coordenadora registrada. Regra 11 de context/overnight-dispatch-rules.md: nenhum subagente " +
   "implementador espera CI, roda fleet review, ou mergeia o próprio PR — isso é trabalho exclusivo do " +
   "coordenador top-level, depois do fleet review pré-merge e do Gate 2. Se você é o subagente " +

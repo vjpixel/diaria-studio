@@ -41,6 +41,12 @@ id = "5c23c8b443e94c95bfcc3ae7d42a880a"
 binding = "ALLOWLIST"
 id = "9b06bf0af3b042cdb9670d9a0726f2f0"
 
+# #16298: índice das edições do Atualiza AI e do Claude em Dia (só leitura). Mesmo
+# namespace do binding ARTICLES de workers/retrospectiva.
+[[kv_namespaces]]
+binding = "ARTICLES"
+id = "bcdffe6c2daf452d95824429231f9dd3"
+
 # Mostra a edição diária na página. Espelha `workers/artigos/wrangler.toml`
 # (#15389): só "1" liga, e só depois que o segmento da diária exclui a tag de
 # opt-out.

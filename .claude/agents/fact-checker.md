@@ -96,7 +96,7 @@ c. Se fetch falhar ou URL indisponível, conferir o claim contra o `article.summ
 
 Gravar em `{out_path}` o JSON com o schema abaixo.
 
-**Fallback de ENOENT sob a junction OneDrive (#5083).** `{out_path}` fica sob `data/`, que numa máquina local é uma directory junction (OneDrive) — a estratégia tmp-then-rename do Write-tool nativo pode falhar com `ENOENT` ao gravar ali de dentro de um subagente (3ª ocorrência confirmada, padrão recorrente de harness, não bug de código nosso). Se o Write em `{out_path}` falhar com `ENOENT`: **não tente contornar escrevendo em outro path arbitrário dentro de `data/`** — grave em vez disso no diretório de scratchpad da sessão (o path listado no seu próprio system prompt como "Scratchpad Directory") com o MESMO nome de arquivo final, e reporte no texto de retorno ao orchestrator: (a) que o Write direto falhou com ENOENT, (b) o path completo onde o JSON foi gravado no scratchpad. **Nunca grave silenciosamente só no scratchpad sem avisar** — é o orchestrator (top-level), não você, quem copia o arquivo do scratchpad pra `{out_path}` (via `cp`/`Write` do nível top, que não sofre do mesmo bug de tool-call aninhado em subagente).
+**Fallback de ENOENT sob o link `data/` (#5083).** `{out_path}` fica sob `data/`, que numa máquina local é uma directory junction (Google Drive) — a estratégia tmp-then-rename do Write-tool nativo pode falhar com `ENOENT` ao gravar ali de dentro de um subagente (3ª ocorrência confirmada, padrão recorrente de harness, não bug de código nosso). Se o Write em `{out_path}` falhar com `ENOENT`: **não tente contornar escrevendo em outro path arbitrário dentro de `data/`** — grave em vez disso no diretório de scratchpad da sessão (o path listado no seu próprio system prompt como "Scratchpad Directory") com o MESMO nome de arquivo final, e reporte no texto de retorno ao orchestrator: (a) que o Write direto falhou com ENOENT, (b) o path completo onde o JSON foi gravado no scratchpad. **Nunca grave silenciosamente só no scratchpad sem avisar** — é o orchestrator (top-level), não você, quem copia o arquivo do scratchpad pra `{out_path}` (via `cp`/`Write` do nível top, que não sofre do mesmo bug de tool-call aninhado em subagente).
 
 ## Output schema
 
@@ -224,7 +224,7 @@ c. Sem fallback de `article.summary` (não existe nesse modo, mesmo caso do modo
 }
 ```
 
-`attention_items` usa a MESMA fórmula do modo mensal (DIVERGENT + NOT_FOUND_IN_SOURCE não-superlativo + superlativo não-SUSTAINED). Mesmo fallback de ENOENT do passo 4 do fluxo `daily`/`monthly` (junction OneDrive) se aplica aqui.
+`attention_items` usa a MESMA fórmula do modo mensal (DIVERGENT + NOT_FOUND_IN_SOURCE não-superlativo + superlativo não-SUSTAINED). Mesmo fallback de ENOENT do passo 4 do fluxo `daily`/`monthly` (link `data/`) se aplica aqui.
 
 Sem gate bloqueante (diferente do modo `hub`) — segue a política padrão da seção "Regras" abaixo: output é informativo, a skill apresenta os `attention_items` ao editor no Passo 5/6 e ele decide.
 
@@ -379,7 +379,7 @@ Gravar em `{out_path}`:
 }
 ```
 
-Mesmo fallback de ENOENT do passo 4 do fluxo `daily`/`monthly` (junction OneDrive) se aplica aqui — `{out_path}` também fica sob `data/`.
+Mesmo fallback de ENOENT do passo 4 do fluxo `daily`/`monthly` (link `data/`) se aplica aqui — `{out_path}` também fica sob `data/`.
 
 ### Regras adicionais do modo hub
 

@@ -97,7 +97,7 @@ export const REVIEW_AGENT_TYPES = new Set([
 ]);
 
 /** Diretório do registro — `data/sessions/` já é a área compartilhada
- * (OneDrive) de estado operacional entre sessões/máquinas deste projeto;
+ * (Google Drive) de estado operacional entre sessões/máquinas deste projeto;
  * um subdiretório dedicado evita colidir com os arquivos de sessão
  * coordenadora que `block-gh-pr-merge-subagent.mjs` já lê ali. */
 export function registryDir(repoRoot) {

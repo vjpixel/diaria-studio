@@ -167,7 +167,7 @@ Ver status atual (sem `--set`/`--clear`): `npx tsx scripts/lib/clarice-envio-ove
 npx tsx scripts/lib/exec-mode.ts   # precisa imprimir "local"
 ```
 
-Esta skill é `local`: depende do junction `data/` (store SQLite no OneDrive)
+Esta skill é `local`: depende do junction `data/` (store SQLite no Google Drive)
 e de `BREVO_CLARICE_API_KEY`. Em `cloud`, abortar com a explicação — não há
 store pra segmentar.
 
