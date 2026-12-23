@@ -19,6 +19,7 @@
 // importar o módulo server: o filtro é sobre o texto já normalizado que o
 // servidor devolve (`reason`/`status`/`priority`), não precisa reler plan.json.
 
+import { escapeHtml } from "./html-escape.js";
 import { unitAge, roundFreshness } from "./rodada-round-age.js";
 import { decideToggle, decideAutoSelect } from "./rodada-selection.js";
 
@@ -65,14 +66,6 @@ let roundsFetchFailed = false;
 let selected = null; // { kind, sessionId } | null
 let data = null; // último payload de /api/round/:kind?session=
 const filters = { priority: "", label: "" };
-
-function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 function setFetchStatus(status, label) {
   el.fetchDot.className = "dot " + status;

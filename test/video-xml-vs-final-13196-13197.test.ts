@@ -430,6 +430,51 @@ describe("self-review PR #13205: state.json gravado a cada padrão", () => {
   });
 });
 
+describe("#16482: a issue de padrão não leva fala transcrita", () => {
+  it("título e corpo entregues ao gh têm edição, clipe e tempos, nunca o texto", async () => {
+    const fala = "fala-ficticia-cortada";
+    const records = [
+      {
+        edition: "261201",
+        sequences: [
+          {
+            key: "youtube",
+            detail: {
+              wordsRecovered: [{ text: fala, start: 1, end: 2 }],
+              takeSwaps: [{ clip: 0, xml: { start: 1, end: 2 }, final: { start: 9, end: 10 }, similarity: 1, xmlText: fala, finalText: fala }],
+              clips: [{ index: 1, srcIn: 20, srcOut: 25, status: "removed", text: fala, internalPauses: [] }],
+            },
+          },
+        ],
+      },
+    ] as unknown as EditionRecord[];
+    const patterns = ["palavras-recuperadas", "tomada-trocada", "clipes-removidos"].map((id) => ({
+      id,
+      title: id,
+      priority: "P3" as const,
+      editions: ["261201"],
+      evidence: [{ edition: "261201", key: "youtube", value: "1" }],
+      suggestion: "s",
+      evidenceHash: `h-${id}`,
+    }));
+    const sent: string[] = [];
+    let n = 0;
+    const gh = (args: string[]): string => {
+      sent.push(...args);
+      const i = args.indexOf("--body-file");
+      if (i >= 0) sent.push(readFileSync(args[i + 1], "utf8"));
+      if (args[1] === "list") return "[]";
+      if (args[1] === "create") return `https://github.com/x/y/issues/${++n}`;
+      return "";
+    };
+    await reportPatterns(patterns, { ...EMPTY_STATE, patterns: {} }, records, true, { gh });
+    const publico = sent.join("\n");
+    assert.ok(!publico.includes(fala));
+    assert.match(publico, /261201 youtube: palavra em 1\.00–2\.00 s/);
+    assert.match(publico, /261201 youtube: clipe 1 \(20–25 s\) fora do final/);
+  });
+});
+
 describe("#13196 registro da task e do relatório", () => {
   it("task diária habilitada após autorização do editor, rodando o run com --open-issues", () => {
     const t = getScheduledTaskByName("Diaria-Video-Xml-Vs-Final-Daily");
