@@ -155,6 +155,11 @@ function makeSpy(overrides: Partial<ApoiadoresKitDeps> = {}, existing: Apoiadore
     },
     readState: () => existing,
     writeState: (dir, state) => written.push({ dir, state }),
+    // #16449: sem intenção aberta por padrão (os casos vivem em publish-monthly-apoiadores-intent-16449).
+    readIntent: () => null,
+    writeIntent: () => {},
+    clearIntent: () => {},
+    listBroadcasts: async () => ({ broadcasts: [], truncated: false }),
     findTagId: async () => 42,
     countTagMembers: async () => 7,
     createBroadcast: async (input) => {
