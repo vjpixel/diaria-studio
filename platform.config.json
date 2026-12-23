@@ -680,5 +680,11 @@
     "conversao_meta": "offsite_conversion.custom.2302941997103033",
     "fora_do_principal": ["52553365542198"],
     "note": "#15346 — scripts/aula-delegue/ (ranking de anuncios da aula de 17/12). campanhas: campanhas Meta lidas pelo ads-dump; conversao_meta: action_type da inscricao no Meta; fora_do_principal: anuncios que ficam fora do total principal (o post de engajamento). O form do Kit sai de kit_cursos.utm_forms. Passo a passo em docs/aula-delegue.md."
+  },
+  "pergunta_frequencia": {
+    "enabled": true,
+    "first_edition": "261224",
+    "editions": 5,
+    "note": "#16510 — bloco no topo do e-mail do Kit (antes do D1) nas primeiras N edicoes de dia util; some sozinho. Paginas em workers/site/public/frequencia/; resultado: npx tsx scripts/pergunta-frequencia-resultado.ts."
   }
 }
