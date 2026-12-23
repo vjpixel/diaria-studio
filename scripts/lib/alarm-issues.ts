@@ -1261,19 +1261,6 @@ export interface CloseSupersededResult {
 }
 
 /**
- * Fecha toda issue ABERTA deste `check` que não é a atual: com
- * `currentIssueNumber`, todas menos ela; sem, as de fingerprint diferente do
- * `currentFingerprint` (`null` = nenhum achado nesta execução → fecha
- * todas). O conjunto de achados mudou ou zerou: a issue antiga descreve um
- * estado que não existe mais. Fail-soft: falha de listagem/fechamento
- * nunca lança, só volta no resultado.
- *
- * Só para alarmes cujo fingerprint é derivado deterministicamente de dado
- * reavaliado por inteiro a cada execução (nenhum ruído de leitura que faça
- * o achado "piscar") — por isso fecha na 1ª execução em que não reproduz,
- * sem streak.
- */
-/**
  * Issues de alarme ABERTAS deste `check`, com o fingerprint do marcador e o
  * corpo. `null` = a listagem falhou (nunca confundir com "nenhuma aberta").
  */
@@ -1303,6 +1290,22 @@ export function listOpenAlarmIssuesForCheck(
   return out;
 }
 
+/**
+ * Fecha toda issue ABERTA deste `check` que não é a atual: com
+ * `currentIssueNumber`, todas menos ela; sem, as de fingerprint diferente do
+ * `currentFingerprint` (`null` = nenhum achado nesta execução → fecha
+ * todas). O conjunto de achados mudou ou zerou: a issue antiga descreve um
+ * estado que não existe mais. Fail-soft: falha de listagem/fechamento
+ * nunca lança, só volta no resultado.
+ *
+ * Só para alarmes cujo fingerprint é derivado deterministicamente de dado
+ * reavaliado por inteiro a cada execução (nenhum ruído de leitura que faça
+ * o achado "piscar") — por isso fecha na 1ª execução em que não reproduz,
+ * sem streak.
+ *
+ * ATENÇÃO: passar `currentIssueNumber` fecha TODAS as outras issues abertas
+ * do mesmo `check`. Alarme que abre uma issue por achado não deve passá-lo.
+ */
 export function closeSupersededAlarmIssues(
   check: string,
   currentFingerprint: string | null,

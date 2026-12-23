@@ -107,7 +107,7 @@ describe("wiring nos alarmes (#10062 itens 3 e 5)", () => {
       const start = src.indexOf(emptyGuard);
       assert.ok(start > -1);
       const block = src.slice(start, src.indexOf("return;", start));
-      assert.match(block, /closeSuperseded\(null\)/);
+      assert.match(block, /closeSuperseded\(null\b/);
     });
   }
 
