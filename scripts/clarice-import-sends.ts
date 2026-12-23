@@ -231,7 +231,7 @@ export interface ImportSendResult {
  * `pollProcessUntilTerminal` — propaga daqui sem tratamento extra. Processo
  * `completed` NÃO garante que toda linha entrou — só a reconciliação contra
  * `getListInfo` pega uma perda silenciosa da Brevo (o caso real do #4577,
- * `a15276@aecampo.pt`); divergência (`totalSubscribers < sentCount`) lança
+ * `a00001@escola.example`); divergência (`totalSubscribers < sentCount`) lança
  * nomeando a lista, o delta e (via diff, #4720) quem faltou — exceto quando o
  * delta é só das cópias do editor, com todo leitor real na lista (#14366,
  * mesma regra do #14337 em `importOneWave`).

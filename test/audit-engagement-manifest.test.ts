@@ -79,7 +79,7 @@ describe("auditVerdict — o modo degradado nunca se declara completo (#7197)", 
 });
 
 describe("readLineShapeReports — guard de shape por linha (#7417)", () => {
-  const good = '{"subscriber_id":"0987bafd-e2db-49dd-b63d-3bbd5d8f6f6b","email":"orobobraga@gmail.com","status":"delivered","timestamp":"2026-03-18T07:14:36Z"}\n';
+  const good = '{"subscriber_id":"0987bafd-e2db-49dd-b63d-3bbd5d8f6f6b","email":"leitor.oro@example.com","status":"delivered","timestamp":"2026-03-18T07:14:36Z"}\n';
   const placeholder = '{"subscriber_id":"sub1"}\n';
 
   it("post com todas as linhas válidas: 0 violações", () => {

@@ -39,8 +39,8 @@ function normalizeEmail(e: string): string {
  * desde então; originalmente só `add`, #2861) contra o store ANTES de gravar.
  *
  * Incidente real (260702): 13 opt-ins prioritários, 4 responderam da variante
- * SEM pontos do Gmail (`filosofodaniel@gmail.com`) mas o Stripe/store tem a
- * forma COM pontos (`filosofo.daniel@gmail.com`) — o Gmail trata como a mesma
+ * SEM pontos do Gmail (`leitorficticio@gmail.com`) mas o Stripe/store tem a
+ * forma COM pontos (`leitor.ficticio@gmail.com`) — o Gmail trata como a mesma
  * caixa, o join exato do `recomputeDerived` não. O boost +40 ficou órfão na
  * tabela `priority_optin` (um deles era assinante ativo T01).
  *

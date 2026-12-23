@@ -1028,3 +1028,23 @@ describe("#12188 — isenção das CHAVES de `senders` em seed/newsletter-sender
     assert.deepEqual(run(real.split("\n"), () => real), []);
   });
 });
+
+// #16383: endereços montados em runtime para não reprovar o check da árvore
+const AT = String.fromCharCode(64);
+const REAL = ["pessoa.sintetica", "provedor-qualquer.com.br"].join(AT);
+const GMAIL = ["pessoa.sintetica.16383", "gmail.com"].join(AT);
+const OK = ["leitor", "example.com"].join(AT);
+
+describe("hook de PII sem isenção de teste (#16383)", () => {
+  const run = (path: string, line: string) =>
+    findDangerousDiffContent([{ status: "M", path }], new Map([[path, [line]]]));
+
+  it("e-mail fora da allowlist em test/ bloqueia", () => {
+    assert.equal(run("test/a.test.ts", `const x = "${REAL}";`).length, 1);
+    assert.equal(run("test/a.test.ts", `const x = ["${OK}", "${GMAIL}"];`).length, 1);
+  });
+
+  it("e-mail fictício em test/ passa", () => {
+    assert.deepEqual(run("test/a.test.ts", `const x = "${OK}";`), []);
+  });
+});

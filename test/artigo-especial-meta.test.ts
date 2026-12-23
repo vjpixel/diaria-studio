@@ -37,10 +37,10 @@ describe("readArtigoMeta / parseArtigoMetaHtml (#5979)", () => {
     // O lede real (fingiu ser alguem a quem a regra nao se aplica).
     assert.match(meta.leadParagraphs[0], /jailbreak/i);
     assert.match(meta.leadParagraphs[0], /fingiu ser alguém/);
-    // A nota de apresentacao ("Este artigo explica o mecanismo... Patrono Murilo
-    // Sarno") nunca aparece em nenhum dos 3 paragrafos.
+    // A nota de apresentacao ("Este artigo explica o mecanismo... Patrono Carlos
+    // Prado") nunca aparece em nenhum dos 3 paragrafos.
     for (const p of meta.leadParagraphs) {
-      assert.ok(!p.includes("Murilo Sarno"), `nota de apresentação vazou: "${p}"`);
+      assert.ok(!p.includes("Carlos Prado"), `nota de apresentação vazou: "${p}"`);
       assert.ok(!p.includes("Este artigo explica o mecanismo"));
     }
     // Os 2 paragrafos seguintes sao conteudo real, na ordem do documento.

@@ -13,7 +13,7 @@
  *      `vjpixel@gmail.com` (reply-to pessoal do editor).
  *   2. Migração pro Kit (#6046) → domínio de envio dedicado
  *      `oi@news.diar.ia.br`. Confirmado ao vivo em 02/09/2026 (#7168): a
- *      reply de `melina.ribeiro@gmail.com` de 01/09 chegou com
+ *      reply de `leitora.resposta@example.com` de 01/09 chegou com
  *      `toRecipients: ["oi@news.diar.ia.br"]`, invisível à query antiga.
  *   3. Brevo diária (`platform.config.json` → `brevo_diaria.sender_email`,
  *      #6046) → domínio próprio `oi@reativa.diar.ia.br`, canal paralelo de

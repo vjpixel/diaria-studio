@@ -36,7 +36,7 @@
  * (órfão real) de "vinculado, ainda sem clique" (normal), e o critério
  * inteiro colapsava para "qualquer `inactive` há mais de 48h", que é a
  * descrição de um double opt-in comum, não de um bug. Verificado ao vivo
- * 01/09/2026 (`--dry-run` acusou `maribmgv@uol.com.br`, que o corpo da
+ * 01/09/2026 (`--dry-run` acusou `leitora.doi@example.com`, que o corpo da
  * issue #6810 documenta como caso saudável/legítimo). Fix: `status: "all"`
  * na chamada — ver a docstring de `listFormSubscribersPage`
  * (`scripts/lib/kit-subscribers.ts`) pra citação completa da doc oficial.

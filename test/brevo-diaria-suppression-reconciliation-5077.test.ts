@@ -11,7 +11,7 @@
  * ERRADA ("suprimido por engajamento baixo"), quando na verdade é uma
  * confirmação tardia bem-sucedida.
  *
- * Caso concreto da issue: `felipeaparecida918@gmail.com` — suprimido
+ * Caso concreto da issue: `pessoa.orfa918@example.com` — suprimido
  * 2026-08-10 00:18 BRT, clicou 14:15 BRT do MESMO DIA numa campanha enviada
  * 3 dias antes.
  *
@@ -69,7 +69,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 describe("applySuppressionReconciliation — corrige resolution_reason SEM reverter status (#5077)", () => {
   it("caso da issue: suppressed/score_threshold + status Beehiiv active → resolution_reason vira self_confirmed_after_suppression, status permanece suppressed", () => {
     const store = storeOf([
-      contact("felipeaparecida918@gmail.com", {
+      contact("pessoa.orfa918@example.com", {
         status: "suppressed",
         resolution_reason: "score_threshold",
         suppressed_at: "2026-08-10T03:18:14.000Z", // 00:18 BRT
@@ -78,8 +78,8 @@ describe("applySuppressionReconciliation — corrige resolution_reason SEM rever
         sends_count: 5,
       }),
     ]);
-    const result = applySuppressionReconciliation(store, "felipeaparecida918@gmail.com", "2026-08-11T12:00:00.000Z");
-    const updated = findContact(result, "felipeaparecida918@gmail.com")!;
+    const result = applySuppressionReconciliation(store, "pessoa.orfa918@example.com", "2026-08-11T12:00:00.000Z");
+    const updated = findContact(result, "pessoa.orfa918@example.com")!;
     assert.equal(updated.status, "suppressed", "NUNCA reverte status — o contato não deve voltar a receber e-mails deste canal");
     assert.equal(updated.resolution_reason, "self_confirmed_after_suppression");
     assert.equal(updated.reconciled_at, "2026-08-11T12:00:00.000Z");
@@ -202,21 +202,21 @@ describe("selectSuppressionReconciliationCandidates — janela de recência + ov
 
   it("--email mira exatamente 1 contato IGNORANDO a janela de recência — mesmo suprimido há muito tempo", () => {
     const store = storeOf([
-      contact("felipeaparecida918@gmail.com", {
+      contact("pessoa.orfa918@example.com", {
         status: "suppressed",
         resolution_reason: "score_threshold",
         suppressed_at: new Date(nowMs - 400 * DAY_MS).toISOString(), // bem fora da janela padrão
       }),
       contact("other@a.com", { status: "suppressed", resolution_reason: "score_threshold", suppressed_at: "2026-08-10T00:00:00.000Z" }),
     ]);
-    const candidates = selectSuppressionReconciliationCandidates(store, { nowMs, email: "felipeaparecida918@gmail.com" });
-    assert.deepEqual(candidates.map((c) => c.email), ["felipeaparecida918@gmail.com"], "--email seleciona só o alvo, ignora o outro suprimido dentro da janela");
+    const candidates = selectSuppressionReconciliationCandidates(store, { nowMs, email: "pessoa.orfa918@example.com" });
+    assert.deepEqual(candidates.map((c) => c.email), ["pessoa.orfa918@example.com"], "--email seleciona só o alvo, ignora o outro suprimido dentro da janela");
   });
 
   it("--email normaliza case/trim antes de comparar", () => {
-    const store = storeOf([contact("felipeaparecida918@gmail.com", { status: "suppressed", resolution_reason: "score_threshold" })]);
-    const candidates = selectSuppressionReconciliationCandidates(store, { nowMs, email: "  Felipeaparecida918@Gmail.COM  " });
-    assert.deepEqual(candidates.map((c) => c.email), ["felipeaparecida918@gmail.com"]);
+    const store = storeOf([contact("pessoa.orfa918@example.com", { status: "suppressed", resolution_reason: "score_threshold" })]);
+    const candidates = selectSuppressionReconciliationCandidates(store, { nowMs, email: "  pessoa.orfa918@example.com  " });
+    assert.deepEqual(candidates.map((c) => c.email), ["pessoa.orfa918@example.com"]);
   });
 
   it("--email de contato que não é suppressed/score_threshold → nenhum candidato (guard vale mesmo com email explícito)", () => {
@@ -230,7 +230,7 @@ describe("selectSuppressionReconciliationCandidates — janela de recência + ov
 describe("runSuppressionReconciliation — reproduz o cenário exato da issue #5077", () => {
   it("dry-run: contato suppressed com status Beehiiv agora active → reconciled=1, store retornado NÃO tem a correção aplicada (push=false)", async () => {
     const store = storeOf([
-      contact("felipeaparecida918@gmail.com", {
+      contact("pessoa.orfa918@example.com", {
         status: "suppressed",
         resolution_reason: "score_threshold",
         suppressed_at: "2026-08-10T03:18:14.000Z",
@@ -254,7 +254,7 @@ describe("runSuppressionReconciliation — reproduz o cenário exato da issue #5
     assert.equal(result.reconciled, 1);
     assert.equal(result.failed, 0);
     assert.equal(
-      findContact(result.store, "felipeaparecida918@gmail.com")!.resolution_reason,
+      findContact(result.store, "pessoa.orfa918@example.com")!.resolution_reason,
       "score_threshold",
       "dry-run nunca muta o store — resolution_reason continua o original até --push",
     );
@@ -263,7 +263,7 @@ describe("runSuppressionReconciliation — reproduz o cenário exato da issue #5
 
   it("--push: mesmo cenário → store retornado JÁ tem resolution_reason corrigido, status continua suppressed", async () => {
     const store = storeOf([
-      contact("felipeaparecida918@gmail.com", {
+      contact("pessoa.orfa918@example.com", {
         status: "suppressed",
         resolution_reason: "score_threshold",
         suppressed_at: "2026-08-10T03:18:14.000Z",
@@ -282,7 +282,7 @@ describe("runSuppressionReconciliation — reproduz o cenário exato da issue #5
       fetchImpl,
     });
 
-    const updated = findContact(result.store, "felipeaparecida918@gmail.com")!;
+    const updated = findContact(result.store, "pessoa.orfa918@example.com")!;
     assert.equal(result.reconciled, 1);
     assert.equal(updated.status, "suppressed", "--push NUNCA reverte status — a pessoa não deve voltar a receber e-mails deste canal");
     assert.equal(updated.resolution_reason, "self_confirmed_after_suppression");

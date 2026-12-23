@@ -42,7 +42,7 @@ describe("loadPendingPromises / savePendingPromises", () => {
     const path = resolve(tmpDir, "sub", "pending-promises.jsonl");
     const promises: PendingPromise[] = [
       { name: "Fabiana", email: "fabiana@example.com", value: 50, receivedAtIso: "2026-08-02T21:45:00.000Z" },
-      { name: "Ivan", email: "ivan@example.com", value: 10, receivedAtIso: "2026-07-22T10:00:00.000Z" },
+      { name: "Rui", email: "ivan@example.com", value: 10, receivedAtIso: "2026-07-22T10:00:00.000Z" },
     ];
     savePendingPromises(path, promises);
     assert.equal(existsSync(path), true);

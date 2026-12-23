@@ -115,7 +115,7 @@
  *
  * ### #4630 — `emailBlacklisted` bruto NÃO é sinal suficiente de descadastro genuíno
  *
- * Achado ao vivo (260804, `marcelo.nunes@safra.com.br`): `emailBlacklisted`
+ * Achado ao vivo (260804, `paulo.teste@empresa.example`): `emailBlacklisted`
  * na Brevo pode vir de `adminUnsubscription` (bounce, ação admin-side) OU
  * `userUnsubscription` (clique real no link de opt-out) — a API mistura as
  * duas causas no mesmo booleano. O bug original tratava as duas igual, E
@@ -141,7 +141,7 @@
  *
  * ### #4633 — HTTP 404 na propagação pra Beehiiv é falha PERMANENTE
  *
- * Achado ao vivo (260804, `walterhaoliveira.rj@gmail.com`): quando não
+ * Achado ao vivo (260804, `leitorficticio.rj@example.com`): quando não
  * existe (e nunca vai existir) um registro Beehiiv pro e-mail do contato, a
  * chamada de `unsubscribeInBeehiiv` retorna HTTP 404 — diferente de uma
  * falha transitória (5xx, timeout), que se resolve numa próxima tentativa.
@@ -298,7 +298,7 @@
  *
  * ## Reconciliação de órfãos (#4579)
  *
- * Achado da issue: `brunopierro2@gmail.com` estava vinculado à lista Brevo
+ * Achado da issue: `contato.orfao2@example.com` estava vinculado à lista Brevo
  * (`listIds` incluindo o `list_id` deste canal) e recebendo envios, mas
  * **ausente de `contacts.json` inteiro** — nunca foi ingerido pelo store por
  * nenhum caminho (`sync-pending-to-brevo.ts` grava o store; um contato
@@ -1728,7 +1728,7 @@ export async function fetchBrevoListEmails(apiKey: string, listId: number): Prom
  * "conhecido", mesmo que o `unlinkFromBrevoList` correspondente tenha
  * falhado silenciosamente e ele ainda apareça vinculado na Brevo). Retorna
  * só os e-mails presentes na Brevo que NUNCA foram ingeridos no store — o
- * caso do #4579 (`brunopierro2@gmail.com`: vinculado à lista, recebendo
+ * caso do #4579 (`contato.orfao2@example.com`: vinculado à lista, recebendo
  * envios, mas ausente de `contacts.json` inteiro, então `runEvaluation`
  * nunca o avalia, já que `main()` só itera `status === "in_brevo"`).
  *
