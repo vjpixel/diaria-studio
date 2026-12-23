@@ -137,8 +137,8 @@ ou `--override-decision "motivo"` (#12389).
    o checkout compartilhado pode estar num estado que outro comando `git`
    piora). Rascunho de corpo de comentário (`--body-file`) vai em
    `mktemp`/`$TMPDIR`, nunca na raiz do checkout (#11544): o rescue ignora
-   `.rv*.md`/`.review-*.md`/`.dr-*` untracked; outro nome em pasta de código
-   vira PR de rescue, e fora delas fica no disco, com aviso (#16425).
+   `.rv*.md`/`.review-*.md`/`.dr-*` untracked, mas outro nome em pasta de
+   código vira PR (#16425).
 1. `cd /home/vjpixel/diaria-studio && npx tsx scripts/sync-code.ts` — fail-soft:
    warning e segue; nunca forçar pull/reset/stash.
 1b. **Continuidade com o tick anterior (#7511):** `cat

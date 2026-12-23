@@ -518,8 +518,9 @@ const EXACT_SET = new Set(
 );
 
 // Têm a forma de e-mail e não são: asset retina (`logo@2x.png`) e unit
-// systemd instanciada (`app@prod.service`).
-const NOT_EMAIL = /@(?:[^@]*\.)?(?:png|jpe?g|gif|webp|avif|svg|ico|service)$/i;
+// systemd instanciada (`app@prod.service`). Só esses formatos: domínio real
+// seguido de extensão continua sendo endereço.
+const NOT_EMAIL = /@(?:\d+(?:\.\d+)?x\.(?:png|jpe?g|gif|webp|avif|svg|ico)|[^@.]+\.service)$/i;
 
 export function isNotAnEmail(token) {
   return NOT_EMAIL.test(token);

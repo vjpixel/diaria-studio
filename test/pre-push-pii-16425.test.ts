@@ -202,6 +202,39 @@ describe("#16425: resgate do contínuo", () => {
       assert.equal(first.outcome === "rescued" && second.outcome === "rescued" && first.branch === second.branch, true);
       assert.equal(r.git("branch", "--list", "continuo/*").split("\n").length, 1);
     }));
+  it("arquivo só no índice (AD) não é resetado, com ou sem trabalho a resgatar", () =>
+    withRepo((r) => {
+      r.git("checkout", "-q", "master");
+      r.git("remote", "add", "origin", r.dir);
+      r.write("solto.csv", "única cópia");
+      r.git("add", "solto.csv");
+      rmSync(join(r.dir, "solto.csv"));
+      const only = rescueOrphanedWork(r.spawn, undefined, LOCK);
+      assert.equal(only.outcome, "clean");
+      assert.match(only.message, /única cópia de solto\.csv está no índice/);
+      r.write("scripts/novo.ts", "ok");
+      assert.equal(rescueOrphanedWork(r.spawn, undefined, LOCK).outcome, "rescue_failed");
+      assert.equal(r.git("branch", "--list", "continuo/*"), "");
+      rmSync(join(r.dir, "scripts/novo.ts"));
+      r.commit("scripts/direto.ts", "direto");
+      r.write("solto.csv", "única cópia");
+      assert.equal(r.git("show", ":solto.csv"), "única cópia");
+    }));
+  it("git add -N fora das pastas conta como arquivo novo", () =>
+    withRepo((r) => {
+      r.git("checkout", "-q", "master");
+      r.write("scripts/novo.ts", "ok");
+      r.write("solto.csv", "x");
+      r.git("add", "-N", "solto.csv");
+      const result = rescueOrphanedWork(r.spawn, undefined, LOCK);
+      assert.equal(result.outcome, "rescued");
+      if (result.outcome === "rescued") assert.deepEqual(committed(r, result.branch), ["scripts/novo.ts"]);
+      assert.ok(existsSync(join(r.dir, "solto.csv")));
+      r.git("checkout", "-q", "master");
+      r.git("add", "-N", "solto.csv");
+      assert.equal(rescueOrphanedWork(r.spawn, undefined, LOCK).outcome, "clean");
+      assert.equal(r.git("status", "--porcelain"), "?? solto.csv");
+    }));
   it("classifica caminho citado pelo porcelain", () => {
     assert.equal(unquotePorcelainPath('"a\\303\\247 b.txt"'), "aç b.txt");
     const split = splitOutsideCode(['?? "docs/a b.md"', "?? nova-pasta/", " M package.json"]);
@@ -227,6 +260,12 @@ describe("#16425: forma de e-mail", () => {
       assert.deepEqual(findDisallowedEmails("scripts/a.ts", t), [], t);
     }
     assert.equal(countDisallowedEmailLines([at("prod.services")]), 1);
+    // domínio real seguido de extensão continua sendo endereço
+    for (const suffix of ["png", "service", "svg"]) {
+      const t = `${EMAIL}.${suffix}`;
+      assert.equal(countDisallowedEmailLines([t]), 1, suffix);
+      assert.equal(findDisallowedEmails("scripts/a.ts", t).length, 1, suffix);
+    }
     for (const p of ["scripts/db-backup.ts", "scripts/kv-dump.mjs", "test/x-dump.test.ts"]) assert.ok(!isRuntimeArtifactPath(p), p);
     for (const p of ["x/subs-backup.json", "x/subs_dump.csv", "dump.ts", "scripts/_tmp_a/b-dump.ts"]) assert.ok(isRuntimeArtifactPath(p), p);
   });

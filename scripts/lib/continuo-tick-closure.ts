@@ -122,18 +122,32 @@ export function unquotePorcelainPath(path: string): string {
   return Buffer.from(bytes).toString("utf8");
 }
 
-/** Separa (puro) os arquivos NOVOS (`??` ou `A`, nunca commitados) fora de
- * `RESCUE_CODE_DIRS` do que pode entrar no commit de resgate. */
-export function splitOutsideCode(lines: readonly string[]): { outside: string[]; rest: string[] } {
+/** Separa (puro) os arquivos NOVOS (`??`, `A` ou ` A` de `git add -N`, nunca
+ * commitados) fora de `RESCUE_CODE_DIRS` do que pode entrar no commit de
+ * resgate. `indexOnly` são os `AD`: a única cópia está no índice. */
+export function splitOutsideCode(lines: readonly string[]): {
+  outside: string[];
+  rest: string[];
+  indexOnly: string[];
+} {
   const outside: string[] = [];
+  const indexOnly: string[] = [];
   const rest: string[] = [];
   for (const line of lines) {
     const path = unquotePorcelainPath(line.slice(3));
-    const isNew = line.startsWith("??") || line.startsWith("A");
-    if (isNew && !RESCUE_CODE_DIRS.some((dir) => path.startsWith(dir))) outside.push(path);
-    else rest.push(line);
+    const isNew = line.startsWith("??") || line.startsWith("A") || line.startsWith(" A");
+    if (!isNew || RESCUE_CODE_DIRS.some((dir) => path.startsWith(dir))) rest.push(line);
+    else if (line.startsWith("AD")) indexOnly.push(path);
+    else outside.push(path);
   }
-  return { outside, rest };
+  return { outside, rest, indexOnly };
+}
+
+function indexOnlyWarning(indexOnly: string[]): string {
+  return indexOnly.length === 0
+    ? ""
+    : ` ATENÇÃO (#16425): a única cópia de ${indexOnly.join(", ")} está no índice do git (apagado do disco). ` +
+        `Não foi mexida; o próximo \`git commit\` a levaria. Recupere com \`git checkout-index\` e tire do índice.`;
 }
 
 function outsideWarning(outside: string[]): string {
@@ -396,10 +410,18 @@ export function rescueOrphanedWork(
       };
     }
 
-    const { outside, rest } = splitOutsideCode(split.work);
+    const { outside, rest, indexOnly } = splitOutsideCode(split.work);
+    // commitar o índice publicaria o arquivo, e tirá-lo do índice o apagaria
+    if (indexOnly.length > 0 && rest.length > 0) {
+      return {
+        outcome: "rescue_failed",
+        message: `resgate não feito, checkout intocado.${indexOnlyWarning(indexOnly)}`,
+      };
+    }
     if (rest.length === 0) {
       // arquivo novo já no índice sairia no próximo `git commit` do checkout
-      if (split.work.some((line) => line.startsWith("A"))) {
+      // (`outside` vazio faria o reset sem caminho esvaziar o índice inteiro)
+      if (outside.length > 0 && split.work.some((line) => /^(A[^D]| A)/.test(line))) {
         const res = spawn("git", ["--literal-pathspecs", "reset", "-q", "--", ...outside]);
         if (res.status !== 0) {
           return {
@@ -412,8 +434,9 @@ export function rescueOrphanedWork(
       }
       return {
         outcome: "clean",
-        leftOut: outside,
-        message: `nada a resgatar no checkout compartilhado.${outsideWarning(outside)}`,
+        leftOut: [...outside, ...indexOnly],
+        message:
+          `nada a resgatar no checkout compartilhado.${outsideWarning(outside)}${indexOnlyWarning(indexOnly)}`,
       };
     }
 
@@ -643,7 +666,7 @@ export function rescueOrphanedMasterCommits(
     }
     // #16425: arquivo novo deixado de fora pelo resgate não conta como sujeira.
     const split = splitReviewScratch(statusRes.stdout);
-    const { outside, rest } = splitOutsideCode(split.work);
+    const { outside, rest, indexOnly } = splitOutsideCode(split.work);
     if (rest.length > 0) {
       return {
         outcome: "rescue_failed",
@@ -674,6 +697,11 @@ export function rescueOrphanedMasterCommits(
       .filter(Boolean);
     if (commitShas.length === 0) {
       return { outcome: "clean", message: "master local já está em paridade com origin/master — nada a recuperar." };
+    }
+
+    // o reset descartaria a entrada que só existe no índice
+    if (indexOnly.length > 0) {
+      return { outcome: "rescue_failed", message: `master não resetado.${indexOnlyWarning(indexOnly)}` };
     }
 
     // Reset recusado num tick anterior já deixou uma branch neste HEAD: reaproveita.
