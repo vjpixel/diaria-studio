@@ -283,16 +283,18 @@ export async function generateWithCodex(sd, outPath, userCfg = {}, run = default
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-img-'));
   try {
     const r = await run(buildCodexArgs(cfg, refs), sd.raw_prompt ?? buildCodexPrompt(sd), tmp, cfg.timeout_seconds * 1000); // run pode ser async (#9097)
-    if (r.error && r.error.code === 'ETIMEDOUT') throw new Error(`CODEX_TIMEOUT após ${cfg.timeout_seconds}s`);
-    if (r.error) throw new Error(`CODEX_SPAWN_FAILED: ${r.error.message}`);
-    if (r.status !== 0) throw new Error(`CODEX_FAILED exit=${r.status}: ${String(r.stderr || r.stdout).slice(-500)}`);
-    const png = path.join(tmp, OUT_NAME);
-    if (!fs.existsSync(png) && !recoverSessionImage(png, r.stdout, generatedImagesDir)) throw new Error(`NO_IMAGE_FILE: Codex terminou sem gravar ${OUT_NAME}`);
-    verifySessionImage(png, r.stdout, generatedImagesDir);
-    const meta = await sharp(png).metadata();
+    const pngPath = path.join(tmp, OUT_NAME);
+    // Preso num comando depois de gerar: a imagem da sessão ainda serve.
+    const rescued = r.error?.code === 'ETIMEDOUT' && recoverSessionImage(pngPath, r.stdout, generatedImagesDir);
+    if (r.error && r.error.code === 'ETIMEDOUT' && !rescued) throw new Error(`CODEX_TIMEOUT após ${cfg.timeout_seconds}s`);
+    if (r.error && !rescued) throw new Error(`CODEX_SPAWN_FAILED: ${r.error.message}`);
+    if (r.status !== 0 && !rescued) throw new Error(`CODEX_FAILED exit=${r.status}: ${String(r.stderr || r.stdout).slice(-500)}`);
+    if (!fs.existsSync(pngPath) && !recoverSessionImage(pngPath, r.stdout, generatedImagesDir)) throw new Error(`NO_IMAGE_FILE: Codex terminou sem gravar ${OUT_NAME}`);
+    verifySessionImage(pngPath, r.stdout, generatedImagesDir);
+    const meta = await sharp(pngPath).metadata();
     const bad = checkAspect(meta.width, meta.height, sd.final_width, sd.final_height, undefined, sd.max_aspect_mismatch);
     if (bad) throw new Error(bad);
-    let pipeline = sharp(png);
+    let pipeline = sharp(pngPath);
     if (sd.final_width && sd.final_height) {
       pipeline = pipeline.resize(sd.final_width, sd.final_height, buildResizeOptions());
     }

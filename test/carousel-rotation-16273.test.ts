@@ -66,6 +66,12 @@ describe("#16273 produção automática", () => {
       throw new ClaudeCliError("claude CLI falhou", { status: 1, stdout: "", stderr: "usage limit reached", command: "claude" });
     };
     assert.throws(() => askProjectAgent("carrossel-roteirista", "x", { rootDir: ROOT, cwd: ROOT, tools: [], timeoutMs: 1, call }), (e: Error) => e instanceof AgentCallError && /usage limit/.test(e.message));
+    let n = 0;
+    const lento = () => {
+      if (++n === 1) throw new ClaudeCliError("prazo", { status: null, stdout: "", stderr: "", command: "claude", timedOut: true });
+      return '{"a":1}';
+    };
+    assert.deepEqual(askProjectAgent("carrossel-roteirista", "x", { rootDir: ROOT, cwd: ROOT, tools: [], timeoutMs: 1, call: lento }), { a: 1 });
   });
   it("lê os fatos do post e dos cards, sem hashtag nem comentário", () => {
     const md = "# Social\n\n## d1\n<!-- x -->\nTexto do post.\n\n#IA #x\n\n## d1-cards\n\nUm.\n\nDois.\n\n## d2\nOutro.\n";
@@ -83,6 +89,7 @@ describe("#16273 produção automática", () => {
   it("veredito do revisor: cena sem resposta ou reprovada sem conserto é erro, nunca aprovação", () => {
     assert.deepEqual(parseReview({ cenas: [{ n: 2, ok: true }] }, [2]).map((c) => c.ok), [true]);
     assert.throws(() => parseReview({ cenas: [{ n: 1, ok: true }] }, [1, 2]), /cena 2/);
+    assert.throws(() => parseReview({ erro: "revisao-1.jpg ausente" } as never, [1]), /revisao-1\.jpg/);
     assert.throws(() => parseReview({ cenas: [{ n: 1, ok: false, problema: "x" }] }, [1]), /sem reescrever/);
     assert.deepEqual(parseJsonReply("```json\n{\"a\":1}\n```"), { a: 1 });
     assert.throws(() => parseJsonReply("nada"));
@@ -120,6 +127,8 @@ describe("#16273 medição", () => {
     assert.throws(() => toMeasurement(base, { children: { data: [{}] } }, insights), /slide/);
     const semSaved = { data: insights.data.filter((m) => m.name !== "saved") };
     assert.equal(toMeasurement(base, { children: { data: [{ media_type: "VIDEO" }] } }, semSaved).saved, null);
+    const semInteracao = { data: insights.data.filter((m) => m.name !== "total_interactions") };
+    assert.equal(toMeasurement(base, { children: { data: [{ media_type: "VIDEO" }] } }, semInteracao).total_interactions, 0);
   });
   const rows = (n: number, rate: Record<string, number>, reach: number) =>
     Array.from({ length: n }, (_, e) => ["animado", "desenho", "atual"].map((formato) => ({ edicao: String(e), destaque: "d1", formato, reach, total_interactions: Math.round(reach * rate[formato]) }) as unknown as RotationMeasurement)).flat();

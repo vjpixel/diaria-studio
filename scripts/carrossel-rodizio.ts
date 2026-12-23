@@ -145,7 +145,13 @@ function currentItems(ed: string): Array<RotationItem & { destaque: string; dir:
     const dir = itemDir(ed, i);
     const estado = i.formato === "atual" ? null : loadState(dir);
     // Avisos relidos dos slides: um `montar` à mão depois da produção pode ter criado ou resolvido algum.
-    if (estado && ["pronto", "aprovado", "recusado"].includes(estado.etapa)) estado.avisos = slideWarnings(dir);
+    if (estado && ["pronto", "aprovado", "recusado"].includes(estado.etapa)) {
+      try {
+        estado.avisos = slideWarnings(dir);
+      } catch (e) {
+        estado.avisos = [`spec.json com erro, corrija antes de aprovar: ${(e as Error).message}`];
+      }
+    }
     return [{ ...i, destaque: `d${k + 1}`, dir, estado }];
   });
 }
@@ -258,11 +264,13 @@ async function writeSpec(dir: string, item: RotationItem, facts: string): Promis
 }
 
 interface ReviewReply {
+  erro?: string;
   cenas: Array<{ n: number; ok: boolean; problema?: string; elenco?: string; cena?: string }>;
 }
 
 /** Valida a resposta do revisor: toda cena pedida precisa de veredito, e reprovação precisa dizer o quê. */
 export function parseReview(reply: ReviewReply, asked: readonly number[]): ReviewReply["cenas"] {
+  if (reply?.erro) throw new Error(`o revisor não abriu a imagem: ${reply.erro}`);
   const list = Array.isArray(reply?.cenas) ? reply.cenas : [];
   return asked.map((n) => {
     const v = list.find((c) => c?.n === n);
@@ -458,8 +466,11 @@ function preview(ed: string): number {
 }
 
 const METRICS = ["reach", "total_interactions", "views", "likes", "comments", "saved", "shares"] as const;
-/** As que a comparação usa. As outras ficam `null` quando a Meta não as devolve. */
-const REQUIRED_METRICS: readonly string[] = ["reach", "total_interactions"];
+/**
+ * Sem dado, a Meta devolve conjunto vazio em vez de 0. Alcance ausente = ainda não dá para medir;
+ * interação ausente num post com alcance = zero (descartá-lo apagaria da conta os piores posts).
+ * As demais ficam `null`: a comparação não as usa.
+ */
 
 /** Pura: monta a linha de medição a partir das respostas da Graph API. */
 export function toMeasurement(
@@ -470,8 +481,8 @@ export function toMeasurement(
   const value = (k: string) => {
     const v = insights.data?.find((m) => m.name === k)?.values?.[0]?.value;
     if (typeof v === "number") return v;
-    if (REQUIRED_METRICS.includes(k)) throw new Error(`insights sem ${k}`);
-    return null;
+    if (k === "reach") throw new Error("insights sem reach");
+    return k === "total_interactions" ? 0 : null;
   };
   const { pedido, planejado, ...rest } = base;
   const kinds = (media.children?.data ?? []).map((c) => c.media_type);
@@ -492,6 +503,17 @@ async function getJson(url: string, init: RequestInit, label: string): Promise<R
   // Nunca pôr a URL no erro: ela leva o token.
   if (!r.ok || !body) throw new Error(`${label}: HTTP ${r.status} ${typeof body?.error === "object" ? (body.error.message ?? "") : ""}`.trim());
   return body;
+}
+
+/** Formato da vez do destaque; `null` = fora do plano ou plano ilegível (o `atual` conta como reserva). */
+function plannedFormat(ed: string, destaque: string): CarouselFormat | null {
+  try {
+    const url = approvedUrls(ed)[Number(destaque.slice(1)) - 1];
+    return readJson<RotationPlan>(join(ed, ROTATION_PLAN))?.itens.find((i) => i.source_url === url)?.formato ?? null;
+  } catch (e) {
+    console.warn(`[aviso] ${basename(ed)}: plano ilegível: ${(e as Error).message}`);
+    return null;
+  }
 }
 
 /** Registro ilegível de uma edição não pode derrubar a medição das outras. */
@@ -521,7 +543,7 @@ async function measure(): Promise<number> {
         ? postsOf(dir)
             .filter((p) => p.platform === "instagram" && typeof p.carousel_format === "string" && typeof p.worker_queue_key === "string" && p.status !== "deleted")
             .filter((p) => Date.now() - Date.parse(p.scheduled_at ?? "") >= MEASURE_AFTER_DAYS * 86_400_000 && !done.has(`${edicao}/${p.destaque}`))
-            .map((p) => ({ edicao, destaque: p.destaque, pedido: p.carousel_format as CarouselFormat, planejado: currentItems(dir).find((i) => i.destaque === p.destaque)?.formato ?? null, key: p.worker_queue_key as string }))
+            .map((p) => ({ edicao, destaque: p.destaque, pedido: p.carousel_format as CarouselFormat, planejado: plannedFormat(dir, p.destaque), key: p.worker_queue_key as string }))
         : [],
     );
   const worker = resolveSocialWorkerUrl(platformConfig()).replace(/\/$/, "");

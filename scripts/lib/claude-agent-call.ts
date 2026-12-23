@@ -31,9 +31,8 @@ export function askProjectAgent<T>(agent: string, input: string, opts: AgentCall
   const md = readFileSync(join(opts.rootDir, ".claude", "agents", `${agent}.md`), "utf8");
   const spec = parseAgentModelSpec(md);
   if (!spec.model) throw new Error(`${agent}.md sem model`);
-  let reply: string;
-  try {
-    reply = (opts.call ?? callClaudeCli)(`${stripAgentFrontmatter(md).trim()}\n\n---\n\n${input}`, {
+  const ask = () =>
+    (opts.call ?? callClaudeCli)(`${stripAgentFrontmatter(md).trim()}\n\n---\n\n${input}`, {
       cwd: opts.cwd,
       model: spec.model,
       effort: spec.effort,
@@ -42,9 +41,17 @@ export function askProjectAgent<T>(agent: string, input: string, opts: AgentCall
       tools: opts.tools,
       strictMcpConfig: true,
     });
+  let reply: string;
+  try {
+    try {
+      reply = ask();
+    } catch (e) {
+      if (!(e instanceof ClaudeCliError && e.timedOut)) throw e; // só o prazo merece repetição
+      reply = ask();
+    }
   } catch (e) {
     // O ClaudeCliError deixa a causa (limite de uso, login) só em stderr/stdout.
-    const cause = e instanceof ClaudeCliError && !e.timedOut ? (e.stderr || e.stdout).trim().slice(-400) : "";
+    const cause = e instanceof ClaudeCliError && !e.timedOut ? `${e.stdout}\n${e.stderr}`.trim().slice(-600) : "";
     throw new AgentCallError(`${agent}: ${cause || (e as Error).message}`);
   }
   return parseJsonReply<T>(reply);

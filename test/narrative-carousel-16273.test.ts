@@ -196,6 +196,7 @@ describe("#16273 produção", () => {
     assert.equal(n, 2);
   });
 
+  // Evento `turn.completed`: learn.chatgpt.com/docs/non-interactive-mode e sessões reais de 23/12/2026.
   it("turno completo encerra mesmo com o processo preso", async () => {
     const code = 'console.log(JSON.stringify({type:"turn.completed"})); setInterval(() => {}, 1000)';
     const t0 = Date.now();
