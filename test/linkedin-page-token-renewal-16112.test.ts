@@ -27,7 +27,7 @@ function harness(opts: { dopplerFail?: boolean; putFail?: string; listNames?: st
     secrets: SECRETS,
     dopplerSet: () => (opts.dopplerFail ? { ok: false, error: "doppler login vencido" } : { ok: true }),
     envPath: "/x/.env",
-    readEnv: () => null,
+    readEnv: () => env || null,
     writeEnv: (_p, c) => { env = c; },
     workerPut: (n, v) => {
       puts.push([n, v]);
@@ -90,8 +90,9 @@ describe("persistência dupla do token da página (#16112)", () => {
   it("--skip-worker não chama o Worker e avisa", () => {
     const logs: string[] = [];
     let called = false;
+    let env = "";
     const code = persistEverywhere({
-      secrets: SECRETS, dopplerSet: () => ({ ok: true }), envPath: "e", readEnv: () => null, writeEnv: () => {},
+      secrets: SECRETS, dopplerSet: () => ({ ok: true }), envPath: "e", readEnv: () => env || null, writeEnv: (_p, c) => { env = c; },
       workerPut: () => { called = true; return { ok: true }; },
       workerList: () => { called = true; return { ok: true, names: [] }; },
       skipWorker: true, log: (m) => logs.push(m), err: () => {},

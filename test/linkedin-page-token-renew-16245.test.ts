@@ -14,10 +14,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parse } from "dotenv";
 import { LINKEDIN_INTROSPECT_URL, renewPageToken, type PendingRenewal, type RenewDeps } from "../scripts/lib/linkedin-page-token-renewal.ts";
 import { makePendingStore } from "../scripts/linkedin-page-token-renew.ts";
 import { evaluateDopplerExpiries } from "../scripts/doppler-token-expiry-alarm.ts";
-import { main as oauthMain } from "../scripts/linkedin-page-oauth.ts";
+import { main as oauthMain, persistEverywhere } from "../scripts/linkedin-page-oauth.ts";
 import { SCHEDULED_TASKS } from "../scripts/lib/scheduled-tasks.ts";
 
 const NOW = new Date("2027-02-01T00:00:00Z");
@@ -70,7 +71,7 @@ async function renew(o: Opts = {}) {
     },
     pending: { read: () => pending, write: (p) => { pending = p; }, clear: () => { pending = null; } },
     dopplerSet: () => (o.dopplerFail ? { ok: false, error: "login vencido" } : { ok: true }),
-    writeEnv: (s) => { persisted.push(s); },
+    envFile: memEnv((s) => persisted.push(s)),
     persistWorker: (s) => {
       worker.push(s);
       return o.workerFail ? { failed: ["Worker LINKEDIN_ACCESS_TOKEN"], errors: ["10000"] } : { failed: [], errors: [] };
@@ -79,6 +80,12 @@ async function renew(o: Opts = {}) {
   const r = await renewPageToken(deps);
   semSegredo(r.message + JSON.stringify(pending));
   return { r, calls, persisted, worker, pending: pending as PendingRenewal | null };
+}
+
+/** `.env` em memória; `onWrite` recebe o que ficou gravado. */
+function memEnv(onWrite: (env: Record<string, string>) => void) {
+  let content = "";
+  return { read: () => content, write: (c: string) => { content = c; onWrite(parse(c)); } };
 }
 
 const nothingWritten = (h: Awaited<ReturnType<typeof renew>>) => {
@@ -196,7 +203,7 @@ describe("renovação do token da página (#16245)", () => {
       fetchFn: async (url) => new Response(JSON.stringify(String(url) === LINKEDIN_INTROSPECT_URL ? { active: true } : { access_token: "AT-novo", expires_in: 5184000 })),
       pending: { read: () => pending, write: (p) => { pending = p; }, clear: () => { pending = null; } },
       dopplerSet: () => ({ ok: true }),
-      writeEnv: () => { throw new Error("EACCES"); },
+      envFile: { read: () => "", write: () => { throw new Error("EACCES"); } },
       persistWorker: () => ({ failed: [], errors: [] }),
     });
     assert.equal(r.outcome, "partial");
@@ -290,6 +297,8 @@ function world(opts: { semExpiresAt?: boolean; vault?: Record<string, string>; l
     pending: null as PendingRenewal | null,
     expiry: new Map<string, number>([["AT-velho", Date.parse(at(10))]]),
     issued: 0,
+    /** Linha repetida no fim do `.env` (o dotenv lê a última). */
+    envDup: "",
   };
   const run = async (day = 0, fail: string[] = [], extra: { introspectDown?: boolean; refreshStatus?: number; refreshError?: string; pendingThrows?: "clear" | "write"; dead?: string[]; newDays?: number } = {}) => {
     const now = new Date(NOW.getTime() + day * DAY);
@@ -330,9 +339,12 @@ function world(opts: { semExpiresAt?: boolean; vault?: Record<string, string>; l
         w.vault[name] = value;
         return { ok: true };
       },
-      writeEnv: (secrets) => {
-        if (fail.includes(".env")) throw new Error("EACCES");
-        Object.assign(w.local, secrets);
+      envFile: {
+        read: () => Object.entries(w.local).map(([k, v]) => `${k}=${v}`).join("\n") + (w.envDup ? `\n${w.envDup}` : ""),
+        write: (content) => {
+          if (fail.includes(".env")) throw new Error("EACCES");
+          Object.assign(w.local, parse(w.envDup ? content.replace(w.envDup, "") : content));
+        },
       },
       persistWorker: (secrets) => {
         if (fail.includes("Worker")) return { failed: ["Worker LINKEDIN_ACCESS_TOKEN"], errors: ["10000"] };
@@ -461,7 +473,7 @@ describe("falha de gravação por chave e destino (#16245)", () => {
     // O token novo (5 dias) não passa do atual (10 dias): só o estado do atual decide.
     const ativo = await world().run(0, [], { newDays: 5 });
     assert.equal(ativo.exitCode, 1);
-    assert.match(ativo.message, /nada foi gravado, e o atual vence em/);
+    assert.match(ativo.message, /não vence depois do atual.*vence em.*nada foi gravado/);
     const mudo = await world().run(0, [], { newDays: 5, introspectDown: true });
     assert.equal(mudo.exitCode, 1);
     const t = world();
@@ -476,6 +488,90 @@ describe("falha de gravação por chave e destino (#16245)", () => {
       assert.throws(() => makePendingStore(join(dir, "data", "linkedin-page", "p.json")).read(), /link data\/ ausente/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("OAuth manual, marcador preso e .env duplicado (#16245)", () => {
+  /** O OAuth no Neo: `.env` do Neo novo, Doppler recusando `recusada`. O `.env` do 300 fica antigo. */
+  const oauthNoNeo = (t: ReturnType<typeof world>, recusada: string) => {
+    let neo = "";
+    const secrets = {
+      LINKEDIN_ACCESS_TOKEN: "AT-novo0",
+      LINKEDIN_AUTHOR_URN: "urn:li:organization:1",
+      LINKEDIN_TOKEN_EXPIRES_AT: at(60),
+      LINKEDIN_PAGE_REFRESH_TOKEN: "RT-novo0",
+      LINKEDIN_PAGE_REFRESH_TOKEN_EXPIRES_AT: at(365),
+    };
+    t.w.expiry.set("AT-novo0", Date.parse(at(60)));
+    persistEverywhere({
+      secrets,
+      dopplerSet: (name, value) => {
+        if (name === recusada) return { ok: false, error: "recusado" };
+        t.w.vault[name] = value;
+        return { ok: true };
+      },
+      envPath: ".env",
+      readEnv: () => neo,
+      writeEnv: (_, c) => { neo = c; },
+      workerPut: () => ({ ok: true }),
+      workerList: () => ({ ok: true, names: ["LINKEDIN_ACCESS_TOKEN", "LINKEDIN_AUTHOR_URN"] }),
+      log: () => {},
+      err: () => {},
+    });
+  };
+
+  for (const recusada of [...DESTINOS.slice(0, 4), "LINKEDIN_AUTHOR_URN"]) {
+    it(`Doppler recusa só ${recusada}: o cron com .env antigo não sobrescreve o refresh novo`, async () => {
+      const t = world();
+      oauthNoNeo(t, recusada);
+      const antes = t.w.vault.LINKEDIN_PAGE_REFRESH_TOKEN;
+      await t.run(1);
+      if (antes === "RT-novo0") assert.equal(t.w.vault.LINKEDIN_PAGE_REFRESH_TOKEN, "RT-novo0");
+      // Refresh novo só chega ao Doppler se o access token dele chegou.
+      if (antes === "RT-novo0") assert.equal(t.w.vault.LINKEDIN_ACCESS_TOKEN, "AT-novo0");
+    });
+  }
+
+  for (const [nome, velho] of [["mais próxima", at(100)], ["ausente", ""]]) {
+    it(`mesmo access token, refresh diferente: validade ${nome} no .env perde`, async () => {
+      const t = world({
+        vault: { LINKEDIN_PAGE_REFRESH_TOKEN: "RT-novo0", LINKEDIN_PAGE_REFRESH_TOKEN_EXPIRES_AT: at(365), LINKEDIN_TOKEN_EXPIRES_AT: at(40) },
+        local: { LINKEDIN_PAGE_REFRESH_TOKEN_EXPIRES_AT: velho, LINKEDIN_TOKEN_EXPIRES_AT: at(40) },
+      });
+      t.w.expiry.set("AT-velho", Date.parse(at(40)));
+      assert.equal((await t.run(0)).outcome, "repaired");
+      assert.equal(t.w.vault.LINKEDIN_PAGE_REFRESH_TOKEN, "RT-novo0");
+      assert.equal(t.w.local.LINKEDIN_PAGE_REFRESH_TOKEN, "RT-novo0");
+    });
+  }
+
+  it("marcador preso: repara com mais de 21 dias, renova na janela", async () => {
+    const t = world();
+    await t.run(0, ["Worker"]);
+    assert.equal((await t.run(38, ["Worker"])).refreshes.length, 0);
+    const janela = await t.run(40, ["Worker"]);
+    assert.equal(janela.refreshes.length, 1);
+    assert.equal(janela.exitCode, 1);
+    assert.equal(t.w.vault.LINKEDIN_ACCESS_TOKEN, "AT-novo2");
+  });
+
+  it("na janela, sem conseguir renovar: regrava o token bom e sai 1", async () => {
+    const t = world();
+    await t.run(0, ["Worker"]);
+    const r = await t.run(40, [], { refreshStatus: 400, refreshError: "invalid_grant" });
+    assert.equal(r.exitCode, 1);
+    assert.match(r.message, /só um novo login resolve.*regravados/);
+    assert.equal(t.w.worker, "AT-novo1");
+  });
+
+  it("chave duplicada no .env: sai 1 dizendo qual", async () => {
+    const t = world();
+    t.w.envDup = "LINKEDIN_ACCESS_TOKEN=AT-velho";
+    for (const day of [0, 1, 2]) {
+      const r = await t.run(day);
+      assert.equal(r.exitCode, 1);
+      assert.match(r.message, /\.env relido não bate em LINKEDIN_ACCESS_TOKEN/);
     }
   });
 });

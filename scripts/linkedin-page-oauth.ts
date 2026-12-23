@@ -45,7 +45,8 @@ import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { defaultDopplerSet, persistSecrets } from "./lib/secret-persist.ts";
+import { defaultDopplerSet, type DopplerSet } from "./lib/secret-persist.ts";
+import { persistPageSecrets } from "./lib/linkedin-page-token-persist.ts";
 import { describeRefreshToken, makeWorkerSecretList, makeWorkerSecretPut, makeWranglerRun, persistWorkerSecrets, type WorkerSecretList, type WorkerSecretPut } from "./lib/linkedin-page-worker-secrets.ts";
 import { appendRenewalRecord, buildRenewalRecord, RENEWAL_RECORD_REL } from "./lib/linkedin-page-renewal-record.ts";
 import { waitForCode } from "./lib/oauth-local-redirect.ts";
@@ -72,7 +73,7 @@ export type PageTokenSecrets = Record<string, string>;
 /** Persistência dupla (#16112): Doppler+.env e Worker, independentes. 0 ok, 2 Doppler, 3 Worker, 4 os dois. */
 export function persistEverywhere(a: {
   secrets: PageTokenSecrets;
-  dopplerSet: Parameters<typeof persistSecrets>[0]["dopplerSet"];
+  dopplerSet: DopplerSet;
   envPath: string;
   readEnv: (p: string) => string | null;
   writeEnv: (p: string, c: string) => void;
@@ -84,9 +85,12 @@ export function persistEverywhere(a: {
 }): number {
   const log = a.log ?? console.log;
   const err = a.err ?? console.error;
-  const r = persistSecrets({ secrets: a.secrets, dopplerSet: a.dopplerSet, envPath: a.envPath, readEnv: a.readEnv, writeEnv: a.writeEnv });
-  log(`✔ .env local atualizado (${Object.keys(a.secrets).join(", ")}).`);
+  const r = persistPageSecrets({ secrets: a.secrets, dopplerSet: a.dopplerSet, envPath: a.envPath, readEnv: a.readEnv, writeEnv: a.writeEnv });
   let code = 0;
+  if (r.envError) {
+    err(`✖ .env local NÃO atualizado: ${r.envError}.`);
+    code = 2;
+  } else log(`✔ .env local atualizado (${Object.keys(a.secrets).join(", ")}).`);
   if (r.dopplerFailed.length > 0) {
     err(
       `✖ Doppler NÃO recebeu: ${r.dopplerFailed.join(", ")} (cwd ${process.cwd()}).\n` +

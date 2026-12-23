@@ -24,7 +24,6 @@ import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { defaultDopplerSet, DOPPLER_SCOPE_ARGS } from "./lib/secret-persist.ts";
-import { upsertEnvVar } from "./lib/google-ads-credentials.ts";
 import { defaultDopplerRunner } from "./sync-env.ts";
 import { makeWorkerSecretList, makeWorkerSecretPut, makeWranglerRun, persistWorkerSecrets } from "./lib/linkedin-page-worker-secrets.ts";
 import { RENEWAL_PENDING_REL, renewPageToken, type PendingRenewal, type RenewDeps } from "./lib/linkedin-page-token-renewal.ts";
@@ -93,11 +92,7 @@ async function main(): Promise<number> {
     dryRun: hasFlag(process.argv, "dry-run"),
     pending: makePendingStore(resolve(ROOT, RENEWAL_PENDING_REL)),
     dopplerSet: defaultDopplerSet,
-    writeEnv: (secrets) => {
-      let content = readEnv(envPath) ?? "";
-      for (const [name, value] of Object.entries(secrets)) content = upsertEnvVar(content, name, value);
-      writeFileAtomic(envPath, content.endsWith("\n") ? content : content + "\n", { mode: 0o600 });
-    },
+    envFile: { read: () => readEnv(envPath), write: (c) => writeFileAtomic(envPath, c, { mode: 0o600 }) },
     persistWorker: (secrets) => {
       const w = persistWorkerSecrets({ secrets, put: makeWorkerSecretPut(wrangler), list: makeWorkerSecretList(wrangler) });
       const failed = [...w.failed, ...w.missing].map((n) => `Worker ${n}`);

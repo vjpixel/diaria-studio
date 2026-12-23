@@ -16,9 +16,8 @@
  *    `expires_at` (epoch em segundos) são opcionais.
  *
  * Falha parcial: antes de gravar, um marcador (sem valor de segredo) registra a
- * gravação em andamento; só some quando Doppler, `.env` e Worker aceitam. No
- * Doppler a gravação tem ordem (`DOPPLER_REQUIRES`): uma data nunca chega sem o
- * token dela, e o refresh_token só depois do access token.
+ * gravação em andamento; só some quando Doppler, `.env` e Worker aceitam. A
+ * ordem da gravação está em `linkedin-page-token-persist.ts`.
  * Com marcador, ou com Doppler e `.env` divergindo, a validade que vale é a da
  * introspecção de cada token, e o ativo que vence por último é regravado.
  *
@@ -27,6 +26,8 @@
  */
 import { LINKEDIN_TOKEN_URL, type FetchFn } from "./linkedin-personal.ts";
 import { LINKEDIN_PAGE_DEFAULT_CLIENT_ID, LINKEDIN_PAGE_ENV, UNKNOWN_EXPIRY } from "./linkedin-page-oauth.ts";
+import { persistPageSecrets } from "./linkedin-page-token-persist.ts";
+import type { DopplerSet } from "./secret-persist.ts";
 
 export const LINKEDIN_INTROSPECT_URL = "https://www.linkedin.com/oauth/v2/introspectToken";
 /** Renova quando faltam ≤21 dias: antes da faixa de 14 em que o alarme abre issue. */
@@ -51,9 +52,9 @@ export type RenewDeps = {
   dryRun: boolean;
   pending: { read: () => PendingRenewal | null; write: (p: PendingRenewal) => void; clear: () => void };
   /** Grava UM segredo no Doppler. */
-  dopplerSet: (name: string, value: string) => { ok: boolean; error?: string };
-  /** Grava todos os segredos no `.env` de uma vez (tudo ou nada). */
-  writeEnv: (secrets: Record<string, string>) => void;
+  dopplerSet: DopplerSet;
+  /** Conteúdo do `.env` desta máquina. */
+  envFile: { read: () => string | null; write: (content: string) => void };
   /** Sobe token e URN no Worker e confere. */
   persistWorker: (secrets: Record<string, string>) => DestinationResult;
 };
@@ -130,42 +131,6 @@ export async function introspectPageToken(
   return { expiresAt: typeof data.expires_at === "number" ? new Date(data.expires_at * 1000) : null };
 }
 
-/** Chave → a que o Doppler precisa ter aceitado antes dela. */
-const DOPPLER_REQUIRES: Record<string, string> = {
-  [LINKEDIN_PAGE_ENV.expiresAt]: LINKEDIN_PAGE_ENV.accessToken,
-  [LINKEDIN_PAGE_ENV.refreshToken]: LINKEDIN_PAGE_ENV.accessToken,
-  [LINKEDIN_PAGE_ENV.refreshExpiresAt]: LINKEDIN_PAGE_ENV.refreshToken,
-};
-
-/** Doppler na ordem de `DOPPLER_REQUIRES`, depois o `.env`; um destino não impede o outro. */
-function persistDopplerAndEnv(deps: RenewDeps, secrets: Record<string, string>): DestinationResult {
-  const failed: string[] = [];
-  const errors: string[] = [];
-  const refused = new Set<string>();
-  for (const [name, value] of Object.entries(secrets)) {
-    let r: { ok: boolean; error?: string } = { ok: false };
-    if (!refused.has(DOPPLER_REQUIRES[name])) {
-      try {
-        r = deps.dopplerSet(name, value);
-      } catch (e) {
-        r = { ok: false, error: (e as Error).message };
-      }
-    }
-    if (!r.ok) {
-      refused.add(name);
-      failed.push(`Doppler ${name}`);
-      if (r.error) errors.push(r.error);
-    }
-  }
-  try {
-    deps.writeEnv(secrets);
-  } catch (e) {
-    failed.push(".env");
-    errors.push((e as Error).message);
-  }
-  return { failed, errors };
-}
-
 /** Grava nos três destinos sob o marcador. */
 function writeEverywhere(deps: RenewDeps, secrets: Record<string, string>, urn: string, ok: "renewed" | "repaired", okMessage: string): RenewResult {
   const tokenExpiresAt = secrets[LINKEDIN_PAGE_ENV.expiresAt];
@@ -179,7 +144,13 @@ function writeEverywhere(deps: RenewDeps, secrets: Record<string, string>, urn: 
       message: `não consegui escrever ${RENEWAL_PENDING_REL} (${(e as Error).message}); nada foi gravado`,
     };
   }
-  const { failed, errors } = persistDopplerAndEnv(deps, secrets);
+  const p = persistPageSecrets({ secrets, dopplerSet: deps.dopplerSet, envPath: ".env", readEnv: () => deps.envFile.read(), writeEnv: (_, c) => deps.envFile.write(c) });
+  const failed = p.dopplerFailed.map((n) => `Doppler ${n}`);
+  const errors = [...p.dopplerErrors];
+  if (p.envError) {
+    failed.push(".env");
+    errors.push(p.envError);
+  }
   try {
     const w = deps.persistWorker({ [LINKEDIN_PAGE_ENV.accessToken]: secrets[LINKEDIN_PAGE_ENV.accessToken], [LINKEDIN_PAGE_ENV.authorUrn]: urn });
     failed.push(...w.failed);
@@ -271,14 +242,18 @@ async function run(deps: RenewDeps): Promise<RenewResult> {
     expiresAt = best?.expiresAt ?? NaN;
   }
   // refresh_token da fonte que tem o access token escolhido. Com o mesmo access token nas
-  // duas, o do .env: o Doppler só grava refresh_token depois de aceitar o access token.
-  const fromVault = val(vault, LINKEDIN_PAGE_ENV.accessToken) === access && val(local, LINKEDIN_PAGE_ENV.accessToken) !== access;
+  // duas, o de validade mais distante (ausente perde); empate fica no .env, porque o
+  // Doppler só grava refresh_token depois de aceitar o access token.
+  const has = (e: EnvValues) => val(e, LINKEDIN_PAGE_ENV.accessToken) === access;
+  const refreshEnd = (e: EnvValues) => time(val(e, LINKEDIN_PAGE_ENV.refreshExpiresAt)) || 0;
+  const fromVault = has(vault) && (!has(local) || refreshEnd(vault) > refreshEnd(local));
   const cur = fromVault ? merge(vault, local) : merge(local, vault);
   const refreshToken = val(cur, LINKEDIN_PAGE_ENV.refreshToken);
 
   // Marcador de um token que nenhuma fonte guardou não se conserta regravando: renova de novo.
   const lost = pending !== null && !(expiresAt > Date.parse(pending.tokenExpiresAt) - DAY_MS);
-  if (suspect && !currentDead && !lost && expiresAt > now) {
+  const usable = suspect && !currentDead && !lost && expiresAt > now;
+  const repair = (): RenewResult => {
     const secrets: Record<string, string> = {
       [LINKEDIN_PAGE_ENV.accessToken]: access,
       [LINKEDIN_PAGE_ENV.expiresAt]: new Date(expiresAt).toISOString(),
@@ -287,53 +262,60 @@ async function run(deps: RenewDeps): Promise<RenewResult> {
     const refreshExp = val(cur, LINKEDIN_PAGE_ENV.refreshExpiresAt);
     if (refreshExp) secrets[LINKEDIN_PAGE_ENV.refreshExpiresAt] = refreshExp;
     return writeEverywhere(deps, secrets, urn, "repaired", "Doppler, .env e Worker regravados com o token ativo que vence por último");
-  }
-
-  const refreshUntil = time(val(cur, LINKEDIN_PAGE_ENV.refreshExpiresAt));
-  if (refreshUntil <= now) {
-    return { exitCode: 1, outcome: "failed", message: `o refresh_token venceu; ${CONSENT_HINT}` };
-  }
-  let data: Record<string, unknown>;
-  try {
-    data = await postForm(
-      deps.fetchFn,
-      LINKEDIN_TOKEN_URL,
-      { grant_type: "refresh_token", refresh_token: refreshToken, client_id: clientId, client_secret: clientSecret },
-      "renovação",
-    );
-  } catch (e) {
-    if (!(e as Error).message.includes("invalid_grant")) throw e;
-    throw new Error(`${(e as Error).message}: o refresh_token não vale mais e só um novo login resolve, ${CONSENT_HINT}`);
-  }
-  const newAccess = typeof data.access_token === "string" ? data.access_token : "";
-  if (!newAccess) throw new Error("renovação: a resposta veio sem access_token");
-  const checked = await introspectPageToken(deps.fetchFn, { token: newAccess, clientId, clientSecret });
-  const newExpiry =
-    checked.expiresAt ?? (typeof data.expires_in === "number" ? new Date(now + data.expires_in * 1000) : null);
-  if (!newExpiry || !Number.isFinite(newExpiry.getTime())) throw new Error("renovação: sem validade do token novo");
-  // No fim do refresh_token o token novo vence junto com ele: trocar não ganha nada.
-  if (!currentDead && newExpiry.getTime() <= expiresAt + DAY_MS) {
-    // Só descarta o novo se o atual estiver mesmo ativo.
-    const state: TokenState = suspect ? { active: true, expiresAt } : await stateOf(access);
-    if (state.active && newExpiry.getTime() <= state.expiresAt + DAY_MS) {
-      return {
-        exitCode: 1,
-        outcome: "failed",
-        message: `o token novo não vence depois do atual (o refresh_token está no fim); nada foi gravado, e o atual vence em ${new Date(state.expiresAt).toISOString()}. ${CONSENT_HINT}`,
-      };
-    }
-  }
-  const secrets: Record<string, string> = {
-    [LINKEDIN_PAGE_ENV.accessToken]: newAccess,
-    [LINKEDIN_PAGE_ENV.expiresAt]: newExpiry.toISOString(),
-    [LINKEDIN_PAGE_ENV.refreshToken]: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : refreshToken,
   };
-  const refreshExp =
-    typeof data.refresh_token_expires_in === "number"
-      ? new Date(now + data.refresh_token_expires_in * 1000).toISOString()
-      : val(cur, LINKEDIN_PAGE_ENV.refreshExpiresAt) || UNKNOWN_EXPIRY;
-  secrets[LINKEDIN_PAGE_ENV.refreshExpiresAt] = refreshExp;
-  return writeEverywhere(deps, secrets, urn, "renewed", `token renovado; vence ${newExpiry.toISOString()}`);
+  if (usable && expiresAt - now > RENEW_WHEN_REMAINING_MS) return repair();
+
+  const renew = async (): Promise<RenewResult> => {
+    const refreshUntil = time(val(cur, LINKEDIN_PAGE_ENV.refreshExpiresAt));
+    if (refreshUntil <= now) throw new Error(`o refresh_token venceu; ${CONSENT_HINT}`);
+    let data: Record<string, unknown>;
+    try {
+      data = await postForm(
+        deps.fetchFn,
+        LINKEDIN_TOKEN_URL,
+        { grant_type: "refresh_token", refresh_token: refreshToken, client_id: clientId, client_secret: clientSecret },
+        "renovação",
+      );
+    } catch (e) {
+      if (!(e as Error).message.includes("invalid_grant")) throw e;
+      throw new Error(`${(e as Error).message}: o refresh_token não vale mais e só um novo login resolve, ${CONSENT_HINT}`);
+    }
+    const newAccess = typeof data.access_token === "string" ? data.access_token : "";
+    if (!newAccess) throw new Error("renovação: a resposta veio sem access_token");
+    const checked = await introspectPageToken(deps.fetchFn, { token: newAccess, clientId, clientSecret });
+    const newExpiry =
+      checked.expiresAt ?? (typeof data.expires_in === "number" ? new Date(now + data.expires_in * 1000) : null);
+    if (!newExpiry || !Number.isFinite(newExpiry.getTime())) throw new Error("renovação: sem validade do token novo");
+    // No fim do refresh_token o token novo vence junto com ele: trocar não ganha nada.
+    if (!currentDead && newExpiry.getTime() <= expiresAt + DAY_MS) {
+      // Só descarta o novo se o atual estiver mesmo ativo.
+      const state: TokenState = suspect ? { active: true, expiresAt } : await stateOf(access);
+      if (state.active && newExpiry.getTime() <= state.expiresAt + DAY_MS) {
+        throw new Error(
+          `o token novo não vence depois do atual (o refresh_token está no fim), que vence em ${new Date(state.expiresAt).toISOString()}. ${CONSENT_HINT}`,
+        );
+      }
+    }
+    const secrets: Record<string, string> = {
+      [LINKEDIN_PAGE_ENV.accessToken]: newAccess,
+      [LINKEDIN_PAGE_ENV.expiresAt]: newExpiry.toISOString(),
+      [LINKEDIN_PAGE_ENV.refreshToken]: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : refreshToken,
+    };
+    const refreshExp =
+      typeof data.refresh_token_expires_in === "number"
+        ? new Date(now + data.refresh_token_expires_in * 1000).toISOString()
+        : val(cur, LINKEDIN_PAGE_ENV.refreshExpiresAt) || UNKNOWN_EXPIRY;
+    secrets[LINKEDIN_PAGE_ENV.refreshExpiresAt] = refreshExp;
+    return writeEverywhere(deps, secrets, urn, "renewed", `token renovado; vence ${newExpiry.toISOString()}`);
+  };
+  try {
+    return await renew();
+  } catch (e) {
+    if (!usable) throw e;
+    // Não deu para renovar, mas há um token bom: os destinos não ficam divergentes.
+    const r = repair();
+    return { exitCode: 1, outcome: r.outcome === "partial" ? "partial" : "failed", message: `${(e as Error).message}. ${r.message}` };
+  }
 }
 
 /** Nunca lança: erro antes da gravação vira `failed`, sem nada gravado. */
