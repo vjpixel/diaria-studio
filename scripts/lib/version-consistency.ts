@@ -31,7 +31,7 @@ export interface InconsistencyGroup {
 
 /**
  * Regex específico para versionamento V<digit> (caso primário do incidente
- * 260505 — Joshu detectou V4/V5/V6/V7 misturados no mesmo destaque).
+ * 260505 — Caco detectou V4/V5/V6/V7 misturados no mesmo destaque).
  *
  * Match em V\d+ com possível decimal (V4, V12, V4.5). Lookbehind \b evita
  * match em "4 GB" ou "ano 2026". Case-sensitive (V maiúsculo) pra evitar

@@ -1,13 +1,13 @@
 /**
  * test/evaluate-brevo-diaria-4579.test.ts (#4579)
  *
- * Guard de reconciliação de órfãos: `brunopierro2@gmail.com` estava
+ * Guard de reconciliação de órfãos: `contato.orfao2@example.com` estava
  * vinculado à lista Brevo (`listIds` incluindo o `list_id` deste canal) e
  * recebendo envios, mas ausente de `data/brevo-diaria/contacts.json` —
  * `runEvaluation` só avalia `store.contacts.filter(status === "in_brevo")`,
  * então um contato órfão nunca é avaliado pra promoção/supressão. Estes
  * testes cobrem só o item 2 da issue (guard determinístico) — o item 1
- * (adicionar `brunopierro2@gmail.com` retroativamente ao store real) é ação
+ * (adicionar `contato.orfao2@example.com` retroativamente ao store real) é ação
  * separada do editor, fora do escopo desta unidade e nunca tocado aqui.
  *
  * NUNCA chama a API Brevo real — `globalThis.fetch` sempre mockado, mesmo
@@ -50,8 +50,8 @@ function storeOf(contacts: BrevoDiariaContact[]): BrevoDiariaStore {
 describe("findOrphanContacts — diff puro entre lista Brevo e store (#4579)", () => {
   it("e-mail na lista Brevo mas ausente do store inteiro → órfão", () => {
     const store = storeOf([contact("known@a.com")]);
-    const orphans = findOrphanContacts(["known@a.com", "brunopierro2@gmail.com"], store);
-    assert.deepEqual(orphans, ["brunopierro2@gmail.com"]);
+    const orphans = findOrphanContacts(["known@a.com", "contato.orfao2@example.com"], store);
+    assert.deepEqual(orphans, ["contato.orfao2@example.com"]);
   });
 
   it("todos os e-mails da lista já conhecidos pelo store → nenhum órfão", () => {
@@ -93,17 +93,17 @@ describe("findOrphanContacts — diff puro entre lista Brevo e store (#4579)", (
     assert.deepEqual(orphans, ["orphan1@a.com", "orphan2@a.com"]);
   });
 
-  it("caso da issue #4579: reproduz 98 conhecidos + 5 sondas editoriais (NUNCA ingeridas no store, como na realidade) + 1 órfão (brunopierro2) → só o órfão retorna", () => {
+  it("caso da issue #4579: reproduz 98 conhecidos + 5 sondas editoriais (NUNCA ingeridas no store, como na realidade) + 1 órfão (contato.orfao2) → só o órfão retorna", () => {
     const known = Array.from({ length: 98 }, (_, i) => contact(`known${i}@a.com`));
     // As sondas do editor (EDITOR_SEED_EMAILS) ficam vinculadas à lista Brevo
     // mas NUNCA passam por sync-pending-to-brevo.ts — não entram no store.
     // O caso real (achado do self-review, #4579): sem excluí-las, o guard as
     // reportaria como órfãs TODO dia, apesar de estarem lá de propósito.
     const store = storeOf(known);
-    const brevoListEmails = [...known.map((c) => c.email), ...EDITOR_SEED_EMAILS, "brunopierro2@gmail.com"];
+    const brevoListEmails = [...known.map((c) => c.email), ...EDITOR_SEED_EMAILS, "contato.orfao2@example.com"];
     assert.equal(brevoListEmails.length, 98 + EDITOR_SEED_EMAILS.length + 1, "98 conhecidos + N sondas + 1 órfão");
     const orphans = findOrphanContacts(brevoListEmails, store);
-    assert.deepEqual(orphans, ["brunopierro2@gmail.com"], "só o órfão de verdade retorna — as sondas do editor nunca aparecem como órfãs");
+    assert.deepEqual(orphans, ["contato.orfao2@example.com"], "só o órfão de verdade retorna — as sondas do editor nunca aparecem como órfãs");
   });
 
   it("#4579 self-review: sondas do editor (EDITOR_SEED_EMAILS) NUNCA são reportadas como órfãs, mesmo ausentes do store", () => {
@@ -192,14 +192,14 @@ describe("reconcileStoreWithBrevoList — orquestração fetch+diff+log, nunca e
 
   it("órfão encontrado → summary.orphanEmails preenchido + log com ALERTA citando o e-mail e a issue", async () => {
     globalThis.fetch = (async () =>
-      jsonRes(200, { contacts: [{ email: "known@a.com" }, { email: "brunopierro2@gmail.com" }] })) as typeof fetch;
+      jsonRes(200, { contacts: [{ email: "known@a.com" }, { email: "contato.orfao2@example.com" }] })) as typeof fetch;
     const logs: string[] = [];
     try {
       const store = storeOf([contact("known@a.com")]);
       const summary = await reconcileStoreWithBrevoList({ brevoApiKey: "key", listId: 7, store, log: (m) => logs.push(m) });
       assert.equal(summary.brevoListCount, 2);
-      assert.deepEqual(summary.orphanEmails, ["brunopierro2@gmail.com"]);
-      assert.ok(logs.some((l) => l.includes("ALERTA") && l.includes("brunopierro2@gmail.com") && l.includes("#4579")));
+      assert.deepEqual(summary.orphanEmails, ["contato.orfao2@example.com"]);
+      assert.ok(logs.some((l) => l.includes("ALERTA") && l.includes("contato.orfao2@example.com") && l.includes("#4579")));
     } finally {
       restore();
     }

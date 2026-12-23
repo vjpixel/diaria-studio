@@ -84,12 +84,12 @@ test("buildSegmentArtifact: grupo 'engajados' filtra+ordena+monta CSV email,NOME
 });
 
 test("buildSegmentArtifact: nome com replacement character (U+FFFD) sai sanitizado do CSV (#5184)", () => {
-  // Achado ao vivo: "Gonçalo Soares" com o "ç" corrompido em U+FFFD (encoding
+  // Achado ao vivo: "Gonçalo Teste" com o "ç" corrompido em U+FFFD (encoding
   // upstream errado) fazia a Brevo aceitar o import mas descartar essa linha
   // em silêncio. A sanitização em `firstName` remove o byte inválido antes
   // de montar o CSV — preferível perder o acento a perder o contato inteiro.
   const rows: SegmentRow[] = [
-    row({ email: "a13962@aecampo.pt", sends_count: 1, priority_points: 10, name: "Gon�alo Soares" }),
+    row({ email: "a00002@escola.example", sends_count: 1, priority_points: 10, name: "Gon�alo Teste" }),
   ];
   const { csv } = buildSegmentArtifact(rows, "engajados", 0);
   const parsed = Papa.parse(csv, { header: true, skipEmptyLines: true }).data as any[];
@@ -1273,7 +1273,7 @@ test("checkCorruptedNames: onda sem contato corrompido → count 0, sem message"
 test("checkCorruptedNames: onda com contato de nome corrompido → count>0, emails listados, message não-vazia", () => {
   const selected = [
     row({ email: "ok@x.com", name: "Ana Costa" }),
-    row({ email: "gonçalo@x.com", name: "Gon�alo Soares" }),
+    row({ email: "gonçalo@x.com", name: "Gon�alo Teste" }),
   ];
   const result = checkCorruptedNames(selected);
   assert.equal(result.count, 1);

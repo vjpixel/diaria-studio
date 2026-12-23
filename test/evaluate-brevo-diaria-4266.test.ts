@@ -745,7 +745,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     }
   });
 
-  it("push:true, userUnsubscription genuína, propagação retorna HTTP 404 (sem registro Beehiiv pra este e-mail) → marca unsubscribed DIRETO sem esperar confirmação (nada a confirmar), resolution_reason native_unsubscribe_beehiiv_404, nunca fica preso em in_brevo, nunca conta como failed (#4633, caso do achado ao vivo walterhaoliveira.rj@gmail.com)", async () => {
+  it("push:true, userUnsubscription genuína, propagação retorna HTTP 404 (sem registro Beehiiv pra este e-mail) → marca unsubscribed DIRETO sem esperar confirmação (nada a confirmar), resolution_reason native_unsubscribe_beehiiv_404, nunca fica preso em in_brevo, nunca conta como failed (#4633, caso do achado ao vivo leitorficticio.rj@example.com)", async () => {
     const brevoPutCalls: { body: unknown }[] = [];
     globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
       const u = String(url);
@@ -795,7 +795,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     }
   });
 
-  it("emailBlacklisted:true SEM userUnsubscription (bounce/ação admin) MAS já ativo na Beehiiv → tratado como auto-confirmação, NUNCA reverte o assinante real (#4630, caso do achado ao vivo marcelo.nunes@safra.com.br)", async () => {
+  it("emailBlacklisted:true SEM userUnsubscription (bounce/ação admin) MAS já ativo na Beehiiv → tratado como auto-confirmação, NUNCA reverte o assinante real (#4630, caso do achado ao vivo paulo.teste@empresa.example)", async () => {
     globalThis.fetch = (async (url: string | URL) => {
       const u = String(url);
       if (u.includes("subscriptions/by_email/")) return jsonRes(200, { data: { status: "active" } });

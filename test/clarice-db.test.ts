@@ -83,47 +83,47 @@ describe("findContactByEmail", () => {
   it("match exato (lowercase/trim já embutido no lookup) → matchType exact", () => {
     const db = openClariceDb(":memory:");
     db.prepare("INSERT INTO clarice_users (email, tier) VALUES (?, ?)").run(
-      "filosofo.daniel@gmail.com",
+      "leitor.ficticio@gmail.com",
       1,
     );
-    const r = findContactByEmail(db, "filosofo.daniel@gmail.com");
+    const r = findContactByEmail(db, "leitor.ficticio@gmail.com");
     assert.equal(r.matchType, "exact");
-    assert.equal(r.row?.email, "filosofo.daniel@gmail.com");
+    assert.equal(r.row?.email, "leitor.ficticio@gmail.com");
     assert.deepEqual(r.candidates, []);
     db.close();
   });
 
-  it("réplica do incidente 260702: filosofodaniel@ (sem pontos) casa via gmail-normalized com filosofo.daniel@ (canônico no store)", () => {
+  it("réplica do incidente 260702: leitorficticio@ (sem pontos) casa via gmail-normalized com leitor.ficticio@ (canônico no store)", () => {
     const db = openClariceDb(":memory:");
     db.prepare("INSERT INTO clarice_users (email, tier) VALUES (?, ?)").run(
-      "filosofo.daniel@gmail.com",
+      "leitor.ficticio@gmail.com",
       1, // assinante ativo T01 — o caso real do incidente
     );
-    const r = findContactByEmail(db, "filosofodaniel@gmail.com");
+    const r = findContactByEmail(db, "leitorficticio@gmail.com");
     assert.equal(r.matchType, "gmail-normalized");
-    assert.equal(r.row?.email, "filosofo.daniel@gmail.com");
+    assert.equal(r.row?.email, "leitor.ficticio@gmail.com");
     assert.equal(r.candidates.length, 1);
-    assert.equal(r.candidates[0].email, "filosofo.daniel@gmail.com");
+    assert.equal(r.candidates[0].email, "leitor.ficticio@gmail.com");
     db.close();
   });
 
   it("+sufixo é ignorado no match Gmail (mesma caixa)", () => {
     const db = openClariceDb(":memory:");
     db.prepare("INSERT INTO clarice_users (email) VALUES (?)").run(
-      "filosofo.daniel@gmail.com",
+      "leitor.ficticio@gmail.com",
     );
-    const r = findContactByEmail(db, "filosofo.daniel+x@gmail.com");
+    const r = findContactByEmail(db, "leitor.ficticio+x@gmail.com");
     assert.equal(r.matchType, "gmail-normalized");
-    assert.equal(r.row?.email, "filosofo.daniel@gmail.com");
+    assert.equal(r.row?.email, "leitor.ficticio@gmail.com");
     db.close();
   });
 
   it("domínio NÃO-Gmail com pontos → NÃO normaliza (pontos são significativos fora do Gmail)", () => {
     const db = openClariceDb(":memory:");
     db.prepare("INSERT INTO clarice_users (email) VALUES (?)").run(
-      "filosofo.daniel@empresa.com.br",
+      "leitor.ficticio@empresa.com.br",
     );
-    const r = findContactByEmail(db, "filosofodaniel@empresa.com.br");
+    const r = findContactByEmail(db, "leitorficticio@empresa.com.br");
     assert.equal(r.matchType, null);
     assert.deepEqual(r.candidates, []);
     assert.equal(r.row, null);
@@ -164,11 +164,11 @@ describe("findContactByEmail", () => {
   it("googlemail.com é tratado como a mesma caixa do gmail.com", () => {
     const db = openClariceDb(":memory:");
     db.prepare("INSERT INTO clarice_users (email) VALUES (?)").run(
-      "filosofo.daniel@googlemail.com",
+      "leitor.ficticio@googlemail.com",
     );
-    const r = findContactByEmail(db, "filosofodaniel@gmail.com");
+    const r = findContactByEmail(db, "leitorficticio@gmail.com");
     assert.equal(r.matchType, "gmail-normalized");
-    assert.equal(r.row?.email, "filosofo.daniel@googlemail.com");
+    assert.equal(r.row?.email, "leitor.ficticio@googlemail.com");
     db.close();
   });
 
@@ -223,17 +223,17 @@ describe("lookupCsvBackfill", () => {
 
   it("gmail-normalizado (#2863) — variante sem pontos casa com a forma canônica do índice", () => {
     const idx: CsvBackfillIndex = new Map([
-      ["filosofo.daniel@gmail.com", { created: "2025-01-01T00:00:00.000Z" }],
+      ["leitor.ficticio@gmail.com", { created: "2025-01-01T00:00:00.000Z" }],
     ]);
-    const r = lookupCsvBackfill(idx, "filosofodaniel@gmail.com");
+    const r = lookupCsvBackfill(idx, "leitorficticio@gmail.com");
     assert.deepEqual(r, { created: "2025-01-01T00:00:00.000Z" });
   });
 
   it("domínio não-Gmail com pontos → não normaliza, miss real", () => {
     const idx: CsvBackfillIndex = new Map([
-      ["filosofo.daniel@empresa.com.br", { created: "2025-01-01T00:00:00.000Z" }],
+      ["leitor.ficticio@empresa.com.br", { created: "2025-01-01T00:00:00.000Z" }],
     ]);
-    const r = lookupCsvBackfill(idx, "filosofodaniel@empresa.com.br");
+    const r = lookupCsvBackfill(idx, "leitorficticio@empresa.com.br");
     assert.equal(r, null);
   });
 

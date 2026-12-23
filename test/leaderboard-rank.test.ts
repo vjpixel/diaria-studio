@@ -91,17 +91,17 @@ describe("rankEntries (#1092)", () => {
     //   6 rank 3 (1/1) → próximo grupo deve ser rank 4 (não 9)
     //   3 rank 4 (0/1)
     const ranked = rankEntries([
-      entry("bruna@x.com", 2, 3, "Bruna"),
-      entry("joshu@x.com", 1, 2, "Joshu"),
-      entry("edson@x.com", 1, 1, "edsonesilva"),
-      entry("fumaca@x.com", 1, 1, "fumaca-cachorro"),
-      entry("lucas@x.com", 1, 1, "lucasd11"),
-      entry("luisao@x.com", 1, 1, "Luisao P"),
-      entry("renato@x.com", 1, 1, "renatobergallo"),
-      entry("vanessa@x.com", 1, 1, "Vanessa"),
-      entry("celeji@x.com", 0, 1, "celejinha"),
-      entry("cristina@x.com", 0, 1, "cristina.moreira"),
-      entry("roberto@x.com", 0, 1, "robertoabreu"),
+      entry("leitor-01@example.com", 2, 3, "leitor-01"),
+      entry("leitor-02@example.com", 1, 2, "leitor-02"),
+      entry("leitor-03@example.com", 1, 1, "leitor-03"),
+      entry("leitor-04@example.com", 1, 1, "leitor-04"),
+      entry("leitor-05@example.com", 1, 1, "leitor-05"),
+      entry("leitor-06@example.com", 1, 1, "leitor-06"),
+      entry("leitor-07@example.com", 1, 1, "leitor-07"),
+      entry("leitor-08@example.com", 1, 1, "leitor-08"),
+      entry("leitor-09@example.com", 0, 1, "leitor-09"),
+      entry("leitor-10@example.com", 0, 1, "leitor-10"),
+      entry("leitor-11@example.com", 0, 1, "leitor-11"),
     ]);
     assert.deepEqual(
       ranked.map((r) => r.rank),

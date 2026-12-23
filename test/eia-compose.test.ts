@@ -720,7 +720,7 @@ describe("buildCreditLine — trunca nota de uso verbosa em artist.text (#3367)"
     const verboseArtist =
       "This Photo was taken by Timothy A. Gonsalves. Feel free to use my photos, " +
       "but please mention me as the author. I would much appreciate if you send me " +
-      "an email tagooty@yahoo.com or write on my talk page, for my information. " +
+      "an email fotografo@example.com or write on my talk page, for my information. " +
       "Please contact me before commercial use. Please do not upload an edited image " +
       "here without consulting me. I would like to make corrections only at my own " +
       "source to ensure that the changes improve the image and are preserved." +
@@ -737,7 +737,7 @@ describe("buildCreditLine — trunca nota de uso verbosa em artist.text (#3367)"
       `credit não deve conter a nota de uso completa: ${credit}`,
     );
     assert.ok(
-      !credit.includes("tagooty@yahoo.com"),
+      !credit.includes("fotografo@example.com"),
       `credit não deve vazar o email do fotógrafo: ${credit}`,
     );
     assert.ok(
