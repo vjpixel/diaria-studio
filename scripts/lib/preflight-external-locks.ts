@@ -46,6 +46,7 @@ import { redactSecrets } from "./redact-secrets.ts";
 import { hasFlag, isMainModule } from "./cli-args.ts";
 import { IMAGE_USES, resolveImageFallbackForUse, resolveImageGenerator, type ImageFallback, type ImageGeneratorName, type ImageUse } from "./image-backends.ts"; // #15090, #16125, #16277
 import { createIsolatedHome, sanitizedEnv } from "./antigravity-env.js"; // #16294
+import { sanitizedCodexEnv } from "./codex-env.js"; // #16566
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -212,19 +213,15 @@ export interface CodexStatusResult {
 /** Timeout curto: o preflight não pode herdar os 300s do `codex.timeout_seconds`. */
 export const CODEX_STATUS_TIMEOUT_MS = 15_000;
 
-/** Vars que fariam o Codex cair em API pay-per-token — espelha
- * `STRIPPED_ENV_VARS` de `scripts/codex-image.js` (#9088). */
-const CODEX_STRIPPED_ENV_VARS = ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE"];
-
 /** Runner real de `codex login status` (#9093). Windows com instalação npm
- * expõe só `codex.cmd` — mesmo fallback de `codex-image.js`. */
-export function runCodexLoginStatus(): CodexStatusResult {
-  const env = { ...process.env };
-  for (const k of CODEX_STRIPPED_ENV_VARS) delete env[k];
+ * expõe só `codex.cmd` — mesmo fallback de `codex-image.js`. Mesmo ambiente
+ * da geração (#16566). */
+export function runCodexLoginStatus(spawnFn: typeof spawnSync = spawnSync): CodexStatusResult {
+  const env = sanitizedCodexEnv(process.env) as NodeJS.ProcessEnv;
   const opts = { encoding: "utf8" as const, timeout: CODEX_STATUS_TIMEOUT_MS, env, stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"] };
-  let r = spawnSync("codex", ["login", "status"], opts);
+  let r = spawnFn("codex", ["login", "status"], opts);
   if (r.error && (r.error as NodeJS.ErrnoException).code === "ENOENT" && process.platform === "win32") {
-    r = spawnSync("codex.cmd", ["login", "status"], { ...opts, shell: true });
+    r = spawnFn("codex.cmd", ["login", "status"], { ...opts, shell: true });
   }
   return {
     status: r.status,
@@ -357,9 +354,8 @@ const CODEX_PROBE_PROMPT = 'Reply with just "ok". Do not run any command.';
  * read-only, login forçado pela assinatura ChatGPT (mesmo `-c` do
  * `codex-image.js`), cwd num tmpdir pra não tocar o checkout.
  */
-export function runCodexRefreshProbe(): CodexStatusResult {
-  const env = { ...process.env };
-  for (const k of CODEX_STRIPPED_ENV_VARS) delete env[k];
+export function runCodexRefreshProbe(spawnFn: typeof spawnSync = spawnSync): CodexStatusResult {
+  const env = sanitizedCodexEnv(process.env) as NodeJS.ProcessEnv;
   // `model_reasoning_effort="low"` (#10612 review P3): a sonda só precisa de UMA
   // chamada autenticada — effort alto do config.toml gastaria cota e arriscaria
   // estourar o timeout (vira `unchecked`). O modelo NÃO é fixado: forçar `-m`
@@ -372,9 +368,9 @@ export function runCodexRefreshProbe(): CodexStatusResult {
     encoding: "utf8" as const, timeout: CODEX_REFRESH_PROBE_TIMEOUT_MS, env, cwd: tmpdir(),
     input: CODEX_PROBE_PROMPT, stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
   };
-  let r = spawnSync("codex", args, opts);
+  let r = spawnFn("codex", args, opts);
   if (r.error && (r.error as NodeJS.ErrnoException).code === "ENOENT" && process.platform === "win32") {
-    r = spawnSync("codex.cmd", args, { ...opts, shell: true });
+    r = spawnFn("codex.cmd", args, { ...opts, shell: true });
   }
   return {
     status: r.status,

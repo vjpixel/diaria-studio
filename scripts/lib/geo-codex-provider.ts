@@ -236,7 +236,7 @@ export type CodexQueryResult =
   | { ok: false; error: string; errorKind: "network" | "provider" | "quota" | "auth" };
 
 /**
- * Runner real: reusa o spawn com kill da árvore, o ambiente sem API key e o
+ * Runner real: reusa o spawn com kill da árvore, o ambiente reduzido (#16566) e o
  * fallback de caminho do `codex-image.js` (#9097, #11532). Import dinâmico de
  * propósito: o módulo carrega `dotenv/config` e `sharp` no topo, e só a
  * rodada com `--with-codex` precisa deles.

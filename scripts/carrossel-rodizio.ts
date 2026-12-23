@@ -42,6 +42,7 @@ import {
 import { AgentCallError, askProjectAgent } from "./lib/claude-agent-call.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { codexFallbackPaths } from "./codex-image.js";
+import { sanitizedCodexEnv } from "./lib/codex-env.js";
 import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { resolveVideoPython } from "./lib/diaria/video-montage-env.ts";
@@ -160,10 +161,10 @@ const platformConfig = () => JSON.parse(readFileSync(join(ROOT, "platform.config
 
 /** O que falta nesta máquina para produzir; vazio = pronta. */
 function missingTools(formats: readonly CarouselFormat[]): string[] {
-  const ok = (cmd: string, args: string[], shell = false) => spawnSync(cmd, args, { windowsHide: true, timeout: 30_000, shell }).status === 0;
+  const ok = (cmd: string, args: string[], shell = false, env?: NodeJS.ProcessEnv) => spawnSync(cmd, args, { windowsHide: true, timeout: 30_000, shell, env }).status === 0;
   const missing: string[] = [];
   const win = process.platform === "win32";
-  if (!["codex", ...(codexFallbackPaths() as string[])].some((bin) => ok(bin, ["login", "status"], win))) missing.push("Codex ausente ou sem login");
+  if (!["codex", ...(codexFallbackPaths() as string[])].some((bin) => ok(bin, ["login", "status"], win, sanitizedCodexEnv(process.env) as NodeJS.ProcessEnv))) missing.push("Codex ausente ou sem login");
   if (formats.includes("animado")) {
     const py = resolveVideoPython({ env: process.env.DIARIA_VIDEO_PYTHON, platform: process.platform, home: homedir(), exists: existsSync }).python;
     if (!ok(py, ["-c", "import cv2, numpy"])) missing.push("Python sem OpenCV");
