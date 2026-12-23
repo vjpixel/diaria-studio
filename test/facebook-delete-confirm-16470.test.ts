@@ -225,7 +225,7 @@ describe("#16470 destaque: sem confirmação não apaga nem perde o registro", (
   const OLD = "2030-01-01T09:00:00-03:00";
   const NOW = new Date("2029-12-31T09:00:00-03:00");
   const posts: PostEntry[] = [
-    { platform: "facebook", page: "diaria", destaque: "d2", status: "scheduled", scheduled_at: OLD, fb_post_id: "old-fb", url: null },
+    { platform: "facebook", page: "diaria", destaque: "d2", status: "scheduled", scheduled_at: OLD, fb_post_id: "1_old-fb", url: null },
   ];
 
   async function move(getPost: () => Response, delOld: () => Response) {
@@ -236,13 +236,13 @@ describe("#16470 destaque: sem confirmação não apaga nem perde o registro", (
       if (init?.method === "DELETE") {
         const id = u.pathname.split("/").pop() as string;
         deletes.push(id);
-        return id === "old-fb" ? delOld() : json({ success: true });
+        return id === "1_old-fb" ? delOld() : json({ success: true });
       }
       return /\/(scheduled|published)_posts$/.test(u.pathname) ? json({ data: [] }) : getPost();
     }) as unknown as typeof fetch;
     const deps = {
       fbMessage: async () => "legenda",
-      fbPublish: async () => ({ kind: "created", id: "new-fb", url: "u" }),
+      fbPublish: async () => ({ kind: "created", id: "1_new-fb", url: "u" }),
       fbPresence: (_p: string, postId: string, at: string) =>
         lookupFacebookPostPresence({ pageId: "page1", pageToken: "tok", apiVersion: "v25.0", postId, scheduledUnix: Date.parse(at) / 1000, fetchImpl }),
       fbDelete: (_p: string, id: string, at: string) =>
@@ -257,23 +257,23 @@ describe("#16470 destaque: sem confirmação não apaga nem perde o registro", (
   }
 
   it("DELETE recusado e antigo existe: desfaz o novo, registro intacto", async () => {
-    const r = await move(() => json({ id: "old-fb" }), () => graphError(200));
+    const r = await move(() => json({ id: "1_old-fb" }), () => graphError(200));
     assert.match(r.error ?? "", /O novo foi desfeito/);
-    assert.deepEqual(r.deletes, ["old-fb", "new-fb"]);
+    assert.deepEqual(r.deletes, ["1_old-fb", "1_new-fb"]);
     assert.equal(r.records.length, 0);
   });
 
   it("DELETE recusado e consulta inconclusiva: não apaga o novo, registro fica send_unknown", async () => {
     const r = await move(() => graphError(100), () => graphError(100));
     assert.match(r.error ?? "", /ATENÇÃO/);
-    assert.deepEqual(r.deletes, ["old-fb"]);
-    assert.deepEqual([r.records[0].status, r.records[0].fb_post_id], ["send_unknown", "old-fb"]);
+    assert.deepEqual(r.deletes, ["1_old-fb"]);
+    assert.deepEqual([r.records[0].status, r.records[0].fb_post_id], ["send_unknown", "1_old-fb"]);
   });
 
   it("100/33 com ausência confirmada: segue com o novo", async () => {
     const r = await move(missing, missing);
     assert.equal(r.error, null);
-    assert.equal(r.records[0].fb_post_id, "new-fb");
+    assert.equal(r.records[0].fb_post_id, "1_new-fb");
   });
 });
 

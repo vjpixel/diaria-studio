@@ -57,6 +57,7 @@ import {
   getAllEventsBySubscriber,
   getAllSubscriberPlatforms,
   getAllSubscriptionsBySubscriber,
+  acquisitionEnteredAt,
   getSubscriptionAsOf,
   resolveSubscriberAttribution,
   type Platform,
@@ -283,7 +284,7 @@ export function loadFunnelInputFromStore(db: DatabaseSync, opts: FunnelStoreOpti
     const winner = attribution.platform ? subs.find((s) => s.platform === attribution.platform) : undefined;
     const destino = winner?.origem_cadastro ?? subs.find((s) => s.origem_cadastro)?.origem_cadastro ?? null;
     const leitor = computeStoreLeitorInputCanonicalDedupBatched(events, aliases, subs, caps, canonicalMap, PLATFORMS);
-    const enteredAt = earliestIso(subs.map((s) => s.entered_at));
+    const enteredAt = earliestIso(acquisitionEnteredAt(subs));
     const kitRecebidas = new Set(
       events.filter((e) => e.platform === "kit" && (e.type === "delivered" || e.type === "sent")).map((e) => e.edicao ?? e.external_event_id),
     ).size;

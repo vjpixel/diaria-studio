@@ -19,7 +19,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { editionDir } from "./lib/edition-paths.ts";
-import { appendSocialPosts, readSocialPublished } from "./lib/social-published-store.ts";
+import { appendSocialPosts, readSocialPublished, type PostEntry } from "./lib/social-published-store.ts";
 import {
   cancelWorkerQueueEntryConditional,
   postToWorkerQueue,
@@ -37,12 +37,27 @@ import {
   type QueueListItem,
   type RescheduleDeps,
 } from "./lib/edition-destaque-reschedule.ts";
-import { lookupFacebookPostPresence } from "./lib/facebook-publish-retry.ts";
+import { lookupFacebookPostPresence, resolveGraphPostId } from "./lib/facebook-publish-retry.ts";
 import { dispatchFacebookPost, loadPublicImagesFile } from "./publish-facebook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
+/** #16600: compõe ANTES de filtrar, senão o próprio post, gravado na outra
+ *  forma (crua ou composta), sobra entre os "outros". */
+export function otherGraphPostIds(
+  posts: ReadonlyArray<PostEntry>,
+  postId: string,
+  compose: (id: string) => string,
+): string[] {
+  const self = compose(postId);
+  return posts
+    .map((p) => p.fb_post_id)
+    .filter((id): id is string => typeof id === "string")
+    .map(compose)
+    .filter((id) => id !== self);
+}
+
+export function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
   const workerUrl = resolveSocialWorkerUrlFromRoot(ROOT);
   const token = resolveSocialWorkerToken();
   const config = JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8"));
@@ -57,10 +72,11 @@ function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
     return workerUrl;
   };
   const fbFetch: typeof fetch = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
-  const otherPostIds = (postId: string): string[] =>
-    readSocialPublished(publishedPath)
-      .posts.map((p) => p.fb_post_id)
-      .filter((id): id is string => typeof id === "string" && id !== postId);
+  // #16600: foto única agendada é gravada com o id cru (#3816); o nó `photo`
+  // não tem `message`. Toda chamada à Graph usa o id composto.
+  const graphId = (slug: string, postId: string): string => resolveGraphPostId(postId, fbPage(slug).pageId);
+  const otherPostIds = (slug: string, postId: string): string[] =>
+    otherGraphPostIds(readSocialPublished(publishedPath).posts, postId, (id) => graphId(slug, id));
   return {
     listQueue: async () => {
       const res = await fetch(`${worker().replace(/\/+$/, "")}/list`, {
@@ -74,7 +90,8 @@ function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
     },
     enqueue: (payload) => postToWorkerQueue(worker(), token, payload, 2, "reschedule-edition-destaque"),
     cancel: (key) => cancelWorkerQueueEntryConditional(worker(), token, key),
-    fbMessage: async (slug, postId) => {
+    fbMessage: async (slug, rawId) => {
+      const postId = graphId(slug, rawId);
       const res = await fetch(`https://graph.facebook.com/${apiVersion}/${encodeURIComponent(postId)}?fields=message`, {
         headers: { Authorization: `Bearer ${fbPage(slug).token}` },
         signal: AbortSignal.timeout(30_000),
@@ -109,15 +126,15 @@ function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
         pageId: page.pageId,
         pageToken: page.token,
         apiVersion,
-        postId,
+        postId: graphId(slug, postId),
         scheduledUnix: Math.floor(Date.parse(scheduledAt) / 1000),
-        otherPostIds: otherPostIds(postId),
+        otherPostIds: otherPostIds(slug, postId),
         fetchImpl: fbFetch,
       });
     },
     fbDelete: (slug, postId, scheduledAt) => {
       const page = fbPage(slug);
-      const context = { pageId: page.pageId, scheduledAt, otherPostIds: otherPostIds(postId) };
+      const context = { pageId: page.pageId, scheduledAt, otherPostIds: otherPostIds(slug, postId) };
       return deleteFacebookScheduledPost(postId, page.token, apiVersion, context, fbFetch);
     },
     record: (entry) => appendSocialPosts(publishedPath, [entry]),

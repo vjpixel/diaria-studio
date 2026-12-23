@@ -34,8 +34,9 @@
  * dados", nunca quebra.
  */
 
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import type { IngestManifest } from "../lib/diaria-subscribers-ingest-manifest.ts";
 import type { DatabaseSync } from "node:sqlite";
 import {
   openDiariaSubscribersDbSafe,
@@ -45,6 +46,7 @@ import {
   getSubscriberTimeline,
   getAliasesForSubscriber,
   getSubscriptionsForSubscriber,
+  acquisitionEnteredAt,
   getAttributesForSubscriber,
   getAllSubscriberPlatforms,
   getAllAttributeKeyCoverage,
@@ -58,6 +60,7 @@ import {
   type SubscriberAttributeRecord,
   type AttributeKeyCoverage,
 } from "../lib/diaria-subscribers-db.ts";
+import { BREVO_OUT_OF_LIST_STATUS } from "../lib/brevo-subscribers-ingest.ts";
 import {
   detectPlatformCapabilities,
   computeStoreLeitorResult,
@@ -107,6 +110,8 @@ export interface BuildSubscribersOptions {
   /** Override do path do DB — usado por teste (fixture isolado). Produção
    *  sempre resolve a partir de `rootDir`. */
   dbPath?: string;
+  /** Relógio do frescor do ingest, injetável em teste. */
+  now?: Date;
 }
 
 function resolveDbPath(rootDir: string, opts: BuildSubscribersOptions): string {
@@ -157,7 +162,68 @@ export interface SubscribersSearchResult {
    *  (#6589). Nunca fundido aqui — a UI mostra cada `subscriber` separado,
    *  igual o store realmente está. */
   subscribers: SubscriberRecord[];
+  /** #16557 — data do último ingest por plataforma; `[]` sem store. */
+  ingest: PlatformIngest[];
   note: string;
+}
+
+// ---------------------------------------------------------------------------
+// Frescor do ingest por plataforma (#16557)
+// ---------------------------------------------------------------------------
+
+export const INGEST_STALE_DAYS = 7;
+
+export interface PlatformIngest {
+  platform: Platform;
+  /** `MAX(subscription.updated_at)` — cada ingestão de roster regrava a linha.
+   *  Não distingue rodada parcial de completa (essa sai 1 e alarma). */
+  lastIngestAt: string | null;
+  /** Arquivo histórico (Beehiiv, #11225): não há ingest a cobrar. */
+  archived: boolean;
+  /** Mais de `INGEST_STALE_DAYS` dias, ou nunca ingerida. */
+  stale: boolean;
+  /** O manifest do ingest registra rodada incompleta (ou está ilegível). */
+  partial: boolean;
+}
+
+const INGEST_MANIFESTS: Partial<Record<Platform, string>> = {
+  kit: "kit-ingest-manifest.json",
+  brevo_diaria: "brevo-ingest-manifest.json",
+};
+
+/** Manifest ausente não acusa nada; ilegível conta como parcial. O do Kit tem
+ *  1 entry por broadcast, e uma falha que saiu da listagem nunca é retentada:
+ *  só valem as tentadas na última rodada (`fetched_at` >= `generated_at`). */
+function ingestIsPartial(dir: string | null, platform: Platform): boolean {
+  const file = INGEST_MANIFESTS[platform];
+  if (!dir || !file || !existsSync(join(dir, file))) return false;
+  try {
+    const manifest = JSON.parse(readFileSync(join(dir, file), "utf8")) as IngestManifest;
+    return manifest.entries.some(
+      (e) => e.status !== "ok" && (platform !== "kit" || (e.fetched_at ?? "") >= manifest.generated_at),
+    );
+  } catch {
+    return true;
+  }
+}
+
+export function getIngestFreshness(
+  db: DatabaseSync,
+  now: Date = new Date(),
+  /** Pasta dos manifests (a do `.db`). */
+  manifestDir: string | null = null,
+): PlatformIngest[] {
+  const rows = db
+    .prepare("SELECT platform, MAX(updated_at) AS last FROM subscription GROUP BY platform")
+    .all() as Array<{ platform: string; last: string | null }>;
+  const byPlatform = new Map(rows.map((r) => [r.platform, r.last]));
+  return PLATFORMS.map((platform) => {
+    const lastIngestAt = byPlatform.get(platform) ?? null;
+    const archived = platform === "beehiiv";
+    const age = now.getTime() - Date.parse(lastIngestAt ?? "");
+    const stale = !archived && !(age <= INGEST_STALE_DAYS * 86_400_000);
+    return { platform, lastIngestAt, archived, stale, partial: ingestIsPartial(manifestDir, platform) };
+  });
 }
 
 /** `email` vazio/whitespace nunca bate — `findSubscriberIdsByEmail` já
@@ -172,7 +238,7 @@ export function searchSubscribersByEmail(
 ): SubscribersSearchResult {
   const { db, layer } = openLayer(rootDir, opts);
   if (!db) {
-    return { query: email, db: layer, subscribers: [], note: CROSS_PLATFORM_FLOOR_NOTE };
+    return { query: email, db: layer, subscribers: [], ingest: [], note: CROSS_PLATFORM_FLOOR_NOTE };
   }
   try {
     const ids = findSubscriberIdsByEmail(db, email);
@@ -185,7 +251,7 @@ export function searchSubscribersByEmail(
       attributes: getAttributesForSubscriber(db, subscriberId),
       leitor: computeStoreLeitorResult(db, subscriberId, caps),
     }));
-    return { query: email, db: layer, subscribers, note: CROSS_PLATFORM_FLOOR_NOTE };
+    return { query: email, db: layer, subscribers, ingest: getIngestFreshness(db, opts.now, dirname(layer.dbPath)), note: CROSS_PLATFORM_FLOOR_NOTE };
   } finally {
     db.close();
   }
@@ -221,6 +287,11 @@ export interface ReactivationStat {
    *  mais direto disponível a partir do schema atual (subscription ativa
    *  + histórico prévio alhures). */
   count: number;
+  /** #16557 — a contagem depende de dado Brevo com ingest defasado. */
+  stale: boolean;
+  /** #16557 — a última rodada do ingest Brevo ficou incompleta. */
+  partial: boolean;
+  lastIngestAt: string | null;
   note: string;
 }
 
@@ -239,11 +310,13 @@ export interface SubscribersCohortData {
    *  contra o total de assinantes daquela plataforma. `[]` quando nenhum
    *  atributo foi gravado ainda (não é erro). */
   attributeCoverage: AttributeKeyCoverage[];
+  /** #16557 — data do último ingest por plataforma; `[]` sem store. */
+  ingest: PlatformIngest[];
   note: string;
 }
 
 const REACTIVATION_NOTE =
-  "Aproximação: subscription ativa em brevo_diaria (canal de reativação) + alias em outra plataforma. " +
+  "Aproximação: sem descadastro em brevo_diaria (canal de reativação; inclui quem já saiu da lista) + alias em outra plataforma. " +
   "O store não grava um evento \"reativou\" explícito — não é medição direta.";
 
 export function buildSubscribersCohortData(
@@ -260,7 +333,8 @@ export function buildSubscribersCohortData(
       totalSubscribers: 0,
       byPlatform: PLATFORMS.map((platform) => ({ platform, total: 0 })),
       migrations: [],
-      reactivation: { count: 0, note: REACTIVATION_NOTE },
+      reactivation: { count: 0, stale: true, partial: false, lastIngestAt: null, note: REACTIVATION_NOTE },
+      ingest: [],
       unmatched: null,
       attributeCoverage: [],
       note: CROSS_PLATFORM_FLOOR_NOTE,
@@ -298,7 +372,7 @@ export function buildSubscribersCohortData(
       if (platformSet.has("brevo_diaria") && hasOtherDiariaPlatform) {
         const subs = getSubscriptionsForSubscriber(db, subscriberId);
         const brevoSub = subs.find((s) => s.platform === "brevo_diaria");
-        if (brevoSub?.status === "active") reactivatedAndStayed++;
+        if (brevoSub?.status === "active" || brevoSub?.status === BREVO_OUT_OF_LIST_STATUS) reactivatedAndStayed++;
       }
     }
 
@@ -309,13 +383,23 @@ export function buildSubscribersCohortData(
 
     const migrations = [...pairCounts.values()].sort((x, y) => y.count - x.count);
 
+    const ingest = getIngestFreshness(db, opts.now, dirname(layer.dbPath));
+    const brevo = ingest.find((i) => i.platform === "brevo_diaria")!;
+
     return {
       generatedAt,
       db: layer,
+      ingest,
       totalSubscribers: allPlatforms.size,
       byPlatform,
       migrations,
-      reactivation: { count: reactivatedAndStayed, note: REACTIVATION_NOTE },
+      reactivation: {
+        count: reactivatedAndStayed,
+        stale: brevo.stale,
+        partial: brevo.partial,
+        lastIngestAt: brevo.lastIngestAt,
+        note: REACTIVATION_NOTE,
+      },
       unmatched: buildUnmatchedReport(db, generatedAt),
       attributeCoverage: getAllAttributeKeyCoverage(db),
       note: CROSS_PLATFORM_FLOOR_NOTE,
@@ -417,9 +501,7 @@ export function buildAcquisitionCohortData(
 
     for (const subscriberId of allSubscriberIds) {
       const subscriptions = bySubscriber.get(subscriberId) ?? [];
-      const enteredDates = subscriptions
-        .map((s) => s.entered_at)
-        .filter((v): v is string => v != null);
+      const enteredDates = acquisitionEnteredAt(subscriptions);
       if (enteredDates.length === 0) {
         subscribersWithoutEnteredAt++;
         continue;
@@ -627,7 +709,7 @@ export function buildApoiadorCohortData(
 
     for (const subscriberId of allSubscriberIds) {
       const subscriptions = bySubscriber.get(subscriberId) ?? [];
-      const enteredDates = subscriptions.map((s) => s.entered_at).filter((v): v is string => v != null);
+      const enteredDates = acquisitionEnteredAt(subscriptions);
       if (enteredDates.length === 0) {
         subscribersWithoutEnteredAt++;
         continue;
