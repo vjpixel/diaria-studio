@@ -866,7 +866,8 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
 }
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
-export default withPageUsage("brevo-dashboard", {
+import { withSecurityHeaders } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+export default withSecurityHeaders(withPageUsage("brevo-dashboard", {
   /**
    * #4187: catch de última instância -- `Error 1101` do Cloudflare é sempre
    * uma exceção JS não-tratada escapando deste handler, independente da
@@ -904,4 +905,4 @@ export default withPageUsage("brevo-dashboard", {
   // #3553 (parte B): scheduled() (Cron Trigger) removido — sem `[triggers]`
   // em wrangler.toml, nenhuma atualização automática roda mais neste Worker.
   // O refresh de campanhas passou a ser em request-time (ver rota `/` acima).
-});
+}));

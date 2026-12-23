@@ -89,7 +89,7 @@ export interface Env {
 
 const HTML_HEADERS = {
   "Content-Type": "text/html;charset=utf-8",
-  "Cache-Control": "no-store",
+  "Cache-Control": "private, no-store",
   "X-Robots-Tag": "noindex, nofollow",
   "Referrer-Policy": "no-referrer",
 } as const;
@@ -480,7 +480,8 @@ export async function handleVotar(
 // o robots não precisa esconder nada. Sem sitemap: não há páginas públicas a listar.
 const ROBOTS_TXT = renderCuradoriaRobotsTxt();
 
-export default {
+import { withSecurityHeaders } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+export default withSecurityHeaders({
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/robots.txt" && (request.method === "GET" || request.method === "HEAD")) {
@@ -508,4 +509,4 @@ export default {
     if (request.method === "POST") return handlePost(request, env);
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD, POST" } });
   },
-};
+}, { identityParams: ["t"] });

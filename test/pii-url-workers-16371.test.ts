@@ -84,7 +84,7 @@ describe("#16371: GTM fora das respostas com identidade na URL", () => {
     assert.equal(withEmail.headers.get("Referrer-Policy"), "no-referrer");
     assert.equal(withEmail.headers.get("ETag"), null);
     assert.match(await plain.text(), /googletagmanager\.com/);
-    assert.equal(plain.headers.get("Referrer-Policy"), null);
+    assert.equal(plain.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin"); // #16389
   });
 
   it("poll: leaderboard e jogo com e-mail na URL saem sem GTM", async () => {

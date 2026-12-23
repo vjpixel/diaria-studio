@@ -386,7 +386,8 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
  * pro `cache.put`, caso diferente deste).
  */
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
-export default withPageUsage("diaria-dashboard", {
+import { withSecurityHeaders } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+export default withSecurityHeaders(withPageUsage("diaria-dashboard", {
   async fetch(request: Request, env: Env): Promise<Response> {
     // #5133: `HEAD /` devolvia 500 — `routeRequest` roteia `/` como
     // cacheável e chama `cache.put(request, ...)`; a Cache API dos Workers
@@ -406,4 +407,4 @@ export default withPageUsage("diaria-dashboard", {
       headers,
     });
   },
-});
+}));

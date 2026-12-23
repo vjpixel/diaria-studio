@@ -5,3 +5,15 @@
 /feed.xml
   Content-Type: application/rss+xml; charset=utf-8
   Cache-Control: public, max-age=3600
+
+# #16389: cabeçalhos de segurança dos arquivos estáticos. O Cloudflare soma as
+# regras que casam e junta com vírgula um cabeçalho repetido, então nada aqui
+# pode repetir o que outra regra define. Vale só para o que sai dos assets: o
+# que o código do Worker gera recebe o mesmo conjunto por
+# `scripts/lib/shared/security-headers.ts` (um teste trava os dois iguais).
+# https://developers.cloudflare.com/workers/static-assets/headers/
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=2592000
+  Content-Security-Policy: frame-ancestors 'self'

@@ -311,7 +311,7 @@ async function handleIndex(request: Request, env: Env): Promise<Response> {
           // #4382: denominador da taxa "?email= não confirmado" que o alarme lê.
           await incrementKvCounter(env.CURSOS_SUBSCRIBERS, CURSOS_ALARM_COUNTER_KEYS.emailGateConfirmed);
           const setCookie = await issueSessionCookie(env.COOKIE_HMAC_SECRET, emailParam);
-          return html(CURSOS_FULL_HTML, { "Set-Cookie": setCookie });
+          return html(CURSOS_FULL_HTML, { "Set-Cookie": setCookie, "Cache-Control": PRIVATE_CACHE_CONTROL });
         }
         // #4052: e-mail na URL mas não confirmado ativo — NUNCA vaza esse sinal
         // pro leitor (poderia ser link velho/editado à mão); cai pro teaser
@@ -340,7 +340,7 @@ async function handleIndex(request: Request, env: Env): Promise<Response> {
 
     if (canIssueSession) {
       const session = await readSession(env.COOKIE_HMAC_SECRET, request.headers.get("Cookie"));
-      if (session && !session.pending) return html(CURSOS_FULL_HTML);
+      if (session && !session.pending) return html(CURSOS_FULL_HTML, { "Cache-Control": PRIVATE_CACHE_CONTROL });
       // #4323: sessão `pending` (cadastro feito via /gate/subscribe, Beehiiv
       // ainda não tinha confirmado `status: "active"` na hora) — reconsulta
       // o mesmo `checkGateSubscriber` do path `?email=`/`gate/verify`; se já
@@ -361,7 +361,7 @@ async function handleIndex(request: Request, env: Env): Promise<Response> {
           const outcome = await checkGateSubscriber(env, session.email);
           if (outcome.status === "active") {
             const setCookie = await issueSessionCookie(env.COOKIE_HMAC_SECRET, session.email);
-            return html(CURSOS_FULL_HTML, { "Set-Cookie": setCookie });
+            return html(CURSOS_FULL_HTML, { "Set-Cookie": setCookie, "Cache-Control": PRIVATE_CACHE_CONTROL });
           }
         }
       }
@@ -476,7 +476,8 @@ async function handleGateVerify(request: Request, env: Env): Promise<Response> {
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 import { hardenIdentityResponse } from "../../../scripts/lib/shared/identity-request.ts";
-export default withPageUsage("cursos", {
+import { PRIVATE_CACHE_CONTROL, withSecurityHeaders, withVaryCookie } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+export default withSecurityHeaders(withPageUsage("cursos", {
   // #5504 hotfix: `ctx` (ExecutionContext) OPCIONAL — 3º parâmetro padrão do
   // runtime Workers, threadeado até `handleGateSubscribe` pra habilitar
   // `ctx.waitUntil()` no disparo CAPI sem atrasar a resposta ao usuário.
@@ -484,7 +485,7 @@ export default withPageUsage("cursos", {
     // #16371: resposta a URL com e-mail sai sem GTM e sem Referer.
     return hardenIdentityResponse(request, await routeRequest(request, env, ctx));
   },
-});
+}));
 
 async function routeRequest(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   // #5097 item D: fecha o host genérico `cursos.diaria.workers.dev` —
@@ -530,7 +531,8 @@ async function routeRequest(request: Request, env: Env, ctx?: ExecutionContext):
   }
 
   if (GATED_INDEX_PATHS.includes(url.pathname) && request.method === "GET") {
-    return applyEventHighlightExpiry(await handleIndex(request, runtimeEnv), Date.now());
+    // #16389: o que sai neste caminho varia pelo cookie de sessão.
+    return withVaryCookie(await applyEventHighlightExpiry(await handleIndex(request, runtimeEnv), Date.now()));
   }
   if (url.pathname === "/gate" && request.method === "GET") {
     return html(renderGatePage());
