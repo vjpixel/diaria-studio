@@ -97,6 +97,30 @@ describe("alcance do bônus de fonte primária (#16229)", () => {
     ], false);
   });
 
+  it("#16355: página fixa de um segmento, conteúdo de terceiros e produto ficam fora", () => {
+    check([
+      "https://microsoft.ai/code-of-conduct/",
+      "https://apps.apple.com/br/app/nome-de-um-app/id123456789",
+      "https://podcasts.apple.com/us/podcast/nome-do-podcast/id123456789",
+      "https://books.apple.com/us/book/titulo-de-um-livro/id123456789",
+      "https://forums.developer.nvidia.com/t/a-thread-about-something/12345",
+      "https://replit.com/@usuario/um-projeto-de-exemplo",
+      "https://chat.openai.com/g/g-abc123-um-gpt-de-terceiro",
+      "https://n8n.io/workflows/1234-um-fluxo-de-exemplo/",
+      "https://www.apple.com/br/iphone-17-pro/",
+      "https://nvidianews.nvidia.com/news/nvidia-announces-financial-results-for-third-quarter-fiscal-2027",
+    ], false);
+  });
+
+  it("#16355: post oficial nos mesmos domínios segue valendo", () => {
+    check([
+      "https://www.apple.com/br/newsroom/2026/12/um-anuncio-de-exemplo/",
+      "https://nvidianews.nvidia.com/news/nvidia-announces-a-new-platform",
+      "https://openai.com/index/ai-and-earnings-of-workers/",
+      "https://n8n.io/blog/um-post-de-exemplo/",
+    ], true);
+  });
+
   it("resolveSourceBySpecificity não muda para os demais consumidores", () => {
     assert.equal(resolveSourceBySpecificity("https://openai.com/index/voyager", entries), null);
   });
