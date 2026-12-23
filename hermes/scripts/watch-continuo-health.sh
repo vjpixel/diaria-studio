@@ -1048,12 +1048,13 @@ fi
 # ── 14. review obsoleto sem resolução (#8445) ────────────────────────────────
 # Verificação AUTOMÁTICA do fix do #8445, que existe porque "confirmar no próximo
 # tick" dependia de alguém lembrar. Checa a INVARIANTE — PR com review de SHA
-# anterior ao HEAD não pode ficar assim — e não o sintoma. Dois modos de falha,
-# ambos silenciosos sem esta checagem: (a) `re-review-esgotado`: o merger
+# anterior ao HEAD não pode ficar assim — e não o sintoma. Modos de falha
+# silenciosos sem esta checagem: (a) `re-review-esgotado`: o merger
 # re-revisou o teto de vezes e o SHA atual segue sem review válido; (b)
 # `merger-nao-tenta`: stale, zero tentativas e HEAD com mais de 4h (2 ticks) —
 # fix não implantado no checkout do cron, data/continuo/ sem escrita, ou merger
-# parado. Roda 1x/dia, então o intervalo entre a implantação e a 1ª leitura é
+# parado; (c) `leitura-falha` (#16548): a leitura da PR falha antes da sessão.
+# Roda 1x/dia, então o intervalo entre a implantação e a 1ª leitura é
 # sempre >> 2 ticks: sem falso positivo de "o merger ainda não teve tick".
 # Read-only (o TS nunca consome tentativa). indeterminate NÃO alarma.
 STALE_JSON=$(npx tsx /home/vjpixel/diaria-studio/scripts/check-continuo-stale-review-health.ts --json 2>/dev/null)
@@ -1092,6 +1093,7 @@ $STALE_DETAILS
 
 **Significado de cada tipo**
 - \`merger-nao-tenta\` — stale, **zero** tentativas de re-review e HEAD com mais de 4h. O merger deveria ter re-revisado no 1º tick. Causas prováveis: o \`continuo-pr-review.sh\` do checkout do 300 está defasado/dirty (o \`git pull --ff-only\` recusa com edição local — conferir \`git status\` e \`git log -1\` em ~/diaria-studio), \`data/continuo/\` sem permissão de escrita (o checker só re-revisa se conseguir GRAVAR o consumo — sem isso cai no caminho seguro), ou o cron do revisor parado (\`hermes cron list --all\`).
+- \`leitura-falha\` — o merger tenta re-revisar, mas a leitura da PR ou o preparo do material falha antes da sessão começar. Ver \`data/continuo-pr-review/infra-errors.jsonl\` no 300 (códigos \`gh_api_pulls*\` e \`review_material*\`).
 - \`re-review-esgotado\` — o merger re-revisou o teto (2) de vezes neste SHA e ele segue sem review válido. Causa provável: a sessão de review sai 0 sem postar o marcador \`continuo-review: ... head=<sha>\` (marcador malformado, \`gh pr comment\` negado). Ler o transcript do último tick em ~/.hermes/cron/output/3330b108a5b2/.
 
 **Não é correção automática**: o detector é read-only (nunca consome tentativa, nunca comenta, nunca mergeia). Estado das tentativas: \`data/continuo/re-review-attempts.json\` no 300.
