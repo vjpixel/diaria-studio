@@ -24,6 +24,8 @@ import { coletarKit } from "../scripts/lib/anuncios-coleta.ts";
 import { parseAnunciosConfig } from "../scripts/lib/anuncios-produtos-config.ts";
 import { resolverFimDaAula } from "../scripts/lib/aula-inscritos-atualizacao.ts";
 import { linhaDoKit } from "../scripts/lib/anuncios-snapshot.ts";
+import { CLI_SPEC, parseCountArgs } from "../scripts/count-subscriptions-by-utm.ts";
+import { resolveCliAction } from "../scripts/lib/cli-args.ts";
 
 const CFG: KitCursosConfig = { apiKeyEnv: "KIT_CURSOS_API_KEY", forms: [{ id: 10285964, label: "Aulas" }] };
 const ENV = { KIT_CURSOS_API_KEY: "k" };
@@ -92,5 +94,39 @@ describe("#16356 turma pelo campo aula", () => {
       const n: number = r.dados.linhas.filter((l) => linhaDoKit(l, kit)).reduce((a, l) => a + l.inscricoes + l.organicas, 0);
       assert.equal(n, esperado, config.produtos[i].id);
     }
+  });
+
+  it("count-subscriptions aceita --turma=T e --turma T, e nunca cai no form inteiro", () => {
+    for (const argv of [["--turma=2027-01-14"], ["--turma", "2027-01-14"]]) {
+      assert.equal(resolveCliAction(argv, CLI_SPEC).kind, "run");
+      assert.equal(parseCountArgs(argv).turma, "2027-01-14");
+    }
+    for (const argv of [["--turma"], ["--turma="], ["--turma", "--json"], ["--turmas=2027-01-14"], ["2027-01-14"]]) {
+      assert.equal(resolveCliAction(argv, CLI_SPEC).kind, "error", argv.join(" "));
+    }
+    assert.throws(() => parseCountArgs(["--turma=14/01"]), /AAAA-MM-DD/);
+    assert.equal(parseListInscritosArgs(["--turma=2027-01-14"]).turma, "2027-01-14");
+    assert.throws(() => parseListInscritosArgs(["--turma="]), /AAAA-MM-DD/);
+    assert.throws(() => parseListInscritosArgs(["--turma"]), /exige um valor/);
+  });
+
+  it("dois produtos na mesma (form, turma) com tags diferentes descontam as duas equipes", async () => {
+    const produto = (id: string, tag: number): Record<string, unknown> => ({
+      id,
+      nome: id,
+      resultado: "inscricao_kit",
+      kit: { form_id: 10285964, tag_equipe_id: tag },
+      campanhas: { prefixo_nome: id },
+      teste: { inicio: "2026-12-08", fim: "2026-12-17" },
+    });
+    const { config } = parseAnunciosConfig({ produtos: [produto("um", 1), produto("dois", 2)] });
+    assert.ok(config);
+    const r = await coletarKit(
+      { listarFormulario: async () => SUBS, listarEmailsDaTag: async (tag) => (tag === 1 ? ["a@x.com"] : ["B@x.com"]) },
+      config,
+      { de: "2026-12-01", ate: "2026-12-31" },
+    );
+    assert.ok(r.ok);
+    assert.equal(r.dados.equipeDescontada, 2);
   });
 });

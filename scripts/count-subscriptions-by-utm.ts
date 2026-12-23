@@ -84,7 +84,7 @@
 
 import "dotenv/config";
 import { loadBeehiivConfig, beehiivApiBase } from "./lib/beehiiv-config.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, isMainModule, parseArgs, type CliSpec } from "./lib/cli-args.ts";
 import { listAllFormSubscribers, listAllKitSubscribers } from "./lib/kit-subscribers.ts";
 import type { KitConfig } from "./lib/kit-config.ts";
 import {
@@ -583,14 +583,38 @@ export function cursosStderrNotice(cursos: KitCursosResult | null, jsonMode: boo
 // CLI guard
 // ---------------------------------------------------------------------------
 
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/count-subscriptions-by-utm.ts",
+  booleans: ["json", "sem-cursos"],
+  values: ["source", "turma"],
+};
+
+/**
+ * Lê o argv já aceito por `resolveCliAction(argv, CLI_SPEC)`, nas formas
+ * `--flag valor` e `--flag=valor`. Turma fora do formato lança: nunca cai no
+ * form inteiro (#16356). @pure
+ */
+export function parseCountArgs(argv: string[]): {
+  jsonMode: boolean;
+  semCursos: boolean;
+  filterSource: string | null;
+  turma: string | undefined;
+} {
+  const { flags, values } = parseArgs(argv);
+  const turma = values["turma"];
+  if (turma !== undefined && !ehTurmaValida(turma)) {
+    throw new Error(`--turma deve ser AAAA-MM-DD ou sem-campo (recebido: ${turma || "nada"})`);
+  }
+  return {
+    jsonMode: flags.has("json"),
+    semCursos: flags.has("sem-cursos"),
+    filterSource: values["source"] ?? null,
+    turma,
+  };
+}
+
 if (isMainModule(import.meta.url)) {
   const args = process.argv.slice(2);
-  const jsonMode = args.includes("--json");
-  const semCursos = args.includes("--sem-cursos");
-  const sourceIdx = args.indexOf("--source");
-  const filterSource = sourceIdx >= 0 ? args[sourceIdx + 1] : null;
-  const turmaIdx = args.indexOf("--turma");
-  const turma = turmaIdx >= 0 ? (args[turmaIdx + 1] ?? "") : undefined;
 
   // #7395 — este CLI ficava hardcoded no Beehiiv, sem checar
   // publishing.newsletter.subscriber_backend: com a Beehiiv zerada (#7386),
@@ -600,9 +624,12 @@ if (isMainModule(import.meta.url)) {
   const backend = resolveNewsletterSubscriberBackend();
 
   const main = async (): Promise<void> => {
-    if (turma !== undefined && !ehTurmaValida(turma)) {
-      throw new Error(`--turma deve ser AAAA-MM-DD ou sem-campo (recebido: ${turma || "nada"})`);
+    const argvExit = applyCliAction(args, CLI_SPEC);
+    if (argvExit !== null) {
+      process.exitCode = argvExit;
+      return;
     }
+    const { jsonMode, semCursos, filterSource, turma } = parseCountArgs(args);
     const result = await fetchByBackend(backend);
     // #15012: a conta Kit dos cursos (inscrições da aula) vem depois e à parte;
     // nunca entra nos campos de topo, que seguem sendo só a diária.
