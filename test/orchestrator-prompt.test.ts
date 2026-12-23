@@ -1285,7 +1285,7 @@ describe("#6003: gate de revisão publica newsletter/social como Artifact, em pa
       "step 2b precisa chamar Artifact() sobre o realpath da newsletter embedded (#15018)",
     );
     assert.ok(
-      /realpathSync\.native\(process\.argv\[1\]\)\)" \{EDITION_DIR\}\/_internal\/newsletter-final-embedded\.html` → `\{newsletter_embedded_realpath\}`/.test(stage4),
+      /file-util\.ts --realpath \{EDITION_DIR\}\/_internal\/newsletter-final-embedded\.html` → `\{newsletter_embedded_realpath\}`/.test(stage4),
       "step 2b precisa resolver o realpath de newsletter-final-embedded.html (mesmo arquivo do preview local) antes do Artifact (#15018)",
     );
     assert.ok(
