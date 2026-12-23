@@ -81,7 +81,16 @@ import {
   resolveVotoTemaKvConfig,
   resolveVotoTemaTagName,
 } from "./lib/voto-tema-channel.ts";
-import { APOIADOR_HOST, APOIADOR_TOKEN_KIT_FIELD, apoiadorTokenKvKey, computeApoiadorToken, type ApoiadorToken } from "./lib/shared/apoiador-token.ts";
+import { APOIADOR_CONTEUDO_KIT_FIELD, APOIADOR_HOST, APOIADOR_TOKEN_KIT_FIELD, normalizeApoiadorEmail } from "./lib/shared/apoiador-token.ts";
+import {
+  ApoiadorTokensError,
+  assertApoiadorTokenFieldReady,
+  defaultApoiadorKvDeps,
+  writeApoiadorTokens,
+  type ApoiadorTokenDeps,
+} from "./apoiador-tokens.ts";
+import { fetchKitCustomFieldKeys } from "./lib/kit-worker-custom-fields-guard.ts";
+import { kitFetch } from "./lib/kit-client.ts";
 import { loadApoioPreferenciasConfig } from "./lib/apoio-preferencias-store.ts";
 import { VOTO_TEMA_PENDENTE_TAG } from "./voto-tema-lembrete.ts";
 import { ballotInputPath } from "./voto-tema-open.ts";
@@ -172,8 +181,13 @@ export interface TestSendDeps {
   findTagIdByName: (name: string) => Promise<number | null>;
   fetchTagMembers: (tagId: number) => Promise<KitTagMember[]>;
   computeToken: (email: string) => Promise<string>;
-  /** `apoiador_token` do membro de teste, só com a página do apoiador ligada (#15950). */
-  computeApoiadorToken: (email: string) => Promise<ApoiadorToken>;
+  /** Tokens da página do apoiador do membro de teste, só com ela ligada
+   *  (#15950): os mesmos de `apoiador-tokens.ts`, nos mesmos KVs (#16344). */
+  apoiador: Pick<ApoiadorTokenDeps, "putReverse" | "putConteudo"> & {
+    secret: string;
+    /** Custom fields da conta do Kit (`GET /v4/custom_fields`). */
+    fieldKeys: () => Promise<string[]>;
+  };
   putKv: (key: string, value: string) => Promise<void>;
   updateSubscriberFields: (id: number, fields: Record<string, string>) => Promise<void>;
   createBroadcast: (input: CreateBroadcastInput) => Promise<{ id: number }>;
@@ -212,20 +226,50 @@ export async function runTestSend(
     throw new VotoTemaGuardError(`tag "${KIT_TEST_SEND_TAG_NAME}" (id=${tagId}) está vazia — nada a testar.`);
   }
 
+  // #16344: campo inexistente seria descartado em silêncio pelo Kit (#9663) e o
+  // teste cairia no link antigo. Confere antes de qualquer gravação.
+  if (paginaApoiador) {
+    try {
+      assertApoiadorTokenFieldReady(await deps.apoiador.fieldKeys());
+    } catch (e) {
+      if (e instanceof ApoiadorTokensError) throw new VotoTemaGuardError(e.message);
+      throw e;
+    }
+  }
+
   for (const m of members) {
     const token = await deps.computeToken(m.email);
     await deps.putKv(pollTokenKvKeyMirror(token), m.email);
     const fields: Record<string, string> = { [KIT_VOTO_TOKEN_FIELD]: token };
+    if (!paginaApoiador) {
+      await deps.updateSubscriberFields(m.id, fields);
+      continue;
+    }
     // #15950: sem `apoiador_token` o e-mail cairia no ramo antigo e o teste
     // passaria sem exercitar o link que vai para o eleitorado.
-    if (paginaApoiador) {
-      const apoiador = await deps.computeApoiadorToken(m.email);
-      await deps.putKv(apoiadorTokenKvKey(apoiador), m.email);
-      fields[APOIADOR_TOKEN_KIT_FIELD] = apoiador;
-    }
-    await deps.updateSubscriberFields(m.id, fields);
+    let causa = "";
+    const r = await writeApoiadorTokens(
+      [{ id: m.id, email: normalizeApoiadorEmail(m.email), currentToken: "", currentConteudoToken: "" }],
+      deps.apoiador.secret,
+      {
+        putReverse: deps.apoiador.putReverse,
+        putConteudo: deps.apoiador.putConteudo,
+        patchKit: (id, t) =>
+          deps.updateSubscriberFields(id, {
+            ...fields,
+            [APOIADOR_TOKEN_KIT_FIELD]: t.escrita,
+            [APOIADOR_CONTEUDO_KIT_FIELD]: t.conteudo,
+          }),
+      },
+      (msg) => {
+        causa = msg;
+      },
+    );
+    if (r.failed > 0) throw new Error(`tokens do apoiador não gravados, nenhum broadcast criado. ${causa}`);
   }
-  const tokens = paginaApoiador ? `${KIT_VOTO_TOKEN_FIELD}" e "${APOIADOR_TOKEN_KIT_FIELD}` : KIT_VOTO_TOKEN_FIELD;
+  const tokens = paginaApoiador
+    ? [KIT_VOTO_TOKEN_FIELD, APOIADOR_TOKEN_KIT_FIELD, APOIADOR_CONTEUDO_KIT_FIELD].join('", "')
+    : KIT_VOTO_TOKEN_FIELD;
   log(`token "${tokens}" garantido para ${members.length} membro(s) de "${KIT_TEST_SEND_TAG_NAME}".`);
 
   const filter = buildTestSendFilter(tagId);
@@ -259,7 +303,9 @@ export async function runTestSend(
   log(
     `broadcast de teste id=${created.id} agendado para ${sendAt} (só tag "${KIT_TEST_SEND_TAG_NAME}"). ` +
       (paginaApoiador
-        ? 'Ao clicar, a página esperada é a do apoiador com "Seu voto não foi registrado" (token substituído, fora do eleitorado); "Não foi possível abrir sua página" = merge tag falhou. Endereço que é eleitor vota de verdade.'
+        ? `Ao clicar, confira primeiro que o endereço é ${APOIADOR_HOST} (a página antiga também diz que o voto não valeu). ` +
+          'Esperado: a página do apoiador com "Seu voto não foi registrado" (token substituído, fora do eleitorado); ' +
+          '"Não foi possível abrir sua página" = merge tag falhou. Endereço que é eleitor vota de verdade.'
         : 'Ao clicar, a página esperada é "não pertence ao eleitorado" (token substituído); "tag de e-mail não resolvida" = merge tag falhou.'),
   );
   return { broadcastId: created.id, tagId, members: members.length, sendAt };
@@ -284,18 +330,23 @@ export interface RunOptions {
   /** #9261: em vez do broadcast real, roda `runTestSend`. */
   testSend?: boolean;
   log: (msg: string) => void;
+  /** Onde está o `platform.config.json` (default: a raiz do repo). */
+  rootDir?: string;
+  /** Leitura da cédula (default: o KV). */
+  readBallot?: typeof readBallotFromKv;
 }
 
 export async function run(options: RunOptions): Promise<void> {
   const { ciclo: rawCiclo, audience, dataDir, dryRun, testSend, log } = options;
+  const { rootDir = ROOT, readBallot = readBallotFromKv } = options;
   const ciclo = parseCicloVotacao(rawCiclo);
   if (!ciclo) throw new VotoTemaGuardError(`--ciclo "${rawCiclo}" inválido — precisa ser AAMM.`);
 
   const kvConfig = resolveVotoTemaKvConfig();
-  const ballot = await readBallotFromKv(ciclo, kvConfig);
+  const ballot = await readBallot(ciclo, kvConfig);
   if (!ballot) throw new VotoTemaGuardError(`ciclo ${ciclo}: nenhuma cédula gravada — rode voto-tema-open.ts antes.`);
 
-  const paginaApoiador = loadApoioPreferenciasConfig(ROOT).paginaApoiador === true;
+  const paginaApoiador = loadApoioPreferenciasConfig(rootDir).paginaApoiador === true;
 
   if (testSend) {
     if (dryRun) {
@@ -315,7 +366,12 @@ export async function run(options: RunOptions): Promise<void> {
         findTagIdByName: (name) => findTagIdByName(name, kc),
         fetchTagMembers: (id) => fetchTagMembers(id, kc),
         computeToken: (email) => computePollToken(pollSecret, email),
-        computeApoiadorToken: (email) => computeApoiadorToken(pollSecret, email),
+        apoiador: {
+          secret: pollSecret,
+          fieldKeys: () => fetchKitCustomFieldKeys((path) => kitFetch(path, { config: kc })),
+          // Só resolve os KVs (e o namespace ALLOWLIST) quando a página está ligada.
+          ...(paginaApoiador ? defaultApoiadorKvDeps() : { putReverse: async () => {}, putConteudo: async () => {} }),
+        },
         putKv: async (key, value) => {
           await putTextToWorkerKV(key, value, kvConfig);
         },
@@ -337,7 +393,7 @@ export async function run(options: RunOptions): Promise<void> {
     return;
   }
 
-  const platformConfig = readPlatformConfig(ROOT);
+  const platformConfig = readPlatformConfig(rootDir);
   const tagName =
     audience === "eleitorado"
       ? (() => {
@@ -364,7 +420,7 @@ export async function run(options: RunOptions): Promise<void> {
   if (dryRun) {
     log(`[DRY RUN] assunto: ${subject}`);
     log(`[DRY RUN] audiência: tag "${tagName}"`);
-    log(`[DRY RUN] links de voto: ${paginaApoiador ? "página do apoiador, com voto_token de reserva" : "voto_token"}.`);
+    log(`[DRY RUN] links de voto: ${html.includes(APOIADOR_HOST) ? "página do apoiador, com voto_token de reserva" : "voto_token"}.`);
     log(`[DRY RUN] ${html.length} bytes de HTML, ${ballot.opcoes.length} opção(ões).`);
     if (revisao.ok) log(`[DRY RUN] cédula revisada (Humanizador + Clarice) em ${revisao.marker.em}.`);
     log("[DRY RUN] broadcast que SERIA criado: rascunho (send_at: null), public: false.");

@@ -144,6 +144,24 @@ export interface ApoiadorTokenDeps {
   patchKit: (id: number, tokens: { escrita: ApoiadorToken; conteudo: ApoiadorToken }) => Promise<void>;
 }
 
+/** As gravações KV de produção dos dois tokens (usadas aqui e no `--test-send`
+ *  de `publish-voto-tema-kit.ts`, #16344). */
+export function defaultApoiadorKvDeps(): Pick<ApoiadorTokenDeps, "putReverse" | "putConteudo"> {
+  const pollKv = resolveApoioPrefKvConfig();
+  const allowlistKv = { kvNamespaceId: readRetrospectivaNamespaceId("ALLOWLIST") };
+  return {
+    putReverse: async (token, email) => {
+      await putTextToWorkerKV(apoiadorTokenKvKey(token), email, pollKv);
+      await putTextToWorkerKV(apoiadorTokenKvKey(token), email, allowlistKv);
+    },
+    putConteudo: async (token, email) => {
+      await putTextToWorkerKV(apoiadorConteudoKvKey(token), email, pollKv);
+      await putTextToWorkerKV(apoiadorConteudoKvKey(token), email, allowlistKv);
+      await putTextToWorkerKV(await apoiadorConteudoPorEmailKvKey(email), token, pollKv);
+    },
+  };
+}
+
 export interface ApoiadorTokenRunResult {
   written: number;
   skipped: number;
@@ -210,18 +228,8 @@ export async function main(rootDir: string = ROOT): Promise<void> {
   const secret = process.env.POLL_SECRET;
   if (!secret || !secret.trim()) throw new ApoiadorTokensError("POLL_SECRET ausente — necessário para calcular o token.");
 
-  const pollKv = resolveApoioPrefKvConfig();
-  const allowlistKv = { kvNamespaceId: readRetrospectivaNamespaceId("ALLOWLIST") };
   const result = await writeApoiadorTokens(members, secret, {
-    putReverse: async (token, email) => {
-      await putTextToWorkerKV(apoiadorTokenKvKey(token), email, pollKv);
-      await putTextToWorkerKV(apoiadorTokenKvKey(token), email, allowlistKv);
-    },
-    putConteudo: async (token, email) => {
-      await putTextToWorkerKV(apoiadorConteudoKvKey(token), email, pollKv);
-      await putTextToWorkerKV(apoiadorConteudoKvKey(token), email, allowlistKv);
-      await putTextToWorkerKV(await apoiadorConteudoPorEmailKvKey(email), token, pollKv);
-    },
+    ...defaultApoiadorKvDeps(),
     patchKit: async (id, tokens) => {
       await updateSubscriberFields(
         id,
