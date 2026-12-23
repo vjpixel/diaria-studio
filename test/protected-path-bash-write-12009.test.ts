@@ -67,6 +67,32 @@ describe("isProtectedPath (#12009)", () => {
   });
 });
 
+describe("runner de arquivo avulso é analisado como tsx --test (#16618)", () => {
+  const body = `cat > /tmp/grava-16618.test.ts <<'FIM'
+import fs from "node:fs";
+fs.writeFileSync("${SKILL}", "x");
+FIM
+`;
+  const runners = [
+    "npm run test:file --",
+    "npm run-script test:file --",
+    "npm run -s test:file --",
+    "npm --silent run test:file --",
+    "npm --prefix /r run test:file --",
+    "npm run test:file --silent --",
+    "npx tsx scripts/run-test-file.ts",
+    "node --import tsx scripts/run-test-file.ts --test-only",
+  ];
+  for (const runner of runners) {
+    it(runner, () => blocks(`${body}${runner} /tmp/grava-16618.test.ts`));
+  }
+  it("outro script do npm, ou o runner como mero argumento, não mudam", () => {
+    passes("npm run typecheck");
+    passes("npm run test:file -- test/lib-boundary.test.ts");
+    passes("npx tsx scripts/which-set-guards.ts --files scripts/run-test-file.ts");
+  });
+});
+
 describe("findProtectedPathWrite — escrita bloqueada (#12009)", () => {
   it("cenário da issue: python heredoc lendo e reescrevendo o SKILL.md", () => {
     blocks(`python3 - <<'EOF'\np = "${SKILL}"\ns = open(p).read()\ns = s.replace("a", "b")\nopen(p, "w").write(s)\nEOF`);

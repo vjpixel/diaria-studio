@@ -222,7 +222,14 @@ function install() {
   // `.env` também não se escreve: ele parece ausente, e um "cria se não
   // existe" sobrescreveria o real (#16618).
   const protectedLabel = (p) => (inData(p) ? "data/" : isEnvFile(p) ? ".env" : null);
+  // Um link para o `.env` deixaria escrever nele por outro nome: a origem
+  // também conta. A de `symlink` é relativa ao diretório do link.
+  const linkSource = (name, [from, to]) =>
+    name === "symlink" && typeof from === "string" && typeof to === "string" ? resolve(dirname(to), from) : from;
   const blocked = (name, args) => {
+    if ((name === "link" || name === "symlink") && isEnvFile(linkSource(name, args))) {
+      return refuse(`${name} do .env real (${String(args[0])})`);
+    }
     const [targets, harmless] = WRITE_OPS[name];
     const hit = targets.find((i) => protectedLabel(args[i]));
     if (hit === undefined || harmless?.(args)) return null;

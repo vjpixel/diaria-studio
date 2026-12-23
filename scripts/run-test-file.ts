@@ -35,7 +35,9 @@ export interface TestFileArgs {
   updateSnapshots: boolean;
 }
 
-const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+const TEST_FILE_RE = /\.test\.[cm]?[jt]s$/;
+
+const isFile =(path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
 
 /**
  * Separa flags e arquivos. Só `--test-*` passa adiante: uma flag do node como
@@ -61,6 +63,8 @@ export function parseTestFileArgs(argv: string[], exists: (path: string) => bool
   if (files.length === 0) throw new Error(`nenhum arquivo de teste. ${USAGE}`);
   const missing = files.filter((f) => !exists(f));
   if (missing.length > 0) throw new Error(`arquivo inexistente: ${missing.join(", ")}`);
+  const notTests = files.filter((f) => !TEST_FILE_RE.test(f));
+  if (notTests.length > 0) throw new Error(`não é arquivo de teste (.test.ts/.js): ${notTests.join(", ")}`);
   return { flags, files, updateSnapshots };
 }
 

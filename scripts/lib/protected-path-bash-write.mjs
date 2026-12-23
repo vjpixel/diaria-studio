@@ -1571,6 +1571,22 @@ function literalVarValue(token, command) {
   return bare.length === 1 ? value : null;
 }
 
+const NPM_VALUE_FLAGS = new Set(["--prefix", "-C", "--workspace", "-w", "--loglevel", "--script-shell"]);
+
+/**
+ * Operandos entregues a `scripts/run-test-file.ts`, por `npm run test:file`
+ * (com `run-script` e flags do npm) ou chamado direto; `null` se não for ele.
+ */
+function testFileRunnerOperands(head, args) {
+  if (head === "npm") {
+    const [run, script, ...rest] = operands(args, NPM_VALUE_FLAGS);
+    return (run === "run" || run === "run-script") && script === "test:file" ? rest : null;
+  }
+  if (head !== "tsx" && head !== "node") return null;
+  const [script, ...rest] = operands(args, NODE_PRELOAD_FLAGS);
+  return script && /(^|\/)run-test-file\.ts$/.test(script) ? rest : null;
+}
+
 /**
  * Analisa um comando simples. Devolve `{ finding }` quando acha escrita em
  * caminho protegido, `{ cwd }` quando o comando muda o diretório (`cd`), ou
@@ -1596,10 +1612,11 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
     head = basename(args[k]);
     args = args.slice(k + 1);
   }
-  // `npm run test:file` (#16618) executa os operandos como `tsx --test`.
-  if (head === "npm" && args[0] === "run" && args[1] === "test:file") {
+  // O runner de arquivo avulso (#16618) executa os operandos como `tsx --test`.
+  const testFiles = testFileRunnerOperands(head, args);
+  if (testFiles) {
     head = "tsx";
-    args = ["--test", ...args.slice(2).filter((a) => a !== "--")];
+    args = ["--test", ...testFiles];
   }
   if (head === "cd" || head === "pushd") {
     const target = args.find((a) => !a.startsWith("-"));

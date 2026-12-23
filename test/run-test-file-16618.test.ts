@@ -55,6 +55,11 @@ it("barreira", async () => {
 });
 `,
   );
+  writeFileSync(
+    join(fake, "test", "snap.test.ts"),
+    `console.log("snapshots=" + (process.env.NODE_TEST_SNAPSHOTS ?? "ausente"));\n`,
+  );
+  writeFileSync(join(fake, "test", "script.ts"), `console.log("alvo-rodou");\n`);
   // Falharia se o runner descobrisse a suíte em vez de rodar o pedido.
   writeFileSync(join(fake, "test", "outro.test.ts"), `throw new Error("outro-rodou");\n`);
 });
@@ -93,6 +98,17 @@ describe("#16618 — arquivo avulso sob a barreira", () => {
     assert.equal(readFileSync(join(fake, ".env"), "utf8"), "FAKE_FILE_API_KEY=valor-ficticio\n");
   });
 
+  it("--update-snapshots chega ao arquivo como NODE_TEST_SNAPSHOTS=1", () => {
+    for (const [args, expected] of [
+      [["--update-snapshots", "test/snap.test.ts"], /snapshots=1\b/],
+      [["test/snap.test.ts"], /snapshots=ausente/],
+    ] as const) {
+      const r = runFile(...args);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.match(r.stdout, expected);
+    }
+  });
+
   it("propaga a falha do teste", () => {
     assert.equal(runFile("test/outro.test.ts").status, 1);
   });
@@ -102,6 +118,7 @@ describe("#16618 — arquivo avulso sob a barreira", () => {
       [[], /nenhum arquivo de teste/],
       [["--test-name-pattern", "x"], /nenhum arquivo de teste/],
       [["test/alvo.test.ts", "test/nao-existe.test.ts"], /arquivo inexistente: test\/nao-existe\.test\.ts/],
+      [["test/alvo.test.ts", "test/script.ts"], /não é arquivo de teste.*test\/script\.ts/],
     ] as const) {
       const r = runFile(...args);
       assert.equal(r.status, 2, r.stdout + r.stderr);

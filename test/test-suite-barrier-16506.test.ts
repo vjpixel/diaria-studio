@@ -317,6 +317,25 @@ describe("#16618 — ajustes da barreira", () => {
     assert.equal(readFileSync(join(fake, ".env"), "utf8"), "FAKE_SERVICE_API_KEY=valor-ficticio\n");
   });
 
+  it("link e symlink para o .env (ou sobre ele) são recusados", () => {
+    const out = child(`${PRELUDE}
+      const env = join(HERE, ".env");
+      const other = join(HERE, "atalho");
+      for (const fn of [
+        () => fs.linkSync(env, other),
+        () => fs.symlinkSync(env, other),
+        () => fs.symlinkSync(".env", other),
+        () => fs.promises.symlink(env, other),
+        () => fs.linkSync(join(HERE, "probe.mjs"), env),
+        () => fs.symlinkSync(join(HERE, "probe.mjs"), env),
+      ]) console.log(await msg(fn));
+      console.log(fs.existsSync(other));`);
+    const lines = out.split("\n");
+    assert.equal(lines.pop(), "false");
+    assert.equal(lines.length, 6);
+    for (const line of lines) assert.match(line, /\.env real .* bloqueado/);
+  });
+
   it("fs.WriteStream sem new continua funcionando e recusando data/", () => {
     const out = child(`${PRELUDE}
       const end = (s) => new Promise((ok, no) => s.on("error", no).on("close", ok).end("ok"));
