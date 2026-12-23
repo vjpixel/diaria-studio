@@ -8,9 +8,10 @@
  * `by_email` da Beehiiv não pôde ser confirmado ao vivo neste ambiente (sem
  * egress de rede / sem key real) — ver `scripts/lib/shared/subscriber-verify.ts`.
  *
- * Pagina `GET /subscriptions?status=active` no MESMO padrão comprovado de
- * `scripts/backup-beehiiv.ts` (`hasMorePages`, `resolveTotalPages`) — reusa
- * a lógica de paginação, não reinventa.
+ * A fonte é só o Kit. O caminho que paginava a Beehiiv foi removido (#16428):
+ * a Beehiiv é arquivo histórico (#11225), e lá um 403/404 no meio da paginação
+ * passava por lista completa, apagando do KV quem não veio. `hasMorePages`
+ * fica aqui porque outros scripts a importam.
  *
  * Escrita no KV via `wrangler kv bulk put` (arquivo JSON temporário — muito
  * mais barato que 1 chamada por assinante numa base de dezenas de milhares).
@@ -41,10 +42,9 @@
  * garantia (herdada do #4381) de que uma falha no `put` nunca é seguida de
  * um `delete`.
  *
- * #7338 follow-up (05/09/2026): a fonte de assinantes ATIVOS agora segue
- * `publishing.newsletter.subscriber_backend` (`resolveNewsletterSubscriberBackend`,
- * `scripts/lib/shared/newsletter-subscriber-source.ts`) em vez de Beehiiv
- * hardcoded — ver docstring de `fetchActiveSubscriberEmailsForBackend`.
+ * #7338 follow-up (05/09/2026): o script confere
+ * `publishing.newsletter.subscriber_backend` — ver docstring de
+ * `fetchActiveSubscriberEmailsForBackend`.
  *
  * Uso:
  *   npx tsx scripts/sync-cursos-subscribers-kv.ts                  # full sync
@@ -53,9 +53,7 @@
  *   npx tsx scripts/sync-cursos-subscribers-kv.ts --force-empty-guard # ignora o guard de fonte suspeita-vazia (#7338)
  *
  * Env:
- *   BEEHIIV_API_KEY          obrigatório se subscriber_backend="beehiiv" (arquivo; default "kit" desde o #11225)
- *   BEEHIIV_PUBLICATION_ID   opcional — fallback platform.config.json
- *   KIT_API_KEY              obrigatório se subscriber_backend="kit"
+ *   KIT_API_KEY              obrigatório
  *   CLOUDFLARE_ACCOUNT_ID    obrigatório pro write real (não pro --dry-run)
  *   CURSOS_KV_NAMESPACE_ID   id do namespace CURSOS_SUBSCRIBERS (ou --namespace-id)
  *
@@ -71,7 +69,6 @@ import { spawnSync } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { loadBeehiivConfig, beehiivApiBase } from "./lib/beehiiv-config.ts";
 import { isMainModule, hasFlag } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { sha256Hex, subscriberKvKey } from "./lib/shared/subscriber-verify.ts";
@@ -84,10 +81,7 @@ import { listAllKitSubscribers } from "./lib/kit-subscribers.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKER_DIR = resolve(ROOT, "workers", "cursos");
-const PER_PAGE = 100;
-const RATE_LIMIT_DELAY_MS = 300;
-const MAX_RETRIES = 3;
-/** Guard: se a Beehiiv devolver menos que este % do que tinha na última
+/** Guard: se a fonte devolver menos que este % do que tinha na última
  *  rodada registrada, algo está errado (auth/paginação, ou — achado ao vivo
  *  #7338 — a fonte em si foi zerada por uma migração de plataforma), não
  *  "todo mundo cancelou". Mesmo valor/racional de `sync-beehiiv-subscribers-kit.ts` (aposentado no #11225)
@@ -120,23 +114,6 @@ export function wranglerSpawnEnv(accountId: string): NodeJS.ProcessEnv {
   };
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-interface BeehiivSubscriber {
-  email: string;
-  status: string;
-}
-
-interface Page<T> {
-  data?: T[];
-  total_pages?: number;
-  total_results?: number;
-  limit?: number;
-  page?: number;
-}
-
 /** Mesma heurística de `backup-beehiiv.ts` `hasMorePages` (#1897) — pure,
  * re-implementada aqui (não importada) porque `backup-beehiiv.ts` não
  * exporta as internals; mantida byte-idêntica em espírito. */
@@ -154,111 +131,30 @@ export function hasMorePages(input: {
   return gotLength >= lim;
 }
 
-async function apiFetch<T>(
-  path: string,
-  apiKey: string,
-  fetchImpl: typeof fetch,
-  retries = 0,
-): Promise<{ ok: boolean; status: number; body: T | null }> {
-  await sleep(RATE_LIMIT_DELAY_MS);
-  const res = await fetchImpl(`${beehiivApiBase()}${path}`, {
-    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
-  });
-  if (res.status === 429 && retries < MAX_RETRIES) {
-    const retryAfter = parseInt(res.headers.get("Retry-After") ?? "60", 10);
-    // #9991: corpo não lido segura o socket e a saída via exitCode.
-    await res.body?.cancel().catch(() => {});
-    await sleep(Math.max(retryAfter * 1000, 30_000));
-    return apiFetch<T>(path, apiKey, fetchImpl, retries + 1);
-  }
-  if (!res.ok) {
-    await res.body?.cancel().catch(() => {});
-    return { ok: false, status: res.status, body: null };
-  }
-  return { ok: true, status: res.status, body: (await res.json()) as T };
-}
-
 /**
- * Pagina `GET /subscriptions?status=active`, retornando só os e-mails.
- * Exportada pra teste com `fetchImpl` mockado (nunca faz rede real em teste).
- */
-export async function fetchActiveSubscriberEmails(
-  publicationId: string,
-  apiKey: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<string[]> {
-  const emails: string[] = [];
-  let page = 1;
-  let more = true;
-  while (more) {
-    const res = await apiFetch<Page<BeehiivSubscriber>>(
-      `/publications/${publicationId}/subscriptions?status=active&per_page=${PER_PAGE}&page=${page}`,
-      apiKey,
-      fetchImpl,
-    );
-    if (!res.ok) {
-      if (res.status === 404 || res.status === 403) break;
-      throw new Error(`Beehiiv API ${res.status} em /subscriptions (página ${page})`);
-    }
-    const body = res.body!;
-    const got = (body.data ?? []).filter((s) => s.status === "active").map((s) => s.email);
-    emails.push(...got);
-    more = hasMorePages({
-      collected: emails.length,
-      gotLength: got.length,
-      totalResults: body.total_results,
-      effectiveLimit: body.limit,
-      requestedPerPage: PER_PAGE,
-    });
-    page++;
-  }
-  return emails;
-}
-
-/**
- * #7338 follow-up (achado pós-merge do #7463, 05/09/2026): o guard de fonte
- * suspeita-vazia (`evaluateKvEmptyGuard` abaixo) protege o KV de ser
- * apagado por engano, mas até aqui `main()` continuava hardcoded pra
- * Beehiiv (`loadBeehiivConfig`/`fetchActiveSubscriberEmails`), nunca
- * checando `publishing.newsletter.subscriber_backend` — o MESMO padrão de
- * bug já achado e corrigido em `count-subscriptions-by-utm.ts` (#7395) e
- * declarado (mas não corrigido) em `cleanup-preflight-subscribers.ts`
- * (#7393). A Beehiiv zerou pra 0 assinantes ativos na migração #7386/#7388,
- * e `subscriber_backend` virou `"kit"` no #7395 — só que este script nunca
- * lia essa chave, então toda rodada buscava (corretamente, do ponto de
- * vista da API) 0 assinantes na Beehiiv, e o guard novo (corretamente)
- * recusava e saía com exit 1: a unit systemd falhava de novo, só que por
- * DESIGN (fonte errada), não pelo bug de PATH que o #7463 já tinha
- * corrigido. Esta função ramifica por `resolveNewsletterSubscriberBackend()`
- * — mesmo padrão do #7395 — em vez de assumir Beehiiv incondicionalmente.
- * Fetchers injetáveis (default os reais) pra ser testável sem rede — mesmo
- * padrão de `fetchByBackend` em `count-subscriptions-by-utm.ts` (#7395).
+ * E-mails ativos da fonte configurada. Só o Kit: `subscriber_backend="beehiiv"`
+ * é recusado antes de qualquer leitura ou escrita (#16428) — a Beehiiv é
+ * arquivo histórico (#11225) e não serve de base para apagar chaves do KV.
+ * Fetcher injetável para teste sem rede.
  */
 export async function fetchActiveSubscriberEmailsForBackend(
   backend: NewsletterSubscriberBackend,
-  fetchers: {
-    fetchBeehiiv?: () => Promise<string[]>;
-    fetchKit?: () => Promise<string[]>;
-  } = {},
+  fetchers: { fetchKit?: () => Promise<string[]> } = {},
 ): Promise<string[]> {
-  if (backend === "kit") {
-    return (
-      fetchers.fetchKit ??
-      (async () => {
-        const result = resolveKitConfig();
-        if (!result.ok) {
-          throw new Error(`[sync-cursos-subscribers-kv] Kit config inválida: ${result.reason}`);
-        }
-        const subscribers = await listAllKitSubscribers(result.config, { status: "active" });
-        return subscribers.map((s) => s.email_address);
-      })
-    )();
+  if (backend !== "kit") {
+    throw new Error(
+      `[sync-cursos-subscribers-kv] subscriber_backend="${backend}" não é mais fonte deste sync (Beehiiv é arquivo histórico, #11225) — use "kit". Nada foi lido nem escrito.`,
+    );
   }
   return (
-    fetchers.fetchBeehiiv ??
-    (() => {
-      const { apiKey, publicationId } = loadBeehiivConfig("[sync-cursos-subscribers-kv]");
-      return fetchActiveSubscriberEmails(publicationId, apiKey);
+    fetchers.fetchKit ??
+    (async () => {
+      const result = resolveKitConfig();
+      if (!result.ok) {
+        throw new Error(`[sync-cursos-subscribers-kv] Kit config inválida: ${result.reason}`);
+      }
+      const subscribers = await listAllKitSubscribers(result.config, { status: "active" });
+      return subscribers.map((s) => s.email_address);
     })
   )();
 }
@@ -482,7 +378,7 @@ function statePath(rootDir: string): string {
 
 /** Achado ao vivo #7338: `syncKvKeys` trata TODO assinante ausente de
  *  `entries` como stale e o apaga do KV (`diffStaleSubscriberKeys`). Se
- *  `fetchActiveSubscriberEmails` devolver 0 (ou quase 0) por uma falha de
+ *  a leitura da fonte devolver 0 (ou quase 0) por uma falha de
  *  fonte — não porque todo mundo cancelou —, a próxima chamada apagaria o
  *  KV inteiro. Confirmado ao vivo: a migração de backend (#7388/#7395)
  *  zerou os assinantes ATIVOS da Beehiiv (fonte que este script lê,
@@ -623,9 +519,7 @@ export async function main(rootDirOverride?: string): Promise<number | void> {
   const nsIdx = argv.indexOf("--namespace-id");
   const namespaceId = nsIdx >= 0 ? argv[nsIdx + 1] : process.env.CURSOS_KV_NAMESPACE_ID;
 
-  // #7338 follow-up: backend segue publishing.newsletter.subscriber_backend
-  // (default "beehiiv") em vez de assumir Beehiiv incondicionalmente — ver
-  // docstring de fetchActiveSubscriberEmailsForBackend.
+  // #7338/#16428: só o Kit; "beehiiv" na config é recusado.
   const backend = resolveNewsletterSubscriberBackend();
   process.stderr.write(`[sync-cursos-subscribers-kv] buscando assinantes ativos (backend=${backend})…\n`);
   const emails = await fetchActiveSubscriberEmailsForBackend(backend);
