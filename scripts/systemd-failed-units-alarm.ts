@@ -234,6 +234,9 @@ export function toAlarmFinding(
         `\`systemctl --user status ${unitName}\`. Religar/reiniciar é comando que a sessão com acesso ao \`300\` roda, confere e comenta ` +
         "(#16208); este alarme nunca muta o serviço.",
       "",
+      "Exceção: se a unit envia ou publica (ex.: `diaria-clarice-novos` dispara campanha), religar conta " +
+        "como envio: perguntar ao editor antes.",
+      "",
       "Esta issue é criada automaticamente pelo alarme e será",
       "comentada/fechada sozinha quando o achado deixar de reproduzir por",
       `${CLOSE_ALARM_ISSUE_AFTER_RUNS} execuções consecutivas (mesmo padrão de #5112).`,

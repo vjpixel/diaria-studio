@@ -568,7 +568,11 @@ export function detectAlarmShelving(input: AlarmShelvingInput): string | null {
 
 /** Nomes com caixa exata: "neo", "zen" e "mac" minúsculos não são máquina. */
 const OTHER_MACHINE_RE =
-  /\b(?:Neo|NEO|Zen|Zenbook|Mac|MacBook|macOS)\b|\bm[áa]quina\s+(?:Windows|do\s+editor)\b/u;
+  /\b(?:Neo|NEO|Zen|Zenbook|Mac|MacBook|macOS|Windows)\b|\bm[áa]quina\s+do\s+editor\b/u;
+
+/** A razão põe o trabalho no próprio `300` ("no helios", "no servidor"): a
+ * máquina que falta é ele. "300 sem chave SSH para o Neo" não casa. */
+const WORK_ON_300_RE = /(?<!\b(?:n[ãa]o|nem)\s)\b(?:no|na|ao)\s+(?:300|helios|servidor)\b/iu;
 
 const OTHER_BLOCK_CAUSE_RE =
   /#\d+|(?<!por )\bconta\b|\b(?:terceiro|credencial|token|plano|plataforma|allowlist|aprova|resposta|suporte|depende|decis[ãa]o|gasto|pagamento|cota|cr[ée]dito)|\b(?:Beehiiv|Kit|Brevo|Cloudflare|Meta|Google|LinkedIn|Stripe|YouTube|Instagram)\b/iu;
@@ -576,7 +580,7 @@ const OTHER_BLOCK_CAUSE_RE =
 /** Devolve o aviso quando a razão de um `bloqueada` só aponta outra máquina. */
 export function detectOtherMachineOnlyBlock(reason: string): string | null {
   const m = OTHER_MACHINE_RE.exec(reason);
-  if (!m || OTHER_BLOCK_CAUSE_RE.test(reason)) return null;
+  if (!m || OTHER_BLOCK_CAUSE_RE.test(reason) || WORK_ON_300_RE.test(reason)) return null;
   return (
     `a razão só aponta outra máquina ("${m[0]}") — trabalho em máquina que não é o 300 vai para o develop, ` +
     `não para bloqueada: considere "--track develop" com a máquina na razão (#16246)`

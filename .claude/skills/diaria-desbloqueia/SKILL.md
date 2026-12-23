@@ -440,10 +440,11 @@ agora, sem só registrar o bloqueio e seguir (#7708). Por padrão **a sessão
 executa** (pedido do editor de 22/12/2026, #16208):
 
 - **A ação é um comando que a sessão alcança** (na própria máquina ou por
-  SSH), como `systemctl --user reset-failed`/`start` no `300`, `npm ci` +
-  `neo-readiness.ts --record`, `claude -p --model ...` para conferir um ID de
-  modelo: rodar, conferir com um probe determinístico e comentar o resultado.
-  Não perguntar se pode.
+  SSH), como `systemctl --user reset-failed`/`start` no `300`,
+  `npm install --no-save` + `neo-readiness.ts --record`, `claude -p --model ...`
+  para conferir um ID de modelo: rodar, conferir com um probe determinístico e
+  comentar o resultado. Não perguntar se pode. Comando que mexe no checkout ou
+  no `node_modules` passa antes pela fronteira do #6509.
 - **A ação exige o editor** (login, conversa com terceiro, decisão, aprovação
   de gasto, colar segredo, clique em painel logado dele): vira pergunta.
 - **A máquina não é alcançável desta sessão** (do `300` não se alcança Neo,
@@ -735,7 +736,7 @@ Esperando ação sua: #V (ação: ..., adiada em {data})
 - **Nunca escreve segredo em issue/comentário.** Token, chave, senha —
   sempre "confirme que colou em `.env`/Doppler", nunca o valor em texto.
 - **Guard de sessão concorrente do overnight/develop (#6509) se aplica.**
-  Esta skill não abre worktree nem faz `git checkout`/commit — é
-  leitura+comentário via `gh`, então normalmente não colide. Se em algum
-  momento precisar tocar o checkout principal (não deveria), respeitar o
-  mesmo guard.
+  Esta skill não abre worktree nem faz commit, mas o Passo 3b roda comandos:
+  o que mexe no checkout ou no `node_modules` exige checar antes se há sessão
+  ativa. No checkout compartilhado, usar `npm install --no-save`, nunca `npm ci`
+  (apaga o `node_modules` de todas as sessões).
