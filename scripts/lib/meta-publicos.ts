@@ -30,7 +30,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { writeFileAtomic } from "./atomic-write.ts";
-import { META_AUDIENCES_GRAPH_VERSION, metaGraphBase, safeNextPageUrl } from "./shared/meta-graph.ts";
+import { META_ADS_GRAPH_VERSION, metaGraphBase, safeNextPageUrl } from "./shared/meta-graph.ts";
 import { conflictCopiesOf } from "./sync-conflict-copy.ts";
 
 export const META_REMOVE_BATCH = 10_000;
@@ -168,7 +168,7 @@ export async function resolveListAudiences(opts: {
   const ids = new Set(opts.configIds);
   const ignored = new Set(opts.ignoredIds ?? []);
   const pending: ListAudiences["pending"] = [];
-  const base = metaGraphBase(META_AUDIENCES_GRAPH_VERSION);
+  const base = metaGraphBase(META_ADS_GRAPH_VERSION);
   let url: string | null = `${base}/act_${opts.accountId}/customaudiences?${new URLSearchParams({ fields: "id,subtype", limit: "100" })}`;
   try {
     while (url) {
@@ -203,7 +203,7 @@ export async function removeFromAudience(
   token: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ unconfirmed: number }> {
-  const url = `${metaGraphBase(META_AUDIENCES_GRAPH_VERSION)}/${encodeURIComponent(audienceId)}/users`;
+  const url = `${metaGraphBase(META_ADS_GRAPH_VERSION)}/${encodeURIComponent(audienceId)}/users`;
   let unconfirmed = 0;
   for (let i = 0; i < hashes.length; i += META_REMOVE_BATCH) {
     const batch = hashes.slice(i, i + META_REMOVE_BATCH);

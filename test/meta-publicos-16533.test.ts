@@ -23,6 +23,7 @@ import { ensureSubscriber, openDiariaSubscribersDb, upsertSubscription } from ".
 import { runMetaPublicos, type RemoteCtx } from "../scripts/lib/lgpd-remote.ts";
 import { metaEmailHash, readMetaPublicosConfig, resolveListAudiences } from "../scripts/lib/meta-publicos.ts";
 import { SCHEDULED_TASKS } from "../scripts/lib/scheduled-tasks.ts";
+import { META_ADS_GRAPH_VERSION } from "../scripts/lib/shared/meta-graph.ts";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const SAIU = "saiu@example.com";
@@ -56,14 +57,14 @@ function fakeFetch(sim: Sim): typeof fetch {
     const method = init.method ?? "GET";
     sim.methods.push(method);
     (sim.urls ??= []).push(url.toString());
-    assert.match(url.pathname, /^\/v25\.0\//, "versão vigente da Marketing API");
+    assert.ok(url.pathname.startsWith(`/${META_ADS_GRAPH_VERSION}/`), "versão compartilhada da Marketing API");
     assert.equal(url.host, "graph.facebook.com");
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
     if (method === "GET") {
       assert.match(url.pathname, /\/act_\d+\/customaudiences$/);
       if (sim.listError) return json({ error: { code: 1, message: "fora do ar" } }, 500);
       if (url.searchParams.get("after")) return json({ data: sim.page2, paging: {} });
-      const next = sim.nextUrl ?? (sim.page2 ? `https://graph.facebook.com/v25.0/act_1/customaudiences?after=c1&access_token=tok-fake` : undefined);
+      const next = sim.nextUrl ?? (sim.page2 ? `https://graph.facebook.com/${META_ADS_GRAPH_VERSION}/act_1/customaudiences?after=c1&access_token=tok-fake` : undefined);
       return json({ data: sim.audiences, paging: next ? { next } : {} });
     }
     assert.equal(method, "DELETE");
