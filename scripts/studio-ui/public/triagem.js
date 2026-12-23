@@ -118,11 +118,11 @@ function escapeHtml(s) {
 
 function priorityBadge(priority) {
   if (!priority) return '<span class="priority-badge priority-none">—</span>';
-  return `<span class="priority-badge priority-${priority.toLowerCase()}">${priority}</span>`;
+  return `<span class="priority-badge priority-${escapeHtml(priority.toLowerCase())}">${escapeHtml(priority)}</span>`;
 }
 
 function trackBadge(track) {
-  return `<span class="track-badge track-${track}">${track}</span>`;
+  return `<span class="track-badge track-${escapeHtml(track)}">${escapeHtml(track)}</span>`;
 }
 
 // #3715/#5462 — vocabulário de Classificação (execTrack): rótulo + explicação
@@ -174,7 +174,7 @@ export function dispatchBadge(track, matched, execTrackUiOverride) {
     ? `${title} Nenhum sinal positivo (label/marcador) classificou esta issue — default por omissão, ninguém verificou.`
     : title;
   const cls = isDefault ? `dispatch-badge dispatch-${track} dispatch-default` : `dispatch-badge dispatch-${track}`;
-  return `<span class="${cls}" title="${escapeHtml(fullTitle)}">${label}</span>`;
+  return `<span class="${escapeHtml(cls)}" title="${escapeHtml(fullTitle)}">${escapeHtml(label)}</span>`;
 }
 
 // #6436 — issue reivindicada por uma sessão coordenadora ATIVA (`data/sessions/`,
@@ -345,7 +345,7 @@ function ciBadge(ciState) {
     pending: "pendente",
     none: "sem checks",
   }[ciState] ?? ciState;
-  return `<span class="ci-badge ci-${ciState}">${labelPt}</span>`;
+  return `<span class="ci-badge ci-${escapeHtml(ciState)}">${escapeHtml(labelPt)}</span>`;
 }
 
 function ageDays(iso, nowMs = Date.now()) {
@@ -377,7 +377,7 @@ function renderLabelFilters() {
     const id = `label-filter-${label}`;
     const wrap = document.createElement("label");
     wrap.className = "label-filter-item";
-    wrap.innerHTML = `<input type="checkbox" id="${id}" value="${escapeHtml(label)}" /> ${escapeHtml(label)}`;
+    wrap.innerHTML = `<input type="checkbox" id="${escapeHtml(id)}" value="${escapeHtml(label)}" /> ${escapeHtml(label)}`;
     const input = wrap.querySelector("input");
     input.checked = filters.labels.has(label);
     input.addEventListener("change", () => {

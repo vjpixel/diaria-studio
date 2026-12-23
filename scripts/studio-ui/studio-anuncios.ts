@@ -483,7 +483,7 @@ export function renderAnunciosHtml(v: AnunciosView): string {
 </head>
 <body>
   <header class="statusbar">
-    <nav id="app-nav" class="app-nav" aria-label="Navegação do Studio"></nav>
+    <nav id="app-nav" class="app-nav" aria-label="Navegação do Studio" data-studio-page="anuncios"></nav>
     <div class="statusbar-item">
       <span class="label">Anúncios</span>
       <span class="value">produtos</span>
@@ -496,7 +496,6 @@ export function renderAnunciosHtml(v: AnunciosView): string {
     </section>
     ${blocos.join("\n    ")}
   </main>
-  <script>window.STUDIO_PAGE = "anuncios";</script>
   <script src="/nav.js" type="module"></script>
 </body>
 </html>`;

@@ -9,6 +9,7 @@
 // próprios que reusam `renderState`/`fetchEditionDetail` em vez de duplicar
 // o parsing de SSE.
 
+import { buildLogRow } from "./log-row.js";
 import { createLogDeduper } from "./log-dedup.js";
 
 const STAGE_ORDER = [1, 2, 3, 4, 5, 6];
@@ -102,7 +103,14 @@ function renderEditionsTable(state) {
     const gates = e.gatesPending.length ? e.gatesPending.join(", ") : "—";
     // #3558: linka pro cockpit da edição (/edicao/:aammdd) — a página de
     // status geral continua sendo a visão de lista, o cockpit é o detalhe.
-    tr.innerHTML = `<td><a href="/edicao/${e.edition}">${e.edition}</a></td><td>${e.stageLabel}</td><td>${gates}</td><td>${e.editionDir}</td>`;
+    const link = document.createElement("a");
+    link.href = `/edicao/${encodeURIComponent(e.edition)}`;
+    link.textContent = e.edition;
+    for (const value of [link, e.stageLabel, gates, e.editionDir]) {
+      const td = document.createElement("td");
+      td.append(value ?? "");
+      tr.appendChild(td);
+    }
     el.editionsBody.appendChild(tr);
   }
 }
@@ -138,11 +146,7 @@ function appendLogRow(event) {
   // #3891: dedup ANTES de tocar o DOM — cobre tanto o `log-init` (rajada no
   // reconnect) quanto o `log` incremental (mesmo caminho de código).
   if (!logDeduper.isNew(event)) return;
-  const row = document.createElement("div");
-  const level = (event && event.level) || "info";
-  row.className = `log-row ${level}`;
-  const ts = event && event.timestamp ? new Date(event.timestamp).toLocaleTimeString("pt-BR") : "";
-  row.innerHTML = `<span class="lvl">${level}</span><span class="msg">[${ts}] ${event && event.agent ? event.agent + ": " : ""}${event ? event.message : ""}</span>`;
+  const row = buildLogRow(document, event);
   // #3874: insere no TOPO do DOM (não appendChild) — mais recente primeiro
   // tanto visualmente quanto na ordem de leitura (teclado/leitor de tela),
   // agora que `.log-list` não usa mais `flex-direction: column-reverse`
