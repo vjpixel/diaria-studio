@@ -121,7 +121,8 @@ nova: `wrangler secret put INDEXNOW_KEY` no Worker `arquivo` + `gh secret
 set INDEXNOW_KEY` no repo, mesma string nos dois. Revalidado ao vivo: `GET
 https://arquivo.diar.ia.br/{chave}.txt` → 200, corpo = a chave. O ping
 automático de deploy passa a funcionar a partir do próximo push que tocar
-um `.generated.ts` — o POST em si não foi disparado manualmente (guard do
+um `.generated.ts` (para regravar o secret do Actions: `gh secret set
+INDEXNOW_KEY`, ou com `--env production`, depois da migração do #16375) — o POST em si não foi disparado manualmente (guard do
 docstring de `ping-indexnow.ts`, só o workflow chama o endpoint real).
 
 **Item 3 (Bing Webmaster Tools) — fechado ao vivo (11/ago/2026):** o import do

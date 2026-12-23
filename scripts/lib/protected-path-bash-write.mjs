@@ -90,6 +90,12 @@
 // e `case ... in
 // a)` dentro de substituição entre aspas duplas (o `)` do padrão fecha a
 // substituição antes da hora; #12894).
+//
+// #16203: especificador literal de `import` não conta como citação (limite: um
+// módulo importado que exporte caminho protegido usado como alvo passa), e
+// `$S` com literal atribuído no início do comando é reconhecido como script do
+// projeto. Também é limite aceito o runner no scratchpad que grava por processo
+// filho (`spawnSync(process.execPath, [...])`): o guard não segue o filho.
 
 /**
  * Entradas protegidas logo abaixo de um segmento `.claude/`. É a lista única
@@ -1146,10 +1152,28 @@ const OBFUSCATED_CODE_RES = [
   /\brequire\s*\(\s*[^'"`\s)][^)]*\)|\brequire\s*\(\s*['"`][^'"`)]*['"`]\s*\+/,
 ];
 
+/**
+ * Especificador LITERAL e relativo de módulo num `import`/`export ... from`
+ * (estático, ou `import("...")` sem concatenação). Ele só carrega o módulo, não
+ * serve de alvo de escrita, então não conta como citação de caminho protegido
+ * (#16203: teste novo que importa um hook e grava fixture em `/tmp`).
+ * `require(...)`, `import.meta.resolve(...)` e `obj.import(...)` devolvem ou
+ * recebem caminho e seguem contando.
+ */
+const MODULE_SPEC = String.raw`(["'])\.\.?\/[^"'\n]*\.(?:mjs|cjs|js|ts|mts|cts)\1`;
+const MODULE_IMPORT_RES = [
+  new RegExp(String.raw`^[ \t]*(?:import|export)\b[^;'"()=]*?\bfrom[ \t]*${MODULE_SPEC}`, "gm"),
+  new RegExp(String.raw`^[ \t]*import[ \t]*${MODULE_SPEC}`, "gm"),
+  new RegExp(String.raw`(?<![\w$#]|\.\s*)import[ \t]*\(\s*${MODULE_SPEC}\s*\)`, "g"),
+];
+
+const withoutModuleImports = (code) => MODULE_IMPORT_RES.reduce((c, re) => c.replace(re, "import()"), code);
+
 /** Código que cita caminho protegido e usa alguma API de escrita. */
 export function codeWritesProtectedPath(code, cwd = "") {
   if (typeof code !== "string" || code === "") return false;
-  const cites = PROTECTED_IN_TEXT_RES.some((re) => re.test(code)) || (cwd !== "" && isProtectedPath(".", cwd));
+  const cited = withoutModuleImports(code);
+  const cites = PROTECTED_IN_TEXT_RES.some((re) => re.test(cited)) || (cwd !== "" && isProtectedPath(".", cwd));
   if (!cites) return false;
   return WRITE_API_RES.some((re) => re.test(code));
 }
@@ -1264,6 +1288,43 @@ export function findProtectedPathWrite(command, opts = {}, depth = 0) {
   return null;
 }
 
+/** Trecho inicial do comando: `cd <literal>` ou `NOME=<literal>`, seguido de `;`, `&&` ou quebra de linha. */
+const LEADING_SEGMENT_RE = /^\s*(?:cd[ \t]+(?:"[^"$`\\\n]*"|'[^'\n]*'|[^\s;&|<>()$`'"\\]+)|([A-Za-z_]\w*)=(["']?)([A-Za-z0-9_./:@+,-]+)\2)[ \t]*(?:&&|;|\r?\n)/;
+
+/** Variáveis que o próprio bash reescreve: a atribuição no início não garante o valor. */
+const SHELL_REWRITTEN_VAR_RE =
+  /^(?:_|REPLY|RANDOM|SRANDOM|SECONDS|LINENO|PWD|OLDPWD|OPTARG|OPTIND|PPID|UID|EUID|GROUPS|SHLVL|HISTCMD|MAPFILE|PIPESTATUS|FUNCNAME|DIRSTACK|COLUMNS|LINES|HOSTNAME|HOSTTYPE|MACHTYPE|OSTYPE|SHELLOPTS|COPROC|(?:BASH|COMP|EPOCH|HIST|READLINE)\w*)$/;
+
+/**
+ * `.` (source) como palavra solta em qualquer posição (`then . x`, `! . x`,
+ * `command . x`, `\. x`). Casa de mais (`git add . `), o que só bloqueia.
+ */
+const DOT_SOURCE_RE = /(?:^|[\s;&|(){}!`<>])[\\'"]*\.['"]*(?=[ \t<])/;
+
+/**
+ * `$S` / `${S}` quando `S` recebeu um literal no INÍCIO do próprio comando
+ * (`S=scripts/x.ts; npx tsx $S`, #16203); `null` em qualquer dúvida. Vale só
+ * uma atribuição: outra menção ao nome sem `$` (`S=...` de novo, `read S`,
+ * `S+=`, `for S in`), `eval`/`source`/`.`, `$S` escapado ou entre aspas simples
+ * desfazem; variável que o bash reescreve (`_`, `REPLY`...) nunca vale.
+ */
+function literalVarValue(token, command) {
+  const m = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})$/.exec(token);
+  if (!m) return null;
+  const name = m[1] ?? m[2];
+  let rest = command;
+  let value = null;
+  for (let seg = LEADING_SEGMENT_RE.exec(rest); seg; seg = LEADING_SEGMENT_RE.exec(rest)) {
+    if (seg[1] === name) value = seg[3];
+    rest = rest.slice(seg[0].length);
+  }
+  if (value === null || SHELL_REWRITTEN_VAR_RE.test(name)) return null;
+  if (/\b(?:eval|source)\b/.test(command) || DOT_SOURCE_RE.test(command)) return null;
+  if (command.includes(`'$${name}`) || command.includes(`'\${${name}`) || command.includes(`\\$${name}`) || command.includes(`\\\${${name}`)) return null;
+  const bare = command.match(new RegExp(`(?<![\\w$]|\\$\\{)${name}(?!\\w)`, "g")) ?? [];
+  return bare.length === 1 ? value : null;
+}
+
 /**
  * Analisa um comando simples. Devolve `{ finding }` quando acha escrita em
  * caminho protegido, `{ cwd }` quando o comando muda o diretório (`cd`), ou
@@ -1357,7 +1418,9 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
     // código não o cita. Bloqueia quando o código usa API de escrita (ou não
     // pôde ser lido); script que só lê o argumento passa. Script versionado
     // do repo segue opaco (passa por review), como o código dele.
-    if (scriptFile && scriptFile !== "-" && !insideProject(scriptFile, cwd, projectDirs, opts)) {
+    // #16203: a variável resolvida só serve para RECONHECER script versionado
+    // do projeto; fora disso o gate segue sobre o token original e bloqueia.
+    if (scriptFile && scriptFile !== "-" && !insideProject(literalVarValue(scriptFile, command) ?? scriptFile, cwd, projectDirs, opts)) {
       const after = args.slice(args.indexOf(scriptFile) + 1);
       const protArg = after.find((a) => isProtectedPath(a, cwd) || (a.includes("=") && isProtectedPath(a.slice(a.indexOf("=") + 1), cwd)));
       if (protArg) {
