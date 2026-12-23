@@ -33,6 +33,7 @@ import {
   isAutomatedAddress,
   isEditorAddress,
   OUTLOOK_HEADER_SOURCE,
+  stripQuotedAndSignature,
   stripSignature,
 } from "./filter-subscriber-replies.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
@@ -82,7 +83,7 @@ export interface SkippedThread {
  */
 const QUOTE_MARKERS: RegExp[] = [
   // "Em …, … <x@y> escreveu:" / "On … wrote:", quebrada em até 3 linhas.
-  /^[ \t]*(?:em|no dia|on)[ \t][^\n]*\d[^\n]*(?:\n(?=[ \t]*\S)[^\n]*){0,3}?\b(?:escreveu|wrote)[ \t]*:[ \t]*$/gim,
+  /^[ \t]*(?:em|no dia|on)[ \t][^\n]*\d[^\n]*(?:\n(?=[ \t]*\S)[^\n]*){0,3}?\b(?:escreveu|wrote)[^\S\n]*:[^\S\n]*$/gim,
   /^[ \t]*-{2,}[ \t]*(?:original message|mensagem original)[ \t]*-{2,}/gim,
   // Bloco do Outlook (PT/EN, com ou sem `*`).
   new RegExp(OUTLOOK_HEADER_SOURCE, "gim"),
@@ -105,26 +106,39 @@ export interface SplitReply {
   textAfterQuote: boolean;
 }
 
-export function splitReply(raw: string): SplitReply {
+export function splitReply(raw: string, opts: { fromHtml?: boolean } = {}): SplitReply {
   const text = raw.replace(/\r\n?/g, "\n");
   let end = Infinity;
   let start = Infinity;
+  let attribution = false;
   for (const [i, re] of QUOTE_MARKERS.entries()) {
     // Só o 1º marcador (atribuição) pede evidência extra.
     const m = [...text.matchAll(re)].find((x) => i > 0 || ATTRIBUTION_EVIDENCE.test(x[0]));
     if (m && m.index < start) {
       start = m.index;
       end = m.index + m[0].length;
+      attribution = i === 0;
     }
   }
   if (end === Infinity) return { body: text.trim(), own: text.trim(), marker: "", textAfterQuote: false };
   const before = text.slice(0, start).trim();
   const marker = text.slice(start, end).trim();
-  // Só com citação prefixada por `>` dá para separar o que o leitor escreveu depois.
+  // Só dá para separar o texto do leitor quando a citação da atribuição, em
+  // text/plain, começa em `>`. Outlook, "Mensagem original" e HTML: corte simples.
   const tail = text.slice(end).split("\n").slice(1);
-  const extra = tail.some((l) => /^\s*>/.test(l)) ? tail.filter((l) => l.trim() && !/^\s*>/.test(l)) : [];
+  const plainAttribution = attribution && !opts.fromHtml;
+  const quoted = (l: string): boolean => /^\s*>/.test(l);
+  const prefixed = plainAttribution && quoted(tail.find((l) => l.trim()) ?? "");
+  const extra = prefixed ? tail.filter((l) => l.trim() && !quoted(l)) : [];
   if (extra.length === 0) {
-    return { body: text.slice(0, end).trim(), own: before, marker, textAfterQuote: !stripSignature(before) };
+    // Na dúvida (há `>` adiante, mas a citação não começa nele), o gate confere.
+    const doubt = plainAttribution && !prefixed && tail.some(quoted);
+    return {
+      body: text.slice(0, end).trim(),
+      own: before,
+      marker,
+      textAfterQuote: doubt || !stripQuotedAndSignature(before),
+    };
   }
   // Antes da atribuição, para o filtro (que corta nela e na assinatura) não perder.
   const own = [stripSignature(before), TEXT_AFTER_QUOTE_LABEL, ...extra].filter(Boolean).join("\n");
@@ -160,17 +174,18 @@ function textParts(part: GmailMessagePart, mime: string): { texts: string[]; mis
 }
 
 /** text/plain; só com espaços (ou ausente), o HTML sem tags. */
-function messageText(msg: RestMessage): { raw: string; truncated: boolean } {
-  if (!msg.payload) return { raw: "", truncated: true };
+function messageText(msg: RestMessage): { raw: string; truncated: boolean; fromHtml: boolean } {
+  if (!msg.payload) return { raw: "", truncated: true, fromHtml: false };
   const plain = textParts(msg.payload, "text/plain");
   let raw = plain.texts.join("\n");
   let missing = plain.missing;
-  if (!raw.trim()) {
+  const fromHtml = !raw.trim();
+  if (fromHtml) {
     const html = textParts(msg.payload, "text/html");
     raw = html.texts.map((t) => stripHtml(t)).join("\n");
     missing ||= html.missing;
   }
-  return { raw, truncated: missing || !raw.trim() };
+  return { raw, truncated: missing || !raw.trim(), fromHtml };
 }
 
 function isoDate(msg: RestMessage): string {
@@ -225,13 +240,16 @@ export function toCapturedThread(
   const fresh = readers.filter((m) => usable.indexOf(m) > lastEditor && senderOf(m) === senderOf(msg));
   const group = fresh.length ? fresh : [msg];
   const texts = group.map(messageText);
-  const parts = texts.map((t) => splitReply(t.raw));
+  const parts = texts.map((t) => splitReply(t.raw, { fromHtml: t.fromHtml }));
   const last = parts[parts.length - 1];
-  // Juntas, só a atribuição da última fica: o filtro corta na primeira que achar.
+  // Juntas, cada anterior passa pelo mesmo corte do filtro (senão ele cortaria
+  // as seguintes) e só a atribuição da última fica.
   const body =
     parts.length === 1
       ? last.body
-      : [...parts.slice(0, -1).map((p) => stripSignature(p.own)), last.own, last.marker].filter(Boolean).join("\n\n");
+      : [...parts.slice(0, -1).map((p) => stripQuotedAndSignature(p.own)), last.own, last.marker]
+          .filter(Boolean)
+          .join("\n\n");
   return {
     thread_id: thread.id,
     message_id: msg.id,

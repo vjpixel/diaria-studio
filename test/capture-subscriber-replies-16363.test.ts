@@ -22,6 +22,7 @@ import {
   type GmailRequest,
 } from "../scripts/capture-subscriber-replies.ts";
 import { filterSubscriberReplies, stripQuotedAndSignature } from "../scripts/filter-subscriber-replies.ts";
+import { CLARICE_NEWS_SUBJECT } from "../scripts/lib/clarice-replies-classify.ts";
 import { resolveUiTestSentAt } from "../scripts/publish-newsletter-kit.ts";
 import { lintCapturedReplies } from "../scripts/lib/captured-replies-lint.ts";
 
@@ -227,9 +228,9 @@ describe("achados dos reviews da PR #16424", () => {
   it("cabeçalhos do Outlook em português, com ou sem asterisco", () => {
     for (const block of [
       "De: diar.ia.br\nEnviada em: terça\nPara: x",
-      "De: diar.ia.br\nData: terça\nPara: x\nAssunto: y",
-      "*De:* diar.ia.br\n*Data:* terça\n*Assunto:* y",
-      "De: diar.ia.br\nPara: x\nAssunto: y\nData: terça",
+      "De: diar.ia.br <oi@news.diar.ia.br>\nData: terça\nPara: x\nAssunto: y",
+      "*De:* diar.ia.br\n*Data:* 22/12/2026\n*Assunto:* y",
+      "De: diar.ia.br\nPara: x\nAssunto: y\nData: 22 de dezembro",
     ]) {
       const body = `Obrigado!\n\n${block}\n\nedição inteira`;
       assert.doesNotMatch(cutAtQuote(body), /edição inteira/, block);
@@ -238,6 +239,9 @@ describe("achados dos reviews da PR #16424", () => {
     const prose = "De: manhã cedo\nData: não sei\nabraço";
     assert.equal(cutAtQuote(prose), prose);
     assert.equal(stripQuotedAndSignature(prose), prose);
+    const list = "De: casa\nPara: trabalho\nData: hoje\nabraço";
+    assert.equal(cutAtQuote(list), list);
+    assert.equal(stripQuotedAndSignature(list), list);
   });
 
   it("'escreveu:' no meio da linha não é atribuição", () => {
@@ -284,5 +288,80 @@ describe("achados dos reviews da PR #16424", () => {
   it("erro do --mark-ui-test-sent cita date-calc.ts, não node -e", () => {
     const r = resolveUiTestSentAt(undefined, Date.now());
     assert.ok(!r.ok && r.reason.includes("date-calc.ts --now") && !r.reason.includes("node -e"));
+  });
+});
+
+const QUOTED = "LINHA CITADA DA EDIÇÃO";
+const HEAD_PT = "De: diar.ia.br <oi@news.diar.ia.br>\nEnviado: quarta, 23 de dezembro de 2026\nPara: leitora\nAssunto: edição";
+const HEAD_EN = "From: diar.ia.br <oi@news.diar.ia.br>\nSent: Wednesday, December 23, 2026\nTo: reader\nSubject: issue";
+const asPlain = (text: string) => ({ mimeType: "text/plain", body: text });
+const asHtml = (text: string) => ({ mimeType: "text/html", body: text });
+const CLIENTS: Record<string, (text: string) => { mimeType: string; body: string }> = {
+  gmail: (t) => asPlain(`${t}\n\n${ATTR}\n> ${QUOTED}\n> ${QUOTED}`),
+  "gmail sem hora nem endereço": (t) => asPlain(`${t}\n\nEm 23/12/2026, fulano escreveu:\n> ${QUOTED}`),
+  "gmail com U+00A0": (t) => asPlain(`${t}\n\nEm 23/12/2026, <x@y.com> escreveu:\u00a0\n> ${QUOTED}`),
+  "gmail quebrado": (t) => asPlain(`${t}\n\nEm qua., 23 de dez. de 2026 às 06:00, diar <oi@news.diar.ia.br>\nescreveu:\n> ${QUOTED}`),
+  "outlook pt": (t) => asPlain(`${t}\n\n________________________________\n${HEAD_PT}\n\n${QUOTED}`),
+  "outlook en": (t) => asPlain(`${t}\n\n________________________________\n${HEAD_EN}\n\n${QUOTED}`),
+  "html só": (t) =>
+    asHtml(`<div>${t}</div><br><div>Em qua., 23 de dez. de 2026 às 06:00, diar &lt;oi@news.diar.ia.br&gt; escreveu:<br></div><blockquote><p>${QUOTED}</p></blockquote>`),
+};
+
+function mail(id: string, h: number, part: { mimeType: string; body: string }, subject = "Re: edição") {
+  const m = message(id, at(h), ["INBOX"], part.body);
+  m.payload.mimeType = part.mimeType;
+  m.payload.headers = [
+    { name: "From", value: "Leitora <leitora@example.com>" },
+    { name: "To", value: subject.includes(CLARICE_NEWS_SUBJECT) ? "pixel@diar.ia.br" : "oi@news.diar.ia.br" },
+    { name: "Subject", value: subject },
+  ];
+  return m;
+}
+
+/** Captura, filtro e (na Clarice) classificador. */
+function pipeline(parts: Array<{ mimeType: string; body: string }>, subject?: string) {
+  const captured = capture(...parts.map((p, i) => mail(`m${i}`, 9 + i, p, subject)));
+  return { captured, result: filterSubscriberReplies([{ ...captured }]) };
+}
+
+describe("ponta a ponta por cliente de e-mail", () => {
+  const FIRST = "Gostei muito da edição";
+  const SECOND = "Quero cancelar minha inscrição";
+  const clarice = `Re: ${CLARICE_NEWS_SUBJECT}`;
+
+  for (const [a, first] of Object.entries(CLIENTS)) {
+    it(`${a}: uma mensagem`, () => {
+      const body = pipeline([first(FIRST)]).result.replies[0].body!;
+      assert.match(body, new RegExp(FIRST));
+      assert.doesNotMatch(body, new RegExp(QUOTED));
+      assert.equal(pipeline([first(SECOND)], clarice).result.clariceReplies[0].kind, "saida");
+    });
+    for (const [b, second] of Object.entries(CLIENTS)) {
+      it(`${a} + ${b}: duas mensagens`, () => {
+        const body = pipeline([first(FIRST), second(SECOND)]).result.replies[0].body!;
+        assert.match(body, new RegExp(`${FIRST}[\\s\\S]*${SECOND}`));
+        assert.doesNotMatch(body, new RegExp(QUOTED));
+        assert.equal(pipeline([first(FIRST), second(SECOND)], clarice).result.clariceReplies[0].kind, "saida");
+      });
+    }
+  }
+
+  it("linha com > dentro de citação Outlook, Mensagem original ou HTML não puxa a edição", () => {
+    for (const [part, kind] of [
+      [asPlain(`Quero\n\n${HEAD_PT}\n\n${QUOTED}\n> aninhada\n${QUOTED}`), "quero"],
+      [asPlain(`Quero\n\n-----Mensagem original-----\n> aninhada\n${QUOTED}`), "quero"],
+      [asHtml(`<div>Oi html</div><div>${ATTR.replace("<", "&lt;").replace(">", "&gt;")}</div><div>&gt; Leia mais</div><div>${QUOTED}</div>`), "ambiguo"],
+    ] as const) {
+      const { captured, result } = pipeline([part], clarice);
+      assert.doesNotMatch(captured.body, new RegExp(QUOTED));
+      assert.equal(captured.text_after_quote, undefined);
+      assert.equal(result.clariceReplies[0].kind, kind);
+    }
+  });
+
+  it("citação que não começa em > é cortada e marcada para o gate", () => {
+    const { captured } = pipeline([asPlain(`Oi\n\n${ATTR}\nsem prefixo\n> ${QUOTED}`)]);
+    assert.equal(captured.text_after_quote, true);
+    assert.doesNotMatch(captured.body, new RegExp(QUOTED));
   });
 });

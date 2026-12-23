@@ -620,14 +620,16 @@ const outlookLabel = (names: string): string => `[ \\t]*\\*?[ \\t]*(?:${names})[
 
 /**
  * #8952/#16363: bloco de cabeçalhos do Outlook: `De:` seguido de `Enviado:`/
- * `Enviada em:`/`Sent:`, ou de `Data:` junto com `Para:`/`Assunto:` (um `Data:`
- * sozinho é texto comum do leitor). Fonte usada também por
+ * `Enviada em:`/`Sent:`, ou de `Data:` junto com `Para:`/`Assunto:` e com `@`
+ * no `De:` ou número no `Data:` (sem isso é texto comum do leitor). Fonte usada também por
  * `capture-subscriber-replies.ts`.
  */
 export const OUTLOOK_HEADER_SOURCE =
-  `^${outlookLabel("de|from")}.*\\n(?:` +
-  `(?:.*\\n){0,4}?${outlookLabel("enviad[ao](?:[ \\t]+em)?|sent")}` +
-  `|(?=(?:.*\\n){0,4}?${outlookLabel("para|assunto|to|subject")})(?:.*\\n){0,4}?${outlookLabel("data|date")})`;
+  `^${outlookLabel("de|from")}(?:` +
+  `.*\\n(?:.*\\n){0,4}?${outlookLabel("enviad[ao](?:[ \\t]+em)?|sent")}` +
+  `|(?=.*\\n(?:.*\\n){0,4}?${outlookLabel("para|assunto|to|subject")})(?:` +
+  `.*@.*\\n(?:.*\\n){0,4}?${outlookLabel("data|date")}` +
+  `|.*\\n(?:.*\\n){0,4}?${outlookLabel("data|date")}.*\\d))`;
 
 /**
  * #4095: linha de header que introduz o bloco citado ("Em {data}, {nome}
@@ -636,7 +638,9 @@ export const OUTLOOK_HEADER_SOURCE =
  * original da newsletter, tipicamente sem prefixo `>` quando o cliente cola a
  * citação como texto rico em vez de blockquote) — não só a linha em si.
  */
-const QUOTE_HEADER_RE = /^\s*(?:em|no dia|on)\s+.{0,160}?(?:escreveu|wrote)\s*:\s*$/im;
+const QUOTE_HEADER_RE =
+  // 2ª forma: atribuição quebrada depois do `<e-mail>`, com "escreveu:" sozinho embaixo.
+  /^\s*(?:em|no dia|on)\s+.{0,160}?(?:(?:escreveu|wrote)|<[^<>\n]+@[^<>\n]+>[^\S\n]*\n[^\S\n]*(?:escreveu|wrote))\s*:\s*$/im;
 
 /**
  * #4095: assinatura de app mobile ("Enviado do meu iPhone/Android", "Sent
