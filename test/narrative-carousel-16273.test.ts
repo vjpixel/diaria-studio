@@ -4,14 +4,15 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 
-import { collectSlides, parseScenes, renderTextBase, runPool, slideInputsHash, slideRecordPath, staleScenes } from "../scripts/carrossel-narrativo.ts";
+import { collectSlides, parseScenes, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, staleScenes } from "../scripts/carrossel-narrativo.ts";
+import { resolveVideoPython } from "../scripts/lib/diaria/video-montage-env.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { checkAspect, generateWithCodex } from "../scripts/codex-image.js";
 import {
@@ -24,7 +25,7 @@ import {
 } from "../scripts/lib/narrative-carousel.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const scene = { titulo: "T", texto: "X", cena: "a man opens a door" };
+const scene = { titulo: "T", texto: "X", elenco: "the YOUNG MAN", cena: "a man opens a door" };
 const spec = { source_url: "https://n.test/a", personagens: "young man, blue cap", cenas: Array(5).fill(scene) };
 const entryFor = (source_url: string, n = 6): NarrativeManifestEntry => ({
   source_url,
@@ -56,6 +57,13 @@ describe("#16273 spec", () => {
     const p = buildStoryboardPrompt(parseNarrativeSpec(spec), scene, true);
     for (const part of ["young man, blue cap", "a man opens a door", "attached image", "no swirling sky"]) assert.ok(p.includes(part), part);
     assert.ok(!buildStoryboardPrompt(parseNarrativeSpec(spec), scene, false).includes("attached image"));
+  });
+  it("cena sem elenco é recusada; o prompt limita o elenco e fecha a ação no painel 13", () => {
+    const { elenco: _, ...semElenco } = scene;
+    assert.throws(() => parseNarrativeSpec({ ...spec, cenas: [...Array(4).fill(scene), semElenco] }), /cenas\[5\]\.elenco/);
+    const p = buildStoryboardPrompt(parseNarrativeSpec(spec), scene, true);
+    assert.match(p, /ONLY the YOUNG MAN\. Nobody else from CHARACTERS/);
+    assert.match(p, /COMPLETE by panel 13/);
   });
 });
 
@@ -169,6 +177,29 @@ describe("#16273 produção", () => {
     assert.deepEqual(done.sort(), [1, 3, 4, 5]);
     assert.deepEqual(failures.map((f) => f.item), [2]);
   });
+  it("Codex sem imagem repete uma vez; outro erro sobe na hora", async () => {
+    let n = 0;
+    const falha = (msg: string, ate: number) => async () => {
+      if (++n <= ate) throw new Error(msg);
+    };
+    await retryNoImage(falha("NO_IMAGE_FILE: x", 1), () => {});
+    assert.equal(n, 2);
+    n = 0;
+    await assert.rejects(retryNoImage(falha("NO_IMAGE_FILE: x", 9), () => {}), /NO_IMAGE_FILE/);
+    assert.equal(n, 2);
+    n = 0;
+    await assert.rejects(retryNoImage(falha("QUOTA", 9), () => {}), /QUOTA/);
+    assert.equal(n, 1);
+  });
+
+  // Precisa do Python com OpenCV (o da montagem de vídeo); a CI não tem.
+  const py = resolveVideoPython({ flag: undefined, env: process.env.DIARIA_VIDEO_PYTHON, platform: process.platform, home: homedir(), exists: existsSync }).python;
+  const semCv = spawnSync(py, ["-c", "import cv2, numpy"]).status !== 0 && "sem Python com OpenCV";
+  it("pintura.py: linha mais baixa na folha não faz o cenário saltar; pintura certa casa, a de outra cena não", { skip: semCv }, () => {
+    const r = spawnSync(py, ["-B", join(ROOT, "test/fixtures/pintura-estabilizar-16273.py"), join(ROOT, "scripts/carrossel")], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  });
+
   it("texto que cabe vira fundo 1080x1350; o que não cabe pede reescrita", async () => {
     const m = await sharp(await renderTextBase({ titulo: "Um título curto", texto: "Uma frase & meia." }, 2)).metadata();
     assert.deepEqual([m.width, m.height], [1080, 1350]);
