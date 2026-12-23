@@ -64,7 +64,7 @@ import { readWebSession } from "./web-gate";
 // #6902: a lista de contas de teste do editor já existia hardcoded aqui (2
 // endereços) enquanto a canônica do projeto — `EDITOR_SEED_EMAILS` em
 // scripts/lib/editor-copy.ts — já tinha crescido pra 5. Resultado: o editor
-// testava o voto com `vjpixel@yahoo.com`/`vjpixel@hotmail.com`/`apixel@gmail.com`
+// testava o voto com `vjpixel@yahoo.com`/`vjpixel@hotmail.com`/a 2ª caixa Gmail
 // e recebia 410 "edição não aceita mais votos" mesmo com a conta ativa e merge
 // tag corretamente resolvida na Beehiiv. Derivar da fonte única elimina a
 // categoria inteira de "esqueceram de atualizar os dois lugares".

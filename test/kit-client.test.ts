@@ -548,9 +548,9 @@ describe("getKitAccount (#7362)", () => {
     const account = await withMockFetch(
       (async () =>
         jsonResponse(200, {
-          user: { id: 2963623, email: "vjpixel@gmail.com" },
+          user: { id: 1000001, email: "vjpixel@gmail.com" },
           account: {
-            id: 2873431,
+            id: 2000001,
             name: "diar.ia.br",
             plan_type: "creator",
             primary_email_address: "vjpixel@gmail.com",

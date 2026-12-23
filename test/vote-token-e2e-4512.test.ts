@@ -64,6 +64,8 @@ const API_KEY = "fake_brevo_key";
 const SECRET = "test_secret";
 const LIST_ID = 7;
 const KV_CFG: CloudflareKVConfig = { accountId: "acct", token: "kvtoken", kvNamespaceId: "ns_test" };
+/** Nenhuma revogação registrada (#16386). */
+const SEM_REVOGACAO = { list: async (): Promise<string[]> => [], get: async (): Promise<string | null> => null };
 
 const EIA_FIXTURE: EIA = {
   credit: "Foto: Author / CC BY-SA 4.0.",
@@ -157,6 +159,7 @@ describe("#4512 — combinação real inject-poll-token-brevo.ts + newsletter-re
       putKv: async (key, value) => {
         written.set(key, value);
       },
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.equal(putBodies.length, 1, "PUT deveria ter sido enviado com o atributo POLL_TOKEN");

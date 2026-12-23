@@ -139,6 +139,16 @@ function urlCompareKey(url: string): string {
 }
 
 /**
+ * #16431: URL como argumento literal no comando sugerido. Aspas simples valem
+ * igual em bash e PowerShell; o único caractere que as fecharia (`'`, e no
+ * PowerShell também as aspas curvas) vai percent-encoded, o que mantém a URL.
+ * @pure
+ */
+export function quoteUrlArg(url: string): string {
+  return `'${url.replace(/['\u2018\u2019\u201A\u201B]/g, (c) => (c === "'" ? "%27" : encodeURIComponent(c)))}'`;
+}
+
+/**
  * #14727: passos gate-blocking de diversidade de domínio (#5735) a anunciar
  * logo depois de promover/trocar um destaque (`swap-destaque.ts`,
  * `swap-destaque-link.ts`), em vez de o editor só descobrir no
@@ -203,7 +213,7 @@ export function domainDiversityStepsAfterDestaqueChange(input: DestaqueChangeDiv
     return (
       `${head} A troca do D${input.position} (${input.newUrl}) pôs a edição acima do limite. Fonte da mesma história ` +
       `em outro domínio: ${viable[0]} — npx tsx scripts/swap-destaque-link.ts --edition ${input.edition} ` +
-      `--destaque d${input.position} --url ${viable[0]}` +
+      `--destaque d${input.position} --url ${quoteUrlArg(viable[0])}` +
       (others.length > 0 ? ` (outras: ${others.join(", ")})` : "") +
       `. ${check}`
     );

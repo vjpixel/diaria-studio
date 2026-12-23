@@ -318,7 +318,7 @@ describe("isTestAccount", () => {
 // adicionado a EDITOR_SEED_EMAILS sem que ninguém se lembre de tocar
 // cohorts.ts. EDITOR_SEED_EMAILS reduzida de 5 pra 2 endereços em 16/09/2026
 // (decisão do editor, ver docstring de `editor-copy.ts`) — os 3 removidos
-// (vjpixel@yahoo.com, vjpixel@hotmail.com, apixel@gmail.com, os mesmos do
+// (vjpixel@yahoo.com, vjpixel@hotmail.com, a 2ª caixa Gmail, os mesmos do
 // incidente original #4045) não precisam mais de cobertura aqui.
 // ---------------------------------------------------------------------------
 

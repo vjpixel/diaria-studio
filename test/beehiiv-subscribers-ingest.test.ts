@@ -77,8 +77,8 @@ describe("deriveBeehiivEventTypes", () => {
 
 describe("extractBeehiivIdentity", () => {
   it("subscriber_id + email presentes → os dois", () => {
-    const id = extractBeehiivIdentity({ subscriber_id: "7bfa5666-abc", email: " Leitor@Example.com " });
-    assert.deepEqual(id, { externalId: "7bfa5666-abc", email: "leitor@example.com" });
+    const id = extractBeehiivIdentity({ subscriber_id: "00000000-abc", email: " Leitor@Example.com " });
+    assert.deepEqual(id, { externalId: "00000000-abc", email: "leitor@example.com" });
   });
 
   it("só email → externalId null", () => {

@@ -6,6 +6,9 @@
  * público. A saída mostra o endereço mascarado, para o log da CI não virar
  * mais uma cópia.
  *
+ * A mesma passada reprova IP público em `test/` e `scripts/`
+ * (`lib/public-ip-scan.ts`).
+ *
  * Uso: npx tsx scripts/check-no-real-emails.ts
  */
 import { execFileSync } from "node:child_process";
@@ -13,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isMainModule } from "./lib/cli-args.ts";
 import { isAllowedEmail } from "./lib/email-allowlist.mjs";
+import { findPublicIps, type IpFinding } from "./lib/public-ip-scan.ts";
 // @ts-expect-error hook .mjs sem declaração de tipos
 import { EMAIL_RE, STRUCTURAL_EMAIL_EXEMPTIONS, extractStructurallyExemptEmails } from "../.claude/hooks/block-pr-create-pii-runtime-artifacts.mjs";
 
@@ -59,7 +63,7 @@ export function decodeText(buf: Buffer): string {
   return nuls > text.length / 5 ? text.replaceAll("\0", "") : text;
 }
 
-export type Scan = { findings: Finding[]; read: number; nulFiles: string[] };
+export type Scan = { findings: Finding[]; ips: IpFinding[]; read: number; nulFiles: string[] };
 
 /** Varre `files` (default: tudo que o git versiona) a partir de `root`. */
 export function scanFiles(root: string, files?: string[]): Scan {
@@ -68,7 +72,7 @@ export function scanFiles(root: string, files?: string[]): Scan {
     execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
       .split("\0")
       .filter(Boolean);
-  const scan: Scan = { findings: [], read: 0, nulFiles: [] };
+  const scan: Scan = { findings: [], ips: [], read: 0, nulFiles: [] };
   for (const file of list) {
     if (BINARY_EXT.test(file)) continue;
     let buf: Buffer;
@@ -81,7 +85,9 @@ export function scanFiles(root: string, files?: string[]): Scan {
     }
     scan.read++;
     if (buf.includes(0)) scan.nulFiles.push(file);
-    scan.findings.push(...findDisallowedEmails(file, decodeText(buf)));
+    const text = decodeText(buf);
+    scan.findings.push(...findDisallowedEmails(file, text));
+    scan.ips.push(...findPublicIps(file, text));
   }
   return scan;
 }
@@ -92,7 +98,7 @@ export function scanTree(root: string, files?: string[]): Finding[] {
 
 /** Corpo do CLI: devolve o exit code. */
 export function runCheck(root: string, files?: string[], log: (message: string) => void = console.log): number {
-  const { findings, read, nulFiles } = scanFiles(root, files);
+  const { findings, ips, read, nulFiles } = scanFiles(root, files);
   log(`[#16383] ${read} arquivo(s) lido(s).`);
   if (nulFiles.length > 0) log(`[#16383] com byte NUL (lidos como texto): ${nulFiles.join(", ")}`);
   if (read === 0) {
@@ -101,12 +107,18 @@ export function runCheck(root: string, files?: string[], log: (message: string) 
   }
   if (findings.length === 0) {
     log("[#16383] nenhum endereço fora da allowlist.");
-    return 0;
+  } else {
+    log(`[#16383] ${findings.length} endereço(s) fora da allowlist (scripts/lib/email-allowlist.mjs):`);
+    for (const f of findings) log(`  ${f.file}:${f.line} ${maskEmail(f.email)}`);
+    log("Troque por um endereço de example.com; endereço de pessoa real nunca entra no repo.");
   }
-  log(`[#16383] ${findings.length} endereço(s) fora da allowlist (scripts/lib/email-allowlist.mjs):`);
-  for (const f of findings) log(`  ${f.file}:${f.line} ${maskEmail(f.email)}`);
-  log("Troque por um endereço de example.com; endereço de pessoa real nunca entra no repo.");
-  return 1;
+  if (ips.length > 0) {
+    // só arquivo e linha: o log da CI é público
+    log(`[#16383] ${ips.length} IP(s) público(s) em test/ ou scripts/:`);
+    for (const f of ips) log(`  ${f.file}:${f.line}`);
+    log("Use uma faixa de documentação (192.0.2.x, 198.51.100.x, 203.0.113.x, 2001:db8::).");
+  }
+  return findings.length === 0 && ips.length === 0 ? 0 : 1;
 }
 
 if (isMainModule(import.meta.url)) {

@@ -1157,8 +1157,8 @@ describe("renderHTML excludeEia + renderEiaStandalone (#1046)", () => {
         ...fixtureComEia.eia,
         leaderboardPeriod: "Maio",
         leaderboardPodium: [
-          { nickname: "Davyd Wilkerson", rank: 1 },
-          { nickname: "Luisao P", rank: 2 },
+          { nickname: "Sicrano Exemplo", rank: 1 },
+          { nickname: "Fulano P", rank: 2 },
         ],
       },
     };

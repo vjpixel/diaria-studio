@@ -24,6 +24,8 @@ const API_KEY = "fake_brevo_key";
 const SECRET = "test_secret";
 const LIST_ID = 7;
 const KV_CFG: CloudflareKVConfig = { accountId: "acct", token: "kvtoken", kvNamespaceId: "ns_test" };
+/** Nenhuma revogação registrada (#16386). */
+const SEM_REVOGACAO = { list: async (): Promise<string[]> => [], get: async (): Promise<string | null> => null };
 
 function jsonRes(status: number, body: unknown): Response {
   const text = JSON.stringify(body);
@@ -138,6 +140,7 @@ describe("inject-poll-token-brevo.ts run() — #4517", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     const expectedToken = await computePollToken(SECRET, email);
@@ -170,6 +173,7 @@ describe("inject-poll-token-brevo.ts run() — #4517", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.equal(result.patched, 0);
@@ -194,6 +198,7 @@ describe("inject-poll-token-brevo.ts run() — #4517", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.equal(result.patched, 1, "--force repatcha mesmo com valor já correto");
@@ -211,6 +216,7 @@ describe("inject-poll-token-brevo.ts run() — #4517", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.equal(result.skipped_no_email, 1);
@@ -230,6 +236,7 @@ describe("inject-poll-token-brevo.ts run() — #4517", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.equal(result.dry_run, true);
@@ -250,6 +257,7 @@ describe("inject-poll-token-brevo.ts run() — #4517", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     const createCall = calls.find(
@@ -269,6 +277,7 @@ describe("inject-poll-token-brevo.ts run() — #4517", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.ok(
@@ -293,6 +302,7 @@ describe("inject-poll-token-brevo.ts run() — #4517", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     assert.equal(result.total_contacts, 51);
@@ -321,6 +331,7 @@ describe("inject-poll-token-brevo.ts run() — #4517", () => {
           secret: SECRET,
           kvConfig: KV_CFG,
           putKv,
+          epocasKv: SEM_REVOGACAO,
         }),
       /retornou status 404/,
       "run() deveria lançar em vez de devolver total_contacts:0 silenciosamente",
@@ -339,6 +350,7 @@ describe("inject-poll-token-brevo.ts run() — #4517", () => {
       secret: SECRET,
       kvConfig: KV_CFG,
       putKv,
+      epocasKv: SEM_REVOGACAO,
     });
 
     const expectedToken = await computePollToken(SECRET, email);

@@ -89,7 +89,7 @@ export function isMvExemptCohort(cohort: string | null | undefined): boolean {
 // Enquanto as duas listas fossem independentes, todo seed novo adicionado a
 // `EDITOR_SEED_EMAILS` reabria esta issue: os 3 seeds que não coincidem com
 // os 2 literais já presentes aqui (`vjpixel@yahoo.com`, `vjpixel@hotmail.com`,
-// `apixel@gmail.com`) apareciam como a linha "sem cohort" da aba Cohorts —
+// a 2ª caixa Gmail) apareciam como a linha "sem cohort" da aba Cohorts —
 // mesmo bug que o #2880 já tinha resolvido uma vez pra `ti@clarice.ai`.
 // `editor-copy.ts` não importa nada (dependency-free), então este import
 // preserva a invariante Workers-safe que `cohorts.ts` já exige (ver

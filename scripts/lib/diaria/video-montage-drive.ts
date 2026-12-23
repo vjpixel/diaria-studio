@@ -535,6 +535,20 @@ export function readSidecar(localPath: string): CacheSidecar | null {
 }
 
 /**
+ * #16431: caminho local de um arquivo a partir do nome que veio do Drive. O
+ * Drive aceita qualquer texto como nome; só vale um nome de arquivo simples
+ * (acento e espaço incluídos), sem separador de pasta (`/`, nem `\`, que o
+ * Windows lê como separador), nem vazio, `.` ou `..`.
+ */
+export function driveLocalPath(dir: string, name: string): string {
+  const base = basename(name);
+  if (base !== name || name.includes("\\") || name.includes("\0") || !name.trim() || name === "." || name === "..") {
+    throw new Error(`nome de arquivo do Drive recusado: ${JSON.stringify(name)} (renomeie no Drive, sem "/" nem "\\")`);
+  }
+  return join(dir, base);
+}
+
+/**
  * Baixa `file` para `{cacheDir}/{nome}` se o cache não for a cópia dele
  * (`cacheState`, #11639). Confere o espaço livre antes (tamanho + 10%, sem
  * descontar o arquivo velho: o `.part` coexiste com ele até o rename, ver
@@ -548,7 +562,7 @@ export async function ensureCachedFile(
   log: (line: string) => void,
   opts: { freeBytes?: (dir: string) => number | null } = {},
 ): Promise<{ localPath: string; downloaded: boolean; bytes: number }> {
-  const localPath = join(cacheDir, file.name);
+  const localPath = driveLocalPath(cacheDir, file.name);
   const localSize = existsSync(localPath) ? statSync(localPath).size : null;
   const state = cacheState(localSize, readSidecar(localPath), file);
   if (state === "fresh") {

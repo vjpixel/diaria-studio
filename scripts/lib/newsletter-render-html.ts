@@ -1840,14 +1840,14 @@ const PODIUM_MEDALS: Record<number, string> = { 1: "🥇", 2: "🥈", 3: "🥉" 
  *
  * Formato (3 colocados, slug presente):
  *   🎉 Os campeões do É IA? em setembro:
- *   🥇 Davyd
- *   🥈 Luisao P
+ *   🥇 Sicrano
+ *   🥈 Fulano P
  *   🥉 Renata
  *   Veja o ranking completo   (→ /leaderboard/{YYYY-MM})
  *
  * Empates mantêm o rank do worker (dense rank) e repetem a medalha; rank fora
  * de 1-3 cai em ordinal ("4º"). Apelidos são escapados como HTML puro — nunca
- * passam por parse de markdown, então um e-mail mascarado `perli…@***` sai
+ * passam por parse de markdown, então um e-mail mascarado `fulan…@***` sai
  * literal (#9242).
  *
  * Vazio com slug (fetch falhou na janela): convite linkado pro ranking do mês.

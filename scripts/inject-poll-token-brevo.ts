@@ -53,7 +53,13 @@
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { computePollToken, pollTokenKvKey, type PollToken } from "./lib/shared/poll-token.ts";
-import { putTextToWorkerKV, type CloudflareKVConfig } from "./lib/cloudflare-kv-upload.ts";
+import {
+  getTextFromWorkerKV,
+  listWorkerKVKeys,
+  putTextToWorkerKV,
+  type CloudflareKVConfig,
+} from "./lib/cloudflare-kv-upload.ts";
+import { carregarEpocasDoEnvio, type CredenciaisKv } from "./lib/apoiador-credenciais.ts";
 import { brevoGet, brevoPost, brevoPut } from "./lib/brevo-client.ts";
 
 loadProjectEnv(); // #1219 — carrega .env antes de ler process.env.
@@ -214,9 +220,17 @@ export async function run(args: {
   /** Injetável — mesmo padrão de `inject-poll-token.ts` (mock em teste sem
    * precisar de um 2º MockAgent/host pro Cloudflare). */
   putKv?: typeof putTextToWorkerKV;
+  /** Leitura das épocas de revogação (#16386); default: o KV de `kvConfig`. */
+  epocasKv?: Pick<CredenciaisKv, "get" | "list">;
 }): Promise<RunResult> {
   const { dryRun, force, apiOpts, secret, kvConfig } = args;
   const putKv = args.putKv ?? putTextToWorkerKV;
+  const epocaDe = await carregarEpocasDoEnvio(
+    args.epocasKv ?? {
+      list: (prefix) => listWorkerKVKeys(prefix, kvConfig),
+      get: (key) => getTextFromWorkerKV(key, kvConfig),
+    },
+  );
 
   if (!dryRun) {
     await ensureContactAttribute(apiOpts.apiKey);
@@ -238,9 +252,16 @@ export async function run(args: {
         skippedNoEmail++;
         continue;
       }
-      const expectedToken = await computePollToken(secret, contact.email);
+      const current = contact.attributes?.[ATTR_NAME];
+      // #16386: sem saber a época, o que já está gravado fica (nem com --force):
+      // recalcular na época 0 reviveria um token revogado.
+      const epoca = await epocaDe(contact.email);
+      if (epoca === null && current) {
+        skippedAlready++;
+        continue;
+      }
+      const expectedToken = await computePollToken(secret, contact.email, epoca ?? 0);
       if (!force) {
-        const current = contact.attributes?.[ATTR_NAME];
         if (current === expectedToken) {
           skippedAlready++;
           continue;

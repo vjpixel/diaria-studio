@@ -207,8 +207,8 @@ const EXACT = {
     git notifications x
   `,
   "gmail.com": `
-    % a a.b a.b.c a.bc a.na+x ab ab.c abc advento adverso.silva advogado.fulano ago1 ago2 ago3 alguem
-    alice alto ana ana.lgpd ana.silva anasilva2 apixel assinante.dup assinantedup ativo1 ativo2 b
+    % a a.b a.b.c a.bc a.na+x ab ab.c abc adverso.silva advogado.fulano ago1 ago2 ago3 alguem
+    alice alto ana ana.lgpd ana.silva anasilva2 assinante.dup assinantedup ativo1 ativo2 b
     bia.forte biaforte bob bounced c carlos.lead carloslead cc.cc cccc comum comum1 comum2
     contato.fulano d d.e d.i.a.r.i.a.editor de decaido diaria.editor diaria.editor+news
     diaria.editor+x.y diariaeditor diariaeditor+news dobro dupla.a duplaa editor.teste editorteste elig
@@ -220,10 +220,10 @@ const EXACT = {
     leitorficticio lucas.pedido lucas.saiu lucaspedido lucassaiu m maria maria.paga maria.silva
     maria.souza mariapaga mariasouza mariasouza+news mariasouza+x menos10-novo menos20-novo mid n
     nao-confirmado naotem+test naoteste-real nbob new ninguem ninguem.aqui nome.sobrenome nomesobrenome
-    noreply novo.real nunca-confirma nvjpixel oab123 ok old organico outra+pessoa outra+vjpixel
-    outra.conta outrapessoa outro outro.real p paga.conta pagaconta pendente-404 pessoa pessoa.real
+    noreply novo.real nunca-confirma nvjpixel oab123 ok old organico outra+vjpixel
+    outra.conta outro outro.real p paga.conta pagaconta pendente-404 pessoa.real
     pixel qualquer radvogado ramp-antigo ramp-recente real sem-data sem.corpo sementrega seuemail
-    sintetica so-brevo supres.sor supressor test test-1787632203829 testadora teste teste-1 teste-abc
+    so-brevo supres.sor supressor test test-1787632203829 testadora teste teste-1 teste-abc
     teste-x teste123 unsub user+tag user.name username+promo vitor vj.pixel vjpixel vjpixel+...
     vjpixel+anything vjpixel+diaria vjpixel+eiateste260728 vjpixel+gtm-teste1 vjpixel+gtm-teste2
     vjpixel+gtm-x vjpixel+kittest vjpixel+newsletter vjpixel+preflightgoogle vjpixel+preflightmicrosoft
@@ -412,12 +412,12 @@ const EXACT = {
   "x.com": `
     1 2 3 4 7 a a+b a-antigo a-engajado-baixo a-janabr a-lead a.b a.b+c a1 a2 a3 a4
     aaa-cadastrou-primeiro aaa-mais-antigo ab abelha abre abridor abriu add admin-sync admin-sync-month
-    ainda.nao.sincronizado alguem alheio alice alo already already-sent alto alyne-like amigo amigo5 ana
+    ainda.nao.sincronizado alguem alheio alice alo already already-sent alto amigo amigo5 ana
     ana+news ana2 ancora ano antigo antigo-zero antigo11 ap ap2 apoiador apoiador10 assinante
     assinante-mv-unknown assinante-veterano assinante2 atacante ativa ativo attacker audiencia axb+c b
     b-mai b-ramp-recente b-tie b0 b1 b2 b3 b4 backfill bad bad-json bad400 bar base bea beehiiv bel bia
     blacklisted blacklisted-ja-enviado blacklisted-nunca-enviado bloqueada bob bom bot botao bounce
-    bounced brand-new brand-thread brevo brevo-only brien bruna bruno bug c c-jun c1 c2 caio carla carol
+    bounced brand-new brand-thread brevo brevo-only brien bruno bug c c-jun c1 c2 caio carla carol
     casa caudao-sem-created certo ciclo cid clamp clarice clean clicou clube cold colide com-data
     committed compartilhado comunidade concurrency confirmada confirmado confirmado-de-outro-jeito
     conselho contato conv convergido corrompido corrupt corrupt-all corrupt-choice corrupt-nick
@@ -425,7 +425,7 @@ const EXACT = {
     decay delivered-only dentro desconhecido dez diaria diaria-nosub disputa divergente do-corrupt-month
     do-corrupt-score do400-score do500-month do500-score doi dois dono dora double dry duas-listas duda
     dup dup-archive duplo e e2e-seq-4443 e2e-seq-admin-correct-4443 e2e-seq-clarice-4443
-    e2e-seq-concurrent-4443 ed editor eiameta ekaterini elig email empresa empty eng engajado
+    e2e-seq-concurrent-4443 ed editor eiameta elig email empresa empty eng engajado
     engajado-em-sent engajado-mas-unsub engajado-nv engajado-rejeitado equipe equipe1 equipe2 er err
     erro error-do estavel eva ex ex-recente exapoiador existe exit f falha falha-patch falha-put falhou
     fallback fantasma far fastpath feito fica fila-fria first flip foo fora forgot form form-sem-utm
@@ -433,12 +433,12 @@ const EXACT = {
     guard4169 h hi hugo-apoia hugo-kit i igual in inativo inbrevo inc inconclusivo inelegivel
     integration intruso iso-old iso-recent j ja ja-enviado ja-enviado-defasado ja-escolhido ja-feito
     ja-optin ja-recebeu ja-recebeu-lag ja-verificado ja1 ja2 jaenviado javeio joao jogador jose jul jun
-    k kelly kit kv l1 l2 l3 last late lead lead-antigo lead-nao-verificado lead-nomv lead-recente
+    k kit kv l1 l2 l3 last late lead lead-antigo lead-nao-verificado lead-nomv lead-recente
     lead-rejected lead-tier-desatualizado lead-unknown lead-unverified lead-verified leaderboard-label
     leaderboard-optin-clarice leaderboard-optin-diaria leaderboard-sub leaderboard-sub-e2e
     leadnaoverificado legacy legado legado-com-bug leitor leitor-a leitor-clarice leitor-diaria
     leitor-fora-da-base leitor1 leitor2 leitor3 leitora lembro leo leo-diaria leu lgpd13533 limpo livre
-    m m1 m10 m2 m20 mai malformado mantenedor manual manual1 manual2 marinobre mbm medio meio menos-novo
+    m m1 m10 m2 m20 mai malformado mantenedor manual manual1 manual2 mbm medio meio menos-novo
     meu mid migrou missing-choice mixed.case mover muito muito-novo multi n n0 na na-tag nabrevo nada
     name nan nana nao nao-abriu-em-queued nao-abriu-em-sent nao-cadastrado nao-existe nao-leitor-b
     nao-vinculado naoapoia naoapoiador naobeehiiv naocadastrado naodiz naoficou naokit naotemconta

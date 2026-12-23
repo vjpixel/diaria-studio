@@ -19,7 +19,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = resolve(HERE, "../scripts/migrate-engagement-click-lines.ts");
 
 const CANONICAL = {
-  subscriber_id: "7bfa5666-27a9-4b14-8d1d-2a461af241b6",
+  subscriber_id: "00000000-0000-4000-8000-000000000001",
   email: "pedro@x.com",
   status: "opened",
   timestamp: "2025-09-09T12:00:33Z",

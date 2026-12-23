@@ -47,6 +47,11 @@ import { join } from "node:path";
 import { MIN_NODE_MAJOR, MIN_NODE_MINOR } from "./check-node-version.ts";
 import { systemdUserUnitDir } from "./systemd-unit-exit-guard.ts";
 
+/** #16208/#16431: mesmo texto dos alarmes de unit (`systemd-failed-units-alarm`). */
+export const ASK_BEFORE_RESTART =
+  "Exceção: se a unit envia ou publica (ex.: `diaria-clarice-novos` dispara campanha), religar conta " +
+  "como envio: perguntar ao editor antes.";
+
 export type NodeFloorVerdict = "ok" | "below-floor" | "cannot-verify";
 
 export interface UnitNodeFloorResult {

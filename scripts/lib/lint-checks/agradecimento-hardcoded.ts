@@ -6,7 +6,7 @@
  * placeholder `{apoiadores}` assim que o nome do apoiador daquela edição
  * for consumido — o box de agradecimento é pensado pra aparecer numa ÚNICA
  * edição (a que efetivamente credita o apoiador novo), não persistir. Caso
- * real (#4359): o nome "Mônica Herculano" ficou hardcoded no arquivo por
+ * real (#4359): o nome "Antônia Exemplo" (fictício) ficou hardcoded no arquivo por
  * pelo menos 2 edições consecutivas (260729→260730→260731) sem o editor
  * perceber — cada edição subsequente repetiu o mesmo agradecimento como se
  * fosse novo, sem nenhum sinal de alerta.

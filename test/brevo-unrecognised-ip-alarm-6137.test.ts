@@ -32,7 +32,7 @@ import {
 } from "../scripts/lib/brevo-unrecognised-ip-alarm.ts";
 import { brevoPost, brevoGet, __waitForPendingUnrecognisedIpWork } from "../scripts/lib/brevo-client.ts";
 
-const IP = "2804:1b3:a941:cb3a:9a28:a6ff:fe0c:1af7";
+const IP = "2001:db8:aaaa:bbbb:cccc:dddd:eeee:1111";
 const UNRECOGNISED_IP_BODY = JSON.stringify({
   code: "unauthorized",
   message:
@@ -72,8 +72,8 @@ describe("parseUnrecognisedIpBody (#6137, pura)", () => {
   });
 
   it("IPv4 também é reconhecido", () => {
-    const body = "using an unrecognised IP address 177.139.69.116. If you performed...";
-    assert.equal(parseUnrecognisedIpBody(body), "177.139.69.116");
+    const body = "using an unrecognised IP address 203.0.113.116. If you performed...";
+    assert.equal(parseUnrecognisedIpBody(body), "203.0.113.116");
   });
 
   it("null pra 401 de outra causa (key inválida) — nunca vira este achado", () => {
@@ -110,7 +110,7 @@ describe("buildUnrecognisedIpFinding (#6137, pura)", () => {
       ip: IP,
       endpoint: "https://api.brevo.com/v3/emailCampaigns/178",
       timestamp: new Date("2026-08-25T13:15:00.000Z"),
-      hostIPv4: "177.139.69.116",
+      hostIPv4: "203.0.113.116",
       hostIPv6: IP,
     });
     assert.equal(finding.check, CHECK);
@@ -122,7 +122,7 @@ describe("buildUnrecognisedIpFinding (#6137, pura)", () => {
     assert.match(finding.body, new RegExp(`IP citado pela própria resposta: ${IP}`));
     assert.match(finding.body, /https:\/\/api\.brevo\.com\/v3\/emailCampaigns\/178/);
     assert.match(finding.body, /2026-08-25T13:15:00\.000Z/);
-    assert.match(finding.body, /IPv4\s+177\.139\.69\.116/);
+    assert.match(finding.body, /IPv4\s+203\.0\.113\.116/);
     assert.match(finding.body, new RegExp(`IPv6\\s+${IP.replace(/[.:]/g, "\\$&")}`));
     assert.ok(finding.body.includes(AUTHORISED_IPS_URL));
     assert.equal(finding.priority, "P1");
