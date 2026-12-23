@@ -212,6 +212,7 @@ export class LinkedInScheduler {
       await this.state.storage.put("claiming", true);
       await this.state.storage.put("claimed_at", Date.now());
       await this.state.storage.put("claim_token", token);
+      if (prep) await this.state.storage.put("carousel_prep", { ...prep, firings: (prep.firings ?? 0) + 1 });
       return token;
     });
   }
@@ -226,6 +227,8 @@ export class LinkedInScheduler {
     return this.state.blockConcurrencyWhile(async () => {
       if (token === undefined || token !== await this.state.storage.get<string>("claim_token")) return false;
       if (beforeRelease) await beforeRelease();
+      const prep = await this.state.storage.get<CarouselPrep>("carousel_prep");
+      if (prep?.firings) await this.state.storage.put("carousel_prep", { ...prep, firings: 0 }); // #16511 — este disparo terminou sem publicar
       await this.state.storage.delete("claiming");
       await this.state.storage.delete("claimed_at");
       await this.state.storage.delete("claim_token");

@@ -84,10 +84,11 @@ export interface FireConfig {
   carouselContainer?: PreparedCarousel;
 }
 
-/** #16511 — `ready`: já foi visto FINISHED. `note`: o que travou a montagem. */
+/** #16511 — `interrupted`: um disparo anterior começou e não registrou desfecho
+ * (caiu), então o publish pode ter saído. `note`: o que travou a montagem. */
 export interface PreparedCarousel {
   id?: string;
-  ready?: boolean;
+  interrupted?: boolean;
   note?: string;
 }
 
@@ -97,6 +98,8 @@ export type DispatchMetadata = {
   httpStatus?: number;
   /** #16273 — `code` do erro da Graph no `media_publish` recusado com 4xx. */
   publishErrorCode?: number;
+  /** #16511 — `code` do erro da Graph na criação de um container do carrossel do Instagram. */
+  createErrorCode?: number;
 };
 
 export type FireOutcome = (
@@ -2051,7 +2054,7 @@ async function fireInstagramCarousel(
         signal: budget.fetchSignal(),
       });
       const text = await res.text();
-      let data: { id?: string; error?: { message?: string } };
+      let data: { id?: string; error?: GraphErrorBody };
       try {
         data = JSON.parse(text);
       } catch {
@@ -2064,6 +2067,7 @@ async function fireInstagramCarousel(
         return {
           status: "dlq",
           reason: `Instagram carrossel: child container ${i + 1}/${items.length} falhou: HTTP ${res.status}: ${data.error?.message ?? text.slice(0, 200)} (containers já criados: ${childIds.length})`,
+          createErrorCode: data.error?.code,
         };
       }
       if (!data.id) {
@@ -2118,7 +2122,7 @@ async function fireInstagramCarousel(
       signal: budget.fetchSignal(),
     });
     const text = await res.text();
-    let data: { id?: string; error?: { message?: string } };
+    let data: { id?: string; error?: GraphErrorBody };
     try {
       data = JSON.parse(text);
     } catch {
@@ -2131,6 +2135,7 @@ async function fireInstagramCarousel(
       return {
         status: "dlq",
         reason: `Instagram carrossel: container pai falhou: HTTP ${res.status}: ${data.error?.message ?? text.slice(0, 200)} (children=${childIds.join(",")})`,
+        createErrorCode: data.error?.code,
       };
     }
     if (!data.id) {
@@ -2173,7 +2178,7 @@ async function fireInstagramCarousel(
 }
 
 /** #16273 — códigos da Graph para erro do lado da Meta, que chegam com HTTP 400. */
-const GRAPH_SERVER_ERROR_CODES = new Set([-1, 1, 2]);
+export const GRAPH_SERVER_ERROR_CODES: ReadonlySet<number> = new Set([-1, 1, 2]);
 /** #16273 — `status_code` que prova que o container não foi ao ar. */
 const CONTAINER_NOT_PUBLISHED = new Set(["FINISHED", "ERROR", "EXPIRED"]);
 
@@ -2221,13 +2226,13 @@ async function fireInstagramMediaCarousel(
   let outcome: FireOutcome;
   if (!parent || parentStatus === "ERROR" || parentStatus === "EXPIRED") {
     outcome = await fireInstagramCarousel(media, caption, creds, firstComment, videoBudget);
-  } else if (parentStatus === "IN_PROGRESS" && prepared.ready) {
-    // Já tinha ficado pronto: IN_PROGRESS agora é uma publicação em andamento
-    // (volta anterior que caiu depois do publish). Montar outro duplicaria o post.
+  } else if (parentStatus === "IN_PROGRESS" && prepared.interrupted) {
+    // Pode ser a publicação da volta que caiu, ainda em andamento. Montar outro
+    // carrossel duplicaria o post.
     return {
       status: "send_unknown",
       containerId: parent,
-      reason: `${SEND_UNKNOWN_PREFIX} container ${parent} pronto voltou a IN_PROGRESS: uma publicação anterior pode estar em andamento`,
+      reason: `${SEND_UNKNOWN_PREFIX} container ${parent} IN_PROGRESS depois de um disparo interrompido: a publicação pode estar em andamento`,
     };
   } else {
     const waited = parentStatus === "IN_PROGRESS"
@@ -2270,7 +2275,12 @@ async function fireInstagramMediaCarousel(
   console.error(`[instagram-carousel] carrossel com vídeo falhou antes de publicar, saindo com os slides parados (#16273): ${outcome.reason}`);
   const still = await fireInstagramCarousel(staticUrls, caption, creds, firstComment, total, true);
   if (still.status === "fired") return { ...still, videoFallback: outcome.reason };
-  return { ...still, reason: `${still.reason} | antes, com vídeo: ${outcome.reason}` };
+  const reason = `${still.reason} | antes, com vídeo: ${outcome.reason}`;
+  // Limite de chamadas já na criação: nada saiu, o cron tenta de novo (até MAX_RETRIES).
+  if (still.status === "dlq" && still.createErrorCode !== undefined && GRAPH_RATE_LIMIT_CODES.has(still.createErrorCode)) {
+    return { ...still, status: "failed", reason };
+  }
+  return { ...still, reason };
 }
 
 /**

@@ -79,7 +79,7 @@ function graph(status: (id: string, createdAt: number) => string) {
     }
     if (input.endsWith("/media_publish")) {
       const c = created.get(params.get("creation_id")!)!;
-      const videos = c.children!.split(",").filter((k) => created.get(k)!.type === "VIDEO").length;
+      const videos = c.children!.split(",").filter((k) => created.get(k)?.type === "VIDEO").length;
       published.push({ at: now, id: params.get("creation_id")!, videos, caption: c.caption });
       return reply({ id: "post" });
     }
@@ -241,7 +241,7 @@ describe("#16511 montagem antecipada do carrossel com vídeo", () => {
     now = fireAt + CAROUSEL_PREP_GRACE_MS;
     const claim = await d.call("/claim");
     assert.equal(claim.claimed, true);
-    assert.deepEqual(claim.carousel_container, { id: parent, ready: true });
+    assert.deepEqual(claim.carousel_container, { id: parent });
   });
 
   it("cancelado ou com texto novo durante a montagem: o passo em andamento não grava nada", async () => {
@@ -324,16 +324,76 @@ describe("#16511 disparo com container já montado", () => {
   }
 
   it("já publicado: não publica de novo", async () => {
-    const { out, g } = await fire("PUBLISHED", { ready: true });
+    const { out, g } = await fire("PUBLISHED", {});
     assert.equal(out.status, "fired");
     assert.equal(g.published.length, 0);
   });
 
-  it("esteve pronto e voltou a IN_PROGRESS: publicação em andamento, nada é refeito", async () => {
-    const { out, g } = await fire("IN_PROGRESS", { ready: true });
+  it("IN_PROGRESS depois de um disparo interrompido: pode estar no ar, nada é refeito", async () => {
+    const { out, g } = await fire("IN_PROGRESS", { interrupted: true });
     assert.equal(out.status, "send_unknown");
     assert.equal(g.published.length, 0);
     assert.equal(g.created.size, 1);
+  });
+
+  it("IN_PROGRESS sem disparo anterior: espera ficar pronto e publica o mesmo", async () => {
+    let asked = 0;
+    const g = graph((id) => (id === "CAROUSEL:old" && ++asked === 1 ? "IN_PROGRESS" : "FINISHED"));
+    g.created.set("old", { at: now, type: "CAROUSEL", children: "", image: false });
+    const out = await fireQueueEntry(entry(now), { webhookUrl: "", instagram: CREDS, carouselContainer: { id: "old" } });
+    assert.equal(out.status, "fired");
+    assert.deepEqual(g.published.map((p) => p.id), ["old"]);
+  });
+
+  it("a espera acaba sem o container ficar pronto: sai a versão parada", async () => {
+    Date.now = realNow;
+    const g = graph((id) => (id === "CAROUSEL:old" ? "IN_PROGRESS" : "FINISHED"));
+    g.created.set("old", { at: now, type: "CAROUSEL", children: "", image: false });
+    const out = await fireQueueEntry(entry(now), { webhookUrl: "", instagram: CREDS, carouselContainer: { id: "old" }, carouselDeadlineMs: 300 });
+    assert.equal(out.status, "fired");
+    assert.ok((out as { videoFallback?: string }).videoFallback);
+    assert.deepEqual(g.published.map((p) => p.videos), [0]);
+  });
+
+  it("limite de chamadas na criação: failed, para o cron repetir, e não DLQ", async () => {
+    const g = graph(() => "FINISHED");
+    g.polls.limitUntil = now + MIN;
+    const out = await fireQueueEntry(entry(now), { webhookUrl: "", instagram: CREDS });
+    assert.equal(out.status, "failed");
+  });
+
+  it("disparo que caiu depois do claim: o próximo dono sabe que foi interrompido; falha registrada não conta", async () => {
+    graph(() => "FINISHED");
+    const d = makeDo();
+    const fireAt = now + 20 * MIN;
+    await d.arm(entry(fireAt));
+    await d.run(fireAt - 1);
+    now = fireAt + CAROUSEL_PREP_GRACE_MS;
+    const first = await d.call("/claim");
+    assert.equal((first.carousel_container as PreparedCarousel).interrupted, undefined);
+    await d.call("/release-claim", { claim_token: first.claim_token });
+    assert.equal(((await d.call("/claim")).carousel_container as PreparedCarousel).interrupted, undefined);
+    now += 6 * MIN; // TTL vencido sem desfecho
+    assert.equal(((await d.call("/claim")).carousel_container as PreparedCarousel).interrupted, true);
+  });
+
+  it("consulta de status recusada (ex.: code 100) ou erro interno da Meta na criação (-1) não descarta a montagem", async () => {
+    // Códigos: developers.facebook.com/docs/graph-api/guides/error-handling/ (100) e
+    // .../instagram-graph-api/reference/error-codes/ (-1).
+    const g = graph(() => "FINISHED");
+    const inner = globalThis.fetch;
+    const once = new Set(["create", "status"]);
+    globalThis.fetch = (async (u: string, i?: RequestInit) => {
+      const kind = u.includes("fields=status_code") ? "status" : "create";
+      if (once.delete(kind)) return new Response(JSON.stringify({ error: { code: kind === "create" ? -1 : 100, message: "x" } }), { status: 400 });
+      return inner(u, i);
+    }) as typeof fetch;
+    const d = makeDo();
+    const fireAt = now + 20 * MIN;
+    await d.arm(entry(fireAt));
+    await d.run(fireAt - 1);
+    const prep = d.map.get("carousel_prep") as { attempts: number; ready?: boolean };
+    assert.deepEqual([prep.attempts, prep.ready, g.created.size], [0, true, 10]);
   });
 
   it("motivo da montagem que falhou chega ao alerta da versão parada", async () => {

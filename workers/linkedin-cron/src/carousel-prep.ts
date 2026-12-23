@@ -1,4 +1,4 @@
-import { isGraphTransientError, type GraphErrorBody, type InstagramCreds, type PreparedCarousel } from "./dispatch";
+import { GRAPH_SERVER_ERROR_CODES, isGraphTransientError, type GraphErrorBody, type InstagramCreds, type PreparedCarousel } from "./dispatch";
 import { FETCH_TIMEOUT_MS, type CarouselMediaItem, type QueueEntry } from "./index";
 
 /**
@@ -39,6 +39,8 @@ export interface CarouselPrep {
   ready?: boolean;
   /** O último passo foi recusado por algo que passa sozinho (limite de chamadas, 5xx, rede). */
   blocked?: boolean;
+  /** Disparos iniciados sem desfecho registrado; zera quando o claim é liberado. */
+  firings?: number;
   /** Tentativas esgotadas: o disparo segue sem container pronto. */
   gave_up?: boolean;
   last_error?: string;
@@ -58,10 +60,8 @@ export const prepSettled = (p: CarouselPrep) => p.ready === true || p.gave_up ==
 /** Falha que passa sozinha: não gasta tentativa nem descarta o que já foi criado. */
 class TransientError extends Error {}
 
-/** `code` 1 e 2 da Graph são erro temporário do lado da Meta, mesmo com HTTP 400
- * (developers.facebook.com/docs/graph-api/guides/error-handling/). */
 const isTransient = (status: number, error?: GraphErrorBody) =>
-  status >= 500 || status === 429 || error?.code === 1 || error?.code === 2 || isGraphTransientError(error);
+  status >= 500 || status === 429 || GRAPH_SERVER_ERROR_CODES.has(error?.code ?? NaN) || isGraphTransientError(error);
 
 async function graph(url: string, init: RequestInit): Promise<{ id?: string; status_code?: string }> {
   let res: Response;
@@ -102,6 +102,10 @@ export async function advanceCarouselPrep(
   const finished = async (id: string): Promise<boolean> => {
     const { status_code: status } = await graph(`https://graph.facebook.com/${creds.apiVersion}/${id}?fields=status_code`, {
       headers: { Authorization: `Bearer ${creds.accessToken}` },
+    }).catch((e: Error) => {
+      // Só o status do container condena o vídeo; consulta recusada, não (a Meta
+      // pode dizer "não existe" para um container recém-criado).
+      throw new TransientError(e.message);
     });
     if (status === "ERROR" || status === "EXPIRED") throw new Error(`container ${id}: ${status}`);
     return status === "FINISHED";
@@ -149,7 +153,7 @@ export function preparedFrom(prep: CarouselPrep | undefined): PreparedCarousel |
   if (!prep) return undefined;
   return {
     ...(prep.parent && { id: prep.parent }),
-    ...(prep.ready && { ready: true }),
+    ...((prep.firings ?? 0) > 1 && { interrupted: true }),
     ...(prep.last_error && !prep.ready && { note: prep.last_error }),
   };
 }
