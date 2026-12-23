@@ -214,9 +214,10 @@ describe("GET /api/campaigns (#16360)", () => {
   it("com credencial (Bearer ou cookie), fresh=1 é honrado", async () => {
     await withWorker(async ({ brevoCalls, env }) => {
       await call(env, "/api/campaigns?limit=5");
-      for (const headers of [{ Authorization: `Bearer ${WORKER_TOKEN}` }, { Cookie: `cf-dash-auth=${WORKER_TOKEN}` }]) {
+      const credentials: Record<string, string>[] = [{ Authorization: `Bearer ${WORKER_TOKEN}` }, { Cookie: `cf-dash-auth=${WORKER_TOKEN}` }];
+      for (const headers of credentials) {
         const before = brevoCalls.length;
-        const res = await call(env, "/api/campaigns?limit=5&fresh=1", headers as Record<string, string>);
+        const res = await call(env, "/api/campaigns?limit=5&fresh=1", headers);
         assert.equal(res.headers.get("Cache-Control"), "no-store");
         assert.ok(brevoCalls.length > before);
       }
