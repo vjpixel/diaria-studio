@@ -201,7 +201,12 @@ const HEADER_KEYS = ["authorization", "proxy_authorization", "cookie", "set_cook
 
 /** Nomes curtos, que também abrem seção ou nomeiam um modo (`auth: oauth`). */
 const WEAK_KEY = /(?:^|_)(?:pass|pwd|auth)$/;
-const AUTH_MODE = /^(none|off|on|basic|bearer|oauth2?|api[_-]?key|token|auto|jwt|sso|default|required|optional|disabled|enabled)$/i;
+const AUTH_MODE =
+  /^(none|off|on|basic|bearer|oauth2?|oauth[_-](external|pkce|device([_-]?code)?)|device[_-]?code|external([_-]process)?|oidc|saml|keyring|keychain|aws[_-]sdk|api[_-]?key|token|auto|jwt|sso|default|required|optional|disabled|enabled)$/i;
+
+/** `pwd` também é diretório de trabalho: caminho absoluto de sistema não é senha. */
+const WORKDIR_NAME = /(?:^|_)pwd$/;
+const SYSTEM_PATH = /^(?:~|\/(?:home|root|usr|var|opt|etc|tmp|srv|mnt|Users))(?:\/[\w.@-]+)*\/?$/;
 
 /** Sufixo de ambiente ou versão, ignorado no nome (`api_key_prod`, `token_v2`). */
 const VARIANT_SUFFIX = /(?:_(?:prod|production|dev|staging|stage|test|live|old|new|backup|bak|v?\d+))+$/;
@@ -230,9 +235,12 @@ function makeKeyClassifier(sensitiveKeys: readonly string[]) {
 type Classify = ReturnType<typeof makeKeyClassifier>;
 
 /** Vazio e booleano não são segredo; sob plural, nem número (`max_tokens: 100`). */
-function isSecretScalar(kind: KeyKind, value: unknown): boolean {
+function isSecretScalar(kind: KeyKind, value: unknown, name = ""): boolean {
   if (kind === null || value === null || value === undefined || value === "" || typeof value === "boolean") return false;
-  if (kind === "weak") return !AUTH_MODE.test(String(value));
+  if (kind === "weak") {
+    if (WORKDIR_NAME.test(normalizeKey(name)) && SYSTEM_PATH.test(String(value))) return false;
+    return !AUTH_MODE.test(String(value));
+  }
   return !(kind === "collection" && /^\d+$/.test(String(value)));
 }
 
@@ -248,7 +256,7 @@ function redactColonPairs(text: string, classify: Classify, matched: Set<string>
   const redactValue = (name: string, value: string): boolean => {
     const bare = unquote(value.trim());
     if (bare.startsWith(REDACTED) || /^(true|false|null|~)?$/i.test(bare)) return false;
-    if (!isSecretScalar(classify(name), bare)) return false;
+    if (!isSecretScalar(classify(name), bare, name)) return false;
     matched.add(name);
     return true;
   };
@@ -289,10 +297,13 @@ function redactColonPairs(text: string, classify: Classify, matched: Set<string>
     );
 }
 
+/** `Ctrl+K`, `Cmd+Shift+P`: atalho de teclado, não valor. */
+const KEY_SHORTCUT = /^(?:(?:ctrl|cmd|alt|shift|meta|super|option)\+)+(?:[a-z0-9]|f\d{1,2}|enter|tab|esc|space|delete|backspace)[.!?]?$/i;
+
 /** Seis caracteres ou mais, com dígito, caixa alternada ou símbolo; `$VAR` e `NOME_DE_VAR` são referência. */
 const looksSecret = (value: string): boolean =>
   value.length >= 6 && !value.startsWith("$") && !/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+\.?$/.test(value) &&
-  /\d|[a-z][A-Z]|[+=!@#%^&*]/.test(value);
+  !KEY_SHORTCUT.test(value) && /\d|[a-z][A-Z]|[+=!@#%^&*]/.test(value);
 
 /** Par nome/valor num objeto JSON ou YAML solto no meio de um texto. */
 function redactInlinePairs(text: string, classify: Classify, matched: Set<string>): string {
@@ -312,7 +323,7 @@ function redactInlinePairs(text: string, classify: Classify, matched: Set<string
 /** Credencial dentro de um texto: `NOME=valor`, `--flag valor`, cabeçalho, URL, prefixo conhecido. */
 function redactString(text: string, classify: Classify, matched: Set<string>): string {
   const assignment = (all: string, lead: string, name: string, eq: string, value: string): string => {
-    if (value.startsWith(REDACTED) || !isSecretScalar(classify(name), value)) return all;
+    if (value.startsWith(REDACTED) || !isSecretScalar(classify(name), value, name)) return all;
     matched.add(name);
     return `${lead}${name}${eq}${REDACTED}`;
   };
@@ -409,7 +420,7 @@ function redactData(value: unknown, classify: Classify, matched: Set<string>): u
       const secret =
         v !== null && typeof v === "object"
           ? kind !== null && kind !== "weak" && Object.keys(v).length > 0
-          : isSecretScalar(kind, v);
+          : isSecretScalar(kind, v, key);
       if (!secret) return [key, redactData(v, classify, matched)];
       matched.add(key);
       return [key, REDACTED];
@@ -452,10 +463,14 @@ function redactYamlDocument(doc: Document, classify: Classify, matched: Set<stri
     if (!isScalar(key)) throw unsafe("chave que não é texto");
     return String(key.value);
   };
-  const isSecretNode = (kind: KeyKind, node: unknown): boolean =>
-    kind !== null &&
-    (isAlias(node) ||
-      (isCollection(node) ? kind !== "weak" && node.items.length > 0 : isScalar(node) && isSecretScalar(kind, node.value)));
+  const isSecretNode = (kind: KeyKind, node: unknown, name = ""): boolean => {
+    if (kind === null) return false;
+    // Nome curto (`auth: *x`) pode abrir seção: vale o que o alias aponta.
+    const target = kind === "weak" ? resolved(node) : node;
+    if (target === undefined || isAlias(target)) return true;
+    if (isCollection(target)) return kind !== "weak" && target.items.length > 0;
+    return isScalar(target) && isSecretScalar(kind, target.value, name);
+  };
   const replace = (node: unknown): Scalar => {
     redactAliasTargets(node);
     const replacement = new Scalar(REDACTED);
@@ -466,7 +481,7 @@ function redactYamlDocument(doc: Document, classify: Classify, matched: Set<stri
   const walkPair = (pair: Pair, named: KeyKind): void => {
     const name = keyName(pair);
     const kind = classify(name) ?? (PAIR_VALUE_KEYS.includes(name.toLowerCase()) ? named : null);
-    if (!isSecretNode(kind, pair.value)) return walk(pair.value);
+    if (!isSecretNode(kind, pair.value, name)) return walk(pair.value);
     pair.value = replace(pair.value);
     matched.add(name);
   };

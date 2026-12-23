@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { runPrePush } from "../scripts/hooks/pre-push-scan.mjs";
+import { decodeEncodedEmails, runPrePush } from "../scripts/hooks/pre-push-scan.mjs";
 // @ts-expect-error hook .mjs sem declaração de tipos
 import { countDisallowedEmailLines, extractEmailsSet, isEmailLineFullyExempt, isRuntimeArtifactPath } from "../.claude/hooks/block-pr-create-pii-runtime-artifacts.mjs";
 import { findDisallowedEmails } from "../scripts/check-no-real-emails.ts";
@@ -83,6 +83,21 @@ describe("#16425: pre-push", () => {
       assert.match(text, /docs\/nota\.md: e-mail fora da allowlist/);
       assert.ok(!text.includes(EMAIL));
     }));
+  it("#16623: barra o e-mail em quoted-printable e em percent-encoding", () => {
+    for (const at of ["=40", "%40"]) {
+      withRepo((r) => {
+        r.commit("docs/nota.eml", `para: ${EMAIL.replace("@", at)}`);
+        assert.equal(push(r).exit, 1, at);
+      });
+    }
+  });
+  it("#16623: decodifica só o que tem forma de endereço", () => {
+    assert.equal(decodeEncodedEmails("to=leitor%40example%2Ecom"), "to=leitor@example.com");
+    assert.equal(decodeEncodedEmails("leitor=40example=2Ecom"), "leitor@example.com");
+    for (const line of ["w=400.png", "/pacote/%40types%2Fnode", "a == 40", "taxa=40%"]) {
+      assert.equal(decodeEncodedEmails(line), line);
+    }
+  });
   it("barra o e-mail que um commit põe e o seguinte tira", () =>
     withRepo((r) => {
       r.commit("scripts/a.ts", EMAIL);

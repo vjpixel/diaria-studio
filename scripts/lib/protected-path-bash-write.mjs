@@ -271,14 +271,21 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
       cur.words.push(text);
     }
   };
+  // O próximo comando vem depois de `&&`/`||`.
+  let afterAndOr = false;
   const endCmd = (isPipe) => {
     flushWord();
     pendingRedirect = null;
-    if (cur.words.length || cur.redirects.length || cur.stdin.length) cmds.push(cur);
+    const empty = !(cur.words.length || cur.redirects.length || cur.stdin.length);
+    if (!empty) cmds.push(cur);
+    // Separador sem comando (`a &&` e quebra de linha, `(`) não apaga a marca.
+    else afterAndOr ||= Boolean(cur.afterAndOr);
     // Comando de heredoc ainda pendente segura a referência: o corpo é
     // anexado depois, no fim da linha. O pipeline do `|` é o do comando
     // corrente (uma substituição lida no meio dele já avançou o contador).
     cur = newCmd(isPipe ? cur.pipeline : ++ctx.pipeline);
+    if (afterAndOr) cur.afterAndOr = true;
+    afterAndOr = false;
   };
 
   let i = start;
@@ -406,6 +413,8 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
     }
     if (ch === "|") {
       if (src[i + 1] === "|") {
+        flushWord();
+        afterAndOr = true;
         endCmd(false);
         i += 2;
       } else {
@@ -422,6 +431,8 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
         i += append ? 3 : 2;
         continue;
       }
+      flushWord();
+      afterAndOr = src[i + 1] === "&";
       endCmd(false);
       i += src[i + 1] === "&" ? 2 : 1;
       continue;
@@ -1109,27 +1120,32 @@ const PROTECTED_IN_TEXT_RES = [
 /** Comandos de shell que escrevem, citados em `subprocess`/`exec` (#15781). */
 const SHELL_WRITE_CMDS = "cp|mv|rm|tee|install|ln|rsync|scp|dd|touch|mkdir|rmdir|truncate|chmod|chown|patch|sponge|unlink|shred";
 
-/** API de escrita em arquivo, por linguagem (reconhecida em qualquer uma). */
+/**
+ * API de escrita em arquivo, por linguagem (reconhecida em qualquer uma).
+ * #16608: a repetição que procura o fecha-parênteses para no próximo início da
+ * mesma chamada (que cobre o mesmo trecho), para o custo crescer linearmente
+ * com muitas chamadas sem fechar.
+ */
 const WRITE_API_RES = [
   // Python
-  /\bopen\s*\([^)]*?,\s*(?:mode\s*=\s*)?[rbt]?['"][rbt]*[wax+]/,
-  /\bopen\s*\([^)]*?\bmode\s*=\s*['"][rbt]*[wax+]/,
+  /\bopen\s*\((?:(?!\bopen\s*\()[^)])*?,\s*(?:mode\s*=\s*)?[rbt]?['"][rbt]*[wax+]/,
+  /\bopen\s*\((?:(?!\bopen\s*\()[^)])*?\bmode\s*=\s*['"][rbt]*[wax+]/,
   /\.write_(?:text|bytes)\s*\(/,
   /\bshutil\.(?:copy\w*|move|rmtree)\s*\(/,
   /\bos\.(?:rename|replace|remove|unlink|rmdir|makedirs|mkdir|truncate)\s*\(/,
   /\.(?:unlink|touch|rmdir|mkdir|rename)\s*\(/,
-  /\bfileinput\b[^\n]*\binplace\s*=\s*(?:True|1)/,
+  /\bfileinput\b(?:(?!\bfileinput\b)[^\n])*\binplace\s*=\s*(?:True|1)/,
   // Node
   /\b(?:writeFile|appendFile|copyFile|rename|rm|unlink|mkdir|cp|truncate|symlink|link)(?:Sync)?\s*\(/,
   /\bcreateWriteStream\s*\(/,
-  /\bopenSync\s*\([^)]*,\s*['"][wa]/,
+  /\bopenSync\s*\((?:(?!\bopenSync\s*\()[^)])*,\s*['"][wa]/,
   /\bDeno\.(?:writeTextFile|writeFile|remove|rename)\w*\s*\(/,
   /\bBun\.write\s*\(/,
   // Perl
   /\bopen\s*\(?\s*(?:my\s+)?[$\w]+\s*,\s*['"]\s*(?:\+?[<>]|>>)/,
   /\bopen\s*\(?\s*(?:my\s+)?[$\w]+\s*,\s*['"]\s*>/,
   // Ruby
-  /\b(?:File|IO)\.(?:write|binwrite|open\s*\([^)]*['"][wa])/,
+  /\b(?:File|IO)\.(?:write|binwrite|open\s*\((?:(?!\b(?:File|IO)\.open)[^)])*['"][wa])/,
   /\bFileUtils\.\w+/,
   // Shell-out pra um escritor de shell (`os.system("sed -i ...")`)
   /\bsed\s+-[a-zA-Z]*i/,
@@ -1159,7 +1175,7 @@ const OBFUSCATED_CODE_RES = [
   /\bString\.fromCharCode\b/,
   /\batob\s*\(|\bbase64\b|\bb64decode\b/,
   /\bgetattr\s*\(|\b__import__\s*\(/,
-  /\brequire\s*\(\s*[^'"`\s)][^)]*\)|\brequire\s*\(\s*['"`][^'"`)]*['"`]\s*\+/,
+  /\brequire\s*\(\s*[^'"`\s)](?:(?!\brequire\s*\()[^)])*\)|\brequire\s*\(\s*['"`][^'"`)]*['"`]\s*\+/,
 ];
 
 /**
@@ -1179,10 +1195,22 @@ const MODULE_IMPORT_RES = [
 
 const withoutModuleImports = (code) => MODULE_IMPORT_RES.reduce((c, re) => c.replace(re, "import()"), code);
 
+/**
+ * #16608: o 1º argumento de `copyFileSync`/`cpSync` é a ORIGEM, só lida. Um
+ * caminho protegido escrito ali (literal, ou `join`/`resolve` de literais e
+ * nomes) não conta como citação. O destino, `rename`, e a origem guardada antes
+ * numa variável ou lista seguem contando.
+ */
+const COPY_ARG = String.raw`(?:'[^'\\\n]*'|"[^"\\\n]*"|[A-Za-z_][\w.]*(?:\(\s*[\w.]*\s*\))?)`;
+const COPY_SOURCE_RE = new RegExp(
+  String.raw`(\b(?:copyFileSync|cpSync)\s*\(\s*)(?:(?:path\.)?(?:join|resolve)\(\s*${COPY_ARG}(?:\s*,\s*${COPY_ARG})*\s*\)|'[^'\\\n]*'|"[^"\\\n]*")(?=\s*,)`,
+  "g",
+);
+
 /** Código que cita caminho protegido e usa alguma API de escrita. */
 export function codeWritesProtectedPath(code, cwd = "") {
   if (typeof code !== "string" || code === "") return false;
-  const cited = withoutModuleImports(code);
+  const cited = withoutModuleImports(code).replace(COPY_SOURCE_RE, "$1COPY_SOURCE");
   const cites = PROTECTED_IN_TEXT_RES.some((re) => re.test(cited)) || (cwd !== "" && isProtectedPath(".", cwd));
   if (!cites) return false;
   return WRITE_API_RES.some((re) => re.test(code));
@@ -1280,7 +1308,7 @@ function createdKeys(file, cwd, command, env) {
 }
 
 /** Guarda o que `cat`/`tee`/`echo`/`printf` grava em arquivo neste comando. */
-function recordCreated(cmd, cmds, command, cwd, created, env) {
+function recordCreated(cmd, cmds, command, cwd, created, env, conditional) {
   const hi = headIndex(cmd.words);
   if (hi === -1) return;
   const head = basename(cmd.words[hi]);
@@ -1301,7 +1329,8 @@ function recordCreated(cmd, cmds, command, cwd, created, env) {
   if (!text) return;
   for (const { target, append } of writes) {
     for (const key of new Set(createdKeys(target, cwd, command, env))) {
-      created.set(key, append && created.has(key) ? `${created.get(key)}\n${text}` : text);
+      // #16608: gravação condicional pode não acontecer; o anterior continua valendo.
+      created.set(key, (append || conditional) && created.has(key) ? `${created.get(key)}\n${text}` : text);
     }
   }
 }
@@ -1316,6 +1345,9 @@ function createdText(file, cwd, command, opts) {
   const keys = createdKeys(file, cwd, command, opts.env ?? process.env).filter((k) => opts.created.has(k));
   return keys.length ? [...new Set(keys.map((k) => opts.created.get(k)))].join("\n") : null;
 }
+
+/** Palavras que abrem bloco cujo corpo pode não rodar. */
+const CONDITIONAL_HEADS = new Set(["if", "while", "until", "for", "case", "function", "{"]);
 
 const NODE_PRELOAD_FLAGS = new Set(["--import", "--require", "-r", "--loader", "--experimental-loader"]);
 
@@ -1358,42 +1390,136 @@ const SINGLE_TARGET_SINK_RES = [
 /** Expressão que devolve um diretório temporário (novo ou o do sistema). */
 const TEMP_DIR_CALL = String.raw`(?:await[ \t]+)?(?:(?:fs|os|tempfile)\.)?(?:mkdtemp(?:Sync)?|tmpdir|gettempdir)\b`;
 
+/** Pedaço de caminho literal e relativo (não descarta o que vem antes num `join`). */
+const RELATIVE_LITERAL_RE = /^[rRbBuUfF]{0,2}(['"])(?![\\/~{]|[A-Za-z]:)(?:(?!\1)[^\\\n])+\1(?:[ \t]*\+.*)?$/;
+
 /**
- * Nomes que só guardam caminho sob um diretório temporário: toda atribuição é
- * `mkdtemp()`/`tmpdir()` ou um `join` a partir de outro nome assim, e nenhum
- * parâmetro ou laço reusa o nome.
+ * Argumentos depois do 1º de um `join` de Python: todos literais relativos,
+ * nomes temporários ou nomes comprovadamente relativos. Caminho absoluto ali
+ * descarta o diretório temporário.
  */
-function tempRootedNames(code) {
-  const names = new Set();
+function pythonJoinArgsStayInside(rest, temp, relative) {
+  const args = [""];
+  for (const [token] of rest.matchAll(/,|'[^'\\\n]*'|"[^"\\\n]*"|[^,'"]+|['"]/g)) {
+    if (token === ",") args.push("");
+    else args[args.length - 1] += token;
+  }
+  if (args.shift().replace(/[\s)]/g, "") !== "") return false;
+  return args.every((raw) => {
+    const arg = raw.trim().replace(/[\s)]+$/, "");
+    return arg === "" || RELATIVE_LITERAL_RE.test(arg) || temp.has(arg) || relative.has(arg);
+  });
+}
+
+/**
+ * Nomes que só guardam caminho sob um diretório temporário (`temp`): toda
+ * atribuição é `mkdtemp()`/`tmpdir()` ou um `join` a partir de outro nome
+ * assim, e o nome não é religado (`reboundNames`). Em Python, os demais
+ * argumentos do `join` têm de ficar dentro dele; `relative` são os nomes que só
+ * recebem literal relativo e servem de argumento.
+ */
+function tempRootedNames(code, python) {
+  const temp = new Set();
+  const relative = new Set();
   const assignments = new Map();
   for (const [, name, value] of code.matchAll(/(?<![\w.])([A-Za-z_]\w*)[ \t]*=(?![=>])[ \t]*([^\n;]*)/g)) {
     if (!assignments.has(name)) assignments.set(name, []);
     assignments.get(name).push(value);
   }
+  let rebound = null;
+  const stable = (name) => !(rebound ??= reboundNames(code)).has(name);
+  if (python) {
+    for (const [name, values] of assignments) {
+      if (values.every((v) => RELATIVE_LITERAL_RE.test(v.trim()) && !v.includes("..")) && stable(name)) relative.add(name);
+    }
+  }
   const tempValue = (value) => {
     if (new RegExp(`^${TEMP_DIR_CALL}`).test(value)) return true;
     const join = /^(?:(?:os\.)?path\.)?(?:join|mkdtemp(?:Sync)?)\(\s*(?:(?:(?:os\.)?path\.)?join\(\s*)?([A-Za-z_]\w*|(?:os\.)?tmpdir\(\))/.exec(value);
-    return Boolean(join) && !value.includes("..") && (join[1].endsWith(")") || names.has(join[1]));
+    if (!join || value.includes("..") || !(join[1].endsWith(")") || temp.has(join[1]))) return false;
+    if (!python) return true;
+    const call = value.replace(/[ \t]*#[^'"]*$/, "").trimEnd();
+    return call.endsWith(")") && pythonJoinArgsStayInside(call.slice(join[0].length), temp, relative);
   };
-  let rebound = null;
   for (let round = 0; round < 3; round++) {
     for (const [name, values] of assignments) {
-      if (names.has(name) || !values.every(tempValue)) continue;
-      rebound ??= reboundNames(code);
-      if (!rebound.has(name)) names.add(name);
+      if (!temp.has(name) && values.every(tempValue) && stable(name)) temp.add(name);
     }
   }
-  return names;
+  return { temp, relative };
 }
 
-/** Nomes ligados por parâmetro, arrow ou `for ... in/of`, numa passada linear. */
+/**
+ * O `(`/`[`/`{` em `open`, fechado em `close`, liga os nomes de dentro:
+ * parâmetros (`def`, `function`, arrow, método, `catch`) ou alvo de atribuição
+ * (desestruturação, tupla, índice).
+ */
+function bindsNames(code, open, close) {
+  const after = code.slice(close + 1, close + 100);
+  if (/^[ \t\r\n]*=(?!=)/.test(after)) return true;
+  if (code[open] !== "(") return false;
+  const before = code.slice(Math.max(0, open - 80), open);
+  if (/\b(?:def|function)\b[ \t]*\*?[ \t]*[\w$]*[ \t]*$/.test(before)) return true;
+  if (/^[ \t]*:[^=\n;{}()]{0,80}(?:=>|\{)/.test(after)) return true;
+  return /^[ \t\r\n]*\{/.test(after) && !/(?<![\w.])(?:if|while|for|switch|with|await)[ \t]*$/.test(before);
+}
+
+/** Trechos entre delimitadores que ligam nomes, sem contar o que está em string. */
+function boundSpans(code) {
+  const strings = { "'": /'(?:[^'\\\n]|\\.)*'/y, '"': /"(?:[^"\\\n]|\\.)*"/y };
+  const stack = [];
+  const spans = [];
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i];
+    if (c === "\\") i++;
+    else if (c === "'" || c === '"') {
+      strings[c].lastIndex = i;
+      if (strings[c].test(code)) i = strings[c].lastIndex - 1;
+    } else if (c === "(" || c === "[" || c === "{") stack.push(i);
+    else if (c === ")" || c === "]" || c === "}") {
+      const open = stack.pop();
+      if (open !== undefined && bindsNames(code, open, i)) spans.push([open + 1, i]);
+    }
+  }
+  // Junta os aninhados, para cada trecho ser lido uma vez só.
+  const merged = [];
+  for (const [from, to] of spans.sort((a, b) => a[0] - b[0])) {
+    const last = merged[merged.length - 1];
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else merged.push([from, to]);
+  }
+  return merged.map(([from, to]) => code.slice(from, to));
+}
+
+/**
+ * Nomes religados fora de uma atribuição simples: parâmetro (inclusive
+ * `lambda` e arrow), desestruturação, atribuição múltipla, encadeada,
+ * composta (`+=`, `:=`, anotada), `as` e `for ... in/of`. Tudo em tempo linear.
+ */
 function reboundNames(code) {
   const out = new Set();
   const addWords = (text) => {
     for (const [word] of text.matchAll(/\b[A-Za-z_]\w*/g)) out.add(word);
   };
-  for (const m of code.matchAll(/(?:\bdef[ \t]+\w+|\bfunction\b(?:[ \t]*\w+)?)\s*\(([^)]*)/g)) addWords(m[1]);
-  for (const m of code.matchAll(/\b([A-Za-z_]\w*)\s*=>/g)) out.add(m[1]);
+  for (const span of boundSpans(code)) addWords(span);
+  for (const m of code.matchAll(/\blambda\b((?:(?!\blambda\b)[^:\n])*):/g)) addWords(m[1]);
+  for (const re of [
+    /\b([A-Za-z_]\w*)\s*=>/g,
+    /(?<![=!<>])=(?![=>])[ \t]*(?=([A-Za-z_]\w*)[ \t]*=(?![=>]))/g,
+    /(?<![\w.])([A-Za-z_]\w*)[ \t]*(?::|\+|-|\*\*?|\/\/?|%|\|\|?|&&?|\^|<<|>>>?|\?\?)=(?!=)/g,
+    /^[ \t]*([A-Za-z_]\w*)[ \t]*:[^=\n]*=/gm,
+    /\bas[ \t]+([A-Za-z_]\w*)/g,
+  ]) {
+    for (const m of code.matchAll(re)) out.add(m[1]);
+  }
+  for (const segment of code.split(/[\n;:]/)) {
+    // `a, b = ...`
+    const eq = segment.indexOf("=");
+    if (eq !== -1 && segment[eq + 1] !== "=") {
+      const head = segment.slice(0, eq);
+      if (head.includes(",") && /^[\w.*, \t]*$/.test(head)) addWords(head);
+    }
+  }
   // `for <nomes> in|of` sem `:` nem quebra de linha no meio.
   for (const segment of code.split(/[\n:]/)) {
     const start = segment.search(/\bfor\b/);
@@ -1411,7 +1537,7 @@ function reboundNames(code) {
  * como alvo dessas chamadas (parâmetro, laço, concatenação ou qualquer outro
  * uso deixa a chamada no lugar). O que sobra é escrita de destino desconhecido.
  */
-function withoutProvablySafeWrites(code, cwd) {
+function withoutProvablySafeWrites(code, cwd, python) {
   const chdir = /\bchdir\b/.test(code);
   const safeLiteral = (lit) => {
     const value = lit.replace(/^[rRbBuU]?['"]|['"]$/g, "");
@@ -1452,13 +1578,16 @@ function withoutProvablySafeWrites(code, cwd) {
     }
     return occurrences.get(name).every((at) => allowed.has(at));
   };
-  const temp = tempRootedNames(code);
+  const { temp, relative } = tempRootedNames(code, python);
   const verdicts = new Map();
   const isSafe = (target) => {
     if (temp.has(target)) return true;
     // `join(<temporário>, ...)`: o resultado fica sob o temporário.
     const join = /join\(\s*([A-Za-z_]\w*|(?:os\.)?tmpdir\(\))([^\n]*)\)$/.exec(target);
-    if (join) return (join[1].endsWith(")") || temp.has(join[1])) && !join[2].includes("..");
+    if (join) {
+      if (!(join[1].endsWith(")") || temp.has(join[1])) || join[2].includes("..")) return false;
+      return !python || pythonJoinArgsStayInside(join[2], temp, relative);
+    }
     if (target.startsWith("join") || target.includes(".join(")) return false;
     if (!/^[A-Za-z_]\w*$/.test(target)) return safeLiteral(target);
     if (!verdicts.has(target)) verdicts.set(target, safeName(target));
@@ -1479,12 +1608,12 @@ const MAX_PROVABLE_CODE_CHARS = 256 * 1024;
  * que só lê `.claude/` e grava em destino simples seguir passando. Devolve o
  * tipo do achado, ou `null`.
  */
-function createdScriptFinding(code, cwd) {
+function createdScriptFinding(code, cwd, python) {
   if (!codeWritesProtectedPath(code, cwd)) return null;
   if (code.length > MAX_PROVABLE_CODE_CHARS) {
     return `script criado no mesmo comando, acima de ${MAX_PROVABLE_CODE_CHARS / 1024} KB: grande demais para conferir o destino das escritas`;
   }
-  const rest = withoutProvablySafeWrites(code, cwd);
+  const rest = withoutProvablySafeWrites(code, cwd, python);
   return WRITE_API_RES.some((re) => re.test(rest)) ? "script criado no mesmo comando" : null;
 }
 
@@ -1512,7 +1641,10 @@ export function findProtectedPathWrite(command, opts = {}, depth = 0) {
   // #16464: o que o comando grava (e o shell externo já gravou) e depois roda.
   const created = new Map(opts.created);
   const withCreated = { ...opts, created };
+  // #16608: depois de `&&`/`||`, ou de um bloco de shell, nada garante que rode.
+  let conditional = false;
   for (const cmd of cmds) {
+    conditional ||= Boolean(cmd.afterAndOr) || CONDITIONAL_HEADS.has(cmd.words[0]);
     // Erro na análise de UM comando não pula os seguintes (review da PR
     // #12846: `valueOf; echo x > <protegido>` lançava no 1º e o hook liberava
     // tudo). O comando que crashou fica fail-closed quando cita caminho
@@ -1521,7 +1653,7 @@ export function findProtectedPathWrite(command, opts = {}, depth = 0) {
     try {
       const r = analyzeCommand(cmd, cmds, command, cwd, projectDirs, withCreated, depth);
       if (r.finding) return r.finding;
-      recordCreated(cmd, cmds, command, cwd, created, opts.env ?? process.env);
+      recordCreated(cmd, cmds, command, cwd, created, opts.env ?? process.env, conditional);
       if (r.cwd !== undefined) cwd = r.cwd;
     } catch (err) {
       const words = [...cmd.words, ...cmd.redirects.map((x) => x.target)];
@@ -1768,7 +1900,7 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
       if (r) return r;
     }
     // #16464: script que este mesmo comando criou (ainda não está no disco).
-    const createdKind = made.length ? createdScriptFinding([...sources, ...made].join("\n"), cwd) : null;
+    const createdKind = made.length ? createdScriptFinding([...sources, ...made].join("\n"), cwd, kind === "python") : null;
     if (createdKind) {
       return found({ kind: `${head} (${createdKind})`, path: protectedRefIn([...sources, ...made]) ?? cwd, source: INTERPRETER_CODE_SOURCE });
     }

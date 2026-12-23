@@ -299,7 +299,7 @@ comando). Os comandos `git` rodam no diretório de memória:
 | `conflict-markers` | tirar as linhas `<<<<<<<`/`>>>>>>>` do arquivo; se já foram commitadas e não enviadas, corrigir e reescrever o commit (`git commit --amend`) |
 | `secret-refused` | tirar o segredo do arquivo; se já está num commit não enviado, `git reset --soft origin/<branch>`, corrigir e rodar o sync |
 | `scan-unavailable` | o `.env` existe mas não pôde ser lido: conferir a permissão |
-| `mass-delete-refused` | se a remoção é intencional, `git commit` e `git push` à mão; senão `git restore --staged . && git restore .` depois de copiar o que mudou |
+| `mass-delete-refused` | se a remoção é intencional, `git commit`, `git fetch origin`, `git rebase origin/<branch>` e `git push origin HEAD:<branch>` à mão; senão `git restore --staged . && git restore .` depois de copiar o que mudou |
 | `branch-mismatch` | a branch local não existe no remoto: `git branch -m <branch do remoto>` |
 | `conflict` | as duas máquinas mudaram o mesmo trecho: `git fetch && git rebase origin/<branch>`, resolver, `git rebase --continue`, rodar o sync |
 | `merge-check-failed` | `git` anterior ao 2.38: atualizar |

@@ -44,6 +44,21 @@ describe("teto de falhas de leitura (#16548)", () => {
     assert.deepEqual(kinds(0, "2026-12-23T10:00:00Z"), ["merger-nao-tenta"]);
   });
 
+  it("#16597: merger que parou depois de uma falha de leitura vira merger-nao-tenta", () => {
+    const probe = { pr: 7, headRefName: "x", currentHeadSha: "b".repeat(40), reviewedHeadSha: "a".repeat(40) };
+    const now = "2026-12-23T20:00:00Z";
+    const kinds = (failedAt: string, failures = 1) => {
+      let state = {};
+      for (let i = 0; i < failures; i++) state = addPreReviewFailure(state, 7, probe.currentHeadSha, Date.parse(failedAt));
+      return evaluateStaleReviewHealth([{ ...probe, headCommittedAt: "2026-12-23T08:00:00Z" }], state, now).map((f) => f.kind);
+    };
+    assert.deepEqual(kinds("2026-12-23T19:00:00Z"), ["leitura-falha"]);
+    assert.deepEqual(kinds("2026-12-23T10:00:00Z"), ["merger-nao-tenta"]);
+    assert.deepEqual(kinds("2026-12-23T10:00:00Z", MAX_PRE_REVIEW_FAILURES), ["leitura-falha"]);
+    const state = addPreReviewFailure({}, 7, "abc", 1);
+    assert.deepEqual(consumeReReviewAttempt(state, 7, "abc").next, { "7@abc": 1 });
+  });
+
   it("gravar a tentativa zera as falhas de leitura do SHA", () => {
     let state = addPreReviewFailure(addPreReviewFailure({}, 7, "abc"), 7, "outro");
     state = consumeReReviewAttempt(state, 7, "abc").next;

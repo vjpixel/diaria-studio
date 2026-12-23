@@ -6,7 +6,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,6 +56,28 @@ describe("#16513: .env presente e ilegível, ponta a ponta", () => {
       const read = run(["pr", "view", "1"]);
       assert.equal(read.status, 0, read.stderr);
       assert.equal(existsSync(join(dir, "called")), true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("#16623: o wrapper repassa os valores do .env para a checagem", { skip: SKIP_WIN32 }, () => {
+    const dir = brokenTree();
+    // Inventado, sem formato de credencial: só o `.env` faz dele segredo.
+    const value = ["valor", "inventado", "do", "ambiente"].join("-");
+    try {
+      rmSync(join(dir, ".env"), { recursive: true });
+      writeFileSync(join(dir, ".env"), `SERVICO_FICTICIO_TOKEN=${value}\n`);
+      const r = spawnSync(process.execPath, [join(dir, "hermes/scripts/gh-wrapper.mjs"), "pr", "comment", "1", "--body", `x ${value}`], {
+        env: fakeGhEnv(join(dir, "bin"), {}, { ...process.env, PATH: dirname(process.execPath) }),
+        input: "",
+        encoding: "utf8",
+        timeout: 20_000,
+      });
+      assert.equal(r.status, 1, r.stderr);
+      assert.match(r.stderr, /SERVICO_FICTICIO_TOKEN/);
+      assert.ok(!r.stderr.includes(value));
+      assert.equal(existsSync(join(dir, "called")), false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

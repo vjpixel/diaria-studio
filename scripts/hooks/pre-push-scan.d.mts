@@ -13,6 +13,7 @@ export interface PushFinding {
   count?: number;
 }
 
+export function decodeEncodedEmails(line: string): string;
 export function addedChunks(log: string): Array<{ commit: string; file: string; text: string }>;
 export function addedText(log: string): string;
 export function scanPush(
