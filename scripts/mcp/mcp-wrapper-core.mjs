@@ -245,7 +245,7 @@ export function resolveGoogleAdsLaunch(env, { find = (n) => findOnPath(n), exist
  * harness reportar só `CONNECTION_CLOSED`, sem dizer o porquê.
  * O token vira `DOPPLER_TOKEN` só no ambiente do filho; nunca cai para um
  * `DOPPLER_TOKEN` pré-existente (escopo mais amplo — ver docs/setup.md 5a).
- * O servidor é o instalado pelo `npm ci` (devDependency com versão exata,
+ * O servidor é o instalado junto com as dependências do projeto (devDependency com versão exata,
  * #16391), nunca `npx -y` (que baixaria o que o registry tiver no dia).
  */
 export function resolveDopplerLaunch(env, { root = PROJECT_ROOT, exists = existsSync, node = process.execPath } = {}) {
@@ -259,7 +259,11 @@ export function resolveDopplerLaunch(env, { root = PROJECT_ROOT, exists = exists
   }
   const entry = join(root, DOPPLER_MCP_ENTRY);
   if (!exists(entry)) {
-    return { error: `[run-doppler-mcp] ${DOPPLER_MCP_ENTRY} não existe — rode \`npm ci\` na raiz do projeto.` };
+    return {
+      error:
+        `[run-doppler-mcp] ${DOPPLER_MCP_ENTRY} não existe — rode \`npm install --no-save\` na raiz do projeto, ` +
+        `com o Node do projeto (no Neo, \`npx tsx scripts/sync-code.ts\` instala sozinho).`,
+    };
   }
   return { command: node, args: [entry, "--read-only"], childEnv: { DOPPLER_TOKEN: token } };
 }

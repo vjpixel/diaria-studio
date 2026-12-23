@@ -35,7 +35,8 @@ describe("#16550 scripts/ci-install-ffmpeg.sh com cache", { skip: !canRun && "se
 
   /**
    * PATH isolado com apt-get e dpkg falsos. `local` no log = install de
-   * arquivos do cache; `update`/`install` = caminho do espelho, que "baixa"
+   * arquivos do cache com o índice isolado; sem o isolamento o falso faz o que
+   * o apt real fez no run 51366869968: baixa do espelho (`local-pela-rede`); `update`/`install` = caminho do espelho, que "baixa"
    * um .deb no Dir::Cache::archives recebido.
    */
   function sandbox(name: string, opts: { cache?: Record<string, string>; manifest?: string; local?: string; mirror?: string } = {}) {
@@ -51,10 +52,24 @@ describe("#16550 scripts/ci-install-ffmpeg.sh com cache", { skip: !canRun && "se
       join(bin, "apt-get"),
       `#!${which("bash")}
 BIN='${bin}'
-sub=""; dl=""; local_debs=0; fix=""
-for a in "$@"; do case "$a" in update|install) sub="$a";; Dir::Cache::archives=*) dl="\${a#*=}";; *.deb) local_debs=1;; -f) fix=" -f";; esac; done
+sub=""; dl=""; local_debs=0; fix=""; nolist=0; noparts=0; lists=""; nopkg=0; nosrc=0
+for a in "$@"; do case "$a" in update|install) sub="$a";; Dir::Cache::archives=*) dl="\${a#*=}";; *.deb) local_debs=1;; -f) fix=" -f";;
+  Dir::Etc::sourcelist=/dev/null) nolist=1;; Dir::Etc::sourceparts=/dev/null) noparts=1;; Dir::State::lists=*) lists="\${a#*=}";;
+  Dir::Cache::pkgcache=) nopkg=1;; Dir::Cache::srcpkgcache=) nosrc=1;; esac; done
+isolated=0
+if [ "$nolist$noparts$nopkg$nosrc" = 1111 ] && [ -d "\${lists}partial" ]; then
+  isolated=1
+  for f in "\${lists}"*; do [ "\${f##*/}" = partial ] || isolated=0; done
+fi
 mk_ffmpeg() { for b in ffmpeg ffprobe; do printf '#!/bin/sh\\nexit 0\\n' > "$BIN/$b"; chmod +x "$BIN/$b"; done; }
-if [ "$local_debs" = 1 ]; then echo local >> '${log}'; ${opts.local ?? "mk_ffmpeg; exit 0"}; fi
+if [ "$local_debs" = 1 ]; then
+  if [ "$isolated" != 1 ]; then
+    echo local-pela-rede >> '${log}'
+    echo "Get:1 http://azure.archive.ubuntu.com/ubuntu resolute/universe amd64 ffmpeg amd64 7:8.0 [2 MB]"
+    mk_ffmpeg; exit 0
+  fi
+  echo local >> '${log}'; ${opts.local ?? "mk_ffmpeg; exit 0"}
+fi
 echo "$sub$fix" >> '${log}'
 ${opts.mirror ?? `if [ "$sub" = install ]; then [ -n "$dl" ] && printf baixado > "$dl/novo_1_amd64.deb"; mk_ffmpeg; fi; exit 0`}
 `,
@@ -103,6 +118,21 @@ ${opts.mirror ?? `if [ "$sub" = install ]; then [ -n "$dl" ] && printf baixado >
     assert.equal(r.status, 0, r.out);
     assert.deepEqual(r.calls, ["local"]);
     assert.equal(r.output, "");
+    assert.match(r.out, /sem baixar do espelho/);
+    assert.doesNotMatch(r.out, /^Get:\d+ http/m);
+  });
+
+  it("se o apt baixar mesmo assim, o script não afirma que não baixou", () => {
+    const local = 'echo "Get:1 http://azure.archive.ubuntu.com/ubuntu resolute/main amd64 x"; mk_ffmpeg; exit 0';
+    const r = sandbox("hit-com-get", { cache: DEBS, local }).run();
+    assert.equal(r.status, 0, r.out);
+    assert.doesNotMatch(r.out, /sem baixar do espelho/);
+    assert.match(r.out, /::warning title=Cache do ffmpeg/);
+  });
+
+  it("teto do install do cache é curto", () => {
+    const d = Number(/FFMPEG_CACHE_INSTALL_TIMEOUT:-(\d+)/.exec(readFileSync(SCRIPT, "utf8"))?.[1]);
+    assert.ok(d > 0 && d <= 90, String(d));
   });
 
   it("sem cache: caminho do apt, e os .deb baixados viram cache com manifesto", () => {

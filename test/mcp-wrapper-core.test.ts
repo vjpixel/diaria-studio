@@ -193,9 +193,10 @@ describe("resolveDopplerLaunch (#8994, #16391)", () => {
     assert.deepEqual(r.args, [join("/r", DOPPLER_MCP_ENTRY), "--read-only"]);
     assert.deepEqual(r.childEnv, { DOPPLER_TOKEN: "t" });
   });
-  it("pacote não instalado → erro mandando rodar npm ci", () => {
+  it("pacote não instalado → erro mandando instalar sem apagar o node_modules", () => {
     const r = resolveDopplerLaunch({ DOPPLER_MCP_TOKEN: "t" }, { ...opts, exists: () => false });
-    assert.match(errorOf(r), /npm ci/);
+    assert.match(errorOf(r), /npm install --no-save/);
+    assert.doesNotMatch(errorOf(r), /npm ci/);
   });
 });
 
