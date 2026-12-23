@@ -44,6 +44,7 @@ section{padding:64px 0;border-top:1px solid var(--linha)}
 .botao{display:block;width:100%;border:0;border-radius:999px;background:var(--teal);color:#fff;font:600 18px Geist,sans-serif;padding:16px 24px;cursor:pointer;text-align:center;text-decoration:none}
 .botao:hover{background:#008c8c}
 .nota{font-size:15px;color:var(--cinza);margin-top:12px;text-align:center}
+.nota a{color:inherit}
 .escuro{background:var(--tinta);color:var(--papel);border-top:0}
 .escuro .rotulo{color:var(--papel)}
 .escuro p{color:#e6e1d4}
@@ -148,13 +149,13 @@ fbq('track', 'PageView');
 <input id="email" name="email_address" type="email" autocomplete="email" required>
 <label for="whatsapp">WhatsApp com DDD</label>
 <input id="whatsapp" name="fields[whatsapp]" type="tel" inputmode="tel" autocomplete="tel" placeholder="(11) 91234-5678" required aria-describedby="whatsapp-ajuda">
-<p class="nota" id="whatsapp-ajuda" style="margin:-10px 0 16px">Uso só para os avisos da aula. Fora do Brasil? Comece com + e o código do país.</p>
+<p class="nota" id="whatsapp-ajuda" style="margin:-10px 0 16px">Uso nos avisos da aula e para medir anúncios na Meta. Fora do Brasil? Comece com + e o código do país.</p>
 <input type="hidden" name="fields[aula]" value="2027-01-14">
 <input type="hidden" name="referrer" id="inscricao-referrer">
 <button class="botao" type="submit">Quero participar da aula</button>
 <p class="nota" id="inscricao-erro" hidden>Não consegui registrar agora. Tente de novo em instantes.</p>
 <p class="nota">A gravação fica disponível depois, mas a demonstração com as tarefas de quem se inscreveu e as perguntas acontecem só ao vivo, na quinta, às 19h.</p>
-<p class="nota">Gratuita, com 1 hora de duração e perguntas no fim. Seus dados ficam só com a diar.ia.br.</p>
+<p class="nota">Gratuita, com 1 hora de duração e perguntas no fim. A inscrição fica guardada no Kit. Seu e-mail, telefone e primeiro nome também servem para medir anúncios na Meta. Veja a <a href="https://arquivo.diar.ia.br/privacidade" target="_blank" rel="noopener">política de privacidade</a>.</p>
 </form>
 <script>
 (function(){
