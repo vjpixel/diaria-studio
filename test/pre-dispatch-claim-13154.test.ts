@@ -48,6 +48,9 @@ interface FakeOpts {
   prs?: unknown[];
   failComments?: boolean;
   failPrs?: boolean;
+  /** #16365: payload REST da issue; default = aberta pelo dono. */
+  issue?: Record<string, unknown>;
+  failIssue?: boolean;
 }
 
 function fakeRunner(opts: FakeOpts, posted: { args: string[]; input?: string }[] = []): Runner {
@@ -64,6 +67,11 @@ function fakeRunner(opts: FakeOpts, posted: { args: string[]; input?: string }[]
     if (args[0] === "issue" && args[1] === "comment") {
       posted.push({ args, input: o.input });
       return { status: 0, stdout: "", stderr: "" };
+    }
+    if (args[0] === "api" && /\/issues\/\d+$/.test(args[1])) {
+      if (opts.failIssue) return { status: 1, stdout: "", stderr: "HTTP 502" };
+      const issue = opts.issue ?? { author_association: "OWNER", user: { login: "vjpixel", type: "User" }, labels: [] };
+      return { status: 0, stdout: JSON.stringify({ number: Number(args[1].split("/").pop()), ...issue }), stderr: "" };
     }
     throw new Error(`comando inesperado: ${args.join(" ")}`);
   };
@@ -136,9 +144,9 @@ describe("github-claim-marker (#13154)", () => {
 
 describe("combineVerdict (#13154)", () => {
   it("falha de qualquer sinal vira cannot-verify", () => {
-    assert.equal(combineVerdict({ registry: undefined, github: null, openPr: { verdict: "no-open-pr", issueNumber: 1, matches: [], recommendation: "" } }).verdict, "cannot-verify");
-    assert.equal(combineVerdict({ registry: null, github: undefined, openPr: { verdict: "no-open-pr", issueNumber: 1, matches: [], recommendation: "" } }).verdict, "cannot-verify");
-    assert.equal(combineVerdict({ registry: null, github: null, openPr: undefined }).verdict, "cannot-verify");
+    assert.equal(combineVerdict({ author: true, registry: undefined, github: null, openPr: { verdict: "no-open-pr", issueNumber: 1, matches: [], recommendation: "" } }).verdict, "cannot-verify");
+    assert.equal(combineVerdict({ author: true, registry: null, github: undefined, openPr: { verdict: "no-open-pr", issueNumber: 1, matches: [], recommendation: "" } }).verdict, "cannot-verify");
+    assert.equal(combineVerdict({ author: true, registry: null, github: null, openPr: undefined }).verdict, "cannot-verify");
   });
 });
 
@@ -271,5 +279,39 @@ describe("check-pre-dispatch-claim main() (#13154)", () => {
     assert.equal(posted.length, 1);
     assert.equal(posted[0].args[2], "13120");
     assert.match(posted[0].input ?? "", /diaria-claim-release: v=1 session=o /);
+  });
+});
+
+describe("check-pre-dispatch-claim — autor da issue (#16365)", () => {
+  const run = (opts: FakeOpts, posted: { args: string[]; input?: string }[]) =>
+    capture(() =>
+      main(["--issues", "7", "--session-id", "o1", "--kind", "overnight", "--announce"], process.cwd(), {
+        runner: fakeRunner(opts, posted),
+        registryLookup: freeRegistry,
+        endedSessions: () => new Map(),
+        now: () => NOW,
+      }),
+    );
+  const outsider = { author_association: "NONE", user: { login: "x", type: "User" }, labels: [] };
+
+  for (const [name, issue] of [["sem vínculo", outsider], ["sem o campo", { labels: [] }]] as const) {
+    it(`autor ${name}: não despacha nem anuncia`, () => {
+      const posted: { args: string[]; input?: string }[] = [];
+      const { result, out } = run({ issue }, posted);
+      assert.equal(result, 1);
+      assert.equal(JSON.parse(out).issues[0].verdict, "autor-sem-vinculo");
+      assert.equal(posted.length, 0);
+    });
+  }
+
+  it("label autor-aceito libera", () => {
+    const { result } = run({ issue: { ...outsider, labels: [{ name: "autor-aceito" }] } }, []);
+    assert.equal(result, 0);
+  });
+
+  it("falha de leitura do autor é cannot-verify, não sem vínculo", () => {
+    const { result, out } = run({ failIssue: true }, []);
+    assert.equal(result, 2);
+    assert.equal(JSON.parse(out).issues[0].verdict, "cannot-verify");
   });
 });

@@ -59,7 +59,7 @@ describe("regressão do #6214/#6255 — o caminho que quebrou o acervo é sensí
     );
   });
 
-  it("o diff REAL do PR #6214 é barrado (skills + teste são limpos, o render não)", () => {
+  it("o diff REAL do PR #6214 é barrado (o render e as skills barram, o teste não)", () => {
     const result = classifyChangedPaths([
       ".claude/skills/diaria-continuo/SKILL.md",
       ".claude/skills/diaria-develop/SKILL.md",
@@ -69,14 +69,11 @@ describe("regressão do #6214/#6255 — o caminho que quebrou o acervo é sensí
     ]);
     assert.equal(result.sensitive, true, "o PR que quebrou o acervo deve ser barrado pelo guard");
     assert.deepEqual(
-      result.hits.map((h) => h.path),
+      result.hits.filter((h) => h.matches.some((m) => m.ruleId === "acervo-publico")).map((h) => h.path),
       ["scripts/lib/site-archive-pages.ts"],
     );
-    assert.deepEqual(
-      result.hits[0].matches.map((m) => m.ruleId),
-      ["acervo-publico"],
-    );
-    assert.equal(result.clean.length, 4, "os outros 4 arquivos do mesmo PR não são sensíveis");
+    // As 3 skills passaram a ser infraestrutura sensível no #16364.
+    assert.deepEqual(result.clean, ["test/continuo-route-issue-invariant.test.ts"]);
   });
 
   it("todo publicador de scripts/publish-*.ts é sensível", () => {
@@ -295,9 +292,31 @@ describe("higiene das regras", () => {
   });
 
   it("nenhuma regra casa com um arquivo de teste ou com CLAUDE.md", () => {
-    for (const p of ["test/qualquer.test.ts", "CLAUDE.md", ".claude/skills/diaria-continuo/SKILL.md"]) {
+    for (const p of ["test/qualquer.test.ts", "CLAUDE.md", "scripts/lib/session-registry.ts"]) {
       assert.equal(isSensitivePath(p), false, `${p} não deveria ser barrado`);
     }
+  });
+});
+
+describe("#16364 — infraestrutura e portão de merge são sensíveis", () => {
+  for (const p of [
+    ".github/workflows/ci.yml",
+    "hermes/scripts/continuo-pr-review.sh",
+    "scripts/mcp/qualquer.ts",
+    "package.json",
+    "package-lock.json",
+    "scripts/check-continuo-merge-gate.ts",
+    "scripts/lib/continuo-merge-gate.ts",
+    "scripts/continuo-resolve-stuck-prs.ts",
+    "scripts/lib/sensitive-path-guard.ts",
+    "scripts/lib/trusted-item-author.ts",
+    "scripts/lib/pr-review-authenticity.ts",
+  ]) {
+    it(`${p} exige revisão humana`, () => assert.equal(isSensitivePath(p), true));
+  }
+
+  it("package.json de subprojeto não entra pela regra da raiz", () => {
+    assert.equal(isSensitivePath("workers/poll/package.json"), false);
   });
 });
 

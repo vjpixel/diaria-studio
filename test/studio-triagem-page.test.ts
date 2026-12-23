@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { startStudioServer, type StudioServer } from "../scripts/studio-ui/server.ts";
 import { clearTriageCache, type GhRunFn } from "../scripts/studio-ui/studio-issues.ts";
 import { EXEC_TRACK_LABELS } from "../scripts/lib/issue-exec-track.ts";
+import { withOwnerAuthors } from "./_helpers/rest-authors.ts";
 
 const mockIssues = [
   { number: 10, title: "issue P1", url: "https://github.com/x/y/issues/10", state: "OPEN", labels: [{ name: "P1" }] },
@@ -38,10 +39,10 @@ const mockPrs = [
   },
 ];
 
-const mockGhRun: GhRunFn = (args: string[]) => {
+const mockGhRun: GhRunFn = withOwnerAuthors((args: string[]) => {
   if (args[0] === "issue") return { status: 0, stdout: JSON.stringify(mockIssues), stderr: "" };
   return { status: 0, stdout: JSON.stringify(mockPrs), stderr: "" };
-};
+});
 
 describe("GET /triagem + GET /api/issues (#3562)", () => {
   let root: string;

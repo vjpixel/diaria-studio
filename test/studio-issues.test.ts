@@ -39,6 +39,7 @@ import {
   type GhIssueRaw,
   type GhPrRaw,
 } from "../scripts/studio-ui/studio-issues.ts";
+import { withOwnerAuthors } from "./_helpers/rest-authors.ts";
 
 describe("derivePriority (#3562)", () => {
   it("acha a primeira label P0-P3", () => {
@@ -472,12 +473,12 @@ describe("fetchTriageData (#3562)", () => {
   });
 
   function mockRun(issues: unknown[], prs: unknown[], status = 0): GhRunFn {
-    return (args: string[]) => {
+    return withOwnerAuthors((args: string[]) => {
       if (args[0] === "issue") {
         return { status, stdout: JSON.stringify(issues), stderr: "" };
       }
       return { status, stdout: JSON.stringify(prs), stderr: "" };
-    };
+    });
   }
 
   it("busca issues + PRs via o runner injetado e monta o snapshot", () => {
@@ -608,10 +609,10 @@ describe("fetchTriageData (#3562)", () => {
 
   it("gh falhando DEPOIS de um fetch bom: serve o cache stale com error preenchido", () => {
     let shouldFail = false;
-    const run: GhRunFn = (args) => {
+    const run: GhRunFn = withOwnerAuthors((args) => {
       if (shouldFail) return { status: 1, stdout: "", stderr: "boom" };
       return { status: 0, stdout: args[0] === "issue" ? '[{"number":1,"title":"x","url":"u","state":"OPEN"}]' : "[]", stderr: "" };
-    };
+    });
     let nowMs = 1000;
     const first = fetchTriageData("/tmp/root-e", { run, cacheTtlMs: 500, now: () => nowMs });
     assert.equal(first.issues.length, 1);

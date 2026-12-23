@@ -9,6 +9,8 @@ import {
 // Input "tudo verde" — cada teste de negação parte disto e vira UM campo
 // ruim por vez, isolando qual portão decidiu.
 const GREEN: ContinuoMergeGateInput = {
+  isCrossRepository: false,
+  authorTrusted: true,
   superseded: false,
   isDraft: false,
   bloqueioExecucao: false,
@@ -255,4 +257,19 @@ describe("#15008 — threads de review abertas", () => {
       assert.equal(parseOpenThreadAuthors(bad), null, bad);
     }
   });
+});
+
+describe("#16364 — origem da PR: fork, campo ausente ou autor sem vínculo escalam", () => {
+  const cases: [string, Partial<ContinuoMergeGateInput>][] = [
+    ["fork", { isCrossRepository: true }],
+    ["isCrossRepository ausente", { isCrossRepository: null }],
+    ["autor sem vínculo", { authorTrusted: false }],
+  ];
+  for (const [name, patch] of cases) {
+    it(`${name}, com todos os outros portões verdes → escalate`, () => {
+      const result = evaluateContinuoMergeGate({ ...GREEN, ...patch });
+      assert.equal(result.action, "escalate");
+      assert.match(result.reason, /#16364/);
+    });
+  }
 });

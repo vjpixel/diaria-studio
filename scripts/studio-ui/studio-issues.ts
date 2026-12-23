@@ -60,6 +60,7 @@ import { flattenAllClaims, type ClaimBearingSession } from "../lib/claim-stalene
 import { DEFAULT_ISSUE_REPO, loadIssueRepos } from "../lib/issue-repos.ts";
 import { toIssueKey, type IssueKey } from "../lib/issue-key.ts";
 import { trustedCommentBodies } from "../lib/trusted-comment-author.ts";
+import { fetchOpenItemAuthors, type ItemAuthor } from "../lib/trusted-item-author.ts";
 import {
   deriveDevelopWait,
   summarizeDevelopWait,
@@ -72,6 +73,8 @@ import {
 
 /** Shape cru de `gh issue list --json number,title,url,state,labels,createdAt,updatedAt,body`. */
 export interface GhIssueRaw {
+  /** #16365 — preenchido por `fetchGhIssues` via REST (`gh issue list` não traz). */
+  restAuthor?: ItemAuthor | null;
   number: number;
   title: string;
   url: string;
@@ -363,7 +366,7 @@ export function parseIssues(raw: GhIssueRaw[], repo?: string): TriageIssue[] {
     const labels = labelNames(i.labels);
     const files = extractFilePaths(`${i.title}
 ${i.body ?? ""}`);
-    const result = classifyExecTrackWithRule({ labels, body: i.body, state: i.state });
+    const result = classifyExecTrackWithRule({ labels, body: i.body, state: i.state, author: i.restAuthor });
     return {
       number: i.number,
       ...(foreign ? { repo: foreign, ref: `${foreign}#${i.number}` } : {}),
@@ -694,7 +697,7 @@ function runGhJson(run: GhRunFn, cwd: string, args: string[]): unknown[] {
 
 /** `gh issue list --state open ...` — lança em caso de falha (caller decide fallback). */
 export function fetchGhIssues(cwd: string, run: GhRunFn = defaultGhRun, limit = 200, repo?: string): GhIssueRaw[] {
-  return runGhJson(run, cwd, [
+  const issues = runGhJson(run, cwd, [
     "issue", "list",
     // #10618 (fatia 4): `-R` só pra outro repo — a chamada do studio é a de sempre.
     ...(repo && repo !== DEFAULT_ISSUE_REPO ? ["-R", repo] : []),
@@ -702,6 +705,10 @@ export function fetchGhIssues(cwd: string, run: GhRunFn = defaultGhRun, limit = 
     "--json", ISSUE_FIELDS,
     "--limit", String(limit),
   ]) as GhIssueRaw[];
+  if (issues.length === 0) return issues;
+  const res = fetchOpenItemAuthors(repo ?? DEFAULT_ISSUE_REPO, (a) => run(a, cwd));
+  if ("error" in res) throw new Error(res.error);
+  return issues.map((i) => ({ ...i, restAuthor: res.authors.get(i.number) ?? null }));
 }
 
 /** `gh pr list --state open ...` — lança em caso de falha (caller decide fallback). */

@@ -146,6 +146,7 @@ import {
 } from "./lib/desbloqueia-scan.ts";
 import { latestExecutionBlockFor } from "./lib/issue-decisions.ts";
 import { isTrustedCommentAuthor, trustedCommentBodies } from "./lib/trusted-comment-author.ts";
+import { fetchOpenItemAuthors, type ItemAuthor } from "./lib/trusted-item-author.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DEFAULT_ISSUE_REPO, ISSUE_REPOS_CONFIG_ROOT, formatIssueRef, resolveRepoFlag } from "./lib/issue-repos.ts";
@@ -190,6 +191,8 @@ interface GhIssueListEntry {
   body: string | null;
   state: string;
   updatedAt: string;
+  /** #16365 — preenchido via REST (`gh issue list` não traz). */
+  restAuthor?: ItemAuthor | null;
 }
 
 function fetchOpenIssues(
@@ -513,7 +516,11 @@ export function runDesbloqueioScan(
   // também — sem ele o `gh` resolveria pelo cwd).
   const scanRepo = opts.repo ?? DEFAULT_ISSUE_REPO;
   const runGh: GhRunFn = (args, cwd) => baseRunGh([...args, "-R", scanRepo], cwd);
-  const issues = fetchOpenIssues(cwd, limit, opts.issues ?? null, runGh);
+  const listed = fetchOpenIssues(cwd, limit, opts.issues ?? null, runGh);
+  // #16365: 1 chamada REST paginada (sem o `-R` do `runGh`: o repo vai no path).
+  const authors = listed.length === 0 ? { authors: new Map<number, ItemAuthor>() } : fetchOpenItemAuthors(scanRepo, (a) => baseRunGh(a, cwd));
+  if ("error" in authors) throw new Error(authors.error);
+  const issues = listed.map((i) => ({ ...i, restAuthor: authors.authors.get(i.number) ?? null }));
   // `--track sem-sinal` pedindo explicitamente o bucket vence um
   // `--skip-sem-sinal` que tenha vindo junto (pedido explícito > desligamento
   // genérico); fora isso, a flag desliga o bucket.
@@ -539,6 +546,7 @@ export function runDesbloqueioScan(
       labels,
       body: issue.body,
       state: issue.state,
+      author: issue.restAuthor,
       incluirEngavetadas: opts.incluirEngavetadas,
     });
     const dentro =
@@ -546,7 +554,7 @@ export function runDesbloqueioScan(
       !(escopoInfo.escopo === "sem-sinal" && !includeSemSinal) &&
       !(opts.track && escopoInfo.escopo !== opts.track);
     // #15309 — guarda o track mecânico junto do número, para o Passo 5.
-    if (!dentro) foraDaPassada1.push(foraDoEscopoItem({ number: issue.number, labels, body: issue.body, state: issue.state }));
+    if (!dentro) foraDaPassada1.push(foraDoEscopoItem({ number: issue.number, labels, body: issue.body, state: issue.state, author: issue.restAuthor }));
     return dentro;
   });
 
@@ -583,6 +591,7 @@ export function runDesbloqueioScan(
       labels: issue.labels.map((l) => l.name),
       body: issue.body,
       state: issue.state,
+      author: issue.restAuthor,
       updatedAt: issue.updatedAt,
       comments,
       commentsFetchError: error,

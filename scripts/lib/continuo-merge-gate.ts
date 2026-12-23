@@ -38,6 +38,9 @@
  *
  * ## Ordem dos portões (primeira condição que decide vence)
  *
+ * 0. origem (#16364): PR de fork, autor sem vínculo (fora de
+ *    OWNER/MEMBER/COLLABORATOR e do bot dos workflows) ou qualquer um dos
+ *    dois desconhecido → `escalate`, antes de todo o resto.
  * 1. `superseded` — issue(s) já fechada(s) por outra coisa → `reject`
  *    incondicional, ANTES até do veredito da revisão (não importa o que o
  *    review achou: não há mais nada útil a mergear, #6238).
@@ -111,6 +114,12 @@
 export type ContinuoMergeAction = "merge" | "escalate" | "reject";
 
 export interface ContinuoMergeGateInput {
+  /** #16364: `false` = branch no próprio repo; `true` = fork; `null` = campo
+   *  ausente (fail-closed). */
+  isCrossRepository: boolean | null;
+  /** #16364: autor confiável (`isTrustedItemAuthor`); `false` também quando a
+   *  API não devolve a associação. */
+  authorTrusted: boolean;
   /** `true` quando o gate de superseded (#6238) já confirmou que toda issue
    *  referenciada pela PR está `CLOSED` — ver `computeSupersededVerdict`. */
   superseded: boolean;
@@ -188,6 +197,18 @@ export interface ContinuoMergeGateResult {
 }
 
 export function evaluateContinuoMergeGate(input: ContinuoMergeGateInput): ContinuoMergeGateResult {
+  if (input.isCrossRepository !== false || input.authorTrusted !== true) {
+    return {
+      action: "escalate",
+      reason:
+        input.isCrossRepository === true
+          ? "PR de fork — merge só com decisão do editor (#16364)"
+          : input.isCrossRepository !== false
+            ? "origem da PR desconhecida (isCrossRepository ausente) — fail-closed (#16364)"
+            : "autor da PR sem vínculo com o repo, ou associação ausente — fail-closed (#16364)",
+    };
+  }
+
   if (input.superseded) {
     return {
       action: "reject",
