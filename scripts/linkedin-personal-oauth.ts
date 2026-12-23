@@ -80,7 +80,7 @@ async function main(): Promise<number> {
     dopplerSet: defaultDopplerSet,
     envPath: resolve(ROOT, ".env"),
     readEnv: (p) => (existsSync(p) ? readFileSync(p, "utf8") : null),
-    writeEnv: (p, c) => writeFileAtomic(p, c),
+    writeEnv: (p, c) => writeFileAtomic(p, c, { mode: 0o600 }),
   });
   console.log(`✔ Token gravado (valor nunca impresso). URN: ${personUrn}. Expira em ${expiresAt}.`);
   console.log("✔ .env local atualizado (token, URN e expiração).");

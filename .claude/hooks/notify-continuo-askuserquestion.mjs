@@ -239,8 +239,28 @@ function buildMimeMessage(to, subject, bodyText) {
   ].join("\r\n");
 }
 
+// #16377 — duplicado de `resolveSecretFile`, `scripts/lib/secret-files.ts`
+// (self-contained): `~/.config/diaria/` primeiro, `data/` por compatibilidade.
+// O diretório novo só vale para o repo real, nunca para um repoRoot de teste.
+export function credentialsFilePath(repoRoot) {
+  const override = process.env[CREDENTIALS_PATH_TEST_OVERRIDE_ENV];
+  if (override) return override;
+  const legacy = join(repoRoot, "data", ".credentials.json");
+  const dirOverride = process.env.DIARIA_SECRETS_DIR;
+  if (!dirOverride && !isRealRepoRoot(repoRoot)) return legacy;
+  const current = join(dirOverride || join(homedir(), ".config", "diaria"), ".credentials.json");
+  if (existsSync(current)) return current;
+  return existsSync(legacy) ? legacy : current;
+}
+
+function isRealRepoRoot(repoRoot) {
+  const norm = (p) => (process.platform === "win32" ? resolvePath(p).toLowerCase() : resolvePath(p));
+  const own = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  return norm(repoRoot) === norm(own) || norm(repoRoot) === norm(resolveMainRepoRoot());
+}
+
 function loadCredentials(repoRoot) {
-  const path = process.env[CREDENTIALS_PATH_TEST_OVERRIDE_ENV] || join(repoRoot, "data", ".credentials.json");
+  const path = credentialsFilePath(repoRoot);
   if (!existsSync(path)) return null;
   try {
     return JSON.parse(readFileSync(path, "utf8"));

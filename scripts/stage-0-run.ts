@@ -147,6 +147,7 @@
  * @see scripts/clarice-novos-run.ts (padrão de referência, #4941)
  * @see scripts/audience-run.ts (padrão de 2 fases pra dependência MCP-only, #5192)
  */
+import { FB_CREDENTIALS_FILE, resolveSecretFile } from "./lib/secret-files.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve, win32 as pathWin32 } from "node:path";
@@ -553,7 +554,7 @@ export function facebookVerifyGate(deps: Stage0RunDeps): { run: true } | { run: 
   } catch {
     // config ausente/ilegível → fallback de compat do helper (só a `diaria`).
   }
-  const credsPath = resolve(deps.rootDir, "data", ".fb-credentials.json");
+  const credsPath = resolveSecretFile(FB_CREDENTIALS_FILE, deps.rootDir, deps.existsSync);
   let fileCreds: FacebookCredentialsFile = {};
   if (deps.existsSync(credsPath)) {
     try {

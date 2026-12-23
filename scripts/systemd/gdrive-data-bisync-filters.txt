@@ -41,6 +41,7 @@
 - inbox*.md
 - drive-cache*.json
 - *safeBackup*
+- *credentials*.json*
 # END data-local-only, raiz de data/
 #
 # Cache de depuracao por maquina (#13404). Um corpo

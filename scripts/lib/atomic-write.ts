@@ -30,6 +30,8 @@ import {
   existsSync,
   unlinkSync,
   readFileSync,
+  statSync,
+  chmodSync,
 } from "node:fs";
 import { dirname, resolve } from "node:path";
 
@@ -53,9 +55,23 @@ export interface AtomicWriteOptions {
   /**
    * Permissão do arquivo criado (ex.: `0o600` para token, #16190). O temp é
    * criado já com ela, então nunca existe uma janela legível por outros
-   * usuários. Ausente: o default do `writeFileSync` (0666 menos a umask).
+   * usuários. Ausente: preserva a permissão do arquivo que está sendo
+   * substituído (#16377; sem isso o rename trocava um 0600 por um arquivo com
+   * a umask, em geral 0644); arquivo novo usa o default do `writeFileSync`.
+   * No Windows a preservação não se aplica.
    */
   mode?: number;
+}
+
+/** Permissão do arquivo que vai ser substituído; `undefined` no Windows ou se não existe. */
+function existingMode(path: string): number | undefined {
+  if (process.platform === "win32") return undefined;
+  try {
+    return statSync(path).mode & 0o777;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
+  }
 }
 
 /**
@@ -82,10 +98,13 @@ export function writeFileAtomic(
   const tmpPath = resolve(dir, `.${absTarget.split(/[\\/]/).pop()}.${tmpSuffix()}`);
 
   try {
+    const mode = opts.mode ?? existingMode(absTarget);
+    // `| 0o200`: o fsync abaixo abre o temp para escrita.
+    const modeOpt = mode !== undefined ? { mode: mode | 0o200 } : {};
     if (typeof content === "string") {
-      writeFileSync(tmpPath, content, { encoding, ...(opts.mode !== undefined ? { mode: opts.mode } : {}) });
+      writeFileSync(tmpPath, content, { encoding, ...modeOpt });
     } else {
-      writeFileSync(tmpPath, content, opts.mode !== undefined ? { mode: opts.mode } : undefined);
+      writeFileSync(tmpPath, content, modeOpt);
     }
 
     if (wantFsync) {
@@ -96,6 +115,17 @@ export function writeFileAtomic(
         fsyncSync(fd);
       } finally {
         closeSync(fd);
+      }
+    }
+
+    // #16377: o mode da criação passa pela umask; o chmod deixa exato. Falha
+    // (filesystem sem permissões POSIX) não perde a escrita: o temp já nasceu
+    // com permissão igual ou menor que a pedida, salvo o bit de escrita do dono.
+    if (mode !== undefined && process.platform !== "win32") {
+      try {
+        chmodSync(tmpPath, mode);
+      } catch (e) {
+        console.error(`[atomic-write] aviso: permissão de ${absTarget} não ajustada (${(e as Error).message}).`);
       }
     }
 

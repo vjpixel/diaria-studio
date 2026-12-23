@@ -3,7 +3,7 @@
  *
  * Setup único de OAuth 2.0 para as APIs do Google (Drive + Gmail).
  * Abre o browser para o fluxo de consentimento e salva os tokens em
- * `data/.credentials.json`.
+ * `~/.config/diaria/.credentials.json` (#16377).
  *
  * Pré-requisitos:
  *   1. Crie um projeto no Google Cloud Console (console.cloud.google.com).
@@ -15,7 +15,7 @@
  *      Ou adicione ao seu .env local (não commitado).
  *   5. Execute: npx tsx scripts/oauth-setup.ts
  *
- * O script salva os tokens em `data/.credentials.json` (gitignored).
+ * O script salva os tokens em `~/.config/diaria/.credentials.json` (0600).
  * Após o setup, drive-sync.ts e inbox-drain.ts usam esses tokens automaticamente.
  *
  * Scopes necessários — LISTA NÃO-AUTORITATIVA. A fonte de verdade é o array
@@ -49,17 +49,18 @@
  */
 
 import { createServer } from "node:http";
-import { mkdirSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { GOOGLE_CREDENTIALS_FILE, secretsDir } from "./lib/secret-files.ts";
 import { invalidateGoogleTokenCache } from "./lib/google-auth.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 
-const ROOT = resolve(import.meta.dirname, "..");
-const CREDENTIALS_PATH = resolve(ROOT, "data", ".credentials.json");
+// #16377: fora de data/ (sincronizada pelo Drive); um token por máquina.
+const CREDENTIALS_PATH = join(secretsDir(), GOOGLE_CREDENTIALS_FILE);
 const REDIRECT_PORT = 8765;
 const REDIRECT_URI = `http://localhost:${REDIRECT_PORT}/oauth/callback`;
 
@@ -318,9 +319,7 @@ async function main(): Promise<number | void> {
     return 1;
   }
 
-  // Garantir que data/ existe
-  const dataDir = resolve(ROOT, "data");
-  if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true });
+  mkdirSync(secretsDir(), { recursive: true, mode: 0o700 });
 
   const credentials = {
     client_id: clientId,
@@ -341,12 +340,16 @@ async function main(): Promise<number | void> {
   // um incidente (o editor re-autentica aqui em resposta ao banner de token
   // expirado) — o momento em que um refresh concorrente de outro script via
   // Task Scheduler é mais provável, não menos.
-  writeFileAtomic(CREDENTIALS_PATH, JSON.stringify(credentials, null, 2) + "\n");
+  writeFileAtomic(CREDENTIALS_PATH, JSON.stringify(credentials, null, 2) + "\n", { mode: 0o600 });
   // #16190: conta nova = cache local do access token antigo descartado. Esta
   // escrita completa (com access_token/expiry_ms) segue de propósito: código
   // velho em outra máquina ainda lê esses campos.
   invalidateGoogleTokenCache();
   console.log(`\n✅ Tokens salvos em ${CREDENTIALS_PATH}`);
+  console.log(
+    "ℹ️  O token vale só nesta máquina (#16377): rode este setup também nas outras. " +
+      "Uma cópia antiga em data/.credentials.json deixa de ser lida aqui.",
+  );
   console.log("\nSetup concluído! Próximos passos:");
   console.log("  • drive-sync.ts e inbox-drain.ts agora funcionam automaticamente.");
   console.log("  • Para testar: npx tsx scripts/drive-sync.ts --mode push --edition-dir data/editions/YYMMDD/ --stage 0 --files ''");
