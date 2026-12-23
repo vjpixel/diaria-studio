@@ -566,7 +566,7 @@ escritor por fase, o `300` só cria e o Neo só atualiza).
 | Task | Agenda | Estado | Script principal | Log em `data/` | Arquivo exigido | Grupos |
 |---|---|---|---|---|---|---|
 | Diaria-Apoios-Diff-Alarm | daily 09:45 | armada | `scripts/apoios-diff-alarm.ts` | `apoia-se/.diff-alarm.log` |  | G7, G10 |
-| Diaria-Artigos-Apoio-Kv-Sync | daily 10:17 | armada | `scripts/sync-artigos-apoio-kv.ts` | `apoia-se/.artigos-kv-sync.log` | `apoia-se/contacts.jsonl` | G7, G10 |
+| Diaria-Artigos-Apoio-Kv-Sync | daily 10:17 | armada | `scripts/sync-artigos-apoio-kv.ts`, `scripts/sync-semanais-apoio.ts` | `apoia-se/.artigos-kv-sync.log` | `apoia-se/contacts.jsonl` | G7, G10 |
 | Diaria-Kv-Image-Binding-Smoke | daily 06:45 | desarmada | `scripts/check-kv-image-binding.ts` | `kv-image-smoke/.check.log` |  | G10 |
 | Diaria-Regen-Home-Watchdog | daily 06:20 | armada | `scripts/check-regen-home.ts` | `regen-home-watchdog/.check.log` |  | G1, G10 |
 | Diaria-Video-D1-Link-Watch | daily 06:05 | armada | `scripts/video-d1-link-watch.ts` | `video-d1-link-watch/.watch.log` | `editions` | G4, G1, G10 |

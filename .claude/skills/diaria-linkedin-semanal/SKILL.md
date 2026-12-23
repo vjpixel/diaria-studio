@@ -189,7 +189,7 @@ npx tsx scripts/kit-sync.ts
 Incremental e barato (mesma chamada que o Stage 0 diário faz no batch
 0h.1-kit, #7570) — rodar duas vezes não custa nada. **Não é opcional:** o
 Kit é o canal vivo desde 04/09/2026 (#7388), e numa máquina que não rodou
-Stage 0 recente (clone fresco, `data/` ainda sincronizando pelo OneDrive,
+Stage 0 recente (clone fresco, `data/` ainda sincronizando pelo Google Drive,
 ou um dia sem edição) `data/kit-cache/broadcasts/` pode estar vazio. Aí a
 seleção sairia com **0 cliques pra semana inteira, em silêncio** — o
 manifest do passo 1b NÃO cobre isso (é Beehiiv-only, ver abaixo). Foi
@@ -586,7 +586,7 @@ Publique via `Artifact`:
    do #5321, default aplicado precisa aparecer visível.
 5. **Onde montar a prévia (#12788):** no scratchpad da sessão, nunca em
    `data/`. `data/` é junction/symlink para fora do working directory
-   (OneDrive), e a ferramenta `Artifact` recusa arquivo de suporte que não
+   (Google Drive), e a ferramenta `Artifact` recusa arquivo de suporte que não
    esteja no working directory nem no scratchpad: no ciclo `26w45` a 1ª
    tentativa falhou por a capa estar em `data/weekly/{cycle}/`. Antes de
    publicar, copie para uma pasta do scratchpad (ex.

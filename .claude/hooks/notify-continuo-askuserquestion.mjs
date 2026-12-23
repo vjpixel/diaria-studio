@@ -90,7 +90,7 @@ const GMAIL_IO_TIMEOUT_MS = 4_000;
  * (`CREDENTIALS_PATH_TEST_OVERRIDE_ENV`) — permite que
  * `test/notify-continuo-askuserquestion.test.ts` force um path de
  * credenciais FAKE sem depender de `data/.credentials.json` real (que pode
- * existir de verdade na máquina que roda a suíte, junction OneDrive). Nunca
+ * existir de verdade na máquina que roda a suíte, via link `data/`). Nunca
  * setar fora de testes. */
 const CREDENTIALS_PATH_TEST_OVERRIDE_ENV = "DIARIA_TEST_CREDENTIALS_PATH";
 

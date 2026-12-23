@@ -23,11 +23,13 @@
  *     [--json]
  *
  * Exit: 0 = ok; 1 = arquivo ausente, desatualizado (marcador/sha/mtime),
- * sem imagem, imagem fora do KV, seta, ou sem link `utm_source=clarice`.
+ * sem imagem, imagem fora do KV, seta, sem link `utm_source=clarice`, ou com
+ * destaque de edição conhecida apontando para a fonte (#16289).
  * A última linha do stdout é pronta pra colar no relatório.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import {
@@ -42,8 +44,12 @@ import {
   evaluatePreflight,
   pickLastSentNovosCampaign,
   type DashboardCampaign,
+  type PreflightRelink,
   type PreflightResult,
 } from "./lib/clarice-novos-preflight.ts";
+import { relinkMonthlyEditionHtml } from "./monthly-relink-to-diaria.ts"; // #16289
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 export const DEFAULT_DASHBOARD_URL = "https://clarice-dashboard.diaria.workers.dev";
 
@@ -51,6 +57,9 @@ export interface PreflightMainOverrides {
   resolveCycle?: (subjectOverride?: string) => ResolveLatestMonthlyCycleResult;
   activityDeps?: ClariceActivityDeps;
   fetchFn?: typeof fetch;
+  /** #16289: pasta do ciclo e raiz usadas no relink simulado (testes). */
+  monthlyDir?: string;
+  rootDir?: string;
   log?: (line: string) => void;
   err?: (line: string) => void;
 }
@@ -200,7 +209,20 @@ export async function runPreflight(argv: string[], overrides: PreflightMainOverr
     }
   }
 
+  // #16289: relink em memória, nada é gravado.
+  let relink: PreflightRelink | null = null;
+  if (html != null) {
+    try {
+      const dir = overrides.monthlyDir ?? monthlyDir(cycle, { allowLegacyFallback: false });
+      const r = relinkMonthlyEditionHtml(html, dir, overrides.rootDir ?? ROOT, undefined, undefined, { hrefOnly: true });
+      relink = { relinkable: r.relinked, semUrl: r.semUrlEdicao, edicoesSemUrl: r.edicoesSemUrl };
+    } catch (e) {
+      relink = { relinkable: 0, semUrl: 0, edicoesSemUrl: [], error: (e as Error).message };
+    }
+  }
+
   const result: PreflightResult = evaluatePreflight({
+    relink,
     cycle,
     htmlPath,
     html,

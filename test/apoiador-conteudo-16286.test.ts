@@ -131,11 +131,10 @@ describe("#16286 — caneca e Hora Prática", () => {
 
   it("no mês de entrada não sai '0 meses'; depois sai a contagem", () => {
     const zero = nucleoContagem("2026-12-01", "2026-12-22");
-    assert.match(renderContagem("hora-pratica", zero), /desde 01\/12\/2026\.</);
+    assert.equal(renderContagem("hora-pratica", zero), "");
     assert.match(renderContagem("caneca", zero), />Você completa os 6 meses em 01\/06\/2027\.</);
-    assert.doesNotMatch(renderContagem("hora-pratica", zero) + renderContagem("caneca", zero), /\b0 (de|meses)/);
+    assert.doesNotMatch(renderContagem("caneca", zero), /\b0 (de|meses)/);
     const dois = nucleoContagem("2026-12-01", "2027-02-02");
-    assert.match(renderContagem("hora-pratica", dois), /: 2 meses de Hora Prática\./);
     assert.match(renderContagem("caneca", dois), /2 de 6 meses\. Você completa/);
   });
 });

@@ -8,6 +8,8 @@ Serve as **três retrospectivas** da diar.ia.br num domínio só — `retrospect
 | `/AAAA` | retrospectiva anual (janeiro, ano civil) | cadastro grátis | assinante `active` no Kit |
 | `/aniversarioAAAA` | retrospectiva de aniversário (agosto) | cadastro grátis | assinante `active` no Kit |
 
+Também moram aqui o Manual de Bolso (`/manual-de-bolso/AAMM`, #14545) e os semanais do apoio (#16298): `/atualiza-ai/AAMMDD` (Clube para cima, allowlist `emails`) e `/claude-em-dia/AAMMDD` (Conselho e Núcleo, allowlist `emails-manual-de-bolso`), com o HTML em `semanal:{produto}:AAMMDD` no KV `ARTICLES`, copiado do broadcast enviado por `scripts/sync-semanais-apoio.ts`. Sem trecho público e `noindex`.
+
 `especial.diar.ia.br` (**Artigo Especial**, apoio R$10+) **não** mora aqui: é outro produto, outro tier e outro mecanismo de gate (KV por hash de e-mail + cookie de sessão). Ver `workers/artigos`.
 
 ## Origem (#7658)
