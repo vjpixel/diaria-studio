@@ -1,0 +1,349 @@
+#!/usr/bin/env tsx
+/**
+ * carrossel-narrativo.ts (#16273) — produz o carrossel narrativo pintado de um
+ * destaque, só pela assinatura do Codex (nunca por API paga).
+ *
+ * Uso, um passo por vez (cada um pula o que já está pronto):
+ *   npx tsx scripts/carrossel-narrativo.ts roteiro --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4]
+ *   npx tsx scripts/carrossel-narrativo.ts pintar  --dir DIR [--cenas …] [--refazer] [--paralelo 4]
+ *   npx tsx scripts/carrossel-narrativo.ts montar  --dir DIR [--cenas …] [--cta CTA.jpg] [--python EXE]
+ *   npx tsx scripts/carrossel-narrativo.ts subir   --dir DIR --edition-dir EDICAO [--aceitar-avisos]
+ *
+ * DIR tem o `spec.json` (`NarrativeSpec`, scripts/lib/narrative-carousel.ts):
+ *   { "source_url": "https://…", "personagens": "…", "referencia": "personagens.jpg",
+ *     "cenas": [{ "titulo": "…", "texto": "…", "cena": "…" }] }
+ *
+ * Depois do `roteiro`, conferir cada `roteiro-N.jpg` ANTES de pintar: no piloto,
+ * 5 de 6 folhas precisaram de correção (rosto trocado, movimento para trás).
+ * `subir` publica os arquivos no R2 e grava `_internal/carrossel-narrativo.json`,
+ * que o `publish-instagram.ts --schedule` lê: só rodar com o visual aprovado.
+ * Cena alterada na spec depois do roteiro dá erro até o `--refazer`; slide feito
+ * de texto ou pintura antigos não sobe.
+ * Consumo: 5 imagens do Codex por cena.
+ */
+import "dotenv/config";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import sharp from "sharp";
+// @ts-expect-error — módulo JS sem tipos
+import { generateWithCodex } from "./codex-image.js";
+import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
+import { runCli } from "./lib/cli-exit.ts";
+import { resolveVideoPython } from "./lib/diaria/video-montage-env.ts";
+import {
+  approvedUrls,
+  buildStoryboardPrompt,
+  manifestEntryProblem,
+  NARRATIVE_MANIFEST,
+  PAINT_PROMPT,
+  parseNarrativeSpec,
+  readNarrativeManifest,
+  type NarrativeManifestEntry,
+  type NarrativeScene,
+  type NarrativeSpec,
+} from "./lib/narrative-carousel.ts";
+import { loadR2UploadConfig, reuseOrUploadToR2 } from "./lib/r2-object-upload.ts";
+import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
+import { COLORS } from "./lib/shared/design-tokens.ts";
+import { esc } from "./lib/social-card-4x5.ts";
+import { canonicalize } from "./lib/url-utils.ts";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const PY = join(ROOT, "scripts/carrossel/pintura.py");
+const W = 1080;
+const H = 1350;
+/** Onde a pintura começa (igual a TOPO em pintura.py) e a última linha de base do texto. */
+const ART_TOP = 550;
+const TEXT_BOTTOM = ART_TOP - 20;
+const PAD = 80;
+
+/** Roda `fn` em até `limit` ao mesmo tempo; devolve as falhas em vez de parar as outras. */
+export async function runPool<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<Array<{ item: T; error: Error }>> {
+  const failures: Array<{ item: T; error: Error }> = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      try {
+        await fn(item);
+      } catch (e) {
+        failures.push({ item, error: e as Error });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return failures;
+}
+
+/** Cenas cujo hash gravado difere do atual. Sem hash gravado (arquivo de antes, ou posto à mão) vale como atual. */
+export function staleScenes(scenes: number[], recorded: (n: number) => string | null, current: (n: number) => string): number[] {
+  return scenes.filter((n) => {
+    const r = recorded(n);
+    return r !== null && r !== current(n);
+  });
+}
+
+/** `--cenas 2,5` → [2, 5]; ausente = todas. Lança fora do intervalo. */
+export function parseScenes(value: string | undefined, total: number): number[] {
+  if (value === undefined) return Array.from({ length: total }, (_, i) => i + 1);
+  const list = value.split(",").map((s) => Number(s.trim()));
+  if (!list.length || list.some((n) => !Number.isInteger(n) || n < 1 || n > total)) throw new Error(`--cenas: use números de 1 a ${total}`);
+  return [...new Set(list)];
+}
+
+async function textWidth(text: string, size: number, weight: number): Promise<number> {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="200"><rect width="4000" height="200" fill="#fff"/><text x="10" y="120" font-family="Georgia" font-size="${size}" font-weight="${weight}">${esc(text)}</text></svg>`;
+  return (await sharp(Buffer.from(svg)).trim().toBuffer({ resolveWithObject: true })).info.width;
+}
+
+async function wrap(text: string, size: number, weight: number): Promise<string[]> {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.trim().split(/\s+/)) {
+    if ((await textWidth(word, size, weight)) > W - 2 * PAD) throw new Error(`"${word}" não cabe na largura do slide; reescrever`);
+    const candidate = line ? `${line} ${word}` : word;
+    if (line && (await textWidth(candidate, size, weight)) > W - 2 * PAD) {
+      lines.push(line);
+      line = word;
+    } else line = candidate;
+  }
+  return [...lines, line];
+}
+
+/** Fundo do slide com o texto. Texto que não cabe é REESCRITO, nunca encolhido: lança. */
+export async function renderTextBase(scene: Pick<NarrativeScene, "titulo" | "texto">, n: number): Promise<Buffer> {
+  const size = n === 1 ? 70 : 62;
+  let y = 86;
+  let svg = `<text x="${PAD}" y="68" font-family="Geist, 'Segoe UI', sans-serif" font-size="28" font-weight="600" fill="${COLORS.brand}">diar.ia.br</text>`;
+  for (const l of await wrap(scene.titulo, size, 700)) {
+    y += size * 1.15;
+    svg += `<text x="${PAD}" y="${y}" font-family="Georgia" font-size="${size}" font-weight="700" fill="${COLORS.ink}">${esc(l)}</text>`;
+  }
+  y += 20;
+  for (const l of await wrap(scene.texto, 44, 400)) {
+    y += 44 * 1.32;
+    svg += `<text x="${PAD}" y="${y}" font-family="Georgia" font-size="44" fill="${COLORS.ink}">${esc(l)}</text>`;
+  }
+  if (y > TEXT_BOTTOM) throw new Error(`slide ${n}: o texto passa ${Math.round(y - TEXT_BOTTOM)} px da faixa; reescrever mais curto`);
+  return sharp({ create: { width: W, height: H, channels: 3, background: COLORS.paper } })
+    .composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">${svg}</svg>`), left: 0, top: 0 }])
+    .png()
+    .toBuffer();
+}
+
+/** Roda a pintura.py e devolve a saída (os avisos de alinhamento). */
+function runPython(python: string, args: string[]): Promise<string> {
+  return new Promise((ok, fail) => {
+    const p = spawn(python, ["-P", PY, ...args], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (out += d));
+    p.on("error", (e) => fail(new Error(`${python}: ${e.message}`)));
+    p.on("close", (code) => {
+      if (code === 0) ok(out.trim());
+      else fail(new Error(`pintura.py ${args[0]} (exit ${code}): ${out.trim().slice(-600)}`));
+    });
+  });
+}
+
+/** Uma imagem do Codex. As referências vão por uma pasta temporária: o CLI não aceita espaço no caminho. */
+async function codex(prompt: string, out: string, refs: string[]): Promise<void> {
+  const cfg = (JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")) as { codex?: object }).codex ?? {};
+  const tmp = mkdtempSync(join(tmpdir(), "carrossel-"));
+  try {
+    const reference_images = refs.map((r, i) => {
+      const f = join(tmp, `ref${i}.jpg`);
+      copyFileSync(r, f);
+      return f;
+    });
+    const t0 = Date.now();
+    await generateWithCodex({ raw_prompt: prompt, final_width: 2160, final_height: 1600, max_aspect_mismatch: 1.04, reference_images }, out, cfg);
+    console.log(`${basename(out)}: ${Math.round((Date.now() - t0) / 1000)} s`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function report(failures: Array<{ item: unknown; error: Error }>): number {
+  for (const f of failures) console.error(`FALHOU ${JSON.stringify(f.item)}: ${f.error.message}`);
+  return failures.length ? 1 : 0;
+}
+
+const sha = (...parts: Array<string | Buffer>) => {
+  const h = createHash("sha256");
+  for (const p of parts) h.update(createHash("sha256").update(p).digest());
+  return h.digest("hex");
+};
+const readText = (f: string) => (existsSync(f) ? readFileSync(f, "utf8") : null);
+const paintFile = (dir: string, n: number, k: number) => join(dir, "pintura", `tinta-${n}-${k}.jpg`);
+
+/** Do que o slide N é feito: texto, roteiro e as 4 folhas pintadas. */
+export function slideInputsHash(dir: string, scene: NarrativeScene, n: number): string {
+  return sha(scene.titulo, scene.texto, readFileSync(join(dir, `roteiro-${n}.jpg`)), ...[0, 1, 2, 3].map((k) => readFileSync(paintFile(dir, n, k))));
+}
+
+/** Registro do slide montado; só existe depois de um `montar` que deu certo. */
+export const slideRecordPath = (dir: string, n: number) => join(dir, "pintura", `slide-${n}.json`);
+
+/** Slides na ordem, com o convite no fim. Lança se faltar arquivo, se o slide for de texto ou pintura antigos, ou se tiver aviso não aceito. */
+export function collectSlides(dir: string, cenas: NarrativeScene[], acceptWarnings = false): Array<{ media: string; still: string }> {
+  const slides = Array.from({ length: cenas.length }, (_, i) => ({ media: join(dir, `slide-${i + 1}.mp4`), still: join(dir, `slide-${i + 1}.jpg`) }));
+  const cta = join(dir, "convite.jpg");
+  slides.push({ media: cta, still: cta });
+  const missing = [...new Set(slides.flatMap((s) => [s.media, s.still]))].filter((f) => !existsSync(f));
+  if (missing.length) throw new Error(`faltam slides (rode "montar"): ${missing.map((f) => basename(f)).join(", ")}`);
+  cenas.forEach((cena, i) => {
+    const n = i + 1;
+    const raw = readText(slideRecordPath(dir, n));
+    const rec = raw ? (JSON.parse(raw) as { hash: string; avisos: string }) : null;
+    if (rec?.hash !== slideInputsHash(dir, cena, n)) throw new Error(`slide ${n} desatualizado: rode "montar --cenas ${n}"`);
+    if (rec.avisos && !acceptWarnings) throw new Error(`slide ${n} com aviso: ${rec.avisos}\nConferir prova-${n}.jpg e repetir com --aceitar-avisos, ou refazer a pintura`);
+  });
+  return slides;
+}
+
+async function upload(dir: string, spec: NarrativeSpec, editionDir: string, acceptWarnings: boolean): Promise<number> {
+  const edition = basename(editionDir);
+  if (!/^\d{6}$/.test(edition) || !existsSync(join(editionDir, "_internal"))) throw new Error(`--edition-dir: ${editionDir} não é uma edição`);
+  if (!approvedUrls(editionDir).includes(canonicalize(spec.source_url))) throw new Error(`source_url não é destaque da ${edition}: ${spec.source_url}`);
+  const slides = collectSlides(dir, spec.cenas, acceptWarnings);
+  const cfg = loadR2UploadConfig(process.env);
+  if (!cfg.ready) throw new Error(`R2 sem configuração: ${cfg.missing.join(", ")}`);
+  const deps = { fetch: (u: string, i?: RequestInit) => fetch(u, i), now: () => new Date() };
+  const put = async (file: string) => {
+    const body = readFileSync(file);
+    const hash = createHash("sha256").update(body).digest("hex").slice(0, 12);
+    const video = file.endsWith(".mp4");
+    const key = `carrossel/${edition}/${basename(file).replace(/\.\w+$/, "")}-${hash}.${video ? "mp4" : "jpg"}`;
+    const { url } = await reuseOrUploadToR2(deps, cfg.config, key, body, video ? "video/mp4" : "image/jpeg");
+    return { type: video ? ("video" as const) : ("image" as const), url };
+  };
+  const entry: NarrativeManifestEntry = { source_url: spec.source_url, media: [], stills: [] };
+  for (const s of slides) {
+    const media = await put(s.media);
+    entry.media.push(media);
+    entry.stills.push(s.still === s.media ? media.url : (await put(s.still)).url);
+  }
+  const problem = manifestEntryProblem(entry);
+  if (problem) throw new Error(`manifesto inválido: ${problem}`);
+  const others = readNarrativeManifest(editionDir).filter((e) => canonicalize(e.source_url) !== canonicalize(entry.source_url));
+  writeFileSync(join(editionDir, NARRATIVE_MANIFEST), JSON.stringify([...others, entry], null, 2) + "\n");
+  console.log(`${NARRATIVE_MANIFEST}: ${entry.media.length} slides de ${entry.source_url}`);
+  if (existsSync(join(editionDir, "_internal/06-social-published.json"))) {
+    console.warn("[aviso] a Etapa 5 já rodou nesta edição: post do Instagram já agendado não muda sozinho");
+  }
+  return 0;
+}
+
+const FLAGS = {
+  script: "scripts/carrossel-narrativo.ts",
+  booleans: ["refazer", "aceitar-avisos"],
+  values: ["dir", "cenas", "paralelo", "cta", "python", "edition-dir"],
+};
+
+async function main(): Promise<number> {
+  // `--cena 2 --refazer` (typo) apagaria a pintura de todas as cenas.
+  const check = resolveCliAction(process.argv.slice(3), FLAGS);
+  if (check.kind === "error") {
+    console.error(check.message);
+    return 2;
+  }
+  if (check.kind === "help" || ["-h", "--help"].includes(process.argv[2])) {
+    console.log(formatCliUsage(FLAGS));
+    return 0;
+  }
+  const { positional, values, flags } = parseArgs(process.argv.slice(2));
+  const step = positional[0];
+  if (!values.dir || !["roteiro", "pintar", "montar", "subir"].includes(step ?? "")) {
+    console.error("Uso: carrossel-narrativo.ts roteiro|pintar|montar|subir --dir DIR [--cenas 2,5] [--refazer] [--paralelo 4] [--cta F] [--edition-dir E] [--aceitar-avisos]");
+    return 2;
+  }
+  const dir = resolve(values.dir);
+  const spec = parseNarrativeSpec(JSON.parse(readFileSync(join(dir, "spec.json"), "utf8")));
+  const scenes = parseScenes(values.cenas, spec.cenas.length);
+  const limit = Number(values.paralelo ?? 4);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 8) throw new Error("--paralelo: use de 1 a 8");
+  const redo = flags.has("refazer");
+  const at = (name: string) => join(dir, name);
+  const python = () => resolveVideoPython({ flag: values.python, env: process.env.DIARIA_VIDEO_PYTHON, platform: process.platform, home: homedir(), exists: existsSync }).python;
+  const wip = at("pintura");
+  mkdirSync(wip, { recursive: true });
+  /** Slide de uma cena: vale só para o texto e a pintura de que saiu. */
+  const dropSlide = (n: number) => [at(`slide-${n}.mp4`), at(`slide-${n}.jpg`), slideRecordPath(dir, n)].forEach((f) => rmSync(f, { force: true }));
+  /** Pinturas de uma cena: valem só para o roteiro de que saíram. */
+  const dropPaint = (n: number) => {
+    [0, 1, 2, 3].forEach((k) => rmSync(paintFile(dir, n, k), { force: true }));
+    dropSlide(n);
+  };
+  const skipped = (ns: number[]) => ns.length && console.log(`já prontas, puladas (use --refazer): cenas ${ns.join(", ")}`);
+
+  const ref = spec.referencia ? at(spec.referencia) : null;
+  if (ref && !existsSync(ref)) throw new Error(`referencia não encontrada: ${ref}`);
+  const prompt = (n: number) => buildStoryboardPrompt(spec, spec.cenas[n - 1], ref !== null);
+  const hash = (n: number) => sha(prompt(n), ref ? readFileSync(ref) : "");
+  const hashFile = (n: number) => join(wip, `roteiro-${n}.sha`);
+  // Em todos os passos: spec mudada depois do roteiro não pode chegar ao `subir`.
+  const used = step === "subir" ? parseScenes(undefined, spec.cenas.length) : scenes;
+  const ready = used.filter((n) => !(step === "roteiro" && redo) && existsSync(at(`roteiro-${n}.jpg`)));
+  const stale = staleScenes(ready, (n) => readText(hashFile(n)), hash);
+  if (stale.length) throw new Error(`a spec mudou depois do roteiro das cenas ${stale.join(", ")}: rode "roteiro --cenas ${stale.join(",")} --refazer"`);
+
+  if (step === "roteiro") {
+    skipped(ready);
+    return report(
+      await runPool(scenes.filter((n) => !ready.includes(n)), limit, async (n) => {
+        await codex(prompt(n), at(`roteiro-${n}.jpg`), ref ? [ref] : []);
+        dropPaint(n);
+        writeFileSync(hashFile(n), hash(n));
+      }),
+    );
+  }
+
+  const absent = scenes.filter((n) => !existsSync(at(`roteiro-${n}.jpg`)));
+  if (step !== "subir" && absent.length) throw new Error(`sem roteiro das cenas ${absent.join(", ")}`);
+
+  const paintedFrom = (n: number) => join(wip, `tinta-${n}.sha`);
+  const storyboardHash = (n: number) => sha(readFileSync(at(`roteiro-${n}.jpg`)));
+
+  if (step === "pintar") {
+    const todo: Array<{ n: number; k: number }> = [];
+    for (const n of scenes) {
+      // Roteiro trocado (até à mão) invalida a pintura.
+      if (redo || staleScenes([n], (i) => readText(paintedFrom(i)), storyboardHash).length) dropPaint(n);
+      writeFileSync(paintedFrom(n), storyboardHash(n));
+      const ks = [0, 1, 2, 3].filter((k) => !existsSync(paintFile(dir, n, k)));
+      if (!ks.length) skipped([n]);
+      else await runPython(python(), ["guias", at(`roteiro-${n}.jpg`), join(wip, `guia-${n}`)]);
+      todo.push(...ks.map((k) => ({ n, k })));
+    }
+    return report(await runPool(todo, limit, ({ n, k }) => codex(PAINT_PROMPT, paintFile(dir, n, k), [join(wip, `guia-${n}-${k}.jpg`)])));
+  }
+
+  if (step === "montar") {
+    const old = staleScenes(scenes, (n) => readText(paintedFrom(n)), storyboardHash);
+    if (old.length) throw new Error(`pintura feita de outro roteiro nas cenas ${old.join(", ")}: rode "pintar --cenas ${old.join(",")}"`);
+    await assertBrandSerifAvailable("carrossel-narrativo");
+    const py = python();
+    const failures = await runPool(scenes, 2, async (n) => {
+      dropSlide(n);
+      const base = join(wip, `base-${n}.png`);
+      writeFileSync(base, await renderTextBase(spec.cenas[n - 1], n));
+      const hash = slideInputsHash(dir, spec.cenas[n - 1], n);
+      const avisos = await runPython(py, ["montar", at(`roteiro-${n}.jpg`), join(wip, `tinta-${n}`), base, at(`slide-${n}.mp4`), at(`slide-${n}.jpg`), at(`prova-${n}.jpg`)]);
+      if (avisos) console.warn(`cena ${n}: ${avisos}`);
+      writeFileSync(slideRecordPath(dir, n), JSON.stringify({ hash, avisos }));
+    });
+    if (values.cta) await sharp(resolve(values.cta)).resize(W, H).jpeg({ quality: 92 }).toFile(at("convite.jpg"));
+    else if (!existsSync(at("convite.jpg"))) console.warn('[aviso] sem convite.jpg: passe --cta com o "04-d*-carousel-cta-4x5.jpg" da edição');
+    return report(failures);
+  }
+
+  if (!values["edition-dir"]) throw new Error("subir exige --edition-dir");
+  return upload(dir, spec, resolve(values["edition-dir"]), flags.has("aceitar-avisos"));
+}
+
+if (isMainModule(import.meta.url)) runCli(main);

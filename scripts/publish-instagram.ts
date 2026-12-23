@@ -66,6 +66,7 @@ import { decideResumeOrRetry, formatRetryOutsideDispatch, parseRetryIdList, retr
 import { extractPlatformSection, parseDestaqueHeaders } from "./lint-social-md.ts";
 import { selectSocialCardImageFile, missingSocialCardReason } from "./lib/select-social-card-image.ts"; // #4090 item 5, #12226
 import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts"; // #6005 Parte B
+import { resolveNarrativeCarousel } from "./lib/narrative-carousel.ts"; // #16273
 import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893 — capa do carrossel com o indicador
 import { extractSection, extractDestaqueBlock, assertNoScaffolding } from "./lib/extract-section.ts"; // #2834 fonte única (era duplicada aqui/publish-threads.ts/lint-social-md.ts); #4309 — extração do `## dN` + guard de scaffolding
 import { toSocialPostText } from "./lib/social-post-text.ts"; // #6862 — Instagram não renderiza markdown; #10441 ponto único do texto de post
@@ -1038,9 +1039,15 @@ async function main(): Promise<number | void> {
     // por causa do carrossel.
     // #9568: 4º post — carrossel de N slides (capa → p1..pN → CTA) ou [capa].
     // #14893: carrossel desliza — capa com o indicador quando o flag está ligado.
+    // #16273: carrossel narrativo pronto para esta notícia vence o de sempre.
+    const narrative = umReady ? null : resolveNarrativeCarousel(editionDir, d);
     const imageUrls = umReady
       ? umReady.imageUrls
+      : narrative
+      ? narrative.stills
       : resolveCarouselImageUrls(images, d, { swipeCover: isCarouselSwipeIndicatorEnabled() }) ?? [imageUrl];
+
+    if (narrative && !doSchedule) console.warn(`[instagram] ${d}: carrossel animado só sai com --schedule; publicando os slides parados (#16273)`);
 
     // #3817 — modo --schedule: enfileira no Worker em vez de publicar agora.
     // scheduled_at vem da MESMA fonte usada por Facebook/LinkedIn
@@ -1083,6 +1090,7 @@ async function main(): Promise<number | void> {
           // preservando o payload de sempre; presente (array 2-10) faz o
           // Worker despachar pro caminho `fireInstagramCarousel` (#4153).
           ...(imageUrls.length > 1 && { image_urls: imageUrls }),
+          ...(narrative && { carousel_media: narrative.media }), // #16273
           scheduled_at: scheduledIso,
           destaque: d,
           channel: "instagram",
@@ -1105,6 +1113,7 @@ async function main(): Promise<number | void> {
             status: "scheduled",
             scheduled_at: scheduledIso,
             worker_queue_key: response.key,
+            ...(narrative && { carousel_requested: "animado" }), // #16273: o pedido; se saiu parado, o Worker registra em /video-fallbacks
             ...(umReady?.firstComment && { first_comment_queued: true }), // #11724
           };
           tagAndAppend(entry);

@@ -141,6 +141,47 @@ export function buildDlqAlarmFindings(
   return findings;
 }
 
+/** Item do `GET /video-fallbacks` do Worker (#16273). */
+export interface VideoFallbackItem {
+  key: string;
+  destaque?: unknown;
+  scheduled_at?: unknown;
+  reason?: unknown;
+}
+
+/** #16273 — carrossel com vídeo do Instagram que saiu com os slides parados: o post está no ar, a causa não. */
+export function buildVideoFallbackFindings(items: readonly VideoFallbackItem[], opts: BuildDlqAlarmFindingsOptions): AlarmFinding[] {
+  const cutoff = opts.now.getTime() - (opts.lookbackDays ?? DLQ_ALARM_LOOKBACK_DAYS) * 86_400_000;
+  return items.flatMap((item): AlarmFinding[] => {
+    if (typeof item.key !== "string") return [];
+    const t = Date.parse(str(item.scheduled_at) ?? "");
+    if (Number.isFinite(t) && t < cutoff) return [];
+    const when = Number.isFinite(t) ? formatBrt(t) : "horário desconhecido";
+    const destaque = str(item.destaque) ?? "?";
+    return [{
+      check: DLQ_ALARM_CHECK,
+      fingerprint: item.key,
+      title: `Worker social: carrossel com vídeo instagram/${destaque} de ${when} saiu com os slides parados`,
+      body: [
+        "Os vídeos do carrossel falharam e o Worker publicou os mesmos slides parados (#16273). **O post está no ar: não republicar.**",
+        "",
+        `Key: \`${item.key}\``,
+        "",
+        "**Motivo:**",
+        "",
+        "```",
+        redactDlqReason(str(item.reason) ?? "(sem motivo gravado)"),
+        "```",
+        "",
+        "Corrigir a causa antes do próximo carrossel animado e contar este post como estático no comparativo de formatos. Prioridade P2: o post saiu, só o formato mudou.",
+      ].join("\n"),
+      family: "evento",
+      labels: ["bug"],
+      priority: "P2",
+    }];
+  });
+}
+
 export function buildDlqAlarmFinding(item: DlqAlarmItem, time: number | null = dlqItemTime(item)): AlarmFinding {
   const channel = dlqItemChannel(item);
   const destaque = str(item.destaque) ?? "?";

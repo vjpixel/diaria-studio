@@ -1,4 +1,4 @@
-import type { Env, QueueEntry, WebhookTarget, QueueAction, ReelsContainerRef } from "./index";
+import type { Env, QueueEntry, WebhookTarget, QueueAction, ReelsContainerRef, CarouselMediaItem } from "./index";
 import { FETCH_TIMEOUT_MS, CAROUSEL_MAX_ITEMS, LINKEDIN_DOCUMENT_MAX_BYTES } from "./index";
 import { isUnsupportedCommentTarget, isPageApiAction } from "./guards";
 import { defaultLinkedInApiVersion } from "./linkedin-api-version";
@@ -81,13 +81,21 @@ export interface FireConfig {
   carouselDeadlineMs?: number;
 }
 
-export type DispatchMetadata = { postId?: string; containerId?: string; httpStatus?: number };
+export type DispatchMetadata = {
+  postId?: string;
+  containerId?: string;
+  httpStatus?: number;
+  /** #16273 — `code` do erro da Graph no `media_publish` recusado com 4xx. */
+  publishErrorCode?: number;
+};
 
 export type FireOutcome = (
   /** `documentFallback` (#12372 item 2): o post de DOCUMENTO falhou e o
    *  carrossel de imagens de fallback foi publicado no lugar — o caller
    *  (cron e alarm) manda o alerta, com o motivo. Ausente = disparo normal. */
-  | { status: "fired"; documentFallback?: string }
+  /** `videoFallback` (#16273): os vídeos do carrossel do Instagram falharam e
+   *  os slides parados saíram no lugar — mesmo tratamento, alerta próprio. */
+  | { status: "fired"; documentFallback?: string; videoFallback?: string }
   /** Falha transitória — caller deve incrementar retry_count (ou, no caso do
    *  DO, apenas liberar o claim pro cron tentar de novo). */
   /** `reelsContainer` (#10922): container de Reels a retomar na próxima volta
@@ -986,7 +994,10 @@ async function fireInstagram(
   if (images.length === 1) {
     return fireInstagramSingle(images[0], entry.text, creds, entry.first_comment);
   }
-  return fireInstagramCarousel(images, entry.text, creds, entry.first_comment, carouselDeadlineMs);
+  if (entry.carousel_media && entry.carousel_media.length > 1) {
+    return fireInstagramMediaCarousel(entry.carousel_media, images, entry.text, creds, entry.first_comment, carouselDeadlineMs);
+  }
+  return fireInstagramCarousel(images, entry.text, creds, entry.first_comment, carouselBudget(carouselDeadlineMs ?? CAROUSEL_PREPUBLISH_DEADLINE_MS));
 }
 
 /**
@@ -1301,7 +1312,10 @@ async function publishInstagramContainerOnce(
     const reason = `${label} HTTP ${res.status}: ${message} ${idSuffix}`;
     if (serverError) return { outcome: await ambiguous(reason, res.status) };
     return {
-      outcome: { status: definiteFailure, containerId, httpStatus: res.status, reason },
+      outcome: {
+        status: definiteFailure, containerId, httpStatus: res.status, reason,
+        ...(typeof data.error?.code === "number" && { publishErrorCode: data.error.code }),
+      },
       ...(isInstagramMediaNotReadyError(data.error) && { notReady: summarizeThreadsHttpError(res.status, data.error) }),
     };
   }
@@ -1703,15 +1717,20 @@ export async function findPublishedReel(
  * `failed`; a busca por legenda no início da próxima volta é a 2ª rede.
  */
 async function containerWasPublished(base: string, containerId: string, accessToken: string): Promise<boolean> {
+  return (await readContainerStatus(base, containerId, accessToken)) === "PUBLISHED";
+}
+
+/** `status_code` do container, ou `null` quando a consulta não respondeu (≠ "não publicado"). */
+async function readContainerStatus(base: string, containerId: string, accessToken: string): Promise<string | null> {
   try {
     const res = await fetch(`${base}/${containerId}?fields=status_code`, {
       headers: { Authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(REELS_VERIFY_FETCH_TIMEOUT_MS),
     });
     const data = JSON.parse(await res.text()) as { status_code?: string };
-    return res.ok && data.status_code === "PUBLISHED";
+    return res.ok && typeof data.status_code === "string" ? data.status_code : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -1961,38 +1980,55 @@ async function publishReelsContainer(base: string, creds: InstagramCreds, contai
  * criados até o ponto da falha (auditoria manual pelo editor).
  */
 async function fireInstagramCarousel(
-  imageUrls: string[],
+  slides: Array<string | CarouselMediaItem>,
   caption: string,
   creds: InstagramCreds,
-  firstComment?: string,
-  deadlineMs: number = CAROUSEL_PREPUBLISH_DEADLINE_MS,
+  firstComment: string | undefined,
+  // #14219 — teto da fase antes do publish (POSTs dos containers + polls).
+  budget: PrepublishBudget,
+  // #16273 — cria todos os filhos e só depois espera (a Meta processa em
+  // paralelo). Sempre com vídeo; os slides parados usam quando sobra pouco tempo.
+  createFirst = false,
 ): Promise<FireOutcome> {
+  const items = slides.map((s): CarouselMediaItem => (typeof s === "string" ? { type: "image", url: s } : s));
+  const hasVideo = items.some((i) => i.type === "video");
+  const pollAfterAll = hasVideo || createFirst;
   // Defesa em profundidade: handleEnqueue já barra >CAROUSEL_MAX_ITEMS no
   // enqueue (#4153) — isto cobre entries legacy/inseridas fora do caminho
   // normal (mesmo padrão de fireThreads guardando texto >500 chars, ver acima).
-  if (imageUrls.length > CAROUSEL_MAX_ITEMS) {
+  if (items.length > CAROUSEL_MAX_ITEMS) {
     return {
       status: "dlq",
-      reason: `Instagram carrossel: ${imageUrls.length} imagens excede o máximo de ${CAROUSEL_MAX_ITEMS} da Graph API`,
+      reason: `Instagram carrossel: ${items.length} slides excede o máximo de ${CAROUSEL_MAX_ITEMS} da Graph API`,
     };
   }
 
   const base = `https://graph.facebook.com/${creds.apiVersion}`;
   const childIds: string[] = [];
-  // #14219 — teto da fase antes do publish (POSTs dos containers + polls).
-  const budget = carouselBudget(deadlineMs);
 
-  // Passo 1: N containers filhos — 1 POST por imagem, na ordem da lista.
+  const pollChild = async (i: number): Promise<FireOutcome | null> => {
+    // Vídeo transcodifica: só o teto de tempo limita, não a contagem de tentativas.
+    const poll = await pollInstagramContainerStatus(
+      base, childIds[i], creds.accessToken, hasVideo ? Infinity : undefined, undefined, budget.left(),
+    );
+    if (poll.ok) return null;
+    return {
+      status: "dlq",
+      reason: `Instagram carrossel: child container ${i + 1}/${items.length} (id=${childIds[i]}) — ${poll.reason} (containers já criados: ${childIds.length})`,
+    };
+  };
+
+  // Passo 1: N containers filhos — 1 POST por slide, na ordem da lista.
   // `is_carousel_item=true` e SEM caption (a Graph API só aceita caption no
   // container pai — colocar caption num filho é rejeitado pela API).
-  for (let i = 0; i < imageUrls.length; i++) {
-    const imageUrl = imageUrls[i];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
     if (budget.exceeded()) {
-      return { status: "dlq", reason: budget.reason(`Instagram carrossel: child container ${i + 1}/${imageUrls.length}`, childIds.length) };
+      return { status: "dlq", reason: budget.reason(`Instagram carrossel: child container ${i + 1}/${items.length}`, childIds.length) };
     }
     try {
       const params = new URLSearchParams({
-        image_url: imageUrl,
+        ...(item.type === "video" ? { media_type: "VIDEO", video_url: item.url } : { image_url: item.url }),
         is_carousel_item: "true",
         access_token: creds.accessToken,
       });
@@ -2008,19 +2044,19 @@ async function fireInstagramCarousel(
       } catch {
         return {
           status: "dlq",
-          reason: `Instagram carrossel: child container ${i + 1}/${imageUrls.length} resposta não-JSON: HTTP ${res.status}: ${text.slice(0, 200)} (containers já criados: ${childIds.length})`,
+          reason: `Instagram carrossel: child container ${i + 1}/${items.length} resposta não-JSON: HTTP ${res.status}: ${text.slice(0, 200)} (containers já criados: ${childIds.length})`,
         };
       }
       if (!res.ok || data.error) {
         return {
           status: "dlq",
-          reason: `Instagram carrossel: child container ${i + 1}/${imageUrls.length} falhou: HTTP ${res.status}: ${data.error?.message ?? text.slice(0, 200)} (containers já criados: ${childIds.length})`,
+          reason: `Instagram carrossel: child container ${i + 1}/${items.length} falhou: HTTP ${res.status}: ${data.error?.message ?? text.slice(0, 200)} (containers já criados: ${childIds.length})`,
         };
       }
       if (!data.id) {
         return {
           status: "dlq",
-          reason: `Instagram carrossel: child container ${i + 1}/${imageUrls.length} sem id: ${text.slice(0, 200)} (containers já criados: ${childIds.length})`,
+          reason: `Instagram carrossel: child container ${i + 1}/${items.length} sem id: ${text.slice(0, 200)} (containers já criados: ${childIds.length})`,
         };
       }
       childIds.push(data.id);
@@ -2029,7 +2065,7 @@ async function fireInstagramCarousel(
       const timeout = err.name === "AbortError" || err.name === "TimeoutError";
       return {
         status: "dlq",
-        reason: `Instagram carrossel: child container ${i + 1}/${imageUrls.length} fetch ${timeout ? "timeout" : "failed"}: ${err.message} (containers já criados: ${childIds.length})`,
+        reason: `Instagram carrossel: child container ${i + 1}/${items.length} fetch ${timeout ? "timeout" : "failed"}: ${err.message} (containers já criados: ${childIds.length})`,
       };
     }
 
@@ -2038,14 +2074,15 @@ async function fireInstagramCarousel(
     // pai no passo seguinte causa o erro 9007 "Media ID is not available"
     // capturado ao vivo na investigação da #7626 — uma race condition
     // transitória que o `dlq` instantâneo tratava como permanente.
-    const childPoll = await pollInstagramContainerStatus(
-      base, childIds[childIds.length - 1], creds.accessToken, undefined, undefined, budget.left(),
-    );
-    if (!childPoll.ok) {
-      return {
-        status: "dlq",
-        reason: `Instagram carrossel: child container ${i + 1}/${imageUrls.length} (id=${childIds[childIds.length - 1]}) — ${childPoll.reason} (containers já criados: ${childIds.length})`,
-      };
+    if (!pollAfterAll) {
+      const failed = await pollChild(i);
+      if (failed) return failed;
+    }
+  }
+  if (pollAfterAll) {
+    for (let i = 0; i < childIds.length; i++) {
+      const failed = await pollChild(i);
+      if (failed) return failed;
     }
   }
 
@@ -2102,7 +2139,7 @@ async function fireInstagramCarousel(
   // Poll OBRIGATÓRIO do container pai (#7630) — mesmo racional dos filhos:
   // o container CAROUSEL também processa antes de ficar publicável.
   const parentPoll = await pollInstagramContainerStatus(
-    base, parentId, creds.accessToken, undefined, undefined, budget.left(),
+    base, parentId, creds.accessToken, hasVideo ? Infinity : undefined, undefined, budget.left(),
   );
   if (!parentPoll.ok) {
     return { status: "dlq", reason: `Instagram carrossel: container pai (id=${parentId}) — ${parentPoll.reason}` };
@@ -2120,6 +2157,65 @@ async function fireInstagramCarousel(
     firstComment,
     notReadyBudget: budget,
   });
+}
+
+/** #16273 — códigos da Graph para erro do lado da Meta, que chegam com HTTP 400. */
+const GRAPH_SERVER_ERROR_CODES = new Set([-1, 1, 2]);
+/** #16273 — `status_code` que prova que o container não foi ao ar. */
+const CONTAINER_NOT_PUBLISHED = new Set(["FINISHED", "ERROR", "EXPIRED"]);
+
+/** #16273 — fatia do teto do carrossel reservada aos vídeos; o resto fica para os slides parados. */
+export const CAROUSEL_VIDEO_BUDGET_SHARE = 0.65;
+
+/**
+ * #16273 — carrossel do Instagram com vídeo. Usa o mesmo fluxo de
+ * `fireInstagramCarousel`; falha DEFINITIVA antes de o post existir (`dlq`)
+ * cai no carrossel de `staticUrls`, os mesmos slides parados. Resposta ambígua
+ * do publish (`send_unknown`) nunca cai: o post pode estar no ar.
+ *
+ * Um 4xx do próprio publish também não basta: a Meta usa HTTP 400 para erro
+ * interno dela (`-1/2207001`, "Instagram server error"), e o guia manda
+ * consultar o `status_code` do container quando o publish não devolve id
+ * (developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/error-codes/
+ * e .../content-publishing/). Sem essa confirmação, sair com a versão parada
+ * poderia pôr dois posts no ar.
+ *
+ * Tempo: as duas tentativas dividem UM teto (`CAROUSEL_PREPUBLISH_DEADLINE_MS`),
+ * então o disparo segue abaixo do `CLAIM_TTL_MS` da fila (#14219).
+ */
+async function fireInstagramMediaCarousel(
+  media: CarouselMediaItem[],
+  staticUrls: string[],
+  caption: string,
+  creds: InstagramCreds,
+  firstComment?: string,
+  deadlineMs: number = CAROUSEL_PREPUBLISH_DEADLINE_MS,
+): Promise<FireOutcome> {
+  const total = carouselBudget(deadlineMs);
+  const outcome = await fireInstagramCarousel(media, caption, creds, firstComment, carouselBudget(deadlineMs * CAROUSEL_VIDEO_BUDGET_SHARE));
+  if (outcome.status !== "dlq") return outcome;
+  if (outcome.containerId) {
+    // O publish foi chamado: só segue com prova de que o post não saiu.
+    const base = `https://graph.facebook.com/${creds.apiVersion}`;
+    const status = await readContainerStatus(base, outcome.containerId, creds.accessToken);
+    if (status === "PUBLISHED") return { status: "fired", containerId: outcome.containerId, httpStatus: outcome.httpStatus };
+    const serverSide = outcome.publishErrorCode !== undefined && GRAPH_SERVER_ERROR_CODES.has(outcome.publishErrorCode);
+    // IN_PROGRESS é "ainda publicando" no guia da Meta; só o 9007 (mídia ainda
+    // não disponível) o devolve sem nada ter sido publicado.
+    const notPublished = CONTAINER_NOT_PUBLISHED.has(status ?? "") || (status === "IN_PROGRESS" && outcome.publishErrorCode === 9007);
+    if (!notPublished || serverSide) {
+      return {
+        status: "send_unknown",
+        containerId: outcome.containerId,
+        httpStatus: outcome.httpStatus,
+        reason: `${SEND_UNKNOWN_PREFIX} ${outcome.reason} (status do container: ${status ?? "não respondeu"})`,
+      };
+    }
+  }
+  console.error(`[instagram-carousel] carrossel com vídeo falhou antes de publicar, saindo com os slides parados (#16273): ${outcome.reason}`);
+  const still = await fireInstagramCarousel(staticUrls, caption, creds, firstComment, total, true);
+  if (still.status === "fired") return { ...still, videoFallback: outcome.reason };
+  return { ...still, reason: `${still.reason} | antes, com vídeo: ${outcome.reason}` };
 }
 
 /**

@@ -203,7 +203,11 @@ export interface R2UploadDeps {
  * faria o mesmo, mas exige permissão de admin do bucket e um passo manual no
  * painel; aqui não depende de nada além das env vars que o upload já usa.
  */
-export const R2_RETENTION_POLICIES: readonly { prefix: string; maxAgeDays: number }[] = [{ prefix: "shorts/", maxAgeDays: 7 }];
+export const R2_RETENTION_POLICIES: readonly { prefix: string; maxAgeDays: number }[] = [
+  { prefix: "shorts/", maxAgeDays: 7 },
+  // #16273: slides do carrossel narrativo, ~27 MB por destaque.
+  { prefix: "carrossel/", maxAgeDays: 14 },
+];
 
 /**
  * #11774: teto de cada request ao R2. Sem ele, um PUT/HEAD travado segurava o

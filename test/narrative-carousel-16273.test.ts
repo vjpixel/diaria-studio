@@ -1,0 +1,191 @@
+/**
+ * #16273 — carrossel narrativo pintado: spec, manifesto por notícia (não por
+ * D1/D2/D3), texto que não cabe e o prompt próprio no Codex.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import sharp from "sharp";
+
+import { collectSlides, parseScenes, renderTextBase, runPool, slideInputsHash, slideRecordPath, staleScenes } from "../scripts/carrossel-narrativo.ts";
+// @ts-expect-error — módulo JS sem tipos
+import { checkAspect, generateWithCodex } from "../scripts/codex-image.js";
+import {
+  buildStoryboardPrompt,
+  manifestEntryProblem,
+  NARRATIVE_MANIFEST,
+  parseNarrativeSpec,
+  resolveNarrativeCarousel,
+  type NarrativeManifestEntry,
+} from "../scripts/lib/narrative-carousel.ts";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const scene = { titulo: "T", texto: "X", cena: "a man opens a door" };
+const spec = { source_url: "https://n.test/a", personagens: "young man, blue cap", cenas: Array(5).fill(scene) };
+const entryFor = (source_url: string, n = 6): NarrativeManifestEntry => ({
+  source_url,
+  media: Array.from({ length: n }, (_, i) => ({ type: i < n - 1 ? ("video" as const) : ("image" as const), url: `https://r2.test/${i}` })),
+  stills: Array.from({ length: n }, (_, i) => `https://r2.test/${i}.jpg`),
+});
+
+function edition(urls: string[], manifest?: unknown): string {
+  const dir = mkdtempSync(join(tmpdir(), "narr-"));
+  mkdirSync(join(dir, "_internal"));
+  writeFileSync(join(dir, "_internal/01-approved.json"), JSON.stringify({ highlights: urls.map((url) => ({ url })) }));
+  if (manifest !== undefined) writeFileSync(join(dir, NARRATIVE_MANIFEST), typeof manifest === "string" ? manifest : JSON.stringify(manifest));
+  return dir;
+}
+
+describe("#16273 spec", () => {
+  it("aceita de 5 a 9 cenas e recusa fora disso", () => {
+    assert.equal(parseNarrativeSpec(spec).cenas.length, 5);
+    assert.throws(() => parseNarrativeSpec({ ...spec, cenas: Array(4).fill(scene) }), /use de 5 a 9/);
+    assert.throws(() => parseNarrativeSpec({ ...spec, cenas: Array(10).fill(scene) }), /use de 5 a 9/);
+  });
+  it("lista todos os problemas de uma vez", () => {
+    assert.throws(
+      () => parseNarrativeSpec({ cenas: [...Array(4).fill(scene), { ...scene, texto: " " }] }),
+      (e: Error) => /source_url/.test(e.message) && /personagens/.test(e.message) && /cenas\[5\]\.texto/.test(e.message),
+    );
+  });
+  it("o prompt leva personagens, cena e a regra contra Noite Estrelada", () => {
+    const p = buildStoryboardPrompt(parseNarrativeSpec(spec), scene, true);
+    for (const part of ["young man, blue cap", "a man opens a door", "attached image", "no swirling sky"]) assert.ok(p.includes(part), part);
+    assert.ok(!buildStoryboardPrompt(parseNarrativeSpec(spec), scene, false).includes("attached image"));
+  });
+});
+
+describe("#16273 resolveNarrativeCarousel", () => {
+  const silent = () => assert.fail("não devia avisar");
+  it("segue a notícia quando a ordem dos destaques muda", () => {
+    const m = [entryFor("https://n.test/a")];
+    const antes = edition(["https://n.test/a", "https://n.test/b"], m);
+    const depois = edition(["https://n.test/b", "https://n.test/a"], m);
+    assert.equal(resolveNarrativeCarousel(antes, "d1", silent)?.source_url, "https://n.test/a");
+    assert.equal(resolveNarrativeCarousel(antes, "d2", silent), null);
+    assert.equal(resolveNarrativeCarousel(depois, "d1", silent), null);
+    assert.equal(resolveNarrativeCarousel(depois, "d2", silent)?.source_url, "https://n.test/a");
+  });
+  it("sem manifesto e no 4º post: carrossel de sempre, sem aviso", () => {
+    assert.equal(resolveNarrativeCarousel(edition(["https://n.test/a"]), "d1", silent), null);
+    assert.equal(resolveNarrativeCarousel(edition(["https://n.test/a"], [entryFor("https://n.test/a")]), "um", silent), null);
+  });
+  it("casa a URL sem barra final nem UTM, e avisa quando a notícia não é destaque", () => {
+    const m = [entryFor("https://n.test/a/?utm_source=x")];
+    assert.ok(resolveNarrativeCarousel(edition(["https://n.test/a"], m), "d1", silent));
+    const msgs: string[] = [];
+    assert.equal(resolveNarrativeCarousel(edition(["https://n.test/z"], m), "d1", (x) => msgs.push(x)), null);
+    assert.match(msgs.join(), /não é destaque/);
+  });
+  it("manifesto ilegível ou incompleto avisa e cai no de sempre", () => {
+    for (const m of ["{quebrado", [{ ...entryFor("https://n.test/a"), stills: [] }]]) {
+      const msgs: string[] = [];
+      assert.equal(resolveNarrativeCarousel(edition(["https://n.test/a"], m), "d1", (x) => msgs.push(x)), null);
+      assert.equal(msgs.length, 1);
+    }
+  });
+  it("manifestEntryProblem recusa contagem e URL inválidas", () => {
+    assert.equal(manifestEntryProblem(entryFor("https://n.test/a")), null);
+    assert.match(manifestEntryProblem(entryFor("https://n.test/a", 5)) ?? "", /5 slides/);
+    assert.match(manifestEntryProblem(entryFor("https://n.test/a", 11)) ?? "", /11 slides/);
+    const http = entryFor("https://n.test/a");
+    http.media[0].url = "http://x.test/a";
+    assert.match(manifestEntryProblem(http) ?? "", /https/i);
+  });
+  it("publish-instagram manda os vídeos junto com os slides parados", () => {
+    const src = readFileSync(join(ROOT, "scripts/publish-instagram.ts"), "utf8");
+    assert.match(src, /narrative\s*\?\s*narrative\.stills/);
+    assert.match(src, /carousel_media: narrative\.media/);
+  });
+});
+
+describe("#16273 produção", () => {
+  it("collectSlides recusa slide faltando, de texto ou pintura antigos, e com aviso", () => {
+    const dir = mkdtempSync(join(tmpdir(), "narr-"));
+    mkdirSync(join(dir, "pintura"));
+    const cenas = [scene, { ...scene, titulo: "T2" }];
+    for (const f of ["slide-1.mp4", "slide-1.jpg", "slide-2.mp4", "convite.jpg", "roteiro-1.jpg", "roteiro-2.jpg"]) writeFileSync(join(dir, f), "x");
+    for (const n of [1, 2]) for (const k of [0, 1, 2, 3]) writeFileSync(join(dir, "pintura", `tinta-${n}-${k}.jpg`), "x");
+    const record = (n: number, avisos = "") => writeFileSync(slideRecordPath(dir, n), JSON.stringify({ hash: slideInputsHash(dir, cenas[n - 1], n), avisos }));
+    assert.throws(() => collectSlides(dir, cenas), /slide-2\.jpg/);
+    writeFileSync(join(dir, "slide-2.jpg"), "x");
+    record(1);
+    assert.throws(() => collectSlides(dir, cenas), /slide 2 desatualizado/);
+    record(2);
+    assert.equal(collectSlides(dir, cenas).length, 3);
+    assert.throws(() => collectSlides(dir, [cenas[0], { ...cenas[1], texto: "corrigido" }]), /slide 2 desatualizado/);
+    writeFileSync(join(dir, "pintura", "tinta-1-3.jpg"), "nova");
+    assert.throws(() => collectSlides(dir, cenas), /slide 1 desatualizado/);
+    record(1, "pintura 7 não bate");
+    assert.throws(() => collectSlides(dir, cenas), /pintura 7 não bate/);
+    assert.equal(collectSlides(dir, cenas, true).length, 3);
+  });
+  it("staleScenes: só o hash gravado e diferente conta", () => {
+    const rec: Record<number, string | null> = { 1: "a", 2: "velho", 3: null };
+    assert.deepEqual(staleScenes([1, 2, 3], (n) => rec[n], () => "a"), [2]);
+  });
+  it("CLI: --help não roda o passo; spec mudada depois do roteiro barra os passos seguintes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "narr-"));
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, ["--import", "tsx", "scripts/carrossel-narrativo.ts", ...args], { cwd: ROOT, encoding: "utf8" });
+    writeFileSync(join(dir, "spec.json"), JSON.stringify(spec));
+    const help = run("pintar", "--dir", dir, "--refazer", "--help");
+    assert.equal(help.status, 0);
+    assert.match(help.stdout, /--refazer/);
+    mkdirSync(join(dir, "pintura"));
+    for (const n of [1, 2, 3, 4, 5]) writeFileSync(join(dir, `roteiro-${n}.jpg`), "x");
+    writeFileSync(join(dir, "pintura/roteiro-2.sha"), "de outra spec");
+    for (const step of ["pintar", "montar", "subir"]) {
+      const r = run(step, "--dir", dir, "--edition-dir", dir);
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, /spec mudou depois do roteiro das cenas 2/, step);
+    }
+  });
+  it("folha 3:2 é recusada na tolerância do carrossel; 4:3 passa", () => {
+    assert.match(checkAspect(1536, 1024, 2160, 1600, undefined, 1.04) ?? "", /proporção errada/);
+    assert.equal(checkAspect(1448, 1086, 2160, 1600, undefined, 1.04), null);
+  });
+  it("parseScenes", () => {
+    assert.deepEqual(parseScenes(undefined, 3), [1, 2, 3]);
+    assert.deepEqual(parseScenes("2, 3,2", 3), [2, 3]);
+    for (const v of ["0", "4", "x", ""]) assert.throws(() => parseScenes(v, 3), /--cenas/);
+  });
+  it("runPool respeita o limite e uma falha não para as outras", async () => {
+    let now = 0;
+    let max = 0;
+    const done: number[] = [];
+    const failures = await runPool([1, 2, 3, 4, 5], 2, async (n) => {
+      max = Math.max(max, ++now);
+      await new Promise((r) => setTimeout(r, 5));
+      now--;
+      if (n === 2) throw new Error("x");
+      done.push(n);
+    });
+    assert.equal(max, 2);
+    assert.deepEqual(done.sort(), [1, 3, 4, 5]);
+    assert.deepEqual(failures.map((f) => f.item), [2]);
+  });
+  it("texto que cabe vira fundo 1080x1350; o que não cabe pede reescrita", async () => {
+    const m = await sharp(await renderTextBase({ titulo: "Um título curto", texto: "Uma frase & meia." }, 2)).metadata();
+    assert.deepEqual([m.width, m.height], [1080, 1350]);
+    await assert.rejects(renderTextBase({ titulo: "Curto", texto: "palavra ".repeat(80) }, 2), /reescrever mais curto/);
+    await assert.rejects(renderTextBase({ titulo: "a".repeat(60), texto: "Curto" }, 2), /não cabe na largura/);
+  });
+  it("raw_prompt vai ao Codex sem o texto padrão", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "narr-"));
+    let sent = "";
+    await assert.rejects(
+      generateWithCodex({ raw_prompt: "FOLHA" }, join(dir, "o.jpg"), {}, (_a: string[], prompt: string) => {
+        sent = prompt;
+        return { status: 1, stderr: "parou" };
+      }),
+      /CODEX_FAILED/,
+    );
+    assert.equal(sent, "FOLHA");
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
