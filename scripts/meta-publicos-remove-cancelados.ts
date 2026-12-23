@@ -101,11 +101,12 @@ export function computeCancelados(
       if (row.platform === "brevo_diaria" && row.status === "active") person.live = true;
     }
   }
-  const kitKeys = new Set(kit.map((s) => normalizeForgetEmail(s.email_address)));
+  // Só quem SAIU no Kit perde o veto: `bounced` ou outro estado não é cancelamento.
+  const kitExits = new Set(kit.filter((s) => STORE_EXIT.kit.has(s.state)).map((s) => normalizeForgetEmail(s.email_address)));
   for (const { emails, live } of people.values()) {
     const keys = [...emails].map(normalizeForgetEmail);
-    // `live` = Brevo diária; só vale para quem o Kit não conhece.
-    if ((live && !keys.some((k) => kitKeys.has(k))) || keys.some((k) => liveKeys.has(k))) {
+    // `live` = Brevo diária; só não vale para quem cancelou no Kit.
+    if ((live && !keys.some((k) => kitExits.has(k))) || keys.some((k) => liveKeys.has(k))) {
       for (const e of emails) liveKeys.add(normalizeForgetEmail(e));
     }
   }

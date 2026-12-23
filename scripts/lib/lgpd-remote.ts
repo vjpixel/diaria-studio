@@ -226,9 +226,15 @@ export async function runMetaPublicos(ctx: RemoteCtx): Promise<StoreResult> {
   const hashes = [...new Set([...ctx.subject.emails].map(metaEmailHash))];
   if (ctx.execute && ctx.dataDir) dropFromRemovedState(resolve(ctx.dataDir, META_REMOVED_STATE), new Set(hashes));
   const variants = `são ${ctx.subject.emails.size} endereço(s) desta pessoa, contando as variantes dos registros locais (não impressas)`;
-  const manual = `PASSO MANUAL: no Gerenciador de Anúncios, em Públicos, tirar TODOS de cada público de lista de clientes (ou recriar a lista sem eles); ${variants}. Faça ANTES do --execute, que apaga os registros onde as variantes estão`;
+  const remove = `PASSO MANUAL: no Gerenciador de Anúncios, em Públicos, tirar TODOS de cada público de lista de clientes (ou recriar a lista sem eles); ${variants}`;
+  // Na execução já não há "antes": `falhou` segura os registros locais, `conferir` não.
+  const manualFor = (status: StoreResult["status"]) => {
+    if (!ctx.execute) return `${remove}. Faça ANTES do --execute, que apaga os registros onde as variantes estão`;
+    if (status === "falhou") return `${remove}. Os registros locais ficam enquanto houver falha: resolver e rodar de novo`;
+    return `${remove}. Esta execução apaga os registros locais: use os endereços anotados na simulação`;
+  };
   const token = metaToken(ctx.env);
-  if (!token) return { status: "conferir", detail: `sem token da Meta no ambiente. ${manual}; ${META_EXPIRA}` };
+  if (!token) return { status: "conferir", detail: `sem token da Meta no ambiente. ${manualFor("conferir")}; ${META_EXPIRA}` };
   const { listIds, ignoredIds } = readMetaPublicosConfig(resolve(ROOT, "platform.config.json"));
   const audiences = await resolveListAudiences({ accountId: META_ADS_AD_ACCOUNT_ID, token, configIds: listIds, ignoredIds });
   const problems = [...audiences.pending];
@@ -243,7 +249,10 @@ export async function runMetaPublicos(ctx: RemoteCtx): Promise<StoreResult> {
       else done++;
     } catch (e) {
       if (!(e instanceof MetaApiError)) throw e;
-      problems.push({ detail: `público ${id}: ${e.message}`, manual: e.manual });
+      // Com token de escrita, a recusa só aparece aqui: falha, para as variantes não sumirem antes.
+      // 2635 (versão descontinuada) não se resolve neste pedido e segue manual.
+      const manual = e.manual && (!metaWriteToken(ctx.env) || e.code === 2635);
+      problems.push({ detail: `público ${id}: ${e.message}`, manual });
     }
   }
   const summaryText = ctx.execute
@@ -251,7 +260,7 @@ export async function runMetaPublicos(ctx: RemoteCtx): Promise<StoreResult> {
     : `${audiences.ids.length} público(s) de lista receberiam o pedido de remoção; ${variants}: se a execução não conseguir remover, faltará tirá-las à mão, então anote-as antes`;
   if (problems.length > 0) {
     const status = problems.every((p) => p.manual) ? "conferir" : "falhou";
-    return { status, detail: `${summaryText}; ${problems.map((p) => p.detail).join("; ")}. ${manual}; ${META_EXPIRA}` };
+    return { status, detail: `${summaryText}; ${problems.map((p) => p.detail).join("; ")}. ${manualFor(status)}; ${META_EXPIRA}` };
   }
   if (audiences.ids.length === 0) return { status: "nada", detail: `a conta não tem público de lista; ${META_EXPIRA}` };
   return { status: "ok", detail: `${summaryText}; ${META_EXPIRA}` };

@@ -460,10 +460,11 @@ describe("comando de exclusão", () => {
 
   it("Meta: sem token o relatório não termina completo (4); com erro da API sai 1 (#16533)", async () => {
     const dir = make();
-    await call(dir, newSim(), [], EMAIL);
+    const simulacao = await call(dir, newSim(), [], EMAIL, { ...ENV, FB_ACCESS_TOKEN_PERMANENTE: undefined });
+    assert.match(simulacao.out, /\[conferir\] meta-publicos.*ANTES do --execute/);
     const semToken = await call(dir, newSim(), ["--execute"], `${EMAIL}\n${EMAIL}`, { ...ENV, FB_ACCESS_TOKEN_PERMANENTE: undefined });
     assert.equal(semToken.code, 4, semToken.out);
-    assert.match(semToken.out, /\[conferir\] meta-publicos.*PASSO MANUAL.*endereço\(s\).*ANTES do --execute/);
+    assert.match(semToken.out, /\[conferir\] meta-publicos.*PASSO MANUAL.*endereço\(s\).*anotados na simulação/);
     // Sem token a limpeza local acontece mesmo assim (pedido concluível).
     assert.match(semToken.out, /\[ok\] store-diaria/);
     // Só com o token de leitura, a simulação já avisa.

@@ -241,7 +241,9 @@ describe("main", () => {
       task.steps.map((s) => s.key),
       ["ingest", "webhooks", "ingest-brevo", "meta-publicos"],
     );
-    assert.equal(task.steps.find((s) => s.key === "ingest-brevo")!.bestEffort, undefined);
+    const brevo = task.steps.find((s) => s.key === "ingest-brevo")!;
+    assert.equal(brevo.script, "scripts/diaria-subscribers-ingest-brevo.ts");
+    assert.equal(brevo.bestEffort, undefined);
   });
 });
 

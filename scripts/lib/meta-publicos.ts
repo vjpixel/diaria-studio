@@ -116,6 +116,8 @@ export class MetaApiError extends Error {
     message: string,
     /** `true` = precisa de gente (token, permissão, termos, versão); repetir não resolve. */
     readonly manual: boolean,
+    /** `error.code` da Graph API, quando veio. */
+    readonly code?: number,
   ) {
     super(message);
   }
@@ -141,7 +143,7 @@ async function call(url: string, init: RequestInit, token: string, fetchImpl: ty
     const code = error?.code;
     const manual = code === 190 || code === 10 || code === 2635 || (code !== undefined && code >= 200 && code < 300);
     const ref = code === undefined ? "" : ` código ${code}${error?.error_subcode ? `/${error.error_subcode}` : ""}`;
-    throw new MetaApiError(`Meta: HTTP ${res.status}${ref}: ${scrub(error?.message ?? "sem detalhe", token)}`, manual);
+    throw new MetaApiError(`Meta: HTTP ${res.status}${ref}: ${scrub(error?.message ?? "sem detalhe", token)}`, manual, code);
   }
   if (!body || typeof body !== "object") throw new MetaApiError(`Meta: HTTP ${res.status} sem JSON`, false);
   return body as Record<string, unknown>;

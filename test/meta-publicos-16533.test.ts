@@ -180,12 +180,20 @@ describe("passo do pedido de exclusão", () => {
     const result = await runMetaPublicos(ctx(true, {}));
     assert.equal(result.status, "conferir");
     assert.match(result.detail, /PASSO MANUAL/);
+    assert.ok(!result.detail.includes("ANTES do --execute"));
+    assert.match((await runMetaPublicos(ctx(false, {}))).detail, /ANTES do --execute/);
   });
 
-  it("permissão ou termos: passo manual; limite de chamadas: falha a repetir", async () => {
-    const terms = await run(newSim({ deleteError: { status: 400, code: 200, subcode: 1870090, message: "terms" } }));
-    assert.equal(terms.status, "conferir");
+  it("recusa só na execução: com token de escrita é falha; sem ele, passo manual", async () => {
+    const refused = { deleteError: { status: 400, code: 200, subcode: 1870090, message: "terms" } };
+    const terms = await run(newSim(refused));
+    assert.equal(terms.status, "falhou");
     assert.match(terms.detail, /200\/1870090.*PASSO MANUAL/);
+    assert.ok(!terms.detail.includes("ANTES do --execute"));
+    globalThis.fetch = fakeFetch(newSim(refused));
+    const readOnly = await runMetaPublicos(ctx(true, { META_ADS_ACCESS_TOKEN: "tok-fake" }));
+    assert.equal(readOnly.status, "conferir");
+    assert.ok(!readOnly.detail.includes("ANTES do --execute"));
     const limit = await run(newSim({ deleteError: { status: 400, code: 80003, message: "too many" } }));
     assert.equal(limit.status, "falhou");
   });
@@ -246,6 +254,14 @@ describe("quem cancelou", () => {
   it("cancelou no Kit: o `active` que sobrou na Brevo depois da promoção não segura", () => {
     const got = computeCancelados([row(1, SAIU, "brevo_diaria", "active")], [{ email_address: SAIU, state: "cancelled" }]);
     assert.deepEqual([...got.cancelled], [sha(SAIU)]);
+  });
+
+  it("`bounced` no Kit não é cancelamento: a Brevo diária ativa segura", () => {
+    const got = computeCancelados(
+      [row(1, SAIU, "beehiiv", "inactive"), row(1, SAIU, "brevo_diaria", "active")],
+      [{ email_address: SAIU, state: "bounced" }],
+    );
+    assert.equal(got.cancelled.size, 0);
   });
 
   it("`active` do Beehiiv (arquivo) não segura quem cancelou no Kit", () => {
