@@ -276,3 +276,59 @@ describe("#16470 destaque: sem confirmação não apaga nem perde o registro", (
     assert.equal(r.records[0].fb_post_id, "new-fb");
   });
 });
+
+describe("#16503 DELETE sem resposta expira", () => {
+  /** `fetch` que nunca responde: só termina se o `signal` abortar. */
+  const hang = (init?: RequestInit) =>
+    new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+    });
+
+  async function withKeepAlive<T>(p: Promise<T>): Promise<T> {
+    // O timer de AbortSignal.timeout é unref; este segura o loop e limita o teste.
+    let guard: NodeJS.Timeout | undefined;
+    const limit = new Promise<never>((_, reject) => {
+      guard = setTimeout(() => reject(new Error("requisição sem prazo")), 2_000);
+    });
+    try {
+      return await Promise.race([p, limit]);
+    } finally {
+      clearTimeout(guard);
+    }
+  }
+
+  function hanging(getPost: () => Response) {
+    const g = graph({ del: () => json({ success: true }), getPost });
+    const fetchImpl = (async (url: string, init?: RequestInit) =>
+      init?.method === "DELETE" ? hang(init) : g.fetchImpl(url, init)) as typeof fetch;
+    return { g, fetchImpl };
+  }
+
+  it("expira e cai na consulta: post presente lança, nunca conta como apagado", async () => {
+    const { g, fetchImpl } = hanging(() => json({ id: "fb_old" }));
+    await assert.rejects(
+      withKeepAlive(deleteFacebookScheduledPost("fb_old", "tok", "v25.0", context, fetchImpl, 20)),
+      /sem resposta.*segue na página/,
+    );
+    assert.deepEqual(g.calls, ["get"]);
+  });
+
+  it("consulta que também não responde: inconclusiva, lança", async () => {
+    const fetchImpl = ((_url: string, init?: RequestInit) => hang(init)) as typeof fetch;
+    await assert.rejects(
+      withKeepAlive(deleteFacebookScheduledPost("fb_old", "tok", "v25.0", context, fetchImpl, 20)),
+      /inconclusiva/,
+    );
+  });
+
+  it("sem prazo do caller, toda requisição leva signal", async () => {
+    const signals: unknown[] = [];
+    const g = graph({ del: code10, getPost: code10 });
+    await deleteFacebookScheduledPost("fb_old", "tok", "v25.0", context, (async (url: string, init?: RequestInit) => {
+      signals.push(init?.signal);
+      return g.fetchImpl(url, init);
+    }) as typeof fetch);
+    assert.equal(signals.length, 4);
+    assert.ok(signals.every((s) => s instanceof AbortSignal));
+  });
+});

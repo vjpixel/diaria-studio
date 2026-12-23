@@ -13,7 +13,6 @@ import {
   markCancelledEntries,
   rescheduleLeadProblem,
   dropWeekendRotationLines,
-  deleteFacebookScheduledPost,
   targetLabel,
   type RescheduleTarget,
 } from "../scripts/lib/weekly-social-reschedule.ts";

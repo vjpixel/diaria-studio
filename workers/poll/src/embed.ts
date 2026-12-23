@@ -369,11 +369,13 @@ export function renderEmbedPageHtml(opts: EmbedPageOptions): string {
         form.hidden = true;
       }
 
-      // #16430: 429, 5xx ou falha de rede não registram o voto. Remove a marca
-      // "já votou" e mantém o form pra tentar de novo.
-      function retryableFail() {
+      // #16430: 429, 5xx ou falha de rede não confirmam o voto. Remove a marca
+      // "já votou" e mantém o form pra tentar de novo. #16497: só na falha de
+      // rede entra o link pro /vote, sempre em nova aba (nunca no iframe).
+      function retryableFail(networkFailure) {
         try { window.localStorage.removeItem(votedKey); } catch (e) {}
-        resultSlot.innerHTML = '<p class="result-msg">Não deu pra registrar seu voto agora. Tente de novo em um minuto.</p>';
+        var alt = networkFailure ? ' Ou <a href="' + voteUrl + '" target="_blank" rel="noopener">vote por aqui</a>.' : "";
+        resultSlot.innerHTML = '<p class="result-msg">Não deu pra confirmar seu voto agora. Tente de novo em um minuto.' + alt + '</p>';
         resultSlot.hidden = false;
       }
       var gotResponse = false;
@@ -388,7 +390,7 @@ export function renderEmbedPageHtml(opts: EmbedPageOptions): string {
         if (res.status === 429 || res.status >= 500) return null;
         return res.text();
       }).then(function (html) {
-        if (html === null) { retryableFail(); return; }
+        if (html === null) { retryableFail(false); return; }
         gotResponse = true;
         var parsed = new DOMParser().parseFromString(html, "text/html");
         var msgEl = parsed.querySelector(".msg");
@@ -403,7 +405,7 @@ export function renderEmbedPageHtml(opts: EmbedPageOptions): string {
         if (subscribeCta) subscribeCta.hidden = false;
       }).catch(function () {
         if (gotResponse) fallbackLink();
-        else retryableFail();
+        else retryableFail(true);
       });
     });
   }
