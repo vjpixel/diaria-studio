@@ -1,21 +1,20 @@
 /**
- * memory-sync.ts (#7533 item 5)
+ * memory-sync.ts (#7533 item 5, #16525)
  *
- * Lógica pura de "auto-commit + pull --rebase" para o repo git dedicado de
- * `memory/` (decisão do editor, comentário #7533: reverte a política
- * anterior de "nunca commitar memory/" — `docs/claude-config-sync.md:196`).
+ * Sincroniza o repo git dedicado de `memory/` (fora deste checkout, em
+ * `~/.claude/projects/{slug}/memory/`): commit do que está pendente, rebase
+ * sobre o remoto e push. A sequência de git é testável via spawner injetável.
  *
- * Este repo git é FORA deste checkout (`~/.claude/projects/{slug}/memory/`,
- * caminho que varia por máquina/usuário — não é derivável de constante, ver
- * issue) e o editor precisa criá-lo manualmente 1x por máquina antes deste
- * script funcionar. `scripts/memory-sync.ts` (CLI, no mesmo PR) documenta
- * os passos manuais. Este módulo isola a DECISÃO/sequência de comandos git
- * como função pura testável via spawner injetável — mesmo padrão de
- * `scripts/lib/git-sync.ts`.
+ * Invariantes (rodando sem ninguém olhando, #16525):
+ *   - nunca `reset --hard`, `stash` ou force push; rebase que falha é abortado;
+ *   - conflito previsível é detectado ANTES de tocar nos arquivos;
+ *   - nada com cara de segredo, nem marcador de conflito, é commitado ou
+ *     enviado (o repo recebe texto livre);
+ *   - só age se o diretório é a raiz do próprio repo;
+ *   - o upstream é nomeado (`<remote> <branch>`): não depende de `branch.*`
+ *     configurado na máquina.
  *
- * Deliberadamente fail-soft em cada etapa (nunca lança) — é um script que o
- * editor roda manualmente ou via hook opcional; travar a sessão por um
- * conflito de rebase no repo de memória seria pior que reportar e parar.
+ * Nunca lança: cada etapa que não permite seguir vira um outcome.
  */
 
 export interface GitCommandResult {
@@ -28,76 +27,138 @@ export type Spawner = (cmd: string, args: string[], cwd: string) => GitCommandRe
 
 export type MemorySyncStep =
   | "not-a-git-repo"
+  | "detached-head"
+  | "conflict-pending"
+  | "conflict-markers"
+  | "secret-refused"
+  | "scan-unavailable"
   | "no-changes"
   | "committed"
   | "commit-failed"
   | "no-remote"
+  | "fetch-failed"
+  | "conflict"
   | "pull-rebase-failed"
   | "pushed"
-  | "push-failed";
+  | "push-failed"
+  | "locked";
 
 export interface MemorySyncOutcome {
   step: MemorySyncStep;
   detail?: string;
+  /** Falha de rede: tende a passar sozinha. */
+  transient?: boolean;
 }
+
+/** Devolve os nomes dos padrões de segredo achados; `null` = não deu pra checar. */
+export type SecretScanner = (text: string) => string[] | null;
 
 export const MANUAL_SETUP_INSTRUCTIONS = [
   "1. Criar um repositório PRIVADO no GitHub (ex: vjpixel/diaria-memory) — 1x, numa máquina.",
   "2. Nessa máquina: cd <diretório de memória> && git init && git remote add origin <url-do-repo> && git add -A && git commit -m 'memory: seed inicial' && git push -u origin HEAD",
-  "3. Nas demais máquinas: cd <diretório de memória> && git init && git remote add origin <url-do-repo> && git fetch && git reset --hard origin/<branch>",
-  "4. A partir daí, rodar este script (manualmente ou via hook) em cada máquina faz o auto-commit + pull --rebase.",
+  "3. Nas demais máquinas, com o diretório de memória VAZIO: git clone <url-do-repo> <diretório de memória>. Se já houver memória local, guardar uma cópia antes de conectar.",
+  "4. A partir daí a sincronização é automática (task no `300`, início de sessão nas demais).",
 ] as const;
 
-/**
- * Executa a sequência add → commit (se houver mudança) → pull --rebase →
- * push, parando cedo em qualquer etapa que não permita seguir com segurança
- * (não é repo git, sem remote configurado, rebase falhou). Cada chamada
- * retorna a lista de outcomes já observados, na ordem — o último elemento é
- * sempre o resultado final da tentativa.
- */
+const NETWORK_ERROR = /could not resolve host|unable to access|connection (?:refused|reset|timed out)|timed out|network is unreachable|could not read from remote/i;
+
+function outcome(step: MemorySyncStep, r?: GitCommandResult, detail?: string): MemorySyncOutcome {
+  const text = detail ?? (r ? (r.stderr || r.stdout).trim() : undefined);
+  const o: MemorySyncOutcome = { step };
+  if (text) o.detail = text;
+  if (text && NETWORK_ERROR.test(text)) o.transient = true;
+  return o;
+}
+
+const DIFF_FLAGS = ["--text", "--no-color", "--no-ext-diff", "--no-textconv"];
+
+function addedLines(diff: string): string {
+  return diff
+    .split("\n")
+    .filter((l) => l.startsWith("+"))
+    .join("\n");
+}
+
 export function runMemorySync(
   memoryDir: string,
   spawner: Spawner,
+  scan: SecretScanner,
   now: () => Date = () => new Date(),
 ): MemorySyncOutcome[] {
   const outcomes: MemorySyncOutcome[] = [];
-
-  const isRepo = spawner("git", ["rev-parse", "--is-inside-work-tree"], memoryDir);
-  if (isRepo.status !== 0) {
-    outcomes.push({ step: "not-a-git-repo", detail: isRepo.stderr || isRepo.stdout });
+  const git = (...args: string[]) => spawner("git", args, memoryDir);
+  const stop = (o: MemorySyncOutcome) => {
+    outcomes.push(o);
     return outcomes;
-  }
+  };
+  const refuse = (text: string): MemorySyncOutcome | null => {
+    const found = scan(text);
+    if (found === null) return { step: "scan-unavailable" };
+    return found.length > 0 ? { step: "secret-refused", detail: found.join(", ") } : null;
+  };
 
-  spawner("git", ["add", "-A"], memoryDir);
-  const statusResult = spawner("git", ["status", "--porcelain"], memoryDir);
-  if (statusResult.stdout.trim()) {
+  // `--show-cdup` vazio = raiz do repo. Sem isso, um diretório sem `.git`
+  // dentro de outro repo commitaria no repo de fora.
+  const top = git("rev-parse", "--show-cdup");
+  if (top.status !== 0 || top.stdout.trim() !== "") return stop(outcome("not-a-git-repo", top));
+
+  const head = git("symbolic-ref", "--short", "-q", "HEAD");
+  const branch = head.stdout.trim();
+  if (head.status !== 0 || !branch) return stop({ step: "detached-head" });
+
+  for (const ref of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
+    if (git("rev-parse", "-q", "--verify", ref).status === 0) return stop({ step: "conflict-pending", detail: ref });
+  }
+  const before = git("status", "--porcelain");
+  if (before.status !== 0) return stop(outcome("commit-failed", before));
+  if (/^(DD|AU|UD|UA|DU|AA|UU) /m.test(before.stdout)) return stop({ step: "conflict-pending" });
+
+  const add = git("add", "-A");
+  if (add.status !== 0) return stop(outcome("commit-failed", add));
+  if (git("status", "--porcelain").stdout.trim()) {
+    const staged = git("diff", "--cached", ...DIFF_FLAGS);
+    if (staged.status !== 0) return stop({ step: "scan-unavailable" });
+    const added = addedLines(staged.stdout);
+    if (/^\+<{7} /m.test(added) && /^\+>{7} /m.test(added)) return stop({ step: "conflict-markers" });
+    const refused = refuse(added);
+    if (refused) return stop(refused);
     const message = `memory: auto-sync ${now().toISOString()}`;
-    const commitResult = spawner("git", ["commit", "-m", message], memoryDir);
-    if (commitResult.status !== 0) {
-      outcomes.push({ step: "commit-failed", detail: commitResult.stderr || commitResult.stdout });
-      return outcomes;
-    }
+    const commit = git("commit", "-m", message);
+    if (commit.status !== 0) return stop(outcome("commit-failed", commit));
     outcomes.push({ step: "committed", detail: message });
   } else {
     outcomes.push({ step: "no-changes" });
   }
 
-  const remoteResult = spawner("git", ["remote"], memoryDir);
-  if (!remoteResult.stdout.trim()) {
-    outcomes.push({ step: "no-remote" });
-    return outcomes;
+  const remotes = git("remote").stdout.split("\n").map((s) => s.trim()).filter(Boolean);
+  if (remotes.length === 0) return stop({ step: "no-remote" });
+  const remote = remotes.includes("origin") ? "origin" : remotes[0];
+
+  const fetch = git("fetch", "--quiet", remote);
+  if (fetch.status !== 0) return stop(outcome("fetch-failed", fetch));
+
+  const upstream = `refs/remotes/${remote}/${branch}`;
+  const hasUpstream = git("rev-parse", "-q", "--verify", upstream).status === 0;
+  const range = hasUpstream ? `${upstream}..HEAD` : "HEAD";
+
+  // Também cobre commit feito à mão nesta máquina e ainda não enviado.
+  const patches = git("log", "-p", "--format=", "--diff-merges=first-parent", ...DIFF_FLAGS, range);
+  const messages = git("log", "--format=%B", range);
+  if (patches.status !== 0 || messages.status !== 0) return stop({ step: "scan-unavailable" });
+  const refused = refuse(`${messages.stdout}\n${addedLines(patches.stdout)}`);
+  if (refused) return stop(refused);
+
+  if (hasUpstream) {
+    // exit 1 = o merge teria conflito; nada foi tocado.
+    const trial = git("merge-tree", "--write-tree", "HEAD", upstream);
+    if (trial.status === 1) return stop({ step: "conflict" });
+    const rebase = git("-c", "rebase.autoStash=false", "rebase", upstream);
+    if (rebase.status !== 0) {
+      git("rebase", "--abort");
+      return stop(outcome("pull-rebase-failed", rebase));
+    }
   }
 
-  const pullResult = spawner("git", ["pull", "--rebase"], memoryDir);
-  if (pullResult.status !== 0) {
-    outcomes.push({ step: "pull-rebase-failed", detail: pullResult.stderr || pullResult.stdout });
-    return outcomes;
-  }
-
-  const pushResult = spawner("git", ["push"], memoryDir);
-  outcomes.push({
-    step: pushResult.status === 0 ? "pushed" : "push-failed",
-    detail: pushResult.status === 0 ? undefined : pushResult.stderr || pushResult.stdout,
-  });
-  return outcomes;
+  const push = git("push", "--quiet", "-u", remote, `HEAD:refs/heads/${branch}`);
+  return stop(push.status === 0 ? { step: "pushed" } : outcome("push-failed", push));
 }

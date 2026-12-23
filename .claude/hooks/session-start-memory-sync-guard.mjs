@@ -32,18 +32,19 @@
 // CONTRATO DE SEGURANÇA (fail-soft obrigatório, #7759)
 // ─────────────────────────────────────────────────────────────────────────
 //
-//   - NUNCA bloqueia nem atrasa o início da sessão: só leitura síncrona e
-//     rápida (2 `statSync`/`existsSync` no máximo), sem rede, sem spawn.
-//   - NUNCA escreve nada em disco (nem log, nem estado de debounce) — é
-//     puramente um avisador. Repetir o aviso a cada sessão até a máquina
-//     ser conectada é aceito de propósito: o alternativa (debounce
-//     silencioso) reintroduziria a mesma classe de "verde silencioso" que
-//     a issue proíbe.
+//   - NUNCA bloqueia nem atrasa o início da sessão: leitura local e `git`
+//     sem rede, com teto de tempo por chamada. A sincronização (#16525), que
+//     usa rede, roda num processo destacado que a sessão não espera.
+//   - O hook em si não escreve nada em disco. Repetir o aviso a cada sessão
+//     até a causa sumir é aceito de propósito: debounce silencioso do aviso
+//     reintroduziria o "verde silencioso" que a issue proíbe.
 //   - NUNCA lança: todo o corpo roda dentro de um try/catch único; qualquer
 //     falha inesperada (JSON de stdin malformado, erro de IO não previsto)
 //     vira silêncio — nunca um `exit != 0` nem um throw não capturado.
-//   - NUNCA conserta nada (não roda `git init`, não escreve `_index.json`,
-//     não conecta remote) — só relata.
+//   - NUNCA conecta máquina (não roda `git init`, não escreve `_index.json`,
+//     não adiciona remote). Só dispara o sync num repo já conectado, fora do
+//     `300` (lá quem sincroniza é a task), no máximo uma vez por hora; as
+//     garantias do sync estão em `scripts/lib/memory-sync.ts`.
 //
 // ─────────────────────────────────────────────────────────────────────────
 // TRI-ESTADO (regra inegociável do dispatch — ver scripts/lib/memory-sync-guard.ts)
@@ -65,9 +66,82 @@
 // verdade do comportamento esperado; ao editar a decisão, editar os DOIS
 // lugares e conferir que continuam batendo.
 
-import { statSync, existsSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { statSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Espelham as constantes de scripts/lib/memory-sync-guard.ts.
+const STALE_COMMIT_DAYS = 7;
+const AUTOSTART_DEBOUNCE_MS = 60 * 60 * 1000;
+
+function memoryGit(memoryDir, args) {
+  try {
+    return execFileSync(
+      "git",
+      ["--no-optional-locks", `--git-dir=${join(memoryDir, ".git")}`, `--work-tree=${memoryDir}`, ...args],
+      { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
+    );
+  } catch {
+    return null;
+  }
+}
+
+// Espelha probeMemoryPending().
+function probeMemoryPending(git, nowMs) {
+  const count = (s) => (s ?? "").split("\n").filter((l) => l.trim()).length;
+  const dirty = count(git(["status", "--porcelain"]));
+  const branch = git(["symbolic-ref", "--short", "-q", "HEAD"])?.trim();
+  const unpushed = branch ? Number(git(["rev-list", "--count", `refs/remotes/origin/${branch}..HEAD`]) ?? 0) || 0 : 0;
+  const at = Number(git(["log", "-1", "--format=%ct"]) ?? NaN);
+  const lastCommitAgeDays = Number.isFinite(at) && at > 0 ? Math.floor((nowMs - at * 1000) / 86_400_000) : null;
+  return { dirty, unpushed, lastCommitAgeDays };
+}
+
+// Espelha buildMemoryPendingWarning().
+function buildPendingWarning(pending, failedStep, memoryDir) {
+  const parts = [];
+  if (failedStep) parts.push(`a última sincronização falhou em ${failedStep}`);
+  if (pending.dirty > 0) parts.push(`${pending.dirty} arquivo(s) sem commit`);
+  if (pending.unpushed > 0) parts.push(`${pending.unpushed} commit(s) sem push`);
+  if (pending.lastCommitAgeDays !== null && pending.lastCommitAgeDays > STALE_COMMIT_DAYS) {
+    parts.push(`último commit há ${pending.lastCommitAgeDays} dias`);
+  }
+  if (parts.length === 0) return null;
+  return (
+    `Memória local (${memoryDir}) com pendência de sync (#16525): ${parts.join("; ")}. ` +
+    `Conferir com \`npx tsx scripts/memory-sync.ts --memory-dir "${memoryDir}"\`.`
+  );
+}
+
+// Espelha shouldAutostartMemorySync().
+function shouldAutostartMemorySync(input) {
+  if (!input.connected || input.hasSyncTask || input.testContext) return false;
+  const last = input.lastAttemptAt ? Date.parse(input.lastAttemptAt) : NaN;
+  return Number.isNaN(last) || input.nowMs - last >= AUTOSTART_DEBOUNCE_MS;
+}
+
+// Último resultado gravado pelo sync (scripts/lib/memory-sync-state.ts).
+function readSyncStatus(memoryDir) {
+  try {
+    const raw = JSON.parse(readFileSync(join(memoryDir, ".git", "memory-sync-status.json"), "utf8"));
+    return typeof raw?.step === "string" && typeof raw?.ok === "boolean" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function startSync(memoryDir) {
+  const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+  const child = spawn(
+    process.execPath,
+    ["--import", "tsx", join(root, "scripts", "memory-sync.ts"), "--memory-dir", memoryDir],
+    { cwd: root, detached: true, stdio: "ignore", windowsHide: true },
+  );
+  child.on("error", () => {});
+  child.unref();
+}
 
 // Espelha encodeProjectDirName() de scripts/lib/session-transcript.ts.
 function encodeProjectDirName(cwd) {
@@ -140,9 +214,22 @@ function run(rawStdin) {
 
   const memoryDir = resolveMemoryDir(cwd, homedir());
   const result = checkMemorySyncGuard(memoryDir);
-  const warning = buildWarning(result, memoryDir);
+  let warning = buildWarning(result, memoryDir);
+  if (result.status === "ok") {
+    const status = readSyncStatus(memoryDir);
+    const pending = probeMemoryPending((args) => memoryGit(memoryDir, args), Date.now());
+    warning = buildPendingWarning(pending, status && !status.ok ? status.step : null, memoryDir);
+    const start = shouldAutostartMemorySync({
+      connected: true,
+      hasSyncTask: existsSync(join(homedir(), ".config", "systemd", "user", "diaria-backlog-reconcile.timer")),
+      testContext: Boolean(process.env.NODE_TEST_CONTEXT),
+      lastAttemptAt: status?.at ?? null,
+      nowMs: Date.now(),
+    });
+    if (start) startSync(memoryDir);
+  }
   if (warning) emitAdditionalContext(warning);
-  // "ok" e "cannot-verify": sem output nenhum -> harness trata como sucesso
+  // Nada a avisar: sem output nenhum -> harness trata como sucesso
   // silencioso (exit 0 padrão, sem hookSpecificOutput).
 }
 

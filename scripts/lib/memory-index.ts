@@ -44,8 +44,9 @@
  * bloco cobre o mesmo caso de uso). Suportado só para não travar o
  * round-trip se reaparecer.
  *
- * Blocos são separados por exatamente uma linha em branco (`\n\n` após
- * normalizar `\r\n`→`\n`). Um bloco pode abrir com um cabeçalho `## texto`
+ * Blocos são separados por uma linha em branco (`\n\n` após normalizar
+ * `\r\n`→`\n`); um `## texto` sem linha em branco antes também abre bloco
+ * novo (#16525), e a regeneração insere a linha. Um bloco pode abrir com um cabeçalho `## texto`
  * (sem linha em branco entre o cabeçalho e a primeira entrada). Cada
  * entrada é uma linha `- ` seguida de 1+ refs `[label](arquivo)` unidas por
  * ` + `, opcionalmente seguida de ` — descrição`.
@@ -167,18 +168,37 @@ export function extractManifest(raw: string): MemoryManifest {
   if (chunks.length === 0 || !chunks[0].trim()) {
     throw new Error("MEMORY.md vazio ou sem linha de título");
   }
-  const title = chunks[0];
-  let consumed = title.split("\n").length; // nº de linhas (1-based) já consumidas pelo título
+  const [titleLines, ...afterTitle] = splitAtHeadings(chunks[0].split("\n"));
+  const title = titleLines.join("\n");
+  if (!title.trim()) throw new Error("MEMORY.md vazio ou sem linha de título");
   const blocks: MemoryBlock[] = [];
-  for (const chunk of chunks.slice(1)) {
-    consumed += 1; // a linha em branco que separa este chunk do anterior
-    const chunkStartLine = consumed + 1; // 1ª linha do chunk, 1-based
-    if (chunk.trim().length > 0) {
-      blocks.push(parseBlockChunk(chunk, chunkStartLine));
+  let line = titleLines.length + 1; // 1-based
+  const push = (segments: string[][]) => {
+    for (const segment of segments) {
+      const text = segment.join("\n");
+      if (text.trim().length > 0) blocks.push(parseBlockChunk(text, line));
+      line += segment.length;
     }
-    consumed += chunk.split("\n").length;
+  };
+  push(afterTitle);
+  for (const chunk of chunks.slice(1)) {
+    line += 1; // a linha em branco que separa este chunk do anterior
+    push(splitAtHeadings(chunk.split("\n")));
   }
   return { title, blocks };
+}
+
+/** Quebra as linhas antes de cada `## ` que não esteja dentro de comentário HTML. */
+function splitAtHeadings(lines: string[]): string[][] {
+  const segments: string[][] = [[]];
+  let inComment = false;
+  lines.forEach((text, i) => {
+    if (!inComment && i > 0 && text.startsWith("## ")) segments.push([]);
+    segments[segments.length - 1].push(text);
+    if (!inComment && text.trimStart().startsWith("<!--")) inComment = true;
+    if (inComment && text.includes("-->")) inComment = false;
+  });
+  return segments;
 }
 
 function parseBlockChunk(chunk: string, chunkStartLine: number): MemoryBlock {
@@ -338,7 +358,11 @@ export function buildMemoryMd(
   const discarded = new Set(options.discardedFilenames ?? []);
   const unclassified = files.filter((f) => !referenced.has(f.filename) && !discarded.has(f.filename));
 
-  if (unclassified.length === 0) {
+  // O bloco gerado volta pro manifesto num extract → regenerate: nunca emitir
+  // um segundo (#16525).
+  const isRecentes = (b: MemoryBlock) => b.heading === RECENTES_HEADING;
+  const previous = manifest.blocks.filter(isRecentes);
+  if (unclassified.length === 0 && previous.length < 2) {
     return generateMemoryMd(manifest);
   }
 
@@ -350,9 +374,18 @@ export function buildMemoryMd(
       description: f.frontmatter.description?.trim() ?? "",
     }));
 
-  const recentesBlock: MemoryBlock = { heading: RECENTES_HEADING, lines: recentesLines };
-  const fullManifest: MemoryManifest = { title: manifest.title, blocks: [...manifest.blocks, recentesBlock] };
-  return generateMemoryMd(fullManifest);
+  const merged = new Map<string, MemoryLine>();
+  for (const l of [...previous.flatMap((b) => b.lines), ...recentesLines]) merged.set(renderLine(l), l);
+  const recentesBlock: MemoryBlock = { heading: RECENTES_HEADING, lines: [...merged.values()] };
+  const curated = manifest.blocks.filter((b) => !isRecentes(b));
+  return generateMemoryMd({ title: manifest.title, blocks: [...curated, recentesBlock] });
+}
+
+/** Arquivos referenciados no manifesto que não existem (URL e âncora ficam de fora). */
+export function findDeadRefs(manifest: MemoryManifest, exists: (file: string) => boolean): string[] {
+  return [...collectReferencedFilenames(manifest)]
+    .filter((f) => !/^([a-z][a-z0-9+.-]*:|#)/i.test(f) && !exists(f.split("#")[0]))
+    .sort();
 }
 
 /**

@@ -17,7 +17,7 @@
  *
  * Uso:
  *   npx tsx scripts/regenerate-memory-index.ts --memory-dir <dir> \
- *     [--manifest <path>] [--out <path>] [--discarded <arquivo1,arquivo2>]
+ *     [--manifest <path>] [--out <path>] [--discarded <arquivo1,arquivo2>] [--allow-dead-links]
  *
  * Defaults: --manifest = <memory-dir>/_index.json, --out = <memory-dir>/MEMORY.md.
  * --discarded lista arquivos a NUNCA colocar em "Recentes" mesmo quando não
@@ -27,7 +27,8 @@
  *
  * Exit codes:
  *   0 — ok
- *   2 — argumento/ambiente inválido
+ *   2 — argumento/ambiente inválido, ou manifesto aponta para arquivo que não
+ *       existe (sem `--allow-dead-links`; nada é escrito)
  */
 
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -35,6 +36,7 @@ import { resolve, join, basename } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import {
   buildMemoryMd,
+  findDeadRefs,
   parseMemoryFrontmatter,
   type MemoryFileEntry,
   type MemoryManifest,
@@ -52,7 +54,7 @@ function loadMemoryFiles(memoryDir: string, manifestFilename: string): MemoryFil
 }
 
 export function runRegenerate(argv: string[]): number {
-  const { values } = parseArgs(argv);
+  const { values, flags } = parseArgs(argv);
   const memoryDir = values["memory-dir"] ?? process.env.MEMORY_DIR;
   if (!memoryDir) {
     console.error("Uso: regenerate-memory-index.ts --memory-dir <dir> [--manifest <path>] [--out <path>] [--discarded a,b]");
@@ -65,6 +67,15 @@ export function runRegenerate(argv: string[]): number {
   }
   const manifest: MemoryManifest = JSON.parse(readFileSync(manifestPath, "utf-8"));
   const files = loadMemoryFiles(memoryDir, basename(manifestPath));
+  const dead = findDeadRefs(manifest, (file) => existsSync(join(memoryDir, file)));
+  if (dead.length > 0) {
+    console.error(`O manifesto ${manifestPath} aponta para ${dead.length} arquivo(s) que não existem:`);
+    for (const file of dead) console.error(`  ${file}`);
+    if (!flags.has("allow-dead-links")) {
+      console.error("Nada foi escrito. Corrija o manifesto, ou passe --allow-dead-links (#16525).");
+      return 2;
+    }
+  }
   const discardedFilenames = values.discarded
     ? values.discarded.split(",").map((s) => s.trim()).filter(Boolean)
     : [];

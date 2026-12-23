@@ -244,24 +244,35 @@ issue) e adotar um repo git **próprio e privado** para `memory/`
 na issue: aquele repo é `--ff-only` sem merge automático, e memória
 precisa de merge de verdade).
 
-Mecanismo (implementado em #7533, `scripts/lib/memory-sync.ts` +
-`scripts/memory-sync.ts` neste repo `diaria-studio`, não no `claude-config`):
-auto-commit + `git pull --rebase` + push, rodado manualmente (ou via hook,
-sob decisão futura do editor) em cada máquina. Setup do repo remoto é
-manual, 1x — o script nunca cria/conecta um repo GitHub sozinho:
+Mecanismo (`scripts/lib/memory-sync.ts` + `scripts/memory-sync.ts` neste
+repo, não no `claude-config`): commit do que está pendente, rebase sobre o
+remoto e push. Conectar o repo é manual, 1x por máquina:
 
 ```bash
 # 1x, numa máquina (a de origem):
 cd <diretório de memória> && git init && git remote add origin <url-privada> \
   && git add -A && git commit -m "memory: seed inicial" && git push -u origin HEAD
 
-# nas demais máquinas:
-cd <diretório de memória> && git init && git remote add origin <url-privada> \
-  && git fetch && git reset --hard origin/<branch>
-
-# a partir daí, em qualquer máquina:
-npx tsx scripts/memory-sync.ts --memory-dir <diretório de memória>
+# nas demais, com o diretório de memória vazio (se já houver memória, copiar antes):
+git clone <url-privada> <diretório de memória>
 ```
+
+**Quem chama (#16525):** no `300`, o 2º passo da task `Diaria-Backlog-Reconcile`
+(`--auto --alarm`, diário); nas demais máquinas, o hook do guard abaixo, em
+segundo plano, no máximo 1x por hora. Trava em `.git/memory-sync.lock`, teto de
+2 minutos por execução, resultado em `.git/memory-sync-status.json`.
+
+**Garantias:** nunca `reset --hard`, `stash` ou force push; conflito previsto ou
+rebase que falha deixa os arquivos como estavam; o upstream é nomeado
+(`origin <branch>`), sem depender de configuração na máquina; nada com padrão de
+segredo ou valor do `.env`, nem marcador de conflito, é commitado ou enviado.
+Falha abre a issue de alarme `memory-sync` no `300` (falha de rede só depois de
+2 dias) e, nas demais, aparece no aviso da sessão seguinte. O alarme não leva
+nome de arquivo nem conteúdo.
+
+À mão: `npx tsx scripts/memory-sync.ts --memory-dir <diretório de memória>`.
+`regenerate-memory-index.ts` recusa escrever quando o manifesto aponta para
+arquivo que não existe (`--allow-dead-links` para forçar).
 
 `MEMORY.md` em si passa a ser **gerado**, não sincronizado diretamente —
 é o único arquivo do acervo que de fato colidia (curadoria editada em
@@ -327,13 +338,14 @@ explicitamente) — só a decisão de SURGIR como aviso visível é exclusiva
 do `not-connected`, o único status que corresponde a uma máquina real,
 usando memória, genuinamente fora do mecanismo.
 
-**Fail-soft total, sem exceção**: o hook nunca escreve nada em disco (nem
-log, nem estado de debounce — repetir o aviso a cada sessão até a máquina
-ser conectada é aceito de propósito, evita reintroduzir a mesma classe de
-"verde silencioso" que a issue proíbe), nunca lança (try/catch único em
-volta de tudo), e não tenta consertar nada (não roda `git init`, não
-escreve `_index.json`) — só relata via `additionalContext`, sem bloquear
-nem atrasar o início da sessão.
+**Pendência (#16525):** em máquina conectada o hook também avisa quando há
+arquivo sem commit, commit sem push, último commit com mais de 7 dias ou a
+última sincronização falhou. Só `git` local, sem rede.
+
+**Fail-soft total:** o hook não escreve nada em disco, nunca lança, e não
+conecta máquina nenhuma (não roda `git init`, não escreve `_index.json`). O
+aviso se repete a cada sessão até a causa sumir, de propósito. A sincronização
+que ele dispara roda destacada, sem a sessão esperar.
 
 ## Auto-arme via `diaria-studio` (260828 — fecha o rollout do #6310)
 

@@ -184,3 +184,68 @@ export function buildMemorySyncGuardWarning(result: MemorySyncGuardResult, memor
     `(bloco "nas demais máquinas").`
   );
 }
+
+// ─── Pendência local e disparo no início de sessão (#16525) ────────────────
+
+/** Último commit mais velho que isto é sinal de sync parado. */
+export const STALE_COMMIT_DAYS = 7;
+/** Intervalo mínimo entre duas tentativas disparadas por início de sessão. */
+export const AUTOSTART_DEBOUNCE_MS = 60 * 60 * 1000;
+
+export interface MemoryPending {
+  /** Arquivos com mudança não commitada. */
+  dirty: number;
+  /** Commits locais que o remoto (último visto) não tem. */
+  unpushed: number;
+  /** Idade do último commit, em dias; `null` se não deu pra ler. */
+  lastCommitAgeDays: number | null;
+}
+
+/** `git` sobre o repo de memória: stdout, ou `null` se falhou. Nunca usa rede. */
+export type MemoryGit = (args: string[]) => string | null;
+
+export function probeMemoryPending(git: MemoryGit, nowMs: number = Date.now()): MemoryPending {
+  const count = (s: string | null) => (s ?? "").split("\n").filter((l) => l.trim()).length;
+  const dirty = count(git(["status", "--porcelain"]));
+  const branch = git(["symbolic-ref", "--short", "-q", "HEAD"])?.trim();
+  const unpushed = branch ? Number(git(["rev-list", "--count", `refs/remotes/origin/${branch}..HEAD`]) ?? 0) || 0 : 0;
+  const at = Number(git(["log", "-1", "--format=%ct"]) ?? NaN);
+  const lastCommitAgeDays = Number.isFinite(at) && at > 0 ? Math.floor((nowMs - at * 1000) / 86_400_000) : null;
+  return { dirty, unpushed, lastCommitAgeDays };
+}
+
+/** `failedStep`: etapa em que a última sincronização parou, se falhou. `null` = nada a avisar. */
+export function buildMemoryPendingWarning(
+  pending: MemoryPending,
+  failedStep: string | null,
+  memoryDir: string,
+): string | null {
+  const parts: string[] = [];
+  if (failedStep) parts.push(`a última sincronização falhou em ${failedStep}`);
+  if (pending.dirty > 0) parts.push(`${pending.dirty} arquivo(s) sem commit`);
+  if (pending.unpushed > 0) parts.push(`${pending.unpushed} commit(s) sem push`);
+  if (pending.lastCommitAgeDays !== null && pending.lastCommitAgeDays > STALE_COMMIT_DAYS) {
+    parts.push(`último commit há ${pending.lastCommitAgeDays} dias`);
+  }
+  if (parts.length === 0) return null;
+  return (
+    `Memória local (${memoryDir}) com pendência de sync (#16525): ${parts.join("; ")}. ` +
+    `Conferir com \`npx tsx scripts/memory-sync.ts --memory-dir "${memoryDir}"\`.`
+  );
+}
+
+/**
+ * Início de sessão dispara o sync? Não no `300` (a task sincroniza), não em
+ * teste, e no máximo uma vez por hora.
+ */
+export function shouldAutostartMemorySync(input: {
+  connected: boolean;
+  hasSyncTask: boolean;
+  testContext: boolean;
+  lastAttemptAt: string | null;
+  nowMs: number;
+}): boolean {
+  if (!input.connected || input.hasSyncTask || input.testContext) return false;
+  const last = input.lastAttemptAt ? Date.parse(input.lastAttemptAt) : NaN;
+  return Number.isNaN(last) || input.nowMs - last >= AUTOSTART_DEBOUNCE_MS;
+}

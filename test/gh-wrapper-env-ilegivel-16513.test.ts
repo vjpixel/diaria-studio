@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { withoutGhCredentials, writeFakeGh } from "./_helpers/fake-gh.ts";
+import { fakeGhEnv, writeFakeGh } from "./_helpers/fake-gh.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SKIP_WIN32 = process.platform === "win32" && "#11243: gh-wrapper só é instalado no 300 (Linux)";
@@ -43,8 +43,8 @@ describe("#16513: .env presente e ilegível, ponta a ponta", () => {
     try {
       const run = (argv: string[]) =>
         spawnSync(process.execPath, [join(dir, "hermes/scripts/gh-wrapper.mjs"), ...argv], {
-          // PATH sem /usr/bin: o único `gh` alcançável é o falso
-          env: withoutGhCredentials({ ...process.env, PATH: `${join(dir, "bin")}:${dirname(process.execPath)}` }),
+          // base sem /usr/bin: o único `gh` alcançável é o falso
+          env: fakeGhEnv(join(dir, "bin"), {}, { ...process.env, PATH: dirname(process.execPath) }),
           input: "",
           encoding: "utf8",
           timeout: 20_000,
