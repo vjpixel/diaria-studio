@@ -122,10 +122,12 @@ describe("#10303 — slot 2 despinado volta à anti-repetição", () => {
     assert.notEqual(effective.slot2, "livros-divulgacao.md");
   });
 
-  it("controle (o bug): com slot 2 pinado, a mesma caixa repete — modo 'pinned', sem anti-repetição", () => {
+  it("#16293: com slot 2 pinado, a caixa da edição anterior também não repete", () => {
     const { effective, selection } = scenario(new Set([1, 2]));
-    assert.equal(selection.find((s) => s.slot === 2)!.mode, "pinned");
-    assert.equal(effective.slot2, "livros-divulgacao.md");
+    const slot2 = selection.find((s) => s.slot === 2)!;
+    assert.equal(slot2.mode, "auto");
+    assert.equal(slot2.rejectReason, "repetida");
+    assert.equal(effective.slot2, "amazon-loja-divulgacao.md");
   });
 });
 
