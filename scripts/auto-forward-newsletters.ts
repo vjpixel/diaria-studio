@@ -120,6 +120,7 @@ export function processThreads(
     const lines: string[] = [
       `## ${thread.subject}`,
       `- **from:** ${thread.sender}`,
+      "- **auth:** unverified", // #16426: newsletter nunca vale como envio do editor
       `- **date:** ${thread.date}`,
       `- **via:** auto-capture`,
       "",

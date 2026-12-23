@@ -83,9 +83,10 @@ describe("remetente lido da passada (#16423)", () => {
     assert.equal(run("render-clarice-quero-reply.ts", ["--in", pass, "--thread-id", "a;b"]).status, 2);
   });
 
-  it("thread ausente, remetente sem endereço e endereço falso no nome de exibição", () => {
+  it("thread ausente, remetente sem endereço e endereço alheio no nome de exibição (recusado, #16426)", () => {
     assert.throws(() => readCapturedSender(setup().pass, "outra"), /sem remetente/);
     assert.throws(() => readCapturedSender(setup("Sem Endereço").pass, "18fabc"), /sem endereço/);
-    assert.equal(readCapturedSender(setup('"<x@example.com>" <Real@Example.com>').pass, "18fabc").email, "real@example.com");
+    assert.throws(() => readCapturedSender(setup('"<x@example.com>" <Real@Example.com>').pass, "18fabc"), /ambíguo/);
+    assert.equal(readCapturedSender(setup('"Ana" <Real@Example.com>').pass, "18fabc").email, "real@example.com");
   });
 });

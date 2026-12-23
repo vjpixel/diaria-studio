@@ -6,6 +6,7 @@
  * editor sobre o remetente — nunca inferida pelo conteúdo.
  */
 import { readFileSync } from "node:fs";
+import { extractEmail } from "./canonicalize-gmail.ts";
 
 export interface SenderDecision {
   status: "aprovado" | "rejeitado";
@@ -17,7 +18,7 @@ export interface SenderDecision {
 export interface SenderRegistry { version: 1; senders: Record<string, SenderDecision> }
 
 export function senderKey(sender: string): string {
-  return (sender.match(/<([^>]+)>/)?.[1] ?? sender).trim().toLowerCase();
+  return extractEmail(sender).toLowerCase(); // #16426: leitor único
 }
 
 /** Valida uma decisão isolada; lança com o remetente e o campo inválido. */

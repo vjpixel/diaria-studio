@@ -6,6 +6,7 @@
  * passam de arquivo para script, nunca pela linha de comando.
  */
 import { readFileSync } from "node:fs";
+import { parseFromAddress } from "./canonicalize-gmail.ts";
 
 /** Id de thread do Gmail: alfanumérico, `_` e `-`; nunca começa com `-`. */
 export const THREAD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -18,8 +19,8 @@ export interface CapturedSender {
 }
 
 /**
- * Lança quando o id é inválido, o arquivo não abre, a thread não está nele ou o
- * `From` não traz endereço. Com várias linhas da mesma thread, vale a mais
+ * Lança quando o id é inválido, o arquivo não abre, a thread não está nele, o
+ * `From` é ambíguo ou não traz endereço. Com várias linhas da mesma thread, vale a mais
  * recente por `date`.
  */
 export function readCapturedSender(inPath: string, threadId: string): CapturedSender {
@@ -35,9 +36,10 @@ export function readCapturedSender(inPath: string, threadId: string): CapturedSe
   if (typeof from !== "string" || !from.trim()) {
     throw new Error(`thread ${threadId} sem remetente em ${inPath}`);
   }
-  // O ÚLTIMO `<…>` é o endereço: o nome de exibição pode trazer um antes.
-  const angled = [...from.matchAll(/<([^<>]*)>/g)].at(-1)?.[1];
-  const email = (angled ?? from).trim().toLowerCase();
+  // #16426: leitor único de `From`. Remetente ambíguo não decide nada automático.
+  const { address, untrusted } = parseFromAddress(from);
+  if (untrusted) throw new Error(`thread ${threadId}: remetente ambíguo (senderUntrusted), tratar à mão`);
+  const email = address.toLowerCase();
   if (!/^[^\s@<>]+@[^\s@<>]+$/.test(email)) throw new Error(`thread ${threadId}: remetente sem endereço de e-mail`);
   return { from, email };
 }
