@@ -406,6 +406,17 @@ describe("cleanupIntegrationBranch", () => {
     assert.equal(result.ok, true);
   });
 
+  it("#16486: remove o próprio worktree locked initializing com força dupla", () => {
+    const runner = new FakeTrainRunner()
+      .on("git", a => a[0] === "worktree" && a[1] === "remove",
+        a => a.filter(x => x === "--force").length === 2 ? ok() : fail("locked: initializing; use -f -f"))
+      .on("git", a => a[0] === "push" || a[0] === "branch", () => ok());
+    assert.equal(cleanupIntegrationBranch(runner, "merge-train/test", "/tmp/train-16486-missing", MAIN_CWD).ok, true);
+    assert.deepEqual(runner.calls.filter(c => c.args[0] === "worktree").map(c => c.args),
+      [["worktree", "remove", "--force", "/tmp/train-16486-missing"],
+       ["worktree", "remove", "--force", "--force", "/tmp/train-16486-missing"]]);
+  });
+
   it("worktree remove falhando: reporta ok:false + warn, mas não lança (best-effort, achado do fleet review)", () => {
     const runner = new FakeTrainRunner();
     runner
@@ -885,6 +896,29 @@ describe("runMergeTrain — máquina de estados de ponta a ponta", () => {
     makePrInfo({ pr: 101, headRefName: "develop/fix-101", issueNumbers: [11] }),
     makePrInfo({ pr: 102, headRefName: "develop/fix-102", issueNumbers: [12] }),
   ];
+
+  for (const failure of ["spawnSync git ETIMEDOUT", "fatal: disco indisponível"]) {
+    it(`#16486: repete o lote após infraestrutura: ${failure}`, async () => {
+      const runner = fullRunner();
+      let adds = 0;
+      runner.on("git", a => a[0] === "worktree" && a[1] === "add",
+        () => ++adds === 1 ? fail(failure) : ok());
+      runner.on("gh", a => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/vjpixel/diaria-studio/pull/999"));
+      runner.on("gh", a => a[0] === "pr" && a[1] === "merge", () => ok());
+      const outcomes = await runMergeTrain(runner, { prs: [100, 101, 102] }, prInfos3, { sessionId: "s", kind: "develop", mainCwd: MAIN_CWD });
+      assert.equal(adds, 2);
+      assert.deepEqual(outcomes.map(o => [o.status, o.batch.prs]), [["merged", [100, 101, 102]]]);
+      assert.equal(runner.calls.filter(c => c.cmd === "gh" && c.args[1] === "create").length, 1);
+    });
+  }
+
+  it("#16486: infraestrutura persistente termina bounded sem bissectar", async () => {
+    const runner = fullRunner().on("git", a => a[0] === "worktree" && a[1] === "add", () => fail("ETIMEDOUT"));
+    const outcomes = await runMergeTrain(runner, { prs: [100, 101, 102] }, prInfos3, { sessionId: "s", kind: "develop", mainCwd: MAIN_CWD });
+    assert.equal(runner.calls.filter(c => c.args[0] === "worktree" && c.args[1] === "add").length, 3);
+    assert.deepEqual(outcomes.map(o => o.status), ["indeterminate"]);
+    assert.ok(!runner.calls.some(c => c.cmd === "gh" && c.args[1] === "merge"));
+  });
 
   it("caminho feliz: lote de 3, CI verde de primeira, 1 único merge, worktree limpo no checkout principal", async () => {
     const runner = fullRunner();
@@ -1718,6 +1752,18 @@ describe("runner real — regressão #10849", () => {
       assert.equal((calls[1][2] as { cwd: string }).cwd, "/outro");
     });
   }
+  it("#16486: checkout recebe 300s e demais comandos mantêm 60s", () => {
+    const timeouts: number[] = [];
+    const spawn = ((_cmd: unknown, _args: unknown, options: { timeout: number }) => {
+      timeouts.push(options.timeout);
+      return { status: 0, stdout: "", stderr: "" };
+    }) as typeof import("node:child_process").spawnSync;
+    const runner = createRealTrainRunner("/repo", "linux", spawn);
+    runner.exec("git", ["worktree", "add", "/isolado"]);
+    runner.exec("git", ["fetch", "origin"]);
+    assert.deepEqual(timeouts, [300_000, 60_000]);
+  });
+
   it("diagnostica ENOENT e preserva outros erros", () => {
     for (const code of ["ENOENT", "ETIMEDOUT"]) {
       const spawn = ((): import("node:child_process").SpawnSyncReturns<string | Buffer> => ({
