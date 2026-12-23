@@ -86,6 +86,11 @@ describe("ledger de respostas só depois do rascunho (#16461)", () => {
       const cmd = command(STAGE_6, "--skip-processed").replaceAll("{EDITION_DIR}", e.dir);
       const files = cmd.split("--skip-processed")[1].trim().split(/\s+/)[0].split(",");
       const processed = files.filter((f) => existsSync(f)).flatMap((f) => JSON.parse(readFileSync(f, "utf8")));
+      // Shapes da Gmail API (developers.google.com/workspace/gmail/api/reference/rest/v1):
+      // drafts.list `{ drafts[], nextPageToken, resultSizeEstimate }` (/users.drafts/list);
+      // threads.list `{ threads[] }` (/users.threads/list); threads.get devolve o
+      // recurso Thread `{ id, messages[] }` (/users.threads/get), cada Message com
+      // `internalDate` em string e `payload.headers[{ name, value }]` (/users.messages).
       const request: GmailRequest = async <T>(path: string): Promise<T> => {
         if (path.startsWith("drafts")) return { drafts: [] } as T;
         if (path.startsWith("threads/")) {
@@ -129,6 +134,47 @@ describe("ledger de respostas só depois do rascunho (#16461)", () => {
     }
   });
 
+  it("acerto do sorteio já respondido: número não é novo, a thread é nomeada e o playbook manda não rascunhar", () => {
+    const e = edition();
+    try {
+      const sent = { ...reply("t-acerto", 9), alreadyRepliedByEditor: true };
+      writeFileSync(e.early, JSON.stringify([reply("t-acerto", 9)]));
+      writeFileSync(e.pass, JSON.stringify([sent]));
+      writeFileSync(
+        join(e.dir, "_internal", "intentional-error.json"),
+        JSON.stringify({ category: "factual", location: "D1", description: "OppenAI", correct_value: "OpenAI" }),
+      );
+      const body = join(e.dir, "reply.txt");
+      writeFileSync(body, "O erro é OppenAI, o certo é OpenAI.\n");
+      const allocate = () => {
+        const r = spawnSync(
+          process.execPath,
+          ["--import", "tsx", "scripts/raffle-reply-match.ts", "--edition", "261006", "--edition-dir", e.dir,
+            "--reply-file", body, "--jsonl", join(e.dir, "none.jsonl"), "--allocate", "--in", e.pass,
+            "--thread-id", "t-acerto", "--registry", join(e.dir, "raffle-numbers.json")],
+          { encoding: "utf8" },
+        );
+        assert.equal(r.status, 0, r.stderr);
+        return JSON.parse(r.stdout.trim()).allocation;
+      };
+      assert.equal(allocate().is_new, true); // Passo 1b
+      assert.equal(allocate().is_new, false); // reavaliação no Stage 6
+      const res = run(stage6Filter(), e.dir);
+      assert.equal(res.status, 0, res.stderr);
+      assert.match(res.stderr, /sem registro de rascunho.*t-acerto@example\.com/);
+      assert.match(readFileSync(STAGE_0, "utf8"), /alreadyRepliedByEditor === true` com `allocation\.is_new === false`[^.]*não rascunhar/);
+    } finally {
+      rmSync(e.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("Stage 6 manda registrar após cada rascunho, no lugar do comando do passo 4.7", () => {
+    const md = readFileSync(STAGE_6, "utf8");
+    const section = md.slice(md.indexOf("### 6b-replies."), md.indexOf("### 6b-site."));
+    assert.match(section, /substitui o do 4\.7[^.]*após cada rascunho/);
+    assert.match(section, /criado ou já existente/);
+  });
+
   it("rascunho criado e ledger não gravado: rascunho pendente ou resposta enviada seguem marcados, sem 2º rascunho", () => {
     const e = edition();
     try {
@@ -140,7 +186,10 @@ describe("ledger de respostas só depois do rascunho (#16461)", () => {
       assert.equal(res.status, 0, res.stderr);
       assert.match(res.stderr, /rascunho já existente.*t-pendente@example\.com/);
       assert.match(res.stderr, /já respondida\(s\) pelo editor/);
-      assert.doesNotMatch(res.stderr, /sem registro de rascunho/);
+      // A pendente fica só na linha de rascunho existente; a respondida é nomeada.
+      const warning = res.stderr.split("\n").find((l) => l.includes("sem registro de rascunho")) ?? "";
+      assert.match(warning, /t-enviada@example\.com/);
+      assert.doesNotMatch(warning, /t-pendente/);
     } finally {
       rmSync(e.dir, { recursive: true, force: true });
     }

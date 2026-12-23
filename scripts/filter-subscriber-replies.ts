@@ -1668,11 +1668,12 @@ async function main(): Promise<void> {
     for (const r of draftable) {
       console.error(`  ${r.from} — "${(r.subject ?? "").slice(0, 60)}"`);
     }
-    // #16461: rascunhar, mas nomeadas — pode já existir rascunho sem registro.
-    const unrecorded = draftable.filter((r) => r.seenWithoutRecord);
+    // #16461: nomeadas — pode já existir rascunho sem registro. As já
+    // respondidas entram: acerto de sorteio ainda geraria rascunho (passo 4.6).
+    const unrecorded = [...draftable, ...partition.alreadyReplied].filter((r) => r.seenWithoutRecord);
     if (unrecorded.length > 0) {
       console.error(
-        `  ⚠️  ${unrecorded.length} resposta(s) já capturada(s) no Passo 1b sem registro de rascunho — conferir Rascunhos e Enviados antes de enviar: ` +
+        `  ⚠️  ${unrecorded.length} resposta(s) já capturada(s) no Passo 1b sem registro de rascunho — conferir Rascunhos e Enviados antes de rascunhar ou enviar: ` +
           unrecorded.map((r) => `${r.from} — "${(r.subject ?? "").slice(0, 60)}"`).join("; "),
       );
     }
