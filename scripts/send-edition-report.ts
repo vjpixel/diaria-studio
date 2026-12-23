@@ -697,6 +697,7 @@ export function writeReportFile(
   html: string,
   edition?: string,
   notify = false,
+  registryRoot = ROOT,
 ): { md5: string; absOut: string; registered: boolean } {
   const absOut = resolve(ROOT, outPath);
   mkdirSync(dirname(absOut), { recursive: true });
@@ -708,7 +709,7 @@ export function writeReportFile(
   let registered = true;
   if (edition) {
     const result = registerReport(
-      ROOT,
+      registryRoot,
       {
         kind: "edicao",
         sessionId: edition,
@@ -751,6 +752,7 @@ export function writeEditionReport(
   editionDir: string,
   outPath: string,
   notify = false,
+  registryRoot?: string, // #16506: testes passam uma raiz temporária
 ): { md5: string; outPath: string; registered: boolean } {
   if (!existsSync(editionDir)) {
     throw new Error(`edition dir não encontrado: ${editionDir}`);
@@ -774,7 +776,7 @@ export function writeEditionReport(
     manualEdits?.edits ?? null, // #9357
     manualEdits?.series ?? null, // #9641
   );
-  const { md5, absOut, registered } = writeReportFile(editionDir, outPath, html, edition, notify);
+  const { md5, absOut, registered } = writeReportFile(editionDir, outPath, html, edition, notify, registryRoot);
   return { md5, outPath: absOut, registered };
 }
 
@@ -844,7 +846,14 @@ async function main(): Promise<void> {
     // #7960: `notify` fixo em `false` — ver nota acima sobre `--no-email`
     // ter virado no-op (o default de `writeReportFile` já é `false`; passar
     // explícito aqui documenta a intenção em vez de depender do default).
-    const result = writeReportFile(editionDir, outPath, html, edition, false);
+    const result = writeReportFile(
+      editionDir,
+      outPath,
+      html,
+      edition,
+      false,
+      values["registry-root"] ? resolve(values["registry-root"]) : ROOT, // #16506
+    );
     registered = result.registered;
     process.stderr.write(`[send-edition-report] wrote ${result.absOut} (md5: ${result.md5.slice(0, 8)})\n`);
   } else {

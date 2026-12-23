@@ -222,7 +222,12 @@ export function autoStampPublishedJson(
  * gerado e visível em `/relatorios` (tabela de severidade do #7957: relatório
  * de edição é "Studio /relatorios, sem e-mail").
  */
-export function ensureEditionReport(editionsRoot: string, post: Post, notify = false): boolean {
+export function ensureEditionReport(
+  editionsRoot: string,
+  post: Post,
+  notify = false,
+  registryRoot?: string,
+): boolean {
   const edition = publishedAtToEditionDir(post.published_at);
   if (!edition) return false;
   const dirPath = resolve(editionsRoot, edition);
@@ -230,7 +235,7 @@ export function ensureEditionReport(editionsRoot: string, post: Post, notify = f
   const reportPath = resolve(dirPath, "_internal", "edition-report.html");
   if (existsSync(reportPath)) return false; // já existe — não re-gera
   try {
-    const { registered } = writeEditionReport(edition, dirPath, reportPath, notify);
+    const { registered } = writeEditionReport(edition, dirPath, reportPath, notify, registryRoot);
     if (!registered) {
       process.stderr.write(
         `[refresh-dedup] warn: edition-report de ${edition} escrito, mas registro no Studio falhou (#3714) — ver warn de send-edition-report acima\n`,

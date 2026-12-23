@@ -5,7 +5,10 @@
  * fora do repo; (2) exit 0 sem sentinela = falha explícita, com as
  * `permission_denials` no failureTail.
  */
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import {
   dataAddDirArgs,
@@ -56,14 +59,17 @@ describe("#9086 summarizePermissionDenials", () => {
 });
 
 describe("#9086 runEditionStages", () => {
+  // #16506: caminhos sob tmpdir — o runner grava na pasta da edição.
+  const tmp = posix(mkdtempSync(join(tmpdir(), "stage-runner-9086-")));
+  after(() => rmSync(tmp, { recursive: true, force: true }));
   const base = {
     aammdd: "260930",
-    editionDir: "/onedrive/diaria/data/editions/2609/260930",
-    repoRootAbs: "/repo",
+    editionDir: `${tmp}/onedrive/diaria/data/editions/2609/260930`,
+    repoRootAbs: `${tmp}/repo`,
     resolveClaudeBin: () => "/bin/claude",
     env: {} as NodeJS.ProcessEnv,
     nowMs: () => 0,
-    realpathFn: junction,
+    realpathFn: (p: string) => (posix(p) === `${tmp}/repo/data` ? `${tmp}/onedrive/diaria/data` : posix(p)),
     plan: [{ stage: 2, skill: "diaria-2-escrita" }],
   };
 
@@ -82,7 +88,7 @@ describe("#9086 runEditionStages", () => {
           : { ok: true }) as never,
     } as never);
     assert.equal(res.exitCode, 0);
-    assert.ok(calls[0].includes("--add-dir=/onedrive/diaria/data"));
+    assert.ok(calls[0].includes(`--add-dir=${tmp}/onedrive/diaria/data`));
     // #14501: a skill deve funcionar sem diálogo de permissão no Stage 2.
     assert.ok(calls[0].includes("--allowedTools=Skill(humanizador)"));
     // #9348: `--add-dir` é variádico — nunca pode aparecer separado do valor,

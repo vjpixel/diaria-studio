@@ -239,6 +239,8 @@ describe("#13051 retro semanal: manifest e legenda sem o erro intencional", () =
       exit = code ?? 0;
       throw new Error("__exit__");
     }) as typeof process.exit;
+    const of = globalThis.fetch; // #16506: nenhum dispatch real, mesmo se a guarda regredir
+    globalThis.fetch = async () => assert.fail("o guard deveria abortar antes de qualquer fetch");
     try {
       await fn();
     } catch (e) {
@@ -247,6 +249,7 @@ describe("#13051 retro semanal: manifest e legenda sem o erro intencional", () =
       console.log = ol;
       console.error = oe;
       process.exit = ox;
+      globalThis.fetch = of;
     }
     return { out, err, exit };
   }

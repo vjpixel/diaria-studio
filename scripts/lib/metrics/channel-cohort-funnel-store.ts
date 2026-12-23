@@ -48,6 +48,7 @@
  */
 
 import { allRows } from "../sqlite-rows.ts";
+import { assertNotRealDataDb } from "../test-context-guard.ts";
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
@@ -86,6 +87,7 @@ export const STORE_FONTE = "data/diaria-subscribers/diaria-subscribers.db";
 export function openFunnelStoreReadOnly(dbPath: string): DatabaseSync {
   if (!existsSync(dbPath)) throw new Error(`store não encontrado: ${dbPath}`);
   const { DatabaseSync: Ctor } = createRequire(import.meta.url)("node:sqlite") as { DatabaseSync: typeof DatabaseSync };
+  assertNotRealDataDb(dbPath);
   return new Ctor(dbPath, { readOnly: true });
 }
 

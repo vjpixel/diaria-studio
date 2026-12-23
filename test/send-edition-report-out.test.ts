@@ -5,7 +5,7 @@
  * grava .edition-report-md5.txt no _internal/.
  */
 
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   mkdtempSync,
@@ -20,12 +20,16 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 
+const registryRoot = mkdtempSync(join(tmpdir(), "send-report-registry-"));
+after(() => rmSync(registryRoot, { recursive: true, force: true }));
+
 function runCli(args: string[]): { status: number | null; stderr: string; stdout: string } {
   const projectRoot = join(import.meta.dirname, "..");
   const scriptPath = join(projectRoot, "scripts", "send-edition-report.ts");
   const r = spawnSync(
     process.execPath,
-    ["--import", "tsx", scriptPath, ...args],
+    // #16506: o registro de relatórios vai pra uma raiz temporária.
+    ["--import", "tsx", scriptPath, ...args, "--registry-root", registryRoot],
     { cwd: projectRoot, encoding: "utf8" },
   );
   return { status: r.status, stderr: r.stderr || "", stdout: r.stdout || "" };

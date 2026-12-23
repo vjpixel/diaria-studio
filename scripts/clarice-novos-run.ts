@@ -768,7 +768,7 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
           `(status="${sendJson?.status ?? "?"}"). NÃO declarado como sucesso. A rodada de amanhã reconcilia ` +
           `(idempotente por key/campanha, re-tentar --send-now é seguro).`,
       );
-      touchLastRunAt(); // #7765 — exit 3: rodou, não confirmou envio; atualiza lastRunAt
+      touchLastRunAt(novosStatusDir(deps)); // #7765 — exit 3: rodou, não confirmou envio; atualiza lastRunAt
       writeAndRegisterReport(deps, reportIdSent, `diar.ia.br Clarice novos ${aammdd} — disparo incerto`, report.build());
       noteRunStatus(deps, now, "uncertain");
       return { code: NOVOS_SENDNOW_UNCERTAIN_EXIT_CODE, reportId: reportIdSent, reportMarkdown: report.build() };
@@ -789,7 +789,7 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
         `⚠️  --send-now saiu exit 0 mas status="${sendJson?.status ?? "desconhecido"}" (esperado "sent") — ` +
           `tratando como disparo INCERTO por segurança, não declarando sucesso.`,
       );
-      touchLastRunAt(); // #7765 — exit 3: rodou, não confirmou envio; atualiza lastRunAt
+      touchLastRunAt(novosStatusDir(deps)); // #7765 — exit 3: rodou, não confirmou envio; atualiza lastRunAt
       writeAndRegisterReport(deps, reportIdSent, `diar.ia.br Clarice novos ${aammdd} — disparo incerto`, report.build());
       noteRunStatus(deps, now, "uncertain");
       return { code: NOVOS_SENDNOW_UNCERTAIN_EXIT_CODE, reportId: reportIdSent, reportMarkdown: report.build() };

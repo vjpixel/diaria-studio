@@ -8,18 +8,11 @@
  */
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, existsSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { ensureEditionReport } from "../scripts/refresh-dedup.ts";
-import { getReportById, listRegistryFiles } from "../scripts/lib/reports-registry.ts";
-
-// ROOT do repo real — `ensureEditionReport`/`writeEditionReport` sempre
-// registram via `registerReport(ROOT, ...)` usando o ROOT REAL do script
-// (nunca o `root` fake deste teste, ver nota no 1º teste abaixo), então é
-// nele que `data/reports/index.jsonl` precisa ser lido/limpo.
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+import { getReportById } from "../scripts/lib/reports-registry.ts";
 
 const roots: string[] = [];
 function tmpRoot(): string {
@@ -52,7 +45,7 @@ describe("ensureEditionReport (#1950)", () => {
     // com data/.credentials.json configurado bateria no Gmail real (o fix
     // sistêmico em defaultHasCredentials/reports-registry.ts já cobre o caso
     // geral, mas este caller específico também ganha a flag explícita).
-    const gen = ensureEditionReport(root, post("2026-06-08T09:00:00Z"), false);
+    const gen = ensureEditionReport(root, post("2026-06-08T09:00:00Z"), false, root);
     assert.equal(gen, true);
     assert.ok(existsSync(join(dir, "_internal", "edition-report.html")));
     // manifest md5 também escrito (#1579)
@@ -73,10 +66,7 @@ describe("ensureEditionReport (#1950)", () => {
     // interrompido (#5521: uma auditoria chegou a disparar ~50 e-mails de
     // uma vez por engano nesse tipo de caminho).
     //
-    // Data de edição exclusiva deste teste (não usada em nenhum outro arquivo
-    // de teste nem em produção) — o registro real acontece em
-    // `data/reports/index.jsonl` no ROOT do repo (nunca no `root` fake),
-    // então precisa de um id que não colida com nada e seja limpo no final.
+    // #16506: o registro vai para a raiz temporária, nunca para o `data/` real.
     const root = tmpRoot();
     const edition = "290909";
     const dir = join(root, edition);
@@ -84,11 +74,11 @@ describe("ensureEditionReport (#1950)", () => {
     const reportId = `edicao-${edition}`;
 
     try {
-      const gen = ensureEditionReport(root, post("2029-09-09T09:00:00Z")); // notify OMITIDO de propósito
+      const gen = ensureEditionReport(root, post("2029-09-09T09:00:00Z"), undefined, root); // notify OMITIDO de propósito
       assert.equal(gen, true, "relatório tem que ser gerado normalmente");
       assert.ok(existsSync(join(dir, "_internal", "edition-report.html")));
 
-      const entry = getReportById(REPO_ROOT, reportId);
+      const entry = getReportById(root, reportId);
       assert.ok(entry, "registro no Studio tem que existir mesmo sem notificar");
       assert.equal(
         entry?.notified,
@@ -98,16 +88,7 @@ describe("ensureEditionReport (#1950)", () => {
           "a receber e-mail de relatório de edição publicada manualmente sem nenhum teste quebrar antes desta linha",
       );
     } finally {
-      // Limpa a entrada real de data/reports/index.jsonl — mesmo padrão de
-      // afterEach de test/overnight-report-counts.test.ts (registro real,
-      // sincronizado por OneDrive, não pode sobrar lixo de teste).
-      // #14135: o registro é um arquivo por máquina (index.{host}.jsonl).
-      for (const registryPath of listRegistryFiles(REPO_ROOT)) {
-        const kept = readFileSync(registryPath, "utf-8")
-          .split("\n")
-          .filter((l) => !l.includes(reportId));
-        writeFileSync(registryPath, kept.join("\n"), "utf-8");
-      }
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
