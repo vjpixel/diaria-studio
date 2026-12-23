@@ -14,13 +14,15 @@
  *      raiz habilitada e não pode casar `HARD_DENIED_SUFFIXES`
  *      (`.hermes/auth.json` — mas isso não é o caso aqui; é uma segunda
  *      camada de defesa caso alguém aponte `--path` pro arquivo errado).
- *   2. `extractSessionStatus` — filtra o JSON parseado pra só os campos
- *      declarados em `--fields`/`DEFAULT_ALLOWED_SESSION_FIELDS`.
+ *   2. `extractSessionStatus` — filtra o JSON parseado pra só os campos de
+ *      `DEFAULT_ALLOWED_SESSION_FIELDS`; `--fields` só reduz essa lista, e
+ *      pode pedir a identidade (`session_id`/`id`) (#16431). Campo novo entra
+ *      editando a lista, com review.
  *
  * Uso:
  *   npx tsx scripts/read-hermes-session-status.ts --path ~/.hermes/sessions/sessions.json
  *   npx tsx scripts/read-hermes-session-status.ts --path ~/.hermes/sessions/sessions.json \
- *     --fields last_status,model_override,exhausted,custom_field_novo
+ *     --fields last_status,model_override
  *
  * Exit codes:
  *   0 = leitura + filtragem ok, JSON redigido no stdout
@@ -40,6 +42,8 @@ import { defaultWorkdirRoots, isPathAllowed } from "./lib/continuo-workdir-allow
 import { DEFAULT_ALLOWED_SESSION_FIELDS, extractSessionStatus } from "./lib/hermes-session-status.ts";
 
 const LOG_PREFIX = "[read-hermes-session-status]";
+/** Identidade da sessão: não é segredo, mas só sai quando pedida em `--fields`. */
+const IDENTITY_FIELDS: readonly string[] = ["session_id", "id"];
 const DIARIA_STUDIO_ROOT = resolve(new URL(".", import.meta.url).pathname, "..");
 
 function resolveInputPath(raw: string): string {
@@ -71,9 +75,12 @@ if (isMainModule(import.meta.url)) {
   }
 
   const fieldsValue = values.fields;
-  const fields = fieldsValue
+  const requested = fieldsValue
     ? fieldsValue.split(",").map((f) => f.trim()).filter(Boolean)
     : DEFAULT_ALLOWED_SESSION_FIELDS;
+  const fields = requested.filter((f) => DEFAULT_ALLOWED_SESSION_FIELDS.includes(f) || IDENTITY_FIELDS.includes(f));
+  const ignored = requested.filter((f) => !fields.includes(f));
+  if (ignored.length > 0) console.error(`${LOG_PREFIX} fora da lista permitida, ignorado(s): ${ignored.join(", ")}`);
 
   let parsed: unknown;
   try {

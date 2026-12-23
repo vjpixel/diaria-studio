@@ -30,6 +30,7 @@ import { editionCtaBlock } from "./edition-page-cta.ts";
 import { injectDestaqueAnchors, extractSecondaryDestaqueTitles, renderDekItemMetas } from "./site-destaque-anchors.ts"; // #11003, #13324
 import { applyWebVideo, buildVideoObjectJsonLd, type WebVideoInput } from "./site-page-video.ts"; // #12080
 import { stripArchiveHero } from "./strip-duplicate-hero.ts";
+import { stripUnusedEmbedScripts } from "./strip-embed-scripts.ts"; // #16412
 import { GEO_AUTHOR, type GeoAuthor } from "./shared/geo-faq.ts";
 import { renderSeoMeta } from "./shared/seo-meta.ts";
 import { COVER_IMAGE_WIDTH, COVER_IMAGE_HEIGHT } from "./shared/cover-image.ts";
@@ -618,6 +619,10 @@ export function buildArchivePageHtml(post: ArchivePost, opts: BuildArchivePageHt
   // gerador: corrigir só os arquivos de saída foi desfeito pela primeira
   // regeneração em massa (#7588).
   html = stripArchiveHero(html);
+
+  // #16412: o HTML da Beehiiv carrega embed.js do TikTok e widgets.js do X em
+  // toda página; sem post incorporado eles só dão a terceiros acesso à página.
+  html = stripUnusedEmbedScripts(html);
 
   // #7911 — 5 páginas do acervo importado citavam
   // `diar-ia-poll.diaria.workers.dev/img/{key}`, host que hoje devolve 404

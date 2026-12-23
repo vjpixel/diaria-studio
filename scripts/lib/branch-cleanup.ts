@@ -15,8 +15,10 @@
  * ## Critério (#6802)
  *
  * **`safe-delete`** — qualquer um dos dois, checados nesta ordem:
- *   1. Existe PR (qualquer, `gh pr list --head <branch> --state all`) com
- *      `state: MERGED` — critério PRIMÁRIO, cobre o caso normal (squash).
+ *   1. Existe PR (`gh pr list --state all`) com `state: MERGED` cujo head é o
+ *      commit atual da branch local (#16431: nome igual não basta — nome
+ *      reusado ou commit depois do merge ficariam sem cópia) — critério
+ *      PRIMÁRIO, cobre o caso normal (squash).
  *   2. `git merge-base --is-ancestor <branch> master` — sinal SECUNDÁRIO,
  *      cobre merge sem squash ou push direto pra master sem PR.
  *
@@ -98,6 +100,10 @@ export interface BranchCleanupInput {
    * ser mais de uma — reabertura, ou 2 PRs históricas pro mesmo branch
    * name reusado). `[]` = nenhuma PR encontrada. */
   readonly prStates: readonly PrState[];
+  /** `headRefOid` das PRs MERGED. */
+  readonly mergedHeadOids: readonly string[];
+  /** Commit atual da branch local; `null` = não deu pra ler. */
+  readonly localSha: string | null;
   /** `git merge-base --is-ancestor <branch> master` — `true` sse a branch
    * é ancestral (já está, integralmente, na história de master). */
   readonly isAncestorOfMaster: boolean;
@@ -110,13 +116,20 @@ export interface CleanupDecision {
 
 /** Pura — decide se uma branch local é `safe-delete` ou `needs-review`. */
 export function classifyBranchForCleanup(input: BranchCleanupInput): CleanupDecision {
-  if (input.prStates.includes("MERGED")) {
-    return { verdict: "safe-delete", reason: "PR MERGED encontrada (gh pr list --state all)" };
+  const merged = input.prStates.includes("MERGED");
+  if (merged && input.localSha !== null && input.mergedHeadOids.includes(input.localSha)) {
+    return { verdict: "safe-delete", reason: "PR MERGED com head igual ao commit da branch" };
   }
   if (input.isAncestorOfMaster) {
     return {
       verdict: "safe-delete",
       reason: "branch é ancestral de master (integrada sem squash, ou push direto — sinal secundário)",
+    };
+  }
+  if (merged) {
+    return {
+      verdict: "needs-review",
+      reason: "PR MERGED, mas o commit da branch não é o head dela (nome reusado ou commit depois do merge)",
     };
   }
   if (input.prStates.includes("CLOSED")) {

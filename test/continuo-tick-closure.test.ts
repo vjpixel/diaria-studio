@@ -58,6 +58,9 @@ function makeFakeSpawn(responses: Record<string, SpawnResult[]>): { spawn: Spawn
   const calls: string[][] = [];
   const cursors: Record<string, number> = {};
   const spawn: SpawnFn = (cmd, args) => {
+    // #16431: consultas só de leitura (índice pós-reset, branches só locais) respondem
+    // vazio e ficam fora de `calls`, que mede a sequência do resgate.
+    if (args.includes("--cached") || args.at(-1)?.endsWith("continuo/")) return ok();
     calls.push([cmd, ...args]);
     const key = `${cmd} ${args[0]}`;
     const queue = responses[key];

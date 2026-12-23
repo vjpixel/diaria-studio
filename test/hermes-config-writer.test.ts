@@ -20,7 +20,8 @@ import {
   BACKUP_NAME_MAX_SLUG,
   DEFAULT_SENSITIVE_CONFIG_KEYS,
   REASON_SIDE_SUFFIX,
-  UnsafeMultilineSecretError,
+  UnsafeRedactionError,
+  configFormatFromPath,
   buildBackupFileName,
   findMostRecentBackup,
   formatBackupTimestamp,
@@ -134,15 +135,14 @@ describe("redactConfigText", () => {
     assert.match(redacted, /API_KEY: <redacted>/);
   });
 
-  it("chave sensível sem valor na mesma linha (bloco aninhado abaixo) não é tocada", () => {
-    const text = "token:\n  value: abc\n  expires: 2026-01-01";
-    const { redacted, matchedKeys } = redactConfigText(text, ["token"]);
-    assert.equal(redacted, text);
-    assert.deepEqual(matchedKeys, []);
+  it("#16431: mapa aninhado sob chave sensível é redigido inteiro", () => {
+    const { redacted, matchedKeys } = redactConfigText("token:\n  value: abc\n  expires: 2026-01-01", ["token"]);
+    assert.equal(redacted, "token: <redacted>");
+    assert.deepEqual(matchedKeys, ["token"]);
   });
 
   it("linha sem formato chave:valor passa intacta (comentário, lista, etc)", () => {
-    const text = "# comentário sobre token\n- item de lista\ntoken: real-secret";
+    const text = "# comentário sobre token\nlista:\n- item de lista\ntoken: real-secret";
     const { redacted } = redactConfigText(text, ["token"]);
     assert.match(redacted, /# comentário sobre token/);
     assert.match(redacted, /- item de lista/);
@@ -156,55 +156,75 @@ describe("redactConfigText", () => {
     assert.deepEqual(matchedKeys, []);
   });
 
-  it("SEGURANÇA: block scalar (`token: |`) lança UnsafeMultilineSecretError em vez de fingir que redigiu", () => {
-    const text = ["token: |", "  linha-1-do-segredo-de-verdade", "  linha-2-do-segredo"].join("\n");
-    assert.throws(
-      () => redactConfigText(text, ["token"]),
-      (err: unknown) => {
-        assert.ok(err instanceof UnsafeMultilineSecretError);
-        assert.equal(err.key, "token");
-        assert.match(err.message, /não é seguro redigir valor multi-linha/);
-        return true;
-      },
+  it("SEGURANÇA: valor multi-linha (bloco, dobrado, continuação) sai inteiro", () => {
+    for (const text of ["token: |\n  segredo-1\n  segredo-2", "token: >-\n  segredo-1", "token:\n  segredo-1", "token: a\n  segredo-1", 'token: "segredo-1\n  segredo-2"']) {
+      assert.equal(redactConfigText(text, ["token"]).redacted, "token: <redacted>", text);
+    }
+  });
+
+  it("#16431: lista sob chave sensível sai inteira", () => {
+    for (const text of ["token:\n  - a1b2\n  - c3d4", "api_keys:\n- abc123", "api_keys: [abc123, def456]", "keys:\n  - api_key: abc123\n    label: prod"]) {
+      const { redacted, matchedKeys } = redactConfigText(text, ["token"]);
+      assert.doesNotMatch(redacted, /a1b2|c3d4|abc123|def456/, text);
+      assert.equal(matchedKeys.length, 1);
+    }
+  });
+
+  it("#16431: chave composta casa por sufixo; contagem de tokens não", () => {
+    const text = 'bot_token: abc\nclient-secret: def\n"openrouter_api_key": ghi\nsmtp_password: jkl\nmax_tokens: 4096';
+    const { redacted } = redactConfigText(text);
+    assert.equal(
+      redacted,
+      'bot_token: <redacted>\nclient-secret: <redacted>\n"openrouter_api_key": <redacted>\nsmtp_password: <redacted>\nmax_tokens: 4096',
     );
   });
 
-  it("SEGURANÇA: folded scalar (`token: >-`) também lança", () => {
-    const text = ["token: >-", "  segredo continua aqui"].join("\n");
-    assert.throws(() => redactConfigText(text, ["token"]), UnsafeMultilineSecretError);
+  it("#16431: JSON é redigido por chave, em qualquer profundidade", () => {
+    const text = JSON.stringify({ jobs: [{ bot_token: "abc", env: { API_KEY: "def" }, name: "n" }], api_keys: ["ghi"] });
+    const { redacted } = redactConfigText(text);
+    assert.deepEqual(JSON.parse(redacted), {
+      jobs: [{ bot_token: "<redacted>", env: { API_KEY: "<redacted>" }, name: "n" }],
+      api_keys: "<redacted>",
+    });
   });
 
-  it("SEGURANÇA: chave sem valor seguida de continuação indentada SEM cara de mapeamento/sequência lança (ambíguo — pode ser escalar plano multi-linha)", () => {
-    const text = ["token:", "  este-texto-não-tem-cara-de-sub-chave-yaml-valida"].join("\n");
-    assert.throws(() => redactConfigText(text, ["token"]), UnsafeMultilineSecretError);
+  it("#16431: nenhuma destas formas deixa o valor na cópia", () => {
+    for (const text of [
+      "a: 1\r\ntoken: valor-ficticio\r\n",
+      "secrets:\n  um: valor-ficticio",
+      "tokens: valor-ficticio",
+      "extra: {nome: n,\n  api_key: valor-ficticio}",
+      "api key: valor-ficticio",
+      "? token\n: valor-ficticio",
+      "env:\n  - API_KEY=valor-ficticio",
+      "env: |\n  export BOT_TOKEN=valor-ficticio",
+      "args: run --api-key=valor-ficticio",
+      "headers:\n  Authorization: Bearer valor-ficticio",
+      'curl: "-H \'Authorization: Bearer valor-ficticio\'"',
+      "password_hash: valor-ficticio",
+      "url: https://usuario:valor-ficticio@example.com/x",
+      "p: &a valor-ficticio\ntoken: *a",
+    ]) {
+      const { redacted, matchedKeys } = redactConfigText(text);
+      assert.doesNotMatch(redacted, /valor-ficticio/, text);
+      assert.match(redacted, /<redacted>/, text);
+      assert.notDeepEqual(matchedKeys, [], text);
+    }
+    const legivel = "max_tokens: 4096\nkey_env: OPENROUTER_API_KEY\ntoken:\nauth_token: \"\"\n";
+    assert.equal(redactConfigText(legivel).redacted, legivel);
   });
 
-  it("chave sem valor seguida de SUB-CHAVES legítimas continua passando intacta (regressão — não deve virar falso positivo)", () => {
-    const text = ["token:", "  value: abc", "  expires: 2026-01-01"].join("\n");
-    const { redacted, matchedKeys } = redactConfigText(text, ["token"]);
-    assert.equal(redacted, text);
-    assert.deepEqual(matchedKeys, []);
-  });
-
-  it("chave sem valor seguida de ITEM DE SEQUÊNCIA (`- `) continua passando intacta", () => {
-    const text = ["token:", "  - a", "  - b"].join("\n");
-    const { redacted } = redactConfigText(text, ["token"]);
-    assert.equal(redacted, text);
-  });
-
-  it("GAP CONHECIDO (achado BAIXO, não corrigido de propósito): `- api_key: valor` dentro de item de sequência não é redigido, nem falsamente reportado como redigido", () => {
-    const text = "keys:\n  - api_key: sk-live-abc\n    label: prod";
-    const { redacted, matchedKeys } = redactConfigText(text, ["api_key"]);
-    // Passa intacto — nem redige nem levanta erro. Documentado como gap
-    // conhecido no achado BAIXO 5 do fleet review (#6817): a regex de
-    // topo (`^(\s*)([A-Za-z0-9_.-]+)\s*:`) não casa com `- api_key: ...`
-    // porque a linha começa com `- `, não com a chave. Diferente do
-    // achado CRÍTICO 2 (block scalar), aqui não há falsa alegação de
-    // sucesso — matchedKeys fica vazio, então quem ler o resumo do CLI vê
-    // "nenhuma casou" e sabe que nada foi tocado.
-    assert.equal(redacted, text);
-    assert.deepEqual(matchedKeys, []);
-    assert.ok(redacted.includes("sk-live-abc"), "gap conhecido: valor sensível em item de sequência passa intacto");
+  it("#16431: o que não dá pra redigir recusa a cópia, sem citar o arquivo", () => {
+    for (const text of ["token: [valor-ficticio", "[a]: valor-ficticio", "a: &x\n  b: valor-ficticio\ntoken: *x", "token: &x\n  in: &y v\nb: *y"]) {
+      assert.throws(
+        () => redactConfigText(text, undefined, "yaml"),
+        (e: unknown) => e instanceof UnsafeRedactionError && !e.message.includes("valor-ficticio"),
+        text,
+      );
+    }
+    assert.throws(() => redactConfigText("{quebrado", undefined, "json"), UnsafeRedactionError);
+    assert.equal(configFormatFromPath("x/.env"), null);
+    assert.equal(configFormatFromPath("x/config.yaml.tmp"), null);
   });
 });
 
@@ -549,18 +569,18 @@ describe("CLI write-hermes-config.ts", { skip: SKIP_WIN32 }, () => {
     });
   });
 
-  it("SEGURANÇA: --echo-to com conteúdo contendo block scalar sensível pula o eco (não escreve segredo em claro), mas mantém a escrita principal", () => {
+  it("SEGURANÇA: --echo-to com conteúdo que não dá pra redigir pula o eco (não escreve segredo em claro), mas mantém a escrita principal", () => {
     withTmpDataDir((dir) => {
       const target = join(dir, "config.yaml");
       const contentFile = join(dir, "novo.yaml");
-      writeFileSync(contentFile, ["token: |", "  segredo-multi-linha-de-verdade"].join("\n"));
+      writeFileSync(contentFile, ["token: [", "  segredo-multi-linha-de-verdade"].join("\n"));
       const echoAllowed = join(dir, "echo-destino", "config.yaml");
       const r = runCli(["--path", target, "--content-file", contentFile, "--reason", "eco com block scalar", "--echo-to", echoAllowed]);
       assert.equal(r.status, 0, r.stderr);
       assert.match(r.stderr, /eco pra .* PULADO/);
-      assert.match(r.stderr, /não é seguro redigir valor multi-linha/);
+      assert.match(r.stderr, /sem como redigir/);
       assert.equal(existsSync(echoAllowed), false, "eco não deveria ter sido escrito — teria vazado o segredo multi-linha em claro");
-      assert.equal(readFileSync(target, "utf8"), "token: |\n  segredo-multi-linha-de-verdade", "escrita principal segue de pé — só o eco foi pulado");
+      assert.equal(readFileSync(target, "utf8"), "token: [\n  segredo-multi-linha-de-verdade", "escrita principal segue de pé — só o eco foi pulado");
     });
   });
 

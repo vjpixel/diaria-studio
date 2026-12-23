@@ -166,6 +166,7 @@ export async function safeFetch(url: string, init: RequestInit = {}, opts: SafeF
   let current = url;
   let method = init.method;
   let body = init.body;
+  let headers = init.headers;
   for (let hop = 0; ; hop++) {
     const bad = validateUrl(current);
     if (bad) throw new ForbiddenUrlError(bad);
@@ -175,6 +176,7 @@ export async function safeFetch(url: string, init: RequestInit = {}, opts: SafeF
         ...init,
         ...(method ? { method } : {}),
         ...(body !== undefined ? { body } : {}),
+        ...(headers !== undefined ? { headers } : {}),
         redirect: "manual",
         ...(opts.hopTimeoutMs ? { signal: AbortSignal.timeout(opts.hopTimeoutMs) } : {}),
         dispatcher: safeDispatcher,
@@ -191,7 +193,15 @@ export async function safeFetch(url: string, init: RequestInit = {}, opts: SafeF
     if (hop >= max) throw new RedirectLimitError();
     // Header chega em latin1; o fetch reinterpreta bytes não-ASCII como UTF-8.
     if (/[^\x00-\x7f]/.test(location)) location = Buffer.from(location, "latin1").toString("utf8");
-    current = new URL(location, current).toString();
+    const next = new URL(location, current);
+    // #16431: credencial não acompanha o redirect para outra origem (e não volta depois).
+    if (headers !== undefined && next.origin !== new URL(current).origin) {
+      const kept = new Headers(headers);
+      kept.delete("authorization");
+      kept.delete("cookie");
+      headers = kept;
+    }
+    current = next.toString();
     const upper = (method ?? "GET").toUpperCase();
     if (((res.status === 301 || res.status === 302) && upper === "POST") || (res.status === 303 && upper !== "HEAD")) {
       method = "GET";

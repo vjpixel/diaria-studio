@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
   isGhPrCreateCommand,
   containsShellWrappedGhPrCreate,
@@ -1046,5 +1048,15 @@ describe("hook de PII sem isenção de teste (#16383)", () => {
 
   it("e-mail fictício em test/ passa", () => {
     assert.deepEqual(run("test/a.test.ts", `const x = "${OK}";`), []);
+  });
+});
+
+describe("hook de PII sem git (#16431)", () => {
+  it("não achar o repo avisa em systemMessage em vez de sair calado", { skip: process.platform === "win32" }, () => {
+    const hook = fileURLToPath(new URL("../.claude/hooks/block-pr-create-pii-runtime-artifacts.mjs", import.meta.url));
+    const input = JSON.stringify({ tool_name: "Bash", tool_input: { command: "gh pr create" }, cwd: "/" });
+    const r = spawnSync(process.execPath, [hook], { input, encoding: "utf8", env: { PATH: "" } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(JSON.parse(r.stdout).systemMessage, /NÃO auditou.*git rev-parse falhou/);
   });
 });
