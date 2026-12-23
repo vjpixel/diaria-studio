@@ -143,8 +143,10 @@ describe("startPreviewServer", () => {
     const server = await startPreviewServer({ filePath: htmlPath, port: 0 });
     servers.push(server);
 
-    const res = await fetch(`http://127.0.0.1:${server.port}/../../etc/passwd`);
-    assert.ok(res.status === 403 || res.status === 404, `esperado 403/404, recebeu ${res.status}`);
+    // #16507: `/../` é normalizado pelo próprio `fetch` e nem chega à guarda.
+    // Com as barras codificadas o caminho chega inteiro ao servidor.
+    const res = await fetch(`http://127.0.0.1:${server.port}/..%2f..%2f..%2f..%2f..%2f..%2fetc%2fpasswd`);
+    assert.equal(res.status, 403);
   });
 
   it("404 para arquivo inexistente no mesmo diretório", async () => {

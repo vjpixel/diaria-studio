@@ -34,6 +34,7 @@
 // contato — não tem mais botão próprio (era o "Atualizar" antigo, que
 // confundia: parecia buscar e-mails novos mas só relia o snapshot).
 
+import { escapeHtml } from "./html-escape.js";
 import { studioFetch } from "./studio-fetch.js";
 
 const el = {
@@ -103,14 +104,6 @@ const REWARD_GROUP_LABEL = {
 // recompensa do card de Contatos (#4437 Entrega 2) e na lista do grupo "ainda
 // não pagou esse mês" (mostra o nível que a pessoa TINHA, não uma faixa nova).
 const LEVEL_NAME = { patrono: "Núcleo", mantenedor: "Conselho", apoiador: "Clube", amigo: "Comunidade" };
-
-function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 function setFetchStatus(status, label) {
   el.fetchDot.className = "dot " + status; // "ok" | "down" | ""

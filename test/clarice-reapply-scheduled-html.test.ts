@@ -1,5 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import {
   fetchQueuedCampaigns,
   fetchCampaignById,
@@ -1043,45 +1046,59 @@ describe("fetchCampaignById (#4082 — usado por --campaign-id)", () => {
 });
 
 describe("main() — dry-run (default) NUNCA chama PUT (#633 item d)", () => {
-  it("sem --apply: descobre campanhas mas não escreve nada", async () => {
-    const origFetch = globalThis.fetch;
-    let putCalled = false;
+  // #16507: chama `main()` com `fetch` falso e pasta temporária.
+  async function runMain(extra: string[]): Promise<string[]> {
+    const dir = mkdtempSync(join(tmpdir(), "reapply-16507-"));
+    mkdirSync(join(dir, "_internal"), { recursive: true });
+    const html = "<html><body><p>novo</p></body></html>";
+    writeFileSync(join(dir, "_internal", "cloudflare-preview.html"), html);
+
+    const real = { fetch: globalThis.fetch, error: console.error, key: process.env.BREVO_CLARICE_API_KEY };
+    const writes: string[] = [];
+    let campaign: Record<string, unknown> = {
+      ...mockCampaign({ id: 81, scheduledAt: "2099-01-01T09:00:00.000Z", recipients: { lists: [55] } }),
+      htmlContent: "<p>antigo</p>",
+    };
+    const reply = (body: unknown) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     globalThis.fetch = (async (url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
-      if (method === "PUT") {
-        putCalled = true;
+      const path = new URL(String(url)).pathname;
+      if (method !== "GET") {
+        writes.push(`${method} ${path}`);
+        const body = JSON.parse(String(init?.body));
+        campaign = { ...campaign, ...body, ...(body.status ? { status: body.status } : {}) };
+        if (body.scheduledAt) campaign.status = "queued";
         return new Response(null, { status: 204 });
       }
-      if (String(url).includes("/emailCampaigns?limit")) {
-        return new Response(
-          JSON.stringify({ campaigns: [mockCampaign({ id: 81 }), mockCampaign({ id: 82, status: "sent" })] }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
-      return new Response(JSON.stringify(mockCampaign({ id: 81 })), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
+      if (path.includes("/contacts/lists/")) return reply({ id: 55, totalSubscribers: 10, uniqueSubscribers: 10 });
+      if (path.endsWith("/emailCampaigns/81")) return reply(campaign);
+      return reply({ campaigns: [campaign] });
     }) as unknown as typeof globalThis.fetch;
-
-    // Exercita as peças que main() compõe no branch dry-run (a resolução de
-    // htmlPath falha sem data/ num clone limpo — aqui isolamos o
-    // comportamento "dry-run nunca dá PUT" sem depender de disco).
+    console.error = () => {};
+    process.env.BREVO_CLARICE_API_KEY = "fake-key";
     try {
-      const all = await fetchQueuedCampaigns("fake-key");
-      const matched = filterCycleCampaigns(all, "2606-07");
-      const { toUpdate } = partitionByQueuedStatus(matched);
-      assert.equal(toUpdate.length, 1);
-      const apply = parseApplyArg(["--cycle", "2606-07"]);
-      assert.equal(apply, false);
-      if (!apply) {
-        assert.equal(putCalled, false, "PUT não deve ter sido chamado em dry-run");
-        return;
-      }
-      assert.fail("não deveria chegar aqui em dry-run");
+      await main(["--cycle", "2606-07", "--campaign-id", "81", ...extra], {
+        monthly: () => dir,
+        segments: () => join(dir, "segments"),
+      });
     } finally {
-      globalThis.fetch = origFetch;
+      globalThis.fetch = real.fetch;
+      console.error = real.error;
+      if (real.key === undefined) delete process.env.BREVO_CLARICE_API_KEY;
+      else process.env.BREVO_CLARICE_API_KEY = real.key;
+      rmSync(dir, { recursive: true, force: true });
     }
+    return writes;
+  }
+
+  it("sem --apply: main() não faz nenhuma escrita", async () => {
+    assert.deepEqual(await runMain([]), []);
+  });
+
+  it("com --apply: main() faz PUT (prova que o teste acima alcança o caminho de escrita)", async () => {
+    const writes = await runMain(["--apply"]);
+    assert.ok(writes.some((w) => w.startsWith("PUT ") && w.endsWith("/emailCampaigns/81")), writes.join(","));
   });
 
   it("main() de fato: sem --cycle válido, sai sem tocar rede (guard de argumento)", async () => {

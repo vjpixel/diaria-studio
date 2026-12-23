@@ -11,6 +11,8 @@ import {
   needsReschedule,
   publishFacebookCarouselByUrl,
   loadPublicImagesFile,
+  buildFacebookPhotoForm,
+  dispatchFacebookPost,
 } from "../scripts/publish-facebook.ts";
 import { FACEBOOK_CTA_LINE } from "../scripts/lib/social-cta-lines.ts";
 import { resolveCarouselImageUrls } from "../scripts/lib/daily-carousel-card.ts";
@@ -147,19 +149,55 @@ describe("validateScheduledTime 15 min boundary (#527)", () => {
   it("rejeita data invalida", () => { assert.throws(() => validateScheduledTime("bad", now), /data inválida/); });
 });
 
-describe("published=false sempre enviado no formData fix #505 (#527)", () => {
+describe("published=false sempre enviado no formData fix #505 (#527, #16507)", () => {
+  const build = (scheduledAt: string | null) =>
+    buildFacebookPhotoForm({ imageBuffer: Buffer.from("x"), caption: "c", pageToken: "t", scheduledAt });
+
   it("formData contem published=false com scheduledAt", () => {
-    const e: Record<string, string> = {};
-    const fd = { append(k: string, v: unknown) { if (typeof v === "string") e[k] = v; } };
-    fd.append("published", "false"); fd.append("scheduled_publish_time", "9999");
-    assert.equal(e["published"], "false"); assert.ok("scheduled_publish_time" in e);
+    const fd = build("2030-01-01T00:00:00.000Z");
+    assert.equal(fd.get("published"), "false");
+    assert.equal(fd.get("scheduled_publish_time"), String(Date.parse("2030-01-01T00:00:00.000Z") / 1000));
   });
   it("published=false mesmo sem scheduledAt", () => {
-    const e: Record<string, string> = {};
-    const fd = { append(k: string, v: unknown) { if (typeof v === "string") e[k] = v; } };
-    fd.append("published", "false");
-    assert.equal(e["published"], "false"); assert.ok(!("scheduled_publish_time" in e));
+    const fd = build(null);
+    assert.equal(fd.get("published"), "false");
+    assert.equal(fd.has("scheduled_publish_time"), false);
   });
+
+  for (const [label, carouselImageUrls, posts] of [
+    ["foto", null, 1],
+    ["carrossel", ["https://img.example.com/1.jpg", "https://img.example.com/2.jpg"], 3],
+  ] as const) {
+    it(`${label}: todo POST que o publicador envia leva published=false`, async () => {
+      const dir = mkdtempSync(join(tmpdir(), "fb-16507-"));
+      const imagePath = join(dir, "card.jpg");
+      writeFileSync(imagePath, "x");
+      const sent: FormData[] = [];
+      const orig = globalThis.fetch;
+      globalThis.fetch = (async (_u: string, init?: RequestInit) => {
+        sent.push(init!.body as FormData);
+        return new Response(JSON.stringify({ id: "1_2", post_id: "1_2" }), { status: 200 });
+      }) as typeof fetch;
+      try {
+        await dispatchFacebookPost({
+          pageId: "1",
+          pageToken: "t",
+          apiVersion: "v25.0",
+          caption: "c",
+          scheduledAt: "2030-01-01T00:00:00.000Z",
+          imagePath,
+          carouselImageUrls: carouselImageUrls ? [...carouselImageUrls] : null,
+          label: "facebook/d1",
+          sleep: async () => {},
+        });
+      } finally {
+        globalThis.fetch = orig;
+        rmSync(dir, { recursive: true, force: true });
+      }
+      assert.equal(sent.length, posts);
+      for (const fd of sent) assert.equal(fd.get("published"), "false");
+    });
+  }
 });
 
 // #12226: o naming 04-dN-1x1.jpg (#502/#527) saiu — o post de feed usa só o

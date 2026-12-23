@@ -98,6 +98,22 @@ export function markDeletedEntries(
   );
 }
 
+/** Pure (#16507): quais entries o cleanup apaga. */
+export function selectDeleteTargets<T extends { status: string; is_test?: unknown; platform: string }>(
+  posts: readonly T[],
+  opts: { requireIsTest: boolean; platform: "all" | "facebook" | "linkedin" },
+): T[] {
+  return posts.filter((p) => {
+    if (p.status === "deleted") return false;
+    // #1056 safety: por default só deleta entries com is_test:true.
+    // Sem essa proteção, rodar este script numa edição real (não-test) deletaria
+    // todos os posts agendados. Pra forçar, passar --no-require-is-test.
+    if (opts.requireIsTest && p.is_test !== true) return false;
+    if (opts.platform === "all") return true;
+    return p.platform === opts.platform;
+  });
+}
+
 function resolveLinkedinWorkerUrl(): string {
   // #14062: env vazia cai pro config (forma `if (fromEnv)` de sempre).
   return resolveSocialWorkerUrlFromRoot(ROOT, { emptyEnvFallsThrough: true });
@@ -163,8 +179,8 @@ export function parseArgs(argv: string[]): {
   return { editionDir, platform, dryRun, requireIsTest };
 }
 
-async function main(): Promise<number | void> {
-  const args = parseArgs(process.argv.slice(2));
+export async function main(argv: string[] = process.argv.slice(2)): Promise<number | void> {
+  const args = parseArgs(argv);
   if (!args.editionDir) {
     console.error(
       "Uso: delete-test-schedules.ts --edition-dir <path> [--platform facebook|linkedin] [--dry-run]",
@@ -186,15 +202,7 @@ async function main(): Promise<number | void> {
   }
 
   const published = readSocialPublished(publishedPath);
-  const targets = published.posts.filter((p) => {
-    if (p.status === "deleted") return false;
-    // #1056 safety: por default só deleta entries com is_test:true.
-    // Sem essa proteção, rodar este script numa edição real (não-test) deletaria
-    // todos os posts agendados. Pra forçar, passar --no-require-is-test.
-    if (args.requireIsTest && p.is_test !== true) return false;
-    if (args.platform === "all") return true;
-    return p.platform === args.platform;
-  });
+  const targets = selectDeleteTargets(published.posts, args);
 
   if (targets.length === 0) {
     const skipReason = args.requireIsTest

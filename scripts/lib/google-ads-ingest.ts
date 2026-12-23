@@ -374,7 +374,7 @@ export interface RunGoogleAdsIngestOptions {
   now?: Date;
 }
 
-/** Janela padrão da ingestão, em dias (inclusive do dia corrente). */
+/** Janela mínima da ingestão, em dias (inclusive do dia corrente). */
 export const DEFAULT_LOOKBACK_DAYS = 90;
 
 /**
@@ -382,12 +382,9 @@ export const DEFAULT_LOOKBACK_DAYS = 90;
  *
  * **Limitação aceita:** o `segments.date` do Google Ads é o dia-calendário no
  * fuso DA CONTA, não em UTC. Rodando perto da meia-noite UTC com a conta em
- * BRT (UTC-3), a borda da janela pode escorregar um dia. Não corrigido de
- * propósito: a janela é de 90 dias e a agregação é MENSAL (`spend.csv` tem
- * granularidade de mês), então um dia a mais ou a menos na ponta não muda
- * nenhum valor mensal — exceto na virada de mês, onde o mês anterior seria
- * reescrito na rodada seguinte de qualquer forma, porque a janela o recobre
- * inteiro e o merge é idempotente por (`canal`, `mes`).
+ * BRT (UTC-3), o FIM da janela pode escorregar um dia (o dia corrente é
+ * parcial de qualquer forma). O início é sempre um dia 1
+ * (`buildDefaultGaqlQuery`, #16519), comparado como data da conta.
  */
 export function toGaqlDate(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -396,6 +393,14 @@ export function toGaqlDate(d: Date): string {
 /**
  * Monta a query padrão com um range EXPLÍCITO (`BETWEEN`), não um literal
  * de data.
+ *
+ * **O início é o dia 1 do mês (#16519, mesmo critério da Meta no #9459).** A
+ * janela cobre pelo menos `lookbackDays` e recua até o dia 1 do mês em que
+ * eles começam, então nenhum mês consultado é parcial. `mergeSpendRows` troca
+ * a linha `(canal, mes)` inteira: com início no meio do mês, cada rodada
+ * regravava o mês antigo com um pedaço menor (setembro/2026 caiu de 1.147,77
+ * para 88,01). Ajuste da plataforma num mês consultado continua valendo,
+ * inclusive para menos.
  *
  * **Não trocar por `DURING LAST_90_DAYS`** — esse literal NÃO EXISTE no
  * GAQL, e foi o que a 1ª versão deste módulo (#5380) usou. Verificado ao
@@ -418,7 +423,8 @@ export function toGaqlDate(d: Date): string {
  */
 export function buildDefaultGaqlQuery(now: Date, lookbackDays = DEFAULT_LOOKBACK_DAYS): string {
   const end = new Date(now.getTime());
-  const start = new Date(now.getTime() - (lookbackDays - 1) * 24 * 60 * 60 * 1000);
+  const earliest = new Date(now.getTime() - (lookbackDays - 1) * 24 * 60 * 60 * 1000);
+  const start = new Date(Date.UTC(earliest.getUTCFullYear(), earliest.getUTCMonth(), 1));
   return (
     "SELECT segments.date, metrics.cost_micros FROM customer " +
     `WHERE segments.date BETWEEN '${toGaqlDate(start)}' AND '${toGaqlDate(end)}'`
