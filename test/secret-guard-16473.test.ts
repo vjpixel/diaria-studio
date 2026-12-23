@@ -143,3 +143,120 @@ describe("#16473: pre-push lê a mensagem de tag anotada", () => {
     }
   });
 });
+
+/** Disco falso: só os arquivos dados, todos sob `/w`. */
+function disk(files: Record<string, string>) {
+  const norm = (p: string) => p.replaceAll("\\", "/").replace(/^[A-Za-z]:/, "");
+  const seen: string[] = [];
+  return {
+    seen,
+    run: (cmd: string, cwd = "/w") =>
+      evaluate(
+        cmd,
+        cwd,
+        (p) => {
+          seen.push(norm(p));
+          const text = files[norm(p)];
+          if (text === undefined) throw new Error("ENOENT");
+          return text;
+        },
+        {
+          env: {},
+          listDir: (d) =>
+            Object.keys(files)
+              .filter((f) => f.startsWith(norm(d)) && !f.slice(norm(d).length).includes("/"))
+              .map((f) => f.slice(norm(d).length)),
+        },
+      ),
+  };
+}
+
+describe("#16473 (review da PR #16500)", () => {
+  const dirty = `x ${SECRET}`;
+  it("curinga de outro comando não é expandido", () => {
+    const d = disk({ "/w/ok.md": "limpo", "/w/tmp/a.json": dirty, "/w/.env.local": dirty });
+    assert.equal(d.run("rm -f tmp/*.json && gh pr comment 1 --body-file ok.md"), null);
+    assert.equal(d.run("cp -f .env* ../wt/ && gh pr create -t t --body ok"), null);
+    assert.ok(!d.seen.some((p) => p.endsWith("a.json") || p.endsWith(".env.local")), d.seen.join());
+  });
+  it("o nome literal vem antes do curinga, em corpo e anexo", () => {
+    const d = disk({ "/w/notes[1].md": dirty, "/w/notes1.md": "limpo" });
+    assert.match(d.run('gh pr comment 1 --body-file "notes[1].md"') ?? "", /Stripe/);
+    assert.match(d.run('gh release create v1 "notes[1].md"') ?? "", /Stripe/);
+  });
+  it("colchete que não é regex válido não lança; o cwd não é curinga", () => {
+    const d = disk({ "/w/rel [2026-12].md": "limpo", "/w/a[b.md": "limpo", "/w [z-a]/ok.md": "limpo", "/w [z-a]/s.md": dirty });
+    assert.equal(d.run('gh pr comment 1 --body-file "rel [2026-12].md"'), null);
+    assert.equal(d.run('gh pr comment 1 --body-file "a[b.md"'), null);
+    assert.match(d.run('gh pr comment 1 --body-file "nao [z-a].md"') ?? "", /#16378/);
+    assert.match(d.run("gh release create v1 *.md", "/w [z-a]") ?? "", /Stripe/);
+  });
+  it("curinga com muitos asteriscos não retrocede", () => {
+    const d = disk({ [`/w/${"a".repeat(200)}`]: "limpo" });
+    const start = Date.now();
+    assert.match(d.run(`gh release create v1 ${"a*".repeat(12)}b`) ?? "", /#16378/);
+    assert.ok(Date.now() - start < 500, `${Date.now() - start} ms`);
+  });
+  it("heredoc ou < em estágio anterior não torna o produtor legível", () => {
+    const d = disk({ "/w/ok.md": "limpo", "/w/s.md": dirty });
+    for (const cmd of [
+      "python3 - <<'EOF' | gh pr comment 1 --body-file -\nprint(1)\nEOF",
+      "node gen.js < ok.md | gh pr comment 1 --body-file -",
+      "node gen.js | cat ok.md - | gh pr comment 1 --body-file -",
+    ]) assert.match(d.run(cmd) ?? "", /#16473/, cmd);
+    for (const cmd of [
+      "cat s.md - <<'EOF' | gh pr comment 1 --body-file -\nfim\nEOF",
+      "cat s.md | cat ok.md - | gh pr comment 1 --body-file -",
+      "cat s.md - | gh pr comment 1 --body-file -",
+    ]) assert.match(d.run(cmd) ?? "", /Stripe/, cmd);
+    assert.equal(d.run("cat ok.md - | gh pr comment 1 --body-file -"), null);
+  });
+  it("echo com $(cat) literal não exige o arquivo", () => {
+    const d = disk({ "/w/s.md": dirty });
+    for (const cmd of [
+      "echo 'use $(cat x.md)' | gh pr comment 1 --body-file -",
+      'printf "use \\$(cat x.md)" | gh pr comment 1 --body-file -',
+    ]) assert.equal(d.run(cmd), null, cmd);
+    assert.match(d.run('printf "%s" "$(cat s.md)" | gh pr comment 1 --body-file -') ?? "", /Stripe/);
+  });
+  it("dash, --norc e -o pipefail valem como bash -c", () => {
+    const d = disk({ "/w/s.md": dirty });
+    for (const shell of ["dash -c", "bash --norc -c", "bash -o pipefail -c", "bash -eo pipefail -c"]) {
+      for (const cmd of [
+        `${shell} 'gh pr comment 1 --body "$(cat s.md)"'`,
+        `${shell} "gh pr comment 1 --body \\"\\$(cat s.md)\\""`,
+        `${shell} 'gh pr comment 1 --body-file s.md'`,
+      ]) assert.match(d.run(cmd) ?? "", /Stripe/, cmd);
+      // ilegível é o que distingue: exige que o `$(cat)` seja visto como corpo
+      const missing = `${shell} 'gh pr comment 1 --body "$(cat nao.md)"'`;
+      assert.match(d.run(missing) ?? "", /#16378/, missing);
+    }
+  });
+  it("repo edit -d depois de continuação e de URL com &; api gists; reopen e revert", () => {
+    for (const cmd of [
+      `gh repo edit o/r \\\n  -d "${SECRET}"`,
+      `gh repo edit --homepage "https://x.test/?a=1&b=2" --description "${SECRET}"`,
+      `gh api gists -f description="${SECRET}"`,
+      `gh api -X POST "gists" -f description="${SECRET}"`,
+      `gh issue reopen 1 --comment "${SECRET}"`,
+      `gh pr revert 1 --body "${SECRET}"`,
+    ]) assert.match(disk({}).run(cmd) ?? "", /Stripe/, cmd);
+    assert.match(disk({ "/w/s.md": dirty }).run("gh pr revert 1 --body-file s.md") ?? "", /Stripe/);
+  });
+  it("número, id e label por $(cat) não exigem o arquivo", () => {
+    for (const cmd of [
+      'gh issue edit 1 --add-label "$(cat l.txt)"',
+      'gh release upload "$(cat tag)"',
+      'gh gist edit "$(cat id)" -d ok',
+      'gh issue reopen "$(cat n)"',
+    ]) assert.equal(disk({}).run(cmd), null, cmd);
+  });
+  it("pre-push recusa mais de 10 tags aninhadas", () => {
+    const git = (args: string[]) => {
+      if (args[1] === "-t") return "tag\n";
+      return args[0] === "cat-file" ? `object ${"b".repeat(40)}\nlimpa` : "";
+    };
+    const stdin = `refs/tags/v ${"a".repeat(40)} refs/tags/v ${"0".repeat(40)}\n`;
+    assert.throws(() => scanPush(stdin, { git }), /10 tags/);
+  });
+});

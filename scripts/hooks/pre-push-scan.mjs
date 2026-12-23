@@ -125,8 +125,9 @@ function logPatches(range, cwd, git, warn) {
 /** #16473: conteúdo da tag anotada e das tags aninhadas nela (`git log` não mostra). */
 function tagObjects(sha, cwd, git) {
   const out = [];
-  for (let next = sha; next && out.length < 10; ) {
+  for (let next = sha; next; ) {
     if (git(["cat-file", "-t", next], cwd).trim() !== "tag") break;
+    if (out.length >= 10) throw new Error(`mais de 10 tags aninhadas a partir de ${sha}`);
     const text = git(["cat-file", "tag", next], cwd);
     out.push({ sha: next, text });
     next = text.match(/^object ([0-9a-f]+)/)?.[1];
