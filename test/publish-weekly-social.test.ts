@@ -3337,6 +3337,41 @@ describe("main(): dispatch mockado", () => {
       assert.equal(out.posts.find((p: any) => p.platform === "linkedin").status, "scheduled");
     });
 
+    it("#16351: documento aceito fecha o alarme aberto; fallback não fecha", async () => {
+      const saturdayStr = aammddOf(new Date(2027, 11, 25));
+      for (const fails of [false, true]) {
+        rmSync(resolve(dataRoot, "weekly"), { recursive: true, force: true });
+        const dir = setupEdition(editionsRoot, "271220", [{ n: 1, title: "Único", url: "https://exemplo.com/unico" }]);
+        addImageFixture(dir, 1, "https://cdn.example.com/271220-d1.jpg");
+        mockAgent
+          .get("https://worker.test")
+          .intercept({ path: "/queue", method: "POST" })
+          .reply((opts) => queueOk(JSON.parse(opts.body as string)))
+          .times(3);
+        const closed: string[] = [];
+        await main(
+          ["--saturday", saturdayStr, "--editions-root", editionsRoot, "--schedule", "--allow-why-fallback", "--force-incomplete-week", "--force-incomplete-click-data"],
+          {
+            dataRoot,
+            flatCardGenerator: fakeFlatCardGenerator,
+            newsCardGenerator: fakeNewsCardGenerator,
+            weeklyPdfBuilder: async () => {
+              if (fails) throw new Error("boom");
+              return new Uint8Array([37, 80, 68, 70]);
+            },
+            weeklyPdfUploader: async (_path, key) => `https://worker.test/img/${key}`,
+            notify: async (finding) => ({ severity: finding.severity, emailPolicy: "urgent_only", emailSent: false }),
+            alarmGhRun: (args) => {
+              if (args[1] === "close") closed.push(args[2]);
+              const body = "<!-- alarm-finding: linkedin-document-fallback:linkedin-document-fallback:pdf_failed -->";
+              return { status: 0, stdout: args[1] === "list" ? JSON.stringify([{ number: 8, body }]) : "", stderr: "" };
+            },
+          },
+        );
+        assert.deepEqual(closed, fails ? [] : ["8"], `fails=${fails}`);
+      }
+    });
+
     it("#12394: linkedInDocumentFallbackFingerprint usa o código, nunca a mensagem", () => {
       assert.equal(linkedInDocumentFallbackFingerprint("pdf_failed:KV upload 500 em 12:03"), "linkedin-document-fallback:pdf_failed");
       assert.equal(linkedInDocumentFallbackFingerprint("document_rejected:400"), "linkedin-document-fallback:document_rejected:400");

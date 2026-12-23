@@ -9,6 +9,7 @@
 // /api/state, /api/editions/:aammdd e o SSE /api/events já existentes
 // (fatia 1, #3555) e desenha.
 
+import { buildLogRow } from "./log-row.js";
 import { computeStageAge } from "./edicao-stage-age.js";
 import { createLogDeduper } from "./log-dedup.js";
 
@@ -206,11 +207,7 @@ function renderTimeline(detail) {
         panel.textContent = "Sem eventos de run-log para este stage (ainda) nesta sessão.";
       } else {
         for (const ev of stageEvents.slice(-100)) {
-          const line = document.createElement("div");
-          line.className = `log-row ${ev.level || "info"}`;
-          const ts = ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString("pt-BR") : "";
-          line.innerHTML = `<span class="lvl">${ev.level || "info"}</span><span class="msg">[${ts}] ${ev.agent ? ev.agent + ": " : ""}${ev.message || ""}</span>`;
-          panel.appendChild(line);
+          panel.appendChild(buildLogRow(document, ev));
         }
       }
       wrap.appendChild(panel);
@@ -316,12 +313,7 @@ function renderLogList() {
   // iterar em ordem reversa (mais recente primeiro) — sem precisar de
   // insertBefore como em app.js (que só faz append incremental).
   for (const ev of [...logBuffer].slice(-300).reverse()) {
-    const row = document.createElement("div");
-    const level = ev.level || "info";
-    row.className = `log-row ${level}`;
-    const ts = ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString("pt-BR") : "";
-    row.innerHTML = `<span class="lvl">${level}</span><span class="msg">[${ts}] ${ev.agent ? ev.agent + ": " : ""}${ev.message || ""}</span>`;
-    el.logList.appendChild(row);
+    el.logList.appendChild(buildLogRow(document, ev));
   }
 }
 

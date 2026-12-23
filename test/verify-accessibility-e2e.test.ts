@@ -27,6 +27,9 @@ import { join, resolve } from "node:path";
 import { bodyCacheFilename } from "../scripts/lib/url-body-cache.ts";
 import { filterDateWindow } from "../scripts/filter-date-window.ts";
 
+// #16379: o servidor local deste teste é loopback, que a busca segura recusa.
+process.env.DIARIA_SAFE_FETCH_ALLOW_HOSTS = "127.0.0.1";
+
 let server: Server;
 let port = 0;
 

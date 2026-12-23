@@ -34,6 +34,8 @@ import {
   FRESH_MIN_INTERVAL_MS,
   atualizarInscritos,
   carregarGrupo,
+  deOutrasTurmas,
+  textoOutrasTurmas,
   lerInscritosSnapshot,
   lerInscritosStatus,
   marcarNoGrupo,
@@ -58,7 +60,10 @@ export function _resetAulaInscritosAtualizacao(): void {
 
 /** Texto que a página mostra sobre o resultado de uma atualização. @pure */
 export function notaDoResultado(r: ResultadoAtualizacao): string {
-  if (r.estado === "ok") return `Lista atualizada agora: ${r.total} inscritos, ${r.noGrupo} no grupo.`;
+  if (r.estado === "ok") {
+    const fora = textoOutrasTurmas(r.deOutrasTurmas);
+    return `Lista atualizada agora: ${r.total} inscritos, ${r.noGrupo} no grupo.${fora ? ` ${fora}` : ""}`;
+  }
   if (r.estado === "pulado") return r.nota;
   return `A atualização falhou: ${r.erro}. A página mostra o último dado gravado.`;
 }
@@ -138,6 +143,8 @@ export function renderAulaInscritosHtml(v: AulaInscritosView): string {
       blocos.push(`<section class="panel"><p class="hint">Sem dados ainda: clique em "Atualizar agora" para a primeira busca, ou rode <code>npm run inscritos</code>.</p></section>`);
     } else {
       contatos = toContatos(v.snapshot);
+      const fora = textoOutrasTurmas(deOutrasTurmas(v.snapshot));
+      if (fora) blocos.push(`<div class="panel an-nota" role="status">${escHtml(fora)}</div>`);
       blocos.push(`<section class="panel aula-lista">
       <div class="aula-kpis" id="aula-kpis"></div>
       <div class="aula-filtros" id="aula-filtros">
@@ -186,7 +193,7 @@ export function renderAulaInscritosHtml(v: AulaInscritosView): string {
 </head>
 <body>
   <header class="statusbar">
-    <nav id="app-nav" class="app-nav" aria-label="Navegação do Studio"></nav>
+    <nav id="app-nav" class="app-nav" aria-label="Navegação do Studio" data-studio-page="aula-inscritos"></nav>
     <div class="statusbar-item">
       <span class="label">Inscritos</span>
       <span class="value">aula 17/12</span>
@@ -202,7 +209,6 @@ export function renderAulaInscritosHtml(v: AulaInscritosView): string {
   <script type="application/json" id="aula-dados">${safeJson(contatos)}</script>
   <script type="application/json" id="aula-grupo">${safeJson(v.grupo)}</script>
   <script>${SCRIPT_CLIENTE}</script>
-  <script>window.STUDIO_PAGE = "aula-inscritos";</script>
   <script src="/nav.js" type="module"></script>
 </body>
 </html>`;
@@ -212,7 +218,7 @@ export function renderAulaInscritosHtml(v: AulaInscritosView): string {
  * Filtros, busca e checkbox do grupo (base: `scripts/aula-delegue/template.html`).
  * O checkbox volta ao estado anterior quando o POST falha.
  */
-const SCRIPT_CLIENTE = `(()=>{
+export const SCRIPT_CLIENTE = `(()=>{
 const tb=document.getElementById('aula-tb');if(!tb)return;
 const C=JSON.parse(document.getElementById('aula-dados').textContent||'[]');
 let G=JSON.parse(document.getElementById('aula-grupo').textContent||'{}');
@@ -234,7 +240,7 @@ tb.addEventListener('change',async e=>{
   const cb=e.target.closest('input[type=checkbox][data-id]');if(!cb)return;
   const id=cb.dataset.id,noGrupo=cb.checked;cb.disabled=true;st.textContent='Gravando…';
   try{
-    const r=await fetch('${ROTA_API_GRUPO}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,noGrupo})});
+    const r=await fetch('${ROTA_API_GRUPO}',{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Request':'1'},body:JSON.stringify({id,noGrupo})});
     const j=await r.json().catch(()=>({}));
     if(!r.ok||!j.ok)throw new Error(j.error||('HTTP '+r.status));
     G=j.grupo||G;st.textContent='Gravado.';render();

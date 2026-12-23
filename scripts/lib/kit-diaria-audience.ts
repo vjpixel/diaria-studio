@@ -142,7 +142,7 @@ export function isTransientSegmentsListError(e: unknown): boolean {
 export async function resolveDiariaAudience(
   cfg: DiariaExclusionSegmentConfig | undefined,
   deps: { listSegments: () => Promise<KitSegment[]> },
-  ctx: { movedToBrevoCount?: number; brevoCampaignPublished?: boolean } = {},
+  ctx: { movedToBrevoCount?: number; brevoCampaignPublished?: boolean | "unreadable" } = {},
 ): Promise<DiariaAudienceResolution> {
   const parsed = parseDiariaExclusionSegment(cfg);
   if ("error" in parsed) return { ok: false, reason: parsed.error };
@@ -163,6 +163,16 @@ export async function resolveDiariaAudience(
   // #10533 — o segmento exclui os movidos; sem campanha Brevo da edição eles
   // ficariam sem ela. `undefined` = caller não checou (compat); `false` aborta.
   const movedCount = ctx.movedToBrevoCount ?? 0;
+  if (movedCount > 0 && ctx.brevoCampaignPublished === "unreadable") {
+    return {
+      ok: false,
+      reason:
+        `o segmento exclui ${movedCount} contato(s) kit-sem-abertura movidos pra Brevo, e ` +
+        "_internal/brevo-diaria-published.json existe mas está ilegível ou sem campaign_id: não dá para saber se " +
+        "a campanha Brevo desta edição existe. Confira o painel da Brevo e corrija o arquivo antes de agendar " +
+        "(#16446). Rodar a Brevo diária de novo não resolve: ela também para nesse arquivo.",
+    };
+  }
   if (movedCount > 0 && ctx.brevoCampaignPublished === false) {
     return {
       ok: false,
@@ -253,13 +263,17 @@ export function verifyDiariaAudienceFilter(reread: unknown, expected: KitSubscri
   return { ok: true };
 }
 
-/** #10533 — existe campanha Brevo da diária (`campaign_id` numérico) nesta edição? Leitor fino de I/O. */
-export function hasBrevoDiariaCampaign(editionDir: string): boolean {
+/**
+ * #10533 — existe campanha Brevo da diária nesta edição? `false` só com o
+ * arquivo ausente; ilegível ou sem `campaign_id` é `"unreadable"` (#16446), que
+ * não é "sem campanha". Leitor fino de I/O.
+ */
+export function brevoDiariaCampaignPresence(editionDir: string): boolean | "unreadable" {
   try {
     const raw = readFileSync(resolve(editionDir, "_internal", "brevo-diaria-published.json"), "utf8");
-    return typeof (JSON.parse(raw) as { campaign_id?: unknown }).campaign_id === "number";
-  } catch {
-    return false;
+    return typeof (JSON.parse(raw) as { campaign_id?: unknown } | null)?.campaign_id === "number" ? true : "unreadable";
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? false : "unreadable";
   }
 }
 

@@ -17,56 +17,56 @@ import {
 
 describe("session-cookie (#4052)", () => {
   it("assinatura válida é aceita e devolve o email", async () => {
-    const value = await signSessionCookie("secret-1", "leitor@example.com", 3600);
-    const result = await verifySessionCookie("secret-1", value);
-    assert.deepEqual(result, { ok: true, email: "leitor@example.com" });
+    const value = await signSessionCookie("secret-1", "cursos", "leitor@example.com", 3600);
+    const result = await verifySessionCookie("secret-1", "cursos", value);
+    assert.deepEqual(result, { ok: true, email: "leitor@example.com", legacy: false });
   });
 
   it("assinatura adulterada (email trocado) é rejeitada", async () => {
-    const value = await signSessionCookie("secret-1", "leitor@example.com", 3600);
+    const value = await signSessionCookie("secret-1", "cursos", "leitor@example.com", 3600);
     const [, expiresAt, sig] = value.split("|");
     const tampered = `attacker@evil.com|${expiresAt}|${sig}`;
-    const result = await verifySessionCookie("secret-1", tampered);
+    const result = await verifySessionCookie("secret-1", "cursos", tampered);
     assert.equal(result.ok, false);
     assert.equal((result as { reason: string }).reason, "bad_signature");
   });
 
   it("assinatura com secret errado é rejeitada", async () => {
-    const value = await signSessionCookie("secret-1", "leitor@example.com", 3600);
-    const result = await verifySessionCookie("secret-DIFERENTE", value);
+    const value = await signSessionCookie("secret-1", "cursos", "leitor@example.com", 3600);
+    const result = await verifySessionCookie("secret-DIFERENTE", "cursos", value);
     assert.equal(result.ok, false);
     assert.equal((result as { reason: string }).reason, "bad_signature");
   });
 
   it("cookie expirado é rejeitado mesmo com assinatura válida", async () => {
     let now = 1_000_000_000; // epoch ms fixo
-    const value = await signSessionCookie("secret-1", "leitor@example.com", 60, () => now);
+    const value = await signSessionCookie("secret-1", "cursos", "leitor@example.com", 60, () => now);
     now += 61_000; // avança 61s — TTL era 60s
-    const result = await verifySessionCookie("secret-1", value, () => now);
+    const result = await verifySessionCookie("secret-1", "cursos", value, () => now);
     assert.equal(result.ok, false);
     assert.equal((result as { reason: string }).reason, "expired");
   });
 
   it("cookie 1s antes de expirar ainda é válido", async () => {
     let now = 1_000_000_000;
-    const value = await signSessionCookie("secret-1", "leitor@example.com", 60, () => now);
+    const value = await signSessionCookie("secret-1", "cursos", "leitor@example.com", 60, () => now);
     now += 59_000;
-    const result = await verifySessionCookie("secret-1", value, () => now);
+    const result = await verifySessionCookie("secret-1", "cursos", value, () => now);
     assert.equal(result.ok, true);
   });
 
   it("valor malformado (sem 3 partes) nunca lança, só retorna reason=malformed", async () => {
-    const result = await verifySessionCookie("secret-1", "lixo-sem-pipe");
+    const result = await verifySessionCookie("secret-1", "cursos", "lixo-sem-pipe");
     assert.deepEqual(result, { ok: false, reason: "malformed" });
   });
 
   it("valor vazio nunca lança", async () => {
-    const result = await verifySessionCookie("secret-1", "");
+    const result = await verifySessionCookie("secret-1", "cursos", "");
     assert.equal(result.ok, false);
   });
 
   it("email com caractere reservado '|' é rejeitado ao assinar", async () => {
-    await assert.rejects(() => signSessionCookie("secret-1", "a|b@example.com", 3600));
+    await assert.rejects(() => signSessionCookie("secret-1", "cursos", "a|b@example.com", 3600));
   });
 
   it("buildSetCookieHeader inclui HttpOnly, Secure, SameSite=Lax", () => {
@@ -95,13 +95,13 @@ describe("session-cookie (#4052)", () => {
   });
 
   it("round-trip completo: sign -> Set-Cookie header -> parse -> verify", async () => {
-    const value = await signSessionCookie("secret-1", "leitor@example.com", 3600);
+    const value = await signSessionCookie("secret-1", "cursos", "leitor@example.com", 3600);
     const setCookieHeader = buildSetCookieHeader("sess", value, 3600);
     // Simula o browser reenviando só "name=value" no header Cookie.
     const cookiePair = setCookieHeader.split(";")[0];
     const parsed = parseCookieHeader(cookiePair, "sess");
     assert.ok(parsed);
-    const result = await verifySessionCookie("secret-1", parsed!);
-    assert.deepEqual(result, { ok: true, email: "leitor@example.com" });
+    const result = await verifySessionCookie("secret-1", "cursos", parsed!);
+    assert.deepEqual(result, { ok: true, email: "leitor@example.com", legacy: false });
   });
 });

@@ -58,6 +58,12 @@ workers_dev = true
 #      issue #4551 (só o mecanismo de contagem entrou no PR).
 # AÇÃO PENDENTE DO EDITOR — mesmo padrão dos #4320/#4382/#4490/#4534.
 
+# #16372: contadores dos pedidos sem token. Mesmo namespace de rate limit da
+# `retrospectiva`; as chaves daqui têm o prefixo `rl:reativar:`.
+[[kv_namespaces]]
+binding = "RATE_LIMIT"
+id = "132c0969a2cf4dfda0a9e7fb511695a4"
+
 [vars]
 
 # #7723 (09/09/2026, "habilita DOI em todos os lugares") — designer form
@@ -138,6 +144,14 @@ SUBSCRIBE_BACKEND = "kit"
 # não retroage, mas não se repete.
 [observability]
 enabled = true
+# #16371: o link deste Worker traz e-mail na URL. Sem log de invocação (que
+# grava a URL inteira) e sem query string nos demais registros; o log
+# estruturado do código guarda só evento, caminho e `utm_*`.
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+invocation_logs = false
 
 # #15967: contagem de uso por path, sem cookie nem dado pessoal (free tier).
 # O dataset é criado na primeira escrita; nada a provisionar à mão.

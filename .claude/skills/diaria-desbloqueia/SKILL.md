@@ -131,6 +131,11 @@ pule direto pra `gh issue view` improvisado. Ele:
    já triado (`trade-off-real`, `alarm-evento`, `triada-overnight`) e as
    engavetadas — a menos de `--incluir-engavetadas`. O track de cada uma
    vem em `foraDoEscopoTracks` (#15309).
+
+   **`autorSemVinculo`** (#16365): issue barrada só porque o autor não tem
+   vínculo com o repo. **Nunca vira pergunta** (responder não destrava);
+   listar no relatório final com o campo `destrava` (um colaborador aplicar a
+   label `autor-aceito`, que o agente nunca aplica sozinho).
 2. Pra cada candidata real, busca **corpo + TODOS os comentários** (não uma
    amostra, não os últimos N), resolve o estado de qualquer dependência
    declarada (#7707) e classifica em 10 grupos —

@@ -42,9 +42,12 @@ import { dirname, resolve } from "node:path";
 import { gFetch } from "./google-auth.ts";
 import { parseGmailThread, parseGmailThreadsList } from "./lib/schemas/gmail.ts";
 import { logEvent } from "./lib/run-log.ts";
+import { inboxAuthVerdict } from "./lib/sender-auth.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const GMAIL_API = "https://www.googleapis.com/gmail/v1/users/me";
+/** Tudo que o leitor do inbox (regex com flag `m`) trata como quebra de linha. */
+const LINE_BREAKS = /[\r\n\u2028\u2029]+/g;
 
 /**
  * #4369: nomes dos env vars que testes usam pra apontar `inbox-drain.ts` pra
@@ -179,6 +182,7 @@ export interface GmailMessagePart {
 export interface GmailMessage {
   id: string;
   internalDate: string; // epoch ms as string
+  labelIds?: string[];
   payload: GmailMessagePart & { headers: Array<{ name: string; value: string }> };
 }
 
@@ -510,23 +514,26 @@ export async function iterateThreads(
       // Filtrar client-side: só e-mails mais recentes que o cursor
       if (cutoff && iso <= cutoff) continue;
 
-      const from = getHeader(msg, "From");
-      const subject = getHeader(msg, "Subject") || "(sem assunto)";
+      // Valores de uma linha só: cada campo do bloco é lido por linha.
+      const from = getHeader(msg, "From").replace(LINE_BREAKS, " ");
+      const subject = (getHeader(msg, "Subject") || "(sem assunto)").replace(LINE_BREAKS, " ");
       const body = cleanBody(extractTextBody(msg.payload));
       const urls = extractUrls(body);
-      const rawPreview = body.slice(0, 300).replace(/\n+/g, " ");
+      const rawPreview = body.slice(0, 300).replace(LINE_BREAKS, " ");
 
       if (!mostRecentIso || iso > mostRecentIso) mostRecentIso = iso;
 
       // Montar entrada markdown
-      const lines: string[] = [`## ${iso}`, `- **from:** ${from}`, `- **subject:** ${subject}`];
+      // #16426: só o veredito do Authentication-Results é guardado.
+      const auth = inboxAuthVerdict(msg.payload.headers, msg.labelIds, from);
+      const lines: string[] = [`## ${iso}`, `- **from:** ${from}`, `- **subject:** ${subject}`, `- **auth:** ${auth}`];
 
       if (urls.length > 0) {
         lines.push("- **urls:**");
         for (const u of urls) lines.push(`  - ${u}`);
         for (const u of urls) resultUrls.push({ url: u, from, subject });
       } else if (body.length > 20) {
-        const topic = body.slice(0, 200).trim();
+        const topic = body.slice(0, 200).replace(LINE_BREAKS, " ").trim();
         lines.push(`- **topic:** ${topic}`);
         resultTopics.push({ text: topic, from, subject });
       } else {

@@ -1,0 +1,67 @@
+"""#16273: folha com uma linha mais baixa (cena cortada em cima) e um objeto em movimento.
+
+Uso: python pintura-estabilizar-16273.py PASTA_DO_PINTURA_PY
+"""
+
+import sys
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, sys.argv[1])
+import pintura as p
+
+
+def cenario(semente):
+    rng = np.random.default_rng(semente)
+    c = np.full((390, 520, 3), 60, np.uint8)
+    for _ in range(260):
+        x, y, w, h = (int(v) for v in rng.integers([0, 0, 8, 8], [500, 370, 60, 45]))
+        cv2.rectangle(c, (x, y), (x + w, y + h), rng.integers(30, 255, 3).tolist(), -1)
+    return c
+
+
+def paineis(corte):
+    ps = []
+    for i in range(16):
+        c = FUNDO.copy()
+        cv2.circle(c, (90 + 22 * i, 200), 45, (20, 220, 240), -1)  # a ação da cena
+        ps.append(c[corte:] if i // 4 == LINHA else c)
+    return ps
+
+
+def salto(ps):
+    """Diferença média do cenário parado (faixa de baixo, longe da ação) nas trocas de linha."""
+    q = [cv2.resize(x, p.ARTE).astype(np.float32)[580:] for x in ps]
+    return max(np.abs(q[4 * r] - q[4 * r - 1]).mean() for r in (1, 2, 3))
+
+
+FUNDO = cenario(1)
+for LINHA in range(4):
+    crus = paineis(22)
+    antes = salto(crus)
+    firmes = p.estabilizar(crus)
+    assert len({x.shape for x in firmes}) == 1, "painéis de tamanhos diferentes"
+    depois = salto(firmes)
+    assert antes > 8 and depois < 1, f"linha {LINHA + 1}: diferença {antes:.1f}, depois {depois:.1f}"
+
+# Folha regular, parede quase lisa e um personagem texturizado subindo por igual: nada a compensar.
+parede = np.full((390, 520, 3), 60, np.uint8)
+parede[:130] = FUNDO[:130]
+figura = cenario(3)[:180, :200]
+for passo in (3, 6, 10):
+    ps = []
+    for i in range(16):
+        c = parede.copy()
+        y = 205 - passo * i // 2
+        c[y : y + 180, 160:360] = figura
+        ps.append(c)
+    firmes = p.estabilizar(ps)
+    q = [x.astype(np.float32)[:100, :150] for x in firmes]
+    assert max(np.abs(q[4 * r] - q[4 * r - 1]).mean() for r in (1, 2, 3)) < 1, f"o personagem (passo {passo}) moveu o cenário"
+
+pose = cv2.resize(FUNDO, (p.AW, p.AH))
+# Ampliada 9% e fora do centro, como o gerador devolve: o limite antigo (8%) descartava.
+m = np.float32([[1.09, 0, -30], [0, 1.09, -40]])
+assert p.alinhar(cv2.warpAffine(pose, m, (p.AW, p.AH), borderMode=cv2.BORDER_REFLECT), pose)[1], "pintura certa recusada"
+assert not p.alinhar(cv2.resize(cenario(2), (p.AW, p.AH)), pose)[1], "pintura de outra cena aceita"

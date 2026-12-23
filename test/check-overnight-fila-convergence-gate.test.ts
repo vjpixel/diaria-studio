@@ -63,6 +63,12 @@ function setupFakeGh(ghResponse: { stdout?: string; exitCode?: number }): {
     [
       "const fs = require('node:fs');",
       "const path = require('node:path');",
+      // #16365: leitura REST de autores (dono) das issues do fake.
+      "if (process.argv[1] && path.basename(process.argv[1]) === 'api') {",
+      "  const issues = JSON.parse(fs.readFileSync(process.env.GH_FAKE_RESPONSE_FILE, 'utf8'));",
+      "  for (const i of issues) process.stdout.write(JSON.stringify({ number: i.number, author_association: 'OWNER', user: { login: 'vjpixel', type: 'User' } }) + String.fromCharCode(10));",
+      "  process.exit(0);",
+      "}",
       "if (process.argv[1] && path.basename(process.argv[1]) === 'issue') {",
       // #10618 (fatia 4): a convergência varre também os repos extras de
       // `issue_repos` (`-R owner/repo`) por padrão. Este fake responde pelo

@@ -173,6 +173,7 @@ import {
   type IssueDecision,
 } from "./issue-decisions.ts";
 import { parseRouteIssueMarkerAtStart } from "./issue-route.ts";
+import type { ItemAuthor } from "./trusted-item-author.ts";
 
 export type DesbloqueioStatus =
   | "ja-destravada"
@@ -226,6 +227,8 @@ export interface DesbloqueioIssueInput {
    * = leitura OK. Presente = `classifyDesbloqueioCandidate` força
    * `erro-leitura`, nunca deixa cair em `precisa-pergunta` por engano. */
   commentsFetchError?: string | null;
+  /** #16365 — ver `ExecTrackInput.author`. */
+  author?: ItemAuthor | null;
   /**
    * #7707 — estado da issue apontada por um `bloqueio-execucao` cuja
    * `condicao.tipo` é `"depends_on"`. Resolvido pelo CALLER (é I/O; este
@@ -375,18 +378,23 @@ export function semMudancaDesdeUltimaRevisao(
  * candidata) usando exatamente a mesma regra que o miolo aplica depois.
  */
 export function resolveDesbloqueioEscopo(
-  input: Pick<DesbloqueioIssueInput, "labels" | "body" | "state" | "incluirEngavetadas" | "now">,
+  input: Pick<DesbloqueioIssueInput, "labels" | "body" | "state" | "incluirEngavetadas" | "now" | "author">,
 ): { escopo: DesbloqueioEscopo; track: ExecTrack; matched: string } | null {
   const trackInput: ExecTrackInput = {
     labels: input.labels,
     body: input.body,
     state: input.state,
+    author: input.author,
     now: input.now,
   };
   const { track, matched } = classifyExecTrackWithRule(trackInput);
   // Vetada pela whitelist AAARRR: destrava editando `aarrr-whitelist.json`,
   // não respondendo pergunta — nunca vira candidata a AskUserQuestion.
   if (matched === "label:aarrr-fora-da-whitelist") return null;
+  // #16365: autor sem vínculo só destrava com a label `autor-aceito`; resposta
+  // a pergunta não muda a trilha, então nunca vira candidata. O CLI a lista no
+  // grupo `autorSemVinculo`.
+  if (matched === "author:sem-vinculo") return null;
   if (track === "bloqueada" || track === "develop") return { escopo: track, track, matched };
   // #7694 — `overnight` só entra pelo bucket `·sem sinal`. Com sinal
   // positivo (trade-off-real, alarm-evento, triada-overnight) já foi triado.
@@ -623,12 +631,13 @@ export interface ForaDoEscopoItem {
 /** #15309 — track mecânico (`classifyExecTrackWithRule`) de uma issue que
  * saiu do escopo. Puro; mesmo input de `resolveDesbloqueioEscopo`. */
 export function foraDoEscopoItem(
-  input: Pick<DesbloqueioIssueInput, "number" | "labels" | "body" | "state" | "now">,
+  input: Pick<DesbloqueioIssueInput, "number" | "labels" | "body" | "state" | "now" | "author">,
 ): ForaDoEscopoItem {
   const { track, matched } = classifyExecTrackWithRule({
     labels: input.labels,
     body: input.body,
     state: input.state,
+    author: input.author,
     now: input.now,
   });
   return { number: input.number, track, matched };

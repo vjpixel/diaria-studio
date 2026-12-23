@@ -295,6 +295,11 @@ const PRELOAD = [
   "  fs.appendFileSync(process.env.GH_FAKE_LOG, JSON.stringify(args) + '\\n');",
   "  const joined = args.join(' ');",
   "  const rules = JSON.parse(fs.readFileSync(process.env.GH_FAKE_RULES, 'utf8'));",
+  // #16365: leitura REST de autores — dono para toda issue listada nas regras.
+  "  if (sub === 'api' && joined.includes('/issues?state=open')) {",
+  "    for (const r of rules) if (r.match[0] === 'issue' && Array.isArray(r.stdout)) for (const i of r.stdout) console.log(JSON.stringify({ number: i.number, author_association: 'OWNER', user: { login: 'vjpixel', type: 'User' } }));",
+  "    process.exit(0);",
+  "  }",
   "  for (const r of rules) {",
   "    if (!r.match.every((m) => joined.includes(m))) continue;",
   "    if ((r.not || []).some((m) => joined.includes(m))) continue;",

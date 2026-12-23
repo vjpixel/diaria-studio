@@ -49,6 +49,7 @@
  * demais seguem); 2 precondição (config, chave, store ausente/vazio, tag
  * `envio-brevo` inexistente).
  */
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -321,7 +322,7 @@ async function main(): Promise<void> {
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
   const push = hasFlag(argv, "push");
-  const log = (msg: string) => process.stderr.write(`[sync-kit-envio-brevo-orphans] ${msg}\n`);
+  const log = (msg: string) => process.stderr.write(`[sync-kit-envio-brevo-orphans] ${maskForLog(msg)}\n`);
   let cfg: KitSemAberturaPlatformConfig;
   try {
     cfg = JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8")) as KitSemAberturaPlatformConfig;
@@ -371,7 +372,7 @@ async function main(): Promise<void> {
 
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
-    process.stderr.write(`[sync-kit-envio-brevo-orphans] erro fatal: ${(e as Error).message}\n`);
+    process.stderr.write(maskForLog(`[sync-kit-envio-brevo-orphans] erro fatal: ${(e as Error).message}\n`));
     process.exitCode = 1;
   });
 }

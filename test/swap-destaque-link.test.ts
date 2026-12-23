@@ -33,6 +33,9 @@ import {
   type SwapLinkArgs,
 } from "../scripts/swap-destaque-link.ts";
 
+// #16379: o servidor local deste teste é loopback, que a busca segura recusa.
+process.env.DIARIA_SAFE_FETCH_ALLOW_HOSTS = "127.0.0.1";
+
 // ---------------------------------------------------------------------------
 // Local HTTP server — /ok (acessível), /gone (404, inacessível)
 // ---------------------------------------------------------------------------

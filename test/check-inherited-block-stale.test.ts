@@ -16,7 +16,7 @@ const STUDIO = "vjpixel/diaria-studio";
 const DESIGN = "vjpixel/diaria-design";
 
 function thread(n: number, comments: IssueThread["comments"], state = "open"): IssueThread {
-  return { number: n, title: "t", state, author: "vjpixel", createdAt: "2026-12-01T00:00:00Z", labels: [], body: "", comments };
+  return { number: n, title: "t", state, author: "vjpixel", authorAssociation: "OWNER", authorTrusted: true, createdAt: "2026-12-01T00:00:00Z", labels: [], body: "", comments };
 }
 
 const c = (createdAt: string, authorAssociation = "OWNER") => ({ author: "vjpixel", authorAssociation, createdAt, body: "x" });

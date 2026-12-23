@@ -104,7 +104,7 @@ function fmtTime(iso) {
 
 function priorityBadge(priority) {
   if (!priority || priority === "?") return '<span class="priority-badge priority-none">—</span>';
-  return `<span class="priority-badge priority-${priority.toLowerCase()}">${priority}</span>`;
+  return `<span class="priority-badge priority-${escapeHtml(priority.toLowerCase())}">${escapeHtml(priority)}</span>`;
 }
 
 const KIND_LABEL = { overnight: "Overnight", develop: "Develop" };

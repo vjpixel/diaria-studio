@@ -26,6 +26,7 @@ import {
   seqStateKvKey, // #4443: chave do agregado seq:{month}:{email} (jogar/seq-state)
 } from "./lib";
 import { hmacSign, hmacVerify, json, voteHtmlResponse, votePageHtml } from "./index";
+import { signSetName, type SetNameSigLevel } from "./setname-sig"; // #16370
 // #4487: resolução do token opaco de voto → e-mail real, via lookup KV.
 // #4581: hoje só o canal BREVO (`brevo_diaria`) manda token — o e-mail diário
 // da Beehiiv voltou ao `{{email}}` cru e cai em `not-token-domain`, que é o
@@ -132,6 +133,8 @@ export async function buildAlreadyVotedResponse(
    * preserva chamadores legados/teste que não passam este argumento
    * (equivalente a brand="diaria", onde `bEnv === env` de qualquer forma). */
   rawEnv: Env = env,
+  /** #16370: default "first" = nunca autoriza trocar apelido existente. */
+  sigLevel: SetNameSigLevel = "first",
 ): Promise<Response> {
   // choice: "?" é um edge aceitável: ocorre quando o 2º votante concorrente
   // chegou tão rapidamente que o KV eventual ainda não propagou o put do 1º
@@ -190,7 +193,7 @@ export async function buildAlreadyVotedResponse(
   }
   const prevBoxKind = resolveVoteIdentityBoxKind(prevScoreObj, brand);
   if (prevBoxKind !== "none") {
-    const prevSig = await hmacSign(env.POLL_SECRET, `setname:${email}`);
+    const prevSig = await signSetName(env.POLL_SECRET, brand, email, sigLevel);
     if (prevBoxKind === "nickname") {
       prevNicknameForm = { email, sig: prevSig };
     } else {
@@ -407,6 +410,9 @@ export async function handleVote(url: URL, env: Env, brand: Brand = "diaria", ra
   // compila mais se o caso do meio for ignorado. `extractPollToken`/
   // `isPollTokenIdentity` continuam exportados (poll-token.ts) por
   // compatibilidade, só não são mais usados aqui.
+  // #16370: o voto provou quem é o dono do e-mail? Decide o nível da
+  // assinatura de apelido devolvida na página (ver setname-sig.ts).
+  let identityProven = false;
   const classification = classifyPollTokenEmail(email);
   if (classification.kind === "malformed") {
     // #4512 (fleet review round 2, achado silent-failure-hunter): console.error,
@@ -444,6 +450,7 @@ export async function handleVote(url: URL, env: Env, brand: Brand = "diaria", ra
       return voteHtmlResponse(votePageHtml("Link inválido ou expirado.", false, null, null, null, brand), 400);
     }
     email = resolvedEmail.toLowerCase().trim();
+    identityProven = true; // #16370: token de voto resolvido
   }
 
   // #4435 (achado pr-test-analyzer do review pré-merge do #4419, espelha o
@@ -515,7 +522,10 @@ export async function handleVote(url: URL, env: Env, brand: Brand = "diaria", ra
   // digitasse, sem nunca clicar no link de confirmação (achado #4121).
   if (brand === "web" && request) {
     const session = await readWebSession(rawEnv.COOKIE_HMAC_SECRET, request.headers.get("Cookie"));
-    if (session && !session.pending) email = session.email;
+    if (session && !session.pending) {
+      email = session.email;
+      identityProven = true;
+    }
   }
 
   if (!["A", "B"].includes(choice)) {
@@ -618,6 +628,10 @@ export async function handleVote(url: URL, env: Env, brand: Brand = "diaria", ra
     }
   }
 
+  // #16370: assinatura válida (o 403 acima já barrou a inválida) ou token
+  // anônimo do próprio navegador também contam como identidade provada.
+  const sigLevel: SetNameSigLevel = identityProven || sig !== null || isValidWebToken(email) ? "proven" : "first";
+
   // #3983: fast-path — ver doc de handleVote acima pro rationale completo do
   // guard. Todos os gates acima (formato, merge-tag, edição válida, edição
   // futura, sig) já rodaram — a partir daqui o resto é só "gravar o voto",
@@ -630,6 +644,7 @@ export async function handleVote(url: URL, env: Env, brand: Brand = "diaria", ra
       correctRaw,
       existingFromKv,
       testMode,
+      sigLevel,
     }, rawEnv);
   }
 
@@ -769,7 +784,7 @@ export async function handleVote(url: URL, env: Env, brand: Brand = "diaria", ra
     if (!firstVote) {
       // Duplicado detectado pelo DO — servir página "já votou" (#3118 item 10:
       // extraído pra buildAlreadyVotedResponse, compartilhado com o fallback KV).
-      return buildAlreadyVotedResponse(env, brand, edition, email, existingFromKv, correctRaw, rawEnv);
+      return buildAlreadyVotedResponse(env, brand, edition, email, existingFromKv, correctRaw, rawEnv, sigLevel);
     }
     // firstVote === true → DO autorizou o voto; prosseguir com gravação normal abaixo.
     } // fim if (doResp === null || doResp.status >= 500) ... else
@@ -783,7 +798,7 @@ export async function handleVote(url: URL, env: Env, brand: Brand = "diaria", ra
       // quase idênticas que já haviam divergido uma vez no passado (#2189
       // corrigiu só um dos dois ramos, deixando o outro com nicknameForm
       // hardcoded null por um tempo).
-      return buildAlreadyVotedResponse(env, brand, edition, email, existingFromKv, correctRaw, rawEnv);
+      return buildAlreadyVotedResponse(env, brand, edition, email, existingFromKv, correctRaw, rawEnv, sigLevel);
     }
   }
 
@@ -1025,7 +1040,7 @@ export async function handleVote(url: URL, env: Env, brand: Brand = "diaria", ra
   let subscribeBox: SubscribeBoxState | null = null;
   const boxKind = resolveVoteIdentityBoxKind(scoreObj, brand);
   if (boxKind !== "none") {
-    const sig = await hmacSign(env.POLL_SECRET, `setname:${email}`);
+    const sig = await signSetName(env.POLL_SECRET, brand, email, sigLevel);
     if (boxKind === "nickname") {
       nicknameForm = { email, sig };
     } else {
@@ -1126,6 +1141,7 @@ async function handleVoteFastPath(
     correctRaw: string | null;
     existingFromKv: string | null;
     testMode: boolean;
+    sigLevel: SetNameSigLevel;
   },
   /** #3984: env CRU (não branded) — lê `eiameta:{edition}` compartilhado,
    * mesmo racional de `correctRaw` (já lido via rawEnv em handleVote antes
@@ -1134,7 +1150,7 @@ async function handleVoteFastPath(
    * brand="diaria", onde `bEnv === env` de qualquer forma). */
   rawEnv: Env = env,
 ): Promise<Response> {
-  const { email, edition, choice, correctRaw, existingFromKv, testMode } = params;
+  const { email, edition, choice, correctRaw, existingFromKv, testMode, sigLevel } = params;
 
   // #3983 cuidado (a) — resposta otimista vs. dedup: um voto que o KV JÁ
   // conhece (re-clique no mesmo link/re-tentativa) segue mostrando "já
@@ -1148,7 +1164,7 @@ async function handleVoteFastPath(
   // acertou/errou aquela rodada), só não soma no score. Comportamento
   // intencional, pedido explicitamente pelo editor na issue #3983.
   if (existingFromKv) {
-    return buildAlreadyVotedResponse(env, brand, edition, email, existingFromKv, correctRaw, rawEnv);
+    return buildAlreadyVotedResponse(env, brand, edition, email, existingFromKv, correctRaw, rawEnv, sigLevel);
   }
 
   const correct = correctRaw ? choice === correctRaw : null;
@@ -1176,7 +1192,7 @@ async function handleVoteFastPath(
   let subscribeBox: SubscribeBoxState | null = null;
   const boxKind = resolveVoteIdentityBoxKind(scoreObj, brand);
   if (boxKind !== "none") {
-    const sig = await hmacSign(env.POLL_SECRET, `setname:${email}`);
+    const sig = await signSetName(env.POLL_SECRET, brand, email, sigLevel);
     if (boxKind === "nickname") {
       nicknameForm = { email, sig };
     } else {

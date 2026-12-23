@@ -330,7 +330,7 @@ describe("#15438 página do Studio", () => {
         },
       },
     });
-    assert.match(html, /window\.STUDIO_PAGE = "aula-inscritos";/);
+    assert.match(html, /data-studio-page="aula-inscritos"/);
     assert.match(html, /p2@example\.com/);
     assert.match(html, /Nenhuma chamada ao Kit nesta abertura/);
     assert.match(html, /"900001":true/);

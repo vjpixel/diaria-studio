@@ -1257,17 +1257,23 @@ describe("#10533: movidos sem campanha Brevo", () => {
     assert.equal((await resolveDiariaAudience(seg, deps, { movedToBrevoCount: 215, brevoCampaignPublished: true })).ok, true);
     assert.equal((await resolveDiariaAudience(seg, deps, { movedToBrevoCount: 0, brevoCampaignPublished: false })).ok, true);
   });
-  it("hasBrevoDiariaCampaign: exige campaign_id numérico", async () => {
+  it("#16446: state ilegível bloqueia com motivo próprio; sem movidos segue", async () => {
+    const r = await resolveDiariaAudience(seg, deps, { movedToBrevoCount: 215, brevoCampaignPublished: "unreadable" });
+    assert.equal(r.ok, false);
+    assert.match(r.ok ? "" : r.reason, /corrija o arquivo/);
+    assert.equal((await resolveDiariaAudience(seg, deps, { movedToBrevoCount: 0, brevoCampaignPublished: "unreadable" })).ok, true);
+  });
+  it("brevoDiariaCampaignPresence: ausente é false; sem campaign_id numérico é ilegível (#16446)", async () => {
     const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
-    const { hasBrevoDiariaCampaign } = await import("../scripts/lib/kit-diaria-audience.ts");
+    const { brevoDiariaCampaignPresence } = await import("../scripts/lib/kit-diaria-audience.ts");
     const d = mkdtempSync(join(tmpdir(), "t10533-"));
-    assert.equal(hasBrevoDiariaCampaign(d), false);
+    assert.equal(brevoDiariaCampaignPresence(d), false);
     mkdirSync(join(d, "_internal"));
     writeFileSync(join(d, "_internal", "brevo-diaria-published.json"), "{}");
-    assert.equal(hasBrevoDiariaCampaign(d), false);
+    assert.equal(brevoDiariaCampaignPresence(d), "unreadable");
     writeFileSync(join(d, "_internal", "brevo-diaria-published.json"), '{"campaign_id":7}');
-    assert.equal(hasBrevoDiariaCampaign(d), true);
+    assert.equal(brevoDiariaCampaignPresence(d), true);
   });
 });

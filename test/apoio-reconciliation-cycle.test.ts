@@ -251,8 +251,8 @@ describe("runApoioReconciliationCycle (self-review consolidado do PR #4503)", ()
     assert.equal(result.remainingPending[0].email, "fabiana@example.com");
     assert.ok(stderrOutput.includes("aviso"), `esperava um log de aviso — stderr: ${stderrOutput}`);
     assert.ok(
-      stderrOutput.includes("fabiana@example.com"),
-      `esperava o e-mail da promessa no log de aviso — stderr: ${stderrOutput}`,
+      stderrOutput.includes("f***@example.com"), // #16392: mascarado no log
+      `esperava o e-mail mascarado da promessa no log de aviso — stderr: ${stderrOutput}`,
     );
 
     // Mantida no store persistido (mesmo comportamento de antes do #4503,

@@ -25,7 +25,7 @@
  * desta issue — ver corpo da #7769, "Pendências operacionais").
  */
 import { applyKitSignupOriginField } from "../../../scripts/lib/shared/kit-signup-origin.ts";
-import { redactPii } from "./redact.ts";
+import { redactPii } from "../../../scripts/lib/shared/redact-pii.ts";
 
 export interface Env {
   KIT_API_KEY?: string;

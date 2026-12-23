@@ -123,6 +123,7 @@
  * Uso:
  *   npx tsx scripts/sync-sparkloop-exclusion-segment-beehiiv.ts [--push]
  */
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -544,7 +545,7 @@ async function main(): Promise<void> {
 
   log(`${active.length} assinante(s) ativo(s) na Beehiiv; ${matches.length} casam RH_SOURCE = "${RH_SOURCE_SPARKLOOP_UPSCRIBE_VALUE}":`);
   for (const m of matches) {
-    log(`  - ${m.email}`);
+    log(maskForLog(`  - ${m.email}`));
   }
 
   const body = buildCreateSegmentBody();

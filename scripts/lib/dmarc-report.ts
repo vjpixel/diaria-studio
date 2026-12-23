@@ -44,6 +44,31 @@
 
 import { XMLParser } from "fast-xml-parser";
 import { inflateRawSync, gunzipSync } from "node:zlib";
+import { isIP } from "node:net";
+
+// ─── Limites e valores aceitos (#16420: o relatório vem de fora) ────────────
+
+/** Domínios cujos relatórios este projeto lê. */
+export const ALLOWED_DMARC_DOMAINS: ReadonlySet<string> = new Set(["diar.ia.br", "news.diar.ia.br"]);
+/** Teto do XML descomprimido (relatórios reais têm poucas dezenas de KB). */
+export const MAX_DMARC_XML_BYTES = 10 * 1024 * 1024;
+/** Teto de anexos baixados por rodada. */
+export const MAX_DMARC_ATTACHMENTS_PER_RUN = 400;
+export const INVALID_SOURCE_IP = "IP inválido";
+
+export function safeSourceIp(raw: string): string {
+  // `%zona` de IPv6 aceita texto livre no `isIP`.
+  return isIP(raw) !== 0 && !raw.includes("%") ? raw : INVALID_SOURCE_IP;
+}
+
+function safeOrgName(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9 ._-]/g, "").slice(0, 64).trim();
+}
+
+/** Epoch em segundos plausível; fora disso `0` (data desconhecida). */
+function safeEpoch(n: number): number {
+  return n > 0 && n < 4_102_444_800 ? Math.floor(n) : 0;
+}
 
 // ─── Detecção de formato + desempacotamento ─────────────────────────────────
 
@@ -101,16 +126,21 @@ export function extractFirstZipEntry(buf: Buffer): Buffer {
   const compressedData = buf.subarray(dataStart, dataStart + compressedSize);
 
   if (compressionMethod === 0) return Buffer.from(compressedData);
-  if (compressionMethod === 8) return inflateRawSync(compressedData);
+  if (compressionMethod === 8) return inflateRawSync(compressedData, { maxOutputLength: MAX_DMARC_XML_BYTES });
   throw new Error(`ZIP: método de compressão não suportado (${compressionMethod}) — só stored(0)/deflate(8)`);
 }
 
 /** Ponto de entrada único: bytes crus do anexo -> texto XML do relatório. */
 export function unwrapDmarcAttachment(buf: Buffer): string {
   const kind = detectAttachmentKind(buf);
-  if (kind === "zip") return extractFirstZipEntry(buf).toString("utf8");
-  if (kind === "gzip") return gunzipSync(buf).toString("utf8");
-  return buf.toString("utf8");
+  const out =
+    kind === "zip"
+      ? extractFirstZipEntry(buf)
+      : kind === "gzip"
+        ? gunzipSync(buf, { maxOutputLength: MAX_DMARC_XML_BYTES })
+        : buf;
+  if (out.length > MAX_DMARC_XML_BYTES) throw new Error("relatório acima do limite de tamanho");
+  return out.toString("utf8");
 }
 
 // ─── Parsing do XML ──────────────────────────────────────────────────────────
@@ -214,8 +244,8 @@ export function parseDmarcXml(xml: string): DmarcAggregateReport {
     const dkimAligned = textOf(policyEvaluated?.dkim).toLowerCase() === "pass";
 
     return {
-      sourceIp: textOf(row?.source_ip),
-      count: numberOf(row?.count) || 1,
+      sourceIp: safeSourceIp(textOf(row?.source_ip)),
+      count: Number.isSafeInteger(numberOf(row?.count)) && numberOf(row?.count) > 0 ? numberOf(row?.count) : 1,
       disposition: textOf(policyEvaluated?.disposition) || "none",
       spfRawPass: anyResultPasses(authResults?.spf),
       dkimRawPass: anyResultPasses(authResults?.dkim),
@@ -226,12 +256,12 @@ export function parseDmarcXml(xml: string): DmarcAggregateReport {
   });
 
   return {
-    orgName: textOf(metadata.org_name),
+    orgName: safeOrgName(textOf(metadata.org_name)),
     reportId: textOf(metadata.report_id),
-    domain: textOf(policyPublished.domain),
+    domain: textOf(policyPublished.domain).toLowerCase().replace(/\.$/, ""),
     policyP: textOf(policyPublished.p),
-    dateRangeBegin: numberOf(dateRange?.begin),
-    dateRangeEnd: numberOf(dateRange?.end),
+    dateRangeBegin: safeEpoch(numberOf(dateRange?.begin)),
+    dateRangeEnd: safeEpoch(numberOf(dateRange?.end)),
     records,
   };
 }

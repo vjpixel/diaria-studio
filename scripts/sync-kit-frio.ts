@@ -52,6 +52,7 @@
  * inválido (flag desconhecida, argumento solto, #12528 — sai antes de ler o
  * Kit). `--help` sai 0.
  */
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -542,7 +543,7 @@ export function readSemanalFrioPause(path: string = DEFAULT_SEMANAL_FRIO_PAUSE_P
 /** Flags aceitas (#12528). Erro de argv sai 2, como as demais precondições. */
 export const CLI_SPEC: CliSpec = {
   script: "scripts/sync-kit-frio.ts",
-  booleans: ["push"],
+  booleans: ["push", "show-emails"],
   usage: [
     "uso: npx tsx scripts/sync-kit-frio.ts [--push] [--help | -h]",
     "",
@@ -560,7 +561,7 @@ async function main(): Promise<void> {
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
   const push = hasFlag(argv, "push");
-  const log = (msg: string) => process.stderr.write(`[sync-kit-frio] ${msg}\n`);
+  const log = (msg: string) => process.stderr.write(`[sync-kit-frio] ${maskForLog(msg)}\n`);
   let cfg: KitFrioPlatformConfig;
   try {
     cfg = JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8")) as KitFrioPlatformConfig;
@@ -635,7 +636,7 @@ async function main(): Promise<void> {
 
 if (isMainModule(import.meta.url)) {
   main().catch((e) => {
-    process.stderr.write(`[sync-kit-frio] erro fatal: ${(e as Error).message}\n`);
+    process.stderr.write(maskForLog(`[sync-kit-frio] erro fatal: ${(e as Error).message}\n`));
     process.exitCode = 1;
   });
 }

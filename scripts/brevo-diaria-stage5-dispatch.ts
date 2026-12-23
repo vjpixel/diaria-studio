@@ -181,7 +181,7 @@ export interface Stage5BrevoDeps {
   storeExists: () => boolean;
   readContacts: () => readonly BrevoDiariaContact[];
   readPlatformConfig: () => { brevo_diaria?: { stage5_target_total?: number | null; semanal?: unknown } };
-  /** Mesmo shape de `readBrevoDiariaPublished` (publish-daily-brevo.ts) — retorna `null` se ausente/ilegível. */
+  /** Mesmo shape de `readBrevoDiariaPublished` (publish-daily-brevo.ts): `null` se ausente; lança se ilegível (#16446). */
   readPublished: (editionDir: string) => { campaign_id: number } | null;
   /**
    * #13981 — marcador do `--apply` do dia (BRT), compartilhado com a task
@@ -310,7 +310,14 @@ function tailReason(execResult: ExecResult): string {
 export function runStage5BrevoDispatch(editionDir: string, deps: Stage5BrevoDeps): Stage5BrevoResult {
   // Idempotência (#5772): resume nunca re-roda a sequência inteira se a
   // campanha desta edição já foi criada por uma invocação anterior.
-  const existing = deps.readPublished(editionDir);
+  // #16446: state ilegível não é "sem campanha". Falha só este canal (JSON
+  // `failed`), sem exceção: Kit e redes seguem.
+  let existing: { campaign_id: number } | null;
+  try {
+    existing = deps.readPublished(editionDir);
+  } catch (e) {
+    return { status: "failed", step: "brevo-diaria-published", reason: (e as Error).message };
+  }
   if (existing && typeof existing.campaign_id === "number") {
     return { status: "already_done", campaignId: existing.campaign_id };
   }
@@ -451,7 +458,12 @@ export function runStage5BrevoDispatch(editionDir: string, deps: Stage5BrevoDeps
     return { status: "failed", step: "publish-daily-brevo", reason: tailReason(publishResult) };
   }
 
-  const published = deps.readPublished(editionDir);
+  let published: { campaign_id: number } | null;
+  try {
+    published = deps.readPublished(editionDir);
+  } catch (e) {
+    return { status: "failed", step: "publish-daily-brevo", reason: (e as Error).message };
+  }
   if (!published || typeof published.campaign_id !== "number") {
     return {
       status: "failed",

@@ -6,8 +6,8 @@ Formato animado do carrossel do Instagram: a notícia contada em 6 a 10 slides, 
 
 Script: `scripts/carrossel-narrativo.ts` (uso no cabeçalho). As imagens saem só pela assinatura do Codex, nunca por API paga: 5 por cena, ~1 min cada, até 8 em paralelo.
 
-1. Criar uma pasta com `spec.json`: URL da notícia (a mesma do destaque em `01-approved.json`), personagens fixos, imagem de referência deles e as cenas (título, texto e ação).
-2. `roteiro`, e **conferir cada `roteiro-N.jpg` antes de pintar**: rosto trocado, movimento para trás, objeto no lugar errado. Corrigir a cena na spec e rodar `roteiro --cenas N --refazer`.
+1. Criar uma pasta com `spec.json`: URL da notícia (a mesma do destaque em `01-approved.json`), personagens fixos, imagem de referência deles e as cenas (título, texto, elenco e ação). O elenco diz quem aparece naquela cena; sem isso o gerador põe todos os personagens em todas. Quantidade que o texto afirma ("quatro de cinco") vai painel a painel na ação.
+2. `roteiro`, e **conferir cada `roteiro-N.jpg` antes de pintar**: rosto trocado, movimento para trás, objeto no lugar errado, quantidade que não bate com o texto, ação ainda em curso na última linha (o final alterna as três últimas pinturas, e a cena andaria para trás). Corrigir a cena na spec e rodar `roteiro --cenas N --refazer`.
 3. `pintar` e `montar --cta {edição}/04-d1-carousel-cta-4x5.jpg`. Conferir `prova-N.jpg` e os vídeos. Texto que não cabe dá erro: reescrever, nunca encolher.
 4. Com o visual aprovado, `subir --edition-dir {edição}`, antes da Etapa 5 e com o Worker já atualizado. Ele recusa notícia que não é destaque da edição, slide de texto ou pintura antigos e, sem `--aceitar-avisos`, pintura que não casou com o roteiro.
 

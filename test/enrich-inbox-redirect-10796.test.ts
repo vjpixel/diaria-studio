@@ -23,6 +23,9 @@ import {
   isPlaceholderHighlightTitle,
 } from "../scripts/lib/placeholder-title-guard.ts";
 
+// #16379: o servidor local deste teste é loopback, que a busca segura recusa.
+process.env.DIARIA_SAFE_FETCH_ALLOW_HOSTS = "127.0.0.1";
+
 const STUB_DOC_MOVED =
   '<html><head><title>Document moved</title></head><body>Object moved to <a href="/news/voxtral-3/">here</a></body></html>';
 const VOXTRAL_PAGE =

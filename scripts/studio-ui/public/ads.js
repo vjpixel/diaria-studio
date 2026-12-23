@@ -320,9 +320,9 @@ function freshnessBadge(entry) {
   const labelByStatus = { ok: "ok", stale: "desatualizado", error: "erro", unavailable: "indisponível" };
   const ageLabel = entry.ageMinutes != null ? ` · ${entry.ageMinutes}min atrás` : "";
   const title = entry.error ? escapeHtml(entry.error) : "";
-  return `<span class="ads-freshness-badge ${entry.status}" title="${title}"><span class="dot"></span>${escapeHtml(
+  return `<span class="ads-freshness-badge ${escapeHtml(entry.status)}" title="${title}"><span class="dot"></span>${escapeHtml(
     entry.source,
-  )}: ${labelByStatus[entry.status] ?? entry.status}${ageLabel}</span>`;
+  )}: ${escapeHtml(labelByStatus[entry.status] ?? entry.status)}${ageLabel}</span>`;
 }
 
 function renderCampaignFreshness(freshness) {

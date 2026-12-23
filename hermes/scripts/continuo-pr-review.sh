@@ -282,8 +282,12 @@ fi
 
 # #7446 item 4: qualquer branch, exceto `bot/*` (regen automático, workflow
 # próprio — ver docstring do topo do arquivo).
-PR_NUMBERS=$(gh pr list --state open --json number,headRefName \
-  --jq '.[] | select(.headRefName | startswith("bot/") | not) | .number')
+# #16364: listagem pelo REST, que traz o repo da branch e a associação do
+# autor. PR de fork, de autor sem vínculo ou sem esses campos fica fora antes
+# de gastar review (o merge gate reconfere). Literal travado por teste contra
+# `TRUSTED_ITEM_AUTHOR_JQ_SELECT` (scripts/lib/trusted-item-author.ts).
+PR_NUMBERS=$(gh api --paginate 'repos/{owner}/{repo}/pulls?state=open&per_page=100' \
+  --jq '.[] | select(.head.ref | startswith("bot/") | not) | select(.head.repo.full_name != null and .head.repo.full_name == .base.repo.full_name) | select((.author_association // "") as $a | $a == "OWNER" or $a == "MEMBER" or $a == "COLLABORATOR" or (.user.login == "github-actions[bot]" and .user.type == "Bot")) | .number')
 
 # #10900: as PRs abertas do diaria-design, mesmo filtro (`bot/*` fora — o
 # `--jq` é cópia literal do de cima, travada igual por
@@ -303,8 +307,8 @@ else
   DESIGN_LIST_STDERR_TMP="$(mktemp)"
   if [ "$DESIGN_FETCH_RC" -eq 0 ]; then
     # stderr à parte: aviso do `gh` misturado à lista viraria "número de PR".
-    DESIGN_PR_NUMBERS=$(GH_REPO="$DESIGN_REPO" gh pr list --state open --json number,headRefName \
-      --jq '.[] | select(.headRefName | startswith("bot/") | not) | .number' 2>"$DESIGN_LIST_STDERR_TMP")
+    DESIGN_PR_NUMBERS=$(GH_REPO="$DESIGN_REPO" gh api --paginate 'repos/{owner}/{repo}/pulls?state=open&per_page=100' \
+      --jq '.[] | select(.head.ref | startswith("bot/") | not) | select(.head.repo.full_name != null and .head.repo.full_name == .base.repo.full_name) | select((.author_association // "") as $a | $a == "OWNER" or $a == "MEMBER" or $a == "COLLABORATOR" or (.user.login == "github-actions[bot]" and .user.type == "Bot")) | .number' 2>"$DESIGN_LIST_STDERR_TMP")
     DESIGN_LIST_RC=$?
   fi
   DESIGN_LIST_STDERR=$(cat "$DESIGN_LIST_STDERR_TMP" 2>/dev/null || true)
@@ -313,7 +317,7 @@ else
   if [ "$DESIGN_FETCH_RC" -ne 0 ]; then
     DESIGN_SCAN_ERROR="fetch do checkout do $DESIGN_REPO falhou (rc=$DESIGN_FETCH_RC): $DESIGN_FETCH_OUT"
   elif [ "$DESIGN_LIST_RC" -ne 0 ]; then
-    DESIGN_SCAN_ERROR="gh pr list do $DESIGN_REPO falhou (rc=$DESIGN_LIST_RC): $DESIGN_LIST_STDERR"
+    DESIGN_SCAN_ERROR="listagem de PRs do $DESIGN_REPO falhou (rc=$DESIGN_LIST_RC): $DESIGN_LIST_STDERR"
     DESIGN_PR_NUMBERS=""
   fi
 fi

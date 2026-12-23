@@ -36,6 +36,7 @@ import { CONFIG } from "./lib/config.ts";
 import { canonicalize } from "./lib/url-utils.ts";
 import { runMain } from "./lib/exit-handler.ts";
 import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { safeFetch, readTextCapped } from "./lib/safe-fetch.ts"; // #16379, #16380
 
 // ---------------------------------------------------------------------------
 // Types
@@ -120,7 +121,7 @@ const TRACKER_DOMAINS = new Set([
  */
 export async function expandAggregatorLinks(url: string): Promise<string[]> {
   try {
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       headers: {
         "User-Agent":
           "diar.ia.br/1.0 (https://diar.ia.br; diariaeditor@gmail.com)",
@@ -131,7 +132,7 @@ export async function expandAggregatorLinks(url: string): Promise<string[]> {
       await res.body?.cancel().catch(() => {});
       return [];
     }
-    const html = await res.text();
+    const html = await readTextCapped(res);
 
     let aggregatorHost: string;
     try {

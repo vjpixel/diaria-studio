@@ -65,6 +65,8 @@ describe("#15222 — rótulo da coluna", () => {
           account: "kit-cursos",
           form_id: 1,
           label: "Aula",
+          turma: null,
+          porTurma: {},
           tripleCounts: { "instagram/nextags/aula": 2 },
           counts: {},
           campaignCounts: {},

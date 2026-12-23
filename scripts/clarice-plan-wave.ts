@@ -73,6 +73,7 @@ import {
   BrevoRateLimitError, // #6831
 } from "./lib/brevo-client.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
+import { dashboardRequestInit } from "./lib/clarice-dashboard-auth.ts"; // #16360
 import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { requireCycleArg, CLARICE_BASE, REPO_ROOT, clariceSegmentsDir } from "./lib/clarice-paths.ts";
 import { readClariceHourTestState } from "./lib/clarice-hour-test.ts";
@@ -250,7 +251,10 @@ export async function planWave(opts: PlanWaveOptions): Promise<WaveProposal> {
   // estruturalmente sempre 0, mesmo com campanha `queued` real agendada —
   // a verificação final da skill nunca enxergava a própria onda que acabou
   // de agendar.
-  const res = await fetchImpl(`${opts.dashboardUrl}/api/campaigns?limit=${DEFAULT_DASHBOARD_LIMIT}&includeScheduled=1`);
+  const res = await fetchImpl(
+    `${opts.dashboardUrl}/api/campaigns?limit=${DEFAULT_DASHBOARD_LIMIT}&includeScheduled=1`,
+    dashboardRequestInit(opts.dashboardUrl),
+  );
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});
     // #5058 — 429/503 é TRANSITÓRIO (rate limit da Brevo repassado pelo

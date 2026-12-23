@@ -17,6 +17,7 @@
 // Módulo independente (mesma convenção de import isolado do #3559/#6447) —
 // só depende do DOM estático declarado em revisao.html.
 
+import { studioFetch } from "./studio-fetch.js";
 import { formatImageExistence, isTargetRegenerating, anyTargetRegenerating, formatRegenerateButtonLabel } from "./rv-images-format.js";
 
 function getAammddFromPath() {
@@ -58,7 +59,7 @@ async function regenerate(target, btn) {
   btn.disabled = true;
   btn.textContent = "Regenerando…";
   try {
-    const res = await fetch(`/api/editions/${encodeURIComponent(aammdd)}/images/${encodeURIComponent(target)}/regenerate`, {
+    const res = await studioFetch(`/api/editions/${encodeURIComponent(aammdd)}/images/${encodeURIComponent(target)}/regenerate`, {
       method: "POST",
     });
     let body;

@@ -14,7 +14,7 @@
  *      em `NAV_ITEMS` como qualquer outro destino.
  *   2. Contrato HTTP: cada página real servida por `server.ts` inclui o
  *      mount point (`#app-nav`), o script `nav.js`, e o marcador
- *      `window.STUDIO_PAGE` com o valor correto — a montagem real no DOM
+ *      `window.data-studio-page` com o valor correto — a montagem real no DOM
  *      (fetch de `/api/state`, injeção de HTML) roda no browser sem harness
  *      de DOM neste projeto, mesmo precedente de
  *      `test/studio-edicao-page.test.ts`.
@@ -312,7 +312,7 @@ describe("buildNavHtml (#3849)", () => {
 
 // ─── contrato HTTP: cada página real inclui o nav ────────────────────────
 
-describe("GET de cada página real inclui #app-nav + nav.js + STUDIO_PAGE correto (#3849)", () => {
+describe("GET de cada página real inclui #app-nav + nav.js + data-studio-page correto (#3849)", () => {
   let root: string;
   let server: StudioServer;
 
@@ -348,15 +348,15 @@ describe("GET de cada página real inclui #app-nav + nav.js + STUDIO_PAGE corret
   ];
 
   for (const { path, page } of cases) {
-    it(`GET ${path} inclui #app-nav, /nav.js e window.STUDIO_PAGE = "${page}"`, async () => {
+    it(`GET ${path} inclui #app-nav, /nav.js e data-studio-page="${page}"`, async () => {
       const res = await fetch(new URL(path, server.url));
       assert.equal(res.status, 200);
       const body = await res.text();
       assert.ok(body.includes('id="app-nav"'), `${path}: falta o mount point #app-nav`);
       assert.ok(body.includes('src="/nav.js"'), `${path}: falta o script nav.js`);
       assert.ok(
-        body.includes(`window.STUDIO_PAGE = "${page}";`),
-        `${path}: STUDIO_PAGE não bate com "${page}"`,
+        body.includes(`data-studio-page="${page}"`),
+        `${path}: data-studio-page não bate com "${page}"`,
       );
     });
   }
@@ -368,7 +368,7 @@ describe("GET de cada página real inclui #app-nav + nav.js + STUDIO_PAGE corret
     // `buildDashboardData`, não parametrizável por `rootDir`, ver docstring
     // de `dashboard-diaria.ts`), então não se presta ao root temp dedicado
     // que este describe usa pra páginas ESTÁTICAS. O contrato equivalente
-    // (#app-nav/nav.js/STUDIO_PAGE) é coberto em
+    // (#app-nav/nav.js/data-studio-page) é coberto em
     // test/studio-dashboard-panels.test.ts, que já roda sem `rootDir`
     // override pelo mesmo motivo.
     const exemptFromThisSuite = new Set(["painel-diaria"]);

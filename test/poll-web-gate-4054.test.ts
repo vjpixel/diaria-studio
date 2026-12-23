@@ -279,7 +279,7 @@ describe("GET /jogar — gate por rodada (#4054)", () => {
     const expired = (
       await import("../scripts/lib/shared/session-cookie.ts")
     ).signSessionCookie;
-    const expiredCookieValue = await expired("cookie-secret", "leitor@example.com", -10);
+    const expiredCookieValue = await expired("cookie-secret", "poll-web", "leitor@example.com", -10);
     const res = await worker.fetch(
       new Request("https://poll.test/jogar", {
         headers: { Cookie: `${ROUNDS_PLAYED_COOKIE}=5; ${WEB_SESSION_COOKIE}=${encodeURIComponent(expiredCookieValue)}` },
