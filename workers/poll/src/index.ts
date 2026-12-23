@@ -21,6 +21,7 @@
  *   ADMIN_SECRET  → HMAC key para endpoint admin
  */
 
+import { PROVEN_EMAIL_COUNTRY } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548
 import { rankEntries, type LeaderboardEntry } from "./leaderboard";
 import {
   currentYearBrt, // achado no review de PR #4441: nomeia o caso "só quero o ano em BRT", antes duplicado via .slice(0,4)
@@ -1603,7 +1604,7 @@ export async function handleSetName(url: URL, env: Env, brand: Brand = "diaria")
       const utm = { ...VOTE_CLARICE_INLINE_UTM, referringSite, origemPaga: "" };
       // #6291: seleção de backend via a ÚNICA função exportada — ver
       // docstring de `subscribeViaConfiguredBackend` em subscribe.ts.
-      const result = await subscribeViaConfiguredBackend(env, { name: cleanName, email }, fetch, utm);
+      const result = await subscribeViaConfiguredBackend(env, { name: cleanName, email, country: PROVEN_EMAIL_COUNTRY }, fetch, utm);
       if (result.ok) {
         score.optin = true;
         signupOutcome = "subscribed";

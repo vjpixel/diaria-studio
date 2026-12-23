@@ -27,6 +27,7 @@
  */
 
 import { redactLogValues } from "./meta-capi.ts"; // #10405
+import { isDirectSignupCountry } from "./signup-policy.ts"; // #8548
 
 /**
  * Forms de SISTEMA do Kit (`format: null` em `GET /v4/forms`): não aparecem
@@ -125,15 +126,20 @@ export const DOUBLE_OPT_IN_FLAG: {
 /**
  * Estado com que o assinante nasce neste worker.
  *
- * `"active"` (sem DOI) em dois casos, os dois deliberados: worker fora do
- * rollout, ou form de confirmação inutilizável. O segundo é o guard do #7723 —
+ * `"active"` (sem DOI) em três casos, todos deliberados: `country` de um país
+ * que entra direto (#8548, decisão do editor de 23/12/2026; ver
+ * `signup-policy.ts`), worker fora do rollout, ou form de confirmação
+ * inutilizável. O último é o guard do #7723 —
  * criar `inactive` sem caminho de confirmação é pior que não ter DOI.
  */
 export function resolveKitCreateState(
   formId: string | undefined,
   worker: KitDoiWorker,
   log: (msg: string) => void = console.error,
+  country?: string,
 ): KitCreateState {
+  // #8548: país que entra direto não depende de form nenhum.
+  if (isDirectSignupCountry(country)) return "active";
   const veredito = verificarDoiForm(formId);
   if (!veredito.ok) {
     const aviso = mensagemDoiFormInvalido(veredito);

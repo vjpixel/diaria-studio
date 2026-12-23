@@ -74,6 +74,7 @@
  * todo valor importado só é USADO em request-time (dentro de funções),
  * nunca no top-level de nenhum dos dois módulos.
  */
+import { PROVEN_EMAIL_COUNTRY } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548
 import type { Env } from "./index";
 import { htmlEscape, safeParseKv, renderPostButtonPage } from "./lib";
 import { DS_COLORS, DS_FONTS } from "./ds-tokens.generated";
@@ -633,7 +634,7 @@ export async function handleConfirmMerge(
       const utm = { ...resolveSubscribeUtm("jogar-identify"), referringSite: JOGAR_IDENTIFY_MAGIC_LINK_REFERRING_SITE };
       // #6291: seleção de backend via a ÚNICA função exportada — ver
       // docstring de `subscribeViaConfiguredBackend` em subscribe.ts.
-      const result = await subscribeViaConfiguredBackend(bEnv, { name: pending.name, email: pending.email }, fetchImpl, utm);
+      const result = await subscribeViaConfiguredBackend(bEnv, { name: pending.name, email: pending.email, country: PROVEN_EMAIL_COUNTRY }, fetchImpl, utm);
       if (!result.ok) {
         console.error(JSON.stringify({ event: "identify_optin_not_subscribed", stage: "confirm_merge", reason: result.reason ?? null }));
       }

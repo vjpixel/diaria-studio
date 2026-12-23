@@ -47,6 +47,7 @@
  * teria reaberto exatamente o que o #3996 fechou, só que através de uma UI
  * normal em vez de uma chamada de API forjada.
  */
+import { signupCountry } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548
 import type { Env } from "./index";
 import { brandedNamespace, corsHeaders, json } from "./index";
 import {
@@ -519,7 +520,7 @@ export async function handleJogarGateSubscribe(
   const utm = resolveSubscribeUtm(sourceRaw || "jogar-gate");
   // #6291: seleção de backend via a ÚNICA função exportada — ver docstring
   // de `subscribeViaConfiguredBackend` em subscribe.ts.
-  const result = await subscribeViaConfiguredBackend(env, { name, email }, fetchImpl, utm);
+  const result = await subscribeViaConfiguredBackend(env, { name, email, country: signupCountry(request) }, fetchImpl, utm);
   if (!result.ok) {
     if (result.reason === "not_configured") return json({ ok: false, error: "subscribe_unavailable" }, 503, env);
     return json({ ok: false, error: "subscribe_failed" }, 502, env);

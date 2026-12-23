@@ -108,7 +108,7 @@ describe("subscribeToKit (#6048)", () => {
   it("200 (upsert de e-mail já existente) também é sucesso — Kit é idempotente por e-mail (achado ao vivo #6048)", async () => {
     const fetchMock = makeFetchMock(200);
     const r = await subscribeViaConfiguredBackend(kitEnv(), { name: "", email: "a@b.com" }, fetchMock);
-    assert.deepEqual(r, { ok: true, status: 200 });
+    assert.deepEqual(r, { ok: true, status: 200, needsConfirmation: false });
   });
 
   it("sem nenhum KIT_*_FIELD configurado: body não tem fields (degrada com graça)", async () => {

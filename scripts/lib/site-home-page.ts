@@ -1319,7 +1319,7 @@ export function signupFormScript(): string {
               // cadastro, com o e-mail já validado acima.
               ${pushSignupConversionEventJs("email", "r.body.event_id")}
               form.reset();
-              setStatus("Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
+              setStatus(r.body.confirm === false ? "Pronto! Sua assinatura já está valendo." : "Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
               // #6979 achado 4: mesmo tratamento de sucesso de /assinar —
               // desabilita E esconde os campos, não só o botão.
               var fields = form.querySelectorAll("input, button");
