@@ -1846,7 +1846,8 @@ function handleRobotsTxt(): Response {
 import { checkKvRateLimit } from "../../../scripts/lib/shared/rate-limit.ts"; // #16388
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 import { hardenIdentityResponse } from "../../../scripts/lib/shared/identity-request.ts";
-export default withPageUsage("poll", {
+import { withSecurityHeaders, withVaryCookie } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+export default withSecurityHeaders(withPageUsage("poll", {
   // #3983: 3º parâmetro `ctx` (ExecutionContext), OPCIONAL — o Workers
   // runtime sempre injeta um real em produção; testes (Node, sem runtime CF)
   // já chamam `worker.fetch(request, env)` sem ele (dezenas de call sites
@@ -1927,12 +1928,15 @@ export default withPageUsage("poll", {
     // `applyFrameDenyHeaders` acima.
     // #16371: URL com e-mail ou assinatura → sem GTM e sem Referer.
     const safe = await hardenIdentityResponse(request, response);
-    return path === "/embed" ? safe : applyFrameDenyHeaders(safe);
+    if (path === "/embed") return safe;
+    const framed = applyFrameDenyHeaders(safe);
+    // #16389: `/jogar` troca a página pelo gate conforme o cookie.
+    return path === "/jogar" ? withVaryCookie(framed) : framed;
   },
   // #1077 → #1345: cron de reset mensal removido. Leaderboard agora é
   // indexado por publication date (score-by-month:{YYYY-MM}:{email}); reset
   // não é mais necessário — meses são naturalmente isolados.
-});
+}), { identityParams: ["token"] });
 
 /** #16388: pedidos por IP por minuto em `/vote` e `/set-name` (um balde cada).
  * Folgado de propósito: o voto da newsletter chega de redes corporativas e de

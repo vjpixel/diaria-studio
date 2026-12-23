@@ -54,6 +54,7 @@ describe("#12951: hooks do studio reconhecem checkout de outro repo", () => {
     // #16383: o guard de PII importa a allowlist de scripts/lib.
     for (const dir of [studio, studioClone]) {
       cpSync(join(ROOT, "scripts", "lib", "email-allowlist.mjs"), join(dir, "scripts", "lib", "email-allowlist.mjs"));
+      cpSync(join(ROOT, "scripts", "lib", "pii-diff-check.mjs"), join(dir, "scripts", "lib", "pii-diff-check.mjs"));
     }
     studioWt = join(tmp, "studio-wt");
     git(studio, "worktree", "add", "-q", "-b", "wt", studioWt);

@@ -46,7 +46,7 @@ function kindsFor(env: PreferenciasEnv): ApoioEmailKind[] {
 function html(body: string, status = 200): Response {
   return new Response(body, {
     status,
-    headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "no-store" },
+    headers: { "Content-Type": "text/html;charset=utf-8", "Cache-Control": "private, no-store" },
   });
 }
 

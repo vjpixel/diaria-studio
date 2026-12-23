@@ -1581,7 +1581,8 @@ export async function handleRequest(
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 import { logRequestWithoutIdentity } from "../../../scripts/lib/shared/identity-request.ts";
 import { redactPii } from "../../../scripts/lib/shared/redact-pii.ts";
-export default withPageUsage("reativar", {
+import { withSecurityHeaders } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+export default withSecurityHeaders(withPageUsage("reativar", {
   // #5504 hotfix: `ctx` (ExecutionContext) OPCIONAL — 3º parâmetro padrão do
   // runtime Workers, threadeado até `handleConfirm` pra habilitar
   // `ctx.waitUntil()` no disparo CAPI sem atrasar a resposta ao usuário.
@@ -1590,4 +1591,4 @@ export default withPageUsage("reativar", {
     logRequestWithoutIdentity("reativar_request", request);
     return handleRequest(request, env, fetch, ctx);
   },
-});
+}), { identityParams: ["t"] });

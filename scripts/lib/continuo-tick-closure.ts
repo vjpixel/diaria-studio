@@ -33,8 +33,9 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { runPrePush } from "../hooks/pre-push-scan.mjs";
 import type { GitSpawnFn as SpawnFn, SpawnResult } from "./spawn-types.ts";
-import { createFileLock, defaultSpawn as gitDefaultSpawn, type SyncLock } from "./git-sync.ts";
+import { REPO_ROOT, createFileLock, defaultSpawn as gitDefaultSpawn, type SyncLock } from "./git-sync.ts";
 
 export type { SpawnFn, SpawnResult, SyncLock };
 
@@ -93,6 +94,69 @@ export function splitReviewScratch(porcelain: string): PorcelainSplit {
   return { scratch, work };
 }
 
+/** Pastas de código do repo (#16425). Arquivo novo fora delas nunca entra no
+ * commit de resgate, que é publicado: fica no disco, intacto. */
+export const RESCUE_CODE_DIRS: readonly string[] = [
+  ".claude/",
+  ".github/",
+  "context/",
+  "docs/",
+  "hermes/",
+  "infra/",
+  "scripts/",
+  "test/",
+  "test-fixtures/",
+  "workers/",
+];
+
+/** Desfaz a citação em C do porcelain (`"a b.txt"`, `"ma\\303\\247a"`). */
+export function unquotePorcelainPath(path: string): string {
+  if (!path.startsWith('"') || !path.endsWith('"')) return path;
+  const escapes: Record<string, string> = { n: "\n", t: "\t", r: "\r" };
+  const bytes: number[] = [];
+  const body = path.slice(1, -1);
+  for (const m of body.matchAll(/\\([0-7]{3})|\\(.)|([^\\]+)/g)) {
+    if (m[1]) bytes.push(parseInt(m[1], 8));
+    else bytes.push(...Buffer.from(m[2] ? (escapes[m[2]] ?? m[2]) : m[3]!, "utf8"));
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
+/** Separa (puro) os arquivos NOVOS (`??`, `A` ou ` A` de `git add -N`, nunca
+ * commitados) fora de `RESCUE_CODE_DIRS` do que pode entrar no commit de
+ * resgate. `indexOnly` são os `AD`: a única cópia está no índice. */
+export function splitOutsideCode(lines: readonly string[]): {
+  outside: string[];
+  rest: string[];
+  indexOnly: string[];
+} {
+  const outside: string[] = [];
+  const indexOnly: string[] = [];
+  const rest: string[] = [];
+  for (const line of lines) {
+    const path = unquotePorcelainPath(line.slice(3));
+    const isNew = line.startsWith("??") || line.startsWith("A") || line.startsWith(" A");
+    if (!isNew || RESCUE_CODE_DIRS.some((dir) => path.startsWith(dir))) rest.push(line);
+    else if (line.startsWith("AD")) indexOnly.push(path);
+    else outside.push(path);
+  }
+  return { outside, rest, indexOnly };
+}
+
+function indexOnlyWarning(indexOnly: string[]): string {
+  return indexOnly.length === 0
+    ? ""
+    : ` ATENÇÃO (#16425): a única cópia de ${indexOnly.join(", ")} está no índice do git (apagado do disco). ` +
+        `Não foi mexida; o próximo \`git commit\` a levaria. Recupere com \`git checkout-index\` e tire do índice.`;
+}
+
+function outsideWarning(outside: string[]): string {
+  return outside.length === 0
+    ? ""
+    : ` ATENÇÃO (#16425): ${outside.length} arquivo(s) novo(s) fora das pastas de código ficaram fora do ` +
+        `commit, só no disco: ${outside.join(", ")}.`;
+}
+
 export interface RescueBranchPlan {
   branchName: string;
   commitMessage: string;
@@ -136,7 +200,7 @@ export function planRescueBranch(nowIso: string, discriminator: string = randomD
 }
 
 export type RescueOutcome =
-  | { outcome: "clean"; message: string }
+  | { outcome: "clean"; message: string; leftOut?: string[] }
   | { outcome: "rescued"; branch: string; message: string; checkoutBackFailed: boolean }
   | { outcome: "rescue_failed"; message: string }
   | { outcome: "conflict_markers_found"; message: string; files: string[] };
@@ -346,6 +410,36 @@ export function rescueOrphanedWork(
       };
     }
 
+    const { outside, rest, indexOnly } = splitOutsideCode(split.work);
+    // commitar o índice publicaria o arquivo, e tirá-lo do índice o apagaria
+    if (indexOnly.length > 0 && rest.length > 0) {
+      return {
+        outcome: "rescue_failed",
+        message: `resgate não feito, checkout intocado.${indexOnlyWarning(indexOnly)}`,
+      };
+    }
+    if (rest.length === 0) {
+      // arquivo novo já no índice sairia no próximo `git commit` do checkout
+      // (`outside` vazio faria o reset sem caminho esvaziar o índice inteiro)
+      if (outside.length > 0 && split.work.some((line) => /^(A[^D]| A)/.test(line))) {
+        const res = spawn("git", ["--literal-pathspecs", "reset", "-q", "--", ...outside]);
+        if (res.status !== 0) {
+          return {
+            outcome: "rescue_failed",
+            message:
+              `git reset falhou (${res.stderr.trim()}) ao tirar do índice arquivo(s) fora das pastas de código ` +
+              `(${outside.join(", ")}) — investigar antes de qualquer git commit (#16425).`,
+          };
+        }
+      }
+      return {
+        outcome: "clean",
+        leftOut: [...outside, ...indexOnly],
+        message:
+          `nada a resgatar no checkout compartilhado.${outsideWarning(outside)}${indexOnlyWarning(indexOnly)}`,
+      };
+    }
+
     const plan = planRescueBranch(nowIso);
 
     const branchRes = spawn("git", ["checkout", "-b", plan.branchName]);
@@ -368,13 +462,15 @@ export function rescueOrphanedWork(
       };
     }
 
-    if (split.scratch.length > 0) {
-      const unstageRes = spawn("git", ["reset", "-q", "--", ...split.scratch]);
+    const excluded = [...split.scratch, ...outside];
+    if (excluded.length > 0) {
+      // literal: nome de arquivo pode parecer pathspec (`:(x)a.txt`)
+      const unstageRes = spawn("git", ["--literal-pathspecs", "reset", "-q", "--", ...excluded]);
       if (unstageRes.status !== 0) {
         return {
           outcome: "rescue_failed",
           message:
-            `git reset dos rascunhos de review (${split.scratch.join(", ")}) falhou ` +
+            `git reset dos arquivos que não entram no resgate (${excluded.join(", ")}) falhou ` +
             `(${unstageRes.stderr.trim()}) na branch ${plan.branchName} — trabalho staged mas NÃO commitado, ` +
             `investigar manualmente antes de trocar de branch (#11544).`,
         };
@@ -398,13 +494,13 @@ export function rescueOrphanedWork(
       outcome: "rescued",
       branch: plan.branchName,
       checkoutBackFailed,
-      message: checkoutBackFailed
+      message: (checkoutBackFailed
         ? `Trabalho órfão recuperado e commitado em ${plan.branchName}, MAS 'git checkout master' pós-rescue ` +
           `falhou (${backRes.stderr.trim()}) — o checkout compartilhado ainda está na branch de rescue; trocar ` +
           `manualmente antes de qualquer outra sessão continuar. Push + 'gh pr create' seguem necessários.`
         : `Trabalho órfão recuperado e commitado em ${plan.branchName}. Checkout compartilhado limpo (voltou pra ` +
           `master). Push + 'gh pr create' seguem necessários (ou rode o CLI com --push) para o trabalho virar PR ` +
-          `triável em vez de só uma branch local.`,
+          `triável em vez de só uma branch local.`) + outsideWarning(outside),
     };
   } finally {
     lock.release();
@@ -416,10 +512,34 @@ export interface PushOutcome {
   message: string;
 }
 
+export type RescuePushCheck = (branch: string) => { ok: boolean; report: string };
+
+/** #16425: a mesma checagem do pre-push (segredo, e-mail, artefato) sobre os
+ * commits da branch, rodada aqui para valer também sem o hook instalado. */
+export function checkRescueBranch(branch: string, cwd: string = REPO_ROOT): { ok: boolean; report: string } {
+  const lines: string[] = [];
+  const stdin = `refs/heads/${branch} ${branch} refs/heads/${branch} ${"0".repeat(40)}\n`;
+  const exit = runPrePush(stdin, { remote: "origin", url: "", cwd, log: (line) => lines.push(line) });
+  return { ok: exit === 0, report: lines.join("\n") };
+}
+
 /** Best-effort: publica a branch de rescue (`git push -u origin {branch}`).
  * Falha aqui NUNCA descarta o commit local já feito por `rescueOrphanedWork`
  * — o trabalho continua seguro na branch, só não está no remoto ainda. */
-export function pushRescueBranch(spawn: SpawnFn, branch: string): PushOutcome {
+export function pushRescueBranch(
+  spawn: SpawnFn,
+  branch: string,
+  check: RescuePushCheck = checkRescueBranch,
+): PushOutcome {
+  const verdict = check(branch);
+  if (!verdict.ok) {
+    return {
+      ok: false,
+      message:
+        `push NÃO feito (#16425): branch ${branch} só existe local, com o trabalho preservado. ` +
+        `Revisar antes de publicar.\n${verdict.report}`,
+    };
+  }
   const pushRes = spawn("git", ["push", "-u", "origin", branch]);
   if (pushRes.status !== 0) {
     return { ok: false, message: `git push falhou (${pushRes.stderr.trim()}) — branch ${branch} só existe local.` };
@@ -544,7 +664,10 @@ export function rescueOrphanedMasterCommits(
     if (statusRes.status !== 0) {
       return { outcome: "rescue_failed", message: `git status --porcelain falhou: ${statusRes.stderr.trim()}` };
     }
-    if (hasUncommittedWork(statusRes.stdout)) {
+    // #16425: arquivo novo deixado de fora pelo resgate não conta como sujeira.
+    const split = splitReviewScratch(statusRes.stdout);
+    const { outside, rest, indexOnly } = splitOutsideCode(split.work);
+    if (rest.length > 0) {
       return {
         outcome: "rescue_failed",
         message:
@@ -576,9 +699,23 @@ export function rescueOrphanedMasterCommits(
       return { outcome: "clean", message: "master local já está em paridade com origin/master — nada a recuperar." };
     }
 
-    const plan = planMasterCommitRescueBranch(nowIso);
-    const branchCreateRes = spawn("git", ["branch", plan.branchName]);
-    if (branchCreateRes.status !== 0) {
+    // o reset descartaria a entrada que só existe no índice
+    if (indexOnly.length > 0) {
+      return { outcome: "rescue_failed", message: `master não resetado.${indexOnlyWarning(indexOnly)}` };
+    }
+
+    // Reset recusado num tick anterior já deixou uma branch neste HEAD: reaproveita.
+    const existingRes = spawn("git", [
+      "for-each-ref",
+      "--points-at",
+      "HEAD",
+      "--format=%(refname:short)",
+      "refs/heads/continuo/rescue-master-*",
+    ]);
+    const existing = existingRes.status === 0 ? existingRes.stdout.trim().split("\n")[0] : "";
+    const plan = existing ? { branchName: existing } : planMasterCommitRescueBranch(nowIso);
+    const branchCreateRes = existing ? null : spawn("git", ["branch", plan.branchName]);
+    if (branchCreateRes && branchCreateRes.status !== 0) {
       return {
         outcome: "rescue_failed",
         message:
@@ -587,7 +724,9 @@ export function rescueOrphanedMasterCommits(
       };
     }
 
-    const resetRes = spawn("git", ["reset", "--hard", "origin/master"]);
+    // `--keep` recusa sobrescrever arquivo local; `--hard` o apagaria.
+    const resetMode = split.scratch.length + outside.length > 0 ? "--keep" : "--hard";
+    const resetRes = spawn("git", ["reset", resetMode, "origin/master"]);
     const resetFailed = resetRes.status !== 0;
 
     return {
@@ -596,7 +735,7 @@ export function rescueOrphanedMasterCommits(
       commitShas,
       resetFailed,
       message: resetFailed
-        ? `Commit(s) preservado(s) em ${plan.branchName} (${commitShas.length} commit(s)), MAS 'git reset --hard ` +
+        ? `Commit(s) preservado(s) em ${plan.branchName} (${commitShas.length} commit(s)), MAS 'git reset ${resetMode} ` +
           `origin/master' falhou (${resetRes.stderr.trim()}) — master local AINDA carrega os commits duplicados. ` +
           `Resolver manualmente antes de qualquer outra sessão continuar.`
         : `Commit(s) órfão(s) em master (${commitShas.length}) recuperado(s) em ${plan.branchName}; master local ` +

@@ -701,13 +701,14 @@ export async function handleGet(request: Request, env: Env, fetchImpl: typeof fe
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 import { hardenIdentityResponse, logRequestWithoutIdentity } from "../../../scripts/lib/shared/identity-request.ts";
-export default withPageUsage("retrospectiva", {
+import { withSecurityHeaders } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+export default withSecurityHeaders(withPageUsage("retrospectiva", {
   async fetch(request: Request, env: Env): Promise<Response> {
     // #16371: no lugar do log de invocação, desligado no wrangler.toml.
     logRequestWithoutIdentity("retrospectiva_request", request);
     return hardenIdentityResponse(request, await routeRequest(request, env), [APOIO_GATE_TOKEN_QUERY_PARAM]);
   },
-});
+}), { identityParams: ["t"] });
 
 async function routeRequest(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);

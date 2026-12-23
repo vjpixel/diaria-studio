@@ -14,9 +14,10 @@ import { resolve } from "node:path";
 import { isMainModule } from "./lib/cli-args.ts";
 import { isAllowedEmail } from "./lib/email-allowlist.mjs";
 // @ts-expect-error hook .mjs sem declaração de tipos
-import { STRUCTURAL_EMAIL_EXEMPTIONS, extractStructurallyExemptEmails } from "../.claude/hooks/block-pr-create-pii-runtime-artifacts.mjs";
+import { EMAIL_RE, STRUCTURAL_EMAIL_EXEMPTIONS, extractStructurallyExemptEmails } from "../.claude/hooks/block-pr-create-pii-runtime-artifacts.mjs";
 
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+// mesma regex do hook e do pre-push, para os três concordarem
+const EMAIL = new RegExp(EMAIL_RE as RegExp, "g");
 
 export type Finding = { file: string; line: number; email: string };
 
