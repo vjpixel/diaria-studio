@@ -8,7 +8,7 @@
  *      sem fonte de verdade, risco real de colisão entre edições/ciclos.
  *   2. O rascunho automático de resposta a assinante (Gmail draft) nunca
  *      inclui o número quando o assinante acerta o erro intencional — o
- *      editor precisa adicionar isso manualmente (caso real: Joshu acertou o
+ *      editor precisa adicionar isso manualmente (caso real: Caco acertou o
  *      erro da 260629 — papéis de Sol/Luna invertidos no "Por que isso
  *      importa" — e o rascunho saiu sem número).
  *

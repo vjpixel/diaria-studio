@@ -1,0 +1,81 @@
+/** Regressão #16383: endereço fora da allowlist reprova em QUALQUER pasta. */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { findDisallowedEmails, maskEmail, runCheck, scanFiles, scanTree } from "../scripts/check-no-real-emails.ts";
+import { isAllowedEmail } from "../scripts/lib/email-allowlist.mjs";
+
+// montados em runtime para não reprovar o próprio check
+const at = String.fromCharCode(64);
+const REAL = ["pessoa.sintetica", "provedor-qualquer.com.br"].join(at);
+const GMAIL = ["pessoa.sintetica.16383", "gmail.com"].join(at);
+const OK = ["leitor", "example.com"].join(at);
+
+describe("check-no-real-emails (#16383)", () => {
+  it("allowlist: fictício passa, desconhecido não", () => {
+    assert.equal(isAllowedEmail(OK), true);
+    assert.equal(isAllowedEmail(["leitor", "exemplo.com"].join(at)), true);
+    // #16383: "exemplo..." só vale nos domínios listados, não como prefixo
+    assert.equal(isAllowedEmail(["pessoa", "exemplo-empresa-qualquer.com.br"].join(at)), false);
+    assert.equal(isAllowedEmail(REAL), false);
+    assert.equal(isAllowedEmail(GMAIL), false); // provedor de consumo: só endereço exato
+  });
+
+  it("reprova em test/, fixtures, scripts/, docs/ e na raiz", () => {
+    for (const file of ["test/a.test.ts", "test/fixtures/x.json", "scripts/a.ts", "docs/a.md", "x.json"]) {
+      assert.deepEqual(findDisallowedEmails(file, `ok ${OK}\nruim ${REAL}`), [{ file, line: 2, email: REAL }]);
+    }
+  });
+
+  it("a mensagem não repete o endereço inteiro", () => {
+    assert.ok(!maskEmail(REAL).includes("sintetica"));
+  });
+
+  it("scanTree lê os arquivos do disco", () => {
+    const dir = mkdtempSync(join(tmpdir(), "emails-16383-"));
+    try {
+      mkdirSync(join(dir, "test"));
+      writeFileSync(join(dir, "test", "a.ts"), `const x = "${GMAIL}";\n`);
+      assert.equal(scanTree(dir, ["test/a.ts", "apagado.ts"]).length, 1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a árvore do próprio repo passa", () => {
+    assert.deepEqual(scanTree(join(import.meta.dirname, "..")).map((f) => `${f.file}:${f.line}`), []);
+  });
+});
+
+
+describe("check-no-real-emails (#16432)", () => {
+  it("lê arquivo com NUL e UTF-16, pula só binário conhecido", () => {
+    const dir = mkdtempSync(join(tmpdir(), "emails-16432-"));
+    try {
+      writeFileSync(join(dir, "nul.ts"), `\u0000\nconst x = "${REAL}";\n`);
+      writeFileSync(join(dir, "le.csv"), Buffer.from(`\ufeff${REAL}\n`, "utf16le"));
+      writeFileSync(join(dir, "be.csv"), Buffer.from(`\ufeff${REAL}\n`, "utf16le").swap16());
+      writeFileSync(join(dir, "sem-bom.csv"), Buffer.from(`${REAL}\n`, "utf16le"));
+      writeFileSync(join(dir, "a.png"), REAL);
+      const scan = scanFiles(dir, ["nul.ts", "le.csv", "be.csv", "sem-bom.csv", "a.png"]);
+      assert.deepEqual(scan.findings.map((f) => f.file), ["nul.ts", "le.csv", "be.csv", "sem-bom.csv"]);
+      assert.equal(scan.read, 4);
+      assert.ok(scan.nulFiles.includes("nul.ts"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("imprime quantos leu e falha com zero", () => {
+    const msgs: string[] = [];
+    assert.equal(runCheck(tmpdir(), [], (m) => msgs.push(m)), 1);
+    assert.match(msgs.join("\n"), /0 arquivo\(s\) lido/);
+  });
+  it("domínio registrável libera só o endereço exato", () => {
+    for (const domain of ["email.com", "webmail.com", "clinica.med.br", "x.com"]) {
+      assert.equal(isAllowedEmail(["pessoa.sintetica.16432", domain].join(at)), false, domain);
+    }
+    assert.equal(isAllowedEmail(["medico", "clinica.med.br"].join(at)), true);
+  });
+});

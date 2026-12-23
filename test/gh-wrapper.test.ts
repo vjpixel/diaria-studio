@@ -177,13 +177,14 @@ describe("collectTextsToCheck / evaluateGhInvocation (#8884)", () => {
     assert.equal(evaluateGhInvocation(["pr", "comment", "1", "--body", "LGTM"], {}).blocked, false);
     assert.equal(evaluateGhInvocation(["pr", "view", "1"], {}).blocked, false);
   });
-  it("arquivo ilegível é fail-open (mesma filosofia do hook irmão)", () => {
+  it("#16378: arquivo de corpo ilegível é recusado", () => {
     const r = evaluateGhInvocation(["pr", "comment", "1", "--body-file", "nope.md"], {
       readFileSync: () => {
         throw new Error("ENOENT");
       },
     });
-    assert.equal(r.blocked, false);
+    assert.equal(r.blocked, true);
+    assert.deepEqual(r.unreadable, ["nope.md"]);
   });
 });
 

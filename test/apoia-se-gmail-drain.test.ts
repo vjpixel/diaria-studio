@@ -53,10 +53,10 @@ function makePlainMessage(id: string, internalDate: string, bodyText: string) {
 // ─── parseApoioNotificationEmail ─────────────────────────────────────────
 
 describe("parseApoioNotificationEmail (#3859)", () => {
-  it("exemplo real 1: ALMIR — R$25 sem decimal", () => {
-    const body = "ALMIR <alalmas@gmail.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !";
+  it("exemplo real 1: NINO — R$25 sem decimal", () => {
+    const body = "NINO <ninoteste@example.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !";
     const parsed = parseApoioNotificationEmail(body);
-    assert.deepEqual(parsed, { name: "ALMIR", email: "alalmas@gmail.com", value: 25 });
+    assert.deepEqual(parsed, { name: "NINO", email: "ninoteste@example.com", value: 25 });
   });
 
   it("exemplo real 2: Monica — R$5", () => {
@@ -65,10 +65,10 @@ describe("parseApoioNotificationEmail (#3859)", () => {
     assert.deepEqual(parsed, { name: "Monica", email: "sintetica@gmail.com", value: 5 });
   });
 
-  it("exemplo real 3: LUIS — email .usp.br", () => {
-    const body = "LUIS <lfangerami@usp.br> acabou de apoiar sua campanha diar.ia.br com o valor de *R$5* !";
+  it("exemplo real 3: LEO — email .usp.br", () => {
+    const body = "LEO <ltestador@universidade.example> acabou de apoiar sua campanha diar.ia.br com o valor de *R$5* !";
     const parsed = parseApoioNotificationEmail(body);
-    assert.deepEqual(parsed, { name: "LUIS", email: "lfangerami@usp.br", value: 5 });
+    assert.deepEqual(parsed, { name: "LEO", email: "ltestador@universidade.example", value: 5 });
   });
 
   it("nome com acento é preservado", () => {
@@ -93,28 +93,28 @@ describe("parseApoioNotificationEmail (#3859)", () => {
     const body = [
       "Olá!",
       "",
-      "ALMIR <alalmas@gmail.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !",
+      "NINO <ninoteste@example.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !",
       "",
       "Equipe apoia.se",
     ].join("\n");
     const parsed = parseApoioNotificationEmail(body);
-    assert.deepEqual(parsed, { name: "ALMIR", email: "alalmas@gmail.com", value: 25 });
+    assert.deepEqual(parsed, { name: "NINO", email: "ninoteste@example.com", value: 25 });
   });
 
   it("sem os asteriscos de markdown também casa (template pode variar)", () => {
-    const body = "ALMIR <alalmas@gmail.com> acabou de apoiar sua campanha diar.ia.br com o valor de R$25 !";
+    const body = "NINO <ninoteste@example.com> acabou de apoiar sua campanha diar.ia.br com o valor de R$25 !";
     const parsed = parseApoioNotificationEmail(body);
-    assert.deepEqual(parsed, { name: "ALMIR", email: "alalmas@gmail.com", value: 25 });
+    assert.deepEqual(parsed, { name: "NINO", email: "ninoteste@example.com", value: 25 });
   });
 
   it("#4171 — as 3 variantes de posição do asterisco parseiam pro MESMO resultado (fecha a classe, não só a instância da promessa)", () => {
     const semAsterisco =
-      "ALMIR <alalmas@gmail.com> acabou de apoiar sua campanha diar.ia.br com o valor de R$25 !";
+      "NINO <ninoteste@example.com> acabou de apoiar sua campanha diar.ia.br com o valor de R$25 !";
     const asteriscoAntes =
-      "ALMIR <alalmas@gmail.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !";
+      "NINO <ninoteste@example.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !";
     const asteriscoDepois =
-      "ALMIR <alalmas@gmail.com> acabou de apoiar sua campanha diar.ia.br com o valor de R$ *25* !";
-    const esperado = { name: "ALMIR", email: "alalmas@gmail.com", value: 25 };
+      "NINO <ninoteste@example.com> acabou de apoiar sua campanha diar.ia.br com o valor de R$ *25* !";
+    const esperado = { name: "NINO", email: "ninoteste@example.com", value: 25 };
     assert.deepEqual(parseApoioNotificationEmail(semAsterisco), esperado);
     assert.deepEqual(parseApoioNotificationEmail(asteriscoAntes), esperado);
     assert.deepEqual(parseApoioNotificationEmail(asteriscoDepois), esperado);
@@ -135,7 +135,7 @@ describe("parseApoioNotificationEmail (#3859)", () => {
   });
 
   it("corpo de PROMESSA (não confirmado) retorna null — parser certo é parsePromessaEmail", () => {
-    const body = "Ivan <ivan.andrade81@gmail.com> recém prometeu um apoio de R$10";
+    const body = "Rui <rui.teste81@example.com> recém prometeu um apoio de R$10";
     assert.equal(parseApoioNotificationEmail(body), null);
   });
 });
@@ -143,44 +143,44 @@ describe("parseApoioNotificationEmail (#3859)", () => {
 // ─── parsePromessaEmail (#3912) ──────────────────────────────────────────
 
 describe("parsePromessaEmail (#3912)", () => {
-  it("#4171 — corpo REAL da apoia.se (260727, Raul): asterisco DEPOIS do R$ (R$ *10*), não antes — TRAVA O BUG", () => {
+  it("#4171 — corpo REAL da apoia.se (260727, Nei): asterisco DEPOIS do R$ (R$ *10*), não antes — TRAVA O BUG", () => {
     // Corpo text/plain real capturado da mensagem Gmail 19fa424ce8e48ec7,
     // 2026-07-27T15:15:02Z. Este é o formato que a apoia.se realmente manda —
     // a versão anterior de PROMESSA_LINE_RE só tolerava asterisco ANTES do
-    // `R$` e retornava null pra este corpo (por isso a promessa do Raul foi
+    // `R$` e retornava null pra este corpo (por isso a promessa do Nei foi
     // perdida em produção). Se este teste falhar, o fix de #4171 regrediu.
     const body =
-      "Raul <raul.jperez@gmail.com> recém prometeu um apoio de R$ *10* para sua campanha diar.ia.br.";
+      "Nei <nei.jteste@example.com> recém prometeu um apoio de R$ *10* para sua campanha diar.ia.br.";
     const parsed = parsePromessaEmail(body);
-    assert.deepEqual(parsed, { name: "Raul", email: "raul.jperez@gmail.com", value: 10 });
+    assert.deepEqual(parsed, { name: "Nei", email: "nei.jteste@example.com", value: 10 });
   });
 
   it("#4171 — as 3 variantes de posição do asterisco parseiam pro MESMO resultado", () => {
-    const semAsterisco = "Raul <raul.jperez@gmail.com> recém prometeu um apoio de R$10";
-    const asteriscoAntes = "Raul <raul.jperez@gmail.com> recém prometeu um apoio de *R$10*";
-    const asteriscoDepois = "Raul <raul.jperez@gmail.com> recém prometeu um apoio de R$ *10*";
-    const esperado = { name: "Raul", email: "raul.jperez@gmail.com", value: 10 };
+    const semAsterisco = "Nei <nei.jteste@example.com> recém prometeu um apoio de R$10";
+    const asteriscoAntes = "Nei <nei.jteste@example.com> recém prometeu um apoio de *R$10*";
+    const asteriscoDepois = "Nei <nei.jteste@example.com> recém prometeu um apoio de R$ *10*";
+    const esperado = { name: "Nei", email: "nei.jteste@example.com", value: 10 };
     assert.deepEqual(parsePromessaEmail(semAsterisco), esperado);
     assert.deepEqual(parsePromessaEmail(asteriscoAntes), esperado);
     assert.deepEqual(parsePromessaEmail(asteriscoDepois), esperado);
   });
 
-  it("caso comprovado 260722: Ivan — promessa de R$10", () => {
-    const body = "Ivan <ivan.andrade81@gmail.com> recém prometeu um apoio de R$10";
+  it("caso comprovado 260722: Rui — promessa de R$10", () => {
+    const body = "Rui <rui.teste81@example.com> recém prometeu um apoio de R$10";
     const parsed = parsePromessaEmail(body);
-    assert.deepEqual(parsed, { name: "Ivan", email: "ivan.andrade81@gmail.com", value: 10 });
+    assert.deepEqual(parsed, { name: "Rui", email: "rui.teste81@example.com", value: 10 });
   });
 
   it("com asteriscos de markdown e pontuação final também casa", () => {
-    const body = "Ivan <ivan.andrade81@gmail.com> recém prometeu um apoio de *R$10* !";
+    const body = "Rui <rui.teste81@example.com> recém prometeu um apoio de *R$10* !";
     const parsed = parsePromessaEmail(body);
-    assert.deepEqual(parsed, { name: "Ivan", email: "ivan.andrade81@gmail.com", value: 10 });
+    assert.deepEqual(parsed, { name: "Rui", email: "rui.teste81@example.com", value: 10 });
   });
 
   it("'recem' sem acento também casa (variação de encoding/template)", () => {
-    const body = "Ivan <ivan.andrade81@gmail.com> recem prometeu um apoio de R$10";
+    const body = "Rui <rui.teste81@example.com> recem prometeu um apoio de R$10";
     const parsed = parsePromessaEmail(body);
-    assert.equal(parsed?.name, "Ivan");
+    assert.equal(parsed?.name, "Rui");
   });
 
   it("valor com vírgula decimal é normalizado pra ponto", () => {
@@ -197,16 +197,16 @@ describe("parsePromessaEmail (#3912)", () => {
     const body = [
       "Você tem uma nova promessa de apoiador! :D",
       "",
-      "Ivan <ivan.andrade81@gmail.com> recém prometeu um apoio de R$10",
+      "Rui <rui.teste81@example.com> recém prometeu um apoio de R$10",
       "",
       "Equipe apoia.se",
     ].join("\n");
     const parsed = parsePromessaEmail(body);
-    assert.deepEqual(parsed, { name: "Ivan", email: "ivan.andrade81@gmail.com", value: 10 });
+    assert.deepEqual(parsed, { name: "Rui", email: "rui.teste81@example.com", value: 10 });
   });
 
   it("corpo de APOIO CONFIRMADO (não promessa) retorna null — parser certo é parseApoioNotificationEmail", () => {
-    const body = "ALMIR <alalmas@gmail.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !";
+    const body = "NINO <ninoteste@example.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !";
     assert.equal(parsePromessaEmail(body), null);
   });
 
@@ -351,7 +351,7 @@ describe("drainApoiaSeNotifications (#3859)", () => {
               makePlainMessage(
                 "m1",
                 "1752652800000",
-                "ALMIR <alalmas@gmail.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !",
+                "NINO <ninoteste@example.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !",
               ),
             ],
           }),
@@ -363,7 +363,7 @@ describe("drainApoiaSeNotifications (#3859)", () => {
 
       assert.equal(result.skipped, false);
       assert.equal(result.notifications.length, 1);
-      assert.deepEqual(result.notifications[0], { name: "ALMIR", email: "alalmas@gmail.com", value: 25 });
+      assert.deepEqual(result.notifications[0], { name: "NINO", email: "ninoteste@example.com", value: 25 });
       assert.ok(calledUrls[0].includes("threads?"));
       const searchUrl = new URL(calledUrls[0]);
       assert.equal(searchUrl.searchParams.get("q"), APOIA_SE_GMAIL_QUERY);
@@ -571,7 +571,7 @@ describe("drainApoiaSeNotifications (#3859)", () => {
               makePlainMessage(
                 "m1",
                 "1752652800000",
-                "Ivan <ivan.andrade81@gmail.com> recém prometeu um apoio de R$10",
+                "Rui <rui.teste81@example.com> recém prometeu um apoio de R$10",
               ),
             ],
           }),
@@ -583,8 +583,8 @@ describe("drainApoiaSeNotifications (#3859)", () => {
 
       assert.deepEqual(result.notifications, []);
       assert.equal(result.promessas?.length, 1);
-      assert.equal(result.promessas?.[0].name, "Ivan");
-      assert.equal(result.promessas?.[0].email, "ivan.andrade81@gmail.com");
+      assert.equal(result.promessas?.[0].name, "Rui");
+      assert.equal(result.promessas?.[0].email, "rui.teste81@example.com");
       assert.equal(result.promessas?.[0].value, 10);
       // Timestamp da mensagem (envelope Gmail) é anexado pra formatar a nota
       // do contato pendente em apoios-data.ts.
@@ -609,12 +609,12 @@ describe("drainApoiaSeNotifications (#3859)", () => {
               makePlainMessage(
                 "m1",
                 "1752652800000",
-                "ALMIR <alalmas@gmail.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !",
+                "NINO <ninoteste@example.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !",
               ),
               makePlainMessage(
                 "m2",
                 "1752739200000",
-                "Ivan <ivan.andrade81@gmail.com> recém prometeu um apoio de R$10",
+                "Rui <rui.teste81@example.com> recém prometeu um apoio de R$10",
               ),
             ],
           }),
@@ -625,9 +625,9 @@ describe("drainApoiaSeNotifications (#3859)", () => {
       const result = await drainApoiaSeNotifications(root, { gmailFetch });
 
       assert.equal(result.notifications.length, 1);
-      assert.equal(result.notifications[0].email, "alalmas@gmail.com");
+      assert.equal(result.notifications[0].email, "ninoteste@example.com");
       assert.equal(result.promessas?.length, 1);
-      assert.equal(result.promessas?.[0].email, "ivan.andrade81@gmail.com");
+      assert.equal(result.promessas?.[0].email, "rui.teste81@example.com");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -697,7 +697,7 @@ describe("drainApoiaSeNotifications (#3859)", () => {
               makePlainMessage(
                 "m1",
                 "1752652800000",
-                "ALMIR <alalmas@gmail.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !",
+                "NINO <ninoteste@example.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !",
               ),
             ],
           }),
@@ -729,12 +729,12 @@ describe("drainApoiaSeNotifications (#3859)", () => {
               makePlainMessage(
                 "m1",
                 "1752652800000",
-                "ALMIR <alalmas@gmail.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !",
+                "NINO <ninoteste@example.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !",
               ),
               makePlainMessage(
                 "m2",
                 "1752739200000",
-                "Raul <raul.jperez@gmail.com> recém prometeu um apoio de R$ *10* para sua campanha diar.ia.br.",
+                "Nei <nei.jteste@example.com> recém prometeu um apoio de R$ *10* para sua campanha diar.ia.br.",
               ),
               makePlainMessage("m3", "1752825600000", "Mensagem que não bate nenhum template conhecido."),
             ],
@@ -746,9 +746,9 @@ describe("drainApoiaSeNotifications (#3859)", () => {
       const result = await drainApoiaSeNotifications(root, { gmailFetch });
 
       assert.equal(result.notifications.length, 1);
-      assert.equal(result.notifications[0].email, "alalmas@gmail.com");
+      assert.equal(result.notifications[0].email, "ninoteste@example.com");
       assert.equal(result.promessas?.length, 1);
-      assert.equal(result.promessas?.[0].email, "raul.jperez@gmail.com");
+      assert.equal(result.promessas?.[0].email, "nei.jteste@example.com");
       assert.equal(result.promessas?.[0].value, 10);
       assert.equal(result.unparsed, 1);
     } finally {
@@ -771,7 +771,7 @@ describe("drainApoiaSeNotifications (#3859)", () => {
               makePlainMessage(
                 "m1",
                 "1752652800000",
-                "ALMIR <alalmas@gmail.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !",
+                "NINO <ninoteste@example.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !",
               ),
             ],
           }),

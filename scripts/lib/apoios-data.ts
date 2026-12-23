@@ -96,7 +96,7 @@
  * separado quando alguém PROMETE um apoio (ainda sem pagar) e, se essa
  * promessa depois converter em pagamento, **não reenvia** um e-mail de "novo
  * apoio" — o drain acima nunca criaria o contato, e o apoiador ficaria
- * invisível no CRM mesmo pagando (caso comprovado: Ivan, 260722). Fix:
+ * invisível no CRM mesmo pagando (caso comprovado: Rui, 260722). Fix:
  * `refreshApoiosData` também importa `drainResult.promessas` (mesma busca
  * Gmail do drain acima, template de corpo diferente — ver
  * `parsePromessaEmail`) via `importPendingApoiadoresFromGmail`, criando um

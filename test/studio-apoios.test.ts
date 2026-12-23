@@ -1520,7 +1520,7 @@ describe("refreshApoiosData (#3859)", () => {
       const fetchImpl = (async () =>
         new Response(JSON.stringify({ isBacker: true, isPaidThisMonth: true, thisMonthPaidValue: 25 }), { status: 200 })) as typeof fetch;
       const gmailDrain = async (): Promise<DrainApoiaSeResult> => ({
-        notifications: [{ name: "ALMIR", email: "alalmas@gmail.com", value: 25 }],
+        notifications: [{ name: "ALMIR", email: "ninoteste@example.com", value: 25 }],
         most_recent_iso: "2026-07-16T10:00:00Z",
         skipped: false,
       });
@@ -1537,7 +1537,7 @@ describe("refreshApoiosData (#3859)", () => {
       assert.equal(result.error, null);
       assert.equal(result.contacts.length, 1);
       assert.equal(result.contacts[0].name, "ALMIR");
-      assert.deepEqual(result.contacts[0].emails, ["alalmas@gmail.com"]);
+      assert.deepEqual(result.contacts[0].emails, ["ninoteste@example.com"]);
       assert.equal(result.contacts[0].notes, "importado automaticamente via e-mail apoia.se");
       assert.equal(result.contacts[0].status.label, "apoiando");
 
@@ -1545,7 +1545,7 @@ describe("refreshApoiosData (#3859)", () => {
       const persisted = JSON.parse(
         readFileSync(join(root, "data", "apoia-se", "contacts.jsonl"), "utf-8").trim(),
       );
-      assert.equal(persisted.emails[0], "alalmas@gmail.com");
+      assert.equal(persisted.emails[0], "ninoteste@example.com");
     } finally {
       rmSync(cacheDir, { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });
@@ -1555,11 +1555,11 @@ describe("refreshApoiosData (#3859)", () => {
   it("import via e-mail: notificação de apoiador JÁ EXISTENTE não duplica contato", async () => {
     const cacheDir = mkdtempSync(join(tmpdir(), "studio-apoios-refresh-gmailimport-dup-"));
     try {
-      const existing = makeContact({ id: "c1", name: "Almir Original", emails: ["alalmas@gmail.com"] });
+      const existing = makeContact({ id: "c1", name: "Almir Original", emails: ["ninoteste@example.com"] });
       const fetchImpl = (async () =>
         new Response(JSON.stringify({ isBacker: true, isPaidThisMonth: true, thisMonthPaidValue: 25 }), { status: 200 })) as typeof fetch;
       const gmailDrain = async (): Promise<DrainApoiaSeResult> => ({
-        notifications: [{ name: "ALMIR", email: "alalmas@gmail.com", value: 25 }],
+        notifications: [{ name: "ALMIR", email: "ninoteste@example.com", value: 25 }],
         most_recent_iso: "2026-07-16T10:00:00Z",
         skipped: false,
       });
@@ -1596,7 +1596,7 @@ describe("refreshApoiosData (#3859)", () => {
       const gmailDrain = async (): Promise<DrainApoiaSeResult> => ({
         notifications: [],
         promessas: [
-          { name: "Ivan", email: "ivan.andrade81@gmail.com", value: 10, receivedAtIso: "2026-07-17T14:00:00.000Z" },
+          { name: "Ivan", email: "rui.teste81@example.com", value: 10, receivedAtIso: "2026-07-17T14:00:00.000Z" },
         ],
         most_recent_iso: "2026-07-17T14:00:00Z",
         skipped: false,
@@ -1614,7 +1614,7 @@ describe("refreshApoiosData (#3859)", () => {
       assert.equal(result.error, null);
       assert.equal(result.contacts.length, 1);
       assert.equal(result.contacts[0].name, "Ivan");
-      assert.deepEqual(result.contacts[0].emails, ["ivan.andrade81@gmail.com"]);
+      assert.deepEqual(result.contacts[0].emails, ["rui.teste81@example.com"]);
       // O contato foi importado como PENDENTE (nota de promessa)...
       assert.match(result.contacts[0].notes, /promessa/i);
       // ...mas o refresh no MESMO ciclo já resolveu via checkBacker: "apoiando".
@@ -1626,7 +1626,7 @@ describe("refreshApoiosData (#3859)", () => {
       const persisted = JSON.parse(
         readFileSync(join(root, "data", "apoia-se", "contacts.jsonl"), "utf-8").trim(),
       );
-      assert.equal(persisted.emails[0], "ivan.andrade81@gmail.com");
+      assert.equal(persisted.emails[0], "rui.teste81@example.com");
     } finally {
       rmSync(cacheDir, { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });
@@ -1924,8 +1924,8 @@ describe("importNewApoiadoresFromGmail (#3859 metade 1)", () => {
     const { contacts, imported } = importNewApoiadoresFromGmail(
       [],
       [
-        { name: "Luis", email: "lfangerami@usp.br", value: 5 },
-        { name: "Luis", email: "lfangerami@usp.br", value: 5 },
+        { name: "Luis", email: "ltestador@universidade.example", value: 5 },
+        { name: "Luis", email: "ltestador@universidade.example", value: 5 },
       ],
     );
     assert.equal(imported, 1);
@@ -1946,7 +1946,7 @@ describe("importNewApoiadoresFromGmail (#3859 metade 1)", () => {
 function makePromessa(overrides: Partial<DrainedPromessa> = {}): DrainedPromessa {
   return {
     name: "Ivan",
-    email: "ivan.andrade81@gmail.com",
+    email: "rui.teste81@example.com",
     value: 10,
     receivedAtIso: "2026-07-17T14:00:00.000Z",
     ...overrides,
@@ -1960,7 +1960,7 @@ describe("importPendingApoiadoresFromGmail (#3912)", () => {
     assert.equal(imported, 1);
     assert.equal(contacts.length, 1);
     assert.equal(contacts[0].name, "Ivan");
-    assert.deepEqual(contacts[0].emails, ["ivan.andrade81@gmail.com"]);
+    assert.deepEqual(contacts[0].emails, ["rui.teste81@example.com"]);
     assert.match(contacts[0].notes, /promessa/i);
     assert.match(contacts[0].notes, /R\$10/);
     assert.match(contacts[0].notes, /17\/07/);
@@ -1983,9 +1983,9 @@ describe("importPendingApoiadoresFromGmail (#3912)", () => {
     // leva, importPendingApoiadoresFromGmail (rodando sobre os contatos JÁ
     // atualizados) precisa pular, não duplicar.
     const afterConfirmedImport = [
-      makeContact({ id: "c1", name: "ALMIR", emails: ["alalmas@gmail.com"], notes: "importado automaticamente via e-mail apoia.se" }),
+      makeContact({ id: "c1", name: "ALMIR", emails: ["ninoteste@example.com"], notes: "importado automaticamente via e-mail apoia.se" }),
     ];
-    const promessa = makePromessa({ name: "Almir", email: "alalmas@gmail.com", value: 25 });
+    const promessa = makePromessa({ name: "Almir", email: "ninoteste@example.com", value: 25 });
     const { contacts, mutated, imported } = importPendingApoiadoresFromGmail(afterConfirmedImport, [promessa]);
     assert.equal(mutated, false);
     assert.equal(imported, 0);

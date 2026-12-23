@@ -22,7 +22,7 @@
  * foto tirada ANTES do desfecho real: `resolution_reason: "score_threshold"`
  * quando na verdade foi uma confirmação tardia bem-sucedida.
  *
- * Caso concreto da issue: `felipeaparecida918@gmail.com` — suprimido
+ * Caso concreto da issue: `pessoa.orfa918@…` — suprimido
  * 2026-08-10 00:18 BRT (`openRate=20%`), clicou às 14:15 BRT do MESMO DIA
  * num link de campanha enviada 3 dias antes.
  *
@@ -53,12 +53,12 @@
  *   npx tsx scripts/reconcile-brevo-diaria-suppressions.ts --days 60                # dry-run, janela maior
  *   npx tsx scripts/reconcile-brevo-diaria-suppressions.ts --email pessoa@x.com     # dry-run, 1 contato específico (ignora --days)
  *   npx tsx scripts/reconcile-brevo-diaria-suppressions.ts --push                   # aplica as correções encontradas
- *   npx tsx scripts/reconcile-brevo-diaria-suppressions.ts --email felipeaparecida918@gmail.com --push  # correção pontual da issue
+ *   npx tsx scripts/reconcile-brevo-diaria-suppressions.ts --email pessoa.orfa918@… --push  # correção pontual da issue
  *
  * Como todo `--push` deste repo que toca contas externas (ver
  * `context/overnight-dispatch-rules.md` #1), esta unidade (#5077) NUNCA
  * rodou `--push` ao vivo — só testes com fetch mockado. A correção pontual
- * de `felipeaparecida918@gmail.com` e a auditoria de outros casos do mesmo
+ * de `pessoa.orfa918@…` e a auditoria de outros casos do mesmo
  * padrão ficam pendentes pro editor rodar manualmente (ver corpo do PR).
  */
 

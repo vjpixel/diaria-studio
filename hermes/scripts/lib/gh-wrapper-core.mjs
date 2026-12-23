@@ -473,23 +473,28 @@ export function requiresStdin(rawArgv) {
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (!isApi && NON_API_FILE_FLAGS.has(a) && argv[i + 1] === "-") return true;
-    if (isApi && API_FILE_FLAGS.has(a) && argv[i + 1] === "-") return true;
+    if (!isApi && NON_API_FILE_FLAGS.has(a) && STDIN_PATHS.has(argv[i + 1])) return true;
+    if (isApi && API_FILE_FLAGS.has(a) && STDIN_PATHS.has(argv[i + 1])) return true;
     if (isApi && API_FIELD_FLAGS.has(a)) {
       const v = argv[i + 1] ?? "";
       const m = v.match(/^[^=]+=@(.+)$/);
-      if (m && m[1] === "-") return true;
+      if (m && STDIN_PATHS.has(m[1])) return true;
     }
   }
   if (gistContentSources(argv).sources.includes("-")) return true;
   return false;
 }
 
-function safeRead(readFileSync, path) {
+/** Caminhos que significam stdin (o wrapper os trata como `-`, sem reler). */
+const STDIN_PATHS = new Set(["-", "/dev/stdin", "/dev/fd/0"]);
+
+/** #16378: arquivo ilegível entra em `unreadable` e o comando é recusado. */
+function safeRead(readFileSync, path, unreadable) {
   try {
     return readFileSync(path);
   } catch {
-    return ""; // arquivo ilegível: fail-open, mesma filosofia do hook irmão
+    unreadable?.push(path);
+    return "";
   }
 }
 
@@ -501,8 +506,9 @@ function safeRead(readFileSync, path) {
  */
 export function collectTextsToCheck(rawArgv, deps = {}) {
   const argv = normalizeArgv(rawArgv);
-  const { readFileSync = () => "", stdinText } = deps;
-  const resolveFileOrStdin = (path) => (path === "-" ? (stdinText ?? "") : safeRead(readFileSync, path));
+  const { readFileSync = () => "", stdinText, unreadable } = deps;
+  const resolveFileOrStdin = (path) =>
+    STDIN_PATHS.has(path) ? (stdinText ?? "") : safeRead(readFileSync, path, unreadable);
 
   const [cmd, sub] = argv;
   const isApi = cmd === "api";
@@ -532,7 +538,10 @@ export function collectTextsToCheck(rawArgv, deps = {}) {
       const v = argv[i + 1] ?? "";
       const atMatch = v.match(/^([^=]+)=@(.+)$/);
       if (atMatch) {
-        texts.push(resolveFileOrStdin(atMatch[2]));
+        // `-f`/`--raw-field` manda o `@...` literal (menção): ilegível não recusa.
+        if (a === "-f" || a === "--raw-field") {
+          texts.push(v.slice(v.indexOf("=") + 1), safeRead(readFileSync, atMatch[2]));
+        } else texts.push(resolveFileOrStdin(atMatch[2]));
       } else if (/^[^=]+=/.test(v)) {
         texts.push(v.slice(v.indexOf("=") + 1));
       }
@@ -542,9 +551,9 @@ export function collectTextsToCheck(rawArgv, deps = {}) {
 
   const gist = gistContentSources(argv);
   for (const src of gist.sources) texts.push(resolveFileOrStdin(src));
-  for (const path of gist.addFiles) texts.push(safeRead(readFileSync, path));
+  for (const path of gist.addFiles) texts.push(safeRead(readFileSync, path, unreadable));
   for (const name of gist.names) texts.push(name);
-  for (const path of releaseAssetPaths(argv)) texts.push(safeRead(readFileSync, path));
+  for (const path of releaseAssetPaths(argv)) texts.push(safeRead(readFileSync, path, unreadable));
 
   return texts;
 }
@@ -557,9 +566,11 @@ export function collectTextsToCheck(rawArgv, deps = {}) {
  */
 export function evaluateGhInvocation(argv, deps = {}) {
   if (!isPublishingInvocation(argv)) return { blocked: false };
-  const texts = collectTextsToCheck(argv, deps);
+  const unreadable = [];
+  const texts = collectTextsToCheck(argv, { ...deps, unreadable });
   const found = new Set();
-  for (const t of texts) for (const n of findSecrets(t)) found.add(n);
-  if (found.size === 0) return { blocked: false };
-  return { blocked: true, secrets: [...found] };
+  for (const t of texts) for (const n of findSecrets(t, deps.envSecrets)) found.add(n);
+  if (found.size > 0) return { blocked: true, secrets: [...found] };
+  if (unreadable.length > 0) return { blocked: true, secrets: [], unreadable };
+  return { blocked: false };
 }
