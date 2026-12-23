@@ -94,9 +94,12 @@
 // #16464: script gravado por heredoc (`cat`/`tee`) ou `echo`/`printf` e rodado
 // no MESMO comando ainda não existe no disco; o conteúdo do comando é analisado.
 // Ali, escrita com destino comprovadamente não protegido (literal, nome só
-// ligado a literal, ou sob `mkdtemp()`/`tmpdir()`) não conta. Limite: script
-// gravado por outro meio (`cp`, `mv`, outro interpretador) no mesmo comando
-// segue opaco.
+// ligado a literal, ou sob `mkdtemp()`/`tmpdir()`) não conta; acima de 256 KB
+// nada é conferido e o script que cita caminho protegido e escreve é barrado.
+// Limite: são seguidas as execuções por interpretador (inclusive com
+// `--import`/`--require`/`--test` do node), shell, `source`/`.`, `.sh` direto e
+// `exec(open())` do Python. Outras formas de executar, ou de gravar o arquivo no
+// mesmo comando, seguem opacas.
 //
 // #16203: especificador literal de `import` não conta como citação (limite: um
 // módulo importado que exporte caminho protegido usado como alvo passa), e
@@ -1283,27 +1286,60 @@ function recordCreated(cmd, cmds, command, cwd, created, env) {
   const head = basename(cmd.words[hi]);
   const args = cmd.words.slice(hi + 1);
   let text = null;
-  const targets = cmd.redirects.filter((r) => WRITE_REDIRECTS.has(r.op) && r.op !== ">&").map((r) => r.target);
+  // `>` substitui o conteúdo anterior; `>>` (e `<>`, que não trunca) acumula.
+  const writes = cmd.redirects
+    .filter((r) => WRITE_REDIRECTS.has(r.op) && r.op !== ">&")
+    .map((r) => ({ target: r.target, append: r.op === ">>" || r.op === "&>>" || r.op === "<>" }));
   if (head === "cat") text = cmd.stdin.join("\n");
   else if (head === "echo" || head === "printf") text = args.join("\n").replace(/\\n/g, "\n");
   else if (head === "tee") {
     const from = cmd.stdin.length ? [cmd] : cmds.filter((c) => c !== cmd && c.pipeline === cmd.pipeline);
     text = from.flatMap((c) => c.stdin).join("\n");
-    targets.push(...operands(args));
+    const append = args.some((a) => a === "--append" || /^-[A-Za-z]*a[A-Za-z]*$/.test(a));
+    writes.push(...operands(args).map((target) => ({ target, append })));
   }
   if (!text) return;
-  for (const target of targets) {
+  for (const { target, append } of writes) {
     for (const key of new Set(createdKeys(target, cwd, command, env))) {
-      created.set(key, created.has(key) ? `${created.get(key)}\n${text}` : text);
+      created.set(key, append && created.has(key) ? `${created.get(key)}\n${text}` : text);
     }
   }
 }
 
-/** Conteúdo que este comando gravou em `file` antes, ou `null`. */
+/**
+ * Conteúdo que este comando gravou em `file` antes, ou `null`. Junta o que há
+ * sob todas as chaves do caminho: a mesma gravação escrita de dois jeitos
+ * (relativo e absoluto) não pode esconder a mais recente.
+ */
 function createdText(file, cwd, command, opts) {
   if (!file || !opts.created?.size) return null;
-  const key = createdKeys(file, cwd, command, opts.env ?? process.env).find((k) => opts.created.has(k));
-  return key === undefined ? null : opts.created.get(key);
+  const keys = createdKeys(file, cwd, command, opts.env ?? process.env).filter((k) => opts.created.has(k));
+  return keys.length ? [...new Set(keys.map((k) => opts.created.get(k)))].join("\n") : null;
+}
+
+const NODE_PRELOAD_FLAGS = new Set(["--import", "--require", "-r", "--loader", "--experimental-loader"]);
+
+/**
+ * Arquivos que a chamada do interpretador executa, para achar os criados no
+ * próprio comando. No node, o valor de `--import`/`--require` é módulo
+ * carregado (não é o script), e `--test` roda todos os operandos.
+ */
+function ranFiles(kind, args, scriptFile) {
+  if (kind !== "node") return scriptFile && scriptFile !== "-" ? [scriptFile] : [];
+  const preloaded = [];
+  const rest = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (NODE_PRELOAD_FLAGS.has(a)) {
+      if (args[i + 1] != null) preloaded.push(args[++i]);
+    } else if (/^--(?:import|require|loader|experimental-loader)=/.test(a)) {
+      preloaded.push(a.slice(a.indexOf("=") + 1));
+    } else rest.push(a);
+  }
+  const { inline, scriptFile: main } = interpreterCode(kind, rest, []);
+  if (inline.length) return preloaded;
+  const files = rest.includes("--test") ? operands(rest) : main && main !== "-" ? [main] : [];
+  return [...preloaded, ...files];
 }
 
 const STRING_LITERAL = String.raw`[rRbBuU]?(?:'[^'\\\n]*'|"[^"\\\n]*")`;
@@ -1329,22 +1365,44 @@ const TEMP_DIR_CALL = String.raw`(?:await[ \t]+)?(?:(?:fs|os|tempfile)\.)?(?:mkd
  */
 function tempRootedNames(code) {
   const names = new Set();
-  const assignments = [...code.matchAll(/(?<![\w.])([A-Za-z_]\w*)[ \t]*=(?![=>])[ \t]*([^\n;]*)/g)];
+  const assignments = new Map();
+  for (const [, name, value] of code.matchAll(/(?<![\w.])([A-Za-z_]\w*)[ \t]*=(?![=>])[ \t]*([^\n;]*)/g)) {
+    if (!assignments.has(name)) assignments.set(name, []);
+    assignments.get(name).push(value);
+  }
   const tempValue = (value) => {
     if (new RegExp(`^${TEMP_DIR_CALL}`).test(value)) return true;
     const join = /^(?:(?:os\.)?path\.)?(?:join|mkdtemp(?:Sync)?)\(\s*(?:(?:(?:os\.)?path\.)?join\(\s*)?([A-Za-z_]\w*|(?:os\.)?tmpdir\(\))/.exec(value);
     return Boolean(join) && !value.includes("..") && (join[1].endsWith(")") || names.has(join[1]));
   };
+  let rebound = null;
   for (let round = 0; round < 3; round++) {
-    for (const [, name] of assignments) {
-      if (names.has(name)) continue;
-      const rebound = new RegExp(
-        String.raw`(?:\bdef[ \t]+\w+|\bfunction\b[ \t]*\w*)\s*\([^)]*\b${name}\b|\bfor\b[^\n:]*\b${name}\b[^\n:]*\b(?:in|of)\b|\b${name}\s*=>`,
-      ).test(code);
-      if (!rebound && assignments.filter((a) => a[1] === name).every((a) => tempValue(a[2]))) names.add(name);
+    for (const [name, values] of assignments) {
+      if (names.has(name) || !values.every(tempValue)) continue;
+      rebound ??= reboundNames(code);
+      if (!rebound.has(name)) names.add(name);
     }
   }
   return names;
+}
+
+/** Nomes ligados por parâmetro, arrow ou `for ... in/of`, numa passada linear. */
+function reboundNames(code) {
+  const out = new Set();
+  const addWords = (text) => {
+    for (const [word] of text.matchAll(/\b[A-Za-z_]\w*/g)) out.add(word);
+  };
+  for (const m of code.matchAll(/(?:\bdef[ \t]+\w+|\bfunction\b[ \t]*\w*)\s*\(([^)]*)/g)) addWords(m[1]);
+  for (const m of code.matchAll(/\b([A-Za-z_]\w*)\s*=>/g)) out.add(m[1]);
+  // `for <nomes> in|of` sem `:` nem quebra de linha no meio.
+  for (const segment of code.split(/[\n:]/)) {
+    const start = segment.search(/\bfor\b/);
+    if (start === -1) continue;
+    let end = -1;
+    for (const m of segment.matchAll(/\b(?:in|of)\b/g)) end = m.index;
+    if (end > start) addWords(segment.slice(start + 3, end));
+  }
+  return out;
 }
 
 /**
@@ -1368,19 +1426,31 @@ function withoutProvablySafeWrites(code, cwd) {
       sinkUses.set(m[1], (sinkUses.get(m[1]) ?? new Set()).add(at));
     }
   }
-  const safeName = (name) => {
+  // Atribuições de literal e ocorrências de cada nome, levantadas uma vez só
+  // (uma varredura por nome crescia com o quadrado das atribuições).
+  let literalAssigns = null;
+  let occurrences = null;
+  const group = (map, key, value) => (map.has(key) ? map.get(key).push(value) : map.set(key, [value]));
+  const index = () => {
+    literalAssigns = new Map();
+    occurrences = new Map();
     const assignRe = new RegExp(
-      String.raw`^([ \t]*(?:(?:const|let|var)[ \t]+)?)${name}[ \t]*=[ \t]*(?:(?:pathlib\.)?Path\([ \t]*)?(${STRING_LITERAL})[ \t]*\)?[ \t]*;?[ \t]*$`,
+      String.raw`^([ \t]*(?:(?:const|let|var)[ \t]+)?)([A-Za-z_]\w*)[ \t]*=[ \t]*(?:(?:pathlib\.)?Path\([ \t]*)?(${STRING_LITERAL})(?:[ \t]*\))?(?:[ \t]*;)?[ \t]*$`,
       "gm",
     );
+    for (const m of code.matchAll(assignRe)) group(literalAssigns, m[2], { at: m.index + m[1].length, literal: m[3] });
+    for (const m of code.matchAll(/(?<![\w.])[A-Za-z_]\w*/g)) group(occurrences, m[0], m.index);
+  };
+  const safeName = (name) => {
+    if (!literalAssigns) index();
+    const assigns = literalAssigns.get(name);
+    if (!assigns) return false;
     const allowed = new Set(sinkUses.get(name));
-    let assigned = false;
-    for (const m of code.matchAll(assignRe)) {
-      if (!safeLiteral(m[2])) return false;
-      allowed.add(m.index + m[1].length);
-      assigned = true;
+    for (const { at, literal } of assigns) {
+      if (!safeLiteral(literal)) return false;
+      allowed.add(at);
     }
-    return assigned && [...code.matchAll(new RegExp(String.raw`(?<![\w.])${name}(?!\w)`, "g"))].every((m) => allowed.has(m.index));
+    return occurrences.get(name).every((at) => allowed.has(at));
   };
   const temp = tempRootedNames(code);
   const verdicts = new Map();
@@ -1398,14 +1468,24 @@ function withoutProvablySafeWrites(code, cwd) {
 }
 
 /**
+ * Acima disto os destinos das escritas não são conferidos: o hook tem prazo
+ * curto, e guard que estoura o prazo fica sem decisão.
+ */
+const MAX_PROVABLE_CODE_CHARS = 256 * 1024;
+
+/**
  * Como `codeWritesProtectedPath`, para script criado no próprio comando:
  * escrita com destino comprovadamente não protegido não conta, para o script
- * que só lê `.claude/` e grava em outro lugar seguir passando.
+ * que só lê `.claude/` e grava em destino simples seguir passando. Devolve o
+ * tipo do achado, ou `null`.
  */
-function createdCodeWritesProtectedPath(code, cwd) {
-  if (!codeWritesProtectedPath(code, cwd)) return false;
+function createdScriptFinding(code, cwd) {
+  if (!codeWritesProtectedPath(code, cwd)) return null;
+  if (code.length > MAX_PROVABLE_CODE_CHARS) {
+    return `script criado no mesmo comando, acima de ${MAX_PROVABLE_CODE_CHARS / 1024} KB: grande demais para conferir o destino das escritas`;
+  }
   const rest = withoutProvablySafeWrites(code, cwd);
-  return WRITE_API_RES.some((re) => re.test(rest));
+  return WRITE_API_RES.some((re) => re.test(rest)) ? "script criado no mesmo comando" : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1553,6 +1633,13 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
       if (inner) return found(inner);
     }
   }
+  // `source x` / `. x` de arquivo criado neste comando (#16464).
+  if (head === "source" || head === ".") {
+    const made = createdText(args[0], cwd, command, opts);
+    if (!made) return {};
+    const inner = findProtectedPathWrite(made, { ...opts, cwd }, depth + 1);
+    return inner ? found(inner) : {};
+  }
   // 3. Shell aninhado.
   if (SHELLS.has(head) || head === "eval") {
     const scripts = [];
@@ -1641,9 +1728,11 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
     // carrega (`sub("hooks/lib/x.mjs", ...)`), então os dois também são
     // conferidos JUNTOS.
     const before = sources.length;
-    const ran = scriptFile && scriptFile !== "-" ? [scriptFile] : cmd.redirects.filter((r) => r.op === "<").map((r) => r.target);
+    const ran = ranFiles(kind, args, scriptFile);
+    const fromStdin = !scriptFile || scriptFile === "-";
+    if (fromStdin) ran.push(...cmd.redirects.filter((r) => r.op === "<").map((r) => r.target));
     // `cat x.py | python3`
-    if (!ran.length && !inline.length) {
+    if (fromStdin && !ran.length && !inline.length) {
       for (const c of cmds) {
         const ci = c === cmd || c.pipeline !== cmd.pipeline ? -1 : headIndex(c.words);
         if (ci !== -1 && basename(c.words[ci]) === "cat") ran.push(...operands(c.words.slice(ci + 1)));
@@ -1657,8 +1746,9 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
       if (r) return r;
     }
     // #16464: script que este mesmo comando criou (ainda não está no disco).
-    if (made.length && createdCodeWritesProtectedPath([...sources, ...made].join("\n"), cwd)) {
-      return found({ kind: `${head} (script criado no mesmo comando)`, path: protectedRefIn([...sources, ...made]) ?? cwd, source: INTERPRETER_CODE_SOURCE });
+    const createdKind = made.length ? createdScriptFinding([...sources, ...made].join("\n"), cwd) : null;
+    if (createdKind) {
+      return found({ kind: `${head} (${createdKind})`, path: protectedRefIn([...sources, ...made]) ?? cwd, source: INTERPRETER_CODE_SOURCE });
     }
     const joined = sources.length > before ? [sources.join("\n")] : [];
     if ([...sources, ...joined].some((code) => codeWritesProtectedPath(code, cwd))) {
