@@ -183,6 +183,11 @@ describe("quem cancelou", () => {
     assert.equal(got.vetoed, 3);
   });
 
+  it("cancelou no Kit: o `active` que sobrou na Brevo depois da promoção não segura", () => {
+    const got = computeCancelados([row(1, SAIU, "brevo_diaria", "active")], [{ email_address: SAIU, state: "cancelled" }]);
+    assert.deepEqual([...got.cancelled], [sha(SAIU)]);
+  });
+
   it("`active` do Beehiiv (arquivo) não segura quem cancelou no Kit", () => {
     const got = computeCancelados([row(1, SAIU, "beehiiv", "active")], [{ email_address: SAIU, state: "cancelled" }]);
     assert.deepEqual([...got.cancelled], [sha(SAIU)]);

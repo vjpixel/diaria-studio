@@ -13,8 +13,10 @@
  * Quem cancelou: Kit ao vivo (`cancelled`/`complained`) mais o store
  * (`diaria-subscribers.db`: Kit, Beehiiv `inactive`, Brevo `unsubscribed`).
  * NUNCA sai quem está na base: `active`/`inactive` (confirmação pendente) no
- * Kit ao vivo, ou `active` na Brevo diária. Bounce não é cancelamento. O
- * Beehiiv é arquivo: o `active` dele não vale como assinatura.
+ * Kit ao vivo, ou `active` na Brevo diária sem registro no Kit. Quem está no
+ * Kit é decidido pelo Kit: a promoção tira da lista da Brevo sem bloquear, e o
+ * store segue `active` lá. Bounce não é cancelamento. O Beehiiv é arquivo: o
+ * `active` dele não vale como assinatura.
  *
  * Voltou a assinar: o registro local sai, e um novo cancelamento remove de
  * novo. A pessoa NÃO é recolocada na lista por este script.
@@ -92,8 +94,11 @@ export function computeCancelados(
       if (row.platform === "brevo_diaria" && row.status === "active") person.live = true;
     }
   }
+  const kitKeys = new Set(kit.map((s) => normalizeForgetEmail(s.email_address)));
   for (const { emails, live } of people.values()) {
-    if (live || [...emails].some((e) => liveKeys.has(normalizeForgetEmail(e)))) {
+    const keys = [...emails].map(normalizeForgetEmail);
+    // `live` = Brevo diária; só vale para quem o Kit não conhece.
+    if ((live && !keys.some((k) => kitKeys.has(k))) || keys.some((k) => liveKeys.has(k))) {
       for (const e of emails) liveKeys.add(normalizeForgetEmail(e));
     }
   }
