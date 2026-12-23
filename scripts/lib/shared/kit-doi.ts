@@ -27,6 +27,7 @@
  */
 
 import { redactLogValues } from "./meta-capi.ts"; // #10405
+import { isDirectSignupCountry } from "./signup-policy.ts"; // #8548
 
 /**
  * Forms de SISTEMA do Kit (`format: null` em `GET /v4/forms`): não aparecem
@@ -125,15 +126,20 @@ export const DOUBLE_OPT_IN_FLAG: {
 /**
  * Estado com que o assinante nasce neste worker.
  *
- * `"active"` (sem DOI) em dois casos, os dois deliberados: worker fora do
- * rollout, ou form de confirmação inutilizável. O segundo é o guard do #7723 —
+ * `"active"` (sem DOI) em três casos, todos deliberados: `country` de um país
+ * que entra direto (#8548, decisão do editor de 23/12/2026; ver
+ * `signup-policy.ts`), worker fora do rollout, ou form de confirmação
+ * inutilizável. O último é o guard do #7723 —
  * criar `inactive` sem caminho de confirmação é pior que não ter DOI.
  */
 export function resolveKitCreateState(
   formId: string | undefined,
   worker: KitDoiWorker,
   log: (msg: string) => void = console.error,
+  country?: string,
 ): KitCreateState {
+  // #8548: país que entra direto não depende de form nenhum.
+  if (isDirectSignupCountry(country)) return "active";
   const veredito = verificarDoiForm(formId);
   if (!veredito.ok) {
     const aviso = mensagemDoiFormInvalido(veredito);
@@ -199,6 +205,25 @@ export function mensagemSubscriberIdAusente(
       `(no Kit: assinantes inactive criados no horário deste log).`,
     [email],
   );
+}
+
+/** Folga entre a criação no Kit e a leitura da resposta. */
+const NEW_SUBSCRIBER_WINDOW_MS = 5 * 60 * 1000;
+
+/**
+ * `true` quando a resposta do `POST /v4/subscribers` é de assinante NOVO.
+ *
+ * 201 é novo e 200 é e-mail que já existia. O 202 (mais de 10 campos, comum em
+ * cadastro vindo de anúncio) não distingue os dois, então decide o
+ * `created_at`. Sem ele, conta como existente: a pessoa confirma o e-mail, em
+ * vez de a página afirmar uma assinatura que talvez não valha.
+ */
+export async function isNewKitSubscriber(res: Response, now: number = Date.now()): Promise<boolean> {
+  if (res.status === 201) return true;
+  if (res.status !== 202) return false;
+  const corpo = (await res.clone().json().catch(() => null)) as { subscriber?: { created_at?: unknown } } | null;
+  const criado = Date.parse(String(corpo?.subscriber?.created_at ?? ""));
+  return Number.isFinite(criado) && Math.abs(now - criado) <= NEW_SUBSCRIBER_WINDOW_MS;
 }
 
 export interface VincularDoiFormOpts {

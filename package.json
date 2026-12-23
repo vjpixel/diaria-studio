@@ -52,13 +52,14 @@
     "tsx": "^4.19.0",
     "unbash": "4.0.3",
     "undici": "^7.30.5",
+    "yaml": "^2.9.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@dopplerhq/mcp-server": "1.0.5",
     "@types/node": "^22.0.0",
     "@types/papaparse": "^5.3.15",
     "knip": "^6.12.2",
-    "typescript": "^5.6.0",
-    "yaml": "^2.9.0"
+    "typescript": "^5.6.0"
   }
 }

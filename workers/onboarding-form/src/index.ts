@@ -103,7 +103,7 @@ export interface Env {
 
 function html(body: string, status = 200): Response {
   // #16371: o link traz e-mail e assinatura na URL; nada disso sai no Referer.
-  return new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8", "referrer-policy": "no-referrer" } });
+  return new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8", "referrer-policy": "no-referrer", "cache-control": "private, no-store" } });
 }
 
 function notConfigured(what: string): Response {
@@ -194,7 +194,8 @@ function rejectLink(route: "/" | "/enviar", reason: FormSigRejection): Response 
 }
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
-export default withPageUsage("formulario", {
+import { withSecurityHeaders } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+export default withSecurityHeaders(withPageUsage("formulario", {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     // #16371: no lugar do log de invocação, desligado no wrangler.toml.
@@ -365,4 +366,4 @@ export default withPageUsage("formulario", {
 
     return new Response("not found", { status: 404 });
   },
-});
+}));

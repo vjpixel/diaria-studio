@@ -791,7 +791,8 @@ export const DELEGUE_INSCRICAO_PATHS: ReadonlySet<string> = new Set([
 ]);
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
-export default withPageUsage("site", {
+import { withSecurityHeaders } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+export default withSecurityHeaders(withPageUsage("site", {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     // #8982: beacon do clique em .checkout-link (evento/agente-ia) — cedo,
     // mesmo racional de /img/{key} e /confirmada abaixo (rota, não asset).
@@ -1031,4 +1032,4 @@ export default withPageUsage("site", {
     target.search = url.search;
     return Response.redirect(target.toString(), 302);
   },
-});
+}));

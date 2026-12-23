@@ -20,7 +20,7 @@
 #   - `gh pr create` → só a partir de branch `continuo/*` (#6446/#8588); roda
 #     antes o guard de PII/artefato de runtime
 #     (.claude/hooks/block-pr-create-pii-runtime-artifacts.mjs, #6753/#6971)
-#     com um payload sintético; depois de criada, registra a URL em
+#     com um payload sintético, e RECUSA se ele não rodar (#16431); depois de criada, registra a URL em
 #     ${TMPDIR}/codex-lane-pr-created.log. O review (papel do
 #     pr-create-review.mjs no Claude Code) é o `continuo-pr-review.sh`, que
 #     revisa toda PR aberta e é o único merger.
@@ -230,6 +230,7 @@ if [ "$group" = "pr" ] && [ "$sub" = "create" ]; then
     esac
     case "$a" in
       --head=*) head_branch="${a#--head=}" ;;
+      -H?*) head_branch="${a#-H}"; head_branch="${head_branch#=}" ;;
     esac
     prev="$a"
   done
@@ -241,28 +242,38 @@ if [ "$group" = "pr" ] && [ "$sub" = "create" ]; then
     continuo/*) ;;
     *) refuse "gh pr create a partir de '${head_branch:-HEAD destacado}' — só branch continuo/fix-<issue>-<slug> (#6446/#8588)" ;;
   esac
+  # #16431: a checagem de dado pessoal lê a branch atual; --head de outra
+  # publicaria commits que ninguém olhou. A lane não usa --head.
+  current_branch=$(git symbolic-ref --short -q HEAD 2>/dev/null || true)
+  [ "$head_branch" = "$current_branch" ] \
+    || refuse "gh pr create --head '$head_branch' estando em '${current_branch:-HEAD destacado}' — a checagem de dado pessoal lê a branch atual. Rode no worktree de '$head_branch', sem --head (#16431)"
 
+  # #16431: o repositório é público — checagem que não roda recusa a PR (antes
+  # só avisava). Repo sem o hook usa a cópia do checkout deste shim.
   repo_root=$(git rev-parse --show-toplevel 2>/dev/null || true)
-  pii_hook=""
-  [ -n "$repo_root" ] && pii_hook="$repo_root/.claude/hooks/block-pr-create-pii-runtime-artifacts.mjs"
-  if [ -n "$pii_hook" ] && [ -f "$pii_hook" ] && command -v node >/dev/null 2>&1; then
-    payload=$(node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:"gh pr create"},cwd:process.argv[1]}))' "$repo_root")
-    # Fail-open, em paridade com o hook original — mas com rastro em stderr
-    # (review da PR #10583, P3): node quebrado, hook lançando ou JSON
-    # malformado deixava o `gh pr create` seguir sem aviso nenhum.
-    pii_err="${TMPDIR:-/tmp}/codex-lane-pii-guard.$$.err"
-    verdict=$(printf '%s' "$payload" | node "$pii_hook" 2>"$pii_err")
-    pii_rc=$?
-    if [ "$pii_rc" -ne 0 ]; then
-      echo "[codex-lane gh #10560] AVISO: guard de PII/artefato de runtime falhou (rc=$pii_rc) — seguindo SEM o guard (fail-open, paridade com o hook): $(head -c 400 "$pii_err" 2>/dev/null | tr '\n' ' ')" >&2
-    elif [ -n "$verdict" ] && ! printf '%s' "$verdict" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{JSON.parse(s)}catch{process.exit(1)}})' 2>/dev/null; then
-      echo "[codex-lane gh #10560] AVISO: guard de PII/artefato de runtime devolveu JSON malformado — seguindo SEM o guard (fail-open): $(printf '%s' "$verdict" | head -c 400 | tr '\n' ' ')" >&2
-    fi
-    rm -f "$pii_err" 2>/dev/null || true
-    if printf '%s' "$verdict" | command grep -q '"permissionDecision":"deny"'; then
-      reason=$(printf '%s' "$verdict" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{process.stdout.write(JSON.parse(s).hookSpecificOutput.permissionDecisionReason)}catch{process.stdout.write(s)}})')
-      refuse "guard de PII/artefato de runtime: $reason"
-    fi
+  hook_rel=".claude/hooks/block-pr-create-pii-runtime-artifacts.mjs"
+  pii_hook="$repo_root/$hook_rel"
+  [ -f "$pii_hook" ] || pii_hook="$SELF_DIR/../../../../$hook_rel"
+  not_run() {
+    refuse "gh pr create sem a checagem de dado pessoal ($1). Nada foi publicado; a branch está intacta. Rode o mesmo comando de novo; se repetir, encerre a unidade relatando esta mensagem (#16431)"
+  }
+  [ -n "$repo_root" ] || not_run "checkout git não encontrado"
+  [ -f "$pii_hook" ] || not_run "hook ausente"
+  command -v node >/dev/null 2>&1 || not_run "node fora do PATH"
+  payload=$(node -e 'process.stdout.write(JSON.stringify({tool_name:"Bash",tool_input:{command:"gh pr create"},cwd:process.argv[1]}))' "$repo_root") || not_run "payload não gerado"
+  pii_err="${TMPDIR:-/tmp}/codex-lane-pii-guard.$$.err"
+  verdict=$(printf '%s' "$payload" | node "$pii_hook" 2>"$pii_err")
+  pii_rc=$?
+  pii_msg=$(head -c 400 "$pii_err" 2>/dev/null | tr '\n' ' ')
+  rm -f "$pii_err" 2>/dev/null || true
+  [ "$pii_rc" -eq 0 ] || not_run "o hook saiu com rc=$pii_rc: $pii_msg"
+  if [ -n "$verdict" ]; then
+    # saída do hook: deny, ou o systemMessage do catch dele (a checagem quebrou)
+    kind=$(printf '%s' "$verdict" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const o=JSON.parse(s);const h=o.hookSpecificOutput;if(h&&h.permissionDecision==="deny")process.stdout.write("deny "+h.permissionDecisionReason);else process.stdout.write("falha "+(o.systemMessage||"saída inesperada"))})' 2>/dev/null) || not_run "o hook devolveu JSON malformado"
+    case "$kind" in
+      "deny "*) refuse "guard de PII/artefato de runtime: ${kind#deny }" ;;
+      *) not_run "${kind#falha }" ;;
+    esac
   fi
 
   out=$("$REAL_GH" "$@")

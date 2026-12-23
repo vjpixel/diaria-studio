@@ -190,7 +190,7 @@ li a { word-break: break-word; }
           font-display: swap;
           src: url('https://fonts.gstatic.com/s/inter/v18/UcCM3FwrK3iLTcvneQg7Ca725JhhKnNqk4j1ebLhAm8SrXTc2dxRipWFsevceSGM.woff2') format('woff2');
         }
-</style><script async id='tiktok-script' src='https://www.tiktok.com/embed.js' type='text/javascript'></script><script async defer id='twitter-wjs' src='https://platform.twitter.com/widgets.js' type='text/javascript'></script><style>
+</style><style>
   .table-base, .table-c, .table-h { border: 1px solid #D9D9D9; }
   .table-c { padding:5px; background-color:#008080; }
   .table-c p { color: #1a1a1a; font-family:'Inter',-apple-system,BlinkMacSystemFont,Roboto,sans-serif !important; overflow-wrap: break-word; }
@@ -475,7 +475,7 @@ Responda em português, de forma objetiva e listada.</code></pre></div></div><di
               // cadastro, com o e-mail já validado acima.
               try { window.dataLayer = window.dataLayer || []; window.dataLayer.push({ event: "signedUp", eventProps: { email: email } }); } catch (e) {}
               form.reset();
-              setStatus("Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
+              setStatus(r.body.confirm === false ? "Pronto! Sua assinatura já está valendo." : "Pronto! Confira seu e-mail pra confirmar a assinatura.", true);
               // #6979 achado 4: mesmo tratamento de sucesso de /assinar —
               // desabilita E esconde os campos, não só o botão.
               var fields = form.querySelectorAll("input, button");

@@ -28,8 +28,11 @@ import {
   type AlarmFinding,
   type GhRunFn,
 } from "../scripts/lib/alarm-issues.ts";
+import { planRouteLabels, type RouteMotivo } from "../scripts/lib/issue-route.ts";
 
 const CWD = "/repo";
+/** Motivos de `--track bloqueada` (seção "bloqueada" de `MOTIVO_LABEL`). */
+const BLOCKED_MOTIVOS = ["conta-de-terceiro", "beehiiv", "kit", "execucao", "dependencia", "not-this-week", "next-month"] as RouteMotivo[];
 const ok = (stdout: string): GhSpawnResult => ({ status: 0, stdout, stderr: "" });
 const fail = (stderr: string): GhSpawnResult => ({ status: 1, stdout: "", stderr });
 const lab = (name: string) => ({ id: "LA_x", name, description: "", color: "ededed" });
@@ -280,6 +283,24 @@ describe("ensureAlarmIssue respeita roteamento manual por comentário (#16197)",
     const r = ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
     assert.equal(g.posts.length, 1);
     assert.equal(r.routingLabels, ALARM_ACTION_LABEL);
+  });
+  it("#16204: marcador bloqueada sem label de bloqueio (dependência fechada) não segura", () => {
+    const g = fakeGh({ view: view("OPEN", ["alarm"]), post: ACAO_POST, comments: ok(cmt("OWNER", route("bloqueada"))) });
+    const r = ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
+    assert.equal(g.posts.length, 1);
+    assert.equal(r.routingLabels, ALARM_ACTION_LABEL);
+  });
+  it("#16204: bloqueada com a label de bloqueio presente continua segurando, em todo motivo", () => {
+    for (const motivo of [undefined, ...BLOCKED_MOTIVOS]) {
+      const labels = planRouteLabels("bloqueada", motivo).add;
+      const g = fakeGh({
+        view: view("OPEN", ["alarm", ...labels]),
+        post: ACAO_POST,
+        comments: ok(cmt("OWNER", route("bloqueada"))),
+      });
+      ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
+      assert.equal(g.posts.length, 0, `motivo ${motivo ?? "(genérico)"}: ${labels.join(",")}`);
+    }
   });
   it("marcador de autor sem vínculo (NONE ou ausente) é ignorado", () => {
     const g = fakeGh({

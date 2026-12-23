@@ -34,13 +34,35 @@ export function parseTouchedLinesFromUnifiedZeroDiff(diffOutput: string): Set<nu
   return touched;
 }
 
-/** Roda `git diff --unified=0 {baseSha}...{headSha} -- {path}` (3 pontos = contra o MERGE-BASE, #9411 — senão o que o master avançou depois da criação do branch entra como "tocado pela PR") e retorna as linhas tocadas no arquivo novo. Arquivo deletado no head (`git show` falha) retorna conjunto vazio — o chamador trata "arquivo sumiu" separadamente (ver `newContent === null` em `isCalibrationTouchingFile`). */
-export function gitDiffTouchedLines(cwd: string, baseSha: string, headSha: string, path: string): Set<number> {
+/** Linhas removidas, numeradas no arquivo ANTIGO (#16431): deleção pura não marca linha nova nenhuma. */
+export function parseRemovedLinesFromUnifiedZeroDiff(diffOutput: string): Set<number> {
+  const removed = new Set<number>();
+  for (const line of diffOutput.split("\n")) {
+    const m = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/.exec(line);
+    if (!m) continue;
+    const startLine = Number.parseInt(m[1], 10);
+    const count = m[2] !== undefined ? Number.parseInt(m[2], 10) : 1;
+    for (let i = 0; i < count; i++) removed.add(startLine + i);
+  }
+  return removed;
+}
+
+function unifiedZeroDiff(cwd: string, baseSha: string, headSha: string, path: string): string {
   const result = spawnSync("git", ["diff", "--unified=0", `${baseSha}...${headSha}`, "--", path], { cwd, encoding: "utf8" });
   if (result.status !== 0) {
     throw new Error(`git diff falhou (exit ${result.status}) pra ${path}: ${result.stderr}`);
   }
-  return parseTouchedLinesFromUnifiedZeroDiff(result.stdout);
+  return result.stdout;
+}
+
+/** Como `gitDiffTouchedLines`, mas as linhas removidas (numeração do merge-base). */
+export function gitDiffRemovedLines(cwd: string, baseSha: string, headSha: string, path: string): Set<number> {
+  return parseRemovedLinesFromUnifiedZeroDiff(unifiedZeroDiff(cwd, baseSha, headSha, path));
+}
+
+/** Roda `git diff --unified=0 {baseSha}...{headSha} -- {path}` (3 pontos = contra o MERGE-BASE, #9411 — senão o que o master avançou depois da criação do branch entra como "tocado pela PR") e retorna as linhas tocadas no arquivo novo. Arquivo deletado no head (`git show` falha) retorna conjunto vazio — o chamador trata "arquivo sumiu" separadamente (ver `newContent === null` em `isCalibrationTouchingFile`). */
+export function gitDiffTouchedLines(cwd: string, baseSha: string, headSha: string, path: string): Set<number> {
+  return parseTouchedLinesFromUnifiedZeroDiff(unifiedZeroDiff(cwd, baseSha, headSha, path));
 }
 
 /**
@@ -61,7 +83,11 @@ export function gitMergeBase(cwd: string, baseSha: string, headSha: string): str
 
 /** Lê o conteúdo de um arquivo em um SHA específico (`git show {sha}:{path}`). `null` se o arquivo não existir nesse SHA (deletado, ou criado só depois) — nunca lança pra esse caso, que é esperado. */
 export function gitShowFileAtSha(cwd: string, sha: string, path: string): string | null {
-  const result = spawnSync("git", ["show", `${sha}:${path}`], { cwd, encoding: "utf8" });
-  if (result.status !== 0) return null;
-  return result.stdout;
+  const git = (args: string[]) => spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const result = git(["show", `${sha}:${path}`]);
+  if (result.status === 0) return result.stdout;
+  // #16431: `null` é só "arquivo ausente naquele commit"; erro do git não vira ausência.
+  const tree = git(["ls-tree", "--full-tree", "--name-only", sha, "--", path]);
+  if (tree.status === 0 && tree.stdout.trim() === "") return null;
+  throw new Error(`git show ${sha}:${path} falhou: ${(tree.stderr || result.stderr || result.error?.message || "").trim()}`);
 }

@@ -26,6 +26,7 @@ on:
       - 'scripts/lib/onboarding-form-link-sig.ts'
       # #10809: robots.txt próprio (helper compartilhado com os outros Workers).
       - 'scripts/lib/shared/page-usage.ts'
+      - 'scripts/lib/shared/security-headers.ts'
       - 'scripts/lib/shared/identity-request.ts'
       - 'scripts/lib/shared/redact-pii.ts'
       - 'scripts/lib/shared/robots-txt.ts'

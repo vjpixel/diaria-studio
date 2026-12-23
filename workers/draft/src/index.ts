@@ -12,14 +12,30 @@
  * - TTL/policy independente do poll
  *
  * Rotas:
- *   GET /{key}     → retorna HTML (text/html, CORS *, max-age curto)
- *   PUT /{key}     → grava HTML no KV. Auth via HMAC(ADMIN_SECRET, "html:{key}")
- *                    no header Authorization: "Bearer {sig}". TTL 90d (#1782 —
- *                    o preview é linkado do relatório, lido dias/semanas depois).
+ *   GET /{key}     → retorna HTML (text/html, max-age curto, noindex,
+ *                    no-referrer, sem CORS: é aberto por navegação, #16387)
+ *   PUT /{key}     → grava HTML no KV. Auth (#16387): Authorization:
+ *                    "Bearer {sig}" + X-Draft-Timestamp, onde sig assina chave,
+ *                    hash do corpo e horário (`lib/shared/draft-auth.ts`);
+ *                    recusa fora de 5 min. Sem o header de horário, vale a
+ *                    assinatura antiga HMAC("html:{key}") até a data de fim.
+ *                    TTL 90d (#1782 — o preview é linkado do relatório, lido
+ *                    dias/semanas depois).
  *   OPTIONS /{key} → preflight CORS
  *
  * Deploy: ver workers/draft/README.md (cria KV namespace + deploy).
  */
+
+import {
+  DRAFT_AUTH_VERSION,
+  DRAFT_AUTH_VERSION_HEADER,
+  DRAFT_LEGACY_SIGNATURE_UNTIL_MS,
+  DRAFT_MAX_BODY_BYTES,
+  DRAFT_MAX_BODY_CHARS,
+  DRAFT_MAX_SKEW_SECONDS,
+  DRAFT_TIMESTAMP_HEADER,
+  draftPutMessage,
+} from "../../../scripts/lib/shared/draft-auth.ts";
 
 interface Env {
   DRAFT: KVNamespace;
@@ -56,6 +72,14 @@ async function hmacVerify(secret: string, message: string, sig: string): Promise
 // ── Handlers ──────────────────────────────────────────────────────────────────
 
 const CORS_HEADERS = { "Access-Control-Allow-Origin": "*" } as const;
+// #16387: a prévia é da edição ainda não publicada. Sem CORS (nada a busca por
+// `fetch` de outra origem), fora de índice e sem vazar a URL nos cliques.
+const GET_HEADERS = { "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer" } as const;
+const PUT_HEADERS = {
+  ...CORS_HEADERS,
+  "Content-Type": "application/json",
+  [DRAFT_AUTH_VERSION_HEADER]: DRAFT_AUTH_VERSION,
+} as const;
 const KV_PREFIX = "html:";
 // #1782: o preview (newsletter E social) é linkado do relatório de edição, que
 // o editor lê com dias/semanas de atraso (Doc arquivado no Drive, revisão
@@ -101,10 +125,10 @@ export function legacyKeyFromNew(key: string): string | null {
 export async function handleGet(path: string, env: Env): Promise<Response> {
   const key = extractKey(path);
   if (key === null) {
-    return new Response("invalid key", { status: 400, headers: CORS_HEADERS });
+    return new Response("invalid key", { status: 400, headers: GET_HEADERS });
   }
   if (!key) {
-    return new Response("not found", { status: 404, headers: CORS_HEADERS });
+    return new Response("not found", { status: 404, headers: GET_HEADERS });
   }
   let value = await env.DRAFT.get(KV_PREFIX + key, "text");
 
@@ -122,11 +146,11 @@ export async function handleGet(path: string, env: Env): Promise<Response> {
   }
 
   if (!value) {
-    return new Response("not found", { status: 404, headers: CORS_HEADERS });
+    return new Response("not found", { status: 404, headers: GET_HEADERS });
   }
   return new Response(value, {
     headers: {
-      ...CORS_HEADERS,
+      ...GET_HEADERS,
       "Content-Type": "text/html; charset=utf-8",
       // Curto: re-render no mesmo edition sobrescreve sem stale.
       "Cache-Control": "private, max-age=60",
@@ -134,66 +158,105 @@ export async function handleGet(path: string, env: Env): Promise<Response> {
   });
 }
 
+function putError(status: number, error: string, extra: Record<string, unknown> = {}): Response {
+  return new Response(JSON.stringify({ error, ...extra }), { status, headers: PUT_HEADERS });
+}
+
+/**
+ * Lê o corpo contando bytes e desiste ao passar do teto (`null`), com ou sem
+ * `Content-Length` — no formato novo a leitura vem antes da conferência da
+ * assinatura, então não pode ser ilimitada.
+ */
+async function readBodyCapped(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (Number(request.headers.get("content-length") ?? "0") > DRAFT_MAX_BODY_BYTES) return null;
+  if (!request.body) return new Uint8Array(new ArrayBuffer(0));
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > DRAFT_MAX_BODY_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export async function handlePut(
   path: string,
   request: Request,
   env: Env,
+  nowMs: number = Date.now(),
 ): Promise<Response> {
   const key = extractKey(path);
-  if (key === null) {
-    return new Response(JSON.stringify({ error: "invalid key" }), {
-      status: 400,
-      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-    });
-  }
-  if (!key) {
-    return new Response(JSON.stringify({ error: "key required" }), {
-      status: 400,
-      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-    });
-  }
-  // Auth: Authorization: Bearer {HMAC(ADMIN_SECRET, "html:{key}")}
+  if (key === null) return putError(400, "invalid key");
+  if (!key) return putError(400, "key required");
   const authHeader = request.headers.get("authorization") ?? "";
   const m = authHeader.match(/^Bearer\s+([0-9a-f]+)$/i);
   const sig = m?.[1] ?? "";
-  if (!sig) {
-    return new Response(JSON.stringify({ error: "missing Bearer token" }), {
-      status: 401,
-      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-    });
+  if (!sig) return putError(401, "missing Bearer token");
+
+  const timestamp = request.headers.get(DRAFT_TIMESTAMP_HEADER);
+  const tooLarge = () => putError(413, "body too large (>5MB)");
+  let bytes: Uint8Array<ArrayBuffer> | null;
+  if (timestamp === null) {
+    // Formato antigo (#16387): só a chave, com data de fim.
+    if (nowMs >= DRAFT_LEGACY_SIGNATURE_UNTIL_MS) {
+      return putError(403, "legacy signature expired", {
+        hint: "atualize o repositório desta máquina (npx tsx scripts/sync-code.ts) e reenvie",
+      });
+    }
+    if (!(await hmacVerify(env.ADMIN_SECRET, `html:${key}`, sig))) return putError(403, "invalid signature");
+    bytes = await readBodyCapped(request);
+    if (!bytes) return tooLarge();
+  } else {
+    if (!/^\d{1,12}$/.test(timestamp)) return putError(400, "invalid timestamp");
+    const skewSeconds = Math.round(nowMs / 1000) - Number(timestamp);
+    if (Math.abs(skewSeconds) > DRAFT_MAX_SKEW_SECONDS) {
+      return putError(403, "timestamp outside window", {
+        skew_seconds: skewSeconds,
+        max_skew_seconds: DRAFT_MAX_SKEW_SECONDS,
+        server_time: new Date(nowMs).toISOString(),
+        hint: "relógio da máquina que enviou está fora de hora (positivo = atrasado, negativo = adiantado); sincronize o relógio (no WSL: sudo hwclock -s) e reenvie",
+      });
+    }
+    // HMAC-SHA256 em hex tem 64 caracteres: recusa antes de ler o corpo.
+    if (sig.length !== 64) return putError(403, "invalid signature");
+    bytes = await readBodyCapped(request);
+    if (!bytes) return tooLarge();
+    const message = draftPutMessage(key, await sha256Hex(bytes), timestamp);
+    if (!(await hmacVerify(env.ADMIN_SECRET, message, sig))) return putError(403, "invalid signature");
   }
-  const valid = await hmacVerify(env.ADMIN_SECRET, `html:${key}`, sig);
-  if (!valid) {
-    return new Response(JSON.stringify({ error: "invalid signature" }), {
-      status: 403,
-      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-    });
-  }
-  const body = await request.text();
-  if (!body) {
-    return new Response(JSON.stringify({ error: "empty body" }), {
-      status: 400,
-      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-    });
-  }
-  if (body.length > 5 * 1024 * 1024) {
-    return new Response(JSON.stringify({ error: "body too large (>5MB)" }), {
-      status: 413,
-      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-    });
-  }
+  const body = new TextDecoder().decode(bytes);
+  if (!body) return putError(400, "empty body");
+  if (body.length > DRAFT_MAX_BODY_CHARS) return tooLarge();
   await env.DRAFT.put(KV_PREFIX + key, body, { expirationTtl: TTL_SECONDS });
   return new Response(
     JSON.stringify({ ok: true, key, bytes: body.length, ttl_seconds: TTL_SECONDS }),
-    {
-      status: 200,
-      headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-    },
+    { status: 200, headers: PUT_HEADERS },
   );
 }
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
-export default withPageUsage("draft", {
+import { withSecurityHeaders } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+export default withSecurityHeaders(withPageUsage("draft", {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
@@ -202,8 +265,8 @@ export default withPageUsage("draft", {
         status: 204,
         headers: {
           ...CORS_HEADERS,
-          "Access-Control-Allow-Methods": "GET, PUT, OPTIONS",
-          "Access-Control-Allow-Headers": "authorization, content-type",
+          "Access-Control-Allow-Methods": "PUT, OPTIONS",
+          "Access-Control-Allow-Headers": "authorization, content-type, x-draft-timestamp",
         },
       });
     }
@@ -217,4 +280,4 @@ export default withPageUsage("draft", {
       },
     );
   },
-});
+}));

@@ -38,7 +38,27 @@
 #    arquivo misto com repositório do Ubuntu é comentada. FFMPEG_INSTALL_APT_DIR
 #    (default /etc/apt) existe para o teste.
 #
-# Travado por `test/ci-install-ffmpeg-15101.test.ts`.
+# 8. Cache dos .deb (#16550). Com FFMPEG_DEB_CACHE_DIR definido (o workflow
+#    restaura e grava o diretório com `actions/cache`):
+#    a. cache íntegro (SHA256SUMS lista exatamente os .deb presentes e todos os
+#       hashes conferem) -> `apt-get install` dos arquivos locais com o índice
+#       do apt isolado (sourcelist/sourceparts em /dev/null e lists vazio).
+#       Sem isso o apt acha a mesma versão no índice da imagem e baixa tudo do
+#       espelho, ignorando os arquivos. Teto FFMPEG_CACHE_INSTALL_TIMEOUT,
+#       default 60 s: sem rede são segundos, e o prazo é do caminho do apt;
+#    b. cache ausente, com hash divergente ou cuja instalação falha -> o caminho
+#       do apt descrito acima, como antes do #16550;
+#    c. o apt instalou -> os .deb baixados vão para o diretório, com SHA256SUMS
+#       novo, e o script escreve `save=true` em GITHUB_OUTPUT.
+#    O manifesto viaja junto com os .deb: ele pega cache truncado ou corrompido.
+#    Contra troca deliberada, a proteção é o escopo do cache do GitHub (PR não
+#    grava no cache que o master e as outras PRs leem).
+#    São .deb, e não um binário estático, para os testes usarem a mesma versão
+#    e os mesmos filtros do ffmpeg do Ubuntu que já usavam.
+# 9. Falha final sai no resumo do job como infraestrutura, não como teste.
+#
+# Travado por `test/ci-install-ffmpeg-15101.test.ts` e
+# `test/ci-ffmpeg-cache-16550.test.ts`.
 #
 # SUDO (default `sudo`) existe para o teste rodar sem root: SUDO= roda o
 # apt-get e o dpkg direto.
@@ -55,6 +75,8 @@ INSTALL_TIMEOUT="${FFMPEG_INSTALL_CMD_TIMEOUT:-${FFMPEG_INSTALL_INSTALL_TIMEOUT:
 CONFIGURE_TIMEOUT="${FFMPEG_INSTALL_CONFIGURE_TIMEOUT:-180}"
 DEADLINE="${FFMPEG_INSTALL_DEADLINE:-780}"
 BACKOFF="${FFMPEG_INSTALL_BACKOFF:-10}"
+CACHE_DIR="${FFMPEG_DEB_CACHE_DIR:-}"
+CACHE_TIMEOUT="${FFMPEG_INSTALL_CMD_TIMEOUT:-${FFMPEG_CACHE_INSTALL_TIMEOUT:-60}}"
 # `timeout --kill-after` soma este tanto ao teto no pior caso.
 KILL_AFTER=10
 SUDO="${SUDO-sudo}"
@@ -129,7 +151,104 @@ disable_microsoft_repo() {
   done
 }
 
+# Cache íntegro: o manifesto lista exatamente os .deb do diretório (nem a mais,
+# nem a menos, sem caminho) e todos os sha256 conferem.
+cache_intact() {
+  local manifest="$CACHE_DIR/SHA256SUMS" hash name f
+  local -A listed=()
+  [ -f "$manifest" ] || return 1
+  while read -r hash name || [ -n "$hash" ]; do
+    case "$name" in */*) return 1 ;; *.deb) ;; *) return 1 ;; esac
+    [ -f "$CACHE_DIR/$name" ] || return 1
+    listed["$name"]=1
+  done <"$manifest"
+  [ "${#listed[@]}" -gt 0 ] || return 1
+  for f in "$CACHE_DIR"/*.deb; do
+    [ -n "${listed[${f##*/}]:-}" ] || return 1
+  done
+  (cd "$CACHE_DIR" && sha256sum --check --strict --quiet SHA256SUMS >/dev/null 2>&1)
+}
+
+# Instala do cache. Devolve 1 quando não deu; `cache_failed` marca que o apt
+# chegou a rodar (e pode ter deixado o dpkg no meio).
+cache_failed=0
+cache_used_network=0
+install_from_cache() {
+  [ -n "$CACHE_DIR" ] || return 1
+  if [ ! -f "$CACHE_DIR/SHA256SUMS" ]; then
+    echo "[ci-install-ffmpeg] sem cache dos .deb; segue pelo apt."
+    return 1
+  fi
+  if ! cache_intact; then
+    echo "[ci-install-ffmpeg] cache recusado: SHA256SUMS não confere com os .deb (#16550); segue pelo apt."
+    return 1
+  fi
+  # Índice isolado: só os arquivos locais existem para o apt. Dependência que
+  # não esteja neles nem já instalada faz o apt recusar sem mexer em nada.
+  # pkgcache vazio = índice só em memória, sem sobrescrever o do sistema.
+  local lists="${CACHE_DIR%/}.lists" out rc
+  if ! mkdir -p "$lists/partial"; then
+    echo "[ci-install-ffmpeg] não consegui criar $lists; segue pelo apt."
+    return 1
+  fi
+  out="$(run_capped "$CACHE_TIMEOUT" env DEBIAN_FRONTEND=noninteractive \
+    apt-get "${APT_OPTS[@]}" \
+    -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=/dev/null \
+    -o "Dir::State::lists=$lists/" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= \
+    install -y --no-install-recommends "$CACHE_DIR"/*.deb 2>&1)"
+  rc=$?
+  printf '%s\n' "$out"
+  # Só afirma que não baixou depois de olhar a saída do apt.
+  local net=$'(^|\n)(Get|Ign|Err):[0-9]+ +(https?|mirror)'
+  if [[ "$out" =~ $net ]]; then cache_used_network=1; fi
+  if [ "$rc" = 0 ] && command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+    return 0
+  fi
+  cache_failed=1
+  echo "[ci-install-ffmpeg] instalação a partir do cache falhou; segue pelo apt."
+  return 1
+}
+
+# Guarda os .deb que o apt acabou de baixar. Fail-soft: falhar aqui só deixa o
+# cache sem gravar.
+fill_cache() {
+  local debs
+  [ -n "$CACHE_DIR" ] || return 0
+  debs=("$DOWNLOAD_DIR"/*.deb)
+  [ -f "${debs[0]}" ] || {
+    echo "[ci-install-ffmpeg] aviso: nenhum .deb em $DOWNLOAD_DIR; cache não gravado."
+    return 0
+  }
+  if mkdir -p "$CACHE_DIR" && rm -f "$CACHE_DIR"/*.deb "$CACHE_DIR/SHA256SUMS" \
+    && cp "${debs[@]}" "$CACHE_DIR"/ && (cd "$CACHE_DIR" && sha256sum -- *.deb >SHA256SUMS); then
+    echo "[ci-install-ffmpeg] ${#debs[@]} .deb guardados em $CACHE_DIR para o cache."
+    if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "save=true" >>"$GITHUB_OUTPUT"; fi
+  else
+    echo "[ci-install-ffmpeg] aviso: não consegui preparar o cache em $CACHE_DIR."
+  fi
+}
+
 disable_microsoft_repo
+
+if install_from_cache; then
+  if [ "$cache_used_network" = 1 ]; then
+    echo "::warning title=Cache do ffmpeg::o install a partir do cache baixou do espelho (ver linhas Get: acima)."
+  else
+    echo "[ci-install-ffmpeg] ffmpeg instalado a partir do cache, sem baixar do espelho."
+  fi
+  exit 0
+fi
+
+INSTALL_OPTS=()
+if [ -n "$CACHE_DIR" ]; then
+  # Diretório próprio de download: só o que este install baixar vai pro cache.
+  DOWNLOAD_DIR="${CACHE_DIR%/}.download"
+  if mkdir -p "$DOWNLOAD_DIR/partial"; then
+    INSTALL_OPTS=(-o "Dir::Cache::archives=$DOWNLOAD_DIR/" -o APT::Keep-Downloaded-Packages=true)
+  fi
+fi
+# `-f` só depois de um install do cache que falhou: conserta o que ele deixou.
+if [ "$cache_failed" = 1 ]; then INSTALL_OPTS+=(-f); fi
 
 attempt=1
 while [ "$attempt" -le "$ATTEMPTS" ]; do
@@ -138,7 +257,7 @@ while [ "$attempt" -le "$ATTEMPTS" ]; do
     break
   fi
   echo "[ci-install-ffmpeg] tentativa ${attempt}/${ATTEMPTS} (teto: update ${UPDATE_TIMEOUT}s, install ${INSTALL_TIMEOUT}s; restam $(remaining)s do prazo)"
-  if [ "$attempt" -gt 1 ]; then
+  if [ "$attempt" -gt 1 ] || [ "$cache_failed" = 1 ]; then
     # Um install morto no meio deixa o dpkg interrompido (#15110). É inócuo
     # quando não há nada pendente, então roda antes de toda nova tentativa.
     if run_capped "$CONFIGURE_TIMEOUT" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a; then
@@ -149,9 +268,10 @@ while [ "$attempt" -le "$ATTEMPTS" ]; do
   fi
   if run_capped "$UPDATE_TIMEOUT" apt-get "${APT_OPTS[@]}" update \
     && run_capped "$INSTALL_TIMEOUT" env DEBIAN_FRONTEND=noninteractive \
-      apt-get "${APT_OPTS[@]}" install -y --no-install-recommends ffmpeg; then
+      apt-get "${APT_OPTS[@]}" "${INSTALL_OPTS[@]}" install -y --no-install-recommends ffmpeg; then
     if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
       echo "[ci-install-ffmpeg] ffmpeg instalado na tentativa ${attempt}."
+      fill_cache
       exit 0
     fi
     echo "[ci-install-ffmpeg] apt saiu 0 mas ffmpeg/ffprobe não estão no PATH."
@@ -166,4 +286,9 @@ while [ "$attempt" -le "$ATTEMPTS" ]; do
 done
 
 echo "[ci-install-ffmpeg] ERRO: ffmpeg não instalado depois de ${ATTEMPTS} tentativas ou do prazo de ${DEADLINE}s (#15110)." >&2
+infra="Falha de INFRAESTRUTURA, não de teste: o ffmpeg não foi instalado (espelho apt do runner ou cache). Nenhum teste rodou neste job; rode o job de novo."
+echo "::error title=Infraestrutura: ffmpeg não instalado::$infra"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  printf '### Infraestrutura: ffmpeg não instalado\n\n%s\n' "$infra" >>"$GITHUB_STEP_SUMMARY"
+fi
 exit 1

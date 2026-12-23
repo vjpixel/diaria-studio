@@ -72,7 +72,13 @@ function makeFakeGh(seed: readonly FakeIssue[]): { run: GhRunFn; store: Map<numb
           state: i.state,
           labels: i.labels.map((name) => ({ name })),
           body: i.body,
-          comments: i.comments.map((comment) => typeof comment === "string" ? { body: comment } : comment),
+          // Cada comentário do `gh issue view --json comments` traz `authorAssociation`
+          // e `createdAt` (https://cli.github.com/manual/gh_issue_view).
+          comments: i.comments.map((comment) =>
+            typeof comment === "string"
+              ? { body: comment, authorAssociation: "OWNER", createdAt: "2026-08-01T00:00:00Z" }
+              : comment,
+          ),
         }),
         stderr: "",
       };

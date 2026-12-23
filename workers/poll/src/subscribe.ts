@@ -70,6 +70,7 @@ import {
 } from "../../../scripts/lib/shared/meta-capi.ts"; // #5504, #7776, #8388, #8572, #10230, #8543, #10393
 import { resolveVisitorId, warnExternalIdFieldMissingOnce } from "../../../scripts/lib/shared/visitor-id.ts"; // #8978
 import { applyKitSignupOriginField } from "../../../scripts/lib/shared/kit-signup-origin.ts"; // #6048
+import { isBotSignup, isDirectSignupCountry, signupCountry } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548/#16560
 // #7723: consome a maquinaria COMPARTILHADA (scripts/lib/shared/kit-doi.ts),
 // a mesma de `cursos` e `reativar`. Antes o poll tinha copias locais de
 // `resolveKitCreateState`/`vincularKitDoiForm` — duas implementacoes da
@@ -77,6 +78,7 @@ import { applyKitSignupOriginField } from "../../../scripts/lib/shared/kit-signu
 import {
   resolveKitCreateState,
   vincularKitDoiForm,
+  isNewKitSubscriber,
   extrairSubscriberId,
   mensagemSubscriberIdAusente,
 } from "../../../scripts/lib/shared/kit-doi.ts"; // #7723
@@ -628,6 +630,9 @@ export interface SubscribeResult {
   ok: boolean;
   status: number;
   reason?: "not_configured" | "subscribe_error";
+  /** #8548: `false` quando a assinatura já nasceu ativa. Ausente = não se sabe
+   * (backend Beehiiv) e a página mantém o texto de confirmação. */
+  needsConfirmation?: boolean;
 }
 
 /**
@@ -839,7 +844,7 @@ async function subscribeToBeehiiv(
 
 async function subscribeToKit(
   env: Env,
-  input: { name: string; email: string },
+  input: { name: string; email: string; country?: string },
   fetchImpl: typeof fetch = fetch,
   utm: SubscribeUtm = SUBSCRIBE_UTM_BY_SOURCE.jogar,
   origin: SubscribeOrigin = { referrer: "", clickId: "", externalId: "" },
@@ -883,7 +888,7 @@ async function subscribeToKit(
   // DOUBLE_OPT_IN_FLAG.enabledForWorkers OU sem KIT_DOI_FORM_ID configurado
   // (ver resolveKitCreateState acima) — era o literal fixo "active" antes
   // do #6340.
-  const createState = resolveKitCreateState(env.KIT_DOI_FORM_ID, "poll");
+  const createState = resolveKitCreateState(env.KIT_DOI_FORM_ID, "poll", console.error, input.country);
   const body: Record<string, unknown> = {
     email_address: input.email,
     state: createState,
@@ -934,7 +939,12 @@ async function subscribeToKit(
     // subscriber foi de fato criado `inactive` por este caminho — nunca
     // quando `createState === "active"` (worker fora do rollout), mesmo com
     // KIT_DOI_FORM_ID configurado por engano/antecipação.
-    if (createState === "inactive") {
+    // #8548: e-mail que JÁ existia segue pelo form de confirmação mesmo
+    // no cadastro direto: o upsert com `state: "active"` não promove quem está
+    // `inactive` (medido, #8194), então dizer "já está ativa" seria falso.
+    const needsConfirmation =
+      createState === "inactive" || (isDirectSignupCountry(input.country) && !(await isNewKitSubscriber(res)));
+    if (needsConfirmation) {
       const extraido = await extrairSubscriberId(res);
       if (extraido.ok) {
         await vincularKitDoiForm({
@@ -977,7 +987,7 @@ async function subscribeToKit(
     // explícita aqui continuar sendo o ÚNICO caminho de inscrição na
     // sequence pra esse caso. Best-effort: nunca falha a assinatura, só
     // loga — mesmo padrão de `vincularKitDoiForm`.
-    if (createState !== "inactive") {
+    if (!needsConfirmation) {
       const seqRes = await res.clone().json().catch(() => undefined) as { subscriber?: { id?: number } } | undefined;
       const seqSubscriberId = seqRes?.subscriber?.id;
       if (typeof seqSubscriberId === "number") {
@@ -1017,7 +1027,7 @@ async function subscribeToKit(
         }
       }
     }
-    return { ok: true, status: res.status };
+    return { ok: true, status: res.status, needsConfirmation };
   }
   // #6048 — mesmo racional do catch acima: loga o corpo do erro do Kit
   // (truncado, sem incluir o header de auth) em vez de descartar em silêncio.
@@ -1060,7 +1070,9 @@ function resolveBackend(env: Pick<Env, "SUBSCRIBE_BACKEND">): "beehiiv" | "kit" 
  */
 export async function subscribeViaConfiguredBackend(
   env: Env,
-  input: { name: string; email: string },
+  // #8548: `country` (`signupCountry(request)`) decide se entra direto. Sem
+  // ele, o cadastro confirma o e-mail, como antes.
+  input: { name: string; email: string; country?: string },
   fetchImpl: typeof fetch = fetch,
   utm: SubscribeUtm = SUBSCRIBE_UTM_BY_SOURCE.jogar,
   origin: SubscribeOrigin = { referrer: "", clickId: "", externalId: "" },
@@ -1082,6 +1094,7 @@ export interface SubscribeDeps {
  * Respostas:
  *   - 200 `{ ok: true }`  — assinou (ou honeypot silenciosamente descartado)
  *   - 400 `{ ok: false, error }` — opt-in ausente / e-mail inválido
+ *   - 403 `{ ok: false, error: "signup_blocked" }` — robô (#16560)
  *   - 429 `{ ok: false, error: "rate_limited" }` — abuso por IP
  *   - 503 `{ ok: false, error: "subscribe_unavailable" }` — secret Beehiiv não
  *          configurado (o form cai no fallback "assine pela página")
@@ -1105,6 +1118,14 @@ export async function handleJogarSubscribe(
     // Honeypot: 200 fake-success — não revela ao bot que foi pego.
     if (v.error === "honeypot") return json({ ok: true }, 200, env);
     return json({ ok: false, error: v.error }, v.status, env);
+  }
+
+  // #16560: robô que inscreve o e-mail de terceiros. 403, e não o 200 falso do
+  // honeypot: um 200 dispararia a conversão do pixel na página e enganaria uma
+  // pessoa real que caísse na regra.
+  if (isBotSignup(request)) {
+    console.log(JSON.stringify({ event: "signup_blocked_bot", country: signupCountry(request) }));
+    return json({ ok: false, error: "signup_blocked" }, 403, env);
   }
 
   const ip =
@@ -1160,7 +1181,7 @@ export async function handleJogarSubscribe(
   // #6291: seleção de backend via a ÚNICA função exportada — ver docstring
   // de `subscribeViaConfiguredBackend` acima sobre por que um 6º handler
   // desguardado deixou de ser possível.
-  const result = await subscribeViaConfiguredBackend(env, { name: v.name, email: v.email }, fetchImpl, utm, origin);
+  const result = await subscribeViaConfiguredBackend(env, { name: v.name, email: v.email, country: signupCountry(request) }, fetchImpl, utm, origin);
   if (result.ok) {
     // #5504/hotfix pós-merge: CompleteRegistration pra Meta Conversions API
     // — fire-and-forget best-effort, DEPOIS que o cadastro na Beehiiv já foi
@@ -1216,7 +1237,9 @@ export async function handleJogarSubscribe(
     } else {
       await sendEvent;
     }
-    return json(dedup ? { ok: true, event_id: dedup.eventId } : { ok: true }, 200, env);
+    // #8548: `confirm: false` faz a página dizer que a assinatura já vale.
+    const confirm = result.needsConfirmation === false ? { confirm: false } : {};
+    return json(dedup ? { ok: true, event_id: dedup.eventId, ...confirm } : { ok: true, ...confirm }, 200, env);
   }
   if (result.reason === "not_configured") {
     return json({ ok: false, error: "subscribe_unavailable" }, 503, env);

@@ -159,7 +159,7 @@ describe("página /preferencias no Worker (#14537)", () => {
     const res = await handlePreferenciasGet(new Request(`https://especial.diar.ia.br/preferencias?t=${token}`), env);
     const body = await res.text();
     assert.equal(res.status, 200);
-    assert.equal(res.headers.get("Cache-Control"), "no-store");
+    assert.equal(res.headers.get("Cache-Control"), "private, no-store");
     assert.deepEqual([...POLL._map], before);
     for (const k of MOSTRADOS) assert.ok(body.includes(`value="${k}"`), `caixa de ${k}`);
     assert.match(body, /value="stack">/);

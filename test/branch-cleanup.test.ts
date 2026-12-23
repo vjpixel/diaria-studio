@@ -13,41 +13,49 @@ import {
 import type { SessionRecord } from "../scripts/lib/session-registry.ts";
 
 describe("classifyBranchForCleanup (#6802)", () => {
+  it("#16431: PR MERGED com head diferente do commit da branch -> needs-review", () => {
+    for (const localSha of ["bbb", null]) {
+      const r = classifyBranchForCleanup({ branch: "x", prStates: ["MERGED"], mergedHeadOids: ["aaa"], localSha, isAncestorOfMaster: false });
+      assert.equal(r.verdict, "needs-review");
+      assert.match(r.reason, /não é o head/);
+    }
+  });
+
   it("PR MERGED -> safe-delete, mesmo sem ser ancestral (caso real: squash-merge)", () => {
-    const r = classifyBranchForCleanup({ branch: "continuo/fix-6043", prStates: ["MERGED"], isAncestorOfMaster: false });
+    const r = classifyBranchForCleanup({ branch: "continuo/fix-6043", prStates: ["MERGED"], mergedHeadOids: ["aaa"], localSha: "aaa", isAncestorOfMaster: false });
     assert.equal(r.verdict, "safe-delete");
     assert.match(r.reason, /MERGED/);
   });
 
   it("é ancestral de master, sem nenhuma PR -> safe-delete (sinal secundário: push direto)", () => {
-    const r = classifyBranchForCleanup({ branch: "old-direct-push", prStates: [], isAncestorOfMaster: true });
+    const r = classifyBranchForCleanup({ branch: "old-direct-push", prStates: [], mergedHeadOids: ["aaa"], localSha: "aaa", isAncestorOfMaster: true });
     assert.equal(r.verdict, "safe-delete");
     assert.match(r.reason, /ancestral/);
   });
 
   it("PR CLOSED sem merge, não ancestral -> needs-review, nunca safe-delete", () => {
-    const r = classifyBranchForCleanup({ branch: "abandoned", prStates: ["CLOSED"], isAncestorOfMaster: false });
+    const r = classifyBranchForCleanup({ branch: "abandoned", prStates: ["CLOSED"], mergedHeadOids: ["aaa"], localSha: "aaa", isAncestorOfMaster: false });
     assert.equal(r.verdict, "needs-review");
     assert.match(r.reason, /CLOSED/);
   });
 
   it("sem PR nenhuma, não ancestral -> needs-review (WIP nunca submetido)", () => {
-    const r = classifyBranchForCleanup({ branch: "wip-nunca-teve-pr", prStates: [], isAncestorOfMaster: false });
+    const r = classifyBranchForCleanup({ branch: "wip-nunca-teve-pr", prStates: [], mergedHeadOids: ["aaa"], localSha: "aaa", isAncestorOfMaster: false });
     assert.equal(r.verdict, "needs-review");
   });
 
   it("múltiplas PRs pro mesmo branch, uma delas MERGED -> safe-delete (MERGED vence)", () => {
-    const r = classifyBranchForCleanup({ branch: "reused-name", prStates: ["CLOSED", "MERGED"], isAncestorOfMaster: false });
+    const r = classifyBranchForCleanup({ branch: "reused-name", prStates: ["CLOSED", "MERGED"], mergedHeadOids: ["aaa"], localSha: "aaa", isAncestorOfMaster: false });
     assert.equal(r.verdict, "safe-delete");
   });
 
   it("PR OPEN (ainda em revisão) sem ser ancestral -> needs-review, NUNCA safe-delete (fail-closed sobre trabalho em curso)", () => {
-    const r = classifyBranchForCleanup({ branch: "still-open", prStates: ["OPEN"], isAncestorOfMaster: false });
+    const r = classifyBranchForCleanup({ branch: "still-open", prStates: ["OPEN"], mergedHeadOids: ["aaa"], localSha: "aaa", isAncestorOfMaster: false });
     assert.equal(r.verdict, "needs-review");
   });
 
   it("PR MERGED e ancestral SIMULTANEAMENTE -> safe-delete via MERGED (critério primário, não depende do secundário coincidir)", () => {
-    const r = classifyBranchForCleanup({ branch: "both-signals", prStates: ["MERGED"], isAncestorOfMaster: true });
+    const r = classifyBranchForCleanup({ branch: "both-signals", prStates: ["MERGED"], mergedHeadOids: ["aaa"], localSha: "aaa", isAncestorOfMaster: true });
     assert.equal(r.verdict, "safe-delete");
     assert.match(r.reason, /MERGED/, "MERGED é checado primeiro — a razão deve refletir o critério primário, não o secundário");
   });
@@ -58,7 +66,7 @@ describe("classifyBranchForCleanup (#6802)", () => {
     const r = classifyBranchForCleanup({
       branch: "continuo/fix-5894-server-ts-refactor",
       prStates: ["MERGED"],
-      isAncestorOfMaster: false,
+      mergedHeadOids: ["aaa"], localSha: "aaa", isAncestorOfMaster: false,
     });
     assert.equal(r.verdict, "safe-delete", "critério ingênuo (só ancestor) erraria isto — MERGED via gh é o critério primário");
   });

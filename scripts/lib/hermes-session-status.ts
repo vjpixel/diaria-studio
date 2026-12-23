@@ -53,7 +53,7 @@
  */
 
 /** Campos que a decisão do editor (03/09/2026) nomeou explicitamente.
- * Ajustar aqui (ou via `--fields` no CLI) quando o schema real de
+ * Ajustar aqui (o `--fields` do CLI só reduz, #16431) quando o schema real de
  * `sessions.json` for confirmado — nunca ampliar "pra garantir que pega
  * tudo": a lista curta É o mecanismo de segurança, não um detalhe a
  * completar depois. */

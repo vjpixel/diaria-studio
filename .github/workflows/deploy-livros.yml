@@ -49,6 +49,9 @@ on:
       - 'scripts/lib/shared/ai-referrer-log.ts'
       - 'scripts/lib/shared/indexnow-key-route.ts'
       - 'scripts/lib/shared/page-usage.ts'
+      - 'scripts/lib/shared/identity-request.ts'
+      - 'scripts/lib/shared/redact-pii.ts'
+      - 'scripts/lib/shared/security-headers.ts'
       - 'scripts/lib/shared/workers-dev-redirect.ts'
       - 'scripts/lib/title-similarity.ts'
   workflow_dispatch:

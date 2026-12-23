@@ -93,7 +93,7 @@ async function handleArticleRequest(request: Request, env: Env, article: GatedAr
     if (!email) return env.ASSETS.fetch(request);
 
     const outcome = await checkApoioGate(env, email);
-    if (outcome.status === "meets_threshold") return html(article.fullHtml);
+    if (outcome.status === "meets_threshold") return html(article.fullHtml, { "Cache-Control": PRIVATE_CACHE_CONTROL });
     // #4321 (mesma distinção herdada de cursos): resposta ao visitante é
     // SEMPRE o teaser aqui — `reason` só existiria pra log/alarme futuro,
     // que este worker (ainda) não tem (ver PR body — fora de escopo #7030).
@@ -131,7 +131,8 @@ async function handleGateVerify(request: Request, env: Env): Promise<Response> {
 }
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
-export default withPageUsage("artigos", {
+import { PRIVATE_CACHE_CONTROL, withSecurityHeaders, withVaryCookie } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+export default withSecurityHeaders(withPageUsage("artigos", {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
@@ -163,7 +164,8 @@ export default withPageUsage("artigos", {
 
     const article = articleForPath(url.pathname);
     if (article && request.method === "GET") {
-      return handleArticleRequest(request, env, article);
+      // #16389: o que sai neste caminho varia pelo cookie de sessão.
+      return withVaryCookie(await handleArticleRequest(request, env, article));
     }
     if (url.pathname === "/gate" && request.method === "GET") {
       const slug = url.searchParams.get("article") ?? "";
@@ -178,7 +180,7 @@ export default withPageUsage("artigos", {
 
     return env.ASSETS.fetch(request);
   },
-});
+}), { identityParams: ["t"] });
 
 // Reexportado só pra o `wrangler.toml` comentar contra a MESMA fonte. O
 // `run_worker_first` do TOML não lista os caminhos gateados (o `/*` já os

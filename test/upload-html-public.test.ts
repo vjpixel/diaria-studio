@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 import {
   uploadHtml,
   htmlPutSig,
+  htmlPutSigV2,
   buildDraftUrl,
   findUnresolvedImgPlaceholders,
   mergeFieldIntoJson,
@@ -80,7 +81,7 @@ describe("uploadHtml — dry-run", () => {
     assert.equal(r.edition, "260514");
     assert.equal(r.dry_run, true);
     assert.ok(r.bytes > "<p>hello</p>".length, "bytes should include preview wrapper");
-    assert.match(r.url, /\/260514-[0-9a-f]{6}$/);
+    assert.match(r.url, /\/260514-[0-9a-f]{32}$/);
   });
 });
 
@@ -94,11 +95,13 @@ describe("uploadHtml — real PUT", () => {
     let capturedUrl: string | null = null;
     let capturedAuth: string | null = null;
     let capturedBody: string | null = null;
+    let capturedTimestamp: string | null = null;
 
     const fetchStub = (url: string | URL, init?: RequestInit): Promise<Response> => {
       capturedUrl = String(url);
       capturedAuth = (init?.headers as Record<string, string>)?.Authorization ?? null;
       capturedBody = init?.body as string;
+      capturedTimestamp = (init?.headers as Record<string, string>)?.["X-Draft-Timestamp"] ?? null;
       return Promise.resolve(
         new Response(JSON.stringify({ ok: true, key: "260514", bytes: html.length, ttl_seconds: 43200 }), {
           status: 200,
@@ -116,9 +119,9 @@ describe("uploadHtml — real PUT", () => {
     });
 
     // #1494: URL includes content hash (of wrapped HTML, not raw)
-    assert.match(capturedUrl!, /^https:\/\/test\.workers\.dev\/260514-[0-9a-f]{6}$/);
-    const hashMatch = capturedUrl!.match(/260514-([0-9a-f]{6})$/);
-    assert.equal(capturedAuth, `Bearer ${htmlPutSig(SECRET, `260514-${hashMatch![1]}`)}`);
+    assert.match(capturedUrl!, /^https:\/\/test\.workers\.dev\/260514-[0-9a-f]{32}$/);
+    const hashMatch = capturedUrl!.match(/260514-([0-9a-f]{32})$/);
+    assert.equal(capturedAuth, `Bearer ${htmlPutSigV2(SECRET, `260514-${hashMatch![1]}`, capturedBody!, capturedTimestamp!)}`);
     assert.ok(capturedBody!.includes(html), "body should contain original HTML");
     assert.ok(capturedBody!.includes("preview-wrapper"), "body should include mobile wrapper");
     assert.equal(r.ttl_seconds, 43200);
@@ -297,7 +300,7 @@ describe("main() --persist-to + dry-run guard via CLI (#1734 review)", () => {
     // dry-run não sobe nada → não pode persistir URL que daria 404.
     assert.equal(existsSync(persistPath), false, "dry-run não deve gravar o persist file");
     // stdout ainda traz a URL computada (com hash).
-    assert.match(r.stdout, /260602-social-[0-9a-f]{6}/);
+    assert.match(r.stdout, /260602-social-[0-9a-f]{32}/);
   });
 });
 
@@ -323,7 +326,7 @@ describe("uploadHtml + --persist-to integração (#1734)", () => {
       secret: SECRET,
       fetchImpl: fetchStub as unknown as typeof fetch,
     });
-    assert.match(r.url, /260602-social-[0-9a-f]{6}$/);
+    assert.match(r.url, /260602-social-[0-9a-f]{32}$/);
     assert.notEqual(r.dry_run, true);
 
     const persistPath = resolve(dir, "05-social-preview.json");

@@ -184,7 +184,7 @@ describe("studio-server com o guard (#16367)", () => {
   after(async () => {
     await server.close();
     await protectedServer.close();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
   it("Host estranho recebe 403 em API e em asset estático", async () => {
