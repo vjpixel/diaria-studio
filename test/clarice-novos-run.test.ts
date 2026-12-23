@@ -14,7 +14,8 @@
  */
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { relinkPreviewInUse } from "../scripts/monthly-relink-to-diaria.ts";
 import { checkListCapacity } from "../scripts/clarice-check-list-capacity.ts";
 import { readNovosCutoff } from "../scripts/lib/clarice-novos-cutoff.ts";
 import { readNovosRunStatus } from "../scripts/lib/clarice-novos-run-status.ts";
@@ -760,5 +761,58 @@ describe("clarice-novos-run (#4941)", () => {
   it("NovosAbort sempre carrega code=1 (o código de disparo incerto, 3 desde #5743, nunca passa por exceção, ver #4949)", () => {
     const e = new NovosAbort("x");
     assert.equal(e.code, 1);
+  });
+});
+
+describe("#16289 relink do HTML em uso no novos", () => {
+  const saved: Record<string, string | undefined> = {};
+  before(() => {
+    for (const k of ENV_KEYS) {
+      saved[k] = process.env[k];
+      process.env[k] = "test-key";
+    }
+  });
+  after(() => {
+    for (const k of ENV_KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  });
+
+  it("HTML em uso sem relink: o --create já lê os links trocados", async () => {
+    const root = mkdtempSync(join(tmpdir(), "novos-16289-html-"));
+    const dir = join(root, "data/monthly/2607-08");
+    mkdirSync(join(dir, "_internal"), { recursive: true });
+    const ed = join(root, "data/editions/2607/260703/_internal");
+    mkdirSync(ed, { recursive: true });
+    writeFileSync(join(ed, "site-page-published.json"), JSON.stringify({ published: true, merged: true, slug: "edicao-ficticia" }));
+    const src = "https://veiculo.example.com/materia";
+    writeFileSync(join(dir, "_internal/raw-destaques.json"), JSON.stringify({ destaques: [{ edition: "260703", url: src }] }));
+    const html = join(dir, "_internal/cloudflare-preview.html");
+    writeFileSync(html, `<a href="${src}">matéria</a>`);
+    const fake = makeFakeExec(goldenHandlers());
+    let atCreate = "";
+    const exec: ExecFn = (script, args) => {
+      if (args.includes("--create")) atCreate = readFileSync(html, "utf8");
+      return fake.exec(script, args);
+    };
+    const r = await runNovos([], baseDeps(root, { exec, relinkPreview: () => relinkPreviewInUse(dir, root) }));
+    assert.equal(r.code, 0, r.reportMarkdown);
+    assert.match(atCreate, /https:\/\/diar\.ia\.br\/p\/edicao-ficticia\?/);
+  });
+
+  it("roda antes do --create e vai para o relatório; não roda em --dry-run", async () => {
+    const root = mkdtempSync(join(tmpdir(), "novos-16289-"));
+    const { exec, calls } = makeFakeExec(goldenHandlers());
+    const seen: number[] = [];
+    const deps = baseDeps(root, { exec, relinkPreview: () => (seen.push(calls.length), "relink aplicado (teste)") });
+    const r = await runNovos([], deps);
+    assert.equal(r.code, 0, r.reportMarkdown);
+    assert.match(r.reportMarkdown, /relink aplicado \(teste\)/);
+    const create = calls.findIndex((c) => c.args.includes("--create"));
+    assert.equal(seen.length, 1);
+    assert.ok(seen[0] <= create, "relink antes do --create");
+    await runNovos(["--dry-run"], deps);
+    assert.equal(seen.length, 1, "dry-run não grava");
   });
 });

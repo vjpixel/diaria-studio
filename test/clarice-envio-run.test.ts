@@ -812,6 +812,17 @@ describe("clarice-envio-run (#5026)", () => {
   });
 
   describe("runEnvio — caminho feliz completo", () => {
+    it("#16289: relink do HTML em uso entra no relatório; --plan-only não grava", async () => {
+      const seen: string[] = [];
+      const relinkPreview = (c: string) => (seen.push(c), "relink aplicado (teste)");
+      const r = await runEnvio(baseDeps(freshRoot(), { exec: makeFakeExec(goldenHandlers()).exec, relinkPreview }));
+      assert.equal(r.code, 0, r.reportMarkdown);
+      assert.match(r.reportMarkdown, /relink aplicado \(teste\)/);
+      assert.deepEqual(seen, [CYCLE]);
+      await runEnvio(baseDeps(freshRoot(), { exec: makeFakeExec(goldenHandlers()).exec, relinkPreview }), { planOnly: true });
+      assert.equal(seen.length, 1);
+    });
+
     it("onda única: monta a onda e agenda com sucesso (code 0)", async () => {
       const root = freshRoot();
       const { exec, calls } = makeFakeExec(goldenHandlers());
