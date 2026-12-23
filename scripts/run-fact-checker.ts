@@ -888,9 +888,12 @@ export function normalizeFactCheckResult(
     throw new Error("fact-checker output não é um objeto JSON");
   }
   const obj = raw as Record<string, unknown>;
+  // #16428: sem `claims` não houve checagem; zero claims aprovaria o texto.
+  if (!Array.isArray(obj.claims)) {
+    throw new Error("fact-checker output sem a lista `claims` — re-despachar o fact-checker");
+  }
 
-  const claims: FactClaim[] = Array.isArray(obj.claims)
-    ? (obj.claims as FactClaim[])
+  const claims: FactClaim[] = (obj.claims as FactClaim[])
         .filter(
           // destaque: validar que é um número finito, OU o literal "secondary"
           // (#8992 — claim de item fora de D1-D3) (#2468 finding 2 + code-review).
@@ -932,9 +935,7 @@ export function normalizeFactCheckResult(
         // #12540: claim conferido só contra o article.summary nunca sai verde.
         .map(downgradeSummaryOnlyClaim)
         // #12537: fonte principal só em prévia de paywall nunca dá NOT_FOUND.
-        .map((c) => recastPreviewNotFound(c, previews))
-    : [];
-
+        .map((c) => recastPreviewNotFound(c, previews));
   const summary: FactCheckSummary = {
     total: claims.length,
     sustained: claims.filter((c) => c.verdict === "SUSTAINED").length,
@@ -1475,8 +1476,18 @@ async function main(): Promise<number | void> {
         `  Fact-check incremental (#14035): rechecado ${inc.units.join(", ")}; reaproveitado ${inc.reused.join(", ") || "(nada)"}.`,
       );
     } else {
-      const raw = JSON.parse(readFileSync(inputPath, "utf8")) as unknown;
-      result = normalizeFactCheckResult(raw, edition, { manifest });
+      try {
+        const raw = JSON.parse(readFileSync(inputPath, "utf8")) as unknown;
+        result = normalizeFactCheckResult(raw, edition, { manifest });
+        const sent = (raw as { claims: unknown[] }).claims.length;
+        if (result.claims.length === 0 && sent > 0) {
+          throw new Error(`nenhum dos ${sent} claim(s) tem text/verdict/destaque válidos — re-despachar o fact-checker`);
+        }
+      } catch (e) {
+        // #16428: aviso visível no gate (stdout); exit 1 segue não bloqueante.
+        console.log(formatFactCheckUnavailableMessage(`${(e as Error).message} (${inputPath})`));
+        return 1;
+      }
     }
     // #11671: carimbo do conteúdo checado. Preservado se já existe (re-rodar
     // --check-blocking depois de editar o texto NÃO recarimba — senão a

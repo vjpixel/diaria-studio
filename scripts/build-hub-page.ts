@@ -601,7 +601,14 @@ function runFactCheckGate(slug: string, skipFactCheck: boolean, dataDirOverride?
       );
       process.exit(2);
     }
-    claims = report.claims ?? [];
+    // #16428: relatório sem `claims` não é um hub sem problemas.
+    if (!Array.isArray(report?.claims)) {
+      process.stderr.write(
+        `[build-hub-page] ${slug}: ${reportPath} sem a lista \`claims\` — gate de conteúdo NÃO verificado. Rode o fact-checker (mode:hub) de novo.\n`,
+      );
+      process.exit(2);
+    }
+    claims = report.claims;
     contradictions = report.contradictions ?? [];
   }
 

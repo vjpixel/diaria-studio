@@ -91,6 +91,27 @@ import {
   unblockOrphanedSentOrQueuedEmails,
 } from "./clarice-build-segment.ts";
 
+function isMissing(e: unknown): boolean {
+  return (e as NodeJS.ErrnoException).code === "ENOENT";
+}
+
+function unreadable(path: string, e: unknown): Error {
+  return new Error(
+    `não consegui ler ${path} (${(e as Error).message}). Nada foi desbloqueado: sem esse arquivo, contato já ` +
+      "enfileirado pareceria órfão. Confira o sync do Drive/permissões e rode de novo.",
+  );
+}
+
+/** Conteúdo do arquivo; `null` só se ele não existe; outra falha lança (#16428). */
+function readTextOrNull(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (e) {
+    if (isMissing(e)) return null;
+    throw unreadable(path, e);
+  }
+}
+
 /** Lê o 1º campo (coluna `email`) de todo `*.csv` em `segmentsDir` — inclui
  *  `daily.csv`/`novos.csv`/`engajados.csv`/`ramp-warm.csv` e os
  *  `d{N}-*-{A,B,C}.csv` das ondas diárias. Todo artefato de seleção vivo do
@@ -100,16 +121,14 @@ export function collectCurrentlyReferencedEmails(segmentsDir: string): Set<strin
   let files: string[];
   try {
     files = readdirSync(segmentsDir).filter((f) => f.endsWith(".csv"));
-  } catch {
-    return out; // diretório ausente (ciclo sem builds ainda) — universo vazio.
+  } catch (e) {
+    if (isMissing(e)) return out; // diretório ausente (ciclo sem builds ainda) — universo vazio.
+    throw unreadable(segmentsDir, e);
   }
   for (const f of files) {
-    let content: string;
-    try {
-      content = readFileSync(resolve(segmentsDir, f), "utf8");
-    } catch {
-      continue; // arquivo ilegível não derruba o resto da varredura.
-    }
+    // #16428: CSV ilegível aborta — pulá-lo faria seus contatos parecerem órfãos.
+    const content = readTextOrNull(resolve(segmentsDir, f));
+    if (content === null) continue;
     // Papa.parse (não split(",") ingênuo) — mesma lib já usada por
     // `clarice-build-segment.ts` pra ESCREVER estes CSVs (`Papa.unparse`);
     // usar o par certo pra LER protege contra um campo `email` que um
@@ -126,16 +145,10 @@ export function collectCurrentlyReferencedEmails(segmentsDir: string): Set<strin
 /** Lê a coluna `email` de UM CSV de onda (`{key}.csv` em `segmentsDir`) —
  *  mesmo parser (Papa.parse) de `collectCurrentlyReferencedEmails`, fatorado
  *  pra reuso pontual (#8117: ler só o CSV do grupo suspenso, não o ciclo
- *  inteiro). Tolerante: arquivo ausente/ilegível → `[]`, nunca lança —
- *  mesma postura fail-soft do resto deste script. */
+ *  inteiro). Arquivo ausente → `[]`; presente e ilegível lança (#16428). */
 export function readGroupCsvEmails(segmentsDir: string, key: string): string[] {
-  const path = resolve(segmentsDir, `${key}.csv`);
-  let content: string;
-  try {
-    content = readFileSync(path, "utf8");
-  } catch {
-    return [];
-  }
+  const content = readTextOrNull(resolve(segmentsDir, `${key}.csv`));
+  if (content === null) return [];
   const parsed = Papa.parse<Record<string, string>>(content, { header: true, skipEmptyLines: true });
   const out: string[] = [];
   for (const row of parsed.data) {
@@ -230,16 +243,19 @@ export function findNeverImportedWaveGroups(
 }
 
 /** Lê `{grupo}-manifest.json` e devolve os nomes de CSV das células (`file`).
- *  Tolerante: ilegível → `[]`. */
+ *  Ausente → `[]`; ilegível ou que não é uma lista lança (#16428). */
 export function readManifestCsvFiles(segmentsDir: string, group: string): string[] {
+  const path = resolve(segmentsDir, `${group}-manifest.json`);
+  const content = readTextOrNull(path);
+  if (content === null) return [];
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(readFileSync(resolve(segmentsDir, `${group}-manifest.json`), "utf8"));
-    return Array.isArray(parsed)
-      ? parsed.map((e: { file?: unknown }) => e?.file).filter((f): f is string => typeof f === "string")
-      : [];
-  } catch {
-    return [];
+    parsed = JSON.parse(content);
+  } catch (e) {
+    throw unreadable(path, e);
   }
+  if (!Array.isArray(parsed)) throw unreadable(path, new Error("não é uma lista"));
+  return parsed.map((e: { file?: unknown }) => e?.file).filter((f): f is string => typeof f === "string");
 }
 
 /**
@@ -257,8 +273,9 @@ export function findNeverImportedWaveEmails(
   let files: string[];
   try {
     files = readdirSync(segmentsDir);
-  } catch {
-    return { groups: [], emails: [] };
+  } catch (e) {
+    if (isMissing(e)) return { groups: [], emails: [] };
+    throw unreadable(segmentsDir, e);
   }
   // Fail-safe (F5 do review): `loadGroupCampaigns` devolve [] pra arquivo
   // corrompido, o que aqui faria TODA onda com campanha parecer "nunca

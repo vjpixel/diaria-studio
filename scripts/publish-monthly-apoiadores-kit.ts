@@ -297,6 +297,23 @@ export function describeSendAtResolution(r: ApoiadoresSendAtResolution): string 
   }
 }
 
+/** #16428: state ilegível depois de tocar o Kit — a mensagem precisa trazer o id. */
+function rereadState(
+  deps: Pick<ApoiadoresKitDeps, "readState">,
+  dir: string,
+  broadcastId: number,
+  done: "CRIADO" | "ATUALIZADO",
+): ApoiadoresState | null {
+  try {
+    return deps.readState(dir);
+  } catch (e) {
+    throw new Error(
+      `o broadcast Kit id=${broadcastId} FOI ${done}, mas o state do ciclo não pôde ser relido e NÃO foi ` +
+        `gravado. NÃO reexecute sem conferir o painel do Kit. ${(e as Error).message}`,
+    );
+  }
+}
+
 const defaultDeps: ApoiadoresKitDeps = {
   renderEmail: renderMonthlyApoiadoresKitEmail,
   readState: readApoiadoresState,
@@ -792,7 +809,7 @@ async function runUpdate(opts: {
 
   // Mesma checagem de corrida do caminho de criação: outra invocação trocou o
   // id registrado enquanto esta atualizava? Não sobrescreve o registro dela.
-  const freshState = deps.readState(dir);
+  const freshState = rereadState(deps, dir, broadcastId, "ATUALIZADO");
   if (freshState?.kitBroadcastId != null && freshState.kitBroadcastId !== broadcastId) {
     throw new Error(
       `race de idempotência: esta invocação atualizou o broadcast Kit id=${broadcastId}, mas o state do ciclo ` +
@@ -1174,7 +1191,7 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
   // nesse intervalo, sobrescrever agora apagaria a confirmação de envio do
   // editor. Re-lê e aborta sem escrever nesse caso — não é um lock, é um
   // re-check adequado a um CLI manual de baixa frequência.
-  const freshState = deps.readState(dir);
+  const freshState = rereadState(deps, dir, created.id, "CRIADO");
 
   // #7633 (2º achado do silent-failure-hunter): a corrida simétrica — duas
   // invocações passam pelo guard de idempotência lendo o MESMO state sem
