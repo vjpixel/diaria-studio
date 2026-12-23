@@ -131,6 +131,11 @@
       "status": "rejeitado",
       "reason": "decisão do editor no gate da edição 261215",
       "decided_at": "2026-12-14T18:14:50Z"
+    },
+    "alalmas@gmail.com": {
+      "status": "rejeitado",
+      "reason": "rejeitado pelo editor no gate 4 da 261224: pessoa física, não é newsletter",
+      "decided_at": "2026-12-23T21:42:11Z"
     }
   }
 }
