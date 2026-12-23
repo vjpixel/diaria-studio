@@ -110,7 +110,8 @@ describe("#16620 — aviso de expiração da versão da Graph", () => {
     const seen: boolean[] = [];
     await main({
       argv: [],
-      env: {},
+      // #16625: sem isto o main() contaria a falha no data/ real do checkout.
+      env: { CI: "true" },
       checkVersion: async (o) => {
         seen.push(o.dryRun);
         return [];
