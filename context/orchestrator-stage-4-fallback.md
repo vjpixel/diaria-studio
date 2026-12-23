@@ -541,7 +541,9 @@ Tratar cada substituição D{N} ↔ item do pool como as 2 operações independe
 
 A nota do dia substitui o texto fixo de abertura: 1 a 2 frases do editor, assinadas "Pixel", ligadas à edição (o que ele testou, achou ou discorda). Sem nota, a edição começa direto no DESTAQUE 1.
 
-**A cada apresentação:** `npx tsx scripts/set-editor-note.ts --edition-dir {EDITION_DIR} --show`.
+**Guardar antes de existir a edição (#16567):** `npx tsx scripts/set-editor-note.ts --edition {AAMMDD} --text-file {arquivo}` grava o texto aprovado em `data/editor-notes/{AAMMDD}.md`, sem criar a edição. `--list` lista datas e textos. `--notes-dir DIR` permite usar armazenamento isolado nos testes.
+
+**A cada apresentação:** `npx tsx scripts/set-editor-note.ts --edition-dir {EDITION_DIR} --show`. Aplica a nota da data se não houver nota local; se mudou o reviewed, re-renderizar (receita M) antes de mostrar o preview ou consumir a decisão do painel (o hash antigo fica stale). A nota ditada na hora prevalece. `--remove` impede reaplicar o mesmo texto guardado. Mostrar todas as `unused_notes` com data e texto como aviso ao editor: a checagem conservadora avisa qualquer data anterior sem o texto no reviewed, inclusive edição ausente ou que já saiu sem a nota. Não transportar o texto atrasado automaticamente. As notas guardadas permanecem no arquivo para auditoria.
 - `note` preenchida: mostrar o texto em `{editor_note_line}`. Com `old_opening` preenchido, a edição ainda abre com o texto antigo: dizer isso no lugar de "sem nota" e oferecer gravar a nota ou `--remove`. Exit 1 citando um parágrafo do editor: mostrá-lo e perguntar se entra na nota ou sai (`--force`).
 - `note` `null`: `sem nota (a edição começa no D1)` e, abaixo, 2 ou 3 perguntas curtas tiradas dos destaques, que só o editor sabe responder. Ex.: "Você já usou o {produto do D1}?", "Concorda com {afirmação do D2}?". Encerrar com `responda "nota: ..."`. As perguntas saem só na 1ª apresentação; nas seguintes, só a linha do estado.
 
