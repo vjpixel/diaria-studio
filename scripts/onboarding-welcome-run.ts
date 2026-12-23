@@ -115,7 +115,9 @@ import {
   type OpenStats,
   type RunAction,
 } from "./lib/onboarding-state.ts";
-import { brevoPost, brevoGet, brevoDelete, resolveOrCreateBrevoFolder } from "./lib/brevo-client.ts";
+import { brevoPost, brevoGet, brevoDelete, resolveOrCreateBrevoFolder, BrevoRateLimitError } from "./lib/brevo-client.ts";
+import { assertBrevoCampaignPayloadTemplateValid } from "./lib/brevo-template-lint.ts";
+import { isPreSendNetworkError } from "./lib/facebook-publish-retry.ts"; // #16427
 import { isMainModule } from "./lib/cli-args.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts";
 import { readTopVideoRecord, TOP_VIDEO_RECORD_RELPATH } from "./lib/onboarding-top-video.ts";
@@ -794,6 +796,8 @@ export async function scheduleEmail3Campaign(opts: {
   entries: OnboardingEntry[];
   nowSec: number;
   isoNow: string;
+  /** #16427: chamado imediatamente antes do POST que cria/agenda a campanha. */
+  beforeSend?: () => void;
 }): Promise<{ campaignId: number; listId: number }> {
   const { apiKey, cfg, entries } = opts;
   // #10870: cohort vazio criaria lista vazia e uma campanha sem ninguém.
@@ -808,7 +812,7 @@ export async function scheduleEmail3Campaign(opts: {
     await upsertContactInList({ apiKey, email: e.email, listId });
   }
   const dateTag = new Date(opts.nowSec * 1000).toISOString().slice(0, 10);
-  const campaign = (await brevoPost(apiKey, "/emailCampaigns", {
+  const payload = {
     name: `Onboarding D10 ${dateTag}`,
     subject: opts.snippet.assunto ?? "",
     sender: opts.sender,
@@ -818,7 +822,11 @@ export async function scheduleEmail3Campaign(opts: {
     // #10603: decisão do editor (20/10/2026) — e-mail 3 sai automático,
     // sem aprovação manual por lote. Mesmo lead mínimo do transacional.
     scheduledAt: computeMinScheduledAt(),
-  })) as { id: number };
+  };
+  // Recusa local do payload antes da marca: não é envio sem confirmação.
+  assertBrevoCampaignPayloadTemplateValid("/emailCampaigns", payload);
+  opts.beforeSend?.();
+  const campaign = (await brevoPost(apiKey, "/emailCampaigns", payload)) as { id: number };
   for (const e of entries) {
     e.email3_state = "campaign_created";
     e.email3_campaign_id = campaign.id;
@@ -827,6 +835,104 @@ export async function scheduleEmail3Campaign(opts: {
     e.email3_decided_at = opts.isoNow;
   }
   return { campaignId: campaign.id, listId };
+}
+
+/**
+ * #16427: o POST com certeza não foi aceito (erro anterior ao envio ou 4xx).
+ * O resto (timeout, conexão caída, 5xx, corpo ilegível) é desconhecido.
+ */
+export function isCertainBrevoSendFailure(e: unknown): boolean {
+  if (e instanceof BrevoRateLimitError) return e.status === 429;
+  return isPreSendNetworkError(e) || /falhou \(4\d\d\)/.test((e as Error)?.message ?? "");
+}
+
+/**
+ * Loop de envio Brevo. `persist` é chamado antes de cada POST (com a marca
+ * `emailN_unconfirmed_at`) e depois de cada desfecho: um processo morto ou uma
+ * resposta perdida nunca viram reenvio. Falha de `persist` aborta a rodada.
+ */
+export async function executeBrevoSends(opts: {
+  actions: RunAction[];
+  snippets: Record<1 | 2 | 3, { assunto?: string | null; body: string } | null>;
+  apiKey: string;
+  cfg: Parameters<typeof scheduleEmail3Campaign>[0]["cfg"]; sender: { email: string; name: string };
+  nowSec: number;
+  isoNow: string;
+  notes: string[];
+  persist: () => void;
+}): Promise<{ email3Ok: boolean; email3Failed: string | null; unconfirmed: number }> {
+  const { snippets, apiKey, cfg, sender, nowSec, isoNow, notes, persist } = opts;
+  let email3Ok = false;
+  let email3Failed: string | null = null;
+  let unconfirmed = 0;
+  for (const action of opts.actions) {
+    const targets = action.kind === "email3_campaign" ? action.entries : [action.entry];
+    const step = action.kind === "email3_campaign" ? "email3" : action.kind;
+    const snip = snippets[step === "email1" ? 1 : step === "email2" ? 2 : 3];
+    if (!snip) continue;
+    let attempted = false;
+    const beforeSend = (): void => {
+      for (const e of targets) e[`${step}_unconfirmed_at`] = isoNow;
+      persist();
+      attempted = true;
+    };
+    const clearMark = (): void => {
+      for (const e of targets) e[`${step}_unconfirmed_at`] = null;
+    };
+    let failure: unknown = null;
+    if (action.kind !== "email3_campaign") beforeSend();
+    try {
+      if (action.kind !== "email3_campaign") {
+        const brevoId = await sendTransactionalEmail({
+          apiKey,
+          sender,
+          replyTo: cfg.reply_to,
+          to: action.entry.email,
+          subject: snip.assunto ?? "",
+          htmlContent: snip.body,
+        });
+        clearMark();
+        applySendResult(action.entry, action.kind, brevoId, isoNow);
+        process.stderr.write(`[onboarding] ${action.kind} → ${action.entry.email}${brevoId ? ` (${brevoId})` : ""}\n`);
+      } else {
+        // #10603 (review) + #10629: UMA lista por CAMPANHA (data+hora da
+        // rodada). Lista reusada acumula membros e a campanha nova alcançaria
+        // os cohorts anteriores — ver `d10ListNameFor`.
+        const { campaignId, listId } = await scheduleEmail3Campaign({
+          apiKey,
+          cfg,
+          sender,
+          snippet: snip,
+          entries: action.entries,
+          nowSec,
+          isoNow,
+          beforeSend,
+        });
+        clearMark();
+        process.stderr.write(
+          `[onboarding] email3 CAMPANHA AGENDADA id=${campaignId} lista=${listId} cohort=${action.entries.length}\n`,
+        );
+        notes.push(`campanha ${campaignId} agendada (lista ${listId}) — envio automático (#10603)`);
+        email3Ok = true;
+      }
+    } catch (e) {
+      failure = e;
+    }
+    if (failure !== null) {
+      const msg = (failure as Error).message;
+      // Antes do POST (lista/contatos do e-mail 3) nada foi enviado.
+      const unknown = attempted && !isCertainBrevoSendFailure(failure);
+      if (!unknown && attempted) clearMark();
+      else if (unknown) unconfirmed += targets.length;
+      const nota = `erro em ${action.kind}: ${msg}${unknown ? " — SEM CONFIRMAÇÃO: pode ter saído, não será reenviado" : ""}`;
+      process.stderr.write(`[onboarding] ERRO executando ${action.kind}: ${nota}\n`);
+      notes.push(nota);
+      if (action.kind === "email3_campaign") email3Failed = msg;
+    }
+    // Fora do try: falha de gravação aborta antes do próximo envio.
+    if (attempted) persist();
+  }
+  return { email3Ok, email3Failed, unconfirmed };
 }
 
 // ---------------------------------------------------------------------------
@@ -1359,49 +1465,32 @@ async function main(): Promise<number | void> {
   const execPlan = dropActionsCoveredOnDisk(plan, readStoreUnderLock(storePath));
   summary.skips = execPlan.skips.map((s) => ({ etapa: s.etapa, motivo: s.motivo, detalhe: s.detalhe }));
 
-  let email3Ok = false;
-  let email3Failed: string | null = null;
-  for (const action of execPlan.actions as RunAction[]) {
-    try {
-      if (action.kind === "email1" || action.kind === "email2") {
-        const snip = snippets[action.kind === "email1" ? 1 : 2];
-        if (!snip) continue;
-        const brevoId = await sendTransactionalEmail({
-          apiKey: brevoKey,
-          sender,
-          replyTo: cfg.reply_to,
-          to: action.entry.email,
-          subject: snip.assunto ?? "",
-          htmlContent: snip.body,
-        });
-        applySendResult(action.entry, action.kind, brevoId, isoNow);
-        process.stderr.write(`[onboarding] ${action.kind} → ${action.entry.email}${brevoId ? ` (${brevoId})` : ""}\n`);
-      } else if (action.kind === "email3_campaign") {
-        const snip = snippets[3];
-        if (!snip) continue;
-        // #10603 (review) + #10629: UMA lista por CAMPANHA (data+hora da
-        // rodada). Lista reusada acumula membros e a campanha nova alcançaria
-        // os cohorts anteriores — ver `d10ListNameFor`.
-        const { campaignId, listId } = await scheduleEmail3Campaign({
-          apiKey: brevoKey,
-          cfg,
-          sender,
-          snippet: snip,
-          entries: action.entries,
-          nowSec,
-          isoNow,
-        });
-        process.stderr.write(
-          `[onboarding] email3 CAMPANHA AGENDADA id=${campaignId} lista=${listId} cohort=${action.entries.length}\n`,
-        );
-        summary.notes.push(`campanha ${campaignId} agendada (lista ${listId}) — envio automático (#10603)`);
-        email3Ok = true;
-      }
-    } catch (e) {
-      process.stderr.write(`[onboarding] ERRO executando ${action.kind}: ${(e as Error).message}\n`);
-      summary.notes.push(`erro em ${action.kind}: ${(e as Error).message}`);
-      if (action.kind === "email3_campaign") email3Failed = (e as Error).message;
-    }
+  // #16427: grava a cada envio (e antes dele, a marca de "sem confirmação").
+  let savedBaseline = baseline;
+  const persist = (): void => {
+    stripForeignEmail3Delta(savedBaseline, store, (e) => ownerTransportFor(e, "email3", kitTransportEnabled) !== "brevo");
+    persistBrevoStore(storePath, savedBaseline, store);
+    savedBaseline = cloneStore(store);
+  };
+  const { email3Ok, email3Failed, unconfirmed } = await executeBrevoSends({
+    actions: execPlan.actions as RunAction[],
+    snippets,
+    apiKey: brevoKey,
+    cfg, sender,
+    nowSec,
+    isoNow,
+    notes: summary.notes,
+    persist,
+  });
+  const semConfirmacao = Object.values(store.entries).filter(
+    (e) => e.email1_unconfirmed_at || e.email2_unconfirmed_at || e.email3_unconfirmed_at,
+  ).length;
+  if (semConfirmacao > 0) {
+    const aviso =
+      `#16427: ${semConfirmacao} entrada(s) com envio SEM CONFIRMAÇÃO — não serão reenviadas. Conferir na Brevo e ` +
+      "resolver os campos emailN_unconfirmed_at no store (ver os skips envio_nao_confirmado).";
+    summary.notes.push(aviso);
+    process.stderr.write(`[onboarding] ${aviso}\n`);
   }
 
   // #10603: streak de falha do e-mail 3 — atualiza em rodada que tentou.
@@ -1434,9 +1523,10 @@ async function main(): Promise<number | void> {
   // --- 5. Persistência ---
   // #7922: a rodada Brevo nunca sobrescreve o estado do e-mail 3 de entrada
   // do Kit — nem num conflito com um `campaign_created` que o Kit gravou.
-  stripForeignEmail3Delta(baseline, store, (e) => ownerTransportFor(e, "email3", kitTransportEnabled) !== "brevo");
-  persistBrevoStore(storePath, baseline, store);
+  persist();
   console.log(JSON.stringify(summary, null, 2));
+  // #16427: exit != 0 na rodada em que um envio ficou sem confirmação.
+  return unconfirmed > 0 ? 1 : undefined;
 }
 
 // #6158: guard de import — testes unitários novos importam `sendTransactionalEmail`/

@@ -348,3 +348,37 @@ describe("#10941 — registro da task", () => {
     assert.match(readFileSync(join(ROOT, "docs", "scheduled-tasks-registry.md"), "utf8"), /Diaria-Video-D1-Link-Watch/);
   });
 });
+
+describe("#16427 — comentário aceito sem resposta", () => {
+  const published = () => ({ ...fbScheduled("2026-10-23T09:00:00.000Z"), status: "published" });
+
+  function lossy(list: "tem" | "falha") {
+    const base = makeFetch(["public"]);
+    let posts = 0;
+    const fetch = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (url.includes("graph.facebook.com") && url.includes("/comments")) {
+        if ((init?.method ?? "GET") === "POST") {
+          posts++;
+          throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+        }
+        if (list === "falha") return new Response("down", { status: 500 });
+        return new Response(JSON.stringify({ data: [{ id: "c_1", message: VIDEO_URL }] }), { status: 200 });
+      }
+      return base.fetch(url, init);
+    };
+    return { fetch, posts: () => posts };
+  }
+
+  for (const [list, second] of [["tem", "applied"], ["falha", "unknown"]] as const) {
+    it(`2ª rodada não comenta de novo (listagem ${list} → ${second})`, async () => {
+      const dir = makeEdition({ social: [published()] });
+      const net = lossy(list);
+      const run = () => runVideoD1LinkWatch(makeDeps(net.fetch).deps, input(dir));
+      const fb = (o: Awaited<ReturnType<typeof run>>) =>
+        o.status === "aplicado" ? o.results.find((r) => r.destination === "facebook")?.status : o.status;
+      assert.equal(fb(await run()), "unknown");
+      assert.equal(fb(await run()), second);
+      assert.equal(net.posts(), 1);
+    });
+  }
+});

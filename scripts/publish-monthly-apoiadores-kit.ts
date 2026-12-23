@@ -656,22 +656,26 @@ export async function updateApoiadoresKitBroadcast(opts: {
   try {
     reread = await deps.getBroadcast(broadcastId, kitConfig);
   } catch (e) {
+    // #16427: audiência não confirmada com envio na fila → desagendar.
+    const note = target.scheduleAt
+      ? (await unscheduleOnAudienceMismatch({ broadcastId, liveSendAt: target.scheduleAt, deps, kitConfig })).note
+      : "";
     return {
       ok: false,
       broadcastId,
       untouched: false,
       reason:
         `o PATCH foi aceito, mas a releitura falhou (${(e as Error).message}) — audiência e horário NÃO ` +
-        `conferidos. Confira o broadcast id=${broadcastId} no painel do Kit antes do envio.`,
+        `conferidos. Confira o broadcast id=${broadcastId} no painel do Kit antes do envio.${note}`,
     };
   }
 
   const audience = verifyAudienceFilter(reread.subscriber_filter, expectedFilter);
-  if (audience.verified === false) {
-    // Desagendar é o que impede o disparo com audiência errada.
+  if (audience.verified === false || (audience.verified === null && target.scheduleAt)) {
+    // Desagendar é o que impede o disparo com audiência errada ou não confirmada (#16427).
     const unschedule = await unscheduleOnAudienceMismatch({
       broadcastId,
-      liveSendAt: reread.send_at,
+      liveSendAt: reread.send_at || target.scheduleAt,
       deps,
       kitConfig,
     });
@@ -1130,7 +1134,8 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
     deps.writeState(dir, state);
   };
 
-  if (verification.verified === false) {
+  if (verification.verified === false || (scheduleAt && verification.verified === null)) {
+    // #16427: com envio na fila, "não confirmável" também desagenda, como na diária.
     // O broadcast JÁ EXISTE — gravar o id ANTES de abortar é o que faz a
     // próxima invocação cair no guard de idempotência em vez de criar um 2º
     // rascunho por cima de um problema não resolvido (mesma disciplina do
@@ -1139,7 +1144,7 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
     // aqui — mesmo com --schedule, audiência divergente não é sucesso.
     let persistError: string | undefined;
     try {
-      persistState(false, false);
+      persistState(verification.verified, false);
     } catch (e) {
       persistError = (e as Error).message;
     }
@@ -1160,12 +1165,12 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
         ).note.trim() + ` (horário pedido: AGENDADO para ${scheduleAt})`
       : "NÃO dispare esse rascunho sem antes conferir a audiência no painel do Kit";
     throw new Error(
-      `AUDIÊNCIA NÃO CONFERE: o broadcast Kit id=${created.id} FOI CRIADO, mas ${verification.reason} ` +
+      `${verification.verified === false ? "AUDIÊNCIA NÃO CONFERE" : "AUDIÊNCIA NÃO CONFIRMADA"}: o broadcast Kit id=${created.id} FOI CRIADO, mas ${verification.reason} ` +
         `${acao} — no pior caso ele estaria mirando a base INTEIRA em vez da tag de apoiadores.` +
         (persistError
           ? ` ADICIONALMENTE, o state local não pôde ser gravado (${persistError}) — o guard de idempotência ` +
             "NÃO vai reconhecer este broadcast e uma reexecução criaria um 2º rascunho."
-          : " O id ficou gravado no state com kitAudienceVerified:false — uma reexecução é bloqueada pelo guard."),
+          : ` O id ficou gravado no state com kitAudienceVerified:${verification.verified} — uma reexecução é bloqueada pelo guard.`),
     );
   }
 
@@ -1208,13 +1213,6 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
     );
   }
 
-  if (scheduleAt && verification.verified !== true) {
-    log(
-      `AVISO: broadcast AGENDADO para ${scheduleAt}, mas a audiência não pôde ser CONFIRMADA (${verification.reason}) ` +
-        "— o state fica em draft_prepared (não 'sent') de propósito, então confira a audiência no painel e rode " +
-        "'send-monthly-apoiadores.ts --mark-sent' manualmente depois de confirmar.",
-    );
-  }
   const scheduleConfirmed = sendConfirmation?.ok === true;
   if (scheduleAt && verification.verified === true && !scheduleConfirmed) {
     log(
