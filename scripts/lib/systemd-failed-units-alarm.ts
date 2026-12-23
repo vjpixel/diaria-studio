@@ -458,7 +458,10 @@ export function buildSystemdFailedUnitsAlarmEmail(
       `${evaluation.failedUnits.length} unit(s) systemd --user vigiadas (${SYSTEMD_ALARM_UNIT_PATTERNS.join(", ")}) estão em estado ` +
       `"failed":\n\n${list}\n\n` +
       `Investigar com \`journalctl --user -u <unit> -n 50\` e \`systemctl --user status <unit>\`. ` +
-      `Religar/reiniciar é ação manual do editor (este alarme nunca muta o serviço).\n\n` +
+      `Religar/reiniciar é comando que a sessão com acesso ao \`300\` roda, confere e comenta (#16208); ` +
+      `este alarme nunca muta o serviço.\n\n` +
+      `Exceção: se a unit envia ou publica (ex.: \`diaria-clarice-novos\` dispara campanha), religar conta ` +
+      `como envio: perguntar ao editor antes.\n\n` +
       `Achado automático de \`Diaria-Systemd-Failed-Units-Alarm\` ` +
       `(\`scripts/systemd-failed-units-alarm.ts\`, #5563 follow-up).${issueLines}`,
   };
