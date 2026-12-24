@@ -9,8 +9,8 @@ Uso:
       ROTEIRO: folha 4x4 com as 16 poses. Grava PREFIXO-0.jpg a PREFIXO-3.jpg (2x2).
     python -P scripts/carrossel/pintura.py montar ROTEIRO.jpg PREFIXO BASE.png SAIDA.mp4 FINAL.jpg PROVA.jpg
       PREFIXO-0.jpg a PREFIXO-3.jpg são as folhas 2x2 já pintadas; BASE é a camada de texto
-      (PNG transparente de 1080x1350). As 16 pinturas sem texto vão para limpa-N.npy, em
-      CARROSSEL_LIMPA ou, sem ela, na pasta da BASE.
+      (PNG transparente de 1080x1350). Com CARROSSEL_LIMPA (pasta), as 16 pinturas sem texto
+      vão para limpa-N.npy, para o vídeo único.
 """
 
 import os
@@ -27,6 +27,8 @@ AW, AH = 648, 810  # tamanho em que as pinturas são alinhadas
 JX, JY, JW, JH = 5.4, 6.75, 637.2, 796.5  # janela de 1,35 dentro do alinhamento
 ACAO = [(i, 3) for i in range(16)]  # 8 pinturas por segundo
 FINAL = [(i, 6) for i in (14, 13, 15, 12, 14, 13, 15, 12, 14, 15)]  # 4 por segundo
+ZOOM, ZOOM_MAX = 1.07, 1.15  # recorte do quadro pronto: o normal, e o teto quando falta pintura
+PENA = 14  # px de mistura entre a pintura e a pose, na borda que a pintura não cobre
 FIOS = min(4, os.cpu_count() or 1)  # pinturas tratadas ao mesmo tempo: o OpenCV solta o GIL
 
 
@@ -229,14 +231,43 @@ def alinhar(p, ref):
     return (m, True) if ok else (np.eye(2, 3, dtype=np.float32), False)
 
 
-def encaixar(p, m, pose):
-    """Pintura no tamanho final, reamostrada uma vez; a borda que ela não cobre vem da pose."""
+def mapa(p, m):
+    """Para cada pixel do quadro final: a posição no alinhamento (u, v) e na pintura (x, y)."""
     u, v = np.meshgrid(
         JX + (np.arange(ARTE[0]) + 0.5) * JW / ARTE[0] - 0.5, JY + (np.arange(ARTE[1]) + 0.5) * JH / ARTE[1] - 0.5
     )
     ph, pw = p.shape[:2]
     x = (m[0, 0] * u + m[0, 1] * v + m[0, 2]) * pw / AW
     y = (m[1, 0] * u + m[1, 1] * v + m[1, 2]) * ph / AH
+    return u, v, x, y
+
+
+def linhas_pintadas(p, m):
+    """(topo, pé) das linhas do quadro que a pintura cobre sozinha, sem nada da pose."""
+    y = mapa(p, m)[3]
+    lado = round(ARTE[0] * (1 - 1 / ZOOM) / 2)  # as laterais saem no recorte
+    cheias = np.flatnonzero(((y > 4) & (y < p.shape[0] - 5))[:, lado:-lado].all(axis=1))
+    if not len(cheias):
+        return 0, ARTE[1]  # nada a salvar com o recorte
+    topo, pe = int(cheias[0]), int(cheias[-1]) + 1
+    return topo + PENA if topo else 0, pe - PENA if pe < ARTE[1] else pe
+
+
+def enquadre(faixas):
+    """Matriz do recorte único das 16 pinturas, a partir das (topo, pé) pintadas de cada uma.
+
+    Normalmente corta 7% a partir do pé. Se falta pintura no pé, a janela sobe para dentro dela; só amplia
+    mais quando ela não cabe entre o topo e o pé pintados (#16771)."""
+    topo, pe = max(f[0] for f in faixas), min(f[1] for f in faixas)
+    s = max(ZOOM, min(ZOOM_MAX, H / max(pe - topo, 1)))
+    ini = max(0.0, min(H - H / s, pe - H / s))
+    return np.float32([[s, 0, -(s - 1) / 2 * W], [0, s, -s * ini]])
+
+
+def encaixar(p, m, pose):
+    """Pintura no tamanho final, reamostrada uma vez; a borda que ela não cobre vem da pose."""
+    u, v, x, y = mapa(p, m)
+    ph, pw = p.shape[:2]
     tinta = cv2.remap(p, x.astype(np.float32), y.astype(np.float32), cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
     dentro = (x > 4) & (x < pw - 5) & (y > 4) & (y < ph - 5)
     if dentro.all():
@@ -249,7 +280,7 @@ def encaixar(p, m, pose):
     ganho = np.clip(tinta[dentro].std(0) / np.maximum(guia[dentro].std(0), 1), 0.7, 1.5)
     guia = (guia - guia[dentro].mean(0)) * ganho + tinta[dentro].mean(0)
     dist = cv2.distanceTransform(np.pad(dentro.astype(np.uint8), 1, constant_values=1), cv2.DIST_L2, 5)[1:-1, 1:-1]
-    a = np.clip(dist / 14, 0, 1)[..., None]
+    a = np.clip(dist / PENA, 0, 1)[..., None]
     return np.clip(tinta * a + guia * (1 - a), 0, 255).astype(np.uint8)
 
 
@@ -305,7 +336,9 @@ def fluxo(alvo, x):
 
 
 def firmar(out, ref):
-    """A pincelada muda na tela toda; contorno e tom, não. Os dois mudando de lugar a cada pintura faziam a tela tremer."""
+    """A pincelada muda na tela toda; contorno e tom, não. Os dois mudando de lugar a cada pintura faziam a tela tremer.
+
+    Devolve também quanto cada quadro foi deslocado, (dx, dy): a borda que entra é reflexo."""
     des = [passo(r, ref[15]) for r in ref]
     sem = sum(d is None for d in des)
     if sem:
@@ -337,7 +370,7 @@ def firmar(out, ref):
         return np.clip(x * (1 - a) + base * a, 0, 255).astype(np.uint8)
 
     with ThreadPoolExecutor(FIOS) as fios:
-        return list(fios.map(firme, out, ref, ms))
+        return list(fios.map(firme, out, ref, ms)), des
 
 
 def guias(roteiro, prefixo):
@@ -351,17 +384,19 @@ def montar(roteiro, prefixo, base, saida, final, prova):
     pint = [p for k in range(4) for p in paineis(ler(f"{prefixo}-{k}.jpg"), 2, 18)]
     def assenta(p, r):
         m, ok = alinhar(p, cv2.resize(r, (AW, AH), interpolation=cv2.INTER_AREA))
-        return encaixar(p, m, r), ok
+        return encaixar(p, m, r), ok, linhas_pintadas(p, m)
 
     with ThreadPoolExecutor(FIOS) as fios:
         assentadas = list(fios.map(assenta, pint, ref))
-    for i, (_, ok) in enumerate(assentadas):
+    for i, (_, ok, _) in enumerate(assentadas):
         if not ok:
             print(f"[aviso] pintura {i + 1} não bate com a pose do roteiro: conferir a prova")
-    out = [x for x, _ in assentadas]
-    out = firmar(igualar_cor(out, ref), ref)
-    # Tira a faixa lisa das laterais, onde a pintura não cobre a pose; o pé do quadro fica no lugar.
-    zoom = np.float32([[1.07, 0, -0.035 * W], [0, 1.07, -0.07 * H]])
+    out, des = firmar(igualar_cor([x for x, _, _ in assentadas], ref), ref)
+    # Tira a faixa lisa das laterais e a do pé, onde a pintura não cobre a pose.
+    faixas = [(f[0] - d[1], min(f[1] - d[1], H)) for (_, _, f), d in zip(assentadas, des)]
+    zoom = enquadre(faixas)
+    if min(f[1] for f in faixas) - max(f[0] for f in faixas) < H / ZOOM_MAX:
+        print("[aviso] a pintura não cobre o quadro: pode sobrar faixa na borda; conferir a prova")
     out = [cv2.warpAffine(x, zoom, (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT) for x in out]
     texto = ler_texto(base)
     out = [sombra(x) for x in out]
@@ -369,9 +404,10 @@ def montar(roteiro, prefixo, base, saida, final, prova):
     def quadro(i):
         return sobrepor(out[i], texto)
 
-    # As pinturas sem texto, para o vídeo único bater o texto por cima.
-    nome = os.path.basename(base).replace("base-", "limpa-").replace(".png", ".npy")
-    np.save(os.path.join(os.environ.get("CARROSSEL_LIMPA") or os.path.dirname(base), nome), np.stack(out))
+    # As pinturas sem texto, para o vídeo único bater o texto por cima. Só o vídeo pede: ~70 MB por cena.
+    if os.environ.get("CARROSSEL_LIMPA"):
+        nome = os.path.basename(base).replace("base-", "limpa-").replace(".png", ".npy")
+        np.save(os.path.join(os.environ["CARROSSEL_LIMPA"], nome), np.stack(out))
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
     cmd += ["-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", saida]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)

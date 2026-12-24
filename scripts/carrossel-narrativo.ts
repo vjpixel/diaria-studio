@@ -461,7 +461,9 @@ async function main(): Promise<number> {
     if (old.length) throw new Error(`pintura feita de outro roteiro nas cenas ${old.join(", ")}: rode "pintar --cenas ${old.join(",")}"`);
     await assertBrandSerifAvailable("carrossel-narrativo");
     const py = still ? "" : python();
-    if (!still) mkdirSync((process.env.CARROSSEL_LIMPA = cleanFramesDir(dir)), { recursive: true });
+    // Só o vídeo lê as pinturas sem texto: desenho e animado não as gravam (#16773).
+    delete process.env.CARROSSEL_LIMPA;
+    if (spec.formato === "video") mkdirSync((process.env.CARROSSEL_LIMPA = cleanFramesDir(dir)), { recursive: true });
     const failures = await runPool(scenes, 2, async (n) => {
       dropSlide(n);
       const base = join(wip, `base-${n}.png`);

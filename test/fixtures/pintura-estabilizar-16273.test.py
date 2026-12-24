@@ -168,3 +168,24 @@ for a in (0, 400, 800, 1200):
     folha[a : a + 120] = 165
 folha = np.clip(folha + traco[..., None], 0, 255).astype(np.uint8)
 assert alturas(folha) == [400] * 4, f"pincelada: {alturas(folha)}"
+
+# #16771: pintura que não cobre o pé: o recorte sobe para dentro dela em vez de mostrar a pose.
+normal = p.enquadre([(0, p.H)])
+assert np.allclose(normal, [[1.07, 0, -0.035 * p.W], [0, 1.07, -0.07 * p.H]], atol=1e-3), "recorte de sempre mudou"
+
+tinta = np.zeros((p.AH, p.AW, 3), np.uint8)
+tinta[..., 1] = 200  # verde
+# Pose verde como a tinta, com o pé vermelho: a igualação de cor do preenchimento não apaga o vermelho.
+pose_vermelha = tinta[0, 0] * np.ones((p.H, p.W, 3), np.uint8)
+pose_vermelha[1270:] = (0, 0, 200)
+curta = np.float32([[1.055, 0, -12], [0, 1.052, -20]])  # a transformação medida na capa da 261224
+quadro = p.encaixar(tinta, curta, pose_vermelha)
+faixa = p.linhas_pintadas(tinta, curta)
+assert faixa[1] < p.H - 40, faixa
+def recorte(x, m):
+    return p.cv2.warpAffine(x, m, (p.W, p.H), borderMode=p.cv2.BORDER_REFLECT)
+assert recorte(quadro, normal)[-20:, 100:-100, 2].max() > 100, "o cenário do teste não reproduz a faixa"
+m = p.enquadre([faixa, (0, p.H)])
+assert recorte(quadro, m)[faixa[0] + 100 :, 40:-40, 2].max() == 0, "sobrou pose no pé"
+assert 1.07 <= m[0, 0] < 1.09, f"ampliou demais: {m[0, 0]}"
+assert p.enquadre([(300, p.H - 300)])[0, 0] == np.float32(p.ZOOM_MAX), "o teto da ampliação não vale"

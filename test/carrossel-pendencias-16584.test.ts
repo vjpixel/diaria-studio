@@ -7,9 +7,10 @@ import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
-import { keepProductionAlive } from "../scripts/carrossel-narrativo.ts";
-import { plannedFormat, toMeasurement } from "../scripts/carrossel-rodizio.ts";
+import { cleanFramesDir, keepProductionAlive } from "../scripts/carrossel-narrativo.ts";
+import { dropCleanFrames, plannedFormat, toMeasurement } from "../scripts/carrossel-rodizio.ts";
 import { ROTATION_PLAN } from "../scripts/lib/carousel-rotation-edition.ts";
+import { parseNarrativeSpec } from "../scripts/lib/narrative-carousel.ts";
 import { resolveVideoPython } from "../scripts/lib/diaria/video-montage-env.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -70,6 +71,27 @@ describe("sinal de vida da produção (#16584)", () => {
     temp((dir) => {
       keepProductionAlive(dir, 123);
       assert.equal(existsSync(join(dir, "estado.json")), false);
+    });
+  });
+});
+
+describe("sobras do carrossel (#16773)", () => {
+  const scene = { titulo: "T", texto: "X", elenco: "the MAN", cena: "a door" };
+  const spec = (cenas: object[]) => ({ source_url: "https://example.com/a", personagens: "a MAN", cenas });
+
+  it("capa sem texto de apoio vale e vira string vazia; nos cards segue obrigatório", () => {
+    const { texto: _t, ...capa } = scene;
+    for (const c of [capa, { ...scene, texto: "" }]) assert.equal(parseNarrativeSpec(spec([c, ...Array(4).fill(scene)])).cenas[0].texto, "");
+    assert.throws(() => parseNarrativeSpec(spec([scene, { ...scene, texto: "" }, scene, scene, scene])), /cenas\[2\]\.texto/);
+  });
+
+  it("produção que falhou apaga as pinturas temporárias", () => {
+    temp((dir) => {
+      mkdirSync(cleanFramesDir(dir), { recursive: true });
+      writeFileSync(join(cleanFramesDir(dir), "limpa-1.npy"), "x");
+      dropCleanFrames(dir);
+      assert.equal(existsSync(cleanFramesDir(dir)), false);
+      dropCleanFrames(dir); // sem a pasta não lança
     });
   });
 });
