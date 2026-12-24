@@ -23,8 +23,6 @@ import {
   formatScheduleHuman,
   getScheduledTaskByName,
   GSC_URL_INSPECTION_DAILY_QUOTA,
-  GOOGLE_ADS_CONFIRMATION_ACTION_ID,
-  GOOGLE_ADS_CONFIRMATION_CUSTOMER_ID,
   listDisabledScheduledTaskNames,
   listScheduledTaskNames,
   listScheduledTaskRows,
@@ -1181,60 +1179,6 @@ describe("#8245 — Diaria-Meta-Ads-Spend-Ingest registrada, diária, systemd-on
     const script = t.steps[0].script;
     const others = SCHEDULED_TASKS.filter((o) => o.name !== t.name && o.steps.some((s) => s.script === script));
     assert.deepEqual(others, [], `script ${script} também referenciado por: ${others.map((o) => o.name).join(", ")}`);
-  });
-});
-
-describe("#8573 — Diaria-Google-Ads-Confirmations-Upload registrada, diária, systemd-only, NÃO armada", () => {
-  it("está presente no registro, com o step apontando pro script correto com --send, diária às 07:20", () => {
-    const t = getScheduledTaskByName("Diaria-Google-Ads-Confirmations-Upload");
-    assert.ok(t, "Diaria-Google-Ads-Confirmations-Upload ausente de SCHEDULED_TASKS");
-    assert.deepEqual(
-      t!.steps.map((s) => s.script),
-      ["scripts/upload-google-ads-confirmations.ts"],
-    );
-    // #8555: o id da ação de destino passou a vir INLINE. A env var que a
-    // declaração original pressupunha (`GOOGLE_ADS_CONFIRMATION_CONVERSION_ACTION_ID`)
-    // nunca existiu — nem no `.env`, nem no Doppler —, e `--send` sai com
-    // exit 1 sem o id, então a task falharia às 07:20 todo dia.
-    assert.deepEqual(t!.steps[0].args, [
-      "--conversion-action-id",
-      GOOGLE_ADS_CONFIRMATION_ACTION_ID,
-      "--customer-id",
-      GOOGLE_ADS_CONFIRMATION_CUSTOMER_ID,
-      "--send",
-    ]);
-    // A conta é fixada junto da ação: o id só existe nela.
-    assert.equal(GOOGLE_ADS_CONFIRMATION_CUSTOMER_ID, "2369219639");
-    // Trava o valor: subir confirmação na ação de CADASTRO (7418673798, a
-    // única primária) contaria o mesmo assinante duas vezes — a classe de
-    // erro que a #8572 pagou do lado da Meta.
-    assert.equal(GOOGLE_ADS_CONFIRMATION_ACTION_ID, "7762768203");
-    assert.notEqual(GOOGLE_ADS_CONFIRMATION_ACTION_ID, "7418673798");
-    assert.deepEqual(t!.schedule, { kind: "daily", hour: 7, minute: 20 });
-    assert.equal(t!.issue, "#8573, #8555, #8567");
-  });
-
-  it("horário de 07:20 não colide com nenhuma outra daily do registro", () => {
-    const dailies = SCHEDULED_TASKS.filter(
-      (t): t is typeof t & { schedule: { kind: "daily"; hour: number; minute: number } } =>
-        t.schedule.kind === "daily",
-    );
-    const collisions = dailies.filter(
-      (t) => t.name !== "Diaria-Google-Ads-Confirmations-Upload" && t.schedule.hour === 7 && t.schedule.minute === 20,
-    );
-    assert.deepEqual(collisions, []);
-  });
-
-  it("nenhum outro step do registro aponta pro mesmo script (task nova, não reaproveitamento)", () => {
-    const t = getScheduledTaskByName("Diaria-Google-Ads-Confirmations-Upload")!;
-    const script = t.steps[0].script;
-    const others = SCHEDULED_TASKS.filter((o) => o.name !== t.name && o.steps.some((s) => s.script === script));
-    assert.deepEqual(others, [], `script ${script} também referenciado por: ${others.map((o) => o.name).join(", ")}`);
-  });
-
-  it("sem guard modelado — o próprio script já aborta com exit 1 quando falta snapshot", () => {
-    const t = getScheduledTaskByName("Diaria-Google-Ads-Confirmations-Upload")!;
-    assert.equal(t.guard, undefined);
   });
 });
 

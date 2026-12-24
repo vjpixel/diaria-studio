@@ -2,6 +2,10 @@
 /**
  * scripts/upload-google-ads-confirmations.ts (#8555)
  *
+ * APOSENTADO (#16571, 24/12/2026): a task `Diaria-Google-Ads-Confirmations-Upload` saiu do
+ * registro e nada roda este script sozinho. Não rodar com `--send`: o evento de
+ * confirmação repete o cadastro.
+ *
  * Lote diário: detecta confirmações (DOI) novas no Kit e sobe pro Google Ads
  * como Enhanced Conversion for Leads numa ação de conversão de CONFIRMAÇÃO
  * (`UPLOAD_CLICKS`, secundária), via **Data Manager API**
@@ -28,9 +32,8 @@
  * Tipo `UPLOAD_CLICKS`, categoria `SIGNUP`, SECUNDÁRIA (`primary_for_goal =
  * false`), distinta da ação de CADASTRO. Desde 20/09/2026 é a `7762768203`
  * ("Assinatura Confirmada (upload ECL - #7770)"), reativada de `REMOVED` —
- * o id vive na CONSTANTE TS `GOOGLE_ADS_CONFIRMATION_ACTION_ID`, exportada de
- * `scripts/lib/scheduled-tasks.ts`, e a task diária o passa em
- * `--conversion-action-id`. Este script não tem default.
+ * a task aposentada (#16571) o passava em `--conversion-action-id`. Este
+ * script não tem default.
  *
  * O argumento vence a variável de AMBIENTE `GOOGLE_ADS_CONFIRMATION_CONVERSION_ACTION_ID`
  * (fallback pra execução manual); se as duas existirem e divergirem, avisa em
