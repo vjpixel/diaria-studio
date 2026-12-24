@@ -84,7 +84,7 @@ describe("arquivo de argumento ruim na CLI", () => {
   it("o halt banner sai mesmo assim, com exit 0", () => {
     const r = run("render-halt-banner.ts", ["--stage", "5", "--reason-file", ausente, "--action", "a", "--no-push"]);
     assert.equal(r.status, 0, r.stderr);
-    assert.ok(r.stdout.includes("motivo não gravado"), r.stdout);
+    assert.ok(r.stdout.includes("motivo vencido ou ilegível"), r.stdout);
   });
 
   it("nos demais scripts é erro de uso (exit 2)", () => {
