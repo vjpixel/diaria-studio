@@ -101,7 +101,7 @@ describe("#16505: heredoc só dispensa o arquivo que ele mesmo grava", () => {
     `cat <<<"$(cat o.md)" > /w/c.md; cat <<'E' >/dev/null\n<<<\nE\n${gh}`,
     `cat <<<"$(cat o.md)" > /w/c.md; cat <<'E' >/dev/null\n<\nE\n${gh}`,
   ]) {
-    it(`nega: ${cmd}`, () => assert.match(run(cmd) ?? "", /#16378/));
+    it(`nega: ${cmd}`, () => assert.match(run(cmd) ?? "", /#(?:16378|16505)/));
   }
   for (const cmd of [
     `cat > /w/c.md <<'E'\nx <<< y\nE\n${gh}`,
