@@ -50,6 +50,7 @@ import {
 import { mergeModelUsage } from "./usage-breakdown.ts";
 import { loadDoc, saveDoc, applyUpdate, type CliRunLogEntry, type StageRow, type UpdateOpts } from "./stage-status.ts";
 import { checkStage4Pregate } from "./stage4-pregate.ts";
+import { stageChildEnv } from "./stage-child-env.ts";
 import { readEditionLock } from "./edition-lock.ts";
 import { randomUUID } from "node:crypto";
 import { readRunLogLines as readRunLogSegmentLines } from "./run-log-segments.ts";
@@ -333,6 +334,22 @@ export const NO_BACKGROUND_DIRECTIVE =
   "como prontos, não o re-despache e não escreva sentinela; faça o que não depende dele e, não " +
   "havendo mais nada, encerre o turno com uma linha dizendo quais subagentes faltam (exceção à " +
   "regra de turno único: o `claude --print` espera o subagente e reabre a sessão com a notificação).";
+
+/**
+ * #16362: o que o spawn desassistido de um stage não pode rodar, mesmo que o
+ * `settings.local.json` da máquina libere. Vai em `--settings`, só neste spawn.
+ */
+export const UNATTENDED_STAGE_DENY = [
+  "Bash(node -e *)",
+  "Bash(node -p *)",
+  "Bash(node - *)",
+  "Bash(node --eval *)",
+  "Bash(curl *)",
+  "Bash(wget *)",
+  "Bash(git push)",
+  "Bash(git push *)",
+  "Bash(gh *)",
+] as const;
 
 /**
  * #16224: ambiente que força subagente em PRIMEIRO PLANO no spawn de stage.
@@ -1007,7 +1024,11 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
   // #14930: corte do contexto fixo só neste spawn. Conectores claude.ai ficam
   // (o Stage 0 usa o Gmail); saem só os que o editor apontou e os plugins
   // sincronizados, que nenhum stage usa.
-  const trimArgs = headlessTrimSettingsArgs({ syncedPlugins, deniedConnectors: EDITION_DENIED_CONNECTORS });
+  const trimArgs = headlessTrimSettingsArgs({
+    syncedPlugins,
+    deniedConnectors: EDITION_DENIED_CONNECTORS,
+    denyRules: UNATTENDED_STAGE_DENY,
+  });
   const editionDirNote = editionDirDirective(editionDir, repoRootAbs, realpathFn);
 
   assertNoPublishStage(plan);
@@ -1137,7 +1158,8 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
           encoding: "utf8",
           stdio: ["ignore", "pipe", "pipe"],
           // #16224: subagente em primeiro plano; vence valor herdado.
-          env: { ...env, ...HEADLESS_SYNC_ENV },
+          // #16362: sem chaves de publicação no ambiente do modelo.
+          env: { ...stageChildEnv(env), ...HEADLESS_SYNC_ENV },
         },
       );
       // O stdout do sucesso é DESCARTADO no caminho feliz, e é o ponto

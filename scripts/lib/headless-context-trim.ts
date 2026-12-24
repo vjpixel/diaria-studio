@@ -101,6 +101,8 @@ export function listSyncedPluginNames(home: string = homedir(), fs: SyncedPlugin
 export interface HeadlessTrimOptions {
   syncedPlugins: readonly string[];
   deniedConnectors?: readonly string[];
+  /** #16362: regras `permissions.deny` só deste spawn (somam às do projeto). */
+  denyRules?: readonly string[];
 }
 
 /** JSON do `--settings` do spawn: plugins sincronizados off e, opcional, conectores negados. */
@@ -111,6 +113,7 @@ export function buildHeadlessTrimSettings(opts: HeadlessTrimOptions): string {
   if (opts.deniedConnectors && opts.deniedConnectors.length > 0) {
     settings.deniedMcpServers = opts.deniedConnectors.map((serverName) => ({ serverName }));
   }
+  if (opts.denyRules && opts.denyRules.length > 0) settings.permissions = { deny: [...opts.denyRules] };
   return JSON.stringify(settings);
 }
 

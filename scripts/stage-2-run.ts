@@ -931,7 +931,7 @@ function phasePostPool(ctx: Ctx): Stage2RunResult {
     ctx.soft("singularize-md-sections", "scripts/singularize-md-sections.ts", ["--md", normalized]);
     pending.push({
       step: "2b-humanize",
-      agent: "adhoc-opus-low",
+      agent: "humanizador-texto",
       description: `Humanizar newsletter ${ctx.opts.edition}`,
       params: { in_path: normalized, out_path: ctx.e("_internal/02-humanized.md"), prompt: NEWSLETTER_HUMANIZER_PROMPT(ctx.editionDir.replace(/[\\/]+$/, "")) },
       detail: "Grava 02-humanized.md (o post-humanize recusa ausente ou byte-idêntico ao 02-normalized.md, #1072).",
@@ -941,7 +941,7 @@ function phasePostPool(ctx: Ctx): Stage2RunResult {
     copyFileSync(ctx.p("03-social.md"), ctx.p("_internal/03-social-pre-humanizador.md"));
     pending.push({
       step: "2c-humanize",
-      agent: "adhoc-opus-low",
+      agent: "humanizador-texto",
       description: `Humanizar social ${ctx.opts.edition}`,
       params: { in_path: ctx.e("03-social.md"), out_path: ctx.e("03-social.md"), prompt: SOCIAL_HUMANIZER_PROMPT(ctx.editionDir.replace(/[\\/]+$/, "")) },
       detail: "In-place. Snapshot pré-humanizador já gravado em _internal/03-social-pre-humanizador.md.",
