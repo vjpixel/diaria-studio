@@ -21,6 +21,7 @@
  * contra mock HTTP local do Kit.
  */
 
+import { maskEmail } from "../scripts/lib/shared/email-mask.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
@@ -333,7 +334,12 @@ describe("onboarding: id legado da Beehiiv sob backend Kit (#7670)", () => {
         aviso,
         `falha de refresh em entrada vencida no e-mail 3 precisa aparecer no sumário, não só num stderr solto — notes: ${JSON.stringify(summary.notes)}`,
       );
-      assert.match(aviso, new RegExp(EMAIL), "o aviso nomeia quem ficou sem decisão");
+      assert.ok(aviso.includes(maskEmail(EMAIL)), "o aviso identifica quem ficou sem decisão, mascarado (#16392)");
+      assert.ok(!r.stdout.includes(EMAIL), "o sumário impresso não leva o endereço completo");
+
+      const cheio = await spawnScript(["--config", configPath, "--store", storePath, "--show-emails"], env(url));
+      assert.equal(cheio.status, 0, `stderr: ${cheio.stderr}`);
+      assert.ok(cheio.stdout.includes(EMAIL), "--show-emails libera o endereço (#16392)");
     } finally {
       server.close();
       rmSync(dir, { recursive: true, force: true });
