@@ -3937,7 +3937,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     failover: "skip",
     description:
       "limpeza semanal em rodizio (codigo morto, scripts, regras vencidas, worktrees): abre no maximo uma PR " +
-      "de remocao e deixa o merge para o fluxo normal (claude -p sonnet/medium pela assinatura), #16655",
+      "de remocao em draft, marcada pronta so dentro dos limites (claude -p sonnet/medium pela assinatura), #16655",
     steps: [{ key: "cleanup", script: "scripts/weekly-cleanup.ts" }],
     logPath: "weekly-cleanup/.cleanup.log",
     // Sabado 05:45 BRT: depois das daily de 05:00-05:30, fora do horario de edicao.

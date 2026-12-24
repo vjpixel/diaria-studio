@@ -16,7 +16,7 @@ import { alreadyHandled, buildClaudeArgs, buildClaudeEnv, run, type Deps } from 
 
 const NOW = new Date("2026-12-26T08:45:00Z");
 
-const GOOD_PR = { number: 7, additions: 2, deletions: 40, changedFiles: 1, files: [{ path: "scripts/morto.ts" }] };
+const GOOD_PR = { number: 7, additions: 2, deletions: 40, changedFiles: 1, isDraft: true, files: [{ path: "scripts/morto.ts" }] };
 
 /**
  * Envelope de `claude --print --output-format json`, pelo tipo SDKResultMessage:
@@ -127,13 +127,34 @@ describe("limpeza semanal (#16655)", () => {
       "/bin/claude",
     );
     for (const k of ["ANTHROPIC_API_KEY", "BREVO_CLARICE_API_KEY", "KIT_API_SECRET"]) assert.equal(env[k], undefined);
+    const extra = stripSecretEnv({ GOOGLE_SERVICE_ACCOUNT_JSON: "x", DISCORD_WEBHOOK_URL: "y", HOME: "/h" });
+    assert.deepEqual(extra, { HOME: "/h" });
     assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, "d");
     assert.equal(stripSecretEnv({ GH_TOKEN: "x" }).GH_TOKEN, "x");
-    const args = buildClaudeArgs([]);
+    const args = buildClaudeArgs("/repo", [], () => "/drive/data");
     assert.equal(args[args.indexOf("--model") + 1], "claude-sonnet-5-6");
     assert.equal(args[args.indexOf("--effort") + 1], "medium");
-    assert.equal(args[args.indexOf("--disallowedTools") + 1], "Bash(gh pr merge*)");
-    assert.match(buildCleanupPrompt("scripts", [], "b"), /NUNCA rode `gh pr merge`/);
+    const deny: string[] = JSON.parse(args[args.indexOf("--settings") + 1]).permissions.deny;
+    for (const rule of [
+      "Read(//repo/.env*)",
+      "Edit(//repo/data/**)",
+      "Edit(//drive/data/**)",
+      "Bash(gh pr merge*)",
+      "Bash(gh pr ready*)",
+      "Bash(gh -R*)",
+      "Bash(gh --repo*)",
+      "Bash(npx tsx *run-merge-train*)",
+      "Bash(npx tsx *hubs-weekly-regen*)",
+      "Bash(npx tsx *publish-edition-site-page*)",
+      "Bash(npx tsx -e*)",
+      "Bash(npx tsx --eval*)",
+      "Bash(node -e*)",
+      "Bash(curl*)",
+    ]) {
+      assert.ok(deny.includes(rule), rule);
+    }
+    assert.match(buildCleanupPrompt("scripts", [], "b"), /gh pr create --draft/);
+    assert.match(buildCleanupPrompt("scripts", [], "b"), /NUNCA rode `gh pr merge` nem `gh pr ready`/);
   });
 
   it("não abre segunda PR na mesma semana", () => {
@@ -186,6 +207,21 @@ describe("limpeza semanal (#16655)", () => {
     assert.deepEqual(f.records[0].prs, [7]);
     assert.ok(!f.calls.some((c) => /pr merge|--force|retido/.test(c)));
     assert.ok(f.calls.includes(`git worktree remove ${WORKTREE}`));
+    assert.ok(f.calls.includes("gh pr ready 7"));
+  });
+
+  it("a PR só deixa de ser draft quando os limites passam e a sessão não falhou", () => {
+    const fora = fake({ opened: [{ view: { ...GOOD_PR, deletions: 900 } }] });
+    const erro = fake({ opened: [{ view: GOOD_PR }], status: 1 });
+    const semConferencia = fake({ failList: true });
+    for (const f of [fora, erro, semConferencia]) {
+      run(f.deps, { step: "scripts" });
+      assert.ok(!f.calls.some((c) => c.startsWith("gh pr ready")));
+    }
+    const jaPronta = fake({ opened: [{ view: { ...GOOD_PR, isDraft: false } }] });
+    assert.equal(run(jaPronta.deps, { step: "scripts" }), 1);
+    assert.ok(jaPronta.calls.includes("gh pr ready 7 --undo"));
+    assert.ok(!jaPronta.calls.includes("gh pr ready 7"));
   });
 
   it("retém a PR fora dos limites, mesmo com a sessão em erro", () => {

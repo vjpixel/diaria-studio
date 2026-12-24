@@ -6,7 +6,8 @@
  * código morto, scripts, regras vencidas ou worktrees/branches mergeadas. Os
  * três primeiros rodam `claude -p` (assinatura, nunca API: #5608) num worktree
  * próprio e abrem no máximo UMA PR de remoção; o último só roda os dois GCs.
- * Nunca mergeia. Custo de cada rodada em `data/weekly-cleanup/runs.jsonl`.
+ * O runner não mergeia; na sessão, o merge é barrado nas formas conhecidas. A
+ * PR nasce draft e só vira pronta depois de `checkPrLimits` passar. Custo de cada rodada em `data/weekly-cleanup/runs.jsonl`.
  *
  * Exit: 0 ok ou nada a fazer; 1 falha ou PR fora dos limites (fica com
  * `retido-para-editor`); 6 workspace sem confiança; 7 auth fora da assinatura.
@@ -17,7 +18,7 @@
  *   npx tsx scripts/weekly-cleanup.ts --step scripts     # força o passo
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { collect } from "./dead-code-report.ts";
@@ -33,6 +34,7 @@ import {
   branchFor,
   brtDate,
   buildCleanupPrompt,
+  buildDenyRules,
   checkPrLimits,
   CLEANUP_EFFORT,
   CLEANUP_MODEL,
@@ -238,26 +240,32 @@ export function run(deps: Deps, opts: { dryRun?: boolean; step?: CleanupStep } =
     const violations: string[] = prs.length > 1 ? [`${prs.length} PRs abertas na mesma rodada`] : [];
     let additions = 0;
     let deletions = 0;
+    const ready: CleanupPr[] = [];
     for (const n of prs) {
       const pr = JSON.parse(
-        deps.exec("gh", ["pr", "view", String(n), "--json", "number,additions,deletions,changedFiles,files"], deps.root),
+        deps.exec("gh", ["pr", "view", String(n), "--json", "number,additions,deletions,changedFiles,isDraft,files"], deps.root),
       ) as CleanupPr;
+      ready.push(pr);
       additions += pr.additions;
       deletions += pr.deletions;
       violations.push(...checkPrLimits(pr).map((v) => `#${n}: ${v}`));
     }
-    if (violations.length) {
-      for (const n of prs) {
-        deps.exec(
-          process.execPath,
-          ["--import", "tsx", "scripts/lib/gh-pr-safe-edit.ts", "--pr", String(n), "--add-label", "retido-para-editor"],
-          deps.root,
-        );
-      }
-      deps.log(`PR fora dos limites e retida: ${violations.join("; ")}`);
-    }
     const failed =
       r.status !== 0 || result.is_error === true || Object.keys(result).length === 0 || (!prs.length && denials > 0);
+    if (violations.length) {
+      for (const pr of ready) {
+        deps.exec(
+          process.execPath,
+          ["--import", "tsx", "scripts/lib/gh-pr-safe-edit.ts", "--pr", String(pr.number), "--add-label", "retido-para-editor"],
+          deps.root,
+        );
+        if (!pr.isDraft) deps.exec("gh", ["pr", "ready", String(pr.number), "--undo"], deps.root);
+      }
+      deps.log(`PR fora dos limites e retida: ${violations.join("; ")}`);
+    } else if (!failed) {
+      // Só aqui a PR deixa de ser draft: sessão com erro ou conferência que lançou a deixa como está.
+      for (const pr of ready) deps.exec("gh", ["pr", "ready", String(pr.number)], deps.root);
+    }
     record({
       outcome: violations.length ? "fora-dos-limites" : failed ? "falha" : prs.length ? "pr" : "sem-pr",
       additions,
@@ -287,7 +295,17 @@ function removeWorktree(deps: Deps, worktree: string, branch: string): void {
   }
 }
 
-export function buildClaudeArgs(syncedPlugins: readonly string[] = listSyncedPluginNames()): string[] {
+export function buildClaudeArgs(
+  root: string,
+  syncedPlugins: readonly string[] = listSyncedPluginNames(),
+  realpathFn: (p: string) => string = realpathSync,
+): string[] {
+  let dataRealPath: string | null = null;
+  try {
+    dataRealPath = realpathFn(join(root, "data"));
+  } catch {
+    // Sem data/: fica só o deny do caminho no checkout.
+  }
   return [
     "--print",
     "--model",
@@ -300,9 +318,7 @@ export function buildClaudeArgs(syncedPlugins: readonly string[] = listSyncedPlu
     "json",
     "--allowedTools",
     "Bash(git rm *)",
-    "--disallowedTools",
-    "Bash(gh pr merge*)",
-    ...headlessTrimSettingsArgs({ syncedPlugins }),
+    ...headlessTrimSettingsArgs({ syncedPlugins, denyRules: buildDenyRules(root, dataRealPath) }),
   ];
 }
 
@@ -329,7 +345,7 @@ function realDeps(): Deps {
     candidates: (step, root) => collectCandidates(step, root, now),
     runClaude: (prompt, worktree) => {
       // Prompt por stdin: não esbarra no limite do argv (#12456).
-      const r = spawnSync(resolveClaudeBin(), buildClaudeArgs(), {
+      const r = spawnSync(resolveClaudeBin(), buildClaudeArgs(ROOT), {
         cwd: worktree,
         env: env(),
         input: prompt,

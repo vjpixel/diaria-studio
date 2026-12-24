@@ -81,8 +81,8 @@ export function buildCleanupPrompt(step: CleanupStep, candidates: readonly strin
     "4. Item que exige editar .claude/: não edite; abra UMA issue (label P3) listando os itens, depois de conferir que não há issue aberta igual.",
     "5. Sem nada a remover: termine em silêncio, sem PR, issue ou comentário.",
     "6. Siga context/overnight-dispatch-rules.md: `npx tsc --noEmit` e só os testes afetados, self-review na PR, sem rebase nem push forçado.",
-    `7. PR: push de ${branch}, \`gh pr create\` com \`Refs #16655\` no corpo e título começando por "${TITLE_PREFIX}".`,
-    "8. NUNCA rode `gh pr merge`. Depois do self-review, encerre.",
+    `7. PR: push de ${branch}, \`gh pr create --draft\` com \`Refs #16655\` no corpo e título começando por "${TITLE_PREFIX}".`,
+    "8. NUNCA rode `gh pr merge` nem `gh pr ready`: a PR fica em draft e quem a marca pronta é o runner. Depois do self-review, encerre.",
   ].join("\n");
 }
 
@@ -91,7 +91,50 @@ export interface CleanupPr {
   additions: number;
   deletions: number;
   changedFiles: number;
+  isDraft: boolean;
   files: { path: string }[];
+}
+
+/**
+ * Comandos que a sessão não pode rodar: as formas conhecidas de mergear, de
+ * marcar a PR como pronta e de executar código ou rede avulsos. Regra de Bash
+ * casa o TEXTO do comando: barra o que costuma ser escrito, não é cerca
+ * (https://code.claude.com/docs/en/permissions#what-a-bash-rule-doesnt-match).
+ */
+export const DENIED_COMMANDS: readonly string[] = [
+  "gh pr merge*",
+  "gh pr ready*",
+  "gh pr -R*",
+  "gh pr --repo*",
+  "gh -R*",
+  "gh --repo*",
+  "gh api*",
+  "git push *master*",
+  // Scripts do repo que mergeiam sozinhos.
+  ...["run-merge-train", "hubs-weekly-regen", "publish-edition-site-page"].flatMap((s) => [
+    `npx tsx *${s}*`,
+    `node *${s}*`,
+  ]),
+  ...["npx tsx", "node"].flatMap((bin) => ["-e", "--eval", "-p", "--print"].map((flag) => `${bin} ${flag}*`)),
+  "bash -c*",
+  "sh -c*",
+  "curl*",
+  "wget*",
+];
+
+/**
+ * `permissions.deny` do spawn. O worktree não herda o `Read(.env)` do projeto
+ * para o checkout principal: os caminhos vão absolutos (`//`, raiz do disco).
+ * `Read` negado também barra Edit/Write no mesmo caminho.
+ */
+export function buildDenyRules(root: string, dataRealPath: string | null): string[] {
+  const data = [...new Set([`${root}/data`, ...(dataRealPath ? [dataRealPath] : [])])];
+  return [
+    `Read(/${root}/.env*)`,
+    `Edit(/${root}/.env*)`,
+    ...data.map((dir) => `Edit(/${dir}/**)`),
+    ...DENIED_COMMANDS.map((c) => `Bash(${c})`),
+  ];
 }
 
 /** Limites conferidos depois da run; lista vazia = PR dentro deles. */
@@ -101,6 +144,7 @@ export function checkPrLimits(pr: CleanupPr): string[] {
   if (pr.additions >= pr.deletions) out.push(`saldo não é negativo (+${pr.additions} -${pr.deletions})`);
   const forbidden = pr.files.map((f) => f.path).filter((p) => /^(data|\.claude)\//.test(p));
   if (forbidden.length) out.push(`toca caminho proibido: ${forbidden.join(", ")}`);
+  if (!pr.isDraft) out.push("não está em draft (quem marca pronta é o runner)");
   // O `gh` corta `files` em PR grande: lista incompleta não prova que nada proibido mudou.
   if (pr.changedFiles > pr.files.length) out.push(`só ${pr.files.length} de ${pr.changedFiles} arquivos conferíveis`);
   return out;
@@ -114,6 +158,6 @@ export function checkPrLimits(pr: CleanupPr): string[] {
 export function stripSecretEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const keep = new Set(["CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]);
   return Object.fromEntries(
-    Object.entries(env).filter(([k]) => keep.has(k) || !/KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL/i.test(k)),
+    Object.entries(env).filter(([k]) => keep.has(k) || !/KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|SERVICE_ACCOUNT|WEBHOOK/i.test(k)),
   );
 }
