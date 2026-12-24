@@ -158,3 +158,39 @@ describe("replaceIps: IPv4 mapeado em IPv6 não deixa octeto (#16599)", () => {
     it(JSON.stringify(entrada), () => assert.equal(mask(entrada), saida));
   }
 });
+
+describe("replaceIps: IPv4 completo antes de `:` (#16599)", () => {
+  const casos: [string, string][] = [
+    ["203.0.113.77::", "[ip]::"],
+    ["203.0.113.77::1", "[ip]::1"],
+    ["rsync 203.0.113.77::d1", "rsync [ip]::d1"],
+    ["203.0.113.77:2001:db8::1", "[ip]:[ip]"],
+  ];
+  for (const [entrada, saida] of casos) {
+    it(JSON.stringify(entrada), () => assert.equal(mask(entrada), saida));
+  }
+});
+
+describe("replaceIps: nenhum octeto de IPv4 completo sobra (#16599)", () => {
+  const ips = ["192.0.2.5", "198.51.100.77", "203.0.113.250"];
+  const mapeados = ["::ffff:", "64:ff9b::"];
+  const prefixos = ["", "de ", "ip:", "x=", "[", "\\n", "%3D", "cafe:", ...mapeados];
+  const letra = ["x", "x:443"];
+  const sufixos = ["", ".", "]", "::", "::1", "::d1", ":", ":443", ":2001:db8::1", "::2001:db8::1", ".log", "_a", ...letra];
+  // o token que começa por letra pega a troca que cola no IPv4 e o esconde da 2ª regra
+  for (const token of ["[ip]", "ip-0a1b"]) {
+    it(`troca por ${token}`, () => {
+      for (const ip of ips) {
+        for (const prefixo of prefixos) {
+          for (const sufixo of sufixos) {
+            const entrada = `${prefixo}${ip}${sufixo}`;
+            const saida = replaceIps(entrada, () => token);
+            // IPv4 puro colado a letra não é candidato: fica inteiro, nunca em parte
+            if (letra.includes(sufixo) && !mapeados.includes(prefixo)) assert.equal(saida, entrada);
+            else assert.doesNotMatch(saida, /\d+\.\d+/, `${entrada} -> ${saida}`);
+          }
+        }
+      }
+    });
+  }
+});

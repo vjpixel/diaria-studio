@@ -6,6 +6,9 @@
  * e data não casam; versão de 4 partes só é poupada com prefixo que a
  * identifique (`VERSION_BEFORE`), senão sai como IP: errar mascarando é o lado
  * seguro.
+ *
+ * Limite: IPv6 completo (8 grupos) seguido de porta sem colchetes é ambíguo
+ * (o trecho todo não é endereço) e pode sair sem máscara ou só em parte (#16599).
  */
 import { isIP } from "node:net";
 
@@ -40,6 +43,7 @@ const IPV6_MAX = 64;
 const HEX_LABEL = /^\d*[A-Fa-f][0-9A-Fa-f]*:(?!:)/;
 // IPv4 embutido no fim de um IPv6 (`::ffff:192.0.2.5`).
 const DOTTED_QUAD = /(?<!\d)\d{1,3}(?:\.\d{1,3}){3}(?!\d)/;
+const IPV4_AT_END = /(?<!\d)\d{1,3}(?:\.\d{1,3}){3}$/;
 
 const isLocal = (ip: string): boolean => ip === "::1" || ip === "0.0.0.0" || ip.startsWith("127.");
 
@@ -63,6 +67,13 @@ function findIpv6(run: string, whole: string, offset: number): { start: number; 
   if (run.indexOf(":") === run.lastIndexOf(":")) return null;
   let start = gluedLength(run, whole, offset);
   if (start < 0) return null;
+  // IPv4 completo antes do 1º `:` (`203.0.113.7::d1`): a busca começa depois dos
+  // `:`, para o IPv4 sair inteiro na 2ª regra e a troca não colar nele.
+  const colon = run.indexOf(":", start);
+  if (IPV4_AT_END.test(run.slice(Math.max(start, colon - 16), colon))) {
+    start = colon;
+    while (run[start] === ":") start++;
+  }
   // IPv6 não tem ponto antes do 1º `:` (`fim.2001:…`, `face.2001:…`).
   const dotBefore = run.lastIndexOf(".", run.indexOf(":", start));
   if (dotBefore >= start) start = dotBefore + 1;
