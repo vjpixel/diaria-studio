@@ -18,6 +18,9 @@ const claim = (sessionId: string, at = new Date(NOW - 3_600_000).toISOString()) 
   body: formatClaimComment({ kind: "overnight", sessionId, host: "300", at }),
   authorAssociation: "OWNER",
 });
+// Formato conferido em resposta real do `gh api graphql` (24/12/2026):
+// `data.i0.issue.comments.nodes[].{body,authorAssociation}`; issue inexistente
+// sai `data.i1.issue: null` + `errors[]`, com `data` das outras preservado.
 const issueData = (...comments: unknown[]) => ({ issue: { comments: { nodes: comments } } });
 
 function fakeGh(data: Record<string, unknown>, opts: { readStatus?: number; commentStatus?: number } = {}) {
