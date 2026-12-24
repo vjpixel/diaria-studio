@@ -507,6 +507,13 @@ export function runRenumberEdition(opts: RenumberCliOptions, deps: RenumberCliDe
   return 0;
 }
 
+/** Roda um passo remoto. Sem `npx`: no Windows o spawn sem shell dá ENOENT. */
+export function runTsxStep(stepArgv: string[], cwd: string, spawnFn: typeof spawnSync = spawnSync): number {
+  const r = spawnFn(process.execPath, ["--import", "tsx", ...stepArgv], { cwd, stdio: "inherit" });
+  if (r.error) console.error(`ERRO: não foi possível rodar ${stepArgv[0]}: ${r.error.message}`);
+  return r.status ?? 1;
+}
+
 /** Chamadas reais do `--unschedule`. Só o CLI as usa; os testes injetam fakes. */
 function productionUnscheduleDeps(): UnscheduleDeps {
   return {
@@ -577,7 +584,7 @@ async function main(): Promise<void> {
       root: ROOT,
       log,
       nowIso: () => new Date().toISOString(),
-      runStep: (stepArgv, cwd) => spawnSync("npx", ["tsx", ...stepArgv], { cwd, stdio: "inherit" }).status ?? 1,
+      runStep: (stepArgv, cwd) => runTsxStep(stepArgv, cwd),
     },
   );
 }

@@ -78,7 +78,8 @@ idempotente); `run-merge-train.ts --report <path>` roda o mesmo ao terminar.
 `npx tsx scripts/check-calibration-regression.ts --applied-at AAAA-MM-DD` (data do
 merge; roda a suíte inteira, `--skip-tests` se a CI do merge já cobriu). O sinal
 de leitor só existe com edições publicadas depois da data: repetir então. Exit 1 =
-abrir issue P1; o revert não é automático.
+abrir issue P1; o revert não é automático. Exit 3 = a suíte não rodou: não vale
+como verde, consertar e repetir.
 
 ## 15. Critérios de agrupamento em lotes (#2024, #3453 Rec 3, teto #2754)
 
@@ -206,13 +207,6 @@ com uma pergunta que reabre algo já decidido (histórico: `docs/rodadas-autonom
 
 ## 18. `session-registry.ts claim-issue`/`is-claimed` — nunca em comando encadeado (#5751)
 
-**Cópias de conflito em `data/sessions/` (manual, nunca em task).** Os dois são
-dry-run sem `--push`; nesta ordem: `npx tsx
-scripts/session-registry-reconcile-claims.ts` (funde no arquivo real as claims
-presas nas cópias; não apaga) e depois `npx tsx
-scripts/session-registry-cleanup-safebackups.ts` (apaga as cópias já
-redundantes). Ler o dry-run antes de repetir com `--push`.
-
 **Escopo diferente dos itens 1-14**: como os itens 15-17, este é critério do
 **coordenador** (overnight/develop/continuo) — é ele quem chama
 `session-registry.ts`, não o subagente implementador. `.claude/hooks/
@@ -304,6 +298,13 @@ conferência e o post, esta cede: grava o próprio release e sai `exit 1` com
 `github-claim-race` em `reasons` (tratar como `claimed-por-outra-sessao`,
 soltando a claim do registro com `unclaim-issue`). Releitura que falha sai
 `exit 2`, também com release da claim recém-postada.
+
+**Cópias de conflito em `data/sessions/` (manual, nunca em task).** Os dois são
+dry-run sem `--push`; nesta ordem: `npx tsx
+scripts/session-registry-reconcile-claims.ts` (funde no arquivo real as claims
+presas nas cópias; não apaga) e depois `npx tsx
+scripts/session-registry-cleanup-safebackups.ts` (apaga as cópias já
+redundantes). Ler o dry-run antes de repetir com `--push`.
 
 ## 21. Preflight de duplicidade do lado do COORDENADOR — antes do dispatch (#7020)
 
@@ -677,10 +678,6 @@ e o `.git` não está quebrado. Não tentar reparar o checkout compartilhado.
 
 A recusa do `gh pr create` pelo hook de typecheck no clone é a parte do implementador: item 33 de `context/overnight-dispatch-rules.md`.
 
-**Processo de teste órfão de worktree removido (#8661, manual, só POSIX):**
-`npx tsx scripts/orphaned-test-process-sweep.ts --dry-run` lista; sem
-`--dry-run` mata por PID.
-
 **Limpeza é do coordenador, nunca do subagente** (o `rm -rf` do clone é negado ao subagente). `cleanup-merged-worktrees.ts` não enxerga clones (não são
 worktrees deste repo), então o coordenador anota no `plan.json` o caminho do
 clone de cada unidade (nota da issue) e limpa depois que a PR da unidade foi
@@ -696,6 +693,10 @@ mergeada ou fechada:
 Clone de PR ainda aberta no fim da rodada fica em disco e entra no relatório
 com o caminho, para a próxima rodada ou o editor limparem. Helper que crie e
 limpe esses clones: fora do escopo desta regra, que é só o procedimento.
+
+**Processo de teste órfão de worktree removido (#8661, manual, só POSIX):**
+`npx tsx scripts/orphaned-test-process-sweep.ts --dry-run` lista; sem
+`--dry-run` mata por PID.
 
 ## 35. Escrita em `data/`: aplicar a seção `Escrita pendente em data/` depois do merge (parte do coordenador)
 

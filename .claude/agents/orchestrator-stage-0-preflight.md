@@ -190,16 +190,16 @@ Se encontrar threads:
    - `run_url`: URL do run de CI (link "View workflow run" no corpo)
    - `failed_at`: timestamp do email
    - `summary`: motivo sumário (ex: "All jobs have failed", job name que falhou)
-3. Persistir cada uma em `data/ci-failures.jsonl` (o script faz o dedup por `run_url`):
+3. Persistir cada uma em `data/ci-failures.jsonl` (dedup por `run_url`). Os campos vêm de e-mail e **nunca** vão em argumento de shell: gravar com a ferramenta Write `data/ci-failure-entry.json` (`{"workflow","branch","run_url","failed_at","summary"}`) e rodar:
    ```bash
-   npx tsx scripts/append-ci-failure.ts --workflow "{workflow}" --branch "{branch}" --run-url "{run_url}" --summary "{summary}" --failed-at "{failed_at}"
+   npx tsx scripts/append-ci-failure.ts --file data/ci-failure-entry.json
    ```
 4. Logar via `scripts/log-event.ts` (flag `--informational` pra não virar issue):
    ```bash
    npx tsx scripts/log-event.ts --edition {AAMMDD} --stage 0 --agent orchestrator --level warn \
      --informational \
      --message "CI failures detectados: N falha(s) recentes" \
-     --details '{"count":N,"branches":["feat/x"]}'
+     --details '{"count":N}'
    ```
 5. Exibir no terminal:
    ```
