@@ -448,9 +448,9 @@ mesmo endereço:
   item novo no clicked (`weekly-summary-writer` via SendMessage ou de novo,
   e os passes só nesse item), post de feed se a manchete mudou;
 - escolher o empate de outro jeito:
-  `weekly-shared-selection.ts --saturday {S} --pick clicked|linkedin --urls u1,u2`;
+  `weekly-shared-selection.ts --saturday {S} --pick clicked|linkedin --urls-file data/arg-urls.txt` (URLs separadas por vírgula);
 - ordem das manchetes do LinkedIn diferente da ordem por taxa (#15385):
-  `weekly-shared-selection.ts --saturday {S} --order u1,u2,u3`, com
+  `weekly-shared-selection.ts --saturday {S} --order-file data/arg-order.txt`, com
   exatamente as URLs do recorte linkedin. Fica gravada em
   `overrides.order` e a re-seleção `--require-approved` do Passo 7 a
   reaplica: nunca reordenar `ln-selection.json` à mão. Zera a aprovação como
