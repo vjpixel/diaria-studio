@@ -49,6 +49,15 @@ custom_domain = true
 # e entra no free tier.
 [observability]
 enabled = true
+# #16371: links deste Worker trazem e-mail na URL. Sem log de invocação (que
+# grava a URL inteira) e sem query string nos demais registros; o log
+# estruturado do código guarda evento, caminho, `utm_*` e o host do Referer,
+# que é o que `scripts/dump-worker-logs.ts` (#6318) lê.
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+invocation_logs = false
 
 [assets]
 directory = "./public"

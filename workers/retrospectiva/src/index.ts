@@ -65,6 +65,8 @@
  *   GET /                  → índice público das retrospectivas publicadas (#12032; era 400)
  *   GET /sitemap.xml       → índice + paths com trecho publicado
  *   GET /robots.txt        → robots.txt próprio (#4777)
+ *   POST /{path de apoio}  → `email` no form: manda o link mágico e responde
+ *                            sempre igual (#16373, `entrada.ts`)
  *   * outros métodos       → 405
  */
 import { normalizeEmail, decideCadastroGate } from "./gate-cadastro.ts";
@@ -111,6 +113,13 @@ import {
   renderRetrospectivaIndexPage,
 } from "../../../scripts/lib/shared/retrospectiva-index.ts"; // #12032
 import {
+  ENTRADA_TOKEN_KV_PREFIX,
+  entradaDisponivel,
+  handleEntradaPost,
+  renderEntradaForm,
+  resolveEntradaAlvo,
+} from "./entrada.ts"; // #16373
+import {
   APOIO_GATE_TOKEN_QUERY_PARAM,
   apoioGateTokenKvKey,
   isValidApoioGateTokenFormat,
@@ -153,6 +162,11 @@ export interface Env {
    *  Valor ilegível = desligado (`parseAcceptEmailFlag`). Declarada em
    *  `[vars]` no `wrangler.toml`. */
   APOIO_GATE_ACCEPT_EMAIL?: string;
+  /** #16373: envio do link mágico pedido por formulário (`entrada.ts`).
+   *  Secrets; ausentes = `POST` segue 405. */
+  BREVO_API_KEY?: string;
+  BREVO_SENDER_EMAIL?: string;
+  BREVO_SENDER_NAME?: string;
 }
 
 /**
@@ -199,7 +213,8 @@ export async function resolveApoioIdentity(url: URL, env: Env): Promise<ApoioIde
         const email = normalizeEmail(
           (await env.ALLOWLIST.get(apoiadorConteudoKvKey(token as string as ApoiadorToken))) ??
             (await env.ALLOWLIST.get(apoiadorTokenKvKey(token as string as ApoiadorToken))) ??
-            (await env.ALLOWLIST.get(apoioGateTokenKvKey(token))),
+            (await env.ALLOWLIST.get(apoioGateTokenKvKey(token))) ??
+            (await env.ALLOWLIST.get(`${ENTRADA_TOKEN_KV_PREFIX}${token}`)), // #16373
         );
         if (email) return { email, via: "token", token };
       } catch (e) {
@@ -213,6 +228,9 @@ export async function resolveApoioIdentity(url: URL, env: Env): Promise<ApoioIde
 }
 
 const HTML_HEADERS = { "Content-Type": "text/html; charset=utf-8" } as const;
+
+/** #16821: requisições cuja credencial passou num gate. Só elas gravam cookie. */
+const acceptedCredentials = new WeakSet<Request>();
 
 function htmlResponse(body: string, status = 200): Response {
   return new Response(body, { status, headers: HTML_HEADERS });
@@ -291,6 +309,11 @@ async function apoioEmailLimited(request: Request, env: Env, identity: ApoioIden
     console.error(`[retrospectiva] rate limit do ?email= indisponível: ${e instanceof Error ? e.message : e}`);
     return true;
   }
+}
+
+/** #16373: o form de pedir o link por e-mail, só com o envio configurado. */
+function entradaForm(env: Env, path: string): string | undefined {
+  return entradaDisponivel(env) ? renderEntradaForm(path) : undefined;
 }
 
 function apoioLimitedResponse(canonical: string): Response {
@@ -427,6 +450,7 @@ async function handleCadastro(
   if (decideCadastroGate(normalized, kitState).state !== "allowed") {
     return cadastroTeaserResponse(env, path, canonical);
   }
+  acceptedCredentials.add(request);
 
   const article = await loadArticle(env, path);
   if (!article) return htmlResponse(anual.renderSlugNotFound(path, canonical), 404);
@@ -473,7 +497,9 @@ async function handleApoio(request: Request, env: Env, classified: Retrospectiva
   // Com o `?email=` desligado, o form (que submete `?email=`) viraria um laço
   // de volta ao trecho: no lugar dele, a página manda usar o link do e-mail.
   const entrada = () =>
-    htmlResponse(acceptsEmailParam(env) ? mensal.renderEmailForm(path) : mensal.renderUseEmailLink(path));
+    htmlResponse(
+      acceptsEmailParam(env) ? mensal.renderEmailForm(path) : mensal.renderUseEmailLink(path, entradaForm(env, `/${path}`)),
+    );
 
   // Sem e-mail: trecho + bloco de conversão. `?entrar=1` é a porta explícita
   // do form (senão o link "já apoia?" cairia no trecho de novo).
@@ -502,6 +528,7 @@ async function handleApoio(request: Request, env: Env, classified: Retrospectiva
   if (decideApoioGate(normalized, parseAllowlist(raw)).state !== "allowed") {
     return apoioTeaserResponse(env, path, canonical);
   }
+  acceptedCredentials.add(request);
 
   const article = await loadArticle(env, path);
   if (!article) return htmlResponse(mensal.renderCycleNotFound(path), 404);
@@ -526,7 +553,11 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
   const normalized = identity.email;
 
   if (!normalized || url.searchParams.has("entrar")) {
-    return htmlResponse(acceptsEmailParam(env) ? manual.renderManualEmailForm(aamm) : manual.renderManualUseEmailLink(aamm));
+    return htmlResponse(
+      acceptsEmailParam(env)
+        ? manual.renderManualEmailForm(aamm)
+        : manual.renderManualUseEmailLink(aamm, entradaForm(env, `/manual-de-bolso/${aamm}`)),
+    );
   }
   if (await apoioEmailLimited(request, env, identity)) {
     return apoioLimitedResponse(`${RETROSPECTIVA_HOST}${url.pathname}`);
@@ -547,6 +578,7 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
   if (decideApoioGate(normalized, allowlist).state !== "allowed") {
     return htmlResponse(manual.renderManualPaywall(aamm));
   }
+  acceptedCredentials.add(request);
 
   // 404 só para chave AUSENTE; erro de leitura é 503 (tentar de novo) e PDF
   // corrompido é 500 (problema nosso), para o monitoramento não confundir os três.
@@ -623,7 +655,7 @@ async function handleSemanal(request: Request, env: Env, produto: SemanalProduto
   const identity = await resolveApoioIdentity(url, env);
   const { email } = identity;
   if (!email || url.searchParams.has("entrar")) {
-    return htmlResponse(semanal.renderSemanalEntrada(produto, data, acceptsEmailParam(env)));
+    return htmlResponse(semanal.renderSemanalEntrada(produto, data, acceptsEmailParam(env), entradaForm(env, `/${produto}/${data}`)));
   }
   if (await apoioEmailLimited(request, env, identity)) {
     return apoioLimitedResponse(`${RETROSPECTIVA_HOST}${url.pathname}`);
@@ -643,6 +675,7 @@ async function handleSemanal(request: Request, env: Env, produto: SemanalProduto
   if (decideApoioGate(email, allowlist).state !== "allowed") {
     return htmlResponse(semanal.renderSemanalPaywall(produto, data));
   }
+  acceptedCredentials.add(request);
   let pagina: string | null;
   try {
     pagina = await env.ARTICLES.get(semanalKvKey(produto, data));
@@ -700,17 +733,74 @@ export async function handleGet(request: Request, env: Env, fetchImpl: typeof fe
 }
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
-import { hardenIdentityResponse, logRequestWithoutIdentity } from "../../../scripts/lib/shared/identity-request.ts";
-import { withSecurityHeaders } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+import {
+  hardenIdentityResponse,
+  logRequestWithoutIdentity,
+} from "../../../scripts/lib/shared/identity-request.ts";
+import {
+  cookieLooksBlocked,
+  identityCookie,
+  redirectToCleanUrl,
+  urlWithCookieIdentity,
+  withCookieBlockedNotice,
+} from "../../../scripts/lib/shared/identity-cookie.ts";
+import { withSecurityHeaders, withVaryCookie } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+/** #16371: identidade do link (token ou e-mail), fora da URL. */
+export const RETRO_ID_COOKIE = "__Host-diaria_retro_id";
+const RETRO_ID_PARAMS = [APOIO_GATE_TOKEN_QUERY_PARAM, "email"] as const;
+const RETRO_ID_TTL_SEC = 30 * 24 * 60 * 60;
+
+/** Páginas com gate: host canônico, fora o índice, o sitemap e o robots. */
+function isGatedPageRequest(request: Request, url: URL): boolean {
+  return (
+    (request.method === "GET" || request.method === "HEAD") &&
+    url.host === new URL(RETROSPECTIVA_HOST).host &&
+    !["/", "/sitemap.xml", "/robots.txt"].includes(url.pathname)
+  );
+}
+
+async function isValidCredential(request: Request, url: URL, env: Env): Promise<boolean> {
+  if (acceptedCredentials.has(request)) return true;
+  if (!url.searchParams.has(APOIO_GATE_TOKEN_QUERY_PARAM)) return false;
+  return (await resolveApoioIdentity(url, env)).via === "token";
+}
+
 export default withSecurityHeaders(withPageUsage("retrospectiva", {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     // #16371: no lugar do log de invocação, desligado no wrangler.toml.
     logRequestWithoutIdentity("retrospectiva_request", request);
-    return hardenIdentityResponse(request, await routeRequest(request, env), [APOIO_GATE_TOKEN_QUERY_PARAM]);
+    const url = new URL(request.url);
+    if (!isGatedPageRequest(request, url)) {
+      return hardenIdentityResponse(request, await routeRequest(request, env, ctx), [APOIO_GATE_TOKEN_QUERY_PARAM]);
+    }
+    // Link com credencial → 303 para a URL limpa. O PDF fica na própria URL:
+    // gerenciador de download sem o cookie perderia o arquivo.
+    const hasCredential = !url.pathname.endsWith(".pdf") && RETRO_ID_PARAMS.some((key) => url.searchParams.has(key));
+    // HEAD (scanner de link) não passa pelo gate e não grava cookie.
+    if (hasCredential && request.method === "HEAD") return redirectToCleanUrl(url, RETRO_ID_PARAMS, null);
+    // `?entrar=1` é o pedido de digitar outro e-mail: o cookie não se intromete.
+    const identified = url.searchParams.has("entrar") ? null : urlWithCookieIdentity(request, RETRO_ID_COOKIE, RETRO_ID_PARAMS);
+    const inner = identified ? new Request(identified, request) : request;
+    const routed = await routeRequest(inner, env);
+    // #16821: só grava depois de validar. Token vale se resolve no KV; e-mail,
+    // se passou no gate. Credencial recusada responde na própria URL (sem GTM
+    // nem cache) e não substitui o cookie que já havia.
+    if (hasCredential && (await isValidCredential(request, url, env))) {
+      const cookie = identityCookie(RETRO_ID_COOKIE, url, RETRO_ID_PARAMS, RETRO_ID_TTL_SEC);
+      return redirectToCleanUrl(url, RETRO_ID_PARAMS, cookie, { checkCookie: true });
+    }
+    let response = await hardenIdentityResponse(inner, routed, [APOIO_GATE_TOKEN_QUERY_PARAM]);
+    if (!hasCredential && cookieLooksBlocked(request, RETRO_ID_COOKIE)) {
+      response = await withCookieBlockedNotice(response);
+    }
+    if (!identified) return withVaryCookie(response);
+    const headers = new Headers(response.headers);
+    headers.set("Cache-Control", "private, no-store");
+    return withVaryCookie(new Response(response.body, { status: response.status, headers }));
   },
 }), { identityParams: ["t"] });
 
-async function routeRequest(request: Request, env: Env): Promise<Response> {
+async function routeRequest(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
 
   // Hosts legados: 301 pro path novo, preservando a query (UTM). Antes de
@@ -724,6 +814,12 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
   const redirect = resolveWorkersDevRedirect(request.url, new URL(RETROSPECTIVA_HOST).host, request.method);
   if (redirect.shouldRedirect) {
     return Response.redirect(redirect.location, redirect.status);
+  }
+
+  // #16373: pedido do link por e-mail nos gates de apoio.
+  if (request.method === "POST" && entradaDisponivel(env)) {
+    const alvo = resolveEntradaAlvo(url.pathname);
+    if (alvo) return handleEntradaPost(request, env, alvo, RETROSPECTIVA_HOST, ctx);
   }
 
   if (request.method !== "GET") {

@@ -68,7 +68,9 @@ import {
   TIKTOK_MAX_LEAD_HOURS,
   TIKTOK_PHOTO_MAX_IMAGES,
 } from "./lib/tiktok-carousel.ts";
+import { TIKTOK_CAROUSEL_CTA_IMAGE_KEY } from "./lib/daily-carousel-card.ts";
 import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893
+import { resolveNarrativeVideo, resolveSocialCarousel, withNetworkCta, type SocialCarouselFormat } from "./lib/narrative-carousel.ts"; // #16582
 import {
   finalizeUseMelhorTextChannelPostText,
   planUseMelhorDispatch,
@@ -88,6 +90,10 @@ export interface TikTokPrepPost {
   dueAt: string;
   /** `assets` do `create_post`, na ordem do carrossel. Cada `url` sobe antes por `upload_asset`; o `create_post` leva `{ image: { id } }` (#15539). */
   images: Array<{ url: string }>;
+  /** #16582: `carousel_format` do registro (ausente no 4º post). */
+  carouselFormat?: SocialCarouselFormat;
+  /** #16582: vídeo único aprovado; `images` é a reserva parada. */
+  video?: { url: string; cover: string };
 }
 
 export interface TikTokPrepResult {
@@ -204,7 +210,8 @@ export function prepTikTokPosts(
     }
   };
 
-  const tryPost = (destaque: string, build: () => { text: string; title: string; urls: string[] } | { skip: string }) => {
+  type Built = { text: string; title: string; urls: string[]; carouselFormat?: SocialCarouselFormat; video?: { url: string; cover: string } };
+  const tryPost = (destaque: string, build: () => Built | { skip: string }) => {
     if (skipExisting) {
       const existing = existingFor(destaque);
       if (existing) return skip(destaque, `already ${existing.status}`, false);
@@ -224,18 +231,37 @@ export function prepTikTokPosts(
       // Erro de agendamento = falha real, como no X (prep-twitter-posts.ts): `failed` com motivo.
       return skip(destaque, `schedule_error: ${(e as Error).message}`, "failed");
     }
-    candidates.push({ destaque, text: built.text, title: built.title, dueAt, images: built.urls.map((url) => ({ url })) });
+    const { carouselFormat, video } = built;
+    candidates.push({ destaque, text: built.text, title: built.title, dueAt, images: built.urls.map((url) => ({ url })), ...(carouselFormat && { carouselFormat }), ...(video && { video }) });
   };
 
   for (const d of extractSocialDestaques(socialMd)) {
     tryPost(d, () => {
+      // #16582: peça aprovada do teste de formatos vence o carrossel de sempre.
       const imgs = resolveTikTokCarouselImages(publicImages, d, { swipeCover: isCarouselSwipeIndicatorEnabled() }); // #14893
-      if (!imgs.ok) return { skip: publicImagesError ?? imgs.reason };
+      const normal = imgs.ok ? imgs.urls : null;
+      const video = resolveNarrativeVideo(editionDir, d);
+      // #13709: o convite da peça é o do Instagram. Sem o slide do TikTok, o destaque é pulado.
+      const ctaUrl = publicImages?.[TIKTOK_CAROUSEL_CTA_IMAGE_KEY]?.url;
+      const ttCta = ctaUrl ? [ctaUrl] : null;
+      const carousel = video ? { urls: withNetworkCta(video.stills, ttCta), format: null } : resolveSocialCarousel(editionDir, d, normal);
+      if (!ttCta && (video || carousel.format === "desenho")) {
+        return { skip: publicImagesError ?? `${TIKTOK_CAROUSEL_CTA_IMAGE_KEY} ausente em 06-public-images.json: TikTok pulado, a peça sairia com o convite do Instagram (#13709)` };
+      }
+      if (!video && carousel.format === "desenho" && carousel.urls) carousel.urls = withNetworkCta(carousel.urls, ttCta);
+      const urls = carousel.urls;
+      if (!urls) return { skip: publicImagesError ?? (imgs.ok ? "carrossel vazio" : imgs.reason) };
       const block = socialBlock(socialMd, d);
       if (!block) return { skip: `'## ${d}' ausente em '# Social'` };
       const text = buildTikTokCarouselCaption(block);
       const title = buildTikTokTitle(titles.get(d) ?? text.split("\n")[0]);
-      return { text, title, urls: imgs.urls };
+      return {
+        text,
+        title,
+        urls,
+        carouselFormat: video ? "video" : (carousel.format ?? "atual"),
+        ...(video && { video: { url: video.url, cover: video.cover } }),
+      };
     });
   }
 

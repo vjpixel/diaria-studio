@@ -67,6 +67,8 @@ function deps(opts: {
       if (opts.blacklistReadFails?.has(email)) throw new Error("HTTP 500");
       return opts.blacklisted.has(email);
     },
+    optOutStands: async () => false,
+    unsubscribeKit: async () => {},
     ingestBrevo: async (email) => {
       calls.push(`brevo:${email}`);
     },

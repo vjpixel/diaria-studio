@@ -809,3 +809,17 @@ arquivo, então a regra precisa ir no prompt de dispatch.
      da rodada, na seção do review, para o editor limpar.
    - `exit 2`: erro (git, foto ilegível). Nunca tratar como limpo: registrar
      no relatório que a conferência não rodou.
+
+## 41. Pasta temporária da rodada: criar, citar no dispatch e limpar (parte do coordenador, #16788)
+
+1. Antes da primeira onda: `npx tsx scripts/cleanup-round-tmp.ts --round
+   {nome do diretório do plan.json} --create` (standalone). Imprime o caminho.
+2. Todo prompt de dispatch (implementador, fixer, revisor) cita esse caminho
+   absoluto como a pasta temporária da rodada.
+3. No encerramento, depois do cleanup de worktrees: `npx tsx
+   scripts/cleanup-round-tmp.ts --round {rodada} --report {report.md}`. Solta os
+   links antes de apagar, recusa caminho fora da área e grava no relatório
+   quanto foi liberado.
+
+
+A parte do subagente (onde gravar clone e cache) está no item 41 de `context/overnight-dispatch-rules.md`.

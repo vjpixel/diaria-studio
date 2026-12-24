@@ -153,7 +153,7 @@ export const INSTAGRAM_PUBLISH_SCOPE = "instagram_content_publish";
  */
 async function readTokenScopes(deps: Pick<GraphDeps, "fetch">, token: string, apiVersion: string): Promise<{ scopes: string[] } | { error: string }> {
   try {
-    const json = await graphGet(deps as GraphDeps, "debug_token", { input_token: token, access_token: token }, apiVersion);
+    const json = await graphGet(deps as GraphDeps, "debug_token", { input_token: token }, { bearer: token }, apiVersion);
     const scopes = json?.data?.scopes;
     if (!Array.isArray(scopes)) return { error: "debug_token sem lista de escopos" };
     return { scopes: scopes.filter((x: unknown): x is string => typeof x === "string") };
@@ -189,7 +189,7 @@ export async function resolveInstagramAuthor(
   }
   let json: any;
   try {
-    json = await graphGet(deps as GraphDeps, page.pageId, { fields: "instagram_business_account{id,username}", access_token: page.token }, apiVersion);
+    json = await graphGet(deps as GraphDeps, page.pageId, { fields: "instagram_business_account{id,username}" }, { bearer: page.token }, apiVersion);
   } catch (e) {
     return { ready: false, reason: `não foi possível ler a conta do Instagram vinculada à página ${authorPage}: ${(e as Error).message}`, readFailed: true };
   }
@@ -307,7 +307,7 @@ export function instagramPublishRecheck(
  */
 async function instagramContainerPublishState(deps: GraphDeps, containerId: string, token: string, apiVersion: string): Promise<"published" | "finished" | "not_published" | "unknown"> {
   try {
-    const code = (await graphGet(deps, containerId, { fields: "status_code", access_token: token }, apiVersion)).status_code;
+    const code = (await graphGet(deps, containerId, { fields: "status_code" }, { bearer: token }, apiVersion)).status_code;
     if (typeof code !== "string" || !code) return "unknown";
     if (code === "FINISHED") return "finished"; // #11774: pronto, e o publish pode estar em andamento
     return code === "PUBLISHED" ? "published" : "not_published";
@@ -393,7 +393,7 @@ export async function publishInstagramReel(
     if (i >= 60) throw new Error(`container ${containerId} não ficou pronto em 10 min (último: ${last || "sem resposta"})`);
     let st: any;
     try {
-      st = await graphGet(deps, containerId, { fields: "status_code,status", access_token: token }, apiVersion);
+      st = await graphGet(deps, containerId, { fields: "status_code,status" }, { bearer: token }, apiVersion);
     } catch (e) {
       // #11774: token revogado (190) não melhora com o tempo — falha já, sem 10 min de poll.
       if (isGraphAuthError(e)) throw new Error(`container ${containerId}: token do Instagram recusado (${(e as Error).message}) — renove o token da página autora`);
@@ -441,7 +441,7 @@ export async function publishInstagramReel(
   }
   let url: string | undefined;
   try {
-    url = (await graphGet(deps, pub.id, { fields: "permalink", access_token: token }, apiVersion)).permalink;
+    url = (await graphGet(deps, pub.id, { fields: "permalink" }, { bearer: token }, apiVersion)).permalink;
   } catch (e) {
     deps.log(`[aviso] instagram: permalink indisponível (${(e as Error).message}) — o id ${pub.id} identifica o Reels`);
   }
@@ -536,7 +536,7 @@ export async function checkInstagramCollaborators(
 ): Promise<string[]> {
   let json: any;
   try {
-    json = await graphGet(deps as GraphDeps, `${mediaId}/collaborators`, { fields: "username,invite_status", access_token: token }, apiVersion);
+    json = await graphGet(deps as GraphDeps, `${mediaId}/collaborators`, { fields: "username,invite_status" }, { bearer: token }, apiVersion);
   } catch (e) {
     return [`não deu pra conferir o convite de collab (${(e as Error).message}) — confira no app`];
   }

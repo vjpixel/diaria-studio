@@ -67,6 +67,8 @@ function makeDeps(over: Partial<EnvioBrevoOrphanDeps> & { brevo?: Record<string,
     appendLog: (l) => {
       logLines.push(l);
     },
+    optOutStands: async () => false,
+    unsubscribeKit: async () => {},
     ...over,
   };
   return { deps, untagged, writes, logLines };
@@ -194,6 +196,71 @@ describe("runEnvioBrevoOrphanSweep (#11431)", () => {
     assert.deepEqual(before, { action: "skip", reason: "tag_envio_brevo" });
     const after = decideKitFrio({ id: 1, email: "o@x.com", created_at: "2026-01-01T00:00:00Z", tagNames: [] }, ctx);
     assert.deepEqual(after, { action: "skip", reason: "registro_nao_cobre_a_janela" });
+  });
+});
+
+describe("órfão com pedido de saída não volta à diária do Kit (#16442)", () => {
+  const blocked = { exists: true, blacklisted: true, listIds: [LIST_ID] };
+  const run = async (optOutStands: EnvioBrevoOrphanDeps["optOutStands"], push = true) => {
+    const unsubscribed: number[] = [];
+    const m = makeDeps({
+      listKitActive: async () => [sub(5, "saiu@x.com")],
+      brevo: { "saiu@x.com": blocked },
+      optOutStands,
+      unsubscribeKit: async (id) => {
+        unsubscribed.push(id);
+      },
+    });
+    return { r: await runEnvioBrevoOrphanSweep(cfgOff, { push }, m.deps), unsubscribed, ...m };
+  };
+
+  it("pedido da pessoa ⇒ descadastro no Kit, tag intacta; dry-run não escreve", async () => {
+    const { r, unsubscribed, untagged } = await run(async () => true);
+    assert.deepEqual([unsubscribed, untagged, r.optedOutExited, r.returnedToKit], [[5], [], 1, 0]);
+    const dry = await run(async () => true, false);
+    assert.deepEqual([dry.unsubscribed, dry.untagged, dry.r.optedOutExited], [[], [], 1]);
+  });
+
+  it("ambíguo ou leitura falha ⇒ nada escrito", async () => {
+    const amb = await run(async () => "pedido_sem_data");
+    assert.deepEqual([amb.unsubscribed, amb.untagged, amb.r.optOutAmbiguous, amb.r.code], [[], [], 1, 0]);
+    const err = await run(async () => {
+      throw new Error("HTTP 500");
+    });
+    assert.deepEqual([err.unsubscribed, err.untagged, err.r.failed, err.r.code], [[], [], 1, 1]);
+  });
+
+  it("teto: 11 descadastros ⇒ exit 2 antes de qualquer escrita", async () => {
+    const emails = Array.from({ length: 11 }, (_, i) => `s${i}@x.com`);
+    let unsubscribed = 0;
+    const alarms: string[] = [];
+    const logs: string[] = [];
+    const { deps, untagged, writes } = makeDeps({
+      raiseAlarm: (_title, body) => {
+        alarms.push(body);
+      },
+      log: (l) => {
+        logs.push(l);
+      },
+      listKitActive: async () => [sub(99, "volta@x.com"), ...emails.map((e, i) => sub(i, e))],
+      brevo: Object.fromEntries(emails.map((e) => [e, blocked])),
+      optOutStands: async () => true,
+      unsubscribeKit: async () => {
+        unsubscribed++;
+      },
+    });
+    const r = await runEnvioBrevoOrphanSweep(cfgOff, { push: true }, deps);
+    assert.deepEqual([r.code, unsubscribed, untagged, writes.length], [2, 0, [], 0]);
+    assert.equal(alarms.length, 1);
+    assert.match(alarms[0], /--max-unsubs 11/);
+    assert.match(r.summary, /ids 0, 1, 2/);
+    const liberado = await runEnvioBrevoOrphanSweep(cfgOff, { push: true, maxUnsubs: 11 }, deps);
+    assert.deepEqual([liberado.code, unsubscribed], [0, 11]);
+  });
+
+  it("bloqueio técnico ou reinscrito ⇒ volta à diária do Kit, como antes", async () => {
+    const { unsubscribed, untagged } = await run(async () => false);
+    assert.deepEqual([unsubscribed, untagged], [[], [5]]);
   });
 });
 

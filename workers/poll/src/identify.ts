@@ -594,7 +594,10 @@ export async function handleJogarIdentify(
   }
 
   // #16560: mesmo bloqueio de robô dos outros cadastros.
-  if (v.optin && isBotSignup(request)) return json({ ok: false, error: "signup_blocked" }, 403, bEnv);
+  if (v.optin && isBotSignup(request)) {
+    console.log(JSON.stringify({ event: "signup_blocked_bot", country: signupCountry(request) }));
+    return json({ ok: false, error: "signup_blocked" }, 403, bEnv);
+  }
 
   const ip =
     request.headers.get("CF-Connecting-IP") ||

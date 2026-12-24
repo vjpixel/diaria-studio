@@ -79,10 +79,12 @@ export function parseNarrativeSpec(raw: unknown): NarrativeSpec {
   }
   if (s.formato === "video" && videoSeconds(cenas.length) > REELS_MAX_SECONDS) errors.push(`cenas: ${cenas.length}; o vídeo daria ${videoSeconds(cenas.length)} s, use até ${VIDEO_MAX_SCENES} (limite de ${REELS_MAX_SECONDS} s do Reels)`);
   cenas.forEach((c, i) => {
-    for (const k of ["titulo", "texto", "elenco", "cena"] as const) if (!nonEmpty(c?.[k])) errors.push(`cenas[${i + 1}].${k} vazio`);
+    // A capa não mostra texto de apoio: vazio vale (#16773).
+    for (const k of ["titulo", "texto", "elenco", "cena"] as const) if (!(i === 0 && k === "texto") && !nonEmpty(c?.[k])) errors.push(`cenas[${i + 1}].${k} vazio`);
   });
   if (errors.length) throw new Error(`spec inválida:\n- ${errors.join("\n- ")}`);
-  return s as NarrativeSpec;
+  // Capa sem `texto` vira "": o hash do slide e a validação do texto contam com a string.
+  return { ...s, cenas: cenas.map((c, i) => (i === 0 ? { ...c, texto: c.texto ?? "" } : c)) } as NarrativeSpec;
 }
 
 const NEVER = "No letters, digits or symbols, no swirling sky, no moon or stars. Do not draw or edit with code. Do not run commands, read files or copy the image: generating it is the whole task.";
@@ -214,4 +216,53 @@ export function resolveNarrativeCarousel(
     warn(`[carrossel-narrativo] ${destaque}: ${(e as Error).message} — ${fallback}`);
     return null;
   }
+}
+
+/**
+ * #16582: formato do carrossel que SAIU numa rede (`carousel_format` no registro).
+ * `video_parado` = o destaque era de vídeo, o vídeo não subiu e saíram as imagens paradas.
+ */
+export const SOCIAL_CAROUSEL_FORMATS = ["atual", "desenho", "video", "video_parado"] as const;
+export type SocialCarouselFormat = (typeof SOCIAL_CAROUSEL_FORMATS)[number];
+
+export interface SocialCarousel {
+  urls: string[] | null;
+  /** `null` = sem carrossel (imagem única ou só texto). */
+  format: "atual" | "desenho" | null;
+}
+
+/**
+ * #16582: o convite da peça pintada é o card do Instagram ("link no perfil").
+ * Nas outras redes o último slide é o do carrossel de sempre daquela rede, que
+ * leva o CTA dela (#16031). Sem o carrossel de sempre, fica o da peça.
+ */
+export function withNetworkCta(stills: string[], normal: string[] | null): string[] {
+  const cta = normal?.at(-1);
+  return cta ? [...stills.slice(0, -1), cta] : stills;
+}
+
+/**
+ * #16582: carrossel de uma rede que só recebe imagens (Facebook, Threads,
+ * LinkedIn e as reservas do X e do TikTok). O carrossel ilustrado aprovado vence
+ * o de sempre; destaque de vídeo (ou o antigo `animado`) fica com o de sempre.
+ */
+export function resolveSocialCarousel(
+  editionDir: string,
+  destaque: string,
+  normal: string[] | null,
+  warn?: (msg: string) => void,
+): SocialCarousel {
+  const e = resolveNarrativeCarousel(editionDir, destaque, warn);
+  if (e && !e.video && e.media.every((m) => m.type === "image")) return { urls: withNetworkCta(e.stills, normal), format: "desenho" };
+  return { urls: normal, format: normal ? "atual" : null };
+}
+
+/** #16582: vídeo único aprovado do destaque, com as pinturas paradas de reserva, ou `null`. */
+export function resolveNarrativeVideo(
+  editionDir: string,
+  destaque: string,
+  warn?: (msg: string) => void,
+): { url: string; cover: string; stills: string[] } | null {
+  const e = resolveNarrativeCarousel(editionDir, destaque, warn);
+  return e?.video ? { url: e.video.url, cover: e.video.cover, stills: e.stills } : null;
 }

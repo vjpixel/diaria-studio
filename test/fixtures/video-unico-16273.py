@@ -20,8 +20,7 @@ assert len(c) == 5, c
 assert [k[2] for k in c] == [98, 148, 198, 98, 148], c
 assert c[1][0] <= 138, f"o acento ficou fora da linha: {c[1]}"
 
-rng = np.random.default_rng(1)
-b = v.Batida(rng, pagina, papel)
+b = v.Batida(pagina, papel)
 vazio = np.broadcast_to(papel, pagina.shape).astype(np.float32)
 meio = b.compor(vazio.copy(), 0.5, 0)
 assert meio[170, 110].max() < 80 and meio[280, 160].min() > 200, "letras fora de ordem"
@@ -33,7 +32,7 @@ alfa[40:70, 100:130] = 1  # marca
 alfa[150:200, 100:130] = 1
 texto = (alfa, np.full((v.H, v.W, 3), 240, np.float32))
 pintura = np.full((v.H, v.W, 3), 30, np.float32)
-sobre = v.BatidaSobre(rng, texto)
+sobre = v.BatidaSobre(texto)
 antes = sobre.compor(pintura.copy(), -1, 0)
 assert antes[50, 110].min() > 200 and antes[170, 110].max() < 40, "antes da batida só a marca aparece"
 assert np.array_equal(sobre.compor(pintura.copy(), 1, 1), v.sobrepor(pintura, texto))

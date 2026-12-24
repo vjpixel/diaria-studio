@@ -20,7 +20,11 @@
  *      router. Sem o fallback, o link do rodapé virava falso blocker toda
  *      edition. GET 200 → `passed`; GET também 4xx → `link_dead` de fato.
  *    - `link_timeout` (warning, #1949): HEAD demora >5s — transiente, NÃO blocker
- *    - `link_redirect_chain_long` (blocker): >3 hops até 200
+ *    - `link_redirect_chain_long` (blocker): >3 hops até 200, ou o GET de
+ *      fallback estoura o limite de redirects do safeFetch
+ *    - erro de rede no HEAD e no GET (#16818): o GET é repetido uma vez. DNS
+ *      inexistente (`ENOTFOUND`) vira `link_dead` (blocker); o resto vira
+ *      `link_unchecked` (warning). Nunca conta como `passed`.
  *
  * Skips (não viram issue, #1949):
  *    - `auth_required`: linkedin/facebook/x — exigem login
@@ -78,7 +82,7 @@
  *     [--send-mode generic|simulate-as]   # default simulate-as, ver #6608
  *
  * Exit codes:
- *   0 = nenhum BLOCKER (link_timeout/bot_blocked/auth_required não contam)
+ *   0 = nenhum BLOCKER (link_timeout/link_unchecked/bot_blocked/auth_required não contam)
  *   1 = pelo menos 1 blocker (link_dead OU link_redirect_chain_long)
  *   2 = erro de uso
  */
@@ -86,16 +90,18 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
+import { ForbiddenUrlError, RedirectLimitError, safeFetch } from "./lib/safe-fetch.ts";
 
 export interface LinkIssue {
-  type: "link_dead" | "link_timeout" | "link_redirect_chain_long";
+  type: "link_dead" | "link_timeout" | "link_unchecked" | "link_redirect_chain_long";
   /** #1949: blocker (link_dead/redirect) vs warning (link_timeout — transiente,
-   * nunca derruba o gate). O exit code só considera blockers. */
+   * e link_unchecked (warning, nunca derrubam o gate). O exit code só
+   * considera blockers. */
   severity: "blocker" | "warning";
   url: string;
   /** URL final após redirects (se aplicável). */
   final_url?: string;
-  /** Status HTTP final (null se timeout). */
+  /** Status HTTP final (null sem resposta HTTP: timeout, recusa, erro de rede). */
   status: number | null;
   /** Quantos hops de redirect. */
   hops: number;
@@ -152,6 +158,7 @@ const AUTH_REQUIRED_DOMAINS = new Set([
 const MAX_REDIRECTS = parseIntEnv("LINK_TRACKING_MAX_REDIRECTS", 3);
 const HEAD_TIMEOUT_MS = parseIntEnv("LINK_TRACKING_TIMEOUT_MS", 5000);
 const DEFAULT_CONCURRENCY = parseIntEnv("LINK_TRACKING_CONCURRENCY", 5);
+const RETRY_DELAY_MS = parseIntEnv("LINK_TRACKING_RETRY_DELAY_MS", 1000);
 
 function parseIntEnv(name: string, fallback: number): number {
   const v = process.env[name];
@@ -397,6 +404,22 @@ interface HeadResult {
   /** #6819: true quando o status final veio de um GET de fallback (o Worker
    *  não implementa HEAD em /jogar — cai num 404 do router). */
   via_get: boolean;
+  /** #16379: motivo quando o safeFetch recusou o link ou um salto do redirect. */
+  forbidden?: string;
+  /** #16818: sem resposta HTTP nenhuma (nem HEAD nem GET). `code` vem do
+   *  `cause` do erro do fetch (ex: ENOTFOUND, ECONNREFUSED). */
+  network_error?: { code: string; message: string };
+  /** #16818: o GET de fallback estourou o limite de redirects. */
+  redirect_limit?: boolean;
+}
+
+/** O fetch do Node lança `TypeError: fetch failed`; o código útil está em `cause`. */
+function describeNetworkError(e: unknown): { code: string; message: string } {
+  const err = e as { code?: string; message?: string; cause?: { code?: string; message?: string } };
+  return {
+    code: err.cause?.code ?? err.code ?? "",
+    message: err.cause?.message || err.message || String(e),
+  };
 }
 
 /**
@@ -440,11 +463,12 @@ async function headWithRedirects(url: string, fetchImpl: typeof fetch): Promise<
     const controller = new AbortController();
     const t = setTimeout(() => controller.abort(), HEAD_TIMEOUT_MS);
     try {
-      const res = await fetchImpl(current, {
-        method: "HEAD",
-        redirect: "manual",
-        signal: controller.signal,
-      });
+      // #16379: o link vem do e-mail; cada salto é validado antes de pedido.
+      const res = await safeFetch(
+        current,
+        { method: "HEAD", redirect: "manual", signal: controller.signal },
+        { fetchImpl },
+      );
       lastStatus = res.status;
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get("location");
@@ -479,6 +503,10 @@ async function headWithRedirects(url: string, fetchImpl: typeof fetch): Promise<
       // 2xx/3xx-não-redirect (ex: 200, 204, 304) → sucesso, retorna.
       return { status: res.status, hops, final_url: current, timed_out: false, via_get: false };
     } catch (e) {
+      // #16379: recusa não é transiente; sem isto saía com status null e `passed`.
+      if (e instanceof ForbiddenUrlError) {
+        return { status: null, hops, final_url: current, timed_out: false, via_get: false, forbidden: e.message };
+      }
       const isAbort = (e as Error).name === "AbortError";
       if (isAbort) {
         return { status: null, hops, final_url: current, timed_out: true, via_get: false };
@@ -493,30 +521,34 @@ async function headWithRedirects(url: string, fetchImpl: typeof fetch): Promise<
     }
   }
 
-  // ── Phase 2: GET fallback (single attempt, follows redirects natively) ─
+  // ── Phase 2: GET fallback (follows redirects natively) ─
   // Só chega aqui quando a fase HEAD terminou sem status < 400 e sem
   // timeout — ou seja, HEAD devolveu 4xx/5xx (exceto os skipados) ou
   // lançou exceção não-Abort. O GET herda `redirect: "follow"` (padrão
   // fetch) e o status é o final. Hops NÃO é incrementado nesta fase — o
   // GET resolve a cadeia inteira na stack do fetch, e contá-la seria
   // duplo: a cadeia já foi contada na fase HEAD até o ponto da falha.
-  const controller = new AbortController();
-  const t = setTimeout(() => controller.abort(), HEAD_TIMEOUT_MS);
-  try {
-    const res = await fetchImpl(current, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-    });
-    lastStatus = res.status;
-    // #9991: só o status importa; corpo não lido segura o socket e a saída via exitCode.
-    await res.body?.cancel().catch(() => {});
-    return { status: res.status, hops, final_url: res.url || current, timed_out: false, via_get: true };
-  } catch (e) {
-    const isAbort = (e as Error).name === "AbortError";
-    return { status: lastStatus, hops, final_url: current, timed_out: isAbort, via_get: true };
-  } finally {
-    clearTimeout(t);
+  // #16818: a 2ª tentativa só existe quando não há status HTTP nenhum
+  // (erro de rede); com status do HEAD na mão, ele decide.
+  for (let attempt = 1; ; attempt++) {
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), HEAD_TIMEOUT_MS);
+    try {
+      const res = await safeFetch(current, { method: "GET", signal: controller.signal }, { fetchImpl });
+      // #9991: só o status importa; corpo não lido segura o socket e a saída via exitCode.
+      await res.body?.cancel().catch(() => {});
+      return { status: res.status, hops, final_url: res.url || current, timed_out: false, via_get: true };
+    } catch (e) {
+      const base = { status: lastStatus, hops, final_url: current, timed_out: false, via_get: true };
+      if (e instanceof ForbiddenUrlError) return { ...base, status: null, forbidden: e.message };
+      if (e instanceof RedirectLimitError) return { ...base, redirect_limit: true };
+      if ((e as Error).name === "AbortError") return { ...base, timed_out: true };
+      if (lastStatus !== null) return base;
+      if (attempt >= 2) return { ...base, network_error: describeNetworkError(e) };
+    } finally {
+      clearTimeout(t);
+    }
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
   }
 }
 
@@ -626,6 +658,41 @@ export async function checkLinkTracking(
           status: null,
           hops: r.hops,
           details: `HEAD timeout após ${HEAD_TIMEOUT_MS}ms (transiente — warning, não blocker).`,
+        });
+      } else if (r.forbidden !== undefined) {
+        issues.push({
+          type: "link_dead",
+          severity: "blocker",
+          url,
+          final_url: r.final_url !== url ? r.final_url : undefined,
+          status: null,
+          hops: r.hops,
+          details: `Link recusado pelo safeFetch: ${r.forbidden}`,
+        });
+      } else if (r.network_error) {
+        // #16818: sem este ramo, status null caía no `passed`.
+        const { code, message } = r.network_error;
+        const dead = code === "ENOTFOUND";
+        issues.push({
+          type: dead ? "link_dead" : "link_unchecked",
+          severity: dead ? "blocker" : "warning",
+          url,
+          final_url: r.final_url !== url ? r.final_url : undefined,
+          status: null,
+          hops: r.hops,
+          details: dead
+            ? `Domínio não existe no DNS (ENOTFOUND): ${message}`
+            : `Link não conferido — erro de rede em 2 tentativas de GET (${code || "sem código"}): ${message}`,
+        });
+      } else if (r.redirect_limit) {
+        issues.push({
+          type: "link_redirect_chain_long",
+          severity: "blocker",
+          url,
+          final_url: r.final_url !== url ? r.final_url : undefined,
+          status: r.status,
+          hops: r.hops,
+          details: `GET de fallback estourou o limite de redirects a partir de ${r.final_url}`,
         });
       } else if (r.hops > 0 && isPostWebRedirectTarget(r.final_url)) {
         // #4604: destino final do redirect é `/jogar?...&from=post-web` — sinal
@@ -742,8 +809,8 @@ async function mainCli(): Promise<number> {
       console.error(`  - [${i.severity}:${i.type}] ${i.url} → ${i.details}`);
     }
   }
-  // #1949: só blockers (link_dead/redirect) derrubam o exit. link_timeout é
-  // warning (transiente) — fica no JSON pro agent, mas não bloqueia o gate.
+  // #1949: só blockers (link_dead/redirect) derrubam o exit. link_timeout e
+  // link_unchecked são warning — ficam no JSON pro agent, sem bloquear o gate.
   const blockers = result.issues.filter((i) => i.severity === "blocker");
   return blockers.length > 0 ? 1 : 0;
 }

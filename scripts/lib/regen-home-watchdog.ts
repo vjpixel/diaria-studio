@@ -38,8 +38,9 @@ export const REGEN_HOME_WATCHDOG_USER_AGENT = "diaria-studio-regen-home-watchdog
 /** Prazo do alarme: 07:00 BRT = 10:00 UTC (BRT sem horário de verão desde 2019). */
 export const ALARM_DEADLINE_UTC_HOUR = 10;
 /** Janela mínima de espera depois de um disparo, mesmo rodando após o prazo
- * (execução manual tardia): o workflow leva ~3-6 min (npm ci + testes + deploy). */
-export const MIN_POLL_WINDOW_MS = 20 * 60 * 1000;
+ * (execução manual tardia): o workflow leva ~15-20 min (npm ci + testes + CI da
+ * PR, #16376) e o `deploy-site.yml` roda depois do merge. */
+export const MIN_POLL_WINDOW_MS = 30 * 60 * 1000;
 export const POLL_INTERVAL_MS = 2 * 60 * 1000;
 
 /** Slugs de edição cuja data de envio (`<lastmod>`, dia civil) é `todayBrt`. */

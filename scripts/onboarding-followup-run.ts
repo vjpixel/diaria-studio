@@ -84,7 +84,7 @@ import {
   type FormDraft,
   type FormResponse,
 } from "./lib/onboarding-form-contract.ts";
-import { FORM_PAGE_MARKER, FORM_SIG_KIT_FIELD, ONBOARDING_FORM_LINK_SECRET_ENV, signFormEmail } from "./lib/onboarding-form-link-sig.ts";
+import { FORM_PAGE_MARKER, FORM_SIG_KIT_FIELD, ONBOARDING_FORM_LINK_SECRET_ENV, isReusableFormSig, signFormEmail } from "./lib/onboarding-form-link-sig.ts";
 import { PENDING_BODY_MARKER } from "./lib/onboarding-state.ts";
 import {
   ALL_FOLLOWUP_STEPS,
@@ -562,7 +562,10 @@ export async function provisionFormSigs(
     const id = d.kit_subscriber_id;
     if (!expectedById.has(id)) {
       const check = checks.get(id);
-      expectedById.set(id, await signFormEmail(check?.email || d.email, secret));
+      // #16371: a assinatura tem validade — a gravada vale enquanto recente.
+      const email = check?.email || d.email;
+      const stored = check?.formSig;
+      expectedById.set(id, stored && (await isReusableFormSig(stored, email, secret)) ? stored : await signFormEmail(email, secret));
     }
     const list = dueById.get(id) ?? [];
     list.push(d);

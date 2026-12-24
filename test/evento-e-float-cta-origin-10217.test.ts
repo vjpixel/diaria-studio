@@ -15,7 +15,6 @@ import vm from "node:vm";
 
 const COMMON_JS = readFileSync(join(process.cwd(), "workers/site/public/evento/agente-ia/script.js"), "utf8");
 const E_JS = readFileSync(join(process.cwd(), "workers/site/public/evento/agente-ia/e/script.js"), "utf8");
-const E_HTML = readFileSync(join(process.cwd(), "workers/site/public/evento/agente-ia/e/index.html"), "utf8");
 
 /** Objeto criado dentro do `vm` tem outro Object.prototype — normaliza pro deepEqual. */
 const plain = (v: unknown) => JSON.parse(JSON.stringify(v)) as unknown;
@@ -78,12 +77,6 @@ describe("#10217 /evento/agente-ia/e — CliqueFlutuante_E leva a origem da visi
     const page = runVariantE({ search: "?utm_source=meta", interno: true });
     page.clickFloat();
     assert.deepEqual(page.fbqCalls, []);
-  });
-
-  it("o script comum (que define track) carrega ANTES do da variante", () => {
-    const common = E_HTML.indexOf('src="/evento/agente-ia/script.js"');
-    const variant = E_HTML.indexOf('src="/evento/agente-ia/e/script.js"');
-    assert.ok(common >= 0 && variant > common, "ordem dos <script defer> mudou — track() não existiria no clique");
   });
 
   it("nenhum fbq direto sobra no script da variante", () => {

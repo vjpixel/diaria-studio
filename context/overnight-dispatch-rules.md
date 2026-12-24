@@ -10,7 +10,7 @@ de o coordenador reproduzir o texto das regras a cada dispatch (#3453 Rec 4 /
 **Divisão subagente × coordenador (#14043).** Critérios e passos que só o
 coordenador executa vivem em `context/overnight-coordinator-rules.md`, com a
 MESMA numeração: os itens 15, 16, 17, 18, 21, 22, 24, 25, 26, 28 e 38 inteiros, o
-procedimento do item 33 e a parte do coordenador dos itens 9, 11, 32, 35, 36 e 39.
+procedimento do item 33 e a parte do coordenador dos itens 9, 11, 32, 35, 36, 39 e 41.
 O coordenador lê os dois arquivos; o subagente, só este. Uma citação "item N de
 `context/overnight-dispatch-rules.md`" com um desses números vale para o
 arquivo do coordenador. Os incidentes e medições que motivaram as regras estão
@@ -897,6 +897,11 @@ classifica `develop`, com a mesma precedência de `windows`.
   editor (#12780). Contorno: script num arquivo do scratchpad que lê esse
   texto de um arquivo de dados à parte (o caminho não pode estar no código do
   script, que o guard também lê), ou o Write/Edit direto no arquivo-alvo.
+- **Montar o caminho para o guard não ver é contornar (#16608),** mesmo com a
+  intenção certa e o mesmo diff no fim: variável, concatenação, `join` por
+  partes ou codificação que esconda o `.claude/` de um comando que escreve ali.
+  O guard cobre engano, não toda forma de escrita. Se só esse caminho resolve,
+  a unidade para ali e volta ao coordenador.
 - **Coordenador no modo agendado:** issue que voltou assim (ou que, pelo
   corpo, só mexe em `.claude/`) é roteada com `npx tsx scripts/route-issue.ts
   --issue N --track develop --motivo claude-dir --reason '<arquivos de
@@ -1047,3 +1052,40 @@ guard `.claude/hooks/block-heavy-model-outside-run-heavy.mjs` nega, no Linux, o
 CLI `rembg` e o python que importa `rembg`/`onnxruntime` fora dele; ele não lê
 o conteúdo de um script avulso fora do `.venv-rembg`, então a regra vale mesmo
 quando o guard não barra. Ele é rede para engano, não barreira.
+
+## 41. Clone, cópia e cache: só na pasta temporária da rodada (#16788)
+
+O prompt de dispatch cita a pasta temporária da rodada
+(`~/.cache/diaria-rodadas/{rodada}/`, por caminho absoluto). Tudo o que for
+grande e ficar fora do worktree (clone, cópia do repo, `node_modules` próprio,
+cache de teste) vai numa subpasta dela com o número da PR ou issue. Nunca criar
+pasta solta em `~/.cache`, `~` ou `/tmp`. Sem pasta citada no prompt, usar só o
+scratchpad (item 39) e avisar o coordenador se precisar de mais. Nada de
+trabalho não enviado ali: a pasta é apagada no fim da rodada.
+
+Remoção recursiva por `find -delete`, `find -exec rm`, `xargs rm` ou variante
+de `rm -rf` é negada (`block-unsafe-shared-checkout-ops.mjs`). Não contornar:
+a limpeza é `npx tsx scripts/cleanup-round-tmp.ts`, do coordenador.
+
+A parte do coordenador deste item está no item 41 de `context/overnight-coordinator-rules.md`.
+
+## 42. Dado pessoal em `data/`: nunca imprimir linhas (#16790)
+
+Arquivo de `data/` com pessoas (inscritos, assinantes, apoiadores, contatos,
+votos, respostas de formulário, exports de ESP, e-mails) só se consulta por
+contagem (`wc -l`, `grep -c`, `jq length`), por nomes de campo (cabeçalho do
+CSV, `jq 'keys'`) ou com fixture sintética. Nunca `cat`, `head`, `tail`,
+`grep` sem `-c`/`-q`, `jq` de valores, `Read` ou `console.log` que mostre uma
+linha real: o que sai fica no transcript da sessão. Na dúvida sobre o arquivo
+ter pessoas, tratar como se tivesse. O mesmo vale para corpo de PR, comentário
+e teste: nenhum dado real de pessoa.
+
+## 43. Laço de espera com tempo máximo; `pgrep -f` que não casa consigo (#16795)
+
+Todo laço de espera (`until`, `while`) tem tempo máximo: `timeout 600 bash -c
+'...'` ou contador com saída. `until grep ...; do sleep ...; done` sem limite
+fica vivo para sempre se o texto não sair. `pgrep -f`/`ps | grep` com padrão
+presente na própria linha de comando nunca termina: esperar pelo PID (`kill -0
+$PID`) ou escrever o padrão como `[r]un-merge-train`. Antes de retornar,
+encerrar o que deixou em segundo plano. `session-close-check.ts` e
+`check-session-background-processes.ts` listam o que passa de 10 minutos.

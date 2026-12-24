@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import {
   claimIssue,
   endSession,
-  endedAfterLastHeartbeat,
+  endedSessionGroupAt,
   garbageCollectSessions,
   isIssueClaimedByOther,
   listActiveSessions,
@@ -111,9 +111,9 @@ describe("#13114 — real ressuscitado pelo sync depois do end", () => {
     assert.equal(isIssueClaimedByOther(root, 13093, "outra-sessao", now), null);
   });
 
-  it("heartbeat posterior ao carimbo continua sendo sessão viva (re-register com o mesmo id)", () => {
+  it("registro nascido depois do carimbo é sessão viva (re-register com o mesmo id)", () => {
     const root = freshRoot();
-    writeRaw(root, `${STEM}.json`, { ...RESURRECTED_REAL, lastHeartbeat: "2026-11-15T15:20:00.000Z" });
+    writeRaw(root, `${STEM}.json`, { ...RESURRECTED_REAL, startedAt: "2026-11-15T15:15:00.000Z", lastHeartbeat: "2026-11-15T15:20:00.000Z" });
     writeRaw(root, `${STEM}.json.conflict1`, ENDED_CONFLICT);
 
     const active = listActiveSessions(root, Date.parse("2026-11-15T15:30:00Z"));
@@ -151,27 +151,27 @@ describe("#13114 — real ressuscitado pelo sync depois do end", () => {
   });
 });
 
-describe("endedAfterLastHeartbeat (#13114)", () => {
+describe("endedSessionGroupAt (#13114)", () => {
   const base: SessionRecord = { kind: "continuo", machineTag: "300", sessionId: "s", startedAt: "2026-11-15T10:00:00Z", lastHeartbeat: "2026-11-15T10:00:00Z" };
 
   it("null sem nenhum endedAt", () => {
-    assert.equal(endedAfterLastHeartbeat([{ ...base, lastHeartbeat: "2026-11-15T11:00:00Z" }]), null);
+    assert.equal(endedSessionGroupAt([{ ...base, lastHeartbeat: "2026-11-15T11:00:00Z" }]), null);
   });
 
   it("carimbo mais novo que todo heartbeat vivo vence", () => {
     assert.equal(
-      endedAfterLastHeartbeat([
+      endedSessionGroupAt([
         { ...base, lastHeartbeat: "2026-11-15T11:00:00Z" },
         { ...base, lastHeartbeat: "2026-11-15T10:30:00Z", endedAt: "2026-11-15T11:05:00Z" },
       ]),
-      "2026-11-15T11:05:00Z",
+      "2026-11-15T11:05:00.000Z",
     );
   });
 
-  it("heartbeat vivo mais novo que o carimbo: null", () => {
+  it("registro nascido depois do carimbo: null", () => {
     assert.equal(
-      endedAfterLastHeartbeat([
-        { ...base, lastHeartbeat: "2026-11-15T11:10:00Z" },
+      endedSessionGroupAt([
+        { ...base, startedAt: "2026-11-15T11:08:00Z", lastHeartbeat: "2026-11-15T11:10:00Z" },
         { ...base, lastHeartbeat: "2026-11-15T10:30:00Z", endedAt: "2026-11-15T11:05:00Z" },
       ]),
       null,
@@ -180,7 +180,7 @@ describe("endedAfterLastHeartbeat (#13114)", () => {
 
   it("carimbo ilegível não conta como fim", () => {
     assert.equal(
-      endedAfterLastHeartbeat([
+      endedSessionGroupAt([
         { ...base, lastHeartbeat: "2026-11-15T11:00:00Z" },
         { ...base, endedAt: "não é data" },
       ]),

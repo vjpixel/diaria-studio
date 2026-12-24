@@ -89,7 +89,7 @@ fecha de ponta a ponta com `--skip apoiase`.
 | Um post por história (editor, 02/10/2026, #9508) | **3 posts por rede, um por história** (DESTAQUE 1/2/3 do `draft.md`), no **formato dos destaques diários**: Instagram e Threads = carrossel de 5 slides fixos (capa 4:5 com o título + 3 parágrafos + CTA, #6005 Parte B); X = até 4 imagens (capa + 3 parágrafos, **sem** o slide de CTA, #8202); Facebook = 1 imagem (a capa 4:5 da história) + texto; página LinkedIn = **documento PDF dos 5 slides** + texto, o padrão do canal desde o #12584 (fallback documento → carrossel → capa única; `--linkedin-format image` volta à capa única). O **perfil LinkedIn segue com 1 post só**, manual. Textos (premissa do #9508, espelho da diária `# Social`/`# Curto`): por história, `d{N}.md` = **exatamente 3 parágrafos** (≤260 cada; os slides E o corpo da legenda de LinkedIn/Facebook/Instagram — o script soma a linha longa de CTA) e `d{N}-curto.md` = ≤280 com a linha curta (Threads e X). Parágrafo que não cabe no card é **REESCRITO**, nunca encolhido nem truncado (#6078). Slide de CTA = a linha longa, faixa "Exclusivo para apoiadores". Capa = `04-d{N}-2x1.jpg` do ciclo recortada em 4:5, título da história, linha "Retrospectiva de {Mês}". Tudo por `publish-retrospectiva-social.ts`; X via Buffer MCP pelo top-level (o script só monta os 3 payloads). |
 | Agenda (editor, 02/10/2026, #9508) | D = data do ENVIO do e-mail (`--base-date`). Os 15 posts no **dia D+1**, nos **mesmos slots dos dias de semana da diária** (`publishing.social.fallback_schedule`, fonte do `compute-social-schedule.ts`): **história 1 às 12:00, 2 às 18:00, 3 às 21:00 BRT** (os 3 horários da grade fixa do #10305 redistribuídos em ordem crescente por história, #14080 — a fonte é o config), com as **5 redes no mesmo horário** (sem escalonar) como preferência; o planner do #10819 move por rede contra a grade e `planRetrospectivaPostSchedule` refaz a ordem 1 < 2 < 3 depois dele. Por isso o dia **não pode ter edição diária agendada**: post vivo no store da diária desse dia (`editionDir(AAMMDD)/_internal/06-social-published.json` (`data/editions/{AAMM}/{AAMMDD}/`)) recusa o pré-voo; pasta da edição sem posts (edição em curso) ou dia útil sem edição viram **aviso** no JSON (`warnings`) e no gate. Sábado/domingo não têm edição — o envio do e-mail no 1º sábado (#9473) cai os posts no domingo. Perfil LinkedIn **D+2 09:30 BRT**, manual (o Worker rejeita `pixel` + `post`). Página `webhook_target: "diaria"`. |
 | Post único legado da página (#9474 → #9508) | O ciclo 2609-10 já tem 1 post geral da página agendado. Enquanto ele estiver vivo no Worker e algum post da página estiver pedido, o pré-voo **inteiro** é recusado (tudo-ou-nada; sairiam 4 na página). O post único do #9500 nas outras redes (`divulgacao-social-published.json`), se existir vivo, também recusa — sem cancelamento por script. `--replace-linkedin-single` cancela a entry (DELETE `/queue/:key`) antes de despachar os 3; se ela já saiu da fila (provavelmente publicada), os 3 seguem e o resultado avisa (`legacy_linkedin.action: "already-gone"`). |
-| Box (editor, 02/10/2026) | **Slot 2** (antes alternado com o box do Artigo Especial, cujo script saiu no #16524). Mecanismo: pin last-writer-wins (quem publica por último ocupa o slot); `--unpin` de um só solta o slot se ele ainda aponta pro arquivo dele, nunca derruba o pin do outro (`scripts/lib/box-slot-pin.ts`). Trade-off do #6748: em edição de 2 destaques o slot 2 não aparece. CTA do box leva à página da Retrospectiva (trecho + paywall, a página feita pra vender o apoio). |
+| Box (editor, 02/10/2026) | **Slot 2**. Mecanismo: pin last-writer-wins (quem publica por último ocupa o slot); `--unpin` só solta o slot se ele ainda aponta pro arquivo da Retrospectiva, nunca derruba o pin de outro box (`scripts/lib/box-slot-pin.ts`). Trade-off do #6748: em edição de 2 destaques o slot 2 não aparece. CTA do box leva à página da Retrospectiva (trecho + paywall, a página feita pra vender o apoio). |
 | Horário do e-mail | **1º sábado do mês de envio, 06:00 BRT** (#9473, `monthly_send_schedule` no config; regra única em `lib/mensal/monthly-send-schedule.ts`). O 4b agenda por ela por padrão (rascunho se faltar <24h ou com `--draft`; `--schedule` sobrepõe). O LinkedIn herda a âncora D dessa mesma data (`ruleBaseDateForCycle`) quando o e-mail ainda sai agendado pela regra. |
 
 ## Argumentos
@@ -122,7 +122,7 @@ fecha de ponta a ponta com `--skip apoiase`.
   forçados. No canal `email`, vira `--force` do publisher Kit: novo broadcast
   mesmo com `kitBroadcastId` gravado (o rascunho anterior NÃO é excluído —
   vira órfão no painel, e o comando avisa nomeando o id). No canal `box`, é
-  o jeito de devolver o slot 2 à Retrospectiva depois que o Artigo Especial o
+  o jeito de devolver o slot 2 à Retrospectiva depois que outro box o
   assumiu (o canal já `done` pula sem ele).
 - `--schedule "AAAA-MM-DDTHH:mm"` — repassado ao publisher Kit: horário
   EXPLÍCITO, sobrepõe a regra (#7867 item 1). Sem ele, vale a regra do 1º
@@ -141,7 +141,7 @@ fecha de ponta a ponta com `--skip apoiase`.
   da página LinkedIn (#9474) antes de despachar os 3 por história. Sem ele, um
   post único ainda agendado faz o pré-voo recusar a execução inteira.
 - `--unpin` — só tira o pin do box da Retrospectiva do slot 2 (no-op se o
-  Artigo Especial já assumiu o slot). Não mexe em nenhum outro canal.
+  slot aponta para outro arquivo). Não mexe em nenhum outro canal.
 - Flags repassadas a um script específico (não são da skill como um todo):
   `--accept-teaser` (Passo 3, `verify-retrospectiva-page.ts`), `--no-pin`
   (Passo 7, `update-retrospectiva-box.ts`), `--old-cancelled post[,post]`
@@ -172,7 +172,7 @@ fecha de ponta a ponta com `--skip apoiase`.
 
 ## Passo 0 — preflight
 
-1. **Capacidade de navegador** (mesmo padrão do Artigo Especial, #5209):
+1. **Capacidade de navegador** (#5209):
    `npx tsx scripts/lib/browser-capability.ts`.
    - `unavailable`/`unknown` → HALT, a menos que `--skip apoiase` cubra o único
      canal que precisa de Chrome:
@@ -210,7 +210,7 @@ fecha de ponta a ponta com `--skip apoiase`.
    — a `diaria` segue em `facebook:d{N}`); as chaves sem
    sufixo `linkedin_pagina`/`facebook`/`instagram`/`threads`/`x` são legado
    do post único, só lidas;
-   `decideChannelAction` reusado do Artigo Especial). Canal `done` sem
+   `decideChannelAction` de `scripts/lib/artigo-especial-state.ts`). Canal `done` sem
    `--force` é pulado (log, não erro); `failed` é sempre retentável.
    Rodar antes `npx tsx scripts/mark-retrospectiva-channel.ts --cycle $CYCLE --sync-email`
    pra projetar no canal `email` o que o publisher Kit já fez.
@@ -402,7 +402,7 @@ Posts por história (3 × 5 = 15, dia {D+1}, horários do planner por rede; slid
   História 3 — {título} — 21:00, mesmo formato ({d3.md} / {d3-curto.md})
   Post único legado da página: {cancelar e substituir (--replace-linkedin-single) | nenhum}
 
-Box (slot 2, alterna com o Artigo Especial — substitui o pin atual: {slot2 hoje}):
+Box (slot 2 — substitui o pin atual: {slot2 hoje}):
 {preview do box — update-retrospectiva-box.ts --dry-run}
 
 Defaults assumidos: {banner do Passo 0.5}
@@ -739,8 +739,8 @@ formato anterior, com `A Retrospectiva de {Mês} é: ...`, é migrado sozinho,
 #9845; `RetrospectivaBoxFormatError` se o formato divergiu: ajustar à mão 1x, ver
 `context/snippets/README.md`) e pina o **slot 2**
 (`boxes_divulgacao.slot2 = "retrospectiva-apoiadores.md"` + `2` em
-`pinned_slots`), substituindo o pin do Artigo Especial se ele estiver lá
-(alternância — ver "Decisões já tomadas"). O diff de `platform.config.json` é
+`pinned_slots`), substituindo o pin que estiver lá (last-writer-wins — ver
+"Decisões já tomadas"). O diff de `platform.config.json` é
 cirúrgico (só as linhas `slot2`/`pinned_slots`, #9256).
 
 **`platform.config.json` é git — abrir PR**:
@@ -756,14 +756,14 @@ gh pr create --title "chore(#9474): pin box Retrospectiva — $CYCLE" \
 O snippet (`data/`, Google Drive, gitignored) **não** entra no commit. Review
 automatizado via hook; merge segue a regra de sessão interativa (#5251).
 
-Com o canal `box` já `done`, rodar de novo pula — inclusive quando o Artigo
-Especial assumiu o slot 2 depois. Devolver o slot à Retrospectiva é decisão
+Com o canal `box` já `done`, rodar de novo pula — inclusive quando outro box
+assumiu o slot 2 depois. Devolver o slot à Retrospectiva é decisão
 consciente: `--force box`.
 
 `--unpin` (standalone, sem `--temas`, não toca snippet nem state):
 devolve o slot 2 ao auto-select por cliques (#4626) quando a Retrospectiva
-envelhecer — **no-op** (resultado `noop`) se o Artigo Especial já assumiu o
-slot; um 3º valor no slot (drift de config) também é no-op, com aviso. Mesmo
+envelhecer — **no-op** (resultado `noop`) se o slot aponta para outro
+arquivo. Mesmo
 fluxo de branch/PR quando houver diff.
 
 ## Passo 8 — resumo + registro
@@ -792,9 +792,8 @@ Incluir no resumo uma linha com o mês na lista (#16286): `{AAMM}` em
 - **E-mail com audiência não confirmada** → `email: failed` com o id do
   rascunho no motivo; uma reexecução é barrada pelo guard do publisher
   (`kitBroadcastId`) — a saída é conferir no painel e marcar à mão.
-- **Slot 2 com o Artigo Especial pinado** → o box da Retrospectiva assume
-  (last-writer-wins, avisado no gate); um `--unpin` posterior do Artigo
-  Especial vira no-op e não derruba a Retrospectiva.
+- **Slot 2 com outro box pinado** → o box da Retrospectiva assume
+  (last-writer-wins, avisado no gate).
 
 ## Saídas
 

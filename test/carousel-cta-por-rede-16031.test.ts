@@ -270,7 +270,8 @@ describe("consumidores usam a variante da própria rede (#16031)", () => {
   it("publish-linkedin, publish-facebook e o reagendamento do Facebook passam ctaNetwork; Instagram e Threads não", () => {
     assert.match(read("scripts/publish-linkedin.ts"), /resolveCarouselImageUrls\(imgCache\.images, d, \{[^}]*ctaNetwork: "linkedin"/);
     assert.match(read("scripts/publish-facebook.ts"), /resolveCarouselImageUrls\(publicImages\.images, d, \{ ctaNetwork: "facebook" \}\)/);
-    assert.match(read("scripts/reschedule-edition-destaque.ts"), /resolveCarouselImageUrls\([^;]*\{ ctaNetwork: "facebook" \}\)/);
+    // #16582: o reschedule do destaque decide a mídia pelo planFacebookRepost (comportamento em narrative-social-16582).
+    assert.match(read("scripts/reschedule-edition-destaque.ts"), /planFacebookRepost\(entry, /);
     assert.doesNotMatch(read("scripts/publish-instagram.ts"), /ctaNetwork/);
     assert.doesNotMatch(read("scripts/publish-threads.ts"), /ctaNetwork/);
   });

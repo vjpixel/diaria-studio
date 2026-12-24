@@ -5,20 +5,17 @@
  * apagada no #16524). Segue vivo porque a Retrospectiva reusa as regras de
  * canal (`parseChannelStates`, `decideChannelAction`, ...) e porque os
  * `data/artigo-especial/{ano}-{slug}/published.json` já gravados continuam
- * legíveis neste formato. Mesmo padrão de
- * `scripts/lib/mensal/monthly-apoiadores-state.ts` (escrita atômica; a leitura
- * aqui é fail-soft), com canais independentes em vez de 1 fluxo linear.
+ * legíveis neste formato (`readArtigoEspecialState`). Nada grava esses
+ * arquivos: a escrita saiu junto com o Artigo Especial.
  *
  * Cada canal tem seu PRÓPRIO status — uma falha em `apoiase` (ex: DOM do
  * painel mudou) não impede `linkedin`/`box` de rodar, e um resume (rodar a
- * skill de novo pro mesmo `{ano}-{slug}`) pula só os canais já `done`
+ * skill de novo pro mesmo ciclo) pula só os canais já `done`
  * (mesmo fail-soft-por-canal do Stage 5 diário, `_internal/05-published.json`).
  * `--force` (por canal, no caller) reexecuta mesmo com `done`.
  */
 
-import { existsSync, readFileSync, mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { writeFileAtomic } from "./atomic-write.ts";
+import { existsSync, readFileSync } from "node:fs";
 
 /**
  * `skipped` (#14734): canal pulado DE PROPÓSITO pelo editor (decisão no gate),
@@ -34,7 +31,7 @@ export type ChannelStatus = "pending" | "done" | "failed" | "skipped";
  * `email-published.json`, mesma divisão de `linkedin_pagina`/`linkedin_perfil`
  * e `linkedin-published.json`: aqui fica só o status agregado.
  */
-export const ARTIGO_ESPECIAL_CHANNELS = ["apoiase", "linkedin_pagina", "linkedin_perfil", "box", "email"] as const;
+const ARTIGO_ESPECIAL_CHANNELS = ["apoiase", "linkedin_pagina", "linkedin_perfil", "box", "email"] as const;
 export type ArtigoEspecialChannel = (typeof ARTIGO_ESPECIAL_CHANNELS)[number];
 
 export interface ChannelState {
@@ -57,7 +54,7 @@ export interface ArtigoEspecialState {
   channels: Partial<Record<ArtigoEspecialChannel, ChannelState>>;
   /** Etapas de PRODUÇÃO (#9099) — antes dos canais de divulgação. Ausente em
    *  state files de artigos produzidos à mão (o-agente, engenharia-de-ilusao,
-   *  o-jev). Só é lido e regravado como veio: nada mais avança etapas. */
+   *  o-jev). Só é lido: nada mais avança etapas. */
   producao?: ProducaoState;
 }
 
@@ -72,7 +69,7 @@ export interface ArtigoEspecialState {
  *   pr        — PR do artigo aberto (url gravada)
  *   publicado — PR mergeado + probe da URL pública OK
  */
-export const PRODUCAO_ETAPAS = ["tema", "briefing", "rascunho", "html", "pr", "publicado"] as const;
+const PRODUCAO_ETAPAS = ["tema", "briefing", "rascunho", "html", "pr", "publicado"] as const;
 export type ProducaoEtapa = (typeof PRODUCAO_ETAPAS)[number];
 
 export interface ProducaoState {
@@ -81,15 +78,12 @@ export interface ProducaoState {
   etapas: Partial<Record<ProducaoEtapa, ChannelState>>;
 }
 
-const STATE_FILENAME = "published.json";
-
-/** Path do state file — `data/artigo-especial/{ano}-{slug}/published.json`. */
-export function artigoEspecialStatePath(dataDir: string, ano: string, slug: string): string {
-  return resolve(dataDir, "artigo-especial", `${ano}-${slug}`, STATE_FILENAME);
-}
-
 /**
- * Lê o state file. Fail-soft: ausente/corrompido/shape inesperado → estado
+ * Lê `data/artigo-especial/{ano}-{slug}/published.json`. Sem chamador em
+ * produção de propósito (#16797): é o leitor dos arquivos já gravados, e os
+ * testes travam que o formato segue legível.
+ *
+ * Fail-soft: ausente/corrompido/shape inesperado → estado
  * "vazio" (nenhum canal feito ainda) — nunca lança.
  */
 export function readArtigoEspecialState(
@@ -107,9 +101,6 @@ export function readArtigoEspecialState(
     }
     const channels = parseChannelStates(parsed.channels as Record<string, unknown>, ARTIGO_ESPECIAL_CHANNELS, path, "artigo-especial-state");
     const state: ArtigoEspecialState = { ano: parsed.ano, slug: parsed.slug, channels };
-    // #9099: preservar `producao` — sem isto, qualquer escrita de canal
-    // apagava o progresso da
-    // produção ao regravar o arquivo.
     const producao = parseProducaoState(parsed.producao, path);
     if (producao) state.producao = producao;
     return state;
@@ -163,12 +154,6 @@ export function parseChannelStates<C extends string>(
   return channels;
 }
 
-/** Escreve o state file (atômico). Cria o diretório do ciclo se faltar. */
-export function writeArtigoEspecialState(path: string, state: ArtigoEspecialState): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileAtomic(path, JSON.stringify(state, null, 2) + "\n");
-}
-
 export type ChannelDecision = { action: "run" } | { action: "skip"; reason: string };
 
 /**
@@ -219,7 +204,7 @@ export function buildSkippedChannelState(attemptedAt: string, reason: string): C
 
 /**
  * Atualiza (imutável) o state com o resultado de um canal e retorna o novo
- * objeto — caller decide quando persistir (`writeArtigoEspecialState`).
+ * objeto — caller decide quando persistir.
  *
  * Genérico desde #9474 (o state da Retrospectiva do Mês tem o mesmo shape de
  * `channels`, com 1 canal a mais — `pagina`); pro artigo especial a inferência
@@ -234,7 +219,7 @@ export function withChannelState<C extends string, S extends { channels: Partial
 }
 
 /** Pura (exceto aviso em stderr): valida o bloco `producao` cru. Ausente → `undefined`. */
-export function parseProducaoState(raw: unknown, path: string): ProducaoState | undefined {
+function parseProducaoState(raw: unknown, path: string): ProducaoState | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (typeof raw !== "object") {
     process.stderr.write(`[artigo-especial-state] AVISO: ${path} — "producao" com shape inesperado — descartado.\n`);

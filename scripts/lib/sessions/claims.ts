@@ -27,6 +27,7 @@ import {
   breakStaleLock,
   machineTag,
   readJsonSafe,
+  readUnendedSessionFile,
   readMergedRecordForRealFile,
   recoverAnchorFromOrphanBackups,
   sessionFilePath,
@@ -283,7 +284,7 @@ export function claimIssueCheckAndSet(
 ): ClaimIssueResult {
   const target = resolveClaimTarget(issueNumber);
   const path = sessionFilePath(repoRoot, kind, tag, sessionId);
-  if (!readJsonSafe<SessionRecord>(path)) return { ok: false, reason: "no-op-session-missing" };
+  if (!readUnendedSessionFile(repoRoot, path)) return { ok: false, reason: "no-op-session-missing" };
   // #14213: checagem e escrita sob o mesmo lock de todas as sessões da máquina.
   return withClaimsLock(
     repoRoot,
@@ -573,7 +574,7 @@ export function claimIssuesCheckAndSet(
     writes: 0,
     entries: distinct.map(({ issue, label }) => ({ issue, label, ok: false, reason: "no-op-session-missing" })),
   });
-  if (!readJsonSafe<SessionRecord>(path)) return missing();
+  if (!readUnendedSessionFile(repoRoot, path)) return missing();
   // #14213: checagem e escrita do lote inteiro sob o lock de claims da máquina.
   return withClaimsLock(repoRoot, () => {
     const current = readJsonSafe<SessionRecord>(path);

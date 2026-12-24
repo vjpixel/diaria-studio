@@ -22,6 +22,7 @@ import { conflictCopyBelongsToStem, isSyncConflictCopyName, rcloneConflictOrigin
 // nunca existiu" de "data/ é junction cujo alvo sumiu".
 import { probeSessionsDir, type SessionsDirProbe } from "../sessions-dir-probe.mjs";
 import { DEFAULT_ISSUE_REPO, mergeLockFileName } from "../issue-repos.ts";
+import { isRecordEndedBy, latestEndMs, readEndedEvents } from "../../../.claude/hooks/lib/session-ended.mjs";
 import {
   ALL_SESSION_KINDS,
   type MergeGrant,
@@ -630,6 +631,7 @@ export function readOrphanBackupGroups(repoRoot: string): OrphanBackupGroup[] {
     byIdentity.set(stem, entry);
   }
 
+  const events = readEndedEvents(repoRoot);
   const out: OrphanBackupGroup[] = [];
   for (const [stem, entry] of byIdentity) {
     const first = entry.records[0]!;
@@ -645,7 +647,7 @@ export function readOrphanBackupGroups(repoRoot: string): OrphanBackupGroup[] {
       sessionId: first.sessionId,
       files: entry.files,
       record: mergeSessionRecords(entry.records, -1),
-      anyEnded: entry.records.some((r) => Boolean(r.endedAt)),
+      anyEnded: entry.records.some((r) => Boolean(r.endedAt)) || endedSessionGroupAt(entry.records, events) !== null,
     });
   }
   return out;
@@ -673,44 +675,22 @@ export function readOrphanBackupGroups(repoRoot: string): OrphanBackupGroup[] {
  * mesma disciplina de `listActiveSessions`/`isMergeGrantLive`.
  */
 /**
- * #13114 — o grupo (arquivo real + cópias de conflito) pertence a uma sessão
- * que já chamou `end`, mesmo com o arquivo real de volta no disco. Devolve o
- * `endedAt` que prova isso, ou `null`.
- *
- * Caso medido em 15/11/2026: o tick do contínuo
- * `hermes-cron-5d791ef6fc2c-20261115T145542Z` chamou `end` às 15:10:24Z
- * (evento `ended` em `data/session-lifecycle.jsonl`). Havia uma `.conflict1`
- * do rclone no disco, e `endSession` a carimbou com `endedAt` antes de apagar
- * o real. Depois disso o bisync trouxe o real de volta, numa versão com
- * heartbeat de 15:06:51Z e sem `endedAt`. O read-path tratava o real como
- * sessão viva (a cópia carimbada só saía da união), e a claim #13093 ficou
- * presa até a janela de 24h: o watchdog do contínuo leu isso como "higiene de
- * fim de tick falhou".
- *
- * Regra: algum registro do grupo traz `endedAt` e nenhum registro SEM
- * `endedAt` tem heartbeat posterior a ele. Uma sessão viva sempre escreve
- * depois do próprio `end` (um `register` novo com o mesmo id grava heartbeat
- * fresco), então heartbeat mais novo que o carimbo continua contando como
- * vida. Puro.
+ * #13114/#16786 — devolve o fim (ISO) quando o grupo (arquivo real + cópias de
+ * conflito) é de sessão que já chamou `end`, mesmo com o real de volta no disco
+ * e com heartbeat renovado; `null` quando algum registro nasceu depois do fim
+ * (novo `register`). `events` vem de `readEndedEvents`.
  */
-export function endedAfterLastHeartbeat(records: readonly SessionRecord[]): string | null {
-  let endedIso: string | null = null;
-  let endedMs = -Infinity;
-  let liveHeartbeatMs = -Infinity;
-  for (const r of records) {
-    if (r.endedAt) {
-      const ms = Date.parse(r.endedAt);
-      if (Number.isFinite(ms) && ms > endedMs) {
-        endedMs = ms;
-        endedIso = r.endedAt;
-      }
-      continue;
-    }
-    const hb = Date.parse(r.lastHeartbeat ?? r.startedAt ?? "");
-    if (Number.isFinite(hb) && hb > liveHeartbeatMs) liveHeartbeatMs = hb;
-  }
-  if (endedIso === null) return null;
-  return endedMs >= liveHeartbeatMs ? endedIso : null;
+export function endedSessionGroupAt(records: readonly SessionRecord[], events?: Map<string, number>): string | null {
+  const endMs = latestEndMs(records, events);
+  if (endMs === null || records.some((r) => !isRecordEndedBy(r, endMs))) return null;
+  return new Date(endMs).toISOString();
+}
+
+/** Lê o arquivo de sessão; `null` também quando ele é de sessão já encerrada (#16786). */
+export function readUnendedSessionFile(repoRoot: string, path: string): SessionRecord | null {
+  const record = readJsonSafe<SessionRecord>(path);
+  if (!record) return null;
+  return isRecordEndedBy(record, latestEndMs([record], readEndedEvents(repoRoot))) ? null : record;
 }
 
 export function isOrphanBackupGroupLive(group: OrphanBackupGroup, now: number): boolean {

@@ -2,6 +2,10 @@
 /**
  * scripts/meta-capi-confirmations-send.ts (#8543, lado Meta)
  *
+ * APOSENTADO (#16571, 24/12/2026): a task `Diaria-Meta-Capi-Confirmations-Send` saiu do
+ * registro e nada roda este script sozinho. Não rodar com `--send`: o evento de
+ * confirmação repete o cadastro.
+ *
  * Lote diário: detecta confirmações (DOI) novas no Kit e sobe pra Meta
  * Conversions API como evento SECUNDÁRIO (`SubscriptionConfirmed` por padrão,
  * nunca `CompleteRegistration`). Generaliza `scripts/meta-capi-batch-send.ts`

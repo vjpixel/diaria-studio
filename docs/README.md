@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (210 arquivos)
+## Índice (211 arquivos)
 
-### `docs/` (194)
+### `docs/` (195)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -33,7 +33,7 @@
 | [`aquisicao-reconcile-panel-template.json`](./aquisicao-reconcile-panel-template.json) |  |  |
 | [`archival.md`](./archival.md) | Arquivamento de edições antigas | A pipeline acumula 1 diretório por edição em `data/editions/{AAMMDD}/` (~5MB cada por causa das imagens). Em produção sustentada, isso vira gigabytes em poucos… |
 | [`audience-source-notes.md`](./audience-source-notes.md) | Audiência — fontes de cadastro conhecidas (registro de decisão) | Registro de decisão editorial sobre fontes de cadastro na Beehiiv que poderiam, sem este documento, ser reinterpretadas como incidente/achado novo por uma… |
-| [`aula-delegue.md`](./aula-delegue.md) | Aula de 17/12 (Delegue ao Claude): atualizar os artefatos | Dois artefatos acompanham a aula: a página "Inscritos da aula de 17/12" e o ranking de anúncios. Os scripts que os alimentam vivem em `scripts/aula-delegue/`… |
+| [`aula-delegue.md`](./aula-delegue.md) | Aulas do Delegue ao Claude: atualizar os artefatos | Dois artefatos acompanham cada aula: a página de inscritos e o ranking de anúncios. Os scripts que os alimentam vivem em `scripts/aula-delegue/` (#15346); a… |
 | [`beehiiv-backup-setup.md`](./beehiiv-backup-setup.md) | Snapshot semanal da publicação Beehiiv | `scripts/backup-beehiiv.ts` (#1742) existia desde 2026-06-03 como backup manual sob demanda — nunca rodou agendado. Os dois únicos snapshots em… |
 | [`beehiiv-mcp-write-evaluation.md`](./beehiiv-mcp-write-evaluation.md) | Avaliação: MCP Write do Beehiiv — custo/benefício do upgrade de plano | Gerado em: 2026-06-20 |
 | [`beehiiv-vs-kit-migration.md`](./beehiiv-vs-kit-migration.md) | Beehiiv → Kit: comparativo + spike técnico (referência histórica) | Status: REATIVADA em 24/08/2026. Decisão do editor: a migração da diária pro Kit está de volta, e as issues do eixo diária (#461, #463, #464, #466, #467) foram… |
@@ -207,6 +207,7 @@
 | [`viral-score-calibration.md`](./viral-score-calibration.md) | Calibração do bônus "viral" contra clique real (#8672) | Decisão: o bônus de viralização foi descartado em 07/10/2026 por decisão do editor, com base nesta calibração. O POC (`scripts/lib/viral-score.ts`… |
 | [`worker-drift-check-setup.md`](./worker-drift-check-setup.md) | Check de drift entre o código publicado e o master de cada Worker | O Worker `reativar` ficou 4 dias em produção com código defasado — um commit mergeou em `master` mas ninguém rodou `wrangler deploy`. Não havia nenhum sinal… |
 | [`x-send-unknown.md`](./x-send-unknown.md) | X pela Buffer: conferência de `send_unknown` | Regra para todo fluxo que cria post no X pela Buffer (Etapa 5 §5c-3b, Etapa 6, anual e mensal-apoiadores). Contexto: #16735. |
+| [`x-tiktok-video.md`](./x-tiktok-video.md) | Vídeo único no X e no TikTok pela Buffer (#16582) | Vale para os passos 5c-3b e 5c-3e do `orchestrator-stage-5.md`. O `prep-twitter-posts.ts` e o `prep-tiktok-posts.ts` trazem, no destaque com vídeo aprovado… |
 | [`youtube-api-audit-form.md`](./youtube-api-audit-form.md) | Formulário de auditoria do YouTube API Services: respostas prontas (#15227) | Respostas campo a campo do formulário oficial "YouTube API Services - Audit and Quota Extension Form" (https://support.google.com/youtube/contact/yt_api_form)… |
 | [`youtube-capa-ctr.md`](./youtube-capa-ctr.md) | Impressões e taxa de cliques da capa no YouTube (#13192) | Parte 1 da #13192 (épica #12072): medir quantas vezes a capa (miniatura) de cada vídeo foi mostrada e quantas dessas viraram clique, para saber se uma capa… |
 | [`youtube-capa-texto-benchmark.md`](./youtube-capa-texto-benchmark.md) | Texto da capa: benchmark em canais de IA (#13253) | Complementa `docs/youtube-capa-texto.md` (diretriz do texto, #12737) e `docs/youtube-capa-visual.md` (benchmark visual, #13217). Aqui o objeto é só o texto… |

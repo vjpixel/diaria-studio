@@ -9,12 +9,14 @@
  * Uso (raiz do diaria-studio):
  *   doppler run -- npx tsx scripts/aula-delegue/ads-coleta.ts [flags]
  *
- *   --campanhas A,B  campanhas Meta (default: platform.config.json → aula_delegue.campanhas)
+ *   --turma T        aula (AAAA-MM-DD ou sem-campo); default: a próxima pelos produtos
+ *                    de data/anuncios/produtos.json. Só as inscrições dessa turma contam
+ *   --campanhas A,B  campanhas Meta (default: platform.config.json → aula_delegue.campanhas[turma])
  *   --conversao X    action_type da inscrição no Meta (default: aula_delegue.conversao_meta)
  *   --equipe PATH    relatorio_quiz.py com `EQUIPE = {...}` (ids do Kit fora da contagem);
  *                    default: ../fluxo-criativo/scripts/delegue-ao-claude/relatorio_quiz.py
  *   --sem-equipe     não exclui a equipe
- *   --out PATH       default: data/aula-delegue/ads.json
+ *   --out PATH       default: data/aula-delegue/ads.json (com data: ads-AAAA-MM-DD.json)
  *
  * Conta de anúncios: a mesma do painel `/painel/anuncios` (`contaMetaDaAula`
  * → `resolverContaMeta`, #15588): `conta_meta` de `data/anuncios/produtos.json`
@@ -33,7 +35,8 @@ import { fileURLToPath } from "node:url";
 import { loadAnunciosConfig } from "../lib/anuncios-produtos-config.ts";
 import { isMainModule } from "../lib/cli-args.ts";
 import { loadProjectEnv } from "../lib/env-loader.ts";
-import { loadKitCursosConfig, resolveKitCursosApiKey } from "../lib/kit-cursos-utm.ts";
+import { comTurma, turmaAtualDoRepo } from "../lib/aula-inscritos-atualizacao.ts";
+import { loadKitCursosConfig, resolveKitCursosApiKey, turmaDoInscrito } from "../lib/kit-cursos-utm.ts";
 import { listAllKitSubscribers } from "../lib/kit-subscribers.ts";
 import { EFFECTIVE_STATUS_TODOS, ehPosicionamentoPrincipal } from "../lib/meta-posicionamentos.ts";
 import {
@@ -67,7 +70,7 @@ function loadEquipe(args: AdsColetaArgs, root: string): Set<number> {
   return parseEquipeIds(readFileSync(path, "utf8"));
 }
 
-async function kitPagos(fora: Set<number>): Promise<{ pagos: InscricaoPaga[]; comAtribuicao: number }> {
+async function kitPagos(fora: Set<number>, turma: string): Promise<{ pagos: InscricaoPaga[]; comAtribuicao: number }> {
   const cfg = loadKitCursosConfig();
   const key = resolveKitCursosApiKey(cfg);
   if (!key.ok) throw new Error(key.reason);
@@ -80,7 +83,8 @@ async function kitPagos(fora: Set<number>): Promise<{ pagos: InscricaoPaga[]; co
     // utm_term/utm_content vêm no bloco attribution, fora do tipo declarado.
     const at = (s.attribution ?? null) as unknown as Record<string, string | null | undefined> | null;
     if (at && Object.values(at).some((v) => v != null && v !== "")) comAtribuicao++;
-    if (!at || fora.has(s.id) || vistos.has(s.id) || !ehMediumPago(at.utm_medium)) continue;
+    if (!at || turmaDoInscrito(s) !== turma) continue;
+    if (fora.has(s.id) || vistos.has(s.id) || !ehMediumPago(at.utm_medium)) continue;
     vistos.add(s.id);
     pagos.push({ conjunto: String(at.utm_term ?? ""), anuncio: String(at.utm_content ?? ""), medium: String(at.utm_medium) });
   }
@@ -89,9 +93,14 @@ async function kitPagos(fora: Set<number>): Promise<{ pagos: InscricaoPaga[]; co
 
 export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<string> {
   const cfg = loadAulaDelegueConfig(root);
-  const campanhas = args.campanhas ?? cfg.campanhas;
+  const turma = args.turma ?? turmaAtualDoRepo(root);
+  const campanhas = args.campanhas ?? cfg.campanhas[turma];
+  if (!campanhas) {
+    throw new Error(`sem campanhas da turma ${turma} em platform.config.json → aula_delegue.campanhas (ou passe --campanhas)`);
+  }
+  process.stderr.write(`[aula-delegue/ads-coleta] turma ${turma}, campanhas ${campanhas.join(", ")}\n`);
   const conversao = args.conversao ?? cfg.conversaoMeta;
-  const outPath = resolve(root, args.out ?? DEFAULTS.adsJson);
+  const outPath = resolve(root, args.out ?? comTurma(DEFAULTS.adsJson, turma));
   const equipe = loadEquipe(args, root);
 
   const anuncios = loadAnunciosConfig(root);
@@ -125,7 +134,7 @@ export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<st
     fields: "ad_id,impressions,inline_link_clicks",
     limit: "500",
   });
-  const { pagos, comAtribuicao } = await kitPagos(equipe);
+  const { pagos, comAtribuicao } = await kitPagos(equipe, turma);
 
   const out: Record<string, AdLido & Record<string, unknown>> = {};
   for (const a of ads) {
@@ -187,7 +196,7 @@ async function main(): Promise<void> {
   }
   if (args.help) {
     process.stdout.write(
-      "Uso: doppler run -- npx tsx scripts/aula-delegue/ads-coleta.ts [--campanhas A,B] [--conversao X] [--equipe PATH | --sem-equipe] [--out PATH]\n",
+      "Uso: doppler run -- npx tsx scripts/aula-delegue/ads-coleta.ts [--turma T] [--campanhas A,B] [--conversao X] [--equipe PATH | --sem-equipe] [--out PATH]\n",
     );
     return;
   }

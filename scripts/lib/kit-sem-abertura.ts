@@ -578,7 +578,8 @@ export interface KitSemAberturaExitLogEntry {
   event: "kit_unsubscribed";
   email: string;
   kit_subscriber_id: number;
-  /** Motivo da saída na Brevo (`native_unsubscribe`, `native_complaint` #10666, `native_bounce`, `native_admin_block`, `suppress`). */
+  /** Motivo da saída na Brevo (`native_unsubscribe`, `native_complaint` #10666, `native_bounce`, `native_admin_block`, `suppress`) ou
+   * `opt_out_before_move` (#16442, pedido de saída visto pelo sync, inclusive de órfão já movido). */
   brevo_exit: string;
 }
 
