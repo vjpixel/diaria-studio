@@ -211,7 +211,7 @@ describe("getIntArg — atalho tipado, ausente ≠ inválido (#4497)", () => {
     }
   });
 
-  it("#6850: maxContext, quando fornecido, aparece entre parênteses na mensagem (uso real do #6748 em update-artigo-especial-box.ts)", () => {
+  it("#6850: maxContext, quando fornecido, aparece entre parênteses na mensagem", () => {
     assert.throws(
       () => getIntArg(["--slot", "3"], "slot", { min: 1, max: 2, maxContext: "slot 2 é o último válido, #6748" }),
       /--slot deve ser ≤ 2 \(slot 2 é o último válido, #6748\), recebido "3"\./,

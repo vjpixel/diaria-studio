@@ -1,6 +1,6 @@
 /**
- * #9259 — publish-artigo-especial-linkedin.ts logava "0 entrada(s)
- * confirmada(s) na fila" logo após agendar: o número era `changes`
+ * #9259 — o publicador de LinkedIn do Artigo Especial (apagado no #16524)
+ * logava "0 entrada(s) confirmada(s) na fila" logo após agendar: o número era `changes`
  * (transições disparado/DLQ), não a contagem de entries presentes na fila.
  * Uma entry recém-enfileirada (ainda na fila) é sempre `changes: 0`.
  */
@@ -14,7 +14,7 @@ import {
 } from "../scripts/verify-social-worker-dispatch.ts";
 
 describe("verifyWorkerDispatch.inQueue (#9259)", () => {
-  // Formato que publish-artigo-especial-linkedin.ts grava em linkedin-published.json.
+  // Formato de linkedin-published.json.
   const published: SocialPublished = {
     posts: [
       {

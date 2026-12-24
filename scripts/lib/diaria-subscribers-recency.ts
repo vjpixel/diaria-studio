@@ -21,18 +21,17 @@
  * `isSyntheticSubscriberEmail` reconhece os padrões de identidade NÃO-humana
  * já documentados em outros pontos do projeto:
  *
- *   - `@web.eia.diaria.local` — a identidade anônima que o Worker `poll`
- *     cria pra quem vota no "É IA?" sem se identificar (ver docstring de
- *     `contest-poll-ingest.ts`, "Identidade anônima do voto"). `ingestPollVotes`
- *     hoje NUNCA chama `ensureSubscriber` pra esse padrão (o voto anônimo é
- *     contado em `skippedAnonymous`, nunca vira `subscriber`), então — medido
+ *   - `@web.eia.diaria.local` — a identidade anônima `{uuid}@web.eia.diaria.local`
+ *     que o Worker `poll` cria pra quem vota no "É IA?" sem se identificar
+ *     (#4433, ver `resolveLinkedAnonymousIdentities` em
+ *     `purge-leaderboard-plan.ts`). Voto anônimo não é uma pessoa e não deve
+ *     ser fundido com uma: é o bug que `purge-leaderboard` corrige. Medido
  *     ao vivo nesta sessão (04-05/09/2026), 0 linhas do store batem
  *     especificamente este padrão de domínio (`web.eia.diaria.local`/
  *     `vote.eia.diaria.local`/local-part E2E). A checagem aqui é
  *     DEFENSIVA pra esses padrões, não reage a um problema observado:
- *     cobre uma reingestão futura de dado histórico anterior a essa
- *     decisão, ou uma regressão no ingestor que volte a chamar
- *     `ensureSubscriber` pra voto anônimo.
+ *     cobre uma reingestão futura de dado histórico, ou um ingestor de voto
+ *     que chame `ensureSubscriber` pra voto anônimo.
  *   - `@vote.eia.diaria.local` — o pseudo-email de token de voto
  *     (`shared/poll-token.ts`, `VOTE_TOKEN_DOMAIN`) que o merge tag da
  *     newsletter usa pra montar o link de voto; nunca deveria aparecer como
@@ -116,7 +115,7 @@
  *
  * @see scripts/lib/diaria-subscribers-db.ts — schema + primitivas (event, índices).
  * @see scripts/lib/diaria-subscribers-edicao-canonica.ts — dedup cross-plataforma por AAMMDD (#7204, EM VOO — ver nota abaixo).
- * @see scripts/lib/contest-poll-ingest.ts — identidade anônima do voto (`@web.eia.diaria.local`).
+ * @see scripts/lib/purge-leaderboard-plan.ts — identidade anônima do voto (`@web.eia.diaria.local`).
  * @see scripts/lib/kit-subscribers-ingest.ts — origem do viés de `ts` do Kit.
  * @see https://github.com/vjpixel/diaria-studio/issues/7208
  * @see https://github.com/vjpixel/diaria-studio/issues/7163 (épico)
