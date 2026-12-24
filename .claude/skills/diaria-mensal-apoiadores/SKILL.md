@@ -580,8 +580,8 @@ final do editor (irreversível pra terceiros).
 Gravar o resultado SEMPRE via script, nunca editando o JSON:
 
 ```bash
-npx tsx scripts/mark-retrospectiva-channel.ts --cycle $CYCLE --channel apoiase --status done --url "{URL do post}"
-npx tsx scripts/mark-retrospectiva-channel.ts --cycle $CYCLE --channel apoiase --status failed --reason "{motivo}"
+npx tsx scripts/mark-retrospectiva-channel.ts --cycle $CYCLE --channel apoiase --status done --url '{URL do post}'
+npx tsx scripts/mark-retrospectiva-channel.ts --cycle $CYCLE --channel apoiase --status failed --reason '{motivo}'
 ```
 
 Falha aqui **continua** pros outros canais (fail-soft por canal).

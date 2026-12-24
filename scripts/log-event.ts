@@ -44,7 +44,7 @@ import { rotateRunLogIfNeeded } from "./lib/run-log-segments.ts";
 import { isTimelineEvent, recordUnitTimeline, unitsNotRetracted } from "./lib/overnight-unit-timeline.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
 import { writePlanJsonAtomic } from "./lib/plan-local-shadow.ts";
-import { parseArgs as parseCliArgs } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs as parseCliArgs } from "./lib/cli-args.ts";
 import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 import { resolveTimelinePlanTarget } from "./lib/timeline-plan-target.ts";
 import { currentSessionId } from "./lib/session-transcript.ts";
@@ -108,7 +108,7 @@ function listDirs(dir: string): string[] {
   }
 }
 
-const args = parseArgs(process.argv.slice(2));
+const args = parseArgs(expandFileArgs(process.argv.slice(2), ["details"]));
 
 const level = (args.level ?? "info") as Level;
 if (!["info", "warn", "error"].includes(level)) {

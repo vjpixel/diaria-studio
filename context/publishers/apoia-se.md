@@ -112,8 +112,8 @@ diferenças — tudo o mais vale igual:
 Antes de criar, procurar na aba `Posts no Mural` um post da Retrospectiva do
 mesmo mês (o editor pode ter postado à mão — o envio de 02/10/2026 foi todo
 manual); se existir, EDITAR. Gravar o resultado com
-`npx tsx scripts/mark-retrospectiva-channel.ts --cycle {ciclo} --channel apoiase --status done --url {URL estável do post}`
-(ou `--status failed --reason "..."`) — nunca editando o JSON à mão.
+`npx tsx scripts/mark-retrospectiva-channel.ts --cycle {ciclo} --channel apoiase --status done --url '{URL estável do post}'`
+(ou `--status failed --reason '...'`) — nunca editando o JSON à mão.
 
 ## Manual de Bolso e Hora Prática (`/diaria-manual-bolso`, #14545)
 

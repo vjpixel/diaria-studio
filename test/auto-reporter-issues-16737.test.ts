@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { applyDecisions, buildPlan, marker, planHash } from "../scripts/auto-reporter-issues.ts";
+import type { GhRunFn } from "../scripts/lib/alarm-issues.ts";
 import { errorLogKey, signalKey } from "../scripts/lib/auto-reporter-keys.ts";
 import {
   loadSecretsOrThrow,
@@ -345,7 +346,7 @@ describe("#16737 auto-reporter-issues", () => {
   const gamma = signal({ title: "sinal gamma do teste" });
 
   /** Roda plan + apply; `actions` por título do sinal (default: create). */
-  function round(dirs: string[], gh: ReturnType<typeof fakeGh>, run = gh.run, warnings: string[] = []) {
+  function round(dirs: string[], gh: ReturnType<typeof fakeGh>, run: GhRunFn = gh.run, warnings: string[] = []) {
     const d = { ...deps(gh), run, warn: (m: string) => warnings.push(m) };
     const plan = buildPlan(dirs, REPO, d);
     decide(dirs[0], plan.plan_id, plan.items.map((i) => ({ index: i.index, action: "create" })));
@@ -408,6 +409,40 @@ describe("#16737 auto-reporter-issues", () => {
     assert.equal(gh.comments.length, 1);
     assert.equal(gh.comments[0].issue, "900");
     assert.match(report(b).reported[0].comment_url, /issuecomment-1$/);
+  });
+
+  it("reincidência usa o sinal bruto da edição pendente, não o somado (#16768)", () => {
+    const gh = fakeGh();
+    const older = signal({ kind: "chrome_disconnects", title: "3 quedas na edição velha", details: { count: 3 } });
+    const newer = signal({ kind: "chrome_disconnects", title: "4 quedas na edição nova", details: { count: 4 } });
+    const a = edition([older], undefined, "261221");
+    const b = edition([newer]);
+    round([a], gh);
+    round([a, b], gh);
+    assert.equal(gh.comments.length, 1);
+    const body = gh.comments[0].body;
+    assert.match(body, /Reincidente em edição 261222: 4 quedas na edição nova/);
+    assert.match(body, /"count": 4/);
+    assert.doesNotMatch(body, /edição velha|"count": 7/);
+  });
+
+  it("releitura que falha depois do timeout não deixa o item seguinte com o cache velho (#16768)", () => {
+    const gh = fakeGh();
+    const dir = edition([alpha, alpha]);
+    let timedOut = false;
+    let listFailures = 0;
+    const run = (args: string[]) => {
+      if (args[1] === "list" && timedOut && listFailures++ === 0) return { status: 1, stdout: "", stderr: "offline" };
+      const res = gh.run(args);
+      if (args[0] === "issue" && args[1] === "create" && !timedOut) {
+        timedOut = true;
+        return { status: null, stdout: "", stderr: "ETIMEDOUT" };
+      }
+      return res;
+    };
+    const out = round([dir], gh, run);
+    assert.equal(creates(gh).length, 1);
+    assert.deepEqual(out.issues_created, ["#900"]);
   });
 
   it("falha de error.md editado ou apagado não prende o draft", () => {

@@ -30,7 +30,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { isMainModule, parseArgs } from "./cli-args.ts";
+import { expandFileArgs, isMainModule, parseArgs } from "./cli-args.ts";
 import { acquireLock, releaseLock } from "./file-lock.ts";
 
 export interface Stage4CaptureState {
@@ -197,7 +197,7 @@ const FIELD_BY_FLAG: Record<string, keyof Omit<Stage4CaptureState, "capturedAt">
 /** CLI (#14599: `main(argv)` exportada; `scripts/stage-4-local-run.ts` a roda no mesmo
  * processo via `runCliInProcess`, mesmo contrato de exit/stdout/stderr). */
 export function main(argv: string[] = process.argv.slice(2)): void {
-  const parsed = parseArgs(argv);
+  const parsed = parseArgs(expandFileArgs(argv, ["meta-description-suggestion"]));
   const editionDir = parsed.values["edition-dir"];
   if (!editionDir) {
     console.error(

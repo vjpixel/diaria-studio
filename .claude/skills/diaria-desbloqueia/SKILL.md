@@ -359,7 +359,7 @@ classificada `overnight` e o `300` ia tentar executá-la e falhar.
 Comentar não basta: rotear.
 
 ```bash
-npx tsx scripts/route-issue.ts --issue {ref} --triaged-at "{triaged_at}" --track bloqueada   --reason "{motivo do bloqueio-execucao já registrado na thread}"   # --motivo conta-de-terceiro (qualquer plataforma ou conta de terceiro) | beehiiv (só a Beehiiv) | kit | execucao — conforme a thread; `plataforma` foi aposentado e é recusado (#15657)
+npx tsx scripts/route-issue.ts --issue {ref} --triaged-at "{triaged_at}" --track bloqueada   --reason-file {scratchpad}/arg-reason-bloqueada-{N}.txt   # antes, Write do motivo já registrado na thread (#16732); --motivo conta-de-terceiro (qualquer plataforma ou conta de terceiro) | beehiiv (só a Beehiiv) | kit | execucao — conforme a thread; `plataforma` foi aposentado e é recusado (#15657)
 ```
 
 Dependências `depends-on` no corpo também são verificadas. Sem marcador na
@@ -600,9 +600,9 @@ oferecer as 3 saídas, com a recomendação em 1º lugar:
 > ( engavetar / agendar para uma data / manter, dizendo por quê )
 
 Gravar a resposta no Passo 4: engavetar → `route-issue.ts --track
-fora-de-rodada --reason "..."` (sem `--motivo`, que aplica `on-hold`);
-agendar → `route-issue.ts --track agendada --until AAAA-MM-DD --reason
-"..."` com a data que o editor escolher; manter → marcador `decisao-editor`
+fora-de-rodada --reason-file {scratchpad}/arg-reason-fora-{N}.txt` (sem `--motivo`, que aplica `on-hold`);
+agendar → `route-issue.ts --track agendada --until AAAA-MM-DD --reason-file
+{scratchpad}/arg-reason-agendada-{N}.txt` com a data que o editor escolher; manter → marcador `decisao-editor`
 com o porquê (`--print-decision-marker`), que zera a contagem. Nenhuma das
 três grava `acao-adiada`.
 
@@ -626,8 +626,9 @@ chamada, nunca corte do total).
   `SessionKind` dedicado pra esta skill e criar um só pra isso quebraria
   todo consumidor existente do enum sem ganho real). Gerar o marcador pelo
   CLI, nunca por script temporário (#14557):
-  `npx tsx scripts/lib/issue-decisions.ts --print-decision-marker --pergunta "..." --resposta "..." --sessao develop`
-  (imprime só o marcador; o comentário é o marcador seguido do texto da
+  `npx tsx scripts/lib/issue-decisions.ts --print-decision-marker --pergunta-file {scratchpad}/arg-pergunta-{N}.txt --resposta-file {scratchpad}/arg-resposta-{N}.txt --sessao develop`
+  (pergunta, resposta e motivo saem de texto de thread ou do editor: gravar com
+  Write e nunca pôr na linha de comando, #16732; imprime só o marcador; o comentário é o marcador seguido do texto da
   decisão).
   **Resposta que não pode ser pública (#16401).** O repositório é público e o
   marcador é só base64. Vai para registro privado a resposta sobre: falha de
@@ -644,13 +645,13 @@ chamada, nunca corte do total).
   **Decisão parcial com trabalho restante (#14557)** — a decisão fechou só
   parte da issue e o resto é mecânico: rotear com `npx tsx
   scripts/route-issue.ts --issue {ref} --triaged-at "{triaged_at}" --track
-  overnight --clear-decision-label --reason "..."` (ou `--track develop`).
+  overnight --clear-decision-label --reason-file {scratchpad}/arg-reason-overnight-{N}.txt` (ou `--track develop`).
   Sem a flag, a label `decisao-registrada` faz o dry-run do #8230 recusar o
   roteamento; nunca removê-la com `gh issue edit` cru.
   **Decisão sobre estado verificável (#10105)** — "manter a rampa
   pausada", "pode religar o clarice-novos": gerar o marcador com
   `estado_esperado`, que é o que o alarme decisão×toggle vigia:
-  `npx tsx scripts/check-decision-state-drift.ts --print-marker --pergunta "..." --resposta "..." --sessao develop --toggle clarice-envio-enabled --enabled false`
+  `npx tsx scripts/check-decision-state-drift.ts --print-marker --pergunta-file {scratchpad}/arg-pergunta-{N}.txt --resposta-file {scratchpad}/arg-resposta-{N}.txt --sessao develop --toggle clarice-envio-enabled --enabled false`
   (toggles aceitos: `clarice-envio-enabled`, `clarice-novos-enabled`).
   A partir daí, enquanto a issue estiver aberta e essa for a decisão mais
   recente, os relatórios diários do envio Clarice e do clarice-novos
@@ -691,7 +692,7 @@ chamada, nunca corte do total).
 - Em todos os casos, depois de comentar a decisão (ou como único passo,
   pro caso de bloqueio de execução), exceto renovação em `agendada` (Passo 3c,
   que roteia antes de comentar a decisão): `npx tsx scripts/route-issue.ts
-  --issue {ref} --track {track} --reason "..." --triaged-at {triaged_at}` (`{ref}` = o `ref` da
+  --issue {ref} --track {track} --reason-file {scratchpad}/arg-reason-{track}-{N}.txt --triaged-at {triaged_at}` (`{ref}` = o `ref` da
   candidata no scan, #10935) (`--track bloqueada` exige
   `--reason` não-vazio desde #7270; `--sessao develop` opcional) — nunca
   `gh issue edit --add-label` cru (mesma disciplina do #5969, ver

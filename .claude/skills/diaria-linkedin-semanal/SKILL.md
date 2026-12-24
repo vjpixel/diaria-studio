@@ -256,7 +256,7 @@ defensivo). Depois da resposta do editor, re-rodar:
 
 ```bash
 npx tsx scripts/select-linkedin-weekly.ts --publish-monday {AAMMDD} \
-  --picks {url-1},{url-2}
+  --picks-file {scratchpad}/arg-picks.txt   # Write antes: URL1,URL2 (nunca na linha de comando, #16732)
 ```
 
 na ORDEM escolhida pelo editor. Erro explícito (exit 2) se a contagem não
@@ -290,7 +290,7 @@ a seleção com a URL do candidato escolhido (precisa estar entre os itens
 
 ```bash
 npx tsx scripts/select-linkedin-weekly.ts --publish-monday {AAMMDD} \
-  --use-melhor-url {url}
+  --use-melhor-url-file {scratchpad}/arg-use-melhor-url.txt   # Write antes (#16732)
 ```
 
 A escolha fica gravada em `useMelhorOverride` no `ln-selection.json` e é
@@ -884,7 +884,7 @@ não é do texto enviado à Clarice (sem o sidecar `{S}-filtrado.json.source.jso
 ou com o hash de outra versão, inclusive um `[]` velho) e o texto final
 que não é o texto enviado com as sugestões aplicadas (edição depois da
 Clarice): nos dois casos, passe a Clarice de novo na versão atual. Sugestão recusada de propósito
-(marca, identificador técnico) passa com `--allow-unapplied "<motivo>"`,
+(marca, identificador técnico) passa com `--allow-unapplied '<motivo>'`,
 que fica no marcador e vai pro editor no Passo 9. `--humanizador` é o seu
 atestado de que a skill rodou sobre ESTE texto: nunca passe a flag sem a
 passada.
@@ -894,7 +894,7 @@ REST fora, ou sonda com 0 sugestões) **e o editor decidiu seguir sem ela**,
 troque o `--clarice-filtered` por:
 
 ```bash
-npx tsx scripts/weekly-feed-post-review.ts --cycle {cycle} --mark --humanizador --clarice-skipped --reason "<motivo>"
+npx tsx scripts/weekly-feed-post-review.ts --cycle {cycle} --mark --humanizador --clarice-skipped --reason '<motivo>'
 ```
 
 `--reason` é obrigatório e fica no marcador (`clarice: false`). Humanizador e

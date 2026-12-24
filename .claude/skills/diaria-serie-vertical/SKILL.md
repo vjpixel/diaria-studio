@@ -217,14 +217,15 @@ Copia cada export para `data/cortes/{slug}/{slug}--{rede}.mp4` (o timer do
 300 só lê `data/`, #15322; cópia com o mesmo sha256 é pulada). Conferir no
 JSON: `copy_pending` vazio e `captions_missing` vazio. Destino em
 `captions_missing` sairia com a legenda genérica (título + gancho, sem CTA),
-em silêncio: completar o `captionsFile` antes de seguir. Depois, o `command`
-do JSON com `{TITULO}` e `{GANCHO}` trocados pelo texto do Passo 1, montado a
-partir do array (não por troca de texto no `command_line`, que quebra com
-aspas, `$` ou crase no título). Dry-run, não publica nada; grava o
+em silêncio: completar o `captionsFile` antes de seguir. Depois, grave o título
+e o gancho do Passo 1 com Write em `data/cortes/{slug}/title.txt` e `hook.txt`
+e rode o `command` do JSON com a flag de título (`{TITULO}`) trocada por
+`--title-file` e a de gancho (`{GANCHO}`) por `--hook-file` (o texto nunca entra na linha de comando,
+#16732). Dry-run, não publica nada; grava o
 `corte.json`:
 
 ```bash
-npx tsx scripts/publish-shorts.ts --corte {slug} --date {AAMMDD} --at {HH:MM} --title "{título}" --hook "{gancho}" --video {…--tiktok.mp4} --video-for facebook:diaria=default,…,instagram={…--instagram.mp4},youtube_shorts={…--youtube.mp4} --captions-file {captionsFile} --instagram-author vjpixel --instagram-collab diar.ia.br --youtube-comment-file {youtubeCommentFile} --only {destinos}
+npx tsx scripts/publish-shorts.ts --corte {slug} --date {AAMMDD} --at {HH:MM} --title-file data/cortes/{slug}/title.txt --hook-file data/cortes/{slug}/hook.txt --video {…--tiktok.mp4} --video-for facebook:diaria=default,…,instagram={…--instagram.mp4},youtube_shorts={…--youtube.mp4} --captions-file {captionsFile} --instagram-author vjpixel --instagram-collab diar.ia.br --youtube-comment-file {youtubeCommentFile} --only {destinos}
 ```
 
 Conferir no JSON do plano: um item por destino do `--only`, `corte_videos`
@@ -458,7 +459,7 @@ mais de um candidato, ele alarma o editor com os candidatos, e aí o registro
 é à mão:
 
 ```bash
-npx tsx scripts/publish-shorts.ts --corte {slug} --mark instagram={URL do Reel}
+npx tsx scripts/publish-shorts.ts --corte {slug} --mark instagram='{URL do Reel}'
 ```
 
 Agendado e ainda não no ar: relatar como "o timer registra sozinho depois

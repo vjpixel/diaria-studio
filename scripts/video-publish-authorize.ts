@@ -47,7 +47,7 @@
  * exit 1 = recusado (motivo no stderr); exit 2 = uso.
  */
 import { resolve } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import {
   checkTaskAuthorization,
@@ -88,7 +88,8 @@ function parsePart(raw: string | undefined, allowAll: boolean): VideoPlanPart | 
   return (VIDEO_PLAN_PARTS as readonly string[]).includes(raw) ? (raw as VideoPlanPart) : null;
 }
 
-export function main(argv: string[] = process.argv.slice(2), io: AuthorizeCliIo = defaultIo): number {
+export function main(rawArgv: string[] = process.argv.slice(2), io: AuthorizeCliIo = defaultIo): number {
+  const argv = expandFileArgs(rawArgv, ["command", "confirmation", "override-uncertain"]);
   const { flags, values, positional } = parseArgs(argv);
   const [cmd, aammdd] = positional;
   if (!cmd || !["grant", "invalidate", "check-task", "status"].includes(cmd)) return usage(io, cmd ? `subcomando desconhecido: ${cmd}` : undefined);

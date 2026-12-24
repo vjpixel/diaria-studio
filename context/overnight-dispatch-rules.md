@@ -899,8 +899,8 @@ classifica `develop`, com a mesma precedência de `windows`.
   script, que o guard também lê), ou o Write/Edit direto no arquivo-alvo.
 - **Coordenador no modo agendado:** issue que voltou assim (ou que, pelo
   corpo, só mexe em `.claude/`) é roteada com `npx tsx scripts/route-issue.ts
-  --issue N --track develop --motivo claude-dir --reason "<arquivos de
-  .claude/ que faltam>"`, em comando standalone. Sem isso ela volta pra fila
+  --issue N --track develop --motivo claude-dir --reason '<arquivos de
+  .claude/ que faltam>'`, em comando standalone. Sem isso ela volta pra fila
   toda noite e é negada de novo.
 - **Quem entrega na sessão interativa** tira a label ao terminar
   (`route-issue --track overnight`, ou o track do resíduo), como com `windows`.
@@ -941,6 +941,8 @@ agendado (`acceptEdits`, sem TTY) a pergunta vira negação (histórico:
   lista por arquivo, sem comando. Linha com comando em crase, com `..`, sem
   caminho em `data/`, em pasta sensível ou que cite em crase arquivo de fora de
   `data/` sai como `RECUSADA` e não é aplicada.
+  Depois do `gh pr create`, rodar `npx tsx scripts/register-pending-data-writes.ts
+  --pr N --dry-run` na própria PR e corrigir a linha `RECUSADA` antes do merge (#16732).
 - Citar a pendência também no retorno ao coordenador (junto do número da PR e
   da linha `self-review: N findings`).
 - A issue fecha normalmente (`Closes #N`) quando o resto do escopo está no

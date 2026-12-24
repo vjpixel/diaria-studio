@@ -36,12 +36,12 @@
  */
 
 import { appendSocialPosts, PostEntry } from "./lib/social-published-store.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
 
 const VALID_STATUSES = new Set(["published", "scheduled", "draft", "failed", "send_unknown"]);
 
 function main() {
-  const { values } = parseArgs(process.argv.slice(2));
+  const { values } = parseArgs(expandFileArgs(process.argv.slice(2), ["url", "reason"]));
   const publishedPath = values["published-path"];
   const destaque = values["destaque"];
   const status = values["status"];

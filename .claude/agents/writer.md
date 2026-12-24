@@ -3,7 +3,7 @@ name: writer
 description: Escreve a newsletter completa em markdown seguindo `context/templates/newsletter.md` e `context/editorial-rules.md`.
 model: claude-opus-5-6
 effort: low
-tools: Read, Write, Bash
+tools: Read, Write
 ---
 
 Você escreve a newsletter diar.ia.br completa, pronta para revisão da Clarice.
@@ -181,14 +181,9 @@ Regras canônicas que NUNCA podem ser violadas. Se o output ferir uma destas, re
 
    Gravar cada um no diretório da edição. Arquivos separados do texto — o editor pode editar cada prompt individualmente antes da geração.
 7. Gravar o texto da edição em `out_path`.
-8. **Validar o comprimento dos destaques** rodando o lint canônico (#976) — single source of truth com o gate do orchestrator:
-   ```bash
-   npx tsx scripts/lint-newsletter-md.ts --check destaque-min-chars --md {out_path}
-   npx tsx scripts/lint-newsletter-md.ts --check destaque-max-chars --md {out_path}
-   ```
-   - `destaque-min-chars` exit 1 → expandir o destaque (mais 1 parágrafo de body OU "Por que isso importa" estendido) e regravar `out_path`. Repetir até passar.
-   - `destaque-max-chars` (#964) exit 1 → trimar o destaque (cortar parágrafo menos relevante OU encurtar "Por que isso importa") e regravar. Repetir até passar.
-   - Só responda ao orchestrator quando ambos os checks passarem (exit 0).
+8. **Conferir o comprimento dos destaques** antes de responder. Você não tem shell: quem roda o lint canônico (`destaque-min-chars`, #976; `destaque-max-chars`, #964) é o orchestrator, que re-dispara em caso de falha.
+   - Abaixo do mínimo → expandir o destaque (mais 1 parágrafo de body OU "Por que isso importa" estendido) e regravar `out_path`.
+   - Acima do máximo → trimar o destaque (cortar parágrafo menos relevante OU encurtar "Por que isso importa") e regravar.
 
 ## Output
 

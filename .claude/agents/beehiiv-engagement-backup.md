@@ -63,19 +63,18 @@ Para cada post no input:
 
 2. **Identidade de clique (opcional, quando o invocador pedir explicitamente)**: `mcp__claude_ai_Beehiiv__list_post_click_subscribers(post_id=X, per_page=100, order_by="email_az")`, mesma disciplina de paginação sequencial + apply imediato por página — mas **SEMPRE com `--kind click-subscribers` (#7460)**, nunca no mesmo arquivo de engagement: esse schema (`subscription_id`/`url`/`url_hash`/`clicked_at`) é de outro endpoint e vai pro seu PRÓPRIO `.jsonl` (`data/beehiiv-backup/click-subscribers/{post_id}.jsonl`), com seu próprio manifest — nunca mistura com `subscriber-engagement/{post_id}.jsonl`. Sempre `--append` (dedup ingênuo por conteúdo, cada registro gravado como veio da MCP, sem reshape).
 
-3. **Aplicar via stdin pipe, uma página por vez**:
+3. **Aplicar via stdin, uma página por vez.** Texto da MCP nunca entra na linha de comando (#16732): grave com a ferramenta Write o JSON `{"engagement": página}` em `data/beehiiv-backup/page.json` e o título do post em `data/beehiiv-backup/page-title.txt`, depois:
    ```bash
    # 1ª página do post (REPLACE — sem --append):
-   echo '<JSON com {"engagement": page1}>' | npx tsx scripts/apply-mcp-subscriber-engagement.ts \
-     --post-id X --title "..." --pages-fetched 1 --recipients R
+   npx tsx scripts/apply-mcp-subscriber-engagement.ts --post-id X --title-file data/beehiiv-backup/page-title.txt \
+     --pages-fetched 1 --recipients R < data/beehiiv-backup/page.json
 
    # páginas seguintes do MESMO post (--append — mescla, dedup por subscriber_id):
-   echo '<JSON com {"engagement": page2}>' | npx tsx scripts/apply-mcp-subscriber-engagement.ts \
-     --post-id X --title "..." --pages-fetched 2 --recipients R --append
+   npx tsx scripts/apply-mcp-subscriber-engagement.ts --post-id X --title-file data/beehiiv-backup/page-title.txt \
+     --pages-fetched 2 --recipients R --append < data/beehiiv-backup/page.json
 
    # identidade de clique (passo 2, list_post_click_subscribers) — SEMPRE --kind click-subscribers:
-   echo '<JSON com {"engagement": clickPage}>' | npx tsx scripts/apply-mcp-subscriber-engagement.ts \
-     --post-id X --kind click-subscribers --append
+   npx tsx scripts/apply-mcp-subscriber-engagement.ts --post-id X --kind click-subscribers --append < data/beehiiv-backup/page.json
    ```
    - `--pages-fetched`/`--recipients`: em cada chamada, `--pages-fetched` é o número da página que você acabou de aplicar (não o total acumulado) e `--recipients` é o alcance do envio (`stats.email.recipients`), repetido igual em todas as chamadas do post. O script só marca `status: "ok"` quando o acumulado em disco alcança `--recipients`; abaixo disso fecha `partial` com o déficit no `error`, e o post volta pra fila. **`--total-pages` continua aceito, mas a MCP não informa esse número** (#7197) — não invente um: se você passar `--total-pages 1` só porque buscou 1 página, o post fecha `ok` sem ter sido drenado. Se você teve que parar no meio (rate-limit, erro, timeout), não faça nada de especial: o acumulado em disco fica abaixo de `--recipients` e o próprio guard fecha `partial`, devolvendo o post pra `list-posts-for-engagement-backup.ts` (a próxima invocação retoma com `--append`, sem perder as páginas já aplicadas).
    - Capture exit code; se != 0, log erro e prossiga (não aborte o batch inteiro).

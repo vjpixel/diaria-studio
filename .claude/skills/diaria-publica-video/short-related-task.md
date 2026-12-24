@@ -54,10 +54,10 @@ Em caso de sucesso, passe os IDs do JSON do Passo 1. O script recusa o registro 
 npx tsx scripts/youtube-short-related-plan.ts --record linked --horizontal-id {horizontalId} --short-id {shortId} --note "Alterações salvas; relido no Studio"
 ```
 
-Em caso de falha no Studio (qualquer passo acima):
+Em caso de falha no Studio (qualquer passo acima), grave o motivo (uma linha) com Write em `{scratchpad}/arg-related-failed-note.txt` (texto lido na página nunca entra na linha de comando, #16732) e rode:
 
 ```bash
-npx tsx scripts/youtube-short-related-plan.ts --record failed --note "{o que falhou, em uma linha}"
+npx tsx scripts/youtube-short-related-plan.ts --record failed --note-file {scratchpad}/arg-related-failed-note.txt
 ```
 
 Depois de um `failed`, se `giveUpAt` ainda não passou, volte ao Passo 1 uma vez (o teto de rodadas continua valendo). Se já passou, vá ao Passo 5. O registro fica em `_internal/06-short-related.json` da edição; com `linked` e os mesmos IDs, a próxima execução sai `skip`.
@@ -65,7 +65,8 @@ Depois de um `failed`, se `giveUpAt` ainda não passou, volte ao Passo 1 uma vez
 ## Passo 5: alertar o editor
 
 ```bash
-npx tsx scripts/youtube-short-related-plan.ts --alert --note "{motivo em uma linha}"
+# motivo em uma linha, gravado antes com Write no arquivo abaixo
+npx tsx scripts/youtube-short-related-plan.ts --alert --note-file {scratchpad}/arg-related-alert-note.txt
 ```
 
 Manda um e-mail ao editor (Gmail API, `sendPushNotification`) com o motivo, os IDs e o caminho manual no Studio, **uma vez por edição**: o registro guarda `alertedAt`, e uma nova chamada não reenvia. O alerta sai mesmo se o plano falhar (o corpo leva o erro) ou se o registro anterior estiver ilegível (nesse caso sai sem dedup e o arquivo não é sobrescrito).

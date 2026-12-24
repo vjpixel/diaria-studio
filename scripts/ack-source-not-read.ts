@@ -17,7 +17,7 @@
 
 import { existsSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { SOURCE_NOT_READ_ACK_FILE, readSourceNotReadAcks, type SourceNotReadAck } from "./lib/diaria/source-readability.ts";
 
@@ -44,7 +44,7 @@ export function writeAck(
 }
 
 async function main(): Promise<number | void> {
-  const { values: args, flags } = parseArgs(process.argv.slice(2));
+  const { values: args, flags } = parseArgs(expandFileArgs(process.argv.slice(2), ["url", "reason"]));
   if (!args["edition-dir"] || !args.url || (!args.reason && !flags.has("remove"))) {
     console.error(USAGE);
     return 1;

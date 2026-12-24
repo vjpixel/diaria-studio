@@ -88,11 +88,15 @@ O composer abre por padrão no contexto do perfil pessoal. É obrigatório troca
 - **Se as 3 tentativas falharem:** ABORTAR com erro `"linkedin_page_not_found: página Diar.ia não disponível no composer após 3 tentativas — verificar acesso à página"`. **NUNCA continuar como perfil pessoal** — `status: "failed"`, `reason: "linkedin_page_not_found"`. Posts seguintes do mesmo run também abortam (sem retry novo) porque a sessão claramente não tem acesso à página.
 
 ### 4. Inserir texto
-- O composer usa `<div contenteditable>` (ProseMirror) — `form_input` não funciona aqui. Usar `javascript_tool` para injetar o texto:
+- O composer usa `<div contenteditable>` (ProseMirror) — `form_input` não funciona aqui. Usar `javascript_tool` para injetar o texto.
+- O texto do post entra como **dado serializado**, nunca colado entre aspas no script (#16732): gravar a seção com Write em `{edition_dir}/_internal/arg-post-d{N}.txt`, serializar e usar a saída (um literal JSON, com aspas) no lugar de `TEXTO_JSON`:
+  ```bash
+  node -e 'process.stdout.write(JSON.stringify(require("fs").readFileSync(process.argv[1], "utf8")))' {edition_dir}/_internal/arg-post-d{N}.txt
+  ```
   ```javascript
   const el = document.querySelector('.ql-editor') || document.querySelector('[contenteditable="true"]');
   el.focus();
-  document.execCommand('insertText', false, "<texto do post>");
+  document.execCommand('insertText', false, TEXTO_JSON);
   ```
 - Conteúdo: seção `## d{N}` dentro de `# LinkedIn` em `03-social.md`, com heading e comentários HTML removidos.
 - Não adicionar nada — o conteúdo já vem pronto e revisado por Clarice.
@@ -280,9 +284,12 @@ estado interno do editor (o próximo keystroke reverte/perde o conteúdo).
 Colagem programática funciona via `ClipboardEvent` com `text/html` no
 `DataTransfer`:
 
+`HTML_JSON` é o arquivo `ln-{cycle}.html` serializado pelo mesmo comando
+`JSON.stringify` da seção 4 (dado serializado, nunca colado entre aspas, #16732).
+
 ```javascript
 // Via javascript_tool, com o foco já no <div contenteditable> do corpo.
-const html = "<conteúdo de ln-{cycle}.html>";
+const html = HTML_JSON;
 const dt = new DataTransfer();
 dt.setData("text/html", html);
 const editorEl = document.querySelector('[contenteditable="true"]');

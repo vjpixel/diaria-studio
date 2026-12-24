@@ -154,7 +154,7 @@
 import { readFileSync, writeFileSync, existsSync, renameSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule } from "./lib/cli-args.ts";
 import {
   buildInitialManifest,
   upsertEntry,
@@ -514,7 +514,7 @@ function parseIntArg(argv: string[], flag: string): number | undefined {
 }
 
 async function main(): Promise<void> {
-  const argv = process.argv.slice(2);
+  const argv = expandFileArgs(process.argv.slice(2), ["title"]);
   const postIdIdx = argv.indexOf("--post-id");
   if (postIdIdx === -1 || !argv[postIdIdx + 1]) {
     console.error(
@@ -525,6 +525,7 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   const titleIdx = argv.indexOf("--title");
+  const titleEq = argv.find((a) => a.startsWith("--title="));
   const outDirIdx = argv.indexOf("--out-dir");
   const kindIdx = argv.indexOf("--kind");
   const kindArg = kindIdx !== -1 ? argv[kindIdx + 1] : undefined;
@@ -535,7 +536,7 @@ async function main(): Promise<void> {
 
   const opts: ApplyEngagementOpts = {
     postId: argv[postIdIdx + 1],
-    title: titleIdx !== -1 ? argv[titleIdx + 1] : undefined,
+    title: titleEq !== undefined ? titleEq.slice("--title=".length) : titleIdx !== -1 ? argv[titleIdx + 1] : undefined,
     kind: kindArg as ApplyEngagementKind | undefined,
     pagesFetched: parseIntArg(argv, "--pages-fetched"),
     totalPages: parseIntArg(argv, "--total-pages"),

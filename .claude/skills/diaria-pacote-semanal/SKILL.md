@@ -325,7 +325,7 @@ resumos de cada modo, `data/weekly/{S}-{modo}/_internal/06-summaries.json`
      com `--source-text` e fechar com o guard do #12794
      (`weekly-feed-post-review.ts --cycle {cycle} --mark --humanizador --clarice-filtered ...`);
      Clarice indisponível e o editor decidiu seguir sem ela: `--mark
-     --humanizador --clarice-skipped --reason "<motivo>"` no lugar do
+     --humanizador --clarice-skipped --reason '<motivo>'` no lugar do
      `--clarice-filtered` (#15387), e o `AVISO:` que o `--check` imprimir vai
      ao editor junto com o texto;
    - frase do vídeo (quando houver): Clarice sobre
@@ -438,7 +438,7 @@ como exceção pendente com `/diaria-claude-semanal {D}` (igual ao
 **Ajuste volta só para o produto afetado**, e o Artifact é republicado no
 mesmo endereço:
 - trocar item do clicked ou do LinkedIn:
-  `npx tsx scripts/weekly-shared-selection.ts --saturday {S} --swap {url que sai} --with {url que entra}`.
+  `npx tsx scripts/weekly-shared-selection.ts --saturday {S} --swap-file {scratchpad}/arg-swap.txt --with-file {scratchpad}/arg-with.txt` (gravar cada URL com Write, #16732).
   A troca vale nos dois produtos quando o item novo é elegível nos dois
   (destaque) e só no clicked quando ele é RADAR; o script avisa onde não
   aplicou e marca os produtos com troca do gate (`manual: true`). Troca que
@@ -448,9 +448,9 @@ mesmo endereço:
   item novo no clicked (`weekly-summary-writer` via SendMessage ou de novo,
   e os passes só nesse item), post de feed se a manchete mudou;
 - escolher o empate de outro jeito:
-  `weekly-shared-selection.ts --saturday {S} --pick clicked|linkedin --urls u1,u2`;
+  `weekly-shared-selection.ts --saturday {S} --pick clicked|linkedin --urls-file {scratchpad}/arg-pick-urls.txt` (URLs separadas por vírgula);
 - ordem das manchetes do LinkedIn diferente da ordem por taxa (#15385):
-  `weekly-shared-selection.ts --saturday {S} --order u1,u2,u3`, com
+  `weekly-shared-selection.ts --saturday {S} --order-file {scratchpad}/arg-order.txt`, com
   exatamente as URLs do recorte linkedin. Fica gravada em
   `overrides.order` e a re-seleção `--require-approved` do Passo 7 a
   reaplica: nunca reordenar `ln-selection.json` à mão. Zera a aprovação como

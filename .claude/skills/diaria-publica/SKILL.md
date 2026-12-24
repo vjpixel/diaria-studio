@@ -100,8 +100,10 @@ A confirmação da conversa fica gravada junto do SHA-256 do plano que o editor 
 3. **Gravar o "pode publicar".** Logo depois da resposta explícita, e antes do comando de publicação:
 
    ```bash
-   npx tsx scripts/video-publish-authorize.ts grant {AAMMDD} --part {horizontal|vertical} --plan-sha256 {plan_sha256 completo} --confirmation "{texto da resposta do editor}"
+   npx tsx scripts/video-publish-authorize.ts grant {AAMMDD} --part {horizontal|vertical} --plan-sha256 {plan_sha256 completo} --confirmation-file {EDITION_DIR}/_internal/arg-confirmation-{horizontal|vertical}.txt
    ```
+
+   Antes, gravar com Write nesse arquivo o texto da resposta do editor (#16732).
 
    Sai exit 1 se o manifesto em disco não for o do hash (o plano mudou depois de mostrado: refazer o dry-run e perguntar de novo), com `--confirmation` vazio, sem vídeo no plano ou de outra edição; sem `--confirmation` é erro de uso (exit 2). Grava uma autorização de **uso único** por destino que um publisher executa (lista positiva de ações): o horizontal (`youtube`); no vertical, os destinos da rodada (`publish`, `enqueue`, `buffer`), os adiados para task one-shot (`pending_schedule`), os atrasados (`skip_late`) e o repost da página (`linkedin_page_repost`, que o `--publish` entrega à fila do Worker). Ficam de fora o dono `timer-300` e os passos guiados que o publisher não executa (Chrome, Studio). O `grant` grava também a máquina: o consumo em outra máquina é recusado (o lock do registro é por máquina; o Drive sincroniza o arquivo, mas não impede duas máquinas de usá-lo ao mesmo tempo).
 4. **O publisher confere e consome.** `publish-youtube.ts --upload` (só quando pode criar vídeo: sem registro, ou com `--force`; a retomada com registro `done` não passa pela trava) e `publish-shorts.ts --publish` (modo edição, fora dos timers do 300 e do corte) recalculam o manifesto e, para cada destino que vão executar, conferem a projeção do destino contra a aprovada (núcleo comum + o destino) e o comando efetivo contra o dono aprovado, e marcam a autorização como consumida **antes de qualquer escrita externa** (KV do `diar.ia.br/video`, R2, API, fila do Worker). Leituras com credencial (Graph, fila do Worker para a grade) acontecem antes, no plano. Destino sem autorização ativa, com autorização já consumida, invalidada, de outra máquina ou com projeção diferente (vídeo, capa, legenda, título, descrição, horário, modo/instante efetivo, texto, link do horizontal, e as fontes nos destinos cujo texto não estava no plano) recusa a rodada inteira com exit 2 e a lista do que mudou. Nada foi enviado. Rodada do vertical sem nenhum destino a executar não faz escrita externa nenhuma (nem o KV, nem o repost). O link do horizontal gravado depois da aprovação do vertical cai aqui: refazer o dry-run do vertical e pedir aprovação de novo, nunca seguir com o plano velho. O `--upload` confere o vídeo e a capa pelo mesmo buffer que sobe, e a legenda logo antes do upload.
@@ -109,12 +111,13 @@ A confirmação da conversa fica gravada junto do SHA-256 do plano que o editor 
 5. **Task one-shot só com autorização.** Antes de criar a task de um destino com `by: "agent-scheduled-task"` no `owners[]`:
 
    ```bash
-   npx tsx scripts/video-publish-authorize.ts check-task {AAMMDD} --part vertical --destination {id} --command "{command do owners[]}"
+   npx tsx scripts/video-publish-authorize.ts check-task {AAMMDD} --part vertical --destination {id} --command-file {EDITION_DIR}/_internal/arg-command-{id}.txt
    ```
+   (gravar antes, com Write, o `command` do `owners[]` nesse arquivo, #16732)
 
    Só com exit 0 a task é criada. Na hora dela, o `publish-shorts.ts` confere a projeção do destino (com o relógio em `>=` o horário aprovado) e consome a autorização dele. Se a task for recusada (plano mudado depois da aprovação, autorização consumida ou invalidada), ela sai exit 2 e abre um alarme ao editor (issue + e-mail, uma vez por motivo e edição, #12859) com o destino, o campo que mudou e o comando para reaprovar.
 6. **Retry.** Depois de uma invalidação ou de um consumo do destino (a execução que voltou interrompida já consumiu), o `grant` novo só sai com releituras gravadas (`--record`) que cubram TODOS os eventos: o `--since` vai até o evento **mais antigo** ainda não coberto por uma releitura anterior (a recusa do `grant` diz qual). Releitura `unreadable` ou que acusou o destino como saído não deixa autorizar. O processo que consumiu a última autorização do destino precisa ter terminado (conferido por PID nesta máquina; o `grant` de retry roda na máquina do consumo). Aprovar de novo antes de executar (o editor mudou a capa, por exemplo) troca a autorização sem exigir releitura.
-   - **Estado incerto conferido.** Destino acusado só por estado incerto (marcador `pending` do upload do horizontal, marca de envio do vertical sem registro) bloqueia o retry até o editor conferir a conta. Se ele não achar o post, o `grant` aceita `--override-uncertain "{o que o editor conferiu}"` (o texto fica gravado na autorização); o horizontal com marcador `pending` segue exigindo `--force` no `--upload`. Destino com registro de saída nunca aceita o override.
+   - **Estado incerto conferido.** Destino acusado só por estado incerto (marcador `pending` do upload do horizontal, marca de envio do vertical sem registro) bloqueia o retry até o editor conferir a conta. Se ele não achar o post, o `grant` aceita `--override-uncertain-file` (o que o editor conferiu, via Write em `_internal/arg-override-uncertain.txt`; o texto fica gravado na autorização); o horizontal com marcador `pending` segue exigindo `--force` no `--upload`. Destino com registro de saída nunca aceita o override.
 
 **Limitação de harness (#11741), documentada:** a invalidação é comunicada pelo coordenador, que roda o `invalidate`. Uma rejeição no app que não chega ao processo não é detectada por nada aqui. O que a trava garante é que o processo só começa com a autorização ativa da mesma projeção do destino, consumida antes do 1º efeito, e que ela não serve a uma 2ª execução. O processo que sobrevive à interrupção continua coberto pela releitura do registro. A detecção automática pelo evento da conversa (caminho B) foi descartada pelo editor em 10/11/2026. Fora da trava, por decisão explícita:
 
@@ -139,7 +142,7 @@ npx tsx scripts/pipeline-sentinel.ts assert --edition {AAMMDD} --step 4 --sync-h
 - exit 0 → seguir.
 - exit 1 → **parar**, sem concluir "etapa não aprovada" (#11729): depois dos 3 min o sentinel ainda não está aqui. Ele pode ter sido escrito em outra máquina (gate aprovado no Neo) e o sync do Drive (bisync do 300 / Drive for desktop, #12837) ainda não ter trazido `data/` para esta. Repassar ao editor a linha `[aviso]` que o comando imprime no stderr (traz "possível defasagem de sync do Drive" e a idade do arquivo mais recente da edição nesta máquina) e as duas saídas: se o gate já foi aprovado em outra máquina, esperar o sync e rodar `/diaria-publica` de novo; se não foi, aprovar o gate (`/diaria-4-revisao {AAMMDD}` ou `/diaria-edicao {AAMMDD}`) antes, porque o D1 ainda pode mudar. Vale para as duas partes, em dry-run ou não.
 - exit 2 → **parar**: o sentinel chegou, mas os outputs que ele lista (`02-reviewed.md`, `03-social.md`) ainda não, depois dos 3 min (sync parcial do Drive). Repassar a linha `[aviso]` e pedir para esperar o sync e rodar `/diaria-publica` de novo; nunca mandar re-rodar a Etapa 4.
-- exit 4 → sentinel do Stage 4 presente mas malformado (#14133/#14221: JSON ilegível ou campos inválidos, ainda assim depois dos 3 min de espera). **Não é o exit 4 do `stale-edition-guard.ts`** ("outra máquina à frente"): nada de rodar o guard. Halt banner `render-halt-banner.ts --stage "Publica — Passo 0" --reason "sentinel do Stage 4 ilegível: {linha [error] do stderr}" --action "conferir {EDITION_DIR}/_internal/.step-4-done.json e aguardar o sync; se seguir inválido depois do sync (ou o [error] apontar campo inválido, não JSON ilegível), o editor confirma e re-roda `/diaria-4-revisao {AAMMDD}` para regravar o sentinel"`. Nunca re-rodar a etapa anterior por conta própria. Parar.
+- exit 4 → sentinel do Stage 4 presente mas malformado (#14133/#14221: JSON ilegível ou campos inválidos, ainda assim depois dos 3 min de espera). **Não é o exit 4 do `stale-edition-guard.ts`** ("outra máquina à frente"): nada de rodar o guard. Write de `sentinel do Stage 4 ilegível:` + a linha [error] em `{EDITION_DIR}/_internal/arg-sentinel-reason.txt`, depois halt banner `render-halt-banner.ts --stage 'Publica — Passo 0' --reason-file {EDITION_DIR}/_internal/arg-sentinel-reason.txt --action 'conferir {EDITION_DIR}/_internal/.step-4-done.json e aguardar o sync; se seguir inválido depois do sync (ou o [error] apontar campo inválido, não JSON ilegível), o editor confirma e re-roda /diaria-4-revisao {AAMMDD} para regravar o sentinel'`. Nunca re-rodar a etapa anterior por conta própria. Parar.
 - exit 64 → erro de uso de `--wait-seconds`/`--poll-seconds` (linha `[error]` no stderr), nunca gate: corrigir o comando e re-rodar.
 
 **Sessão nova, não a do gate 4 (#14038).** Logo depois do sentinel, conferir que esta sessão não é a que aprovou o gate (o `pipeline-sentinel.ts write --step 4` grava o `session_id` dela no `.step-4-done.json`):
@@ -307,7 +310,7 @@ A skill baixa o vídeo, refaz o dry-run (com o vídeo e a capa do A2 já no luga
 ```bash
 npx tsx scripts/fetch-drive-video.ts --edition {AAMMDD} --orientation horizontal --download
 npx tsx scripts/publish-youtube.ts {AAMMDD} --dry-run          # o plano que vai à aprovação, já com o vídeo e a capa: plan_sha256
-npx tsx scripts/video-publish-authorize.ts grant {AAMMDD} --part horizontal --plan-sha256 {hash} --confirmation "{resposta do editor}"
+npx tsx scripts/video-publish-authorize.ts grant {AAMMDD} --part horizontal --plan-sha256 {hash} --confirmation-file {EDITION_DIR}/_internal/arg-confirmation-horizontal.txt   # Write antes: a resposta do editor
 npx tsx scripts/publish-youtube.ts {AAMMDD} --upload --confirm-publish {AAMMDD}
 ```
 
@@ -356,7 +359,7 @@ npx tsx scripts/publish-youtube.ts {AAMMDD} --captions-only
 Depois do Passo A3 nada a fazer: o `--upload` já gravou `_internal/05-video-url.txt`. Este passo é para o link vindo de fora — vídeo subido pelo Studio (Passo A5) ou já no canal, com o link que o editor passou (`--video-url`, ou colado na conversa):
 
 ```bash
-npx tsx scripts/link-video-d1.ts {AAMMDD} --video-url {URL} --save
+npx tsx scripts/link-video-d1.ts {AAMMDD} --video-url '{URL}' --save
 ```
 
 `--save` grava `_internal/05-video-url.txt`, o arquivo que o Stage 5 lê para pôr o link no D1 de X, Threads e Facebook diar.ia.br já na criação dos posts (1º link do texto no X; X e Threads só se couber no limite, tirando as hashtags do fim quando é isso que falta, #11402). O passo do YouTube no Stage 5 (`stage5-youtube.ts`) só lê esse arquivo, nunca busca nem sobe vídeo (#12588), e sem ele a Etapa 5 não começa.
@@ -374,7 +377,7 @@ Roda depois do upload (A3) e do link (A4): no fluxo inteiro, **depois do Stage 6
 1. **Sempre primeiro, mesmo fora do período de teste e sem Chrome:** `npx tsx scripts/youtube-thumb-ab-test.ts due`. Ele lista os testes com a releitura vencida (`due`) e os pendentes (`pending`), e grava como `failed` o pendente com mais de 7 dias (`expired`). Com Chrome, ler cada vencido no Studio (menu ⋮ da miniatura → "Abrir relatório do teste") e gravar com `result`; sem Chrome, os vencidos vão para o relato como "releitura pendente". Exit 1 (`unreadable`) também vai para o relato, com os caminhos. Esta releitura segue enquanto houver teste `active`, mesmo com a #13192 já fechada: é assim que ela acontece, sem task agendada. A vencedora gravada pelo `result` aparece no `youtube-analytics-snapshot.ts --report` (#12075), seção "Teste de capa no lançamento (#13192)", ao lado da taxa de cliques da capa do vídeo: é o placar para o item 3 da issue.
 2. **Teste da edição**, só no período de teste (#13192 aberta) e com as variantes geradas: `youtube-thumb-ab-test.ts status {AAMMDD}`; já `active`, pular. Com a geração das variantes em background (`--task-id capa-teste-13192`), esperar o `end`/`error` dessa tarefa antes do `plan`, nunca o da `capa/horizontal` do A2, já encerrada (#14582); tarefa `orphaned` no `report`/`join` encerra a espera como `failed`. Variante gerada depois do upload vai ao editor antes de subir (passo 1b do reference): só sobem as aprovadas; sem resposta ou recusa, `failed` com o motivo (ou `pending`, se ele pedir para mais tarde). Depois o agente abre o vídeo no Studio pelo Chrome logado, Detalhes → Miniatura → **"Testar e comparar"** (modo "Somente miniatura"), sobe as variantes, salva, **recarrega** e confere o mosaico com "Em andamento…" e o menu ⋮ com "Abrir relatório do teste"; só então `record {AAMMDD} --status active --variants {as capas que o mosaico mostrou}` e posta na #13192 o `issue_comment` impresso.
 
-**Falha do Chrome não bloqueia a publicação:** o vídeo fica com a capa padrão do upload, `record --status failed --reason "..."` (ou `pending`, se o Studio não oferecer o teste para o vídeo agendado), e a falha vai para o relato. Capa vinda do Drive (sem retrato, sem Van Gogh): pular o item 2, sem registrar nada.
+**Falha do Chrome não bloqueia a publicação:** o vídeo fica com a capa padrão do upload, `record --status failed --reason '...'` (ou `pending`, se o Studio não oferecer o teste para o vídeo agendado), e a falha vai para o relato. Capa vinda do Drive (sem retrato, sem Van Gogh): pular o item 2, sem registrar nada.
 
 ### Passo A5 — Fallback: o editor sobe pelo Studio
 
@@ -449,7 +452,7 @@ Dry-run: imprime título/descrição e horário do Shorts, a legenda de cada Ree
 ### Passo B3 — Reels por API
 
 ```bash
-npx tsx scripts/video-publish-authorize.ts grant {AAMMDD} --part vertical --plan-sha256 {plan_sha256 do Passo B2} --confirmation "{resposta do editor}"
+npx tsx scripts/video-publish-authorize.ts grant {AAMMDD} --part vertical --plan-sha256 {plan_sha256 do Passo B2} --confirmation-file {EDITION_DIR}/_internal/arg-confirmation-vertical.txt   # Write antes: a resposta do editor
 npx tsx scripts/publish-shorts.ts {AAMMDD} --publish --confirm-publish {AAMMDD}
 ```
 

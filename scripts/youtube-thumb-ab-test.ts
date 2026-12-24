@@ -44,7 +44,7 @@
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { editionDir as editionDirFor, editionsRoot } from "./lib/edition-paths.ts";
 import { YOUTUBE_THUMB_FILE } from "./lib/diaria/youtube-video.ts";
 import { YOUTUBE_PUBLISHED_FILE } from "./lib/diaria/youtube-upload.ts";
@@ -121,7 +121,7 @@ function registeredVideoId(dir: string): string | null {
 
 export async function main(argv: string[] = process.argv.slice(2), deps: ThumbAbCliDeps = defaultDeps): Promise<number> {
   const [cmd, ...rest] = argv;
-  const { values, flags, positional } = parseArgs(rest);
+  const { values, flags, positional } = parseArgs(expandFileArgs(rest, ["detail", "reason"]));
 
   try {
     if (cmd === "due") return due(values["editions-root"] ? resolve(values["editions-root"]) : editionsRoot(), deps);

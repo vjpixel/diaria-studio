@@ -63,7 +63,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule } from "./lib/cli-args.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts"; // #9911: fetch + process.exit sai 127 no Windows
 import { resolveEditionDir } from "./lib/find-current-edition.ts"; // #3491: layout flat+nested
 import { hashHighlights } from "./lib/social-source-hash.ts";
@@ -307,7 +307,10 @@ export function parseSwapLinkArgs(argv: string[]): SwapLinkArgs {
       skipVerify = true;
       continue;
     }
-    if (argv[i].startsWith("--") && i + 1 < argv.length) {
+    const eq = argv[i].indexOf("=");
+    if (argv[i].startsWith("--") && eq !== -1) {
+      args[argv[i].slice(2, eq)] = argv[i].slice(eq + 1);
+    } else if (argv[i].startsWith("--") && i + 1 < argv.length) {
       args[argv[i].slice(2)] = argv[i + 1];
       i++;
     }
@@ -631,7 +634,7 @@ export async function runSwapLink(
 // ---------------------------------------------------------------------------
 
 async function main(): Promise<number | void> {
-  const args = parseSwapLinkArgs(process.argv.slice(2));
+  const args = parseSwapLinkArgs(expandFileArgs(process.argv.slice(2), ["url"]));
   try {
     const result = await runSwapLink(args);
     console.log(JSON.stringify(result, null, 2));

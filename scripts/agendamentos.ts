@@ -49,7 +49,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyCliAction, isMainModule, parseArgs, type CliSpec } from "./lib/cli-args.ts";
+import { applyCliAction, expandFileArgs, isMainModule, parseArgs, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { editionDir } from "./lib/edition-paths.ts";
 import { defaultYouTubeUploadDeps } from "./lib/diaria/youtube-upload.ts";
@@ -580,6 +580,6 @@ if (isMainModule(import.meta.url)) {
       },
     );
   } else {
-    process.exitCode = runAgendamentosCli(argv, io);
+    process.exitCode = runAgendamentosCli(expandFileArgs(argv, ["nota"]), io);
   }
 }
