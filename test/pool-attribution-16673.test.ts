@@ -1,5 +1,5 @@
 /**
- * #16673: fala atribuída na descrição de item do pool não passa pelo fact-check.
+ * #16673: fala atribuída na descrição de item do pool pode passar sem fact-check.
  * Caso real (261224, RADAR do g1).
  */
 import { describe, it } from "node:test";
@@ -18,9 +18,13 @@ const ATTRIBUTED = [
   "Pesquisadores da universidade defendem regras próprias para o setor.",
   "A Anthropic pede limites por patamar de capacidade.",
   "De acordo com o relatório, o uso dobrou em um ano.",
+  "45% afirmam usar IA todo dia, segundo a empresa.",
 ];
 
 const PLAIN = [
+  "45% afirmam confiar mais em um agente de IA do que em si mesmos.",
+  "Entre os jovens ouvidos, 12,4% dos meninos disseram já ter criado deepfakes.",
+  "Na pesquisa, 23% dizem que a IA reduziu vagas de entrada.",
   "No segundo trimestre, a receita da empresa subiu 40% com os novos planos.",
   "O Dots executa tarefas em segundo plano e se conecta a mais de 4 mil aplicativos.",
   "O app avisa quando há golpe e pede permissão antes de enviar e-mail.",
@@ -52,7 +56,7 @@ describe("#16673 invariante pool-attribution-unchecked", () => {
     const out = run([ATTRIBUTED[0], PLAIN[0]]);
     assert.equal(out.length, 1);
     assert.equal(out[0].severity, "warning");
-    assert.match(out[0].message, /NÃO conferida em 1 item/);
+    assert.match(out[0].message, /Fala atribuída em 1 item.*fact-check do pool é parcial/);
     assert.match(out[0].message, /example\.com\/0/);
     assert.doesNotMatch(out[0].message, /example\.com\/1/);
   });

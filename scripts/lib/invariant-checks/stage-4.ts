@@ -487,7 +487,7 @@ export const STAGE_4_RULES: InvariantRule[] = [
   },
   {
     id: "pool-attribution-unchecked",
-    description: "Item do pool cuja descrição atribui uma fala a alguém, não coberta pelo fact-check (heurístico, warning-only)",
+    description: "Item do pool cuja descrição atribui uma fala a alguém; o fact-check do pool é parcial e pode não ter coberto (heurístico, warning-only)",
     source_issue: "#16673", stage: 4, run: checkPoolAttributionUnchecked,
   },
   {

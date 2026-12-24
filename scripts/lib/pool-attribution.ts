@@ -1,13 +1,13 @@
 /**
  * pool-attribution.ts (#16673)
  *
- * O fact-check parte dos destaques: a descrição de um item do pool que atribui
- * uma fala a alguém não é conferida. Caso real (261224, RADAR do g1):
+ * O fact-check do pool é parcial: a descrição de um item do pool que atribui
+ * uma fala a alguém pode não ter sido conferida. Caso real (261224, RADAR do g1):
  * "Especialistas ouvidos pela DW pedem correção mais rápida de falhas, sem
  * pânico", com o "sem pânico" dito por outra pessoa sobre outro assunto.
  *
  * Aqui só a DETECÇÃO, determinística, da descrição com atribuição, para o gate 4
- * avisar que ela não foi conferida. Premissa: prefere deixar passar a avisar à
+ * pedir a conferência na fonte. Premissa: prefere deixar passar a avisar à
  * toa (aviso falso em excesso faz o editor ignorar todos). Por isso "segundo"
  * ordinal ("no segundo trimestre"), "alerta" substantivo ("envia alertas") e
  * verbo com sujeito produto ("o app pede permissão") ficam de fora.
@@ -54,8 +54,20 @@ const STRONG: RegExp[] = [
 /** "Anthropic pede ...", "Altman diz ...": nome próprio colado no verbo. */
 const NAMED_SPEAKER = new RegExp(`${B}(\\p{Lu}[${L}\\p{N}-]+)\\s+(?:${SOFT_VERBS})${E}`, "gu");
 
+/**
+ * Verbo cujo sujeito é um percentual ("45% afirmam", "12,4% dos meninos
+ * disseram"): é dado de pesquisa, não fala de alguém. Quantificadores
+ * limitados, sem backtracking aninhado.
+ */
+const PERCENT_SUBJECT = new RegExp(
+  `\\d{1,3}(?:[.,]\\d{1,3})?%(?:\\s(?:de|do|da|dos|das)(?:\\s[${L}]{1,30}){1,3}?)?\\s` +
+    `(?:${SOFT_VERBS}|afirma|afirmam|afirmou|afirmaram|disse|disseram|avisa|avisam|sustenta|sustentam|argumentam)${E}`,
+  "gu",
+);
+
 /** A descrição atribui uma fala a alguém? @pure */
-export function hasAttribution(description: string): boolean {
+export function hasAttribution(text: string): boolean {
+  const description = text.replace(PERCENT_SUBJECT, "#");
   if (STRONG.some((re) => re.test(description))) return true;
   return [...description.matchAll(NAMED_SPEAKER)].some((m) => !NOT_A_SPEAKER.has(m[1].toLowerCase()));
 }

@@ -519,8 +519,8 @@ export function checkLancamentoSemFabricante(editionDir: string): InvariantViola
 
 /**
  * #16673: descrição de item do pool que atribui uma fala a alguém ("segundo",
- * "alerta que", "ouvido por"...). O fact-check parte dos destaques e não a
- * confere; o gate 4 só avisa (um aviso com todos os itens, nada bloqueia).
+ * "alerta que", "ouvido por"...). O fact-check do pool é parcial e pode não a
+ * ter coberto; o gate 4 só avisa (um aviso com todos os itens, nada bloqueia).
  */
 export function checkPoolAttributionUnchecked(editionDir: string): InvariantViolation[] {
   const file = resolve(editionDir, "02-reviewed.md");
@@ -535,7 +535,7 @@ export function checkPoolAttributionUnchecked(editionDir: string): InvariantViol
     severity: "warning" as const,
     file,
     message:
-      `Fala atribuída NÃO conferida em ${items.length} item(ns) do pool (o fact-check só cobre os destaques). ` +
+      `Fala atribuída em ${items.length} item(ns) do pool; o fact-check do pool é parcial e pode não ter coberto. ` +
       `Conferir na fonte quem disse e sobre o quê: ${items.join(" | ")}`,
   }];
 }

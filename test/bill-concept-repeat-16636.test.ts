@@ -50,6 +50,20 @@ describe("#16636 billConceptsIn", () => {
   ]) {
     it(`variante: ${s}`, () => assert.deepEqual(billConceptsIn(s).map((c) => c.id), ["pl-2338"]));
   }
+  for (const s of [
+    "marco da IA generativa: modelo bate recorde", "projeto de lei da IA da Califórnia",
+    "projeto de lei de inteligência artificial do Senado dos EUA", "projeto de lei da IA nos Estados Unidos",
+    "Marco da inteligência artificial na China", "Marco legal da IA na União Europeia", "um marco da IA",
+  ]) {
+    it(`fora do conceito: ${s}`, () => assert.deepEqual(billConceptsIn(s), []));
+  }
+  for (const s of [
+    "Brasil discute um marco legal da IA", "Marco da IA: 32 entidades pedem adiamento",
+    "Marco Legal da IA na Câmara", "PL 2.338 da IA na China é citado", "Marco legal da inteligência artificial no Brasil",
+  ]) {
+    it(`variante real: ${s}`, () => assert.equal(billConceptsIn(s).length, 1));
+  }
+
   it("não casa outro texto", () => {
     assert.deepEqual(billConceptsIn("Um marco histórico da IA no ChatGPT; PL 2630 das redes"), []);
   });
