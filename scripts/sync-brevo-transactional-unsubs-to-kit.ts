@@ -95,7 +95,7 @@ export async function syncTransactionalUnsubs(params: {
   log: (message: string) => void;
   deps: UnsubSyncDeps;
   nowMs?: number;
-}): Promise<{ eligible: number; cancelled: number; preserved: number; failed: number }> {
+}): Promise<{ eligible: number; cancelled: number; preserved: number; ambiguous: number; failed: number }> {
   const { deps, log, push } = params;
   const result = { eligible: 0, cancelled: 0, preserved: 0, ambiguous: 0, failed: 0 };
   const senders = new Set(params.senders.map(normalize));
