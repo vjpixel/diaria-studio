@@ -5,7 +5,7 @@
  */
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,8 @@ import { dispatch, GUARDS } from "../.claude/hooks/pretooluse-bash-dispatch.mjs"
 // @ts-expect-error hook .mjs sem .d.mts
 import * as tscHook from "../.claude/hooks/block-pr-create-tsc-failure.mjs";
 import * as preflightHook from "../.claude/hooks/block-pr-create-preflight.mjs";
+import { RECEIPT_TTL_MS, writeReceipt } from "../scripts/lib/pr-preflight-receipt.mjs";
+import { typecheckReceiptInput } from "../scripts/lib/pr-typecheck-receipt.mjs";
 
 const { TSC_PR_GUARD_BYPASS_ENV, runTypecheck, timeoutDenyReason: tscDenyReason } = tscHook;
 const { PREFLIGHT_PR_GUARD_BYPASS_ENV, timeoutDenyReason: preflightDenyReason } = preflightHook;
@@ -76,13 +78,15 @@ describe("despachante: guard que passa do teto (#16747)", () => {
     const out = JSON.parse(await run(dir, "gh pr create --fill"));
     assert.equal(out.hookSpecificOutput.permissionDecision, "deny");
     assert.equal(out.hookSpecificOutput.permissionDecisionReason, `confira em ${dir}`);
-    assert.match(out.systemMessage, /slow\.mjs passou de 700 ms/);
+    assert.match(out.systemMessage, /slow\.mjs passou de 700 ms; gh pr create negado/);
+    assert.doesNotMatch(out.systemMessage, /sem decisão/);
   });
 
   it("outro comando passa; guard sem onTimeout segue só com o aviso", async () => {
     const dir = tmp();
     fakeGuard(dir, `export const timeoutDenyReason = () => "não";`);
-    assert.equal(await run(dir, "git status"), "");
+    // Sem depender do filtro caber no teto dele: se estourar, há aviso, nunca deny.
+    assert.equal(decision(await run(dir, "git status")), undefined);
     const semOnTimeout = await run(dir, "gh pr create --fill", {});
     assert.equal(decision(semOnTimeout), undefined);
     assert.match(JSON.parse(semOnTimeout).systemMessage, /guard sem decisão/);
@@ -122,7 +126,7 @@ describe("despachante: guard que passa do teto (#16747)", () => {
 describe("motivo do deny dos guards reais (#16747)", () => {
   const cwd = process.cwd();
   const p = (command: string) => ({ tool_name: "Bash", cwd, tool_input: { command } });
-  const opts = { env: {}, execFn: () => "https://github.com/vjpixel/diaria-studio.git", branchOf: () => "x" };
+  const opts = { env: {}, branchOf: () => "x", readReceiptFn: () => null };
 
   it("traz o comando da conferência à mão, com o cd", () => {
     assert.match(tscDenyReason(p("gh pr create --fill"), opts), /cd ".+" && npx tsx scripts\/check-pr-create-typecheck\.ts/);
@@ -141,6 +145,60 @@ describe("motivo do deny dos guards reais (#16747)", () => {
       assert.equal(reason(p("gh pr create -R vjpixel/diaria-design --fill"), opts), null);
     }
     assert.equal(preflightDenyReason(p("gh pr create --head outra --fill"), opts), null);
+  });
+});
+
+describe("comprovante da conferência à mão no estouro (#16747)", () => {
+  function repo(): string {
+    const dir = tmp();
+    const git = (...args: string[]) => {
+      const r = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], { cwd: dir });
+      assert.equal(r.status, 0, String(r.stderr));
+    };
+    git("init", "-q");
+    writeFileSync(join(dir, "a.ts"), "export const a = 1;\n");
+    git("add", "a.ts");
+    git("commit", "-q", "-m", "a");
+    mkdirSync(join(dir, "sub"));
+    return dir;
+  }
+  const at = (cwd: string, command: string) => ({ tool_name: "Bash", cwd, tool_input: { command } });
+  const head = (dir: string) => String(spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir }).stdout).trim();
+  const root = (dir: string) => String(spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: dir }).stdout).trim();
+  const old = () => Date.now() - RECEIPT_TTL_MS - 1_000;
+
+  it("typecheck: válido libera; velho, de árvore mudada ou sem prazo para validar nega", () => {
+    const dir = repo();
+    const payload = at(dir, "gh pr create --fill");
+    const reason = (over: object = {}) => tscDenyReason(payload, { env: {}, ...over });
+    assert.match(reason(), /check-pr-create-typecheck/);
+    const input = typecheckReceiptInput(root(dir));
+    assert.ok(input);
+    writeReceipt(input, { now: old() });
+    assert.match(reason(), /check-pr-create-typecheck/);
+    writeReceipt(input);
+    assert.equal(reason(), null);
+    assert.match(reason({ deadline: Date.now() - 1 }), /check-pr-create-typecheck/);
+    writeFileSync(join(dir, "a.ts"), "export const a = 2;\n");
+    assert.match(reason(), /check-pr-create-typecheck/);
+  });
+
+  it("preflight: válido libera (também de subdiretório); velho ou de outro corpo nega", () => {
+    const dir = repo();
+    const sub = join(dir, "sub");
+    writeFileSync(join(sub, "corpo.md"), "corpo\n");
+    const payload = at(sub, "gh pr create --body-file corpo.md");
+    const reason = (over: object = {}) => preflightDenyReason(payload, { env: {}, ...over });
+    // A conferência à mão é pedida na raiz do repo, não no subdiretório.
+    assert.ok(reason()!.includes(`cd "${root(dir)}" && `), reason()!);
+    const input = { root: root(dir), head: head(dir), base: "origin/master", body: "corpo\n" };
+    writeReceipt(input, { now: old() });
+    assert.match(reason()!, /--receipt/);
+    writeReceipt(input);
+    assert.equal(reason(), null);
+    assert.match(reason({ deadline: Date.now() - 1 })!, /--receipt/);
+    writeFileSync(join(sub, "corpo.md"), "outro corpo\n");
+    assert.match(reason()!, /--receipt/);
   });
 });
 
@@ -201,7 +259,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) runTypecheck(
       `import { dispatch } from ${JSON.stringify(dispatcher)};
 const out = await dispatch(JSON.stringify({ tool_name: "Bash", tool_input: { command: "gh pr create" } }), {
   hooksDir: ${JSON.stringify(dir)},
-  guards: [{ file: "slow.mjs", mode: "spawn-if-applies", timeoutMs: 5000, onTimeout: "deny" }],
+  guards: [{ file: "slow.mjs", mode: "spawn-if-applies", timeoutMs: 5000, onFilterError: "run", onTimeout: "deny" }],
 });
 process.stdout.write(out, () => process.exit(0));
 `,

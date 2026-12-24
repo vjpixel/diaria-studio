@@ -78,7 +78,7 @@
 // si — só emite `permissionDecision: "deny"` quando há um motivo real de
 // bloquear.
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -547,17 +547,64 @@ export function appliesTo(payload) {
   return isTscGuardedPrCreate(payload?.tool_input?.command);
 }
 
+/** Teto de cada `git` de um motivo de deny por estouro (#16747), em ms. */
+export const DENY_GIT_TIMEOUT_MS = 3_000;
+
+/**
+ * `spawnSync` limitado ao prazo que o despachante deu (`deadline`, em ms de
+ * `Date.now()`): ele espera o motivo, e a soma tem de caber no teto do hook.
+ * Sem tempo, devolve erro sem abrir processo (`timeout: 0` seria sem teto).
+ */
+export function deadlineSpawn(deadline, spawnFn = spawnSync) {
+  return (cmd, args, opts) => {
+    const left = Math.floor(Math.min(DENY_GIT_TIMEOUT_MS, deadline - Date.now()));
+    if (left < 1) return { status: null, error: new Error("sem tempo para o git") };
+    return spawnFn(cmd, args, { encoding: "utf8", windowsHide: true, ...opts, timeout: left });
+  };
+}
+
+/** Forma `execFileSync` do `deadlineSpawn`, para `isForeignRepoGhCommand`. */
+export function deadlineExec(spawn) {
+  return (cmd, args, opts) => {
+    const r = spawn(cmd, args, { ...opts, windowsHide: true });
+    if (r.error || r.status !== 0) throw r.error ?? new Error(`${cmd} saiu com ${r.status}`);
+    return r.stdout;
+  };
+}
+
+/**
+ * Raiz do repo do comando, como o `handlePayload` resolve, mas só pelo 1º
+ * candidato: um `git` estourado não pode cair no checkout seguinte e aceitar o
+ * comprovante de outro.
+ */
+export function repoRootWithin(payload, hookDir, command, spawn) {
+  return resolveGitRoot(resolveRepoRootCandidates(payload?.cwd, hookDir, command).slice(0, 1), (args, cwd) => {
+    const r = spawn("git", args, { cwd, windowsHide: true });
+    return r.error || r.status !== 0 ? null : String(r.stdout ?? "");
+  });
+}
+
 /**
  * Motivo do deny quando o despachante mata este hook no teto dele (#16747), ou
- * `null` quando o hook não negaria: escape hatch ou PR de outro repo.
+ * `null` quando há escape hatch, PR de outro repo ou comprovante válido da
+ * conferência à mão. Os outros pulos do `handlePayload` (sem `tsconfig.json`,
+ * diff sem `.ts`/`.json`, checkout alheio) NÃO são repetidos: aqui negam.
+ * Comprovante que não deu para validar no prazo também nega.
  */
-export function timeoutDenyReason(payload, { env = process.env, execFn, exists = existsSync } = {}) {
+export function timeoutDenyReason(
+  payload,
+  { env = process.env, deadline = Date.now() + 9_000, spawnFn = spawnSync, readReceiptFn = defaultReadReceipt, exists = existsSync } = {},
+) {
   const command = payload?.tool_input?.command;
-  const cwd = cdTargetFromCommand(command, payload?.cwd) ?? payload?.cwd ?? process.cwd();
-  // Teto curto no git: o despachante espera este motivo.
-  const exec = execFn ?? ((cmd, args, opts) => execFileSync(cmd, args, { ...opts, timeout: 3_000 }));
-  if (bypassSource(command, env) !== null || defaultIsForeignRepoGhCommand(command, cwd, { execFn: exec })) return null;
+  const dir = cdTargetFromCommand(command, payload?.cwd) ?? payload?.cwd ?? process.cwd();
+  if (bypassSource(command, env) !== null) return null;
+  const spawn = deadlineSpawn(deadline, spawnFn);
+  if (defaultIsForeignRepoGhCommand(command, dir, { execFn: deadlineExec(spawn) })) return null;
   const hookDir = dirname(fileURLToPath(import.meta.url));
+  const root = repoRootWithin(payload, hookDir, command, spawn);
+  const input = root ? typecheckReceiptInput(root, spawn) : null;
+  if (input && readReceiptFn(input)) return null;
+  const cwd = root ?? dir;
   const hookScript = exists(join(cwd, TYPECHECK_SCRIPT)) ? null : join(hookDir, "..", "..", TYPECHECK_SCRIPT);
   return buildTscTimeoutMessage({ cwd, hookScript });
 }

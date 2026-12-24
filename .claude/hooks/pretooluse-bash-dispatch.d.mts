@@ -27,6 +27,7 @@ export interface GuardRun {
 
 export const GUARDS: readonly DispatchGuard[];
 export const STARTUP_MARGIN_MS: number;
+export const TIMEOUT_DENY_BUDGET_MS: number;
 export const FILTER_STEP_TIMEOUT_MS: number;
 export const FILTER_TOTAL_TIMEOUT_MS: number;
 export interface DispatchOptions {

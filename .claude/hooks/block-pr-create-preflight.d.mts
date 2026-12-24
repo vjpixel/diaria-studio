@@ -7,8 +7,14 @@ export function timeoutDenyReason(
   payload: unknown,
   deps?: {
     env?: Record<string, string | undefined>;
-    execFn?: (cmd: string, args: string[], opts: object) => unknown;
-    branchOf?: (cwd: string) => string | null;
+    /** Prazo (ms de `Date.now()`) para todos os `git` da validação. */
+    deadline?: number;
+    spawnFn?: (...args: any[]) => any;
+    branchOf?: (cwd: string, spawnFn?: (...args: any[]) => any) => string | null;
+    headOf?: (cwd: string, spawnFn?: (...args: any[]) => any) => string | null;
+    readReceiptFn?: (input: { root: string; head: string; base: string; body: string }) => { at: number; warn: string[] } | null;
+    readFile?: (path: string) => string;
+    exists?: (path: string) => boolean;
     platform?: string;
   },
 ): string | null;

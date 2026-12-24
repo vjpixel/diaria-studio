@@ -84,7 +84,8 @@ export const FILTER_TOTAL_TIMEOUT_MS = 5_000;
  * `onTimeout: "deny"` (#16747): CLI que passa do teto NEGA, quando o filtro
  * confirmou que o guard se aplica (nos dois que usam: `gh pr create`). O motivo
  * vem do `timeoutDenyReason(payload)` do guard, que devolve `null` quando não
- * há o que negar (escape hatch, PR de outro repo).
+ * há o que negar (escape hatch, PR de outro repo, comprovante da conferência
+ * à mão). Os `git` desses motivos dividem `TIMEOUT_DENY_BUDGET_MS`.
  * `failureAsContext`: a falha do guard vai também no `additionalContext`
  * (o `inject-session-id` que falha deixa o comando sem `--session-id`, e o
  * modelo precisa saber disso para não ler o erro seguinte como outra coisa).
@@ -124,13 +125,22 @@ export const GUARDS = Object.freeze([
 export const STARTUP_MARGIN_MS = 15_000;
 
 /**
+ * Tempo, em ms, para os `git` de TODOS os `timeoutDenyReason` de uma chamada
+ * (#16747). Eles são síncronos e rodam em série nesta thread, então somam ao
+ * pior caso, ao contrário dos CLIs.
+ */
+export const TIMEOUT_DENY_BUDGET_MS = 9_000;
+
+/**
  * Pior caso do grupo, em ms. Os guards correm todos em paralelo (nenhum
  * espera outro), então a cadeia em série de cada guard é o filtro (teto da
  * fase de filtros, #14302) e depois o CLI (o teto dele): o pior caso é a
- * fase de filtros mais o maior teto, mais a folga de partida.
+ * fase de filtros mais o maior teto, mais os motivos de deny por estouro e a
+ * folga de partida.
  */
 export function worstCaseMs(guards = GUARDS) {
-  return FILTER_TOTAL_TIMEOUT_MS + Math.max(0, ...guards.map((g) => g.timeoutMs)) + STARTUP_MARGIN_MS;
+  const denyMs = guards.some((g) => g.onTimeout === "deny") ? TIMEOUT_DENY_BUDGET_MS : 0;
+  return FILTER_TOTAL_TIMEOUT_MS + Math.max(0, ...guards.map((g) => g.timeoutMs)) + denyMs + STARTUP_MARGIN_MS;
 }
 
 const DECISION_RANK = { deny: 3, ask: 2, allow: 1 };
@@ -208,8 +218,8 @@ function isDeny(text) {
   return parseHookOutput(text)?.hookSpecificOutput?.permissionDecision === "deny";
 }
 
-function notice(file, what) {
-  const line = `pretooluse-bash-dispatch (#14045): ${file} ${what}; guard sem decisão nesta chamada.`;
+function notice(file, what, outcome = "guard sem decisão nesta chamada") {
+  const line = `pretooluse-bash-dispatch (#14045): ${file} ${what}; ${outcome}.`;
   try {
     process.stderr.write(`${line}\n`);
   } catch {
@@ -429,7 +439,7 @@ function startFilters(entries, raw, hooksDir, { stepMs, totalMs, script = FILTER
  * conferido aqui, e só um `true` nega. Confirmado, guard sem
  * `timeoutDenyReason`, ou que lança, nega com o motivo genérico.
  */
-async function timeoutDenyOutput(guard, raw, hooksDir, confirmed) {
+async function timeoutDenyOutput(guard, raw, hooksDir, confirmed, budget) {
   let reason;
   try {
     const mod = await import(pathToFileURL(join(hooksDir, guard.file)).href);
@@ -438,7 +448,12 @@ async function timeoutDenyOutput(guard, raw, hooksDir, confirmed) {
       if (mod.appliesTo(payload) !== true) return "";
       confirmed = true;
     }
-    reason = mod.timeoutDenyReason(payload);
+    const started = Date.now();
+    try {
+      reason = mod.timeoutDenyReason(payload, { deadline: started + budget.leftMs });
+    } finally {
+      budget.leftMs -= Date.now() - started;
+    }
   } catch (err) {
     if (!confirmed) return "";
     reason =
@@ -458,7 +473,7 @@ async function timeoutDenyOutput(guard, raw, hooksDir, confirmed) {
  * dele (#14302). Filtro que não decide a tempo é tratado como filtro que
  * lançou: com `onFilterError: "run"` o CLI roda por precaução (fail-closed).
  */
-function runSpawnIfApplies(guard, raw, payloadError, hooksDir, filterResult) {
+function runSpawnIfApplies(guard, raw, payloadError, hooksDir, filterResult, denyBudget) {
   let child;
   let stopped = false;
   let timer;
@@ -486,10 +501,12 @@ function runSpawnIfApplies(guard, raw, payloadError, hooksDir, filterResult) {
         stop();
         // O `close` do processo morto chega antes do motivo: não pode decidir.
         timedOut = true;
-        const note = notice(guard.file, `passou de ${guard.timeoutMs} ms`);
+        const what = `passou de ${guard.timeoutMs} ms`;
         if (guard.onTimeout === "deny") {
-          timeoutDenyOutput(guard, raw, hooksDir, confirmed).then((denied) => finish({ out: denied, notice: note }));
-        } else finish({ out: "", notice: note });
+          timeoutDenyOutput(guard, raw, hooksDir, confirmed, denyBudget).then((denied) =>
+            finish({ out: denied, notice: notice(guard.file, what, denied ? "gh pr create negado" : undefined) }),
+          );
+        } else finish({ out: "", notice: notice(guard.file, what) });
       }, guard.timeoutMs);
       try {
         child = spawn(process.execPath, [join(hooksDir, guard.file)], {
@@ -571,9 +588,10 @@ export function runGuards(
     filterEntries.length > 0
       ? startFilters(filterEntries, raw, hooksDir, { stepMs: filterStepMs, totalMs: filterTotalMs, script: filterScript })
       : null;
+  const denyBudget = { leftMs: TIMEOUT_DENY_BUDGET_MS };
   const runs = guards.map((g, i) =>
     g.mode === "spawn-if-applies"
-      ? runSpawnIfApplies(g, raw, payloadError, hooksDir, filters?.results.get(i))
+      ? runSpawnIfApplies(g, raw, payloadError, hooksDir, filters?.results.get(i), denyBudget)
       : runInWorker(g, raw, hooksDir),
   );
   return new Promise((resolve) => {
