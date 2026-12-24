@@ -118,6 +118,7 @@ import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { breakStaleLock, isDeletePendingExhausted, tryAcquireOwnedLock } from "./lib/registry-lock.mjs";
 import { appendHookRunLog } from "./lib/hook-run-log.mjs";
+import { isEndedSessionRecord } from "./lib/session-ended.mjs";
 import {
   MERGE_GRANT_CONSUMED_D1_TTL_MS,
   d1ClaimOnce,
@@ -412,6 +413,8 @@ export function findLiveMergeGrantFile(repoRoot, sessionId, now = Date.now(), in
       continue; // entrada corrompida/ilegível — ignora só ela, segue as demais
     }
     if (!record || !COORDINATOR_KINDS.has(record.kind)) continue;
+    // #16786: o guard ignora concessão de sessão encerrada; aqui também.
+    if (isEndedSessionRecord(dir, record, entries)) continue;
     const grant = record.merge_grant;
     if (!grant || grant.grantedTo !== sessionId) continue;
     if (repo !== undefined && !grantMatchesRepo(grant, repo)) continue; // #10618: só o repo do merge

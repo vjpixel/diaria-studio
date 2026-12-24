@@ -390,6 +390,8 @@ export function readLiveMergeGrantFor(repoRoot, sessionId, now = Date.now(), rep
     try {
       const record = JSON.parse(readFileSync(join(dir, name), "utf8"));
       if (!record || !COORDINATOR_KINDS.has(record.kind)) continue;
+      // #16786: concessão de coordenadora encerrada devolvida pelo sync não vale.
+      if (isEndedSessionRecord(dir, record, entries)) continue;
       const grantorHeartbeatMs = Date.parse(record.lastHeartbeat ?? record.startedAt ?? "");
       if (Number.isFinite(grantorHeartbeatMs) && now - grantorHeartbeatMs > SOFT_STALE_MS) continue;
       const grant = record.merge_grant;
@@ -839,10 +841,10 @@ function readOrphanConflictCopyGroups(dir, entries, acceptOriginal) {
  *     (`{kind}-{machineTag}-{sessionId}.json`, o nome que `sessionFilePath`
  *     grava). Uma cópia não introduz sessão, kind nem máquina que o próprio
  *     arquivo não nomeie; cópia que não bate é descartada;
- *   - `endedAt` em qualquer cópia do grupo encerra a sessão, salvo cópia sem
- *     `endedAt` com heartbeat POSTERIOR a ele (mesma regra de
- *     `endedAfterLastHeartbeat`, #13114: `endSession` carimba as cópias antes
- *     de apagar o real, então o encerramento limpo fica visível aqui);
+ *   - aqui é só o pré-filtro: `endedAt` em qualquer cópia do grupo descarta as
+ *     que não têm heartbeat posterior a ele. Heartbeat posterior NÃO prova
+ *     sessão viva (#16786): o veredito é de `isEndedSessionRecord`, que quem
+ *     chama aplica e que só aceita `startedAt` posterior ao fim;
  *   - entre as cópias vivas, vale o heartbeat mais recente.
  * Os filtros de kind, máquina e janela de heartbeat continuam com quem chama,
  * os mesmos do arquivo real.
@@ -1208,6 +1210,7 @@ export function readLiveInteractiveRegistrationFor(repoRoot, sessionId, now = Da
       if (!record || typeof record !== "object") continue;
       if (record.kind !== "interactive") continue;
       if (record.sessionId !== sessionId) continue;
+      if (isEndedSessionRecord(dir, record, entries)) continue; // #16786
       const heartbeatMs = Date.parse(record.lastHeartbeat ?? record.startedAt ?? "");
       if (!Number.isFinite(heartbeatMs)) continue;
       const ageMs = now - heartbeatMs;
@@ -1224,6 +1227,7 @@ export function readLiveInteractiveRegistrationFor(repoRoot, sessionId, now = Da
   for (const [original, records] of copies.groups) {
     const record = liveRecordFromConflictCopies(original, records);
     if (record === null || record.kind !== "interactive" || record.sessionId !== sessionId) continue;
+    if (isEndedSessionRecord(dir, record, entries)) continue; // #16786
     const heartbeatMs = Date.parse(record.lastHeartbeat ?? record.startedAt ?? "");
     if (!Number.isFinite(heartbeatMs)) continue;
     const ageMs = now - heartbeatMs;

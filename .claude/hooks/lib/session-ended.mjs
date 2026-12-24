@@ -6,7 +6,7 @@
 // separa "ressurreição" de "novo `register`" é o `startedAt`: um registro só
 // sobrevive a um fim se NASCEU depois dele.
 
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const END_EVENTS = new Set(["ended", "swept-without-end"]);
@@ -16,12 +16,50 @@ export function endedSessionKey(kind, machineTag, sessionId) {
   return `${kind}\u0000${machineTag}\u0000${sessionId}`;
 }
 
+// path -> { stamp, events }. Os hooks pedem o veredito uma vez por registro;
+// sem isto cada pedido relê logs que só crescem.
+const parsedLogs = new Map();
+
+/** `[chave, ms]` dos fins de UM log. Só relê quando inode, tamanho ou mtime mudam. */
+function readLogEnds(path, fs) {
+  let stamp = null;
+  try {
+    const s = fs.statSync(path);
+    stamp = `${s.ino}:${s.size}:${s.mtimeMs}`;
+  } catch {
+    // sem stat (inclusive `fs` injetado sem `statSync`): lê sem cache
+  }
+  const hit = parsedLogs.get(path);
+  if (stamp !== null && hit?.stamp === stamp) return hit.events;
+  let raw;
+  try {
+    raw = fs.readFileSync(path, "utf8");
+  } catch {
+    return []; // falha de leitura nunca entra no cache
+  }
+  const events = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.includes('ended"') && !line.includes("swept-without-end")) continue;
+    try {
+      const ev = JSON.parse(line);
+      if (!END_EVENTS.has(ev.event)) continue;
+      const ms = Date.parse(ev.ts);
+      if (!Number.isFinite(ms)) continue;
+      events.push([endedSessionKey(ev.kind, ev.machineTag, ev.sessionId), ms]);
+    } catch {
+      // linha parcial ou corrompida
+    }
+  }
+  if (stamp !== null) parsedLogs.set(path, { stamp, events });
+  return events;
+}
+
 /**
  * Último fim registrado por identidade no log de ciclo de vida (shards por
  * máquina, legado e cópias de conflito). Fail-soft: o que não der pra ler não
  * conta.
  */
-export function readEndedEvents(repoRoot, fs = { readdirSync, readFileSync }) {
+export function readEndedEvents(repoRoot, fs = { readdirSync, readFileSync, statSync }) {
   const out = new Map();
   const dir = join(repoRoot, "data");
   let names;
@@ -33,24 +71,8 @@ export function readEndedEvents(repoRoot, fs = { readdirSync, readFileSync }) {
   for (const name of names) {
     const original = String(name).replace(CONFLICT_SUFFIX_RE, "");
     if (!original.startsWith("session-lifecycle.") || !original.endsWith(".jsonl")) continue;
-    let raw;
-    try {
-      raw = fs.readFileSync(join(dir, name), "utf8");
-    } catch {
-      continue;
-    }
-    for (const line of raw.split(/\r?\n/)) {
-      if (!line.includes('ended"') && !line.includes("swept-without-end")) continue;
-      try {
-        const ev = JSON.parse(line);
-        if (!END_EVENTS.has(ev.event)) continue;
-        const ms = Date.parse(ev.ts);
-        if (!Number.isFinite(ms)) continue;
-        const key = endedSessionKey(ev.kind, ev.machineTag, ev.sessionId);
-        if (!(out.get(key) >= ms)) out.set(key, ms);
-      } catch {
-        // linha parcial ou corrompida
-      }
+    for (const [key, ms] of readLogEnds(join(dir, name), fs)) {
+      if (!(out.get(key) >= ms)) out.set(key, ms);
     }
   }
   return out;
@@ -75,7 +97,7 @@ export function latestEndMs(records, events) {
  * carimbo dele, o das cópias de conflito do mesmo arquivo e o log de ciclo de
  * vida. `names` é a listagem do diretório.
  */
-export function isEndedSessionRecord(sessionsDir, record, names, fs = { readdirSync, readFileSync }) {
+export function isEndedSessionRecord(sessionsDir, record, names, fs = { readdirSync, readFileSync, statSync }) {
   const stem = `${record.kind}-${record.machineTag}-${record.sessionId}`;
   const copies = names
     .filter((n) => n.startsWith(`${stem}.json.conflict`) || (n.startsWith(`${stem}-`) && n.includes("-safeBackup-")))
