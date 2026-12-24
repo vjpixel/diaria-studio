@@ -33,8 +33,6 @@ describe("#14121 — split de SCHEDULED_TASKS", () => {
   it("scheduled-tasks.ts re-exporta, por identidade, tudo o que a tabela exporta", () => {
     const tableKeys = Object.keys(table).sort();
     assert.deepEqual(tableKeys, [
-      "GOOGLE_ADS_CONFIRMATION_ACTION_ID",
-      "GOOGLE_ADS_CONFIRMATION_CUSTOMER_ID",
       "GSC_URL_INSPECTION_DAILY_QUOTA",
       "SCHEDULED_TASKS",
     ]);
@@ -95,8 +93,8 @@ describe("#14121 — split de SCHEDULED_TASKS", () => {
   it("os nomes das tasks batem com o registrado (task sumida ou nova quebra aqui)", () => {
     // Ao adicionar, renomear ou retirar uma task de propósito, atualize os 2
     // valores abaixo com o que a falha imprime (e a prosa do registro).
-    const EXPECTED_COUNT = 143; // +1 Diaria-Studio-Tunnel-Access-Check (#16367); +1 Diaria-Signup-Spike-Alarm (#16560); +1 Diaria-LinkedIn-Page-Token (#16245); -1 Diaria-OneDrive-Sync-Alarm (#12360); +1 Diaria-Clarice-Dashboard-Precompute-Noite (#15350); +2 Diaria-Aula-Inscritos{,-Noite} (#15447); +2 Diaria-Anuncios-Coleta{,-Noite} (#15349)
-    const EXPECTED_SHA256 = "f98dd697c2428796741dd8e027c244f64cc7ac8f49e972ff3a8606dd97f6e76e";
+    const EXPECTED_COUNT = 141; // +1 Diaria-Studio-Tunnel-Access-Check (#16367); -2 envios de confirmação (#16571); +1 Diaria-Signup-Spike-Alarm (#16560); +1 Diaria-LinkedIn-Page-Token (#16245); -1 Diaria-OneDrive-Sync-Alarm (#12360); +1 Diaria-Clarice-Dashboard-Precompute-Noite (#15350); +2 Diaria-Aula-Inscritos{,-Noite} (#15447); +2 Diaria-Anuncios-Coleta{,-Noite} (#15349)
+    const EXPECTED_SHA256 = "bb6c1e3d60b1b2bfc3ef112191425d93599ae85e63d23a858166e7da24ec07b1";
     const names = table.SCHEDULED_TASKS.map((t) => t.name).sort();
     const sha = createHash("sha256").update(names.join("\n")).digest("hex");
     assert.equal(new Set(names).size, names.length, "nome de task duplicado");

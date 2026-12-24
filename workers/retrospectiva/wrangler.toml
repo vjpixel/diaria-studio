@@ -66,6 +66,10 @@ id = "132c0969a2cf4dfda0a9e7fb511695a4"
 # (kind `guia`) sai da tag e nunca mais recebe o `?t=`; com o `?email=` ligado
 # ainda entra pelo form, desligado fica sem acesso mesmo pagando. Antes de
 # desligar, criar outra porta com token para quem saiu do aviso.
+# #16373: a porta para quem saiu do aviso é o pedido do link por e-mail
+# (`src/entrada.ts`), ligada pelos secrets `BREVO_API_KEY` e
+# `BREVO_SENDER_EMAIL` (`wrangler secret put`). Conferir um envio real antes
+# de desligar o `?email=`.
 [vars]
 APOIO_GATE_ACCEPT_EMAIL = "true"
 
