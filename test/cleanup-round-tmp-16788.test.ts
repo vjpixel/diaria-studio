@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   cleanupRoundTmp, reportSection, resolveRoundDir, upsertReportSection,
 } from "../scripts/cleanup-round-tmp.ts";
+// @ts-expect-error TS7016: hook em .mjs sem .d.ts.
 import { isIndirectRecursiveRemovalCommand } from "../.claude/hooks/block-unsafe-shared-checkout-ops.mjs";
 
 function sandbox(): { base: string; root: string; principal: string } {
