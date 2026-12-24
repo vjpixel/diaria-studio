@@ -639,6 +639,14 @@ async function resetBaselineCurrent() {
   }
 }
 
+/** Ajusta o `sandbox` ANTES de atribuir `src`/`srcdoc`: o atributo só vale
+ * na navegação seguinte do iframe. */
+function applyPreviewSandbox(slug) {
+  const sandbox = previewSandboxFor(slug);
+  if (sandbox === null) el.previewFrame.removeAttribute("sandbox");
+  else el.previewFrame.setAttribute("sandbox", sandbox);
+}
+
 // #3635: quando a aba ativa é `html-final`, a "Preview do e-mail" mostra o
 // próprio HTML final SALVO em disco (via srcdoc) em vez do HTML derivado do
 // Markdown (`preview.html`, que ignora edições de última milha por
@@ -653,14 +661,6 @@ async function resetBaselineCurrent() {
 // :root do Studio) — ver R17/comentário de .rv-preview-frame em revisao.css.
 // Alinhado ao MESMO vermelho de --status-danger (#c0392b) por consistência
 // visual, só que como literal.
-/** Ajusta o `sandbox` ANTES de atribuir `src`/`srcdoc`: o atributo só vale
- * na navegação seguinte do iframe. */
-function applyPreviewSandbox(slug) {
-  const sandbox = previewSandboxFor(slug);
-  if (sandbox === null) el.previewFrame.removeAttribute("sandbox");
-  else el.previewFrame.setAttribute("sandbox", sandbox);
-}
-
 function showPreviewError(err) {
   applyPreviewSandbox(null);
   el.previewFrame.removeAttribute("src");
