@@ -84,7 +84,7 @@ Achado ao vivo na 1ª execução: existia um post `Artigo especial de agosto`
 publicado manualmente horas antes, já no tier certo, com corpo fraco (só o
 título do artigo + o `og:description`). O guard de idempotência da skill NÃO
 viu, porque `published.json` só existe se a skill rodou. **Sempre abrir a aba
-`Posts no Mural` e conferir se já há post do artigo do mês ANTES de criar um
+`Posts no Mural` e conferir se já há post do mesmo conteúdo ANTES de criar um
 novo** — senão a skill duplica o post pros mesmos apoiadores. Se existir,
 o caminho é EDITAR aquele (preserva URL e timestamp), não criar outro.
 Mesma classe do "publicação manual exige refresh-dedup" do `CLAUDE.md`.
