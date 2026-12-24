@@ -362,16 +362,18 @@ documentado e testado em `.claude/skills/diaria-overnight/SKILL.md` e em
   **Colchetes `[--issue {ref}]`/`[--repo {repo}]`/`[-R {repo}]` (#10618, fatia 4):** usar SÓ quando o PR é de issue de OUTRO repo (`{ref}` = `owner/repo#N` da issue, `{repo}` = `owner/repo` dela — hoje `vjpixel/diaria-design`); PR do studio omite os colchetes (a chamada de sempre). Sem eles, os gates leem e o merge age no PR #N do studio.
   `exit 1` = label `retido-para-editor` (ou marcador
   `<!-- retido-para-editor -->` no corpo), aplicada por qualquer trilha: não
-  mergear, comentar e seguir pra próxima unidade. `exit 3` = erro,
+  mergear, comentar e seguir pra próxima unidade. `exit 1` também = PR de fork
+  ou de autor sem vínculo (#16734): o merge fica com o editor. `exit 3` = erro,
   fail-closed (não mergear). O `run-merge-train.ts` já lê o sinal sozinho
   (exclui a PR do lote com motivo explícito, o resto segue) e o
   `continuo-pr-review.sh` lê via `check-continuo-merge-gate.ts` — este item
   cobre o merge direto pela sessão, que não passa por nenhum dos dois.
 - **Escrita pendente em `data/` depois do merge (#11780, item 35 de
   `context/overnight-dispatch-rules.md`; lembrete #11835).** Depois do
-  `git pull` pós-merge, ler o corpo da PR mergeada e aplicar cada linha da
-  seção `Escrita pendente em data/` no checkout principal (Edit cirúrgico,
-  #495). No trem de merge (#6300), ler o corpo de CADA PR ORIGINAL do lote
+  `git pull` pós-merge, ler o corpo da PR mergeada e aplicar cada linha aceita
+  da seção `Escrita pendente em data/` no checkout principal (Edit cirúrgico,
+  #495). Linha que o parser recusa não se aplica (#16739): conferir com
+  `npx tsx scripts/register-pending-data-writes.ts --pr {N} --dry-run`. No trem de merge (#6300), ler o corpo de CADA PR ORIGINAL do lote
   (os números passados em `--prs`), nunca o do PR-trem: `buildTrainPrBody`
   não copia os corpos e as originais terminam fechadas. Esta skill não grava
   `report.md`: o registro vai na entrada da unidade no `plan.json`

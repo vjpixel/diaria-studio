@@ -95,6 +95,8 @@ describe("caminho declarado fora de data/ é recusado (#16739)", () => {
       ["`data/hubs/x.json`: k de 1 para 2", "data/hubs/x.json"],
       ["chave `k` em `data/snippets/box.md`", "data/snippets/box.md"],
       ["`data/x.json`: `rota` de `/a` para `/b`", "data/x.json"],
+      ["`data/anuncios/produtos.json`: acrescentar `\"equipe_ids\": [...]` em `kit`; depois atualizar em `/painel/anuncios`", "data/anuncios/produtos.json"],
+      ["`data/x.json`: `url` para `https://example.com/a.html`, chave `a.proseReviewedDate`", "data/x.json"],
     ]) {
       assert.deepEqual([parse(line).path, parse(line).refusal], [path, null], line);
     }
@@ -115,6 +117,15 @@ describe("caminho declarado fora de data/ é recusado (#16739)", () => {
       "`data/./sessions/x.json`: k",
       "`data/auditoria-seguranca/x.md`: k",
       "`config.json`: k",
+      "`data/a.json`: k; copiar para `/etc/x`",
+      "`data/a.json` e `~/x`",
+      "`data/a.json` e `.env`",
+      "`data/a.json` e `platform.config.json`",
+      "`data/a.json` e `scripts/x`",
+      // formas reais de #15232 e #15458
+      "`npx tsx scripts/sync-intentional-error.ts --jsonl data/intentional-errors.jsonl` (sem `close-poll`)",
+      "`data/anuncios/produtos.json`: ids de `fluxo-criativo/scripts/delegue-ao-claude/relatorio_quiz.py`",
+      "Depois do merge, um \"Atualizar agora\" no `/painel/anuncios`",
     ]) {
       const w = parse(line);
       assert.equal(w.path, null, line);
@@ -127,6 +138,12 @@ describe("caminho declarado fora de data/ é recusado (#16739)", () => {
     const writes = extractPendingDataWrites(CANONICAL_BODY).writes;
     const again = extractPendingDataWrites(buildAggregatedPendingDataWritesSection([{ pr: 100, writes }]));
     assert.deepEqual(again.writes.map((w) => w.path), writes.map((w) => w.path));
+  });
+
+  it("o motivo da recusa se mantém quando o bloco agregado é reparseado", () => {
+    const writes = [parse("atualizar o estado do hub")];
+    const again = extractPendingDataWrites(buildAggregatedPendingDataWritesSection([{ pr: 100, writes }]));
+    assert.deepEqual(again.writes, writes);
   });
 });
 

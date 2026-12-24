@@ -38,16 +38,29 @@ const SENSITIVE_SEGMENT_RE = /^\.|credential|^sessions$|^auditoria-seguranca$/i;
 /** Cabeçalho por PR do bloco agregado (`buildAggregatedPendingDataWritesSection`). */
 const AGGREGATE_HEADER_RE = /^PR #\d+:$/;
 
+/** Code span que é comando, não caminho: o parser não aprova comando vindo de corpo de PR. */
+const COMMAND_RE = /^(?:\w+=\S*\s+)*(?:npx|npm|node|tsx|bash|sh|zsh|python3?|git|gh|curl|wget|rm|mv|cp|tee|sed|rsync|ln|chmod|dd)\s/;
+/** Começo de destino fora de `data/`. Rota de site (`/painel/x`) fica de fora de propósito. */
+const OUTSIDE_PREFIX_RE =
+  /^(?:~|\.[\\/]|[A-Za-z]:[\\/]|\\|\/(?:bin|boot|dev|etc|home|lib|media|mnt|opt|proc|root|run|sbin|srv|tmp|usr|var|Users)(?:\/|$)|\.(?:claude|config|env|git|github|ssh|bashrc|profile)(?:[\\/.]|$)|(?:context|docs|hermes|scripts|seed|test|workers)\/)/;
+/** Span de um só token com extensão de arquivo (URL com esquema não conta). */
+const OUTSIDE_FILE_RE = /^(?!\w+:\/\/)\S+\.(?:json|jsonl|md|ts|js|mjs|cjs|ya?ml|env|toml|txt|csv|sh|py|html)$/i;
+/** O aviso de `formatPendingDataWrite`, relido no corpo do PR-trem. */
+const REFUSED_PREFIX_RE = /^RECUSADA, não aplicar \(([^)]+)\): (.*)$/;
+
 /** Caminho declarado na linha, ou o motivo da recusa (#16739). Só texto: não segue symlink. */
 function checkDeclaredPath(text: string): { path: string | null; refusal: string | null } {
   const refuse = (refusal: string) => ({ path: null, refusal });
   const spans = [...text.matchAll(CODE_SPAN_RE)].map((m) => m[2].trim());
+  if (spans.some((s) => COMMAND_RE.test(s))) return refuse("comando em crase, não caminho");
   if (spans.some((s) => s.split(/[\\/]/).includes(".."))) return refuse("caminho com `..`");
-  if (/^([\\/~]|[A-Za-z]:)/.test(spans[0] ?? "")) return refuse("caminho absoluto");
   let path: string | null = null;
   for (const span of spans) {
     const normalized = posix.normalize(span);
-    if (!normalized.startsWith("data/")) continue;
+    if (!normalized.startsWith("data/")) {
+      if (OUTSIDE_PREFIX_RE.test(span) || OUTSIDE_FILE_RE.test(span)) return refuse("caminho fora de `data/`");
+      continue;
+    }
     if (span.includes("\\")) return refuse("caminho com barra invertida");
     const segments = normalized.split("/").slice(1).filter(Boolean);
     if (segments.length === 0) return refuse("a pasta `data/` inteira");
@@ -125,7 +138,8 @@ export function extractPendingDataWrites(body: string): PendingDataWritesSection
     if (!item) continue;
     const text = item[1];
     if (AGGREGATE_HEADER_RE.test(text)) continue;
-    writes.push({ line: text, ...checkDeclaredPath(text) });
+    const refused = REFUSED_PREFIX_RE.exec(text);
+    writes.push(refused ? { line: refused[2], path: null, refusal: refused[1] } : { line: text, ...checkDeclaredPath(text) });
   }
 
   return { present, writes };
@@ -151,7 +165,7 @@ export function buildAggregatedPendingDataWritesSection(perPr: readonly PrPendin
   const blocks = withWrites.map((p) => [`- PR #${p.pr}:`, ...p.writes.map((w) => `  - ${formatPendingDataWrite(w)}`)].join("\n"));
   return (
     `${PENDING_DATA_WRITES_HEADING}\n\n` +
-    "Agregado das PRs do lote (#12026). Aplicar cada linha no checkout principal depois do merge deste PR-trem.\n\n" +
+    "Agregado das PRs do lote (#12026). Aplicar no checkout principal, depois do merge deste PR-trem, cada linha que não esteja marcada como RECUSADA.\n\n" +
     `${blocks.join("\n")}`
   );
 }

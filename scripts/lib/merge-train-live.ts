@@ -322,15 +322,15 @@ export function applyTrainGateLabels(
  */
 export function checkPrRetido(runner: TrainRunner, prNumber: number): PrRetidoResult {
   const res = runner.exec("gh", ["pr", "view", String(prNumber), "--json", "labels,body,isCrossRepository,author"]);
-  if (!res.ok) return { retido: null, reason: `gh pr view (labels,body) falhou — fail-closed: ${res.stderr}` };
+  if (!res.ok) return { retido: null, reason: `gh pr view (condição 3) falhou — fail-closed: ${res.stderr}` };
   let payload: unknown;
   try {
     payload = JSON.parse(res.stdout);
   } catch (e) {
-    return { retido: null, reason: `JSON malformado de gh pr view (labels,body) — fail-closed: ${e instanceof Error ? e.message : String(e)}` };
+    return { retido: null, reason: `JSON malformado de gh pr view (condição 3) — fail-closed: ${e instanceof Error ? e.message : String(e)}` };
   }
   if (typeof payload !== "object" || payload === null) {
-    return { retido: null, reason: "gh pr view (labels,body) devolveu JSON não-objeto — fail-closed" };
+    return { retido: null, reason: "gh pr view (condição 3) devolveu JSON não-objeto — fail-closed" };
   }
   const p = payload as { labels?: unknown; body?: unknown; isCrossRepository?: unknown; author?: unknown };
   return evaluatePrMergeBlock({ labels: p.labels, body: p.body, isCrossRepository: p.isCrossRepository, author: p.author });
