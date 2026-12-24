@@ -43,7 +43,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as dotenvParse } from "dotenv";
-import sharp from "sharp";
+import sharp, { type OverlayOptions } from "sharp";
 import { findUnknownFlags, isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { expireThirdPartyYouTubeDataSoft } from "./expire-youtube-third-party-data.ts";
 import { runCli } from "./lib/cli-exit.ts";
@@ -225,7 +225,7 @@ async function buildSheet(ch: ChannelOk, thumbsDir: string, out: string): Promis
   const r = ch.ranking;
   const rows = [r.outliers.slice(0, SHEET_OUTLIERS), r.typical];
   const W = 640, H = 360, LABEL = 40, COLS = Math.max(SHEET_OUTLIERS, r.typical.length, 1);
-  const composites: sharp.OverlayOptions[] = [];
+  const composites: OverlayOptions[] = [];
   const missing: { id: string; reason: string }[] = [];
   for (let row = 0; row < rows.length; row++) {
     for (let col = 0; col < rows[row].length; col++) {
