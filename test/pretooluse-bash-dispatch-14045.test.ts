@@ -27,6 +27,7 @@ import {
   FILTER_TOTAL_TIMEOUT_MS,
   GUARDS,
   STARTUP_MARGIN_MS,
+  TIMEOUT_DENY_BUDGET_MS,
   killProcessTree,
   worstCaseMs,
   combineHookOutputs,
@@ -497,7 +498,8 @@ describe("despachante (#14045): registro e contrato dos 16 guards reais", () => 
     // e a soma dela é o maior teto individual. Mais a folga de partida.
     // Cada elo é a fase de filtros (#14302) seguida do CLI do guard.
     const longestSerialChainMs = FILTER_TOTAL_TIMEOUT_MS + Math.max(...GUARDS.map((g) => g.timeoutMs));
-    assert.equal(worstCaseMs(), longestSerialChainMs + STARTUP_MARGIN_MS);
+    // Mais os `git` dos motivos de deny por estouro, em série no despachante (#16747).
+    assert.equal(worstCaseMs(), longestSerialChainMs + TIMEOUT_DENY_BUDGET_MS + STARTUP_MARGIN_MS);
     assert.ok(groupMs >= worstCaseMs(), `teto do grupo ${groupMs} ms < pior caso ${worstCaseMs()} ms`);
     // Referência: em série (o modelo antigo de dentro do despachante) seria a soma.
     const sumMs = GUARDS.reduce((s, g) => s + g.timeoutMs, 0);

@@ -80,10 +80,11 @@
 
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+  cdTargetFromCommand,
   isGhPrCreateCommand,
   resolveRepoRootCandidates,
   resolveGitRoot,
@@ -389,21 +390,22 @@ function skipOutput(reason, cwd, { logFn, logRoot, warnFn }) {
  *   - `infra: false, ok: false` — typecheck rodou e encontrou erro(s); `output`
  *     carrega o stdout+stderr combinado do `tsc`.
  */
-export function runTypecheck(cwd, spawnFn = spawnSync, uptimeMs = () => process.uptime() * 1000) {
+export function runTypecheck(cwd, spawnFn = spawnSync, uptimeMs = () => process.uptime() * 1000, tscBin = findTscBin(cwd)) {
   // `--no-install` (#15051): depois de uma sonda que estourou o tempo, o `tsc`
   // pode não existir, e sem a flag o `npx` (sem TTY assume `--yes`) baixaria o
   // pacote `tsc` do registry, que não é o TypeScript. Com a sonda ok a flag não
   // muda nada: o `tsc` já resolve sem instalar.
-  const result = spawnFn("npx", ["--no-install", "tsc", "--noEmit"], {
+  // #16747: com o `tsc` achado, sem shell. O estouro (ou a morte deste hook)
+  // alcança o próprio `tsc`; via `npx` no Windows morria só o `cmd.exe`.
+  const [cmd, args] = tscBin ? [process.execPath, [tscBin, "--noEmit"]] : ["npx", ["--no-install", "tsc", "--noEmit"]];
+  const result = spawnFn(cmd, args, {
     cwd,
     encoding: "utf8",
     timeout: typecheckTimeoutMs(uptimeMs()),
     maxBuffer: 16 * 1024 * 1024,
-    // shell:true — mesma razão de runTscTest em scripts/typecheck-ratchet.ts:
-    // `npx` é um wrapper .cmd no Windows, spawnSync sem shell não resolve
-    // (#6777). Sem input de usuário nos args (literais), sem risco de
-    // injeção.
-    shell: true,
+    // Shell só na reserva via `npx`: é um wrapper .cmd no Windows, spawnSync
+    // sem shell não resolve (#6777). Args literais, sem risco de injeção.
+    shell: !tscBin,
     windowsHide: true,
   });
   if (isSpawnTimeout(result)) {
@@ -414,6 +416,15 @@ export function runTypecheck(cwd, spawnFn = spawnSync, uptimeMs = () => process.
   }
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   return { infra: false, ok: result.status === 0, output };
+}
+
+/** `typescript/bin/tsc` do `node_modules` de `cwd` ou de um ancestral (como o `npx` resolve), ou `null`. */
+export function findTscBin(cwd, exists = existsSync) {
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    const bin = join(dir, "node_modules", "typescript", "bin", "tsc");
+    if (exists(bin)) return bin;
+    if (dirname(dir) === dir) return null;
+  }
 }
 
 /** Teto do `tsc` no hook (no Zen leva 100 s ou mais: ali vale a conferência à mão). */
@@ -534,6 +545,68 @@ function denyOutput(reason) {
 export function appliesTo(payload) {
   if (payload?.tool_name && payload.tool_name !== "Bash") return false;
   return isTscGuardedPrCreate(payload?.tool_input?.command);
+}
+
+/** Teto de cada `git` de um motivo de deny por estouro (#16747), em ms. */
+export const DENY_GIT_TIMEOUT_MS = 3_000;
+
+/**
+ * `spawnSync` limitado ao prazo que o despachante deu (`deadline`, em ms de
+ * `Date.now()`): ele espera o motivo, e a soma tem de caber no teto do hook.
+ * Sem tempo, devolve erro sem abrir processo (`timeout: 0` seria sem teto).
+ */
+export function deadlineSpawn(deadline, spawnFn = spawnSync) {
+  return (cmd, args, opts) => {
+    const left = Math.floor(Math.min(DENY_GIT_TIMEOUT_MS, deadline - Date.now()));
+    if (left < 1) return { status: null, error: new Error("sem tempo para o git") };
+    return spawnFn(cmd, args, { encoding: "utf8", windowsHide: true, ...opts, timeout: left });
+  };
+}
+
+/** Forma `execFileSync` do `deadlineSpawn`, para `isForeignRepoGhCommand`. */
+export function deadlineExec(spawn) {
+  return (cmd, args, opts) => {
+    const r = spawn(cmd, args, { ...opts, windowsHide: true });
+    if (r.error || r.status !== 0) throw r.error ?? new Error(`${cmd} saiu com ${r.status}`);
+    return r.stdout;
+  };
+}
+
+/**
+ * Raiz do repo do comando, como o `handlePayload` resolve, mas só pelo 1º
+ * candidato: um `git` estourado não pode cair no checkout seguinte e aceitar o
+ * comprovante de outro.
+ */
+export function repoRootWithin(payload, hookDir, command, spawn) {
+  return resolveGitRoot(resolveRepoRootCandidates(payload?.cwd, hookDir, command).slice(0, 1), (args, cwd) => {
+    const r = spawn("git", args, { cwd, windowsHide: true });
+    return r.error || r.status !== 0 ? null : String(r.stdout ?? "");
+  });
+}
+
+/**
+ * Motivo do deny quando o despachante mata este hook no teto dele (#16747), ou
+ * `null` quando há escape hatch, PR de outro repo ou comprovante válido da
+ * conferência à mão. Os outros pulos do `handlePayload` (sem `tsconfig.json`,
+ * diff sem `.ts`/`.json`, checkout alheio) NÃO são repetidos: aqui negam.
+ * Comprovante que não deu para validar no prazo também nega.
+ */
+export function timeoutDenyReason(
+  payload,
+  { env = process.env, deadline = Date.now() + 9_000, spawnFn = spawnSync, readReceiptFn = defaultReadReceipt, exists = existsSync } = {},
+) {
+  const command = payload?.tool_input?.command;
+  const dir = cdTargetFromCommand(command, payload?.cwd) ?? payload?.cwd ?? process.cwd();
+  if (bypassSource(command, env) !== null) return null;
+  const spawn = deadlineSpawn(deadline, spawnFn);
+  if (defaultIsForeignRepoGhCommand(command, dir, { execFn: deadlineExec(spawn) })) return null;
+  const hookDir = dirname(fileURLToPath(import.meta.url));
+  const root = repoRootWithin(payload, hookDir, command, spawn);
+  const input = root ? typecheckReceiptInput(root, spawn) : null;
+  if (input && readReceiptFn(input)) return null;
+  const cwd = root ?? dir;
+  const hookScript = exists(join(cwd, TYPECHECK_SCRIPT)) ? null : join(hookDir, "..", "..", TYPECHECK_SCRIPT);
+  return buildTscTimeoutMessage({ cwd, hookScript });
 }
 
 /**

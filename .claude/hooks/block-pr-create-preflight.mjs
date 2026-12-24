@@ -55,7 +55,7 @@ import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { cdTargetFromCommand, normalizeMsysPath, resolveRepoRootCandidates, resolveGitRoot } from "./block-pr-create-pii-runtime-artifacts.mjs";
-import { isTscGuardedPrCreate, liveCommandText } from "./block-pr-create-tsc-failure.mjs";
+import { deadlineExec, deadlineSpawn, isTscGuardedPrCreate, liveCommandText, repoRootWithin } from "./block-pr-create-tsc-failure.mjs";
 import { isForeignRepoGhCommand as defaultIsForeignRepoGhCommand } from "./lib/gh-target-repo.mjs";
 import { isStudioCheckout as defaultIsStudioCheckout, studioLogRoot } from "./lib/studio-checkout.mjs";
 import { resolveCommandWords, tokenizeShell } from "../../scripts/lib/protected-path-bash-write.mjs";
@@ -426,8 +426,8 @@ export function commandDir(command, payloadCwd, fallback, platform = process.pla
 }
 
 /** Branch atual do checkout (`null` se não der para ler). */
-function currentBranch(cwd) {
-  const r = spawnSync("git", ["branch", "--show-current"], { cwd, encoding: "utf8", windowsHide: true, timeout: 5_000 });
+function currentBranch(cwd, spawnFn = spawnSync) {
+  const r = spawnFn("git", ["branch", "--show-current"], { cwd, encoding: "utf8", windowsHide: true, timeout: 5_000 });
   return r.status === 0 ? String(r.stdout ?? "").trim() || null : null;
 }
 
@@ -446,8 +446,8 @@ export function preflightBaseRef(base) {
 }
 
 /** SHA do HEAD do checkout (`null` se não der para ler). */
-function currentHead(cwd) {
-  const r = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", windowsHide: true, timeout: 5_000 });
+function currentHead(cwd, spawnFn = spawnSync) {
+  const r = spawnFn("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", windowsHide: true, timeout: 5_000 });
   return r.status === 0 ? String(r.stdout ?? "").trim() || null : null;
 }
 
@@ -550,6 +550,47 @@ export function appliesTo(payload) {
 }
 
 const warnOutput = (text) => ({ systemMessage: text, hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: text } });
+
+/**
+ * Motivo do deny quando o despachante mata este hook no teto dele (#16747), ou
+ * `null` quando há escape hatch, PR de outro repo, `--head` de outra branch ou
+ * comprovante válido da conferência à mão. Os outros avisos sem recusa do
+ * `handlePayload` (branch sem o script, checkout alheio) NÃO são repetidos:
+ * aqui negam. O que não deu para validar no prazo também nega.
+ */
+export function timeoutDenyReason(
+  payload,
+  {
+    env = process.env,
+    deadline = Date.now() + 9_000,
+    spawnFn = spawnSync,
+    branchOf = currentBranch,
+    headOf = currentHead,
+    readReceiptFn = defaultReadReceipt,
+    readFile,
+    exists = existsSync,
+    platform = process.platform,
+  } = {},
+) {
+  const command = payload?.tool_input?.command;
+  const cdTarget = cdTargetFromCommand(command, payload?.cwd, platform);
+  const dir = cdTarget ?? commandDir(command, payload?.cwd, process.cwd(), platform);
+  if (bypassSource(command, env)) return null;
+  const spawn = deadlineSpawn(deadline, spawnFn);
+  if (defaultIsForeignRepoGhCommand(command, dir, { execFn: deadlineExec(spawn) })) return null;
+  const extracted = extractPrCreateBody(command);
+  if (extracted.head) {
+    const branch = branchOf(dir, spawn);
+    if (branch !== null && headIsOtherBranch(extracted.head, branch)) return null;
+  }
+  const root = repoRootWithin(payload, dirname(fileURLToPath(import.meta.url)), command, spawn);
+  const base = preflightBaseRef(extracted.base ?? null);
+  const body = cdTarget !== null && !exists(cdTarget) ? null : resolveBody(extracted, dir, readFile, platform).body;
+  const head = root && body !== null ? headOf(root, spawn) : null;
+  if (head && readReceiptFn({ root, head, base, body })) return null;
+  const bodyPath = extracted.kind === "file" ? resolvePath(dir, normalizeMsysPath(extracted.path, platform)) : null;
+  return buildTimeoutMessage({ cwd: root ?? dir, base, bodyPath, sessionId: payloadSessionId(payload) });
+}
 
 /**
  * Decide sobre um payload PreToolUse: objeto de saída (deny ou aviso) ou

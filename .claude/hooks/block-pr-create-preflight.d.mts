@@ -3,6 +3,22 @@ export const PREFLIGHT_SCRIPT: string;
 export const TSX_LOADER: string;
 export const PREFLIGHT_SESSION_ID_ENV: string;
 
+export function timeoutDenyReason(
+  payload: unknown,
+  deps?: {
+    env?: Record<string, string | undefined>;
+    /** Prazo (ms de `Date.now()`) para todos os `git` da validação. */
+    deadline?: number;
+    spawnFn?: (...args: any[]) => any;
+    branchOf?: (cwd: string, spawnFn?: (...args: any[]) => any) => string | null;
+    headOf?: (cwd: string, spawnFn?: (...args: any[]) => any) => string | null;
+    readReceiptFn?: (input: { root: string; head: string; base: string; body: string }) => { at: number; warn: string[] } | null;
+    readFile?: (path: string) => string;
+    exists?: (path: string) => boolean;
+    platform?: string;
+  },
+): string | null;
+
 export function payloadSessionId(payload: unknown): string | null;
 export function preflightEnv(
   baseEnv: Record<string, string | undefined>,
