@@ -1856,7 +1856,7 @@ import {
   logRequestWithoutIdentity,
 } from "../../../scripts/lib/shared/identity-request.ts";
 import { identityCookie, redirectToCleanUrl, urlWithCookieIdentity } from "../../../scripts/lib/shared/identity-cookie.ts";
-import { SETNAME_SIG_TTL_SEC, verifySetNameSig } from "./setname-sig";
+import { SETNAME_SIG_TTL_SEC } from "./setname-sig";
 
 /** #16371: identidade do link "Ver leaderboard", fora da URL. */
 export const LEADERBOARD_ID_COOKIE = "__Host-diaria_lb_id";
