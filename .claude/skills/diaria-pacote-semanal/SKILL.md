@@ -325,7 +325,7 @@ resumos de cada modo, `data/weekly/{S}-{modo}/_internal/06-summaries.json`
      com `--source-text` e fechar com o guard do #12794
      (`weekly-feed-post-review.ts --cycle {cycle} --mark --humanizador --clarice-filtered ...`);
      Clarice indisponível e o editor decidiu seguir sem ela: `--mark
-     --humanizador --clarice-skipped --reason "<motivo>"` no lugar do
+     --humanizador --clarice-skipped --reason '<motivo>'` no lugar do
      `--clarice-filtered` (#15387), e o `AVISO:` que o `--check` imprimir vai
      ao editor junto com o texto;
    - frase do vídeo (quando houver): Clarice sobre
@@ -438,7 +438,7 @@ como exceção pendente com `/diaria-claude-semanal {D}` (igual ao
 **Ajuste volta só para o produto afetado**, e o Artifact é republicado no
 mesmo endereço:
 - trocar item do clicked ou do LinkedIn:
-  `npx tsx scripts/weekly-shared-selection.ts --saturday {S} --swap {url que sai} --with {url que entra}`.
+  `npx tsx scripts/weekly-shared-selection.ts --saturday {S} --swap-file data/arg-swap.txt --with-file data/arg-with.txt` (gravar cada URL com Write, #16732).
   A troca vale nos dois produtos quando o item novo é elegível nos dois
   (destaque) e só no clicked quando ele é RADAR; o script avisa onde não
   aplicou e marca os produtos com troca do gate (`manual: true`). Troca que

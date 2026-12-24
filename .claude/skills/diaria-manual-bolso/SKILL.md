@@ -182,9 +182,9 @@ apoio"). Escrever `--tema`, `--leva` (uma frase sobre o que a pessoa leva) e
 (Clarice fora do ar: halt banner, #738) e só então gerar a prévia:
 
 ```bash
-npx tsx scripts/update-recompensa-box.ts --aamm {AAMM} --tema "{tema}" \
-  --leva "{o que a pessoa leva com o guia}" \
-  --hora-data {AAAA-MM-DD} --hora {19h} --hora-leva "{o que a pessoa leva da oficina}" \
+npx tsx scripts/update-recompensa-box.ts --aamm {AAMM} --tema '{tema}' \
+  --leva '{o que a pessoa leva com o guia}' \
+  --hora-data {AAAA-MM-DD} --hora {19h} --hora-leva '{o que a pessoa leva da oficina}' \
   --dry-run
 ```
 
@@ -277,9 +277,9 @@ npx tsx scripts/sync-apoio-manual-de-bolso-tag-kit.ts --publico guia --push
 npx tsx scripts/apoio-gate-tokens.ts                                              # dry-run (#14576)
 npx tsx scripts/apoio-gate-tokens.ts --push                                       # token do link mágico: KV + custom field apoio_token
 npx tsx scripts/publish-manual-de-bolso-kit.ts --aamm {AAMM} --publico guia \
-  --assunto "{assunto aprovado}" --corpo data/manual-de-bolso/{AAMM}-{slug}/divulgacao/email-guia.html          # dry-run
+  --assunto '{assunto aprovado}' --corpo data/manual-de-bolso/{AAMM}-{slug}/divulgacao/email-guia.html          # dry-run
 npx tsx scripts/publish-manual-de-bolso-kit.ts --aamm {AAMM} --publico guia \
-  --assunto "{assunto aprovado}" --corpo data/manual-de-bolso/{AAMM}-{slug}/divulgacao/email-guia.html --push
+  --assunto '{assunto aprovado}' --corpo data/manual-de-bolso/{AAMM}-{slug}/divulgacao/email-guia.html --push
 ```
 
 Link mágico (#14576): o publisher reescreve todo link do corpo para

@@ -24,13 +24,13 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { highlightSourceUrls } from "./run-fact-checker.ts";
 import { addEditorExtraSource } from "./lib/fact-check-extra-sources.ts";
 
 async function main(): Promise<number | void> {
-  const { values: args } = parseArgs(process.argv.slice(2));
+  const { values: args } = parseArgs(expandFileArgs(process.argv.slice(2), ["url"]));
   const destaque = Number(args.destaque);
   if (!args["edition-dir"] || !args.url || !Number.isInteger(destaque) || destaque < 1 || destaque > 3) {
     console.error("Uso: add-destaque-source.ts --edition-dir data/editions/AAMM/AAMMDD/ --destaque 1|2|3 --url <URL>");

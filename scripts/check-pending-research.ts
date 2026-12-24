@@ -40,7 +40,7 @@
 
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
 import {
   writePendingResearch,
   resolvePendingResearch,
@@ -60,7 +60,7 @@ function usage(): never {
 }
 
 function main(): void {
-  const { values, flags } = parseArgs(process.argv.slice(2));
+  const { values, flags } = parseArgs(expandFileArgs(process.argv.slice(2), ["request", "reason"]));
   const editionDirArg = values["edition-dir"];
   if (!editionDirArg) usage();
   const editionDir = resolve(ROOT, editionDirArg);

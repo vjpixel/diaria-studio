@@ -246,7 +246,7 @@ import { spawnGhSync, type GhSpawnResult } from "./lib/shared/gh-run.ts";
 import { dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_ISSUE_REPO, isDefaultIssueRepo, loadIssueRepos, normalizeRepoSlug, parseIssueRef } from "./lib/issue-repos.ts";
-import { applyCliAction, type CliSpec, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, type CliSpec, expandFileArgs, isMainModule } from "./lib/cli-args.ts";
 import {
   applyRouteLabelPlan,
   autoMotivoForTrack,
@@ -1387,7 +1387,7 @@ export const CLI_SPEC: CliSpec = {
 };
 
 async function main() {
-  const argv = process.argv.slice(2);
+  const argv = expandFileArgs(process.argv.slice(2), ["reason", "override-unblock", "override-reroute"]);
   const cliExit = applyCliAction(argv, CLI_SPEC);
   if (cliExit !== null) {
     process.exitCode = cliExit;

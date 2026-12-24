@@ -54,7 +54,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as dotenvParse } from "dotenv";
-import { findUnknownFlags, isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { expandFileArgs, findUnknownFlags, isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { dataDirFromEditionDir, expireThirdPartyYouTubeDataSoft } from "./expire-youtube-third-party-data.ts";
@@ -201,7 +201,7 @@ function positiveInt(raw: string | undefined, fallback: number): number | null {
 }
 
 async function main(): Promise<number> {
-  const argv = process.argv.slice(2);
+  const argv = expandFileArgs(process.argv.slice(2), ["title", "queries"]);
   const unknown = findUnknownFlags(argv, KNOWN_FLAGS);
   const args = parseArgs(argv);
   const usage =

@@ -77,7 +77,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule } from "./lib/cli-args.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts"; // #3491: layout flat+nested
 import { writeFilesVerified, type VerifiedWrite } from "./lib/write-files-verified.ts"; // #9173
 import { appendStage4DroppedItems, stage4DroppedItemsPath } from "./lib/stage4-dropped-items.ts"; // #10100
@@ -408,7 +408,7 @@ function jsonContent(data: unknown): string {
 
 function main(): void {
   const { edition, editionDir, slots, drop, demoteTo, dryRun, force, pastEditionsPath } = parseSwapDestaquesArgs(
-    process.argv.slice(2),
+    expandFileArgs(process.argv.slice(2), ["d1-url", "d2-url", "d3-url", "d1-title", "d2-title", "d3-title"]),
   );
 
   if (!existsSync(editionDir)) {

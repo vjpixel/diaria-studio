@@ -120,7 +120,7 @@ import { spawnSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { editionDir as editionDirFor } from "./lib/edition-paths.ts";
 import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
@@ -436,7 +436,7 @@ function montagemPlanPathsDefaultHere(aammdd: string): string[] {
 }
 
 async function main(): Promise<number> {
-  const { flags, values, positional } = parseArgs(process.argv.slice(2));
+  const { flags, values, positional } = parseArgs(expandFileArgs(process.argv.slice(2), ["hook"]));
   const aammdd = values["edition"] ?? positional[0];
   if (!aammdd || !/^\d{6}$/.test(aammdd)) {
     console.error(USAGE);

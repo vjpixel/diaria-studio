@@ -52,7 +52,7 @@ describe("#11471: Passo B5b — create_post da Buffer para o X", () => {
     assert.match(B5B, /status: "sending"/);
     assert.match(B5B, /`get_post`/);
     assert.match(B5B, /status: "sent"/);
-    assert.match(B5B, /--mark x=\{URL do tweet\}/);
+    assert.match(B5B, /--mark x='\{URL do tweet\}'/);
   });
 });
 

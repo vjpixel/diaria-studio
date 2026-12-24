@@ -154,7 +154,7 @@
 import { readFileSync, writeFileSync, existsSync, renameSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule } from "./lib/cli-args.ts";
 import {
   buildInitialManifest,
   upsertEntry,
@@ -514,7 +514,7 @@ function parseIntArg(argv: string[], flag: string): number | undefined {
 }
 
 async function main(): Promise<void> {
-  const argv = process.argv.slice(2);
+  const argv = expandFileArgs(process.argv.slice(2), ["title"]);
   const postIdIdx = argv.indexOf("--post-id");
   if (postIdIdx === -1 || !argv[postIdIdx + 1]) {
     console.error(

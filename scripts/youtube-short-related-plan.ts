@@ -48,7 +48,7 @@ import { parse as dotenvParse } from "dotenv";
 import { readReviewedMdScrubbed } from "./lib/intentional-error-scrub.ts";
 import { parseDestaques } from "./extract-destaques.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { findUnknownFlags, isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { expandFileArgs, findUnknownFlags, isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { editionDir as editionDirFor, editionsRoot } from "./lib/edition-paths.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -254,7 +254,7 @@ function print(obj: Record<string, unknown>, json: boolean): void {
 }
 
 async function main(): Promise<number> {
-  const argv = process.argv.slice(2);
+  const argv = expandFileArgs(process.argv.slice(2), ["note"]);
   const unknown = findUnknownFlags(argv, KNOWN_FLAGS);
   const { flags, values, positional } = parseArgs(argv);
   // `--alert 261028` / `--json 261028`: o parser leria a data como VALOR da flag

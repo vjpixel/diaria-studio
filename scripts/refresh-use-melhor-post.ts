@@ -35,7 +35,7 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
 import {
   loadUseMelhorPostConfigState,
   readUseMelhorPostState,
@@ -186,7 +186,7 @@ export function clearUseMelhorPostOff(editionDir: string, now: Date = new Date()
 }
 
 async function main(): Promise<number | void> {
-  const args = parseCliArgs(process.argv.slice(2));
+  const args = parseCliArgs(expandFileArgs(process.argv.slice(2), ["url"]));
   const editionDir = args.values["edition-dir"];
   if (!editionDir) {
     console.error("uso: refresh-use-melhor-post.ts --edition-dir <dir> [--force | --url <url>] [--json]");

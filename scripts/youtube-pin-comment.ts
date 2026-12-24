@@ -39,7 +39,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as dotenvParse } from "dotenv";
-import { findUnknownFlags, isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { expandFileArgs, findUnknownFlags, isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { sendPushNotification } from "./lib/push-notify.ts";
 import { DIARIA_YOUTUBE_CHANNEL_ID, resolveYouTubeReadCredentials } from "./lib/diaria/youtube-short-related.ts";
@@ -80,7 +80,8 @@ async function check(request: YouTubePinRequest): Promise<YouTubePinCheckRead> {
   return readYouTubePinCheck(defaultYouTubeUploadDeps, creds.credentials, DIARIA_YOUTUBE_CHANNEL_ID, request);
 }
 
-export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+export async function main(rawArgv: string[] = process.argv.slice(2)): Promise<number> {
+  const argv = expandFileArgs(rawArgv, ["note", "evidence"]);
   const { flags, values } = parseArgs(argv);
   const unknown = findUnknownFlags(argv, KNOWN);
   if (unknown.length) {

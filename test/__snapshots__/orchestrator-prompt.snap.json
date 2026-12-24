@@ -1,33 +1,33 @@
 {
   "_formato": "orchestrator-prompt-snapshot/v2 (#9709): uma entrada por playbook, separadas por linha em branco para PRs em playbooks diferentes não conflitarem",
 
-  "orchestrator.md": { "hash": "0e87318db5c2f987", "lines": 166 },
+  "orchestrator.md": { "hash": "9274d3d160d6b2e2", "lines": 166 },
 
-  "orchestrator-stage-0-preflight.md": { "hash": "0a2ad73d7fc0a1c1", "lines": 240 },
+  "orchestrator-stage-0-preflight.md": { "hash": "efdc1d07cb4e4ec2", "lines": 240 },
 
-  "orchestrator-stage-0-fallback.md": { "hash": "6fbd3d22083fb03a", "lines": 360 },
+  "orchestrator-stage-0-fallback.md": { "hash": "0d151f721fd11999", "lines": 360 },
 
   "orchestrator-stage-0-replies.md": { "hash": "e7fddc2b33995119", "lines": 56 },
 
-  "orchestrator-stage-1-research.md": { "hash": "9edffbf319e5cb60", "lines": 302 },
+  "orchestrator-stage-1-research.md": { "hash": "f143e4e52e6efcf2", "lines": 303 },
 
-  "orchestrator-stage-1-fallback.md": { "hash": "dbbc02b4afd834fe", "lines": 509 },
+  "orchestrator-stage-1-fallback.md": { "hash": "73c71588c0440216", "lines": 509 },
 
-  "orchestrator-stage-2.md": { "hash": "800f795e93b20cc7", "lines": 154 },
+  "orchestrator-stage-2.md": { "hash": "efa52eb8a6a9d274", "lines": 156 },
 
-  "orchestrator-stage-2-fallback.md": { "hash": "f239047ffed21afd", "lines": 508 },
+  "orchestrator-stage-2-fallback.md": { "hash": "93bb0b262d76f67e", "lines": 508 },
 
   "orchestrator-stage-3.md": { "hash": "59db4687e9b167e1", "lines": 148 },
 
-  "orchestrator-stage-4.md": { "hash": "fd64a0e8787d9896", "lines": 337 },
+  "orchestrator-stage-4.md": { "hash": "0ce39b8cf6eef654", "lines": 338 },
 
-  "orchestrator-stage-4-gate.md": { "hash": "f3c19cc4f67d4769", "lines": 401 },
+  "orchestrator-stage-4-gate.md": { "hash": "fddc77e3abd400d4", "lines": 403 },
 
-  "orchestrator-stage-4-fallback.md": { "hash": "7b563f4803657bcd", "lines": 590 },
+  "orchestrator-stage-4-fallback.md": { "hash": "09986a0dd941c64f", "lines": 590 },
 
-  "orchestrator-stage-5.md": { "hash": "97bb1b93389fa32e", "lines": 566 },
+  "orchestrator-stage-5.md": { "hash": "1714e8db21a71c51", "lines": 566 },
 
-  "orchestrator-stage-6.md": { "hash": "c7da8ab24afffbfd", "lines": 616 },
+  "orchestrator-stage-6.md": { "hash": "afc440a7bc40bf56", "lines": 616 },
 
   "_regenerar": "npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts"
 }

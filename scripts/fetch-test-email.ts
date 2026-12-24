@@ -64,7 +64,7 @@
 
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { isMainModule, parseArgsSimple } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule, parseArgsSimple } from "./lib/cli-args.ts";
 import type { GmailMessagePart } from "./lib/schemas/gmail.ts";
 import { parseGmailThread, type GmailThread } from "./lib/schemas/gmail.ts";
 import { evaluateDeliveredSize, type DeliveredSizeResult } from "./lint-test-email-size.ts";
@@ -470,7 +470,7 @@ export function parseSentAfter(raw: string | undefined): number | undefined {
 }
 
 if (isMainModule(import.meta.url)) {
-  const args = parseArgsSimple(process.argv.slice(2));
+  const args = parseArgsSimple(expandFileArgs(process.argv.slice(2), ["title"]));
   const usage =
     "uso: fetch-test-email.ts --edition-dir <dir> --platform kit|beehiiv --title <edition_title> " +
     "[--wait-seconds N] [--timeout-seconds N] [--sent-after <ISO>]";

@@ -40,7 +40,7 @@
  * só um wrapper fino que busca via `gh` e imprime o resultado.
  */
 import { spawnSync } from "node:child_process";
-import { isMainModule } from "./cli-args.ts";
+import { expandFileArgs, isMainModule } from "./cli-args.ts";
 import { trustedCommentBodies } from "./trusted-comment-author.ts";
 
 export type SessionKind = "continuo" | "overnight" | "develop" | "interactive";
@@ -888,7 +888,7 @@ export function decisionMarkerFromArgs(
 }
 
 async function main() {
-  const args = process.argv.slice(2);
+  const args = expandFileArgs(process.argv.slice(2), ["pergunta", "resposta"]);
   if (args.includes("--print-decision-marker")) {
     const r = decisionMarkerFromArgs(args);
     if ("error" in r) {

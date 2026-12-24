@@ -95,13 +95,17 @@ describe("#9530/#9081 — par do overnight e agents dedicados de dev", () => {
     assert.match(fm!, /^effort:\s*medium\s*$/m);
   });
   for (const agent of ["dev-implementador", "dev-revisor"]) {
-    it(`${agent}: claude-sonnet-5-6 + effort medium adotado em 22/12/2026 (#15242/#15243/#15663, versão 5.6 em #16181), sem tools: (toolset do general-purpose) (#9081)`, () => {
+    it(`${agent}: claude-sonnet-5-6 + effort medium adotado em 22/12/2026 (#15242/#15243/#15663, versão 5.6 em #16181)`, () => {
       const fm = frontmatter(readFileSync(join(AGENTS_DIR, `${agent}.md`), "utf8"));
       assert.match(fm!, /^model:\s*claude-sonnet-5-6\s*$/m);
       assert.match(fm!, /^effort:\s*medium\s*$/m);
-      assert.doesNotMatch(fm!, /^tools:/m, "tools: restringiria o toolset — o implementador precisa commitar/pushar");
     });
   }
+  it("dev-implementador sem tools: (precisa commitar/pushar, #9081); dev-revisor sem Edit/Write/Agent (#16733)", () => {
+    const fmOf = (a: string) => frontmatter(readFileSync(join(AGENTS_DIR, `${a}.md`), "utf8"))!;
+    assert.doesNotMatch(fmOf("dev-implementador"), /^tools:/m);
+    assert.match(fmOf("dev-revisor"), /^tools: Read, Grep, Glob, Bash$/m);
+  });
   for (const [agent, issue, criterio] of [
     ["dev-implementador", "15242", /draft-ci-vermelho/],
     ["dev-revisor", "15243", /session-finding/],

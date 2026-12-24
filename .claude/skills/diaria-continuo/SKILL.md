@@ -536,7 +536,7 @@ documentado e testado em `.claude/skills/diaria-overnight/SKILL.md` e em
   ao montar o lote de perguntas no passo 3, ao dormir no passo 6, e a cada
   rotação de dia no passo 2):
   ```bash
-  npx tsx scripts/coordinator-usage-estimate.ts --edition {AAMMDD-do-dia-corrente} --agent continuo --phase "{nome-da-transição}"
+  npx tsx scripts/coordinator-usage-estimate.ts --edition {AAMMDD-do-dia-corrente} --agent continuo --phase '{nome-da-transição}'
   ```
   Sempre por esse script (comando standalone), nunca à mão com
   `log-event.ts` (#9874): ele lê o usage real do transcript local da sessão
@@ -984,7 +984,7 @@ aqui.
    sempre — a prosa não muda, o marcador é só o prefixo. Junto: `gh issue
    edit N --add-label decisao-registrada` — e, se a resposta destrava
    código (não encerra o assunto), `npx tsx scripts/route-issue.ts --triaged-at "{triaged_at}" --issue N
-   --track overnight --motivo triada --reason "decidido: {resposta breve}"`,
+   --track overnight --motivo triada --reason-file {scratchpad}/arg-reason.txt` (antes, Write "decidido: {resposta breve}"; texto de thread nunca na linha de comando, #16732),
    senão a label sozinha classifica `fora-de-rodada` (#9229, mesma regra do
    passo 5 do overnight; decisão que encerra o assunto → `--track
    fora-de-rodada --motivo decisao`); e apender no CORPO da issue `>
@@ -1000,7 +1000,7 @@ aqui.
    controla (acesso a painel de terceiro, guard de publicação da `continuo`
    proibindo envio real, feature gated por plano de plataforma), gravar
    isso como estado durável em vez de deixar a issue voltar pra fila com
-   cara de "decisão pendente": `npx tsx scripts/route-issue.ts --triaged-at "{triaged_at}" --issue N --track bloqueada --reason "{motivo}" --sessao continuo` —
+   cara de "decisão pendente": `npx tsx scripts/route-issue.ts --triaged-at "{triaged_at}" --issue N --track bloqueada --reason-file {scratchpad}/arg-reason.txt --sessao continuo` (motivo gravado com Write) —
    **desde #7270, embute automaticamente o marcador `bloqueio-execucao`
    (`{recorded_at, motivo, condicao}`, `scripts/lib/issue-decisions.ts`) no
    mesmo comentário do roteamento; não construir `formatExecutionBlockMarker`

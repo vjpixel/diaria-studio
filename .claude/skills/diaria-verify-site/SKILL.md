@@ -26,7 +26,7 @@ conteúdo publicado numa página. PR aberta ainda não está no ar: o relato é
    pare aqui e diga qual Worker.
 2. **Resposta da URL pública:** status e o trecho novo.
    ```bash
-   curl -sS -o page.html -w "%{http_code} %{url_effective}\n" -L URL
+   curl -sS -o page.html -w "%{http_code} %{url_effective}\n" -L 'URL'
    ```
 3. **Celular e desktop:** no navegador embutido, abra a URL, `resize_window`
    `mobile` e depois `desktop`, um screenshot de cada, e leia os erros do

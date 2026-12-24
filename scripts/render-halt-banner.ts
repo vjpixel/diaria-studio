@@ -69,7 +69,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { renderHaltBanner, renderWarningBanner } from "./lib/gate-banner.ts";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import {
   sendPushNotification,
@@ -288,7 +288,7 @@ export function runHaltBannerSync(argv: string[], run: HaltBannerRunEnv): HaltBa
 }
 
 async function main(): Promise<void> {
-  const opts = parseHaltBannerArgs(process.argv.slice(2));
+  const opts = parseHaltBannerArgs(expandFileArgs(process.argv.slice(2), ["reason", "action"]));
   if (opts === null) {
     process.stderr.write(
       "Usage: render-halt-banner.ts --stage <stage> --reason <reason> --action <action> [--no-push] [--warning]\n",

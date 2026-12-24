@@ -56,7 +56,7 @@ Substitui o forward manual que o editor fazia diariamente.
 3. **Usar script TS em vez de MCP direto (#2452 — token-reduction):** chamar via Bash:
    ```bash
    npx tsx scripts/fetch-newsletter-threads.ts \
-     --senders "{sender1},{sender2},..." \
+     --senders '{sender1},{sender2},...' \
      --since-hours {since_hours} \
      --out {EDITION_DIR}/_internal/captured-newsletters.json
    ```

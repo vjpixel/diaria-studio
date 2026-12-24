@@ -85,7 +85,7 @@ import {
 } from "./lib/edition-url.ts";
 import { seoSlug } from "./lib/slug.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -163,7 +163,7 @@ conteúdo sobre IA). Revisão humana recomendada — ver ${logHint}.
 // ── CLI guard ─────────────────────────────────────────────────────────────────
 // Prevent accidental execution when imported from tests
 if (isMainModule(import.meta.url)) {
-  main(process.argv.slice(2));
+  main(expandFileArgs(process.argv.slice(2), ["title"]));
 }
 
 function main(argv: string[]): void {

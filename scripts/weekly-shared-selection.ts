@@ -46,7 +46,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import {
   findScopedIntentionalErrorLeaks,
@@ -148,7 +148,7 @@ function fail(code: number, msg: string): never {
 
 export function main(rootDirOverride?: string, argv: string[] = process.argv.slice(2), nowOverride?: Date): void {
   const rootDir = rootDirOverride ?? ROOT;
-  const { flags, values } = parseArgs(argv);
+  const { flags, values } = parseArgs(expandFileArgs(argv, ["swap", "with", "urls", "order"]));
   const saturday = values["saturday"] ?? "";
   const now = nowOverride ?? (values["now"] ? new Date(values["now"]) : new Date());
 

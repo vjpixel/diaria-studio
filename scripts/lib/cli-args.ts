@@ -3,7 +3,7 @@
  * Substitui o pattern args[args.indexOf(flag)+1] que retorna args[0] quando flag ausente.
  */
 
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { recordScriptUsage } from "./script-usage.ts";
 
@@ -82,6 +82,35 @@ export function parseArgs(argv: string[]): ParsedArgs {
  */
 export function getArg(argv: string[], key: string): string {
   return parseArgs(argv).values[key] ?? "";
+}
+
+/**
+ * #16732: troca `--<key>-file <caminho>` por `--<key> <conteúdo do arquivo>`,
+ * só para as chaves listadas. Texto de terceiro (título, URL, assunto) entra
+ * por arquivo gravado com Write, sem passar pelo shell. A quebra de linha
+ * final sai; arquivo ausente ou vazio e `--<key>` junto lançam.
+ */
+export function expandFileArgs(argv: readonly string[], keys: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const m = argv[i].match(/^--([^=]+?)-file(?:=(.*))?$/);
+    if (!m || !keys.includes(m[1])) {
+      out.push(argv[i]);
+      continue;
+    }
+    const [, key, inline] = m;
+    const path = inline ?? argv[++i];
+    if (!path || path.startsWith("--")) throw new Error(`--${key}-file exige o caminho de um arquivo.`);
+    if (argv.some((a) => a === `--${key}` || a.startsWith(`--${key}=`))) {
+      throw new Error(`--${key} e --${key}-file juntos: passe só um.`);
+    }
+    const value = readFileSync(path, "utf8").replace(/^\uFEFF/, "").replace(/[\r\n]+$/, "");
+    if (!value.trim()) throw new Error(`--${key}-file: ${path} está vazio.`);
+    // Valor começando com `--` seria lido como flag.
+    if (value.startsWith("--")) out.push(`--${key}=${value}`);
+    else out.push(`--${key}`, value);
+  }
+  return out;
 }
 
 /** Atalho: retorna true se --flag está presente. */

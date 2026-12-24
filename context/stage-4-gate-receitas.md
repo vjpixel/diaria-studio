@@ -1,27 +1,27 @@
 # Cartão de receitas do gate da Etapa 4 (#14033)
 
-Consulta rápida do loop do gate (§4d em diante): uma receita por pedido do
-editor, com comando e flags exatos. **Não substitui o playbook**
+Uma receita por pedido do editor no loop do gate (§4d em diante). **Não substitui o playbook**
 (`.claude/agents/orchestrator-stage-4-gate.md`): exit codes, exceções e
 GATE-BLOCKING estão na seção citada, e em divergência vale o playbook. Ler o
 playbook do gate inteiro uma vez no §4d; depois, só a seção citada
-(`→ fallback §...` = `context/orchestrator-stage-4-fallback.md`, #14929).
+(`→ fallback §...` = `context/orchestrator-stage-4-fallback.md`).
 
-Placeholders: `{EDITION_DIR}` (de `scripts/lib/find-current-edition.ts --resolve`),
+Variáveis: `{EDITION_DIR}` (de `scripts/lib/find-current-edition.ts --resolve`),
 `{AAMMDD}`, `d{N}` (destaque afetado). Todo `npx tsx` abaixo roda com cwd na
-raiz do repo.
+raiz do repo. `{ARG}` = `{EDITION_DIR}/_internal/arg`; texto de
+terceiro vai com Write para `{ARG}-*.txt` e `--*-file` (#16732).
 
 ---
 
 ## A. Antes de cada apresentação do gate (§4d)
 
-Repetir a cada volta ao gate, inclusive depois de cada `ajustar`:
+A cada volta ao gate:
 
 ```bash
 npx tsx scripts/edition-lock.ts acquire --edition-dir {EDITION_DIR} --stage 4   # standalone; exit 3 = outra sessão viva (§4a)
 npx tsx scripts/serve-preview.ts --ensure --file {EDITION_DIR}/_internal/newsletter-final-embedded.html --port 0 --watch --edition {AAMMDD} --persist-to {EDITION_DIR}/_internal/04-newsletter-url.json --field newsletter_url
 npx tsx scripts/serve-preview.ts --ensure --file {EDITION_DIR}/_internal/social-preview-embedded.html --port 0 --watch --edition {AAMMDD} --persist-to {EDITION_DIR}/_internal/05-social-preview.json --field social_preview_url
-npx tsx scripts/stage4-docs-sync.ts status --edition-dir {EDITION_DIR}            # só com doc_url em _internal/04-docs-gate.json
+npx tsx scripts/stage4-docs-sync.ts status --edition-dir {EDITION_DIR}            # só com doc_url em 04-docs-gate.json
 npx tsx scripts/d1-video-invite-status.ts --edition-dir {EDITION_DIR}             # {d1_video_invite_line}
 npx tsx scripts/select-use-melhor-post.ts --edition-dir {EDITION_DIR}/ --status   # {use_melhor_post_block}
 npx tsx scripts/generic-study-gate-feedback.ts --edition-dir {EDITION_DIR} --questions
@@ -51,8 +51,8 @@ também `youtube-title-research.ts` (§4c.10).
 5. Re-render e re-serve do preview afetado (receita M).
 6. Log + timing, no mesmo passo:
    ```bash
-   npx tsx scripts/log-event.ts --edition {AAMMDD} --stage 4 --agent orchestrator --level info --message "gate revisao: ajustar inline aplicado ({descrição curta})"
-   npx tsx scripts/log-stage4-adjust-timing.ts --edition {AAMMDD} --requested-at {requested_at} --edited-at {edited_at} --preview-served-at {preview_served_at} --calls {tool_calls} --description "{descrição curta}"
+   npx tsx scripts/log-event.ts --edition {AAMMDD} --stage 4 --agent orchestrator --level info --message 'gate revisao: ajustar inline aplicado ({descrição curta})'
+   npx tsx scripts/log-stage4-adjust-timing.ts --edition {AAMMDD} --requested-at {requested_at} --edited-at {edited_at} --preview-served-at {preview_served_at} --calls {tool_calls} --description '{descrição curta}'
    ```
 7. Se `03-social.md` mudou: receita K (re-humanização scoped).
 8. Critic pass ligado e social tocado: re-rodar §4c.6d. Voltar à receita A.
@@ -66,18 +66,18 @@ Receita B, sem cascata. Exceção: LEAD/ângulo reescrito cascateia o social
 ## D. Trocar o LINK/fonte de um destaque (§4d.1 passo 4)
 
 ```bash
-npx tsx scripts/swap-destaque-link.ts --edition {AAMMDD} --edition-dir {EDITION_DIR} --destaque d{N} --url {url nova}
+npx tsx scripts/swap-destaque-link.ts --edition {AAMMDD} --edition-dir {EDITION_DIR} --destaque d{N} --url-file {ARG}-url.txt
 ```
 
 Nunca editar só o link em `02-reviewed.md`. O `fact-check.json` fica
 defasado: refazer (receita L).
 
-## E. Trocar o TÍTULO de um destaque, ou reescrever o lead (§4d.1 passo 3, §4d.1a)
+## E. Trocar o TÍTULO de um destaque ou reescrever o lead (§4d.1 passo 3, §4d.1a)
 
-Cascata com preview progressivo, passos a-f:
+Cascata, passos a-f:
 
 ```bash
-npx tsx scripts/stage4-cascade-status.ts --edition-dir {EDITION_DIR}/ --start --highlight d{N} --pieces image,carousel,social --reason "{motivo}"
+npx tsx scripts/stage4-cascade-status.ts --edition-dir {EDITION_DIR}/ --start --highlight d{N} --pieces image,carousel,social --reason '{motivo}'
 # re-render do texto (receita M), depois o badge:
 npx tsx scripts/stage4-cascade-status.ts --edition-dir {EDITION_DIR}/ --apply-badge --html {EDITION_DIR}/_internal/newsletter-final-embedded.html
 # background (run_in_background: true):
@@ -97,15 +97,15 @@ Card 4:5 recomposto com `crop_review_rerun` no JSON: rodar o
 `discover_command`, o `image-crop-reviewer` e o `persist_command` que o JSON
 traz (§4d.1a passo d, #12109).
 
-Manter a arte do carrossel por pedido explícito do editor: chave
+Manter a arte do carrossel (só a pedido do editor): chave
 `"d{N}": "{motivo}"` em `_internal/carousel-keep-art.json` (§4d.1 passo 3,
 #11210).
 
 ## F. Cortar ou mover item do POOL (§4d.1 passo 2)
 
 ```bash
-npx tsx scripts/remove-pool-item.ts --edition-dir {EDITION_DIR} --url {url}                                            # corte
-npx tsx scripts/move-pool-item.ts --edition-dir {EDITION_DIR} --url {url} --to {lancamento|radar|use_melhor|video}   # mudança de seção
+npx tsx scripts/remove-pool-item.ts --edition-dir {EDITION_DIR} --url-file {ARG}-url.txt   # corte
+npx tsx scripts/move-pool-item.ts --edition-dir {EDITION_DIR} --url-file {ARG}-url.txt --to {lancamento|radar|use_melhor|video}
 ```
 
 Nunca `Edit` à mão no `02-reviewed.md` para isso; o script tira o "(N min)"
@@ -118,7 +118,7 @@ link colado), já integrado em `01-approved.json`:
 ## G. Trocar o item do 4º post (`## um`, USE MELHOR)
 
 ```bash
-npx tsx scripts/refresh-use-melhor-post.ts --edition-dir {EDITION_DIR}/ --url {url do item}
+npx tsx scripts/refresh-use-melhor-post.ts --edition-dir {EDITION_DIR}/ --url-file {ARG}-url.txt
 # seguir o plano impresso, na ordem; no fim:
 npx tsx scripts/refresh-use-melhor-post.ts --edition-dir {EDITION_DIR}/ --done
 ```
@@ -145,9 +145,9 @@ sem `social` se o texto não mudou.
 
 | Pedido | Comando |
 |---|---|
-| Edição com 2 destaques, promover item do pool | `npx tsx scripts/promote-to-destaque.ts --edition-dir {EDITION_DIR} --url {url do item} --position {1\|2\|3}` |
+| Edição com 2 destaques, promover item do pool | `npx tsx scripts/promote-to-destaque.ts --edition-dir {EDITION_DIR} --url-file {ARG}-url.txt --position {1\|2\|3}` |
 | Edição com 3, item DO POOL substitui D{N} | `npx tsx scripts/swap-destaque.ts --edition {AAMMDD} --edition-dir {EDITION_DIR} --promote {bucket}:{idx} --demote d{N} [--demote-to {bucket}]` |
-| URL NOVA, fora de qualquer bucket, vira D{N} | `npx tsx scripts/swap-destaques.ts --edition {AAMMDD} --edition-dir {EDITION_DIR} --d{N}-url {url} --d{N}-title "{título}" [--demote-to {bucket}]` |
+| URL NOVA, fora de qualquer bucket, vira D{N} | `npx tsx scripts/swap-destaques.ts --edition {AAMMDD} --edition-dir {EDITION_DIR} --d{N}-url-file {ARG}-d{N}-url.txt --d{N}-title-file {ARG}-d{N}-title.txt [--demote-to {bucket}]` |
 | Restaurar backup explícito, substituindo o slot atual | `npx tsx scripts/swap-destaque.ts --restore d{N} --edition-dir {EDITION_DIR} --from {dir-do-backup}` |
 | Trouxe o rebaixado de volta | 2º swap + `npx tsx scripts/swap-destaque.ts --restore d{N} --edition-dir {EDITION_DIR}` |
 
@@ -195,7 +195,7 @@ Linha em branco entre 2 itens do MESMO card do `## um`: linha só com
 
 Correção pequena do editor ou do pipeline (nunca texto de LLM): tentar antes
 `check-humanizer-social.ts --reseal-surgical --edition-dir {EDITION_DIR}/
---reason "{motivo}"` (§4d.1 passo 6.0). Exit 0 = lints do 6.7 e `--check`;
+--reason '{motivo}'` (§4d.1 passo 6.0). Exit 0 = lints do 6.7 e `--check`;
 exit 1 = composto abaixo.
 
 Composto em 3 chamadas (#14116), cada uma devolve uma linha JSON:
@@ -206,14 +206,14 @@ npx tsx scripts/stage4-social-reseal.ts prepare --edition-dir {EDITION_DIR}/   #
 npx tsx scripts/stage4-social-reseal.ts after-humanizer --edition-dir {EDITION_DIR}/ --sections {seções}   # lint de abertura, snapshot pós, record-run, verify
 # Clarice por seção, filtrada, aplicar só o filtrado:
 npx tsx scripts/clarice-filter.ts --edition-dir {EDITION_DIR} --suggestions {EDITION_DIR}/_internal/clarice-stage4-{seção}.json --out {EDITION_DIR}/_internal/clarice-stage4-{seção}-filtrado.json
-npx tsx scripts/stage4-social-reseal.ts seal --edition-dir {EDITION_DIR}/ --sections {seções} --reason "humanizador re-rodou ({scoped: seções | full-file}) após ajuste {descrição} no Stage 4"
+npx tsx scripts/stage4-social-reseal.ts seal --edition-dir {EDITION_DIR}/ --sections {seções} --reason 'humanizador re-rodou ({scoped: seções | full-file}) após ajuste {descrição} no Stage 4'
 ```
 
 `flow: full-file`: Skill no arquivo inteiro, sem `--sections`. Exits de cada
 chamada, flags da Clarice no `seal` e `--unproven-ok`: §4d.1 passo 6 do
 playbook (caminho padrão), nunca re-humanizar num exit de I/O. O `seal`
 recusa (exit 8) seção em que o último `after-humanizer` falhou no verify
-(#15262); o bypass é `--unproven-ok "{motivo}"` no próprio `seal`.
+(#15262); o bypass é `--unproven-ok '{motivo}'` no próprio `seal`.
 
 ## L. Refazer o fact-check (§4c.6 do pré-gate)
 
@@ -235,7 +235,7 @@ o autofix); `rerender` diz quais previews refazer.
 
 Exit 2 = claim `NOT_FOUND_IN_SOURCE` bloqueia; fonte adicional da mesma
 história via `npx tsx scripts/add-destaque-source.ts --edition-dir
-{EDITION_DIR}/ --destaque N --url {URL}`, nunca editar `d{N}.txt` à mão.
+{EDITION_DIR}/ --destaque N --url-file {ARG}-url.txt`, nunca editar `d{N}.txt` à mão.
 Exit 1 com `FACT-CHECK DEFASADO`: re-despachar uma única vez. Autofix com
 `applied > 0` ou `social_modified: true`: re-render (receita M). Antes de
 redespachar depois de troca de destaque:
@@ -266,7 +266,7 @@ Com o servidor `--watch` vivo, reescrever o arquivo servido basta; sem ele, o
 
 ## N. Outros pedidos
 
-- **Pesquisa nova** ("busca mais 2 tutoriais"): `npx tsx scripts/check-pending-research.ts --write --edition-dir {EDITION_DIR}/ --bucket {use_melhor|radar|lancamento|video} --request "{pedido}"`, sempre, mesmo com a busca bem-sucedida. Desistiu: `--resolve --reason "{motivo}"` (§4d.1 passo 0).
+- **Pesquisa nova** ("busca mais 2 tutoriais"): `npx tsx scripts/check-pending-research.ts --write --edition-dir {EDITION_DIR}/ --bucket {use_melhor|radar|lancamento|video} --request-file {ARG}-request.txt`, sempre, mesmo com a busca bem-sucedida. Desistiu: `--resolve --reason '{motivo}'` (§4d.1 passo 0).
 - **Dedup da edição** (#15127): `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/` ; exit 1 = achado em `violations[]`, 2 = falha. Pares: `scripts/dedup-candidate-pairs.ts` (#15691). Achado ao editor; corte = receita F (pool) ou I (destaque D1-D3).
 - **Sem vídeo hoje**: rodar os `no_video_steps` de `npx tsx scripts/d1-video-invite-status.ts --edition-dir {EDITION_DIR} --json` e re-apresentar; não é aprovação (§4d, regras de apresentação).
 - **Resposta 🔎** ("1 sim", "2 não"): `npx tsx scripts/generic-study-gate-feedback.ts --edition-dir {EDITION_DIR} --record --answers "N=sim"`, assim que chega. O `sim` do gate nunca vira `--answers`.
@@ -288,4 +288,4 @@ Com o servidor `--watch` vivo, reescrever o arquivo servido basta; sem ele, o
 
 **`abortar`**: teardown, log warn `gate_revisao_abortado`, `edition-lock.ts release`, sem sentinel.
 
-Qualquer outra resposta: repetir o prompt (fail-closed). As respostas não terminais da seção anterior (`doc`, puxar doc, 🔎, domínio, dedup) não contam como "outra".
+Qualquer outra resposta: repetir o prompt (fail-closed). As não terminais da receita N (`doc`, puxar doc, 🔎, domínio, dedup) não contam como "outra".

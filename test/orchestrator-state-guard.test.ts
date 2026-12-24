@@ -166,7 +166,8 @@ function extractUsedFlags(text: string, script: string): Set<string> {
     const span = spanMatch[0];
     if (!span.includes(script)) continue;
     for (const m of span.matchAll(flagRe)) {
-      used.add(m[1]);
+      // #16732: `--x-file` é a forma por arquivo de `--x` (expandFileArgs).
+      used.add(m[1].replace(/-file$/, ""));
     }
   }
   return used;
