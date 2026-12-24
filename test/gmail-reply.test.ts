@@ -4,7 +4,9 @@
  * developers.google.com/workspace/gmail/api/reference/rest/v1 (users.messages:
  * id/threadId/labelIds/payload/internalDate; users.drafts: id + message;
  * users.settings.sendAs: sendAsEmail/displayName/isPrimary/verificationStatus;
- * guides/drafts: drafts.send apaga o rascunho e cria mensagem SENT com id novo).
+ * guides/drafts: drafts.send apaga o rascunho e cria mensagem SENT com id novo;
+ * users.drafts/list: o `message` de cada item traz só `id` e `threadId`).
+ * O `threads.get` falso NÃO devolve rascunhos: o código não pode depender disso.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -75,6 +77,7 @@ interface FakeOptions {
   /** drafts.send falha; `delivered` diz se a mensagem saiu mesmo assim. */
   sendFails?: { delivered: boolean };
   duplicate?: boolean;
+  deleteFails?: boolean;
   original?: GmailMessage;
 }
 
@@ -98,7 +101,7 @@ function fakeGmail(opts: FakeOptions = {}) {
           { sendAsEmail: "pendente@example.com", verificationStatus: "pending" },
         ],
       });
-    if (path === "/threads/t1") return json({ id: "t1", messages });
+    if (path === "/threads/t1") return json({ id: "t1", messages: messages.filter((m) => !m.labelIds?.includes("DRAFT")) });
     if (path === "/messages") return json({ messages: messages.filter((m) => m.labelIds?.includes("SENT")) });
     if (method === "GET" && path.startsWith("/messages/")) return json(byId(path.split("/")[2]));
     if (method === "POST" && path === "/drafts") {
@@ -121,9 +124,10 @@ function fakeGmail(opts: FakeOptions = {}) {
       }
       return opts.sendFails ? new Response("backend error", { status: 503 }) : json(sent);
     }
-    if (path === "/drafts") return json({ drafts: [...drafts].map(([id, mid]) => ({ id, message: { id: mid } })) });
+    if (path === "/drafts") return json({ drafts: [...drafts].map(([id, mid]) => ({ id, message: { id: mid, threadId: byId(mid).threadId } })) });
     const draftId = path.split("/")[2];
     if (method === "DELETE") {
+      if (opts.deleteFails) return new Response("backend error", { status: 503 });
       messages.splice(messages.findIndex((m) => m.id === drafts.get(draftId)), 1);
       drafts.delete(draftId);
       return new Response(null, { status: 204 });
@@ -190,20 +194,52 @@ test("padrão: cria rascunho pelo alias e não envia; repetir não duplica", asy
   assert.equal(g.sends(), 0);
 });
 
-test("--send envia o rascunho já criado uma vez; rodar de novo é recusado", async () => {
+const draftAndSend = async (g: ReturnType<typeof fakeGmail>) => {
+  const { draftId } = await replyInThread(options(), g.deps);
+  return replyInThread(options({ send: true, draftId }), g.deps);
+};
+
+test("--send envia o rascunho revisado uma vez; rodar de novo é recusado", async () => {
   const g = fakeGmail();
-  await replyInThread(options(), g.deps);
-  const result = await replyInThread(options({ send: true }), g.deps);
+  const { draftId } = await replyInThread(options(), g.deps);
+  const result = await replyInThread(options({ send: true, draftId }), g.deps);
   assert.equal(result.status, "sent");
   assert.equal(g.sends(), 1);
   assert.equal(g.drafts.size, 0);
-  await assert.rejects(replyInThread(options({ send: true }), g.deps), /já foi respondida/);
+  await assert.rejects(replyInThread(options({ send: true, draftId }), g.deps), /já foi respondida/);
   assert.equal(g.sends(), 1);
+});
+
+test("--send nunca cria rascunho: sem id, id errado ou sem rascunho é recusa", async () => {
+  const g = fakeGmail();
+  await assert.rejects(replyInThread(options({ send: true }), g.deps), /exige o id/);
+  await assert.rejects(replyInThread(options({ send: true, draftId: "r9" }), g.deps), /não há rascunho/);
+  assert.equal(g.drafts.size, 0);
+  await replyInThread(options(), g.deps);
+  await assert.rejects(replyInThread(options({ send: true, draftId: "r9" }), g.deps), /há r1/);
+  assert.equal(g.sends(), 0);
+});
+
+test("mais de um rascunho na conversa: recusa criar e enviar", async () => {
+  const g = fakeGmail();
+  const { draftId } = await replyInThread(options(), g.deps);
+  g.messages.push({ ...g.messages.find((m) => m.labelIds?.includes("DRAFT"))!, id: "outro" });
+  g.drafts.set("r2", "outro");
+  await assert.rejects(replyInThread(options(), g.deps), /mais de um rascunho/);
+  await assert.rejects(replyInThread(options({ send: true, draftId }), g.deps), /mais de um rascunho/);
+  assert.equal(g.drafts.size, 2);
+  assert.equal(g.sends(), 0);
+});
+
+test("DELETE que falha preserva as divergências e o id do rascunho", async () => {
+  const g = fakeGmail({ rewriteFrom: true, deleteFails: true });
+  await assert.rejects(replyInThread(options(), g.deps), /remetente é dono@example\.com.*Apague o rascunho r1/);
+  assert.equal(g.sends(), 0);
 });
 
 test("remetente trocado no rascunho relido: apaga o criado e não envia", async () => {
   const g = fakeGmail({ rewriteFrom: true });
-  await assert.rejects(replyInThread(options({ send: true }), g.deps), /remetente é dono@example\.com/);
+  await assert.rejects(replyInThread(options(), g.deps), /remetente é dono@example\.com/);
   assert.equal(g.sends(), 0);
   assert.equal(g.drafts.size, 0);
 });
@@ -211,7 +247,7 @@ test("remetente trocado no rascunho relido: apaga o criado e não envia", async 
 test("rascunho alheio que não bate: recusa sem apagar nem enviar", async () => {
   const g = fakeGmail();
   await replyInThread(options(), g.deps);
-  await assert.rejects(replyInThread(options({ send: true, body: "outro texto" }), g.deps), /não bate/);
+  await assert.rejects(replyInThread(options({ send: true, draftId: "r1", body: "outro texto" }), g.deps), /não bate/);
   assert.equal(g.drafts.size, 1);
   assert.equal(g.sends(), 0);
 });
@@ -224,15 +260,15 @@ test("alias não verificado é recusado antes de criar", async () => {
 
 test("envio que falha mas saiu conta como enviado; que não saiu fica incerto", async () => {
   const delivered = fakeGmail({ sendFails: { delivered: true } });
-  assert.equal((await replyInThread(options({ send: true }), delivered.deps)).status, "sent");
+  assert.equal((await draftAndSend(delivered)).status, "sent");
   const lost = fakeGmail({ sendFails: { delivered: false } });
-  await assert.rejects(replyInThread(options({ send: true }), lost.deps), (e: GmailReplyError) => e.maybeSent);
+  await assert.rejects(draftAndSend(lost), (e: GmailReplyError) => e.maybeSent);
   assert.equal(lost.sends(), 1);
 });
 
 test("duas cópias nos Enviados é erro", async () => {
   const g = fakeGmail({ duplicate: true });
-  await assert.rejects(replyInThread(options({ send: true }), g.deps), /mais de uma vez/);
+  await assert.rejects(draftAndSend(g), /mais de uma vez/);
 });
 
 test("CLI: sem --send não envia; flag parecida é erro de uso", async () => {
@@ -246,6 +282,8 @@ test("CLI: sem --send não envia; flag parecida é erro de uso", async () => {
     assert.equal(await main([...args, "--sent"], g.deps), 2);
     assert.equal(await main([...args, "--send=true"], g.deps), 2);
     assert.equal(await main(args.slice(2), g.deps), 2);
+    assert.equal(await main([...args, "--send"], g.deps), 2);
+    assert.equal(await main([...args, "--draft-id", "r1"], g.deps), 2);
     assert.equal(g.calls.length, 0);
     assert.equal(await main(args, g.deps), 0);
   } finally {

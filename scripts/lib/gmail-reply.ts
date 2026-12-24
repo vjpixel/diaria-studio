@@ -12,6 +12,9 @@
  *   (RFC 2822) e o mesmo assunto.
  * - guides/drafts: `drafts.send` apaga o rascunho e cria mensagem nova (id
  *   novo) com o rótulo SENT.
+ * - reference/rest/v1/users.drafts/list: o `message` de cada rascunho traz só
+ *   `id` e `threadId`. É daí que saem os rascunhos da conversa; a referência de
+ *   `users.threads` não garante que ela os devolva.
  * - reference/rest/v1/users.drafts, users.messages, users.threads,
  *   users.settings.sendAs: o escopo `gmail.modify`, já pedido por
  *   `oauth-setup.ts`, cobre todas as chamadas daqui.
@@ -203,6 +206,8 @@ export interface ReplyOptions {
   body: string;
   from: string;
   send: boolean;
+  /** Rascunho revisado. Obrigatório com `send`: o envio nunca cria rascunho. */
+  draftId?: string;
 }
 
 export interface ReplyResult {
@@ -280,34 +285,49 @@ export async function replyInThread(opts: ReplyOptions, deps: ReplyDeps): Promis
     throw new GmailReplyError(`esta mensagem já foi respondida (Enviados: ${before.join(", ")}); nada criado nem enviado`);
 
   const base = { to: plan.to, from: plan.from, subject: plan.subject };
-  const drafts = (await thread()).filter((m) => m.labelIds?.includes("DRAFT"));
-  if (drafts.length > 1) throw new GmailReplyError("há mais de um rascunho nesta conversa; deixe no máximo um");
-
-  let draftId: string;
-  const existing = drafts.length === 1;
-  if (existing) {
-    const all = await listAll<{ id: string; message?: { id: string } }>("/drafts", "drafts");
-    const found = all.find((d) => d.message?.id === drafts[0].id);
-    if (!found) throw new GmailReplyError("há um rascunho nesta conversa que não achei na lista de rascunhos");
-    draftId = found.id;
-  } else {
-    const created = await post<{ id: string }>("/drafts", {
-      message: { threadId: plan.threadId, raw: base64UrlEncode(buildReplyMime(plan)) },
-    });
-    draftId = created.id;
+  const drafts = (await listAll<{ id: string; message?: { threadId?: string } }>("/drafts", "drafts")).filter(
+    (d) => d.message?.threadId === plan.threadId,
+  );
+  if (drafts.length > 1)
+    throw new GmailReplyError(
+      `há mais de um rascunho nesta conversa (${drafts.map((d) => d.id).join(", ")}); deixe só um`,
+    );
+  const existing = drafts[0]?.id;
+  if (opts.send) {
+    if (!opts.draftId) throw new GmailReplyError("o envio exige o id do rascunho revisado; rode antes sem --send");
+    if (existing !== opts.draftId)
+      throw new GmailReplyError(
+        `o rascunho ${opts.draftId} não está nesta conversa (${existing ? `há ${existing}` : "não há rascunho"}); nada enviado`,
+      );
   }
 
-  const reread = await call<{ message: GmailMessage }>(`/drafts/${draftId}?format=full`);
+  const draftId =
+    existing ??
+    (
+      await post<{ id: string }>("/drafts", {
+        message: { threadId: plan.threadId, raw: base64UrlEncode(buildReplyMime(plan)) },
+      })
+    ).id;
+
+  const reread = await call<{ message: GmailMessage }>(`/drafts/${encodeURIComponent(draftId)}?format=full`);
   const problems = draftProblems(reread.message, plan);
   if (problems.length) {
+    const list = problems.join("; ");
     if (existing)
       throw new GmailReplyError(
-        `já há um rascunho nesta conversa que não bate com o pedido (${problems.join("; ")}). ` +
+        `já há um rascunho nesta conversa que não bate com o pedido (${list}). ` +
           "Não mexi nele: apague-o ou envie pelo Gmail.",
       );
     // Só apaga o que esta execução criou, para não sobrar rascunho errado.
-    await call(`/drafts/${draftId}`, { method: "DELETE" });
-    throw new GmailReplyError(`o rascunho criado não confere (${problems.join("; ")}); apaguei e nada foi enviado`);
+    try {
+      await call(`/drafts/${draftId}`, { method: "DELETE" });
+    } catch (e) {
+      throw new GmailReplyError(
+        `o rascunho criado não confere (${list}); nada foi enviado, mas não consegui apagá-lo ` +
+          `(${(e as Error).message}). Apague o rascunho ${draftId} no Gmail.`,
+      );
+    }
+    throw new GmailReplyError(`o rascunho criado não confere (${list}); apaguei e nada foi enviado`);
   }
 
   if (!opts.send) return { status: existing ? "draft-exists" : "draft-created", draftId, ...base };

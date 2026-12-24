@@ -5,8 +5,8 @@
  * Uso:
  *   npx tsx scripts/gmail-reply.ts --message-id ID --body-file resposta.txt --from ALIAS
  *     cria o RASCUNHO, relê e confere. Não envia.
- *   ... --send
- *     envia (o rascunho já criado, se conferir) e confere nos Enviados que saiu uma vez.
+ *   ... --send --draft-id ID_DO_RASCUNHO
+ *     envia o rascunho revisado (nunca cria outro) e confere nos Enviados que saiu uma vez.
  *
  * `ALIAS` é o remetente (o alias do editor em diar.ia.br). `ID` é o id da mensagem recebida na API do Gmail (o mesmo que o conector
  * mostra). O arquivo é texto puro.
@@ -20,11 +20,11 @@ import { isMainModule } from "./lib/cli-args.ts";
 import { GmailReplyError, replyInThread, type ReplyDeps } from "./lib/gmail-reply.ts";
 import { gFetch } from "./lib/google-auth.ts";
 
-const USAGE = "uso: npx tsx scripts/gmail-reply.ts --message-id ID --body-file ARQUIVO --from EMAIL [--send]";
+const USAGE = "uso: npx tsx scripts/gmail-reply.ts --message-id ID --body-file ARQUIVO --from EMAIL [--send --draft-id ID]";
 
 export async function main(argv: string[], deps: ReplyDeps = { fetch: gFetch }): Promise<number> {
   // Flag desconhecida é erro: um `--sent`/`--send=true` não pode passar calado.
-  const known = ["--message-id", "--body-file", "--from"];
+  const known = ["--message-id", "--body-file", "--from", "--draft-id"];
   const values: Record<string, string> = {};
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--send") continue;
@@ -36,7 +36,9 @@ export async function main(argv: string[], deps: ReplyDeps = { fetch: gFetch }):
     values[argv[i]] = value;
     i++;
   }
-  if (known.some((k) => !values[k])) {
+  const send = argv.includes("--send");
+  // `--draft-id` e `--send` andam juntos.
+  if (!values["--message-id"] || !values["--body-file"] || !values["--from"] || send !== !!values["--draft-id"]) {
     console.error(USAGE);
     return 2;
   }
@@ -46,7 +48,8 @@ export async function main(argv: string[], deps: ReplyDeps = { fetch: gFetch }):
         messageId: values["--message-id"],
         body: readFileSync(values["--body-file"], "utf-8"),
         from: values["--from"],
-        send: argv.includes("--send"),
+        send,
+        draftId: values["--draft-id"],
       },
       deps,
     );
