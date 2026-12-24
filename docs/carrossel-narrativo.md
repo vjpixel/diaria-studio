@@ -14,7 +14,22 @@ O Instagram alterna **desenho** (carrossel ilustrado), **video** (vídeo único,
 
 O formato acompanha a notícia: inverter destaques depois do plano não troca as histórias. Consumo por edição com 5 cenas: 1 imagem por cena no ilustrado e 5 no vídeo, cerca de 32, mais as refeitas. O tempo depende do serviço (de 1 a 7 minutos por imagem). A produção roda onde houver Codex logado e Georgia; o vídeo pede também ffmpeg e Python com OpenCV. Numa máquina sem isso o item fica `falhou` com o motivo, e o `/diaria-carrossel` no Neo retoma.
 
-As outras redes seguem com o carrossel atual nos três destaques.
+## As outras redes (#16582)
+
+A Etapa 5 lê o mesmo manifesto. O registro (`06-social-published.json`) grava `carousel_format` por rede, e a comparação é sempre dentro de cada rede, nunca somada.
+
+| Rede | `desenho` | `video` |
+|---|---|---|
+| Facebook, Threads | carrossel ilustrado | carrossel atual (vídeo ainda não automatizado) |
+| LinkedIn | carrossel ilustrado, como PDF | carrossel atual; troca à mão, abaixo |
+| X | 4 primeiras pinturas | vídeo, com as pinturas de reserva |
+| TikTok | carrossel ilustrado | vídeo, com as pinturas de reserva |
+
+Nas redes que recebem o carrossel ilustrado, o último slide é o CTA do carrossel de sempre daquela rede, não o convite do Instagram.
+
+**Vídeo no LinkedIn, passo guiado:** o webhook e o Worker só levam imagem. Para trocar, comprimir o `video.mp4` abaixo de 10 MB (teto do envio de arquivo pelo Chrome), agendar no compositor da página com a mesma legenda e horário e cancelar o post da fila antes dele sair. Sem a troca, sai o carrossel atual.
+
+Aprovar depois da Etapa 5 não muda o que já foi agendado em nenhuma rede. O `medir` do teste ainda cobre só o Instagram.
 
 ## Produção à mão
 
@@ -41,4 +56,4 @@ O vídeo único vai para a fila como `REELS`, com a capa do slide 1, e não tem 
 
 O Worker monta o carrossel na Meta 10 minutos antes do horário e na hora só publica (#16511); montagem lenta segura o post por até 6 minutos. Se o Worker voltar a uma versão anterior ao #16511, rode `POST /rearm` em seguida: sem isso, os carrosséis com vídeo já agendados saem 10 minutos antes. Ele cria os slides de vídeo e, se algum falhar antes de o post existir, publica os mesmos slides parados. O registro fica em `GET /video-fallbacks`, e o alarme `worker-dlq-alarm.ts` (a cada 6 h) abre uma issue. Se não der para provar que o post com vídeo não saiu, ele não publica a segunda versão: vai para a DLQ como envio ambíguo. Medido em 22/12/2026 com 8 vídeos e 1 imagem, sem publicar: 84 s até o carrossel ficar pronto, para um teto de 130 s.
 
-**Só o Instagram publica vídeo aqui.** Facebook, LinkedIn (PDF), TikTok, X e Threads seguem com o carrossel de sempre: TikTok e o multi-imagem do LinkedIn só aceitam imagem, e no Facebook a documentação não mostra vídeo misturado com fotos na página.
+O que cada outra rede recebe está em "As outras redes", acima.

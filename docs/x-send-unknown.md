@@ -34,3 +34,5 @@ Uma leitura negativa só não basta: logo após o timeout a Buffer pode ainda es
 ## Comando de registro
 
 `npx tsx scripts/append-twitter-published.ts --published-path {published_path} --destaque {d} --status ...`
+
+`--carousel-format {carouselFormat}` vai já no `send_unknown` (#16582). A regravação sem a flag mantém o formato do registro. Vale igual no `append-tiktok-published.ts`.
