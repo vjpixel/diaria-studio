@@ -194,6 +194,8 @@ acima. Registro dos guards de conjunto conhecidos vive em
 razão do `ORCHESTRATOR_FILES` logo acima: o array pode crescer sem que a
 prosa acompanhe.
 
+**Superfície tocada tem `verify` própria (#16654):** antes de dar como pronto, seguir a skill `diaria-verify-{email,site,dm,studio}` em `.claude/skills/` (só leitura; o que não der para provar sai como "não verificado" e o motivo).
+
 ## 5. Teste de regressão em bugfix (#633)
 
 Fix de bug **exige teste novo** demonstrando que o bug não voltaria. Sem teste →
