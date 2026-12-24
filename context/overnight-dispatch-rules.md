@@ -897,6 +897,11 @@ classifica `develop`, com a mesma precedência de `windows`.
   editor (#12780). Contorno: script num arquivo do scratchpad que lê esse
   texto de um arquivo de dados à parte (o caminho não pode estar no código do
   script, que o guard também lê), ou o Write/Edit direto no arquivo-alvo.
+- **Montar o caminho para o guard não ver é contornar (#16608),** mesmo com a
+  intenção certa e o mesmo diff no fim: variável, concatenação, `join` por
+  partes ou codificação que esconda o `.claude/` de um comando que escreve ali.
+  O guard cobre engano, não toda forma de escrita. Se só esse caminho resolve,
+  a unidade para ali e volta ao coordenador.
 - **Coordenador no modo agendado:** issue que voltou assim (ou que, pelo
   corpo, só mexe em `.claude/`) é roteada com `npx tsx scripts/route-issue.ts
   --issue N --track develop --motivo claude-dir --reason '<arquivos de

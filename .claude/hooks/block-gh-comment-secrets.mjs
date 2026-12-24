@@ -52,6 +52,7 @@ import { pathToFileURL } from "node:url";
 import { SECRET_PATTERNS, findSecrets, redactSecrets } from "./lib/secret-patterns.mjs";
 import { loadEnvSecrets } from "./lib/env-secrets.mjs";
 import { normalizeMsysPath } from "./lib/msys-path.mjs";
+import { GH_PUBLISHING_SUBCOMMANDS } from "./lib/gh-publishing-subcommands.mjs";
 
 export { SECRET_PATTERNS, findSecrets, redactSecrets };
 
@@ -196,18 +197,26 @@ function normalizeGh(command) {
   return out;
 }
 
+/** `gh <grupo> <sub>` para todo subcomando da tabela única (#16623). */
+const publishes = (group, tail = "") =>
+  new RegExp(String.raw`\bgh\s+${group}\s+(?:${GH_PUBLISHING_SUBCOMMANDS[group].join("|")})\b${tail}`);
+
+const PUBLISH_COMMAND_RES = [
+  // inclui `pr merge` (#16227: o corpo do squash vira mensagem de commit pública)
+  publishes("pr"),
+  publishes("issue"),
+  publishes("release"),
+  publishes("gist"),
+  // descrição do repositório é texto público (atravessa aspas e `\` + quebra)
+  publishes("repo", /(?:"(?:\\.|[^"\\])*"|'[^']*'|\\\r?\n|[^\n;&|"'])*?\s(?:-d|--description)/.source),
+];
+
 /** O comando publica texto no GitHub via `gh`? */
 export function isGhPublishCommand(raw) {
   if (typeof raw !== "string") return false;
   const command = normalizeGh(raw);
   return (
-    /\bgh\s+(?:pr|issue)\s+(?:comment|create|new|edit|review|close|reopen|revert)\b/.test(command) ||
-    // #16227: o corpo do squash (`--body-file`) vira mensagem de commit pública.
-    /\bgh\s+pr\s+merge\b/.test(command) ||
-    /\bgh\s+release\s+(?:create|new|edit|upload)\b/.test(command) ||
-    /\bgh\s+gist\s+(?:create|new|edit)\b/.test(command) ||
-    // descrição do repositório é texto público (atravessa aspas e `\` + quebra)
-    /\bgh\s+repo\s+(?:create|new|edit)\b(?:"(?:\\.|[^"\\])*"|'[^']*'|\\\r?\n|[^\n;&|"'])*?\s(?:-d|--description)/.test(command) ||
+    PUBLISH_COMMAND_RES.some((re) => re.test(command)) ||
     // `gh api` só publica quando manda corpo (campo/arquivo) ou método de escrita.
     (/\bgh\s+api\b[\s\S]*(?:\/(?:comments|issues|pulls|reviews|releases|gists)\b|\bgraphql\b|\s["']?gists\b)/.test(command) &&
       // o valor pode vir colado à opção (`-fcampo=`, `--method=PATCH`, #16505)
@@ -571,9 +580,9 @@ function collectGhFiles(src, out, found, inherited, depth) {
         // `query=@arquivo` é a consulta, não corpo publicado
         if (at && !v.startsWith("query=")) files.push(at[1]);
       }
-    } else if (["issue", "pr"].includes(group) && ["create", "new", "comment", "edit", "review", "merge", "close", "revert"].includes(sub)) {
+    } else if (["issue", "pr"].includes(group) && GH_PUBLISHING_SUBCOMMANDS[group].includes(sub)) {
       files.push(...flagValues(rest, BODY_FLAGS));
-    } else if (group === "release" && ["create", "new", "edit", "upload"].includes(sub)) {
+    } else if (group === "release" && GH_PUBLISHING_SUBCOMMANDS.release.includes(sub)) {
       files.push(...flagValues(rest, ["--notes-file", "-F"]));
       // anexos: tudo depois da tag, sem o `#rótulo`
       if (sub !== "edit") {
