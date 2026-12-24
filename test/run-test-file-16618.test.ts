@@ -21,6 +21,7 @@ const COPY = [
   "scripts/run-tests.ts",
   "scripts/assert-test-discovery.ts",
   "scripts/lib/cli-args.ts",
+  "scripts/lib/script-usage.ts",
   "scripts/lib/test-suite-preload.mjs",
   "scripts/lib/test-suite.empty",
 ];
