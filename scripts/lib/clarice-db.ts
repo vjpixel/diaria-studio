@@ -53,7 +53,7 @@ import {
   isMvExemptCohort,
   isTestAccount,
 } from "./cohorts.ts";
-import { canonicalizeGmail, GMAIL_DOMAINS } from "./canonicalize-gmail.ts";
+import { canonicalizeGmail, extractEmail, GMAIL_DOMAINS } from "./canonicalize-gmail.ts";
 import { assertNotRealDataDb } from "./test-context-guard.ts";
 
 // import.meta.dirname pode vir undefined em alguns loaders CJS (tsx eval / import
@@ -1596,6 +1596,11 @@ function normalizeForgetEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+/** Chave de caixa do esquecimento: valor gravado pode vir como `Nome <email>`. */
+function forgetMailboxKey(value: string): string {
+  return canonicalizeGmail(extractEmail(value));
+}
+
 /**
  * Registra o pedido de esquecimento. Idempotente: um pedido já registrado
  * mantém a data ORIGINAL (`requested_at` do primeiro registro). Devolve `true`
@@ -1627,11 +1632,11 @@ export function listForgetRequests(db: DatabaseSync): ForgetRequest[] {
  * Carrega a lista UMA vez — criar de novo depois de registrar pedido novo.
  */
 export function makeForgetMatcher(db: DatabaseSync): (email: string) => boolean {
-  const keys = new Set(listForgetRequests(db).map((r) => canonicalizeGmail(r.email)));
+  const keys = new Set(listForgetRequests(db).map((r) => forgetMailboxKey(r.email)));
   if (keys.size === 0) return () => false;
   return (email: string) => {
     const e = normalizeForgetEmail(email);
-    return !!e && keys.has(canonicalizeGmail(e));
+    return !!e && keys.has(forgetMailboxKey(e));
   };
 }
 
@@ -1661,14 +1666,14 @@ export function minimizeForgottenRows(
   const targets = new Set(allEmails.filter((e) => isForgotten(e)));
 
   let inserted = 0;
-  const targetKeys = new Set([...targets].map((e) => canonicalizeGmail(e)));
+  const targetKeys = new Set([...targets].map((e) => forgetMailboxKey(e)));
   const ensure = db.prepare("INSERT OR IGNORE INTO clarice_users (email) VALUES (?)");
   for (const r of requests) {
-    if (targetKeys.has(canonicalizeGmail(r.email))) continue;
+    if (targetKeys.has(forgetMailboxKey(r.email))) continue;
     if (isTestAccount(r.email)) continue; // conta de teste nunca entra no store (#2895)
     if (Number(ensure.run(r.email).changes) > 0) inserted++;
     targets.add(r.email);
-    targetKeys.add(canonicalizeGmail(r.email));
+    targetKeys.add(forgetMailboxKey(r.email));
   }
 
   const setNull = FORGET_NULL_COLUMNS.map((c) => `${c} = NULL`).join(", ");
