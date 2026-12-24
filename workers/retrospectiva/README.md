@@ -40,6 +40,14 @@ O Worker resolve o token pela entrada reversa e passa o e-mail pela **mesma allo
 
 Antes de cada e-mail de entrega com link para o gate: `npx tsx scripts/apoio-gate-tokens.ts --push` (pressupõe o custom field `apoio_token` criado no Kit; sem ele o script recusa o `--push`).
 
+**Pedir o link por e-mail (#16373):** com os secrets `BREVO_API_KEY` e `BREVO_SENDER_EMAIL` (opcional `BREVO_SENDER_NAME`) no Worker, `POST` com `email` num path de apoio manda um link `?t=` (token aleatório, só leitura, 30 dias, `entradatoken:` no `ALLOWLIST`) para quem está na allowlist daquele conteúdo, e responde sempre a mesma página. Limites: 8 e-mails diferentes por IP por hora e 5 envios por e-mail por dia. Sem os secrets, o `POST` segue 405. O form só aparece com o `?email=` desligado. Ligar os secrets e conferir um envio antes de trocar `APOIO_GATE_ACCEPT_EMAIL` para `"false"` (#16071); é a "outra porta" pedida no pré-requisito acima.
+
+```bash
+cd workers/retrospectiva
+npx wrangler secret put BREVO_API_KEY
+npx wrangler secret put BREVO_SENDER_EMAIL
+```
+
 ## Hosts antigos
 
 `anual.diar.ia.br` e `artigo.diar.ia.br` continuam respondendo — por este mesmo Worker — com **301** pro path novo, preservando a query. Os links antigos já saíram em e-mail com UTM; quebrar perde clique e mede errado. A tradução usa as mesmas funções puras dos publishers (`anualPathFromSlug`, `mensalPathFromCycle`), não um mapa à mão por edição.

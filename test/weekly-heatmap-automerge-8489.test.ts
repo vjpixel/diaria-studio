@@ -56,18 +56,26 @@ function extractSteps(yamlText: string): string[] {
   return starts.map((start, idx) => lines.slice(start, starts[idx + 1] ?? lines.length).join("\n"));
 }
 
+const SCRIPT_PATH = resolve(ROOT, ".github", "scripts", "merge-bot-pr.sh");
+
 const yamlText = readFileSync(WORKFLOW_PATH, "utf8");
+// #16376: espera e merge moram no script, compartilhado com regen-home.yml.
+const script = readFileSync(SCRIPT_PATH, "utf8")
+  .split("\n")
+  .filter((l) => !/^\s*#/.test(l))
+  .join("\n");
 const steps = extractSteps(yamlText);
 const prStep = steps.find((s) => /gh pr create/.test(s));
-const mergeStep = steps.find((s) => /gh pr merge/.test(s));
+const mergeStep = steps.find((s) => /bash \.github\/scripts\/merge-bot-pr\.sh/.test(s));
 
 describe("weekly-bug-heatmap.yml: a PR semanal se fecha sozinha (#8489)", () => {
   it("existe um passo que mergeia a PR criada", () => {
     assert.ok(prStep, "passo de abertura da PR não encontrado");
     assert.ok(
       mergeStep,
-      "nenhum passo roda 'gh pr merge' — a PR semanal volta a ficar aberta pra sempre (#8489)",
+      "nenhum passo roda merge-bot-pr.sh — a PR semanal volta a ficar aberta pra sempre (#8489)",
     );
+    assert.match(script, /gh pr merge/);
   });
 
   it("o checkout fixa ref: master (dispatch de outra branch não leva os commits dela para a PR mergeada)", () => {
@@ -105,15 +113,15 @@ describe("weekly-bug-heatmap.yml: a PR semanal se fecha sozinha (#8489)", () => 
 
   it("não usa 'gh pr merge --auto' (a ruleset de master não exige check nenhum — o auto-merge mergearia antes do CI rodar)", () => {
     assert.doesNotMatch(
-      mergeStep!,
+      script,
       /gh pr merge[^\n]*--auto/,
       "--auto mergeia na hora porque nenhum status check é obrigatório na ruleset; use a espera explícita (#8489)",
     );
   });
 
   it("observa os checks ANTES de mergear — ordem invertida mergearia sem verificação", () => {
-    const watchIdx = mergeStep!.search(/gh pr checks[^\n]*--watch/);
-    const mergeIdx = mergeStep!.search(/gh pr merge/);
+    const watchIdx = script.search(/gh pr checks[^\n]*--watch/);
+    const mergeIdx = script.search(/gh pr merge/);
     assert.notEqual(watchIdx, -1, "o passo deve esperar os checks com 'gh pr checks --watch'");
     assert.ok(
       watchIdx < mergeIdx,
@@ -133,11 +141,18 @@ describe("weekly-bug-heatmap.yml: a PR semanal se fecha sozinha (#8489)", () => 
     );
   });
 
-  it("o passo de merge não sobrescreve o shell (o bash -e default é o que aborta o merge quando o check falha)", () => {
-    assert.doesNotMatch(
-      mergeStep!,
-      /^\s*shell:\s*/m,
-      "shell customizado pode perder o -e e deixar o 'gh pr merge' rodar mesmo com check vermelho",
-    );
+  it("o script de merge roda com set -e (check vermelho aborta antes do merge)", () => {
+    assert.match(script, /^set -euo pipefail$/m);
+  });
+
+  it("regen-home.yml e o heatmap abrem a PR com o token do App e usam o mesmo script (#16376)", () => {
+    const regen = readFileSync(resolve(ROOT, ".github", "workflows", "regen-home.yml"), "utf8");
+    for (const wf of [yamlText, regen]) {
+      assert.match(wf, /^ {4}environment: bot-pr$/m);
+      assert.match(wf, /GH_TOKEN: \$\{\{ steps\.app\.outputs\.token \}\}/);
+      assert.match(wf, /run: bash \.github\/scripts\/merge-bot-pr\.sh/);
+      assert.match(wf, /persist-credentials: false/);
+      assert.ok(wf.indexOf("run: npm ci") < wf.indexOf("create-github-app-token@"), "token só depois do npm ci");
+    }
   });
 });

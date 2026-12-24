@@ -107,10 +107,11 @@ export function renderManualEmailForm(aamm: string): string {
  * (`APOIO_GATE_ACCEPT_EMAIL = "false"`). A entrada é o link mágico do e-mail
  * de entrega do guia, que já leva o token.
  */
-export function renderManualUseEmailLink(aamm: string): string {
+export function renderManualUseEmailLink(aamm: string, formulario = ""): string {
   const body = `
     <h1>Manual de Bolso ${escHtml(mesExtenso(aamm))}</h1>
     <p>O Manual de Bolso é a recompensa de quem apoia a diar.ia.br no Conselho e no Núcleo, a partir de R$ 25/mês. Para abrir, use o link do e-mail do guia que a diar.ia.br mandou para você: ele já identifica o seu apoio, sem senha.</p>
+    ${formulario}
     <p class="muted">Ainda não apoia? <a href="${APOIASE_URL}">Conheça o apoia.se da diar.ia.br</a>.</p>
   `;
   return shell(`diar.ia.br — Manual de Bolso ${mesExtenso(aamm)}`, body);
