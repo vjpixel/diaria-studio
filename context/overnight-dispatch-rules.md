@@ -843,15 +843,13 @@ são do studio.
 
 O procedimento do clone (criação, limpeza) é do coordenador: item 33 de `context/overnight-coordinator-rules.md`. As regras 1-14 valem iguais no clone.
 
-**`gh pr create` recusado pelo hook de typecheck no clone recém-instalado:**
-observado na 261025b, causa não confirmada. O próprio
-`.claude/hooks/block-pr-create-tsc-failure.mjs` trata timeout do `tsc` (60s)
-como infra e não bloqueia; a recusa provavelmente veio do timeout do hook em
-`.claude/settings.json` (90s), com o 1º `tsc` frio, ou de outro caminho. O
-remédio vale nos dois casos: rodar `npx tsc --noEmit` uma vez antes do `gh
-pr create` aquece o cache; se a recusa sem erro de tipo se repetir, repetir
-o `gh pr create` resolve. Recusa com
-erro de tipo de verdade não é esse caso: corrigir o erro.
+**`gh pr create` recusado pelo hook de typecheck por estouro de prazo
+(#16726):** o `tsc` que passa do teto de
+`.claude/hooks/block-pr-create-tsc-failure.mjs` nega a PR, em qualquer
+checkout. Rodar o comando que a recusa imprime
+(`scripts/check-pr-create-typecheck.ts`, timeout de 600000 ms) e só repetir o
+`gh pr create` depois do "comprovante gravado". Recusa com erro de tipo não é
+esse caso: corrigir o erro.
 
 ## 34. Escrita em `.claude/` não sai no overnight AGENDADO: a issue vai pra Develop (#11255)
 
