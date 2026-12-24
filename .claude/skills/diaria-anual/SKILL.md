@@ -256,6 +256,28 @@ Após `sim`: encerrar o preview (matar o PID e fechar a aba — excluindo sempre
 
 ## Etapa 5 — Publicação
 
+### 5a. Página pública — antes do e-mail e dos posts (#16526)
+
+A página em `retrospectiva.diar.ia.br` não sai de nenhum outro passo: o e-mail e os posts não a publicam.
+
+```bash
+npx tsx scripts/build-annual-page.ts --slug $SLUG --push
+```
+
+Grava a edição completa e o trecho no KV do Worker `retrospectiva` (sem deploy; exige `CLOUDFLARE_ACCOUNT_ID` e `CLOUDFLARE_WORKERS_TOKEN`). O path sai do slug: `AAAA-aniversario` → `/aniversarioAAAA`, `AAAA-janeiro` → `/AAAA` (o ano coberto). O script imprime a URL.
+
+Conferir no ar, com essa URL:
+
+```bash
+curl -sS -A "diaria-studio/anual" "$URL_PUBLICA" | grep -c 'id="retrospectiva-signup"'
+```
+
+Tem de dar `1`. **HTTP 200 sozinho não prova nada:** sem trecho no KV o Worker também responde 200, com a tela de cadastro vazia. Exit ≠ 0 no push, `AVISO: trecho NÃO publicado` ou `0` na conferência (esperar 1 minuto e repetir uma vez, o KV propaga com atraso): **parar aqui**, sem e-mail e sem posts, corrigir e repetir o 5a. Editou o `draft.md` depois? Repetir o 5a.
+
+Com a página no ar, acrescentar o path em `RETROSPECTIVAS_PUBLICADAS` (`scripts/lib/shared/retrospectiva-index.ts`) por PR, para ela entrar no sitemap e no índice (vale após o deploy dos Workers); isso não segura o 5b.
+
+### 5b. E-mail
+
 ```bash
 npx tsx scripts/publish-annual-kit.ts --slug $SLUG
 npx tsx scripts/publish-annual-kit.ts --slug $SLUG --send-test

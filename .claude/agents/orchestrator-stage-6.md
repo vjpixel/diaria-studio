@@ -106,25 +106,27 @@ O Passo 1b de `/diaria-edicao` (§0-replies) captura uma vez só, no início da 
 
 Seguir os passos 1-5 de `.claude/agents/orchestrator-stage-0-replies.md` § "0-replies" (#14030) com os ajustes abaixo:
 
-0. **Pular thread já processada (#16119).** A captura desta passada roda com `--skip-processed`: o script não grava a thread cuja mensagem mais recente **do leitor** é igual ou anterior à `date` já capturada (mais nova, data inválida ou registro ilegível: grava).
+0. **Pular thread já processada (#16119).** A captura desta passada roda com `--skip-processed`: o script não grava a thread cuja mensagem mais recente **do leitor** é igual ou anterior à `date` já no ledger (mais nova, data inválida ou ledger ilegível: grava).
    ```bash
    npx tsx scripts/capture-subscriber-replies.ts --out {EDITION_DIR}/_internal/captured-replies-late-pass.json \
-     --skip-processed {EDITION_DIR}/_internal/captured-replies.json,{EDITION_DIR}/_internal/captured-replies-late.json
+     --skip-processed {EDITION_DIR}/_internal/captured-replies-late.json
    ```
    Cada item de `skipped` no stdout vira uma linha no gate de §6c, `{thread_id} | {sender_domain} | já processada | {date} <= {captured_date}`, sem corpos, fora da captura e do ledger.
 
 1. Gravar a captura desta passada em `{EDITION_DIR}/_internal/captured-replies-late-pass.json` (sobrescrito a cada execução; nunca sobrescrever `captured-replies.json` do Passo 1b nem o ledger `captured-replies-late.json`).
-2. Filtrar (passo 3) excluindo o que o Passo 1b E execuções anteriores deste Stage 6 já processaram (mesma `thread_id` + `date`) — a retomada via `/diaria-6-agendamento` não pode rascunhar de novo as replies tardias:
+2. Filtrar (passo 3) excluindo só o que o ledger traz como tratado (mesma `thread_id` + `date`), do Passo 1b ou deste Stage 6; capturada sem rascunho volta (#16461):
    ```bash
    npx tsx scripts/filter-subscriber-replies.ts --in {EDITION_DIR}/_internal/captured-replies-late-pass.json \
-     --exclude-captured {EDITION_DIR}/_internal/captured-replies.json,{EDITION_DIR}/_internal/captured-replies-late.json
+     --exclude-captured {EDITION_DIR}/_internal/captured-replies-late.json \
+     --earlier-capture {EDITION_DIR}/_internal/captured-replies.json
    ```
-   **Só DEPOIS do passo 4 (draft + sorteio) concluído**, registrar a passada no ledger (#9807 — nunca na hora do filtro: se a sessão cair entre o filtro e o draft, a reply constaria como processada e a retomada a perderia em silêncio):
+   O ⚠️ "sem registro de rascunho" do stderr sobe ao gate. Linhas sem rascunho podem repetir as do Passo 1b.
+   **Só DEPOIS do passo 4 (draft + sorteio) de cada resposta**, registrar no ledger (#9807, nunca antes do draft). Este comando substitui o do 4.7: roda após cada rascunho, não só no fim.
    ```bash
    npx tsx scripts/filter-subscriber-replies.ts --in {EDITION_DIR}/_internal/captured-replies-late-pass.json \
      --record-processed {EDITION_DIR}/_internal/captured-replies-late.json --thread-ids {THREAD_IDS_TRATADOS}
    ```
-   `{THREAD_IDS_TRATADOS}` = os `thread_id` com draft criado, separados por vírgula — **sempre**, nunca omitido (#9813): sem `--thread-ids` o script grava a passada inteira, e uma reply cujo `create_draft` falhou seria pulada em silêncio na retomada. Nenhuma reply tratada → não rodar o comando (lista vazia é erro de uso). A que ficou de fora volta na retomada (ver `docs/orchestrator-stage-narrative-history.md`, "6b-replies").
+   `{THREAD_IDS_TRATADOS}` = só threads com rascunho criado ou já existente (Clarice inclusive), separados por vírgula — **sempre**, nunca omitido (#9813): sem `--thread-ids` o script grava a passada inteira. Nenhuma → não rodar (lista vazia é erro de uso). A que ficou de fora volta na retomada (ver `docs/orchestrator-stage-narrative-history.md`, "6b-replies").
 
 Os rascunhos criados (com o número do sorteio) entram no gate único de §6c, junto com as linhas agregadas do passo 5 de §0-replies (inclusive a de `result.clariceReplies` e os pedidos de saída nomeados, #12947) e uma linha só de já processadas, `{N} thread(s) já processada(s) no Passo 1b`, com N = as puladas do passo 0 (`skipped`) + `result.alreadyProcessedCount` (conjuntos disjuntos: o filtro só vê o que foi gravado, e uma gravada tem `date` nova). Nunca um gate próprio.
 
