@@ -86,6 +86,8 @@ export interface BacklogIssueInput {
   state: string;
   labels: string[];
   body: string;
+  /** #16481: autor com vínculo ou `autor-aceito`. Ausente = não confiável. */
+  trusted?: boolean;
 }
 
 // ─── Padrões 1+2 — marcador × label de deferimento ─────────────────────────

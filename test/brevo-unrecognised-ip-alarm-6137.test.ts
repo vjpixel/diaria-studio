@@ -369,7 +369,7 @@ describe("#16482: issue aberta com o fingerprint antigo (conta:IP)", () => {
         calls.push(args);
         const stdout =
           args[1] === "list"
-            ? JSON.stringify([{ number: 7, url: "u", state: "OPEN", body: `<!-- alarm-finding: ${CHECK}:clarice:${IP} -->` }])
+            ? JSON.stringify([{ number: 7, url: "u", state: "OPEN", author: { login: "vjpixel", is_bot: false }, body: `<!-- alarm-finding: ${CHECK}:clarice:${IP} -->` }])
             : "";
         return { status: 0, stdout, stderr: "" };
       };

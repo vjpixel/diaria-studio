@@ -147,7 +147,7 @@ describe("addAllowlistEntry (git real, gh mockado) — #12442", () => {
   it("PR aberta pra mesma entrada é reaproveitada sem novo push", () => {
     const { rootDir, bare } = setupRepo();
     const gh: GhRunner = (args) =>
-      args[1] === "list" ? JSON.stringify([{ number: 55, url: "https://github.com/x/y/pull/55" }]) : "";
+      args[1] === "list" ? JSON.stringify([{ number: 55, isCrossRepository: false, url: "https://github.com/x/y/pull/55" }]) : "";
     const r = addAllowlistEntry({ rootDir, entry: "nvidia.com/jetson-thor" }, makeDeps(gh, tmp("allow-12442-wt-")));
     assert.equal(r.outcome, "pr_reused");
     assert.equal(r.pr_number, 55);

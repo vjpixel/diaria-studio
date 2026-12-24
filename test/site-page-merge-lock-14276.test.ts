@@ -43,7 +43,7 @@ function greenGh(calls: string[][]): GhRunner {
     calls.push(args);
     if (args[1] === "view") {
       return JSON.stringify({
-        statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
+        isCrossRepository: false, baseRefName: "master", statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
         mergeable: "MERGEABLE",
         state: "OPEN",
         headRefOid: HEAD,

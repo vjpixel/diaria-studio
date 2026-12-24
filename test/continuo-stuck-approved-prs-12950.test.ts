@@ -106,6 +106,7 @@ describe("#12950 item 2 — causa mecânica vai ao fixer sem esperar 6h/24h", ()
   function deps(prs: { number: number; checksVerdict: string; hoursAgo: number }[]): QueueDeps {
     const now = Date.parse("2026-11-13T12:00:00Z");
     return {
+      trustedPrs: () => new Set(prs.map((p) => p.number)),
       listPrs: () => prs.map((p) => ({
         number: p.number, url: `u/${p.number}`, title: "t", body: "Closes #1",
         headRefName: `continuo/fix-${p.number}-x`, isDraft: false, mergeStateStatus: "CLEAN",

@@ -113,7 +113,7 @@ describe("#8447 — PR bot/* não conta no alarme de fila parada", () => {
     const section = watch.slice(watch.indexOf("QUEUE_COUNT_THRESHOLD=5"));
     assert.match(
       section,
-      /QUEUE_RAW_JSON=\$\(gh pr list --state open --json number,headRefName,createdAt,isDraft,labels \\\s*\n\s*--jq '\[\.\[\] \| select\(\.headRefName \| startswith\("bot\/"\) \| not\) \| select/,
+      /QUEUE_RAW_JSON=\$\(gh pr list --state open --json number,headRefName,createdAt,isDraft,labels,isCrossRepository \\\s*\n\s*--jq '\[\.\[\] \| select\(\.isCrossRepository != true\) \| select\(\.headRefName \| startswith\("bot\/"\) \| not\) \| select/,
     );
   });
 

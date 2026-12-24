@@ -51,7 +51,7 @@
  * volume de comentários por issue neste repo é baixo o bastante (issues são
  * de projeto interno, não um tracker público de alto tráfego) para que
  * falso-positivo por comentário overnight de RODADA ANTERIOR seja um risco
- * aceitável frente à complexidade de filtrar por timestamp/sessão, e o
+ * aceitável (autor: só com vínculo ao repo, #16481) frente à complexidade de filtrar por timestamp/sessão, e o
  * critério mais simples é também o mais robusto a variação de formato entre
  * skills (overnight/develop/continuo podem não compartilhar o mesmo
  * `started_at` no ponto em que este script roda).
@@ -85,6 +85,7 @@
 
 import { parseWaitUntil, type ExecTrack } from "./issue-exec-track.ts";
 import { parseRouteIssueMarkerAtStart } from "./issue-route.ts";
+import { isTrustedCommentAuthor } from "./trusted-comment-author.ts";
 
 // Record exaustivo: um novo ExecTrack exige decisão explícita neste gate.
 const OUTSIDE_ROUND_TRACKS = {
@@ -239,8 +240,9 @@ export function hasOvernightComment(
   kind?: CoverageSessionKind,
 ): boolean {
   const token = kind ? KIND_TOKENS[kind] : /(overnight|(diaria-)?develop|(diaria-)?continuo)/i;
+  // #16481: o repo é público; só comentário de autor com vínculo cobre.
   return comments.some(
-    (c) => typeof c.body === "string" && (token.test(c.body) || isRouteIssueReasonComment(c.body)),
+    (c) => isTrustedCommentAuthor(c) && typeof c.body === "string" && (token.test(c.body) || isRouteIssueReasonComment(c.body)),
   );
 }
 

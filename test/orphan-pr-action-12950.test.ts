@@ -25,6 +25,7 @@ function pr(overrides: Partial<OpenPrInfo>): OpenPrInfo {
     body: "Closes #12894",
     headRefName: "overnight/fix-12894-guard",
     author: { login: "vjpixel" },
+    isCrossRepository: false,
     updatedAt: "2026-11-12T08:04:00Z",
     statusCheckRollup: [{ name: "test", status: "COMPLETED", conclusion: "SUCCESS" }],
     isDraft: false,
@@ -59,6 +60,7 @@ describe("orphanAction no preflight de PR aberta (#12950 item 3)", () => {
     isDraft: false,
     labels: [] as string[],
     headRefName: "continuo/fix-1-x",
+    confiavel: true,
     retido: false as boolean | null,
     updatedAt: "2026-11-12T08:00:00Z",
   };

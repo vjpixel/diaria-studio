@@ -341,6 +341,7 @@ describe("runEscalationQueue --apply (#12765)", () => {
     const calls: string[] = [];
     const d: QueueDeps = {
       listPrs: () => prs,
+      trustedPrs: () => new Set(prs.map((p) => p.number)),
       events: () => [
         { event: "labeled", label: { name: "continuo-escalado" }, created_at: since },
         { event: "labeled", label: { name: "continuo-ci-fix-tentado" }, created_at: since },

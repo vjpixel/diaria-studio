@@ -76,6 +76,7 @@ import {
   type TriageFacts,
   type UntrackedSize,
 } from "./lib/worktree-triage.ts";
+import { isSameRepoPr } from "./lib/trusted-item-author.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
 const MAX_BUFFER = 512 * 1024 * 1024;
@@ -105,14 +106,18 @@ export function prsForBranchViaGh(branch: string, cwd: string): PrSummary[] | nu
   try {
     const r = spawnSync(
       "gh",
-      ["pr", "list", "--head", branch, "--state", "all", "--json", "number,state", "--limit", "20"],
+      ["pr", "list", "--head", branch, "--state", "all", "--json", "number,state,isCrossRepository,headRefOid", "--limit", "20"],
       { cwd, encoding: "utf8", timeout: 15_000 },
     );
     if (r.status !== 0) return null;
     const parsed = JSON.parse(r.stdout ?? "") as unknown;
     if (!Array.isArray(parsed)) return null;
+    // #16481: `--head` casa só o nome; PR de fork (ou sem os campos) não prova
+    // que a branch já teve PR, senão liberaria o descarte do worktree.
     return parsed.filter(
-      (p): p is PrSummary => typeof p === "object" && p !== null && typeof (p as PrSummary).number === "number",
+      (p): p is PrSummary =>
+        typeof p === "object" && p !== null && typeof (p as PrSummary).number === "number" &&
+        isSameRepoPr(p) && typeof (p as { headRefOid?: unknown }).headRefOid === "string",
     );
   } catch {
     return null;

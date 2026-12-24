@@ -24,7 +24,7 @@ function lookupClaim(claim: string): ClaimLookup {
   const n = m[2];
   const st = gh(["issue", "view", n, ...repo, "--json", "state", "--jq", ".state"]);
   const state = st === "CLOSED" ? "closed" : st === "OPEN" ? "open" : null;
-  const prs = gh(["pr", "list", ...repo, "--state", "open", "--search", `${n} in:body`, "--json", "number", "--jq", "length"]);
+  const prs = gh(["pr", "list", ...repo, "--state", "open", "--search", `${n} in:body`, "--json", "number,isCrossRepository", "--jq", "map(select(.isCrossRepository != true)) | length"]);
   const hasOpenPr = prs === null || prs === "" ? null : Number(prs) > 0;
   return { state, hasOpenPr };
 }

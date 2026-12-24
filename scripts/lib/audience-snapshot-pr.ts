@@ -38,6 +38,8 @@
  * Este módulo é a parte pura (seleção de caminhos, escolha da PR, textos).
  */
 
+import { isTrustedListedPr } from "./trusted-item-author.ts";
+
 /** Prefixo da branch das PRs de snapshot. */
 export const AUDIENCE_SNAPSHOT_BRANCH_PREFIX = "chore/audience-snapshot-";
 
@@ -112,15 +114,19 @@ export interface OpenPrRef {
   number: number;
   headRefName: string;
   url?: string;
+  isCrossRepository?: boolean;
+  author?: { login?: string; is_bot?: boolean } | null;
 }
 
 /**
  * A PR de snapshot aberta a reaproveitar: a de menor número entre as abertas
  * com branch no prefixo (deveria haver no máximo uma; se houver mais, a mais
  * antiga recebe o commit e as outras ficam visíveis para quem for mergear).
+ * #16481: só PR do próprio repo e de autor confiável recebe commit.
  */
 export function pickOpenSnapshotPr(prs: OpenPrRef[]): OpenPrRef | undefined {
   return prs
+    .filter((p) => isTrustedListedPr(p))
     .filter((p) => typeof p.headRefName === "string" && p.headRefName.startsWith(AUDIENCE_SNAPSHOT_BRANCH_PREFIX))
     .sort((a, b) => a.number - b.number)[0];
 }

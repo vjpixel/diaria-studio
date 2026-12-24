@@ -93,7 +93,7 @@ function fetchOpenPrs(cwd: string, repo?: string): GhFetchResult<OpenPrLike[]> {
       "--state",
       "open",
       "--json",
-      "headRefName,number,createdAt,labels,body",
+      "headRefName,number,createdAt,labels,body,isCrossRepository",
       "--limit",
       "200",
     ],
@@ -110,9 +110,11 @@ function fetchOpenPrs(cwd: string, repo?: string): GhFetchResult<OpenPrLike[]> {
   }
   if (!result.stdout) return { value: null, error: "gh pr list retornou stdout vazio" };
   try {
-    const parsed = JSON.parse(result.stdout) as OpenPrLike[];
+    const raw = JSON.parse(result.stdout) as Array<OpenPrLike & { isCrossRepository?: boolean }>;
+    if (!Array.isArray(raw)) return { value: null, error: "gh pr list retornou payload que não é um array" };
+    // #16481: PR de fork não conta como trabalho pendente da rodada.
+    const parsed = raw.filter((pr) => pr.isCrossRepository !== true);
     if (!repo) return { value: parsed };
-    if (!Array.isArray(parsed)) return { value: null, error: "gh pr list retornou payload que não é um array" };
     return { value: parsed.map((pr) => ({ ...pr, repo })) };
   } catch (e) {
     return { value: null, error: `JSON malformado de gh pr list: ${(e as Error).message}` };

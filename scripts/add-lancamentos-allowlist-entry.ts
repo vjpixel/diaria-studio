@@ -38,6 +38,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isSameRepoPr } from "./lib/trusted-item-author.ts";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { PENDING_ALLOWLIST_REL } from "./validate-lancamentos.ts";
 
@@ -163,10 +164,12 @@ export function parsePrNumber(url: string | undefined): number | undefined {
 }
 
 function findOpenPr(gh: GhRunner, rootDir: string, branch: string): { number: number; url: string } | null {
-  const raw = gh(["pr", "list", "--head", branch, "--state", "open", "--json", "number,url"], rootDir);
+  const raw = gh(["pr", "list", "--head", branch, "--state", "open", "--json", "number,url,isCrossRepository"], rootDir);
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) return parsed[0] as { number: number; url: string };
+    // #16481: PR de fork com o mesmo nome de branch não é a nossa.
+    const own = Array.isArray(parsed) ? parsed.find(isSameRepoPr) : undefined;
+    if (own) return own as { number: number; url: string };
   } catch {
     /* saída ilegível = sem PR aberta; o create abaixo falha alto se houver */
   }

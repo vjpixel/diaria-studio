@@ -54,6 +54,7 @@ describe("#13185 item 2: --all-open não roda o gate em PR descartada", () => {
     const gated: number[] = [];
     const deps: QueueDeps = {
       listPrs: () => prs,
+      trustedPrs: () => new Set(prs.map((p) => p.number)),
       events,
       lastCommitAt: () => null,
       issueClaimed: () => ({ status: "free" }),

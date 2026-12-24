@@ -21,7 +21,7 @@ import { toAlarmFinding as toDiffFinding } from "../scripts/apoios-diff-alarm.ts
 const SECRET_ENV = { POLL_SECRET: "segredo-de-teste" };
 const ok = (stdout: string) => ({ status: 0, stdout, stderr: "" });
 
-function fakeGh(listed: { number: number; url: string; body: string; state: string }[] = []) {
+function fakeGh(listed: { number: number; url: string; body: string; state: string; author?: { login: string; is_bot: boolean } }[] = []) {
   const calls: string[][] = [];
   const run: GhRunFn = (args) => {
     calls.push(args);
@@ -85,14 +85,14 @@ describe("barreira central (#16358)", () => {
     const gh = fakeGh();
     const run: GhRunFn = (args, cwd) =>
       args[1] === "list"
-        ? ok(JSON.stringify([{ number: 4, body: alarmFindingMarker("teste", finding.fingerprint) }]))
+        ? ok(JSON.stringify([{ number: 4, author: { login: "vjpixel", is_bot: false }, body: alarmFindingMarker("teste", finding.fingerprint) }]))
         : gh.run(args, cwd);
     assert.deepEqual(closeSupersededAlarmIssues("teste", finding.fingerprint, ".", run).closed, []);
   });
 
   it("issue aberta com marcador antigo é reusada, sem endereço na busca", () => {
     const legacy = `<!-- alarm-finding: teste:${finding.fingerprint} -->`;
-    const gh = fakeGh([{ number: 7, url: "u7", body: legacy, state: "OPEN" }]);
+    const gh = fakeGh([{ number: 7, url: "u7", author: { login: "vjpixel", is_bot: false }, body: legacy, state: "OPEN" }]);
     const res = ensureAlarmIssue(finding, undefined, ".", gh.run);
     assert.equal(res.action, "reused");
     assert.equal(res.issueNumber, 7);
@@ -128,7 +128,7 @@ describe("chaves dos alarmes (#16358)", () => {
 
       // Cache perdido: a issue antiga é achada pelo marcador antigo.
       const legacy = `<!-- alarm-finding: apoios-diff:${computeLegacyDiffFingerprint(diff)} -->`;
-      const gh2 = fakeGh([{ number: 3, url: "u3", body: legacy, state: "OPEN" }]);
+      const gh2 = fakeGh([{ number: 3, url: "u3", author: { login: "vjpixel", is_bot: false }, body: legacy, state: "OPEN" }]);
       assert.equal(ensureAlarmIssue(f, undefined, ".", gh2.run).issueNumber, 3);
       noAddress(gh2.calls);
     });

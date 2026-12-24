@@ -16,7 +16,7 @@ import { OPEN_PR_LIST_LIMIT, readOpenPrCap } from "./check-open-pr-cap.ts";
 function ghList(): { ok: boolean; prs: OpenPrLike[]; reason?: string } {
   const res = spawnSync(
     "gh",
-    ["pr", "list", "--repo", "vjpixel/diaria-studio", "--state", "open", "--json", "number,headRefName,author", "--limit", String(OPEN_PR_LIST_LIMIT)],
+    ["pr", "list", "--repo", "vjpixel/diaria-studio", "--state", "open", "--json", "number,headRefName,author,isCrossRepository", "--limit", String(OPEN_PR_LIST_LIMIT)],
     { encoding: "utf8", timeout: 15000 }
   );
   if (res.error || res.status !== 0) {
@@ -25,7 +25,8 @@ function ghList(): { ok: boolean; prs: OpenPrLike[]; reason?: string } {
   try {
     const arr = JSON.parse(res.stdout || "[]") as OpenPrLike[];
     if (!Array.isArray(arr)) throw new Error("saída do gh não é array");
-    return { ok: true, prs: arr.filter((r) => typeof r?.headRefName === "string") };
+    // #16481: PR de fork não ocupa vaga do contínuo.
+    return { ok: true, prs: arr.filter((r) => typeof r?.headRefName === "string" && r.isCrossRepository !== true) };
   } catch (e) {
     return { ok: false, prs: [], reason: String(e) };
   }

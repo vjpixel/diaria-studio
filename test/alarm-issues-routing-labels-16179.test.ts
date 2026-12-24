@@ -226,8 +226,8 @@ describe("ensureAlarmIssue reuso (#16179)", () => {
     const run: GhRunFn = (args) => {
       calls.push(args);
       if (args[1] === "list") {
-        assert.ok(args.includes("number,url,body,state,labels"));
-        return ok(JSON.stringify([{ number: 9, url: "https://github.com/o/r/issues/9", body: `x\n${marker}`, state: "OPEN", labels: [lab("alarm")] }]));
+        assert.ok(args.includes("number,url,body,state,author,labels"));
+        return ok(JSON.stringify([{ number: 9, url: "https://github.com/o/r/issues/9", author: { login: "vjpixel", is_bot: false }, body: `x\n${marker}`, state: "OPEN", labels: [lab("alarm")] }]));
       }
       if (args[0] === "label") return ok("");
       if (args[0] === "api" && args.includes("--paginate")) return ok("");
@@ -248,8 +248,8 @@ describe("ensureAlarmIssue reuso (#16179)", () => {
     const marker = alarmFindingMarker(PLAIN.check, PLAIN.fingerprint);
     const run: GhRunFn = (args) => {
       assert.equal(args[1], "list");
-      assert.ok(args.includes("number,url,body,state"));
-      return ok(JSON.stringify([{ number: 9, url: "u", body: marker, state: "OPEN" }]));
+      assert.ok(args.includes("number,url,body,state,author"));
+      return ok(JSON.stringify([{ number: 9, url: "u", author: { login: "vjpixel", is_bot: false }, body: marker, state: "OPEN" }]));
     };
     assert.equal(ensureAlarmIssue(PLAIN, undefined, CWD, run).action, "reused");
   });

@@ -77,7 +77,7 @@ function makeGh(oldState: "OPEN" | "MERGED" | "CLOSED", opts: { closeThrows?: bo
     if (args[0] === "api" && args.includes("DELETE") && opts.deleteRefThrows) throw new Error("gh api: 422 simulado");
     if (cmd === "pr list") return "[]";
     if (cmd === "pr create") return "https://github.com/vjpixel/diaria-studio/pull/1\n";
-    if (cmd === "pr view") return JSON.stringify({ state: "OPEN", statusCheckRollup: [], mergeable: "MERGEABLE" });
+    if (cmd === "pr view") return JSON.stringify({ state: "OPEN", isCrossRepository: false, baseRefName: "master", statusCheckRollup: [], mergeable: "MERGEABLE" });
     return "";
   };
   return { gh, calls };
@@ -218,7 +218,7 @@ describe("#10194 waiter desiste quando o PR foi substituído", () => {
       return JSON.stringify({
         state: "OPEN",
         mergeable: "MERGEABLE",
-        statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }],
+        isCrossRepository: false, baseRefName: "master", statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }],
       });
     };
     const r = waitAndMergeSitePagePr("/nao-usado", OLD_PR, gh, noopSleep, 1_000, 1, undefined, () => true);

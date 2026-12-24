@@ -80,6 +80,8 @@ function ghRunReusing(issueNumber: number): (args: string[], cwd: string) => GhS
             url: `https://github.com/vjpixel/diaria-studio/issues/${issueNumber}`,
             title: "[diar.ia.br overnight] STALL detectado — rodada 260919",
             state: "OPEN",
+            // #16481: `gh issue list --json author` no gh 2.46, conta do dono.
+            author: { login: "vjpixel", is_bot: false },
             body: "<!-- alarm-finding: overnight-watchdog-stall:overnight:260919 -->",
           },
         ]),

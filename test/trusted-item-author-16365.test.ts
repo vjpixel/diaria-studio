@@ -17,6 +17,7 @@ import {
   fetchTrustedOpenPrNumbers,
   isTrustedItemAuthor,
   TRUSTED_ITEM_AUTHOR_JQ_SELECT,
+  AUTHOR_ACCEPTED_LABEL,
   type ItemAuthor,
 } from "../scripts/lib/trusted-item-author.ts";
 import {
@@ -163,6 +164,15 @@ describe("continuo-pr-review.sh — paridade do filtro de autor", () => {
   it("as duas listagens (studio e design) repetem o literal da lib", () => {
     const src = readFileSync(new URL("../hermes/scripts/continuo-pr-review.sh", import.meta.url), "utf8");
     assert.equal(src.split(TRUSTED_ITEM_AUTHOR_JQ_SELECT).length - 1, 2);
+  });
+});
+
+describe("opus-daily-diff-review.sh — filtro das issues abertas (#16481)", () => {
+  it("repete o predicado da lib e também aceita `autor-aceito`", () => {
+    const src = readFileSync(new URL("../hermes/scripts/opus-daily-diff-review.sh", import.meta.url), "utf8");
+    const predicado = TRUSTED_ITEM_AUTHOR_JQ_SELECT.slice("select(".length, -1);
+    assert.ok(src.includes(`select(([.labels[]?.name] | index("${AUTHOR_ACCEPTED_LABEL}")) or (${predicado}))`));
+    assert.doesNotMatch(src.replace(/^\s*#.*$/gm, ""), /gh issue list/);
   });
 });
 
