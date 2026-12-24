@@ -71,7 +71,7 @@ import { rederiveStage2FileRequests } from "./derive-editor-requests.ts";
 // #2834: parseArgs local era byte-idêntico (exceto `positional`, não usado
 // aqui) ao helper genérico de lib/cli-args.ts — migrado.
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
-import { maskPersonalForPublic } from "./lib/shared/email-mask.ts";
+import { sanitizePublic } from "./lib/public-sanitize.ts";
 import { PLACEHOLDER_GUARD_LOG_MESSAGE_PREFIX } from "./lib/edition-url.ts";
 import { PUBLIC_IMAGES_R2_INERT_LOG_PREFIX } from "./lib/public-images-r2.ts"; // #12194
 import { readHandoff, type HandoffEntry, type HandoffRead } from "./lib/session-handoff.ts";
@@ -196,8 +196,8 @@ export function signalsFromRuntimeFixes(jsonlContent: string): Signal[] {
         fix_type: fixType,
         count: group.length,
         severities: group.map((e) => e.severity),
-        // #16737: máscara antes de cortar — endereço pela metade escapa dela.
-        descriptions: group.map((e) => maskPersonalForPublic(e.description).slice(0, 200)),
+        // #16737: sanitizar antes de cortar — o que fica pela metade escapa.
+        descriptions: group.map((e) => sanitizePublic(e.description).slice(0, 200)),
         first_at: group[0].timestamp,
         last_at: group[group.length - 1].timestamp,
       },
@@ -260,14 +260,14 @@ export function signalsFromSessionHandoff(read: HandoffRead): Signal[] {
       severity,
       title:
         group.length === 1
-          ? `[sessão 1 · Stage ${first.stage}] ${first.kind} — ${who}${maskPersonalForPublic(first.summary).slice(0, 80)}`
+          ? `[sessão 1 · Stage ${first.stage}] ${first.kind} — ${who}${sanitizePublic(first.summary).slice(0, 80)}`
           : `[sessão 1] ${group.length}× ${first.kind} — ${who}Stages ${stages.join(",")}`,
       details: {
         handoff_kind: first.kind,
         component: first.component ?? null,
         count: group.length,
         stages,
-        summaries: group.map((e) => maskPersonalForPublic(e.summary).slice(0, 300)),
+        summaries: group.map((e) => sanitizePublic(e.summary).slice(0, 300)),
         first_at: first.recorded_at,
         last_at: group[group.length - 1].recorded_at,
       },
@@ -376,7 +376,7 @@ export function signalsFromRuntimeFixLite(
   const out: Signal[] = [];
   for (const b of buckets.values()) {
     const severity: Severity = b.level === "error" ? "high" : "medium";
-    const sample = maskPersonalForPublic(b.sample);
+    const sample = sanitizePublic(b.sample);
     const shortSample = sample.length > 100 ? sample.slice(0, 97) + "..." : sample;
     out.push({
       kind: "runtime_fix_lite",
@@ -2072,7 +2072,7 @@ export function signalsFromTestWarnings(
   for (const b of buckets.values()) {
     const severity: Severity = b.level === "error" ? "high" : "medium";
     const stagesArr = Array.from(b.stages).sort((a, z) => a - z);
-    const masked = maskPersonalForPublic(b.message);
+    const masked = sanitizePublic(b.message);
     const shortMsg = masked.length > 100
       ? masked.slice(0, 97) + "..."
       : masked;

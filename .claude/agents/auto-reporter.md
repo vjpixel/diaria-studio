@@ -41,7 +41,7 @@ Para cada item:
 
 - **Há match do mesmo problema** → `comment` com o número dele, esteja a issue aberta ou FECHADA. Match contra issue fechada nunca vira issue nova (#4177): o script registra que ela já está fechada e não reabre.
 - **Sem match, ou match fraco** (título parecido, contexto diferente) → `create`. Pior criar duplicada que comentar na issue errada ou perder o sinal.
-- **`ignore`** → só para `editor_error_log` que seja one-off editorial (sem implicação de bug de sistema) ou que só repita erros já cobertos por outros sinais do plano. Informe `reason`.
+- **`ignore`** → só para `editor_error_log` que seja one-off editorial (sem implicação de bug de sistema) ou que só repita erros já cobertos por outros sinais do plano. Informe `reason`. Em qualquer outro `kind` o script recusa `ignore` e registra falha.
 
 Só vale `issue` que esteja nos `matches` do mesmo índice. A prioridade sai da severidade do sinal (`high` P1, `medium` P2, `low` P3), o título e o corpo saem do script: nada disso vai na decisão. Nunca pergunte nada ao editor (#8205).
 

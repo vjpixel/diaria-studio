@@ -28,7 +28,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { findSecrets, redactSecrets } from "../.claude/hooks/lib/secret-patterns.mjs";
 import { loadEnvSecrets } from "../.claude/hooks/lib/env-secrets.mjs";
 import { routeIssueForCreate } from "./route-issue.ts";
 import { defaultAlarmGhRun, maskingGhRun, type GhRunFn } from "./lib/alarm-issues.ts";
@@ -37,6 +36,7 @@ import { consolidateSignals, dedupKey, type DraftFile, type Signal } from "./lib
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { ROUTE_TRACKS, type RouteMotivo, type RouteTrack } from "./lib/issue-route.ts";
 import { logEvent } from "./lib/run-log.ts";
+import { sanitizePublic as sanitize, type EnvSecrets } from "./lib/public-sanitize.ts";
 import { maskPersonalForPublic } from "./lib/shared/email-mask.ts";
 
 const DEFAULT_REPO = "vjpixel/diaria-studio";
@@ -46,7 +46,6 @@ const REPORT_FILE = "issues-reported.json";
 const FALLBACK_FILE = "issues-draft-report.md";
 const ERROR_LOG_KIND = "editor_error_log";
 
-type EnvSecrets = ReturnType<typeof loadEnvSecrets>;
 type AnySignal = Omit<Signal, "kind"> & { kind: string };
 
 export interface IssueMatch {
@@ -110,20 +109,14 @@ export interface Deps {
   cwd?: string;
   envSecrets?: EnvSecrets;
   warn?: (message: string) => void;
+  /** `apply`: repo esperado; o `repo` do plano em disco tem de bater. */
+  repo?: string;
 }
 
-/** Máscara de dado pessoal + segredo em toda string. Sempre ANTES de truncar:
- *  um endereço cortado ao meio não casa mais com a máscara. */
-function sanitize<T>(value: T, envSecrets: EnvSecrets): T {
-  if (typeof value === "string") {
-    const masked = maskPersonalForPublic(value);
-    return (findSecrets(masked, envSecrets).length > 0 ? redactSecrets(masked, envSecrets) : masked) as T;
-  }
-  if (Array.isArray(value)) return value.map((v) => sanitize(v, envSecrets)) as T;
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, sanitize(v, envSecrets)])) as T;
-  }
-  return value;
+/** Cobre o que o `apply` usa do plano: recusa arquivo alterado depois do `plan`. */
+export function planHash(repo: string, items: PlanItem[]): string {
+  const content = { repo, items: items.map(({ signal, matches, covers }) => ({ signal, matches, covers })) };
+  return createHash("sha256").update(JSON.stringify(content)).digest("hex").slice(0, 16);
 }
 
 function loadSecretsOrThrow(): EnvSecrets {
@@ -298,7 +291,7 @@ export function buildPlan(editionDirs: string[], repo: string, deps: Deps = {}):
   });
 
   const plan: Plan = {
-    plan_id: createHash("sha256").update(JSON.stringify(items.map((i) => i.signal))).digest("hex").slice(0, 16),
+    plan_id: planHash(repo, items),
     repo,
     multi_edition: multi,
     editions: drafts.map((d) => d.draft.edition),
@@ -373,7 +366,28 @@ function commentBody(item: PlanItem, match: IssueMatch): string {
 
 const lastLine = (s: string): string => s.trim().split("\n").filter(Boolean).pop() ?? "";
 
-function createIssue(item: PlanItem, d: Decision, repo: string, run: GhRunFn, cwd: string): { url: string } | { error: string } {
+const issueMarker = (planId: string, index: number): string => `<!-- auto-reporter: ${planId}:${index} -->`;
+
+/** Procura a issue pelo marcador, na listagem (a busca do GitHub indexa com atraso). */
+function findCreated(marker: string, repo: string, run: GhRunFn, cwd: string): { url: string | null } | { error: string } {
+  const res = run(["issue", "list", "--repo", repo, "--state", "all", "--limit", "50", "--json", "number,url,body"], cwd);
+  try {
+    if (res.status !== 0) throw new Error(res.stderr.trim() || `status ${res.status}`);
+    const issues = JSON.parse(res.stdout) as { url: string; body?: string }[];
+    return { url: issues.find((i) => i.body?.includes(marker))?.url ?? null };
+  } catch (err) {
+    return { error: `não deu para conferir se a issue já existe: ${(err as Error).message}` };
+  }
+}
+
+function createIssue(
+  item: PlanItem,
+  d: Decision,
+  repo: string,
+  marker: string,
+  run: GhRunFn,
+  cwd: string,
+): { url: string } | { error: string } {
   const labels = ["post-mortem"];
   const latest = editionsOf(item).pop();
   if (latest && /^\d{6}$/.test(latest)) labels.push(`from-edition-${latest}`);
@@ -387,18 +401,28 @@ function createIssue(item: PlanItem, d: Decision, repo: string, run: GhRunFn, cw
     labels.push(...routed.labels);
     body = routed.body;
   }
+  body = `${body}\n\n${marker}`;
   const title = item.signal.title.replace(/\s+/g, " ").trim().slice(0, 250);
   const create = (ls: string[]) =>
     run(["issue", "create", "--repo", repo, "--title", title, "--label", ls.join(","), "--body", body], cwd);
 
-  let res = create(labels);
-  const missing = [...res.stderr.matchAll(/could not add label: '([^']+)' not found/gi)].map((m) => m[1]);
-  if (res.status !== 0 && missing.length > 0) {
+  let current = labels;
+  let res = create(current);
+  // O `gh` pode acusar uma label ausente por vez.
+  for (let attempt = 0; attempt < labels.length && res.status !== 0; attempt++) {
+    const missing = [...res.stderr.matchAll(/could not add label: '([^']+)' not found/gi)].map((m) => m[1]);
+    if (missing.length === 0) break;
     // `from-edition-*` nasce a cada edição; outra label ausente é só omitida.
     const lost = missing.filter(
       (l) => !(/^(from-edition-\d{6}|editor-reported)$/.test(l) && run(["label", "create", l, "--repo", repo], cwd).status === 0),
     );
-    res = create(labels.filter((l) => !lost.includes(l)));
+    current = current.filter((l) => !lost.includes(l));
+    res = create(current);
+  }
+  // Sem status (timeout): o GitHub pode ter criado a issue.
+  if (res.status === null) {
+    const found = findCreated(marker, repo, run, cwd);
+    if ("url" in found && found.url) return { url: found.url };
   }
   if (res.status !== 0) return { error: res.stderr.trim() || `gh issue create falhou (status ${res.status})` };
   const url = lastLine(res.stdout);
@@ -407,10 +431,18 @@ function createIssue(item: PlanItem, d: Decision, repo: string, run: GhRunFn, cw
 }
 
 export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
-  const run = maskingGhRun(deps.run ?? defaultAlarmGhRun);
   const cwd = deps.cwd ?? process.cwd();
   const envSecrets = deps.envSecrets ?? loadSecretsOrThrow();
+  const base = maskingGhRun(deps.run ?? defaultAlarmGhRun);
+  // O plano volta do disco: todo argumento é sanitizado de novo no envio.
+  const run: GhRunFn = (args, dir) => base(sanitize(args, envSecrets), dir);
   const plan = readJson<Plan>(internal(editionDirs[0], PLAN_FILE));
+  if (plan.repo !== (deps.repo ?? DEFAULT_REPO)) {
+    throw new Error(`plano de outro repo (${plan.repo}); nada foi enviado`);
+  }
+  if (planHash(plan.repo, plan.items) !== plan.plan_id || plan.items.some((item, i) => item.index !== i)) {
+    throw new Error("plano alterado depois do `plan` (hash não confere); nada foi enviado");
+  }
 
   const decisions = new Map<number, Decision>();
   if (plan.items.length > 0) {
@@ -425,6 +457,7 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
   }
 
   // Retomada: o que o mesmo plano já reportou não é enviado de novo.
+  const failedBefore = new Set<number>();
   const reports = editionDirs.map((dir, i) => {
     const edition = plan.editions[i];
     const path = internal(dir, REPORT_FILE);
@@ -440,9 +473,10 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
       signals_total: plan.items.filter((it) => it.covers[edition]).length,
       reported: previous.reported ?? [],
       skipped: previous.skipped ?? [],
-      failed: [],
+      failed: previous.failed ?? [],
       error_md: previous.error_md ?? [],
     };
+    for (const e of report.failed) failedBefore.add(e.index);
     return { path, report };
   });
   const done = new Set(reports.flatMap(({ report: r }) => [...r.reported, ...r.skipped, ...r.error_md].map((e) => e.index)));
@@ -464,15 +498,23 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
   for (const item of plan.items) {
     if (done.has(item.index)) continue;
     const d = decisions.get(item.index);
+    for (const { report } of reports) report.failed = report.failed.filter((e) => e.index !== item.index);
     const fail = (error: string) => {
       const safe = sanitize(error, envSecrets);
       failures.push({ index: item.index, error: safe });
       record(item, "failed", { action: "failed", error: safe });
     };
     if (!d) fail("sem decisão para este índice");
-    else if (d.action === "ignore") record(item, "skipped", { reason: sanitize(d.reason ?? "ignorado", envSecrets) });
-    else if (d.action === "create") {
-      const res = createIssue(item, d, plan.repo, run, cwd);
+    else if (d.action === "ignore") {
+      // Só o `error.md` pode ser descartado; sinal do draft nunca some calado.
+      if (item.signal.kind !== ERROR_LOG_KIND) fail(`ignore não vale para sinal ${item.signal.kind}`);
+      else record(item, "skipped", { reason: sanitize(d.reason ?? "ignorado", envSecrets) });
+    } else if (d.action === "create") {
+      const marker = issueMarker(plan.plan_id, item.index);
+      // Falha anterior pode ter criado a issue: conferir antes de criar outra.
+      const found = failedBefore.has(item.index) ? findCreated(marker, plan.repo, run, cwd) : { url: null };
+      const res =
+        "error" in found ? found : found.url ? { url: found.url } : createIssue(item, d, plan.repo, marker, run, cwd);
       if ("error" in res) fail(res.error);
       else {
         created.push(`#${res.url.split("/").pop()}`);
@@ -507,14 +549,14 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
     const sections = failures.map(
       (f) => `# ${inline(plan.items[f.index].signal.title)}\n\nFalha: ${inline(f.error)}\n\n${issueBody(plan.items[f.index])}`,
     );
-    writeFileAtomic(fallback, sections.join("\n\n") + "\n");
+    writeFileAtomic(fallback, sanitize(sections.join("\n\n"), envSecrets) + "\n");
   }
 
   return {
     action: plan.items.length === 0 ? "none" : "reported",
     signals_total: plan.items.length,
     reported_count: created.length + commented.length,
-    skipped_count: [...decisions.values()].filter((d) => d.action === "ignore").length,
+    skipped_count: [...decisions.values()].filter((d) => d.action === "ignore" && plan.items[d.index].signal.kind === ERROR_LOG_KIND).length,
     issues_created: created,
     issues_commented: commented,
     failed: failures,
@@ -538,7 +580,7 @@ function main(): void {
     process.exit(2);
   }
   if (command === "apply") {
-    const out = applyDecisions(dirs);
+    const out = applyDecisions(dirs, { repo });
     console.log(JSON.stringify(out, null, 2));
     if (out.failed.length > 0) process.exit(1);
     return;
