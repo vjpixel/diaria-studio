@@ -38,6 +38,7 @@ import {
   isBrutoCandidate,
   isInsidePath,
   isStable,
+  linkLegacyLocalRoot,
   main,
   mergeTargets,
   newestEditionOf,
@@ -597,6 +598,10 @@ describe("#13229 — platform.config.json traz a pasta local do Mac (decisão de
     assert.equal(premiereBrutoRootFrom(cfg), r.ok);
   });
 
+  it("#16565: a pasta local não carrega o nome da conta do Mac", () => {
+    assert.match(video.premiere_bruto_root, /^\/Users\/Shared\//);
+  });
+
   it("a pasta local não fica dentro do premiere_root nem do CloudStorage do Drive (checagem por texto; o script do Mac confere o realpath)", () => {
     assert.equal(typeof video.premiere_root, "string", "premiere_root saiu do config");
     const r = parsePremiereBrutoRoot(video.premiere_bruto_root);
@@ -604,5 +609,44 @@ describe("#13229 — platform.config.json traz a pasta local do Mac (decisão de
     assert.equal(r.ok.includes("/Library/CloudStorage/"), false, "a cópia local não pode morar no Drive");
     assert.equal(isInsidePath(r.ok, video.premiere_root), false);
     assert.equal(isInsidePath(video.premiere_root, r.ok), false);
+  });
+});
+
+describe("#16565: pasta nova sob /Users/Shared reaproveita a antiga do home", () => {
+  const setup = () => {
+    const base = mkdtempSync(join(tmpdir(), "bruto-legado-"));
+    const home = join(base, "home");
+    const shared = join(base, "Shared").replace(/\\/g, "/");
+    return { home, shared, legacy: join(home, "Projects", "diaria-video-local"), local: `${shared}/diaria-video-local` };
+  };
+
+  it("cria o atalho e o que está na pasta antiga aparece no caminho novo", () => {
+    const { home, shared, legacy, local } = setup();
+    mkdirSync(join(legacy, ED), { recursive: true });
+    writeFileSync(join(legacy, ED, "a.mp4"), "x");
+    assert.equal(linkLegacyLocalRoot(local, home, shared), true);
+    assert.equal(readFileSync(`${local}/${ED}/a.mp4`, "utf8"), "x");
+    assert.equal(linkLegacyLocalRoot(local, home, shared), false, "a 2ª rodada não mexe");
+  });
+
+  it("não cria nada sem pasta antiga, com o caminho novo já ocupado, ou fora de /Users/Shared", () => {
+    const { home, shared, legacy, local } = setup();
+    assert.equal(linkLegacyLocalRoot(local, home, shared), false);
+    assert.equal(existsSync(local), false);
+    mkdirSync(legacy, { recursive: true });
+    assert.equal(linkLegacyLocalRoot(local, home), false, "raiz fora de /Users/Shared");
+    mkdirSync(local, { recursive: true });
+    assert.equal(linkLegacyLocalRoot(local, home, shared), false);
+    assert.deepEqual(readdirSync(local), []);
+  });
+
+  it("main liga a pasta antiga quando a raiz vem do config", async () => {
+    const { home, shared, legacy, local } = setup();
+    mkdirSync(legacy, { recursive: true });
+    const config = join(home, "config.json");
+    const drive = join(home, "drive").replace(/\\/g, "/");
+    writeFileSync(config, JSON.stringify({ publishing: { video: { premiere_root: drive, premiere_bruto_root: local } } }));
+    assert.equal(await main([ED, "--config", config, "--clean-only"], { home, sharedRoot: shared }), 0);
+    assert.equal(existsSync(local), true);
   });
 });

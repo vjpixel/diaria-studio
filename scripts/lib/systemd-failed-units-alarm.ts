@@ -28,7 +28,7 @@
  * disparou" via `data/editions/{AAMMDD}/` + `overnight-schedule.log`.
  *
  * **Units fora do prefixo (#14475):** `SYSTEMD_ALARM_EXTRA_UNITS` lista, por
- * nome exato, as units do `300` que não são deste repo mas que ninguém mais
+ * nome (exceção: glob estreito `{prefixo}-*`, #16565), as units do `300` que não são deste repo mas que ninguém mais
  * vigia (o `backup-fluxo-criativo.service` ficou `failed` 15 noites seguidas
  * sem alarme). Lista explícita, nunca um glob amplo: um `*.service` pegaria
  * units do sistema/desktop que não são problema do editor.
@@ -42,7 +42,7 @@
 export type SystemdAlarmUnitPriority = "P1" | "P2" | "P3";
 
 export interface SystemdAlarmExtraUnit {
-  /** Nome EXATO da unit (sem glob). */
+  /** Nome exato da unit, ou glob estreito `{prefixo}-*.service` (ver `extraAlarmUnit`). */
   unit: string;
   /** Prioridade da issue: units de outro projeto não são P1 da diária. */
   priority: SystemdAlarmUnitPriority;
@@ -68,10 +68,11 @@ export const SYSTEMD_ALARM_EXTRA_UNITS: readonly SystemdAlarmExtraUnit[] = [
       "falha por token da Meta vencido, Hotmart fora ou OAuth revogado ficava sem aviso (#15181)",
   },
   {
-    unit: "cobranca-bruna.service",
+    // #16565: glob para o nome da unit no 300 não entrar no repo (e sobreviver a renomeá-la lá).
+    unit: "cobranca-*.service",
     priority: "P3",
     reason:
-      "cobrança por e-mail a cada 3 dias (~/bin/cobranca-bruna.mts, fora do repo), timer 10:00 BRT no 300; " +
+      "cobrança por e-mail a cada 3 dias (script em ~/bin, fora do repo), timer 10:00 BRT no 300; " +
       "falha do OAuth do Gmail ou do gh parava a cobrança sem aviso. Temporária: sai daqui junto com as " +
       "units quando a #13742 e a #13373 fecharem (#16252)",
   },
@@ -114,7 +115,13 @@ export function extraAlarmUnit(
   unitName: string,
   extras: readonly SystemdAlarmExtraUnit[] = SYSTEMD_ALARM_EXTRA_UNITS,
 ): SystemdAlarmExtraUnit | null {
-  return extras.find((u) => u.unit === unitName) ?? null;
+  return (
+    extras.find((u) => {
+      const [prefix, suffix] = u.unit.split("*");
+      if (suffix === undefined) return u.unit === unitName;
+      return unitName.length >= prefix.length + suffix.length && unitName.startsWith(prefix) && unitName.endsWith(suffix);
+    }) ?? null
+  );
 }
 
 /** Pure — prioridade da issue: P1 para `diaria-*` (pipeline), a da lista para as extras. */
