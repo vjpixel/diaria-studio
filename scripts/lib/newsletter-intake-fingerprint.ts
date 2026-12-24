@@ -63,7 +63,7 @@ function sha(text: string | Buffer): string {
  * Pura sobre o filesystem: mesma entrada → mesmo hash. `auditedKeys` são
  * URLs já canonicalizadas (`canonicalize(url).toLowerCase()`).
  */
-export function computeIntakeFingerprint(editionDir: string, registryPath: string, auditedKeys: Iterable<string>): string {
+export function computeIntakeFingerprint(editionDir: string, registryPath: string, auditedKeys: Iterable<string>, localRegistryPath?: string): string {
   const audited = new Set(auditedKeys);
   const internal = resolve(editionDir, "_internal");
   const parts: string[] = [];
@@ -72,6 +72,9 @@ export function computeIntakeFingerprint(editionDir: string, registryPath: strin
     parts.push(`${f}:${existsSync(p) ? sha(readFileSync(p)) : "-"}`);
   }
   parts.push(`registry:${existsSync(registryPath) ? sha(readFileSync(registryPath)) : "-"}`);
+  // #16649: rejeição gravada só no registro local também desatualiza o relatório.
+  // Sem o arquivo nada entra, e o hash de relatórios anteriores segue igual.
+  if (localRegistryPath && existsSync(localRegistryPath)) parts.push(`local-registry:${sha(readFileSync(localRegistryPath))}`);
   const reviewedPath = resolve(editionDir, "02-reviewed.md");
   if (existsSync(reviewedPath)) {
     const entries = reviewedEntries(readFileSync(reviewedPath, "utf8"))

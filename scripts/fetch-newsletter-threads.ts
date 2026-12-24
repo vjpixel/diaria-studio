@@ -98,6 +98,10 @@ export interface CapturedThread {
   urls_extraidas?: string[]; // preservados do corpo completo (#8668)
   /** #12188: a mensagem traz List-ID ou List-Unsubscribe. */
   newsletter_headers?: boolean;
+  /** #16649: cabeçalhos de envio, para a auditoria detectar serviço de envio em massa. */
+  list_id?: string;
+  list_unsubscribe?: string;
+  return_path?: string;
   /** #12188: thread com metadados mas sem conteúdo aproveitável (motivo legível). */
   capture_error?: string;
   /**
@@ -375,6 +379,7 @@ export async function fetchThread(
     date,
     body: truncated,
     newsletter_headers: hasNewsletterHeaders(headers),
+    ...sendingHeaders(headers),
     ...(unreadable ? { capture_error: "Sem corpo legível" } : {}),
     urls_extraidas: urls_completo.length > 0 ? urls_completo : undefined,
   };
@@ -382,6 +387,12 @@ export async function fetchThread(
 
 function hasNewsletterHeaders(headers: Array<{ name: string; value: string }>): boolean {
   return headers.some((h) => /^(list-id|list-unsubscribe)$/i.test(h.name));
+}
+
+/** #16649: cabeçalhos de envio (truncados) gravados na captura e na descoberta. */
+function sendingHeaders(headers: Array<{ name: string; value: string }>) {
+  const optional = (name: string) => getHeader(headers, name).slice(0, 300) || undefined;
+  return { list_id: optional("List-ID"), list_unsubscribe: optional("List-Unsubscribe"), return_path: optional("Return-Path") };
 }
 
 const DISCOVERY_HEADERS = ["From", "Subject", "List-ID", "List-Unsubscribe", "Return-Path"];
@@ -405,15 +416,12 @@ export async function fetchThreadMetadata(
   const headers = msg.payload.headers ?? [];
   if (!hasNewsletterHeaders(headers)) return null;
   const dateMs = Number((msg.internalDate ?? "").trim());
-  const optional = (name: string) => getHeader(headers, name).slice(0, 300) || undefined;
   return {
     thread_id: thread.id,
     sender: getHeader(headers, "From"),
     subject: getHeader(headers, "Subject"),
     date: msg.internalDate && !isNaN(dateMs) ? new Date(dateMs).toISOString() : "",
-    list_id: optional("List-ID"),
-    list_unsubscribe: optional("List-Unsubscribe"),
-    return_path: optional("Return-Path"),
+    ...sendingHeaders(headers),
   };
 }
 

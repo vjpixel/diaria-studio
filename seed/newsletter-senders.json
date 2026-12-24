@@ -126,11 +126,6 @@
       "status": "aprovado",
       "reason": "decisão do editor no gate da edição 261211",
       "decided_at": "2026-12-11T02:30:19Z"
-    },
-    "sabrinaabg@gmail.com": {
-      "status": "rejeitado",
-      "reason": "decisão do editor no gate da edição 261215",
-      "decided_at": "2026-12-14T18:14:50Z"
     }
   }
 }

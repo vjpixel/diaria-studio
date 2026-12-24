@@ -40,7 +40,7 @@ Scores suplementares são só auditoria, não promovem nem reintroduzem itens na
 
 #### Remetentes novos
 
-A descoberta (`_internal/discovered-newsletters.json`, só metadados) acha newsletters de remetentes sem decisão. Ela nunca entra no pool nem na linha de cobertura. Só é oferecido para decisão o remetente cujos cabeçalhos apontam para um serviço de envio em massa conhecido (`newsletter_auto_capture.bulk_service_domains`); o resto aparece no relatório só como contagem, sem endereço (privacidade: lista de discussão ou pessoa física).
+A descoberta (`_internal/discovered-newsletters.json`, só metadados) acha newsletters de remetentes sem decisão. Ela nunca entra no pool nem na linha de cobertura. Só é oferecido para decisão o remetente cujos cabeçalhos apontam para um serviço de envio em massa conhecido (`newsletter_auto_capture.bulk_service_domains`); o resto aparece no relatório só como contagem, sem endereço (privacidade: lista de discussão ou pessoa física). O mesmo vale para remetente capturado sem decisão (#16649): sem o sinal, vira `captured_without_bulk_service`, não pergunta.
 
 Se houver `pending_senders`, perguntar UMA vez em lote ao editor quais aprovar e quais rejeitar, usando endereços exatos. Cada resposta explícita vira entrada em um JSON `{ "{REMETENTE}": { "status": "aprovado" ou "rejeitado", "reason": "decisão do editor no gate da edição AAMMDD", "decided_at": "ISO timestamp" } }`. Persistir com:
 
@@ -48,7 +48,7 @@ Se houver `pending_senders`, perguntar UMA vez em lote ao editor quais aprovar e
 npx tsx scripts/audit-newsletter-intake.ts --decisions {ARQUIVO_DO_LOTE}.json --edition {AAMMDD} --edition-dir {EDITION_DIR}
 ```
 
-O comando valida o lote inteiro antes de gravar e atualiza atomicamente `seed/newsletter-senders.json`; versionar esse caminho explícito. Rejeição de remetente que não estava em `pending_senders` da edição não é gravada (sai como `skipped_rejections`). Nunca decidir pelo conteúdo nem re-perguntar remetentes já decididos. `--no-gates` não aprova remetentes: mantém `novo-pendente`, mostra a lista e deixa a decisão para sessão com editor.
+O lote tem endereços: gravá-lo em `{EDITION_DIR}/_internal/`, nunca no repo. O comando valida o lote inteiro antes de gravar e atualiza atomicamente `seed/newsletter-senders.json`; versionar esse caminho explícito quando ele mudar. Rejeição de pessoa física vai para `data/newsletter-senders-local.json`, fora do git, e nunca para o seed, que é público (#16649): endereço de provedor pessoal vai sozinho; pessoa em domínio próprio leva `"pessoa_fisica": true` na entrada do lote. Nunca colar o endereço dela em commit, PR, issue ou comentário. Newsletter pública aprovada num endereço de provedor pessoal reprova o `check-no-real-emails` enquanto o endereço exato não entrar em `scripts/lib/email-allowlist.mjs`. Rejeição de remetente que não estava em `pending_senders` da edição não é gravada (sai como `skipped_rejections`). Nunca decidir pelo conteúdo nem re-perguntar remetentes já decididos. `--no-gates` não aprova remetentes: mantém `novo-pendente`, mostra a lista e deixa a decisão para sessão com editor.
 
 Após aprovar remetentes, buscar as threads deles (a descoberta não lê corpo), extrair os links e re-auditar. O `--no-sentinel` é obrigatório nesse re-fetch: o sentinel `.capture-newsletter-failed.json` é da captura do Stage 0, e uma busca suplementar não pode apagá-lo (escondendo a falha da linha de cobertura) nem gravá-lo:
 
