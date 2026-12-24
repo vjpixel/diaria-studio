@@ -51,7 +51,7 @@ describe("mensal-apoiadores: audiência só é gravada depois do gate (#16736)",
     // Prosa inclusive: um `--push` de audiência antes do gate não volta por texto.
     assert.doesNotMatch(
       between(text, "## Passo 0 —", "## Passo 2 —"),
-      /(sync-apoio-[a-z-]+-kit|build-apoiador-allowlist)\.ts[^\n]*(\n\s*)?--push/,
+      /(sync-apoio-[a-z-]+-kit|build-apoiador-allowlist)\.ts[^\n]*(\n\s*)?--push|\/diaria-apoios-sync[^\n]*--push/,
     );
   });
 
@@ -62,6 +62,7 @@ describe("mensal-apoiadores: audiência só é gravada depois do gate (#16736)",
     const order = [
       "sync-apoio-nivel-kit.ts --push",
       "Esperar o nível convergir",
+      "sync-apoio-mensal-tag-kit.ts --show-emails",
       "sync-apoio-mensal-tag-kit.ts --push",
       "build-apoiador-allowlist.ts --push",
     ].map((s) => push.indexOf(s));
@@ -76,7 +77,11 @@ describe("clarice-envio: sem resposta não há --volume (#16736)", () => {
 
   it("manda parar sem resposta e não trata silêncio como confirmação", () => {
     assert.match(text, /Sem resposta do editor, parar/);
-    assert.doesNotMatch(text, /OU não respondeu/i);
+    assert.doesNotMatch(
+      text.replace(/\n#?\s*/g, " "),
+      /(não\s+respond\w+|sem\s+resposta|silêncio|sem\s+editor)[^.;]{0,120}?(\bsegue\b|\bseguir\b|\bassum\w+|vale como|mesmo volume)/i,
+    );
+    assert.match(text, /# 2a\. Editor respondeu[^\n]*\nnpx tsx scripts\/clarice-envio-run\.ts --volume/);
   });
 
   it("invocação sem gate roda sem --volume e registra default_policy", () => {
@@ -92,17 +97,19 @@ describe("brevo-diaria: Passo 8 agenda pelo script (#16736)", () => {
   const passo8 = between(text, "## Passo 8 —", "## Fora de escopo");
 
   it("usa schedule-daily-brevo.ts, só com flags que o script lê", () => {
-    const [cmd, ...rest] = commands(passo8);
-    assert.equal(rest.length, 0);
-    assert.equal(cmd.script, "scripts/schedule-daily-brevo.ts");
-    assert.ok(existsSync(resolve(root, cmd.script)));
-    const source = readFileSync(resolve(root, cmd.script), "utf8");
+    const scripts = commands(passo8).map((c) => c.script);
+    assert.deepEqual(scripts, ["scripts/resolve-edition-scheduled-at.ts", "scripts/schedule-daily-brevo.ts"]);
+    for (const s of scripts) assert.ok(existsSync(resolve(root, s)), s);
+    const source = scripts.map((s) => readFileSync(resolve(root, s), "utf8")).join("\n");
     const flags = [...passo8.matchAll(/--([a-z][a-z-]+)/g)].map((m) => m[1]);
     assert.ok(flags.includes("edition-dir") && flags.includes("scheduled-at"));
     for (const flag of flags) assert.ok(source.includes(`"${flag}"`), `flag inexistente: --${flag}`);
   });
 
   it("não volta a mandar o PUT manual", () => {
-    assert.doesNotMatch(text, /PUT \/emailCampaigns|"scheduledAt"|Não existe script|chamada\s+direta à API Brevo/i);
+    assert.doesNotMatch(
+      text,
+      /PUT\s+\S*emailCampaigns|-X\s*PUT|--request[\s=]+PUT|"scheduledAt"|Não existe script|chamada\s+direta à API Brevo/i,
+    );
   });
 });

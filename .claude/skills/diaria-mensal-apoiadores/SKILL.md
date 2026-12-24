@@ -113,7 +113,8 @@ fecha de ponta a ponta com `--skip apoiase`.
   "{decisão}"`. É terminal como `done` (nova rodada não o refaz, sem precisar
   repetir o `--skip`; `--force {canal}` refaz).
 - `--dry-run` — roda o preflight, gera os textos e mostra tudo no gate;
-  **para no gate**, sem publicar/agendar/gravar nada e sem nenhum `--push`.
+  **para no gate**, sem publicar/agendar, sem nenhum `--push` e sem gravar no
+  Kit/KV (arquivos locais podem ser atualizados).
 - `--force canal[,canal]` — reexecuta SÓ os canais nomeados que já estão
   `done` (mesmos tokens do `--skip`, inclusive `{rede}:d{N}` pra 1 post só).
   **Nunca global**: um `--force` sem lista
@@ -381,7 +382,8 @@ E-mail (Kit, tag {kit_apoiadores.audience_tag}, N membros hoje, {rascunho | agen
 Audiência (Passo 0.6, nada gravado ainda; o "sim" autoriza o Passo 2b):
   apoio_nivel: {adições, trocas, remoções (ou bloqueadas), veredito do blast radius}
   tag: {quem entra/sai, calculado sobre o apoio_nivel atual}
-  allowlist da página: {N e-mails | recusa}
+  allowlist da página: {N e-mails | erro nos dados}
+  (a comparação com o KV e as recusas da allowlist só saem no Passo 2b)
 
 Apoia.se (restrito R$10+, publica AGORA se aprovado):
 {apoiase.md}
@@ -418,8 +420,9 @@ resposta. **`--dry-run` para aqui**, sem nenhum `--push`.
 Só com o Passo 0.6 feito nesta execução. Mesmo mecanismo de
 `/diaria-apoios-sync` (Passos 3 e 4):
 
-1. `npx tsx scripts/sync-apoio-nivel-kit.ts --push` (pulado se o diff de nível
-   veio vazio).
+1. Repetir o dry-run do nível (`sync-apoio-nivel-kit.ts --show-emails`). Se o
+   diff mudou em relação ao aprovado no gate, mostrar e parar. Igual e não
+   vazio: `npx tsx scripts/sync-apoio-nivel-kit.ts --push`.
 2. **Esperar o nível convergir:** a lista do Kit, que o sync da tag lê, serve
    `fields` defasado. Repetir o dry-run do nível até os e-mails gravados saírem
    do diff; enquanto não saem, não reaplicar nem projetar a tag: esperar
@@ -431,7 +434,8 @@ Só com o Passo 0.6 feito nesta execução. Mesmo mecanismo de
 5. `npx tsx scripts/build-apoiador-allowlist.ts --push`
 
 `--force-blast-radius` e `--allow-partial` nunca sem confirmação específica do
-editor. Comando recusado ou falho: não seguir para o Passo 4 (e-mail).
+editor. Comando recusado ou falho, ou remoção bloqueada por dados parciais
+(quem deveria sair ainda receberia): não seguir para o Passo 4 (e-mail).
 
 ## Passo 3 — página (canal `pagina`)
 

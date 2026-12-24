@@ -341,6 +341,20 @@ editor já tenha dito "pode agendar" de forma genérica.
 
 Agende sempre pelo script, nunca por chamada direta à API (#16736):
 
+**Semanal dividida (#11286):** se `_internal/brevo-diaria-published.json` tiver
+`terca_campaign_id`, o mesmo comando agenda também a campanha de terça, 24h
+depois do horário informado. Avisar o editor das duas datas antes de pedir a
+confirmação.
+
+O `<ISO8601>` sai do resolvedor (horário BRT na data da edição; exit ≠ 0 = não
+agendar):
+
+```bash
+npx tsx scripts/resolve-edition-scheduled-at.ts --aammdd AAMMDD --hhmm HH:MM
+```
+
+Para outra data, escrever o ISO com fuso explícito (`Z` ou `-03:00`), nunca sem.
+
 ```bash
 npx tsx scripts/schedule-daily-brevo.ts --edition-dir <edition-dir> --scheduled-at <ISO8601>
 ```
@@ -351,9 +365,13 @@ PUT, relê por GET e grava o estado. O campaign id vem de
 Data diferente da data da edição é recusada (exit 6); só com o editor
 confirmando essa data, acrescentar `--allow-other-date`.
 
-Exit ≠ 0 = não agendado (ou não confirmado): relatar o `reason` do JSON e
-parar; os códigos estão no cabeçalho do script. No sucesso, reporte o
-`scheduledAt` do JSON (lido de volta da Brevo).
+No sucesso, reporte o `scheduledAt` do JSON (lido de volta da Brevo) e, se vier
+`terca`, também `terca.scheduledAt` e `terca.campaignId`.
+
+Exit ≠ 0: relatar o `reason` do JSON e parar (códigos no cabeçalho do script).
+Na semanal dividida, exit 3/4/5 pode ser só a de terça, com a de segunda já
+agendada (o `reason` diz); repetir o mesmo comando pula a de segunda e tenta a
+de terça. Exit 5 é cota da conta: não repetir antes de ela virar.
 
 ## Fora de escopo desta skill
 
