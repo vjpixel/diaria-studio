@@ -2548,6 +2548,20 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     issue: "#5563",
   },
   {
+    name: "Diaria-Studio-Tunnel-Access-Check",
+    failover: "skip",
+    description:
+      "confere que studio.diar.ia.br segue bloqueado pelo Cloudflare Access para pedido sem credencial (#16367)",
+    // Exit 1 (vazou) e 2 (nao deu para confirmar) deixam a unit `failed`; quem
+    // abre a issue P1 e manda o e-mail e o Diaria-Systemd-Failed-Units-Alarm.
+    // `--url` fixo: STUDIO_REMOTE_URL nao esta no .env do 300.
+    steps: [{ key: "verify", script: "scripts/studio/verify-remote-tunnel.ts", args: ["--url", "https://studio.diar.ia.br"] }],
+    logPath: "studio-tunnel-access/.check.log",
+    schedule: { kind: "daily", hour: 10, minute: 52 },
+    retryOnTransientNetwork: true, // #13017: um GET sem credencial, sem efeito
+    issue: "#16367",
+  },
+  {
     name: "Diaria-Studio-Liveness-Alarm",
     failover: "skip",
     description:

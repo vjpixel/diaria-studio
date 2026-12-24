@@ -11,6 +11,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import ts from "typescript";
 import { escapeHtml, escapeHtmlOrEmpty } from "../scripts/studio-ui/public/html-escape.js";
+// @ts-expect-error -- módulo de browser sem .d.ts
+import { previewSandboxFor } from "../scripts/studio-ui/public/revisao-guards.js";
 
 const PUBLIC = resolve(import.meta.dirname, "..", "scripts", "studio-ui", "public");
 
@@ -81,16 +83,28 @@ describe("revisão: erro da prévia aparece escapado (#16484)", () => {
   it("showPreviewError escreve a mensagem escapada no iframe", () => {
     const src = readFileSync(join(PUBLIC, "revisao.js"), "utf8");
     const sf = ts.createSourceFile("revisao.js", src, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-    const fn = sf.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === "showPreviewError");
-    assert.ok(fn);
+    const declaracao = (nome: string) => {
+      const fn = sf.statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === nome);
+      assert.ok(fn, nome);
+      return fn.getText(sf);
+    };
     // Só injeta o que revisao.js de fato importa do módulo comum: sem o import, ReferenceError.
     const importa = /import \{[^}]*\bescapeHtml\b[^}]*\} from "\.\/html-escape\.js"/.test(src);
-    const frame = { srcdoc: "", removeAttribute() {} };
-    const show = new Function("el", ...(importa ? ["escapeHtml"] : []), `${fn.getText(sf)}; return showPreviewError;`)(
-      { previewFrame: frame },
-      ...(importa ? [escapeHtml] : []),
-    ) as (err: unknown) => void;
+    // #16367: o iframe chega em sandbox, como depois da aba do HTML final.
+    const atributos = new Map([["sandbox", "allow-popups"]]);
+    const frame = {
+      srcdoc: "",
+      removeAttribute: (nome: string) => void atributos.delete(nome),
+      setAttribute: (nome: string, valor: string) => void atributos.set(nome, valor),
+    };
+    const show = new Function(
+      "el",
+      "previewSandboxFor",
+      ...(importa ? ["escapeHtml"] : []),
+      `${declaracao("applyPreviewSandbox")}; ${declaracao("showPreviewError")}; return showPreviewError;`,
+    )({ previewFrame: frame }, previewSandboxFor, ...(importa ? [escapeHtml] : [])) as (err: unknown) => void;
     show(new Error("<img src=x onerror=alert(1)>"));
     assert.ok(frame.srcdoc.includes("Erro ao carregar preview: &lt;img src=x onerror=alert(1)&gt;"), frame.srcdoc);
+    assert.equal(atributos.has("sandbox"), false, "a mensagem de erro não herda o sandbox da aba anterior");
   });
 });

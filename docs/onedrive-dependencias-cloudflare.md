@@ -656,6 +656,7 @@ escritor por fase, o `300` só cria e o Neo só atualiza).
 | Diaria-Data-Conflict-Alarm | interval 1h | registro (#14566) | `scripts/data-conflict-alarm.ts` | `data-conflict-alarm/.alarm.log` |  | G13, G10 |
 | Diaria-GDrive-Sync-Alarm | interval 1h | armada | `scripts/gdrive-sync-alarm.ts` | `gdrive-sync-alarm/.alarm.log` |  | G13, G10 |
 | Diaria-Systemd-Failed-Units-Alarm | interval 2h | armada | `scripts/systemd-failed-units-alarm.ts` | `systemd-failed-units-alarm/.alarm.log` |  | G10 |
+| Diaria-Studio-Tunnel-Access-Check | diária 10:52 | declarada | `scripts/studio/verify-remote-tunnel.ts` | `studio-tunnel-access/.check.log` |  | G10 |
 | Diaria-Studio-Liveness-Alarm | interval 1h | armada | `scripts/studio-liveness-alarm.ts` | `studio-liveness-alarm/.alarm.log` |  | G10 |
 | Diaria-Edicao-Diaria-Staleness-Alarm | daily 18:20 | armada | `scripts/edicao-diaria-staleness-alarm.ts` | `edicao-diaria-staleness-alarm/.alarm.log` |  | G1, G10 |
 | Diaria-Remediate-Never-Armed-Tasks | daily 18:15 | armada | `scripts/remediate-never-armed-tasks.ts` | `task-never-armed-alarm/.remediate-run.log` |  | G10 |

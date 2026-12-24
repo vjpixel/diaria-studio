@@ -258,6 +258,8 @@ describe("registro: quem tem retry de rede (#13017)", () => {
     // idempotente, falha não apaga a última lista boa. Daily (retry exige não-interval).
     "Diaria-Aula-Inscritos",
     "Diaria-Aula-Inscritos-Noite",
+    // #16367: um GET sem credencial no host publico do Studio, sem efeito.
+    "Diaria-Studio-Tunnel-Access-Check",
   ];
   // Enviam e NÃO são idempotentes sob rerrodada (15/11/2026):
   // - Onboarding-Welcome-Run: o e-mail 1/2 só é marcado depois da resposta do
