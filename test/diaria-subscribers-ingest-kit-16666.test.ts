@@ -1,6 +1,14 @@
 /**
  * #16666: falta pequena e estável deixa de ser relida; 429 espera antes de
  * desistir; releitura que falha não rebaixa nem apaga a leitura anterior.
+ *
+ * Fontes das fixtures:
+ * - 429: https://developers.kit.com/api-reference/rate-limits (limite e corpo
+ *   em texto). O caso com `retry-after` é defensivo: a doc diz que o 429 não
+ *   traz o cabeçalho.
+ * - `subscribers`/`pagination` de `/subscribers/filter`: registro ao vivo de
+ *   28/08/2026 citado na docstring de `fetchAudience`
+ *   (`scripts/kit-provider-split.ts`).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -62,6 +70,21 @@ describe("falta pequena e estável (#16666)", () => {
     assert.equal((await reler(deps(199, 200), parcial(199), "2026-12-02T07:00:00.000Z")).status, "partial");
     assert.equal((await reler(deps(199, 200), parcial(198))).status, "partial");
     assert.equal((await reler(deps(197, 200), parcial(197))).status, "partial");
+  });
+
+  it("falha no refinamento por link segue partial, mesmo com falta estável e envio antigo", async () => {
+    const entry = await reler(
+      {
+        ...deps(199, 200),
+        getBroadcastLinkClicks: async () => {
+          throw new Error("falha no link");
+        },
+        fetchUrlClicks: async () => ({ emails: [], descartadas: 0 }),
+      },
+      parcial(199),
+    );
+    assert.equal(entry.status, "partial");
+    assert.match(entry.error!, /refinamento por-link/);
   });
 
   it("main: a 2ª rodada aceita o envio e a 3ª não o relê", async () => {
