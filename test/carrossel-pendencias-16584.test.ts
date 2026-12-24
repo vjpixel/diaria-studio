@@ -86,7 +86,7 @@ describe("video_unico.py (#16584)", () => {
 
   // Ponta a ponta: precisa do Python com OpenCV (o da montagem) e do ffmpeg; a CI não tem.
   const skip = !(works(python, ["-c", "import cv2, numpy"]) && works("ffmpeg", ["-version"])) && "sem Python com OpenCV ou ffmpeg";
-  it("juntar: slides sintéticos viram um vídeo com áudio e todos os quadros", { skip }, async () => {
+  it("juntar: cenas sintéticas viram um vídeo sem som e com todos os quadros", { skip }, async () => {
     const dir = mkdtempSync(join(tmpdir(), "juntar-16584-"));
     try {
       const svg = (fill: string) =>
@@ -95,20 +95,24 @@ describe("video_unico.py (#16584)", () => {
             `<rect x="80" y="160" width="40" height="60" fill="#171411"/><rect x="140" y="160" width="40" height="60" fill="#171411"/>` +
             `<rect y="550" width="1080" height="800" fill="${fill}"/><circle cx="540" cy="950" r="200" fill="#ddaa33"/></svg>`,
         );
-      for (const [n, fill] of [[1, "#225577"], [2, "#774422"]] as const) {
-        const still = join(dir, `${n}.png`);
-        await sharp(svg(fill)).png().toFile(still);
-        const r = spawnSync("ffmpeg", ["-v", "error", "-loop", "1", "-framerate", "24", "-i", still, "-frames:v", "108", "-pix_fmt", "yuv420p", join(dir, `slide-${n}.mp4`)], { encoding: "utf8", windowsHide: true });
-        assert.equal(r.status, 0, r.stderr);
+      mkdirSync(join(dir, "pintura"));
+      // As entradas do `juntar`: a camada de texto (base-N.png) e as 16 pinturas sem texto (limpa-N.npy).
+      for (const n of [1, 2]) {
+        await sharp({ create: { width: 1080, height: 1350, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+          .composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350"><rect x="80" y="160" width="40" height="60" fill="#fbfaf6"/><rect x="140" y="160" width="40" height="60" fill="#fbfaf6"/></svg>`), left: 0, top: 0 }])
+          .png()
+          .toFile(join(dir, "pintura", `base-${n}.png`));
+        const npy = spawnSync(python, ["-c", `import sys,numpy as np; np.save(sys.argv[1], np.full((16,1350,1080,3), ${n * 60}, np.uint8))`, join(dir, "pintura", `limpa-${n}.npy`)], { encoding: "utf8", windowsHide: true });
+        assert.equal(npy.status, 0, npy.stderr);
       }
       await sharp(svg("#fbfaf6")).jpeg().toFile(join(dir, "convite.jpg"));
       const out = join(dir, "video.mp4");
-      // O próprio script sai com erro se o vídeo não tiver os 2 x 120 + 125 quadros.
+      // O próprio script sai com erro se o vídeo não tiver os 96 (capa) + 156 (card) + 108 (convite) quadros.
       const r = spawnSync(python, ["-B", "-P", join(SCRIPTS, "video_unico.py"), "juntar", dir, "2", out], { encoding: "utf8", windowsHide: true, timeout: 600_000 });
       assert.equal(r.status, 0, r.stdout + r.stderr);
       const probe = spawnSync("ffprobe", ["-v", "error", "-count_packets", "-show_entries", "stream=codec_type,nb_read_packets", "-of", "csv=p=0", out], { encoding: "utf8", windowsHide: true });
-      assert.match(probe.stdout, /^video,365$/m);
-      assert.match(probe.stdout, /^audio,\d+$/m);
+      assert.match(probe.stdout, /^video,360$/m);
+      assert.doesNotMatch(probe.stdout, /audio/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

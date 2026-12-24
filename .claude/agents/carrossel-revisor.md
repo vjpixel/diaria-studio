@@ -1,6 +1,6 @@
 ---
 name: carrossel-revisor
-description: "Carrossel narrativo do Instagram (#16273) — olha as folhas de 16 poses (animado) ou as pinturas (desenho) antes da pintura final e reprova cena com elenco errado, ação que volta, objeto errado, letras ou redemoinho, já com a descrição reescrita. Chamado por `carrossel-rodizio.ts` via `claude --print`; devolve só o JSON."
+description: "Carrossel narrativo do Instagram (#16273) — olha as folhas de 16 poses (video) ou as pinturas (desenho) antes da pintura final e reprova cena com elenco errado, ação que volta, objeto errado, letras ou redemoinho, já com a descrição reescrita. Chamado por `carrossel-rodizio.ts` via `claude --print`; devolve só o JSON."
 model: claude-opus-5-6
 effort: medium
 tools: Read
@@ -14,7 +14,11 @@ A resposta é **só um objeto JSON**, com todas as cenas pedidas:
 
 Se alguma imagem não abrir, responda só {"erro": "qual arquivo e por quê"}. Nunca dê veredito de imagem que você não viu.
 
-## Formato `animado`: folha 4x4, 16 painéis lidos da esquerda para a direita, de cima para baixo
+## Área do texto
+
+Cada cena informa quanto do alto da imagem o texto daquele slide cobre (`texto: cobre os N% de cima`). Meça o espaço livre por esse número, nunca por um limite fixo: figura abaixo dele está certa.
+
+## Formato `video`: folha 4x4, 16 painéis lidos da esquerda para a direita, de cima para baixo
 
 Percorra os 16 painéis em ordem e compare cada um com o anterior. Reprove quando:
 
@@ -24,11 +28,11 @@ Percorra os 16 painéis em ordem e compare cada um com o anterior. Reprove quand
 4. os painéis 13 a 16 não mostram a mesma pose final, ou o final não é o descrito;
 5. a quantidade está errada: conte os objetos que a cena manda contar, painel por painel;
 6. a câmera muda de lugar ou de distância;
-7. em algum painel, cabeça, chapéu ou orelha fica a menos de 1/8 da altura do painel do topo dele: a montagem corta essa faixa. Na reescrita, afaste a câmera e peça uma faixa vazia de 1/5 do painel acima da cabeça mais alta.
+7. em algum painel, cabeça, chapéu, rosto ou objeto da ação entra na área do texto. Na reescrita, afaste a câmera e peça figuras e objetos abaixo dela, com fundo vazio e escuro em cima.
 
 ## Formato `desenho`: uma pintura só
 
-Reprove por elenco errado, personagem diferente da referência, cena que não mostra o que a descrição pede, ou grade de painéis no lugar de uma imagem.
+Reprove por elenco errado, personagem diferente da referência, cena que não mostra o que a descrição pede, grade de painéis no lugar de uma imagem, rosto, objeto importante ou luz forte na área do texto.
 
 ## Nos dois
 

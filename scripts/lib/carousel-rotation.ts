@@ -1,8 +1,8 @@
 /**
  * carousel-rotation.ts (#16273) — rodízio dos três formatos de post do Instagram
- * (animado = carrossel de vídeos, video = vídeo único, atual = carrossel de
- * imagens; pedido do editor, 23/12/2026) entre D1, D2 e D3, e a comparação de
- * engajamento. Módulo puro; a produção e a coleta vivem em
+ * (desenho = carrossel ilustrado, video = vídeo único, atual = carrossel de
+ * imagens; `desenho` no lugar de `animado` desde o #16669) entre D1, D2 e D3, e a
+ * comparação de engajamento. Módulo puro; a produção e a coleta vivem em
  * `scripts/carrossel-rodizio.ts`.
  *
  * O destaque tem horário fixo (D2 12:00, D1 18:00, D3 21:00), então comparar
@@ -16,7 +16,9 @@ import { wilson } from "./anuncios-ranking.ts";
 import type { NarrativeFormat } from "./narrative-carousel.ts";
 
 export type CarouselFormat = NarrativeFormat | "atual";
-export const ROTATION_FORMATS: readonly CarouselFormat[] = ["animado", "video", "atual"];
+export const ROTATION_FORMATS: readonly CarouselFormat[] = ["desenho", "video", "atual"];
+/** Saiu do rodízio (#16669), mas plano e medição já gravados com ele continuam valendo. */
+const RETIRED_FORMATS: readonly CarouselFormat[] = ["animado"];
 /** Edições até o rodízio completar uma volta (3 destaques x 5 dias da semana). */
 export const FULL_ROTATION_EDITIONS = 15;
 /** Posts medidos por formato antes de concluir (80% da volta): com menos, o horário pesa na conta. */
@@ -59,7 +61,8 @@ export interface RotationPlan {
 }
 /** Pura: o plano da edição. Notícia que já tinha formato fica com ele, mesmo em outra posição. */
 export function buildPlan(edicao: string, urls: readonly string[], formats: readonly CarouselFormat[], previous: RotationPlan | null): RotationPlan {
-  const kept = new Map((previous?.itens ?? []).filter((i) => urls.includes(i.source_url) && formats.includes(i.formato)).map((i) => [i.source_url, i]));
+  const known = [...formats, ...RETIRED_FORMATS];
+  const kept = new Map((previous?.itens ?? []).filter((i) => urls.includes(i.source_url) && known.includes(i.formato)).map((i) => [i.source_url, i]));
   const free = [...formats];
   for (const i of kept.values()) {
     const at = free.indexOf(i.formato);
@@ -134,7 +137,8 @@ function rateInterval(rs: readonly RotationMeasurement[], reach: number, interac
 /** Compara os formatos. Só há vencedor quando a faixa dele não encosta em nenhuma outra. */
 export function summarizeRotation(rows: readonly RotationMeasurement[]): RotationReport {
   const sum = (rs: readonly RotationMeasurement[], k: "reach" | "total_interactions") => rs.reduce((a, r) => a + r[k], 0);
-  const resumo = ROTATION_FORMATS.map((formato): FormatSummary => {
+  const retired = RETIRED_FORMATS.filter((f) => rows.some((r) => r.formato === f));
+  const resumo = [...ROTATION_FORMATS, ...retired].map((formato): FormatSummary => {
     const rs = rows.filter((r) => r.formato === formato);
     const reach = sum(rs, "reach");
     const interacoes = sum(rs, "total_interactions");
@@ -149,16 +153,18 @@ export function summarizeRotation(rows: readonly RotationMeasurement[]): Rotatio
     };
   });
   const edicoes = new Set(rows.map((r) => r.edicao)).size;
-  const best = [...resumo].sort((a, b) => (b.taxa ?? -1) - (a.taxa ?? -1))[0];
-  const others = resumo.filter((r) => r !== best);
+  // O formato aposentado aparece no placar, mas não disputa nem trava a conclusão.
+  const active = resumo.filter((r) => ROTATION_FORMATS.includes(r.formato));
+  const best = [...active].sort((a, b) => (b.taxa ?? -1) - (a.taxa ?? -1))[0];
+  const others = active.filter((r) => r !== best);
   const clear = best.faixa !== null && others.every((o) => o.faixa !== null && best.faixa!.piso > o.faixa.teto);
   let conclusao: string;
-  const short = resumo.filter((r) => r.posts < MIN_POSTS_PER_FORMAT);
+  const short = active.filter((r) => r.posts < MIN_POSTS_PER_FORMAT);
   if (edicoes < FULL_ROTATION_EDITIONS) conclusao = `cedo para concluir: ${edicoes} de ${FULL_ROTATION_EDITIONS} edições medidas`;
   else if (short.length) conclusao = `cedo para concluir: faltam posts de ${short.map((r) => `${r.formato} (${r.posts} de ${MIN_POSTS_PER_FORMAT})`).join(" e ")}`;
   else if (clear) conclusao = `${best.formato} tem mais interações por conta alcançada, fora da margem de erro`;
   else conclusao = "sem diferença clara: as faixas se encostam, a amostra não separa os formatos";
-  return { resumo, edicoes, excluidos: rows.filter((r) => !(ROTATION_FORMATS as readonly string[]).includes(r.formato)).length, conclusao };
+  return { resumo, edicoes, excluidos: rows.filter((r) => !resumo.some((s) => s.formato === r.formato)).length, conclusao };
 }
 
 const pct = (n: number) => `${(n * 100).toFixed(1).replace(".", ",")}%`;
@@ -167,7 +173,7 @@ export function formatRotationReport(rep: RotationReport): string {
   return [
     ...rep.resumo.map((r) =>
       r.posts
-        ? `${r.formato}: ${r.posts} posts, alcance médio ${r.reachPorPost.toFixed(0)}, ${r.interacoes} interações` +
+        ? `${r.formato}${RETIRED_FORMATS.includes(r.formato) ? " (fora do rodízio)" : ""}: ${r.posts} posts, alcance médio ${r.reachPorPost.toFixed(0)}, ${r.interacoes} interações` +
           (r.taxa !== null && r.faixa ? `, ${pct(r.taxa)} por conta alcançada (faixa ${pct(r.faixa.piso)} a ${pct(r.faixa.teto)})` : "")
         : `${r.formato}: nenhum post medido`,
     ),

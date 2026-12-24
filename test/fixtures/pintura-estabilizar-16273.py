@@ -32,7 +32,8 @@ def paineis(corte):
 
 def salto(ps):
     """Diferença média do cenário parado (faixa de baixo, longe da ação) nas trocas de linha."""
-    q = [cv2.resize(x, p.ARTE).astype(np.float32)[580:] for x in ps]
+    # Abaixo de 1000: no recorte 4:5 o círculo vai até perto de y=870.
+    q = [cv2.resize(x, p.ARTE).astype(np.float32)[1000:] for x in ps]
     return max(np.abs(q[4 * r] - q[4 * r - 1]).mean() for r in (1, 2, 3))
 
 
@@ -65,3 +66,45 @@ pose = cv2.resize(FUNDO, (p.AW, p.AH))
 m = np.float32([[1.09, 0, -30], [0, 1.09, -40]])
 assert p.alinhar(cv2.warpAffine(pose, m, (p.AW, p.AH), borderMode=cv2.BORDER_REFLECT), pose)[1], "pintura certa recusada"
 assert not p.alinhar(cv2.resize(cenario(2), (p.AW, p.AH)), pose)[1], "pintura de outra cena aceita"
+
+# #16669: a borda de uma mesa perto da divisa, mais forte que ela, não leva o corte.
+folha = np.full((400, 400, 3), 120, np.uint8)
+folha[200:] = 170  # divisa exata
+folha[207:] = 250  # borda da mesa
+assert [x.shape[0] for x in p.paineis(folha, 2, 0)] == [200, 200, 200, 200], "o corte saiu fora da divisa"
+
+
+def alturas(folha, n=4):
+    return [x.shape[0] for x in p.paineis(folha, n, 0)][::n]
+
+
+# Folha 4x4 de câmera parada: o tampo da mesa, a 1% do pé de todo painel, é mais forte que a emenda.
+painel = np.full((400, 400, 3), 40, np.uint8)
+painel[320:384] = 200  # a mesa
+painel[384:] = 70  # o chão sob ela, emenda fraca com a parede do painel de baixo
+assert alturas(np.tile(painel, (4, 4, 1))) == [400] * 4, "a borda da mesa levou o corte"
+
+# Emenda deslocada 1,5% e 2%, com pincelada na própria divisa exata.
+ruido = np.random.default_rng(5)
+for desvio in (24, -24, 32, -32):
+    cortes = [0, 400 + desvio, 800 + desvio, 1200 + desvio, 1600]
+    folha = np.zeros((1600, 1600, 3), np.uint8)
+    for a, b in zip(cortes, cortes[1:]):
+        folha[a : a + 120] = 40
+        folha[a + 120 : b] = 170
+    folha = np.clip(folha.astype(int) + ruido.integers(-20, 21, folha.shape), 0, 255).astype(np.uint8)
+    assert alturas(folha) == list(np.diff(cortes)), f"desvio {desvio}: {alturas(folha)}"
+
+# #16669: poses do roteiro deslocadas na horizontal (até 37 px na 261224).
+rng = np.random.default_rng(4)
+fim = np.full((p.H, p.W, 3), 60, np.uint8)
+for _ in range(500):
+    x, y, w, h = (int(v) for v in rng.integers([0, 0, 16, 16], [p.W - 40, p.H - 40, 120, 90]))
+    cv2.rectangle(fim, (x, y), (x + w, y + h), rng.integers(30, 255, 3).tolist(), -1)
+for dx in (37, -20):
+    movido = cv2.warpAffine(fim, np.float32([[1, 0, dx], [0, 1, 0]]), (p.W, p.H), borderMode=cv2.BORDER_REFLECT)
+    d = p.passo(movido, fim)
+    assert np.abs(d - [dx, 0]).max() <= 1, f"deslocamento {d}, esperado ({dx}, 0)"
+
+# Sem consenso é None, não um zero calado.
+assert p.passo(np.full((p.H, p.W, 3), 60, np.uint8), fim) is None

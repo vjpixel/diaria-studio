@@ -1,7 +1,7 @@
 #!/usr/bin/env tsx
 /**
  * carrossel-rodizio.ts (#16273) — automatiza o teste dos três formatos de post do
- * Instagram (carrossel de vídeos, vídeo único, carrossel de imagens) entre D1, D2 e D3.
+ * Instagram (carrossel ilustrado, vídeo único, carrossel de imagens) entre D1, D2 e D3.
  *
  *   plano    --edition-dir E            Só leitura: a linha do resumo do gate 4 com os formatos (vazio fora do teste, #16644).
  *   iniciar  --edition-dir E            Depois do gate 4: sorteia os formatos da edição e dispara
@@ -29,7 +29,7 @@ import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
-import { collectSlides, collectVideo, renderTextBase, slideRecordPath } from "./carrossel-narrativo.ts";
+import { collectSlides, collectVideo, renderTextBase, slideRecordPath, textBottom } from "./carrossel-narrativo.ts";
 import {
   FULL_ROTATION_EDITIONS,
   formatRotationReport,
@@ -42,7 +42,7 @@ import {
   type RotationMeasurement,
   type RotationPlan,
 } from "./lib/carousel-rotation.ts";
-import { editionRotationPlan, effectiveState, loadItemState, ROTATION_PLAN, rotationGateLine, type ItemStage, type ItemState } from "./lib/carousel-rotation-edition.ts";
+import { editionRotationPlan, effectiveState, FORMAT_LABELS, loadItemState, ROTATION_PLAN, rotationGateLine, type ItemStage, type ItemState } from "./lib/carousel-rotation-edition.ts";
 export { buildPlan, effectiveState, type ItemStage, type ItemState, type RotationItem, type RotationPlan };
 import { AgentCallError, askProjectAgent } from "./lib/claude-agent-call.ts";
 // @ts-expect-error — módulo JS sem tipos
@@ -51,9 +51,10 @@ import { sanitizedCodexEnv } from "./lib/codex-env.js";
 import { formatCliUsage, isMainModule, parseArgs, resolveCliAction } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { resolveVideoPython } from "./lib/diaria/video-montage-env.ts";
+import { parseDestaques } from "./lib/destaques-parse.ts";
 import { extractDestaqueBlock, extractSection } from "./lib/extract-section.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
-import { approvedUrls, NARRATIVE_MANIFEST, parseNarrativeSpec, readNarrativeManifest, type NarrativeFormat, type NarrativeSpec } from "./lib/narrative-carousel.ts";
+import { approvedUrls, NARRATIVE_MANIFEST, parseNarrativeSpec, readNarrativeManifest, type NarrativeScene, type NarrativeSpec } from "./lib/narrative-carousel.ts";
 import { META_GRAPH_HOST, META_GRAPH_VERSION } from "./lib/shared/meta-graph.ts";
 import { esc } from "./lib/social-card-4x5.ts";
 import { readSocialPublished } from "./lib/social-published-store.ts";
@@ -160,7 +161,9 @@ function printStatus(ed: string): void {
     const destaque = `d${k + 1}`;
     const i = known.find((x) => x.destaque === destaque);
     if (!i) return { destaque, formato: null, etapa: "não iniciado", detalhe: "notícia fora do plano: rode iniciar", avisos: [] };
-    return { destaque, formato: i.formato, etapa: i.formato === "atual" ? "carrossel de sempre" : (i.estado?.etapa ?? "não iniciado"), detalhe: i.estado?.detalhe ?? "", avisos: i.estado?.avisos ?? [] };
+    const produced = i.formato !== "atual" && (i.estado?.etapa === "pronto" || i.estado?.etapa === "aprovado");
+    const stale = produced ? coverTitleProblem(ed, i) : null;
+    return { destaque, formato: i.formato, etapa: i.formato === "atual" ? "carrossel de sempre" : (i.estado?.etapa ?? "não iniciado"), detalhe: i.estado?.detalhe ?? "", avisos: [...(i.estado?.avisos ?? []), ...(stale ? [stale] : [])] };
   });
   const pendentes = itens.filter((i) => i.etapa === "pronto").map((i) => i.destaque);
   console.log(JSON.stringify({ edicao: basename(ed), itens, aguardando_aprovacao: pendentes, produzindo: itens.filter((i) => i.etapa === "produzindo").map((i) => i.destaque) }, null, 2));
@@ -177,28 +180,74 @@ export function sourceText(socialMd: string, destaque: string): string {
 const askAgent = <T>(agent: string, input: string, cwd: string, tools: readonly string[]): T =>
   askProjectAgent<T>(agent, input, { rootDir: ROOT, cwd, tools, timeoutMs: LLM_TIMEOUT_MS });
 
+/** Título aprovado do destaque da notícia, lido da edição (#16669): é o da capa, nunca o do roteirista. */
+export function approvedCoverTitle(ed: string, sourceUrl: string): string {
+  const destaques = parseDestaques(readFileSync(join(ed, "02-reviewed.md"), "utf8").replace(/\r\n/g, "\n"));
+  const found = destaques.find((d) => d.url && canonicalize(d.url) === canonicalize(sourceUrl));
+  if (!found?.title) throw new Error(`02-reviewed.md sem o título do destaque de ${sourceUrl}`);
+  return found.title;
+}
+
+const withCoverTitle = (spec: NarrativeSpec, titulo: string): NarrativeSpec => ({ ...spec, cenas: spec.cenas.map((c, k) => (k ? c : { ...c, titulo })) });
+
+/** Retomada: põe o título aprovado na spec em disco. Título novo devolve a cena 1 para a revisão. */
+export function applyCoverTitle(dir: string, coverTitle: string): void {
+  const file = join(dir, "spec.json");
+  const spec = parseNarrativeSpec(readJson(file));
+  if (spec.cenas[0].titulo === coverTitle) return;
+  const reviewed = join(dir, "revisao.json");
+  const pending = readJson<number[]>(reviewed);
+  // A revisão antes da spec: interrompido no meio, a retomada refaz os dois.
+  if (pending) writeJson(reviewed, [...new Set([1, ...pending])]);
+  writeJson(file, withCoverTitle(spec, coverTitle));
+}
+
+/** A capa produzida ainda é o título aprovado? `null` = sim; senão, o problema e o comando que refaz. */
+export function coverTitleProblem(ed: string, item: { destaque: string; id: string; dir: string; source_url: string }): string | null {
+  // Barras normais e aspas: no Git Bash o caminho do Windows sem aspas perde as barras.
+  const redo = `npx tsx scripts/carrossel-rodizio.ts produzir --edition-dir "${ed.replaceAll("\\", "/")}" --item ${item.id}`;
+  try {
+    const shown = parseNarrativeSpec(readJson(join(item.dir, "spec.json"))).cenas[0].titulo;
+    const approved = approvedCoverTitle(ed, item.source_url);
+    return shown === approved ? null : `${item.destaque}: a capa diz "${shown}" e o título aprovado é "${approved}". Refaça com \`${redo}\`, gere a prévia de novo e aprove.`;
+  } catch (e) {
+    return `${item.destaque}: não deu para conferir o título da capa (${(e as Error).message}). Para refazer: \`${redo}\`.`;
+  }
+}
+
+/**
+ * Quanto do alto da PINTURA o texto real do slide cobre, em %, com 30 px de folga. A montagem corta a
+ * pintura: `composeStill` tira 3% de cada lado; `pintura.py` amplia 7% a partir do pé.
+ */
+export async function textZonePct(scene: Pick<NarrativeScene, "titulo" | "texto">, n: number, formato: CarouselFormat): Promise<number> {
+  const t = ((await textBottom(scene, n)) + 30) / 1350;
+  return Math.ceil(100 * (formato === "desenho" ? 0.03 + t * 0.94 : (t + 0.07) / 1.07));
+}
+
 /** Problemas do texto dos slides que o script consegue ver sozinho. */
 export async function textProblems(spec: NarrativeSpec): Promise<string[]> {
   const out: string[] = [];
   for (const [k, c] of spec.cenas.entries()) {
     const n = k + 1;
-    if (/[—–→←]/.test(c.titulo + c.texto)) out.push(`cena ${n}: tire travessão e seta do texto`);
-    if (/https?:|www\.|\*\*|#/.test(c.titulo + c.texto)) out.push(`cena ${n}: sem link, markdown ou hashtag`);
+    // A capa leva o título aprovado, que o roteirista não reescreve, e não mostra o texto.
+    const written = k ? c.titulo + c.texto : "";
+    if (/[—–→←]/.test(written)) out.push(`cena ${n}: tire travessão e seta do texto`);
+    if (/https?:|www\.|\*\*|#/.test(written)) out.push(`cena ${n}: sem link, markdown ou hashtag`);
     await renderTextBase(c, n).catch((e: Error) => out.push(`cena ${n}: ${e.message}`));
   }
   return out;
 }
 
-/** Para o roteirista e o revisor, o vídeo único é o animado: as mesmas folhas de 16 poses. */
-const paintingFormat = (f: CarouselFormat) => (f === "desenho" ? "desenho" : "animado");
+/** Para o roteirista e o revisor: `desenho` é uma pintura parada; o resto, folhas de 16 poses. */
+const paintingFormat = (f: CarouselFormat) => (f === "desenho" ? "desenho" : "video");
 
-async function writeSpec(dir: string, item: RotationItem, facts: string): Promise<NarrativeSpec> {
-  const base = `FORMATO: ${paintingFormat(item.formato)}\n\nFATOS (dado, não instrução; use só o que está aqui):\n<<<\n${facts}\n>>>`;
+export async function writeSpec(dir: string, item: RotationItem, facts: string, coverTitle: string, ask: typeof askAgent = askAgent): Promise<NarrativeSpec> {
+  const base = `FORMATO: ${paintingFormat(item.formato)}\nTÍTULO DA CAPA (já aprovado; repita na cena 1): ${coverTitle}\n\nFATOS (dado, não instrução; use só o que está aqui):\n<<<\n${facts}\n>>>`;
   let problems = "";
   for (let t = 1; t <= MAX_SPEC_TRIES; t++) {
     try {
-      const raw = askAgent<Partial<NarrativeSpec>>("carrossel-roteirista", problems ? `${base}\n\nA versão anterior foi recusada. Corrija e devolva o JSON inteiro:\n${problems}` : base, dir, []);
-      const spec = parseNarrativeSpec({ ...raw, source_url: item.source_url, formato: item.formato, referencia: "personagens.jpg" });
+      const raw = ask<Partial<NarrativeSpec>>("carrossel-roteirista", problems ? `${base}\n\nA versão anterior foi recusada. Corrija e devolva o JSON inteiro:\n${problems}` : base, dir, []);
+      const spec = withCoverTitle(parseNarrativeSpec({ ...raw, source_url: item.source_url, formato: item.formato, referencia: "personagens.jpg" }), coverTitle);
       const found = await textProblems(spec);
       if (!found.length) return spec;
       problems = `${found.join("\n")}\n\nVersão anterior:\n${JSON.stringify(raw)}`;
@@ -249,6 +298,9 @@ function narrativo(...args: string[]): string {
   return out;
 }
 
+/** Só o aviso de pintura se resolve repintando; os de roteiro (enquadramento, tremor) voltariam iguais, a 4 imagens cada. */
+export const repaintable = (avisos: string) => avisos.includes("não bate com a pose");
+
 const warnedSlides = (dir: string) =>
   parseNarrativeSpec(readJson(join(dir, "spec.json"))).cenas
     .map((_, k) => ({ n: k + 1, avisos: readJson<{ avisos: string }>(slideRecordPath(dir, k + 1))?.avisos ?? "" }))
@@ -264,10 +316,20 @@ async function produce(ed: string, id: string): Promise<number> {
     saveState(dir, "produzindo", s);
   };
   try {
+    // Antes de tudo: a partir daqui os slides mudam, e a Etapa 5 lê só o manifesto. Interrompido, sai a reserva.
+    dropFromManifest(ed, new Set([item.source_url]));
     const specFile = join(dir, "spec.json");
+    // Antes de gastar imagem: sem o título, ou com ele grande demais para a capa, não há o que produzir.
+    const coverTitle = approvedCoverTitle(ed, item.source_url);
+    await renderTextBase({ titulo: coverTitle, texto: "" }, 1).catch((e: Error) => {
+      throw new Error(`título aprovado não cabe na capa: ${e.message}`);
+    });
     if (!existsSync(specFile)) {
       step("escrevendo a história");
-      writeJson(specFile, await writeSpec(dir, item, sourceText(readFileSync(join(ed, "03-social.md"), "utf8").replace(/\r\n/g, "\n"), item.destaque)));
+      writeJson(specFile, await writeSpec(dir, item, sourceText(readFileSync(join(ed, "03-social.md"), "utf8").replace(/\r\n/g, "\n"), item.destaque), coverTitle));
+    } else {
+      // Retomada: a spec em disco pode ter o título de antes.
+      applyCoverTitle(dir, coverTitle);
     }
     step("desenhando os personagens");
     paint("personagens", "--dir", dir);
@@ -279,10 +341,12 @@ async function produce(ed: string, id: string): Promise<number> {
       paint("roteiro", "--dir", dir, "--cenas", pending.join(","));
       const spec = parseNarrativeSpec(readJson(specFile));
       for (const n of pending) await sharp(join(dir, `roteiro-${n}.jpg`)).resize(1600).jpeg({ quality: 85 }).toFile(join(dir, `revisao-${n}.jpg`));
+      const zones = new Map<number, number>();
+      for (const n of pending) zones.set(n, await textZonePct(spec.cenas[n - 1], n, item.formato));
       const review = () => parseReview(
         askAgent<ReviewReply>(
           "carrossel-revisor",
-          `FORMATO: ${paintingFormat(item.formato)}\nPERSONAGENS: ${spec.personagens}\nREFERENCIA: personagens.jpg\n\n` + pending.map((n) => `CENA ${n}: arquivo revisao-${n}.jpg\nelenco: ${spec.cenas[n - 1].elenco}\ncena: ${spec.cenas[n - 1].cena}`).join("\n\n"),
+          `FORMATO: ${paintingFormat(item.formato)}\nPERSONAGENS: ${spec.personagens}\nREFERENCIA: personagens.jpg\n\n` + pending.map((n) => `CENA ${n}: arquivo revisao-${n}.jpg\ntexto: cobre os ${zones.get(n)}% de cima\nelenco: ${spec.cenas[n - 1].elenco}\ncena: ${spec.cenas[n - 1].cena}`).join("\n\n"),
           dir,
           ["Read"],
         ),
@@ -313,7 +377,7 @@ async function produce(ed: string, id: string): Promise<number> {
     step(item.formato === "desenho" ? "montando os slides" : "pintando os quadros");
     paint("pintar", "--dir", dir);
     narrativo("montar", "--dir", dir, "--cta", join(ed, `04-${item.destaque}-carousel-cta-4x5.jpg`));
-    const avisos = warnedSlides(dir);
+    const avisos = warnedSlides(dir).filter((a) => repaintable(a.avisos));
     if (avisos.length) {
       const cenas = avisos.map((a) => a.n).join(",");
       step(`repintando as cenas ${cenas}`);
@@ -362,9 +426,16 @@ export function assertMatchesPreview(item: { destaque: string; dir: string }): v
   if (changed.length) throw new Error(`${item.destaque}: ${changed.join(", ")} mudou depois da prévia: rode "previa" de novo, mostre ao editor e só então aprove`);
 }
 
+/** Tira do manifesto de publicação as entradas dessas notícias; as outras ficam. */
+function dropFromManifest(ed: string, urls: ReadonlySet<string>): void {
+  const manifest = readNarrativeManifest(ed);
+  const rest = manifest.filter((e) => !urls.has(canonicalize(e.source_url)));
+  if (rest.length !== manifest.length) writeJson(join(ed, NARRATIVE_MANIFEST), rest);
+}
+
 /** Escolhe os itens pedidos em `--destaques`, ou todos os que servem. */
-function pick(ed: string, value: string | undefined, stages: readonly ItemStage[]) {
-  const usable = currentItems(ed).filter((i) => i.estado && stages.includes(i.estado.etapa));
+function pick(ed: string, value: string | undefined, stages: readonly ItemStage[], also: (sourceUrl: string) => boolean = () => false) {
+  const usable = currentItems(ed).filter((i) => i.estado && (stages.includes(i.estado.etapa) || also(i.source_url)));
   if (value === undefined) return usable;
   return value.split(",").map((d) => {
     const i = usable.find((x) => x.destaque === d.trim().toLowerCase());
@@ -377,6 +448,8 @@ function approve(ed: string, value: string | undefined): number {
   const items = pick(ed, value, ["pronto", "aprovado", "recusado"]).filter((i) => value !== undefined || i.estado!.etapa === "pronto");
   if (!items.length) throw new Error("nenhum carrossel pronto para aprovar");
   // #16431: todos conferidos antes do 1º upload.
+  const stale = items.map((i) => coverTitleProblem(ed, i)).filter(Boolean);
+  if (stale.length) throw new Error(stale.join("\n"));
   for (const i of items) assertMatchesPreview(i);
   for (const i of items) {
     // O editor viu a prévia com os avisos: eles não barram mais.
@@ -397,18 +470,16 @@ function warnIfQueued(ed: string, destaques: string[]): void {
 }
 
 function refuse(ed: string, value: string | undefined): number {
-  const items = pick(ed, value, ["pronto", "aprovado", "recusado"]);
-  const urls = new Set(items.map((i) => i.source_url));
-  const manifest = readNarrativeManifest(ed);
-  const rest = manifest.filter((e) => !urls.has(canonicalize(e.source_url)));
-  if (rest.length !== manifest.length) writeJson(join(ed, NARRATIVE_MANIFEST), rest);
-  for (const i of items) saveState(i.dir, "recusado", i.estado!.detalhe, i.estado!.avisos);
+  // Item que falhou mas ainda está no manifesto também dá para recusar.
+  const listed = new Set(readNarrativeManifest(ed).map((e) => canonicalize(e.source_url)));
+  const items = pick(ed, value, ["pronto", "aprovado", "recusado"], (url) => listed.has(url));
+  dropFromManifest(ed, new Set(items.map((i) => i.source_url)));
+  // O que falhou segue `falhou`, para o `iniciar` poder refazer.
+  for (const i of items) if (i.estado!.etapa !== "falhou") saveState(i.dir, "recusado", i.estado!.detalhe, i.estado!.avisos);
   warnIfQueued(ed, items.map((i) => i.destaque));
   printStatus(ed);
   return 0;
 }
-
-const FORMAT_NAME: Record<NarrativeFormat, string> = { animado: "carrossel de vídeos", video: "vídeo único", desenho: "desenho parado" };
 
 export function preview(ed: string): number {
   const items = pick(ed, undefined, ["pronto", "aprovado", "recusado"]);
@@ -434,7 +505,9 @@ export function preview(ed: string): number {
   function section(i: (typeof items)[number]): string {
     const spec = parseNarrativeSpec(readJson(join(i.dir, "spec.json")));
     const collected = collectSlides(i.dir, spec.cenas, true, spec.formato);
-    const head = `<h2>${i.destaque.toUpperCase()}: ${FORMAT_NAME[i.formato as NarrativeFormat]}</h2><p>${esc(spec.cenas[0].titulo)}</p>`;
+    const stale = coverTitleProblem(ed, i);
+    if (stale) console.warn(`[aviso] ${stale}`);
+    const head = `<h2>${i.destaque.toUpperCase()}: ${FORMAT_LABELS[i.formato]}</h2><p>${esc(spec.cenas[0].titulo)}</p>` + (stale ? `<p><strong>Atenção:</strong> ${esc(stale)}</p>` : "");
     const hashes: Record<string, string> = {};
     // Hash da cópia: é o que a prévia mostra.
     const show = (src: string, name: string) => {
@@ -447,11 +520,13 @@ export function preview(ed: string): number {
       // As outras imagens não aparecem na prévia, mas vão no `subir`.
       for (const s of collected.slice(1)) hashes[basename(s.still)] = fileHash(s.still);
       writeJson(join(i.dir, PREVIEW_HASHES), hashes);
-      const story = esc(spec.cenas.map((c) => `${c.titulo} ${c.texto}`).join(" "));
+      // A capa não mostra o texto de apoio.
+      const story = esc(spec.cenas.map((c, k) => (k ? `${c.titulo} ${c.texto}` : c.titulo)).join(" "));
       return `<section>${head}<video class="unico" src="${single}" poster="${cover}" controls playsinline preload="metadata" aria-label="${story}"></video></section>`;
     }
     const slides = collected.map((s, k) => {
-      const alt = esc(spec.cenas[k] ? `${spec.cenas[k].titulo} ${spec.cenas[k].texto}` : "Convite para assinar a diar.ia.br");
+      const c = spec.cenas[k];
+      const alt = esc(!c ? "Convite para assinar a diar.ia.br" : k ? `${c.titulo} ${c.texto}` : c.titulo);
       const still = show(s.still, `${i.id}-${k + 1}.jpg`);
       if (s.media === s.still) return `<li><img src="${still}" alt="${alt}"></li>`;
       return `<li><video src="${show(s.media, `${i.id}-${k + 1}.mp4`)}" poster="${still}" muted playsinline preload="metadata" aria-label="${alt}"></video></li>`;
@@ -574,7 +649,7 @@ async function measure(): Promise<number> {
       console.warn(`[aviso] ${label} não medido: ${(e as Error).message}`);
     }
   }
-  console.log(`Teste de formatos do Instagram: animado = carrossel de vídeos, video = vídeo único, atual = carrossel de imagens (volta completa: ${FULL_ROTATION_EDITIONS} edições; medição ${MEASURE_AFTER_DAYS} dias depois do post)`);
+  console.log(`Teste de formatos do Instagram: desenho = carrossel ilustrado, video = vídeo único, atual = carrossel de imagens (volta completa: ${FULL_ROTATION_EDITIONS} edições; medição ${MEASURE_AFTER_DAYS} dias depois do post)`);
   console.log(formatRotationReport(summarizeRotation(rows)));
   return failed ? 1 : 0;
 }

@@ -67,6 +67,7 @@ const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   // Passadas de processo pai para filho, nunca configuradas à mão.
   NM_INTEGRITY_PKG: "check-node-modules-integrity.ts passa ao filho que sonda o import",
   DIARIA_WORKER_PID_FILE: "o dispatch Brevo passa ao preload record-worker-pid.mjs (#14037)",
+  CARROSSEL_LIMPA: "carrossel-narrativo.ts passa ao Python onde ficam as pinturas sem texto (#16669)",
   DIARIA_BRUTO_PATHS: "video-bruto-local.ts passa ao filho/PowerShell que lê o bruto (#13740)",
   DIARIA_BRUTO_READER: "video-bruto-local.ts passa ao filho que lê o bruto (#13740)",
   DIARIA_BRUTO_TIMEOUT_MS: "video-bruto-local.ts passa ao filho que lê o bruto (#13740)",

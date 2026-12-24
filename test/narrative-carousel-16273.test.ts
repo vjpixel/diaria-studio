@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import sharp from "sharp";
 
-import { collectSlides, collectVideo, parseScenes, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, staleScenes, videoInputsHash } from "../scripts/carrossel-narrativo.ts";
+import { collectSlides, collectVideo, parseScenes, assertCleanFrames, cleanFrameHashPath, cleanFramesDir, renderSceneBase, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, slideTotal, staleScenes, videoInputsHash } from "../scripts/carrossel-narrativo.ts";
 import { resolveVideoPython } from "../scripts/lib/diaria/video-montage-env.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { checkAspect, generateWithCodex, recoverSessionImage, runWithTreeKill, turnCompleted } from "../scripts/codex-image.js";
@@ -22,7 +22,11 @@ import {
   manifestEntryProblem,
   NARRATIVE_MANIFEST,
   parseNarrativeSpec,
+  REELS_MAX_SECONDS,
   resolveNarrativeCarousel,
+  VIDEO_MAX_SCENES,
+  VIDEO_SECONDS,
+  videoSeconds,
   type NarrativeManifestEntry,
 } from "../scripts/lib/narrative-carousel.ts";
 import { isReelsEntry } from "../scripts/lib/social-feed-reconcile.ts";
@@ -49,8 +53,8 @@ describe("#16273 spec", () => {
     assert.equal(parseNarrativeSpec(spec).cenas.length, 5);
     assert.throws(() => parseNarrativeSpec({ ...spec, cenas: Array(4).fill(scene) }), /use de 5 a 9/);
     assert.throws(() => parseNarrativeSpec({ ...spec, cenas: Array(10).fill(scene) }), /use de 5 a 9/);
-    assert.equal(parseNarrativeSpec({ ...spec, formato: "video", cenas: Array(6).fill(scene) }).formato, "video");
-    assert.throws(() => parseNarrativeSpec({ ...spec, formato: "video", cenas: Array(7).fill(scene) }), /40 s/);
+    assert.equal(parseNarrativeSpec({ ...spec, formato: "video" }).formato, "video");
+    assert.throws(() => parseNarrativeSpec({ ...spec, formato: "video", cenas: Array(6).fill(scene) }), /41 s.*40 s/);
   });
   it("lista todos os problemas de uma vez", () => {
     assert.throws(
@@ -285,6 +289,56 @@ describe("#16273 produção", () => {
     assert.deepEqual([m.width, m.height], [1080, 1350]);
     await assert.rejects(renderTextBase({ titulo: "Curto", texto: "palavra ".repeat(80) }, 2), /reescrever mais curto/);
     await assert.rejects(renderTextBase({ titulo: "a".repeat(60), texto: "Curto" }, 2), /não cabe na largura/);
+  });
+  it("#16669: a capa mostra só o título, sem o texto de apoio e sem numeração", async () => {
+    const capa = (texto: string) => renderTextBase({ titulo: "Um título curto", texto }, 1, 6);
+    assert.deepEqual(await capa("Um texto."), await capa("Outro texto, bem diferente."));
+    assert.deepEqual(await capa("x"), await renderTextBase({ titulo: "Um título curto", texto: "x" }, 1));
+  });
+  it("#16669: carrossel numera o canto; vídeo não", async () => {
+    const card = { titulo: "Um título curto", texto: "Uma frase." };
+    const cenas = Array(5).fill(scene);
+    assert.equal(slideTotal({ formato: "desenho", cenas }), 6);
+    assert.equal(slideTotal({ formato: "video", cenas }), undefined);
+    /** Opacidade máxima no canto de cima à direita, onde vai o 2/6. */
+    const corner = async (total: number | undefined) =>
+      (await sharp(await renderTextBase(card, 2, total)).extract({ left: 900, top: 30, width: 130, height: 50 }).extractChannel(3).raw().toBuffer()).reduce((a, b) => Math.max(a, b), 0);
+    assert.ok((await corner(slideTotal({ formato: "desenho", cenas }))) > 0);
+    assert.equal(await corner(slideTotal({ formato: "video", cenas })), 0);
+  });
+  it("#16669: o montar numera o carrossel e não o vídeo", async () => {
+    const cenas = Array(5).fill(scene);
+    assert.deepEqual(await renderSceneBase({ formato: "desenho", cenas }, 2), await renderTextBase(scene, 2, 6));
+    assert.deepEqual(await renderSceneBase({ formato: "video", cenas }, 2), await renderTextBase(scene, 2));
+  });
+  it("#16669: pinturas sem texto ficam fora de data/, e a falta delas diz o que rodar", () => {
+    const dir = join(ROOT, "data/editions/2612/261224/_internal/carrossel/video-x");
+    assert.ok(cleanFramesDir(dir).startsWith(tmpdir()));
+    assert.notEqual(cleanFramesDir(dir), cleanFramesDir(`${dir}y`));
+    assert.throws(() => assertCleanFrames(dir, ["a", "b"]), /cenas 1, 2 .*montar --cenas 1,2/);
+  });
+  it("#16669: pintura sem texto de outra rodada não entra no juntar", () => {
+    const dir = mkdtempSync(join(tmpdir(), "limpa-"));
+    try {
+      mkdirSync(cleanFramesDir(dir), { recursive: true });
+      for (const n of [1, 2]) writeFileSync(join(cleanFramesDir(dir), `limpa-${n}.npy`), "x");
+      writeFileSync(cleanFrameHashPath(dir, 1), "atual");
+      writeFileSync(cleanFrameHashPath(dir, 2), "antiga");
+      assert.throws(() => assertCleanFrames(dir, ["atual", "atual"]), /cenas 2 /);
+      writeFileSync(cleanFrameHashPath(dir, 2), "atual");
+      assertCleanFrames(dir, ["atual", "atual"]);
+    } finally {
+      rmSync(cleanFramesDir(dir), { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("#16669: a duração do vídeo é 34,5 s e os tempos da montagem em Python são os mesmos", () => {
+    assert.equal(videoSeconds(VIDEO_MAX_SCENES), 34.5);
+    assert.ok(videoSeconds(VIDEO_MAX_SCENES + 1) > REELS_MAX_SECONDS);
+    const py = readFileSync(join(ROOT, "scripts/carrossel/video_unico.py"), "utf8");
+    assert.match(py, new RegExp(`CAPA, CARD, FECHO = ${VIDEO_SECONDS.capa}\\.0, ${VIDEO_SECONDS.card}, ${VIDEO_SECONDS.convite}\\b`));
+    assert.match(py, new RegExp(`TETO = ${REELS_MAX_SECONDS}\\b`));
+    assert.match(py, /def juntar\(pasta, cenas, saida\):\s+duracao\(cenas\)/);
   });
   it("raw_prompt vai ao Codex sem o texto padrão", async () => {
     const dir = mkdtempSync(join(tmpdir(), "narr-"));
