@@ -7,6 +7,8 @@
 # que `gh pr checks` pede; por isso a leitura usa o GITHUB_TOKEN.
 #
 # Sem check nenhum é erro: a PR aberta com o token do App dispara a CI.
+# Erro passageiro da API é retentado (#16865); teste instável, não: isso pede
+# nova run (na home, o watchdog redispara).
 set -euo pipefail
 export HEAD_SHA
 
@@ -29,10 +31,22 @@ fi
 
 # Os checks vêm de vários workflows e jobs com `needs:` e não se registram no
 # mesmo instante: repete o --watch até a contagem estabilizar.
+# Erro da API e check vermelho saem com o mesmo código: retentar os dois é
+# inofensivo (o vermelho volta a falhar na hora).
+watch_checks() {
+  local i
+  for i in 1 2 3; do
+    gh pr checks "$PR" --watch --fail-fast && return 0
+    echo "::warning::gh pr checks falhou na PR #$PR (tentativa $i de 3)."
+    [ "$i" -lt 3 ] && sleep 30
+  done
+  return 1
+}
+
 prev=""
 stable=false
 for _ in $(seq 1 20); do
-  gh pr checks "$PR" --watch --fail-fast
+  watch_checks
   n=$(count)
   if [ "$n" != "0" ] && [ "$n" = "$prev" ]; then
     stable=true
@@ -46,5 +60,32 @@ if [ "$stable" != true ]; then
   exit 1
 fi
 
-# Check vermelho aborta antes daqui (`set -e`): a PR fica aberta.
-GH_TOKEN="$MERGE_TOKEN" gh pr merge "$PR" --squash --delete-branch --match-head-commit "$HEAD_SHA"
+# Check vermelho aborta antes daqui (`set -e`), mas check CANCELADO sai 0 no
+# `gh pr checks`: confere o bucket de cada um. Com `--json` o gh sai 0 seja qual
+# for o resultado, então o que vale é a lista; erro da API não libera o merge.
+listed=false
+for i in 1 2 3; do
+  if bad=$(gh pr checks "$PR" --json bucket,name \
+    --jq '.[] | select(.bucket != "pass" and .bucket != "skipping") | "\(.name): \(.bucket)"'); then
+    listed=true
+    break
+  fi
+  echo "::warning::Não consegui listar os checks da PR #$PR (tentativa $i de 3)."
+  [ "$i" -lt 3 ] && sleep 30
+done
+if [ "$listed" != true ] || [ -n "$bad" ]; then
+  echo "::error::PR #$PR com check fora de pass/skipping ou ilegível; não mergeio. ${bad:-}"
+  exit 1
+fi
+
+# `--match-head-commit` torna a repetição segura.
+for i in 1 2 3; do
+  GH_TOKEN="$MERGE_TOKEN" gh pr merge "$PR" --squash --delete-branch --match-head-commit "$HEAD_SHA" && exit 0
+  # A resposta pode se perder com o merge já feito (ou só o delete da branch falhar).
+  state=$(gh pr view "$PR" --json state -q .state 2>/dev/null || echo "")
+  [ "$state" = "MERGED" ] && exit 0
+  echo "::warning::gh pr merge falhou na PR #$PR (tentativa $i de 3)."
+  [ "$i" -lt 3 ] && sleep 30
+done
+echo "::error::Não consegui mergear a PR #$PR."
+exit 1
