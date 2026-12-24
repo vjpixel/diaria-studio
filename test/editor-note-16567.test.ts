@@ -168,3 +168,47 @@ test("--edition sobre nota guardada devolve o texto anterior e avisa nota longa"
   assert.equal(second.result.previous, signEditorNote("Primeira."));
   assert.ok(second.warnings.some((w) => w.includes("caracteres")));
 }));
+
+test("nota aplicada e apagada à mão não volta nem vira não usada; --edition reabre", () => fixture((root, run) => {
+  run("--edition", "261223", "--text", "Aplicada.");
+  const dir = edition(root, "261223");
+  const reviewed = join(dir, "02-reviewed.md");
+  assert.equal(run("--edition-dir", dir, "--show").result.applied, true);
+  writeFileSync(reviewed, body);
+  const again = run("--edition-dir", dir, "--show");
+  assert.equal(again.result.applied, false);
+  assert.equal(readFileSync(reviewed, "utf8"), body);
+  assert.ok(again.warnings.some((w) => w.includes("Aplicada.")));
+  assert.equal(run("--edition-dir", edition(root, "261224"), "--show").result.unused_notes, undefined);
+  run("--edition", "261223", "--text", "Aplicada.");
+  assert.equal(existsSync(join(root, "editor-notes", "261223.dismissed")), false);
+  assert.equal(run("--edition-dir", dir, "--show").result.applied, true);
+}));
+
+test("nota ajustada à mão depois de aplicada não vira não usada nem gera aviso", () => fixture((root, run) => {
+  run("--edition", "261223", "--text", "Original.");
+  const dir = edition(root, "261223");
+  const reviewed = join(dir, "02-reviewed.md");
+  run("--edition-dir", dir, "--show");
+  writeFileSync(reviewed, readFileSync(reviewed, "utf8").replace("Original.", "Ajustada."));
+  const again = run("--edition-dir", dir, "--show");
+  assert.equal(again.result.stored_differs, undefined);
+  assert.equal(run("--edition-dir", edition(root, "261224"), "--show").result.unused_notes, undefined);
+}));
+
+test("show avisa quando a nota guardada difere da que está na edição", () => fixture((root, run) => {
+  const dir = edition(root, "261224");
+  run("--edition", "261224", "--text", "Antiga.");
+  run("--edition-dir", dir, "--show");
+  run("--edition", "261224", "--text", "Nova.");
+  const shown = run("--edition-dir", dir, "--show");
+  assert.equal(shown.result.stored_differs, true);
+  assert.equal(shown.result.note, signEditorNote("Antiga."));
+  assert.ok(shown.warnings.some((w) => w.includes("difere")));
+}));
+
+test("--no-gates roda o --show antes do pré-render", () => {
+  const stage = readFileSync(new URL("../.claude/agents/orchestrator-stage-4.md", import.meta.url), "utf8");
+  const note = stage.indexOf("scripts/set-editor-note.ts --edition-dir {EDITION_DIR} --show");
+  assert.ok(note >= 0 && note < stage.indexOf("sync-intro-count.ts"));
+});
