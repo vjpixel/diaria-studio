@@ -83,6 +83,26 @@ describe("drop-unread-pool-items (#13964)", () => {
     }
   });
 
+  it("fonte equivalente vigente libera o destaque; no_candidate continua parando", () => {
+    const ed = setup("Curto.");
+    try {
+      const log = (...actions: string[]) =>
+        writeFileSync(
+          join(ed, "_internal", "02-unreadable-highlights.json"),
+          // URL com barra final: a comparação é por urlKey.
+          JSON.stringify({ events: actions.map((action) => ({ action, destaque: 1, url: `${D1}/`, reason: "403" })) }),
+        );
+      log("equivalent_source", "no_candidate");
+      assert.equal(dropUnreadPoolItems(ed).halt, true);
+      log("equivalent_source");
+      const r = dropUnreadPoolItems(ed);
+      assert.equal(r.halt, false);
+      assert.deepEqual(r.unread_highlights, []);
+    } finally {
+      rmSync(ed, { recursive: true, force: true });
+    }
+  });
+
   it("destaque não lido para a edição sem alterar nada", () => {
     const ed = setup("Curto.");
     try {

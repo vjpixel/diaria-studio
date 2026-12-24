@@ -7,8 +7,8 @@
  *   - item de POOL sem texto lido nem aceite: sai do `02-reviewed.md`
  *     (`removePoolItem`; `01-approved.json` fica intacto, #8121);
  *   - o mesmo item quando é link do inbox do editor: fica, com aceite `auto`;
- *   - DESTAQUE sem texto lido (fora do inbox e sem aceite): nada é alterado e
- *     o exit é 1, para o orchestrator parar a edição.
+ *   - DESTAQUE sem texto lido (fora do inbox, sem aceite e sem fonte
+ *     equivalente vigente): nada é alterado e o exit é 1, para o orchestrator parar a edição.
  *
  * Uso: npx tsx scripts/drop-unread-pool-items.ts --edition-dir {EDITION_DIR}/
  *
@@ -23,7 +23,8 @@ import { writeAck } from "./ack-source-not-read.ts";
 import { removePoolItem } from "./remove-pool-item.ts";
 import { logEvent } from "./lib/run-log.ts";
 import { writeFilesVerified } from "./lib/write-files-verified.ts";
-import { isEditorSubmitted } from "./lib/diaria/unreadable-highlight-fallback.ts";
+import { isEditorSubmitted, itemUrl, readUnreadableHighlightsLog } from "./lib/diaria/unreadable-highlight-fallback.ts";
+import { urlKey } from "./lib/fact-check-extra-sources.ts";
 import {
   SOURCE_NOT_READ_DROPPED_FILE,
   findUnreadItemsInEdition,
@@ -57,6 +58,21 @@ function urlsOfEditorItems(approved: Record<string, unknown>): Set<string> {
   return out;
 }
 
+/**
+ * Destaques que a Etapa 2 escreveu com fonte equivalente (texto lido em outra
+ * URL). Vale o último evento da posição + URL: `no_candidate` posterior para.
+ */
+function urlsWrittenFromEquivalent(approved: Record<string, unknown>, internalDir: string): Set<string> {
+  const events = readUnreadableHighlightsLog(internalDir);
+  const out = new Set<string>();
+  ((approved.highlights ?? []) as unknown[]).forEach((h, i) => {
+    const url = itemUrl(h);
+    const last = events.filter((e) => e.destaque === i + 1 && urlKey(e.url) === urlKey(url)).at(-1);
+    if (url && last?.action === "equivalent_source") out.add(urlKey(url));
+  });
+  return out;
+}
+
 export function dropUnreadPoolItems(editionDir: string, now: () => Date = () => new Date()): DropUnreadResult {
   const internalDir = join(editionDir, "_internal");
   const approved = JSON.parse(readFileSync(join(internalDir, "01-approved.json"), "utf8")) as Record<string, unknown>;
@@ -64,9 +80,10 @@ export function dropUnreadPoolItems(editionDir: string, now: () => Date = () => 
   const acks = readSourceNotReadAcks(internalDir);
   const inbox = urlsOfEditorItems(approved);
   const unread = findUnreadItemsInEdition(approved, md, readSourceDownloads(internalDir)).filter((i) => !acks.has(i.url));
+  const equivalent = urlsWrittenFromEquivalent(approved, internalDir);
   const result: DropUnreadResult = {
     halt: false,
-    unread_highlights: unread.filter((i) => i.highlight && !inbox.has(i.url)),
+    unread_highlights: unread.filter((i) => i.highlight && !inbox.has(i.url) && !equivalent.has(urlKey(i.url))),
     dropped: [],
     kept_inbox: [],
     failed: [],
