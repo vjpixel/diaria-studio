@@ -300,11 +300,12 @@ export function planSlots(grid: readonly ScheduledSlot[], reqs: readonly SlotReq
 
 // ── Adaptadores dos stores da edição ────────────────────────────────────────
 
-const LIVE_STATUSES = new Set(["scheduled", "published"]);
+// #16735: `send_unknown` ocupa o slot — o post pode existir na rede.
+const LIVE_STATUSES = new Set(["scheduled", "published", "send_unknown"]);
 
 /**
- * `_internal/06-social-published.json` → grade. Só entradas agendadas ou
- * publicadas com horário; `failed`/`skipped`/`draft` não ocupam slot. Sem
+ * `_internal/06-social-published.json` → grade. Só entradas agendadas,
+ * publicadas ou `send_unknown` com horário; `failed`/`skipped`/`draft` não ocupam slot. Sem
  * `page` = página default `diaria` (mesma regra de `resolvePostPage`).
  */
 export function gridFromSocialPublished(data: unknown): ScheduledSlot[] {

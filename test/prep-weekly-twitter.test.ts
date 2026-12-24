@@ -162,6 +162,24 @@ describe("runOneMode (#8056, achados #8057 review)", () => {
     }
   });
 
+  it("skip-existing reconhece 'send_unknown' — o post pode existir na Buffer (#16735)", async () => {
+    const editionsRoot = mkdtempSync(join(tmpdir(), "diaria-weekly-twitter-unknown-"));
+    const dataRoot = mkdtempSync(join(tmpdir(), "diaria-weekly-twitter-unknown-data-"));
+    try {
+      setupEditionWithD1(editionsRoot, "271220", "Título A");
+      mkdirSync(resolve(dataRoot, "weekly", SATURDAY), { recursive: true });
+      appendSocialPosts(resolve(dataRoot, "weekly", SATURDAY, "06-weekly-published.json"), [
+        { platform: "twitter", destaque: "weekly-highlights", url: null, status: "send_unknown", scheduled_at: null },
+      ]);
+      const { posts, skipped } = await runOneMode("highlights", SATURDAY, editionsRoot, dataRoot, "11:00", undefined, true, true, false);
+      assert.equal(posts.length, 0);
+      assert.deepEqual(skipped, [{ destaque: "weekly-highlights", reason: "already_send_unknown" }]);
+    } finally {
+      rmSync(editionsRoot, { recursive: true, force: true });
+      rmSync(dataRoot, { recursive: true, force: true });
+    }
+  });
+
   it("seleção com menos itens que WEEKLY_MIN_ITEMS é pulada (nunca publica silenciosamente sobre semana curta) — mesma semântica que publish-weekly-social.ts já aplica a Instagram/Facebook/Threads (#8057)", async () => {
     const editionsRoot = mkdtempSync(join(tmpdir(), "diaria-weekly-twitter-shortweek-"));
     const dataRoot = mkdtempSync(join(tmpdir(), "diaria-weekly-twitter-shortweek-data-"));

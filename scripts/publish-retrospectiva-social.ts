@@ -715,8 +715,12 @@ export async function runRetrospectivaSocialDispatch(o: RunRetrospectivaSocialOp
           ...base,
           action: "skipped",
           reason:
-            `o store ${retrospectivaSocialPublishedPath(o.cycleDir, historia)} já tem o post (status ${live.status}, ${live.scheduled_at ?? "?"}) — ` +
-            `o state não registrou (escrita anterior falhou?). Confira na rede; --force ${u.label} despacha de novo.`,
+            channel === "x" && live.status === "send_unknown"
+              ? // #16735: envio ambíguo no X não se refaz com --force; confere-se na Buffer.
+                `send_unknown no store ${retrospectivaSocialPublishedPath(o.cycleDir, historia)}: conferir com list_posts da Buffer ` +
+                `(canal ${o.xChannelId}, dueAt ${live.scheduled_at ?? "?"}) conforme docs/x-send-unknown.md e regravar scheduled ou failed.`
+              : `o store ${retrospectivaSocialPublishedPath(o.cycleDir, historia)} já tem o post (status ${live.status}, ${live.scheduled_at ?? "?"}) — ` +
+                `o state não registrou (escrita anterior falhou?). Confira na rede; --force ${u.label} despacha de novo.`,
         });
         continue;
       }

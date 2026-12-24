@@ -87,7 +87,15 @@ export function planRetraction(posts: readonly PostEntry[], destaque: string, ch
     if (entry.destaque !== destaque || !channels.includes(entry.platform)) continue;
     const key = typeof entry.worker_queue_key === "string" && entry.worker_queue_key ? entry.worker_queue_key : null;
     const fbId = typeof entry.fb_post_id === "string" && entry.fb_post_id ? entry.fb_post_id : null;
-    if (entry.status !== "scheduled") {
+    if (entry.platform === "twitter" && entry.status === "send_unknown") {
+      // #16735: o post pode existir na Buffer sem id registrado.
+      out.push({
+        entry,
+        action: "manual",
+        identifier: null,
+        reason: `envio não confirmado (send_unknown): conferir na Buffer (dueAt ${entry.scheduled_at ?? "?"}) e apagar se existir`,
+      });
+    } else if (entry.status !== "scheduled") {
       out.push({ entry, action: "skip", identifier: key ?? fbId, reason: `status ${entry.status} — só agendado é cancelável aqui` });
     } else if (entry.platform === "twitter") {
       const id = typeof entry.buffer_post_id === "string" ? entry.buffer_post_id : null;

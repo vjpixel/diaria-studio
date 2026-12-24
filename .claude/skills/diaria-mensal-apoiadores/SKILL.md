@@ -634,7 +634,9 @@ Pulado post a post por `--skip` ou já `done` sem `--force` (#9508).
    história) — o MCP do Buffer só é alcançável daqui. Pra CADA payload:
    **antes do `create_post`**, listar os posts agendados do canal no Buffer
    (`mcp__claude_ai_Buffer__list_posts` com `organizationId` de `get_account`,
-   `channelIds: [channelId]` e `status: ["scheduled"]`) e pular se já houver um com o mesmo `dueAt` — uma
+   `channelIds: [channelId]`, `status: ["scheduled", "sending", "sent"]` e
+   `dueAt: { start, end }` de 5 min antes a 5 min depois — sem ele os enviados
+   paginam e escondem o post) e pular se já houver um com o mesmo `dueAt` — uma
    execução anterior pode ter criado o post e caído antes de gravar (o
    payload é reimpresso até o `append`). `imagePendingUpload: true` só
    aparece no `--dry-run` (as URLs nascem no upload do envio). Chamar `mcp__claude_ai_Buffer__create_post` (#11564: o conector
@@ -654,9 +656,18 @@ Pulado post a post por `--skip` ou já `done` sem `--force` (#9508).
      --destaque especial-retrospectiva --status scheduled --buffer-post-id {id} --scheduled-at {dueAt}
    npx tsx scripts/mark-retrospectiva-channel.ts --cycle $CYCLE --channel x:d{N} --status done
    ```
-   Erro no `create_post` → `append-twitter-published.ts ... --status failed
+   Recusa explícita da Buffer → `append-twitter-published.ts ... --status failed
    --reason "{erro}"` + `mark-retrospectiva-channel.ts --channel x:d{N} --status
-   failed --reason "{erro}"`; sem fallback pra post só-texto.
+   failed --reason "{erro}"`; sem fallback pra post só-texto. Erro de
+   transporte/timeout ou resposta sem `id` (#16735) → `--status send_unknown
+   --reason "{erro}" --scheduled-at {dueAt}`, sem marcar o canal, e conferir
+   por `docs/x-send-unknown.md` antes de qualquer novo `create_post`. Achou o
+   post → regravar `scheduled` com o id **e** marcar o canal
+   (`mark-retrospectiva-channel.ts --channel x:d{N} --status done`); ausente nas
+   2 leituras → `failed` e rodar o comando de novo; post na janela com texto
+   diferente → manter `send_unknown` e avisar. Na retomada, o item `x` em `send_unknown` sai
+   como `skipped` sem payload: mesma conferência (canal da Buffer e `dueAt` no
+   `reason`), nunca `--force`.
 3. **Perfil LinkedIn (manual, 1 post só):** pulado se `--skip linkedin`.
    Rodar de novo o `check-retrospectiva-divulgacao.ts` (o texto pode ter sido
    mexido depois do gate) e agendar `divulgacao/linkedin-perfil.md` no
