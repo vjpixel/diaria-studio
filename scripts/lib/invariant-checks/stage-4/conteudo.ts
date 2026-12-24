@@ -417,7 +417,7 @@ export function checkNewsletterIntake(editionDir: string): InvariantViolation[] 
     const report = JSON.parse(readFileSync(reportPath, "utf8")) as {
       links: Array<{url?: string; score: number | null; title?: string; fetch_error?: string; in_pool?: boolean | null; destino?: string}>;
       rows: Array<{thread_id: string}>; warnings: string[]; pending_senders: string[];
-      input_fingerprint?: string; registry_path?: string; fingerprint_keys?: string[];
+      input_fingerprint?: string; registry_path?: string; local_registry_path?: string; fingerprint_keys?: string[];
     };
     if (!Array.isArray(report.links) || !Array.isArray(report.rows) || !Array.isArray(report.warnings) || !Array.isArray(report.pending_senders)) throw new Error("shape inválido");
     const out: InvariantViolation[] = report.warnings.map((w) => violation(w, "warning"));
@@ -431,7 +431,8 @@ export function checkNewsletterIntake(editionDir: string): InvariantViolation[] 
     const registryPath = resolve(ROOT, typeof report.registry_path === "string" ? report.registry_path : "seed/newsletter-senders.json");
     const keys = Array.isArray(report.fingerprint_keys) ? report.fingerprint_keys
       : report.links.flatMap((l) => typeof l.url === "string" ? [canonicalize(l.url).toLowerCase()] : []);
-    if (report.input_fingerprint !== computeIntakeFingerprint(editionDir, registryPath, keys)) out.push(violation("Intake desatualizado: re-rodar audit-newsletter-intake.ts para atualizar scores e destinos", "error"));
+    const localPath = typeof report.local_registry_path === "string" ? resolve(ROOT, report.local_registry_path) : undefined;
+    if (report.input_fingerprint !== computeIntakeFingerprint(editionDir, registryPath, keys, localPath)) out.push(violation("Intake desatualizado: re-rodar audit-newsletter-intake.ts para atualizar scores e destinos", "error"));
     return out;
   } catch (error) {
     return [violation(`Relatório de intake ilegível (${error instanceof Error ? error.message : String(error)}): re-rodar audit-newsletter-intake.ts`, "error")];

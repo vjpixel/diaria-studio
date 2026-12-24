@@ -526,6 +526,23 @@ export function isNotAnEmail(token) {
   return NOT_EMAIL.test(token);
 }
 
+/**
+ * #16649: provedores de e-mail pessoal. Endereço neles é tratado como de pessoa
+ * física: não é oferecido como newsletter sem sinal de envio em massa, a
+ * rejeição fica fora do git e não ganha isenção estrutural no guard de PII.
+ */
+const PERSONAL_PROVIDERS = new Set([
+  "gmail.com", "googlemail.com", "gmail.com.br", "hotmail.com", "hotmail.com.br", "outlook.com", "outlook.com.br",
+  "live.com", "msn.com", "yahoo.com", "yahoo.com.br", "ymail.com", "icloud.com", "me.com", "mac.com",
+  "proton.me", "protonmail.com", "pm.me", "uol.com.br", "bol.com.br", "terra.com.br", "ig.com.br", "globo.com",
+  "globomail.com", "aol.com", "gmx.com",
+]);
+
+export function isPersonalProviderEmail(email) {
+  const e = String(email).toLowerCase();
+  return PERSONAL_PROVIDERS.has(e.slice(e.lastIndexOf("@") + 1));
+}
+
 /** `true` se o endereço pode aparecer no repo. */
 export function isAllowedEmail(email) {
   const e = String(email).toLowerCase();

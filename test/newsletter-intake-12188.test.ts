@@ -294,7 +294,8 @@ describe("#12188 fleet-review fixes", () => {
   it("item 6: rejection of a sender the gate did not offer never goes to the seed; null decision is a clear error", () => temp((dir) => {
     const path = resolve(dir, "senders.json"); writeFileSync(path, JSON.stringify(registry));
     const decision = {status: "rejeitado" as const, reason: "Gate 261105", decided_at: "2026-11-04"};
-    const out = applyDecisions(path, {"leitor.ficticio@gmail.com": decision, "hello@newletter.ai": decision}, new Set(["hello@newletter.ai"]));
+    const offered = new Set(["hello@newletter.ai"]); // #16649: oferecido com sinal de envio em massa
+    const out = applyDecisions(path, {"leitor.ficticio@gmail.com": decision, "hello@newletter.ai": decision}, offered, undefined, offered);
     assert.deepEqual(out, {applied: 1, skipped_rejections: 1});
     const saved = readFileSync(path, "utf8");
     assert.ok(!saved.includes("leitor.ficticio@gmail.com"));
