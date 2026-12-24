@@ -4,7 +4,7 @@ Gerado por `npx tsx scripts/list-invariants.ts` a partir de `scripts/lib/invaria
 
 Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada stage. Violations com `severity: error` bloqueiam transição; `warning` só registra.
 
-**Total**: 167 invariants.
+**Total**: 168 invariants.
 
 ## Static (estrutura do repo)
 
@@ -108,6 +108,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `edition-sync-conflicts` | pasta da edição sem cópia .conflictN do sync e com os arquivos obrigatórios presentes (#13545) | #13545 |
 | `editor-destaque-request` | link enviado pelo editor com pedido explícito de destaque (inbox) que ficou fora dos destaques ou em outra posição, com o motivo (#12193, warning-only) | #12193 |
 | `eia-credit-synced` | crédito do bloco É IA? em 02-reviewed.md bate com 01-eia.md, a fonte real do render (#3825) | #3825 |
+| `fact-check-present` | _internal/fact-check.json ausente, ilegível ou defasado — a edição sairia sem checagem de fatos (warning-only; --phase post-fact-check) | #16738 |
 | `fact-recurrence` | Possível mesmo fato em todas as seções (heurístico, warning-only) | #11083 |
 | `has-negative-impact-highlight` | ≥1 destaque tagueado negative_impact:true — repetido no gate consolidado (#3916, #3918, warning-only) | #3916 |
 | `highlight-date-unverified` | Destaque final com date_unverified: true em 01-approved.json — a data do pipeline pode não ser a do anúncio (warning-only) | #13313 |

@@ -410,13 +410,13 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   // reviewed-titles-per-highlight: antes do gate há 3 títulos por destaque
   // por desenho). O sentinel pós-gate segue rodando a regra.
   const phaseRaw = getArg(argv, "phase") || undefined;
-  if (phaseRaw !== undefined && phaseRaw !== "pre-dispatch" && phaseRaw !== "pre-gate") {
+  const phase =
+    phaseRaw === "pre-dispatch" || phaseRaw === "pre-gate" || phaseRaw === "post-fact-check" ? phaseRaw : undefined;
+  if (phaseRaw !== undefined && phase === undefined) {
     console.warn(
-      `check-invariants: --phase "${phaseRaw}" não reconhecido (esperado "pre-dispatch" ou "pre-gate") — rodando o conjunto completo de regras, sem filtro de fase.`,
+      `check-invariants: --phase "${phaseRaw}" não reconhecido (esperado "pre-dispatch", "pre-gate" ou "post-fact-check") — rodando o conjunto completo de regras, sem filtro de fase.`,
     );
   }
-  const phase =
-    phaseRaw === "pre-dispatch" || phaseRaw === "pre-gate" ? phaseRaw : undefined;
 
   if (!isStatic && !editionDir && stage === undefined) {
     console.error(

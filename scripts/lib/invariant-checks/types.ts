@@ -55,5 +55,11 @@ export interface InvariantRule {
    * o conjunto completo, então a garantia de 1 título por destaque continua.
    */
   postGateOnly?: boolean;
+  /**
+   * #16738: a regra lê o resultado do fact-checker (§4c.6), então só roda
+   * quando pedida com `--phase post-fact-check`. Os demais chamadores não a
+   * veem: o `check-invariants --stage 4` do §4b acusaria antes da hora.
+   */
+  postFactCheckOnly?: boolean;
   run: (editionDir: string) => InvariantViolation[];
 }

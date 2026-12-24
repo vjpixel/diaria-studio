@@ -38,12 +38,17 @@ export const ALL_INVARIANT_RULES: InvariantRule[] = [
  * (Stage 2 — `reviewed-titles-per-highlight`, que só passa depois da poda
  * dos títulos no gate/title-picker). Usado pelo `post-checks` do
  * `stage-2-run.ts`, que roda ANTES do gate.
+ *
+ * #16738: regras `postFactCheckOnly: true` só entram com
+ * `opts.phase === "post-fact-check"`.
  */
 export function getRulesForStage(
   stage: 0 | 1 | 2 | 3 | 4 | 5 | 6,
-  opts?: { phase?: "pre-dispatch" | "pre-gate" },
+  opts?: { phase?: "pre-dispatch" | "pre-gate" | "post-fact-check" },
 ): InvariantRule[] {
-  const rules = ALL_INVARIANT_RULES.filter((r) => r.stage === stage);
+  const rules = ALL_INVARIANT_RULES.filter(
+    (r) => r.stage === stage && (!r.postFactCheckOnly || opts?.phase === "post-fact-check"),
+  );
   if (opts?.phase === "pre-dispatch") {
     return rules.filter((r) => !r.postDispatchOnly);
   }

@@ -29,6 +29,7 @@ import {
 import { checkSourceNotRead } from "../diaria/source-readability.ts"; // #12258
 import { checkUnreadableHighlightFallback } from "../diaria/unreadable-highlight-fallback.ts"; // #15131
 import { checkPaywallDestaqueConditions } from "./stage-4/paywall.ts"; // #12537
+import { checkFactCheckPresent } from "./stage-4/fact-check.ts"; // #16738
 import { checkHasNegativeImpactHighlight, checkTop3Merit } from "./stage-1.ts"; // #3916, #3918
 import { checkPublicImagesMd5MatchesLocal } from "../public-images-md5-check.ts"; // #11252
 import {
@@ -336,6 +337,14 @@ export const STAGE_4_RULES: InvariantRule[] = [
     source_issue: "#12259",
     stage: 4,
     run: checkReviewedOnedriveConflictCopy,
+  },
+  {
+    id: "fact-check-present",
+    description: "_internal/fact-check.json ausente, ilegível ou defasado — a edição sairia sem checagem de fatos (warning-only; --phase post-fact-check)",
+    source_issue: "#16738",
+    stage: 4,
+    postFactCheckOnly: true,
+    run: checkFactCheckPresent,
   },
   {
     id: "source-not-read",

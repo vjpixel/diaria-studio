@@ -371,12 +371,13 @@ npx tsx scripts/capture-stage-usage.ts --edition-dir {EDITION_DIR}/ --stage 4
 
 **PARE aqui SEMPRE, independente de como este playbook foi lido** (`/diaria-4-revisao` standalone OU `/diaria-edicao`/`orchestrator.md`). Escreva o sentinel, apresente o resumo, e instrua o próximo comando — **nunca leia `orchestrator-stage-5.md` nesta mesma sessão**, nem mesmo vindo de `/diaria-edicao`.
 
-**Por quê (#6171):** as Etapas 5 e 6 herdariam o contexto inteiro do gate e o releriam a cada chamada de tool; sessão nova = contexto limpo, e o editor digitando o próximo comando é a ação explícita que a Etapa 5 exige. Stage 5 nunca é spawnado headless (`STAGE_PLAN` de `scripts/lib/edition-stage-runner.ts` exclui os Stages 5/6). Medição e histórico: `docs/orchestrator-stage-narrative-history.md#stage-4-fronteira-pos-gate-6171`.
+**Por quê (#6171):** as Etapas 5 e 6 herdariam o contexto inteiro do gate, e o editor digitando o próximo comando é a ação explícita que a Etapa 5 exige. Stage 5 nunca é spawnado headless (`STAGE_PLAN` de `scripts/lib/edition-stage-runner.ts` exclui os Stages 5/6). Medição e histórico: `docs/orchestrator-stage-narrative-history.md#stage-4-fronteira-pos-gate-6171`.
 
 **O que apresentar ao editor**, após o sentinel escrito:
 
 ```
 Stage 4 aprovado — edição {AAMMDD}.
+{aviso "⚠ Checagem de fatos" do write, se houver (#16738)}
 
 O pré-render já deixou tudo pronto para a Etapa 5 (HTML final, preview social,
 imagens públicas, gabarito do É IA?) — nada disso precisa ser refeito.
