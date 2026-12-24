@@ -296,6 +296,8 @@ Este log vai no MESMO Bash do `schedule-newsletter-kit.ts` (#14039): `out=$(npx 
 
 **Guard refresh-dedup apos schedule confirmado:** rodar `/diaria-refresh-dedup`.
 
+**Correção depois de agendar** (só a pedido do editor; a Brevo fica de fora): `docs/post-schedule-edit.md` (`propagate-post-schedule-edit.ts`, `replace-linkedin-post.ts`).
+
 #### §6d-kit-social-retry — backstop de Threads/X (#7405, neutralizado pelo #7420)
 
 **Histórico:** `{edition_url}` costumava vir do `public_url`
@@ -484,25 +486,25 @@ Script grava `{edition_dir}/_internal/issues-draft.json`. Inclui o handoff da 1�
 ```bash
 npx tsx scripts/auto-reporter-issues.ts plan --edition-dir {EDITION_DIR}/
 ```
-Mascara, inclui `error.md` (#507), deduplica e grava o plano. Texto de sinal nunca vai em prompt ou comando. `signals_total === 0`: pular agent e `apply`.
+Inclui `error.md` (#507). Texto de sinal nunca vai em prompt ou comando. `signals_total === 0`: pular agent e `apply`.
 
 ### 6b-3. Sempre rodar, sem gate (#1502, #8205)
 
-Roda em **todos os modos** e **sempre sem gate** (#8205). É a única observabilidade pós-edição; a única parada é §6c.
+Todos os modos, sem gate; a única parada é §6c.
 
 ### 6b-4. Disparar auto-reporter
 
-Se ha sinais, disparar agent `auto-reporter` via `Agent` com o `plan_path` impresso. **`edition_dir` vai como caminho absoluto (#15196)**: `realpath {EDITION_DIR}`. Depois:
+Com sinais, disparar agent `auto-reporter` via `Agent` com o `plan_path` impresso. **`edition_dir` vai como caminho absoluto (#15196)**: `realpath {EDITION_DIR}`. E:
 
 ```bash
 npx tsx scripts/auto-reporter-issues.ts apply --edition-dir {EDITION_DIR}/
 ```
-Falha em `plan`, agente ou `apply`: warn e segue, sem halt banner; o draft fica pendente para o Stage 0.
+Falha em qualquer um: warn, sem halt; o draft fica pendente.
 
 ### 6b-5. Logar resultado
 
 ```
-{✓ só se `failed` vazio; senão "⚠ N falha(s), ver {md_path}."}
+{✓ sem `failed`; senão ⚠ N falha(s), {md_path}}
 {reported_count}/{signals_total} reportados, {issues_created} criadas, {issues_commented} comentadas.
 ```
 

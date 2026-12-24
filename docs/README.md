@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (209 arquivos)
+## Índice (210 arquivos)
 
-### `docs/` (193)
+### `docs/` (194)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -140,6 +140,7 @@
 | [`meta-ads-mcp-tools.md`](./meta-ads-mcp-tools.md) | Meta Ads MCP — tools e política de escrita (#5238) | Conector conectado em claude.ai (sessão develop 260816c, 16/08/2026) — `mcp.facebook.com/ads`, OAuth via Meta Business. Não há escopo restrito a uma conta: o… |
 | [`microsoft-ads-encerramento.md`](./microsoft-ads-encerramento.md) | Microsoft Ads: canal encerrado (21/10/2026) | Decisão do editor, 21/10/2026 (`/diaria-develop 261021`, issue #10755): a diar.ia.br não usa mais o Microsoft Ads. Antes de reativar o canal, leia esta página. |
 | [`model-mix-historico.md`](./model-mix-historico.md) | Histórico do mix de modelos (Sonnet 5 #2745, Opus 5 #4042, #8941, versão 5.6 #16181) | Movido do `CLAUDE.md` no #14002. O mix vigente (#9003, que revisa o #8941 onde diverge) segue no `CLAUDE.md`, seção "Otimização de tokens"; estes três… |
+| [`mudar-data-edicao.md`](./mudar-data-edicao.md) | Mudar a data de uma edição | Qual script usar está no gate da Etapa 4 (`orchestrator-stage-4-gate.md` §4d.1). Este runbook cobre o que o `renumber-edition.ts` não faz. |
 | [`nextags-ai-integracao.md`](./nextags-ai-integracao.md) | NexTags AI: superfície de integração e decisão de custo (#14918) | Primeira etapa da #14918: levantar o que a NexTags AI (nextags.com.br) oferece de integração oficial, onde isso encaixa no código e qual métrica decide se a… |
 | [`npm-version-drift-alarm-setup.md`](./npm-version-drift-alarm-setup.md) | Alarme de defasagem de versão do Claude Code (disco × npm upstream) | Isto é um alarme SEM POLÍTICA (opção 3 do #6927, decisão do editor — mesmo registers que o alarme irmão). Ele não atualiza o binário, não reinicia sessão… |
 | [`on-hold-vencimento-alarm-setup.md`](./on-hold-vencimento-alarm-setup.md) | Alarme semanal de vencimento das issues `on-hold` | Achado ao vivo na mesma sessão: 4 issues (#4556, #4469, #4554, #4549) carregavam a label `on-hold` com data de vencimento escrita só no título — nada no repo… |
@@ -155,7 +156,7 @@
 | [`pedido-de-exclusao-lgpd.md`](./pedido-de-exclusao-lgpd.md) | Pedido de exclusão de dados (LGPD) | Runbook de quando alguém pede para ter os dados apagados (#16384). Para quem só quer parar de receber, o link de cancelamento do rodapé resolve. |
 | [`pipeline-detail.md`](./pipeline-detail.md) | Pipeline — detalhe por etapa (scripts/subagentes/outputs) | Movido do `CLAUDE.md` na rodada de enxugamento do #8228. A fonte viva desse detalhe são os playbooks `.claude/agents/orchestrator-stage-{0-preflight… |
 | [`plugin-review-drift-check-setup.md`](./plugin-review-drift-check-setup.md) | Drift-check do system prompt do plugin `pr-review-toolkit` | `REVIEW_AGENT = "pr-review-toolkit:code-reviewer"` (`.claude/hooks/pr-create-review.mjs`) resolve pra um arquivo do marketplace, fora deste repo: |
-| [`post-schedule-edit.md`](./post-schedule-edit.md) | Correção de texto após a Etapa 6 | Depois de editar e revisar `02-reviewed.md`, use explicitamente a pasta da edição: |
+| [`post-schedule-edit.md`](./post-schedule-edit.md) | Correção de texto após a Etapa 6 | Só a pedido do editor. O script não tem dry-run: com a flag, ele já altera o broadcast. |
 | [`postmaster-spam-sync-setup.md`](./postmaster-spam-sync-setup.md) | Sync automático do spamRate do Google Postmaster Tools | Substitui a leitura MANUAL do painel do Google Postmaster Tools (`scripts/postmaster-spam-entry.ts`, mantido como fallback) por um sync automático. |
 | [`pr-review-effort.md`](./pr-review-effort.md) | Effort do review automatizado (#4234) | Movido do `CLAUDE.md` na rodada de enxugamento do #8228 — a regra viva ficou lá em 1-2 linhas; a trajetória de decisão e o mecanismo completo ficam aqui. |
 | [`preflight-utm-cookie-roteiro.md`](./preflight-utm-cookie-roteiro.md) | Roteiro do preflight — UTM (#5522) + cookies de atribuição (#5543) | Reescrito no #7359 (03/09/2026) pro fluxo real. A versão anterior deste documento descrevia o widget JS da Beehiiv com double opt-in hospedado na publicação… |
