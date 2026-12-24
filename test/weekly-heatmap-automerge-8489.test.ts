@@ -78,10 +78,11 @@ describe("weekly-bug-heatmap.yml: a PR semanal se fecha sozinha (#8489)", () => 
     assert.match(script, /gh pr merge/);
   });
 
-  it("o checkout fixa ref: master (dispatch de outra branch não leva os commits dela para a PR mergeada)", () => {
+  it("só roda em master e fixa o commit da run (outra branch não leva os commits dela para a PR mergeada)", () => {
     const checkout = steps.find((s) => /uses:\s*actions\/checkout@/.test(s));
     assert.ok(checkout, "passo de checkout não encontrado");
-    assert.match(checkout, /^\s*ref:\s*master\s*$/m);
+    assert.match(checkout, /^\s*ref:\s*\$\{\{ github\.sha \}\}\s*$/m);
+    assert.match(yamlText, /^ {4}if: github\.ref == 'refs\/heads\/master'$/m);
   });
 
   it("só PR do próprio repo é considerada (fork com branch homônima não é mergeada nem fechada)", () => {

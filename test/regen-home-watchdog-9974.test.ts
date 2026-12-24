@@ -56,10 +56,15 @@ function harness(opts: {
   sitemap?: string | Error;
   homeError?: boolean;
   dispatchFails?: boolean;
+  /** Runs por chamada de `gh run list` (a última se repete). */
+  runsSeq?: WorkflowRun[][];
+  /** Quantas primeiras chamadas de `gh run list` falham. */
+  listFails?: number;
   start?: number;
 }): Harness {
   let clock = opts.start ?? T0;
   let homeReads = 0;
+  let listReads = 0;
   const ghCalls: string[][] = [];
   const h: Harness = {
     ghCalls,
@@ -85,7 +90,11 @@ function harness(opts: {
       gh: async (args): Promise<GhResult> => {
         ghCalls.push(args);
         if (args[0] === "run" && args[1] === "list") {
-          return { code: 0, stdout: JSON.stringify(opts.runs ?? []), stderr: "" };
+          const i = listReads++;
+          if (i < (opts.listFails ?? 0)) return { code: 1, stdout: "", stderr: "HTTP 502" };
+          const seq = opts.runsSeq;
+          const runs = seq ? seq[Math.min(i, seq.length - 1)] : (opts.runs ?? []);
+          return { code: 0, stdout: JSON.stringify(runs), stderr: "" };
         }
         if (args[0] === "workflow" && args[1] === "run") {
           return opts.dispatchFails
@@ -195,12 +204,71 @@ describe("#9974 — runRegenHomeWatchdog com gh mockado", () => {
     assert.equal(alarmDeadline("2026-12-31").toISOString(), "2026-12-31T10:00:00.000Z");
   });
 
-  it("gh workflow run falhando → atrasada imediata com o erro, sem esperar", async () => {
+  it("#16865: gh workflow run falhando → retenta até o prazo e alarma com o erro", async () => {
     const h = harness({ homes: [HOME_OLD], dispatchFails: true });
     const out = await runRegenHomeWatchdog(h.deps);
     assert.equal(out.status, "atrasada");
+    assert.equal(out.status === "atrasada" && out.dispatched, false);
     assert.match(out.status === "atrasada" ? out.detail : "", /HTTP 403/);
+    assert.ok(dispatches(h.ghCalls).length > 1);
+    assert.equal(h.sleeps, 20);
+  });
+
+  const run = (databaseId: number, status: string, conclusion: string | null = null): WorkflowRun => ({
+    databaseId,
+    status,
+    conclusion,
+    createdAt: "2026-10-09T09:21:00Z",
+  });
+
+  it("#16865: run disparada termina em falha → 2º disparo, e só ele", async () => {
+    const h = harness({ homes: [HOME_OLD], runsSeq: [[], [run(2, "completed", "failure")], [run(3, "completed", "failure"), run(2, "completed", "failure")]] });
+    const out = await runRegenHomeWatchdog(h.deps);
+    assert.equal(out.status, "atrasada");
+    assert.equal(dispatches(h.ghCalls).length, 2);
+  });
+
+  it("#16865: run do cron já ativa e depois vermelha → dispara", async () => {
+    const h = harness({
+      homes: [HOME_OLD, HOME_OLD, HOME_NEW],
+      runsSeq: [[run(5, "in_progress")], [run(5, "completed", "failure")]],
+    });
+    const out = await runRegenHomeWatchdog(h.deps);
+    assert.equal(out.status, "ok");
+    assert.equal(dispatches(h.ghCalls).length, 1);
+  });
+
+  it("#16865: run com sucesso (falta o deploy) ou run antiga vermelha não redisparam", async () => {
+    const old = run(1, "completed", "failure");
+    const h = harness({ homes: [HOME_OLD], runsSeq: [[old], [old], [run(2, "completed", "success"), old]] });
+    await runRegenHomeWatchdog(h.deps);
+    assert.equal(dispatches(h.ghCalls).length, 1);
+  });
+
+  it("#16865: falha vista tarde → o 2º disparo ganha a janela mínima inteira", async () => {
+    // 06:20 BRT + 19 leituras ativas; a falha aparece às 06:58.
+    const active = [run(2, "in_progress")];
+    const h = harness({
+      homes: [HOME_OLD],
+      runsSeq: [[], ...Array.from({ length: 18 }, () => active), [run(2, "completed", "failure")], [run(3, "in_progress")]],
+    });
+    await runRegenHomeWatchdog(h.deps);
+    assert.equal(dispatches(h.ghCalls).length, 2);
+    assert.equal(h.sleeps, 19 + 15);
+  });
+
+  it("#16865: erro passageiro no gh run list → retenta e dispara", async () => {
+    const h = harness({ homes: [HOME_OLD, HOME_OLD, HOME_NEW], listFails: 1 });
+    const out = await runRegenHomeWatchdog(h.deps);
+    assert.equal(out.status, "ok");
+    assert.equal(out.status === "ok" && out.dispatched, true);
+  });
+
+  it("#16865: oneShot (--dry-run) decide uma vez e não espera", async () => {
+    const h = harness({ homes: [HOME_OLD] });
+    await runRegenHomeWatchdog({ ...h.deps, oneShot: true, gh: dryRunGh(h.deps.gh, () => {}) });
     assert.equal(h.sleeps, 0);
+    assert.equal(dispatches(h.ghCalls).length, 0);
   });
 
   it("site fora do ar → cannot-verify, sem disparo nem alarme", async () => {
