@@ -16,9 +16,11 @@
  *
  * Antes da edição: --edition AAMMDD --text-file ARQ guarda em data/editor-notes/.
  * --list lista as notas; --notes-dir DIR permite armazenamento isolado.
- * --show aplica a nota da data se não houver uma nota local e avisa notas
- * anteriores ausentes do reviewed (inclusive edições ainda não produzidas).
- * --remove impede reaplicar o mesmo texto guardado; um novo texto pode entrar.
+ * --show aplica a nota da data se não houver uma nota local (`applied: true`:
+ * re-renderizar) e avisa notas dos 7 dias anteriores ausentes do reviewed
+ * (inclusive edições ainda não produzidas), fora as dispensadas.
+ * --remove ou ditar outra nota dispensa o texto guardado; um novo pode entrar.
+ * --edition sobre nota já guardada responde `replaced` com o texto `previous`.
  * Prefira `--text-file`: aspas, `$` e crase no texto não passam pelo shell.
  * Idempotente. Em edição com o texto antigo, gravar ou remover o substitui.
  * Depois de mudar, re-renderizar o HTML (Stage 4).
@@ -27,8 +29,9 @@
  * nada é gravado (exit 1, com o parágrafo no stderr); `--force` apaga assim mesmo.
  *
  * Stdout: JSON `{ action, note }`, com `action` em inserted | updated |
- * removed | no_change | show. `--show` traz também `old_opening`: o texto fixo
- * que ainda abre a edição, ou `null`.
+ * removed | no_change | show | stored | replaced. `--show` traz também
+ * `applied` e `old_opening`: o texto fixo que ainda abre a edição, ou `null`.
+ * `--show` com a nota recusada imprime o JSON e sai 1.
  * Exit: 0 ok · 1 arquivo ausente, nota recusada ou texto do editor em risco ·
  * 2 uso inválido.
  */
@@ -46,10 +49,13 @@ import {
   maskIntroBoxes,
   OLD_OPENING_PARAGRAPH_RE,
 } from "./lib/newsletter-parse.ts";
+import { resolveEditionDir } from "./lib/find-current-edition.ts";
 
 const EDITOR_NOTE_SIGNATURE = "Pixel";
 /** Acima disso a nota deixou de ser 1 a 2 frases: avisa, não recusa. */
 const EDITOR_NOTE_SOFT_MAX_CHARS = 400;
+/** Nota não usada é avisada só por esta janela (dias antes da edição). */
+const UNUSED_NOTE_WINDOW_DAYS = 7;
 
 /** Motivo da recusa, ou `null`. Só barra o que quebraria o parse ou uma regra de copy. */
 export function rejectEditorNote(text: string): string | null {
@@ -70,6 +76,44 @@ export function signEditorNote(text: string): string {
   return new RegExp(`(?:^|\\n|[,.!?—–-]\\s*)${EDITOR_NOTE_SIGNATURE}[.!]?$`).test(t)
     ? t
     : `${t}\n\n${EDITOR_NOTE_SIGNATURE}`;
+}
+
+function warnIfLong(note: string): void {
+  if (note.length > EDITOR_NOTE_SOFT_MAX_CHARS) {
+    console.error(`warn: set-editor-note: nota com ${note.length} caracteres; o combinado é 1 a 2 frases`);
+  }
+}
+
+function aammddToUtc(aammdd: string): number {
+  return Date.UTC(2000 + Number(aammdd.slice(0, 2)), Number(aammdd.slice(2, 4)) - 1, Number(aammdd.slice(4, 6)));
+}
+
+/** Raiz das edições a partir do dir de uma delas: aninhado `{AAMM}/{AAMMDD}` ou plano. */
+function editionsRootOf(editionDir: string): string {
+  const parent = dirname(resolve(editionDir));
+  return /^\d{4}$/.test(basename(parent)) ? dirname(parent) : parent;
+}
+
+function isDismissed(notesDir: string, edition: string, note: string): boolean {
+  const path = join(notesDir, `${edition}.dismissed`);
+  return existsSync(path) && readFileSync(path, "utf8") === note;
+}
+
+/** Notas recentes de datas anteriores que não estão no reviewed daquela edição. */
+function unusedNotes(notesDir: string, editionsRoot: string, edition: string): { edition: string; note: string }[] {
+  if (!/^\d{6}$/.test(edition) || !existsSync(notesDir)) return [];
+  const oldest = aammddToUtc(edition) - UNUSED_NOTE_WINDOW_DAYS * 86_400_000;
+  return readdirSync(notesDir)
+    .filter((f) => /^\d{6}\.md$/.test(f))
+    .map((f) => ({ edition: f.slice(0, 6), note: readFileSync(join(notesDir, f), "utf8").trim() }))
+    .filter((n) => n.edition < edition && aammddToUtc(n.edition) >= oldest && !isDismissed(notesDir, n.edition, n.note))
+    .filter((n) => {
+      const reviewed = join(resolveEditionDir(editionsRoot, n.edition), "02-reviewed.md");
+      if (!existsSync(reviewed)) return true;
+      const used = currentEditorNote(readFileSync(reviewed, "utf8").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n"));
+      return used?.trim() !== signEditorNote(n.note).trim();
+    })
+    .sort((a, b) => a.edition.localeCompare(b.edition));
 }
 
 /** Offset onde o conteúdo começa: depois de frontmatter YAML e do bloco TÍTULO/SUBTÍTULO. */
@@ -151,7 +195,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   const { flags, values } = parseArgs(argv);
   // --edition saves approved text without creating an edition (#16567).
   const notesDir = resolve(values["notes-dir"] ?? (values["edition-dir"]
-    ? join(dirname(resolve(values["edition-dir"])), "..", "editor-notes")
+    ? join(editionsRootOf(values["edition-dir"]), "..", "editor-notes")
     : "data/editor-notes"));
   if (flags.has("list")) {
     if (values.edition || values["edition-dir"] || values.text !== undefined || values["text-file"] || flags.has("remove") || flags.has("show")) {
@@ -173,9 +217,14 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     const reason = rejectEditorNote(text);
     if (reason) { console.error(`set-editor-note: nota recusada: ${reason}`); return 1; }
     const note = signEditorNote(text);
+    warnIfLong(note);
     mkdirSync(notesDir, { recursive: true });
-    writeFileSync(join(notesDir, `${edition}.md`), note + "\n", "utf8");
-    console.log(JSON.stringify({ action: "stored", edition, note }));
+    const target = join(notesDir, `${edition}.md`);
+    const previous = existsSync(target) ? readFileSync(target, "utf8").trim() : null;
+    writeFileSync(target, note + "\n", "utf8");
+    console.log(JSON.stringify(previous !== null && previous !== note
+      ? { action: "replaced", edition, note, previous }
+      : { action: "stored", edition, note }));
     return 0;
   }
   const modes = [values["text-file"], values["text"], flags.has("remove"), flags.has("show")];
@@ -195,28 +244,25 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   const before = currentEditorNote(md);
   const edition = basename(resolve(values["edition-dir"]));
   const storedPath = join(notesDir, `${edition}.md`);
-  const dismissedPath = join(notesDir, `${edition}.dismissed`);
   const stored = /^\d{6}$/.test(edition) && existsSync(storedPath) ? readFileSync(storedPath, "utf8").trim() : null;
   if (flags.has("show")) {
     let shown = md;
-    if (!before && stored && (!existsSync(dismissedPath) || readFileSync(dismissedPath, "utf8") !== stored)) {
-      const reason = rejectEditorNote(stored);
-      if (reason || editorTextInOldOpening(md).length) {
-        console.error(`set-editor-note: nota guardada não aplicada: ${reason ?? "texto do editor na abertura antiga"}`);
-        return 1;
+    let refused: string | null = null;
+    if (!before && stored && !isDismissed(notesDir, edition, stored)) {
+      const atRisk = editorTextInOldOpening(md);
+      refused = rejectEditorNote(stored) ?? (atRisk.length ? `texto do editor na abertura antiga:\n${atRisk.join("\n\n")}` : null);
+      if (!refused) {
+        const note = signEditorNote(stored);
+        warnIfLong(note);
+        shown = setEditorNote(md, note);
+        writeFileSync(path, bom + (crlf ? shown.replace(/\n/g, "\r\n") : shown), "utf8");
       }
-      shown = setEditorNote(md, signEditorNote(stored));
-      writeFileSync(path, bom + (crlf ? shown.replace(/\n/g, "\r\n") : shown), "utf8");
     }
-    const unused = existsSync(notesDir) && /^\d{6}$/.test(edition)
-      ? readdirSync(notesDir).filter((f) => /^\d{6}\.md$/.test(f) && f.slice(0, 6) < edition).filter((f) => {
-        const previous = join(dirname(resolve(values["edition-dir"])), f.slice(0, 6), "02-reviewed.md");
-        const expected = signEditorNote(readFileSync(join(notesDir, f), "utf8"));
-        return !existsSync(previous) || currentEditorNote(readFileSync(previous, "utf8").replace(/\r\n/g, "\n"))?.trim() !== expected.trim();
-      }).sort().map((f) => ({ edition: f.slice(0, 6), note: readFileSync(join(notesDir, f), "utf8").trim() })) : [];
+    const unused = unusedNotes(notesDir, editionsRootOf(values["edition-dir"]), edition);
+    if (refused) console.error(`set-editor-note: nota guardada não aplicada: ${refused}`);
     if (unused.length) console.error(`warn: notas guardadas não usadas em datas anteriores: ${unused.map((n) => n.edition).join(", ")}. Mostrar ao editor neste gate.`);
-    console.log(JSON.stringify({ action: "show", note: currentEditorNote(shown), old_opening: currentOldOpening(shown), ...(stored ? { stored_note: stored } : {}), ...(unused.length ? { unused_notes: unused } : {}) }));
-    return 0;
+    console.log(JSON.stringify({ action: "show", applied: shown !== md, note: currentEditorNote(shown), old_opening: currentOldOpening(shown), ...(stored ? { stored_note: stored } : {}), ...(unused.length ? { unused_notes: unused } : {}) }));
+    return refused ? 1 : 0;
   }
 
   const atRisk = editorTextInOldOpening(md);
@@ -231,7 +277,6 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   let next: string;
   if (flags.has("remove")) {
     next = removeOpening(md);
-    if (stored) writeFileSync(dismissedPath, stored, "utf8");
   } else {
     if (values["text-file"] && !existsSync(values["text-file"])) {
       console.error(`set-editor-note: ${values["text-file"]} não existe`);
@@ -244,13 +289,15 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       return 1;
     }
     const note = signEditorNote(text);
-    if (note.length > EDITOR_NOTE_SOFT_MAX_CHARS) {
-      console.error(`warn: set-editor-note: nota com ${note.length} caracteres; o combinado é 1 a 2 frases`);
-    }
+    warnIfLong(note);
     next = setEditorNote(md, note);
   }
   const changed = next !== md;
   if (changed) writeFileSync(path, bom + (crlf ? next.replace(/\n/g, "\r\n") : next), "utf8");
+  // Só depois do reviewed gravado: remover ou ditar outra nota dispensa a guardada.
+  if (stored && (flags.has("remove") || currentEditorNote(next)?.trim() !== signEditorNote(stored).trim())) {
+    writeFileSync(join(notesDir, `${edition}.dismissed`), stored, "utf8");
+  }
   const action = !changed ? "no_change" : flags.has("remove") ? "removed" : before ? "updated" : "inserted";
   console.log(JSON.stringify({ action, note: currentEditorNote(next) }));
   return 0;

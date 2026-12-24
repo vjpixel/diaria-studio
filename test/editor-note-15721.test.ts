@@ -245,7 +245,7 @@ describe("achados do review da PR #15728", () => {
         return JSON.parse(r.stdout);
       });
     assert.equal(show(md).old_opening, aviso);
-    assert.deepEqual(show(COM_ANTIGA), { action: "show", note: null, old_opening: ANTIGA });
+    assert.deepEqual(show(COM_ANTIGA), { action: "show", applied: false, note: null, old_opening: ANTIGA });
     assert.equal(show(SEM_NOTA).old_opening, null);
   });
 

@@ -102,3 +102,69 @@ test("gate consulta nota antecipada antes de consumir aprovação com hash antig
   assert.ok(gate.includes("unused_notes"));
   assert.ok(gate.includes("re-renderizar pela receita M"));
 });
+
+// Layout vigente (#2463): data/editions/{AAMM}/{AAMMDD}, sem --notes-dir.
+function nested(root: string, date: string, text = body) {
+  const dir = join(root, "editions", date.slice(0, 4), date);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "02-reviewed.md"), text);
+  return dir;
+}
+function bare(...args: string[]) {
+  let output = "";
+  const warnings: string[] = [];
+  console.log = (text: string) => { output += text; };
+  console.error = (text: string) => { warnings.push(text); };
+  const code = main(args);
+  return { code, result: output ? JSON.parse(output) : null, warnings };
+}
+
+test("layout aninhado: --show acha a nota em data/editor-notes sem --notes-dir", () => fixture((root, run) => {
+  run("--edition", "261224", "--text", "Guardada.");
+  const dir = nested(root, "261224");
+  const shown = bare("--edition-dir", dir, "--show");
+  assert.equal(shown.result.note, signEditorNote("Guardada."));
+  assert.equal(shown.result.applied, true);
+  assert.equal(bare("--edition-dir", dir, "--show").result.applied, false);
+  bare("--edition-dir", dir, "--remove");
+  assert.ok(existsSync(join(root, "editor-notes", "261224.dismissed")));
+}));
+
+test("layout aninhado: virada de mês acha a edição anterior que usou a nota", () => fixture((root, run) => {
+  run("--edition", "261130", "--text", "Saiu.");
+  run("--edition", "261129", "--text", "Não saiu.");
+  bare("--edition-dir", nested(root, "261130"), "--show");
+  const shown = bare("--edition-dir", nested(root, "261201"), "--show");
+  assert.deepEqual(shown.result.unused_notes.map((n: any) => n.edition), ["261129"]);
+}));
+
+test("aviso de nota não usada ignora descartada, substituída e fora da janela", () => fixture((root, run) => {
+  run("--edition", "261210", "--text", "Velha.");
+  run("--edition", "261222", "--text", "Removida.");
+  run("--edition", "261223", "--text", "Trocada.");
+  const removed = edition(root, "261222");
+  run("--edition-dir", removed, "--show");
+  run("--edition-dir", removed, "--remove");
+  run("--edition-dir", edition(root, "261223"), "--text", "Ditada.");
+  assert.equal(run("--edition-dir", edition(root, "261224"), "--show").result.unused_notes, undefined);
+}));
+
+test("show recusado ainda imprime o JSON e o parágrafo em risco", () => fixture((root, run) => {
+  run("--edition", "261222", "--text", "Não saiu.");
+  run("--edition", "261224", "--text", "Nota aprovada.");
+  const md = "Olá! Eu sou o [Pixel](https://example.com), editor desta newsletter.\n\nTexto manual.\n\n---\n\n" + body;
+  const shown = run("--edition-dir", edition(root, "261224", md), "--show");
+  assert.equal(shown.code, 1);
+  assert.equal(shown.result.applied, false);
+  assert.ok(shown.result.old_opening.includes("Texto manual."));
+  assert.equal(shown.result.unused_notes.length, 1);
+  assert.ok(shown.warnings.some((w) => w.includes("Texto manual.")));
+}));
+
+test("--edition sobre nota guardada devolve o texto anterior e avisa nota longa", () => fixture((_root, run) => {
+  run("--edition", "261224", "--text", "Primeira.");
+  const second = run("--edition", "261224", "--text", "x".repeat(450));
+  assert.equal(second.result.action, "replaced");
+  assert.equal(second.result.previous, signEditorNote("Primeira."));
+  assert.ok(second.warnings.some((w) => w.includes("caracteres")));
+}));

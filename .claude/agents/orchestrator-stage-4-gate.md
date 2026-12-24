@@ -12,7 +12,7 @@ description: Continuação de orchestrator-stage-4.md (#14033) — gate humano d
 ---
 ### 4d. Gate humano (#1694)
 
-**Nota antecipada (#16567), antes da decisão do painel e a cada apresentação:** `npx tsx scripts/set-editor-note.ts --edition-dir {EDITION_DIR} --show`. Se mudou, re-renderizar pela receita M; mostrar `note` e `unused_notes`. → fallback §4d nota do dia.
+**Nota antecipada (#16567), antes do painel e a cada vez:** `npx tsx scripts/set-editor-note.ts --edition-dir {EDITION_DIR} --show`. Se `applied`, re-renderizar pela receita M; mostrar `note`/`unused_notes`. → fallback §4d nota do dia.
 
 **#6444 — consumir decisão já tomada via painel do Studio (`/revisao`) antes de montar o resumo.** Desde #6447 o painel cobre a revisão item-a-item (destaques, títulos, lints, preview, fact-check) com botão "Aprovar gate". Checar antes de montar o resumo:
 ```bash
