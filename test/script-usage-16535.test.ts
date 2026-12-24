@@ -26,7 +26,13 @@ import {
   scriptUsageOrigin,
   type ScriptUsageRecord,
 } from "../scripts/lib/script-usage.ts";
-import { buildReport, extractScriptPaths, formatReport, parseUsageLines } from "../scripts/report-script-usage.ts";
+import {
+  buildReport,
+  extractScriptPaths,
+  formatReport,
+  isInstrumented,
+  parseUsageLines,
+} from "../scripts/report-script-usage.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TSX = pathToFileURL(join(ROOT, "node_modules", "tsx", "dist", "loader.mjs")).href;
@@ -179,6 +185,12 @@ describe("recordScriptUsage (#16535)", () => {
     assert.equal(records().length, 0);
   });
 
+  it("caminhos parecidos não dividem o marcador", () => {
+    recordScriptUsage(url("scripts/a/b.ts"), at("2026-12-24"));
+    recordScriptUsage(url("scripts/a_b.ts"), at("2026-12-24"));
+    assert.equal(records().length, 2);
+  });
+
   it("dia novo grava de novo e apaga os marcadores antigos", () => {
     recordScriptUsage(url("scripts/a.ts"), at("2026-12-24"));
     mkdirSync(join(fake, ".git", "diaria-script-usage", "0-alheia"));
@@ -221,6 +233,14 @@ describe("relatório (#16535)", () => {
   it("sem registro nenhum, nada é 'sem uso'", () => {
     const r = buildReport(["scripts/b.ts"], [], ["300"], instrumented);
     assert.equal(r.files[0].status, "não medido");
+  });
+
+  it("reconhece a chamada no repo real, inclusive com alias", () => {
+    assert.equal(isInstrumented("scripts/migrate-nickname-index.ts"), true);
+    assert.equal(isInstrumented("scripts/benchmark.ts"), true);
+    assert.equal(isInstrumented("scripts/aula-delegue/meta-graph.ts"), true);
+    assert.equal(isInstrumented("scripts/video/vad_probs.py"), false);
+    assert.equal(isInstrumented("scripts/nao-existe.ts"), null);
   });
 
   it("lê caminhos de um texto e conta linha ilegível", () => {

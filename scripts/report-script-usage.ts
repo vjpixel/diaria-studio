@@ -81,11 +81,10 @@ export function isInstrumented(file: string, root: string = ROOT): boolean | nul
   if (!existsSync(path)) return null;
   if (!/\.(ts|mjs|js)$/.test(file)) return false;
   const src = readFileSync(path, "utf8");
-  return (
-    (/import\s*\{[^}]*\bisMainModule\b[^}]*\}\s*from\s*["'][^"']*cli-args(\.ts)?["']/.test(src) &&
-      /\bisMainModule\(\s*import\.meta\.url\s*\)/.test(src)) ||
-    /\brecordScriptUsage\(\s*import\.meta\.url\s*\)/.test(src)
-  );
+  // O grupo 1 é o alias de `isMainModule as x`, quando há.
+  const imported = /import\s*\{[^}]*\bisMainModule\b(?:\s+as\s+(\w+))?[^}]*\}\s*from\s*["'][^"']*cli-args(?:\.ts)?["']/.exec(src);
+  const calls = (name: string) => new RegExp(`\\b${name}\\(\\s*import\\.meta\\.url\\s*\\)`).test(src);
+  return (imported !== null && calls(imported[1] ?? "isMainModule")) || calls("recordScriptUsage");
 }
 
 export function buildReport(
@@ -147,7 +146,8 @@ export function formatReport(report: UsageReport): string {
       lines.push(`  usado       ${f.file}: ${f.records} registro(s) (${by}), último ${f.last}, origem ${f.origins.join(", ")}`);
     } else if (f.status === "sem uso") {
       const rest = unmeasured.length ? ` (não medido em ${unmeasured.join(", ")})` : "";
-      lines.push(`  sem uso     ${f.file}${rest}`);
+      const lib = f.file.startsWith("scripts/lib/") ? " [módulo de lib: só execução direta conta, conferir quem importa]" : "";
+      lines.push(`  sem uso     ${f.file}${rest}${lib}`);
     } else {
       lines.push(`  não medido  ${f.file}: ${f.reason}`);
     }

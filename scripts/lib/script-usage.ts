@@ -92,7 +92,8 @@ export function recordScriptUsage(moduleUrl: string, options: ScriptUsageOptions
     const day = ts.slice(0, 10);
     const origin = scriptUsageOrigin(env);
     const seenRoot = join(root, ".git", "diaria-script-usage");
-    const marker = join(seenRoot, day, `${origin}--${script.replace(/[^a-zA-Z0-9._-]/g, "_")}`);
+    // Codificação sem colisão (`a/b.ts` e `a_b.ts` têm marcadores distintos).
+    const marker = join(seenRoot, day, `${origin}--${encodeURIComponent(script)}`);
     if (existsSync(marker)) return;
 
     // Só o checkout principal (`.git` diretório) com `data/` já montado: nem
