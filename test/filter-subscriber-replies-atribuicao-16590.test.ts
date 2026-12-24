@@ -7,8 +7,8 @@ const ATRIBUICOES = [
   "Pada Sel, 23 Des 2026 pukul 10.00 Pixel <news@example.com> menulis:",
   "Pada Sel, 23 Des 2026 pukul 10.00 Pixel <\nnews@example.com> menulis:",
   "Pada Sel, 23 Des 2026 pukul 10.00 Pixel <news@example.com>\nmenulis:",
-  "Le mer. 23 déc. 2026 à 10:00, Pixel <news@example.com> a écrit :",
-  "Am Mi., 23. Dez. 2026 um 10:00 Uhr schrieb Pixel <news@example.com>:",
+  "Le mer 23 déc 2026 à 10:00, Pixel <news@example.com> a écrit :",
+  "El mié, 23 dic 2026 a las 10:00, Pixel (<news@example.com>) escribió:",
   "2026年12月23日(水) 10:00 Pixel <news@example.com>:",
 ];
 
@@ -35,6 +35,20 @@ describe("#16590 — atribuição de citação em outro idioma", () => {
   ] as const) {
     it(`mensagem do leitor terminada em ':' é mantida (${caso})`, () => {
       assert.equal(stripQuotedAndSignature(`${texto}${quote}`), texto);
+    });
+  }
+
+  for (const texto of [
+    "Mandei para Ana <ana@example.com> em 23/12/2026 às 10:00 e ela não respondeu, veja:",
+    "Mandei para Ana <ana@example.com> em 23/12/2026 às 10h30:",
+    "Obrigado! Pada Rab, 23 Des 2026 pukul 10.00 x <news@example.com> menulis:",
+    "Em 23/12/2026 10:00 Ana <ana@example.com> me disse que não ia mais, veja:",
+    // Limite aceito: abreviação com ponto antes da data fica (na dúvida, mantém).
+    "Am Mi., 23. Dez. 2026 um 10:00 Uhr schrieb Pixel <news@example.com>:",
+  ]) {
+    it(`frase do leitor não é apagada: ${texto}`, () => {
+      assert.equal(stripQuotedAndSignature(`${texto}${quote}`), texto);
+      assert.equal(stripQuotedAndSignature(`Oi!\n\n${texto}${quote}`), `Oi!\n\n${texto}`);
     });
   }
 

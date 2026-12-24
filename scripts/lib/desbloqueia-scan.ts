@@ -34,8 +34,8 @@
  *     `precisa-pergunta`, mas o último comentário é a revisão desta skill e
  *     nada mudou depois (`semMudancaDesdeUltimaRevisao`). Não pergunta nem
  *     comenta; volta a `precisa-pergunta` quando a issue mudar. O
- *     `route-issue` para `develop` como último comentário conta como revisão
- *     (#16605).
+ *     `route-issue` para `develop` feito por esta skill (`--origem
+ *     desbloqueia`) como último comentário conta como revisão (#16605).
  *   - `bloqueio-obsoleto`  — o bloqueio declarava `condicao.tipo:
  *     "depends_on"` e a issue apontada JÁ FECHOU (#7707). A condição foi
  *     satisfeita; o bloqueio não vale mais. O chamador roteia pra fora de
@@ -176,7 +176,7 @@ import {
   type IssueDecision,
 } from "./issue-decisions.ts";
 import { parseDependsOn } from "./issue-depends-on.ts";
-import { parseRouteIssueMarkerAtStart } from "./issue-route.ts";
+import { hasRouteOrigem, parseRouteIssueMarkerAtStart } from "./issue-route.ts";
 import type { ItemAuthor } from "./trusted-item-author.ts";
 
 export type DesbloqueioStatus =
@@ -300,8 +300,8 @@ export interface DesbloqueioCandidate {
   commentsFetchError: string | null;
   /**
    * #12546 — `true` quando o último comentário da issue já é um "Revisado
-   * por /diaria-desbloqueia" (ou, no escopo `develop`, o `route-issue` para
-   * `develop`, #16605) de autor confiável e nada mudou na issue
+   * por /diaria-desbloqueia" (ou, no escopo `develop`, o `route-issue` da
+   * própria skill para `develop`, #16605) de autor confiável e nada mudou na issue
    * depois dele (ver `semMudancaDesdeUltimaRevisao`). O playbook então NÃO
    * posta um novo comentário de revisão; a issue segue contada como
    * revisada no relatório.
@@ -363,9 +363,10 @@ export const REVISAO_UPDATED_AT_TOLERANCE_MS = 120_000;
  * também não; quem a pega é `check-decision-state-drift.ts`, que o
  * playbook continua rodando antes de pular o comentário.
  *
- * #16605 — com `rotaComoRevisao`, um `route-issue` desse track (marcador no
- * início, autor confiável) como último comentário vale como a revisão: a
- * própria skill roteia para `develop` e não posta um segundo comentário.
+ * #16605 — com `rotaComoRevisao`, um `route-issue` desse track com origem
+ * `desbloqueia` (autor confiável) como último comentário vale como a revisão.
+ * Rota de outra rodada não conta: a issue mandada para `develop` à espera do
+ * editor tem que continuar sendo perguntada.
  */
 export function semMudancaDesdeUltimaRevisao(
   input: Pick<DesbloqueioIssueInput, "updatedAt" | "ultimoComentario" | "dependencyState">,
@@ -376,7 +377,10 @@ export function semMudancaDesdeUltimaRevisao(
   if (input.dependencyState === "missing") return false;
   const ultimo = input.ultimoComentario;
   if (!ultimo || !ultimo.confiavel || !ultimo.createdAt) return false;
-  const roteada = rotaComoRevisao !== null && parseRouteIssueMarkerAtStart(ultimo.body) === rotaComoRevisao;
+  const roteada =
+    rotaComoRevisao !== null &&
+    parseRouteIssueMarkerAtStart(ultimo.body) === rotaComoRevisao &&
+    hasRouteOrigem(ultimo.body, "desbloqueia");
   if (!roteada && !ultimo.body.trimStart().startsWith(REVISAO_COMMENT_PREFIX)) return false;
   const criado = Date.parse(ultimo.createdAt);
   const atualizado = Date.parse(input.updatedAt);

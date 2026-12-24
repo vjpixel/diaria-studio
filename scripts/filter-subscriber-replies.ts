@@ -699,12 +699,35 @@ const ATTRIBUTION_DATE_RE = /(?<!\d)20\d\d(?!\d)|(?<!\d)\d{1,2}[/.-]\d{1,2}[/.-]
 const ATTRIBUTION_TIME_RE = /(?<![\d/.-])\d{1,2}[:.h]\d{2}(?![\d/.-])/;
 /** #16590: quantas linhas uma atribuição quebrada pelo cliente pode ocupar. */
 const ATTRIBUTION_MAX_LINES = 3;
+/** #16590: tamanho máximo do que vem antes do 1º dígito ("Pada Sel, "), e do 1º dígito até o ano. */
+const ATTRIBUTION_PREFIX_MAX_CHARS = 20;
+/** #16590: palavras aceitas entre o `>` do endereço e o `:` ("menulis", "a écrit"). */
+const ATTRIBUTION_TAIL_MAX_WORDS = 3;
+
+/**
+ * #16590: o bloco tem a FORMA de uma atribuição, não só as peças: data perto
+ * do início (prefixo curto, sem `.`, `!`, `?`), hora e endereço DEPOIS dela e
+ * no máximo 3 palavras entre o endereço e o `:`. Sem isso, frase do leitor que
+ * cita um e-mail e uma data seria apagada.
+ */
+function hasAttributionForm(block: string): boolean {
+  const digit = block.search(/\d/);
+  if (digit < 0 || digit > ATTRIBUTION_PREFIX_MAX_CHARS || /[.!?。！？]/.test(block.slice(0, digit))) return false;
+  const date = ATTRIBUTION_DATE_RE.exec(block);
+  if (!date || date.index - digit > ATTRIBUTION_PREFIX_MAX_CHARS) return false;
+  const after = block.slice(date.index + date[0].length);
+  if (!ATTRIBUTION_TIME_RE.test(after)) return false;
+  const parts = after.split(ATTRIBUTION_EMAIL_RE);
+  if (parts.length < 2) return false;
+  const tail = parts[parts.length - 1].replace(/[:：][ \t]*$/, "");
+  return tail.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length <= ATTRIBUTION_TAIL_MAX_WORDS;
+}
 
 /**
  * #16590: tira a linha de atribuição de citação em QUALQUER idioma ("Pada …
  * <x@y> menulis:", "Le … <x@y> a écrit :"), pela estrutura, sem lista de
- * verbos. Exige tudo junto: termina em `:`, tem `<endereço>`, data e hora, e a
- * próxima linha não vazia começa com `>`. Só as linhas da atribuição saem (o
+ * verbos. Exige tudo junto: termina em `:`, tem a forma de `hasAttributionForm`
+ * e a próxima linha não vazia começa com `>`. Só as linhas da atribuição saem (o
  * `>` é filtrado depois): texto do leitor abaixo da citação fica. Na dúvida,
  * mantém. Atribuição em 2 ou 3 linhas só sai se for um parágrafo próprio.
  */
@@ -719,7 +742,7 @@ function removeStructuralAttribution(text: string): string {
     for (let start = end; start >= 0 && end - start < ATTRIBUTION_MAX_LINES; start--) {
       if (blank(start) || /^\s*>/.test(lines[start])) break;
       const block = lines.slice(start, end + 1).join(" ");
-      if (![ATTRIBUTION_EMAIL_RE, ATTRIBUTION_DATE_RE, ATTRIBUTION_TIME_RE].every((re) => re.test(block))) continue;
+      if (!hasAttributionForm(block)) continue;
       if (start === end || blank(start - 1)) for (let i = start; i <= end; i++) drop.add(i);
       break;
     }
