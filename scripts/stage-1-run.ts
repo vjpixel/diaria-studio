@@ -445,6 +445,7 @@ export interface LinkVerifyResult {
   finalUrl?: string;
   note?: string;
   resolvedFrom?: string;
+  page_section?: "tutorial";
 }
 
 export interface PoolArticle {
@@ -466,6 +467,7 @@ export function applyLinkVerifyAnnotations(articles: PoolArticle[], verifyResult
     const isInbox = article.flag === "editor_submitted" || article.source === "inbox";
     const next: PoolArticle = { ...article, verify_verdict: v.verdict };
     if (v.note) next.verify_note = v.note;
+    if (v.page_section) next.page_section = v.page_section;
     if (v.verdict === "anti_bot") next.access_uncertain = true;
     if (v.verdict === "uncertain") next.date_unverified = true;
     if (v.resolvedFrom) {

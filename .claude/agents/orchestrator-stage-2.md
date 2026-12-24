@@ -51,6 +51,7 @@ O único param que o runner não resolve é o `category_label` de cada `writer-d
 | Artigo científico/achievement de pesquisa | 🔬 PESQUISA |
 | Segurança/abuso/deepfake/crime | 🛡️ SEGURANÇA |
 | Mercado/negócio/receita | 📈 MERCADO |
+| Privacidade/uso de dados pessoais | 🔒 PRIVACIDADE |
 | Educação/ensino | 🎓 EDUCAÇÃO |
 | Hardware/chips/infra | 🖥️ HARDWARE |
 | Trabalho/empregos/profissões | 💼 TRABALHO |

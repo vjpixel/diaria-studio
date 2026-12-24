@@ -2169,12 +2169,25 @@ const READER_ACTION_TITLE_RE = new RegExp(
 const READER_ACTION_WHERE_RE =
   /\b(?:pain[ée]is|painel|configura[çc](?:[ãa]o|[õo]es)|ajustes?|menus?|op[çc](?:[ãa]o|[õo]es)|bot[ãa]o|aba|conta|perfil|hist[óo]rico|privacidade|aplicativo|busca|prefer[êe]ncias|instru[çc][õo]es\s+personalizadas|clique|toque|acesse|selecione)\b/i;
 
+// #16640: "Como <criar algo> ... com o <produto>?" — o próprio produto é o
+// "onde". Caso real 261224: "Como clonar a voz com o Gemini?" (canaltech). Só
+// título, com a ferramenta numa lista fechada; golpe/fraude no título é
+// reportagem sobre abuso, não convite ao leitor.
+const CREATION_WITH_TOOL_TITLE_RE =
+  /(?:\b(?:veja|saiba|descubra|aprenda|confira|entenda|e)\s+|(?:^|[:?!.;—–|]\s*))como\s+(?:clonar|criar|gerar|transformar|montar)\b(?:(?!\b(?:falhas?|vulnerabilidades?|brechas?|exploits?)\b)[^:?!.;|])*?\b(?:com|usando|no|na|pelo|pela)\s+(?:o\s+|a\s+)?(?:chatgpt|gemini|claude|copilot|notebooklm|google\s+ai\s+studio|ai\s+studio|midjourney|canva|perplexity|grok|meta\s+ai|sora|veo)\b/i;
+const CREATION_ABUSE_TITLE_RE = /\b(?:golpe|golpistas?|fraude|criminosos?|hackers?|deepfakes?)\b/i;
+
+function proposesCreationWithTool(title: string): boolean {
+  return CREATION_WITH_TOOL_TITLE_RE.test(title) && !CREATION_ABUSE_TITLE_RE.test(title);
+}
+
 /**
  * #13845: o texto do item diz ao leitor o que fazer (verbo de ação no título) e
  * onde (painel/configuração/passo no título ou no summary). Puro.
  */
 export function proposesReaderAction(article: Article): boolean {
   const title = article.title ?? "";
+  if (proposesCreationWithTool(title)) return true;
   if (!READER_ACTION_TITLE_RE.test(title)) return false;
   const hay = decodeHtmlEntities(`${title}\n${article.summary ?? ""}`);
   return READER_ACTION_WHERE_RE.test(hay);
@@ -2337,12 +2350,42 @@ const BUSINESS_PROGRAM_OVERRIDE_PATTERNS: RegExp[] = [
   /\bpartner\s+program\b/i,
 ];
 
+// #16640: anúncio de equipe, laboratório, instituto ou parceria cujo título não
+// diz o que é ("Mistral Discovery: Frontier AI in the hands of scientists"; a
+// pista só está no resumo: "is our new research team for science"). Exige a
+// moldura de anúncio ("is/announcing our new …"), senão "o primeiro modelo do
+// nosso novo laboratório" derrubaria lançamento.
+const ORG_UNIT_EN =
+  "(?:(?:research|science)\\s+(?:team|group|lab|laboratory|unit|division|institute)|lab|laboratory|institute)";
+const ORG_UNIT_ANNOUNCEMENT_PATTERNS: RegExp[] = [
+  new RegExp(
+    `(?:\\b(?:is|are|meet|introducing|announc(?:e|es|ed|ing)|launch(?:es|ed|ing)?|unveil(?:s|ed|ing)?|creating|forming|establishing|starting)\\s+(?:a|our|the)|(?:^|[.!?]\\s+)our)\\s+new\\s+(?:[\\w-]+\\s+){0,2}?${ORG_UNIT_EN}(?=\\s*(?:$|[.,;:!?(—–|-]|(?:for|dedicated|focused|devoted|that|where|to|on|in)\\b))`,
+    "i",
+  ),
+  /\b(?:announc(?:e|es|ed|ing)|is|are)\s+(?:a|our)\s+new\s+(?:[\w-]+\s+){0,2}?partnership\b/i,
+  /(?:^|[\s(])(?:é|apresenta(?:mos)?|anuncia(?:mos)?|cria(?:mos)?|lan[çc]a(?:mos)?|inaugura(?:mos)?)\s+(?:(?:a|o|um|uma|sua|seu)\s+)?(?:noss[oa]\s+)?nov[ao]\s+(?:(?:equipe|time|grupo|centro)\s+de\s+pesquisa|laborat[óo]rio|instituto|parceria)(?![\wà-ú])/i,
+];
+
+// Sinal de que o MESMO texto também disponibiliza um produto: aí segue lançamento.
+const PRODUCT_RELEASE_IN_TEXT_RE =
+  /\b(?:now\s+(?:generally\s+)?available|available\s+(?:now|today|starting\s+today)|general\s+availability|try\s+it\b|we(?:['’]re|\s+are)\s+(?:also\s+)?(?:releasing|shipping)|today[,\s]+we(?:['’]re|\s+are)?\s+(?:also\s+)?(?:releas|ship|introduc|launch)\w*\s+(?!(?:a\s+|our\s+|the\s+)?new\s+(?:[\w-]+\s+){0,2}?(?:team|group|lab|laboratory|institute|partnership)\b)|j[áa]\s+dispon[íi]vel|dispon[íi]vel\s+(?:hoje|a\s+partir\s+de\s+hoje))/i;
+
+/** #16640: título ou resumo anuncia equipe/laboratório/instituto/parceria, sem produto no mesmo texto. */
+export function isOrgUnitAnnouncement(article: Article): boolean {
+  const hay = decodeHtmlEntities(`${article.title ?? ""}. ${article.summary ?? ""}`);
+  if (!ORG_UNIT_ANNOUNCEMENT_PATTERNS.some((p) => p.test(hay))) return false;
+  return !PRODUCT_RELEASE_IN_TEXT_RE.test(hay);
+}
+
 export function isNonProductOfficialPost(article: Article): boolean {
   const title = article.title ?? "";
   if (!title) return false;
   if (BUSINESS_PROGRAM_OVERRIDE_PATTERNS.some((p) => p.test(title))) return true;
   if (LAUNCH_VERB_TITLE_RE.test(title)) return false;
-  return NON_PRODUCT_OFFICIAL_PATTERNS.some((p) => p.test(title));
+  if (NON_PRODUCT_OFFICIAL_PATTERNS.some((p) => p.test(title))) return true;
+  // #16640: lê também o resumo. Lançamento confirmado pelo agent (type_hint)
+  // vence, mesma precedência de isSecurityDisclosureTitle.
+  return article.type_hint !== "lancamento" && isOrgUnitAnnouncement(article);
 }
 
 /**
@@ -2398,6 +2441,7 @@ const CATEGORIZATION_RULE_IDS = [
   "lancamento-no-product-signal",
   "lancamento-default",
   "reader-action",
+  "page-section-tutorial",
   "type-hint-pesquisa-secondary",
   "noticias-default",
 ] as const;
@@ -2718,6 +2762,13 @@ export function categorizeWithRule(article: Article): CategorizationResult {
   //     (agregador de links) segue RADAR, mesma precedência do #2663.
   if (proposesReaderAction(article) && !isRoundupSlug(article.url ?? "", article.title ?? "")) {
     return { category: "tutorial", rule: "reader-action" };
+  }
+
+  // 2c. #16640: a própria página se declara na seção "Tutoriais" (trilha de
+  //     navegação/article:section, lida pelo verify-accessibility). Mesma
+  //     posição do reader-action: LANÇAMENTOS fica intocado.
+  if (article.page_section === "tutorial" && !isRoundupSlug(article.url ?? "", article.title ?? "")) {
+    return { category: "tutorial", rule: "page-section-tutorial" };
   }
 
   // 3. type_hint "pesquisa" como sinal secundário — ignorado em veículos jornalísticos

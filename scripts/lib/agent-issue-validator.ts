@@ -343,6 +343,7 @@ export const SECTION_HEADER_EMOJIS: ReadonlySet<string> = new Set([
   "📊", // DADOS (categoria)
   "🚨", // SEGURANÇA — #4629, confirmado ao vivo 260805 (categoria ad-hoc, não estava na tabela do template)
   "👷", // TRABALHO — #4629, confirmado ao vivo 260805 (categoria ad-hoc, não estava na tabela do template)
+  "🔒", // PRIVACIDADE — #16640
 ]);
 
 /**
@@ -398,6 +399,7 @@ const SECTION_EMOJI_LABEL_PATTERN: ReadonlyMap<string, RegExp> = new Map([
   ["💡", /CONCEITO/i],
   ["🎭", /CULTURA/i],
   ["💬", /OPINI[ÃA]O/i],
+  ["🔒", /PRIVACIDADE/i], // #16640
   ["📊", /DADOS/i],
   ["🚨", /SEGURAN[ÇC]A/i],
   ["👷", /TRABALHO/i],
