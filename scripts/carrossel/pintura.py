@@ -83,21 +83,18 @@ def paineis(im, n, m):
             for indices in (tam + offsets, offsets):
                 validos = (indices >= 0) & (indices < len(d))
                 perfil[validos] = np.maximum(perfil[validos], d[indices[validos]])
-            janela = d[c - 2 * raio : c + 2 * raio + 1]
-            correlacao = np.correlate(janela, perfil, mode="valid")
-            deslocamento = int(np.argmax(correlacao)) - raio if perfil.any() else 0
-            origem = c + deslocamento - raio
-            referencia = np.zeros(len(offsets), np.float32)
-            for j, i in enumerate(range(a, b)):
-                r = i - origem
-                referencia[j] = perfil[max(0, r - t) : max(0, r + t + 1)].max(initial=0)
             nota = []
             for i in range(a, b):
-                off, ref = i - c, 0.0
-                if abs(off) > t:
-                    ref = referencia[i - a]
-                # O peso só desempata: emenda deslocada 2% ainda vale 0,4.
-                nota.append(max(0.0, d[i] - ref) * np.exp(-((off / (tam * 0.015)) ** 2) / 2))
+                off = i - (c - 1)
+                # O corte i+1 implica este deslocamento para AMBOS os extremos.
+                # Alinhar antes de escolher o corte pode casar a mesa com a emenda
+                # mais forte e descontar a própria emenda (#16772).
+                indices = c + off + offsets
+                validos = (indices >= 0) & (indices < len(d)) & (np.abs(offsets) > t)
+                explicada = np.minimum(perfil[validos], d[indices[validos]]).sum()
+                # O perfil explicado não recebe o peso de proximidade: mesmo a
+                # 2% da divisa, explicar as bordas deve vencer cortar na mesa.
+                nota.append(explicada + d[i] * np.exp(-((off / (tam * 0.015)) ** 2) / 2))
             j = int(np.argmax(nota))
             cortes.append(a + j + 1 if nota[j] > 0 else c)
         return cortes + [tam]
