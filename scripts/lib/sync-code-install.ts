@@ -15,6 +15,9 @@
  * faria o próximo ff-only recusar).
  *
  * Fail-soft: nada aqui lança nem bloqueia a edição.
+ *
+ * #16658: `anyMachine` (flag `--install-deps` do sync) instala também fora do
+ * Neo, para a `/diaria-desbloqueia`; as demais guardas continuam valendo.
  */
 import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, lstatSync, openSync, readFileSync } from "node:fs";
@@ -54,6 +57,8 @@ export interface NpmRun {
 
 export interface DependencyInstallDeps {
   isNeo?: () => boolean;
+  /** #16658: instala em qualquer máquina, não só no Neo. */
+  anyMachine?: boolean;
   runInstall?: (root: string, timeoutMs: number) => NpmRun;
   lock?: SyncLock;
   /** Tempo que o processo já gastou (o fetch pode levar minutos). */
@@ -88,10 +93,26 @@ function isLinkedWorktree(root: string): boolean {
   }
 }
 
+/**
+ * `npm-cli.js` ao lado do node em uso. Windows: `<dir>/node_modules/npm/…`;
+ * Linux/Mac: `<prefix>/bin/node` e `<prefix>/lib/node_modules/npm/…` (#16658).
+ */
+export function resolveNpmCli(
+  execPath: string,
+  exists: (path: string) => boolean = existsSync,
+): { cli: string | null; tried: string[] } {
+  const dir = dirname(execPath);
+  const tried = [
+    join(dir, "node_modules", "npm", "bin", "npm-cli.js"),
+    join(dir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+  ];
+  return { cli: tried.find(exists) ?? null, tried };
+}
+
 export function runNpmInstall(root: string, timeoutMs: number): NpmRun {
   // npm-cli.js pelo próprio node: `npm` no Windows é .cmd, e o timeout mataria só o cmd.exe.
-  const cli = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
-  if (!existsSync(cli)) return { status: null, detail: `npm-cli.js não encontrado em ${cli}` };
+  const { cli, tried } = resolveNpmCli(process.execPath);
+  if (!cli) return { status: null, detail: `npm-cli.js não encontrado em ${tried.join(" nem em ")}` };
   const logPath = join(tmpdir(), "diaria-sync-npm-install.log");
   // Saída em arquivo, não em pipe: o stdout do sync é JSON, e um neto do npm
   // segurando o pipe travaria o spawnSync além do timeout.
@@ -112,7 +133,7 @@ export function runNpmInstall(root: string, timeoutMs: number): NpmRun {
 
 export function installDependenciesIfStale(root: string, deps: DependencyInstallDeps = {}): DependencyInstallResult {
   try {
-    if (!(deps.isNeo ?? isNeoMachine)()) return { status: "skipped", detail: "só roda no Neo" };
+    if (!deps.anyMachine && !(deps.isNeo ?? isNeoMachine)()) return { status: "skipped", detail: "só roda no Neo" };
     if (isLinkedWorktree(root)) return { status: "skipped", detail: "worktree: nunca instala fora do checkout principal" };
     const link = checkNodeModulesSymlink(root);
     if (link.blocked) return { status: "skipped", detail: link.reason };
