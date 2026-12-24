@@ -131,7 +131,7 @@ export function recordFactCheckWarning(editionDir: string): string | null {
 }
 
 /**
- * Linha para a Etapa 6. Fact-check ausente/ilegível sai sempre; defasado só se
+ * Linha para a Etapa 6. Ausente, ilegível ou sem carimbo sai sempre; defasado só se
  * a Etapa 4 gravou o aviso sobre este mesmo fact-check (um re-run o caduca).
  */
 export function stage6FactCheckWarning(editionDir: string): string | null {
