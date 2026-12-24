@@ -296,6 +296,8 @@ Este log vai no MESMO Bash do `schedule-newsletter-kit.ts` (#14039): `out=$(npx 
 
 **Guard refresh-dedup apos schedule confirmado:** rodar `/diaria-refresh-dedup`.
 
+**Correção depois de agendar** (só a pedido do editor; a Brevo fica de fora): `docs/post-schedule-edit.md` (`propagate-post-schedule-edit.ts`, `replace-linkedin-post.ts`).
+
 #### §6d-kit-social-retry — backstop de Threads/X (#7405, neutralizado pelo #7420)
 
 **Histórico:** `{edition_url}` costumava vir do `public_url`
