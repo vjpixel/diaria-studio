@@ -74,7 +74,12 @@ import { isMainModule } from "./lib/cli-args.ts";
 import { SEND_HOUR_UTC } from "./lib/clarice-wave-plan.ts"; // #7047
 import { assertScheduleLeadTime } from "./lib/schedule-guard.ts"; // #7047
 import { rewriteAmazonAffiliateTagsInText, assertNoAmazonAffiliateTagIssues } from "./lib/amazon-affiliate.ts"; // #8059
-import { relinkPreviewBeforeManualSend, pushRelinkedHtmlToDrafts } from "./monthly-relink-to-diaria.ts"; // #16289
+import {
+  relinkPreviewBeforeManualSend,
+  pushRelinkedHtmlToDrafts,
+  campaignHtmlHash,
+  markTestSent,
+} from "./monthly-relink-to-diaria.ts"; // #16289
 
 loadProjectEnv();
 
@@ -195,6 +200,10 @@ interface CampaignEntry {
   status: "draft" | "scheduled";
   /** #10211: ISO do PUT `scheduledAt` aceito — ver `markScheduleAccepted`. */
   scheduleAcceptedAt?: string;
+  /** #16289: ver `DraftHtmlCampaign`. */
+  htmlHash?: string;
+  testSentAt?: string;
+  testHtmlHash?: string;
 }
 
 /**
@@ -534,9 +543,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   const htmlPath = resolve(resolveMonthlyDir(cycle), "_internal", "cloudflare-preview.html");
   if (!existsSync(htmlPath)) throw new Error(`HTML render não existe: ${htmlPath}`);
   // #16289: relink antes de ler o HTML que vai pra Brevo (o dry-run não grava).
-  const relinked =
-    (doCreate || doUpdateHtml || doTest || doSchedule) &&
+  if (doCreate || doUpdateHtml || doTest || doSchedule) {
     relinkPreviewBeforeManualSend(resolveMonthlyDir(cycle), ROOT, (m) => console.error(m));
+  }
   // #8059: reescreve tag de afiliado Amazon `diaria-20` (audiência de casa
   // do render) → `claricenews-20` (audiência deste envio) — mesma técnica de
   // `clarice-schedule-group.ts`. Guard logo em seguida: aborta se sobrar
@@ -601,17 +610,6 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   const brevo = cfg.brevo_monthly;
   if (!brevo?.sender_email) throw new Error("brevo_monthly.sender_email ausente no platform.config.json");
 
-  // #16289: rascunho criado antes do relink guarda o HTML antigo (com
-  // --update-html o passo abaixo já regrava).
-  if (relinked && !doUpdateHtml) {
-    const inScope = buildKeysInScope(sendsSummary.sends, blocks, cellBlock);
-    await pushRelinkedHtmlToDrafts(
-      campaigns.filter((c) => inScope.has(c.key)),
-      (id) => brevoPut(apiKey, `/emailCampaigns/${id}`, { htmlContent: html }),
-      (m) => console.error(m),
-    );
-  }
-
   // --- create (rascunhos; idempotente) ---
   if (doCreate) {
     for (const s of sendsToProcess) {
@@ -644,6 +642,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
             subject: SUBJECTS[cell],
             scheduledAt: scheduledAtFor(sendsSummary.sends, s.n),
             status: "draft",
+            htmlHash: campaignHtmlHash(html),
           };
           campaigns.push(c);
           byKey.set(key, c);
@@ -678,6 +677,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
           subject: subject!,
           scheduledAt: scheduledAtFor(sendsSummary.sends, s.n),
           status: "draft",
+          htmlHash: campaignHtmlHash(html),
         };
         campaigns.push(c);
         byKey.set(key, c);
@@ -687,19 +687,22 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     }
   }
 
-  // --- update-html (propaga fix de render pras campanhas em draft dos blocos pedidos) ---
-  if (doUpdateHtml) {
+  // --- update-html (--update-html regrava todos; antes de teste/agendamento,
+  // só os rascunhos desatualizados, #16289) ---
+  if (doUpdateHtml || doTest || doSchedule) {
     // Aplica o mesmo filtro buildKeysInScope do --schedule: respeita --blocks.
     const updateKeysInScope = buildKeysInScope(sendsSummary.sends, blocks, cellBlock);
-    for (const c of campaigns) {
-      if (!updateKeysInScope.has(c.key)) continue;
-      if (c.status === "scheduled") {
-        console.error(`⚠️  ${c.key} já agendada — html NÃO atualizado (desagende primeiro)`);
-        continue;
-      }
-      await brevoPut(apiKey, `/emailCampaigns/${c.campaignId}`, { htmlContent: html });
-      console.error(`✓ ${c.key} html atualizado (campanha #${c.campaignId})`);
-    }
+    await pushRelinkedHtmlToDrafts(
+      campaigns.filter((c) => updateKeysInScope.has(c.key)),
+      html,
+      {
+        getStatus: async (id) => (await brevoGetCampaign(apiKey, id)).status,
+        putHtml: (id) => brevoPut(apiKey, `/emailCampaigns/${id}`, { htmlContent: html }),
+        persist: () => writeFileAtomic(campaignsPath, JSON.stringify(campaigns, null, 2)),
+        log: (m) => console.error(m),
+      },
+      { force: doUpdateHtml },
+    );
   }
 
   // --- send-test (1º dia do bloco-célula em A/B/C; 1º dia de cada outro bloco pedido) ---
@@ -712,6 +715,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         const c = byKey.get(key);
         if (!c) throw new Error(`campanha ${key} não criada — rode --create antes.`);
         await brevoPost(apiKey, `/emailCampaigns/${c.campaignId}/sendTest`, { emailTo: [brevo.test_email] });
+        markTestSent(c);
+        writeFileAtomic(campaignsPath, JSON.stringify(campaigns, null, 2));
         console.error(`✓ test email ${key} (campanha #${c.campaignId}) → ${brevo.test_email}`);
       }
     }
@@ -723,6 +728,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       const c = byKey.get(key);
       if (!c) throw new Error(`campanha ${key} não criada — rode --create antes.`);
       await brevoPost(apiKey, `/emailCampaigns/${c.campaignId}/sendTest`, { emailTo: [brevo.test_email] });
+      markTestSent(c);
+      writeFileAtomic(campaignsPath, JSON.stringify(campaigns, null, 2));
       console.error(`✓ test email ${key} (campanha #${c.campaignId}) → ${brevo.test_email}`);
     }
   }
