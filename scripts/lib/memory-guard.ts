@@ -2,27 +2,36 @@
  * scripts/lib/memory-guard.ts (#16803, passo 3)
  *
  * Lógica PURA do guard de memória que o `/diaria-overnight` roda antes de
- * abrir cada onda (I/O em `scripts/check-memory-guard.ts`), no molde do
+ * despachar (I/O em `scripts/check-memory-guard.ts`), no molde do
  * `disk-space-guard.ts`.
  *
  * Mede `MemAvailable` de `/proc/meminfo`, não `MemFree`: a segunda ignora o
  * cache de página que o kernel devolve sob pressão e recusaria onda à toa.
  * Valores em GiB, mesmo quando a flag diz `gb`.
+ *
+ * Passar no limiar não basta para abrir a onda inteira: cada unidade roda um
+ * `tsc` de quase 4 GiB (medido no `300` em 24/12/2026), por isso o guard
+ * também calcula quantas unidades cabem (`computeSlots`).
  */
 
 export const DEFAULT_MIN_AVAILABLE_GB = 8;
 export const ENV_MIN_AVAILABLE_GB = "DIARIA_MEM_GUARD_MIN_AVAILABLE_GB";
 export const MIN_AVAILABLE_FLAG = "min-available-gb";
+export const UNITS_IN_FLIGHT_FLAG = "units-in-flight";
+/** Folga fora das unidades e custo de cada uma, em GiB. */
+export const RESERVE_GB = 4;
+export const PER_UNIT_GB = 4;
 
 const GIB = 1024 * 1024 * 1024;
 
 export interface MemoryUsage {
   availableBytes: number;
-  /** `null` quando `MemTotal` não veio; só entra na mensagem. */
+  /** `null` quando o campo não veio; só a mensagem e o registro usam. */
   totalBytes: number | null;
+  swapFreeBytes: number | null;
 }
 
-export type MemoryGuardVerdict = "ok" | "low" | "unknown";
+export type MemoryGuardVerdict = "ok" | "low" | "sem-vaga" | "unknown";
 
 /** Pura. `null` quando não há `MemAvailable` legível; nunca assume zero. */
 export function parseMeminfo(text: string): MemoryUsage | null {
@@ -32,13 +41,28 @@ export function parseMeminfo(text: string): MemoryUsage | null {
   };
   const availableBytes = bytes("MemAvailable");
   if (availableBytes === null) return null;
-  return { availableBytes, totalBytes: bytes("MemTotal") };
+  return { availableBytes, totalBytes: bytes("MemTotal"), swapFreeBytes: bytes("SwapFree") };
+}
+
+/**
+ * Pura. Quantas unidades ainda cabem. As em voo são descontadas mesmo que já
+ * estejam consumindo memória (contam duas vezes): algumas ainda não chegaram
+ * ao `tsc`, e errar para menos é o lado seguro.
+ */
+export function computeSlots(availableBytes: number, unitsInFlight: number): number {
+  const fit = Math.floor((availableBytes - RESERVE_GB * GIB) / (PER_UNIT_GB * GIB));
+  return Math.max(0, fit - unitsInFlight);
 }
 
 /** Pura. Leitura inválida é `unknown`, nunca `ok`. */
-export function evaluateMemory(usage: MemoryUsage | null, minAvailableBytes: number): MemoryGuardVerdict {
+export function evaluateMemory(
+  usage: MemoryUsage | null,
+  minAvailableBytes: number,
+  unitsInFlight = 0,
+): MemoryGuardVerdict {
   if (usage === null || !Number.isFinite(usage.availableBytes) || usage.availableBytes < 0) return "unknown";
-  return usage.availableBytes < minAvailableBytes ? "low" : "ok";
+  if (usage.availableBytes < minAvailableBytes) return "low";
+  return computeSlots(usage.availableBytes, unitsInFlight) === 0 ? "sem-vaga" : "ok";
 }
 
 /** Flag > variável de ambiente > default. Valor inválido cai no próximo nível e entra em `warnings`. */
@@ -62,8 +86,25 @@ export function resolveMinAvailableBytes(
   return { minAvailableBytes: DEFAULT_MIN_AVAILABLE_GB * GIB, warnings };
 }
 
+/** Inteiro >= 0; ausente é 0, inválido avisa e usa 0. */
+export function resolveUnitsInFlight(args: Record<string, string | undefined>): {
+  unitsInFlight: number;
+  warnings: string[];
+} {
+  const raw = args[UNITS_IN_FLIGHT_FLAG];
+  if (raw === undefined) return { unitsInFlight: 0, warnings: [] };
+  if (/^\d+$/.test(raw.trim())) return { unitsInFlight: Number(raw), warnings: [] };
+  return { unitsInFlight: 0, warnings: [`--${UNITS_IN_FLIGHT_FLAG}=${raw} inválido, usando 0`] };
+}
+
+/** GiB com duas casas; `null` quando o campo não veio. */
+export function toGib(bytes: number | null): number | null {
+  return bytes === null ? null : Math.round((bytes / GIB) * 100) / 100;
+}
+
 export function describeMemory(usage: MemoryUsage, minAvailableBytes: number): string {
-  const gib = (b: number) => `${(b / GIB).toFixed(1)} GiB`;
+  const gib = (b: number) => `${(b / GIB).toFixed(2)} GiB`;
   const total = usage.totalBytes === null ? "" : ` de ${gib(usage.totalBytes)}`;
-  return `MemAvailable ${gib(usage.availableBytes)}${total} (limiar ${gib(minAvailableBytes)})`;
+  const swap = usage.swapFreeBytes === null ? "" : `, SwapFree ${gib(usage.swapFreeBytes)}`;
+  return `MemAvailable ${gib(usage.availableBytes)}${total}${swap} (limiar ${gib(minAvailableBytes)})`;
 }

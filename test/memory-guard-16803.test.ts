@@ -2,7 +2,8 @@
  * test/memory-guard-16803.test.ts (#16803, passo 3)
  *
  * Regressão da queda de 24/12/2026: nada lia `/proc/meminfo` antes de abrir
- * onda no `/diaria-overnight`. Roda igual em Windows e Linux (leitura
+ * onda no `/diaria-overnight`, e uma medição boa liberaria a onda inteira (cada
+ * unidade roda um `tsc` de quase 4 GiB). Roda igual em Windows e Linux (leitura
  * injetada; só o smoke do CLI depende da plataforma).
  */
 import { test } from "node:test";
@@ -11,11 +12,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
+  computeSlots,
   DEFAULT_MIN_AVAILABLE_GB,
   ENV_MIN_AVAILABLE_GB,
   evaluateMemory,
   parseMeminfo,
   resolveMinAvailableBytes,
+  resolveUnitsInFlight,
 } from "../scripts/lib/memory-guard.ts";
 import { runMemoryGuard } from "../scripts/check-memory-guard.ts";
 
@@ -26,7 +29,7 @@ const meminfo = (availableGib: number, eol = "\n") =>
   [
     `MemTotal:       ${29 * KIB_PER_GIB} kB`,
     `MemFree:          ${KIB_PER_GIB / 4} kB`,
-    `MemAvailable:   ${availableGib * KIB_PER_GIB} kB`,
+    `MemAvailable:   ${Math.round(availableGib * KIB_PER_GIB)} kB`,
     "SwapFree:              0 kB",
     "",
   ].join(eol);
@@ -41,13 +44,19 @@ function run(source: string | Error, args: Record<string, string> = {}, env: Rec
     },
     log: (m) => logs.push(m),
     warn: (m) => warns.push(m),
+    now: () => new Date("2026-12-24T14:40:00Z"),
   });
-  return { code, logs, warns };
+  assert.equal(logs.length, 1, "stdout é sempre uma linha JSON");
+  return { code, record: JSON.parse(logs[0]!), warns: warns.join("\n") };
 }
 
-test("parseMeminfo: MemAvailable (não MemFree) e MemTotal em bytes, com LF ou CRLF", () => {
+test("parseMeminfo: MemAvailable (não MemFree), MemTotal e SwapFree em bytes, com LF ou CRLF", () => {
   for (const eol of ["\n", "\r\n"]) {
-    assert.deepEqual(parseMeminfo(meminfo(9, eol)), { availableBytes: 9 * GIB, totalBytes: 29 * GIB });
+    assert.deepEqual(parseMeminfo(meminfo(9, eol)), {
+      availableBytes: 9 * GIB,
+      totalBytes: 29 * GIB,
+      swapFreeBytes: 0,
+    });
   }
 });
 
@@ -57,14 +66,30 @@ test("parseMeminfo: sem MemAvailable legível é null, nunca zero", () => {
   }
 });
 
-test("parseMeminfo: MemTotal ausente não invalida a leitura", () => {
-  assert.deepEqual(parseMeminfo("MemAvailable: 1024 kB\n"), { availableBytes: 1024 * 1024, totalBytes: null });
+test("parseMeminfo: MemTotal e SwapFree ausentes não invalidam a leitura", () => {
+  assert.deepEqual(parseMeminfo("MemAvailable: 1024 kB\n"), {
+    availableBytes: 1024 * 1024,
+    totalBytes: null,
+    swapFreeBytes: null,
+  });
 });
 
-test("evaluateMemory: no limiar é ok, um byte abaixo é low, leitura inválida é unknown", () => {
-  const at = (availableBytes: number) => evaluateMemory({ availableBytes, totalBytes: null }, 8 * GIB);
+test("computeSlots: reserva de 4 GiB, 4 GiB por unidade, desconta as em voo, mínimo 0", () => {
+  assert.equal(computeSlots(7.4 * GIB, 0), 0);
+  assert.equal(computeSlots(8 * GIB, 0), 1);
+  assert.equal(computeSlots(12 * GIB - 1, 0), 1);
+  assert.equal(computeSlots(24 * GIB, 0), 5);
+  assert.equal(computeSlots(24 * GIB, 3), 2);
+  assert.equal(computeSlots(24 * GIB, 8), 0);
+  assert.equal(computeSlots(1 * GIB, 0), 0);
+});
+
+test("evaluateMemory: no limiar é ok, um byte abaixo é low, sem vaga é sem-vaga", () => {
+  const at = (availableBytes: number, inFlight = 0) =>
+    evaluateMemory({ availableBytes, totalBytes: null, swapFreeBytes: null }, 8 * GIB, inFlight);
   assert.equal(at(8 * GIB), "ok");
   assert.equal(at(8 * GIB - 1), "low");
+  assert.equal(at(9 * GIB, 1), "sem-vaga");
   assert.equal(at(NaN), "unknown");
   assert.equal(at(-1), "unknown");
   assert.equal(evaluateMemory(null, 8 * GIB), "unknown");
@@ -90,38 +115,104 @@ test("resolveMinAvailableBytes: valor inválido avisa e cai no próximo nível",
   assert.equal(both.warnings.length, 2);
 });
 
-test("runMemoryGuard: 0 com folga, 1 abaixo do limiar, sempre mostrando MemAvailable", () => {
-  const ok = run(meminfo(9));
+test("resolveUnitsInFlight: ausente é 0; inválido avisa e usa 0", () => {
+  assert.deepEqual(resolveUnitsInFlight({}), { unitsInFlight: 0, warnings: [] });
+  assert.deepEqual(resolveUnitsInFlight({ "units-in-flight": "3" }), { unitsInFlight: 3, warnings: [] });
+  for (const bad of ["-1", "1.5", "abc", "", "true"]) {
+    const r = resolveUnitsInFlight({ "units-in-flight": bad });
+    assert.equal(r.unitsInFlight, 0);
+    assert.equal(r.warnings.length, 1, JSON.stringify(bad));
+  }
+});
+
+test("runMemoryGuard: 0 com folga, com registro completo para o memory_checks", () => {
+  const ok = run(meminfo(24), { "units-in-flight": "2" });
   assert.equal(ok.code, 0);
-  assert.match(ok.logs.join(), /MemAvailable 9\.0 GiB/);
-  const low = run(meminfo(2));
+  assert.deepEqual(ok.record, {
+    at: "2026-12-24T14:40:00.000Z",
+    veredito: "ok",
+    mem_available_gib: 24,
+    swap_free_gib: 0,
+    min_available_gib: 8,
+    units_in_flight: 2,
+    vagas: 3,
+  });
+  assert.match(ok.warns, /MemAvailable 24\.00 GiB.*SwapFree 0\.00 GiB.*vagas: 3/);
+});
+
+test("runMemoryGuard: 1 abaixo do limiar, duas casas para não parecer no limite", () => {
+  const low = run(meminfo(7.96));
   assert.equal(low.code, 1);
-  assert.match(low.warns.join(), /MemAvailable 2\.0 GiB.*medir de novo/);
+  assert.equal(low.record.veredito, "low");
+  assert.match(low.warns, /memória BAIXA: MemAvailable 7\.96 GiB.*medir de novo/);
   assert.equal(run(meminfo(9), { "min-available-gb": "999" }).code, 1);
   assert.equal(run(meminfo(9), {}, { [ENV_MIN_AVAILABLE_GB]: "12" }).code, 1);
+});
+
+test("runMemoryGuard: acima do limiar e sem vaga também é 1, com mensagem própria", () => {
+  const r = run(meminfo(9), { "units-in-flight": "1" });
+  assert.equal(r.code, 1);
+  assert.equal(r.record.veredito, "sem-vaga");
+  assert.equal(r.record.vagas, 0);
+  assert.match(r.warns, /sem vaga para outra unidade \(1 em voo\)/);
+  assert.doesNotMatch(r.warns, /memória BAIXA/);
+});
+
+test("runMemoryGuard: limiar >= MemTotal avisa, sem trocar o valor", () => {
+  const r = run(meminfo(9), { "min-available-gb": "999" });
+  assert.equal(r.code, 1);
+  assert.equal(r.record.min_available_gib, 999);
+  assert.match(r.warns, /limiar >= MemTotal/);
+  assert.doesNotMatch(run(meminfo(9)).warns, /MemTotal/);
 });
 
 test("runMemoryGuard: plataforma sem /proc ou leitura sem MemAvailable sai 2", () => {
   const noProc = run(Object.assign(new Error("ENOENT: /proc/meminfo"), { code: "ENOENT" }));
   assert.equal(noProc.code, 2);
-  assert.match(noProc.warns.join(), /ENOENT/);
+  assert.match(noProc.warns, /ENOENT/);
+  assert.equal(noProc.record.veredito, "unknown");
+  assert.equal(noProc.record.vagas, null);
   assert.equal(run("MemTotal: 100 kB\n").code, 2);
 });
 
-test("CLI: --min-available-gb 999999 recusa onde há /proc/meminfo e sai 2 onde não há", () => {
+function cli(minGb: string) {
   const script = fileURLToPath(new URL("../scripts/check-memory-guard.ts", import.meta.url));
-  const r = spawnSync(process.execPath, ["--import", "tsx", script, "--min-available-gb", "999999"], {
+  return spawnSync(process.execPath, ["--import", "tsx", script, "--min-available-gb", minGb], {
     cwd: fileURLToPath(new URL("..", import.meta.url)),
     encoding: "utf8",
   });
-  assert.equal(r.status, existsSync("/proc/meminfo") ? 1 : 2, r.stderr);
-  assert.match(r.stderr, /\[mem-guard\]/);
+}
+const hasProc = existsSync("/proc/meminfo");
+
+test("CLI: --min-available-gb 999999 recusa onde há /proc/meminfo e sai 2 onde não há", () => {
+  const r = cli("999999");
+  assert.equal(r.status, hasProc ? 1 : 2, r.stderr);
+  assert.equal(JSON.parse(r.stdout).veredito, hasProc ? "low" : "unknown");
 });
 
-test("SKILL do overnight chama o guard de memória junto do de disco", () => {
+test("CLI: --min-available-gb 0 lê o /proc/meminfo real e decide pelas vagas", { skip: !hasProc }, () => {
+  const r = cli("0");
+  const record = JSON.parse(r.stdout);
+  assert.ok(record.mem_available_gib > 0);
+  assert.equal(r.status, record.vagas > 0 ? 0 : 1, r.stderr);
+});
+
+test("SKILL do overnight: exit 1 é esperar, com teto, e conta todo despacho", () => {
   const skill = readFileSync(new URL("../.claude/skills/diaria-overnight/SKILL.md", import.meta.url), "utf8");
   const line = skill.split("\n").find((l) => l.includes("scripts/check-memory-guard.ts"));
   assert.ok(line, "SKILL.md não cita o guard de memória");
-  assert.match(line, /memory_checks/);
-  assert.match(line, /units_in_flight/);
+  for (const trecho of [
+    "--units-in-flight N",
+    "fixer, retomada e re-despacho",
+    "`exit 1` = esperar e medir de novo antes de despachar; não encerra a rodada",
+    "`exit 1` sem ela",
+    "inclusive 137",
+    "6 medições baixas seguidas",
+    'preempted_by: "memoria"',
+    "memory_checks",
+    "vagas",
+  ]) {
+    assert.ok(line.includes(trecho), `SKILL.md sem: ${trecho}`);
+  }
+  assert.match(skill, /"memory_checks": \[\]/);
 });
