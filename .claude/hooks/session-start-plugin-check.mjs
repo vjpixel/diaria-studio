@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 // #16661: leitura local apenas; nunca instala, acessa rede ou bloqueia.
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const projectDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+// docs/setup.md 3b: sem ele o review cai no general-purpose.
+const OPTIONAL = new Set(["pr-review-toolkit@claude-plugins-official"]);
 
 // Num worktree, `.git` é um arquivo apontando para `<raiz>/.git/worktrees/<nome>`.
 // Devolve a raiz do checkout principal, ou null (checkout comum, submódulo, erro).
@@ -21,8 +24,13 @@ function mainCheckoutRoot() {
   }
 }
 
+// Symlink: o Node resolve import.meta.url para o caminho real e o registro pode guardar o link.
 // Windows: a caixa da letra de unidade varia entre o git e o registro de plugins.
-const pathKey = (path) => (process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
+function pathKey(path) {
+  let real = resolve(path);
+  try { real = realpathSync(real); } catch { /* caminho que não existe mais: compara como está */ }
+  return process.platform === "win32" ? real.toLowerCase() : real;
+}
 
 function localEnabledPlugins(dir) {
   try {
@@ -44,6 +52,7 @@ function run() {
   };
   const enabled = Object.entries(merged).filter(([, value]) => value === true).map(([id]) => id);
   if (!enabled.length) return;
+  // Arquivo interno do Claude Code, sem documentação: formato observado na v2.1.341 (24/12/2026).
   let registry;
   try {
     registry = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR || homedir() + "/.claude", "plugins/installed_plugins.json"), "utf8"));
@@ -61,7 +70,7 @@ function run() {
       typeof entry.installPath === "string" && existsSync(entry.installPath));
   });
   if (missing.length) emit(missing.map((id) =>
-    `Plugin habilitado e ausente nesta máquina/projeto: ${id}. O editor pode instalar com \`claude plugin install ${JSON.stringify(id)} --scope user\` e reabrir a sessão (docs/setup.md 3b/3c).`
+    `Plugin habilitado e ausente nesta máquina/projeto: ${id}${OPTIONAL.has(id) ? " (opcional)" : ""}. O editor pode instalar com \`claude plugin install ${JSON.stringify(id)} --scope user\` e reabrir a sessão (docs/setup.md 3b/3c).`
   ).join("\n"));
 }
 
@@ -69,4 +78,9 @@ function run() {
 function emit(message) {
   process.stdout.write(JSON.stringify({ systemMessage: message, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: message } }));
 }
-try { run(); } catch { /* fail-soft, inclusive settings ausente/ilegível */ }
+try {
+  run();
+} catch (error) {
+  // Fail-soft (exit 0), mas sem parecer "tudo instalado".
+  process.stderr.write(`session-start-plugin-check: conferência não feita: ${error.message}\n`);
+}
