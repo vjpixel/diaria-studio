@@ -60,6 +60,14 @@
 // `QUALQUER_VAR=x gh pr create` saía do hook sem typecheck e sem log — o
 // escape hatch "funcionava" em silêncio, e qualquer atribuição o imitava.
 //
+// `--head <branch>` (#16798): a PR é a branch em origin, não o checkout local.
+// Com o ref de acompanhamento `origin/<branch>` igual ao remoto (`ls-remote`),
+// o diff é medido contra ele. Se ela toca TypeScript e o HEAD local é outro
+// commit (ou há .ts/.json modificado), o hook nega e diz onde conferir: nem
+// `tsc` nem comprovante desta árvore valem para a PR. Valor dinâmico,
+// `owner:branch`, branch sem ref ou comando que pode mover o ref antes do
+// `gh pr create` seguem indeterminados (checa o checkout local, sem pular).
+//
 // Pulos sem typecheck (#14418), com aviso no stderr + `systemMessage` + log,
 // nunca em silêncio. Caso de origem: PR só de README no vjpixel/edicao-video,
 // que não declara `typescript` nem tem `tsconfig.json` — o guard mandava rodar
@@ -92,6 +100,7 @@ import {
 import { stripHeredocSpans } from "./block-handwritten-pr-checks-loop.mjs";
 import { isForeignRepoGhCommand as defaultIsForeignRepoGhCommand } from "./lib/gh-target-repo.mjs";
 import { stripQuotedSpans } from "./lib/shell-quote-strip.mjs";
+import { resolveCommandWords, tokenizeShell } from "../../scripts/lib/protected-path-bash-write.mjs";
 import { readReceipt as defaultReadReceipt } from "../../scripts/lib/pr-preflight-receipt.mjs";
 import { typecheckReceiptInput } from "../../scripts/lib/pr-typecheck-receipt.mjs";
 import { isStudioCheckout as defaultIsStudioCheckout, studioLogRoot } from "./lib/studio-checkout.mjs";
@@ -292,16 +301,130 @@ function gitLines(args, cwd, spawnFn) {
   return out.split(/\r?\n/).filter((l) => l.trim() !== "");
 }
 
-function gitOut(args, cwd, spawnFn) {
+function gitOut(args, cwd, spawnFn, timeout = 15_000) {
   const result = spawnFn("git", args, {
     cwd,
     encoding: "utf8",
-    timeout: 15_000,
+    timeout,
     maxBuffer: 16 * 1024 * 1024,
     windowsHide: true,
   });
   if (!result || result.error || result.status !== 0) return null;
   return String(result.stdout ?? "");
+}
+
+/** O `gh pr create` do comando leva `--head`/`-H`? Fora de aspas e heredoc. */
+function mentionsHead(live) {
+  const start = PR_CREATE_AT_RE.exec(live);
+  const segment = start ? live.slice(start.index + start[0].length).split(/&&|\|\||;|\||\n/)[0] : live;
+  return /(?:^|\s)(?:--head(?:=|\s|$)|-H)/.test(segment);
+}
+
+// Nome literal de branch: sem expansão de shell, sem `owner:` (fork) e sem
+// começar por `-` (viraria flag do git).
+const HEAD_BRANCH_RE = /^(?!-)[A-Za-z0-9._/-]+$/;
+/** Programas que podem vir antes do `gh pr create` sem mover ref nenhum. */
+const HARMLESS_BEFORE_CREATE = new Set(["cd", "cat", "echo"]);
+/** Teto do `git ls-remote` (rede), em ms. */
+const LS_REMOTE_TIMEOUT_MS = 10_000;
+/** Outras flags do `gh pr create` que levam valor: o valor nunca é lido como flag. */
+const OTHER_VALUE_FLAGS = new Set([
+  "--title", "-t", "--body", "-b", "--body-file", "-F", "--label", "-l", "--assignee", "-a", "--reviewer", "-r",
+  "--milestone", "-m", "--project", "-p", "--template", "-T", "--repo", "-R", "--recover",
+]);
+
+/**
+ * Valores literais de `--head` e `--base` quando o comando é um único `gh pr
+ * create` sem nada antes que possa mover o ref em origin; senão `null`.
+ */
+export function prCreateHeadFlags(command) {
+  if (typeof command !== "string" || !mentionsHead(liveCommandText(command))) return null;
+  const cmds = tokenizeShell(command).map((c) => resolveCommandWords(c.words));
+  let found = null;
+  for (const [index, words] of cmds.entries()) {
+    if (words[0] === "git" && words.includes("push")) return null;
+    if (words[0] !== "gh") continue;
+    let i = 1;
+    while (i < words.length && words[i].startsWith("-")) i += words[i] === "-R" || words[i] === "--repo" ? 2 : 1;
+    if (words[i] !== "pr" || words[i + 1] !== "create") continue;
+    if (found) return null;
+    if (!cmds.slice(0, index).every((w) => HARMLESS_BEFORE_CREATE.has(w[0]))) return null;
+    found = words.slice(i + 2);
+  }
+  if (!found) return null;
+  let head = null;
+  let base = null;
+  for (let k = 0; k < found.length; k++) {
+    if (OTHER_VALUE_FLAGS.has(found[k])) {
+      k++;
+      continue;
+    }
+    const m = /^(?:(--head|--base)(?:=(.*))?|(-H|-B)=?(.*))$/s.exec(found[k]);
+    if (!m) continue;
+    const flag = m[1] ?? m[3];
+    const value = (m[1] ? m[2] : m[4] || undefined) ?? found[++k] ?? "";
+    if (flag === "--head" || flag === "-H") head = value;
+    else base = value;
+  }
+  if (head === null || !HEAD_BRANCH_RE.test(head)) return null;
+  if (base !== null && !HEAD_BRANCH_RE.test(base)) return null;
+  return { head, base };
+}
+
+/**
+ * Branch da PR segundo `--head`: `{ head, base, sha, remote }` a partir de
+ * `origin/<head>`, ou `null` se não deu para resolver. `remote`: `"same"` (o
+ * ref bate com origin), `"moved"` (origin está em outro commit) ou `"unknown"`
+ * (`ls-remote` falhou ou a branch não está mais lá).
+ */
+export function resolvePrHead(cwd, command, spawnFn = spawnSync) {
+  const flags = prCreateHeadFlags(command);
+  if (!flags) return null;
+  const sha = gitOut(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${flags.head}^{commit}`], cwd, spawnFn)?.trim();
+  if (!sha) return null;
+  const ref = `refs/heads/${flags.head}`;
+  const listed = gitOut(["ls-remote", "origin", ref], cwd, spawnFn, LS_REMOTE_TIMEOUT_MS);
+  const line = listed?.split("\n").map((l) => l.trim().split("\t")).find(([, name]) => name === ref);
+  const remote = !line ? "unknown" : line[0] === sha ? "same" : "moved";
+  return { ...flags, sha, remote };
+}
+
+/**
+ * Por que a árvore do checkout em `cwd` não é a da branch da PR, ou `null` se
+ * é. Git que não responde conta como "não é".
+ */
+export function prHeadMismatch(cwd, prHead, spawnFn = spawnSync) {
+  if (prHead.remote === "moved") return `origin já não está no commit do origin/${prHead.head} local; rode git fetch origin`;
+  const local = gitOut(["rev-parse", "HEAD"], cwd, spawnFn)?.trim();
+  if (!local) return "não deu para ler o HEAD deste checkout";
+  if (local !== prHead.sha) return `o HEAD daqui é ${local.slice(0, 9)} e a PR é ${prHead.sha.slice(0, 9)}`;
+  const dirty = gitLines(["diff", "--name-only", "--no-renames", "HEAD"], cwd, spawnFn);
+  if (dirty === null) return "não deu para ler o estado deste checkout";
+  if (dirty.some(isTypecheckRelevantPath)) return "há arquivo TypeScript ou .json modificado e fora do commit";
+  return null;
+}
+
+/** Checkout (worktree) que tem a branch em HEAD, ou `null`. */
+function checkoutOfBranch(cwd, branch, spawnFn = spawnSync) {
+  const blocks = gitOut(["worktree", "list", "--porcelain"], cwd, spawnFn)?.split(/\r?\n\r?\n/) ?? [];
+  const block = blocks.find((b) => b.split(/\r?\n/).includes(`branch refs/heads/${branch}`));
+  return block ? /^worktree (.+?)\r?$/m.exec(block)?.[1] ?? null : null;
+}
+
+/** Recusa (#16798): a PR toca TypeScript e este checkout não é o da branch dela. */
+export function buildPrHeadMismatchMessage({ cwd, prHead, reason, checkout = null }) {
+  const same = checkout !== null && resolve(checkout) === resolve(cwd);
+  const where =
+    checkout && !same
+      ? [`Confira no checkout dessa branch, ${shellPath(checkout)}, com ele em origin/${prHead.head}:`, `  cd ${shellPath(checkout)} && gh pr create ...`]
+      : [`Ponha um checkout em origin/${prHead.head} (nesta branch: git push ou git pull --ff-only; senão um worktree dela) e rode o gh pr create a partir dele.`];
+  return [
+    `gh pr create bloqueado: --head ${prHead.head} não é o que está em ${shellPath(cwd)} (${reason}) (#16798).`,
+    "O typecheck e o comprovante deste checkout não valem para a PR.",
+    "",
+    ...where,
+    `Se o typecheck estourar o teto lá, rode no mesmo checkout: npx tsx ${TYPECHECK_SCRIPT}`,
+  ].join("\n");
 }
 
 /**
@@ -313,30 +436,36 @@ function gitOut(args, cwd, spawnFn) {
  * `origin/{base}`), senão `origin/HEAD`, senão `origin/main`/`origin/master`.
  * Diffs com `--no-renames` (rename conta as duas pontas) e
  * `core.quotePath=false` (nome não-ASCII sai cru, não entre aspas com escape
- * octal). `null` quando não deu pra calcular (sem remoto, git falhou) — o
- * chamador segue checando, nunca pula por falta de dado.
+ * octal). Com `--head` (#16798) o diff é merge-base..`origin/<head>`, sem o
+ * working tree. `null` quando não deu pra calcular (sem remoto, git falhou,
+ * `--head` não resolvido) — o chamador segue checando, nunca pula por falta de
+ * dado. `prHead`: o resultado de `resolvePrHead`, se o chamador já o tem.
  */
-export function prDiffFiles(cwd, command, spawnFn = spawnSync) {
+export function prDiffFiles(cwd, command, spawnFn = spawnSync, prHead = undefined) {
   // #14450: o hook roda antes do shell. HEAD local não representa uma
   // --head explícita nem a branch de um switch/checkout ainda não executado.
-  // Mesmo --head igual à branch atual fica conservadoramente indeterminado;
-  // não tentamos interpretar refs citadas, forks ou alterações futuras.
   const live = liveCommandText(command);
-  const start = PR_CREATE_AT_RE.exec(live);
-  const segment = start ? live.slice(start.index + start[0].length).split(/&&|\|\||;|\||\n/)[0] : live;
-  if (/(?:^|\s)(?:--head(?:=|\s|$)|-H)/.test(segment) ||
-      /\bgit\s+(?:switch|checkout)\b/.test(live)) return null;
+  if (/\bgit\s+(?:switch|checkout)\b/.test(live)) return null;
+  const explicitHead = mentionsHead(live);
+  const head = !explicitHead ? null : prHead === undefined ? resolvePrHead(cwd, command, spawnFn) : prHead;
+  if (explicitHead && head?.remote !== "same") return null;
 
   const candidates = [];
-  const flag = prCreateBaseFlag(command);
+  const flag = head ? head.base : prCreateBaseFlag(command);
   if (flag) candidates.push(flag.startsWith("origin/") ? flag : `origin/${flag}`);
-  const head = gitOut(["rev-parse", "--abbrev-ref", "origin/HEAD"], cwd, spawnFn)?.trim();
-  if (head && head !== "origin/HEAD") candidates.push(head);
-  candidates.push("origin/main", "origin/master");
+  // Com --head, um --base que não resolve não cai no default: o diff contra
+  // outra base poderia ser menor que o da PR.
+  if (!(head && flag)) {
+    const originHead = gitOut(["rev-parse", "--abbrev-ref", "origin/HEAD"], cwd, spawnFn)?.trim();
+    if (originHead && originHead !== "origin/HEAD") candidates.push(originHead);
+    candidates.push("origin/main", "origin/master");
+  }
+  const tip = head ? head.sha : "HEAD";
   for (const base of candidates) {
-    const mb = gitOut(["merge-base", base, "HEAD"], cwd, spawnFn)?.trim();
+    const mb = gitOut(["merge-base", base, tip], cwd, spawnFn)?.trim();
     if (!mb) continue;
-    const committed = gitLines(["diff", "--name-only", "--no-renames", mb, "HEAD"], cwd, spawnFn);
+    const committed = gitLines(["diff", "--name-only", "--no-renames", mb, tip], cwd, spawnFn);
+    if (head) return committed;
     const worktree = gitLines(["diff", "--name-only", "--no-renames", "HEAD"], cwd, spawnFn);
     const untracked = gitLines(["ls-files", "--others", "--exclude-standard"], cwd, spawnFn);
     if (committed === null || worktree === null || untracked === null) return null;
@@ -349,8 +478,8 @@ export function prDiffFiles(cwd, command, spawnFn = spawnSync) {
  * O diff da PR toca algo que o `tsc` julga? `true`/`false`; `null` quando o
  * diff não pôde ser calculado (#14418).
  */
-export function prDiffTouchesTypecheck(cwd, command, spawnFn = spawnSync) {
-  const files = prDiffFiles(cwd, command, spawnFn);
+export function prDiffTouchesTypecheck(cwd, command, spawnFn = spawnSync, prHead = undefined) {
+  const files = prDiffFiles(cwd, command, spawnFn, prHead);
   if (files === null) return null;
   return files.some(isTypecheckRelevantPath);
 }
@@ -602,6 +731,12 @@ export function timeoutDenyReason(
   if (defaultIsForeignRepoGhCommand(command, dir, { execFn: deadlineExec(spawn) })) return null;
   const hookDir = dirname(fileURLToPath(import.meta.url));
   const root = repoRootWithin(payload, hookDir, command, spawn);
+  // #16798: antes do comprovante, que é do HEAD daqui e não da branch da PR.
+  const prHead = root ? resolvePrHead(root, command, spawn) : null;
+  const mismatch = prHead ? prHeadMismatch(root, prHead, spawn) : null;
+  if (mismatch) {
+    return buildPrHeadMismatchMessage({ cwd: root, prHead, reason: mismatch, checkout: checkoutOfBranch(root, prHead.head, spawn) });
+  }
   const input = root ? typecheckReceiptInput(root, spawn) : null;
   if (input && readReceiptFn(input)) return null;
   const cwd = root ?? dir;
@@ -630,6 +765,7 @@ export function handlePayload(payload, deps = {}) {
     logFn = logTscGuardEvent,
     hasTsconfigFn = hasTsconfig,
     diffTouchesTypecheckFn = prDiffTouchesTypecheck,
+    resolvePrHeadFn = resolvePrHead,
     warnFn = (message) => process.stderr.write(`${message}\n`),
     receiptInputFn = typecheckReceiptInput,
     readReceiptFn = defaultReadReceipt,
@@ -659,10 +795,19 @@ export function handlePayload(payload, deps = {}) {
   // julgue → pula com aviso. Diff incalculável (`null`) segue checando.
   const skip = { logFn, logRoot, warnFn };
   if (!hasTsconfigFn(cwd)) return skipOutput("no_tsconfig", cwd, skip);
-  const touchesTypecheck = diffTouchesTypecheckFn(cwd, command);
+  const prHead = resolvePrHeadFn(cwd, command);
+  const touchesTypecheck = diffTouchesTypecheckFn(cwd, command, undefined, prHead);
   if (touchesTypecheck === false) return skipOutput("no_ts_in_diff", cwd, skip);
   if (touchesTypecheck === null) {
     logFn("tsc_pr_guard_diff_indeterminate", { cwd, reason: "diff indeterminado" }, { repoRoot: logRoot });
+  }
+
+  // #16798: a árvore daqui não é a da PR; rodar o tsc ou aceitar o comprovante
+  // julgaria outro código.
+  const mismatch = prHead ? prHeadMismatch(cwd, prHead) : null;
+  if (mismatch) {
+    logFn("tsc_pr_guard_head_mismatch", { cwd, head: prHead.head, reason: mismatch }, { repoRoot: logRoot });
+    return denyOutput(buildPrHeadMismatchMessage({ cwd, prHead, reason: mismatch, checkout: checkoutOfBranch(cwd, prHead.head) }));
   }
 
   const available = checkTscAvailableFn(cwd);
