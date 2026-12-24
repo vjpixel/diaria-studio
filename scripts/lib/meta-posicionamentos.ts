@@ -32,14 +32,13 @@ export function ehPosicionamentoPrincipal(plataforma: unknown, posicao: unknown)
 }
 
 /**
- * Todos os `effective_status` de anúncio. A listagem `act_{id}/ads` sem o
- * parâmetro omite ARCHIVED e DELETED, mas os insights trazem o gasto deles;
- * sem a lista inteira o anúncio arquivado chega ao ranking com status nulo.
+ * Os `effective_status` que a listagem `act_{id}/ads` aceita; sem o parâmetro
+ * ela omite ARCHIVED. `DELETED` derruba a chamada inteira com HTTP 400
+ * (subcode 1815001, #16917).
  */
 export const EFFECTIVE_STATUS_TODOS: readonly string[] = [
   "ACTIVE",
   "PAUSED",
-  "DELETED",
   "ARCHIVED",
   "IN_PROCESS",
   "WITH_ISSUES",

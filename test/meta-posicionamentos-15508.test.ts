@@ -68,10 +68,12 @@ describe("posicionamentos principais usam o vocabulário do breakdown (#15508)",
     assert.equal(linha.cliquesPrincipais, 38);
   });
 
-  it("a listagem de anúncios pede todos os effective_status, ARCHIVED e DELETED incluídos", async () => {
+  it("a listagem de anúncios pede todos os effective_status, ARCHIVED incluído e DELETED fora (#16917)", async () => {
     const urls: string[] = [];
     const fetchImpl = async (url: string) => {
       urls.push(url);
+      // Resposta real de `/ads` com DELETED, capturada em 24/12/2026 (#16917).
+      if (url.includes("/ads?") && url.includes("DELETED")) return new Response(JSON.stringify({ error: { message: "Invalid parameter", code: 100, error_subcode: 1815001 } }), { status: 400 });
       if (url.includes("/ads?")) return new Response(JSON.stringify({ data: [{ id: "9", effective_status: "ARCHIVED" }] }));
       if (url.includes("breakdowns=")) return new Response(JSON.stringify({ data: [] }));
       return new Response(JSON.stringify({ data: [{ ad_id: "9", ad_name: "AD09", campaign_id: "1", campaign_name: "C", spend: "5", impressions: "100" }] }));
@@ -83,7 +85,8 @@ describe("posicionamentos principais usam o vocabulário do breakdown (#15508)",
     assert.ok(ads);
     const pedido = JSON.parse(new URL(ads).searchParams.get("effective_status") ?? "[]");
     assert.deepEqual(pedido, [...EFFECTIVE_STATUS_TODOS]);
-    assert.ok(pedido.includes("ARCHIVED") && pedido.includes("DELETED"));
+    assert.ok(pedido.includes("ARCHIVED"));
+    assert.ok(!pedido.includes("DELETED"), "a Meta responde HTTP 400 à listagem com DELETED");
   });
 
   it("os dois coletores usam a constante compartilhada, sem lista própria", () => {

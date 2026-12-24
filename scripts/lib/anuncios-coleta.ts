@@ -316,8 +316,8 @@ export async function coletarAnunciosMeta(
     "insights por posicionamento",
   );
   if (!porPos.ok) return porPos;
-  // Sem `effective_status` a listagem omite ARCHIVED/DELETED, que os insights
-  // trazem com gasto: o anúncio entraria com status nulo (#15508).
+  // Sem `effective_status` a listagem omite ARCHIVED, que os insights trazem com
+  // gasto (#15508). DELETED não pode ser pedido aqui (#16917).
   const status = encodeURIComponent(JSON.stringify(EFFECTIVE_STATUS_TODOS));
   const anuncios = await buscarPaginasMeta(
     fonte,
