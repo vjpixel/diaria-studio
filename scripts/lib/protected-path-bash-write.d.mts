@@ -14,6 +14,8 @@ export interface ProtectedPathWriteFinding {
   path: string;
   /** `"interpreter-code"` quando o achado veio de código de interpretador. */
   source?: string;
+  /** Só em `rm`/`git rm` (#16799): o comando tentado tinha `-r`. */
+  recursive?: boolean;
 }
 
 export interface ProtectedPathWriteOptions {

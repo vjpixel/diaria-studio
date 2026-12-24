@@ -681,6 +681,12 @@ const ALL_OPERAND_WRITERS = new Set(["mv", "rm", "unlink", "rmdir", "truncate", 
  * Comando simples escreve num caminho protegido por si só (sem interpretador)?
  * Devolve `{ kind, path }` ou `null`.
  */
+/** `-r`, `-R`, `-rf`, `--recursive` antes do `--`. */
+function hasRecursiveFlag(args) {
+  const end = args.indexOf("--");
+  return (end === -1 ? args : args.slice(0, end)).some((a) => a === "--recursive" || /^-[a-zA-Z]*[rR][a-zA-Z]*$/.test(a));
+}
+
 function structuralWrite(head, args, cwd) {
   const prot = (p) => p != null && isProtectedPath(p, cwd);
   const first = (list) => list.find(prot);
@@ -707,7 +713,9 @@ function structuralWrite(head, args, cwd) {
   if (ALL_OPERAND_WRITERS.has(head)) {
     const valueFlags = head === "truncate" ? new Set(["-s", "--size", "-r", "--reference"]) : head === "mkdir" ? new Set(["-m", "--mode"]) : new Set();
     const p = first(operands(args, valueFlags));
-    return p ? { kind: head, path: p } : null;
+    if (!p) return null;
+    // #16799: `recursive` só alimenta a mensagem (não muda o que é bloqueado).
+    return head === "rm" ? { kind: head, path: p, recursive: hasRecursiveFlag(args) } : { kind: head, path: p };
   }
   if (head === "dd") {
     const of = args.find((a) => a.startsWith("of="));
@@ -937,7 +945,7 @@ function gitWrite(args, cwd) {
   if (sub === "rm") {
     if (hasFlag(rest, "--cached", "-n", "--dry-run")) return null;
     const p = first(operands(rest, new Set(["--pathspec-from-file"])));
-    return p ? { kind: "git rm", path: p } : null;
+    return p ? { kind: "git rm", path: p, recursive: hasRecursiveFlag(rest) } : null;
   }
   if (sub === "mv") {
     const p = first(operands(rest));
@@ -2410,22 +2418,56 @@ export const INTERPRETER_TEXT_WORKAROUND =
  * apagaria mais do que o comando filtrava.
  */
 const DELETE_COMMANDS = new Map([
-  ["rm", "rm -r --"],
-  ["unlink", "rm --"],
-  ["rmdir", "rmdir --"],
-  ["git rm", "git rm -r --"],
+  ["rm", "rm"],
+  ["unlink", "rm"],
+  ["rmdir", "rmdir"],
+  ["git rm", "git rm"],
 ]);
 
-function protectedPathDeleteReason(finding, command) {
-  // Aspas só com espaço: entre aspas o glob (`x/*`) deixaria de expandir.
-  const target = /\s/.test(finding.path) ? `"${finding.path}"` : finding.path;
+/**
+ * O alvo, sozinho, diz onde fica? Sem isso ele era relativo a um `cd`/`-C`, e
+ * um comando pronto rodado na raiz apagaria outra coisa (`rm -r -- *`). Nome
+ * solto protegido (`.mcp.json`) também não basta: não diz a pasta.
+ */
+function isSelfLocatingTarget(path) {
+  return isProtectedPath(path, "") && /(^|\/)\.(claude|git)(\/|$)/.test(toPosix(path));
+}
+
+function quoteDeleteTarget(path) {
+  // Sem aspas quando dá: entre aspas o glob (`x/*`) deixaria de expandir.
+  if (/[;&'$`"|<>()#!\\]/.test(path)) return `'${path.replace(/'/g, "'\\''")}'`;
+  return /\s/.test(path) ? `"${path}"` : path;
+}
+
+function deleteCommandHint(finding, verb) {
+  if (!isSelfLocatingTarget(finding.path)) {
+    return (
+      "Não há comando pronto: o alvo foi lido em relação à pasta do comando tentado (`cd`/`-C`), e rodado em " +
+      `outro lugar apagaria outra coisa. Monte o \`${verb}\` com o caminho completo de cada alvo a partir da ` +
+      "raiz do repo e mostre a ele para rodar no terminal. "
+    );
+  }
+  const flag = finding.recursive ? " -r" : "";
+  const noRecursion =
+    !finding.recursive && verb !== "rmdir"
+      ? "Sem `-r`, porque o comando tentado não era recursivo; não acrescente. "
+      : "";
+  const gitBash = /^\/[a-zA-Z]\//.test(finding.path) ? "O caminho `/c/...` é do Git Bash: rode nele. " : "";
+  return (
+    `Mostre a ele o comando para rodar no terminal, na raiz do repo: \`${verb}${flag} -- ${quoteDeleteTarget(finding.path)}\` ` +
+    "(se o comando tentado usava `cd`/`-C`, confira antes o caminho completo; inclua os demais alvos, se havia mais de um). " +
+    noRecursion +
+    gitBash
+  );
+}
+
+function protectedPathDeleteReason(finding, verb) {
   return (
     `Exclusão via Bash em caminho protegido bloqueada (#12009): \`${finding.path}\` como alvo de ${finding.kind}. ` +
     "A exclusão é do editor: o Edit/Write não apaga, e a liberação no chat não muda este bloqueio. " +
-    `Mostre a ele o comando para rodar no terminal: \`${command} ${target}\` (na pasta em que o comando foi ` +
-    "tentado, contando `cd`/`-C`; inclua os demais alvos, se havia mais de um). Não contorne por Bash/Python: " +
-    "o subagente entrega o resto com `REFS #N, NÃO CLOSES` e reporta o comando ao coordenador (item 34 de " +
-    "context/overnight-dispatch-rules.md)."
+    deleteCommandHint(finding, verb) +
+    "Não contorne por Bash/Python: o subagente entrega o resto com `REFS #N, NÃO CLOSES` e reporta o comando " +
+    "ao coordenador (item 34 de context/overnight-dispatch-rules.md)."
   );
 }
 
