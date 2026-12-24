@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { coverTitleProblem } from "../scripts/carrossel-rodizio.ts";
 import { editionRotationPlan, previewInstagramFormats, rotationGateLine } from "../scripts/lib/carousel-rotation-edition.ts";
 import { buildSocialHtml, parsePlatforms } from "../scripts/render-social-html.ts";
 
@@ -49,7 +50,7 @@ describe("teste de formatos do Instagram na prévia e no gate (#16644)", () => {
   it("261224: D1 e D2 rotulam o formato novo, D3 não", () => {
     withEdition("261224", (dir) => {
       const [d1, d2, d3] = preview(dir);
-      assert.match(d1, /carrossel de vídeos\. Será produzido depois da aprovação/);
+      assert.match(d1, /carrossel ilustrado\. Será produzido depois da aprovação/);
       assert.match(d2, /vídeo único\. Será produzido depois da aprovação/);
       assert.match(d3, /carrossel de imagens\./);
       assert.doesNotMatch(d3, /Será produzido/);
@@ -113,14 +114,61 @@ describe("teste de formatos do Instagram na prévia e no gate (#16644)", () => {
     withEdition("261224", (dir) => {
       assert.equal(
         rotationGateLine(editionRotationPlan(dir, ON)),
-        "Teste do Instagram: D1 carrossel de vídeos, D2 vídeo único, D3 carrossel de imagens. A produção começa no `sim`; aprovação no `/diaria-carrossel`.",
+        "Teste do Instagram: D1 carrossel ilustrado, D2 vídeo único, D3 carrossel de imagens. A produção começa no `sim`; aprovação no `/diaria-carrossel`.",
       );
       // Com o plano já gravado, a notícia leva o formato dela para a nova posição.
       mkdirSync(join(dir, "_internal/carrossel"), { recursive: true });
       writeFileSync(join(dir, "_internal/carrossel/plano.json"), JSON.stringify(editionRotationPlan(dir, ON)));
       approve(dir, [URLS[1], URLS[0], URLS[2]]);
-      assert.match(rotationGateLine(editionRotationPlan(dir, ON)), /D1 vídeo único, D2 carrossel de vídeos, D3 carrossel de imagens/);
+      assert.match(rotationGateLine(editionRotationPlan(dir, ON)), /D1 vídeo único, D2 carrossel ilustrado, D3 carrossel de imagens/);
     });
+  });
+
+  it("#16669: título mudado depois da produção aparece no status e recusa o aprovar", () => {
+    withEdition("261224", (dir) => {
+      const plan = editionRotationPlan(dir, ON)!;
+      mkdirSync(join(dir, "_internal/carrossel"), { recursive: true });
+      writeFileSync(join(dir, "_internal/carrossel/plano.json"), JSON.stringify(plan));
+      const item = join(dir, "_internal/carrossel", plan.itens[0].id);
+      mkdirSync(item, { recursive: true });
+      const cena = { titulo: "Título antigo", texto: "Uma frase.", elenco: "the WOMAN", cena: "She waits." };
+      writeFileSync(join(item, "spec.json"), JSON.stringify({ source_url: plan.itens[0].source_url, formato: "desenho", personagens: "WOMAN", cenas: Array(5).fill(cena) }));
+      writeFileSync(join(item, "estado.json"), JSON.stringify({ etapa: "pronto", detalhe: "6 slides", avisos: [] }));
+      writeFileSync(join(dir, "02-reviewed.md"), `**DESTAQUE 1 | IA**\n\n**[Título novo](${plan.itens[0].source_url})**\n\nCorpo.\n\nPor que isso importa:\n\nMotivo.\n`);
+      const status = run("carrossel-rodizio.ts", ["status", "--edition-dir", dir]);
+      assert.match(status.stdout, /a capa diz .*Título antigo.*Título novo.*produzir/);
+      const approve = run("carrossel-rodizio.ts", ["aprovar", "--edition-dir", dir, "--destaques", "d1"]);
+      assert.notEqual(approve.status, 0);
+      assert.match(approve.stdout + approve.stderr, new RegExp(`produzir --edition-dir .* --item ${plan.itens[0].id}`));
+    });
+  });
+
+  it("#16669: refazer tira a notícia do manifesto antes de tudo; recusar alcança o que falhou", () => {
+    withEdition("261224", (dir) => {
+      const plan = editionRotationPlan(dir, ON)!;
+      mkdirSync(join(dir, "_internal/carrossel", plan.itens[0].id), { recursive: true });
+      writeFileSync(join(dir, "_internal/carrossel/plano.json"), JSON.stringify(plan));
+      const manifest = join(dir, "_internal/carrossel-narrativo.json");
+      const entries = URLS.slice(0, 2).map((source_url) => ({ source_url, media: [], stills: [] }));
+      const listed = () => JSON.parse(readFileSync(manifest, "utf8")).map((e: { source_url: string }) => e.source_url);
+      const { id, source_url } = plan.itens[0];
+      const other = entries.map((e) => e.source_url).filter((u) => u !== source_url);
+      writeFileSync(manifest, JSON.stringify(entries));
+      // Sem 02-reviewed.md a produção falha antes de gastar imagem: a entrada antiga já tem de ter saído.
+      const produced = run("carrossel-rodizio.ts", ["produzir", "--edition-dir", dir, "--item", id]);
+      assert.notEqual(produced.status, 0, produced.stdout + produced.stderr);
+      assert.deepEqual(listed(), other);
+      writeFileSync(manifest, JSON.stringify(entries));
+      const refused = run("carrossel-rodizio.ts", ["recusar", "--edition-dir", dir]);
+      assert.equal(refused.status, 0, refused.stdout + refused.stderr);
+      assert.deepEqual(listed(), other);
+      assert.equal(JSON.parse(readFileSync(join(dir, "_internal/carrossel", id, "estado.json"), "utf8")).etapa, "falhou");
+    });
+  });
+
+  it("#16669: o comando de refazer leva o caminho com barras normais e entre aspas", () => {
+    const msg = coverTitleProblem("C:\\Meu Drive\\261224", { destaque: "d1", id: "video-1", dir: "nao-existe", source_url: URLS[0] });
+    assert.match(msg!, /--edition-dir "C:\/Meu Drive\/261224" --item video-1/);
   });
 
   it("os CLIs usam o mesmo cálculo, com o rodízio do repo ligado ou não", () => {

@@ -13,7 +13,7 @@ export const ROTATION_PLAN = "_internal/carrossel/plano.json";
 
 export const FORMAT_LABELS: Record<CarouselFormat, string> = {
   animado: "carrossel de vídeos",
-  desenho: "carrossel desenhado",
+  desenho: "carrossel ilustrado",
   video: "vídeo único",
   atual: "carrossel de imagens",
 };
