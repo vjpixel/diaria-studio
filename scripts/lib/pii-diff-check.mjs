@@ -7,7 +7,7 @@
 // com `git` injetado; nenhum I/O próprio. Os comentários que citam "o hook"
 // vêm do arquivo de origem.
 
-import { isAllowedEmail, isNotAnEmail } from "./email-allowlist.mjs";
+import { isAllowedEmail, isNotAnEmail, isPersonalProviderEmail } from "./email-allowlist.mjs";
 
 /** Padrões de path que nunca deveriam estar versionados — artefato de
  * runtime (#6753). Casam contra o path RELATIVO ao repo (barras `/`, nunca
@@ -251,7 +251,8 @@ export function buildBaseEmailsByFile(nameStatusEntries, touchedPaths, base, cwd
  * Cada entrada: `file` (path relativo exato) + `jsonPath` (chaves até um
  * array de strings) + `shape` opcional: `"array"` (default) isenta os itens
  * do array; `"object-keys"` (#12188) isenta só as CHAVES de um objeto, nunca
- * os valores. Acrescentar aqui exige a mesma prova: a estrutura inteira
+ * os valores. Chave em provedor de e-mail pessoal nunca é isenta (#16649):
+ * é pessoa física, não remetente público. Acrescentar aqui exige a mesma prova: a estrutura inteira
  * guarda endereços PÚBLICOS por definição de produto.
  *
  * **Custo aceito:** o guard deixa de inspecionar o que entra nesse array —
@@ -345,6 +346,7 @@ export function extractStructurallyExemptEmails(content, jsonPath, shape = "arra
   const out = new Set();
   for (const e of inside) {
     if (elsewhere.has(e)) continue;
+    if (isObjectKeys && isPersonalProviderEmail(e)) continue; // #16649
     if ((rawCounts.get(e) ?? 0) !== (insideCounts.get(e) ?? 0)) continue;
     out.add(e);
   }

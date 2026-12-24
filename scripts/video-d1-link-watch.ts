@@ -22,7 +22,7 @@
  * ou erro fatal, pra unit sair `failed`.
  */
 
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,7 +35,15 @@ import { loadResolvedFacebookPages, DEFAULT_FACEBOOK_PAGE_SLUG } from "./lib/fac
 import { logEvent } from "./lib/run-log.ts";
 import { missingYouTubeCredentials } from "./lib/diaria/youtube-upload.ts";
 import { readEditionVideoMeta } from "./lib/edition-video-meta.ts"; // #12080
-import { siteVideoRepublishDecision } from "./lib/site-page-video-republish.ts"; // #12080
+import {
+  MAX_SITE_VIDEO_REPUBLISH_ATTEMPTS,
+  SITE_PAGE_VIDEO_REPUBLISH_FIELD,
+  pendingVideoRepublish,
+  siteVideoRepublishDecision,
+} from "./lib/site-page-video-republish.ts"; // #12080, #16616
+import { extractYouTubeVideoId } from "./lib/diaria/d1-video-link.ts";
+import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { parsePrNumberFromUrl } from "./publish-edition-site-page.ts"; // #16616
 import { postToWorkerQueue, resolveSocialWorkerToken, resolveSocialWorkerUrlFromRoot } from "./lib/worker-queue-client.ts"; // #10983, #14062
 import type { EnqueueFn } from "./lib/diaria/linkedin-page-actions.ts"; // #10983
 import {
@@ -116,6 +124,39 @@ export interface SitePageRepublishOutcome {
   exitCode?: number | null;
   /** #12284: espera do merge do PR da página, quando o publisher não mergeou. */
   merge?: SitePageMergeOutcome;
+  /** #16616: a PR pendente não vai mais ser tentada — avisar o editor. */
+  gaveUp?: { prUrl: string; reason: string };
+  /** #16616: outro processo regravou o state durante a consulta da PR. */
+  stale?: boolean;
+}
+
+export interface SitePagePrView {
+  state: string;
+}
+
+/** #16616: estado vivo da PR da página; `null` = não deu para consultar. */
+function viewSitePagePr(prNumber: number): SitePagePrView | null {
+  try {
+    const out = execFileSync("gh", ["pr", "view", String(prNumber), "--json", "state"], {
+      cwd: ROOT,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30_000,
+      windowsHide: true,
+    });
+    const raw = JSON.parse(out) as { state?: unknown };
+    return typeof raw.state === "string" ? { state: raw.state } : null;
+  } catch {
+    return null;
+  }
+}
+
+function readStateOrNull(statePath: string): Record<string, unknown> | null {
+  try {
+    return JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -139,12 +180,18 @@ export function pendingSitePagePr(state: unknown): number | null {
  * (`--merge-pr`, até 35 min) — o waiter destacado não sobrevive ao fim do unit
  * oneshot. O waiter grava o desfecho no state e alerta o editor se não
  * mergear (#9616); a task só reflete o resultado no run-log.
+ *
+ * #16616: `published: false` com `prUrl` é pendente — tenta de novo, até
+ * `MAX_SITE_VIDEO_REPUBLISH_ATTEMPTS`. PR já mergeada republica sempre: o head
+ * pode ser anterior ao vídeo (`SitePrHeadMismatch`); conteúdo igual vira
+ * `noChanges`, sem PR nova.
  */
 export function republishSitePageIfVideoMissing(
   editionDir: string,
   log: (m: string) => void,
   spawn: (args: string[]) => { status: number | null; error?: Error } = (args) =>
     spawnSync(process.execPath, ["--import", "tsx", ...args], { cwd: ROOT, stdio: "inherit" }),
+  viewPr: (prNumber: number) => SitePagePrView | null = viewSitePagePr,
 ): SitePageRepublishOutcome {
   const statePath = join(editionDir, "_internal", "site-page-published.json");
   let state: unknown = null;
@@ -158,7 +205,45 @@ export function republishSitePageIfVideoMissing(
     }
   }
   const videoUrl = readEditionVideoMeta(editionDir)?.videoUrl ?? null;
-  const decision = siteVideoRepublishDecision(state, videoUrl);
+  let pending = pendingVideoRepublish(state, videoUrl);
+  let giveUp: ((reason: string) => SitePageRepublishOutcome["gaveUp"]) | null = null;
+  if (pending && videoUrl) {
+    const prNumber = parsePrNumberFromUrl(pending.prUrl);
+    const view = prNumber === undefined ? null : viewPr(prNumber);
+    // A consulta leva tempo: não gravar por cima da Etapa 6 ou do waiter.
+    const before = state as Record<string, unknown>;
+    const fresh = readStateOrNull(statePath);
+    if (!fresh || ["published", "prUrl", "checked_at"].some((k) => fresh[k] !== before[k])) {
+      const reason = "state da página mudou durante a consulta da PR";
+      log(`site: ${reason} — nada gravado`);
+      return { ran: false, ok: false, reason, stale: true };
+    }
+    const { prUrl, attempts } = pending;
+    const give = (reason: string) => ({ prUrl, reason });
+    const stop = (reason: string): SitePageRepublishOutcome => {
+      log(`site: ${reason} — não republica`);
+      return { ran: false, ok: false, reason, gaveUp: give(reason) };
+    };
+    if (view?.state === "CLOSED") return stop("a PR pendente foi fechada sem merge");
+    if (view?.state !== "MERGED" && attempts >= MAX_SITE_VIDEO_REPUBLISH_ATTEMPTS) return stop(`${attempts} tentativas esgotadas`);
+    // Gravado ANTES de tentar: queda no meio também conta.
+    const next = {
+      ...fresh,
+      [SITE_PAGE_VIDEO_REPUBLISH_FIELD]: { video_id: extractYouTubeVideoId(videoUrl), attempts: attempts + 1, prUrl },
+    };
+    writeFileAtomic(statePath, JSON.stringify(next, null, 2));
+    if (attempts + 1 >= MAX_SITE_VIDEO_REPUBLISH_ATTEMPTS) {
+      giveUp = (reason) => give(`${attempts + 1} tentativas esgotadas (${reason})`);
+    }
+    if (!view) {
+      const reason = "estado da PR pendente não consultado (gh)";
+      log(`site: ${reason} — não republica nesta tentativa`);
+      return { ran: false, ok: false, reason, gaveUp: giveUp?.(reason) };
+    }
+  }
+  const decision = pending
+    ? { republish: true as const, reason: `republicação pendente em ${pending.prUrl}` }
+    : siteVideoRepublishDecision(state, videoUrl);
   if (!decision.republish) {
     log(`site: ${decision.reason} — mantida`);
     return { ran: false, ok: true, reason: decision.reason };
@@ -167,8 +252,9 @@ export function republishSitePageIfVideoMissing(
   const res = spawn(sitePageRepublishArgs(editionDir));
   const ok = !res.error && res.status === 0;
   if (!ok) {
-    log(`site: republicação falhou (${res.error?.message ?? `exit ${res.status}`})`);
-    return { ran: true, ok, reason: decision.reason, exitCode: res.status };
+    const failure = res.error?.message ?? `exit ${res.status}`;
+    log(`site: republicação falhou (${failure})`);
+    return { ran: true, ok, reason: decision.reason, exitCode: res.status, gaveUp: giveUp?.(failure) };
   }
 
   let after: unknown = null;
@@ -177,6 +263,10 @@ export function republishSitePageIfVideoMissing(
   } catch (e) {
     log(`site: state da página ilegível depois da republicação (${(e as Error).message}) — merge não conferido`);
     return { ran: true, ok: false, reason: decision.reason, exitCode: res.status };
+  }
+  if (pendingVideoRepublish(after, videoUrl)) {
+    const reason = "publicação não confirmada";
+    return { ran: true, ok: false, reason: decision.reason, exitCode: res.status, gaveUp: giveUp?.(reason) };
   }
   const prNumber = pendingSitePagePr(after);
   if (prNumber === null) return { ran: true, ok, reason: decision.reason, exitCode: res.status };
@@ -192,6 +282,75 @@ export function republishSitePageIfVideoMissing(
     exitCode: res.status,
     merge: { prNumber, merged, exitCode: w.status },
   };
+}
+
+/** #16616: tentativas por execução e espera entre elas (teto de espera: 10 min). */
+export const SITE_REPUBLISH_RUN_ATTEMPTS = 3;
+export const SITE_REPUBLISH_RETRY_DELAY_MS = 5 * 60 * 1000;
+
+export interface SiteRepublishRetryDeps {
+  spawn?: Parameters<typeof republishSitePageIfVideoMissing>[2];
+  viewPr?: Parameters<typeof republishSitePageIfVideoMissing>[3];
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/**
+ * #16616: a task é diária e só olha a edição de hoje, então a pendência é
+ * repetida na MESMA execução. Só republica a página; os posts não são tocados.
+ */
+export async function republishSitePageWithRetries(
+  editionDir: string,
+  log: (m: string) => void,
+  deps: SiteRepublishRetryDeps = {},
+): Promise<SitePageRepublishOutcome> {
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const pendingNow = () =>
+    pendingVideoRepublish(
+      readStateOrNull(join(editionDir, "_internal", "site-page-published.json")),
+      readEditionVideoMeta(editionDir)?.videoUrl ?? null,
+    );
+  let out = republishSitePageIfVideoMissing(editionDir, log, deps.spawn, deps.viewPr);
+  for (let n = 1; n < SITE_REPUBLISH_RUN_ATTEMPTS; n++) {
+    if (out.gaveUp || !(out.stale || pendingNow())) return out;
+    log(`site: pendente — nova tentativa em ${SITE_REPUBLISH_RETRY_DELAY_MS / 60000} min`);
+    await sleep(SITE_REPUBLISH_RETRY_DELAY_MS);
+    out = republishSitePageIfVideoMissing(editionDir, log, deps.spawn, deps.viewPr);
+  }
+  const pending = pendingNow();
+  if (!pending || out.gaveUp) return out;
+  const reason = `${SITE_REPUBLISH_RUN_ATTEMPTS} tentativas nesta execução (${out.reason})`;
+  return { ...out, ok: false, gaveUp: { prUrl: pending.prUrl, reason } };
+}
+
+/** #16616: aviso ao editor quando a task desiste da página pendente. */
+export async function notifySiteRepublishGaveUp(
+  aammdd: string,
+  editionDir: string,
+  gaveUp: SitePageRepublishOutcome["gaveUp"],
+  log: (m: string) => void,
+  notify: typeof notifyEditor = notifyEditor,
+): Promise<void> {
+  if (!gaveUp) return;
+  const res = await notify(
+    {
+      check: "video-d1-site-republish",
+      fingerprint: aammdd,
+      severity: "acao",
+      subject: `[diar.ia.br] página de ${aammdd} pode estar sem o vídeo`,
+      body: [
+        "Achado automático de `scripts/video-d1-link-watch.ts` (#16616).",
+        "",
+        `PR pendente: ${gaveUp.prUrl}`,
+        `Motivo: ${gaveUp.reason}`,
+        "",
+        "Confira a PR e mergeie, ou republique com",
+        // Sem `--no-merge-waiter`: à mão, é o waiter do publisher que mergeia.
+        `\`npx tsx ${sitePageRepublishArgs(editionDir).filter((a) => a !== "--no-merge-waiter").join(" ")}\`.`,
+      ].join("\n"),
+    },
+    { cwd: ROOT },
+  );
+  if (res.issue?.action === "failed") log(`site: aviso ao editor falhou (${res.issue.error})`);
 }
 
 /** Pure: corpo do aviso ao editor quando o vídeo não ficou público no prazo. */
@@ -271,7 +430,7 @@ async function main(): Promise<void> {
   // aqui avisa e segue, nunca muda o desfecho da task.
   if (outcome.status === "aplicado") {
     const dir = values["edition-dir"] ? resolve(values["edition-dir"]) : resolve(ROOT, editionDirFor(aammdd));
-    const site = republishSitePageIfVideoMissing(dir, log);
+    const site = await republishSitePageWithRetries(dir, log);
     logEvent(
       {
         edition: aammdd,
@@ -279,12 +438,13 @@ async function main(): Promise<void> {
         agent: "video-d1-link-watch",
         level: site.ok ? "info" : "warn",
         message: `video-d1-link-watch: página do site ${
-          !site.ran ? "mantida" : site.ok ? "republicada" : site.merge ? `republicada, PR #${site.merge.prNumber} não mergeado` : "republicação falhou"
+          site.gaveUp ? `desistiu da PR pendente (${site.gaveUp.reason})` : !site.ran ? (site.ok ? "mantida" : "pendente") : site.ok ? "republicada" : site.merge ? `republicada, PR #${site.merge.prNumber} não mergeado` : "republicação falhou"
         }`,
         details: site,
       },
       ROOT,
     );
+    await notifySiteRepublishGaveUp(aammdd, dir, site.gaveUp, log);
   }
 
   const failed = outcome.status === "credenciais-ausentes" || outcome.status === "conflito";

@@ -5,8 +5,9 @@
  * A classificação IA/não-IA de uma newsletter é SEMPRE a decisão durável do
  * editor sobre o remetente — nunca inferida pelo conteúdo.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { extractEmail } from "./canonicalize-gmail.ts";
+import { isPersonalProviderEmail } from "./email-allowlist.mjs";
 
 export interface SenderDecision {
   status: "aprovado" | "rejeitado";
@@ -14,6 +15,8 @@ export interface SenderDecision {
   decided_at: string;
   /** #13885: assunto de IA citado por este remetente entra no consenso do gate 4 mesmo com 1 só newsletter (The News). */
   consensus_ai_always?: boolean;
+  /** #16649: pessoa física em domínio próprio; a rejeição fica fora do git. */
+  pessoa_fisica?: boolean;
 }
 export interface SenderRegistry { version: 1; senders: Record<string, SenderDecision> }
 
@@ -30,6 +33,34 @@ export function validateSenderDecision(sender: string, decision: unknown): asser
   if (typeof d.reason !== "string" || !d.reason.trim()) throw new Error(`Decisão inválida: ${sender} sem reason`);
   if (typeof d.decided_at !== "string" || !Number.isFinite(Date.parse(d.decided_at))) throw new Error(`Decisão inválida: ${sender} com decided_at inválido`);
   if (d.consensus_ai_always !== undefined && typeof d.consensus_ai_always !== "boolean") throw new Error(`Decisão inválida: ${sender} com consensus_ai_always não booleano`);
+  if (d.pessoa_fisica !== undefined && typeof d.pessoa_fisica !== "boolean") throw new Error(`Decisão inválida: ${sender} com pessoa_fisica não booleano`);
+}
+
+/**
+ * #16649: nome do registro LOCAL de rejeições de pessoa física, em `data/`
+ * (fora do git). Mesmo formato do seed; só as entradas `rejeitado` valem.
+ */
+export const LOCAL_SENDER_REGISTRY_FILE = "newsletter-senders-local.json";
+
+/** Rejeição que não pode ir para o seed, que é público. */
+export function isLocalOnlyDecision(sender: string, decision: SenderDecision): boolean {
+  return decision.status === "rejeitado" && (decision.pessoa_fisica === true || isPersonalProviderEmail(sender));
+}
+
+/**
+ * Seed + rejeições locais (o seed prevalece). Arquivo ausente: seed puro, sem
+ * aviso. Ilegível ou inválido: seed puro, com aviso (sem o endereço).
+ */
+export function withLocalRejections(seed: SenderRegistry, localPath: string,
+  warn: (message: string) => void = (m) => console.error(`[newsletter-senders] WARN ${m}`)): SenderRegistry {
+  if (!existsSync(localPath)) return seed;
+  try {
+    const local = Object.entries(loadSenderRegistry(localPath).senders).filter(([, d]) => d.status === "rejeitado");
+    return { version: 1, senders: { ...Object.fromEntries(local), ...seed.senders } };
+  } catch {
+    warn(`${LOCAL_SENDER_REGISTRY_FILE} ilegível ou inválido: rejeições locais ignoradas, seguindo só com o seed`);
+    return seed;
+  }
 }
 
 /** #13885: remetentes APROVADOS marcados para a exceção do consenso (assunto de IA com 1 só newsletter). */

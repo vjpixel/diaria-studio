@@ -383,3 +383,45 @@ describe("#16427 — comentário aceito sem resposta", () => {
     });
   }
 });
+
+describe("#16614 — post de foto única: o registro tem o id cru da foto", () => {
+  // Graph real na #3816: o id cru resolve o nó `photo`, que não tem os campos do
+  // post (#100); `{page_id}_{photo_id}` resolve o post e responde. #16600: o nó
+  // `photo` não tem `message`.
+  const run = async (recordedId: string, pageId = "111") => {
+    const dir = makeEdition({ social: [{ ...fbScheduled("2026-10-23T15:15:00.000Z"), fb_post_id: recordedId }] });
+    const base = makeFetch(["public"]);
+    const graph: string[] = [];
+    const fetch = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (url.includes("graph.facebook.com")) {
+        const id = new URL(url).pathname.split("/")[2];
+        graph.push(`${init?.method ?? "GET"} ${id}`);
+        if (!id.includes("_")) {
+          return new Response(
+            JSON.stringify({ error: { message: "(#100) Tried accessing nonexisting field (message)", code: 100 } }),
+            { status: 400 },
+          );
+        }
+      }
+      return base.fetch(url, init);
+    };
+    const out = await runVideoD1LinkWatch(makeDeps(fetch).deps, input(dir, { facebook: { ...FB, pageId } }));
+    assert.equal(out.status, "aplicado");
+    const fb = out.status === "aplicado" ? out.results.find((r) => r.destination === "facebook") : undefined;
+    return { fb, graph };
+  };
+
+  for (const recorded of ["222", FB_POST_ID]) {
+    it(`fb_post_id ${recorded}: lê e edita ${FB_POST_ID}, sem prefixo repetido`, async () => {
+      const { fb, graph } = await run(recorded);
+      assert.equal(fb?.status, "applied");
+      assert.deepEqual(graph, [`GET ${FB_POST_ID}`, `POST ${FB_POST_ID}`, `GET ${FB_POST_ID}`]);
+    });
+  }
+
+  it("sem page id: segue manual, com o motivo", async () => {
+    const { fb } = await run("222", "");
+    assert.equal(fb?.status, "manual");
+    assert.match(fb?.detail ?? "", /sem page id/);
+  });
+});
