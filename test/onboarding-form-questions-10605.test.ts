@@ -188,7 +188,7 @@ describe("#10605 v3: perguntas do formulário (aprovadas em 09/11/2026)", () => 
     assert.deepEqual(choice("uso_recente").options.slice(2, 4), ["Comentei ou compartilhei com alguém", "Usei para tomar uma decisão na empresa ou na equipe"]);
     assert.equal(choice("ferramentas").options.length, 14);
     assert.equal(choice("dificuldades").options.length, 10);
-    assert.equal(choice("produto_tema").options.length, 12);
+    assert.equal(choice("produto_tema").options.length, 13);
     assert.equal(choice("produto_formato").label, "Além da newsletter, o que mais você gostaria que a diar.ia.br oferecesse, mesmo que fosse pago?");
     assert.deepEqual(choice("gasto_mensal").options, ["Até R$ 50", "De R$ 51 a R$ 150", "De R$ 151 a R$ 400", "De R$ 401 a R$ 900", "Mais de R$ 900"]);
     assert.ok(choice("gasto_mensal").help!.startsWith("Conte só a parte que sai do seu bolso"), "sem a 1ª frase, que só explicava a prévia");

@@ -115,9 +115,12 @@ function renderQuestion(t: FormChoiceTally, q: FormQuestion | undefined, numbers
   const opts = KEEP_OPTION_ORDER.has(t.id) ? [...t.opcoes] : [...t.opcoes].sort((a, b) => b.n - a.n);
   const max = Math.max(0, ...opts.map((o) => o.n));
   const rows = opts.map((o) => {
-    const pct = t.responderam ? Math.round((o.n / t.responderam) * 100) : 0;
+    // #16308: opção acrescentada depois tem base própria; sem ninguém nela, não há percentual.
+    const de = o.base ?? t.responderam;
+    const pct = de ? `${Math.round((o.n / de) * 100)}%` : o.base === 0 ? "—" : "0%";
+    const nota = o.base === undefined ? "" : ` <small>(opção nova: % sobre ${o.base} que responderam desde que ela existe)</small>`;
     const width = max ? ((o.n / max) * 100).toFixed(1) : "0.0";
-    return `<div class="row${o.n === 0 ? " zero" : ""}"><div class="opt">${text(o.opcao)}</div><div class="bar"><span style="width:${width}%"></span></div><div class="num">${o.n}<small>${pct}%</small></div></div>`;
+    return `<div class="row${o.n === 0 ? " zero" : ""}"><div class="opt">${text(o.opcao)}${nota}</div><div class="bar"><span style="width:${width}%"></span></div><div class="num">${o.n}<small>${pct}</small></div></div>`;
   }).join("");
   const meta = [`${t.responderam} de ${base} responderam`, ...(q ? questionNotes(q, numbers, t) : [])].join(" · ");
   const label = numbers.get(t.id) ?? "";
