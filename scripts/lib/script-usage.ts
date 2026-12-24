@@ -8,9 +8,10 @@
  * O dia corrente fica SÓ em disco local, um arquivo por registro em
  * `.git/diaria-script-usage/{dia}/`. Dia fechado é publicado uma vez em
  * `data/script-usage/{máquina}/{dia}.jsonl`, por temporário `*.tmp` (excluído
- * dos filtros do bisync) e rename: arquivo que cresce em `data/` aborta o
- * `rclone bisync` (#13614). Publicado, nunca é reescrito; o dia local só é
- * apagado depois de publicado. Tentativa de publicação: no máximo uma por hora.
+ * dos filtros do bisync) e hard link, que não sobrescreve: arquivo que cresce em
+ * `data/` aborta o `rclone bisync` (#13614). Publicado, nunca é reescrito; o
+ * registro local só é apagado depois de publicado. Tentativa de publicação: no
+ * máximo uma por hora.
  *
  * Nunca lança, nunca escreve em stdout/stderr. Não grava em teste, em CI, sem
  * `data/`, sem escrita em `.git`, nem fora do checkout principal (worktree
@@ -21,10 +22,13 @@
  */
 import {
   existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -132,6 +136,8 @@ function writeAtomic(path: string, content: string): void {
 
 /** Publica os dias anteriores a hoje; no máximo uma tentativa por hora. */
 function publishClosedDays(localRoot: string, dataDir: string, machine: string, now: Date): void {
+  // Raiz que é link apontaria a leitura e a remoção para fora do registro.
+  if (!lstatSync(localRoot).isDirectory()) return;
   const stamp = join(localRoot, "last-publish-attempt");
   const ts = now.toISOString();
   let last = "";
@@ -153,33 +159,91 @@ function publishClosedDays(localRoot: string, dataDir: string, machine: string, 
   }
 }
 
-/** Publica um dia fechado e só então apaga a cópia local. */
+/**
+ * A linha refeita só com os quatro campos, ou `null` se não é um registro: o
+ * que não valida não chega a `data/`.
+ */
+function normalizeRecord(line: string): string | null {
+  try {
+    const { script, ts, machine, origin } = JSON.parse(line);
+    const valid =
+      typeof script === "string" &&
+      script !== "" &&
+      !isAbsolute(script) &&
+      !script.split(/[\\/]/).includes("..") &&
+      typeof ts === "string" &&
+      new Date(ts).toISOString() === ts &&
+      typeof machine === "string" &&
+      scriptUsageMachine(machine) === machine &&
+      ["claude-code", "systemd", "terminal"].includes(origin);
+    return valid ? JSON.stringify({ script, ts, machine, origin }) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Publica um dia fechado e só então apaga os arquivos lidos e publicados. O que
+ * sobrar (registro tardio, linha inválida) mantém a pasta.
+ */
 function publishDay(src: string, day: string, dataDir: string, machine: string): void {
-  const lines = readdirSync(src)
-    .filter((name) => !name.endsWith(".tmp"))
-    .sort()
-    .map((name) => readFileSync(join(src, name), "utf8").trim())
-    .filter(Boolean);
+  const lines: string[] = [];
+  const read: string[] = [];
+  for (const name of readdirSync(src).sort()) {
+    if (name.endsWith(".tmp")) continue;
+    const raw = readFileSync(join(src, name), "utf8").split("\n").filter(Boolean);
+    const valid = raw.map(normalizeRecord).filter((line): line is string => line !== null);
+    lines.push(...valid);
+    if (valid.length === raw.length) read.push(name);
+  }
 
   if (lines.length > 0) {
     if (!statSync(dataDir).isDirectory()) return;
     const dir = join(dataDir, "script-usage", machine);
     mkdirSync(dir, { recursive: true });
     const content = `${lines.join("\n")}\n`;
-    let dest = join(dir, `${day}.jsonl`);
-    let published = false;
-    if (existsSync(dest)) {
+    // O segundo nome é para outro checkout ou registro tardio: sem reescrever.
+    const published = [`${day}.jsonl`, `${day}-${shortHash(content)}.jsonl`].some((name) => {
+      const dest = join(dir, name);
+      if (createExclusive(dest, content)) return true;
       const have = new Set(readFileSync(dest, "utf8").split("\n"));
-      published = lines.every((line) => have.has(line));
-      if (!published) {
-        // Outro checkout ou registro tardio: arquivo novo, sem reescrever.
-        dest = join(dir, `${day}-${shortHash(content)}.jsonl`);
-        published = existsSync(dest);
-      }
-    }
-    if (!published) writeAtomic(dest, content);
+      return lines.every((line) => have.has(line));
+    });
+    if (!published) return;
   }
-  rmSync(src, { recursive: true, force: true });
+  for (const name of read) rmSync(join(src, name), { force: true });
+  rmdirSync(src); // sem recursão: falha se sobrou algo
+}
+
+/** Cria `dest` com o conteúdo inteiro; `false` se já existe (nunca sobrescreve). */
+function createExclusive(dest: string, content: string): boolean {
+  if (existsSync(dest)) return false;
+  const tmp = `${dest}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, content);
+    try {
+      linkSync(tmp, dest);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      writeExclusive(dest, content); // sistema de arquivos sem hard link
+    }
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+function writeExclusive(dest: string, content: string): void {
+  try {
+    writeFileSync(dest, content, { flag: "wx" });
+  } catch (error) {
+    // Escrita pela metade sai; o arquivo de outro processo fica.
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") rmSync(dest, { force: true });
+    throw error;
+  }
 }
 
 /** FNV-1a: só distingue nomes, sem carregar `node:crypto`. */

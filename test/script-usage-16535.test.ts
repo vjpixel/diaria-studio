@@ -2,10 +2,11 @@
  * #16535 — registro de uso de scripts. Os testes de processo copiam os módulos
  * para um checkout falso em tmpdir: nada é gravado no `data/` real.
  */
-import { after, before, beforeEach, describe, it } from "node:test";
+import { after, before, beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import {
+import { syncBuiltinESMExports } from "node:module";
+import fs, {
   chmodSync,
   copyFileSync,
   existsSync,
@@ -278,6 +279,82 @@ describe("publicação do dia fechado (#16535)", () => {
     recordScriptUsage(url("scripts/a.ts"), at("2026-12-25T11:00:00Z"));
     assert.equal(published().length, 1);
     assert.ok(!days().includes("2026-12-24"));
+  });
+
+  /** Roda `before` logo antes de cada `linkSync`: o ponto entre listar e apagar. */
+  function withLink(before: (tmp: string, dest: string) => void, body: () => void): void {
+    const original = fs.linkSync;
+    mock.method(fs, "linkSync", (tmp: string, dest: string) => {
+      before(tmp, dest);
+      original(tmp, dest);
+    });
+    syncBuiltinESMExports();
+    try {
+      body();
+    } finally {
+      mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  }
+  const firstDay = () => recordScriptUsage(url("scripts/a.ts"), at("2026-12-24T10:00:00Z"));
+  const nextDay = (hour = "10") => recordScriptUsage(url("scripts/a.ts"), at(`2026-12-25T${hour}:00:00Z`));
+
+  it("registro gravado durante a publicação não se perde", () => {
+    firstDay();
+    withLink(() => seedClosedDay("2026-12-24", "scripts/tarde.ts"), () => nextDay());
+    assert.ok(days().includes("2026-12-24"));
+    assert.ok(local().some((r) => r.script === "scripts/tarde.ts"));
+    nextDay("11");
+    assert.ok(!days().includes("2026-12-24"));
+    assert.ok(published().some((r) => r.script === "scripts/tarde.ts"));
+  });
+
+  it("o segundo publicador não sobrescreve o primeiro", () => {
+    firstDay();
+    const first = `${JSON.stringify({ script: "scripts/outro.ts", ts: "2026-12-24T09:00:00.000Z", machine: "neo", origin: "terminal" })}\n`;
+    let raced = false;
+    withLink(
+      (_tmp, dest) => {
+        if (!raced) writeFileSync(dest, first);
+        raced = true;
+      },
+      () => nextDay(),
+    );
+    assert.equal(readFileSync(file("2026-12-24"), "utf8"), first);
+    assert.deepEqual(published().map((r) => r.script).sort(), ["scripts/a.ts", "scripts/outro.ts"]);
+  });
+
+  it("sem hard link no sistema de arquivos, publica assim mesmo", () => {
+    firstDay();
+    withLink(
+      () => {
+        throw Object.assign(new Error("sem link"), { code: "EPERM" });
+      },
+      () => nextDay(),
+    );
+    assert.deepEqual(readdirSync(join(usageDir(), "neo")), ["2026-12-24.jsonl"]);
+    assert.ok(!days().includes("2026-12-24"));
+  });
+
+  it("raiz do registro que é link não é publicada nem apagada", () => {
+    const outside = join(fake, "fora-do-registro");
+    mkdirSync(join(outside, "2000-01-01"), { recursive: true });
+    writeFileSync(join(outside, "2000-01-01", "alheio"), "conteudo\n");
+    symlinkSync(outside, localDir(), "junction");
+    nextDay();
+    assert.equal(existsSync(usageDir()), false);
+    assert.equal(readFileSync(join(outside, "2000-01-01", "alheio"), "utf8"), "conteudo\n");
+    rmSync(outside, { recursive: true });
+  });
+
+  it("linha que não é registro não é publicada e o arquivo fica", () => {
+    seedClosedDay("2000-01-01", "scripts/velho.ts");
+    const bad = join(localDir(), "2000-01-01", "lixo");
+    writeFileSync(bad, 'fulano@example.com\n{"script":"/etc/x","ts":"2000-01-01T10:00:00.000Z","machine":"neo","origin":"terminal"}\n');
+    nextDay();
+    assert.deepEqual(published().map((r) => r.script), ["scripts/velho.ts"]);
+    assert.ok(!readFileSync(join(usageDir(), "neo", "2000-01-01.jsonl"), "utf8").includes("example.com"));
+    assert.deepEqual(readdirSync(join(localDir(), "2000-01-01")), ["lixo"]);
   });
 
   it("ignora caminho de fora do repo e não confunde caminhos parecidos", () => {
