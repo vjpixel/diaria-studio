@@ -159,6 +159,8 @@ export function isPlatform(value: unknown): value is Platform {
  * literal pra derivar métricas (ver comentário da coluna `subtype` acima) —
  * um tipo novo nunca colide com esse cálculo, um `subtype` genérico correria
  * risco de ser mal-interpretado como refinamento de `bounce`.
+ * Sem produtor desde o #16527: só linhas históricas, métrica nova sobre eles
+ * daria zero. A fonte viva do concurso é `data/raffle-numbers.json`.
  *
  * `"confirm"` (#8552): confirmação de double opt-in — a pessoa nasceu
  * `inactive` (Kit) e depois confirmou o cadastro. Tipo NOVO, mesma razão de

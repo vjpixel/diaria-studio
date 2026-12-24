@@ -75,7 +75,10 @@ Para corrigir um artigo publicado, editar à mão os três arquivos, por PR:
 3. `src/{slug}-full.generated.ts` (conteúdo completo).
 
 `test/artigos-publicados-gate-7030.test.ts` falha se o teaser vazar conteúdo
-pago ou se o registro (`src/gated-articles.ts`) não cobrir as pastas. O merge
+pago ou se o registro (`src/gated-articles.ts`) não cobrir as pastas. A
+conferência de conteúdo só olha parágrafos `<p>` com mais de 80 caracteres:
+título, lista, tabela, imagem e parágrafo curto não são verificados, conferir
+à mão. O merge
 em `master` dispara `.github/workflows/deploy-artigos.yml`; não rodar
 `wrangler deploy` à mão. Para recuperar o gerador, ver o histórico do git
 anterior ao #16524.

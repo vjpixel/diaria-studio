@@ -22,7 +22,7 @@ type Env = Record<string, string | undefined>;
 type Cfg = any;
 
 // ── Formas antigas (copiadas das cadeias substituídas) ──
-/** publish-linkedin, publish-artigo-especial-linkedin, link-video-d1, retract-social-destaque, divulgacao-slot-planner, video-d1-link-watch */
+/** publish-linkedin, link-video-d1, retract-social-destaque, divulgacao-slot-planner, video-d1-link-watch */
 const oldLinkedinNullish = (env: Env, c: Cfg) =>
   env.DIARIA_LINKEDIN_CRON_URL ?? c?.publishing?.social?.linkedin?.cloudflare_worker_url ?? "";
 /** publish-weekly-social (×4), publish-retrospectiva-social, publish-shorts, resolveInstagramWorkerUrl */
