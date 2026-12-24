@@ -45,7 +45,7 @@ const HEAD = "a".repeat(40);
 const PR_URL = "https://github.com/vjpixel/diaria-studio/pull/10200";
 
 function view(entries: unknown[], state = "OPEN", mergeable = "MERGEABLE"): string {
-  return JSON.stringify({ statusCheckRollup: entries, mergeable, state, headRefOid: HEAD });
+  return JSON.stringify({ isCrossRepository: false, baseRefName: "master", statusCheckRollup: entries, mergeable, state, headRefOid: HEAD });
 }
 
 const git: GitRunner = (args) => {

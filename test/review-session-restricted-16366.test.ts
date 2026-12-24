@@ -207,8 +207,8 @@ describe("#16366 — issues do review diário saem do script", () => {
     const gh = (args: string[], input?: string) => {
       calls.push({ args, input });
       if (args[1] === "list" && args[0] === "issue") return JSON.stringify([{ number: 3, title: "[daily-review] Já aberta" }]);
-      // https://cli.github.com/manual/gh_pr_list (--json number,headRefName)
-      if (args[0] === "pr") return JSON.stringify([{ number: 42, headRefName: "continuo/fix-1" }]);
+      // https://cli.github.com/manual/gh_pr_list (--json number,headRefName,isCrossRepository)
+      if (args[0] === "pr") return JSON.stringify([{ number: 42, headRefName: "continuo/fix-1", isCrossRepository: false }]);
       return "https://github.com/o/r/issues/10\n";
     };
     const out = publishFindings({ findings: [finding, { ...finding, title: "já aberta" }] }, "cobertura=total", range, gh);
@@ -303,13 +303,33 @@ describe("#16366 — comentários e threads chegam como dado, lidos pelo script"
   const pr = {
     comments: list([node("justificativa do autor", "2026-01-02T00:00:00Z")]),
     reviews: list([{ ...node("", "2026-01-01T00:00:00Z"), state: "COMMENTED" }]),
-    reviewThreads: list([{ isResolved: true, path: "a.ts", line: 3, comments: list([node("achado antigo", "2026-01-01T00:00:00Z", "bia", "NONE")]) }]),
+    reviewThreads: list([{ isResolved: true, path: "a.ts", line: 3, comments: list([node("achado antigo", "2026-01-01T00:00:00Z", "bia", "COLLABORATOR")]) }]),
   };
+
+  it("#16481: autor sem vínculo ou removido fica de fora; o bot do Actions entra", () => {
+    const em = "2026-01-03T00:00:00Z";
+    // GraphQL: o bot vem como `{__typename:"Bot", login:"github-actions"}`, vínculo
+    // CONTRIBUTOR (resposta real do repo).
+    const { rc, out } = discussion({
+      comments: list([
+        node("texto de fora", em, "conta-externa", "NONE"),
+        { author: { __typename: "Bot", login: "github-actions" }, authorAssociation: "CONTRIBUTOR", createdAt: em, body: "aviso do CI" },
+        { author: { __typename: "User", login: "github-actions" }, authorAssociation: "NONE", createdAt: em, body: "conta que imita o bot" },
+        { author: null, authorAssociation: "NONE", createdAt: em, body: "de autor removido" },
+      ]),
+      reviews: list([]),
+      reviewThreads: list([]),
+    });
+    assert.equal(rc, 0);
+    assert.match(out, /aviso do CI/);
+    assert.doesNotMatch(out, /texto de fora|imita o bot|autor removido/);
+    assert.match(out, /\(3 itens de autor sem vínculo/);
+  });
 
   it("traz autor, vínculo, data e estado da thread, em ordem", () => {
     const { rc, out } = discussion(pr);
     assert.equal(rc, 0);
-    assert.match(out, /\[2026-01-01T00:00:00Z\] bia \(vínculo: NONE\) thread resolvida em a\.ts:3\nachado antigo/);
+    assert.match(out, /\[2026-01-01T00:00:00Z\] bia \(vínculo: COLLABORATOR\) thread resolvida em a\.ts:3\nachado antigo/);
     assert.match(out, /ana \(vínculo: OWNER\) comentário\njustificativa do autor/);
     assert.ok(out.indexOf("achado antigo") < out.indexOf("justificativa"));
   });

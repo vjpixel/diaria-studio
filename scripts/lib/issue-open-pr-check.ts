@@ -68,6 +68,7 @@
 import { keepLatestPerName, type PrCheckNode } from "./pr-checks-gate.ts";
 import { citesIssueInRepo } from "./issue-duplicate-preflight.ts";
 import { evaluatePrRetido, RETIDO_PARA_EDITOR_LABEL } from "./pr-retido-para-editor.ts";
+import { isTrustedListedPr } from "./trusted-item-author.ts";
 import { EXECUTION_BLOCK_LABEL } from "./continuo-stuck-pr.ts";
 
 /** Estado agregado de CI da PR — `"unknown"` cobre tanto "sem
@@ -86,7 +87,9 @@ export interface OpenPrInfo {
   title: string;
   body: string;
   headRefName: string;
-  author: { login: string } | null;
+  author: { login: string; is_bot?: boolean } | null;
+  /** #16481: ausente = não confiável para agir sobre a PR. */
+  isCrossRepository?: boolean;
   /** ISO 8601. */
   updatedAt: string;
   statusCheckRollup?: OpenPrCheckRunLike[] | null;
@@ -112,6 +115,10 @@ export interface OpenPrMatch {
   /** #12950 item 3: `evaluatePrRetido` (label OU marcador no corpo, #10278).
    * `null` = labels ilegíveis, fail-closed (tratado como retida). */
   retido: boolean | null;
+  /** #16481: PR do próprio repo e de autor confiável (`isTrustedListedPr`). */
+  confiavel: boolean;
+  /** #16481: fork declarado; não conta como cobertura da issue. */
+  fork: boolean;
 }
 
 /**
@@ -129,7 +136,8 @@ export interface OpenPrMatch {
  * - `aguardar-ci`: CI pendente ou ilegível, PR atualizada há até
  *   `AGUARDAR_CI_MAX_HOURS`. Reavaliar no próximo re-scan; nunca vira
  *   bloqueio definitivo.
- * - `editor`: draft, `bloqueio-execucao`, retida (label ou marcador no
+ * - `editor`: PR de fork, de autor sem vínculo ou sem esses campos (#16481),
+ *   draft, `bloqueio-execucao`, retida (label ou marcador no
  *   corpo, `evaluatePrRetido`; ilegível conta como retida), branch fora das
  *   lanes autônomas (`overnight/`, `develop/`, `continuo/`), issue
  *   reivindicada por sessão ativa (dono vivo; `null` = não deu pra checar,
@@ -154,9 +162,10 @@ export interface OrphanPrActionContext {
 }
 
 export function orphanPrAction(
-  match: Pick<OpenPrMatch, "ciState" | "isDraft" | "labels" | "headRefName" | "retido" | "updatedAt">,
+  match: Pick<OpenPrMatch, "ciState" | "isDraft" | "labels" | "headRefName" | "retido" | "updatedAt" | "confiavel">,
   ctx: OrphanPrActionContext = {},
 ): OrphanPrAction {
+  if (match.confiavel !== true) return "editor";
   if (!AUTONOMOUS_LANE_RE.test(match.headRefName)) return "editor";
   if (match.isDraft || match.labels.includes(EXECUTION_BLOCK_LABEL)) return "editor";
   // Fail-closed: `retido: null` (labels ilegíveis) conta como retida.
@@ -309,6 +318,8 @@ export function assessOpenPrCoverage(
         ? pr.labels.map((l) => (l && typeof l.name === "string" ? l.name : "")).filter((n) => n !== "")
         : [],
       retido: evaluatePrRetido({ labels: pr.labels, body: pr.body }).retido,
+      confiavel: isTrustedListedPr(pr),
+      fork: pr.isCrossRepository === true,
     });
   }
 
@@ -318,7 +329,8 @@ export function assessOpenPrCoverage(
     return (b.updatedAt || "").localeCompare(a.updatedAt || "");
   });
 
-  const coveringMatches = matches.filter((m) => m.matchKind !== "mention-only");
+  // #16481: PR de fork não segura a issue (segue visível em `matches`).
+  const coveringMatches = matches.filter((m) => m.matchKind !== "mention-only" && !m.fork);
 
   if (coveringMatches.length > 0) {
     const top = coveringMatches[0];

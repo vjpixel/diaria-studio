@@ -60,27 +60,27 @@ describe("isRefsNotClosesBody", () => {
 describe("hasOvernightComment", () => {
   it("true quando ao menos 1 comentário contém 'overnight' (case-insensitive)", () => {
     assert.equal(
-      hasOvernightComment([{ body: "outro comentário" }, { body: "Rodada Overnight: pulada por bloqueio X" }]),
+      hasOvernightComment([{ authorAssociation: "OWNER", body: "outro comentário" }, { authorAssociation: "OWNER", body: "Rodada Overnight: pulada por bloqueio X" }]),
       true,
     );
   });
 
   it("false quando nenhum comentário contém 'overnight'", () => {
-    assert.equal(hasOvernightComment([{ body: "comentário do editor" }, { body: null }]), false);
+    assert.equal(hasOvernightComment([{ authorAssociation: "OWNER", body: "comentário do editor" }, { authorAssociation: "OWNER", body: null }]), false);
   });
 
   it("#15500: comentário do route-issue com motivo cobre (qualquer kind)", () => {
     const body = formatRouteIssueMarker("develop") + "\n\nRoteado para **develop** — exige o editor presente";
-    assert.equal(hasOvernightComment([{ body }]), true);
-    assert.equal(hasOvernightComment([{ body }], "overnight"), true);
+    assert.equal(hasOvernightComment([{ authorAssociation: "OWNER", body }]), true);
+    assert.equal(hasOvernightComment([{ authorAssociation: "OWNER", body }], "overnight"), true);
     assert.equal(isRouteIssueReasonComment(body), true);
   });
 
   it("#15500: route-issue sem motivo (ou sem marcador no início) não cobre", () => {
     const semMotivo = formatRouteIssueMarker("develop") + "\n\nRoteado para **develop**.";
-    assert.equal(hasOvernightComment([{ body: semMotivo }], "overnight"), false);
+    assert.equal(hasOvernightComment([{ authorAssociation: "OWNER", body: semMotivo }], "overnight"), false);
     const semMarcador = "Roteado para **develop** — motivo";
-    assert.equal(hasOvernightComment([{ body: semMarcador }], "overnight"), false);
+    assert.equal(hasOvernightComment([{ authorAssociation: "OWNER", body: semMarcador }], "overnight"), false);
   });
 
   it("array vazio → false", () => {
@@ -92,25 +92,25 @@ describe("hasOvernightComment", () => {
   // literalmente "overnight", acusando falso positivo.
   it("#6115: kind=develop aceita comentário que só contém '/diaria-develop' (bug ao vivo)", () => {
     const comments = [
-      { body: "Pulada nesta rodada: investigação registrada. — sessão /diaria-develop 260825" },
+      { authorAssociation: "OWNER", body: "Pulada nesta rodada: investigação registrada. — sessão /diaria-develop 260825" },
     ];
     assert.equal(hasOvernightComment(comments, "develop"), true);
   });
 
   it("#6115: kind=develop NÃO aceita comentário sem nenhum token de sessão", () => {
-    assert.equal(hasOvernightComment([{ body: "comentário do editor" }], "develop"), false);
+    assert.equal(hasOvernightComment([{ authorAssociation: "OWNER", body: "comentário do editor" }], "develop"), false);
   });
 
   it("#6115: kind=overnight preserva comportamento original (exige 'overnight')", () => {
-    const comments = [{ body: "sessão /diaria-develop cobre esta issue" }];
+    const comments = [{ authorAssociation: "OWNER", body: "sessão /diaria-develop cobre esta issue" }];
     assert.equal(hasOvernightComment(comments, "overnight"), false);
   });
 
   it("#6115: sem kind (agnóstico) aceita qualquer token das 3 skills", () => {
-    assert.equal(hasOvernightComment([{ body: "— continuo 260825" }]), true);
-    assert.equal(hasOvernightComment([{ body: "Rodada Overnight: pulada" }]), true);
-    assert.equal(hasOvernightComment([{ body: "/diaria-develop" }]), true);
-    assert.equal(hasOvernightComment([{ body: "nada aqui" }]), false);
+    assert.equal(hasOvernightComment([{ authorAssociation: "OWNER", body: "— continuo 260825" }]), true);
+    assert.equal(hasOvernightComment([{ authorAssociation: "OWNER", body: "Rodada Overnight: pulada" }]), true);
+    assert.equal(hasOvernightComment([{ authorAssociation: "OWNER", body: "/diaria-develop" }]), true);
+    assert.equal(hasOvernightComment([{ authorAssociation: "OWNER", body: "nada aqui" }]), false);
   });
 });
 
@@ -299,7 +299,7 @@ describe("checkCoverage", () => {
     const candidates: CandidateIssue[] = [{ number: 5797, reason: "pulada-sem-comentario" }];
     const verdict = checkCoverage(
       candidates,
-      new Map([[5797, [{ body: "Rodada Overnight 260819: pulada, motivo bloqueio-externo." }]]]),
+      new Map([[5797, [{ authorAssociation: "OWNER", body: "Rodada Overnight 260819: pulada, motivo bloqueio-externo." }]]]),
     );
     assert.equal(verdict.status, "ok");
     assert.deepEqual(verdict.missing, []);
@@ -307,7 +307,7 @@ describe("checkCoverage", () => {
 
   it("candidata REFS-NÃO-CLOSES SEM comentário → falha (cenário #2 da issue)", () => {
     const candidates: CandidateIssue[] = [{ number: 5791, reason: "refs-not-closes-sem-comentario", pr: 5820 }];
-    const verdict = checkCoverage(candidates, new Map([[5791, [{ body: "comentário do editor, sem a palavra" }]]]));
+    const verdict = checkCoverage(candidates, new Map([[5791, [{ authorAssociation: "OWNER", body: "comentário do editor, sem a palavra" }]]]));
     assert.equal(verdict.status, "missing");
     assert.equal(verdict.missing[0].number, 5791);
   });
@@ -316,7 +316,7 @@ describe("checkCoverage", () => {
     const candidates: CandidateIssue[] = [{ number: 5791, reason: "refs-not-closes-sem-comentario", pr: 5820 }];
     const verdict = checkCoverage(
       candidates,
-      new Map([[5791, [{ body: "overnight: instrumentação aplicada, causa raiz ainda sob investigação." }]]]),
+      new Map([[5791, [{ authorAssociation: "OWNER", body: "overnight: instrumentação aplicada, causa raiz ainda sob investigação." }]]]),
     );
     assert.equal(verdict.status, "ok");
   });
@@ -345,7 +345,7 @@ describe("checkCoverage", () => {
     ];
     const commentsByIssue = new Map([
       [5800, []],
-      [5791, [{ body: "overnight comentou aqui" }]],
+      [5791, [{ authorAssociation: "OWNER", body: "overnight comentou aqui" }]],
       [5795, []],
     ]);
     const verdict = checkCoverage(candidates, commentsByIssue);

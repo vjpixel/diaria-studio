@@ -235,7 +235,7 @@ function greenGh(calls: string[][]): GhRunner {
   return (args) => {
     calls.push(args);
     if (args[1] === "view") {
-      return JSON.stringify({ statusCheckRollup: [PASSING], mergeable: "MERGEABLE", state: "OPEN", headRefOid: HEAD });
+      return JSON.stringify({ isCrossRepository: false, baseRefName: "master", statusCheckRollup: [PASSING], mergeable: "MERGEABLE", state: "OPEN", headRefOid: HEAD });
     }
     return "";
   };
@@ -308,8 +308,8 @@ describe("waitAndMergeSitePagePr sob merge lock (#9621 item 2)", () => {
     const events: string[] = [];
     const gh: GhRunner = (args) => {
       if (args[1] === "merge") throw new Error("boom");
-      if (args.includes("statusCheckRollup,mergeable,state,headRefOid")) {
-        return JSON.stringify({ statusCheckRollup: [PASSING], mergeable: "MERGEABLE", state: "OPEN", headRefOid: HEAD });
+      if (args.includes("statusCheckRollup,mergeable,state,headRefOid,isCrossRepository,baseRefName")) {
+        return JSON.stringify({ isCrossRepository: false, baseRefName: "master", statusCheckRollup: [PASSING], mergeable: "MERGEABLE", state: "OPEN", headRefOid: HEAD });
       }
       return JSON.stringify({ state: "OPEN" });
     };

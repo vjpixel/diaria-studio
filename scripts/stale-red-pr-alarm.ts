@@ -44,6 +44,7 @@ import { applyCliAction, type CliSpec, hasFlag, getArg, isMainModule } from "./l
 import { notifyEditor } from "./lib/editor-notify.ts";
 import { findExistingAlarmIssue } from "./lib/alarm-issues.ts";
 import { spawnGhSync } from "./lib/shared/gh-run.ts";
+import { publicPrTitle } from "./lib/trusted-item-author.ts";
 import {
   selectStaleRedPrCandidates,
   evaluateStaleRedPrs,
@@ -68,6 +69,8 @@ interface GhPrListEntry {
   isDraft: boolean;
   mergeable?: string | null;
   statusCheckRollup: unknown;
+  isCrossRepository?: boolean;
+  author?: { login?: string; is_bot?: boolean } | null;
 }
 
 interface GhPrViewCommitsEntry {
@@ -85,7 +88,7 @@ interface GhPrViewCommitsEntry {
  */
 export function listOpenPrsBasic(cwd: string = ROOT): StaleRedPrBasicEntry[] | null {
   const res = spawnGhSync(
-    ["pr", "list", "--state", "open", "--json", "number,title,isDraft,mergeable,statusCheckRollup", "--limit", "100"],
+    ["pr", "list", "--state", "open", "--json", "number,title,isDraft,mergeable,statusCheckRollup,isCrossRepository,author", "--limit", "100"],
     cwd,
   );
   if (res.status !== 0) return null;
@@ -93,7 +96,8 @@ export function listOpenPrsBasic(cwd: string = ROOT): StaleRedPrBasicEntry[] | n
     const entries = JSON.parse(res.stdout) as GhPrListEntry[];
     return entries.map((e) => ({
       number: e.number,
-      title: e.title,
+      // #16481: a issue do alarme é pública; título de terceiro não é copiado.
+      title: publicPrTitle(e),
       isDraft: e.isDraft,
       mergeable: e.mergeable ?? null,
       statusCheckRollup: e.statusCheckRollup,

@@ -86,7 +86,7 @@ export function commitAudienceSnapshot(root: string, deps: SnapshotPrDeps, opts:
   let branch: string | undefined;
   try {
     deps.git(["fetch", "origin", "master"], root);
-    const listed = JSON.parse(deps.gh(["pr", "list", "--state", "open", "--json", "number,headRefName,url", "--limit", "200"], root)) as OpenPrRef[];
+    const listed = JSON.parse(deps.gh(["pr", "list", "--state", "open", "--json", "number,headRefName,url,isCrossRepository,author", "--limit", "200"], root)) as OpenPrRef[];
     if (!Array.isArray(listed)) throw new Error("gh pr list não devolveu uma lista");
     const open = pickOpenSnapshotPr(listed);
     branch = open?.headRefName ?? newSnapshotBranchName(deps.now());

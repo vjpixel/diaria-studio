@@ -118,6 +118,7 @@ import { MANUAL_ROUTING_LABELS, parseWaitUntil } from "./issue-exec-track.ts";
 import { parseRouteIssueMarkerAtStart } from "./issue-route.ts";
 import { isTrustedCommentAuthor } from "./trusted-comment-author.ts";
 import { COMMENTS_JQ, parseCommentLines } from "./issue-comments.ts";
+import { isTrustedCliAuthor, isTrustedItemAuthor, itemAuthorFromRest } from "./trusted-item-author.ts";
 
 /** Label que este módulo aplica a toda issue de alarme (#5338: precisa
  * existir no repo — nunca existiu antes desta unidade, então `gh issue
@@ -618,7 +619,7 @@ export function findExistingAlarmIssue(
   const legacyMarkers = [fingerprint, ...legacyFingerprints]
     .map((fp) => `<!-- alarm-finding: ${check}:${fp} -->`)
     .filter((m) => m !== marker);
-  type Listed = { number: number; url: string; body: string; state?: string; labels?: unknown };
+  type Listed = { number: number; url: string; body: string; state?: string; labels?: unknown; author?: unknown };
   // #16399: a busca leva só o `check`, nunca o fingerprint. Consulta com mais
   // de 256 caracteres não é atendida pelo GitHub, e o `gh issue list --search`
   // devolve `[]` com exit 0 (visto com fingerprints de 340 e 681 caracteres):
@@ -634,7 +635,7 @@ export function findExistingAlarmIssue(
       "--state",
       "all",
       "--json",
-      includeLabels ? "number,url,body,state,labels" : "number,url,body,state",
+      includeLabels ? "number,url,body,state,author,labels" : "number,url,body,state,author",
       "--limit",
       String(ALARM_SEARCH_LIMIT),
     ],
@@ -649,7 +650,10 @@ export function findExistingAlarmIssue(
   }
   const matches = issues.filter((i) => [marker, ...legacyMarkers].some((m) => (i.body ?? "").includes(m)));
   // Com mais de uma, a aberta vence: reabrir uma fechada duplicaria o alarme.
-  const match = matches.find((i) => i.state !== "CLOSED") ?? matches[0];
+  // #16481: o marcador é texto que qualquer conta escreve; só adota issue de
+  // autor com vínculo. A conferência segue a ordem e para na primeira aceita.
+  const ordered = [...matches.filter((i) => i.state !== "CLOSED"), ...matches.filter((i) => i.state === "CLOSED")];
+  const match = ordered.find((i) => isTrustedAlarmAuthor(i, cwd, safeRun));
   if (!match) return null;
   // `state` ausente (mock antigo/gh degradado) trata como OPEN — nunca
   // fabrica um "CLOSED" que dispararia reopen sem necessidade.
@@ -663,6 +667,25 @@ export function findExistingAlarmIssue(
     state,
     ...(includeLabels ? { body: match.body ?? "", ...(labels ? { labels } : {}) } : {}),
   };
+}
+
+/**
+ * #16481: dono e bot do Actions saem do próprio `--json author`. Outro login
+ * (colaborador) é conferido pelo REST, que traz `author_association`; falha da
+ * consulta não adota (o pior caso é uma issue de alarme a mais).
+ */
+function isTrustedAlarmAuthor(issue: { number: number; author?: unknown }, cwd: string, run: GhRunFn): boolean {
+  if (isTrustedCliAuthor(issue.author)) return true;
+  const res = run(["api", `repos/{owner}/{repo}/issues/${issue.number}`], cwd);
+  if (res.status === 0) {
+    try {
+      if (isTrustedItemAuthor(itemAuthorFromRest(JSON.parse(res.stdout)))) return true;
+    } catch {
+      // resposta ilegível: cai no aviso abaixo
+    }
+  }
+  console.error(`[alarm-issues] #${issue.number} tem o marcador mas o autor não tem vínculo verificado, ignorada (#16481)`);
+  return false;
 }
 
 /** Nomes de label do JSON do `gh` (`[{name}]`; aceita `string[]`). `null` =

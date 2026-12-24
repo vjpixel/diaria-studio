@@ -259,7 +259,10 @@ function run(): number {
   const deletions = typeof payload.deletions === "number" ? payload.deletions : null;
   const diffLineCount = additions !== null && deletions !== null ? additions + deletions : null;
 
-  const claims = checkContinuoPrSessionClaims(resolveRepoRoot, payload.body);
+  // #16481: o marcador de sessão dona só vale em PR confiável do próprio repo.
+  const claims = checkContinuoPrSessionClaims(
+    resolveRepoRoot, payload.body, undefined, undefined, authorTrusted && isCrossRepository === false,
+  );
   const isDraft = typeof payload.isDraft === "boolean" ? payload.isDraft : null;
   const bloqueioExecucao = Array.isArray(payload.labels) && payload.labels.every(
     (label) => label && typeof label.name === "string",

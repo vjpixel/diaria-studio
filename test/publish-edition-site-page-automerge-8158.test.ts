@@ -19,7 +19,7 @@ import {
  */
 
 function statusCheckRollupPayload(entries: unknown[], mergeable = "MERGEABLE"): string {
-  return JSON.stringify({ statusCheckRollup: entries, mergeable });
+  return JSON.stringify({ isCrossRepository: false, baseRefName: "master", statusCheckRollup: entries, mergeable });
 }
 
 const PASSING_CHECK = { __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" };
@@ -171,7 +171,7 @@ describe("productionDeps.publish — integração fim-a-fim do auto-merge (#8158
     const gh: GhRunner = (args) => {
       ghCalls.push(args);
       if (args[0] === "pr" && args[1] === "list") {
-        return JSON.stringify([{ number: 4321, url: "https://github.com/vjpixel/diaria-studio/pull/4321" }]);
+        return JSON.stringify([{ number: 4321, isCrossRepository: false, baseRefName: "master", headRefOid: "deadbeef", url: "https://github.com/vjpixel/diaria-studio/pull/4321" }]);
       }
       if (args[0] === "pr" && args[1] === "create") {
         throw new Error("gh pr create não deveria ser chamado — já existe PR aberto pra essa branch");

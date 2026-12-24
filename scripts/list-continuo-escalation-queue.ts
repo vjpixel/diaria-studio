@@ -79,6 +79,7 @@ import { isMainModule } from "./lib/cli-args.ts";
 import { extractClosingIssueNumbers } from "./lib/continuo-superseded-check.ts";
 import { checkSessionsScanHealth, isIssueClaimedByOther, resolveRepoRoot } from "./lib/session-registry.ts";
 import { GH_SPAWN_MAX_BUFFER } from "./lib/shared/gh-run.ts";
+import { fetchTrustedOpenPrNumbers } from "./lib/trusted-item-author.ts";
 
 const REPO = "vjpixel/diaria-studio";
 const ESCALATION_LABEL = "continuo-escalado";
@@ -334,6 +335,11 @@ export type ClaimCheck =
 
 export interface QueueDeps {
   listPrs(): OpenEscalatedPr[];
+  /**
+   * #16481: PRs abertas do próprio repo e de autor confiável
+   * (`fetchTrustedOpenPrNumbers`). Lança em falha de leitura.
+   */
+  trustedPrs(): Set<number>;
   events(pr: number): LabelEvent[];
   /**
    * `committedDate` do último commit da PR (`kind: aberta`, #13181); `null` =
@@ -379,6 +385,8 @@ export interface QueueItem {
   claims_check?: "failed";
   /** Motivo da claim ou da falha de leitura (#13181). */
   claim_reason?: string;
+  /** #16481: fork, autor sem vínculo ou não verificado; sempre `briefing`. */
+  untrusted?: true;
 }
 
 /**
@@ -423,6 +431,13 @@ export function runEscalationQueue(deps: QueueDeps, apply: boolean, opts: QueueO
   if (prs.length >= 1000) throw new Error("fila atingiu limite de paginação");
   const now = deps.now();
   const result: QueueResult = { queue: [], applied: [], failures: [], skipped: [] };
+  // #16481: sem a consulta nada vai ao fixer nem é fechado; a fila sai assim mesmo.
+  let trusted = new Set<number>();
+  try {
+    trusted = deps.trustedPrs();
+  } catch (error) {
+    console.error(`[list-continuo-escalation-queue] autoria das PRs não verificada, tudo vai para o briefing: ${error instanceof Error ? error.message : error}`);
+  }
   for (const pr of prs) {
     let step = "events";
     try {
@@ -482,8 +497,9 @@ export function runEscalationQueue(deps: QueueDeps, apply: boolean, opts: QueueO
         if (origin.status === "claimed" || (origin.status === "failed" && claim.status === "free")) claim = origin;
       }
       step = "redundant";
-      const redundant = expired ? deps.redundant(pr.headRefName) : false;
-      const destination = escalationDestination({
+      const untrusted = !trusted.has(pr.number);
+      const redundant = expired && !untrusted ? deps.redundant(pr.headRefName) : false;
+      const destination = untrusted ? "briefing" : escalationDestination({
         ageMs, isDraft: pr.isDraft, labels, mergeStateStatus: pr.mergeStateStatus,
         mergeable: gate.details?.mergeable, checksVerdict: gate.details?.checksVerdict,
         // Sem o campo, trata como retida (fail-closed): nunca fecha por dado ausente.
@@ -505,6 +521,7 @@ export function runEscalationQueue(deps: QueueDeps, apply: boolean, opts: QueueO
         ...(claim.status === "claimed" ? { claimed: true as const } : {}),
         ...(claim.status === "failed" ? { claims_check: "failed" as const } : {}),
         ...(claim.status !== "free" ? { claim_reason: claim.reason } : {}),
+        ...(untrusted ? { untrusted: true as const } : {}),
       });
       if (!apply || !isClosingDestination(destination)) continue;
       // Issue primeiro, PR por último: falha no meio deixa a PR aberta e visível.
@@ -603,6 +620,12 @@ if (isMainModule(import.meta.url)) {
         "pr", "list", "--repo", REPO, "--state", "open", ...(allOpen ? [] : ["--label", ESCALATION_LABEL]), "--limit", "1000",
         "--json", "number,url,title,body,headRefName,isDraft,mergeStateStatus,labels,createdAt,author",
       ]) as OpenEscalatedPr[],
+      trustedPrs: () => {
+        const res = fetchTrustedOpenPrNumbers(REPO, (a) =>
+          spawnSync("gh", a, { encoding: "utf8", timeout: 60_000, maxBuffer: GH_SPAWN_MAX_BUFFER }));
+        if ("error" in res) throw new Error(res.error);
+        return res.trusted;
+      },
       events: (n) => fetchAllPages((page, perPage) =>
         gh(["api", `repos/${REPO}/issues/${n}/events?per_page=${perPage}&page=${page}`]) as LabelEvent[]),
       gate: (n) => {

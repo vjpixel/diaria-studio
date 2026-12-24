@@ -213,10 +213,10 @@ describe("overnight-report-reconcile (#11461)", () => {
   it("prsFromPlan e discoverRoundPrs (plano com pr: null, como na 261028)", () => {
     assert.deepEqual(prsFromPlan({ issues: [{ pr: 5 }, { pr: "#7" }, { pr: null }] }), [5, 7]);
     const list = [
-      { number: 11436, createdAt: "2026-10-28T03:00:00Z", body: "Closes #11433" },
+      { number: 11436, createdAt: "2026-10-28T03:00:00Z", body: "Closes #11433", isCrossRepository: false },
       { number: 11440, createdAt: "2026-10-28T03:10:00Z", body: "closes #11430, closes #11429" },
       { number: 11441, createdAt: "2026-10-28T03:20:00Z", body: "REFS #11431, NÃO CLOSES (parcial)" },
-      { number: 11300, createdAt: "2026-10-27T03:00:00Z", body: "Closes #11433" }, // antes da rodada
+      { number: 11300, createdAt: "2026-10-27T03:00:00Z", body: "Closes #11433", isCrossRepository: false }, // antes da rodada
       { number: 11999, createdAt: "2026-10-28T04:00:00Z", body: "Closes #1" }, // outra issue
     ];
     assert.deepEqual(discoverRoundPrs(list, "2026-10-28T02:00:00Z", new Set([11433, 11429, 11431])), [11436, 11440, 11441]);
@@ -250,8 +250,8 @@ describe("overnight-report-reconcile (#11461)", () => {
       const gh: GhJson = (args) => {
         if (args[0] === "pr" && args[1] === "list") {
           return { ok: true, data: [
-            { number: 11436, createdAt: "2026-10-28T03:00:00Z", body: "Closes #11433" },
-            { number: 11437, createdAt: "2026-10-28T03:05:00Z", body: "Closes #11435" },
+            { number: 11436, createdAt: "2026-10-28T03:00:00Z", body: "Closes #11433", isCrossRepository: false },
+            { number: 11437, createdAt: "2026-10-28T03:05:00Z", body: "Closes #11435", isCrossRepository: false },
           ] };
         }
         const n = Number(args[2]);

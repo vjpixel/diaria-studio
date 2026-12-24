@@ -32,6 +32,7 @@ export interface OpenPrLike {
   number?: number;
   headRefName: string;
   author?: { login?: string; is_bot?: boolean } | null;
+  isCrossRepository?: boolean;
 }
 
 export interface OpenPrSlots {
@@ -47,10 +48,10 @@ export type OpenPrCapResult =
   | (OpenPrSlots & { verified: true; truncated: boolean })
   | { verified: false; open: null; cap: number; slots: number; counted: null; reason: string };
 
-/** Pure: quantas PRs novas ainda cabem. PR de bot (`isBotPr`) não conta. Nunca lança. */
+/** Pure: quantas PRs novas ainda cabem. PR de bot (`isBotPr`) e de fork (#16481) não contam. Nunca lança. */
 export function computeOpenPrSlots(prs: OpenPrLike[], cap: number = OPEN_PR_CAP): OpenPrSlots {
   if (!Number.isInteger(cap) || cap < 0) throw new Error(`teto inválido: ${cap}`);
-  const counted = prs.filter((pr) => !isBotPr(pr));
+  const counted = prs.filter((pr) => !isBotPr(pr) && pr.isCrossRepository !== true);
   return {
     open: counted.length,
     cap,

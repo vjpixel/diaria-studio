@@ -139,7 +139,7 @@ describe("notifyEditor + fingerprint (#7969 — regressão)", () => {
         const body = bodyIdx >= 0 ? args[bodyIdx + 1] : "";
         const number = nextNumber++;
         const url = `https://github.com/vjpixel/diaria-studio/issues/${number}`;
-        issues.push({ number, url, body, state: "OPEN" });
+        issues.push({ number, url, body, state: "OPEN", author: { login: "vjpixel", is_bot: false }, } as never);
         return { status: 0, stdout: `${url}\n`, stderr: "" };
       }
       if (args[0] === "issue" && args[1] === "view") {

@@ -70,13 +70,17 @@ review_pr_discussion() {
   local pr="$1" raw=""
   raw=$(gh api graphql -F owner='{owner}' -F name='{repo}' -F pr="$pr" -f query='
     query($owner:String!,$name:String!,$pr:Int!){ repository(owner:$owner,name:$name){ pullRequest(number:$pr){
-      comments(last:100){ totalCount nodes{ author{login} authorAssociation createdAt body } }
-      reviews(last:50){ totalCount nodes{ author{login} authorAssociation createdAt body state } }
+      comments(last:100){ totalCount nodes{ author{__typename login} authorAssociation createdAt body } }
+      reviews(last:50){ totalCount nodes{ author{__typename login} authorAssociation createdAt body state } }
       reviewThreads(last:100){ totalCount nodes{ isResolved path line
-        comments(first:20){ totalCount nodes{ author{login} authorAssociation createdAt body } } } }
+        comments(first:20){ totalCount nodes{ author{__typename login} authorAssociation createdAt body } } } }
     } } }') || return 1
   printf '%s' "$raw" | jq -er --argjson max "$REVIEW_DISCUSSION_MAX" '
-    def entry($where): {at: .createdAt, text: ("[\(.createdAt)] \(.author.login // "autor removido") (vínculo: \(.authorAssociation)) \($where)\n\(.body[0:4000])\(if (.body | length) > 4000 then " [cortado]" else "" end)")};
+    # #16481: só vínculo com o repo ou o bot do Actions (no GraphQL, `Bot`
+    # `github-actions`, vínculo CONTRIBUTOR) entra, ANTES de ordenar e cortar.
+    def trusted: (.authorAssociation as $a | $a == "OWNER" or $a == "MEMBER" or $a == "COLLABORATOR")
+      or (.author.__typename == "Bot" and .author.login == "github-actions");
+    def entry($where): {ok: trusted, at: .createdAt, text: ("[\(.createdAt)] \(.author.login // "autor removido") (vínculo: \(.authorAssociation)) \($where)\n\(.body[0:4000])\(if (.body | length) > 4000 then " [cortado]" else "" end)")};
     .data.repository.pullRequest
     | select(. != null)
     | ([.comments, .reviews, .reviewThreads] | map(.totalCount - (.nodes | length)) | add) as $unfetched
@@ -85,12 +89,15 @@ review_pr_discussion() {
         (.reviews.nodes[] | select(.body != "") | entry("review \(.state)")),
         (.reviewThreads.nodes[] | . as $t | .comments.nodes[]
           | entry("thread \(if $t.isResolved then "resolvida" else "NÃO resolvida" end) em \($t.path):\($t.line // "?")")) ]
+    | (map(select(.ok | not)) | length) as $untrusted
+    | map(select(.ok))
     | sort_by(.at) | reverse
     | reduce .[] as $e ({used: 0, kept: [], dropped: 0};
         if .used + ($e.text | length) <= $max then .used += ($e.text | length) | .kept += [$e.text]
         else .dropped += 1 | .used = $max end)
     | (.dropped + $unfetched + $unfetched_replies) as $out
-    | ((.kept | reverse) + (if $out > 0 then ["(\($out) itens mais antigos ou excedentes ficaram de fora)"] else [] end))
+    | ((.kept | reverse) + (if $out > 0 then ["(\($out) itens mais antigos ou excedentes ficaram de fora)"] else [] end)
+       + (if $untrusted > 0 then ["(\($untrusted) itens de autor sem vínculo com o repo ficaram de fora)"] else [] end))
     | if length == 0 then "(nenhum comentário)" else join("\n\n") end'
 }
 
