@@ -83,6 +83,9 @@ const SONNET_MEDIUM_DECIDED = new Set([
   // editor em 22/12/2026 (#15663). Critério de reversão no corpo de cada agent.
   ".claude/agents/dev-implementador.md",
   ".claude/agents/dev-revisor.md",
+  // #16650 (decisão do editor, 23/12/2026): coordenador do contínuo, mesmo par
+  // de overnight e develop.
+  ".claude/skills/diaria-continuo/SKILL.md",
 ]);
 
 describe("#9530/#9081 — par do overnight e agents dedicados de dev", () => {
@@ -246,14 +249,15 @@ describe("#8941 — nenhum pin de Sonnet 5 com effort medium ou sem effort expl�
  * #9003 item 7 — pins explícitos de versão (sem alias) e effort sempre explícito.
  * Alias (`sonnet`/`opus`/`haiku`) e pins antigos (`claude-sonnet-5`, `claude-opus-5`)
  * seguem "latest" ou ficam defasados sem ninguém decidir; todo `model:` deve ser um
- * dos IDs do mix aprovado. Haiku 4.5 não aceita `effort`, então é isento da exigência.
+ * dos IDs do mix aprovado. O Haiku 5.5 aceita `effort` (#16650), então a exigência
+ * vale pra ele também.
  */
 // #16181 (22/12/2026): o par vigente é 5.6; os IDs 5.5 saíram do mix aprovado
 // (um `model:` esquecido em 5.5 reprova aqui). Agent que piorar no eval e ficar
 // na 5.5 volta para esta lista com o motivo registrado na issue.
-const APPROVED_MODELS = new Set(["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-4-5-20251001"]);
+const APPROVED_MODELS = new Set(["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"]);
 
-describe("#9003 — model: pinado por ID aprovado e effort explícito (Haiku isento)", () => {
+describe("#9003 — model: pinado por ID aprovado e effort explícito", () => {
   for (const file of collectFrontmatterFiles()) {
     const rel = toRel(file);
     it(`${rel}: model aprovado + effort`, () => {
@@ -263,10 +267,6 @@ describe("#9003 — model: pinado por ID aprovado e effort explícito (Haiku ise
       if (!modelMatch) return;
       const model = modelMatch[1].trim().replace(/^["']|["']$/g, "");
       assert.ok(APPROVED_MODELS.has(model), `${rel}: model "${model}" fora do mix aprovado`);
-      if (model.startsWith("claude-haiku")) {
-        assert.ok(!/^effort:/m.test(fm), `${rel}: Haiku 4.5 não aceita effort`);
-        return;
-      }
       assert.ok(/^effort:/m.test(fm), `${rel}: ${model} sem effort: explícito`);
     });
   }
@@ -291,6 +291,37 @@ describe("#9003 item 5 — skills de edição com model/effort de sessão", () =
       assert.match(fm!, /^effort:\s*low\s*$/m);
     });
   }
+});
+
+/** #16650 (decisão do editor, 23/12/2026) — pares de modelo/effort por ponto de uso. */
+describe("#16650 — pares decididos", () => {
+  const agent = (n: string) => join(AGENTS_DIR, `${n}.md`);
+  const skill = (n: string) => join(SKILLS_DIR, n, "SKILL.md");
+  const PAIRS: Array<[string, string, string]> = [
+    ...["source-researcher", "discovery-searcher", "research-reviewer", "review-test-email", "auto-reporter"].map(
+      (n): [string, string, string] => [agent(n), "claude-haiku-5-5", "medium"],
+    ),
+    [agent("carrossel-roteirista"), "claude-opus-5-6", "low"],
+    // Ficam em `medium` até a comparação low x medium numa edição passada.
+    [agent("writer-monthly"), "claude-opus-5-6", "medium"],
+    [agent("writer-anual"), "claude-opus-5-6", "medium"],
+    [skill("diaria-continuo"), "claude-sonnet-5-6", "medium"],
+    [skill("diaria-video-roteiro"), "claude-opus-5-6", "low"],
+    [skill("diaria-desbloqueia"), "claude-opus-5-6", "low"],
+    [skill("diaria-publica"), "claude-opus-5-6", "low"],
+  ];
+  for (const [file, model, effort] of PAIRS) {
+    it(`${toRel(file)}: ${model} + ${effort}`, () => {
+      const fm = frontmatter(readFileSync(file, "utf8"));
+      assert.match(fm!, new RegExp(`^model:\\s*${model}\\s*$`, "m"));
+      assert.match(fm!, new RegExp(`^effort:\\s*${effort}\\s*$`, "m"));
+    });
+  }
+  it("review diário do 300: claude-opus-5-6 com --effort medium", () => {
+    const sh = readFileSync(resolve(ROOT, "hermes/scripts/opus-daily-diff-review.sh"), "utf8");
+    assert.match(sh, /--model claude-opus-5-6 --effort medium /);
+    assert.doesNotMatch(sh, /--effort high/);
+  });
 });
 
 /** #9003 item 3 (resíduo #9082 item a) — /diaria-zerar-fila em Opus (5.6 desde #16181) `medium`, não `high`. */

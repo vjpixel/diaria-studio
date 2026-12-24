@@ -2,7 +2,7 @@
 name: diaria-desbloqueia
 description: Sessão SÓ DE DESBLOQUEIO — lê a issue inteira, com TODOS os comentários, antes de perguntar, roda os comandos que destravam e pergunta ao editor só o que depende dele (bloqueada, fora-de-rodada, sem sinal), grava a resposta como comentário e re-rotea. Não implementa nem abre PR. Uso — `/diaria-desbloqueia [--issues N,M] [--track bloqueada|develop|sem-sinal|fora-de-rodada] [--skip-sem-sinal] [--incluir-engavetadas]`.
 model: claude-opus-5-6
-effort: medium
+effort: low
 ---
 
 # /diaria-desbloqueia
@@ -27,15 +27,15 @@ Produto desta skill: a fila fica mais gorda pro `300` (#5751) e o editor
 gasta minutos, não uma sessão inteira, destravando o backlog.
 
 **Modelo/effort (#9526).** O frontmatter fixa `model: claude-opus-5-6` +
-`effort: medium` — o perfil que o coordenador do `/diaria-develop` teve de #8941 a #14963 (lá virou Sonnet; aqui segue Opus),
-pelos mesmos motivos: os scripts (`desbloqueia-scan.ts`, `route-issue.ts`)
+`effort: low` (#16650, decisão do editor de 23/12/2026; antes `medium`). Segue em Opus
+porque os scripts (`desbloqueia-scan.ts`, `route-issue.ts`)
 já fazem a parte mecânica, e o que sobra pro modelo é julgar texto (triar
 as `·sem sinal` no Passo 2b, separar "ação que o editor faz agora" de
 "espera com data" no Passo 3b, resumir cada thread com recomendação
 justificada, #8909); o editor está presente, então pergunta mal resumida ou
 issue mal triada sai caro; e quase todo o consumo é entrada (ler corpo e
-comentários das issues), não raciocínio, então `medium` custa pouco a mais
-que `low`. ID pinado, nunca alias (#9003). Antes do #9526 a skill herdava o
+comentários das issues), não raciocínio. `low` é aposta a conferir no uso:
+se as recomendações piorarem, volta a `medium`. ID pinado, nunca alias (#9003). Antes do #9526 a skill herdava o
 modelo/effort da sessão do editor no momento da invocação.
 
 **Limitação conhecida (escopo de turno, #9124):** o `model:` de frontmatter
@@ -720,7 +720,7 @@ aceitável: o relatório só pode nomear `300`/overnight para uma issue
 cujo `track` mecânico, checado nesta mesma rodada, é `overnight`.
 
 **Sonda do par efetivo (#9526), antes do resumo:** rodar
-`npx tsx scripts/lib/effective-model-probe.ts --expect-model claude-opus-5-6 --expect-effort medium --allow-invocation-turn`
+`npx tsx scripts/lib/effective-model-probe.ts --expect-model claude-opus-5-6 --expect-effort low --allow-invocation-turn`
 (#16177: sem a última flag a sonda recusa com `exit 3` quando só há o turno da
 invocação, que é o caso normal aqui) **standalone**, em foreground — sem `&&`/pipe/quebra de linha, porque
 `.claude/hooks/inject-session-id.mjs` só injeta o `--session-id` desta
@@ -734,10 +734,10 @@ só pelo exit code:
 - `ok:true` (exit 0) — a ÚLTIMA entrada `assistant` do transcript (o turno
   atual) está no par pinado. Só prova que o pin pegou quando a sessão estava
   em OUTRO par antes da invocação: o `tally` mostra as respostas de antes
-  (no par da sessão por definição) — sessão já em `claude-opus-5-6/medium`
+  (no par da sessão por definição) — sessão já em `claude-opus-5-6/low`
   não discrimina nada.
 - `ok:false` (exit 2) — divergiu: o pin caiu em algum ponto. Citar o `tally`
-  (ex.: `{claude-sonnet-5-6/medium: 10, claude-opus-5-6/medium: 4}`),
+  (ex.: `{claude-sonnet-5-6/medium: 10, claude-opus-5-6/low: 4}`),
   lembrando que ele conta o transcript inteiro, inclusive as respostas de
   ANTES da invocação — não confundir essas com queda do pin.
 - `effective.effort: "unknown"` — o transcript não gravou o effort:

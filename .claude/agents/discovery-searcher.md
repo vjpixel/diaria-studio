@@ -1,7 +1,8 @@
 ---
 name: discovery-searcher
 description: Executa uma query temática aberta (sem `site:`) para descobrir conteúdo em veículos fora da lista cadastrada. Invocado em paralelo por tema.
-model: claude-haiku-4-5-20251001
+model: claude-haiku-5-5
+effort: medium
 tools: WebSearch, WebFetch
 ---
 
