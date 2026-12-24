@@ -47,6 +47,7 @@ import {
   type TrainRunner,
   type ExecResult,
 } from "../scripts/lib/merge-train-live.ts";
+import { gitEnv } from "../scripts/lib/git-env.ts";
 import { summarizeTrainCiRuns, type TrainBatch, type TrainPrInfo } from "../scripts/lib/merge-train.ts";
 import { extractRevertedSha } from "../scripts/track-quality-report.ts";
 
@@ -1748,7 +1749,7 @@ describe("runner real — regressão #10849", () => {
       assert.deepEqual(calls[0][1], platform === "win32" ? ["--import", "tsx", ...args.slice(1)] : args);
       const { env, ...options } = calls[0][2] as { env: NodeJS.ProcessEnv };
       assert.deepEqual(options, { cwd: "/repo com espaço", encoding: "utf8", timeout: 60_000, maxBuffer: 20 * 1024 * 1024 });
-      assert.equal(env.GIT_REDIRECT_STDERR, undefined);
+      assert.deepEqual(env, gitEnv());
       runner.exec("gh", ["--version"], "/outro");
       assert.equal(calls[1][0], "gh");
       assert.equal((calls[1][2] as { cwd: string }).cwd, "/outro");

@@ -7,12 +7,13 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { gitEnv } from "../scripts/lib/git-env.ts";
 import { git as preflightGit, runPreflight } from "../scripts/check-pr-create-preflight.ts";
+import { getDiffLineStats } from "../scripts/lib/diff-line-stats.ts";
 import { defaultSpawn } from "../scripts/lib/git-sync.ts";
 import { createRealTrainRunner } from "../scripts/lib/merge-train-live.ts";
 
@@ -57,6 +58,27 @@ describe("ambiente dos processos git (#16748)", () => {
     assert.equal(alias.stdout.trim(), "xx", alias.stderr);
     assert.equal(defaultSpawn(process.execPath, PROBE).stdout, "undefined");
     assert.equal(createRealTrainRunner(root).exec(process.execPath, PROBE).stdout, "undefined");
+  });
+
+  it("getDiffLineStats não repassa a variável ao git", () => {
+    let env: NodeJS.ProcessEnv | undefined;
+    const spawnFn = ((_cmd: string, _args: string[], options: { env?: NodeJS.ProcessEnv }) => {
+      env = options.env;
+      return { status: 0, stdout: "", stderr: "" };
+    }) as unknown as typeof spawnSync;
+    getDiffLineStats("base", "HEAD", { spawnFn });
+    assert.ok(env, "sem env o filho herda o ambiente inteiro");
+    assert.equal(env.GIT_REDIRECT_STDERR, undefined);
+  });
+
+  // As chamadas destes dois não passam por ponto injetável: confere o texto.
+  it("todo spawn de git da limpeza e da triagem de worktrees passa env: gitEnv()", () => {
+    for (const file of ["cleanup-merged-worktrees.ts", "triage-preserved-worktrees.ts"]) {
+      const source = readFileSync(join(import.meta.dirname, "..", "scripts", file), "utf8");
+      const calls = [...source.matchAll(/spawnSync\((?:"git"|cmd), [\s\S]*?\);/g)].map((m) => m[0]);
+      assert.ok(calls.length > 0, file);
+      for (const call of calls) assert.match(call, /env: gitEnv\(\)/, `${file}: ${call}`);
+    }
   });
 
   it("preflight com a variável ligada ainda nega o documento fora do commit", async () => {
