@@ -2403,7 +2403,25 @@ export const INTERPRETER_TEXT_WORKAROUND =
   "fora do projeto, então o caminho não pode estar no código do script. Para um JSON pequeno, o próprio " +
   "Write/Edit no arquivo-alvo dispensa o script.";
 
+/**
+ * #16799: achados de exclusão, em que o Edit/Write não serve (nenhum dos dois
+ * apaga). A mensagem não monta comando: o alvo que o detector lê pode vir
+ * cortado por substituição de comando ou ser relativo, e apagaria outra coisa.
+ */
+const DELETE_KINDS = new Set(["rm", "unlink", "rmdir", "git rm"]);
+
+function protectedPathDeleteReason(finding) {
+  return (
+    `Exclusão via Bash em caminho protegido bloqueada (#12009): \`${finding.path}\` como alvo de ${finding.kind}. ` +
+    "A exclusão é do editor: o Edit/Write não apaga, e a liberação no chat não muda este bloqueio. " +
+    "Peça a ele informando o alvo completo, conferido por você (o trecho acima pode estar cortado ou ser " +
+    "relativo), e nunca apague por outro caminho: o subagente entrega o resto com `REFS #N, NÃO CLOSES` e " +
+    "reporta o pedido ao coordenador (item 34 de context/overnight-dispatch-rules.md)."
+  );
+}
+
 export function protectedPathWriteReason(finding) {
+  if (DELETE_KINDS.has(finding.kind)) return protectedPathDeleteReason(finding);
   return (
     `Escrita via Bash em caminho protegido bloqueada (#12009): \`${finding.path}\` como alvo de ${finding.kind}. ` +
     "`.claude/{skills,agents,hooks,commands,rules,output-styles}`, `.claude/settings*.json`, `.mcp.json`, `.git/hooks` e `.git/config` " +
