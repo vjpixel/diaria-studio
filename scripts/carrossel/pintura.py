@@ -2,7 +2,7 @@
 
 Chamado por `scripts/carrossel-narrativo.ts`. Cada cena tem 16 pinturas a óleo
 que só avançam, sem quadro interpolado: 2 s de ação e 2,5 s de final, em que as
-três últimas pinturas se alternam para a tinta continuar viva.
+quatro últimas pinturas, da mesma pose, se alternam para a tinta continuar viva.
 
 Uso:
     python -P scripts/carrossel/pintura.py guias ROTEIRO.jpg PREFIXO
@@ -17,12 +17,12 @@ import sys
 import cv2
 import numpy as np
 
-W, H, TOPO, FPS = 1080, 1350, 550, 24
-ARTE = (W, H - TOPO)
-AW, AH = 810, 600  # tamanho em que as pinturas são alinhadas
-JX, JY, JW, JH = 6.75, 5.0, 796.5, 590.0  # janela de 1,35 dentro do alinhamento
+W, H, FPS = 1080, 1350, 24
+ARTE = (W, H)
+AW, AH = 648, 810  # tamanho em que as pinturas são alinhadas
+JX, JY, JW, JH = 5.4, 6.75, 637.2, 796.5  # janela de 1,35 dentro do alinhamento
 ACAO = [(i, 3) for i in range(16)]  # 8 pinturas por segundo
-FINAL = [(i, 6) for i in (14, 13, 15, 14, 13, 15, 14, 13, 15, 14)]  # 4 por segundo
+FINAL = [(i, 6) for i in (14, 13, 15, 12, 14, 13, 15, 12, 14, 15)]  # 4 por segundo
 
 
 def ler(f):
@@ -30,6 +30,25 @@ def ler(f):
     if im is None:
         raise SystemExit(f"imagem ilegível: {f}")
     return im
+
+
+def ler_texto(f):
+    """Camada de texto (RGBA) do slide."""
+    im = cv2.imdecode(np.fromfile(f, np.uint8), cv2.IMREAD_UNCHANGED)
+    if im is None or im.shape != (H, W, 4):
+        raise SystemExit(f"base ilegível ou fora de {W}x{H} com transparência: {f}")
+    return im
+
+
+def sobrepor(im, texto):
+    a = texto[..., 3:].astype(np.float32) / 255
+    return np.clip(im * (1 - a) + texto[..., :3] * a, 0, 255).astype(np.uint8)
+
+
+def sombra(im):
+    """Escurecimento suave atrás do texto: 0,62 até 330 px, some em 700 (igual a SOMBRA em carrossel-narrativo.ts)."""
+    a = 0.62 * np.clip((700 - np.arange(H, dtype=np.float32)) / 370, 0, 1)[:, None, None]
+    return np.clip(im * (1 - a) + np.float32([36, 12, 8]) * a, 0, 255).astype(np.uint8)
 
 
 def gravar(f, im, q=95):
@@ -48,7 +67,9 @@ def paineis(im, n, m):
         cortes = [0]
         for k in range(1, n):
             a, b = int(tam * k / n - tam * 0.022), int(tam * k / n + tam * 0.022)
-            cortes.append(a + int(np.argmax(d[a:b])) + 1)
+            # Mais peso perto da divisa exata: a borda de uma mesa no pé do quadro já passou por emenda e cortou 10% da cena.
+            peso = np.exp(-(((np.arange(a, b) - tam * k / n) / (tam * 0.006)) ** 2) / 2)
+            cortes.append(a + int(np.argmax(d[a:b] * peso)) + 1)
         return cortes + [tam]
 
     y, x = emendas(h, 0), emendas(w, 1)
@@ -65,7 +86,8 @@ def filetes(p):
     def lado(perfil):
         borda, vizinho = perfil[: len(perfil) // 25], np.median(perfil[len(perfil) // 25 : len(perfil) // 8])
         escuras = np.flatnonzero(borda < vizinho * 0.45)
-        return int(escuras[-1]) + 5 if len(escuras) else 0
+        # Filete é fino; faixa escura mais larga é a própria cena (o tampo da mesa abaixo de um papel claro).
+        return int(escuras[-1]) + 5 if len(escuras) and escuras[-1] < 10 else 0
 
     h, v = cz.mean(1), cz.mean(0)
     return lado(h), lado(h[::-1]), lado(v), lado(v[::-1])
@@ -199,10 +221,75 @@ def igualar_cor(pinturas, refs):
     return out
 
 
+def movimento(ref):
+    """Máscara (0 a 1) do que está em outro lugar em relação à última pose."""
+    cz = [cv2.GaussianBlur(cv2.cvtColor(x, cv2.COLOR_BGR2GRAY), (0, 0), 4).astype(np.float32) for x in ref]
+    k = lambda n: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (n, n))
+    out = []
+    for c in cz:
+        m = (np.abs(c - cz[15]) > 9).astype(np.uint8)
+        m = cv2.dilate(cv2.morphologyEx(m, cv2.MORPH_OPEN, k(15)), k(61)).astype(np.float32)
+        out.append(cv2.GaussianBlur(m, (0, 0), 12)[..., None])
+    return out
+
+
+def passo(r, fim):
+    """Quanto o quadro `r` do roteiro está deslocado em relação ao último: o que não se move dá a maioria dos votos."""
+    _, d = casar(pontos(fim), pontos(r))
+    d = d[np.abs(d).max(axis=1) <= 45]
+    if len(d) < 12:
+        return np.zeros(2)
+    perto = np.abs(d[:, None] - d[None]).max(axis=2) <= 3
+    votos = perto.sum(axis=1)
+    k = int(np.argmax(votos))
+    return np.median(d[perto[k]], axis=0) if votos[k] >= 12 else np.zeros(2)
+
+
+def fluxo(alvo, x):
+    """Deslocamento suave que leva os contornos de `x` para os de `alvo`; a pincelada não entra na conta."""
+    g = lambda z: cv2.GaussianBlur(cv2.cvtColor(z, cv2.COLOR_BGR2GRAY), (0, 0), 5)
+    a, b = g(alvo), g(x)
+    f = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM).calc(a, b, None)
+    peso = np.hypot(cv2.Sobel(a, cv2.CV_32F, 1, 0), cv2.Sobel(a, cv2.CV_32F, 0, 1))
+    peso = np.where(np.abs(f).max(2) > 16, 0, peso) ** 2 + 1e-3
+    bl = lambda z: cv2.GaussianBlur(z, (0, 0), 18)
+    return np.dstack([bl(f[..., c] * peso) / (bl(peso) + 0.5) for c in (0, 1)])
+
+
+def firmar(out, ref):
+    """A pincelada muda na tela toda; contorno e tom, não. Os dois mudando de lugar a cada pintura faziam a tela tremer."""
+    des = [passo(r, ref[15]) for r in ref]
+    ref, out = ([cv2.warpAffine(x, np.float32([[1, 0, -d[0]], [0, 1, -d[1]]]), (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT) for x, d in zip(xs, des)] for xs in (ref, out))
+    ms = movimento(ref)
+    gx, gy = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
+
+    def leva(x, alvo):
+        for _ in range(2):
+            f = fluxo(alvo, x)
+            x = cv2.remap(x, gx + f[..., 0], gy + f[..., 1], cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT)
+        return x
+
+    base = leva(out[15], ref[15])
+    baixa = lambda z: cv2.GaussianBlur(z.astype(np.float32), (0, 0), 22)
+    tom, res = baixa(base), []
+    # Silhueta (contorno forte depois de apagar a pincelada): ali a pintura parada pesa mais.
+    c = cv2.GaussianBlur(cv2.cvtColor(base, cv2.COLOR_BGR2GRAY).astype(np.float32), (0, 0), 7)
+    c = np.hypot(cv2.Sobel(c, 5, 1, 0), cv2.Sobel(c, 5, 0, 1))
+    c = 0.65 * np.clip(cv2.GaussianBlur(np.clip(c / np.quantile(c, 0.97), 0, 1), (0, 0), 5) * 1.6, 0, 1)[..., None]
+    for x, r, m in zip(out, ref, ms):
+        # Onde nada se move, o alvo é a própria última pintura; no resto, a pose do roteiro.
+        alvo = np.clip(base * (1 - m) + r * m, 0, 255).astype(np.uint8)
+        x = leva(x, alvo).astype(np.float32)
+        x += (tom - baixa(x)) * (1 - m)
+        a = c * (1 - m)
+        res.append(np.clip(x * (1 - a) + base * a, 0, 255).astype(np.uint8))
+    return res
+
+
 def guias(roteiro, prefixo):
     r = poses(roteiro)
     for k in range(4):
-        gravar(f"{prefixo}-{k}.jpg", grade(r[4 * k : 4 * k + 4], 2, (724, 536)))
+        gravar(f"{prefixo}-{k}.jpg", grade(r[4 * k : 4 * k + 4], 2, (640, 800)))
 
 
 def montar(roteiro, prefixo, base, saida, final, prova):
@@ -214,16 +301,18 @@ def montar(roteiro, prefixo, base, saida, final, prova):
         if not ok:
             print(f"[aviso] pintura {i + 1} não bate com a pose do roteiro: conferir a prova")
         out.append(encaixar(p, m, r))
-    out = igualar_cor(out, ref)
-    fundo = ler(base)
-    if fundo.shape[:2] != (H, W):
-        raise SystemExit(f"base com {fundo.shape[1]}x{fundo.shape[0]}, esperado {W}x{H}")
+    out = firmar(igualar_cor(out, ref), ref)
+    # Tira a faixa lisa das laterais, onde a pintura não cobre a pose; o pé do quadro fica no lugar.
+    zoom = np.float32([[1.07, 0, -0.035 * W], [0, 1.07, -0.07 * H]])
+    out = [cv2.warpAffine(x, zoom, (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT) for x in out]
+    texto = ler_texto(base)
+    out = [sombra(x) for x in out]
 
     def quadro(i):
-        f = fundo.copy()
-        f[TOPO:] = out[i]
-        return f
+        return sobrepor(out[i], texto)
 
+    # As pinturas sem texto, para o vídeo único bater o texto por cima.
+    np.save(base.replace("base-", "limpa-").replace(".png", ".npy"), np.stack(out))
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
     cmd += ["-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", saida]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
@@ -235,7 +324,7 @@ def montar(roteiro, prefixo, base, saida, final, prova):
     if p.wait():
         raise SystemExit(f"ffmpeg falhou ({p.returncode})")
     gravar(final, quadro(15), 92)
-    gravar(prova, grade(out, 4, (480, 356)), 90)
+    gravar(prova, grade(out, 4, (320, 400)), 90)
 
 
 if __name__ == "__main__":

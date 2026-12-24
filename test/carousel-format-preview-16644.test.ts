@@ -49,7 +49,7 @@ describe("teste de formatos do Instagram na prévia e no gate (#16644)", () => {
   it("261224: D1 e D2 rotulam o formato novo, D3 não", () => {
     withEdition("261224", (dir) => {
       const [d1, d2, d3] = preview(dir);
-      assert.match(d1, /carrossel de vídeos\. Será produzido depois da aprovação/);
+      assert.match(d1, /carrossel ilustrado\. Será produzido depois da aprovação/);
       assert.match(d2, /vídeo único\. Será produzido depois da aprovação/);
       assert.match(d3, /carrossel de imagens\./);
       assert.doesNotMatch(d3, /Será produzido/);
@@ -113,13 +113,13 @@ describe("teste de formatos do Instagram na prévia e no gate (#16644)", () => {
     withEdition("261224", (dir) => {
       assert.equal(
         rotationGateLine(editionRotationPlan(dir, ON)),
-        "Teste do Instagram: D1 carrossel de vídeos, D2 vídeo único, D3 carrossel de imagens. A produção começa no `sim`; aprovação no `/diaria-carrossel`.",
+        "Teste do Instagram: D1 carrossel ilustrado, D2 vídeo único, D3 carrossel de imagens. A produção começa no `sim`; aprovação no `/diaria-carrossel`.",
       );
       // Com o plano já gravado, a notícia leva o formato dela para a nova posição.
       mkdirSync(join(dir, "_internal/carrossel"), { recursive: true });
       writeFileSync(join(dir, "_internal/carrossel/plano.json"), JSON.stringify(editionRotationPlan(dir, ON)));
       approve(dir, [URLS[1], URLS[0], URLS[2]]);
-      assert.match(rotationGateLine(editionRotationPlan(dir, ON)), /D1 vídeo único, D2 carrossel de vídeos, D3 carrossel de imagens/);
+      assert.match(rotationGateLine(editionRotationPlan(dir, ON)), /D1 vídeo único, D2 carrossel ilustrado, D3 carrossel de imagens/);
     });
   });
 

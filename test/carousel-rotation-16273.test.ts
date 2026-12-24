@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import sharp from "sharp";
-import { buildPlan, effectiveState, parseReview, sourceText, textProblems, toMeasurement, type ItemState } from "../scripts/carrossel-rodizio.ts";
+import { approvedCoverTitle, buildPlan, effectiveState, parseReview, sourceText, textProblems, textZonePct, toMeasurement, type ItemState } from "../scripts/carrossel-rodizio.ts";
 import { composeStill } from "../scripts/carrossel-narrativo.ts";
 import { AgentCallError, askProjectAgent, parseJsonReply } from "../scripts/lib/claude-agent-call.ts";
 import { ClaudeCliError } from "../scripts/lib/claude-cli-subprocess.ts";
-import { FULL_ROTATION_EDITIONS, readRotationConfig, rotationFor, summarizeRotation, type RotationMeasurement } from "../scripts/lib/carousel-rotation.ts";
+import { formatRotationReport, FULL_ROTATION_EDITIONS, readRotationConfig, rotationFor, summarizeRotation, type RotationMeasurement } from "../scripts/lib/carousel-rotation.ts";
 import { buildStillPrompt, parseNarrativeSpec, type NarrativeSpec } from "../scripts/lib/narrative-carousel.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -18,9 +18,9 @@ const spec: NarrativeSpec = { source_url: "https://ex.com/a", personagens: "WOMA
 
 describe("#16273 rodízio", () => {
   it("anda uma casa por dia útil e pula o fim de semana", () => {
-    assert.deepEqual(rotationFor(cfg, "261224", 3), ["animado", "video", "atual"]); // quinta
-    assert.deepEqual(rotationFor(cfg, "261225", 3), ["video", "atual", "animado"]);
-    assert.deepEqual(rotationFor(cfg, "261228", 3), ["atual", "animado", "video"]); // segunda
+    assert.deepEqual(rotationFor(cfg, "261224", 3), ["desenho", "video", "atual"]); // quinta
+    assert.deepEqual(rotationFor(cfg, "261225", 3), ["video", "atual", "desenho"]);
+    assert.deepEqual(rotationFor(cfg, "261228", 3), ["atual", "desenho", "video"]); // segunda
   });
   it("em 15 edições cada formato passa 1 vez por destaque e dia da semana", () => {
     const seen = new Set<string>();
@@ -39,13 +39,21 @@ describe("#16273 rodízio", () => {
     assert.equal(readRotationConfig({}).enabled, false);
     assert.equal(readRotationConfig(JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8"))).inicio, "261224");
   });
+  it("#16669: três formatos por edição, nunca o carrossel de vídeos", () => {
+    for (let d = 24; d <= 31; d++) assert.deepEqual([...rotationFor(cfg, `2612${d}`, 3)!].sort(), ["atual", "desenho", "video"]);
+  });
+  it("#16669: plano gravado com animado continua valendo para a mesma notícia", () => {
+    const antigo = buildPlan("261224", ["a", "b", "c"], ["animado", "video", "atual"], null);
+    const p = buildPlan("261224", ["b", "a", "c"], ["desenho", "video", "atual"], antigo);
+    assert.deepEqual(p.itens.map((i) => i.formato), ["video", "animado", "atual"]);
+    // Notícia nova no lugar da que tinha animado não herda o formato aposentado.
+    assert.equal(buildPlan("261224", ["x", "b", "c"], ["desenho", "video", "atual"], antigo).itens[0].formato, "desenho");
+  });
   it("o formato acompanha a notícia quando a ordem ou o destaque muda", () => {
-    const formats = ["animado", "video", "atual"] as const;
+    const formats = ["desenho", "video", "atual"] as const;
     const p = buildPlan("261224", ["a", "b", "c"], formats, null);
     assert.deepEqual(p.itens.map((i) => i.formato), [...formats]);
-    assert.deepEqual(buildPlan("261224", ["c", "b", "a"], formats, p).itens.map((i) => i.formato), ["atual", "video", "animado"]);
-    const antigo = { ...p, itens: p.itens.map((i) => (i.source_url === "b" ? { ...i, formato: "desenho" as const } : i)) };
-    assert.equal(buildPlan("261224", ["a", "b", "c"], formats, antigo).itens[1].formato, "video"); // formato que saiu do teste
+    assert.deepEqual(buildPlan("261224", ["c", "b", "a"], formats, p).itens.map((i) => i.formato), ["atual", "video", "desenho"]);
     const swapped = buildPlan("261224", ["c", "x", "a"], formats, p);
     assert.equal(swapped.itens[1].formato, "video");
     assert.notEqual(swapped.itens[1].id, p.itens[1].id);
@@ -84,9 +92,23 @@ describe("#16273 produção automática", () => {
   });
   it("recusa texto com travessão, seta, link ou que não cabe", async () => {
     assert.deepEqual(await textProblems(spec), []);
-    const bad = { ...spec, cenas: [{ ...scene, texto: "Um — dois" }, { ...scene, texto: "Veja https://x.com" }, { ...scene, texto: "palavra ".repeat(80) }] };
+    const bad = { ...spec, cenas: [scene, { ...scene, texto: "Um — dois" }, { ...scene, texto: "Veja https://x.com" }, { ...scene, texto: "palavra ".repeat(80) }] };
     const p = await textProblems(bad);
-    for (const n of [1, 2, 3]) assert.ok(p.some((x) => x.startsWith(`cena ${n}:`)), `cena ${n}`);
+    for (const n of [2, 3, 4]) assert.ok(p.some((x) => x.startsWith(`cena ${n}:`)), `cena ${n}`);
+  });
+  it("#16669: o título da capa é o aprovado do destaque, achado pela notícia e não pela posição", () => {
+    const ed = mkdtempSync(join(tmpdir(), "capa-"));
+    const bloco = (n: number, t: string, url: string) => `**DESTAQUE ${n} | IA**\n\n**[${t}](${url})**  \n\nCorpo.\n\nPor que isso importa:\n\nMotivo.`;
+    writeFileSync(join(ed, "02-reviewed.md"), [bloco(1, "Título do primeiro", "https://ex.com/a"), bloco(2, "Título do segundo", "https://ex.com/b?utm_source=x")].join("\r\n\r\n---\r\n\r\n"));
+    assert.equal(approvedCoverTitle(ed, "https://ex.com/b"), "Título do segundo");
+    assert.equal(approvedCoverTitle(ed, "https://ex.com/a"), "Título do primeiro");
+    assert.throws(() => approvedCoverTitle(ed, "https://ex.com/c"), /sem o título/);
+  });
+  it("#16669: o espaço livre do revisor acompanha o texto real do slide", async () => {
+    const curto = await textZonePct({ titulo: "Curto", texto: "Uma frase." }, 2, "desenho");
+    const longo = await textZonePct({ titulo: "Um título que ocupa duas linhas do slide", texto: "palavra ".repeat(10) }, 2, "desenho");
+    assert.ok(curto < longo, `${curto} < ${longo}`);
+    assert.ok(curto > 10 && longo < 50, `${curto} ${longo}`);
   });
   it("veredito do revisor: cena sem resposta ou reprovada sem conserto é erro, nunca aprovação", () => {
     assert.deepEqual(parseReview({ cenas: [{ n: 2, ok: true }] }, [2]).map((c) => c.ok), [true]);
@@ -142,17 +164,25 @@ describe("#16273 medição", () => {
     assert.throws(() => toMeasurement(video, {}, insights), /sem o tipo/);
   });
   const rows = (n: number, rate: Record<string, number>, reach: number) =>
-    Array.from({ length: n }, (_, e) => ["animado", "video", "atual"].map((formato) => ({ edicao: String(e), destaque: "d1", formato, reach, total_interactions: Math.round(reach * rate[formato]) }) as unknown as RotationMeasurement)).flat();
+    Array.from({ length: n }, (_, e) => ["desenho", "video", "atual"].map((formato) => ({ edicao: String(e), destaque: "d1", formato, reach, total_interactions: Math.round(reach * rate[formato]) }) as unknown as RotationMeasurement)).flat();
   it("só conclui com a volta completa e faixas separadas", () => {
     assert.match(summarizeRotation([]).conclusao, /cedo/);
-    assert.match(summarizeRotation(rows(5, { animado: 0.3, video: 0.1, atual: 0.1 }, 1000)).conclusao, /cedo/);
-    assert.match(summarizeRotation(rows(15, { animado: 0.15, video: 0.1, atual: 0.1 }, 14)).conclusao, /sem diferença clara/);
-    assert.match(summarizeRotation(rows(15, { animado: 0.3, video: 0.1, atual: 0.1 }, 1000)).conclusao, /^animado/);
+    assert.match(summarizeRotation(rows(5, { desenho: 0.3, video: 0.1, atual: 0.1 }, 1000)).conclusao, /cedo/);
+    assert.match(summarizeRotation(rows(15, { desenho: 0.15, video: 0.1, atual: 0.1 }, 14)).conclusao, /sem diferença clara/);
+    assert.match(summarizeRotation(rows(15, { desenho: 0.3, video: 0.1, atual: 0.1 }, 1000)).conclusao, /^desenho/);
     // Uma notícia que explode não elege o formato: a variação entre posts alarga a faixa.
-    const viral = rows(15, { animado: 0.1, video: 0.1, atual: 0.1 }, 1000).map((r, i) => (i === 0 ? { ...r, reach: 9000, total_interactions: 3000 } : r));
+    const viral = rows(15, { desenho: 0.1, video: 0.1, atual: 0.1 }, 1000).map((r, i) => (i === 0 ? { ...r, reach: 9000, total_interactions: 3000 } : r));
     assert.match(summarizeRotation(viral).conclusao, /sem diferença clara/);
-    const semAnimado = rows(15, { animado: 0.3, video: 0.1, atual: 0.1 }, 1000).filter((r) => r.formato !== "animado");
-    assert.match(summarizeRotation(semAnimado).conclusao, /faltam posts de animado/);
+    const semDesenho = rows(15, { desenho: 0.3, video: 0.1, atual: 0.1 }, 1000).filter((r) => r.formato !== "desenho");
+    assert.match(summarizeRotation(semDesenho).conclusao, /faltam posts de desenho/);
+  });
+  it("#16669: medição gravada com animado aparece no relatório sem disputar", () => {
+    const legado = { edicao: "0", destaque: "d2", formato: "animado", reach: 10, total_interactions: 9 } as unknown as RotationMeasurement;
+    const rep = summarizeRotation([...rows(15, { desenho: 0.3, video: 0.1, atual: 0.1 }, 1000), legado]);
+    assert.equal(rep.excluidos, 0);
+    assert.match(rep.conclusao, /^desenho/);
+    assert.match(formatRotationReport(rep), /animado \(fora do rodízio\): 1 posts/);
+    assert.doesNotMatch(formatRotationReport(summarizeRotation([])), /animado/);
   });
 });
 
