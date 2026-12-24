@@ -15,7 +15,8 @@ import {
 import type { InvariantViolation } from "../types.ts";
 import { findHtmlEntityLeaks } from "../../decode-text-entities.ts"; // #14680
 import { readMarker } from "../../pipeline-state.ts";
-import { hasCoverageCountOpening } from "../../newsletter-parse.ts"; // #15721
+import { hasCoverageCountOpening, parseSections } from "../../newsletter-parse.ts"; // #15721
+import { hasAttribution } from "../../pool-attribution.ts"; // #16673
 import { computeIntakeFingerprint } from "../../newsletter-intake-fingerprint.ts"; // #12188
 import { linkScoreBlocks, linkTitleBlocks } from "../../newsletter-intake-link-rules.ts"; // #12593
 import { lintIntroCount, countSelectedItems } from "../../newsletter-count.ts";
@@ -514,6 +515,29 @@ export function checkLancamentoSemFabricante(editionDir: string): InvariantViola
       `(esperado um de: ${it.expected.join(", ")}). Reescrever a descrição dizendo de quem é o produto ` +
       `(ex.: "O ${it.expected[0]} lançou..."). Heurístico: falso positivo, seguir sem mudar.`,
   }));
+}
+
+/**
+ * #16673: descrição de item do pool que atribui uma fala a alguém ("segundo",
+ * "alerta que", "ouvido por"...). O fact-check do pool é parcial e pode não a
+ * ter coberto; o gate 4 só avisa (um aviso com todos os itens, nada bloqueia).
+ */
+export function checkPoolAttributionUnchecked(editionDir: string): InvariantViolation[] {
+  const file = resolve(editionDir, "02-reviewed.md");
+  if (!existsSync(file)) return [];
+  const items = parseSections(readFileSync(file, "utf8")).flatMap((s) =>
+    s.items.filter((i) => hasAttribution(i.description)).map((i) => `[${s.name}] “${i.title}” (${i.url}): ${i.description}`),
+  );
+  if (items.length === 0) return [];
+  return [{
+    rule: "pool-attribution-unchecked",
+    source_issue: "#16673",
+    severity: "warning" as const,
+    file,
+    message:
+      `Fala atribuída em ${items.length} item(ns) do pool; o fact-check do pool é parcial e pode não ter coberto. ` +
+      `Conferir na fonte quem disse e sobre o quê: ${items.join(" | ")}`,
+  }];
 }
 
 /**

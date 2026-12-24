@@ -33,6 +33,18 @@ import type { EntityContent } from "../shared/entity-page.ts";
 import { entityFooterNavUtm } from "../shared/utm-registry.ts";
 import { formatMonthYear } from "../shared/geo-faq.ts";
 
+/**
+ * #16636: os nomes com que a imprensa chama o projeto ("Marco da IA", "Marco
+ * Legal da IA", "PL da IA", "PL 2.338/2023"...). Aplicar sobre texto SEM
+ * acento (ver `billConceptsIn`, `../bill-concepts.ts`).
+ *
+ * Ficam de fora o uso genérico ("um marco da IA", "marco da IA generativa") e o
+ * projeto de outro país nomeado logo depois ("... da IA da Califórnia"). O
+ * número 2338 casa sempre.
+ */
+export const PL_2338_VARIANTS_RE =
+  /\bpl\s*(n[o.º°]*\s*)?2\.?338\b|\bprojeto de lei\s*(n[o.º°]*\s*)?2\.?338\b|\b((?<!\bum )marco|marco (legal|regulatorio)|pl|projeto de lei) d[ae] (ia|inteligencia artificial)\b(?! (generativa\b|(da|na) (california|china|europa|uniao europeia)\b|(do senado |da camara )?(dos|nos) (eua|estados unidos)\b|da uniao europeia\b))/i;
+
 const MENTIONS: EntityContent["mentions"] = [
   {
     date: "2025-09-10",
