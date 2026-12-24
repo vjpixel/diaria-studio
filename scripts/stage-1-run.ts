@@ -191,6 +191,7 @@ import { formatSecondaryPossibleRepeatNotes } from "./lib/secondary-theme-repeat
 import { emitStepTimings, StepTimingRecorder } from "./lib/runner-step-timings.ts"; // #14032
 import { isPaywall } from "./lib/paywalls.ts"; // #12537
 import { isPaidHighlightArticle, normalizeUrlForMatch } from "./lib/diaria/paywall-section-policy.ts"; // #12537
+import { DEFAULT_WINDOW_DAYS } from "./lib/research-window.ts"; // #16603
 
 // Mesma disciplina do #4983 — carregar .env ANTES de qualquer outro código.
 loadProjectEnv();
@@ -397,12 +398,6 @@ export function subtractDaysIso(anchorIso: string, days: number): string {
   const d = new Date(`${anchorIso}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() - days);
   return isoDateOnly(d);
-}
-
-export function defaultWindowDays(now: Date): number {
-  const day = now.getUTCDay(); // 0=Dom..6=Sáb
-  if (day === 3 || day === 4 || day === 5) return 3; // qua/qui/sex
-  return 4; // seg/ter + fim de semana (fallback conservador)
 }
 
 // ---------------------------------------------------------------------------
@@ -943,7 +938,7 @@ async function runPreResearch(deps: Stage1RunDeps, opts: Stage1RunOptions, repor
   const now = opts.nowIso ? new Date(opts.nowIso) : deps.now();
   if (Number.isNaN(now.getTime())) throw new Stage1Abort(`❌ --now inválido: "${opts.nowIso}"`);
   const anchorIso = opts.anchorIso ?? isoDateOnly(now);
-  const windowDays = opts.windowDays ?? defaultWindowDays(now);
+  const windowDays = opts.windowDays ?? DEFAULT_WINDOW_DAYS;
   const cutoffIso = opts.cutoffIso ?? subtractDaysIso(anchorIso, windowDays);
 
   logEvent(deps, opts.edition, "info", "etapa 1 pesquisa started");
@@ -1125,7 +1120,7 @@ async function runPostResearchPreScore(deps: Stage1RunDeps, opts: Stage1RunOptio
   const editionIso = editionIsoFromAammdd(opts.edition);
   const now = opts.nowIso ? new Date(opts.nowIso) : deps.now();
   const anchorIso = opts.anchorIso ?? isoDateOnly(now);
-  const windowDays = opts.windowDays ?? defaultWindowDays(now);
+  const windowDays = opts.windowDays ?? DEFAULT_WINDOW_DAYS;
   const cutoffIso = opts.cutoffIso ?? subtractDaysIso(anchorIso, windowDays);
 
   const rrPath = resolve(deps.rootDir, internalPath(editionDir, "researcher-results.json"));
@@ -1810,7 +1805,13 @@ async function runPostGate(deps: Stage1RunDeps, opts: Stage1RunOptions, report: 
   const mdPath = `${editionDir}/01-categorized.md`;
 
   if (opts.auto) {
-    step(deps, report, "apply-gate-edits --auto (1y)", "scripts/apply-gate-edits.ts", ["--auto", "--json", categorizedJsonPath, "--out", approvedPath]);
+    const applied = step(deps, report, "apply-gate-edits --auto (1y)", "scripts/apply-gate-edits.ts", ["--auto", "--json", categorizedJsonPath, "--out", approvedPath]);
+    // #16602: destaque já publicado trocado sobe pro relatório.
+    const swaps = (applied.json as { gate_provenance?: { trocas_repetidas?: Array<{ removido: string; substituto: string | null; motivo: string }> } } | null)
+      ?.gate_provenance?.trocas_repetidas;
+    for (const s of swaps ?? []) {
+      report.note(`⚠️  destaque já publicado retirado: ${s.removido} → ${s.substituto ?? "sem substituto"} (${s.motivo}) (#16602)`);
+    }
     enforceStoredHighlightOnlyPool(deps, report, editionDir, approvedPath); // #12537
     report.note("ℹ️  1y: --auto — sem edição humana, pulando re-render/validate-lancamentos (nada mudou vs 01-categorized.md).");
     // #9386: sem gate 1, MESMO FATO em RADAR/LANÇAMENTOS sai do pool aqui

@@ -18,6 +18,10 @@
  *   - Artigos podem ter sido movidos entre buckets — o categorizer original fica
  *     irrelevante; o bucket final é o que o editor escolheu.
  *
+ *   - Destaque já publicado que o editor não escolheu é trocado (#16602); se
+ *     sobrarem menos de 2, sai com exit 2 (arquivos gravados).
+ *   - `--origem agente` marca no `.step-1-gate.json` que o MD não veio do editor.
+ *
  * Uso:
  *   npx tsx scripts/apply-gate-edits.ts \
  *     --md    data/editions/260423/01-categorized.md \
@@ -41,7 +45,10 @@ import {
 } from "./lib/inbox-stats.ts"; // #592, #609, #1864, #3696, #3709
 import type { Article, Highlight, CategorizedJson, ApprovedJson } from "./lib/schemas/edition-state.ts";
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
-import { dropDestaqueOnlyFromBuckets } from "./lib/destaque-upgrade.ts"; // #12193
+import { collectAlreadyPublished, dropDestaqueOnlyFromBuckets } from "./lib/destaque-upgrade.ts"; // #12193, #16602
+import { dedupUrlKey } from "./lib/url-utils.ts";
+import { isPlaceholderHighlightItem } from "./lib/placeholder-title-guard.ts";
+import { DEFAULT_MAX_PER_DOMAIN, editorialDomain } from "./lib/domain-diversity.ts";
 
 // #658 review: paths consistentes contra ROOT (não cwd) — segue padrão de
 // inbox-drain.ts e drive-sync.ts.
@@ -232,6 +239,108 @@ export function resolveDestaques(
   return destaquesUrls;
 }
 
+/** #16602: destaque já publicado que o preenchimento automático tirou. */
+export interface RepeatedSwap {
+  removido: string;
+  /** `null`: sem substituto válido, o item só saiu. */
+  substituto: string | null;
+  motivo: string;
+}
+
+type ScorerItem = {
+  rank?: number;
+  url?: string;
+  title?: unknown;
+  bucket?: unknown;
+  negative_impact?: unknown;
+  same_fact_demoted?: unknown;
+  negative_promotion_excluded?: unknown;
+  article?: Record<string, unknown> | null;
+};
+
+/**
+ * Pure (#16602): tira do trio o destaque já publicado que ninguém escolheu à
+ * mão e põe no fim o próximo candidato válido (`highlights` por rank, depois
+ * `runners_up` na ordem). `keep` = URLs de decisão explícita do editor
+ * (#7401), nunca tocadas. Quando o trio perde o único item de impacto
+ * negativo, um substituto negativo tem preferência.
+ */
+export function swapRepeatedDestaques(input: {
+  urls: string[];
+  keep: string[];
+  highlights: ScorerItem[];
+  runnersUp: ScorerItem[];
+  buckets: Record<"lancamento" | "radar" | "use_melhor" | "video", Article[]>;
+}): { urls: string[]; swaps: RepeatedSwap[]; warnings: string[] } {
+  const { urls, highlights, runnersUp, buckets } = input;
+  const poolItems = [...buckets.lancamento, ...buckets.radar, ...buckets.video];
+  const published = collectAlreadyPublished(
+    [...highlights, ...runnersUp, ...poolItems, ...buckets.use_melhor],
+    dedupUrlKey,
+  );
+  // Pedido de destaque do editor no inbox (#12193) também é decisão dele.
+  const requested = [...highlights, ...runnersUp, ...poolItems].flatMap((i: ScorerItem | Article) => {
+    const item = i as { url?: string; editor_destaque_request?: unknown; article?: Record<string, unknown> | null };
+    return (item.editor_destaque_request ?? item.article?.editor_destaque_request) && item.url ? [item.url] : [];
+  });
+  const keep = new Set([...input.keep, ...requested].map(dedupUrlKey));
+
+  const repeated = urls.filter((u) => published.has(dedupUrlKey(u)) && !keep.has(dedupUrlKey(u)));
+  if (repeated.length === 0) return { urls, swaps: [], warnings: [] };
+
+  // Artigo do pool por chave; `use_melhor` fica de fora (#3436).
+  const poolByKey = new Map(poolItems.map((a) => [dedupUrlKey(a.url), a]));
+  const isNegative = (item: ScorerItem | undefined, url: string): boolean =>
+    item?.negative_impact === true ||
+    item?.article?.negative_impact === true ||
+    poolByKey.get(dedupUrlKey(url))?.negative_impact === true;
+  const scorerByKey = new Map<string, ScorerItem>();
+  const ordered = [...[...highlights].sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0)), ...runnersUp];
+  const candidates: Array<{ url: string; key: string; negative: boolean }> = [];
+  for (const item of ordered) {
+    const raw = item.url ?? (item.article?.url as string | undefined);
+    if (!raw) continue;
+    const key = dedupUrlKey(raw);
+    if (scorerByKey.has(key)) continue;
+    scorerByKey.set(key, item);
+    const inPool = poolByKey.get(key);
+    if (!inPool || published.has(key)) continue;
+    if (isSameFactDemoted(item) || item.negative_promotion_excluded != null) continue;
+    const title = inPool.title ?? item.article?.title;
+    if (typeof title === "string" && title.trim() && isPlaceholderHighlightItem({ article: inPool })) continue;
+    candidates.push({ url: inPool.url, key, negative: isNegative(item, raw) });
+  }
+  const negativeUrl = (u: string): boolean => isNegative(scorerByKey.get(dedupUrlKey(u)), u);
+  const hadNegative = urls.some(negativeUrl);
+
+  const result = urls.filter((u) => !repeated.includes(u));
+  const used = new Set(urls.map(dedupUrlKey));
+  const swaps: RepeatedSwap[] = [];
+  const warnings: string[] = [];
+  for (const removed of repeated) {
+    const fits = candidates.filter((c) => {
+      if (used.has(c.key)) return false;
+      const domain = editorialDomain(c.url);
+      return !domain || result.filter((u) => editorialDomain(u) === domain).length < DEFAULT_MAX_PER_DOMAIN;
+    });
+    const needsNegative = hadNegative && !result.some(negativeUrl);
+    const pick = (needsNegative ? fits.find((c) => c.negative) : undefined) ?? fits[0];
+    if (pick) {
+      result.push(pick.url);
+      used.add(pick.key);
+    }
+    swaps.push({
+      removido: removed,
+      substituto: pick?.url ?? null,
+      motivo: `link já publicado: ${published.get(dedupUrlKey(removed))}`,
+    });
+  }
+  if (hadNegative && !result.some(negativeUrl)) {
+    warnings.push("a troca deixou a edição sem destaque de impacto negativo: não há substituto negativo válido (#3916)");
+  }
+  return { urls: result, swaps, warnings };
+}
+
 /**
  * #4842: proveniência determinística do gate humano do Stage 1.
  *
@@ -256,15 +365,21 @@ export function resolveDestaques(
  */
 export interface GateProvenance {
   auto_approved: boolean;
-  origem: "editor" | "--no-gates";
+  origem: GateOrigin | "--no-gates";
   itens_movidos: number;
   generated_at: string;
+  /** #16602: destaques já publicados trocados pelo preenchimento automático. */
+  trocas_repetidas?: RepeatedSwap[];
 }
+
+/** #16602: quem editou o MD passado em `--md` (`--origem`, default `editor`). */
+export type GateOrigin = "editor" | "agente";
 
 export function computeGateProvenance(
   autoMode: boolean,
   destaquesUrls: string[],
   originalHighlights: Array<{ rank?: number; url?: string; article?: { url?: string } | null }>,
+  mdOrigin: GateOrigin = "editor",
 ): GateProvenance {
   const canonOriginalTop3 = new Set(
     [...originalHighlights]
@@ -276,8 +391,9 @@ export function computeGateProvenance(
   );
   const itensMovidos = destaquesUrls.filter((u) => !canonOriginalTop3.has(canonicalizeUrl(u))).length;
   return {
-    auto_approved: autoMode,
-    origem: autoMode ? "--no-gates" : "editor",
+    // #16602: MD editado pelo agente não é gate humano.
+    auto_approved: autoMode || mdOrigin === "agente",
+    origem: autoMode ? "--no-gates" : mdOrigin,
     itens_movidos: itensMovidos,
     generated_at: new Date().toISOString(),
   };
@@ -366,9 +482,11 @@ function main() {
   // buckets intactos na ordem original — reusando o MESMO resolveDestaques
   // e todo o pipeline de coverage/sanitize abaixo, sem precisar do arquivo MD.
 
-  if (!jsonPath || !outPath || (!autoMode && !mdPath)) {
+  const mdOrigin = (args["origem"] ?? "editor") as GateOrigin;
+
+  if (!jsonPath || !outPath || (!autoMode && !mdPath) || (mdOrigin !== "editor" && mdOrigin !== "agente")) {
     console.error(
-      "Uso: apply-gate-edits.ts --json <categorized.json> --out <approved.json> (--md <categorized.md> | --auto) [--inbox-md <path>] [--gate-out <path>]",
+      "Uso: apply-gate-edits.ts --json <categorized.json> --out <approved.json> (--md <categorized.md> [--origem editor|agente] | --auto) [--inbox-md <path>] [--gate-out <path>]",
     );
     process.exit(1);
   }
@@ -400,9 +518,28 @@ function main() {
   // acontece sob `--auto` (sem editor: só pode ser dedup upstream removendo
   // a cópia do destaque, nunca uma decisão editorial de descarte).
   const skippedDestaques: DestaqueSkip[] = [];
-  const destaquesUrls = resolveDestaques(sections, originalHighlights, (skip) => {
+  const resolvedUrls = resolveDestaques(sections, originalHighlights, (skip) => {
     skippedDestaques.push(skip);
   });
+  // #16602: destaque já publicado só passa se o editor o escolheu.
+  const {
+    urls: destaquesUrls,
+    swaps,
+    warnings: swapWarnings,
+  } = swapRepeatedDestaques({
+    urls: resolvedUrls,
+    keep: mdOrigin === "editor" ? sections.destaques : [],
+    highlights: originalHighlights,
+    runnersUp: data.runners_up ?? [],
+    buckets: originalBuckets,
+  });
+  for (const s of swaps) {
+    console.error(
+      `[apply-gate-edits] WARN #16602: destaque ${s.removido} retirado (${s.motivo}) — ` +
+        (s.substituto ? `entrou ${s.substituto}` : "sem substituto válido"),
+    );
+  }
+  for (const w of swapWarnings) console.error(`[apply-gate-edits] WARN #16602: ${w}`);
 
   if (autoMode) {
     for (const skip of skippedDestaques) {
@@ -448,7 +585,12 @@ function main() {
     // sem sair da seção editorial original.
     // #1629: bucket here uses Category labels (per-article); fallback radar.
     const bucket = found.origBucket ?? "radar";
-    highlights.push(buildHighlight(url, i + 1, bucket, found.article, originalHighlights));
+    const built = buildHighlight(url, i + 1, bucket, found.article, originalHighlights);
+    // #16602: substituto automático não é "selecionado pelo editor".
+    if (swaps.some((s) => s.substituto === url) && !originalHighlights.some((h) => h.url === url)) {
+      built.reason = "substituiu destaque já publicado (#16602)";
+    }
+    highlights.push(built);
   }
 
   // ---- Buckets: honra a curadoria do editor -----------------------------
@@ -570,7 +712,8 @@ function main() {
   // #4842: proveniência determinística do gate — grava ao lado de outPath por
   // default (mesmo `_internal/`), a menos que --gate-out explicite outro path.
   const gateOutPath = args["gate-out"] ?? resolve(dirname(outPath), ".step-1-gate.json");
-  const gateProvenance = computeGateProvenance(autoMode, destaquesUrls, originalHighlights);
+  const gateProvenance = computeGateProvenance(autoMode, destaquesUrls, originalHighlights, mdOrigin);
+  if (swaps.length > 0) gateProvenance.trocas_repetidas = swaps;
   writeFileSync(gateOutPath, JSON.stringify(gateProvenance, null, 2) + "\n", "utf8");
 
   const origTotals = `L=${originalBuckets.lancamento.length} R=${originalBuckets.radar.length} U=${originalBuckets.use_melhor.length} V=${originalBuckets.video.length}`;
@@ -590,6 +733,16 @@ function main() {
       gate_provenance: gateProvenance,
     }) + "\n",
   );
+
+  // #16602: retirar repetido nunca deixa a edição abaixo de 2 em silêncio.
+  // Os arquivos ficam gravados pro editor completar; o exit != 0 para o runner.
+  if (swaps.length > 0 && highlights.length < 2) {
+    console.error(
+      `[apply-gate-edits] ERRO #16602: só ${highlights.length} destaque(s) depois de retirar link já publicado, ` +
+        "sem substituto válido. A edição precisa de 2 ou 3: escolha outro na seção Destaques do MD e rode com --md.",
+    );
+    process.exitCode = 2;
+  }
 }
 
 /**

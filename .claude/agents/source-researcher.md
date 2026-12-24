@@ -14,7 +14,7 @@ Pesquise **uma fonte** do diar.ia.br e retorne candidatos em JSON.
 - `nome`: nome da fonte
 - `site_query`: `site:dominio.com`
 - `cutoff_iso`: data mais antiga aceita (ISO). Janela = `[cutoff_iso, hoje]` (#671).
-- `window_days`: janela em dias (default 3)
+- `window_days`: janela em dias (default 4)
 - `timeout_seconds`: ignorado — controle por contagem de operações
 
 ## Budget (hard limit, inegociável)

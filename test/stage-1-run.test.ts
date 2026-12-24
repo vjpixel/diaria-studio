@@ -21,7 +21,6 @@ import {
   editionIsoFromAammdd,
   isoDateOnly,
   subtractDaysIso,
-  defaultWindowDays,
   computePrevEditionFromPastRaw,
   mergeJsonArrays,
   applyLinkVerifyAnnotations,
@@ -114,7 +113,7 @@ describe("parseStepJson", () => {
 // Datas (mesmos helpers de stage-0-run.ts, duplicados aqui — sanity)
 // ---------------------------------------------------------------------------
 
-describe("editionIsoFromAammdd / isoDateOnly / subtractDaysIso / defaultWindowDays", () => {
+describe("editionIsoFromAammdd / isoDateOnly / subtractDaysIso", () => {
   it("editionIsoFromAammdd converte AAMMDD -> YYYY-MM-DD", () => {
     assert.equal(editionIsoFromAammdd("260423"), "2026-04-23");
   });
@@ -126,14 +125,6 @@ describe("editionIsoFromAammdd / isoDateOnly / subtractDaysIso / defaultWindowDa
   });
   it("subtractDaysIso subtrai dias em UTC", () => {
     assert.equal(subtractDaysIso("2026-04-23", 4), "2026-04-19");
-  });
-  it("defaultWindowDays: quarta/quinta/sexta -> 3", () => {
-    assert.equal(defaultWindowDays(new Date("2026-04-22T00:00:00Z")), 3); // quarta
-    assert.equal(defaultWindowDays(new Date("2026-04-24T00:00:00Z")), 3); // sexta
-  });
-  it("defaultWindowDays: segunda/terça/fds -> 4", () => {
-    assert.equal(defaultWindowDays(new Date("2026-04-20T00:00:00Z")), 4); // segunda
-    assert.equal(defaultWindowDays(new Date("2026-04-26T00:00:00Z")), 4); // domingo
   });
 });
 
