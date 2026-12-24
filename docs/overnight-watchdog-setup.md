@@ -206,6 +206,28 @@ npx tsx scripts/overnight-watchdog.ts --threshold 35
 
 ---
 
+## OOM da sessão no tmux (#16803)
+
+Com rodada ativa, cada passada lê `journalctl --user` desde a anterior e procura OOM em `tmux-spawn-*.scope`. Achou: run-log `oom_detected`, halt banner e alerta `urgente` (issue + e-mail), sem esperar o limiar de stall. O watchdog nunca reinicia a sessão. Journal ilegível gera aviso próprio. Estado em `data/overnight/.watchdog-oom-{hostname}.json`. Não exige rearmar o timer.
+
+### Drop-in `OOMPolicy=continue` (no `300`, com o ok do editor)
+
+Sem ele, o systemd encerra o painel inteiro quando o kernel mata um processo dele. Não limita memória. Exige systemd 253+.
+
+```bash
+systemctl --version | head -1
+mkdir -p ~/.config/systemd/user/tmux-spawn-.scope.d
+cp scripts/systemd/tmux-spawn-.scope.d/10-oom-continue.conf ~/.config/systemd/user/tmux-spawn-.scope.d/
+systemctl --user daemon-reload
+for u in $(systemctl --user list-units 'tmux-spawn-*.scope' --plain --no-legend | awk '{print $1}'); do
+  systemctl --user show "$u" -p Id -p OOMPolicy -p DropInPaths
+done
+```
+
+Scope aberto que não passar a `continue` só se protege reabrindo o painel. Desfazer: apagar o `.conf` copiado e rodar `daemon-reload`.
+
+---
+
 ## Logs gerados pelo watchdog
 
 ### `data/run-log.jsonl` (evento de stall)

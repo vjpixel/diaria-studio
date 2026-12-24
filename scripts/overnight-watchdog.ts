@@ -43,6 +43,10 @@
  *       (`markLastStallResumed`, #11433): atividade real depois do stall
  *       anterior marca esse stall como retomado.
  *
+ * OOM da sessão (#16803): com rodada ativa, cada passada lê o journal do
+ * usuário e avisa na hora um OOM em `tmux-spawn-*`, sem esperar o limiar de
+ * stall (`checkSessionOom`). Só avisa: nunca reinicia a sessão.
+ *
  * #2958: a task Task Scheduler roda com `ExecutionTimeLimit` de 5 min
  * (`setup-watchdog-schedule.ps1`) — se estourado, o Task Scheduler força o
  * término e grava `Last Result: 267014` (0x41306 SCHED_S_TASK_TERMINATED),
@@ -122,6 +126,15 @@ import {
   readFileSync,
   readdirSync,
 } from "node:fs";
+import { hostname as osHostname } from "node:os";
+import {
+  newTmuxOomEvents,
+  parseTmuxOomEvents,
+  readUserJournalSince,
+  type JournalRead,
+  type TmuxOomEvent,
+} from "./lib/tmux-oom-journal.ts";
+import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
 import { resolve, join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -1174,26 +1187,29 @@ function renderHaltBanner(
     return;
   }
 
+  runHaltBanner(
+    rootDir,
+    haltScript,
+    buildHaltBannerArgs(kind, aammdd, elapsedMin, thresholdMin),
+    `[watchdog] STALL: rodada ${aammdd}, ${elapsedMin} min sem atividade.\n`,
+  );
+}
+
+/** Roda o `render-halt-banner.ts`; `fallback` sai se ele falhar. */
+function runHaltBanner(rootDir: string, haltScript: string, args: string[], fallback: string): void {
   try {
     // #11488: node direto, sem `npx` — no Windows `npx` sem shell dá ENOENT.
-    const out = execFileSync(
-      process.execPath,
-      ["--import", "tsx", haltScript, ...buildHaltBannerArgs(kind, aammdd, elapsedMin, thresholdMin)],
-      {
-        cwd: rootDir,
-        encoding: "utf-8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: WATCHDOG_IO_TIMEOUT_MS,
-      },
-    );
+    const out = execFileSync(process.execPath, ["--import", "tsx", haltScript, ...args], {
+      cwd: rootDir,
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: WATCHDOG_IO_TIMEOUT_MS,
+    });
     process.stdout.write(out);
   } catch (e: unknown) {
     // Se render-halt-banner falhou, mostra fallback inline
     const err = e as { stdout?: string };
-    process.stdout.write(
-      err.stdout ??
-        `[watchdog] STALL: rodada ${aammdd}, ${elapsedMin} min sem atividade.\n`,
-    );
+    process.stdout.write(err.stdout ?? fallback);
   }
 }
 
@@ -1208,6 +1224,7 @@ function emitRunLogEvent(
   // achou merge recente; não é um stall real, mas fica registrado no
   // run-log pra quem for investigar depois).
   message: string = "stall_detected",
+  extraDetails: Record<string, unknown> = {},
 ): void {
   const logScript = resolve(rootDir, "scripts", "log-event.ts");
   if (!existsSync(logScript)) return;
@@ -1234,6 +1251,7 @@ function emitRunLogEvent(
           source: `${kind}-watchdog`,
           elapsed_min: elapsedMin,
           last_activity_source: lastSource,
+          ...extraDetails,
         }),
       ],
       { cwd: rootDir, stdio: "pipe", timeout: WATCHDOG_IO_TIMEOUT_MS },
@@ -1241,6 +1259,200 @@ function emitRunLogEvent(
   } catch {
     process.stderr.write("[watchdog] Aviso: falha ao emitir evento no run-log.\n");
   }
+}
+
+// ---------------------------------------------------------------------------
+// OOM da sessão no tmux (#16803)
+// ---------------------------------------------------------------------------
+
+/** Folga relida a cada passada; a dedup por evento absorve a repetição. */
+const OOM_SCAN_OVERLAP_MS = 2 * 60_000;
+
+/** Estado da varredura, um por máquina (`data/` é sincronizada). */
+interface OomScanState {
+  round: string;
+  last_scan_ms: number;
+  /** Por scope: instante da última linha de OOM já entregue ao editor. */
+  alerted: Record<string, number>;
+  /** Scopes com aviso que falhou: a próxima passada força o e-mail. */
+  pending: string[];
+}
+
+export function oomScanStatePath(rootDir: string, kind: WatchableKind, host: string): string {
+  return join(rootDir, "data", kind, `.watchdog-oom-${host}.json`);
+}
+
+function readOomScanState(path: string, round: string): OomScanState | null {
+  if (!existsSync(path)) return null;
+  try {
+    const s = JSON.parse(readFileSync(path, "utf-8")) as OomScanState;
+    if (s.round !== round || typeof s.last_scan_ms !== "number") return null;
+    return { ...s, alerted: s.alerted ?? {}, pending: s.pending ?? [] };
+  } catch (e) {
+    process.stderr.write(`[watchdog] Estado de OOM ilegível (${path}), recomeçando a rodada: ${String(e)}\n`);
+    return null;
+  }
+}
+
+export interface CheckSessionOomOptions {
+  dryRun: boolean;
+  nowMs: number;
+  /** `plan.started_at`: OOM anterior à rodada não é desta rodada. */
+  startedAt?: string;
+  readJournal?: (sinceMs: number) => JournalRead;
+  notifyDeps?: NotifyEditorDeps;
+  host?: string;
+  /** Run-log + halt banner de um OOM novo (injetável em teste). */
+  announce?: (event: TmuxOomEvent) => void;
+}
+
+export interface CheckSessionOomResult {
+  journal: JournalRead["status"];
+  /** Eventos novos desta passada (em dry-run, os que seriam avisados). */
+  events: TmuxOomEvent[];
+}
+
+function announceSessionOom(rootDir: string, kind: WatchableKind, aammdd: string, event: TmuxOomEvent): void {
+  emitRunLogEvent(rootDir, kind, aammdd, 0, "journal do usuário", "oom_detected", {
+    reason: "oom-kill",
+    unit: event.unit,
+    oom_at: new Date(event.firstMs).toISOString(),
+  });
+  const haltScript = resolve(rootDir, "scripts", "render-halt-banner.ts");
+  const fallback = `[watchdog] OOM na rodada ${aammdd}: ${event.unit}.\n`;
+  if (!existsSync(haltScript)) {
+    process.stdout.write(fallback);
+    return;
+  }
+  runHaltBanner(
+    rootDir,
+    haltScript,
+    [
+      "--stage",
+      `${kind} — rodada ${aammdd}`,
+      "--reason",
+      `falta de memória (oom-kill) em ${event.unit}`,
+      "--action",
+      `verifique a sessão ${kind} no tmux; o watchdog não reinicia nada`,
+      "--no-push",
+    ],
+    fallback,
+  );
+}
+
+/**
+ * Procura OOM em `tmux-spawn-*` desde a última passada e avisa na hora.
+ * `urgente`: a sessão pode ter morrido, e `acao` não vira e-mail sob
+ * `urgent_only` (#11276). Nunca reinicia nada. Leitura do journal que falha é
+ * avisada e não avança o cursor.
+ */
+export async function checkSessionOom(
+  rootDir: string,
+  kind: WatchableKind,
+  aammdd: string,
+  opts: CheckSessionOomOptions,
+): Promise<CheckSessionOomResult> {
+  const { dryRun, nowMs } = opts;
+  const statePath = oomScanStatePath(rootDir, kind, opts.host ?? osHostname());
+  const state = readOomScanState(statePath, aammdd);
+  const startedMs = Date.parse(opts.startedAt ?? "");
+  const roundStart = Number.isNaN(startedMs) ? nowMs - ABANDONED_RUN_MAX_AGE_MS : startedMs;
+  const sinceMs = state ? Math.max(roundStart, state.last_scan_ms - OOM_SCAN_OVERLAP_MS) : roundStart;
+  const read = (opts.readJournal ?? readUserJournalSince)(sinceMs);
+  const notifyDeps = { cwd: rootDir, rootDir, ...opts.notifyDeps };
+
+  if (read.status === "unsupported") {
+    console.log(`[watchdog] OOM não verificado: ${read.reason}.`);
+    return { journal: read.status, events: [] };
+  }
+  if (read.status === "error") {
+    process.stderr.write(`[watchdog] NÃO consegui ler o journal, OOM da sessão NÃO verificado: ${read.reason}\n`);
+    if (!dryRun) {
+      const result = await notifyEditor(
+        {
+          check: "overnight-watchdog-oom-journal",
+          fingerprint: `${kind}:${aammdd}:oom-journal`,
+          severity: "acao",
+          subject: `[diar.ia.br ${kind}] watchdog não lê o journal — rodada ${aammdd}`,
+          body: [
+            `Rodada ${aammdd}: a leitura do journal do usuário falhou, então um OOM da sessão passaria sem aviso.`,
+            `Erro: ${read.reason}`,
+          ].join("\n"),
+          labels: ["bug"],
+          priority: "P2",
+          family: "estado",
+          legacyResendIntent: "dedupe-new-occurrences-only",
+        },
+        notifyDeps,
+      );
+      if (result.issue?.action === "failed") {
+        process.stderr.write(`[watchdog] Issue do journal ilegível não criada: ${result.issue.error}\n`);
+      }
+    }
+    return { journal: read.status, events: [] };
+  }
+
+  const alerted = { ...(state?.alerted ?? {}) };
+  const events = newTmuxOomEvents(parseTmuxOomEvents(read.text, nowMs), alerted);
+  if (events.length === 0) {
+    console.log(`[watchdog] Sem OOM novo em tmux-spawn desde ${new Date(sinceMs).toISOString()}.`);
+  }
+  const pending = new Set(state?.pending ?? []);
+  let allDelivered = true;
+  for (const event of events) {
+    const when = new Date(event.firstMs).toISOString();
+    console.log(`[watchdog] ${dryRun ? "DRY-RUN — " : ""}OOM em ${event.unit} às ${when} (rodada ${aammdd}).`);
+    if (dryRun) continue;
+    const retry = pending.has(event.unit);
+    if (!retry) (opts.announce ?? ((e) => announceSessionOom(rootDir, kind, aammdd, e)))(event);
+    const result = await notifyEditor(
+      {
+        check: "overnight-watchdog-oom",
+        fingerprint: `${kind}:${aammdd}:oom:${event.unit}:${Math.floor(event.firstMs / 1000)}`,
+        severity: "urgente",
+        subject: `[diar.ia.br ${kind}] falta de memória na sessão — rodada ${aammdd}`,
+        body: [
+          `Rodada ${aammdd}: o kernel matou processos por falta de memória em ${event.unit}, às ${when}.`,
+          "A sessão do Claude nesse painel pode ter caído. Confira no tmux; o watchdog não reinicia nada.",
+        ].join("\n"),
+        labels: ["bug"],
+        priority: "P1",
+        family: "evento",
+        legacyResendIntent: "dedupe-new-occurrences-only",
+        forceEmail: retry,
+      },
+      notifyDeps,
+    );
+    if (result.issue?.action === "failed") {
+      process.stderr.write(`[watchdog] Issue de OOM não criada: ${result.issue.error}\n`);
+    }
+    if (result.emailError) {
+      process.stderr.write(`[watchdog] E-mail de OOM falhou: ${result.emailError}\n`);
+    }
+    if (notifyEditorResultReachedEditor(result)) {
+      alerted[event.unit] = event.lastMs;
+      pending.delete(event.unit);
+    } else {
+      allDelivered = false;
+      pending.add(event.unit);
+    }
+  }
+
+  if (!dryRun) {
+    const next: OomScanState = {
+      round: aammdd,
+      // Aviso não entregue: o cursor fica, e a próxima passada relê o evento.
+      last_scan_ms: allDelivered ? nowMs : sinceMs + (state ? OOM_SCAN_OVERLAP_MS : 0),
+      alerted,
+      pending: [...pending],
+    };
+    try {
+      writeFileAtomic(statePath, JSON.stringify(next, null, 2) + "\n");
+    } catch (e) {
+      process.stderr.write(`[watchdog] Erro ao gravar o estado de OOM (o aviso pode repetir): ${String(e)}\n`);
+    }
+  }
+  return { journal: read.status, events };
 }
 
 // ---------------------------------------------------------------------------
@@ -1509,6 +1721,18 @@ async function runWatchdogForKind(
   const { aammdd, planPath } = active;
   const nowMs = Date.now();
   const thresholdMs = thresholdMin * 60_000;
+
+  // #16803: antes dos `return` do stall — sessão derrubada por OOM é avisada
+  // nesta passada. Uma falha aqui não pode calar o stall.
+  try {
+    await checkSessionOom(ROOT, kind, aammdd, {
+      dryRun,
+      nowMs,
+      startedAt: readPlanForStallHandling(planPath)?.started_at,
+    });
+  } catch (e) {
+    process.stderr.write(`[watchdog] Verificação de OOM falhou, OOM NÃO verificado: ${String(e)}\n`);
+  }
 
   // #5520: fonte única com `findActiveRun` — desconta as escritas do próprio
   // watchdog (`stall_events` no plan.json, eventos do próprio watchdog no
