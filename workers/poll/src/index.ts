@@ -1595,8 +1595,14 @@ export async function handleSetName(url: URL, env: Env, brand: Brand = "diaria",
   // o bloqueio de robô (#16560), como os outros formulários.
   const signupCountryCode = sigLevel === "proven" ? PROVEN_EMAIL_COUNTRY : request ? signupCountry(request) : "";
   const blockedBot = sigLevel !== "proven" && !!request && isBotSignup(request);
-  const optinRequested = brand === "clarice" && url.searchParams.get("optin") === "on" && !blockedBot;
+  const optinMarked = brand === "clarice" && url.searchParams.get("optin") === "on";
+  const optinRequested = optinMarked && !blockedBot;
   let signupOutcome: "subscribed" | "failed" | null = null;
+  // #16560: barrado não vira silêncio; pessoa real vê a faixa de falha.
+  if (optinMarked && blockedBot) {
+    console.log(JSON.stringify({ event: "signup_blocked_bot", country: signupCountry(request!) }));
+    signupOutcome = "failed";
+  }
   if (optinRequested) {
     try {
       // #4530 Parte B: `referringSite` PRÓPRIO — este é a caixa clarice do
