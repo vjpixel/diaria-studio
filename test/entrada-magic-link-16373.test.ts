@@ -12,6 +12,10 @@ import assert from "node:assert/strict";
 import worker, { handleGet, resolveApoioIdentity, type Env } from "../workers/retrospectiva/src/index.ts";
 import {
   ENTRADA_EMAIL_LIMIT,
+  ENTRADA_GLOBAL_LIMIT,
+  EntradaLimiter,
+} from "../workers/retrospectiva/src/entrada-limiter.ts";
+import {
   ENTRADA_IP_LIMIT,
   handleEntradaPost,
   resolveEntradaAlvo,
@@ -33,6 +37,27 @@ function fakeKv(seed: Record<string, string> = {}) {
   } as unknown as KVNamespace & { store: Map<string, string> };
 }
 
+/** Namespace falso em cima da classe REAL; `blockConcurrencyWhile` serializa como no runtime. */
+function fakeLimiter() {
+  const data = new Map<string, unknown>();
+  let fila: Promise<unknown> = Promise.resolve();
+  const obj = new EntradaLimiter({
+    storage: {
+      get: async (k: string) => structuredClone(data.get(k)),
+      put: async (k: string, v: unknown) => void data.set(k, structuredClone(v)),
+    },
+    blockConcurrencyWhile: <T>(fn: () => Promise<T>) => {
+      const r = fila.then(fn);
+      fila = r.catch(() => {});
+      return r;
+    },
+  } as unknown as DurableObjectState);
+  return {
+    idFromName: (name: string) => name,
+    get: () => ({ fetch: (url: string, init?: RequestInit) => obj.fetch(new Request(url, init)) }),
+  } as unknown as DurableObjectNamespace;
+}
+
 function fakeBrevo(status = 201) {
   const sent: Array<{ url: string; body: any }> = [];
   const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -50,6 +75,7 @@ function env(extra: Partial<Env> = {}): Env {
       "emails-manual-de-bolso": JSON.stringify(["conselho@example.com"]),
     }),
     RATE_LIMIT: fakeKv(),
+    ENTRADA_LIMITER: fakeLimiter(),
     BREVO_API_KEY: "k",
     BREVO_SENDER_EMAIL: "envio@example.com",
     APOIO_GATE_ACCEPT_EMAIL: "false",
@@ -119,6 +145,40 @@ describe("POST do link mágico (#16373)", () => {
     const brevo = fakeBrevo();
     for (let i = 0; i < ENTRADA_EMAIL_LIMIT + 2; i++) await pedir(e, brevo, APOIADOR, "/2611", `198.51.100.${i}`);
     assert.equal(brevo.sent.length, ENTRADA_EMAIL_LIMIT);
+  });
+
+  it("#16863: POSTs paralelos não passam do limite por e-mail", async () => {
+    const e = env();
+    const brevo = fakeBrevo();
+    await Promise.all(
+      Array.from({ length: ENTRADA_EMAIL_LIMIT * 3 }, (_, i) => pedir(e, brevo, APOIADOR, "/2611", `198.51.100.${i}`)),
+    );
+    assert.equal(brevo.sent.length, ENTRADA_EMAIL_LIMIT);
+  });
+
+  it("#16863: teto global somando todos os e-mails", async () => {
+    const emails = Array.from({ length: ENTRADA_GLOBAL_LIMIT + 3 }, (_, i) => `a${i}@example.com`);
+    const e = env({ ALLOWLIST: fakeKv({ emails: JSON.stringify(emails) }) });
+    const brevo = fakeBrevo();
+    await Promise.all(emails.map((email, i) => pedir(e, brevo, email, "/2611", `198.51.100.${i}`)));
+    assert.equal(brevo.sent.length, ENTRADA_GLOBAL_LIMIT);
+  });
+
+  it("#16863: falha da Brevo não gasta a cota da pessoa", async () => {
+    const e = env();
+    const recusa = fakeBrevo(500);
+    for (let i = 0; i < ENTRADA_EMAIL_LIMIT + 1; i++) await pedir(e, recusa, APOIADOR);
+    let tentativas = 0;
+    const lanca = { impl: (async () => { tentativas++; throw new Error("rede"); }) as typeof fetch, sent: [] };
+    for (let i = 0; i < ENTRADA_EMAIL_LIMIT + 1; i++) await pedir(e, lanca, APOIADOR);
+    assert.equal(recusa.sent.length + tentativas, 2 * (ENTRADA_EMAIL_LIMIT + 1));
+    const ok = fakeBrevo();
+    for (let i = 0; i < ENTRADA_EMAIL_LIMIT + 1; i++) await pedir(e, ok, APOIADOR);
+    assert.equal(ok.sent.length, ENTRADA_EMAIL_LIMIT);
+  });
+
+  it("#16863: sem o Durable Object a rota fica desligada", async () => {
+    assert.equal((await worker.fetch(post("/2611", APOIADOR), env({ ENTRADA_LIMITER: undefined }))).status, 405);
   });
 
   it("limite por IP em e-mails diferentes; outro IP segue", async () => {
