@@ -7,12 +7,13 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join, resolve, dirname, delimiter } from "node:path";
+import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
+import { FAKE_GH_SKIP_WIN32, fakeGhEnv, writeFakeGh } from "./_helpers/fake-gh.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -87,19 +88,18 @@ describe("#16865: apply-bot-patch.sh", { skip: process.platform === "win32" }, (
   });
 });
 
-describe("#16865: close-stale-regen-prs.sh", { skip: process.platform === "win32" }, () => {
+describe("#16865: close-stale-regen-prs.sh", { skip: FAKE_GH_SKIP_WIN32 }, () => {
   /** Roda o script com um `gh` falso; `list` ecoa o que o --jq devolveria. */
   function run(keep: string, listRc = 0): { closed: string[]; args: string } {
     const dir = mkdtempSync(join(tmpdir(), "stale-16865-"));
     try {
-      writeFileSync(
-        join(dir, "gh"),
+      writeFakeGh(
+        dir,
         `#!/usr/bin/env bash\nif [ "$2" = list ]; then echo "$*" > "${dir}/args"; printf '10\\n11\\n'; exit ${listRc}; fi\necho "$3" >> "${dir}/closed"\n`,
       );
-      chmodSync(join(dir, "gh"), 0o755);
       writeFileSync(join(dir, "closed"), "");
       execFileSync("bash", [join(ROOT, ".github/scripts/close-stale-regen-prs.sh")], {
-        env: { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}`, KEEP: keep },
+        env: fakeGhEnv(dir, { KEEP: keep }),
       });
       return {
         closed: readFileSync(join(dir, "closed"), "utf8").split("\n").filter(Boolean),
