@@ -60,6 +60,6 @@ describe("pruneLogs (#16392)", () => {
 
   it("a task de GC semanal roda a poda", () => {
     const steps = getScheduledTaskByName("Diaria-Gc-Data-Dir-Weekly")!.steps;
-    assert.ok(steps.some((s) => s.script === "scripts/prune-logs.ts" && s.args.includes("--apply")));
+    assert.ok(steps.some((s) => s.script === "scripts/prune-logs.ts" && s.args?.includes("--apply")));
   });
 });
