@@ -59,6 +59,47 @@ interface Scan {
   problems: string[];
 }
 
+type Declaration = ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement;
+
+function declarationIn(binding: Declaration, name: string): Declaration | undefined {
+  if (ts.isIdentifier(binding.name)) return binding.name.text === name ? binding : undefined;
+  for (const element of binding.name.elements) {
+    const found = ts.isBindingElement(element) ? declarationIn(element, name) : undefined;
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** Declaração de `name` no escopo léxico mais próximo de `from`. */
+function declarationOf(from: ts.Node, name: string): Declaration | undefined {
+  for (let scope = from.parent; scope; scope = scope.parent) {
+    const bindings: Declaration[] = [];
+    if (ts.isFunctionLike(scope)) bindings.push(...scope.parameters);
+    if (ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isModuleBlock(scope) || ts.isCaseClause(scope) || ts.isDefaultClause(scope)) {
+      for (const s of scope.statements) if (ts.isVariableStatement(s)) bindings.push(...s.declarationList.declarations);
+    }
+    for (const binding of bindings) {
+      const found = declarationIn(binding, name);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+/** `const fetch = spawnSync("git", ["fetch"])`: nome local que não é o global. */
+function isShadowedFetch(use: ts.Identifier): boolean {
+  const decl = declarationOf(use, "fetch");
+  if (!decl || !ts.isVariableDeclaration(decl) || !decl.initializer) return false;
+  return (decl.parent.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) !== 0 &&
+    !/globalThis|input\.fetch/.test(decl.initializer.getText());
+}
+
+/** Parâmetro ou variável cujo default é o próprio helper (`fetchImpl = safeFetch`). */
+function defaultsToSafeFetch(callee: ts.Identifier): boolean {
+  const init = declarationOf(callee, callee.text)?.initializer?.getText();
+  return init !== undefined && /(^|\?\?\s*)safeFetch\b/.test(init);
+}
+
 function scan(source: string, file = "x.ts"): Scan {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const out: Scan = { network: false, safe: false, problems: [] };
@@ -77,15 +118,9 @@ function scan(source: string, file = "x.ts"): Scan {
       ts.isFunctionDeclaration(p) || ts.isFunctionExpression(p) || ts.isImportSpecifier(p) || ts.isBindingElement(p);
     return !(declares && p.name === n);
   };
-  // `const fetch = spawnSync("git", ["fetch"])`: nome local que não é o global.
-  const shadowed = /\b(const|let)\s+fetch\s*=\s*(?!.*(globalThis|input\.fetch))/.test(source);
-
-  // Parâmetro ou variável cujo default é o próprio helper (`fetchImpl = safeFetch`).
-  const safeDefaults = new Set([...source.matchAll(/(\w+)\??(?::\s*\w+)?\s*(?:=|\?\?)\s*safeFetch\b/g)].map((m) => m[1]));
-
   const visit = (n: ts.Node): void => {
     if (ts.isTypeNode(n)) return;
-    if (ts.isIdentifier(n) && !shadowed && isGlobalFetch(n)) out.network = true;
+    if (ts.isIdentifier(n) && isGlobalFetch(n) && !isShadowedFetch(n)) out.network = true;
     if (ts.isImportDeclaration(n) && !n.importClause?.isTypeOnly) {
       const from = (n.moduleSpecifier as ts.StringLiteral).text;
       if (/(^|\/)safe-fetch\.ts$/.test(from)) out.safe = out.network = true;
@@ -98,7 +133,7 @@ function scan(source: string, file = "x.ts"): Scan {
       if (callee.kind === ts.SyntaxKind.ImportKeyword && arg && ts.isStringLiteral(arg) && NETWORK_MODULES.test(arg.text)) {
         out.network = true;
       }
-      if (FETCH_NAMES.test(name) && !safeDefaults.has(name)) {
+      if (FETCH_NAMES.test(name) && !(ts.isIdentifier(callee) && defaultsToSafeFetch(callee))) {
         out.network = true;
         out.problems.push(`linha ${line(n)}: chama ${name}() direto, use safeFetch`);
       }
@@ -187,6 +222,19 @@ describe("varredura: fetch direto de URL de terceiro é barrado (#16379)", () =>
       assert.ok(verdict("scripts/novo.ts", scan(withHelper + source)), source);
     }
     assert.equal(verdict("scripts/novo.ts", scan("interface X { fetch: typeof fetch }")), null);
+  });
+  it("`const fetch` local só sombreia o global no próprio escopo", () => {
+    const local = 'function a() { const fetch = run("git", ["fetch"]); return fetch.status; }\n';
+    assert.equal(verdict("scripts/novo.ts", scan(local)), null);
+    assert.ok(verdict("scripts/novo.ts", scan(`${local}leitor(url, fetch);`)));
+  });
+  it("default `= safeFetch` só isenta chamadas do escopo que o declara", () => {
+    const source =
+      'import { safeFetch } from "./lib/safe-fetch.ts";\n' +
+      "async function a(u: string, fetchImpl = safeFetch) { await fetchImpl(u); }\n";
+    assert.equal(verdict("scripts/novo.ts", scan(source)), null);
+    const other = "async function b(u: string, fetchImpl = fetch) { await fetchImpl(u); }";
+    assert.match(verdict("scripts/novo.ts", scan(source + other)) ?? "", /linha 3: chama fetchImpl\(\) direto/);
   });
 });
 

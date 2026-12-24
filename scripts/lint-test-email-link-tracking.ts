@@ -86,7 +86,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
-import { safeFetch } from "./lib/safe-fetch.ts";
+import { ForbiddenUrlError, safeFetch } from "./lib/safe-fetch.ts";
 
 export interface LinkIssue {
   type: "link_dead" | "link_timeout" | "link_redirect_chain_long";
@@ -398,6 +398,8 @@ interface HeadResult {
   /** #6819: true quando o status final veio de um GET de fallback (o Worker
    *  não implementa HEAD em /jogar — cai num 404 do router). */
   via_get: boolean;
+  /** #16379: motivo quando o safeFetch recusou o link ou um salto do redirect. */
+  forbidden?: string;
 }
 
 /**
@@ -481,6 +483,10 @@ async function headWithRedirects(url: string, fetchImpl: typeof fetch): Promise<
       // 2xx/3xx-não-redirect (ex: 200, 204, 304) → sucesso, retorna.
       return { status: res.status, hops, final_url: current, timed_out: false, via_get: false };
     } catch (e) {
+      // #16379: recusa não é transiente; sem isto saía com status null e `passed`.
+      if (e instanceof ForbiddenUrlError) {
+        return { status: null, hops, final_url: current, timed_out: false, via_get: false, forbidden: e.message };
+      }
       const isAbort = (e as Error).name === "AbortError";
       if (isAbort) {
         return { status: null, hops, final_url: current, timed_out: true, via_get: false };
@@ -511,6 +517,9 @@ async function headWithRedirects(url: string, fetchImpl: typeof fetch): Promise<
     await res.body?.cancel().catch(() => {});
     return { status: res.status, hops, final_url: res.url || current, timed_out: false, via_get: true };
   } catch (e) {
+    if (e instanceof ForbiddenUrlError) {
+      return { status: null, hops, final_url: current, timed_out: false, via_get: true, forbidden: e.message };
+    }
     const isAbort = (e as Error).name === "AbortError";
     return { status: lastStatus, hops, final_url: current, timed_out: isAbort, via_get: true };
   } finally {
@@ -624,6 +633,16 @@ export async function checkLinkTracking(
           status: null,
           hops: r.hops,
           details: `HEAD timeout após ${HEAD_TIMEOUT_MS}ms (transiente — warning, não blocker).`,
+        });
+      } else if (r.forbidden !== undefined) {
+        issues.push({
+          type: "link_dead",
+          severity: "blocker",
+          url,
+          final_url: r.final_url !== url ? r.final_url : undefined,
+          status: null,
+          hops: r.hops,
+          details: `Link recusado pelo safeFetch: ${r.forbidden}`,
         });
       } else if (r.hops > 0 && isPostWebRedirectTarget(r.final_url)) {
         // #4604: destino final do redirect é `/jogar?...&from=post-web` — sinal

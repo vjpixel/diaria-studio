@@ -314,6 +314,21 @@ describe("leitores migrados no resíduo: o salto interno não é pedido (#16379)
     await checkLinkTracking('<a href="https://a.example/e">x</a>', f.impl);
     assert.ok(urls(f).length > 0 && urls(f).every((u) => u === "https://a.example/e"));
   });
+  it("lint de link do e-mail de teste acusa link ou redirect recusado", async () => {
+    for (const url of ["https://a.example/e", "http://127.0.0.1/direto"]) {
+      const result = await checkLinkTracking(`<a href="${url}">x</a>`, internal("https://a.example/e").impl);
+      assert.equal(result.passed, 0, url);
+      assert.deepEqual(result.issues.map((i) => [i.type, i.severity]), [["link_dead", "blocker"]], url);
+      assert.match(result.issues[0].details, /recusado pelo safeFetch/);
+    }
+  });
+  it("lint de link acusa redirect recusado só no GET de fallback", async () => {
+    const impl = (async (_url: string, init?: RequestInit) =>
+      init?.method === "HEAD" ? new Response(null, { status: 404 }) : redirectTo("http://127.0.0.1/x")) as typeof fetch;
+    const result = await checkLinkTracking('<a href="https://a.example/h">x</a>', impl);
+    assert.equal(result.passed, 0);
+    assert.match(result.issues[0]?.details ?? "", /recusado pelo safeFetch/);
+  });
   it("sonda GET da troca de link e fontes do Manual de Bolso", async () => {
     const f = internal("https://a.example/g");
     await withGlobalFetch(f.impl, async () => {
