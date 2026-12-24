@@ -22,7 +22,12 @@ function syncResult(outcome: GitSyncOutcome): GitSyncResult {
   };
 }
 
-function run(t: TestContext, dependencies: DependencyInstallResult, outcome: GitSyncOutcome = "synced") {
+function run(
+  t: TestContext,
+  dependencies: DependencyInstallResult,
+  outcome: GitSyncOutcome = "synced",
+  argv: string[] = [],
+) {
   const out: string[] = [];
   const err: string[] = [];
   const roots: string[] = [];
@@ -30,6 +35,7 @@ function run(t: TestContext, dependencies: DependencyInstallResult, outcome: Git
   const stderr = t.mock.method(process.stderr, "write", (s: string) => (err.push(s), true));
   try {
     main({
+      argv,
       sync: () => syncResult(outcome),
       install: (root) => {
         roots.push(root);
@@ -59,6 +65,18 @@ describe("sync-code.ts: ligação da instalação de dependências (#16418)", ()
     }
     assert.deepEqual(seen, [true, false]);
   });
+
+  for (const dep of [
+    { status: "failed", detail: "exit 1" },
+    { status: "skipped", blockedByLock: true, detail: "lock ocupado" },
+  ] as DependencyInstallResult[]) {
+    it(`#16658: aviso (${dep.status}) fala em rodada com --install-deps e em edição sem a flag`, (t) => {
+      const comFlag = run(t, dep, "synced", ["--install-deps"]).json.warnings.join();
+      assert.match(comFlag, /A rodada segue/);
+      assert.doesNotMatch(comFlag, /A edição segue/);
+      assert.match(run(t, dep).json.warnings.join(), /A edição segue/);
+    });
+  }
 
   it("instalou: campo `dependencies` no JSON, sem aviso", (t) => {
     const dep: DependencyInstallResult = { status: "installed", detail: "ok" };
