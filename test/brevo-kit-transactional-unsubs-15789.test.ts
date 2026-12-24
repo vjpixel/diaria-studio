@@ -21,6 +21,7 @@ function fixture(blocks = [block("a@example.com")]) {
     unsubscribe: async (id) => { cancelled.push(id); states.set(id, "cancelled"); },
     getState: async (id) => states.get(id) ?? "active",
     getActivations: async () => [],
+    getOwnSignup: async () => "nenhuma",
   };
   const run = (push = true) => syncTransactionalUnsubs({ push, senders: ["oi@diar.ia.br"], deps, log: () => {}, nowMs: NOW });
   return { deps, cancelled, run };

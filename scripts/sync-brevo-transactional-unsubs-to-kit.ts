@@ -7,7 +7,7 @@
 import { brevoGet } from "./lib/brevo-client.ts";
 import { kitFetch } from "./lib/kit-client.ts";
 import { getKitSubscriberByEmail, getSubscriberById, unsubscribeKitSubscriber } from "./lib/kit-subscribers.ts";
-import { confirmouInscricaoDepoisDaSaida, kitActivationsFromStore, type ReadKitActivations } from "./lib/reinscricao-apos-saida.ts";
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitOwnSignupFromStore, type ReadKitActivations, type ReadOwnSignup } from "./lib/reinscricao-apos-saida.ts";
 import { createRequestPacer, drainPages, type KitEngagedPage } from "./kit-provider-split.ts";
 
 export interface TransactionalBlock {
@@ -59,6 +59,7 @@ export interface UnsubSyncDeps {
   unsubscribe: (id: number) => Promise<void>;
   getState: (id: number) => Promise<string>;
   getActivations: ReadKitActivations;
+  getOwnSignup: ReadOwnSignup;
 }
 
 export function transactionalUnsubDeps(brevoApiKey: string, kitApiKey: string): UnsubSyncDeps {
@@ -84,6 +85,7 @@ export function transactionalUnsubDeps(brevoApiKey: string, kitApiKey: string): 
     unsubscribe: async (id) => { await pace(); await unsubscribeKitSubscriber(id, config); },
     getState: async (id) => { await pace(); return (await getSubscriberById(id, config)).state; },
     getActivations: kitActivationsFromStore(),
+    getOwnSignup: kitOwnSignupFromStore(),
   };
 }
 
@@ -95,7 +97,7 @@ export async function syncTransactionalUnsubs(params: {
   nowMs?: number;
 }): Promise<{ eligible: number; cancelled: number; preserved: number; failed: number }> {
   const { deps, log, push } = params;
-  const result = { eligible: 0, cancelled: 0, preserved: 0, failed: 0 };
+  const result = { eligible: 0, cancelled: 0, preserved: 0, ambiguous: 0, failed: 0 };
   const senders = new Set(params.senders.map(normalize));
   const candidates = new Map<string, TransactionalBlock>();
   const lastBlockedMs = new Map<string, number>();
@@ -132,8 +134,15 @@ export async function syncTransactionalUnsubs(params: {
       if (!subscriber || subscriber.state !== "active") continue;
       // Confirmou a inscrição depois do ÚLTIMO pedido: não é contra esta inscrição (#15827).
       if (!Number.isFinite(Date.parse(subscriber.created_at))) throw new Error("cadastro Kit sem data");
-      if (await confirmouInscricaoDepoisDaSaida(lastBlockedMs.get(email)!, subscriber, deps.getActivations)) {
-        result.preserved++;
+      const conferencia = await conferirInscricaoAposSaida(
+        lastBlockedMs.get(email)!,
+        { ...subscriber, email_address: email },
+        deps.getActivations,
+        deps.getOwnSignup,
+      );
+      if (conferencia !== "nao_confirmada") {
+        if (conferencia === "ambigua") result.ambiguous++;
+        else result.preserved++;
         continue;
       }
       const readers = await getReadersOnce(block.blockedAt);

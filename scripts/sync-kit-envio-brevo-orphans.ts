@@ -22,9 +22,12 @@
  *    recebe pela Brevo; grava a entrada que faltava no store
  *    (`kit-sem-abertura:{id}`, `in_brevo`), sem ingerir nada. A partir daí o
  *    caminho é o dos demais movidos (evaluate, restore com o frio ligado).
- *  - qualquer outro caso (fora da lista, blacklisted, contato inexistente) ⇒
- *    tira `envio-brevo` no Kit com releitura: volta à diária do Kit. Nunca
- *    descadastra, e nunca põe ninguém novo na Brevo ("ninguém novo do Kit vai
+ *  - contato existe e a PESSOA se descadastrou ou marcou spam na Brevo, sem
+ *    inscrição posterior no Kit (#16442) ⇒ descadastra no Kit (irreversível,
+ *    com releitura). Store que não diz se houve reinscrição ⇒ nada é escrito.
+ *  - qualquer outro caso (fora da lista, bloqueio técnico, reinscrito, contato
+ *    inexistente) ⇒ tira `envio-brevo` no Kit com releitura: volta à diária do
+ *    Kit. Nunca põe ninguém novo na Brevo ("ninguém novo do Kit vai
  *    pra Brevo", #11295).
  *
  * Leitura da Brevo que falhar adia o contato (conta falha, a próxima rodada
@@ -74,8 +77,10 @@ import { createRequestPacer } from "./kit-provider-split.ts";
 import {
   KIT_MIN_INTERVAL_MS,
   listKitActiveCandidates,
+  productionOptOutDeps,
   untagAndConfirm,
   type KitSemAberturaPlatformConfig,
+  type OptOutVerdict,
 } from "./sync-kit-sem-abertura-to-brevo.ts";
 import { raiseKitFrioAlarm } from "./sync-kit-frio.ts"; // #11450
 
@@ -124,6 +129,10 @@ export interface EnvioBrevoOrphanDeps {
   /** Remove a tag e RELÊ (lança se a releitura ainda mostrar). */
   untagKit: (tagId: number, subscriberId: number) => Promise<void>;
   appendLog: (line: string) => void;
+  /** #16442 — o pedido de saída da própria pessoa vale? Lança se não der pra saber. */
+  optOutStands: (email: string, subscriberId: number) => Promise<OptOutVerdict>;
+  /** #16442 — descadastra no Kit (irreversível) e relê; lança sem confirmação. */
+  unsubscribeKit: (subscriberId: number) => Promise<void>;
   /**
    * #11450 — abre/reusa a issue de alarme quando a rodada passa dos tetos
    * (`envioBrevoOrphanAlarmReasons`). Só com `--push`. Ausente ⇒ só o `warn`
@@ -163,6 +172,10 @@ export interface EnvioBrevoOrphanRunResult {
   orphans: number;
   returnedToKit: number;
   reconciledInStore: number;
+  /** #16442 — pedido de saída: descadastrados no Kit (dry-run: seriam). */
+  optedOutExited: number;
+  /** #16442 — pulados sem escrita: não dá pra saber se houve reinscrição. */
+  optOutAmbiguous: number;
   failed: number;
   /** #11450 — presente só quando a rodada passou de algum teto de alarme. */
   alarmReasons?: string[];
@@ -176,7 +189,7 @@ export async function runEnvioBrevoOrphanSweep(
 ): Promise<EnvioBrevoOrphanRunResult> {
   const { log } = deps;
   const { push } = opts;
-  const base = { dryRun: !push, orphans: 0, returnedToKit: 0, reconciledInStore: 0, failed: 0 };
+  const base = { dryRun: !push, orphans: 0, returnedToKit: 0, reconciledInStore: 0, optedOutExited: 0, optOutAmbiguous: 0, failed: 0 };
   const brevo = cfg.brevo_diaria;
   if (isKitSemAberturaEnabled(brevo?.kit_sem_abertura)) {
     return { code: 0, coveredBy3c: true, ...base, summary: "brevo_diaria.kit_sem_abertura ligado — o Passo 3c reconcilia os órfãos (#11431)." };
@@ -208,6 +221,8 @@ export async function runEnvioBrevoOrphanSweep(
   let failed = 0;
   let returnedToKit = 0;
   let reconciledInStore = 0;
+  let optedOutExited = 0;
+  let optOutAmbiguous = 0;
   let tagId: number | null | undefined;
   const appendLogSafe = (entry: Record<string, unknown>) => {
     try {
@@ -228,6 +243,37 @@ export async function runEnvioBrevoOrphanSweep(
     }
     const action = decideEnvioBrevoOrphan(contact, listId);
     const why = !contact.exists ? "sem contato na Brevo" : contact.blacklisted ? "blacklisted na Brevo" : contact.listIds.includes(listId) ? "na lista da Brevo" : `fora da lista ${listId}`;
+    // #16442 — pedido da própria pessoa não volta à diária do Kit.
+    if (action === "return_to_kit" && contact.exists) {
+      let optOut: OptOutVerdict;
+      try {
+        optOut = await deps.optOutStands(o.email, o.id);
+      } catch (e) {
+        failed++;
+        log(`FALHA ao conferir o pedido de saída de ${o.email} (${(e as Error).message}) — órfão fica pra próxima rodada.`);
+        continue;
+      }
+      if (optOut === "ambiguous") {
+        optOutAmbiguous++;
+        log(`  ${o.email}: não dá pra saber se houve reinscrição depois da saída — nada escrito (#16442).`);
+        continue;
+      }
+      if (optOut) {
+        if (push) {
+          try {
+            await deps.unsubscribeKit(o.id);
+          } catch (e) {
+            failed++;
+            log(`FALHA: ${o.email} pediu pra sair e o descadastro no Kit não foi confirmado (${(e as Error).message}) — retenta na próxima rodada.`);
+            continue;
+          }
+          appendLogSafe({ ts: nowIso, event: "orphan_opted_out", email: normalizeEmail(o.email), kit_subscriber_id: o.id });
+        }
+        optedOutExited++;
+        log(`  ${o.email}: pediu pra sair na Brevo — ${push ? "descadastrado no Kit" : "seria descadastrado no Kit"} (#16442).`);
+        continue;
+      }
+    }
     if (!push) {
       log(`  [dry-run] ${o.email}: ${why} ⇒ ${action === "reconcile_store" ? "grava no store (segue na Brevo)" : `tira ${KIT_ENVIO_BREVO_TAG_NAME} (volta à diária do Kit)`}.`);
       if (action === "reconcile_store") reconciledInStore++;
@@ -258,8 +304,10 @@ export async function runEnvioBrevoOrphanSweep(
         orphans: orphans.length,
         returnedToKit,
         reconciledInStore,
+        optedOutExited,
+        optOutAmbiguous,
         failed,
-        summary: `tag "${KIT_ENVIO_BREVO_TAG_NAME}" não achada no Kit — ${orphans.length - returnedToKit - reconciledInStore} órfão(s) sem reparo nesta rodada.`,
+        summary: `tag "${KIT_ENVIO_BREVO_TAG_NAME}" não achada no Kit — ${orphans.length - returnedToKit - reconciledInStore - optedOutExited - optOutAmbiguous} órfão(s) sem reparo nesta rodada.`,
       };
     }
     try {
@@ -298,11 +346,14 @@ export async function runEnvioBrevoOrphanSweep(
     orphans: orphans.length,
     returnedToKit,
     reconciledInStore,
+    optedOutExited,
+    optOutAmbiguous,
     failed,
     ...(alarmReasons.length > 0 ? { alarmReasons } : {}),
     summary:
       `${push ? "" : "[dry-run] "}${orphans.length} órfão(s) da tag ${KIT_ENVIO_BREVO_TAG_NAME}: ${returnedToKit} de volta à diária do Kit, ` +
-      `${reconciledInStore} gravado(s) no store (seguem na Brevo), ${failed} falha(s).`,
+      `${reconciledInStore} gravado(s) no store (seguem na Brevo), ${optedOutExited} saída(s) pedida(s), ` +
+      `${optOutAmbiguous} ambíguo(s) sem escrita, ${failed} falha(s).`,
   };
 }
 
@@ -363,6 +414,7 @@ async function main(): Promise<void> {
     },
     untagKit: (tagId, id) => untagAndConfirm(tagId, id, pace),
     appendLog: (line) => appendFileWithRetry(DEFAULT_ENVIO_BREVO_ORPHANS_LOG_PATH, line),
+    ...productionOptOutDeps(apiKey, kitCfg.config.apiKey, pace), // #16442
     raiseAlarm: (title, body) => raiseKitFrioAlarm({ check: "kit-envio-brevo-orfaos", fingerprintSuffix: "estoque", title, body }),
   });
   log(result.summary);

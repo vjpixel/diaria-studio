@@ -67,6 +67,8 @@ function makeDeps(over: Partial<EnvioBrevoOrphanDeps> & { brevo?: Record<string,
     appendLog: (l) => {
       logLines.push(l);
     },
+    optOutStands: async () => false,
+    unsubscribeKit: async () => {},
     ...over,
   };
   return { deps, untagged, writes, logLines };
@@ -194,6 +196,43 @@ describe("runEnvioBrevoOrphanSweep (#11431)", () => {
     assert.deepEqual(before, { action: "skip", reason: "tag_envio_brevo" });
     const after = decideKitFrio({ id: 1, email: "o@x.com", created_at: "2026-01-01T00:00:00Z", tagNames: [] }, ctx);
     assert.deepEqual(after, { action: "skip", reason: "registro_nao_cobre_a_janela" });
+  });
+});
+
+describe("órfão com pedido de saída não volta à diária do Kit (#16442)", () => {
+  const blocked = { exists: true, blacklisted: true, listIds: [LIST_ID] };
+  const run = async (optOutStands: EnvioBrevoOrphanDeps["optOutStands"], push = true) => {
+    const unsubscribed: number[] = [];
+    const m = makeDeps({
+      listKitActive: async () => [sub(5, "saiu@x.com")],
+      brevo: { "saiu@x.com": blocked },
+      optOutStands,
+      unsubscribeKit: async (id) => {
+        unsubscribed.push(id);
+      },
+    });
+    return { r: await runEnvioBrevoOrphanSweep(cfgOff, { push }, m.deps), unsubscribed, ...m };
+  };
+
+  it("pedido da pessoa ⇒ descadastro no Kit, tag intacta; dry-run não escreve", async () => {
+    const { r, unsubscribed, untagged } = await run(async () => true);
+    assert.deepEqual([unsubscribed, untagged, r.optedOutExited, r.returnedToKit], [[5], [], 1, 0]);
+    const dry = await run(async () => true, false);
+    assert.deepEqual([dry.unsubscribed, dry.untagged, dry.r.optedOutExited], [[], [], 1]);
+  });
+
+  it("ambíguo ou leitura falha ⇒ nada escrito", async () => {
+    const amb = await run(async () => "ambiguous");
+    assert.deepEqual([amb.unsubscribed, amb.untagged, amb.r.optOutAmbiguous, amb.r.code], [[], [], 1, 0]);
+    const err = await run(async () => {
+      throw new Error("HTTP 500");
+    });
+    assert.deepEqual([err.unsubscribed, err.untagged, err.r.failed, err.r.code], [[], [], 1, 1]);
+  });
+
+  it("bloqueio técnico ou reinscrito ⇒ volta à diária do Kit, como antes", async () => {
+    const { unsubscribed, untagged } = await run(async () => false);
+    assert.deepEqual([unsubscribed, untagged], [[], [5]]);
   });
 });
 
