@@ -463,7 +463,11 @@ describe("queryProvider (fetchImpl injetado — nunca rede real)", () => {
     assert.deepEqual(body.thinking, { type: "adaptive" });
     assert.deepEqual(body.output_config, { effort: "medium" });
     assert.equal(body.max_tokens, 16_000);
-    assert.deepEqual(body.tools, [{ type: "web_search_20260209", name: "web_search", max_uses: 2 }]);
+    // Sem `allowed_callers: ["direct"]` a resposta real vem sem `citations` e
+    // com contagem de busca zero (medido em 24/12/2026, #16650).
+    assert.deepEqual(body.tools, [
+      { type: "web_search_20260209", name: "web_search", max_uses: 2, allowed_callers: ["direct"] },
+    ]);
     assert.equal("temperature" in body, false);
   });
 

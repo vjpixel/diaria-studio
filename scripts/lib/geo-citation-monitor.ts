@@ -518,9 +518,16 @@ function anthropicRequest(question: string, apiKey: string, model: string) {
     : { type: "adaptive" as const };
   // `_20260209` (dynamic filtering) + `max_uses: 2` pra todo modelo 4.6+,
   // Haiku 5.5 incluído; o Haiku 4.x só aceita a variante básica, sem `max_uses`.
+  // `allowed_callers: ["direct"]` desliga o dynamic filtering: com ele, o Haiku
+  // 5.5 respondia sem `citations` e com `web_search_requests: 0` (#16650).
   const webSearchTool = isLegacyHaiku
     ? { type: "web_search_20250305" as const, name: "web_search" as const }
-    : { type: "web_search_20260209" as const, name: "web_search" as const, max_uses: 2 };
+    : {
+        type: "web_search_20260209" as const,
+        name: "web_search" as const,
+        max_uses: 2,
+        allowed_callers: ["direct" as const],
+      };
   return {
     url: "https://api.anthropic.com/v1/messages",
     init: {
