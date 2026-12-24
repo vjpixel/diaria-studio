@@ -13,6 +13,7 @@ import {
   evaluateBodyFileName,
   isUniqueBodyFileName,
   BODY_FILE_STALE_MS,
+  ASSIGN_VALUE_LIMIT,
 } from "../.claude/hooks/block-gh-comment-secrets.mjs";
 import { OVERNIGHT_REQUIRED_BASH_COMMANDS } from "../scripts/lib/overnight-required-bash-commands.ts";
 
@@ -459,6 +460,29 @@ describe("#16505: heredoc sem aspas não libera variável de substituição ou c
       denies(stdin(`x \${${name}:-nada} y`));
     });
   }
+
+  for (const assign of [
+    "T=$GH_TOKEN",
+    'T="${OPENROUTER_API_KEY}"',
+    "A=$GH_TOKEN; T=$A",
+    "while read -r T; do :; done < <(cat s.txt)",
+    "cat s.txt | while read -r T; do :; done",
+    "cat s.txt | while IFS= read -r T; do :; done",
+    "cat s.txt | { read T; }",
+    "A=$(cat s.txt); T='Bearer '\"$A\"",
+  ]) {
+    it(`nega cópia ou leitura: ${assign}`, () => denies(`${assign}\n${stdin("valor $T")}`));
+  }
+
+  it("nega valor que passa do teto de análise, sem custo quadrático", () => {
+    denies(`T="${"x".repeat(ASSIGN_VALUE_LIMIT + 1)}$GH_TOKEN"\n${stdin("$T")}`);
+    allows(`T="${"x".repeat(100)}"\n${stdin("$T")}`);
+    const start = Date.now();
+    for (const filler of ['a="'.repeat(34_000), "read ".repeat(20_000), Array.from({ length: 14_000 }, (_, i) => `a${i}="`).join("")]) {
+      evaluate(`${filler}\n${stdin("$T")}`, "/w", () => "limpo");
+    }
+    assert.ok(Date.now() - start < 60_000, `levou ${Date.now() - start} ms`);
+  });
 
   it("nega nas outras formas de o heredoc chegar ao gh", () => {
     const set = "T=$(cat s.txt)\n";

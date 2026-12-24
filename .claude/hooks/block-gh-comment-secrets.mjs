@@ -47,7 +47,11 @@
 //     roda `gh` por dentro, e `$'...'` em shell aninhado;
 // (4) `-f query=@arquivo`/`$(cat)` de graphql: lido se der, nunca exigido;
 // (5) `$(cat a; cat b)` e `$(/bin/cat s)`;
-// (6) no pre-push, tag que aponta para blob ou árvore (só a mensagem é lida).
+// (6) no pre-push, tag que aponta para blob ou árvore (só a mensagem é lida);
+// (7) heredoc sem aspas (#16505) expandindo variável preenchida por `read`/
+//     `mapfile` de arquivo (`< arq`, `done < arq`), elemento de array depois do
+//     primeiro (`x=(a $V)`), here-string sem substituição (`<<<"$V"`), `set --`
+//     seguido de `$1`, e `${X:-$(...)}` ou crase escritos direto no corpo.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath } from "node:path";
@@ -812,10 +816,17 @@ function heredocContentUnverifiable(command, value) {
 /** Nome de variável que costuma guardar segredo. `PWD`/`OLDPWD` não casam. */
 const SECRET_VAR_NAME = /TOKEN|SECRET|PASSW|SENHA|CREDENTIAL|API_?KEY|WEBHOOK|(?:^|_)(?:KEYS?|PAT|PASS|DSN)(?:_|$)/i;
 
-/** O valor de shell que começa em `from` tem substituição de comando? (`$((` é aritmética.) */
-function valueHasSubstitution(src, from) {
+/**
+ * O valor de shell que começa em `from` tem substituição de comando? (`$((` é
+ * aritmética.) Com `truncated`, `src` é um recorte: chegar ao fim dele sem o
+ * valor terminar responde `true`.
+ */
+function valueHasSubstitution(src, from, truncated = false) {
   // array `x=( $(...) )`: os parênteses e espaços não encerram o valor
-  if (src[from] === "(") return /^\([^;]*?(?:\$\((?!\()|`)/.test(src.slice(from));
+  if (src[from] === "(") {
+    const array = src.slice(from);
+    return /^\([^;]*?(?:\$\((?!\()|`)/.test(array) || (truncated && !array.includes(";"));
+  }
   let dq = false;
   for (let i = from; i < src.length; i++) {
     const ch = src[i];
@@ -827,37 +838,56 @@ function valueHasSubstitution(src, from) {
     else if (ch === "`" || (ch === "$" && src[i + 1] === "(" && src[i + 2] !== "(")) return true;
     else if (!dq && /[\s;&|<>()]/.test(ch)) return false;
   }
-  return false;
+  return truncated;
 }
 
 /** `$VAR`/`${VAR...}` expandidos em `text` (`\$` é texto; `${#VAR}` é só o tamanho). */
 const expandedVars = (text) =>
   [...text.replace(/\\\\/g, "  ").replace(/\\\$/g, "  ").matchAll(/\$(?:\{!?)?([A-Za-z_]\w*)/g)].map((m) => m[1]);
 
+/** Trecho máximo analisado por atribuição: sem teto, o custo é quadrático e passa do timeout do hook. */
+export const ASSIGN_VALUE_LIMIT = 4096;
+
 /**
- * Variáveis que recebem saída de comando em algum dos `sources`, direto ou por
- * outra variável. Varre o texto cru de propósito: marcar a mais só nega mais.
+ * Variáveis que recebem saída de comando ou cópia de nome de segredo em algum dos
+ * `sources`, direto ou por outra variável. Varre o texto cru de propósito: marcar
+ * a mais só nega mais.
  */
 function substitutionVars(sources) {
   const tainted = new Set();
   const copies = [];
   for (const src of sources) {
     for (const m of src.matchAll(/(?<![\w$.-])([A-Za-z_]\w*)(?:\[[^\]\n]*\])?[+:]?=/g)) {
+      if (tainted.has(m[1])) continue;
       const from = m.index + m[0].length;
-      if (valueHasSubstitution(src, from)) tainted.add(m[1]);
-      const value = /^(?:"[^"]*"|[^\s;&|"']+)*/.exec(src.slice(from))[0];
+      const chunk = src.slice(from, from + ASSIGN_VALUE_LIMIT + 1);
+      const truncated = chunk.length > ASSIGN_VALUE_LIMIT;
+      if (valueHasSubstitution(chunk, 0, truncated)) tainted.add(m[1]);
+      const value = /^(?:"[^"]*"|'[^']*'|[^\s;&|"']+)*/.exec(chunk)[0];
+      // valor que não termina dentro do teto: não dá para conferir, conta como contaminado
+      if (truncated && (value.length >= chunk.length || /["']/.test(chunk[value.length]))) tainted.add(m[1]);
       for (const ref of expandedVars(value)) copies.push([m[1], ref]);
+    }
+    // `cmd | while read x`, `cmd | { read x; }` e laço alimentado por `done < <(...)`
+    const readNames = [...src.matchAll(/\|\s*(?:[{(]\s*)?(?:(?:while|until)\s+)?(?:IFS=(?:'[^'\n]*'|"[^"\n]*"|[^\s;|&'"]*)\s+)?(?:read|mapfile|readarray)\b([^;\n|&<>]*)/g)];
+    if (/(?:\bdone|\})\s*(?:\d*<\s*<\(|<<<\s*["']?(?:\$\(|`))/.test(src)) {
+      readNames.push(...src.matchAll(/\b(?:read|mapfile|readarray)\b([^;\n|&<>]*)/g));
+    }
+    for (const m of readNames) {
+      for (const name of m[1].match(/[A-Za-z_]\w*/g) ?? []) tainted.add(name);
     }
     // `for x in $(...)` e `printf -v x "$(...)"`
     for (const m of src.matchAll(/\b(?:for\s+([A-Za-z_]\w*)\s+in|printf\s+-v\s+([A-Za-z_]\w*))\s([^;\n]*)/g)) {
       if (/\$\((?!\()|`/.test(m[3])) tainted.add(m[1] ?? m[2]);
     }
     // `read x <<<"$(...)"`, `read x < <(...)`, `mapfile`
-    for (const m of src.matchAll(/\b(?:read|mapfile|readarray)\b([^;\n|&]*<[^;\n]*)/g)) {
-      if (!/\$\((?!\()|`|<\(/.test(m[1])) continue;
-      for (const name of m[1].split("<")[0].match(/[A-Za-z_]\w*/g) ?? []) tainted.add(name);
+    // o `<` é opcional na regex para ela não retroceder (quadrático com muitos `read`)
+    for (const m of src.matchAll(/\b(?:read|mapfile|readarray)\b([^;\n|&<]*)(<[^;\n]*)?/g)) {
+      if (!m[2] || !/\$\((?!\()|`|<\(/.test(m[1] + m[2])) continue;
+      for (const name of m[1].match(/[A-Za-z_]\w*/g) ?? []) tainted.add(name);
     }
   }
+  for (const [, from] of copies) if (SECRET_VAR_NAME.test(from)) tainted.add(from);
   for (let size = -1; size !== tainted.size; ) {
     size = tainted.size;
     for (const [to, from] of copies) if (tainted.has(from)) tainted.add(to);
