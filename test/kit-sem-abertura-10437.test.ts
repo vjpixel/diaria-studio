@@ -264,6 +264,8 @@ function throwingDeps(): KitSemAberturaDeps {
     apoiadores: () => "sem-protecao",
     getApoioNivel: boom,
     isBrevoBlacklisted: boom,
+    optOutStands: boom,
+    unsubscribeKit: boom,
     ingestBrevo: boom,
     tagKit: boom,
     untagKit: boom,

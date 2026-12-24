@@ -26,7 +26,7 @@ const kit = (created_at: string, extra: { state?: string; origem?: string } = {}
   id: 42,
   state: extra.state ?? "active",
   created_at,
-  fields: extra.origem ? { origem_cadastro: extra.origem } : {},
+  fields: { origem_cadastro: extra.origem ?? "" } as Record<string, string>,
 });
 const none = async () => [] as string[];
 
