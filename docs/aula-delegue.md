@@ -1,7 +1,7 @@
-# Aula de 17/12 (Delegue ao Claude): atualizar os artefatos
+# Aulas do Delegue ao Claude: atualizar os artefatos
 
-Dois artefatos acompanham a aula: a página "Inscritos da aula de 17/12" e o
-ranking de anúncios. Os scripts que os alimentam vivem em
+Dois artefatos acompanham cada aula: a página de inscritos e o ranking de
+anúncios. Os scripts que os alimentam vivem em
 `scripts/aula-delegue/` (#15346); a lógica pura está em
 `scripts/lib/aula-delegue.ts`.
 
@@ -18,26 +18,35 @@ Gera, em `data/aula-delegue/` (fora do git):
 
 | Arquivo | Conteúdo | Vai para |
 |---|---|---|
-| `inscritos.html` | página completa de inscritos, com dado pessoal | artefato "Inscritos da aula de 17/12" (republicar o HTML inteiro) |
+| `inscritos.html` | página completa de inscritos, com dado pessoal | artefato de inscritos da aula (republicar o HTML inteiro) |
 | `ads.json` | anúncios, insights, posicionamentos e inscrições pagas no Kit | entrada do ranking |
 | `ranking.txt` | linhas `<tr>` por grupo, `<dl>` por anúncio e totais | artefato do ranking (colar nas seções correspondentes) |
 
 `--so inscritos` ou `--so anuncios` roda só uma parte. Tudo é leitura: nada
 pausa anúncio nem muda orçamento.
 
-## Turmas no mesmo form (#16356)
+## Uma aula por vez (#16356, #16346)
 
 O form 10285964 recebe a aula de 17/12 e a de 14/01. O que separa é o campo
 personalizado `aula`: `2027-01-14` na de 14/01, sem valor (`sem-campo`) na de
 17/12. O campo guarda só o último valor, então quem se inscreveu nas duas
 aparece só na de 14/01.
 
+A turma padrão (lista, task, Studio e ranking) é a da próxima aula pelos
+produtos `inscricao_kit` do form em `data/anuncios/produtos.json`;
+`--turma sem-campo|AAAA-MM-DD` (ou `?turma=` no Studio) escolhe outra. Os
+arquivos de `sem-campo` são os sem sufixo; os das outras turmas levam
+`-AAAA-MM-DD` (`inscritos-2027-01-14.json`, `grupo-whatsapp-2027-01-14.json`,
+`ads-2027-01-14.json`).
+
+Depois do dia da aula, a lista gravada dela não é buscada de novo: a contagem
+histórica de 17/12 é o snapshot de dezembro, que uma nova busca reduziria.
+
 - Lista por turma: `npx tsx scripts/list-kit-cursos-inscritos.ts --turma 2027-01-14`
   (ou `--turma sem-campo`). A saída traz `por_turma` com o form inteiro.
 - Contagem por UTM: `npx tsx scripts/count-subscriptions-by-utm.ts --turma 2027-01-14`.
-- A página e o Studio de "Inscritos da aula de 17/12" mostram só `sem-campo`.
-- Painel de anúncios: o produto da aula de 14/01 em `data/anuncios/produtos.json`
-  precisa de `"kit": { "form_id": 10285964, "turma": "2027-01-14" }`.
+- Painel de anúncios: um produto por aula em `data/anuncios/produtos.json`, cada um
+  com `kit.turma` (`sem-campo` e `2027-01-14`), início, fim e prefixo de campanha.
 - Envio e lembrete: nenhum script deste repo envia para esse form. Envio feito
   no Kit para uma aula não pode usar o form inteiro como público: filtre pelo
   campo `aula` (tag ou segmento).
@@ -82,7 +91,7 @@ snapshot do Studio), `inscritos.html` e `inscritos-status.json` (hora da
 
 - `kit_cursos.utm_forms`: o form da aula no Kit dos cursos (10285964). Outro
   form: `--form ID` no `inscritos.ts`.
-- `aula_delegue.campanhas`: campanhas Meta do ranking. Outras: `--campanhas A,B`
+- `aula_delegue.campanhas`: campanhas Meta do ranking, por turma. Outras: `--campanhas A,B`
   no `ads-coleta.ts`.
 - `aula_delegue.conversao_meta`: `action_type` da inscrição no Meta
   (`--conversao`).

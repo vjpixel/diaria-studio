@@ -312,15 +312,16 @@ describe("#15346 config, grupo e equipe", () => {
   it("o platform.config.json versionado tem aula_delegue válido", () => {
     const raw = JSON.parse(readFileSync("platform.config.json", "utf8")) as Record<string, unknown>;
     const cfg = parseAulaDelegueConfig(raw.aula_delegue);
-    assert.ok(cfg.campanhas.length > 0);
+    assert.ok(cfg.campanhas["sem-campo"].length > 0);
+    assert.deepEqual(cfg.campanhas["2027-01-14"], ["52556121275198"]);
     assert.match(cfg.conversaoMeta, /\S/);
   });
 
   it("config inválida nomeia o campo", () => {
     assert.throws(() => parseAulaDelegueConfig(undefined), /aula_delegue ausente/);
-    assert.throws(() => parseAulaDelegueConfig({ campanhas: [], conversao_meta: "x", fora_do_principal: [] }), /campanhas/);
-    assert.throws(() => parseAulaDelegueConfig({ campanhas: [1], conversao_meta: "x", fora_do_principal: [] }), /campanhas/);
-    assert.throws(() => parseAulaDelegueConfig({ campanhas: ["1"], fora_do_principal: [] }), /conversao_meta/);
+    assert.throws(() => parseAulaDelegueConfig({ campanhas: {}, conversao_meta: "x", fora_do_principal: [] }), /campanhas/);
+    assert.throws(() => parseAulaDelegueConfig({ campanhas: { "sem-campo": [1] }, conversao_meta: "x", fora_do_principal: [] }), /campanhas/);
+    assert.throws(() => parseAulaDelegueConfig({ campanhas: { "sem-campo": ["1"] }, fora_do_principal: [] }), /conversao_meta/);
   });
 
   it("mapa do grupo: só ids numéricos com booleano; false sai do mapa", () => {

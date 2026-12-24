@@ -492,7 +492,7 @@ export function renderAnunciosHtml(v: AnunciosView): string {
   <main>
     <section class="panel">
       <h1>Anúncios dos produtos</h1>
-      <p class="hint">Gasto na Meta contra o resultado que vale (venda na Hotmart com origem Meta, ou inscrição no Kit com origem de anúncio, sem a equipe). O custo por leitor da newsletter continua em <a href="/ads">Ads</a>. Inscritos da aula de 17/12, com quem está no grupo do WhatsApp, em <a href="/painel/anuncios/inscritos">Inscritos da aula</a>. Configuração em <code>data/anuncios/produtos.json</code>.</p>
+      <p class="hint">Gasto na Meta contra o resultado que vale (venda na Hotmart com origem Meta, ou inscrição no Kit com origem de anúncio, sem a equipe). O custo por leitor da newsletter continua em <a href="/ads">Ads</a>. Inscritos de cada aula gratuita, com quem está no grupo do WhatsApp, em <a href="/painel/anuncios/inscritos">Inscritos da aula</a>. Configuração em <code>data/anuncios/produtos.json</code>.</p>
     </section>
     ${blocos.join("\n    ")}
   </main>

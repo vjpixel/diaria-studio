@@ -674,10 +674,10 @@
     "note": "#15012 — conta Kit dos CURSOS (separada da diaria, KIT_API_KEY = conta da diaria). scripts/count-subscriptions-by-utm.ts le os inscritos de cada form de utm_forms com a key de api_key_env e conta a UTM de referrer_utm_parameters (reserva: query string do referrer), a parte da diaria. Form novo de evento ou curso cuja inscricao precise de medicao por UTM entra nesta lista. O outro form dessa conta em 09/12/2026, 10285907 (Newsletter site), nao esta na lista: entra aqui se a medicao precisar dele."
   },
   "aula_delegue": {
-    "campanhas": ["52552864623398", "52553365464398"],
+    "campanhas": { "sem-campo": ["52552864623398", "52553365464398"], "2027-01-14": ["52556121275198"] },
     "conversao_meta": "offsite_conversion.custom.2302941997103033",
     "fora_do_principal": ["52553365542198"],
-    "note": "#15346 — scripts/aula-delegue/ (ranking de anuncios da aula de 17/12). campanhas: campanhas Meta lidas pelo ads-dump; conversao_meta: action_type da inscricao no Meta; fora_do_principal: anuncios que ficam fora do total principal (o post de engajamento). O form do Kit sai de kit_cursos.utm_forms. Passo a passo em docs/aula-delegue.md."
+    "note": "#15346 — scripts/aula-delegue/ (ranking de anuncios das aulas). campanhas: campanhas Meta lidas pelo ads-coleta, por turma (#16346: sem-campo = 17/12); conversao_meta: action_type da inscricao no Meta; fora_do_principal: anuncios que ficam fora do total principal (o post de engajamento). O form do Kit sai de kit_cursos.utm_forms. Passo a passo em docs/aula-delegue.md."
   },
   "pergunta_frequencia": {
     "enabled": true,
