@@ -16,6 +16,8 @@ export function timeoutDenyReason(
     readFile?: (path: string) => string;
     exists?: (path: string) => boolean;
     platform?: string;
+    /** Recebe a saída (aviso) quando o comprovante libera a PR (#16784). */
+    onAllow?: (output: HookOutput) => void;
   },
 ): string | null;
 
