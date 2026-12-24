@@ -13,8 +13,8 @@
 #
 # Regra: se o ref efetivo do deploy não for `master`, `origin/master` precisa
 # ser ancestral do HEAD do checkout (`git merge-base --is-ancestor`). Senão,
-# sai 1 com a instrução de rebasear. Ref `master` (push em master,
-# regen-home.yml com `ref: master`) passa direto: é o fluxo normal, e um
+# sai 1 com a instrução de rebasear. Ref `master` (push em master, inclusive
+# o merge da PR da home, que dispara o deploy-site.yml) passa direto: é o fluxo normal, e um
 # commit de master mais velho que o tip (push concorrente) não é regressão
 # que este guard deva barrar.
 #
