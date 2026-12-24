@@ -392,3 +392,38 @@ describe("#16505: heredoc não dispensa o que pode não ser o conteúdo publicad
     });
   }
 });
+
+describe("#16505: ajustes do review (cd, operador citado, delimitador numérico, maiúsculas)", () => {
+  const post = "gh issue comment 1 --body-file c-16505.md";
+  const write = "cat > c-16505.md <<'EOF'\ntexto\nEOF\n";
+  const missing = () => {
+    throw new Error("ENOENT");
+  };
+  const stale = () => "antigo";
+  const denies = (cmd: string) => {
+    assert.match(evaluate(cmd, "/w", missing) ?? "", /#16505/, cmd);
+    assert.match(evaluate(cmd, "/w", stale) ?? "", /#16505/, cmd);
+  };
+
+  it("nega cd depois da gravação de caminho relativo", () => {
+    denies(`${write}cd "$B"\n${post}`);
+    denies(`${write}cd ../b && ${post}`);
+  });
+  it("libera cd antes da gravação e cd depois com caminho absoluto", () => {
+    assert.equal(evaluate(`cd /x && ${write}${post}`, "/w", missing), null);
+    const abs = "cat > /t/c-16505.md <<'EOF'\ntexto\nEOF\ncd /x\ngh issue comment 1 --body-file /t/c-16505.md";
+    assert.equal(evaluate(abs, "/w", missing), null);
+  });
+  it("outro heredoc que cita a linha de abertura não esconde o operador real", () => {
+    denies(
+      `echo a\ncat > c-16505.md <<EOF\n$(cat a b)\nEOF\ncat <<'X'\ncat > c-16505.md <<EOF\nX\n${post}`,
+    );
+  });
+  it("delimitador que começa por dígito", () => {
+    denies(`cat > c-16505.md <<1\n$(cat a b)\n1\n${post}`);
+  });
+  it("nome comparado sem distinção de maiúsculas", () => {
+    denies(`${write}cat s.txt > ./C-16505.MD\n${post}`);
+    denies(`${write}cat s.txt | tee ./C-16505.MD\n${post}`);
+  });
+});
