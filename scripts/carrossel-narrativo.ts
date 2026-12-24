@@ -477,7 +477,7 @@ async function main(): Promise<number> {
       rmSync(cleanFrameHashPath(dir, n), { force: true });
       const avisos = await runPython(py, ["montar", at(`roteiro-${n}.jpg`), join(wip, `tinta-${n}`), base, at(`slide-${n}.mp4`), at(`slide-${n}.jpg`), at(`prova-${n}.jpg`)]);
       if (avisos) console.warn(`cena ${n}: ${avisos}`);
-      writeFileSync(cleanFrameHashPath(dir, n), hash);
+      if (spec.formato === "video") writeFileSync(cleanFrameHashPath(dir, n), hash);
       writeFileSync(slideRecordPath(dir, n), JSON.stringify({ hash, avisos }));
     });
     if (values.cta) await sharp(resolve(values.cta)).resize(W, H).jpeg({ quality: 92 }).toFile(at("convite.jpg"));

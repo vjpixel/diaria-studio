@@ -189,3 +189,16 @@ m = p.enquadre([faixa, (0, p.H)])
 assert recorte(quadro, m)[faixa[0] + 100 :, 40:-40, 2].max() == 0, "sobrou pose no pé"
 assert 1.07 <= m[0, 0] < 1.09, f"ampliou demais: {m[0, 0]}"
 assert p.enquadre([(300, p.H - 300)])[0, 0] == np.float32(p.ZOOM_MAX), "o teto da ampliação não vale"
+
+# #16773: as pinturas sem texto só são gravadas quando quem chama pede a pasta.
+import os
+import tempfile
+
+with tempfile.TemporaryDirectory() as tmp:
+    base = os.path.join(tmp, "base-1.png")
+    os.environ.pop("CARROSSEL_LIMPA", None)
+    p.gravar_limpas(base, [pose_vermelha])
+    assert not os.listdir(tmp), "gravou sem CARROSSEL_LIMPA"
+    os.environ["CARROSSEL_LIMPA"] = tmp
+    p.gravar_limpas(base, [pose_vermelha])
+    assert os.listdir(tmp) == ["limpa-1.npy"]

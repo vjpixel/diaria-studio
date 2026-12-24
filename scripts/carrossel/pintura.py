@@ -379,6 +379,14 @@ def guias(roteiro, prefixo):
         gravar(f"{prefixo}-{k}.jpg", grade(r[4 * k : 4 * k + 4], 2, (640, 800)))
 
 
+def gravar_limpas(base, pinturas):
+    """As pinturas sem texto, para o vídeo único bater o texto por cima. Só o vídeo pede: ~70 MB por cena."""
+    pasta = os.environ.get("CARROSSEL_LIMPA")
+    if pasta:
+        nome = os.path.basename(base).replace("base-", "limpa-").replace(".png", ".npy")
+        np.save(os.path.join(pasta, nome), np.stack(pinturas))
+
+
 def montar(roteiro, prefixo, base, saida, final, prova):
     ref = poses(roteiro)
     pint = [p for k in range(4) for p in paineis(ler(f"{prefixo}-{k}.jpg"), 2, 18)]
@@ -404,10 +412,7 @@ def montar(roteiro, prefixo, base, saida, final, prova):
     def quadro(i):
         return sobrepor(out[i], texto)
 
-    # As pinturas sem texto, para o vídeo único bater o texto por cima. Só o vídeo pede: ~70 MB por cena.
-    if os.environ.get("CARROSSEL_LIMPA"):
-        nome = os.path.basename(base).replace("base-", "limpa-").replace(".png", ".npy")
-        np.save(os.path.join(os.environ["CARROSSEL_LIMPA"], nome), np.stack(out))
+    gravar_limpas(base, out)
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
     cmd += ["-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", saida]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)

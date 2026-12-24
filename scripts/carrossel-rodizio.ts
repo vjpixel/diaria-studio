@@ -308,7 +308,7 @@ const warnedSlides = (dir: string) =>
     .filter((s) => s.avisos);
 const slideWarnings = (dir: string) => warnedSlides(dir).map((a) => `slide ${a.n}: ${a.avisos}`);
 
-async function produce(ed: string, id: string): Promise<number> {
+export async function produce(ed: string, id: string): Promise<number> {
   const item = currentItems(ed).find((i) => i.id === id);
   if (!item || item.formato === "atual") throw new Error(`--item: ${id} não está no plano da edição`);
   const { dir } = item;
