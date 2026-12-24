@@ -96,6 +96,7 @@ interface Report {
   reported_at: string;
   edition: string;
   plan_id: string;
+  signals_id: string;
   signals_total: number;
   reported: ReportEntry[];
   skipped: ReportEntry[];
@@ -117,6 +118,12 @@ export interface Deps {
 export function planHash(repo: string, items: PlanItem[]): string {
   const content = { repo, items: items.map(({ signal, matches, covers }) => ({ signal, matches, covers })) };
   return createHash("sha256").update(JSON.stringify(content)).digest("hex").slice(0, 16);
+}
+
+/** Identidade dos sinais, sem os `matches`: estável quando o `plan` é refeito
+ *  e a issue recém-criada aparece na busca. Usada no relatório e no marcador. */
+export function signalsHash(items: PlanItem[]): string {
+  return createHash("sha256").update(JSON.stringify(items.map((i) => i.signal))).digest("hex").slice(0, 16);
 }
 
 function loadSecretsOrThrow(): EnvSecrets {
@@ -366,11 +373,14 @@ function commentBody(item: PlanItem, match: IssueMatch): string {
 
 const lastLine = (s: string): string => s.trim().split("\n").filter(Boolean).pop() ?? "";
 
-const issueMarker = (planId: string, index: number): string => `<!-- auto-reporter: ${planId}:${index} -->`;
+const issueMarker = (signalsId: string, index: number): string => `<!-- auto-reporter: ${signalsId}:${index} -->`;
 
 /** Procura a issue pelo marcador, na listagem (a busca do GitHub indexa com atraso). */
 function findCreated(marker: string, repo: string, run: GhRunFn, cwd: string): { url: string | null } | { error: string } {
-  const res = run(["issue", "list", "--repo", repo, "--state", "all", "--limit", "50", "--json", "number,url,body"], cwd);
+  const res = run(
+    ["issue", "list", "--repo", repo, "--state", "all", "--label", "post-mortem", "--limit", "50", "--json", "number,url,body"],
+    cwd,
+  );
   try {
     if (res.status !== 0) throw new Error(res.stderr.trim() || `status ${res.status}`);
     const issues = JSON.parse(res.stdout) as { url: string; body?: string }[];
@@ -413,9 +423,12 @@ function createIssue(
     const missing = [...res.stderr.matchAll(/could not add label: '([^']+)' not found/gi)].map((m) => m[1]);
     if (missing.length === 0) break;
     // `from-edition-*` nasce a cada edição; outra label ausente é só omitida.
-    const lost = missing.filter(
-      (l) => !(/^(from-edition-\d{6}|editor-reported)$/.test(l) && run(["label", "create", l, "--repo", repo], cwd).status === 0),
-    );
+    // `post-mortem` nunca sai: é por ela que `findCreated` acha a issue.
+    const lost = missing.filter((l) => {
+      const creatable = /^(post-mortem|from-edition-\d{6}|editor-reported)$/.test(l);
+      const createdNow = creatable && run(["label", "create", l, "--repo", repo], cwd).status === 0;
+      return !createdNow && l !== "post-mortem";
+    });
     current = current.filter((l) => !lost.includes(l));
     res = create(current);
   }
@@ -456,7 +469,9 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
     }
   }
 
-  // Retomada: o que o mesmo plano já reportou não é enviado de novo.
+  // Retomada: o que já saiu para os mesmos sinais não é enviado de novo, mesmo
+  // com o `plan` refeito. Recalculado dos itens, não lido do disco.
+  const signalsId = signalsHash(plan.items);
   const failedBefore = new Set<number>();
   const reports = editionDirs.map((dir, i) => {
     const edition = plan.editions[i];
@@ -464,12 +479,13 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
     let previous: Partial<Report> = {};
     if (existsSync(path)) {
       const parsed = readJson<Partial<Report>>(path);
-      if (parsed.plan_id === plan.plan_id) previous = parsed;
+      if (parsed.signals_id === signalsId) previous = parsed;
     }
     const report: Report = {
       reported_at: new Date().toISOString(),
       edition,
       plan_id: plan.plan_id,
+      signals_id: signalsId,
       signals_total: plan.items.filter((it) => it.covers[edition]).length,
       reported: previous.reported ?? [],
       skipped: previous.skipped ?? [],
@@ -510,7 +526,7 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
       if (item.signal.kind !== ERROR_LOG_KIND) fail(`ignore não vale para sinal ${item.signal.kind}`);
       else record(item, "skipped", { reason: sanitize(d.reason ?? "ignorado", envSecrets) });
     } else if (d.action === "create") {
-      const marker = issueMarker(plan.plan_id, item.index);
+      const marker = issueMarker(signalsId, item.index);
       // Falha anterior pode ter criado a issue: conferir antes de criar outra.
       const found = failedBefore.has(item.index) ? findCreated(marker, plan.repo, run, cwd) : { url: null };
       const res =

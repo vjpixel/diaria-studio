@@ -10,7 +10,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { applyDecisions, buildPlan, planHash } from "../scripts/auto-reporter-issues.ts";
+import { applyDecisions, buildPlan, planHash, signalsHash } from "../scripts/auto-reporter-issues.ts";
+import { sanitizePublic } from "../scripts/lib/public-sanitize.ts";
 import { signalsFromRuntimeFixLite, signalsFromTestWarnings } from "../scripts/collect-edition-signals.ts";
 import { isDraftProcessed } from "../scripts/find-pending-issue-drafts.ts";
 
@@ -75,7 +76,7 @@ describe("#16737 auto-reporter-issues", () => {
     const [first, errorLog] = gh.calls.filter((c) => c[1] === "create");
     assert.equal(valueOf(first, "--title"), TITLE.replace(EMAIL, "f***[e-mail]"));
     assert.ok(valueOf(first, "--body").includes("não entregou para f***[e-mail]"));
-    assert.deepEqual(valueOf(first, "--body").match(/<!--.*-->/g), [`<!-- auto-reporter: ${plan.plan_id}:0 -->`]);
+    assert.deepEqual(valueOf(first, "--body").match(/<!--.*-->/g), [`<!-- auto-reporter: ${signalsHash(plan.items)}:0 -->`]);
     assert.equal(valueOf(first, "--label"), "post-mortem,from-edition-261222,P1");
     assert.ok(valueOf(errorLog, "--body").includes("quebrou o envio para f***[e-mail]"));
     assert.equal(valueOf(errorLog, "--label"), "post-mortem,from-edition-261222,P2,editor-reported");
@@ -213,13 +214,51 @@ describe("#16737 auto-reporter-issues", () => {
     const gh = fakeGh();
     const dir = edition([signal()]);
     const plan = buildPlan([dir], REPO, deps(gh));
-    plan.items[0].signal.title = `vazou ${EMAIL}`;
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    plan.items[0].signal.title = `vazou ${token}`;
     plan.plan_id = planHash(plan.repo, plan.items);
     writeFileSync(join(dir, "_internal/auto-reporter-plan.json"), JSON.stringify(plan));
     decide(dir, plan.plan_id, [{ index: 0, action: "create" }]);
     applyDecisions([dir], deps(gh));
-    assert.ok(!JSON.stringify(gh.calls).includes("example.com"));
+    assert.equal(gh.calls.filter((c) => c[1] === "create").length, 1);
+    assert.ok(!JSON.stringify(gh.calls).includes(token));
   });
+
+  it("segredo com @ é redigido antes da máscara de e-mail", () => {
+    const value = `senha-falsa-${EMAIL}`;
+    assert.equal(sanitizePublic(`x ${value}`, [{ name: "FAKE", value }]), "x [REDACTED_FAKE]");
+  });
+
+  for (const searchFails of [false, true]) {
+    it(`plan refeito não repete o item já reportado (busca ${searchFails ? "falhando" : "achando a issue nova"})`, () => {
+      const gh = fakeGh();
+      const dir = edition([signal(), signal({ title: "segundo sinal distinto" })]);
+      const first = buildPlan([dir], REPO, deps(gh));
+      decide(dir, first.plan_id, [
+        { index: 0, action: "create" },
+        { index: 1, action: "comment", issue: 1 },
+      ]);
+      assert.equal(applyDecisions([dir], deps(gh)).failed.length, 1);
+      const url = report(dir).reported[0].issue_url;
+
+      const run = (args: string[]) => {
+        const res = gh.run(args);
+        if (args[0] !== "search") return res;
+        if (searchFails) return { status: 1, stdout: "", stderr: "offline" };
+        return { ...res, stdout: JSON.stringify([{ number: 900, title: TITLE, state: "open", closedAt: null }]) };
+      };
+      const again = buildPlan([dir], REPO, { ...deps(gh), run });
+      assert.equal(again.plan_id !== first.plan_id, !searchFails);
+      decide(dir, again.plan_id, [
+        searchFails ? { index: 0, action: "create" } : { index: 0, action: "comment", issue: 900 },
+        { index: 1, action: "ignore" },
+      ]);
+      const before = gh.calls.length;
+      applyDecisions([dir], { ...deps(gh), run });
+      assert.ok(!gh.calls.slice(before).some((c) => c[1] === "create" || c[1] === "comment"));
+      assert.equal(report(dir).reported[0].issue_url, url);
+    });
+  }
 
   it("duas labels ausentes acusadas uma por vez", () => {
     const gh = fakeGh();
@@ -257,11 +296,12 @@ describe("#16737 auto-reporter-issues", () => {
       return { status: 0, stdout: JSON.stringify([{ number: 901, url: `https://github.com/${REPO}/issues/901`, body }]), stderr: "" };
     };
     assert.equal(applyDecisions([dir], { ...deps(gh), run }).failed.length, 1);
-    assert.ok(body.includes(`<!-- auto-reporter: ${plan.plan_id}:0 -->`));
+    assert.ok(body.includes(`<!-- auto-reporter: ${signalsHash(plan.items)}:0 -->`));
     listFails = false;
     assert.deepEqual(applyDecisions([dir], { ...deps(gh), run }).issues_created, ["#901"]);
     assert.equal(gh.calls.filter((c) => c[1] === "create").length, 1);
-    assert.ok(!gh.calls.some((c) => c[1] === "list" && c.includes("--search")));
+    const lists = gh.calls.filter((c) => c[1] === "list");
+    assert.ok(lists.length > 0 && lists.every((c) => !c.includes("--search") && valueOf(c, "--label") === "post-mortem"));
     assert.equal(report(dir).failed.length, 0);
   });
 
