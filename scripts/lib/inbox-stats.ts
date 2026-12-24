@@ -161,7 +161,7 @@ export function countSubmissionSources(
     senders.add(entry.sender ? extractEmail(entry.sender).toLowerCase() : `legacy:${entry.thread_id ?? i}`);
   }
   for (const block of blocks) {
-    if (!block.from || canonicalizeGmail(block.from) === canonicalizeGmail(editorEmail)) {
+    if (!block.from || canonicalizeGmail(extractEmail(block.from)) === canonicalizeGmail(editorEmail)) {
       emails.add(`${block.iso}\n${block.subject}`);
     } else {
       // Forward com From original preservado participa do mesmo conjunto da captura.
