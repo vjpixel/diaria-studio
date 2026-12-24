@@ -81,6 +81,7 @@ import {
   applyLegacySlugCorrections,
   UnresolvedMergeTagError,
 } from "./lib/site-archive-pages.ts";
+import { externalizeInlineBlocks, writeSharedAssets } from "./lib/site-shared-assets.ts"; // #13995
 import { loadKitCache } from "./lib/shared/edition-cache-reader.ts";
 import { resolveNewsletterBackend } from "./lib/shared/newsletter-read-source.ts";
 
@@ -312,7 +313,10 @@ export function generateArchivePages(
     }
     const pageDir = join(outDir, post.slug);
     mkdirSync(pageDir, { recursive: true });
-    writeFileSync(join(pageDir, "index.html"), html, "utf8");
+    // #13995: blocos comuns viram arquivo em `{public}/assets/comum` (irmã de `p/`).
+    const page = externalizeInlineBlocks(html);
+    writeSharedAssets(dirname(outDir), page.assets);
+    writeFileSync(join(pageDir, "index.html"), page.html, "utf8");
     writtenSlugs.add(post.slug);
     writtenPosts.push(post);
   }
