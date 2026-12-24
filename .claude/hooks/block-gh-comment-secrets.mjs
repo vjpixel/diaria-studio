@@ -286,7 +286,7 @@ const RUNS_NESTED_SCRIPT = new RegExp(`${NESTED_SHELL}\\s`);
  * aspas simples, o corpo de heredoc com delimitador entre aspas e comentários.
  * `$(...)` fica dentro do comando que o contém.
  */
-function shellSegments(src) {
+function shellSegments(src, unquotedLines = []) {
   const segs = [];
   const open = []; // `(` e `$(` abertos; guarda se estava entre aspas duplas
   const heredocs = [];
@@ -304,7 +304,7 @@ function shellSegments(src) {
       const j = src.indexOf("'", i + 1);
       const stop = j === -1 ? src.length : j;
       // `bash -c '...'` e `eval '...'` executam o texto
-      if (BEFORE_NESTED_SCRIPT.test(cur)) segs.push(...shellSegments(src.slice(i + 1, stop)));
+      if (BEFORE_NESTED_SCRIPT.test(cur)) segs.push(...shellSegments(src.slice(i + 1, stop), unquotedLines));
       // nome de arquivo entre aspas simples dentro de `$(cat ...)` se mantém
       cur += /(?:\$\(|`)\s*(?:(?:cat|head|tail)\s+(?:[^\s()`]+\s+)*|<\s*)$/.test(cur) ? src.slice(i, stop + 1) : "''";
       i = stop;
@@ -325,7 +325,10 @@ function shellSegments(src) {
           const line = src.slice(i + 1, e).replace(/\r$/, "");
           i = e;
           if (line.replace(/^\t+/, "") === delim) break;
-          if (!quoted) cur += `\n${line}`;
+          if (!quoted) {
+            cur += `\n${line}`;
+            unquotedLines.push(line);
+          }
         }
       }
       if (open.length === 0 && !dq) end();
@@ -679,7 +682,7 @@ function allCommands(src, depth = 0) {
       if (c !== -1) script = w.slice(c + 1).find((a) => !a.startsWith("-")) ?? null;
       else if (w.slice(1).every((a) => a.startsWith("-"))) script = cmd.stdin[0] ?? null;
     }
-    return [{ cmd, cmds }, ...(script ? allCommands(script, depth + 1) : [])];
+    return [{ cmd, cmds, nested: Boolean(script), script },...(script ? allCommands(script, depth + 1) : [])];
   });
 }
 
@@ -729,6 +732,80 @@ function writtenByHeredoc(command, value) {
   return writes.length > 0 && writes.every(({ cmd, cmds }) => fedByHeredoc(cmds, cmd));
 }
 
+/** Comandos que, fora por redirecionamento, não alteram um arquivo já gravado. */
+const CANNOT_REWRITE = new Set(
+  ["cat", "tee", "head", "tail", "wc", "grep", "ls", "test", "[", "[[", "echo", "printf", "true", "false", ":", "sleep", "date", "pwd", "cd", "mkdir", "rm", "fi", "done"],
+);
+
+const baseName = (p) => p.split(/[\\/]/).pop();
+const sameName = (a, b) => baseName(a).toLowerCase() === baseName(b).toLowerCase();
+
+/** Redirecionamento que com certeza não grava outra coisa em `value` (nem em outra grafia dele). */
+function writesElsewhere({ op, target }, value) {
+  if (!FILE_WRITE_OPS.has(op) || target === "/dev/null" || (op === ">&" && /^(?:\d+|-)$/.test(target))) return true;
+  // `value` exato: quem grava é conferido por `writtenByHeredoc`. Sem distinção de maiúsculas (NTFS/APFS).
+  return target === value || (!/[$`*?[{~]/.test(target) && !sameName(target, value));
+}
+
+/** O comando pode reescrever `value` (`cp`, `mv`, `sed -i`, redirecionamento sem heredoc...)? */
+function mayRewrite({ cmd, cmds, nested }, value) {
+  if (!cmd.redirects.every((r) => writesElsewhere(r, value))) return true;
+  if (cmd.redirects.some((r) => FILE_WRITE_OPS.has(r.op) && r.target === value) && !fedByHeredoc(cmds, cmd)) return true;
+  if (nested) return false; // `bash -c`/`eval`: os comandos de dentro são conferidos um a um
+  const [head, ...args] = shellLib.resolveCommandWords(cmd.words);
+  if (head === undefined) return false;
+  const name = baseName(head);
+  if (name === "gh") return args.some((a) => ["download", "clone", "checkout"].includes(a));
+  if (name === "git") return !/^(?:add|commit|push|status)$/.test(args[0] ?? "") || args.some((a) => a.startsWith("--output"));
+  if (name === "tee") {
+    // `tee` no próprio `value` só com heredoc; destino com expansão pode cair nele
+    if (args.includes(value)) return !fedByHeredoc(cmds, cmd);
+    return args.some((a) => /[$`*?[{~]/.test(a) || (!a.startsWith("-") && sameName(a, value)));
+  }
+  return !CANNOT_REWRITE.has(name);
+}
+
+/** `value` relativo e um `cd` depois do comando que o grava: o publicado pode ser outro arquivo. */
+function cdAfterWrite(commands, value) {
+  if (isAbsolute(value)) return false;
+  const words = ({ cmd }) => shellLib.resolveCommandWords(cmd.words);
+  const at = commands.findIndex((c) => {
+    if (c.cmd.redirects.some((r) => FILE_WRITE_OPS.has(r.op) && r.target === value)) return true;
+    const [head, ...args] = words(c);
+    return baseName(head ?? "") === "tee" && args.includes(value);
+  });
+  return at !== -1 && commands.slice(at + 1).some((c) => baseName(words(c)[0] ?? "") === "cd");
+}
+
+/** Há substituição de comando em `text` (`\$(` e crase escapada são texto)? */
+const hasSubstitution = (text) => /\$\(|`/.test(text.replace(/\\\\/g, "  ").replace(/\\[$`]/g, "  "));
+
+/**
+ * #16505: o comando grava `value` por heredoc, mas o que será publicado pode não
+ * ser o texto do heredoc: outro comando da linha pode reescrever o arquivo, um
+ * `cd` depois pode apontar para outro, ou um heredoc sem aspas substitui saída
+ * de comando.
+ */
+function heredocContentUnverifiable(command, value) {
+  if (!shellLib || !command.includes("<<")) return false;
+  const v = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!new RegExp(`(?:>\\s*|\\btee\\s+)["']?${v}["']?(?=$|[\\s;&|<)])`).test(command)) return false;
+  const commands = allCommands(command);
+  if (commands.some((c) => mayRewrite(c, value)) || cdAfterWrite(commands, value)) return true;
+  // linhas de corpo sem aspas pela posição (`shellSegments`): citar a linha de
+  // abertura em outro heredoc não esconde o operador real
+  const unquotedLines = [];
+  for (const src of [command, ...commands.map((c) => c.script)]) if (src) shellSegments(src, unquotedLines);
+  if (unquotedLines.some(hasSubstitution)) return true;
+  // operador citado dentro de um corpo que é só texto não conta
+  const operators = commands
+    .filter(({ nested }) => !nested)
+    .flatMap(({ cmd }) => cmd.stdin)
+    .reduce((text, body) => (body ? text.split(body).join("") : text), command);
+  if (!/(?<!<)<<(?!<)-?[ \t]*[A-Za-z0-9_]/.test(operators)) return false;
+  return commands.flatMap(({ cmd }) => cmd.stdin).some(hasSubstitution);
+}
+
 /** Diretório dos `cd` literais do comando, para resolver caminho relativo. */
 function effectiveCwd(command, cwd) {
   let dir = cwd || process.cwd();
@@ -750,6 +827,7 @@ export function evaluate(
   const inputs = publishedInputs(command);
   const required = new Set(inputs.files);
   const unreadable = [];
+  const unverifiable = [];
   const scan = (file) => {
     for (const n of findSecrets(readFile(file), envSecrets)) found.add(n);
   };
@@ -758,6 +836,8 @@ export function evaluate(
       if (required.has(f) && !writtenByHeredoc(command, f)) unreadable.push(name);
     };
     try {
+      // nega mesmo com o arquivo legível: o que está no disco pode ser o conteúdo antigo
+      if (required.has(f) && heredocContentUnverifiable(command, f)) unverifiable.push(f);
       const expanded = expandPath(f, command, env);
       if (expanded === null) throw new Error("expansão não resolvida");
       const p = normalizeMsysPath(expanded);
@@ -788,6 +868,13 @@ export function evaluate(
       `o que parece um segredo (${[...found].join(", ")}). O repositório é público ` +
       `e o provedor revoga a chave ao detectá-la. Remova o valor do corpo ` +
       `(cite só o nome da variável, ex. OPENROUTER_API_KEY) e rode de novo.`
+    );
+  }
+  if (unverifiable.length > 0) {
+    return (
+      `Bloqueado (#16505): o comando grava ${unverifiable.join(", ")} por heredoc, mas o conteúdo publicado pode ` +
+      "ser outro (um comando da mesma linha pode reescrever o arquivo, ou o heredoc sem aspas substitui saída de " +
+      "comando). Grave o arquivo numa chamada anterior e publique em outra, ou use `--body-file - <<'EOF'`."
     );
   }
   if (unreadable.length > 0) {
