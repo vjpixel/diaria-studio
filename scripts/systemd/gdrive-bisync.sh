@@ -47,6 +47,11 @@
 # na linha de comando quando GDRIVE_WORKDIR vem preenchido
 # (test/gdrive-data-bisync-12478.test.ts trava a linha inteira).
 #
+# Conflito sem vencedor (#16585): o rclone renomeia as duas versões e o nome
+# original some. Com GDRIVE_RESTORE_CONFLICTS=1 (só o wrapper de data/ liga),
+# a rodada recria o original por CÓPIA da `.conflictN` mais nova; ver
+# restore_orphan_conflicts.
+#
 # Testável sem tocar produção: GDRIVE_* e RCLONE_BIN sobrescrevíveis por env.
 
 set -u
@@ -435,12 +440,77 @@ if [ -f "$PENDING_RESYNC" ] && [ "$DRY_RUN" -eq 0 ] && [ "$RESYNC" -eq 0 ] && [ 
   fi
 fi
 
+# Restauração do original sumido em conflito sem vencedor (#16585). "Novo
+# nesta rodada" = `.conflictN` que não estava na listagem de ANTES do rclone
+# (o mtime não serve: a cópia guarda o da versão antiga). Cópia antiga nunca
+# restaura nada (o original pode ter sido apagado de propósito), e original
+# existente nunca é sobrescrito. Entre as cópias novas do mesmo arquivo vence
+# o mtime mais recente; no empate, o menor N (`.conflict1` é a do Path1, o
+# Drive). As cópias ficam onde estão. O arquivo recriado guarda o mtime
+# (`cp -p`) e só existe deste lado, então a rodada seguinte apenas o sobe.
+CONFLICTS_BEFORE="$STATE_DIR/conflicts-before.txt"
+CONFLICTS_AFTER="$STATE_DIR/conflicts-after.txt"
+CONFLICTS_NEW="$STATE_DIR/conflicts-new.txt"
+
+# Listagem ordenada das cópias em $1; falha do find não vira lista parcial.
+list_conflicts() {
+  find "$LOCAL" -type d -name '_conflitos-*' -prune -o -type f -name '*.conflict[0-9]*' -print > "$1.tmp" &&
+    LC_ALL=C sort "$1.tmp" > "$1"
+}
+
+restore_orphan_conflicts() {
+  if ! list_conflicts "$CONFLICTS_AFTER" ||
+    ! LC_ALL=C comm -13 "$CONFLICTS_BEFORE" "$CONFLICTS_AFTER" > "$CONFLICTS_NEW"; then
+    echo "gdrive-bisync: aviso — nao consegui listar as copias de conflito; nada restaurado (#16585)" >&2
+    return 0
+  fi
+  while IFS= read -r c; do
+    orig="${c%.conflict*}"
+    n="${c#"$orig".conflict}"
+    case "$n" in ''|*[!0-9]*) continue ;; esac
+    # cópia de cópia: o "original" seria outra .conflictN
+    case "${orig##*/}" in *.conflict[0-9]*) continue ;; esac
+    if [ -e "$orig" ] || [ -L "$orig" ]; then continue; fi
+    best="$c"
+    best_n="$n"
+    while IFS= read -r o; do
+      m="${o#"$orig".conflict}"
+      [ "$m" != "$o" ] || continue
+      case "$m" in ''|*[!0-9]*) continue ;; esac
+      if [ "$o" -nt "$best" ] || { [ ! "$best" -nt "$o" ] && [ "$m" -lt "$best_n" ]; }; then
+        best="$o"
+        best_n="$m"
+      fi
+    done < "$CONFLICTS_NEW"
+    # `.tmp` está fora do filtro do sync; `mv -n` não sobrescreve um original
+    # que outra escrita tenha criado nesse meio-tempo.
+    tmp="$orig.restore.tmp"
+    if cp -p "$best" "$tmp" && mv -n "$tmp" "$orig" && [ ! -e "$tmp" ]; then
+      echo "gdrive-bisync: conflito sem vencedor: ${orig#"$LOCAL"/} recriado a partir de ${best##*/}; as copias .conflict ficam (#16585)" >&2
+    else
+      rm -f "$tmp"
+      echo "gdrive-bisync: aviso — nao recriei ${orig#"$LOCAL"/} a partir de ${best##*/}; conferir a mao (#16585)" >&2
+    fi
+  done < "$CONFLICTS_NEW"
+}
+
 if [ "$PENDING_RUN" -eq 1 ]; then
   run_bisync "$@" --resync --resync-mode newer
   echo "gdrive-bisync: resync automatico pendente terminou com exit $RC (#12590)" >&2
   echo "gdrive-bisync: aviso — o resync automatico une os dois lados e nao apaga nada: arquivo apagado em um lado durante a rodada pode ter voltado do outro (#12444)" >&2
 else
+  # Nunca em --resync (ele une os dois lados e pode trazer cópia antiga, que
+  # pareceria nova) nem em --dry-run. Roda antes dos retries, que são resync.
+  restore=0
+  if [ "${GDRIVE_RESTORE_CONFLICTS:-0}" = 1 ] && [ "$DRY_RUN" -eq 0 ] && [ "$RESYNC" -eq 0 ]; then
+    if list_conflicts "$CONFLICTS_BEFORE"; then
+      restore=1
+    else
+      echo "gdrive-bisync: aviso — nao consegui listar as copias de conflito; a rodada nao restaura nada (#16585)" >&2
+    fi
+  fi
   run_bisync "$@"
+  if [ "$restore" -eq 1 ]; then restore_orphan_conflicts; fi
 fi
 attempt=0
 while [ "$RC" -eq 7 ] && [ "$DRY_RUN" -eq 0 ] && auth_error_in_log; do
