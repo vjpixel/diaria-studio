@@ -217,6 +217,7 @@ Review automatico (review-test-email + lint-test-email-*): {review_status_block 
 {"Site: PR #" + SITE_PR_GATE.prNumber + " " + (kind merged → "MERGED ✓" | pending → "CI rodando — §6c-site espera até 9min antes do Schedule" | blocked/cannot-verify → "⛔ " + reason + " — o Schedule NÃO sai sem o merge (#10160)"), SÓ se o state tiver PR}
 {"📋 Pedidos editoriais aceitos: " + resumo de §6b2, SÓ se o arquivo existia}
 {"⚠ Vídeo do D1 pode não abrir para o leitor: " + warning, SÓ se check-video-before-publish devolveu link-may-not-open (§6b, #12598)}
+{linha "⚠ Checagem de fatos: …" de §6b, SÓ se houver (#16738)}
 
 Social agendado:
   LinkedIn  D1 {hh:mm BRT} · D2 {hh:mm BRT} · D3 {hh:mm BRT} · UM {hh:mm BRT, se o 4º post saiu — #9568}
@@ -299,15 +300,8 @@ Este log vai no MESMO Bash do `schedule-newsletter-kit.ts` (#14039): `out=$(npx 
 
 #### §6d-kit-social-retry — backstop de Threads/X (#7405, neutralizado pelo #7420)
 
-**Histórico:** `{edition_url}` costumava vir do `public_url`
-do broadcast (só ganhava slug depois do broadcast sair de `"draft"`),
-quebrando Threads/X (únicos 2 canais com o link INLINE no texto) na Etapa 5.
-**Corrigido em #7420:** `publish-newsletter-kit.ts` agora grava
-`05-edition-url.txt` com `deriveEditionUrl(d1.title)` — URL PRÓPRIA
-(`https://diar.ia.br/p/{seoSlug(d1Title)}`, `diar.ia.br` é nosso desde o
-cutover #467 — a mesma que o bloco WhatsApp já crava no e-mail), derivada só
-do título, sem chamada de rede. **Threads/X já saem certos na Etapa 5**;
-este passo virou backstop pra edições legadas.
+**Threads/X já saem certos na Etapa 5** (#7420: `05-edition-url.txt` nasce com a
+URL própria, derivada do título do D1); este passo é backstop de edições legadas.
 
 Rodar mesmo assim (idempotente, sem custo — o script recusa sobrescrever uma
 URL própria já resolvida, `reason:"already_own_domain"`):
@@ -369,7 +363,7 @@ Mesmo Bash do `schedule-daily-brevo.ts` (#14039), na forma do §6d-kit: `out=$(.
 
 ### 6d-pessoal. (aposentado, #11398)
 
-Não arma mais nada. O post pessoal do LinkedIn (4º post no perfil vjpixel, #9568) foi desligado a pedido do editor em 27/10/2026 — ver a nota antes do gate de §6c. Intenção já armada por edição anterior (`_internal/06-linkedin-personal.json`) não é disparada: a task `Diaria-LinkedIn-Personal` não roda mais o `--fire-due` e a `-Catchup` está `enabled: false` em `scripts/lib/scheduled-tasks.ts`.
+Não arma mais nada (ver a nota antes do gate de §6c). Intenção antiga em `_internal/06-linkedin-personal.json` não é disparada: nenhuma task habilitada roda o `--fire-due`.
 
 ### 6e-nextags. Link da edição na NexTags (opcional, #14918, #14980)
 

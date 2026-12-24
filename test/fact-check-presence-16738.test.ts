@@ -1,7 +1,7 @@
 /**
  * #16738: em `--no-gates`, um fact-checker que não rodou não avisava ninguém.
  */
-import { describe, it, afterEach } from "node:test";
+import { describe, it, afterEach, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,18 +13,21 @@ import {
   stage6FactCheckWarning,
 } from "../scripts/lib/fact-check-presence.ts";
 import { computeContentHash } from "../scripts/lib/fact-check-staleness.ts";
-import { getRulesForStage } from "../scripts/lib/invariant-checks/index.ts";
-import { printFactCheckWarning } from "../scripts/pipeline-sentinel.ts";
+import { computeUnitHashes, readUnitSourceInputs } from "../scripts/lib/fact-check-units.ts";
+import { runSentinelCli } from "../scripts/pipeline-sentinel.ts";
 
 const NEWS = "A empresa levantou US$ 10 milhões.\n";
 const SOCIAL = "## d1\nLeia em {edition_url}\n";
+const UNIT_NEWS =
+  "DESTAQUE 1 | MERCADO\n\nTexto um.\n\n---\n\nDESTAQUE 2 | BRASIL\n\nTexto dois.\n\n---\n\nRADAR\n\nUm item.\n";
+const UNIT_SOCIAL = "# Social\n## um\nx\n## d1\num\n## d2\ndois\n";
 const dirs: string[] = [];
 
-function edition(social = SOCIAL): string {
+function edition(social = SOCIAL, newsletter = NEWS): string {
   const dir = mkdtempSync(join(tmpdir(), "fc16738-"));
   dirs.push(dir);
   mkdirSync(join(dir, "_internal"));
-  writeFileSync(join(dir, "02-reviewed.md"), NEWS);
+  writeFileSync(join(dir, "02-reviewed.md"), newsletter);
   writeFileSync(join(dir, "03-social.md"), social);
   return dir;
 }
@@ -34,6 +37,21 @@ function writeFactCheck(dir: string, newsletter = NEWS, checkedAt = "a"): void {
     join(dir, "_internal", "fact-check.json"),
     JSON.stringify({ claims: [], checked_at: checkedAt, content_hash: computeContentHash(newsletter, SOCIAL) }),
   );
+}
+
+/** Edição com carimbo por unidade, como o `run-fact-checker.ts` grava. */
+function unitEdition(): string {
+  const dir = edition(UNIT_SOCIAL, UNIT_NEWS);
+  writeFileSync(
+    join(dir, "_internal", "fact-check.json"),
+    JSON.stringify({
+      claims: [],
+      checked_at: "a",
+      content_hash: computeContentHash(UNIT_NEWS, UNIT_SOCIAL),
+      unit_hashes: computeUnitHashes(UNIT_NEWS, UNIT_SOCIAL, readUnitSourceInputs(join(dir, "_internal"))),
+    }),
+  );
+  return dir;
 }
 
 afterEach(() => {
@@ -48,10 +66,19 @@ describe("aviso de checagem de fatos (#16738)", () => {
     assert.equal(checkFactCheckPresence(dir), null);
   });
 
-  it("content_hash defasado avisa", () => {
+  it("content_hash defasado avisa, no plural quando os dois arquivos mudaram", () => {
     const dir = edition();
     writeFactCheck(dir, "texto antigo");
-    assert.equal(checkFactCheckPresence(dir)?.kind, "stale");
+    assert.match(checkFactCheckPresence(dir)?.message ?? "", /02-reviewed\.md mudou depois/);
+    writeFileSync(join(dir, "03-social.md"), "## d1\noutro\n");
+    assert.match(checkFactCheckPresence(dir)?.message ?? "", /02-reviewed\.md e 03-social\.md mudaram depois/);
+  });
+
+  it("saída crua do fact-checker, que a validação recusou, avisa", () => {
+    const dir = edition();
+    writeFileSync(join(dir, "_internal", "fact-check.json"), JSON.stringify({ claims: [{ foo: 1 }] }));
+    assert.equal(checkFactCheckPresence(dir)?.kind, "unvalidated");
+    assert.match(stage6FactCheckWarning(dir) ?? "", /não foi validado/);
   });
 
   it("JSON quebrado ou sem claims[] avisa", () => {
@@ -62,12 +89,35 @@ describe("aviso de checagem de fatos (#16738)", () => {
     }
   });
 
+  it("com unit_hashes, espaço no fim e mudança fora dos destaques não avisam", () => {
+    const dir = unitEdition();
+    writeFileSync(join(dir, "03-social.md"), `${UNIT_SOCIAL} `);
+    assert.equal(checkFactCheckPresence(dir), null);
+    writeFileSync(join(dir, "02-reviewed.md"), UNIT_NEWS.replace("Um item.", "Outro item."));
+    assert.equal(checkFactCheckPresence(dir), null);
+  });
+
+  it("com unit_hashes, a mudança num destaque avisa e diz qual", () => {
+    const dir = unitEdition();
+    writeFileSync(join(dir, "02-reviewed.md"), UNIT_NEWS.replace("Texto dois.", "Texto 2."));
+    assert.match(checkFactCheckPresence(dir)?.message ?? "", /o destaque D2 mudou depois/);
+    writeFileSync(join(dir, "03-social.md"), UNIT_SOCIAL.replace("## d1\num", "## d1\noutro"));
+    assert.match(checkFactCheckPresence(dir)?.message ?? "", /os destaques D1 e D2 mudaram depois/);
+  });
+
   it("URL da edição resolvida no social não conta como defasagem", () => {
     const url = "https://example.com/p/x";
     const dir = edition(SOCIAL.replace("{edition_url}", url));
     writeFileSync(join(dir, "_internal", "05-edition-url.txt"), url);
     writeFactCheck(dir);
     assert.equal(checkFactCheckPresence(dir), null);
+  });
+
+  it("falha ao gravar o aviso não engole a linha", (t) => {
+    t.mock.method(console, "warn", () => {});
+    const dir = edition();
+    mkdirSync(join(dir, FACT_CHECK_WARNING_REL));
+    assert.match(recordFactCheckWarning(dir) ?? "", /Checagem de fatos/);
   });
 
   it("o aviso gravado some quando o fact-check passa a estar em dia", () => {
@@ -90,21 +140,29 @@ describe("aviso de checagem de fatos (#16738)", () => {
     writeFactCheck(dir, "outro", "b");
     assert.equal(stage6FactCheckWarning(dir), null);
   });
+});
 
-  it("invariante só roda com phase post-fact-check", () => {
-    const ids = (phase?: "post-fact-check") => getRulesForStage(4, { phase }).map((r) => r.id);
-    assert.ok(!ids().includes("fact-check-present"));
-    const rule = getRulesForStage(4, { phase: "post-fact-check" }).find((r) => r.id === "fact-check-present");
-    assert.equal(rule?.run(edition())[0]?.severity, "warning");
-  });
-
-  it("o sentinel imprime a linha nas Etapas 4 e 6", (t) => {
+describe("pipeline-sentinel write imprime o aviso (#16738)", () => {
+  function write(t: TestContext, step: number): string {
+    const cwd = mkdtempSync(join(tmpdir(), "fc16738-cli-"));
+    dirs.push(cwd);
+    const dir = join(cwd, "data", "editions", "270101");
+    mkdirSync(join(dir, "_internal"), { recursive: true });
+    writeFileSync(join(dir, "02-reviewed.md"), NEWS);
     const log = t.mock.method(console, "log", () => {});
-    const dir = edition();
-    printFactCheckWarning(dir, 4);
-    printFactCheckWarning(dir, 6);
-    printFactCheckWarning(dir, 5);
-    assert.equal(log.mock.callCount(), 2);
-    assert.match(String(log.mock.calls[0].arguments[0]), /Checagem de fatos/);
-  });
+    t.mock.method(console, "warn", () => {});
+    t.mock.method(console, "error", () => {});
+    // Fora do assunto: o gate de invariantes reprovaria a edição sintética.
+    runSentinelCli(
+      ["write", "--edition", "270101", "--step", String(step), "--outputs", "02-reviewed.md", "--bypass-reason", "teste"],
+      cwd,
+    );
+    return log.mock.calls.map((c) => String(c.arguments[0])).join("\n");
+  }
+
+  for (const step of [4, 6]) {
+    it(`Etapa ${step}`, (t) => {
+      assert.match(write(t, step), /⚠ Checagem de fatos: _internal\/fact-check\.json ausente/);
+    });
+  }
 });

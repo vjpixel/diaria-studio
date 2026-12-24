@@ -30,7 +30,6 @@ const EXPECTED_RULES: Array<[id: string, sourceIssue: string]> = [
   ["reviewed-no-pending-placeholder", "#12259"],
   ["reviewed-no-aprofunde-block", "#14657"],
   ["reviewed-onedrive-conflict-copy", "#12259"],
-  ["fact-check-present", "#16738"],
   ["source-not-read", "#12258"],
   ["paywall-destaque-conditions", "#12537"],
   ["use-melhor-sentinel", "#2464"],
