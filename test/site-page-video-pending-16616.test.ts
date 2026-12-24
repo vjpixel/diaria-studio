@@ -140,6 +140,9 @@ describe("#16616 — republicação pendente da página", () => {
       assert.equal(sent.length, 1);
       assert.equal(sent[0].fingerprint, "261103");
       assert.ok(sent[0].body.includes(PR));
+      // À mão, o publisher precisa deixar um waiter para mergear a PR.
+      assert.ok(sent[0].body.includes("--no-wait-merge"));
+      assert.ok(!sent[0].body.includes("--no-merge-waiter"));
     });
   });
 

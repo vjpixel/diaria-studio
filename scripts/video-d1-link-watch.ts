@@ -344,7 +344,8 @@ export async function notifySiteRepublishGaveUp(
         `Motivo: ${gaveUp.reason}`,
         "",
         "Confira a PR e mergeie, ou republique com",
-        `\`npx tsx ${sitePageRepublishArgs(editionDir).join(" ")}\`.`,
+        // Sem `--no-merge-waiter`: à mão, é o waiter do publisher que mergeia.
+        `\`npx tsx ${sitePageRepublishArgs(editionDir).filter((a) => a !== "--no-merge-waiter").join(" ")}\`.`,
       ].join("\n"),
     },
     { cwd: ROOT },
