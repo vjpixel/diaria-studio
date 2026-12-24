@@ -74,6 +74,12 @@ scripts/reconcile-overnight-report.ts --report data/overnight/{AAMMDD}/report.md
 grava no fim do arquivo o estado real de cada PR da rodada (bloco
 idempotente); `run-merge-train.ts --report <path>` roda o mesmo ao terminar.
 
+**Depois de mergear calibração** (PR com `editorial-signoff:approved`, #7972):
+`npx tsx scripts/check-calibration-regression.ts --applied-at AAAA-MM-DD` (data do
+merge; roda a suíte inteira, `--skip-tests` se a CI do merge já cobriu). O sinal
+de leitor só existe com edições publicadas depois da data: repetir então. Exit 1 =
+abrir issue P1; o revert não é automático.
+
 ## 15. Critérios de agrupamento em lotes (#2024, #3453 Rec 3, teto #2754)
 
 **Escopo diferente dos itens 1-13 acima**: estes não são regras que o
@@ -199,6 +205,13 @@ Responder com "Sigo despachando X e Y" (informar, retomando de fato), nunca
 com uma pergunta que reabre algo já decidido (histórico: `docs/rodadas-autonomas-historico.md#dr-7886`).
 
 ## 18. `session-registry.ts claim-issue`/`is-claimed` — nunca em comando encadeado (#5751)
+
+**Cópias de conflito em `data/sessions/` (manual, nunca em task).** Os dois são
+dry-run sem `--push`; nesta ordem: `npx tsx
+scripts/session-registry-reconcile-claims.ts` (funde no arquivo real as claims
+presas nas cópias; não apaga) e depois `npx tsx
+scripts/session-registry-cleanup-safebackups.ts` (apaga as cópias já
+redundantes). Ler o dry-run antes de repetir com `--push`.
 
 **Escopo diferente dos itens 1-14**: como os itens 15-17, este é critério do
 **coordenador** (overnight/develop/continuo) — é ele quem chama
@@ -659,6 +672,10 @@ e o `.git` não está quebrado. Não tentar reparar o checkout compartilhado.
    clone.
 
 A recusa do `gh pr create` pelo hook de typecheck no clone é a parte do implementador: item 33 de `context/overnight-dispatch-rules.md`.
+
+**Processo de teste órfão de worktree removido (#8661, manual, só POSIX):**
+`npx tsx scripts/orphaned-test-process-sweep.ts --dry-run` lista; sem
+`--dry-run` mata por PID.
 
 **Limpeza é do coordenador, nunca do subagente** (o `rm -rf` do clone é negado ao subagente). `cleanup-merged-worktrees.ts` não enxerga clones (não são
 worktrees deste repo), então o coordenador anota no `plan.json` o caminho do

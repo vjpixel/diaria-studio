@@ -13,3 +13,15 @@ O comando renderiza novamente o HTML neutro, substitui as imagens já disponíve
 O site usa o publicador existente, com `--no-wait-merge --no-merge-waiter`: abre/atualiza a publicação via PR sem merge automático. A saída mostra o resultado; a página só muda depois do merge/deploy pelo fluxo responsável. O comando não afirma que o deploy terminou.
 
 As superfícies não são transacionais: se o site falhar depois da confirmação do Kit, o Kit já terá recebido a correção. O erro e as mensagens anteriores identificam até onde chegou. Revise o resultado antes de repetir. Os caches de publicação do Kit não são regravados: eles continuam descrevendo a publicação/teste anterior.
+
+## Post do LinkedIn que já saiu com formato ou texto errado (#15610)
+
+Só o 4º post (`um`). O que ainda está na fila se cancela com `retract-social-destaque.ts`, não por aqui.
+
+```bash
+npx tsx scripts/replace-linkedin-post.ts --edition-dir data/editions/AAMMDD --destaque um            # dry-run
+npx tsx scripts/replace-linkedin-post.ts --edition-dir data/editions/AAMMDD --destaque um --confirm  # enfileira o substituto
+npx tsx scripts/replace-linkedin-post.ts --edition-dir data/editions/AAMMDD --destaque um --new-urn urn:li:share:... --confirm  # confere e apaga o antigo
+```
+
+Com `--confirm`, a 1ª chamada termina com exit 3 (`awaiting_new_urn`) e deixa o post antigo no ar. A seguinte vai depois de o substituto disparar (cerca de 4 min), com o URN dele. As duas precisam de `LINKEDIN_ACCESS_TOKEN`, `DIARIA_LINKEDIN_CRON_URL` e `DIARIA_LINKEDIN_CRON_TOKEN`.
