@@ -134,6 +134,7 @@ import {
   type UseMelhorDispatchSummary,
   type UseMelhorReadyPlan,
 } from "./lib/use-melhor-dispatch.ts"; // #9568 — 4º post (USE MELHOR)
+import { resolveSocialCarousel, type SocialCarousel } from "./lib/narrative-carousel.ts"; // #16582
 import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts"; // #12584 — slides do carrossel diário (#6005)
 import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893 — capa do carrossel com o indicador
 import {
@@ -712,6 +713,8 @@ export type LinkedInDocumentPlan =
       status: "ready";
       /** Os 5 slides (capa → p1 → p2 → p3 → CTA), na ordem do carrossel. */
       carouselImageUrls: string[];
+      /** #16582: qual carrossel virou o documento. */
+      carouselFormat?: SocialCarousel["format"];
       /** Gera e hospeda o PDF; chamado só na rota do Worker. */
       prepareDocument: () => Promise<LinkedInDocument>;
     }
@@ -807,6 +810,8 @@ export async function dispatchEntry(
   const formatTag = (format: LinkedInDailyFormat, extra: Record<string, string | undefined> = {}): Record<string, string> => {
     if (!docPlan) return {};
     const out: Record<string, string> = { format };
+    // #16582: imagem única não é carrossel nenhum.
+    if (format !== "single_image" && docPlan.status === "ready" && docPlan.carouselFormat) out.carousel_format = docPlan.carouselFormat;
     for (const [k, v] of Object.entries(extra)) if (v !== undefined) out[k] = v;
     return out;
   };
@@ -1511,6 +1516,7 @@ async function main(): Promise<number | void> {
   const imageUrlByDestaque: Record<string, string | null> = {};
   // #12584 — os 5 slides do carrossel diário (tudo-ou-nada), base do documento PDF.
   const carouselUrlsByDestaque: Record<string, string[] | null> = {};
+  const carouselFormatByDestaque: Record<string, SocialCarousel["format"]> = {};
   for (const d of destaques) {
     let imageUrl: string | null = null;
     carouselUrlsByDestaque[d] = null;
@@ -1520,7 +1526,10 @@ async function main(): Promise<number | void> {
         const imgCache = JSON.parse(readFileSync(imgCachePath, "utf8")) as ImageCacheFile;
         // #14893: o documento PDF desliza — capa com o indicador quando o flag
         // está ligado. A imagem única (`imageUrl`, abaixo) segue o `d{N}_4x5` sem seta.
-        carouselUrlsByDestaque[d] = resolveCarouselImageUrls(imgCache.images, d, { swipeCover: isCarouselSwipeIndicatorEnabled(), ctaNetwork: "linkedin" }); // #16031: CTA "Assine em diar.ia.br."
+        // #16582: o carrossel ilustrado aprovado vira o documento.
+        const carousel = resolveSocialCarousel(editionDir, d, resolveCarouselImageUrls(imgCache.images, d, { swipeCover: isCarouselSwipeIndicatorEnabled(), ctaNetwork: "linkedin" })); // #16031: CTA "Assine em diar.ia.br."
+        carouselUrlsByDestaque[d] = carousel.urls;
+        carouselFormatByDestaque[d] = carousel.format;
         const entry = imgCache.images?.[d];
         // #4293: card 4:5 (com título) > 1:1 legado — mesma precedência do
         // Instagram/Twitter-X. no_image continua lido da chave base (entry) abaixo.
@@ -1557,6 +1566,7 @@ async function main(): Promise<number | void> {
     return {
       status: "ready",
       carouselImageUrls: slides,
+      carouselFormat: carouselFormatByDestaque[d],
       prepareDocument: () =>
         prepareDailyLinkedInDocument({
           editionDir,

@@ -29,6 +29,7 @@ function fakeDeps(over: Partial<RescheduleDeps> = {}) {
     enqueue: async (p) => (calls.push("enqueue"), payloads.push(p as unknown as Record<string, unknown>), { key: "queue:new:li" }),
     cancel: async (key) => (calls.push(`cancel ${key}`), { outcome: "cancelled", key, kvDeleted: true, tombstoned: false }),
     fbMessage: async () => "legenda",
+    fbMedia: () => ({ format: "photo" }),
     fbPublish: async () => (calls.push("fbPublish"), { kind: "created", id: "new-fb", url: "u" }),
     fbPresence: async () => ({ status: "exists" }),
     fbDelete: async (_p, id) => void calls.push(`fbDelete ${id}`),
