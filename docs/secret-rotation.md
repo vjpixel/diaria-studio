@@ -20,6 +20,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 | `INSTAGRAM_ACCESS_TOKEN` | Doppler + `.env` (Neo e 300) + secret do Worker `diaria-linkedin-cron` | Sem expiração (token de usuário do sistema) | Itens `channel="instagram"` vão pra DLQ no Worker; `publish-instagram.ts` retorna 190 (`OAuthException`) |
 | `CLOUDFLARE_API_TOKEN` | env var (`.env`) | Sem expiração nativa (até revogação) | `cloudflare-image.js` retorna 401 / `Authentication error` |
 | `CLOUDFLARE_WORKERS_TOKEN` | Doppler + `.env` + **secret do GitHub** (deploy dos Workers no CI) | Sem expiração nativa (até revogação) | `wrangler deploy` no CI falha com `Authentication error [code: 10000]` |
+| `BOT_APP_PRIVATE_KEY` (App `diaria-ci-pr`, #16376) | **secret do environment `bot-pr`** do GitHub | Sem expiração nativa (até revogação) | passo "Token do App" falha em `regen-home.yml`/`weekly-bug-heatmap.yml`; chave nova: Settings do App, depois `gh secret set BOT_APP_PRIVATE_KEY --env bot-pr` |
 | Beehiiv MCP OAuth | `claude.ai/settings/connectors` | Desconhecido (gerenciado pela claude.ai) | Subagentes que usam Beehiiv MCP retornam erro de auth |
 | Gmail MCP OAuth | `claude.ai/settings/connectors` | Desconhecido (gerenciado pela claude.ai) | `review-test-email` (Etapas 5/6) falha com erro de auth do Gmail MCP |
 

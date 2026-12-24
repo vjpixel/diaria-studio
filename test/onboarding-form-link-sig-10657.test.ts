@@ -9,7 +9,7 @@
  * formulário sem o segredo, sem o campo no Kit ou quando o Worker recusa o
  * link de sonda (fail-closed).
  */
-import { describe, it, before, after, afterEach } from "node:test";
+import { describe, it, before, beforeEach, after, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -84,9 +84,10 @@ describe("#10657 assinatura do link (HMAC-SHA256, Web Crypto)", () => {
   });
 
   it("segredo normalizado num lugar só: quebra de linha/espaço nas pontas não muda a assinatura", async () => {
-    const sig = await signFormEmail("ana@exemplo.com", SECRET);
-    assert.equal(await signFormEmail("ana@exemplo.com", `${SECRET}\n`), sig);
-    assert.equal(await signFormEmail("ana@exemplo.com", `  ${SECRET}\r\n`), sig);
+    const now = Date.now(); // #16858: a validade assinada depende do segundo
+    const sig = await signFormEmail("ana@exemplo.com", SECRET, now);
+    assert.equal(await signFormEmail("ana@exemplo.com", `${SECRET}\n`, now), sig);
+    assert.equal(await signFormEmail("ana@exemplo.com", `  ${SECRET}\r\n`, now), sig);
     assert.equal(await verifyFormEmailSig("ana@exemplo.com", sig, `${SECRET}\n`), true);
     assert.deepEqual(checkLinkSecret(`${SECRET}\n`), { ok: true, secret: SECRET });
   });
@@ -161,6 +162,12 @@ describe("#10657 executor: link com assinatura, envio travado sem segredo / camp
     return p;
   }
   const nowMs = (T0 + 6 * DAY + 3600) * 1000; // D+6: o `form` vence
+
+  // #16858: a assinatura leva a validade em segundos e o executor assina com
+  // `Date.now()` (não com `opts.nowMs`); sem relógio parado, o esperado do
+  // teste diverge quando o segundo vira entre as duas assinaturas.
+  beforeEach(() => void mock.method(Date, "now", () => nowMs));
+  afterEach(() => mock.restoreAll());
 
   type Tracked = FollowupRoundDeps & { sets: [number, string][]; lots: string[][]; bodies: string[]; probes: string[] };
   function deps(over: Partial<FollowupRoundDeps> = {}): Tracked {

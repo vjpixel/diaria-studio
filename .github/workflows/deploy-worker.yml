@@ -9,17 +9,13 @@ name: Deploy Worker (reusable)
 # reativar,brevo-dashboard}.yml (lista do #7118; `deploy-artigo-mensal.yml`
 # virou `deploy-retrospectiva.yml` no #7658, e callers novos entraram
 # depois: `grep -l deploy-worker.yml .github/workflows/` é a lista viva)
-# (+ regen-home.yml, que deploya `site` depois
-# de regenerar a home — #8103) passam a chamar via `workflow_call`,
+# passam a chamar via `workflow_call`,
 # parametrizando só o que de fato varia (nome do worker — trigger `paths:`,
 # `concurrency.group` e `working-directory` continuam declarados em cada
 # caller, que é quem os usa antes/depois da chamada). **`deploy-site.yml`
 # SAIU desta lista no #8355** — ganhou pós-processamento próprio (IndexNow
 # pras páginas do acervo) e virou standalone, mesmo padrão de
-# arquivo/cursos/livros abaixo; `regen-home.yml` continua chamando este
-# reusable pra deployar o MESMO Worker `site` depois de regenerar a home
-# (motivo documentado lá: só a home muda nesse fluxo, não o acervo, então
-# não precisa do gate de IndexNow do `deploy-site.yml`).
+# arquivo/cursos/livros abaixo.
 #
 # Por que `workflow_call` entre ARQUIVOS aqui e não o padrão de `ci.yml`
 # (#6711, que optou por DUPLICAR o bloco entre os dois triggers de um mesmo
@@ -50,11 +46,9 @@ on:
         type: string
       ref:
         # #8103: ref a deployar. Vazio = o default do `actions/checkout`
-        # (o commit que DISPAROU o caller) — certo pra caller acionado por
-        # push, que já carrega a mudança. ERRADO pra caller que produz a
-        # mudança no próprio run (regen-home.yml: regenera → PR → merge →
-        # deploy): o commit disparador é o de ANTES do merge, e o deploy
-        # republicava a home velha. Esse caller passa `master`.
+        # (o commit que DISPAROU o caller), certo pra caller acionado por
+        # push. Caller que produz a mudança no próprio run passa a ref; hoje
+        # nenhum passa (o regen-home.yml deploya pelo `deploy-site.yml`, #16376).
         description: "Ref pro checkout (vazio = commit que disparou o caller)"
         required: false
         type: string
@@ -91,7 +85,7 @@ jobs:
       # #12118: workflow_dispatch de uma branch publica o código DA BRANCH no
       # Worker de produção. Branch atrás do master desfaria em produção as
       # correções que o master já tem. Ref efetivo = `inputs.ref` quando o
-      # caller passa (regen-home.yml: `master`), senão o ref do caller.
+      # caller passa, senão o ref do caller.
       # Ref master passa direto; o resto exige origin/master ancestral do HEAD.
       - name: Guard - branch contém o master? (#12118)
         env:

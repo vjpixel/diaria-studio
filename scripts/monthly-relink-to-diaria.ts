@@ -51,6 +51,7 @@
  */
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
+import { createHash } from "node:crypto";
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { makeSitePageUrlResolver } from "./lib/edition-page-url.ts"; // #16183
 import { writeFileAtomic } from "./lib/atomic-write.ts";
@@ -434,6 +435,119 @@ export function relinkPreviewInUse(monthlyDir: string, root: string): string | n
     }
   }
   return lines.length ? lines.join(" ") : null;
+}
+
+/**
+ * #16289: `relinkPreviewInUse` nos caminhos manuais (`clarice-schedule-sends`/
+ * `-ramp`). Devolve `true` quando o `cloudflare-preview.html` mudou nesta
+ * chamada. Quais rascunhos regravar quem decide é `pushRelinkedHtmlToDrafts`.
+ */
+export function relinkPreviewBeforeManualSend(monthlyDir: string, root: string, log: (m: string) => void): boolean {
+  const path = resolve(monthlyDir, "_internal", "cloudflare-preview.html");
+  const read = () => (existsSync(path) ? readFileSync(path, "utf8") : null);
+  const before = read();
+  const note = relinkPreviewInUse(monthlyDir, root);
+  if (note) log(note);
+  return read() !== before;
+}
+
+/** Campanha vista pela sincronização de HTML (#16289). */
+export interface DraftHtmlCampaign {
+  key: string;
+  campaignId?: number;
+  status: string;
+  /** #10211: PUT `scheduledAt` aceito — na fila da Brevo mesmo com status local `draft`. */
+  scheduleAcceptedAt?: string;
+  /** Hash do último HTML que este repo gravou na campanha; ausente = desconhecido. */
+  htmlHash?: string;
+  /** ISO do último e-mail de teste desta campanha e o hash que ela tinha então. */
+  testSentAt?: string;
+  testHtmlHash?: string;
+}
+
+export function campaignHtmlHash(html: string): string {
+  return createHash("sha256").update(html).digest("hex");
+}
+
+/** Registra no objeto que o e-mail de teste saiu com o HTML atual da campanha. */
+export function markTestSent(c: DraftHtmlCampaign, now: () => Date = () => new Date()): void {
+  c.testSentAt = now().toISOString();
+  c.testHtmlHash = c.htmlHash;
+}
+
+/** Status remotos em que a campanha já está na fila ou já saiu: só aviso. */
+const QUEUED_OR_GONE = new Set(["queued", "scheduled", "in_process", "sent", "archive"]);
+
+/**
+ * #16289: regrava o HTML em uso nos rascunhos cujo `htmlHash` difere (ou falta),
+ * não importa quem relinkou o arquivo. Campanha agendada (status local
+ * `scheduled` ou `scheduleAcceptedAt`, ou já na fila pelo status remoto) não é
+ * regravada: a Brevo aceita PUT em agendada (#4935), mas mexer em envio na fila
+ * é decisão do operador. O PUT só sai com status remoto `draft`. Falha de uma
+ * campanha não para as outras; no fim lança listando todas as pendentes.
+ */
+export async function pushRelinkedHtmlToDrafts(
+  campaigns: readonly DraftHtmlCampaign[],
+  html: string,
+  deps: {
+    getStatus: (campaignId: number) => Promise<string>;
+    putHtml: (campaignId: number) => Promise<unknown>;
+    persist: () => void;
+    log: (m: string) => void;
+  },
+  opts: { force?: boolean } = {},
+): Promise<void> {
+  const hash = campaignHtmlHash(html);
+  const pending: string[] = [];
+  let rewritten = 0;
+  for (const c of campaigns) {
+    if (c.campaignId === undefined) continue;
+    if (!opts.force && c.htmlHash === hash) continue;
+    const id = `${c.key} (campanha #${c.campaignId})`;
+    const queued = () =>
+      deps.log(
+        `ATENCAO: ${id} já agendada ou enviada, html NÃO regravado e pode estar com o anterior ao relink; ` +
+          `se ainda não saiu, suspenda e reaplique o HTML (#16289).`,
+      );
+    if (c.status === "scheduled" || c.scheduleAcceptedAt) {
+      queued();
+      continue;
+    }
+    try {
+      const status = await deps.getStatus(c.campaignId);
+      if (QUEUED_OR_GONE.has(status)) {
+        queued();
+        continue;
+      }
+      if (status !== "draft") {
+        pending.push(`${id}: status "${status}" na Brevo, volte para rascunho`);
+        continue;
+      }
+      await deps.putHtml(c.campaignId);
+      c.htmlHash = hash;
+      deps.persist();
+      rewritten++;
+      deps.log(`✓ ${c.key} html regravado (campanha #${c.campaignId})`);
+    } catch (e) {
+      pending.push(`${id}: ${(e as Error).message}`);
+    }
+  }
+
+  const lastTest = campaigns
+    .filter((c) => c.testSentAt)
+    .sort((a, b) => a.testSentAt!.localeCompare(b.testSentAt!))
+    .at(-1);
+  if (lastTest && lastTest.testHtmlHash !== hash) {
+    deps.log(`ATENCAO: o HTML mudou depois do último e-mail de teste (${lastTest.testSentAt}); rode --send-test antes de agendar (#16289).`);
+  } else if (!lastTest && rewritten > 0) {
+    deps.log(`ATENCAO: sem registro de e-mail de teste com o HTML regravado; confira com --send-test (#16289).`);
+  }
+
+  if (pending.length) {
+    throw new Error(
+      `${pending.length} rascunho(s) sem o HTML atual; nada foi enviado nem agendado nesta execução (#16289):\n  ${pending.join("\n  ")}`,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
