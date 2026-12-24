@@ -1,0 +1,16 @@
+
+.dnav { font-family: 'Geist', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; border-bottom: 1px solid #EBE5D0; background: #FBFAF6; }
+.dnav-wrap { max-width: 1100px; margin: 0 auto; padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+.dnav-links { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: #171411; }
+.dnav-links a { color: #171411; text-decoration: none; }
+.dnav-links a:hover { color: #00A0A0; text-decoration: underline; text-underline-offset: 3px; }
+.dnav-links a.dnav-active { color: #00A0A0; font-weight: 600; }
+.nav-cta a, .nav-cta span { display: inline-block; padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 500; }
+.nav-cta a { background: #171411; color: #FBFAF6; text-decoration: none; }
+.nav-cta a:hover { background: #00A0A0; }
+.nav-cta span[aria-current] { background: #EBE5D0; color: #171411; }
+@media (max-width: 560px) {
+  .dnav-wrap { flex-wrap: nowrap; }
+  .dnav-links { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+  .dnav-links a { white-space: nowrap; }
+}
