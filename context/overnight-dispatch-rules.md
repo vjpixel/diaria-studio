@@ -10,7 +10,7 @@ de o coordenador reproduzir o texto das regras a cada dispatch (#3453 Rec 4 /
 **Divisão subagente × coordenador (#14043).** Critérios e passos que só o
 coordenador executa vivem em `context/overnight-coordinator-rules.md`, com a
 MESMA numeração: os itens 15, 16, 17, 18, 21, 22, 24, 25, 26, 28 e 38 inteiros, o
-procedimento do item 33 e a parte do coordenador dos itens 9, 11, 32, 35, 36 e 39.
+procedimento do item 33 e a parte do coordenador dos itens 9, 11, 32, 35, 36, 39 e 40.
 O coordenador lê os dois arquivos; o subagente, só este. Uma citação "item N de
 `context/overnight-dispatch-rules.md`" com um desses números vale para o
 arquivo do coordenador. Os incidentes e medições que motivaram as regras estão
@@ -1020,3 +1020,40 @@ na árvore acaba no `git add`.
 A parte do coordenador deste item (a proibição no prompt do revisor e a
 conferência `snapshot`/`check` do `git status`) está no
 item 39 de `context/overnight-coordinator-rules.md`.
+
+## 40. Clone, cópia e cache: só na pasta temporária da rodada (#16788)
+
+O prompt de dispatch cita a pasta temporária da rodada
+(`~/.cache/diaria-rodadas/{rodada}/`, por caminho absoluto). Tudo o que for
+grande e ficar fora do worktree (clone, cópia do repo, `node_modules` próprio,
+cache de teste) vai numa subpasta dela com o número da PR ou issue. Nunca criar
+pasta solta em `~/.cache`, `~` ou `/tmp`. Sem pasta citada no prompt, usar só o
+scratchpad (item 39) e avisar o coordenador se precisar de mais. Nada de
+trabalho não enviado ali: a pasta é apagada no fim da rodada.
+
+Remoção recursiva por `find -delete`, `find -exec rm`, `xargs rm` ou variante
+de `rm -rf` é negada (`block-unsafe-shared-checkout-ops.mjs`). Não contornar:
+a limpeza é `npx tsx scripts/cleanup-round-tmp.ts`, do coordenador.
+
+A parte do coordenador deste item está no item 40 de `context/overnight-coordinator-rules.md`.
+
+## 41. Dado pessoal em `data/`: nunca imprimir linhas (#16790)
+
+Arquivo de `data/` com pessoas (inscritos, assinantes, apoiadores, contatos,
+votos, respostas de formulário, exports de ESP, e-mails) só se consulta por
+contagem (`wc -l`, `grep -c`, `jq length`), por nomes de campo (cabeçalho do
+CSV, `jq 'keys'`) ou com fixture sintética. Nunca `cat`, `head`, `tail`,
+`grep` sem `-c`/`-q`, `jq` de valores, `Read` ou `console.log` que mostre uma
+linha real: o que sai fica no transcript da sessão. Na dúvida sobre o arquivo
+ter pessoas, tratar como se tivesse. O mesmo vale para corpo de PR, comentário
+e teste: nenhum dado real de pessoa.
+
+## 42. Laço de espera com tempo máximo; `pgrep -f` que não casa consigo (#16795)
+
+Todo laço de espera (`until`, `while`) tem tempo máximo: `timeout 600 bash -c
+'...'` ou contador com saída. `until grep ...; do sleep ...; done` sem limite
+fica vivo para sempre se o texto não sair. `pgrep -f`/`ps | grep` com padrão
+presente na própria linha de comando nunca termina: esperar pelo PID (`kill -0
+$PID`) ou escrever o padrão como `[r]un-merge-train`. Antes de retornar,
+encerrar o que deixou em segundo plano. `session-close-check.ts` e
+`check-session-background-processes.ts` listam o que passa de 10 minutos.
