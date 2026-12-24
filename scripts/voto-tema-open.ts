@@ -64,8 +64,7 @@ const KIT_VOTO_TOKEN_FIELD = "voto_token";
 /**
  * Mensagem do erro que sobe quando a cédula falha ao ser gravada DEPOIS que os
  * custom fields já foram patchados no Kit e as entradas reversas `polltoken:*`
- * já foram gravadas no KV. Mesmo padrão de `persistSuffix` em
- * `publish-artigo-especial-kit.ts`: quem lê o stack trace precisa saber o que
+ * já foram gravadas no KV. Quem lê o stack trace precisa saber o que
  * JÁ ACONTECEU (e portanto não deve ser refeito à mão) vs o que falta.
  * @pure
  */

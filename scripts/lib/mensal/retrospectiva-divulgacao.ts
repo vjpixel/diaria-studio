@@ -2,8 +2,7 @@
  * scripts/lib/mensal/retrospectiva-divulgacao.ts (#9474)
  *
  * Estado por canal + regras puras do loop de divulgação da Retrospectiva do
- * Mês em `/diaria-mensal-apoiadores` — o espelho, pro produto mensal, do que
- * `/diaria-artigo-especial` (#5979) faz pro Artigo Especial.
+ * Mês em `/diaria-mensal-apoiadores`.
  *
  * ## State por canal
  *
@@ -240,7 +239,7 @@ const FACEBOOK_PAGE_TOKEN_RE = /^facebook@([a-z0-9][a-z0-9-]*)(?::(d[123]))?$/;
 /**
  * Pura: `--skip pagina,apoiase,linkedin,facebook,instagram,threads,x,box,email` (e `{rede}:d{N}`, #9508) → conjunto de canais.
  * Token desconhecido LANÇA (typo nunca vira "não pulou nada" em silêncio —
- * mesma disciplina do `--only` de `publish-artigo-especial-linkedin.ts`).
+ * mesma disciplina de um `--only` com valor desconhecido).
  *
  * #10458: `facebook@{slug}` / `facebook@{slug}:d{N}` miram uma página só e
  * viram ALVOS `facebook@{slug}:d{N}` no conjunto (inclusive pra `diaria` —

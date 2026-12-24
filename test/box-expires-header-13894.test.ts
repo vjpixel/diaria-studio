@@ -1,8 +1,7 @@
 /**
- * #13894 — o box do Artigo Especial só sai até o fim do mês do artigo. Na
- * edição 261124 o box ainda anunciava o "Artigo Especial de Setembro".
- * `update-artigo-especial-box.ts` agora grava `expires:` no header, e a
- * seleção (`resolveBoxesForEdition`) já pula a caixa vencida (#10174).
+ * #13894 — `expires:` no header de um box e a seleção que pula a caixa vencida
+ * (#10174). O script que gravava o campo no box do Artigo Especial saiu no
+ * #16524; `update-retrospectiva-box.ts` segue usando `upsertBoxHeaderField`.
  *
  * Tudo em diretório temporário: `data/snippets/` é gitignored (#5227).
  */
@@ -11,11 +10,6 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  renderArtigoEspecialBox,
-  lastDayOfMonthBrt,
-  ArtigoEspecialBoxFormatError,
-} from "../scripts/update-artigo-especial-box.ts";
 import { parseBoxHeaderField, readSnippetExpiry, upsertBoxHeaderField } from "../scripts/lib/shared/snippet-header.ts";
 import { resolveBoxesForEdition, type BoxesDivulgacaoAutoConfig } from "../scripts/select-boxes-by-clicks.ts";
 
@@ -32,20 +26,6 @@ O Artigo Especial desse mês é: **"Velho"**. Gancho velho.
 Quem apoia a partir de R$10/mês recebe um Artigo Especial todo mês.
 
 [Ler o Artigo Especial](https://especial.diar.ia.br/2026/velho/)`;
-
-const INPUT = { titulo: "O Jev", gancho: "Conto como medi", mesLabel: "Setembro", expires: "2026-09-30" };
-
-describe("lastDayOfMonthBrt (#13894)", () => {
-  it("último dia do mês civil em BRT", () => {
-    assert.equal(lastDayOfMonthBrt(new Date("2026-09-15T12:00:00Z")), "2026-09-30");
-    assert.equal(lastDayOfMonthBrt(new Date("2028-02-10T12:00:00Z")), "2028-02-29");
-    assert.equal(lastDayOfMonthBrt(new Date("2026-12-31T12:00:00Z")), "2026-12-31");
-  });
-
-  it("01/10 01:00 UTC ainda é 30/09 em BRT", () => {
-    assert.equal(lastDayOfMonthBrt(new Date("2026-10-01T01:00:00Z")), "2026-09-30");
-  });
-});
 
 describe("upsertBoxHeaderField (#13894)", () => {
   it("insere o campo como 1ª linha do header, sem tocar no resto", () => {
@@ -72,28 +52,9 @@ describe("upsertBoxHeaderField (#13894)", () => {
   });
 });
 
-describe("renderArtigoEspecialBox grava expires: (#13894)", () => {
-  it("arquivo existente: expires no header + título/frase atualizados", () => {
-    const out = renderArtigoEspecialBox(EXISTING, INPUT);
-    assert.equal(parseBoxHeaderField(out, "expires"), "2026-09-30");
-    assert.match(out, /\*\*Artigo Especial de Setembro\*\*/);
-  });
-
-  it("bootstrap (arquivo ausente) também leva expires", () => {
-    assert.equal(parseBoxHeaderField(renderArtigoEspecialBox(null, INPUT), "expires"), "2026-09-30");
-  });
-
-  it("sem expires no input, header intocado (back-compat)", () => {
-    const out = renderArtigoEspecialBox(EXISTING, { ...INPUT, expires: undefined });
-    assert.equal(parseBoxHeaderField(out, "expires"), null);
-  });
-
-  it("expires malformado aborta antes de escrever", () => {
-    assert.throws(() => renderArtigoEspecialBox(EXISTING, { ...INPUT, expires: "30/09/2026" }), ArtigoEspecialBoxFormatError);
-  });
-
+describe("readSnippetExpiry com o campo gravado (#13894)", () => {
   it("dentro do mês vale; edição do mês seguinte já está vencida", () => {
-    const out = renderArtigoEspecialBox(EXISTING, INPUT);
+    const out = upsertBoxHeaderField(EXISTING, "expires", "2026-09-30");
     assert.equal(readSnippetExpiry(out, "2026-09-30").status, "valid");
     assert.equal(readSnippetExpiry(out, "2026-10-01").status, "expired");
   });
@@ -111,7 +72,7 @@ describe("seleção pula o box do Artigo Especial vencido (#13894)", () => {
       const postsDir = join(dir, "posts");
       const snippetsDir = join(dir, "data", "snippets");
       for (const d of [editionsDir, postsDir, snippetsDir]) mkdirSync(d, { recursive: true });
-      writeFileSync(join(snippetsDir, "artigo-especial-apoiadores.md"), renderArtigoEspecialBox(EXISTING, INPUT));
+      writeFileSync(join(snippetsDir, "artigo-especial-apoiadores.md"), upsertBoxHeaderField(EXISTING, "expires", "2026-09-30"));
       const opts = {
         boxesCfg: { slot0: "", slot1: null, slot2: "artigo-especial-apoiadores.md", slot3: null },
         autoCfg: auto([2]),

@@ -41,7 +41,6 @@ rg -l 'fetch-retry' scripts --glob '*.ts'
 | --- | --- |
 | `lib/worker-queue-client.ts::findWorkerQueueEntryByIdempotencyKey` | Ausência da chave no KV após leitura bem-sucedida; erro aborta imediatamente. |
 | `lib/threads-api.ts`, `lib/brevo-process-poll.ts`, `lib/brevo-client.ts` pós-sendNow | Esperam estado terminal do container/processo/campanha, mesmo com HTTP 200. |
-| `lib/artigo-especial-probe.ts` | Espera documento correto (og:url + gate), não apenas 200. |
 | `lib/clarice-list-consolidation.ts` (spot-check pós-add) | Espera contato aparecer na lista histórica antes de autorizar remoção; HTTP 200 ainda pode não confirmar associação. |
 | `lib/diaria/instagram-first-comment-retry.ts`, `retry-instagram-first-comment.ts` | Retry persistido entre execuções do timer; sending/uncertain impedem novo POST. Não é loop HTTP em memória. |
 | `lib/onboarding-kit-pilot.ts`, `clarice-schedule-ramp.ts` | Esperam propagação de tag/audiência e contagem mínima. |

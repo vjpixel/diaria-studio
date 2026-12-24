@@ -27,11 +27,10 @@ import {
   type HubSourceEntry,
 } from "../scripts/generate-hub-sources.ts";
 import type { RawCachedPost } from "../scripts/generate-arquivo-titles.ts";
-import { KIT_SEMANAL_FRIO_DESCRIPTION_PREFIX } from "../scripts/lib/shared/kit-extra-send.ts";
+import { KIT_ARTIGO_ESPECIAL_DESCRIPTION_PREFIX, KIT_SEMANAL_FRIO_DESCRIPTION_PREFIX } from "../scripts/lib/shared/kit-extra-send.ts";
 import { buildClaudeSemanalDescription } from "../scripts/publish-claude-semanal-kit.ts";
 import { buildStackEmailDescription } from "../scripts/publish-circle-stack-email-kit.ts";
 import { buildApoiadoresKitDescription } from "../scripts/publish-monthly-apoiadores-kit.ts";
-import { buildArtigoEspecialKitDescription } from "../scripts/publish-artigo-especial-kit.ts";
 import { buildManualDeBolsoBroadcastInput } from "../scripts/lib/manual-de-bolso-channel.ts";
 import { buildTagFilter } from "../scripts/lib/kit-broadcasts.ts";
 import { buildVotoTemaKitDescription } from "../scripts/publish-voto-tema-kit.ts";
@@ -324,7 +323,7 @@ describe("collectHubSources (#4558 Parte A)", () => {
       }),
       {
         title: "Artigo especial: o que o Claude mudou",
-        subtitle: buildArtigoEspecialKitDescription("2026", "claude-mudou"),
+        subtitle: `${KIT_ARTIGO_ESPECIAL_DESCRIPTION_PREFIX}2026/claude-mudou`,
         status: "confirmed",
         publish_date: 1753000001,
         public: false,

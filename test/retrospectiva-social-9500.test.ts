@@ -58,7 +58,7 @@ import {
   type RunRetrospectivaSocialOptions,
   type SocialDispatchInput,
 } from "../scripts/publish-retrospectiva-social.ts";
-import { WORKER_DESTAQUE_RE } from "../scripts/publish-artigo-especial-linkedin.ts";
+import { WORKER_DESTAQUE_RE } from "../scripts/lib/shared/linkedin-worker-destaque.ts";
 import { checkRetrospectivaDivulgacaoTexts } from "../scripts/check-retrospectiva-divulgacao.ts";
 import { buildCarouselSlideTexts } from "../scripts/lib/daily-carousel-card.ts";
 import { renderRetrospectivaCards, retrospectivaCardPaths } from "../scripts/lib/mensal/retrospectiva-cards.ts";

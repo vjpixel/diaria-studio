@@ -5,8 +5,8 @@
  * `scripts/lib/reward-tier-thresholds.ts` e consertou o drift-risk em
  * `apoios-data.ts`/`site-apoiar-page.ts` (este removido no #8498) — mas o fleet review da própria
  * PR (`type-design-analyzer`) achou a MESMA classe de risco intocada em
- * duas outras superfícies: `scripts/lib/shared/artigo-especial-gate-cta.ts`
- * (CTA do teaser dos Artigos Especiais) e `workers/artigos/src/gate-page.ts`
+ * duas outras superfícies: a CTA do teaser dos
+ * Artigos Especiais e `workers/artigos/src/gate-page.ts`
  * (tela `GET /gate`) — as duas hardcodavam "R$10/mês" como string solta,
  * sem NENHUM import de `reward-tier-thresholds.ts`.
  *
@@ -18,8 +18,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { renderGateCta } from "../scripts/lib/shared/artigo-especial-gate-cta.ts";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { renderGatePage } from "../workers/artigos/src/gate-page.ts";
+import { GATED_ARTICLES } from "../workers/artigos/src/gated-articles.ts";
 import { REWARD_TIER_APOIADOR_MIN } from "../scripts/lib/reward-tier-thresholds.ts";
 
 const VALOR_APOIADOR = `R$${REWARD_TIER_APOIADOR_MIN}/mês`;
@@ -29,12 +31,15 @@ describe("#8155 follow-up — CTA do gate dos Artigos Especiais cita o limiar RE
     assert.equal(REWARD_TIER_APOIADOR_MIN, 10);
   });
 
-  it("artigo-especial-gate-cta.ts (renderGateCta): cita o valor derivado, nunca um literal hardcoded", () => {
-    const html = renderGateCta("some-slug");
-    const ocorrencias = html.match(/R\$\d+\/mês/g) ?? [];
-    assert.ok(ocorrencias.length > 0, "deveria citar um valor em R$/mês");
-    for (const ocorrencia of ocorrencias) {
-      assert.equal(ocorrencia, VALOR_APOIADOR, `citou "${ocorrencia}" em vez do limiar real (${VALOR_APOIADOR}) — desincronizou de REWARD_TIER_APOIADOR_MIN`);
+  // Os teasers publicados são artefatos congelados (o gerador saiu no #16524):
+  // mudar o limiar exige editar o HTML committed, e este caso é quem cobra.
+  it("teaser publicado de cada artigo: cita o valor derivado", () => {
+    for (const a of GATED_ARTICLES) {
+      const html = readFileSync(resolve(import.meta.dirname, "..", "workers/artigos/public", a.year, a.slug, "index.html"), "utf8");
+      const cta = html.slice(html.indexOf('id="especial-gate-cta"'));
+      const ocorrencias = cta.match(/R\$\d+\/mês/g) ?? [];
+      assert.ok(ocorrencias.length > 0, `${a.slug}: CTA sem valor em R$/mês`);
+      for (const ocorrencia of ocorrencias) assert.equal(ocorrencia, VALOR_APOIADOR, a.slug);
     }
   });
 

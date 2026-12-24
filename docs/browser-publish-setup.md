@@ -17,7 +17,7 @@ O Chrome nunca é pré-requisito da Etapa 5/6: sem ele, a única coisa que muda 
 | Uso | Onde está descrito | Sem Chrome |
 |---|---|---|
 | E-mail de teste da diária pela UI do Kit ("Send test email" do próprio broadcast, ainda rascunho, #10395) | `.claude/agents/orchestrator-stage-5.md`, Passo 5c-1-kit | Fallback `publish-newsletter-kit.ts --send-test` (broadcast descartável com `[teste]` no assunto) |
-| Post restrito no apoia.se | `/diaria-artigo-especial` (Passo 3), `/diaria-mensal-apoiadores` (Passo 5) | `--skip apoiase` |
+| Post restrito no apoia.se | `/diaria-mensal-apoiadores` (Passo 5), `/diaria-manual-bolso` | `--skip apoiase` |
 | Paste assistido da newsletter semanal no editor do LinkedIn | `/diaria-linkedin-semanal` (Passo 8) | Paste manual pelo editor |
 | Preenchimento do formulário Tally do desafio Mandala | `/diaria-mandala-semana` (Passo 4) | Preenchimento manual |
 | Prévia local do digest mensal | `/diaria-mensal` | Abrir a prévia no navegador à mão |
@@ -50,7 +50,7 @@ No mesmo Chrome da extensão, com "manter conectado" marcado:
 | Conta | URL | Usada por |
 |---|---|---|
 | Kit | https://app.kit.com/ | E-mail de teste pela UI (Etapa 5) |
-| apoia.se | https://apoia.se/ | Artigo especial, retrospectiva dos apoiadores |
+| apoia.se | https://apoia.se/ | Retrospectiva dos apoiadores, Manual de Bolso |
 | LinkedIn (perfil pessoal) | https://www.linkedin.com/ | Newsletter semanal do LinkedIn |
 | YouTube Studio | https://studio.youtube.com/ | Etapas de vídeo só disponíveis na web |
 

@@ -3,8 +3,7 @@
  *
  * Wrapper CLI fino pra gravar o resultado de um canal no state por canal de
  * `/diaria-mensal-apoiadores` (`data/monthly/{ciclo}/_internal/divulgacao-published.json`,
- * `scripts/lib/mensal/retrospectiva-divulgacao.ts`) — análogo a
- * `mark-artigo-especial-channel.ts` (#5979). Existe pelo mesmo motivo de lá:
+ * `scripts/lib/mensal/retrospectiva-divulgacao.ts`). Existe porque
  * os canais sem script próprio (`apoiase` via Claude in Chrome,
  * `linkedin_perfil` no composer manual) não podem depender de o agente
  * "lembrar de escrever o JSON certo" — 1 comando auditável no histórico do

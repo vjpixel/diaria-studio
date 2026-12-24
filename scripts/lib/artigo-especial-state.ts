@@ -1,13 +1,13 @@
 /**
  * artigo-especial-state.ts (#5979)
  *
- * Guard de idempotência por canal pra `/diaria-artigo-especial` — mesmo
- * padrão de `scripts/lib/mensal/monthly-apoiadores-state.ts` (escrita
- * atômica; a leitura aqui é fail-soft), adaptado pra 3 canais independentes em vez de
- * 1 fluxo linear: `apoiase` (post via Claude in Chrome), `linkedin_pagina` e
- * `linkedin_perfil` (dispatch via Worker/Make, ver
- * `publish-artigo-especial-linkedin.ts`), e `box` (rewrite do snippet +
- * pin, ver `update-artigo-especial-box.ts`).
+ * Guard de idempotência por canal, escrito para o Artigo Especial (produção
+ * apagada no #16524). Segue vivo porque a Retrospectiva reusa as regras de
+ * canal (`parseChannelStates`, `decideChannelAction`, ...) e porque os
+ * `data/artigo-especial/{ano}-{slug}/published.json` já gravados continuam
+ * legíveis neste formato. Mesmo padrão de
+ * `scripts/lib/mensal/monthly-apoiadores-state.ts` (escrita atômica; a leitura
+ * aqui é fail-soft), com canais independentes em vez de 1 fluxo linear.
  *
  * Cada canal tem seu PRÓPRIO status — uma falha em `apoiase` (ex: DOM do
  * painel mudou) não impede `linkedin`/`box` de rodar, e um resume (rodar a
@@ -29,7 +29,7 @@ export type ChannelStatus = "pending" | "done" | "failed" | "skipped";
 
 /**
  * Canais do artigo especial. `email` (#7659) é o 5º — o broadcast Kit pros
- * apoiadores R$10+, gravado por `publish-artigo-especial-kit.ts`. O detalhe
+ * apoiadores R$10+. O detalhe
  * do envio (id do broadcast, tag de audiência, verificação do filtro) mora em
  * `email-published.json`, mesma divisão de `linkedin_pagina`/`linkedin_perfil`
  * e `linkedin-published.json`: aqui fica só o status agregado.
@@ -62,8 +62,8 @@ export interface ArtigoEspecialState {
 }
 
 /**
- * Etapas de produção de `/diaria-artigo-especial` (#9099), na ordem em que
- * rodam — cada uma termina num gate humano (ou, `pr`/`publicado`, num fato
+ * Etapas de produção do Artigo Especial (#9099), na ordem em que
+ * rodavam — cada uma termina num gate humano (ou, `pr`/`publicado`, num fato
  * externo verificado), e um resume retoma da 1ª não-`done`:
  *   tema      — tema + slug confirmados (votação ou `--tema`)
  *   briefing  — fontes, estrutura e tese aprovadas (`briefing.md`)
@@ -108,7 +108,7 @@ export function readArtigoEspecialState(
     const channels = parseChannelStates(parsed.channels as Record<string, unknown>, ARTIGO_ESPECIAL_CHANNELS, path, "artigo-especial-state");
     const state: ArtigoEspecialState = { ano: parsed.ano, slug: parsed.slug, channels };
     // #9099: preservar `producao` — sem isto, qualquer escrita de canal
-    // (mark-artigo-especial-channel.ts, publish-*) apagava o progresso da
+    // apagava o progresso da
     // produção ao regravar o arquivo.
     const producao = parseProducaoState(parsed.producao, path);
     if (producao) state.producao = producao;

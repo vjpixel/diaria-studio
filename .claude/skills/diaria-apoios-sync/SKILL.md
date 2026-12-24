@@ -160,9 +160,9 @@ Falha de config, campo ou segredo deve aparecer como pendência; não disparar
 e-mail para validar. Em caso de falha, atualizar o painel no Passo 5 e relatar
 a projeção incompleta, sem anunciar sucesso integral.
 
-`sync-apoio-especial-tag-kit.ts` (tag `apoio-especial`) saiu deste passo em
-01/12/2026 (#14533): o Artigo Especial deixou os níveis de apoio e o script
-recusa com exit 2. A tag fica parada no Kit, sem nenhum envio que a use.
+A tag `apoio-especial` não é mais sincronizada: o Artigo Especial deixou os
+níveis de apoio (#14533) e o script foi apagado (#16524). Ela fica parada no
+Kit, sem nenhum envio que a use.
 
 ## Passo 5 — atualizar o painel Apoios
 

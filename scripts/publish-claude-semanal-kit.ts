@@ -114,7 +114,7 @@ import { KIT_CLAUDE_SEMANAL_DESCRIPTION_PREFIX } from "./lib/shared/kit-extra-se
 import {
   verifyAudienceFilter,
   type AudienceVerification,
-} from "./publish-artigo-especial-kit.ts";
+} from "./lib/shared/kit-audience-verification.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[publish-claude-semanal-kit]";

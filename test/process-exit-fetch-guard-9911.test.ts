@@ -159,7 +159,6 @@ const BATCH_2 = [
   "scripts/discover-rss.ts",
   "scripts/fetch-rss.ts",
   "scripts/fetch-source-text.ts",
-  "scripts/probe-artigo-especial.ts",
   "scripts/refresh-past-editions.ts",
   "scripts/verify-facebook-posts.ts",
   "scripts/verify-twitter-posts.ts",
@@ -183,7 +182,6 @@ describe("2º lote migrado (#9911)", () => {
     });
 
   const cases: Array<[string, string, string[], Record<string, string>, number]> = [
-    ["probe-artigo-especial sem --ano/--slug", "scripts/probe-artigo-especial.ts", [], {}, 2],
     ["fetch-source-text sem url", "scripts/fetch-source-text.ts", [], {}, 1],
     ["fetch-rss sem --url", "scripts/fetch-rss.ts", [], {}, 1],
     ["refresh-past-editions sem input", "scripts/refresh-past-editions.ts", [], {}, 1],

@@ -86,7 +86,7 @@ export interface MonthlyWebRenderInput {
  * `renderInline` é compartilhado com o e-mail e põe `style=` inline em `<a>` e
  * `<em>` (cliente de e-mail não lê CSS de classe). Na página a cor vem do CSS,
  * então o atributo sai. O wordmark (`<span style="color:…">`) fica: é o mesmo
- * tratamento do Artigo Especial (`BRAND` em `artigo-especial-draft.ts`).
+ * tratamento das páginas de Artigo Especial já publicadas.
  */
 function inline(text: string, posicao?: string): string {
   return stripInlineStyle(renderInline(text, posicao));

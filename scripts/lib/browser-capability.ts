@@ -22,7 +22,7 @@
  * Claude in Chrome funciona aqui" — os dois sinais respondem perguntas
  * diferentes e precisam ser checados separadamente (ver #5209, que criou
  * o preflight para a `/diaria-apoios-sync`, hoje sem navegador desde o #11225; o
- * consumidor atual é `/diaria-artigo-especial`).
+ * consumidor atual é `/diaria-mensal-apoiadores`).
  *
  * Sinal, por plataforma (a checagem de `DISPLAY`/`WAYLAND_DISPLAY` é um
  * conceito X11/Wayland — **só faz sentido em Linux**; aplicá-la também no
@@ -63,7 +63,7 @@
  *   ```
  *
  * @see scripts/lib/exec-mode.ts (eixo irmão — recursos locais / ExecMode)
- * @see .claude/skills/diaria-artigo-especial/SKILL.md § Passo 0 (padrão do #5209)
+ * @see .claude/skills/diaria-mensal-apoiadores/SKILL.md § Passo 0 (padrão do #5209)
  */
 
 import { existsSync } from "node:fs";

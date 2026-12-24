@@ -110,7 +110,7 @@ import {
   verifyAudienceFilter,
   type AudienceVerification,
   type PersistedAudienceVerification,
-} from "./publish-artigo-especial-kit.ts";
+} from "./lib/shared/kit-audience-verification.ts";
 import { parseStoredCircleStackSelection, resolveCircleStackConfig } from "./publish-circle-stack.ts";
 import { circleStackSelectionAttributedTexts, type CircleStackSelection } from "./lib/circle-stack-render.ts";
 

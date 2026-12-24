@@ -1,7 +1,8 @@
 /**
  * artigo-especial-schedule.ts (#5979)
  *
- * Resolve o `--at` (agendamento LinkedIn) da skill `/diaria-artigo-especial`.
+ * Resolve o `--at` (agendamento LinkedIn) do Artigo Especial (skill apagada no #16524;
+ * a Retrospectiva ainda usa este módulo).
  * Default = **página D+1 09:30 BRT + perfil D+2 09:30 BRT, a partir de HOJE**
  * (a página era D+1 09:00 até 25/11/2026; #10305, ver abaixo)
  * (#6014 item 1 — ver `resolveArtigoEspecialScheduledAts`). O default

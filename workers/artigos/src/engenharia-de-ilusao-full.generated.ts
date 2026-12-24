@@ -1,5 +1,5 @@
 /**
- * engenharia-de-ilusao-full.generated.ts — GERADO por `scripts/build-artigo-especial-teaser.ts`.
+ * engenharia-de-ilusao-full.generated.ts — gerado na publicação; o gerador saiu no #16524.
  * NÃO EDITAR À MÃO — edite
  * `workers/artigos/articles-src/engenharia-de-ilusao.html` e rode o build
  * script de novo. Mesmo padrão de

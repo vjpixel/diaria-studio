@@ -1,13 +1,13 @@
 /**
- * scripts/lib/box-slot-pin.ts (#9474 — extraído de `update-artigo-especial-box.ts`, #5979/#9256)
+ * scripts/lib/box-slot-pin.ts (#9474, #5979/#9256)
  *
  * Pin/unpin de um box de divulgação num slot de `platform.config.json`
  * (`boxes_divulgacao.slot{N}` + `boxes_divulgacao_auto.pinned_slots`) e a
- * serialização cirúrgica do arquivo. Compartilhado pelos dois boxes que hoje
- * disputam o slot 2:
+ * serialização cirúrgica do arquivo. Nasceu para os dois boxes que disputavam
+ * o slot 2:
  *
- *   - `artigo-especial-apoiadores.md` (`update-artigo-especial-box.ts`,
- *     `/diaria-artigo-especial`);
+ *   - `artigo-especial-apoiadores.md` (Artigo Especial: quem o gravava saiu
+ *     no #16524);
  *   - `retrospectiva-apoiadores.md` (`update-retrospectiva-box.ts`,
  *     `/diaria-mensal-apoiadores`).
  *
@@ -35,8 +35,7 @@
  * do PR #10172: slot 2 da Retrospectiva para livros), o ownership acima faz
  * o `--unpin` seguinte de quem saiu virar no-op — o slot continua pinado no
  * arquivo novo, que é o efeito desejado. Mas o próximo `pin: true` do
- * mesmo produto (`/diaria-mensal-apoiadores` ou `/diaria-artigo-especial`
- * do ciclo seguinte) RETOMA o slot sozinho, sobrescrevendo a troca manual —
+ * mesmo produto (`/diaria-mensal-apoiadores` do ciclo seguinte) RETOMA o slot sozinho, sobrescrevendo a troca manual —
  * é a alternância last-writer-wins. Quem quer o slot de volta depois disso
  * troca de novo à mão. O `expires:` do header (#10174) não impede essa
  * retomada: ele só tira do ar uma caixa vencida (o stitch a pula e o

@@ -1,6 +1,6 @@
 ---
 name: adhoc-opus-low
-description: "Subagente ad-hoc genérico (toolset do general-purpose) com model/effort fixos no frontmatter — claude-opus-5-6 + low (#8941/#9081, versão 5.6 em #16181). Para dispatches de tarefa única descritos em prosa nas skills (posts sociais da anual, do artigo especial e da retrospectiva mensal), que antes usavam general-purpose com effort explícito que o Agent tool não aceita."
+description: "Subagente ad-hoc genérico (toolset do general-purpose) com model/effort fixos no frontmatter — claude-opus-5-6 + low (#8941/#9081, versão 5.6 em #16181). Para dispatches de tarefa única descritos em prosa nas skills (posts sociais da anual e da retrospectiva mensal), que antes usavam general-purpose com effort explícito que o Agent tool não aceita."
 model: claude-opus-5-6
 effort: low
 ---
