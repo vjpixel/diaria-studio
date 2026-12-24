@@ -37,6 +37,10 @@
  * da declaração vira aviso. `--warn-only` transforma recusa em aviso (o hook
  * usa quando o `gh pr create` tem `--head` de outra branch).
  *
+ * `--receipt` (#16701): conferência à mão quando o hook passou do teto. Sem o
+ * prazo do processo nas chamadas ao `gh`; saindo 0 com o corpo lido e o diff
+ * medido, grava o comprovante que o hook aceita na nova tentativa.
+ *
  * Saída: JSON `{ deny, warn, removal, body_unknown_reason }` na última linha do stdout.
  * Exit: 0 = nada a negar (pode haver aviso); 1 = negar; 2 = erro inesperado.
  */
@@ -45,6 +49,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { writeReceipt, type ReceiptInput } from "./lib/pr-preflight-receipt.mjs";
 import { getDiffLineStats, type DiffLineStats } from "./lib/diff-line-stats.ts";
 import {
   INVARIANTS_DOC_PATH,
@@ -116,13 +121,16 @@ async function invariantsStatus(root: string): Promise<InvariantsDocStatus> {
 export const PREFLIGHT_SESSION_ID_ENV = "DIARIA_PREFLIGHT_SESSION_ID";
 
 /**
- * Teto por chamada do `gh` e do conjunto. O hook mata o CLI aos 45 s e aí perde
- * TODAS as checagens, então o conjunto também encolhe com o tempo que o processo
+ * Teto por chamada do `gh` e do conjunto. O hook mata o CLI aos 75 s
+ * (`PREFLIGHT_TIMEOUT_MS`) e aí perde TODAS as checagens, então o conjunto também encolhe com o tempo que o processo
  * já gastou: nenhuma chamada passa de `GH_PROCESS_DEADLINE_MS` de uptime.
  */
 const GH_CALL_TIMEOUT_MS = 6_000;
 const GH_TOTAL_BUDGET_MS = 10_000;
-const GH_PROCESS_DEADLINE_MS = 30_000;
+export const GH_PROCESS_DEADLINE_MS = 55_000;
+/** Tetos do `gh` na conferência à mão (`--receipt`, #16701): ninguém mata o processo. */
+const MANUAL_GH_CALL_TIMEOUT_MS = 60_000;
+const MANUAL_GH_TOTAL_BUDGET_MS = 120_000;
 /** Menos que isso não dá para o `gh` responder: vira aviso sem chamar. */
 const GH_MIN_CALL_MS = 1_000;
 /** Sessões do registro consultadas por issue, pulando as de claim já solta (#15435). */
@@ -151,6 +159,8 @@ export interface ClaimCheckDeps {
   now: () => number;
   /** Tempo já gasto pelo processo do preflight, em ms. */
   elapsedMs: () => number;
+  /** Conferência à mão (#16701): tetos largos e sem o prazo do processo. */
+  manual?: boolean;
 }
 
 const defaultClaimDeps = (root: string): ClaimCheckDeps => ({
@@ -251,7 +261,8 @@ export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCrea
 
     const start = deps.now();
     // Inteiro (#15220): `process.uptime()` é fracionário e o `spawnSync` recusa `timeout` não inteiro.
-    const budget = Math.floor(Math.min(GH_TOTAL_BUDGET_MS, GH_PROCESS_DEADLINE_MS - deps.elapsedMs()));
+    const budget = deps.manual ? MANUAL_GH_TOTAL_BUDGET_MS : Math.floor(Math.min(GH_TOTAL_BUDGET_MS, GH_PROCESS_DEADLINE_MS - deps.elapsedMs()));
+    const callTimeout = deps.manual ? MANUAL_GH_CALL_TIMEOUT_MS : GH_CALL_TIMEOUT_MS;
     const lookups: IssueClaimLookup[] = [];
     const releasedWarnings: string[] = [];
     for (const issue of issues) {
@@ -267,7 +278,7 @@ export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCrea
         errors.push("comentário diaria-claim não lido: tempo do preflight esgotado");
       } else {
         try {
-          comments = deps.fetchComments(issue, Math.min(GH_CALL_TIMEOUT_MS, left));
+          comments = deps.fetchComments(issue, Math.min(callTimeout, left));
           const assessed = assessGithubClaims(comments, {
             excludeSessionId: ownSessionId ?? "",
             now: deps.now(),
@@ -333,13 +344,16 @@ export interface PreflightIo {
   /** Motivo do corpo não determinável vindo do hook (`DIARIA_PREFLIGHT_BODY_UNKNOWN`). */
   bodyUnknownFromEnv: () => string | undefined;
   /** Conferência de claims (#15122); ausente = não confere (testes das outras regras). */
-  claims?: (body: string | null, root: string) => PrCreateClaimResult;
+  claims?: (body: string | null, root: string, manual?: boolean) => PrCreateClaimResult;
+  /** Grava o comprovante do `--receipt` (#16701). */
+  receipt?: (input: ReceiptInput, warn: string[]) => void;
 }
 
 const defaultIo: PreflightIo = {
   readStdin: () => readFileSync(0, "utf8"),
   bodyUnknownFromEnv: () => process.env.DIARIA_PREFLIGHT_BODY_UNKNOWN,
-  claims: (body, root) => checkPrClaims(body, defaultClaimDeps(root)),
+  claims: (body, root, manual) => checkPrClaims(body, { ...defaultClaimDeps(root), manual }),
+  receipt: (input, warn) => writeReceipt(input, { warn }),
 };
 
 export async function runPreflight(
@@ -387,8 +401,21 @@ export async function runPreflight(
     body,
     bodyUnknownReason,
     warnOnlyReason: values["warn-only"] ?? null,
-    claims: io.claims ? io.claims(body, root) : null,
+    claims: io.claims ? io.claims(body, root, flags.has("receipt")) : null,
   });
+  if (flags.has("receipt") && !result.deny.length) {
+    // Só comprova o que foi de fato conferido: corpo lido e diff medido.
+    const head = git(["rev-parse", "HEAD"], root);
+    if (body === null || !stats || head.status !== 0 || !io.receipt) {
+      result.warn.push("[#16701] comprovante não gravado: falta o corpo, o diff ou o HEAD");
+    } else {
+      try {
+        io.receipt({ root, head: head.stdout.trim(), base, body }, result.warn);
+      } catch (e) {
+        result.warn.push(`[#16701] comprovante não gravado: ${(e as Error).message.slice(0, 200)}`);
+      }
+    }
+  }
   return { code: result.deny.length ? 1 : 0, result: { ...result, body_unknown_reason: body === null ? bodyUnknownReason : null } };
 }
 
