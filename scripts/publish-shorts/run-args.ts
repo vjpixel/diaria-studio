@@ -10,6 +10,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { expandFileArgs } from "../lib/cli-args.ts";
 import { publishConfirmationError } from "../lib/diaria/publish-confirm.ts";
 import {
   ALLOW_UNWATCHED_DIR_FLAG,
@@ -81,7 +82,7 @@ export interface ShortsRunTarget {
  * `--cancel`/`--reschedule` e `--update-published`).
  */
 export async function resolveShortsRunTarget(argv: string[]): Promise<number | ShortsRunTarget> {
-  const parsed = parseShortsCliArgs(argv);
+  const parsed = parseShortsCliArgs(expandFileArgs(argv, ["title", "hook"]));
   if (!parsed.ok) {
     console.error(`publish-shorts: ${parsed.error}`);
     console.error(USAGE);

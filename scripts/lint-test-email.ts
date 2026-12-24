@@ -40,7 +40,7 @@
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
 import {
   extractVersionMentions,
   detectInconsistencies,
@@ -365,7 +365,9 @@ export function runLints(
 }
 
 function main(): void {
-  const { values } = parseCliArgs(process.argv.slice(2));
+  const { values } = parseCliArgs(
+    expandFileArgs(process.argv.slice(2), ["subject-received", "subject-expected", "prev-title"]),
+  );
   const emailFile = values["email-file"];
   const sourceMdPath = values["source-md"];
   const edition = values["edition"];

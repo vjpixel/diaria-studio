@@ -18,7 +18,7 @@
  *     → imprime o marcador `<!-- decisao-editor: ... -->` com `estado_esperado`,
  *       pronto pra prefixar o comentário de decisão.
  */
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
 import {
   checkDecisionStates,
   driftsOf,
@@ -84,7 +84,7 @@ export function parseDriftCli(argv: string[], now: () => Date = () => new Date()
 }
 
 function main(): void {
-  const cmd = parseDriftCli(process.argv.slice(2));
+  const cmd = parseDriftCli(expandFileArgs(process.argv.slice(2), ["pergunta", "resposta"]));
   if (cmd.kind === "error") {
     console.error(cmd.message);
     process.exitCode = 2;

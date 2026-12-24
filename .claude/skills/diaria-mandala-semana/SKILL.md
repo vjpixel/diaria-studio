@@ -80,7 +80,7 @@ Antes da bateria, dizer quantas perguntas são.
 
 Rodar a partir do checkout principal (é onde estão `.env` e `data/`):
 
-    npx tsx scripts/mandala-semana.ts --tally-url <url> --collab <link>@<AAAA-MM-DDTHH:MM> --print <arquivo>
+    npx tsx scripts/mandala-semana.ts --tally-url '<url>' --collab '<link>@<AAAA-MM-DDTHH:MM>' --print <arquivo>
 
 `--collab` e `--print` repetem uma vez por item; omitir se não houver.
 `--semana N` só se o título do formulário não trouxer "Semana N".

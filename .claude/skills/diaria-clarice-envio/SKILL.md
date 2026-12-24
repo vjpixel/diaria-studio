@@ -513,7 +513,7 @@ npx tsx scripts/audit-wave-no-duplicate-sends.ts --cycle $CYCLE --group ramp-war
 
 # 4. Criar rascunho — --group basta (1 lista só), hora EXPLÍCITA
 npx tsx scripts/clarice-schedule-group.ts --cycle $CYCLE --group {dia} \
-  --subject "{assunto do ciclo}" --schedule-at {YYYY-MM-DD}T09:00:00Z --create
+  --subject '{assunto do ciclo}' --schedule-at {YYYY-MM-DD}T09:00:00Z --create
 
 # 5. E-mail de teste + verificação
 npx tsx scripts/clarice-schedule-group.ts --cycle $CYCLE --group {dia} --send-test

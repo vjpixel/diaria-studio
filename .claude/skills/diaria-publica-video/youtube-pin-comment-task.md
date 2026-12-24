@@ -43,15 +43,17 @@ O JSON traz `pending` e um item por pedido pendente, com `video_id`, `comment_id
 Sucesso (selo "Fixado" no nosso comentário):
 
 ```bash
-npx tsx scripts/youtube-pin-comment.ts --record pinned --video {video_id} --evidence "{texto do selo lido na página pública, ex. Fixado por diar.ia.br}"
+npx tsx scripts/youtube-pin-comment.ts --record pinned --video {video_id} --evidence-file {scratchpad}/arg-pin-evidence-{video_id}.txt
 ```
+
+Texto lido na página (selo, comentário, motivo) nunca entra na linha de comando (#16732): grave antes com Write no arquivo que o comando cita (no scratchpad da sessão, fora de `data/`).
 
 `--evidence` é obrigatória (sem ela o script sai 2 sem gravar): é a metade da verificação que só a página dá, e fica no pedido (`pin_evidence`) para auditoria. Copie o texto do selo como a página mostra, nunca invente. O script relê os comentários pela API por relevância e só grava `pinned` se o nosso vier em 1º; a API confere só a ordem, e o stdout diz isso (`verification: "order+badge"`). Exit 1 sem gravar quer dizer que a API ainda não mostra o nosso em 1º (pode ser atraso de alguns minutos): espere 2 minutos e rode o mesmo comando uma vez mais; se repetir, registre `failed` com a nota "API não mostra o comentário em 1º depois do clique".
 
 Falha (qualquer passo acima), uma por item:
 
 ```bash
-npx tsx scripts/youtube-pin-comment.ts --record failed --video {video_id} --note "{o que falhou, em uma linha}"
+npx tsx scripts/youtube-pin-comment.ts --record failed --video {video_id} --note-file {scratchpad}/arg-pin-failed-note-{video_id}.txt
 ```
 
 Acrescente `--final` quando o plano disse `give-up` ou quando tentar de novo não adianta (login, canal errado). Sem `--final`, o pedido segue pendente até a 3ª falha ou 24 h depois do pedido; aí o script marca `failed` e manda ao editor **um** e-mail com o motivo. Exit 1 depois de `failed` = o e-mail não saiu: diga isso no resumo. O timer do `300` alarma esse caso sozinho (pedido `failed` sem e-mail entregue).
@@ -59,7 +61,7 @@ Acrescente `--final` quando o plano disse `give-up` ou quando tentar de novo nã
 Outro comentário com o selo "Fixado" no Studio ou na página pública (só com o selo visto; sem ele, o caminho é fixar o nosso):
 
 ```bash
-npx tsx scripts/youtube-pin-comment.ts --record skipped --video {video_id} --note "{motivo}" --evidence "{texto do selo e início do comentário que o tem}"
+npx tsx scripts/youtube-pin-comment.ts --record skipped --video {video_id} --note-file {scratchpad}/arg-pin-skipped-note-{video_id}.txt --evidence-file {scratchpad}/arg-pin-evidence-{video_id}.txt
 ```
 
 ## Fim

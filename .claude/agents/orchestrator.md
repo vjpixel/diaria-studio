@@ -57,7 +57,7 @@ Se um subagente falhar, não tente workarounds criativos. Reporte o erro ao usu�
 
 **Logar sempre.** Quando um subagente retornar erro ou warning, rode:
 ```bash
-npx tsx scripts/log-event.ts --edition {AAMMDD} --stage {N} --agent {nome} --level error --message "{resumo}" --details '{"raw":"..."}'
+npx tsx scripts/log-event.ts --edition {AAMMDD} --stage {N} --agent {nome} --level error --message '{resumo}' --details '{"raw":"..."}'
 ```
 Isso alimenta `/diaria-log` para o usuário depurar depois sem precisar reler o histórico.
 
@@ -80,7 +80,7 @@ Aprovar e seguir para Etapa {N+1}? (sim / editar / retry)
 
 ### MCP disconnect — logging + halt banner (#759, #737)
 
-**Aplica-se a Stages 0-3** (Stages 4-6 têm cópia local própria — seus skills isolados não leem este arquivo raiz). Ao detectar `<system-reminder>` de MCP disconnect (subset varia por stage: 0/1 = Gmail; 2 = +Clarice; 3 = +API de imagem — **a Beehiiv nunca entra, #11225**: é só arquivo histórico, conector fora do ar = warn e segue, nunca halt), logar `npx tsx scripts/log-event.ts --edition {AAMMDD} --stage {N} --agent orchestrator --level warn --message "mcp_disconnect: {server}" --details '{"server":"{server}","kind":"mcp_disconnect"}'` (reconexão: mesmo comando com `--level info --message "mcp_reconnect: {server}"`, persiste em `data/run-log.jsonl`) e **sempre acompanhar** com halt banner: `npx tsx scripts/render-halt-banner.ts --stage "{N} — {nome do stage}" --reason "mcp__{server} desconectado" --action "reconecte e responda 'retry', ou 'abort' para abortar"`.
+**Aplica-se a Stages 0-3** (Stages 4-6 têm cópia local própria — seus skills isolados não leem este arquivo raiz). Ao detectar `<system-reminder>` de MCP disconnect (subset varia por stage: 0/1 = Gmail; 2 = +Clarice; 3 = +API de imagem — **a Beehiiv nunca entra, #11225**: é só arquivo histórico, conector fora do ar = warn e segue, nunca halt), logar `npx tsx scripts/log-event.ts --edition {AAMMDD} --stage {N} --agent orchestrator --level warn --message 'mcp_disconnect: {server}' --details '{"server":"{server}","kind":"mcp_disconnect"}'` (reconexão: mesmo comando com `--level info --message 'mcp_reconnect: {server}'`, persiste em `data/run-log.jsonl`) e **sempre acompanhar** com halt banner: `npx tsx scripts/render-halt-banner.ts --stage '{N} — {nome do stage}' --reason 'mcp__{server} desconectado' --action "reconecte e responda 'retry', ou 'abort' para abortar"`.
 
 ### Confirmação antes de publicar (#336)
 
@@ -99,7 +99,7 @@ npx tsx scripts/log-runtime-fix.ts \
   --edition {AAMMDD} --stage N \
   --fix-type structural|format|content|config|tooling|other \
   --component <name> \
-  --description "..." \
+  --description '...' \
   --severity P2
 ```
 
@@ -111,7 +111,7 @@ Padrão: P2 (vira issue automática via auto-reporter). P3 = cleanup que não va
 
 ```bash
 npx tsx scripts/log-event.ts --edition {AAMMDD} --stage N --level warn \
-  --message "runtime_fix_lite: {componente} — {descrição breve do que foi contornado}"
+  --message 'runtime_fix_lite: {componente} — {descrição breve do que foi contornado}'
 ```
 
 **Quando logar**: sempre que o orchestrator executar código de remediação não-prescrito pelo playbook — inclusive contornar falha de subagente escrevendo o output você mesmo. Rico ou leve, mas sempre um dos dois: sem log nenhum, fixes in-flight escapam do auto-reporter (gap identificado em #1210, reincidente em 260813 — ENOENT do `image-crop-reviewer` contornado sem log nenhum).
@@ -123,7 +123,7 @@ Desde o #6171 as Etapas 5–6 rodam numa sessão NOVA, e o `auto-reporter` (Stag
 ```bash
 npx tsx scripts/session-handoff.ts add --edition-dir {EDITION_DIR}/ \
   --kind halt|mcp_drop|retry|editor_complaint|problem --stage N \
-  --summary "..." [--component <agent|script|mcp>] [--severity low|medium|high]
+  --summary '...' [--component <agent|script|mcp>] [--severity low|medium|high]
 ```
 
 Grava `{EDITION_DIR}/_internal/session-1-handoff.json`, lido pelo `collect-edition-signals.ts` no Stage 6 (signal `session1_handoff`). Remediação não prevista no playbook continua no `log-runtime-fix.ts` acima (não duplicar aqui); pedido de mudança de conteúdo continua no `log-editor-request.ts` abaixo — `editor_complaint` é a reclamação sobre a QUALIDADE do que a pipeline gerou (ex: "o writer de novo inventou número"), o sinal de bug por trás do pedido. O fechamento (`close`) acontece no §4e do Stage 4.

@@ -115,7 +115,11 @@ describe("#14033: flags do cartão de receitas batem com o script e com o playbo
       const known = playbookFlags.get(inv.script);
       assert.ok(known, `scripts/${inv.script} citado no cartão, mas nenhuma invocação dele no playbook da Etapa 4`);
       for (const flag of inv.flags) {
-        assert.ok(source.includes(sourceProbe(flag)), `scripts/${inv.script} não reconhece ${flag} (ausente do fonte)`);
+        // #16732: `--x-file` pode vir de expandFileArgs(argv, ["x"]).
+        const probe = sourceProbe(flag);
+        const key = probe.replace(/^-+/, "").replace(/-file$/, "");
+        const byFile = probe.endsWith("-file") && source.includes("expandFileArgs(") && source.includes(`${key}"`);
+        assert.ok(source.includes(probe) || byFile, `scripts/${inv.script} não reconhece ${flag} (ausente do fonte)`);
         assert.ok(known.has(flag), `${flag} de scripts/${inv.script} está no cartão mas em nenhuma invocação do playbook`);
       }
     });

@@ -3,14 +3,14 @@ name: diaria-clarice-novos
 description: Fecha o laço cadastro novo no Stripe → verificação MillionVerifier → campanha disparada na hora com a edição mensal mais recente da Clarice. Roda sozinha 2x/dia (09:00 e 18:00 BRT, tasks `Diaria-Clarice-Novos`/`Diaria-Clarice-Novos-Tarde`); esta skill é o caminho MANUAL/ad-hoc, mesmo orquestrador, sem gate humano (#4347).
 ---
 
-# /diaria-clarice-novos [--since YYYY-MM-DD] [--dry-run] [--force] [--subject "…"] [--confirm]
+# /diaria-clarice-novos [--since YYYY-MM-DD] [--dry-run] [--force] [--subject '…'] [--confirm]
 
 Fecha o laço operacional que a issue #4347 identificou: cadastro novo no Stripe não virava envio sozinho. Desde o #4941, o fluxo (delta Stripe → MV → grupo `novos` → campanha → disparo imediato) roda **automaticamente 2x por dia, às 09:00 e 18:00 BRT** (#5447) via as tasks agendadas `Diaria-Clarice-Novos`/`Diaria-Clarice-Novos-Tarde` — esta skill é o caminho **manual/ad-hoc** (rodar fora do horário, com `--dry-run` numa máquina nova, ou com `--force`/`--confirm`/`--subject` depois de um abort que precisa de decisão explícita do editor).
 
 **Os dois caminhos rodam o MESMO código — `scripts/clarice-novos-run.ts`.** Até o #4941, os 7 passos abaixo eram prosa que o LLM executava manualmente (extraindo valor do JSON de um passo e injetando no próximo). Isso não dava pra automatizar numa task sem editor presente — julgamento não-determinístico no caminho de um envio de e-mail real e irreversível contraria a regra do #573. `clarice-novos-run.ts` é esse *glue* em código: os 9 guards abaixo, a resolução de `{CICLO_ENVIO}`/`{KEY}`/`{CICLO_MENSAL}`, e a decisão sucesso/vazio/incerto/abort são TODOS determinísticos e testados (`test/clarice-novos-run.test.ts`). Esta skill nunca reimplementa o fluxo — apenas invoca:
 
 ```bash
-npx tsx scripts/clarice-novos-run.ts [--since YYYY-MM-DD] [--dry-run] [--force] [--subject "…"] [--confirm]
+npx tsx scripts/clarice-novos-run.ts [--since YYYY-MM-DD] [--dry-run] [--force] [--subject '…'] [--confirm]
 ```
 
 **Regime de execução — sem gate humano (D6).** Decisão travada do editor (#4347): os 8 guards determinísticos abaixo são a **ÚNICA trava.** Cada um deles **ABORTA**, nunca só avisa, fora de `--dry-run`. O guard D4 de semáforo foi removido explicitamente do caminho `clarice-novos` no #5660; a decisão consciente é deixar este fluxo enviar mesmo quando o dashboard de entregabilidade estiver vermelho. `--dry-run` roda os Passos 0-3 (delta Stripe em preview, MV pulado — custo real nunca gasto sem intenção — e o grupo `novos` construído com `--dry-run`) e para, sem criar lista/campanha nem enviar nada. É o modo recomendado pra 1ª invocação numa máquina nova.
@@ -42,8 +42,8 @@ A task diária `Diaria-Clarice-Novos` checa este toggle ANTES de qualquer chamad
 
 ```bash
 npx tsx scripts/lib/clarice-novos-enabled.ts                # imprime "enabled" ou "disabled"
-npx tsx scripts/lib/clarice-novos-enabled.ts --set enabled --reason "..."   # libera o disparo automático diário
-npx tsx scripts/lib/clarice-novos-enabled.ts --set disabled --reason "..."  # pausa (substitui "não rodar a skill de novo")
+npx tsx scripts/lib/clarice-novos-enabled.ts --set enabled --reason '...'   # libera o disparo automático diário
+npx tsx scripts/lib/clarice-novos-enabled.ts --set disabled --reason '...'  # pausa (substitui "não rodar a skill de novo")
 ```
 
 **Isto substitui, pra a rotina automática, o kill switch antigo que dependia de invocação manual** — pausar continua sendo trivial (uma linha de comando, sem terminal na máquina exigido — futuramente um botão no Studio), mas agora precisa ser explícito, porque a task roda sozinha 2x por dia (09:00 e 18:00, #5447). Se `Diaria-Clarice-Guardrail-Alarm` disparar depois de uma rodada `novos`, a remediação é `--set disabled` até investigar.
@@ -82,7 +82,7 @@ Passo 3 — `clarice-build-segment.ts --group novos --since {SINCE} --cycle {CIC
 
 Passo 4 — `clarice-novos-resolve-key.ts --cycle {CICLO_ENVIO} --date {AAMMDD}` → `{KEY}` → `clarice-resolve-folder.ts --name "Clarice novos"` → `clarice-import-waves.ts --cycle {CICLO_ENVIO} --group novos --key {KEY} --label "Novos {DD/MM}" --folder-id {N} --execute` (a espera do processo assíncrono + reconciliação de contagem já é interna ao `--execute`, #4577 — o orquestrador não faz polling extra).
 
-Passo 5 — `clarice-novos-resolve-cycle.ts [--subject]` → `{CICLO_MENSAL}`/`{ASSUNTO}` → `clarice-schedule-group.ts --cycle {CICLO_ENVIO} [--content-cycle {CICLO_MENSAL}] --group novos --key {KEY} --subject "{ASSUNTO}" --create`. `--content-cycle` só quando os dois ciclos divergem.
+Passo 5 — `clarice-novos-resolve-cycle.ts [--subject]` → `{CICLO_MENSAL}`/`{ASSUNTO}` → `clarice-schedule-group.ts --cycle {CICLO_ENVIO} [--content-cycle {CICLO_MENSAL}] --group novos --key {KEY} --subject '{ASSUNTO}' --create`. `--content-cycle` só quando os dois ciclos divergem.
 
 Passo 6 — `clarice-novos-html-state.ts --cycle {CICLO_MENSAL}` (nunca `--content-cycle` aqui, #4365) → `--send-test` condicional (D12) → `--send-now` → checa exit code (0/3/4, ver acima) → `--finalize --list-id --campaign-id --sent-count` (os IDs vêm do resumo JSON do próprio `--send-now`).
 

@@ -127,7 +127,7 @@ import { refreshSocialHash } from "./refresh-social-hash.ts";
 import { resolve, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { lintAntithesisReveal, lintTrailingEditorialHook, type AntithesisRevealMatch, type TrailingEditorialHookMatch } from "./lint-social-md.ts";
 import { computeSectionHashes, extractSocialSections, isCardsSection } from "./lib/social-lint-rules.ts"; // #3446: hash por-seção p/ re-humanização scoped
 import { editionUrlCandidates, hashSocialContent, socialMatchesSealHash } from "./lib/humanizer-social-seal.ts"; // #9679: fonte única do sha256
@@ -712,7 +712,7 @@ export function resealSurgical(editionDir: string, reason: string): { changed_se
 
 /** CLI exportada para os runners (#14599, `scripts/lib/cli-in-process.ts`); `argv` default = `process.argv.slice(2)`. */
 export function main(argv: string[] = process.argv.slice(2)): void {
-  const { values, flags } = parseArgs(argv);
+  const { values, flags } = parseArgs(expandFileArgs(argv, ["detail"]));
   const editionDirArg = values["edition-dir"];
 
   if (!editionDirArg) {

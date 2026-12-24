@@ -64,7 +64,7 @@ import {
 // #2834: stripHtmlForBody era byte-idêntico ao stripHtml de lib/strip-html.ts
 // (mesma variante já consolidada em capture-newsletter-urls.ts).
 import { stripHtml as stripHtmlForBody } from "./lib/strip-html.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, isMainModule } from "./lib/cli-args.ts";
 import { extractUrls } from "./lib/url-utils.ts";
 import { resolveOpaqueTrackers } from "./lib/newsletter-opaque-redirect.ts";
 export { stripHtmlForBody };
@@ -453,9 +453,10 @@ function parseArgs(argv: string[]): CliArgs {
   };
 
   for (let i = 2; i < argv.length; i++) {
-    switch (argv[i]) {
+    const eq = argv[i].startsWith("--senders=");
+    switch (eq ? "--senders" : argv[i]) {
       case "--senders":
-        args.senders = (argv[++i] ?? "")
+        args.senders = (eq ? argv[i].slice("--senders=".length) : (argv[++i] ?? ""))
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean);
@@ -591,7 +592,7 @@ export async function main(
   request: typeof gmailRequest = gmailRequest,
   resolveRedirects: typeof resolveOpaqueTrackers = resolveOpaqueTrackers,
 ): Promise<void> {
-  const args = parseArgs(argv);
+  const args = parseArgs(expandFileArgs(argv, ["senders"]));
 
   if (args.senders.length === 0 && !args.discover) {
     console.error("--senders is required (comma-separated email addresses)");

@@ -138,7 +138,7 @@ editando o JSON à mão (mesma razão do `mark-artigo-especial-channel.ts`):
 npx tsx scripts/artigo-especial-producao.ts status --ano {ano} --slug {slug}
 npx tsx scripts/artigo-especial-producao.ts mark --ano {ano} --slug {slug} \
   --etapa {tema|briefing|rascunho|html|pr|publicado} --status {done|failed} \
-  [--url ...] [--reason "..."] [--tema "..."]
+  [--url ...] [--reason '...'] [--tema '...']
 ```
 
 **Resume**, nesta ordem:
@@ -325,10 +325,10 @@ quando o tema é sobre a diar.ia.br, como no `o-jev`), gravada em
    nunca `-A` (`data/` não entra):
 
    ```bash
-   gh pr create --title "Artigo Especial {AAMM}: {título curto}" --body "..."
+   gh pr create --title 'Artigo Especial {AAMM}: {título curto}' --body '...'
    ```
 
-   → `mark --etapa pr --status done --url {URL do PR}`. Review automatizado
+   → `mark --etapa pr --status done --url '{URL do PR}'`. Review automatizado
    + merge seguem a regra geral de sessão interativa (#5251): review limpo
    + CI verde → mergear. Esta skill **nunca** roda `wrangler deploy` à mão.
 
@@ -526,7 +526,7 @@ aqui, porque `apoiase` posta numa conta PÚBLICA e irreversível).**
 Falha aqui:
 ```bash
 npx tsx scripts/mark-artigo-especial-channel.ts --ano {ano} --slug {slug} \
-  --channel apoiase --status failed --reason "{motivo — ex: DOM do painel mudou, ver X}"
+  --channel apoiase --status failed --reason '{motivo — ex: DOM do painel mudou, ver X}'
 ```
 **continua** pros outros canais (fail-soft por canal, mesma disciplina do
 Stage 5 diário) — nunca aborta a skill inteira por causa de um canal.
@@ -534,7 +534,7 @@ Stage 5 diário) — nunca aborta a skill inteira por causa de um canal.
 Sucesso:
 ```bash
 npx tsx scripts/mark-artigo-especial-channel.ts --ano {ano} --slug {slug} \
-  --channel apoiase --status done --url "{URL do post publicado}"
+  --channel apoiase --status done --url '{URL do post publicado}'
 ```
 
 ## Passo 4 — LinkedIn
@@ -666,8 +666,8 @@ Canal `box` — pulado se `--skip box` ou já `done` sem `--force`.
 
 ```bash
 npx tsx scripts/update-artigo-especial-box.ts \
-  --titulo "{title do artigo}" \
-  --gancho "{1 frase de gancho, derivada da description ou 1º leadParagraph}" \
+  --titulo '{title do artigo}' \
+  --gancho '{1 frase de gancho, derivada da description ou 1º leadParagraph}' \
   --mes "{Mês por extenso, ex: Setembro}" \
   --ano {ano} --slug {slug} \
   [--expires AAAA-MM-DD] [--no-pin] [--force]
@@ -704,7 +704,7 @@ o #6748 eliminar esse slot da rotação — ver "Decisões já tomadas" acima).
 git checkout -b artigo-especial/{ano}-{slug}
 git add platform.config.json
 git commit -m "chore(#5979): pin box Artigo Especial slot 2 — {ano}-{slug}"
-gh pr create --title "chore(#5979): pin box Artigo Especial — {título curto}" \
+gh pr create --title 'chore(#5979): pin box Artigo Especial — {título curto}' \
   --body "Pin do box \"Artigo Especial\" no slot 2 para o artigo {ano}/{slug}. Skill /diaria-artigo-especial."
 ```
 
@@ -750,7 +750,7 @@ implícito `false` — mesmo fluxo de branch/PR, sem tocar em
 - **Ajuste com o PR ainda ABERTO** → refazer a Etapa C, rodar o render de
   novo na mesma branch (substitui o item do índice e avança o `lastmod`),
   `git push` no mesmo PR e regravar `mark --etapa html` e
-  `mark --etapa pr --status done --url {mesma URL}`.
+  `mark --etapa pr --status done --url '{mesma URL}'`.
 - **Ajuste depois do PR MERGEADO** (artigo já no ar) → refazer a Etapa C
   com `atualizado:` no frontmatter, branch nova a partir de `origin/master`,
   render, **PR novo** (`mark --etapa pr` com a URL nova) e probe de novo.

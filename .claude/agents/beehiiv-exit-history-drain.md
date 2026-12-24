@@ -34,9 +34,9 @@ Normalmente nenhum — este agent decide sozinho onde retomar, lendo `data/beehi
    ```
    mcp__claude_ai_Beehiiv__list_subscriptions(publication_id=X, status="inactive", per_page=100, page=N)
    ```
-   Passe a resposta CRUA inteira (com `pagination` e `subscriptions`) via stdin pro script de apply:
+   Grave a resposta CRUA inteira (com `pagination` e `subscriptions`) com a ferramenta Write em `data/beehiiv-backup/exit-history/page.json` e passe o arquivo pelo stdin (nunca `echo`: o texto da API não entra na linha de comando, #16732):
    ```bash
-   echo '<resposta CRUA da MCP>' | npx tsx scripts/apply-mcp-exit-history.ts
+   npx tsx scripts/apply-mcp-exit-history.ts < data/beehiiv-backup/exit-history/page.json
    ```
    O script devolve `{before_count, after_count, new_or_updated, page, pages_fetched, total_pages, total, complete, next_page}` — use `next_page` pra saber a próxima chamada, e `complete` pra saber quando parar. **Não invente `total_pages`** — ele vem de `pagination.total_pages` na resposta da MCP (esta tool, ao contrário de `list_post_subscriber_engagement`, confirmadamente devolve esse campo — não é o mesmo bug do #7197).
 

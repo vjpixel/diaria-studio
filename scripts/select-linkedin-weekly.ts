@@ -65,7 +65,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { resolve, join } from "node:path";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { applyVideoOverride, readVideoOverrideMarker, resolveVideoOverride } from "./lib/weekly-video-override.ts"; // #13820
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import { readReviewedMdScrubbed } from "./lib/intentional-error-scrub.ts";
@@ -208,7 +208,7 @@ export function main(rootDirOverride?: string) {
   // `edition-cache-reader.ts`).
   const kitBroadcastsDir = join(rootDir, "data/kit-cache/broadcasts");
 
-  const argv = process.argv.slice(2);
+  const argv = expandFileArgs(process.argv.slice(2), ["picks", "use-melhor-url"]);
   const publishMonday = getArg(argv, "publish-monday");
   const manifestOnly = hasFlag(argv, "manifest-only");
   const picksArg = getArg(argv, "picks");

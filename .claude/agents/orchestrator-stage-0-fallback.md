@@ -53,10 +53,10 @@ Substitui o forward manual que o editor fazia diariamente.
 
 1. Ler `platform.config.json > newsletter_auto_capture`. Se `enabled !== true`, skip silencioso.
 2. Montar lista de senders como string separada por vírgulas a partir de `newsletter_auto_capture.senders[]`. **Janela (#9584):** `{since_hours}` é `newsletter_auto_capture.since_hours`, exceto em edição de **segunda/terça** (janela de pesquisa de 4 dias), onde vira `max(since_hours, window_days × 24)` — ~96h, pra cobrir o que as newsletters mandaram na quinta/sexta. Regra em `captureSinceHoursForEdition` (`scripts/stage-0-run.ts`); `since_hours_by_sender` segue como override por sender.
-3. **Usar script TS em vez de MCP direto (#2452 — token-reduction):** chamar via Bash:
+3. **Usar script TS em vez de MCP direto (#2452 — token-reduction):** gravar a lista com Write em `{EDITION_DIR}/_internal/arg-capture-senders.txt` e chamar via Bash:
    ```bash
    npx tsx scripts/fetch-newsletter-threads.ts \
-     --senders "{sender1},{sender2},..." \
+     --senders-file {EDITION_DIR}/_internal/arg-capture-senders.txt \
      --since-hours {since_hours} \
      --out {EDITION_DIR}/_internal/captured-newsletters.json
    ```

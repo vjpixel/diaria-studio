@@ -82,8 +82,10 @@ Pergunta ou afirmação na capa: escolher pela clareza, não pelo formato (a dir
 
 **Pesquisa no YouTube antes de fechar os títulos (#13156), sempre, sem o editor pedir.** Os critérios acima não dizem o que o YouTube mostra para o assunto. Na 261117 o roteiro saiu com "Deepfake de médico vende cura falsa", que passava em todos eles; a pesquisa à mão mostrou que os vídeos com mais views tinham "Drauzio" no título, e o título virou "Drauzio falso: o golpe do remédio com IA". Antes de entregar a primeira versão (e de novo quando um título mudar de assunto):
 
+Gravar com Write, em `_internal/` da edição, `arg-roteiro-title.txt` (título candidato do horizontal) e `arg-roteiro-queries.txt` (`{q1}|{q2}|{q3}`), porque vêm de notícia e nunca vão na linha de comando (#16732):
+
 ```bash
-npx tsx scripts/youtube-title-research.ts --edition-dir data/editions/{AAMM}/{AAMMDD}/ --title "{título candidato do horizontal}" --queries "{q1}|{q2}|{q3}"
+npx tsx scripts/youtube-title-research.ts --edition-dir data/editions/{AAMM}/{AAMMDD}/ --title-file data/editions/{AAMM}/{AAMMDD}/_internal/arg-roteiro-title.txt --queries-file data/editions/{AAMM}/{AAMMDD}/_internal/arg-roteiro-queries.txt
 ```
 
 - As até 3 queries saem do assunto do vídeo e do nome de quem aparece nele (a pessoa, a empresa, o produto), não só do título do D1. Sem `--queries`, o script as deriva do `--title`. Para o vertical 2, cujo título é próprio, uma query do guia (o "como" do assunto) cabe entre as 3.
@@ -135,7 +137,7 @@ A primeira é o roteiro completo, sem a coluna de tópicos (`_internal/roteiro-d
 
 O render valida o JSON (inválido = exit 2, nada gravado; capa fora da regra do gerador = exit 4, nada gravado, #13569: trocar a capa no JSON e gerar de novo, nunca publicar a página anterior no lugar), repete os `[aviso]` do `video-roteiro-blocos.ts` e grava `_internal/roteiro-d1.html` no layout da 261116: caixa "Gravação" no topo (duração calculada e falas de cada vídeo, o que gravar à parte, os itens de `gravacao`), botão "Copiar roteiro", uma seção por vídeo com título, texto da capa, blocos e falas numeradas, a coluna de tópicos à esquerda de cada fala (quando o roteiro tem `topicos` e a chamada não leva `--sem-topicos`), o box **"Na tela"** ao lado de cada fala do horizontal que tem `tela` (empilhado no celular; os verticais saem sem tela, #13180), os verticais na ordem de `ordem`, o corte parcial riscado e o de reserva sublinhado, e as "Notas para a edição" no fim (cortes, ordem diferente do horizontal, fontes de fora do D1 e os itens de `notas`). Nunca escrever nem editar o HTML à mão: a mesma fala aparece em cada vídeo que a usa, e só gerando do JSON as cópias não divergem. O texto de tela não lista mais nas notas: vai no box da fala.
 
-Publicar cada página com a ferramenta Artifact, seguindo o que ela pede para uma página nova, e gerar cada uma de novo com o seu link (`--sem-topicos --artifact-url {URL do roteiro}` e `--topicos --artifact-url {URL dos tópicos}`): o link fica num comentário na primeira linha (`<!-- artifact: URL -->`), que as gerações seguintes preservam sozinhas. Uma sessão retomada lê esse link e republica no mesmo endereço, em vez de criar outro.
+Publicar cada página com a ferramenta Artifact, seguindo o que ela pede para uma página nova, e gerar cada uma de novo com o seu link (`--sem-topicos --artifact-url '{URL do roteiro}'` e `--topicos --artifact-url '{URL dos tópicos}'`): o link fica num comentário na primeira linha (`<!-- artifact: URL -->`), que as gerações seguintes preservam sozinhas. Uma sessão retomada lê esse link e republica no mesmo endereço, em vez de criar outro.
 
 Na resposta, dar os dois links e citar só o que mudou.
 
