@@ -183,7 +183,8 @@ pule direto pra `gh issue view` improvisado. Ele:
      com `sem-direcao-acionavel`: o que falta nelas é um CRITÉRIO do editor,
      não uma ação no teclado — viram pergunta de direção no Passo 3.
    - **`revisadasSemMudanca`** (#15009) — candidata `develop` sem marcador,
-     cujo último comentário já é a revisão desta skill e nada mudou depois.
+     cujo último comentário já é a revisão desta skill (ou o roteamento dela
+     com `--origem desbloqueia`, #16605) e nada mudou depois.
      **Não reler, não perguntar, não comentar**: só contar no relatório.
    - **`semSinalNaoTriadas`** (#7694) — candidata `·sem sinal` cuja thread
      não tem marcador nenhum. **Nunca vira pergunta**: não é "falta uma
@@ -380,10 +381,12 @@ resposta padrão aqui é **decidir e registrar**, não perguntar:
 
 - **Exige a máquina do editor** (Chrome logado, ComfyUI, `data/` local) ou
   qualquer máquina que não é o `300` (Neo, Zen, Mac) →
-  `route-issue.ts --track develop`, com a máquina na `--reason`, nunca
-  `bloqueada` (#16246). A label `windows` cobre Neo e Zen; o Mac usa
-  `develop-track`, que é o que `--track develop` aplica. Vale também para
-  issue hoje `bloqueada` só por causa de outra máquina: re-rotear.
+  `route-issue.ts --track develop --origem desbloqueia`, com a máquina na
+  `--reason`, nunca `bloqueada` (#16246). A label `windows` cobre Neo e Zen; o
+  Mac usa `develop-track`, que é o que `--track develop` aplica. Vale também
+  para issue hoje `bloqueada` só por causa de outra máquina: re-rotear. O
+  `--origem desbloqueia` faz esse roteamento contar como a revisão no próximo
+  scan, sem segundo comentário (#16605).
 - **Depende de conta/credencial/plataforma de terceiro** →
   `--track bloqueada` com `--motivo` e `--reason`.
 - **Tem trade-off editorial genuíno** (critério 2 do #5321: muda a
@@ -483,8 +486,8 @@ executa** (pedido do editor de 22/12/2026, #16208):
 - **A ação exige o editor** (login, conversa com terceiro, decisão, aprovação
   de gasto, colar segredo, clique em painel logado dele): vira pergunta.
 - **A máquina não é alcançável desta sessão** (do `300` não se alcança Neo,
-  Zen nem Mac): `route-issue.ts --track develop` com a máquina na razão
-  (#16246), sem pergunta.
+  Zen nem Mac): `route-issue.ts --track develop --origem desbloqueia` com a
+  máquina na razão (#16246, #16605), sem pergunta.
 
 **Limites, que nenhum padrão daqui afrouxa:**
 
