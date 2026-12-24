@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Wed, 23 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Thu, 24 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Agentes da Anthropic poderiam sabotá-la sem ser pegos</title>
+      <link>https://diar.ia.br/p/agentes-da-anthropic-poderiam-sabota-la-sem-ser-pegos</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/agentes-da-anthropic-poderiam-sabota-la-sem-ser-pegos</guid>
+      <pubDate>Thu, 24 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Contou ao Muse? Pode virar anúncio no Instagram | IA já conduz metade da pesquisa da Anthropic</description>
+    </item>
     <item>
       <title>Teste: chatbot elogia segredo de falsa adolescente</title>
       <link>https://diar.ia.br/p/teste-chatbot-elogia-segredo-de-falsa-adolescente</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/gemini-vira-colega-com-e-mail-e-agenda-proprios</guid>
       <pubDate>Tue, 13 Oct 2026 09:00:00 GMT</pubDate>
       <description>Claude agora monta o painel que você pedia ao BI | GPT-6 Astra achou duas falhas que ninguém conhecia</description>
-    </item>
-    <item>
-      <title>Claude ganha regra contra quem o maltrata</title>
-      <link>https://diar.ia.br/p/claude-ganha-regra-contra-quem-o-maltrata</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/claude-ganha-regra-contra-quem-o-maltrata</guid>
-      <pubDate>Fri, 09 Oct 2026 09:00:00 GMT</pubDate>
-      <description>Nvidia e Microsoft querem agentes no seu Windows | Anthropic põe o Claude para defender a rede elétrica</description>
     </item>
   </channel>
 </rss>
