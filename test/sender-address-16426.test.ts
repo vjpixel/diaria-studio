@@ -33,7 +33,6 @@ test("endereço real, não o do nome de exibição, em todos os leitores", () =>
   assert.equal(senderEmail(TRICKY), "outra@example.com");
   assert.equal(senderDomain(`"<a@example.org>" <b@example.net>`), "example.net");
   assert.equal(senderKey(TRICKY), "outra@example.com");
-  assert.equal(canonicalizeGmail(TRICKY), "outra@example.com");
   assert.equal(parseFromAddress(TRICKY).untrusted, true);
   assert.equal(senderKey("o'brien@example.com"), "o'brien@example.com");
 });
@@ -61,6 +60,33 @@ test("mais de um endereço ou header malformado é não confiável", () => {
   ]) {
     assert.equal(parseFromAddress(from).untrusted, true, from);
   }
+});
+
+test("endereço com aspas ou com mais de um @ nunca é do editor", () => {
+  for (const from of [
+    `<"${EDITOR}"@example.net>`,
+    `Fulana <"${EDITOR}"@example.net>`,
+    `"${EDITOR}"@example.net`,
+    `<${EDITOR}@example.net>`,
+    `${EDITOR}@example.net`,
+    `"${EDITOR}"`,
+  ]) {
+    assert.equal(parseFromAddress(from).untrusted, true, from);
+    for (const auth of ["dmarc-pass", "sent", undefined]) {
+      assert.match(checkEditorSender({ from, auth }, EDITOR), /^(other|rejected)$/, from);
+    }
+  }
+});
+
+test("endereço legítimo do editor, com e sem nome de exibição, segue aceito", () => {
+  for (const from of [EDITOR, `<${EDITOR}>`, `Fulana <${EDITOR}>`, `"Silva, Ana" <${EDITOR}>`]) {
+    assert.equal(checkEditorSender({ from, auth: "dmarc-pass" }, EDITOR), "editor", from);
+  }
+});
+
+test("canonicalizeGmail recebe endereço já extraído e não o reinterpreta", () => {
+  assert.equal(canonicalizeGmail(`"${EDITOR}"@example.net`), `"${EDITOR}"@example.net`);
+  assert.equal(canonicalizeGmail(" Diaria.Editor@GoogleMail.com "), "diariaeditor@gmail.com");
 });
 
 test("registro de remetentes versionado continua válido com o leitor único", () => {

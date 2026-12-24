@@ -12,12 +12,13 @@
  *
  * Regra (só pra gmail.com / googlemail.com):
  *   - lowercase + trim;
- *   - extrai o e-mail de um header `"Nome" <email>` (ou acha o 1º token e-mail);
+ *   - `canonicalizeGmail` recebe o endereço já extraído; o header `From`
+ *     (`"Nome" <email>`) passa antes por `parseFromAddress`;
  *   - remove TODOS os pontos do local-part;
  *   - descarta o sufixo `+tag`;
  *   - normaliza o domínio googlemail.com → gmail.com (mesma caixa).
  *
- * Domínios não-Gmail: lowercase + extração apenas (pontos/+tags podem ser
+ * Domínios não-Gmail: lowercase + trim apenas (pontos/+tags podem ser
  * significativos fora do Gmail — não mexer).
  */
 
@@ -38,15 +39,8 @@ export interface ParsedFrom {
   untrusted: boolean;
 }
 
-/** Comparação de caixa (mesma regra de `canonicalizeGmail`, sem reparsear). */
-function canonicalBare(email: string): string {
-  const e = email.trim().toLowerCase();
-  const at = e.lastIndexOf("@");
-  if (at === -1) return e;
-  const domain = e.slice(at + 1);
-  if (!GMAIL_DOMAINS.has(domain)) return e;
-  return `${e.slice(0, at).replace(/\+.*$/, "").replace(/\./g, "")}@gmail.com`;
-}
+/** #16426: endereço com aspas, ou com mais de um `@`. */
+const isUnusualAddress = (address: string) => address.includes('"') || address.split("@").length > 2;
 
 /**
  * #16426: leitor único de endereço de um header `From`. O nome de exibição é
@@ -113,19 +107,27 @@ export function parseFromAddress(from: string): ParsedFrom {
   const tokensIn = (text: string) => text.match(new RegExp(EMAIL_TOKEN_RE, "g")) ?? [];
   if (angles.length > 0) {
     const address = angles[angles.length - 1];
-    const real = canonicalBare(address);
+    const real = canonicalizeGmail(address);
     untrusted =
       untrusted ||
       angles.length > 1 ||
       /[\s,;]/.test(address) ||
-      tokensIn(display).some((t) => canonicalBare(t) !== real);
+      isUnusualAddress(address) ||
+      tokensIn(display).some((t) => canonicalizeGmail(t) !== real);
     return { address, untrusted };
   }
   // String que já é só um endereço sai inteira (ex: apóstrofo no local-part).
   if (SINGLE_ADDRESS_RE.test(input.trim())) return { address: input.trim(), untrusted: false };
-  const bare = unquoted.match(EMAIL_TOKEN_RE) ?? input.match(EMAIL_TOKEN_RE);
-  untrusted = untrusted || new Set(tokensIn(input).map(canonicalBare)).size > 1;
-  return { address: (bare ? bare[0] : input).trim(), untrusted };
+  const outside = unquoted.match(EMAIL_TOKEN_RE);
+  const bare = outside ?? input.match(EMAIL_TOKEN_RE);
+  const address = (bare ? bare[0] : input).trim();
+  untrusted =
+    untrusted ||
+    // Endereço que só aparece entre aspas/comentário, aspas coladas no `@` ou `@` repetido.
+    (!outside && !!bare) ||
+    /"\s*@|@[^\s<>(),;"]*@/.test(input) ||
+    new Set(tokensIn(input).map(canonicalizeGmail)).size > 1;
+  return { address, untrusted };
 }
 
 /**
@@ -137,18 +139,18 @@ export function extractEmail(from: string): string {
   return parseFromAddress(from).address;
 }
 
-/** Forma canônica pra comparação (ver doc do módulo). */
-export function canonicalizeGmail(addr: string): string {
-  const email = extractEmail(addr).toLowerCase();
+/**
+ * Forma canônica pra comparação (ver doc do módulo). Recebe um endereço JÁ
+ * extraído e separa pelo último `@`, sem reinterpretar (#16426): quem tem um
+ * header `From` chama `parseFromAddress` antes.
+ */
+export function canonicalizeGmail(address: string): string {
+  const email = address.trim().toLowerCase();
   const at = email.lastIndexOf("@");
   if (at === -1) return email;
-  let local = email.slice(0, at);
   const domain = email.slice(at + 1);
-  if (GMAIL_DOMAINS.has(domain)) {
-    local = local.replace(/\+.*$/, "").replace(/\./g, "");
-    return `${local}@gmail.com`;
-  }
-  return `${local}@${domain}`;
+  if (!GMAIL_DOMAINS.has(domain)) return email;
+  return `${email.slice(0, at).replace(/\+.*$/, "").replace(/\./g, "")}@gmail.com`;
 }
 
 /** `true` se os dois endereços são a mesma caixa (canonicalizados). */

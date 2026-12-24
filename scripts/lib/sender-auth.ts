@@ -108,8 +108,10 @@ export function checkEditorSender(
   editorEmail: string,
 ): EditorSenderCheck {
   const { address, untrusted } = parseFromAddress(block.from);
-  if (canonicalizeGmail(address) !== canonicalizeGmail(editorEmail)) return "other";
-  if (untrusted) return "rejected";
+  const isEditor = () => canonicalizeGmail(address) === canonicalizeGmail(editorEmail);
+  // #16426: header não confiável nunca é do editor; a comparação só decide o rótulo.
+  if (untrusted) return isEditor() ? "rejected" : "other";
+  if (!isEditor()) return "other";
   if (block.auth === undefined) return "editor-legacy";
   return block.auth === "dmarc-pass" || block.auth === "sent" ? "editor" : "rejected";
 }
