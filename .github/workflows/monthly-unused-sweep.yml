@@ -75,3 +75,15 @@ jobs:
           3. Fechar essa issue após merge
 
           Esta issue foi criada automaticamente pelo monthly-unused-sweep.yml (#1008)."
+
+      # #16522: o que o passe acima não vê (script sem chamador, export que só
+      # teste usa, one-off vencido). Só abre/atualiza UMA issue; não bloqueia PR.
+      - name: Listar scripts one-off vencidos
+        if: ${{ !cancelled() }}
+        run: npx tsx scripts/list-expired-one-off-scripts.ts
+
+      - name: Relatório de código morto (issue única)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npx tsx scripts/dead-code-report.ts --publish

@@ -35,6 +35,16 @@ export function isOneOffScriptFilename(basename: string): boolean {
   return ONE_OFF_SCRIPT_NAME_PATTERN.test(basename);
 }
 
+/** #16522: prefixos de script de conserto/migração, que também costumam
+ * rodar uma vez só. SÓ AVISO (relatório mensal): o guard de PR segue no
+ * padrão acima, então nada disso reprova CI. */
+export const REPORT_ONLY_ONE_OFF_NAME_PATTERN = /^(backfill|migrate|fix|repair)-[a-z0-9-]+\.ts$/;
+
+/** Padrão ampliado, usado pelo que só REPORTA (vencidos e relatório mensal). */
+export function isReportedOneOffFilename(basename: string): boolean {
+  return isOneOffScriptFilename(basename) || REPORT_ONLY_ONE_OFF_NAME_PATTERN.test(basename);
+}
+
 export type OneOffValidityMarker =
   | { kind: "expires"; question: string; expiresAt: string }
   | { kind: "permanent"; reason: string };
@@ -55,9 +65,14 @@ export type OneOffValidityCheck =
  * é o conteúdo já lido (nenhum I/O aqui). `basename` decide se o padrão de
  * nome sequer se aplica (`not-applicable` pra qualquer script fora de
  * `scripts/lib/one-off-script-validity.ts`'s `ONE_OFF_SCRIPT_NAME_PATTERN`).
+ * `applies` troca o padrão (o relatório mensal passa o ampliado, #16522).
  */
-export function checkOneOffScriptValidity(basename: string, source: string): OneOffValidityCheck {
-  if (!isOneOffScriptFilename(basename)) return { status: "not-applicable" };
+export function checkOneOffScriptValidity(
+  basename: string,
+  source: string,
+  applies: (basename: string) => boolean = isOneOffScriptFilename,
+): OneOffValidityCheck {
+  if (!applies(basename)) return { status: "not-applicable" };
   const lineMatch = source.match(MARKER_LINE_RE);
   if (!lineMatch) return { status: "missing" };
   const rest = lineMatch[1].trim();

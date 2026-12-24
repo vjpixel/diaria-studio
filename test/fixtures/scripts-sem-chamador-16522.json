@@ -1,0 +1,11 @@
+{
+  "surfaces": [
+    ".claude/skills/x/SKILL.md",
+    ".claude/agents/x.md",
+    ".github/workflows/x.yml",
+    "hermes/systemd/x.service",
+    "docs/operacao.md",
+    "package.json"
+  ],
+  "hook": ".claude/hooks/h.mjs"
+}
