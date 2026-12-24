@@ -108,5 +108,23 @@ describe("comandos dos prompts batem com scripts/ (#16779)", () => {
     assert.ok(of("scripts/finalize-stage1.ts").includes("categorized"));
     assert.ok(of("scripts/stage-1-run.ts").includes("fallback-scored-json"));
     assert.ok(of("scripts/render-categorized-md.ts").includes("in"));
+    assert.ok(of("scripts/validate-stage-1-output.ts").includes("edition"));
+    assert.ok(of("scripts/check-invariants.ts").includes("rule"));
+  });
+
+  it("todo --check citado do lint-newsletter-md existe", () => {
+    const code = readFileSync(join(ROOT, "scripts/lint-newsletter-md.ts"), "utf8");
+    const map = code.match(/const CHECK_HANDLERS\b[\s\S]*?\n\};/)![0];
+    const known = new Set([...map.matchAll(/^\s*"([a-z0-9-]+)":/gm)].map((m) => m[1]));
+    const cited = SCOPE.flatMap((dir) =>
+      readdirSync(join(ROOT, dir), { recursive: true, encoding: "utf8" })
+        .filter((f) => f.endsWith(".md"))
+        .flatMap((f) => {
+          const md = readFileSync(join(ROOT, dir, f), "utf8");
+          return [...md.matchAll(/lint-newsletter-md\.ts[^`\n]*?--check[ =]([a-z0-9-]+)/g)].map((m) => m[1]);
+        }),
+    );
+    assert.ok(cited.length > 10, `só ${cited.length} --check encontrados`);
+    assert.deepEqual(cited.filter((c) => !known.has(c)), []);
   });
 });

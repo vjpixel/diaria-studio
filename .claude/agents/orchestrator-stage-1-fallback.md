@@ -385,7 +385,7 @@ Se tema repetido escapar de `dedup.ts`: considerar lower `subjectVsPastThreshold
 
 ### 1r. Promoção de runners_up até 6 highlights
 
-Sem script próprio: é `promoteRunnersUpToSix` dentro de `scripts/stage-1-run.ts`, que completa 6 highlights a partir de `runners_up` quando há menos. Roda **após 1q.5 OU 1q-fallback**, no comando único do 1t abaixo; só rodar 1s à mão se ele falhar.
+Sem script próprio: é `promoteRunnersUpToSix` dentro de `scripts/stage-1-run.ts`, que completa 6 highlights a partir de `runners_up` quando há menos. Roda **após 1q.5 OU 1q-fallback**, no comando único do 1t abaixo. Se ele falhar, corrigir a causa e repetir a fase: não há caminho manual para 1r e 1u.
 
 ### 1s. Finalize Stage 1
 
@@ -397,7 +397,7 @@ npx tsx scripts/finalize-stage1.ts \
   --out {EDITION_DIR}/_internal/tmp-finalized.json \
   --edition {AAMMDD}
 ```
-Output: `{ highlights, runners_up, lancamento, radar, use_melhor, video, clusters }`. Ler como `categorized` daqui em diante.
+Output: os buckets `{ lancamento, radar, use_melhor, video, ... }`, **sem** `highlights`/`runners_up` (a junção com `tmp-scored.json` é do runner). Este comando sozinho não produz o `_internal/01-categorized.json`: serve para diagnosticar o 1s; o output final sai da fase abaixo.
 
 ### 1t / 1u / 1u-bis / 1u-ter. Mínimos, strip verifier, dedup intra, evergreen (fase única)
 
@@ -437,12 +437,14 @@ Grava `_internal/scoring-features.json` — 1 linha por candidato do pool, com a
 
 ### 1v-bis..1v-quinquies. Lints warn-only (rodam em sequência)
 
-1. **1v-bis** — `lint-newsletter-md.ts --check tz-leak` (ex: "23h" sem fuso, "ontem" ambíguo).
-2. **1v-ter** — `lint-newsletter-md.ts --check incomplete-sentences` (frases terminadas em vírgula, `...` sem continuação).
-3. **1v-quater** — `lint-newsletter-md.ts --check duplicate-domains` (mais de 2 URLs do mesmo domínio registrável na edição inteira — #5735).
-4. **1v-quinquies** — `lint-newsletter-md.ts --check video-links-are-youtube` (VÍDEOS só YouTube; backstop pro gate da Etapa 4).
+São os que a fase `post-select-render` roda; à mão, só se ela falhou:
 
-Cada um: exit 0 = ok, exit 1 = violations (array no stdout) → logar `warn` cada violation. **Nunca bloqueia** — só informa pro gate.
+1. **1v-bis** — `npx tsx scripts/validate-lancamentos.ts {EDITION_DIR}/01-categorized.md` (URL não oficial em LANÇAMENTOS).
+2. **1v-ter** — `npx tsx scripts/review-use-melhor.ts --approved {EDITION_DIR}/_internal/01-categorized.json`.
+3. **1v-quater** — `npx tsx scripts/review-highlight-source.ts --approved {EDITION_DIR}/_internal/01-categorized.json` (fonte primária dos destaques).
+4. **1v-quinquies** — `npx tsx scripts/review-highlight-official-swap.ts --categorized {EDITION_DIR}/_internal/01-categorized.json` (troca pela URL oficial).
+
+Logar `warn` o que apontarem e mostrar no gate. **Nunca bloqueia.**
 
 ### 1w-quint. Anti-skip 1f (BLOQUEIA) — #1091
 
@@ -455,14 +457,14 @@ Valida que 1f (dispatch de researchers/discovery) **não foi pulado** — detect
 ### 1w-bis. Validate stage-1 output (blocker vira HALT)
 
 ```bash
-npx tsx scripts/validate-stage-1-output.ts --edition-dir {EDITION_DIR}
+npx tsx scripts/validate-stage-1-output.ts --edition {AAMMDD} --edition-dir {EDITION_DIR}/
 ```
-Valida shape final do `01-categorized.md`/`_internal/01-categorized.json`/`_internal/01-approved.json` contra invariantes de publicação. Exit 1 = validation failed → **HALT** (code 2). Exit 2 = erro de leitura.
+Valida shape final do `01-categorized.md`/`_internal/01-categorized.json`/`_internal/01-approved.json` contra invariantes de publicação. Exit 1 = warnings (não bloqueia; mostrar no gate). Exit 2 = blocker → **HALT**. Exit 3 = erro de uso.
 
 ### 1w-quat. Check invariants: categorized-has-eia-section (BLOQUEIA)
 
 ```bash
-npx tsx scripts/check-invariants.ts --stage 1 --edition-dir {EDITION_DIR}
+npx tsx scripts/check-invariants.ts --stage 1 --rule categorized-has-eia-section --edition-dir {EDITION_DIR}/
 ```
 Valida que o `01-categorized.md` tem a seção É IA? (injectado pelo `render-categorized-md.ts` a partir de `01-eia.md`). Exit 1 = missing → **HALT** (code 2).
 
@@ -491,7 +493,7 @@ corpo inteiro). Logar info se houver warnings. Fail-soft — nunca bloqueia.
 
 ### 1y-bis. Arquivar inbox da edição (#662)
 
-Sem script próprio: a fase `post-gate` (`npx tsx scripts/stage-1-run.ts --phase post-gate --edition {AAMMDD}` com `--md {EDITION_DIR}/01-categorized.md` ou `--auto`) aplica o 1y, arquiva o inbox e faz o 1y-ter. Se ela já rodou, não repetir. Sem o runner: mover `data/inbox.md` para `data/inbox-archive/{YYYY-MM-DD}.md` sem sobrescrever (sufixo `-2`) e recriar `data/inbox.md` só com o cabeçalho (`# Inbox Editorial — diar.ia.br`, linha em branco, `<!-- entries abaixo -->`), nunca vazio. Falha → warn, não bloqueia.
+Sem script próprio. **Só depois do gate §1x respondido, nunca antes**: a fase `post-gate` (`npx tsx scripts/stage-1-run.ts --phase post-gate --edition {AAMMDD}` com `--md {EDITION_DIR}/01-categorized.md`, o arquivo do editor, ou `--auto`, só quando `auto_approve=true`) aplica o 1y, arquiva o inbox e faz o 1y-ter. Se ela já rodou, não repetir. Sem o runner: mover `data/inbox.md` para `data/inbox-archive/{YYYY-MM-DD}.md` sem sobrescrever (sufixo `-2`) e recriar `data/inbox.md` só com o cabeçalho (`# Inbox Editorial — diar.ia.br`, linha em branco, `<!-- entries abaixo -->`), nunca vazio. Falha → warn, não bloqueia.
 
 ---
 
