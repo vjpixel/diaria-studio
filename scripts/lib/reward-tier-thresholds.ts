@@ -8,7 +8,7 @@
  * (`site-apoiar-page.ts`, #7915, removida no #8498) precisava dos mesmos valores pra exibir
  * preço por nível. A página foi REMOVIDA no #8498 (a campanha do Apoia.se é a
  * fonte única); o módulo FICA porque o gate do Artigo Especial
- * (`artigo-especial-gate-cta.ts`, `workers/artigos/src/gate-page.ts`) e o
+ * (`workers/artigos/src/gate-page.ts`) e o
  * painel de Apoios continuam consumindo os limiares.
  *
  * Antes desta extração, a página duplicava os 4 valores como strings

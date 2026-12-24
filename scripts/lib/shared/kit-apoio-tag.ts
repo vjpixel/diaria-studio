@@ -46,8 +46,8 @@
  *     tag `apoio-retrospectiva` (renomeada de `apoio-mensal` no #7867 item 4),
  *     Clube+ (R$10+, ids `apoiador`/`mantenedor`/`patrono`; era Conselho/Núcleo
  *     até o #12613).
- *   - `lib/artigo-especial-kit-channel.ts` (#7659) — e-mail do Artigo
- *     Especial, tag `apoio-especial`, Clube+ (R$10+, id `apoiador`).
+
+ * (o e-mail do Artigo Especial, tag `apoio-especial`, saiu no #16524).
  *
  * Enquanto as duas implementações conviveram (entre o #7659 e o #7681, porque
  * a #7651 estava em voo tocando o módulo mensal), um teste de paridade travava

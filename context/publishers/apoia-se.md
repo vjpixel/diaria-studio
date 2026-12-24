@@ -1,13 +1,9 @@
-# Playbook: apoia.se (post de anúncio do Artigo Especial, da Retrospectiva do Mês e do Manual de Bolso)
-
-> **Artigo Especial descontinuado (#14533, 01/12/2026):** o post de anúncio
-> do Artigo Especial não é mais feito. As instruções dele ficam como registro;
-> a parte da Retrospectiva do Mês segue valendo.
+# Playbook: apoia.se (post de anúncio da Retrospectiva do Mês e do Manual de Bolso)
 
 Roteiro semântico para o TOP-LEVEL (nunca um subagente — só o top-level tem
 `mcp__claude-in-chrome__*`) operar o painel de posts da campanha apoia.se via
-Claude in Chrome, no Passo 3 da skill `/diaria-artigo-especial` (#5979).
-Documento vivo — atualize quando a UI mudar.
+Claude in Chrome, nas skills `/diaria-mensal-apoiadores` e
+`/diaria-manual-bolso`. Documento vivo — atualize quando a UI mudar.
 
 ## Por que isto existe (e por que é diferente dos outros playbooks desta pasta)
 
@@ -29,21 +25,9 @@ confirmada; se a UI mudar, atualizar este arquivo na mesma sessão.
 - Pré-condição: o editor logado no Chrome com a conta de CRIADOR da campanha
   (não a de apoiador/leitor) — é essa conta que tem acesso ao painel de
   posts/atualizações.
-- O post do Passo 3 é uma **chamada restrita a apoiadores R$10+** (decisão
-  do editor revista ao vivo em 23/08/2026, 1ª execução da skill — substitui
-  o "teaser público reaproveitando `leadParagraphs`" que esta seção
-  documentava antes, issue #5979): título + 2 parágrafos curtos de chamada
-  (não recorte do artigo — o mecanismo fica no artigo, é o que faz a pessoa
-  clicar) + link pra `especial.diar.ia.br/{ano}/{slug}/`. Não é o texto
-  integral do artigo, nem o conteúdo do paywall `artigo.diar.ia.br`
-  (`workers/retrospectiva`, canal separado).
-- **Visibilidade: restrita ao nível R$10+.** `data/snippets/artigo-especial-apoiadores.md`
-  vende o Artigo Especial como benefício desse tier — post público entregaria
-  o benefício a quem não paga no mesmo instante em que entrega a quem paga.
-  A restrição vale pro POST; o artigo em si continua público na URL, então
-  isto é coerência de canal, não paywall. O controle é o
-  `Quem pode ver?` (passo 4 abaixo), valor `10` — nunca cair pra público
-  em silêncio.
+- O post é uma **chamada restrita ao nível que ganha a recompensa** (valor de
+  `Quem pode ver?` em cada seção abaixo): título + 2 parágrafos curtos, nunca
+  o conteúdo integral. Nunca cair pra público em silêncio.
 
 ## Fluxo REAL (mapeado em 23/08/2026, revisado em 30/09/2026)
 
@@ -62,12 +46,12 @@ confirmada; se a UI mudar, atualizar este arquivo na mesma sessão.
 4. **Campos do editor** (`/diaria/contents/create` para post novo;
    `/diaria/contents/edit/{slug-id}` no caso de edição):
    - **`Título da postagem` — obrigatório** (o form não envia sem ele). Usar
-     o título do post gerado no Passo 1 da skill.
+     o título do `apoiase.md` da rotina.
    - Imagem de capa (upload, opcional). **Claude in Chrome não anexa a
      imagem** (upload de arquivo bloqueado pela extensão) — fica para o
      editor, se ele quiser capa.
    - `Link externo do conteúdo (se houver)` — input `type="url"`. É AQUI que
-     a URL do artigo vai; a plataforma renderiza `Link externo: {url}` como
+     a URL do conteúdo vai; a plataforma renderiza `Link externo: {url}` como
      bloco próprio no fim do post. **Não repetir a URL no corpo** — duplica.
    - `Escreva sua postagem abaixo` — editor rich text estilo Quill (toolbar
      Normal/B/I/U/listas/link/vídeo/imagem). `ctrl+a` com o cursor dentro do
@@ -89,7 +73,7 @@ confirmada; se a UI mudar, atualizar este arquivo na mesma sessão.
    critério 1) — o fluxo funciona com ele dando esse clique.
 6. **URL estável do post:** `apoia.se/diaria/contents/view/{Titulo-slug}-{id}`
    (ex: `.../Artigo-especial-de-agosto-0QCFIXKq3`). É essa que vai em
-   `--url` pro `mark-artigo-especial-channel.ts`. A edição preserva a URL e
+   `--url` do script de state da rotina (ver seções abaixo). A edição preserva a URL e
    o carimbo de publicação original.
 7. **Publicação é imediata** (não há agendamento). A aba `Rascunhos` existe
    como estado separado, mas o fluxo normal do botão publica direto.
@@ -100,7 +84,7 @@ Achado ao vivo na 1ª execução: existia um post `Artigo especial de agosto`
 publicado manualmente horas antes, já no tier certo, com corpo fraco (só o
 título do artigo + o `og:description`). O guard de idempotência da skill NÃO
 viu, porque `published.json` só existe se a skill rodou. **Sempre abrir a aba
-`Posts no Mural` e conferir se já há post do artigo do mês ANTES de criar um
+`Posts no Mural` e conferir se já há post do mesmo conteúdo ANTES de criar um
 novo** — senão a skill duplica o post pros mesmos apoiadores. Se existir,
 o caminho é EDITAR aquele (preserva URL e timestamp), não criar outro.
 Mesma classe do "publicação manual exige refresh-dedup" do `CLAUDE.md`.

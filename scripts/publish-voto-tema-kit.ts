@@ -3,8 +3,7 @@
  * scripts/publish-voto-tema-kit.ts (#8371)
  *
  * Cria no Kit o broadcast da votação de tema — SEMPRE rascunho
- * (`send_at: null`, `public: false`). Modelado em
- * `publish-artigo-especial-kit.ts`: resolve a audiência por TAG (nunca
+ * (`send_at: null`, `public: false`): resolve a audiência por TAG (nunca
  * segmento — ver `scripts/lib/shared/kit-apoio-tag.ts`), relê o broadcast
  * criado pra conferir o `subscriber_filter` aplicado (o 2xx da criação NÃO
  * é prova de que o filtro pegou — #6582/#6126), e recusa seguir se a

@@ -9,7 +9,7 @@ Fecha a recompensa "voto no tema do mês" do nível Conselho (e do Núcleo,
 que inclui o Conselho). **Desde 01/12/2026 (#14533, decisão do editor) o
 voto escolhe o tema do mês, que define o Manual de Bolso e a Hora Prática
 (#14545)**, não mais o tema do próximo Artigo Especial, que saiu dos níveis
-de apoio (#12613) e cuja skill `/diaria-artigo-especial` foi desligada. A
+de apoio (#12613) e teve a produção apagada (#16524). A
 sugestão de temas pelo Núcleo também saiu. Mecânica, eleitorado (tag
 `apoio-voto-tema`, Conselho + Núcleo) e scripts seguem os mesmos; os paths
 `data/artigo-especial/votacao/` e as rotas `especial.diar.ia.br/votacao/`

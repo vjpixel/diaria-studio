@@ -13,7 +13,7 @@
  * e-mail. Escrever um 2º render em HTML duplicaria as regras do post (abertura,
  * vídeo da semana) e as duas versões divergiriam.
  *
- * Regras de e-mail, as mesmas de `artigo-especial-email-render.ts`: tudo
+ * Regras de e-mail: tudo
  * inline, tabela externa 100% + interna 600, `paperEmail` e não `paper`, sem
  * `<style>` no head.
  */

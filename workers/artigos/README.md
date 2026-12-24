@@ -30,9 +30,8 @@ sub-paths dentro do mesmo `custom_domain`.
 
 ## Gate por apoio (#7030)
 
-Os 2 Artigos Especiais publicados (`/2026/engenharia-de-ilusao/`,
-`/2026/o-agente/`) mostram um TEASER até a 1ª seção nomeada do artigo
-(ponto de corte marcado no source, ver "Adicionar um artigo novo" abaixo)
+Os Artigos Especiais publicados (`src/gated-articles.ts`) mostram um TEASER até a 1ª seção nomeada do artigo
+(ponto de corte marcado no source, ver "Artigos publicados" abaixo)
 e cortam o resto atrás de um convite — apoiar (`apoia.se/diaria`) ou
 confirmar e-mail já-apoiador (`/gate`). O corte é NO SERVIDOR (o HTML
 completo nunca chega no browser de quem não passou no gate) — mesmo
@@ -61,49 +60,25 @@ Setup manual antes do 1º deploy (mesmo procedimento do `cursos`):
 3. Rodar `scripts/sync-artigos-apoio-kv.ts` pra popular o KV — depois
    disso a task `Diaria-Artigos-Apoio-Kv-Sync` (diária, 10:17) mantém (#9300).
 
-## Adicionar um artigo novo
+## Artigos publicados (não há artigo novo)
 
-**Caminho normal desde #9099: `/diaria-artigo-especial`** (Etapas A-E). O
-rascunho em markdown (`data/artigo-especial/{ano}-{slug}/draft.md`) vira o
-HTML e os registros abaixo com
-`npx tsx scripts/render-artigo-especial-html.ts --ano AAAA --slug slug`
-(passos 1-3 de uma vez), o artigo sai por PR, o
-`.github/workflows/deploy-artigos.yml` publica no merge e
-`scripts/probe-artigo-especial.ts` confere a URL. O procedimento manual
-abaixo segue valendo para artigo com layout que o conversor não cobre.
-A capa 2:1 precisa estar em `public/{ano}/{slug}/capa.jpg` antes do
-render (o script recusa sem ela, e `artigo-especial-registry-sync-9226`
-reprova artigo gateado sem capa).
+O Artigo Especial saiu dos níveis de apoio (#14533) e o código de produção foi
+apagado no #16524: não há gerador de teaser, render de markdown nem probe. Os
+artigos publicados seguem no ar, com o mesmo gate.
 
-1. Criar `articles-src/{slug}.html` (documento HTML completo e
-   autocontido — sem dependências externas, CSS inline; é AQUI que se
-   edita o texto, não em `public/`, ver "Gate por apoio" acima). Incluir
-   JSON-LD `Article` (`author`, `datePublished`, `dateModified`,
-   `publisher` — ver `articles-src/o-agente.html` pro shape exato, #5126)
-   E o marcador `<!-- ESPECIAL:GATE_CUT -->` no ponto onde o teaser deve
-   cortar (logo antes da 2ª seção nomeada, mesma convenção dos 2 artigos
-   existentes).
-2. Rodar `npx tsx scripts/build-artigo-especial-teaser.ts` — gera
-   `public/{ano}/{slug}/index.html` (teaser) e
-   `src/{slug}-full.generated.ts` (conteúdo completo). Adicionar o artigo
-   em `ARTICLES` (`scripts/build-artigo-especial-teaser.ts`) e em
-   `GATED_ARTICLES` (`src/gated-articles.ts`). O `run_worker_first` do
-   `wrangler.toml` NÃO ganha caminho por artigo: a lista tem `/*` e as
-   exceções `!/*.ext` de asset (#15967), e o wrangler recusa literal
-   redundante ("rule '/*' makes it redundant"), então o `/*` já roteia o
-   artigo ao Worker; extensão nova em `public/` pede um `!/*.ext`.
-3. Adicionar o artigo em `public/index.html` (raiz do host — índice de
-   todos os artigos especiais, #5126 item 3) e em `public/sitemap.xml`
-   (#5126 item 1) — os dois são mantidos manualmente, não gerados.
-4. Deploy: por PR. O merge em `master` dispara
-   `.github/workflows/deploy-artigos.yml` (push em `workers/artigos/**`),
-   que roda o `wrangler deploy`. Não rodar `wrangler deploy` à mão. O job
-   pode sair verde tendo PULADO o deploy (guard de KV placeholder), então
-   confira com `npx tsx scripts/probe-artigo-especial.ts --ano AAAA --slug slug`.
-5. Verificar ao vivo: abrir a URL publicada E a home `diar.ia.br`
-   (confirmar que o Beehiiv continua servindo o resto do domínio sem
-   interferência), e testar o gate (teaser sem cookie, completo com um
-   e-mail apoiador de teste).
+Para corrigir um artigo publicado, editar à mão os três arquivos, por PR:
+
+1. `articles-src/{slug}.html` (fonte, com o marcador
+   `<!-- ESPECIAL:GATE_CUT -->` no ponto de corte);
+2. `public/{ano}/{slug}/index.html` (teaser: só o que vem antes do marcador,
+   mais a CTA `especial-gate-cta`);
+3. `src/{slug}-full.generated.ts` (conteúdo completo).
+
+`test/artigos-publicados-gate-7030.test.ts` falha se o teaser vazar conteúdo
+pago ou se o registro (`src/gated-articles.ts`) não cobrir as pastas. O merge
+em `master` dispara `.github/workflows/deploy-artigos.yml`; não rodar
+`wrangler deploy` à mão. Para recuperar o gerador, ver o histórico do git
+anterior ao #16524.
 
 ## Índices por mês/tema — NÃO estão aqui, já existem em `arquivo.diar.ia.br` (#5125)
 

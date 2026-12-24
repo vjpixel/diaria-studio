@@ -432,7 +432,7 @@ export function getIntArg(
   }
   if (max !== undefined && value > max) {
     // #6850: mensagem base sempre genérica — o helper é usado por vários
-    // chamadores, não só `update-artigo-especial-box.ts` (#6748). Contexto
+    // chamadores, não só o que passa slot (#6748). Contexto
     // específico (ex: "slot N é o último válido, #6748") entra via
     // `opts.maxContext`, nunca hardcoded aqui — um chamador futuro que use
     // `max` pra outra coisa (--limit, --max-add, --batch-size) não deve ver

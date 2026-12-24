@@ -4,8 +4,7 @@
  * Canal `box` de `/diaria-mensal-apoiadores`: reescreve o CORPO de
  * `data/snippets/retrospectiva-apoiadores.md` com o mês e os 3 temas da
  * Retrospectiva do ciclo e (por padrão) pina o box no **slot 2** de
- * `platform.config.json` — análogo a `update-artigo-especial-box.ts` (#5979),
- * de quem reusa a lógica de pin (`scripts/lib/box-slot-pin.ts`).
+ * `platform.config.json` (lógica de pin em `scripts/lib/box-slot-pin.ts`).
  *
  * ## Slot 2 compartilhado com o Artigo Especial (decisão do editor, 02/10/2026)
  *

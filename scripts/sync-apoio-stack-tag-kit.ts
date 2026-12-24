@@ -6,7 +6,7 @@
  * (`platform.config.json` → `kit_stack.audience_tag`, `apoio-stack`) com quem
  * tem `apoio_nivel` = Núcleo (`patrono`) no Kit — mesmo runner genérico
  * (`runKitApoioTagSync`) dos outros syncs de tag de apoio
- * (`sync-apoio-voto-tema-tag-kit.ts`, `sync-apoio-especial-tag-kit.ts`). Racional
+ * (`sync-apoio-voto-tema-tag-kit.ts`, `sync-apoio-mensal-tag-kit.ts`). Racional
  * (por que TAG e não segmento, por que é PROJEÇÃO e não 2ª fonte de verdade):
  * `scripts/lib/shared/kit-apoio-tag.ts`.
  *

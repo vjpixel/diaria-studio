@@ -1,13 +1,13 @@
 /**
  * artigo-especial-state.ts (#5979)
  *
- * Guard de idempotência por canal pra `/diaria-artigo-especial` — mesmo
- * padrão de `scripts/lib/mensal/monthly-apoiadores-state.ts` (escrita
- * atômica; a leitura aqui é fail-soft), adaptado pra 3 canais independentes em vez de
- * 1 fluxo linear: `apoiase` (post via Claude in Chrome), `linkedin_pagina` e
- * `linkedin_perfil` (dispatch via Worker/Make, ver
- * `publish-artigo-especial-linkedin.ts`), e `box` (rewrite do snippet +
- * pin, ver `update-artigo-especial-box.ts`).
+ * Guard de idempotência por canal, escrito para o Artigo Especial (produção
+ * apagada no #16524). Segue vivo porque a Retrospectiva reusa as regras de
+ * canal (`parseChannelStates`, `decideChannelAction`, ...) e porque os
+ * `data/artigo-especial/{ano}-{slug}/published.json` já gravados continuam
+ * legíveis neste formato. Mesmo padrão de
+ * `scripts/lib/mensal/monthly-apoiadores-state.ts` (escrita atômica; a leitura
+ * aqui é fail-soft), com canais independentes em vez de 1 fluxo linear.
  *
  * Cada canal tem seu PRÓPRIO status — uma falha em `apoiase` (ex: DOM do
  * painel mudou) não impede `linkedin`/`box` de rodar, e um resume (rodar a
@@ -29,7 +29,7 @@ export type ChannelStatus = "pending" | "done" | "failed" | "skipped";
 
 /**
  * Canais do artigo especial. `email` (#7659) é o 5º — o broadcast Kit pros
- * apoiadores R$10+, gravado por `publish-artigo-especial-kit.ts`. O detalhe
+ * apoiadores R$10+. O detalhe
  * do envio (id do broadcast, tag de audiência, verificação do filtro) mora em
  * `email-published.json`, mesma divisão de `linkedin_pagina`/`linkedin_perfil`
  * e `linkedin-published.json`: aqui fica só o status agregado.
@@ -57,13 +57,13 @@ export interface ArtigoEspecialState {
   channels: Partial<Record<ArtigoEspecialChannel, ChannelState>>;
   /** Etapas de PRODUÇÃO (#9099) — antes dos canais de divulgação. Ausente em
    *  state files de artigos produzidos à mão (o-agente, engenharia-de-ilusao,
-   *  o-jev); `nextProducaoEtapa` trata ausência como "nenhuma etapa feita". */
+   *  o-jev). Só é lido e regravado como veio: nada mais avança etapas. */
   producao?: ProducaoState;
 }
 
 /**
- * Etapas de produção de `/diaria-artigo-especial` (#9099), na ordem em que
- * rodam — cada uma termina num gate humano (ou, `pr`/`publicado`, num fato
+ * Etapas de produção do Artigo Especial (#9099), na ordem em que
+ * rodavam — cada uma termina num gate humano (ou, `pr`/`publicado`, num fato
  * externo verificado), e um resume retoma da 1ª não-`done`:
  *   tema      — tema + slug confirmados (votação ou `--tema`)
  *   briefing  — fontes, estrutura e tese aprovadas (`briefing.md`)
@@ -108,7 +108,7 @@ export function readArtigoEspecialState(
     const channels = parseChannelStates(parsed.channels as Record<string, unknown>, ARTIGO_ESPECIAL_CHANNELS, path, "artigo-especial-state");
     const state: ArtigoEspecialState = { ano: parsed.ano, slug: parsed.slug, channels };
     // #9099: preservar `producao` — sem isto, qualquer escrita de canal
-    // (mark-artigo-especial-channel.ts, publish-*) apagava o progresso da
+    // apagava o progresso da
     // produção ao regravar o arquivo.
     const producao = parseProducaoState(parsed.producao, path);
     if (producao) state.producao = producao;
@@ -251,80 +251,4 @@ export function parseProducaoState(raw: unknown, path: string): ProducaoState | 
     tema: typeof r.tema === "string" ? r.tema : null,
     etapas: parseChannelStates(etapasRaw, PRODUCAO_ETAPAS, path, "artigo-especial-state:producao"),
   };
-}
-
-/**
- * Pura: 1ª etapa de produção ainda não `done`, na ordem de `PRODUCAO_ETAPAS`
- * — é de onde um resume retoma. `null` = produção concluída, seguir pros
- * canais de divulgação. Etapa `failed` conta como não feita (retentável).
- */
-export function nextProducaoEtapa(state: Pick<ArtigoEspecialState, "producao">): ProducaoEtapa | null {
-  for (const etapa of PRODUCAO_ETAPAS) {
-    if (state.producao?.etapas[etapa]?.status !== "done") return etapa;
-  }
-  return null;
-}
-
-/**
- * Pura: grava o resultado de uma etapa (imutável). Marcar uma etapa como
- * `done` exige as anteriores `done` — a ordem é o que garante, por exemplo,
- * que nenhum PR saia de um rascunho que o editor não aprovou. Refazer uma
- * etapa já feita (`done` de novo, ex: o editor pediu ajuste no rascunho
- * depois do HTML) INVALIDA as posteriores — o HTML de um rascunho velho não
- * vale para o novo.
- */
-export function withProducaoEtapa(
-  state: ArtigoEspecialState,
-  etapa: ProducaoEtapa,
-  etapaState: ChannelState,
-  tema?: string,
-): ArtigoEspecialState {
-  const idx = PRODUCAO_ETAPAS.indexOf(etapa);
-  const prev = state.producao ?? { tema: null, etapas: {} };
-  if (tema !== undefined && etapa !== "tema") {
-    throw new Error(`tema só pode ser gravado com a etapa "tema" (veio com "${etapa}").`);
-  }
-  if (etapa === "tema" && etapaState.status === "done" && !tema?.trim()) {
-    throw new Error('etapa "tema" como feita exige o tema confirmado.');
-  }
-  if (etapa === "pr" && etapaState.status === "done" && !etapaState.url) {
-    throw new Error('etapa "pr" como feita exige a URL do PR.');
-  }
-  if (etapaState.status === "done") {
-    const pendente = PRODUCAO_ETAPAS.slice(0, idx).find((e) => prev.etapas[e]?.status !== "done");
-    if (pendente) {
-      throw new Error(`etapa "${etapa}" não pode ser marcada como feita antes de "${pendente}".`);
-    }
-  }
-  const etapas: Partial<Record<ProducaoEtapa, ChannelState>> = {};
-  for (const e of PRODUCAO_ETAPAS.slice(0, idx)) if (prev.etapas[e]) etapas[e] = prev.etapas[e];
-  etapas[etapa] = etapaState;
-  // Etapas posteriores só sobrevivem se esta não foi refeita como `done`.
-  if (etapaState.status !== "done") {
-    for (const e of PRODUCAO_ETAPAS.slice(idx + 1)) if (prev.etapas[e]) etapas[e] = prev.etapas[e];
-  }
-  return { ...state, producao: { tema: tema ?? prev.tema, etapas } };
-}
-
-/**
- * Leitura ESTRITA para quem vai GRAVAR etapa de produção: ausente → vazio;
- * existente mas ilegível ou fora do shape → lança. A leitura fail-soft de
- * `readArtigoEspecialState` trataria um arquivo corrompido como vazio, e a
- * escrita seguinte apagaria os canais e as etapas que ele tinha.
- */
-export function readArtigoEspecialStateStrict(path: string, ano: string, slug: string): ArtigoEspecialState {
-  if (!existsSync(path)) return { ano, slug, channels: {} };
-  let parsed: Partial<ArtigoEspecialState>;
-  try {
-    parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<ArtigoEspecialState>;
-  } catch (e) {
-    throw new Error(`${path} existe mas não é JSON válido (${(e as Error).message}) — conserte à mão antes de gravar (nada foi escrito).`);
-  }
-  if (typeof parsed?.ano !== "string" || typeof parsed.slug !== "string" || typeof parsed.channels !== "object" || parsed.channels === null) {
-    throw new Error(`${path} tem shape inesperado (ano/slug/channels) — conserte à mão antes de gravar (nada foi escrito).`);
-  }
-  if (parsed.ano !== ano || parsed.slug !== slug) {
-    throw new Error(`${path} é de ${parsed.ano}/${parsed.slug}, não de ${ano}/${slug} — nada foi escrito.`);
-  }
-  return readArtigoEspecialState(path, ano, slug);
 }

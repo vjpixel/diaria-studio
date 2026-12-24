@@ -28,8 +28,8 @@ export const KIT_STACK_DESCRIPTION_PREFIX = "diar.ia.br Stack — ";
 /** `buildManualDeBolsoBroadcastInput` (lib/manual-de-bolso-channel.ts, #14545). */
 export const KIT_MANUAL_DE_BOLSO_DESCRIPTION_PREFIX = "diar.ia.br Manual de Bolso — ";
 /**
- * `buildArtigoEspecialKitDescription` (publish-artigo-especial-kit.ts).
- * Descontinuado no #14533, mas os broadcasts históricos seguem no cache.
+ * E-mail do Artigo Especial: emissor apagado no #16524, mas os broadcasts
+ * já enviados seguem no cache com este prefixo.
  */
 export const KIT_ARTIGO_ESPECIAL_DESCRIPTION_PREFIX = "diar.ia.br artigo especial — ";
 /** Cédula e teste da votação de tema (publish-voto-tema-kit.ts, #15087). */

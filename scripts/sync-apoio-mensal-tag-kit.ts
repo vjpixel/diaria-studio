@@ -12,7 +12,7 @@
  * genérico — paginação, verificação por releitura, abort em falha sistêmica) e
  * `scripts/lib/shared/kit-apoio-tag.ts` (decisões puras — diff, blast radius,
  * seleção). Até o #7681 este arquivo carregava a implementação inteira,
- * duplicando ~150 linhas com o irmão `sync-apoio-especial-tag-kit.ts` (#7659);
+ * duplicando ~150 linhas com o irmão do Artigo Especial (#7659, apagado no #16524);
  * o que sobra aqui é o que de fato distingue o canal: os níveis-alvo e a chave
  * de config.
  *

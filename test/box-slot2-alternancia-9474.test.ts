@@ -13,7 +13,6 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyBoxPin, isBoxSlotOwnedBy, type BoxesDivulgacaoConfig } from "../scripts/lib/box-slot-pin.ts";
-import { runUpdateArtigoEspecialBox } from "../scripts/update-artigo-especial-box.ts";
 import {
   RETROSPECTIVA_BOX_FILENAME,
   RETROSPECTIVA_BOX_HEADER,
@@ -240,7 +239,7 @@ describe("snippet retrospectiva-apoiadores.md", () => {
   });
 });
 
-describe("runUpdateRetrospectivaBox / runUpdateArtigoEspecialBox — integração com arquivos", () => {
+describe("runUpdateRetrospectivaBox — integração com arquivos", () => {
   let tmp: string;
   let configPath: string;
   let snippetsFile: string;
@@ -347,26 +346,6 @@ describe("runUpdateRetrospectivaBox / runUpdateArtigoEspecialBox — integraçã
     assert.equal(readFileSync(configPath, "utf8"), realishConfig);
   });
 
-  it("Artigo Especial --unpin depois que a Retrospectiva pinou: slot 2 continua pinado na Retrospectiva", () => {
-    runUpdateRetrospectivaBox(opts());
-    const before = readFileSync(configPath, "utf8");
-    runUpdateArtigoEspecialBox({
-      titulo: "t",
-      gancho: "g",
-      mesLabel: "Setembro",
-      snippetsFile: join(tmp, "snippets", AE),
-      configPath,
-      dataDir: tmp,
-      slot: 2,
-      pin: false,
-      dryRun: false,
-      force: false,
-    });
-    const cfg = JSON.parse(readFileSync(configPath, "utf8")) as BoxesDivulgacaoConfig;
-    assert.equal(cfg.boxes_divulgacao!.slot2, RETRO);
-    assert.deepEqual(cfg.boxes_divulgacao_auto!.pinned_slots, [1, 2]);
-    assert.equal(readFileSync(configPath, "utf8"), before);
-  });
 });
 
 describe("box da Retrospectiva pinado de fato RENDERIZA no slot 2 (cross-módulo com stitch-newsletter.ts)", () => {

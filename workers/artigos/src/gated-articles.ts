@@ -1,14 +1,10 @@
 /**
  * workers/artigos/src/gated-articles.ts (#7030)
  *
- * Registro dos Artigos Especiais gateados — espelha (não importa, ver nota
- * abaixo) `ARTICLES` de `scripts/build-artigo-especial-teaser.ts`. Artigo
- * novo: rodar o build script (gera `{slug}-full.generated.ts`) E adicionar
- * uma entrada aqui — os dois passos são manuais/separados de propósito: este
- * arquivo importa só o `.generated.ts` (const de string), nunca o script de
- * build em si, que usa `node:fs`/`node:child_process` e quebraria o bundle
- * do Worker (`wrangler deploy` roda em runtime `workerd`, sem Node APIs sem
- * `nodejs_compat`).
+ * Registro dos Artigos Especiais gateados. Não há artigo novo (#16524): o
+ * gerador dos artefatos foi apagado, e os `{slug}-full.generated.ts` são a
+ * versão final. `test/artigos-publicados-gate-7030.test.ts` confere o
+ * registro contra `public/` e `articles-src/`.
  *
  * As PÁGINAS DE ENTIDADE (`public/entidades/*`) NÃO entram aqui — são
  * públicas por decisão do editor (#7030, ver PR body: "fechar as entidades

@@ -24,7 +24,6 @@ import {
 } from "../scripts/publish-linkedin.ts";
 import { rescheduleFacebookPosts } from "../scripts/publish-facebook.ts";
 import { RESUME_SKIP_STATUSES } from "../scripts/lib/social-published-store.ts";
-import { deriveChannelStatusFromPostEntry } from "../scripts/publish-artigo-especial-linkedin.ts";
 import { executeBrevoSends } from "../scripts/onboarding-welcome-run.ts";
 import { buildRunPlan } from "../scripts/lib/onboarding-state.ts";
 import type { OnboardingEntry } from "../scripts/lib/onboarding-store.ts";
@@ -304,7 +303,6 @@ describe("#16427 — webhook do Make", () => {
     );
     assert.equal(entry.status, "send_unknown");
     assert.ok(RESUME_SKIP_STATUSES.has(entry.status));
-    assert.equal(deriveChannelStatusFromPostEntry(entry), "unknown");
   });
 });
 

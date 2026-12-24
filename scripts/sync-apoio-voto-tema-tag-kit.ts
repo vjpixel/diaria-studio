@@ -5,8 +5,8 @@
  * Converge a membresia da TAG de audiência da votação de tema
  * (`platform.config.json` → `kit_votacao.audience_tag`, `apoio-voto-tema`)
  * com quem tem `apoio_nivel` em Mantenedor/Patrono (R$25+) no Kit — mesmo
- * runner genérico (`runKitApoioTagSync`) que `sync-apoio-especial-tag-kit.ts`
- * e `sync-apoio-mensal-tag-kit.ts` já usam, mudando só o nome da tag e os
+ * runner genérico (`runKitApoioTagSync`) que `sync-apoio-mensal-tag-kit.ts`
+ * já usa, mudando só o nome da tag e os
  * níveis-alvo (ver `scripts/lib/shared/kit-apoio-tag.ts` pro racional
  * completo — por que TAG e não segmento, por que isto é PROJEÇÃO e não uma
  * 2ª fonte de verdade).

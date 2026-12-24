@@ -146,7 +146,7 @@ import {
   reconcileWorkerEntry,
   type DlqIndex,
 } from "./verify-social-worker-dispatch.ts";
-import { WORKER_DESTAQUE_RE } from "./publish-artigo-especial-linkedin.ts";
+import { WORKER_DESTAQUE_RE } from "./lib/shared/linkedin-worker-destaque.ts";
 import { TWITTER_IMAGE_LIMIT } from "./prep-twitter-posts.ts";
 import { decideChannelAction, buildDoneChannelState, buildFailedChannelState, withChannelState } from "./lib/artigo-especial-state.ts";
 import { parseArgs, isMainModule, getStringArg } from "./lib/cli-args.ts";

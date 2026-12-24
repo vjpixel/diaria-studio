@@ -33,8 +33,8 @@ a partir do Clube (R$10+ desde 01/12/2026, #12613; antes era Conselho/Núcleo,
 R$25+, `data/snippets/agradecimento-apoiadores.md`, prometida desde #4482). Até o #9474 a skill só sincronizava a tag Kit e criava
 o broadcast; o resto (página, apoia.se, LinkedIn, box) saía à mão — o envio de
 02/10/2026 (ciclo 2609-10) exigiu todos esses passos manualmente. Agora ela
-espelha `/diaria-artigo-especial` (#5979): **gate humano único** antes de
-qualquer publicação e **state por canal** pra retomar com segurança.
+tem **gate humano único** antes de qualquer publicação e **state por canal**
+pra retomar com segurança (#5979).
 
 Reusa o MESMO `draft.md` que vai pra Clarice, trocando só a AUDIÊNCIA (tag
 `kit_apoiadores.audience_tag`) e removendo o conteúdo Clarice-only e os boxes
@@ -73,8 +73,7 @@ decide quando disparar, independente do timing do envio Clarice do mês.
 
 ## Classificação de execução
 
-`windows` → **Develop**, nunca Overnight (mesma regra de
-`/diaria-artigo-especial` e do #5751 no `CLAUDE.md`). O canal `apoiase` exige
+`windows` → **Develop**, nunca Overnight (regra do #5751 no `CLAUDE.md`). O canal `apoiase` exige
 Claude in Chrome com o editor logado — sem navegador utilizável a skill só
 fecha de ponta a ponta com `--skip apoiase`.
 
@@ -84,13 +83,13 @@ fecha de ponta a ponta com `--skip apoiase`.
 |---|---|
 | Audiência do e-mail | **TAG** `kit_apoiadores.audience_tag` (`apoio-retrospectiva`), nunca segmento — ver "Audiência é TAG" abaixo. `public: false`, envio EXTRA (a diária do dia sai normal). |
 | Página | `retrospectiva.diar.ia.br/{AAMM}`, AAMM = mês de **CONTEÚDO** do ciclo (`2609-10` → `/2609`, `mensalPathFromCycle`). Gate de apoio R$10+ (Clube, #12613) no Worker `workers/retrospectiva`. Tem que estar no ar ANTES do e-mail e dos posts (todos levam até ela). |
-| Post apoia.se | **Restrito a R$10+** (valor `10` do `Quem pode ver?`, #12613) — mesma lógica de visibilidade do Artigo Especial (restringe ao tier que ganha a recompensa). Texto de **CHAMADA** (título + 2 parágrafos curtos; a URL da retrospectiva vai no campo `Link externo`, nunca repetida no corpo), nunca o conteúdo integral. Fala com quem JÁ apoia, sem CTA de conversão. |
+| Post apoia.se | **Restrito a R$10+** (valor `10` do `Quem pode ver?`, #12613) — restringe ao tier que ganha a recompensa. Texto de **CHAMADA** (título + 2 parágrafos curtos; a URL da retrospectiva vai no campo `Link externo`, nunca repetida no corpo), nunca o conteúdo integral. Fala com quem JÁ apoia, sem CTA de conversão. |
 | Posts públicos (editor, 02/10/2026; CTA revisto em 01/11/2026, #11802) | **Sim — LinkedIn página + perfil.** Desde o #11802 o CTA aponta pra **página da retrospectiva do ciclo** (trecho aberto + paywall), não mais pro apoia.se: linha literal `Apoie nosso trabalho e leia a retrospectiva completa em: retrospectiva.diar.ia.br/{AAMM}` (`retrospectivaPublicCta(ciclo)`, a frase que o editor usou no ciclo 2610-11 — não reescrever, não passar por Clarice/humanizador). URL de retrospectiva de outro ciclo ou do host legado `artigo.` reprova. Texto de chamada, não recorte. |
 | Facebook/Instagram/Threads/X (editor, 02/10/2026, #9500) | **Sim, os quatro**, mesma regra de CTA. X/Threads (≤280) aceitam a linha curta `Apoie e leia a retrospectiva completa: retrospectiva.diar.ia.br/{AAMM}` (`retrospectivaPublicCtaCurto(ciclo)`; premissa do #9500: mantém o "Apoie", corta o resto pra caber); LinkedIn/Facebook/Instagram, a longa. |
 | Um post por história (editor, 02/10/2026, #9508) | **3 posts por rede, um por história** (DESTAQUE 1/2/3 do `draft.md`), no **formato dos destaques diários**: Instagram e Threads = carrossel de 5 slides fixos (capa 4:5 com o título + 3 parágrafos + CTA, #6005 Parte B); X = até 4 imagens (capa + 3 parágrafos, **sem** o slide de CTA, #8202); Facebook = 1 imagem (a capa 4:5 da história) + texto; página LinkedIn = **documento PDF dos 5 slides** + texto, o padrão do canal desde o #12584 (fallback documento → carrossel → capa única; `--linkedin-format image` volta à capa única). O **perfil LinkedIn segue com 1 post só**, manual. Textos (premissa do #9508, espelho da diária `# Social`/`# Curto`): por história, `d{N}.md` = **exatamente 3 parágrafos** (≤260 cada; os slides E o corpo da legenda de LinkedIn/Facebook/Instagram — o script soma a linha longa de CTA) e `d{N}-curto.md` = ≤280 com a linha curta (Threads e X). Parágrafo que não cabe no card é **REESCRITO**, nunca encolhido nem truncado (#6078). Slide de CTA = a linha longa, faixa "Exclusivo para apoiadores". Capa = `04-d{N}-2x1.jpg` do ciclo recortada em 4:5, título da história, linha "Retrospectiva de {Mês}". Tudo por `publish-retrospectiva-social.ts`; X via Buffer MCP pelo top-level (o script só monta os 3 payloads). |
 | Agenda (editor, 02/10/2026, #9508) | D = data do ENVIO do e-mail (`--base-date`). Os 15 posts no **dia D+1**, nos **mesmos slots dos dias de semana da diária** (`publishing.social.fallback_schedule`, fonte do `compute-social-schedule.ts`): **história 1 às 12:00, 2 às 18:00, 3 às 21:00 BRT** (os 3 horários da grade fixa do #10305 redistribuídos em ordem crescente por história, #14080 — a fonte é o config), com as **5 redes no mesmo horário** (sem escalonar) como preferência; o planner do #10819 move por rede contra a grade e `planRetrospectivaPostSchedule` refaz a ordem 1 < 2 < 3 depois dele. Por isso o dia **não pode ter edição diária agendada**: post vivo no store da diária desse dia (`editionDir(AAMMDD)/_internal/06-social-published.json` (`data/editions/{AAMM}/{AAMMDD}/`)) recusa o pré-voo; pasta da edição sem posts (edição em curso) ou dia útil sem edição viram **aviso** no JSON (`warnings`) e no gate. Sábado/domingo não têm edição — o envio do e-mail no 1º sábado (#9473) cai os posts no domingo. Perfil LinkedIn **D+2 09:30 BRT**, manual (o Worker rejeita `pixel` + `post`). Página `webhook_target: "diaria"`. |
 | Post único legado da página (#9474 → #9508) | O ciclo 2609-10 já tem 1 post geral da página agendado. Enquanto ele estiver vivo no Worker e algum post da página estiver pedido, o pré-voo **inteiro** é recusado (tudo-ou-nada; sairiam 4 na página). O post único do #9500 nas outras redes (`divulgacao-social-published.json`), se existir vivo, também recusa — sem cancelamento por script. `--replace-linkedin-single` cancela a entry (DELETE `/queue/:key`) antes de despachar os 3; se ela já saiu da fila (provavelmente publicada), os 3 seguem e o resultado avisa (`legacy_linkedin.action: "already-gone"`). |
-| Box (editor, 02/10/2026) | **Slot 2, o mesmo do Artigo Especial — os dois se ALTERNAM.** Mecanismo: pin last-writer-wins (quem publica por último ocupa o slot); `--unpin` de um só solta o slot se ele ainda aponta pro arquivo dele, nunca derruba o pin do outro (`scripts/lib/box-slot-pin.ts`). Trade-off do #6748: em edição de 2 destaques o slot 2 não aparece. CTA do box leva à página da Retrospectiva (trecho + paywall, a página feita pra vender o apoio) — mesma escolha do box do Artigo Especial. |
+| Box (editor, 02/10/2026) | **Slot 2** (antes alternado com o box do Artigo Especial, cujo script saiu no #16524). Mecanismo: pin last-writer-wins (quem publica por último ocupa o slot); `--unpin` de um só solta o slot se ele ainda aponta pro arquivo dele, nunca derruba o pin do outro (`scripts/lib/box-slot-pin.ts`). Trade-off do #6748: em edição de 2 destaques o slot 2 não aparece. CTA do box leva à página da Retrospectiva (trecho + paywall, a página feita pra vender o apoio). |
 | Horário do e-mail | **1º sábado do mês de envio, 06:00 BRT** (#9473, `monthly_send_schedule` no config; regra única em `lib/mensal/monthly-send-schedule.ts`). O 4b agenda por ela por padrão (rascunho se faltar <24h ou com `--draft`; `--schedule` sobrepõe). O LinkedIn herda a âncora D dessa mesma data (`ruleBaseDateForCycle`) quando o e-mail ainda sai agendado pela regra. |
 
 ## Argumentos
@@ -574,8 +573,7 @@ pro mesmo ciclo é bloqueado (`--force` cobre "reenviar uma correção").
 ## Passo 5 — apoia.se (Claude in Chrome, top-level)
 
 Pulado se `--skip apoiase` ou já `done` sem `--force`. Seguir
-`context/publishers/apoia-se.md` §"Retrospectiva do Mês" (mesmo fluxo do
-Artigo Especial: `Posts no Mural` → criar/editar; `Link externo` = URL da
+`context/publishers/apoia-se.md` §"Retrospectiva do Mês" (`Posts no Mural` → criar/editar; `Link externo` = URL da
 retrospectiva, nunca repetida no corpo; **`Quem pode ver?` = `10`**, #12613). Clique
 final do editor (irreversível pra terceiros).
 
@@ -745,14 +743,14 @@ formato anterior, com `A Retrospectiva de {Mês} é: ...`, é migrado sozinho,
 (alternância — ver "Decisões já tomadas"). O diff de `platform.config.json` é
 cirúrgico (só as linhas `slot2`/`pinned_slots`, #9256).
 
-**`platform.config.json` é git — abrir PR** (mesmo fluxo do Artigo Especial):
+**`platform.config.json` é git — abrir PR**:
 
 ```bash
 git checkout -b retrospectiva/$CYCLE
 git add platform.config.json scripts/lib/shared/retrospectiva-index.ts   # 2º: mês novo na lista (Passo 3)
 git commit -m "chore(#9474): pin box Retrospectiva slot 2 — $CYCLE"
 gh pr create --title "chore(#9474): pin box Retrospectiva — $CYCLE" \
-  --body "Pin do box \"Retrospectiva do Mês\" no slot 2 (alterna com o Artigo Especial). Skill /diaria-mensal-apoiadores."
+  --body "Pin do box \"Retrospectiva do Mês\" no slot 2. Skill /diaria-mensal-apoiadores."
 ```
 
 O snippet (`data/`, Google Drive, gitignored) **não** entra no commit. Review

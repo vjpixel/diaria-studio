@@ -3,8 +3,8 @@
  *
  * Converte `workers/artigos` de static-assets-only pra scripted worker
  * (`main = src/index.ts`) + assets — MESMA conversão que `workers/cursos`
- * fez no #4052. `env.ASSETS` continua servindo o TEASER estático (gerado por
- * `scripts/build-artigo-especial-teaser.ts`, ver `articles-src/`); o script
+ * fez no #4052. `env.ASSETS` continua servindo o TEASER estático (committed em `public/`,
+ * fonte em `articles-src/`); o script
  * intercepta os paths dos 2 Artigos Especiais gateados
  * (`gated-articles.ts`) + `/gate*` pra decidir teaser × conteúdo completo.
  *
@@ -184,6 +184,6 @@ export default withSecurityHeaders(withPageUsage("artigos", {
 
 // Reexportado só pra o `wrangler.toml` comentar contra a MESMA fonte. O
 // `run_worker_first` do TOML não lista os caminhos gateados (o `/*` já os
-// cobre, #15967); o teste `artigo-especial-registry-sync-9226` confere que
+// cobre, #15967); o teste `test/artigos-run-worker-first-html-15967.test.ts` confere que
 // cada caminho de `gatedArticlePaths()` casa a regra efetiva.
 export { gatedArticlePaths };
