@@ -150,7 +150,11 @@ describe("#16389 — gate completo e página com token saem private, no-store", 
       ARTICLES: kv({ "article:2607": "<html><body>completo</body></html>" }),
       APOIO_GATE_ACCEPT_EMAIL: "true",
     };
-    const full = await get("retrospectiva", "https://retrospectiva.diar.ia.br/2607?email=apoiador@example.com", env);
+    // #16371: o `?email=` vira 303; o conteúdo sai na URL limpa, pelo cookie.
+    const hop = await get("retrospectiva", "https://retrospectiva.diar.ia.br/2607?email=apoiador@example.com", env);
+    assert.equal(hop.status, 303);
+    const cookie = hop.headers.get("Set-Cookie")!.split(";")[0];
+    const full = await get("retrospectiva", "https://retrospectiva.diar.ia.br/2607", env, { Cookie: cookie });
     assert.match(await full.clone().text(), /completo/);
     assert.equal(full.headers.get("Cache-Control"), "private, no-store");
     assert.equal(full.headers.get("Referrer-Policy"), "no-referrer");

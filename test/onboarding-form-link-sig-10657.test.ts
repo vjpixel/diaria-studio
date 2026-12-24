@@ -56,9 +56,10 @@ const stored = (value: string): FormSigWriteResult => ({ kind: "stored", value }
 
 describe("#10657 assinatura do link (HMAC-SHA256, Web Crypto)", () => {
   it("assina e verifica; e-mail normalizado (caixa/espaços) assina igual", async () => {
-    const sig = await signFormEmail("Ana@Exemplo.com ", SECRET);
-    assert.match(sig, /^[A-Za-z0-9_-]{43}$/, "base64url de 32 bytes, sem padding");
-    assert.equal(sig, await signFormEmail("ana@exemplo.com", SECRET));
+    const now = Date.now();
+    const sig = await signFormEmail("Ana@Exemplo.com ", SECRET, now);
+    assert.match(sig, /^v2\.\d+\.[A-Za-z0-9_-]{43}$/, "validade + base64url de 32 bytes, sem padding");
+    assert.equal(sig, await signFormEmail("ana@exemplo.com", SECRET, now));
     assert.equal(await verifyFormEmailSig("ana@exemplo.com", sig, SECRET), true);
     assert.equal(await verifyFormEmailSig("ANA@EXEMPLO.COM", sig, SECRET), true);
   });
@@ -507,7 +508,7 @@ describe("#10657 executor: link com assinatura, envio travado sem segredo / camp
     assert.equal(r.fieldMissing, null);
     assert.deepEqual(r.ok.map((d) => d.kit_subscriber_id), [2]);
     assert.equal(r.failed[0]?.motivo, "assinatura_divergente_pos_escrita");
-    assert.match(r.failed[0]!.error, /11 caracteres, esperado 43/);
+    assert.match(r.failed[0]!.error, /11 caracteres, esperado \d+/);
     // Via GET singular também.
     const viaGet = await provisionFormSigs([due(1)], new Map([[1, live()]]), SECRET, {
       getSubscriber: async () => live({ formSig: "outro-valor" }),
