@@ -85,7 +85,8 @@ export const FILTER_TOTAL_TIMEOUT_MS = 5_000;
  * confirmou que o guard se aplica (nos dois que usam: `gh pr create`). O motivo
  * vem do `timeoutDenyReason(payload)` do guard, que devolve `null` quando não
  * há o que negar (escape hatch, PR de outro repo, comprovante da conferência
- * à mão). Os `git` desses motivos dividem `TIMEOUT_DENY_BUDGET_MS`.
+ * à mão; `onAllow(saída)` leva o aviso dele, #16784). Os `git` desses motivos
+ * dividem `TIMEOUT_DENY_BUDGET_MS`, com uma fatia reservada a cada guard.
  * `failureAsContext`: a falha do guard vai também no `additionalContext`
  * (o `inject-session-id` que falha deixa o comando sem `--session-id`, e o
  * modelo precisa saber disso para não ler o erro seguinte como outra coisa).
@@ -127,7 +128,8 @@ export const STARTUP_MARGIN_MS = 15_000;
 /**
  * Tempo, em ms, para os `git` de TODOS os `timeoutDenyReason` de uma chamada
  * (#16747). Eles são síncronos e rodam em série nesta thread, então somam ao
- * pior caso, ao contrário dos CLIs.
+ * pior caso, ao contrário dos CLIs. Cada guard com `onTimeout: "deny"` ainda
+ * pendente tem total/n reservado; o que já terminou libera a fatia (#16784).
  */
 export const TIMEOUT_DENY_BUDGET_MS = 9_000;
 
@@ -437,10 +439,12 @@ function startFilters(entries, raw, hooksDir, { stepMs, totalMs, script = FILTER
  * quando não há o que negar. `confirmed`: o filtro já disse que se aplica. Sem
  * isso (filtro estourado, guard rodado por precaução) o `appliesTo` é
  * conferido aqui, e só um `true` nega. Confirmado, guard sem
- * `timeoutDenyReason`, ou que lança, nega com o motivo genérico.
+ * `timeoutDenyReason`, ou que lança, nega com o motivo genérico. Motivo `null`
+ * com `onAllow` chamado devolve essa saída (aviso do comprovante, #16784).
  */
 async function timeoutDenyOutput(guard, raw, hooksDir, confirmed, budget) {
   let reason;
+  let allowed = "";
   try {
     const mod = await import(pathToFileURL(join(hooksDir, guard.file)).href);
     const payload = JSON.parse(raw);
@@ -449,8 +453,14 @@ async function timeoutDenyOutput(guard, raw, hooksDir, confirmed, budget) {
       confirmed = true;
     }
     const started = Date.now();
+    // Só o que sobra depois das fatias dos outros guards ainda pendentes (#16784).
+    budget.pending.delete(guard);
+    const slice = Math.max(0, budget.leftMs - budget.pending.size * budget.sliceMs);
     try {
-      reason = mod.timeoutDenyReason(payload, { deadline: started + budget.leftMs });
+      reason = mod.timeoutDenyReason(payload, {
+        deadline: started + slice,
+        onAllow: (output) => (allowed = JSON.stringify(output)),
+      });
     } finally {
       budget.leftMs -= Date.now() - started;
     }
@@ -460,7 +470,7 @@ async function timeoutDenyOutput(guard, raw, hooksDir, confirmed, budget) {
       `gh pr create bloqueado: ${guard.file} passou de ${guard.timeoutMs} ms e não montou o comando da conferência à mão ` +
       `(${err?.message ?? err}). Repita quando a máquina estiver com menos carga.`;
   }
-  if (reason === null) return "";
+  if (reason === null) return allowed;
   return JSON.stringify({
     hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason },
   });
@@ -492,6 +502,7 @@ function runSpawnIfApplies(guard, raw, payloadError, hooksDir, filterResult, den
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      denyBudget.pending.delete(guard); // terminou: a fatia dele fica livre
       const notices = [filterNotice, value.notice].filter(Boolean);
       resolve({ out: value.out, notice: notices.length > 0 ? notices.join("\n") : undefined });
     };
@@ -503,9 +514,10 @@ function runSpawnIfApplies(guard, raw, payloadError, hooksDir, filterResult, den
         timedOut = true;
         const what = `passou de ${guard.timeoutMs} ms`;
         if (guard.onTimeout === "deny") {
-          timeoutDenyOutput(guard, raw, hooksDir, confirmed, denyBudget).then((denied) =>
-            finish({ out: denied, notice: notice(guard.file, what, denied ? "gh pr create negado" : undefined) }),
-          );
+          timeoutDenyOutput(guard, raw, hooksDir, confirmed, denyBudget).then((decided) => {
+            const outcome = isDeny(decided) ? "gh pr create negado" : decided ? "liberado pelo comprovante" : undefined;
+            finish({ out: decided, notice: notice(guard.file, what, outcome) });
+          });
         } else finish({ out: "", notice: notice(guard.file, what) });
       }, guard.timeoutMs);
       try {
@@ -568,6 +580,7 @@ export function runGuards(
     filterStepMs = FILTER_STEP_TIMEOUT_MS,
     filterTotalMs = FILTER_TOTAL_TIMEOUT_MS,
     filterScript = FILTER_SCRIPT,
+    denyBudgetMs = TIMEOUT_DENY_BUDGET_MS,
   } = {},
 ) {
   // Parse só para detectar stdin inválido; cada filtro faz o próprio parse.
@@ -588,7 +601,12 @@ export function runGuards(
     filterEntries.length > 0
       ? startFilters(filterEntries, raw, hooksDir, { stepMs: filterStepMs, totalMs: filterTotalMs, script: filterScript })
       : null;
-  const denyBudget = { leftMs: TIMEOUT_DENY_BUDGET_MS };
+  const denyGuards = guards.filter((g) => g.onTimeout === "deny");
+  const denyBudget = {
+    leftMs: denyBudgetMs,
+    sliceMs: Math.floor(denyBudgetMs / Math.max(1, denyGuards.length)),
+    pending: new Set(denyGuards),
+  };
   const runs = guards.map((g, i) =>
     g.mode === "spawn-if-applies"
       ? runSpawnIfApplies(g, raw, payloadError, hooksDir, filters?.results.get(i), denyBudget)

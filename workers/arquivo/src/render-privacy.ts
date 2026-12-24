@@ -19,7 +19,7 @@
 
 import { renderAnalyticsHead } from "../../../scripts/lib/shared/seo-meta.ts"; // #5498: container GTM
 
-const UPDATED_AT = "23 de dezembro de 2026";
+const UPDATED_AT = "24 de dezembro de 2026";
 
 const CONTACT_EMAIL = "diariaeditor@gmail.com";
 // #15280: a página /termos (render-terms.ts) usa o mesmo contato.
@@ -68,7 +68,7 @@ ${renderAnalyticsHead()}
   <li><strong>Nome</strong>, quando você escolhe informá-lo no cadastro ou ele acompanha um cadastro importado.</li>
   <li><strong>Interações com os e-mails</strong>: se a edição foi aberta e quais links foram clicados.</li>
   <li><strong>Respostas voluntárias</strong>: enquetes (como o "É IA?"), pesquisas e mensagens que você nos envia.</li>
-  <li><strong>Dados de acesso às páginas</strong> do projeto: endereço de origem da visita, tipo de navegador e páginas vistas, em forma agregada.</li>
+  <li><strong>Dados de acesso às páginas</strong> do projeto: endereço de origem da visita, tipo de navegador e páginas vistas. Nas páginas com o pixel da Meta, a visita também é registrada por navegador, para medir e direcionar nossos anúncios.</li>
   <li><strong>Dados técnicos do cadastro e da reativação</strong>: toda vez que você assina a newsletter ou reativa a assinatura por um link nosso, o endereço IP e a identificação técnica do navegador e do dispositivo (user agent) usados nesse momento são enviados à Meta, junto do seu e-mail em forma de hash (um código irreversível), para medir se os anúncios geram cadastros e direcionar nossos anúncios. Isso acontece em todo cadastro e em toda reativação, tenha o seu navegador o cookie de medição da Meta ou não. Quando o cookie existe (por exemplo, depois de um anúncio ou de visitar uma página com o pixel da Meta), o identificador dele também vai para a Meta, e nesse caso o IP, o user agent e o identificador ficam guardados junto do seu cadastro.</li>
   <li><strong>Inscrição na aula gratuita</strong>: nome, e-mail e WhatsApp, guardados no Kit. Depois da inscrição, o e-mail, o telefone e o primeiro nome também são enviados à Meta pelo pixel, em forma de hash, para medir e direcionar nossos anúncios.</li>
 </ul>
@@ -91,7 +91,8 @@ ${renderAnalyticsHead()}
   <li><strong>Brevo</strong> — envio de campanhas de e-mail específicas, incluindo a edição mensal.</li>
   <li><strong>MillionVerifier</strong> — verifica se um endereço de e-mail existe, antes do envio.</li>
   <li><strong>Cloudflare</strong> — hospeda as páginas do projeto (arquivo, hubs temáticos, enquetes) e registra dados de acesso.</li>
-  <li><strong>Google, Meta e Microsoft</strong> — anúncios de divulgação da newsletter e das nossas aulas, e medição de sua eficácia (incluindo confirmar que um cadastro feito depois de um anúncio realmente aconteceu). A Meta também recebe dados para direcionar esses anúncios.</li>
+  <li><strong>Google, Meta e Microsoft</strong> — anúncios de divulgação da newsletter, das nossas aulas e dos nossos cursos, e medição de sua eficácia (incluindo confirmar que um cadastro feito depois de um anúncio realmente aconteceu). A Meta também recebe dados para direcionar esses anúncios.</li>
+  <li><strong>Google Drive</strong> — guarda cópias de trabalho dos dados de assinantes.</li>
   <li><strong>apoia.se</strong> e <strong>Stripe</strong> — processam contribuições de quem apoia o projeto financeiramente. Não temos acesso aos dados do seu cartão.</li>
 </ul>
 
@@ -107,7 +108,7 @@ ${renderAnalyticsHead()}
 <p>O acesso pode ser revogado a qualquer momento na <a href="https://security.google.com/settings/security/permissions">página de permissões da conta Google</a>; revogado, o projeto deixa de conseguir publicar no canal e de ler os dados descritos acima. Pedidos de exclusão dos dados obtidos pelo YouTube e dúvidas: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
 
 <h2>Por quanto tempo guardamos</h2>
-<p>Mantemos seu e-mail enquanto você for assinante. Ao cancelar, o endereço é mantido em uma lista de supressão — não para continuar contatando você, mas justamente para garantir que não voltemos a enviar mensagens. Métricas de abertura e clique são conservadas em forma histórica para análise editorial. Os dados técnicos guardados junto do cadastro ficam enquanto você for assinante; o que vai para a Meta passa a ser tratado conforme a política dela.</p>
+<p>Mantemos seu e-mail enquanto você for assinante. Se você se inscreveu só em uma aula, guardamos nome, e-mail e WhatsApp até você pedir a exclusão. Ao cancelar, o endereço é mantido em uma lista de supressão — não para continuar contatando você, mas justamente para garantir que não voltemos a enviar mensagens. Métricas de abertura e clique são conservadas em forma histórica para análise editorial. Os dados técnicos guardados junto do cadastro ficam enquanto você for assinante; o que vai para a Meta passa a ser tratado conforme a política dela.</p>
 
 <h2>Seus direitos</h2>
 <p>Pela Lei Geral de Proteção de Dados (LGPD), você pode a qualquer momento pedir acesso aos seus dados, correção, portabilidade ou exclusão, e revogar o consentimento.</p>
@@ -117,7 +118,7 @@ ${renderAnalyticsHead()}
 </ul>
 
 <h2>Cookies</h2>
-<p>As páginas próprias do projeto usam um identificador de visitante próprio e cookies de medição de anúncios (como os da Meta), para saber se um cadastro veio de um anúncio e, no caso da Meta, para direcionar nossos anúncios. Não usamos esses dados para publicidade de outras empresas; a Meta trata os dados do pixel conforme a política dela. O resultado do quiz de nível de IA guarda esse identificador (o código da visita) e pode ser ligado à sua inscrição, se você se inscrever. O site principal e os serviços de terceiros listados acima podem usar cookies próprios, sujeitos às políticas de cada um.</p>
+<p>As páginas próprias do projeto usam um identificador de visitante próprio e cookies de medição de anúncios (como os da Meta), para saber se um cadastro veio de um anúncio e, no caso da Meta, para direcionar nossos anúncios. Nas páginas com o pixel da Meta, esse identificador próprio também é enviado a ela. Não usamos esses dados para publicidade de outras empresas; a Meta trata os dados do pixel conforme a política dela. O resultado do quiz de nível de IA guarda esse identificador (o código da visita) e pode ser ligado à sua inscrição, se você se inscrever. O site principal e os serviços de terceiros listados acima podem usar cookies próprios, sujeitos às políticas de cada um.</p>
 
 <h2>Crianças</h2>
 <p>O projeto não é dirigido a menores de 13 anos e não coleta dados dessa faixa etária de forma consciente.</p>

@@ -1,6 +1,6 @@
 """#16273: folha com uma linha mais baixa (cena cortada em cima) e um objeto em movimento.
 
-Uso: python pintura-estabilizar-16273.py PASTA_DO_PINTURA_PY
+Uso: python pintura-estabilizar-16273.test.py PASTA_DO_PINTURA_PY
 """
 
 import sys
@@ -95,6 +95,46 @@ for desvio in (24, -24, 32, -32):
     folha = np.clip(folha.astype(int) + ruido.integers(-20, 21, folha.shape), 0, 255).astype(np.uint8)
     assert alturas(folha) == list(np.diff(cortes)), f"desvio {desvio}: {alturas(folha)}"
 
+# #16772: emenda deslocada E borda de mesa mais forte, nos dois eixos e sentidos.
+for desvio in (24, -24, 32, -32):
+    cortes = [0, 400 + desvio, 800 + desvio, 1200 + desvio, 1600]
+    folha = np.full((1600, 1600, 3), 40, np.uint8)
+    for a, b in zip(cortes, cortes[1:]):
+        folha[a + 120 : b - 16] = 200
+        folha[b - 16 : b] = 70
+    for imagem in (folha, folha[::-1].copy()):
+        esperado = list(np.diff(cortes)) if imagem is folha else list(np.diff(cortes))[::-1]
+        assert alturas(imagem) == esperado, f"mesa e desvio {desvio}: {alturas(imagem)}, esperado {esperado}"
+        ps = p.paineis(imagem.transpose(1, 0, 2).copy(), 4, 0)
+        assert [x.shape[1] for x in ps[:4]] == esperado, f"mesa horizontal e desvio {desvio}"
+
+# #16772: bordas nos dois extremos devem compartilhar o deslocamento da emenda.
+for desvio in (0, 24, -24, 32, -32):
+    cortes = [0, 400 + desvio, 800 + desvio, 1200 + desvio, 1600]
+    folha = np.full((1600, 1600, 3), 100, np.uint8)
+    for a, b in zip(cortes, cortes[1:]):
+        folha[a + 10 : b - 16] = 200
+        folha[b - 16 : b] = 40
+        folha[a + 130 : b - 130] = 90
+    for imagem in (folha, folha[::-1].copy()):
+        esperado = list(np.diff(cortes)) if imagem is folha else list(np.diff(cortes))[::-1]
+        assert alturas(imagem) == esperado, f"duas bordas e desvio {desvio}: {alturas(imagem)}, esperado {esperado}"
+        ps = p.paineis(imagem.transpose(1, 0, 2).copy(), 4, 0)
+        assert [x.shape[1] for x in ps[:4]] == esperado, f"duas bordas horizontais e desvio {desvio}"
+
+# #16772: emenda mais forte que a mesa, inclusive desvios pequenos de 6–15 px.
+for desvio in (0, 6, -6, 10, -10, 15, -15, 24, -24, 32, -32):
+    cortes = [0, 400 + desvio, 800 + desvio, 1200 + desvio, 1600]
+    folha = np.full((1600, 1600, 3), 150, np.uint8)
+    for a, b in zip(cortes, cortes[1:]):
+        folha[a : a + 120] = 200
+        folha[b - 16 : b] = 50
+    for imagem in (folha, folha[::-1].copy()):
+        esperado = list(np.diff(cortes)) if imagem is folha else list(np.diff(cortes))[::-1]
+        assert alturas(imagem) == esperado, f"emenda forte e desvio {desvio}: {alturas(imagem)}, esperado {esperado}"
+        ps = p.paineis(imagem.transpose(1, 0, 2).copy(), 4, 0)
+        assert [x.shape[1] for x in ps[:4]] == esperado, f"emenda forte horizontal e desvio {desvio}"
+
 # #16669: poses do roteiro deslocadas na horizontal (até 37 px na 261224).
 rng = np.random.default_rng(4)
 fim = np.full((p.H, p.W, 3), 60, np.uint8)
@@ -108,3 +148,23 @@ for dx in (37, -20):
 
 # Sem consenso é None, não um zero calado.
 assert p.passo(np.full((p.H, p.W, 3), 60, np.uint8), fim) is None
+
+# #16772: a última linha enquadrada diferente; sem emenda no candidato, o corte não pode ir para o liso.
+folha = np.full((1600, 1600, 3), 150, np.uint8)
+for a, s in zip((0, 400, 800, 1200), (30, 30, 30, 16)):
+    folha[a : a + 120] = 110
+    folha[a + 400 - s : a + 400] = 50
+assert alturas(folha) == [400] * 4, f"linhas desiguais: {alturas(folha)}"
+assert [x.shape[1] for x in p.paineis(folha.transpose(1, 0, 2).copy(), 4, 0)[:4]] == [400] * 4
+
+# #16772: pincelada que muda de painel a painel. A nota que somava o perfil em toda a janela cortava em
+# [393, 387, 413, 407]: a soma da textura vencia a emenda.
+pincel = np.random.default_rng(16772)
+traco = np.zeros((1600, 1600), np.float32)
+for x, y, v in pincel.uniform([0, 0, -45], [1600, 1600, 45], (15000, 3)):
+    cv2.line(traco, (int(x), int(y)), (int(x) + 60, int(y) - 3), float(v), 4)
+folha = np.full((1600, 1600, 3), 150, np.float32)
+for a in (0, 400, 800, 1200):
+    folha[a : a + 120] = 165
+folha = np.clip(folha + traco[..., None], 0, 255).astype(np.uint8)
+assert alturas(folha) == [400] * 4, f"pincelada: {alturas(folha)}"
