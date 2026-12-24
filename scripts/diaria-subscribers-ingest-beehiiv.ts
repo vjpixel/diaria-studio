@@ -200,7 +200,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DatabaseSync } from "node:sqlite";
-import { getArg, getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, getStringArg, hasFlag, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import {
   DEFAULT_DB_PATH,
@@ -547,7 +547,20 @@ export function runEngagementIngestionLoop(
 // main
 // ---------------------------------------------------------------------------
 
+/** #16789: flags aceitas; o resto sai 2 antes de qualquer rede ou escrita. */
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/diaria-subscribers-ingest-beehiiv.ts",
+  booleans: ["reset", "skip-roster", "skip-exit-history"],
+  values: ["db", "manifest", "source-dir", "limit", "post", "roster-root", "exit-history-root"],
+  errorExit: 2,
+};
+
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+  const cliExit = applyCliAction(argv, CLI_SPEC);
+  if (cliExit !== null) {
+    process.exitCode = cliExit;
+    return;
+  }
   const dbPath = getArg(argv, "db") || DEFAULT_DB_PATH;
   const manifestPath = getArg(argv, "manifest") || DEFAULT_MANIFEST_PATH;
   const sourceDir = getArg(argv, "source-dir") || DEFAULT_SOURCE_DIR;
