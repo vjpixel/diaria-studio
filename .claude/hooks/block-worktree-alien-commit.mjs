@@ -3339,7 +3339,7 @@ export const BLOCK_REASON_DETACHED =
   "`git commit` bloqueado pelo guard mecânico #7722 item 4 (#14214): o HEAD deste worktree está DESTACADO, " +
   "sem rebase/cherry-pick/bisect/merge/revert/sequencer em curso, e a claim (`data/sessions/.worktree-claims/<hash>.json`) gravou a " +
   "branch `branch` — um commit aqui fica fora da branch da unidade. Faça o checkout da branch da claim antes " +
-  "de commitar (ou, se trocou de propósito, `session-registry.ts claim-worktree --rebind` já na branch nova).";
+  "de commitar (ou, se trocou de propósito, `session-registry.ts claim-worktree --rebind --path <worktree>` já na branch nova).";
 
 /**
  * Filtro do despachante único (#14045): o mesmo primeiro filtro do `runHook`
