@@ -445,6 +445,7 @@ describe("#16505: heredoc sem aspas não libera variável de substituição ou c
     "read -r T < <(cat s.txt)",
     'printf -v T %s "$(cat s.txt)"',
     ': "${T:=$(cat s.txt)}"',
+    "T=($(cat s.txt))",
   ]) {
     it(`nega variável atribuída por ${assign}`, () => {
       denies(`${assign}\n${stdin("valor $T")}`);

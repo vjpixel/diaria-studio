@@ -814,6 +814,8 @@ const SECRET_VAR_NAME = /TOKEN|SECRET|PASSW|SENHA|CREDENTIAL|API_?KEY|WEBHOOK|(?
 
 /** O valor de shell que começa em `from` tem substituição de comando? (`$((` é aritmética.) */
 function valueHasSubstitution(src, from) {
+  // array `x=( $(...) )`: os parênteses e espaços não encerram o valor
+  if (src[from] === "(") return /^\([^;]*?(?:\$\((?!\()|`)/.test(src.slice(from));
   let dq = false;
   for (let i = from; i < src.length; i++) {
     const ch = src[i];
