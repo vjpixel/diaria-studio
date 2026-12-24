@@ -87,7 +87,7 @@ export function runHook(data, write = (s) => process.stdout.write(s)) {
           hookSpecificOutput: {
             hookEventName: "PreToolUse",
             permissionDecision: "deny",
-            permissionDecisionReason: protectedPathWriteReason(finding),
+            permissionDecisionReason: protectedPathWriteReason(finding, payload.tool_input?.command),
           },
         }),
       );

@@ -2403,7 +2403,17 @@ export const INTERPRETER_TEXT_WORKAROUND =
   "fora do projeto, então o caminho não pode estar no código do script. Para um JSON pequeno, o próprio " +
   "Write/Edit no arquivo-alvo dispensa o script.";
 
-export function protectedPathWriteReason(finding) {
+export function protectedPathWriteReason(finding, command) {
+  if (finding.kind === "rm" || finding.kind === "git rm") {
+    return (
+      `Exclusão via Bash em caminho protegido bloqueada (#12009): \`${finding.path}\`. ` +
+      "Edit/Write não apagam arquivos nem pastas. A exclusão é do editor: peça que ele rode no próprio " +
+      `terminal, no mesmo diretório de trabalho do comando bloqueado: ${command ?? `${finding.kind} -r -- ${shellQuote(finding.path)}`}\n` +
+      "Mesmo com autorização no chat, o agente não executa a exclusão nem contorna o guard por outro meio. " +
+      "Entregue o restante com `REFS #N, NÃO CLOSES` e reporte a exclusão pendente " +
+      "(item 34 de context/overnight-dispatch-rules.md). Leitura (cat, grep, git diff/show) segue livre."
+    );
+  }
   return (
     `Escrita via Bash em caminho protegido bloqueada (#12009): \`${finding.path}\` como alvo de ${finding.kind}. ` +
     "`.claude/{skills,agents,hooks,commands,rules,output-styles}`, `.claude/settings*.json`, `.mcp.json`, `.git/hooks` e `.git/config` " +

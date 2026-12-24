@@ -855,6 +855,39 @@ describe("shouldBlockProtectedPathWrite / hook (#12009)", () => {
     assert.equal(bad.status, 0);
     assert.equal(bad.stdout, "");
   });
+  for (const command of [
+    `git rm -- ${SKILL}`,
+    "git -C .claude/skills/diaria-video-montagem rm -- SKILL.md",
+    "git rm -r -- '.claude/skills/skill removida'",
+    `rm -- ${SKILL}`,
+    "rm -rf -- '.claude/skills/skill removida'",
+    "rm -- \".claude/skills/d'agua/SKILL.md\"",
+  ]) {
+    it(`exclusão continua negada e orienta execução pelo editor (#16799): ${command}`, () => {
+      const finding = find(command);
+      assert.ok(finding);
+      const deny = run({ tool_name: "Bash", cwd: CWD, tool_input: { command } });
+      assert.equal(deny.status, 0);
+      const out = JSON.parse(deny.stdout).hookSpecificOutput;
+      assert.equal(out.permissionDecision, "deny");
+      assert.match(out.permissionDecisionReason, /Edit\/Write não apagam arquivos nem pastas/);
+      assert.match(out.permissionDecisionReason, /A exclusão é do editor/);
+      assert.match(out.permissionDecisionReason, /próprio terminal, no mesmo diretório de trabalho/);
+      assert.match(out.permissionDecisionReason, /Mesmo com autorização no chat/);
+      assert.match(out.permissionDecisionReason, /REFS #N, NÃO CLOSES/);
+      assert.doesNotMatch(out.permissionDecisionReason, /Use o Edit\/Write/);
+      const suggested = out.permissionDecisionReason.split("comando bloqueado: ")[1].split("\n")[0];
+      assert.equal(suggested, command);
+    });
+  }
+
+  it("escrita sem exclusão mantém a orientação Edit/Write (#16799)", () => {
+    const finding = find(`echo x > ${SKILL}`);
+    assert.ok(finding);
+    assert.match(protectedPathWriteReason(finding), /Use o Edit\/Write/);
+    assert.doesNotMatch(protectedPathWriteReason(finding), /A exclusão é do editor/);
+  });
+
   it("armado no .claude/settings.json (PreToolUse/Bash, exec form, via despachante #14045)", () => {
     const settings = JSON.parse(readFileSync(join(ROOT, ".claude", "settings.json"), "utf8"));
     const bash = settings.hooks.PreToolUse.filter((g: { matcher: string }) => g.matcher === "Bash");
