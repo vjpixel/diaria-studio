@@ -91,7 +91,7 @@ describe("#11325 — merge real continua bloqueado (a whitelist não abre bypass
     "sobrescreve o helper e o executa": `cat > scripts/gh-pr-review-api.ts <<'EOF'\nexecSync(\`gh pr merge 5\`);\nEOF\n${helper}`,
     "sobrescreve hook do git e commita": "cat > .git/hooks/pre-commit <<'EOF'\ngh pr merge 5\nEOF\ngit commit -F /tmp/m.md",
     "sobrescreve tsconfig.json e roda tsx": `cat > tsconfig.json <<'EOF'\n{"x": "\`gh pr merge 5\`"}\nEOF\n${helper}`,
-    "destino .md com sufixo enganoso": "cat > /tmp/x.md.sh <<'EOF'\ngh pr merge 5\nEOF",
+    "destino .md com sufixo enganoso executado (#16783)": "cat > /tmp/x.md.sh <<'EOF'\ngh pr merge 5\nEOF\nbash /tmp/x.md.sh",
   };
   for (const [name, cmd] of Object.entries(bypasses)) {
     it(name, () => {

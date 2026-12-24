@@ -1869,7 +1869,7 @@ export function buildRepoHint(targetRepos, complex = false, unlisted = null, str
       "opcionalmente `cd /caminho/absoluto && ` e `2>&1 | tail -N`)." +
       why +
       ` Fora dessa forma o guard confere o lock de todo repo que ele pode tocar (${targetRepos.join(", ")}) e ` +
-      "não aceita concessão/auto-autorização. Rode o merge sozinho, nessa forma."
+      "não aceita concessão/auto-autorização. Para gravar texto, use a ferramenta Write. Rode o merge sozinho, nessa forma."
     );
   }
   if (targetRepos.length > 1) {
