@@ -18,6 +18,7 @@ import type { VerifyOptions } from "./lib/verify-options.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { extractDateFromBody } from "./lib/extract-date.ts"; // #1554 P2 — populate published_date inline
+import { extractPageSection } from "./lib/page-section.ts"; // #16640
 import { assessPaywallPreview } from "./lib/diaria/paywall-preview.ts"; // #12645
 import { htmlToText } from "./fetch-source-text.ts"; // #12645
 import {
@@ -213,6 +214,8 @@ type VerifyResult = {
    */
   published_date?: string | null;
   published_date_note?: string;
+  /** #16640: seção declarada pela página ("Tutoriais"). */
+  page_section?: "tutorial";
   /**
    * Sinaliza se este resultado veio do cache cross-edition (#717 hyp 2)
    * ou do path normal (HEAD/GET). Usado por `main()` pra acumular
@@ -427,6 +430,7 @@ export async function verify(
         verdict: cached.verdict,
         finalUrl: cached.finalUrl ?? effectiveUrl,
         ...(cached.note ? { note: cached.note } : {}),
+        ...(cached.page_section ? { page_section: cached.page_section } : {}),
         _cacheHit: true,
       };
     }
@@ -534,10 +538,12 @@ export async function verify(
     // #1554 P2: extrair published_date inline — elimina re-fetch em step 1p1.
     // Usa rawBody (não body.toLowerCase()) pra preservar JSON-LD case-sensitive.
     const dateResult = extractDateFromBody(rawBody);
+    const pageSection = extractPageSection(rawBody);
     return {
       verdict: "accessible",
       finalUrl: effectiveUrl,
       ...(resolvedFrom ? { resolvedFrom } : {}),
+      ...(pageSection ? { page_section: pageSection } : {}),
       published_date: dateResult.date,
       published_date_note: dateResult.note,
     };
@@ -668,6 +674,7 @@ async function verifyWithBrowser(
     // deixava passar mesmo com semanas de idade (#3211).
     const html = renderedHtml;
     const dateResult = extractDateFromBody(html);
+    const pageSection = extractPageSection(html);
     // #7668: o path primário (GET) salva o body em `bodiesDir`, mas URLs que
     // só passam pelo browser fallback (body < 500 chars, fetch error, anti-bot
     // em publisher confiável) saiam daqui sem body — e viravam cache miss no
@@ -681,6 +688,7 @@ async function verifyWithBrowser(
       verdict: "accessible",
       finalUrl,
       note: "browser fallback",
+      ...(pageSection ? { page_section: pageSection } : {}),
       published_date: dateResult.date,
       published_date_note: dateResult.note,
     };
@@ -879,6 +887,7 @@ async function main(): Promise<number | void> {
         finalUrl: r.finalUrl,
         ...(r.note ? { note: r.note } : {}),
         ...(body ? { body } : {}),
+        ...(r.page_section ? { page_section: r.page_section } : {}),
       });
       added++;
     }

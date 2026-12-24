@@ -28,6 +28,7 @@ import {
   AUTHORISED_IPS_URL,
   CHECK,
   unrecognisedIpFingerprint,
+  maybeReportUnrecognisedIp,
   __setUnrecognisedIpAlarmTestOverrides,
   __resetUnrecognisedIpAlarmTestOverrides,
 } from "../scripts/lib/brevo-unrecognised-ip-alarm.ts";
@@ -609,5 +610,120 @@ describe("wiring em brevo-client.ts (#6137)", () => {
       2,
       "recorrência após auto-close deveria reabrir/recriar o alarme, não ficar silenciada",
     );
+  });
+});
+
+describe("#16599: sem POLL_SECRET, reusa a issue aberta da conta", () => {
+  let dir: string;
+  let statePath: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "brevo-ip-16599-"));
+    statePath = join(dir, "state.json");
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const params = {
+    account: "clarice" as const,
+    endpoint: "https://api.brevo.com/v3/account",
+    timestamp: new Date("2026-12-23T12:00:00Z"),
+    hostIPv4: null,
+    hostIPv6: null,
+  };
+  const comChave = { POLL_SECRET: "segredo-de-teste" };
+  const semChave = {};
+
+  /** `gh` falso com memória: `issue list` devolve o que foi criado. */
+  function fakeGh() {
+    const issues: { number: number; url: string; body: string; state: string; author: { login: string } }[] = [];
+    const calls: string[] = [];
+    const run: GhRunFn = (args: string[]) => {
+      calls.push(args[1]);
+      let stdout = "";
+      if (args[1] === "list") stdout = JSON.stringify(issues);
+      else if (args[1] === "create") {
+        const number = 9001 + issues.length;
+        const url = `https://github.com/x/y/issues/${number}`;
+        const body = args[args.indexOf("--body") + 1];
+        issues.push({ number, url, body, state: "OPEN", author: { login: "vjpixel" } });
+        stdout = `${url}\n`;
+      } else if (args[1] === "view") stdout = JSON.stringify({ state: "OPEN" });
+      return { status: 0, stdout, stderr: "" };
+    };
+    const created = () => calls.filter((c) => c === "create").length;
+    return { issues, calls, run, created };
+  }
+  const report = (env: NodeJS.ProcessEnv, ip: string, run: GhRunFn) =>
+    reportUnrecognisedIpFinding(buildUnrecognisedIpFinding({ ...params, ip, env }), { cwd: "/repo", run, statePath });
+
+  it("pelo estado local: mesmo endereço, criada com a chave e reencontrada sem ela", () => {
+    const gh = fakeGh();
+    report(comChave, "192.0.2.10", gh.run);
+    report(semChave, "192.0.2.10", gh.run);
+    assert.equal(gh.created(), 1);
+    assert.ok(!gh.calls.includes("close"));
+    const entradas = Object.values(loadUnrecognisedIpAlarmState(statePath));
+    assert.deepEqual(entradas.map((e) => [e.issueNumber, e.missingStreak]), [[9001, 0]]);
+  });
+
+  it("pelo marcador, sem estado local (outra máquina)", () => {
+    const gh = fakeGh();
+    report(comChave, "192.0.2.10", gh.run);
+    rmSync(statePath);
+    report(semChave, "192.0.2.10", gh.run);
+    assert.equal(gh.created(), 1);
+  });
+
+  it("issue exata fechada perde para a aberta da conta", () => {
+    const gh = fakeGh();
+    report(semChave, "192.0.2.10", gh.run);
+    gh.issues[0].state = "CLOSED";
+    rmSync(statePath);
+    report(comChave, "192.0.2.11", gh.run); // reabre a `conta:ip` pelo marcador antigo
+    gh.issues.push({ ...gh.issues[0], number: 9002, state: "OPEN", body: "<!-- alarm-finding: brevo-unrecognised-ip:clarice:ip-0123456789abcdef -->" });
+    rmSync(statePath);
+    gh.calls.length = 0;
+    report(semChave, "192.0.2.10", gh.run);
+    assert.ok(!gh.calls.includes("reopen") && !gh.calls.includes("create"), gh.calls.join(","));
+    assert.equal(Object.values(loadUnrecognisedIpAlarmState(statePath))[0].issueNumber, 9002);
+  });
+
+  it("não adota a issue aberta de OUTRA conta", () => {
+    const gh = fakeGh();
+    report(comChave, "192.0.2.10", gh.run);
+    reportUnrecognisedIpFinding(
+      buildUnrecognisedIpFinding({ ...params, account: "diaria", ip: "192.0.2.10", env: semChave }),
+      { cwd: "/repo", run: gh.run, statePath },
+    );
+    assert.equal(gh.created(), 2);
+  });
+
+  it("o corpo sem chave registra o limite da conta inteira; com chave não", () => {
+    const corpo = (env: NodeJS.ProcessEnv) => buildUnrecognisedIpFinding({ ...params, ip: "192.0.2.10", env }).body;
+    assert.match(corpo(semChave), /vale para a\nconta inteira/);
+    assert.ok(!corpo(comChave).includes("conta inteira"));
+  });
+
+  it("depois de fechada, o mesmo processo volta a relatar", async () => {
+    const gh = fakeGh();
+    delete process.env.POLL_SECRET;
+    try {
+      // issue da conta criada antes, com a chave: o relato sem chave a adota
+      reportUnrecognisedIpFinding(
+        buildUnrecognisedIpFinding({ ...params, account: "desconhecida", ip: "192.0.2.10", env: comChave }),
+        { cwd: "/repo", run: gh.run, statePath },
+      );
+      __setUnrecognisedIpAlarmTestOverrides({ run: gh.run, statePath, cwd: "/repo", hostIps: { ipv4: null, ipv6: null } });
+      const res = () => new Response("using an unrecognised IP address 192.0.2.10. If you", { status: 401 });
+      const relatar = () => maybeReportUnrecognisedIp("https://api.brevo.com/v3/account", "chave-qualquer", res());
+      await relatar();
+      maybeReconcileResolvedFindings("desconhecida");
+      maybeReconcileResolvedFindings("desconhecida");
+      gh.calls.length = 0;
+      await relatar();
+      assert.ok(gh.calls.length > 0, "segundo relato foi engolido pelo dedup em processo");
+    } finally {
+      process.env.POLL_SECRET = "segredo-de-teste";
+      __resetUnrecognisedIpAlarmTestOverrides();
+    }
   });
 });

@@ -36,7 +36,7 @@ import {
   SEM_DIRECAO_LABEL,
   type DesbloqueioIssueInput,
 } from "../scripts/lib/desbloqueia-scan.ts";
-import { MOTIVO_LABEL, formatRouteIssueMarker } from "../scripts/lib/issue-route.ts";
+import { MOTIVO_LABEL, formatRouteIssueMarker, formatRouteOrigemMarker, hasRouteOrigem } from "../scripts/lib/issue-route.ts";
 import {
   resolveDependencyStates,
   runDesbloqueioScan as runScan,
@@ -1251,6 +1251,63 @@ describe("#15009 — develop já revisada e sem mudança sai de precisaPergunta"
   it("escopo bloqueada segue em precisaPergunta", () => {
     const report = scanDesbloqueioCandidates([input("2026-12-07T10:00:01Z", ["external-blocker"])]);
     assert.deepEqual(report.precisaPergunta.map((c) => c.number), [14977]);
+  });
+});
+
+describe("#16605 — develop recém-roteada conta como revisada sem segundo comentário", () => {
+  const origem = formatRouteOrigemMarker("desbloqueia");
+  const rota = `${formatRouteIssueMarker("develop")}\n${origem}\n\nRoteado para **develop**.`;
+  const input = (updatedAt: string, body = rota, confiavel = true) =>
+    baseInput({
+      number: 16400,
+      labels: ["develop-track"],
+      updatedAt,
+      comments: confiavel ? [body] : [],
+      ultimoComentario: { body, createdAt: "2026-12-23T17:00:00Z", confiavel },
+    });
+
+  it("route-issue develop por último, sem mudança → revisadasSemMudanca", () => {
+    const report = scanDesbloqueioCandidates([input("2026-12-23T17:00:01Z")]);
+    assert.deepEqual(report.precisaPergunta, []);
+    assert.deepEqual(report.revisadasSemMudanca.map((c) => c.number), [16400]);
+    assert.equal(report.revisadasSemMudanca[0]?.semMudancaDesdeUltimaRevisao, true);
+  });
+
+  it("corpo, label ou comentário depois do roteamento (updatedAt avança) → precisaPergunta", () => {
+    const report = scanDesbloqueioCandidates([input("2026-12-24T09:00:00Z")]);
+    assert.deepEqual(report.precisaPergunta.map((c) => c.number), [16400]);
+  });
+
+  it("rota de outra rodada (sem origem, ou origem só citada no motivo) segue em precisaPergunta", () => {
+    const semOrigem = `${formatRouteIssueMarker("develop")}\n\nRoteado para **develop** — falta a credencial.`;
+    for (const body of [semOrigem, `${semOrigem}\n${origem}`]) {
+      const report = scanDesbloqueioCandidates([input("2026-12-23T17:00:01Z", body)]);
+      assert.deepEqual(report.precisaPergunta.map((c) => c.number), [16400], body);
+    }
+  });
+
+  it("hasRouteOrigem só aceita a 2ª linha de um roteamento", () => {
+    assert.equal(hasRouteOrigem(rota, "desbloqueia"), true);
+    assert.equal(hasRouteOrigem(origem, "desbloqueia"), false);
+  });
+
+  it("route-issue de autor sem vínculo não conta", () => {
+    const report = scanDesbloqueioCandidates([input("2026-12-23T17:00:01Z", rota, false)]);
+    assert.deepEqual(report.precisaPergunta.map((c) => c.number), [16400]);
+  });
+
+  it("route-issue de outro track, ou marcador citado no meio do texto, não conta", () => {
+    for (const body of [`${formatRouteIssueMarker("overnight")}\n${origem}\n\nRoteado.`, `Ver:\n${rota}`]) {
+      const report = scanDesbloqueioCandidates([input("2026-12-23T17:00:01Z", body)]);
+      assert.deepEqual(report.precisaPergunta.map((c) => c.number), [16400], body);
+    }
+  });
+
+  it("escopo bloqueada não muda: route-issue por último não vira revisão", () => {
+    const report = scanDesbloqueioCandidates([
+      { ...input("2026-12-23T17:00:01Z"), labels: ["external-blocker"] },
+    ]);
+    assert.equal(report.precisaPergunta[0]?.semMudancaDesdeUltimaRevisao, false);
   });
 });
 

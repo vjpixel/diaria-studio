@@ -371,10 +371,13 @@ padrão correto já existe no repo (PR #4969, lote geo-baratos): seguir esse
 exemplo.
 
 **Arquivo do corpo do PR com nome ÚNICO + conferência logo após o `gh pr create`
-(#10698).** Implementadores paralelos compartilham `/tmp` e às vezes o
+(#10698).** Grave no scratchpad da sessão (seção "Scratchpad Directory" do
+system prompt), por caminho absoluto, nunca na raiz do worktree (#16587). No
+Windows, use o caminho Windows (`C:/...`), não `/tmp` (item 29). Implementadores
+paralelos compartilham `/tmp` e às vezes o
 scratchpad (histórico: `docs/rodadas-autonomas-historico.md#dr-10698`). O nome do arquivo leva os
 números das issues da unidade e um sufixo aleatório (ex.:
-`/tmp/pr-body-10698-10699-$RANDOM.md`), nunca um nome genérico como
+`{scratchpad}/pr-body-10698-10699-4821.md`), nunca um nome genérico como
 `pr-body.md`. Logo após o `gh pr create`, rodar `npx tsx
 scripts/lib/gh-pr-safe-edit.ts --pr N --verify-body --issues A,B --worktree
 {worktree da unidade}` (em PR solo `--issues` é opcional: o número sai da
