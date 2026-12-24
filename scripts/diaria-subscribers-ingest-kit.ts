@@ -37,6 +37,12 @@
  * `partial` (os eventos já coletados são gravados mesmo assim, idempotente;
  * a re-rodada seguinte tenta de novo).
  *
+ * Exceção (#16666): falta de até `KIT_FALTA_TOLERADA` que não diminuiu na
+ * releitura de um envio com mais de `ENVIO_RECENTE_MS` vira `ok`, com a
+ * diferença em `counts.falta_aceita`. Releitura que falha (ou volta
+ * incompleta sobre um envio já lido) mantém o status e os `counts` anteriores
+ * e só anota `error`. 429: ver `lib/kit-rate-limit.ts`.
+ *
  * ## Passo 1 (#7174) — ingestão de ROSTER, popula `subscription`
  *
  * Antes da ingestão de audiência por broadcast (acima), este CLI agora lista
@@ -120,10 +126,14 @@ import {
   mergeManifestEntries,
   upsertManifestEntry,
   pendingManifestEntries,
+  kitEnvioLido,
+  kitFalta,
+  kitFaltaTolerada,
   manifestCoverageSummary,
   type IngestManifest,
   type IngestManifestEntry,
 } from "./lib/diaria-subscribers-ingest-manifest.ts";
+import { createKitRetry429, type Retry429 } from "./lib/kit-rate-limit.ts";
 import {
   excludeOnboardingBroadcasts,
   readOnboardingBroadcastExclusion,
@@ -153,6 +163,10 @@ export const DEFAULT_KIT_ACTIVE_HISTORY_PATH = resolve(dirname(DEFAULT_DB_PATH),
  *  sem espaçamento antes de 429). Cada broadcast já dispara 5 chamadas
  *  concorrentes (4 eixos + stats); a pausa é ENTRE broadcasts, não dentro. */
 export const BROADCAST_PACING_MS = 350;
+
+/** O índice do `/subscribers/filter` atrasa 17 a 22 h depois do envio (#10697):
+ *  antes disto a falta ainda pode fechar, então o envio segue sendo relido. */
+export const ENVIO_RECENTE_MS = 48 * 3_600_000;
 
 // ---------------------------------------------------------------------------
 // Dependências injetáveis (produção = real; teste = fixture)
@@ -272,19 +286,24 @@ export async function getAllBroadcastLinkClicks(id: number): Promise<{ clicks: K
   return { clicks: out };
 }
 
-export function makeRealKitIngestDeps(): KitIngestDeps {
+export function makeRealKitIngestDeps(retry429: Retry429 = createKitRetry429()): KitIngestDeps {
   return {
-    listAllBroadcasts: listAllCompletedBroadcasts,
-    fetchAudience,
-    getBroadcastStats,
+    listAllBroadcasts: () => retry429(listAllCompletedBroadcasts),
+    fetchAudience: (id, axis) => fetchAudience(id, axis, { retry429 }),
+    getBroadcastStats: (id) => retry429(() => getBroadcastStats(id)),
     sleep: (ms: number) => new Promise((r) => setTimeout(r, ms)),
     // status: "all" SEMPRE (#7174) — nunca omitir a opção, senão a API
     // devolve só `active` em silêncio (ver docstring de kit-subscribers.ts).
     listAllRosterSubscribers: () => listAllKitSubscribers(undefined, { status: "all" }),
     // #7206: produção sempre fornece o refinamento por-link.
-    getBroadcastLinkClicks: getAllBroadcastLinkClicks,
-    fetchUrlClicks,
+    getBroadcastLinkClicks: (id) => retry429(() => getAllBroadcastLinkClicks(id)),
+    fetchUrlClicks: (id, url) => fetchUrlClicks(id, url, { retry429 }),
   };
+}
+
+/** Releitura que não serve: mantém status e `counts` da leitura anterior. */
+function manterAnterior(anterior: IngestManifestEntry, nova: IngestManifestEntry, motivo: string): IngestManifestEntry {
+  return { ...anterior, ...(nova.sent_at ? { sent_at: nova.sent_at } : {}), fetched_at: nova.fetched_at, error: motivo };
 }
 
 // ---------------------------------------------------------------------------
@@ -307,12 +326,15 @@ export interface BroadcastIngestOutcome {
  * vira `status: "error"` na entry, e o broadcast volta em
  * `pendingManifestEntries` na próxima rodada. Mesmo padrão fail-soft
  * por-unidade de `apply-mcp-subscriber-engagement.ts` (#6465).
+ *
+ * `anterior` é a entry já gravada no manifest (#16666, ver o topo do arquivo).
  */
 export async function ingestOneBroadcast(
   db: DatabaseSync,
   broadcast: Pick<KitBroadcastSummary, "id" | "subject" | "published_at" | "send_at">,
   deps: Pick<KitIngestDeps, "fetchAudience" | "getBroadcastStats" | "getBroadcastLinkClicks" | "fetchUrlClicks">,
   now: string = new Date().toISOString(),
+  anterior?: IngestManifestEntry,
 ): Promise<BroadcastIngestOutcome> {
   const id = String(broadcast.id);
   // #6586: `/subscribers/filter` não devolve timestamp por assinante — a
@@ -333,15 +355,16 @@ export async function ingestOneBroadcast(
       deps.getBroadcastStats(broadcast.id),
     ]);
   } catch (e) {
+    const falha: IngestManifestEntry = {
+      id,
+      label: broadcast.subject,
+      ...sentAt,
+      status: "error",
+      error: e instanceof Error ? e.message : String(e),
+      fetched_at: now,
+    };
     return {
-      entry: {
-        id,
-        label: broadcast.subject,
-        ...sentAt,
-        status: "error",
-        error: e instanceof Error ? e.message : String(e),
-        fetched_at: now,
-      },
+      entry: anterior?.counts ? manterAnterior(anterior, falha, `releitura falhou: ${falha.error}`) : falha,
       eventsNew: 0,
       eventsAlreadyKnown: 0,
     };
@@ -434,16 +457,33 @@ export async function ingestOneBroadcast(
   if (urlClicksError) {
     console.error(`  ⚠️  broadcast ${id}: ${combinedError}`);
   }
+  let entry: IngestManifestEntry = {
+    id,
+    label: broadcast.subject,
+    ...sentAt,
+    status,
+    counts,
+    fetched_at: now,
+    ...(combinedError ? { error: combinedError } : {}),
+  };
+  const falta = kitFalta(entry);
+  const faltaAnterior = anterior ? kitFalta(anterior) : null;
+  if (anterior && kitEnvioLido(anterior) && !kitEnvioLido(entry)) {
+    entry = manterAnterior(anterior, entry, `releitura incompleta: ${combinedError}`);
+  } else if (
+    status === "partial" &&
+    !urlClicksError &&
+    kitFaltaTolerada(entry) &&
+    faltaAnterior !== null &&
+    falta! >= faltaAnterior &&
+    // Sem data de envio a comparação dá `false`: segue relendo.
+    Date.parse(now) - Date.parse(enviadoEm ?? "") >= ENVIO_RECENTE_MS
+  ) {
+    const { error: _motivo, ...semErro } = entry;
+    entry = { ...semErro, status: "ok", counts: { ...counts, falta_aceita: falta! } };
+  }
   return {
-    entry: {
-      id,
-      label: broadcast.subject,
-      ...sentAt,
-      status,
-      counts,
-      fetched_at: now,
-      ...(combinedError ? { error: combinedError } : {}),
-    },
+    entry,
     eventsNew,
     eventsAlreadyKnown,
   };
@@ -810,7 +850,7 @@ async function ingestIntoOpenWorkDb(ctx: IngestIntoWorkDbCtx, db: DatabaseSync):
 
   for (const entry of pending) {
     const broadcast = byId.get(entry.id)!;
-    const outcome = await ingestOneBroadcast(db, broadcast, deps);
+    const outcome = await ingestOneBroadcast(db, broadcast, deps, undefined, entry);
     manifest = upsertManifestEntry(manifest, outcome.entry);
     // #13649: o manifest vai pro disco junto com o banco, no commit atômico do
     // fim (`main`). Antes era gravado a cada broadcast, o que reescrevia o

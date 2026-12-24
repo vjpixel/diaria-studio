@@ -113,7 +113,8 @@ export interface KitIngestionGuardResult {
  * exatamente quando a coleta é completa (594 == 594, broadcast 25622689).
  * Divergência não aborta a ingestão (o que já foi coletado é gravado —
  * idempotente, uma re-rodada completa depois), só impede marcar o broadcast
- * como `ok` no manifest — ele volta em `pendingManifestEntries` até bater.
+ * como `ok` no manifest — ele volta em `pendingManifestEntries` até bater, ou
+ * até a ingestão aceitar uma falta pequena e estável (#16666).
  */
 export function verifyKitIngestion(sentCount: number, statsRecipients: number): KitIngestionGuardResult {
   if (sentCount === statsRecipients) return { ok: true };
