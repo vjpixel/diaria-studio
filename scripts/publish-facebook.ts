@@ -86,6 +86,7 @@ import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts"; // 
 import { runCli } from "./lib/cli-exit.ts";
 import { insertVideoLinkLine } from "./lib/diaria/d1-video-link.ts"; // #10772
 import { readD1VideoUrlForPosts as readD1VideoUrl } from "./lib/diaria/d1-video-link-file.ts"; // #10772; no-video.json vence a URL (#12588)
+import { resolveSocialCarousel, type SocialCarousel } from "./lib/narrative-carousel.ts"; // #16582
 import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts"; // #6095 — carrossel diário reusado (Instagram já usa este helper)
 import { CAROUSEL_SLIDE_SLOTS, carouselImageKeys, carouselSlideFilename } from "./lib/daily-carousel-card.ts"; // #16450
 import { resolveEditionDirArgOrExit } from "./lib/resolve-edition-dir-arg.ts"; // #9427
@@ -747,9 +748,14 @@ export function facebookOutcomeEntry(
     scheduledAt: string | null;
     /** #16450: formato enviado, lido pelo `--reschedule`. */
     format?: FacebookPostFormat;
+    /** #16582: qual carrossel saiu (de sempre ou ilustrado). */
+    carouselFormat?: SocialCarousel["format"];
   },
 ): PostEntry {
-  const format = ctx.format && { media_format: ctx.format };
+  const format = {
+    ...(ctx.format && { media_format: ctx.format }),
+    ...(ctx.carouselFormat && { carousel_format: ctx.carouselFormat }),
+  };
   if (outcome.kind === "created") {
     const postId = outcome.result.post_id || outcome.result.id;
     return {
@@ -788,9 +794,15 @@ export function planFacebookRepost(
   existing: PostEntry,
   editionDir: string,
   images: Record<string, { url?: string }> | undefined,
-): { format: "carousel"; urls: string[] } | { format: "photo" } | { error: string } {
+): { format: "carousel"; urls: string[]; carouselFormat?: "desenho" } | { format: "photo" } | { error: string } {
   const d = existing.destaque;
   if (existing.media_format === "photo") return { format: "photo" };
+  // #16582: o carrossel ilustrado só é republicado se o manifesto ainda o tem.
+  if (existing.carousel_format === "desenho") {
+    const narrative = resolveSocialCarousel(editionDir, d, null);
+    if (narrative.format === "desenho" && narrative.urls) return { format: "carousel", urls: narrative.urls, carouselFormat: "desenho" };
+    return { error: `carrossel_ilustrado_ausente: o original de ${d} era o carrossel ilustrado e o manifesto não o tem mais — original mantido. Aprovar de novo no /diaria-carrossel e repetir o --reschedule.` };
+  }
   const urls = resolveCarouselImageUrls(images, d, { ctaNetwork: "facebook" });
   if (urls) return { format: "carousel", urls };
   const hasTrace =
@@ -1135,6 +1147,7 @@ export async function rescheduleFacebookPosts(opts: {
       destaque: d,
       scheduledAt: scheduleAt,
       format: repost.format,
+      carouselFormat: repost.format === "carousel" ? (repost.carouselFormat ?? "atual") : null,
     });
     if (newEntry.status === "failed") {
       const prefix = state.status === "missing" ? "post_ausente_repost_failed" : "delete_succeeded_but_repost_failed";
@@ -1401,8 +1414,11 @@ async function main(): Promise<number | void> {
       // única de sempre (publishPhoto + arquivo local). Tudo-ou-nada via
       // resolveCarouselImageUrls (mesmo helper que o Instagram já usa).
       const isUm = d === "um" && !!umPost?.ok; // #9568
-      const carouselImageUrls =
-        isUm && umPost?.ok ? umPost.carouselUrls : resolveCarouselImageUrls(publicImages.images, d, { ctaNetwork: "facebook" }); // #16031: CTA aponta para a legenda
+      const carousel =
+        isUm && umPost?.ok
+          ? { urls: umPost.carouselUrls, format: null }
+          : resolveSocialCarousel(editionDir, d, resolveCarouselImageUrls(publicImages.images, d, { ctaNetwork: "facebook" })); // #16031: CTA aponta para a legenda; #16582
+      const carouselImageUrls = carousel.urls;
 
       // Card 4:5 (1080x1350, título embutido) — mesmo critério do Instagram.
       // #12226: sem fallback pro 1:1 (deixou de ser gerado); ausente falha alto.
@@ -1476,6 +1492,7 @@ async function main(): Promise<number | void> {
         destaque: d,
         scheduledAt,
         format: carouselImageUrls ? "carousel" : "photo", // #16450
+        carouselFormat: carousel.format, // #16582
       });
       if (outcome.kind === "created") {
         tagAndAppend(entry);

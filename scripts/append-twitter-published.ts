@@ -14,7 +14,8 @@
  *     [--url https://x.com/diariabr/status/...] \
  *     [--buffer-post-id 6a668bb2ecad4329a917a05f] \
  *     [--scheduled-at 2026-07-27T10:00:00-03:00] \
- *     [--reason "texto excede 280 chars"]
+ *     [--reason "texto excede 280 chars"] \
+ *     [--carousel-format atual|desenho|video|video_parado]   (#16582: o que de fato foi enviado)
  *
  * `--status` ∈ {published, scheduled, draft, failed, send_unknown}.
  * `--url`/`--buffer-post-id` fazem sentido pra published/scheduled/draft;
@@ -37,6 +38,7 @@
 
 import { appendSocialPosts, PostEntry } from "./lib/social-published-store.ts";
 import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { SOCIAL_CAROUSEL_FORMATS } from "./lib/narrative-carousel.ts"; // #16582
 
 const VALID_STATUSES = new Set(["published", "scheduled", "draft", "failed", "send_unknown"]);
 
@@ -66,6 +68,12 @@ function main() {
     process.exit(1);
   }
 
+  const carouselFormat = values["carousel-format"];
+  if (carouselFormat !== undefined && !(SOCIAL_CAROUSEL_FORMATS as readonly string[]).includes(carouselFormat)) {
+    console.error(`ERRO: --carousel-format inválido: ${carouselFormat}. Use: ${SOCIAL_CAROUSEL_FORMATS.join(", ")}.`);
+    process.exit(1);
+  }
+
   const url = values["url"];
   if (url !== undefined && !/^https?:\/\/(www\.)?(x|twitter)\.com\/[^/]+\/status\/\d+/.test(url)) {
     console.error(
@@ -82,6 +90,7 @@ function main() {
     scheduled_at: values["scheduled-at"] ?? null,
     ...(values["reason"] ? { reason: values["reason"] } : {}),
     ...(values["buffer-post-id"] ? { buffer_post_id: values["buffer-post-id"] } : {}),
+    ...(carouselFormat ? { carousel_format: carouselFormat } : {}),
   };
 
   appendSocialPosts(publishedPath, [entry]);

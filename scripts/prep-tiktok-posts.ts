@@ -69,6 +69,7 @@ import {
   TIKTOK_PHOTO_MAX_IMAGES,
 } from "./lib/tiktok-carousel.ts";
 import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893
+import { resolveNarrativeVideo, resolveSocialCarousel, type SocialCarouselFormat } from "./lib/narrative-carousel.ts"; // #16582
 import {
   finalizeUseMelhorTextChannelPostText,
   planUseMelhorDispatch,
@@ -88,6 +89,10 @@ export interface TikTokPrepPost {
   dueAt: string;
   /** `assets` do `create_post`, na ordem do carrossel. Cada `url` sobe antes por `upload_asset`; o `create_post` leva `{ image: { id } }` (#15539). */
   images: Array<{ url: string }>;
+  /** #16582: `carousel_format` do registro (ausente no 4º post). */
+  carouselFormat?: SocialCarouselFormat;
+  /** #16582: vídeo único aprovado; `images` é a reserva parada. */
+  video?: { url: string; cover: string };
 }
 
 export interface TikTokPrepResult {
@@ -204,7 +209,8 @@ export function prepTikTokPosts(
     }
   };
 
-  const tryPost = (destaque: string, build: () => { text: string; title: string; urls: string[] } | { skip: string }) => {
+  type Built = { text: string; title: string; urls: string[]; carouselFormat?: SocialCarouselFormat; video?: { url: string; cover: string } };
+  const tryPost = (destaque: string, build: () => Built | { skip: string }) => {
     if (skipExisting) {
       const existing = existingFor(destaque);
       if (existing) return skip(destaque, `already ${existing.status}`, false);
@@ -224,18 +230,32 @@ export function prepTikTokPosts(
       // Erro de agendamento = falha real, como no X (prep-twitter-posts.ts): `failed` com motivo.
       return skip(destaque, `schedule_error: ${(e as Error).message}`, "failed");
     }
-    candidates.push({ destaque, text: built.text, title: built.title, dueAt, images: built.urls.map((url) => ({ url })) });
+    const { carouselFormat, video } = built;
+    candidates.push({ destaque, text: built.text, title: built.title, dueAt, images: built.urls.map((url) => ({ url })), ...(carouselFormat && { carouselFormat }), ...(video && { video }) });
   };
 
   for (const d of extractSocialDestaques(socialMd)) {
     tryPost(d, () => {
-      const imgs = resolveTikTokCarouselImages(publicImages, d, { swipeCover: isCarouselSwipeIndicatorEnabled() }); // #14893
-      if (!imgs.ok) return { skip: publicImagesError ?? imgs.reason };
+      // #16582: peça aprovada do teste de formatos vence o carrossel de sempre.
+      const video = resolveNarrativeVideo(editionDir, d);
+      const illustrated = video ? { urls: video.stills, format: "desenho" as const } : resolveSocialCarousel(editionDir, d, null);
+      let urls = illustrated.urls;
+      if (!urls) {
+        const imgs = resolveTikTokCarouselImages(publicImages, d, { swipeCover: isCarouselSwipeIndicatorEnabled() }); // #14893
+        if (!imgs.ok) return { skip: publicImagesError ?? imgs.reason };
+        urls = imgs.urls;
+      }
       const block = socialBlock(socialMd, d);
       if (!block) return { skip: `'## ${d}' ausente em '# Social'` };
       const text = buildTikTokCarouselCaption(block);
       const title = buildTikTokTitle(titles.get(d) ?? text.split("\n")[0]);
-      return { text, title, urls: imgs.urls };
+      return {
+        text,
+        title,
+        urls,
+        carouselFormat: video ? "video" : (illustrated.format ?? "atual"),
+        ...(video && { video: { url: video.url, cover: video.cover } }),
+      };
     });
   }
 

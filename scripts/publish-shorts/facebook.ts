@@ -74,8 +74,19 @@ export async function graphPost(deps: GraphDeps, path: string, params: Record<st
   return json;
 }
 
-export async function graphGet(deps: GraphDeps, path: string, params: Record<string, string>, apiVersion: string, timeoutMs = GRAPH_REQUEST_TIMEOUT_MS): Promise<any> {
-  const res = await deps.fetch(`${GRAPH}/${apiVersion}/${path}?${new URLSearchParams(params)}`, { signal: AbortSignal.timeout(timeoutMs) });
+/**
+ * #16393: em GET e DELETE o `access_token` vai no header, nunca na URL. Os
+ * demais parâmetros ficam na query (o `input_token` do `debug_token` é o objeto
+ * consultado e a Graph só o aceita ali).
+ */
+export function graphReadRequest(path: string, params: Record<string, string>, token: string, apiVersion: string): { url: string; headers: Record<string, string> } {
+  const query = new URLSearchParams(params).toString();
+  return { url: `${GRAPH}/${apiVersion}/${path}${query ? `?${query}` : ""}`, headers: { Authorization: `Bearer ${token}` } };
+}
+
+export async function graphGet(deps: GraphDeps, path: string, params: Record<string, string>, token: { bearer: string }, apiVersion: string, timeoutMs = GRAPH_REQUEST_TIMEOUT_MS): Promise<any> {
+  const { url, headers } = graphReadRequest(path, params, token.bearer, apiVersion);
+  const res = await deps.fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
   const json = await readJson(res);
   if (!res.ok || json.error) throw graphError("GET", path, res, json);
   return json;
@@ -107,7 +118,7 @@ async function waitFacebookProcessing(deps: GraphDeps, videoId: string, token: s
   for (let i = 0; i < 30; i++) {
     let st: any;
     try {
-      st = (await graphGet(deps, videoId, { fields: "status", access_token: token }, apiVersion)).status ?? {};
+      st = (await graphGet(deps, videoId, { fields: "status" }, { bearer: token }, apiVersion)).status ?? {};
     } catch (e) {
       deps.log(`[aviso] status do vídeo ${videoId}: ${(e as Error).message} — tentando de novo`);
       await deps.sleep(10_000);
@@ -247,7 +258,7 @@ function isRetryableThumbnailError(e: unknown): boolean {
 async function readFacebookThumbnails(
   deps: GraphDeps, videoId: string, token: string, apiVersion: string,
 ): Promise<Array<{ id: string; is_preferred: boolean }>> {
-  const json = await graphGet(deps, `${videoId}/thumbnails`, { fields: "id,is_preferred", limit: "100", access_token: token }, apiVersion, THUMBNAIL_READ_TIMEOUT_MS);
+  const json = await graphGet(deps, `${videoId}/thumbnails`, { fields: "id,is_preferred", limit: "100" }, { bearer: token }, apiVersion, THUMBNAIL_READ_TIMEOUT_MS);
   if (!Array.isArray(json.data)) throw new Error(`GET ${videoId}/thumbnails: resposta sem a lista data`);
   return json.data
     .filter((t: any) => typeof t?.id === "string" && t.id)
@@ -377,7 +388,7 @@ export async function updateFacebookScheduledVideo(
   description: string,
   cover: Buffer | null,
 ): Promise<{ cover: ShortCoverRecord | null }> {
-  const cur = await graphGet(deps, videoId, { fields: "published,scheduled_publish_time", access_token: page.token }, apiVersion);
+  const cur = await graphGet(deps, videoId, { fields: "published,scheduled_publish_time" }, { bearer: page.token }, apiVersion);
   if (cur?.published === true) throw new Error(`o vídeo ${videoId} já está publicado na página — nada alterado; troque no Meta Business Suite`);
   await graphPost(deps, videoId, { description, access_token: page.token }, apiVersion);
   return { cover: cover ? await setFacebookVideoThumbnail(deps, videoId, page.token, apiVersion, cover) : null };
@@ -396,12 +407,12 @@ export async function updateFacebookPublishedVideoText(
   videoId: string,
   description: string,
 ): Promise<void> {
-  const cur = await graphGet(deps, videoId, { fields: "published", access_token: page.token }, apiVersion);
+  const cur = await graphGet(deps, videoId, { fields: "published" }, { bearer: page.token }, apiVersion);
   if (cur?.published !== true) {
     throw new Error(`o vídeo ${videoId} não está publicado na página (published ${String(cur?.published)}) — nada alterado; ainda agendado é com --update-scheduled`);
   }
   await graphPost(deps, videoId, { description, access_token: page.token }, apiVersion);
-  const after = await graphGet(deps, videoId, { fields: "description", access_token: page.token }, apiVersion);
+  const after = await graphGet(deps, videoId, { fields: "description" }, { bearer: page.token }, apiVersion);
   if (after?.description !== description) {
     throw new Error(`POST ${videoId} aceitou, mas a releitura mostra outra descrição — confira no Meta Business Suite`);
   }
@@ -427,7 +438,7 @@ export function facebookScheduledMs(v: unknown): number | null {
  * `minLeadMs`. É a trava que impede o cancelamento de apagar um Reels no ar.
  */
 async function assertFacebookStillScheduled(deps: GraphDeps, page: ResolvedFacebookPage, apiVersion: string, videoId: string, minLeadMs: number, expectedAt?: string): Promise<void> {
-  const cur = await graphGet(deps, videoId, { fields: "published,scheduled_publish_time", access_token: page.token }, apiVersion);
+  const cur = await graphGet(deps, videoId, { fields: "published,scheduled_publish_time" }, { bearer: page.token }, apiVersion);
   const ms = facebookScheduledMs(cur?.scheduled_publish_time);
   // #12279: com `expectedAt`, o vídeo relido em outro horário também não é tocado.
   if (cur?.published === false && ms !== null && expectedAt !== undefined && ms !== Date.parse(expectedAt)) {
@@ -460,7 +471,8 @@ export async function cancelFacebookScheduledVideo(
   await assertFacebookStillScheduled(deps, page, apiVersion, videoId, minLeadMs, opts.expectedAt);
   const path = videoId;
   opts.onBeforeWrite?.();
-  const res = await deps.fetch(`${GRAPH}/${apiVersion}/${path}?${new URLSearchParams({ access_token: page.token })}`, { method: "DELETE", signal: AbortSignal.timeout(GRAPH_REQUEST_TIMEOUT_MS) });
+  const { url, headers } = graphReadRequest(path, {}, page.token, apiVersion);
+  const res = await deps.fetch(url, { method: "DELETE", headers, signal: AbortSignal.timeout(GRAPH_REQUEST_TIMEOUT_MS) });
   const json = await readJson(res);
   if (!res.ok || json.error || json.success !== true) throw graphError("DELETE", path, res, json);
 }
@@ -474,7 +486,7 @@ export async function rescheduleFacebookScheduledVideo(deps: GraphDeps, page: Re
   await assertFacebookStillScheduled(deps, page, apiVersion, videoId, minLeadMs);
   const unix = Math.floor(Date.parse(at) / 1000);
   await graphPost(deps, videoId, { scheduled_publish_time: String(unix), access_token: page.token }, apiVersion);
-  const after = await graphGet(deps, videoId, { fields: "published,scheduled_publish_time", access_token: page.token }, apiVersion);
+  const after = await graphGet(deps, videoId, { fields: "published,scheduled_publish_time" }, { bearer: page.token }, apiVersion);
   const ms = facebookScheduledMs(after?.scheduled_publish_time);
   if (after?.published !== false || ms === null || Math.floor(ms / 1000) !== unix) {
     throw new Error(`POST ${videoId} aceitou, mas a releitura mostra published ${String(after?.published)} e scheduled_publish_time ${String(after?.scheduled_publish_time ?? "nenhum")} — confira no Meta Business Suite`);

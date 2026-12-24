@@ -215,3 +215,42 @@ export function resolveNarrativeCarousel(
     return null;
   }
 }
+
+/**
+ * #16582: formato do carrossel que SAIU numa rede (`carousel_format` no registro).
+ * `video_parado` = o destaque era de vídeo, o vídeo não subiu e saíram as imagens paradas.
+ */
+export const SOCIAL_CAROUSEL_FORMATS = ["atual", "desenho", "video", "video_parado"] as const;
+export type SocialCarouselFormat = (typeof SOCIAL_CAROUSEL_FORMATS)[number];
+
+export interface SocialCarousel {
+  urls: string[] | null;
+  /** `null` = sem carrossel (imagem única ou só texto). */
+  format: "atual" | "desenho" | null;
+}
+
+/**
+ * #16582: carrossel de uma rede que só recebe imagens (Facebook, Threads,
+ * LinkedIn e as reservas do X e do TikTok). O carrossel ilustrado aprovado vence
+ * o de sempre; destaque de vídeo (ou o antigo `animado`) fica com o de sempre.
+ */
+export function resolveSocialCarousel(
+  editionDir: string,
+  destaque: string,
+  normal: string[] | null,
+  warn?: (msg: string) => void,
+): SocialCarousel {
+  const e = resolveNarrativeCarousel(editionDir, destaque, warn);
+  if (e && !e.video && e.media.every((m) => m.type === "image")) return { urls: e.stills, format: "desenho" };
+  return { urls: normal, format: normal ? "atual" : null };
+}
+
+/** #16582: vídeo único aprovado do destaque, com as pinturas paradas de reserva, ou `null`. */
+export function resolveNarrativeVideo(
+  editionDir: string,
+  destaque: string,
+  warn?: (msg: string) => void,
+): { url: string; cover: string; stills: string[] } | null {
+  const e = resolveNarrativeCarousel(editionDir, destaque, warn);
+  return e?.video ? { url: e.video.url, cover: e.video.cover, stills: e.stills } : null;
+}
