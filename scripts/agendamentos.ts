@@ -264,7 +264,8 @@ function formatItem(it: AgendamentoItem): string {
 
 /** Testável: roda um subcomando contra `io.root` e devolve o exit code. */
 export function runAgendamentosCli(argv: readonly string[], io: CliIo): number {
-  const [sub, ...rest] = argv;
+  const [sub, ...rawRest] = argv;
+  const rest = expandFileArgs(rawRest, ["nota"]);
   const spec = sub ? SUBCOMMAND_SPECS[sub] : undefined;
   if (!spec) {
     io.err(`uso: npx tsx ${SCRIPT} {${Object.keys(SUBCOMMAND_SPECS).join("|")}} [flags] (--help em cada subcomando)`);
@@ -580,6 +581,6 @@ if (isMainModule(import.meta.url)) {
       },
     );
   } else {
-    process.exitCode = runAgendamentosCli(expandFileArgs(argv, ["nota"]), io);
+    process.exitCode = runAgendamentosCli(argv, io);
   }
 }
