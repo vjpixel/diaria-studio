@@ -36,7 +36,9 @@ export interface RescheduleDeps {
   enqueue: (payload: WorkerQueuePayload) => Promise<{ key: string }>;
   cancel: (key: string) => Promise<ConditionalCancelResult>;
   fbMessage: (page: string, postId: string) => Promise<string>;
-  fbPublish: (page: string, destaque: string, message: string, at: string) => Promise<FbPublishResult>;
+  /** Mídia do post a recriar, decidida pelo registro original (#16582). Lança se o formato não puder ser repetido. */
+  fbMedia: (entry: PostEntry) => FbRepostMedia;
+  fbPublish: (page: string, destaque: string, message: string, at: string, media: FbRepostMedia) => Promise<FbPublishResult>;
   /** #16470: `absent` só com a ausência provada (`lookupFacebookPostPresence`). */
   fbPresence: (page: string, postId: string, scheduledAt: string) => Promise<FacebookPostPresence>;
   /** Lança quando o apagamento não é confirmado. */
@@ -46,6 +48,8 @@ export interface RescheduleDeps {
   now: () => Date;
   log: (line: string) => void;
 }
+
+export type FbRepostMedia = { format: "carousel"; urls: string[] } | { format: "photo" };
 
 export type FbPublishResult =
   | { kind: "created"; id: string; url: string }
@@ -220,11 +224,11 @@ async function moveWorker(m: Move, queued: QueueListItem, parentAt: string | und
   deps.record({ ...m.entry, scheduled_at: m.newAt, worker_queue_key: newKey });
 }
 
-async function moveFacebook(m: Move, message: string, deps: RescheduleDeps): Promise<void> {
+async function moveFacebook(m: Move, message: string, media: FbRepostMedia, deps: RescheduleDeps): Promise<void> {
   const page = resolvePostPage(m.entry);
   const oldId = m.entry.fb_post_id as string;
   assertStillSafe(m, deps.now());
-  const created = await deps.fbPublish(page, m.entry.destaque, message, m.newAt);
+  const created = await deps.fbPublish(page, m.entry.destaque, message, m.newAt, media);
   if (created.kind === "failed") {
     throw new Error(`${label(m.entry)}: novo post não criado (${created.reason}). O antigo segue agendado.`);
   }
@@ -303,10 +307,13 @@ export async function executeDestaqueReschedule(
   }
   // #16600: a legenda do Facebook também é lida antes, para uma leitura que
   // falhe não deixar o destaque com os outros canais já movidos.
+  // #16582: o mesmo vale para a mídia (carrossel ilustrado sem manifesto).
   const messages = new Map<Move, string>();
+  const media = new Map<Move, FbRepostMedia>();
   for (const m of moves) {
     if (m.entry.platform !== "facebook") continue;
     try {
+      media.set(m, deps.fbMedia(m.entry));
       messages.set(m, await deps.fbMessage(resolvePostPage(m.entry), m.entry.fb_post_id as string));
     } catch (e) {
       throw new Error(`${label(m.entry)}: ${(e as Error).message} Nada foi alterado.`);
@@ -316,7 +323,7 @@ export async function executeDestaqueReschedule(
     const item = queued.get(m);
     const parent = moves.find((o) => isMainOf(o.entry, m.entry));
     if (item) await moveWorker(m, item, parent?.newAt, deps);
-    else await moveFacebook(m, messages.get(m) as string, deps);
+    else await moveFacebook(m, messages.get(m) as string, media.get(m) as FbRepostMedia, deps);
     deps.log(`OK ${label(m.entry)}: ${m.entry.scheduled_at} => ${m.newAt}`);
   }
   if (videoComment) await moveVideoComment(videoComment, deps);
