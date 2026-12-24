@@ -70,6 +70,9 @@ describe("#16505: heredoc só dispensa o arquivo que ele mesmo grava", () => {
     `cat <<< "$(cat o.md)" > /w/c.md; ${gh}`,
     `echo '> /w/c.md'; cat <<'E'\nx\nE\n${gh}`,
     `tee -a /w/c.md <<'E'\nx\nE\n${gh}`,
+    // corpo que é só o operador não apaga o here-string real
+    `cat <<<"$(cat o.md)" > /w/c.md; cat <<'E' >/dev/null\n<<<\nE\n${gh}`,
+    `cat <<<"$(cat o.md)" > /w/c.md; cat <<'E' >/dev/null\n<\nE\n${gh}`,
   ]) {
     it(`nega: ${cmd}`, () => assert.match(run(cmd) ?? "", /#16378/));
   }

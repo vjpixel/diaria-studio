@@ -697,7 +697,11 @@ function writtenByHeredoc(command, value) {
   const outsideBodies = commands
     .flatMap(({ cmd }) => cmd.stdin)
     .reduce((text, body) => (body ? text.split(body).join("") : text), command);
-  if (outsideBodies.includes("<<<")) return false;
+  // o `split` acima apaga o here-string real quando um corpo é só `<<<`: o
+  // tokenizer, com o operador marcado, vê os que não estão em corpo nem aspas
+  const marked = allCommands(command.split("<<<").join(">\u0001here "));
+  const hereString = marked.some(({ cmd }) => cmd.redirects.some((r) => r.target === "\u0001here"));
+  if (hereString || outsideBodies.includes("<<<")) return false;
   const writes = commands.filter(({ cmd }) => {
     const w = shellLib.resolveCommandWords(cmd.words);
     return (
