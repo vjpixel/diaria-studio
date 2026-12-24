@@ -922,6 +922,32 @@ describe("runMergeTrain — máquina de estados de ponta a ponta", () => {
     assert.ok(!runner.calls.some(c => c.cmd === "gh" && c.args[1] === "merge"));
   });
 
+  it("#16778: branch apagada de uma PR — só ela falha, sem repetir; as outras seguem em lote", async () => {
+    const runner = fullRunner();
+    runner.on("git", (a, cwd) => a[0] === "fetch" && a[2] === "develop/fix-101" && cwd !== MAIN_CWD,
+      () => fail("fatal: couldn't find remote ref develop/fix-101"));
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/x/y/pull/999"));
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => ok());
+    const outcomes = await runMergeTrain(runner, { prs: [100, 101, 102] }, prInfos3, { sessionId: "s", kind: "develop", mainCwd: MAIN_CWD });
+    assert.deepEqual(outcomes.map((o) => [o.status, o.batch.prs]), [["solo-failed", [101]], ["merged", [100, 102]]]);
+    assert.equal(runner.calls.filter((c) => c.cmd === "git" && c.args[0] === "fetch" && c.args[2] === "develop/fix-101").length, 1);
+    assert.equal(trainHasRealFailure(outcomes), true);
+  });
+
+  it("#16778: outro erro persistente de uma PR — 3 tentativas e o lote é dividido, as outras seguem", async () => {
+    const runner = fullRunner();
+    runner.on("git", (a, cwd) => a[0] === "fetch" && a[2] === "develop/fix-101" && cwd !== MAIN_CWD,
+      () => fail("fatal: unable to access: HTTP 500"));
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/x/y/pull/999"));
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => ok());
+    const outcomes = await runMergeTrain(runner, { prs: [100, 101, 102] }, prInfos3, { sessionId: "s", kind: "develop", mainCwd: MAIN_CWD });
+    assert.deepEqual(outcomes.map((o) => [o.status, o.batch.prs]), [
+      ["abandoned", [100, 101, 102]],
+      ["merged", [100, 102]],
+      ["solo-merged", [101]], // o merge solo não depende do fetch local
+    ]);
+  });
+
   it("caminho feliz: lote de 3, CI verde de primeira, 1 único merge, worktree limpo no checkout principal", async () => {
     const runner = fullRunner();
     runner.on("gh", (a) => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/x/y/pull/9001\n")).on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => ok());

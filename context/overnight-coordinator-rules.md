@@ -111,6 +111,8 @@ excludentes):
 
 **Critérios comuns a (a) e (b):** o lote inteiro cabe numa revisão de diff
 única; nenhuma issue do lote conflita com outra (arquivos disjuntos).
+Entre unidades, duas que mexem no mesmo playbook do orchestrator colidem
+(snapshot, #16792): juntar numa unidade ou pôr em ondas diferentes.
 **Teto = cabe sem forçar compaction de contexto do subagente implementador,
 não um número fixo de issues** (#2754 — o objetivo é otimizar tokens, não
 tempo; um subagente maior amortiza custo fixo de bootstrap sobre mais

@@ -21,9 +21,17 @@
  * tempo global mudaria em toda regeneração e devolveria o conflito.
  *
  * Puro (sem I/O): o teste lê os arquivos e grava o snapshot.
+ *
+ * Duas PRs no MESMO playbook ainda conflitam (mesma linha do hash), e o
+ * conflito não tem escolha a fazer: o trem de merge regenera
+ * (`regenerateSnapshot`, #16792).
  */
 
 import { createHash } from "node:crypto";
+import { ORCHESTRATOR_FILES, orchestratorFileRepoPath } from "./orchestrator-files.ts";
+
+/** Caminho (relativo à raiz do repo, com `/`) do snapshot versionado. */
+export const SNAPSHOT_REPO_PATH = "test/__snapshots__/orchestrator-prompt.snap.json";
 
 /** Comando único de regeneração, citado na mensagem de erro e no rodapé do arquivo. */
 export const SNAPSHOT_UPDATE_COMMAND =
@@ -146,4 +154,41 @@ export function formatSnapshotFailure(diff: SnapshotDiff): string {
   out.push(`  ${SNAPSHOT_UPDATE_COMMAND}`);
   out.push("(Conflito de merge no .snap.json: aceite qualquer lado e rode o mesmo comando.)");
   return out.join("\n");
+}
+
+/**
+ * Playbooks do orchestrator entre os arquivos de uma PR (basenames, #16792).
+ * Duas PRs com um playbook em comum colidem: nunca no mesmo lote do trem.
+ */
+export function playbooksTouched(paths: readonly string[]): string[] {
+  const touched = new Set(paths);
+  return ORCHESTRATOR_FILES.filter((f) => touched.has(orchestratorFileRepoPath(f)));
+}
+
+/**
+ * Snapshot regenerado para resolver um conflito de merge no `.snap.json`
+ * (#16792). `ours`/`theirs` são os dois lados do conflito; `readPlaybook` lê o
+ * playbook JÁ MERGEADO pelo caminho no repo (`null` = não existe mais). As
+ * chaves são a união dos dois lados, então playbook novo numa das PRs entra
+ * mesmo sem estar no `ORCHESTRATOR_FILES` de quem roda o trem. `null` = um dos
+ * lados não é um snapshot v2 legível, não regenerar.
+ */
+export function regenerateSnapshot(
+  ours: string,
+  theirs: string,
+  readPlaybook: (repoPath: string) => string | null,
+): string | null {
+  const sides = [parseSnapshot(ours), parseSnapshot(theirs)];
+  if (sides.some((s) => Object.keys(s).length === 0)) return null;
+  const known: readonly string[] = ORCHESTRATOR_FILES;
+  const keys = new Set(sides.flatMap((s) => Object.keys(s)));
+  const ordered = [...known.filter((f) => keys.has(f)), ...[...keys].filter((f) => !known.includes(f))];
+  const contents: Record<string, string> = {};
+  for (const file of ordered) {
+    const content = readPlaybook(orchestratorFileRepoPath(file));
+    if (content !== null) contents[file] = content;
+  }
+  const files = ordered.filter((f) => f in contents);
+  if (files.length === 0) return null;
+  return serializeSnapshot(files, buildSnapshot(files, contents));
 }

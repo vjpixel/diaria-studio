@@ -56,7 +56,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitEnv } from "./git-env.ts";
@@ -78,6 +78,7 @@ import {
   type TrainBatch,
   type TrainPrInfo,
 } from "./merge-train.ts";
+import { regenerateSnapshot, SNAPSHOT_REPO_PATH } from "./orchestrator-snapshot.ts"; // #16792
 import { evaluatePrChecksGate, keepLatestPerName, type PrCheckNode } from "./pr-checks-gate.ts";
 import { classifyFfRefusal, discardCollisionsIdenticalToUpstream } from "./git-sync.ts"; // #12223
 import type { GitSpawnFn } from "./spawn-types.ts";
@@ -464,11 +465,59 @@ export interface IntegrationBranchResult {
   conflictOnPr?: number;
   /** Falha operacional, sem evidência de incompatibilidade entre PRs (#16486). */
   infrastructureFailure?: boolean;
+  /** #16778: PR em cujo fetch/merge a falha aconteceu. Ausente = falha que não
+   * aponta PR nenhuma (fetch da base, worktree add, push da integração). */
+  failedPr?: number;
+  /** #16778: a branch da PR não existe mais no remoto. Falha da PR, não de
+   * infraestrutura: repetir não resolve. */
+  missingRefPr?: number;
   error?: string;
   /** #15729: SHA (`FETCH_HEAD`) que a integração levou de cada PR do lote. É a
    * única prova de qual commit entrou no PR-trem: a limpeza da branch da
    * unidade só vale se o head dela, relido no fechamento, for igual a este. */
   integratedShas?: Record<number, string>;
+}
+
+/** `git fetch` de branch que não existe no remoto (git em inglês ou pt-BR). */
+const MISSING_REMOTE_REF_RE = /couldn't find remote ref|não foi possível encontrar (a )?referência remota/i;
+
+/**
+ * Merge parado SÓ no snapshot do orchestrator (#16792): regenera o arquivo a
+ * partir dos playbooks já mergeados e conclui o commit de merge. Qualquer
+ * outro arquivo em conflito, ou qualquer passo que falhe, devolve `false` e o
+ * chamador segue o caminho de conflito de sempre.
+ */
+function resolveSnapshotOnlyConflict(runner: TrainRunner, worktreePath: string, pr: number): boolean {
+  const git = (...args: string[]): ExecResult => runner.exec("git", args, worktreePath);
+  const unmerged = git("diff", "--name-only", "--diff-filter=U");
+  if (!unmerged.ok || unmerged.stdout.trim() !== SNAPSHOT_REPO_PATH) return false;
+  const giveUp = (why: string): false => {
+    runner.warn(`PR #${pr}: conflito só em ${SNAPSHOT_REPO_PATH}, mas a regeneração falhou (#16792): ${why}`);
+    return false;
+  };
+  const ours = git("show", `:2:${SNAPSHOT_REPO_PATH}`);
+  const theirs = git("show", `:3:${SNAPSHOT_REPO_PATH}`);
+  if (!ours.ok || !theirs.ok) return giveUp(`não li os dois lados do conflito: ${ours.stderr || theirs.stderr}`);
+  try {
+    const content = regenerateSnapshot(ours.stdout, theirs.stdout, (path) => {
+      const listed = git("ls-files", "--", path);
+      if (!listed.ok) throw new Error(`git ls-files ${path}: ${listed.stderr}`);
+      if (!listed.stdout.trim()) return null;
+      const shown = git("show", `:${path}`);
+      if (!shown.ok) throw new Error(`git show :${path}: ${shown.stderr}`);
+      return shown.stdout;
+    });
+    if (content === null) return giveUp("um dos lados não é um snapshot v2 legível");
+    writeFileSync(join(worktreePath, SNAPSHOT_REPO_PATH), content, "utf8");
+  } catch (err) {
+    return giveUp(err instanceof Error ? err.message : String(err));
+  }
+  const add = git("add", "--", SNAPSHOT_REPO_PATH);
+  if (!add.ok) return giveUp(`git add: ${add.stderr}`);
+  const commit = git("commit", "--no-edit");
+  if (!commit.ok) return giveUp(`git commit: ${commit.stderr || commit.stdout}`);
+  runner.warn(`PR #${pr}: conflito só em ${SNAPSHOT_REPO_PATH}, snapshot regenerado (#16792)`);
+  return true;
 }
 
 /**
@@ -513,7 +562,11 @@ export function buildIntegrationBranch(
     }
     const fetchPr = runner.exec("git", ["fetch", "origin", info.headRefName], worktreePath);
     if (!fetchPr.ok) {
-      return { ok: false, branchName: opts.branchName, worktreePath, infrastructureFailure: true, error: `git fetch da branch do PR #${pr} falhou: ${fetchPr.stderr}` };
+      const error = `git fetch da branch do PR #${pr} falhou: ${fetchPr.stderr}`;
+      if (MISSING_REMOTE_REF_RE.test(fetchPr.stderr)) {
+        return { ok: false, branchName: opts.branchName, worktreePath, failedPr: pr, missingRefPr: pr, error };
+      }
+      return { ok: false, branchName: opts.branchName, worktreePath, failedPr: pr, infrastructureFailure: true, error };
     }
     // #15729: o SHA exato que este merge vai integrar. Ilegível = sem registro,
     // e sem registro a branch da unidade nunca é apagada.
@@ -521,7 +574,9 @@ export function buildIntegrationBranch(
     const fetchedSha = fetched.ok ? fetched.stdout.trim() : "";
     if (/^[0-9a-f]{40}$/.test(fetchedSha)) integratedShas[pr] = fetchedSha;
     const merge = runner.exec("git", ["merge", "--no-edit", "--no-ff", "FETCH_HEAD"], worktreePath);
-    if (!merge.ok) {
+    // Só tenta regenerar quando a saída do merge cita o snapshot.
+    const resolved = !merge.ok && `${merge.stdout}${merge.stderr}`.includes(SNAPSHOT_REPO_PATH) && resolveSnapshotOnlyConflict(runner, worktreePath, pr);
+    if (!merge.ok && !resolved) {
       // Aborta o merge conflituoso — o worktree é DESCARTÁVEL (removido em
       // `cleanupIntegrationBranch` de qualquer jeito), então mesmo que o
       // --abort falhe, o pior caso é um diretório temp órfão — nunca um
@@ -537,6 +592,7 @@ export function buildIntegrationBranch(
         branchName: opts.branchName,
         worktreePath,
         conflictOnPr: pr,
+        failedPr: pr,
         infrastructureFailure: !/CONFLICT|conflito/i.test(merge.stdout + merge.stderr),
         error: `merge do PR #${pr} falhou: ${merge.stderr || merge.stdout}`,
       };
@@ -1365,8 +1421,11 @@ const MAX_BASE_MOVED_RETRIES = 2;
  * colisão de arquivo, que `composeTrainBatches` já garante que nunca
  * acontece dentro de um lote; isto é conteúdo semanticamente incompatível) também bissecta em vez de abortar o
  * lote inteiro — o sub-lote menor pode não ter o mesmo problema.
- * Infraestrutura repete o mesmo lote até 2 vezes; persistindo, termina
- * indeterminate sem atribuir a falha aos PRs (#16486).
+ * Infraestrutura repete o mesmo lote até 2 vezes; persistindo, a PR que o
+ * erro aponta sai do lote e as demais seguem (#16778); sem PR apontada, ou em
+ * lote de 1, termina indeterminate (#16486). Branch apagada no remoto
+ * (`couldn't find remote ref`) é falha da própria PR, sem repetição. Conflito
+ * só no snapshot do orchestrator é regenerado e não falha (#16792).
  */
 export async function runMergeTrain(
   runner: TrainRunner,
@@ -1476,6 +1535,21 @@ export async function runMergeTrain(
       // mas ainda assim é um diretório temp e uma branch local que não
       // devem sobreviver além deste lote.
       cleanupIntegrationBranch(runner, integ.branchName, integ.worktreePath, mainCwd);
+      if (integ.missingRefPr !== undefined) {
+        // #16778: branch apagada é problema só desta PR. Mergeada fora do trem
+        // neste meio tempo = terminal ok; senão `solo-failed`, sem repetir.
+        const gone = integ.missingRefPr;
+        const merged = confirmMerged(runner, gone);
+        outcomes.push({
+          batch: { prs: [gone] },
+          status: merged ? "solo-merged" : "solo-failed",
+          detail: merged ? alreadyMergedDetail(gone) : `branch da PR #${gone} não existe mais no remoto (${integ.error}) — sem merge (#16778)`,
+          ciRuns: 0,
+        });
+        const rest = batch.prs.filter((pr) => pr !== gone);
+        if (rest.length > 0) queue.unshift({ prs: rest });
+        continue;
+      }
       if (integ.infrastructureFailure) {
         const key = batch.prs.join(",");
         const attempts = infrastructureRetries.get(key) ?? 0;
@@ -1484,6 +1558,12 @@ export async function runMergeTrain(
           runner.warn(`infraestrutura falhou (${integ.error}) — repetindo o mesmo lote (${attempts + 1}/2)`);
           await runner.sleep(5_000);
           queue.unshift(batch);
+        } else if (integ.failedPr !== undefined && batch.prs.length > 1) {
+          // #16778: o erro aponta uma PR — ela sai do lote e as outras seguem,
+          // em vez de o lote inteiro terminar sem merge.
+          const failed = integ.failedPr;
+          queue.unshift({ prs: batch.prs.filter((pr) => pr !== failed) }, { prs: [failed] });
+          outcomes.push({ batch, status: "abandoned", detail: `PR #${failed} falhou 3 vezes (${integ.error}), dividindo o lote`, ciRuns: 0 });
         } else {
           outcomes.push({ batch, status: "indeterminate", detail: `infraestrutura falhou após 3 tentativas (${integ.error}); sem bissecção`, ciRuns: 0 });
         }
