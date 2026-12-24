@@ -398,7 +398,7 @@ documentado e testado em `.claude/skills/diaria-overnight/SKILL.md` e em
   `dev-implementador` (agent dedicado, `claude-sonnet-5-6`/`medium` no
   frontmatter adotado em 22/12/2026 depois de 1 semana de teste, #15242/#15663, antes `claude-opus-5-5`; #9081 — o Agent tool não aceita `effort`), `isolation: "worktree"` → `npm ci` → `npx tsc --noEmit` + testes afetados (nunca a suíte
   completa local, #2959) → branch → claim do worktree por
-  `session-registry.ts claim-worktree`, standalone (item 3 de
+  `session-registry.ts claim-worktree --path <worktree>`, standalone (item 3 de
   `context/overnight-dispatch-rules.md`, #14214) → PR com `Closes #NNNN` (ou
   `REFS #NNNN, NÃO CLOSES`, #5010) → self-review (#2038) → agente fixer se
   houver findings acionáveis (`dev-fixer`, #9081) → review leve do coordenador → `gh pr checks

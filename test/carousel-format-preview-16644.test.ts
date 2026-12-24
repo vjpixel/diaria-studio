@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { editionRotationPlan, previewInstagramFormats, rotationGateLine } from "../scripts/lib/carousel-rotation-edition.ts";
 import { buildSocialHtml, parsePlatforms } from "../scripts/render-social-html.ts";
@@ -77,6 +77,24 @@ describe("teste de formatos do Instagram na prévia e no gate (#16644)", () => {
         assert.doesNotMatch(d1, /Será produzido/);
         assert.match(d2, /Será produzido/);
       }
+    });
+  });
+
+  it("#16704: 'produzindo' antigo ou de processo morto sai como falha; o de outra máquina, recente, não", () => {
+    withEdition("261224", (dir) => {
+      const item = join(dir, "_internal/carrossel", editionRotationPlan(dir, ON)!.itens[0].id);
+      mkdirSync(item, { recursive: true });
+      const dead = spawnSync(process.execPath, ["-e", ""], { windowsHide: true }).pid!;
+      const note = (host: string, pid: number, ageMs: number) => {
+        const atualizado = new Date(Date.now() - ageMs).toISOString();
+        writeFileSync(join(item, "estado.json"), JSON.stringify({ etapa: "produzindo", detalhe: "x", avisos: [], pid, host, atualizado }));
+        return preview(dir)[0];
+      };
+      assert.match(note(hostname(), process.pid, 0), /Em produção/);
+      assert.match(note(hostname(), process.pid, 3 * 3600_000), /A produção falhou/);
+      assert.match(note(hostname(), dead, 0), /A produção falhou/);
+      assert.match(note(`${hostname()}-outra`, dead, 0), /Em produção/);
+      assert.match(note(`${hostname()}-outra`, dead, 3 * 3600_000), /A produção falhou/);
     });
   });
 
