@@ -133,6 +133,7 @@ import {
   resolveMergeTargets,
 } from "./lib/gh-target-repo.mjs";
 import { appendHookRunLog } from "./lib/hook-run-log.mjs";
+import { isEndedSessionRecord } from "./lib/session-ended.mjs";
 import {
   combineWithD1LockHolders,
   d1HookFailureNotice,
@@ -389,6 +390,8 @@ export function readLiveMergeGrantFor(repoRoot, sessionId, now = Date.now(), rep
     try {
       const record = JSON.parse(readFileSync(join(dir, name), "utf8"));
       if (!record || !COORDINATOR_KINDS.has(record.kind)) continue;
+      // #16786: concessão de coordenadora encerrada devolvida pelo sync não vale.
+      if (isEndedSessionRecord(dir, record, entries)) continue;
       const grantorHeartbeatMs = Date.parse(record.lastHeartbeat ?? record.startedAt ?? "");
       if (Number.isFinite(grantorHeartbeatMs) && now - grantorHeartbeatMs > SOFT_STALE_MS) continue;
       const grant = record.merge_grant;
@@ -838,10 +841,10 @@ function readOrphanConflictCopyGroups(dir, entries, acceptOriginal) {
  *     (`{kind}-{machineTag}-{sessionId}.json`, o nome que `sessionFilePath`
  *     grava). Uma cópia não introduz sessão, kind nem máquina que o próprio
  *     arquivo não nomeie; cópia que não bate é descartada;
- *   - `endedAt` em qualquer cópia do grupo encerra a sessão, salvo cópia sem
- *     `endedAt` com heartbeat POSTERIOR a ele (mesma regra de
- *     `endedAfterLastHeartbeat`, #13114: `endSession` carimba as cópias antes
- *     de apagar o real, então o encerramento limpo fica visível aqui);
+ *   - aqui é só o pré-filtro: `endedAt` em qualquer cópia do grupo descarta as
+ *     que não têm heartbeat posterior a ele. Heartbeat posterior NÃO prova
+ *     sessão viva (#16786): o veredito é de `isEndedSessionRecord`, que quem
+ *     chama aplica e que só aceita `startedAt` posterior ao fim;
  *   - entre as cópias vivas, vale o heartbeat mais recente.
  * Os filtros de kind, máquina e janela de heartbeat continuam com quem chama,
  * os mesmos do arquivo real.
@@ -1000,13 +1003,16 @@ export function readActiveCoordinatorScan(repoRoot, now = Date.now(), opts = {})
     // GLOBAL (leniência de merge) passa `crossMachine: true` e este filtro
     // não se aplica.
     if (!crossMachine && (typeof record.machineTag !== "string" || record.machineTag !== myTag)) return false;
+    // #16786: sessão que já chamou `end` não é coordenadora, mesmo que o sync
+    // tenha devolvido o arquivo.
+    if (isEndedSessionRecord(dir, record, entries)) return false;
     const heartbeatIso = record.lastHeartbeat ?? record.startedAt;
     const heartbeatMs = Date.parse(heartbeatIso ?? "");
     if (!Number.isFinite(heartbeatMs)) return false;
     const ageMs = now - heartbeatMs;
     // #13596: mesma janela de `listActiveSessions` (24h, skew tolerado),
     // antes do corte de liveness — o registro parado também conta aqui.
-    if (ageMs >= -CLOCK_SKEW_TOLERANCE_MS && ageMs <= MAX_SESSION_AGE_MS && !recordIsEnded(record)) {
+    if (ageMs >= -CLOCK_SKEW_TOLERANCE_MS && ageMs <= MAX_SESSION_AGE_MS) {
       knownIds.add(record.sessionId);
       if (!MERGE_AUTHORITY_KINDS.has(record.kind)) nonAuthorityIds.add(record.sessionId);
     }
@@ -1056,19 +1062,6 @@ export function readActiveCoordinatorScan(repoRoot, now = Date.now(), opts = {})
     if (admit(record)) viaConflictCopy.add(record.sessionId);
   }
   return { ids, kinds, attended, degraded, viaConflictCopy, knownIds, nonAuthorityIds };
-}
-
-/**
- * #13596: registro encerrado pelo próprio conteúdo — `endedAt` legível, a
- * mesma regra de `endedAfterLastHeartbeat` do TS aplicada a um registro só
- * (ali o carimbo só perde para um heartbeat de OUTRO registro do grupo, sem
- * `endedAt`). É o carimbo que a promoção de kind grava no registro antigo
- * (#7028): um continuo promovido a overnight não pode seguir contando como
- * continuo. Puro.
- */
-export function recordIsEnded(record) {
-  if (!record?.endedAt) return false;
-  return Number.isFinite(Date.parse(record.endedAt));
 }
 
 /**
@@ -1217,6 +1210,7 @@ export function readLiveInteractiveRegistrationFor(repoRoot, sessionId, now = Da
       if (!record || typeof record !== "object") continue;
       if (record.kind !== "interactive") continue;
       if (record.sessionId !== sessionId) continue;
+      if (isEndedSessionRecord(dir, record, entries)) continue; // #16786
       const heartbeatMs = Date.parse(record.lastHeartbeat ?? record.startedAt ?? "");
       if (!Number.isFinite(heartbeatMs)) continue;
       const ageMs = now - heartbeatMs;
@@ -1233,6 +1227,7 @@ export function readLiveInteractiveRegistrationFor(repoRoot, sessionId, now = Da
   for (const [original, records] of copies.groups) {
     const record = liveRecordFromConflictCopies(original, records);
     if (record === null || record.kind !== "interactive" || record.sessionId !== sessionId) continue;
+    if (isEndedSessionRecord(dir, record, entries)) continue; // #16786
     const heartbeatMs = Date.parse(record.lastHeartbeat ?? record.startedAt ?? "");
     if (!Number.isFinite(heartbeatMs)) continue;
     const ageMs = now - heartbeatMs;

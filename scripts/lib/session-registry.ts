@@ -355,7 +355,7 @@ export {
   breakStaleLock,
   parseSessionFileName,
   readEffectiveSessionRecord,
-  endedAfterLastHeartbeat,
+  endedSessionGroupAt,
   mergeSessionRecords,
 } from "./sessions/store.ts";
 export {

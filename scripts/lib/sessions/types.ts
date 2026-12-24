@@ -341,7 +341,7 @@ export interface SessionRecord {
    * (#7002), que APAGA o arquivo real e carimba este campo nas cópias de
    * conflito do grupo. Se o sync depois ressuscitar o real com um heartbeat
    * ANTERIOR ao carimbo, o carimbo da cópia vence (#13114, ver
-   * `endedAfterLastHeartbeat`).
+   * `endedSessionGroupAt`).
    */
   endedAt?: string;
   [key: string]: unknown;
