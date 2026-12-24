@@ -47,6 +47,8 @@ export interface KnipSemTestes {
 export interface DeadCodeData {
   totalScripts: number;
   semChamador: string[];
+  /** Único chamador é um documento em `docs/`: conferir, não é morto. */
+  soDocs: string[];
   /** Nome casa com molde montado em runtime: não é contado como morto. */
   dinamicos: string[];
   usoManual: number;
@@ -64,9 +66,16 @@ interface KnipIssue {
   types?: { name: string }[];
 }
 
-export function parseKnipJson(stdout: string): KnipSemTestes {
-  const parsed = JSON.parse(stdout) as { issues?: KnipIssue[] };
-  if (!Array.isArray(parsed.issues)) throw new Error("JSON do knip sem `issues`");
+export function parseKnipJson(stdout: string, stderr = ""): KnipSemTestes {
+  // O knip sai 1 também por erro de config: o motivo só está no stderr.
+  const fail = (what: string): Error => new Error(`${what}; stderr: ${stderr.trim().slice(0, 500) || "(vazio)"}`);
+  let parsed: { issues?: KnipIssue[] };
+  try {
+    parsed = JSON.parse(stdout);
+  } catch (e) {
+    throw fail(stdout.trim() ? `JSON do knip inválido (${(e as Error).message})` : "knip sem saída no stdout");
+  }
+  if (!Array.isArray(parsed?.issues)) throw fail("JSON do knip sem `issues`");
   const out: KnipSemTestes = { files: [], exports: [] };
   for (const issue of parsed.issues) {
     if (issue.files?.length) out.files.push(issue.file);
@@ -87,7 +96,7 @@ export function runKnipSemTestes(root: string, knipBin = join(ROOT, "node_module
   if (r.status !== 0 && r.status !== 1) {
     throw new Error(`knip saiu ${r.status ?? r.signal}: ${(r.stderr || r.error?.message || "").slice(0, 500)}`);
   }
-  return parseKnipJson(r.stdout);
+  return parseKnipJson(r.stdout, r.stderr);
 }
 
 export function collect(root: string = ROOT, now: Date = new Date()): DeadCodeData {
@@ -111,6 +120,7 @@ export function collect(root: string = ROOT, now: Date = new Date()): DeadCodeDa
   return {
     totalScripts: scan.total,
     semChamador: scan.semChamador,
+    soDocs: scan.soDocs,
     dinamicos: scan.dinamicos,
     usoManual: scan.usoManual.length,
     knip,
@@ -139,8 +149,10 @@ function section(title: string, items: string[], budget: number): string {
 
 export function renderBody(data: DeadCodeData, date: string): string {
   const intro =
-    `Varredura mensal de código morto (${date}). Nada aqui bloqueia PR nem é apagado sozinho.\n\n` +
-    `Caso a caso: apagar, ligar num chamador, ou declarar \`@uso-manual: motivo\` no cabeçalho do script. ` +
+    `**São CANDIDATOS, não veredito.** Varredura mensal de código morto (${date}); nada aqui bloqueia PR nem é apagado sozinho.\n\n` +
+    `A varredura não vê: nome montado por concatenação, timer instalado só numa máquina (fora do repo) e uso manual pelo editor. ` +
+    `Antes de remover qualquer item, conferir os timers do \`300\` (\`systemctl --user list-timers\`) e o relatório de uso de scripts (#16535).\n\n` +
+    `Caso a caso: ligar num chamador, declarar \`@uso-manual: motivo\` no cabeçalho do script ou, por último, apagar. ` +
     `${data.totalScripts} scripts varridos, ${data.usoManual} com \`@uso-manual\`. ` +
     `Lista completa: \`npx tsx scripts/dead-code-report.ts\`.\n`;
   const knipSections = data.knip
@@ -152,6 +164,7 @@ export function renderBody(data: DeadCodeData, date: string): string {
   return [
     intro,
     section("Scripts sem chamador", data.semChamador, 18_000),
+    section("Citado só em docs (não contado como morto)", data.soDocs, 4_000),
     section("Chamador dinâmico possível (nome montado em runtime, conferir antes)", data.dinamicos, 3_000),
     ...knipSections,
     section(

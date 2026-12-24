@@ -33,8 +33,9 @@ jobs:
         id: knip
         run: |
           npx knip --reporter compact > knip-output.txt 2>&1 || true
-          findings_count=$(grep -cE "^(Unused|Duplicate)" knip-output.txt || echo 0)
-          echo "findings=$findings_count" >> $GITHUB_OUTPUT
+          # `grep -c` já imprime 0 e sai 1: `|| echo 0` gravava "0\n0" (#16522).
+          findings_count=$(grep -cE "^(Unused|Duplicate)" knip-output.txt || true)
+          echo "findings=${findings_count:-0}" >> $GITHUB_OUTPUT
           cat knip-output.txt
 
       - name: Auto-issue se findings novos

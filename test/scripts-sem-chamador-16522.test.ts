@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import {
   isClean,
   KNIP_CONFIG,
+  parseKnipJson,
   publish,
   renderBody,
   runKnipSemTestes,
@@ -88,6 +89,28 @@ describe("findScriptsSemChamador", () => {
     assert.deepEqual(findScriptsSemChamador(root).semChamador, ["scripts/morto1.ts", "scripts/morto2.ts"]);
   });
 
+  it("*.test.* em scripts/ não é candidato nem chamador", () => {
+    const root = fixture({
+      "scripts/lib/esperar.test.sh": "bash scripts/lib/esperar.sh\n",
+      "scripts/lib/esperar.sh": "echo ok\n",
+    });
+    const r = findScriptsSemChamador(root);
+    assert.equal(r.total, 1);
+    assert.deepEqual(r.semChamador, ["scripts/lib/esperar.sh"]);
+  });
+
+  it("citado só em docs sai à parte, nem morto nem coberto em silêncio", () => {
+    const root = fixture({
+      "package.json": '{"scripts":{"p":"tsx scripts/vivo.ts"}}\n',
+      "docs/nota.md": "scripts/so-doc.ts e scripts/vivo.ts\n",
+      "scripts/vivo.ts": "export {};\n",
+      "scripts/so-doc.ts": "export {};\n",
+    });
+    const r = findScriptsSemChamador(root);
+    assert.deepEqual(r.soDocs, ["scripts/so-doc.ts"]);
+    assert.deepEqual(r.semChamador, []);
+  });
+
   it("nome montado em runtime é chamador dinâmico possível, não morto", () => {
     const root = fixture({
       "package.json": '{"scripts":{"p":"tsx scripts/vivo.ts"}}\n',
@@ -151,6 +174,7 @@ describe("padrão de nome ampliado (só aviso)", () => {
 const data = (over: Partial<DeadCodeData> = {}): DeadCodeData => ({
   totalScripts: 1,
   semChamador: ["scripts/solto.ts"],
+  soDocs: [],
   dinamicos: [],
   usoManual: 0,
   knip: { files: [], exports: [] },
@@ -195,6 +219,25 @@ describe("issue mensal", () => {
     assert.ok(body.length < 65_536);
     assert.match(body, /\d+ ficaram de fora/);
     assert.match(body, /backfill\/migrate\/fix\/repair/);
+  });
+
+  it("corpo abre como candidatos e manda conferir antes de remover", () => {
+    const body = renderBody(data(), "2027-01-01");
+    assert.match(body, /^\*\*São CANDIDATOS, não veredito/);
+    assert.match(body, /concatenação[\s\S]*uma máquina[\s\S]*editor/);
+    assert.match(body, /300[\s\S]*#16535/);
+    assert.match(body, /por último, apagar/);
+  });
+
+  it("knip sem JSON no stdout dá erro com o stderr", () => {
+    assert.throws(() => parseKnipJson("", "Invalid config"), /sem saída[\s\S]*Invalid config/);
+    assert.throws(() => parseKnipJson("{oops", "boom"), /inválido[\s\S]*boom/);
+  });
+
+  it("contagem do passe antigo no workflow é um número só", () => {
+    const yml = readFileSync(join(ROOT, ".github", "workflows", "monthly-unused-sweep.yml"), "utf8");
+    const line = yml.split("\n").find((l) => l.includes("findings_count=$(grep -c"));
+    assert.match(line ?? "", /\|\| true\)/);
   });
 
   it("knip que falhou sai como não medido, nunca zero", () => {

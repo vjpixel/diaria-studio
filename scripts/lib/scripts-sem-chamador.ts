@@ -10,7 +10,9 @@
  * pareceriam vivos). É um grafo de alcance: parte das superfícies externas
  * (skill, agent, hook, workflow, unit do systemd, `package.json`, doc de
  * operação, `hermes/`, workers, agenda de tasks) e segue as referências de
- * script em script. Teste NÃO é superfície.
+ * script em script. Teste (`*.test.*`, inclusive dentro de `scripts/`) não é
+ * candidato nem superfície. O que só se alcança por um documento de `docs/` sai
+ * à parte, em `soDocs`.
  *
  * Em código TS/JS só LITERAL de string conta (import é um literal), via AST:
  * comentário e docstring não armam ninguém (mesma razão do #7137).
@@ -33,6 +35,7 @@ import { KNOWN_INDIRECT_INVOCATIONS, listPrimaryCorpusFiles } from "./guard-neve
 const SCRIPT_EXT = /\.(ts|mts|mjs|js|cjs|sh|py|ps1)$/;
 const DECLARATION_FILE = /\.d\.[mc]?ts$/;
 const JS_EXT = /\.(ts|mts|mjs|js|cjs)$/;
+const TEST_FILE = /\.test\.\w+$/;
 const SKIP_DIRS = new Set(["node_modules", ".git", "test", "__pycache__", "dist", ".wrangler"]);
 
 /** Superfícies além do corpus do guard: diretórios varridos por inteiro e
@@ -54,7 +57,7 @@ function walk(root: string, rel: string): string[] {
     const child = `${rel}/${e.name}`;
     if (e.isDirectory()) {
       if (!SKIP_DIRS.has(e.name)) out.push(...walk(root, child));
-    } else if (e.isFile()) out.push(child);
+    } else if (e.isFile() && !TEST_FILE.test(e.name)) out.push(child);
   }
   return out;
 }
@@ -122,6 +125,8 @@ export interface ScriptsSemChamadorReport {
   total: number;
   /** Paths relativos à raiz, ordenados. */
   semChamador: string[];
+  /** Alcançados só a partir de um documento de `docs/`. */
+  soDocs: string[];
   /** Sem chamador literal, mas o nome casa com um molde montado em runtime. */
   dinamicos: string[];
   usoManual: string[];
@@ -211,25 +216,36 @@ export function findScriptsSemChamador(root: string): ScriptsSemChamadorReport {
     while (queue.length > 0) scan(queue.pop()!);
   };
 
-  for (const file of surfaces) {
-    if (scriptSet.has(file)) reach(file);
-    else scan(file);
-  }
-  drain();
-
-  // O que casa com molde conta como possivelmente vivo, junto do que ele usa.
   const dinamicos: string[] = [];
-  for (;;) {
-    const hits = scripts.filter((s) => !reached.has(s) && [...templates.values()].some((t) => t.test(s)));
-    if (hits.length === 0) break;
-    dinamicos.push(...hits);
-    hits.forEach(reach);
+  const visitSurfaces = (files: string[]): void => {
+    for (const file of files) {
+      if (scriptSet.has(file)) reach(file);
+      else scan(file);
+    }
     drain();
-  }
+    // O que casa com molde conta como possivelmente vivo, junto do que ele usa.
+    for (;;) {
+      const hits = scripts.filter((s) => !reached.has(s) && [...templates.values()].some((t) => t.test(s)));
+      if (hits.length === 0) break;
+      dinamicos.push(...hits);
+      hits.forEach(reach);
+      drain();
+    }
+  };
+
+  // `docs/` por último: o que só ele alcança não tem chamador de execução.
+  const isDoc = (f: string): boolean => f.startsWith("docs/");
+  const all = [...surfaces].filter((f) => !TEST_FILE.test(f));
+  visitSurfaces(all.filter((f) => !isDoc(f)));
+  const semDocs = new Set(reached);
+  const antesDosDocs = dinamicos.length;
+  visitSurfaces(all.filter(isDoc));
+  const porMolde = new Set(dinamicos.slice(antesDosDocs));
 
   return {
     total: scripts.length,
     semChamador: scripts.filter((s) => !reached.has(s)).sort(),
+    soDocs: scripts.filter((s) => reached.has(s) && !semDocs.has(s) && !porMolde.has(s)).sort(),
     dinamicos: dinamicos.sort(),
     usoManual: usoManual.sort(),
   };
