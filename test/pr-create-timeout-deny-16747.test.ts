@@ -274,3 +274,66 @@ process.stdout.write(out, () => process.exit(0));
     assert.ok(await waitFor(() => !alive(pid), 3_000), `tsc ${pid} seguiu rodando`);
   });
 });
+
+describe("dois guards no estouro e aviso do comprovante (#16784)", () => {
+  // `ms`: prazo que o motivo recebeu; `gasta` consome tudo (git lento).
+  function guardFalso(dir: string, file: string, motivo: string, trava = true): void {
+    writeFileSync(
+      join(dir, file),
+      `import { pathToFileURL } from "node:url";
+export const appliesTo = () => true;
+export const timeoutDenyReason = (p, { deadline, onAllow }) => { const ms = deadline - Date.now(); ${motivo} };
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) ${trava ? "setInterval(() => {}, 1000)" : "process.exit(0)"};
+`,
+    );
+  }
+  const guard = (file: string, timeoutMs = 700) =>
+    ({ file, mode: "spawn-if-applies", timeoutMs, onFilterError: "run", onTimeout: "deny" }) as const;
+  const rodar = async (dir: string, guards = [guard("a.mjs"), guard("b.mjs")]) =>
+    JSON.parse(
+      await dispatch(JSON.stringify({ tool_name: "Bash", cwd: dir, tool_input: { command: "gh pr create" } }), {
+        hooksDir: dir,
+        guards,
+        denyBudgetMs: 2000,
+      }),
+    );
+  const prazo = (out: { hookSpecificOutput: { permissionDecisionReason: string } }) =>
+    Number(out.hookSpecificOutput.permissionDecisionReason);
+
+  it("o primeiro gasta todo o prazo dele e o segundo ainda tem a própria fatia", async () => {
+    const dir = tmp();
+    guardFalso(dir, "a.mjs", `while (Date.now() < deadline) {} return null;`);
+    guardFalso(dir, "b.mjs", `return String(ms);`);
+    const ms = prazo(await rodar(dir));
+    assert.ok(ms > 700 && ms <= 2000, `fatia do segundo: ${ms} ms`);
+  });
+
+  it("guard que já terminou libera a fatia para o outro", async () => {
+    const dir = tmp();
+    guardFalso(dir, "a.mjs", `return null;`, false);
+    guardFalso(dir, "b.mjs", `return String(ms);`);
+    const ms = prazo(await rodar(dir, [guard("a.mjs", 20_000), guard("b.mjs", 3000)]));
+    assert.ok(ms > 1500 && ms <= 2000, `prazo de quem estourou sozinho: ${ms} ms`);
+  });
+
+  it("comprovante aceito no estouro: o aviso chega à saída, sem deny", async () => {
+    const dir = tmp();
+    guardFalso(dir, "a.mjs", `onAllow({ systemMessage: "aviso do comprovante" }); return null;`);
+    guardFalso(dir, "b.mjs", `return null;`, false);
+    const out = await rodar(dir);
+    assert.equal(out.hookSpecificOutput?.permissionDecision, undefined);
+    assert.match(out.systemMessage, /aviso do comprovante/);
+    assert.match(out.systemMessage, /a\.mjs passou de 700 ms; liberado pelo comprovante/);
+  });
+
+  it("preflight real entrega o receipt.warn por onAllow; sem comprovante nega e não chama", () => {
+    const payload = { tool_name: "Bash", cwd: process.cwd(), tool_input: { command: "gh pr create --body corpo" } };
+    const saidas: unknown[] = [];
+    const deps = { env: {}, headOf: () => "abc", onAllow: (o: unknown) => saidas.push(o) };
+    assert.match(preflightDenyReason(payload, { ...deps, readReceiptFn: () => null })!, /--receipt/);
+    assert.equal(saidas.length, 0);
+    assert.equal(preflightDenyReason(payload, { ...deps, readReceiptFn: () => ({ at: 0, warn: ["diff não medido"] }) }), null);
+    assert.equal(saidas.length, 1);
+    assert.match(JSON.stringify(saidas[0]), /systemMessage.*diff não medido/);
+  });
+});
