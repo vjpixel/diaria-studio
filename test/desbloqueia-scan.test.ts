@@ -1254,6 +1254,49 @@ describe("#15009 — develop já revisada e sem mudança sai de precisaPergunta"
   });
 });
 
+describe("#16605 — develop recém-roteada conta como revisada sem segundo comentário", () => {
+  const rota = `${formatRouteIssueMarker("develop")}\n\nRoteado para **develop**.`;
+  const input = (updatedAt: string, body = rota, confiavel = true) =>
+    baseInput({
+      number: 16400,
+      labels: ["develop-track"],
+      updatedAt,
+      comments: confiavel ? [body] : [],
+      ultimoComentario: { body, createdAt: "2026-12-23T17:00:00Z", confiavel },
+    });
+
+  it("route-issue develop por último, sem mudança → revisadasSemMudanca", () => {
+    const report = scanDesbloqueioCandidates([input("2026-12-23T17:00:01Z")]);
+    assert.deepEqual(report.precisaPergunta, []);
+    assert.deepEqual(report.revisadasSemMudanca.map((c) => c.number), [16400]);
+    assert.equal(report.revisadasSemMudanca[0]?.semMudancaDesdeUltimaRevisao, true);
+  });
+
+  it("corpo, label ou comentário depois do roteamento (updatedAt avança) → precisaPergunta", () => {
+    const report = scanDesbloqueioCandidates([input("2026-12-24T09:00:00Z")]);
+    assert.deepEqual(report.precisaPergunta.map((c) => c.number), [16400]);
+  });
+
+  it("route-issue de autor sem vínculo não conta", () => {
+    const report = scanDesbloqueioCandidates([input("2026-12-23T17:00:01Z", rota, false)]);
+    assert.deepEqual(report.precisaPergunta.map((c) => c.number), [16400]);
+  });
+
+  it("route-issue de outro track, ou marcador citado no meio do texto, não conta", () => {
+    for (const body of [`${formatRouteIssueMarker("overnight")}\n\nRoteado.`, `Ver:\n${rota}`]) {
+      const report = scanDesbloqueioCandidates([input("2026-12-23T17:00:01Z", body)]);
+      assert.deepEqual(report.precisaPergunta.map((c) => c.number), [16400], body);
+    }
+  });
+
+  it("escopo bloqueada não muda: route-issue por último não vira revisão", () => {
+    const report = scanDesbloqueioCandidates([
+      { ...input("2026-12-23T17:00:01Z"), labels: ["external-blocker"] },
+    ]);
+    assert.equal(report.precisaPergunta[0]?.semMudancaDesdeUltimaRevisao, false);
+  });
+});
+
 describe("#13689 — ja-destravada já roteada depois da decisão", () => {
   const decisao = formatDecisionMarker({
     decided_at: "2026-11-10T10:00:00Z",

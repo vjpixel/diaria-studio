@@ -33,7 +33,9 @@
  *   - `revisada-sem-mudanca` — SÓ pra candidata `develop` (#15009): seria
  *     `precisa-pergunta`, mas o último comentário é a revisão desta skill e
  *     nada mudou depois (`semMudancaDesdeUltimaRevisao`). Não pergunta nem
- *     comenta; volta a `precisa-pergunta` quando a issue mudar.
+ *     comenta; volta a `precisa-pergunta` quando a issue mudar. O
+ *     `route-issue` para `develop` como último comentário conta como revisão
+ *     (#16605).
  *   - `bloqueio-obsoleto`  — o bloqueio declarava `condicao.tipo:
  *     "depends_on"` e a issue apontada JÁ FECHOU (#7707). A condição foi
  *     satisfeita; o bloqueio não vale mais. O chamador roteia pra fora de
@@ -298,7 +300,8 @@ export interface DesbloqueioCandidate {
   commentsFetchError: string | null;
   /**
    * #12546 — `true` quando o último comentário da issue já é um "Revisado
-   * por /diaria-desbloqueia" de autor confiável e nada mudou na issue
+   * por /diaria-desbloqueia" (ou, no escopo `develop`, o `route-issue` para
+   * `develop`, #16605) de autor confiável e nada mudou na issue
    * depois dele (ver `semMudancaDesdeUltimaRevisao`). O playbook então NÃO
    * posta um novo comentário de revisão; a issue segue contada como
    * revisada no relatório.
@@ -359,16 +362,22 @@ export const REVISAO_UPDATED_AT_TOLERANCE_MS = 120_000;
  * coberta pelo status (`bloqueio-obsoleto`). Mudança de toggle em `data/`
  * também não; quem a pega é `check-decision-state-drift.ts`, que o
  * playbook continua rodando antes de pular o comentário.
+ *
+ * #16605 — com `rotaComoRevisao`, um `route-issue` desse track (marcador no
+ * início, autor confiável) como último comentário vale como a revisão: a
+ * própria skill roteia para `develop` e não posta um segundo comentário.
  */
 export function semMudancaDesdeUltimaRevisao(
   input: Pick<DesbloqueioIssueInput, "updatedAt" | "ultimoComentario" | "dependencyState">,
   status: DesbloqueioStatus,
+  rotaComoRevisao: "develop" | null = null,
 ): boolean {
   if (status === "erro-leitura" || status === "bloqueio-obsoleto") return false;
   if (input.dependencyState === "missing") return false;
   const ultimo = input.ultimoComentario;
   if (!ultimo || !ultimo.confiavel || !ultimo.createdAt) return false;
-  if (!ultimo.body.trimStart().startsWith(REVISAO_COMMENT_PREFIX)) return false;
+  const roteada = rotaComoRevisao !== null && parseRouteIssueMarkerAtStart(ultimo.body) === rotaComoRevisao;
+  if (!roteada && !ultimo.body.trimStart().startsWith(REVISAO_COMMENT_PREFIX)) return false;
   const criado = Date.parse(ultimo.createdAt);
   const atualizado = Date.parse(input.updatedAt);
   if (Number.isNaN(criado) || Number.isNaN(atualizado)) return false;
@@ -493,7 +502,8 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
     const state = input.bodyDependencyStates?.get(n);
     return state === undefined || state === "missing";
   });
-  const semMudanca = !bodyDepMissing && semMudancaDesdeUltimaRevisao(input, status);
+  const rotaComoRevisao = escopo === "develop" ? "develop" : null;
+  const semMudanca = !bodyDepMissing && semMudancaDesdeUltimaRevisao(input, status, rotaComoRevisao);
   // #15009 — `develop` já revisada e intocada não volta à bateria. Só esse
   // escopo: nos outros, `precisa-pergunta` é bloqueio ou direção em aberto.
   if (status === "precisa-pergunta" && escopo === "develop" && semMudanca) {

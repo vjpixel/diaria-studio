@@ -691,6 +691,42 @@ export function stripSignature(text: string): string {
   return (cut === Infinity ? text : text.slice(0, cut)).trim();
 }
 
+/** #16590: endereço entre `<>` (pode vir com espaço quando o cliente quebra a linha depois do `<`). */
+const ATTRIBUTION_EMAIL_RE = /<\s*[^<>\s@]+@[^<>\s@]+\s*>/;
+/** #16590: data com ano (`2026`) ou numérica (`23/12/26`). */
+const ATTRIBUTION_DATE_RE = /(?<!\d)20\d\d(?!\d)|(?<!\d)\d{1,2}[/.-]\d{1,2}[/.-]\d{2}(?!\d)/;
+/** #16590: hora (`10:00`, `10.00`), fora de uma data numérica. */
+const ATTRIBUTION_TIME_RE = /(?<![\d/.-])\d{1,2}[:.h]\d{2}(?![\d/.-])/;
+/** #16590: quantas linhas uma atribuição quebrada pelo cliente pode ocupar. */
+const ATTRIBUTION_MAX_LINES = 3;
+
+/**
+ * #16590: tira a linha de atribuição de citação em QUALQUER idioma ("Pada …
+ * <x@y> menulis:", "Le … <x@y> a écrit :"), pela estrutura, sem lista de
+ * verbos. Exige tudo junto: termina em `:`, tem `<endereço>`, data e hora, e a
+ * próxima linha não vazia começa com `>`. Só as linhas da atribuição saem (o
+ * `>` é filtrado depois): texto do leitor abaixo da citação fica. Na dúvida,
+ * mantém. Atribuição em 2 ou 3 linhas só sai se for um parágrafo próprio.
+ */
+function removeStructuralAttribution(text: string): string {
+  const lines = text.split("\n");
+  const drop = new Set<number>();
+  const blank = (i: number): boolean => i < 0 || !lines[i].trim();
+  for (let end = 0; end < lines.length; end++) {
+    if (!/[:：][ \t]*$/.test(lines[end])) continue;
+    const next = lines.slice(end + 1).find((l) => l.trim());
+    if (!next || !/^\s*>/.test(next)) continue;
+    for (let start = end; start >= 0 && end - start < ATTRIBUTION_MAX_LINES; start--) {
+      if (blank(start) || /^\s*>/.test(lines[start])) break;
+      const block = lines.slice(start, end + 1).join(" ");
+      if (![ATTRIBUTION_EMAIL_RE, ATTRIBUTION_DATE_RE, ATTRIBUTION_TIME_RE].every((re) => re.test(block))) continue;
+      if (start === end || blank(start - 1)) for (let i = start; i <= end; i++) drop.add(i);
+      break;
+    }
+  }
+  return drop.size === 0 ? text : lines.filter((_, i) => !drop.has(i)).join("\n");
+}
+
 /**
  * #4095: reduz o corpo bruto de um reply (que vem de `get_thread` com
  * `FULL_CONTENT`, tipicamente = texto novo do leitor + newsletter inteira
@@ -719,7 +755,7 @@ export function stripQuotedAndSignature(body: string | undefined | null): string
   const cutAt = Math.min(...boundaryIndices);
   if (cutAt !== Infinity) text = text.slice(0, cutAt);
 
-  text = text
+  text = removeStructuralAttribution(text)
     .split("\n")
     .filter((line) => !/^\s*>/.test(line))
     .join("\n");

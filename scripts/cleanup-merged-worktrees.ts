@@ -1359,7 +1359,8 @@ export function filterOutDirtyWorktrees(
 /**
  * `git status --porcelain` no worktree — `true` se há qualquer modificação
  * rastreada ou arquivo untracked, `false` se limpo, `null` se o comando
- * falhou (tratado como sujo por `filterOutDirtyWorktrees`).
+ * falhou (tratado como sujo por `filterOutDirtyWorktrees`). Exceção (#16587):
+ * `pr-body*.md` NÃO rastreado na raiz (corpo de PR esquecido) não conta.
  *
  * **Diretório INEXISTENTE devolve `false`, não `null` (review do PR #7317).**
  * Worktree cujo diretório sumiu (apagado à mão, criação que abortou no meio)
@@ -1379,16 +1380,20 @@ export function filterOutDirtyWorktrees(
  * produto versionável, e incluir `--ignored` marcaria como sujo todo
  * worktree com `node_modules/`, o que na prática desligaria o cleanup.
  */
+/** #16587: entrada do `status --porcelain -z` que não é trabalho pendente. */
+const DISPOSABLE_UNTRACKED_RE = /^\?\? pr-body[^/]*\.md$/;
+
 export function isWorktreeDirtySafe(path: string): boolean | null {
   try {
     if (!existsSync(path)) return false;
-    const result = spawnSync("git", ["status", "--porcelain"], {
+    // `-z`: nome sem aspas nem escape, para o casamento do #16587.
+    const result = spawnSync("git", ["status", "--porcelain", "-z"], {
       cwd: path,
       encoding: "utf8",
       timeout: GH_TIMEOUT_MS,
     });
     if (result.status !== 0) return null;
-    return (result.stdout ?? "").trim().length > 0;
+    return (result.stdout ?? "").split("\0").some((e) => e !== "" && !DISPOSABLE_UNTRACKED_RE.test(e));
   } catch {
     return null;
   }
