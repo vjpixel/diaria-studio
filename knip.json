@@ -58,5 +58,6 @@
   // o knip resolve o caminho absoluto como arquivo; no Windows `/bin/sh` não
   // existe e vira "Unresolved import", e o knip-clean falhava só no Neo.
   "ignoreUnresolved": ["/bin/sh"],
-  "ignoreBinaries": ["systemd-analyze", "doppler", "rundll32", "tasklist", "taskkill", "jq", "codex", "codex.cmd", "agy", "ps", "ffmpeg", "ffprobe", "mkfifo", "pgrep", "systemd-run"]
+  // #16803: test/run-heavy-16803.test.ts usa o `flock` real quando há (Linux).
+  "ignoreBinaries": ["systemd-analyze", "doppler", "rundll32", "tasklist", "taskkill", "jq", "codex", "codex.cmd", "agy", "ps", "ffmpeg", "ffprobe", "mkfifo", "pgrep", "systemd-run", "flock"]
 }

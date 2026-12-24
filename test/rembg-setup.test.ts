@@ -105,14 +105,14 @@ class Checked(Exception):
 def fail_check():
     raise Checked()
 
-def run_main(plat, argv, env, returncode=0):
+def run_main(plat, argv, env, returncode=0, ceiling=True):
     calls = []
     def fake_run(cmd, **kw):
         calls.append((cmd, kw))
         return SimpleNamespace(returncode=returncode)
     with patch.dict(os.environ, env, clear=False), patch.object(sys, 'platform', plat), \
          patch.object(sys, 'argv', ['setup-rembg.py', *argv]), patch('subprocess.run', fake_run), \
-         patch('shutil.which', return_value='/usr/bin/node'), patch.dict(glob, {'check': fail_check}):
+         patch('shutil.which', return_value='/usr/bin/node'), patch.dict(glob, {'check': fail_check, 'has_memory_ceiling': lambda: ceiling}):
         if 'DIARIA_HEAVY_JOB' not in env:
             os.environ.pop('DIARIA_HEAVY_JOB', None)
         try:
@@ -132,6 +132,20 @@ assert cmd[3] == '--' and cmd[4] == sys.executable and cmd[5].endswith('setup-re
 assert cmd[6:] == args and 'cwd' not in kw, (cmd, kw)
 # morto por sinal vira 128+n
 assert run_main('linux', args, {}, returncode=-9)[1] == ('exit', 137)
+# DIARIA_HEAVY_JOB=1 sem teto no cgroup não vale: reexecuta
+assert run_main('linux', args, {'DIARIA_HEAVY_JOB': '1'}, ceiling=False)[0], 'sem teto tem de reexecutar'
+# erro de uso sai antes de reexecutar
+for bad in (['--input', 'in.png'], ['--output', 'out.png'], ['--input', 'a.png', '--output', 'a.png']):
+    calls, end = run_main('linux', bad, {})
+    assert calls == [] and end == ('exit', 2), (bad, calls, end)
+# teto lido do próprio cgroup
+ceil = m['has_memory_ceiling']
+files = {'/proc/self/cgroup': '0::/a.scope', '/sys/fs/cgroup/a.scope/memory.max': '100'}
+assert ceil(files.__getitem__)
+assert not ceil({**files, '/sys/fs/cgroup/a.scope/memory.max': 'max'}.__getitem__)
+def missing(path):
+    raise OSError(path)
+assert not ceil(missing)
 # já dentro do job (sem laço), no Windows e no --check: segue local
 for plat, argv, env in [('linux', args, {'DIARIA_HEAVY_JOB': '1'}), ('win32', args, {}), ('linux', ['--check'], {})]:
     calls, end = run_main(plat, argv, env)

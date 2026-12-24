@@ -4,6 +4,10 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { findHeavyModelRun, runHook, shouldBlockHeavyModel } from "../.claude/hooks/block-heavy-model-outside-run-heavy.mjs";
 import { GUARDS } from "../.claude/hooks/pretooluse-bash-dispatch.mjs";
 
@@ -28,6 +32,20 @@ const DENY = [
   "uvx --from 'rembg[cli]' rembg i a b",
   "uv run --with rembg python x.py",
   "DIARIA_HEAVY_JOB=1 .venv-rembg/bin/python scripts/setup-rembg.py --input a.png --output b.png",
+  "python3 -uc 'import rembg'",
+  `python3 -Ic "import onnxruntime"`,
+  `python3 -c "if True: import rembg"`,
+  `python3 -c "try: from rembg import remove\nexcept Exception: pass"`,
+  `python3 -c "__import__('rembg')"`,
+  "python3 -um rembg i a b",
+  "$PY -m rembg i a b",
+  "uv run --with=rembg python x.py",
+  "uv run --with onnxruntime python x.py",
+  "uv run -m rembg i a b",
+  "uvx rembg i a b",
+  "uv run --no-project rembg i a b",
+  "setsid rembg i a b",
+  "ionice -c 3 rembg i a b",
 ];
 
 const ALLOW = [
@@ -55,6 +73,17 @@ const ALLOW = [
   `python3 -c "print('rembg')"`,
   "python3 gen.py <<'EOF'\nimport rembg\nEOF",
   "npm run test:file -- test/rembg-setup.test.ts",
+  "pytest -k birefnet",
+  "uv run pytest -k rembg",
+  "uv run --with pytest pytest -k birefnet",
+  "python3 -m pytest -k birefnet",
+  "python3 -m json.tool birefnet.json",
+  "python3 scripts/check.py birefnet.md",
+  "python3 scripts/check.py --note birefnet",
+  ".venv-rembg/bin/python x.py --help",
+  `python3 -c "print('a: import rembg')"`,
+  `python3 - <<'EOF'\ndoc = """\nimport rembg\n"""\nprint(doc)\nEOF`,
+  "python3 - <<'EOF'\n# from rembg import remove\nprint('x; import rembg')\nEOF",
 ];
 
 describe("guard de modelo pesado fora do run-heavy (#16803)", () => {
@@ -73,18 +102,40 @@ describe("guard de modelo pesado fora do run-heavy (#16803)", () => {
     assert.equal(shouldBlockHeavyModel({ tool_name: "Read", tool_input: { command: "rembg i" } }, "linux"), false);
   });
 
-  it("saída de deny cita o run-heavy; entrada quebrada não trava o Bash", () => {
+  it("saída de deny cita o run-heavy", () => {
     let out = "";
     runHook(JSON.stringify(payload("rembg i a b")), (s) => (out += s), "linux");
     const parsed = JSON.parse(out).hookSpecificOutput;
     assert.equal(parsed.permissionDecision, "deny");
     assert.match(parsed.permissionDecisionReason, /run-heavy\.ts/);
-    out = "";
-    runHook("não é json", (s) => (out += s), "linux");
-    assert.equal(out, "");
   });
 
-  it("está no despachante de Bash", () => {
-    assert.ok(GUARDS.some((g) => g.file === "block-heavy-model-outside-run-heavy.mjs" && g.mode === "worker"));
+  it("exceção do hook não bloqueia, mas avisa", () => {
+    let out = "";
+    runHook("não é json", (s) => (out += s), "linux");
+    const parsed = JSON.parse(out);
+    assert.equal(parsed.hookSpecificOutput, undefined);
+    assert.match(parsed.systemMessage, /#16803.*sem decisão/);
+  });
+
+  it("`rembg i a b` pelo despachante de Bash sai negado", () => {
+    const guard = GUARDS.find((g) => g.file === "block-heavy-model-outside-run-heavy.mjs");
+    assert.ok(guard && guard.mode === "worker");
+    // O guard só nega no Linux: o preload vale também para a Worker do despachante.
+    const preload = "data:text/javascript,Object.defineProperty(process,'platform',{value:'linux'})";
+    const url = new URL("../.claude/hooks/pretooluse-bash-dispatch.mjs", import.meta.url).href;
+    const code = `const { dispatch } = await import(${JSON.stringify(url)});
+      process.stdout.write(await dispatch(${JSON.stringify(JSON.stringify(payload("rembg i a b")))}, { guards: [${JSON.stringify(guard)}] }));`;
+    // Arquivo, não `-e`: a Worker herda os flags do pai e recusaria `--input-type`.
+    const dir = mkdtempSync(join(tmpdir(), "heavy-guard-16803-"));
+    let r;
+    try {
+      writeFileSync(join(dir, "run.mjs"), code);
+      r = spawnSync(process.execPath, ["--import", preload, join(dir, "run.mjs")], { encoding: "utf8" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).hookSpecificOutput?.permissionDecision, "deny", r.stdout);
   });
 });

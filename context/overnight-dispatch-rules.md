@@ -1037,9 +1037,13 @@ morre o comando e a sessão continua. Sem isso, o OOM leva o scope tmux inteiro,
 com o Claude dentro (24/12/2026). Saídas além da do comando: `137` bateu no
 teto; `75` não iniciou (lock ocupado ou memória insuficiente: tentar depois,
 nunca rodar sem o teto); `69` não há como aplicar o teto (reportar a causa).
+Como a espera passa do limite do Bash do agente (2 min por padrão, 10 no
+máximo), **rodar em segundo plano** (`run_in_background`). O pico impresso é o
+`memory.peak` do scope e inclui page cache. A transcrição
+(`scripts/video/transcribe_words.py`) ainda não passa pelo run-heavy.
 
 `scripts/setup-rembg.py --input` já se reexecuta pelo run-heavy no Linux. O
 guard `.claude/hooks/block-heavy-model-outside-run-heavy.mjs` nega, no Linux, o
 CLI `rembg` e o python que importa `rembg`/`onnxruntime` fora dele; ele não lê
 o conteúdo de um script avulso fora do `.venv-rembg`, então a regra vale mesmo
-quando o guard não barra.
+quando o guard não barra. Ele é rede para engano, não barreira.

@@ -80,6 +80,18 @@ def check():
     import onnxruntime  # noqa: F401
 
 
+def has_memory_ceiling(read=None):
+    """`True` quando o cgroup deste processo tem `memory.max` finito.
+
+    `DIARIA_HEAVY_JOB=1` sozinho não prova nada: pode ter sobrado no ambiente."""
+    read = read or (lambda path: Path(path).read_text())
+    try:
+        line = next(l for l in read("/proc/self/cgroup").splitlines() if l.startswith("0::"))
+        return read(f"/sys/fs/cgroup{line[3:]}/memory.max").strip().isdigit()
+    except (OSError, StopIteration):
+        return False
+
+
 def run_heavy_command(argv):
     """Comando que reexecuta este script sob o teto de memória (#16803).
 
@@ -102,20 +114,23 @@ def main():
     parser.add_argument("--input", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    # No Linux o modelo só carrega sob teto; DIARIA_HEAVY_JOB=1 (posto pelo
-    # run-heavy) é o que impede o laço.
-    if (args.input and not args.check and sys.platform.startswith("linux")
-            and os.environ.get("DIARIA_HEAVY_JOB") != "1"):
-        code = subprocess.run(run_heavy_command(sys.argv[1:])).returncode
-        sys.exit(code if code >= 0 else 128 - code)
-    if args.check or args.input or args.output:
-        check()
-        if args.check:
-            return
+    cut = not args.check and bool(args.input or args.output)
+    if cut:
+        # Antes de reexecutar ou carregar qualquer coisa: erro de uso sai na hora.
         if not args.input or not args.output:
             parser.error("recorte exige --input e --output")
         if args.input.resolve() == args.output.resolve():
             parser.error("entrada e saída precisam ser diferentes")
+        # No Linux o modelo só carrega sob teto. A marca do run-heavy junto de
+        # um cgroup com teto é o que impede o laço.
+        if sys.platform.startswith("linux") and not (
+                os.environ.get("DIARIA_HEAVY_JOB") == "1" and has_memory_ceiling()):
+            code = subprocess.run(run_heavy_command(sys.argv[1:])).returncode
+            sys.exit(code if code >= 0 else 128 - code)
+    if args.check or args.input or args.output:
+        check()
+        if args.check:
+            return
         # Modelo/cache explícitos, fora do Google Drive. Download inicial pelo rembg.
         os.environ["U2NET_HOME"] = str(VENV / "models")
         from rembg import new_session, remove

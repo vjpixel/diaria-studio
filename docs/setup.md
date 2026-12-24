@@ -71,7 +71,9 @@ trabalho pesado por vez, só com 12 GB livres (teto de 10G + 2 GB, espera até 1
 min) e num scope do systemd fora da sessão. Saída `137` = bateu no teto; `75` =
 não iniciou por lock ou memória; `69` = falta `systemd-run`, `flock`, `choom`
 ou `XDG_RUNTIME_DIR` (nunca roda sem teto). Requer `node_modules` no checkout
-(`npm ci`). No Neo nada muda. Outro modelo local, ou venv de teste:
+(`npm ci`). No Neo nada muda. Numa sessão do Claude, rodar em segundo plano: a
+espera passa do limite do Bash do agente. O pico impresso inclui page cache.
+Outro modelo local, ou venv de teste:
 
 ```bash
 npx tsx scripts/run-heavy.ts [--max 10G] -- <comando>

@@ -19,5 +19,5 @@
   },
   "ignoreExportsUsedInFile": true,
   "ignoreUnresolved": ["/bin/sh"],
-  "ignoreBinaries": ["systemd-analyze", "doppler", "rundll32", "tasklist", "taskkill", "jq", "codex", "codex.cmd", "agy", "ps", "ffmpeg", "ffprobe", "mkfifo", "pgrep", "systemd-run"]
+  "ignoreBinaries": ["systemd-analyze", "doppler", "rundll32", "tasklist", "taskkill", "jq", "codex", "codex.cmd", "agy", "ps", "ffmpeg", "ffprobe", "mkfifo", "pgrep", "systemd-run", "flock"]
 }
