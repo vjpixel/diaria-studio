@@ -81,10 +81,17 @@
  * vai em `captureLint` na saída. Passar `--annotate` antes de outra `--flag`
  * (o parser trata o token seguinte como valor).
  *
- * `--exclude-captured` (#9792): 2ª passada de §0-replies (Stage 6) — exclui
- * threads já presentes (mesma `thread_id` + `date`) nas capturas anteriores
- * (lista separada por vírgula: Passo 1b + ledger das execuções anteriores do
- * Stage 6), pra não rascunhar a mesma reply duas vezes.
+ * `--exclude-captured` (#9792): exclui threads já presentes (mesma `thread_id`
+ * + `date`) nos arquivos listados (separados por vírgula). O playbook passa SÓ o
+ * ledger de tratadas (`captured-replies-late.json`), gravado pelo Passo 1b e
+ * pelo Stage 6 depois do rascunho (#16461) — nunca a captura: thread capturada e
+ * sem rascunho tem que voltar.
+ * `--earlier-capture <captured-replies.json>` (#16461): marca
+ * `seenWithoutRecord` (e avisa no stderr) a resposta que já estava na captura
+ * anterior e não foi excluída — o rascunho pode ter sido criado sem o registro.
+ * A já respondida só é marcada se a captura anterior a trazia com
+ * `alreadyRepliedByEditor: false` (conversas respondidas nunca vão ao ledger;
+ * sem isso o aviso nomearia todas as dos 14 dias).
  * `--record-processed <ledger.json>` (#9807, substitui o `--accumulate-into` do
  * #9792): modo SEPARADO, rodado DEPOIS do passo 4 de §0-replies (draft +
  * sorteio) — une as threads de `--in` ao ledger indicado (sem duplicar), pra
@@ -190,6 +197,8 @@ export interface CapturedReply {
   trivial?: boolean;
   /** #16426: header `From` ambíguo — sem rascunho nem ação automática, o editor confere. */
   senderUntrusted?: boolean;
+  /** #16461: já estava na captura do Passo 1b e não consta como tratada. */
+  seenWithoutRecord?: boolean;
   /** #15197: tamanho do `body` CAPTURADO quando a saída de
    * `filterSubscriberReplies` o encurtou (citação/assinatura cortadas ou
    * teto `REPLY_BODY_OUTPUT_MAX_CHARS`). Ausente quando o corpo saiu inteiro. */
@@ -1106,6 +1115,8 @@ export function filterSubscriberReplies(
   opts: {
     campaignSubjects?: Iterable<string>;
     previouslyCaptured?: CapturedReply[];
+    /** #16461: captura anterior (não exclui nada; só marca `seenWithoutRecord`). */
+    earlierCapture?: CapturedReply[];
     /** #12984: planos da triagem da Clarice (`loadClariceTriagePlans`), para marcar as já triadas. */
     clariceTriagePlans?: readonly TriagePlan[];
     /** #14764: chaves (`capturedReplyKey`) do ledger de rascunhos da Clarice (`loadClariceDraftLedger`). */
@@ -1128,6 +1139,15 @@ export function filterSubscriberReplies(
     return k !== null && seenKeys.has(k);
   };
   const alreadyProcessedCount = threads.filter(isAlreadyProcessed).length;
+  const earlier = new Map(
+    (opts.earlierCapture ?? []).map((t) => [capturedReplyKey(t), t.alreadyRepliedByEditor] as const),
+  );
+  const isSeenWithoutRecord = (t: CapturedReply): boolean => {
+    const k = capturedReplyKey(t);
+    if (k === null || !earlier.has(k)) return false;
+    // Já respondida: só conta se ainda não estava na captura anterior (campo ausente não conta).
+    return t.alreadyRepliedByEditor !== true || earlier.get(k) === false;
+  };
   const humanReplies = threads.filter((t) => !isAlreadyProcessed(t) && passesSenderAndSubjectChecks(t));
   // #12947: resposta à Clarice News sai antes do check de `to` — senão o
   // `pixel@` sem assunto de campanha da diária a jogava em droppedByTo.
@@ -1197,6 +1217,7 @@ export function filterSubscriberReplies(
         ...(t.body === undefined ? {} : compactReplyBody(t.body)),
         trivial: !t.text_after_quote && isTrivialReply(stripQuotedAndSignature(t.body)),
         ...(parseFromAddress(t.from ?? "").untrusted ? { senderUntrusted: true } : {}),
+        ...(isSeenWithoutRecord(t) ? { seenWithoutRecord: true } : {}),
       };
     });
   return {
@@ -1363,7 +1384,7 @@ async function main(): Promise<void> {
   const inArg = values["in"];
   if (!inArg) {
     console.error(
-      "Uso: filter-subscriber-replies.ts --in <captured-replies.json> [--annotate] [--lint-only] [--campaign-subjects <extra.json>] [--exclude-captured <a.json>[,<b.json>...]] [--clarice-triage-dir <dir>] [--clarice-drafted-ledger <drafted.json>] [--clarice-db <clarice-users.db>]\n" +
+      "Uso: filter-subscriber-replies.ts --in <captured-replies.json> [--annotate] [--lint-only] [--campaign-subjects <extra.json>] [--exclude-captured <a.json>[,<b.json>...]] [--earlier-capture <captured.json>] [--clarice-triage-dir <dir>] [--clarice-drafted-ledger <drafted.json>] [--clarice-db <clarice-users.db>]\n" +
         "     filter-subscriber-replies.ts --in <pass.json> --record-processed <ledger.json> [--thread-ids <a,b>]\n" +
         "     filter-subscriber-replies.ts --in <pass.json> --record-clarice-drafted <drafted.json> --thread-ids <a,b>",
     );
@@ -1521,6 +1542,16 @@ async function main(): Promise<void> {
       }
     }
   }
+  // #16461: só marca, nunca exclui. Ausente ou ilegível: sem a marca, com aviso.
+  let earlierCapture: CapturedReply[] = [];
+  const earlierArg = values["earlier-capture"];
+  if (typeof earlierArg === "string" && earlierArg) {
+    try {
+      earlierCapture = readCapturedFile(resolve(ROOT, earlierArg));
+    } catch (err) {
+      console.error(`⚠️  --earlier-capture ${earlierArg} não lido (${(err as Error).message}) — sem aviso de resposta já vista.`);
+    }
+  }
   // #12984: planos já aplicados da triagem da Clarice marcam as respostas triadas.
   const triageDirArg = values["clarice-triage-dir"];
   const triageDir =
@@ -1592,6 +1623,7 @@ async function main(): Promise<void> {
     result = filterSubscriberReplies(threads, {
       campaignSubjects,
       previouslyCaptured,
+      earlierCapture,
       clariceTriagePlans,
       clariceDraftedKeys,
       isClariceOptedIn,
@@ -1644,6 +1676,15 @@ async function main(): Promise<void> {
     );
     for (const r of draftable) {
       console.error(`  ${r.from} — "${(r.subject ?? "").slice(0, 60)}"`);
+    }
+    // #16461: nomeadas — pode já existir rascunho sem registro. As respondidas
+    // desde a captura anterior entram: acerto de sorteio geraria rascunho (4.6).
+    const unrecorded = [...draftable, ...partition.alreadyReplied].filter((r) => r.seenWithoutRecord);
+    if (unrecorded.length > 0) {
+      console.error(
+        `  ⚠️  ${unrecorded.length} resposta(s) já capturada(s) no Passo 1b sem registro de rascunho — conferir Rascunhos e Enviados antes de rascunhar ou enviar: ` +
+          unrecorded.map((r) => `${r.from} — "${(r.subject ?? "").slice(0, 60)}"`).join("; "),
+      );
     }
     // #16426: nunca some nem vira rascunho sozinho.
     if (partition.needsReview.length > 0) {
