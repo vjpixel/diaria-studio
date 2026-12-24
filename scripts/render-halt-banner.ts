@@ -69,7 +69,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { renderHaltBanner, renderWarningBanner } from "./lib/gate-banner.ts";
-import { expandFileArgs, parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
+import { readFileArgs, parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import {
   sendPushNotification,
@@ -288,7 +288,11 @@ export function runHaltBannerSync(argv: string[], run: HaltBannerRunEnv): HaltBa
 }
 
 async function main(): Promise<void> {
-  const opts = parseHaltBannerArgs(expandFileArgs(process.argv.slice(2), ["reason", "action"]));
+  // Arquivo ruim nunca impede o banner: o aviso do halt vale mais que o texto.
+  const argv = readFileArgs(process.argv.slice(2), ["reason", "action"], (key, path) =>
+    `${key === "reason" ? "motivo não gravado" : "ação não gravada"} (arquivo ${path})`,
+  );
+  const opts = parseHaltBannerArgs(argv);
   if (opts === null) {
     process.stderr.write(
       "Usage: render-halt-banner.ts --stage <stage> --reason <reason> --action <action> [--no-push] [--warning]\n",

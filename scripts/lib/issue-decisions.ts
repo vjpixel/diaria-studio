@@ -847,7 +847,11 @@ export function decisionMarkerFromArgs(
   args: readonly string[],
   now: Date = new Date(),
 ): { marker: string } | { error: string } {
+  const has = (flag: string): boolean => args.some((a) => a === flag || a.startsWith(`${flag}=`));
   const val = (flag: string): string | undefined => {
+    // `--flag=valor`: única forma de um valor começar com `--`.
+    const inline = args.find((a) => a.startsWith(`${flag}=`));
+    if (inline !== undefined) return inline.slice(flag.length + 1);
     const i = args.indexOf(flag);
     if (i === -1) return undefined;
     const v = args[i + 1];
@@ -856,7 +860,7 @@ export function decisionMarkerFromArgs(
     return v === undefined || v.startsWith("--") ? "" : v;
   };
   const privado = args.includes("--registro-privado");
-  if (privado && (args.includes("--pergunta") || args.includes("--resposta"))) {
+  if (privado && (has("--pergunta") || has("--resposta"))) {
     return { error: "--registro-privado não aceita --pergunta/--resposta: o teor vai só para o arquivo em data/" };
   }
   const issue = Number(val("--issue"));

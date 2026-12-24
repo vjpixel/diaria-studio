@@ -20,5 +20,5 @@ do tick (passo 3 de "Cada ciclo" no SKILL.md) usado no `claim-issue`. Sem ela, a
 `continuo` fica na issue roteada para `develop`/`bloqueada` e a sessão develop
 recebe `github-claim` até a claim expirar (24h). Forma completa:
 
-    npx tsx scripts/route-issue.ts --issue N --track {track} --reason-file /tmp/arg-reason.txt \
+    npx tsx scripts/route-issue.ts --issue N --track {track} --reason-file /tmp/arg-reason-{track}-N.txt \
       --triaged-at "{triaged_at}" --session-id "$SESSION_ID"

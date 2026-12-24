@@ -89,9 +89,9 @@ O composer abre por padrão no contexto do perfil pessoal. É obrigatório troca
 
 ### 4. Inserir texto
 - O composer usa `<div contenteditable>` (ProseMirror) — `form_input` não funciona aqui. Usar `javascript_tool` para injetar o texto.
-- O texto do post entra como **dado serializado**, nunca colado entre aspas no script (#16732): gravar a seção com Write em `{edition_dir}/_internal/arg-post.txt`, serializar e usar a saída (um literal JSON, com aspas) no lugar de `TEXTO_JSON`:
+- O texto do post entra como **dado serializado**, nunca colado entre aspas no script (#16732): gravar a seção com Write em `{edition_dir}/_internal/arg-post-d{N}.txt`, serializar e usar a saída (um literal JSON, com aspas) no lugar de `TEXTO_JSON`:
   ```bash
-  node -e 'process.stdout.write(JSON.stringify(require("fs").readFileSync(process.argv[1], "utf8")))' {edition_dir}/_internal/arg-post.txt
+  node -e 'process.stdout.write(JSON.stringify(require("fs").readFileSync(process.argv[1], "utf8")))' {edition_dir}/_internal/arg-post-d{N}.txt
   ```
   ```javascript
   const el = document.querySelector('.ql-editor') || document.querySelector('[contenteditable="true"]');

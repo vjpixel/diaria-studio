@@ -256,7 +256,7 @@ defensivo). Depois da resposta do editor, re-rodar:
 
 ```bash
 npx tsx scripts/select-linkedin-weekly.ts --publish-monday {AAMMDD} \
-  --picks-file data/arg-picks.txt   # Write antes: URL1,URL2 (nunca na linha de comando, #16732)
+  --picks-file {scratchpad}/arg-picks.txt   # Write antes: URL1,URL2 (nunca na linha de comando, #16732)
 ```
 
 na ORDEM escolhida pelo editor. Erro explícito (exit 2) se a contagem não
@@ -290,7 +290,7 @@ a seleção com a URL do candidato escolhido (precisa estar entre os itens
 
 ```bash
 npx tsx scripts/select-linkedin-weekly.ts --publish-monday {AAMMDD} \
-  --use-melhor-url-file data/arg-use-melhor-url.txt   # Write antes (#16732)
+  --use-melhor-url-file {scratchpad}/arg-use-melhor-url.txt   # Write antes (#16732)
 ```
 
 A escolha fica gravada em `useMelhorOverride` no `ln-selection.json` e é

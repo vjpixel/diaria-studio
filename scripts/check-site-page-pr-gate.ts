@@ -95,7 +95,7 @@
  */
 import { join, resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, getIntArg, getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { expandFileArgs, getArg, getIntArg, getStringArg, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { readSitePageState } from "./check-site-page-merge.ts";
 import { notifyEditor, type NotifyEditorFinding } from "./lib/editor-notify.ts";
@@ -441,7 +441,7 @@ export async function alertUnrecoverableBypass(
 }
 
 async function main(): Promise<void> {
-  const argv = process.argv.slice(2);
+  const argv = expandFileArgs(process.argv.slice(2), ["bypass-reason"]);
   const editionDirArg = getArg(argv, "edition-dir");
   if (!editionDirArg) {
     console.error(

@@ -1254,19 +1254,23 @@ interface ParsedArgs {
 function parseRawArgs(argv: string[]): ParsedArgs | { error: string } {
   const out: ParsedArgs = { forCreate: false };
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
+    // `--flag=valor` só nas flags que levam valor (única forma de ele começar com `--`).
+    const eq = argv[i].match(/^(--(?:issue|track|reason|motivo|until|body|depends-on|sessao|triaged-at|override-[a-z]+|origem|session-id))=([\s\S]*)$/);
+    const a = eq ? eq[1] : argv[i];
+    const next = (): string | undefined => (eq ? eq[2] : argv[++i]);
+    const semValor = (v: string | undefined): boolean => !v || (!eq && v.startsWith("--"));
     if (a === "--for-create") out.forCreate = true;
-    else if (a === "--issue") out.issue = argv[++i];
-    else if (a === "--track") out.track = argv[++i];
-    else if (a === "--reason") out.reason = argv[++i];
-    else if (a === "--motivo") out.motivo = argv[++i];
-    else if (a === "--until") out.until = argv[++i];
-    else if (a === "--body") out.body = argv[++i];
-    else if (a === "--depends-on") out.dependsOn = argv[++i];
-    else if (a === "--sessao") out.sessao = argv[++i];
+    else if (a === "--issue") out.issue = next();
+    else if (a === "--track") out.track = next();
+    else if (a === "--reason") out.reason = next();
+    else if (a === "--motivo") out.motivo = next();
+    else if (a === "--until") out.until = next();
+    else if (a === "--body") out.body = next();
+    else if (a === "--depends-on") out.dependsOn = next();
+    else if (a === "--sessao") out.sessao = next();
     else if (a === "--triaged-at" || a === "--override-newer" || a === "--override-decision" || a === "--override-unblock" || a === "--override-reroute") {
-      const value = argv[++i];
-      if (!value || value.startsWith("--")) return { error: `${a} exige valor` };
+      const value = next();
+      if (!value || semValor(value)) return { error: `${a} exige valor` };
       if (a === "--triaged-at") out.triagedAt = value;
       else if (a === "--override-newer") out.overrideNewer = value;
       else if (a === "--override-unblock") out.overrideUnblock = value;
@@ -1276,14 +1280,14 @@ function parseRawArgs(argv: string[]): ParsedArgs | { error: string } {
     else if (a === "--force") out.force = true;
     else if (a === "--keep-claim") out.keepClaim = true;
     else if (a === "--origem") {
-      const value = argv[++i];
-      if (!value || value.startsWith("--")) return { error: `${a} exige valor` };
+      const value = next();
+      if (!value || semValor(value)) return { error: `${a} exige valor` };
       out.origem = value;
     }
     else if (a === "--clear-decision-label") out.clearDecisionLabel = true;
     else if (a === "--session-id") {
-      const value = argv[++i];
-      if (!value || value.startsWith("--")) return { error: `${a} exige valor` };
+      const value = next();
+      if (!value || semValor(value)) return { error: `${a} exige valor` };
       out.sessionId = value;
     }
     else return { error: `argumento desconhecido: ${a}` };

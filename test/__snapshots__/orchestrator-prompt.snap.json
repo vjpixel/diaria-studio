@@ -5,7 +5,7 @@
 
   "orchestrator-stage-0-preflight.md": { "hash": "efdc1d07cb4e4ec2", "lines": 240 },
 
-  "orchestrator-stage-0-fallback.md": { "hash": "0d151f721fd11999", "lines": 360 },
+  "orchestrator-stage-0-fallback.md": { "hash": "e1239109a24b187e", "lines": 360 },
 
   "orchestrator-stage-0-replies.md": { "hash": "e7fddc2b33995119", "lines": 56 },
 
@@ -15,19 +15,19 @@
 
   "orchestrator-stage-2.md": { "hash": "efa52eb8a6a9d274", "lines": 156 },
 
-  "orchestrator-stage-2-fallback.md": { "hash": "93bb0b262d76f67e", "lines": 508 },
+  "orchestrator-stage-2-fallback.md": { "hash": "f61f3c59096fb41e", "lines": 508 },
 
   "orchestrator-stage-3.md": { "hash": "59db4687e9b167e1", "lines": 148 },
 
-  "orchestrator-stage-4.md": { "hash": "0ce39b8cf6eef654", "lines": 338 },
+  "orchestrator-stage-4.md": { "hash": "e3cc3e7a9718c3af", "lines": 338 },
 
-  "orchestrator-stage-4-gate.md": { "hash": "fddc77e3abd400d4", "lines": 403 },
+  "orchestrator-stage-4-gate.md": { "hash": "46d30e2fa32de700", "lines": 403 },
 
-  "orchestrator-stage-4-fallback.md": { "hash": "09986a0dd941c64f", "lines": 590 },
+  "orchestrator-stage-4-fallback.md": { "hash": "a19ce64ec0772b1c", "lines": 590 },
 
-  "orchestrator-stage-5.md": { "hash": "1714e8db21a71c51", "lines": 566 },
+  "orchestrator-stage-5.md": { "hash": "8c677167675389f1", "lines": 563 },
 
-  "orchestrator-stage-6.md": { "hash": "afc440a7bc40bf56", "lines": 616 },
+  "orchestrator-stage-6.md": { "hash": "aa1c0dd915d8582a", "lines": 616 },
 
   "_regenerar": "npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts"
 }

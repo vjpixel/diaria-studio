@@ -89,7 +89,7 @@ function parsePart(raw: string | undefined, allowAll: boolean): VideoPlanPart | 
 }
 
 export function main(rawArgv: string[] = process.argv.slice(2), io: AuthorizeCliIo = defaultIo): number {
-  const argv = expandFileArgs(rawArgv, ["command"]);
+  const argv = expandFileArgs(rawArgv, ["command", "confirmation", "override-uncertain"]);
   const { flags, values, positional } = parseArgs(argv);
   const [cmd, aammdd] = positional;
   if (!cmd || !["grant", "invalidate", "check-task", "status"].includes(cmd)) return usage(io, cmd ? `subcomando desconhecido: ${cmd}` : undefined);

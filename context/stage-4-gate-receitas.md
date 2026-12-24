@@ -66,7 +66,7 @@ Receita B, sem cascata. Exceção: LEAD/ângulo reescrito cascateia o social
 ## D. Trocar o LINK/fonte de um destaque (§4d.1 passo 4)
 
 ```bash
-npx tsx scripts/swap-destaque-link.ts --edition {AAMMDD} --edition-dir {EDITION_DIR} --destaque d{N} --url-file {ARG}-url.txt
+npx tsx scripts/swap-destaque-link.ts --edition {AAMMDD} --edition-dir {EDITION_DIR} --destaque d{N} --url-file {ARG}-link-url.txt
 ```
 
 Nunca editar só o link em `02-reviewed.md`. O `fact-check.json` fica
@@ -80,9 +80,9 @@ Cascata, passos a-f:
 npx tsx scripts/stage4-cascade-status.ts --edition-dir {EDITION_DIR}/ --start --highlight d{N} --pieces image,carousel,social --reason '{motivo}'
 # re-render do texto (receita M), depois o badge:
 npx tsx scripts/stage4-cascade-status.ts --edition-dir {EDITION_DIR}/ --apply-badge --html {EDITION_DIR}/_internal/newsletter-final-embedded.html
-# background (run_in_background: true):
+# run_in_background: true
 npx tsx scripts/image-generate.ts --editorial {EDITION_DIR}/_internal/02-d{N}-prompt.md --out-dir {EDITION_DIR}/ --destaque d{N} --keep-4x5-nativo
-npx tsx scripts/image-generate.ts --editorial {EDITION_DIR}/_internal/02-d{N}-prompt.md --out-dir {EDITION_DIR}/ --destaque d{N} --ratio 4x5 --force && npx tsx scripts/gen-social-card-4x5.ts --edition-dir {EDITION_DIR}/ --destaque d{N}   # um comando: card só depois do nativo (#14081)
+npx tsx scripts/image-generate.ts --editorial {EDITION_DIR}/_internal/02-d{N}-prompt.md --out-dir {EDITION_DIR}/ --destaque d{N} --ratio 4x5 --force && npx tsx scripts/gen-social-card-4x5.ts --edition-dir {EDITION_DIR}/ --destaque d{N}   # card só depois do nativo (#14081)
 npx tsx scripts/gen-carousel-cards.ts --edition-dir {EDITION_DIR}/          # só com "carousel" na cascata
 # ao terminar cada peça:
 npx tsx scripts/stage4-cascade-status.ts --edition-dir {EDITION_DIR}/ --mark --highlight d{N} --piece image --state done
@@ -104,8 +104,8 @@ Manter a arte do carrossel (só a pedido do editor): chave
 ## F. Cortar ou mover item do POOL (§4d.1 passo 2)
 
 ```bash
-npx tsx scripts/remove-pool-item.ts --edition-dir {EDITION_DIR} --url-file {ARG}-url.txt   # corte
-npx tsx scripts/move-pool-item.ts --edition-dir {EDITION_DIR} --url-file {ARG}-url.txt --to {lancamento|radar|use_melhor|video}
+npx tsx scripts/remove-pool-item.ts --edition-dir {EDITION_DIR} --url-file {ARG}-remove-url.txt   # corte
+npx tsx scripts/move-pool-item.ts --edition-dir {EDITION_DIR} --url-file {ARG}-move-url.txt --to {lancamento|radar|use_melhor|video}
 ```
 
 Nunca `Edit` à mão no `02-reviewed.md` para isso; o script tira o "(N min)"
@@ -118,8 +118,8 @@ link colado), já integrado em `01-approved.json`:
 ## G. Trocar o item do 4º post (`## um`, USE MELHOR)
 
 ```bash
-npx tsx scripts/refresh-use-melhor-post.ts --edition-dir {EDITION_DIR}/ --url-file {ARG}-url.txt
-# seguir o plano impresso, na ordem; no fim:
+npx tsx scripts/refresh-use-melhor-post.ts --edition-dir {EDITION_DIR}/ --url-file {ARG}-refresh-url.txt
+# seguir o plano na ordem; no fim:
 npx tsx scripts/refresh-use-melhor-post.ts --edition-dir {EDITION_DIR}/ --done
 ```
 
@@ -145,7 +145,7 @@ sem `social` se o texto não mudou.
 
 | Pedido | Comando |
 |---|---|
-| Edição com 2 destaques, promover item do pool | `npx tsx scripts/promote-to-destaque.ts --edition-dir {EDITION_DIR} --url-file {ARG}-url.txt --position {1\|2\|3}` |
+| Edição com 2 destaques, promover item do pool | `npx tsx scripts/promote-to-destaque.ts --edition-dir {EDITION_DIR} --url-file {ARG}-promote-url.txt --position {1\|2\|3}` |
 | Edição com 3, item DO POOL substitui D{N} | `npx tsx scripts/swap-destaque.ts --edition {AAMMDD} --edition-dir {EDITION_DIR} --promote {bucket}:{idx} --demote d{N} [--demote-to {bucket}]` |
 | URL NOVA, fora de qualquer bucket, vira D{N} | `npx tsx scripts/swap-destaques.ts --edition {AAMMDD} --edition-dir {EDITION_DIR} --d{N}-url-file {ARG}-d{N}-url.txt --d{N}-title-file {ARG}-d{N}-title.txt [--demote-to {bucket}]` |
 | Restaurar backup explícito, substituindo o slot atual | `npx tsx scripts/swap-destaque.ts --restore d{N} --edition-dir {EDITION_DIR} --from {dir-do-backup}` |
@@ -235,7 +235,7 @@ o autofix); `rerender` diz quais previews refazer.
 
 Exit 2 = claim `NOT_FOUND_IN_SOURCE` bloqueia; fonte adicional da mesma
 história via `npx tsx scripts/add-destaque-source.ts --edition-dir
-{EDITION_DIR}/ --destaque N --url-file {ARG}-url.txt`, nunca editar `d{N}.txt` à mão.
+{EDITION_DIR}/ --destaque N --url-file {ARG}-source-url.txt`, nunca editar `d{N}.txt` à mão.
 Exit 1 com `FACT-CHECK DEFASADO`: re-despachar uma única vez. Autofix com
 `applied > 0` ou `social_modified: true`: re-render (receita M). Antes de
 redespachar depois de troca de destaque:

@@ -438,7 +438,7 @@ como exceção pendente com `/diaria-claude-semanal {D}` (igual ao
 **Ajuste volta só para o produto afetado**, e o Artifact é republicado no
 mesmo endereço:
 - trocar item do clicked ou do LinkedIn:
-  `npx tsx scripts/weekly-shared-selection.ts --saturday {S} --swap-file data/arg-swap.txt --with-file data/arg-with.txt` (gravar cada URL com Write, #16732).
+  `npx tsx scripts/weekly-shared-selection.ts --saturday {S} --swap-file {scratchpad}/arg-swap.txt --with-file {scratchpad}/arg-with.txt` (gravar cada URL com Write, #16732).
   A troca vale nos dois produtos quando o item novo é elegível nos dois
   (destaque) e só no clicked quando ele é RADAR; o script avisa onde não
   aplicou e marca os produtos com troca do gate (`manual: true`). Troca que
@@ -448,9 +448,9 @@ mesmo endereço:
   item novo no clicked (`weekly-summary-writer` via SendMessage ou de novo,
   e os passes só nesse item), post de feed se a manchete mudou;
 - escolher o empate de outro jeito:
-  `weekly-shared-selection.ts --saturday {S} --pick clicked|linkedin --urls-file data/arg-urls.txt` (URLs separadas por vírgula);
+  `weekly-shared-selection.ts --saturday {S} --pick clicked|linkedin --urls-file {scratchpad}/arg-pick-urls.txt` (URLs separadas por vírgula);
 - ordem das manchetes do LinkedIn diferente da ordem por taxa (#15385):
-  `weekly-shared-selection.ts --saturday {S} --order-file data/arg-order.txt`, com
+  `weekly-shared-selection.ts --saturday {S} --order-file {scratchpad}/arg-order.txt`, com
   exatamente as URLs do recorte linkedin. Fica gravada em
   `overrides.order` e a re-seleção `--require-approved` do Passo 7 a
   reaplica: nunca reordenar `ln-selection.json` à mão. Zera a aprovação como

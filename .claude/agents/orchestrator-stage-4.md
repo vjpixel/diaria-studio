@@ -269,7 +269,7 @@ npx tsx scripts/stage4-factcheck-post.ts --edition-dir {EDITION_DIR}/ [--merge-p
 
 **Exit code handling** (o composto devolve um exit por desfecho; os comandos individuais citados nesta seção seguem válidos como fallback):
 - `0` → incluir `fact_check.summary` na seção `━━━ FACT-CHECK` do gate e seguir para §4c.6b.
-- `2` → **GATE-BLOCKING (#4361):** claim `NOT_FOUND_IN_SOURCE` não-superlativo. **NÃO montar o gate ainda.** Ler os claims no stderr, reescrever/remover o claim de `02-reviewed.md`/`03-social.md` ou registrar outra fonte da mesma história com `npx tsx scripts/add-destaque-source.ts --edition-dir {EDITION_DIR}/ --destaque N --url-file {EDITION_DIR}/_internal/arg-url.txt` (nunca editar `d{N}.txt` à mão, #11531), e re-rodar o fact-checker até o composto sair `0` ou `1`.
+- `2` → **GATE-BLOCKING (#4361):** claim `NOT_FOUND_IN_SOURCE` não-superlativo. **NÃO montar o gate ainda.** Ler os claims no stderr, reescrever/remover o claim de `02-reviewed.md`/`03-social.md` ou registrar outra fonte da história com `npx tsx scripts/add-destaque-source.ts --edition-dir {EDITION_DIR}/ --destaque N --url-file {EDITION_DIR}/_internal/arg-source-url.txt` (nunca editar `d{N}.txt` à mão, #11531), e re-rodar o fact-checker até o composto sair `0` ou `1`.
 - `3` (`FACT-CHECK DEFASADO (#11685)` em `fact_check.stderr`) → **NÃO montar o gate ainda:** re-despachar o `fact-checker` **uma única vez** e rodar o passo 2 de novo; ainda exit 3 → gate com `⚠️ Fact-check defasado — verificar manualmente antes de publicar.` no lugar do bloco.
 - `1` (demais casos) → `⚠️ Fact-check indisponível: {motivo do stderr}` no gate. **Não bloquear.**
 - `4` → `--merge-partial` recusado (#14035): passo 1 com `--full` e refazer completo.

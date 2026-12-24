@@ -18,21 +18,48 @@ const ALLOW: { file: string; contains: string; why: string }[] = [
     contains: "printf '%s' \"Implemente a issue #N",
     why: "{owner}/{repo} são os literais do gh api dentro de um prompt fixo; não há valor de terceiro.",
   },
+  // `gh` não lê título de arquivo; o título é o da PR que a própria rodada abriu.
+  ...["diaria-develop", "diaria-overnight"].map((s) => ({
+    file: `.claude/skills/${s}/SKILL.md`,
+    contains: "--subject '{título} (#NNNN)'",
+    why: "gh pr merge --subject não tem forma por arquivo.",
+  })),
+  // Texto escrito por nós e aprovado pelo editor; o script não tem opção por arquivo.
+  ...(
+    [
+      ["diaria-artigo-especial", "{título curto}", "skill descontinuada (#14533)."],
+      ["diaria-artigo-especial", "{title do artigo}", "skill descontinuada (#14533)."],
+      ["diaria-artigo-especial", "{1 frase de gancho", "skill descontinuada (#14533)."],
+      ["diaria-clarice-envio", "{assunto do ciclo}", "assunto do ciclo, nosso."],
+      ["diaria-clarice-novos", "{ASSUNTO}", "assunto da edição mensal, nosso."],
+      ["diaria-manual-bolso", "{o que a pessoa leva", "frase do guia, nossa."],
+      ["diaria-manual-bolso", "{assunto aprovado}", "assunto aprovado, nosso."],
+    ] as const
+  ).map(([s, contains, why]) => ({ file: `.claude/skills/${s}/SKILL.md`, contains, why })),
 ];
 
 const DANGEROUS =
   /(url|link|t[ií]tul|title|texto|motivo|reason|mensagem|message|^nota\b|note|evid|pergunta|resposta|resumo|summary|assunto|subject|nome|pedido|request|descri|sender|remetente|aprovados|stderr|trecho|conte[uú]do|^o que |meta_description)/i;
-/** Placeholder cujo valor é nosso: caminho, data, número, slug, SHA. */
-const OURS = /^[A-Z_]*DIR$|^AAMM(DD)?$|slug|sha|_path$|\.(json|md|txt)$|_at$|^conte[uú]do$|^(tamanho|size)|^nome$/i;
+/** Placeholder cujo valor é nosso: caminho, data, número, slug, SHA, id e URL que nós geramos. */
+const OURS =
+  /^[A-Z_]*DIR$|^AAMM(DD)?$|slug|sha|_path$|\.(json|md|txt)$|_at$|_id$|_count$|^(newsletter|edition|whatsapp|published|studio)_url$|^conte[uú]do$|^(tamanho|size)|^nome$/i;
 const FREE_TEXT_FLAGS = /^(reason|pergunta|resposta|note|evidence|title|message|summary|request|body|subject|texto)$/;
 /** Bloco sem linguagem só é shell quando a 1ª linha útil é um comando (o resto é mensagem de gate). */
 const COMMAND = /^\s*(npx|gh|git|node|curl|echo|printf|[A-Z_]+=\S+ npx)\s/;
 
-function placeholders(s: string): string[] {
+/**
+ * Entre aspas simples só o texto copiado de fora (saída de comando, editor,
+ * terceiro) é recusado: o apóstrofo dele fecha as aspas. Motivo escrito pelo
+ * próprio agent passa.
+ */
+const COPIED =
+  /stderr|\bdo JSON\b|resposta|t[ií]tul|title|assunto|subject|sender|remetente|aprovados|pedido|request|selo|trecho|texto d|conte[uú]do|description|^o que /i;
+
+function placeholders(s: string, quote: "" | '"' | "'" = ""): string[] {
   const out: string[] = [];
   for (const m of s.matchAll(/(?<![$\\%])\{([^{}"'\n]{1,80})\}|<([A-Za-zÀ-ú][^<>\n]{1,80})>/g)) {
     const name = (m[1] ?? m[2]).trim();
-    if (!OURS.test(name) && DANGEROUS.test(name)) out.push(m[0]);
+    if (!OURS.test(name) && (quote === "'" ? COPIED : DANGEROUS).test(name)) out.push(m[0]);
   }
   return out;
 }
@@ -98,19 +125,19 @@ export function lintPrompt(md: string): Finding[] {
   const flagValues = (i: number) => {
     for (const m of lines[i].matchAll(/(?<![\w-])--([A-Za-z][\w{}-]*)(?:[ =])("(?:[^"\\]|\\.)*"|'[^']*'|[{<][^{}<>\n]*[}>])/g)) {
       const [, flag, value] = m;
-      if (value.startsWith("'")) continue;
+      // Aspas simples guardam a crase, mas não o apóstrofo de um texto livre.
       if (value.startsWith('"') && /(?<!\\)`/.test(value)) add(i, "crase");
-      if (placeholders(value).length) add(i, "placeholder");
-      if (FREE_TEXT_FLAGS.test(flag) && /\.\.\.|…/.test(value)) add(i, "texto-livre");
+      const single = value.startsWith("'");
+      if (placeholders(value, single ? "'" : "").length) add(i, "placeholder");
+      if (!single && FREE_TEXT_FLAGS.test(flag) && /\.\.\.|…/.test(value)) add(i, "texto-livre");
     }
   };
 
   const shellBlock = (from: number, to: number) => {
     for (const s of shellSegments(lines.slice(from, to).join("\n"))) {
-      if (s.quote === "'") continue;
       const at = (needle: string) => from + s.line + s.text.slice(0, s.text.indexOf(needle)).split("\n").length - 1;
       if (s.quote === '"' && /(?<!\\)`/.test(s.text)) add(at("`"), "crase");
-      for (const p of placeholders(s.text)) add(at(p), "placeholder");
+      for (const p of placeholders(s.text, s.quote)) add(at(p), "placeholder");
     }
   };
 
@@ -144,7 +171,7 @@ export function lintPrompt(md: string): Finding[] {
       for (const span of lines[i].matchAll(/`([^`]+)`/g)) {
         const code = span[1];
         if (!/^\s*(npx|gh|git|node|curl|echo|printf)\s/.test(code)) continue;
-        for (const s of shellSegments(code)) if (s.quote !== "'" && placeholders(s.text).length) add(i, "placeholder");
+        for (const s of shellSegments(code)) if (placeholders(s.text, s.quote).length) add(i, "placeholder");
         if (/^\s*(echo|printf)\s.*(\{[^{}"$]+\}|<[A-Za-zÀ-ú][^<>]*>)/.test(code)) add(i, "echo");
       }
     }
@@ -196,6 +223,8 @@ const OLD: [string, Finding["rule"], string][] = [
   ["pergunta e resposta", "texto-livre", '`npx tsx scripts/lib/issue-decisions.ts --pergunta "..." --resposta "..."`'],
   ["pedido do editor", "placeholder", '`npx tsx scripts/check-pending-research.ts --request "{o que o editor pediu}"`'],
   ["remetentes", "placeholder", "```bash\nnpx tsx x.ts --senders {APROVADOS_SEPARADOS_POR_VÍRGULA}\n```"],
+  ["stderr em aspas simples", "placeholder", "banner `render-halt-banner.ts --reason 'sentinel ilegível: {linha [error] do stderr}'`"],
+  ["resposta em aspas simples", "placeholder", "```bash\nnpx tsx x.ts grant --confirmation '{resposta do editor}'\n```"],
   ["texto em javascript", "js", '```javascript\ndocument.execCommand(\'insertText\', false, "<texto do post>");\n```'],
 ];
 
@@ -205,6 +234,11 @@ describe("o lint pega cada forma antiga (#16732)", () => {
       assert.ok(lintPrompt(md).some((f) => f.rule === rule), JSON.stringify(lintPrompt(md)));
     });
   }
+
+  it("aceita id, contagem e URL nossa em comando (#16732)", () => {
+    const ok = "```bash\nnpx tsx x.ts --id '{message_id}' --n {link_count} --url {newsletter_url}\n```";
+    assert.deepEqual(lintPrompt(ok), []);
+  });
 
   it("aceita arquivo, aspas simples, heredoc citado e valor nosso", () => {
     const ok = [

@@ -453,9 +453,10 @@ function parseArgs(argv: string[]): CliArgs {
   };
 
   for (let i = 2; i < argv.length; i++) {
-    switch (argv[i]) {
+    const eq = argv[i].startsWith("--senders=");
+    switch (eq ? "--senders" : argv[i]) {
       case "--senders":
-        args.senders = (argv[++i] ?? "")
+        args.senders = (eq ? argv[i].slice("--senders=".length) : (argv[++i] ?? ""))
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean);

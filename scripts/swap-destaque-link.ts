@@ -307,7 +307,10 @@ export function parseSwapLinkArgs(argv: string[]): SwapLinkArgs {
       skipVerify = true;
       continue;
     }
-    if (argv[i].startsWith("--") && i + 1 < argv.length) {
+    const eq = argv[i].indexOf("=");
+    if (argv[i].startsWith("--") && eq !== -1) {
+      args[argv[i].slice(2, eq)] = argv[i].slice(eq + 1);
+    } else if (argv[i].startsWith("--") && i + 1 < argv.length) {
       args[argv[i].slice(2)] = argv[i + 1];
       i++;
     }

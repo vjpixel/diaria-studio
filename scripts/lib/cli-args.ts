@@ -3,7 +3,8 @@
  * Substitui o pattern args[args.indexOf(flag)+1] que retorna args[0] quando flag ausente.
  */
 
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recordScriptUsage } from "./script-usage.ts";
 
@@ -84,13 +85,38 @@ export function getArg(argv: string[], key: string): string {
   return parseArgs(argv).values[key] ?? "";
 }
 
+/** Arquivo `arg-*` mais velho que isto é sobra de um uso anterior. */
+const ARG_FILE_MAX_AGE_MS = 30 * 60 * 1000;
+
+export class FileArgError extends Error {}
+
+/** Conteúdo de um arquivo de argumento, sem BOM nem quebra final. */
+function readArgFile(key: string, path: string): string {
+  let value: string;
+  let ageMs: number;
+  try {
+    value = readFileSync(path, "utf8");
+    ageMs = Date.now() - statSync(path).mtimeMs;
+  } catch (e) {
+    throw new FileArgError(`--${key}-file: não consegui ler ${path} (${(e as NodeJS.ErrnoException).code ?? "erro"}).`);
+  }
+  value = value.replace(/^\uFEFF/, "").replace(/[\r\n]+$/, "");
+  if (!value.trim()) throw new FileArgError(`--${key}-file: ${path} está vazio.`);
+  if (basename(path).startsWith("arg-") && ageMs > ARG_FILE_MAX_AGE_MS) {
+    throw new FileArgError(`--${key}-file: ${path} foi gravado há mais de 30 minutos; grave de novo.`);
+  }
+  return value;
+}
+
 /**
- * #16732: troca `--<key>-file <caminho>` por `--<key> <conteúdo do arquivo>`,
- * só para as chaves listadas. Texto de terceiro (título, URL, assunto) entra
- * por arquivo gravado com Write, sem passar pelo shell. A quebra de linha
- * final sai; arquivo ausente ou vazio e `--<key>` junto lançam.
+ * Como `expandFileArgs`, mas lança `FileArgError` em vez de sair. Com
+ * `fallback`, arquivo que não serve vira o texto devolvido por ele.
  */
-export function expandFileArgs(argv: readonly string[], keys: readonly string[]): string[] {
+export function readFileArgs(
+  argv: readonly string[],
+  keys: readonly string[],
+  fallback?: (key: string, path: string) => string,
+): string[] {
   const out: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const m = argv[i].match(/^--([^=]+?)-file(?:=(.*))?$/);
@@ -99,18 +125,40 @@ export function expandFileArgs(argv: readonly string[], keys: readonly string[])
       continue;
     }
     const [, key, inline] = m;
-    const path = inline ?? argv[++i];
-    if (!path || path.startsWith("--")) throw new Error(`--${key}-file exige o caminho de um arquivo.`);
-    if (argv.some((a) => a === `--${key}` || a.startsWith(`--${key}=`))) {
-      throw new Error(`--${key} e --${key}-file juntos: passe só um.`);
+    let path: string | undefined = inline;
+    if (path === undefined && argv[i + 1] !== undefined && !argv[i + 1].startsWith("--")) path = argv[++i];
+    const both = argv.some((a) => a === `--${key}` || a.startsWith(`--${key}=`));
+    if (both && fallback) continue; // o valor direto vale
+    let value: string;
+    try {
+      if (!path) throw new FileArgError(`--${key}-file exige o caminho de um arquivo.`);
+      if (both) throw new FileArgError(`--${key} e --${key}-file juntos: passe só um.`);
+      value = readArgFile(key, path);
+    } catch (e) {
+      if (!fallback || !(e instanceof FileArgError)) throw e;
+      value = fallback(key, path || "não informado");
     }
-    const value = readFileSync(path, "utf8").replace(/^\uFEFF/, "").replace(/[\r\n]+$/, "");
-    if (!value.trim()) throw new Error(`--${key}-file: ${path} está vazio.`);
     // Valor começando com `--` seria lido como flag.
     if (value.startsWith("--")) out.push(`--${key}=${value}`);
     else out.push(`--${key}`, value);
   }
   return out;
+}
+
+/**
+ * #16732: troca `--<key>-file <caminho>` por `--<key> <conteúdo do arquivo>`,
+ * só para as chaves listadas. Texto de terceiro (título, URL, assunto) entra
+ * por arquivo gravado com Write, sem passar pelo shell. Arquivo que não serve é
+ * erro de uso: mensagem no stderr e exit 2.
+ */
+export function expandFileArgs(argv: readonly string[], keys: readonly string[]): string[] {
+  try {
+    return readFileArgs(argv, keys);
+  } catch (e) {
+    if (!(e instanceof FileArgError)) throw e;
+    console.error(e.message);
+    process.exit(2);
+  }
 }
 
 /** Atalho: retorna true se --flag está presente. */
@@ -422,7 +470,9 @@ export function parseArgsSimple(argv: string[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a.startsWith("--") && i + 1 < argv.length && !argv[i + 1].startsWith("--")) {
+    if (a.startsWith("--") && a.includes("=")) {
+      out[a.slice(2, a.indexOf("="))] = a.slice(a.indexOf("=") + 1);
+    } else if (a.startsWith("--") && i + 1 < argv.length && !argv[i + 1].startsWith("--")) {
       out[a.slice(2)] = argv[i + 1];
       i++;
     }
@@ -434,8 +484,7 @@ export function parseArgsSimple(argv: string[]): Record<string, string> {
  * #14304: recusa uma flag de valor que apareceu em `argv` sem valor (no fim
  * do array ou seguida de outra `--flag`), caso que `parseArgsSimple` descarta
  * do resultado. Sem isso `--platform --dry-run` cairia no default ("all") em
- * silêncio. Só olha a forma `--key` separada (a única que `parseArgsSimple`
- * entende).
+ * silêncio. Só a forma `--key` separada pode ficar sem valor.
  */
 export function assertSimpleArgValues(
   argv: string[],
@@ -461,6 +510,11 @@ export function parseArgsWithTrueDefault(argv: string[]): Record<string, string>
   const out: Record<string, string> = {};
   for (let i = 0; i < argv.length; i++) {
     if (argv[i].startsWith("--")) {
+      const eq = argv[i].indexOf("=");
+      if (eq !== -1) {
+        out[argv[i].slice(2, eq)] = argv[i].slice(eq + 1);
+        continue;
+      }
       const key = argv[i].slice(2);
       const val = argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[++i] : "true";
       out[key] = val;

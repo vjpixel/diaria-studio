@@ -82,10 +82,10 @@ Pergunta ou afirmação na capa: escolher pela clareza, não pelo formato (a dir
 
 **Pesquisa no YouTube antes de fechar os títulos (#13156), sempre, sem o editor pedir.** Os critérios acima não dizem o que o YouTube mostra para o assunto. Na 261117 o roteiro saiu com "Deepfake de médico vende cura falsa", que passava em todos eles; a pesquisa à mão mostrou que os vídeos com mais views tinham "Drauzio" no título, e o título virou "Drauzio falso: o golpe do remédio com IA". Antes de entregar a primeira versão (e de novo quando um título mudar de assunto):
 
-Gravar com Write, em `_internal/` da edição, `arg-title.txt` (título candidato do horizontal) e `arg-queries.txt` (`{q1}|{q2}|{q3}`), porque vêm de notícia e nunca vão na linha de comando (#16732):
+Gravar com Write, em `_internal/` da edição, `arg-roteiro-title.txt` (título candidato do horizontal) e `arg-roteiro-queries.txt` (`{q1}|{q2}|{q3}`), porque vêm de notícia e nunca vão na linha de comando (#16732):
 
 ```bash
-npx tsx scripts/youtube-title-research.ts --edition-dir data/editions/{AAMM}/{AAMMDD}/ --title-file data/editions/{AAMM}/{AAMMDD}/_internal/arg-title.txt --queries-file data/editions/{AAMM}/{AAMMDD}/_internal/arg-queries.txt
+npx tsx scripts/youtube-title-research.ts --edition-dir data/editions/{AAMM}/{AAMMDD}/ --title-file data/editions/{AAMM}/{AAMMDD}/_internal/arg-roteiro-title.txt --queries-file data/editions/{AAMM}/{AAMMDD}/_internal/arg-roteiro-queries.txt
 ```
 
 - As até 3 queries saem do assunto do vídeo e do nome de quem aparece nele (a pessoa, a empresa, o produto), não só do título do D1. Sem `--queries`, o script as deriva do `--title`. Para o vertical 2, cujo título é próprio, uma query do guia (o "como" do assunto) cabe entre as 3.
