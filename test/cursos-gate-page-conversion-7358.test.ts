@@ -106,7 +106,7 @@ describe("gate-page.ts — evento de conversão só no CADASTRO, nunca na VERIFI
     email.value = "assinante@example.com";
     submit();
     await flush();
-    assert.equal(win.location.href, "/", "verify bem-sucedido redireciona normalmente");
+    assert.match(win.location.href, /^\/\?c=\d+$/, "verify bem-sucedido redireciona normalmente");
     assert.equal(win.dataLayer, undefined, "verificar um assinante já ativo não é conversão nova");
   });
 

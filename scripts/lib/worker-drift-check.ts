@@ -207,6 +207,8 @@ export interface WorkerDriftCheckInput {
   lastDeployedAt: string | null;
   /** ISO 8601 do último commit que tocou `workers/{workerDir}/**`, ou `null` se nenhum commit encontrado. */
   lastCommitAt: string | null;
+  /** #16791: falha do `git log`. Presente = `status: "error"`, nunca `no_data`. */
+  gitError?: string | null;
   /** Mensagem de erro da consulta à Cloudflare API, se houve falha (credencial ausente, API indisponível, worker não encontrado, etc). Quando presente, `lastDeployedAt` é ignorado (não confiável). */
   deployError?: string | null;
   /** Placeholders não resolvidos no wrangler config deste worker (#7092),
@@ -293,6 +295,20 @@ function evaluateWorkerDriftStatus(input: WorkerDriftCheckInput, now: Date): Wor
       lastCommitAt,
       driftMs: null,
       message: `erro ao consultar deploy publicado: ${deployError}`,
+      deployBlockedBy,
+    };
+  }
+
+  // #16791: `git log` que falhou não é "sem commit".
+  if (input.gitError) {
+    return {
+      workerName,
+      workerDir,
+      status: "error",
+      lastDeployedAt,
+      lastCommitAt: null,
+      driftMs: null,
+      message: input.gitError,
       deployBlockedBy,
     };
   }

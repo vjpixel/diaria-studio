@@ -42,7 +42,7 @@ import { clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts";
 import { CURSOS_FULL_HTML } from "./courses-full.generated.ts";
 import { renderGatePage } from "./gate-page.ts";
 import { checkGateRateLimit, checkGateSubscriber, shouldRecheckEmailVerification } from "./gate.ts";
-import { clearSessionCookieHeader, issueSessionCookie, readSession } from "./cookie.ts";
+import { clearSessionCookieHeader, CURSOS_SESSION_COOKIE, issueSessionCookie, readSession } from "./cookie.ts";
 import { handleGateSubscribe, isValidEmailFormat } from "./subscribe.ts";
 import { CURSOS_ALARM_COUNTER_KEYS, incrementKvCounter } from "../../../scripts/lib/shared/cursos-alarm-counters.ts";
 import { matchAiReferrerHost, logAiReferrerHit } from "../../../scripts/lib/shared/ai-referrer-log.ts"; // #4558 Parte C
@@ -212,6 +212,16 @@ async function emailParamAllowed(request: Request, env: Env): Promise<boolean> {
   }
 }
 
+/** #16371: com o conteúdo liberado, o e-mail sai da URL — 303 para a página
+ * limpa, que abre pelo cookie de sessão. */
+function fullPageResponse(request: Request, setCookie: string | null): Response {
+  const url = new URL(request.url);
+  if (url.searchParams.has("email") && (request.method === "GET" || request.method === "HEAD")) {
+    return redirectToCleanUrl(url, ["email"], setCookie, { checkCookie: true });
+  }
+  return html(CURSOS_FULL_HTML, { "Cache-Control": PRIVATE_CACHE_CONTROL, ...(setCookie ? { "Set-Cookie": setCookie } : {}) });
+}
+
 /** Handler do index — resolve qual variante servir. Path A (`?email=`) tem
  * prioridade sobre o cookie (a newsletter é a fonte de verdade mais fresca);
  * cookie é o fallback pra navegação subsequente na mesma sessão.
@@ -238,16 +248,6 @@ async function emailParamAllowed(request: Request, env: Env): Promise<boolean> {
  * critério diferente. Ainda vale a ressalva de que Workers Logs amostra
  * sob volume alto (o sinal pode degradar justo durante uma pane total),
  * mas o caminho de descoberta deixou de ser "um leitor reclamar". */
-/** #16371: com o conteúdo liberado, o e-mail sai da URL — 303 para a página
- * limpa, que abre pelo cookie de sessão. */
-function fullPageResponse(request: Request, setCookie: string | null): Response {
-  const url = new URL(request.url);
-  if (url.searchParams.has("email") && (request.method === "GET" || request.method === "HEAD")) {
-    return redirectToCleanUrl(url, ["email"], setCookie);
-  }
-  return html(CURSOS_FULL_HTML, { "Cache-Control": PRIVATE_CACHE_CONTROL, ...(setCookie ? { "Set-Cookie": setCookie } : {}) });
-}
-
 async function handleIndex(request: Request, env: Env): Promise<Response> {
   try {
     const url = new URL(request.url);
@@ -486,7 +486,7 @@ async function handleGateVerify(request: Request, env: Env): Promise<Response> {
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 import { hardenIdentityResponse, logRequestWithoutIdentity } from "../../../scripts/lib/shared/identity-request.ts";
-import { redirectToCleanUrl } from "../../../scripts/lib/shared/identity-cookie.ts";
+import { cookieLooksBlocked, redirectToCleanUrl, withCookieBlockedNotice } from "../../../scripts/lib/shared/identity-cookie.ts";
 import { PRIVATE_CACHE_CONTROL, withSecurityHeaders, withVaryCookie } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
 export default withSecurityHeaders(withPageUsage("cursos", {
   // #5504 hotfix: `ctx` (ExecutionContext) OPCIONAL — 3º parâmetro padrão do
@@ -545,7 +545,10 @@ async function routeRequest(request: Request, env: Env, ctx?: ExecutionContext):
 
   if (GATED_INDEX_PATHS.includes(url.pathname) && request.method === "GET") {
     // #16389: o que sai neste caminho varia pelo cookie de sessão.
-    return withVaryCookie(await applyEventHighlightExpiry(await handleIndex(request, runtimeEnv), Date.now()));
+    let page = await applyEventHighlightExpiry(await handleIndex(request, runtimeEnv), Date.now());
+    // #16821: veio de um login e o cookie de sessão não voltou.
+    if (cookieLooksBlocked(request, CURSOS_SESSION_COOKIE)) page = await withCookieBlockedNotice(page);
+    return withVaryCookie(page);
   }
   if (url.pathname === "/gate" && request.method === "GET") {
     return html(renderGatePage());

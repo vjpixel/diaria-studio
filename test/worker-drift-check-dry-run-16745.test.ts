@@ -32,4 +32,27 @@ describe("worker-drift-check --dry-run com a API falhando (#16745)", () => {
     assert.match(r.stdout, new RegExp(`${total} de ${total} worker\\(s\\) NÃO verificado\\(s\\)`));
     assert.doesNotMatch(r.stdout, /nenhum drift pendente/);
   });
+
+  it("#16791: `git log` que falha não sai no_data com exit 0", () => {
+    const ok = `data:text/javascript,globalThis.fetch=async()=>Response.json({success:true,result:[]})`;
+    const r = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "--import", ok, "scripts/worker-drift-check.ts", "--dry-run"],
+      {
+        cwd: ROOT,
+        encoding: "utf8",
+        // GIT_DIR inexistente faz todo `git` do CLI falhar.
+        env: {
+          ...process.env,
+          CLOUDFLARE_ACCOUNT_ID: "conta-falsa",
+          CLOUDFLARE_WORKERS_TOKEN: "token-falso",
+          GIT_DIR: resolve(ROOT, "nao-existe-16791"),
+        },
+      },
+    );
+
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stdout, /: error — git log master falhou: /);
+    assert.doesNotMatch(r.stdout, /: no_data/);
+  });
 });
