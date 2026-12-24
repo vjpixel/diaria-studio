@@ -91,6 +91,17 @@ export function perguntaFrequenciaAtiva(
   return true;
 }
 
+/** As edições (AAMMDD) da janela, em ordem; ignora `enabled` (a apuração roda depois). */
+export function edicoesDaJanela(config: Pick<PerguntaFrequenciaConfig, "first_edition" | "editions">): string[] {
+  const first = parseAammdd(config.first_edition);
+  if (first === null || !Number.isInteger(config.editions)) return [];
+  const out: string[] = [];
+  for (let ms = first; out.length < config.editions; ms += 86_400_000) {
+    if (isWeekday(ms)) out.push(new Date(ms).toISOString().slice(2, 10).replaceAll("-", ""));
+  }
+  return out;
+}
+
 export function stripPerguntaFrequencia(html: string): string {
   const block = new RegExp(`${FREQUENCIA_MARKER_START}[\\s\\S]*?${FREQUENCIA_MARKER_END}\\n?`, "g");
   return html.replace(block, "");
@@ -129,7 +140,7 @@ a { color: #007a7a; }
 <a class="brand" href="https://diar.ia.br/">${wordmark}</a>
 <h1>Voto registrado: ${escHtml(opcao.label)}.</h1>
 <p>Você continua recebendo a diar.ia.br como hoje. Quando decidirmos, avisamos na edição.</p>
-<p>Mudou de ideia? Vote de novo na próxima edição: vale o último voto.</p>
+<p>Mudou de ideia? Se a pergunta aparecer em outra edição, vote de novo: vale o voto mais recente.</p>
 </main>
 </body>
 </html>

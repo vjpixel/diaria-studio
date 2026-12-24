@@ -26,6 +26,9 @@ export interface IngestManifestEntry {
   /** Contadores livres do caller (ex: `{ sent: 594, delivered: 251 }` pro
    *  Kit, `{ events: 812 }` pro Brevo) — o manifest não interpreta, só guarda. */
   counts?: Record<string, number>;
+  /** Kit: instante do envio do broadcast (#16571) — sem ele, um broadcast que
+   *  falhou não tem data e não dá pra saber que janela ele abre. */
+  sent_at?: string;
   /** ISO timestamp da última tentativa (sucesso ou falha). */
   fetched_at?: string;
   error?: string;
@@ -55,16 +58,20 @@ export function buildInitialManifest(generatedAt: string): IngestManifest {
  */
 export function mergeManifestEntries(
   existing: IngestManifest,
-  discovered: Array<{ id: string; label?: string }>,
+  discovered: Array<{ id: string; label?: string; sent_at?: string }>,
   generatedAt: string,
 ): IngestManifest {
   const byId = new Map<string, IngestManifestEntry>(existing.entries.map((e) => [e.id, e]));
   for (const d of discovered) {
     const current = byId.get(d.id);
     if (!current) {
-      byId.set(d.id, { id: d.id, label: d.label, status: "pending" });
-    } else if (!current.label && d.label) {
-      byId.set(d.id, { ...current, label: d.label });
+      byId.set(d.id, { id: d.id, label: d.label, status: "pending", ...(d.sent_at ? { sent_at: d.sent_at } : {}) });
+    } else if ((!current.label && d.label) || (!current.sent_at && d.sent_at)) {
+      byId.set(d.id, {
+        ...current,
+        ...(current.label || !d.label ? {} : { label: d.label }),
+        ...(current.sent_at || !d.sent_at ? {} : { sent_at: d.sent_at }),
+      });
     }
   }
   return { generated_at: generatedAt, entries: [...byId.values()] };

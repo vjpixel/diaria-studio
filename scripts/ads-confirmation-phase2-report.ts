@@ -34,6 +34,7 @@ import {
 } from "./lib/ads-confirmation-phase2-report.ts";
 import { loadConfirmationIndex } from "./lib/google-ads-confirmation-batch.ts";
 import { loadMetaConfirmationIndex } from "./lib/meta-capi-confirmation-batch.ts";
+import { loadAberturaDataSafe } from "./lib/primeira-abertura.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const PHASE2_DEFAULT_SINCE = "2026-09-27";
@@ -44,6 +45,7 @@ export interface Phase2Paths {
   googleIndex: string;
   metaIndex: string;
   ga4Latest: string;
+  subscribersDb: string;
 }
 
 export function phase2Paths(dataRoot: string): Phase2Paths {
@@ -52,6 +54,7 @@ export function phase2Paths(dataRoot: string): Phase2Paths {
     googleIndex: resolve(dataRoot, "google-ads", "_confirmation-conversions-sent.json"),
     metaIndex: resolve(dataRoot, "meta-capi", "_confirmation-sent.json"),
     ga4Latest: resolve(dataRoot, "ga4-cache", "latest.json"),
+    subscribersDb: resolve(dataRoot, "diaria-subscribers", "diaria-subscribers.db"),
   };
 }
 
@@ -137,7 +140,16 @@ export function runPhase2Report(
         "Rode no servidor 300 (onde data/ tem as fontes) ou passe --data-root.\n",
     };
   }
+  const aberturas = loadAberturaDataSafe(phase2Paths(dataRoot).subscribersDb, since);
+  if (!aberturas || aberturas.alcanceMs === null) {
+    src.notes.push("store de assinantes ausente ou sem aberturas do Kit: colunas de abertura saem sem dado");
+  } else if (aberturas.manifestErro) {
+    src.notes.push(`${aberturas.manifestErro}: colunas de abertura saem como janela aberta`);
+  } else if (aberturas.lacunas.length > 0) {
+    src.notes.push(`${aberturas.lacunas.length} envio(s) não lido(s) pela ingestão do Kit: janelas que os incluem saem abertas`);
+  }
   const report = buildPhase2Report({
+    aberturas,
     roster: src.roster,
     googleIndex: src.googleIndex,
     metaIndex: src.metaIndex,

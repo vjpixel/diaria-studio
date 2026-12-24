@@ -27,9 +27,10 @@
  */
 
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { resolve, dirname, join, extname } from "node:path";
+import { resolve, dirname, join, extname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { adicionarPerguntaNaPrevia, lerPerguntaFrequencia } from "./lib/pergunta-frequencia-previa.ts";
 
 interface PublicImage {
   url: string;
@@ -144,7 +145,12 @@ function main(): void {
   const editionDir = resolve(ROOT, editionDirArg);
   const outPath = resolve(ROOT, outArg);
 
-  const html = readFileSync(htmlPath, "utf8");
+  let html = readFileSync(htmlPath, "utf8");
+  // #16537: só a prévia da newsletter diária ganha a pergunta de frequência.
+  const edition = basename(editionDir);
+  if (basename(htmlPath) === "newsletter-final.html" && /^\d{6}$/.test(edition)) {
+    html = adicionarPerguntaNaPrevia(html, edition, lerPerguntaFrequencia());
+  }
   const imagesFile = JSON.parse(readFileSync(imagesPath, "utf8")) as PublicImagesFile;
 
   const result = embedImagesAsDataUri(

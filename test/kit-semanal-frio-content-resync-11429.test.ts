@@ -288,4 +288,33 @@ describe("semanal de frio sem a pergunta de frequência (#16510)", () => {
     assert.equal((await publishKitSemanalFrio(MONDAY_DIR, cfgFrioOn, { push: true }, again.d)).status, "already_done");
     assert.deepEqual(again.contentPatches, []);
   });
+
+  for (const [nome, own] of [
+    ["acompanhamento", ownState("scheduled", OLD_HASH)],
+    ["criação", null],
+  ] as const) {
+    it(`link fora dos marcadores: ${nome} recusa, sem PATCH nem criação, e abre alarme`, async () => {
+      const solto = { ...NEW, content: '<a href="https://diar.ia.br/frequencia/os-dois?ed=261102">x</a>' };
+      const t = kit({ own, mainContent: solto });
+      const alarms: string[] = [];
+      t.d.raiseAlarm = (title, body, suffix) => void alarms.push(`${suffix} ${title} ${body}`);
+      const r = await publishKitSemanalFrio(MONDAY_DIR, cfgFrioOn, { push: true }, t.d);
+      assert.equal(r.code, 1);
+      assert.match(("reason" in r && r.reason) || "", /fora dos marcadores/);
+      assert.equal(alarms.length, 1);
+      assert.match(alarms[0]!, /^pergunta-frequencia /);
+      assert.deepEqual(t.contentPatches, []);
+      assert.deepEqual(t.schedules, []);
+    });
+  }
+
+  it("link fora dos marcadores em dry-run não abre alarme", async () => {
+    const solto = { ...NEW, content: '<a href="https://diar.ia.br/frequencia/os-dois?ed=261102">x</a>' };
+    const t = kit({ own: null, mainContent: solto });
+    // Contador: um `assert.fail` aqui dentro seria engolido pelo try/catch do alarme.
+    let alarmes = 0;
+    t.d.raiseAlarm = () => void alarmes++;
+    assert.equal((await publishKitSemanalFrio(MONDAY_DIR, cfgFrioOn, { push: false }, t.d)).code, 1);
+    assert.equal(alarmes, 0);
+  });
 });

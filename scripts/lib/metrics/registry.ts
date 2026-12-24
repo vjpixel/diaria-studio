@@ -122,6 +122,7 @@ import {
   computeLtvCacRatio,
   type ChurnExitEvent,
 } from "../ltv.ts";
+import { ABERTURA_DEFINICAO_DESDE } from "../primeira-abertura.ts";
 
 // ---------------------------------------------------------------------------
 // O contrato (#7175)
@@ -623,14 +624,70 @@ export interface DoiConfirmacaoDiaDeps extends MetricDeps {
   motivoIndeterminado?: string;
   /** #8552: safra sem filtro do form DOI (inclui órfãos) — taxa vira piso. */
   semFiltroDoi?: boolean;
+  /** #16571: presente = safra medida por primeira abertura (safras desde
+   *  `ABERTURA_DEFINICAO_DESDE`); os campos de confirmação são ignorados. O
+   *  CHAMADOR decide pela data da safra. */
+  abertura?: AberturaDiaDeps;
+}
+
+export interface AberturaSafraDeps {
+  cohort: ReadonlyArray<{ id: number; abriu: boolean; canal?: string }>;
+  semDado: number;
+  motivoIndeterminado?: string;
+}
+
+export interface AberturaDiaDeps {
+  /** Safra do dia da janela, abertura em até 7 dias: é o `valor`. */
+  d7: AberturaSafraDeps;
+  /** Safra madura de 30 dias (outra data), só para a decomposição `canal`. */
+  d30?: AberturaSafraDeps & { safra: string };
+}
+
+/** Taxa por canal de uma safra de abertura, com o mesmo piso de n<5. */
+function aberturaPorCanal(safra: AberturaSafraDeps, sufixo: string): MetricSeriesPoint[] {
+  return doiConfirmacaoPorCanal(safra.cohort.map((m) => ({ id: m.id, confirmed: m.abriu, canal: m.canal }))).map((p) => ({
+    chave: `${p.chave} · ${sufixo}`,
+    valor: p.valor,
+  }));
+}
+
+function computarAbertura(args: { janela: Janela; decomposicao?: string }, abertura: AberturaDiaDeps): MetricResult {
+  const { d7, d30 } = abertura;
+  const prefixo = `primeira abertura (safras desde ${ABERTURA_DEFINICAO_DESDE}; antes: confirmação do double opt-in)`;
+  if (d7.cohort.length === 0) {
+    return indeterminado(args.janela, `${prefixo}: ${d7.motivoIndeterminado ?? "sem dado de abertura"}`);
+  }
+  if (d7.cohort.length < DOI_CONFIRMACAO_MIN_N) {
+    return indeterminado(
+      args.janela,
+      `${prefixo}: ${d7.cohort.length} cadastro(s) com dado de abertura — abaixo do piso de n=${DOI_CONFIRMACAO_MIN_N}`,
+    );
+  }
+  const abriram = d7.cohort.filter((m) => m.abriu).length;
+  const r = piso(
+    abriram / d7.cohort.length,
+    args.janela,
+    null,
+    `${prefixo}: abriu alguma edição em até 7 dias; ${d7.semDado} cadastro(s) sem dado fora do denominador; ` +
+      "aberturas lidas uma vez, na ingestão seguinte ao envio",
+  );
+  r.razao = { numerador: abriram, denominador: d7.cohort.length };
+  if (args.decomposicao === "canal") {
+    r.series = [...aberturaPorCanal(d7, "7d"), ...(d30 ? aberturaPorCanal(d30, `30d (safra ${d30.safra})`) : [])];
+  }
+  return r;
 }
 
 const doiConfirmacaoDiaDef: MetricDef<DoiConfirmacaoDiaDeps> = {
   id: "doi-confirmacao-dia",
-  nome: "Taxa de confirmação do double opt-in",
+  nome: "Primeira abertura em 7 dias (até 22/12/2026: confirmação DOI)",
   produto: "diaria",
   etapa: "ativacao",
   definicao:
+    `DEFINIÇÃO MUDA em ${ABERTURA_DEFINICAO_DESDE} (#16571, cadastro do Brasil passa a nascer ativo). ` +
+    "Safras desde essa data — razão: quantos da safra de D abriram alguma edição enviada em até 7 dias do cadastro ÷ " +
+    "cadastros da safra com dado de abertura (denominador sem os sem dado; 30 dias na decomposicao 'canal'); só entra " +
+    "com a janela inteira passada. Safras anteriores — " +
     "razão: quantos da safra de D (created com state inactive no snapshot diário de D) " +
     "registraram confirmação (state=active) até a maturação de 48h ÷ tamanho da safra (denominador = safra " +
     "do dia D, fixado no snapshot de criação, nunca encolhe). Nunca renderiza com n<5. " +
@@ -644,7 +701,8 @@ const doiConfirmacaoDiaDef: MetricDef<DoiConfirmacaoDiaDeps> = {
   decomposicoes: ["canal"],
   async computar(args) {
     validarDecomposicao(doiConfirmacaoDiaDef, args.decomposicao);
-    const { cohort, motivoIndeterminado, semFiltroDoi } = args.deps;
+    const { cohort, motivoIndeterminado, semFiltroDoi, abertura } = args.deps;
+    if (abertura) return computarAbertura(args, abertura);
     // #8552 (a): quando o snapshot do dia carrega `doi_form` (participação em
     // KIT_DOI_FORM_ID), `buildDoiConfirmationCohort` já restringe a safra a
     // quem estava vinculado ao form; sem esse dado (snapshots antigos) a safra
