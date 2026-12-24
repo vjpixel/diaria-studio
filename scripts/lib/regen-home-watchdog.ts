@@ -18,6 +18,9 @@
  *   3. Se não, e não houver run de `regen-home.yml` em andamento criada hoje,
  *      dispara `gh workflow run regen-home.yml --ref master` (o workflow já tem
  *      `workflow_dispatch` e é idempotente: sem diff, termina sem PR).
+ *      Se a run observada termina sem sucesso antes do prazo (teste instável,
+ *      API oscilando), dispara de novo, até `MAX_DISPATCHES`; falha do `gh`
+ *      é retentada a cada leitura (#16865).
  *   4. Reconfere a home a cada poucos minutos até o prazo (07:00 BRT); se ainda
  *      faltar, alarma o editor (`notifyEditor`, severidade `acao`).
  *
@@ -42,6 +45,7 @@ export const ALARM_DEADLINE_UTC_HOUR = 10;
  * PR, #16376) e o `deploy-site.yml` roda depois do merge. */
 export const MIN_POLL_WINDOW_MS = 30 * 60 * 1000;
 export const POLL_INTERVAL_MS = 2 * 60 * 1000;
+export const MAX_DISPATCHES = 2;
 
 /** Slugs de edição cuja data de envio (`<lastmod>`, dia civil) é `todayBrt`. */
 export function expectedSlugsForDay(sitemapXml: string, todayBrt: string): string[] {
@@ -85,6 +89,15 @@ export function findActiveRunToday(runs: WorkflowRun[], todayBrt: string): Workf
   );
 }
 
+/** A run mais nova (maior `databaseId`) acima de `afterId`. */
+export function latestRunAfter(runs: WorkflowRun[], afterId: number): WorkflowRun | null {
+  let latest: WorkflowRun | null = null;
+  for (const r of runs) {
+    if ((r.databaseId ?? 0) > (latest?.databaseId ?? afterId)) latest = r;
+  }
+  return latest;
+}
+
 /** Instante do prazo do alarme (07:00 BRT) no dia BRT `todayBrt` (YYYY-MM-DD).
  * #9987: derivado do dia BRT, não do dia UTC de `now` — entre 21:00 e 23:59
  * BRT (00:00-02:59 UTC do dia seguinte) o dia UTC já virou e o prazo caía nas
@@ -113,6 +126,8 @@ export interface WatchdogDeps {
   now: () => Date;
   sleep: (ms: number) => Promise<void>;
   log: (msg: string) => void;
+  /** `--dry-run`: decide uma vez e sai, sem entrar na espera. */
+  oneShot?: boolean;
 }
 
 export async function listRegenHomeRuns(gh: WatchdogDeps["gh"]): Promise<WorkflowRun[]> {
@@ -128,8 +143,8 @@ export async function listRegenHomeRuns(gh: WatchdogDeps["gh"]): Promise<Workflo
  * Fluxo completo. Nunca lança por falha de rede na LEITURA do site
  * (`cannot-verify`, sem disparo e sem alarme — mesma regra do
  * `check-kv-image-binding.ts`: rede fora não vira falso alarme). Falha do
- * `gh` ao listar/disparar vira `atrasada` com o erro no detalhe — aí sim o
- * editor precisa saber, porque a home segue sem a edição.
+ * `gh` ao listar/disparar é retentada até o prazo; persistindo, vira
+ * `atrasada` com o erro no detalhe — a home segue sem a edição.
  */
 export async function runRegenHomeWatchdog(deps: WatchdogDeps): Promise<WatchdogOutcome> {
   const start = deps.now();
@@ -152,37 +167,67 @@ export async function runRegenHomeWatchdog(deps: WatchdogDeps): Promise<Watchdog
     return { status: "cannot-verify", todayBrt, detail: `home: ${(e as Error).message}` };
   }
 
-  let dispatched = false;
-  try {
-    const active = findActiveRunToday(await listRegenHomeRuns(deps.gh), todayBrt);
-    if (active) {
-      deps.log(`run ${active.databaseId ?? "?"} de ${REGEN_HOME_WORKFLOW} já ${active.status} — não disparo outra`);
-    } else {
+  let dispatches = 0;
+  // Só runs com id maior que este contam como "a que estou esperando".
+  let watchAfterId: number | null = null;
+  let ghError = "";
+  let deadlineMs = Math.max(alarmDeadline(todayBrt).getTime(), start.getTime() + MIN_POLL_WINDOW_MS);
+
+  const dispatchIfNeeded = async (): Promise<void> => {
+    if (dispatches >= MAX_DISPATCHES) return;
+    try {
+      const runs = await listRegenHomeRuns(deps.gh);
+      ghError = "";
+      const active = findActiveRunToday(runs, todayBrt);
+      if (active) {
+        if (watchAfterId === null) {
+          watchAfterId = (active.databaseId ?? 1) - 1;
+          deps.log(`run ${active.databaseId ?? "?"} de ${REGEN_HOME_WORKFLOW} já ${active.status} — não disparo outra`);
+        }
+        return;
+      }
+      if (watchAfterId !== null) {
+        // Sem run nova na lista (dispatch ainda não apareceu) ou run com
+        // sucesso (falta o deploy): espera.
+        const latest = latestRunAfter(runs, watchAfterId);
+        if (!latest || latest.status !== "completed" || latest.conclusion === "success") return;
+        deps.log(`run ${latest.databaseId} terminou em ${latest.conclusion ?? "?"}`);
+      }
       const r = await deps.gh(["workflow", "run", REGEN_HOME_WORKFLOW, "--ref", "master"]);
       if (r.code !== 0) throw new Error(`gh workflow run falhou (exit ${r.code}): ${r.stderr.trim()}`);
-      dispatched = true;
-      deps.log(`home sem /p/${slug} — disparei ${REGEN_HOME_WORKFLOW} (workflow_dispatch)`);
+      dispatches++;
+      watchAfterId = Math.max(0, ...runs.map((x) => x.databaseId ?? 0));
+      // A 2ª run precisa de uma janela inteira antes do alarme.
+      if (dispatches > 1) deadlineMs = Math.max(deadlineMs, deps.now().getTime() + MIN_POLL_WINDOW_MS);
+      deps.log(`home sem /p/${slug} — disparei ${REGEN_HOME_WORKFLOW} (workflow_dispatch ${dispatches}/${MAX_DISPATCHES})`);
+    } catch (e) {
+      ghError = (e as Error).message;
+      deps.log(ghError);
     }
-  } catch (e) {
-    return { status: "atrasada", todayBrt, slug, dispatched, detail: (e as Error).message };
-  }
+  };
 
-  const deadlineMs = Math.max(alarmDeadline(todayBrt).getTime(), start.getTime() + MIN_POLL_WINDOW_MS);
+  const late = (detail: string): WatchdogOutcome => ({
+    status: "atrasada",
+    todayBrt,
+    slug,
+    dispatched: dispatches > 0,
+    detail,
+  });
+
+  await dispatchIfNeeded();
+  if (deps.oneShot) return late(ghError || "--dry-run: não esperei a home");
+
   let lastError = "";
   while (deps.now().getTime() < deadlineMs) {
     await deps.sleep(POLL_INTERVAL_MS);
     try {
-      if (await homeHasEdition()) return { status: "ok", todayBrt, slug, dispatched };
+      if (await homeHasEdition()) return { status: "ok", todayBrt, slug, dispatched: dispatches > 0 };
       lastError = "";
     } catch (e) {
       lastError = ` (última leitura da home falhou: ${(e as Error).message})`;
     }
+    if (deps.now().getTime() < deadlineMs) await dispatchIfNeeded();
   }
-  return {
-    status: "atrasada",
-    todayBrt,
-    slug,
-    dispatched,
-    detail: `home ainda sem /p/${slug} no prazo de 07:00 BRT${lastError}`,
-  };
+  const ghDetail = ghError ? ` (último erro do gh: ${ghError})` : "";
+  return late(`home ainda sem /p/${slug} no prazo de 07:00 BRT${lastError}${ghDetail}`);
 }
