@@ -19,6 +19,15 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  ERROR_LOG_KIND,
+  errorLogHandled,
+  errorLogKey,
+  handledEntries,
+  readErrorLog,
+  signalKey,
+  type ReportFile,
+} from "./lib/auto-reporter-keys.ts";
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { editionsRoot } from "./lib/edition-paths.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
@@ -42,22 +51,6 @@ interface DraftFile {
   signals?: Signal[];
 }
 
-interface ReportedFile {
-  reported?: Array<{ signal_kind?: string }>;
-  skipped?: Array<{ signal_kind?: string }>;
-  // #4346: aliases observados na prática por drift do agente auto-reporter
-  // (schema documentado em `.claude/agents/auto-reporter.md` §7 é
-  // `reported[]`/`skipped[]`, mas o agente não é 100% determinístico ao
-  // gravar o arquivo — variações históricas já vistas no repo: `reports[]`
-  // (260729), `signals_processed[]` (260505), `signals[]` (260526),
-  // `results[]` (260602)). Tratar qualquer um desses arrays como evidência
-  // de processamento evita falso-positivo permanente de "pendente".
-  reports?: Array<{ signal_kind?: string }>;
-  signals_processed?: Array<{ signal_kind?: string }>;
-  signals?: Array<{ signal_kind?: string }>;
-  results?: Array<{ signal_kind?: string }>;
-}
-
 function summarizeSignals(signals: Signal[]): string {
   const counts: Record<string, number> = {};
   for (const s of signals) {
@@ -70,25 +63,28 @@ function summarizeSignals(signals: Signal[]): string {
 }
 
 /**
- * Retorna true se o draft foi totalmente processado — tanto `reported` quanto
- * `skipped` juntos cobrem todos os signals.
+ * Retorna true se o draft foi totalmente processado: nenhuma falha em aberto e
+ * cada sinal coberto pela própria chave (#16737) ou por uma entrada do formato
+ * antigo, sem chave (#4346, contadas uma a uma).
  */
 export function isDraftProcessed(
   draftSignals: Signal[],
-  reportedFile: ReportedFile | null,
+  reportedFile: ReportFile | null,
+  edition = "",
 ): boolean {
-  if (!reportedFile) return false;
-  // #4346: soma todos os aliases de schema conhecidos, não só `reported`/
-  // `skipped`. Cada array conta uma vez (nenhum já visto na prática combina
-  // 2+ aliases no mesmo arquivo, mas somar todos é seguro mesmo se combinar).
-  const handledCount =
-    (reportedFile.reported?.length ?? 0) +
-    (reportedFile.skipped?.length ?? 0) +
-    (reportedFile.reports?.length ?? 0) +
-    (reportedFile.signals_processed?.length ?? 0) +
-    (reportedFile.signals?.length ?? 0) +
-    (reportedFile.results?.length ?? 0);
-  return handledCount >= draftSignals.length;
+  if (!reportedFile) return draftSignals.length === 0;
+  if (reportedFile.dismissed) return true;
+  const keys = draftSignals.map((s) => signalKey(edition, s));
+  // Falha de um sinal que já não está no draft não prende o draft, nem a do
+  // `error.md`: quem decide essa é o `errorLogHandled`, pelo conteúdo atual.
+  const openFailure = (reportedFile.failed ?? []).some(
+    (e) => e.signal_kind !== ERROR_LOG_KIND && (!e.signal_keys || e.signal_keys.some((k) => keys.includes(k))),
+  );
+  if (openFailure) return false;
+  const handled = handledEntries(reportedFile);
+  const sent = new Set(handled.flatMap((e) => e.signal_keys ?? []));
+  const legacy = handled.filter((e) => !e.signal_keys).length;
+  return keys.filter((k) => !sent.has(k)).length <= legacy;
 }
 
 export function findPendingDrafts(
@@ -120,26 +116,27 @@ export function findPendingDrafts(
       continue; // draft malformado, ignorar
     }
     const signals = draft.signals ?? [];
-    if (signals.length === 0) continue; // draft vazio, nada pra reportar
-
     const reportedPath = resolve(editionDir, "_internal/issues-reported.json");
-    let reported: ReportedFile | null = null;
+    let reported: ReportFile | null = null;
     if (existsSync(reportedPath)) {
       try {
-        reported = JSON.parse(readFileSync(reportedPath, "utf8")) as ReportedFile;
+        reported = JSON.parse(readFileSync(reportedPath, "utf8")) as ReportFile;
       } catch {
         reported = null;
       }
     }
 
-    if (isDraftProcessed(signals, reported)) continue;
+    const origin = draft.edition ?? edition;
+    const errorLog = readErrorLog(editionDir);
+    const errorPending = errorLog !== "" && !errorLogHandled(reported ?? {}, errorLogKey(origin, errorLog));
+    if (!errorPending && isDraftProcessed(signals, reported, origin)) continue;
 
     pending.push({
       edition,
       draft_path: draftPath,
-      signal_count: signals.length,
+      signal_count: signals.length + (errorPending ? 1 : 0),
       has_report: reported !== null,
-      summary: summarizeSignals(signals),
+      summary: [summarizeSignals(signals), errorPending ? "1 error.md" : ""].filter(Boolean).join(", "),
     });
   }
 
