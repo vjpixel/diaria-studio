@@ -86,6 +86,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
+import { safeFetch } from "./lib/safe-fetch.ts";
 
 export interface LinkIssue {
   type: "link_dead" | "link_timeout" | "link_redirect_chain_long";
@@ -440,11 +441,12 @@ async function headWithRedirects(url: string, fetchImpl: typeof fetch): Promise<
     const controller = new AbortController();
     const t = setTimeout(() => controller.abort(), HEAD_TIMEOUT_MS);
     try {
-      const res = await fetchImpl(current, {
-        method: "HEAD",
-        redirect: "manual",
-        signal: controller.signal,
-      });
+      // #16379: o link vem do e-mail; cada salto é validado antes de pedido.
+      const res = await safeFetch(
+        current,
+        { method: "HEAD", redirect: "manual", signal: controller.signal },
+        { fetchImpl },
+      );
       lastStatus = res.status;
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get("location");
@@ -503,11 +505,7 @@ async function headWithRedirects(url: string, fetchImpl: typeof fetch): Promise<
   const controller = new AbortController();
   const t = setTimeout(() => controller.abort(), HEAD_TIMEOUT_MS);
   try {
-    const res = await fetchImpl(current, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-    });
+    const res = await safeFetch(current, { method: "GET", signal: controller.signal }, { fetchImpl });
     lastStatus = res.status;
     // #9991: só o status importa; corpo não lido segura o socket e a saída via exitCode.
     await res.body?.cancel().catch(() => {});
