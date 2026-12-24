@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { adicionarPerguntaNaPrevia, NOTA_PREVIA_FREQUENCIA } from "../scripts/lib/pergunta-frequencia-previa.ts";
 import {
   perguntaFrequenciaAtiva,
   parseFrequenciaUrl,
@@ -63,6 +66,8 @@ test("bloco: só no esp kit, dentro da janela, antes do D1 e depois da abertura"
   assert.ok(pos < kit.indexOf("Destaque um"), "antes do D1");
   for (const o of FREQUENCIA_OPCOES) assert.ok(kit.includes(frequenciaUrl(o.slug, "261224")), o.slug);
   assert.doesNotMatch(kit, /[→←]/);
+  // O espaço separa os botões onde a margem de inline é ignorada (Outlook).
+  assert.equal(kit.match(/\/frequencia\/[^"]+"[^>]*>[^<]*<\/a> <a /g)?.length, FREQUENCIA_OPCOES.length - 1);
   assert.equal(stripPerguntaFrequencia(kit).includes("/frequencia/"), false);
   assert.ok(stripPerguntaFrequencia(kit).includes("Destaque um"));
   for (const opts of [{}, { esp: "brevo" as const }, { esp: "brevo" as const, fullDocument: true }, { fullDocument: true }]) {
@@ -122,12 +127,13 @@ const drain = (...emails: string[]) => ({ emails, descartadas: 0 });
 const link = `${frequenciaUrl("todo-dia", "261224")}&utm_source=q`;
 const fakeDeps = (over: Partial<ResultadoDeps> = {}): ResultadoDeps => ({
   listCompleted: async () =>
-    [broadcast(1), broadcast(3, { subject: "[teste] s" }), broadcast(4), broadcast(5, { send_at: "2026-12-01T09:00:00Z" })] as never,
+    [broadcast(1), broadcast(3, { subject: "[teste] s" }), broadcast(6, { subject: "[TESTE] s" }), broadcast(4), broadcast(5, { send_at: "2026-12-01T09:00:00Z" })] as never,
   getContent: async (id) => (id === 4 ? "<p>sem bloco</p>" : `<a href="${frequenciaUrl("todo-dia", "261224")}">`),
   getRecipients: async () => 1,
   getLinkClicks: async () => [{ url: link, unique_clicks: 1 }, { url: "https://example.com", unique_clicks: 9 }] as never,
   clickers: async () => drain("1@x.com"),
   audience: async () => drain("1@x.com"),
+  testEmails: async () => [],
   ...over,
 });
 
@@ -149,6 +155,89 @@ test("coleta: divergência vira aviso; zero do filtro e enviados vazios são err
   assert.match(formatarResultado(apurarFrequencia(got.broadcasts), got.avisos), /AVISO: /);
   await assert.rejects(coletarVotos("261224", fakeDeps({ clickers: async () => drain() })), /não devolveu ninguém/);
   await assert.rejects(coletarVotos("261224", fakeDeps({ audience: async () => drain() })), /enviados veio vazio/);
+});
+
+test("coleta: nenhum broadcast é erro; edição já passada sem broadcast vira aviso", async () => {
+  await assert.rejects(coletarVotos("261224", fakeDeps({ listCompleted: async () => [] })), /nenhum broadcast/);
+  await assert.rejects(coletarVotos("261224", fakeDeps({ getContent: async () => "<p>sem bloco</p>" })), /nenhum broadcast/);
+  const { avisos } = await coletarVotos("261224", fakeDeps(), { editions: 6, now: new Date("2026-12-29T08:00:00Z") });
+  assert.deepEqual(
+    avisos.map((a) => a.match(/^edição (\d{6})/)?.[1]),
+    ["261225", "261228"],
+    "261229 ainda não saiu às 05:00 BRT",
+  );
+});
+
+test("coleta: aberturas vazias viram aviso", async () => {
+  const got = await coletarVotos("261224", fakeDeps({ audience: async (_id, type) => (type === "opens" ? drain() : drain("1@x.com")) }));
+  assert.match(got.avisos.join("\n"), /aberturas veio vazio/);
+});
+
+test("coleta: único votante apagado do Kit só segue com --seguir-sem-votante, sem o voto", async () => {
+  const doisLinks = (cliquesVazio: number) =>
+    fakeDeps({
+      getLinkClicks: async () =>
+        [
+          { url: link, unique_clicks: cliquesVazio },
+          { url: frequenciaUrl("os-dois", "261224"), unique_clicks: 1 },
+        ] as never,
+      clickers: async (_id, url) => (url === link ? drain() : drain("2@x.com")),
+    });
+  await assert.rejects(coletarVotos("261224", doisLinks(1)), /--seguir-sem-votante/);
+  for (const n of [1, 2]) {
+    const got = await coletarVotos("261224", doisLinks(n), { seguirSemVotante: true });
+    assert.deepEqual(got.broadcasts.map((x) => x.votes), [{ "os-dois": ["2@x.com"] }]);
+    assert.match(got.avisos.join("\n"), /ficaram de fora/);
+  }
+  const seguir = { seguirSemVotante: true };
+  await assert.rejects(coletarVotos("261224", doisLinks(3), seguir), /Não parece votante apagado/);
+  await assert.rejects(coletarVotos("261224", fakeDeps({ clickers: async () => drain() }), seguir), /todos os links vazios/);
+});
+
+test("coleta: voto de endereço de teste é avisado e continua na conta; leitura falha vira aviso", async () => {
+  const got = await coletarVotos("261224", fakeDeps({ testEmails: async () => [" 1@X.com ", "outro@x.com"] }));
+  assert.match(got.avisos.join("\n"), /^1 votante\(s\) são endereços que recebem o e-mail de teste/);
+  assert.equal(apurarFrequencia(got.broadcasts).votos["todo-dia"], 1);
+  assert.doesNotMatch(got.avisos.join("\n"), /@/);
+  const falhou = await coletarVotos(
+    "261224",
+    fakeDeps({
+      testEmails: async () => {
+        throw new Error("429");
+      },
+    }),
+  );
+  assert.match(falhou.avisos.join("\n"), /endereços de teste não lidos \(429\)/);
+});
+
+test("prévia do gate 4: mostra o bloco só na janela, depois do body, sem duplicar o do Kit", () => {
+  const neutro = renderHTML(content("261231") as never, { fullDocument: true });
+  const na = adicionarPerguntaNaPrevia(neutro, "261231", { ...cfg, editions: 6 });
+  assert.ok(na.includes(NOTA_PREVIA_FREQUENCIA));
+  assert.ok(na.includes(frequenciaUrl("os-dois", "261231")));
+  assert.ok(na.indexOf(NOTA_PREVIA_FREQUENCIA) > na.search(/<body/i));
+  assert.equal(adicionarPerguntaNaPrevia(neutro, "270101", { ...cfg, editions: 6 }), neutro);
+  assert.equal(adicionarPerguntaNaPrevia(na, "261231", { ...cfg, editions: 6 }), na);
+});
+
+test("embed-images-base64: só newsletter-final.html ganha o bloco, e o arquivo de origem não muda", () => {
+  const root = mkdtempSync(join(tmpdir(), "previa-16537-"));
+  const dir = join(root, "261224");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "images.json"), "{}");
+  for (const [nome, leva] of [["newsletter-final.html", true], ["social-preview.html", false]] as const) {
+    writeFileSync(join(dir, nome), "<p>x</p>");
+    const out = join(dir, `out-${nome}`);
+    const r = spawnSync(
+      process.execPath,
+      ["--import", "tsx", resolve("scripts/embed-images-base64.ts"), "--html", join(dir, nome), "--images", join(dir, "images.json"), "--edition-dir", dir, "--out", out],
+      { encoding: "utf8" },
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(out, "utf8").includes("/frequencia/"), leva, nome);
+    assert.equal(readFileSync(join(dir, nome), "utf8"), "<p>x</p>");
+  }
+  rmSync(root, { recursive: true, force: true });
 });
 
 const publicFile = (path: string) => resolve("workers/site/public", `.${path}`, "index.html");
