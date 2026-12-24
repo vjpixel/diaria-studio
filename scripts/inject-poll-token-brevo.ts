@@ -278,7 +278,7 @@ export async function run(args: {
     }
 
     const result = await processBatch(needsPatch, CONCURRENCY, async (item) => {
-      // Grava a entrada reversa PRIMEIRO — mesma garantia de segurança de
+      // Grava a entrada reversa PRIMEIRO — mesma garantia de segurança
       // do injetor Beehiiv: se o PUT da Brevo falhar depois, o pior caso
       // é uma entrada KV órfã (sem custo real), nunca um atributo publicado
       // sem a entrada reversa correspondente (que faria o link 400 pro leitor).

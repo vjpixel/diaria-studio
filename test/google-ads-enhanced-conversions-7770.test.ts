@@ -1,24 +1,19 @@
 /**
  * test/google-ads-enhanced-conversions-7770.test.ts (#7770)
  *
- * Cobre `scripts/lib/google-ads-enhanced-conversions.ts` (o CLI de
- * upload direto saiu na #16520):
+ * Cobre `scripts/lib/google-ads-enhanced-conversions.ts`:
  *   - normalização/hash de e-mail (SHA-256, valor conhecido);
  *   - filtro de e-mail de teste do editor (`vjpixel+...@gmail.com`,
  *     inclusive o exemplo `vjpixel+gtm-teste*` citado na própria issue);
  *   - rejeição de timestamp pós-corte (lote inteiro, salvo
- *     `--allow-past-cutoff`);
- *   - exigência de `--conversion-action-id`;
- *   - dry-run (default) não faz NENHUMA chamada de rede.
+ *     `allowPastCutoff`);
+ *   - resource name da ação de conversão, payload e parsing do JSON de entrada.
  *
- * Nunca chama a API real do Google Ads — todo `fetch` é injetado/mockado.
+ * Tudo puro: o módulo não faz chamada de rede.
  */
-import { describe, it, mock } from "node:test";
+import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 import {
   normalizeEmailForHashing,
