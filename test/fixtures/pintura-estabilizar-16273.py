@@ -95,6 +95,19 @@ for desvio in (24, -24, 32, -32):
     folha = np.clip(folha.astype(int) + ruido.integers(-20, 21, folha.shape), 0, 255).astype(np.uint8)
     assert alturas(folha) == list(np.diff(cortes)), f"desvio {desvio}: {alturas(folha)}"
 
+# #16772: emenda deslocada E borda de mesa mais forte, nos dois eixos e sentidos.
+for desvio in (24, -24, 32, -32):
+    cortes = [0, 400 + desvio, 800 + desvio, 1200 + desvio, 1600]
+    folha = np.full((1600, 1600, 3), 40, np.uint8)
+    for a, b in zip(cortes, cortes[1:]):
+        folha[a + 120 : b - 16] = 200
+        folha[b - 16 : b] = 70
+    for imagem in (folha, folha[::-1].copy()):
+        esperado = list(np.diff(cortes)) if imagem is folha else list(np.diff(cortes))[::-1]
+        assert alturas(imagem) == esperado, f"mesa e desvio {desvio}: {alturas(imagem)}, esperado {esperado}"
+        ps = p.paineis(imagem.transpose(1, 0, 2).copy(), 4, 0)
+        assert [x.shape[1] for x in ps[:4]] == esperado, f"mesa horizontal e desvio {desvio}"
+
 # #16669: poses do roteiro deslocadas na horizontal (até 37 px na 261224).
 rng = np.random.default_rng(4)
 fim = np.full((p.H, p.W, 3), 60, np.uint8)
