@@ -29,8 +29,8 @@
 import "dotenv/config";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, hostname, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
@@ -206,6 +206,25 @@ function report(failures: Array<{ item: unknown; error: Error }>): number {
   return failures.length ? 1 : 0;
 }
 
+/**
+ * #16584: o `carrossel-rodizio produzir` espera este processo bloqueado, sem poder renovar o
+ * `estado.json`, e pintar pode passar do prazo em que a produção é dada como morta. Cada imagem
+ * renova o sinal, só quando quem chamou é o dono do registro (rodada à mão não mexe).
+ */
+export function keepProductionAlive(dir: string, parentPid: number = process.ppid): void {
+  const file = join(dir, "estado.json");
+  try {
+    if (!existsSync(file)) return;
+    const state = JSON.parse(readFileSync(file, "utf8")) as { etapa?: string; pid?: number; host?: string; atualizado?: string };
+    if (state.etapa !== "produzindo" || state.pid !== parentPid || state.host !== hostname()) return;
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ ...state, atualizado: new Date().toISOString() }, null, 2) + "\n");
+    renameSync(tmp, file);
+  } catch (e) {
+    console.warn(`[aviso] não renovei o sinal de vida em ${file}: ${(e as Error).message}`);
+  }
+}
+
 const sha = (...parts: Array<string | Buffer>) => {
   const h = createHash("sha256");
   for (const p of parts) h.update(createHash("sha256").update(p).digest());
@@ -354,7 +373,7 @@ async function main(): Promise<number> {
     skipped(ready);
     return report(
       await runPool(scenes.filter((n) => !ready.includes(n)), limit, async (n) => {
-        await codex(prompt(n), at(`roteiro-${n}.jpg`), ref ? [ref] : []);
+        await codex(prompt(n), at(`roteiro-${n}.jpg`), ref ? [ref] : []).finally(() => keepProductionAlive(dir));
         dropPaint(n);
         writeFileSync(hashFile(n), hash(n));
       }),
@@ -390,7 +409,7 @@ async function main(): Promise<number> {
       }
       todo.push(...ks.map((k) => ({ n, k })));
     }
-    const failures = await runPool(todo, limit, ({ n, k }) => codex(PAINT_PROMPT, paintFile(dir, n, k), [join(wip, `guia-${n}-${k}.jpg`)]));
+    const failures = await runPool(todo, limit, ({ n, k }) => codex(PAINT_PROMPT, paintFile(dir, n, k), [join(wip, `guia-${n}-${k}.jpg`)]).finally(() => keepProductionAlive(dir)));
     return report([...badStoryboards, ...failures]);
   }
 
