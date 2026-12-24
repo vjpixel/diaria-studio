@@ -131,12 +131,14 @@ function main() {
     process.exit(1);
   }
 
+  // Quem encerra o wrapper (timeout de um chamador) encerra o `gh` junto.
+  // Antes do spawn: sinal que chega logo depois dele mataria só o wrapper.
+  let child;
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
   // O stdin já lido é reenviado por pipe; nos demais casos o filho herda.
-  const child = spawn(realGh, argv, {
+  child = spawn(realGh, argv, {
     stdio: [needsStdin ? "pipe" : "inherit", "inherit", "inherit"],
   });
-  // Quem encerra o wrapper (timeout de um chamador) encerra o `gh` junto.
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
   child.on("error", (err) => {
     process.stderr.write(`gh-wrapper: falha ao executar \`gh\` real: ${err.message}\n`);
     process.exit(1);
