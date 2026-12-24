@@ -27,9 +27,6 @@ const ALLOW: { file: string; contains: string; why: string }[] = [
   // Texto escrito por nós e aprovado pelo editor; o script não tem opção por arquivo.
   ...(
     [
-      ["diaria-artigo-especial", "{título curto}", "skill descontinuada (#14533)."],
-      ["diaria-artigo-especial", "{title do artigo}", "skill descontinuada (#14533)."],
-      ["diaria-artigo-especial", "{1 frase de gancho", "skill descontinuada (#14533)."],
       ["diaria-clarice-envio", "{assunto do ciclo}", "assunto do ciclo, nosso."],
       ["diaria-clarice-novos", "{ASSUNTO}", "assunto da edição mensal, nosso."],
       ["diaria-manual-bolso", "{o que a pessoa leva", "frase do guia, nossa."],
