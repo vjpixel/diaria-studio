@@ -54,6 +54,7 @@ import {
   checkCaptureFailedSubmissionCount,
   checkIntroCountConsistent,
   checkLancamentoSemFabricante,
+  checkPoolAttributionUnchecked,
   checkMaxContentItems,
   checkNewsletterIntake,
   checkNoTrailingEllipsisInvariant,
@@ -156,6 +157,7 @@ export {
   checkTitleShortsFrontLoadInvariant,
   checkNewsletterIntake,
   checkLancamentoSemFabricante,
+  checkPoolAttributionUnchecked,
   checkReviewedUnknownTemplateMarkers,
   checkReviewedDuplicateClosingBlock,
   checkReviewedHtmlEntityLeak,
@@ -482,6 +484,11 @@ export const STAGE_4_RULES: InvariantRule[] = [
     id: "lancamento-sem-fabricante",
     description: "Item de LANÇAMENTOS cita o fabricante (empresa ou produto da URL) no título ou na descrição (heurístico, warning-only)",
     source_issue: "#12595", stage: 4, run: checkLancamentoSemFabricante,
+  },
+  {
+    id: "pool-attribution-unchecked",
+    description: "Item do pool cuja descrição atribui uma fala a alguém, não coberta pelo fact-check (heurístico, warning-only)",
+    source_issue: "#16673", stage: 4, run: checkPoolAttributionUnchecked,
   },
   {
     id: "story-twice-in-edition",

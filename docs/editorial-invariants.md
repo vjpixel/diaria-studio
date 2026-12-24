@@ -4,7 +4,7 @@ Gerado por `npx tsx scripts/list-invariants.ts` a partir de `scripts/lib/invaria
 
 Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada stage. Violations com `severity: error` bloqueiam transição; `warning` só registra.
 
-**Total**: 166 invariants.
+**Total**: 167 invariants.
 
 ## Static (estrutura do repo)
 
@@ -131,6 +131,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `no-duplicate-urls-vs-past-editions` | URL editorial de 02-reviewed.md repetida contra os últimos ~30 dias (#9955) e o histórico anterior (#15247) — dedup do Stage 1 não vê itens inseridos/promovidos no gate (#8993, warning-only) | #8993 |
 | `no-trailing-ellipsis` | descrição de item secundário não termina em reticências herdadas da fonte (#2881) | #2881 |
 | `paywall-destaque-conditions` | link pago só em DESTAQUE, com as 3 condições (texto completo lido e confirmado pelo fact-check atual, melhor fonte, linha 'Link pago.'); error fora delas e em qualquer outra seção (#12537) | #12537 |
+| `pool-attribution-unchecked` | Item do pool cuja descrição atribui uma fala a alguém, não coberta pelo fact-check (heurístico, warning-only) | #16673 |
 | `public-images-md5-matches-local` | hero 2:1 do e-mail (cover/d1_play/d2_2x1/d3_2x1) em 06-public-images.json tem o md5 do arquivo local — troca de destaque não deixa imagem antiga no e-mail (#11252) | #11252 |
 | `public-images-populated` | 06-public-images.json com URLs d1/d2/d3 (#999) | #999 |
 | `raffle-winner-announced` | 1ª edição depois do sorteio ao vivo do erro intencional (raffle.sorteio_do_mes) sem anúncio do ganhador em 02-reviewed.md (#14686, warning-only) | #14686 |

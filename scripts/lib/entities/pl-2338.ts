@@ -33,6 +33,14 @@ import type { EntityContent } from "../shared/entity-page.ts";
 import { entityFooterNavUtm } from "../shared/utm-registry.ts";
 import { formatMonthYear } from "../shared/geo-faq.ts";
 
+/**
+ * #16636: os nomes com que a imprensa chama o projeto ("Marco da IA", "Marco
+ * Legal da IA", "PL da IA", "PL 2.338/2023"...). Aplicar sobre texto SEM
+ * acento (ver `billConceptsIn`, `../bill-concepts.ts`).
+ */
+export const PL_2338_VARIANTS_RE =
+  /\bpl\s*(n[o.º°]*\s*)?2\.?338\b|\bprojeto de lei\s*(n[o.º°]*\s*)?2\.?338\b|\b(marco( legal| regulatorio)?|pl|projeto de lei) d[ae] (ia|inteligencia artificial)\b/i;
+
 const MENTIONS: EntityContent["mentions"] = [
   {
     date: "2025-09-10",

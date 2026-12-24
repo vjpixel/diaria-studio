@@ -155,6 +155,8 @@ export interface PossibleRepeatWarning {
   matched_bucket: string;
   shared_entities: string[];
   content_terms: string[];
+  /** #16636: outras edições que citaram o mesmo projeto de lei. */
+  concept_matches?: Array<{ edition: string; title: string; bucket: string }>;
 }
 
 /**
@@ -181,6 +183,9 @@ export function readPossibleRepeatWarnings(themeCheck: unknown): PossibleRepeatW
       matched_bucket: String(r.matched_bucket ?? "?"),
       shared_entities: strList(r.shared_entities),
       content_terms: strList(r.content_terms),
+      ...(Array.isArray(r.concept_matches)
+        ? { concept_matches: r.concept_matches as PossibleRepeatWarning["concept_matches"] }
+        : {}),
     });
   }
   return out;
@@ -189,10 +194,14 @@ export function readPossibleRepeatWarnings(themeCheck: unknown): PossibleRepeatW
 /** Uma linha legível para o relatório do Stage 1 e para o gate 4. */
 export function formatPossibleRepeat(w: PossibleRepeatWarning): string {
   const why = [...w.shared_entities, ...w.content_terms].join(", ");
+  const others = (w.concept_matches ?? [])
+    .filter((m) => m.edition !== w.matched_edition)
+    .map((m) => `${m.edition} “${m.title}”`);
   return (
     `Possível repetição de tema: [${w.bucket}] “${w.item_title}” (${w.item_url}) × ` +
     `${w.matched_edition} [${w.matched_bucket}] “${w.matched_title}” (em comum: ${why}). ` +
-    `Cortar se for o mesmo fato; manter se for desdobramento com fato novo.`
+    `Cortar se for o mesmo fato; manter se for desdobramento com fato novo.` +
+    (others.length > 0 ? ` O mesmo projeto de lei também saiu em: ${others.join("; ")}.` : "")
   );
 }
 
