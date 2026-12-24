@@ -26,10 +26,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSy
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { editionsRoot } from "./lib/edition-paths.ts";
-import { parseArgs as parseCliArgs } from "./lib/cli-args.ts";
+import { isMainModule, parseArgs as parseCliArgs } from "./lib/cli-args.ts";
 import { findLatestEditionEntry } from "./lib/edition-utils.ts"; // #3054: filtra sentinels calendário-inválidos (ex: 260999)
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+// #16535: este script não tem guard de entrypoint; a chamada só registra o uso.
+isMainModule(import.meta.url);
 
 interface StageResult {
   stage: number;
