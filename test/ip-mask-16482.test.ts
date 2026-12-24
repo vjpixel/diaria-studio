@@ -133,7 +133,7 @@ describe("replaceIps: formatos que escapavam (#16599)", () => {
 });
 
 describe("replaceIps: custo linear em entrada adversa de 100 mil caracteres (#16599)", () => {
-  const unidades = ["a:", "1:", ":", ".", "a.", "1.", "::1.", "1::.", "%3D", "\\n", "\\u003d", "cafe:1:", "a::1 ", "192.0.2.", "f:_"];
+  const unidades = ["a:", "1:", ":", ".", "a.", "1.", "::1.", "1::.", "%3D", "\\n", "\\u003d", "cafe:1:", "a::1 ", "192.0.2.", "f:_", "::ffff:192.0.2.5:443 ", "::ffff:192.0.2.5:", "1.1.1.1."];
   for (const unit of unidades) {
     it(JSON.stringify(unit), () => {
       const texto = unit.repeat(Math.ceil(100_000 / unit.length));
@@ -144,5 +144,17 @@ describe("replaceIps: custo linear em entrada adversa de 100 mil caracteres (#16
       // folga larga para CI carregada; o quadrático passa de vários segundos
       assert.ok(ms < 1500, `${ms.toFixed(0)}ms`);
     });
+  }
+});
+
+describe("replaceIps: IPv4 mapeado em IPv6 não deixa octeto (#16599)", () => {
+  const casos: [string, string][] = [];
+  for (const ip of ["::ffff:192.0.2.5", "64:ff9b::192.0.2.33"]) {
+    casos.push([ip, "[ip]"], [`${ip}:443`, "[ip]:443"], [`${ip}x`, "[ip]x"], [`${ip}x:443`, "[ip]x:443"]);
+    casos.push([`de ${ip}:443.`, "de [ip]:443."], [`${ip}:443.log`, "[ip]:443.log"]);
+  }
+  casos.push(["addr:::ffff:192.0.2.5:443", "addr:[ip]:443"]);
+  for (const [entrada, saida] of casos) {
+    it(JSON.stringify(entrada), () => assert.equal(mask(entrada), saida));
   }
 });

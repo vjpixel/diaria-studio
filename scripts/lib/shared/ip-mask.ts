@@ -38,6 +38,8 @@ const IPV4_CANDIDATE =
 const IPV6_MAX = 64;
 // Rótulo feito só de dígitos hex (`cafe:`), que `isIP` não separa do endereço.
 const HEX_LABEL = /^\d*[A-Fa-f][0-9A-Fa-f]*:(?!:)/;
+// IPv4 embutido no fim de um IPv6 (`::ffff:192.0.2.5`).
+const DOTTED_QUAD = /(?<!\d)\d{1,3}(?:\.\d{1,3}){3}(?!\d)/;
 
 const isLocal = (ip: string): boolean => ip === "::1" || ip === "0.0.0.0" || ip.startsWith("127.");
 
@@ -78,9 +80,13 @@ function findIpv6(run: string, whole: string, offset: number): { start: number; 
     if (tail === "::") candidates.push(`${core}::`);
     candidates.push(core);
   }
+  // IPv4 embutido vai até o 4º octeto, mesmo com porta ou letra depois.
+  const quad = DOTTED_QUAD.exec(core.slice(0, IPV6_MAX));
+  if (quad) candidates.push(core.slice(0, quad.index + quad[0].length));
   // Ponto seguido de extensão ou palavra (`…::1.log`): tenta o trecho antes dele.
+  // Ponto entre dígitos é de IPv4: cortar ali deixaria octetos de fora.
   for (let dot = core.lastIndexOf(".", IPV6_MAX); dot > 0; dot = core.lastIndexOf(".", dot - 1)) {
-    candidates.push(core.slice(0, dot));
+    if (!/^\d\.\d$/.test(core.slice(dot - 1, dot + 2))) candidates.push(core.slice(0, dot));
   }
   for (const candidate of candidates) {
     if (candidate.length > IPV6_MAX || !/\d/.test(candidate)) continue;

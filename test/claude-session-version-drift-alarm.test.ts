@@ -310,7 +310,9 @@ describe("#16599: versão em instalação via npm", () => {
     assert.match(corpo({}, null), /o executável não pôde ser lido/);
   });
 
-  // procStart é o campo 22 de /proc/<pid>/stat
+  // Fonte do formato de `sessions/<pid>.json` (`pid`, `procStart` como string,
+  // `version`): arquivo real lido no 300 com o Claude Code 2.1.354. É interno,
+  // sem contrato. `procStart` é o campo 22 de /proc/<pid>/stat.
   const stat = `1234 (claude x) S ${Array.from({ length: 18 }, () => "0").join(" ")} 45502297 0\n`;
   const read = (record: unknown) => (path: string) =>
     path.endsWith("/stat") ? stat : typeof record === "string" ? record : JSON.stringify(record);

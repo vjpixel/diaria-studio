@@ -53,10 +53,13 @@
  * criada com a chave, #16599). Os valores saem no log local. Entrada antiga
  * (`conta:{IP}`) é reconhecida por `legacyFingerprints`.
  *
- * Limite aceito (#16599): na volta da chave, a issue `conta:ip` é adotada pelo
- * marcador, que não diz qual endereço a abriu. Enquanto ela existir, um segundo
- * endereço que chegue antes do reuse estar no estado local pode cair nela. A
- * ação do editor (autorizar os IPs do log) é a mesma.
+ * Limite aceito (#16599): o marcador `conta:ip` fica no corpo da issue para
+ * sempre e não diz qual endereço a abriu. Com a chave de volta, todo endereço
+ * sem entrada própria no estado local o reconhece (`legacyFingerprints`) e cai
+ * nela, mesmo depois de outro já a ter reusado; se estiver fechada e for a que
+ * a busca acha, é reaberta. A ação do editor (autorizar os IPs do log) é a
+ * mesma. O estado local ainda tem o problema da #16697 (relatar um endereço
+ * avança o fechamento das outras entradas abertas).
  *
  * ─── Seam de teste ───────────────────────────────────────────────────────
  *
