@@ -112,6 +112,5 @@ Distribute the new token to `vjpixel@gmail.com` and `felipe@clarice.ai`.
 
 ## Dev mode
 
-If `AUTH_TOKEN` is not set, auth is bypassed — the dashboard is fully open.
-This is the default for local `wrangler dev` without secrets.
-Never leave `AUTH_TOKEN` unset in production.
+Sem `AUTH_TOKEN`, a autenticação falha fechada (#2748): toda rota protegida nega o
+acesso. Para `wrangler dev`, defina `AUTH_TOKEN` em `workers/brevo-dashboard/.dev.vars`.
