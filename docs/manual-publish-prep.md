@@ -26,7 +26,8 @@ removido.
 
 ## `{{email}}` cru, não `{{poll_token}}` (#4581, 260804)
 
-A merge tag do voto é `{{email}}` cru. **NÃO rodar `inject-poll-token.ts`.**
+A merge tag do voto é `{{email}}` cru. O injetor Beehiiv de `poll_token` foi
+removido na #16520.
 
 O #4487 (260802) tinha trocado `{{email}}` pelo token opaco
 `{{poll_token}}@vote.eia.diaria.local` pra parar de vazar o e-mail do
@@ -38,15 +39,13 @@ populado por assinante que nunca chegou a rodar ao vivo; com o campo
 inexistente a Beehiiv acusa "Invalid merge tag" e a base inteira vota com a
 mesma identidade degenerada.
 
-`scripts/inject-poll-token.ts` continua no repo mas **ficou órfão do
-diário**: rodá-lo hoje gasta ~565 PATCHes na Beehiiv + escritas no KV,
-termina com exit 0 e não muda nada que o e-mail leia — trabalho
-desperdiçado reportando sucesso (por isso ele agora aborta sem
-`--force-orphan`).
+`scripts/inject-poll-token.ts` ficou órfão do diário (rodá-lo gastava
+PATCHes na Beehiiv e escritas no KV sem mudar nada que o e-mail lesse) e foi
+removido na #16520.
 
 O token segue **vivo e em produção no canal Brevo** (`brevo_diaria`,
 #4517), onde `publish-daily-brevo.ts` popula o atributo inline antes de
-cada campanha. Destino do script e unificação dos dois canais: #4581.
+cada campanha. Unificação dos dois canais: #4581.
 
 ## Depois de publicar
 

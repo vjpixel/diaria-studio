@@ -10,7 +10,7 @@
  *
  * ## Por que PASS-THROUGH e não recálculo (mudança de desenho, 260802)
  *
- * A 1ª versão deste script reimplementava a fórmula (`lib/shared/pending-origin-score.ts`)
+ * A 1ª versão deste script reimplementava a fórmula (lib própria, removido na #16520)
  * a partir das métricas cruas — mas essa reimplementação nunca tinha sido
  * validada contra o CSV real (o worktree que a escreveu não tinha acesso a
  * `data/`). Rodada contra os 627 registros reais nesta sessão, a
@@ -33,10 +33,7 @@
  * arredondamento) e ordena — mais simples e mais seguro que confiar numa
  * reimplementação nunca validada.
  *
- * `lib/shared/pending-origin-score.ts` (a fórmula reimplementada) continua
- * no repo, testada, mas NÃO é mais usada por este script nem por
- * `sync-pending-to-brevo.ts` — ver aviso no header daquele módulo antes de
- * reusar em qualquer coisa nova.
+ * A lib da fórmula reimplementada foi removida na #16520.
  *
  * ## Uso
  *

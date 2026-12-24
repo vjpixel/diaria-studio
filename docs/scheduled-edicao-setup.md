@@ -65,7 +65,7 @@ Isso é deliberadamente diferente de "deixar o orchestrator resumir": a resumabi
 | `scripts/edicao-agendada/setup-edicao-schedule.ps1` | **Windows** — registra/remove a task `Diaria-Edicao-Diaria` no Task Scheduler |
 | `scripts/edicao-agendada/setup-edicao-schedule-systemd.ts` | **Linux** — gera o par `.service`/`.timer` (não arma — ver §Linux abaixo) |
 | `scripts/edicao-agendada/arm-edicao-schedule-systemd.ts` | **Linux** — arma/desarma o timer e publica a atestação cross-machine (#7036) |
-| `scripts/overnight/{run-scheduled-edicao,setup-edicao-schedule,setup-edicao-schedule-systemd,arm-edicao-schedule-systemd,calc-next-edition-date}.*` | **Shims** do caminho antigo (#14121): só chamam o arquivo de `scripts/edicao-agendada/`, para units e tasks já instalados seguirem funcionando sem regerar. Código e docs novos citam o caminho novo |
+| `scripts/overnight/{run-scheduled-edicao.ts,run-scheduled-edicao.ps1,setup-edicao-schedule.ps1}` | **Shims** do caminho antigo (#14121): só chamam o arquivo de `scripts/edicao-agendada/`, para units e tasks já instalados seguirem funcionando sem regerar. Os shims de setup/arm do systemd e o `calc-next-edition-date` (antigo e novo) foram removidos na #16520. Código e docs novos citam o caminho novo |
 | `scripts/lib/edicao-systemd-units.ts` | **Linux** — módulo puro que monta o conteúdo dos units systemd |
 | `scripts/lib/resolve-claude-bin.ts` | Resolve o binário `claude` a partir de um contexto sem o PATH do shell interativo (#5549) — escape-hatch `CLAUDE_BIN` usado pelo wrapper Windows |
 | `scripts/lib/next-edition-date.ts` | Lib TS — cálculo D+1 em `America/Sao_Paulo` (testável) |

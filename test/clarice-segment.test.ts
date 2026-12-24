@@ -34,9 +34,8 @@ import { openClariceDb, recomputeDerived } from "../scripts/lib/clarice-db.ts";
 import { cohortFromTier, INTERNAL_EMAILS, COHORT_ASSINANTES_ATIVOS } from "../scripts/lib/cohorts.ts";
 
 // Oráculo LOCAL de `tierRank` (#2857 fase C — a função viveu exportada em
-// clarice-segment.ts até a fase B, removida no cutover; ver
-// scripts/cohort-order-dryrun.ts, que ganhou a própria cópia inline pro único
-// consumidor de produção restante). Réplica idêntica só pro oráculo
+// clarice-segment.ts até a fase B, removida no cutover; o
+// último consumidor de produção, um dry-run one-shot, saiu na #16520). Réplica idêntica só pro oráculo
 // `firstSendOrderByTierOracle` abaixo — não reimporta nada de produção.
 function tierRank(t: number | null): number {
   return t == null ? Number.POSITIVE_INFINITY : t;
@@ -1146,7 +1145,7 @@ test("excludeCommittedToQueuedCampaigns: a função só enxerga o Set que recebe
   // mas o store ainda não propagou"). A função em si continua PURA e cega ao
   // status da campanha — só filtra pelo Set que o CALLER decide passar. Em
   // produção (weekly-send-plan-audience.ts/clarice-schedule-ramp.ts/
-  // cohort-order-dryrun.ts) esse Set agora vem de
+  // scripts afins) esse Set agora vem de
   // `fetchCommittedCampaignListIds` (queued+sent, #3682), não mais só
   // `fetchQueuedCampaignListIds` — ver test/brevo-committed-campaigns-3682.test.ts
   // pro cenário completo (fetch real → união → exclusão).

@@ -9,7 +9,7 @@
  * mecanismo de VERIFICAÇÃO, não de enforcement: um lint puro que, dado um
  * texto de post/copy, aponta quais URLs de marca não têm `utm_source`/
  * `utm_campaign`, para ser rodado ANTES de publicar (não depois, quando o
- * dado já é irrecuperável — ver `scripts/infer-cohort-attribution.ts` e o
+ * dado já é irrecuperável — ver a análise da coorte de lançamento (#5514) e o
  * comentário da #5514 sobre o que a API Beehiiv não guarda).
  *
  * **Decisão de escopo (registrada aqui e no PR body):** um checker

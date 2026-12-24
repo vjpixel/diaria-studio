@@ -247,7 +247,7 @@ export async function listAllCompletedBroadcasts(): Promise<KitBroadcastSummary[
  * silent-failure-hunter, alta confiança) — a chamada anterior (`getBroadcastClicks(id)`,
  * sem `perPage` nem loop) descartava `pagination` e só via a 1ª página. Um
  * broadcast com mais links do que cabem numa página (default do Kit não
- * confirmado; `kit-verify-click-fields.ts` já usa `perPage: 100` pro mesmo
+ * confirmado; a sonda de clicks (removido na #16520) usava `perPage: 100` no mesmo
  * endpoint) teria os links das páginas seguintes silenciosamente fora do
  * refinamento #7206 — sem erro, sem warning, indistinguível de "só tinha
  * esses links". Mesma disciplina de `listAllCompletedBroadcasts` acima:

@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import {
   checkAllImagesExist,
+  checkEiaAnswerResolved,
   checkPromptsClean,
   readDestaqueCount,
   REQUIRED_IMAGES,
@@ -218,6 +219,46 @@ describe("Stage-3 checkAllImagesExist 2-destaque (#2352)", () => {
       writeD3Images(dir);
       const v = checkAllImagesExist(dir);
       assert.equal(v.length, 0, `Esperava 0 violations com 8 imagens. Achei: ${JSON.stringify(v)}`);
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+// Casos que só o validador de completude do Stage 3 (removido na #16520) cobria,
+// agora contra o invariante vivo.
+describe("Stage-3 checkAllImagesExist: D2 hero, imagem vazia e 01-eia.md (#2366, #16520)", () => {
+  it("edição 3-destaque sem o hero do D2 falha só nele", () => {
+    const { dir, cleanup } = makeEdition(3);
+    try {
+      writeBaseImages(dir);
+      writeD3Images(dir);
+      rmSync(join(dir, "04-d2-2x1.jpg"));
+      const v = checkAllImagesExist(dir);
+      assert.deepEqual(v.map((x) => x.message), ["Imagem ausente: 04-d2-2x1.jpg"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("imagem de 0 bytes é violação all-images-non-empty", () => {
+    const { dir, cleanup } = makeEdition(3);
+    try {
+      writeBaseImages(dir);
+      writeD3Images(dir);
+      writeFileSync(join(dir, "04-d1-2x1.jpg"), "");
+      const v = checkAllImagesExist(dir);
+      assert.deepEqual(v.map((x) => [x.rule, x.severity]), [["all-images-non-empty", "error"]]);
+      assert.match(v[0].message, /04-d1-2x1\.jpg.*0 bytes/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("01-eia.md ausente é violação eia-md-exists", () => {
+    const { dir, cleanup } = makeEdition(3);
+    try {
+      assert.deepEqual(checkEiaAnswerResolved(dir).map((x) => x.rule), ["eia-md-exists"]);
     } finally {
       cleanup();
     }

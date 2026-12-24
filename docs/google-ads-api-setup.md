@@ -222,15 +222,14 @@ sempre — o valor nunca é impresso). Depois de rodar, confirmar no painel do
 Google Ads (`ads.google.com/aw/conversions`) que a "Ação afetada" —
 `Cadastro newsletter (recuperação #7770)` — sai do estado "Requer atenção".
 
-**Nota técnica honesta**: o upload de hash de e-mail já implementado em
-`scripts/lib/google-ads-enhanced-conversions.ts` usa
-`ConversionUploadService.uploadClickConversions` da Google Ads API REST
-padrão (escopo `adwords`) — o mesmo caminho que já sobe `gclid`/`wbraid`. O
-escopo `datamanager` não é lido por essa chamada; ele é o que o Google exige
-como sinal de consentimento pra habilitar Enhanced Conversions for Leads na
-CONTA (ver o aviso "Requer atenção" da issue #8023), e fica disponível caso
-um caminho futuro precise chamar a Data Manager API dedicada. Não é
-retrabalho — os dois escopos convivem numa única credencial OAuth.
+**Nota técnica**: o envio vivo de conversões com hash de e-mail é
+`scripts/upload-google-ads-confirmations.ts`, pela **Data Manager API**
+(`POST events:ingest`, `scripts/lib/google-data-manager-sender.ts`), que usa o
+escopo `datamanager`. O caminho antigo
+(`ConversionUploadService.uploadClickConversions`, Google Ads API, escopo
+`adwords`) é recusado para esta conta desde 21/09/2026 (#8555) e o uploader
+que o usava foi removido na #16520. Os dois escopos convivem numa única
+credencial OAuth.
 
 ## Pré-requisito escondido: associar o token ao projeto
 

@@ -45,7 +45,7 @@
  * corpo montado em `kit-provider-split.ts::buildUrlClickFilterBody` é
  * best-effort a partir da descrição da MCP ("optionally scoped to specific
  * broadcasts or URLs") e do corpo da issue #7206, seguindo o padrão exato de
- * `buildAudienceFilterBody`. Mesma disciplina de `kit-click-fields.ts`
+ * `buildAudienceFilterBody`. Mesma disciplina da sonda de clicks (#6185)
  * (sonda que confirma nome/tipo de campo contra um clique real): quando
  * alguém rodar isto contra a API de verdade, comparar a resposta contra esta
  * suposição antes de confiar no resultado em produção. `ingestOneBroadcast`

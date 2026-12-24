@@ -16,7 +16,6 @@ import {
   ATTRIBUTION_FIELD_KEYS,
 } from "../scripts/lib/kit-attribution.ts";
 import { extractUrl, isAssetRequest, snapshotDirName } from "../scripts/dump-worker-logs.ts";
-import { escolherSnapshot } from "../scripts/backfill-kit-attribution.ts";
 
 describe("buildAttributionFields", () => {
   test("mapeia os 7 campos da Beehiiv e marca a procedencia", () => {
@@ -144,21 +143,5 @@ describe("dump-worker-logs (helpers puros)", () => {
 
   test("nome do diretorio do snapshot e a data ISO", () => {
     assert.equal(snapshotDirName(new Date("2026-08-26T18:38:00Z")), "2026-08-26");
-  });
-});
-
-describe("escolherSnapshot", () => {
-  test("sem pedido, pega o mais recente e ignora entradas fora do padrao", () => {
-    assert.equal(escolherSnapshot(["2026-08-23", "2026-06-17", "lixo", "2026-08-26"]), "2026-08-26");
-  });
-
-  test("com pedido, exige que exista — nao cai em fallback silencioso", () => {
-    assert.equal(escolherSnapshot(["2026-08-23", "2026-08-26"], "2026-08-23"), "2026-08-23");
-    assert.equal(escolherSnapshot(["2026-08-23"], "2026-08-26"), null);
-  });
-
-  test("diretorio sem snapshot nenhum devolve null", () => {
-    assert.equal(escolherSnapshot([]), null);
-    assert.equal(escolherSnapshot(["lixo"]), null);
   });
 });

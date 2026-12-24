@@ -1,13 +1,13 @@
 /**
  * #12474 — o OneDrive do 300 revertia `brevo-diaria/contacts.json` quando um
- * script em lote (`restore-kit-sem-abertura-frio.ts`,
- * `restore-brevo-semanal-suppressed.ts`) gravava o store a cada contato: o
+ * script em lote (`restore-kit-sem-abertura-frio.ts` e o restore da semanal,
+ * removido na #16520) gravava o store a cada contato: o
  * cliente subia o arquivo enquanto o script já o reescrevia, acusava
  * `Online file integrity failure`, salvava o local como `-safeBackup-N` e
  * baixava por cima a versão intermediária. Exit 0, contato revertido em
  * silêncio.
  *
- * Trava: (1) os dois scripts gravam o store em lote (uma vez no fim para
+ * Trava: (1) o restore grava o store em lote (uma vez no fim para
  * lotes pequenos), sem perder nenhuma alteração; (2) falha no meio do lote
  * não descarta o que já mudou; (3) `writeStore` é atômico (tmp + rename,
  * sem sobra de tmp).
@@ -27,9 +27,7 @@ import {
   type BrevoDiariaStore,
 } from "../scripts/lib/brevo-diaria-store.ts";
 import { parseKitFrio } from "../scripts/lib/kit-frio.ts";
-import { parseBrevoDiariaSemanal } from "../scripts/lib/brevo-diaria-semanal.ts";
 import { runKitSemAberturaRestore, type KitRestoreDeps } from "../scripts/restore-kit-sem-abertura-frio.ts";
-import { runRestoreSemanal, type RestoreDeps } from "../scripts/restore-brevo-semanal-suppressed.ts";
 
 function contact(email: string, origin: string, over: Partial<BrevoDiariaContact> = {}): BrevoDiariaContact {
   return {
@@ -159,44 +157,6 @@ describe("restore-kit-sem-abertura-frio grava o store em lote (#12474)", () => {
     const ref = { store: { contacts: [contact("a@x.com", "kit-sem-abertura:1")] }, writes: 0 };
     await runKitSemAberturaRestore([{ email: "a@x.com", kitSubscriberId: 1, source: "in_brevo" }], { apply: false, frio: frioOn }, deps(ref));
     assert.equal(ref.writes, 0);
-  });
-});
-
-describe("restore-brevo-semanal-suppressed grava o store em lote (#12474)", () => {
-  const on = parseBrevoDiariaSemanal({ enabled: true, desde: "2026-11-02" });
-  const sup = (email: string): BrevoDiariaContact =>
-    contact(email, `kit:${email}`, { status: "suppressed", resolution_reason: "score_threshold", opens_count: 1 });
-  function deps(storeRef: { store: BrevoDiariaStore; writes: number }, over: Partial<RestoreDeps> = {}): RestoreDeps {
-    return {
-      log: () => {},
-      readStore: () => storeRef.store,
-      writeStore: (s) => {
-        storeRef.store = s;
-        storeRef.writes++;
-      },
-      getBrevoContact: async () => ({ status: 200, body: { statistics: { opened: [{ campaignId: 1 }] }, emailBlacklisted: false, listIds: [7] } }),
-      putBrevoContact: async () => {},
-      kitStateByEmail: async () => "inactive",
-      appendLog: () => {},
-      nowIso: () => "2026-11-08T21:24:00Z",
-      ...over,
-    };
-  }
-  it("REGRESSÃO: 3 devolvidos à semanal ⇒ 1 gravação só, com os 3 devolvidos", async () => {
-    const ref = { store: { contacts: [sup("a@x.com"), sup("b@x.com"), sup("c@x.com")] }, writes: 0 };
-    const r = await runRestoreSemanal({ apply: true, listId: 7, semanal: on }, deps(ref));
-    assert.equal(r.restored, 3);
-    assert.equal(ref.writes, 1);
-    for (const e of ["a@x.com", "b@x.com", "c@x.com"]) assert.equal(findContact(ref.store, e)!.resolution_reason, "restored_to_semanal");
-  });
-  it("lote maior que STORE_BATCH_FLUSH_EVERY grava em blocos e não perde nenhum", async () => {
-    const n = STORE_BATCH_FLUSH_EVERY * 2 + 3;
-    const emails = Array.from({ length: n }, (_, i) => `p${i}@x.com`);
-    const ref = { store: { contacts: emails.map(sup) }, writes: 0 };
-    const r = await runRestoreSemanal({ apply: true, listId: 7, semanal: on }, deps(ref));
-    assert.equal(r.restored, n);
-    assert.equal(ref.writes, 3);
-    assert.ok(ref.store.contacts.every((c) => c.resolution_reason === "restored_to_semanal"));
   });
 });
 

@@ -107,8 +107,8 @@ export function armEdicaoScheduleSystemd(action: ArmAction, dataDir: string, dep
   };
 }
 
-/** Entrada de CLI. Exportada para o shim do caminho antigo
- * (`scripts/overnight/arm-edicao-schedule-systemd.ts`, #14121). */
+/** Entrada de CLI. Exportada para os testes (o shim do caminho antigo, #14121,
+ * foi removido na #16520). */
 export function runCli(): void {
   const action = parseArmAction(process.argv.slice(2));
   if (!action) {

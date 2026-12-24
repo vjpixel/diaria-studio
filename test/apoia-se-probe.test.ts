@@ -5,8 +5,7 @@
  * `globalThis.fetch` é sempre monkeypatchado (o probe usa `checkBacker` sem
  * `fetchImpl` explícito, então o ponto de injeção aqui é o fetch global —
  * mesmo padrão de `test/fetch-sitemap.test.ts`). `process.exit`/`console.*`
- * são stubados pra capturar saída sem matar o test runner (mesmo padrão de
- * `test/cohort-order-dryrun.test.ts`).
+ * são stubados pra capturar saída sem matar o test runner.
  */
 
 import { describe, it, beforeEach, afterEach } from "node:test";

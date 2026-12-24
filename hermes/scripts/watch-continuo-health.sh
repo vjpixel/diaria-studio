@@ -763,7 +763,7 @@ fi
 #     repetidamente no valor suspeito (~32770 = truncagem do Ollama).
 #   - NA BORDA (aviso, log apenas): ocupacao >85% da janela sem truncar ainda.
 #
-# #7528: este check NAO depende de scripts/model-bench/probe.py (PR nao mergeada).
+# #7528: este check NAO depende do harness model-bench (removido na #16520).
 # O ceiling vem do config.yaml (model.context_length, medido por sondagem) com
 # fallback no num_ctx do Modelfile via Ollama API.
 TRUNC_JSON=$(python3 /home/vjpixel/diaria-studio/hermes/scripts/detect-context-truncation.py --days 1 --json 2>/dev/null)

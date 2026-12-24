@@ -9,8 +9,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   DESTAQUE_ANCHOR_SCROLL_MARGIN_PX,
@@ -23,7 +22,6 @@ import { renderHeadlineInner } from "../scripts/lib/newsletter-render-html.ts";
 import { buildEditionArchivePost } from "../scripts/lib/edition-site-page.ts";
 import { buildArchivePageHtml } from "../scripts/lib/site-archive-pages.ts";
 import { editionCtaScript } from "../scripts/lib/edition-page-cta.ts";
-import { backfillDestaqueAnchorsDir } from "../scripts/backfill-site-destaque-anchors-11003.ts";
 import {
   renderCircleStackPost,
   withDestaqueAnchor,
@@ -158,31 +156,17 @@ describe("#11003 — backfill das páginas já publicadas", () => {
     assert.deepEqual([second.changed, second.skipped], [false, "ja-atualizada"]);
     assert.equal(second.html, first.html);
   });
-
-  it("CLI: --dry-run não escreve; sem ele, escreve só as páginas reconhecidas", () => {
-    const dir = mkdtempSync(join(tmpdir(), "anchors-11003-"));
-    try {
-      const pagina = (slug: string, html: string) => {
-        mkdirSync(join(dir, slug));
-        writeFileSync(join(dir, slug, "index.html"), html);
-      };
-      pagina("kit", paginaPublicada(3));
-      pagina("beehiiv", "<html><body><h2>x</h2></body></html>");
-      const original = readFileSync(join(dir, "kit", "index.html"), "utf8");
-
-      const dry = backfillDestaqueAnchorsDir(dir, true);
-      assert.deepEqual(dry.map((r) => [r.slug, r.outcome]).sort(), [["beehiiv", "sem-manchetes"], ["kit", "backfilled"]]);
-      assert.equal(readFileSync(join(dir, "kit", "index.html"), "utf8"), original, "dry-run não escreve");
-
-      backfillDestaqueAnchorsDir(dir, false);
-      const escrito = readFileSync(join(dir, "kit", "index.html"), "utf8");
-      assert.ok(hasDestaqueAnchors(escrito));
-      assert.deepEqual(backfillDestaqueAnchorsDir(dir, false).find((r) => r.slug === "kit")?.outcome, "ja-atualizada");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
 });
+
+/** Dry-run sobre o diretório publicado: o que o backfill ainda mudaria em cada página. */
+function anchorStatus(dir: string): { slug: string; outcome: string }[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && existsSync(join(dir, e.name, "index.html")))
+    .map((e) => {
+      const r = backfillDestaqueAnchors(readFileSync(join(dir, e.name, "index.html"), "utf8"));
+      return { slug: e.name, outcome: r.changed ? "backfilled" : (r.skipped ?? "ja-atualizada") };
+    });
+}
 
 describe("#11033 — o acervo publicado já está com as âncoras", () => {
   // O backfill da #11033 rodou sobre workers/site/public/p. Página com
@@ -190,7 +174,7 @@ describe("#11033 — o acervo publicado já está com as âncoras", () => {
   // antigo, merge que traga a versão anterior) aparece aqui como pendente.
   it("nenhuma página publicada com manchetes ficou pendente de âncora", () => {
     const dir = join(import.meta.dirname, "..", "workers", "site", "public", "p");
-    const results = backfillDestaqueAnchorsDir(dir, true);
+    const results = anchorStatus(dir);
     assert.ok(results.length > 0, "diretório das páginas /p/ não encontrado ou vazio");
     const pendentes = results.filter((r) => r.outcome === "backfilled" || r.outcome === "sem-script-do-modal");
     assert.deepEqual(pendentes.map((r) => `${r.slug}: ${r.outcome}`), []);

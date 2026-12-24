@@ -25,7 +25,7 @@
  *   npx tsx scripts/source-health-report.ts --source "AI Breakfast" --json
  *
  * Somente leitura — nunca escreve em `source-health.json` nem nos logs
- * individuais (esses são escritos só por `record-source-run(s).ts`).
+ * individuais (esses são escritos só por `record-source-runs.ts`).
  */
 
 import { existsSync, readFileSync } from "node:fs";

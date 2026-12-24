@@ -941,7 +941,7 @@ async function main(): Promise<void> {
 
   // #6793 "Faixa A" (30/08/2026, decisão do editor, item 6 — 3º call site,
   // incluído por identidade de mecanismo/chave/conta com sync-pending-to-brevo.ts
-  // e import-curated-batch-brevo.ts, não nomeado originalmente na issue mas
+  // e o import do lote curado da #5841, não nomeado originalmente na issue mas
   // adicionado pra evitar que a mesma chave `daily_send_cap` signifique coisas
   // opostas dependendo do script): freio de VOLUME da fila compartilhada
   // removido — este script (2º caminho de backfill pro mesmo store/lista)

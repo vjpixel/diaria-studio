@@ -55,7 +55,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  * ...])`, sem loader). Importar `.ts` a partir de um `.js` rodado por `node`
  * puro só funciona em Node com type-stripping nativo sem flag (23.6+) — o
  * floor declarado do repo (`engines.node >=22.5.0`) é anterior a isso, e o
- * repo já documenta esse exato cuidado em `backfill-score-by-month.ts` pro
+ * repo já documenta esse exato cuidado em um backfill one-shot (removido na #16520) pro
  * caso inverso (import `.ts`→`.ts`, seguro só porque o runner ali é sempre
  * `tsx`). O fix final usa `fileURLToPath` inline, sem cruzar a fronteira de
  * extensão.

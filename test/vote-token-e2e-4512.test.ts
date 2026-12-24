@@ -15,10 +15,10 @@
  * **Por que este arquivo agora testa o BREVO (#4581).** O bug só aparece
  * quando as duas metades — o valor GRAVADO e o template que CONCATENA o
  * domínio — são combinadas; cada metade isolada "parece certa". Até o #4581 o
- * par vivo era Beehiiv (`inject-poll-token.ts` + `renderEIA(eia, "beehiiv")`).
+ * par vivo era Beehiiv (injetor Beehiiv + `renderEIA(eia, "beehiiv")`).
  * O #4581 reverteu o ramo Beehiiv pro `{{email}}` cru (o É IA? não distribui
  * prêmio — ver `newsletter-render-html.ts::buildVoteUrl`), então esse par
- * deixou de existir em produção: `inject-poll-token.ts` ficou órfão e o
+ * deixou de existir em produção: o injetor ficou órfão (removido na #16520) e o
  * template Beehiiv não concatena mais domínio nenhum.
  *
  * O par que CONTINUA vivo é o Brevo, enviando desde 260803:

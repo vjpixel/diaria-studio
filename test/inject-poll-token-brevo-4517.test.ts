@@ -1,14 +1,13 @@
 /**
  * test/inject-poll-token-brevo-4517.test.ts (#4517)
  *
- * Paridade Brevo de `inject-poll-token.ts` (Beehiiv, #4487/#4512) —
+ * Paridade Brevo do injetor Beehiiv (#4487/#4512, removido na #16520) —
  * `run()` popula o atributo de contato `POLL_TOKEN` (mesmo token opaco
  * ESP-agnóstico, `computePollToken`) e grava a entrada reversa
  * `polltoken:{token} -> email` no KV do Worker `poll`. Mocka `fetch` global
  * direto (mesmo padrão de `test/brevo-send-now-4347.test.ts`) — os helpers
  * de transporte (`brevoGet`/`brevoPost`/`brevoPut`) usam `fetch` global sem
- * hook de baseUrl, diferente do `undici.MockAgent` usado em
- * `test/inject-poll-token.test.ts` (Beehiiv).
+ * hook de baseUrl.
  */
 
 import { describe, it, beforeEach, afterEach } from "node:test";
@@ -57,8 +56,7 @@ interface Call {
 }
 
 /** Fake putKv que grava num Map — evita depender do transporte real do KV
- * (já coberto isoladamente por cloudflare-kv-upload.test.ts). Mesmo padrão
- * de test/inject-poll-token.test.ts. */
+ * (já coberto isoladamente por cloudflare-kv-upload.test.ts). */
 function makeFakePutKv() {
   const written = new Map<string, string>();
   const putKv = async (key: string, value: string, _cfg: CloudflareKVConfig) => {

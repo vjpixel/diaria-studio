@@ -50,7 +50,7 @@
  *   1 — pelo menos 1 assinante de fixture está `active` na base real.
  *   2 — infra indisponível: `KIT_API_KEY` ausente ou chamada à API falhou.
  *       Distinto do `1` de propósito (mesma disciplina do #6162 documentada
- *       em `kit-verify-click-fields.ts`) — "não consegui checar" e "chequei
+ *       na sonda de clicks, removido na #16520) — "não consegui checar" e "chequei
  *       e achei problema" pedem ações diferentes (reconfigurar credencial
  *       vs. cancelar assinante).
  */
