@@ -40,7 +40,9 @@ O Worker resolve o token pela entrada reversa e passa o e-mail pela **mesma allo
 
 Antes de cada e-mail de entrega com link para o gate: `npx tsx scripts/apoio-gate-tokens.ts --push` (pressupõe o custom field `apoio_token` criado no Kit; sem ele o script recusa o `--push`).
 
-**Pedir o link por e-mail (#16373):** com os secrets `BREVO_API_KEY` e `BREVO_SENDER_EMAIL` (opcional `BREVO_SENDER_NAME`) no Worker, `POST` com `email` num path de apoio manda um link `?t=` (token aleatório, só leitura, 30 dias, `entradatoken:` no `ALLOWLIST`) para quem está na allowlist daquele conteúdo, e responde sempre a mesma página. Limites: 8 e-mails diferentes por IP por hora e 5 envios por e-mail por dia. Sem os secrets, o `POST` segue 405. O form só aparece com o `?email=` desligado. Ligar os secrets e conferir um envio antes de trocar `APOIO_GATE_ACCEPT_EMAIL` para `"false"` (#16071); é a "outra porta" pedida no pré-requisito acima.
+**Pedir o link por e-mail (#16373):** com os secrets `BREVO_API_KEY` e `BREVO_SENDER_EMAIL` (opcional `BREVO_SENDER_NAME`) no Worker, `POST` com `email` num path de apoio manda um link `?t=` (token aleatório, só leitura, 30 dias, `entradatoken:` no `ALLOWLIST`) para quem está na allowlist daquele conteúdo, e responde sempre a mesma página. Limites (#16863): 8 e-mails diferentes por IP por hora (KV), 5 envios por e-mail e 10 envios no total a cada 24 h (Durable Object `ENTRADA_LIMITER`, `src/entrada-limiter.ts`); envio que a Brevo recusa não gasta cota. Sem os secrets, o `POST` segue 405. O form só aparece com o `?email=` desligado. Ligar os secrets e conferir um envio antes de trocar `APOIO_GATE_ACCEPT_EMAIL` para `"false"` (#16071); é a "outra porta" pedida no pré-requisito acima.
+
+**Qual conta Brevo (#16863):** a da diária (o valor de `BREVO_DIARIA_API_KEY` no `.env`), nunca a da Clarice; `BREVO_SENDER_EMAIL` é um remetente verificado nessa conta. Ela tem um balde único de 300 e-mails por dia, dividido com a edição, e por isso o teto global daqui é 10.
 
 ```bash
 cd workers/retrospectiva
@@ -84,7 +86,7 @@ Nunca deploye este Worker com rota comentada esperando que isso "adie" alguma co
 |---|---|
 | `ARTICLES` | HTML pré-renderizado, `article:{path}` (completo) e `article:{path}:teaser` (trecho). Namespace **único** — a chave já distingue mensal de anual pelo formato do path. |
 | `ALLOWLIST` | `apoiadorconteudo:{token}` → e-mail (token de CONTEÚDO, só leitura, #16024), `apoiadortoken:{token}` (token único de escrita, aceito só na janela de compatibilidade) e `apoiotoken:{token}` → e-mail (entrada reversa do link mágico, #14576, gravada por `scripts/apoio-gate-tokens.ts --push`); `emails` (JSON array) — apoio Clube/Conselho/Núcleo (#12613) + e-mails de editor/QA de `platform.config.json` → `apoio_gate_editor_emails` (#9491), populada por `scripts/build-apoiador-allowlist.ts --push`. Só `/AAMM` consulta. |
-| `RATE_LIMIT` | contadores do rate-limit por IP do gate de cadastro. |
+| `RATE_LIMIT` | contadores do rate-limit por IP dos gates (e-mails diferentes; no de cadastro, também o teto de 60 consultas ao Kit por hora, #16895) e do pedido de link. |
 
 Os ids vivem no `wrangler.toml` e são lidos pelos publishers via `scripts/lib/shared/retrospectiva-kv-namespaces.ts` — uma fonte só, a mesma que o `wrangler deploy` consome.
 
