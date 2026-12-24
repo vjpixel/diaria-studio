@@ -105,3 +105,6 @@ for dx in (37, -20):
     movido = cv2.warpAffine(fim, np.float32([[1, 0, dx], [0, 1, 0]]), (p.W, p.H), borderMode=cv2.BORDER_REFLECT)
     d = p.passo(movido, fim)
     assert np.abs(d - [dx, 0]).max() <= 1, f"deslocamento {d}, esperado ({dx}, 0)"
+
+# Sem consenso é None, não um zero calado.
+assert p.passo(np.full((p.H, p.W, 3), 60, np.uint8), fim) is None

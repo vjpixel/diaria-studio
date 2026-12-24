@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import sharp from "sharp";
-import { applyCoverTitle, approvedCoverTitle, buildPlan, effectiveState, parseReview, sourceText, textProblems, textZonePct, toMeasurement, writeSpec, type ItemState } from "../scripts/carrossel-rodizio.ts";
+import { applyCoverTitle, approvedCoverTitle, buildPlan, effectiveState, parseReview, repaintable, sourceText, textProblems, textZonePct, toMeasurement, writeSpec, type ItemState } from "../scripts/carrossel-rodizio.ts";
 import { composeStill } from "../scripts/carrossel-narrativo.ts";
 import { AgentCallError, askProjectAgent, parseJsonReply } from "../scripts/lib/claude-agent-call.ts";
 import { ClaudeCliError } from "../scripts/lib/claude-cli-subprocess.ts";
@@ -103,6 +103,10 @@ describe("#16273 produção automática", () => {
     assert.equal(approvedCoverTitle(ed, "https://ex.com/b"), "Título do segundo");
     assert.equal(approvedCoverTitle(ed, "https://ex.com/a"), "Título do primeiro");
     assert.throws(() => approvedCoverTitle(ed, "https://ex.com/c"), /sem o título/);
+  });
+  it("#16669: aviso de roteiro não gasta imagem repintando", () => {
+    assert.ok(repaintable("[aviso] pintura 3 não bate com a pose do roteiro: conferir a prova"));
+    assert.ok(!repaintable("[aviso] 1 quadro(s) do roteiro não deu para alinhar ao último; pode haver tremor"));
   });
   it("#16669: a spec nova leva o título aprovado, não o do roteirista", async () => {
     const ask = (() => ({ ...spec, cenas: spec.cenas.map((c, k) => (k ? c : { ...c, titulo: "Outro título" })) })) as never;

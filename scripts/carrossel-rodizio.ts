@@ -297,6 +297,9 @@ function narrativo(...args: string[]): string {
   return out;
 }
 
+/** Só o aviso de pintura se resolve repintando; os de roteiro (enquadramento, tremor) voltariam iguais, a 4 imagens cada. */
+export const repaintable = (avisos: string) => avisos.includes("não bate com a pose");
+
 const warnedSlides = (dir: string) =>
   parseNarrativeSpec(readJson(join(dir, "spec.json"))).cenas
     .map((_, k) => ({ n: k + 1, avisos: readJson<{ avisos: string }>(slideRecordPath(dir, k + 1))?.avisos ?? "" }))
@@ -371,7 +374,7 @@ async function produce(ed: string, id: string): Promise<number> {
     step(item.formato === "desenho" ? "montando os slides" : "pintando os quadros");
     paint("pintar", "--dir", dir);
     narrativo("montar", "--dir", dir, "--cta", join(ed, `04-${item.destaque}-carousel-cta-4x5.jpg`));
-    const avisos = warnedSlides(dir);
+    const avisos = warnedSlides(dir).filter((a) => repaintable(a.avisos));
     if (avisos.length) {
       const cenas = avisos.map((a) => a.n).join(",");
       step(`repintando as cenas ${cenas}`);

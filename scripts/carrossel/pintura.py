@@ -16,6 +16,7 @@ Uso:
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -26,6 +27,7 @@ AW, AH = 648, 810  # tamanho em que as pinturas são alinhadas
 JX, JY, JW, JH = 5.4, 6.75, 637.2, 796.5  # janela de 1,35 dentro do alinhamento
 ACAO = [(i, 3) for i in range(16)]  # 8 pinturas por segundo
 FINAL = [(i, 6) for i in (14, 13, 15, 12, 14, 13, 15, 12, 14, 15)]  # 4 por segundo
+FIOS = min(4, os.cpu_count() or 1)  # pinturas tratadas ao mesmo tempo: o OpenCV solta o GIL
 
 
 def ler(f):
@@ -248,7 +250,8 @@ def movimento(ref):
 
 
 def passo(r, fim):
-    """Quanto o quadro `r` do roteiro está deslocado em relação ao último: o que não se move dá a maioria dos votos."""
+    """Quanto o quadro `r` do roteiro está deslocado em relação ao último: o que não se move dá a maioria dos votos.
+    `None` = sem consenso."""
     _, d = casar(pontos(fim), pontos(r))
     d = d[np.abs(d).max(axis=1) <= 45]
     if len(d) >= 12:
@@ -257,8 +260,7 @@ def passo(r, fim):
         k = int(np.argmax(votos))
         if votos[k] >= 12:
             return np.median(d[perto[k]], axis=0)
-    print("[aviso] um quadro do roteiro não deu para alinhar ao último; pode haver tremor", flush=True)
-    return np.zeros(2)
+    return None
 
 
 def fluxo(alvo, x):
@@ -275,6 +277,10 @@ def fluxo(alvo, x):
 def firmar(out, ref):
     """A pincelada muda na tela toda; contorno e tom, não. Os dois mudando de lugar a cada pintura faziam a tela tremer."""
     des = [passo(r, ref[15]) for r in ref]
+    sem = sum(d is None for d in des)
+    if sem:
+        print(f"[aviso] {sem} quadro(s) do roteiro não deu para alinhar ao último; pode haver tremor")
+    des = [np.zeros(2) if d is None else d for d in des]
     ref, out = ([cv2.warpAffine(x, np.float32([[1, 0, -d[0]], [0, 1, -d[1]]]), (W, H), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT) for x, d in zip(xs, des)] for xs in (ref, out))
     ms = movimento(ref)
     gx, gy = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
@@ -287,19 +293,21 @@ def firmar(out, ref):
 
     base = leva(out[15], ref[15])
     baixa = lambda z: cv2.GaussianBlur(z.astype(np.float32), (0, 0), 22)
-    tom, res = baixa(base), []
+    tom = baixa(base)
     # Silhueta (contorno forte depois de apagar a pincelada): ali a pintura parada pesa mais.
     c = cv2.GaussianBlur(cv2.cvtColor(base, cv2.COLOR_BGR2GRAY).astype(np.float32), (0, 0), 7)
     c = np.hypot(cv2.Sobel(c, 5, 1, 0), cv2.Sobel(c, 5, 0, 1))
     c = 0.65 * np.clip(cv2.GaussianBlur(np.clip(c / np.quantile(c, 0.97), 0, 1), (0, 0), 5) * 1.6, 0, 1)[..., None]
-    for x, r, m in zip(out, ref, ms):
+    def firme(x, r, m):
         # Onde nada se move, o alvo é a própria última pintura; no resto, a pose do roteiro.
         alvo = np.clip(base * (1 - m) + r * m, 0, 255).astype(np.uint8)
         x = leva(x, alvo).astype(np.float32)
         x += (tom - baixa(x)) * (1 - m)
         a = c * (1 - m)
-        res.append(np.clip(x * (1 - a) + base * a, 0, 255).astype(np.uint8))
-    return res
+        return np.clip(x * (1 - a) + base * a, 0, 255).astype(np.uint8)
+
+    with ThreadPoolExecutor(FIOS) as fios:
+        return list(fios.map(firme, out, ref, ms))
 
 
 def guias(roteiro, prefixo):
@@ -311,12 +319,16 @@ def guias(roteiro, prefixo):
 def montar(roteiro, prefixo, base, saida, final, prova):
     ref = poses(roteiro)
     pint = [p for k in range(4) for p in paineis(ler(f"{prefixo}-{k}.jpg"), 2, 18)]
-    out = []
-    for i, (p, r) in enumerate(zip(pint, ref)):
+    def assenta(p, r):
         m, ok = alinhar(p, cv2.resize(r, (AW, AH), interpolation=cv2.INTER_AREA))
+        return encaixar(p, m, r), ok
+
+    with ThreadPoolExecutor(FIOS) as fios:
+        assentadas = list(fios.map(assenta, pint, ref))
+    for i, (_, ok) in enumerate(assentadas):
         if not ok:
             print(f"[aviso] pintura {i + 1} não bate com a pose do roteiro: conferir a prova")
-        out.append(encaixar(p, m, r))
+    out = [x for x, _ in assentadas]
     out = firmar(igualar_cor(out, ref), ref)
     # Tira a faixa lisa das laterais, onde a pintura não cobre a pose; o pé do quadro fica no lugar.
     zoom = np.float32([[1.07, 0, -0.035 * W], [0, 1.07, -0.07 * H]])
