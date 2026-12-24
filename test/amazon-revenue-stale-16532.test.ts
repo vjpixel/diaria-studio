@@ -30,6 +30,12 @@ describe("amazonRevenueStaleWarning (#16532)", () => {
     assert.equal(amazonRevenueStaleWarning("2026-12-24T23:00:00Z", NOW), null);
   });
 
+  it("o dia é o de America/Sao_Paulo: entre 21h e 00h BRT o limite não vira", () => {
+    // 22h BRT de 24/12, já 25/12 em UTC.
+    assert.equal(amazonRevenueStaleWarning("2026-11-09", new Date("2026-12-25T01:00:00Z")), null);
+    assert.match(amazonRevenueStaleWarning("2026-11-09", new Date("2026-12-25T03:00:00Z"))!, /há 46 dias/);
+  });
+
   it("data ausente, ilegível, inexistente ou no futuro avisa", () => {
     for (const bad of [undefined, null, "", "agosto", "2026-02-31", "2027-12-01"]) {
       assert.match(amazonRevenueStaleWarning(bad, NOW) ?? "", /ausente ou inválida/, String(bad));

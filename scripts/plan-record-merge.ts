@@ -156,7 +156,7 @@ function main(): void {
         for (const wave of new Set(rows.map(e => e.wave).filter((w): w is string => !!w))) {
           const unit = rows.filter(e => e.wave === wave);
           if (unit.every(isTerminalUnit) && !checkpoints[wave]) {
-            throw new Error(`Onda ${wave} concluída sem estimativa: execute wave-end --wave ${wave}`);
+            throw new Error(`Onda ${wave} concluída sem checkpoint: execute wave-end --wave ${wave}`);
           }
         }
       }

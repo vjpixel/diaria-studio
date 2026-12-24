@@ -110,7 +110,7 @@ describe('PR #14205 review regressions', () => {
       writeFileSync(path, JSON.stringify({ issues: { '3': { status: 'retida-para-editor', wave: '2' } } }));
       const retained = run('check');
       assert.equal(retained.status, 1);
-      assert.match(retained.stderr, /Onda 2 concluída sem estimativa/);
+      assert.match(retained.stderr, /Onda 2 concluída sem checkpoint/);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

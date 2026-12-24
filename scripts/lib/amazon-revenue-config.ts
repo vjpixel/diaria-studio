@@ -12,6 +12,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseAmazonRevenueConfig, type AmazonRevenueConfig } from "./ltv.ts";
+import { brtDayKey } from "./shared/brt.ts";
 
 export interface AmazonRevenueConfigResult {
   valorMensalBrl: number | null;
@@ -33,7 +34,7 @@ export function amazonRevenueStaleWarning(atualizadoEm: string | null | undefine
   const ms = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T00:00:00Z`) : NaN;
   // `Date.parse` aceita 31/02 e rola pro mês seguinte: confere o retorno.
   const valid = Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === day;
-  const age = valid ? Math.floor((Date.parse(`${now.toISOString().slice(0, 10)}T00:00:00Z`) - ms) / 86_400_000) : NaN;
+  const age = valid ? Math.floor((Date.parse(`${brtDayKey(now)}T00:00:00Z`) - ms) / 86_400_000) : NaN;
   if (!valid || age < -1) {
     return `receita Amazon com data de atualização ausente ou inválida (${JSON.stringify(atualizadoEm ?? null)}) — conferir data/ltv/amazon-revenue.json`;
   }
