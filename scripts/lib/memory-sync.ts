@@ -1,13 +1,17 @@
 /**
- * memory-sync.ts (#7533 item 5, #16525)
+ * memory-sync.ts (#7533 item 5, #16525, #16660)
  *
  * Sincroniza o repo git dedicado de `memory/` (fora deste checkout, em
  * `~/.claude/projects/{slug}/memory/`): commit do que está pendente, rebase
- * sobre o remoto e push. A sequência de git é testável via spawner injetável.
+ * sobre o remoto e push. Vira merge quando há merge local ainda não enviado ou
+ * quando o único conflito é o `MEMORY.md` (#16660). A sequência de git é testável via spawner injetável.
  *
  * Invariantes (rodando sem ninguém olhando, #16525):
- *   - nunca `reset --hard`, `stash` ou force push; rebase que falha é abortado;
+ *   - nunca `reset --hard`, `stash` ou force push; rebase ou merge que falha é
+ *     abortado, e merge cujo push falha é desfeito com `reset --keep`;
  *   - conflito previsível é detectado ANTES de tocar nos arquivos;
+ *   - o `MEMORY.md` em conflito só é resolvido quando os dois lados apenas
+ *     acrescentaram linhas, e o resultado mantém todas elas;
  *   - nada com cara de segredo, nem marcador de conflito, é commitado ou
  *     enviado (o repo recebe texto livre);
  *   - só age se o diretório é a raiz do próprio repo;
@@ -19,8 +23,9 @@
  * Nunca lança: cada etapa que não permite seguir vira um outcome.
  */
 
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 export interface GitCommandResult {
   status: number | null;
@@ -40,6 +45,8 @@ export type MemorySyncStep =
   | "branch-mismatch"
   | "merge-check-failed"
   | "rebase-stuck"
+  | "merge-failed"
+  | "merge-stuck"
   | "state-unavailable"
   | "scan-unavailable"
   | "no-changes"
@@ -124,6 +131,104 @@ function addedLines(diff: string): string {
     .join("\n");
 }
 
+const INDEX_FILE = "MEMORY.md";
+
+/** `side` contém todas as linhas de `base`, na mesma ordem (só acrescentou). */
+function onlyAdds(base: string, side: string): boolean {
+  const lines = side.split("\n");
+  let at = 0;
+  return base.split("\n").every((line) => {
+    const found = lines.indexOf(line, at);
+    at = found + 1;
+    return found >= 0;
+  });
+}
+
+/** Toda linha não vazia de `side` está em `merged`, pelo menos tantas vezes. */
+function keepsAllLines(side: string, merged: string): boolean {
+  const left = new Map<string, number>();
+  for (const line of merged.split("\n")) left.set(line, (left.get(line) ?? 0) + 1);
+  return side.split("\n").every((line) => {
+    if (!line.trim()) return true;
+    const n = left.get(line) ?? 0;
+    left.set(line, n - 1);
+    return n > 0;
+  });
+}
+
+/** OIDs (base, nossa, deles) quando o índice é o único arquivo em conflito no `merge-tree`. */
+function indexOnlyConflict(trial: string): string[] | null {
+  const entries = trial.split("\n\n")[0].split("\n").slice(1).filter(Boolean);
+  const parsed = entries.map((l) => /^\d+ ([0-9a-f]+) [123]\t(.*)$/.exec(l));
+  if (parsed.length !== 3 || parsed.some((m) => m?.[2] !== INDEX_FILE)) return null;
+  return parsed.map((m) => m![1]);
+}
+
+/**
+ * União das linhas dos dois lados, ou `null` se não dá pra garantir que nada se
+ * perde. Não regenera pelo manifesto: linha escrita à mão no índice não está
+ * no `_index.json` nem no frontmatter, e sumiria.
+ */
+function unionIndex(oids: string[], git: (...args: string[]) => GitCommandResult): string | null {
+  const blobs = oids.map((oid) => git("cat-file", "blob", oid));
+  if (blobs.some((r) => r.status !== 0)) return null;
+  const [base, ours, theirs] = blobs.map((r) => r.stdout);
+  if (!onlyAdds(base, ours) || !onlyAdds(base, theirs)) return null;
+  const tmp = mkdtempSync(join(tmpdir(), "memory-sync-"));
+  try {
+    const paths = [ours, base, theirs].map((body, i) => {
+      const path = join(tmp, String(i));
+      writeFileSync(path, body);
+      return path;
+    });
+    const union = git("merge-file", "-p", "--union", ...paths);
+    const merged = union.stdout;
+    return union.status === 0 && keepsAllLines(ours, merged) && keepsAllLines(theirs, merged) ? merged : null;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Merge do upstream, com o índice já resolvido quando houve conflito nele.
+ * Devolve `null` se commitou; em qualquer falha, aborta.
+ */
+function mergeUpstream(
+  memoryDir: string,
+  git: (...args: string[]) => GitCommandResult,
+  upstream: string,
+  index: string | null,
+  message: string,
+): MemorySyncOutcome | null {
+  let failed: MemorySyncOutcome | null = null;
+  try {
+    const merge = git("-c", "merge.autoStash=false", "-c", "rerere.enabled=false", "merge", "--no-ff", "--no-commit", upstream);
+    if (index === null) {
+      if (merge.status !== 0) failed = outcome("merge-failed", merge);
+    } else {
+      // Só escreve se o merge parou exatamente onde o ensaio previu.
+      const unmerged = git("diff", "--name-only", "--diff-filter=U");
+      if (merge.status !== 1 || unmerged.stdout.trim() !== INDEX_FILE) failed = outcome("merge-failed", merge);
+      else {
+        writeFileSync(join(memoryDir, INDEX_FILE), index);
+        const add = git("add", "--", INDEX_FILE);
+        if (add.status !== 0) failed = outcome("merge-failed", add);
+      }
+    }
+    if (!failed) {
+      const commit = git("commit", "-m", message);
+      if (commit.status !== 0) failed = outcome("merge-failed", commit);
+    }
+  } catch (e) {
+    failed = { step: "merge-failed", detail: (e as Error).message };
+  }
+  if (!failed) return null;
+  const abort = git("merge", "--abort");
+  // Sem merge em andamento o abort também falha: aí não há o que destravar.
+  const stuck = abort.status !== 0 && git("rev-parse", "-q", "--verify", "MERGE_HEAD").status === 0;
+  return stuck ? outcome("merge-stuck", abort) : failed;
+}
+
 export function runMemorySync(
   memoryDir: string,
   spawner: Spawner,
@@ -195,8 +300,11 @@ export function runMemorySync(
   const fetch = git("fetch", "--quiet", remote);
   if (fetch.status !== 0) return stop(outcome("fetch-failed", fetch));
 
-  const upstream = `refs/remotes/${remote}/${branch}`;
-  const hasUpstream = git("rev-parse", "-q", "--verify", upstream).status === 0;
+  // OID fixado aqui: um `git fetch` de fora no meio não pode fazer o índice ser
+  // unido com uma versão e o merge ser feito com outra.
+  const resolved = git("rev-parse", "-q", "--verify", `refs/remotes/${remote}/${branch}`);
+  const hasUpstream = resolved.status === 0;
+  const upstream = resolved.stdout.trim();
   if (!hasUpstream) {
     // Remoto que já tem branch e nenhuma com este nome: enviar criaria uma
     // segunda linha de história que ninguém puxa.
@@ -216,20 +324,53 @@ export function runMemorySync(
     refuse(`${messages.stdout}\n${outgoing}`) ?? (hasUpstream ? refuseDeletions(upstream, `${upstream}...HEAD`) : null);
   if (refused) return stop(refused);
 
-  if (hasUpstream) {
+  /** HEAD antes do merge e o merge criado aqui, para desfazê-lo se o push falhar. */
+  let undo: { previous: string; merged: string } | null = null;
+  // Upstream já contido no HEAD (ex.: merge resolvido à mão): só falta o push (#16660).
+  const contained = hasUpstream ? git("merge-base", "--is-ancestor", upstream, "HEAD") : null;
+  if (contained && contained.status !== 0) {
+    if (contained.status !== 1) return stop(outcome("merge-check-failed", contained));
     // exit 1 = o merge teria conflito; nada foi tocado.
     const trial = git("merge-tree", "--write-tree", "HEAD", upstream);
-    if (trial.status === 1) return stop({ step: "conflict" });
-    if (trial.status !== 0) return stop(outcome("merge-check-failed", trial));
-    const rebase = git("-c", "rebase.autoStash=false", "rebase", upstream);
-    if (rebase.status !== 0) {
-      const abort = git("rebase", "--abort");
-      // Sem rebase em andamento o abort também falha: aí não há o que destravar.
-      const stuck = abort.status !== 0 && rebaseInProgress(memoryDir, git);
-      return stop(stuck ? outcome("rebase-stuck", abort) : outcome("pull-rebase-failed", rebase));
+    if (trial.status !== 0 && trial.status !== 1) return stop(outcome("merge-check-failed", trial));
+    let index: string | null = null;
+    if (trial.status === 1) {
+      const stages = indexOnlyConflict(trial.stdout);
+      index = stages && unionIndex(stages, git);
+      if (index === null) return stop({ step: "conflict" });
+    }
+    // Rebase achataria um merge local e refaria o conflito já resolvido nele.
+    const merges = git("rev-list", "--merges", range);
+    if (merges.status !== 0) return stop(outcome("merge-check-failed", merges));
+    if (index !== null || merges.stdout.trim()) {
+      const previous = git("rev-parse", "HEAD");
+      if (previous.status !== 0) return stop(outcome("merge-failed", previous));
+      const failed = mergeUpstream(memoryDir, git, upstream, index, `memory: auto-sync merge ${now().toISOString()}`);
+      if (failed) return stop(failed);
+      undo = { previous: previous.stdout.trim(), merged: git("rev-parse", "HEAD").stdout.trim() };
+    } else {
+      const rebase = git("-c", "rebase.autoStash=false", "rebase", upstream);
+      if (rebase.status !== 0) {
+        const abort = git("rebase", "--abort");
+        // Sem rebase em andamento o abort também falha: aí não há o que destravar.
+        const stuck = abort.status !== 0 && rebaseInProgress(memoryDir, git);
+        return stop(stuck ? outcome("rebase-stuck", abort) : outcome("pull-rebase-failed", rebase));
+      }
     }
   }
 
   const push = git("push", "--quiet", "-u", remote, `HEAD:refs/heads/${branch}`);
-  return stop(push.status === 0 ? { step: "pushed" } : outcome("push-failed", push));
+  if (push.status === 0) return stop({ step: "pushed" });
+  const failed = outcome("push-failed", push);
+  if (undo) {
+    // Commit feito por fora depois do merge sairia da branch junto; e `--keep`
+    // recusa sobrescrever mudança local. Nos dois casos o merge fica.
+    const untouched = git("rev-parse", "HEAD").stdout.trim() === undo.merged;
+    const kept = !untouched || git("reset", "--quiet", "--keep", undo.previous).status !== 0;
+    if (kept) {
+      const why = untouched ? "o reset recusou" : "o HEAD mudou";
+      failed.detail = [failed.detail, `merge local mantido: ${why}`].filter(Boolean).join(" | ");
+    }
+  }
+  return stop(failed);
 }

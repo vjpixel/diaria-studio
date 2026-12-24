@@ -61,7 +61,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import sharp from "sharp";
+import sharp, { type OverlayOptions } from "sharp";
 import { COLORS, FONTS } from "../shared/design-tokens.ts";
 import type { PortraitSide } from "./youtube-thumb-portrait.ts";
 
@@ -673,7 +673,7 @@ export async function renderGrandeHookLayer(
   const rowH = rendered.map((r, i) => r.height + (i === last ? 2 * padY : 0));
   const width = Math.max(...rowW);
   const height = rowH.reduce((a, b) => a + b, 0) + gap * last;
-  const layers: sharp.OverlayOptions[] = [];
+  const layers: OverlayOptions[] = [];
   let y = 0;
   for (const [i, r] of rendered.entries()) {
     const x = align === "end" ? width - rowW[i] : 0;
@@ -930,7 +930,7 @@ async function grandeOverlays(o: {
   mirrored: boolean;
   logo?: Buffer;
   warnings: string[];
-}): Promise<sharp.OverlayOptions[]> {
+}): Promise<OverlayOptions[]> {
   const W = YOUTUBE_THUMB_W;
   const H = YOUTUBE_THUMB_H;
   await assertAntonAvailable();
@@ -957,7 +957,7 @@ async function grandeOverlays(o: {
     hook = await renderGrandeHookLayer(o.hook, Math.max(HOOK_MIN_WIDTH, available), align);
   }
   const edgeLeft = (width: number) => (o.mirrored ? HOOK_LEFT_MARGIN : W - HOOK_RIGHT_MARGIN - width);
-  const layers: sharp.OverlayOptions[] = [{ input: hook.png, left: edgeLeft(hook.width), top: HOOK_TOP_MARGIN }];
+  const layers: OverlayOptions[] = [{ input: hook.png, left: edgeLeft(hook.width), top: HOOK_TOP_MARGIN }];
   if (o.logo) {
     const logoTop = HOOK_TOP_MARGIN + hook.height + GRANDE_LOGO_GAP;
     const maxH = Math.min(GRANDE_LOGO_MAX_H, H - HOOK_BOTTOM_MARGIN - logoTop);
