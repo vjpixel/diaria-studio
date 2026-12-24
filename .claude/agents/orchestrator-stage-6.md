@@ -478,11 +478,12 @@ npx tsx scripts/collect-edition-signals.ts --edition-dir {EDITION_DIR}/
 ```
 Script grava `{edition_dir}/_internal/issues-draft.json`. Inclui o handoff da 1ª sessão (`_internal/session-1-handoff.json`, #9374) como signal `session1_handoff`: é o único caminho pelo qual problemas das Etapas 1–4 (halts, MCP caindo, reclamações do editor no gate 4) chegam ao auto-reporter desta sessão.
 
-- **Se `{EDITION_DIR}/error.md` existir (#507):** passar o conteudo ao `auto-reporter` como contexto.
+### 6b-2. Montar o plano (#16737)
 
-### 6b-2. Avaliar output
-
-Se `signals_count === 0`, logar info e pular auto-reporter.
+```bash
+npx tsx scripts/auto-reporter-issues.ts plan --edition-dir {EDITION_DIR}/
+```
+Mascara, inclui `error.md` (#507), deduplica e grava o plano. Nunca pôr texto de sinal ou de `error.md` no prompt ou na linha de comando. `signals_total === 0`: pular agent e `apply`.
 
 ### 6b-3. Sempre rodar, sem gate (#1502, #8205)
 
@@ -490,7 +491,12 @@ Auto-reporter roda em **todos os modos** (interativo, `auto_approve`) e **sempre
 
 ### 6b-4. Disparar auto-reporter
 
-Se ha sinais, disparar agent `auto-reporter` via `Agent` com `edition_dir` e `repo: "vjpixel/diaria-studio"`. **`edition_dir` vai como caminho absoluto (#15196)**: `realpath {EDITION_DIR}`.
+Se ha sinais, disparar agent `auto-reporter` via `Agent` com o `plan_path` impresso. **`edition_dir` vai como caminho absoluto (#15196)**: `realpath {EDITION_DIR}`. Ele só grava as decisões; depois:
+
+```bash
+npx tsx scripts/auto-reporter-issues.ts apply --edition-dir {EDITION_DIR}/
+```
+A saída alimenta o 6b-5. Exit != 0: warn com `failed[]`, sem bloquear.
 
 ### 6b-5. Logar resultado
 

@@ -166,7 +166,7 @@ Processar agora? [s/n/d]
   n = pular, manter drafts pra próxima sessão
   d = dismiss (marcar como processados sem criar issues)
 ```
-- Se `s`: invocar subagent `auto-reporter` via Agent com `{ edition_dirs, multi_edition: true, repo: "vjpixel/diaria-studio" }`.
+- Se `s` (#16737): `npx tsx scripts/auto-reporter-issues.ts plan --edition-dirs {dir1},{dir2}` (caminhos absolutos); depois o subagent `auto-reporter` via Agent com o `plan_path` impresso; depois `npx tsx scripts/auto-reporter-issues.ts apply --edition-dirs {dir1},{dir2}` (mesma ordem). `signals_total === 0` no `plan`: pular agent e `apply`.
 - Se `n`: logar `info "deferred {count} pending drafts"`.
 - Se `d`: gravar `_internal/issues-reported.json` com `dismissed: true` + array vazio cobrindo todos signals para cada edição pendente.
 
