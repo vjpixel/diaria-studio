@@ -210,7 +210,9 @@ export function isGhPublishCommand(raw) {
     /\bgh\s+repo\s+(?:create|new|edit)\b(?:"(?:\\.|[^"\\])*"|'[^']*'|\\\r?\n|[^\n;&|"'])*?\s(?:-d|--description)/.test(command) ||
     // `gh api` só publica quando manda corpo (campo/arquivo) ou método de escrita.
     (/\bgh\s+api\b[\s\S]*(?:\/(?:comments|issues|pulls|reviews|releases|gists)\b|\bgraphql\b|\s["']?gists\b)/.test(command) &&
-      /(?:\s-[fF]\s|\s--(?:field|raw-field|input)\b|\s-X\s*(?:POST|PATCH|PUT)\b|--method\s+(?:POST|PATCH|PUT)\b)/.test(command))
+      // o valor pode vir colado à opção (`-fcampo=`, `--method=PATCH`, #16505)
+      // `-i` é o único booleano curto do `gh api` e pode vir agrupado (`-if`, `-iXPOST`)
+      /(?:\s-i*[fF](?:\s|=?["']?[\w.[\]-]+=)|\s--(?:field|raw-field|input)\b|\s-i*X[\s=]*["']?(?:POST|PATCH|PUT)\b|--method(?:\s+|=)["']?(?:POST|PATCH|PUT)\b)/.test(command))
   );
 }
 
@@ -393,10 +395,32 @@ function unescapedOnly(segment) {
   return RUNS_NESTED_SCRIPT.test(segment) ? segment : segment.replace(/\\\\/g, "  ").replace(/\\[$`]/g, "  ");
 }
 
+/**
+ * `echo`/`printf` como comando do segmento, também depois de `then`/`do`/`else`/
+ * `!`/`time`, atribuições, `(`/`{` e com caminho antes do nome (#16505).
+ */
+const ECHO_SEGMENT =
+  /^\s*(?:(?:[({!]|(?:then|do|else|elif|if|while|until|time(?:\s+-p)?|command|builtin|exec)(?=\s)|[A-Za-z_]\w*\+?=(?:"[^"]*"|'[^']*'|[^\s"'])*(?=\s))\s*)*(?:[^\s"'=]*\/)?(?:echo|printf)\b/;
+
+/** `case x in padrão)` e `coproc` antes do comando. */
+const CASE_OR_COPROC =
+  /^\s*(?:case\s+(?:"[^"]*"|'[^']*'|\S+)\s+in\s+)?(?:\(?[^\s()"'`$;&]*\)\s*)?(?:coproc\s+)?/;
+
+/** O segmento roda `echo`/`printf`, inclusive atrás de `sudo`, `env`, `case` ou `coproc`. */
+function runsEcho(segment) {
+  if (ECHO_SEGMENT.test(segment)) return true;
+  const bare = segment.replace(CASE_OR_COPROC, "");
+  if (ECHO_SEGMENT.test(bare)) return true;
+  // o tokenizer pula wrappers e as opções deles (`sudo -u x`, `env -i A=1`)
+  return (shellLib?.tokenizeShell(bare) ?? []).some((c) =>
+    /^(?:echo|printf)$/.test(shellLib.resolveCommandWords(c.words)[0]?.split(/[\\/]/).pop() ?? ""),
+  );
+}
+
 /** Arquivos que um `echo`/`printf` de `src` de fato substitui (aspas simples e `\$(` não contam). */
 function echoedFiles(src) {
   return shellSegments(src)
-    .filter((s) => /^\s*(?:[({]\s*)?(?:echo|printf)\b/.test(s))
+    .filter(runsEcho)
     .flatMap((s) => readSubstitutions(unescapedOnly(s)).flatMap((sub) => sub.files));
 }
 
@@ -428,7 +452,7 @@ function substitutedFiles(command) {
       if (!NON_TEXT_POSITION.test(normalizeGh(seg.slice(0, s.index)))) out.push(...s.files);
     }
     for (const m of seg.matchAll(
-      /(?:\s(?:--body|--title|--notes|--comment|--desc|--description|--field|--raw-field|-[btncdfF]))(?:=|\s*)"?(?:[\w.-]+=)?\$\{?([A-Za-z_]\w*)/g,
+      /(?:\s(?:--body|--title|--notes|--comment|--desc|--description|--field|--raw-field|-i*[btncdfF]))(?:=|\s*)"?(?:[\w.-]+=)?\$\{?([A-Za-z_]\w*)/g,
     )) {
       if (assigned[m[1]]) out.push(...assigned[m[1]]);
     }
@@ -536,7 +560,8 @@ function collectGhFiles(src, out, found, inherited, depth) {
     const files = [];
     let gistWithoutFiles = false;
     if (group === "api") {
-      const args = w.slice(i + 1);
+      // `-iF x` vale como `-F x`
+      const args = w.slice(i + 1).map((a) => a.replace(/^-i+(?=[fF])/, "-"));
       files.push(...flagValues(args, ["--input"]));
       for (const v of flagValues(args, ["--field", "-F"])) {
         const at = v.match(/^[^=]+=@(.+)$/);
@@ -642,11 +667,66 @@ function expandPath(value, command, env) {
   return /[$`]/.test(out) ? null : out;
 }
 
-/** O próprio comando escreve `value` por heredoc: o conteúdo já está no texto checado. */
+/** Comandos de `src`, descendo em `bash -c`, `eval` e `bash <<EOF`. */
+function allCommands(src, depth = 0) {
+  return shellLib.tokenizeShell(src).flatMap((cmd, _, cmds) => {
+    const w = shellLib.resolveCommandWords(cmd.words);
+    const isShell = SHELLS.test(w[0] ?? "");
+    if (depth >= 3 || (!isShell && w[0] !== "eval")) return [{ cmd, cmds }];
+    let script = w[0] === "eval" ? w.slice(1).join(" ") : null;
+    if (isShell) {
+      const c = w.findIndex((a, k) => k > 0 && /^-[A-Za-z]*c[A-Za-z]*$/.test(a));
+      if (c !== -1) script = w.slice(c + 1).find((a) => !a.startsWith("-")) ?? null;
+      else if (w.slice(1).every((a) => a.startsWith("-"))) script = cmd.stdin[0] ?? null;
+    }
+    return [{ cmd, cmds }, ...(script ? allCommands(script, depth + 1) : [])];
+  });
+}
+
+const FILE_WRITE_OPS = new Set([">", ">>", ">|", "&>", "&>>", "<>", ">&"]);
+
+/** O que `cmd` grava vem de um heredoc: `cat`/`tee` alimentado por ele, direto ou pelo pipe. */
+function fedByHeredoc(cmds, cmd) {
+  const w = shellLib.resolveCommandWords(cmd.words);
+  const name = w[0]?.split(/[\\/]/).pop();
+  if (name !== "cat" && name !== "tee") return false;
+  // `cat outro - <<EOF` mistura no arquivo um conteúdo que não está no comando
+  if (name === "cat" && readerFiles(w).length > 0) return false;
+  if (cmd.redirects.some((r) => r.op === "<")) return false;
+  if (cmd.stdin.length > 0) return true;
+  const stages = cmds.filter((c) => c.pipeline === cmd.pipeline);
+  const previous = stages[stages.indexOf(cmd) - 1];
+  return previous !== undefined && fedByHeredoc(cmds, previous);
+}
+
+/**
+ * O próprio comando escreve `value` por heredoc: o conteúdo já está no texto
+ * checado. Vale só quando TODA gravação em `value` é alimentada por heredoc
+ * (#16505): um heredoc em outro ponto do comando não dispensa a leitura.
+ */
 function writtenByHeredoc(command, value) {
-  if (!command.includes("<<")) return false;
+  if (!shellLib || !command.includes("<<")) return false;
+  // condição textual mantida: a análise abaixo só restringe o que ela já aceitava
   const v = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?:>\\s*|\\btee\\s+)["']?${v}["']?(?=$|[\\s;&|<)])`).test(command);
+  if (!new RegExp(`(?:>\\s*|\\btee\\s+)["']?${v}["']?(?=$|[\\s;&|<)])`).test(command)) return false;
+  const commands = allCommands(command);
+  // here-string não é heredoc: `<<<"$(cat x)"` não traz o conteúdo no comando
+  const outsideBodies = commands
+    .flatMap(({ cmd }) => cmd.stdin)
+    .reduce((text, body) => (body ? text.split(body).join("") : text), command);
+  // o `split` acima apaga o here-string real quando um corpo é só `<<<`: o
+  // tokenizer, com o operador marcado, vê os que não estão em corpo nem aspas
+  const marked = allCommands(command.split("<<<").join(">\u0001here "));
+  const hereString = marked.some(({ cmd }) => cmd.redirects.some((r) => r.target === "\u0001here"));
+  if (hereString || outsideBodies.includes("<<<")) return false;
+  const writes = commands.filter(({ cmd }) => {
+    const w = shellLib.resolveCommandWords(cmd.words);
+    return (
+      cmd.redirects.some((r) => FILE_WRITE_OPS.has(r.op) && r.target === value) ||
+      (w[0]?.split(/[\\/]/).pop() === "tee" && positionals(w.slice(1), new Set()).includes(value))
+    );
+  });
+  return writes.length > 0 && writes.every(({ cmd, cmds }) => fedByHeredoc(cmds, cmd));
 }
 
 /** Diretório dos `cd` literais do comando, para resolver caminho relativo. */
@@ -682,19 +762,20 @@ export function evaluate(
       if (expanded === null) throw new Error("expansão não resolvida");
       const p = normalizeMsysPath(expanded);
       const base = effectiveCwd(command, cwd);
+      // curinga só no que o gh publica: o resto é operando de outro comando.
+      // O hook não sabe se há aspas, então lê o literal E os que casam (#16505).
+      const matches = required.has(f) && /[*?[]/.test(p) ? expandGlob(p, base, listDir) : [];
       try {
         // o nome literal vem primeiro: `notes[1].md` pode existir como está
         scan(isAbsolute(p) ? p : resolvePath(base, p));
       } catch (err) {
-        // curinga só no que o gh publica: o resto é operando de outro comando
-        const matches = required.has(f) && /[*?[]/.test(p) ? expandGlob(p, base, listDir) : [];
         if (matches.length === 0) throw err;
-        for (const file of matches) {
-          try {
-            scan(file);
-          } catch {
-            fail(file);
-          }
+      }
+      for (const file of matches) {
+        try {
+          scan(file);
+        } catch {
+          fail(file);
         }
       }
     } catch {
