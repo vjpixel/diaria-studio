@@ -49,6 +49,8 @@ npx tsx scripts/update-stage-status.ts --edition-dir {EDITION_DIR}/ --stage 4 --
 ```
 Idempotente: a 1ª apresentação vence. Erro = ignorar.
 
+**#16643:** título sem opção forte no resumo → fallback §4d título morno.
+
 Apresentar ao editor numa visualização limpa:
 
 ```

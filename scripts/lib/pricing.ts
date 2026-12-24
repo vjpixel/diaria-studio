@@ -1,7 +1,7 @@
 /**
  * pricing.ts (#3441)
  *
- * Tabela de pricing Claude por modelo (Opus 5.6/5.5/Opus/Sonnet 5.6/5.5/Sonnet/Haiku) + resolução por
+ * Tabela de pricing Claude por modelo (Opus 5.6/5.5/Opus/Sonnet 5.6/5.5/Sonnet/Haiku 5.5/4.5) + resolução por
  * model string + estimativa de custo a partir de tokens reais.
  *
  * Extraído de `scripts/aggregate-costs.ts` (#3439) para reuso por
@@ -27,6 +27,12 @@ export interface PricingEntry {
   outputPer1M: number;
   /** Multiplicador de leitura de cache sobre o preço de input (por modelo, #9003). */
   cacheReadMultiplier: number;
+  /**
+   * Faixa de prompt longo: acima de `aboveTokens` de prompt (input + escrita +
+   * leitura de cache), a requisição INTEIRA paga estes preços. Os
+   * multiplicadores de cache valem sobre o input da faixa.
+   */
+  longPrompt?: { aboveTokens: number; inputPer1M: number; outputPer1M: number };
 }
 
 // Preços oficiais (docs.claude.com/pricing, conferidos 2026-09-29, #9003):
@@ -39,12 +45,22 @@ export interface PricingEntry {
 //     tabela de modelos e tabela "What a cache hit costs") diz 0,05x para
 //     Opus 5.6/5.5 e Sonnet 5.6/5.5. Conferido em 22/12/2026.
 //   Haiku 4.5 $1/$5, leitura 0,1x
+//   Haiku 5.5 $0,10/$0,50 até 100k tokens de prompt e $0,50/$2,50 acima, leitura
+//     0,1x, escrita 5min 1,25x (#16650; platform.claude.com/docs/en/about-claude/pricing,
+//     conferido em 24/12/2026). O prompt conta input + leitura + escrita de cache,
+//     e cada requisição é precificada sozinha.
 //   Sonnet 4.x $3/$15, leitura 0,1x (geração anterior; #9902)
 export const OPUS_5_5_PRICING: PricingEntry = { inputPer1M: 4, outputPer1M: 20, cacheReadMultiplier: 0.05 };
 export const OPUS_PRICING: PricingEntry = { inputPer1M: 5, outputPer1M: 25, cacheReadMultiplier: 0.1 };
 export const SONNET_PRICING: PricingEntry = { inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.1 };
 export const SONNET_5_5_PRICING: PricingEntry = { inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.05 };
 export const HAIKU_PRICING: PricingEntry = { inputPer1M: 1, outputPer1M: 5, cacheReadMultiplier: 0.1 };
+export const HAIKU_5_5_PRICING: PricingEntry = {
+  inputPer1M: 0.1,
+  outputPer1M: 0.5,
+  cacheReadMultiplier: 0.1,
+  longPrompt: { aboveTokens: 100_000, inputPer1M: 0.5, outputPer1M: 2.5 },
+};
 export const SONNET_4_PRICING: PricingEntry = { inputPer1M: 3, outputPer1M: 15, cacheReadMultiplier: 0.1 };
 
 // Escrita de cache: 1,25x (TTL 5min, default do harness). `cache_creation_input_tokens`
@@ -86,6 +102,7 @@ const KNOWN_MODEL_PRICING: Readonly<Record<string, PricingEntry>> = {
   "sonnet-5-5": SONNET_5_5_PRICING, // #16181: cache 0,05x, não 0,1x como o Sonnet 5
   "sonnet-5": SONNET_PRICING,
   "sonnet-4-6": SONNET_4_PRICING, // #9902
+  "haiku-5-5": HAIKU_5_5_PRICING, // #16650
   "haiku-4-5": HAIKU_PRICING,
 };
 
@@ -110,7 +127,7 @@ export function normalizeModelKey(modelString: string): string | null {
  * Resolve pricing a partir de um model string livre (ex: "haiku-4-5",
  * "claude-opus-5-5", "claude-haiku-4-5-20251001"). Casa só IDs conhecidos
  * (`KNOWN_MODEL_PRICING`, #9876): modelo não-Claude (Gemini na Etapa 3), alias
- * sem versão e versão Claude sem preço conferido (ex: `claude-haiku-5-5`) →
+ * sem versão e versão Claude sem preço conferido (ex: `claude-haiku-5`) →
  * `null` = "sem custo atribuível", nunca o preço de outra versão da família.
  */
 export function resolvePricing(modelString: string, _dateMs?: number | null): PricingEntry | null {
@@ -133,6 +150,10 @@ export interface RawUsage {
  * multiplicadores de cache documentados acima. Retorna `null` quando o
  * modelo não é Claude (não há tier a precificar) — chamador deve tratar como
  * "sem custo atribuível", não como zero.
+ *
+ * `usage` é de UMA requisição: é o tamanho dele que escolhe a faixa de prompt
+ * longo. Com tool server-side (web_search) o `usage` soma as iterações internas,
+ * então a faixa alta pode ser escolhida a mais (estimativa para cima).
  */
 export function estimateCallCostUsd(usage: RawUsage, modelString: string, dateMs: number | null): number | null {
   const pricing = resolvePricing(modelString, dateMs);
@@ -141,10 +162,12 @@ export function estimateCallCostUsd(usage: RawUsage, modelString: string, dateMs
   const output = usage.output_tokens ?? 0;
   const cacheWrite = usage.cache_creation_input_tokens ?? 0;
   const cacheRead = usage.cache_read_input_tokens ?? 0;
-  const inputCost = (input / 1_000_000) * pricing.inputPer1M;
-  const outputCost = (output / 1_000_000) * pricing.outputPer1M;
-  const cacheWriteCost = (cacheWrite / 1_000_000) * pricing.inputPer1M * CACHE_WRITE_5M_MULTIPLIER;
-  const cacheReadCost = (cacheRead / 1_000_000) * pricing.inputPer1M * pricing.cacheReadMultiplier;
+  const long = pricing.longPrompt;
+  const tier = long && input + cacheWrite + cacheRead > long.aboveTokens ? long : pricing;
+  const inputCost = (input / 1_000_000) * tier.inputPer1M;
+  const outputCost = (output / 1_000_000) * tier.outputPer1M;
+  const cacheWriteCost = (cacheWrite / 1_000_000) * tier.inputPer1M * CACHE_WRITE_5M_MULTIPLIER;
+  const cacheReadCost = (cacheRead / 1_000_000) * tier.inputPer1M * pricing.cacheReadMultiplier;
   return inputCost + outputCost + cacheWriteCost + cacheReadCost;
 }
 
@@ -155,6 +178,9 @@ export function estimateCallCostUsd(usage: RawUsage, modelString: string, dateMs
  * já consolidado). Só dá pra atribuir quando `models` lista exatamente 1
  * tier Claude — retorna `undefined` quando não é possível estimar (0 ou 2+
  * modelos, ou modelo não-Claude).
+ *
+ * Modelo com faixa de prompt longo: o total não diz o tamanho de cada
+ * requisição. Até o limite, todas cabem na faixa baixa; acima, `undefined`.
  */
 export function estimateAggregateCostUsd(
   tokensIn: number,
@@ -165,6 +191,7 @@ export function estimateAggregateCostUsd(
   if (models.length !== 1) return undefined;
   const pricing = resolvePricing(models[0], dateMs);
   if (!pricing) return undefined;
+  if (pricing.longPrompt && tokensIn > pricing.longPrompt.aboveTokens) return undefined;
   const inputCost = (tokensIn / 1_000_000) * pricing.inputPer1M;
   const outputCost = (tokensOut / 1_000_000) * pricing.outputPer1M;
   return inputCost + outputCost;

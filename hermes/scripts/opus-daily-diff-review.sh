@@ -177,7 +177,7 @@ CLAUDE_RC=0
   "${REVIEW_SESSION_FLAGS[@]}" \
   --append-system-prompt-file "$REVIEW_WORK_DIR/regras.md" \
   --json-schema "$REVIEW_FINDINGS_SCHEMA" \
-  --model claude-opus-5-6 --effort high --output-format stream-json --verbose) | tee "$STREAM_FILE" >&2 || CLAUDE_RC=$?
+  --model claude-opus-5-6 --effort medium --output-format stream-json --verbose) | tee "$STREAM_FILE" >&2 || CLAUDE_RC=$?
 if [ "$CLAUDE_RC" -ne 0 ]; then
   echo "[daily-review] ERRO: a sessão Opus saiu com rc=$CLAUDE_RC (124 = timeout de 90min) — marco NÃO avançado (eventos em $STREAM_FILE)" >&2
   exit "$CLAUDE_RC"

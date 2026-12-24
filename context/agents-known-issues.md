@@ -4,7 +4,9 @@ Documenta bias/limitações conhecidas dos subagentes que rodam na pipeline.
 Orchestrator deve aplicar mitigations descritas aqui antes de tomar decisões
 baseadas nos outputs desses agents.
 
-## review-test-email (Haiku 4.5)
+## review-test-email (Haiku)
+
+Observações abaixo medidas no Haiku 4.5; o agent roda Haiku 5.5 desde o #16650.
 
 ### Bias de encoding em WSL/locale — #1421
 
@@ -41,7 +43,9 @@ orchestrator tratava como "review limpo" — falso negativo estrutural.
 com `review_status: "inconclusive"`, NÃO `review_completed: true`. Editor
 revisa visualmente no gate.
 
-## source-researcher / discovery-searcher (Haiku 4.5)
+## source-researcher / discovery-searcher (Haiku)
+
+Observado no Haiku 4.5; os dois rodam Haiku 5.5 desde o #16650.
 
 ### Domain bias em queries genéricas
 

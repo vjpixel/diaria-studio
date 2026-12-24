@@ -151,7 +151,7 @@ sem `social` se o texto não mudou.
 | Restaurar backup explícito, substituindo o slot atual | `npx tsx scripts/swap-destaque.ts --restore d{N} --edition-dir {EDITION_DIR} --from {dir-do-backup}` |
 | Trouxe o rebaixado de volta | 2º swap + `npx tsx scripts/swap-destaque.ts --restore d{N} --edition-dir {EDITION_DIR}` |
 
-Antes da troca, ler → fallback §receitas-swap (destino, caps e restauração).
+Antes da troca, ler → fallback §receitas-swap.
 
 Promover com 3 destaques é SUBSTITUIR, nunca somar um D4 (#3369). Seguir o
 `next_steps`/`rerenders_needed` do JSON NA ORDEM:
@@ -162,7 +162,7 @@ Promover com 3 destaques é SUBSTITUIR, nunca somar um D4 (#3369). Seguir o
    npx tsx scripts/verify-agent-outputs.ts --now      # {DISPATCH_AT}, antes do dispatch
    npx tsx scripts/verify-agent-outputs.ts --agent writer-destaque --since {DISPATCH_AT} --paths {EDITION_DIR}/_internal/02-d{N}-draft.md,{EDITION_DIR}/_internal/02-d{N}-prompt.md
    ```
-   Integrar o bloco cirurgicamente e podar para 1 título (#13887).
+   Integrar o bloco cirurgicamente e podar para 1 título (#13887): o do editor ou, sem escolha, pelos critérios do `title-picker` (#16643).
 3. `npx tsx scripts/swap-destaque.ts --finalize-titulo --edition-dir {EDITION_DIR}` (título provisório da fonte sai do TÍTULO/SUBTÍTULO).
 4. Rebaixado na seção de destino + `sync-intro-count.ts`.
 5. Social do D{N} (receita J), e só depois do splice `refresh-social-hash.ts`.

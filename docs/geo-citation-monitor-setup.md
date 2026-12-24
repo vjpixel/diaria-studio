@@ -68,6 +68,34 @@ citado". Texto vazio com `stop_reason: "end_turn"` continua "não citado"
 legítimo. Ver `anthropicCheckProviderError` em
 `scripts/lib/geo-citation-monitor.ts`.
 
+## Modelo da Anthropic: Haiku 5.5 desde 24/12/2026 (#16650)
+
+O provider `anthropic` passou de `claude-haiku-4-5-20251001` para
+`claude-haiku-5-5`, com `thinking: {type: "adaptive"}`,
+`output_config: {effort: "medium"}`, `max_tokens: 16000` e
+`web_search_20260209` (`max_uses: 2`, `allowed_callers: ["direct"]`). **A série `anthropic` quebra nesta data:
+a taxa de citação de antes e de depois não é comparável.** A data vale para o
+merge; o `300` passa a usar o modelo novo quando atualizar o código.
+
+`ANTHROPIC_API_KEY_MODEL`, se existir no `.env` de quem roda a task, vence o
+default e mantém o modelo antigo.
+
+**Chamada real feita em 24/12/2026** (2 perguntas, `claude-haiku-5-5`). Sem
+`allowed_callers` (dynamic filtering): HTTP 200, `end_turn`, mas nenhum bloco de
+texto com `citations` e `web_search_requests: 0`, apesar de haver
+`web_search_tool_result`; a diar.ia.br saiu "não citada". Com
+`allowed_callers: ["direct"]`: 9 e 17 citações, `web_search_requests` 2 em cada,
+`end_turn`, 6 a 13 s, 21 a 24 mil tokens de entrada e 2 a 3 mil de saída, e a
+diar.ia.br citada na pergunta da newsletter. O parâmetro vale pra toda variante
+`web_search_20260209` (a documentação diz que todas as versões o aceitam); só o
+Haiku 5.5 foi medido.
+
+Na primeira rodada depois do merge, conferir: sem `stop_reason: "max_tokens"`,
+citação em bloco de texto e `searchCount` maior que zero no registro.
+
+Fontes: <https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide> e
+<https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool>.
+
 ## Critério de decisão: acompanhamento contínuo, não gate de parada (#4901)
 
 O comentário de 07/ago na #4558 fixava um checkpoint binário pra ~07/out:

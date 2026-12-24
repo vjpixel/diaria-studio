@@ -16,7 +16,7 @@ import {
   prClaimIssues,
   MAX_CLAIM_CHECK_ISSUES,
 } from "../scripts/lib/pr-create-claim-check.ts";
-import { checkPrClaims, runPreflight as runCli, type ClaimCheckDeps } from "../scripts/check-pr-create-preflight.ts";
+import { checkPrClaims, GH_PROCESS_DEADLINE_MS, runPreflight as runCli, type ClaimCheckDeps } from "../scripts/check-pr-create-preflight.ts";
 import { decidePrCreatePreflight } from "../scripts/lib/pr-create-preflight.ts";
 import { formatClaimComment } from "../scripts/lib/github-claim-marker.ts";
 import { claimWorktree, liveWorktreeClaimSessionId } from "../scripts/lib/session-registry.ts";
@@ -265,7 +265,7 @@ describe("checkPrClaims: cenário do incidente (#15122)", () => {
     };
     const branch = () => "overnight/batch-x";
     checkPrClaims("Closes #1", deps({ branch, fetchComments }));
-    checkPrClaims("Closes #1", deps({ branch, fetchComments, elapsedMs: () => 27_000 }));
+    checkPrClaims("Closes #1", deps({ branch, fetchComments, elapsedMs: () => GH_PROCESS_DEADLINE_MS - 3_000 }));
     assert.deepEqual(timeouts, [6_000, 3_000]);
   });
 
@@ -275,7 +275,7 @@ describe("checkPrClaims: cenário do incidente (#15122)", () => {
       timeouts.push(timeoutMs);
       return [];
     };
-    checkPrClaims("Closes #1", deps({ branch: () => "overnight/batch-x", fetchComments, elapsedMs: () => 24_000.4931 }));
+    checkPrClaims("Closes #1", deps({ branch: () => "overnight/batch-x", fetchComments, elapsedMs: () => GH_PROCESS_DEADLINE_MS - 5_999.4931 }));
     assert.deepEqual(timeouts, [5_999]);
   });
 
@@ -283,7 +283,7 @@ describe("checkPrClaims: cenário do incidente (#15122)", () => {
     let called = false;
     const r = checkPrClaims("Closes #15090", deps({
       envSessionId: () => INTERATIVA,
-      elapsedMs: () => 40_000,
+      elapsedMs: () => GH_PROCESS_DEADLINE_MS + 10_000,
       registryHolder: () => ({ sessionId: OVERNIGHT, kind: "overnight" }),
       fetchComments: () => {
         called = true;

@@ -44,7 +44,8 @@ describe("#16224 spawn de stage: subagente em primeiro plano", () => {
 
   it("não acrescenta var de auth (#5608)", () => {
     const { env } = spawn({});
-    assert.deepEqual(Object.keys(env).sort(), Object.keys(HEADLESS_SYNC_ENV).sort());
+    // NODE_OPTIONS é o preload do `.env` para os scripts (#16362), não é auth.
+    assert.deepEqual(Object.keys(env).sort(), [...Object.keys(HEADLESS_SYNC_ENV), "NODE_OPTIONS"].sort());
   });
 
   it("prompt montado descreve o caminho assíncrono e não garante sincronia", () => {

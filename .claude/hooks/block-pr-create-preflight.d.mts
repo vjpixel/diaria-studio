@@ -25,7 +25,7 @@ export interface PreflightDecision {
 }
 
 export type PreflightRunResult =
-  | { infra: true; missing?: boolean; output: string }
+  | { infra: true; missing?: boolean; timedOut?: boolean; output: string }
   | { infra: false; code: 0 | 1; result: PreflightDecision };
 
 export interface PreflightRunInput {
@@ -49,8 +49,14 @@ export interface HandlePayloadDeps {
   logFn?: (message: string, details: unknown, opts: { repoRoot?: string; level?: string }) => void;
   exists?: (path: string) => boolean;
   branchOf?: (cwd: string) => string | null;
+  headOf?: (cwd: string) => string | null;
+  readReceiptFn?: (input: { root: string; head: string; base: string; body: string }) => { at: number; warn: string[] } | null;
   platform?: string;
 }
+
+export const PREFLIGHT_TIMEOUT_MS: number;
+export function preflightBaseRef(base: string | null): string;
+export function buildTimeoutMessage(input: { cwd: string; base: string; bodyPath?: string | null; sessionId?: string | null }): string;
 
 export type HookOutput =
   | { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } }
@@ -74,7 +80,10 @@ export function runPreflight(
   input: PreflightRunInput,
   spawnFn?: (...args: any[]) => any,
   exists?: (path: string) => boolean,
+  uptimeMs?: () => number,
 ): PreflightRunResult;
+export const HOOK_CLI_DEADLINE_MS: number;
+export function preflightTimeoutMs(uptimeMs: number): number;
 export function buildDenyMessage(deny: string[]): string;
 export function buildInfraMessage(output: unknown): string;
 export function logPreflightEvent(

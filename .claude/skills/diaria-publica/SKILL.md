@@ -2,7 +2,7 @@
 name: diaria-publica
 description: Entrada do dia normal depois do gate 4 (#12620) — publica os dois vídeos da edição (série "notícias de IA", o Pixel comentando o D1) e, entre eles, as Etapas 5 e 6 com o link do vídeo no D1 (#12591). Parte A, horizontal no YouTube pela API; Parte B, vertical em Shorts, Reels, Instagram, X, TikTok, Threads e LinkedIn. Roda depois da `/diaria-video-montagem`. Não confundir com `/diaria-5-publicacao`, que é a Etapa 5 isolada. Alias `/diaria-publica-video`; `/diaria-youtube` e `/diaria-shorts` são aliases só de vídeo. Uso — `/diaria-publica AAMMDD [--so horizontal|vertical] [--sem-publicacao] [--skip canal[,canal...]] [--video-url URL]`.
 model: claude-opus-5-6
-effort: medium
+effort: low
 ---
 
 # /diaria-publica AAMMDD (#11209, #12620)

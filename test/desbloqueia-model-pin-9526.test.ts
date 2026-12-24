@@ -2,9 +2,8 @@
  * test/desbloqueia-model-pin-9526.test.ts (#9526)
  *
  * Guard: o frontmatter de `.claude/skills/diaria-desbloqueia/SKILL.md` fixa
- * exatamente `model: claude-opus-5-6` + `effort: medium` (o perfil do
- * coordenador do /diaria-develop de #8941 a #14963, quando ele virou Sonnet)
- * — ID pinado, nunca alias (#9003).
+ * exatamente `model: claude-opus-5-6` + `effort: low` (#16650; antes
+ * `medium`) — ID pinado, nunca alias (#9003).
  * Também trava que a limitação de escopo-de-turno do pin (#9124) segue
  * documentada no corpo da skill.
  */
@@ -37,8 +36,8 @@ describe("#9526 — /diaria-desbloqueia pina model/effort no frontmatter", () =>
     assert.deepEqual(field(fm, "model"), ["claude-opus-5-6"]);
   });
 
-  it("declara exatamente effort: medium (uma vez)", () => {
-    assert.deepEqual(field(fm, "effort"), ["medium"]);
+  it("declara exatamente effort: low (uma vez)", () => {
+    assert.deepEqual(field(fm, "effort"), ["low"]);
   });
 
   it("documenta a limitação de escopo-de-turno do pin (#9124)", () => {

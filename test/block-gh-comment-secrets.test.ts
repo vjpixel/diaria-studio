@@ -336,3 +336,94 @@ describe("#12746: nome único e frescor do --body-file", () => {
     assert.match(src, /try \{\n\s*shellLib = await import\("\.\.\/\.\.\/scripts\/lib\/protected-path-bash-write\.mjs"\);/);
   });
 });
+
+describe("#16505: heredoc não dispensa o que pode não ser o conteúdo publicado", () => {
+  const post = "gh issue comment 1 --body-file c-16505.md";
+  const write = "cat > c-16505.md <<'EOF'\ntexto\nEOF\n";
+  const missing = () => {
+    throw new Error("ENOENT");
+  };
+  // arquivo já existente com conteúdo antigo limpo
+  const stale = () => "antigo";
+
+  for (const extra of [
+    "cp s.txt c-16505.md",
+    "mv s.txt c-16505.md",
+    "sed -i 's/texto/x/' c-16505.md",
+    "cp s.txt ./c-16505.md",
+    "cp s.txt *.md",
+    "cp /x/c-16505.md .",
+    "cat s.txt > ./c-16505.md",
+    'cat s.txt > "$F"',
+    "cat s.txt | tee ./c-16505.md",
+    "bash -c 'cp s.txt c-16505.md'",
+    "python3 fix.py",
+    "git checkout -- c-16505.md",
+    "if true; then cp s.txt c-16505.md; fi",
+    "echo $(cp s.txt c-16505.md)",
+  ]) {
+    it(`nega sobrescrita depois do heredoc: ${extra}`, () => {
+      const cmd = `${write}${extra}\n${post}`;
+      assert.match(evaluate(cmd, "/w", missing) ?? "", /#16505/, cmd);
+      assert.match(evaluate(cmd, "/w", stale) ?? "", /#16505/, cmd);
+    });
+  }
+
+  for (const body of ["$(cat a.txt b.txt)", "`cat a.txt b.txt`", "x $(head -n 9 a.txt b.txt) y"]) {
+    it(`nega heredoc sem aspas com substituição no corpo: ${body}`, () => {
+      const cmd = `cat > c-16505.md <<EOF\n${body}\nEOF\n${post}`;
+      assert.match(evaluate(cmd, "/w", missing) ?? "", /#16505/, cmd);
+      assert.match(evaluate(cmd, "/w", stale) ?? "", /#16505/, cmd);
+      const nested = `bash <<'FIM'\n${cmd}\nFIM`;
+      assert.ok(evaluate(nested, "/w", missing), nested);
+    });
+  }
+
+  for (const cmd of [
+    `${write}${post}`,
+    `mkdir -p x && ${write}${post} && rm c-16505.md`,
+    `${write}git add a && git commit -m m && git push\n${post}`,
+    `cat <<'EOF' | tee c-16505.md\ntexto\nEOF\n${post}`,
+    `cat > c-16505.md <<EOF\ncusta \\$(x) e \\\`y\\\`\nEOF\n${post}`,
+    `cat > c-16505.md <<'EOF'\nuse <<FIM e \`cp\` ou $(cat a b)\nEOF\n${post}`,
+  ]) {
+    it(`segue liberando: ${cmd.split("\n")[0]} (${cmd.length})`, () => {
+      assert.equal(evaluate(cmd, "/w", missing), null, cmd);
+    });
+  }
+});
+
+describe("#16505: ajustes do review (cd, operador citado, delimitador numérico, maiúsculas)", () => {
+  const post = "gh issue comment 1 --body-file c-16505.md";
+  const write = "cat > c-16505.md <<'EOF'\ntexto\nEOF\n";
+  const missing = () => {
+    throw new Error("ENOENT");
+  };
+  const stale = () => "antigo";
+  const denies = (cmd: string) => {
+    assert.match(evaluate(cmd, "/w", missing) ?? "", /#16505/, cmd);
+    assert.match(evaluate(cmd, "/w", stale) ?? "", /#16505/, cmd);
+  };
+
+  it("nega cd depois da gravação de caminho relativo", () => {
+    denies(`${write}cd "$B"\n${post}`);
+    denies(`${write}cd ../b && ${post}`);
+  });
+  it("libera cd antes da gravação e cd depois com caminho absoluto", () => {
+    assert.equal(evaluate(`cd /x && ${write}${post}`, "/w", missing), null);
+    const abs = "cat > /t/c-16505.md <<'EOF'\ntexto\nEOF\ncd /x\ngh issue comment 1 --body-file /t/c-16505.md";
+    assert.equal(evaluate(abs, "/w", missing), null);
+  });
+  it("outro heredoc que cita a linha de abertura não esconde o operador real", () => {
+    denies(
+      `echo a\ncat > c-16505.md <<EOF\n$(cat a b)\nEOF\ncat <<'X'\ncat > c-16505.md <<EOF\nX\n${post}`,
+    );
+  });
+  it("delimitador que começa por dígito", () => {
+    denies(`cat > c-16505.md <<1\n$(cat a b)\n1\n${post}`);
+  });
+  it("nome comparado sem distinção de maiúsculas", () => {
+    denies(`${write}cat s.txt > ./C-16505.MD\n${post}`);
+    denies(`${write}cat s.txt | tee ./C-16505.MD\n${post}`);
+  });
+});

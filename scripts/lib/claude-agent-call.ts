@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { callClaudeCli, ClaudeCliError } from "./claude-cli-subprocess.ts";
 import { parseAgentModelSpec, stripAgentFrontmatter } from "./prompt-regression-eval.ts";
+import { restrictedChildEnv } from "./stage-child-env.ts";
 
 /** Primeiro objeto JSON da resposta. */
 export function parseJsonReply<T>(text: string): T {
@@ -34,6 +35,8 @@ export function askProjectAgent<T>(agent: string, input: string, opts: AgentCall
   const ask = () =>
     (opts.call ?? callClaudeCli)(`${stripAgentFrontmatter(md).trim()}\n\n---\n\n${input}`, {
       cwd: opts.cwd,
+      // #16362: o agente lê texto derivado de notícia e não precisa de chave nenhuma.
+      env: restrictedChildEnv(process.env),
       model: spec.model,
       effort: spec.effort,
       maxTurns: 30,

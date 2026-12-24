@@ -491,50 +491,43 @@ export interface GeoProviderDef {
 // ---------------------------------------------------------------------------
 
 /**
- * Budget de thinking pra Haiku 4.5 (#5951) — modelo "antigo" no sentido da
- * API de thinking: não suporta `thinking: {type: "adaptive"}` (só Opus/Sonnet
- * 4.6+) nem `output_config.effort` (a skill `claude-api` desta sessão lista
- * Haiku 4.5 na linha "Older" da tabela de Thinking & Effort — `effort` erra
- * nele, igual em Sonnet 4.5). O único jeito de pedir "reasoning baixo" é
- * `thinking: {type: "enabled", budget_tokens: N}` com N pequeno — usamos o
- * MÍNIMO aceito pela API (1024) como "effort baixo". NUNCA omitir/desligar
- * thinking por completo (mesmo raciocínio do #5305 pro Sonnet 5, sem
- * verificação equivalente ao vivo pro Haiku — mas a hipótese de que thinking
- * ligado favorece tool use é a mais conservadora, e a chamada depende do
- * `web_search` abaixo pra funcionar).
+ * Budget de thinking do caminho Haiku 4.x (#5951): o mínimo aceito pela API.
+ * Só vale pra quem sobrescreve o modelo com um Haiku 4.x via
+ * `ANTHROPIC_API_KEY_MODEL`; o Haiku 5.5 devolve 400 se receber
+ * `budget_tokens` (#16650).
  */
 const ANTHROPIC_HAIKU_THINKING_BUDGET_TOKENS = 1024;
 
-/**
- * Detecta modelos Haiku (qualquer variante) pelo model ID — o único sinal
- * disponível aqui; `buildRequest` não tem acesso a um enum de família de
- * modelo. Usado tanto pro campo `thinking` (#5951) quanto pra variante do
- * tool `web_search` (self-review do #5954, finding P1): a skill `claude-api`
- * (Server Tools Quick Reference) diz que a variante `_20260209` (dynamic
- * filtering) exige Opus 5/4.8/4.7/4.6, Sonnet 5, ou Sonnet 4.6 — Haiku 4.5
- * NÃO está na lista, só a variante básica `_20250305` (modelos "older").
- */
-function isAnthropicHaikuModel(model: string): boolean {
-  return model.includes("haiku");
+/** Haiku 4.x e 3.x: sem thinking adaptativo, sem `effort`, sem `web_search_20260209`. */
+function isAnthropicLegacyHaikuModel(model: string): boolean {
+  return /haiku-[34]|claude-3[-.0-9]*-haiku/.test(model);
 }
 
+/**
+ * Teto de thinking + resposta no Haiku 5.x (#16650): em `medium` o thinking
+ * divide o teto com o texto, e o mesmo texto gasta ~30% mais tokens que no
+ * Haiku 4.5. Teto não é gasto: só o que sai é cobrado.
+ */
+const ANTHROPIC_HAIKU_5_MAX_TOKENS = 16_000;
+
 function anthropicRequest(question: string, apiKey: string, model: string) {
-  // Haiku 4.5 (#5951) não aceita thinking:"adaptive" — só a família
-  // Opus/Sonnet 4.6+ tem esse modo.
-  const isHaiku = isAnthropicHaikuModel(model);
-  const thinking = isHaiku
+  const isLegacyHaiku = isAnthropicLegacyHaikuModel(model);
+  const isHaiku5 = !isLegacyHaiku && model.includes("haiku");
+  const thinking = isLegacyHaiku
     ? { type: "enabled" as const, budget_tokens: ANTHROPIC_HAIKU_THINKING_BUDGET_TOKENS }
     : { type: "adaptive" as const };
-  // Variante do tool web_search: `_20260209` (dynamic filtering) não é
-  // suportada por Haiku — usa a básica `_20250305` pra esse modelo (sem
-  // `max_uses`, que é específico da variante dynamic-filtering; a básica só
-  // aceita `type`/`name`, ver Server Tools Quick Reference da skill
-  // claude-api). Pra família Opus/Sonnet 4.6+, mantém `_20260209` +
-  // `max_uses: 2` (ver comentário no literal `tools` abaixo pro racional de
-  // custo).
-  const webSearchTool = isHaiku
+  // `_20260209` (dynamic filtering) + `max_uses: 2` pra todo modelo 4.6+,
+  // Haiku 5.5 incluído; o Haiku 4.x só aceita a variante básica, sem `max_uses`.
+  // `allowed_callers: ["direct"]` desliga o dynamic filtering: com ele, o Haiku
+  // 5.5 respondia sem `citations` e com `web_search_requests: 0` (#16650).
+  const webSearchTool = isLegacyHaiku
     ? { type: "web_search_20250305" as const, name: "web_search" as const }
-    : { type: "web_search_20260209" as const, name: "web_search" as const, max_uses: 2 };
+    : {
+        type: "web_search_20260209" as const,
+        name: "web_search" as const,
+        max_uses: 2,
+        allowed_callers: ["direct" as const],
+      };
   return {
     url: "https://api.anthropic.com/v1/messages",
     init: {
@@ -546,30 +539,16 @@ function anthropicRequest(question: string, apiKey: string, model: string) {
       },
       body: JSON.stringify({
         model,
-        // 4096, não 1024 (#5305) — no Sonnet 5, max_tokens é teto de
-        // THINKING + texto de resposta somados, e omitir/declarar `thinking`
-        // como adaptativo (campo abaixo) consome parte desse teto antes de
-        // qualquer texto sair. 1024 era curto demais: quando estourava,
-        // `stop_reason` virava "max_tokens" com possivelmente ZERO blocos de
-        // texto — `anthropicExtractText` devolvia "" e o monitor registrava
-        // "não citado" (falso negativo indistinguível do caso legítimo). Ver
-        // `anthropicCheckProviderError` abaixo, que agora intercepta esse
-        // caso antes de virar uma citação ausente. No Haiku 4.5 (#5951), o
-        // budget de thinking (1024) já cabe dentro desse teto com ~3072
-        // tokens sobrando pro texto — não recalibrado porque a issue não
-        // reportou truncamento nesse modelo; revisar se `max_tokens`
-        // aparecer no log de erro depois da troca.
-        max_tokens: 4096,
-        // Sonnet 5 (e Opus/Sonnet 4.6+ em geral): adaptativo, EXPLICITAMENTE
-        // declarado (#5305) — omitir `thinking` já liga adaptativo por
-        // padrão nesses modelos, mas declarar aqui imuniza a chamada contra
-        // a PRÓXIMA mudança de default. Haiku 4.5 (#5951): budget baixo fixo
-        // (ver `ANTHROPIC_HAIKU_THINKING_BUDGET_TOKENS` acima) — é o
-        // equivalente de "effort baixo" disponível pra esse modelo. Em
-        // NENHUM dos dois casos thinking fica `{type: "disabled"}`: desligar
-        // thinking reduz a propensão do modelo a acionar tool use, e esta
-        // chamada depende do `web_search` abaixo pra funcionar.
+        // `max_tokens` é teto de THINKING + texto somados (#5305): curto demais
+        // vira `stop_reason: "max_tokens"` sem bloco de texto, que
+        // `anthropicCheckProviderError` trata como erro (nunca "não citado").
+        max_tokens: isHaiku5 ? ANTHROPIC_HAIKU_5_MAX_TOKENS : 4096,
+        // Thinking sempre declarado e nunca `disabled` (#5305): desligar reduz
+        // a propensão a acionar tool use, e a chamada depende do `web_search`.
         thinking,
+        // Haiku 5.5: `medium` é o default da API; declarado pra a série não
+        // mudar se o default mudar (#16650).
+        ...(isHaiku5 ? { output_config: { effort: "medium" as const } } : {}),
         messages: [{ role: "user", content: question }],
         // max_uses: 2, não 5 — ver docstring de GeoProviderDef.timeoutMs pro
         // histórico completo. Uma rodada real com max_uses:5 (11/ago/2026)
@@ -996,13 +975,11 @@ export const GEO_PROVIDERS: readonly GeoProviderDef[] = [
     id: "anthropic",
     label: "Claude (Anthropic)",
     envKey: "ANTHROPIC_API_KEY",
-    // Haiku 4.5, não Sonnet 5 (#5951, decisão do editor 23/08/2026) — pinned
-    // (`claude-haiku-4-5-20251001`), mesma convenção do agent
-    // `research-reviewer` (ver CLAUDE.md, seção "Model mix"). Corta o custo
-    // por chamada de ~US$0,15 pra ~US$0,06 — ver docstring da issue #5951
-    // pra decomposição do preço e o trade-off aceito (Haiku não é o modelo
-    // que o leitor real encontra no Claude do dia a dia).
-    defaultModel: "claude-haiku-4-5-20251001",
+    // Haiku, não Sonnet (#5951, custo); 5.5 desde 24/12/2026 (#16650). Troca
+    // de modelo quebra a série: registrada em
+    // `docs/geo-citation-monitor-setup.md`. `ANTHROPIC_API_KEY_MODEL` no
+    // ambiente vence este default.
+    defaultModel: "claude-haiku-5-5",
     buildRequest: anthropicRequest,
     extractText: anthropicExtractText,
     extractUsage: anthropicExtractUsage,

@@ -2,7 +2,7 @@
 name: carrossel-roteirista
 description: "Carrossel narrativo do Instagram (#16273) — transforma o texto já revisado de um destaque numa história de 5 ou 6 cenas: personagens fixos, título e texto de cada slide (pt-BR) e a descrição da pintura (inglês). Chamado por `carrossel-rodizio.ts` via `claude --print`; devolve só o JSON no stdout."
 model: claude-opus-5-6
-effort: medium
+effort: low
 tools: Read
 ---
 
