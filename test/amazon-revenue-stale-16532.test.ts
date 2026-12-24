@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { amazonRevenueStaleWarning, loadAmazonRevenueConfig } from "../scripts/lib/amazon-revenue-config.ts";
 import { computeLtvSection, formatCacReportMarkdown } from "../scripts/cac-report.ts";
+import { buildCacReport, computeMonthBudgetUsage } from "../scripts/lib/cac.ts";
 
 const NOW = new Date("2026-12-24T12:00:00Z");
 
@@ -48,8 +49,8 @@ describe("amazonRevenueStaleWarning (#16532)", () => {
 });
 
 describe("relatório de custo por canal avisa sobre a Amazon (#16532)", () => {
-  const report = { rows: [], window: null, excludedMissingCreated: 0 } as unknown as Parameters<typeof computeLtvSection>[0];
-  const budget = { month: "2026-12", gastoBrl: 0, pisoBrl: 0, pctDoPiso: 0 } as unknown as Parameters<typeof formatCacReportMarkdown>[1];
+  const report = buildCacReport([], []);
+  const budget = computeMonthBudgetUsage([], "2026-12", 1);
   const render = (root: string) => {
     const section = computeLtvSection(report, join(root, "backup"), "2026-12-24", root, () => NOW, {}, { openDb: () => null });
     return formatCacReportMarkdown(report, budget, {}, undefined, undefined, [], section);
