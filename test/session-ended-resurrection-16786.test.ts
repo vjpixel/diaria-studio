@@ -21,7 +21,9 @@ import {
   sessionLifecycleLogPath,
   sessionsDir,
 } from "../scripts/lib/session-registry.ts";
+// @ts-expect-error -- hook .mjs sem tipos
 import { findExistingSessionFile } from "../.claude/hooks/session-beacon.mjs";
+// @ts-expect-error -- hook .mjs sem tipos
 import { readActiveCoordinatorScan } from "../.claude/hooks/block-gh-pr-merge-subagent.mjs";
 
 const roots: string[] = [];
