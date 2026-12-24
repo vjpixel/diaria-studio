@@ -51,6 +51,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { gitEnv } from "./lib/git-env.ts";
 import { writeReceipt, type ReceiptInput } from "./lib/pr-preflight-receipt.mjs";
 import { getDiffLineStats, type DiffLineStats } from "./lib/diff-line-stats.ts";
 import {
@@ -88,9 +89,9 @@ import { resolveRepoRoot } from "./lib/sessions/cli-support.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-function git(args: string[], cwd: string): { status: number | null; stdout: string; stderr: string } {
+export function git(args: string[], cwd: string): { status: number | null; stdout: string; stderr: string } {
   // Mensagens do git em inglês: o `show` distingue "arquivo fora do commit" pelo texto.
-  const r = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: "C", LANGUAGE: "C" } });
+  const r = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024, env: { ...gitEnv(), LC_ALL: "C", LANGUAGE: "C" } });
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? String(r.error?.message ?? "") };
 }
 

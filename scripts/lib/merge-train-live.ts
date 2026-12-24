@@ -59,6 +59,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gitEnv } from "./git-env.ts";
 import { resolveWorktreeRemoval } from "./worktree-remove.ts"; // #8209
 import { listProcessesStrict } from "./list-processes.ts"; // #14335
 import { describeRescue, makeOrphanRescuer } from "./orphan-rescue.ts"; // #14335
@@ -127,7 +128,7 @@ export function createRealTrainRunner(
       const directTsx = platform === "win32" && cmd === "npx" && args[0] === "tsx";
       const executable = directTsx ? process.execPath : cmd;
       const spawnArgs = directTsx ? ["--import", "tsx", ...args.slice(1)] : args;
-      const r = spawn(executable, spawnArgs, { cwd: cwd ?? defaultCwd, encoding: "utf8", timeout: cmd === "git" && args[0] === "worktree" && args[1] === "add" ? 300_000 : 60_000, maxBuffer: 20 * 1024 * 1024 });
+      const r = spawn(executable, spawnArgs, { cwd: cwd ?? defaultCwd, encoding: "utf8", timeout: cmd === "git" && args[0] === "worktree" && args[1] === "add" ? 300_000 : 60_000, maxBuffer: 20 * 1024 * 1024, env: gitEnv() });
       if (r.error) return { ok: false, stdout: "", stderr: (r.error as NodeJS.ErrnoException).code === "ENOENT"
         ? `executável não encontrado: ${executable} (cwd: ${cwd ?? defaultCwd}): ${r.error.message}`
         : r.error.message };
