@@ -159,7 +159,7 @@ describe("CLI apply-gate-edits (#16602)", () => {
   function runCli(
     radar: Art[],
     args: (dir: string) => string[] = () => ["--auto"],
-    opts: { cut?: string[]; previous?: string } = {},
+    opts: { cut?: string[]; previous?: string; previousGate?: string } = {},
   ) {
     const dir = mkdtempSync(join(tmpdir(), "gate-16602-"));
     const json = join(dir, "01-categorized.json");
@@ -174,18 +174,24 @@ describe("CLI apply-gate-edits (#16602)", () => {
       `## Destaques\n\n1. [90] X — ${REPEATED} — 2026-12-23\n\n## Radar\n\n${kept.map((a, i) => `${i + 1}. [1] T — ${a.url} — 2026-12-23`).join("\n")}\n`,
     );
     if (opts.previous) writeFileSync(out, opts.previous);
+    if (opts.previousGate) {
+      writeFileSync(join(dir, ".step-1-gate.json"), opts.previousGate);
+      writeFileSync(join(dir, ".step-1-gate.json.stale"), "velho");
+    }
     const proc = spawnSync(
       process.execPath,
       ["--import", "tsx", script, "--json", json, "--out", out, "--inbox-md", join(dir, "inbox.md"), ...args(dir)],
       { encoding: "utf8" },
     );
+    const read = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : null);
+    const stale = { approved: read("01-approved.json.stale"), gate: read(".step-1-gate.json.stale") };
     const raw = existsSync(out) ? readFileSync(out, "utf8") : null;
     const approved = raw ? JSON.parse(raw) : null;
     const gate = existsSync(join(dir, ".step-1-gate.json"))
       ? JSON.parse(readFileSync(join(dir, ".step-1-gate.json"), "utf8"))
       : null;
     rmSync(dir, { recursive: true, force: true });
-    return { proc, raw, approved, gate };
+    return { proc, raw, approved, gate, stale };
   }
   const pool = [repeated(), art(B, 85), art(C, 80), art(MUSE, 70)];
   const urls = (a: { highlights: Array<{ url: string }> }) => a.highlights.map((h) => h.url);
@@ -200,17 +206,20 @@ describe("CLI apply-gate-edits (#16602)", () => {
     assert.match(proc.stderr, /#16602/);
   });
 
-  it("abaixo de 2 destaques sai com exit 2 sem gravar; arquivo anterior fica intacto", () => {
+  it("abaixo de 2 destaques sai com exit 2 sem gravar; arquivos anteriores viram .stale", () => {
     const fresh = runCli([repeated(), art(B, 85)]);
     assert.equal(fresh.proc.status, 2, fresh.proc.stderr);
     assert.equal(fresh.raw, null);
     assert.equal(fresh.gate, null);
     assert.match(fresh.proc.stderr, /ERRO #16602.*--origem agente/);
     const previous = '{"highlights":[]}';
-    const again = runCli([repeated(), art(B, 85)], undefined, { previous });
+    const previousGate = '{"auto_approved":true}';
+    const again = runCli([repeated(), art(B, 85)], undefined, { previous, previousGate });
     assert.equal(again.proc.status, 2, again.proc.stderr);
-    assert.equal(again.raw, previous);
-    assert.match(again.proc.stderr, /não foi alterado/);
+    assert.equal(again.raw, null);
+    assert.equal(again.gate, null);
+    assert.deepEqual(again.stale, { approved: previous, gate: previousGate });
+    assert.match(again.proc.stderr, /renomeado \(não apagado\).*01-approved\.json\.stale/);
   });
 
   it("--md --origem agente: item cortado do MD não volta", () => {

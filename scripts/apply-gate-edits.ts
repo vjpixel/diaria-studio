@@ -19,8 +19,11 @@
  *     irrelevante; o bucket final é o que o editor escolheu.
  *
  *   - Destaque já publicado que o editor não escolheu é trocado (#16602); se
- *     sobrarem menos de 2, sai com exit 2 sem gravar nada.
- *   - `--origem agente` marca no `.step-1-gate.json` que o MD não veio do editor.
+ *     sobrarem menos de 2, sai com exit 2 sem gravar nada, e o
+ *     `01-approved.json`/`.step-1-gate.json` de antes viram `.stale`.
+ *   - `--origem` diz QUEM DECIDIU, não quem digitou: `agente` só quando a
+ *     escolha foi do agente, sem o editor. Se o editor a pediu (chat, MD,
+ *     Studio), mesmo com o agente editando o arquivo, omitir (`editor`).
  *
  * Uso:
  *   npx tsx scripts/apply-gate-edits.ts \
@@ -29,7 +32,7 @@
  *     --out   data/editions/260423/_internal/01-approved.json
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { canonicalize as canonicalize_, sanitizeUrlsDeep } from "./lib/url-utils.ts"; // #1863
 import { computeTotalConsidered } from "./lib/categorized-stats.ts";
@@ -379,7 +382,7 @@ export interface GateProvenance {
   avisos_troca?: string[];
 }
 
-/** #16602: quem editou o MD passado em `--md` (`--origem`, default `editor`). */
+/** #16602: quem DECIDIU o MD passado em `--md` (`--origem`, default `editor`). */
 export type GateOrigin = "editor" | "agente";
 
 export function computeGateProvenance(
@@ -716,16 +719,21 @@ function main() {
   // `…/meta-business-agent/)=` (artefato de parse do agent).
   sanitizeUrlsDeep(approved);
 
-  // #16602: retirar repetido nunca deixa a edição abaixo de 2. Nada é gravado:
-  // um `01-approved.json` incompleto faria a retomada pular para a Etapa 2.
+  // #4842: o registro do gate mora ao lado de outPath, salvo --gate-out.
+  const gateOutPath = args["gate-out"] ?? resolve(dirname(outPath), ".step-1-gate.json");
+
+  // #16602: retirar repetido nunca deixa a edição abaixo de 2. Nada é gravado,
+  // e o que sobrou de uma rodada anterior vira `.stale`: um `01-approved.json`
+  // no lugar faria a retomada pular para a Etapa 2.
   if (swaps.length > 0 && highlights.length < 2) {
+    const staled = [outPath, gateOutPath].filter((p) => existsSync(p));
+    for (const p of staled) renameSync(p, `${p}.stale`);
     console.error(
       `[apply-gate-edits] ERRO #16602: só ${highlights.length} destaque(s) depois de retirar link já publicado, ` +
         "sem substituto válido. A edição precisa de 2 ou 3: escolha outro na seção Destaques do MD e rode com --md " +
-        "(--origem agente se quem editou o MD foi o agente). " +
-        (existsSync(outPath)
-          ? `Nada foi gravado: o arquivo anterior em ${outPath} não foi alterado.`
-          : `Nada foi gravado em ${outPath}.`),
+        "(--origem agente só se a escolha for do agente, sem o editor). " +
+        `Nada foi gravado em ${outPath}.` +
+        (staled.length ? ` De uma rodada anterior, renomeado (não apagado): ${staled.map((p) => `${p}.stale`).join(", ")}.` : ""),
     );
     process.exitCode = 2;
     return;
@@ -733,9 +741,7 @@ function main() {
 
   writeFileSync(outPath, JSON.stringify(approved, null, 2), "utf8");
 
-  // #4842: proveniência determinística do gate — grava ao lado de outPath por
-  // default (mesmo `_internal/`), a menos que --gate-out explicite outro path.
-  const gateOutPath = args["gate-out"] ?? resolve(dirname(outPath), ".step-1-gate.json");
+  // #4842: proveniência determinística do gate.
   const gateProvenance = computeGateProvenance(autoMode, destaquesUrls, originalHighlights, mdOrigin);
   if (swaps.length > 0) gateProvenance.trocas_repetidas = swaps;
   if (swapWarnings.length > 0) gateProvenance.avisos_troca = swapWarnings;
