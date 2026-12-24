@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { hasFlag, getIntArg, isMainModule } from "./lib/cli-args.ts";
 import { spawnGhSync, type GhSpawnResult } from "./lib/shared/gh-run.ts";
 import { classifyExecTrack } from "./lib/issue-exec-track.ts";
+import { AUTHOR_ACCEPTED_LABEL, isTrustedCliAuthor } from "./lib/trusted-item-author.ts";
 import { routeIssue, type RouteIssueResult } from "./route-issue.ts";
 import {
   BACKLOG_RECONCILE_REASON_PREFIX,
@@ -56,6 +57,7 @@ interface GhIssueListEntry {
   state: string;
   body: string | null;
   labels?: Array<{ name?: string }>;
+  author?: { login?: string; is_bot?: boolean } | null;
 }
 
 function normalizeLabels(entry: GhIssueListEntry): string[] {
@@ -72,7 +74,7 @@ export function fetchOpenBacklog(
   onGhError?: (stderr: string) => void,
 ): BacklogIssueInput[] | null {
   const res = ghRun(
-    ["issue", "list", "--state", "open", "--json", "number,title,url,state,body,labels", "--limit", String(limit)],
+    ["issue", "list", "--state", "open", "--json", "number,title,url,state,body,labels,author", "--limit", String(limit)],
     cwd,
   );
   if (res.status !== 0) {
@@ -91,6 +93,7 @@ export function fetchOpenBacklog(
       state: e.state,
       body: e.body ?? "",
       labels: normalizeLabels(e),
+      trusted: isTrustedCliAuthor(e.author) || normalizeLabels(e).includes(AUTHOR_ACCEPTED_LABEL),
     }));
   } catch {
     return null;
@@ -132,8 +135,11 @@ export function evaluateBacklog(
   const parentCache = new Map<number, { number: number; labels: string[] } | null>();
 
   for (const issue of issues) {
+    // #16481: o marcador do corpo remove labels sozinho; só vale em issue de
+    // autor com vínculo (ou aceita com `autor-aceito`).
     const markerFinding = detectMarkerDeferralConflict(issue, now);
-    if (markerFinding) findings.push(markerFinding);
+    if (markerFinding && issue.trusted === true) findings.push(markerFinding);
+    else if (markerFinding) console.warn(`${LOG_PREFIX} #${issue.number}: marcador ignorado, autor sem vínculo ou não informado (#16481)`);
 
     const parentRef = extractParentRef(issue.body);
     if (parentRef !== null) {

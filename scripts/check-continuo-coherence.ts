@@ -67,7 +67,7 @@ function fetchIssue(issueNumber: number, cwd: string): { ok: boolean; title?: st
 
 /** Campos de `gh pr list` que este CLI pede: `files` para o overlap e o
  *  shape de `OpenPrInfo` para a cobertura da issue (#14473), numa chamada só. */
-const PR_LIST_FIELDS = "files,number,title,body,headRefName,author,updatedAt,isDraft,labels";
+const PR_LIST_FIELDS = "files,number,title,body,headRefName,author,updatedAt,isDraft,labels,isCrossRepository";
 
 type PrListRow = Partial<OpenPrInfo> & { files?: Array<{ path?: string }> };
 
@@ -85,7 +85,8 @@ export function parseOpenPrList(
   }
   // Fail-closed: payload que não é lista não vira "nenhuma PR aberta".
   if (!Array.isArray(parsed)) return { ok: false, error: "gh pr list não devolveu uma lista" };
-  const rows = parsed as PrListRow[];
+  // #16481: PR de fork não entra no overlap nem na cobertura.
+  const rows = (parsed as PrListRow[]).filter((pr) => pr.isCrossRepository !== true);
   const files = rows.flatMap((pr) => (pr.files ?? []).map((f) => f.path).filter((p): p is string => !!p));
   const prs: OpenPrInfo[] = rows
     .filter((pr) => typeof pr.number === "number")
@@ -98,6 +99,7 @@ export function parseOpenPrList(
       updatedAt: pr.updatedAt ?? "",
       isDraft: pr.isDraft,
       labels: pr.labels,
+      isCrossRepository: pr.isCrossRepository,
     }));
   return { ok: true, files, covering: coveringOpenPrsForIssue(issueNumber, prs) };
 }

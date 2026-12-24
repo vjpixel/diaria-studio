@@ -576,14 +576,14 @@ describe("#11265 alarme", () => {
     const dir = tmp();
     try {
       // `gh` falso com estado: a issue criada na 1ª execução é achada pelo marcador nas seguintes.
-      const issues: { number: number; url: string; body: string; state: string; labels: { name: string }[] }[] = [];
+      const issues: { number: number; url: string; body: string; state: string; labels: { name: string }[]; author: { login: string; is_bot: boolean } }[] = [];
       const ghRun = (args: string[]): GhSpawnResult => {
         if (args[0] === "issue" && args[1] === "list") return { status: 0, stdout: JSON.stringify(issues), stderr: "" };
         if (args[0] === "issue" && args[1] === "create") {
           const body = args[args.indexOf("--body") + 1] ?? "";
           const n = 900 + issues.length;
           const labels = (args[args.indexOf("--label") + 1] ?? "").split(",").filter(Boolean).map((name) => ({ name }));
-          issues.push({ number: n, url: `https://github.com/vjpixel/diaria-studio/issues/${n}`, body, state: "OPEN", labels });
+          issues.push({ number: n, url: `https://github.com/vjpixel/diaria-studio/issues/${n}`, body, state: "OPEN", labels, author: { login: "vjpixel", is_bot: false } }); // #16481: formato do gh 2.46
           return { status: 0, stdout: `${issues.at(-1)!.url}\n`, stderr: "" };
         }
         // #16179: reuso confere as labels de roteamento. Formato de `gh issue view --json labels,body,state`:

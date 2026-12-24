@@ -306,6 +306,7 @@ import { resolve, dirname, join, basename, relative, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
+import { isSameRepoPr } from "./lib/trusted-item-author.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { getArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import {
@@ -502,7 +503,8 @@ export type PublishPageResult =
       noChanges?: boolean;
     }
   | { code: 2; reason: string }
-  | { code: 3; reason: string }
+  /** `prUrl`/`prNumber`: PR já aberta que a falha não pode apagar do state (#16481). */
+  | { code: 3; reason: string; prUrl?: string; prNumber?: number }
   | { code: 4; reason: string }
   | { code: 5; reason: string; tags: string[] };
 
@@ -1811,7 +1813,10 @@ export function waitAndMergeSitePagePr(
   for (;;) {
     let payload: unknown;
     try {
-      const raw = gh(["pr", "view", String(prNumber), "--json", "statusCheckRollup,mergeable,state,headRefOid"], rootDir);
+      const raw = gh(
+        ["pr", "view", String(prNumber), "--json", "statusCheckRollup,mergeable,state,headRefOid,isCrossRepository,baseRefName"],
+        rootDir,
+      );
       payload = JSON.parse(raw);
     } catch (e) {
       return {
@@ -1830,6 +1835,13 @@ export function waitAndMergeSitePagePr(
     }
     if (prState === "CLOSED") {
       return { merged: false, reason: `PR #${prNumber} foi FECHADO sem merge — nada a mergear` };
+    }
+    // #16481: só mergeia PR do próprio repo para master; campo ausente recusa.
+    if (!isSameRepoPr(payload) || (payload as { baseRefName?: unknown }).baseRefName !== "master") {
+      return {
+        merged: false,
+        reason: `PR #${prNumber} é de fork, tem outra base ou a consulta não informou: não mergeado (#16481)`,
+      };
     }
     if (shouldAbort?.()) {
       return {
@@ -1980,12 +1992,14 @@ export function prepareSitePublishWorktree(
   const merged = slug
     ? JSON.parse(gh(
         ["pr", "list", "--head", sitePublishBranch(slug), "--base", "master",
-          "--state", "merged", "--limit", "1", "--json", "number"],
+          "--state", "merged", "--limit", "20", "--json", "number,isCrossRepository"],
         rootDir,
       )) as unknown
     : [];
   if (!Array.isArray(merged)) throw new Error("resposta inválida ao consultar PR mergeado da página");
-  const republishingMerged = merged.length > 0;
+  // #16481: PR de fork com o mesmo nome de branch não conta. Campo ausente
+  // conta (o efeito é só exigir fetch fresco).
+  const republishingMerged = merged.some((p) => (p as { isCrossRepository?: unknown }).isCrossRepository !== true);
   let fetchStale = false;
   try {
     // Refspec explícito: fetch nominal pode atualizar só FETCH_HEAD quando
@@ -2398,17 +2412,13 @@ export function commitAndPushSitePage(
     pushed = true;
 
     renewSitePublishLock(rootDir, lockSessionId, lock);
-    const existingRaw = gh(
-      ["pr", "list", "--head", branchName, "--state", "open", "--json", "number,url"],
-      rootDir,
+    // #16481: a PR reaproveitada aqui é mergeada sozinha, e `--head` filtra só
+    // pelo NOME da branch (PR de fork entra na resposta).
+    const pushedSha = git(["rev-parse", "HEAD"], gitCwd).trim().split("\n")[0].trim();
+    const existing = findOwnSitePagePr(
+      rootDir, branchName, pushedSha, gh, sleep,
+      () => renewSitePublishLock(rootDir, lockSessionId, lock),
     );
-    let existing: Array<{ number: number; url: string }> = [];
-    try {
-      const parsed: unknown = JSON.parse(existingRaw);
-      if (Array.isArray(parsed)) existing = parsed as Array<{ number: number; url: string }>;
-    } catch {
-      existing = [];
-    }
 
     if (existing.length > 0) {
       prNumber = existing[0].number;
@@ -2508,6 +2518,71 @@ export function commitAndPushSitePage(
   }
 
   return { committed, pushed, prUrl, prNumber, prCreated, fetchStale, ...(noChanges ? { noChanges } : {}) };
+}
+
+/**
+ * Espera pelo head da PR depois do push: prazo de relógio de 60 s, que inclui
+ * as leituras do `gh` e as renovações do lock (cada uma abre um `npx tsx`), para
+ * caber com o push nos 120 s padrão do Bash que chama o script. O lock (TTL de
+ * 2 min) é renovado a cada 4 voltas, cerca de 20 s.
+ */
+const SITE_PR_HEAD_WAIT_MS = 60_000;
+const SITE_PR_HEAD_READ_DELAY_MS = 5_000;
+const SITE_PR_HEAD_RENEW_EVERY = 4;
+
+/** #16481: head da PR não alcançou o push. Carrega a PR para o state não a perder. */
+export class SitePrHeadMismatch extends Error {
+  constructor(message: string, readonly prUrl: string, readonly prNumber: number) {
+    super(message);
+  }
+}
+
+/**
+ * #16481: a PR aberta desta branch que pode ser reaproveitada (e mergeada):
+ * do próprio repo, base `master` e head igual ao SHA recém-enviado. PR de fork
+ * (ou sem o campo) é ignorada. PR do repo com outro head é relida algumas vezes
+ * (o GitHub atualiza o head depois do push) e, persistindo, lança. `[]` = criar.
+ */
+export function findOwnSitePagePr(
+  rootDir: string,
+  branchName: string,
+  pushedSha: string,
+  gh: GhRunner = defaultGhRunner,
+  sleep: SleepFn = defaultSleep,
+  renewLock: () => void = () => {},
+  now: () => number = () => Date.now(),
+): Array<{ number: number; url: string }> {
+  const deadline = now() + SITE_PR_HEAD_WAIT_MS;
+  for (let attempt = 1; ; attempt++) {
+    const raw = gh(
+      ["pr", "list", "--head", branchName, "--base", "master", "--state", "open",
+        "--json", "number,url,isCrossRepository,baseRefName,headRefOid"],
+      rootDir,
+    );
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = [];
+    }
+    const own = (Array.isArray(parsed) ? parsed : []).filter(
+      (p): p is { number: number; url: string; headRefOid?: string } =>
+        isSameRepoPr(p) && (p as { baseRefName?: unknown }).baseRefName === "master",
+    );
+    if (own.length === 0) return [];
+    const match = own.filter((p) => pushedSha !== "" && p.headRefOid === pushedSha);
+    if (match.length > 0) return match;
+    if (now() >= deadline) {
+      throw new SitePrHeadMismatch(
+        `PR #${own[0].number} de '${branchName}' não está no commit recém-enviado (${pushedSha || "?"}, ` +
+          `PR em ${own[0].headRefOid ?? "?"}), não reaproveitada nem mergeada (#16481)`,
+        own[0].url,
+        own[0].number,
+      );
+    }
+    if (attempt % SITE_PR_HEAD_RENEW_EVERY === 0) renewLock();
+    sleep(Math.max(0, Math.min(SITE_PR_HEAD_READ_DELAY_MS, deadline - now())));
+  }
 }
 
 /** Regenera no checkout que será staged, com a mesma política fail-soft. */
@@ -2951,6 +3026,12 @@ export function publishEditionSitePage(
   try {
     publishResult = deps.publish(built.post.slug, sitemapRelPath, editionDir, removedPaths, redirect);
   } catch (e) {
+    if (e instanceof SitePrHeadMismatch) {
+      // O push passou: falta só o GitHub refletir o head (ou alguém conferir a PR).
+      const reason = `push feito, PR não reaproveitada: ${e.message}. Conferir a PR e re-rodar o script`;
+      deps.log(reason);
+      return { code: 3, reason, prUrl: e.prUrl, prNumber: e.prNumber };
+    }
     // #11673: a página foi gerada no worktree temporário, que sai junto com
     // a falha (no caminho legado/`--skip-publish` ela fica em `rootDir`). A
     // geração é determinística a partir dos insumos da edição: re-rodar o

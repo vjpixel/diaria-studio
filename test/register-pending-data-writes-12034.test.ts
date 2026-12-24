@@ -65,7 +65,7 @@ describe("registerPendingDataWrites (#12034)", () => {
 
   it("issue já existente com o marcador da PR: reusa, nunca duplica", () => {
     const marker = alarmFindingMarker(PENDING_DATA_WRITES_CHECK, "pr-42");
-    const { run, calls } = fakeGh(merged(), { existing: [{ number: 555, url: "u/555", body: `x\n${marker}`, state: "OPEN" }] });
+    const { run, calls } = fakeGh(merged(), { existing: [{ number: 555, url: "u/555", author: { login: "vjpixel", is_bot: false }, body: `x\n${marker}`, state: "OPEN" }] });
     const r = registerPendingDataWrites({ pr: 42, cwd: "/tmp", run });
     assert.equal(r.outcome, "registered");
     if (r.outcome === "registered") assert.equal(r.issue, 555);

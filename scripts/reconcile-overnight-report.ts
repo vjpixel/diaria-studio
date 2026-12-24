@@ -32,6 +32,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { isSameRepoPr } from "./lib/trusted-item-author.ts";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { spawnGhSync } from "./lib/shared/gh-run.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
@@ -117,10 +118,15 @@ export function reconcileReport(params: {
   const numbers = new Set<number>([...prsFromPlan(plan), ...params.extraPrs]);
   const startedAt = (plan as { started_at?: unknown } | null)?.started_at;
   if (params.discover && typeof startedAt === "string") {
-    const r = params.gh(["pr", "list", "--state", "all", "--limit", "200", "--json", "number,createdAt,body"]);
+    const r = params.gh(["pr", "list", "--state", "all", "--limit", "200", "--json", "number,createdAt,body,isCrossRepository"]);
     if (!r.ok) return fail(r.error);
     if (!Array.isArray(r.data)) return fail("gh pr list: resposta não é lista");
-    for (const n of discoverRoundPrs(r.data as PrListItem[], startedAt, roundIssuesFromPlan(plan))) numbers.add(n);
+    // #16481: a descoberta casa por texto do corpo; fork (ou campo ausente) fica fora.
+    const own = (r.data as PrListItem[]).filter(isSameRepoPr);
+    if (own.length < r.data.length) {
+      (params.warn ?? console.error)(`[reconcile-overnight-report] ${r.data.length - own.length} PR(s) de fork ou sem isCrossRepository ignorada(s) (#16481)`);
+    }
+    for (const n of discoverRoundPrs(own, startedAt, roundIssuesFromPlan(plan))) numbers.add(n);
   }
 
   let views: PrView[];

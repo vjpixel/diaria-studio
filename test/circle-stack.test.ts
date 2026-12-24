@@ -495,8 +495,8 @@ describe("closeCircleStackNotifyIssues (#10904)", () => {
           status: 0,
           stderr: "",
           stdout: JSON.stringify([
-            { number: 11, url: "u11", state: "OPEN", body: `x ${alarmFindingMarker("circle-stack-weekly", "26w42")}` },
-            { number: 12, url: "u12", state: "CLOSED", body: `x ${alarmFindingMarker("circle-stack-weekly", "26w42-ambiguo")}` },
+            { number: 11, url: "u11", state: "OPEN", author: { login: "vjpixel", is_bot: false }, body: `x ${alarmFindingMarker("circle-stack-weekly", "26w42")}` },
+            { number: 12, url: "u12", state: "CLOSED", author: { login: "vjpixel", is_bot: false }, body: `x ${alarmFindingMarker("circle-stack-weekly", "26w42-ambiguo")}` },
           ]),
         };
       }
@@ -511,14 +511,14 @@ describe("closeCircleStackNotifyIssues (#10904)", () => {
   it("falha do gh no close vira failed, sem lançar", () => {
     const run = (args: string[]) =>
       args[1] === "list"
-        ? { status: 0, stderr: "", stdout: JSON.stringify([{ number: 11, url: "u", state: "OPEN", body: alarmFindingMarker("circle-stack-weekly", "26w42") }]) }
+        ? { status: 0, stderr: "", stdout: JSON.stringify([{ number: 11, url: "u", state: "OPEN", author: { login: "vjpixel", is_bot: false }, body: alarmFindingMarker("circle-stack-weekly", "26w42") }]) }
         : { status: 1, stdout: "", stderr: "boom" };
     assert.deepEqual(closeCircleStackNotifyIssues("26w42", "t", "/tmp", run), { closed: [], failed: ["#11"] });
   });
 });
 
 describe("avisos de ciclos anteriores se auto-resolvem no --notify (#10965)", () => {
-  const issue = (number: number, fp: string, check = "circle-stack-weekly") => ({ number, body: `corpo ${alarmFindingMarker(check, fp)}` });
+  const issue = (number: number, fp: string, check = "circle-stack-weekly") => ({ number, author: { login: "vjpixel", is_bot: false }, body: `corpo ${alarmFindingMarker(check, fp)}` });
 
   it("circleStackCycleFromFingerprint aceita prévia e ambíguo, recusa lixo", () => {
     assert.equal(circleStackCycleFromFingerprint("26w42"), "26w42");

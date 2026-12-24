@@ -22,7 +22,7 @@ export function readOpenPrCap(run: typeof spawnSync = spawnSync, cap: number = O
     ({ verified: false, open: null, cap, slots: cap, counted: null, reason });
   const res = run(
     "gh",
-    ["pr", "list", "--repo", REPO, "--state", "open", "--limit", String(OPEN_PR_LIST_LIMIT), "--json", "number,headRefName,author"],
+    ["pr", "list", "--repo", REPO, "--state", "open", "--limit", String(OPEN_PR_LIST_LIMIT), "--json", "number,headRefName,author,isCrossRepository"],
     { encoding: "utf8", timeout: 30_000 },
   );
   if (res.error || res.status !== 0) {

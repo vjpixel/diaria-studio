@@ -80,6 +80,7 @@ describe("runEscalationQueue --apply com CI pending/error (#12804)", () => {
     if (fixAgoMs !== null) events.push({ event: "labeled", label: { name: "continuo-ci-fix-tentado" }, created_at: iso(fixAgoMs) });
     const deps: QueueDeps = {
       listPrs: () => [pr],
+      trustedPrs: () => new Set([pr.number]),
       events: () => events,
       gate: () => ({ details: { checksVerdict: verdict, mergeable: "MERGEABLE", retidoParaEditor: { retido: false }, sessionClaims: { ok: true } } }),
       lastCommitAt: () => null,

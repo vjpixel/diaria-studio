@@ -165,7 +165,7 @@ describe("#10198 last_published sobrevive a tentativa falha", () => {
       if (cmd === "pr view" && args[2] === String(PR_A)) return JSON.stringify({ state: "MERGED" });
       if (cmd === "pr list") return "[]";
       if (cmd === "pr create") return `${url(PR_B)}\n`;
-      if (cmd === "pr view") return JSON.stringify({ state: "OPEN", statusCheckRollup: [], mergeable: "MERGEABLE" });
+      if (cmd === "pr view") return JSON.stringify({ state: "OPEN", isCrossRepository: false, baseRefName: "master", statusCheckRollup: [], mergeable: "MERGEABLE" });
       return "";
     };
 
@@ -224,11 +224,11 @@ describe("#10199 PR que volta a ser o corrente sai do marcador", () => {
     const pending = JSON.stringify({
       state: "OPEN",
       mergeable: "MERGEABLE",
-      statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "IN_PROGRESS", conclusion: null }],
+      isCrossRepository: false, baseRefName: "master", statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "IN_PROGRESS", conclusion: null }],
     });
     const gh: GhRunner = (args) => {
       const cmd = args.slice(0, 2).join(" ");
-      if (cmd === "pr list") return JSON.stringify([{ number: PR_A, url: url(PR_A) }]); // branch site-publish/A reusada
+      if (cmd === "pr list") return JSON.stringify([{ number: PR_A, isCrossRepository: false, baseRefName: "master", headRefOid: "deadbeef", url: url(PR_A) }]); // branch site-publish/A reusada
       if (cmd === "pr view" && args[2] === String(PR_B)) return JSON.stringify({ state: "OPEN" });
       if (cmd === "pr view") return pending;
       return "";
@@ -263,7 +263,7 @@ describe("#10199 PR que volta a ser o corrente sai do marcador", () => {
         state: "OPEN",
         mergeable: "MERGEABLE",
         headRefOid: "a".repeat(40),
-        statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }],
+        isCrossRepository: false, baseRefName: "master", statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }],
       });
     };
     const res = await runMergeWaiter(rootDir, PR_A, ed, ghWaiter, noopSleep, 1_000, 1, async () => {
@@ -371,7 +371,7 @@ describe("#10196 bypass irrecuperável (só stale) alerta à parte", () => {
           state: "OPEN",
           mergeable: "MERGEABLE",
           headRefOid: "a".repeat(40),
-          statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "FAILURE" }],
+          isCrossRepository: false, baseRefName: "master", statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "FAILURE" }],
         });
       }
       throw new Error("não pode mergear");

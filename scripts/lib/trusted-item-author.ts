@@ -109,3 +109,41 @@ export function fetchTrustedOpenPrNumbers(
   );
   return { trusted: new Set(trusted.map((i) => i.number as number)) };
 }
+
+// ─── Itens listados pelo `gh pr list` / `gh issue list` (#16481) ──────────────
+// Esses comandos não devolvem `authorAssociation` (gh 2.46 do `300`), só
+// `author: {login, is_bot}` e, na PR, `isCrossRepository`. Formato conferido em
+// resposta real: dono `{"login":"vjpixel","is_bot":false}`; bots
+// `{"login":"app/github-actions","is_bot":true}` e `app/dependabot` (o login com
+// `/` não é registrável por usuário).
+
+/** Conta do dono do repo, a única pessoa que abre issue/PR aqui hoje. */
+export const REPO_OWNER_LOGIN = "vjpixel";
+
+/** Autor do `--json author` é o dono ou o bot do Actions. Campo ausente = não. */
+export function isTrustedCliAuthor(author: unknown): boolean {
+  const a = (author ?? {}) as { login?: unknown; is_bot?: unknown };
+  if (a.login === "app/github-actions") return isTrustedItemAuthor({ authorAssociation: null, login: TRUSTED_BOT_LOGIN, type: "Bot" });
+  return a.login === REPO_OWNER_LOGIN && a.is_bot !== true;
+}
+
+/** Branch da PR no próprio repo. Campo ausente conta como fork (fail-closed). */
+export function isSameRepoPr(pr: unknown): boolean {
+  return (pr as { isCrossRepository?: unknown } | null | undefined)?.isCrossRepository === false;
+}
+
+/** PR do próprio repo E de autor confiável (`--json isCrossRepository,author`). */
+export function isTrustedListedPr(pr: unknown): boolean {
+  return isSameRepoPr(pr) && isTrustedCliAuthor((pr as { author?: unknown }).author);
+}
+
+/** Onde o dependabot já é aceito (trem de merge, título em alarme). */
+export function isSameRepoDependabotPr(pr: unknown): boolean {
+  return isSameRepoPr(pr) && (pr as { author?: { login?: unknown } | null }).author?.login === "app/dependabot";
+}
+
+/** Título de PR copiável para texto público (issue/e-mail de alarme). */
+export function publicPrTitle(pr: { title?: unknown; isCrossRepository?: unknown; author?: unknown }): string {
+  if (!isTrustedListedPr(pr) && !isSameRepoDependabotPr(pr)) return "(título omitido: autor sem vínculo)";
+  return typeof pr.title === "string" ? pr.title : "";
+}

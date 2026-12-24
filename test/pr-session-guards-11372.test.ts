@@ -62,7 +62,7 @@ it("#11372: fixer e implementador exigem o guard antes de cada re-push", () => {
 
 it("#11372: gates serial e contínuo consultam claims com identidade da sessão", () => {
   const gate = readFileSync("scripts/check-continuo-merge-gate.ts", "utf8");
-  assert.match(gate, /checkContinuoPrSessionClaims\(resolveRepoRoot, payload.body\)/);
+  assert.match(gate, /checkContinuoPrSessionClaims\(\s*resolveRepoRoot, payload\.body, undefined, undefined, authorTrusted && isCrossRepository === false,/);
   assert.match(gate, /gateResult.action === "merge" && !claims.ok/);
   const review = readFileSync("hermes/scripts/continuo-pr-review.sh", "utf8");
   assert.match(review, /check-continuo-merge-gate.ts --pr "\$pr" 2>/);
@@ -85,7 +85,7 @@ it("#11372: review independente usa a dona persistida, sem liberar claims de out
     }
     const body = "Closes #11372\n<!-- continuo-owner-session: tick-owner -->";
     assert.equal(checkPrSessionClaims(root, body, "continuo-review-new", undefined, now).ok, false);
-    const check = (text: string) => checkContinuoPrSessionClaims(() => root, text, undefined, now);
+    const check = (text: string) => checkContinuoPrSessionClaims(() => root, text, undefined, now, true);
     assert.equal(check(body).ok, true);
     assert.match(check(body + "\nCloses #11373").reason, /tick-other/);
     assert.equal(check("Closes #11372").ok, false);

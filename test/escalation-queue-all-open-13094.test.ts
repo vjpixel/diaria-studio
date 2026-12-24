@@ -95,6 +95,7 @@ describe("runEscalationQueue --all-open (#13094)", () => {
     const calls: string[] = [];
     const deps: QueueDeps = {
       listPrs: () => prs,
+      trustedPrs: () => new Set(prs.map((p) => p.number)),
       events: opts.events ?? (() => []),
       lastCommitAt: opts.lastCommitAt ?? (() => null),
       issueClaimed: opts.issueClaimed ?? (() => ({ status: "free" })),
@@ -186,6 +187,7 @@ describe("review da PR #13181 (#13094)", () => {
     const calls: string[] = [];
     const deps: QueueDeps = {
       listPrs: () => prs,
+      trustedPrs: () => new Set(prs.map((p) => p.number)),
       events: () => [],
       lastCommitAt: () => null,
       issueClaimed: () => ({ status: "free" }),

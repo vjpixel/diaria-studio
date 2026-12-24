@@ -38,8 +38,8 @@ function main(): void {
   const readErrors: string[] = [];
 
   const list = gh([
-    "pr", "list", "--state", "open", "--json", "number,headRefName",
-    "--jq", '[.[] | select(.headRefName | startswith("bot/") | not)]',
+    "pr", "list", "--state", "open", "--json", "number,headRefName,isCrossRepository",
+    "--jq", '[.[] | select(.isCrossRepository != true) | select(.headRefName | startswith("bot/") | not)]',
   ]);
   let prs: Array<{ number: number; headRefName: string }> = [];
   try {

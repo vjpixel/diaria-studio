@@ -61,12 +61,12 @@ describe("audience-snapshot-pr: parte pura", () => {
 
   it("pickOpenSnapshotPr reaproveita a PR de snapshot mais antiga e ignora as outras", () => {
     const pick = pickOpenSnapshotPr([
-      { number: 50, headRefName: "overnight/fix-1-x" },
-      { number: 42, headRefName: "chore/audience-snapshot-20261101-000000" },
-      { number: 40, headRefName: "chore/audience-snapshot-20261030-000000" },
+      { number: 50, headRefName: "overnight/fix-1-x", isCrossRepository: false, author: { login: "vjpixel", is_bot: false } },
+      { number: 42, headRefName: "chore/audience-snapshot-20261101-000000", isCrossRepository: false, author: { login: "vjpixel", is_bot: false } },
+      { number: 40, headRefName: "chore/audience-snapshot-20261030-000000", isCrossRepository: false, author: { login: "vjpixel", is_bot: false } },
     ]);
     assert.equal(pick?.number, 40);
-    assert.equal(pickOpenSnapshotPr([{ number: 1, headRefName: "site-publish/x" }]), undefined);
+    assert.equal(pickOpenSnapshotPr([{ number: 1, headRefName: "site-publish/x", isCrossRepository: false, author: { login: "vjpixel", is_bot: false } }]), undefined);
   });
 
   it("branch nova e título seguem o padrão", () => {
@@ -175,7 +175,7 @@ describe("commit-audience-snapshot: integração com git real", () => {
       assert.ok(!existsSync(join(base, "wt-0")), "worktree temporário removido");
 
       // 2º Stage 0 com a PR ainda aberta: commit em cima dela, sem PR nova.
-      open = [{ number: 77, headRefName: r1.branch, url: "https://github.com/x/y/pull/77" }];
+      open = [{ number: 77, headRefName: r1.branch, isCrossRepository: false, author: { login: "vjpixel", is_bot: false }, url: "https://github.com/x/y/pull/77" }];
       write(root, "docs/audience-history/2026-10-23.md", "snap 23\n");
       const firstCommit = realGit(["rev-parse", ref], root).trim();
       const r2 = commitAudienceSnapshot(root, deps(base, fakeGh(() => open, created)));

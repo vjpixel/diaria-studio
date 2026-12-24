@@ -45,6 +45,7 @@ import {
   publishEditionSitePage,
   readEditionInputs,
   commitAndPushSitePage,
+  SitePrHeadMismatch,
   productionDeps,
   createExecFileSyncLockRunner,
   needsShellForNpx,
@@ -625,7 +626,7 @@ describe("#6202/#6598 commitAndPushSitePage — branch dedicada + PR, nunca push
       // #10266: rev-parse/ls-remote/update-ref = dropStaleTrackingRef antes do push.
       // #7287: 2 rev-parse agora — abbrev-ref (nome, pro checkout de volta) +
       // HEAD/origin-master (o guard em si, por commit).
-      ["rev-parse", "rev-parse", "checkout", "add", "status", "diff", "commit", "rev-parse", "ls-remote", "update-ref", "push", "checkout"],
+      ["rev-parse", "rev-parse", "checkout", "add", "status", "diff", "commit", "rev-parse", "ls-remote", "update-ref", "push", "rev-parse", "checkout"],
     );
     const revParseCall = calls[0];
     const guardCall = calls[1];
@@ -909,7 +910,7 @@ describe("#6202/#6598 commitAndPushSitePage — branch dedicada + PR, nunca push
       diff: () => "workers/site/public/p/abc\n",
     });
     const { gh, calls: ghCalls } = makeGh({
-      "pr list": () => JSON.stringify([{ number: 42, url: "https://github.com/vjpixel/diaria-studio/pull/42" }]),
+      "pr list": () => JSON.stringify([{ number: 42, isCrossRepository: false, baseRefName: "master", headRefOid: "deadbeef", url: "https://github.com/vjpixel/diaria-studio/pull/42" }]),
     });
     const r = commitAndPushSitePage("/repo", "abc", git, undefined, gh, makeLock().lock, makeSleep().sleep);
     assert.equal(r.prCreated, false, "PR existente reusado, não criado de novo");
@@ -1148,12 +1149,69 @@ describe("#6202 productionDeps — fiação real (#6202 review P2-G)", () => {
     assert.equal(result.prUrl, "https://github.com/vjpixel/diaria-studio/pull/1");
     assert.deepEqual(
       calls.map((c) => c[0]),
-      ["rev-parse", "rev-parse", "checkout", "add", "status", "diff", "commit", "rev-parse", "ls-remote", "update-ref", "push", "checkout"],
+      ["rev-parse", "rev-parse", "checkout", "add", "status", "diff", "commit", "rev-parse", "ls-remote", "update-ref", "push", "rev-parse", "checkout"],
     );
     assert.ok(
       ghCalls.some((c) => c[0] === "pr" && c[1] === "create"),
       "productionDeps amarra o GhRunner até gh pr create",
     );
+  });
+
+  describe("#16481 head da PR reaproveitada atrasado", () => {
+    const git: GitRunner = (args) => {
+      if (args[0] === "rev-parse") return args[1] === "--abbrev-ref" ? "master\n" : "deadbeef\ndeadbeef\n";
+      if (args[0] === "status") return " M workers/site/public/p/meu-slug/index.html\n";
+      if (args[0] === "diff") return "workers/site/public/p/meu-slug/index.html\n";
+      return "";
+    };
+    const url = "https://github.com/vjpixel/diaria-studio/pull/42";
+    const ghComHeads = (head: (leitura: number) => string) => {
+      let leituras = 0;
+      const gh: GhRunner = (args) => {
+        if (args[1] === "list" && args.includes("open")) {
+          return JSON.stringify([{ number: 42, url, isCrossRepository: false, baseRefName: "master", headRefOid: head(++leituras) }]);
+        }
+        return "[]";
+      };
+      return gh;
+    };
+
+    it("head velho na 1ª leitura e certo na 2ª: publica na PR", () => {
+      const { lock, calls } = makeLock();
+      const deps = productionDeps("/repo", git, ghComHeads((n) => (n === 1 ? "velho" : "deadbeef")), lock, makeSleep().sleep, undefined, undefined, 0);
+      const r = deps.publish("meu-slug");
+      assert.equal(r.prNumber, 42);
+      assert.equal(r.prCreated, false);
+      assert.ok(calls.length > 0);
+    });
+
+    it("desencontro permanente: para no prazo de 60 s, renova o lock a cada 4 voltas e preserva a PR", (t) => {
+      let relogio = 0;
+      let esperado = 0;
+      t.mock.method(Date, "now", () => relogio);
+      const locks: string[] = [];
+      const deps = productionDeps(
+        "/repo", git, ghComHeads(() => "velho"),
+        // Cada renovação gasta relógio, como o `npx tsx` real.
+        (args) => { locks.push(args[0]); relogio += 1_100; return { ok: true, stdout: "", stderr: "" }; },
+        (ms) => { esperado += ms; relogio += ms; },
+        undefined, undefined, 0,
+      );
+      let erro: unknown;
+      try { deps.publish("meu-slug"); } catch (e) { erro = e; }
+      assert.ok(erro instanceof SitePrHeadMismatch);
+      // Os 60 s contam as renovações: a soma dos sleeps fica abaixo disso.
+      assert.ok(esperado > 50_000 && esperado < 60_000, `esperou ${esperado} ms`);
+      const renovacoes = locks.filter((c) => c === "merge-lock-renew").length;
+      // 2 a 4 da janela protegida, mais 2 ou 3 da espera.
+      assert.ok(renovacoes >= 4 && renovacoes <= 7, `renovou ${renovacoes} vezes`);
+
+      const { deps: paginas } = makeDeps({ publish: () => { throw erro; } });
+      const r = publishEditionSitePage("/x", paginas);
+      assert.equal(r.code, 3);
+      assert.equal((r as { prUrl?: string }).prUrl, url);
+      assert.equal((r as { prNumber?: number }).prNumber, 42);
+    });
   });
 
   it("publish() propaga falha do GitRunner injetado (commit divergente de origin/master, #7287)", () => {
