@@ -111,7 +111,8 @@ export const GUARDS = Object.freeze([
   { file: "block-raw-pr-review-comment.mjs", mode: "worker", timeoutMs: 10_000 },
   { file: "block-bash-protected-path-write.mjs", mode: "spawn-if-applies", timeoutMs: 10_000, onFilterError: "run" },
   // Depois do #14045 (fora da lista antiga): preflight de invariantes e removal-declaration (#14216).
-  { file: "block-pr-create-preflight.mjs", mode: "spawn-if-applies", timeoutMs: 60_000 },
+  // #16701: teto maior que o do CLI dele (75 s), e roda mesmo com o filtro estourado sob carga.
+  { file: "block-pr-create-preflight.mjs", mode: "spawn-if-applies", timeoutMs: 90_000, onFilterError: "run" },
 ]);
 
 /** Folga sobre o maior teto: partida do node, das Workers e dos processos. */

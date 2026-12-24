@@ -37,9 +37,13 @@
 //     na dúvida, "não determinável" (aviso), nunca texto inventado;
 //   - checkout sem o script (branch antiga, outro repo): silencioso, nada a
 //     conferir;
-//   - preflight que não rodou (sem `tsx` no checkout, spawn que falha ou passa
-//     do teto, saída fora do formato): deixa passar, com `systemMessage`
-//     dizendo que NÃO rodou e o log em `data/run-log.jsonl` (`level: warn`).
+//   - preflight que não rodou (sem `tsx` no checkout, spawn que falha, saída
+//     fora do formato): deixa passar, com `systemMessage` dizendo que NÃO
+//     rodou e o log em `data/run-log.jsonl` (`level: warn`);
+//   - preflight que passou do teto (máquina sob carga, #16701): NEGA, com o
+//     comando para conferir à mão sem teto (`--receipt`). Conferência sem nada
+//     a negar grava um comprovante (`scripts/lib/pr-preflight-receipt.mjs`),
+//     aceito na nova tentativa. Com `--head` de outra branch, só avisa.
 //
 // Escape hatch, explícito e logado (`level: warn`):
 // `DIARIA_ALLOW_PR_WITHOUT_PREFLIGHT=1` no ambiente da sessão ou como
@@ -55,6 +59,7 @@ import { isTscGuardedPrCreate, liveCommandText } from "./block-pr-create-tsc-fai
 import { isForeignRepoGhCommand as defaultIsForeignRepoGhCommand } from "./lib/gh-target-repo.mjs";
 import { isStudioCheckout as defaultIsStudioCheckout, studioLogRoot } from "./lib/studio-checkout.mjs";
 import { resolveCommandWords, tokenizeShell } from "../../scripts/lib/protected-path-bash-write.mjs";
+import { readReceipt as defaultReadReceipt } from "../../scripts/lib/pr-preflight-receipt.mjs";
 
 export { normalizeMsysPath };
 
@@ -87,6 +92,22 @@ export function preflightEnv(baseEnv, { bodyReason = null, sessionId = null } = 
 }
 /** Loader do tsx dentro do checkout (o `"."` do `exports` do pacote). */
 export const TSX_LOADER = "node_modules/tsx/dist/loader.mjs";
+/**
+ * Teto do CLI (#16701; era 45 s, estourado no Zen sob carga). Fica abaixo do
+ * teto deste guard no despachante (90 s) para o hook ainda conseguir decidir.
+ */
+export const PREFLIGHT_TIMEOUT_MS = 75_000;
+/** Momento, contado da partida do hook, em que o CLI já tem de ter saído (o despachante mata o hook aos 90 s). */
+export const HOOK_CLI_DEADLINE_MS = 80_000;
+const PREFLIGHT_MIN_TIMEOUT_MS = 1_000;
+
+/**
+ * Teto do spawn descontando o que o hook já gastou. Inteiro: `spawnSync` recusa
+ * `timeout` fracionário (#15220) e `process.uptime()` é fracionário.
+ */
+export function preflightTimeoutMs(uptimeMs) {
+  return Math.floor(Math.max(PREFLIGHT_MIN_TIMEOUT_MS, Math.min(PREFLIGHT_TIMEOUT_MS, HOOK_CLI_DEADLINE_MS - uptimeMs)));
+}
 
 const BYPASS_ASSIGNMENT_RE = new RegExp(
   String.raw`(?:^|&&|;|\|\||\||\n)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*${PREFLIGHT_PR_GUARD_BYPASS_ENV}=1\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*gh\s+pr\s+create\b`,
@@ -419,29 +440,40 @@ export function headIsOtherBranch(head, branch) {
 
 const SAFE_REF_RE = /^[A-Za-z0-9._/-]+$/;
 
+/** Base do diff, como o gate do CI: a do `--base` do comando, senão master. */
+export function preflightBaseRef(base) {
+  return base && SAFE_REF_RE.test(base) ? `origin/${base}` : "origin/master";
+}
+
+/** SHA do HEAD do checkout (`null` se não der para ler). */
+function currentHead(cwd) {
+  const r = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", windowsHide: true, timeout: 5_000 });
+  return r.status === 0 ? String(r.stdout ?? "").trim() || null : null;
+}
+
 /**
  * Roda o CLI no checkout `cwd` com o `node` atual e o `tsx` do checkout, sem
- * shell. Resultado: `{ infra: true, missing?, output }` ou
+ * shell. Resultado: `{ infra: true, missing?, timedOut?, output }` ou
  * `{ infra: false, code, result }`.
  */
-export function runPreflight(cwd, { body, bodyReason, base = null, warnOnly = null, sessionId = null }, spawnFn = spawnSync, exists = existsSync) {
+export function runPreflight(cwd, { body, bodyReason, base = null, warnOnly = null, sessionId = null }, spawnFn = spawnSync, exists = existsSync, uptimeMs = () => process.uptime() * 1000) {
   if (!exists(join(cwd, PREFLIGHT_SCRIPT))) return { infra: true, missing: true, output: `${PREFLIGHT_SCRIPT} ausente neste checkout` };
   const loader = join(cwd, TSX_LOADER);
   if (!exists(loader)) return { infra: true, output: `${TSX_LOADER} ausente neste checkout (rode npm ci no worktree)` };
-  const args = ["--import", pathToFileURL(loader).href, PREFLIGHT_SCRIPT, "--base", base && SAFE_REF_RE.test(base) ? `origin/${base}` : "origin/master"];
+  const args = ["--import", pathToFileURL(loader).href, PREFLIGHT_SCRIPT, "--base", preflightBaseRef(base)];
   if (body !== null) args.push("--body-stdin");
   if (warnOnly) args.push("--warn-only", warnOnly);
   const r = spawnFn(process.execPath, args, {
     cwd,
     input: body ?? "",
     encoding: "utf8",
-    timeout: 45_000,
+    timeout: preflightTimeoutMs(uptimeMs()),
     maxBuffer: 4 * 1024 * 1024,
     windowsHide: true,
     env: preflightEnv(process.env, { bodyReason, sessionId }),
   });
-  if (!r || r.error) return { infra: true, output: String(r?.error?.message ?? "spawn falhou") };
-  if (r.status === null) return { infra: true, output: "preflight não terminou (timeout ou sinal)" };
+  if (!r || r.error) return { infra: true, timedOut: r?.error?.code === "ETIMEDOUT", output: String(r?.error?.message ?? "spawn falhou") };
+  if (r.status === null) return { infra: true, timedOut: true, output: "preflight não terminou (timeout ou sinal)" };
   if (r.status !== 0 && r.status !== 1) return { infra: true, output: `exit ${r.status}: ${`${r.stdout ?? ""}${r.stderr ?? ""}`.slice(0, 1000)}` };
   const lines = String(r.stdout ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const line = lines[lines.length - 1] ?? "";
@@ -470,6 +502,29 @@ export function buildInfraMessage(output) {
     `Preflight da PR (#14216) NÃO rodou: ${String(output ?? "motivo desconhecido").slice(0, 300)}; ` +
     "confira à mão npx tsx scripts/list-invariants.ts --check docs/editorial-invariants.md e a linha removal-declaration: (PR acima de 500 adições)."
   );
+}
+
+const shellPath = (p) => `"${String(p).replaceAll("\\", "/").replace(/["$`]/g, "\\$&")}"`;
+
+/** Recusa por estouro do teto: como fazer a conferência que não coube (#16701). */
+export function buildTimeoutMessage({ cwd, base, bodyPath = null, sessionId = null }) {
+  const env = sessionId && /^[A-Za-z0-9_-]+$/.test(sessionId) ? `${PREFLIGHT_SESSION_ID_ENV}=${sessionId} ` : "";
+  const file = bodyPath ? shellPath(bodyPath) : "<arquivo com o corpo da PR>";
+  return [
+    `gh pr create bloqueado: o preflight da PR (#14216) passou do teto de ${PREFLIGHT_TIMEOUT_MS / 1000} s (máquina sob carga) e a PR sairia sem a conferência (#16701).`,
+    "",
+    "Confira à mão, sem teto (rode com timeout de 600000 ms na ferramenta Bash):",
+    `  cd ${shellPath(cwd)} && ${env}npx tsx ${PREFLIGHT_SCRIPT} --base ${base} --body-file ${file} --receipt`,
+    "",
+    ...(bodyPath ? [] : ["Grave o corpo num arquivo, confira com ele e abra a PR com --body-file no MESMO arquivo."]),
+    'Só repita o gh pr create (sem mudar o corpo nem o HEAD) se a saída disser "comprovante gravado".',
+    "Saída 1: corrija o que o JSON listar em deny e confira de novo.",
+    "Saída 3: o comprovante não foi gravado; resolva o motivo impresso e confira de novo.",
+    'Saída 0 sem "comprovante gravado": a branch é antiga e o CLI ignora --receipt. Traga o master com git fetch origin e git merge origin/master (nunca rebase nem force-push em branch já publicada) e confira de novo.',
+    "O comprovante vale 30 min para este commit, base e corpo.",
+    "",
+    `Só depois de uma conferência à mão com saída 0, e sem como obter o comprovante: o escape hatch já existente, ${PREFLIGHT_PR_GUARD_BYPASS_ENV}=1 gh pr create ... (registrado em data/run-log.jsonl).`,
+  ].join("\n");
 }
 
 /** Evento em `data/run-log.jsonl`; fail-soft. */
@@ -510,6 +565,8 @@ export function handlePayload(payload, deps = {}) {
     logFn = logPreflightEvent,
     exists = existsSync,
     branchOf = currentBranch,
+    headOf = currentHead,
+    readReceiptFn = defaultReadReceipt,
     platform = process.platform,
   } = deps;
 
@@ -536,7 +593,8 @@ export function handlePayload(payload, deps = {}) {
     return warnOutput(buildInfraMessage(`o cd do comando aponta para ${cdTarget}, que não existe neste host; o checkout da PR não foi conferido`));
   }
   const extracted = extractPrCreateBody(command);
-  const { body, reason } = resolveBody(extracted, cdTarget ?? commandDir(command, payload?.cwd, cwd, platform), readFile, platform);
+  const dir = cdTarget ?? commandDir(command, payload?.cwd, cwd, platform);
+  const { body, reason } = resolveBody(extracted, dir, readFile, platform);
   const warnOnly =
     extracted.head && headIsOtherBranch(extracted.head, branchOf(cwd))
       ? `--head ${extracted.head}: o guard confere o checkout atual, não a branch da PR`
@@ -546,6 +604,22 @@ export function handlePayload(payload, deps = {}) {
   if (run.infra) {
     // Checkout sem o script (branch antiga, outro repo): nada a conferir.
     if (run.missing) return;
+    if (run.timedOut && !warnOnly) {
+      const base = preflightBaseRef(extracted.base ?? null);
+      const head = body !== null ? headOf(cwd) : null;
+      const receipt = head ? readReceiptFn({ root: cwd, head, base, body }) : null;
+      if (receipt) {
+        logFn("pr_create_preflight_receipt_accepted", { head }, { repoRoot: logRoot });
+        return warnOutput(
+          ["Preflight da PR (#14216) passou do teto, mas a conferência à mão deste commit e corpo já saiu sem recusa (#16701).", ...receipt.warn].join("\n"),
+        );
+      }
+      logFn("pr_create_preflight_timeout", { output: String(run.output ?? "").slice(0, 500) }, { repoRoot: logRoot, level: "warn" });
+      const bodyPath = extracted.kind === "file" && body !== null ? resolvePath(dir, normalizeMsysPath(extracted.path, platform)) : null;
+      return {
+        hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: buildTimeoutMessage({ cwd, base, bodyPath, sessionId }) },
+      };
+    }
     logFn("pr_create_preflight_infra_error", { output: String(run.output ?? "").slice(0, 500) }, { repoRoot: logRoot, level: "warn" });
     return warnOutput(buildInfraMessage(run.output));
   }
@@ -569,8 +643,16 @@ if (
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk) => (data += chunk));
   process.stdin.on("end", () => {
+    let payload;
     try {
-      const output = handlePayload(JSON.parse(data || "{}"), { hookDir: dirname(fileURLToPath(import.meta.url)) });
+      payload = JSON.parse(data || "{}");
+    } catch (e) {
+      // Sem payload não há comando a conferir; o despachante já avisa (#14045).
+      process.stderr.write(`block-pr-create-preflight (#14216): stdin não é JSON (${e?.message ?? e})\n`);
+      return;
+    }
+    try {
+      const output = handlePayload(payload, { hookDir: dirname(fileURLToPath(import.meta.url)) });
       if (output) process.stdout.write(JSON.stringify(output));
     } catch (e) {
       // Deixa a PR passar, mas nunca em silêncio.

@@ -287,6 +287,7 @@ describe("despachante (#14045): mecânica com guards de teste", () => {
       "block-unsafe-shared-checkout-ops.mjs",
       "block-worktree-alien-commit.mjs",
       "block-bash-protected-path-write.mjs",
+      "block-pr-create-preflight.mjs",
     ]);
   });
 
