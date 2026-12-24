@@ -1867,6 +1867,11 @@ import { SETNAME_SIG_TTL_SEC } from "./setname-sig";
 /** #16371: identidade do link "Ver leaderboard", fora da URL. */
 export const LEADERBOARD_ID_COOKIE = "__Host-diaria_lb_id";
 const LEADERBOARD_ID_PARAMS = ["email", "sig"] as const;
+/** #16821: um cookie por brand; a assinatura de um não vale no outro. O da
+ * `diaria` mantém o nome antigo, para não derrubar quem já tem. */
+export function leaderboardIdCookie(brand: string): string {
+  return brand === "diaria" ? LEADERBOARD_ID_COOKIE : `${LEADERBOARD_ID_COOKIE}_${brand}`;
+}
 /** Só as páginas HTML que leem `email`+`sig`. */
 const LEADERBOARD_PAGE_RE = /^\/leaderboard(\/\d{4}(-\d{2})?)?$/;
 import { withSecurityHeaders, withVaryCookie } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
@@ -1953,10 +1958,10 @@ export default withSecurityHeaders(withPageUsage("poll", {
       const email = url.searchParams.get("email")?.toLowerCase().trim();
       const sig = url.searchParams.get("sig");
       if (email && sig && env.POLL_SECRET && (await verifySetNameSig(env.POLL_SECRET, brand, email, sig))) {
-        const cookie = identityCookie(LEADERBOARD_ID_COOKIE, url, LEADERBOARD_ID_PARAMS, SETNAME_SIG_TTL_SEC);
+        const cookie = identityCookie(leaderboardIdCookie(brand), url, LEADERBOARD_ID_PARAMS, SETNAME_SIG_TTL_SEC);
         return applyFrameDenyHeaders(redirectToCleanUrl(url, LEADERBOARD_ID_PARAMS, cookie));
       }
-      url = urlWithCookieIdentity(request, LEADERBOARD_ID_COOKIE, LEADERBOARD_ID_PARAMS) ?? url;
+      url = urlWithCookieIdentity(request, leaderboardIdCookie(brand), LEADERBOARD_ID_PARAMS) ?? url;
     }
 
     const response = await routeRequest(request, url, path, env, bEnv, brand, ctx);

@@ -90,6 +90,7 @@ import Papa from "papaparse";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { loadBeehiivConfig } from "./lib/beehiiv-config.ts";
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { maskForLog } from "./lib/shared/email-mask.ts";
 import { fetchPendingBeehiivSubscriptions, type BeehiivPendingSubscription } from "./sync-pending-to-brevo.ts";
 import { parseLimitArg } from "./verify-pending-emails-mv.ts";
 import {
@@ -292,7 +293,7 @@ async function main(): Promise<void> {
     const selectedEmails = new Set(selected.map((c) => c.email));
     for (const c of kept) {
       const cotaMark = selectedEmails.has(c.email) ? "dentro da cota" : "além da cota";
-      log(`  + ${c.email} (RH_SOURCE="${c.rhSource || "(vazio)"}", subscribed_on=${c.subscribedOn || "(desconhecido)"}, ${cotaMark})`);
+      log(`  + ${maskForLog(c.email)} (RH_SOURCE="${c.rhSource || "(vazio)"}", subscribed_on=${c.subscribedOn || "(desconhecido)"}, ${cotaMark})`);
     }
     log("dry-run (default) — NENHUMA mutação aplicada. Use --push para gravar.");
     return;

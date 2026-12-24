@@ -359,6 +359,7 @@ import {
   buildDailyQueueSnapshotGz,
   dailyQueueSnapshotFileName,
 } from "./lib/clarice-daily-queue-snapshot.ts"; // #10479
+import { maskForLog } from "./lib/shared/email-mask.ts";
 
 loadProjectEnv();
 
@@ -1471,7 +1472,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   const recencyCheck = checkRecencyMonotonic(recencyViolations ?? [], forceCap);
   if (!recencyCheck.ok) {
     console.error(
-      `❌ grupo '${artifactKey}' violou a monotonicidade de recência (#5169): ${recencyCheck.message} ` +
+      `❌ grupo '${artifactKey}' violou a monotonicidade de recência (#5169): ${maskForLog(recencyCheck.message ?? "")} ` +
         `Sob operação normal isto nunca deveria acontecer — investigue antes de prosseguir. ` +
         `Use --force pra destravar depois de olhar.`,
     );
@@ -1480,7 +1481,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   if (recencyCheck.forced) {
     console.error(
       `⚠️  grupo '${artifactKey}' violou a monotonicidade de recência (#5169), mas --force estava ativo — a escrita ` +
-        `prosseguiu mesmo assim: ${recencyCheck.message} Registrado em recency_violations_forced no summary.`,
+        `prosseguiu mesmo assim: ${maskForLog(recencyCheck.message ?? "")} Registrado em recency_violations_forced no summary.`,
     );
   }
 
@@ -1491,7 +1492,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   // 0 por outro motivo depois (não acontece hoje, mas não custa a ordem).
   const corruptedNameCheck = checkCorruptedNames(selected);
   if (corruptedNameCheck.count > 0) {
-    console.error(corruptedNameCheck.message);
+    console.error(maskForLog(corruptedNameCheck.message ?? ""));
   }
 
   // #4979: mesma disciplina do one-off de referência — se o operador pediu

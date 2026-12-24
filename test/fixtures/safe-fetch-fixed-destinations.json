@@ -87,6 +87,7 @@
       "scripts/lib/fetch-retry.ts",
       "scripts/lib/ga4-client.ts",
       "scripts/lib/geo-citation-monitor.ts",
+      "scripts/lib/gmail-reply.ts",
       "scripts/lib/google-ads-ingest.ts",
       "scripts/lib/google-auth.ts",
       "scripts/lib/google-data-manager-sender.ts",

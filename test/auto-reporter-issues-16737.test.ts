@@ -426,6 +426,23 @@ describe("#16737 auto-reporter-issues", () => {
     assert.doesNotMatch(body, /edição velha|"count": 7/);
   });
 
+  it("#16791: o arquivo de reserva mostra só o sinal pendente, não o somado", () => {
+    const gh = fakeGh();
+    const older = signal({ kind: "chrome_disconnects", title: "3 quedas na edição velha", details: { count: 3 } });
+    const newer = signal({ kind: "chrome_disconnects", title: "4 quedas na edição nova", details: { count: 4 } });
+    const a = edition([older], undefined, "261221");
+    const b = edition([newer]);
+    round([a], gh);
+    const run: GhRunFn = (args, dir) =>
+      args[1] === "comment" ? { status: 1, stdout: "", stderr: "rate limit" } : gh.run(args);
+    const plan = buildPlan([a, b], REPO, deps(gh));
+    decide(a, plan.plan_id, [{ index: 0, action: "create" }]);
+    const out = applyDecisions([a, b], { ...deps(gh), run });
+    const body = readFileSync(out.md_path!, "utf8");
+    assert.match(body, /4 quedas na edição nova/);
+    assert.doesNotMatch(body, /edição velha|"count": 7/);
+  });
+
   it("releitura que falha depois do timeout não deixa o item seguinte com o cache velho (#16768)", () => {
     const gh = fakeGh();
     const dir = edition([alpha, alpha]);
@@ -524,6 +541,28 @@ describe("#16737 auto-reporter-issues", () => {
     }
     assert.equal(creates(gh).length, 1);
     assert.equal(gh.comments.length, 1);
+  });
+
+  it("#16791: relatório perdido junto com troca de decisão não duplica", () => {
+    const match = { number: 39, title: "antiga", state: "open", closedAt: "0001-01-01T00:00:00Z" };
+    for (const [first, second] of [
+      [{ action: "comment", issue: 39 }, { action: "create" }],
+      [{ action: "create" }, { action: "comment", issue: 39 }],
+    ]) {
+      const gh = fakeGh({ search: [match] });
+      const dir = edition([signal()]);
+      const run = (decision: Record<string, unknown>) => {
+        const plan = buildPlan([dir], REPO, deps(gh));
+        decide(dir, plan.plan_id, [{ index: 0, ...decision }]);
+        return applyDecisions([dir], deps(gh));
+      };
+      run(first);
+      rmSync(join(dir, "_internal/issues-reported.json"));
+      const out = run(second);
+      assert.equal(out.failed.length, 0);
+      assert.equal(creates(gh).length + gh.comments.length, 1, `${first.action} -> ${second.action}`);
+      assert.equal(report(dir).reported.length, 1);
+    }
   });
 
   it("timeout no comentário não reenvia", () => {

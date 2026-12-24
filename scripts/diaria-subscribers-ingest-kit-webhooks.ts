@@ -29,7 +29,7 @@
 
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { basename, dirname } from "node:path";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, hasFlag, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
   DEFAULT_DB_PATH,
@@ -47,11 +47,22 @@ import {
   ingestKitWebhookEvents,
 } from "./lib/kit-webhook-events-ingest.ts";
 
+/** #16789: flags aceitas; o resto sai 2 antes de qualquer rede ou escrita. */
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/diaria-subscribers-ingest-kit-webhooks.ts",
+  booleans: ["write", "dry-run", "all"],
+  values: ["since", "db"],
+  usage: "uso: npx tsx scripts/diaria-subscribers-ingest-kit-webhooks.ts [--write] [--since ISO] [--all] [--db PATH] [--dry-run] [--help | -h]",
+  errorExit: 2,
+};
+
 export async function main(
   argv: string[] = process.argv.slice(2),
   fetchImpl: typeof fetch = fetch,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<number> {
+  const cliExit = applyCliAction(argv, CLI_SPEC);
+  if (cliExit !== null) return cliExit;
   if (env === process.env) loadProjectEnv();
   const baseUrl = (env.KIT_EVENTS_URL ?? "").trim();
   const token = (env.KIT_EVENTS_READ_TOKEN ?? "").trim();
