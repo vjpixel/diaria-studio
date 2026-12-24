@@ -13,7 +13,7 @@
  *
  * Uso:
  *   npx tsx scripts/weekly-cleanup.ts
- *   npx tsx scripts/weekly-cleanup.ts --dry-run          # só mostra passo e candidatos
+ *   npx tsx scripts/weekly-cleanup.ts --dry-run          # ensaio: worktree, preflight e candidatos, sem sessão nem PR
  *   npx tsx scripts/weekly-cleanup.ts --step scripts     # força o passo
  */
 import { execFileSync, spawnSync } from "node:child_process";
@@ -40,6 +40,7 @@ import {
   findMissingPathRefs,
   stepForDate,
   stripSecretEnv,
+  TITLE_PREFIX,
   weekStart,
   type CleanupPr,
   type CleanupStep,
@@ -78,6 +79,8 @@ export interface Deps {
   runClaude: (prompt: string, worktree: string) => ClaudeRun;
   runGc: (root: string) => void;
   record: (entry: Record<string, unknown>) => void;
+  /** Entradas já gravadas em `runs.jsonl`. */
+  history: () => { week?: string; prs?: number[] }[];
   log: (message: string) => void;
 }
 
@@ -102,18 +105,54 @@ export function collectCandidates(step: CleanupStep, root: string, now: Date = n
   return [...data.knip.files, ...data.knip.exports];
 }
 
+interface ListedPr {
+  number: number;
+  headRefName: string;
+  headRefOid?: string;
+  title?: string;
+  createdAt?: string;
+}
+
+function listPrs(deps: Pick<Deps, "exec" | "root">, args: string[]): ListedPr[] {
+  const out = deps.exec("gh", ["pr", "list", "--json", "number,headRefName,headRefOid,title,createdAt", ...args], deps.root);
+  return JSON.parse(out) as ListedPr[];
+}
+
+const looksLikeRoutinePr = (p: ListedPr) =>
+  p.headRefName.startsWith(BRANCH_PREFIX) || Boolean(p.title?.startsWith(TITLE_PREFIX));
+
 /** Motivo para não abrir outra PR agora, ou `null`. Falha do `gh` lança. */
-export function alreadyHandled(deps: Pick<Deps, "exec" | "root" | "now">): string | null {
-  const find = (extra: string[]) =>
-    (
-      JSON.parse(
-        deps.exec("gh", ["pr", "list", "--limit", "1000", "--json", "number,headRefName", ...extra], deps.root),
-      ) as { number: number; headRefName: string }[]
-    ).find((p) => p.headRefName.startsWith(BRANCH_PREFIX));
-  const open = find(["--state", "open"]);
+export function alreadyHandled(deps: Pick<Deps, "exec" | "root" | "now" | "history">): string | null {
+  const week = weekStart(deps.now);
+  const history = deps.history();
+  // PR que saiu da branch e do título pedidos só é reconhecida pelo número registrado.
+  const recorded = new Set(history.flatMap((h) => h.prs ?? []));
+  const mine = (p: ListedPr) => looksLikeRoutinePr(p) || recorded.has(p.number);
+  const open = listPrs(deps, ["--state", "open", "--limit", "1000"]).find(mine);
   if (open) return `PR #${open.number} da limpeza ainda aberta`;
-  const week = find(["--state", "all", "--search", `created:>=${weekStart(deps.now)}`]);
-  return week ? `já houve a PR #${week.number} nesta semana` : null;
+  const done = history.find((h) => h.week === week && h.prs?.length)?.prs?.[0];
+  if (done) return `já houve a PR #${done} nesta semana`;
+  const found = listPrs(deps, ["--state", "all", "--limit", "1000", "--search", `created:>=${week}`]).find(mine);
+  return found ? `já houve a PR #${found.number} nesta semana` : null;
+}
+
+/**
+ * PRs que a sessão abriu, pela branch, pelo título ou pelo commit: todo commit
+ * por onde o HEAD do worktree passou fica no reflog, mesmo que a sessão empurre
+ * para outra branch. Sem `--search`: o índice de busca atrasa.
+ */
+export function findSessionPrs(
+  deps: Pick<Deps, "exec" | "root" | "now">,
+  worktree: string,
+  branch: string,
+  baseSha: string,
+): number[] {
+  const shas = new Set(deps.exec("git", ["log", "-g", "--format=%H", "HEAD"], worktree).split("\n").filter(Boolean));
+  shas.delete(baseSha);
+  return listPrs(deps, ["--state", "all", "--limit", "200"])
+    .filter((p) => Date.parse(p.createdAt ?? "") >= deps.now.getTime())
+    .filter((p) => p.headRefName === branch || looksLikeRoutinePr(p) || shas.has(p.headRefOid ?? ""))
+    .map((p) => p.number);
 }
 
 function parseResult(stdout: string): Record<string, unknown> {
@@ -127,62 +166,62 @@ function parseResult(stdout: string): Record<string, unknown> {
 export function run(deps: Deps, opts: { dryRun?: boolean; step?: CleanupStep } = {}): number {
   const step = opts.step ?? stepForDate(deps.now);
   const base = { date: brtDate(deps.now), week: weekStart(deps.now), step };
+  /** Preenchido assim que a sessão volta: todo registro posterior leva o custo. */
+  let metrics: Record<string, unknown> = {};
+  const record = (entry: Record<string, unknown>) => {
+    if (!opts.dryRun) deps.record({ ...base, ...metrics, ...entry });
+  };
+  let worktree: string | null = null;
+  let branch = "";
+  let keepWorktree = false;
 
-  if (step === "worktrees") {
-    if (opts.dryRun) {
-      deps.log(`dry-run: passo ${step}`);
+  try {
+    if (step === "worktrees") {
+      if (opts.dryRun) deps.log(`dry-run: passo ${step}`);
+      else deps.runGc(deps.root);
+      record({ outcome: "gc" });
       return 0;
     }
-    deps.runGc(deps.root);
-    deps.record({ ...base, outcome: "gc" });
-    return 0;
-  }
 
-  const skip = alreadyHandled(deps);
-  if (skip) {
-    deps.log(`${skip}; nada a fazer.`);
-    return 0;
-  }
-  const candidates = deps.candidates(step, deps.root);
-  if (opts.dryRun) {
-    deps.log(`dry-run: passo ${step}, ${candidates.length} candidato(s)\n${candidates.join("\n")}`);
-    return 0;
-  }
-  // "regras" também pega label, ferramenta e janela vencida, que a varredura de caminho não vê.
-  if (candidates.length === 0 && step !== "regras") {
-    deps.record({ ...base, outcome: "sem-candidatos" });
-    return 0;
-  }
+    const skip = alreadyHandled(deps);
+    if (skip) {
+      deps.log(`${skip}; nada a fazer.`);
+      if (!opts.dryRun) return 0;
+    }
 
-  const branch = branchFor(deps.now);
-  const worktree = join(deps.root, ".claude", "worktrees", branch.slice("overnight/".length));
-  deps.exec("git", ["fetch", "origin", "master"], deps.root);
-  deps.exec("git", ["worktree", "add", "-b", branch, worktree, "origin/master"], deps.root);
-  let keepWorktree = false;
-  try {
+    branch = opts.dryRun ? `${branchFor(deps.now)}-ensaio` : branchFor(deps.now);
+    const path = join(deps.root, ".claude", "worktrees", branch.slice("overnight/".length));
+    deps.exec("git", ["fetch", "origin", "master"], deps.root);
+    deps.exec("git", ["worktree", "add", "-b", branch, path, "origin/master"], deps.root);
+    worktree = path;
+
     const refused = deps.preflight(worktree);
     if (refused) {
       deps.log(refused.message);
-      deps.record({ ...base, outcome: "preflight", exit: refused.code });
+      record({ outcome: "preflight", exit: refused.code });
       return refused.code;
     }
-    // Sem node_modules próprio o hook de preflight do `gh pr create` não roda (#15939).
+    // Sem node_modules próprio o knip não mede e o hook de preflight da PR não roda (#15939).
     deps.exec("npm", ["ci", "--prefer-offline"], worktree);
+    // No worktree de origin/master, nunca no checkout compartilhado (atrasado ou sujo).
+    const candidates = deps.candidates(step, worktree);
+    if (opts.dryRun) {
+      deps.log(`dry-run: passo ${step}, ${candidates.length} candidato(s)\n${candidates.join("\n")}`);
+      return 0;
+    }
+    // "regras" também pega label, ferramenta e janela vencida, que a varredura de caminho não vê.
+    if (candidates.length === 0 && step !== "regras") {
+      record({ outcome: "sem-candidatos" });
+      return 0;
+    }
 
+    const baseSha = deps.exec("git", ["rev-parse", "HEAD"], worktree).trim();
     keepWorktree = true;
     const r = deps.runClaude(buildCleanupPrompt(step, candidates, branch), worktree);
+    // Formato: SDKResultMessage, https://code.claude.com/docs/en/agent-sdk/typescript#sdkresultmessage
     const result = parseResult(r.stdout);
     const denials = Array.isArray(result.permission_denials) ? result.permission_denials.length : 0;
-
-    // A PR é conferida mesmo com o claude saindo em erro: ele pode tê-la aberto antes.
-    const [pr] = JSON.parse(
-      deps.exec("gh", ["pr", "list", "--head", branch, "--state", "all", "--json", "number,additions,deletions,files"], deps.root),
-    ) as CleanupPr[];
-    const violations = pr ? checkPrLimits(pr) : [];
-    const failed = r.status !== 0 || result.is_error === true || Object.keys(result).length === 0 || (!pr && denials > 0);
-    deps.record({
-      ...base,
-      outcome: violations.length ? "fora-dos-limites" : failed ? "falha" : pr ? "pr" : "sem-pr",
+    metrics = {
       model: CLEANUP_MODEL,
       effort: CLEANUP_EFFORT,
       exit: r.status,
@@ -191,24 +230,50 @@ export function run(deps: Deps, opts: { dryRun?: boolean; step?: CleanupStep } =
       duration_ms: result.duration_ms ?? null,
       usage: result.usage ?? null,
       permission_denials: denials,
-      pr: pr?.number ?? null,
-      additions: pr?.additions ?? null,
-      deletions: pr?.deletions ?? null,
+    };
+
+    // As PRs são conferidas mesmo com o claude saindo em erro: ele pode tê-las aberto antes.
+    const prs = findSessionPrs(deps, worktree, branch, baseSha);
+    metrics.prs = prs;
+    const violations: string[] = prs.length > 1 ? [`${prs.length} PRs abertas na mesma rodada`] : [];
+    let additions = 0;
+    let deletions = 0;
+    for (const n of prs) {
+      const pr = JSON.parse(
+        deps.exec("gh", ["pr", "view", String(n), "--json", "number,additions,deletions,changedFiles,files"], deps.root),
+      ) as CleanupPr;
+      additions += pr.additions;
+      deletions += pr.deletions;
+      violations.push(...checkPrLimits(pr).map((v) => `#${n}: ${v}`));
+    }
+    if (violations.length) {
+      for (const n of prs) {
+        deps.exec(
+          process.execPath,
+          ["--import", "tsx", "scripts/lib/gh-pr-safe-edit.ts", "--pr", String(n), "--add-label", "retido-para-editor"],
+          deps.root,
+        );
+      }
+      deps.log(`PR fora dos limites e retida: ${violations.join("; ")}`);
+    }
+    const failed =
+      r.status !== 0 || result.is_error === true || Object.keys(result).length === 0 || (!prs.length && denials > 0);
+    record({
+      outcome: violations.length ? "fora-dos-limites" : failed ? "falha" : prs.length ? "pr" : "sem-pr",
+      additions,
+      deletions,
     });
     if (failed) deps.log(`sessão falhou (exit ${r.status}, ${denials} negação(ões)): ${r.stderr.slice(-800)}`);
     else keepWorktree = false;
-    if (violations.length) {
-      deps.log(`PR #${pr.number} fora dos limites, a reter: ${violations.join("; ")}`);
-      deps.exec(
-        process.execPath,
-        ["--import", "tsx", "scripts/lib/gh-pr-safe-edit.ts", "--pr", String(pr.number), "--add-label", "retido-para-editor"],
-        deps.root,
-      );
-    }
     return failed || violations.length ? 1 : 0;
+  } catch (e) {
+    const erro = (e as Error).message.slice(0, 800);
+    deps.log(`falha: ${erro}`);
+    record({ outcome: "falha", erro });
+    return 1;
   } finally {
-    if (keepWorktree) deps.log(`worktree preservado para diagnóstico: ${worktree}`);
-    else removeWorktree(deps, worktree, branch);
+    if (worktree && keepWorktree) deps.log(`worktree preservado para diagnóstico: ${worktree}`);
+    else if (worktree) removeWorktree(deps, worktree, branch);
   }
 }
 
@@ -250,6 +315,7 @@ export function buildClaudeEnv(env: NodeJS.ProcessEnv, claudeBin: string): NodeJ
 function realDeps(): Deps {
   const now = new Date();
   const env = () => buildClaudeEnv(process.env, resolveClaudeBin());
+  const runsFile = join(ROOT, "data", "weekly-cleanup", "runs.jsonl");
   return {
     root: ROOT,
     now,
@@ -279,11 +345,12 @@ function realDeps(): Deps {
       runTsx(resolve(root, "scripts/branch-cleanup.ts"), ["--push"], { cwd: root });
     },
     record: (entry) => {
-      const dir = join(ROOT, "data", "weekly-cleanup");
-      mkdirSync(dir, { recursive: true });
-      appendFileSync(join(dir, "runs.jsonl"), `${JSON.stringify({ at: now.toISOString(), ...entry })}\n`);
+      mkdirSync(dirname(runsFile), { recursive: true });
+      appendFileSync(runsFile, `${JSON.stringify({ at: now.toISOString(), ...entry })}\n`);
       console.log(`${LOG_PREFIX} ${JSON.stringify(entry)}`);
     },
+    history: () =>
+      existsSync(runsFile) ? readFileSync(runsFile, "utf8").split("\n").filter(Boolean).map(parseResult) : [],
     log: (m) => console.log(`${LOG_PREFIX} ${m}`),
   };
 }

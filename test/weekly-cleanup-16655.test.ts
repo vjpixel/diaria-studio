@@ -11,47 +11,91 @@ import {
   stripSecretEnv,
   weekStart,
 } from "../scripts/lib/weekly-cleanup.ts";
+import { getScheduledTaskByName } from "../scripts/lib/scheduled-tasks.ts";
 import { alreadyHandled, buildClaudeArgs, buildClaudeEnv, run, type Deps } from "../scripts/weekly-cleanup.ts";
 
 const NOW = new Date("2026-12-26T08:45:00Z");
 
+const GOOD_PR = { number: 7, additions: 2, deletions: 40, changedFiles: 1, files: [{ path: "scripts/morto.ts" }] };
+
+/**
+ * Envelope de `claude --print --output-format json`, pelo tipo SDKResultMessage:
+ * https://code.claude.com/docs/en/agent-sdk/typescript#sdkresultmessage
+ * (`total_cost_usd`, `permission_denials`, `SDKPermissionDenial`) e
+ * https://code.claude.com/docs/en/headless#get-structured-output (`is_error`
+ * pode ser true com `subtype: "success"`). Lido em 24/12/2026.
+ */
+const RESULT = {
+  type: "result",
+  subtype: "success",
+  is_error: false,
+  num_turns: 3,
+  duration_ms: 1000,
+  total_cost_usd: 1.5,
+  usage: { input_tokens: 1, output_tokens: 1 },
+  permission_denials: [] as { tool_name: string; tool_use_id: string; tool_input: Record<string, unknown> }[],
+};
+const DENIAL = { tool_name: "Bash", tool_use_id: "toolu_1", tool_input: {} };
+
 interface FakeOpts {
-  pr?: object;
+  /** PRs que aparecem depois da sessão. */
+  opened?: { view: typeof GOOD_PR; head?: string; oid?: string; title?: string }[];
   weekPr?: boolean;
+  history?: { week?: string; prs?: number[] }[];
   candidates?: string[];
   claude?: object;
   status?: number;
   refuse?: number;
+  failList?: boolean;
 }
 
 function fake(opts: FakeOpts = {}) {
   const calls: string[] = [];
   const records: Record<string, unknown>[] = [];
   const prompts: string[] = [];
+  const candidateRoots: string[] = [];
+  const opened = opts.opened ?? [];
   const deps: Deps = {
     root: "/repo",
     now: NOW,
     exec: (cmd, args) => {
       calls.push(`${cmd} ${args.join(" ")}`);
+      if (cmd === "git") return args[0] === "rev-parse" ? "base\n" : args[0] === "log" ? "sha-sessao\nbase\n" : "";
       if (cmd !== "gh") return "";
-      if (args.includes("--head")) return JSON.stringify(opts.pr ? [opts.pr] : []);
+      if (args[1] === "view") return JSON.stringify(opened.find((p) => String(p.view.number) === args[2])?.view);
+      if (prompts.length) {
+        if (opts.failList) throw new Error("gh fora do ar");
+        return JSON.stringify(
+          opened.map((p) => ({
+            number: p.view.number,
+            headRefName: p.head ?? "overnight/limpeza-semanal-261226",
+            headRefOid: p.oid ?? "outro",
+            title: p.title ?? "x",
+            createdAt: "2026-12-26T09:00:00Z",
+          })),
+        );
+      }
       const week = opts.weekPr && args.includes("--search");
       return JSON.stringify(week ? [{ number: 9, headRefName: "overnight/limpeza-semanal-261222" }] : []);
     },
     preflight: () => (opts.refuse ? { code: opts.refuse, message: "recusado" } : null),
-    candidates: () => opts.candidates ?? ["scripts/morto.ts"],
+    candidates: (_step, root) => {
+      candidateRoots.push(root);
+      return opts.candidates ?? ["scripts/morto.ts"];
+    },
     runClaude: (prompt) => {
       prompts.push(prompt);
-      return { status: opts.status ?? 0, stdout: JSON.stringify(opts.claude ?? { total_cost_usd: 1.5 }), stderr: "" };
+      return { status: opts.status ?? 0, stdout: JSON.stringify(opts.claude ?? RESULT), stderr: "" };
     },
     runGc: () => calls.push("gc"),
     record: (e) => records.push(e),
+    history: () => opts.history ?? [],
     log: () => {},
   };
-  return { deps, calls, records, prompts };
+  return { deps, calls, records, prompts, candidateRoots };
 }
 
-const GOOD_PR = { number: 7, additions: 2, deletions: 40, files: [{ path: "scripts/morto.ts" }] };
+const WORKTREE = join("/repo", ".claude", "worktrees", "limpeza-semanal-261226");
 
 describe("limpeza semanal (#16655)", () => {
   it("roda o rodízio por semana BRT e passa por todos os passos", () => {
@@ -68,11 +112,13 @@ describe("limpeza semanal (#16655)", () => {
     assert.deepEqual(findMissingPathRefs(src, (p) => p === "scripts/a.ts"), ["scripts/b.ts"]);
   });
 
-  it("reprova PR grande, sem saldo negativo ou em caminho proibido", () => {
+  it("reprova PR grande, sem saldo negativo, em caminho proibido ou com arquivos cortados", () => {
     assert.deepEqual(checkPrLimits(GOOD_PR), []);
     assert.equal(checkPrLimits({ ...GOOD_PR, deletions: 501 }).length, 1);
     assert.equal(checkPrLimits({ ...GOOD_PR, additions: 40 }).length, 1);
-    assert.equal(checkPrLimits({ ...GOOD_PR, files: [{ path: "data/x" }, { path: ".claude/hooks/a.mjs" }] }).length, 1);
+    const proibidos = [{ path: "data/x" }, { path: ".claude/hooks/a.mjs" }];
+    assert.equal(checkPrLimits({ ...GOOD_PR, changedFiles: 2, files: proibidos }).length, 1);
+    assert.equal(checkPrLimits({ ...GOOD_PR, changedFiles: 200 }).length, 1);
   });
 
   it("o claude filho não recebe chave de API nem segredo, e não pode mergear", () => {
@@ -97,19 +143,32 @@ describe("limpeza semanal (#16655)", () => {
     assert.equal(f.prompts.length, 0);
   });
 
-  it("sem candidatos termina sem sessão nem worktree", () => {
+  it("a trava semanal vale para PR registrada, qualquer que seja a branch", () => {
+    const f = fake({ history: [{ week: "2026-12-21", prs: [7] }] });
+    assert.match(alreadyHandled(f.deps) ?? "", /#7 nesta semana/);
+  });
+
+  it("calcula os candidatos no worktree de origin/master, não no checkout compartilhado", () => {
+    const f = fake();
+    run(f.deps, { step: "scripts" });
+    assert.deepEqual(f.candidateRoots, [WORKTREE]);
+    assert.ok(f.calls.includes(`git worktree add -b overnight/limpeza-semanal-261226 ${WORKTREE} origin/master`));
+  });
+
+  it("sem candidatos termina sem sessão e remove o worktree", () => {
     const f = fake({ candidates: [] });
     assert.equal(run(f.deps, { step: "scripts" }), 0);
     assert.equal(f.prompts.length, 0);
-    assert.ok(!f.calls.some((c) => c.startsWith("git ")));
+    assert.ok(f.calls.includes(`git worktree remove ${WORKTREE}`));
   });
 
-  it("dry-run não cria worktree, não chama o claude e não grava", () => {
+  it("dry-run não chama o claude, não grava e desfaz o worktree", () => {
     for (const step of CLEANUP_STEPS) {
       const f = fake();
       assert.equal(run(f.deps, { step, dryRun: true }), 0);
       assert.equal(f.prompts.length + f.records.length, 0);
-      assert.ok(!f.calls.some((c) => c === "gc" || c.startsWith("git ")));
+      assert.ok(!f.calls.includes("gc"));
+      if (step !== "worktrees") assert.ok(f.calls.includes(`git worktree remove ${WORKTREE}-ensaio`));
     }
   });
 
@@ -120,24 +179,46 @@ describe("limpeza semanal (#16655)", () => {
   });
 
   it("registra o custo, não mergeia e remove o worktree sem --force", () => {
-    const f = fake({ pr: GOOD_PR });
+    const f = fake({ opened: [{ view: GOOD_PR }] });
     assert.equal(run(f.deps, { step: "scripts" }), 0);
     assert.equal(f.records[0].outcome, "pr");
     assert.equal(f.records[0].cost_usd, 1.5);
+    assert.deepEqual(f.records[0].prs, [7]);
     assert.ok(!f.calls.some((c) => /pr merge|--force|retido/.test(c)));
-    const worktree = join("/repo", ".claude", "worktrees", "limpeza-semanal-261226");
-    assert.ok(f.calls.includes(`git worktree remove ${worktree}`));
+    assert.ok(f.calls.includes(`git worktree remove ${WORKTREE}`));
   });
 
   it("retém a PR fora dos limites, mesmo com a sessão em erro", () => {
-    const f = fake({ pr: { ...GOOD_PR, deletions: 900 }, status: 1 });
+    const f = fake({ opened: [{ view: { ...GOOD_PR, deletions: 900 } }], status: 1 });
     assert.equal(run(f.deps, { step: "scripts" }), 1);
     assert.ok(f.calls.some((c) => c.includes("--add-label retido-para-editor")));
     assert.equal(f.records[0].outcome, "fora-dos-limites");
   });
 
+  it("enxerga PR aberta fora da branch pedida, pelo commit ou pelo título", () => {
+    for (const extra of [{ oid: "sha-sessao" }, { title: "[limpeza-semanal] x" }]) {
+      const f = fake({ opened: [{ view: { ...GOOD_PR, deletions: 900 }, head: "outra-branch", ...extra }] });
+      assert.equal(run(f.deps, { step: "scripts" }), 1);
+      assert.deepEqual(f.records[0].prs, [7]);
+      assert.ok(f.calls.some((c) => c.includes("--pr 7 --add-label retido-para-editor")));
+    }
+    // PR alheia, aberta na mesma janela, fica de fora.
+    const alheia = fake({ opened: [{ view: GOOD_PR, head: "develop/fix-1", oid: "base" }] });
+    run(alheia.deps, { step: "scripts" });
+    assert.deepEqual(alheia.records[0].prs, []);
+  });
+
+  it("registra o custo mesmo com falha depois da sessão", () => {
+    const f = fake({ failList: true });
+    assert.equal(run(f.deps, { step: "scripts" }), 1);
+    assert.equal(f.records.length, 1);
+    assert.equal(f.records[0].cost_usd, 1.5);
+    assert.equal(f.records[0].outcome, "falha");
+    assert.ok(!f.calls.some((c) => c.startsWith("git worktree remove")));
+  });
+
   it("negação sem PR é falha e preserva o worktree", () => {
-    const f = fake({ claude: { permission_denials: [{}] } });
+    const f = fake({ claude: { ...RESULT, permission_denials: [DENIAL] } });
     assert.equal(run(f.deps, { step: "scripts" }), 1);
     assert.equal(f.records[0].outcome, "falha");
     assert.ok(!f.calls.some((c) => c.startsWith("git worktree remove")));
@@ -147,5 +228,9 @@ describe("limpeza semanal (#16655)", () => {
     const f = fake({ refuse: 7 });
     assert.equal(run(f.deps, { step: "scripts" }), 7);
     assert.equal(f.prompts.length, 0);
+  });
+
+  it("a task nasce desligada: quem liga é o editor", () => {
+    assert.equal(getScheduledTaskByName("Diaria-Weekly-Cleanup")?.enabled, false);
   });
 });

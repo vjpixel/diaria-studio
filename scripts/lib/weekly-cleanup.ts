@@ -14,6 +14,8 @@ export const CLEANUP_STEPS = ["codigo-morto", "scripts", "regras", "worktrees"] 
 export type CleanupStep = (typeof CLEANUP_STEPS)[number];
 
 export const BRANCH_PREFIX = "overnight/limpeza-semanal-";
+/** Começo do título das PRs da rotina; identifica a PR mesmo fora da branch pedida. */
+export const TITLE_PREFIX = "[limpeza-semanal]";
 export const MAX_DELETIONS = 500;
 export const CLEANUP_MODEL = "claude-sonnet-5-6";
 export const CLEANUP_EFFORT = "medium";
@@ -79,7 +81,7 @@ export function buildCleanupPrompt(step: CleanupStep, candidates: readonly strin
     "4. Item que exige editar .claude/: não edite; abra UMA issue (label P3) listando os itens, depois de conferir que não há issue aberta igual.",
     "5. Sem nada a remover: termine em silêncio, sem PR, issue ou comentário.",
     "6. Siga context/overnight-dispatch-rules.md: `npx tsc --noEmit` e só os testes afetados, self-review na PR, sem rebase nem push forçado.",
-    `7. PR: push de ${branch}, \`gh pr create\` com \`Refs #16655\` no corpo e título começando por "[limpeza-semanal]".`,
+    `7. PR: push de ${branch}, \`gh pr create\` com \`Refs #16655\` no corpo e título começando por "${TITLE_PREFIX}".`,
     "8. NUNCA rode `gh pr merge`. Depois do self-review, encerre.",
   ].join("\n");
 }
@@ -88,6 +90,7 @@ export interface CleanupPr {
   number: number;
   additions: number;
   deletions: number;
+  changedFiles: number;
   files: { path: string }[];
 }
 
@@ -98,6 +101,8 @@ export function checkPrLimits(pr: CleanupPr): string[] {
   if (pr.additions >= pr.deletions) out.push(`saldo não é negativo (+${pr.additions} -${pr.deletions})`);
   const forbidden = pr.files.map((f) => f.path).filter((p) => /^(data|\.claude)\//.test(p));
   if (forbidden.length) out.push(`toca caminho proibido: ${forbidden.join(", ")}`);
+  // O `gh` corta `files` em PR grande: lista incompleta não prova que nada proibido mudou.
+  if (pr.changedFiles > pr.files.length) out.push(`só ${pr.files.length} de ${pr.changedFiles} arquivos conferíveis`);
   return out;
 }
 
