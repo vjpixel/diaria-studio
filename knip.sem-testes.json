@@ -1,0 +1,23 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  // #16522: 2º passe do knip, SEM `test/**` como entrada: o que só teste usa
+  // aparece. Só o relatório mensal (scripts/dead-code-report.ts) usa; o passe
+  // que bloqueia PR segue no knip.json. test/scripts-sem-chamador-16522.test.ts
+  // trava a paridade: igual ao knip.json menos os testes, mais
+  // `includeEntryExports` (export de script da raiz feito só pro teste).
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/*.ts", "scripts/overnight/*.ts", "scripts/edicao-agendada/*.ts", "scripts/aula-delegue/*.ts"],
+      "project": ["scripts/**/*.ts"],
+      "includeEntryExports": true,
+      "ignoreDependencies": ["@dopplerhq/mcp-server"]
+    },
+    "workers/*": {
+      "entry": ["src/index.ts"],
+      "project": ["**/*.ts", "!test/**"]
+    }
+  },
+  "ignoreExportsUsedInFile": true,
+  "ignoreUnresolved": ["/bin/sh"],
+  "ignoreBinaries": ["systemd-analyze", "doppler", "rundll32", "tasklist", "taskkill", "jq", "codex", "codex.cmd", "agy", "ps", "ffmpeg", "ffprobe", "mkfifo", "pgrep", "systemd-run"]
+}

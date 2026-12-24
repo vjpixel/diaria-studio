@@ -22,7 +22,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
-import { checkOneOffScriptValidity, isExpiredMarker, isOneOffScriptFilename } from "./lib/one-off-script-validity.ts";
+import { checkOneOffScriptValidity, isExpiredMarker, isReportedOneOffFilename } from "./lib/one-off-script-validity.ts";
 
 const LOG_PREFIX = "[list-expired-one-off-scripts]";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -44,8 +44,7 @@ export function findExpiredOneOffScripts(
 ): ExpiredOneOffScript[] {
   const out: ExpiredOneOffScript[] = [];
   for (const [name, source] of Object.entries(filesByName)) {
-    if (!isOneOffScriptFilename(name)) continue;
-    const result = checkOneOffScriptValidity(name, source);
+    const result = checkOneOffScriptValidity(name, source, isReportedOneOffFilename);
     if (result.status !== "valid" || result.marker.kind !== "expires") continue;
     if (isExpiredMarker(result.marker, now)) {
       out.push({ path: `scripts/${name}`, expiresAt: result.marker.expiresAt, question: result.marker.question });
@@ -60,17 +59,20 @@ function readScriptsDirNames(dir: string): string[] {
     .map((e) => e.name);
 }
 
+/** Conteúdo dos scripts do nível raiz que o padrão ampliado alcança. */
+export function readReportedOneOffScripts(dir: string = SCRIPTS_DIR): Record<string, string> {
+  const filesByName: Record<string, string> = {};
+  for (const name of readScriptsDirNames(dir).filter(isReportedOneOffFilename)) {
+    filesByName[name] = readFileSync(resolve(dir, name), "utf8");
+  }
+  return filesByName;
+}
+
 function main(): void {
   const argv = process.argv.slice(2);
   const json = hasFlag(argv, "json");
 
-  const names = readScriptsDirNames(SCRIPTS_DIR).filter(isOneOffScriptFilename);
-  const filesByName: Record<string, string> = {};
-  for (const name of names) {
-    filesByName[name] = readFileSync(resolve(SCRIPTS_DIR, name), "utf8");
-  }
-
-  const expired = findExpiredOneOffScripts(filesByName);
+  const expired = findExpiredOneOffScripts(readReportedOneOffScripts());
 
   if (json) {
     console.log(JSON.stringify(expired, null, 2));
