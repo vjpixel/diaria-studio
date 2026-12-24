@@ -34,7 +34,6 @@ import {
 import {
   breakStaleLock,
   CLOCK_SKEW_TOLERANCE_MS,
-  endedAfterLastHeartbeat,
   findExistingSessionFileAnyKind,
   isOrphanBackupGroupLive,
   listSessionJsonFiles,
@@ -45,6 +44,7 @@ import {
   readJsonSafe,
   readMergedRecordForRealFile,
   readOrphanBackupGroups,
+  readUnendedSessionFile,
   sessionFilePath,
   sessionGroupBackupPaths,
   sessionsDir,
@@ -53,6 +53,7 @@ import {
   writeJsonSafe,
   writeJsonSafeWithCas,
 } from "./store.ts";
+import { isRecordEndedBy, latestEndMs, readEndedEvents } from "../../../.claude/hooks/lib/session-ended.mjs";
 import { beaconPathsOverlap, normalizeBeaconPath } from "./conflicts.ts";
 import { readMergeGrantConsumptions, withLedgerConsumption } from "./merge-grant-ledger.ts";
 
@@ -216,7 +217,13 @@ export function registerSession(
   const tag = meta.tag ?? machineTag();
   const now = meta.startedAt ?? new Date().toISOString();
   const path = sessionFilePath(repoRoot, kind, tag, sessionId);
-  let previous = readJsonSafe<SessionRecord>(path);
+  // #16786: um arquivo de sessão já encerrada que voltou pelo Drive não serve de
+  // base (traria as reservas soltas de volta).
+  const events = readEndedEvents(repoRoot);
+  const identityEndMs = latestEndMs([{ kind, machineTag: tag, sessionId }], events);
+  const unended = (r: SessionRecord | null): SessionRecord | null =>
+    r && !isRecordEndedBy(r, latestEndMs([r], events)) ? r : null;
+  let previous = unended(readJsonSafe<SessionRecord>(path));
   const hadOwnFile = previous !== null;
 
   // #6326: sem registro no path do KIND ATUAL, procurar (e promover) um
@@ -230,7 +237,9 @@ export function registerSession(
     const otherPath = findExistingSessionFileAnyKind(repoRoot, sessionId);
     if (otherPath && otherPath !== path) {
       const merged = readMergedRecordForRealFile(repoRoot, otherPath);
-      if (merged) {
+      if (merged && !unended(merged)) {
+        // encerrada (#16786): nada a promover
+      } else if (merged) {
         previous = merged;
         promotedFrom = otherPath;
       } else {
@@ -261,7 +270,7 @@ export function registerSession(
   writeJsonSafeWithCas(
     path,
     (current) => {
-      const base: Partial<SessionRecord> = current ?? previous ?? {};
+      const base: Partial<SessionRecord> = unended(current) ?? previous ?? {};
       record = {
         ...base,
         kind,
@@ -271,7 +280,11 @@ export function registerSession(
         // promover de outro kind) não rejuvenesce a sessão (senão um
         // `register` de correção zeraria a idade que
         // `planSessionGc`/`listActiveSessions` usam pra decidir staleness).
-        startedAt: base.startedAt ?? now,
+        // Nascer depois do último `end` é o que distingue este registro de uma
+        // ressurreição (#16786).
+        startedAt:
+          base.startedAt ??
+          (identityEndMs === null || Date.parse(now) > identityEndMs ? now : new Date(identityEndMs + 1).toISOString()),
         lastHeartbeat: now,
         claimed_issues: base.claimed_issues ?? [],
       };
@@ -438,7 +451,7 @@ export function heartbeat(
   now: string = new Date().toISOString(),
 ): boolean {
   const path = sessionFilePath(repoRoot, kind, tag, sessionId);
-  if (!readJsonSafe<SessionRecord>(path)) return false;
+  if (!readUnendedSessionFile(repoRoot, path)) return false;
   // #6952: CAS em vez de read-modify-write solto — o beacon (mesmo arquivo)
   // pode reescrever o record enquanto este heartbeat tenta gravar, e um
   // `...current` congelado apagaria o `merge_grant`/`claimed_issues` dele.
@@ -668,13 +681,21 @@ export function endSession(
   // EVENTO é emitido depois de soltar o lock: é append num arquivo diferente,
   // não precisa da exclusão do registro, e prender o lock por ele alongaria a
   // janela da única operação que não tem escrita seguinte pra se autocurar.
+  const endedAt = new Date().toISOString();
   const outcome = withFileLock<{ removed: boolean; record: SessionRecord | null }>(`${path}.lock`, () => {
     // Re-checa DENTRO do lock: outro `end`/GC concorrente pode ter removido
     // entre o `existsSync` acima e a aquisição.
     if (!existsSync(path)) return { removed: false, record: null };
-    const record = isCoordinatorKind(kind) ? readJsonSafe<SessionRecord>(path) : null;
+    const current = readJsonSafe<SessionRecord>(path);
+    // #16786: carimba o real ANTES de apagar; se o sync devolver esta versão,
+    // os leitores a ignoram. Best-effort: o `end` não falha por isto.
+    try {
+      if (current) writeJsonSafe(path, { ...current, endedAt });
+    } catch (e) {
+      warnIoError(path, e);
+    }
     rmSync(path);
-    return { removed: true, record };
+    return { removed: true, record: isCoordinatorKind(kind) ? current : null };
   }, lockTimeoutMs);
   if (outcome.removed) {
     // #7002: carimba `endedAt` em cada cópia de conflito do grupo. É o que
@@ -689,7 +710,6 @@ export function endSession(
     // Reescrita cirúrgica de UM campo por cópia (molde do `unclaimIssue`/
     // `consumeMergeGrant`), best-effort e isolada por cópia: uma que falhe
     // nunca impede o carimbo das demais, e o `end` em si já aconteceu.
-    const endedAt = new Date().toISOString();
     for (const backupPath of groupBackupPaths) {
       try {
         if (!existsSync(backupPath)) continue;
@@ -1069,6 +1089,7 @@ export function readMergedSessionGroups(repoRoot: string, now: number = Date.now
   }
 
   const dir = sessionsDir(repoRoot);
+  const events = readEndedEvents(repoRoot);
   const merged: SessionRecord[] = [];
   for (const realName of realNames) {
     const stem = realName.slice(0, -".json".length);
@@ -1086,20 +1107,21 @@ export function readMergedSessionGroups(repoRoot: string, now: number = Date.now
       .map((n) => readJsonSafe<SessionRecord>(join(dir, n)))
       .filter((r): r is SessionRecord => r !== null && !!r.sessionId && !!r.kind);
     if (realRecord === null && backupRecords.length === 0) continue;
+    // #13114/#16786: o que não nasceu depois do último `end` do grupo (carimbo
+    // numa cópia ou evento de ciclo de vida) é ressurreição do sync.
+    const all = realRecord ? [realRecord, ...backupRecords] : backupRecords;
+    const endMs = latestEndMs(all, events);
+    const alive = all.filter((r) => !isRecordEndedBy(r, endMs));
+    if (alive.length === 0) continue;
     if (realRecord === null) {
       process.stderr.write(
         `session-registry: ATENÇÃO — readMergedSessionGroups: o arquivo real "${realName}" está ilegível/ausente/sem ` +
           `sessionId+kind, mas ${backupRecords.length} cópia(s) -safeBackup- sobrevivem — tratando como grupo ÓRFÃO ` +
           "(realIndex=-1, #6972): consumedAt de nenhuma delas é confiado como testemunha.\n",
       );
-      merged.push(mergeSessionRecords(backupRecords, -1));
-      continue;
     }
-    // #13114: real ressuscitado pelo sync depois de um `end` que carimbou as
-    // cópias. Sem isto, a cópia carimbada só saía da união (`dedupeBySessionId`
-    // filtra `endedAt` registro a registro) e o real velho seguia "vivo".
-    if (endedAfterLastHeartbeat([realRecord, ...backupRecords]) !== null) continue;
-    merged.push(mergeSessionRecords([realRecord, ...backupRecords]));
+    const realSurvives = realRecord !== null && alive.includes(realRecord);
+    merged.push(mergeSessionRecords(alive, realSurvives ? 0 : -1));
   }
 
   // #7002: grupos ÓRFÃOS que ainda parecem vivos voltam pra leitura. Um grupo

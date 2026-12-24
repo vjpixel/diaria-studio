@@ -18,6 +18,7 @@ import {
   planoGratuitoSourceText,
   type GuideSourceText,
 } from "./plano-gratuito-selo.ts";
+import { readTextCapped, safeFetch } from "./safe-fetch.ts";
 
 /** Resultado do GET de uma fonte: o HTML, ou o motivo de não ter aberto (status HTTP, timeout, erro de rede). */
 export type FetchSourceResult = { html: string } | { erro: string };
@@ -27,13 +28,12 @@ const FETCH_TIMEOUT_MS = 20_000;
 
 export const defaultFetchSourceHtml: FetchSourceHtml = async (url) => {
   try {
-    const res = await fetch(url, {
-      redirect: "follow",
+    const res = await safeFetch(url, {
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       headers: { "user-agent": "Mozilla/5.0 (compatible; diaria-selo-check/1.0)", "accept-language": "en,pt-BR;q=0.8" },
     });
     if (!res.ok) return { erro: `HTTP ${res.status}` };
-    return { html: await res.text() };
+    return { html: await readTextCapped(res) };
   } catch (e) {
     const err = e as Error;
     if (err.name === "TimeoutError" || err.name === "AbortError") return { erro: `timeout de ${FETCH_TIMEOUT_MS / 1000}s` };

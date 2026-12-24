@@ -14,12 +14,18 @@
  * Verificação STATELESS: e-mail e token vêm juntos na URL, o worker recalcula
  * o HMAC. Sem KV (diferente do `POLL_TOKEN`, que esconde o e-mail da URL).
  *
+ * Formato (#16371): `{validade epoch s}.{32 hex}`, válido por 180 dias. O
+ * formato anterior (32 hex, sem validade) segue aceito até
+ * `LEGACY_LINK_SIG_UNTIL`.
+ *
  * Riscos aceitos pelo editor (#8194): encaminhamento (quem recebe a edição
  * encaminhada confirma o dono original) e scanners de link que abrem o GET.
  *
  * **Fronteira `lib/shared/` (#2747):** só Web Crypto — roda igual em Node
  * (injeção) e no worker `reativar`, que importa este arquivo direto.
  */
+
+import { LEGACY_LINK_SIG_UNTIL, LINK_SIG_MIN_REMAINING_SEC, LINK_SIG_TTL_SEC } from "./link-sig-ttl.ts";
 
 /** Atributo de contato Brevo que carrega o token. */
 export const REATIVAR_TOKEN_ATTR = "REATIVAR_TOKEN";
@@ -38,27 +44,65 @@ async function hmacHex(secret: string, message: string): Promise<string> {
     .join("");
 }
 
-/** Token determinístico pro par (secret, e-mail normalizado). */
-export async function computeReativarToken(secret: string, email: string): Promise<string> {
+const V2_RE = new RegExp(`^(\\d{1,12})\\.[0-9a-f]{${TOKEN_HEX_LEN}}$`);
+const LEGACY_RE = new RegExp(`^[0-9a-f]{${TOKEN_HEX_LEN}}$`);
+
+async function tokenV2(secret: string, email: string, exp: number): Promise<string> {
+  const full = await hmacHex(secret, `reativar:v2:${exp}:${email.trim().toLowerCase()}`);
+  return `${exp}.${full.slice(0, TOKEN_HEX_LEN)}`;
+}
+
+/** Token do par (secret, e-mail normalizado), válido por `LINK_SIG_TTL_SEC`. */
+export async function computeReativarToken(secret: string, email: string, nowMs: number = Date.now()): Promise<string> {
+  return tokenV2(secret, email, Math.floor(nowMs / 1000) + LINK_SIG_TTL_SEC);
+}
+
+/** Formato sem validade, o dos e-mails enviados antes do #16371. Só verificação. */
+async function legacyReativarToken(secret: string, email: string): Promise<string> {
   const full = await hmacHex(secret, `reativar:${email.trim().toLowerCase()}`);
   return full.slice(0, TOKEN_HEX_LEN);
 }
 
+function sameString(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/** O token já gravado no contato serve para mais um e-mail? (ver `LINK_SIG_MIN_REMAINING_SEC`) */
+export async function isReusableReativarToken(
+  secret: string,
+  email: string,
+  stored: unknown,
+  nowMs: number = Date.now(),
+): Promise<boolean> {
+  if (typeof stored !== "string") return false;
+  const m = V2_RE.exec(stored);
+  if (!m) return false;
+  const exp = Number(m[1]);
+  if (exp - Math.floor(nowMs / 1000) < LINK_SIG_MIN_REMAINING_SEC) return false;
+  return sameString(await tokenV2(secret, email, exp), stored);
+}
+
 /**
- * `true` só se `token` é exatamente o token de `email` sob `secret`. Secret
- * ausente/vazio, token ausente ou malformado → `false` (o caller cai no DOI).
- * Comparação em tempo constante sobre strings de mesmo tamanho.
+ * `true` só se `token` é um token válido e não vencido de `email` sob `secret`.
+ * Secret ausente/vazio, token ausente ou malformado → `false` (o caller cai no
+ * DOI). Comparação em tempo constante sobre strings de mesmo tamanho.
  */
 export async function verifyReativarToken(
   secret: string | undefined,
   email: string,
   token: string | null | undefined,
+  nowMs: number = Date.now(),
 ): Promise<boolean> {
   if (!secret || !token) return false;
   const candidate = token.trim().toLowerCase();
-  if (!new RegExp(`^[0-9a-f]{${TOKEN_HEX_LEN}}$`).test(candidate)) return false;
-  const expected = await computeReativarToken(secret, email);
-  let diff = 0;
-  for (let i = 0; i < TOKEN_HEX_LEN; i++) diff |= expected.charCodeAt(i) ^ candidate.charCodeAt(i);
-  return diff === 0;
+  const m = V2_RE.exec(candidate);
+  if (m) {
+    const exp = Number(m[1]);
+    return exp * 1000 >= nowMs && sameString(await tokenV2(secret, email, exp), candidate);
+  }
+  if (nowMs > LEGACY_LINK_SIG_UNTIL || !LEGACY_RE.test(candidate)) return false;
+  return sameString(await legacyReativarToken(secret, email), candidate);
 }
