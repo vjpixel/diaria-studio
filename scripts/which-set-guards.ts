@@ -139,6 +139,13 @@ const PLAYBOOK_READER_TESTS: readonly string[] = [
  */
 export const SET_GUARDS: readonly SetGuardRule[] = [
   {
+    id: "safe-fetch-scan",
+    description: "arquivo de scripts/ que toca a rede usa safe-fetch ou está na fixture de destino fixo (#16379)",
+    testFiles: ["test/safe-fetch-scan-16379.test.ts"],
+    triggerPatterns: ["scripts/**"],
+    reason: "varre scripts/ inteiro: arquivo novo (ou fetch novo num arquivo sem rede) muda o veredito sem tocar o teste",
+  },
+  {
     id: "workers-observability-guard",
     description:
       "todo worker com main= + rota pública (custom_domain) precisa de [observability] enabled=true (#5920)",
