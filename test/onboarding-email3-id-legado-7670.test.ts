@@ -336,6 +336,10 @@ describe("onboarding: id legado da Beehiiv sob backend Kit (#7670)", () => {
       );
       assert.ok(aviso.includes(maskEmail(EMAIL)), "o aviso identifica quem ficou sem decisão, mascarado (#16392)");
       assert.ok(!r.stdout.includes(EMAIL), "o sumário impresso não leva o endereço completo");
+
+      const cheio = await spawnScript(["--config", configPath, "--store", storePath, "--show-emails"], env(url));
+      assert.equal(cheio.status, 0, `stderr: ${cheio.stderr}`);
+      assert.ok(cheio.stdout.includes(EMAIL), "--show-emails libera o endereço (#16392)");
     } finally {
       server.close();
       rmSync(dir, { recursive: true, force: true });

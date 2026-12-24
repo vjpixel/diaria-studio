@@ -1034,6 +1034,7 @@ function parseArgs(argv: string[]): CliArgs {
     else if (a === "--skip-email1") args.skip.add("email1");
     else if (a === "--skip-email2") args.skip.add("email2");
     else if (a === "--skip-email3") args.skip.add("email3");
+    else if (a === "--show-emails") continue; // lida por maskForLog (#16392)
     else {
       process.stderr.write(`[onboarding] flag desconhecida: ${a}\n`);
       throw new CliExit(2);
