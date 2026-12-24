@@ -284,12 +284,16 @@ function longValueFlagsFor(cmd, sub, isApi) {
   return s;
 }
 
-/** Comandos de topo que `isPublishingInvocation` reconhece: a tabela única (#16623) mais `api`. */
-const PUBLISHING_CMDS = new Set([...Object.keys(GH_PUBLISHING_SUBCOMMANDS), "api"]);
+// Os dois conjuntos "protegidos" do `skipFlags` NÃO saem da tabela inteira
+// (#16623): nome protegido não é lido como valor de flag, e `repo`/`revert`
+// são palavras comuns de valor (`--label repo pr create`, `--title revert
+// create`) — protegê-los fazia o comando real passar sem checagem.
+/** Comandos de topo que o `skipFlags` nunca trata como valor de flag. */
+const PUBLISHING_CMDS = new Set(["pr", "issue", "release", "gist", "api"]);
 /** #16513: grupos em que `new` é o apelido de `create` no `gh`. */
 const CREATE_ALIAS_CMDS = new Set(Object.keys(GH_PUBLISHING_SUBCOMMANDS));
-/** Subcomandos que publicam em algum grupo (para achar o subcomando entre flags). */
-const PUBLISHING_SUBS = new Set(Object.values(GH_PUBLISHING_SUBCOMMANDS).flat());
+/** Subcomandos que o `skipFlags` nunca trata como valor de flag (a tabela sem `revert`). */
+const PUBLISHING_SUBS = new Set(Object.values(GH_PUBLISHING_SUBCOMMANDS).flat().filter((s) => s !== "revert"));
 /** Flags globais/herdadas cujo valor vem em token separado (`-R o/r`, `--repo o/r`). */
 const GLOBAL_VALUE_FLAGS = new Set(["-R", "--repo", "--hostname"]);
 

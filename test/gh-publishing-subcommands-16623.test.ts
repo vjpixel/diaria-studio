@@ -33,6 +33,20 @@ describe("tabela única de subcomandos que publicam (#16623)", () => {
     });
   }
 
+  // `repo`/`revert` como VALOR de flag antes do comando não viram o comando
+  for (const argv of [
+    ["--label", "repo", "pr", "create", "--body", SECRET],
+    ["-l", "repo", "issue", "create", "-b", SECRET],
+    ["--title", "repo", "issue", "create", "--body", SECRET],
+    ["release", "--title", "revert", "create", "v1", "--notes", SECRET],
+    ["gist", "--desc", "revert", "create", "arq"],
+  ]) {
+    it(`wrapper recusa segredo em ${argv.join(" ").replace(SECRET, "<segredo>")}`, () => {
+      // o conteúdo do arquivo cobre a forma de gist, sem segredo no argv
+      assert.equal(evaluateGhInvocation(argv, { readFileSync: () => SECRET }).blocked, true);
+    });
+  }
+
   // forma que o hook não via antes da tabela
   it("hook reconhece gist rename", () => {
     assert.equal(isGhPublishCommand(["gh", "gist", "rename", "ID", "antigo", "novo"].join(" ")), true);
