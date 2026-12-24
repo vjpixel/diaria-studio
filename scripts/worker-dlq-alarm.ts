@@ -39,7 +39,7 @@ import {
 import { resolveSocialWorkerToken, resolveSocialWorkerUrlFromRoot } from "./lib/worker-queue-client.ts";
 import { fetchWorkerDlq, fetchWorkerVideoFallbacks } from "./verify-social-worker-dispatch.ts";
 import { wranglerKvGet } from "./lib/poll-kv.ts";
-import { buildMagicLinkLimitFindings } from "./lib/magic-link-limit-alarm.ts";
+import { buildMagicLinkLimitFindings, MagicLinkAlarmError } from "./lib/magic-link-limit-alarm.ts";
 import { DLQ_ALARM_LOOKBACK_DAYS, buildDlqAlarmFindings, buildVideoFallbackFindings, type DlqAlarmItem } from "./lib/worker-dlq-alarm.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -106,20 +106,22 @@ async function main(): Promise<number> {
 
 /**
  * Registra os achados da DLQ e só então lê a fonte extra (leitura lenta ou com
- * falha não atrasa nem cala a DLQ). `false` se algo falhou.
+ * falha não atrasa nem cala a DLQ). `false` se algo falhou; achados válidos de
+ * uma leitura parcial (`MagicLinkAlarmError`) ainda são registrados.
  */
 export function registerThenReadExtra(
   findings: AlarmFinding[],
   readExtra: () => AlarmFinding[],
   register: (f: AlarmFinding[]) => boolean,
 ): boolean {
-  const ok = register(findings);
+  let ok = register(findings);
   let extra: AlarmFinding[];
   try {
     extra = readExtra();
   } catch (e) {
     console.error(`${LOG_PREFIX} leitura do teto de links mágicos falhou: ${(e as Error).message}`);
-    return false;
+    ok = false;
+    extra = e instanceof MagicLinkAlarmError ? e.findings : [];
   }
   return extra.length > 0 ? register(extra) && ok : ok;
 }
