@@ -621,11 +621,14 @@ function anthropicExtractUsage(json: unknown): GeoProviderUsage | undefined {
  * o que faria `anthropicExtractText` devolver `""` e o monitor registrar
  * "não citado" por engano. `"refusal"` — as salvaguardas de cyber do
  * Sonnet 5 recusaram a pergunta com HTTP 200 e `content` vazio; mesmo
- * caminho de leitura, mesmo falso negativo. Os demais `stop_reason`
- * (`"end_turn"`, `"tool_use"`, `"stop_sequence"`, `"pause_turn"`, ausente)
- * são tratados como OK — inclusive `"end_turn"` com texto vazio, que
- * continua "não citado" legítimo (o assistente respondeu e simplesmente
- * não citou o domínio).
+ * caminho de leitura, mesmo falso negativo. `"pause_turn"` (o loop de
+ * ferramenta do servidor parou no limite e pede continuação, #16746) e
+ * `"model_context_window_exceeded"` (truncado) também são resposta
+ * incompleta: viram erro, sem continuar a chamada. Os demais `stop_reason`
+ * (`"end_turn"`, `"tool_use"`, `"stop_sequence"`, ausente) são tratados como
+ * OK — inclusive `"end_turn"` com texto vazio, que continua "não citado"
+ * legítimo (o assistente respondeu e simplesmente não citou o domínio).
+ * Fonte: platform.claude.com/docs/en/build-with-claude/handling-stop-reasons.
  */
 function anthropicCheckProviderError(json: unknown): string | undefined {
   const stopReason = (json as { stop_reason?: unknown })?.stop_reason;
@@ -634,6 +637,12 @@ function anthropicCheckProviderError(json: unknown): string | undefined {
   }
   if (stopReason === "refusal") {
     return "stop_reason: refusal (salvaguardas do provider recusaram a pergunta — HTTP 200 com content vazio)";
+  }
+  if (stopReason === "pause_turn") {
+    return "stop_reason: pause_turn (turno pausado no loop de ferramenta do servidor — a resposta não terminou)";
+  }
+  if (stopReason === "model_context_window_exceeded") {
+    return "stop_reason: model_context_window_exceeded (resposta truncada pela janela de contexto)";
   }
   return undefined;
 }

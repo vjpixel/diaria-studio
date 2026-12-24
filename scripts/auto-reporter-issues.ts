@@ -35,7 +35,7 @@ import { join, resolve } from "node:path";
 import { routeIssueForCreate } from "./route-issue.ts";
 import { defaultAlarmGhRun, maskingGhRun, type GhRunFn } from "./lib/alarm-issues.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { consolidateSignals, dedupKey, type DraftFile, type Signal } from "./lib/auto-reporter-dedup.ts";
+import { consolidateSignals, dedupKey, mergeSignals, type DraftFile, type Signal } from "./lib/auto-reporter-dedup.ts";
 import {
   ERROR_LOG_KIND,
   errorLogKey,
@@ -410,7 +410,9 @@ function issueListing(repo: string, run: GhRunFn, cwd: string): Listing {
   return {
     find(item, fresh = false) {
       try {
-        if (fresh || !cached) {
+        // #16768: descarta antes de reler; releitura que falha não deixa cache velho.
+        if (fresh) cached = undefined;
+        if (!cached) {
           const res = run(
             ["issue", "list", "--repo", repo, "--state", "all", "--label", "post-mortem", "--limit", "100", "--json", "number,url,body"],
             cwd,
@@ -620,15 +622,27 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
     }
   }
 
+  /** Sinais brutos dos drafts das chaves dadas, somados só entre si. */
+  const rawSignal = (keys: string[]): AnySignal | undefined => {
+    const found = editionDirs.flatMap((dir) => {
+      const { edition, signals } = readJson<DraftFile>(internal(dir, "issues-draft.json"));
+      return signals.filter((s) => keys.includes(signalKey(edition, s))).map((s): Signal => ({ ...s, _edition: edition }));
+    });
+    return found.length > 0 ? sanitize(found.reduce(mergeSignals), envSecrets) : undefined;
+  };
+
   /** O item só com as origens que ainda não saíram. */
-  const pendingPart = (item: PlanItem): PlanItem => ({
-    ...item,
-    origins: Object.fromEntries(
+  const pendingPart = (item: PlanItem): PlanItem => {
+    const origins = Object.fromEntries(
       Object.entries(item.origins)
         .map(([edition, keys]) => [edition, keys.filter((k) => !covered.has(k))] as const)
         .filter(([, keys]) => keys.length > 0),
-    ),
-  });
+    );
+    const pending = Object.values(origins).flat();
+    if (pending.length === 0 || pending.length === keysOf(item).length) return { ...item, origins };
+    // #16768: o sinal do plano soma o que já saiu; reporta só o pendente.
+    return { ...item, origins, signal: rawSignal(pending) ?? item.signal };
+  };
 
   const bucketOf = (item: PlanItem, bucket: "reported" | "skipped" | "failed") =>
     item.signal.kind === ERROR_LOG_KIND && bucket !== "failed" ? "error_md" : bucket;

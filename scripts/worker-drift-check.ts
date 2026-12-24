@@ -56,7 +56,7 @@
  *
  * Uso:
  *   npx tsx scripts/worker-drift-check.ts               # avalia + persiste + alarma se NOVO drift
- *   npx tsx scripts/worker-drift-check.ts --dry-run      # avalia + imprime, NÃO persiste nem alarma
+ *   npx tsx scripts/worker-drift-check.ts --dry-run      # avalia + imprime, NÃO persiste nem alarma; exit 1 se algum Worker não foi verificado
  *   npx tsx scripts/worker-drift-check.ts --to email@x   # override do destinatário do alarme
  *
  * Env: `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_WORKERS_TOKEN` (mesmo par usado
@@ -615,10 +615,15 @@ async function main(): Promise<void> {
 
   const state = loadState();
   const pending = hasPendingDrift(results);
-  console.log(
-    `${LOG_PREFIX} ${pending ? "drift pendente" : "nenhum drift pendente"} ` +
-      `(última checagem: ${state.lastCheckedAt ?? "nunca"}).`,
-  );
+  // #16745: `error` não é "em dia"; o resumo diz quantos ficaram sem verificar.
+  const unverified = results.filter((r) => r.status === "error").length;
+  const driftSummary = pending ? "drift pendente" : "nenhum drift pendente";
+  const summary =
+    unverified === 0
+      ? driftSummary
+      : `${unverified} de ${results.length} worker(s) NÃO verificado(s)` +
+        (unverified < results.length ? `; ${driftSummary} nos demais` : "");
+  console.log(`${LOG_PREFIX} ${summary} (última checagem: ${state.lastCheckedAt ?? "nunca"}).`);
 
   // #4746: falha SUSTENTADA da consulta à Cloudflare API (credencial
   // expirada/revogada) nunca disparava alarme — `metadataError` faz
@@ -793,6 +798,7 @@ async function main(): Promise<void> {
 
   if (isDryRun) {
     console.log(`${LOG_PREFIX} --dry-run: cursor NÃO avançado.`);
+    if (unverified > 0) process.exitCode = 1; // #16745: conferência cega não sai 0.
     return;
   }
 
