@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { coverTitleProblem } from "../scripts/carrossel-rodizio.ts";
 import { editionRotationPlan, previewInstagramFormats, rotationGateLine } from "../scripts/lib/carousel-rotation-edition.ts";
 import { buildSocialHtml, parsePlatforms } from "../scripts/render-social-html.ts";
 
@@ -140,6 +141,34 @@ describe("teste de formatos do Instagram na prévia e no gate (#16644)", () => {
       assert.notEqual(approve.status, 0);
       assert.match(approve.stdout + approve.stderr, new RegExp(`produzir --edition-dir .* --item ${plan.itens[0].id}`));
     });
+  });
+
+  it("#16669: refazer tira a notícia do manifesto antes de tudo; recusar alcança o que falhou", () => {
+    withEdition("261224", (dir) => {
+      const plan = editionRotationPlan(dir, ON)!;
+      mkdirSync(join(dir, "_internal/carrossel", plan.itens[0].id), { recursive: true });
+      writeFileSync(join(dir, "_internal/carrossel/plano.json"), JSON.stringify(plan));
+      const manifest = join(dir, "_internal/carrossel-narrativo.json");
+      const entries = URLS.slice(0, 2).map((source_url) => ({ source_url, media: [], stills: [] }));
+      const listed = () => JSON.parse(readFileSync(manifest, "utf8")).map((e: { source_url: string }) => e.source_url);
+      const { id, source_url } = plan.itens[0];
+      const other = entries.map((e) => e.source_url).filter((u) => u !== source_url);
+      writeFileSync(manifest, JSON.stringify(entries));
+      // Sem 02-reviewed.md a produção falha antes de gastar imagem: a entrada antiga já tem de ter saído.
+      const produced = run("carrossel-rodizio.ts", ["produzir", "--edition-dir", dir, "--item", id]);
+      assert.notEqual(produced.status, 0, produced.stdout + produced.stderr);
+      assert.deepEqual(listed(), other);
+      writeFileSync(manifest, JSON.stringify(entries));
+      const refused = run("carrossel-rodizio.ts", ["recusar", "--edition-dir", dir]);
+      assert.equal(refused.status, 0, refused.stdout + refused.stderr);
+      assert.deepEqual(listed(), other);
+      assert.equal(JSON.parse(readFileSync(join(dir, "_internal/carrossel", id, "estado.json"), "utf8")).etapa, "falhou");
+    });
+  });
+
+  it("#16669: o comando de refazer leva o caminho com barras normais e entre aspas", () => {
+    const msg = coverTitleProblem("C:\\Meu Drive\\261224", { destaque: "d1", id: "video-1", dir: "nao-existe", source_url: URLS[0] });
+    assert.match(msg!, /--edition-dir "C:\/Meu Drive\/261224" --item video-1/);
   });
 
   it("os CLIs usam o mesmo cálculo, com o rodízio do repo ligado ou não", () => {

@@ -204,7 +204,8 @@ export function applyCoverTitle(dir: string, coverTitle: string): void {
 
 /** A capa produzida ainda é o título aprovado? `null` = sim; senão, o problema e o comando que refaz. */
 export function coverTitleProblem(ed: string, item: { destaque: string; id: string; dir: string; source_url: string }): string | null {
-  const redo = `npx tsx scripts/carrossel-rodizio.ts produzir --edition-dir ${ed} --item ${item.id}`;
+  // Barras normais e aspas: no Git Bash o caminho do Windows sem aspas perde as barras.
+  const redo = `npx tsx scripts/carrossel-rodizio.ts produzir --edition-dir "${ed.replaceAll("\\", "/")}" --item ${item.id}`;
   try {
     const shown = parseNarrativeSpec(readJson(join(item.dir, "spec.json"))).cenas[0].titulo;
     const approved = approvedCoverTitle(ed, item.source_url);
@@ -315,6 +316,8 @@ async function produce(ed: string, id: string): Promise<number> {
     saveState(dir, "produzindo", s);
   };
   try {
+    // Antes de tudo: a partir daqui os slides mudam, e a Etapa 5 lê só o manifesto. Interrompido, sai a reserva.
+    dropFromManifest(ed, new Set([item.source_url]));
     const specFile = join(dir, "spec.json");
     // Antes de gastar imagem: sem o título, ou com ele grande demais para a capa, não há o que produzir.
     const coverTitle = approvedCoverTitle(ed, item.source_url);
@@ -423,9 +426,16 @@ export function assertMatchesPreview(item: { destaque: string; dir: string }): v
   if (changed.length) throw new Error(`${item.destaque}: ${changed.join(", ")} mudou depois da prévia: rode "previa" de novo, mostre ao editor e só então aprove`);
 }
 
+/** Tira do manifesto de publicação as entradas dessas notícias; as outras ficam. */
+function dropFromManifest(ed: string, urls: ReadonlySet<string>): void {
+  const manifest = readNarrativeManifest(ed);
+  const rest = manifest.filter((e) => !urls.has(canonicalize(e.source_url)));
+  if (rest.length !== manifest.length) writeJson(join(ed, NARRATIVE_MANIFEST), rest);
+}
+
 /** Escolhe os itens pedidos em `--destaques`, ou todos os que servem. */
-function pick(ed: string, value: string | undefined, stages: readonly ItemStage[]) {
-  const usable = currentItems(ed).filter((i) => i.estado && stages.includes(i.estado.etapa));
+function pick(ed: string, value: string | undefined, stages: readonly ItemStage[], also: (sourceUrl: string) => boolean = () => false) {
+  const usable = currentItems(ed).filter((i) => i.estado && (stages.includes(i.estado.etapa) || also(i.source_url)));
   if (value === undefined) return usable;
   return value.split(",").map((d) => {
     const i = usable.find((x) => x.destaque === d.trim().toLowerCase());
@@ -460,12 +470,12 @@ function warnIfQueued(ed: string, destaques: string[]): void {
 }
 
 function refuse(ed: string, value: string | undefined): number {
-  const items = pick(ed, value, ["pronto", "aprovado", "recusado"]);
-  const urls = new Set(items.map((i) => i.source_url));
-  const manifest = readNarrativeManifest(ed);
-  const rest = manifest.filter((e) => !urls.has(canonicalize(e.source_url)));
-  if (rest.length !== manifest.length) writeJson(join(ed, NARRATIVE_MANIFEST), rest);
-  for (const i of items) saveState(i.dir, "recusado", i.estado!.detalhe, i.estado!.avisos);
+  // Item que falhou mas ainda está no manifesto também dá para recusar.
+  const listed = new Set(readNarrativeManifest(ed).map((e) => canonicalize(e.source_url)));
+  const items = pick(ed, value, ["pronto", "aprovado", "recusado"], (url) => listed.has(url));
+  dropFromManifest(ed, new Set(items.map((i) => i.source_url)));
+  // O que falhou segue `falhou`, para o `iniciar` poder refazer.
+  for (const i of items) if (i.estado!.etapa !== "falhou") saveState(i.dir, "recusado", i.estado!.detalhe, i.estado!.avisos);
   warnIfQueued(ed, items.map((i) => i.destaque));
   printStatus(ed);
   return 0;

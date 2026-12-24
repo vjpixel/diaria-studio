@@ -139,10 +139,13 @@ export function renderSceneBase(spec: Pick<NarrativeSpec, "formato" | "cenas">, 
  */
 export const cleanFramesDir = (dir: string) => join(tmpdir(), "diaria-carrossel", sha(resolve(dir)).slice(0, 12));
 
-/** Lança se o `juntar` não tem de onde ler: já rodou (e apagou) ou o `montar` foi em outra máquina. */
-export function assertCleanFrames(dir: string, total: number): void {
-  const missing = Array.from({ length: total }, (_, k) => k + 1).filter((n) => !existsSync(join(cleanFramesDir(dir), `limpa-${n}.npy`)));
-  if (missing.length) throw new Error(`sem as pinturas sem texto das cenas ${missing.join(", ")} (o juntar as apaga quando dá certo): rode "montar --cenas ${missing.join(",")}" e depois "juntar"`);
+/** O `slideInputsHash` do slide de que saiu a limpa-N.npy: a de outra rodada não serve. */
+export const cleanFrameHashPath = (dir: string, n: number) => join(cleanFramesDir(dir), `limpa-${n}.sha`);
+
+/** Lança se o `juntar` não tem de onde ler: já rodou (e apagou), o `montar` foi em outra máquina ou as pinturas são de antes. */
+export function assertCleanFrames(dir: string, hashes: readonly string[]): void {
+  const missing = hashes.flatMap((h, k) => (existsSync(join(cleanFramesDir(dir), `limpa-${k + 1}.npy`)) && readText(cleanFrameHashPath(dir, k + 1)) === h ? [] : [k + 1]));
+  if (missing.length) throw new Error(`sem as pinturas sem texto atuais das cenas ${missing.join(", ")} (o juntar as apaga quando dá certo): rode "montar --cenas ${missing.join(",")}" e depois "juntar"`);
 }
 
 /** Texto do slide em SVG e a altura em que ele termina. Lança se não couber. */
@@ -469,8 +472,10 @@ async function main(): Promise<number> {
         writeFileSync(slideRecordPath(dir, n), JSON.stringify({ hash, avisos: "" }));
         return;
       }
+      rmSync(cleanFrameHashPath(dir, n), { force: true });
       const avisos = await runPython(py, ["montar", at(`roteiro-${n}.jpg`), join(wip, `tinta-${n}`), base, at(`slide-${n}.mp4`), at(`slide-${n}.jpg`), at(`prova-${n}.jpg`)]);
       if (avisos) console.warn(`cena ${n}: ${avisos}`);
+      writeFileSync(cleanFrameHashPath(dir, n), hash);
       writeFileSync(slideRecordPath(dir, n), JSON.stringify({ hash, avisos }));
     });
     if (values.cta) await sharp(resolve(values.cta)).resize(W, H).jpeg({ quality: 92 }).toFile(at("convite.jpg"));
@@ -481,7 +486,7 @@ async function main(): Promise<number> {
   if (step === "juntar") {
     if (spec.formato !== "video") throw new Error('juntar só vale com "formato": "video" na spec');
     collectSlides(dir, spec.cenas, true, spec.formato);
-    assertCleanFrames(dir, spec.cenas.length);
+    assertCleanFrames(dir, spec.cenas.map((c, k) => slideInputsHash(dir, c, k + 1, spec.formato)));
     process.env.CARROSSEL_LIMPA = cleanFramesDir(dir);
     rmSync(videoRecord(dir), { force: true });
     const hash = videoInputsHash(dir, spec.cenas.length);

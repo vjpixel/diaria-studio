@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import sharp from "sharp";
 
-import { collectSlides, collectVideo, parseScenes, assertCleanFrames, cleanFramesDir, renderSceneBase, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, slideTotal, staleScenes, videoInputsHash } from "../scripts/carrossel-narrativo.ts";
+import { collectSlides, collectVideo, parseScenes, assertCleanFrames, cleanFrameHashPath, cleanFramesDir, renderSceneBase, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, slideTotal, staleScenes, videoInputsHash } from "../scripts/carrossel-narrativo.ts";
 import { resolveVideoPython } from "../scripts/lib/diaria/video-montage-env.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { checkAspect, generateWithCodex, recoverSessionImage, runWithTreeKill, turnCompleted } from "../scripts/codex-image.js";
@@ -315,7 +315,22 @@ describe("#16273 produção", () => {
     const dir = join(ROOT, "data/editions/2612/261224/_internal/carrossel/video-x");
     assert.ok(cleanFramesDir(dir).startsWith(tmpdir()));
     assert.notEqual(cleanFramesDir(dir), cleanFramesDir(`${dir}y`));
-    assert.throws(() => assertCleanFrames(dir, 2), /cenas 1, 2 .*montar --cenas 1,2/);
+    assert.throws(() => assertCleanFrames(dir, ["a", "b"]), /cenas 1, 2 .*montar --cenas 1,2/);
+  });
+  it("#16669: pintura sem texto de outra rodada não entra no juntar", () => {
+    const dir = mkdtempSync(join(tmpdir(), "limpa-"));
+    try {
+      mkdirSync(cleanFramesDir(dir), { recursive: true });
+      for (const n of [1, 2]) writeFileSync(join(cleanFramesDir(dir), `limpa-${n}.npy`), "x");
+      writeFileSync(cleanFrameHashPath(dir, 1), "atual");
+      writeFileSync(cleanFrameHashPath(dir, 2), "antiga");
+      assert.throws(() => assertCleanFrames(dir, ["atual", "atual"]), /cenas 2 /);
+      writeFileSync(cleanFrameHashPath(dir, 2), "atual");
+      assertCleanFrames(dir, ["atual", "atual"]);
+    } finally {
+      rmSync(cleanFramesDir(dir), { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
   it("#16669: a duração do vídeo é 34,5 s e os tempos da montagem em Python são os mesmos", () => {
     assert.equal(videoSeconds(VIDEO_MAX_SCENES), 34.5);
