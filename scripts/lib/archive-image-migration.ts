@@ -16,14 +16,10 @@
  * lança — degrada pra mapa vazio, que é exatamente "nenhuma imagem migrada
  * ainda", o estado inicial legítimo).
  *
- * **Quem POPULOU o mapa**: o one-shot da #8364 (removido na #16520), CLI
- * que baixa os bytes de `media.beehiiv.com`, sobe pro KV `POLL` via
- * `uploadImageToWorkerKV` (mesmo helper que `upload-images-public.ts` já
- * usa) e grava a entrada aqui. Essa parte exige `CLOUDFLARE_ACCOUNT_ID` +
- * `CLOUDFLARE_WORKERS_TOKEN` — sem essas credenciais no ambiente, o mapa
- * fica vazio e `rewriteMigratedBeehiivImages` é um no-op puro (nunca
- * lança, nunca corrompe o HTML) até alguém rodar o CLI com acesso real ao
- * KV de produção.
+ * **Quem POPULOU o mapa**: o one-shot da #8364 (removido na #16520), que
+ * baixou os bytes de `media.beehiiv.com`, subiu pro KV `POLL` e gravou as
+ * entradas no JSON versionado. Não há CLI para acrescentar entradas; URL fora
+ * do mapa fica como está (`rewriteMigratedBeehiivImages` nunca lança).
  *
  * **Quem CONSOME o mapa**: `buildArchivePageHtml` (site-archive-pages.ts),
  * no mesmo ponto de injeção onde `rewriteLegacyImageHost`/

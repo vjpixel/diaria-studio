@@ -250,7 +250,7 @@ export function chooseSides(rand: number): EiaSides {
 
 /**
  * Stats do poll da edição anterior — formato emitido por
- * compute-eia-poll-stats (removido na #16520). Subset usado aqui pra construir
+ * `fetch-poll-stats.ts`. Subset usado aqui pra construir
  * a linha "Resultado da última edição" (#107).
  */
 export interface PrevPollStats {

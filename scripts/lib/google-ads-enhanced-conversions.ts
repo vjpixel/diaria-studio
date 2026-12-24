@@ -52,7 +52,7 @@
  * duplicaria a contagem no histórico da conta. `validateSignupRecords`
  * recusa o LOTE INTEIRO (nenhuma linha é enviada, nem as anteriores ao
  * corte) quando encontra qualquer timestamp posterior, a menos que
- * `--allow-past-cutoff` seja passado explicitamente — decisão deliberada de
+ * a opção `allowPastCutoff` seja passada explicitamente — decisão deliberada de
  * "tudo ou nada com gate": um lote com 1 linha pós-corte provavelmente tem
  * o range errado inteiro (export malfeito, fuso trocado), e enviar as
  * demais silenciosamente mascararia esse erro maior.
@@ -173,7 +173,7 @@ export interface ValidatedConversion {
   hashedEmail: string;
   conversionDateTime: string;
   /** `true` quando o timestamp é posterior ao corte E `allowPastCutoff` foi
-   *  passado explicitamente — sinal pro CLI destacar mesmo tendo sido
+   *  passado explicitamente — sinal pro chamador destacar mesmo tendo sido
    *  aceito. */
   pastCutoff: boolean;
   /** Click id opcional (#8023) — repassado de `SignupRecordInput`, ver ali. */
@@ -296,8 +296,8 @@ export function validateSignupRecords(
       reason:
         `${violatingRows.length} cadastro(s) com timestamp posterior ao corte de segurança ` +
         `${ENHANCED_CONVERSIONS_CUTOFF_ISO} (a partir dali a tag do GTM já registra ao vivo — subir de ` +
-        `novo duplicaria a contagem no histórico da conta). Nenhuma conversão foi enviada. Passe ` +
-        `--allow-past-cutoff só se tiver certeza de que esses cadastros específicos ainda não foram ` +
+        `novo duplicaria a contagem no histórico da conta). Nenhuma conversão foi enviada. Ligue a ` +
+        `opção allowPastCutoff só se tiver certeza de que esses cadastros específicos ainda não foram ` +
         `contados pela tag ao vivo.`,
       violatingRows,
     };
@@ -356,11 +356,8 @@ export interface ClickConversionPayload {
 export interface UploadClickConversionsPayload {
   conversions: ClickConversionPayload[];
   partialFailure: true;
-  /** Sempre `false` neste caminho — o modo dry-run do CLI nunca chega a
-   *  montar/enviar uma chamada de rede (ver docstring do CLI), então não há
-   *  uso pra `validateOnly: true` aqui. Campo mantido explícito no payload
-   *  porque é assim que a API real distingue os dois modos, caso um
-   *  chamador futuro precise ligar essa opção. */
+  /** Sempre `false`: o builder só monta o payload de gravação. Campo mantido
+   *  explícito porque é assim que a API distingue validação de gravação. */
   validateOnly: false;
 }
 

@@ -1,7 +1,7 @@
 # Acesso programático ao GA4 (#5248)
 
-Estado e passo-a-passo do acesso à Google Analytics Data API v1beta para a
-propriedade `Diaria`. Fecha a decisão registrada na issue #5248: "GA4 está
+Estado do acesso à Google Analytics Data API v1beta para a propriedade
+`Diaria` (passo a passo em `docs/ga4-data-api-setup.md`). Fecha a decisão registrada na issue #5248: "GA4 está
 coletando → consertar e ingerir via Data API (cota gratuita)".
 
 ## Identificadores (confirmados ao vivo, 16/08/2026)

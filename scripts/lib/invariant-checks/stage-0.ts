@@ -169,11 +169,10 @@ function checkLinkedinCronCredsSet(): InvariantViolation[] {
 
 function checkPollSecretsSet(): InvariantViolation[] {
   const violations: InvariantViolation[] = [];
-  // #1186: POLL_SECRET não é usado pelas ETAPAS do diário (modo merge-tag, sem
-  // sig HMAC na URL de voto). #4487: POLL_SECRET voltou a ter uso ATIVO, mas
-  // fora das etapas do diário (hoje nos caminhos Brevo/Kit e nos tokens de
-  // apoiador) — o injetor Beehiiv de `{{poll_token}}` foi removido na #16520.
-  // Stage 0 não precisa exigir POLL_SECRET.
+  // #1186: a URL de voto do e-mail diário em merge-tag não usa sig HMAC. #4487:
+  // POLL_SECRET voltou a ter uso ativo — a Brevo diária (Etapa 5) o usa pro
+  // token opaco de voto e o valida em `publish-daily-brevo.ts`, abortando
+  // antes de criar a campanha quando falta. O Stage 0 não o exige.
   // Mantemos o check aqui apenas pra ADMIN_SECRET (close-poll.ts ainda o usa).
   violations.push(
     ...checkRequiredEnvVar(

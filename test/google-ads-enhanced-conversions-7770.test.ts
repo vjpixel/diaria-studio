@@ -144,7 +144,7 @@ describe("#7770 — validateSignupRecords", () => {
     assert.equal(result.skippedMalformed[0].email, "leitor1@example.com");
   });
 
-  it("REJEITA O LOTE INTEIRO quando há timestamp pós-corte, sem --allow-past-cutoff", () => {
+  it("REJEITA O LOTE INTEIRO quando há timestamp pós-corte, sem allowPastCutoff", () => {
     const records: SignupRecordInput[] = [
       { email: "leitor1@example.com", signupTimestamp: BEFORE_CUTOFF },
       { email: "leitor2@example.com", signupTimestamp: AFTER_CUTOFF },
@@ -157,7 +157,7 @@ describe("#7770 — validateSignupRecords", () => {
     assert.match(result.reason, new RegExp(ENHANCED_CONVERSIONS_CUTOFF_ISO.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   });
 
-  it("aceita registros pós-corte com --allow-past-cutoff, marcando pastCutoff:true", () => {
+  it("aceita registros pós-corte com allowPastCutoff, marcando pastCutoff:true", () => {
     const records: SignupRecordInput[] = [
       { email: "leitor1@example.com", signupTimestamp: BEFORE_CUTOFF },
       { email: "leitor2@example.com", signupTimestamp: AFTER_CUTOFF },

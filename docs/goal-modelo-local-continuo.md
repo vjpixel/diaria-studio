@@ -436,7 +436,8 @@ ticks reais**, não só os testes sintéticos. Corrige para cima o número de
 
 ### Alarme de truncagem — entregue como código
 
-`scripts/model-bench/truncation-alarm.py`, não só como issue (#7528).
+`scripts/model-bench/truncation-alarm.py` (removido na #16520), não só como
+issue (#7528).
 Detecta pela assinatura medida: prompt excedendo a janela faz o Ollama
 manter **exatamente metade** (65.536→32.770; 98.304→49.154), sempre a
 metade final, descartando as regras do começo.
