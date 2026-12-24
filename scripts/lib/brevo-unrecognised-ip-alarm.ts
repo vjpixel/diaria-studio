@@ -76,7 +76,7 @@
  * `resolveHostOutboundIps` bater na rede real (ipify) durante `npm test`.
  * `__setUnrecognisedIpAlarmTestOverrides`/`__resetUnrecognisedIpAlarmTestOverrides`
  * resolvem os dois — NUNCA usados em produção (sem override, os defaults
- * reais valem sempre).
+ * reais valem fora de contexto de teste).
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -84,6 +84,7 @@ import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { spawnGhSync } from "./shared/gh-run.ts";
 import { privateHmac } from "./shared/email-mask.ts";
+import { isTestSuite, testSuiteRefusalMessage } from "./test-context-guard.ts";
 import {
   alarmIssueStateKey,
   applyAlarmReconciliation,
@@ -137,7 +138,15 @@ const CLOSE_ALARM_ISSUE_AFTER_RUNS = 2;
  * caso a uma janela bem menor.
  */
 const BREVO_ALARM_GH_TIMEOUT_MS = 3_000;
-const scopedGhRun: GhRunFn = (args, cwd) => spawnGhSync(args, cwd, BREVO_ALARM_GH_TIMEOUT_MS);
+const scopedGhRun: GhRunFn = (args, cwd) => {
+  // #16711: gh não é Node; a barreira de rede da suíte não o alcança.
+  if (isTestSuite()) {
+    const message = testSuiteRefusalMessage(`gh ${args.join(" ")}`);
+    console.error(`[brevo-unrecognised-ip-alarm] ${message}`);
+    return { status: 1, stdout: "", stderr: message };
+  }
+  return spawnGhSync(args, cwd, BREVO_ALARM_GH_TIMEOUT_MS);
+};
 
 // ─── Detecção (pura) ────────────────────────────────────────────────────────
 
