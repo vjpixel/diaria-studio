@@ -50,7 +50,7 @@ const COMMAND = /^\s*(npx|gh|git|node|curl|echo|printf|[A-Z_]+=\S+ npx)\s/;
  * próprio agent passa.
  */
 const COPIED =
-  /stderr|\bdo JSON\b|resposta|t[ií]tul|title|assunto|subject|sender|remetente|aprovados|pedido|request|selo|trecho|texto d|conte[uú]do|description|^o que /i;
+  /stderr|^reason$|\bdo JSON\b|resposta|t[ií]tul|title|assunto|subject|sender|remetente|aprovados|pedido|request|selo|trecho|texto d|conte[uú]do|description|^o que /i;
 
 function placeholders(s: string, quote: "" | '"' | "'" = ""): string[] {
   const out: string[] = [];
@@ -233,6 +233,7 @@ const OLD: [string, Finding["rule"], string][] = [
   ["stderr em aspas simples", "placeholder", "banner `render-halt-banner.ts --reason 'sentinel ilegível: {linha [error] do stderr}'`"],
   ["resposta em aspas simples", "placeholder", "```bash\nnpx tsx x.ts grant --confirmation '{resposta do editor}'\n```"],
   ["texto em javascript", "js", '```javascript\ndocument.execCommand(\'insertText\', false, "<texto do post>");\n```'],
+  ["motivo do JSON na mensagem", "placeholder", "`log-event.ts --message 'pr gate bypass: {reason}'`"],
 ];
 
 describe("o lint pega cada forma antiga (#16732)", () => {

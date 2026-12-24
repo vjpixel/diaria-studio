@@ -600,7 +600,9 @@ describe("repo sem TypeScript e PR sem TS no diff (#14418)", () => {
         assert.equal(prDiffTouchesTypecheck(repo, command), null);
         const { out, logs } = run(repo, command);
         assert.equal(out?.hookSpecificOutput?.permissionDecision, "deny");
-        assert.deepEqual(logs, ["tsc_pr_guard_diff_indeterminate"]);
+        // #16798: --head de outro commit que não o checkout ainda ganha a recusa própria.
+        const otherHead = /(?:--head|-H)/.test(command);
+        assert.deepEqual(logs, ["tsc_pr_guard_diff_indeterminate", ...(otherHead ? ["tsc_pr_guard_head_mismatch"] : [])]);
       } finally {
         rmSync(repo, { recursive: true, force: true });
       }

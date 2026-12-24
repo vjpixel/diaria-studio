@@ -7,6 +7,7 @@ export function bodyFileArgs(command: string): string[];
 export function requiredBodyFiles(command: string): string[];
 export function runHook(raw: string, write?: (s: string) => void, opts?: { envFiles?: string[] }): void;
 export const BODY_FILE_STALE_MS: number;
+export const ASSIGN_VALUE_LIMIT: number;
 export function isUniqueBodyFileName(path: string): boolean;
 export function ghBodyFileValues(command: unknown): string[];
 export function evaluateBodyFileName(

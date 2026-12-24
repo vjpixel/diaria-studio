@@ -243,3 +243,35 @@ test("SKILL do overnight: exit 1 é esperar, com teto, e conta todo despacho", (
   }
   assert.match(skill, /"memory_checks": \[\]/);
 });
+
+for (const nome of ["diaria-develop", "diaria-continuo"]) {
+  test(`SKILL ${nome}: cita o guard de memória no despacho, com o exit 2 do Windows`, () => {
+    const skill = readFileSync(new URL(`../.claude/skills/${nome}/SKILL.md`, import.meta.url), "utf8").replace(/\s+/g, " ");
+    const inicio = skill.indexOf("**Guard de memória antes de todo despacho (#16803):**");
+    assert.ok(inicio >= 0, "SKILL.md não cita o guard de memória");
+    const trecho = skill.slice(inicio, inicio + 1500);
+    for (const s of [
+      "scripts/check-memory-guard.ts --units-in-flight N",
+      "`memory_checks`",
+      "`exit 1` (ou 137) = não despachar agora",
+      "`exit 2` (`unknown`, o normal no Windows",
+      "não mede e não barra",
+      "`.claude/skills/diaria-overnight/SKILL.md`",
+    ]) {
+      assert.ok(trecho.includes(s), `SKILL.md sem: ${s}`);
+    }
+    assert.ok(
+      skill.slice(inicio, inicio + 2000).includes("sem nenhuma em voo, após `sleep 600` em `run_in_background: true`"),
+      "sem unidade em voo, a nova medição precisa de um gatilho",
+    );
+  });
+}
+
+test("SKILL diaria-continuo: a espera por memória não passa pelo corte de 4h do wake ocioso", () => {
+  const skill = readFileSync(new URL("../.claude/skills/diaria-continuo/SKILL.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  assert.ok(
+    skill.includes(
+      "dormir como no passo 6, mas o corte de 4h do wake ocioso NÃO vale para esta espera: ao acordar, checar a colisão editorial, medir de novo e, com `exit 0`, voltar ao passo 1.",
+    ),
+  );
+});

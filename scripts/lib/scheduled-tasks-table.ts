@@ -3932,4 +3932,24 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // checkout compartilhada (`300`) e acao POSTERIOR do editor/remediate.
     issue: "#9725",
   },
+  {
+    name: "Diaria-Weekly-Cleanup",
+    failover: "skip",
+    description:
+      "limpeza semanal em rodizio (codigo morto, scripts, regras vencidas, worktrees): abre no maximo uma PR " +
+      "de remocao em draft, marcada pronta so dentro dos limites (claude -p sonnet/medium pela assinatura), #16655",
+    steps: [{ key: "cleanup", script: "scripts/weekly-cleanup.ts" }],
+    logPath: "weekly-cleanup/.cleanup.log",
+    // Sabado 05:45 BRT: depois das daily de 05:00-05:30, fora do horario de edicao.
+    schedule: { kind: "weekly", dayOfWeek: "Saturday", hour: 5, minute: 45 },
+    guard: {
+      requiredFile: "editions",
+      abortMessage: "data/editions ausente (junction data/ nao montada?) -- limpeza semanal abortada.",
+    },
+    // Sem retryOnTransientNetwork: abre PR e gasta quota; espera a semana seguinte.
+    // Desligada ate o ensaio no 300: quem liga e o editor (sem este campo o
+    // Diaria-Remediate-Never-Armed-Tasks armaria sozinho).
+    enabled: false,
+    issue: "#16655",
+  },
 ];
