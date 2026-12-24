@@ -102,8 +102,9 @@ async function main(): Promise<void> {
     fetchText: realFetchText,
     gh: dryRun ? dryRunGh(realGh, log) : realGh,
     now: () => new Date(),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     // Em dry-run não espera: uma leitura só basta pra diagnóstico.
-    sleep: dryRun ? async () => {} : (ms) => new Promise((r) => setTimeout(r, ms)),
+    oneShot: dryRun,
     log,
   });
 
