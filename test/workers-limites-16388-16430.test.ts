@@ -17,6 +17,7 @@ import {
   buildMagicLinkLimitFindings,
   MAGIC_LINK_DAILY_LIMIT,
   magicLinkGlobalKey,
+  MagicLinkAlarmError,
 } from "../scripts/lib/magic-link-limit-alarm.ts";
 import { makeTrackedKv } from "./_helpers/make-tracked-kv.ts";
 
@@ -168,6 +169,24 @@ describe("alarme do teto de links mágicos (#16388)", () => {
       assert.throws(() => buildMagicLinkLimitFindings(() => bad, now), /não numérico/, JSON.stringify(bad));
     }
   });
+
+  it("um dia ruim não impede o achado do outro, e o erro ainda sobe (#16503)", () => {
+    const [yesterday, today] = ["2026-12-22", "2026-12-23"];
+    const fail = (): never => {
+      throw new Error("leitura");
+    };
+    for (const [bad, good] of [[yesterday, today], [today, yesterday]]) {
+      for (const [ruim, message] of [[() => "abc", /não numérico/], [fail, /leitura/]] as const) {
+        const get = (k: string) => (k === magicLinkGlobalKey(bad) ? ruim() : "50");
+        assert.throws(() => buildMagicLinkLimitFindings(get, now), (e: unknown) => {
+          assert.ok(e instanceof MagicLinkAlarmError);
+          assert.match(e.message, message);
+          assert.deepEqual(e.findings.map((f) => f.fingerprint), [`magiclink-global-limit:${good}`]);
+          return true;
+        });
+      }
+    }
+  });
 });
 
 describe("worker-dlq-alarm: DLQ registrada antes de ler o KV (#16388)", () => {
@@ -184,6 +203,19 @@ describe("worker-dlq-alarm: DLQ registrada antes de ler o KV (#16388)", () => {
     );
     assert.equal(ok, false);
     assert.deepEqual(log, ["registro:1", "kv"]);
+  });
+  it("leitura parcial: registra os achados válidos e devolve false (#16503)", () => {
+    const seen: unknown[] = [];
+    const extra = [{ fingerprint: "magic" }] as never[];
+    const ok = registerThenReadExtra(
+      dlq,
+      () => {
+        throw new MagicLinkAlarmError("contador inválido", extra);
+      },
+      (f) => (seen.push(f), true),
+    );
+    assert.equal(ok, false);
+    assert.deepEqual(seen, [dlq, extra]);
   });
   it("achado do KV é registrado depois", () => {
     const seen: unknown[] = [];
