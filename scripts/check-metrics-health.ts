@@ -17,6 +17,8 @@
  *     `scripts/lib/metrics/acquisition-store-deps.ts` (o mesmo par usado por
  *     `scripts/metrics-cli.ts`, #7295), 1 chamada de `computar()` por dia da
  *     janela.
+ *   - `doi-confirmacao-dia` desde 23/12/2026 (#16571) mede a primeira abertura em 7
+ *     dias; o descrito no item seguinte vale para as safras anteriores.
  *   - `doi-confirmacao-dia` (#8552) — calcula uma taxa real quando houver ≥2
  *     snapshots diários do Kit sob `data/subscriber-state-snapshots/kit/`
  *     (`scripts/subscriber-state-snapshot.ts` grava; nenhuma task agendada
@@ -91,6 +93,7 @@ import { CROSS_PLATFORM_FLOOR_NOTE, detectSamePlatformDuplicateIdentities } from
 import { buildAcquisitionDepsFromStore, brtDayKey } from "./lib/metrics/acquisition-store-deps.ts";
 import { hasCaptureOnDay, type CapturaLogEntry } from "./lib/metrics/captura-log.ts";
 import {
+  type DoiConfirmacaoDiaDeps,
   getMetric,
   METRICAS,
   enumerarDiasInclusive,
@@ -108,6 +111,7 @@ import {
   listSubscriberStateSnapshotDates,
   loadAllSubscriberStateSnapshots,
   buildDoiConfirmationCohort,
+  buildAberturaCohort,
   loadDoiFormStatuses,
 } from "./lib/subscriber-state-snapshot.ts";
 import { LEITOR_V1_THRESHOLDS, MISSING_STATS_WARN_FRACTION, summarizeLeitores } from "./lib/leitor.ts";
@@ -144,6 +148,7 @@ import {
   type AlarmIssueResult,
 } from "./lib/alarm-issues.ts";
 import { assertValidRunState } from "./lib/ads-test-run-state.ts";
+import { ABERTURA_DEFINICAO_DESDE, MOTIVO_ENVIO_NAO_LIDO, loadAberturaDataSafe } from "./lib/primeira-abertura.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DATA_DIR = resolve(ROOT, "data");
@@ -221,6 +226,39 @@ export function loadPaidTestWindowSources(
     }
   }
   return { sources, avisos };
+}
+
+/** #16571: as safras do alarme recuam 7 dias (janela da primeira abertura). */
+export function diasSafraAbertura(dias: readonly string[]): string[] {
+  return dias.map((d) => new Date(Date.parse(`${d}T12:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10));
+}
+
+/**
+ * #16571: a queda da métrica de ativação só compara safras da definição NOVA
+ * (primeira abertura). Comparar taxa de abertura contra a baseline de
+ * confirmação seria alarme causado pela troca de definição; sem baseline nova
+ * suficiente, pula (issue aberta fica congelada, nunca fecha nem abre).
+ */
+export function evaluateQuedaAbertura(
+  def: Parameters<typeof evaluateQueda>[0],
+  medicoes: readonly MedicaoDia[],
+  diasComInsumo: readonly string[],
+  thresholds: MetricsHealthThresholds,
+): ReturnType<typeof evaluateQueda> {
+  const novas = medicoes.filter((m) => m.chave >= ABERTURA_DEFINICAO_DESDE && m.resultado.valor !== null);
+  if (novas.length <= thresholds.MIN_DIAS_BASELINE) {
+    const barradas = medicoes.filter(
+      (m) => m.chave >= ABERTURA_DEFINICAO_DESDE && m.resultado.motivo?.includes(MOTIVO_ENVIO_NAO_LIDO),
+    ).length;
+    return {
+      finding: null,
+      skipMotivo:
+        `"${def.id}": ${novas.length} safra(s) medidas por primeira abertura (desde ${ABERTURA_DEFINICAO_DESDE}), ` +
+        `precisa de mais de ${thresholds.MIN_DIAS_BASELINE} — a série de confirmação não serve de baseline (#16571); ` +
+        `${barradas} safra(s) barrada(s) por envio não lido`,
+    };
+  }
+  return evaluateQueda(def, novas, diasComInsumo, thresholds);
 }
 
 function defaultCapturaLogPath(dbPath: string): string {
@@ -666,9 +704,10 @@ async function main(): Promise<void> {
     db.close();
   }
 
-  // ── doi-confirmacao-dia (#8552) — calcula taxa real quando houver ≥2
-  //    snapshots diários do Kit cobrindo a safra + maturação de 48h; sem
-  //    isso, indeterminado (mesmo comportamento de antes desta fatia). ──
+  // ── doi-confirmacao-dia (#8552, #16571) — safras até 22/12/2026 pela
+  //    confirmação (48h de maturação); desde 23/12, pela primeira abertura em
+  //    7 dias. A janela recua 7 dias: antes disso nenhuma safra de abertura
+  //    fechou. Sem snapshot ou sem dado de abertura, indeterminado. ──
   {
     const def = getMetric("doi-confirmacao-dia");
     if (def) {
@@ -676,23 +715,27 @@ async function main(): Promise<void> {
       const snapshotDates = listSubscriberStateSnapshotDates(snapshotRoot);
       const snapshotsByDate = loadAllSubscriberStateSnapshots(snapshotRoot, snapshotDates);
       const doiStatuses = loadDoiFormStatuses(snapshotRoot, snapshotDates);
+      const aberturas = loadAberturaDataSafe(dbPath, ABERTURA_DEFINICAO_DESDE);
       let doiTemInsumoReal = false;
       const medicoes: MedicaoDia[] = [];
-      for (const dia of dias) {
+      for (const dia of diasSafraAbertura(dias)) {
         const janela: Janela = { de: dia, ate: dia, granularidade: "dia", fuso: "BRT" };
-        const { cohort, motivoIndeterminado, semFiltroDoi } = buildDoiConfirmationCohort(snapshotsByDate, dia, 48, doiStatuses);
-        if (cohort.length > 0) doiTemInsumoReal = true;
-        const resultado = await def.computar({ janela, deps: { cohort, motivoIndeterminado, semFiltroDoi } });
-        medicoes.push({ chave: dia, resultado });
+        let deps: DoiConfirmacaoDiaDeps;
+        if (dia >= ABERTURA_DEFINICAO_DESDE) {
+          const d7 = buildAberturaCohort(snapshotsByDate, dia, aberturas, 7);
+          if (d7.cohort.length > 0) doiTemInsumoReal = true;
+          deps = { abertura: { d7 } };
+        } else {
+          const { cohort, motivoIndeterminado, semFiltroDoi } = buildDoiConfirmationCohort(snapshotsByDate, dia, 48, doiStatuses);
+          if (cohort.length > 0) doiTemInsumoReal = true;
+          deps = { cohort, motivoIndeterminado, semFiltroDoi };
+        }
+        medicoes.push({ chave: dia, resultado: await def.computar({ janela, deps }) });
       }
       seriesById.set("doi-confirmacao-dia", medicoes);
       avaliadasIds.add("doi-confirmacao-dia");
-      // #7378: só entra no denominador de `registry-mudo` quando de fato
-      // houve snapshot local resolvendo uma safra — mesma disciplina do
-      // comentário original (métrica "sempre avaliável" não pode desarmar o
-      // sinal de "nenhum insumo local disponível" pra sempre). Agora que
-      // `doi-confirmacao-dia` PODE depender de insumo real (o snapshot),
-      // ela entra em `avaliadasComInsumoReal` só quando esse insumo existiu.
+      // #7378: só entra no denominador de `registry-mudo` quando houve
+      // snapshot local resolvendo uma safra.
       if (doiTemInsumoReal) avaliadasComInsumoReal.add("doi-confirmacao-dia");
     }
   }
@@ -953,7 +996,9 @@ async function main(): Promise<void> {
           baselineExcluida: baselineExcluidaAquisicao,
           baselineMesmoTipoDia: tipoDiaEdicao,
         })
-      : evaluateQueda(def, medicoes, diasComInsumo, thresholds);
+      : id === "doi-confirmacao-dia"
+        ? evaluateQuedaAbertura(def, medicoes, diasComInsumo, thresholds)
+        : evaluateQueda(def, medicoes, diasComInsumo, thresholds);
     if (quedaFinding) findings.push(quedaFinding);
     if (skipMotivo) skipMotivos.push(skipMotivo);
     quedaAvaliacoes.push({ metricaId: id, skipMotivo });
