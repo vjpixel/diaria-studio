@@ -300,6 +300,30 @@ describe("revogação de uma pessoa", () => {
     semDado(out);
   });
 
+  it("#16791: repetir com a época já listada e ainda ilegível não diz que nada foi feito", async () => {
+    const { poll, deps, out } = await cenario();
+    const email = "ninguem@example.com";
+    const key = await apoiadorEpocaKvKey(email);
+    deps.kv = { ...poll.kv, list: async () => [key] };
+    assert.equal(await revogar(email, true, deps), 1);
+    assert.match(out.join("\n"), /há uma revogação gravada/);
+    assert.doesNotMatch(out.join("\n"), /nada foi/);
+    assert.equal(await poll.kv.get(key), null);
+  });
+
+  it("chamada pendurada ao KV não estica a espera além do prazo", async () => {
+    const { poll, deps, out } = await cenario();
+    let leituras = 0;
+    let esperas = 0;
+    deps.kv = { ...poll.kv, list: () => new Promise<string[]>(() => {}) };
+    // 1ª leitura do relógio marca o início; depois, 20 ms do fim; após a espera, o fim.
+    const agora = () => (esperas > 0 ? 3 * 60_000 : leituras++ === 0 ? 0 : 3 * 60_000 - 20);
+    const esperar = async () => void esperas++;
+    assert.equal(await revogar(EMAIL, true, { ...deps, agora, esperar }), 1);
+    assert.equal(esperas, 1);
+    assert.match(out.join("\n"), /NÃO rodar os geradores/);
+  });
+
   it("endereço sem link nenhum não grava época e lembra da repetição após revogar", async () => {
     const { poll, deps, out } = await cenario();
     assert.equal(await revogar("ninguem@example.com", true, deps), 2);
