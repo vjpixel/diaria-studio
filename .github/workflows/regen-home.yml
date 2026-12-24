@@ -34,13 +34,12 @@ name: Regenerar home às 06:00 BRT
 # Por que branch + PR + merge, e não push direto em master: o ruleset
 # "Protect main branch" exige `pull_request` no branch default, sem bypass
 # actors (mesma restrição que levou `publish-edition-site-page.ts` a migrar
-# de push-direto pra PR no #6598). `required_approving_review_count` é 0,
-# então o merge é imediato — não há espera por revisão.
+# de push-direto pra PR no #6598). `required_approving_review_count` é 0.
 #
-# Por que o job `deploy` existe em vez de deixar `deploy-site.yml` reagir ao
-# push: push feito com `GITHUB_TOKEN` NÃO dispara outros workflows (proteção
-# antirrecursão do Actions). Sem este job, o merge entraria em master e o
-# Worker em produção continuaria servindo a home antiga.
+# #16376: a PR é aberta e mergeada com o token do App `diaria-ci-pr`, para a
+# CI rodar nela; o merge espera os checks. O push em master feito com esse
+# token dispara `deploy-site.yml` (paths `workers/site/**`), que publica o
+# Worker: este workflow não tem job de deploy próprio.
 
 on:
   schedule:
@@ -92,13 +91,20 @@ env:
 jobs:
   regen:
     runs-on: ubuntu-latest
+    environment: bot-pr
+    timeout-minutes: 45
+    # GITHUB_TOKEN só lê (checks da PR); quem escreve é o token do App.
     permissions:
-      contents: write
-      pull-requests: write
-    outputs:
-      changed: ${{ steps.diff.outputs.changed }}
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+      statuses: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: master
+          persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -161,20 +167,8 @@ jobs:
           fi
 
       - name: Testar artefatos do site antes do merge
-        # #8105: este merge usa GITHUB_TOKEN, que não dispara `ci.yml` (nem no
-        # PR nem no push em master) — a suíte inteira NUNCA roda pra este
-        # merge em nenhum outro ponto do fluxo. Sem este passo, uma quebra em
-        # `gen-home-page.ts`/`site-home-page.ts` (ou num teste que passe a
-        # depender do conteúdo gerado) entra em master sem barreira nenhuma e
-        # só aparece no CI do PR humano seguinte, que herda a base já quebrada
-        # (achado ao vivo: PR #8104, `test/regression-7517-hub-gemini-slug.test.ts`
-        # contra o `index.html` regenerado pelo #8102). Roda só quando o passo
-        # anterior detectou mudança — o commit ainda não existe, os arquivos
-        # já regenerados no working tree são o que os testes leem (mesmos
-        # testes que leriam o `index.html` pós-merge). Escopo: os testes que
-        # leem artefatos de `workers/site/public/` gerados por este workflow
-        # — não a suíte completa (helpers puros de `scripts/lib/**` sem teste
-        # próprio aqui continuam cobertos só pelo `ci.yml` de PRs humanos).
+        # #8105: falha cedo, antes de abrir a PR, nos testes que leem os
+        # artefatos gerados. A suíte completa roda depois, na CI da própria PR.
         if: steps.diff.outputs.changed == 'true'
         run: >-
           npx tsx --test
@@ -194,20 +188,32 @@ jobs:
           test/site-feed-8333.test.ts
           test/site-videos-13323.test.ts
 
-      - name: Commitar, abrir PR e mergear
+      # #16376: token do App `diaria-ci-pr`. PR aberta com ele dispara a CI (a
+      # do GITHUB_TOKEN não dispara). O segredo vive no environment `bot-pr`,
+      # que só aceita a branch master. Emitido só depois do `npm ci` e dos testes.
+      - name: Token do App para abrir a PR
+        id: app
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: '6370073'
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Commitar e abrir PR
+        id: pr
         if: steps.diff.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           set -euo pipefail
           BRANCH="regen-home/$(date -u +%Y-%m-%d)"
 
-          # Identidade do bot do próprio Actions (e não um nome inventado):
-          # o ruleset tem `require_extra_approval_for_unattributed_changes`,
-          # e commit cujo autor não mapeia pra uma conta do GitHub conta como
-          # "unattributed" — este e-mail mapeia pra github-actions[bot].
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # O checkout não guarda credencial: o push usa o token do App.
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git config user.name "diaria-ci-pr[bot]"
+          git config user.email "372935727+diaria-ci-pr[bot]@users.noreply.github.com"
 
           git checkout -B "$BRANCH"
           # Pathspec explícito, nunca `git add -A`: o runner pode ter
@@ -219,68 +225,57 @@ jobs:
                      -m "Regeneração automática de workers/site/public/index.html e do índice do acervo (workers/site/public/archive/, #8353) para incluir a edição cuja data de envio chegou. Gerado por .github/workflows/regen-home.yml."
           git push --force origin "$BRANCH"
 
-          # `gh pr create` falha se já houver PR aberto pra esta branch (2ª
-          # execução no mesmo dia, ex: workflow_dispatch depois do cron).
-          # Reusar o PR existente é o caminho correto, não abrir outro.
-          if ! gh pr view "$BRANCH" --json number >/dev/null 2>&1; then
+          # A branch leva a data: busca só PR ABERTA (a 2ª execução do dia
+          # reusa a que existe; `gh pr view` acharia também a já mergeada).
+          find_pr() {
+            gh pr list --head "$BRANCH" --base master --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty'
+          }
+          PR=$(find_pr)
+          if [ -z "$PR" ]; then
             gh pr create --base master --head "$BRANCH" \
               --title "chore(#7686): regenera home das 06:00 BRT" \
               --body "$(printf '%s\n' \
                 'Regeneração automática da home (`workers/site/public/index.html`) no horário de envio da edição.' \
                 '' \
-                'Aberto e mergeado por `.github/workflows/regen-home.yml`. O deploy do Worker `site` roda no job seguinte deste mesmo workflow — push feito com `GITHUB_TOKEN` não dispara `deploy-site.yml` sozinho.' \
+                'Aberta por `.github/workflows/regen-home.yml`, que mergeia quando os checks passam. O `deploy-site.yml` publica o Worker `site` no push em master.' \
+                '' \
+                'removal-declaration: nada removido, só artefatos regenerados do site' \
                 '' \
                 '🤖 Generated with [Claude Code](https://claude.com/claude-code)')"
             # printf com uma string por linha, e NÃO uma string multilinha:
-            # a versão anterior tinha linhas do corpo em coluna 0, o que
-            # TERMINA o bloco `run: |` do YAML — o GitHub deixou de parsear o
-            # arquivo inteiro (workflow_dispatch respondia 422 "não tem o
-            # trigger", cada push registrava um run failure sem job nenhum, e
-            # o cron das 06:00 nunca rodaria). Toda linha dentro do bloco
-            # precisa ficar indentada além do `run:`.
+            # linha em coluna 0 TERMINA o bloco `run: |` do YAML e o GitHub
+            # deixa de parsear o arquivo inteiro.
+            PR=$(find_pr)
           fi
+          if [ -z "$PR" ]; then
+            echo "PR de $BRANCH não encontrada depois do gh pr create." >&2
+            exit 1
+          fi
+          {
+            echo "number=$PR"
+            echo "head-sha=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
 
-          gh pr merge "$BRANCH" --squash --delete-branch
+      - name: Mergear quando os checks passarem
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
+        run: bash .github/scripts/merge-bot-pr.sh
 
       - name: Confirmar que o merge entrou em master
         if: steps.diff.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.pr.outputs.number }}
         run: |
           set -euo pipefail
-          # #573: nunca confiar só no exit code de `gh pr merge` — confirmar
-          # o estado pela API antes de deixar o job `deploy` rodar em cima de
-          # um master que talvez não tenha a mudança.
-          BRANCH="regen-home/$(date -u +%Y-%m-%d)"
-          STATE=$(gh pr view "$BRANCH" --json state --jq .state)
+          # #573: nunca confiar só no exit code do merge.
+          STATE=$(gh pr view "$PR" --json state --jq .state)
           if [ "$STATE" != "MERGED" ]; then
-            echo "PR de $BRANCH terminou em estado '$STATE', não MERGED — abortando antes do deploy." >&2
+            echo "PR #$PR terminou em estado '$STATE', não MERGED." >&2
             exit 1
           fi
           echo "PR mergeado ✓"
-
-  deploy:
-    needs: regen
-    if: needs.regen.outputs.changed == 'true'
-    # MESMO group de `deploy-site.yml` (grupos de concurrency são globais no
-    # repo, não por workflow): os dois publicam o Worker `site`, e sem isso um
-    # push humano tocando `workers/site/**` coincidindo com o cron das 06:00
-    # rodaria dois `wrangler deploy` concorrentes — o que terminasse por
-    # último venceria, podendo reverter a home recém-regenerada. `cancel-in-
-    # progress: false` idêntico ao de lá: deploy pela metade não se cancela.
-    concurrency:
-      group: deploy-site
-      cancel-in-progress: false
-    uses: ./.github/workflows/deploy-worker.yml
-    with:
-      worker: site
-      # #8103: sem isto o checkout do deploy pega `github.sha` — o master de
-      # ANTES do merge do PR da home, que este run acabou de fazer. O deploy
-      # "passava" e republicava a home velha; a edição do dia só aparecia no
-      # próximo push humano em workers/site/**. `master` (e não o SHA do
-      # merge) pra nunca reverter um push em workers/site/ que tenha entrado
-      # entre o merge e este job.
-      ref: master
-    secrets:
-      CLOUDFLARE_WORKERS_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
