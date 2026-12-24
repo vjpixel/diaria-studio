@@ -7,7 +7,7 @@
 import { brevoGet } from "./lib/brevo-client.ts";
 import { kitFetch } from "./lib/kit-client.ts";
 import { getKitSubscriberByEmail, getSubscriberById, unsubscribeKitSubscriber } from "./lib/kit-subscribers.ts";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts";
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts";
 import { fileURLToPath } from "node:url";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
 import { createRequestPacer, drainPages, type KitEngagedPage } from "./kit-provider-split.ts";
@@ -108,6 +108,7 @@ export async function syncTransactionalUnsubs(params: {
   log: (message: string) => void;
   deps: UnsubSyncDeps;
   nowMs?: number;
+  maxUnsubs?: number;
 }): Promise<{ eligible: number; cancelled: number; preserved: number; ambiguous: number; failed: number }> {
   const { deps, log, push } = params;
   const result = { eligible: 0, cancelled: 0, preserved: 0, ambiguous: 0, failed: 0 };
@@ -182,9 +183,10 @@ export async function syncTransactionalUnsubs(params: {
       warnFailure();
     }
   }
-  if (toCancel.length > MAX_KIT_UNSUBSCRIBES_PER_RUN) {
+  const max = params.maxUnsubs ?? MAX_KIT_UNSUBSCRIBES_PER_RUN;
+  if (toCancel.length > max) {
     result.failed += toCancel.length;
-    log(`ERRO: ${toCancel.length} descadastros transacionais numa execução (teto ${MAX_KIT_UNSUBSCRIBES_PER_RUN}) — nenhum feito; conferir à mão.`);
+    log(`ERRO (transacionais): ${capExceededMessage(toCancel.map((c) => c.id), max, "evaluate-brevo-diaria.ts")}`);
   } else if (push) {
     for (const { id, email } of toCancel) {
       try {

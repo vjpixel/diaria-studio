@@ -152,7 +152,7 @@ import {
   type KitEngagementCache,
 } from "./lib/kit-engagement-cache.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
 import { blacklistHasExplanation, fetchBrevoContactState, unsubscribeKitSemAbertura } from "./evaluate-brevo-diaria.ts";
 import { logEvent } from "./lib/run-log.ts";
 
@@ -291,7 +291,7 @@ function kitIdFromOrigin(origin: string): number | null {
  */
 export async function runKitSemAberturaSync(
   cfg: KitSemAberturaPlatformConfig,
-  opts: { push: boolean; maxAdd?: number; sendDay?: string },
+  opts: { push: boolean; maxAdd?: number; sendDay?: string; maxUnsubs?: number },
   deps: KitSemAberturaDeps,
 ): Promise<KitSemAberturaRunResult> {
   const { log } = deps;
@@ -406,13 +406,14 @@ export async function runKitSemAberturaSync(
     if (push) deps.registrarAmbiguo?.(id, motivo);
   };
   // #16442 — saídas acumuladas: o teto é conferido sobre o total antes de escrever.
+  const maxUnsubs = opts.maxUnsubs ?? MAX_KIT_UNSUBSCRIBES_PER_RUN;
   const pendingExits: { email: string; subscriberId: number }[] = [];
   let exitCapExceeded = false;
   const flushExits = async (): Promise<void> => {
     const exits = pendingExits.splice(0);
-    if (exits.length > MAX_KIT_UNSUBSCRIBES_PER_RUN) {
+    if (exits.length > maxUnsubs) {
       exitCapExceeded = true;
-      log(`ERRO: ${exits.length} descadastros numa execução (teto ${MAX_KIT_UNSUBSCRIBES_PER_RUN}) — nenhum feito; conferir à mão (#16442).`);
+      log(`ERRO: ${capExceededMessage(exits.map((x) => x.subscriberId), maxUnsubs, "sync-kit-sem-abertura-to-brevo.ts")}`);
       return;
     }
     for (const { email, subscriberId } of exits) {
@@ -447,7 +448,7 @@ export async function runKitSemAberturaSync(
     await flushExits();
     const r = build();
     if (!exitCapExceeded) return r;
-    return { ...r, code: 2, summary: `teto de ${MAX_KIT_UNSUBSCRIBES_PER_RUN} descadastros excedido, nenhum feito. ${r.summary}` };
+    return { ...r, code: 2, summary: `teto de ${maxUnsubs} descadastros excedido, nenhum feito. ${r.summary}` };
   };
   if (push) {
     for (const o of orphans) {
@@ -1151,7 +1152,15 @@ async function main(): Promise<void> {
   const listId = brevo.list_id as number;
 
   const kitPacer = createRequestPacer(KIT_MIN_INTERVAL_MS);
-  const result = await runKitSemAberturaSync(cfg, { push, maxAdd, sendDay }, {
+  let maxUnsubs: number;
+  try {
+    maxUnsubs = parseMaxUnsubs(argv);
+  } catch (e) {
+    log(`ERRO: ${(e as Error).message}`);
+    process.exitCode = 2;
+    return;
+  }
+  const result = await runKitSemAberturaSync(cfg, { push, maxAdd, sendDay, maxUnsubs }, {
     apoiadores: () => loadApoiadoresAtivos(ROOT), // #16244
     nowMs: Date.now(),
     log,

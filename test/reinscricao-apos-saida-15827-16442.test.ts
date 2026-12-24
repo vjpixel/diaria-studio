@@ -14,7 +14,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo } from "../scripts/lib/reinscricao-apos-saida.ts";
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, parseMaxUnsubs } from "../scripts/lib/reinscricao-apos-saida.ts";
 import { syncTransactionalUnsubs, type UnsubSyncDeps } from "../scripts/sync-brevo-transactional-unsubs-to-kit.ts";
 import { runEvaluation, splitBlacklistEvents, type BrevoContactStatistics } from "../scripts/evaluate-brevo-diaria.ts";
 import { productionOptOutDeps } from "../scripts/sync-kit-sem-abertura-to-brevo.ts";
@@ -36,6 +36,90 @@ const none = async () => [] as string[];
 const noCancel = async () => [] as string[];
 const confirmou = async (at: number | null, k: ReturnType<typeof kit>, a: () => Promise<string[]>) =>
   (await conferirInscricaoAposSaida(at, k, a, noCancel)) === "confirmada";
+
+function bulkDir(root: string, file: string, ...records: object[]): string {
+  const dir = join(root, "kit-frio");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, file), records.map((r) => JSON.stringify(r) + "\n").join(""));
+  return dir;
+}
+
+describe("reativação em lote feita por nós e store (#16442, #11801)", () => {
+  function fixture(fn: (dir: string, path: string) => Promise<void>): Promise<void> {
+    const dir = mkdtempSync(join(tmpdir(), "lotes-"));
+    const path = join(dir, "s.db");
+    const db = openDiariaSubscribersDb(path);
+    const id = ensureSubscriber(db, "kit", "42", "a@example.com");
+    recordEvent(db, {
+      subscriberId: id, platform: "kit", type: "unsub",
+      externalEventId: "a@example.com:unsub:cancelled:2026-09-02", ts: "2026-09-02T07:25:00.000Z",
+    });
+    // Segundo id do Kit fundido na mesma pessoa, sem cancelamento próprio.
+    db.prepare("INSERT INTO identity_alias (subscriber_id, platform, external_id, email, created_at) VALUES (?, 'kit', '43', 'b@example.com', ?)").run(id, BEFORE);
+    db.close();
+    return fn(dir, path).finally(() => rmSync(dir, { recursive: true, force: true }));
+  }
+  const conferir = (path: string, lotes: string, id = 42, email = "a@example.com", activations: string[] = []) =>
+    conferirInscricaoAposSaida(
+      Date.parse(EXIT), { ...kit(BEFORE), id, email_address: email }, async () => activations,
+      kitCancellationsFromStore(path, join(path, "..", "snap"), lotes),
+    );
+
+  it("quem está num arquivo reativacao-*.jsonl (por e-mail ou id) é ambígua, nunca confirmada", () =>
+    fixture(async (dir, path) => {
+      const lotes = bulkDir(dir, "reativacao-pelo-form-261102.jsonl", { event: "verified", email: "A@Example.com" });
+      assert.equal(await conferir(path, lotes), "ambigua");
+      assert.equal(await conferir(path, lotes, 42, "a@example.com", [AFTER]), "ambigua");
+      bulkDir(dir, "reativacao-pelo-form-261102.jsonl", { event: "verified", email: "z@example.com" });
+      assert.equal(await conferir(path, lotes), "confirmada");
+      bulkDir(dir, "reativacao-futura.jsonl", { event: "linked", kit_subscriber_id: 42 });
+      assert.equal(await conferir(path, lotes), "ambigua");
+    }));
+
+  it("registro dos lotes ausente ou ilegível: a reativação é ambígua e nada lança", () =>
+    fixture(async (dir, path) => {
+      assert.equal(await conferir(path, join(dir, "nao-existe")), "ambigua");
+      const lotes = bulkDir(dir, "reativacao-1.jsonl");
+      writeFileSync(join(lotes, "reativacao-1.jsonl"), "{quebrado");
+      assert.equal(await conferir(path, lotes), "ambigua");
+    }));
+
+  it("cancelamento de outro id do Kit fundido na mesma pessoa não conta", () =>
+    fixture(async (dir, path) => {
+      const lotes = bulkDir(dir, "reativacao-1.jsonl", { email: "z@example.com" });
+      assert.equal(await conferir(path, lotes, 43, "b@example.com"), "nao_confirmada");
+    }));
+
+  it("ingestão de 25h (a de ontem, vista às 05:30) já não vale", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "idade-"));
+    try {
+      const path = join(dir, "s.db");
+      const db = openDiariaSubscribersDb(path);
+      const now = Date.parse(AFTER);
+      recordIngestRun(db, KIT_WEBHOOK_INGEST_SOURCE, new Date(now - 25 * 3600_000).toISOString());
+      db.close();
+      await assert.rejects(kitActivationsFromStore(path, now)(42), /sem prova recente/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("--max-unsubs: padrão 10, valor explícito, e ligado nos três CLIs", () => {
+    assert.equal(parseMaxUnsubs([]), 10);
+    assert.equal(parseMaxUnsubs(["--push", "--max-unsubs", "25"]), 25);
+    assert.throws(() => parseMaxUnsubs(["--max-unsubs"]), /sem valor/);
+    for (const [script, call] of [
+      ["evaluate-brevo-diaria.ts", /syncTransactionalUnsubs\(\{[\s\S]*?\bmaxUnsubs,/],
+      ["evaluate-brevo-diaria.ts", /registrarAmbiguo\("evaluate", id, motivo\),[^\n]*\n\s*maxUnsubs,/],
+      ["sync-kit-sem-abertura-to-brevo.ts", /\{ push, maxAdd, sendDay, maxUnsubs \}/],
+      ["sync-kit-envio-brevo-orphans.ts", /runEnvioBrevoOrphanSweep\(cfg, \{ push, maxUnsubs \}/],
+    ] as const) {
+      const src = readFileSync(join(import.meta.dirname, "..", "scripts", script), "utf8");
+      assert.match(src, /parseMaxUnsubs\(argv\)/, script);
+      assert.match(src, call, script);
+    }
+  });
+});
 
 describe("conferirInscricaoAposSaida", () => {
   const at = Date.parse(EXIT);
@@ -89,8 +173,9 @@ describe("conferirInscricaoAposSaida", () => {
       const snapshots = join(dir, "snap");
       const db = openDiariaSubscribersDb(path);
       const id = ensureSubscriber(db, "kit", "42", "a@example.com");
+      const lotes = bulkDir(dir, "reativacao-1.jsonl", { email: "outro@example.com" });
       const conferir = (kitId = 42, email = "a@example.com") =>
-        conferirInscricaoAposSaida(Date.parse(EXIT), { ...kit(BEFORE), id: kitId, email_address: email }, none, kitCancellationsFromStore(path, snapshots));
+        conferirInscricaoAposSaida(Date.parse(EXIT), { ...kit(BEFORE), id: kitId, email_address: email }, none, kitCancellationsFromStore(path, snapshots, lotes));
       assert.equal(await conferir(), "nao_confirmada");
       recordEvent(db, {
         subscriberId: id, platform: "kit", type: "unsub",
@@ -114,6 +199,10 @@ describe("conferirInscricaoAposSaida", () => {
       const { ts, ...line } = JSON.parse(readFileSync(path, "utf8"));
       assert.ok(ts);
       assert.deepEqual(line, { caminho: "evaluate", kit_subscriber_id: 42, motivo: "pedido_sem_data" });
+      registrarAmbiguo("sync-kit-sem-abertura", 42, "pedido_sem_data", path);
+      registrarAmbiguo("evaluate", 42, "blacklist_sem_evento", path);
+      registrarAmbiguo("evaluate", 4, "pedido_sem_data", path);
+      assert.equal(readFileSync(path, "utf8").trim().split("\n").length, 3);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -141,7 +230,7 @@ describe("conferirInscricaoAposSaida", () => {
 });
 
 describe("transacional Brevo → Kit preserva quem reconfirmou (#15827)", () => {
-  async function run(activations: string[], blocks = [EXIT], ambigua = false, cancellations: string[] = [], n = 1) {
+  async function run(activations: string[], blocks = [EXIT], ambigua = false, cancellations: string[] = [], n = 1, maxUnsubs?: number) {
     const cancelled: number[] = [];
     const logged: number[] = [];
     const listed: string[] = [];
@@ -156,7 +245,7 @@ describe("transacional Brevo → Kit preserva quem reconfirmou (#15827)", () => 
       logUnsubscribe: (id) => { logged.push(id); },
       registrarAmbiguo: (id, motivo) => { listed.push(`${id}:${motivo}`); },
     };
-    const r = await syncTransactionalUnsubs({ push: true, senders: ["oi@diar.ia.br"], deps, log: () => {}, nowMs: Date.parse("2026-12-24T00:00:00Z") });
+    const r = await syncTransactionalUnsubs({ push: true, senders: ["oi@diar.ia.br"], deps, maxUnsubs, log: () => {}, nowMs: Date.parse("2026-12-24T00:00:00Z") });
     return { r, cancelled, logged, listed };
   }
 
@@ -190,6 +279,8 @@ describe("transacional Brevo → Kit preserva quem reconfirmou (#15827)", () => 
   it("teto: 11 descadastros ⇒ nenhum; o feito é registrado", async () => {
     const over = await run([], [EXIT], false, [], 11);
     assert.deepEqual([over.cancelled, over.r.failed], [[], 11]);
+    const free = await run([], [EXIT], false, [], 11, 11);
+    assert.deepEqual([free.r.eligible, free.r.failed], [11, 0]);
     assert.deepEqual((await run([])).logged, [42]);
   });
 
@@ -264,6 +355,7 @@ describe("evaluate: kit-sem-abertura com pedido de saída anterior à movimenta�
     origem?: string;
     cancellations?: string[];
     contacts?: number;
+    maxUnsubs?: number;
     blacklisted?: boolean;
     push?: boolean;
   }) {
@@ -292,6 +384,7 @@ describe("evaluate: kit-sem-abertura com pedido de saída anterior à movimenta�
         apoiadores: "sem-protecao", contacts, store: { contacts }, push: opts.push ?? true,
         publicationId: "pub", beehiivApiKey: "b", brevoApiKey: "br", kitApiKey: "k", listId: 7, log: () => {},
         appendKitSemAberturaLog: () => {},
+        maxUnsubs: opts.maxUnsubs,
         readKitActivations: async () => opts.activations ?? [],
         readKitCancellations: async () => opts.cancellations ?? [],
         registrarKitAmbiguo: (id, motivo) => { listed.push(`${id}:${motivo}`); },
@@ -338,6 +431,14 @@ describe("evaluate: kit-sem-abertura com pedido de saída anterior à movimenta�
     const { r, writes } = await evaluate({ statistics: unsub(EXIT), contacts: 11 });
     assert.deepEqual(writes, []);
     assert.equal(r.failed, 11);
+    const liberado = await evaluate({ statistics: unsub(EXIT), contacts: 11, maxUnsubs: 11 });
+    assert.deepEqual([liberado.r.unsubscribedNative, liberado.r.failed], [11, 0]);
+  });
+
+  it("teto: bounce não conta, 11 bounces saem", async () => {
+    const { r, writes } = await evaluate({ statistics: { hardBounces: [{ campaignId: 1, eventTime: AFTER }] }, contacts: 11 });
+    assert.ok(writes.includes("unsubscribe:42"));
+    assert.deepEqual([r.bouncedNative, r.failed], [11, 0]);
   });
 
   it("confirmou depois: movimentação desfeita, sem descadastro", async () => {

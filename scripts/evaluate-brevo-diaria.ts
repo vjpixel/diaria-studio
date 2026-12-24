@@ -396,7 +396,7 @@ import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { brevoGet, brevoPut } from "./lib/brevo-client.ts";
 import { syncTransactionalUnsubs, transactionalUnsubDeps } from "./sync-brevo-transactional-unsubs-to-kit.ts";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
 import { eventTimestampMs, latestEventTime } from "./lib/brevo-stats.ts";
 import {
   buildDuplicateWindowEntry,
@@ -1994,6 +1994,8 @@ export interface RunEvaluationParams {
   readKitCancellations?: ReadKitCancellations;
   /** #16442 — lista local de quem ficou sem decisão. Ausente ⇒ não registra. */
   registrarKitAmbiguo?: RegistrarAmbiguo;
+  /** `--max-unsubs`: teto de pedidos de saída descadastrados no Kit por execução. */
+  maxUnsubs?: number;
   /** #10437 — injetável em teste; default = POST unsubscribe + GET singular no Kit. */
   unsubscribeKitSemAberturaDeps?: UnsubscribeKitSemAberturaDeps;
   /**
@@ -2488,6 +2490,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
     readKitActivations = kitActivationsFromStore(),
     readKitCancellations = kitCancellationsFromStore(),
     registrarKitAmbiguo,
+    maxUnsubs = MAX_KIT_UNSUBSCRIBES_PER_RUN,
     unsubscribeKitSemAberturaDeps,
     kitEnvioBrevoTagDeps,
     semanalDesdeMs, // #11226
@@ -3643,13 +3646,16 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
     }
   }
 
-  if (kitExits.length > MAX_KIT_UNSUBSCRIBES_PER_RUN) {
-    log(`ERRO: ${kitExits.length} descadastros kit-sem-abertura numa execução (teto ${MAX_KIT_UNSUBSCRIBES_PER_RUN}) — nenhum feito; todos ficam in_brevo.`);
-    for (const { contact } of kitExits) {
+  // Só pedido da pessoa conta no teto: bounce e bloqueio administrativo seguem.
+  const isRequest = (x: (typeof kitExits)[number]) => x.exitReason === "native_unsubscribe" || x.exitReason === "native_complaint";
+  const requests = kitExits.filter(isRequest);
+  if (requests.length > maxUnsubs) {
+    log(`ERRO (kit-sem-abertura): ${capExceededMessage(requests.map((x) => x.subscriberId), maxUnsubs, "evaluate-brevo-diaria.ts")}`);
+    for (const { contact } of requests) {
       failed++;
-      failedContacts.push({ email: contact.email, reason: `teto de ${MAX_KIT_UNSUBSCRIBES_PER_RUN} descadastros por execução excedido` });
+      failedContacts.push({ email: contact.email, reason: `teto de ${maxUnsubs} descadastros por execução excedido` });
     }
-    kitExits.length = 0;
+    kitExits.splice(0, kitExits.length, ...kitExits.filter((x) => !isRequest(x)));
   }
   for (const { contact, subscriberId, exitReason } of kitExits) {
     try {
@@ -3762,6 +3768,13 @@ export async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const push = hasFlag(argv, "push");
   const log = (msg: string) => process.stderr.write(`[evaluate-brevo-diaria] ${msg}\n`);
+  let maxUnsubs: number;
+  try {
+    maxUnsubs = parseMaxUnsubs(argv);
+  } catch (e) {
+    log(`ERRO: ${(e as Error).message}`);
+    return 2;
+  }
 
   // #9911: toda saída de main() devolve o código e `runCli` grava
   // `process.exitCode`. Até aqui os guards pré-await (exit 2) usavam
@@ -3850,6 +3863,7 @@ export async function main(): Promise<number> {
     appendDuplicateWindowLog: appendBrevoKitDuplicateWindowLog, // #6705
     appendKitSemAberturaLog: (line) => appendFileWithRetry(DEFAULT_KIT_SEM_ABERTURA_LOG_PATH, line), // #10437
     registrarKitAmbiguo: (id, motivo) => registrarAmbiguo("evaluate", id, motivo), // #16442
+    maxUnsubs,
     kitDoiFormId: platformConfig.kit?.doiFormId, // #9835
     kitDoiResendFormId: platformConfig.kit?.doiResendFormId, // #9986
     semanalDesdeMs: evaluateSemanalDesdeMs(semanal, store.contacts, log), // #11226
@@ -3974,6 +3988,7 @@ export async function main(): Promise<number> {
           .filter((sender): sender is string => typeof sender === "string" && sender.length > 0),
         log,
         deps: transactionalUnsubDeps(brevoApiKey, kitApiKey),
+        maxUnsubs,
       });
       result.failed += sync.failed;
     } catch {

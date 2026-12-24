@@ -85,7 +85,7 @@ import {
   type KitSemAberturaPlatformConfig,
   type OptOutVerdict,
 } from "./sync-kit-sem-abertura-to-brevo.ts";
-import { registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, type RegistrarAmbiguo } from "./lib/reinscricao-apos-saida.ts";
+import { registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, type RegistrarAmbiguo } from "./lib/reinscricao-apos-saida.ts";
 import { raiseKitFrioAlarm } from "./sync-kit-frio.ts"; // #11450
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -190,11 +190,27 @@ export interface EnvioBrevoOrphanRunResult {
 
 export async function runEnvioBrevoOrphanSweep(
   cfg: KitSemAberturaPlatformConfig,
-  opts: { push: boolean },
+  opts: { push: boolean; maxUnsubs?: number },
   deps: EnvioBrevoOrphanDeps,
 ): Promise<EnvioBrevoOrphanRunResult> {
   const { log } = deps;
   const { push } = opts;
+  /** #11450 — também no retorno antecipado do teto de descadastros. */
+  const alarm = (reasons: string[]): void => {
+    log(`warn: ${reasons.join("; ")} (#11450).`);
+    if (!push || !deps.raiseAlarm) return;
+    try {
+      deps.raiseAlarm(
+        "Órfãos da tag envio-brevo acima do teto (#11450)",
+        `A varredura do Passo 3e (\`sync-kit-envio-brevo-orphans.ts\`, #11431) achou:\n\n` +
+          reasons.map((r) => `- ${r}`).join("\n") +
+          `\n\nÓrfão = ativo no Kit com a tag \`${KIT_ENVIO_BREVO_TAG_NAME}\` e sem entrada no store da Brevo diária: fica sem edição nenhuma até o reparo. ` +
+          "Muitos por rodada indicam que algo segue criando órfãos (gravação do store falhando depois da tag); falhas repetidas indicam reparo travado (leitura da Brevo ou remoção da tag no Kit).",
+      );
+    } catch (e) {
+      log(`aviso: issue de alarme dos órfãos não aberta (${(e as Error).message}).`);
+    }
+  };
   const base = { dryRun: !push, orphans: 0, returnedToKit: 0, reconciledInStore: 0, optedOutExited: 0, optOutAmbiguous: 0, failed: 0 };
   const brevo = cfg.brevo_diaria;
   if (isKitSemAberturaEnabled(brevo?.kit_sem_abertura)) {
@@ -271,15 +287,20 @@ export async function runEnvioBrevoOrphanSweep(
     }
     plan.push({ o, action, why });
   }
-  const exits = plan.filter((p) => p.action === "exit").length;
-  if (exits > MAX_KIT_UNSUBSCRIBES_PER_RUN) {
+  const exitIds = plan.filter((p) => p.action === "exit").map((p) => p.o.id);
+  const maxUnsubs = opts.maxUnsubs ?? MAX_KIT_UNSUBSCRIBES_PER_RUN;
+  if (exitIds.length > maxUnsubs) {
+    const capMessage = capExceededMessage(exitIds, maxUnsubs, "sync-kit-envio-brevo-orphans.ts");
+    const reasons = [...envioBrevoOrphanAlarmReasons({ orphans: orphans.length, failed }), capMessage];
+    alarm(reasons);
     return {
       code: 2,
       ...base,
       orphans: orphans.length,
       optOutAmbiguous,
       failed,
-      summary: `${exits} descadastros numa execução (teto ${MAX_KIT_UNSUBSCRIBES_PER_RUN}) — nada escrito; conferir à mão (#16442).`,
+      alarmReasons: reasons,
+      summary: `nada escrito (#16442): ${capMessage}`,
     };
   }
 
@@ -348,22 +369,7 @@ export async function runEnvioBrevoOrphanSweep(
   }
 
   const alarmReasons = envioBrevoOrphanAlarmReasons({ orphans: orphans.length, failed });
-  if (alarmReasons.length > 0) {
-    log(`warn: ${alarmReasons.join("; ")} (#11450).`);
-    if (push && deps.raiseAlarm) {
-      try {
-        deps.raiseAlarm(
-          "Órfãos da tag envio-brevo acima do teto (#11450)",
-          `A varredura do Passo 3e (\`sync-kit-envio-brevo-orphans.ts\`, #11431) achou:\n\n` +
-            alarmReasons.map((r) => `- ${r}`).join("\n") +
-            `\n\nÓrfão = ativo no Kit com a tag \`${KIT_ENVIO_BREVO_TAG_NAME}\` e sem entrada no store da Brevo diária: fica sem edição nenhuma até o reparo. ` +
-            "Muitos por rodada indicam que algo segue criando órfãos (gravação do store falhando depois da tag); falhas repetidas indicam reparo travado (leitura da Brevo ou remoção da tag no Kit).",
-        );
-      } catch (e) {
-        log(`aviso: issue de alarme dos órfãos não aberta (${(e as Error).message}).`);
-      }
-    }
-  }
+  if (alarmReasons.length > 0) alarm(alarmReasons);
 
   return {
     code: failed > 0 ? 1 : 0,
@@ -425,8 +431,16 @@ async function main(): Promise<void> {
     process.exitCode = 2;
     return;
   }
+  let maxUnsubs: number;
+  try {
+    maxUnsubs = parseMaxUnsubs(argv);
+  } catch (e) {
+    log(`ERRO: ${(e as Error).message}`);
+    process.exitCode = 2;
+    return;
+  }
   const pace = createRequestPacer(KIT_MIN_INTERVAL_MS);
-  const result = await runEnvioBrevoOrphanSweep(cfg, { push }, {
+  const result = await runEnvioBrevoOrphanSweep(cfg, { push, maxUnsubs }, {
     nowMs: Date.now(),
     log,
     readStore: () => (existsSync(DEFAULT_STORE_PATH) ? readStore(DEFAULT_STORE_PATH) : null),
