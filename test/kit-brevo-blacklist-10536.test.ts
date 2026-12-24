@@ -62,6 +62,8 @@ function syncDeps(isBlacklisted: (email: string) => Promise<boolean>) {
       calls.push(`check:${email}`);
       return isBlacklisted(email);
     },
+    optOutStands: async () => false,
+    unsubscribeKit: async () => {},
     ingestBrevo: async (email) => {
       calls.push(`brevo:${email}`);
     },
@@ -88,6 +90,81 @@ describe("sync Kit→Brevo não move quem já está blacklisted na Brevo (#10536
     assert.equal(findContact(getStore(), "bloqueada@x.com"), undefined);
     assert.ok(calls.includes("brevo:livre@x.com"));
     assert.ok(calls.includes("tag:555:43"));
+  });
+
+  it("#16442: pedido da pessoa sem confirmação posterior ⇒ descadastro no Kit, não movido", async () => {
+    for (const push of [true, false]) {
+      const { deps, calls } = syncDeps(async (email) => email === "bloqueada@x.com");
+      deps.optOutStands = async () => true;
+      deps.unsubscribeKit = async (id) => {
+        calls.push(`unsubscribe:${id}`);
+      };
+      const r = await runKitSemAberturaSync(cfg(), { push }, deps);
+      assert.equal(r.optedOutExited, 1);
+      assert.equal(r.skippedBlacklisted, 0);
+      assert.equal(calls.includes("unsubscribe:42"), push);
+      assert.ok(!calls.includes("brevo:bloqueada@x.com"));
+    }
+  });
+
+  it("#16442: teto e --max-unsubs no 3c", async () => {
+    for (const [maxUnsubs, expected, code] of [[0, 0, 2], [1, 1, 0]] as const) {
+      const { deps, calls } = syncDeps(async (email) => email === "bloqueada@x.com");
+      deps.optOutStands = async () => true;
+      deps.unsubscribeKit = async (id) => {
+        calls.push(`unsubscribe:${id}`);
+      };
+      const r = await runKitSemAberturaSync(cfg(), { push: true, maxUnsubs }, deps);
+      assert.equal(calls.filter((c) => c.startsWith("unsubscribe:")).length, expected);
+      assert.equal(r.code, code);
+    }
+  });
+
+  it("#16442: pedido não conferido ⇒ adiado; descadastro não confirmado ⇒ falha", async () => {
+    const a = syncDeps(async (email) => email === "bloqueada@x.com");
+    a.deps.optOutStands = async () => {
+      throw new Error("HTTP 500");
+    };
+    const r1 = await runKitSemAberturaSync(cfg(), { push: true }, a.deps);
+    assert.equal(r1.skippedBlacklisted, 0);
+    assert.equal(r1.optedOutExited, 0);
+    assert.ok(r1.deferred >= 1);
+    const b = syncDeps(async (email) => email === "bloqueada@x.com");
+    b.deps.optOutStands = async () => true;
+    b.deps.unsubscribeKit = async () => {
+      throw new Error("releitura active");
+    };
+    const r2 = await runKitSemAberturaSync(cfg(), { push: true }, b.deps);
+    assert.equal(r2.code, 1);
+    assert.equal(r2.optedOutExited, 0);
+  });
+
+  it("#16442: 11 saídas numa execução ⇒ exit 2, nenhum descadastro e ninguém movido", async () => {
+    const { deps, calls } = syncDeps(async (email) => email !== "livre@x.com");
+    const emails = [...Array.from({ length: 11 }, (_, i) => `b${i}@x.com`), "livre@x.com"];
+    deps.listKitActive = async () => emails.map((email, i) => ({ id: 100 + i, email, created_at: "2026-09-01T00:00:00.000Z", tagNames: [] }));
+    deps.fetchEngagement = async (id) => ({ broadcastId: id, delivered: emails, opens: ["leitor-fora-da-base@x.com"], clicks: [] });
+    deps.optOutStands = async () => true;
+    deps.unsubscribeKit = async (id) => {
+      calls.push(`unsubscribe:${id}`);
+    };
+    const r = await runKitSemAberturaSync(cfg(), { push: true }, deps);
+    assert.equal(r.code, 2);
+    assert.equal(r.moved, 0);
+    assert.ok(!calls.some((c) => c.startsWith("unsubscribe:") || c.startsWith("brevo:") || c.startsWith("tag:")));
+  });
+
+  it("#16442: sem como decidir ⇒ nada escrito e vai pra lista de ambíguos", async () => {
+    const { deps, calls } = syncDeps(async (email) => email === "bloqueada@x.com");
+    const listed: string[] = [];
+    deps.optOutStands = async () => "blacklist_sem_evento";
+    deps.registrarAmbiguo = (id, motivo) => {
+      listed.push(`${id}:${motivo}`);
+    };
+    const r = await runKitSemAberturaSync(cfg(), { push: true }, deps);
+    assert.equal(r.optOutAmbiguous, 1);
+    assert.deepEqual(listed, ["42:blacklist_sem_evento"]);
+    assert.ok(!calls.includes("brevo:bloqueada@x.com"));
   });
 
   it("leitura do blacklist falhando ⇒ adiado, nada mutado", async () => {
@@ -173,9 +250,9 @@ describe("evaluate: blacklist anterior à entrada não descadastra no Kit (#1053
   const origFetch = globalThis.fetch;
 
   for (const [label, statistics] of [
-    ["bloqueio sem evento datado (onboarding transacional #6042)", {}],
+    // Sem evento nenhum é ambíguo desde o #16442 (test/reinscricao-apos-saida-*).
     ["hard bounce anterior ao added_at", { hardBounces: [{ campaignId: 9, eventTime: "2026-08-01T00:00:00Z" }] }],
-    ["descadastro anterior ao added_at", { unsubscriptions: { userUnsubscription: [{ campaignId: 9, eventTime: "2026-09-01T00:00:00Z" }] } }],
+    // Descadastro da PESSOA anterior ao added_at é saída desde o #16442 (test/reinscricao-apos-saida-*).
   ] as const) {
     it(`${label}: dry-run — Kit intocado, fica in_brevo, contado à parte (não é falha)`, async () => {
       const http: string[] = [];
