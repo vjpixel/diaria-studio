@@ -304,8 +304,8 @@ npx tsx scripts/publish-daily-brevo.ts <edition-dir> --i-reviewed-the-copy
 ```
 
 A campanha sai **sempre como rascunho** neste passo — o script em si não
-agenda (ainda não existe flag `--schedule-at`/`--send-now` em
-`publish-daily-brevo.ts`; ver Passo 8 pro caminho atual). Reporte ao editor:
+agenda (não há flag `--schedule-at`/`--send-now` em `publish-daily-brevo.ts`;
+quem agenda é o Passo 8). Reporte ao editor:
 
 - **Campaign id** (`campanha criada: id=N ...`, impresso no stderr).
 - Se o editor quiser mandar um e-mail de teste antes de agendar
@@ -322,8 +322,8 @@ agenda (ainda não existe flag `--schedule-at`/`--send-now` em
   configurados, o script recusa ANTES de qualquer chamada de rede — nunca
   dispara `sendTest` sem destinatário resolvido. O envio de teste fica
   registrado em `<edition-dir>/_internal/brevo-diaria-published.json`
-  (`test_email` + `test_sent_at`) — só quando `--send-test` de fato dispara;
-  criar o rascunho sem `--send-test` continua sem esse arquivo.
+  (`test_email` + `test_sent_at`); sem `--send-test` o arquivo guarda só o
+  rascunho (#5677).
 
 ## Passo 8 — Agendar a campanha (#4980, 260811)
 
@@ -339,16 +339,39 @@ e este canal manda pro segmento Pending (não confirmado) — errar aqui não te
 volta, então confirme o horário por escrito antes de agendar, mesmo que o
 editor já tenha dito "pode agendar" de forma genérica.
 
-Não existe script dedicado ainda (unidade de trabalho separada, ver "Escopo
-possível" na issue #4980 — `--schedule-at` em `publish-daily-brevo.ts`
-reusando `brevoSendNow`/`pollTerminalSendStatus` de
-`scripts/lib/brevo-client.ts`). Até isso ser implementado, agende via chamada
-direta à API Brevo (`PUT /emailCampaigns/{id}` com `{"scheduledAt": "<ISO
-8601>"}`, `api-key: $BREVO_DIARIA_API_KEY`), seguido de um GET de verificação
-confirmando `status` e `scheduledAt` na resposta — mesmo padrão de
-releitura pós-mutação usado em `ingestContactToBrevo`
-(`scripts/sync-pending-to-brevo.ts`). Reporte ao editor o `scheduledAt`
-confirmado por essa releitura, não o que foi enviado no PUT.
+Agende sempre pelo script, nunca por chamada direta à API (#16736):
+
+**Semanal dividida (#11286):** se `_internal/brevo-diaria-published.json` tiver
+`terca_campaign_id`, o mesmo comando agenda também a campanha de terça, 24h
+depois do horário informado. Avisar o editor das duas datas antes de pedir a
+confirmação.
+
+O `<ISO8601>` sai do resolvedor (horário BRT na data da edição; exit ≠ 0 = não
+agendar):
+
+```bash
+npx tsx scripts/resolve-edition-scheduled-at.ts --aammdd AAMMDD --hhmm HH:MM
+```
+
+Para outra data, escrever o ISO com fuso explícito (`Z` ou `-03:00`), nunca sem.
+
+```bash
+npx tsx scripts/schedule-daily-brevo.ts --edition-dir <edition-dir> --scheduled-at <ISO8601>
+```
+
+Ele confere a data da edição, o horário já passado e a cota da conta, faz o
+PUT, relê por GET e grava o estado. O campaign id vem de
+`_internal/brevo-diaria-published.json`, gravado pelo Passo 7.
+Data diferente da data da edição é recusada (exit 6); só com o editor
+confirmando essa data, acrescentar `--allow-other-date`.
+
+No sucesso, reporte o `scheduledAt` do JSON (lido de volta da Brevo) e, se vier
+`terca`, também `terca.scheduledAt` e `terca.campaignId`.
+
+Exit ≠ 0: relatar o `reason` do JSON e parar (códigos no cabeçalho do script).
+Na semanal dividida, exit 3/4/5 pode ser só a de terça, com a de segunda já
+agendada (o `reason` diz); repetir o mesmo comando pula a de segunda e tenta a
+de terça. Exit 5 é cota da conta: não repetir antes de ela virar.
 
 ## Fora de escopo desta skill
 
@@ -356,9 +379,8 @@ confirmado por essa releitura, não o que foi enviado no PUT.
   (`sync-pending-to-brevo.ts`) — issue #4632, fechada `NOT_PLANNED` em
   260805 (sem gate automático implementado; ver "Origem/tema do backfill" no
   Passo 3 pro estado atual e a mitigação manual).
-- Adicionar `--schedule-at` a `publish-daily-brevo.ts` — gap conhecido (ver
-  Passo 8 e issue #4980), não fechado aqui; o agendamento hoje passa por
-  chamada direta à API, não pelo script.
+- Adicionar `--schedule-at` a `publish-daily-brevo.ts` — o agendamento passa
+  por `schedule-daily-brevo.ts` (Passo 8).
 - Task agendada diária automática pro refresh do Passo 2 — a skill continua
   com gate humano em todos os passos (#5183 escopo explícito).
 - `--limit N` do `refresh-pending-pool.ts` — o orquestrador `brevo-diaria-run.ts`
