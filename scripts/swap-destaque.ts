@@ -117,11 +117,11 @@ import { ALL_SECTION_NAMES_PATTERN, sectionHeaderRegex } from "./lib/section-nam
 import { extractTitlesFromMd } from "./insert-titulo-subtitulo.ts"; // #9601
 import { useMelhorPostReselectStep } from "./lib/use-melhor-post.ts"; // #9755
 import { lintNewsletter, type ApprovedJson } from "./lib/lint-checks/url-bucket.ts"; // #9961
-import { urlsMatch } from "./lib/url-utils.ts"; // #11497
+import { dedupUrlKey, urlsMatch } from "./lib/url-utils.ts"; // #11497
 import { promotedSourceUnreadWarning } from "./lib/diaria/source-readability.ts"; // #12258
 import { d1NoVideoSwapStep } from "./lib/diaria/d1-video-invite-status.ts"; // #12946
 import { checkGateUrlsAgainstPastEditions, formatPastEditionRepeat } from "./lib/gate-url-past-edition-check.ts"; // #14502
-import { DESTAQUE_ONLY_FIELD } from "./lib/destaque-upgrade.ts"; // #14502
+import { collectAlreadyPublished, DESTAQUE_ONLY_FIELD } from "./lib/destaque-upgrade.ts"; // #14502, #16602
 import { swapProjectedCapWarnings } from "./lib/apply-stage2-caps.ts"; // #14539
 import { stripAprofundeHint } from "./lib/aprofunde-removal.ts"; // #14657
 import { domainDiversityStepsAfterDestaqueChange } from "./validate-domain-diversity.ts"; // #14727
@@ -353,6 +353,18 @@ export function toHighlightItem(
     url: extractUrl(item),
     article: item,
   };
+}
+
+/** #16602: itens de pool do `01-categorized.json`; `[]` se ausente/ilegível. */
+function categorizedPoolItems(path: string): unknown[] {
+  if (!existsSync(path)) return [];
+  try {
+    const data = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    return ["lancamento", "radar", "use_melhor", "video"].flatMap((k) => (Array.isArray(data[k]) ? data[k] : []));
+  } catch (e) {
+    console.error(`AVISO: ${path} ilegível, sem checar publicação anterior: ${(e as Error).message}`);
+    return [];
+  }
 }
 
 /** #9601: renumera `rank` 1..N (só em itens objeto — mesmo laço do promote-to-destaque). */
@@ -1621,6 +1633,17 @@ function main(): void {
       }
       pastRepeatWarnings.push(formatPastEditionRepeat(r, true));
     }
+  }
+
+  // #16602: um runner_up pode ser o link que o gate 1 tirou por já publicado
+  // (o marcador às vezes só está no item do 01-categorized.json). Só avisa.
+  if (promote.bucket === "runners_up" && pastRepeatWarnings.length === 0) {
+    const published = collectAlreadyPublished(
+      [promotedItem, ...categorizedPoolItems(resolve(internalDir, "01-categorized.json"))],
+      dedupUrlKey,
+    );
+    const note = published.get(dedupUrlKey(promotedUrl));
+    if (note) pastRepeatWarnings.push(`o item promovido já foi publicado (${note}): ${promotedUrl} (#16602)`);
   }
 
   // -------------------------------------------------------------------------

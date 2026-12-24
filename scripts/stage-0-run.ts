@@ -168,6 +168,7 @@ import {
   type WeeklyDeferredFinding,
 } from "./lib/prev-social-status.ts";
 import { emitStepTimings, StepTimingRecorder } from "./lib/runner-step-timings.ts";
+import { DEFAULT_WINDOW_DAYS } from "./lib/research-window.ts"; // #16603
 
 // Mesma disciplina do #4983 (clarice-novos-run.ts) — carregar .env ANTES de
 // qualquer outro código, em module scope.
@@ -299,17 +300,6 @@ export function subtractDaysIso(anchorIso: string, days: number): string {
   return isoDateOnly(d);
 }
 
-/** Default retrocompat quando `window_days` não é recebido do caller (o
- * caminho normal é a skill já ter perguntado/confirmado — isto é só
- * fallback). Segunda/terça = 4, quarta-sexta = 3; fim de semana usa o
- * mesmo default de segunda (4, o mais conservador) — o playbook não cobre
- * esse caso explicitamente, assumido aqui como a leitura mais segura. */
-export function defaultWindowDays(now: Date): number {
-  const day = now.getUTCDay(); // 0=Dom..6=Sáb
-  if (day === 3 || day === 4 || day === 5) return 3; // qua/qui/sex
-  return 4; // seg/ter + fim de semana (fallback conservador)
-}
-
 /**
  * #9584: janela default (`since_hours`) efetiva do auto-capture de
  * newsletters (0b-bis), derivada do dia da semana da EDIÇÃO.
@@ -320,8 +310,9 @@ export function defaultWindowDays(now: Date): number {
  * segunda à noite) e, com o `since_hours` fixo de 48h, só enxergava ~2 dias —
  * o que as newsletters mandaram na quinta/sexta ficava de fora (edição 261005:
  * 6 de 15 senders perdidos). Nessas edições a janela vira
- * `max(since_hours, windowDays * 24)`; nas de quarta a sexta (janela de 3 dias)
- * segue `since_hours` puro — comportamento inalterado.
+ * `max(since_hours, windowDays * 24)`; nas de quarta a sexta a captura segue
+ * `since_hours` puro — comportamento inalterado (a janela de PESQUISA é
+ * `DEFAULT_WINDOW_DAYS` em qualquer dia desde o #16603).
  *
  * `max` (nunca substituição): um `since_hours` configurado maior que a janela
  * de pesquisa continua valendo. Overrides de `since_hours_by_sender` não passam
@@ -626,7 +617,7 @@ async function runPhaseA(deps: Stage0RunDeps, opts: Stage0RunOptions, report: Re
   const now = opts.nowIso ? new Date(opts.nowIso) : deps.now();
   if (Number.isNaN(now.getTime())) throw new Stage0Abort(`❌ --now inválido: "${opts.nowIso}"`);
   const anchorIso = isoDateOnly(now);
-  const windowDays = opts.windowDays ?? defaultWindowDays(now);
+  const windowDays = opts.windowDays ?? DEFAULT_WINDOW_DAYS;
   const cutoffIso = subtractDaysIso(anchorIso, windowDays);
 
   if (persist) {

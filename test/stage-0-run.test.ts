@@ -19,7 +19,6 @@ import {
   editionIsoFromAammdd,
   isoDateOnly,
   subtractDaysIso,
-  defaultWindowDays,
   captureSinceHoursForEdition,
   parseStepJson,
   Stage0Abort,
@@ -28,6 +27,7 @@ import {
   type AsyncExecFn,
   type StepResult,
 } from "../scripts/stage-0-run.ts";
+import { DEFAULT_WINDOW_DAYS } from "../scripts/lib/research-window.ts";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -138,17 +138,9 @@ describe("isoDateOnly / subtractDaysIso", () => {
   });
 });
 
-describe("defaultWindowDays", () => {
-  it("quarta/quinta/sexta = 3", () => {
-    assert.equal(defaultWindowDays(new Date("2026-04-22T00:00:00Z")), 3); // wed
-    assert.equal(defaultWindowDays(new Date("2026-04-23T00:00:00Z")), 3); // thu
-    assert.equal(defaultWindowDays(new Date("2026-04-24T00:00:00Z")), 3); // fri
-  });
-  it("segunda/terça e fim de semana = 4", () => {
-    assert.equal(defaultWindowDays(new Date("2026-04-20T00:00:00Z")), 4); // mon
-    assert.equal(defaultWindowDays(new Date("2026-04-21T00:00:00Z")), 4); // tue
-    assert.equal(defaultWindowDays(new Date("2026-04-25T00:00:00Z")), 4); // sat
-    assert.equal(defaultWindowDays(new Date("2026-04-26T00:00:00Z")), 4); // sun
+describe("DEFAULT_WINDOW_DAYS (#16603)", () => {
+  it("é 4, sem depender do dia da semana", () => {
+    assert.equal(DEFAULT_WINDOW_DAYS, 4);
   });
 });
 
@@ -277,6 +269,18 @@ describe("parseStage0RunArgs", () => {
 // ---------------------------------------------------------------------------
 
 describe("runStage0 --phase preflight", () => {
+  it("#16603: sem --window-days numa quinta, a janela é de 4 dias", async () => {
+    const { exec } = makeFakeExec({
+      "find-current-edition.ts": () => ({ code: 0, stdout: "data/editions/2604/260424\n", stderr: "" }),
+      "check-cloudflare-token.ts": () => ok(),
+      "clarice-healthcheck.ts": () => ok(),
+      "preflight-external-locks.ts": () => ok(),
+    });
+    const result = await runStage0(["--edition", "260424", "--now", "2026-04-23T08:00:00Z"], baseDeps({ exec }));
+    assert.equal(result.windowDays, 4);
+    assert.equal(result.cutoffIso, "2026-04-19");
+  });
+
   it("resolve EDITION_DIR/datas e pede os 2 pings MCP (sem Beehiiv, #11225), sem tocar log-event/mkdir/stage-status/0b-bis", async () => {
     const mkdirCalls: string[] = [];
     const { exec, calls } = makeFakeExec({

@@ -59,6 +59,8 @@ import { dirname, resolve } from "node:path";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { withFileLock } from "./file-lock.ts";
 import { classifyItem } from "./editorial-concentration.ts"; // #8370 Peça 3 — mesma lista de termos
+import { collectAlreadyPublished } from "./destaque-upgrade.ts"; // #16602
+import { dedupUrlKey } from "./url-utils.ts";
 
 // ─── Config ────────────────────────────────────────────────────────────────
 
@@ -526,6 +528,9 @@ export function clearExploracaoFlags<H extends ExplorationHighlightLike>(highlig
  *    demove o de menor índice (D2), por ser a ordem editorial que o
  *    `scorer-select` já classificou como a mais forte das duas.
  *
+ * **Item já publicado não é exploração (#16602):** a cota não o promove nem o
+ * marca, mesmo com a marca do agent (`collectAlreadyPublished`).
+ *
  * `affinityOf` devolvendo `null` para tudo (sem `data/`) faz a função virar
  * no-op com `skipped` preenchido — nunca inventa exploração sem sinal.
  */
@@ -559,10 +564,17 @@ export function applyExplorationQuota<H extends ExplorationHighlightLike>(
     return !isBigTechItem(item);
   };
 
+  // #16602: link já publicado nunca é "nunca exibido".
+  const published = collectAlreadyPublished([...highlights, ...finalists], dedupUrlKey);
+  const isPublished = (item: { url?: string; article?: { url?: string } | undefined }): boolean => {
+    const url = urlOf(item);
+    return url !== undefined && published.has(dedupUrlKey(url));
+  };
+
   // (1) Já há exploração entre os destaques do dia — por marca do agent ou
   // por afinidade? A marca do agent vem primeiro: é julgamento editorial
   // sobre um item que o teste mecânico pode não pegar.
-  const zoneIdx = [...Array(zoneEnd).keys()];
+  const zoneIdx = [...Array(zoneEnd).keys()].filter((i) => !isPublished(highlights[i]));
   const agentMarked = zoneIdx.find((i) => highlights[i].exploracao === true);
   const byAffinity = zoneIdx.find((i) => isExogenous(highlights[i]));
   const alreadyExploration = agentMarked ?? byAffinity;
@@ -598,6 +610,7 @@ export function applyExplorationQuota<H extends ExplorationHighlightLike>(
 
   const candidate = finalists
     .filter((f) => !highlightUrls.has(f.url))
+    .filter((f) => !isPublished(f))
     // USE MELHOR nunca vira destaque (#3436) — a cota não é brecha pra isso.
     .filter((f) => f.bucket !== "use_melhor")
     .filter((f) => f.score >= cutoff)

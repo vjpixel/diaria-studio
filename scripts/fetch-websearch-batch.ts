@@ -14,7 +14,7 @@
  *     --sources data/editions/{AAMMDD}/_internal/websearch-batch.json \
  *     --discovery data/editions/{AAMMDD}/_internal/inbox-topics.json \
  *     --cutoff-iso 2026-05-25 \
- *     --window-days 3 \
+ *     --window-days 4 \
  *     --out data/editions/{AAMMDD}/_internal/websearch-results.json
  *
  * Sources input (mesmo shape de list-active-sources.ts):

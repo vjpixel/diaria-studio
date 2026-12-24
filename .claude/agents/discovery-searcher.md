@@ -13,7 +13,7 @@ Faça **descoberta aberta** — procurar conteúdo sobre um tema em veículos qu
 
 - `query`: query temática (PT ou EN)
 - `cutoff_iso`: data mais antiga aceita (ISO). Janela = `[cutoff_iso, hoje]` (#671).
-- `window_days`: default 3
+- `window_days`: default 4
 - `max_results`: default 8
 - `timeout_seconds`: ignorado — controle por contagem de operações (#16362)
 
