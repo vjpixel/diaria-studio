@@ -37,6 +37,10 @@
 //   - `tsc` genuinamente não executou (spawn falhou, binário ausente) →
 //     fail-OPEN (infra, não é sinal de erro de tipo real) — mas logado, nunca
 //     silencioso.
+//   - `tsc` passou do teto (#16726) → NEGA, com o comando para conferir à mão
+//     sem teto (`scripts/check-pr-create-typecheck.ts`). Conferência limpa
+//     grava um comprovante (mesmo mecanismo do preflight, #16701); com ele
+//     válido para o mesmo conteúdo, o hook libera sem repetir o `tsc`.
 //   - `tsc --noEmit` executou e devolveu erro de tipo → fail-CLOSED (o caso
 //     central da issue).
 //
@@ -87,6 +91,8 @@ import {
 import { stripHeredocSpans } from "./block-handwritten-pr-checks-loop.mjs";
 import { isForeignRepoGhCommand as defaultIsForeignRepoGhCommand } from "./lib/gh-target-repo.mjs";
 import { stripQuotedSpans } from "./lib/shell-quote-strip.mjs";
+import { readReceipt as defaultReadReceipt } from "../../scripts/lib/pr-preflight-receipt.mjs";
+import { typecheckReceiptInput } from "../../scripts/lib/pr-typecheck-receipt.mjs";
 import { isStudioCheckout as defaultIsStudioCheckout, studioLogRoot } from "./lib/studio-checkout.mjs";
 
 /** Var de ambiente do escape hatch — nome único pra não colidir com nenhum
@@ -189,7 +195,7 @@ export function applyTscGuardBypass(command, { env = process.env, logRoot, logFn
  * "tsc não resolvível"; repetir com o cache quente passava. A sonda agora
  * devolve `TSC_PROBE_TIMEOUT` (string, truthy) quando o processo não terminou
  * no prazo: o chamador não recusa e segue para o typecheck de verdade, que tem
- * teto próprio (60 s) e decide sozinho (erro de tipo, `tsc` ausente pela
+ * teto próprio (`TYPECHECK_TIMEOUT_MS`) e decide sozinho (erro de tipo, `tsc` ausente pela
  * saída do `npx`, ou infra). `false` continua sendo só a resposta "o `npx`
  * terminou e não achou o `tsc`" (ou o spawn falhou).
  */
@@ -373,16 +379,17 @@ function skipOutput(reason, cwd, { logFn, logRoot, warnFn }) {
  * run typecheck` e o job `test` do CI) em `cwd` via `spawnFn` injetável
  * (produção: `spawnSync`; teste: fake sem processo real).
  *
- * Devolve `{ infra, ok, output }`:
+ * Devolve `{ infra, timedOut?, ok, output }`:
  *   - `infra: true` quando o PRÓPRIO `tsc` não rodou (spawn falhou, timeout,
- *     sinal) — não é sinal de erro de tipo, é indisponibilidade de ambiente;
+ *     sinal) — não é sinal de erro de tipo, é indisponibilidade de ambiente.
+ *     `timedOut: true` separa o estouro do prazo, que o hook nega (#16726);
  *     `ok` some junto (sempre `false`, mas o chamador deve olhar `infra`
  *     primeiro e nunca tratar isso como "typecheck falhou").
  *   - `infra: false, ok: true` — typecheck limpo (exit 0).
  *   - `infra: false, ok: false` — typecheck rodou e encontrou erro(s); `output`
  *     carrega o stdout+stderr combinado do `tsc`.
  */
-export function runTypecheck(cwd, spawnFn = spawnSync) {
+export function runTypecheck(cwd, spawnFn = spawnSync, uptimeMs = () => process.uptime() * 1000) {
   // `--no-install` (#15051): depois de uma sonda que estourou o tempo, o `tsc`
   // pode não existir, e sem a flag o `npx` (sem TTY assume `--yes`) baixaria o
   // pacote `tsc` do registry, que não é o TypeScript. Com a sonda ok a flag não
@@ -390,11 +397,7 @@ export function runTypecheck(cwd, spawnFn = spawnSync) {
   const result = spawnFn("npx", ["--no-install", "tsc", "--noEmit"], {
     cwd,
     encoding: "utf8",
-    // 60s: ~20s medidos localmente + margem. Deliberadamente MENOR que o
-    // timeout do hook em .claude/settings.json (90s) — se este spawnSync
-    // não estourasse antes, o harness mataria o processo do hook primeiro
-    // (sem nosso log de infra, sem a distinção infra/erro-de-tipo).
-    timeout: 60_000,
+    timeout: typecheckTimeoutMs(uptimeMs()),
     maxBuffer: 16 * 1024 * 1024,
     // shell:true — mesma razão de runTscTest em scripts/typecheck-ratchet.ts:
     // `npx` é um wrapper .cmd no Windows, spawnSync sem shell não resolve
@@ -403,14 +406,55 @@ export function runTypecheck(cwd, spawnFn = spawnSync) {
     shell: true,
     windowsHide: true,
   });
+  if (isSpawnTimeout(result)) {
+    return { infra: true, timedOut: true, ok: false, output: "npx tsc --noEmit não terminou (timeout ou sinal)" };
+  }
   if (!result || result.error) {
     return { infra: true, ok: false, output: String(result?.error?.message ?? result?.error ?? "spawn falhou") };
   }
-  if (result.status === null) {
-    return { infra: true, ok: false, output: "npx tsc --noEmit não terminou (timeout ou sinal) — tratado como infra, não bloqueia a PR" };
-  }
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   return { infra: false, ok: result.status === 0, output };
+}
+
+/** Teto do `tsc` no hook (no Zen leva 100 s ou mais: ali vale a conferência à mão). */
+export const TYPECHECK_TIMEOUT_MS = 75_000;
+/** Momento, contado da partida do hook, em que o `tsc` já tem de ter saído (o despachante mata o hook aos 90 s). */
+export const HOOK_TYPECHECK_DEADLINE_MS = 80_000;
+
+/** Teto do spawn descontando o que o hook já gastou. Inteiro: `spawnSync` recusa fracionário (#15220). */
+export function typecheckTimeoutMs(uptimeMs) {
+  return Math.floor(Math.max(1_000, Math.min(TYPECHECK_TIMEOUT_MS, HOOK_TYPECHECK_DEADLINE_MS - uptimeMs)));
+}
+
+export const TYPECHECK_SCRIPT = "scripts/check-pr-create-typecheck.ts";
+
+const shellPath = (p) => `"${String(p).replaceAll("\\", "/").replace(/["$`]/g, "\\$&")}"`;
+
+/**
+ * Recusa por estouro do teto (#16726): como fazer a conferência que não coube.
+ * A forma principal vai sem `cd` (comando encadeado pode ser negado no modo
+ * agendado). `hookScript`, em branch sem o arquivo, é o do checkout do hook.
+ */
+export function buildTscTimeoutMessage({ cwd, hookScript = null }) {
+  const command = `npx tsx ${TYPECHECK_SCRIPT}`;
+  return [
+    "gh pr create bloqueado: o `npx tsc --noEmit` passou do teto do hook (máquina lenta ou sob carga) e a PR sairia sem typecheck (#16726).",
+    "",
+    ...(hookScript
+      ? ["Esta branch não tem o script de conferência: antes, traga o master com git fetch origin e git merge origin/master (nunca rebase nem force-push em branch já publicada)."]
+      : []),
+    `Confira à mão, sem teto, com o cwd em ${shellPath(cwd)} (timeout de 600000 ms na ferramenta Bash):`,
+    `  ${command}`,
+    `Fora do checkout: cd ${shellPath(cwd)} && ${command}`,
+    ...(hookScript ? [`Sem poder trazer o master: com o mesmo cwd, npx tsx ${shellPath(hookScript)}`] : []),
+    "",
+    'Só repita o gh pr create (sem mudar o HEAD nem arquivo .ts/.json) se a saída disser "comprovante gravado".',
+    "Saída 1: corrija os erros de tipo impressos e confira de novo.",
+    "Saída 3: o comprovante não foi gravado; resolva o motivo impresso e confira de novo.",
+    "O comprovante vale 30 min para este commit e estes arquivos.",
+    "",
+    `Só depois de uma conferência à mão sem erro de tipo, e sem como obter o comprovante: o escape hatch já existente, ${TSC_PR_GUARD_BYPASS_ENV}=1 gh pr create ... (registrado em data/run-log.jsonl).`,
+  ].join("\n");
 }
 
 /** Trunca a saída do `tsc` pra não inflar a mensagem de recusa indefinidamente
@@ -514,6 +558,9 @@ export function handlePayload(payload, deps = {}) {
     hasTsconfigFn = hasTsconfig,
     diffTouchesTypecheckFn = prDiffTouchesTypecheck,
     warnFn = (message) => process.stderr.write(`${message}\n`),
+    receiptInputFn = typecheckReceiptInput,
+    readReceiptFn = defaultReadReceipt,
+    exists = existsSync,
   } = deps;
 
   if (!appliesTo(payload)) return;
@@ -553,7 +600,22 @@ export function handlePayload(payload, deps = {}) {
     return denyOutput(buildTscUnavailableDenyMessage(cwd));
   }
 
+  // Antes do `tsc`, nunca depois: as chamadas git saem do prazo dele pelo
+  // `uptimeMs`. Depois do estouro não sobra folga até o despachante matar o hook.
+  const input = receiptInputFn(cwd);
+  if (input && readReceiptFn(input)) {
+    logFn("tsc_pr_guard_receipt_accepted", { head: input.head }, { repoRoot: logRoot });
+    return { systemMessage: "[#16726] typecheck do gh pr create não repetido: a conferência à mão deste commit e destes arquivos saiu limpa." };
+  }
+
   const result = runTypecheckFn(cwd);
+
+  if (result.timedOut) {
+    logFn("tsc_pr_guard_timeout", { cwd }, { repoRoot: logRoot });
+    // Branch anterior ao script: a mensagem ensina a trazê-lo.
+    const hookScript = exists(join(cwd, TYPECHECK_SCRIPT)) || !hookDir ? null : join(hookDir, "..", "..", TYPECHECK_SCRIPT);
+    return denyOutput(buildTscTimeoutMessage({ cwd, hookScript }));
+  }
 
   if (result.infra) {
     logFn("tsc_pr_guard_infra_error", { output: result.output?.slice?.(0, 500) ?? null }, { repoRoot: logRoot });

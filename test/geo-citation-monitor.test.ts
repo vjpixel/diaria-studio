@@ -452,8 +452,28 @@ describe("queryProvider (fetchImpl injetado — nunca rede real)", () => {
     assert.notEqual(body.thinking.type, "disabled");
   });
 
-  it("defaultModel do provider anthropic é Haiku 4.5 pinned (#5951, decisão do editor 23/08/2026)", () => {
-    assert.equal(anthropic.defaultModel, "claude-haiku-4-5-20251001");
+  it("defaultModel do provider anthropic é Haiku 5.5 (#16650)", () => {
+    assert.equal(anthropic.defaultModel, "claude-haiku-5-5");
+  });
+
+  it("corpo da requisição no Haiku 5.5: adaptive + effort medium, sem budget_tokens, teto de 16k (#16650)", () => {
+    const { init } = anthropic.buildRequest("pergunta", "fake-key", anthropic.defaultModel);
+    const body = JSON.parse(init.body as string);
+    assert.equal(body.model, "claude-haiku-5-5");
+    assert.deepEqual(body.thinking, { type: "adaptive" });
+    assert.deepEqual(body.output_config, { effort: "medium" });
+    assert.equal(body.max_tokens, 16_000);
+    // Sem `allowed_callers: ["direct"]` a resposta real vem sem `citations` e
+    // com contagem de busca zero (medido em 24/12/2026, #16650).
+    assert.deepEqual(body.tools, [
+      { type: "web_search_20260209", name: "web_search", max_uses: 2, allowed_callers: ["direct"] },
+    ]);
+    assert.equal("temperature" in body, false);
+  });
+
+  it("override com Haiku 4.5 não leva output_config (o modelo não aceita effort) (#16650)", () => {
+    const { init } = anthropic.buildRequest("pergunta", "fake-key", "claude-haiku-4-5-20251001");
+    assert.equal("output_config" in JSON.parse(init.body as string), false);
   });
 
   it("stop_reason:'max_tokens' com content:[{type:'thinking'}] devolve erro de provider, NUNCA ausência de citação (#5305)", async () => {
@@ -914,7 +934,7 @@ describe("runGeoCitationMonitor (#4558 Parte C)", () => {
       ["p"],
       fakeFetch,
     );
-    assert.equal(seenModels[0], "claude-haiku-4-5-20251001"); // default do provider (#5951)
+    assert.equal(seenModels[0], "claude-haiku-5-5"); // default do provider (#5951)
     assert.equal(seenModels[1], "claude-opus-5"); // override via env
   });
 

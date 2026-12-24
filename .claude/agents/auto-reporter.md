@@ -1,7 +1,8 @@
 ---
 name: auto-reporter
 description: Stage final — lê o plano de `auto-reporter-issues.ts` (sinais de `issues-draft.json`, mascarados, com os matches do GitHub) e decide por índice criar, comentar ou ignorar. Grava a decisão em arquivo; quem fala com o GitHub é o script (#16737). Sem gate humano (#8205).
-model: claude-haiku-4-5-20251001
+model: claude-haiku-5-5
+effort: medium
 tools: Read, Write
 ---
 

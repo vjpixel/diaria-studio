@@ -194,6 +194,8 @@ acima. Registro dos guards de conjunto conhecidos vive em
 razão do `ORCHESTRATOR_FILES` logo acima: o array pode crescer sem que a
 prosa acompanhe.
 
+**Superfície tocada tem `verify` própria (#16654):** publicador, renderer, template ou box de e-mail → `diaria-verify-email`; `workers/**` e o que entra no bundle → `diaria-verify-site`; `scripts/studio-ui/**` → `diaria-verify-studio`; NexTags, palavra-chave ou UTM de DM → `diaria-verify-dm` (em `.claude/skills/`). O subagente roda só o que dá antes do merge (Studio e agendados do e-mail) e registra no corpo da PR, com "não verificado" e o motivo no resto; teste recebido, site pós-deploy e DM ficam com o coordenador.
+
 ## 5. Teste de regressão em bugfix (#633)
 
 Fix de bug **exige teste novo** demonstrando que o bug não voltaria. Sem teste →
@@ -843,15 +845,13 @@ são do studio.
 
 O procedimento do clone (criação, limpeza) é do coordenador: item 33 de `context/overnight-coordinator-rules.md`. As regras 1-14 valem iguais no clone.
 
-**`gh pr create` recusado pelo hook de typecheck no clone recém-instalado:**
-observado na 261025b, causa não confirmada. O próprio
-`.claude/hooks/block-pr-create-tsc-failure.mjs` trata timeout do `tsc` (60s)
-como infra e não bloqueia; a recusa provavelmente veio do timeout do hook em
-`.claude/settings.json` (90s), com o 1º `tsc` frio, ou de outro caminho. O
-remédio vale nos dois casos: rodar `npx tsc --noEmit` uma vez antes do `gh
-pr create` aquece o cache; se a recusa sem erro de tipo se repetir, repetir
-o `gh pr create` resolve. Recusa com
-erro de tipo de verdade não é esse caso: corrigir o erro.
+**`gh pr create` recusado pelo hook de typecheck por estouro de prazo
+(#16726):** o `tsc` que passa do teto de
+`.claude/hooks/block-pr-create-tsc-failure.mjs` nega a PR, em qualquer
+checkout. Rodar o comando que a recusa imprime
+(`scripts/check-pr-create-typecheck.ts`, timeout de 600000 ms) e só repetir o
+`gh pr create` depois do "comprovante gravado". Recusa com erro de tipo não é
+esse caso: corrigir o erro.
 
 ## 34. Escrita em `.claude/` não sai no overnight AGENDADO: a issue vai pra Develop (#11255)
 

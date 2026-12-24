@@ -12,6 +12,7 @@ import {
   SONNET_5_5_PRICING,
   SONNET_4_PRICING,
   HAIKU_PRICING,
+  HAIKU_5_5_PRICING,
 } from "../scripts/lib/pricing.ts";
 
 describe("resolvePricing", () => {
@@ -83,7 +84,6 @@ describe("resolvePricing", () => {
   // a $1/$5 em silêncio. Versão sem preço conferido → null, nunca o tier da família.
   it("versão Claude desconhecida → null, nunca o preço de outra versão da família (#9876)", () => {
     for (const id of [
-      "claude-haiku-5-5",
       "claude-haiku-5",
       "claude-sonnet-6",
       "claude-opus-6",
@@ -101,7 +101,7 @@ describe("resolvePricing", () => {
   // sonnet-5-5, haiku-4-5). Todos precisam de preço — `null` deixava o stage
   // como "-" no aggregate-costs e `cost_partial` no recompute.
   it("todo ID versionado presente nos stage-status.json reais tem preço (#9902)", () => {
-    for (const id of ["sonnet-4-6", "opus-4-6", "opus-4-7", "opus-4-8", "opus-5", "opus-5-5", "opus-5-6", "sonnet-5", "sonnet-5-5", "sonnet-5-6", "haiku-4-5"]) {
+    for (const id of ["sonnet-4-6", "opus-4-6", "opus-4-7", "opus-4-8", "opus-5", "opus-5-5", "opus-5-6", "sonnet-5", "sonnet-5-5", "sonnet-5-6", "haiku-4-5", "haiku-5-5"]) {
       assert.notEqual(resolvePricing(id, null), null, id);
     }
   });
@@ -240,5 +240,29 @@ describe("shortModelName", () => {
 
   it("preserva string sem prefixo claude-", () => {
     assert.equal(shortModelName("gemini-2.5-flash"), "gemini-2.5-flash");
+  });
+});
+
+describe("#16650 — Haiku 5.5 tem duas faixas pelo tamanho do prompt", () => {
+  const cost = (u: Parameters<typeof estimateCallCostUsd>[0]) => estimateCallCostUsd(u, "claude-haiku-5-5", null)!;
+
+  it("até 100k de prompt: $0,10 in / $0,50 out", () => {
+    assert.equal(resolvePricing("claude-haiku-5-5", null), HAIKU_5_5_PRICING);
+    assert.ok(Math.abs(cost({ input_tokens: 100_000, output_tokens: 1_000_000 }) - (0.01 + 0.5)) < 1e-9);
+  });
+
+  it("acima de 100k: a requisição inteira (inclusive output) paga $0,50 / $2,50", () => {
+    assert.ok(Math.abs(cost({ input_tokens: 100_001, output_tokens: 1_000_000 }) - (0.0500005 + 2.5)) < 1e-9);
+  });
+
+  it("leitura e escrita de cache contam no tamanho do prompt e usam o input da faixa", () => {
+    const got = cost({ input_tokens: 1_000, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 20_000 });
+    const want = (1_000 * 0.5 + 90_000 * 0.05 + 20_000 * 0.625) / 1_000_000;
+    assert.ok(Math.abs(got - want) < 1e-12);
+  });
+
+  it("agregado: até o limite usa a faixa baixa; acima não há como saber a faixa → undefined", () => {
+    assert.ok(estimateAggregateCostUsd(100_000, 10, ["claude-haiku-5-5"], null) !== undefined);
+    assert.equal(estimateAggregateCostUsd(100_001, 10, ["claude-haiku-5-5"], null), undefined);
   });
 });

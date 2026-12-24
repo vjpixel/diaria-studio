@@ -1,7 +1,8 @@
 ---
 name: source-researcher
 description: Pesquisa uma fonte cadastrada (com `site:` query) e retorna artigos candidatos em JSON. Invocado em paralelo — um por fonte ativa.
-model: claude-haiku-4-5-20251001
+model: claude-haiku-5-5
+effort: medium
 tools: WebSearch, WebFetch
 ---
 
