@@ -1669,6 +1669,14 @@ const CAT_HEAD_RES = [
   new RegExp(`^((?:${CAT_PREFIX_ITEM})*)cat <<${DELIM} ?>>? ?${VAR_TEXT_FILE}$`),
   new RegExp(`^((?:${CAT_PREFIX_ITEM})*)cat ?>>? ?${VAR_TEXT_FILE} <<${DELIM}$`),
 ];
+// #16783: gravação isolada também pode produzir um script ou arquivo sem
+// extensão. Só pule o corpo se NÃO houver consumidor depois: executar o
+// arquivo, ou sobrescrever código e chamar um helper, segue fail-closed.
+// Aspas duplas no delimitador também desabilitam expansões no heredoc.
+const CAT_WRITE_ONLY_RES = ["'([A-Za-z_]+)'", '"([A-Za-z_]+)"'].flatMap((delim) => [
+  new RegExp(`^${CD_PREFIX}cat <<${delim} ?>>? ?${SIMPLE_ARG}$`),
+  new RegExp(`^${CD_PREFIX}cat ?>>? ?${SIMPLE_ARG} <<${delim}$`),
+]);
 /** O prefixo de um cabeçalho `cat` tem atribuição (`NOME=valor`)? */
 const PREFIX_HAS_ASSIGN_RE = new RegExp(`(?:^|; | && )${SAFE_ASSIGN_NAME}=`);
 /** #12776: linha própria antes do 1º cabeçalho — as peças de `CAT_PREFIX_ITEM`, sem separador no fim. */
@@ -1705,6 +1713,12 @@ function catTail(afterAssign) {
 export function isHeredocDataCommand(command) {
   if (typeof command !== "string" || command.includes("\r")) return false;
   const lines = command.split("\n");
+  for (const re of CAT_WRITE_ONLY_RES) {
+    const m = re.exec(lines[0]);
+    if (!m) continue;
+    const close = heredocCloseLine(lines, 1, m[1]);
+    if (close !== -1 && /^\s*$/.test(lines.slice(close + 1).join("\n"))) return true;
+  }
   for (const { re, tail } of HEAD_FORMS) {
     const m = re.exec(lines[0]);
     if (!m) continue;
