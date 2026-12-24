@@ -88,22 +88,23 @@ concurrency:
 env:
   PUPPETEER_SKIP_DOWNLOAD: "true"
 
+# #16865: dois jobs. `build` roda `npm ci`, os geradores e os testes SEM segredo
+# nenhum e entrega só um patch; `publish` tem o token do App e não instala nem
+# executa dependência do npm.
 jobs:
-  regen:
+  build:
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    environment: bot-pr
-    timeout-minutes: 45
-    # GITHUB_TOKEN só lê (checks da PR); quem escreve é o token do App.
+    timeout-minutes: 20
     permissions:
-      actions: read
-      checks: read
       contents: read
-      pull-requests: read
-      statuses: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: master
+          # Mesmo commit do `publish`, para o patch aplicar.
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -157,13 +158,17 @@ jobs:
       - name: Detectar mudança na home/índice
         id: diff
         run: |
-          if git diff --quiet -- workers/site/public/index.html workers/site/public/archive workers/site/public/feed.xml workers/site/public/videos; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "Home e índice do acervo já estão atualizados — nada a fazer."
-          else
+          set -euo pipefail
+          # `add` + `diff --cached`: página NOVA (untracked) também conta.
+          git add -- workers/site/public/index.html workers/site/public/archive workers/site/public/feed.xml workers/site/public/videos
+          git diff --cached --binary > "$RUNNER_TEMP/regen.patch"
+          if [ -s "$RUNNER_TEMP/regen.patch" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "Mudou:"
-            git diff --stat -- workers/site/public/index.html workers/site/public/archive workers/site/public/feed.xml workers/site/public/videos
+            git diff --cached --stat
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Home e índice do acervo já estão atualizados — nada a fazer."
           fi
 
       - name: Testar artefatos do site antes do merge
@@ -188,12 +193,49 @@ jobs:
           test/site-feed-8333.test.ts
           test/site-videos-13323.test.ts
 
+      - name: Entregar o patch ao job de publicação
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: regen-home-patch
+          path: ${{ runner.temp }}/regen.patch
+          if-no-files-found: error
+          retention-days: 3
+          # "Re-run all jobs" reenvia o mesmo nome.
+          overwrite: true
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: bot-pr
+    timeout-minutes: 45
+    # GITHUB_TOKEN só lê (checks da PR); quem escreve é o token do App.
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # O commit que disparou a run, nunca um valor vindo do `build`: quem
+          # roda npm não escolhe o código que roda com o token (#16865).
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Baixar o patch
+        if: needs.build.outputs.changed == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: regen-home-patch
+          path: ${{ runner.temp }}
+
       # #16376: token do App `diaria-ci-pr`. PR aberta com ele dispara a CI (a
       # do GITHUB_TOKEN não dispara). O segredo vive no environment `bot-pr`,
-      # que só aceita a branch master. Emitido só depois do `npm ci` e dos testes.
+      # que só aceita a branch master. Emitido só neste job, sem `npm ci` (#16865).
       - name: Token do App para abrir a PR
         id: app
-        if: steps.diff.outputs.changed == 'true'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: '6370073'
@@ -203,7 +245,7 @@ jobs:
 
       - name: Commitar e abrir PR
         id: pr
-        if: steps.diff.outputs.changed == 'true'
+        if: needs.build.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
@@ -216,11 +258,11 @@ jobs:
           git config user.email "372935727+diaria-ci-pr[bot]@users.noreply.github.com"
 
           git checkout -B "$BRANCH"
-          # Pathspec explícito, nunca `git add -A`: o runner pode ter
-          # subproduto de `npm ci`/build no working tree, e esta unidade
-          # publica só o que ela mesma gera: a home e o índice do acervo
-          # (`workers/site/public/archive/`, #8353).
-          git add -- workers/site/public/index.html workers/site/public/archive workers/site/public/feed.xml workers/site/public/videos
+          # O patch vem do job que rodou código do npm: só entra o que este
+          # workflow gera (nem o script de merge, que roda com o token).
+          bash .github/scripts/apply-bot-patch.sh "$RUNNER_TEMP/regen.patch" \
+            workers/site/public/index.html workers/site/public/archive \
+            workers/site/public/feed.xml workers/site/public/videos
           git commit -m "chore(#7686): regenera home das 06:00 BRT" \
                      -m "Regeneração automática de workers/site/public/index.html e do índice do acervo (workers/site/public/archive/, #8353) para incluir a edição cuja data de envio chegou. Gerado por .github/workflows/regen-home.yml."
           git push --force origin "$BRANCH"
@@ -256,8 +298,16 @@ jobs:
             echo "head-sha=$(git rev-parse HEAD)"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Fechar PRs antigas da home
+        # #16865: a branch leva a data, então a PR que ficou vermelha num dia
+        # anterior não é reusada. A de hoje (ou o master sem mudança) a substitui.
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          KEEP: ${{ steps.pr.outputs.number }}
+        run: bash .github/scripts/close-stale-regen-prs.sh
+
       - name: Mergear quando os checks passarem
-        if: steps.diff.outputs.changed == 'true'
+        if: needs.build.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           MERGE_TOKEN: ${{ steps.app.outputs.token }}
@@ -266,7 +316,7 @@ jobs:
         run: bash .github/scripts/merge-bot-pr.sh
 
       - name: Confirmar que o merge entrou em master
-        if: steps.diff.outputs.changed == 'true'
+        if: needs.build.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.pr.outputs.number }}
