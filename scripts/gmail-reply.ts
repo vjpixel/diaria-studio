@@ -6,7 +6,8 @@
  *   npx tsx scripts/gmail-reply.ts --message-id ID --body-file resposta.txt --from ALIAS
  *     cria o RASCUNHO, relê e confere. Não envia.
  *   ... --send --draft-id ID_DO_RASCUNHO
- *     envia o rascunho revisado (nunca cria outro) e confere nos Enviados que saiu uma vez.
+ *     envia o rascunho revisado (nunca cria outro) e confere nos Enviados que saiu uma vez,
+ *     pelo alias.
  *
  * `ALIAS` é o remetente (o alias do editor em diar.ia.br). `ID` é o id da mensagem recebida na API do Gmail (o mesmo que o conector
  * mostra). O arquivo é texto puro.

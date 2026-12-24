@@ -15,6 +15,8 @@
  * - reference/rest/v1/users.drafts/list: o `message` de cada rascunho traz só
  *   `id` e `threadId`. É daí que saem os rascunhos da conversa; a referência de
  *   `users.threads` não garante que ela os devolva.
+ * - reference/rest/v1/users.messages/get: `format=metadata` traz id, rótulos e
+ *   cabeçalhos. É de onde sai o `From` do que foi enviado.
  * - reference/rest/v1/users.drafts, users.messages, users.threads,
  *   users.settings.sendAs: o escopo `gmail.modify`, já pedido por
  *   `oauth-setup.ts`, cobre todas as chamadas daqui.
@@ -91,11 +93,18 @@ export function encodeHeaderText(value: string): string {
 
 export function textToHtml(text: string): string {
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // O link sai do texto cru e só depois cada pedaço é escapado: escapar antes
+  // cola o `&gt;` de `<https://…>` na URL.
+  const url = /(https?:\/\/[^\s<>"“”«»]*[^\s<>"“”«»'‘’.,;:!?)\]])/;
   const paragraphs = text
     .trim()
     .split(/\n{2,}/)
     .map((p) => {
-      const linked = esc(p).replace(/https?:\/\/[^\s<]*[^\s<.,;:!?)\]]/g, (u) => `<a href="${u}">${u}</a>`);
+      // Com o grupo de captura, os índices ímpares do split são as URLs.
+      const linked = p
+        .split(new RegExp(url, "g"))
+        .map((s, i) => (i % 2 ? `<a href="${esc(s)}">${esc(s)}</a>` : esc(s)))
+        .join("");
       return `<p>${linked.replace(/\n/g, "<br>")}</p>`;
     });
   return `<div dir="ltr">${paragraphs.join("")}</div>`;
@@ -125,6 +134,9 @@ export function buildPlan(
   if (!to.length) throw new GmailReplyError("não achei o destinatário na mensagem original");
   if (to.some((a) => ownAddresses.includes(a)))
     throw new GmailReplyError("a mensagem indicada é sua; passe o id da mensagem recebida");
+  // Também barra a leitura errada de nome sem aspas com vírgula e `@`.
+  if (to.length > 1)
+    throw new GmailReplyError(`a resposta iria para mais de um destinatário (${to.join(", ")}); responda pelo Gmail`);
   const subject = decodeWords(header(original, "Subject"));
   const previous = header(original, "References") || header(original, "In-Reply-To");
   const text = body.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").trim();
@@ -357,6 +369,21 @@ export async function replyInThread(opts: ReplyOptions, deps: ReplyDeps): Promis
   if (!after.length)
     throw new GmailReplyError(
       `${sendError ? `o envio falhou (${sendError})` : `a API devolveu a mensagem ${sentId}`} e ela não aparece nos Enviados. Confira no Gmail antes de repetir.`,
+      true,
+    );
+  // O rascunho conferido não garante o remetente do que saiu.
+  let sentFrom: string[];
+  try {
+    sentFrom = addresses(header(await call<GmailMessage>(`/messages/${after[0]}?format=metadata`), "From"));
+  } catch (e) {
+    throw new GmailReplyError(
+      `saiu (${after[0]}), mas não consegui conferir o remetente (${(e as Error).message}). Confira no Gmail; não repita.`,
+      true,
+    );
+  }
+  if (sentFrom.length !== 1 || sentFrom[0] !== plan.from)
+    throw new GmailReplyError(
+      `saiu (${after[0]}) com o remetente ${sentFrom.join(", ") || "(vazio)"}, pedido ${plan.from}. Não repita.`,
       true,
     );
   return { status: "sent", messageId: after[0], ...base };
