@@ -73,34 +73,29 @@ def paineis(im, n, m):
         cortes = [0]
         for k in range(1, n):
             c = round(tam * k / n)
-            a, b = int(c - tam * 0.022), int(c + tam * 0.022)
-            # Alinha a borda repetida antes de descontá-la: a emenda e a mesa podem
-            # estar deslocadas juntas. A correlação casa a borda forte com sua cópia
-            # no extremo da folha, sem usar a divisa ideal como origem da cena.
             raio = round(tam * 0.022)
+            a, b = c - raio, c + raio + 1
             offsets = np.arange(-raio, raio + 1)
-            referencia = np.zeros(len(offsets), np.float32)
-            for lado in (-1, 1):
-                indices = tam - 1 + offsets if lado < 0 else offsets
+            perfil = np.zeros(len(offsets), np.float32)
+            # As duas bordas da cena se deslocam juntas. Alinhar cada extremo
+            # sozinho pode casar a borda fraca com a forte do extremo oposto.
+            # d[i] fica entre i e i+1: o pé usa tam+offset, não tam-1+offset.
+            for indices in (tam + offsets, offsets):
                 validos = (indices >= 0) & (indices < len(d))
-                perfil = np.zeros(len(offsets), np.float32)
-                perfil[validos] = d[indices[validos]]
-                if not perfil.any():
-                    continue
-                janela = d[c - 2 * raio : c + 2 * raio + 1]
-                correlacao = np.correlate(janela, perfil, mode="valid")
-                deslocamento = int(np.argmax(correlacao)) - raio
-                origem = c + deslocamento - raio
-                for j, i in enumerate(range(c - raio, c + raio + 1)):
-                    r = i - origem
-                    referencia[j] = max(referencia[j], perfil[max(0, r - t) : max(0, r + t + 1)].max(initial=0))
+                perfil[validos] = np.maximum(perfil[validos], d[indices[validos]])
+            janela = d[c - 2 * raio : c + 2 * raio + 1]
+            correlacao = np.correlate(janela, perfil, mode="valid")
+            deslocamento = int(np.argmax(correlacao)) - raio if perfil.any() else 0
+            origem = c + deslocamento - raio
+            referencia = np.zeros(len(offsets), np.float32)
+            for j, i in enumerate(range(a, b)):
+                r = i - origem
+                referencia[j] = perfil[max(0, r - t) : max(0, r + t + 1)].max(initial=0)
             nota = []
             for i in range(a, b):
                 off, ref = i - c, 0.0
                 if abs(off) > t:
-                    r = i - c + raio
-                    if 0 <= r < len(referencia):
-                        ref = referencia[r]
+                    ref = referencia[i - a]
                 # O peso só desempata: emenda deslocada 2% ainda vale 0,4.
                 nota.append(max(0.0, d[i] - ref) * np.exp(-((off / (tam * 0.015)) ** 2) / 2))
             j = int(np.argmax(nota))

@@ -108,6 +108,20 @@ for desvio in (24, -24, 32, -32):
         ps = p.paineis(imagem.transpose(1, 0, 2).copy(), 4, 0)
         assert [x.shape[1] for x in ps[:4]] == esperado, f"mesa horizontal e desvio {desvio}"
 
+# #16772: bordas nos dois extremos devem compartilhar o deslocamento da emenda.
+for desvio in (0, 24, -24, 32, -32):
+    cortes = [0, 400 + desvio, 800 + desvio, 1200 + desvio, 1600]
+    folha = np.full((1600, 1600, 3), 100, np.uint8)
+    for a, b in zip(cortes, cortes[1:]):
+        folha[a + 10 : b - 16] = 200
+        folha[b - 16 : b] = 40
+        folha[a + 130 : b - 130] = 90
+    for imagem in (folha, folha[::-1].copy()):
+        esperado = list(np.diff(cortes)) if imagem is folha else list(np.diff(cortes))[::-1]
+        assert alturas(imagem) == esperado, f"duas bordas e desvio {desvio}: {alturas(imagem)}, esperado {esperado}"
+        ps = p.paineis(imagem.transpose(1, 0, 2).copy(), 4, 0)
+        assert [x.shape[1] for x in ps[:4]] == esperado, f"duas bordas horizontais e desvio {desvio}"
+
 # #16669: poses do roteiro deslocadas na horizontal (até 37 px na 261224).
 rng = np.random.default_rng(4)
 fim = np.full((p.H, p.W, 3), 60, np.uint8)
