@@ -246,6 +246,9 @@ function renderValorFonteDados(valor) {
   if (valor.amazonConfig && valor.amazonConfig.motivo) {
     parts.push(`Amazon: ${escapeHtml(valor.amazonConfig.motivo)}`);
   }
+  if (valor.amazonConfig && valor.amazonConfig.aviso) {
+    parts.push(`⚠ Amazon: ${escapeHtml(valor.amazonConfig.aviso)}`);
+  }
 
   // #10713: ARPU e churn saem do Kit (store unificado) quando há ativo Kit;
   // o snapshot Beehiiv é o fallback sem store.

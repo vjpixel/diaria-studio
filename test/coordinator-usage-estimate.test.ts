@@ -373,3 +373,26 @@ describe("#16468 — só o thread principal; acumulado antigo não vira base", (
     assert.deepEqual(est, { status: "ok", tokens: 40, cumulativeTokens: 130, sessionId: "s" });
   });
 });
+
+describe("#16586 — a estimativa lê só a sessão alvo", () => {
+  it("outra sessão do diretório não é varrida e o valor não muda", () => {
+    const root = tmpRoot();
+    const errors: string[] = [];
+    const original = console.error;
+    try {
+      writeTranscript(root, "alvo", [{ input: 10, cacheRead: 100, output: 5 }]);
+      writeTranscript(root, "outra", [{ input: 999, cacheRead: 999, output: 999 }]);
+      // `subagents` como ARQUIVO: quem varrer a outra sessão loga a falha do readdir.
+      const dir = join(root, ".claude-home", ".claude", "projects", encodeProjectDirName(root));
+      mkdirSync(join(dir, "outra"));
+      writeFileSync(join(dir, "outra", "subagents"), "x");
+      console.error = (...args: unknown[]) => void errors.push(args.join(" "));
+      const est = estimateCoordinatorUsage({ edition: "260902", agent: "develop", sessionId: "alvo", rootDir: root, homeDir: join(root, ".claude-home") });
+      assert.deepEqual(est, { status: "ok", tokens: 115, cumulativeTokens: 115, sessionId: "alvo" });
+      assert.deepEqual(errors, []);
+    } finally {
+      console.error = original;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
