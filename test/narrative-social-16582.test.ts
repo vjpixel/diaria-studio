@@ -90,6 +90,20 @@ describe("#16582 peça aprovada nas outras redes", () => {
     scheduled_at: "2026-12-25T12:00:00-03:00", media_format: "carousel", carousel_format: "desenho",
   };
 
+  it("reschedule do destaque: o último slide é o convite do Facebook, no comum e no ilustrado (#16031)", (t) => {
+    const keys = ["4x5", "carousel_p1", "carousel_p2", "carousel_p3", "carousel_cta"];
+    const images = {
+      ...Object.fromEntries(keys.map((k) => [`d1_${k}`, { url: `https://cdn.example/${k}.jpg` }])),
+      carousel_cta_facebook: { url: "https://cdn.example/fb.jpg" },
+    };
+    for (const [manifest, carousel_format] of [[[desenho], "desenho"], [[], "atual"]] as const) {
+      const dir = edition(t, [...manifest]);
+      writeFileSync(join(dir, "06-public-images.json"), JSON.stringify({ images }));
+      const media = fbRepostMedia(dir, { ...entry, carousel_format });
+      assert.equal(media.format === "carousel" && media.urls.at(-1), "https://cdn.example/fb.jpg", carousel_format);
+    }
+  });
+
   it("reschedule do destaque: recria o ilustrado; sem o manifesto, falha antes de qualquer escrita", async (t) => {
     assert.deepEqual(fbRepostMedia(edition(t, [desenho]), entry), { format: "carousel", urls: stills("d1") });
 
