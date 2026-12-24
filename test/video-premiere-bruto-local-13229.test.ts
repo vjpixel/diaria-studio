@@ -11,7 +11,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ctaCardFrames, CTA_CARD_DEFAULT_SHARE, type CtaCardAsset } from "../scripts/lib/diaria/video-cta-card.ts";
@@ -648,5 +648,16 @@ describe("#16565: pasta nova sob /Users/Shared reaproveita a antiga do home", ()
     writeFileSync(config, JSON.stringify({ publishing: { video: { premiere_root: drive, premiere_bruto_root: local } } }));
     assert.equal(await main([ED, "--config", config, "--clean-only"], { home, sharedRoot: shared }), 0);
     assert.equal(existsSync(local), true);
+  });
+
+  it("pasta antiga que aponta para dentro do Drive é recusada já na 1ª rodada", async () => {
+    const { home, shared, legacy, local } = setup();
+    const drive = join(home, "drive").replace(/\\/g, "/");
+    mkdirSync(join(drive, "copias"), { recursive: true });
+    mkdirSync(join(home, "Projects"), { recursive: true });
+    symlinkSync(join(drive, "copias"), legacy, "junction");
+    const config = join(home, "config.json");
+    writeFileSync(config, JSON.stringify({ publishing: { video: { premiere_root: drive, premiere_bruto_root: local } } }));
+    assert.equal(await main([ED, "--config", config, "--clean-only"], { home, sharedRoot: shared }), 2);
   });
 });

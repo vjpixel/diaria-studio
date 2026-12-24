@@ -708,11 +708,12 @@ export async function main(argv: readonly string[], deps: { now?: () => Date; ho
     console.error(`prepara-bruto-mac: falta ${!driveRoot ? "a pasta do Drive (--drive-root ou publishing.video.premiere_root)" : "a pasta local (--local-root ou publishing.video.premiere_bruto_root)"}. No Mac o config lido é o do checkout de lá: git pull, ou passe --local-root`);
     return 2;
   }
+  // antes da checagem abaixo: o realpath precisa enxergar para onde o atalho aponta (#16565)
+  if (!opt.localRoot) linkLegacyLocalRoot(localRoot, deps.home ?? homedir(), deps.sharedRoot);
   if (isInsidePath(localRoot, driveRoot) || isInsidePath(realpathNearest(localRoot), realpathNearest(driveRoot))) {
     console.error(`prepara-bruto-mac: a pasta local (${localRoot}) não pode ficar dentro da do Drive (${driveRoot}), nem por symlink`);
     return 2;
   }
-  if (!opt.localRoot) linkLegacyLocalRoot(localRoot, deps.home ?? homedir(), deps.sharedRoot);
   const today = todayAAMMDD((deps.now ?? (() => new Date()))());
   if (!opt.noClean) runCleanup({ localRoot, driveRoot, today, current: opt.edition, dryRun: opt.dryRun });
   if (opt.cleanOnly) return 0;
