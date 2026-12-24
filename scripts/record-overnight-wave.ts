@@ -115,6 +115,7 @@ function emitWaveTokenCheckpoint(target: WaveCheckpointTarget): void {
     console.error(`[record-overnight-wave] checkpoint de token não gravado: ${target.reason}`);
     return;
   }
+  console.log("[record-overnight-wave] onda gravada; estimando tokens (lê o transcript da sessão)...");
   try {
     const result = estimateCoordinatorUsage({
       edition: target.edition,

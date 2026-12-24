@@ -96,16 +96,18 @@ export function updatePlan(path: string, mutate: (plan: Plan) => void): void {
   savePlan(path, fresh);
 }
 /**
- * Wave checkpoint: the estimate runs first (a failed estimate records no
- * checkpoint) and outside the read-modify-write, which touches only
- * `wave_checkpoints[wave]` of a fresh read (#14584).
+ * Wave checkpoint: written BEFORE the estimate, so a caller timeout does not
+ * lose it (#16586). A lost estimate is recovered by the next checkpoint, whose
+ * delta is measured from the last recorded total. The read-modify-write
+ * touches only `wave_checkpoints[wave]` of a fresh read (#14584).
  */
 export function recordWaveEnd(path: string, wave: string, runEstimate: () => unknown, at: () => string = () => new Date().toISOString()): void {
-  runEstimate();
   const stamp = at();
   updatePlan(path, fresh => {
     fresh.wave_checkpoints = { ...(fresh.wave_checkpoints as Record<string, string> ?? {}), [wave]: stamp };
   });
+  console.log(`plan-record-merge: checkpoint da onda ${wave} gravado; estimando tokens (lê o transcript da sessão)...`);
+  runEstimate();
 }
 function unitGroups(rows: Entry[]): Map<string, Entry[]> {
   const groups = new Map<string, Entry[]>();
@@ -133,6 +135,7 @@ function main(): void {
     const groups = unitGroups(rows);
     if (action === 'check' || action === 'wave-end') {
       const findings: string[] = [];
+      console.log(`plan-record-merge: conferindo ${groups.size} unidade(s) no GitHub...`);
       for (const [key, unit] of groups) {
         const [repo, branch] = key.split('|');
         const pulls = gh(['pr', 'list', '-R', repo, '--head', branch, '--state', 'merged', '--json', 'number,headRefName,mergedAt', '--limit', '100']) as Pull[];
@@ -153,7 +156,7 @@ function main(): void {
         for (const wave of new Set(rows.map(e => e.wave).filter((w): w is string => !!w))) {
           const unit = rows.filter(e => e.wave === wave);
           if (unit.every(isTerminalUnit) && !checkpoints[wave]) {
-            throw new Error(`Onda ${wave} concluída sem estimativa: execute wave-end --wave ${wave}`);
+            throw new Error(`Onda ${wave} concluída sem checkpoint: execute wave-end --wave ${wave}`);
           }
         }
       }

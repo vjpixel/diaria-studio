@@ -370,6 +370,8 @@ export type CacReportLtvSection =
       churnMensal?: { organico: number; comLimpeza: number };
       /** Início do período de churn no modo Kit (menor `entered_at`). */
       churnDesde?: string;
+      /** Receita manual da Amazon velha, sem data válida ou sem valor (#16532). */
+      avisoAmazon?: string;
     }
   | { applied: false; reason: string };
 
@@ -639,8 +641,11 @@ export function computeLtvSection(
   env: Readonly<Record<string, string | undefined>> = process.env as Record<string, string | undefined>,
   opts: ComputeLtvSectionOptions = {},
 ): CacReportLtvSection {
-  const section = computeLtvSectionCore(report, backupRoot, snapshotDate, rootDir, now, env, opts);
+  let section = computeLtvSectionCore(report, backupRoot, snapshotDate, rootDir, now, env, opts);
   if (!section.applied) return section;
+  const amazon = loadAmazonRevenueConfig(rootDir, now());
+  const avisoAmazon = amazon.motivo ?? amazon.aviso;
+  if (avisoAmazon) section = { ...section, avisoAmazon };
   // Snapshots Beehiiv só descrevem a população no modo Beehiiv (#10703).
   if (section.populacao === "kit-store") return section;
   const dates = listSnapshotDates(backupRoot);
@@ -907,6 +912,7 @@ function fmtBrl(n: number | null): string {
  *  aparecem também quando o LTV fica indisponível, pra mostrar o que deu. */
 function formatLtvTraceLines(s: Extract<CacReportLtvSection, { applied: true }>): string[] {
   const out: string[] = [];
+  if (s.avisoAmazon) out.push(`⚠ Amazon: ${s.avisoAmazon}`);
   if (s.arpuMensalBrl != null) {
     out.push(`ARPU mensal: ${fmtBrl(s.arpuMensalBrl)} por ativo${s.fontesSemDado?.length ? " (PISO)" : ""}.`);
   }
