@@ -126,3 +126,10 @@ O alarme de erro que monitorava este worker (`Diaria-Cursos-Error-Alarm`) foi
 removido pela auditoria de alarmes do #6798 (01/09/2026) — 279 execuções, 0
 disparos, sem sinal suficiente pra justificar manutenção. Ver
 `docs/cursos-worker-alarm-setup.md` seção "Alarme de erro — removido".
+
+## Curso novo só entra aberto (#16394)
+
+O seed é público. Curso acrescentado depois de 24/12/2026 precisa ficar aberto
+no teaser (`featured: true`, ou `teaser: true` dentro da cota). Curso novo
+fechado exigiria servir o catálogo pelo KV, caminho que ainda não existe.
+`test/gate-fonte-fora-do-repo-16394.test.ts` reprova.
