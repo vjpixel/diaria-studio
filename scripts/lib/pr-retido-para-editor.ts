@@ -42,6 +42,8 @@
  *   tira só ela do lote — `scripts/run-merge-train.ts`, #10294).
  */
 
+import { isSameRepoDependabotPr, isTrustedListedPr } from "./trusted-item-author.ts";
+
 export const RETIDO_PARA_EDITOR_LABEL = "retido-para-editor";
 export const RETIDO_PARA_EDITOR_MARKER = "<!-- retido-para-editor -->";
 /**
@@ -101,4 +103,33 @@ export function evaluatePrRetido(input: PrRetidoInput): PrRetidoResult {
     };
   }
   return { retido: false, reason: "sem sinal de retenção" };
+}
+
+export interface PrMergeBlockInput extends PrRetidoInput {
+  /** Cru do `gh pr view --json isCrossRepository`. */
+  isCrossRepository: unknown;
+  /** Cru do `gh pr view --json author` (`{login, is_bot}`; o `gh pr view` não expõe a associação). */
+  author: unknown;
+}
+
+/**
+ * Condição 3 dos caminhos que MERGEIAM (#16734): origem da PR + retenção.
+ * PR de fork ou de autor sem vínculo sai `retido: true` sem depender de label
+ * (tirar label não libera); origem ilegível sai `null` (fail-closed). Os
+ * consumidores que só perguntam "o editor reteve?" usam `evaluatePrRetido`.
+ */
+export function evaluatePrMergeBlock(input: PrMergeBlockInput): PrRetidoResult {
+  const login = (input.author as { login?: unknown } | null | undefined)?.login;
+  if (typeof input.isCrossRepository !== "boolean" || typeof login !== "string" || login === "") {
+    return { retido: null, reason: "origem ou autor da PR ilegível — fail-closed, não mergear (#16734)" };
+  }
+  if (!isTrustedListedPr(input) && !isSameRepoDependabotPr(input)) {
+    return {
+      retido: true,
+      reason: input.isCrossRepository
+        ? "PR de outro repositório (fork) — as automações não mergeiam, decisão do editor (#16734)"
+        : "PR de autor sem vínculo com o repo — as automações não mergeiam, decisão do editor (#16734)",
+    };
+  }
+  return evaluatePrRetido(input);
 }

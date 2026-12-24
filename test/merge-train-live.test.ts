@@ -73,17 +73,18 @@ function noThreadsJson(): string {
   return JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } } });
 }
 
-/** Resposta padrão pra `gh pr view --json labels,body` (#10294): sem retenção. */
+/** Resposta padrão pra `gh pr view` da condição 3 (#10294): sem retenção. */
+const ORIGEM_OK = { isCrossRepository: false, author: { login: "vjpixel", is_bot: false } };
 function notRetidoJson(): string {
-  return JSON.stringify({ labels: [{ name: "bug" }], body: "Closes #10" });
+  return JSON.stringify({ labels: [{ name: "bug" }], body: "Closes #10", ...ORIGEM_OK });
 }
 /** PR retida para o editor via label (#10278). */
 function retidoJson(): string {
-  return JSON.stringify({ labels: [{ name: "retido-para-editor" }], body: "Closes #10" });
+  return JSON.stringify({ labels: [{ name: "retido-para-editor" }], body: "Closes #10", ...ORIGEM_OK });
 }
-/** Roteia `gh pr view {pr} --json labels,body` de UM PR específico. */
+/** Roteia `gh pr view {pr}` da condição 3 de UM PR específico. */
 function isRetidoView(pr: number) {
-  return (a: string[]) => a[0] === "pr" && a[1] === "view" && a[2] === String(pr) && a.includes("labels,body");
+  return (a: string[]) => a[0] === "pr" && a[1] === "view" && a[2] === String(pr) && a.includes("labels,body,isCrossRepository,author");
 }
 
 /** #13461: HEAD sintético (40 hex) estável por número de PR. */
@@ -117,7 +118,7 @@ class FakeTrainRunner implements TrainRunner {
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("state,mergedAt"), () => ok(JSON.stringify({ state: "OPEN", mergedAt: null })))
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("statusCheckRollup"), () => ok(ciPassJson()))
       .on("gh", (a) => a[0] === "api" && a[1] === "graphql", () => ok(noThreadsJson()))
-      .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("labels,body"), () => ok(notRetidoJson()))
+      .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("labels,body,isCrossRepository,author"), () => ok(notRetidoJson()))
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("title,body,commits"), () => ok(JSON.stringify({ title: "fix: exemplo", body: "Closes #10" })))
       .withBaseFresh()
       .withBranchDeleteOk();
@@ -1689,9 +1690,23 @@ describe("checkPrRetido / partitionRetidoCandidates (#10294)", () => {
 
   it("marcador no corpo → retido true", () => {
     const runner = new FakeTrainRunner().on("gh", isRetidoView(7), () =>
-      ok(JSON.stringify({ labels: [], body: "x\n<!-- retido-para-editor -->\n" })),
+      ok(JSON.stringify({ labels: [], body: "x\n<!-- retido-para-editor -->\n", ...ORIGEM_OK })),
     );
     assert.equal(checkPrRetido(runner, 7).retido, true);
+  });
+
+  it("PR de fork ou de autor sem vínculo nunca entra no trem nem passa a condição 3 (#16734)", () => {
+    for (const origem of [
+      { ...ORIGEM_OK, isCrossRepository: true },
+      { ...ORIGEM_OK, author: { login: "outra-conta", is_bot: false } },
+    ]) {
+      const view = () => ok(JSON.stringify({ labels: [], body: "", ...origem }));
+      const runner = new FakeTrainRunner().withGate2Green().on("gh", isRetidoView(100), view);
+      assert.deepEqual(partitionRetidoCandidates(runner, [100]).eligible, []);
+      const result = revalidateGate2(runner, 100);
+      assert.equal(result.ok, false);
+      assert.equal(result.retido, true);
+    }
   });
 
   it("gh falha ou JSON malformado → retido null (fail-closed, nunca livre)", () => {
@@ -1703,7 +1718,7 @@ describe("checkPrRetido / partitionRetidoCandidates (#10294)", () => {
 
   it("separa elegíveis e excluídos preservando a ordem — o retido nunca entra no lote", () => {
     const runner = new FakeTrainRunner()
-      .on("gh", (a) => a.includes("labels,body"), () => ok(notRetidoJson()))
+      .on("gh", (a) => a.includes("labels,body,isCrossRepository,author"), () => ok(notRetidoJson()))
       .on("gh", isRetidoView(2), () => ok(retidoJson()))
       .on("gh", isRetidoView(4), () => fail("timeout"));
     const { eligible, excluded } = partitionRetidoCandidates(runner, [1, 2, 3, 4]);

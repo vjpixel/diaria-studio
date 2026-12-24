@@ -108,7 +108,7 @@ describe("registerPendingDataWrites (#12034)", () => {
 
 describe("buildPendingDataWritesFinding (#12034)", () => {
   it("família evento (nunca auto-fecha), fingerprint por PR, prioridade P2", () => {
-    const f = buildPendingDataWritesFinding({ number: 7, title: "t", url: "u" }, [{ line: "`data/a.json`: k de 1 para 2", path: "data/a.json" }]);
+    const f = buildPendingDataWritesFinding({ number: 7, title: "t", url: "u" }, [{ line: "`data/a.json`: k de 1 para 2", path: "data/a.json", refusal: null }]);
     assert.equal(f.family, "evento");
     assert.equal(f.fingerprint, "pr-7");
     assert.equal(f.priority, "P2");

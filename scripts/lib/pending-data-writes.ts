@@ -22,6 +22,8 @@
  * consumidor registra e mostra, nunca aplica sozinho.
  */
 
+import { posix } from "node:path";
+
 /** Título da seção: `##`/`###`, "Escrita pendente em", `data/` com ou sem
  * crase, sufixo livre (o `(#11780)` do formato canônico é opcional aqui). */
 const HEADING_RE = /^ {0,3}#{2,3}[ \t]+Escrita pendente em[ \t]+`?data\/`?/i;
@@ -29,14 +31,44 @@ const HEADING_RE = /^ {0,3}#{2,3}[ \t]+Escrita pendente em[ \t]+`?data\/`?/i;
 const ANY_HEADING_RE = /^ {0,3}(#{1,6})[ \t]+/;
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 const LIST_ITEM_RE = /^[ \t]*[-*+][ \t]+(.*\S)[ \t]*$/;
-/** 1º code span que começa com `data/` — o caminho declarado na linha. */
-const DATA_PATH_RE = /`(data\/[^`]+)`/;
+/** Conteúdo de cada code span da linha. */
+const CODE_SPAN_RE = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g;
+/** Pastas/arquivos de `data/` que uma linha de PR nunca pode mandar gravar. */
+const SENSITIVE_SEGMENT_RE = /^\.|credential|^sessions$|^auditoria-seguranca$/i;
+/** Cabeçalho por PR do bloco agregado (`buildAggregatedPendingDataWritesSection`). */
+const AGGREGATE_HEADER_RE = /^PR #\d+:$/;
+
+/** Caminho declarado na linha, ou o motivo da recusa (#16739). Só texto: não segue symlink. */
+function checkDeclaredPath(text: string): { path: string | null; refusal: string | null } {
+  const refuse = (refusal: string) => ({ path: null, refusal });
+  const spans = [...text.matchAll(CODE_SPAN_RE)].map((m) => m[2].trim());
+  if (spans.some((s) => s.split(/[\\/]/).includes(".."))) return refuse("caminho com `..`");
+  if (/^([\\/~]|[A-Za-z]:)/.test(spans[0] ?? "")) return refuse("caminho absoluto");
+  let path: string | null = null;
+  for (const span of spans) {
+    const normalized = posix.normalize(span);
+    if (!normalized.startsWith("data/")) continue;
+    if (span.includes("\\")) return refuse("caminho com barra invertida");
+    const segments = normalized.split("/").slice(1).filter(Boolean);
+    if (segments.length === 0) return refuse("a pasta `data/` inteira");
+    if (segments.some((s) => SENSITIVE_SEGMENT_RE.test(s))) return refuse("arquivo ou pasta sensível de `data/`");
+    path ??= normalized;
+  }
+  return path ? { path, refusal: null } : refuse("sem caminho `data/...` em crase");
+}
 
 export interface PendingDataWrite {
   /** Texto do item de lista, sem o marcador `- ` (como o coordenador o lê). */
   readonly line: string;
-  /** Caminho `data/...` citado em crase na linha, ou `null` se não houver. */
+  /** Caminho `data/...` citado em crase na linha; `null` quando recusada. */
   readonly path: string | null;
+  /** Por que a linha não deve ser aplicada (#16739); `null` = caminho aceito. */
+  readonly refusal: string | null;
+}
+
+/** A linha como sai para quem vai aplicar: recusada leva o aviso na frente. */
+export function formatPendingDataWrite(w: PendingDataWrite): string {
+  return w.refusal ? `RECUSADA, não aplicar (${w.refusal}): ${w.line}` : w.line;
 }
 
 export interface PendingDataWritesSection {
@@ -92,8 +124,8 @@ export function extractPendingDataWrites(body: string): PendingDataWritesSection
     const item = LIST_ITEM_RE.exec(line);
     if (!item) continue;
     const text = item[1];
-    const path = DATA_PATH_RE.exec(text);
-    writes.push({ line: text, path: path ? path[1] : null });
+    if (AGGREGATE_HEADER_RE.test(text)) continue;
+    writes.push({ line: text, ...checkDeclaredPath(text) });
   }
 
   return { present, writes };
@@ -116,7 +148,7 @@ export const PENDING_DATA_WRITES_HEADING = "## Escrita pendente em `data/` (#117
 export function buildAggregatedPendingDataWritesSection(perPr: readonly PrPendingDataWrites[]): string {
   const withWrites = perPr.filter((p) => p.writes.length > 0);
   if (withWrites.length === 0) return "";
-  const blocks = withWrites.map((p) => [`- PR #${p.pr}:`, ...p.writes.map((w) => `  - ${w.line}`)].join("\n"));
+  const blocks = withWrites.map((p) => [`- PR #${p.pr}:`, ...p.writes.map((w) => `  - ${formatPendingDataWrite(w)}`)].join("\n"));
   return (
     `${PENDING_DATA_WRITES_HEADING}\n\n` +
     "Agregado das PRs do lote (#12026). Aplicar cada linha no checkout principal depois do merge deste PR-trem.\n\n" +

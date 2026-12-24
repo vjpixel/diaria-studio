@@ -38,7 +38,7 @@
  */
 
 import { applyCliAction, type CliSpec, isMainModule, getIntArg } from "./lib/cli-args.ts";
-import { extractPendingDataWrites, type PendingDataWrite } from "./lib/pending-data-writes.ts";
+import { extractPendingDataWrites, formatPendingDataWrite, type PendingDataWrite } from "./lib/pending-data-writes.ts";
 import { defaultAlarmGhRun, ensureAlarmIssue, type AlarmFinding, type GhRunFn } from "./lib/alarm-issues.ts";
 
 export const PENDING_DATA_WRITES_CHECK = "escrita-pendente-data";
@@ -77,7 +77,7 @@ export function buildPendingDataWritesFinding(
     "que permita gravar no `data/` compartilhado sem julgamento. Aplicar cada linha no checkout " +
     "principal (Edit cirúrgico, #495), registrar e fechar esta issue.\n\n" +
     "## Escrita pendente\n\n" +
-    writes.map((w) => `- ${w.line}`).join("\n") +
+    writes.map((w) => `- ${formatPendingDataWrite(w)}`).join("\n") +
     "\n\nPrioridade P2: a escrita faz parte do estado pós-merge e, sem esta issue, ficaria sem registro nenhum.";
   return {
     check: PENDING_DATA_WRITES_CHECK,

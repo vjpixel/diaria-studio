@@ -92,7 +92,7 @@
 
 import { isMainModule, parseArgs, getIntArg, getStringArg } from "./lib/cli-args.ts";
 import { composeTrainBatches, summarizeTrainCiRuns, type TrainCandidate, type TrainPrInfo } from "./lib/merge-train.ts";
-import type { PrPendingDataWrites } from "./lib/pending-data-writes.ts";
+import { formatPendingDataWrite, type PrPendingDataWrites } from "./lib/pending-data-writes.ts";
 import { filesForPr, discoverOpenPrs, parsePrsArg } from "./lib/merge-train-discovery.ts";
 import {
   screenTrainPrs,
@@ -236,7 +236,7 @@ export function formatPendingDataWritesReport(list: readonly PrPendingDataWrites
   ];
   for (const p of list) {
     lines.push(`  PR #${p.pr}:`);
-    for (const w of p.writes) lines.push(`    - ${w.line}`);
+    for (const w of p.writes) lines.push(`    - ${formatPendingDataWrite(w)}`);
   }
   for (const p of list) {
     lines.push(`run-merge-train: escrita-pendente-json ${JSON.stringify({ pr: p.pr, writes: p.writes })}`);
