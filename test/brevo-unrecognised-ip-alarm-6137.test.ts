@@ -13,7 +13,7 @@
  */
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GhSpawnResult, GhRunFn } from "../scripts/lib/shared/gh-run.ts";
@@ -759,4 +759,41 @@ describe("#16599: sem POLL_SECRET, reusa a issue aberta da conta", () => {
       __resetUnrecognisedIpAlarmTestOverrides();
     }
   });
+});
+
+
+describe("runner padrão recusa gh na suíte (#16711)", () => {
+  for (const nodeContext of ["child-v8", undefined]) {
+    it(`recusa sem run injetado (NODE_TEST_CONTEXT=${nodeContext ?? "ausente"})`, () => {
+      const dir = mkdtempSync(join(tmpdir(), "brevo-test-guard-16711-"));
+      const marker = join(dir, "gh-called");
+      const saved = { PATH: process.env.PATH, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT, DIARIA_TEST_SUITE: process.env.DIARIA_TEST_SUITE };
+      const errors: string[] = [];
+      const originalError = console.error;
+      try {
+        // Binário sentinela: até uma regressão nunca alcança o gh autenticado.
+        writeFileSync(join(dir, "gh"), `#!/bin/sh\nprintf called > '${marker}'\nexit 1\n`, { mode: 0o755 });
+        process.env.PATH = dir;
+        process.env.DIARIA_TEST_SUITE = "1";
+        if (nodeContext) process.env.NODE_TEST_CONTEXT = nodeContext;
+        else delete process.env.NODE_TEST_CONTEXT;
+        console.error = (...args) => { errors.push(args.join(" ")); };
+        __resetUnrecognisedIpAlarmTestOverrides();
+        const finding = buildUnrecognisedIpFinding({
+          account: "clarice", ip: IP, endpoint: "/contacts", timestamp: new Date(), hostIPv4: null, hostIPv6: null,
+        });
+        assert.equal(reportUnrecognisedIpFinding(finding, { cwd: dir, statePath: join(dir, "state.json") }), false);
+        assert.equal(existsSync(marker), false, "gh não pode ser spawnado");
+        assert.match(errors.join("\n"), /RECUSADO.*contexto de teste/);
+      } finally {
+        console.error = originalError;
+        for (const [key, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+        __resetUnrecognisedIpAlarmTestOverrides();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
 });
