@@ -18,7 +18,7 @@
  * Só `import type` de `scheduled-tasks.ts`: um import de VALOR de lá fecharia
  * um ciclo de módulos (aquele arquivo importa este), e uma constante lida no
  * topo deste arquivo cairia na TDZ. Por isso as constantes que as entradas
- * usam (`GSC_URL_INSPECTION_DAILY_QUOTA`, `GOOGLE_ADS_CONFIRMATION_*`) moram
+ * usam (`GSC_URL_INSPECTION_DAILY_QUOTA`) moram
  * aqui. Trava: `test/scheduled-tasks-table-split-14121.test.ts`.
  */
 
@@ -31,38 +31,6 @@ import type { RegisteredScheduledTaskDefinition } from "./scheduled-tasks.ts";
  * soma real sem ninguém notar; ver teste em test/scheduled-tasks.test.ts
  * que soma os dois valores contra esta constante). */
 export const GSC_URL_INSPECTION_DAILY_QUOTA = 2000;
-
-/**
- * Ação de conversão de CONFIRMAÇÃO do Google Ads — destino do lote diário
- * `Diaria-Google-Ads-Confirmations-Upload` (#8555/#8573).
- *
- * `7762768203` = "Assinatura Confirmada (upload ECL - #7770)",
- * tipo `UPLOAD_CLICKS`, categoria `SIGNUP`, **`primary_for_goal = false`**.
- * Reativada de `REMOVED` pra `ENABLED` em 20/09/2026, confirmada por
- * releitura da API (`edicoes.jsonl`).
- *
- * **Secundária de propósito.** A ação de destino do lote precisa ser
- * distinta da de CADASTRO (`7418673798`, a única primária) — subir
- * confirmação na ação de cadastro contaria o mesmo assinante duas vezes,
- * que é a classe de erro que a #8572 acabou de pagar do lado da Meta.
- * Promovê-la a primária é decisão separada (#8387) e depende de 2-3 semanas
- * de dado desta ação.
- *
- * Constante em vez de env var: não é segredo (id de ação de conversão, não
- * credencial; está no registro em `docs/scheduled-tasks-registry.md`),
- * e `GOOGLE_ADS_CONFIRMATION_CONVERSION_ACTION_ID` nunca chegou a existir em
- * lugar nenhum — ver o comentário da task pro histórico.
- */
-export const GOOGLE_ADS_CONFIRMATION_ACTION_ID = "7762768203";
-
-/**
- * Conta do Google Ads dona da ação acima. Fixada JUNTO do id da ação porque o
- * par só faz sentido inteiro: `7762768203` só existe na conta `2369219639`, e
- * o script resolveria `customers/{GOOGLE_ADS_CUSTOMER_ID}/conversionActions/{id}`
- * — com a env apontando pra outra conta o resource name sairia consistente e
- * errado, e o único sinal seria um NOT_FOUND diário do Google.
- */
-export const GOOGLE_ADS_CONFIRMATION_CUSTOMER_ID = "2369219639";
 
 export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
   {
@@ -2747,117 +2715,6 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     logPath: "aquisicao/.meta-ads-ingest.log",
     schedule: { kind: "daily", hour: 9, minute: 54 },
     issue: "#8245",
-  },
-  {
-    // #8573 — o PR #8567 (REFS #8555) entregou
-    // `scripts/upload-google-ads-confirmations.ts` (detecta confirmações DOI
-    // novas no Kit contra o snapshot diário de `Diaria-Subscriber-State-Snapshot`
-    // acima, e sobe pro Google Ads como Enhanced Conversion for Leads numa
-    // ação de conversão de CONFIRMAÇÃO — `UPLOAD_CLICKS`, secundária) sem
-    // task registrada, então o lote nunca rodava sozinho.
-    //
-    // `--send` aqui (não `--dry-run`) é INTENCIONAL — é o que fecha o loop
-    // pedido pela issue (#8573 item 3: "é isso que fecha o loop"), não uma
-    // violação do guard de publicação do #738/dispatch-rules item 1: esta
-    // task não é `scripts/publish-*`/`clarice-schedule-sends`/`clarice-
-    // import-*`/`close-poll` nem toca Beehiiv/LinkedIn/Facebook/Brevo — o
-    // guard de publicação (item 1 de context/overnight-dispatch-rules.md)
-    // é escopado a esses canais editoriais; upload de conversão pro Google
-    // Ads é uma superfície de aquisição paga distinta, fora desse escopo.
-    //
-    // Pré-requisito RESOLVIDO em 20/09/2026, e por isso o id vem INLINE nos
-    // args em vez de `GOOGLE_ADS_CONFIRMATION_CONVERSION_ACTION_ID`: a ação
-    // `7762768203` "Assinatura Confirmada (upload ECL - #7770)"
-    // (`UPLOAD_CLICKS`, `SIGNUP`) foi reativada de `REMOVED` pra `ENABLED`
-    // com `primary_for_goal=false`, confirmada por releitura da API e
-    // registrada em `edicoes.jsonl` (#8555/#8387). **SECUNDÁRIA de
-    // propósito** — só observa, não entra no smart bidding; promovê-la a
-    // primária é decisão separada (#8387) e depende de 2-3 semanas de dado
-    // desta ação.
-    //
-    // A variável de Doppler **nunca chegou a existir** (medido em 20/09:
-    // ausente do `.env` E de `doppler secrets get`). Como `--send` sai com
-    // exit 1 sem o id — e NÃO é fail-soft como os `*-Spend-Ingest` acima,
-    // que toleram credencial ausente com exit 0 —, mantê-la como
-    // pré-requisito faria esta unit falhar às 07:20 todo dia até alguém
-    // notar. O id não é segredo (é identificador de ação de conversão, não credencial),
-    // então versioná-lo aqui troca uma pré-condição invisível por uma linha
-    // auditável em diff: mudar a ação de destino vira revisão de PR em vez
-    // de edição silenciosa de Doppler.
-    //
-    // Sem `guard` modelado: o próprio script já aborta com exit 1 e mensagem
-    // clara quando não há snapshot de `subscriber-state-snapshot.ts` dentro
-    // da janela de lookback (default 7 dias) — um `ScheduledTaskGuard`
-    // (`requiredFile` fixo) não serviria bem aqui porque o snapshot mais
-    // recente muda de nome por data a cada dia.
-    //
-    // Horário 07:20 BRT — fora do cluster de pico da pipeline editorial
-    // (09:00-12:45, ver comentário de `Diaria-Kv-Image-Binding-Smoke` e
-    // `Diaria-Social-Followers-Collect` acima pro mesmo raciocínio de
-    // "detectar/agir fora do horário de pico"). Slot livre entre
-    // `Diaria-Social-Followers-Collect` (07:10) e `Diaria-Clarice-Sync`
-    // (08:30) — ver grep de `hour: 7, minute:`/`hour: 8, minute:` neste
-    // arquivo antes de mexer no horário. Roda bem depois de
-    // `Diaria-Subscriber-State-Snapshot` (23:55 do dia anterior), então
-    // sempre encontra o snapshot mais recente já gravado.
-    //
-    // DECLARADA, NÃO ARMADA nesta unidade (worktree isolado de subagente
-    // overnight, mesma disciplina do resto do registro) — armar via
-    // `scripts/setup-systemd-timers.ts` na checkout compartilhada (300) é
-    // ação POSTERIOR do editor.
-    //
-    // #8555 (24/09/2026): o envio migrou de `ConversionUploadService.
-    // UploadClickConversions` pra Data Manager API (`events:ingest`) — a
-    // conta `2369219639` recebe `CUSTOMER_NOT_ALLOWLISTED_FOR_THIS_FEATURE`
-    // no caminho antigo desde 21/09/2026 (ver docstring de
-    // `scripts/lib/google-data-manager-sender.ts`). Args/env desta task não
-    // mudaram (mesmos `--conversion-action-id`/`--customer-id`/`--send`) —
-    // só `GOOGLE_ADS_DEVELOPER_TOKEN`/`GOOGLE_ADS_LOGIN_CUSTOMER_ID`
-    // deixaram de ser exigidos pelo caminho de envio.
-    name: "Diaria-Google-Ads-Confirmations-Upload",
-    failover: "catchup",
-    description: "lote diario que sobe confirmacoes DOI do Kit pro Google Ads como Enhanced Conversion for Leads (--send)",
-    steps: [
-      {
-        key: "upload",
-        script: "scripts/upload-google-ads-confirmations.ts",
-        args: [
-          "--conversion-action-id",
-          GOOGLE_ADS_CONFIRMATION_ACTION_ID,
-          "--customer-id",
-          GOOGLE_ADS_CONFIRMATION_CUSTOMER_ID,
-          "--send",
-        ],
-      },
-    ],
-    logPath: "google-ads/.confirmations-upload.log",
-    schedule: { kind: "daily", hour: 7, minute: 20 },
-    issue: "#8573, #8555, #8567",
-  },
-  {
-    // #8543 (lado Meta) — par do Google acima: sobe a confirmacao DOI do Kit pra
-    // Meta CAPI como evento SECUNDARIO `SubscriptionConfirmed` (nunca
-    // `CompleteRegistration`). #8978: Events Manager mostrava freshness
-    // "Diariamente" pra este evento (a Meta prefere hourly/real-time pra
-    // pontuar EMQ) — a cadência DIÁRIA (07:25 BRT) virou HORÁRIA. Isso é
-    // seguro sem tocar o script: `main()` em `meta-capi-confirmations-send.ts`
-    // busca o roster do Kit AO VIVO a cada execução (`listAllKitSubscribers`),
-    // só o snapshot BASE (`Diaria-Subscriber-State-Snapshot`, ainda diário,
-    // 23:55) fica parado — rodar a detecção de hora em hora contra essa
-    // mesma base já pega quem confirmou na última hora, e o índice de
-    // idempotência (`data/meta-capi/_confirmation-sent.json`) garante que
-    // quem já foi enviado numa rodada anterior do mesmo dia não reenvia.
-    // DECLARADA, NAO ARMADA -- armar via scripts/setup-systemd-timers.ts
-    // na checkout compartilhada (300) e acao POSTERIOR do editor. Sem
-    // META_CAPI_ACCESS_TOKEN o --send vira dry-run efetivo (nada enviado).
-    name: "Diaria-Meta-Capi-Confirmations-Send",
-    failover: "catchup",
-    description:
-      "lote horario que sobe confirmacoes DOI do Kit pra Meta Conversions API como evento secundario SubscriptionConfirmed (--send)",
-    steps: [{ key: "send", script: "scripts/meta-capi-confirmations-send.ts", args: ["--send"] }],
-    logPath: "meta-capi/.confirmations-send.log",
-    schedule: { kind: "interval", hours: 1 },
-    issue: "#8543, #8978",
   },
   {
     name: "Diaria-Hub-Pages-Build",
