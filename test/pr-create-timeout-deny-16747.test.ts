@@ -88,6 +88,20 @@ describe("despachante: guard que passa do teto (#16747)", () => {
     assert.match(JSON.parse(semOnTimeout).systemMessage, /guard sem decisão/);
   });
 
+  it("filtro que falhou sob carga: o estouro confere o appliesTo e só nega o gh pr create", async () => {
+    const dir = tmp();
+    fakeGuard(dir, `export const timeoutDenyReason = () => "estourou";`);
+    // Só o filtro (Worker) lança; o `appliesTo` conferido no estouro responde.
+    const file = join(dir, "slow.mjs");
+    writeFileSync(
+      file,
+      `import { isMainThread } from "node:worker_threads";\n` +
+        readFileSync(file, "utf8").replace("(p) => ", '(p) => !isMainThread ? (() => { throw new Error("filtro"); })() : '),
+    );
+    assert.equal(decision(await run(dir, "gh pr create --fill")), "deny");
+    assert.equal(decision(await run(dir, "git status")), undefined);
+  });
+
   it("motivo null não nega; guard sem o export nega (fail-closed)", async () => {
     const dir = tmp();
     fakeGuard(dir, `export const timeoutDenyReason = () => null;`);

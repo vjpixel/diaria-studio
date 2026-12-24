@@ -424,15 +424,23 @@ function startFilters(entries, raw, hooksDir, { stepMs, totalMs, script = FILTER
 
 /**
  * Saída do guard com `onTimeout: "deny"` que passou do teto (#16747), ou `""`
- * quando ele diz que não há o que negar. Guard sem `timeoutDenyReason`, ou que
- * lança, nega com o motivo genérico: falha aqui não pode liberar a PR.
+ * quando não há o que negar. `confirmed`: o filtro já disse que se aplica. Sem
+ * isso (filtro estourado, guard rodado por precaução) o `appliesTo` é
+ * conferido aqui, e só um `true` nega. Confirmado, guard sem
+ * `timeoutDenyReason`, ou que lança, nega com o motivo genérico.
  */
-async function timeoutDenyOutput(guard, raw, hooksDir) {
+async function timeoutDenyOutput(guard, raw, hooksDir, confirmed) {
   let reason;
   try {
     const mod = await import(pathToFileURL(join(hooksDir, guard.file)).href);
-    reason = mod.timeoutDenyReason(JSON.parse(raw));
+    const payload = JSON.parse(raw);
+    if (!confirmed) {
+      if (mod.appliesTo(payload) !== true) return "";
+      confirmed = true;
+    }
+    reason = mod.timeoutDenyReason(payload);
   } catch (err) {
+    if (!confirmed) return "";
     reason =
       `gh pr create bloqueado: ${guard.file} passou de ${guard.timeoutMs} ms e não montou o comando da conferência à mão ` +
       `(${err?.message ?? err}). Repita quando a máquina estiver com menos carga.`;
@@ -479,8 +487,8 @@ function runSpawnIfApplies(guard, raw, payloadError, hooksDir, filterResult) {
         // O `close` do processo morto chega antes do motivo: não pode decidir.
         timedOut = true;
         const note = notice(guard.file, `passou de ${guard.timeoutMs} ms`);
-        if (guard.onTimeout === "deny" && confirmed) {
-          timeoutDenyOutput(guard, raw, hooksDir).then((denied) => finish({ out: denied, notice: note }));
+        if (guard.onTimeout === "deny") {
+          timeoutDenyOutput(guard, raw, hooksDir, confirmed).then((denied) => finish({ out: denied, notice: note }));
         } else finish({ out: "", notice: note });
       }, guard.timeoutMs);
       try {
