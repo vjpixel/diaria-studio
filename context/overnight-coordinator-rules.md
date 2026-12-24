@@ -263,7 +263,8 @@ end`. Os dois postam o release do marcador vivo da própria sessão.
 as issues que o registro ainda lista. O manual,
 `check-pre-dispatch-claim.ts --issues {...} --session-id {id} --release`
 (standalone, idempotente), fica para quando sai o aviso de release não
-confirmado ou o registro não pôde ser lido (`exit 3`, registro ilegível), e
+confirmado ou o registro não pôde ser lido (`exit 3`, ou o
+`no-op-unreadable` do `unclaim-issue`, `exit 1`), e
 para marcador que o `end` não lista (ou `unclaim-issue` antes do `end`).
 Sem release, o `/diaria-develop --issues N` da manhã pula a issue até a claim
 expirar. Rede de segurança: o script ignora a claim cuja sessão
