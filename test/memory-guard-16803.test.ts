@@ -115,14 +115,39 @@ test("resolveMinAvailableBytes: valor inválido avisa e cai no próximo nível",
   assert.equal(both.warnings.length, 2);
 });
 
-test("resolveUnitsInFlight: ausente é 0; inválido avisa e usa 0", () => {
-  assert.deepEqual(resolveUnitsInFlight({}), { unitsInFlight: 0, warnings: [] });
+test("resolveUnitsInFlight: ausente é null com aviso; inválido é erro, nunca 0", () => {
+  const none = resolveUnitsInFlight({});
+  assert.equal(none.unitsInFlight, null);
+  assert.equal(none.warnings.length, 1);
+  assert.equal(none.error, undefined);
   assert.deepEqual(resolveUnitsInFlight({ "units-in-flight": "3" }), { unitsInFlight: 3, warnings: [] });
   for (const bad of ["-1", "1.5", "abc", "", "true"]) {
     const r = resolveUnitsInFlight({ "units-in-flight": bad });
-    assert.equal(r.unitsInFlight, 0);
-    assert.equal(r.warnings.length, 1, JSON.stringify(bad));
+    assert.equal(r.unitsInFlight, null);
+    assert.match(r.error ?? "", /inválido/, JSON.stringify(bad));
   }
+});
+
+test("runMemoryGuard: sem --units-in-flight avisa e grava null", () => {
+  const r = run(meminfo(24));
+  assert.equal(r.code, 0);
+  assert.equal(r.record.units_in_flight, null);
+  assert.equal(r.record.vagas, 5);
+  assert.match(r.warns, /sem --units-in-flight/);
+});
+
+test("runMemoryGuard: --units-in-flight inválido recusa com 1 e motivo na linha JSON", () => {
+  const r = run(meminfo(24), { "units-in-flight": "abc" });
+  assert.equal(r.code, 1);
+  assert.equal(r.record.veredito, "flag-invalida");
+  assert.equal(r.record.vagas, null);
+  assert.match(r.record.motivo, /units-in-flight=abc inválido/);
+});
+
+test("runMemoryGuard: nome de flag desconhecido avisa", () => {
+  const r = run(meminfo(24), { "unit-in-flight": "3", "units-in-flight": "0" });
+  assert.match(r.warns, /flag desconhecida --unit-in-flight/);
+  assert.doesNotMatch(run(meminfo(24), { "units-in-flight": "0" }).warns, /desconhecida/);
 });
 
 test("runMemoryGuard: 0 com folga, com registro completo para o memory_checks", () => {
@@ -204,9 +229,10 @@ test("SKILL do overnight: exit 1 é esperar, com teto, e conta todo despacho", (
   for (const trecho of [
     "--units-in-flight N",
     "fixer, retomada e re-despacho",
-    "`exit 1` = esperar e medir de novo antes de despachar; não encerra a rodada",
+    "`exit 1` = esperar e medir de novo antes de despachar; sozinho não encerra a rodada",
+    "`exit 137` (falta de memória) é tratado como `exit 1`",
+    "conta para o teto de 6",
     "`exit 1` sem ela",
-    "inclusive 137",
     "6 medições baixas seguidas",
     'preempted_by: "memoria"',
     "memory_checks",

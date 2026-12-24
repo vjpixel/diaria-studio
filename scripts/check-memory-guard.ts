@@ -17,11 +17,15 @@
  * `plan.json` (`vagas` = quantas unidades ainda cabem); o texto para humano vai
  * no stderr. Exit 1 sem essa linha é falha do Node/tsx, não veredito do guard.
  *
+ * Com 0 em voo, limiar abaixo de 8 não muda o que é despachado: reserva mais
+ * uma unidade já somam 8 GiB.
+ *
  * Saída:
  *   0 — memória ok: pode despachar até `vagas` unidades.
  *   1 — abaixo do limiar ou sem vaga: NÃO despachar agora; esperar e medir de
  *       novo. Ao contrário do disco, a memória volta quando uma unidade em voo
- *       termina.
+ *       termina. Também `--units-in-flight` inválido (`flag-invalida`, com
+ *       `motivo` na linha JSON): corrigir o comando.
  *   2 — não deu para medir (sem `/proc/meminfo`, ex.: Windows e macOS): aviso,
  *       o coordenador segue.
  */
@@ -35,6 +39,7 @@ import {
   resolveMinAvailableBytes,
   resolveUnitsInFlight,
   toGib,
+  unknownFlagWarnings,
   type MemoryGuardVerdict,
   type MemoryUsage,
 } from "./lib/memory-guard.ts";
@@ -57,9 +62,12 @@ export function runMemoryGuard(
   const inFlight = resolveUnitsInFlight(args);
   const { minAvailableBytes } = threshold;
   const { unitsInFlight } = inFlight;
-  for (const w of [...threshold.warnings, ...inFlight.warnings]) deps.warn(`[mem-guard] ${w}`);
+  for (const w of [...unknownFlagWarnings(args), ...threshold.warnings, ...inFlight.warnings]) {
+    deps.warn(`[mem-guard] ${w}`);
+  }
 
-  const record = (veredito: MemoryGuardVerdict, usage: MemoryUsage | null) =>
+  const slotsFor = (usage: MemoryUsage) => computeSlots(usage.availableBytes, unitsInFlight ?? 0);
+  const record = (veredito: MemoryGuardVerdict, usage: MemoryUsage | null, motivo?: string) =>
     deps.log(
       JSON.stringify({
         at: (deps.now?.() ?? new Date()).toISOString(),
@@ -68,7 +76,8 @@ export function runMemoryGuard(
         swap_free_gib: toGib(usage?.swapFreeBytes ?? null),
         min_available_gib: toGib(minAvailableBytes),
         units_in_flight: unitsInFlight,
-        vagas: usage === null ? null : computeSlots(usage.availableBytes, unitsInFlight),
+        vagas: usage === null ? null : slotsFor(usage),
+        motivo,
       }),
     );
   const unknown = (why: string): number => {
@@ -77,6 +86,12 @@ export function runMemoryGuard(
     return 2;
   };
 
+  if (inFlight.error !== undefined) {
+    deps.warn(`[mem-guard] ${inFlight.error}; recusado, corrigir o comando (exit 1).`);
+    record("flag-invalida", null, inFlight.error);
+    return 1;
+  }
+
   let text: string;
   try {
     text = deps.readMeminfo();
@@ -84,7 +99,7 @@ export function runMemoryGuard(
     return unknown(`não deu para ler /proc/meminfo: ${(e as Error).message}`);
   }
   const usage = parseMeminfo(text);
-  const verdict = evaluateMemory(usage, minAvailableBytes, unitsInFlight);
+  const verdict = evaluateMemory(usage, minAvailableBytes, unitsInFlight ?? 0);
   if (usage === null || verdict === "unknown") return unknown("/proc/meminfo sem MemAvailable legível");
   if (usage.totalBytes !== null && minAvailableBytes >= usage.totalBytes) {
     deps.warn("[mem-guard] limiar >= MemTotal: nunca vai passar nesta máquina; conferir a flag e a env.");
@@ -92,10 +107,10 @@ export function runMemoryGuard(
   record(verdict, usage);
   const detail = describeMemory(usage, minAvailableBytes);
   if (verdict === "ok") {
-    deps.warn(`[mem-guard] ok: ${detail}; vagas: ${computeSlots(usage.availableBytes, unitsInFlight)}`);
+    deps.warn(`[mem-guard] ok: ${detail}; vagas: ${slotsFor(usage)}`);
     return 0;
   }
-  const cause = verdict === "low" ? "memória BAIXA" : `sem vaga para outra unidade (${unitsInFlight} em voo)`;
+  const cause = verdict === "low" ? "memória BAIXA" : `sem vaga para outra unidade (${unitsInFlight ?? 0} em voo)`;
   deps.warn(`[mem-guard] ${cause}: ${detail}. Não despachar agora; esperar e medir de novo.`);
   return 1;
 }

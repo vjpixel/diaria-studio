@@ -31,7 +31,7 @@ export interface MemoryUsage {
   swapFreeBytes: number | null;
 }
 
-export type MemoryGuardVerdict = "ok" | "low" | "sem-vaga" | "unknown";
+export type MemoryGuardVerdict = "ok" | "low" | "sem-vaga" | "unknown" | "flag-invalida";
 
 /** Pura. `null` quando não há `MemAvailable` legível; nunca assume zero. */
 export function parseMeminfo(text: string): MemoryUsage | null {
@@ -86,15 +86,29 @@ export function resolveMinAvailableBytes(
   return { minAvailableBytes: DEFAULT_MIN_AVAILABLE_GB * GIB, warnings };
 }
 
-/** Inteiro >= 0; ausente é 0, inválido avisa e usa 0. */
+/**
+ * Inteiro >= 0. Ausente é `null` com aviso (a conta usa 0, o registro não finge
+ * que alguém informou 0). Inválido vem em `error`: virar 0 liberaria vagas.
+ */
 export function resolveUnitsInFlight(args: Record<string, string | undefined>): {
-  unitsInFlight: number;
+  unitsInFlight: number | null;
   warnings: string[];
+  error?: string;
 } {
   const raw = args[UNITS_IN_FLIGHT_FLAG];
-  if (raw === undefined) return { unitsInFlight: 0, warnings: [] };
+  if (raw === undefined) {
+    return { unitsInFlight: null, warnings: [`sem --${UNITS_IN_FLIGHT_FLAG}: vagas calculadas sem descontar ninguém`] };
+  }
   if (/^\d+$/.test(raw.trim())) return { unitsInFlight: Number(raw), warnings: [] };
-  return { unitsInFlight: 0, warnings: [`--${UNITS_IN_FLIGHT_FLAG}=${raw} inválido, usando 0`] };
+  return { unitsInFlight: null, warnings: [], error: `--${UNITS_IN_FLIGHT_FLAG}=${raw} inválido` };
+}
+
+/** Nome de flag errado cairia calado no default; só avisa. */
+export function unknownFlagWarnings(args: Record<string, string | undefined>): string[] {
+  const known: string[] = [MIN_AVAILABLE_FLAG, UNITS_IN_FLIGHT_FLAG];
+  return Object.keys(args)
+    .filter((k) => !known.includes(k))
+    .map((k) => `flag desconhecida --${k}, ignorada`);
 }
 
 /** GiB com duas casas; `null` quando o campo não veio. */
