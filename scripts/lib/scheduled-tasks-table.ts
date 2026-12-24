@@ -1232,6 +1232,19 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     issue: "#7660",
   },
   {
+    name: "Diaria-Signup-Spike-Alarm",
+    failover: "skip",
+    description:
+      "alarma quando um dia junta muitos cadastros do Kit ainda inactive ou já complained — robô inscrevendo e-mail de terceiros no formulário, que ficou 12 dias sem sinal (#16560)",
+    steps: [{ key: "check", script: "scripts/signup-spike-alarm.ts" }],
+    logPath: "signup-spike-alarm/.alarm-check.log",
+    // Interval 4h: cada hora de atraso é mais e-mail de confirmação para quem
+    // não pediu. Só lê o Kit; a issue é idempotente por dia e estado. Sem
+    // retry de rede: não vale para interval, e a próxima rodada já refaz.
+    schedule: { kind: "interval", hours: 4 },
+    issue: "#16560",
+  },
+  {
     name: "Diaria-Codex-Credential-Alarm",
     failover: "skip",
     description:

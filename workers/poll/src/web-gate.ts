@@ -498,7 +498,10 @@ export async function handleJogarGateSubscribe(
   const name = typeof parsed.name === "string" ? parsed.name.trim().slice(0, 100) : "";
 
   // #16560: só o opt-in dispara e-mail a terceiros; jogar sem assinar segue livre.
-  if (optin && isBotSignup(request)) return json({ ok: false, error: "signup_blocked" }, 403, env);
+  if (optin && isBotSignup(request)) {
+    console.log(JSON.stringify({ event: "signup_blocked_bot", country: signupCountry(request) }));
+    return json({ ok: false, error: "signup_blocked" }, 403, env);
+  }
 
   const ip = clientIpFromRequest(request);
   const rl = await checkGateRateLimit(env.POLL, ip);

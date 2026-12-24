@@ -614,6 +614,7 @@ escritor por fase, o `300` só cria e o Neo só atualiza).
 | Diaria-Kit-Doi-Orphan-Guard | daily 10:35 | armada | `scripts/kit-doi-orphan-guard.ts` | `kit-doi-orphan-guard/.guard-check.log` |  | G10 |
 | Diaria-Kit-Subscriber-Limit-Alarm | interval 4h | armada | `scripts/kit-subscriber-limit-alarm.ts` | `kit-subscriber-limit-alarm/.alarm-check.log` |  | G10 |
 | Diaria-Kit-Subscriber-State-Transition-Alarm | daily 11:15 | armada | `scripts/kit-subscriber-state-transition-alarm.ts` | `kit-subscriber-state-transition-alarm/.alarm-check.log` |  | G8, G10 |
+| Diaria-Signup-Spike-Alarm | interval 4h | declarada | `scripts/signup-spike-alarm.ts` | `signup-spike-alarm/.alarm-check.log` |  | G10 |
 | Diaria-Codex-Credential-Alarm | daily 10:50 | armada | `scripts/codex-credential-alarm.ts` | `codex-credential-alarm/.alarm.log` |  | G10 |
 | Diaria-Doppler-Token-Expiry-Alarm | daily 11:00 | armada | `scripts/doppler-token-expiry-alarm.ts` | `doppler-token-expiry-alarm/.alarm.log` |  | G10 |
 | Diaria-Claude-Login-Expiry-Alarm | daily 11:02 | declarada | `scripts/claude-login-expiry-alarm.ts` | `claude-login-expiry-alarm/.alarm.log` |  | G10 |
@@ -662,8 +663,6 @@ escritor por fase, o `300` só cria e o Neo só atualiza).
 | Diaria-Task-Never-Armed-Alarm | daily 18:30 | armada | `scripts/task-never-armed-alarm.ts` | `task-never-armed-alarm/.alarm.log` |  | G10 |
 | Diaria-Google-Ads-Spend-Ingest | daily 09:50 | armada | `scripts/google-ads-ingest-spend.ts` | `aquisicao/.google-ads-ingest.log` |  | G10 |
 | Diaria-Meta-Ads-Spend-Ingest | daily 09:54 | armada | `scripts/meta-ads-ingest-spend.ts` | `aquisicao/.meta-ads-ingest.log` |  | G10 |
-| Diaria-Google-Ads-Confirmations-Upload | daily 07:20 | armada | `scripts/upload-google-ads-confirmations.ts` | `google-ads/.confirmations-upload.log` |  | G10 |
-| Diaria-Meta-Capi-Confirmations-Send | interval 1h | armada | `scripts/meta-capi-confirmations-send.ts` | `meta-capi/.confirmations-send.log` |  | G10 |
 | Diaria-Hub-Pages-Build | weekly Sunday 08:05 | desarmada | `scripts/build-hub-page.ts` | `hubs/.build-all.log` |  | G10 |
 | Diaria-Hub-Weekly-Regen | weekly Friday 02:30 | armada | `scripts/hubs-weekly-regen.ts` | `hubs/.weekly-regen.log` |  | G1, G10 |
 | Diaria-Ads-Test-Watch | daily 06:30 | armada | `scripts/ads-test-watch.ts` | `aquisicao/.ads-test-watch.log` | `aquisicao/spend.csv` | G10 |

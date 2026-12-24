@@ -93,8 +93,8 @@ describe("#14121 — split de SCHEDULED_TASKS", () => {
   it("os nomes das tasks batem com o registrado (task sumida ou nova quebra aqui)", () => {
     // Ao adicionar, renomear ou retirar uma task de propósito, atualize os 2
     // valores abaixo com o que a falha imprime (e a prosa do registro).
-    const EXPECTED_COUNT = 139; // -2 envios de confirmação (#16571); +1 Diaria-LinkedIn-Page-Token (#16245); -1 Diaria-OneDrive-Sync-Alarm (#12360); +1 Diaria-Clarice-Dashboard-Precompute-Noite (#15350); +2 Diaria-Aula-Inscritos{,-Noite} (#15447); +2 Diaria-Anuncios-Coleta{,-Noite} (#15349)
-    const EXPECTED_SHA256 = "37d27aaf60e9c4c9dcb5a8873224ebb576d4b5873b1a80dea1012a39ba5a0cb0";
+    const EXPECTED_COUNT = 140; // -2 envios de confirmação (#16571); +1 Diaria-Signup-Spike-Alarm (#16560); +1 Diaria-LinkedIn-Page-Token (#16245); -1 Diaria-OneDrive-Sync-Alarm (#12360); +1 Diaria-Clarice-Dashboard-Precompute-Noite (#15350); +2 Diaria-Aula-Inscritos{,-Noite} (#15447); +2 Diaria-Anuncios-Coleta{,-Noite} (#15349)
+    const EXPECTED_SHA256 = "18364e62e42963d1b5601a4c842449ae7ae6dc97288fe8c82742cee00f058245";
     const names = table.SCHEDULED_TASKS.map((t) => t.name).sort();
     const sha = createHash("sha256").update(names.join("\n")).digest("hex");
     assert.equal(new Set(names).size, names.length, "nome de task duplicado");
