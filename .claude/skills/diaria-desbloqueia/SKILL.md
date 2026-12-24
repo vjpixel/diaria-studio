@@ -486,8 +486,8 @@ executa** (pedido do editor de 22/12/2026, #16208):
 - **A ação exige o editor** (login, conversa com terceiro, decisão, aprovação
   de gasto, colar segredo, clique em painel logado dele): vira pergunta.
 - **A máquina não é alcançável desta sessão** (do `300` não se alcança Neo,
-  Zen nem Mac): `route-issue.ts --track develop` com a máquina na razão
-  (#16246), sem pergunta.
+  Zen nem Mac): `route-issue.ts --track develop --origem desbloqueia` com a
+  máquina na razão (#16246, #16605), sem pergunta.
 
 **Limites, que nenhum padrão daqui afrouxa:**
 

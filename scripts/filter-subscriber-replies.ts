@@ -145,6 +145,7 @@ import { formatCapturedLintReport, lintCapturedReplies } from "./lib/captured-re
 import {
   CAMPAIGN_REPLY_TO_ADDRESSES,
   DEDICATED_SUBSCRIBER_REPLY_ADDRESSES,
+  KNOWN_NEWSLETTER_REPLY_ADDRESSES,
   matchesKnownReplyAddress,
 } from "./lib/newsletter-reply-addresses.ts";
 import {
@@ -703,24 +704,34 @@ const ATTRIBUTION_MAX_LINES = 3;
 const ATTRIBUTION_PREFIX_MAX_CHARS = 20;
 /** #16590: palavras aceitas entre o `>` do endereço e o `:` ("menulis", "a écrit"). */
 const ATTRIBUTION_TAIL_MAX_WORDS = 3;
+/** #16590: palavras aceitas entre a hora e o endereço (nome do remetente). */
+const ATTRIBUTION_NAME_MAX_WORDS = 4;
+/** #16590: ponto de abreviação de dia da semana ou mês (`mer.`, `Mi.,`, `déc. 2026`). */
+const ATTRIBUTION_ABBR_DOT_RE =
+  /(?<!\p{L})(seg|ter|qua|qui|sex|s[aá]b|dom|mon|tue|wed|thu|fri|sat|sun|lun|mar|mi[eé]|jue|vie|mer|jeu|ven|sam|dim|mo|di|mi|do|fr|sa|so|gio|jan|janv|feb|fev|f[eé]vr|m[aä]rz|abr|apr|avr|may|mai|jun|juin|jul|juil|juill|ago|aug|ao[uû]t|sep|sept|set|oct|okt|out|nov|dec|dez|d[eé]c|dic|ene|gen|giu|lug|ott|mei|mrt)\.(?=,|\s+\d)/giu;
+
+const countWords = (s: string): number => s.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length;
 
 /**
  * #16590: o bloco tem a FORMA de uma atribuição, não só as peças: data perto
- * do início (prefixo curto, sem `.`, `!`, `?`), hora e endereço DEPOIS dela e
- * no máximo 3 palavras entre o endereço e o `:`. Sem isso, frase do leitor que
- * cita um e-mail e uma data seria apagada.
+ * do início (prefixo curto, sem `.`, `!`, `?`, salvo o ponto de abreviação de
+ * dia e mês), hora e endereço DEPOIS dela, no máximo 4 palavras entre a hora e
+ * o endereço e 3 entre o endereço e o `:`. Sem isso, frase do leitor que cita
+ * um e-mail e uma data seria apagada.
  */
-function hasAttributionForm(block: string): boolean {
+function hasAttributionForm(rawBlock: string): boolean {
+  const block = rawBlock.replace(ATTRIBUTION_ABBR_DOT_RE, "$1");
   const digit = block.search(/\d/);
   if (digit < 0 || digit > ATTRIBUTION_PREFIX_MAX_CHARS || /[.!?。！？]/.test(block.slice(0, digit))) return false;
   const date = ATTRIBUTION_DATE_RE.exec(block);
   if (!date || date.index - digit > ATTRIBUTION_PREFIX_MAX_CHARS) return false;
   const after = block.slice(date.index + date[0].length);
-  if (!ATTRIBUTION_TIME_RE.test(after)) return false;
-  const parts = after.split(ATTRIBUTION_EMAIL_RE);
-  if (parts.length < 2) return false;
+  const time = ATTRIBUTION_TIME_RE.exec(after);
+  if (!time) return false;
+  const parts = after.slice(time.index + time[0].length).split(ATTRIBUTION_EMAIL_RE);
+  if (parts.length < 2 || countWords(parts[0]) > ATTRIBUTION_NAME_MAX_WORDS) return false;
   const tail = parts[parts.length - 1].replace(/[:：][ \t]*$/, "");
-  return tail.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length <= ATTRIBUTION_TAIL_MAX_WORDS;
+  return countWords(tail) <= ATTRIBUTION_TAIL_MAX_WORDS;
 }
 
 /**
@@ -730,10 +741,14 @@ function hasAttributionForm(block: string): boolean {
  * e a próxima linha não vazia começa com `>`. Só as linhas da atribuição saem (o
  * `>` é filtrado depois): texto do leitor abaixo da citação fica. Na dúvida,
  * mantém. Atribuição em 2 ou 3 linhas só sai se for um parágrafo próprio.
+ *
+ * Quando o que sobra sem elas é trivial, só saem as atribuições cujo endereço é
+ * um remetente do projeto (`KNOWN_NEWSLETTER_REPLY_ADDRESSES`): apagar a linha
+ * de um terceiro faria a resposta do leitor ser descartada como trivial.
  */
 function removeStructuralAttribution(text: string): string {
   const lines = text.split("\n");
-  const drop = new Set<number>();
+  const found: { from: number; to: number; fromProject: boolean }[] = [];
   const blank = (i: number): boolean => i < 0 || !lines[i].trim();
   for (let end = 0; end < lines.length; end++) {
     if (!/[:：][ \t]*$/.test(lines[end])) continue;
@@ -743,12 +758,21 @@ function removeStructuralAttribution(text: string): string {
       if (blank(start) || /^\s*>/.test(lines[start])) break;
       const block = lines.slice(start, end + 1).join(" ");
       if (!hasAttributionForm(block)) continue;
-      if (start === end || blank(start - 1)) for (let i = start; i <= end; i++) drop.add(i);
+      if (start === end || blank(start - 1)) {
+        const email = ATTRIBUTION_EMAIL_RE.exec(block)![0];
+        found.push({ from: start, to: end, fromProject: matchesKnownReplyAddress(email) });
+      }
       break;
     }
   }
-  return drop.size === 0 ? text : lines.filter((_, i) => !drop.has(i)).join("\n");
+  if (found.length === 0) return text;
+  const without = (blocks: typeof found): string[] =>
+    lines.filter((_, i) => !blocks.some((b) => i >= b.from && i <= b.to));
+  const rest = without(found).filter((l) => !/^\s*>/.test(l)).join("\n");
+  return without(isTrivialReply(rest) ? found.filter((b) => b.fromProject) : found).join("\n");
 }
+
+
 
 /**
  * #4095: reduz o corpo bruto de um reply (que vem de `get_thread` com
