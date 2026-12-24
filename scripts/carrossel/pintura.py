@@ -63,6 +63,31 @@ def gravar(f, im, q=95):
     buf.tofile(f)
 
 
+def emenda_deslocada(saltos, d, a, b, i, t):
+    """Confere o corte `i` (índice em `d`, o salto entre i e i+1) contra a emenda deslocada (#16772).
+
+    A referência da nota é medida a partir da divisa ideal: com a emenda deslocada, ela cai ao lado da borda
+    de cena, que leva o corte. Só troca `i` por outro pico `s` se a borda em `i` se repetir, coluna a coluna,
+    no mesmo pixel à distância `s - i` do extremo da folha. Sem essa prova, `i` fica: em pintura, comparar só a
+    força média aceita coincidência de pincelada e piora folhas que a nota acerta."""
+    e = d - np.median(d[a:b])  # sem o piso de pincelada
+    melhor = i
+    for s in range(max(1, a), min(b, len(d) - 1)):
+        dist = s - i
+        if abs(dist) <= t or e[s] < max(d[s - 1] - d[s] + e[s], d[s + 1] - d[s] + e[s], 0.15 * e[i]):
+            continue
+        r = len(d) - dist if dist > 0 else -dist - 1
+        if (melhor == i or e[s] > e[melhor]) and repete(saltos(i), saltos(r)):
+            melhor = s
+    return melhor
+
+
+def repete(x, y):
+    """Os dois saltos (colunas x canais, com sinal) são a mesma borda? A média móvel tira o grão da pincelada."""
+    x, y = (cv2.blur(v, (1, 9)) for v in (x, y))
+    return float(np.abs(x - y).mean()) <= 0.3 * float(np.abs(x).mean())
+
+
 def paineis(im, n, m):
     """Corta a folha n x n na emenda real, que o gerador desloca até ~2%."""
     h, w = im.shape[:2]
@@ -70,33 +95,27 @@ def paineis(im, n, m):
     def emendas(tam, eixo):
         d = np.abs(np.diff(im.astype(np.float32), axis=eixo)).mean(axis=(1 - eixo, 2))
         t = max(2, round(tam * 0.003))
+        deitada = im if eixo == 0 else im.transpose(1, 0, 2)
+
+        def saltos(i):
+            return deitada[i + 1].astype(np.float32) - deitada[i]
+
         cortes = [0]
         for k in range(1, n):
             c = round(tam * k / n)
-            raio = round(tam * 0.022)
-            a, b = c - raio, c + raio + 1
-            offsets = np.arange(-raio, raio + 1)
-            perfil = np.zeros(len(offsets), np.float32)
-            # As duas bordas da cena se deslocam juntas. Alinhar cada extremo
-            # sozinho pode casar a borda fraca com a forte do extremo oposto.
-            # d[i] fica entre i e i+1: o pé usa tam+offset, não tam-1+offset.
-            for indices in (tam + offsets, offsets):
-                validos = (indices >= 0) & (indices < len(d))
-                perfil[validos] = np.maximum(perfil[validos], d[indices[validos]])
+            a, b = int(c - tam * 0.022), int(c + tam * 0.022)
             nota = []
             for i in range(a, b):
-                off = i - (c - 1)
-                # O corte i+1 implica este deslocamento para AMBOS os extremos.
-                # Alinhar antes de escolher o corte pode casar a mesa com a emenda
-                # mais forte e descontar a própria emenda (#16772).
-                indices = c + off + offsets
-                validos = (indices >= 0) & (indices < len(d)) & (np.abs(offsets) > t)
-                explicada = np.minimum(perfil[validos], d[indices[validos]]).sum()
-                # O perfil explicado não recebe o peso de proximidade: mesmo a
-                # 2% da divisa, explicar as bordas deve vencer cortar na mesa.
-                nota.append(explicada + d[i] * np.exp(-((off / (tam * 0.015)) ** 2) / 2))
+                off, ref = i - c, 0.0
+                # Câmera parada: borda da CENA (o tampo de uma mesa, mais forte que a própria emenda) se repete à
+                # mesma distância do pé do último painel (ou do topo do primeiro), onde não há emenda nenhuma.
+                if abs(off) > t:
+                    r = i + tam - c if off < 0 else off
+                    ref = d[max(0, r - t) : r + t + 1].max(initial=0)
+                # O peso só desempata: emenda deslocada 2% ainda vale 0,4.
+                nota.append(max(0.0, d[i] - ref) * np.exp(-((off / (tam * 0.015)) ** 2) / 2))
             j = int(np.argmax(nota))
-            cortes.append(a + j + 1 if nota[j] > 0 else c)
+            cortes.append(emenda_deslocada(saltos, d, a, b, a + j, t) + 1 if nota[j] > 0 else c)
         return cortes + [tam]
 
     y, x = emendas(h, 0), emendas(w, 1)
