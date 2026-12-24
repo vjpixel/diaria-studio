@@ -238,6 +238,16 @@ async function emailParamAllowed(request: Request, env: Env): Promise<boolean> {
  * critério diferente. Ainda vale a ressalva de que Workers Logs amostra
  * sob volume alto (o sinal pode degradar justo durante uma pane total),
  * mas o caminho de descoberta deixou de ser "um leitor reclamar". */
+/** #16371: com o conteúdo liberado, o e-mail sai da URL — 303 para a página
+ * limpa, que abre pelo cookie de sessão. */
+function fullPageResponse(request: Request, setCookie: string | null): Response {
+  const url = new URL(request.url);
+  if (url.searchParams.has("email") && (request.method === "GET" || request.method === "HEAD")) {
+    return redirectToCleanUrl(url, ["email"], setCookie);
+  }
+  return html(CURSOS_FULL_HTML, { "Cache-Control": PRIVATE_CACHE_CONTROL, ...(setCookie ? { "Set-Cookie": setCookie } : {}) });
+}
+
 async function handleIndex(request: Request, env: Env): Promise<Response> {
   try {
     const url = new URL(request.url);
@@ -311,7 +321,7 @@ async function handleIndex(request: Request, env: Env): Promise<Response> {
           // #4382: denominador da taxa "?email= não confirmado" que o alarme lê.
           await incrementKvCounter(env.CURSOS_SUBSCRIBERS, CURSOS_ALARM_COUNTER_KEYS.emailGateConfirmed);
           const setCookie = await issueSessionCookie(env.COOKIE_HMAC_SECRET, emailParam);
-          return html(CURSOS_FULL_HTML, { "Set-Cookie": setCookie, "Cache-Control": PRIVATE_CACHE_CONTROL });
+          return fullPageResponse(request, setCookie);
         }
         // #4052: e-mail na URL mas não confirmado ativo — NUNCA vaza esse sinal
         // pro leitor (poderia ser link velho/editado à mão); cai pro teaser
@@ -340,7 +350,7 @@ async function handleIndex(request: Request, env: Env): Promise<Response> {
 
     if (canIssueSession) {
       const session = await readSession(env.COOKIE_HMAC_SECRET, request.headers.get("Cookie"));
-      if (session && !session.pending) return html(CURSOS_FULL_HTML, { "Cache-Control": PRIVATE_CACHE_CONTROL });
+      if (session && !session.pending) return fullPageResponse(request, null);
       // #4323: sessão `pending` (cadastro feito via /gate/subscribe, Beehiiv
       // ainda não tinha confirmado `status: "active"` na hora) — reconsulta
       // o mesmo `checkGateSubscriber` do path `?email=`/`gate/verify`; se já
@@ -361,7 +371,7 @@ async function handleIndex(request: Request, env: Env): Promise<Response> {
           const outcome = await checkGateSubscriber(env, session.email);
           if (outcome.status === "active") {
             const setCookie = await issueSessionCookie(env.COOKIE_HMAC_SECRET, session.email);
-            return html(CURSOS_FULL_HTML, { "Set-Cookie": setCookie, "Cache-Control": PRIVATE_CACHE_CONTROL });
+            return fullPageResponse(request, setCookie);
           }
         }
       }
@@ -475,13 +485,16 @@ async function handleGateVerify(request: Request, env: Env): Promise<Response> {
 }
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
-import { hardenIdentityResponse } from "../../../scripts/lib/shared/identity-request.ts";
+import { hardenIdentityResponse, logRequestWithoutIdentity } from "../../../scripts/lib/shared/identity-request.ts";
+import { redirectToCleanUrl } from "../../../scripts/lib/shared/identity-cookie.ts";
 import { PRIVATE_CACHE_CONTROL, withSecurityHeaders, withVaryCookie } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
 export default withSecurityHeaders(withPageUsage("cursos", {
   // #5504 hotfix: `ctx` (ExecutionContext) OPCIONAL — 3º parâmetro padrão do
   // runtime Workers, threadeado até `handleGateSubscribe` pra habilitar
   // `ctx.waitUntil()` no disparo CAPI sem atrasar a resposta ao usuário.
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+    // #16371: no lugar do log de invocação, desligado no wrangler.toml.
+    logRequestWithoutIdentity("cursos_request", request);
     // #16371: resposta a URL com e-mail sai sem GTM e sem Referer.
     return hardenIdentityResponse(request, await routeRequest(request, env, ctx));
   },
