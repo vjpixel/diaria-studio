@@ -107,6 +107,19 @@ describe("#16400 — agendada renovada vira pergunta de destino", () => {
     }
   });
 
+  for (const track of ["bloqueada", "develop"] as const) {
+    it(`3 agendamentos seguidos de ${track}: não vira decisao-destino`, () => {
+      const rota = `${formatRouteIssueMarker(track)}\n\nx`;
+      const c = classify([agendada, agendada, agendada, rota], ["develop-track"]);
+      assert.notEqual(c.status, "decisao-destino");
+    });
+  }
+
+  it("overnight intermediário seguido de nova agendada: decisao-destino (#9673)", () => {
+    const overnight = `${formatRouteIssueMarker("overnight")}\n\nx`;
+    assert.equal(classify([decisao, agendada, agendada, overnight, agendada]).status, "decisao-destino");
+  });
+
   it("sem decisão nenhuma também", () => {
     assert.equal(classify([agendada, agendada, agendada]).status, "decisao-destino");
   });
@@ -140,5 +153,7 @@ describe("#16401 — decisão em registro privado", () => {
   it("recusa teor na linha de comando e falta de --issue", () => {
     assert.ok("error" in decisionMarkerFromArgs([...args, "--resposta", "segredo"]));
     assert.ok("error" in decisionMarkerFromArgs(["--print-decision-marker", "--registro-privado"]));
+    assert.ok("error" in decisionMarkerFromArgs([...args, "--repo"]));
+    assert.ok("error" in decisionMarkerFromArgs([...args, "--repo", ""]));
   });
 });

@@ -863,7 +863,11 @@ export function decisionMarkerFromArgs(
   if (privado && (!Number.isInteger(issue) || issue <= 0)) {
     return { error: "--registro-privado exige --issue N" };
   }
-  const registro = privado ? privateDecisionPath(issue, val("--repo") || undefined) : undefined;
+  const repo = val("--repo")?.trim();
+  if (privado && repo === "") {
+    return { error: "--repo presente exige owner/name" };
+  }
+  const registro = privado ? privateDecisionPath(issue, repo) : undefined;
   const pergunta = privado ? PRIVATE_DECISION_PERGUNTA : (val("--pergunta") ?? "").trim();
   if (!pergunta) return { error: "--pergunta é obrigatório e não-vazio" };
   const resposta = privado ? PRIVATE_DECISION_RESPOSTA : (val("--resposta") ?? "").trim();

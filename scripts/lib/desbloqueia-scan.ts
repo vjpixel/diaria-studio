@@ -540,7 +540,13 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
   // mesmo com decisão antiga na thread. Vale em `sem-sinal`, que é onde cai a
   // `agendada` sem label quando a data vence.
   const agendamentos = contarAgendamentosSeguidos(input.comments);
-  if (agendamentos >= ACAO_ADIADA_TETO && STATUS_CONVERTIDO_POR_AGENDAMENTO.has(status)) {
+  // Só enquanto `agendada` é a rota vigente: `bloqueada`/`develop`/outra depois
+  // significa que o critério mudou.
+  if (
+    agendamentos >= ACAO_ADIADA_TETO &&
+    STATUS_CONVERTIDO_POR_AGENDAMENTO.has(status) &&
+    ultimaRota(input.comments) === "agendada"
+  ) {
     // `bloqueio-confirmado` em `sem-sinal` é label faltando: corrigir antes.
     if (!(escopo === "sem-sinal" && status === "bloqueio-confirmado")) {
       status = "decisao-destino";
@@ -592,6 +598,15 @@ const STATUS_CONVERTIDO_POR_AGENDAMENTO: ReadonlySet<DesbloqueioStatus> = new Se
   "ja-destravada",
   "sem-sinal-nao-triada",
 ]);
+
+/** Track do último comentário `route-issue` da thread, ou `null`. */
+function ultimaRota(comments: readonly string[]): string | null {
+  for (let i = comments.length - 1; i >= 0; i--) {
+    const t = parseRouteIssueMarkerAtStart(comments[i]);
+    if (t !== null) return t;
+  }
+  return null;
+}
 
 /**
  * #13689 — o ÚLTIMO comentário `route-issue` da thread vem depois do

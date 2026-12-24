@@ -208,8 +208,8 @@ pule direto pra `gh issue view` improvisado. Ele:
      último venceu. **Nunca recebe mais um "já fez?"**: vai ao Passo 3c,
      que pergunta o destino da issue. Entra também (#16400) a issue com 3 ou
      mais roteamentos para `agendada` desde a última decisão do editor
-     (`agendamentosSeguidos`) cuja data venceu, mesmo com decisão antiga na
-     thread: não rotear sem perguntar.
+     (`agendamentosSeguidos`) cuja data venceu e cujo último roteamento é
+     `agendada`, mesmo com decisão antiga na thread: não rotear sem perguntar.
    - **`erroLeitura`** — a busca de comentário FALHOU pra essa issue (`gh`
      deu erro, JSON malformado). Nunca vira `precisaPergunta` mesmo que a
      lista de comentários tenha vindo vazia — `[]` por falha de leitura é
@@ -689,7 +689,8 @@ chamada, nunca corte do total).
   o guard #11301 exige essa releitura, sem `--override-newer`. Se outro
   comentário chegar depois da leitura, reler e reavaliar antes de tentar de novo.
 - Em todos os casos, depois de comentar a decisão (ou como único passo,
-  pro caso de bloqueio de execução): `npx tsx scripts/route-issue.ts
+  pro caso de bloqueio de execução), exceto renovação em `agendada` (Passo 3c,
+  que roteia antes de comentar a decisão): `npx tsx scripts/route-issue.ts
   --issue {ref} --track {track} --reason "..." --triaged-at {triaged_at}` (`{ref}` = o `ref` da
   candidata no scan, #10935) (`--track bloqueada` exige
   `--reason` não-vazio desde #7270; `--sessao develop` opcional) — nunca
