@@ -394,12 +394,24 @@ def som(cenas, saida):
         w.writeframes((np.clip(pista, -1, 1) * 32000).astype("<i2").tobytes())
 
 
+def encerra(p, plataforma=sys.platform):
+    """Encerra a parte. No Windows kill() deixaria o ffmpeg filho vivo, segurando o arquivo (#16584)."""
+    if plataforma == "win32":
+        try:
+            r = subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, timeout=30)
+            if r.returncode:
+                print(f"[aviso] taskkill saiu com {r.returncode} (PID {p.pid})", file=sys.stderr)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print(f"[aviso] taskkill não rodou: {e}", file=sys.stderr)
+    p.kill()
+
+
 def espera(p, prazo=600):
     """Código de saída; parte travada é encerrada e conta como falha."""
     try:
         return p.wait(prazo)
     except subprocess.TimeoutExpired:
-        p.kill()
+        encerra(p)
         return p.wait() or 1
 
 

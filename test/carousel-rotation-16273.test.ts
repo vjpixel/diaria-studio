@@ -130,7 +130,8 @@ describe("#16273 medição", () => {
     const semSaved = { data: insights.data.filter((m) => m.name !== "saved") };
     assert.equal(toMeasurement(base, { children: { data: [{ media_type: "VIDEO" }] } }, semSaved).saved, null);
     const semInteracao = { data: insights.data.filter((m) => m.name !== "total_interactions") };
-    assert.equal(toMeasurement(base, { children: { data: [{ media_type: "VIDEO" }] } }, semInteracao).total_interactions, 0);
+    // #16584: soma das que vieram (curtidas 12 + comentários 13 + salvos 14 + compartilhamentos 15).
+    assert.equal(toMeasurement(base, { children: { data: [{ media_type: "VIDEO" }] } }, semInteracao).total_interactions, 54);
   });
   // Resposta real de GET /18094907435216226?fields=media_type,children{media_type} (Reels de 23/11/2026, consultado em
   // 23/12/2026): media_type VIDEO, media_product_type REELS e sem `children`.

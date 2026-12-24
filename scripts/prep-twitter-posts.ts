@@ -74,7 +74,7 @@
  *     [--skip-existing]     # pula destaques já em 06-social-published.json (default: true)
  *     [--no-skip-existing]  # força re-inclusão
  *
- * Output (stdout, JSON): { enabled, published_path, posts: [{destaque, text, dueAt, imageUrl, altText, images}], skipped: [...], skipped_image: [...] }
+ * Output (stdout, JSON): { enabled, published_path, posts: [{destaque, text, dueAt, imageUrl, altText, images}], skipped: [...], to_check: [{destaque, dueAt, channelId}], skipped_image: [...] }
  * `posts` é a lista que o orchestrator deve efetivamente postar via Buffer MCP
  * (`mode: "customScheduled"`, `dueAt` = `post.dueAt`; quando `images` não é
  * vazio, subir cada `url` com `upload_asset` (antes do `create_post`, #15539) e passar `assets: post.images.map(({altText}, i) => ({ image: { id: assetIds[i], metadata: { altText } } }))`
@@ -88,7 +88,7 @@
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appendSocialPosts, readSocialPublished } from "./lib/social-published-store.ts";
+import { appendSocialPosts, readSocialPublished, RESUME_SKIP_STATUSES } from "./lib/social-published-store.ts";
 import { parseDestaqueHeaders } from "./lint-social-md.ts";
 import { extractSection, extractDestaqueBlock, assertNoScaffolding } from "./lib/extract-section.ts"; // #4309 — extração do `## dN` + guard de scaffolding
 import { toSocialPostText } from "./lib/social-post-text.ts"; // #10441 — X não renderiza markdown
@@ -179,6 +179,12 @@ export interface PrepResult {
     videoReply?: { text: string } | null;
   }>;
   skipped: Array<{ destaque: string; reason: string }>;
+  /**
+   * #16735: entries do X em `send_unknown`, a conferir com `list_posts` antes
+   * de qualquer novo `create_post` (`docs/x-send-unknown.md`). Vem do store,
+   * então aparece mesmo com `posts` vazio. Vazio com `--no-skip-existing`.
+   */
+  to_check: Array<{ destaque: string; dueAt: string | null; channelId: string | null }>;
   /** #4264: destaques com post normal mas sem imagem resolvida — motivo aqui, nunca em `skipped`. */
   skipped_image: Array<{ destaque: string; reason: string }>;
   /**
@@ -340,7 +346,7 @@ export function prepTwitterPosts(
   const noVideo = isNoVideoEdition(editionDir);
   const twitterGateConfig = gateConfig?.publishing?.social?.twitter;
   if (twitterGateConfig?.enabled === false) {
-    return { enabled: false, published_path: null, posts: [], skipped: [], skipped_image: [] };
+    return { enabled: false, published_path: null, posts: [], skipped: [], to_check: [], skipped_image: [] };
   }
 
   const socialMdPath = resolve(editionDir, "03-social.md");
@@ -366,8 +372,15 @@ export function prepTwitterPosts(
   const skipped: PrepResult["skipped"] = [];
   const skippedImage: PrepResult["skipped_image"] = [];
 
+  const channelId: string | null = twitterGateConfig?.buffer_channel_id ?? null;
+  const toCheck: PrepResult["to_check"] = skipExisting
+    ? readSocialPublished(publishedPath)
+        .posts.filter((p) => p.platform === "twitter" && p.status === "send_unknown")
+        .map((p) => ({ destaque: p.destaque, dueAt: p.scheduled_at ?? null, channelId }))
+    : [];
+
   if (destaques.length === 0) {
-    return { enabled: true, published_path: publishedPath, posts, skipped, skipped_image: skippedImage };
+    return { enabled: true, published_path: publishedPath, posts, skipped, to_check: toCheck, skipped_image: skippedImage };
   }
 
   // #4295: URL da edição já resolvida (SEM UTM — resolve-edition-url.ts grava
@@ -386,11 +399,9 @@ export function prepTwitterPosts(
 
   for (const d of destaques) {
     if (skipExisting) {
+      // #16735: inclui `send_unknown` (o post pode existir na Buffer).
       const existing = published.posts.find(
-        (p) =>
-          p.platform === "twitter" &&
-          p.destaque === d &&
-          (p.status === "draft" || p.status === "scheduled" || p.status === "published"),
+        (p) => p.platform === "twitter" && p.destaque === d && RESUME_SKIP_STATUSES.has(p.status),
       );
       if (existing) {
         skipped.push({ destaque: d, reason: `already ${existing.status}` });
@@ -551,7 +562,7 @@ export function prepTwitterPosts(
     }
   }
 
-  return { enabled: true, published_path: publishedPath, posts, skipped, skipped_image: skippedImage, use_melhor: useMelhor };
+  return { enabled: true, published_path: publishedPath, posts, skipped, to_check: toCheck, skipped_image: skippedImage, use_melhor: useMelhor };
 }
 
 async function main() {

@@ -74,6 +74,13 @@ scripts/reconcile-overnight-report.ts --report data/overnight/{AAMMDD}/report.md
 grava no fim do arquivo o estado real de cada PR da rodada (bloco
 idempotente); `run-merge-train.ts --report <path>` roda o mesmo ao terminar.
 
+**Depois de mergear calibração** (PR com `editorial-signoff:approved`, #7972):
+`npx tsx scripts/check-calibration-regression.ts --applied-at AAAA-MM-DD` (data do
+merge; roda a suíte inteira, `--skip-tests` se a CI do merge já cobriu). O sinal
+de leitor só existe com edições publicadas depois da data: repetir então. Exit 1 =
+abrir issue P1; o revert não é automático. Exit 3 = a suíte não rodou: não vale
+como verde, consertar e repetir.
+
 ## 15. Critérios de agrupamento em lotes (#2024, #3453 Rec 3, teto #2754)
 
 **Escopo diferente dos itens 1-13 acima**: estes não são regras que o
@@ -291,6 +298,13 @@ conferência e o post, esta cede: grava o próprio release e sai `exit 1` com
 `github-claim-race` em `reasons` (tratar como `claimed-por-outra-sessao`,
 soltando a claim do registro com `unclaim-issue`). Releitura que falha sai
 `exit 2`, também com release da claim recém-postada.
+
+**Cópias de conflito em `data/sessions/` (manual, nunca em task).** Os dois são
+dry-run sem `--push`; nesta ordem: `npx tsx
+scripts/session-registry-reconcile-claims.ts` (funde no arquivo real as claims
+presas nas cópias; não apaga) e depois `npx tsx
+scripts/session-registry-cleanup-safebackups.ts` (apaga as cópias já
+redundantes). Ler o dry-run antes de repetir com `--push`.
 
 ## 21. Preflight de duplicidade do lado do COORDENADOR — antes do dispatch (#7020)
 
@@ -679,6 +693,10 @@ mergeada ou fechada:
 Clone de PR ainda aberta no fim da rodada fica em disco e entra no relatório
 com o caminho, para a próxima rodada ou o editor limparem. Helper que crie e
 limpe esses clones: fora do escopo desta regra, que é só o procedimento.
+
+**Processo de teste órfão de worktree removido (#8661, manual, só POSIX):**
+`npx tsx scripts/orphaned-test-process-sweep.ts --dry-run` lista; sem
+`--dry-run` mata por PID.
 
 ## 35. Escrita em `data/`: aplicar a seção `Escrita pendente em data/` depois do merge (parte do coordenador)
 

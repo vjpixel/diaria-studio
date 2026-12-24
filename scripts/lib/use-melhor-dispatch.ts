@@ -30,6 +30,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { logEvent } from "./run-log.ts";
+import { RESUME_SKIP_STATUSES } from "./social-published-store.ts";
 import {
   resolveUseMelhorCardBreaks, // #9866
   separateUseMelhorListItems, // #9999
@@ -457,7 +458,8 @@ export function reportUseMelhorImageFallback(
 
 /**
  * Idempotência em re-execução (resume): entry `um` já agendada/rascunho/
- * publicada naquela plataforma → não despachar de novo. `failed` é retentado,
+ * publicada (ou `send_unknown`, #16735) naquela plataforma → não despachar de
+ * novo. `failed` é retentado,
  * igual aos destaques. Subtipo `main` só (LinkedIn): entry sem `subtype` conta
  * como `main`, mesma regra de `resolveSubtype`.
  */
@@ -469,7 +471,7 @@ export function findExistingUseMelhorEntry<
       p.platform === platform &&
       p.destaque === USE_MELHOR_POST_ID &&
       (p.subtype === undefined || p.subtype === "main") &&
-      (p.status === "draft" || p.status === "scheduled" || p.status === "published"),
+      (RESUME_SKIP_STATUSES as ReadonlySet<string>).has(p.status),
   );
 }
 

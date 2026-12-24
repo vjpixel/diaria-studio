@@ -464,7 +464,7 @@ function checkSocialPublishedComplete(editionDir: string): InvariantViolation[] 
       rule: "social-published-send-unknown",
       message:
         `06-social-published.json tem ${sendUnknown.length} post(s) com envio ambíguo (status=send_unknown: ${ids}) — ` +
-        `conferir o perfil na rede; o que não saiu se refaz só daquele post (Threads: publish-threads.ts --retry {d}; LinkedIn: trocar a entry para failed e re-rodar publish-linkedin.ts).`,
+        `conferir o perfil na rede; o que não saiu se refaz só daquele post (Threads: publish-threads.ts --retry {d}; LinkedIn: trocar a entry para failed e re-rodar publish-linkedin.ts; X/TikTok: conferir com list_posts da Buffer, mesmo canal e dueAt, e regravar scheduled com o id ou failed).`,
       source_issue: "#11105",
       severity: "warning",
       file: path,

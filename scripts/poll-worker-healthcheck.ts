@@ -1,18 +1,17 @@
 /**
  * poll-worker-healthcheck.ts (#1411, #1412, #1415, #1420)
  *
- * Smoke test pré-flight do Worker `poll` — roda no Stage 0 da pipeline
- * antes de qualquer etapa que depende do worker (Stage 3 É IA?, Stage 4
- * close-poll, geração de URLs de vote). Detecta cedo:
+ * Smoke test do Worker `poll` — roda depois de cada deploy
+ * (`.github/workflows/deploy-poll.yml`, job `healthcheck`) e à mão após
+ * re-setar secrets (`workers/poll/SECRETS.md`). Detecta:
  *
  *   - #1412: DNS unbound — `poll.diaria.workers.dev` NXDOMAIN.
- *   - #1411: KV image serving down — /img/{key} retorna não-200.
  *   - #1415/#1420: secrets perdidos pós-redeploy — /vote retorna 503
  *     com `missing_secrets[]`, ou 500 (Worker crash legacy sem guard
  *     #1420).
  *
- * Em vez de descobrir esses problemas só quando subscribers reclamarem
- * que imagens não carregam, ou quando close-poll falha 3h depois.
+ * Em vez de descobrir esses problemas só quando close-poll falha 3h depois.
+ * Imagem (/img/{key}) não é conferida.
  *
  * Endpoints testados (todos read-only, sem efeito colateral):
  *   1. GET /stats?edition=AAMMDD — público, sem secret. 200 = DNS OK.

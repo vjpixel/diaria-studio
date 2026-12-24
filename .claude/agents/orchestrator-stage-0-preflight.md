@@ -166,7 +166,7 @@ Processar agora? [s/n/d]
   n = pular, manter drafts pra próxima sessão
   d = dismiss (marcar como processados sem criar issues)
 ```
-- Se `s`: invocar subagent `auto-reporter` via Agent com `{ edition_dirs, multi_edition: true, repo: "vjpixel/diaria-studio" }`.
+- Se `s` (#16737): `npx tsx scripts/auto-reporter-issues.ts plan --edition-dirs {dir1},{dir2} --stage 0` (caminhos absolutos); depois o subagent `auto-reporter` via Agent com o `plan_path` impresso; depois `npx tsx scripts/auto-reporter-issues.ts apply --edition-dirs {dir1},{dir2}` (mesma ordem). `signals_total === 0` no `plan`: pular agent e `apply`. Falha em `plan`, agente ou `apply`: warn e segue, sem halt banner; o draft fica pendente para o próximo Stage 0.
 - Se `n`: logar `info "deferred {count} pending drafts"`.
 - Se `d`: gravar `_internal/issues-reported.json` com `dismissed: true` + array vazio cobrindo todos signals para cada edição pendente.
 
@@ -192,11 +192,10 @@ Se encontrar threads:
    - `run_url`: URL do run de CI (link "View workflow run" no corpo)
    - `failed_at`: timestamp do email
    - `summary`: motivo sumário (ex: "All jobs have failed", job name que falhou)
-3. Persistir no arquivo append-only `data/ci-failures.jsonl` — uma entrada JSON por linha:
-   ```json
-   {"workflow":"CI","branch":"feat/x","run_url":"https://github.com/vjpixel/diaria-studio/actions/runs/…","failed_at":"2026-05-06T01:06:00Z","summary":"CI / test — Failed in 1 minute and 3 seconds"}
+3. Persistir cada uma em `data/ci-failures.jsonl` (dedup por `run_url`). Os campos vêm de e-mail e **nunca** vão em argumento de shell: gravar com a ferramenta Write `data/ci-failure-entry.json` (`{"workflow","branch","run_url","failed_at","summary"}`) e rodar:
+   ```bash
+   npx tsx scripts/append-ci-failure.ts --file data/ci-failure-entry.json
    ```
-   Dedup por `run_url` — não adicionar se run_url já existir no arquivo.
 4. Logar via `scripts/log-event.ts` (flag `--informational` pra não virar issue):
    ```bash
    npx tsx scripts/log-event.ts --edition {AAMMDD} --stage 0 --agent orchestrator --level warn \

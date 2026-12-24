@@ -3,7 +3,7 @@
 
   "orchestrator.md": { "hash": "0e87318db5c2f987", "lines": 166 },
 
-  "orchestrator-stage-0-preflight.md": { "hash": "9321c2942f3b1d5b", "lines": 241 },
+  "orchestrator-stage-0-preflight.md": { "hash": "0a2ad73d7fc0a1c1", "lines": 240 },
 
   "orchestrator-stage-0-fallback.md": { "hash": "6fbd3d22083fb03a", "lines": 360 },
 
@@ -21,13 +21,13 @@
 
   "orchestrator-stage-4.md": { "hash": "fd64a0e8787d9896", "lines": 337 },
 
-  "orchestrator-stage-4-gate.md": { "hash": "243968d299d158b9", "lines": 399 },
+  "orchestrator-stage-4-gate.md": { "hash": "f3c19cc4f67d4769", "lines": 401 },
 
   "orchestrator-stage-4-fallback.md": { "hash": "7b563f4803657bcd", "lines": 590 },
 
-  "orchestrator-stage-5.md": { "hash": "2f79abd4af7a003c", "lines": 566 },
+  "orchestrator-stage-5.md": { "hash": "97bb1b93389fa32e", "lines": 566 },
 
-  "orchestrator-stage-6.md": { "hash": "7093e9626dc1d261", "lines": 612 },
+  "orchestrator-stage-6.md": { "hash": "c7da8ab24afffbfd", "lines": 616 },
 
   "_regenerar": "npm run test:file -- --update-snapshots test/orchestrator-prompt.test.ts"
 }
