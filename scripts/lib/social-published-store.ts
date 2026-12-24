@@ -185,6 +185,18 @@ export function appendSocialPosts(publishedPath: string, posts: PostEntry[]): vo
 }
 
 /**
+ * #16582: regravação de um `send_unknown` sem `--carousel-format` mantém o
+ * formato que o registro já tinha (o upsert troca a entry inteira).
+ */
+export function keepSentCarouselFormat(publishedPath: string, entry: PostEntry): PostEntry {
+  if (entry.carousel_format || !existsSync(publishedPath)) return entry;
+  const prior = readSocialPublished(publishedPath).posts.find(
+    (p) => p.platform === entry.platform && p.destaque === entry.destaque && p.status === "send_unknown",
+  );
+  return prior?.carousel_format ? { ...entry, carousel_format: prior.carousel_format } : entry;
+}
+
+/**
  * Reescreve a lista de posts sob o mesmo lock do append (#12375): `transform`
  * recebe os posts atuais e devolve a lista nova (remover/marcar entradas, o
  * que o upsert de `appendSocialPosts` não faz). Arquivo ausente = lista vazia.

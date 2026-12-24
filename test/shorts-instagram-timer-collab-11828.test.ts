@@ -46,7 +46,7 @@ describe("#11828: collab do Reel feito à mão que o timer registra", () => {
     const { deps, urls } = seqFetch([{ json: { data: [] } }]);
     const w = await instagramTimerAlreadyCollabWarnings(deps, { ...base, matchedBy: "marker", expected });
     assert.match(urls[0], /\/m1\/collaborators\?/);
-    assert.match(urls[0], /access_token=tok/);
+    assert.doesNotMatch(urls[0], /access_token/); // #16393: token no header
     assert.equal(w.length, 1);
     assert.match(w[0], /@vjpixel/);
   });
