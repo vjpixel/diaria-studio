@@ -45,3 +45,44 @@ export function siteVideoRepublishDecision(state: unknown, videoUrl: string | nu
     reason: embedded ? `a página embute outro vídeo (${embedded})` : "a página saiu sem o vídeo",
   };
 }
+
+/**
+ * #16616: republicação que ficou com a PR aberta e `published: false` (ex.: o
+ * GitHub demorou a refletir o head). O campo abaixo é gravado pela task e
+ * herdado por `writeSitePageState` enquanto a página não for confirmada, para
+ * sobreviver a uma nova tentativa que falhe sem devolver `prUrl`.
+ */
+export const SITE_PAGE_VIDEO_REPUBLISH_FIELD = "video_republish";
+
+/** Vídeo que a página da PR pendente (`prUrl` sem publicação) embute. */
+export const SITE_PAGE_PR_VIDEO_URL_FIELD = "pr_video_url";
+
+/** Novas tentativas depois da republicação que ficou pendente. */
+export const MAX_SITE_VIDEO_REPUBLISH_ATTEMPTS = 3;
+
+export interface PendingVideoRepublish {
+  prUrl: string;
+  /** Vídeo embutido na página da PR; `null` = sem vídeo ou não registrado. */
+  prVideoUrl: string | null;
+  /** Tentativas já feitas para ESTE vídeo. */
+  attempts: number;
+}
+
+/** PURO. `null` = nada pendente (página publicada, ou nenhuma PR registrada). */
+export function pendingVideoRepublish(state: unknown, videoUrl: string | null): PendingVideoRepublish | null {
+  if (!videoUrl || !state || typeof state !== "object") return null;
+  const s = state as Record<string, unknown>;
+  if (s.published === true) return null;
+  const raw = s[SITE_PAGE_VIDEO_REPUBLISH_FIELD];
+  const kept = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+  const ownUrl = str(s.prUrl);
+  const prUrl = ownUrl ?? str(kept.prUrl);
+  if (!prUrl) return null;
+  const sameVideo = kept.video_id === extractYouTubeVideoId(videoUrl);
+  return {
+    prUrl,
+    prVideoUrl: ownUrl ? str(s[SITE_PAGE_PR_VIDEO_URL_FIELD]) : str(kept.pr_video_url),
+    attempts: sameVideo && typeof kept.attempts === "number" ? kept.attempts : 0,
+  };
+}

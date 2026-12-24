@@ -58,7 +58,7 @@ import {
   type FetchLike,
   type YouTubeCredentials,
 } from "./youtube-upload.ts";
-import { isAmbiguousHttpStatus, isPreSendNetworkError } from "../facebook-publish-retry.ts";
+import { isAmbiguousHttpStatus, isPreSendNetworkError, resolveGraphPostId } from "../facebook-publish-retry.ts";
 
 /** Estado da aplicação, relativo ao diretório da edição. */
 export const VIDEO_LINK_APPLY_FILE = "_internal/05-video-link-apply.json";
@@ -313,12 +313,15 @@ async function applyFacebook(
   currentText: string | null,
   previousUnknown: boolean,
 ): Promise<{ status: DestinationStatus; text: string | null; detail: string }> {
-  const postId = typeof entry.fb_post_id === "string" && entry.fb_post_id ? entry.fb_post_id : null;
-  if (!postId) return { status: "manual", text: step.text ?? step.link_line, detail: "entrada do Facebook sem fb_post_id" };
+  const recordedId = typeof entry.fb_post_id === "string" && entry.fb_post_id ? entry.fb_post_id : null;
+  if (!recordedId) return { status: "manual", text: step.text ?? step.link_line, detail: "entrada do Facebook sem fb_post_id" };
+  // #16614: foto única agendada é registrada com o id cru da foto; o nó `photo` não tem `message` (#3816).
+  const postId = resolveGraphPostId(recordedId, fb.pageId);
   const base = `https://graph.facebook.com/${fb.apiVersion}/${encodeURIComponent(postId)}`;
   if (step.action === "edit_scheduled") {
     if (currentText == null) {
-      return { status: "manual", text: step.link_line, detail: "não deu para ler a mensagem atual do post agendado — edite à mão" };
+      const why = postId.includes("_") ? "" : ` (id cru da foto ${postId} e sem page id para compor o id do post)`;
+      return { status: "manual", text: step.link_line, detail: `não deu para ler a mensagem atual do post agendado${why} — edite à mão` };
     }
     const text = insertVideoLinkLine(currentText, videoUrl);
     await postFacebookForm(deps.fetch, base, fb.token, { message: text });
@@ -473,7 +476,7 @@ export async function runVideoD1LinkWatch(deps: VideoD1WatchDeps, input: VideoD1
   let fbText: string | null = null;
   if (input.facebook && fbEntry && typeof fbEntry.fb_post_id === "string" && fbEntry.fb_post_id) {
     try {
-      fbText = await fetchFacebookPostMessage(deps.fetch, input.facebook, fbEntry.fb_post_id);
+      fbText = await fetchFacebookPostMessage(deps.fetch, input.facebook, resolveGraphPostId(fbEntry.fb_post_id, input.facebook.pageId));
     } catch (e) {
       deps.log(`facebook: não deu para ler a mensagem atual — ${(e as Error).message}`);
     }

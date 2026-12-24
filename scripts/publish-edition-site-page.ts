@@ -322,7 +322,11 @@ import {
 import { buildEditionArchivePost, type EditionPageInputs } from "./lib/edition-site-page.ts";
 import { readEditionVideoMeta } from "./lib/edition-video-meta.ts"; // #12080
 import type { WebVideoInput } from "./lib/site-page-video.ts"; // #12080
-import { SITE_PAGE_VIDEO_URL_FIELD } from "./lib/site-page-video-republish.ts"; // #12080
+import {
+  SITE_PAGE_PR_VIDEO_URL_FIELD,
+  SITE_PAGE_VIDEO_REPUBLISH_FIELD,
+  SITE_PAGE_VIDEO_URL_FIELD,
+} from "./lib/site-page-video-republish.ts"; // #12080, #16616
 import { SITE_PAGE_CODE_FRESHNESS_FIELD, type SitePageCodeFreshnessRecord } from "./lib/sync-code-marker.ts"; // #14739
 import { buildHomeFeed, buildIndexHtml, buildVideoFeed, ARCHIVE_CARD_LIMIT, HOME_VIDEO_LIMIT } from "./lib/site-home-page.ts";
 // #10160: `--slug-from-d1` (§5b-site, antes de existir qualquer slug de post).
@@ -3780,6 +3784,14 @@ export function writeSitePageState(
     // `video-d1-link-watch.ts` republica a página quando o vídeo chega depois.
     [SITE_PAGE_VIDEO_URL_FIELD]:
       "published" in result && result.published === true ? safeVideoUrl(editionDirAbs) ?? null : undefined,
+    // #16616: PR aberta sem publicação confirmada — qual vídeo ela embute, e o
+    // contador de tentativas da task, herdado até a publicação confirmar.
+    [SITE_PAGE_PR_VIDEO_URL_FIELD]:
+      "prUrl" in result && result.prUrl && !("published" in result && result.published === true)
+        ? safeVideoUrl(editionDirAbs) ?? null
+        : undefined,
+    [SITE_PAGE_VIDEO_REPUBLISH_FIELD]:
+      "published" in result && result.published === true ? undefined : prevState?.[SITE_PAGE_VIDEO_REPUBLISH_FIELD],
     [SITE_PAGE_LAST_PUBLISHED_FIELD]: lastPublished ?? undefined,
     [SITE_PAGE_PUBLISHED_SLUGS_FIELD]: publishedSlugs.length > 0 ? publishedSlugs : undefined,
     // #14739: medição do #9828 DESTA chamada (ausente com --skip-publish/--allow-stale-code).

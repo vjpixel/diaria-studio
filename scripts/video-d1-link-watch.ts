@@ -35,7 +35,23 @@ import { loadResolvedFacebookPages, DEFAULT_FACEBOOK_PAGE_SLUG } from "./lib/fac
 import { logEvent } from "./lib/run-log.ts";
 import { missingYouTubeCredentials } from "./lib/diaria/youtube-upload.ts";
 import { readEditionVideoMeta } from "./lib/edition-video-meta.ts"; // #12080
-import { siteVideoRepublishDecision } from "./lib/site-page-video-republish.ts"; // #12080
+import {
+  MAX_SITE_VIDEO_REPUBLISH_ATTEMPTS,
+  SITE_PAGE_VIDEO_REPUBLISH_FIELD,
+  SITE_PAGE_VIDEO_URL_FIELD,
+  pendingVideoRepublish,
+  siteVideoRepublishDecision,
+  type PendingVideoRepublish,
+} from "./lib/site-page-video-republish.ts"; // #12080, #16616
+import { extractYouTubeVideoId } from "./lib/diaria/d1-video-link.ts";
+import { writeFileAtomic } from "./lib/atomic-write.ts";
+import {
+  SITE_PAGE_LAST_PUBLISHED_FIELD,
+  SITE_PAGE_PUBLISHED_SLUGS_FIELD,
+  defaultGhRunner,
+  parsePrNumberFromUrl,
+  publishedSlugHistory,
+} from "./publish-edition-site-page.ts"; // #16616
 import { postToWorkerQueue, resolveSocialWorkerToken, resolveSocialWorkerUrlFromRoot } from "./lib/worker-queue-client.ts"; // #10983, #14062
 import type { EnqueueFn } from "./lib/diaria/linkedin-page-actions.ts"; // #10983
 import {
@@ -116,6 +132,55 @@ export interface SitePageRepublishOutcome {
   exitCode?: number | null;
   /** #12284: espera do merge do PR da página, quando o publisher não mergeou. */
   merge?: SitePageMergeOutcome;
+  /** #16616: a PR pendente não vai mais ser tentada — avisar o editor. */
+  gaveUp?: { prUrl: string; reason: string };
+}
+
+export interface SitePagePrView {
+  state: string;
+  headRefName: string;
+}
+
+/** #16616: estado vivo da PR da página; `null` = não deu para consultar. */
+function viewSitePagePr(prNumber: number): SitePagePrView | null {
+  try {
+    const raw = JSON.parse(defaultGhRunner(["pr", "view", String(prNumber), "--json", "state,headRefName"], ROOT)) as Record<string, unknown>;
+    return typeof raw.state === "string" && typeof raw.headRefName === "string"
+      ? { state: raw.state, headRefName: raw.headRefName }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** #16616: outro processo mergeou a PR pendente — o state passa a dizer o que foi ao ar. */
+function markSitePagePrMerged(
+  statePath: string,
+  state: Record<string, unknown>,
+  pending: PendingVideoRepublish,
+  prNumber: number,
+  slug: string,
+): Record<string, unknown> {
+  const slugs = publishedSlugHistory(state);
+  const next: Record<string, unknown> = {
+    ...state,
+    code: 0,
+    slug,
+    published: true,
+    merged: true,
+    status: "merged",
+    prUrl: pending.prUrl,
+    prNumber,
+    mergeReason: `PR #${prNumber} mergeado por outro processo (#16616)`,
+    [SITE_PAGE_VIDEO_URL_FIELD]: pending.prVideoUrl,
+    [SITE_PAGE_LAST_PUBLISHED_FIELD]: { slug, prNumber },
+    [SITE_PAGE_PUBLISHED_SLUGS_FIELD]: slugs.includes(slug) ? slugs : [...slugs, slug],
+  };
+  delete next.reason;
+  delete next.mergeBlocker;
+  delete next[SITE_PAGE_VIDEO_REPUBLISH_FIELD];
+  writeFileAtomic(statePath, JSON.stringify(next, null, 2));
+  return next;
 }
 
 /**
@@ -139,12 +204,16 @@ export function pendingSitePagePr(state: unknown): number | null {
  * (`--merge-pr`, até 35 min) — o waiter destacado não sobrevive ao fim do unit
  * oneshot. O waiter grava o desfecho no state e alerta o editor se não
  * mergear (#9616); a task só reflete o resultado no run-log.
+ *
+ * #16616: `published: false` com `prUrl` é pendente — tenta de novo, até
+ * `MAX_SITE_VIDEO_REPUBLISH_ATTEMPTS`; PR já mergeada só atualiza o state.
  */
 export function republishSitePageIfVideoMissing(
   editionDir: string,
   log: (m: string) => void,
   spawn: (args: string[]) => { status: number | null; error?: Error } = (args) =>
     spawnSync(process.execPath, ["--import", "tsx", ...args], { cwd: ROOT, stdio: "inherit" }),
+  viewPr: (prNumber: number) => SitePagePrView | null = viewSitePagePr,
 ): SitePageRepublishOutcome {
   const statePath = join(editionDir, "_internal", "site-page-published.json");
   let state: unknown = null;
@@ -158,7 +227,48 @@ export function republishSitePageIfVideoMissing(
     }
   }
   const videoUrl = readEditionVideoMeta(editionDir)?.videoUrl ?? null;
-  const decision = siteVideoRepublishDecision(state, videoUrl);
+  let pending = pendingVideoRepublish(state, videoUrl);
+  let giveUp: ((reason: string) => SitePageRepublishOutcome["gaveUp"]) | null = null;
+  if (pending && videoUrl) {
+    const prNumber = parsePrNumberFromUrl(pending.prUrl);
+    const view = prNumber === undefined ? null : viewPr(prNumber);
+    if (view?.state === "MERGED" && prNumber !== undefined) {
+      log(`site: PR #${prNumber} pendente já foi mergeada`);
+      state = markSitePagePrMerged(statePath, state as Record<string, unknown>, pending, prNumber, view.headRefName.replace(/^site-publish\//, ""));
+      pending = null; // segue: republica só se a PR mergeada não trazia este vídeo
+    } else {
+      const { prUrl, attempts } = pending;
+      const give = (reason: string) => ({ prUrl, reason });
+      const stop = (reason: string): SitePageRepublishOutcome => {
+        log(`site: ${reason} — não republica`);
+        return { ran: false, ok: false, reason, gaveUp: give(reason) };
+      };
+      if (view?.state === "CLOSED") return stop("a PR pendente foi fechada sem merge");
+      if (attempts >= MAX_SITE_VIDEO_REPUBLISH_ATTEMPTS) return stop(`${attempts} tentativas esgotadas`);
+      // Gravado ANTES de tentar: queda no meio também conta.
+      const next = {
+        ...(state as Record<string, unknown>),
+        [SITE_PAGE_VIDEO_REPUBLISH_FIELD]: {
+          video_id: extractYouTubeVideoId(videoUrl),
+          attempts: attempts + 1,
+          prUrl,
+          pr_video_url: pending.prVideoUrl,
+        },
+      };
+      writeFileAtomic(statePath, JSON.stringify(next, null, 2));
+      if (attempts + 1 >= MAX_SITE_VIDEO_REPUBLISH_ATTEMPTS) {
+        giveUp = (reason) => give(`${attempts + 1} tentativas esgotadas (${reason})`);
+      }
+      if (!view) {
+        const reason = "estado da PR pendente não consultado (gh)";
+        log(`site: ${reason} — não republica nesta rodada`);
+        return { ran: false, ok: false, reason, gaveUp: giveUp?.(reason) };
+      }
+    }
+  }
+  const decision = pending
+    ? { republish: true as const, reason: `republicação pendente em ${pending.prUrl}` }
+    : siteVideoRepublishDecision(state, videoUrl);
   if (!decision.republish) {
     log(`site: ${decision.reason} — mantida`);
     return { ran: false, ok: true, reason: decision.reason };
@@ -167,8 +277,9 @@ export function republishSitePageIfVideoMissing(
   const res = spawn(sitePageRepublishArgs(editionDir));
   const ok = !res.error && res.status === 0;
   if (!ok) {
-    log(`site: republicação falhou (${res.error?.message ?? `exit ${res.status}`})`);
-    return { ran: true, ok, reason: decision.reason, exitCode: res.status };
+    const failure = res.error?.message ?? `exit ${res.status}`;
+    log(`site: republicação falhou (${failure})`);
+    return { ran: true, ok, reason: decision.reason, exitCode: res.status, gaveUp: giveUp?.(failure) };
   }
 
   let after: unknown = null;
@@ -279,12 +390,33 @@ async function main(): Promise<void> {
         agent: "video-d1-link-watch",
         level: site.ok ? "info" : "warn",
         message: `video-d1-link-watch: página do site ${
-          !site.ran ? "mantida" : site.ok ? "republicada" : site.merge ? `republicada, PR #${site.merge.prNumber} não mergeado` : "republicação falhou"
+          site.gaveUp ? `desistiu da PR pendente (${site.gaveUp.reason})` : !site.ran ? (site.ok ? "mantida" : "pendente") : site.ok ? "republicada" : site.merge ? `republicada, PR #${site.merge.prNumber} não mergeado` : "republicação falhou"
         }`,
         details: site,
       },
       ROOT,
     );
+    if (site.gaveUp) {
+      const res = await notifyEditor(
+        {
+          check: "video-d1-site-republish",
+          fingerprint: aammdd,
+          severity: "acao",
+          subject: `[diar.ia.br] página de ${aammdd} pode estar sem o vídeo`,
+          body: [
+            "Achado automático de `scripts/video-d1-link-watch.ts` (#16616).",
+            "",
+            `PR pendente: ${site.gaveUp.prUrl}`,
+            `Motivo: ${site.gaveUp.reason}`,
+            "",
+            "Confira a PR e mergeie, ou republique com",
+            `\`npx tsx ${sitePageRepublishArgs(dir).join(" ")}\`.`,
+          ].join("\n"),
+        },
+        { cwd: ROOT },
+      );
+      if (res.issue?.action === "failed") log(`site: aviso ao editor falhou (${res.issue.error})`);
+    }
   }
 
   const failed = outcome.status === "credenciais-ausentes" || outcome.status === "conflito";
