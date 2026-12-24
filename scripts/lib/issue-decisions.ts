@@ -64,6 +64,22 @@ export interface IssueDecision {
    * anteriores ao #10105 (retrocompatível: continuam válidos, só não alarmam).
    */
   estado_esperado?: ExpectedToggleState;
+  /**
+   * #16401 — caminho (relativo à raiz do repo) do registro privado em `data/`
+   * quando o teor da decisão não pode ser público. `pergunta`/`resposta` são
+   * textos neutros fixos; o teor está só no arquivo.
+   */
+  registro_privado?: string;
+}
+
+/** #16401 — diretório das decisões que não podem ir para a issue pública. */
+export const PRIVATE_DECISIONS_DIR = "data/decisoes-privadas";
+export const PRIVATE_DECISION_PERGUNTA = "(registro privado)";
+export const PRIVATE_DECISION_RESPOSTA = "Decisão tomada; teor no registro privado.";
+
+/** #16401 — um arquivo por issue; o nome só leva repo e número. */
+export function privateDecisionPath(issueNumber: number, repo = "vjpixel/diaria-studio"): string {
+  return `${PRIVATE_DECISIONS_DIR}/${repo.replace(/[^A-Za-z0-9._-]+/g, "__")}__${issueNumber}.md`;
 }
 
 /** Toggles cujo estado real dá pra ler deterministicamente (`data/*.json`).
@@ -112,6 +128,7 @@ export function formatDecisionMarker(opts: IssueDecision): string {
     }
     payload.estado_esperado = { toggle: opts.estado_esperado.toggle, enabled: opts.estado_esperado.enabled };
   }
+  if (opts.registro_privado !== undefined) payload.registro_privado = opts.registro_privado;
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64");
   return `${MARKER_PREFIX}${encoded}${MARKER_SUFFIX}`;
 }
@@ -614,6 +631,22 @@ export function contarAdiamentosSeguidos(commentsBodies: readonly string[]): Adi
 }
 
 /**
+ * #16400 — quantos roteamentos para `agendada` a issue acumula desde a última
+ * `decisao-editor` da thread (por posição: o marcador de rota não carrega
+ * timestamp). Roteamento para outro track NÃO zera: a renovação típica é data
+ * vence, a rodada re-roteia para `overnight`, mede, e reagenda (#9673).
+ */
+export function contarAgendamentosSeguidos(commentsBodies: readonly string[]): number {
+  let seguidos = 0;
+  for (const body of commentsBodies) {
+    if (typeof body !== "string") continue;
+    if (parseDecisionMarkers([body]).length > 0) seguidos = 0;
+    else if (body.trimStart().startsWith(ROUTE_AGENDADA_MARKER)) seguidos++;
+  }
+  return seguidos;
+}
+
+/**
  * O adiamento ainda suprime a pergunta? Dois gatilhos INDEPENDENTES de
  * reabertura, e basta um:
  *
@@ -805,6 +838,10 @@ export function acaoAdiadaMarkerFromArgs(
  * para decisão que não fala de toggle. O caminho com toggle segue em
  * `check-decision-state-drift.ts --print-marker --toggle ...` (#10105). Pura:
  * devolve o marcador ou uma mensagem de erro de uso. `decided_at` = `now`.
+ *
+ * #16401 — com `--registro-privado --issue N [--repo owner/name]` devolve o
+ * comentário público INTEIRO (marcador + ponteiro neutro). `--pergunta` e
+ * `--resposta` são recusados: o teor vai só para o arquivo em `data/`.
  */
 export function decisionMarkerFromArgs(
   args: readonly string[],
@@ -818,22 +855,32 @@ export function decisionMarkerFromArgs(
     // --resposta x` não pode gravar "--resposta" como pergunta.
     return v === undefined || v.startsWith("--") ? "" : v;
   };
-  const pergunta = (val("--pergunta") ?? "").trim();
+  const privado = args.includes("--registro-privado");
+  if (privado && (args.includes("--pergunta") || args.includes("--resposta"))) {
+    return { error: "--registro-privado não aceita --pergunta/--resposta: o teor vai só para o arquivo em data/" };
+  }
+  const issue = Number(val("--issue"));
+  if (privado && (!Number.isInteger(issue) || issue <= 0)) {
+    return { error: "--registro-privado exige --issue N" };
+  }
+  const registro = privado ? privateDecisionPath(issue, val("--repo") || undefined) : undefined;
+  const pergunta = privado ? PRIVATE_DECISION_PERGUNTA : (val("--pergunta") ?? "").trim();
   if (!pergunta) return { error: "--pergunta é obrigatório e não-vazio" };
-  const resposta = (val("--resposta") ?? "").trim();
+  const resposta = privado ? PRIVATE_DECISION_RESPOSTA : (val("--resposta") ?? "").trim();
   if (!resposta) return { error: "--resposta é obrigatório e não-vazio" };
   const sessao = val("--sessao") ?? "develop";
   if (!(KNOWN_DECISION_SESSION_KINDS as readonly string[]).includes(sessao)) {
     return { error: `--sessao inválido: ${sessao || "(vazio)"} (${KNOWN_DECISION_SESSION_KINDS.join("|")})` };
   }
-  return {
-    marker: formatDecisionMarker({
-      decided_at: now.toISOString(),
-      pergunta,
-      resposta,
-      sessao: sessao as SessionKind,
-    }),
-  };
+  const marker = formatDecisionMarker({
+    decided_at: now.toISOString(),
+    pergunta,
+    resposta,
+    sessao: sessao as SessionKind,
+    ...(registro ? { registro_privado: registro } : {}),
+  });
+  if (!registro) return { marker };
+  return { marker: `${marker}\n\nDecisão do editor registrada em registro privado (\`${registro}\`).` };
 }
 
 async function main() {

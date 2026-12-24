@@ -16,8 +16,11 @@
  * `scripts/lib/issue-decisions.ts`, #5373, existe pra evitar — mas só se
  * alguém consultar os marcadores ANTES de perguntar).
  *
- * ## As 10 saídas
+ * ## As 11 saídas
  *
+ *   - `reivindicada`       — (#16606) outra sessão tem claim `diaria-claim`
+ *     ativa na issue. Vence todos os outros status (menos `erro-leitura`): o
+ *     chamador não pergunta, não comenta e não re-roteia, só conta.
  *   - `ja-destravada`      — existe `decisao-editor` e ela é o marcador MAIS
  *     RECENTE da thread (seu `decided_at` não é anterior ao `recorded_at`
  *     de um eventual `bloqueio-execucao`). A decisão que resolve o
@@ -165,6 +168,7 @@ import {
 import {
   ACAO_ADIADA_TETO,
   contarAdiamentosSeguidos,
+  contarAgendamentosSeguidos,
   isAcaoAdiadaAtiva,
   latestAcaoAdiadaFor,
   latestDecisionFor,
@@ -178,6 +182,7 @@ import {
 import { parseDependsOn } from "./issue-depends-on.ts";
 import { hasRouteOrigem, parseRouteIssueMarkerAtStart } from "./issue-route.ts";
 import type { ItemAuthor } from "./trusted-item-author.ts";
+import type { GithubClaimMarker } from "./github-claim-marker.ts";
 
 export type DesbloqueioStatus =
   | "ja-destravada"
@@ -189,6 +194,7 @@ export type DesbloqueioStatus =
   | "acao-imediata-candidata"
   | "acao-adiada"
   | "decisao-destino"
+  | "reivindicada"
   | "erro-leitura";
 
 /**
@@ -258,6 +264,9 @@ export interface DesbloqueioIssueInput {
    * `semMudancaDesdeUltimaRevisao` sai `false`.
    */
   ultimoComentario?: UltimoComentario | null;
+  /** #16606 — claim ativa de OUTRA sessão (`assessGithubClaims().claimedByOther`,
+   * resolvida pelo caller, que tem os comentários com o vínculo do autor). */
+  claimDeOutraSessao?: GithubClaimMarker | null;
   /** Injetável pra teste; default `new Date()`. */
   now?: Date;
 }
@@ -286,6 +295,10 @@ export interface DesbloqueioCandidate {
    * Preenchido em todo status, para o relatório mostrar quantas vezes a
    * pergunta já saiu com "agora não". */
   adiamentosSeguidos: number;
+  /** #16400 — roteamentos para `agendada` desde a última decisão do editor. */
+  agendamentosSeguidos: number;
+  /** #16606 — preenchido só com status `reivindicada`. */
+  claim: GithubClaimMarker | null;
   status: DesbloqueioStatus;
   decision: IssueDecision | null;
   executionBlock: ExecutionBlock | null;
@@ -448,6 +461,8 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
       escopo,
       acaoAdiada: null,
       adiamentosSeguidos: 0,
+      agendamentosSeguidos: 0,
+      claim: null,
       status: "erro-leitura",
       decision: null,
       executionBlock: null,
@@ -521,6 +536,23 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
   if (seguidos >= ACAO_ADIADA_TETO && escopo !== "sem-sinal" && STATUS_CONVERTIDO_NO_TETO.has(status)) {
     status = "decisao-destino";
   }
+  // #16400 — renovada em `agendada` sem critério novo: pergunta o destino
+  // mesmo com decisão antiga na thread. Vale em `sem-sinal`, que é onde cai a
+  // `agendada` sem label quando a data vence.
+  const agendamentos = contarAgendamentosSeguidos(input.comments);
+  if (agendamentos >= ACAO_ADIADA_TETO && STATUS_CONVERTIDO_POR_AGENDAMENTO.has(status)) {
+    // `bloqueio-confirmado` em `sem-sinal` é label faltando: corrigir antes.
+    if (!(escopo === "sem-sinal" && status === "bloqueio-confirmado")) {
+      status = "decisao-destino";
+      jaRoteadaDesdeDecisao = false;
+    }
+  }
+  // #16606 — trabalho em curso de outra sessão vence qualquer triagem.
+  const claim = input.claimDeOutraSessao ?? null;
+  if (claim) {
+    status = "reivindicada";
+    jaRoteadaDesdeDecisao = false;
+  }
 
   return {
     number: input.number,
@@ -530,6 +562,8 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
     escopo,
     acaoAdiada,
     adiamentosSeguidos: seguidos,
+    agendamentosSeguidos: agendamentos,
+    claim,
     status,
     decision,
     executionBlock,
@@ -549,6 +583,14 @@ const STATUS_CONVERTIDO_NO_TETO: ReadonlySet<DesbloqueioStatus> = new Set<Desblo
   "acao-imediata-candidata",
   "bloqueio-confirmado",
   "revisada-sem-mudanca",
+]);
+
+/** #16400 — o teto de agendamentos também converte `ja-destravada` (a decisão é
+ * anterior aos agendamentos, senão a contagem seria zero) e a triagem. */
+const STATUS_CONVERTIDO_POR_AGENDAMENTO: ReadonlySet<DesbloqueioStatus> = new Set<DesbloqueioStatus>([
+  ...STATUS_CONVERTIDO_NO_TETO,
+  "ja-destravada",
+  "sem-sinal-nao-triada",
 ]);
 
 /**
@@ -711,6 +753,9 @@ export interface DesbloqueioScanReport {
    * pergunta o DESTINO da issue (engavetar, agendar, manter com motivo),
    * nunca mais um "já fez?". */
   decisaoDestino: DesbloqueioCandidate[];
+  /** #16606 — claim ativa de outra sessão. Só entra na contagem do relatório:
+   * sem pergunta, sem comentário, sem `route-issue`. */
+  reivindicadas: DesbloqueioCandidate[];
   /** Leitura da thread falhou — NUNCA entra na bateria de perguntas (ver
    * docstring de `erro-leitura` acima). O chamador reporta e sugere retry. */
   erroLeitura: DesbloqueioCandidate[];
@@ -746,7 +791,7 @@ export interface DesbloqueioScanReport {
 
 /**
  * Agrupa um lote de issues já buscadas (corpo + labels + TODOS os
- * comentários, ou o erro de por que não deu pra buscar) nos 10 destinos +
+ * comentários, ou o erro de por que não deu pra buscar) nos 11 destinos +
  * fora-de-escopo. Ordem de entrada preservada dentro de cada grupo.
  */
 /**
@@ -775,6 +820,7 @@ const STATUS_TO_GROUP = {
   "acao-imediata-candidata": "acaoImediataCandidatas",
   "acao-adiada": "acaoAdiada",
   "decisao-destino": "decisaoDestino",
+  reivindicada: "reivindicadas",
   "erro-leitura": "erroLeitura",
 } as const satisfies Record<DesbloqueioStatus, DesbloqueioGroupKey>;
 
@@ -789,6 +835,7 @@ export function scanDesbloqueioCandidates(inputs: readonly DesbloqueioIssueInput
     acaoImediataCandidatas: [],
     acaoAdiada: [],
     decisaoDestino: [],
+    reivindicadas: [],
     erroLeitura: [],
     foraDoEscopo: [],
     foraDoEscopoTracks: [],
