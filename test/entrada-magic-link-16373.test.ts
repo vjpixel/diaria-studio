@@ -1,0 +1,167 @@
+/**
+ * #16373 item 3: `POST` nos gates de apoio manda o link mágico, responde sempre
+ * igual e tem limite por IP e por e-mail. KV e Brevo falsos; nenhuma rede.
+ *
+ * Formato de `POST /v3/smtp/email` (`{sender, to, subject, htmlContent}`,
+ * header `api-key`, 201 `{messageId}`):
+ * https://developers.brevo.com/reference/sendtransacemail
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+
+import worker, { handleGet, resolveApoioIdentity, type Env } from "../workers/retrospectiva/src/index.ts";
+import {
+  ENTRADA_EMAIL_LIMIT,
+  ENTRADA_IP_LIMIT,
+  handleEntradaPost,
+  resolveEntradaAlvo,
+} from "../workers/retrospectiva/src/entrada.ts";
+
+const HOST = "https://retrospectiva.diar.ia.br";
+const APOIADOR = "apoia@example.com";
+
+function fakeKv(seed: Record<string, string> = {}) {
+  const store = new Map(Object.entries(seed));
+  return {
+    store,
+    async get(key: string) {
+      return store.get(key) ?? null;
+    },
+    async put(key: string, value: string) {
+      store.set(key, value);
+    },
+  } as unknown as KVNamespace & { store: Map<string, string> };
+}
+
+function fakeBrevo(status = 201) {
+  const sent: Array<{ url: string; body: any }> = [];
+  const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+    return new Response(JSON.stringify({ messageId: "<x@y>" }), { status });
+  }) as typeof fetch;
+  return { impl, sent };
+}
+
+function env(extra: Partial<Env> = {}): Env {
+  return {
+    ARTICLES: fakeKv({ "article:2611": "<p>completo</p>" }),
+    ALLOWLIST: fakeKv({
+      emails: JSON.stringify([APOIADOR]),
+      "emails-manual-de-bolso": JSON.stringify(["conselho@example.com"]),
+    }),
+    RATE_LIMIT: fakeKv(),
+    BREVO_API_KEY: "k",
+    BREVO_SENDER_EMAIL: "envio@example.com",
+    APOIO_GATE_ACCEPT_EMAIL: "false",
+    ...extra,
+  };
+}
+
+function post(path: string, email: string, ip = "203.0.113.9") {
+  return new Request(`${HOST}${path}`, {
+    method: "POST",
+    headers: { "CF-Connecting-IP": ip, "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ email }).toString(),
+  });
+}
+
+async function pedir(e: Env, brevo: ReturnType<typeof fakeBrevo>, email: string, path = "/2611", ip?: string) {
+  const res = await handleEntradaPost(post(path, email, ip), e, resolveEntradaAlvo(path)!, HOST, undefined, brevo.impl);
+  return { status: res.status, body: await res.text() };
+}
+
+const tokenDoLink = (html: string) => /\?t=([0-9a-f]{32})"/.exec(html)![1];
+
+describe("resolveEntradaAlvo (#16373)", () => {
+  it("só gates de apoio", () => {
+    assert.deepEqual(resolveEntradaAlvo("/2611"), { path: "/2611", allowlistKey: "emails" });
+    assert.equal(resolveEntradaAlvo("/manual-de-bolso/2611.pdf")?.path, "/manual-de-bolso/2611");
+    assert.equal(resolveEntradaAlvo("/claude-em-dia/261220")?.allowlistKey, "emails-manual-de-bolso");
+    assert.equal(resolveEntradaAlvo("/2026"), null);
+    assert.equal(resolveEntradaAlvo("/"), null);
+  });
+});
+
+describe("POST do link mágico (#16373)", () => {
+  it("apoiador recebe o link e o token abre o conteúdo", async () => {
+    const e = env();
+    const brevo = fakeBrevo();
+    await pedir(e, brevo, ` ${APOIADOR.toUpperCase()} `);
+    assert.equal(brevo.sent.length, 1);
+    assert.equal(brevo.sent[0].url, "https://api.brevo.com/v3/smtp/email");
+    assert.deepEqual(brevo.sent[0].body.to, [{ email: APOIADOR }]);
+    const token = tokenDoLink(brevo.sent[0].body.htmlContent);
+    const url = new URL(`${HOST}/2611?t=${token}`);
+    assert.equal((await resolveApoioIdentity(url, e)).email, APOIADOR);
+    assert.match(await (await handleGet(new Request(url), e)).text(), /completo/);
+  });
+
+  it("resposta igual para apoiador, desconhecido, e-mail inválido e falha de envio", async () => {
+    const e = env();
+    const brevo = fakeBrevo();
+    const ok = await pedir(e, brevo, APOIADOR);
+    assert.deepEqual(await pedir(e, brevo, "outro@example.com"), ok);
+    assert.deepEqual(await pedir(e, brevo, "lixo"), ok);
+    assert.equal(brevo.sent.length, 1);
+    assert.deepEqual(await pedir(env(), fakeBrevo(400), APOIADOR), ok);
+    const lanca = { impl: (async () => { throw new Error("rede"); }) as typeof fetch, sent: [] };
+    assert.deepEqual(await pedir(env(), lanca, APOIADOR), ok);
+  });
+
+  it("allowlist é a do conteúdo pedido", async () => {
+    const brevo = fakeBrevo();
+    await pedir(env(), brevo, APOIADOR, "/manual-de-bolso/2611");
+    assert.equal(brevo.sent.length, 0);
+  });
+
+  it("limite por e-mail, mesmo trocando de IP", async () => {
+    const e = env();
+    const brevo = fakeBrevo();
+    for (let i = 0; i < ENTRADA_EMAIL_LIMIT + 2; i++) await pedir(e, brevo, APOIADOR, "/2611", `198.51.100.${i}`);
+    assert.equal(brevo.sent.length, ENTRADA_EMAIL_LIMIT);
+  });
+
+  it("limite por IP em e-mails diferentes; outro IP segue", async () => {
+    const e = env();
+    const brevo = fakeBrevo();
+    for (let i = 0; i < ENTRADA_IP_LIMIT; i++) await pedir(e, brevo, `x${i}@example.com`);
+    await pedir(e, brevo, APOIADOR);
+    assert.equal(brevo.sent.length, 0);
+    await pedir(e, brevo, APOIADOR, "/2611", "198.51.100.200");
+    assert.equal(brevo.sent.length, 1);
+  });
+
+  it("responde antes do envio quando há ctx", async () => {
+    const pendentes: Promise<unknown>[] = [];
+    const brevo = fakeBrevo();
+    await handleEntradaPost(post("/2611", APOIADOR), env(), resolveEntradaAlvo("/2611")!, HOST, {
+      waitUntil: (p) => void pendentes.push(p),
+    }, brevo.impl);
+    assert.equal(pendentes.length, 1);
+    await Promise.all(pendentes);
+    assert.equal(brevo.sent.length, 1);
+  });
+
+  it("sem secret, POST segue 405 e a página não mostra o form", async () => {
+    const e = env({ BREVO_API_KEY: undefined });
+    assert.equal((await worker.fetch(post("/2611", APOIADOR), e)).status, 405);
+    const pagina = await (await handleGet(new Request(`${HOST}/2611?entrar=1`), e)).text();
+    assert.doesNotMatch(pagina, /method="POST"/);
+  });
+
+  it("com secret, o worker aceita o POST e as páginas de entrada têm o form", async () => {
+    const e = env();
+    assert.equal((await worker.fetch(post("/2611", "lixo"), e)).status, 200);
+    assert.equal((await worker.fetch(post("/2026", "lixo"), e)).status, 405);
+    for (const path of ["/2611", "/manual-de-bolso/2611", "/claude-em-dia/261220"]) {
+      const html = await (await handleGet(new Request(`${HOST}${path}?entrar=1`), e)).text();
+      assert.ok(html.includes(`<form method="POST" action="${path}">`), path);
+    }
+  });
+
+  it("com o ?email= ligado a página segue com o form antigo", async () => {
+    const e = env({ APOIO_GATE_ACCEPT_EMAIL: "true" });
+    const html = await (await handleGet(new Request(`${HOST}/2611?entrar=1`), e)).text();
+    assert.doesNotMatch(html, /method="POST"/);
+  });
+});

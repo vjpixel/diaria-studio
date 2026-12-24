@@ -15,12 +15,12 @@ function pagina(produto: SemanalProduto, corpo: string): string {
 }
 
 /** Sem identificação: form de e-mail, ou "use o link do e-mail" com o `?email=` desligado. */
-export function renderSemanalEntrada(produto: SemanalProduto, data: string, aceitaEmail: boolean): string {
+export function renderSemanalEntrada(produto: SemanalProduto, data: string, aceitaEmail: boolean, formulario = ""): string {
   const { nome, quem } = SEMANAIS[produto];
   const intro = `<h1>${nome}</h1>
     <p>O ${nome} é a recompensa de quem apoia a diar.ia.br ${quem}.`;
   if (!aceitaEmail) {
-    return pagina(produto, `${intro} Para abrir, use o link da sua página de apoiador.</p>${APOIAR}`);
+    return pagina(produto, `${intro} Para abrir, use o link da sua página de apoiador.</p>${formulario}${APOIAR}`);
   }
   return pagina(
     produto,

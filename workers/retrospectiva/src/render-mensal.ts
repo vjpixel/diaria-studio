@@ -145,10 +145,11 @@ export function renderEmailForm(cycle: string): string {
  * (`APOIO_GATE_ACCEPT_EMAIL = "false"`). Sem campo de e-mail: a entrada é o
  * link mágico do e-mail de entrega, que já leva o token.
  */
-export function renderUseEmailLink(cycle: string): string {
+export function renderUseEmailLink(cycle: string, formulario = ""): string {
   const body = `
     <h1>Artigo exclusivo para apoiadores</h1>
     <p>A Retrospectiva do Mês faz parte dos benefícios de quem apoia a diar.ia.br a partir do Clube, de R$10/mês. Para abrir, use o link do e-mail que a diar.ia.br mandou para você: ele já identifica o seu apoio, sem senha.</p>
+    ${formulario}
     <p class="muted">Ainda não apoia? <a href="${escHtml(apoiaseUrlComUtm(cycle))}">Conheça o Apoia.se da diar.ia.br</a>.</p>
   `;
   return shell("diar.ia.br — Artigo exclusivo para apoiadores", body);
