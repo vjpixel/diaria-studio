@@ -29,6 +29,22 @@ const EMAIL_TOKEN_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 
 const SINGLE_ADDRESS_RE = /^[^\s<>"(),;:@]+@[A-Za-z0-9.-]+\.[A-Za-z0-9-]*[A-Za-z0-9]$/;
 
+/**
+ * Teto do header lido. As regex daqui têm custo quadrático em entrada longa.
+ * 2.000 é o dobro da linha máxima de e-mail (998, RFC 5322) e bem acima de um
+ * endereço (254) com nome de exibição.
+ */
+export const MAX_FROM_LENGTH = 2000;
+
+/** Header acima do teto: nunca confiável, lido só com busca linear. O endereço
+ * do último `<...>` é mantido (e nunca sai vazio) para a revisão manual. */
+function parseOversizedFrom(input: string): ParsedFrom {
+  const open = input.lastIndexOf("<");
+  const close = input.indexOf(">", open + 1);
+  const inside = open >= 0 && close > open ? input.slice(open + 1, close).trim() : "";
+  return { address: (inside || input.trim()).slice(0, MAX_FROM_LENGTH), untrusted: true };
+}
+
 export interface ParsedFrom {
   /** Endereço real (o do ÚLTIMO `<...>` fora de aspas e comentários). Sem
    * endereço reconhecível, a entrada trimada. */
@@ -68,6 +84,7 @@ function hasForeignAt(text: string, real: string): boolean {
  */
 export function parseFromAddress(from: string): ParsedFrom {
   const input = String(from ?? "");
+  if (input.length > MAX_FROM_LENGTH) return parseOversizedFrom(input);
   const angles: string[] = [];
   let display = ""; // tudo fora de `<...>`, inclusive aspas e comentários
   let unquoted = ""; // só o que está fora de aspas, comentários e `<...>`

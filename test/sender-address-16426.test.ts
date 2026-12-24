@@ -122,6 +122,30 @@ test("formas legítimas do mesmo remetente seguem confiáveis", () => {
   }
 });
 
+test("header acima do teto é não confiável e mantém o endereço para revisão", () => {
+  const tail = ` <${EDITOR}>`;
+  const atLimit = "a".repeat(2000 - tail.length) + tail;
+  assert.deepEqual(parseFromAddress(atLimit), { address: EDITOR, untrusted: false });
+  assert.deepEqual(parseFromAddress(`a${atLimit}`), { address: EDITOR, untrusted: true });
+  assert.equal(checkEditorSender({ from: `a${atLimit}`, auth: "dmarc-pass" }, EDITOR), "rejected");
+  for (const from of ["(".repeat(5000), `${" ".repeat(5000)}${EDITOR}`, `${"a.".repeat(5000)}<`]) {
+    const parsed = parseFromAddress(from);
+    assert.equal(parsed.untrusted, true);
+    assert.ok(parsed.address.length > 0 && parsed.address.length <= 2000);
+  }
+});
+
+test("nome de exibição com @ de rede social: resposta vai para revisão manual e não se perde", () => {
+  const from = "Fulana @fulana <leitora@example.com>";
+  assert.equal(parseFromAddress(from).untrusted, true);
+  const thread = { thread_id: "t1", subject: "Re: diar.ia.br", from, to: "", body: "Quero sair da lista." };
+  const { replies } = filterSubscriberReplies([thread]);
+  assert.equal(replies.length, 1);
+  const partition = partitionRepliesForDrafting(replies);
+  assert.equal(partition.needsReview.length, 1);
+  assert.equal(partition.draftable.length, 0);
+});
+
 test("endereço com aspas sem <> sai inteiro", () => {
   const from = `"${EDITOR}"@example.net`;
   assert.equal(extractEmail(from), from);
