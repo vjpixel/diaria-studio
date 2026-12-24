@@ -21,6 +21,7 @@ import {
   SAVE_CONFLICT_CONFIRM_MESSAGE,
   activeSidePaneAfterSave,
   buildSanitizedArtifactWarning,
+  previewSandboxFor,
 } from "./revisao-guards.js";
 import {
   DESTAQUE_HEADLINE_SELECTOR,
@@ -638,6 +639,14 @@ async function resetBaselineCurrent() {
   }
 }
 
+/** Ajusta o `sandbox` ANTES de atribuir `src`/`srcdoc`: o atributo só vale
+ * na navegação seguinte do iframe. */
+function applyPreviewSandbox(slug) {
+  const sandbox = previewSandboxFor(slug);
+  if (sandbox === null) el.previewFrame.removeAttribute("sandbox");
+  else el.previewFrame.setAttribute("sandbox", sandbox);
+}
+
 // #3635: quando a aba ativa é `html-final`, a "Preview do e-mail" mostra o
 // próprio HTML final SALVO em disco (via srcdoc) em vez do HTML derivado do
 // Markdown (`preview.html`, que ignora edições de última milha por
@@ -653,6 +662,7 @@ async function resetBaselineCurrent() {
 // Alinhado ao MESMO vermelho de --status-danger (#c0392b) por consistência
 // visual, só que como literal.
 function showPreviewError(err) {
+  applyPreviewSandbox(null);
   el.previewFrame.removeAttribute("src");
   el.previewFrame.srcdoc =
     '<p style="font-family:sans-serif;padding:1rem;color:#c0392b">Erro ao carregar preview: ' +
@@ -677,6 +687,7 @@ async function refreshPreview() {
       el.previewFrame.removeAttribute("src");
       const { body } = await fetchJson(`/api/editions/${encodeURIComponent(aammdd)}/review/${currentSlug}`);
       const missingLabel = FILE_LABELS[currentSlug];
+      applyPreviewSandbox(currentSlug);
       el.previewFrame.srcdoc =
         body && body.ok && body.exists
           ? body.content
@@ -684,6 +695,7 @@ async function refreshPreview() {
       return;
     }
     el.previewFrame.removeAttribute("srcdoc");
+    applyPreviewSandbox(currentSlug);
     // #3663: aba "social" tem preview PRÓPRIO (posts LinkedIn/Facebook/
     // Instagram, endpoint distinto do e-mail) — todas as outras abas
     // (categorized/reviewed) continuam no preview de e-mail derivado do
@@ -750,6 +762,7 @@ async function runDraftPreview() {
   if (isRawEchoSlug(slugAtDraftStart)) {
     el.previewFrame.removeAttribute("src");
     previewIsDraft = true;
+    applyPreviewSandbox(slugAtDraftStart);
     el.previewFrame.srcdoc =
       contentAtDraftStart ||
       '<p style="font-family:sans-serif;padding:1rem;color:#444">(vazio)</p>';
@@ -781,6 +794,7 @@ async function runDraftPreview() {
   el.previewFrame.removeAttribute("src");
   previewIsDraft = true;
   if (body && typeof body.html === "string") {
+    applyPreviewSandbox(slugAtDraftStart);
     el.previewFrame.srcdoc = body.html;
     if (el.previewDraftStatus) {
       // #6447 guardrail: Markdown malformado no MEIO da digitação (destaque
