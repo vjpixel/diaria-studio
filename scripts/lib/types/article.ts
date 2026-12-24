@@ -48,6 +48,11 @@ export interface Article {
    */
   category_rule?: string;
 
+  /** #16640: seção declarada pela própria página ("Tutoriais" → "tutorial"),
+   *  extraída do HTML pelo verify-accessibility. Ausente = não declarada ou
+   *  página não lida. */
+  page_section?: "tutorial";
+
   // ---- Datas (#496, #649) --------------------------------------------------
   /** Data de publicação no formato ISO 8601. */
   date?: string;

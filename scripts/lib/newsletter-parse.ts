@@ -53,6 +53,7 @@ export const CATEGORY_EMOJI: Record<string, string> = {
   DADOS: "📊",
   CONCEITO: "💡",
   NOTÍCIA: "📰",
+  PRIVACIDADE: "🔒",
 };
 
 // #1328: SECTION_EMOJI movido pra scripts/lib/section-naming.ts (compartilhado

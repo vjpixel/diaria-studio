@@ -138,7 +138,8 @@ const TIEBREAKER_CRITERIA: Record<string, string> = {
     "ou anunciar recursos; na dúvida entre guia e notícia, prefira radar.",
   radar:
     "Notícia, análise, entrevista, ensaio, relatório, pesquisa, marco " +
-    "corporativo ou anúncio institucional — sem lançar um produto usável.",
+    "corporativo ou anúncio institucional (criação de equipe, laboratório, " +
+    "programa ou parceria) — sem lançar um produto usável.",
 };
 
 export class TypeSafeHttpError extends Error {

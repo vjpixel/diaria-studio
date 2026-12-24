@@ -47,6 +47,8 @@ export interface CacheEntry {
   note?: string;
   /** Optional final URL after redirects (preserved across cache hits). */
   finalUrl?: string;
+  /** #16640: seção declarada pela página, preservada no cache hit. */
+  page_section?: "tutorial";
   /**
    * Optional body raw HTML — populado quando verdict é `accessible` E body
    * é texto razoável (<= MAX_CACHED_BODY_SIZE). Permite que `verify-dates.ts`
