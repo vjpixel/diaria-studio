@@ -39,8 +39,9 @@
  *
  * ## Quem usa
  *
- * Os canais do formato são FACHADA fina sobre este módulo desde o #7681 — não
- * há uma 2ª implementação destas regras:
+ * Todos os envios e syncs por tag de apoio (Retrospectiva, Stack, Claude em
+ * Dia, Manual de Bolso, voto do tema): `git grep kit-apoio-tag` dá a lista. Não
+ * há uma 2ª implementação destas regras desde o #7681. O primeiro canal:
  *
  *   - `lib/mensal/apoiadores-kit-channel.ts` (#7633) — envio extra mensal,
  *     tag `apoio-retrospectiva` (renomeada de `apoio-mensal` no #7867 item 4),

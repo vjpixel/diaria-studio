@@ -24,8 +24,9 @@
  *   - `@web.eia.diaria.local` — a identidade anônima `{uuid}@web.eia.diaria.local`
  *     que o Worker `poll` cria pra quem vota no "É IA?" sem se identificar
  *     (#4433, ver `resolveLinkedAnonymousIdentities` em
- *     `purge-leaderboard-plan.ts`). Voto anônimo não é uma pessoa e não deve
- *     ser fundido com uma: é o bug que `purge-leaderboard` corrige. Medido
+ *     `purge-leaderboard-plan.ts`). Voto anônimo sem vínculo não identifica um
+ *     assinante, então não vira `subscriber` neste store; o vínculo anônimo →
+ *     e-mail vive só no KV do Worker (`identify-linked:*`). Medido
  *     ao vivo nesta sessão (04-05/09/2026), 0 linhas do store batem
  *     especificamente este padrão de domínio (`web.eia.diaria.local`/
  *     `vote.eia.diaria.local`/local-part E2E). A checagem aqui é
