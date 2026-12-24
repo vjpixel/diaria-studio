@@ -385,6 +385,8 @@ MCP segue o halt #738. Sem Chrome ou com `--no-gates`, não colar.
 **Um Artifact só**, montado em `{scratchpad}/pacote-{cycle}/index.html`
 (imagens e HTMLs de apoio copiados para a mesma pasta e publicados em
 `files`; nada de `data/` direto, #12788). Título "Pacote semanal {cycle}".
+Antes de publicar, nas páginas montadas à mão (doctype e charset, #13055):
+`npx tsx scripts/ensure-html-document.ts {scratchpad}/pacote-{cycle}/*.html`.
 
 1. **Bloco de avisos no topo**, abrindo pelo `slotCurto` do Passo 0, quando
    houver (#13822), refeito com o relógio da hora do gate: "O slot do

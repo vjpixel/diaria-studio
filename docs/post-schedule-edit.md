@@ -1,5 +1,7 @@
 # Correção de texto após a Etapa 6
 
+Só a pedido do editor. O script não tem dry-run: com a flag, ele já altera o broadcast.
+
 Depois de editar e revisar `02-reviewed.md`, use explicitamente a pasta da edição:
 
 ```bash
@@ -13,3 +15,23 @@ O comando renderiza novamente o HTML neutro, substitui as imagens já disponíve
 O site usa o publicador existente, com `--no-wait-merge --no-merge-waiter`: abre/atualiza a publicação via PR sem merge automático. A saída mostra o resultado; a página só muda depois do merge/deploy pelo fluxo responsável. O comando não afirma que o deploy terminou.
 
 As superfícies não são transacionais: se o site falhar depois da confirmação do Kit, o Kit já terá recebido a correção. O erro e as mensagens anteriores identificam até onde chegou. Revise o resultado antes de repetir. Os caches de publicação do Kit não são regravados: eles continuam descrevendo a publicação/teste anterior.
+
+## O que o script não toca
+
+Só o broadcast principal do Kit e a página do site mudam.
+
+- **Brevo diária** (`_internal/brevo-diaria-published.json`, inclusive a campanha de terça): continua com o texto antigo. A correção é à mão, pela UI da Brevo: suspender a campanha, corrigir e reagendar a mesma. Não usar `publish-daily-brevo.ts --force` (recusado para campanha agendada, #14140).
+- **Semanal de frio** (`publish-kit-semanal-frio.ts`), se houver: é outro broadcast; corrigir no Kit.
+- Redes sociais já agendadas.
+
+## Post do LinkedIn que já saiu com formato ou texto errado (#15610)
+
+Só o 4º post (`um`). O que ainda está na fila se cancela com `retract-social-destaque.ts`, não por aqui.
+
+```bash
+npx tsx scripts/replace-linkedin-post.ts --edition-dir data/editions/AAMMDD --destaque um            # dry-run
+npx tsx scripts/replace-linkedin-post.ts --edition-dir data/editions/AAMMDD --destaque um --confirm  # enfileira o substituto
+npx tsx scripts/replace-linkedin-post.ts --edition-dir data/editions/AAMMDD --destaque um --new-urn urn:li:share:... --confirm  # confere e apaga o antigo
+```
+
+Com `--confirm`, a 1ª chamada termina com exit 3 (`awaiting_new_urn`) e deixa o post antigo no ar. A seguinte vai depois de o substituto disparar (cerca de 4 min), com o URN dele. Se o registro da edição não tem o URN do post antigo, acrescentar `--old-urn urn:li:share:...`. As duas chamadas precisam de `LINKEDIN_ACCESS_TOKEN`, `DIARIA_LINKEDIN_CRON_URL` e `DIARIA_LINKEDIN_CRON_TOKEN`.

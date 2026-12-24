@@ -11,7 +11,34 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { evaluateCalibrationRegression, loadCtrRows, runFullTestSuite } from "../scripts/check-calibration-regression.ts";
+import { evaluateCalibrationRegression, exitCodeFor, loadCtrRows, runFullTestSuite } from "../scripts/check-calibration-regression.ts";
+
+describe("suíte que não rodou não vale como verde (#16527)", () => {
+  const exit = (tests: ReturnType<typeof runFullTestSuite>, skipped = false) =>
+    exitCodeFor(evaluateCalibrationRegression([], "2026-09-05", tests), skipped);
+
+  it("spawna o próprio node (npx sem shell dá ENOENT no Windows)", () => {
+    let call: unknown[] = [];
+    runFullTestSuite("/qualquer", ((cmd: string, args: string[]) => {
+      call = [cmd, args];
+      return { status: 0 };
+    }) as any);
+    assert.deepEqual(call, [process.execPath, ["--import", "tsx", "scripts/run-tests.ts"]]);
+  });
+
+  it("erro de spawn ou morte por sinal: exit 3", () => {
+    const enoent = (() => ({ status: null, error: new Error("ENOENT") })) as any;
+    const killed = (() => ({ status: null, signal: "SIGKILL" })) as any;
+    assert.equal(exit(runFullTestSuite("/qualquer", enoent)), 3);
+    assert.equal(exit(runFullTestSuite("/qualquer", killed)), 3);
+  });
+
+  it("verde = 0, falha = 1, --skip-tests = 0", () => {
+    assert.equal(exit({ ran: true, passed: true, summary: "" }), 0);
+    assert.equal(exit({ ran: true, passed: false, summary: "" }), 1);
+    assert.equal(exit({ ran: false, passed: null, summary: "" }, true), 0);
+  });
+});
 
 describe("evaluateCalibrationRegression (#7978)", () => {
   it("testes falharam: resultado sinaliza regressão mesmo sem dado de CTR", () => {
