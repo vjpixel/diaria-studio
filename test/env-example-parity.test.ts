@@ -48,6 +48,7 @@ const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   // Harness do Claude Code e hooks deste repo.
   CLAUDE_CODE_EXECPATH: "harness do Claude Code",
   CLAUDE_CODE_SESSION_ID: "harness do Claude Code",
+  CLAUDECODE: "harness do Claude Code (marca a sessão; lida por check-session-background-processes, #16795)",
   CLAUDE_SESSION_ID: "harness do Claude Code",
   DIARIA_INJECTED_SESSION_ID: "injetada pelo hook inject-session-id",
   CLAUDE_CODE_OAUTH_TOKEN: "var do próprio CLI claude (token do `claude setup-token`); o alarme #14435 só lê a presença",

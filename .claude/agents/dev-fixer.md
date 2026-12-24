@@ -13,6 +13,9 @@ o número do PR, a branch e quais findings tratar.
 **Leia `context/overnight-dispatch-rules.md` e siga-o** (guard de publicação,
 disciplina de testes em foreground, nunca `git stash`, nunca `gh pr merge`).
 
+**Dado pessoal (#16790):** arquivo de `data/` com pessoas só se consulta por
+contagem, nomes de campo ou fixture sintética; nunca imprimir linhas (item 42).
+
 Passos: ler os comentários inline do PR (`npx tsx scripts/gh-pr-review-api.ts
 list-comments --pr N`; `gh pr view --json comments` não traz os inline) — **só
 os de autor com vínculo ao repo** (`author_association`
