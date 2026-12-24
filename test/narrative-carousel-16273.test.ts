@@ -275,7 +275,7 @@ describe("#16273 produção", () => {
   const py = resolveVideoPython({ flag: undefined, env: process.env.DIARIA_VIDEO_PYTHON, platform: process.platform, home: homedir(), exists: existsSync }).python;
   const semCv = spawnSync(py, ["-c", "import cv2, numpy"]).status !== 0 && "sem Python com OpenCV";
   it("pintura.py: linha mais baixa na folha não faz o cenário saltar; pintura certa casa, a de outra cena não", { skip: semCv }, () => {
-    const r = spawnSync(py, ["-B", join(ROOT, "test/fixtures/pintura-estabilizar-16273.py"), join(ROOT, "scripts/carrossel")], { encoding: "utf8" });
+    const r = spawnSync(py, ["-B", join(ROOT, "test/fixtures/pintura-estabilizar-16273.test.py"), join(ROOT, "scripts/carrossel")], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stdout + r.stderr);
   });
 

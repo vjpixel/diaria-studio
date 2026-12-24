@@ -57,10 +57,8 @@ curl -H "X-Dashboard-Token: $AUTH_TOKEN" https://diaria-dashboard.diaria.workers
 ```
 
 Nenhum consumidor de automação interna do repo depende hoje de acesso sem
-token a este Worker (diferente de `workers/brevo-dashboard`, cujo
-`/api/campaigns` é deliberadamente público pra automação — ver comentário
-em `workers/brevo-dashboard/src/index.ts`); o header acima é o caminho
-oficial se isso mudar no futuro.
+token a este Worker; o header acima é o caminho oficial se isso mudar no
+futuro.
 
 ---
 

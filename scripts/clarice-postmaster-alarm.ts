@@ -27,7 +27,8 @@
  *   npx tsx scripts/clarice-postmaster-alarm.ts --dashboard-url URL
  *
  * Env: `~/.config/diaria/.credentials.json` com o scope `gmail.send` — só necessário pra
- * ENVIAR o alarme; a leitura do dashboard não precisa de credencial nenhuma.
+ * ENVIAR o alarme; a leitura do dashboard usa `CLARICE_DASHBOARD_AUTH_TOKEN` do
+ * `.env` (#16360).
  *
  * Estado (idempotência): `data/clarice-subscribers/postmaster-alarm-state.json` —
  * 1 alarme por streak (zera e re-arma quando uma leitura fresca aparece).
