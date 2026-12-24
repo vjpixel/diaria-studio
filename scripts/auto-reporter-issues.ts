@@ -235,6 +235,9 @@ function findMatches(
         found.set(issue.number, toMatch(issue, envSecrets));
       }
     } catch (err) {
+      // `related_issue` que não existe é resposta, não falha: adiar o create
+      // por ela nunca teria saída.
+      if (single && /Could not resolve to an issue or pull request with the number of/.test(res.stderr)) return;
       failed = true;
       warn(`busca de duplicata falhou (o create deste sinal fica adiado): ${maskPersonalForPublic((err as Error).message)}`);
     }
@@ -394,19 +397,36 @@ const hasMarker = (item: PlanItem, text: string | undefined): boolean =>
 
 type Found = { url: string | null } | { error: string };
 
-/** Procura a issue pelo marcador, na listagem (a busca do GitHub indexa com atraso). */
-function findCreated(item: PlanItem, repo: string, run: GhRunFn, cwd: string): Found {
-  const res = run(
-    ["issue", "list", "--repo", repo, "--state", "all", "--label", "post-mortem", "--limit", "100", "--json", "number,url,body"],
-    cwd,
-  );
-  try {
-    if (res.status !== 0) throw new Error(res.stderr.trim() || `status ${res.status}`);
-    const issues = JSON.parse(res.stdout) as { url: string; body?: string }[];
-    return { url: issues.find((i) => hasMarker(item, i.body))?.url ?? null };
-  } catch (err) {
-    return { error: `não deu para conferir se a issue já existe: ${(err as Error).message}` };
-  }
+interface Listing {
+  /** `fresh`: relê do GitHub (depois de timeout no `create`). */
+  find(item: PlanItem, fresh?: boolean): Found;
+  add(url: string, body: string): void;
+}
+
+/** Procura a issue pelo marcador, na listagem (a busca do GitHub indexa com
+ *  atraso). Uma leitura por `apply`. */
+function issueListing(repo: string, run: GhRunFn, cwd: string): Listing {
+  let cached: { url: string; body?: string }[] | undefined;
+  return {
+    find(item, fresh = false) {
+      try {
+        if (fresh || !cached) {
+          const res = run(
+            ["issue", "list", "--repo", repo, "--state", "all", "--label", "post-mortem", "--limit", "100", "--json", "number,url,body"],
+            cwd,
+          );
+          if (res.status !== 0) throw new Error(res.stderr.trim() || `status ${res.status}`);
+          cached = JSON.parse(res.stdout) as { url: string; body?: string }[];
+        }
+        return { url: cached.find((i) => hasMarker(item, i.body))?.url ?? null };
+      } catch (err) {
+        return { error: `não deu para conferir se a issue já existe: ${(err as Error).message}` };
+      }
+    },
+    add(url, body) {
+      cached?.push({ url, body });
+    },
+  };
 }
 
 /** Procura o comentário (ou o corpo) com o marcador na issue alvo. */
@@ -430,6 +450,7 @@ function createIssue(
   repo: string,
   run: GhRunFn,
   cwd: string,
+  listing: Listing,
 ): { url: string; dropped: string[] } | { error: string } {
   const labels = ["post-mortem"];
   const latest = editionsOf(item).pop();
@@ -462,7 +483,7 @@ function createIssue(
     const missing = [...res.stderr.matchAll(/could not add label: '([^']+)' not found/gi)].map((m) => m[1]);
     if (missing.length === 0) break;
     // `from-edition-*` nasce a cada edição; outra label ausente é só omitida.
-    // `post-mortem` nunca sai: é por ela que `findCreated` acha a issue.
+    // `post-mortem` nunca sai: é por ela que a listagem acha a issue.
     const lost = missing.filter((l) => {
       const creatable = /^(post-mortem|from-edition-\d{6}|editor-reported)$/.test(l);
       const createdNow = creatable && run(["label", "create", l, "--repo", repo], cwd).status === 0;
@@ -474,12 +495,13 @@ function createIssue(
   const dropped = labels.filter((l) => !current.includes(l));
   // Sem status (timeout): o GitHub pode ter criado a issue.
   if (res.status === null) {
-    const found = findCreated(item, repo, run, cwd);
+    const found = listing.find(item, true);
     if ("url" in found && found.url) return { url: found.url, dropped };
   }
   if (res.status !== 0) return { error: res.stderr.trim() || `gh issue create falhou (status ${res.status})` };
   const url = lastLine(res.stdout);
   if (!/\/issues\/\d+$/.test(url)) return { error: `saída de 'gh issue create' sem URL de issue: ${url}` };
+  listing.add(url, body);
   return { url, dropped };
 }
 
@@ -523,7 +545,8 @@ function loadReport(dir: string, edition: string, plan: Plan, warn: (m: string, 
     signals_total: plan.items.filter((it) => it.origins[edition]).length,
     reported: previous.reported ?? [],
     skipped: previous.skipped ?? [],
-    failed: previous.failed ?? [],
+    // Cada `apply` tenta de novo o que está no plano; o resto é obsoleto.
+    failed: [],
     error_md: previous.error_md ?? [],
   };
   const current = new Set(plan.items.flatMap((it) => it.origins[edition] ?? []));
@@ -568,18 +591,21 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
 
   const reports = editionDirs.map((dir, i) => loadReport(dir, plan.editions[i], plan, warn));
 
-  // Retomada: um sinal já saiu se QUALQUER origem dele consta em algum
-  // relatório. Calculado antes de enviar: o que sair agora não conta aqui.
-  const sent = new Map<number, ReportedEntry>();
+  // Retomada, por origem: o que já consta em algum relatório não sai de novo.
+  // Calculado antes de enviar: o que sair agora não conta aqui.
+  const before = reports.flatMap(({ report }) => handledEntries(report));
+  const covered = new Set(before.flatMap((e) => e.signal_keys ?? []));
+  /** Item → número da issue onde alguma origem dele já saiu. */
+  const sentTo = new Map<number, number>();
+  const noteIssue = (index: number, entry: ReportedEntry) => {
+    const number = entry.issue_url?.match(/\/issues\/(\d+)$/)?.[1];
+    if (number && !sentTo.has(index)) sentTo.set(index, Number(number));
+  };
   for (const item of plan.items) {
     const keys = keysOf(item);
-    const prior = reports
-      .flatMap(({ report }) => handledEntries(report))
-      .find((e) => e.signal_keys?.some((k) => keys.includes(k)));
-    if (prior) sent.set(item.index, prior);
+    for (const e of before) if (e.signal_keys?.some((k) => keys.includes(k))) noteIssue(item.index, e);
   }
   // Formato antigo: sem chave, a entrada cobre um sinal do mesmo `kind` da edição.
-  const coveredByLegacy = new Set<string>();
   for (const item of plan.items) {
     for (const { report, legacy } of reports) {
       // Origem com chave no relatório não gasta entrada antiga de outro sinal.
@@ -588,26 +614,35 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
         const at = legacy.findIndex((e) => (e.signal_kind ?? e.kind) === item.signal.kind);
         const match = at >= 0 ? legacy.splice(at, 1)[0] : report.dismissed ? {} : undefined;
         if (!match) continue;
-        coveredByLegacy.add(key);
-        if (!sent.has(item.index)) sent.set(item.index, match);
+        covered.add(key);
+        noteIssue(item.index, match);
       }
     }
   }
 
+  /** O item só com as origens que ainda não saíram. */
+  const pendingPart = (item: PlanItem): PlanItem => ({
+    ...item,
+    origins: Object.fromEntries(
+      Object.entries(item.origins)
+        .map(([edition, keys]) => [edition, keys.filter((k) => !covered.has(k))] as const)
+        .filter(([, keys]) => keys.length > 0),
+    ),
+  });
+
   const bucketOf = (item: PlanItem, bucket: "reported" | "skipped" | "failed") =>
     item.signal.kind === ERROR_LOG_KIND && bucket !== "failed" ? "error_md" : bucket;
 
-  /** Uma entrada por origem ainda não registrada; grava a cada item. */
+  /** Uma entrada por origem do item; grava a cada item. */
   const record = (
     item: PlanItem,
     bucket: "reported" | "skipped" | "failed",
     entry: Partial<ReportEntry>,
   ) => {
     for (const { path, report } of reports) {
-      const have = new Set(handledEntries(report).flatMap((e) => e.signal_keys ?? []));
-      const missing = (item.origins[report.edition] ?? []).filter((k) => !have.has(k) && !coveredByLegacy.has(k));
-      if (missing.length === 0) continue;
-      for (const key of missing) {
+      const keys = item.origins[report.edition] ?? [];
+      if (keys.length === 0) continue;
+      for (const key of keys) {
         const full: ReportEntry = { ...entry, index: item.index, signal_kind: item.signal.kind, signal_keys: [key] };
         report[bucketOf(item, bucket)].push(full);
       }
@@ -615,31 +650,17 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
     }
   };
 
-  const clearFailed = (item: PlanItem) => {
-    const keys = keysOf(item);
-    for (const { report } of reports) {
-      report.failed = report.failed.filter((e) => !e.signal_keys?.some((k) => keys.includes(k)));
-    }
-  };
-
   const created: string[] = [];
   const commented: string[] = [];
   const failures: { index: number; error: string }[] = [];
-  for (const item of plan.items) {
-    clearFailed(item);
-    const prior = sent.get(item.index);
-    if (prior) {
-      // Edição que ainda não tinha o registro recebe uma cópia.
-      const { action, issue_url, comment_url, reason } = prior;
-      record(item, issue_url ? "reported" : "skipped", {
-        action: action as ReportEntry["action"],
-        issue_url,
-        comment_url,
-        reason: reason ?? (issue_url ? undefined : "já tratado em relatório anterior"),
-      });
-      continue;
-    }
-    const d = decisions.get(item.index);
+  const listing = issueListing(plan.repo, run, cwd);
+  for (const planned of plan.items) {
+    const item = pendingPart(planned);
+    if (keysOf(item).length === 0) continue;
+    let d = decisions.get(item.index);
+    // Parte do item já saiu: o resto é reincidência naquela issue.
+    const earlier = keysOf(item).length < keysOf(planned).length ? sentTo.get(item.index) : undefined;
+    if (earlier !== undefined) d = { index: item.index, action: "comment", issue: earlier };
     const fail = (error: string) => {
       const safe = sanitize(error, envSecrets);
       failures.push({ index: item.index, error: safe });
@@ -651,13 +672,13 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
       if (item.signal.kind !== ERROR_LOG_KIND) fail(`ignore não vale para sinal ${item.signal.kind}`);
       else record(item, "skipped", { reason: sanitize(d.reason ?? "ignorado", envSecrets) });
     } else if (d.action === "create") {
-      const found = findCreated(item, plan.repo, run, cwd);
+      const found = listing.find(item);
       let res: { url: string; dropped?: string[] } | { error: string };
       if ("error" in found) res = found;
       else if (found.url) res = { url: found.url };
       // Sem busca não há dedup contra issues de outras origens: adiar.
       else if (item.search_failed) res = { error: "busca de duplicata falhou no plan; create adiado, refaça o plan" };
-      else res = createIssue(item, d, plan.repo, run, cwd);
+      else res = createIssue(item, d, plan.repo, run, cwd, listing);
       if ("error" in res) fail(res.error);
       else {
         created.push(`#${res.url.split("/").pop()}`);
@@ -669,7 +690,9 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
       }
     } else if (d.action === "comment") {
       // Só issue que o plano encontrou: texto de sinal não escolhe o alvo.
-      const match = item.matches.find((m) => m.number === d.issue);
+      const match =
+        item.matches.find((m) => m.number === d.issue) ??
+        (earlier !== undefined ? { number: earlier, title: "", state: "OPEN" as const, closedAt: null } : undefined);
       if (!match) fail(`#${d.issue} não está nos matches deste índice`);
       else {
         const res = commentIssue(item, match, plan.repo, run, cwd);

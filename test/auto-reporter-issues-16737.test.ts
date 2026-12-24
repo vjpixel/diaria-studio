@@ -378,7 +378,7 @@ describe("#16737 auto-reporter-issues", () => {
     assert.equal(isDraftProcessed([gamma] as never, report(b), "261222"), true);
   });
 
-  it("sinal consolidado reconhece a origem que já saiu e registra a outra", () => {
+  it("sinal consolidado com origem nova comenta na issue anterior, só com a chave nova", () => {
     const gh = fakeGh();
     const streak = signal({ kind: "source_streak", details: { source: "X" } });
     const a = edition([streak], undefined, "261221");
@@ -388,7 +388,74 @@ describe("#16737 auto-reporter-issues", () => {
     assert.equal(creates(gh).length, 1);
     assert.equal(report(a).reported.length, 1);
     assert.equal(report(b).reported[0].issue_url, report(a).reported[0].issue_url);
+    assert.equal(report(b).reported[0].action, "commented");
     assert.equal(isDraftProcessed([streak] as never, report(b), "261222"), true);
+    assert.equal(gh.comments.length, 1);
+    assert.ok(gh.comments[0].body.includes(marker(signalKey("261222", streak))));
+    assert.ok(!gh.comments[0].body.includes(marker(signalKey("261221", streak))));
+    round([a, b], gh);
+    assert.equal(gh.comments.length, 1);
+  });
+
+  it("chrome_disconnects: a ocorrência nova não some atrás da que já saiu", () => {
+    const gh = fakeGh();
+    const low = signal({ kind: "chrome_disconnects", severity: "low", details: { count: 1 } });
+    const high = signal({ kind: "chrome_disconnects", severity: "high", details: { count: 9 } });
+    const a = edition([low, beta], undefined, "261221");
+    const b = edition([high]);
+    round([a], gh, betaFails(gh));
+    round([a, b], gh);
+    assert.equal(gh.comments.length, 1);
+    assert.equal(gh.comments[0].issue, "900");
+    assert.match(report(b).reported[0].comment_url, /issuecomment-1$/);
+  });
+
+  it("falha de error.md editado ou apagado não prende o draft", () => {
+    const failed = { signal_kind: "editor_error_log", signal_keys: ["261222/velho"], action: "failed" };
+    assert.equal(isDraftProcessed([], { failed: [failed] }, "261222"), true);
+
+    const gh = fakeGh();
+    const dir = edition([alpha], "o envio quebrou de novo hoje");
+    const run = (args: string[]) =>
+      args[1] === "create" && valueOf(args, "--title").startsWith("Erro manual")
+        ? { status: 1, stdout: "", stderr: "rate limit" }
+        : gh.run(args);
+    assert.equal(round([dir], gh, run).failed.length, 1);
+    rmSync(join(dir, "error.md"));
+    assert.deepEqual(findPendingDrafts(dirname(dir), "261224"), []);
+    round([dir], gh);
+    assert.deepEqual(report(dir).failed, []);
+  });
+
+  it("entrada antiga com action failed não conta como envio", () => {
+    const gh = fakeGh();
+    const dir = edition([alpha]);
+    const old = { reported: [{ signal_kind: "test_warning", action: "failed" }] };
+    assert.equal(isDraftProcessed([alpha] as never, old, "261222"), false);
+    writeFileSync(join(dir, "_internal/issues-reported.json"), JSON.stringify(old));
+    round([dir], gh);
+    assert.equal(creates(gh).length, 1);
+  });
+
+  it("related_issue inexistente não adia o create para sempre", () => {
+    const gh = fakeGh();
+    const dir = edition([signal({ kind: "unfixed_issue", related_issue: "#99999999" })]);
+    const run = (args: string[]) =>
+      args[1] === "view"
+        ? {
+            status: 1,
+            stdout: "",
+            stderr: "GraphQL: Could not resolve to an issue or pull request with the number of 99999999. (repository.issue)",
+          }
+        : gh.run(args);
+    assert.equal(round([dir], gh, run).failed.length, 0);
+    assert.equal(creates(gh).length, 1);
+  });
+
+  it("uma listagem de marcadores por apply", () => {
+    const gh = fakeGh();
+    round([edition([alpha, beta, gamma])], gh);
+    assert.equal(gh.calls.filter((c) => c[1] === "list").length, 1);
   });
 
   it("relatório de sinais fora do plano e relatório antigo são preservados e avisados", () => {

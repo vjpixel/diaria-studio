@@ -59,7 +59,9 @@ export function handledEntries(report: ReportFile): ReportedEntry[] {
     report.signals_processed,
     report.signals,
     report.results,
-  ].flatMap((list) => (Array.isArray(list) ? list : []));
+  ]
+    .flatMap((list) => (Array.isArray(list) ? list : []))
+    .filter((e) => e.action !== "failed");
 }
 
 /** O `error.md` atual já consta no relatório? Entrada antiga (sem chave) conta. */

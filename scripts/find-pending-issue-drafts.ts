@@ -75,9 +75,10 @@ export function isDraftProcessed(
   if (!reportedFile) return draftSignals.length === 0;
   if (reportedFile.dismissed) return true;
   const keys = draftSignals.map((s) => signalKey(edition, s));
-  // Falha de um sinal que já não está no draft não prende o draft.
+  // Falha de um sinal que já não está no draft não prende o draft, nem a do
+  // `error.md`: quem decide essa é o `errorLogHandled`, pelo conteúdo atual.
   const openFailure = (reportedFile.failed ?? []).some(
-    (e) => !e.signal_keys || e.signal_kind === ERROR_LOG_KIND || e.signal_keys.some((k) => keys.includes(k)),
+    (e) => e.signal_kind !== ERROR_LOG_KIND && (!e.signal_keys || e.signal_keys.some((k) => keys.includes(k))),
   );
   if (openFailure) return false;
   const handled = handledEntries(reportedFile);
