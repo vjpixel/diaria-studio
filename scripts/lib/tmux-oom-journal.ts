@@ -5,9 +5,10 @@
  * roda) lido do journal do usuário. Só parsing e leitura: o alerta fica em
  * `scripts/overnight-watchdog.ts`, e nada aqui reinicia sessão.
  *
- * O mesmo OOM sai em até duas linhas do `systemd --user`: a do kill (o texto
- * muda com a versão e com quem matou) e, sem `OOMPolicy=continue`, o "Failed
- * with result 'oom-kill'" segundos depois. Cada uma sozinha conta.
+ * O mesmo estouro sai em até duas linhas do `systemd --user`: a do kill (o
+ * texto muda com a versão e com quem matou) e, sem `OOMPolicy=continue`, o
+ * "Failed with result 'oom-kill'" depois que o scope encerra. Cada uma sozinha
+ * conta.
  *
  * Fontes dos textos: systemd v255 `src/core/cgroup.c` ("systemd-oomd killed
  * ... process(es)" e "A process of this unit has been killed by the OOM
@@ -16,15 +17,21 @@
  */
 import { spawnSync } from "node:child_process";
 
-/** Só o par "kill" + "Failed with result" é o mesmo OOM, e só em segundos. */
-export const OOM_PAIR_WINDOW_MS = 15_000;
+/**
+ * Até quanto depois do kill o "Failed with result" ainda é o mesmo estouro: o
+ * systemd espera até 90 s para encerrar o scope antes de logar essa linha.
+ */
+export const OOM_FAILED_WINDOW_MS = 2 * 60_000;
 
+/** Um aviso: tudo que ainda não foi avisado de um scope numa passada. */
 export interface TmuxOomEvent {
   unit: string;
-  /** Instante da 1ª linha do evento; com `unit`, identifica o evento. */
+  /** Instante da 1ª linha ainda não avisada; com `unit`, identifica o aviso. */
   firstMs: number;
-  /** Instante da última linha do evento. */
+  /** Instante da última linha coberta. */
   lastMs: number;
+  /** Estouros cobertos (o par kill + "Failed" conta um). */
+  count: number;
 }
 
 export const oomEventKey = (e: Pick<TmuxOomEvent, "unit" | "firstMs">): string => `${e.unit}@${e.firstMs}`;
@@ -48,9 +55,10 @@ function parseWhen(when: string, nowMs: number): number {
 }
 
 /**
- * Pure: eventos de OOM em `tmux-spawn-*` ainda não avisados, do mais antigo ao
- * mais novo. As linhas de `delivered` saem ANTES de agrupar, para um 2º OOM no
- * mesmo scope (que sobrevive com `OOMPolicy=continue`) não ser absorvido.
+ * Pure: OOM em `tmux-spawn-*` ainda não avisado, um item por scope (uma rajada
+ * vira um aviso só), do mais antigo ao mais novo. As linhas de `delivered`
+ * saem ANTES de agrupar, para um OOM posterior no mesmo scope (que sobrevive
+ * com `OOMPolicy=continue`) não ser absorvido.
  */
 export function parseTmuxOomEvents(
   journal: string,
@@ -67,25 +75,28 @@ export function parseTmuxOomEvents(
         d.unit === l.unit &&
         ((l.ms >= d.firstMs && l.ms <= d.lastMs) ||
           // O "Failed" do par pode só aparecer na passada seguinte.
-          (l.failed && l.ms > d.lastMs && l.ms - d.lastMs <= OOM_PAIR_WINDOW_MS)),
+          (l.failed && l.ms > d.lastMs && l.ms - d.lastMs <= OOM_FAILED_WINDOW_MS)),
     );
     if (!covered) lines.push(l);
   }
   lines.sort((a, b) => a.ms - b.ms);
-  const events: TmuxOomEvent[] = [];
-  const unpaired = new Map<string, TmuxOomEvent>();
+  const byUnit = new Map<string, TmuxOomEvent>();
+  /** Instante do kill ainda sem "Failed", por scope. */
+  const unpaired = new Map<string, number>();
   for (const { unit, ms, failed } of lines) {
-    const kill = unpaired.get(unit);
+    const killMs = unpaired.get(unit);
     unpaired.delete(unit);
-    if (failed && kill && ms - kill.lastMs <= OOM_PAIR_WINDOW_MS) {
-      kill.lastMs = ms;
+    if (!failed) unpaired.set(unit, ms);
+    const pair = failed && killMs !== undefined && ms - killMs <= OOM_FAILED_WINDOW_MS;
+    const event = byUnit.get(unit);
+    if (!event) {
+      byUnit.set(unit, { unit, firstMs: ms, lastMs: ms, count: 1 });
       continue;
     }
-    const event = { unit, firstMs: ms, lastMs: ms };
-    if (!failed) unpaired.set(unit, event);
-    events.push(event);
+    event.lastMs = ms;
+    if (!pair) event.count++;
   }
-  return events;
+  return [...byUnit.values()];
 }
 
 export type JournalRead =
@@ -125,8 +136,10 @@ export function readUserJournalSince(
   if (r.error) return { status: "error", reason: r.error.message };
   const stderr = r.stderr.trim();
   // Como o grep, journalctl sai 1 quando nada casa (systemd v255
-  // `journalctl.c`), sem stderr. Falha de verdade sempre escreve em stderr.
-  const noMatch = r.status === 1 && stderr === "" && r.stdout.split(/\r?\n/).every((l) => l === "" || l.startsWith("-- "));
+  // `journalctl.c`; conferido no 300, systemd 259). Só a linha "-- No entries
+  // --" prova que foi isso; sem ela, exit 1 é falha.
+  const out = r.stdout.split(/\r?\n/);
+  const noMatch = r.status === 1 && out.includes("-- No entries --") && out.every((l) => l === "" || l.startsWith("-- "));
   if (r.status !== 0 && !noMatch) {
     return { status: "error", reason: `journalctl saiu ${r.status}: ${stderr}`, text: r.stdout };
   }

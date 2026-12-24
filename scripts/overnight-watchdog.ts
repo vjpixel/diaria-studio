@@ -1269,8 +1269,8 @@ interface OomScanState {
   last_scan_ms: number;
   /** Eventos de OOM já entregues ao editor. */
   delivered: TmuxOomEvent[];
-  /** `oomEventKey` dos avisos que falharam: a próxima passada força o e-mail. */
-  pending: string[];
+  /** Avisos que falharam: a próxima passada força o e-mail. */
+  pending: TmuxOomEvent[];
   /** Issue de journal ilegível aberta, fechada quando a leitura volta. */
   journal_issue?: number;
 }
@@ -1314,7 +1314,9 @@ function announceSessionOom(rootDir: string, kind: WatchableKind, aammdd: string
     reason: "oom-kill",
     host,
     unit: event.unit,
+    count: event.count,
     oom_at: new Date(event.firstMs).toISOString(),
+    last_oom_at: new Date(event.lastMs).toISOString(),
   });
   const haltScript = resolve(rootDir, "scripts", "render-halt-banner.ts");
   const fallback = `[watchdog] OOM num painel tmux de ${host}: ${event.unit}.\n`;
@@ -1411,15 +1413,18 @@ export async function checkSessionOom(
   if (events.length === 0 && read.status === "ok") {
     console.log(`[watchdog] Sem OOM novo em tmux-spawn desde ${new Date(sinceMs).toISOString()}.`);
   }
-  const pending = new Set(state?.pending ?? []);
+  const pending = new Map((state?.pending ?? []).map((e) => [oomEventKey(e), e]));
   let allDelivered = true;
   for (const event of events) {
-    const when = new Date(event.firstMs).toISOString();
-    console.log(`[watchdog] ${dryRun ? "DRY-RUN — " : ""}OOM em ${event.unit} às ${when} (rodada ${aammdd}).`);
+    const first = new Date(event.firstMs).toISOString();
+    const last = new Date(event.lastMs).toISOString();
+    const when = `${event.count} estouro(s), de ${first} a ${last}`;
+    console.log(`[watchdog] ${dryRun ? "DRY-RUN — " : ""}OOM em ${event.unit}: ${when} (rodada ${aammdd}).`);
     if (dryRun) continue;
     const key = oomEventKey(event);
-    const retry = pending.has(key);
-    if (!retry) (opts.announce ?? ((e) => announceSessionOom(rootDir, kind, aammdd, e, host)))(event);
+    const retry = pending.get(key);
+    // Reenvio só volta ao run-log e ao banner se o OOM continuou.
+    if (!retry || event.count > retry.count) (opts.announce ?? ((e) => announceSessionOom(rootDir, kind, aammdd, e, host)))(event);
     const result = await notifyEditor(
       {
         check: "overnight-watchdog-oom",
@@ -1427,14 +1432,14 @@ export async function checkSessionOom(
         severity: "urgente",
         subject: `[diar.ia.br ${kind}] falta de memória num painel tmux de ${host}`,
         body: [
-          `Máquina ${host}, rodada ${aammdd} em curso: processos mortos por falta de memória num painel tmux (${event.unit}), às ${when}.`,
+          `Máquina ${host}, rodada ${aammdd} em curso: processos mortos por falta de memória num painel tmux (${event.unit}): ${when}.`,
           "Pode não ser o painel da sessão da rodada. Confira no tmux; o watchdog não reinicia nada.",
         ].join("\n"),
         labels: ["bug"],
         priority: "P1",
         family: "evento",
         legacyResendIntent: "dedupe-new-occurrences-only",
-        forceEmail: retry,
+        forceEmail: retry !== undefined,
       },
       notifyDeps,
     );
@@ -1449,7 +1454,7 @@ export async function checkSessionOom(
       pending.delete(key);
     } else {
       allDelivered = false;
-      pending.add(key);
+      pending.set(key, event);
     }
   }
 
@@ -1460,7 +1465,7 @@ export async function checkSessionOom(
       round: aammdd,
       last_scan_ms: cursor,
       delivered,
-      pending: [...pending],
+      pending: [...pending.values()],
       journal_issue: journalIssue,
     };
     try {

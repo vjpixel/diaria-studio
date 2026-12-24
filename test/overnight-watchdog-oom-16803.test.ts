@@ -51,7 +51,7 @@ describe("#16803 — parsing do journal", () => {
 
   it("saída capturada em short-unix: um evento com as duas linhas", () => {
     assert.deepEqual(parseTmuxOomEvents(CAPTURED.join("\n"), NOW), [
-      { unit: UNIT, firstMs: 1798123207444, lastMs: 1798123209847 },
+      { unit: UNIT, firstMs: 1798123207444, lastMs: 1798123209847, count: 1 },
     ]);
   });
 
@@ -81,9 +81,25 @@ describe("#16803 — parsing do journal", () => {
     assert.equal(parseTmuxOomEvents([KILLED, at("14:43:07")].join("\n"), NOW, delivered).length, 1);
   });
 
-  it("+4 e +8 min na mesma leitura são três eventos", () => {
-    const text = [KILLED, at("14:44:07"), at("14:48:07")].join("\n");
-    assert.equal(parseTmuxOomEvents(text, NOW).length, 3);
+  it("+4 e +8 min depois do avisado saem num aviso com 2 estouros", () => {
+    const delivered = parseTmuxOomEvents(KILLED, NOW);
+    const events = parseTmuxOomEvents([KILLED, at("14:44:07"), at("14:48:07")].join("\n"), NOW, delivered);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].count, 2);
+    assert.equal(events[0].firstMs, parseTmuxOomEvents(at("14:44:07"), NOW)[0].firstMs);
+  });
+
+  it("rajada de 60 kills a cada 10 s é um aviso, e nenhuma linha volta depois", () => {
+    const text = Array.from({ length: 60 }, (_, i) => CAPTURED[0].replace("1798123207", String(1798123207 + i * 10))).join("\n");
+    const events = parseTmuxOomEvents(text, NOW);
+    assert.deepEqual(events.map((e) => e.count), [60]);
+    assert.deepEqual(parseTmuxOomEvents(text, NOW, events), []);
+  });
+
+  it("'Failed' até 2 min depois do kill não é OOM novo, na mesma passada ou na seguinte", () => {
+    const late = at("14:41:47").replace("The kernel OOM killer killed some processes in this unit.", "Failed with result 'oom-kill'.");
+    assert.equal(parseTmuxOomEvents([KILLED, late].join("\n"), NOW)[0].count, 1);
+    assert.deepEqual(parseTmuxOomEvents([KILLED, late].join("\n"), NOW, parseTmuxOomEvents(KILLED, NOW)), []);
   });
 });
 
@@ -109,11 +125,21 @@ describe("#16803 — leitura do journal", () => {
     }
   });
 
-  it("exit 1 sem stderr é o --grep sem resultado; outro stderr fica como aviso", () => {
-    const none = { status: 1, stdout: "-- No entries --\n", stderr: "" };
-    assert.equal(readUserJournalSince(0, () => none, "linux").status, "ok");
-    const warned = readUserJournalSince(0, () => ({ ...ok, stderr: "Hint: x" }), "linux");
+  // Capturado no 300 (systemd 259), 24/12: `journalctl --user --no-pager -o
+  // short-unix --grep=oom --since "1 minute ago"` sem nada a casar.
+  const NO_ENTRIES = { status: 1, stdout: "-- No entries --\n", stderr: "" };
+
+  it("exit 1 com '-- No entries --' é o --grep sem resultado; stderr benigno vira aviso", () => {
+    assert.equal(readUserJournalSince(0, () => NO_ENTRIES, "linux").status, "ok");
+    const warned = readUserJournalSince(0, () => ({ ...NO_ENTRIES, stderr: "Hint: x" }), "linux");
     assert.ok(warned.status === "ok" && warned.warning === "Hint: x");
+    const corrupt = { ...NO_ENTRIES, stderr: "File x is truncated, ignoring file." };
+    assert.equal(readUserJournalSince(0, () => corrupt, "linux").status, "error");
+  });
+
+  it("exit 1 sem a linha '-- No entries --' é erro", () => {
+    const silent = { status: 1, stdout: "", stderr: "" };
+    assert.equal(readUserJournalSince(0, () => silent, "linux").status, "error");
   });
 
   it("lê só o journal do usuário desde o cursor; fora do Linux não executa nada", () => {
@@ -222,15 +248,17 @@ describe("#16803 — aviso do watchdog", () => {
     });
   });
 
-  it("2º OOM no scope com reenvio pendente ganha anúncio e aviso próprios", async () => {
+  it("OOM novo no scope com reenvio pendente entra no reenvio e gera novo anúncio", async () => {
     await withRoot(async (h) => {
       h.pushOk = false;
       await h.run(journal(KILLED));
       h.pushOk = true;
       await h.run(journal(KILLED, at("14:43:07")), { nowMs: NOW + 10 * 60_000 });
       assert.deepEqual(h.announced, [UNIT, UNIT]);
-      assert.equal(h.created.length, 2);
-      assert.equal(h.sent.length, 3, "falha, reenvio do 1º e o 2º");
+      assert.equal(h.created.length, 1, "mesma chave: a 1ª linha não entregue");
+      assert.equal(h.sent.length, 2, "falha e um reenvio com os dois");
+      await h.run(journal(KILLED, at("14:43:07")), { nowMs: NOW + 20 * 60_000 });
+      assert.equal(h.sent.length, 2);
     });
   });
 
