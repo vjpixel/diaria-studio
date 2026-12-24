@@ -4,8 +4,8 @@
  * No Stage 6 da 261210, o `auto-reporter` recebeu `edition_dir` relativo e
  * concluiu `edition_dir_not_found` para uma pasta que existia (`data/` é link
  * para o Drive; busca por glob não atravessou o link). Guard de prosa:
- *  1. o `auto-reporter.md` manda ler o arquivo direto e conferir com
- *     `ls -la {edition_dir}/_internal/` antes de concluir que a pasta falta;
+ *  1. o `auto-reporter.md` manda ler o arquivo direto, sem concluir por busca
+ *     que a pasta falta (desde o #16737 o agent não tem shell e lê o plano);
  *  2. o §6b-4 do Stage 6 passa `edition_dir` absoluto, via `realpath`.
  */
 import { describe, it } from "node:test";
@@ -16,13 +16,10 @@ import { join, resolve } from "node:path";
 const AGENTS = resolve(import.meta.dirname, "..", ".claude", "agents");
 
 describe("#15196 auto-reporter não conclui pasta ausente por busca", () => {
-  it("auto-reporter.md traz a regra e o ls -la de conferência", () => {
+  it("auto-reporter.md manda ler o plano direto, sem busca", () => {
     const md = readFileSync(join(AGENTS, "auto-reporter.md"), "utf8");
     assert.ok(md.includes("Nunca concluir por busca que a pasta da edição não existe (#15196)"));
-    assert.ok(md.includes("ls -la {edition_dir}/_internal/"));
-    const rule = md.indexOf("(#15196)");
-    const firstCat = md.indexOf("cat {edition_dir}/_internal/issues-draft.json");
-    assert.ok(rule !== -1 && firstCat !== -1 && rule < firstCat, "a regra precisa vir antes do carregamento do draft");
+    assert.ok(md.includes("Ler o `plan_path` direto com Read"));
   });
 
   it("Stage 6 §6b-4 passa edition_dir absoluto com realpath", () => {
