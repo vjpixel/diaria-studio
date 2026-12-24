@@ -7,6 +7,7 @@
 import { brevoGet } from "./lib/brevo-client.ts";
 import { kitFetch } from "./lib/kit-client.ts";
 import { getKitSubscriberByEmail, getSubscriberById, unsubscribeKitSubscriber } from "./lib/kit-subscribers.ts";
+import { confirmouInscricaoDepoisDaSaida, kitActivationsFromStore, type ReadKitActivations } from "./lib/reinscricao-apos-saida.ts";
 import { createRequestPacer, drainPages, type KitEngagedPage } from "./kit-provider-split.ts";
 
 export interface TransactionalBlock {
@@ -57,6 +58,7 @@ export interface UnsubSyncDeps {
   getReaders: (blockedAt: string) => Promise<Set<string>>;
   unsubscribe: (id: number) => Promise<void>;
   getState: (id: number) => Promise<string>;
+  getActivations: ReadKitActivations;
 }
 
 export function transactionalUnsubDeps(brevoApiKey: string, kitApiKey: string): UnsubSyncDeps {
@@ -81,6 +83,7 @@ export function transactionalUnsubDeps(brevoApiKey: string, kitApiKey: string): 
     },
     unsubscribe: async (id) => { await pace(); await unsubscribeKitSubscriber(id, config); },
     getState: async (id) => { await pace(); return (await getSubscriberById(id, config)).state; },
+    getActivations: kitActivationsFromStore(),
   };
 }
 
@@ -95,6 +98,7 @@ export async function syncTransactionalUnsubs(params: {
   const result = { eligible: 0, cancelled: 0, preserved: 0, failed: 0 };
   const senders = new Set(params.senders.map(normalize));
   const candidates = new Map<string, TransactionalBlock>();
+  const lastBlockedMs = new Map<string, number>();
   // Drena a lista inteira ANTES de qualquer escrita. Duplicatas usam o pedido
   // mais antigo, protegendo também quem abriu entre dois pedidos.
   for (const block of await deps.listBlocks()) {
@@ -105,6 +109,7 @@ export async function syncTransactionalUnsubs(params: {
       continue;
     }
     const email = normalize(block.email);
+    lastBlockedMs.set(email, Math.max(ms, lastBlockedMs.get(email) ?? ms));
     const previous = candidates.get(email);
     if (!previous || ms < Date.parse(previous.blockedAt)) candidates.set(email, block);
   }
@@ -125,13 +130,12 @@ export async function syncTransactionalUnsubs(params: {
     try {
       const subscriber = await deps.getSubscriber(email);
       if (!subscriber || subscriber.state !== "active") continue;
-      // Novo cadastro posterior ao bloqueio não é um pedido contra esta inscrição.
-      // Premissa NÃO verificada no Kit (#15827): se a reinscrição reativar o
-      // registro mantendo o `created_at` antigo, este teste não a enxerga; a
-      // proteção restante é só o filtro de aberturas abaixo.
-      const created = Date.parse(subscriber.created_at);
-      if (!Number.isFinite(created)) throw new Error("cadastro Kit sem data");
-      if (created > Date.parse(block.blockedAt)) { result.preserved++; continue; }
+      // Confirmou a inscrição depois do ÚLTIMO pedido: não é contra esta inscrição (#15827).
+      if (!Number.isFinite(Date.parse(subscriber.created_at))) throw new Error("cadastro Kit sem data");
+      if (await confirmouInscricaoDepoisDaSaida(lastBlockedMs.get(email)!, subscriber, deps.getActivations)) {
+        result.preserved++;
+        continue;
+      }
       const readers = await getReadersOnce(block.blockedAt);
       if (readers.has(email)) { result.preserved++; continue; }
       result.eligible++;

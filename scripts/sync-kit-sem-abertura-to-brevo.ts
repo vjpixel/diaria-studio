@@ -49,6 +49,8 @@
  *   grava o store — nunca o exclui em silêncio.
  * - O store é gravado a cada contato, então uma queda no meio não perde quem
  *   já foi movido.
+ * - #16442: blacklisted por pedido da própria pessoa, sem inscrição confirmada
+ *   no Kit depois, é descadastrado no Kit em vez de ficar ou voltar pra lá.
  * - Órfão já `emailBlacklisted` na Brevo (#10557) não é re-ingerido: a tag
  *   `envio-brevo` é removida no Kit (com releitura) e ele volta a receber por
  *   lá. O par no `evaluate-brevo-diaria.ts` (Passo 0) desfaz do mesmo jeito a
@@ -150,6 +152,8 @@ import {
   type KitEngagementCache,
 } from "./lib/kit-engagement-cache.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { confirmouInscricaoDepoisDaSaida, kitActivationsFromStore } from "./lib/reinscricao-apos-saida.ts"; // #16442
+import { fetchBrevoContactState, unsubscribeKitSemAbertura } from "./evaluate-brevo-diaria.ts";
 import { logEvent } from "./lib/run-log.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -205,6 +209,14 @@ export interface KitSemAberturaDeps {
    * é adiado, nunca movido às cegas).
    */
   isBrevoBlacklisted: (email: string) => Promise<boolean>;
+  /**
+   * #16442 — só chamado pra quem está blacklisted: a PESSOA se descadastrou ou
+   * marcou spam na Brevo e não confirmou a inscrição no Kit depois? Lança se
+   * não der pra saber (nada é decidido nesta rodada).
+   */
+  optOutStands: (email: string, subscriberId: number) => Promise<boolean>;
+  /** #16442 — descadastra no Kit (irreversível) e relê; lança sem confirmação. */
+  unsubscribeKit: (subscriberId: number) => Promise<void>;
   ingestBrevo: (email: string) => Promise<void>;
   tagKit: (tagId: number, subscriberId: number) => Promise<void>;
   /**
@@ -251,6 +263,8 @@ export interface KitSemAberturaRunResult {
    * confirmou) e voltam a receber a diária por lá. Nunca gravados no store.
    */
   orphansReturnedToKit?: number;
+  /** #16442 — pedido de saída na Brevo sem inscrição posterior: descadastrados no Kit (dry-run: seriam). */
+  optedOutExited?: number;
   /**
    * #10701 — o teto de reposições do backlog (`KIT_SEM_ABERTURA_MAX_BACKLOG_REPLACEMENTS`)
    * foi atingido: vagas ficaram vazias com gente ainda na fila. Se aparecer em
@@ -380,6 +394,34 @@ export async function runKitSemAberturaSync(
   }
   if (pending.length > 0) log(`${pending.length} contato(s) com a tag ${KIT_ENVIO_BREVO_TAG_NAME} pendente de confirmação.`);
   let orphansReturnedToKit = 0;
+  let optedOutExited = 0;
+  // #16442 — saída nas duas bases; `false` = não confirmada (conta falha no chamador).
+  const exitOptedOut = async (email: string, subscriberId: number): Promise<boolean> => {
+    if (push) {
+      try {
+        await deps.unsubscribeKit(subscriberId);
+      } catch (e) {
+        log(`FALHA: ${email} pediu pra sair na Brevo e o descadastro no Kit não foi confirmado (${(e as Error).message}) — retenta na próxima rodada (#16442).`);
+        return false;
+      }
+      try {
+        deps.appendLog(
+          formatKitSemAberturaLogLine({
+            ts: nowIso,
+            event: "kit_unsubscribed",
+            email: normalizeEmail(email),
+            kit_subscriber_id: subscriberId,
+            brevo_exit: "opt_out_before_move",
+          }),
+        );
+      } catch (e) {
+        log(`aviso: falha ao gravar o log de ${email} (${(e as Error).message}).`);
+      }
+    }
+    optedOutExited++;
+    log(`  ${email}: pediu pra sair na Brevo, sem inscrição posterior no Kit — ${push ? "descadastrado no Kit" : "seria descadastrado no Kit"} (#16442).`);
+    return true;
+  };
   if (push) {
     for (const o of orphans) {
       // #10557 — órfão já `emailBlacklisted` na Brevo: re-ingerir o deixaria
@@ -403,6 +445,18 @@ export async function runKitSemAberturaSync(
         continue;
       }
       if (orphanBlacklisted) {
+        let optOut: boolean;
+        try {
+          optOut = await deps.optOutStands(o.email, o.id);
+        } catch (e) {
+          failed++;
+          log(`FALHA ao reconciliar o órfão ${o.email} (pedido de saída não conferido: ${(e as Error).message}) — fica pra próxima rodada.`);
+          continue;
+        }
+        if (optOut) {
+          if (!(await exitOptedOut(o.email, o.id))) failed++;
+          continue;
+        }
         const id = await resolveTag();
         if (id === null) {
           failed++;
@@ -470,6 +524,7 @@ export async function runKitSemAberturaSync(
         failed,
         reconciled,
         orphansReturnedToKit,
+        optedOutExited,
         summary: `tag "${KIT_ENVIO_BREVO_TAG_NAME}" não existe no Kit — crie-a (Gate B do #10437) antes de ligar a flag.`,
       };
     }
@@ -502,6 +557,7 @@ export async function runKitSemAberturaSync(
       failed,
       reconciled,
       orphansReturnedToKit,
+      optedOutExited,
       summary: `menos de ${minSends} broadcast(s) maduro(s) no registro — ninguém pode qualificar ainda.`,
     };
   }
@@ -615,6 +671,7 @@ export async function runKitSemAberturaSync(
       failed,
       reconciled,
       orphansReturnedToKit,
+      optedOutExited,
       summary,
     };
   }
@@ -676,6 +733,20 @@ export async function runKitSemAberturaSync(
       continue;
     }
     if (blacklisted) {
+      // #16442 — pedido da pessoa não "fica no Kit"; bloqueio técnico segue o #10536.
+      let optOut: boolean;
+      try {
+        optOut = await deps.optOutStands(c.email, c.id);
+      } catch (e) {
+        deferred++;
+        log(`  ${c.email}: pedido de saída na Brevo não conferido (${(e as Error).message}) — adiado.`);
+        continue;
+      }
+      if (optOut) {
+        if (!(await exitOptedOut(c.email, c.id))) failed++;
+        replace(c);
+        continue;
+      }
       skippedBlacklisted++;
       log(`  ${c.email}: já emailBlacklisted na Brevo diária — fica no Kit, não é movido (#10536).`);
       replace(c);
@@ -721,6 +792,7 @@ export async function runKitSemAberturaSync(
     deferred,
     skippedBlacklisted,
     orphansReturnedToKit,
+    optedOutExited,
     ...(skippedForgotten > 0 ? { skippedForgotten } : {}),
     ...(replacementCapHit ? { backlogReplacementCapHit: true } : {}),
   };
@@ -994,6 +1066,7 @@ async function main(): Promise<void> {
   const listId = brevo.list_id as number;
 
   const kitPacer = createRequestPacer(KIT_MIN_INTERVAL_MS);
+  const readKitActivations = kitActivationsFromStore();
   const result = await runKitSemAberturaSync(cfg, { push, maxAdd, sendDay }, {
     apoiadores: () => loadApoiadoresAtivos(ROOT), // #16244
     nowMs: Date.now(),
@@ -1022,6 +1095,22 @@ async function main(): Promise<void> {
       return s.fields?.[KIT_APOIO_NIVEL_FIELD_KEY] ?? null;
     },
     isBrevoBlacklisted: (email) => readBrevoBlacklisted(apiKey, email),
+    optOutStands: async (email, id) => {
+      const state = await fetchBrevoContactState(apiKey, email);
+      if (!state.userUnsubscribed && state.spamComplained !== true) return false;
+      if (!state.opt_out_latest_at) return true; // sem data: a saída prevalece
+      await kitPacer();
+      return !(await confirmouInscricaoDepoisDaSaida(
+        Date.parse(state.opt_out_latest_at),
+        await getSubscriberById(id),
+        readKitActivations,
+      ));
+    },
+    unsubscribeKit: async (id) => {
+      await kitPacer();
+      const r = await unsubscribeKitSemAbertura({ subscriberId: id, kitApiKey: kitCfg.config.apiKey });
+      if (!r.ok) throw new Error(r.reason);
+    },
     ingestBrevo: (email) => ingestWithOrigin(apiKey, listId, email),
     tagKit: (tagId, id) => tagAndConfirm(tagId, id, kitPacer),
     untagKit: (tagId, id) => untagAndConfirm(tagId, id, kitPacer),

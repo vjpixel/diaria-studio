@@ -149,6 +149,11 @@
  * crie, ative ou confirme no Kit. A #4630 segue valendo pra bloqueio
  * administrativo e bounce.
  *
+ * ### #16442 — kit-sem-abertura: o pedido vale mesmo anterior à movimentação
+ *
+ * Exceção: inscrição confirmada no Kit depois do pedido
+ * (`lib/reinscricao-apos-saida.ts`). Sem data, a saída prevalece.
+ *
  * ### #4633 — HTTP 404 na propagação pra Beehiiv é falha PERMANENTE
  *
  * Achado ao vivo (260804, `leitorficticio.rj@…`): quando não
@@ -391,6 +396,7 @@ import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { brevoGet, brevoPut } from "./lib/brevo-client.ts";
 import { syncTransactionalUnsubs, transactionalUnsubDeps } from "./sync-brevo-transactional-unsubs-to-kit.ts";
+import { confirmouInscricaoDepoisDaSaida, kitActivationsFromStore, type ReadKitActivations } from "./lib/reinscricao-apos-saida.ts"; // #16442
 import { eventTimestampMs, latestEventTime } from "./lib/brevo-stats.ts";
 import {
   buildDuplicateWindowEntry,
@@ -671,6 +677,11 @@ export interface BrevoContactState {
    * na lista, então nem descadastra no Kit nem desfaz a movimentação (#10557).
    * Opcional: ausente equivale a `false`. */
   blacklist_event_undated?: boolean;
+  /** #16442 — último pedido da PESSOA (descadastro ou spam); ausente se não houve ou se algum está sem data. */
+  opt_out_latest_at?: string;
+  /** #16442 — como `blacklist_event_latest_at`/`_undated`, só bloqueio técnico (admin e hard bounce). */
+  technical_block_latest_at?: string;
+  technical_block_undated?: boolean;
   /** #11226 — entrada do score SEMANAL; presente só quando o caller passa
    * `semanalDesdeMs` (regime semanal ligado). */
   semanal?: BrevoSemanalEvaluationInput;
@@ -703,6 +714,30 @@ export function hasUndatedBlacklistEvent(statistics: BrevoContactStatistics | un
     statistics?.complaints,
   ];
   return groups.some((g) => Array.isArray(g) && g.some((e) => eventTimestampMs(e) === null));
+}
+
+/**
+ * #16442 — Pura: separa o pedido da pessoa (descadastro/spam) do bloqueio
+ * técnico (admin/hard bounce), cada um com sua data. Só devolve o que existe.
+ */
+export function splitBlacklistEvents(
+  statistics: BrevoContactStatistics | undefined,
+): Pick<BrevoContactState, "opt_out_latest_at" | "technical_block_latest_at" | "technical_block_undated"> {
+  const optOut: BrevoContactStatistics = {
+    unsubscriptions: { userUnsubscription: statistics?.unsubscriptions?.userUnsubscription },
+    complaints: statistics?.complaints,
+  };
+  const technical: BrevoContactStatistics = {
+    unsubscriptions: { adminUnsubscription: statistics?.unsubscriptions?.adminUnsubscription },
+    hardBounces: statistics?.hardBounces,
+  };
+  const optOutAt = hasUndatedBlacklistEvent(optOut) ? null : latestBlacklistEventTime(optOut);
+  const technicalAt = latestBlacklistEventTime(technical);
+  return {
+    ...(optOutAt !== null ? { opt_out_latest_at: optOutAt } : {}),
+    ...(technicalAt !== null ? { technical_block_latest_at: technicalAt } : {}),
+    ...(hasUndatedBlacklistEvent(technical) ? { technical_block_undated: true } : {}),
+  };
 }
 
 /**
@@ -784,6 +819,7 @@ export async function fetchBrevoContactState(
     ...(hasComplaint(res.body?.statistics) ? { spamComplained: true } : {}),
     ...(blacklistAt !== null ? { blacklist_event_latest_at: blacklistAt } : {}),
     ...(blacklistUndated ? { blacklist_event_undated: true } : {}),
+    ...splitBlacklistEvents(res.body?.statistics), // #16442
     ...(opts.semanalDesdeMs !== undefined
       ? { semanal: buildSemanalEvaluationInput(
             res.body?.statistics,
@@ -1941,6 +1977,8 @@ export interface RunEvaluationParams {
    * I/O de arquivo); `main()` injeta a de produção.
    */
   appendKitSemAberturaLog?: (line: string) => void;
+  /** #16442 — webhooks `activate` do Kit (default: store local). */
+  readKitActivations?: ReadKitActivations;
   /** #10437 — injetável em teste; default = POST unsubscribe + GET singular no Kit. */
   unsubscribeKitSemAberturaDeps?: UnsubscribeKitSemAberturaDeps;
   /**
@@ -2430,6 +2468,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
     kitDoiFormId,
     kitDoiResendFormId, // #9986
     appendKitSemAberturaLog,
+    readKitActivations = kitActivationsFromStore(),
     unsubscribeKitSemAberturaDeps,
     kitEnvioBrevoTagDeps,
     semanalDesdeMs, // #11226
@@ -2628,15 +2667,27 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
         // vale só pra bloqueio administrativo e bounce.
         const optedOut = nativeState.userUnsubscribed || nativeState.spamComplained === true;
         const blocked = nativeState.emailBlacklisted || optedOut;
-        // #16421 — no kit-sem-abertura, pedido de saída sem `emailBlacklisted`
-        // só entra aqui se for posterior à movimentação (ou sem data): o
-        // anterior cairia no ramo do #10536, que tira a tag e devolve a pessoa
-        // aos envios do Kit.
-        const kitSemAberturaExit =
-          nativeState.emailBlacklisted ||
-          (optedOut &&
-            (nativeState.blacklist_event_undated === true ||
-              isKitSemAberturaBlacklistNew(nativeState.blacklist_event_latest_at, contact.added_at)));
+        // #16442 — no kit-sem-abertura o pedido de saída vale mesmo anterior à
+        // movimentação, salvo inscrição confirmada no Kit depois dele.
+        let reconfirmed = false;
+        // Saída sem data não precisa de leitura no Kit: ela prevalece.
+        if (optedOut && isKitSemAberturaOrigin && kitApiKey && nativeState.opt_out_latest_at) {
+          try {
+            const kitSubscriber = await getSubscriberById(kitSemAberturaId!, { apiKey: kitApiKey });
+            reconfirmed = await confirmouInscricaoDepoisDaSaida(
+              Date.parse(nativeState.opt_out_latest_at),
+              kitSubscriber,
+              readKitActivations,
+            );
+          } catch (e) {
+            log(`warn: ${contact.email} — não deu pra conferir inscrição posterior à saída (${(e as Error).message}) — mantendo in_brevo (#16442).`);
+            failed++;
+            failedContacts.push({ email: contact.email, reason: `falha ao conferir inscrição posterior à saída: ${(e as Error).message}`, kitRateLimited: isKitRateLimitError(e) });
+            continue;
+          }
+        }
+        const optOutStands = optedOut && !reconfirmed;
+        const kitSemAberturaExit = nativeState.emailBlacklisted || optOutStands;
         if (kitSemAberturaExit && isKitSemAberturaOrigin) {
           // #10437 — nunca toca a Beehiiv. A saída vale nas DUAS bases: o
           // contato segue `active` no Kit (só fora do segmento da diária pela
@@ -2644,10 +2695,10 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           // especial) ainda o alcançariam. Descadastra no Kit com releitura
           // ANTES de gravar a saída; sem confirmação, fica `in_brevo` e a
           // próxima rodada retenta.
-          if (
-            !isKitSemAberturaBlacklistNew(nativeState.blacklist_event_latest_at, contact.added_at) &&
-            nativeState.blacklist_event_undated === true
-          ) {
+          // #16442 — reconfirmado: o pedido antigo não conta, só o bloqueio técnico.
+          const blockAt = reconfirmed ? nativeState.technical_block_latest_at : nativeState.blacklist_event_latest_at;
+          const blockUndated = reconfirmed ? nativeState.technical_block_undated : nativeState.blacklist_event_undated;
+          if (!optOutStands && !isKitSemAberturaBlacklistNew(blockAt, contact.added_at) && blockUndated === true) {
             // #10568 — há evento de blacklist sem data legível: pode ser uma
             // saída (ou reclamação de spam) posterior à entrada. Desfazer a
             // movimentação devolveria a pessoa à diária pelo Kit; descadastrar
@@ -2660,7 +2711,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
             );
             continue;
           }
-          if (!isKitSemAberturaBlacklistNew(nativeState.blacklist_event_latest_at, contact.added_at)) {
+          if (!optOutStands && !isKitSemAberturaBlacklistNew(blockAt, contact.added_at)) {
             // #10536 — blacklist anterior à entrada na lista (ou sem evento
             // datado): o sync moveu alguém que a Brevo já bloqueava. Não é
             // saída pedida pela pessoa — nunca descadastra no Kit.
@@ -2674,7 +2725,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
             kitSemAberturaPreexistingBlacklist++;
             log(
               `warn: ${contact.email}: emailBlacklisted na Brevo, origem kit-sem-abertura, mas sem evento de blacklist ` +
-                `posterior à entrada (added_at=${contact.added_at}, último evento=${nativeState.blacklist_event_latest_at ?? "nenhum"}) — ` +
+                `posterior à entrada (added_at=${contact.added_at}, último evento=${blockAt ?? "nenhum"}) — ` +
                 `blacklist pré-existente: ${push ? "desfazendo a movimentação" : "a movimentação seria desfeita"} ` +
                 `(tag ${KIT_ENVIO_BREVO_TAG_NAME} removida no Kit, nunca descadastro) (#10536, #10557).`,
             );
@@ -2717,7 +2768,9 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
             }
             continue;
           }
-          const exitReason = nativeBlacklistExitReason(nativeState); // #10666
+          const exitReason = nativeBlacklistExitReason(
+            reconfirmed ? { ...nativeState, userUnsubscribed: false, spamComplained: false } : nativeState,
+          ); // #10666
           log(`${contact.email}: emailBlacklisted na Brevo (${exitReason}), origem kit-sem-abertura → saída nas duas bases (#10437).`);
           if (!push) {
             if (exitReason === "native_unsubscribe") unsubscribedNative++;

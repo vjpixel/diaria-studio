@@ -51,6 +51,9 @@ function brevoBlacklisted(statistics: Record<string, unknown>, http: string[]) {
     const u = String(url);
     const method = init?.method ?? "GET";
     http.push(`${method} ${u}`);
+    if (u.includes("api.kit.com/v4/subscribers/42") && method === "GET") {
+      return jsonRes(200, { subscriber: { id: 42, email_address: "m@x.com", state: "active", created_at: "2026-09-01T00:00:00Z" } });
+    }
     if (u.includes("beehiiv") || u.includes("api.kit.com")) throw new Error(`não deveria tocar ${u}`);
     if (method !== "GET") return jsonRes(200, {});
     return jsonRes(200, {
@@ -93,6 +96,7 @@ async function evaluate(statistics: Record<string, unknown>) {
       listId: 7,
       log: () => {},
       appendKitSemAberturaLog: () => {},
+      readKitActivations: async () => [],
       unsubscribeKitSemAberturaDeps: {
         unsubscribe: async (id: number) => {
           kit.push(`unsubscribe:${id}`);
@@ -147,10 +151,15 @@ describe("evaluate: reclamação de spam posterior à entrada não devolve ao Ki
     assert.equal(r.kitSemAberturaBlacklistReverted, 0);
   });
 
-  it("complaint SEM data (e nada datado depois da entrada) ⇒ fica in_brevo, Kit intocado", async () => {
+  it("complaint SEM data ⇒ pedido da pessoa prevalece: sai nas duas bases (#16442)", async () => {
+    const { r, kit } = await evaluate({ complaints: [{ campaignId: 3 }] });
+    assert.ok(kit.includes("unsubscribe:42"));
+    assert.equal(r.complainedNative, 1);
+  });
+
+  it("bounce técnico SEM data ⇒ fica in_brevo, Kit intocado", async () => {
     const { r, http, kit } = await evaluate({
-      hardBounces: [{ campaignId: 9, eventTime: "2026-08-01T00:00:00Z" }],
-      complaints: [{ campaignId: 3 }],
+      hardBounces: [{ campaignId: 9, eventTime: "2026-08-01T00:00:00Z" }, { campaignId: 3 }],
     });
     assert.deepEqual(kit, [], "nem reversão nem descadastro no Kit");
     assert.ok(!http.some((h) => h.startsWith("PUT ")), "nada desvinculado da lista Brevo");

@@ -227,6 +227,8 @@ function fakeDeps(overrides: Partial<KitSemAberturaDeps> = {}) {
     apoiadores: () => "sem-protecao",
     getApoioNivel: async () => null,
     isBrevoBlacklisted: async () => false,
+    optOutStands: async () => false,
+    unsubscribeKit: async () => {},
     ingestBrevo: async (email) => {
       calls.push(`brevo:${email}`);
     },
@@ -1078,6 +1080,9 @@ function brevoRouter(
     const method = init?.method ?? "GET";
     log.push(`${method} ${u}`);
     if (u.includes("beehiiv")) throw new Error(`não deveria tocar a Beehiiv: ${u}`);
+    if (u.endsWith("/v4/subscribers/42") && method === "GET") {
+      return jsonRes(200, { subscriber: { id: 42, email_address: "m@x.com", state: "active", created_at: "2026-09-01T00:00:00Z" } });
+    }
     if (u.includes("api.kit.com")) {
       if (u.includes("/tags?")) return jsonRes(200, { tags: [{ id: 555, name: KIT_ENVIO_BREVO_TAG_NAME }], pagination: { has_next_page: false } });
       if (method === "DELETE") return new Response(null, { status: 204 });
@@ -1129,6 +1134,7 @@ function evalParams(contacts: BrevoDiariaContact[], extra: Partial<Parameters<ty
     kitApiKey: "k",
     listId: 7,
     log: () => {},
+    readKitActivations: async () => [],
     ...extra,
   };
 }

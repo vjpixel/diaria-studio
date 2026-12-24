@@ -46,6 +46,9 @@ function brevoBlacklisted(statistics: Record<string, unknown>) {
   return (async (url: string | URL, init?: RequestInit) => {
     const u = String(url);
     const method = init?.method ?? "GET";
+    if (u.endsWith("/v4/subscribers/42") && method === "GET") {
+      return jsonRes(200, { subscriber: { id: 42, email_address: "m@x.com", state: "active", created_at: "2026-09-01T00:00:00Z" } });
+    }
     if (u.includes("beehiiv") || u.includes("api.kit.com")) throw new Error(`não deveria tocar ${u}`);
     if (method !== "GET") return jsonRes(200, {});
     return jsonRes(200, {
@@ -72,6 +75,7 @@ async function evaluate(statistics: Record<string, unknown>, push: boolean) {
       beehiivApiKey: "b",
       brevoApiKey: "br",
       kitApiKey: "k",
+      readKitActivations: async () => [],
       listId: 7,
       log: () => {},
       appendKitSemAberturaLog: (line) => {
