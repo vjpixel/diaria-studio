@@ -74,6 +74,28 @@ describe("#16788 remoção recursiva indireta", () => {
       assert.equal(isIndirectRecursiveRemovalCommand(cmd), true, cmd);
     }
   });
+  it("no xargs só conta o comando executado (#16808)", () => {
+    for (const cmd of [
+      "git ls-files | xargs grep -l rm", "ls | xargs grep rmdir", "ls | xargs -d '\\n' grep rm",
+      "ls | xargs -I '{}' echo rm {}", "ls | xargs -n 1 -P 4 grep rm",
+    ]) {
+      assert.equal(isIndirectRecursiveRemovalCommand(cmd), false, cmd);
+    }
+    for (const cmd of [
+      "ls | xargs -I {} rm {}", "ls | xargs -I '{}' rm '{}'", "ls | xargs -0 -n 1 rm", "ls | xargs -d '\\n' rm",
+      "ls | xargs -0 sudo -u x rm", "ls | xargs -I{} find {} -delete",
+    ]) {
+      assert.equal(isIndirectRecursiveRemovalCommand(cmd), true, cmd);
+    }
+  });
+  it("consome o valor da flag do wrapper (#16808)", () => {
+    for (const cmd of [
+      "timeout -s KILL 30 rm -rf x", "sudo -u x rm -fr y", "timeout -k 5 30 rm -fr x",
+      "sudo -u 'x y' rm -fr z", "nice -n 10 rm -fr x", "env -u HOME rm -fr x",
+    ]) {
+      assert.equal(isIndirectRecursiveRemovalCommand(cmd), true, cmd);
+    }
+  });
   it("não bloqueia remoção de arquivo, menção citada nem busca", () => {
     for (const cmd of [
       "rm -f a.txt", "rm -r pasta", "find . -name '*.ts'", "find . -exec grep -l x {} +",

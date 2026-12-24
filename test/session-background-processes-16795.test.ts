@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  checkBackgroundProcesses, findSessionClaudePid, findStaleBackground, parsePsRows, type ProcRow,
+  checkBackgroundProcesses, describeCommand, findSessionClaudePid,findStaleBackground, parsePsRows, type ProcRow,
 } from "../scripts/check-session-background-processes.ts";
 import { applyBackgroundCheck, type CloseReport } from "../scripts/session-close-check.ts";
 
@@ -38,6 +38,18 @@ describe("#16795 processos em segundo plano", () => {
     assert.ok(checkBackgroundProcesses("win32").unverified);
     assert.ok(checkBackgroundProcesses("linux", () => "", 1, false).unverified);
     assert.ok(checkBackgroundProcesses("linux", () => "", 1, true).error);
+  });
+
+  it("mascara segredo na linha de comando, antes de truncar (#16808)", () => {
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    const out = describeCommand(`bash -c x && eval 'curl -H ${"x".repeat(170)} ${token}'`);
+    assert.ok(!out.includes("ghp_a1B2"), out);
+    assert.match(out, /REDACTED_GITHUB/);
+  });
+
+  it("sem o marcador no próprio ramo, diz que não verificou (#16808)", () => {
+    const ps = () => "10 1 9000 claude claude\n40 10 5 bash /bin/bash -c x\n41 40 1 node node check.ts\n";
+    assert.match(checkBackgroundProcesses("linux", ps, 41, true).unverified ?? "", /não conferidos/);
   });
 
   it("acha um processo filho sintético de verdade", { skip: process.platform !== "linux" }, async () => {

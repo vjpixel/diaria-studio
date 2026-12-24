@@ -81,9 +81,9 @@ export function stripHeredocSpans(command) {
 
 /** Divide `command` (sem heredocs nem aspas) em segmentos de comando REAL,
  * cada um já tokenizado por espaço. */
-function commandSegments(command) {
+function commandSegments(command, quotedPlaceholder = "") {
   if (typeof command !== "string") return [];
-  const stripped = stripQuotedSpans(stripHeredocSpans(command));
+  const stripped = stripQuotedSpans(stripHeredocSpans(command), quotedPlaceholder);
   return stripped
     .split(SEPARATOR_RE)
     .map((seg) => seg.trim().split(/\s+/).filter(Boolean))
@@ -218,43 +218,78 @@ export const TASKKILL_BLOCK_REASON =
 // não são lidos.
 // ---------------------------------------------------------------------------
 
-const REMOVAL_WRAPPERS = new Set(["sudo", "env", "command", "exec", "nice", "nohup", "time", "timeout", "stdbuf", "ionice"]);
+// Wrapper -> letras curtas e flags longas que consomem o token seguinte.
+const REMOVAL_WRAPPERS = new Map([
+  ["sudo", ["ughpCrtUDRT", ["--user", "--group", "--host", "--prompt", "--chdir"]]],
+  ["env", ["uCS", ["--unset", "--chdir", "--split-string"]]],
+  ["command", ["", []]],
+  ["exec", ["a", []]],
+  ["nice", ["n", ["--adjustment"]]],
+  ["nohup", ["", []]],
+  ["time", ["of", ["--output", "--format"]]],
+  ["timeout", ["sk", ["--signal", "--kill-after"]]],
+  ["stdbuf", ["ioe", ["--input", "--output", "--error"]]],
+  ["ionice", ["cnp", ["--class", "--classdata", "--pid"]]],
+]);
+const XARGS_VALUE_FLAGS = [
+  "InLPdEsa",
+  ["--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"],
+];
 const baseName = (token) => token.replace(/^\\/, "").split(/[\\/]/).pop();
 const isRemover = (token) => ["rm", "rmdir"].includes(baseName(token ?? ""));
+
+/** A flag leva o valor no token seguinte? (`-u x` sim; `-uroot` e `--user=x` não.) */
+function takesNextToken(flag, [letters, longs]) {
+  if (flag.startsWith("--")) return longs.includes(flag);
+  const at = [...flag.slice(1)].findIndex((c) => letters.includes(c));
+  return at >= 0 && at === flag.length - 2;
+}
 
 /** Índice do comando real, pulando atribuições e wrappers com as flags deles. */
 function commandHead(tokens) {
   let i = 0;
-  let wrapped = false;
+  let wrapper = null;
   while (i < tokens.length) {
     const t = tokens[i];
     if (/^[A-Za-z_]\w*=/.test(t) || ["(", "{", "then", "do", "else", "!"].includes(t)) i++;
     else if (REMOVAL_WRAPPERS.has(baseName(t))) {
-      wrapped = true;
+      wrapper = REMOVAL_WRAPPERS.get(baseName(t));
       i++;
-    } else if (wrapped && (t.startsWith("-") || /^\d+(\.\d+)?[smhd]?$/.test(t))) i++;
+    } else if (wrapper && t.startsWith("-")) i += takesNextToken(t, wrapper) ? 2 : 1;
+    else if (wrapper && /^\d+(\.\d+)?[smhd]?$/.test(t)) i++;
     else break;
   }
   return i;
 }
 
+/** Os tokens a partir do comando que o `xargs` executa (flags dele fora). */
+function xargsCommand(args) {
+  let i = 0;
+  while (i < args.length && args[i].startsWith("-")) i += takesNextToken(args[i], XARGS_VALUE_FLAGS) ? 2 : 1;
+  return args.slice(i);
+}
+
+function isIndirectRemovalSegment(tokens, viaXargs = false) {
+  const head = commandHead(tokens);
+  if (head >= tokens.length) return false;
+  const name = baseName(tokens[head]);
+  const args = tokens.slice(head + 1);
+  if (viaXargs && isRemover(name)) return true;
+  if (name === "find") {
+    return args.includes("-delete") ||
+      args.some((a, i) => ["-exec", "-execdir", "-ok", "-okdir"].includes(a) && isRemover(args[i + 1]));
+  }
+  if (name === "xargs") return isIndirectRemovalSegment(xargsCommand(args), true);
+  if (name !== "rm") return false;
+  const short = args.filter((a) => /^-[a-zA-Z]+$/.test(a)).join("");
+  const recursive = /[rR]/.test(short) || args.includes("--recursive");
+  const force = short.includes("f") || args.includes("--force");
+  return recursive && force && !(tokens[0] === "rm" && tokens[1] === "-rf");
+}
+
 export function isIndirectRecursiveRemovalCommand(command) {
-  return commandSegments(command).some((tokens) => {
-    const head = commandHead(tokens);
-    if (head >= tokens.length) return false;
-    const name = baseName(tokens[head]);
-    const args = tokens.slice(head + 1);
-    if (name === "find") {
-      return args.includes("-delete") ||
-        args.some((a, i) => ["-exec", "-execdir", "-ok", "-okdir"].includes(a) && isRemover(args[i + 1]));
-    }
-    if (name === "xargs") return args.some((a) => isRemover(a));
-    if (name !== "rm") return false;
-    const short = args.filter((a) => /^-[a-zA-Z]+$/.test(a)).join("");
-    const recursive = /[rR]/.test(short) || args.includes("--recursive");
-    const force = short.includes("f") || args.includes("--force");
-    return recursive && force && !(tokens[0] === "rm" && tokens[1] === "-rf");
-  });
+  // Placeholder: sem ele, `xargs -I '{}' rm` faria o `-I` consumir o `rm`.
+  return commandSegments(command, "Q").some((tokens) => isIndirectRemovalSegment(tokens));
 }
 
 export const INDIRECT_REMOVAL_BLOCK_REASON =

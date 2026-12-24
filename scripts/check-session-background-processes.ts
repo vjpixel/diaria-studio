@@ -11,10 +11,16 @@
  * `claude` e vivem a sessão inteira, mas não passam por esse shell. Limite
  * conhecido: processo reparentado (shell pai já morto) sai da árvore.
  *
+ * Se o próprio ramo da conferência não tem o marcador (snapshot não carregado,
+ * ou rodada fora da ferramenta Bash), o recorte não é confiável e a saída é
+ * "não verificado", nunca "ok".
+ *
  * Só Linux (`ps -o etimes`). Exit 0 nada preso ou não verificado (aviso);
  * 1 há processo preso, ou não deu para verificar dentro de uma sessão.
  */
 import { execFileSync } from "node:child_process";
+import { loadEnvSecrets } from "../.claude/hooks/lib/env-secrets.mjs";
+import { redactSecrets } from "../.claude/hooks/lib/secret-patterns.mjs";
 import { isMainModule } from "./lib/cli-args.ts";
 
 export const BACKGROUND_MIN_AGE_SECONDS = 600;
@@ -58,7 +64,9 @@ export function findSessionClaudePid(rows: ProcRow[], selfPid: number): number |
 /** Trecho legível: o que foi passado ao `eval` do shell da ferramenta. */
 export function describeCommand(args: string): string {
   const at = args.indexOf(" eval ");
-  return (at >= 0 ? args.slice(at + 6) : args).replace(/\s+/g, " ").slice(0, 200);
+  const command = at >= 0 ? args.slice(at + 6) : args;
+  // A saída vai para transcript e relatório: mascarar antes de truncar.
+  return redactSecrets(command, loadEnvSecrets()).replace(/\s+/g, " ").slice(0, 200);
 }
 
 /**
@@ -108,11 +116,14 @@ export function checkBackgroundProcesses(
     const msg = "processo `claude` da sessão não encontrado; processos em segundo plano não conferidos";
     return insideClaude ? { stale: [], error: msg } : { stale: [], unverified: msg };
   }
-  return {
-    stale: findStaleBackground(rows, claudePid, selfPid).map(
-      (r) => `PID ${r.pid}, há ${Math.round(r.ageSeconds / 60)} min: ${describeCommand(r.args)}`,
-    ),
-  };
+  const stale = findStaleBackground(rows, claudePid, selfPid).map(
+    (r) => `PID ${r.pid}, há ${Math.round(r.ageSeconds / 60)} min: ${describeCommand(r.args)}`,
+  );
+  const own = ancestorsOf(new Map(rows.map((r) => [r.pid, r])), selfPid);
+  if (!own.some((r) => r.args.includes(BASH_TOOL_MARKER))) {
+    return { stale, unverified: `shell da ferramenta sem \`${BASH_TOOL_MARKER}\`; processos em segundo plano não conferidos` };
+  }
+  return { stale };
 }
 
 if (isMainModule(import.meta.url)) {
