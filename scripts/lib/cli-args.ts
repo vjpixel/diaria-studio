@@ -5,6 +5,7 @@
 
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { recordScriptUsage } from "./script-usage.ts";
 
 export interface ParsedArgs {
   /** Flags booleanas presentes (ex: --force → flags.has("force")) */
@@ -461,8 +462,17 @@ export function parseArgsWithTrueDefault(argv: string[]): Record<string, string>
  * (#15026, tratado pelo fallback com `realpathSync` abaixo). A variante (d) nunca precisou da leniência extra na
  * prática: sob essas formas de invocação a comparação estrita já é sempre
  * verdadeira quando o sufixo bateria.
+ *
+ * #16535: quando verdadeira, registra o uso do script (`script-usage.ts`,
+ * nunca lança nem escreve na saída).
  */
 export function isMainModule(importMetaUrl: string): boolean {
+  const main = isEntrypoint(importMetaUrl);
+  if (main) recordScriptUsage(importMetaUrl);
+  return main;
+}
+
+function isEntrypoint(importMetaUrl: string): boolean {
   const argv1 = process.argv[1];
   if (!argv1) return false;
   const modulePath = fileURLToPath(importMetaUrl);

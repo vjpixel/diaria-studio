@@ -33,10 +33,13 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, rmSync, existsSync, readFileSync, writeFileSync as fsWriteFile } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgsSimple } from "./lib/cli-args.ts";
+import { isMainModule, parseArgsSimple } from "./lib/cli-args.ts";
 import { editionDir } from "./lib/edition-paths.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+// #16535: este script não tem guard de entrypoint; a chamada só registra o uso.
+isMainModule(import.meta.url);
 
 interface BenchResult {
   name: string;
