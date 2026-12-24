@@ -25,17 +25,24 @@ concurrency:
 jobs:
   heatmap:
     runs-on: ubuntu-latest
+    environment: bot-pr
+    timeout-minutes: 45
+    # GITHUB_TOKEN só lê (issues do heatmap, checks da PR); quem escreve é o
+    # token do App.
     permissions:
-      contents: write # Pra criar branch + commit
+      actions: read
+      checks: read
+      contents: read
       issues: read
-      pull-requests: write # Pra abrir PR
+      pull-requests: read
+      statuses: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Sem `ref`, um workflow_dispatch de outra branch levaria os commits
           # dela para a PR que o passo de merge leva para master.
           ref: master
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -52,10 +59,21 @@ jobs:
       # #14061: docs/README.md é gerado a partir de docs/ e travado pelo
       # `docs-index.ts --check` do pr-checks.yml. O heatmap entra no índice
       # só pelo título (TITLE_ONLY_DOCS), mas regenerar aqui mantém o índice
-      # em dia com qualquer mudança que o regen traga, e a PR do bot (aberta
-      # com GITHUB_TOKEN, que não dispara pr-checks) não deixa master divergir.
+      # em dia com qualquer mudança que o regen traga.
       - name: Regenerate docs index
         run: npx tsx scripts/docs-index.ts --write
+
+      # #16376: token do App `diaria-ci-pr`. PR aberta com ele dispara a CI (a
+      # do GITHUB_TOKEN não dispara). O segredo vive no environment `bot-pr`,
+      # que só aceita a branch master. Emitido só depois do `npm ci`.
+      - name: Token do App para abrir a PR
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: '6370073'
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
 
       # #1465: branch protection bloqueia push direto pra master — abrimos PR.
       # #16376: `gh` no lugar da action de terceiro, como no regen-home.yml.
@@ -65,11 +83,13 @@ jobs:
       - name: Open PR if changed
         id: cpr
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           BRANCH="bot/heatmap-weekly-regen"
+          # O checkout não guarda credencial: push e --delete-branch usam o App.
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
 
           if [ -z "$(git status --porcelain -- docs/bug-heatmap.md docs/README.md)" ]; then
             echo "Heatmap sem mudança, nada a fazer."
@@ -84,8 +104,8 @@ jobs:
             exit 0
           fi
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "diaria-ci-pr[bot]"
+          git config user.email "372935727+diaria-ci-pr[bot]@users.noreply.github.com"
           git checkout -B "$BRANCH"
           git add -- docs/bug-heatmap.md docs/README.md
           git commit -m "chore(heatmap): weekly regen (#1014)"
@@ -102,59 +122,20 @@ jobs:
             echo "PR de $BRANCH não encontrada depois do gh pr create." >&2
             exit 1
           fi
-          echo "pull-request-number=$PR" >> "$GITHUB_OUTPUT"
+          {
+            echo "pull-request-number=$PR"
+            echo "head-sha=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
 
       # #8489: sem este passo a PR fica aberta indefinidamente — PR de bot é
-      # exceção da regra "1 PR aberto por vez" e overnight/develop trabalham
-      # fila de issues, então nada a drena. Não dá pra usar `gh pr merge
-      # --auto`: a ruleset de master não exige status check nenhum, e o
-      # auto-merge mergearia na hora, antes do "PR Checks" rodar. O --watch
-      # abaixo segura o job até os checks fecharem e falha se algum quebrar.
-      # #8883: a PR é aberta com `secrets.GITHUB_TOKEN` — por regra
-      # anti-recursão do GitHub, eventos gerados por esse token NUNCA
-      # disparam outro workflow, então `pull_request` nunca roda pra essa PR
-      # e nenhum check chega a existir. Ausência de check != check vermelho:
-      # a ruleset "Protect main branch" não exige status check nenhum pra
-      # merge (só passar por PR — `gh api repos/.../rulesets/16308778`,
-      # confirmado 28/09/2026), então esperar indefinidamente por um check
-      # que nunca nasce é autoimposto, não exigido pelo GitHub. O teto de
-      # 3min abaixo ainda dá chance a um check que EVENTUALMENTE apareça
-      # (ex: alguém rodou workflow_dispatch manual enquanto isso) — só nesse
-      # caso o --watch de antes continua valendo; sem nenhum check, mergeia
-      # direto (conteúdo gerado, docs/bug-heatmap.md, baixo risco).
+      # exceção da regra "1 PR aberto por vez" e nada a drena. Não dá pra usar
+      # auto-merge enquanto o ruleset de master não exigir check: mergearia na
+      # hora, antes da CI.
       - name: Merge quando os checks passarem
         if: steps.cpr.outputs.pull-request-number != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          MERGE_TOKEN: ${{ steps.app.outputs.token }}
           PR: ${{ steps.cpr.outputs.pull-request-number }}
-        run: |
-          # `gh pr view` falhando é blip de API — trata como "sem check
-          # ainda" e segue tentando, não aborta a rodada.
-          n=0
-          for _ in $(seq 1 18); do
-            n=$(gh pr view "$PR" --json statusCheckRollup -q '.statusCheckRollup | length' 2>/dev/null || echo "0")
-            [ "${n:-0}" -gt 0 ] && break
-            n=0
-            sleep 10
-          done
-
-          if [ "$n" -eq 0 ]; then
-            echo "::warning::Nenhum check apareceu em 3min (esperado — GITHUB_TOKEN não dispara pull_request, #8883). Mergeando sem CI: o ruleset de master não exige status check."
-          else
-            # Checks apareceram (caminho não-default, ex: workflow_dispatch
-            # manual) — mesma disciplina de antes: os ~14 checks vêm de 5
-            # workflows distintos e não se registram no mesmo instante, então
-            # o --watch roda até a CONTAGEM estabilizar entre duas rodadas, e
-            # falha se algum check vier vermelho.
-            prev=""
-            for _ in $(seq 1 20); do
-              gh pr checks "$PR" --watch --fail-fast
-              n=$(gh pr view "$PR" --json statusCheckRollup -q '.statusCheckRollup | length' 2>/dev/null || echo "")
-              [ -n "$n" ] && [ "$n" = "$prev" ] && break
-              prev=$n
-              sleep 20
-            done
-          fi
-          # Check vermelho aborta antes daqui pelo `bash -e` default: a PR
-          # fica aberta de propósito.
-          gh pr merge "$PR" --squash --delete-branch
+          HEAD_SHA: ${{ steps.cpr.outputs.head-sha }}
+        run: bash .github/scripts/merge-bot-pr.sh
