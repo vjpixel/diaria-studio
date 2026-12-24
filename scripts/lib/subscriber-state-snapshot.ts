@@ -43,6 +43,13 @@ import { join, dirname } from "node:path";
 import { REATIVAR_CONFIRMOU_VIA_FIELD_NAME } from "./shared/reativar-confirmou-via.ts";
 import { KIT_ORIGEM_CADASTRO_FIELD_NAME } from "./shared/kit-signup-origin.ts";
 import { classifyCanalPago } from "./subscriber-confirmation-report.ts";
+import {
+  ABERTURA_DEFINICAO_DESDE,
+  fimJanelaSafraMs,
+  statusAbertura,
+  lacunaNaJanela,
+  type AberturaData,
+} from "./primeira-abertura.ts";
 
 /** Nome de diretório de snapshot: `YYYY-MM-DD` — mesmo regex de
  *  `beehiiv-backup-snapshots.ts`. */
@@ -495,5 +502,117 @@ export function findLatestResolvedDoiCohort(
     motivoIndeterminado:
       `nenhuma safra resolvida nas últimas ${maxLookbackDays} datas de snapshot` +
       (motivoMaisRecente ? ` (mais recente: ${motivoMaisRecente})` : ""),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Safra de primeira abertura (#16571) — substitui a de confirmação a partir de
+// ABERTURA_DEFINICAO_DESDE
+// ---------------------------------------------------------------------------
+
+export interface AberturaCohortResult {
+  /** Só quem tem dado de abertura na janela. Vazio = ver `motivoIndeterminado`. */
+  cohort: Array<{ id: number; abriu: boolean; canal: string }>;
+  /** Cadastros da safra sem dado de abertura (fora do denominador). */
+  semDado: number;
+  motivoIndeterminado?: string;
+}
+
+interface IndiceNascimentos {
+  snapshots: Array<Map<number, SubscriberStateRecord>>;
+  /** Dia BRT do cadastro -> primeira aparição de cada id (snapshots em ordem). */
+  births: Map<string, Map<number, { rec: SubscriberStateRecord; snapshot: number }>>;
+}
+
+const indices = new WeakMap<object, IndiceNascimentos>();
+
+/**
+ * Uma passada só por carga de snapshots: o painel testa uma safra por data, e
+ * converter fuso por assinante e por snapshot a cada safra custava segundos.
+ * Cacheado pela identidade do mapa (que os chamadores não mutam depois).
+ */
+function indiceNascimentos(snapshotsByDate: ReadonlyMap<string, readonly SubscriberStateRecord[]>): IndiceNascimentos {
+  let indice = indices.get(snapshotsByDate);
+  if (indice) return indice;
+  const dates = [...snapshotsByDate.keys()].sort();
+  const snapshots = dates.map((d) => new Map(snapshotsByDate.get(d)!.map((r) => [r.id, r])));
+  const births: IndiceNascimentos["births"] = new Map();
+  const vistos = new Set<number>();
+  snapshots.forEach((byId, i) => {
+    for (const r of byId.values()) {
+      if (vistos.has(r.id)) continue;
+      const criado = Date.parse(r.created_at);
+      if (Number.isNaN(criado)) continue;
+      vistos.add(r.id);
+      // BRT = UTC-3, sem horário de verão.
+      const dia = new Date(criado - 3 * 3_600_000).toISOString().slice(0, 10);
+      let doDia = births.get(dia);
+      if (!doDia) births.set(dia, (doDia = new Map()));
+      doDia.set(r.id, { rec: r, snapshot: i });
+    }
+  });
+  indice = { snapshots, births };
+  indices.set(snapshotsByDate, indice);
+  return indice;
+}
+
+/**
+ * Safra = TODOS os cadastros do dia `cohortDate` (BRT), vistos em qualquer
+ * snapshot desse dia em diante; o canal sai do primeiro em que aparecem
+ * (`resolveCohortCanal`). Só resolve quando o store já alcançou o fim da
+ * janela do último cadastro possível do dia. @pure
+ */
+export function buildAberturaCohort(
+  snapshotsByDate: ReadonlyMap<string, readonly SubscriberStateRecord[]>,
+  cohortDate: string,
+  data: AberturaData | null,
+  dias: number,
+): AberturaCohortResult {
+  const vazio = (motivoIndeterminado: string, semDado = 0): AberturaCohortResult => ({ cohort: [], semDado, motivoIndeterminado });
+  if (!data || data.alcanceMs === null) {
+    return vazio("sem dado de abertura: store de assinantes ausente ou sem aberturas do Kit ingeridas");
+  }
+  if (data.alcanceMs < fimJanelaSafraMs(cohortDate, dias)) {
+    return vazio(`janela de ${dias} dias da safra de ${cohortDate} ainda não passou (ou as aberturas dela não foram ingeridas)`);
+  }
+  const inicioDia = Date.parse(`${cohortDate}T00:00:00-03:00`);
+  const lacuna = lacunaNaJanela(data, inicioDia, fimJanelaSafraMs(cohortDate, dias));
+  if (lacuna) return vazio(`safra de ${cohortDate}: ${lacuna}`);
+  const { snapshots, births: porDia } = indiceNascimentos(snapshotsByDate);
+  const births = porDia.get(cohortDate);
+  if (!births) return vazio(`nenhum cadastro de ${cohortDate} nos snapshots do Kit`);
+  const cohort: AberturaCohortResult["cohort"] = [];
+  let semDado = 0;
+  for (const [id, { rec, snapshot }] of births) {
+    const status = statusAbertura(data, id, rec.created_at, dias);
+    if (status !== "abriu" && status !== "nao-abriu") {
+      semDado++;
+      continue;
+    }
+    cohort.push({ id, abriu: status === "abriu", canal: resolveCohortCanal(id, rec, snapshots.slice(snapshot + 1)) });
+  }
+  if (cohort.length === 0) return vazio(`safra de ${cohortDate}: nenhum dos ${births.size} cadastro(s) tem dado de abertura`, semDado);
+  return { cohort, semDado };
+}
+
+/**
+ * A safra de abertura mais recente que resolve (painel), só a partir de
+ * ABERTURA_DEFINICAO_DESDE, andando para trás nas datas de snapshot. @pure
+ */
+export function findLatestAberturaCohort(
+  snapshotsByDate: ReadonlyMap<string, readonly SubscriberStateRecord[]>,
+  data: AberturaData | null,
+  dias: number,
+): { cohortDate: string | null; result: AberturaCohortResult } {
+  const dates = [...snapshotsByDate.keys()].filter((d) => d >= ABERTURA_DEFINICAO_DESDE).sort();
+  let motivo: string | undefined;
+  for (const date of dates.reverse()) {
+    const result = buildAberturaCohort(snapshotsByDate, date, data, dias);
+    if (result.cohort.length > 0) return { cohortDate: date, result };
+    motivo = result.motivoIndeterminado;
+  }
+  return {
+    cohortDate: null,
+    result: { cohort: [], semDado: 0, motivoIndeterminado: motivo ?? `nenhuma safra desde ${ABERTURA_DEFINICAO_DESDE} nos snapshots` },
   };
 }

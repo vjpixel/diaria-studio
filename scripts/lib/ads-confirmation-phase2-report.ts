@@ -36,6 +36,14 @@
  * cookie `_fbc` (90 dias) sem reclassificar o canal, então ele é sinal mais
  * fraco que `origem_paga`.
  *
+ * ## Definição muda em ABERTURA_DEFINICAO_DESDE (#16571)
+ *
+ * Desde o #16563 o cadastro do Brasil nasce `active`. As colunas de
+ * CONFIRMAÇÃO (confirmados, taxa, pendentes, saíram, cobertura do import)
+ * contam só cadastros anteriores à data. A ativação passa a ser "abriu alguma
+ * edição em até 7/30 dias do cadastro" (`primeira-abertura.ts`), calculada
+ * para todos os cadastros da janela cuja janela já fechou.
+ *
  * ## Privacidade
  *
  * Só contagens saem daqui. O roster tem e-mail em claro; nenhum campo dele é
@@ -43,6 +51,7 @@
  */
 
 import { utmSourceMatchesPrefix } from "./shared/client-utm-allowlist.ts";
+import { ABERTURA_DEFINICAO_DESDE, statusAbertura, type AberturaData } from "./primeira-abertura.ts";
 
 export type Phase2Channel = "google" | "meta" | "outros";
 
@@ -72,11 +81,28 @@ export interface Phase2Inputs {
   since: string;
   until: string;
   sourceNotes?: readonly string[];
+  /** Aberturas do store de assinantes (#16571); ausente/`null` = sem dado. */
+  aberturas?: AberturaData | null;
+}
+
+/** Abertura em até N dias do cadastro, por canal (#16571). */
+export interface Phase2Abertura {
+  abriram: number;
+  /** Denominador: cadastros com janela fechada e dado de abertura. */
+  comDado: number;
+  semDado: number;
+  janelaAberta: number;
+  /** `null` sem nenhum dado — nunca 0%. */
+  taxa: number | null;
 }
 
 export interface Phase2ChannelRow {
   channel: Phase2Channel;
   cadastros: number;
+  /** Cadastros anteriores a ABERTURA_DEFINICAO_DESDE: base das colunas de confirmação. */
+  cadastrosConfirmacao: number;
+  abertura7: Phase2Abertura;
+  abertura30: Phase2Abertura;
   viaClickIdOnly: number;
   comClickIdDoCanal: number;
   confirmados: number;
@@ -98,8 +124,9 @@ export interface Phase2ChannelRow {
   importCanalNaoAtivo: number | null;
   /**
    * Cobertura do import do canal "dono" (0..1): (importados pelo lote do canal
-   * E `active` hoje) / confirmados. Numerador e denominador olham o MESMO
-   * estado atual, então nunca passa de 100% (#10412 — antes o numerador
+   * E `active` hoje) / confirmados. Desde #16571 numerador, denominador e
+   * `importCanalNaoAtivo` contam só cadastros anteriores ao corte. Numerador e
+   * denominador olham o MESMO estado atual, então nunca passa de 100% (#10412 — antes o numerador
    * contava todo importado, inclusive quem saiu depois, e o denominador só os
    * `active`). Quem foi importado e saiu aparece em `importCanalNaoAtivo`.
    */
@@ -191,6 +218,9 @@ export function buildPhase2Report(input: Phase2Inputs): Phase2Report {
     rows.set(ch, {
       channel: ch,
       cadastros: 0,
+      cadastrosConfirmacao: 0,
+      abertura7: { abriram: 0, comDado: 0, semDado: 0, janelaAberta: 0, taxa: null },
+      abertura30: { abriram: 0, comDado: 0, semDado: 0, janelaAberta: 0, taxa: null },
       viaClickIdOnly: 0,
       comClickIdDoCanal: 0,
       confirmados: 0,
@@ -209,6 +239,8 @@ export function buildPhase2Report(input: Phase2Inputs): Phase2Report {
 
   // Importados pelo lote do canal dono E `active` hoje — numerador da cobertura.
   const importCanalAtivo = new Map<Phase2Channel, number>(channels.map((c) => [c, 0]));
+  // Importados (lote do canal dono) entre os cadastros da definição antiga.
+  const importCanalAntigos = new Map<Phase2Channel, number>(channels.map((c) => [c, 0]));
   for (const s of input.roster) {
     const day = brtDay(s.created_at);
     if (!day || day < input.since || day > input.until) continue;
@@ -217,9 +249,22 @@ export function buildPhase2Report(input: Phase2Inputs): Phase2Report {
     row.cadastros++;
     if (viaClickIdOnly) row.viaClickIdOnly++;
     if (clickIdChannel && clickIdChannel === channel) row.comClickIdDoCanal++;
-    if (s.state === "active") row.confirmados++;
-    else if (s.state === "inactive") row.pendentes++;
-    else row.saiu++;
+    for (const [acc, dias] of [[row.abertura7, 7], [row.abertura30, 30]] as const) {
+      const status = input.aberturas ? statusAbertura(input.aberturas, s.id, s.created_at, dias) : "sem-dado";
+      if (status === "sem-dado") acc.semDado++;
+      else if (status === "janela-aberta") acc.janelaAberta++;
+      else {
+        acc.comDado++;
+        if (status === "abriu") acc.abriram++;
+      }
+    }
+    const antigo = day < ABERTURA_DEFINICAO_DESDE;
+    if (antigo) {
+      row.cadastrosConfirmacao++;
+      if (s.state === "active") row.confirmados++;
+      else if (s.state === "inactive") row.pendentes++;
+      else row.saiu++;
+    }
     const key = `kit-${s.id}`;
     const g = input.googleIndex?.[key];
     const googleImported = !!g && g.status === "submitted";
@@ -227,7 +272,8 @@ export function buildPhase2Report(input: Phase2Inputs): Phase2Report {
     const m = input.metaIndex?.[key];
     const metaImported = !!m && m.status === "sent";
     const ownImported = channel === "google" ? googleImported : channel === "meta" ? metaImported : false;
-    if (ownImported && s.state === "active") importCanalAtivo.set(channel, importCanalAtivo.get(channel)! + 1);
+    if (ownImported && antigo) importCanalAntigos.set(channel, importCanalAntigos.get(channel)! + 1);
+    if (antigo && ownImported && s.state === "active") importCanalAtivo.set(channel, importCanalAtivo.get(channel)! + 1);
     if (m) {
       if (metaImported) row.importMeta!++;
       else if (m.status === "skipped-out-of-window") row.metaForaDaJanela!++;
@@ -237,11 +283,13 @@ export function buildPhase2Report(input: Phase2Inputs): Phase2Report {
   }
 
   for (const row of rows.values()) {
-    row.taxaConfirmacao = ratio(row.confirmados, row.cadastros);
+    row.taxaConfirmacao = ratio(row.confirmados, row.cadastrosConfirmacao);
+    row.abertura7.taxa = ratio(row.abertura7.abriram, row.abertura7.comDado);
+    row.abertura30.taxa = ratio(row.abertura30.abriram, row.abertura30.comDado);
     const own = row.channel === "google" ? row.importGoogle : row.channel === "meta" ? row.importMeta : null;
     if (own === null) continue;
     const ativos = importCanalAtivo.get(row.channel)!;
-    row.importCanalNaoAtivo = own - ativos;
+    row.importCanalNaoAtivo = importCanalAntigos.get(row.channel)! - ativos;
     row.coberturaImportCanal = ratio(ativos, row.confirmados);
   }
 
@@ -286,6 +334,24 @@ export function renderPhase2ReportText(r: Phase2Report): string {
       ].join(" | "),
     );
   }
+  lines.push("");
+  if (r.until >= ABERTURA_DEFINICAO_DESDE) {
+    lines.push(
+      `A DEFINIÇÃO MUDA em ${ABERTURA_DEFINICAO_DESDE}: o cadastro do Brasil passou a nascer ativo. ` +
+        "Confirmados, taxa, pendentes, saíram e cobertura contam só cadastros anteriores; a partir da data, use a abertura abaixo.",
+    );
+    lines.push(
+      `Base das colunas de confirmação (cadastros anteriores a ${ABERTURA_DEFINICAO_DESDE}): ` +
+        r.rows.map((x) => `${LABEL[x.channel]} ${x.cadastrosConfirmacao}`).join(", ") +
+        ".",
+    );
+    lines.push("");
+  }
+  lines.push("canal | abriu em até 7 dias | abriu em até 30 dias (abriram/com dado, taxa; sem dado; janela aberta)");
+  const abertura = (a: Phase2Abertura): string =>
+    (a.comDado === 0 ? "sem dado" : `${a.abriram}/${a.comDado} ${pct(a.taxa)}`) +
+    ` (sem dado ${a.semDado}, janela aberta ${a.janelaAberta})`;
+  for (const row of r.rows) lines.push([LABEL[row.channel], abertura(row.abertura7), abertura(row.abertura30)].join(" | "));
   lines.push("");
   const meta = r.rows.find((x) => x.channel === "meta")!;
   if (meta.metaForaDaJanela !== null) {

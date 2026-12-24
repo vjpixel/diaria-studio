@@ -318,6 +318,8 @@ export async function ingestOneBroadcast(
   // #6586: `/subscribers/filter` não devolve timestamp por assinante — a
   // precisão de "quando" fica no nível do broadcast, não do evento.
   const ts = broadcast.published_at ?? broadcast.send_at ?? now;
+  const enviadoEm = broadcast.published_at ?? broadcast.send_at;
+  const sentAt = enviadoEm ? { sent_at: enviadoEm } : {};
 
   let sent: DrainResult, delivered: DrainResult, opens: DrainResult, clicks: DrainResult, stats: KitBroadcastStats;
   try {
@@ -335,6 +337,7 @@ export async function ingestOneBroadcast(
       entry: {
         id,
         label: broadcast.subject,
+        ...sentAt,
         status: "error",
         error: e instanceof Error ? e.message : String(e),
         fetched_at: now,
@@ -435,6 +438,7 @@ export async function ingestOneBroadcast(
     entry: {
       id,
       label: broadcast.subject,
+      ...sentAt,
       status,
       counts,
       fetched_at: now,
@@ -788,7 +792,7 @@ async function ingestIntoOpenWorkDb(ctx: IngestIntoWorkDbCtx, db: DatabaseSync):
   let manifest = loadManifest(manifestPath);
   manifest = mergeManifestEntries(
     manifest,
-    broadcasts.map((b) => ({ id: String(b.id), label: b.subject })),
+    broadcasts.map((b) => ({ id: String(b.id), label: b.subject, sent_at: b.published_at ?? b.send_at ?? undefined })),
     new Date().toISOString(),
   );
   manifestOut.value = manifest;
