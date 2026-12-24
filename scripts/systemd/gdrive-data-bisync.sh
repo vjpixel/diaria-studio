@@ -11,7 +11,8 @@
 # Não duplica a lógica: chama o próprio gdrive-bisync.sh (trava de disco
 # desmontado, sentinela/--check-access, --max-delete, retry de 401 do
 # #12412, filtro instalado só no --resync do #12396, carimbos
-# last-run/last-success), trocando por env só o que é desta instância:
+# last-run/last-success), ligando a restauração do original sumido em conflito
+# sem vencedor (#16585) e trocando por env só o que é desta instância:
 #
 #   GDRIVE_DATA_REMOTE     remote:pasta       default gdrive-diaria:diaria-studio-data
 #   GDRIVE_DATA_LOCAL      pasta local        default /mnt/hd-sata/GoogleDrive-diaria/diaria-studio-data
@@ -264,6 +265,8 @@ GDRIVE_FILTERS="$DATA_FILTERS"
 GDRIVE_STATE_DIR="$DATA_STATE_DIR"
 GDRIVE_WORKDIR="$DATA_WORKDIR"
 export GDRIVE_MOUNT GDRIVE_REMOTE GDRIVE_LOCAL GDRIVE_FILTERS GDRIVE_STATE_DIR GDRIVE_WORKDIR
+# Só em data/ (#16585): original sumido em conflito sem vencedor volta.
+export GDRIVE_RESTORE_CONFLICTS=1
 
 # Variáveis do bisync grande que não se aplicam aqui (ver cabeçalho).
 unset GDRIVE_SENTINEL GDRIVE_AUTH_RETRY_MAX GDRIVE_AUTH_RETRY_DELAY GDRIVE_MOUNTPOINT_CMD GDRIVE_MAX_DELETE
