@@ -39,6 +39,8 @@ export interface DispatchOptions {
   filterTotalMs?: number;
   /** Script da Worker de filtros (padrão: `pretooluse-bash-dispatch-filter.mjs`); costura de teste para simular partida lenta (#14451). */
   filterScript?: string;
+  /** Prazo total dos `timeoutDenyReason` da chamada, em ms (padrão `TIMEOUT_DENY_BUDGET_MS`); costura de teste (#16784). */
+  denyBudgetMs?: number;
 }
 export function worstCaseMs(guards?: readonly DispatchGuard[]): number;
 export function combineHookOutputs(

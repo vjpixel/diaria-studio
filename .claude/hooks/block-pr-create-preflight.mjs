@@ -570,6 +570,7 @@ export function timeoutDenyReason(
     readFile,
     exists = existsSync,
     platform = process.platform,
+    onAllow,
   } = {},
 ) {
   const command = payload?.tool_input?.command;
@@ -587,9 +588,20 @@ export function timeoutDenyReason(
   const base = preflightBaseRef(extracted.base ?? null);
   const body = cdTarget !== null && !exists(cdTarget) ? null : resolveBody(extracted, dir, readFile, platform).body;
   const head = root && body !== null ? headOf(root, spawn) : null;
-  if (head && readReceiptFn({ root, head, base, body })) return null;
+  const receipt = head ? readReceiptFn({ root, head, base, body }) : null;
+  if (receipt) {
+    onAllow?.(receiptOutput(receipt));
+    return null;
+  }
   const bodyPath = extracted.kind === "file" ? resolvePath(dir, normalizeMsysPath(extracted.path, platform)) : null;
   return buildTimeoutMessage({ cwd: root ?? dir, base, bodyPath, sessionId: payloadSessionId(payload) });
+}
+
+/** Saída quando o estouro aceita o comprovante: leva os avisos que ele guardou. */
+function receiptOutput(receipt) {
+  return warnOutput(
+    ["Preflight da PR (#14216) passou do teto, mas a conferência à mão deste commit e corpo já saiu sem recusa (#16701).", ...receipt.warn].join("\n"),
+  );
 }
 
 /**
@@ -654,9 +666,7 @@ export function handlePayload(payload, deps = {}) {
       const receipt = head ? readReceiptFn({ root: cwd, head, base, body }) : null;
       if (receipt) {
         logFn("pr_create_preflight_receipt_accepted", { head }, { repoRoot: logRoot });
-        return warnOutput(
-          ["Preflight da PR (#14216) passou do teto, mas a conferência à mão deste commit e corpo já saiu sem recusa (#16701).", ...receipt.warn].join("\n"),
-        );
+        return receiptOutput(receipt);
       }
       logFn("pr_create_preflight_timeout", { output: String(run.output ?? "").slice(0, 500) }, { repoRoot: logRoot, level: "warn" });
       const bodyPath = extracted.kind === "file" && body !== null ? resolvePath(dir, normalizeMsysPath(extracted.path, platform)) : null;
