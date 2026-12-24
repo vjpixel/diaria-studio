@@ -187,34 +187,6 @@ A mensagem "Post scheduled" pode aparecer mesmo quando o post foi parar no conte
 - **Upload falha** → tentar 2x.
 - **Nem draft nem schedule funcionam** → abortar este post, registrar em `06-social-published.json` com `status: "failed"` e prosseguir para o próximo.
 
-## Post pessoal (vjpixel) — texto do 4º post `## um` (#9568; antes `## post_pixel`, #1690)
-
-**APOSENTADO desde 27/10/2026 (#11398, pedido do editor):** o 4º post não sai mais no LinkedIn pessoal — nem automático (o Stage 6 não roda mais `publish-linkedin-personal.ts --arm` e nenhuma task dispara `--fire-due`) nem por lembrete manual no gate. A página diar.ia.br segue recebendo o 4º post. O texto abaixo fica como histórico do fluxo; o app pessoal (`LINKEDIN_PERSONAL_*`) continua em uso pelo vertical no perfil pessoal (`publish-shorts.ts`).
-
-**Desde a #9568 o post pessoal é o MESMO texto do 4º post (item USE MELHOR, `## um` de `# Social`)** que a página publica — o `## post_pixel` (post standalone de D1 em voz pessoal) deixou de ser gerado. Edições antigas que ainda têm `## post_pixel` seguem com o fluxo antigo (o texto vem de `resolve-post-pixel.ts`, que prefere `## um` e cai no `## post_pixel` só quando `## um` não existe).
-
-**Automático desde #9568 (app LinkedIn pessoal separado):** com `LINKEDIN_PERSONAL_ACCESS_TOKEN` + `LINKEDIN_PERSONAL_PERSON_URN` no ambiente, o Stage 6 arma o post (`publish-linkedin-personal.ts --arm`) e a task `Diaria-LinkedIn-Personal` publica no slot pela Posts API, com `author` = a pessoa. O fluxo manual abaixo vale só sem token (ou token expirado) e para edição legada com `## post_pixel`. Setup: `docs/linkedin-personal-setup.md`.
-
-**Por que o Worker não serve (fluxo manual):** o Worker `linkedin-cron` recusa `webhook_target: "pixel"` com `action: "post"` (`workers/linkedin-cron/src/index.ts`, 400 — o scenario Make "Pixel" só faz comentário) e a API direta do Worker (#8052) tem UM autor só (`LINKEDIN_AUTHOR_URN`, a página). Postar como pessoa exigiria um 2º token com `w_member_social` + URN `urn:li:person:{id}` no Worker — não configurado.
-
-**Publicação (manual via Claude in Chrome, sessão LinkedIn do Pixel logada):**
-
-- Agendar/postar no **MESMO horário do 4º post da página** (`publishing.social.use_melhor_time`, 09:00 BRT desde 25/11/2026, grade fixa do #10305; era 07:45, e durante o teste rotativo o horário girava por dia; usar o `scheduled_at` da entry `linkedin`/`um` em `06-social-published.json`, que é o que a automação também lê) — os dois saem juntos. Imagem: a capa tipográfica `04-um-carousel-cover-4x5.jpg` (`resolve-post-pixel.ts --image` imprime o arquivo certo; edição antiga com `## post_pixel` = `04-d1-2x1.jpg`, #12226).
-- **⚠️ GUARD INVERTIDO (espelho do Passo 3):** o post da página exige `has_company_name===true` e aborta se cair no perfil pessoal. O post pessoal exige o **inverso** — confirmar que o composer está no **perfil pessoal (vjpixel)**, e abortar se cair na página Diar.ia:
-  ```javascript
-  const authorText = (authorBtn?.textContent || authorBtn?.getAttribute('aria-label') || '').trim();
-  return {
-    is_personal: !authorText.includes('Diar.ia'),   // perfil pessoal = NÃO é a página
-    author_text: authorText.slice(0, 100),
-    selector_found: !!authorBtn,
-  };
-  ```
-  - `is_personal: true` → ok, postar como vjpixel.
-  - `is_personal: false` (caiu na página Diar.ia) → trocar pro perfil pessoal e re-verificar; se não conseguir em 3×, **ABORTAR** com `reason: "linkedin_published_to_wrong_context"` — **NUNCA** postar o conteúdo pessoal na página.
-- **Validação de sucesso:** o post aparece no feed/drafts do **perfil pessoal** (oposto do post da página). Registrar em `06-social-published.json` com `subtype: "post_pixel"` (nome histórico do subtipo — mantido pra não quebrar leitores), `platform: "linkedin"`, `destaque: "um"` (edição antiga: `"d1"`), `status` resolvido via `resolveLinkedInState`.
-
-Falha do post pessoal **não bloqueia** os posts da página — é amplificação opcional. Logar warn e seguir.
-
 ## Newsletter LinkedIn (artigo semanal, `/diaria-linkedin-semanal`, #4456)
 
 **Diferente de tudo acima.** As seções 1-8 cobrem o **composer de post

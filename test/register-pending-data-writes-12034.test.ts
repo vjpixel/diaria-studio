@@ -86,6 +86,23 @@ describe("registerPendingDataWrites (#12034)", () => {
     assert.ok(!calls.some((c) => c[0] === "issue"));
   });
 
+  it("dry-run devolve linhas e recusas de PR fechada (original do trem, #16739)", () => {
+    const body = `${BODY}\n- \`data/../x.json\`: k`;
+    const { run, calls } = fakeGh({ status: 0, stdout: JSON.stringify({ number: 42, title: "t", url: "u", state: "CLOSED", body }) });
+    const r = registerPendingDataWrites({ pr: 42, cwd: "/tmp", run, dryRun: true });
+    assert.equal(r.outcome, "dry-run");
+    if (r.outcome === "dry-run") assert.deepEqual(r.writes.map((w) => Boolean(w.refusal)), [false, true]);
+    assert.ok(!calls.some((c) => c[0] === "issue"));
+  });
+
+  it("corpo da issue diz que linha recusada não se aplica, e o que fazer se todas forem", () => {
+    const pr = { number: 7, title: "t", url: "u" };
+    const ok = { line: "`data/a.json`: k", path: "data/a.json", refusal: null };
+    const no = { line: "x", path: null, refusal: "motivo" };
+    assert.match(buildPendingDataWritesFinding(pr, [ok, no]).body, /a recusada não se aplica/);
+    assert.match(buildPendingDataWritesFinding(pr, [no]).body, /Todas as linhas foram recusadas/);
+  });
+
   it("dry-run: não chama gh issue", () => {
     const { run, calls } = fakeGh(merged());
     const r = registerPendingDataWrites({ pr: 42, cwd: "/tmp", run, dryRun: true });
@@ -108,7 +125,7 @@ describe("registerPendingDataWrites (#12034)", () => {
 
 describe("buildPendingDataWritesFinding (#12034)", () => {
   it("família evento (nunca auto-fecha), fingerprint por PR, prioridade P2", () => {
-    const f = buildPendingDataWritesFinding({ number: 7, title: "t", url: "u" }, [{ line: "`data/a.json`: k de 1 para 2", path: "data/a.json" }]);
+    const f = buildPendingDataWritesFinding({ number: 7, title: "t", url: "u" }, [{ line: "`data/a.json`: k de 1 para 2", path: "data/a.json", refusal: null }]);
     assert.equal(f.family, "evento");
     assert.equal(f.fingerprint, "pr-7");
     assert.equal(f.priority, "P2");

@@ -4,9 +4,9 @@
  *
  * CLI da condição 3 do gate determinístico de merge do `/diaria-overnight`
  * (Fase 0 passo 2b — pickup de PR `continuo/*` — e Fase 1 passo 3): a PR
- * está retida para o editor? Lógica pura em
- * `scripts/lib/pr-retido-para-editor.ts`; este arquivo só faz 1 chamada
- * `gh pr view --json labels,body` e imprime o veredito como JSON.
+ * está retida para o editor? Também recusa PR de fork ou de autor sem vínculo
+ * (#16734). Lógica pura em `scripts/lib/pr-retido-para-editor.ts`; este
+ * arquivo só faz 1 chamada `gh pr view` e imprime o veredito como JSON.
  *
  * O portão de merge do `continuo-pr-review.sh` já lê o mesmo sinal por
  * dentro de `scripts/check-continuo-merge-gate.ts` — este CLI existe para o
@@ -19,8 +19,8 @@
  *   npx tsx scripts/check-pr-retido-gate.ts --pr 23 --repo vjpixel/diaria-design
  *
  * Exit codes (todo valor != 0 significa "NÃO mergear"):
- *   0 = livre    (sem label `retido-para-editor` e sem marcador no corpo)
- *   1 = retido   (label ou marcador presente — merge só com decisão do editor)
+ *   0 = livre    (origem confiável, sem label `retido-para-editor` e sem marcador no corpo)
+ *   1 = retido   (label, marcador, fork ou autor sem vínculo — merge só com decisão do editor)
  *   3 = error    (gh falhou, JSON malformado, labels ilegíveis, uso inválido
  *                 ou exceção não-tratada — fail-closed, nunca "livre")
  *
@@ -29,7 +29,7 @@
 
 import { spawnSync } from "node:child_process";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
-import { evaluatePrRetido } from "./lib/pr-retido-para-editor.ts";
+import { evaluatePrMergeBlock } from "./lib/pr-retido-para-editor.ts";
 import { ISSUE_REPOS_CONFIG_ROOT, prLabelInRepo, resolvePrTargetRepo } from "./lib/issue-repos.ts";
 
 function run(): number {
@@ -50,7 +50,7 @@ function run(): number {
   const repo = repoFlag.repo;
   const label = prLabelInRepo(prNumber, repo);
 
-  const result = spawnSync("gh", ["pr", "view", String(prNumber), ...(repo ? ["-R", repo] : []), "--json", "labels,body"], {
+  const result = spawnSync("gh", ["pr", "view", String(prNumber), ...(repo ? ["-R", repo] : []), "--json", "labels,body,isCrossRepository,author"], {
     encoding: "utf8",
     timeout: 30_000,
   });
@@ -62,7 +62,7 @@ function run(): number {
     return 3;
   }
 
-  let payload: { labels?: unknown; body?: unknown };
+  let payload: { labels?: unknown; body?: unknown; isCrossRepository?: unknown; author?: unknown };
   try {
     payload = JSON.parse(result.stdout);
   } catch (e) {
@@ -70,7 +70,12 @@ function run(): number {
     return 3;
   }
 
-  const verdict = evaluatePrRetido({ labels: payload.labels, body: payload.body });
+  const verdict = evaluatePrMergeBlock({
+    labels: payload.labels,
+    body: payload.body,
+    isCrossRepository: payload.isCrossRepository,
+    author: payload.author,
+  });
   console.log(JSON.stringify({ pr: prNumber, ...(repo ? { repo } : {}), retido: verdict.retido, reason: verdict.reason }));
   if (verdict.retido === null) {
     console.error(`[check-pr-retido-gate] ${label}: ${verdict.reason}`);

@@ -5,7 +5,7 @@
  * não-bloqueante do gate do Stage 6. Sem token do app pessoal o perfil é
  * postado À MÃO (o Worker `linkedin-cron` recusa `webhook_target=pixel` com
  * `action=post`); com token, `publish-linkedin-personal.ts` reusa este mesmo
- * texto e publica sozinho no slot (#9568) — ver `context/publishers/linkedin.md`.
+ * texto e publica sozinho no slot (#9568) — ver `docs/linkedin-personal-setup.md`.
  *
  * Duas fontes, na ordem:
  *   1. `## um` de `# Social` (#9568) — o 4º post do item USE MELHOR, MESMO

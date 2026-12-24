@@ -937,6 +937,10 @@ agendado (`acceptEdits`, sem TTY) a pergunta vira negação (histórico:
   Caminho relativo à raiz do repo, chave exata, valor antigo e novo (ou o
   conteúdo inteiro, se o arquivo é novo). O coordenador aplica sem precisar
   reler a issue.
+  Formato aceito pelo parser (#16739): caminho `data/...` em crase, um item de
+  lista por arquivo, sem comando. Linha com comando em crase, com `..`, sem
+  caminho em `data/`, em pasta sensível ou que cite em crase arquivo de fora de
+  `data/` sai como `RECUSADA` e não é aplicada.
 - Citar a pendência também no retorno ao coordenador (junto do número da PR e
   da linha `self-review: N findings`).
 - A issue fecha normalmente (`Closes #N`) quando o resto do escopo está no
