@@ -8,7 +8,9 @@
  * não revelar quem apoia.
  *
  * Desligada (a rota segue 405) sem `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`,
- * `ALLOWLIST` ou `RATE_LIMIT`. Secrets via `wrangler secret put`.
+ * `ALLOWLIST`, `RATE_LIMIT` ou `ENTRADA_LIMITER`. Secrets via `wrangler secret
+ * put`. A chave é da conta Brevo da diária (#16863): o teto global e o limite
+ * por e-mail ficam no Durable Object de `entrada-limiter.ts`.
  *
  * O token é aleatório, só de leitura, vale `ENTRADA_TOKEN_TTL_SEC` e mora em
  * `entradatoken:{token}` no KV `ALLOWLIST`; a allowlist continua decidindo o
@@ -28,7 +30,8 @@ import {
 import { SEMANAIS, semanalDataDoPath, semanalProdutoDoPath } from "../../../scripts/lib/shared/semanais-apoio.ts";
 import { classifyRetrospectivaPath } from "../../../scripts/lib/shared/retrospectiva-path.ts";
 import { sha256Hex } from "../../../scripts/lib/shared/subscriber-verify.ts";
-import { checkKvDistinctRateLimit, checkKvRateLimit, clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts";
+import { checkKvDistinctRateLimit, clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts";
+import { ENTRADA_LIMITER_NAME, type Reserva } from "./entrada-limiter.ts"; // #16863
 
 export const ENTRADA_TOKEN_KV_PREFIX = "entradatoken:";
 /** Mesmo prazo do cookie de identidade: o link não vence antes da sessão dele. */
@@ -36,13 +39,11 @@ export const ENTRADA_TOKEN_TTL_SEC = 30 * 24 * 60 * 60;
 /** E-mails DIFERENTES por IP por hora (IP compartilhado é comum). */
 export const ENTRADA_IP_LIMIT = 8;
 export const ENTRADA_IP_WINDOW_SEC = 60 * 60;
-/** Envios por e-mail: teto contra bombardeio da caixa de quem apoia. */
-export const ENTRADA_EMAIL_LIMIT = 5;
-export const ENTRADA_EMAIL_WINDOW_SEC = 24 * 60 * 60;
 
 export interface EntradaEnv {
   ALLOWLIST?: KVNamespace;
   RATE_LIMIT?: KVNamespace;
+  ENTRADA_LIMITER?: DurableObjectNamespace;
   BREVO_API_KEY?: string;
   BREVO_SENDER_EMAIL?: string;
   BREVO_SENDER_NAME?: string;
@@ -55,7 +56,9 @@ export interface EntradaAlvo {
 }
 
 export function entradaDisponivel(env: EntradaEnv): boolean {
-  return Boolean(env.BREVO_API_KEY && env.BREVO_SENDER_EMAIL && env.ALLOWLIST && env.RATE_LIMIT);
+  return Boolean(
+    env.BREVO_API_KEY && env.BREVO_SENDER_EMAIL && env.ALLOWLIST && env.RATE_LIMIT && env.ENTRADA_LIMITER,
+  );
 }
 
 /** Pure: só paths com gate de APOIO; `null` para o resto. */
@@ -140,28 +143,36 @@ async function enviarLink(
   }
   if (decideApoioGate(email, allowlist).state !== "allowed") return;
 
-  const porEmail = await checkKvRateLimit(
-    rateKv,
-    `rl:retrospectiva-entrada-email:${hash}`,
-    ENTRADA_EMAIL_LIMIT,
-    ENTRADA_EMAIL_WINDOW_SEC,
-  );
-  if (!porEmail.allowed) return;
+  // Fail-closed: erro do Durable Object propaga e nada é enviado.
+  const limiter = env.ENTRADA_LIMITER!.get(env.ENTRADA_LIMITER!.idFromName(ENTRADA_LIMITER_NAME));
+  const chamar = (op: string, body: unknown) =>
+    limiter.fetch(`https://entrada-limiter${op}`, { method: "POST", body: JSON.stringify(body) });
+  const reserva = (await (await chamar("/reserve", { hash })).json()) as Reserva;
+  if (!reserva.ok) {
+    if (reserva.motivo === "global") console.error("[retrospectiva] entrada: teto global de envios atingido");
+    return;
+  }
 
-  const token = novoToken();
-  await allowKv.put(`${ENTRADA_TOKEN_KV_PREFIX}${token}`, email, { expirationTtl: ENTRADA_TOKEN_TTL_SEC });
-  const link = `${host}${alvo.path}?t=${token}`;
-  const res = await fetchImpl("https://api.brevo.com/v3/smtp/email", {
-    method: "POST",
-    headers: { "api-key": env.BREVO_API_KEY!, "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({
-      sender: { email: env.BREVO_SENDER_EMAIL, name: env.BREVO_SENDER_NAME || "diar.ia.br" },
-      to: [{ email }],
-      subject: "Seu link de acesso à diar.ia.br",
-      htmlContent: `<p>Oi!</p><p>Aqui está o link para abrir o conteúdo de quem apoia a diar.ia.br (vale por 30 dias):</p><p><a href="${link}">${link}</a></p><p>Se você não pediu este link, pode ignorar o e-mail.</p>`,
-    }),
-  });
-  if (!res.ok) console.error(`[retrospectiva] entrada: envio recusado pela Brevo (HTTP ${res.status})`);
+  let enviado = false;
+  try {
+    const token = novoToken();
+    await allowKv.put(`${ENTRADA_TOKEN_KV_PREFIX}${token}`, email, { expirationTtl: ENTRADA_TOKEN_TTL_SEC });
+    const link = `${host}${alvo.path}?t=${token}`;
+    const res = await fetchImpl("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": env.BREVO_API_KEY!, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        sender: { email: env.BREVO_SENDER_EMAIL, name: env.BREVO_SENDER_NAME || "diar.ia.br" },
+        to: [{ email }],
+        subject: "Seu link de acesso à diar.ia.br",
+        htmlContent: `<p>Oi!</p><p>Aqui está o link para abrir o conteúdo de quem apoia a diar.ia.br (vale por 30 dias):</p><p><a href="${link}">${link}</a></p><p>Se você não pediu este link, pode ignorar o e-mail.</p>`,
+      }),
+    });
+    enviado = res.ok;
+    if (!res.ok) console.error(`[retrospectiva] entrada: envio recusado pela Brevo (HTTP ${res.status})`);
+  } finally {
+    if (!enviado) await chamar("/release", { id: reserva.id });
+  }
 }
 
 export async function handleEntradaPost(
