@@ -15,6 +15,11 @@ fora do Drive (ex.: `/Users/{usuário}/diaria-video-local`). O build e o script 
 validador (`scripts/lib/diaria/premiere-bruto-root.ts`). Sem a chave, nada muda: o build grava só o
 XML de sempre.
 
+O valor do config é `/Users/Shared/diaria-video-local`, sem nome de conta (#16565). No Mac que já
+tinha `~/Projects/diaria-video-local`, o script cria o caminho novo como atalho (symlink) para ela na
+primeira execução, sem mover nada. Por isso: rodar o script (depois do `git pull`) antes de importar
+um `-local.xml`.
+
 ## O que o build grava
 
 Com a chave **e** o `premiere_root` (o XML local é só para o Premiere do Mac), o
