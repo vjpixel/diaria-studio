@@ -40,6 +40,16 @@ Both `vjpixel@gmail.com` and `felipe@clarice.ai` use the same shared token — s
 
 ---
 
+## Acesso de automação
+
+`/api/campaigns` e `/api/postmaster-spam` exigem o cookie ou
+`Authorization: Bearer <AUTH_TOKEN>` (#16360). Os leitores em `scripts/` mandam
+o Bearer a partir de `CLARICE_DASHBOARD_AUTH_TOKEN` no `.env`, que precisa
+existir em toda máquina que os roda. Consulta manual:
+`npx tsx scripts/clarice-dashboard-get.ts`.
+
+---
+
 ## Mandatory deploy ordering — coupon tab (PII guard)
 
 The coupon tab shows customer emails. Never enable it before auth is confirmed working.

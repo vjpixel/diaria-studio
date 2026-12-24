@@ -141,7 +141,7 @@ Outputs ficam em `data/editions/{AAMMDD}/` (ex: edição `260418/`) com sufixos 
 
 - **Validar afirmações de subagent sobre estado externo via TS determinístico antes de relayar pro editor (#573).** Subagentes etiquetam mal estados ambíguos (`status: "confirmed"` da Beehiiv = agendado OU enviado). Antes de afirmar fato sobre Beehiiv/LinkedIn/Facebook, checar com `scripts/lib/publish-state.ts` (`resolveBeehiivState`, `resolveLinkedInState`, `resolveFacebookState`). Detalhe: `docs/claude-md-email-e-publicacao.md`.
 
-- **Decisão de próxima wave da migração Clarice consulta dashboard, não memória (#1172).** Fetch `https://clarice-dashboard.diaria.workers.dev/api/campaigns?limit=5` (lista, horário e saúde das últimas waves); nunca a memória da sessão. Detalhe: `docs/claude-md-email-e-publicacao.md`.
+- **Decisão de próxima wave da migração Clarice consulta dashboard, não memória (#1172).** `npx tsx scripts/clarice-dashboard-get.ts` (lista, horário e saúde das últimas waves; a rota exige auth, #16360); nunca a memória da sessão. Detalhe: `docs/claude-md-email-e-publicacao.md`.
 
 - **Verificar emails no MillionVerifier antes de enviar cohorts não-assinantes (#1297, #2857, #2886).** Antes do 1º envio de wave com não-assinantes: `npx tsx scripts/verify-emails-mv.ts --cycle {conteúdo}-{envio} --cohort {cohort}` (default `ex-assinantes`; nunca `assinantes-ativos`; `--input` legado aborta). Contato já verificado nunca é re-verificado. Cadeia completa do ciclo: docstring do script. Sem isso, bounce de 5–10% degrada a reputação do IP/domínio. Detalhe: `docs/claude-md-email-e-publicacao.md`.
 

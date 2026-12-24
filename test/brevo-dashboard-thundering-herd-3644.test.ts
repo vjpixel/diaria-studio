@@ -161,6 +161,8 @@ const TOKEN = "thundering-herd-test-token";
 const COOKIE = `cf-dash-auth=${TOKEN}`;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+const BEARER = { headers: { Authorization: `Bearer ${TOKEN}` } }; // #16360
+
 function makeEnv(kv: any) {
   return { BREVO_API_KEY: "k", STATS_CACHE: kv, AUTH_TOKEN: TOKEN };
 }
@@ -436,9 +438,8 @@ describe("rota /api/campaigns (#3644) — mesma garantia de coalescing (Map em m
     globalThis.fetch = gated.fn;
     try {
       const env = makeEnv(kv);
-      // /api/campaigns é isenta de auth (automação interna) -- sem Cookie.
-      const req1 = new Request("http://localhost/api/campaigns");
-      const req2 = new Request("http://localhost/api/campaigns");
+      const req1 = new Request("http://localhost/api/campaigns", BEARER);
+      const req2 = new Request("http://localhost/api/campaigns", BEARER);
       // limit=20 é o default de /api/campaigns sem ?limit=.
       const coalesceKey = "GET:/api/campaigns:20";
       const baseline = getCoalesceCallCount(coalesceKey);
