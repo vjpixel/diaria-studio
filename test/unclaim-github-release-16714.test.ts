@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { releaseOwnGithubClaims, type ReleaseGhRun } from "../scripts/lib/unclaim-github-release.ts";
-import { formatClaimComment, formatReleaseComment } from "../scripts/lib/github-claim-marker.ts";
+import { assessGithubClaims, formatClaimComment, formatReleaseComment } from "../scripts/lib/github-claim-marker.ts";
 
 const NOW = Date.parse("2026-12-24T12:00:00.000Z");
 const claim = (sessionId: string, at = new Date(NOW - 3_600_000).toISOString()) => ({
@@ -63,6 +63,45 @@ describe("releaseOwnGithubClaims (#16714)", () => {
     assert.match(posts[0][6], /diaria-claim-release: v=1 session=s1 /);
   });
 
+  it("claim refeita entre a leitura e o post continua viva (release leva o `at` da claim lida)", () => {
+    const antiga = claim("s1");
+    let nova: ReturnType<typeof claim> | undefined;
+    let release = "";
+    const ghRun: ReleaseGhRun = (args) => {
+      if (args[0] === "api") {
+        const stdout = JSON.stringify({ data: { i0: issueData(antiga) } });
+        nova = claim("s1", new Date(NOW - 1000).toISOString());
+        return { status: 0, stdout, stderr: "" };
+      }
+      release = args[6];
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    assert.equal(run(ghRun, [1])[0].outcome, "posted");
+    const depois = assessGithubClaims([antiga, nova, { body: release, authorAssociation: "OWNER" }], {
+      excludeSessionId: "s1",
+      now: NOW,
+    });
+    assert.equal(depois?.ownClaim?.at, new Date(NOW - 1000).toISOString());
+  });
+
+  it("registro que voltou a segurar a issue depois da leitura: não posta", () => {
+    let held = false;
+    const { calls, ghRun } = fakeGh({ i0: issueData(claim("s1")) });
+    const res = releaseOwnGithubClaims({
+      sessionId: "s1",
+      issues: [1],
+      now: () => NOW,
+      stillHeld: () => held,
+      ghRun: (args, t) => {
+        const r = ghRun(args, t);
+        held = true;
+        return r;
+      },
+    });
+    assert.equal(res[0].outcome, "still-held");
+    assert.equal(calls.length, 1);
+  });
+
   it("issue de outro repo: lê e comenta no repo dela", () => {
     const { calls, ghRun } = fakeGh({ i0: issueData(claim("s1")) });
     const res = run(ghRun, [{ repo: "vjpixel/diaria-design", number: 21 }]);
@@ -98,7 +137,7 @@ const CLI = fileURLToPath(new URL("../scripts/lib/session-registry.ts", import.m
 const TSX_LOADER = pathToFileURL(fileURLToPath(new URL("../node_modules/tsx/dist/loader.mjs", import.meta.url))).href;
 
 /** Registro temporário + `gh` falso: toda issue tem claim viva de `owner`. */
-function setup(owner: string, opts: { failComment?: boolean } = {}) {
+function setup(owner: string, opts: { failComment?: boolean; hang?: boolean; reclaimOnRead?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), "unclaim-release-16714-"));
   mkdirSync(join(root, "data", "sessions"), { recursive: true });
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "diaria-studio" }));
@@ -111,7 +150,16 @@ function setup(owner: string, opts: { failComment?: boolean } = {}) {
     `const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
-if (args[0] === "api") {
+if (${!!opts.hang}) {
+  setTimeout(() => {}, 10000);
+} else if (args[0] === "api") {
+  const reclaim = ${JSON.stringify(opts.reclaimOnRead ?? "")};
+  if (reclaim) {
+    require("node:child_process").execFileSync(process.execPath, [
+      "--import", ${JSON.stringify(TSX_LOADER)}, ${JSON.stringify(CLI)},
+      "claim-issue", "--kind", "overnight", "--session-id", "s1", "--issue", reclaim,
+    ], { stdio: "ignore" });
+  }
   const data = {};
   for (const [, alias] of args[3].matchAll(/(i\\d+): repository/g)) data[alias] = ${JSON.stringify(issueData(comment))};
   process.stdout.write(JSON.stringify({ data }));
@@ -126,7 +174,12 @@ if (args[0] === "api") {
       cwd: root,
       encoding: "utf8",
       timeout: 60_000,
-      env: { ...process.env, DIARIA_SESSION_REGISTRY_GH_BIN: stub, DIARIA_INJECTED_SESSION_ID: "" },
+      env: {
+        ...process.env,
+        DIARIA_SESSION_REGISTRY_GH_BIN: stub,
+        DIARIA_INJECTED_SESSION_ID: "",
+        ...(opts.hang ? { DIARIA_SESSION_REGISTRY_GH_TIMEOUT_MS: "500" } : {}),
+      },
     });
   const posted = (): string[] =>
     !existsSync(log)
@@ -217,6 +270,38 @@ describe("CLI session-registry solta o marcador do GitHub (#16714)", () => {
       t.cleanup();
     }
   });
+
+  it("claim refeita no registro durante a leitura: não posta release", () => {
+    const t = setup("s1", { reclaimOnRead: "601" });
+    try {
+      t.start("601");
+      const r = t.cli(...UNCLAIM, "--issue", "601");
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(t.claims(), [601]);
+      assert.deepEqual(t.posted(), []);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  for (const [caso, opts, aviso] of [
+    ["gh falhando", { failComment: true }, /end #601: release no GitHub não confirmado \(gh quebrado\)/],
+    ["gh estourando o timeout", { hang: true }, /end #601: release no GitHub não confirmado \(.*ETIMEDOUT/],
+  ] as const) {
+    it(`end com ${caso}: encerra, avisa e sai 0`, () => {
+      const t = setup("s1", opts);
+      try {
+        t.start("601");
+        const r = t.cli("end", "--kind", "overnight", "--session-id", "s1", "--allow-dirty");
+        assert.equal(r.status, 0, r.stderr);
+        assert.match(r.stdout, /session-registry: ended/);
+        assert.match(r.stderr, aviso);
+        assert.deepEqual(t.claims(), []);
+      } finally {
+        t.cleanup();
+      }
+    });
+  }
 
   it("end solta os marcadores das issues que a sessão ainda segurava", () => {
     const t = setup("s1");

@@ -248,24 +248,25 @@ coordenador roda `npx tsx scripts/check-pre-dispatch-claim.ts --issues A,B,C
 `is-claimed`, PR aberta (mesma lógica do item 28) e o marcador de claim
 gravado como comentário na issue (`scripts/lib/github-claim-marker.ts`), e
 grava o marcador desta sessão nas livres. `exit 1` = ocupada (`reasons`
-diz por quem), `exit 2` = não verificável (nunca tratar como livre). Ao soltar,
-basta o `unclaim-issue` (ou o `end`): ele posta o release do marcador da
-própria sessão (#16714); `--release` fica para quando ele avisar que o release
-não foi confirmado. Veredito `autor-sem-vinculo` (#16365,
+diz por quem), `exit 2` = não verificável (nunca tratar como livre). Como soltar:
+parágrafo "Soltar em todo caminho de saída", abaixo. Veredito `autor-sem-vinculo` (#16365,
 também `exit 1`): issue aberta por conta sem vínculo, sem a label
 `autor-aceito`; a unidade sai `pulada` com esse motivo (não é claim de outra
 sessão) e fica para triagem humana.
 
-**`--release` em todo caminho de saída, não só no merge (#13172).** A claim
-no GitHub vale 24h e só o `--release` a cancela na hora. Rodar
+**Soltar em todo caminho de saída, não só no merge (#13172, #16714).** A claim
+no GitHub vale 24h. Quando a unidade sai `pulada` depois do `--announce`
+(qualquer motivo), quando o implementador falha ou quando a PR fecha sem merge,
+rodar o `unclaim-issue`; no encerramento da rodada, o `session-registry.ts
+end`. Os dois postam o release do marcador vivo da própria sessão.
+`unclaim-issue` alcança também o marcador cuja claim local já saiu; `end` só
+as issues que o registro ainda lista. O manual,
 `check-pre-dispatch-claim.ts --issues {...} --session-id {id} --release`
-(standalone) quando a unidade sai `pulada` depois do `--announce` (qualquer
-motivo), quando o implementador falha, quando a PR fecha sem merge e, no
-encerramento da rodada, ANTES do `session-registry.ts end`, com todas as
-issues reivindicadas na rodada (idempotente: só grava onde a claim desta
-sessão segue ativa). Sem isso o `/diaria-develop --issues N` da manhã recebe
-`github-claim` de uma sessão já encerrada e pula a issue até a claim expirar.
-Rede de segurança: o script ignora a claim cuja sessão
+(standalone, idempotente), fica para quando sai o aviso de release não
+confirmado ou o registro não pôde ser lido (`exit 3`, registro ilegível), e
+para marcador que o `end` não lista (ou `unclaim-issue` antes do `end`).
+Sem release, o `/diaria-develop --issues N` da manhã pula a issue até a claim
+expirar. Rede de segurança: o script ignora a claim cuja sessão
 `data/session-lifecycle.jsonl` mostra encerrada depois do `at` dela, mas o log
 só chega à outra máquina quando o sync replica.
 

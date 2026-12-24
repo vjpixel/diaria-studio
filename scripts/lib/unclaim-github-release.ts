@@ -31,7 +31,7 @@ const CALL_TIMEOUT_MS = 20_000;
 /** Teto da soltura inteira: fica abaixo dos 120s default do comando que a chama. */
 const TOTAL_BUDGET_MS = 60_000;
 
-export type ReleaseOutcome = "posted" | "no-live-claim" | "failed";
+export type ReleaseOutcome = "posted" | "no-live-claim" | "still-held" | "failed";
 
 export interface ReleaseEntry {
   /** `#N` ou `owner/repo#N`. */
@@ -44,6 +44,8 @@ export interface ReleaseOptions {
   sessionId: string;
   /** Número = issue do repo default. */
   issues: ReadonlyArray<number | IssueRef>;
+  /** Releitura do registro local, chamada logo antes de cada post. */
+  stillHeld?: (issue: number | IssueRef) => boolean;
   ghRun?: ReleaseGhRun;
   env?: Record<string, string | undefined>;
   now?: () => number;
@@ -90,7 +92,8 @@ export function releaseOwnGithubClaims(options: ReleaseOptions): ReleaseEntry[] 
   const refs = options.issues.map((i) => (typeof i === "number" ? { repo: DEFAULT_ISSUE_REPO, number: i } : i));
   const labels = refs.map((r) => (r.repo === DEFAULT_ISSUE_REPO ? `#${r.number}` : formatIssueRef(r)));
   const deadline = now() + TOTAL_BUDGET_MS;
-  const callTimeout = () => Math.min(CALL_TIMEOUT_MS, Math.max(1, deadline - now()));
+  const testTimeout = env.NODE_TEST_CONTEXT ? Number(env.DIARIA_SESSION_REGISTRY_GH_TIMEOUT_MS) : 0;
+  const callTimeout = () => Math.min(testTimeout || CALL_TIMEOUT_MS, Math.max(1, deadline - now()));
   const failAll = (detail: string): ReleaseEntry[] => labels.map((label) => ({ label, outcome: "failed", detail }));
 
   try {
@@ -114,7 +117,10 @@ export function releaseOwnGithubClaims(options: ReleaseOptions): ReleaseEntry[] 
       if (!assessed) return { label, outcome: "failed", detail: read.stderr.trim() || "comentários ilegíveis" };
       if (!assessed.ownClaim) return { label, outcome: "no-live-claim" };
       if (now() >= deadline) return { label, outcome: "failed", detail: "tempo esgotado antes de postar" };
-      const body = formatReleaseComment({ sessionId, at: new Date(now()).toISOString() });
+      if (options.stillHeld?.(options.issues[i])) return { label, outcome: "still-held" };
+      // `at` da claim LIDA, não a hora do post: uma claim refeita depois da
+      // leitura tem `at` maior e continua valendo.
+      const body = formatReleaseComment({ sessionId, at: assessed.ownClaim.at });
       const res = ghRun(["issue", "comment", String(ref.number), "-R", ref.repo, "--body", body], callTimeout());
       if (res.status === 0) return { label, outcome: "posted" };
       return { label, outcome: "failed", detail: res.stderr.trim() || `gh issue comment saiu com status ${res.status}` };

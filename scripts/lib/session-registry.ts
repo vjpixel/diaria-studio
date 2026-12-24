@@ -618,16 +618,19 @@ async function releaseGithubMarkers(
 ): Promise<void> {
   try {
     if (issues.length === 0) return;
-    const held = new Set<string>();
-    for (const s of listActiveSessions(repoRoot)) {
-      if (s.sessionId !== sessionId) continue;
-      for (const n of s.claimed_issues ?? []) held.add(claimTargetLabel(n));
-      for (const key of s.claimed_foreign_issues ?? []) held.add(key);
-    }
-    const pending = issues.filter((i) => !held.has(claimTargetLabel(i)));
+    // Relido a cada post: a sessão pode refazer a claim enquanto o `gh` roda.
+    const stillHeld = (issue: ClaimIssueTarget): boolean => {
+      const label = claimTargetLabel(issue);
+      return listActiveSessions(repoRoot).some(
+        (s) =>
+          s.sessionId === sessionId &&
+          ((s.claimed_issues ?? []).some((n) => claimTargetLabel(n) === label) ||
+            (s.claimed_foreign_issues ?? []).includes(label)),
+      );
+    };
     // Import dinâmico: `github-claim-marker.ts` importa deste módulo.
     const { releaseOwnGithubClaims } = await import("./unclaim-github-release.ts");
-    for (const entry of releaseOwnGithubClaims({ sessionId, issues: pending })) {
+    for (const entry of releaseOwnGithubClaims({ sessionId, issues, stillHeld })) {
       if (entry.outcome === "posted") {
         process.stdout.write(`session-registry: ${command} ${entry.label} release postado no GitHub\n`);
       } else if (entry.outcome === "failed") {
