@@ -254,9 +254,12 @@ e só chega à outra máquina quando o sync replica (histórico: `docs/rodadas-a
 Por isso, logo depois do `claim-issue` e imediatamente antes do dispatch, o
 coordenador roda `npx tsx scripts/check-pre-dispatch-claim.ts --issues A,B,C
 --session-id {id} --kind {kind} --announce` (standalone): reconfere
-`is-claimed`, PR aberta (mesma lógica do item 28) e o marcador de claim
-gravado como comentário na issue (`scripts/lib/github-claim-marker.ts`), e
-grava o marcador desta sessão nas livres. `exit 1` = ocupada (`reasons`
+`is-claimed`, PR aberta (mesma lógica do item 28), o marcador de claim
+gravado como comentário na issue (`scripts/lib/github-claim-marker.ts`) e as
+unidades em voo no `plan.json` de outra sessão (`plan-em-voo`, #16804: vale
+mesmo com o registro dela encerrado; expira com `report.md`, `preempted_by`
+ou 6h sem atividade; `--ignore-plan-session ID` só para assumir unidades de
+rodada confirmada morta), e grava o marcador desta sessão nas livres. `exit 1` = ocupada (`reasons`
 diz por quem), `exit 2` = não verificável (nunca tratar como livre). Como soltar:
 parágrafo "Soltar em todo caminho de saída", abaixo. Veredito `autor-sem-vinculo` (#16365,
 também `exit 1`): issue aberta por conta sem vínculo, sem a label
