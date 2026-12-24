@@ -113,7 +113,7 @@ import { dirname } from "node:path";
 import { spawnGhSync, type GhSpawnResult } from "./shared/gh-run.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { maskEmailsForPublic, maskPersonalForPublic, publicAlarmFingerprint } from "./shared/email-mask.ts";
-import { isNodeTestContext, testContextRefusalMessage } from "./test-context-guard.ts";
+import { isNodeTestContext, isTestSuite, testContextRefusalMessage, testSuiteRefusalMessage } from "./test-context-guard.ts";
 import { MANUAL_ROUTING_LABELS, parseWaitUntil } from "./issue-exec-track.ts";
 import { parseRouteIssueMarkerAtStart } from "./issue-route.ts";
 import { isTrustedCommentAuthor } from "./trusted-comment-author.ts";
@@ -574,7 +574,9 @@ export function maskingGhRun(run: GhRunFn): GhRunFn {
  * `scripts/lib/shared/gh-run.ts` (nunca trava o event loop indefinidamente
  * se `gh auth` expirou ou a API do GitHub degradou).
  *
- * #8290: recusa rodar sob contexto de teste (`isNodeTestContext`) — este é
+ * #8290: recusa rodar sob contexto de teste (`isTestSuite`, que desde a
+ * #16618 também cobre o neto com `env` próprio: ele herda a marca da suíte, não
+ * o `NODE_TEST_CONTEXT`, e o `gh` não é Node para a barreira alcançar) — este é
  * o `GhRunFn` default que `ensureAlarmIssue`/`planAlarmReconciliation`/
  * `applyAlarmReconciliation` usam sempre que o caller não injeta um mock,
  * e foi exatamente essa lacuna (chamar `main()` de um `*-alarm.ts` de
@@ -587,8 +589,9 @@ export function maskingGhRun(run: GhRunFn): GhRunFn {
  * — o e-mail nunca chega a ser tentado. Log visível via `console.error`
  * além do `stderr` estruturado, pra nunca falhar em silêncio. */
 export function defaultAlarmGhRun(args: string[], cwd: string): GhSpawnResult {
-  if (isNodeTestContext()) {
-    const message = testContextRefusalMessage(`gh ${args.join(" ")}`);
+  if (isTestSuite()) {
+    const detail = `gh ${args.join(" ")}`;
+    const message = isNodeTestContext() ? testContextRefusalMessage(detail) : testSuiteRefusalMessage(detail);
     console.error(`[alarm-issues] ${message}`);
     return { status: 1, stdout: "", stderr: message };
   }
