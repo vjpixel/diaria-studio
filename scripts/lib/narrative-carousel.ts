@@ -79,10 +79,12 @@ export function parseNarrativeSpec(raw: unknown): NarrativeSpec {
   }
   if (s.formato === "video" && videoSeconds(cenas.length) > REELS_MAX_SECONDS) errors.push(`cenas: ${cenas.length}; o vídeo daria ${videoSeconds(cenas.length)} s, use até ${VIDEO_MAX_SCENES} (limite de ${REELS_MAX_SECONDS} s do Reels)`);
   cenas.forEach((c, i) => {
-    for (const k of ["titulo", "texto", "elenco", "cena"] as const) if (!nonEmpty(c?.[k])) errors.push(`cenas[${i + 1}].${k} vazio`);
+    // A capa não mostra texto de apoio: vazio vale (#16773).
+    for (const k of ["titulo", "texto", "elenco", "cena"] as const) if (!(i === 0 && k === "texto") && !nonEmpty(c?.[k])) errors.push(`cenas[${i + 1}].${k} vazio`);
   });
   if (errors.length) throw new Error(`spec inválida:\n- ${errors.join("\n- ")}`);
-  return s as NarrativeSpec;
+  // Capa sem `texto` vira "": o hash do slide e a validação do texto contam com a string.
+  return { ...s, cenas: cenas.map((c, i) => (i === 0 ? { ...c, texto: c.texto ?? "" } : c)) } as NarrativeSpec;
 }
 
 const NEVER = "No letters, digits or symbols, no swirling sky, no moon or stars. Do not draw or edit with code. Do not run commands, read files or copy the image: generating it is the whole task.";
