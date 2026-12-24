@@ -594,7 +594,8 @@ Publique via `Artifact`:
    imagem do ciclo que a prévia mostre (ex. `videoImagePath`, Passo 7), e
    escreva o HTML da prévia nessa mesma pasta, referenciando as imagens por
    caminho relativo e publicando-as em `files`. Os arquivos de `data/`
-   continuam sendo a fonte: a cópia no scratchpad é só para a prévia.
+   continuam sendo a fonte: a cópia no scratchpad é só para a prévia. Antes
+   de publicar: `npx tsx scripts/ensure-html-document.ts {scratchpad}/ln-{cycle}/*.html` (#13055).
 
 Publicada a prévia, apresente o link ao editor ANTES de prosseguir pro
 Passo 8 — é o ponto em que ele revisa o conteúdo final antes de qualquer

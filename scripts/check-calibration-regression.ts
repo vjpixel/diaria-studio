@@ -29,6 +29,9 @@
  *
  * Uso:
  *   npx tsx scripts/check-calibration-regression.ts --applied-at 2026-09-11 [--editions-dir DIR] [--skip-tests]
+ *
+ * Exit: 0 sem regressão; 1 regressão (teste ou leitor); 2 uso inválido;
+ * 3 a suíte não rodou (não vale como verde).
  */
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -67,11 +70,20 @@ export function loadCtrRows(csvPath: string): CtrRow[] {
 
 /** `spawnFn` injetável (mesmo padrão de check-pr-bugfix.ts) — achado de review do #7978: sem isso, o branch de falha de spawn (`r.error`, ex: `npx`/`tsx` ausente) não tinha como ser testado sem rodar a suíte real inteira. */
 export function runFullTestSuite(cwd: string, spawnFn: typeof spawnSync = spawnSync): { ran: boolean; passed: boolean | null; summary: string } {
-  const r = spawnFn("npx", ["tsx", "scripts/run-tests.ts"], { cwd, encoding: "utf8" });
-  if (r.error) {
-    return { ran: false, passed: null, summary: `INFRA: não foi possível rodar a suíte de testes: ${r.error.message}` };
+  // Sem `npx`: no Windows ele é .cmd e o spawn sem shell dá ENOENT. Saída
+  // herdada: capturada, a suíte inteira estoura o maxBuffer.
+  const r = spawnFn(process.execPath, ["--import", "tsx", "scripts/run-tests.ts"], { cwd, stdio: "inherit" });
+  if (r.error || r.status === null) {
+    const why = r.error ? r.error.message : `processo encerrado por ${r.signal}`;
+    return { ran: false, passed: null, summary: `INFRA: não foi possível rodar a suíte de testes: ${why}` };
   }
   return { ran: true, passed: r.status === 0, summary: r.status === 0 ? "suíte completa verde" : `suíte completa com falha(s), exit ${r.status}` };
+}
+
+/** `skippedTests`: `--skip-tests` é escolha de quem chama; suíte que não rodou sem ele é falha. */
+export function exitCodeFor(result: RegressionCheckResult, skippedTests: boolean): 0 | 1 | 3 {
+  if (result.tests.passed === false || result.reader_regression === true) return 1;
+  return !skippedTests && !result.tests.ran ? 3 : 0;
 }
 
 export function evaluateCalibrationRegression(ctrRows: CtrRow[], appliedAtIso: string, testsResult: { ran: boolean; passed: boolean | null; summary: string }): RegressionCheckResult {
@@ -112,6 +124,5 @@ if (isMainModule(import.meta.url)) {
   console.log(`  regressão de leitor: ${regressionLabel}`);
   console.log("  Ver docstring deste script — o gatilho de auto-revert por '3 edições sem reconhecimento' é pendência nomeada, não implementada.");
 
-  const failed = result.tests.passed === false || result.reader_regression === true;
-  process.exit(failed ? 1 : 0);
+  process.exit(exitCodeFor(result, flags.has("skip-tests")));
 }

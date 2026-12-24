@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,40 @@ describe("append-ci-failure.ts (#740)", () => {
       { encoding: "utf8", cwd: ROOT, env: { ...process.env } },
     );
   }
+
+  it("--file grava os campos literalmente, sem passar por shell (#16527)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "diaria-ci-"));
+    const inFile = join(dir, "entrada.json");
+    const outFile = join(dir, "ci-failures.jsonl");
+    const entry = {
+      workflow: "CI - fix: `whoami`",
+      branch: "feat/$(id)",
+      run_url: "https://github.com/vjpixel/diaria-studio/actions/runs/789",
+      failed_at: "2026-05-06T01:00:00Z",
+      summary: "aspas \" e 'simples'",
+    };
+    try {
+      writeFileSync(inFile, JSON.stringify(entry));
+      const r = run(["--file", inFile, "--out", outFile]);
+      assert.equal(r.status, 0, `stderr: ${r.stderr}`);
+      assert.deepEqual(JSON.parse(readFileSync(outFile, "utf8").trim()), entry);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("--file com JSON inválido ou campo faltando: exit 2", () => {
+    const dir = mkdtempSync(join(tmpdir(), "diaria-ci-"));
+    const inFile = join(dir, "entrada.json");
+    try {
+      for (const body of ["{", "null", '{"workflow":"CI"}']) {
+        writeFileSync(inFile, body);
+        assert.equal(run(["--file", inFile, "--out", join(dir, "o.jsonl")]).status, 2, body);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it("adiciona nova entrada ao arquivo (fresh)", () => {
     const dir = mkdtempSync(join(tmpdir(), "diaria-ci-"));
