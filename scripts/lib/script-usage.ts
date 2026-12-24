@@ -2,26 +2,29 @@
  * script-usage.ts (#16535) — registra quais scripts rodam em cada máquina, para
  * decidir depois o que apagar. Chamado por `isMainModule` (`cli-args.ts`).
  *
- * Grava uma linha por script, origem e dia (UTC) em
- * `data/script-usage/{máquina}.jsonl`: caminho relativo ao repo, data e hora,
- * máquina e origem. Nunca argumentos, env ou caminho de fora do repo.
+ * Um registro por script, origem e dia (UTC): caminho relativo ao repo, data e
+ * hora, máquina e origem. Nunca argumentos, env ou caminho de fora do repo.
+ *
+ * O dia corrente fica SÓ em disco local, um arquivo por registro em
+ * `.git/diaria-script-usage/{dia}/`. Dia fechado é publicado uma vez em
+ * `data/script-usage/{máquina}/{dia}.jsonl`, por temporário `*.tmp` (excluído
+ * dos filtros do bisync) e rename: arquivo que cresce em `data/` aborta o
+ * `rclone bisync` (#13614). Publicado, nunca é reescrito; o dia local só é
+ * apagado depois de publicado. Tentativa de publicação: no máximo uma por hora.
  *
  * Nunca lança, nunca escreve em stdout/stderr. Não grava em teste, em CI, sem
- * `data/`, nem fora do checkout principal (worktree vinculado: `.git` é
- * arquivo, e execução de quem está implementando não conta como uso).
- *
- * A dedupe não lê o `.jsonl`: um arquivo marcador em
- * `.git/diaria-script-usage/{dia}/` (local, fora do Drive). Repetição no mesmo
- * dia custa um `stat` e não toca em `data/`.
+ * `data/`, sem escrita em `.git`, nem fora do checkout principal (worktree
+ * vinculado: `.git` é arquivo, e execução de quem está implementando não conta).
  *
  * Leitura do registro: `scripts/report-script-usage.ts`.
  * Este módulo não pode importar `cli-args.ts` (ciclo) nem nada pesado.
  */
 import {
-  appendFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -48,6 +51,9 @@ export interface ScriptUsageOptions {
   now?: Date;
 }
 
+const PUBLISH_RETRY_MS = 60 * 60 * 1000;
+const DAY_DIR_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 /** Teste (suíte ou `node --test`) ou CI: nada é gravado. */
 export function isUnrecordedContext(env: NodeJS.ProcessEnv, execArgv: readonly string[] = []): boolean {
   const on = (v: string | undefined) => Boolean(v) && v !== "0" && v !== "false";
@@ -71,7 +77,7 @@ export function scriptUsageOrigin(env: NodeJS.ProcessEnv): ScriptUsageOrigin {
   return "terminal";
 }
 
-/** Hostname como nome de arquivo seguro, também no Windows. */
+/** Hostname como nome de pasta seguro, também no Windows. */
 export function scriptUsageMachine(host: string): string {
   const name = host.toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 64) || "unknown";
   return /^(con|prn|aux|nul|com\d|lpt\d)$/.test(name) ? `m-${name}` : name;
@@ -88,41 +94,97 @@ export function recordScriptUsage(moduleUrl: string, options: ScriptUsageOptions
     const script = rel.split(sep).join("/");
     if (script.split("/").includes("node_modules")) return;
 
-    const ts = (options.now ?? new Date()).toISOString();
+    const now = options.now ?? new Date();
+    const ts = now.toISOString();
     const day = ts.slice(0, 10);
     const origin = scriptUsageOrigin(env);
-    const seenRoot = join(root, ".git", "diaria-script-usage");
-    // Codificação sem colisão (`a/b.ts` e `a_b.ts` têm marcadores distintos).
-    const marker = join(seenRoot, day, `${origin}--${encodeURIComponent(script)}`);
-    if (existsSync(marker)) return;
-
-    // Só o checkout principal (`.git` diretório) com `data/` já montado: nem
-    // `data/` nem `.git` são criados aqui.
-    if (!statSync(join(root, ".git")).isDirectory()) return;
-    const dataDir = join(root, "data");
-    if (!statSync(dataDir).isDirectory()) return;
-
     const machine = scriptUsageMachine(options.host ?? hostname());
-    const record: ScriptUsageRecord = { script, ts, machine, origin };
-    const usageDir = join(dataDir, "script-usage");
-    mkdirSync(usageDir, { recursive: true });
-    // Uma chamada só, em modo append: linha curta não se intercala.
-    appendFileSync(join(usageDir, `${machine}.jsonl`), `${JSON.stringify(record)}\n`);
+    const localRoot = join(root, ".git", "diaria-script-usage");
+    // O próprio registro do dia é o marcador da dedupe. Codificação sem colisão
+    // (`a/b.ts` e `a_b.ts` têm nomes distintos).
+    const entry = join(localRoot, day, `${origin}--${encodeURIComponent(script)}`);
+    const dataDir = join(root, "data");
 
-    // Marcador só DEPOIS da linha: falha de escrita não perde o dia. Preço: duas
-    // primeiras execuções simultâneas podem gravar duas linhas iguais (o
-    // relatório conta uma).
-    if (mkdirSync(join(seenRoot, day), { recursive: true })) pruneOldDays(seenRoot, day);
-    writeFileSync(marker, "");
+    if (!existsSync(entry)) {
+      // Só o checkout principal (`.git` diretório) com `data/` já montado.
+      if (!statSync(join(root, ".git")).isDirectory()) return;
+      if (!statSync(dataDir).isDirectory()) return;
+      mkdirSync(join(localRoot, day), { recursive: true });
+      const record: ScriptUsageRecord = { script, ts, machine, origin };
+      writeAtomic(entry, `${JSON.stringify(record)}\n`);
+    }
+    publishClosedDays(localRoot, dataDir, machine, now);
   } catch {
     // Registro de uso nunca interfere no script.
   }
 }
 
-/** Uma vez por dia, na criação do diretório do dia. Só apaga pastas `AAAA-MM-DD`. */
-function pruneOldDays(seenRoot: string, today: string): void {
-  for (const entry of readdirSync(seenRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !/^\d{4}-\d{2}-\d{2}$/.test(entry.name) || entry.name >= today) continue;
-    rmSync(join(seenRoot, entry.name), { recursive: true, force: true });
+function writeAtomic(path: string, content: string): void {
+  const tmp = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, content);
+    renameSync(tmp, path);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
   }
+}
+
+/** Publica os dias anteriores a hoje; no máximo uma tentativa por hora. */
+function publishClosedDays(localRoot: string, dataDir: string, machine: string, now: Date): void {
+  const stamp = join(localRoot, "last-publish-attempt");
+  const ts = now.toISOString();
+  let last = "";
+  try {
+    last = readFileSync(stamp, "utf8");
+  } catch {
+    // nunca tentou
+  }
+  if (last.slice(0, 10) === ts.slice(0, 10) && now.getTime() - Date.parse(last) < PUBLISH_RETRY_MS) return;
+  writeFileSync(stamp, ts); // sem escrita em `.git`, lança aqui e `data/` fica intocado
+
+  for (const dir of readdirSync(localRoot, { withFileTypes: true })) {
+    if (!dir.isDirectory() || !DAY_DIR_RE.test(dir.name) || dir.name >= ts.slice(0, 10)) continue;
+    try {
+      publishDay(join(localRoot, dir.name), dir.name, dataDir, machine);
+    } catch {
+      // o dia local fica; a próxima tentativa é daqui a uma hora
+    }
+  }
+}
+
+/** Publica um dia fechado e só então apaga a cópia local. */
+function publishDay(src: string, day: string, dataDir: string, machine: string): void {
+  const lines = readdirSync(src)
+    .filter((name) => !name.endsWith(".tmp"))
+    .sort()
+    .map((name) => readFileSync(join(src, name), "utf8").trim())
+    .filter(Boolean);
+
+  if (lines.length > 0) {
+    if (!statSync(dataDir).isDirectory()) return;
+    const dir = join(dataDir, "script-usage", machine);
+    mkdirSync(dir, { recursive: true });
+    const content = `${lines.join("\n")}\n`;
+    let dest = join(dir, `${day}.jsonl`);
+    let published = false;
+    if (existsSync(dest)) {
+      const have = new Set(readFileSync(dest, "utf8").split("\n"));
+      published = lines.every((line) => have.has(line));
+      if (!published) {
+        // Outro checkout ou registro tardio: arquivo novo, sem reescrever.
+        dest = join(dir, `${day}-${shortHash(content)}.jsonl`);
+        published = existsSync(dest);
+      }
+    }
+    if (!published) writeAtomic(dest, content);
+  }
+  rmSync(src, { recursive: true, force: true });
+}
+
+/** FNV-1a: só distingue nomes, sem carregar `node:crypto`. */
+function shortHash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, "0");
 }

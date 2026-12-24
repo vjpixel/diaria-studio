@@ -1,6 +1,6 @@
 /**
- * report-script-usage.ts (#16535) — junta `data/script-usage/*.jsonl` das
- * máquinas e diz, para um conjunto de arquivos, se rodaram, quando e de onde.
+ * report-script-usage.ts (#16535) — junta `data/script-usage/{máquina}/{dia}.jsonl`
+ * e diz, para um conjunto de arquivos, se rodaram, quando e de onde.
  *
  *   npx tsx scripts/report-script-usage.ts scripts/a.ts scripts/b.ts
  *   npx tsx scripts/report-script-usage.ts --from lista.md [--json]
@@ -52,6 +52,50 @@ export interface UsageReport {
   machines: MachineDays[];
   files: FileUsage[];
   invalidLines: number;
+  /** Arquivos do registro que não puderam ser lidos. */
+  warnings: string[];
+  /** O que o registro não enxerga; sai no texto e no JSON. */
+  limits: string[];
+}
+
+export const REPORT_LIMITS = [
+  "Execução em worktree não é registrada.",
+  "Import por outro script não é registrado: só execução direta conta (exceção: scripts/aula-delegue/meta-graph.ts).",
+  "O dia corrente (UTC) de cada máquina ainda não aparece: o dia é publicado depois de fechado, na próxima execução.",
+];
+
+const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+
+/** Junta `{dir}/{máquina}/{dia}.jsonl`. Arquivo ilegível vira aviso. */
+export function readUsageDir(dir: string): { records: ScriptUsageRecord[]; invalid: number; warnings: string[] } {
+  const records: ScriptUsageRecord[] = [];
+  const warnings: string[] = [];
+  let invalid = 0;
+  const attempt = (path: string, fn: () => void) => {
+    try {
+      fn();
+    } catch (error) {
+      warnings.push(`não li ${path}: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`);
+    }
+  };
+  if (!existsSync(dir)) return { records, invalid, warnings };
+  attempt(dir, () => {
+    for (const machine of readdirSync(dir, { withFileTypes: true })) {
+      if (!machine.isDirectory()) continue;
+      const sub = join(dir, machine.name);
+      attempt(sub, () => {
+        for (const name of readdirSync(sub)) {
+          if (!name.endsWith(".jsonl")) continue;
+          attempt(join(sub, name), () => {
+            const parsed = parseUsageLines(readFileSync(join(sub, name), "utf8"));
+            records.push(...parsed.records);
+            invalid += parsed.invalid;
+          });
+        }
+      });
+    }
+  });
+  return { records, invalid, warnings };
 }
 
 export function parseUsageLines(text: string): { records: ScriptUsageRecord[]; invalid: number } {
@@ -62,6 +106,7 @@ export function parseUsageLines(text: string): { records: ScriptUsageRecord[]; i
     try {
       const r = JSON.parse(line);
       if (![r.script, r.ts, r.machine, r.origin].every((v) => typeof v === "string")) throw new Error();
+      if (!ISO_TS_RE.test(r.ts) || Number.isNaN(Date.parse(r.ts))) throw new Error();
       records.push(r);
     } catch {
       invalid++;
@@ -93,6 +138,7 @@ export function buildReport(
   expectedMachines: string[],
   instrumented: (file: string) => boolean | null,
   invalidLines = 0,
+  warnings: string[] = [],
 ): UsageReport {
   const names = [...new Set([...expectedMachines.map(scriptUsageMachine), ...records.map((r) => r.machine)])].sort();
   const machines = names.map((machine) => {
@@ -129,7 +175,7 @@ export function buildReport(
             : undefined;
     return reason ? { ...base, status: "não medido", reason } : { ...base, status: "sem uso" };
   });
-  return { machines, files: report, invalidLines };
+  return { machines, files: report, invalidLines, warnings, limits: REPORT_LIMITS };
 }
 
 export function formatReport(report: UsageReport): string {
@@ -138,6 +184,8 @@ export function formatReport(report: UsageReport): string {
     lines.push(m.days ? `  ${m.machine}: ${m.days} dia(s), de ${m.first} a ${m.last}` : `  ${m.machine}: não medido (0 dias)`);
   }
   if (report.invalidLines) lines.push(`Linhas ilegíveis ignoradas: ${report.invalidLines}`);
+  for (const w of report.warnings) lines.push(`Aviso: ${w}`);
+  lines.push("", "O que o registro não vê:", ...report.limits.map((l) => `  - ${l}`));
   const unmeasured = report.machines.filter((m) => m.days === 0).map((m) => m.machine);
   lines.push("", "Por arquivo (registro = 1 por dia e origem):");
   for (const f of report.files) {
@@ -170,14 +218,14 @@ function main(argv: string[]): number {
     return 1;
   }
   const dir = values["data-dir"] ?? join(ROOT, "data", "script-usage");
-  const names = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".jsonl")) : [];
-  const parsed = names.map((f) => parseUsageLines(readFileSync(join(dir, f), "utf8")));
+  const usage = readUsageDir(dir);
   const report = buildReport(
     [...new Set(files.map((f) => f.replace(/\\/g, "/").replace(/^\.\//, "")))],
-    parsed.flatMap((p) => p.records),
+    usage.records,
     values.machines ? values.machines.split(",").filter(Boolean) : DEFAULT_MACHINES,
     (f) => isInstrumented(f),
-    parsed.reduce((n, p) => n + p.invalid, 0),
+    usage.invalid,
+    usage.warnings,
   );
   console.log(flags.has("json") || values.json ? JSON.stringify(report, null, 2) : formatReport(report));
   return 0;

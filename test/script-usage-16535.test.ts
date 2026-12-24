@@ -4,7 +4,7 @@
  */
 import { after, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -14,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -32,6 +33,7 @@ import {
   formatReport,
   isInstrumented,
   parseUsageLines,
+  readUsageDir,
 } from "../scripts/report-script-usage.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -48,6 +50,7 @@ function productionEnv(): NodeJS.ProcessEnv {
 
 let fake = "";
 const usageDir = () => join(fake, "data", "script-usage");
+const localDir = () => join(fake, ".git", "diaria-script-usage");
 
 before(() => {
   fake = mkdtempSync(join(tmpdir(), "script-usage-16535-"));
@@ -78,8 +81,10 @@ beforeEach(() => {
 
 after(() => rmSync(fake, { recursive: true, force: true }));
 
+const scriptArgs = (script: string, args: string[]) => ["--import", TSX, join(fake, "scripts", script), ...args];
+
 function run(script: string, args: string[] = [], env: NodeJS.ProcessEnv = {}) {
-  const r = spawnSync(process.execPath, ["--import", TSX, join(fake, "scripts", script), ...args], {
+  const r = spawnSync(process.execPath, scriptArgs(script, args), {
     encoding: "utf8",
     env: { ...productionEnv(), ...env },
     windowsHide: true,
@@ -89,63 +94,96 @@ function run(script: string, args: string[] = [], env: NodeJS.ProcessEnv = {}) {
 
 const EXPECTED = { status: 3, stdout: "saida\n", stderr: "erro\n" };
 
-function records(): ScriptUsageRecord[] {
-  if (!existsSync(usageDir())) return [];
-  return readdirSync(usageDir()).flatMap((f) => parseUsageLines(readFileSync(join(usageDir(), f), "utf8")).records);
+/** Registros ainda locais (dia não publicado). */
+function local(): ScriptUsageRecord[] {
+  if (!existsSync(localDir())) return [];
+  return readdirSync(localDir(), { withFileTypes: true })
+    .filter((d) => d.isDirectory() && /^\d{4}-/.test(d.name))
+    .flatMap((d) =>
+      readdirSync(join(localDir(), d.name)).flatMap(
+        (f) => parseUsageLines(readFileSync(join(localDir(), d.name, f), "utf8")).records,
+      ),
+    );
+}
+const published = () => readUsageDir(usageDir()).records;
+
+/** Um dia já fechado, esperando publicação. */
+function seedClosedDay(day = "2000-01-01", script = "scripts/velho.ts"): void {
+  mkdirSync(join(localDir(), day), { recursive: true });
+  const record = { script, ts: `${day}T10:00:00.000Z`, machine: "neo", origin: "terminal" };
+  writeFileSync(join(localDir(), day, `terminal--${encodeURIComponent(script)}`), `${JSON.stringify(record)}\n`);
 }
 
+const url = (rel: string) => pathToFileURL(resolve(fake, rel)).href;
+const at = (iso: string) => ({ env: {}, execArgv: [], root: fake, host: "Neo", now: new Date(iso) });
+
 describe("registro em processo real (#16535)", () => {
-  it("rodado como principal grava uma linha; importado, não grava", () => {
+  it("rodado como principal registra; importado, não", () => {
     run("importador.ts");
-    assert.equal(records().length, 0);
+    assert.equal(local().length, 0);
     assert.deepEqual(run("alvo.ts"), EXPECTED);
-    const all = records();
+    const all = local();
     assert.equal(all.length, 1);
     assert.equal(all[0].script, "scripts/alvo.ts");
     assert.deepEqual(Object.keys(all[0]).sort(), ["machine", "origin", "script", "ts"]);
   });
 
-  it("duas execuções no mesmo dia e origem geram uma linha; outra origem, outra", () => {
+  it("o dia corrente fica só em disco local", () => {
     run("alvo.ts");
-    run("alvo.ts");
-    assert.equal(records().length, 1);
-    run("alvo.ts", [], { CLAUDECODE: "1" });
-    assert.deepEqual(records().map((r) => r.origin).sort(), ["claude-code", "terminal"]);
+    assert.equal(local().length, 1);
+    assert.equal(existsSync(usageDir()), false);
   });
 
-  it("argumento com e-mail não aparece no arquivo", () => {
+  it("duas execuções no mesmo dia e origem geram um registro; outra origem, outro", () => {
+    run("alvo.ts");
+    run("alvo.ts");
+    assert.equal(local().length, 1);
+    run("alvo.ts", [], { CLAUDECODE: "1" });
+    assert.deepEqual(local().map((r) => r.origin).sort(), ["claude-code", "terminal"]);
+  });
+
+  it("argumento com e-mail não aparece no registro local nem no publicado", () => {
     run("alvo.ts", ["--to", "fulano@example.com"]);
-    const raw = readdirSync(usageDir()).map((f) => readFileSync(join(usageDir(), f), "utf8")).join("");
+    const raw = JSON.stringify(local());
     assert.ok(raw.includes("scripts/alvo.ts"));
     assert.ok(!raw.includes("example.com") && !raw.includes("--to"));
+    recordScriptUsage(url("scripts/x.ts"), at("2099-01-01T00:00:00Z"));
+    const out = JSON.stringify(published());
+    assert.ok(out.includes("scripts/alvo.ts") && !out.includes("example.com"));
   });
 
-  it("falha de escrita não muda exit code nem saída", () => {
+  it("falha na publicação não muda exit code nem saída, e o dia local fica", () => {
+    seedClosedDay();
     // `script-usage` como arquivo falha em qualquer SO e usuário (inclusive root).
     writeFileSync(usageDir(), "nao-e-diretorio");
     assert.deepEqual(run("alvo.ts"), EXPECTED);
     assert.equal(readFileSync(usageDir(), "utf8"), "nao-e-diretorio");
+    assert.ok(local().some((r) => r.script === "scripts/velho.ts"));
   });
 
-  it("falha de escrita não deixa marcador: a execução seguinte grava", () => {
-    writeFileSync(usageDir(), "x");
-    run("alvo.ts");
-    rmSync(usageDir());
-    run("alvo.ts");
-    assert.equal(records().length, 1);
+  it("sem escrita em .git, não grava em data/", () => {
+    seedClosedDay();
+    mkdirSync(join(localDir(), "last-publish-attempt")); // carimbo impossível de gravar
+    assert.deepEqual(run("alvo.ts"), EXPECTED);
+    assert.equal(existsSync(usageDir()), false);
+    rmSync(localDir(), { recursive: true });
+    writeFileSync(localDir(), "x");
+    assert.deepEqual(run("alvo.ts"), EXPECTED);
+    assert.equal(existsSync(usageDir()), false);
   });
 
   it(
-    "pasta sem permissão de escrita não muda exit code nem saída",
+    "pasta local sem permissão de escrita não muda exit code nem saída",
     { skip: process.platform === "win32" || process.getuid?.() === 0 ? "chmod não barra" : false },
     () => {
-      mkdirSync(usageDir());
-      chmodSync(usageDir(), 0o500);
+      mkdirSync(localDir());
+      chmodSync(localDir(), 0o500);
       try {
         assert.deepEqual(run("alvo.ts"), EXPECTED);
-        assert.equal(records().length, 0);
+        assert.equal(local().length, 0);
+        assert.equal(existsSync(usageDir()), false);
       } finally {
-        chmodSync(usageDir(), 0o700);
+        chmodSync(localDir(), 0o700);
       }
     },
   );
@@ -153,52 +191,102 @@ describe("registro em processo real (#16535)", () => {
   it("não grava em CI, sem data/ nem em worktree; não cria data/", () => {
     run("alvo.ts", [], { CI: "true" });
     run("alvo.ts", [], { DIARIA_TEST_SUITE: "1", NODE_TEST_CONTEXT: "child" });
-    assert.equal(records().length, 0);
+    assert.equal(local().length, 0);
     rmSync(join(fake, "data"), { recursive: true });
     assert.deepEqual(run("alvo.ts"), EXPECTED);
     assert.equal(existsSync(join(fake, "data")), false);
+    assert.equal(local().length, 0);
     mkdirSync(join(fake, "data"));
     rmSync(join(fake, ".git"), { recursive: true });
     writeFileSync(join(fake, ".git"), "gitdir: /x/.git/worktrees/y\n");
     assert.deepEqual(run("alvo.ts"), EXPECTED);
-    assert.equal(records().length, 0);
+    assert.equal(existsSync(usageDir()), false);
   });
 
-  it("grava através de data/ que é link", () => {
+  it("publica através de data/ que é link", () => {
     const real = join(fake, "drive");
     mkdirSync(real, { recursive: true });
     rmSync(join(fake, "data"), { recursive: true });
     symlinkSync(real, join(fake, "data"), "junction");
+    seedClosedDay();
     run("alvo.ts");
-    assert.equal(records().length, 1);
+    assert.equal(published().length, 1);
     rmSync(real, { recursive: true, force: true });
+  });
+
+  it("publicações simultâneas dão o mesmo resultado", async () => {
+    seedClosedDay("2000-01-01", "scripts/a.ts");
+    seedClosedDay("2000-01-01", "scripts/b.ts");
+    const codes = await Promise.all(
+      Array.from(
+        { length: 5 },
+        () =>
+          new Promise((done) =>
+            spawn(process.execPath, scriptArgs("alvo.ts", []), { env: productionEnv(), stdio: "ignore", windowsHide: true }).on("close", done),
+          ),
+      ),
+    );
+    assert.deepEqual(codes, [3, 3, 3, 3, 3]);
+    assert.deepEqual([...new Set(published().map((r) => r.script))].sort(), ["scripts/a.ts", "scripts/b.ts"]);
+    const [machine, ...others] = readdirSync(usageDir());
+    assert.equal(others.length, 0);
+    assert.ok(readdirSync(join(usageDir(), machine)).every((f) => f.endsWith(".jsonl")));
   });
 });
 
-describe("recordScriptUsage (#16535)", () => {
-  const at = (day: string) => ({ env: {}, execArgv: [], root: fake, host: "Neo", now: new Date(`${day}T10:00:00Z`) });
-  const url = (rel: string) => pathToFileURL(resolve(fake, rel)).href;
+describe("publicação do dia fechado (#16535)", () => {
+  const days = () => readdirSync(localDir(), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  const file = (day: string) => join(usageDir(), "neo", `${day}.jsonl`);
 
-  it("ignora caminho de fora do repo", () => {
-    recordScriptUsage(url("../fora.ts"), at("2026-12-24"));
-    recordScriptUsage(url("node_modules/pkg/bin.js"), at("2026-12-24"));
-    assert.equal(records().length, 0);
+  it("publica uma vez, apaga o local depois e não reescreve o arquivo", () => {
+    recordScriptUsage(url("scripts/a.ts"), at("2026-12-24T10:00:00Z"));
+    mkdirSync(join(localDir(), "0-alheia"));
+    recordScriptUsage(url("scripts/a.ts"), at("2026-12-25T10:00:00Z"));
+    assert.deepEqual(days(), ["0-alheia", "2026-12-25"]);
+    assert.deepEqual(readdirSync(join(usageDir(), "neo")), ["2026-12-24.jsonl"]);
+    const before = statSync(file("2026-12-24"));
+    // outro processo que ainda tinha o mesmo dia: mesmo resultado
+    seedClosedDay("2026-12-24", "scripts/a.ts");
+    writeFileSync(
+      join(localDir(), "2026-12-24", `terminal--${encodeURIComponent("scripts/a.ts")}`),
+      readFileSync(file("2026-12-24"), "utf8"),
+    );
+    recordScriptUsage(url("scripts/a.ts"), at("2026-12-26T10:00:00Z"));
+    assert.equal(statSync(file("2026-12-24")).ino, before.ino);
+    assert.ok(!days().includes("2026-12-24"));
   });
 
-  it("caminhos parecidos não dividem o marcador", () => {
-    recordScriptUsage(url("scripts/a/b.ts"), at("2026-12-24"));
-    recordScriptUsage(url("scripts/a_b.ts"), at("2026-12-24"));
-    assert.equal(records().length, 2);
+  it("registro tardio de um dia já publicado vira arquivo novo", () => {
+    recordScriptUsage(url("scripts/a.ts"), at("2026-12-24T10:00:00Z"));
+    recordScriptUsage(url("scripts/a.ts"), at("2026-12-25T10:00:00Z"));
+    const original = readFileSync(file("2026-12-24"), "utf8");
+    seedClosedDay("2026-12-24", "scripts/tarde.ts");
+    recordScriptUsage(url("scripts/a.ts"), at("2026-12-25T12:00:00Z"));
+    assert.equal(readFileSync(file("2026-12-24"), "utf8"), original);
+    assert.equal(readdirSync(join(usageDir(), "neo")).length, 2);
+    assert.ok(published().some((r) => r.script === "scripts/tarde.ts"));
   });
 
-  it("dia novo grava de novo e apaga os marcadores antigos", () => {
-    recordScriptUsage(url("scripts/a.ts"), at("2026-12-24"));
-    mkdirSync(join(fake, ".git", "diaria-script-usage", "0-alheia"));
-    recordScriptUsage(url("scripts/a.ts"), at("2026-12-25"));
-    assert.equal(records().length, 2);
-    // só as pastas de dia saem; o que o registro não criou fica
-    assert.deepEqual(readdirSync(join(fake, ".git", "diaria-script-usage")).sort(), ["0-alheia", "2026-12-25"]);
-    assert.deepEqual(readdirSync(usageDir()), ["neo.jsonl"]);
+  it("depois de falhar, só tenta de novo após uma hora", () => {
+    recordScriptUsage(url("scripts/a.ts"), at("2026-12-24T10:00:00Z"));
+    writeFileSync(usageDir(), "x");
+    recordScriptUsage(url("scripts/a.ts"), at("2026-12-25T10:00:00Z"));
+    rmSync(usageDir());
+    recordScriptUsage(url("scripts/a.ts"), at("2026-12-25T10:59:00Z"));
+    assert.equal(existsSync(usageDir()), false);
+    assert.ok(days().includes("2026-12-24"));
+    recordScriptUsage(url("scripts/a.ts"), at("2026-12-25T11:00:00Z"));
+    assert.equal(published().length, 1);
+    assert.ok(!days().includes("2026-12-24"));
+  });
+
+  it("ignora caminho de fora do repo e não confunde caminhos parecidos", () => {
+    recordScriptUsage(url("../fora.ts"), at("2026-12-24T10:00:00Z"));
+    recordScriptUsage(url("node_modules/pkg/bin.js"), at("2026-12-24T10:00:00Z"));
+    assert.equal(local().length, 0);
+    recordScriptUsage(url("scripts/a/b.ts"), at("2026-12-24T10:00:00Z"));
+    recordScriptUsage(url("scripts/a_b.ts"), at("2026-12-24T10:00:00Z"));
+    assert.equal(local().length, 2);
   });
 
   it("origem e nome de máquina", () => {
@@ -230,9 +318,27 @@ describe("relatório (#16535)", () => {
     assert.match(formatReport(r), /sem uso\s+scripts\/b\.ts \(não medido em neo\)/);
   });
 
-  it("sem registro nenhum, nada é 'sem uso'", () => {
+  it("texto e JSON dizem o que o registro não vê", () => {
     const r = buildReport(["scripts/b.ts"], [], ["300"], instrumented);
+    for (const out of [formatReport(r), JSON.stringify(r)]) {
+      assert.match(out, /worktree não é registrada/);
+      assert.match(out, /Import por outro script não é registrado/);
+      assert.match(out, /dia corrente \(UTC\) de cada máquina ainda não aparece/);
+    }
     assert.equal(r.files[0].status, "não medido");
+  });
+
+  it("ts que não é data ISO não conta; arquivo ilegível vira aviso", () => {
+    const line = (ts: string) => JSON.stringify(rec("scripts/a.ts", ts));
+    const parsed = parseUsageLines([line("ontem"), line("2026-13-45T00:00:00Z"), line("2026-12-24"), line("2026-12-24T01:00:00Z")].join("\n"));
+    assert.deepEqual([parsed.records.length, parsed.invalid], [1, 3]);
+    mkdirSync(join(usageDir(), "300", "ruim.jsonl"), { recursive: true }); // diretório: a leitura falha
+    writeFileSync(join(usageDir(), "300", "2026-12-24.jsonl"), `${line("2026-12-24T01:00:00Z")}\n`);
+    writeFileSync(join(usageDir(), "300", "2026-12-25.jsonl.1.tmp"), `${line("2026-12-25T01:00:00Z")}\n`);
+    const usage = readUsageDir(usageDir());
+    assert.equal(usage.records.length, 1);
+    assert.equal(usage.warnings.length, 1);
+    assert.match(formatReport(buildReport([], usage.records, [], instrumented, 0, usage.warnings)), /Aviso: não li .*ruim\.jsonl/);
   });
 
   it("reconhece a chamada no repo real, inclusive com alias", () => {
