@@ -140,6 +140,10 @@ export const AGENT_EVAL_EXCLUDED_AGENTS: readonly AgentEvalExclusion[] = [
     "agent genérico só pra fixar model/effort de dispatches ad-hoc (#9081/#9526) — sem prompt próprio; a tarefa vem inteira do dispatch, não há comportamento do agent a avaliar por replay.",
   ),
   ...excludedGroup(
+    ["humanizador-texto"],
+    "despacho dos humanizadores da Etapa 2 sem shell nem web (#16362), antes no adhoc-opus-low: a tarefa vem do prompt de dispatch e a reescrita é da skill humanizador, fora do corpo deste agent; sem fixture de replay.",
+  ),
+  ...excludedGroup(
     ["weekly-summary-writer"],
     "resumo de 1 linha por item da retro semanal (#11062) — saída validada mecanicamente por lib/weekly-summaries.ts (tamanho, frases, repetição do título) e revisada pelo editor no gate do Passo 3; sem fixture de replay ainda.",
   ),

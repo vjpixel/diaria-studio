@@ -81,6 +81,8 @@ export function buildEdicaoSystemdUnitFiles(
     // deste unit: este `EnvironmentFile=` e o header estático continuam
     // load-bearing — não remover nenhum dos dois. Ver comentário gêmeo em
     // systemd-units.ts (mesmo racional, `-` = arquivo opcional).
+    // #16362: a unit segue com o .env inteiro; quem filtra é o runner, no spawn
+    // de cada stage (`stageChildEnv`).
     `EnvironmentFile=-${repoRootAbs}/.env`,
     `ExecStart=${execStart}`,
     // O pipeline completo (Stages 0-4 + pré-render) tipicamente usa 50-90

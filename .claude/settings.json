@@ -92,7 +92,15 @@
       "mcp__claude_ai_Beehiiv__list_post_clicks"
     ],
     "deny": [
-      "Bash(rm -rf *)"
+      "Bash(rm -rf *)",
+      "Read(.env)",
+      "Read(.env.bak)",
+      "Read(.env.local)",
+      "Read(.env.tmp)",
+      "Read(.env.bak.tmp)",
+      "Read(~/.config/diaria/**)",
+      "Read(**/.credentials.json)",
+      "Read(**/.fb-credentials.json)"
     ],
     "ask": [
       "mcp__97acb66c-8605-4263-be7b-984868a4547a__send_message",
