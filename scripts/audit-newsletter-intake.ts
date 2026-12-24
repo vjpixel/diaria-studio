@@ -7,7 +7,8 @@
  *   offered (`pending_senders` of that edition's report) — never for an
  *   address the discovery kept out of the offer (item 6, privacy).
  *   A natural person's rejection goes to `data/newsletter-senders-local.json`,
- *   outside git (#16649); `--local-registry path` overrides it.
+ *   outside git (#16649); `--local-registry path` overrides it. A rejection of
+ *   a sender without bulk-sending signal requires an explicit `pessoa_fisica`.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, basename } from "node:path";
@@ -193,10 +194,13 @@ export function buildIntake(threads: IntakeThread[], registry: SenderRegistry, s
   // oferecido, e o resto só fica de fora se `newsletter_headers` for false.
   const pendingSenders = new Set<string>();
   const unsignaled = new Set<string>();
+  const signaled = new Set<string>();
   for (const thread of threads) {
     if (!thread.sender || classifySender(thread.sender, registry).remetente_status !== "novo-pendente") continue;
     const headers = [thread.list_id, thread.list_unsubscribe, thread.return_path];
-    const offer = detectBulkService([...headers, thread.sender], opts.bulkDomains) !== null
+    const bulk = detectBulkService([...headers, thread.sender], opts.bulkDomains) !== null;
+    if (bulk) signaled.add(senderKey(thread.sender));
+    const offer = bulk
       || (!headers.some(Boolean) && thread.newsletter_headers !== false && !isPersonalProviderEmail(senderKey(thread.sender)));
     (offer ? pendingSenders : unsignaled).add(senderKey(thread.sender));
   }
@@ -212,9 +216,12 @@ export function buildIntake(threads: IntakeThread[], registry: SenderRegistry, s
     const service = detectBulkService([thread.list_id, thread.list_unsubscribe, thread.return_path, thread.sender], opts.bulkDomains);
     if (!service) { discovery.fora_de_servico_conhecido++; continue; }
     pendingSenders.add(senderKey(thread.sender));
+    signaled.add(senderKey(thread.sender));
     discovery.oferecidos.push({thread_id: thread.thread_id, remetente: thread.sender, assunto: thread.subject, data: thread.date, servico: service});
   }
-  const capturedWithoutBulk = [...unsignaled].filter((s) => !pendingSenders.has(s)).length;
+  const countedOnly = new Set([...unsignaled].filter((s) => !pendingSenders.has(s)));
+  // #16649: linha só contada não leva endereço nem assunto para o JSON e o ledger.
+  for (const row of rows) if (row.remetente && countedOnly.has(senderKey(row.remetente))) { row.remetente = ""; row.assunto = ""; }
   const citedMulti = buildMultiCited(links, joinKey); // #13314
   const finalItems = collectItemsSkipping(final, NOT_IN_EDITION_KEYS);
   let destaqueIndex = 0;
@@ -222,7 +229,7 @@ export function buildIntake(threads: IntakeThread[], registry: SenderRegistry, s
     destination: item.destination === DESTAQUE ? `D${++destaqueIndex}` : item.destination}));
   const consensus = buildNewsletterConsensus(links, [...metadata, ...scores, pool].flatMap(collectItems), consensusFinal, opts.removals ?? [], joinKey,
     consensusAlwaysSenders(registry));
-  return {rows, links, newsletter_consensus: consensus, cited_multi: citedMulti, pending_senders: [...pendingSenders].sort(), captured_without_bulk_service: capturedWithoutBulk, discovery, fingerprint_keys: [...fingerprintKeys].sort()};
+  return {rows, links, newsletter_consensus: consensus, cited_multi: citedMulti, pending_senders: [...pendingSenders].sort(), captured_without_bulk_service: countedOnly.size, bulk_service_senders: [...signaled].sort(), discovery, fingerprint_keys: [...fingerprintKeys].sort()};
 }
 /** Arquivos de `_internal/` lidos como `removals` (motivo de saída de cada link). */
 export const INTAKE_REMOVAL_FILES: readonly string[] = ["tmp-dedup-output.json", "tmp-filtered.json", "tmp-dates-reviewed.json",
@@ -267,7 +274,7 @@ export function appendSnapshots(path: string, edition: string, rows: unknown[]):
  * by an atomic rename of an already-validated document. `offered` = senders the
  * gate offered: rejections outside it are skipped (never written to the seed).
  */
-export function applyDecisions(path: string, batch: Record<string, SenderDecision>, offered?: Set<string>, localPath?: string): {applied: number; skipped_rejections: number; local_rejections?: number} {
+export function applyDecisions(path: string, batch: Record<string, SenderDecision>, offered?: Set<string>, localPath?: string, signaled: Set<string> = new Set()): {applied: number; skipped_rejections: number; local_rejections?: number} {
   const registry = loadSenderRegistry(path);
   // #16649: leitura estrita na escrita, para nunca sobrescrever um arquivo local corrompido.
   const local: SenderRegistry = localPath && existsSync(localPath) ? loadSenderRegistry(localPath) : {version: 1, senders: {}};
@@ -275,10 +282,14 @@ export function applyDecisions(path: string, batch: Record<string, SenderDecisio
   const next: SenderRegistry = {version: 1, senders: {...registry.senders}};
   const nextLocal: SenderRegistry = {version: 1, senders: {...local.senders}};
   let applied = 0; let skipped = 0; let localRejections = 0; let seedChanged = false; let localChanged = false;
-  for (const [sender, decision] of Object.entries(batch)) {
+  for (const [index, [sender, decision]] of Object.entries(batch).entries()) {
     const key = senderKey(sender);
     validateSenderDecision(key, decision);
     if (decision.status === "rejeitado" && !offered?.has(key)) { skipped++; continue; }
+    // #16649: sem o sinal pode ser pessoa física; quem monta o lote tem que dizer. Sem o endereço na mensagem.
+    if (decision.status === "rejeitado" && decision.pessoa_fisica === undefined && !signaled.has(key)) {
+      throw new Error(`Rejeição sem sinal de envio em massa exige "pessoa_fisica": true ou false (entrada ${index + 1} do lote); nada foi gravado`);
+    }
     if (isLocalOnlyDecision(key, decision)) {
       if (!localPath) throw new Error("Rejeição de pessoa física sem caminho do registro local; nada foi gravado");
       nextLocal.senders[key] = decision; localChanged = true;
@@ -401,11 +412,13 @@ export function main(argv = process.argv.slice(2)): void {
   const editionDirOf = (edition: string) => resolve(values["edition-dir"] ?? `${dataDir}/editions/${edition}`);
   if (values.decisions) {
     let offered: Set<string> | undefined;
+    let signaled: Set<string> | undefined;
     if (values.edition) {
-      const report = optional(resolve(editionDirOf(values.edition), "_internal/newsletter-link-scores.json")) as {pending_senders?: string[]} | undefined;
+      const report = optional(resolve(editionDirOf(values.edition), "_internal/newsletter-link-scores.json")) as {pending_senders?: string[]; bulk_service_senders?: string[]} | undefined;
+      signaled = new Set((report?.bulk_service_senders ?? []).map(senderKey));
       offered = new Set((report?.pending_senders ?? []).map(senderKey));
     }
-    const outcome = applyDecisions(registryPath, json(values.decisions) as Record<string, SenderDecision>, offered, localRegistryPath);
+    const outcome = applyDecisions(registryPath, json(values.decisions) as Record<string, SenderDecision>, offered, localRegistryPath, signaled);
     if (outcome.skipped_rejections) console.error(`[audit-newsletter-intake] ${outcome.skipped_rejections} rejeição(ões) de remetente não oferecido no gate ficaram fora do seed (#12188, privacidade)`);
     if (outcome.local_rejections) console.error(`[audit-newsletter-intake] ${outcome.local_rejections} rejeição(ões) de pessoa física gravada(s) só em ${localRegistryPath}, fora do git (#16649)`);
     console.log(JSON.stringify(outcome));
@@ -447,7 +460,9 @@ export function main(argv = process.argv.slice(2)): void {
   const captureEvents = latestManifestEvents(resolve(internal, "captured-newsletters.json.fetch.jsonl"));
   const failedThreads = captureEvents.flatMap((e) => (e.outcomes ?? []).filter((o) => o.outcome === "falhou").map((o) => ({thread_id: o.thread_id, error: o.error})));
   const fetchFailures = readFetchFailures(internal);
-  const result = buildIntake(threads, withLocalRejections(loadSenderRegistry(registryPath), localRegistryPath), scores, pool, final, config?.newsletter_auto_capture?.always_consider_senders, metadata,
+  const registryWarnings: string[] = [];
+  const registry = withLocalRejections(loadSenderRegistry(registryPath), localRegistryPath, (m) => { registryWarnings.push(m); console.error(`[audit-newsletter-intake] WARN ${m}`); });
+  const result = buildIntake(threads, registry, scores, pool, final, config?.newsletter_auto_capture?.always_consider_senders, metadata,
     {discovered: discoveredRead.threads, bulkDomains, failedThreads, fetchFailures,
       // #14916: 02-caps-removed.json (= CAPS_REMOVED_FILE de lib/apply-stage2-caps.ts) traz o motivo
       // dos cortes do Stage 2 (radar-cap, model-card, domain-limit, global-cap...).
@@ -459,7 +474,7 @@ export function main(argv = process.argv.slice(2)): void {
   const fingerprint = computeIntakeFingerprint(editionDir, registryPath, result.fingerprint_keys, localRegistryPath);
   const ledger = resolve(dataDir, `newsletter-intake/${values.edition}.jsonl`);
   appendSnapshots(ledger, values.edition, result.rows);
-  const warnings: string[] = [];
+  const warnings: string[] = [...registryWarnings];
   if (!existsSync(capturedPath)) warnings.push("Captura indisponível: captured-newsletters.json ausente");
   if (captureEvents.length) {
     for (const event of captureEvents) if (event.failed) warnings.push(`capture_failed: ${event.error}`);
@@ -503,7 +518,7 @@ export function main(argv = process.argv.slice(2)): void {
   writeFileSync(resolve(internal, "newsletter-intake-gate.md"), report.join("\n") + "\n");
   // #14917: bloco do gate copiado literalmente para `{newsletter_intake_block}` (stage4-newsletter-blocks.ts).
   writeFileSync(resolve(internal, "newsletter-intake-gate-block.md"), renderNewsletterIntakeGateBlock({threads: result.rows.length, links: result.links.length,
-    multiCitedLines: renderMultiCitedSection(result.cited_multi), pendingSenders: result.pending_senders, fullTablePath: resolve(internal, "newsletter-intake-gate.md")}).join("\n") + "\n");
+    multiCitedLines: renderMultiCitedSection(result.cited_multi), pendingSenders: result.pending_senders, capturedWithoutBulk: result.captured_without_bulk_service, fullTablePath: resolve(internal, "newsletter-intake-gate.md")}).join("\n") + "\n");
   console.log(JSON.stringify({threads: result.rows.length, links: result.links.length, cited_multi: result.cited_multi.length, missing_scores: result.links.filter((l) => l.score === null).length, missing_titles: result.links.filter((l) => !l.title.trim() || l.title.startsWith("(newsletter:")).length,
     blocking_missing: blocking.length, fetch_failed: fetchFailedLinks.length, out_of_pool_missing: outOfPool.length, scored_untitled_out_of_edition: scoredUntitled.length,
     pending_senders: result.pending_senders, captured_without_bulk_service: result.captured_without_bulk_service, discovery: {...result.discovery, oferecidos: result.discovery.oferecidos.length}, warnings}));

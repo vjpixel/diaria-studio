@@ -93,12 +93,15 @@ export function renderNewsletterIntakeGateBlock(input: {
   links: number;
   multiCitedLines: string[];
   pendingSenders: string[];
+  /** #16649: remetentes capturados sem decisão e sem sinal de envio em massa. */
+  capturedWithoutBulk?: number;
   fullTablePath: string;
 }): string[] {
   return [
     `## Intake de newsletters (${input.threads} newsletter(s), ${input.links} link(s))`,
     ...input.multiCitedLines,
     `Remetentes novos pendentes (decidir em um lote): ${input.pendingSenders.join(", ") || "nenhum"}`,
+    ...((input.capturedWithoutBulk ?? 0) > 0 ? [`Capturados sem sinal de envio em massa (não perguntados): ${input.capturedWithoutBulk} remetente(s); newsletter legítima: aprovar pela rota de context/newsletter-intake-gate.md`] : []),
     `Tabela completa (score, título, newsletter, destino e URL dos ${input.links} links): ${input.fullTablePath}`,
     "",
   ];

@@ -51,13 +51,14 @@ export function isLocalOnlyDecision(sender: string, decision: SenderDecision): b
  * Seed + rejeições locais (o seed prevalece). Arquivo ausente: seed puro, sem
  * aviso. Ilegível ou inválido: seed puro, com aviso (sem o endereço).
  */
-export function withLocalRejections(seed: SenderRegistry, localPath: string): SenderRegistry {
+export function withLocalRejections(seed: SenderRegistry, localPath: string,
+  warn: (message: string) => void = (m) => console.error(`[newsletter-senders] WARN ${m}`)): SenderRegistry {
   if (!existsSync(localPath)) return seed;
   try {
     const local = Object.entries(loadSenderRegistry(localPath).senders).filter(([, d]) => d.status === "rejeitado");
     return { version: 1, senders: { ...Object.fromEntries(local), ...seed.senders } };
   } catch {
-    console.error(`[newsletter-senders] WARN ${LOCAL_SENDER_REGISTRY_FILE} ilegível ou inválido; seguindo só com o seed`);
+    warn(`${LOCAL_SENDER_REGISTRY_FILE} ilegível ou inválido: rejeições locais ignoradas, seguindo só com o seed`);
     return seed;
   }
 }
