@@ -133,8 +133,9 @@ done
 ## Wrapper de `gh` contra vazamento de segredo (#8884, resíduo da #8827)
 
 `hermes/scripts/gh-wrapper.mjs` intercepta toda chamada a `gh` que PUBLICA
-texto (`pr`/`issue` `comment`/`create`/`edit`/`review`, `release`
-`create`/`edit`, `gist create`, o apelido `new` de `create`, `api` de escrita) e recusa (saída ≠ 0, sem
+texto (`pr`/`issue` `comment`/`create`/`edit`/`review`, `pr revert`, `release`
+`create`/`edit`, `gist create`, a descrição de `repo create`/`edit`, o apelido `new` de `create`, `api` de escrita;
+a lista completa de subcomandos é `.claude/hooks/lib/gh-publishing-subcommands.mjs`) e recusa (saída ≠ 0, sem
 chamar o `gh` real) quando o corpo FINAL — já expandido pelo shell, incluindo
 `--body-file`/`-f`/`-F campo=@arquivo`/`--input` e stdin — contém algo com
 formato de segredo de provedor. Padrões vêm de

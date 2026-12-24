@@ -29,7 +29,7 @@ import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
-import { collectSlides, collectVideo, renderTextBase, slideRecordPath, textBottom } from "./carrossel-narrativo.ts";
+import { cleanFramesDir, collectSlides, collectVideo, renderTextBase, slideRecordPath, textBottom } from "./carrossel-narrativo.ts";
 import {
   FULL_ROTATION_EDITIONS,
   formatRotationReport,
@@ -217,7 +217,8 @@ export function coverTitleProblem(ed: string, item: { destaque: string; id: stri
 
 /**
  * Quanto do alto da PINTURA o texto real do slide cobre, em %, com 30 px de folga. A montagem corta a
- * pintura: `composeStill` tira 3% de cada lado; `pintura.py` amplia 7% a partir do pé.
+ * pintura: `composeStill` tira 3% de cada lado; `pintura.py` amplia 7% a partir do pé (ou de um pouco acima, se falta
+ * pintura no pé, o que só afasta as figuras do texto).
  */
 export async function textZonePct(scene: Pick<NarrativeScene, "titulo" | "texto">, n: number, formato: CarouselFormat): Promise<number> {
   const t = ((await textBottom(scene, n)) + 30) / 1350;
@@ -307,7 +308,7 @@ const warnedSlides = (dir: string) =>
     .filter((s) => s.avisos);
 const slideWarnings = (dir: string) => warnedSlides(dir).map((a) => `slide ${a.n}: ${a.avisos}`);
 
-async function produce(ed: string, id: string): Promise<number> {
+export async function produce(ed: string, id: string): Promise<number> {
   const item = currentItems(ed).find((i) => i.id === id);
   if (!item || item.formato === "atual") throw new Error(`--item: ${id} não está no plano da edição`);
   const { dir } = item;
@@ -394,7 +395,17 @@ async function produce(ed: string, id: string): Promise<number> {
   } catch (e) {
     console.error((e as Error).stack);
     saveState(dir, "falhou", (e as Error).message.slice(0, 500));
+    dropCleanFrames(dir);
     return 1;
+  }
+}
+
+/** #16773: produção que falhou antes do `juntar` não deixa ~70 MB por cena no temporário; a retomada roda o `montar` de novo. */
+export function dropCleanFrames(dir: string): void {
+  try {
+    rmSync(cleanFramesDir(dir), { recursive: true, force: true });
+  } catch (e) {
+    console.warn(`[aviso] não apaguei as pinturas temporárias: ${(e as Error).message}`);
   }
 }
 

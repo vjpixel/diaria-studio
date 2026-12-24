@@ -86,7 +86,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, appendFileSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getArg, getIntArg, hasFlag, isMainModule, applyCliAction, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import {
@@ -511,12 +511,25 @@ function saveManifest(path: string, manifest: IngestManifest): void {
 // main
 // ---------------------------------------------------------------------------
 
+/** #16789: flags aceitas; o resto sai 2 antes de qualquer rede ou escrita. */
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/diaria-subscribers-ingest-kit.ts",
+  booleans: ["write", "skip-roster"],
+  values: ["db", "manifest", "limit", "broadcast", "captura-log", "kit-active-history", "config", "snapshot-root"],
+  errorExit: 2,
+};
+
 export async function main(
   argv: string[] = process.argv.slice(2),
   // Injetável (#6586 self-review): permite testar `main()` ponta-a-ponta
   // com fixtures, sem rede real — produção nunca passa isto, cai no default.
   deps: KitIngestDeps = makeRealKitIngestDeps(),
 ): Promise<void> {
+  const cliExit = applyCliAction(argv, CLI_SPEC);
+  if (cliExit !== null) {
+    process.exitCode = cliExit;
+    return;
+  }
   loadProjectEnv();
 
   const dbPath = getArg(argv, "db") || DEFAULT_DB_PATH;

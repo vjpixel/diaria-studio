@@ -139,6 +139,13 @@ const PLAYBOOK_READER_TESTS: readonly string[] = [
  */
 export const SET_GUARDS: readonly SetGuardRule[] = [
   {
+    id: "unknown-flags-ratchet",
+    description: "script de scripts/ que escreve recusa flag desconhecida; lista de exceções só encolhe (#16789)",
+    testFiles: ["test/unknown-flags-ratchet-16789.test.ts"],
+    triggerPatterns: ["scripts/**"],
+    reason: "varre scripts/ inteiro: script novo, ou escrita nova num script antigo, muda o veredito sem tocar o teste",
+  },
+  {
     id: "safe-fetch-scan",
     description: "arquivo de scripts/ que toca a rede usa safe-fetch ou está na fixture de destino fixo (#16379)",
     testFiles: ["test/safe-fetch-scan-16379.test.ts"],

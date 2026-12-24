@@ -6,7 +6,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, resolve, win32 } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const SCOPE = [".claude/agents", ".claude/skills", "hermes/skills", "context"];
@@ -176,22 +176,32 @@ export function lintPrompt(md: string): Finding[] {
   return [...found.values()].sort((a, b) => a.line - b.line);
 }
 
+/** Separador `/` em qualquer SO: a allowlist é escrita assim (#16782). */
+const toPosix = (path: string) => path.replace(/\\/g, "/");
+
+const isAllowed = (file: string, text: string) =>
+  ALLOW.some((a) => a.file === toPosix(file) && text.includes(a.contains));
+
 function promptFiles(): string[] {
   return SCOPE.flatMap((dir) =>
     readdirSync(join(ROOT, dir), { recursive: true, encoding: "utf8" })
       .filter((f) => f.endsWith(".md"))
-      .map((f) => join(dir, f).replace(/\\/g, "/")),
+      .map((f) => toPosix(join(dir, f))),
   );
 }
 
 describe("comandos dos prompts sem texto de terceiro (#16732)", () => {
   const all = promptFiles().flatMap((file) =>
-    lintPrompt(readFileSync(join(ROOT, file), "utf8")).map((f) => ({ file: relative(ROOT, join(ROOT, file)), ...f })),
+    lintPrompt(readFileSync(join(ROOT, file), "utf8")).map((f) => ({ file, ...f })),
   );
-  const allowed = (f: (typeof all)[number]) => ALLOW.some((a) => a.file === f.file && f.text.includes(a.contains));
+  const allowed = (f: (typeof all)[number]) => isAllowed(f.file, f.text);
 
   it("nenhum achado fora da allowlist", () => {
     assert.deepEqual(all.filter((f) => !allowed(f)).map((f) => `${f.file}:${f.line} [${f.rule}] ${f.text.slice(0, 160)}`), []);
+  });
+
+  it("caminho com barra invertida casa com a allowlist (#16782)", () => {
+    for (const a of ALLOW) assert.ok(isAllowed(win32.normalize(a.file), a.contains), a.file);
   });
 
   it("toda entrada da allowlist ainda corresponde a um achado", () => {
