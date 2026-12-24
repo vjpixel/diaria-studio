@@ -45,7 +45,7 @@ import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts"; // #3904
 
 const DEFAULT_BASE = DIARIA_EIA_URL;
 // Mínimo de votos pra um poll ser sinal e não ruído. Alinhado ao threshold de
-// `compute-eia-poll-stats.ts` (#107). O volume diário do É IA? é baixo (~3-11
+// compute-eia-poll-stats (#107, removido na #16520). O volume diário do É IA? é baixo (~3-11
 // votos/edição), então um piso de 5 mantém elegíveis os polls realmente
 // ambíguos sem premiar uma edição de 2-3 votos por acaso.
 const DEFAULT_THRESHOLD = 5;

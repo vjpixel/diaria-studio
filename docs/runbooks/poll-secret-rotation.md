@@ -4,9 +4,9 @@
 
 > **#1186 (2026-06-12):** O diário migrou para **modo merge-tag** — a URL de voto usa `{{email}}` sem `&sig=`. `inject-poll-sig.ts` foi removido.
 >
-> **#4487 (2026-08): `POLL_SECRET` voltou a ter uso ATIVO** — não mais pro caminho assinado dormiente descrito abaixo, mas pra gerar `{{poll_token}}` (token opaco por assinante, substitui `{{email}}` cru na URL de voto do e-mail diário — ver `scripts/lib/shared/poll-token.ts`). **Mesmo assim, rotação NÃO exige re-rodar `scripts/inject-poll-token.ts`**: diferente do extinto `poll_sig`, a resolução token→email do Worker é um lookup KV (`polltoken:{token} -> email`, escrito no momento da injeção), não uma verificação de assinatura ao vivo — links já enviados com tokens computados sob o secret ANTIGO continuam resolvendo normalmente após a rotação, porque a entrada KV correspondente não expira nem depende do secret pra ser lida. Rodar `inject-poll-token.ts --force` após a rotação é opcional (só recomputa/repatcha tokens novos pra frente; não é necessário pra não quebrar nada existente).
+> **#4487 (2026-08): `POLL_SECRET` voltou a ter uso ATIVO** — não mais pro caminho assinado dormiente descrito abaixo, mas pra gerar `{{poll_token}}` (token opaco por assinante, substitui `{{email}}` cru na URL de voto do e-mail diário — ver `scripts/lib/shared/poll-token.ts`). **Mesmo assim, rotação NÃO exige re-rodar injetor de token**: diferente do extinto `poll_sig`, a resolução token→email do Worker é um lookup KV (`polltoken:{token} -> email`, escrito no momento da injeção), não uma verificação de assinatura ao vivo, então links já enviados com tokens computados sob o secret antigo continuam resolvendo após a rotação. O único injetor vivo é `scripts/inject-poll-token-brevo.ts`, chamado no envio diário (o da Beehiiv foi removido na #16520).
 >
-> **Este runbook ainda é necessário para o ADMIN_SECRET** (usado por `close-poll.ts` via `/admin/correct`). A seção de `inject-poll-sig` (Steps 4 e pós-rotação) ficou histórica — não confundir com `inject-poll-token.ts` (#4487), que é outro script, com outro propósito e outra semântica de rotação (ver nota acima). `POLL_SECRET` ainda existe no Worker (o caminho ASSINADO — `sig=` — continua dormiente), então a rotação periódica é prudente para o Worker.
+> **Este runbook ainda é necessário para o ADMIN_SECRET** (usado por `close-poll.ts` via `/admin/correct`). A seção de `inject-poll-sig` (Steps 4 e pós-rotação) ficou histórica — não confundir com `inject-poll-token.ts` (#4487, removido na #16520), que era outro script, com outro propósito e outra semântica de rotação (ver nota acima). `POLL_SECRET` ainda existe no Worker (o caminho ASSINADO — `sig=` — continua dormiente), então a rotação periódica é prudente para o Worker.
 
 ## Quando rodar
 
@@ -151,7 +151,7 @@ Sobe a época da pessoa (`apoiadorepoca:{sha256(e-mail)}` no `POLL`), apaga as e
 
 Limites:
 - O gate de `retrospectiva.diar.ia.br` ainda aceita `?email=` (`APOIO_GATE_ACCEPT_EMAIL`); revogar o token não fecha esse caminho.
-- Os injetores de `voto_token` (`inject-poll-token-brevo.ts`, no envio diário, e `inject-poll-token.ts`) usam a época. Se não conseguirem lê-la, mantêm o token já gravado; quem ainda não tem token recebe o da época 0, com aviso no log.
+- O injetor de `voto_token` (`inject-poll-token-brevo.ts`, no envio diário) usa a época. Se não conseguir lê-la, mantém o token já gravado; quem ainda não tem token recebe o da época 0, com aviso no log.
 - O pedido de exclusão (`lgpd-forget.ts`) apaga o registro de época (o registro de exclusões guarda só o hash do e-mail e sai no `--desfazer`, então a época não é levada para ele). Quem teve link revogado, pede exclusão e volta a apoiar recebe o token da época 0: o link vazado volta a abrir. Nesse caso, revogar de novo depois de rodar os geradores. A saída do `lgpd-forget.ts` avisa quando havia revogação.
 
 ### Vazaram os links em massa

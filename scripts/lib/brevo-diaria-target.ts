@@ -17,7 +17,6 @@
  * @see scripts/sync-pending-to-brevo.ts (ingestContactToBrevo — o consumidor
  *      original do par)
  * @see scripts/sunset-dead-subscribers.ts (#5843)
- * @see scripts/import-curated-batch-brevo.ts (#5841)
  */
 
 import { readFileSync } from "node:fs";

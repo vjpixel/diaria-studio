@@ -70,9 +70,6 @@ const POST_TO_OTHER_ENDPOINT: Record<string, string> = {
   // #11225: a promoção na Beehiiv saiu. O único POST é no form de sistema do Kit;
   // sobre subscriptions da Beehiiv sobraram GET e PUT `unsubscribe`.
   "scripts/evaluate-brevo-diaria.ts": "POST vai pra /forms/{id}/subscribers do Kit, não /subscriptions",
-  // O único POST deste script é `/custom_fields` (cria o campo `poll_token`,
-  // idempotente). Sobre subscriptions ele só faz GET paginado e PATCH.
-  "scripts/inject-poll-token.ts": "POST vai pra /custom_fields, não /subscriptions",
   // O único POST deste script (#5095/#5098) é `/publications/{pub}/segments`
   // (cria o segmento dinâmico de exclusão). Sobre subscriptions ele só faz
   // GET paginado — nunca cria/atualiza subscription nenhuma.

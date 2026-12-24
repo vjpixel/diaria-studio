@@ -251,8 +251,8 @@ export type LinkTrackingSendMode = "generic" | "simulate-as";
  * arquivado em `docs/archive/review-test-email-beehiiv.md`, #14041); a Beehiiv JÁ deveria ter
  * substituído todo merge tag no envio real. Uma tag ainda literal aqui É o
  * defeito que este linter existe pra pegar (ex: custom field `poll_token`
- * não populado pro assinante de teste antes do 1º envio — ver
- * `scripts/inject-poll-token.ts`). Por isso NÃO skipa neste estágio: retorna
+ * não populado pro assinante de teste antes do 1º envio; o injetor
+ * foi removido na #16520). Por isso NÃO skipa neste estágio: retorna
  * `null` (URL segue pro HEAD normal).
  *
  * **#4604 (correção do rationale acima, achado de self-review do #4603):** o

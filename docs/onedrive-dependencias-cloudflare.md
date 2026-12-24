@@ -328,9 +328,9 @@ orçamento.
   Escrita no Neo é exceção (develop grava o próprio `data/develop/`).
 - **Natureza:** estado de domínio ou plano de rodada, gravado em lote.
 - **Problema:** é o grupo da #12474. Os `safeBackup` vêm do cliente OneDrive
-  do `300` brigando com o próprio script, não de outra máquina. O
-  `restore-brevo-semanal-suppressed.ts` já passou a gravar em lote
-  (`createBatchedStoreWriter`, linha 142).
+  do `300` brigando com o próprio script, não de outra máquina. O restore da
+  semanal (removido na #16520) já tinha passado a gravar em lote
+  (`createBatchedStoreWriter`), como o `restore-kit-sem-abertura-frio.ts`.
 - **Destino recomendado:** continua no Drive (serve de cópia de segurança e o
   editor consulta). O self-race acaba com o OneDrive (#12360); o rclone
   bisync lê o arquivo na rodada e, com escrita atômica (tmp + rename), não
@@ -381,7 +381,7 @@ orçamento.
   `data/social-schedule-rotation.jsonl`
   (`scripts/lib/social-schedule-rotation-record.ts:32`),
   `data/source-health.json` (reescrito inteiro em
-  `scripts/record-source-run.ts:195`).
+  `recordRunsBatch` em `scripts/lib/source-runs.ts`).
 - **Quem grava / lê:** qualquer máquina que rode edição, sessão ou relatório;
   leem o Studio, as tasks de relatório e o auto-reporter.
 - **Problema:** duas máquinas anexando ao mesmo arquivo geram cópia de

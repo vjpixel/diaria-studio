@@ -60,6 +60,7 @@ Design de 5 fases (o script é um processo Node puro — não alcança MCP, Skil
    ```bash
    # Se editor editou o MD:
    npx tsx scripts/stage-1-run.ts --phase post-gate --edition {AAMMDD} --md {EDITION_DIR}/01-categorized.md
+   # --origem diz quem DECIDIU, não quem digitou (#16602): acrescentar --origem agente só se a escolha foi do agente, sem o editor
    # Se auto_approve:
    npx tsx scripts/stage-1-run.ts --phase post-gate --edition {AAMMDD} --auto
    ```
@@ -264,6 +265,8 @@ npx tsx scripts/apply-gate-edits.ts \
   --out {EDITION_DIR}/_internal/01-approved.json
 ```
 Re-valida lançamentos (mesmo `validate-lancamentos.ts` do 1v) e invariantes pós-apply (warn, não bloqueia).
+
+**Link já publicado (#16602):** o script troca o destaque repetido que o editor não escolheu. `--origem` diz quem DECIDIU, não quem digitou: se o editor pediu a escolha (no chat, no MD, no Studio), mesmo que o agente tenha editado o arquivo, omitir a flag (`editor`); `--origem agente` só quando a escolha foi do agente, sem o editor. **Exit 2** = sobraria menos de 2 destaques: nada é gravado, e `01-approved.json`/`.step-1-gate.json` de uma rodada anterior viram `.stale`; parar, escolher outro na seção Destaques do MD e rodar de novo (vale com `--auto` também, rodando então com `--md` e a origem de quem escolheu).
 
 Se `auto_approve`:
 ```bash

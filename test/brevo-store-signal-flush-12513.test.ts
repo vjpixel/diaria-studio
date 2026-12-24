@@ -1,13 +1,13 @@
 /**
- * #12513 — os restores em lote (`restore-brevo-semanal-suppressed.ts`,
- * `restore-kit-sem-abertura-frio.ts`) gravam o store a cada 50 contatos +
+ * #12513 — os restores em lote (`restore-kit-sem-abertura-frio.ts` e o da
+ * semanal, removido na #16520) gravam o store a cada 50 contatos +
  * `flush()` no `finally` (#12474). O Node encerrado por SIGINT/SIGTERM não
  * roda `finally`: Ctrl-C depois de 30 contatos deixava 30 alterações já
  * feitas na Brevo/Kit fora do store.
  *
  * Trava: (1) `flushStoreOnSignal` grava o pendente e sai com 130/143, com
- * processo real recebendo o sinal; (2) os dois scripts instalam o handler
- * durante o lote e o removem no fim; (3) o handler instalado pelo script grava
+ * processo real recebendo o sinal; (2) o script instala o handler
+ * durante o lote e o remove no fim; (3) o handler instalado pelo script grava
  * as alterações pendentes do lote em curso.
  */
 import { describe, it, after } from "node:test";
@@ -25,9 +25,7 @@ import {
   type BrevoDiariaStore,
   type SignalProcess,
 } from "../scripts/lib/brevo-diaria-store.ts";
-import { parseBrevoDiariaSemanal } from "../scripts/lib/brevo-diaria-semanal.ts";
 import { parseKitFrio } from "../scripts/lib/kit-frio.ts";
-import { runRestoreSemanal, type RestoreDeps } from "../scripts/restore-brevo-semanal-suppressed.ts";
 import { runKitSemAberturaRestore, type KitRestoreDeps } from "../scripts/restore-kit-sem-abertura-frio.ts";
 
 const REPO = resolve(import.meta.dirname, "..");
@@ -155,7 +153,7 @@ describe("REGRESSÃO #12513: processo real recebendo o sinal grava o store", {
   }
 });
 
-describe("os restores instalam o handler durante o lote e o removem no fim (#12513)", () => {
+describe("o restore instala o handler durante o lote e o remove no fim (#12513)", () => {
   function withStubbedExit<T>(fn: (exits: number[]) => Promise<T>): Promise<T> {
     const exits: number[] = [];
     const orig = process.exit;
@@ -170,54 +168,6 @@ describe("os restores instalam o handler durante o lote e o removem no fim (#125
     assert.equal(added.length, 1, "o script instala exatamente um handler de SIGINT");
     (added[0] as () => void)();
   }
-
-  it("restore-brevo-semanal-suppressed: SIGINT no 3º contato grava os 2 já devolvidos", async () => {
-    const on = parseBrevoDiariaSemanal({ enabled: true, desde: "2026-11-02" });
-    const sup = (e: string) => contact(e, `kit:${e}`, { status: "suppressed", resolution_reason: "score_threshold", opens_count: 1 });
-    const ref = { store: { contacts: [sup("a@x.com"), sup("b@x.com"), sup("c@x.com")] } as BrevoDiariaStore, writes: 0 };
-    const beforeInt = process.listeners("SIGINT");
-    const beforeTerm = process.listenerCount("SIGTERM");
-    let puts = 0;
-    let signalled = false;
-    let inner: unknown = null;
-    await withStubbedExit(async (exits) => {
-      const deps: RestoreDeps = {
-        log: () => {},
-        readStore: () => ref.store,
-        writeStore: (s) => {
-          ref.store = s;
-          ref.writes++;
-        },
-        getBrevoContact: async () => ({ status: 200, body: { statistics: { opened: [{ campaignId: 1 }] }, emailBlacklisted: false, listIds: [7] } }),
-        putBrevoContact: async () => {
-          puts++;
-          if (puts === 3 && !signalled) {
-            signalled = true;
-            // O script engole exceção por contato: o assert falho vai para `inner`.
-            try {
-            assert.equal(process.listenerCount("SIGTERM"), beforeTerm + 1);
-            fireNewSigint(beforeInt);
-            assert.deepEqual(exits, [130]);
-            assert.equal(ref.writes, 1, "o handler gravou o pendente");
-            assert.equal(findContact(ref.store, "a@x.com")!.resolution_reason, "restored_to_semanal");
-            assert.equal(findContact(ref.store, "b@x.com")!.resolution_reason, "restored_to_semanal");
-            assert.equal(findContact(ref.store, "c@x.com")!.status, "suppressed");
-            } catch (e) {
-              inner = e;
-            }
-          }
-        },
-        kitStateByEmail: async () => "inactive",
-        appendLog: () => {},
-        nowIso: () => "2026-11-09T00:00:00Z",
-      };
-      await runRestoreSemanal({ apply: true, listId: 7, semanal: on }, deps);
-    });
-    assert.ok(signalled);
-    if (inner) throw inner;
-    assert.equal(process.listeners("SIGINT").length, beforeInt.length, "handler de SIGINT removido no fim");
-    assert.equal(process.listenerCount("SIGTERM"), beforeTerm, "handler de SIGTERM removido no fim");
-  });
 
   it("restore-kit-sem-abertura-frio: SIGINT no 3º contato grava os 2 já convertidos", async () => {
     const frioOn = parseKitFrio({

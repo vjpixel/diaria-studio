@@ -76,6 +76,40 @@ export function detectDestaqueRequest(text: string): string | null {
   return null;
 }
 
+/** #15247: campo do item cujo link saiu antes da janela de URL (#15183). */
+export const OLD_PUBLICATION_FIELD = "old_publication_flagged";
+
+/**
+ * Pure (#16602): URLs já publicadas, pela MESMA fonte dos marcadores que o
+ * gate 1 mostra (`render-categorized-md.ts`): `DESTAQUE_ONLY_FIELD` (🔁) e
+ * `OLD_PUBLICATION_FIELD` ("já publicado"). Aceita artigo, highlight ou
+ * finalist (lê o item e o `article` dele). A chave é `keyOf(url)`, então
+ * basta UMA cópia do item carregar o campo (o `scorer-select` pode perdê-lo
+ * ao copiar o `article`). Valor = a nota gravada pelo dedup.
+ */
+export function collectAlreadyPublished(
+  items: unknown[],
+  keyOf: (url: string) => string,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const item of items) {
+    const top = item as Record<string, unknown> | null | undefined;
+    if (!top) continue;
+    const art = top.article as Record<string, unknown> | null | undefined;
+    for (const copy of [top, art]) {
+      if (!copy) continue;
+      const note = [copy[DESTAQUE_ONLY_FIELD], copy[OLD_PUBLICATION_FIELD]].find(
+        (n): n is string => typeof n === "string" && n.length > 0,
+      );
+      if (!note) continue;
+      for (const url of [top.url, art?.url]) {
+        if (typeof url === "string" && url) out.set(keyOf(url), note);
+      }
+    }
+  }
+  return out;
+}
+
 type Bucketed = { url: string; [key: string]: unknown };
 
 /**

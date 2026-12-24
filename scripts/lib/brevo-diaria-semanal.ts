@@ -29,8 +29,8 @@
  * `kit-sem-abertura:` ao Kit (#11221) antes de ligar o semanal, e este guard
  * impede que esquecer essa ordem tire a edição de alguém. O MESMO modo
  * efetivo decide o score do `evaluate-brevo-diaria.ts` (só pontua por
- * semanal quando a Brevo de fato é semanal) e trava o `--apply` do
- * `restore-brevo-semanal-suppressed.ts`.
+ * semanal quando a Brevo de fato é semanal). Também travava o `--apply` do
+ * restore one-shot da #11226 (removido na #16520).
  *
  * ## Divisão segunda/terça (acima de `split_threshold`, #11286)
  *

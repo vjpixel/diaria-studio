@@ -9,8 +9,8 @@
  * É IA? não distribui prêmio, então votar no lugar de outra pessoa não causa
  * dano, e o token dependia de um custom field que nunca chegou a ser populado.
  * Quem popula o token hoje é `scripts/inject-poll-token-brevo.ts` (inline em
- * `publish-daily-brevo.ts`); o irmão `scripts/inject-poll-token.ts` (Beehiiv)
- * ficou órfão e aborta por padrão. Ver `newsletter-render-html.ts::buildVoteUrl`.
+ * `publish-daily-brevo.ts`); o irmão Beehiiv
+ * ficou órfão e foi removido na #16520. Ver `newsletter-render-html.ts::buildVoteUrl`.
  *
  * O que o token resolve (e que hoje vale só pro Brevo) — substitui o e-mail
  * cru na URL de voto (`/vote?email={{email}}&edition=...&choice=...`), achado
@@ -25,7 +25,7 @@
  * 1. Token = HMAC-SHA256(POLL_SECRET, "polltoken:" + email-normalizado),
  *    truncado pra 24 hex chars (~96 bits) — DETERMINÍSTICO: a mesma entrada
  *    sempre produz o mesmo token, então o script de injeção
- *    (`scripts/inject-poll-token.ts`) é idempotente sem precisar ler estado
+ *    é idempotente sem precisar ler estado
  *    prévio pra decidir se recalcula.
  *
  * 2. HMAC é IRREVERSÍVEL por construção — o token NÃO pode ser decodificado
@@ -62,7 +62,7 @@
  *    nota #4487).
  *
  * Nota (#4581, 260804): os itens 1-4 acima narram o mecanismo tal como
- * desenhado originalmente pro Beehiiv (`inject-poll-token.ts`, custom field
+ * desenhado originalmente pro Beehiiv (injetor removido na #16520, custom field
  * `poll_token`) — hoje o único caminho vivo é o Brevo
  * (`inject-poll-token-brevo.ts`, atributo de contato `POLL_TOKEN`); ver
  * escopo atual no topo deste arquivo.
@@ -88,7 +88,7 @@
  * pseudo-email completo (`{token}@vote.eia.diaria.local`,
  * `computePollTokenEmail`) compartilhavam o tipo `string` puro antes desta
  * issue, sem distinção estrutural. O #4512 já corrigiu 2 bugs reais dessa
- * mesma raiz (`inject-poll-token.ts` gravando o pseudo-email completo onde
+ * mesma raiz (o injetor Beehiiv gravando o pseudo-email completo onde
  * devia gravar só o token cru; `extractPollToken` colapsando "fora do
  * domínio" e "token malformado" no mesmo `null`) — este type torna "passar
  * o valor errado onde o outro é esperado" um erro de COMPILAÇÃO, não algo
@@ -143,7 +143,7 @@ export async function computePollToken(secret: string, email: string, epoca = 0)
  * final que aparece na URL de voto DEPOIS que a Beehiiv substitui o merge
  * tag `{{poll_token}}` (template já concatena o domínio,
  * `newsletter-render-html.ts::renderEIA`). #4512 (correção de comentário —
- * achado que motivou a correção de `inject-poll-token.ts`, que gravava
+ * achado que motivou a correção do injetor Beehiiv, que gravava
  * exatamente ESTE valor completo no custom field por engano, duplicando o
  * domínio na URL final): o custom field Beehiiv `poll_token` grava só o
  * TOKEN CRU (`computePollToken`, sem domínio) — NÃO o valor desta função.

@@ -308,10 +308,12 @@ describe("guard estrutural: Number/parseInt/parseFloat(getArg(...)) sem proteç�
     // padrão antigo em comentário `//`, sem ser código real. (#4759: o 2º
     // exemplo original era scripts/clarice-build-waves-store.ts, removido
     // nessa issue — a asserção ficaria vazia/vácua com o arquivo ausente.)
+    // (#16520: scripts/cohort-order-dryrun.ts saiu; o exemplo vivo de
+    // comentário `//` com o padrão passou a ser clarice-sync-brevo.ts.)
     const found = findDangerousGetArgUsages(SCRIPTS_DIR);
     assert.ok(
-      !found.some((m) => m.file === "scripts/cohort-order-dryrun.ts"),
-      "comentário histórico em cohort-order-dryrun.ts não deveria contar",
+      !found.some((m) => m.file === "scripts/clarice-sync-brevo.ts"),
+      "comentário histórico em clarice-sync-brevo.ts não deveria contar",
     );
   });
 

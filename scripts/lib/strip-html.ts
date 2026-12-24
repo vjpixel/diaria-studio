@@ -7,7 +7,7 @@
  * - `stripHtml` — preserva hrefs (`<a href>` → URL inline) e normaliza
  *   quebras de bloco (`<br>`/`</p>`/`</div>` → newline) antes de stripar tags
  *   remanescentes. Usada onde o texto extraído ainda referencia links
- *   (auto-forward-newsletters.ts, capture-newsletter-urls.ts).
+ *   (capture-newsletter-urls.ts).
  * - `stripHtmlBasic` — strip raso: remove todas as tags primeiro, depois
  *   decodifica um punhado de entidades comuns e colapsa espaços. Usada em
  *   parsers de feed/sitemap onde não há necessidade de preservar link (RSS

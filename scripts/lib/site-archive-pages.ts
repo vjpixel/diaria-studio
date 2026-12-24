@@ -643,9 +643,9 @@ export function buildArchivePageHtml(post: ArchivePost, opts: BuildArchivePageHt
   // #8364: `<img>` do corpo/avatar que ainda apontam pra `media.beehiiv.com`
   // (terceiro, em migração de saída) são reescritos pro KV próprio SÓ
   // quando já migrados (`archive-image-migration.json` tem os bytes reais
-  // no KV `POLL` — ver docstring do módulo). Mapa vazio (estado até alguém
-  // rodar `migrate-archive-beehiiv-images.ts` com credenciais Cloudflare
-  // reais) é um no-op puro: nenhuma URL não-migrada é tocada.
+  // no KV `POLL` — ver docstring do módulo). Mapa vazio (o one-shot que o
+  // populou foi removido na #16520)
+  // é um no-op puro: nenhuma URL não-migrada é tocada.
   html = rewriteMigratedBeehiivImages(html, loadArchiveImageMigrationMap().map, ARCHIVE_BASE_URL);
 
   // #8351 — 98 páginas citam os boxes de rodapé de livros/cursos apontando

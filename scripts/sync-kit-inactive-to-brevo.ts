@@ -33,7 +33,7 @@
  * - **Convenção de origem sintética no `beehiiv_subscription_id`**: o campo
  *   é nomeado para a origem Beehiiv (`BrevoDiariaContact.beehiiv_subscription_id:
  *   string`, obrigatório), mas já existem 2 precedentes de uso para origem
- *   NÃO-Beehiiv sem alterar o schema — `import-curated-batch-brevo.ts`
+ *   NÃO-Beehiiv sem alterar o schema — o import do lote curado (#5841)
  *   (`curated:${email}`) e `sunset-dead-subscribers.ts` (`sunset:${email}`).
  *   Este script segue o mesmo padrão: `kit:${kit_subscriber_id}`. Isso evita
  *   tocar `brevo-diaria-store.ts`/`evaluate-brevo-diaria.ts` (ambos usados

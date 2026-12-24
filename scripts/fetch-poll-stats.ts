@@ -14,7 +14,7 @@
  *     correct_choice, below_threshold, skipped?, source, fetched_at }
  *
  * Substitui o fluxo antigo (fetch-beehiiv-poll-stats.ts → poll-responses.json
- * → compute-eia-poll-stats.ts → 04-eia-poll-stats.json). Worker já agrega via
+ * → script de agregação, removido na #16520 → 04-eia-poll-stats.json). Worker já agrega via
  * counter no /vote — não precisa middle step.
  *
  * `--brand clarice` (#2948): busca o leaderboard da Clarice News (mensal) em

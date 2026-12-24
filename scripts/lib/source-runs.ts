@@ -1,8 +1,8 @@
 /**
  * lib/source-runs.ts
  *
- * Lógica compartilhada por `record-source-run.ts` (single) e
- * `record-source-runs.ts` (batch). Mantém escrita em disco desacoplada
+ * Lógica de `record-source-runs.ts` (batch; o CLI single foi
+ * removido na #16520). Mantém escrita em disco desacoplada
  * da lógica pura, facilitando testes com fixtures.
  */
 

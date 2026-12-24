@@ -393,21 +393,13 @@ Resíduo da #13587, depois da decisão do editor de 19/11: medir métodos de
 detecção da borda de início contra os cortes aprovados da 261117 e da 261118,
 com o critério de 0,6 s. Só medição: nada mudou na decupagem nem no `build`.
 
-### Como reproduzir
+### Como foi medido
 
-```
-python -P scripts/video/vad_probs.py {bruto-16k.wav} vad.json      # venv da montagem
-npx tsx scripts/video-bordas-13587.ts 261117 261118 \
-  --audio {bruto-261117-16k.wav},{bruto-261118-16k.wav} \
-  --vad-probs {vad-261117.json},{vad-261118.json} \
-  --template {state-261117}/blocks.template.json,{state-261118}/blocks.template.defasado.json \
-  [--state-dir {state-261117},{state-261118}] [--out bordas.json]
-```
-
-Lógica pura em `scripts/lib/diaria/video-border-onset.ts` (teste
-`test/video-border-onset-13587.test.ts`). Leitura do `blocks.json` final, do
-`transcript.json`, dos `retranscribe-*.json` e do molde de cada edição; nada é
-gravado em `data/`.
+O CLI e a lib da medição (`video-bordas-13587.ts`, `video-border-onset.ts`)
+foram removidos na #16520, com a medição concluída (#13587); ficam no
+histórico do git. A medição lia o `blocks.json` final, o `transcript.json`, os
+`retranscribe-*.json` e o molde de cada edição, mais as probabilidades de
+`scripts/video/vad_probs.py`; nada era gravado em `data/`.
 
 - **Áudio:** 261117, o `bruto-multi-16k.wav` do cache do #12089 (1533,4 s).
   261118, os dois arquivos do bruto extraídos a 16 kHz mono e concatenados no

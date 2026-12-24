@@ -34,7 +34,7 @@ import { runCli } from "./lib/cli-exit.ts";
 // script tinha sua PRÓPRIA cópia divergente do regex (só `/^\d{6}$/`, mais
 // estrita), que rejeitava silenciosamente edições de ciclo válidas em vez de
 // processá-las. `lib.ts` não depende de runtime Cloudflare (mesmo padrão já
-// usado por scripts/backfill-score-by-month.ts e scripts/migrate-nickname-index.ts).
+// usado por scripts/migrate-nickname-index.ts).
 import { isValidVoteEditionFormat } from "./lib/shared/poll-core.ts";
 
 export interface VoteRecord {

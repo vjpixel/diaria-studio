@@ -2,7 +2,7 @@
 /**
  * inject-poll-token-brevo.ts (#4517)
  *
- * Paridade Brevo do #4487/#4512 (`inject-poll-token.ts`, Beehiiv): popula o
+ * Paridade Brevo do #4487/#4512 (o injetor Beehiiv, removido na #16520): popula o
  * MESMO token opaco por assinante (`computePollToken`, `lib/shared/poll-token.ts`
  * — ESP-agnóstico, HMAC do e-mail normalizado) num atributo de contato Brevo
  * `POLL_TOKEN` (equivalente ao custom field `poll_token` da Beehiiv), e grava
@@ -18,7 +18,7 @@
  * (`publish-daily-brevo.ts`, segmento Pending, já enviando ao vivo desde
  * 260803).
  *
- * Diferença de design vs. `inject-poll-token.ts` (Beehiiv): lá o escopo é a
+ * Diferença de design vs. o injetor Beehiiv: lá o escopo era a
  * base INTEIRA (milhares de assinantes), então faz sentido rodar como task
  * agendada separada, incremental via `--since-hours`. Aqui o escopo é SEMPRE
  * 1 lista Brevo específica (`brevo_diaria.list_id`), capada em
@@ -66,9 +66,9 @@ loadProjectEnv(); // #1219 — carrega .env antes de ler process.env.
 
 const ATTR_NAME = "POLL_TOKEN";
 const CONCURRENCY = 3;
-// #1233/#1237: mesmo namespace físico que `inject-poll-token.ts` (Beehiiv) e
+// #1233/#1237: mesmo namespace físico que o injetor Beehiiv usava e
 // `scripts/lib/poll-kv.ts` usam por default — o literal em si é DUPLICADO
-// desses 2 arquivos (transportes HTTP diferentes, nenhum export público
+// desses 2 caminhos (transportes HTTP diferentes, nenhum export público
 // deles vale o acoplamento), mas o `export` AQUI existe pra `publish-daily-brevo.ts`
 // (#4517) usar o MESMO valor sem re-duplicar um 4º literal — os dois arquivos
 // já são diretamente acoplados por design (chamada inline). O Worker `poll`
@@ -100,8 +100,8 @@ export interface ApiOpts {
 }
 
 /** Cria o atributo de contato `POLL_TOKEN` (categoria "normal", tipo texto)
- * se ainda não existir. Idempotente — mesmo padrão de `ensureCustomField` em
- * `inject-poll-token.ts`. */
+ * se ainda não existir. Idempotente — mesmo padrão de `ensureCustomField` do
+ * injetor Beehiiv (removido na #16520). */
 async function ensureContactAttribute(apiKey: string): Promise<void> {
   const { body } = await brevoGet(apiKey, "/contacts/attributes");
   const existing = new Set<string>(
@@ -217,7 +217,7 @@ export async function run(args: {
   apiOpts: ApiOpts;
   secret: string;
   kvConfig: CloudflareKVConfig;
-  /** Injetável — mesmo padrão de `inject-poll-token.ts` (mock em teste sem
+  /** Injetável — mesmo padrão do injetor Beehiiv (mock em teste sem
    * precisar de um 2º MockAgent/host pro Cloudflare). */
   putKv?: typeof putTextToWorkerKV;
   /** Leitura das épocas de revogação (#16386); default: o KV de `kvConfig`. */
@@ -278,8 +278,8 @@ export async function run(args: {
     }
 
     const result = await processBatch(needsPatch, CONCURRENCY, async (item) => {
-      // Grava a entrada reversa PRIMEIRO — mesma garantia de segurança de
-      // `inject-poll-token.ts`: se o PUT da Brevo falhar depois, o pior caso
+      // Grava a entrada reversa PRIMEIRO — mesma garantia de segurança
+      // do injetor Beehiiv: se o PUT da Brevo falhar depois, o pior caso
       // é uma entrada KV órfã (sem custo real), nunca um atributo publicado
       // sem a entrada reversa correspondente (que faria o link 400 pro leitor).
       await putKv(pollTokenKvKey(item.token), item.email, kvConfig);
@@ -347,7 +347,7 @@ async function main(): Promise<void> {
     },
   });
   console.log(JSON.stringify(result, null, 2));
-  // Mesmo racional de inject-poll-token.ts (#4512, achado silent-failure-hunter):
+  // Mesmo racional do injetor Beehiiv (#4512, achado silent-failure-hunter):
   // exit code coerente com falhas reportadas no resumo, nunca 0 silencioso.
   process.exitCode = result.failed > 0 ? 1 : 0;
 }

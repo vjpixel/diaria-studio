@@ -1212,7 +1212,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
 
   // #4347: guard de campanha comprometida (excludeCommittedToQueuedCampaigns, a
   // mesma checagem já usada por weekly-send-plan-audience.ts/
-  // clarice-schedule-ramp.ts/cohort-order-dryrun.ts) — vale pros 4 grupos
+  // clarice-schedule-ramp.ts) — vale pros 4 grupos
   // nomeados, não só 'novos' (#4347 Etapa 2c). O ESCOPO, porém, depende do
   // grupo desde 260731 (`guardScope` em NAMED_GROUPS): 1º envio exclui
   // queued ∪ sent; RE-envio (engajados/reativacao) exclui só `queued`. Motivo

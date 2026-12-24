@@ -59,7 +59,6 @@ import {
   type SemanalFrioPublishDeps,
 } from "../scripts/publish-kit-semanal-frio.ts";
 import { collectRestoreTargets, decideKitRestore, runKitSemAberturaRestore } from "../scripts/restore-kit-sem-abertura-frio.ts";
-import { decideRestore, runRestoreSemanal, selectRestoreCandidates, type RestoreDeps } from "../scripts/restore-brevo-semanal-suppressed.ts";
 import { runStage5BrevoDispatch, type Stage5BrevoDeps } from "../scripts/brevo-diaria-stage5-dispatch.ts";
 import { runBrevoDiaria, type ExecFn } from "../scripts/brevo-diaria-run.ts";
 import { resolveDailyBrevoIntro } from "../scripts/publish-daily-brevo.ts";
@@ -1149,79 +1148,6 @@ describe("restore-kit-sem-abertura-frio (#11221)", () => {
     const dry = await runKitSemAberturaRestore([{ email: "c@x.com", kitSubscriberId: 3, source: "in_brevo" }], { apply: false, frio: parseKitFrio(undefined) }, restoreDeps(ops, ref, []));
     assert.equal(dry.code, 0);
     assert.deepEqual(ops, []);
-  });
-});
-
-describe("restore-brevo-semanal-suppressed (#11226)", () => {
-  const on = parseBrevoDiariaSemanal({ enabled: true, desde: "2026-11-02" });
-  const sup = (email: string, origin: string, opens: number): BrevoDiariaContact => ({
-    ...contact(email, origin),
-    status: "suppressed",
-    resolution_reason: "score_threshold",
-    opens_count: opens,
-  });
-  it("candidatos: suprimido por score com >= 1 abertura (ou ever_opened), fora kit-sem-abertura", () => {
-    const got = selectRestoreCandidates([
-      sup("a@x.com", "kit:1", 1),
-      sup("b@x.com", "kit:2", 0),
-      sup("c@x.com", "kit-sem-abertura:3", 4),
-      { ...sup("d@x.com", "curated:d", 0), ever_opened: true },
-    ]);
-    assert.deepEqual(got.map((c) => c.email), ["a@x.com", "d@x.com"]);
-  });
-  it("descadastro/spam/bounce da pessoa nunca volta; só inactive ou ausente no Kit volta", () => {
-    const opened = [{ campaignId: 1 }];
-    assert.deepEqual(decideRestore({ brevoFound: true, statistics: { opened }, kitState: null }), { restore: true });
-    assert.deepEqual(decideRestore({ brevoFound: true, statistics: { opened }, kitState: "inactive" }), { restore: true });
-    assert.equal(decideRestore({ brevoFound: true, statistics: { opened, unsubscriptions: { userUnsubscription: [{}] } }, kitState: null }).restore, false);
-    assert.equal(decideRestore({ brevoFound: true, statistics: { opened, complaints: [{}] }, kitState: null }).restore, false);
-    assert.equal(decideRestore({ brevoFound: true, statistics: { opened, hardBounces: [{}] }, kitState: null }).restore, false);
-    assert.deepEqual(decideRestore({ brevoFound: true, statistics: { opened }, kitState: "active" }), { restore: false, reason: "ativo_no_kit" });
-    assert.deepEqual(decideRestore({ brevoFound: true, statistics: { opened }, kitState: "cancelled" }), { restore: false, reason: "saiu_do_kit" });
-  });
-  it("abertura há mais de 90 dias (fora da estatística da Brevo) conta pelo store", () => {
-    assert.deepEqual(decideRestore({ brevoFound: true, statistics: { opened: [] }, openedInStore: true, kitState: null }), { restore: true });
-    assert.equal(decideRestore({ brevoFound: true, statistics: { opened: [] }, openedInStore: false, kitState: null }).restore, false);
-  });
-  function deps(over: Partial<RestoreDeps> = {}, contacts: BrevoDiariaContact[] = []): RestoreDeps {
-    return {
-      log: () => {},
-      readStore: () => ({ contacts }),
-      writeStore: () => {},
-      getBrevoContact: async () => ({ status: 200, body: { statistics: { opened: [{ campaignId: 1 }] } } }),
-      putBrevoContact: async () => {},
-      kitStateByEmail: async () => "inactive",
-      appendLog: () => {},
-      nowIso: () => "x",
-      ...over,
-    };
-  }
-  it("--apply sem o regime semanal ligado é recusado (voltariam a receber a diária)", async () => {
-    const r = await runRestoreSemanal({ apply: true, listId: 7, semanal: parseBrevoDiariaSemanal(undefined) }, deps());
-    assert.equal(r.code, 2);
-  });
-  it("REGRESSÃO P1-1: --apply recusado enquanto houver kit-sem-abertura: in_brevo (a Brevo segue diária)", async () => {
-    let puts = 0;
-    const r = await runRestoreSemanal(
-      { apply: true, listId: 7, semanal: on },
-      deps({ putBrevoContact: async () => void puts++ }, [contact("m@x.com", "kit-sem-abertura:1"), sup("a@x.com", "kit:1", 1)]),
-    );
-    assert.equal(r.code, 2);
-    assert.equal(puts, 0);
-  });
-  it("origem não-Kit já ATIVA no Kit não volta pra Brevo (canal duplo); 404 na Brevo ⇒ contato_ausente_na_brevo", async () => {
-    const r = await runRestoreSemanal(
-      { apply: false, listId: 7, semanal: on },
-      deps(
-        {
-          kitStateByEmail: async (e) => (e === "a@x.com" ? "active" : null),
-          getBrevoContact: async (e) => (e === "b@x.com" ? { status: 404 } : { status: 200, body: { statistics: { opened: [{ campaignId: 1 }] } } }),
-        },
-        [sup("a@x.com", "curated:a", 1), sup("b@x.com", "curated:b", 1)],
-      ),
-    );
-    assert.deepEqual(r.skipped, { ativo_no_kit: 1, contato_ausente_na_brevo: 1 });
-    assert.equal(r.failed, 0);
   });
 });
 

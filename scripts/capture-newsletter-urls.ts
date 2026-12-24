@@ -34,7 +34,7 @@
  * Senders config: read from platform.config.json > newsletter_auto_capture.senders
  * (optional -- if absent, all threads in the input are processed).
  *
- * Refactored from auto-forward-newsletters.ts — #1514 origin, #1520 refactor.
+ * Refactored from auto-forward-newsletters.ts (removido na #16520) — #1514 origin, #1520.
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -55,7 +55,7 @@ import { classifySender, configSendersOf, resolveSenderRegistry, senderKey } fro
 import { logEvent } from "./lib/run-log.ts";
 import { unionNewsletterMentions } from "./lib/newsletter-mention-bonus.ts"; // #9365
 // #2834: stripHtml consolidado em lib/strip-html.ts (era byte-idêntico ao
-// de auto-forward-newsletters.ts). Reexportado aqui pra não quebrar imports
+// do auto-forward antigo). Reexportado aqui pra não quebrar imports
 // existentes deste módulo (incl. test/capture-newsletter-urls.test.ts).
 import { stripHtml } from "./lib/strip-html.ts";
 export { stripHtml };
@@ -251,7 +251,7 @@ export interface CapturedCursor {
   /**
    * Lista legada (pré-#9368) — ids consumidos pelo regime de cursor global.
    * Continua sendo escrita (superset) pra compat com leitores antigos
-   * (`auto-forward-newsletters.ts`). Id presente SÓ aqui, sem entrada em
+   * (o auto-forward antigo, removido na #16520). Id presente SÓ aqui, sem entrada em
    * `threads`, é tratado como consumido (não há registro de edição pra
    * reofertar).
    */

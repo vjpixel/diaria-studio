@@ -2,7 +2,7 @@
  * Núcleo PURO do importador de lote curado pro canal `brevo_diaria` (#5841).
  *
  * O I/O (leitura do arquivo, MillionVerifier, escrita na Brevo, store, log)
- * vive em `scripts/import-curated-batch-brevo.ts`; aqui só ficam as decisões,
+ * vivia no CLI do lote da #5841 (removido na #16520); aqui ficam as decisões,
  * pra serem testáveis sem tocar rede, `data/` real, nem `process.env`.
  *
  * ## Contexto (#5841)

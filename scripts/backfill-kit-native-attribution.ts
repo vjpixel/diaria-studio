@@ -6,8 +6,8 @@
  * Kit (`https://diar-ia-br.kit.com/`) — caminho que não passa por
  * `subscribeToKit` (`workers/poll/src/subscribe.ts`), então nenhum dos
  * nossos custom fields é escrito e o assinante fica com os 10 campos
- * `null`. `scripts/backfill-kit-attribution.ts` (#6318) não cobre este
- * caso: aquele script recupera a partir do snapshot da Beehiiv, e quem
+ * `null`. O backfill one-shot da #6318 (removido na #16520) não cobria este
+ * caso: aquele script recuperava a partir do snapshot da Beehiiv, e quem
  * entra pelo form nativo nunca esteve na Beehiiv — nasceu direto no Kit.
  *
  * O dado não está perdido: o Kit guarda a atribuição NATIVA do form no
@@ -26,10 +26,10 @@
  * respondendo "esta visita não trouxe atribuição nenhuma", caso legítimo.
  * `semOrigem` é outra população: quem não tem bloco `attribution` NENHUM
  * (tipicamente criado via API, não pelo form) — fora do escopo deste
- * script, candidato do #6318 (`backfill-kit-attribution.ts`) se casar com
+ * script, candidato do backfill da #6318 se casasse com
  * o snapshot da Beehiiv.
  *
- * **Dry-run por padrão** (mesma convenção de `backfill-kit-attribution.ts`
+ * **Dry-run por padrão** (mesma convenção dos demais backfills
  * e `sync-apoio-nivel-*.ts`): imprime o plano completo e só escreve com
  * `--push`.
  *
@@ -48,7 +48,7 @@ import { montarPlanoNativo, type KitSubscriberComAtribuicao } from "./lib/kit-at
 import { listAllKitSubscribers, updateSubscriberFields } from "./lib/kit-subscribers.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 
-/** Mesmo espaçamento de `backfill-kit-attribution.ts` — endpoints
+/** Mesmo espaçamento do backfill da #6318 — endpoints
  *  singulares do Kit dão 429 depois de algumas dezenas de chamadas sem
  *  pausa (achado do #6047). */
 const REQUEST_SPACING_MS = 350;
@@ -80,7 +80,7 @@ export async function main(rootDirOverride?: string): Promise<void> {
   const kitConfig = kitConfigResult.config;
 
   // `status: "all"` inclui cancelados — mesmo racional de
-  // `backfill-kit-attribution.ts`: a atribuição de quem cancelou continua
+  // backfill da #6318: a atribuição de quem cancelou continua
   // valendo pra análise de churn por canal.
   const kitSubs = await listAllKitSubscribers(kitConfig, { status: "all", includeAttribution: true });
   const kit: KitSubscriberComAtribuicao[] = kitSubs.map((s) => ({

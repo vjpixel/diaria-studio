@@ -1,18 +1,15 @@
 /**
  * scripts/lib/google-ads-enhanced-conversions.ts (#7770)
  *
- * Núcleo do upload de Enhanced Conversions for Leads pro Google Ads —
- * recupera cadastros reais que chegaram durante a janela quebrada de
+ * Núcleo de Enhanced Conversions for Leads pro Google Ads, criado pra
+ * recuperar cadastros reais que chegaram durante a janela quebrada de
  * 05-06/09/2026 (rótulo de conversão morto, ver #7523) e que o Google nunca
  * viu. Sem `gclid` (decisão #5499 item 7), o único caminho é casar por
- * e-mail hasheado (SHA-256) via `ConversionUploadService.
- * uploadClickConversions` com `user_identifiers` em vez de `gclid`.
+ * e-mail hasheado (SHA-256) com `user_identifiers` em vez de `gclid`.
  *
  * ESCOPO DESTE MÓDULO: normalização/hash de e-mail, filtro de e-mails de
- * teste, validação do corte de segurança, montagem do payload REST, e o
- * POST em si (injetável, mesma disciplina de `fetchGoogleAdsSpendRows` em
- * `google-ads-ingest.ts`). A renovação de access token é REUSADA de lá
- * (`refreshGoogleAdsAccessToken`) — não duplicada aqui.
+ * teste, validação do corte de segurança e montagem do payload REST. O POST
+ * em `uploadClickConversions` saiu na #16520 junto com o uploader.
  *
  * ## ESTE MÓDULO NÃO RESOLVE A ISSUE INTEIRA (#7770, #8023)
  *
@@ -21,24 +18,21 @@
  *
  *   1. **Ação do editor no painel do Google Ads**: aceitar os termos de
  *      dados do cliente e habilitar Enhanced Conversions for Leads na
- *      conta. Sem isso a API recusa o upload (a chamada de rede vai falhar
- *      até essa ação acontecer).
+ *      conta. Sem isso a API recusa o upload.
  *   2. **A ação de conversão de destino já existe** — `Cadastro newsletter
  *      (recuperação #7770)` (`7758161410`, `UPLOAD_CLICKS`) já recebeu o
  *      upload original por click-id (21 gclid + 2 wbraid, ver #8023). O id
  *      vai em `--conversion-action-id`, sem default.
  *   3. **A lista real de e-mails/timestamps/click-ids** não é gerada por
- *      este script — ver a docstring do CLI
- *      (`scripts/upload-google-ads-enhanced-conversions.ts`) pra como
- *      derivá-la do Kit.
+ *      este módulo (o CLI de upload direto da #7770
+ *      foi removido na #16520; o envio vivo é
+ *      `upload-google-ads-confirmations.ts`, pela Data Manager).
  *   4. **Reautorização OAuth com escopo `datamanager`** (#8023, decisão do
  *      editor) — ação manual do editor via
  *      `doppler run -- npx tsx scripts/google-ads-associate-token.ts --auth`.
- *      Este módulo já sobe o hash de e-mail via `uploadClickConversions`
- *      (Google Ads API padrão, escopo `adwords` — não exige `datamanager`
- *      hoje), mas o escopo é pré-requisito de conta pro Google habilitar
- *      Enhanced Conversions for Leads e pra uso futuro da Data Manager API
- *      propriamente dita.
+ *      O hash de e-mail deste payload é o formato da Google Ads API (escopo
+ *      `adwords`); o escopo `datamanager` é pré-requisito de conta pra
+ *      Enhanced Conversions for Leads e pra Data Manager API.
  *
  * ## #8023 — hash de e-mail como PARÂMETRO ADICIONAL, não substituto do click-id
  *
@@ -58,7 +52,7 @@
  * duplicaria a contagem no histórico da conta. `validateSignupRecords`
  * recusa o LOTE INTEIRO (nenhuma linha é enviada, nem as anteriores ao
  * corte) quando encontra qualquer timestamp posterior, a menos que
- * `--allow-past-cutoff` seja passado explicitamente — decisão deliberada de
+ * a opção `allowPastCutoff` seja passada explicitamente — decisão deliberada de
  * "tudo ou nada com gate": um lote com 1 linha pós-corte provavelmente tem
  * o range errado inteiro (export malfeito, fuso trocado), e enviar as
  * demais silenciosamente mascararia esse erro maior.
@@ -78,7 +72,6 @@
  */
 
 import { createHash } from "node:crypto";
-import type { GoogleAdsAuthConfig } from "./google-ads-ingest.ts";
 
 // ---------------------------------------------------------------------------
 // Normalização + hash de e-mail (Enhanced Conversions exige SHA-256 do
@@ -180,7 +173,7 @@ export interface ValidatedConversion {
   hashedEmail: string;
   conversionDateTime: string;
   /** `true` quando o timestamp é posterior ao corte E `allowPastCutoff` foi
-   *  passado explicitamente — sinal pro CLI destacar mesmo tendo sido
+   *  passado explicitamente — sinal pro chamador destacar mesmo tendo sido
    *  aceito. */
   pastCutoff: boolean;
   /** Click id opcional (#8023) — repassado de `SignupRecordInput`, ver ali. */
@@ -303,8 +296,8 @@ export function validateSignupRecords(
       reason:
         `${violatingRows.length} cadastro(s) com timestamp posterior ao corte de segurança ` +
         `${ENHANCED_CONVERSIONS_CUTOFF_ISO} (a partir dali a tag do GTM já registra ao vivo — subir de ` +
-        `novo duplicaria a contagem no histórico da conta). Nenhuma conversão foi enviada. Passe ` +
-        `--allow-past-cutoff só se tiver certeza de que esses cadastros específicos ainda não foram ` +
+        `novo duplicaria a contagem no histórico da conta). Nenhuma conversão foi enviada. Ligue a ` +
+        `opção allowPastCutoff só se tiver certeza de que esses cadastros específicos ainda não foram ` +
         `contados pela tag ao vivo.`,
       violatingRows,
     };
@@ -363,11 +356,8 @@ export interface ClickConversionPayload {
 export interface UploadClickConversionsPayload {
   conversions: ClickConversionPayload[];
   partialFailure: true;
-  /** Sempre `false` neste caminho — o modo dry-run do CLI nunca chega a
-   *  montar/enviar uma chamada de rede (ver docstring do CLI), então não há
-   *  uso pra `validateOnly: true` aqui. Campo mantido explícito no payload
-   *  porque é assim que a API real distingue os dois modos, caso um
-   *  chamador futuro precise ligar essa opção. */
+  /** Sempre `false`: o builder só monta o payload de gravação. Campo mantido
+   *  explícito porque é assim que a API distingue validação de gravação. */
   validateOnly: false;
 }
 
@@ -438,36 +428,9 @@ export function buildUploadClickConversionsPayload(
 // Parsing de input (CSV/JSON) — puro, recebe o conteúdo já lido do disco
 // ---------------------------------------------------------------------------
 
-export interface ParseSignupInputResult {
-  records: SignupRecordInput[];
-  parseErrors: string[];
-}
-
-/** Aceita cabeçalhos `email`/`Email` e `signup_timestamp`/`signupTimestamp`/
- *  `timestamp` (case-sensitive nas 3 variantes, mas cobre os nomes mais
- *  prováveis de um export manual do Kit). @pure — recebe o conteúdo já lido,
- *  não abre arquivo. */
-export function parseSignupCsv(content: string, parseCsvFn: (content: string) => { data: unknown[]; errors: Array<{ row?: number; message: string }> }): ParseSignupInputResult {
-  const result = parseCsvFn(content);
-  const parseErrors = result.errors.map(
-    (e) => `linha ${typeof e.row === "number" ? e.row + 2 : "?"}: ${e.message}`,
-  );
-  const records: SignupRecordInput[] = (result.data as Array<Record<string, string>>).map((row) => ({
-    email: (row.email ?? row.Email ?? "").trim(),
-    signupTimestamp: (row.signup_timestamp ?? row.signupTimestamp ?? row.timestamp ?? "").trim(),
-    // #8023 — click id opcional, colunas adicionais que o CSV de recuperação
-    // do #7770 já carrega (21 gclid + 2 wbraid); ausentes em qualquer linha
-    // que não tenha click id, sem quebrar o parser de e-mail-só existente.
-    gclid: (row.gclid ?? row.Gclid ?? row.GCLID ?? "").trim() || undefined,
-    wbraid: (row.wbraid ?? row.Wbraid ?? row.WBRAID ?? "").trim() || undefined,
-    gbraid: (row.gbraid ?? row.Gbraid ?? row.GBRAID ?? "").trim() || undefined,
-  }));
-  return { records, parseErrors };
-}
-
 /** @pure — recebe o conteúdo já lido, não abre arquivo. Lança em JSON
  *  malformado/formato inesperado (não há "linha parcial" sensata pra
- *  recuperar de um JSON quebrado, diferente do CSV linha-a-linha acima). */
+ *  recuperar de um JSON quebrado). */
 export function parseSignupJson(content: string): SignupRecordInput[] {
   const parsed: unknown = JSON.parse(content);
   if (!Array.isArray(parsed)) {
@@ -480,7 +443,7 @@ export function parseSignupJson(content: string): SignupRecordInput[] {
     const r = row as Record<string, unknown>;
     const email = String(r.email ?? "").trim();
     const signupTimestamp = String(r.signupTimestamp ?? r.signup_timestamp ?? "").trim();
-    // #8023 — click id opcional, mesma lógica do parser de CSV acima.
+    // #8023 — click id opcional, mesma lógica do parser antigo de CSV.
     // `null`/`undefined` tratados como ausente (achado do review: um
     // `"gclid": null` explícito no JSON viraria a STRING "null" sem este
     // guard, em vez de ausente).
@@ -489,64 +452,4 @@ export function parseSignupJson(content: string): SignupRecordInput[] {
     const gbraid = r.gbraid == null ? undefined : String(r.gbraid).trim() || undefined;
     return { email, signupTimestamp, gclid, wbraid, gbraid };
   });
-}
-
-// ---------------------------------------------------------------------------
-// Upload real (injetável — mesma disciplina de `fetchGoogleAdsSpendRows` em
-// google-ads-ingest.ts: nunca lança, todo estado vira retorno)
-// ---------------------------------------------------------------------------
-
-export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
-
-/** Mesmo default de `google-ads-ingest.ts` (`DEFAULT_API_VERSION`, não
- *  exportado de lá) — duplicado aqui de propósito em vez de importado,
- *  porque essa constante não é exportada pelo módulo original; mudar a
- *  versão em produção exige atualizar as duas ocorrências. */
-const DEFAULT_API_VERSION = "v25";
-
-export type UploadClickConversionsResult =
-  | { ok: true; response: unknown }
-  | { ok: false; error: string };
-
-/**
- * POST `customers/{id}:uploadClickConversions`. Nunca lança — falha de
- * rede, HTTP não-2xx ou corpo não-JSON viram `{ ok: false, error }`.
- */
-export async function uploadClickConversions(
-  fetchImpl: FetchLike,
-  auth: GoogleAdsAuthConfig,
-  accessToken: string,
-  payload: UploadClickConversionsPayload,
-): Promise<UploadClickConversionsResult> {
-  const apiVersion = auth.apiVersion ?? DEFAULT_API_VERSION;
-  const customerId = auth.customerId.replace(/[^0-9]/g, "");
-  const url = `https://googleads.googleapis.com/${apiVersion}/customers/${customerId}:uploadClickConversions`;
-
-  let res: Response;
-  let text: string;
-  try {
-    res = await fetchImpl(url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "developer-token": auth.developerToken,
-        "login-customer-id": auth.loginCustomerId.replace(/[^0-9]/g, ""),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-    text = await res.text();
-  } catch (e) {
-    return { ok: false, error: `falha de rede em uploadClickConversions: ${e instanceof Error ? e.message : e}` };
-  }
-
-  if (!res.ok) {
-    return { ok: false, error: `uploadClickConversions respondeu HTTP ${res.status}: ${text.slice(0, 800)}` };
-  }
-
-  try {
-    return { ok: true, response: JSON.parse(text) };
-  } catch {
-    return { ok: false, error: `uploadClickConversions respondeu corpo não-JSON (HTTP ${res.status}): ${text.slice(0, 200)}` };
-  }
 }

@@ -117,8 +117,8 @@ export function main(argv: string[], repoRootAbs: string, deps: CheckedNodeBinar
   return 0;
 }
 
-/** Entrada de CLI. Exportada para o shim do caminho antigo
- * (`scripts/overnight/setup-edicao-schedule-systemd.ts`, #14121). */
+/** Entrada de CLI. Exportada para os testes (o shim do caminho antigo, #14121,
+ * foi removido na #16520). */
 export function runCli(): never {
   const repoRootAbs = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
   process.exit(main(process.argv.slice(2), repoRootAbs));

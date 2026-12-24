@@ -363,7 +363,7 @@ interface DeliveredStats {
  * string ambígua MAS parseável (dia ≤12, então "faz sentido" nos dois
  * formatos) passava direto e corrompia `last_sent_at` em silêncio. Este
  * regex (`ISO_LIKE_DATE_RE`, `lib/iso-like-date.ts` — fonte única, reusada
- * também pelo reparo em `repair-clarice-last-sent-at-format.ts`) exige o
+ * também pelo reparo one-shot da #8033, removido na #16520) exige o
  * formato ISO-like ANTES de sequer chamar `Date.parse` — qualquer outro
  * formato (incluindo o ambíguo DD-MM) é tratado como inválido/descartado,
  * nunca "adivinhado".

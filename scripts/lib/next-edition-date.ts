@@ -7,11 +7,9 @@
  * Ex.: pesquisa roda em 2026-04-26 (BRT) → edição é 260427.
  *
  * Usado por `scripts/clarice-db-summary.ts` (cálculo de próxima edição pro
- * summary). Também consumido por `scripts/edicao-agendada/calc-next-edition-date.ts`
- * — CLI wrapper escrito pro runner agendado
- * `scripts/edicao-agendada/run-scheduled-edicao.ps1` (antes em
- * `scripts/overnight/`, hoje shim, #14121); estado operacional de cada via em
- * docs/scheduled-edicao-setup.md.
+ * summary). Também usado pelo runner da edição
+ * agendada (`scripts/edicao-agendada/run-scheduled-edicao.ts`); estado
+ * operacional de cada via em docs/scheduled-edicao-setup.md.
  * Extraído como lib para permitir testes determinísticos (#633 / #2068).
  */
 

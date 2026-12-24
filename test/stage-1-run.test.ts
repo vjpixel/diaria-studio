@@ -21,7 +21,6 @@ import {
   editionIsoFromAammdd,
   isoDateOnly,
   subtractDaysIso,
-  defaultWindowDays,
   computePrevEditionFromPastRaw,
   mergeJsonArrays,
   applyLinkVerifyAnnotations,
@@ -114,7 +113,7 @@ describe("parseStepJson", () => {
 // Datas (mesmos helpers de stage-0-run.ts, duplicados aqui — sanity)
 // ---------------------------------------------------------------------------
 
-describe("editionIsoFromAammdd / isoDateOnly / subtractDaysIso / defaultWindowDays", () => {
+describe("editionIsoFromAammdd / isoDateOnly / subtractDaysIso", () => {
   it("editionIsoFromAammdd converte AAMMDD -> YYYY-MM-DD", () => {
     assert.equal(editionIsoFromAammdd("260423"), "2026-04-23");
   });
@@ -126,14 +125,6 @@ describe("editionIsoFromAammdd / isoDateOnly / subtractDaysIso / defaultWindowDa
   });
   it("subtractDaysIso subtrai dias em UTC", () => {
     assert.equal(subtractDaysIso("2026-04-23", 4), "2026-04-19");
-  });
-  it("defaultWindowDays: quarta/quinta/sexta -> 3", () => {
-    assert.equal(defaultWindowDays(new Date("2026-04-22T00:00:00Z")), 3); // quarta
-    assert.equal(defaultWindowDays(new Date("2026-04-24T00:00:00Z")), 3); // sexta
-  });
-  it("defaultWindowDays: segunda/terça/fds -> 4", () => {
-    assert.equal(defaultWindowDays(new Date("2026-04-20T00:00:00Z")), 4); // segunda
-    assert.equal(defaultWindowDays(new Date("2026-04-26T00:00:00Z")), 4); // domingo
   });
 });
 
@@ -1585,6 +1576,29 @@ describe("runStage1 --phase post-gate", () => {
       return runStage1(["--phase", "post-gate", "--edition", "260423", "--auto"], deps).then((result) => {
         assert.equal(result.code, 0);
         assert.ok(result.notes.some((n) => n.includes("MESMO FATO — D1") && n.includes("261002") && n.includes("190, 379")));
+      });
+    });
+  });
+
+  it("#16602 --md --origem agente: repassa a flag e anota trocas e avisos", () => {
+    return withTmpRoot("stage-1-run-p5-origem-", (root, editionDir) => {
+      writeFileSync(resolve(root, "data", "inbox.md"), "conteúdo do inbox", "utf8");
+      const gate_provenance = {
+        trocas_repetidas: [{ removido: "https://a.example.com/x", substituto: null, motivo: "m" }],
+        avisos_troca: ["sem destaque negativo"],
+      };
+      const { exec, calls } = makeFakeExec({
+        ...happyHandlers(),
+        "apply-gate-edits.ts": () => ({ code: 0, stdout: JSON.stringify({ gate_provenance }), stderr: "" }),
+      });
+      const deps = { ...baseDeps(), ...tmpDeps(root, editionDir, { exec, now: () => new Date("2026-04-23T08:00:00Z") }) } as Stage1RunDeps;
+      return runStage1(["--phase", "post-gate", "--edition", "260423", "--md", "x.md", "--origem", "agente"], deps).then((result) => {
+        assert.equal(result.code, 0);
+        const call = calls.find((c) => c.script.endsWith("apply-gate-edits.ts"))!;
+        assert.deepEqual(call.args.slice(-2), ["--origem", "agente"]);
+        const notes = result.notes.join("\n");
+        assert.match(notes, /a\.example\.com\/x → sem substituto/);
+        assert.match(notes, /sem destaque negativo/);
       });
     });
   });

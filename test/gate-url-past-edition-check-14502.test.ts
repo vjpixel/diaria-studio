@@ -195,6 +195,30 @@ describe("swap-destaque --promote: URL repetida (#14502)", () => {
   });
 });
 
+describe("swap-destaque --promote runners_up: já publicado (#16602)", () => {
+  it("avisa sem bloquear quando o marcador só está no 01-categorized.json", () => {
+    const { root, dir, past } = makeEdition();
+    try {
+      const approvedPath = join(dir, "_internal", "01-approved.json");
+      const approved = JSON.parse(readFileSync(approvedPath, "utf8"));
+      approved.runners_up = [{ url: FRESH, article: { url: FRESH, title: "Nova" } }];
+      writeFileSync(approvedPath, JSON.stringify(approved));
+      writeFileSync(
+        join(dir, "_internal", "01-categorized.json"),
+        JSON.stringify({ radar: [{ url: FRESH, dedup_destaque_only: "saiu no RADAR de 01/09" }] }),
+      );
+      const out = run("swap-destaque.ts", [
+        "--edition", "261130", "--edition-dir", dir, "--promote", "runners_up:0", "--demote", "d3",
+        "--past-editions", past, "--dry-run",
+      ]);
+      assert.equal(out.status, 0, out.stderr);
+      assert.ok(JSON.parse(out.stdout).warnings.some((w: string) => /já foi publicado/.test(w)));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("swap-destaques --d{N}-url: URL repetida (#14502)", () => {
   it("recusa sem --force; com --force segue com aviso", () => {
     const { root, dir, past } = makeEdition();

@@ -2,15 +2,11 @@
 
 Só medição: o detector do `build` (`speechIslands` + F0, #12089) não muda.
 
-## Como reproduzir
+## Como foi medido
 
-```
-python -P scripts/video/vad_probs.py {bruto-multi-16k.wav} probs.json     # medir user+sys com `time`
-npx tsx scripts/video-vad-vs-energia.ts AAMMDD --audio {bruto-multi-16k.wav} \
-  --vad-probs probs.json --silero-cpu-s {user+sys} --record data/video-xml-vs-final/AAMMDD.json --out cmp.json
-```
-
-Lógica pura: `scripts/lib/diaria/video-vad-vs-energy.ts` (teste `test/video-vad-vs-energy-13598.test.ts`).
+O CLI e a lib da medição (`video-vad-vs-energia.ts`, `video-vad-vs-energy.ts`)
+foram removidos na #16520, com a medição concluída (#13598); ficam no
+histórico do git. As probabilidades saíam de `scripts/video/vad_probs.py`.
 As ilhas do Silero usam limiar 0,5 e a mesma união (0,32 s) e ilha mínima (0,06 s) do detector de energia.
 Referência do editor (registro do #13196): fala = clipes mantidos com as pontas ajustadas, menos as pausas
 internas que ele pulou; pausa cortada = essas pausas internas; ambas encolhidas 120 ms por ponta.

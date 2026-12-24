@@ -49,7 +49,7 @@ separado da busca.
 ## Regras
 
 - **Somente leitura.** O script nunca escreve em `source-health.json` nem nos
-  logs individuais — só `record-source-run(s).ts` escreve.
+  logs individuais — só `record-source-runs.ts` escreve.
 - Se o usuário pedir "resetar" uma fonte, mover `data/sources/{slug}.jsonl` →
   `data/sources/{slug}.jsonl.bak-{timestamp}` e zerar a entrada da fonte em
   `source-health.json` manualmente. Nunca deletar sem backup — fora do
