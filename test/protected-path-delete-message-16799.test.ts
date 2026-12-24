@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { protectedPathWriteReason } from "../scripts/lib/protected-path-bash-write.mjs";
 
 describe("mensagem do guard quando o alvo é apagar (#16799)", () => {
-  const dir = ".claude/skills/velha";
+  const dir = "/r/.claude/skills/velha";
   for (const [kind, command] of [
     ["rm", "rm --"],
     ["unlink", "rm --"],
@@ -23,12 +23,12 @@ describe("mensagem do guard quando o alvo é apagar (#16799)", () => {
   });
   it("espaço e metacaractere vão entre aspas", () => {
     for (const [name, shown] of [
-      ["a b", '".claude/skills/a b"'],
-      ["a;b", "'.claude/skills/a;b'"],
-      ["a&$b", "'.claude/skills/a&$b'"],
-      ["a'b", "'.claude/skills/a'\\''b'"],
+      ["a b", '"/r/.claude/skills/a b"'],
+      ["a;b", "'/r/.claude/skills/a;b'"],
+      ["a&$b", "'/r/.claude/skills/a&$b'"],
+      ["a'b", "'/r/.claude/skills/a'\\''b'"],
     ]) {
-      const msg = protectedPathWriteReason({ kind: "rm", path: `.claude/skills/${name}` });
+      const msg = protectedPathWriteReason({ kind: "rm", path: `/r/.claude/skills/${name}` });
       assert.ok(msg.includes(`\`rm -- ${shown}\``), msg);
     }
   });
@@ -36,7 +36,7 @@ describe("mensagem do guard quando o alvo é apagar (#16799)", () => {
     assert.match(protectedPathWriteReason({ kind: "rm", path: "/c/r/.claude/skills/x" }), /Git Bash/);
   });
   it("alvo que sozinho não localiza o arquivo não vira comando", () => {
-    for (const path of ["*", ".", "SKILL.md", ".mcp.json"]) {
+    for (const path of ["*", ".", "SKILL.md", ".mcp.json", ".claude/skills/x", ".claude", "../wt/.git/config", "$D/.claude/skills/x", "/r/.claude/skills/*", "/r/.claude/skills/x?", "/r/.claude/skills/[ab]"]) {
       const msg = protectedPathWriteReason({ kind: "rm", path, recursive: true });
       assert.match(msg, /Não há comando pronto/, path);
       assert.doesNotMatch(msg, /`rm( -r)? -- /, path);

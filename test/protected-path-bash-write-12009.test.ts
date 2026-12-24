@@ -487,18 +487,29 @@ describe("mensagem de bloqueio: contorno para texto citado no código (#12780)",
     assert.doesNotMatch(protectedPathWriteReason(f), /#12780/);
   });
   it("rm e git rm: segue bloqueando e a mensagem traz o comando para o editor (#16799)", () => {
+    const abs = `/home/u/diaria-studio/${SKILL}`;
     for (const [cmd, shown] of [
-      [`rm ${SKILL}`, `rm -- ${SKILL}`],
-      [`rm -rf ${SKILL}`, `rm -r -- ${SKILL}`],
-      [`git rm -r ${SKILL}`, `git rm -r -- ${SKILL}`],
+      [`rm ${abs}`, `rm -- ${abs}`],
+      [`rm -rf ${abs}`, `rm -r -- ${abs}`],
+      [`git rm -r ${abs}`, `git rm -r -- ${abs}`],
     ]) {
       const f = find(cmd);
       assert.ok(f, cmd);
       assert.ok(protectedPathWriteReason(f).includes(`\`${shown}\``), protectedPathWriteReason(f));
     }
   });
-  it("alvo relativo a cd/-C não vira comando pronto (#16799)", () => {
-    for (const cmd of ["cd .claude/skills/x && rm *", "git -C .claude/skills/x rm -r .", "cd .claude/skills/x && rm SKILL.md"]) {
+  it("alvo relativo ou com curinga não vira comando pronto (#16799)", () => {
+    for (const cmd of [
+      "cd .claude/skills/x && rm *",
+      "git -C .claude/skills/x rm -r .",
+      "cd .claude/skills/x && rm SKILL.md",
+      "git -C ../wt rm -r .claude/skills/x",
+      "cd .. && rm -rf .claude",
+      `rm ${SKILL}`,
+      "rm /home/u/diaria-studio/.claude/skills/x/*",
+      "rm /home/u/diaria-studio/.claude/skills/x?",
+      "rm /home/u/diaria-studio/.claude/skills/[ab]",
+    ]) {
       const f = find(cmd);
       assert.ok(f, cmd);
       const msg = protectedPathWriteReason(f);

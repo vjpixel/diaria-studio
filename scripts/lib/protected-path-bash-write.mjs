@@ -2425,26 +2425,29 @@ const DELETE_COMMANDS = new Map([
 ]);
 
 /**
- * O alvo, sozinho, diz onde fica? Sem isso ele era relativo a um `cd`/`-C`, e
- * um comando pronto rodado na raiz apagaria outra coisa (`rm -r -- *`). Nome
- * solto protegido (`.mcp.json`) também não basta: não diz a pasta.
+ * O alvo diz sozinho onde fica? Só caminho absoluto (`/`, `X:/`, `~/`) e sem
+ * curinga: um relativo, mesmo com `.claude/`, depende da pasta (`cd ..`,
+ * `git -C ../wt`, cwd num worktree), e o comando pronto apagaria outra coisa.
  */
 function isSelfLocatingTarget(path) {
-  return isProtectedPath(path, "") && /(^|\/)\.(claude|git)(\/|$)/.test(toPosix(path));
+  const p = toPosix(path);
+  return /^(\/|[A-Za-z]:\/|~\/)/.test(p) && !/[*?[{]/.test(p) && isProtectedPath(p, "");
 }
 
 function quoteDeleteTarget(path) {
-  // Sem aspas quando dá: entre aspas o glob (`x/*`) deixaria de expandir.
-  if (/[;&'$`"|<>()#!\\]/.test(path)) return `'${path.replace(/'/g, "'\\''")}'`;
-  return /\s/.test(path) ? `"${path}"` : path;
+  // `~/` fica fora das aspas: entre aspas não expande.
+  const home = path.startsWith("~/") ? "~/" : "";
+  const rest = path.slice(home.length);
+  if (/[;&'$`"|<>()#!\\]/.test(rest)) return `${home}'${rest.replace(/'/g, "'\\''")}'`;
+  return /\s/.test(rest) ? `${home}"${rest}"` : path;
 }
 
 function deleteCommandHint(finding, verb) {
   if (!isSelfLocatingTarget(finding.path)) {
     return (
-      "Não há comando pronto: o alvo foi lido em relação à pasta do comando tentado (`cd`/`-C`), e rodado em " +
-      `outro lugar apagaria outra coisa. Monte o \`${verb}\` com o caminho completo de cada alvo a partir da ` +
-      "raiz do repo e mostre a ele para rodar no terminal. "
+      "Não há comando pronto: o alvo é relativo à pasta do comando tentado (cwd, `cd`, `-C`) ou tem curinga, " +
+      `e rodado em outro lugar apagaria outra coisa. Monte o \`${verb}\` com o caminho absoluto de cada alvo ` +
+      "e mostre a ele para rodar no terminal. "
     );
   }
   const flag = finding.recursive ? " -r" : "";
@@ -2454,8 +2457,8 @@ function deleteCommandHint(finding, verb) {
       : "";
   const gitBash = /^\/[a-zA-Z]\//.test(finding.path) ? "O caminho `/c/...` é do Git Bash: rode nele. " : "";
   return (
-    `Mostre a ele o comando para rodar no terminal, na raiz do repo: \`${verb}${flag} -- ${quoteDeleteTarget(finding.path)}\` ` +
-    "(se o comando tentado usava `cd`/`-C`, confira antes o caminho completo; inclua os demais alvos, se havia mais de um). " +
+    `Mostre a ele o comando para rodar no terminal: \`${verb}${flag} -- ${quoteDeleteTarget(finding.path)}\` ` +
+    "(inclua os demais alvos, com caminho absoluto, se havia mais de um). " +
     noRecursion +
     gitBash
   );
