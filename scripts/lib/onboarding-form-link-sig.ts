@@ -7,7 +7,10 @@
  * sobrescrevia as respostas dela no KV.
  *
  * O link do e-mail D+6/lembrete leva `?email=...&sig=...`, com
- * `sig = base64url(HMAC-SHA256(segredo, "onboarding-form:v1:" + e-mail normalizado))`.
+ * `sig = v2.{validade epoch s}.base64url(HMAC-SHA256(segredo,
+ * "onboarding-form:v2:" + validade + ":" + e-mail normalizado))`, válida por
+ * 180 dias (#16371). O formato anterior (sem validade, contexto `v1`) segue
+ * aceito até `LEGACY_LINK_SIG_UNTIL`.
  * O Worker só mostra o formulário e só grava com `sig` válida para aquele
  * e-mail; o e-mail vai num campo oculto (não editável).
  *
@@ -35,6 +38,7 @@
  */
 
 import { normalizeFormEmail } from "./onboarding-form-contract.ts";
+import { LEGACY_LINK_SIG_UNTIL, LINK_SIG_MIN_REMAINING_SEC, LINK_SIG_TTL_SEC } from "./shared/link-sig-ttl.ts";
 
 /** Nome do secret no Worker e da var de ambiente do executor. */
 export const ONBOARDING_FORM_LINK_SECRET_ENV = "ONBOARDING_FORM_LINK_SECRET";
@@ -56,6 +60,8 @@ export const FORM_SIG_KIT_FIELD = "form_sig";
 /** Versão no material assinado: trocar o formato invalida links antigos de
  *  propósito, sem colidir com outro uso do mesmo segredo. */
 const SIG_CONTEXT = "onboarding-form:v1:";
+const SIG_V2_CONTEXT = "onboarding-form:v2:";
+const SIG_V2_RE = /^v2\.(\d{1,12})\.([A-Za-z0-9_-]+)$/;
 
 export type LinkSecretCheck = { ok: true; secret: string } | { ok: false; detalhe: string };
 
@@ -81,13 +87,40 @@ async function hmac(secret: string, message: string, context: string = SIG_CONTE
   return new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(context + message)));
 }
 
-/** Assinatura (base64url, sem padding) do e-mail normalizado. Lança com
- *  segredo ausente ou curto (`checkLinkSecret`): assinar com segredo fraco
- *  daria link forjável. */
-export async function signFormEmail(email: string, rawSecret: string): Promise<string> {
+function requireSecret(rawSecret: string): string {
   const s = checkLinkSecret(rawSecret);
   if (!s.ok) throw new Error(`[onboarding-form-link-sig] recusando assinar: ${s.detalhe}`);
-  return base64url(await hmac(s.secret, normalizeFormEmail(email)));
+  return s.secret;
+}
+
+async function signV2(secret: string, normalized: string, exp: number): Promise<string> {
+  return `v2.${exp}.${base64url(await hmac(secret, `${exp}:${normalized}`, SIG_V2_CONTEXT))}`;
+}
+
+/** Assinatura do e-mail normalizado, válida por `LINK_SIG_TTL_SEC`. Lança com
+ *  segredo ausente ou curto (`checkLinkSecret`): assinar com segredo fraco
+ *  daria link forjável. */
+export async function signFormEmail(email: string, rawSecret: string, nowMs: number = Date.now()): Promise<string> {
+  const secret = requireSecret(rawSecret);
+  return signV2(secret, normalizeFormEmail(email), Math.floor(nowMs / 1000) + LINK_SIG_TTL_SEC);
+}
+
+/**
+ * A assinatura já gravada serve para um e-mail novo? Só o formato com validade,
+ * certa para este e-mail e com pelo menos `LINK_SIG_MIN_REMAINING_SEC` de
+ * sobra. Quem não passa é regravado.
+ */
+export async function isReusableFormSig(
+  stored: string | null | undefined,
+  email: string,
+  rawSecret: string,
+  nowMs: number = Date.now(),
+): Promise<boolean> {
+  const m = SIG_V2_RE.exec(String(stored ?? ""));
+  if (!m) return false;
+  const exp = Number(m[1]);
+  if (exp - Math.floor(nowMs / 1000) < LINK_SIG_MIN_REMAINING_SEC) return false;
+  return constantTimeEqual(await signV2(requireSecret(rawSecret), normalizeFormEmail(email), exp), String(stored));
 }
 
 /** Compara em tempo constante (para o mesmo tamanho). */
@@ -99,13 +132,14 @@ export function constantTimeEqual(a: string, b: string): boolean {
 }
 
 /** Motivo da recusa, para o log do Worker (nunca o e-mail nem a assinatura). */
-export type FormSigRejection = "segredo_invalido" | "email_vazio" | "sig_vazia" | "sig_divergente";
+export type FormSigRejection = "segredo_invalido" | "email_vazio" | "sig_vazia" | "sig_divergente" | "sig_vencida";
 
 /** Verificação com motivo. Nunca lança. */
 export async function checkFormEmailSig(
   email: string | null | undefined,
   sig: string | null | undefined,
   rawSecret: string | null | undefined,
+  nowMs: number = Date.now(),
 ): Promise<{ ok: true } | { ok: false; reason: FormSigRejection }> {
   const s = checkLinkSecret(rawSecret);
   if (!s.ok) return { ok: false, reason: "segredo_invalido" };
@@ -113,7 +147,14 @@ export async function checkFormEmailSig(
   if (normalized === "") return { ok: false, reason: "email_vazio" };
   if (!sig) return { ok: false, reason: "sig_vazia" };
   try {
-    return constantTimeEqual(await signFormEmail(normalized, s.secret), sig) ? { ok: true } : { ok: false, reason: "sig_divergente" };
+    const m = SIG_V2_RE.exec(sig);
+    if (m) {
+      const exp = Number(m[1]);
+      if (!constantTimeEqual(await signV2(s.secret, normalized, exp), sig)) return { ok: false, reason: "sig_divergente" };
+      return exp * 1000 < nowMs ? { ok: false, reason: "sig_vencida" } : { ok: true };
+    }
+    if (!constantTimeEqual(base64url(await hmac(s.secret, normalized)), sig)) return { ok: false, reason: "sig_divergente" };
+    return nowMs > LEGACY_LINK_SIG_UNTIL ? { ok: false, reason: "sig_vencida" } : { ok: true };
   } catch {
     return { ok: false, reason: "sig_divergente" };
   }

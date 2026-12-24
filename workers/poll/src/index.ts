@@ -1851,7 +1851,18 @@ function handleRobotsTxt(): Response {
 
 import { checkKvRateLimit } from "../../../scripts/lib/shared/rate-limit.ts"; // #16388
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
-import { hardenIdentityResponse } from "../../../scripts/lib/shared/identity-request.ts";
+import {
+  hardenIdentityResponse,
+  logRequestWithoutIdentity,
+} from "../../../scripts/lib/shared/identity-request.ts";
+import { identityCookie, redirectToCleanUrl, urlWithCookieIdentity } from "../../../scripts/lib/shared/identity-cookie.ts";
+import { SETNAME_SIG_TTL_SEC, verifySetNameSig } from "./setname-sig";
+
+/** #16371: identidade do link "Ver leaderboard", fora da URL. */
+export const LEADERBOARD_ID_COOKIE = "__Host-diaria_lb_id";
+const LEADERBOARD_ID_PARAMS = ["email", "sig"] as const;
+/** Só as páginas HTML que leem `email`+`sig`. */
+const LEADERBOARD_PAGE_RE = /^\/leaderboard(\/\d{4}(-\d{2})?)?$/;
 import { withSecurityHeaders, withVaryCookie } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
 export default withSecurityHeaders(withPageUsage("poll", {
   // #3983: 3º parâmetro `ctx` (ExecutionContext), OPCIONAL — o Workers
@@ -1865,8 +1876,10 @@ export default withSecurityHeaders(withPageUsage("poll", {
   // tem `waitUntil` de verdade (ver guard em vote.ts) — nenhum comportamento
   // muda pra rotas que não `/vote`.
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
-    const url = new URL(request.url);
+    let url = new URL(request.url);
     const path = url.pathname;
+    // #16371: no lugar do log de invocação, desligado no wrangler.toml.
+    logRequestWithoutIdentity("poll_request", request);
 
     // #3116: extrai a Origin da request 1x aqui e anexa a `env` (spread) —
     // corsHeaders()/json() downstream (chamados por handleVote, handleStats,
@@ -1927,17 +1940,31 @@ export default withSecurityHeaders(withPageUsage("poll", {
     const brand = parseBrandParam(url.searchParams.get("brand"));
     const bEnv = brandedEnv(env, brand);
 
+    // #16371: link com assinatura válida → 303 para a URL limpa, com a
+    // identidade em cookie; na URL limpa o cookie volta só por dentro.
+    const leaderboardPage = LEADERBOARD_PAGE_RE.test(path) && (request.method === "GET" || request.method === "HEAD");
+    if (leaderboardPage && brand !== "web") {
+      const email = url.searchParams.get("email")?.toLowerCase().trim();
+      const sig = url.searchParams.get("sig");
+      if (email && sig && env.POLL_SECRET && (await verifySetNameSig(env.POLL_SECRET, brand, email, sig))) {
+        const cookie = identityCookie(LEADERBOARD_ID_COOKIE, url, LEADERBOARD_ID_PARAMS, SETNAME_SIG_TTL_SEC);
+        return applyFrameDenyHeaders(redirectToCleanUrl(url, LEADERBOARD_ID_PARAMS, cookie));
+      }
+      url = urlWithCookieIdentity(request, LEADERBOARD_ID_COOKIE, LEADERBOARD_ID_PARAMS) ?? url;
+    }
+
     const response = await routeRequest(request, url, path, env, bEnv, brand, ctx);
     // #3521: `/embed` declara sua PRÓPRIA política de embutimento (allowlist
     // de parceiros via CSP `frame-ancestors`, ver embed.ts); toda outra rota
     // recebe "nunca embutível" por padrão — ver rationale completo em
     // `applyFrameDenyHeaders` acima.
     // #16371: URL com e-mail ou assinatura → sem GTM e sem Referer.
-    const safe = await hardenIdentityResponse(request, response);
+    // A página identificada pelo cookie traz o e-mail no HTML: mesma regra.
+    const safe = await hardenIdentityResponse(url.href === request.url ? request : new Request(url, request), response);
     if (path === "/embed") return safe;
     const framed = applyFrameDenyHeaders(safe);
     // #16389: `/jogar` troca a página pelo gate conforme o cookie.
-    return path === "/jogar" ? withVaryCookie(framed) : framed;
+    return path === "/jogar" || leaderboardPage ? withVaryCookie(framed) : framed;
   },
   // #1077 → #1345: cron de reset mensal removido. Leaderboard agora é
   // indexado por publication date (score-by-month:{YYYY-MM}:{email}); reset

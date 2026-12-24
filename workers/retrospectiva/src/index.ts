@@ -700,13 +700,47 @@ export async function handleGet(request: Request, env: Env, fetchImpl: typeof fe
 }
 
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
-import { hardenIdentityResponse, logRequestWithoutIdentity } from "../../../scripts/lib/shared/identity-request.ts";
-import { withSecurityHeaders } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+import {
+  hardenIdentityResponse,
+  logRequestWithoutIdentity,
+} from "../../../scripts/lib/shared/identity-request.ts";
+import { identityCookie, redirectToCleanUrl, urlWithCookieIdentity } from "../../../scripts/lib/shared/identity-cookie.ts";
+import { withSecurityHeaders, withVaryCookie } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
+/** #16371: identidade do link (token ou e-mail), fora da URL. */
+export const RETRO_ID_COOKIE = "__Host-diaria_retro_id";
+const RETRO_ID_PARAMS = [APOIO_GATE_TOKEN_QUERY_PARAM, "email"] as const;
+const RETRO_ID_TTL_SEC = 30 * 24 * 60 * 60;
+
+/** Páginas com gate: host canônico, fora o índice, o sitemap e o robots. */
+function isGatedPageRequest(request: Request, url: URL): boolean {
+  return (
+    (request.method === "GET" || request.method === "HEAD") &&
+    url.host === new URL(RETROSPECTIVA_HOST).host &&
+    !["/", "/sitemap.xml", "/robots.txt"].includes(url.pathname)
+  );
+}
+
 export default withSecurityHeaders(withPageUsage("retrospectiva", {
   async fetch(request: Request, env: Env): Promise<Response> {
     // #16371: no lugar do log de invocação, desligado no wrangler.toml.
     logRequestWithoutIdentity("retrospectiva_request", request);
-    return hardenIdentityResponse(request, await routeRequest(request, env), [APOIO_GATE_TOKEN_QUERY_PARAM]);
+    const url = new URL(request.url);
+    if (!isGatedPageRequest(request, url)) {
+      return hardenIdentityResponse(request, await routeRequest(request, env), [APOIO_GATE_TOKEN_QUERY_PARAM]);
+    }
+    // Link com credencial → 303 para a URL limpa. O PDF fica na própria URL:
+    // gerenciador de download sem o cookie perderia o arquivo.
+    if (!url.pathname.endsWith(".pdf") && RETRO_ID_PARAMS.some((key) => url.searchParams.has(key))) {
+      return redirectToCleanUrl(url, RETRO_ID_PARAMS, identityCookie(RETRO_ID_COOKIE, url, RETRO_ID_PARAMS, RETRO_ID_TTL_SEC));
+    }
+    // `?entrar=1` é o pedido de digitar outro e-mail: o cookie não se intromete.
+    const identified = url.searchParams.has("entrar") ? null : urlWithCookieIdentity(request, RETRO_ID_COOKIE, RETRO_ID_PARAMS);
+    const inner = identified ? new Request(identified, request) : request;
+    const response = await hardenIdentityResponse(inner, await routeRequest(inner, env), [APOIO_GATE_TOKEN_QUERY_PARAM]);
+    if (!identified) return withVaryCookie(response);
+    const headers = new Headers(response.headers);
+    headers.set("Cache-Control", "private, no-store");
+    return withVaryCookie(new Response(response.body, { status: response.status, headers }));
   },
 }), { identityParams: ["t"] });
 
