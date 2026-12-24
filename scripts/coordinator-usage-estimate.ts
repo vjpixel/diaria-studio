@@ -359,7 +359,7 @@ export function estimateCoordinatorUsage(opts: {
   const startIso = sinceIso ?? "1970-01-01T00:00:00Z";
   let window: ReturnType<typeof collectUsageInWindow>;
   try {
-    window = collectUsageInWindow(transcriptsDir, startIso, endIso, { sessionId });
+    window = collectUsageInWindow(transcriptsDir, startIso, endIso, { sessionId, onlyTargetSession: true });
   } catch {
     return { status: "unavailable", reason: "session_file_not_found" };
   }
