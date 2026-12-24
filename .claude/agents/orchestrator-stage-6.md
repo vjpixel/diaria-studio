@@ -296,6 +296,8 @@ Este log vai no MESMO Bash do `schedule-newsletter-kit.ts` (#14039): `out=$(npx 
 
 **Guard refresh-dedup apos schedule confirmado:** rodar `/diaria-refresh-dedup`.
 
+**Correção depois de agendar** (só a pedido do editor; a Brevo fica de fora): `docs/post-schedule-edit.md` (`propagate-post-schedule-edit.ts`, `replace-linkedin-post.ts`).
+
 #### §6d-kit-social-retry — backstop de Threads/X (#7405, neutralizado pelo #7420)
 
 **Histórico:** `{edition_url}` costumava vir do `public_url`
@@ -329,10 +331,11 @@ legada pré-#7420, arquivos regravados) → re-dispatchar os 2 canais:
 2. **Twitter/X via Buffer MCP** — mesmo mecanismo do §5c-3b em
    `orchestrator-stage-5.md` (só a sessão do agente alcança): rodar
    `prep-twitter-posts.ts` de novo e, pra cada `posts` ainda sem entrada
-   `scheduled`/`published`/`draft` pra `platform:"twitter"` + `destaque`,
+   `scheduled`/`published`/`draft`/`send_unknown` pra `platform:"twitter"` + `destaque`,
    chamar `create_post` como em §5c-3b passo 2 **e gravar via
    `append-twitter-published.ts` (passo 3) logo em seguida** — sem isso o
    dedup não tem o que ler numa 2ª invocação, risco de duplicar post no X.
+   `to_check` do prep e erro no `create_post`: `docs/x-send-unknown.md`.
 
 Fail-soft nos 2 — nunca bloqueia o resto do Stage 6. Seguir pra §6d-brevo/§6e-nextags/§6f.
 

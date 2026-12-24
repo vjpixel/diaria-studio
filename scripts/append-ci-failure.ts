@@ -9,6 +9,11 @@
  * A extração de dados fica na instrução do orchestrator.
  *
  * Uso:
+ *   npx tsx scripts/append-ci-failure.ts --file entrada.json [--out <path>]
+ *   (JSON com workflow, branch, run_url, failed_at, summary). É a forma do
+ *   playbook: os campos vêm de e-mail e, em argumento de shell, crase ou
+ *   $(...) num título de commit seriam executados.
+ *
  *   npx tsx scripts/append-ci-failure.ts \
  *     --workflow "CI" \
  *     --branch "feat/x" \
@@ -63,13 +68,28 @@ function loadRunUrls(path: string): Set<string> {
   }
 }
 
+/** Lê `--file`; JSON ilegível ou campo que não é string = args inválidos (exit 2). */
+function readEntryFile(path: string): Record<string, string | undefined> {
+  let data: unknown;
+  try {
+    data = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
+  } catch (e) {
+    console.error(`--file ${path}: ${(e as Error).message}`);
+    process.exit(2);
+  }
+  const o = (data ?? {}) as Record<string, unknown>;
+  const str = (k: string) => (typeof o[k] === "string" ? (o[k] as string) : undefined);
+  return { workflow: str("workflow"), branch: str("branch"), "run-url": str("run_url"), summary: str("summary"), "failed-at": str("failed_at") };
+}
+
 function main(): void {
   const args = parseArgs(process.argv.slice(2)).values;
-  const { workflow, branch, "run-url": runUrl, summary, "failed-at": failedAt, out } = args;
+  const { out } = args;
+  const { workflow, branch, "run-url": runUrl, summary, "failed-at": failedAt } = args.file ? readEntryFile(args.file) : args;
 
   if (!workflow || !branch || !runUrl || !summary || !failedAt) {
     console.error(
-      "Uso: append-ci-failure.ts --workflow <name> --branch <branch> " +
+      "Uso: append-ci-failure.ts --file <entrada.json> | --workflow <name> --branch <branch> " +
         "--run-url <url> --summary <text> --failed-at <iso> [--out <path>]",
     );
     process.exit(2);

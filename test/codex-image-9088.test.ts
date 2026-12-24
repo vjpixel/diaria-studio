@@ -100,6 +100,20 @@ describe("codex-image (#9088)", () => {
     await assert.rejects(() => generateWithCodex(SD, "/nao/usado.jpg", { timeout_seconds: 7 }, run, generatedImagesDir), /CODEX_TIMEOUT após 7s/);
   });
 
+  it("timeout depois de gerar: aproveita a única imagem da sessão (#16273, #16584)", async () => {
+    const { generatedImagesDir } = await fixtureRun(1536, 1024);
+    // Como o Codex real preso: a sessão tem a imagem, o stdout tem o ID, nada foi copiado.
+    const run = () => ({
+      status: null,
+      stdout: JSON.stringify({ type: "thread.started", thread_id: "01234567-1234-1234-1234-123456789abc" }),
+      stderr: "",
+      error: { code: "ETIMEDOUT", message: "t" },
+    });
+    const out = join(mkdtempSync(join(tmpdir(), "codex-out-")), "o.jpg");
+    await generateWithCodex(SD, out, {}, run, generatedImagesDir);
+    assert.deepEqual([(await sharp(out).metadata()).width, existsSync(out)], [1600, true]);
+  });
+
   it("exit ≠ 0 do codex vira erro", async () => {
     const { run, generatedImagesDir } = await fixtureRun(10, 10, { status: 1 });
     await assert.rejects(() => generateWithCodex(SD, "/nao/usado.jpg", {}, run, generatedImagesDir), /CODEX_FAILED exit=1/);

@@ -218,11 +218,40 @@ describe("#16513: com o wrapper instalado, o gh se comporta igual", { skip: SKIP
     });
   });
 
+  // Com fim: `gh` órfão em laço infinito segura o pipe e trava o grupo de testes por 15 min.
+  const WAIT_10S = "i=0; while [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done\n";
+
+  it("SIGTERM assim que o gh nasce também o encerra", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gh-16513-race-"));
+    try {
+      const mark = join(dir, "terminado");
+      writeFakeGh(dir, `#!/bin/sh\ntrap 'echo x > ${mark}; exit 0' TERM\nkill -TERM $PPID\n${WAIT_10S}`);
+      // Segura o wrapper logo após o spawn, para o sinal chegar sempre nessa janela.
+      const preload = join(dir, "segura.cjs");
+      writeFileSync(
+        preload,
+        `const cp = require("node:child_process"); const { spawn } = cp;
+cp.spawn = (...a) => { const c = spawn(...a); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000); return c; };
+require("node:module").syncBuiltinESMExports();\n`,
+      );
+      const r = spawnSync(process.execPath, ["--require", preload, WRAPPER, "pr", "view", "1"], {
+        env: withoutGhCredentials({ ...process.env, PATH: `${dir}:/bin` }),
+        stdio: "ignore",
+        timeout: 20_000,
+      });
+      assert.equal(r.signal, null, "o wrapper morreu sem repassar o sinal");
+      assert.equal(r.status, 0);
+      assert.ok(existsSync(mark));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("SIGTERM no wrapper encerra o gh", async () => {
     const dir = mkdtempSync(join(tmpdir(), "gh-16513-term-"));
     try {
       const mark = join(dir, "terminado");
-      writeFakeGh(dir, `#!/bin/sh\ntrap 'echo x > ${mark}; exit 0' TERM\necho pronto\nwhile :; do sleep 0.1; done\n`);
+      writeFakeGh(dir, `#!/bin/sh\ntrap 'echo x > ${mark}; exit 0' TERM\necho pronto\n${WAIT_10S}`);
       const child = spawn(process.execPath, [WRAPPER, "pr", "view", "1"], {
         env: withoutGhCredentials({ ...process.env, PATH: `${dir}:/bin` }),
         stdio: ["ignore", "pipe", "ignore"],

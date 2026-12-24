@@ -207,6 +207,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gitEnv } from "./lib/git-env.ts";
 import { parseArgsWithTrueDefault as parseArgs, isMainModule, type ParsedArgs } from "./lib/cli-args.ts";
 import { listActiveSessions, type SessionRecord } from "./lib/session-registry.ts";
 import {
@@ -720,6 +721,7 @@ export function isHeadOnRemoteSafe(path: string): boolean {
     const result = spawnSync("git", ["rev-list", "-n", "1", "HEAD", "--not", "--remotes"], {
       cwd: path,
       encoding: "utf8",
+      env: gitEnv(),
       timeout: GH_TIMEOUT_MS,
     });
     if (result.status !== 0) return false;
@@ -748,6 +750,7 @@ export function getWorktreeLastActivityMsSafe(path: string): number | null {
       const gitDir = spawnSync("git", ["rev-parse", "--absolute-git-dir"], {
         cwd: path,
         encoding: "utf8",
+        env: gitEnv(),
         timeout: GH_TIMEOUT_MS,
       });
       if (gitDir.status === 0) {
@@ -760,6 +763,7 @@ export function getWorktreeLastActivityMsSafe(path: string): number | null {
       const commit = spawnSync("git", ["log", "-1", "--format=%ct", "HEAD"], {
         cwd: path,
         encoding: "utf8",
+        env: gitEnv(),
         timeout: GH_TIMEOUT_MS,
       });
       if (commit.status === 0) {
@@ -800,7 +804,7 @@ export function checkBranchMergedViaGh(branch: string, cwd: string): boolean {
 export function getWorktreeHeadShaSafe(path: string): string | null {
   try {
     if (!existsSync(path)) return null;
-    const r = spawnSync("git", ["rev-parse", "HEAD"], { cwd: path, encoding: "utf8", timeout: GH_TIMEOUT_MS });
+    const r = spawnSync("git", ["rev-parse", "HEAD"], { cwd: path, encoding: "utf8", env: gitEnv(), timeout: GH_TIMEOUT_MS });
     if (r.status !== 0) return null;
     const sha = (r.stdout ?? "").trim();
     return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
@@ -816,7 +820,7 @@ export function getWorktreeHeadShaSafe(path: string): string | null {
 export function makeTrainClosedUnitChecker(cwd: string): (branch: string, headSha: string) => boolean {
   const runner = {
     exec(cmd: string, args: string[]) {
-      const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+      const r = spawnSync(cmd, args, { cwd, encoding: "utf8", env: gitEnv(), timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
       return { ok: r.status === 0, stdout: r.stdout ?? "", stderr: r.stderr ?? r.error?.message ?? "" };
     },
   };
@@ -864,6 +868,7 @@ export function remoteBranchesContainingHeadSafe(path: string): string[] {
     const onMaster = spawnSync("git", ["merge-base", "--is-ancestor", "HEAD", "origin/master"], {
       cwd: path,
       encoding: "utf8",
+      env: gitEnv(),
       timeout: GH_TIMEOUT_MS,
     });
     // 0 = HEAD já está em origin/master; 1 = não está; outro = erro.
@@ -871,6 +876,7 @@ export function remoteBranchesContainingHeadSafe(path: string): string[] {
     const result = spawnSync("git", ["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/remotes/origin/"], {
       cwd: path,
       encoding: "utf8",
+      env: gitEnv(),
       timeout: GH_TIMEOUT_MS,
     });
     if (result.status !== 0) return [];
@@ -942,6 +948,7 @@ export function checkBranchExistsLocally(branch: string, cwd: string): boolean {
     const result = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
       cwd,
       encoding: "utf8",
+      env: gitEnv(),
       timeout: GH_TIMEOUT_MS,
     });
     return result.status === 0;
@@ -1076,7 +1083,7 @@ export type WorktreeRemoveRunner = (
 ) => WorktreeRemoveRunResult;
 
 const defaultWorktreeRemoveRunner: WorktreeRemoveRunner = (args, { cwd, timeoutMs }) =>
-  spawnSync("git", args, { cwd, encoding: "utf8", timeout: timeoutMs });
+  spawnSync("git", args, { cwd, encoding: "utf8", env: gitEnv(), timeout: timeoutMs });
 
 function formatSeconds(ms: number): string {
   const s = ms / 1000;
@@ -1121,6 +1128,7 @@ function listWorktreesSafe(cwd: string): WorktreeEntry[] {
     const result = spawnSync("git", ["worktree", "list", "--porcelain"], {
       cwd,
       encoding: "utf8",
+      env: gitEnv(),
       timeout: GH_TIMEOUT_MS,
     });
     if (result.status !== 0) {
@@ -1391,6 +1399,7 @@ export function isWorktreeDirtySafe(path: string, options: { ignorePrBody?: bool
     const result = spawnSync("git", ["status", "--porcelain", "-z"], {
       cwd: path,
       encoding: "utf8",
+      env: gitEnv(),
       timeout: GH_TIMEOUT_MS,
     });
     if (result.status !== 0) return null;
@@ -1496,7 +1505,7 @@ export function gitWorktreeLockOp(
 ): { ok: boolean; error?: string } {
   try {
     const args = op === "unlock" ? ["worktree", "unlock", path] : ["worktree", "lock", ...(reason ? ["--reason", reason] : []), path];
-    const r = spawnSync("git", args, { cwd, encoding: "utf8", timeout: GH_TIMEOUT_MS });
+    const r = spawnSync("git", args, { cwd, encoding: "utf8", env: gitEnv(), timeout: GH_TIMEOUT_MS });
     return r.status === 0 ? { ok: true } : { ok: false, error: (r.stderr ?? "").trim() || `git worktree ${op} saiu com ${r.status}` };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
