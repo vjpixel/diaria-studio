@@ -897,6 +897,11 @@ classifica `develop`, com a mesma precedência de `windows`.
   editor (#12780). Contorno: script num arquivo do scratchpad que lê esse
   texto de um arquivo de dados à parte (o caminho não pode estar no código do
   script, que o guard também lê), ou o Write/Edit direto no arquivo-alvo.
+- **Apagar arquivo ou pasta protegida é do editor (#16799).** Edit/Write não
+  apagam, e o guard barra `rm`/`git rm` mesmo com a liberação do editor no
+  chat. Não contornar: mostrar a ele o comando para rodar no terminal (ex.:
+  `git rm -r -- .claude/skills/x`), que a mensagem do guard já traz; o
+  subagente devolve o comando ao coordenador, com `REFS #N, NÃO CLOSES`.
 - **Coordenador no modo agendado:** issue que voltou assim (ou que, pelo
   corpo, só mexe em `.claude/`) é roteada com `npx tsx scripts/route-issue.ts
   --issue N --track develop --motivo claude-dir --reason '<arquivos de

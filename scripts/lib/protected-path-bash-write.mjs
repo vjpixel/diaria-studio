@@ -2403,7 +2403,35 @@ export const INTERPRETER_TEXT_WORKAROUND =
   "fora do projeto, então o caminho não pode estar no código do script. Para um JSON pequeno, o próprio " +
   "Write/Edit no arquivo-alvo dispensa o script.";
 
+/**
+ * #16799: achados de exclusão, em que o Edit/Write não serve (nenhum dos dois
+ * apaga), com o comando que o editor roda no terminal. `find -delete`/`-exec`
+ * ficam de fora: o achado só guarda o ponto de partida, e um `rm -r` nele
+ * apagaria mais do que o comando filtrava.
+ */
+const DELETE_COMMANDS = new Map([
+  ["rm", "rm -r --"],
+  ["unlink", "rm --"],
+  ["rmdir", "rmdir --"],
+  ["git rm", "git rm -r --"],
+]);
+
+function protectedPathDeleteReason(finding, command) {
+  // Aspas só com espaço: entre aspas o glob (`x/*`) deixaria de expandir.
+  const target = /\s/.test(finding.path) ? `"${finding.path}"` : finding.path;
+  return (
+    `Exclusão via Bash em caminho protegido bloqueada (#12009): \`${finding.path}\` como alvo de ${finding.kind}. ` +
+    "A exclusão é do editor: o Edit/Write não apaga, e a liberação no chat não muda este bloqueio. " +
+    `Mostre a ele o comando para rodar no terminal: \`${command} ${target}\` (na pasta em que o comando foi ` +
+    "tentado, contando `cd`/`-C`; inclua os demais alvos, se havia mais de um). Não contorne por Bash/Python: " +
+    "o subagente entrega o resto com `REFS #N, NÃO CLOSES` e reporta o comando ao coordenador (item 34 de " +
+    "context/overnight-dispatch-rules.md)."
+  );
+}
+
 export function protectedPathWriteReason(finding) {
+  const deleteCommand = DELETE_COMMANDS.get(finding.kind);
+  if (deleteCommand) return protectedPathDeleteReason(finding, deleteCommand);
   return (
     `Escrita via Bash em caminho protegido bloqueada (#12009): \`${finding.path}\` como alvo de ${finding.kind}. ` +
     "`.claude/{skills,agents,hooks,commands,rules,output-styles}`, `.claude/settings*.json`, `.mcp.json`, `.git/hooks` e `.git/config` " +
