@@ -26,7 +26,7 @@ import {
 } from "./types.ts";
 import {
   CLOCK_SKEW_TOLERANCE_MS,
-  findExistingSessionFileAnyKind,
+  findUnendedSessionFileAnyKind,
   listSessionJsonFiles,
   machineTag,
   readJsonSafe,
@@ -143,7 +143,7 @@ export function selfAuthorizeMerge(
     return { ok: false, reason: "responsive-coordinator-active", coordinatorKinds: responsiveKinds };
   }
 
-  const path = findExistingSessionFileAnyKind(repoRoot, sessionId);
+  const path = findUnendedSessionFileAnyKind(repoRoot, sessionId);
   if (!path) return { ok: false, reason: "session-not-registered" };
 
   const record: SelfAuthorizedMerge = {
