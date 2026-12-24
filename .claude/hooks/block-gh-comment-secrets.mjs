@@ -25,6 +25,9 @@
 // quebra num comando que publica. Só o parse do payload segue fail-open, com o
 // erro no stderr.
 //
+// #16505: comando que publica e tem heredoc sem aspas expandindo variável vinda
+// de substituição de comando ou com nome de segredo é negado (`heredocSecretVars`).
+//
 // #16473: o que mais é lido ou negado: `bash -c`/`-lc`/`eval`; stdin por
 // heredoc, `<`, ou `cat|head|tail|echo|printf` num pipe (outro produtor é
 // negado); `$(cat A B)`, `$(head X)`, `$(< X)` e crase; curinga em anexo,
@@ -44,7 +47,11 @@
 //     roda `gh` por dentro, e `$'...'` em shell aninhado;
 // (4) `-f query=@arquivo`/`$(cat)` de graphql: lido se der, nunca exigido;
 // (5) `$(cat a; cat b)` e `$(/bin/cat s)`;
-// (6) no pre-push, tag que aponta para blob ou árvore (só a mensagem é lida).
+// (6) no pre-push, tag que aponta para blob ou árvore (só a mensagem é lida);
+// (7) heredoc sem aspas (#16505) expandindo variável preenchida por `read`/
+//     `mapfile` de arquivo (`< arq`, `done < arq`), elemento de array depois do
+//     primeiro (`x=(a $V)`), here-string sem substituição (`<<<"$V"`), `set --`
+//     seguido de `$1`, e `${X:-$(...)}` ou crase escritos direto no corpo.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath } from "node:path";
@@ -815,6 +822,107 @@ function heredocContentUnverifiable(command, value) {
   return commands.flatMap(({ cmd }) => cmd.stdin).some(hasSubstitution);
 }
 
+/** Nome de variável que costuma guardar segredo. `PWD`/`OLDPWD` não casam. */
+const SECRET_VAR_NAME = /TOKEN|SECRET|PASSW|SENHA|CREDENTIAL|API_?KEY|WEBHOOK|(?:^|_)(?:KEYS?|PAT|PASS|DSN)(?:_|$)/i;
+
+/**
+ * O valor de shell que começa em `from` tem substituição de comando? (`$((` é
+ * aritmética.) Com `truncated`, `src` é um recorte: chegar ao fim dele sem o
+ * valor terminar responde `true`.
+ */
+function valueHasSubstitution(src, from, truncated = false) {
+  // array `x=( $(...) )`: os parênteses e espaços não encerram o valor
+  if (src[from] === "(") {
+    const array = src.slice(from);
+    return /^\([^;]*?(?:\$\((?!\()|`)/.test(array) || (truncated && !array.includes(";"));
+  }
+  let dq = false;
+  for (let i = from; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === "\\") i++;
+    else if (ch === "'" && !dq) {
+      const j = src.indexOf("'", i + 1);
+      i = j === -1 ? src.length : j;
+    } else if (ch === '"') dq = !dq;
+    else if (ch === "`" || (ch === "$" && src[i + 1] === "(" && src[i + 2] !== "(")) return true;
+    else if (!dq && /[\s;&|<>()]/.test(ch)) return false;
+  }
+  return truncated;
+}
+
+/** `$VAR`/`${VAR...}` expandidos em `text` (`\$` é texto; `${#VAR}` é só o tamanho). */
+const expandedVars = (text) =>
+  [...text.replace(/\\\\/g, "  ").replace(/\\\$/g, "  ").matchAll(/\$(?:\{!?)?([A-Za-z_]\w*)/g)].map((m) => m[1]);
+
+/** Trecho máximo analisado por atribuição: sem teto, o custo é quadrático e passa do timeout do hook. */
+export const ASSIGN_VALUE_LIMIT = 4096;
+
+/**
+ * Variáveis que recebem saída de comando ou cópia de nome de segredo em algum dos
+ * `sources`, direto ou por outra variável. Varre o texto cru de propósito: marcar
+ * a mais só nega mais.
+ */
+function substitutionVars(sources) {
+  const tainted = new Set();
+  const copies = [];
+  for (const src of sources) {
+    for (const m of src.matchAll(/(?<![\w$.-])([A-Za-z_]\w*)(?:\[[^\]\n]*\])?[+:]?=/g)) {
+      if (tainted.has(m[1])) continue;
+      const from = m.index + m[0].length;
+      const chunk = src.slice(from, from + ASSIGN_VALUE_LIMIT + 1);
+      const truncated = chunk.length > ASSIGN_VALUE_LIMIT;
+      if (valueHasSubstitution(chunk, 0, truncated)) tainted.add(m[1]);
+      const value = /^(?:"[^"]*"|'[^']*'|[^\s;&|"']+)*/.exec(chunk)[0];
+      // valor que não termina dentro do teto: não dá para conferir, conta como contaminado
+      if (truncated && (value.length >= chunk.length || /["']/.test(chunk[value.length]))) tainted.add(m[1]);
+      for (const ref of expandedVars(value)) copies.push([m[1], ref]);
+    }
+    // `cmd | while read x`, `cmd | { read x; }` e laço alimentado por `done < <(...)`
+    const readNames = [...src.matchAll(/\|\s*(?:[{(]\s*)?(?:(?:while|until)\s+)?(?:IFS=(?:'[^'\n]*'|"[^"\n]*"|[^\s;|&'"]*)\s+)?(?:read|mapfile|readarray)\b([^;\n|&<>]*)/g)];
+    if (/(?:\bdone|\})\s*(?:\d*<\s*<\(|<<<\s*["']?(?:\$\(|`))/.test(src)) {
+      readNames.push(...src.matchAll(/\b(?:read|mapfile|readarray)\b([^;\n|&<>]*)/g));
+    }
+    for (const m of readNames) {
+      for (const name of m[1].match(/[A-Za-z_]\w*/g) ?? []) tainted.add(name);
+    }
+    // `for x in $(...)` e `printf -v x "$(...)"`
+    for (const m of src.matchAll(/\b(?:for\s+([A-Za-z_]\w*)\s+in|printf\s+-v\s+([A-Za-z_]\w*))\s([^;\n]*)/g)) {
+      if (/\$\((?!\()|`/.test(m[3])) tainted.add(m[1] ?? m[2]);
+    }
+    // `read x <<<"$(...)"`, `read x < <(...)`, `mapfile`
+    // o `<` é opcional na regex para ela não retroceder (quadrático com muitos `read`)
+    for (const m of src.matchAll(/\b(?:read|mapfile|readarray)\b([^;\n|&<]*)(<[^;\n]*)?/g)) {
+      if (!m[2] || !/\$\((?!\()|`|<\(/.test(m[1] + m[2])) continue;
+      for (const name of m[1].match(/[A-Za-z_]\w*/g) ?? []) tainted.add(name);
+    }
+  }
+  for (const [, from] of copies) if (SECRET_VAR_NAME.test(from)) tainted.add(from);
+  for (let size = -1; size !== tainted.size; ) {
+    size = tainted.size;
+    for (const [to, from] of copies) if (tainted.has(from)) tainted.add(to);
+  }
+  return tainted;
+}
+
+/**
+ * #16505: variáveis que um heredoc sem aspas do comando expande e que vêm de
+ * substituição de comando ou têm nome de segredo. O valor só existe ao rodar,
+ * então o texto publicado não dá para checar.
+ */
+function heredocSecretVars(command) {
+  if (!command.includes("<<")) return [];
+  const commands = shellLib ? allCommands(command) : [];
+  const sources = [command, ...commands.map((c) => c.script).filter(Boolean)];
+  const bodies = [];
+  for (const src of sources) shellSegments(src, bodies);
+  // delimitador que `shellSegments` não reconhece (`<<1`): os corpos vêm do tokenizer
+  if (/(?<!<)<<(?!<)-?[ \t]*[^\\"' \t\nA-Za-z_<-]/.test(command)) bodies.push(...commands.flatMap(({ cmd }) => cmd.stdin));
+  const refs = new Set(bodies.flatMap(expandedVars));
+  if (refs.size === 0) return [];
+  const tainted = substitutionVars(sources);
+  return [...refs].filter((name) => SECRET_VAR_NAME.test(name) || tainted.has(name));
+}
+
 /** Diretório dos `cd` literais do comando, para resolver caminho relativo. */
 function effectiveCwd(command, cwd) {
   let dir = cwd || process.cwd();
@@ -877,6 +985,14 @@ export function evaluate(
       `o que parece um segredo (${[...found].join(", ")}). O repositório é público ` +
       `e o provedor revoga a chave ao detectá-la. Remova o valor do corpo ` +
       `(cite só o nome da variável, ex. OPENROUTER_API_KEY) e rode de novo.`
+    );
+  }
+  const vars = heredocSecretVars(command);
+  if (vars.length > 0) {
+    return (
+      `Bloqueado (#16505): heredoc sem aspas expande ${vars.map((n) => `$${n}`).join(", ")}, variável vinda de ` +
+      "substituição de comando ou com nome de segredo, e o valor não pode ser checado antes de rodar. Use " +
+      "`<<'EOF'` e escreva o valor literal (obtido numa chamada anterior, se não for segredo)."
     );
   }
   if (unverifiable.length > 0) {
