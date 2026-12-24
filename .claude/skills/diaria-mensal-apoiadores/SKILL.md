@@ -634,7 +634,9 @@ Pulado post a post por `--skip` ou já `done` sem `--force` (#9508).
    história) — o MCP do Buffer só é alcançável daqui. Pra CADA payload:
    **antes do `create_post`**, listar os posts agendados do canal no Buffer
    (`mcp__claude_ai_Buffer__list_posts` com `organizationId` de `get_account`,
-   `channelIds: [channelId]` e `status: ["scheduled", "sending", "sent"]`) e pular se já houver um com o mesmo `dueAt` — uma
+   `channelIds: [channelId]`, `status: ["scheduled", "sending", "sent"]` e
+   `dueAt: { start, end }` de 5 min antes a 5 min depois — sem ele os enviados
+   paginam e escondem o post) e pular se já houver um com o mesmo `dueAt` — uma
    execução anterior pode ter criado o post e caído antes de gravar (o
    payload é reimpresso até o `append`). `imagePendingUpload: true` só
    aparece no `--dry-run` (as URLs nascem no upload do envio). Chamar `mcp__claude_ai_Buffer__create_post` (#11564: o conector
@@ -658,10 +660,11 @@ Pulado post a post por `--skip` ou já `done` sem `--force` (#9508).
    --reason "{erro}"` + `mark-retrospectiva-channel.ts --channel x:d{N} --status
    failed --reason "{erro}"`; sem fallback pra post só-texto. Erro de
    transporte/timeout ou resposta sem `id` (#16735) → `--status send_unknown
-   --reason "{erro}" --scheduled-at {dueAt}`, sem marcar o canal; antes de
-   qualquer novo `create_post`, `list_posts` (mesmo canal e `dueAt`, status
-   `scheduled`/`sending`/`sent`): achou → regravar `scheduled` com o id; ausente
-   → `failed`; consulta falhou → fica `send_unknown`, avisar o editor.
+   --reason "{erro}" --scheduled-at {dueAt}`, sem marcar o canal, e conferir
+   por `docs/x-send-unknown.md` antes de qualquer novo `create_post` (`failed`
+   só após 2 leituras negativas). Na retomada, o item `x` em `send_unknown` sai
+   como `skipped` sem payload: mesma conferência (canal da Buffer e `dueAt` no
+   `reason`), nunca `--force`.
 3. **Perfil LinkedIn (manual, 1 post só):** pulado se `--skip linkedin`.
    Rodar de novo o `check-retrospectiva-divulgacao.ts` (o texto pode ter sido
    mexido depois do gate) e agendar `divulgacao/linkedin-perfil.md` no

@@ -333,6 +333,7 @@ legada pré-#7420, arquivos regravados) → re-dispatchar os 2 canais:
    chamar `create_post` como em §5c-3b passo 2 **e gravar via
    `append-twitter-published.ts` (passo 3) logo em seguida** — sem isso o
    dedup não tem o que ler numa 2ª invocação, risco de duplicar post no X.
+   `to_check` do prep e erro no `create_post`: `docs/x-send-unknown.md`.
 
 Fail-soft nos 2 — nunca bloqueia o resto do Stage 6. Seguir pra §6d-brevo/§6e-nextags/§6f.
 

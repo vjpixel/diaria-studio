@@ -413,6 +413,16 @@ describe("adaptador publish-retrospectiva-social", () => {
   };
   const state = () => readRetrospectivaDivulgacaoState(retrospectivaDivulgacaoStatePath(tmp), "2609-10").channels;
 
+  it("#16735: X em send_unknown no store é skipped com a conferência na Buffer, sem sugerir --force", async () => {
+    liveStore("d1", "twitter", { status: "send_unknown" });
+    const { o } = opts();
+    const r = await runRetrospectivaSocialDispatch(o);
+    const x = r.results.find((y) => y.key === "x:d1");
+    assert.ok(x?.action === "skipped");
+    assert.match(x.reason, /list_posts.*canal buffer-x/);
+    assert.doesNotMatch(x.reason, /--force/);
+  });
+
   it("15 posts: 12 despachados em ordem cronológica (história 1 → 3), 3 payloads do X, state por post, store por história", async () => {
     const { o, calls } = opts();
     const r = await runRetrospectivaSocialDispatch(o);

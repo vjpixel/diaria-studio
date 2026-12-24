@@ -19,6 +19,9 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { prepTwitterPosts } from "../scripts/prep-twitter-posts.ts";
 import { findExistingUseMelhorEntry } from "../scripts/lib/use-melhor-dispatch.ts";
+import { planRetraction } from "../scripts/retract-social-destaque.ts";
+import { gridFromSocialPublished } from "../scripts/lib/social-slot-planner.ts";
+import { planD1VideoLink } from "../scripts/lib/diaria/d1-video-link.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const APPEND = resolve(ROOT, "scripts/append-twitter-published.ts");
@@ -70,6 +73,7 @@ describe("#16735: X com envio ambíguo (send_unknown)", () => {
       const held = prep(editionDir);
       assert.deepEqual(held.posts, []);
       assert.deepEqual(held.skipped, [{ destaque: "d1", reason: "already send_unknown" }]);
+      assert.deepEqual(held.to_check, [{ destaque: "d1", dueAt: DUE_AT, channelId: null }]);
 
       const neg = append(publishedPath, ["--status", "failed", "--reason", "ausente no list_posts"]);
       assert.equal(neg.status, 0, `stderr: ${neg.stderr}`);
@@ -92,6 +96,45 @@ describe("#16735: X com envio ambíguo (send_unknown)", () => {
       assert.match(r.stderr, /send_unknown/);
       assert.ok(!existsSync(publishedPath));
     });
+  });
+
+  it("to_check sai do store mesmo sem destaque no # Curto, com o canal da Buffer", () => {
+    withEdition((editionDir, publishedPath) => {
+      writeFileSync(join(editionDir, "03-social.md"), "# Curto\n");
+      append(publishedPath, ["--status", "send_unknown", "--reason", "timeout", "--scheduled-at", DUE_AT]);
+      const r = prepTwitterPosts(editionDir, {
+        config: { publishing: { social: { twitter: { enabled: true, buffer_channel_id: "canal-x" } } } },
+      });
+      assert.deepEqual(r.posts, []);
+      assert.deepEqual(r.to_check, [{ destaque: "d1", dueAt: DUE_AT, channelId: "canal-x" }]);
+    });
+  });
+
+  it("retirada do destaque: X em send_unknown vira manual, com a instrução de conferir na Buffer", () => {
+    const [t] = planRetraction(
+      [{ platform: "twitter", destaque: "d1", url: null, status: "send_unknown", scheduled_at: DUE_AT }],
+      "d1",
+      ["twitter"],
+    );
+    assert.equal(t.action, "manual");
+    assert.match(t.reason ?? "", /conferir na Buffer.*apagar se existir/);
+  });
+
+  it("send_unknown com horário ocupa o slot na grade", () => {
+    const grid = gridFromSocialPublished({
+      posts: [{ platform: "twitter", destaque: "d1", url: null, status: "send_unknown", scheduled_at: DUE_AT }],
+    });
+    assert.deepEqual(grid.map((s) => [s.account, s.at]), [["twitter:diaria", DUE_AT]]);
+  });
+
+  it("link do vídeo: D1 do X não confirmado tem motivo próprio", () => {
+    const step = planD1VideoLink({
+      videoUrl: "https://www.youtube.com/watch?v=abc123def45",
+      entries: [{ platform: "twitter", destaque: "d1", url: null, status: "send_unknown", scheduled_at: DUE_AT }],
+      now: new Date("2030-10-14T12:00:00Z"),
+    }).find((s) => s.destination === "twitter");
+    assert.equal(step?.action, "no_post");
+    assert.match(step?.reason ?? "", /send_unknown/);
   });
 
   it("4º post (um) em send_unknown também não é redespachado", () => {
