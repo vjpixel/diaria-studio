@@ -69,6 +69,25 @@ describe("defaultAlarmGhRun (#8290) — recusa sob contexto de teste", () => {
   });
 });
 
+describe("defaultAlarmGhRun (#16618) — neto com env próprio", () => {
+  it("recusa só com a marca da suíte, sem NODE_TEST_CONTEXT", () => {
+    const saved = { suite: process.env.DIARIA_TEST_SUITE, context: process.env.NODE_TEST_CONTEXT };
+    process.env.DIARIA_TEST_SUITE = "1";
+    delete process.env.NODE_TEST_CONTEXT;
+    try {
+      // --version: inofensivo se a barreira estiver quebrada.
+      const result = defaultAlarmGhRun(["--version"], ".");
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /RECUSADO \(#16506\)/);
+      assert.equal(result.stdout, "");
+    } finally {
+      if (saved.suite === undefined) delete process.env.DIARIA_TEST_SUITE;
+      else process.env.DIARIA_TEST_SUITE = saved.suite;
+      if (saved.context !== undefined) process.env.NODE_TEST_CONTEXT = saved.context;
+    }
+  });
+});
+
 describe("sendPushNotification (#8290) — recusa sob contexto de teste quando sendFn não é injetado", () => {
   it("sem sendFn: nunca chama sendGmailMessage de verdade, devolve {ok:false, error}", async () => {
     const result = await sendPushNotification({ subject: "s", body: "b" }, { to: "editor@example.com" });

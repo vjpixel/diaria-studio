@@ -32,10 +32,18 @@ jobs:
       - name: Run knip
         id: knip
         run: |
-          npx knip --reporter compact > knip-output.txt 2>&1 || true
-          findings_count=$(grep -cE "^(Unused|Duplicate)" knip-output.txt || echo 0)
-          echo "findings=$findings_count" >> $GITHUB_OUTPUT
+          rc=0
+          npx knip --reporter compact > knip-output.txt 2>&1 || rc=$?
+          # `grep -c` já imprime 0 e sai 1: `|| echo 0` gravava "0\n0" (#16522).
+          findings_count=$(grep -cE "^(Unused|Duplicate|Unlisted|Unresolved)" knip-output.txt || true)
+          echo "findings=${findings_count:-0}" >> $GITHUB_OUTPUT
           cat knip-output.txt
+          # 1 = achados. Acima disso, ou 1 sem nenhum achado, o knip quebrou:
+          # "zero achados" com passo verde esconderia a falha.
+          if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && [ "${findings_count:-0}" -eq 0 ]; }; then
+            echo "::error::knip falhou (exit $rc)"
+            exit 1
+          fi
 
       - name: Auto-issue se findings novos
         if: steps.knip.outputs.findings != '0'
@@ -75,3 +83,15 @@ jobs:
           3. Fechar essa issue após merge
 
           Esta issue foi criada automaticamente pelo monthly-unused-sweep.yml (#1008)."
+
+      # #16522: o que o passe acima não vê (script sem chamador, export que só
+      # teste usa, one-off vencido). Só abre/atualiza UMA issue; não bloqueia PR.
+      - name: Listar scripts one-off vencidos
+        if: ${{ !cancelled() }}
+        run: npx tsx scripts/list-expired-one-off-scripts.ts
+
+      - name: Relatório de código morto (issue única)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npx tsx scripts/dead-code-report.ts --publish

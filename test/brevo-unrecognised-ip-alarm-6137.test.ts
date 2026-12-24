@@ -703,6 +703,39 @@ describe("#16599: sem POLL_SECRET, reusa a issue aberta da conta", () => {
     assert.ok(!corpo(comChave).includes("conta inteira"));
   });
 
+  it("#16697: relatar um bloqueio não avança as outras entradas abertas, de nenhuma conta", () => {
+    const gh = fakeGh();
+    report(comChave, "192.0.2.10", gh.run);
+    report(comChave, "192.0.2.11", gh.run); // mesma conta, outro endereço
+    reportUnrecognisedIpFinding(
+      buildUnrecognisedIpFinding({ ...params, account: "diaria", ip: "192.0.2.12", env: comChave }),
+      { cwd: "/repo", run: gh.run, statePath },
+    );
+    const antes = loadUnrecognisedIpAlarmState(statePath);
+    gh.calls.length = 0;
+    for (let i = 0; i < 3; i++) report(comChave, "192.0.2.10", gh.run);
+    assert.ok(!gh.calls.includes("comment") && !gh.calls.includes("close"), gh.calls.join(","));
+    assert.deepEqual(loadUnrecognisedIpAlarmState(statePath), antes);
+  });
+
+  it("#16697: duas entradas na mesma issue, relatar uma não mexe na outra nem fecha a issue", () => {
+    const gh = fakeGh();
+    report(semChave, "192.0.2.10", gh.run); // corpo com o marcador antigo `conta:ip`
+    rmSync(statePath);
+    report(comChave, "192.0.2.10", gh.run);
+    report(comChave, "192.0.2.11", gh.run); // cai na mesma issue pelo marcador
+    const state = loadUnrecognisedIpAlarmState(statePath);
+    const [a, b] = ["192.0.2.10", "192.0.2.11"].map((ip) => `${CHECK}:${unrecognisedIpFingerprint("clarice", ip, comChave)}`);
+    assert.deepEqual([state[a].issueNumber, state[b].issueNumber], [9001, 9001]);
+    // `b` já com uma ausência: no código antigo, o relato seguinte de `a` fechava a issue.
+    writeFileSync(statePath, JSON.stringify({ ...state, [b]: { ...state[b], missingStreak: 1 } }));
+    gh.calls.length = 0;
+    report(comChave, "192.0.2.10", gh.run);
+    assert.ok(!gh.calls.includes("close"), gh.calls.join(","));
+    assert.equal(loadUnrecognisedIpAlarmState(statePath)[b].missingStreak, 1);
+    assert.equal(loadUnrecognisedIpAlarmState(statePath)[b].closedAt, null);
+  });
+
   it("depois de fechada, o mesmo processo volta a relatar", async () => {
     const gh = fakeGh();
     delete process.env.POLL_SECRET;

@@ -58,8 +58,14 @@
  * sem entrada própria no estado local o reconhece (`legacyFingerprints`) e cai
  * nela, mesmo depois de outro já a ter reusado; se estiver fechada e for a que
  * a busca acha, é reaberta. A ação do editor (autorizar os IPs do log) é a
- * mesma. O estado local ainda tem o problema da #16697 (relatar um endereço
- * avança o fechamento das outras entradas abertas).
+ * mesma.
+ *
+ * Relatar um bloqueio reconcilia só a entrada do próprio achado (#16697): as
+ * outras, da mesma conta ou não, ficam intactas, e só a resposta normal da
+ * conta (`maybeReconcileResolvedFindings`) as avança. Pelo marcador antigo, duas
+ * entradas podem apontar para a mesma issue: a resposta normal avança as duas, e
+ * a de streak mais antigo pode fechar a issue antes (o bloqueio seguinte
+ * reabre).
  *
  * ─── Seam de teste ───────────────────────────────────────────────────────
  *
@@ -79,6 +85,7 @@ import { writeFileAtomic } from "./atomic-write.ts";
 import { spawnGhSync } from "./shared/gh-run.ts";
 import { privateHmac } from "./shared/email-mask.ts";
 import {
+  alarmIssueStateKey,
   applyAlarmReconciliation,
   emptyAlarmIssuesState,
   type AlarmFinding,
@@ -370,6 +377,15 @@ function adoptOpenEntry(finding: AlarmFinding, state: AlarmIssuesState): AlarmFi
   return { ...finding, fingerprint: open[open.length - 1].slice(CHECK.length + 1) };
 }
 
+/** #16697 — a entrada do estado que é do próprio achado (o fingerprint, senão o
+ * 1º antigo presente, na ordem de `migrateLegacyStateKeys`). Só ela vai para a
+ * reconciliação: o que fica de fora de `pending` contaria como resolvido. */
+function ownEntryKey(finding: AlarmFinding, state: AlarmIssuesState): string | undefined {
+  return [finding.fingerprint, ...(finding.legacyFingerprints ?? [])]
+    .map((fp) => alarmIssueStateKey(finding.check, fp))
+    .find((key) => state[key]);
+}
+
 /**
  * Reconcilia `finding` contra o estado local (cria/reusa issue via
  * `alarm-issues.ts`) e persiste o próximo estado. Fail-soft (mesma
@@ -396,12 +412,15 @@ export function reportUnrecognisedIpFinding(
   const closeAfterRuns = opts.closeAfterRuns ?? CLOSE_ALARM_ISSUE_AFTER_RUNS;
   try {
     const state = loadUnrecognisedIpAlarmState(statePath);
-    const { nextState, findingOutcomes } = applyAlarmReconciliation([adoptOpenEntry(finding, state)], state, {
+    const adopted = adoptOpenEntry(finding, state);
+    const ownKey = ownEntryKey(adopted, state);
+    const { [ownKey ?? ""]: own, ...others } = state;
+    const { nextState, findingOutcomes } = applyAlarmReconciliation([adopted], ownKey ? { [ownKey]: own } : {}, {
       cwd,
       closeAfterRuns,
       run,
     });
-    saveUnrecognisedIpAlarmState(nextState, statePath);
+    saveUnrecognisedIpAlarmState({ ...others, ...nextState }, statePath);
     let success = true;
     for (const outcome of findingOutcomes) {
       if (outcome.action === "failed") {
