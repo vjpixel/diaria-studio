@@ -56,6 +56,7 @@ import { removeAprofundeBlocksCounted } from "./lib/aprofunde-removal.ts"; // #1
 import { isPaywall } from "./lib/paywalls.ts"; // #12537
 import { destaqueTitleUrl, ensurePaidLinkMarker, isPaidHighlightArticle, isPaidUrl, normalizeUrlForMatch } from "./lib/diaria/paywall-section-policy.ts"; // #12537
 import { loadVerdictLookup } from "./lib/diaria/paywall-verdicts.ts"; // #12537
+import { readTextCapped, safeFetch } from "./lib/safe-fetch.ts";
 
 // #14529/#14607: remoção do bloco "Aprofunde:" aposentado — lógica em lib/
 // para o `swap-destaque.ts --restore` reusar. Só nos drafts, nunca no reviewed.
@@ -539,9 +540,9 @@ export function renderUseMelhorSection(items: ArticleLike[]): string {
  * `saveCachedBody` pra que execuções seguintes reutilizem o body (evita
  * refetch repetido entre `stitch` e `verify-dates`).
  *
- * Escopo: GET simples, sem browser, sem redirect-following. O Stage 1 já
- * verificou acessibilidade — aqui o único objetivo é obter o body pra
- * contagem de palavras, não re-avaliar verdict.
+ * Escopo: GET sem browser, por `safeFetch` (#16379) e com teto de corpo. O
+ * Stage 1 já verificou acessibilidade — aqui o único objetivo é obter o body,
+ * não re-avaliar verdict.
  */
 export async function fetchBodyForCache(
   bodiesDir: string,
@@ -552,7 +553,7 @@ export async function fetchBodyForCache(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
   try {
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       method: "GET",
       signal: controller.signal,
       headers: { "user-agent": "Mozilla/5.0 (compatible; DiariaBot/1.0)" },
@@ -562,7 +563,7 @@ export async function fetchBodyForCache(
       await res.body?.cancel().catch(() => {});
       return null;
     }
-    const body = await res.text();
+    const body = await readTextCapped(res);
     if (body.length < 500) return null;
     if (persist) saveCachedBody(bodiesDir, url, body);
     return body;
