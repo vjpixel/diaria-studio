@@ -184,6 +184,29 @@ describe("gate 4: source-not-read com o download do pool (#13884)", () => {
     }
   });
 
+  it("#16607: 403 com descrição cortada antes do fato é acusado com item e motivo; outra leitura válida limpa", async () => {
+    const ed = setup();
+    try {
+      const internal = join(ed, "_internal");
+      // Forma do caso da 261224: verify 'accessible' (fallback por browser) e resumo acima do piso, sem o fato.
+      const approved = {
+        radar: [{ url: BLOCKED, title: "App revolta usuários após mudança", verify_verdict: "accessible", verify_note: "browser fallback", summary: "Até então, o aplicativo tinha duas abas, cada uma com um tipo de uso e um limite próprio de mensagens." }],
+      };
+      writeFileSync(join(internal, "01-approved.json"), JSON.stringify(approved));
+      writeFileSync(join(ed, "02-reviewed.md"), `**RADAR**\n\n[App](${BLOCKED})\n`);
+      await prefetchPoolSources(approved, internal, { fetchImpl: fakeFetch([], new Set([BLOCKED])) });
+      const [v] = checkSourceNotRead(ed);
+      assert.match(v.message, /"App revolta usuários após mudança" \(download da página falhou: HTTP 403/);
+      assert.ok(v.message.includes(BLOCKED));
+
+      mkdirSync(join(internal, "fact-check-sources"), { recursive: true });
+      writeFileSync(join(internal, "fact-check-sources", "manifest.json"), JSON.stringify([{ destaque: 1, url: BLOCKED, status: "ok", words: 800 }]));
+      assert.deepEqual(checkSourceNotRead(ed), []);
+    } finally {
+      rmSync(ed, { recursive: true, force: true });
+    }
+  });
+
   it("destaque com download falho em fact-check-sources é acusado com o motivo", () => {
     const ed = setup();
     try {
