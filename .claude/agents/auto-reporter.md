@@ -46,7 +46,7 @@ Para cada item:
 
 Só vale `issue` que esteja nos `matches` do mesmo índice. A prioridade sai da severidade do sinal (`high` P1, `medium` P2, `low` P3), o título e o corpo saem do script: nada disso vai na decisão. Nunca pergunte nada ao editor (#8205).
 
-**Track na criação, só com sinal claro (#6205).** Se `suggested_action` ou a evidência citam explicitamente conta de terceiro, credencial ou allowlist do editor: `"track": "bloqueada"` com `"motivo": "conta-de-terceiro"`. Se citam máquina Windows (Chrome logado, ComfyUI): `"track": "develop"`, sem `motivo`. Sem sinal claro, omita os dois campos.
+**Track na criação, só com sinal claro (#6205).** Se `suggested_action` ou a evidência citam explicitamente conta de terceiro, credencial ou allowlist do editor: `"track": "bloqueada"` com `"motivo": "conta-de-terceiro"`. Se citam máquina Windows (Chrome logado, ComfyUI): `"track": "develop"`, sem `motivo`. Sem sinal claro, omita os dois campos. O script recusa qualquer outra combinação.
 
 ## Output
 

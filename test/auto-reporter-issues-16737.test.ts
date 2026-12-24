@@ -7,31 +7,69 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { applyDecisions, buildPlan, planHash, signalsHash } from "../scripts/auto-reporter-issues.ts";
-import { sanitizePublic } from "../scripts/lib/public-sanitize.ts";
+import { basename, dirname, join, resolve } from "node:path";
+import { applyDecisions, buildPlan, marker, planHash } from "../scripts/auto-reporter-issues.ts";
+import { errorLogKey, signalKey } from "../scripts/lib/auto-reporter-keys.ts";
+import {
+  loadSecretsOrThrow,
+  OMITTED_TEXT,
+  sanitizePublic,
+  sanitizePublicOrOmit,
+} from "../scripts/lib/public-sanitize.ts";
 import { signalsFromRuntimeFixLite, signalsFromTestWarnings } from "../scripts/collect-edition-signals.ts";
-import { isDraftProcessed } from "../scripts/find-pending-issue-drafts.ts";
+import { findPendingDrafts, isDraftProcessed } from "../scripts/find-pending-issue-drafts.ts";
 
 const REPO = "vjpixel/diaria-studio";
 const EMAIL = "fulano.silva@example.com";
 const TITLE = `stage: falha \`rm -x\` $(whoami) "aspas" ao avisar ${EMAIL}`;
 
+/**
+ * Formatos das respostas do `gh` 2.46.0, capturados em 24/12/2026 só com
+ * leitura neste repo (dados trocados por fictícios):
+ * - `search issues --json number,title,state,closedAt`: array; `state`
+ *   minúsculo, `closedAt` "0001-01-01T00:00:00Z" em issue aberta.
+ * - `issue list --json number,url,body`: array de objetos com esses campos.
+ * - `issue view N --json url,body,comments`: objeto; cada comentário tem
+ *   `url` e `body` (entre outros campos).
+ * - `issue create` / `issue comment`: imprimem a URL em stdout
+ *   (https://cli.github.com/manual/gh_issue_create e .../gh_issue_comment).
+ * - label ausente: `could not add label: '<nome>' not found` em stderr, texto
+ *   do código do gh (cli/cli, `api/queries_repo.go` + `pkg/cmd/issue/create`);
+ *   não capturado ao vivo, porque exigiria tentar criar uma issue.
+ */
 function fakeGh(opts: { search?: unknown[]; failCreate?: boolean } = {}) {
   const calls: string[][] = [];
+  const issues: { number: number; url: string; body: string }[] = [];
+  const comments: { issue: string; url: string; body: string }[] = [];
   const run = (args: string[]) => {
     calls.push(args);
     const ok = (stdout: string) => ({ status: 0, stdout, stderr: "" });
     if (args[0] === "search") return ok(JSON.stringify(opts.search ?? []));
-    if (args[1] === "create") {
-      return opts.failCreate ? { status: 1, stdout: "", stderr: "rate limit" } : ok(`https://github.com/${REPO}/issues/900\n`);
+    if (args[1] === "list") return ok(JSON.stringify(issues));
+    if (args[1] === "view") {
+      const url = `https://github.com/${REPO}/issues/${args[2]}`;
+      return ok(JSON.stringify({ url, body: "", comments: comments.filter((c) => c.issue === args[2]) }));
     }
-    return ok(`https://github.com/${REPO}/issues/39#issuecomment-1\n`);
+    if (args[1] === "create" && args[0] === "issue") {
+      if (opts.failCreate) return { status: 1, stdout: "", stderr: "rate limit" };
+      const number = 900 + issues.length;
+      const url = `https://github.com/${REPO}/issues/${number}`;
+      issues.push({ number, url, body: valueOf(args, "--body") });
+      return ok(`${url}\n`);
+    }
+    if (args[1] === "comment") {
+      const url = `https://github.com/${REPO}/issues/${args[2]}#issuecomment-${comments.length + 1}`;
+      comments.push({ issue: args[2], url, body: valueOf(args, "--body") });
+      return ok(`${url}\n`);
+    }
+    return ok("");
   };
-  return { calls, run };
+  return { calls, run, issues, comments };
 }
+
+const creates = (gh: { calls: string[][] }) => gh.calls.filter((c) => c[0] === "issue" && c[1] === "create");
 
 function edition(signals: unknown[], errorMd?: string, name = "261222") {
   const dir = join(mkdtempSync(join(tmpdir(), "auto-reporter-16737-")), name);
@@ -70,13 +108,13 @@ describe("#16737 auto-reporter-issues", () => {
     ]);
     const out = applyDecisions([dir], deps(gh));
 
-    assert.deepEqual(out.issues_created, ["#900", "#900"]);
+    assert.deepEqual(out.issues_created, ["#900", "#901"]);
     assert.ok(!JSON.stringify(gh.calls).includes("example.com"));
     assert.ok(!readFileSync(join(dir, "_internal/auto-reporter-plan.json"), "utf8").includes("example.com"));
     const [first, errorLog] = gh.calls.filter((c) => c[1] === "create");
     assert.equal(valueOf(first, "--title"), TITLE.replace(EMAIL, "f***[e-mail]"));
     assert.ok(valueOf(first, "--body").includes("não entregou para f***[e-mail]"));
-    assert.deepEqual(valueOf(first, "--body").match(/<!--.*-->/g), [`<!-- auto-reporter: ${signalsHash(plan.items)}:0 -->`]);
+    assert.deepEqual(valueOf(first, "--body").match(/<!--.*-->/g), [marker(signalKey("261222", signal()))]);
     assert.equal(valueOf(first, "--label"), "post-mortem,from-edition-261222,P1");
     assert.ok(valueOf(errorLog, "--body").includes("quebrou o envio para f***[e-mail]"));
     assert.equal(valueOf(errorLog, "--label"), "post-mortem,from-edition-261222,P2,editor-reported");
@@ -146,7 +184,7 @@ describe("#16737 auto-reporter-issues", () => {
     decide(a, plan.plan_id, [{ index: 0, action: "create" }]);
     applyDecisions([a, b], deps(gh));
     assert.equal(gh.calls.filter((c) => c[1] === "create").length, 1);
-    for (const dir of [a, b]) assert.equal(isDraftProcessed([streak] as never, report(dir)), true);
+    for (const dir of [a, b]) assert.equal(isDraftProcessed([streak] as never, report(dir), basename(dir)), true);
   });
 
   it("decisão de outro plano não envia nada", () => {
@@ -248,7 +286,7 @@ describe("#16737 auto-reporter-issues", () => {
         return { ...res, stdout: JSON.stringify([{ number: 900, title: TITLE, state: "open", closedAt: null }]) };
       };
       const again = buildPlan([dir], REPO, { ...deps(gh), run });
-      assert.equal(again.plan_id !== first.plan_id, !searchFails);
+      assert.notEqual(again.plan_id, first.plan_id);
       decide(dir, again.plan_id, [
         searchFails ? { index: 0, action: "create" } : { index: 0, action: "comment", issue: 900 },
         { index: 1, action: "ignore" },
@@ -264,12 +302,11 @@ describe("#16737 auto-reporter-issues", () => {
     const gh = fakeGh();
     const dir = edition([], "o envio quebrou de novo hoje");
     const run = (args: string[]) => {
-      const res = gh.run(args);
-      if (args[1] !== "create" || args[0] !== "issue") return res;
+      if (args[1] !== "create" || args[0] !== "issue") return gh.run(args);
       const labels = valueOf(args, "--label").split(",");
       const created = (l: string) => gh.calls.some((c) => c[0] === "label" && c[2] === l);
       const absent = ["from-edition-261222", "editor-reported"].find((l) => labels.includes(l) && !created(l));
-      return absent ? { status: 1, stdout: "", stderr: `could not add label: '${absent}' not found` } : res;
+      return absent ? { status: 1, stdout: "", stderr: `could not add label: '${absent}' not found` } : gh.run(args);
     };
     const plan = buildPlan([dir], REPO, { ...deps(gh), run });
     decide(dir, plan.plan_id, [{ index: 0, action: "create" }]);
@@ -283,26 +320,203 @@ describe("#16737 auto-reporter-issues", () => {
     const dir = edition([signal()]);
     const plan = buildPlan([dir], REPO, deps(gh));
     decide(dir, plan.plan_id, [{ index: 0, action: "create" }]);
-    let body = "";
-    let listFails = true;
+    let listFails = false;
     const run = (args: string[]) => {
       const res = gh.run(args);
       if (args[1] === "create") {
-        body = valueOf(args, "--body");
+        listFails = true; // a conferência logo depois do timeout também falha
         return { status: null, stdout: "", stderr: "ETIMEDOUT" };
       }
-      if (args[1] !== "list") return res;
-      if (listFails) return { status: 1, stdout: "", stderr: "offline" };
-      return { status: 0, stdout: JSON.stringify([{ number: 901, url: `https://github.com/${REPO}/issues/901`, body }]), stderr: "" };
+      if (args[1] === "list" && listFails) return { status: 1, stdout: "", stderr: "offline" };
+      return res;
     };
     assert.equal(applyDecisions([dir], { ...deps(gh), run }).failed.length, 1);
-    assert.ok(body.includes(`<!-- auto-reporter: ${signalsHash(plan.items)}:0 -->`));
+    assert.ok(gh.issues[0].body.includes(marker(signalKey("261222", signal()))));
     listFails = false;
-    assert.deepEqual(applyDecisions([dir], { ...deps(gh), run }).issues_created, ["#901"]);
-    assert.equal(gh.calls.filter((c) => c[1] === "create").length, 1);
+    assert.deepEqual(applyDecisions([dir], { ...deps(gh), run }).issues_created, ["#900"]);
+    assert.equal(creates(gh).length, 1);
     const lists = gh.calls.filter((c) => c[1] === "list");
     assert.ok(lists.length > 0 && lists.every((c) => !c.includes("--search") && valueOf(c, "--label") === "post-mortem"));
     assert.equal(report(dir).failed.length, 0);
+  });
+
+  const alpha = signal({ title: "sinal alpha do teste" });
+  const beta = signal({ title: "sinal beta do teste" });
+  const gamma = signal({ title: "sinal gamma do teste" });
+
+  /** Roda plan + apply; `actions` por título do sinal (default: create). */
+  function round(dirs: string[], gh: ReturnType<typeof fakeGh>, run = gh.run, warnings: string[] = []) {
+    const d = { ...deps(gh), run, warn: (m: string) => warnings.push(m) };
+    const plan = buildPlan(dirs, REPO, d);
+    decide(dirs[0], plan.plan_id, plan.items.map((i) => ({ index: i.index, action: "create" })));
+    return applyDecisions(dirs, d);
+  }
+
+  const betaFails = (gh: ReturnType<typeof fakeGh>) => (args: string[]) =>
+    args[1] === "create" && valueOf(args, "--title").includes("beta")
+      ? { status: 1, stdout: "", stderr: "rate limit" }
+      : gh.run(args);
+
+  it("retomada com outro conjunto de edições não reenvia nem apaga o registro", () => {
+    const gh = fakeGh();
+    const a = edition([alpha, beta], undefined, "261221");
+    const b = edition([gamma]);
+    assert.equal(round([a], gh, betaFails(gh)).failed.length, 1);
+
+    writeFileSync(join(a, "error.md"), "o envio quebrou de novo hoje");
+    const out = round([a, b], gh);
+
+    assert.equal(out.failed.length, 0);
+    assert.equal(creates(gh).filter((c) => valueOf(c, "--title").includes("alpha")).length, 1);
+    assert.deepEqual(
+      report(a).reported.map((e: { issue_url: string }) => basename(e.issue_url)),
+      ["900", "901"],
+    );
+    assert.equal(report(a).error_md.length, 1);
+    assert.equal(report(b).reported.length, 1);
+    assert.equal(isDraftProcessed([alpha, beta] as never, report(a), "261221"), true);
+    assert.equal(isDraftProcessed([gamma] as never, report(b), "261222"), true);
+  });
+
+  it("sinal consolidado reconhece a origem que já saiu e registra a outra", () => {
+    const gh = fakeGh();
+    const streak = signal({ kind: "source_streak", details: { source: "X" } });
+    const a = edition([streak], undefined, "261221");
+    const b = edition([streak]);
+    round([a], gh);
+    round([a, b], gh);
+    assert.equal(creates(gh).length, 1);
+    assert.equal(report(a).reported.length, 1);
+    assert.equal(report(b).reported[0].issue_url, report(a).reported[0].issue_url);
+    assert.equal(isDraftProcessed([streak] as never, report(b), "261222"), true);
+  });
+
+  it("relatório de sinais fora do plano e relatório antigo são preservados e avisados", () => {
+    const gh = fakeGh();
+    const dir = edition([alpha, gamma]);
+    const orphan = { signal_kind: "test_warning", signal_keys: ["261222/fora"], issue_url: "u-fora" };
+    const legacy = { signal_kind: "test_warning", issue_url: `https://github.com/${REPO}/issues/7` };
+    writeFileSync(join(dir, "_internal/issues-reported.json"), JSON.stringify({ reported: [orphan, legacy] }));
+    const warnings: string[] = [];
+    round([dir], gh, gh.run, warnings);
+    assert.match(warnings.join(), /1 entrada\(s\) de sinais fora deste plano e 1 sem chave/);
+    assert.equal(creates(gh).length, 1, "a entrada antiga cobre um dos dois sinais do mesmo kind");
+    assert.deepEqual(report(dir).reported.slice(0, 2), [orphan, legacy]);
+    assert.equal(isDraftProcessed([alpha, gamma] as never, report(dir), "261222"), true);
+    round([dir], gh);
+    assert.equal(creates(gh).length, 1, "entrada antiga não migra para o sinal que já tem chave");
+  });
+
+  it("relatório perdido: o marcador no GitHub impede reenvio de issue e de comentário", () => {
+    const gh = fakeGh({ search: [{ number: 39, title: "antiga", state: "open", closedAt: "0001-01-01T00:00:00Z" }] });
+    const dir = edition([alpha, beta]);
+    const decisions = [
+      { index: 0, action: "create" },
+      { index: 1, action: "comment", issue: 39 },
+    ];
+    for (let i = 0; i < 2; i++) {
+      const plan = buildPlan([dir], REPO, deps(gh));
+      decide(dir, plan.plan_id, decisions);
+      applyDecisions([dir], deps(gh));
+      rmSync(join(dir, "_internal/issues-reported.json"));
+    }
+    assert.equal(creates(gh).length, 1);
+    assert.equal(gh.comments.length, 1);
+  });
+
+  it("timeout no comentário não reenvia", () => {
+    const gh = fakeGh({ search: [{ number: 39, title: "antiga", state: "open", closedAt: "0001-01-01T00:00:00Z" }] });
+    const dir = edition([alpha]);
+    const plan = buildPlan([dir], REPO, deps(gh));
+    decide(dir, plan.plan_id, [{ index: 0, action: "comment", issue: 39 }]);
+    const run = (args: string[]) => {
+      const res = gh.run(args);
+      return args[1] === "comment" ? { status: null, stdout: "", stderr: "ETIMEDOUT" } : res;
+    };
+    const out = applyDecisions([dir], { ...deps(gh), run });
+    assert.deepEqual(out.issues_commented, ["#39"]);
+    assert.match(report(dir).reported[0].comment_url, /issuecomment-1$/);
+    applyDecisions([dir], { ...deps(gh), run });
+    assert.equal(gh.comments.length, 1);
+  });
+
+  it("track/motivo fora dos dois pares aceitos é recusado", () => {
+    for (const bad of [
+      { track: "overnight" },
+      { track: "develop", motivo: "conta-de-terceiro" },
+      { track: "bloqueada" },
+      { motivo: "conta-de-terceiro" },
+    ]) {
+      const gh = fakeGh();
+      const dir = edition([alpha]);
+      const plan = buildPlan([dir], REPO, deps(gh));
+      decide(dir, plan.plan_id, [{ index: 0, action: "create", ...bad }]);
+      assert.match(applyDecisions([dir], deps(gh)).failed[0]?.error ?? "", /recusado/, JSON.stringify(bad));
+      assert.equal(creates(gh).length, 0);
+    }
+    for (const good of [{ track: "develop" }, { track: "bloqueada", motivo: "conta-de-terceiro" }]) {
+      const gh = fakeGh();
+      const dir = edition([alpha]);
+      const plan = buildPlan([dir], REPO, deps(gh));
+      decide(dir, plan.plan_id, [{ index: 0, action: "create", ...good }]);
+      assert.equal(applyDecisions([dir], deps(gh)).failed.length, 0, JSON.stringify(good));
+    }
+  });
+
+  it("busca que falhou adia o create", () => {
+    const gh = fakeGh();
+    const dir = edition([alpha]);
+    const run = (args: string[]) => (args[0] === "search" ? { status: 1, stdout: "", stderr: "offline" } : gh.run(args));
+    const out = round([dir], gh, run);
+    assert.match(out.failed[0].error, /create adiado/);
+    assert.equal(creates(gh).length, 0);
+  });
+
+  it("label omitida fica no relatório; texto cortado leva a marca; fallback obsoleto some", () => {
+    const gh = fakeGh();
+    const dir = edition([signal({ details: { message: "m".repeat(21_000) } })], `linha do erro\n${"e".repeat(9_000)}`);
+    const fallback = join(dir, "_internal/issues-draft-report.md");
+    writeFileSync(fallback, "antigo");
+    const run = (args: string[]) =>
+      args[1] === "create" && args[0] === "issue" && valueOf(args, "--label").includes("P1")
+        ? { status: 1, stdout: "", stderr: "could not add label: 'P1' not found" }
+        : gh.run(args);
+    assert.equal(round([dir], gh, run).failed.length, 0);
+    assert.deepEqual(report(dir).reported[0].labels_dropped, ["P1"]);
+    for (const c of creates(gh)) assert.ok(valueOf(c, "--body").includes("[truncado]"));
+    assert.ok(!existsSync(fallback));
+  });
+
+  it("find-pending: falha em aberto e error.md não registrado deixam o draft pendente", () => {
+    const gh = fakeGh();
+    const dir = edition([alpha], undefined, "261221");
+    const root = dirname(dir);
+    const pending = () => findPendingDrafts(root, "261224").map((p) => p.summary);
+    const plan = buildPlan([dir], REPO, deps(gh));
+    decide(dir, plan.plan_id, []);
+    applyDecisions([dir], deps(gh));
+    assert.deepEqual(pending(), ["1 test_warning"]);
+    round([dir], gh);
+    assert.deepEqual(pending(), []);
+    writeFileSync(join(dir, "error.md"), "o envio quebrou de novo hoje");
+    assert.deepEqual(pending(), ["1 test_warning, 1 error.md"]);
+    round([dir], gh);
+    assert.deepEqual(pending(), []);
+    assert.equal(report(dir).error_md[0].signal_keys[0], errorLogKey("261221", "o envio quebrou de novo hoje"));
+  });
+
+  it("find-pending: draft sem sinais mas com error.md é pendente", () => {
+    const dir = edition([], "o envio quebrou de novo hoje");
+    assert.deepEqual(
+      findPendingDrafts(dirname(dir), "261224").map((p) => [p.signal_count, p.summary]),
+      [[1, "1 error.md"]],
+    );
+  });
+
+  it(".env ilegível: o coletor omite o trecho em vez de seguir sem redação", () => {
+    const unreadable = [mkdtempSync(join(tmpdir(), "env-16737-"))]; // ler um diretório dá EISDIR
+    assert.throws(() => loadSecretsOrThrow(unreadable), /não li/);
+    assert.equal(sanitizePublicOrOmit("qualquer texto", unreadable), OMITTED_TEXT);
   });
 
   it("o agent não tem shell", () => {

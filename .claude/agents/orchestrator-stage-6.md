@@ -501,8 +501,8 @@ Falha em `plan`, agente ou `apply`: warn e segue, sem halt banner; o draft fica 
 ### 6b-5. Logar resultado
 
 ```
-✓ Auto-reporter completo.
-   {reported_count}/{signals_total} sinais reportados, {issues_created} novas issues criadas, {issues_commented} issues comentadas.
+{✓ só se `failed` vazio; senão "⚠ N falha(s), ver {md_path}."}
+{reported_count}/{signals_total} reportados, {issues_created} criadas, {issues_commented} comentadas.
 ```
 
 ### 6b-6. Gerar report HTML — pre-requisito pra fechar o Stage 6 (#1510)
