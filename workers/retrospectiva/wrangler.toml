@@ -85,6 +85,16 @@ head_sampling_rate = 1
 enabled = true
 invocation_logs = false
 
+# #16863: limite atômico de envio do link mágico (`src/entrada-limiter.ts`).
+# O deploy cria o namespace; a migration é obrigatória.
+[[durable_objects.bindings]]
+name = "ENTRADA_LIMITER"
+class_name = "EntradaLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["EntradaLimiter"]
+
 # #15967: contagem de uso por path, sem cookie nem dado pessoal (free tier).
 # O dataset é criado na primeira escrita; nada a provisionar à mão.
 [[analytics_engine_datasets]]

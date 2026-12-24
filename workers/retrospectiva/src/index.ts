@@ -119,6 +119,7 @@ import {
   renderEntradaForm,
   resolveEntradaAlvo,
 } from "./entrada.ts"; // #16373
+export { EntradaLimiter } from "./entrada-limiter.ts"; // #16863: classe do Durable Object
 import {
   APOIO_GATE_TOKEN_QUERY_PARAM,
   apoioGateTokenKvKey,
@@ -167,6 +168,8 @@ export interface Env {
   BREVO_API_KEY?: string;
   BREVO_SENDER_EMAIL?: string;
   BREVO_SENDER_NAME?: string;
+  /** #16863: limites atômicos de envio (`entrada-limiter.ts`). */
+  ENTRADA_LIMITER?: DurableObjectNamespace;
 }
 
 /**
@@ -278,11 +281,14 @@ function robotsResponse(): Response {
   });
 }
 
-/** Rate-limit do gate: N verificações por IP por janela — mesmo teto de
- *  `GATE_RATE_LIMIT` (#4052/#4054). Só se aplica ao caminho que consulta o
- *  Kit (`?email=` presente num path de gate de cadastro). */
+/** Rate-limit do gate: N e-mails DIFERENTES por IP por janela — mesmo teto de
+ *  `GATE_RATE_LIMIT` (#4052/#4054). Só se aplica ao caminho com `?email=`
+ *  (gates de apoio e de cadastro). */
 export const GATE_RATE_LIMIT = 8;
 export const GATE_RATE_WINDOW_SEC = 3600; // 1h
+/** #16895: teto de CHAMADAS ao Kit por IP por janela. Repetir o mesmo e-mail
+ *  não gasta `GATE_RATE_LIMIT`, mas cada abertura ainda consulta a API. */
+export const GATE_KIT_CALL_LIMIT = 60;
 
 /**
  * #16373: limite por IP dos gates de APOIO quando a identidade vem do
@@ -435,10 +441,23 @@ async function handleCadastro(
   // Rate-limit só no caminho que CONSULTA o Kit — anti-abuso contra quem
   // testar e-mails em massa pra tentar diferenciar "não cadastrado" de
   // "verificação falhou" pela LATÊNCIA.
+  // #16895: conta e-mails diferentes, senão o login por `?email=` (URL com
+  // credencial e depois a URL limpa) gasta 2 do limite.
   if (env.RATE_LIMIT) {
     const ip = clientIpFromRequest(request);
-    const rl = await checkKvRateLimit(env.RATE_LIMIT, `rl:retrospectiva-gate:${ip}`, GATE_RATE_LIMIT, GATE_RATE_WINDOW_SEC);
-    if (!rl.allowed) return htmlResponse(anual.renderRateLimited(canonical), 429);
+    const member = (await sha256Hex(normalized)).slice(0, 16);
+    const porEmail = await checkKvDistinctRateLimit(
+      env.RATE_LIMIT,
+      `rl:retrospectiva-gate-email:${ip}`,
+      member,
+      GATE_RATE_LIMIT,
+      GATE_RATE_WINDOW_SEC,
+    );
+    const porChamada =
+      porEmail.allowed &&
+      (await checkKvRateLimit(env.RATE_LIMIT, `rl:retrospectiva-gate:${ip}`, GATE_KIT_CALL_LIMIT, GATE_RATE_WINDOW_SEC))
+        .allowed;
+    if (!porChamada) return htmlResponse(anual.renderRateLimited(canonical), 429);
   }
 
   // Sem KIT_API_KEY: fail-closed — trata como falha de verificação, NUNCA
