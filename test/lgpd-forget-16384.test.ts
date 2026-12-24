@@ -1226,7 +1226,8 @@ describe("registro de exclusões", () => {
       return Buffer.from(scrubText(subject, "txt", content.toString()));
     });
     assert.equal(readFileSync(path, "utf8"), "novo@example.com\n");
-    assert.equal(statSync(path).mode & 0o777, 0o600);
+    // O Windows não guarda o modo do arquivo (#16588).
+    if (process.platform !== "win32") assert.equal(statSync(path).mode & 0o777, 0o600);
   });
 
   it("HTML: o bloco JSON é limpo como JSON; endereço fora dele pede conferência", () => {
