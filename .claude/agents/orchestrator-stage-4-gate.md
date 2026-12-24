@@ -49,7 +49,7 @@ npx tsx scripts/update-stage-status.ts --edition-dir {EDITION_DIR}/ --stage 4 --
 ```
 Idempotente: a 1ª apresentação vence. Erro = ignorar.
 
-**#16643:** pick `sem opção forte:` em `_internal/02-title-picks.json` vai ao resumo.
+**#16643:** título sem opção forte no resumo → fallback §4d título morno.
 
 Apresentar ao editor numa visualização limpa:
 
