@@ -1,10 +1,13 @@
 /**
  * Preload (`NODE_OPTIONS=--import`) do spawn de stage (#16362, ver
  * `stage-child-env.ts`): o ambiente do filho não leva chaves, e cada processo
- * cujo script de entrada está em `scripts/` as lê do `.env` do checkout. Vale
- * o mesmo que `loadProjectEnv`: não sobrescreve e não carrega na suíte de teste.
+ * cujo script de entrada está em `scripts/` as lê do `.env` do checkout. Como
+ * `loadProjectEnv`, não sobrescreve e não carrega na suíte de teste, mas não
+ * equivale a ele: não avisa divergência nem adota o valor do dotenv nas chaves
+ * que o systemd leu. Aqui o valor vem do parser do dotenv, que pode divergir do
+ * `EnvironmentFile=` (docs/systemd-env-divergence.md).
  */
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "dotenv";
@@ -25,9 +28,12 @@ export function loadDotenvForScript(entry, { root = ROOT, env = process.env } = 
   };
   if (!norm(entry).startsWith(join(norm(root), "scripts") + sep)) return false;
   const envFile = join(root, ".env");
-  if (!existsSync(envFile)) return false;
-  config({ path: envFile, override: false, processEnv: env, quiet: true });
-  return true;
+  const result = config({ path: envFile, override: false, processEnv: env, quiet: true });
+  // Só stderr (o stdout dos scripts é JSON) e só o código do erro, nunca valores.
+  if (result.error) {
+    process.stderr.write(`[stage-child-dotenv] .env não carregado (${result.error.code ?? "erro"}): ${envFile}\n`);
+  }
+  return !result.error;
 }
 
 loadDotenvForScript(process.argv[1]);

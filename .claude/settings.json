@@ -94,6 +94,10 @@
     "deny": [
       "Bash(rm -rf *)",
       "Read(.env)",
+      "Read(.env.bak)",
+      "Read(.env.local)",
+      "Read(.env.tmp)",
+      "Read(.env.bak.tmp)",
       "Read(~/.config/diaria/**)",
       "Read(**/.credentials.json)",
       "Read(**/.fb-credentials.json)"

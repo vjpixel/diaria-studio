@@ -5,7 +5,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync,readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { askProjectAgent } from "../scripts/lib/claude-agent-call.ts";
@@ -118,6 +118,46 @@ describe("ambiente do spawn (#16362)", () => {
     }
   });
 
+  for (const [caso, preparar] of [
+    ["ausente", () => {}],
+    ["ilegível (é um diretório)", (root: string) => mkdirSync(join(root, ".env"))],
+  ] as const) {
+    it(`.env ${caso}: uma linha em stderr, nada em stdout, devolve false`, (t) => {
+      const root = mkdtempSync(join(tmpdir(), "stage-dotenv-"));
+      try {
+        preparar(root);
+        const err = t.mock.method(process.stderr, "write", () => true);
+        const out = t.mock.method(console, "log", () => {});
+        const ok = loadDotenvForScript(join(root, "scripts", "a.ts"), { root, env: {} });
+        const lines = err.mock.calls.filter((c) => String(c.arguments[0]).includes("[stage-child-dotenv]"));
+        err.mock.restore();
+        out.mock.restore();
+        assert.equal(ok, false);
+        assert.equal(lines.length, 1);
+        assert.equal(out.mock.callCount(), 0);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it("instruções da Etapa 2 não despacham humanizador como adhoc-opus-low", () => {
+    const files = [
+      ".claude/skills/diaria-2-escrita/SKILL.md",
+      ".claude/skills/diaria-edicao/SKILL.md",
+      ".claude/agents/orchestrator-stage-2.md",
+      ".claude/agents/orchestrator-stage-2-fallback.md",
+      "scripts/stage-2-run.ts",
+    ];
+    for (const f of files) {
+      const bad = readFileSync(join(ROOT, f), "utf8")
+        .split(/\r?\n/)
+        .filter((l) => /humaniz/i.test(l) && /adhoc-opus-low/.test(l));
+      assert.equal(bad.length, 0, f);
+    }
+    assert.match(readFileSync(join(ROOT, files[0]), "utf8"), /subagent_type: "humanizador-texto"/);
+  });
+
   it("o NODE_OPTIONS gerado é aceito pelo node", () => {
     const child = stageChildEnv({ PATH: process.env.PATH, SystemRoot: process.env.SystemRoot });
     assert.equal(execFileSync(process.execPath, ["-p", "1+1"], { env: child, encoding: "utf8" }).trim(), "2");
@@ -125,7 +165,7 @@ describe("ambiente do spawn (#16362)", () => {
 
   it("leitura de arquivo de credencial negada no projeto e humanizador sem shell", () => {
     const { permissions } = JSON.parse(readFileSync(join(ROOT, ".claude", "settings.json"), "utf8"));
-    for (const rule of ["Read(.env)", "Read(~/.config/diaria/**)", "Read(**/.credentials.json)", "Read(**/.fb-credentials.json)"]) {
+    for (const rule of ["Read(.env)", "Read(.env.bak)", "Read(.env.local)", "Read(.env.tmp)", "Read(.env.bak.tmp)", "Read(~/.config/diaria/**)", "Read(**/.credentials.json)", "Read(**/.fb-credentials.json)"]) {
       assert.ok(permissions.deny.includes(rule), rule);
     }
     const agent = readFileSync(join(ROOT, ".claude", "agents", "humanizador-texto.md"), "utf8");
