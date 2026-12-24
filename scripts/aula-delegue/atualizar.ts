@@ -1,7 +1,8 @@
 /**
  * scripts/aula-delegue/atualizar.ts (#15346)
  *
- * Atualiza os dois artefatos da aula de 17/12 num comando, só com leitura:
+ * Atualiza os dois artefatos de uma aula (a próxima; #16346) num comando, só com leitura.
+ * Aula com data grava os nomes abaixo com o sufixo -AAAA-MM-DD:
  *   1. página de inscritos  → data/aula-delegue/inscritos.html (inscritos.ts)
  *   2. dados dos anúncios   → data/aula-delegue/ads.json       (ads-coleta.ts)
  *   3. ranking              → data/aula-delegue/ranking.txt    (ads-calc.ts)
@@ -17,9 +18,10 @@
 import { isMainModule } from "../lib/cli-args.ts";
 import { loadProjectEnv } from "../lib/env-loader.ts";
 import { DEFAULTS, flagValue } from "../lib/aula-delegue.ts";
+import { comTurma, turmaAtualDoRepo } from "../lib/aula-inscritos-atualizacao.ts";
 import { runAdsCalc } from "./ads-calc.ts";
 import { runAdsColeta } from "./ads-coleta.ts";
-import { runInscritos } from "./inscritos.ts";
+import { ROOT, runInscritos } from "./inscritos.ts";
 
 export type Parte = "inscritos" | "anuncios";
 
@@ -43,10 +45,11 @@ async function main(): Promise<void> {
     return;
   }
   loadProjectEnv();
-  if (partes.includes("inscritos")) await runInscritos({ semGrupo: false, agendado: false, help: false });
+  const turma = turmaAtualDoRepo(ROOT);
+  if (partes.includes("inscritos")) await runInscritos({ turma, semGrupo: false, agendado: false, help: false });
   if (partes.includes("anuncios")) {
-    await runAdsColeta({ semEquipe: false, help: false });
-    runAdsCalc({ out: DEFAULTS.rankingTxt, help: false });
+    await runAdsColeta({ turma, semEquipe: false, help: false });
+    runAdsCalc({ turma, out: comTurma(DEFAULTS.rankingTxt, turma), help: false });
   }
 }
 
