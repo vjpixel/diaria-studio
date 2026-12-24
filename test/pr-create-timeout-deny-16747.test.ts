@@ -11,16 +11,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { dispatch, GUARDS } from "../.claude/hooks/pretooluse-bash-dispatch.mjs";
-import {
-  TSC_PR_GUARD_BYPASS_ENV,
-  runTypecheck,
-  timeoutDenyReason as tscDenyReason,
-  // @ts-expect-error hook .mjs sem .d.mts
-} from "../.claude/hooks/block-pr-create-tsc-failure.mjs";
-import {
-  PREFLIGHT_PR_GUARD_BYPASS_ENV,
-  timeoutDenyReason as preflightDenyReason,
-} from "../.claude/hooks/block-pr-create-preflight.mjs";
+// Namespace: contra o hook antigo, cada teste falha por si (não o arquivo todo).
+// @ts-expect-error hook .mjs sem .d.mts
+import * as tscHook from "../.claude/hooks/block-pr-create-tsc-failure.mjs";
+import * as preflightHook from "../.claude/hooks/block-pr-create-preflight.mjs";
+
+const { TSC_PR_GUARD_BYPASS_ENV, runTypecheck, timeoutDenyReason: tscDenyReason } = tscHook;
+const { PREFLIGHT_PR_GUARD_BYPASS_ENV, timeoutDenyReason: preflightDenyReason } = preflightHook;
 
 const roots: string[] = [];
 const tmp = () => {
