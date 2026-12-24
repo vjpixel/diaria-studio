@@ -99,6 +99,8 @@ async function run(opts: {
       listId: 7,
       log: () => {},
       kitApiKey: "kkey",
+      readKitActivations: async () => [],
+      readKitCancellations: async () => [],
     });
     return { result, calls, saved: findContact(result.store, "pessoa@example.com")! };
   } finally {
@@ -148,15 +150,17 @@ describe("pedido de saída nunca escreve no Kit (#16421)", () => {
     assert.equal(saved.status, "in_brevo");
   });
 
-  it("kit-sem-abertura: saída anterior à movimentação, sem blacklist, não tira a tag no Kit", async () => {
+  it("kit-sem-abertura: saída anterior à movimentação, sem confirmação posterior, sai nas duas bases (#16442)", async () => {
     const { result, calls, saved } = await run({
       statistics: { unsubscriptions: { userUnsubscription: [{ eventTime: "2000-01-01T00:00:00Z" }] } },
       blacklisted: false,
       subscriptionId: "kit-sem-abertura:900",
     });
-    assert.deepEqual(calls.kitWrites, []);
     assert.equal(result.kitSemAberturaPreexistingBlacklist, 0);
-    assert.equal(saved.status, "in_brevo");
+    assert.ok(calls.kitWrites.some((w) => w.includes("/900/unsubscribe")));
+    assert.equal(result.failed, 1);
+    assert.equal(calls.unlinked, 0);
+    assert.equal(saved.status, "in_brevo"); // o mock do Kit segue active: saída não confirmada, retenta
   });
 
   for (const [nome, statistics] of [

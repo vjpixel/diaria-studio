@@ -37,6 +37,8 @@ import {
   stageDbForAtomicUpdate,
   commitStagedDbUpdate,
   discardStagedDbUpdate,
+  recordIngestRun,
+  KIT_WEBHOOK_INGEST_SOURCE,
 } from "./lib/diaria-subscribers-db.ts";
 import { detectSiblingConflictFiles } from "./diaria-subscribers-ingest-kit.ts";
 import {
@@ -115,6 +117,8 @@ export async function main(
       return 0;
     }
     const result = ingestKitWebhookEvents(db, fetched.events);
+    // `--since` manual lê um pedaço: não prova que está em dia.
+    if (!explicitSince) recordIngestRun(db, KIT_WEBHOOK_INGEST_SOURCE);
     commitStaged = true;
     console.log(
       JSON.stringify({

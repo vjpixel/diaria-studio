@@ -111,6 +111,8 @@ excludentes):
 
 **Critérios comuns a (a) e (b):** o lote inteiro cabe numa revisão de diff
 única; nenhuma issue do lote conflita com outra (arquivos disjuntos).
+Entre unidades, duas que mexem no mesmo playbook do orchestrator colidem
+(snapshot, #16792): juntar numa unidade ou pôr em ondas diferentes.
 **Teto = cabe sem forçar compaction de contexto do subagente implementador,
 não um número fixo de issues** (#2754 — o objetivo é otimizar tokens, não
 tempo; um subagente maior amortiza custo fixo de bootstrap sobre mais
@@ -808,7 +810,7 @@ arquivo, então a regra precisa ir no prompt de dispatch.
    - `exit 2`: erro (git, foto ilegível). Nunca tratar como limpo: registrar
      no relatório que a conferência não rodou.
 
-## 40. Pasta temporária da rodada: criar, citar no dispatch e limpar (parte do coordenador, #16788)
+## 41. Pasta temporária da rodada: criar, citar no dispatch e limpar (parte do coordenador, #16788)
 
 1. Antes da primeira onda: `npx tsx scripts/cleanup-round-tmp.ts --round
    {nome do diretório do plan.json} --create` (standalone). Imprime o caminho.
@@ -820,4 +822,4 @@ arquivo, então a regra precisa ir no prompt de dispatch.
    quanto foi liberado.
 
 
-A parte do subagente (onde gravar clone e cache) está no item 40 de `context/overnight-dispatch-rules.md`.
+A parte do subagente (onde gravar clone e cache) está no item 41 de `context/overnight-dispatch-rules.md`.

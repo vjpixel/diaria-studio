@@ -136,6 +136,29 @@ describe("#16371: log sem e-mail nem assinatura", () => {
     assert.equal(extractUrl({ source: { message: out } }), "https://reativar.diar.ia.br/?utm_source=brevo&utm_campaign=c-20261223");
   });
 
+  it("do Referer só entra o host", async () => {
+    const out = await captureLogs(() =>
+      logRequestWithoutIdentity(
+        "teste",
+        new Request("https://x.test/", { headers: { Referer: `https://origem.test/p?${Q}` } }),
+      ),
+    );
+    assert.equal(JSON.parse(out).referrer_host, "origem.test");
+    assert.doesNotMatch(out, /leitora/);
+  });
+
+  it("poll e cursos logam a requisição sem identidade", async () => {
+    const calls: Array<[{ fetch: (r: Request, e: never) => Promise<Response> }, unknown, string]> = [
+      [pollWorker as never, { POLL: makeTrackedKv(), POLL_SECRET: "s", ADMIN_SECRET: "a" }, "https://eia.diar.ia.br/jogar"],
+      [cursosWorker as never, { CURSOS_SUBSCRIBERS: makeTrackedKv(), ASSETS: { fetch: async () => new Response("ok") } }, "https://cursos.diar.ia.br/"],
+    ];
+    for (const [worker, env, base] of calls) {
+      const out = await captureLogs(() => worker.fetch(new Request(`${base}?${Q}&sig=abc123`), env as never));
+      assert.doesNotMatch(out, /leitora|abc123/, base);
+      assert.match(out, /_request"/, base);
+    }
+  });
+
   it("e-mail dentro de um utm_* é redigido", async () => {
     const out = await captureLogs(() =>
       logRequestWithoutIdentity("teste", new Request(`https://x.test/?utm_content=${encodeURIComponent(EMAIL)}`)),
@@ -174,7 +197,7 @@ describe("#16371: log sem e-mail nem assinatura", () => {
     assert.doesNotMatch(redactPii("falhou para leitora@example.com"), /leitora/);
   });
 
-  for (const worker of ["reativar", "onboarding-form", "retrospectiva"]) {
+  for (const worker of ["reativar", "onboarding-form", "retrospectiva", "poll", "cursos"]) {
     it(`${worker}: wrangler.toml sem log de invocação nem query string`, () => {
       const toml = readFileSync(new URL(`../workers/${worker}/wrangler.toml`, import.meta.url), "utf8");
       assert.match(toml, /^\[observability\.logs\]\nenabled = true\ninvocation_logs = false$/m);

@@ -192,6 +192,8 @@ function orphanDeps(overrides: Partial<KitSemAberturaDeps>) {
     apoiadores: () => "sem-protecao",
     getApoioNivel: async () => null,
     isBrevoBlacklisted: async () => true,
+    optOutStands: async () => false,
+    unsubscribeKit: async () => {},
     ingestBrevo: async (email) => {
       calls.push(`brevo:${email}`);
     },
@@ -210,6 +212,20 @@ function orphanDeps(overrides: Partial<KitSemAberturaDeps>) {
 }
 
 describe("sync: órfão blacklisted volta pro Kit em vez de ser re-ingerido (#10557)", () => {
+  it("#16442: órfão com pedido da pessoa vigente ⇒ descadastrado, tag não é devolvida", async () => {
+    const { deps, calls } = orphanDeps({
+      optOutStands: async () => true,
+      unsubscribeKit: async (id) => {
+        calls.push(`unsubscribe:${id}`);
+      },
+    });
+    const r = await runKitSemAberturaSync(cfg(), { push: true }, deps);
+    assert.ok(calls.includes("unsubscribe:42"));
+    assert.ok(!calls.some((c) => c.startsWith("untag:") || c.startsWith("brevo:")));
+    assert.equal(r.optedOutExited, 1);
+    assert.equal(r.orphansReturnedToKit, 0);
+  });
+
   it("blacklisted ⇒ tag removida, sem ingest, fora do store, exit 0", async () => {
     const { deps, calls, getStore } = orphanDeps({});
     const r = await runKitSemAberturaSync(cfg(), { push: true }, deps);

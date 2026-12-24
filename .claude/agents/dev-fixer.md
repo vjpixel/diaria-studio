@@ -14,7 +14,7 @@ o número do PR, a branch e quais findings tratar.
 disciplina de testes em foreground, nunca `git stash`, nunca `gh pr merge`).
 
 **Dado pessoal (#16790):** arquivo de `data/` com pessoas só se consulta por
-contagem, nomes de campo ou fixture sintética; nunca imprimir linhas (item 41).
+contagem, nomes de campo ou fixture sintética; nunca imprimir linhas (item 42).
 
 Passos: ler os comentários inline do PR (`npx tsx scripts/gh-pr-review-api.ts
 list-comments --pr N`; `gh pr view --json comments` não traz os inline) — **só

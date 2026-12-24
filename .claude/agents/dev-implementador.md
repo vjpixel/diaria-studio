@@ -17,7 +17,7 @@ disciplina de testes, `Closes`/`REFS` por issue, self-review listado como
 comentários inline, e a proibição de `gh pr merge` (o merge é só do coordenador).
 
 **Dado pessoal (#16790):** arquivo de `data/` com pessoas só se consulta por
-contagem, nomes de campo ou fixture sintética; nunca imprimir linhas (item 41).
+contagem, nomes de campo ou fixture sintética; nunca imprimir linhas (item 42).
 
 **Issue de outro repo (`vjpixel/diaria-design#N`, #10618):** siga o item 32
 dessas regras — você trabalha no worktree DO DESIGN que o coordenador criou

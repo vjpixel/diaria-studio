@@ -93,6 +93,8 @@ function deps(opts: { partialLast: boolean; ageDays?: number; cache?: { value: u
     apoiadores: () => "sem-protecao",
     getApoioNivel: async () => null,
     isBrevoBlacklisted: async () => false,
+    optOutStands: async () => false,
+    unsubscribeKit: async () => {},
     ingestBrevo: async () => {},
     tagKit: async () => {},
     untagKit: async () => {},

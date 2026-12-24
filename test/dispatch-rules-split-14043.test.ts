@@ -25,8 +25,8 @@ const itemNumbers = (text: string) =>
 /** Itens só do coordenador (inteiros). */
 const COORD_WHOLE = [15, 16, 17, 18, 21, 22, 24, 25, 26, 28, 38];
 /** Itens divididos: parte do implementador no subagente, do coordenador no outro. */
-const SPLIT = [9, 11, 32, 33, 35, 36, 39, 40];
-const SUBAGENT_ONLY = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 19, 20, 23, 27, 29, 30, 31, 34, 37, 41, 42];
+const SPLIT = [9, 11, 32, 33, 35, 36, 39, 41];
+const SUBAGENT_ONLY = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 19, 20, 23, 27, 29, 30, 31, 34, 37, 40, 42, 43];
 
 describe("#14043 divisão das regras de dispatch", () => {
   const sub = readSubagentRules();
@@ -50,7 +50,7 @@ describe("#14043 divisão das regras de dispatch", () => {
     assert.match(header, /context\/overnight-coordinator-rules\.md/);
     assert.match(header, /itens 15, 16, 17, 18, 21, 22, 24, 25, 26, 28 e 38 inteiros/);
     assert.match(header, /procedimento do item 33/);
-    assert.match(header, /parte do coordenador dos itens 9, 11, 32, 35, 36, 39 e 40/);
+    assert.match(header, /parte do coordenador dos itens 9, 11, 32, 35, 36, 39 e 41/);
   });
 
   it("cada item dividido aponta o outro lado", () => {

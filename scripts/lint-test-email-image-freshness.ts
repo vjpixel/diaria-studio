@@ -50,6 +50,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, basename } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
+import { readBytesCapped, safeFetch } from "./lib/safe-fetch.ts";
 
 export interface ImageFreshnessIssue {
   type: "image_stale" | "image_unreachable";
@@ -135,25 +136,28 @@ export function resolveExpectedLocalFile(url: string): string | null {
   return null;
 }
 
+const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
+
 function sha256(buf: Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
 }
 
 /**
- * Fetch URL via global fetch. Retorna Buffer ou null em erro.
+ * Fetch da imagem via `safeFetch` (#16379). Retorna Buffer ou null em erro.
  */
 async function fetchImageOnce(url: string, timeoutMs = 15000): Promise<Buffer | null> {
   const controller = new AbortController();
   const t = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { signal: controller.signal });
+    const res = await safeFetch(url, { signal: controller.signal });
     if (!res.ok) {
       // #9991: corpo não lido segura o socket e a saída via exitCode.
       await res.body?.cancel().catch(() => {});
       return null;
     }
-    const ab = await res.arrayBuffer();
-    return Buffer.from(ab);
+    const { bytes, truncated } = await readBytesCapped(res, MAX_IMAGE_BYTES);
+    // Imagem cortada daria hash diferente e viraria "stale" falso.
+    return truncated ? null : Buffer.from(bytes);
   } catch {
     return null;
   } finally {
