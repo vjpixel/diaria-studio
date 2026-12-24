@@ -20,6 +20,9 @@ function fixture(blocks = [block("a@example.com")]) {
     getReaders: async () => new Set(),
     unsubscribe: async (id) => { cancelled.push(id); states.set(id, "cancelled"); },
     getState: async (id) => states.get(id) ?? "active",
+    getActivations: async () => [],
+    getCancellations: async () => [],
+    logUnsubscribe: () => {},
   };
   const run = (push = true) => syncTransactionalUnsubs({ push, senders: ["oi@diar.ia.br"], deps, log: () => {}, nowMs: NOW });
   return { deps, cancelled, run };
@@ -67,7 +70,8 @@ describe("Brevo transacional → Kit (#15789)", () => {
   it("data inválida/futura ou leitura de aberturas falha nunca autoriza cancelamento", async () => {
     const f = fixture([block("a@example.com", { blockedAt: "inválida" }), block("b@example.com", { blockedAt: "2027-01-01T00:00:00Z" }), block("c@example.com")]);
     f.deps.getReaders = async () => { throw new Error("HTTP 429"); };
-    assert.equal((await f.run()).failed, 3);
+    const r = await f.run();
+    assert.deepEqual([r.failed, r.ambiguous], [2, 1], "sem data = ambíguo; futura e leitura falha = falha");
     assert.deepEqual(f.cancelled, []);
   });
 

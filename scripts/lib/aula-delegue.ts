@@ -24,6 +24,7 @@ import {
   wilson,
 } from "./anuncios-ranking.ts";
 import { findUnknownFlags } from "./cli-args.ts";
+import { ehTurmaValida } from "./kit-cursos-utm.ts";
 import { resolverContaMeta } from "./anuncios-credenciais.ts";
 import type { InscritosPayload } from "./kit-cursos-inscritos.ts";
 
@@ -32,8 +33,8 @@ import type { InscritosPayload } from "./kit-cursos-inscritos.ts";
 // ---------------------------------------------------------------------------
 
 export interface AulaDelegueConfig {
-  /** Campanhas Meta cujos anúncios entram no ranking. */
-  campanhas: string[];
+  /** Campanhas Meta cujos anúncios entram no ranking, por turma (#16346): uma aula por vez. */
+  campanhas: Record<string, string[]>;
   /** `action_type` da conversão personalizada da inscrição no Meta. */
   conversaoMeta: string;
   /** Anúncios que entram no ranking mas ficam fora do total "principal". */
@@ -61,7 +62,20 @@ export function parseAulaDelegueConfig(raw: unknown): AulaDelegueConfig {
   if (typeof conversao !== "string" || conversao.trim() === "") {
     throw new Error("platform.config.json → aula_delegue.conversao_meta deve ser o action_type da conversão");
   }
-  return { campanhas: ids("campanhas", false), conversaoMeta: conversao, foraDoPrincipal: ids("fora_do_principal", true) };
+  const porTurma = o.campanhas;
+  const listaOk = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string" && ID_RE.test(x));
+  if (
+    porTurma == null ||
+    typeof porTurma !== "object" ||
+    Array.isArray(porTurma) ||
+    Object.keys(porTurma).length === 0 ||
+    !Object.entries(porTurma).every(([turma, v]) => ehTurmaValida(turma) && listaOk(v))
+  ) {
+    throw new Error(
+      'platform.config.json → aula_delegue.campanhas deve ser { "<turma: sem-campo ou AAAA-MM-DD>": ["<id numérico em texto>"] }',
+    );
+  }
+  return { campanhas: porTurma as Record<string, string[]>, conversaoMeta: conversao, foraDoPrincipal: ids("fora_do_principal", true) };
 }
 
 /**
@@ -149,14 +163,24 @@ export interface InscritosArgs {
   template?: string;
   out?: string;
   deJson?: string;
+  /** Aula (`AAAA-MM-DD` ou `sem-campo`); ausente = a atual. */
+  turma?: string;
   /** Rodada da task agendada (#15447): só até a data de fim da aula. */
   agendado: boolean;
   help: boolean;
 }
 
+/** `--turma` validado; ausente não cria a chave. @pure */
+function turmaArg(argv: readonly string[]): { turma?: string } {
+  const turma = flagValue(argv, "--turma");
+  if (turma === undefined) return {};
+  if (!ehTurmaValida(turma)) throw new Error(`--turma deve ser AAAA-MM-DD ou sem-campo (recebido: ${turma})`);
+  return { turma };
+}
+
 /** @pure */
 export function parseInscritosArgs(argv: readonly string[]): InscritosArgs {
-  checkFlags(argv, ["form", "grupo", "template", "out", "de-json"], ["sem-grupo", "agendado", "help"]);
+  checkFlags(argv, ["form", "grupo", "template", "out", "de-json", "turma"], ["sem-grupo", "agendado", "help"]);
   const formRaw = flagValue(argv, "--form");
   if (formRaw !== undefined && !/^[1-9]\d*$/.test(formRaw)) {
     throw new Error(`--form deve ser o id numérico do form (recebido: ${formRaw})`);
@@ -171,12 +195,14 @@ export function parseInscritosArgs(argv: readonly string[]): InscritosArgs {
     template: flagValue(argv, "--template"),
     out: flagValue(argv, "--out"),
     deJson: flagValue(argv, "--de-json"),
+    ...turmaArg(argv),
     agendado: argv.includes("--agendado"),
     help: argv.includes("--help"),
   };
 }
 
 export interface AdsColetaArgs {
+  turma?: string;
   campanhas?: string[];
   conversao?: string;
   equipe?: string;
@@ -187,11 +213,12 @@ export interface AdsColetaArgs {
 
 /** @pure */
 export function parseAdsColetaArgs(argv: readonly string[]): AdsColetaArgs {
-  checkFlags(argv, ["campanhas", "conversao", "equipe", "out"], ["sem-equipe", "help"]);
+  checkFlags(argv, ["campanhas", "conversao", "equipe", "out", "turma"], ["sem-equipe", "help"]);
   const equipe = flagValue(argv, "--equipe");
   const semEquipe = argv.includes("--sem-equipe");
   if (equipe !== undefined && semEquipe) throw new Error("--equipe e --sem-equipe são excludentes");
   return {
+    ...turmaArg(argv),
     campanhas: idList(flagValue(argv, "--campanhas"), "--campanhas"),
     conversao: flagValue(argv, "--conversao"),
     equipe,
@@ -202,6 +229,7 @@ export function parseAdsColetaArgs(argv: readonly string[]): AdsColetaArgs {
 }
 
 export interface AdsCalcArgs {
+  turma?: string;
   entrada?: string;
   rotulos?: string;
   foraDoPrincipal?: string[];
@@ -211,8 +239,9 @@ export interface AdsCalcArgs {
 
 /** @pure */
 export function parseAdsCalcArgs(argv: readonly string[]): AdsCalcArgs {
-  checkFlags(argv, ["in", "rotulos", "fora-do-principal", "out"], ["help"]);
+  checkFlags(argv, ["in", "rotulos", "fora-do-principal", "out", "turma"], ["help"]);
   return {
+    ...turmaArg(argv),
     entrada: flagValue(argv, "--in"),
     rotulos: flagValue(argv, "--rotulos"),
     foraDoPrincipal: idList(flagValue(argv, "--fora-do-principal"), "--fora-do-principal"),
@@ -344,12 +373,13 @@ export function toContatos(payload: InscritosPayload): Contato[] {
 
 const safeJson = (o: unknown): string => JSON.stringify(o).replace(/</g, "\\u003c");
 
-/** Preenche `__DADOS__` e `__GRUPO__` do template. @pure dado `agora` */
+/** Preenche `__DADOS__`, `__GRUPO__` e `__AULA__` (dd/mm) do template. @pure dado `agora` */
 export function renderInscritosHtml(
   template: string,
   contatos: Contato[],
   grupo: Record<string, boolean>,
   agora: Date,
+  aula = "17/12",
 ): string {
   for (const marca of ["__DADOS__", "__GRUPO__"]) {
     if (!template.includes(marca)) throw new Error(`template sem o marcador ${marca}`);
@@ -357,6 +387,7 @@ export function renderInscritosHtml(
   const b = new Date(agora.getTime() - 3 * 3600 * 1000);
   const atualizado = `${p2(b.getUTCDate())}/${p2(b.getUTCMonth() + 1)}/${b.getUTCFullYear()}, ${p2(b.getUTCHours())}h${p2(b.getUTCMinutes())}`;
   return template
+    .replaceAll("__AULA__", () => aula)
     .replace("__DADOS__", () => safeJson({ atualizado, contatos }))
     .replace("__GRUPO__", () => safeJson(grupo));
 }

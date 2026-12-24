@@ -104,6 +104,8 @@ async function run(
     apoiadores: () => "sem-protecao",
     getApoioNivel: async () => null,
     isBrevoBlacklisted: async () => false,
+    optOutStands: async () => false,
+    unsubscribeKit: async () => {},
     ingestBrevo: async (email) => void moved.push(email),
     tagKit: async () => {},
     untagKit: async () => {},
