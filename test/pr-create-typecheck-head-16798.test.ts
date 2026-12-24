@@ -152,6 +152,13 @@ describe("gh pr create --head (#16798)", () => {
       "gh pr create --head fulano:docs --fill",
       'gh pr create --head "$BRANCH" --fill',
       "gh pr create --head $(git branch --show-current) --fill",
+      // Expansão colada ao valor: o tokenizer sozinho leria só "docs".
+      "gh pr create --head docs$(echo -v2) --fill",
+      "gh pr create --head=docs`echo -v2` --fill",
+      "gh pr create -Hdocs$(echo -v2) --fill",
+      'gh pr create --head "docs"$(echo -v2) --fill',
+      "gh pr create --head docs --base master$(echo -v2) --fill",
+      "gh pr create --head docs -B master`echo -v2` --fill",
       "git push origin docs && gh pr create --head docs --fill",
       "./prepara.sh && gh pr create --head docs --fill",
     ]) {

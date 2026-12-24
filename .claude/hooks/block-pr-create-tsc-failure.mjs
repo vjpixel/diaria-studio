@@ -323,6 +323,10 @@ function mentionsHead(live) {
 // Nome literal de branch: sem expansão de shell, sem `owner:` (fork) e sem
 // começar por `-` (viraria flag do git).
 const HEAD_BRANCH_RE = /^(?!-)[A-Za-z0-9._/-]+$/;
+// `$` ou crase na mesma palavra do shell que o valor de `--head`/`--base`. Lido
+// no texto cru: o tokenizer corta `docs$(…)` e sobraria só "docs".
+const HEAD_BASE_EXPANSION_RE =
+  /(?:^|\s)["']?(?:--(?:head|base)["']?(?:=|\s+)|-[HB]=?\s*)(?:\\.|"[^"$`]*"|'[^']*'|[^\s;&|<>()$`"'\\])*(?:"[^"$`]*)?[$`]/;
 /** Programas que podem vir antes do `gh pr create` sem mover ref nenhum. */
 const HARMLESS_BEFORE_CREATE = new Set(["cd", "cat", "echo"]);
 /** Teto do `git ls-remote` (rede), em ms. */
@@ -339,6 +343,7 @@ const OTHER_VALUE_FLAGS = new Set([
  */
 export function prCreateHeadFlags(command) {
   if (typeof command !== "string" || !mentionsHead(liveCommandText(command))) return null;
+  if (HEAD_BASE_EXPANSION_RE.test(stripHeredocSpans(command).replace(/\\\r?\n/g, ""))) return null;
   const cmds = tokenizeShell(command).map((c) => resolveCommandWords(c.words));
   let found = null;
   for (const [index, words] of cmds.entries()) {
