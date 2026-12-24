@@ -133,6 +133,7 @@ import {
   resolveMergeTargets,
 } from "./lib/gh-target-repo.mjs";
 import { appendHookRunLog } from "./lib/hook-run-log.mjs";
+import { isEndedSessionRecord } from "./lib/session-ended.mjs";
 import {
   combineWithD1LockHolders,
   d1HookFailureNotice,
@@ -1000,13 +1001,16 @@ export function readActiveCoordinatorScan(repoRoot, now = Date.now(), opts = {})
     // GLOBAL (leniência de merge) passa `crossMachine: true` e este filtro
     // não se aplica.
     if (!crossMachine && (typeof record.machineTag !== "string" || record.machineTag !== myTag)) return false;
+    // #16786: sessão que já chamou `end` não é coordenadora, mesmo que o sync
+    // tenha devolvido o arquivo.
+    if (isEndedSessionRecord(dir, record, entries)) return false;
     const heartbeatIso = record.lastHeartbeat ?? record.startedAt;
     const heartbeatMs = Date.parse(heartbeatIso ?? "");
     if (!Number.isFinite(heartbeatMs)) return false;
     const ageMs = now - heartbeatMs;
     // #13596: mesma janela de `listActiveSessions` (24h, skew tolerado),
     // antes do corte de liveness — o registro parado também conta aqui.
-    if (ageMs >= -CLOCK_SKEW_TOLERANCE_MS && ageMs <= MAX_SESSION_AGE_MS && !recordIsEnded(record)) {
+    if (ageMs >= -CLOCK_SKEW_TOLERANCE_MS && ageMs <= MAX_SESSION_AGE_MS) {
       knownIds.add(record.sessionId);
       if (!MERGE_AUTHORITY_KINDS.has(record.kind)) nonAuthorityIds.add(record.sessionId);
     }
@@ -1056,19 +1060,6 @@ export function readActiveCoordinatorScan(repoRoot, now = Date.now(), opts = {})
     if (admit(record)) viaConflictCopy.add(record.sessionId);
   }
   return { ids, kinds, attended, degraded, viaConflictCopy, knownIds, nonAuthorityIds };
-}
-
-/**
- * #13596: registro encerrado pelo próprio conteúdo — `endedAt` legível, a
- * mesma regra de `endedAfterLastHeartbeat` do TS aplicada a um registro só
- * (ali o carimbo só perde para um heartbeat de OUTRO registro do grupo, sem
- * `endedAt`). É o carimbo que a promoção de kind grava no registro antigo
- * (#7028): um continuo promovido a overnight não pode seguir contando como
- * continuo. Puro.
- */
-export function recordIsEnded(record) {
-  if (!record?.endedAt) return false;
-  return Number.isFinite(Date.parse(record.endedAt));
 }
 
 /**
