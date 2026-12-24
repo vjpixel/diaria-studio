@@ -597,9 +597,10 @@ export function annotatePreviousCoordinator<T extends { kind: SessionKind; sessi
  * explicitamente — `tag` aqui default pra `machineTag()` local, então sem a
  * flag o path procurado nunca é o da outra máquina).
  *
- * #6624: quando `kind` é coordenador (`COORDINATOR_SESSION_KINDS`), registra
- * um evento `"ended"` no log de ciclo de vida — instrumentação, nunca afeta
- * o retorno nem lança. #10020: `opts.lifecycleEvent` troca o evento para
+ * #6624: registra um evento `"ended"` no log de ciclo de vida — nunca afeta
+ * o retorno nem lança. #16831: vale para todo kind, `interactive` inclusive:
+ * sem o evento, um arquivo devolvido pelo sync sem cópia carimbada segue vivo.
+ * Quem lê o log para falar de RODADA tem de filtrar `interactive`. #10020: `opts.lifecycleEvent` troca o evento para
  * `"swept-without-end"` quando quem encerra não é a própria sessão (sweep de
  * ticks órfãos do contínuo).
  *
@@ -695,7 +696,7 @@ export function endSession(
       warnIoError(path, e);
     }
     rmSync(path);
-    return { removed: true, record: isCoordinatorKind(kind) ? current : null };
+    return { removed: true, record: current };
   }, lockTimeoutMs);
   if (outcome.removed) {
     // #7002: carimba `endedAt` em cada cópia de conflito do grupo. É o que
