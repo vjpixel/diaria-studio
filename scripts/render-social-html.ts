@@ -35,8 +35,7 @@ import {
   channelPublishLines, // #10451: linhas que o publish acrescenta
   type SocialChannel,
 } from "./lib/social-cta-lines.ts"; // #4091: fonte única de verdade dos canais
-import type { CarouselFormat } from "./lib/carousel-rotation.ts"; // #16644
-import { previewFormatNote, previewInstagramFormats } from "./lib/carousel-rotation-edition.ts"; // #16644
+import { previewFormatNote, previewInstagramFormats, type PreviewFormat } from "./lib/carousel-rotation-edition.ts"; // #16644
 import { readInstagramTestOverride } from "./lib/instagram-test-override.ts"; // #8681 preview override
 import {
   USE_MELHOR_POST_ID,
@@ -357,7 +356,7 @@ export interface PreviewPublishOptions {
    */
   instagramCommentScope?: boolean;
   /** #16644: formato de D1..D{n} no teste de formatos (`previewInstagramFormats`). Omitido = sem rótulo. */
-  instagramFormats?: readonly CarouselFormat[];
+  instagramFormats?: readonly PreviewFormat[];
 }
 
 /**
@@ -485,7 +484,7 @@ export interface DestaqueGroup {
    *  legenda. Ausente em edição anterior ao #12094 (os cards usam a legenda). */
   cardsPost?: Post;
   /** #16644: formato do dia no Instagram (teste de formatos, #16273). */
-  instagramFormat?: CarouselFormat;
+  instagramFormat?: PreviewFormat;
 }
 
 /** #12094: `d1-cards` → `d1`; `null` para qualquer outra chave. */
