@@ -682,6 +682,22 @@ aqui.
    consumir CI/worktrees durante a janela da edição, não é a única linha de
    defesa contra colisão.
 
+   **Guard de memória antes de todo despacho (#16803):** rodar `npx tsx
+   scripts/check-memory-guard.ts --units-in-flight N` (standalone; N =
+   subagentes já despachados que ainda não retornaram) antes de unidade nova,
+   fixer, retomada e re-despacho. A linha JSON do stdout vai inteira para
+   `memory_checks` no `plan.json` (criar o array se faltar). Exit codes, espera
+   e teto de 6 medições: igual ao guard de memória do passo 2 da Fase 1 de
+   `.claude/skills/diaria-overnight/SKILL.md`. Em resumo: `exit 0` = despachar
+   no máximo `vagas` unidades; `exit 1` (ou 137) = não despachar agora, medir de
+   novo quando uma unidade retornar (`flag-invalida`: corrigir o comando);
+   `exit 2` (`unknown`, o normal no Windows e no macOS, sem `/proc/meminfo`) =
+   o guard não mede e não barra: avisar e seguir. Sem a linha JSON na saída,
+   `exit 1` ou outro código (menos 137) também conta como `exit 2`. Única
+   diferença da overnight: esta skill nunca encerra, então após 6 medições
+   baixas seguidas sem nada em voo não gravar `preempted_by`; ir pro passo 6
+   (dormir) e medir de novo ao acordar.
+
    **Preflight de duplicidade ANTES do dispatch (#7020), logo em seguida —
    mesmo desenho do overnight, item 21 de `context/overnight-dispatch-rules.md`.**
    Antes de reivindicar/dispatchar cada unidade (fan-out OU
