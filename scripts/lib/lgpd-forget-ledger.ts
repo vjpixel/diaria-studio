@@ -25,7 +25,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "./atomic-write.ts";
-import { canonicalizeGmail } from "./canonicalize-gmail.ts";
+import { canonicalizeGmail, extractEmail } from "./canonicalize-gmail.ts";
 import { loadProjectEnv } from "./env-loader.ts";
 import { conflictCopiesOf } from "./sync-conflict-copy.ts";
 
@@ -38,7 +38,8 @@ export function defaultForgetLedgerPath(): string {
 }
 
 export function normalizeForgetEmail(email: string): string {
-  return canonicalizeGmail(email.trim().toLowerCase());
+  // Extrai antes: o valor pode vir como `Nome <email>`, e o hash já gravado não pode mudar.
+  return canonicalizeGmail(extractEmail(email.trim().toLowerCase()));
 }
 
 /**
