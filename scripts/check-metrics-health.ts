@@ -148,7 +148,7 @@ import {
   type AlarmIssueResult,
 } from "./lib/alarm-issues.ts";
 import { assertValidRunState } from "./lib/ads-test-run-state.ts";
-import { ABERTURA_DEFINICAO_DESDE, loadAberturaDataSafe } from "./lib/primeira-abertura.ts";
+import { ABERTURA_DEFINICAO_DESDE, MOTIVO_ENVIO_NAO_LIDO, loadAberturaDataSafe } from "./lib/primeira-abertura.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DATA_DIR = resolve(ROOT, "data");
@@ -247,11 +247,15 @@ export function evaluateQuedaAbertura(
 ): ReturnType<typeof evaluateQueda> {
   const novas = medicoes.filter((m) => m.chave >= ABERTURA_DEFINICAO_DESDE && m.resultado.valor !== null);
   if (novas.length <= thresholds.MIN_DIAS_BASELINE) {
+    const barradas = medicoes.filter(
+      (m) => m.chave >= ABERTURA_DEFINICAO_DESDE && m.resultado.motivo?.includes(MOTIVO_ENVIO_NAO_LIDO),
+    ).length;
     return {
       finding: null,
       skipMotivo:
         `"${def.id}": ${novas.length} safra(s) medidas por primeira abertura (desde ${ABERTURA_DEFINICAO_DESDE}), ` +
-        `precisa de mais de ${thresholds.MIN_DIAS_BASELINE} — a série de confirmação não serve de baseline (#16571)`,
+        `precisa de mais de ${thresholds.MIN_DIAS_BASELINE} — a série de confirmação não serve de baseline (#16571); ` +
+        `${barradas} safra(s) barrada(s) por envio não lido`,
     };
   }
   return evaluateQueda(def, novas, diasComInsumo, thresholds);

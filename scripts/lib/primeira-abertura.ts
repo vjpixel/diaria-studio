@@ -19,13 +19,15 @@
  * O `kit-ingest-manifest.json` diz quais envios foram lidos. Janela com envio
  * não lido (ou manifest ausente/ilegível) sai `janela-aberta`, nunca taxa
  * baixa. Envio de teste (`[teste]`) não é edição nem avança o alcance. Envio
- * `partial` só pelo refinamento por link (#7206), com os enviados completos,
- * conta como lido.
+ * `partial` em que faltam no máximo 1% dos destinatários reportados (ou nenhum,
+ * quando só o refinamento por link falhou, #7206) conta como lido: há envios
+ * com contagem que nunca fecha por um destinatário. O status gravado pela
+ * ingestão não muda (#16666).
  *
  * Limites conhecidos: envio lido cedo demais (poucas horas depois de sair) fica
- * `ok` e congelado, e as aberturas posteriores dele nunca entram; envio cuja
- * contagem de enviados nunca bate com a do Kit fica `partial` e mantém abertas
- * as janelas que o incluem.
+ * `ok` e congelado, e as aberturas posteriores dele nunca entram; envio `ok`
+ * com muitos enviados e zero aberturas (índice de aberturas do Kit atrasado)
+ * também congela assim, e não avança o alcance.
  *
  * ## "Sem dado" nunca é zero
  *
@@ -61,11 +63,20 @@ export interface AberturaData {
 
 export type AberturaStatus = "abriu" | "nao-abriu" | "sem-dado" | "janela-aberta";
 
-/** Enviados e aberturas completos apesar do status? */
+/** Fração dos destinatários que um envio `partial` pode deixar de ter e ainda contar como lido. */
+const FALTA_TOLERADA = 0.01;
+
+/** Trecho do motivo de janela incompleta; o alarme conta as safras por ele. */
+export const MOTIVO_ENVIO_NAO_LIDO = "ainda não lido(s) pela ingestão do Kit";
+
+/** O envio entra na métrica como lido? */
 function lido(e: IngestManifestEntry): boolean {
   if (e.status === "ok") return true;
-  const c = e.counts;
-  return e.status === "partial" && c?.sent !== undefined && c.sent === c.recipients_reportados;
+  const enviados = e.counts?.sent;
+  const reportados = e.counts?.recipients_reportados;
+  if (e.status !== "partial" || !Number.isFinite(enviados) || !Number.isFinite(reportados)) return false;
+  const falta = reportados! - enviados!;
+  return falta >= 0 && falta <= reportados! * FALTA_TOLERADA;
 }
 
 export interface LoadAberturaOptions {
@@ -133,16 +144,18 @@ export function loadAberturaData(db: DatabaseSync, opts: LoadAberturaOptions): A
 }
 
 /**
- * Motivo pelo qual a janela [inicio, fim] não está completa, ou `null`. Envio
- * não lido sem data só é descartado se já tinha sido tentado antes da janela
- * (logo, saiu antes dela). @pure
+ * Motivo pelo qual a janela [inicio, fim] não está completa, ou `null`.
+ * `fetched_at` é a ÚLTIMA tentativa de leitura (reescrito a cada nova), e o
+ * envio saiu antes dela: para envio não lido sem data, só uma última tentativa
+ * anterior à janela prova que ele não pertence a ela. Nos demais casos ele
+ * barra a janela, até a ingestão gravar `sent_at`. @pure
  */
 export function lacunaNaJanela(data: AberturaData, inicioMs: number, fimMs: number): string | null {
   if (data.manifestErro) return data.manifestErro;
   const n = data.lacunas.filter((l) =>
     l.envioMs !== null ? l.envioMs >= inicioMs && l.envioMs <= fimMs : l.tentadoMs === null || l.tentadoMs >= inicioMs,
   ).length;
-  return n > 0 ? `${n} envio(s) da janela ainda não lido(s) pela ingestão do Kit` : null;
+  return n > 0 ? `${n} envio(s) da janela ${MOTIVO_ENVIO_NAO_LIDO}` : null;
 }
 
 /** Lê o manifest irmão do store. Ausente/ilegível vira motivo, nunca lança. */

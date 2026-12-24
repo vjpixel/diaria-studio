@@ -22,7 +22,8 @@ import {
 import { getMetric, type Janela } from "../scripts/lib/metrics/registry.ts";
 import { diasSafraAbertura, evaluateQuedaAbertura } from "../scripts/check-metrics-health.ts";
 import { loadDoiBaselineInput } from "../scripts/studio-ui/studio-metrics.ts";
-import type { IngestManifestEntry } from "../scripts/lib/diaria-subscribers-ingest-manifest.ts";
+import { mergeManifestEntries, type IngestManifestEntry } from "../scripts/lib/diaria-subscribers-ingest-manifest.ts";
+import { ingestOneBroadcast } from "../scripts/diaria-subscribers-ingest-kit.ts";
 import { METRICS_HEALTH_THRESHOLDS, type MedicaoDia } from "../scripts/lib/metrics/health.ts";
 import { buildPhase2Report, renderPhase2ReportText } from "../scripts/lib/ads-confirmation-phase2-report.ts";
 
@@ -252,6 +253,44 @@ describe("ingestão parcial e envio de teste (#16571)", () => {
     assert.match(safra.motivoIndeterminado!, /não lido/);
   });
 
+  const parcial = (sent: number, reportados: number): IngestManifestEntry => ({
+    id: "11",
+    status: "partial",
+    counts: { sent, recipients_reportados: reportados },
+    sent_at: at("2026-12-25"),
+  });
+
+  it("partial com falta de 1 em 800 conta como lido", () => {
+    assert.equal(statusAbertura(carregar([parcial(799, 800)]), 1, criado, 7), "abriu");
+  });
+
+  it("partial com falta de 5%, sem counts, ou error, segue lacuna", () => {
+    const semCounts: IngestManifestEntry = { id: "11", status: "partial", sent_at: at("2026-12-25") };
+    const erro: IngestManifestEntry = { ...parcial(799, 800), status: "error" };
+    for (const entry of [parcial(760, 800), semCounts, erro]) {
+      assert.equal(statusAbertura(carregar([entry]), 1, criado, 7), "janela-aberta");
+    }
+  });
+
+  it("o alarme diz quantas safras o envio não lido barrou", () => {
+    const data = carregar([parcial(760, 800)]);
+    const safra = buildAberturaCohort(new Map([["2026-12-23", [rec(1)]]]), "2026-12-23", data, 7);
+    const medicoes: MedicaoDia[] = [
+      {
+        chave: "2026-12-23",
+        resultado: {
+          valor: null,
+          qualidade: "indeterminado",
+          motivo: safra.motivoIndeterminado,
+          janela: { de: "2026-12-23", ate: "2026-12-23", granularidade: "dia", fuso: "BRT" },
+        } as MedicaoDia["resultado"],
+      },
+    ];
+    const def = getMetric("doi-confirmacao-dia")!;
+    const r = evaluateQuedaAbertura(def, medicoes, [], METRICS_HEALTH_THRESHOLDS);
+    assert.match(r.skipMotivo!, /1 safra\(s\) barrada\(s\) por envio não lido/);
+  });
+
   it("erro fora da janela ou partial só por link não bloqueia", () => {
     const data = carregar([
       { id: "9", status: "error", sent_at: at("2026-12-01") },
@@ -264,6 +303,48 @@ describe("ingestão parcial e envio de teste (#16571)", () => {
     const data = carregar([{ id: "20", label: "[teste] edição", status: "ok" }]);
     assert.deepEqual([...data.envios.keys()], ["10"]);
     assert.equal(data.alcanceMs, Date.parse(at("2026-12-24")));
+  });
+});
+
+describe("sent_at no manifest da ingestão (#16571)", () => {
+  it("merge preenche entrada ok e error antigas sem perder campos", () => {
+    const antigas: IngestManifestEntry[] = [
+      { id: "1", label: "A", status: "ok", counts: { sent: 2 }, fetched_at: at("2026-12-01") },
+      { id: "2", label: "B", status: "error", error: "503", fetched_at: at("2026-12-02") },
+    ];
+    const merged = mergeManifestEntries(
+      { generated_at: "x", entries: antigas },
+      [
+        { id: "1", label: "outro", sent_at: at("2026-11-30") },
+        { id: "2", sent_at: at("2026-12-01") },
+      ],
+      "y",
+    );
+    assert.deepEqual(merged.entries, [
+      { ...antigas[0], sent_at: at("2026-11-30") },
+      { ...antigas[1], sent_at: at("2026-12-01") },
+    ]);
+  });
+
+  it("ingestOneBroadcast grava sent_at em sucesso e em erro", async () => {
+    const db = openDiariaSubscribersDb(":memory:");
+    const broadcast = { id: 5, subject: "Edição", published_at: at("2026-12-24"), send_at: null };
+    const vazio = async () => ({ emails: [] as string[] });
+    const ok = await ingestOneBroadcast(db, broadcast, {
+      fetchAudience: vazio as never,
+      getBroadcastStats: (async () => ({ recipients: 0 })) as never,
+    });
+    const erro = await ingestOneBroadcast(db, broadcast, {
+      fetchAudience: (async () => {
+        throw new Error("503");
+      }) as never,
+      getBroadcastStats: (async () => ({ recipients: 0 })) as never,
+    });
+    db.close();
+    assert.equal(ok.entry.status, "ok");
+    assert.equal(ok.entry.sent_at, at("2026-12-24"));
+    assert.equal(erro.entry.status, "error");
+    assert.equal(erro.entry.sent_at, at("2026-12-24"));
   });
 });
 
