@@ -284,6 +284,7 @@ describe("despachante (#14045): mecânica com guards de teste", () => {
       "block-gh-pr-merge-subagent.mjs",
       "block-gh-comment-secrets.mjs",
       "block-pr-create-pii-runtime-artifacts.mjs",
+      "block-pr-create-tsc-failure.mjs",
       "block-unsafe-shared-checkout-ops.mjs",
       "block-worktree-alien-commit.mjs",
       "block-bash-protected-path-write.mjs",

@@ -3,7 +3,8 @@
  *
  * Cliente mínimo da API oficial da NexTags AI (Swagger 1.1 em
  * `app.nextagsai.com.br/api/swagger/`, lido dentro da conta em 06/12/2026).
- * Só o que a integração usa: `GET /accounts/me` (teste de conexão) e
+ * Só o que a integração usa: `GET /accounts/me` (teste de conexão),
+ * `GET /accounts/flows` (#16654) e
  * `POST /accounts/bot_fields/{id}` (grava o campo de conta que a mensagem
  * pronta "edição" do chatbot lê como `{{campo}}`).
  *
@@ -58,6 +59,15 @@ async function call(deps: NextagsDeps, method: "GET" | "POST", path: string, for
 /** `GET /accounts/me`: devolve o objeto da conta (prova de que a chave funciona). */
 export function getAccount(deps: NextagsDeps): Promise<unknown> {
   return call(deps, "GET", "/accounts/me");
+}
+
+/** `GET /accounts/flows`: fluxos da conta, só `id` e `name` (Swagger 1.1). Lança se a resposta não for lista. */
+export async function listFlows(deps: NextagsDeps): Promise<{ id: number; name: string }[]> {
+  const out = await call(deps, "GET", "/accounts/flows");
+  if (!Array.isArray(out) || out.some((f) => typeof (f as { name?: unknown })?.name !== "string")) {
+    throw new NextagsError("NexTags GET /accounts/flows não devolveu uma lista de fluxos com nome");
+  }
+  return out as { id: number; name: string }[];
 }
 
 /** `POST /accounts/bot_fields/{id}` com `value` em form-data. Lança se `success` não vier `true`. */
