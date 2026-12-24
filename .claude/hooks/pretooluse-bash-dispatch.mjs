@@ -99,7 +99,8 @@ export const GUARDS = Object.freeze([
   { file: "block-gh-comment-secrets.mjs", mode: "spawn-if-applies", timeoutMs: 10_000, onFilterError: "run" },
   { file: "block-branch-checkout-main.mjs", mode: "spawn-if-applies", timeoutMs: 10_000 },
   { file: "block-pr-create-pii-runtime-artifacts.mjs", mode: "spawn-if-applies", timeoutMs: 30_000, onFilterError: "run" },
-  { file: "block-pr-create-tsc-failure.mjs", mode: "spawn-if-applies", timeoutMs: 90_000 },
+  // #16726: teto maior que o do `tsc` dele (75 s), e roda mesmo com o filtro estourado sob carga.
+  { file: "block-pr-create-tsc-failure.mjs", mode: "spawn-if-applies", timeoutMs: 90_000, onFilterError: "run" },
   { file: "block-pr-create-orchestrator-snapshot-stale.mjs", mode: "spawn-if-applies", timeoutMs: 30_000 },
   { file: "block-pr-create-test-runner-import.mjs", mode: "spawn-if-applies", timeoutMs: 30_000 },
   { file: "block-unsafe-shared-checkout-ops.mjs", mode: "spawn-if-applies", timeoutMs: 10_000, onFilterError: "run" },
