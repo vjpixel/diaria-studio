@@ -274,6 +274,11 @@ export interface AlarmFinding {
    * no estado local (renomeadas para a chave atual) e no marcador de issue já
    * aberta, para a troca de chave não duplicar nem abandonar a issue. */
   legacyFingerprints?: readonly string[];
+  /** #16599 — sem issue ABERTA com o marcador exato, adota uma aberta do mesmo
+   * `check` cujo fingerprint comece por este prefixo, antes de reabrir uma
+   * fechada ou criar outra. Para achado que perdeu o detalhe que separava as
+   * issues (ex.: sem a chave do HMAC, só se sabe a conta). */
+  openFingerprintPrefix?: string;
 }
 
 export interface AlarmIssueResult {
@@ -611,6 +616,7 @@ export function findExistingAlarmIssue(
   run: GhRunFn = defaultAlarmGhRun,
   includeLabels = false,
   legacyFingerprints: readonly string[] = [],
+  openFingerprintPrefix?: string,
 ): { issueNumber: number; url: string; state: "OPEN" | "CLOSED"; body?: string; labels?: string[] } | null {
   const safeRun = maskingGhRun(run);
   const marker = alarmFindingMarker(check, fingerprint);
@@ -652,7 +658,16 @@ export function findExistingAlarmIssue(
   // Com mais de uma, a aberta vence: reabrir uma fechada duplicaria o alarme.
   // #16481: o marcador é texto que qualquer conta escreve; só adota issue de
   // autor com vínculo. A conferência segue a ordem e para na primeira aceita.
-  const ordered = [...matches.filter((i) => i.state !== "CLOSED"), ...matches.filter((i) => i.state === "CLOSED")];
+  // #16599: entre a exata aberta e a exata fechada, as abertas do prefixo.
+  const prefixMarker = openFingerprintPrefix && `<!-- alarm-finding: ${check}:${openFingerprintPrefix}`;
+  const byPrefix = prefixMarker
+    ? issues.filter((i) => i.state !== "CLOSED" && !matches.includes(i) && (i.body ?? "").includes(prefixMarker))
+    : [];
+  const ordered = [
+    ...matches.filter((i) => i.state !== "CLOSED"),
+    ...byPrefix,
+    ...matches.filter((i) => i.state === "CLOSED"),
+  ];
   const match = ordered.find((i) => isTrustedAlarmAuthor(i, cwd, safeRun));
   if (!match) return null;
   // `state` ausente (mock antigo/gh degradado) trata como OPEN — nunca
@@ -1176,6 +1191,7 @@ export function ensureAlarmIssue(
     rawRun,
     wantedRouting.length > 0,
     finding.legacyFingerprints,
+    finding.openFingerprintPrefix,
   );
   if (existing) {
     if (existing.state === "CLOSED") {

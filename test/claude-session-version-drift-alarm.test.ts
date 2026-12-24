@@ -32,6 +32,8 @@ import {
   saveState,
   listLongLivedClaudeProcesses,
   readExeLink,
+  readSessionVersion,
+  runClaudeSessionDriftAlarm,
   type SessionDiscoveryOps,
 } from "../scripts/claude-session-version-drift-alarm.ts";
 
@@ -289,5 +291,56 @@ describe("readExeLink (#6927) — I/O", () => {
     const ops = fakeOps();
     assert.doesNotThrow(() => readExeLink(1234, ops));
     assert.equal(readExeLink(1234, ops), null);
+  });
+});
+
+describe("#16599: versão em instalação via npm", () => {
+  const npmExe = "/home/fulano/.nvm/versions/node/v22.23.1/lib/node_modules/@anthropic-ai/.claude-code-AbC/bin/claude.exe (deleted)";
+  const corpo = (extra: Partial<ClaudeSessionProcess>, exe: string | null = npmExe) =>
+    buildClaudeSessionDriftAlarmEmail([evaluateSessionDrift(session(extra), exe, 24)], 24, new Date()).body;
+
+  it("usa a versão registrada pelo próprio processo", () => {
+    assert.match(corpo({ sessionVersion: "2.1.354" }), /versão: 2\.1\.354\n/);
+  });
+
+  it("sem registro, diz por quê e não toma a versão do Node do caminho", () => {
+    const body = corpo({});
+    assert.match(body, /versão: não identificada \(instalação via npm não põe a versão no caminho/);
+    assert.ok(!body.includes("22.23.1") && !body.includes("fulano"), body);
+    assert.match(corpo({}, null), /o executável não pôde ser lido/);
+  });
+
+  // Fonte do formato de `sessions/<pid>.json` (`pid`, `procStart` como string,
+  // `version`): arquivo real lido no 300 com o Claude Code 2.1.354. É interno,
+  // sem contrato. `procStart` é o campo 22 de /proc/<pid>/stat.
+  const stat = `1234 (claude x) S ${Array.from({ length: 18 }, () => "0").join(" ")} 45502297 0\n`;
+  const read = (record: unknown) => (path: string) =>
+    path.endsWith("/stat") ? stat : typeof record === "string" ? record : JSON.stringify(record);
+  const ok = { pid: 1234, procStart: "45502297", version: "2.1.354" };
+
+  it("readSessionVersion só aceita registro do processo vivo", () => {
+    assert.equal(readSessionVersion(1234, read(ok), "/cfg"), "2.1.354");
+    for (const ruim of [{ ...ok, procStart: "1" }, { ...ok, pid: 9 }, { ...ok, version: "/home/x" }, "{quebrado"]) {
+      assert.equal(readSessionVersion(1234, read(ruim), "/cfg"), undefined, JSON.stringify(ruim));
+    }
+    assert.equal(readSessionVersion(1234, () => { throw new Error("ENOENT"); }, "/cfg"), undefined);
+  });
+
+  it("o run leva a versão registrada até o alarme", async () => {
+    let body = "";
+    await runClaudeSessionDriftAlarm([], {
+      platform: "linux",
+      listProcesses: () => [session()],
+      readExeLink: () => npmExe,
+      readSessionVersion: () => "2.1.354",
+      loadState: emptyClaudeSessionDriftAlarmState,
+      saveState: () => {},
+      notify: async (f) => {
+        body = f.body;
+        return {} as never;
+      },
+      closeSuperseded: () => ({ listed: true, closed: [], failed: [] }) as never,
+    });
+    assert.match(body, /versão: 2\.1\.354\n/);
   });
 });
