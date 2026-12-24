@@ -23,7 +23,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { canonicalizeGmail } from "./canonicalize-gmail.ts";
+import { canonicalizeGmail, extractEmail } from "./canonicalize-gmail.ts";
 import {
   listForgetRequests,
   minimizeForgottenRows,
@@ -356,10 +356,11 @@ export function forgetBrevoTargets(db: DatabaseSync, email: string): string[] {
 }
 
 function makeForgetMatcherFor(emails: ReadonlySet<string>): (email: string) => boolean {
-  const keys = new Set([...emails].map((e) => canonicalizeGmail(e)));
+  // `--email` pode vir como `Nome <email>`: extrai antes de comparar.
+  const keys = new Set([...emails].map((e) => canonicalizeGmail(extractEmail(e))));
   return (email) => {
     const e = email.trim().toLowerCase();
-    return !!e && keys.has(canonicalizeGmail(e));
+    return !!e && keys.has(canonicalizeGmail(extractEmail(e)));
   };
 }
 

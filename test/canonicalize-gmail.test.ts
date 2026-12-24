@@ -24,8 +24,8 @@ describe("canonicalizeGmail (#1969)", () => {
     assert.equal(canonicalizeGmail("Diaria.Editor@GoogleMail.com"), "diariaeditor@gmail.com");
   });
 
-  it("extrai e-mail de header 'Nome <email>'", () => {
-    assert.equal(canonicalizeGmail('"Pixel" <diaria.editor@gmail.com>'), "diariaeditor@gmail.com");
+  it("header 'Nome <email>' passa antes pelo extractEmail", () => {
+    assert.equal(canonicalizeGmail(extractEmail('"Pixel" <diaria.editor@gmail.com>')), "diariaeditor@gmail.com");
     assert.equal(extractEmail('"Pixel" <vjpixel@gmail.com>'), "vjpixel@gmail.com");
   });
 
