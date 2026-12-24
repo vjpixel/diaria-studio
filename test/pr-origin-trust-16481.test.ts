@@ -304,7 +304,7 @@ describe("#16481 paths sensíveis derivados dos imports do portão", () => {
       "data-dir-probe", "sync-conflict-copy", "file-lock", "atomic-write", "session-id-required-subcommands",
       "session-lifecycle-io", "d1-locks", "d1-locks-alarm", "test-context-guard", "run-log", "run-log-segments",
       "source-runs", "alarm-issues", "issue-comments", "issue-route", "issue-exec-track", "aarrr-whitelist",
-      "shared/email-mask", "shared/ip-mask", "shared/gh-run", "machine-id",
+      "shared/email-mask", "shared/ip-mask", "shared/gh-run", "machine-id", "test-suite-preload",
     ].map((n) => `scripts/lib/${n}`),
   );
 
