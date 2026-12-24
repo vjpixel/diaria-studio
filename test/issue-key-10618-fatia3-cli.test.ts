@@ -19,9 +19,10 @@ import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { linkNodeAsGh } from "./_helpers/fake-gh.ts";
 import { pathToFileURL } from "node:url";
 
 import { describeUnknownPlanEntry, toIssueKey, type IssueKey } from "../scripts/lib/issue-key.ts";
@@ -336,8 +337,7 @@ function sandbox(rules: GhRule[], issueRepos: string[] = [STUDIO, DESIGN]) {
   const bin = join(root, "bin");
   mkdirSync(bin);
   const gh = join(bin, process.platform === "win32" ? "gh.exe" : "gh");
-  copyFileSync(process.execPath, gh);
-  if (process.platform !== "win32") chmodSync(gh, 0o755);
+  linkNodeAsGh(gh);
   const preload = join(bin, "preload.cjs");
   writeFileSync(preload, PRELOAD);
   const rulesPath = join(root, "rules.json");

@@ -9,9 +9,10 @@
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { linkNodeAsGh } from "./_helpers/fake-gh.ts";
 
 import {
   claimKeysOf,
@@ -458,8 +459,7 @@ describe("#10618 fatia 3 — CLI check-state-changed-pending varre o repo de out
     const ghDir = join(root, "bin");
     mkdirSync(ghDir);
     const ghBin = join(ghDir, process.platform === "win32" ? "gh.exe" : "gh");
-    copyFileSync(process.execPath, ghBin);
-    if (process.platform !== "win32") chmodSync(ghBin, 0o755);
+    linkNodeAsGh(ghBin);
     const respDir = join(root, "resp");
     mkdirSync(respDir);
     for (const [repo, body] of Object.entries(responses)) {

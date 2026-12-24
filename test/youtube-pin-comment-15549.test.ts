@@ -8,8 +8,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   YT_PIN_FAILED_NOTICE_GRACE_MS,
@@ -42,6 +41,7 @@ import { runYouTubePinStaleCheck, withYouTubePinStaleCheck } from "../scripts/sh
 import { main as pinCliMain, readRepoEnvFile } from "../scripts/youtube-pin-comment.ts";
 import { is300Machine } from "../scripts/lib/machine-id.ts";
 import { DESKTOP_SCHEDULED_TASKS, SCHEDULED_TASKS } from "../scripts/lib/scheduled-tasks.ts";
+import { tempDir } from "./_helpers/temp-dir.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const VIDEO = "duoxPfakKf4";
@@ -54,7 +54,7 @@ const target = { video_id: VIDEO, comment_id: "Ugx-nosso", text: TEXT, source: "
 const req = (over: Partial<YouTubePinRequest> = {}): YouTubePinRequest => ({ ...buildYouTubePinRequest(target, NOW), ...over });
 
 function queueRoot(withData = true): { data: string; queue: string } {
-  const root = mkdtempSync(join(tmpdir(), "yt-pin-15549-"));
+  const root = tempDir("yt-pin-15549-");
   const data = join(root, "data");
   if (withData) mkdirSync(data);
   return { data, queue: join(data, "youtube-pin-queue") };
@@ -653,7 +653,7 @@ describe("#15549 CLI do Neo: --evidence obrigatória e erros visíveis", () => {
   });
 
   it(".env ausente é silencioso; ilegível por outro motivo loga [erro]", () => {
-    const dir = mkdtempSync(join(tmpdir(), "yt-pin-env-15549-"));
+    const dir = tempDir("yt-pin-env-15549-");
     const errors: string[] = [];
     const orig = console.error;
     console.error = (...a: unknown[]) => void errors.push(a.join(" "));
