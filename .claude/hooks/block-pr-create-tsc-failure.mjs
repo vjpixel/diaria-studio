@@ -78,12 +78,13 @@
 // si — só emite `permissionDecision: "deny"` quando há um motivo real de
 // bloquear.
 
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+  cdTargetFromCommand,
   isGhPrCreateCommand,
   resolveRepoRootCandidates,
   resolveGitRoot,
@@ -389,21 +390,22 @@ function skipOutput(reason, cwd, { logFn, logRoot, warnFn }) {
  *   - `infra: false, ok: false` — typecheck rodou e encontrou erro(s); `output`
  *     carrega o stdout+stderr combinado do `tsc`.
  */
-export function runTypecheck(cwd, spawnFn = spawnSync, uptimeMs = () => process.uptime() * 1000) {
+export function runTypecheck(cwd, spawnFn = spawnSync, uptimeMs = () => process.uptime() * 1000, tscBin = findTscBin(cwd)) {
   // `--no-install` (#15051): depois de uma sonda que estourou o tempo, o `tsc`
   // pode não existir, e sem a flag o `npx` (sem TTY assume `--yes`) baixaria o
   // pacote `tsc` do registry, que não é o TypeScript. Com a sonda ok a flag não
   // muda nada: o `tsc` já resolve sem instalar.
-  const result = spawnFn("npx", ["--no-install", "tsc", "--noEmit"], {
+  // #16747: com o `tsc` achado, sem shell. O estouro (ou a morte deste hook)
+  // alcança o próprio `tsc`; via `npx` no Windows morria só o `cmd.exe`.
+  const [cmd, args] = tscBin ? [process.execPath, [tscBin, "--noEmit"]] : ["npx", ["--no-install", "tsc", "--noEmit"]];
+  const result = spawnFn(cmd, args, {
     cwd,
     encoding: "utf8",
     timeout: typecheckTimeoutMs(uptimeMs()),
     maxBuffer: 16 * 1024 * 1024,
-    // shell:true — mesma razão de runTscTest em scripts/typecheck-ratchet.ts:
-    // `npx` é um wrapper .cmd no Windows, spawnSync sem shell não resolve
-    // (#6777). Sem input de usuário nos args (literais), sem risco de
-    // injeção.
-    shell: true,
+    // Shell só na reserva via `npx`: é um wrapper .cmd no Windows, spawnSync
+    // sem shell não resolve (#6777). Args literais, sem risco de injeção.
+    shell: !tscBin,
     windowsHide: true,
   });
   if (isSpawnTimeout(result)) {
@@ -414,6 +416,15 @@ export function runTypecheck(cwd, spawnFn = spawnSync, uptimeMs = () => process.
   }
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   return { infra: false, ok: result.status === 0, output };
+}
+
+/** `typescript/bin/tsc` do `node_modules` de `cwd` ou de um ancestral (como o `npx` resolve), ou `null`. */
+export function findTscBin(cwd, exists = existsSync) {
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    const bin = join(dir, "node_modules", "typescript", "bin", "tsc");
+    if (exists(bin)) return bin;
+    if (dirname(dir) === dir) return null;
+  }
 }
 
 /** Teto do `tsc` no hook (no Zen leva 100 s ou mais: ali vale a conferência à mão). */
@@ -534,6 +545,21 @@ function denyOutput(reason) {
 export function appliesTo(payload) {
   if (payload?.tool_name && payload.tool_name !== "Bash") return false;
   return isTscGuardedPrCreate(payload?.tool_input?.command);
+}
+
+/**
+ * Motivo do deny quando o despachante mata este hook no teto dele (#16747), ou
+ * `null` quando o hook não negaria: escape hatch ou PR de outro repo.
+ */
+export function timeoutDenyReason(payload, { env = process.env, execFn, exists = existsSync } = {}) {
+  const command = payload?.tool_input?.command;
+  const cwd = cdTargetFromCommand(command, payload?.cwd) ?? payload?.cwd ?? process.cwd();
+  // Teto curto no git: o despachante espera este motivo.
+  const exec = execFn ?? ((cmd, args, opts) => execFileSync(cmd, args, { ...opts, timeout: 3_000 }));
+  if (bypassSource(command, env) !== null || defaultIsForeignRepoGhCommand(command, cwd, { execFn: exec })) return null;
+  const hookDir = dirname(fileURLToPath(import.meta.url));
+  const hookScript = exists(join(cwd, TYPECHECK_SCRIPT)) ? null : join(hookDir, "..", "..", TYPECHECK_SCRIPT);
+  return buildTscTimeoutMessage({ cwd, hookScript });
 }
 
 /**

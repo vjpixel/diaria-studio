@@ -3,6 +3,16 @@ export const PREFLIGHT_SCRIPT: string;
 export const TSX_LOADER: string;
 export const PREFLIGHT_SESSION_ID_ENV: string;
 
+export function timeoutDenyReason(
+  payload: unknown,
+  deps?: {
+    env?: Record<string, string | undefined>;
+    execFn?: (cmd: string, args: string[], opts: object) => unknown;
+    branchOf?: (cwd: string) => string | null;
+    platform?: string;
+  },
+): string | null;
+
 export function payloadSessionId(payload: unknown): string | null;
 export function preflightEnv(
   baseEnv: Record<string, string | undefined>,

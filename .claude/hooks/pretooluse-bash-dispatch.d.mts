@@ -8,6 +8,8 @@ export interface DispatchGuard {
   timeoutMs: number;
   /** Só `spawn-if-applies`: `"run"` roda o guard quando o `appliesTo` lança (fail-closed). */
   onFilterError?: "run" | "skip";
+  /** Só `spawn-if-applies`: `"deny"` nega quando o CLI passa do teto e o filtro confirmou (#16747). */
+  onTimeout?: "deny";
   /** A falha do guard vai também no `additionalContext`. */
   failureAsContext?: boolean;
 }

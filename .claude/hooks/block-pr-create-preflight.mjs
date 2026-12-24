@@ -49,7 +49,7 @@
 // `DIARIA_ALLOW_PR_WITHOUT_PREFLIGHT=1` no ambiente da sessão ou como
 // atribuição na frente do `gh pr create`.
 
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -550,6 +550,23 @@ export function appliesTo(payload) {
 }
 
 const warnOutput = (text) => ({ systemMessage: text, hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: text } });
+
+/**
+ * Motivo do deny quando o despachante mata este hook no teto dele (#16747), ou
+ * `null` quando o hook não negaria: escape hatch, PR de outro repo ou `--head`
+ * de outra branch.
+ */
+export function timeoutDenyReason(payload, { env = process.env, execFn, branchOf = currentBranch, platform = process.platform } = {}) {
+  const command = payload?.tool_input?.command;
+  const cwd = commandDir(command, payload?.cwd, process.cwd(), platform);
+  // Teto curto no git: o despachante espera este motivo.
+  const exec = execFn ?? ((cmd, args, opts) => execFileSync(cmd, args, { ...opts, timeout: 3_000 }));
+  if (bypassSource(command, env) || defaultIsForeignRepoGhCommand(command, cwd, { execFn: exec })) return null;
+  const extracted = extractPrCreateBody(command);
+  if (extracted.head && headIsOtherBranch(extracted.head, branchOf(cwd))) return null;
+  const bodyPath = extracted.kind === "file" ? resolvePath(cwd, normalizeMsysPath(extracted.path, platform)) : null;
+  return buildTimeoutMessage({ cwd, base: preflightBaseRef(extracted.base ?? null), bodyPath, sessionId: payloadSessionId(payload) });
+}
 
 /**
  * Decide sobre um payload PreToolUse: objeto de saída (deny ou aviso) ou

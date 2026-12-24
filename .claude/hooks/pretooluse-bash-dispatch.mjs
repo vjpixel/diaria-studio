@@ -81,6 +81,10 @@ export const FILTER_TOTAL_TIMEOUT_MS = 5_000;
  * fim, #14216). `timeoutMs` é o
  * `timeout` que o hook tinha lá. `onFilterError` (só `spawn-if-applies`):
  * `"run"` roda o guard quando o `appliesTo` lança; `"skip"` (padrão) não.
+ * `onTimeout: "deny"` (#16747): CLI que passa do teto NEGA, quando o filtro
+ * confirmou que o guard se aplica (nos dois que usam: `gh pr create`). O motivo
+ * vem do `timeoutDenyReason(payload)` do guard, que devolve `null` quando não
+ * há o que negar (escape hatch, PR de outro repo).
  * `failureAsContext`: a falha do guard vai também no `additionalContext`
  * (o `inject-session-id` que falha deixa o comando sem `--session-id`, e o
  * modelo precisa saber disso para não ler o erro seguinte como outra coisa).
@@ -100,7 +104,7 @@ export const GUARDS = Object.freeze([
   { file: "block-branch-checkout-main.mjs", mode: "spawn-if-applies", timeoutMs: 10_000 },
   { file: "block-pr-create-pii-runtime-artifacts.mjs", mode: "spawn-if-applies", timeoutMs: 30_000, onFilterError: "run" },
   // #16726: teto maior que o do `tsc` dele (75 s), e roda mesmo com o filtro estourado sob carga.
-  { file: "block-pr-create-tsc-failure.mjs", mode: "spawn-if-applies", timeoutMs: 90_000, onFilterError: "run" },
+  { file: "block-pr-create-tsc-failure.mjs", mode: "spawn-if-applies", timeoutMs: 90_000, onFilterError: "run", onTimeout: "deny" },
   { file: "block-pr-create-orchestrator-snapshot-stale.mjs", mode: "spawn-if-applies", timeoutMs: 30_000 },
   { file: "block-pr-create-test-runner-import.mjs", mode: "spawn-if-applies", timeoutMs: 30_000 },
   { file: "block-unsafe-shared-checkout-ops.mjs", mode: "spawn-if-applies", timeoutMs: 10_000, onFilterError: "run" },
@@ -113,7 +117,7 @@ export const GUARDS = Object.freeze([
   { file: "block-bash-protected-path-write.mjs", mode: "spawn-if-applies", timeoutMs: 10_000, onFilterError: "run" },
   // Depois do #14045 (fora da lista antiga): preflight de invariantes e removal-declaration (#14216).
   // #16701: teto maior que o do CLI dele (75 s), e roda mesmo com o filtro estourado sob carga.
-  { file: "block-pr-create-preflight.mjs", mode: "spawn-if-applies", timeoutMs: 90_000, onFilterError: "run" },
+  { file: "block-pr-create-preflight.mjs", mode: "spawn-if-applies", timeoutMs: 90_000, onFilterError: "run", onTimeout: "deny" },
 ]);
 
 /** Folga sobre o maior teto: partida do node, das Workers e dos processos. */
@@ -419,6 +423,27 @@ function startFilters(entries, raw, hooksDir, { stepMs, totalMs, script = FILTER
 }
 
 /**
+ * Saída do guard com `onTimeout: "deny"` que passou do teto (#16747), ou `""`
+ * quando ele diz que não há o que negar. Guard sem `timeoutDenyReason`, ou que
+ * lança, nega com o motivo genérico: falha aqui não pode liberar a PR.
+ */
+async function timeoutDenyOutput(guard, raw, hooksDir) {
+  let reason;
+  try {
+    const mod = await import(pathToFileURL(join(hooksDir, guard.file)).href);
+    reason = mod.timeoutDenyReason(JSON.parse(raw));
+  } catch (err) {
+    reason =
+      `gh pr create bloqueado: ${guard.file} passou de ${guard.timeoutMs} ms e não montou o comando da conferência à mão ` +
+      `(${err?.message ?? err}). Repita quando a máquina estiver com menos carga.`;
+  }
+  if (reason === null) return "";
+  return JSON.stringify({
+    hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason },
+  });
+}
+
+/**
  * Guard em processo próprio, só quando o filtro dele diz que se aplica.
  * `filterResult` é a promessa de `startFilters` para este guard. O teto do
  * guard (`timeoutMs`) conta a partir do spawn do CLI; o filtro tem o teto
@@ -438,6 +463,8 @@ function runSpawnIfApplies(guard, raw, payloadError, hooksDir, filterResult) {
     let filterNotice;
     let out = "";
     let settled = false;
+    let confirmed = false;
+    let timedOut = false;
     const finish = (value) => {
       if (settled) return;
       settled = true;
@@ -449,7 +476,12 @@ function runSpawnIfApplies(guard, raw, payloadError, hooksDir, filterResult) {
       if (stopped || settled) return;
       timer = setTimeout(() => {
         stop();
-        finish({ out: "", notice: notice(guard.file, `passou de ${guard.timeoutMs} ms`) });
+        // O `close` do processo morto chega antes do motivo: não pode decidir.
+        timedOut = true;
+        const note = notice(guard.file, `passou de ${guard.timeoutMs} ms`);
+        if (guard.onTimeout === "deny" && confirmed) {
+          timeoutDenyOutput(guard, raw, hooksDir).then((denied) => finish({ out: denied, notice: note }));
+        } else finish({ out: "", notice: note });
       }, guard.timeoutMs);
       try {
         child = spawn(process.execPath, [join(hooksDir, guard.file)], {
@@ -465,7 +497,9 @@ function runSpawnIfApplies(guard, raw, payloadError, hooksDir, filterResult) {
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (c) => (out += c));
       child.on("error", (err) => finish({ out: "", notice: notice(guard.file, `falhou (${err?.message ?? err})`) }));
-      child.on("close", () => finish({ out }));
+      child.on("close", () => {
+        if (!timedOut) finish({ out });
+      });
       child.stdin.on("error", () => {});
       child.stdin.end(raw);
     };
@@ -483,8 +517,10 @@ function runSpawnIfApplies(guard, raw, payloadError, hooksDir, filterResult) {
         if (settled || stopped) return;
         if (res.timeout !== undefined) filterFailed(`filtro não decidiu em ${res.timeout} ms`);
         else if (res.error !== undefined) filterFailed(`filtro lançou (${res.error})`);
-        else if (res.applies === true) runCli();
-        else finish({ out: "" });
+        else if (res.applies === true) {
+          confirmed = true;
+          runCli();
+        } else finish({ out: "" });
       });
     }
   });
