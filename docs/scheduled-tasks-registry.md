@@ -24,6 +24,35 @@ cada parágrafo.
 
 ---
 
+## Onde agendar: no `300` (#16570)
+
+Todo agendamento roda no `300`, nunca no app do Claude do Neo (que só roda com o
+app aberto). O hook `.claude/hooks/warn-desktop-scheduled-task.mjs` lembra isso
+em todo `create_scheduled_task`, sem bloquear.
+
+- **Recorrente, script deste repo:** entrada em
+  `scripts/lib/scheduled-tasks-table.ts` e, no `300`,
+  `npx tsx scripts/setup-systemd-timers.ts --task <nome>` (a unit sai com
+  `Persistent=true`).
+- **Uma vez só:** o registro tipado não modela data única. No `300`, gravar o par
+  `.service` + `.timer` em `~/.config/systemd/user/` (`OnCalendar=AAAA-MM-DD
+  HH:MM:SS UTC`, `Persistent=true`), depois `systemctl --user daemon-reload` e
+  `systemctl --user enable --now <nome>.timer`. Unit criada por `systemd-run` é
+  transiente e some no reboot.
+- **Precisa do julgamento do Claude:** mesmo timer, com o `ExecStart` rodando um
+  script que chama `claude -p "<prompt>"` no checkout, com `--model` e
+  `--effort` explícitos e sem as variáveis de `CLAUDE_CLI_STRIPPED_ENV_VARS`
+  (`scripts/edicao-agendada/run-scheduled-edicao.ts`, #5608). Referência em
+  código: `scripts/overnight/run-nightly-chain.ts`
+  (`docs/overnight-nightly-chain.md`).
+- **Exceção, app no Neo:** só quando o passo depende do Chrome logado ou daquela
+  máquina, dizendo o porquê. As tarefas que as skills
+  `/diaria-linkedin-semanal`, `/diaria-pacote-semanal` e `/diaria-serie-vertical`
+  criam passam sem aviso (`CHROME_TASK_ID_PATTERNS`, no hook). Tarefa recorrente
+  no app entra em `DESKTOP_SCHEDULED_TASKS` com `serverException` (#11779).
+
+---
+
 
 **Heartbeat externo do 300 (#12981):** `diaria-infra-300-heartbeat.timer`, a cada 5 min, grava timestamp UTC e hostname em `infra:heartbeat:300` no KV `diaria-ops-state`. Templates em `infra/infra-300-heartbeat/`, instalados à mão no 300 em 25/11/2026 (`INFRA_300_HOSTNAME=300` na unit); fora do auto-arme do `SCHEDULED_TASKS` para impedir ativação sem credenciais. Worker `diaria-infra-watchdog`, Cron Trigger `*/5 * * * *` ativo (declarado no TOML desde 25/11/2026), detecta atraso >20 min/ausência, mantém `infra:300:down-since` para o Neo (#12982), deduplica queda e retorno com Durable Object. **Armados e deployados em 25/11/2026** (secrets Gmail no Worker); ensaio supervisionado feito no mesmo dia (1 e-mail de queda, sem duplicata, 1 de volta). Runbook, bloqueios e teste supervisionado: `docs/infra-300-watchdog.md`.
 
