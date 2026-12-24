@@ -13,8 +13,8 @@
  * nosso lado persiste o UTM — nem KV, nem D1, nem Analytics Engine, nem o
  * payload da Meta CAPI (medido no #6318).
  *
- * A ÚNICA fonte que ainda tem esse dado são os Workers Logs, que registram a
- * URL completa do request com query string:
+ * A ÚNICA fonte que ainda tinha esse dado eram os Workers Logs, que registravam
+ * a URL completa do request com query string:
  *
  *     GET https://eia.diar.ia.br/jogar?utm_source=facebook&utm_medium=organic_social&...
  *
@@ -41,9 +41,10 @@
  * retroage). O script reporta explicitamente quando um worker devolve zero
  * eventos, em vez de deixar o silêncio parecer sucesso.
  *
- * Desde o #16371 o `reativar` não tem log de invocação: o registro vem do log
- * estruturado `reativar_request`, com caminho e `utm_*`, sem e-mail nem token.
- * Dele sai a origem agregada, não a de uma pessoa.
+ * Desde o #16371 nenhum dos três tem log de invocação: o registro vem do log
+ * estruturado (`poll_request`, `cursos_request`, `reativar_request`), com
+ * caminho, `utm_*` e host do Referer, sem e-mail, assinatura nem o resto da
+ * query (`gclid` e afins). Dele sai a origem agregada, não a de uma pessoa.
  *
  * ## Ruído de imagem
  *
@@ -89,7 +90,7 @@ export interface RawLogEvent {
 export function extractUrl(event: RawLogEvent): string | null {
   const msg = event?.source?.message;
   if (typeof msg !== "string") return null;
-  // `"` encerra a URL: no log estruturado do `reativar` (#16371) ela vem dentro
+  // `"` encerra a URL: no log estruturado (#16371) ela vem dentro
   // de um JSON; numa URL de request o caractere sai sempre como `%22`.
   const m = msg.match(/https?:\/\/[^\s"]+/);
   return m ? m[0] : null;
