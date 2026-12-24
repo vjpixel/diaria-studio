@@ -574,11 +574,11 @@ describe("instrumentação de ciclo de vida (#6624)", () => {
     assert.deepEqual(ev.claimed_issues_ever, [700, 701]);
   });
 
-  it("endSession de sessão INTERACTIVE não grava nada — só coordenadora é instrumentada", () => {
+  it("endSession de sessão INTERACTIVE também grava o fim (#16831)", () => {
     const root = freshRoot();
     registerSession(root, "interactive", "sess-6624b", { tag: "host-a" });
     endSession(root, "interactive", "sess-6624b", "host-a");
-    assert.equal(readLifecycleEvents(root).length, 0);
+    assert.deepEqual(readLifecycleEvents(root).map((e) => [e.kind, e.event]), [["interactive", "ended"]]);
   });
 
   it("endSession que não remove nada (sessão já ausente) não grava evento", () => {

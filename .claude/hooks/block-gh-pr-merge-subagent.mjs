@@ -1269,6 +1269,7 @@ export function readLiveSelfAuthorizationFor(repoRoot, sessionId, now = Date.now
       const record = JSON.parse(readFileSync(join(dir, name), "utf8"));
       const auth = record?.self_authorized_merge;
       if (!auth || typeof auth.authorizedAt !== "string") continue;
+      if (isEndedSessionRecord(dir, record, entries)) continue; // #16831
       if (repo !== undefined && !grantMatchesRepo(auth, repo)) continue; // #10618
       const authorizedMs = Date.parse(auth.authorizedAt);
       if (!Number.isFinite(authorizedMs)) continue;
