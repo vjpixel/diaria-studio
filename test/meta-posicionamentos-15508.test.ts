@@ -68,7 +68,7 @@ describe("posicionamentos principais usam o vocabulário do breakdown (#15508)",
     assert.equal(linha.cliquesPrincipais, 38);
   });
 
-  it("a listagem de anúncios pede todos os effective_status, ARCHIVED e DELETED incluídos", async () => {
+  it("a listagem de anúncios pede todos os effective_status, ARCHIVED incluído e DELETED fora (#16917)", async () => {
     const urls: string[] = [];
     const fetchImpl = async (url: string) => {
       urls.push(url);
@@ -83,7 +83,8 @@ describe("posicionamentos principais usam o vocabulário do breakdown (#15508)",
     assert.ok(ads);
     const pedido = JSON.parse(new URL(ads).searchParams.get("effective_status") ?? "[]");
     assert.deepEqual(pedido, [...EFFECTIVE_STATUS_TODOS]);
-    assert.ok(pedido.includes("ARCHIVED") && pedido.includes("DELETED"));
+    assert.ok(pedido.includes("ARCHIVED"));
+    assert.ok(!pedido.includes("DELETED"), "a Meta responde HTTP 400 à listagem com DELETED");
   });
 
   it("os dois coletores usam a constante compartilhada, sem lista própria", () => {
@@ -92,5 +93,12 @@ describe("posicionamentos principais usam o vocabulário do breakdown (#15508)",
       assert.match(src, /from "\.\.?\/(lib\/)?meta-posicionamentos\.ts"/, rel);
       assert.doesNotMatch(src, /"instagram[:/](stream|story|reels|feed|instagram_stories)"/, rel);
     }
+  });
+});
+
+describe("anúncio excluído (#16917)", () => {
+  it("com gasto nos insights e fora da listagem entra como DELETED, não como ativo", () => {
+    const [linha] = agregarAnunciosMeta([{ ad_id: "5", campaign_id: "1", spend: "3" }], [], []);
+    assert.equal(linha.status, "DELETED");
   });
 });

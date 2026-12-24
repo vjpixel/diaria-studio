@@ -276,7 +276,7 @@ export function agregarAnunciosMeta(
       nome: typeof r.ad_name === "string" ? r.ad_name : anuncioId,
       campanhaId,
       campanhaNome: typeof r.campaign_name === "string" ? r.campaign_name : "",
-      status: i?.status ?? null,
+      status: i ? i.status : "DELETED",
       miniatura: i?.miniatura ?? null,
       gasto: numero(r.spend),
       impressoes: numero(r.impressions),
@@ -316,8 +316,8 @@ export async function coletarAnunciosMeta(
     "insights por posicionamento",
   );
   if (!porPos.ok) return porPos;
-  // Sem `effective_status` a listagem omite ARCHIVED/DELETED, que os insights
-  // trazem com gasto: o anúncio entraria com status nulo (#15508).
+  // Sem `effective_status` a listagem omite ARCHIVED, que os insights trazem com
+  // gasto (#15508). O excluído nunca vem aqui e vira DELETED na agregação.
   const status = encodeURIComponent(JSON.stringify(EFFECTIVE_STATUS_TODOS));
   const anuncios = await buscarPaginasMeta(
     fonte,
