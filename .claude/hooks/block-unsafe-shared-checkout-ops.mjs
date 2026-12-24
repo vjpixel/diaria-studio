@@ -208,6 +208,61 @@ export const TASKKILL_BLOCK_REASON =
   "context/overnight-dispatch-rules.md item 12.";
 
 // ---------------------------------------------------------------------------
+// Guard 4 — remoção recursiva por forma indireta (#16788)
+//
+// A permissão `Bash(rm -rf *)` casa o texto do comando; `find -delete`,
+// `find -exec rm`, `xargs rm` e variantes de flag passavam por ela. O texto
+// canônico `rm -rf X` fica com a permissão. Caminho permitido ao agente:
+// `scripts/cleanup-round-tmp.ts`. Cobertura parcial de propósito: `bash -c`,
+// substituição de comando e remoção por interpretador (`node -e`, `python -c`)
+// não são lidos.
+// ---------------------------------------------------------------------------
+
+const REMOVAL_WRAPPERS = new Set(["sudo", "env", "command", "exec", "nice", "nohup", "time", "timeout", "stdbuf", "ionice"]);
+const baseName = (token) => token.replace(/^\\/, "").split(/[\\/]/).pop();
+const isRemover = (token) => ["rm", "rmdir"].includes(baseName(token ?? ""));
+
+/** Índice do comando real, pulando atribuições e wrappers com as flags deles. */
+function commandHead(tokens) {
+  let i = 0;
+  let wrapped = false;
+  while (i < tokens.length) {
+    const t = tokens[i];
+    if (/^[A-Za-z_]\w*=/.test(t) || ["(", "{", "then", "do", "else", "!"].includes(t)) i++;
+    else if (REMOVAL_WRAPPERS.has(baseName(t))) {
+      wrapped = true;
+      i++;
+    } else if (wrapped && (t.startsWith("-") || /^\d+(\.\d+)?[smhd]?$/.test(t))) i++;
+    else break;
+  }
+  return i;
+}
+
+export function isIndirectRecursiveRemovalCommand(command) {
+  return commandSegments(command).some((tokens) => {
+    const head = commandHead(tokens);
+    if (head >= tokens.length) return false;
+    const name = baseName(tokens[head]);
+    const args = tokens.slice(head + 1);
+    if (name === "find") {
+      return args.includes("-delete") ||
+        args.some((a, i) => ["-exec", "-execdir", "-ok", "-okdir"].includes(a) && isRemover(args[i + 1]));
+    }
+    if (name === "xargs") return args.some((a) => isRemover(a));
+    if (name !== "rm") return false;
+    const short = args.filter((a) => /^-[a-zA-Z]+$/.test(a)).join("");
+    const recursive = /[rR]/.test(short) || args.includes("--recursive");
+    const force = short.includes("f") || args.includes("--force");
+    return recursive && force && !(tokens[0] === "rm" && tokens[1] === "-rf");
+  });
+}
+
+export const INDIRECT_REMOVAL_BLOCK_REASON =
+  "remoção recursiva por forma indireta bloqueada (#16788): `find -delete`, `find -exec rm`, `xargs rm` e " +
+  "variantes de `rm -rf` contornam a permissão `Bash(rm -rf *)`. Para a pasta temporária da rodada use " +
+  "`npx tsx scripts/cleanup-round-tmp.ts --round {rodada}`. Arquivo avulso: `rm -f <arquivo>`.";
+
+// ---------------------------------------------------------------------------
 // Shared: sujeira PRÓPRIA vs ALHEIA no checkout compartilhado (#8107)
 //
 // Guard 2 (`rm`, #6971) e Guard 3 (git destrutivo, #7730) bloqueavam,
@@ -852,7 +907,8 @@ export function appliesTo(payload) {
   if (payload.tool_name && payload.tool_name !== "Bash") return false;
   const command = payload.tool_input?.command;
   if (typeof command !== "string") return false;
-  return isTaskkillByImageCommand(command) || isRmCommand(command) || detectDestructiveGitTarget(command) !== null;
+  return isTaskkillByImageCommand(command) || isRmCommand(command) || isIndirectRecursiveRemovalCommand(command) ||
+    detectDestructiveGitTarget(command) !== null;
 }
 
 const _argv1 = process.argv[1]?.replaceAll("\\", "/") ?? "";
@@ -890,6 +946,20 @@ export function runHook(data, write = (s) => process.stdout.write(s)) {
               hookEventName: "PreToolUse",
               permissionDecision: "deny",
               permissionDecisionReason: TASKKILL_BLOCK_REASON,
+            },
+          }),
+        );
+        return;
+      }
+
+      // Guard 4 (#16788): remoção recursiva indireta, em qualquer checkout.
+      if (isIndirectRecursiveRemovalCommand(command)) {
+        write(
+          JSON.stringify({
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason: INDIRECT_REMOVAL_BLOCK_REASON,
             },
           }),
         );

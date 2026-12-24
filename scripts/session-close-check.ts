@@ -5,6 +5,7 @@ import { relative, resolve } from "node:path";
 import { listActiveSessions, resolveRepoRoot, type SessionRecord } from "./lib/session-registry.ts";
 import { beaconPathsOverlap, normalizeBeaconPath } from "./lib/sessions/conflicts.ts";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { checkBackgroundProcesses, type BackgroundCheck } from "./check-session-background-processes.ts";
 import { assessGithubClaims } from "./lib/github-claim-marker.ts";
 import {
   hashPath, isUnchangedSinceSnapshot, normalizeCheckoutPath, readSnapshot, snapshotFilePath, type DirtySnapshot,
@@ -370,6 +371,15 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
   return report;
 }
 
+/** #16795: comando da ferramenta Bash vivo há mais de 10 min sob o `claude` da sessão bloqueia o encerramento. */
+export function applyBackgroundCheck(report: CloseReport, check: BackgroundCheck): CloseReport {
+  for (const line of check.stale) report.pending.push(`processo em segundo plano: ${line}`);
+  if (check.error) report.errors.push(check.error);
+  if (check.unverified) report.warnings.push(check.unverified);
+  report.canClose = report.pending.length === 0 && report.errors.length === 0;
+  return report;
+}
+
 if (isMainModule(import.meta.url)) {
   try {
     const { values } = parseArgs(process.argv.slice(2));
@@ -382,6 +392,7 @@ if (isMainModule(import.meta.url)) {
     const peers = active.filter(s => s.sessionId !== sessionId && s.machineTag === session?.machineTag);
     const report = checkSessionClose(root, session, worktreeArgs(process.argv.slice(2)),
       undefined, undefined, undefined, undefined, peers, sessionId);
+    applyBackgroundCheck(report, checkBackgroundProcesses());
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.canClose ? 0 : 1;
   } catch (error) { console.error(String(error)); process.exitCode = 1; }
