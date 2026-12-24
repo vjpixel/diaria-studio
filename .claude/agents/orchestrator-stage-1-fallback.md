@@ -289,7 +289,7 @@ Substitui cada artigo inbox com `verdict: "aggregator"` pelos links primários e
 URLs do editor entram com `title: "(inbox)"` e `summary: null`. Após a expansão de agregadores:
 ```bash
 npx tsx scripts/enrich-inbox-articles.ts \
-  --in {EDITION_DIR}/_internal/tmp-articles-enrich.json \
+  --in {EDITION_DIR}/_internal/tmp-articles-expanded.json \
   --bodies-dir {EDITION_DIR}/_internal/_forensic/link-verify-bodies
 ```
 O script toca: (a) artigos do **inbox** (`flag: "editor_submitted"` ou `source: "inbox"`) com título placeholder (`(inbox)`, `[INBOX] ...`) OU `summary` vazio — lê o body cacheado por `verify-accessibility.ts` no 1i (`--bodies-dir`); se ausente, faz fetch da URL final; e (b) **#1696**: artigos de **fonte regular** com título real mas `summary` vazio — preenche `og:description` (itens de seção secundária LANÇAMENTOS/RADAR sem summary renderizavam como título pelado). Para (b) o enrichment é **cache-only** (sem network fetch — bound de custo; o body já foi cacheado no 1i pros acessíveis); cache-miss vira outcome `cache_miss_skipped_non_inbox`. Extrai `og:title` / `og:description` (fallback `<title>` / `meta name=description`); títulos curados pelo editor preservados (non-inbox NÃO tem o título tocado — só summary). Falhas de fetch (inbox) viram `fetch_failed`. Ler o JSON de volta (mutated in place). Stderr loga `[enrich] body-cache: H/T hit (P%)`.
@@ -298,7 +298,7 @@ O script toca: (a) artigos do **inbox** (`flag: "editor_submitted"` ou `source: 
 
 ```bash
 npx tsx scripts/dedup.ts \
-  --articles {EDITION_DIR}/_internal/tmp-articles-raw.json \
+  --articles {EDITION_DIR}/_internal/tmp-articles-expanded.json \
   --past-editions data/past-editions.md \
   --window {window_days} \
   --out {EDITION_DIR}/_internal/tmp-dedup-output.json
@@ -385,11 +385,7 @@ Se tema repetido escapar de `dedup.ts`: considerar lower `subjectVsPastThreshold
 
 ### 1r. Promoção de runners_up até 6 highlights
 
-Roda **após 1q.5 OU 1q-fallback** (o `tmp-scored.json` já tem `highlights` + `runners_up`). Promover de `runners_up` pra completar 6 highlights se `highlights.length < 6`. Script puro:
-```bash
-npx tsx scripts/promote-runners-up.ts --scored {EDITION_DIR}/_internal/tmp-scored.json --out {EDITION_DIR}/_internal/tmp-scored.json
-```
-In-place. Stdout: `{ promoted, highlights_final: 6 }`. Logar info.
+Sem script próprio: é `promoteRunnersUpToSix` dentro de `scripts/stage-1-run.ts`, que completa 6 highlights a partir de `runners_up` quando há menos. Roda **após 1q.5 OU 1q-fallback**, no comando único do 1t abaixo. Se ele falhar, corrigir a causa e repetir a fase: não há caminho manual para 1r e 1u.
 
 ### 1s. Finalize Stage 1
 
@@ -397,17 +393,20 @@ Monta o output final estruturado que vai pro gate:
 ```bash
 npx tsx scripts/finalize-stage1.ts \
   --scored {EDITION_DIR}/_internal/tmp-scored.json \
-  --out {EDITION_DIR}/_internal/tmp-finalized.json
+  --categorized {EDITION_DIR}/_internal/tmp-dates-reviewed.json \
+  --out {EDITION_DIR}/_internal/tmp-finalized.json \
+  --edition {AAMMDD}
 ```
-Output: `{ highlights, runners_up, lancamento, radar, use_melhor, video, clusters }`. Ler como `categorized` daqui em diante.
+Output: os buckets `{ lancamento, radar, use_melhor, video, ... }`, **sem** `highlights`/`runners_up` (a junção com `tmp-scored.json` é do runner). Este comando sozinho não produz o `_internal/01-categorized.json`: serve para diagnosticar o 1s; o output final sai da fase abaixo.
 
 ### 1t / 1u / 1u-bis / 1u-ter. Mínimos, strip verifier, dedup intra, evergreen (fase única)
 
 Todas estas etapas vivem no mesmo phase determinístico; os scripts isolados (`check-min-sections.ts`, `strip-verifier.ts`, `dedupe-intra-edition.ts`, `filter-evergreen.ts`) foram removidos do repo — segui-los à mão produz `ERR_MODULE_NOT_FOUND`. Executar uma única chamada:
 ```bash
-npx tsx scripts/stage-1-run.ts --phase post-select-render --edition {AAMMDD}
+npx tsx scripts/stage-1-run.ts --phase post-select-render --edition {AAMMDD} \
+  --fallback-scored-json {EDITION_DIR}/_internal/tmp-scored.json
 ```
-Isso executa, em sequência: sumarização de mínimos (1t, warn-only), remoção do campo `verifier` (1u, produz `tmp-categorized.json` — arquivo que o gate lê), os rebaixamentos 1u-quater/1u-quinquies (abaixo), dedup intra-edição (1u-bis) e filtro evergreen (1u-ter) — nessa ordem desde #9750. Nenhum passo bloqueia; saídas são logadas como info/warn.
+Isso executa, em sequência: sumarização de mínimos (1t, warn-only), remoção do campo `verifier` (1u, produz `_internal/01-categorized.json` — arquivo que o gate lê), os rebaixamentos 1u-quater/1u-quinquies (abaixo), dedup intra-edição (1u-bis) e filtro evergreen (1u-ter) — nessa ordem desde #9750. Nenhum passo bloqueia; saídas são logadas como info/warn.
 
 **1u-quater (#9100, decisão do editor de 05/10/2026)** — `scripts/demote-same-fact-highlights.ts`, também dentro do `post-select-render`, antes do dedup intra-edição (1u-bis, #9750 — o dedup tem que comparar contra o top-3 já reordenado) e do render: candidato a destaque no top-3 que repete fato dos D1–D3 publicados nas 3 últimas edições (mesma URL, ou mesma entidade + ≥2 números idênticos) é **rebaixado, nunca descartado** — o próximo candidato sobe, o item fica no pool marcado `same_fact_demoted` e a lista vai para `_internal/01-same-fact-demoted.json` (`demoted[]`/`kept[]`). Preserva ≥1 destaque negativo (#3916): sem substituto negativo, o repetido fica (só aviso, `kept[]`). Na mesma passada (#10795, `scripts/lib/negative-promotion-eligibility.ts`): negativo de processo/acusação ou de entidade+tema que já foi destaque nos últimos 14 dias não fica no top-3 por promoção nem em D1 à frente de item de score maior — sai para o pool marcado `negative_promotion_excluded` (a vaga vai para o melhor negativo elegível, em D3) e entra no log como `negative_promotion[]`.
 
@@ -415,17 +414,18 @@ Isso executa, em sequência: sumarização de mínimos (1t, warn-only), remoçã
 
 **1u-sexies (#10137)** — `scripts/primary-source-active-lookup.ts`, logo depois do 1u-quinquies (top-3 já final) e antes do 1u-bis: para cada destaque D1-D3 que tem `suggested_primary_domain` E verbo de lançamento no título (#10141), 1 query Brave `site:{domínio oficial} {título}`; troca a URL pela oficial SÓ se o resultado está no domínio oficial E é o mesmo assunto (similaridade ≥ 0,60 ou o mesmo produto com versão idêntica nos dois títulos — "Haiku 5.5"↔"Haiku 5.5", nunca só "Claude"/"GPT" nem "GPT-5.5"↔"GPT-5"; o matcher do dedup intra-edição NÃO é usado, #10141) E a URL não repete edição passada nem já está nesta edição. Anota `primary_source_substituted: { from, to }` + `primary_source_lookup` no artigo; log em `_internal/01-primary-source-lookup.json`. Fail-soft: sem `BRAVE_API_KEY`/rede, nada muda. Existe porque §1m-ter/§1y, delegados ao orchestrator desde o runner (#5415), não rodavam (zero substituição desde 260818). **#10162 (fonte oficial vence a cobertura em qualquer seção):** depois dos destaques, o mesmo passo roda sobre o pool — RADAR com `launch_candidate` (mesmo gate de verbo de lançamento) e USE MELHOR (empresa citada no título, URL fora do domínio oficial) —, até 6 buscas por edição (`--pool-max`); nunca troca submissão do editor nem URL já oficial, e não leva um domínio acima de 2 URLs na edição (#5735, `reason: official-domain-at-cap`). Notas `🔗`/`🔎` no relatório do `stage-1-run.ts`; no gate 1, mostrar as trocas `🔗` para o editor conferir.
 
-### 1v. Render MD (categorized + approved)
+### 1v. Render MD (categorized)
 
+O 1t já renderiza; o comando abaixo é para re-renderizar:
 ```bash
 npx tsx scripts/render-categorized-md.ts \
-  --categorized {EDITION_DIR}/_internal/tmp-categorized.json \
+  --in {EDITION_DIR}/_internal/01-categorized.json \
   --out {EDITION_DIR}/01-categorized.md \
   --edition {AAMMDD} \
-  --eia {EDITION_DIR}/01-eia.md
+  --source-health data/source-health.json
 ```
 
-Grava também `_internal/01-categorized.json` (mesmo conteúdo, JSON) e `_internal/01-approved.json` (cópia idêntica — gate ainda não rodou, mas o arquivo já existe pra resume).
+A seção É IA? vem do `01-eia.md` da pasta da edição. `_internal/01-approved.json` só nasce no 1y (gate).
 
 ### 1v-scoring-features. Feature store de scoring (#7975, Camada 1 da #7972)
 
@@ -437,42 +437,43 @@ Grava `_internal/scoring-features.json` — 1 linha por candidato do pool, com a
 
 ### 1v-bis..1v-quinquies. Lints warn-only (rodam em sequência)
 
-1. **1v-bis** — `lint-newsletter-md.ts --check tz-leak` (ex: "23h" sem fuso, "ontem" ambíguo).
-2. **1v-ter** — `lint-newsletter-md.ts --check incomplete-sentences` (frases terminadas em vírgula, `...` sem continuação).
-3. **1v-quater** — `lint-newsletter-md.ts --check duplicate-domains` (mais de 2 URLs do mesmo domínio registrável na edição inteira — #5735).
-4. **1v-quinquies** — `lint-newsletter-md.ts --check video-links-are-youtube` (VÍDEOS só YouTube; backstop pro gate da Etapa 4).
+São os que a fase `post-select-render` roda; à mão, só se ela falhou:
 
-Cada um: exit 0 = ok, exit 1 = violations (array no stdout) → logar `warn` cada violation. **Nunca bloqueia** — só informa pro gate.
+1. **1v-bis** — `npx tsx scripts/validate-lancamentos.ts {EDITION_DIR}/01-categorized.md` (URL não oficial em LANÇAMENTOS).
+2. **1v-ter** — `npx tsx scripts/review-use-melhor.ts --approved {EDITION_DIR}/_internal/01-categorized.json`.
+3. **1v-quater** — `npx tsx scripts/review-highlight-source.ts --approved {EDITION_DIR}/_internal/01-categorized.json` (fonte primária dos destaques).
+4. **1v-quinquies** — `npx tsx scripts/review-highlight-official-swap.ts --categorized {EDITION_DIR}/_internal/01-categorized.json` (troca pela URL oficial).
+
+Logar `warn` o que apontarem e mostrar no gate. **Nunca bloqueia.**
 
 ### 1w-quint. Anti-skip 1f (BLOQUEIA) — #1091
 
 ```bash
 npx tsx scripts/validate-stage-1-completeness.ts \
-  --edition-dir {EDITION_DIR} \
-  --inbox-md data/inbox.md
+  --edition-dir {EDITION_DIR}
 ```
 Valida que 1f (dispatch de researchers/discovery) **não foi pulado** — detecta o cenário onde o orchestrator omitiu o passo inteiro (causa raiz do #1091). Exit 1 = step 1f não executou → **HALT** via `render-halt-banner.ts` com motivo "validate-stage-1-completeness: step 1f não executou". Exit 2 = erro de leitura. **Este é um HALT obrigatório (code 2 do runner)** — não prosseguir, não bypassar com auto_approve.
 
 ### 1w-bis. Validate stage-1 output (blocker vira HALT)
 
 ```bash
-npx tsx scripts/validate-stage-1-output.ts --edition-dir {EDITION_DIR}
+npx tsx scripts/validate-stage-1-output.ts --edition {AAMMDD} --edition-dir {EDITION_DIR}/
 ```
-Valida shape final do `01-categorized.md`/`_internal/01-categorized.json`/`_internal/01-approved.json` contra invariantes de publicação. Exit 1 = validation failed → **HALT** (code 2). Exit 2 = erro de leitura.
+Valida shape final do `01-categorized.md`/`_internal/01-categorized.json`/`_internal/01-approved.json` contra invariantes de publicação. Exit 1 = warnings (não bloqueia; mostrar no gate). Exit 2 = blocker → **HALT**. Exit 3 = erro de uso.
 
 ### 1w-quat. Check invariants: categorized-has-eia-section (BLOQUEIA)
 
 ```bash
-npx tsx scripts/check-invariants.ts --stage 1 --edition-dir {EDITION_DIR}
+npx tsx scripts/check-invariants.ts --stage 1 --rule categorized-has-eia-section --edition-dir {EDITION_DIR}/
 ```
 Valida que o `01-categorized.md` tem a seção É IA? (injectado pelo `render-categorized-md.ts` a partir de `01-eia.md`). Exit 1 = missing → **HALT** (code 2).
 
 ### 1w-ter. Payload sizes
 
 ```bash
-npx tsx scripts/payload-sizes.ts --edition-dir {EDITION_DIR}
+npx tsx scripts/log-stage-1-payload-sizes.ts --edition {AAMMDD}
 ```
-Loga tamanhos dos arquivos de saída (`01-categorized.md`, `_internal/01-categorized.json`, `_internal/01-approved.json`, `websearch-results.json`, `researcher-results.json`, `link-verify-all.json`) pro relatório do gate.
+Grava o tamanho dos JSONs de `_internal/` em `_internal/01-payload-sizes.json` e no run-log. Nunca bloqueia.
 
 ### 1w-quint-b. Repeat-de-tema (fail-soft)
 
@@ -492,10 +493,7 @@ corpo inteiro). Logar info se houver warnings. Fail-soft — nunca bloqueia.
 
 ### 1y-bis. Arquivar inbox da edição (#662)
 
-```bash
-npx tsx scripts/archive-inbox.ts --edition {AAMMDD} --inbox-md data/inbox.md
-```
-Move entradas processadas de `data/inbox.md` pra `data/inbox-archive/{AAMMDD}.md`. Idempotente — re-rodar em resume é no-op. Falha → warn, não bloqueia.
+Sem script próprio. **Só depois do gate §1x respondido, nunca antes**: a fase `post-gate` (`npx tsx scripts/stage-1-run.ts --phase post-gate --edition {AAMMDD}` com `--md {EDITION_DIR}/01-categorized.md`, o arquivo do editor, ou `--auto`, só quando `auto_approve=true`) aplica o 1y, arquiva o inbox e faz o 1y-ter. Se ela já rodou, não repetir. Sem o runner: mover `data/inbox.md` para `data/inbox-archive/{YYYY-MM-DD}.md` sem sobrescrever (sufixo `-2`) e recriar `data/inbox.md` só com o cabeçalho (`# Inbox Editorial — diar.ia.br`, linha em branco, `<!-- entries abaixo -->`), nunca vazio. Falha → warn, não bloqueia.
 
 ---
 
