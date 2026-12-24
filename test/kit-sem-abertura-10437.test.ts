@@ -1137,6 +1137,7 @@ function evalParams(contacts: BrevoDiariaContact[], extra: Partial<Parameters<ty
     listId: 7,
     log: () => {},
     readKitActivations: async () => [],
+    readKitCancellations: async () => [],
     ...extra,
   };
 }

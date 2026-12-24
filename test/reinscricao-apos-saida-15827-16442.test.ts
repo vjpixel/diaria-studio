@@ -10,16 +10,16 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitOwnSignupFromStore } from "../scripts/lib/reinscricao-apos-saida.ts";
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo } from "../scripts/lib/reinscricao-apos-saida.ts";
 import { syncTransactionalUnsubs, type UnsubSyncDeps } from "../scripts/sync-brevo-transactional-unsubs-to-kit.ts";
 import { runEvaluation, splitBlacklistEvents, type BrevoContactStatistics } from "../scripts/evaluate-brevo-diaria.ts";
 import { productionOptOutDeps } from "../scripts/sync-kit-sem-abertura-to-brevo.ts";
-import { openDiariaSubscribersDb, recordEvent, upsertAttribute, upsertSubscription } from "../scripts/lib/diaria-subscribers-db.ts";
-import { resolveOrCreateBeehiivSubscriber } from "../scripts/lib/beehiiv-subscribers-ingest.ts";
+import { ensureSubscriber, KIT_WEBHOOK_INGEST_SOURCE, openDiariaSubscribersDb, recordEvent, recordIngestRun } from "../scripts/lib/diaria-subscribers-db.ts";
+import { serializeSubscriberStateRecord } from "../scripts/lib/subscriber-state-snapshot.ts";
 import { findContact, type BrevoDiariaContact } from "../scripts/lib/brevo-diaria-store.ts";
 
 const BEFORE = "2026-08-01T00:00:00.000Z";
@@ -33,9 +33,9 @@ const kit = (created_at: string, extra: { state?: string; origem?: string } = {}
   fields: { origem_cadastro: extra.origem ?? "" } as Record<string, string>,
 });
 const none = async () => [] as string[];
-const noSignup = async () => "nenhuma" as const;
+const noCancel = async () => [] as string[];
 const confirmou = async (at: number | null, k: ReturnType<typeof kit>, a: () => Promise<string[]>) =>
-  (await conferirInscricaoAposSaida(at, k, a, noSignup)) === "confirmada";
+  (await conferirInscricaoAposSaida(at, k, a, noCancel)) === "confirmada";
 
 describe("conferirInscricaoAposSaida", () => {
   const at = Date.parse(EXIT);
@@ -65,12 +65,68 @@ describe("conferirInscricaoAposSaida", () => {
     await assert.rejects(confirmou(at, kit(BEFORE), async () => { throw new Error("db"); }));
   });
 
+  it("activate exige ingestão recente, mesmo sem evento novo", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "freshness-"));
+    try {
+      const path = join(dir, "s.db");
+      const db = openDiariaSubscribersDb(path);
+      const now = Date.parse(AFTER);
+      await assert.rejects(kitActivationsFromStore(path, now)(42), /sem prova recente/);
+      recordIngestRun(db, KIT_WEBHOOK_INGEST_SOURCE, new Date(now - 48 * 3600_000).toISOString());
+      await assert.rejects(kitActivationsFromStore(path, now)(42), /sem prova recente/);
+      recordIngestRun(db, KIT_WEBHOOK_INGEST_SOURCE, new Date(now - 3600_000).toISOString());
+      db.close();
+      assert.deepEqual(await kitActivationsFromStore(path, now)(42), []);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reativação no formato real: created_at antigo, sem activate, unsub no store ou nos snapshots", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "reativado-"));
+    try {
+      const path = join(dir, "s.db");
+      const snapshots = join(dir, "snap");
+      const db = openDiariaSubscribersDb(path);
+      const id = ensureSubscriber(db, "kit", "42", "a@example.com");
+      const conferir = (kitId = 42, email = "a@example.com") =>
+        conferirInscricaoAposSaida(Date.parse(EXIT), { ...kit(BEFORE), id: kitId, email_address: email }, none, kitCancellationsFromStore(path, snapshots));
+      assert.equal(await conferir(), "nao_confirmada");
+      recordEvent(db, {
+        subscriberId: id, platform: "kit", type: "unsub",
+        externalEventId: "a@example.com:unsub:cancelled:2026-09-01", ts: "2026-09-01T07:25:00.000Z",
+      });
+      db.close();
+      assert.equal(await conferir(), "confirmada");
+      mkdirSync(join(snapshots, "2026-09-02"), { recursive: true });
+      writeFileSync(join(snapshots, "2026-09-02", "subscribers.jsonl"), serializeSubscriberStateRecord({ id: 7, state: "cancelled", created_at: BEFORE }));
+      assert.equal(await conferir(7, "b@example.com"), "confirmada");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("lista de ambíguos não leva e-mail", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ambiguos-"));
+    try {
+      const path = join(dir, "a.jsonl");
+      registrarAmbiguo("evaluate", 42, "pedido_sem_data", path);
+      const { ts, ...line } = JSON.parse(readFileSync(path, "utf8"));
+      assert.ok(ts);
+      assert.deepEqual(line, { caminho: "evaluate", kit_subscriber_id: 42, motivo: "pedido_sem_data" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("lê só os activate do assinante no store; store ausente lança", async () => {
     const dir = mkdtempSync(join(tmpdir(), "reinscricao-"));
     try {
       const path = join(dir, "s.db");
       const db = new DatabaseSync(path);
       db.exec("CREATE TABLE kit_webhook_event (kit_subscriber_id TEXT, type TEXT, received_at TEXT)");
+      db.exec("CREATE TABLE ingest_run (source TEXT PRIMARY KEY, succeeded_at TEXT)");
+      db.prepare("INSERT INTO ingest_run VALUES (?, ?)").run(KIT_WEBHOOK_INGEST_SOURCE, new Date().toISOString());
       const ins = db.prepare("INSERT INTO kit_webhook_event VALUES (?, ?, ?)");
       ins.run("42", "activate", AFTER);
       ins.run("42", "click", BEFORE);
@@ -85,19 +141,23 @@ describe("conferirInscricaoAposSaida", () => {
 });
 
 describe("transacional Brevo → Kit preserva quem reconfirmou (#15827)", () => {
-  async function run(activations: string[], blocks = [EXIT], ambigua = false) {
+  async function run(activations: string[], blocks = [EXIT], ambigua = false, cancellations: string[] = [], n = 1) {
     const cancelled: number[] = [];
+    const logged: number[] = [];
+    const listed: string[] = [];
     const deps: UnsubSyncDeps = {
-      listBlocks: async () => blocks.map((blockedAt) => ({ email: "a@example.com", blockedAt, senderEmail: "oi@diar.ia.br", reason: { code: "unsubscribedViaEmail" } })),
+      listBlocks: async () => Array.from({ length: n }, (_, i) => i).flatMap((i) => blocks.map((blockedAt) => ({ email: `a${i || ""}@example.com`, blockedAt, senderEmail: "oi@diar.ia.br", reason: { code: "unsubscribedViaEmail" } }))),
       getSubscriber: async (email) => ({ ...kit(ambigua ? AFTER : BEFORE, { origem: ambigua ? "beehiiv-sync" : "" }), email_address: email }),
       getReaders: async () => new Set(),
       unsubscribe: async (id) => { cancelled.push(id); },
-      getState: async () => (cancelled.length ? "cancelled" : "active"),
+      getState: async (id) => (cancelled.includes(id) ? "cancelled" : "active"),
       getActivations: async () => activations,
-      getOwnSignup: ambigua ? async () => "ambigua" : noSignup,
+      getCancellations: async () => cancellations,
+      logUnsubscribe: (id) => { logged.push(id); },
+      registrarAmbiguo: (id, motivo) => { listed.push(`${id}:${motivo}`); },
     };
     const r = await syncTransactionalUnsubs({ push: true, senders: ["oi@diar.ia.br"], deps, log: () => {}, nowMs: Date.parse("2026-12-24T00:00:00Z") });
-    return { r, cancelled };
+    return { r, cancelled, logged, listed };
   }
 
   it("activate posterior ao bloqueio preserva mesmo com created_at antigo", async () => {
@@ -116,50 +176,25 @@ describe("transacional Brevo → Kit preserva quem reconfirmou (#15827)", () => 
     assert.deepEqual(cancelled, []);
   });
 
+  it("reativado no Kit (cancelado depois do pedido) não é cancelado de novo", async () => {
+    const { r, cancelled } = await run([], [EXIT], false, [AFTER]);
+    assert.equal(r.preserved, 1);
+    assert.deepEqual(cancelled, []);
+  });
+
+  it("um pedido sem data entre vários: ambíguo, nada escrito", async () => {
+    const { r, cancelled, listed } = await run([], [EXIT, "sem data"]);
+    assert.deepEqual([cancelled, r.ambiguous, listed], [[], 1, ["42:pedido_sem_data"]]);
+  });
+
+  it("teto: 11 descadastros ⇒ nenhum; o feito é registrado", async () => {
+    const over = await run([], [EXIT], false, [], 11);
+    assert.deepEqual([over.cancelled, over.r.failed], [[], 11]);
+    assert.deepEqual((await run([])).logged, [42]);
+  });
+
   it("vale o ÚLTIMO pedido: confirmação entre dois pedidos não preserva", async () => {
     assert.deepEqual((await run(["2026-10-01T00:00:00Z"], [EXIT, AFTER])).cancelled, [42]);
-  });
-});
-
-describe("kitOwnSignupFromStore: registro criado por automação depois da saída", () => {
-  const COPIED = "2026-10-01T00:00:00.000Z";
-  async function read(row: null | { ts: string; utm?: string; medium?: string; updated?: string; recreated?: boolean }) {
-    const dir = mkdtempSync(join(tmpdir(), "own-signup-"));
-    try {
-      const path = join(dir, "s.db");
-      const db = openDiariaSubscribersDb(path);
-      if (row) {
-        const id = resolveOrCreateBeehiivSubscriber(db, { externalId: "bh-1", email: "A@example.com" })!;
-        upsertSubscription(db, id, "beehiiv", {
-          status: "active", enteredAt: row.ts, exitedAt: null, source: null,
-          utmSource: row.utm ?? null, utmMedium: row.medium ?? null,
-        }, row.updated ?? AFTER);
-        recordEvent(db, { subscriberId: id, platform: "beehiiv", type: "subscribe", externalEventId: "s1", ts: row.ts });
-        if (row.recreated) upsertAttribute(db, id, "beehiiv", "origem_original", "{}", AFTER);
-      }
-      db.close();
-      return await kitOwnSignupFromStore(path)("a@example.com", Date.parse(EXIT), Date.parse(COPIED));
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-  const later = "2026-09-15T00:00:00.000Z";
-
-  it("inscrição posterior com utm de funil é da pessoa; só anterior não é", async () => {
-    assert.equal(await read({ ts: later, utm: "instagram" }), "propria");
-    assert.equal(await read({ ts: BEFORE, utm: "instagram" }), "nenhuma");
-  });
-
-  it("o store não distingue: ambígua", async () => {
-    assert.equal(await read(null), "ambigua");
-    assert.equal(await read({ ts: later }), "ambigua");
-    assert.equal(await read({ ts: later, utm: "brevo-diaria", medium: "reativacao-pending" }), "ambigua");
-    assert.equal(await read({ ts: later, utm: "instagram", recreated: true }), "ambigua");
-    assert.equal(await read({ ts: BEFORE, updated: BEFORE }), "ambigua");
-  });
-
-  it("store ausente lança", async () => {
-    await assert.rejects(kitOwnSignupFromStore("/nao/existe.db")("a@example.com", 0, 0), /ausente/);
   });
 });
 
@@ -173,7 +208,9 @@ describe("productionOptOutDeps: ligação de produção do 3c e do 3e", () => {
     let cancelled = false;
     try {
       const path = join(dir, "s.db");
-      openDiariaSubscribersDb(path).close();
+      const seed = openDiariaSubscribersDb(path);
+      recordIngestRun(seed, KIT_WEBHOOK_INGEST_SOURCE);
+      seed.close();
       globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
         const u = String(url);
         const res = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
@@ -182,7 +219,11 @@ describe("productionOptOutDeps: ligação de produção do 3c e do 3e", () => {
         return res({ subscriber: { ...kit(createdAt, { state: cancelled ? "cancelled" : "active" }) } });
       }) as typeof fetch;
       const deps = productionOptOutDeps("br", "k", async () => {}, path);
-      assert.equal(await deps.optOutStands("a@example.com", 42), false, "bloqueio sem pedido da pessoa");
+      assert.equal(await deps.optOutStands("a@example.com", 42), "blacklist_sem_evento");
+      statistics = { hardBounces: [{ eventTime: EXIT }] };
+      assert.equal(await deps.optOutStands("a@example.com", 42), false, "bloqueio técnico explicado");
+      statistics = { complaints: [{}] };
+      assert.equal(await deps.optOutStands("a@example.com", 42), "pedido_sem_data");
       statistics = { complaints: [{ eventTime: EXIT }] };
       assert.equal(await deps.optOutStands("a@example.com", 42), true);
       createdAt = AFTER;
@@ -221,11 +262,13 @@ describe("evaluate: kit-sem-abertura com pedido de saída anterior à movimenta�
     activations?: string[];
     createdAt?: string;
     origem?: string;
-    ownSignup?: "propria" | "nenhuma" | "ambigua";
+    cancellations?: string[];
+    contacts?: number;
     blacklisted?: boolean;
     push?: boolean;
   }) {
     const writes: string[] = [];
+    const listed: string[] = [];
     const orig = globalThis.fetch;
     globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
       const u = String(url);
@@ -244,12 +287,14 @@ describe("evaluate: kit-sem-abertura com pedido de saída anterior à movimenta�
         opens_count: 0, sends_count: 0, last_open_rate: null, added_at: ADDED_AT, last_evaluated_at: null,
       };
       let cancelled = false;
+      const contacts = Array.from({ length: opts.contacts ?? 1 }, (_, i) => ({ ...contact, email: i ? `m${i}@x.com` : "m@x.com" }));
       const r = await runEvaluation({
-        apoiadores: "sem-protecao", contacts: [contact], store: { contacts: [contact] }, push: opts.push ?? true,
+        apoiadores: "sem-protecao", contacts, store: { contacts }, push: opts.push ?? true,
         publicationId: "pub", beehiivApiKey: "b", brevoApiKey: "br", kitApiKey: "k", listId: 7, log: () => {},
         appendKitSemAberturaLog: () => {},
         readKitActivations: async () => opts.activations ?? [],
-        readKitOwnSignup: async () => opts.ownSignup ?? "nenhuma",
+        readKitCancellations: async () => opts.cancellations ?? [],
+        registrarKitAmbiguo: (id, motivo) => { listed.push(`${id}:${motivo}`); },
         unsubscribeKitSemAberturaDeps: {
           unsubscribe: async (id) => { writes.push(`unsubscribe:${id}`); cancelled = true; },
           getState: async () => (cancelled ? "cancelled" : "active"),
@@ -260,7 +305,7 @@ describe("evaluate: kit-sem-abertura com pedido de saída anterior à movimenta�
           listTags: async () => [],
         },
       });
-      return { r, writes, saved: findContact(r.store, "m@x.com")! };
+      return { r, writes, listed, saved: findContact(r.store, "m@x.com")! };
     } finally {
       globalThis.fetch = orig;
     }
@@ -279,9 +324,20 @@ describe("evaluate: kit-sem-abertura com pedido de saída anterior à movimenta�
     });
   }
 
-  it("pedido sem data: a saída prevalece mesmo com cadastro recente", async () => {
-    const { writes } = await evaluate({ statistics: unsub(), createdAt: AFTER, activations: [AFTER] });
-    assert.ok(writes.includes("unsubscribe:42"));
+  it("pedido sem data: ambíguo, nada escrito", async () => {
+    const { writes, listed, saved } = await evaluate({ statistics: unsub(), createdAt: AFTER, activations: [AFTER] });
+    assert.deepEqual([writes, listed, saved.status], [[], ["42:pedido_sem_data"], "in_brevo"]);
+  });
+
+  it("blacklist sem evento que o explique: nem volta ao Kit nem descadastra", async () => {
+    const { writes, listed, saved } = await evaluate({ statistics: {} });
+    assert.deepEqual([writes, listed, saved.status], [[], ["42:blacklist_sem_evento"], "in_brevo"]);
+  });
+
+  it("teto: 11 saídas numa execução ⇒ nenhum descadastro", async () => {
+    const { r, writes } = await evaluate({ statistics: unsub(EXIT), contacts: 11 });
+    assert.deepEqual(writes, []);
+    assert.equal(r.failed, 11);
   });
 
   it("confirmou depois: movimentação desfeita, sem descadastro", async () => {
@@ -301,12 +357,11 @@ describe("evaluate: kit-sem-abertura com pedido de saída anterior à movimenta�
     assert.equal(r.bouncedNative, 1);
   });
 
-  it("registro de automação após a saída: inscrição própria preserva, ambígua não escreve", async () => {
+  it("registro de automação após a saída: cancelado depois preserva; sem sinal, nada escrito", async () => {
     const base = { statistics: unsub(EXIT), origem: "beehiiv-sync", createdAt: AFTER };
-    assert.ok((await evaluate(base)).writes.includes("unsubscribe:42"));
-    assert.ok((await evaluate({ ...base, ownSignup: "propria" })).writes.includes("untag:42"));
-    const { r, writes, saved } = await evaluate({ ...base, ownSignup: "ambigua" });
-    assert.deepEqual(writes, []);
+    assert.ok((await evaluate({ ...base, cancellations: [AFTER] })).writes.includes("untag:42"));
+    const { r, writes, saved, listed } = await evaluate(base);
+    assert.deepEqual([writes, listed], [[], ["42:automacao_pos_saida"]]);
     assert.equal(saved.status, "in_brevo");
     assert.equal(r.kitSemAberturaOptOutAmbiguous, 1);
   });

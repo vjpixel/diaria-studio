@@ -24,7 +24,10 @@
  *    caminho é o dos demais movidos (evaluate, restore com o frio ligado).
  *  - contato existe e a PESSOA se descadastrou ou marcou spam na Brevo, sem
  *    inscrição posterior no Kit (#16442) ⇒ descadastra no Kit (irreversível,
- *    com releitura). Store que não diz se houve reinscrição ⇒ nada é escrito.
+ *    com releitura). Sem como decidir (pedido sem data,
+ *    blacklist sem evento, registro de automação) ⇒ nada é escrito e o
+ *    contato vai pra lista local de ambíguos. Acima de 10 descadastros numa
+ *    execução, o script sai 2 sem escrever nada.
  *  - qualquer outro caso (fora da lista, bloqueio técnico, reinscrito, contato
  *    inexistente) ⇒ tira `envio-brevo` no Kit com releitura: volta à diária do
  *    Kit. Nunca põe ninguém novo na Brevo ("ninguém novo do Kit vai
@@ -82,6 +85,7 @@ import {
   type KitSemAberturaPlatformConfig,
   type OptOutVerdict,
 } from "./sync-kit-sem-abertura-to-brevo.ts";
+import { registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, type RegistrarAmbiguo } from "./lib/reinscricao-apos-saida.ts";
 import { raiseKitFrioAlarm } from "./sync-kit-frio.ts"; // #11450
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -133,6 +137,8 @@ export interface EnvioBrevoOrphanDeps {
   optOutStands: (email: string, subscriberId: number) => Promise<OptOutVerdict>;
   /** #16442 — descadastra no Kit (irreversível) e relê; lança sem confirmação. */
   unsubscribeKit: (subscriberId: number) => Promise<void>;
+  /** #16442 — lista local de quem ficou sem decisão. */
+  registrarAmbiguo?: RegistrarAmbiguo;
   /**
    * #11450 — abre/reusa a issue de alarme quando a rodada passa dos tetos
    * (`envioBrevoOrphanAlarmReasons`). Só com `--push`. Ausente ⇒ só o `warn`
@@ -232,6 +238,8 @@ export async function runEnvioBrevoOrphanSweep(
     }
   };
 
+  // Fase 1, só leitura: decide todo mundo antes da primeira escrita.
+  const plan: { o: EnvioBrevoOrphanCandidate; action: EnvioBrevoOrphanAction | "exit"; why: string }[] = [];
   for (const o of orphans) {
     let contact: BrevoOrphanContact;
     try {
@@ -241,7 +249,7 @@ export async function runEnvioBrevoOrphanSweep(
       log(`FALHA ao ler ${o.email} na Brevo (${(e as Error).message}) — órfão fica pra próxima rodada.`);
       continue;
     }
-    const action = decideEnvioBrevoOrphan(contact, listId);
+    let action: EnvioBrevoOrphanAction | "exit" = decideEnvioBrevoOrphan(contact, listId);
     const why = !contact.exists ? "sem contato na Brevo" : contact.blacklisted ? "blacklisted na Brevo" : contact.listIds.includes(listId) ? "na lista da Brevo" : `fora da lista ${listId}`;
     // #16442 — pedido da própria pessoa não volta à diária do Kit.
     if (action === "return_to_kit" && contact.exists) {
@@ -253,26 +261,43 @@ export async function runEnvioBrevoOrphanSweep(
         log(`FALHA ao conferir o pedido de saída de ${o.email} (${(e as Error).message}) — órfão fica pra próxima rodada.`);
         continue;
       }
-      if (optOut === "ambiguous") {
+      if (typeof optOut === "string") {
         optOutAmbiguous++;
-        log(`  ${o.email}: não dá pra saber se houve reinscrição depois da saída — nada escrito (#16442).`);
+        if (push) deps.registrarAmbiguo?.(o.id, optOut);
+        log(`  ${o.email}: sem como decidir (${optOut}) — nada escrito (#16442).`);
         continue;
       }
-      if (optOut) {
-        if (push) {
-          try {
-            await deps.unsubscribeKit(o.id);
-          } catch (e) {
-            failed++;
-            log(`FALHA: ${o.email} pediu pra sair e o descadastro no Kit não foi confirmado (${(e as Error).message}) — retenta na próxima rodada.`);
-            continue;
-          }
-          appendLogSafe({ ts: nowIso, event: "orphan_opted_out", email: normalizeEmail(o.email), kit_subscriber_id: o.id });
+      if (optOut) action = "exit";
+    }
+    plan.push({ o, action, why });
+  }
+  const exits = plan.filter((p) => p.action === "exit").length;
+  if (exits > MAX_KIT_UNSUBSCRIBES_PER_RUN) {
+    return {
+      code: 2,
+      ...base,
+      orphans: orphans.length,
+      optOutAmbiguous,
+      failed,
+      summary: `${exits} descadastros numa execução (teto ${MAX_KIT_UNSUBSCRIBES_PER_RUN}) — nada escrito; conferir à mão (#16442).`,
+    };
+  }
+
+  for (const { o, action, why } of plan) {
+    if (action === "exit") {
+      if (push) {
+        try {
+          await deps.unsubscribeKit(o.id);
+        } catch (e) {
+          failed++;
+          log(`FALHA: ${o.email} pediu pra sair e o descadastro no Kit não foi confirmado (${(e as Error).message}) — retenta na próxima rodada.`);
+          continue;
         }
-        optedOutExited++;
-        log(`  ${o.email}: pediu pra sair na Brevo — ${push ? "descadastrado no Kit" : "seria descadastrado no Kit"} (#16442).`);
-        continue;
+        appendLogSafe({ ts: nowIso, event: "orphan_opted_out", email: normalizeEmail(o.email), kit_subscriber_id: o.id });
       }
+      optedOutExited++;
+      log(`  ${o.email}: pediu pra sair na Brevo — ${push ? "descadastrado no Kit" : "seria descadastrado no Kit"} (#16442).`);
+      continue;
     }
     if (!push) {
       log(`  [dry-run] ${o.email}: ${why} ⇒ ${action === "reconcile_store" ? "grava no store (segue na Brevo)" : `tira ${KIT_ENVIO_BREVO_TAG_NAME} (volta à diária do Kit)`}.`);
@@ -415,6 +440,7 @@ async function main(): Promise<void> {
     untagKit: (tagId, id) => untagAndConfirm(tagId, id, pace),
     appendLog: (line) => appendFileWithRetry(DEFAULT_ENVIO_BREVO_ORPHANS_LOG_PATH, line),
     ...productionOptOutDeps(apiKey, kitCfg.config.apiKey, pace), // #16442
+    registrarAmbiguo: (id, motivo) => registrarAmbiguo("sync-kit-envio-brevo-orphans", id, motivo),
     raiseAlarm: (title, body) => raiseKitFrioAlarm({ check: "kit-envio-brevo-orfaos", fingerprintSuffix: "estoque", title, body }),
   });
   log(result.summary);

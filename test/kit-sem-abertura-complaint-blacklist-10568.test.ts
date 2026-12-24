@@ -97,6 +97,7 @@ async function evaluate(statistics: Record<string, unknown>) {
       log: () => {},
       appendKitSemAberturaLog: () => {},
       readKitActivations: async () => [],
+      readKitCancellations: async () => [],
       unsubscribeKitSemAberturaDeps: {
         unsubscribe: async (id: number) => {
           kit.push(`unsubscribe:${id}`);
@@ -151,10 +152,11 @@ describe("evaluate: reclamação de spam posterior à entrada não devolve ao Ki
     assert.equal(r.kitSemAberturaBlacklistReverted, 0);
   });
 
-  it("complaint SEM data ⇒ pedido da pessoa prevalece: sai nas duas bases (#16442)", async () => {
+  it("complaint SEM data ⇒ ambíguo: nada escrito (#16442)", async () => {
     const { r, kit } = await evaluate({ complaints: [{ campaignId: 3 }] });
-    assert.ok(kit.includes("unsubscribe:42"));
-    assert.equal(r.complainedNative, 1);
+    assert.deepEqual(kit, []);
+    assert.equal(findContact(r.store, "m@x.com")!.status, "in_brevo");
+    assert.equal(r.kitSemAberturaOptOutAmbiguous, 1);
   });
 
   it("bounce técnico SEM data ⇒ fica in_brevo, Kit intocado", async () => {

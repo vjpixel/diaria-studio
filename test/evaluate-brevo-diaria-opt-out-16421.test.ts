@@ -100,6 +100,7 @@ async function run(opts: {
       log: () => {},
       kitApiKey: "kkey",
       readKitActivations: async () => [],
+      readKitCancellations: async () => [],
     });
     return { result, calls, saved: findContact(result.store, "pessoa@example.com")! };
   } finally {

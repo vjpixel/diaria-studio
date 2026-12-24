@@ -396,7 +396,7 @@ import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { brevoGet, brevoPut } from "./lib/brevo-client.ts";
 import { syncTransactionalUnsubs, transactionalUnsubDeps } from "./sync-brevo-transactional-unsubs-to-kit.ts";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitOwnSignupFromStore, type ReadKitActivations, type ReadOwnSignup } from "./lib/reinscricao-apos-saida.ts"; // #16442
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
 import { eventTimestampMs, latestEventTime } from "./lib/brevo-stats.ts";
 import {
   buildDuplicateWindowEntry,
@@ -738,6 +738,17 @@ export function splitBlacklistEvents(
     ...(technicalAt !== null ? { technical_block_latest_at: technicalAt } : {}),
     ...(hasUndatedBlacklistEvent(technical) ? { technical_block_undated: true } : {}),
   };
+}
+
+/** #16442 — Pura: algum evento legível explica o blacklist? A Brevo só devolve ~90 dias. */
+export function blacklistHasExplanation(state: BrevoContactState): boolean {
+  return (
+    state.userUnsubscribed ||
+    state.spamComplained === true ||
+    state.hardBounced ||
+    state.technical_block_latest_at !== undefined ||
+    state.technical_block_undated === true
+  );
 }
 
 /**
@@ -1979,8 +1990,10 @@ export interface RunEvaluationParams {
   appendKitSemAberturaLog?: (line: string) => void;
   /** #16442 — webhooks `activate` do Kit (default: store local). */
   readKitActivations?: ReadKitActivations;
-  /** #16442 — inscrição da própria pessoa no store (default: store local). */
-  readKitOwnSignup?: ReadOwnSignup;
+  /** #16442 — cancelamentos vistos no Kit (default: store local e snapshots). */
+  readKitCancellations?: ReadKitCancellations;
+  /** #16442 — lista local de quem ficou sem decisão. Ausente ⇒ não registra. */
+  registrarKitAmbiguo?: RegistrarAmbiguo;
   /** #10437 — injetável em teste; default = POST unsubscribe + GET singular no Kit. */
   unsubscribeKitSemAberturaDeps?: UnsubscribeKitSemAberturaDeps;
   /**
@@ -2251,7 +2264,7 @@ export interface RunEvaluationResult {
    * volta a receber a diária pelo Kit.
    */
   kitSemAberturaBlacklistReverted: number;
-  /** #16442 — pulados: o store não diz se a pessoa se reinscreveu depois da saída. */
+  /** #16442 — pulados sem escrita (ambíguos). */
   kitSemAberturaOptOutAmbiguous: number;
   /**
    * #10568 — contatos `kit-sem-abertura:` `emailBlacklisted` com evento de
@@ -2473,7 +2486,8 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
     kitDoiResendFormId, // #9986
     appendKitSemAberturaLog,
     readKitActivations = kitActivationsFromStore(),
-    readKitOwnSignup = kitOwnSignupFromStore(),
+    readKitCancellations = kitCancellationsFromStore(),
+    registrarKitAmbiguo,
     unsubscribeKitSemAberturaDeps,
     kitEnvioBrevoTagDeps,
     semanalDesdeMs, // #11226
@@ -2603,6 +2617,8 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
       deps: kitEnvioBrevoTagDeps,
     });
 
+  const kitExits: { contact: BrevoDiariaContact; subscriberId: number; exitReason: ReturnType<typeof nativeBlacklistExitReason> }[] = [];
+
   for (const contact of contacts) {
     try {
       // #6340 item 4 fix B/C — origem do contato, determinada UMA vez no
@@ -2676,19 +2692,31 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
         // #16442 — no kit-sem-abertura o pedido de saída vale mesmo anterior à
         // movimentação, salvo inscrição confirmada no Kit depois dele.
         let reconfirmed = false;
-        // Saída sem data não precisa de leitura no Kit: ela prevalece.
-        if (optedOut && isKitSemAberturaOrigin && kitApiKey && nativeState.opt_out_latest_at) {
+        // Pedido sem data, ou blacklist sem evento que o explique: nada é escrito.
+        const skipAmbiguous = (motivo: AmbiguidadeMotivo) => {
+          kitSemAberturaOptOutAmbiguous++;
+          if (push) registrarKitAmbiguo?.(kitSemAberturaId!, motivo);
+          log(`warn: ${contact.email} — kit-sem-abertura sem como decidir (${motivo}) — mantendo in_brevo (#16442).`);
+        };
+        if (isKitSemAberturaOrigin && optedOut && !nativeState.opt_out_latest_at) {
+          skipAmbiguous("pedido_sem_data");
+          continue;
+        }
+        if (isKitSemAberturaOrigin && nativeState.emailBlacklisted && !blacklistHasExplanation(nativeState)) {
+          skipAmbiguous("blacklist_sem_evento");
+          continue;
+        }
+        if (optedOut && isKitSemAberturaOrigin && kitApiKey) {
           try {
             const kitSubscriber = await getSubscriberById(kitSemAberturaId!, { apiKey: kitApiKey });
             const conferencia = await conferirInscricaoAposSaida(
-              Date.parse(nativeState.opt_out_latest_at),
+              Date.parse(nativeState.opt_out_latest_at!),
               kitSubscriber,
               readKitActivations,
-              readKitOwnSignup,
+              readKitCancellations,
             );
             if (conferencia === "ambigua") {
-              kitSemAberturaOptOutAmbiguous++;
-              log(`warn: ${contact.email} — registro do Kit criado por automação após a saída e o store não diz se a pessoa se reinscreveu — mantendo in_brevo (#16442).`);
+              skipAmbiguous("automacao_pos_saida");
               continue;
             }
             reconfirmed = conferencia === "confirmada";
@@ -2791,22 +2819,8 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
             else bouncedNative++;
             continue;
           }
-          const kitExit = await propagateKitSemAberturaExit(contact.email, kitSemAberturaId!, exitReason);
-          if (!kitExit.ok) {
-            log(`warn: ${contact.email} — saída NÃO propagada pro Kit (${kitExit.reason}) — mantendo in_brevo, retenta na próxima rodada.`);
-            failed++;
-            failedContacts.push({ email: contact.email, reason: `descadastro no Kit não confirmado: ${kitExit.reason}` });
-            continue;
-          }
-          await unlinkFromBrevoList(brevoApiKey, listId, contact.email);
-          if (exitReason === "native_unsubscribe") {
-            unsubscribedNative++;
-            store = applyNativeUnsubscribe(store, contact.email, new Date().toISOString(), "native_unsubscribe_kit_sem_abertura");
-          } else {
-            if (exitReason === "native_complaint") complainedNative++;
-            else bouncedNative++;
-            store = applyBrevoDiariaBounced(store, contact.email, exitReason);
-          }
+          // Escrita adiada pro fim do loop: o teto vale sobre o total (#16442).
+          kitExits.push({ contact, subscriberId: kitSemAberturaId!, exitReason });
           continue;
         }
         if (blocked && isKitOrigin) {
@@ -3629,6 +3643,39 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
     }
   }
 
+  if (kitExits.length > MAX_KIT_UNSUBSCRIBES_PER_RUN) {
+    log(`ERRO: ${kitExits.length} descadastros kit-sem-abertura numa execução (teto ${MAX_KIT_UNSUBSCRIBES_PER_RUN}) — nenhum feito; todos ficam in_brevo.`);
+    for (const { contact } of kitExits) {
+      failed++;
+      failedContacts.push({ email: contact.email, reason: `teto de ${MAX_KIT_UNSUBSCRIBES_PER_RUN} descadastros por execução excedido` });
+    }
+    kitExits.length = 0;
+  }
+  for (const { contact, subscriberId, exitReason } of kitExits) {
+    try {
+      const kitExit = await propagateKitSemAberturaExit(contact.email, subscriberId, exitReason);
+      if (!kitExit.ok) {
+        log(`warn: ${contact.email} — saída NÃO propagada pro Kit (${kitExit.reason}) — mantendo in_brevo, retenta na próxima rodada.`);
+        failed++;
+        failedContacts.push({ email: contact.email, reason: `descadastro no Kit não confirmado: ${kitExit.reason}` });
+        continue;
+      }
+      await unlinkFromBrevoList(brevoApiKey!, listId, contact.email);
+      if (exitReason === "native_unsubscribe") {
+        unsubscribedNative++;
+        store = applyNativeUnsubscribe(store, contact.email, new Date().toISOString(), "native_unsubscribe_kit_sem_abertura");
+      } else {
+        if (exitReason === "native_complaint") complainedNative++;
+        else bouncedNative++;
+        store = applyBrevoDiariaBounced(store, contact.email, exitReason);
+      }
+    } catch (e) {
+      log(`warn: falha ao concluir a saída de ${contact.email}: ${(e as Error).message}`);
+      failed++;
+      failedContacts.push({ email: contact.email, reason: `saída kit-sem-abertura: ${(e as Error).message}` });
+    }
+  }
+
   // #10023 — aplica (ou descarta) o backoff das falhas permanentes do reenvio
   // DOI agora que a rodada inteira é conhecida.
   // #9986 — decidido POR FORM: com 2 forms de DOI, falha global de um
@@ -3802,6 +3849,7 @@ export async function main(): Promise<number> {
     kitApiKey,
     appendDuplicateWindowLog: appendBrevoKitDuplicateWindowLog, // #6705
     appendKitSemAberturaLog: (line) => appendFileWithRetry(DEFAULT_KIT_SEM_ABERTURA_LOG_PATH, line), // #10437
+    registrarKitAmbiguo: (id, motivo) => registrarAmbiguo("evaluate", id, motivo), // #16442
     kitDoiFormId: platformConfig.kit?.doiFormId, // #9835
     kitDoiResendFormId: platformConfig.kit?.doiResendFormId, // #9986
     semanalDesdeMs: evaluateSemanalDesdeMs(semanal, store.contacts, log), // #11226
@@ -3823,7 +3871,7 @@ export async function main(): Promise<number> {
     log(`${result.kitSemAberturaAwaitingFrio} kit-sem-abertura suprimido(s) só na Brevo, aguardando o frio (restore-kit-sem-abertura-frio.ts, #11221).`);
   }
   if (result.kitSemAberturaOptOutAmbiguous > 0) {
-    log(`${result.kitSemAberturaOptOutAmbiguous} kit-sem-abertura com pedido de saída e reinscrição ambígua — nada escrito (#16442).`);
+    log(`${result.kitSemAberturaOptOutAmbiguous} kit-sem-abertura sem como decidir — nada escrito, ver data/brevo-diaria/reinscricao-ambigua.jsonl (#16442).`);
   }
   if (result.kitSemAberturaReturnedToFrio > 0) {
     log(`${result.kitSemAberturaReturnedToFrio} kit-sem-abertura devolvido(s) ao Kit com a tag ${KIT_FRIO_TAG_NAME} (sem descadastro, #11221).`);

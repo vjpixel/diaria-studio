@@ -76,6 +76,7 @@ async function evaluate(statistics: Record<string, unknown>, push: boolean) {
       brevoApiKey: "br",
       kitApiKey: "k",
       readKitActivations: async () => [],
+      readKitCancellations: async () => [],
       listId: 7,
       log: () => {},
       appendKitSemAberturaLog: (line) => {

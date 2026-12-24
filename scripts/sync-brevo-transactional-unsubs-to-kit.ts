@@ -7,8 +7,12 @@
 import { brevoGet } from "./lib/brevo-client.ts";
 import { kitFetch } from "./lib/kit-client.ts";
 import { getKitSubscriberByEmail, getSubscriberById, unsubscribeKitSubscriber } from "./lib/kit-subscribers.ts";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitOwnSignupFromStore, type ReadKitActivations, type ReadOwnSignup } from "./lib/reinscricao-apos-saida.ts";
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts";
+import { fileURLToPath } from "node:url";
+import { appendFileWithRetry } from "./lib/source-runs.ts";
 import { createRequestPacer, drainPages, type KitEngagedPage } from "./kit-provider-split.ts";
+
+const TRANSACTIONAL_UNSUBS_LOG_PATH = fileURLToPath(new URL("../data/brevo-diaria/transactional-unsubs-log.jsonl", import.meta.url));
 
 export interface TransactionalBlock {
   email: string;
@@ -59,7 +63,10 @@ export interface UnsubSyncDeps {
   unsubscribe: (id: number) => Promise<void>;
   getState: (id: number) => Promise<string>;
   getActivations: ReadKitActivations;
-  getOwnSignup: ReadOwnSignup;
+  getCancellations: ReadKitCancellations;
+  /** Registro local do descadastro feito. */
+  logUnsubscribe: (subscriberId: number, email: string) => void;
+  registrarAmbiguo?: RegistrarAmbiguo;
 }
 
 export function transactionalUnsubDeps(brevoApiKey: string, kitApiKey: string): UnsubSyncDeps {
@@ -85,7 +92,13 @@ export function transactionalUnsubDeps(brevoApiKey: string, kitApiKey: string): 
     unsubscribe: async (id) => { await pace(); await unsubscribeKitSubscriber(id, config); },
     getState: async (id) => { await pace(); return (await getSubscriberById(id, config)).state; },
     getActivations: kitActivationsFromStore(),
-    getOwnSignup: kitOwnSignupFromStore(),
+    getCancellations: kitCancellationsFromStore(),
+    logUnsubscribe: (id, email) =>
+      appendFileWithRetry(
+        TRANSACTIONAL_UNSUBS_LOG_PATH,
+        JSON.stringify({ ts: new Date().toISOString(), event: "kit_unsubscribed", email, kit_subscriber_id: id, brevo_exit: "transactional_unsubscribe" }) + "\n",
+      ),
+    registrarAmbiguo: (id, motivo) => registrarAmbiguo("transacional", id, motivo),
   };
 }
 
@@ -101,19 +114,26 @@ export async function syncTransactionalUnsubs(params: {
   const senders = new Set(params.senders.map(normalize));
   const candidates = new Map<string, TransactionalBlock>();
   const lastBlockedMs = new Map<string, number>();
+  const undated = new Set<string>();
   // Drena a lista inteira ANTES de qualquer escrita. Duplicatas usam o pedido
   // mais antigo, protegendo também quem abriu entre dois pedidos.
   for (const block of await deps.listBlocks()) {
     if (block?.reason?.code !== "unsubscribedViaEmail" || typeof block.senderEmail !== "string" || !senders.has(normalize(block.senderEmail))) continue;
     const ms = Date.parse(block.blockedAt);
-    if (typeof block.email !== "string" || !block.email.trim() || !Number.isFinite(ms) || ms > (params.nowMs ?? Date.now())) {
+    if (typeof block.email !== "string" || !block.email.trim() || ms > (params.nowMs ?? Date.now())) {
       result.failed++;
       continue;
     }
     const email = normalize(block.email);
+    // Um pedido sem data entre vários: não dá pra saber qual é o último.
+    if (!Number.isFinite(ms)) {
+      undated.add(email);
+      if (!candidates.has(email)) candidates.set(email, block);
+      continue;
+    }
     lastBlockedMs.set(email, Math.max(ms, lastBlockedMs.get(email) ?? ms));
     const previous = candidates.get(email);
-    if (!previous || ms < Date.parse(previous.blockedAt)) candidates.set(email, block);
+    if (!previous || !(ms >= Date.parse(previous.blockedAt))) candidates.set(email, block);
   }
   // #15886: o filtro do Kit é por DIA (`after`); candidatos do mesmo dia
   // compartilham uma única drenagem dentro da rodada. Falha não fica em cache.
@@ -128,37 +148,60 @@ export async function syncTransactionalUnsubs(params: {
     }
     return cached;
   };
+  const warnFailure = () => {
+    // Não vazar identidade ou corpo da API nos logs da rodada.
+    result.failed++;
+    log("warn: sincronização transacional Brevo→Kit falhou para um contato; tentar novamente na próxima rodada (#15789).");
+  };
+  const ambiguous = (id: number, motivo: AmbiguidadeMotivo) => {
+    result.ambiguous++;
+    if (push) deps.registrarAmbiguo?.(id, motivo);
+  };
+  // Decide tudo antes da primeira escrita, para o teto valer sobre o total.
+  const toCancel: { id: number; email: string }[] = [];
   for (const [email, block] of candidates) {
     try {
       const subscriber = await deps.getSubscriber(email);
       if (!subscriber || subscriber.state !== "active") continue;
+      if (undated.has(email)) { ambiguous(subscriber.id, "pedido_sem_data"); continue; }
       // Confirmou a inscrição depois do ÚLTIMO pedido: não é contra esta inscrição (#15827).
       if (!Number.isFinite(Date.parse(subscriber.created_at))) throw new Error("cadastro Kit sem data");
       const conferencia = await conferirInscricaoAposSaida(
         lastBlockedMs.get(email)!,
         { ...subscriber, email_address: email },
         deps.getActivations,
-        deps.getOwnSignup,
+        deps.getCancellations,
       );
-      if (conferencia !== "nao_confirmada") {
-        if (conferencia === "ambigua") result.ambiguous++;
-        else result.preserved++;
-        continue;
-      }
+      if (conferencia === "ambigua") { ambiguous(subscriber.id, "automacao_pos_saida"); continue; }
+      if (conferencia === "confirmada") { result.preserved++; continue; }
       const readers = await getReadersOnce(block.blockedAt);
       if (readers.has(email)) { result.preserved++; continue; }
       result.eligible++;
-      if (push) {
-        // Releitura impede agir sobre quem deixou de estar ativo durante a consulta.
-        if (await deps.getState(subscriber.id) !== "active") continue;
-        await deps.unsubscribe(subscriber.id);
-        if (await deps.getState(subscriber.id) !== "cancelled") throw new Error("cancelamento Kit não confirmado");
-        result.cancelled++;
-      }
+      toCancel.push({ id: subscriber.id, email });
     } catch {
-      // Não vazar identidade ou corpo da API nos logs da rodada.
-      result.failed++;
-      log("warn: sincronização transacional Brevo→Kit falhou para um contato; tentar novamente na próxima rodada (#15789).");
+      warnFailure();
+    }
+  }
+  if (toCancel.length > MAX_KIT_UNSUBSCRIBES_PER_RUN) {
+    result.failed += toCancel.length;
+    log(`ERRO: ${toCancel.length} descadastros transacionais numa execução (teto ${MAX_KIT_UNSUBSCRIBES_PER_RUN}) — nenhum feito; conferir à mão.`);
+  } else if (push) {
+    for (const { id, email } of toCancel) {
+      try {
+        // Releitura impede agir sobre quem deixou de estar ativo durante a consulta.
+        if (await deps.getState(id) !== "active") continue;
+        await deps.unsubscribe(id);
+        if (await deps.getState(id) !== "cancelled") throw new Error("cancelamento Kit não confirmado");
+        result.cancelled++;
+      } catch {
+        warnFailure();
+        continue;
+      }
+      try {
+        deps.logUnsubscribe(id, email);
+      } catch {
+        log("aviso: descadastro transacional confirmado, mas não registrado no log local.");
+      }
     }
   }
   log(`Brevo→Kit transacional (#15789): ${JSON.stringify({ ...result, dryRun: !push })}`);

@@ -222,12 +222,27 @@ describe("órfão com pedido de saída não volta à diária do Kit (#16442)", (
   });
 
   it("ambíguo ou leitura falha ⇒ nada escrito", async () => {
-    const amb = await run(async () => "ambiguous");
+    const amb = await run(async () => "pedido_sem_data");
     assert.deepEqual([amb.unsubscribed, amb.untagged, amb.r.optOutAmbiguous, amb.r.code], [[], [], 1, 0]);
     const err = await run(async () => {
       throw new Error("HTTP 500");
     });
     assert.deepEqual([err.unsubscribed, err.untagged, err.r.failed, err.r.code], [[], [], 1, 1]);
+  });
+
+  it("teto: 11 descadastros ⇒ exit 2 antes de qualquer escrita", async () => {
+    const emails = Array.from({ length: 11 }, (_, i) => `s${i}@x.com`);
+    let unsubscribed = 0;
+    const { deps, untagged, writes } = makeDeps({
+      listKitActive: async () => [sub(99, "volta@x.com"), ...emails.map((e, i) => sub(i, e))],
+      brevo: Object.fromEntries(emails.map((e) => [e, blocked])),
+      optOutStands: async () => true,
+      unsubscribeKit: async () => {
+        unsubscribed++;
+      },
+    });
+    const r = await runEnvioBrevoOrphanSweep(cfgOff, { push: true }, deps);
+    assert.deepEqual([r.code, unsubscribed, untagged, writes.length], [2, 0, [], 0]);
   });
 
   it("bloqueio técnico ou reinscrito ⇒ volta à diária do Kit, como antes", async () => {

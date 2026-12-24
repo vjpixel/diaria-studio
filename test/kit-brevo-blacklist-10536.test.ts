@@ -126,6 +126,34 @@ describe("sync Kit→Brevo não move quem já está blacklisted na Brevo (#10536
     assert.equal(r2.optedOutExited, 0);
   });
 
+  it("#16442: 11 saídas numa execução ⇒ exit 2, nenhum descadastro e ninguém movido", async () => {
+    const { deps, calls } = syncDeps(async (email) => email !== "livre@x.com");
+    const emails = [...Array.from({ length: 11 }, (_, i) => `b${i}@x.com`), "livre@x.com"];
+    deps.listKitActive = async () => emails.map((email, i) => ({ id: 100 + i, email, created_at: "2026-09-01T00:00:00.000Z", tagNames: [] }));
+    deps.fetchEngagement = async (id) => ({ broadcastId: id, delivered: emails, opens: ["leitor-fora-da-base@x.com"], clicks: [] });
+    deps.optOutStands = async () => true;
+    deps.unsubscribeKit = async (id) => {
+      calls.push(`unsubscribe:${id}`);
+    };
+    const r = await runKitSemAberturaSync(cfg(), { push: true }, deps);
+    assert.equal(r.code, 2);
+    assert.equal(r.moved, 0);
+    assert.ok(!calls.some((c) => c.startsWith("unsubscribe:") || c.startsWith("brevo:") || c.startsWith("tag:")));
+  });
+
+  it("#16442: sem como decidir ⇒ nada escrito e vai pra lista de ambíguos", async () => {
+    const { deps, calls } = syncDeps(async (email) => email === "bloqueada@x.com");
+    const listed: string[] = [];
+    deps.optOutStands = async () => "blacklist_sem_evento";
+    deps.registrarAmbiguo = (id, motivo) => {
+      listed.push(`${id}:${motivo}`);
+    };
+    const r = await runKitSemAberturaSync(cfg(), { push: true }, deps);
+    assert.equal(r.optOutAmbiguous, 1);
+    assert.deepEqual(listed, ["42:blacklist_sem_evento"]);
+    assert.ok(!calls.includes("brevo:bloqueada@x.com"));
+  });
+
   it("leitura do blacklist falhando ⇒ adiado, nada mutado", async () => {
     const { deps, calls } = syncDeps(async () => {
       throw new Error("HTTP 500");
@@ -209,7 +237,7 @@ describe("evaluate: blacklist anterior à entrada não descadastra no Kit (#1053
   const origFetch = globalThis.fetch;
 
   for (const [label, statistics] of [
-    ["bloqueio sem evento datado (onboarding transacional #6042)", {}],
+    // Sem evento nenhum é ambíguo desde o #16442 (test/reinscricao-apos-saida-*).
     ["hard bounce anterior ao added_at", { hardBounces: [{ campaignId: 9, eventTime: "2026-08-01T00:00:00Z" }] }],
     // Descadastro da PESSOA anterior ao added_at é saída desde o #16442 (test/reinscricao-apos-saida-*).
   ] as const) {
