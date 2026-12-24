@@ -170,6 +170,7 @@ import * as fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gitEnv } from "./git-env.ts";
 import type { GitSpawnFn, SpawnResult } from "./spawn-types.ts";
 import {
   AUDIENCE_PROFILE_PATH,
@@ -1210,7 +1211,7 @@ export function createFileLock(
  * `GIT_FETCH_TIMEOUT_MS` explicitamente.
  */
 export function defaultSpawn(cmd: string, args: string[], timeoutMs: number = GIT_TIMEOUT_MS): SpawnResult {
-  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: timeoutMs, cwd: REPO_ROOT });
+  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: timeoutMs, cwd: REPO_ROOT, env: gitEnv() });
   return {
     status: r.status,
     stdout: (r.stdout as string | null) ?? "",
