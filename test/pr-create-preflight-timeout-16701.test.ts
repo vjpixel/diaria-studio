@@ -8,8 +8,11 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  PREFLIGHT_PR_GUARD_BYPASS_ENV,
   PREFLIGHT_TIMEOUT_MS,
+  buildTimeoutMessage,
   handlePayload,
+  preflightTimeoutMs,
   runPreflight,
   type HandlePayloadDeps,
 } from "../.claude/hooks/block-pr-create-preflight.mjs";
@@ -66,6 +69,28 @@ describe("#16701: estouro do teto do preflight", () => {
     assert.equal(out.hookSpecificOutput.permissionDecision, undefined);
     assert.match(out.systemMessage!, /aviso guardado/);
     assert.deepEqual(seen, { root: "/wt", head: "abc", base: "origin/master", body: "corpo" });
+  });
+
+  it("a mensagem só manda repetir com comprovante, cobre branch antiga e o escape depois da conferência", () => {
+    for (const bodyPath of ["/wt/b.md", null]) {
+      const msg = buildTimeoutMessage({ cwd: "/wt", base: "origin/master", bodyPath });
+      assert.match(msg, /Só repita o gh pr create .* "comprovante gravado"/);
+      assert.match(msg, /Saída 0 sem "comprovante gravado".*git merge origin\/master \(nunca rebase nem force-push/);
+      assert.match(msg, new RegExp(`Só depois de uma conferência à mão com saída 0.*${PREFLIGHT_PR_GUARD_BYPASS_ENV}=1`));
+    }
+  });
+
+  it("o teto do CLI desconta o tempo já gasto pelo hook, com piso e inteiro (#15220)", () => {
+    assert.equal(preflightTimeoutMs(200), 75_000);
+    assert.equal(preflightTimeoutMs(12_345.678), 67_654);
+    assert.equal(preflightTimeoutMs(95_000), 1_000);
+    let timeout = 0;
+    const spawn = (_c: string, _a: string[], o: { timeout: number }) => {
+      timeout = o.timeout;
+      return { status: null };
+    };
+    runPreflight("/wt", { body: "b", bodyReason: null }, spawn, () => true, () => 30_000.5);
+    assert.equal(timeout, 49_999);
   });
 
   it("--head de outra branch só avisa", () => {

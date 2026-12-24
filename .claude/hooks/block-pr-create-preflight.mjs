@@ -97,6 +97,17 @@ export const TSX_LOADER = "node_modules/tsx/dist/loader.mjs";
  * teto deste guard no despachante (90 s) para o hook ainda conseguir decidir.
  */
 export const PREFLIGHT_TIMEOUT_MS = 75_000;
+/** Momento, contado da partida do hook, em que o CLI já tem de ter saído (o despachante mata o hook aos 90 s). */
+export const HOOK_CLI_DEADLINE_MS = 80_000;
+const PREFLIGHT_MIN_TIMEOUT_MS = 1_000;
+
+/**
+ * Teto do spawn descontando o que o hook já gastou. Inteiro: `spawnSync` recusa
+ * `timeout` fracionário (#15220) e `process.uptime()` é fracionário.
+ */
+export function preflightTimeoutMs(uptimeMs) {
+  return Math.floor(Math.max(PREFLIGHT_MIN_TIMEOUT_MS, Math.min(PREFLIGHT_TIMEOUT_MS, HOOK_CLI_DEADLINE_MS - uptimeMs)));
+}
 
 const BYPASS_ASSIGNMENT_RE = new RegExp(
   String.raw`(?:^|&&|;|\|\||\||\n)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*${PREFLIGHT_PR_GUARD_BYPASS_ENV}=1\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*gh\s+pr\s+create\b`,
@@ -445,7 +456,7 @@ function currentHead(cwd) {
  * shell. Resultado: `{ infra: true, missing?, timedOut?, output }` ou
  * `{ infra: false, code, result }`.
  */
-export function runPreflight(cwd, { body, bodyReason, base = null, warnOnly = null, sessionId = null }, spawnFn = spawnSync, exists = existsSync) {
+export function runPreflight(cwd, { body, bodyReason, base = null, warnOnly = null, sessionId = null }, spawnFn = spawnSync, exists = existsSync, uptimeMs = () => process.uptime() * 1000) {
   if (!exists(join(cwd, PREFLIGHT_SCRIPT))) return { infra: true, missing: true, output: `${PREFLIGHT_SCRIPT} ausente neste checkout` };
   const loader = join(cwd, TSX_LOADER);
   if (!exists(loader)) return { infra: true, output: `${TSX_LOADER} ausente neste checkout (rode npm ci no worktree)` };
@@ -456,7 +467,7 @@ export function runPreflight(cwd, { body, bodyReason, base = null, warnOnly = nu
     cwd,
     input: body ?? "",
     encoding: "utf8",
-    timeout: PREFLIGHT_TIMEOUT_MS,
+    timeout: preflightTimeoutMs(uptimeMs()),
     maxBuffer: 4 * 1024 * 1024,
     windowsHide: true,
     env: preflightEnv(process.env, { bodyReason, sessionId }),
@@ -505,11 +516,14 @@ export function buildTimeoutMessage({ cwd, base, bodyPath = null, sessionId = nu
     "Confira à mão, sem teto (rode com timeout de 600000 ms na ferramenta Bash):",
     `  cd ${shellPath(cwd)} && ${env}npx tsx ${PREFLIGHT_SCRIPT} --base ${base} --body-file ${file} --receipt`,
     "",
-    bodyPath
-      ? "Saída 0: repita o gh pr create sem mudar o corpo nem o HEAD."
-      : "Grave o corpo num arquivo, confira com ele e abra a PR com --body-file no MESMO arquivo.",
+    ...(bodyPath ? [] : ["Grave o corpo num arquivo, confira com ele e abra a PR com --body-file no MESMO arquivo."]),
+    'Só repita o gh pr create (sem mudar o corpo nem o HEAD) se a saída disser "comprovante gravado".',
     "Saída 1: corrija o que o JSON listar em deny e confira de novo.",
+    "Saída 3: o comprovante não foi gravado; resolva o motivo impresso e confira de novo.",
+    'Saída 0 sem "comprovante gravado": a branch é antiga e o CLI ignora --receipt. Traga o master com git fetch origin e git merge origin/master (nunca rebase nem force-push em branch já publicada) e confira de novo.',
     "O comprovante vale 30 min para este commit, base e corpo.",
+    "",
+    `Só depois de uma conferência à mão com saída 0, e sem como obter o comprovante: o escape hatch já existente, ${PREFLIGHT_PR_GUARD_BYPASS_ENV}=1 gh pr create ... (registrado em data/run-log.jsonl).`,
   ].join("\n");
 }
 

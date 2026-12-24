@@ -38,11 +38,13 @@
  * usa quando o `gh pr create` tem `--head` de outra branch).
  *
  * `--receipt` (#16701): conferência à mão quando o hook passou do teto. Sem o
- * prazo do processo nas chamadas ao `gh`; saindo 0 com o corpo lido e o diff
- * medido, grava o comprovante que o hook aceita na nova tentativa.
+ * prazo do processo nas chamadas ao `gh`; sem nada a negar, grava o comprovante
+ * que o hook aceita na nova tentativa e diz "comprovante gravado" no stderr.
+ * Comprovante não gravado sai 3, com o motivo: saída 0 nunca vem sem ele.
  *
  * Saída: JSON `{ deny, warn, removal, body_unknown_reason }` na última linha do stdout.
- * Exit: 0 = nada a negar (pode haver aviso); 1 = negar; 2 = erro inesperado.
+ * Exit: 0 = nada a negar (pode haver aviso); 1 = negar; 2 = erro inesperado;
+ * 3 = `--receipt` sem comprovante gravado.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -403,26 +405,38 @@ export async function runPreflight(
     warnOnlyReason: values["warn-only"] ?? null,
     claims: io.claims ? io.claims(body, root, flags.has("receipt")) : null,
   });
-  if (flags.has("receipt") && !result.deny.length) {
+  let code = result.deny.length ? 1 : 0;
+  if (flags.has("receipt") && code === 0) {
     // Só comprova o que foi de fato conferido: corpo lido e diff medido.
     const head = git(["rev-parse", "HEAD"], root);
-    if (body === null || !stats || head.status !== 0 || !io.receipt) {
-      result.warn.push("[#16701] comprovante não gravado: falta o corpo, o diff ou o HEAD");
-    } else {
+    let failure: string | null = null;
+    if (body === null) failure = `corpo não lido (${bodyUnknownReason})`;
+    else if (!stats) failure = `diff contra ${base} não medido (${statsError}); rode git fetch origin`;
+    else if (head.status !== 0) failure = `HEAD ilegível (${head.stderr.slice(0, 200)})`;
+    else if (!io.receipt) failure = "sem gravador de comprovante";
+    else {
       try {
         io.receipt({ root, head: head.stdout.trim(), base, body }, result.warn);
       } catch (e) {
-        result.warn.push(`[#16701] comprovante não gravado: ${(e as Error).message.slice(0, 200)}`);
+        failure = (e as Error).message.slice(0, 200);
       }
     }
+    if (failure) {
+      result.warn.push(`[#16701] comprovante não gravado: ${failure}`);
+      code = 3;
+    }
   }
-  return { code: result.deny.length ? 1 : 0, result: { ...result, body_unknown_reason: body === null ? bodyUnknownReason : null } };
+  return { code, result: { ...result, body_unknown_reason: body === null ? bodyUnknownReason : null } };
 }
 
 if (isMainModule(import.meta.url)) {
   runPreflight(process.argv.slice(2)).then(
     ({ code, result }) => {
       process.stdout.write(JSON.stringify(result) + "\n");
+      if (process.argv.includes("--receipt")) {
+        if (code === 0) console.error("check-pr-create-preflight: comprovante gravado (#16701)");
+        if (code === 3) console.error(result.warn.filter((w) => w.includes("comprovante não gravado")).join("\n"));
+      }
       process.exit(code);
     },
     (e) => {

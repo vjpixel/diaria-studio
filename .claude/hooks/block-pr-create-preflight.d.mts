@@ -80,7 +80,10 @@ export function runPreflight(
   input: PreflightRunInput,
   spawnFn?: (...args: any[]) => any,
   exists?: (path: string) => boolean,
+  uptimeMs?: () => number,
 ): PreflightRunResult;
+export const HOOK_CLI_DEADLINE_MS: number;
+export function preflightTimeoutMs(uptimeMs: number): number;
 export function buildDenyMessage(deny: string[]): string;
 export function buildInfraMessage(output: unknown): string;
 export function logPreflightEvent(

@@ -49,4 +49,31 @@ describe("#16701: comprovante do preflight", () => {
     assert.equal((await run(["recusa"], ["--receipt"])).written.length, 0);
     assert.equal((await run([], [])).written.length, 0);
   });
+
+  it("CLI --receipt sem comprovante gravado nunca sai 0, e diz por quê", async () => {
+    const run = async (argv: string[], receipt?: () => void, stdin = () => "corpo") =>
+      runCli(["--body-stdin", "--receipt", ...argv], process.cwd(), {
+        readStdin: stdin,
+        bodyUnknownFromEnv: () => undefined,
+        claims: () => ({ deny: [], warn: [] }),
+        receipt,
+      });
+    const falhas = [
+      await run(["--base", "HEAD"]),
+      await run(["--base", "HEAD"], () => {
+        throw new Error("disco cheio");
+      }),
+      await run(["--base", "origin/nao-existe-16701"], () => {}),
+      await run(["--base", "HEAD"], () => {}, () => {
+        throw new Error("sem stdin");
+      }),
+    ];
+    for (const r of falhas) {
+      assert.equal(r.code, 3);
+      assert.match(r.result.warn.join(), /comprovante não gravado: /);
+    }
+    assert.match(falhas[1].result.warn.join(), /disco cheio/);
+    assert.match(falhas[2].result.warn.join(), /não medido/);
+    assert.equal((await run(["--base", "HEAD"], () => {})).code, 0);
+  });
 });
