@@ -128,6 +128,23 @@ export function slideTotal(spec: Pick<NarrativeSpec, "formato" | "cenas">): numb
   return spec.formato === "video" ? undefined : spec.cenas.length + 1;
 }
 
+/** Camada de texto do slide N como o `montar` a grava. */
+export function renderSceneBase(spec: Pick<NarrativeSpec, "formato" | "cenas">, n: number): Promise<Buffer> {
+  return renderTextBase(spec.cenas[n - 1], n, slideTotal(spec));
+}
+
+/**
+ * Onde ficam as pinturas sem texto (limpa-N.npy, ~70 MB por cena): fora de `data/`, que sincroniza
+ * com o Drive. O `juntar` apaga a pasta quando dá certo.
+ */
+export const cleanFramesDir = (dir: string) => join(tmpdir(), "diaria-carrossel", sha(resolve(dir)).slice(0, 12));
+
+/** Lança se o `juntar` não tem de onde ler: já rodou (e apagou) ou o `montar` foi em outra máquina. */
+export function assertCleanFrames(dir: string, total: number): void {
+  const missing = Array.from({ length: total }, (_, k) => k + 1).filter((n) => !existsSync(join(cleanFramesDir(dir), `limpa-${n}.npy`)));
+  if (missing.length) throw new Error(`sem as pinturas sem texto das cenas ${missing.join(", ")} (o juntar as apaga quando dá certo): rode "montar --cenas ${missing.join(",")}" e depois "juntar"`);
+}
+
 /** Texto do slide em SVG e a altura em que ele termina. Lança se não couber. */
 async function layoutText(scene: Pick<NarrativeScene, "titulo" | "texto">, n: number, total?: number): Promise<{ svg: string; bottom: number }> {
   // Capa: só o título, grande, sob um traço da marca. Cards: título menor, texto maior e a numeração.
@@ -441,10 +458,11 @@ async function main(): Promise<number> {
     if (old.length) throw new Error(`pintura feita de outro roteiro nas cenas ${old.join(", ")}: rode "pintar --cenas ${old.join(",")}"`);
     await assertBrandSerifAvailable("carrossel-narrativo");
     const py = still ? "" : python();
+    if (!still) mkdirSync((process.env.CARROSSEL_LIMPA = cleanFramesDir(dir)), { recursive: true });
     const failures = await runPool(scenes, 2, async (n) => {
       dropSlide(n);
       const base = join(wip, `base-${n}.png`);
-      writeFileSync(base, await renderTextBase(spec.cenas[n - 1], n, slideTotal(spec)));
+      writeFileSync(base, await renderSceneBase(spec, n));
       const hash = slideInputsHash(dir, spec.cenas[n - 1], n, spec.formato);
       if (still) {
         await composeStill(at(`roteiro-${n}.jpg`), base, at(`slide-${n}.jpg`));
@@ -463,11 +481,14 @@ async function main(): Promise<number> {
   if (step === "juntar") {
     if (spec.formato !== "video") throw new Error('juntar só vale com "formato": "video" na spec');
     collectSlides(dir, spec.cenas, true, spec.formato);
+    assertCleanFrames(dir, spec.cenas.length);
+    process.env.CARROSSEL_LIMPA = cleanFramesDir(dir);
     rmSync(videoRecord(dir), { force: true });
     const hash = videoInputsHash(dir, spec.cenas.length);
     const out = await runPython(python(), ["juntar", dir, String(spec.cenas.length), videoFile(dir)], PY_VIDEO);
     if (out) console.warn(out);
     writeFileSync(videoRecord(dir), JSON.stringify({ hash }));
+    rmSync(cleanFramesDir(dir), { recursive: true, force: true });
     console.log(`video.mp4: ${spec.cenas.length} cenas`);
     return 0;
   }

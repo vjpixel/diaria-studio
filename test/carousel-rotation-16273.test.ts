@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import sharp from "sharp";
-import { approvedCoverTitle, buildPlan, effectiveState, parseReview, sourceText, textProblems, textZonePct, toMeasurement, type ItemState } from "../scripts/carrossel-rodizio.ts";
+import { applyCoverTitle, approvedCoverTitle, buildPlan, effectiveState, parseReview, sourceText, textProblems, textZonePct, toMeasurement, writeSpec, type ItemState } from "../scripts/carrossel-rodizio.ts";
 import { composeStill } from "../scripts/carrossel-narrativo.ts";
 import { AgentCallError, askProjectAgent, parseJsonReply } from "../scripts/lib/claude-agent-call.ts";
 import { ClaudeCliError } from "../scripts/lib/claude-cli-subprocess.ts";
@@ -103,6 +103,24 @@ describe("#16273 produção automática", () => {
     assert.equal(approvedCoverTitle(ed, "https://ex.com/b"), "Título do segundo");
     assert.equal(approvedCoverTitle(ed, "https://ex.com/a"), "Título do primeiro");
     assert.throws(() => approvedCoverTitle(ed, "https://ex.com/c"), /sem o título/);
+  });
+  it("#16669: a spec nova leva o título aprovado, não o do roteirista", async () => {
+    const ask = (() => ({ ...spec, cenas: spec.cenas.map((c, k) => (k ? c : { ...c, titulo: "Outro título" })) })) as never;
+    const item = { id: "video-1", formato: "video" as const, source_url: "https://ex.com/a" };
+    const s = await writeSpec(".", item, "fatos", "Título aprovado", ask);
+    assert.equal(s.cenas[0].titulo, "Título aprovado");
+    assert.equal(s.cenas[1].titulo, spec.cenas[1].titulo);
+  });
+  it("#16669: na retomada, título novo entra na spec e a cena 1 volta para a revisão", () => {
+    const dir = mkdtempSync(join(tmpdir(), "retomada-"));
+    const read = (f: string) => JSON.parse(readFileSync(join(dir, f), "utf8"));
+    writeFileSync(join(dir, "spec.json"), JSON.stringify(spec));
+    writeFileSync(join(dir, "revisao.json"), "[3]");
+    applyCoverTitle(dir, spec.cenas[0].titulo);
+    assert.deepEqual(read("revisao.json"), [3]);
+    applyCoverTitle(dir, "Título novo");
+    assert.equal(read("spec.json").cenas[0].titulo, "Título novo");
+    assert.deepEqual(read("revisao.json"), [1, 3]);
   });
   it("#16669: o espaço livre do revisor acompanha o texto real do slide", async () => {
     const curto = await textZonePct({ titulo: "Curto", texto: "Uma frase." }, 2, "desenho");

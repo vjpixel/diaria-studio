@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import sharp from "sharp";
 
-import { collectSlides, collectVideo, parseScenes, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, slideTotal, staleScenes, videoInputsHash } from "../scripts/carrossel-narrativo.ts";
+import { collectSlides, collectVideo, parseScenes, assertCleanFrames, cleanFramesDir, renderSceneBase, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, slideTotal, staleScenes, videoInputsHash } from "../scripts/carrossel-narrativo.ts";
 import { resolveVideoPython } from "../scripts/lib/diaria/video-montage-env.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { checkAspect, generateWithCodex, recoverSessionImage, runWithTreeKill, turnCompleted } from "../scripts/codex-image.js";
@@ -305,6 +305,17 @@ describe("#16273 produção", () => {
       (await sharp(await renderTextBase(card, 2, total)).extract({ left: 900, top: 30, width: 130, height: 50 }).extractChannel(3).raw().toBuffer()).reduce((a, b) => Math.max(a, b), 0);
     assert.ok((await corner(slideTotal({ formato: "desenho", cenas }))) > 0);
     assert.equal(await corner(slideTotal({ formato: "video", cenas })), 0);
+  });
+  it("#16669: o montar numera o carrossel e não o vídeo", async () => {
+    const cenas = Array(5).fill(scene);
+    assert.deepEqual(await renderSceneBase({ formato: "desenho", cenas }, 2), await renderTextBase(scene, 2, 6));
+    assert.deepEqual(await renderSceneBase({ formato: "video", cenas }, 2), await renderTextBase(scene, 2));
+  });
+  it("#16669: pinturas sem texto ficam fora de data/, e a falta delas diz o que rodar", () => {
+    const dir = join(ROOT, "data/editions/2612/261224/_internal/carrossel/video-x");
+    assert.ok(cleanFramesDir(dir).startsWith(tmpdir()));
+    assert.notEqual(cleanFramesDir(dir), cleanFramesDir(`${dir}y`));
+    assert.throws(() => assertCleanFrames(dir, 2), /cenas 1, 2 .*montar --cenas 1,2/);
   });
   it("#16669: a duração do vídeo é 34,5 s e os tempos da montagem em Python são os mesmos", () => {
     assert.equal(videoSeconds(VIDEO_MAX_SCENES), 34.5);

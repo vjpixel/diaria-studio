@@ -123,6 +123,25 @@ describe("teste de formatos do Instagram na prévia e no gate (#16644)", () => {
     });
   });
 
+  it("#16669: título mudado depois da produção aparece no status e recusa o aprovar", () => {
+    withEdition("261224", (dir) => {
+      const plan = editionRotationPlan(dir, ON)!;
+      mkdirSync(join(dir, "_internal/carrossel"), { recursive: true });
+      writeFileSync(join(dir, "_internal/carrossel/plano.json"), JSON.stringify(plan));
+      const item = join(dir, "_internal/carrossel", plan.itens[0].id);
+      mkdirSync(item, { recursive: true });
+      const cena = { titulo: "Título antigo", texto: "Uma frase.", elenco: "the WOMAN", cena: "She waits." };
+      writeFileSync(join(item, "spec.json"), JSON.stringify({ source_url: plan.itens[0].source_url, formato: "desenho", personagens: "WOMAN", cenas: Array(5).fill(cena) }));
+      writeFileSync(join(item, "estado.json"), JSON.stringify({ etapa: "pronto", detalhe: "6 slides", avisos: [] }));
+      writeFileSync(join(dir, "02-reviewed.md"), `**DESTAQUE 1 | IA**\n\n**[Título novo](${plan.itens[0].source_url})**\n\nCorpo.\n\nPor que isso importa:\n\nMotivo.\n`);
+      const status = run("carrossel-rodizio.ts", ["status", "--edition-dir", dir]);
+      assert.match(status.stdout, /a capa diz .*Título antigo.*Título novo.*produzir/);
+      const approve = run("carrossel-rodizio.ts", ["aprovar", "--edition-dir", dir, "--destaques", "d1"]);
+      assert.notEqual(approve.status, 0);
+      assert.match(approve.stdout + approve.stderr, new RegExp(`produzir --edition-dir .* --item ${plan.itens[0].id}`));
+    });
+  });
+
   it("os CLIs usam o mesmo cálculo, com o rodízio do repo ligado ou não", () => {
     withEdition("261224", (dir) => {
       const config = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8"));

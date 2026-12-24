@@ -7,7 +7,8 @@ nunca corte seco.
 
 Uso:
     python -P scripts/carrossel/video_unico.py juntar DIR CENAS SAIDA.mp4
-      DIR tem pintura/base-N.png e pintura/limpa-N.npy (de pintura.py montar) e convite.jpg.
+      DIR tem pintura/base-N.png e convite.jpg; limpa-N.npy (de pintura.py montar) está em
+      CARROSSEL_LIMPA ou, sem ela, em pintura/.
 """
 
 import os
@@ -50,7 +51,7 @@ def ler_cena(pasta, n):
     """Camada de texto (alfa e cor) e as 16 pinturas da cena, sem texto."""
     at = lambda f: os.path.join(pasta, "pintura", f)
     texto = cv2.imdecode(np.fromfile(at(f"base-{n}.png"), np.uint8), cv2.IMREAD_UNCHANGED)
-    pinturas = np.load(at(f"limpa-{n}.npy"))
+    pinturas = np.load(os.path.join(os.environ.get("CARROSSEL_LIMPA") or at(""), f"limpa-{n}.npy"))
     if texto is None or texto.shape != (H, W, 4) or pinturas.shape != (16, H, W, 3):
         raise SystemExit(f"cena {n}: texto ou pinturas fora do formato; rode montar")
     return (f32(texto[..., 3:]) / 255, f32(texto[..., :3])), pinturas

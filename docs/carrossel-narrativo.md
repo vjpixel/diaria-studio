@@ -35,7 +35,7 @@ Capa de 4 s, cards de 6,5 s e convite de 4,5 s: 34,5 s com 5 cenas, que é o lim
 
 ## Publicação
 
-`subir` grava `_internal/carrossel-narrativo.json`. O `publish-instagram.ts --schedule` usa o carrossel do destaque cuja notícia é a do manifesto, então trocar a ordem dos destaques não troca as histórias. Sem manifesto, ou com ele incompleto, sai o carrossel de sempre. O registro local grava `carousel_requested: "animado"`: é o pedido, não a prova do que saiu.
+`subir` grava `_internal/carrossel-narrativo.json`. O `publish-instagram.ts --schedule` usa o carrossel do destaque cuja notícia é a do manifesto, então trocar a ordem dos destaques não troca as histórias. Sem manifesto, ou com ele incompleto, sai o carrossel de sempre. O `carousel_format` do registro local é o pedido, não a prova do que saiu. A capa que não bate mais com o título aprovado aparece no `status` e na prévia, e o `aprovar` recusa e diz como refazer. As pinturas sem texto do vídeo ficam fora de `data/` e somem depois do `juntar`: para juntar de novo, rode `montar` antes.
 
 O vídeo único vai para a fila como `REELS`, com a capa do slide 1, e não tem reserva parada: se a Meta recusar o arquivo, o post vai para a DLQ e o alarme avisa. Sem `--schedule`, saem os slides parados.
 

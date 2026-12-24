@@ -8,9 +8,12 @@ Uso:
     python -P scripts/carrossel/pintura.py guias ROTEIRO.jpg PREFIXO
       ROTEIRO: folha 4x4 com as 16 poses. Grava PREFIXO-0.jpg a PREFIXO-3.jpg (2x2).
     python -P scripts/carrossel/pintura.py montar ROTEIRO.jpg PREFIXO BASE.png SAIDA.mp4 FINAL.jpg PROVA.jpg
-      PREFIXO-0.jpg a PREFIXO-3.jpg são as folhas 2x2 já pintadas; BASE é o fundo com o texto.
+      PREFIXO-0.jpg a PREFIXO-3.jpg são as folhas 2x2 já pintadas; BASE é a camada de texto
+      (PNG transparente de 1080x1350). As 16 pinturas sem texto vão para limpa-N.npy, em
+      CARROSSEL_LIMPA ou, sem ela, na pasta da BASE.
 """
 
+import os
 import subprocess
 import sys
 
@@ -64,12 +67,23 @@ def paineis(im, n, m):
 
     def emendas(tam, eixo):
         d = np.abs(np.diff(im.astype(np.float32), axis=eixo)).mean(axis=(1 - eixo, 2))
+        t = max(2, round(tam * 0.003))
         cortes = [0]
         for k in range(1, n):
-            a, b = int(tam * k / n - tam * 0.022), int(tam * k / n + tam * 0.022)
-            # Mais peso perto da divisa exata: a borda de uma mesa no pé do quadro já passou por emenda e cortou 10% da cena.
-            peso = np.exp(-(((np.arange(a, b) - tam * k / n) / (tam * 0.006)) ** 2) / 2)
-            cortes.append(a + int(np.argmax(d[a:b] * peso)) + 1)
+            c = round(tam * k / n)
+            a, b = int(c - tam * 0.022), int(c + tam * 0.022)
+            nota = []
+            for i in range(a, b):
+                off, ref = i - c, 0.0
+                # Câmera parada: borda da CENA (o tampo de uma mesa, mais forte que a própria emenda) se repete à
+                # mesma distância do pé do último painel (ou do topo do primeiro), onde não há emenda nenhuma.
+                if abs(off) > t:
+                    r = i + tam - c if off < 0 else off
+                    ref = d[max(0, r - t) : r + t + 1].max(initial=0)
+                # O peso só desempata: emenda deslocada 2% ainda vale 0,4.
+                nota.append(max(0.0, d[i] - ref) * np.exp(-((off / (tam * 0.015)) ** 2) / 2))
+            j = int(np.argmax(nota))
+            cortes.append(a + j + 1 if nota[j] > 0 else c)
         return cortes + [tam]
 
     y, x = emendas(h, 0), emendas(w, 1)
@@ -237,12 +251,14 @@ def passo(r, fim):
     """Quanto o quadro `r` do roteiro está deslocado em relação ao último: o que não se move dá a maioria dos votos."""
     _, d = casar(pontos(fim), pontos(r))
     d = d[np.abs(d).max(axis=1) <= 45]
-    if len(d) < 12:
-        return np.zeros(2)
-    perto = np.abs(d[:, None] - d[None]).max(axis=2) <= 3
-    votos = perto.sum(axis=1)
-    k = int(np.argmax(votos))
-    return np.median(d[perto[k]], axis=0) if votos[k] >= 12 else np.zeros(2)
+    if len(d) >= 12:
+        perto = np.abs(d[:, None] - d[None]).max(axis=2) <= 3
+        votos = perto.sum(axis=1)
+        k = int(np.argmax(votos))
+        if votos[k] >= 12:
+            return np.median(d[perto[k]], axis=0)
+    print("[aviso] um quadro do roteiro não deu para alinhar ao último; pode haver tremor", flush=True)
+    return np.zeros(2)
 
 
 def fluxo(alvo, x):
@@ -312,7 +328,8 @@ def montar(roteiro, prefixo, base, saida, final, prova):
         return sobrepor(out[i], texto)
 
     # As pinturas sem texto, para o vídeo único bater o texto por cima.
-    np.save(base.replace("base-", "limpa-").replace(".png", ".npy"), np.stack(out))
+    nome = os.path.basename(base).replace("base-", "limpa-").replace(".png", ".npy")
+    np.save(os.path.join(os.environ.get("CARROSSEL_LIMPA") or os.path.dirname(base), nome), np.stack(out))
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
     cmd += ["-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", saida]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
