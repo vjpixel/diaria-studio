@@ -16,6 +16,9 @@ siga-o** — guard de publicação, convenção de branch, bootstrap `npm ci`,
 disciplina de testes, `Closes`/`REFS` por issue, self-review listado como
 comentários inline, e a proibição de `gh pr merge` (o merge é só do coordenador).
 
+**Dado pessoal (#16790):** arquivo de `data/` com pessoas só se consulta por
+contagem, nomes de campo ou fixture sintética; nunca imprimir linhas (item 41).
+
 **Issue de outro repo (`vjpixel/diaria-design#N`, #10618):** siga o item 32
 dessas regras — você trabalha no worktree DO DESIGN que o coordenador criou
 (nunca num worktree do studio), abre a PR com `gh pr create -R
