@@ -67,6 +67,7 @@ import { substituteImagePlaceholders } from "../substitute-image-urls.ts";
 // orchestrator-stage-4.md) pra gerar `_internal/social-preview.html`, em vez
 // de reimplementar o parsing de `## d1/d2/d3` por plataforma aqui.
 import { parsePlatforms, buildSocialHtml, resolveUseMelhorCaptionTitle, type ImageMap } from "../render-social-html.ts";
+import { previewInstagramFormats } from "../lib/carousel-rotation-edition.ts"; // #16644
 import { USE_MELHOR_POST_ID, describeUseMelhorPostStatus, loadUseMelhorPostConfigState } from "../lib/use-melhor-post.ts"; // #9568
 import { gatherUseMelhorStatusInput } from "../lib/use-melhor-status.ts"; // #9568
 import { readUseMelhorCarouselStamp } from "../lib/use-melhor-carousel.ts"; // #9568
@@ -1008,6 +1009,7 @@ export function buildSocialPreviewHtml(
       // Vem do plano do Stage 5, que lê o `03-social.md` SALVO: com texto
       // ainda não salvo (`overrideSocialText`), o título reflete o disco até o save.
       resolveUseMelhorCaptionTitle(editionDir, resolve(import.meta.dirname, "..", "..")),
+      { instagramFormats: previewInstagramFormats(editionDir, resolve(import.meta.dirname, "..", "..")) }, // #16644
     );
     return { ok: true, html };
   } catch (e) {

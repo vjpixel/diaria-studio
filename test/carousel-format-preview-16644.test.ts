@@ -1,0 +1,121 @@
+/**
+ * #16644 — a prévia das redes e o resumo do gate 4 mostram o teste de formatos
+ * do Instagram (#16273), que só começa a ser produzido depois do `sim`.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { editionRotationPlan, previewInstagramFormats, rotationGateLine } from "../scripts/lib/carousel-rotation-edition.ts";
+import { buildSocialHtml, parsePlatforms } from "../scripts/render-social-html.ts";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const MD = "# Social\n\n## d1\nTexto um.\n\n## d2\nTexto dois.\n\n## d3\nTexto três.\n";
+const ON = { publishing: { social: { instagram: { rodizio_carrossel: { enabled: true, inicio: "261224" } } } } };
+const URLS = ["https://a.com/1", "https://b.com/2", "https://c.com/3"];
+
+const approve = (dir: string, urls: string[]) =>
+  writeFileSync(join(dir, "_internal/01-approved.json"), JSON.stringify({ highlights: urls.map((url) => ({ url })) }));
+
+function withEdition(edicao: string, fn: (dir: string) => void): void {
+  const root = mkdtempSync(join(tmpdir(), "fmt-16644-"));
+  const dir = join(root, edicao);
+  mkdirSync(join(dir, "_internal"), { recursive: true });
+  approve(dir, URLS);
+  writeFileSync(join(dir, "03-social.md"), MD);
+  try {
+    fn(dir);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const run = (script: string, args: string[]) =>
+  spawnSync(process.execPath, ["--import", "tsx", join(ROOT, "scripts", script), ...args], { cwd: ROOT, encoding: "utf8", windowsHide: true });
+
+/** Prévia com o rodízio da config `ON`, sem depender do `platform.config.json` do repo. */
+function preview(dir: string, config: unknown = ON): string[] {
+  const root = join(dir, "..");
+  writeFileSync(join(root, "platform.config.json"), JSON.stringify(config));
+  const html = buildSocialHtml(parsePlatforms(MD), {}, "1", undefined, undefined, undefined, {
+    instagramFormats: previewInstagramFormats(dir, root),
+  });
+  return html.split('<div class="post">').slice(1);
+}
+
+describe("teste de formatos do Instagram na prévia e no gate (#16644)", () => {
+  it("261224: D1 e D2 rotulam o formato novo, D3 não", () => {
+    withEdition("261224", (dir) => {
+      const [d1, d2, d3] = preview(dir);
+      assert.match(d1, /carrossel de vídeos\. Será produzido depois da aprovação/);
+      assert.match(d2, /vídeo único\. Será produzido depois da aprovação/);
+      assert.match(d3, /carrossel de imagens\./);
+      assert.doesNotMatch(d3, /Será produzido/);
+    });
+  });
+
+  it("o rótulo segue o estado.json da produção", () => {
+    withEdition("261224", (dir) => {
+      const plan = editionRotationPlan(dir, ON)!;
+      const state = (k: number, etapa: string) => {
+        const item = join(dir, "_internal/carrossel", plan.itens[k].id);
+        mkdirSync(item, { recursive: true });
+        writeFileSync(join(item, "estado.json"), JSON.stringify({ etapa }));
+      };
+      for (const [etapa, expected] of [
+        ["produzindo", /Em produção/],
+        ["pronto", /aguarda aprovação/],
+        ["falhou", /A produção falhou/],
+        ["aprovado", /Aprovado: sai no Instagram/],
+        ["recusado", /Recusado: o carrossel abaixo/],
+      ] as const) {
+        state(0, etapa);
+        const [d1, d2] = preview(dir);
+        assert.match(d1, expected);
+        assert.doesNotMatch(d1, /Será produzido/);
+        assert.match(d2, /Será produzido/);
+      }
+    });
+  });
+
+  it("edição anterior ao início ou rodízio desligado: sem rótulo nem linha", () => {
+    withEdition("261223", (dir) => {
+      assert.doesNotMatch(preview(dir).join(""), /class="instagram-format"/);
+      assert.equal(editionRotationPlan(dir, ON), null);
+    });
+    withEdition("261224", (dir) => {
+      assert.doesNotMatch(preview(dir, {}).join(""), /class="instagram-format"/);
+      assert.equal(rotationGateLine(editionRotationPlan(dir, {})), "");
+    });
+  });
+
+  it("linha do resumo do gate, recalculada quando os destaques mudam de ordem", () => {
+    withEdition("261224", (dir) => {
+      assert.equal(
+        rotationGateLine(editionRotationPlan(dir, ON)),
+        "Teste do Instagram: D1 carrossel de vídeos, D2 vídeo único, D3 carrossel de imagens. A produção começa no `sim`; aprovação no `/diaria-carrossel`.",
+      );
+      // Com o plano já gravado, a notícia leva o formato dela para a nova posição.
+      mkdirSync(join(dir, "_internal/carrossel"), { recursive: true });
+      writeFileSync(join(dir, "_internal/carrossel/plano.json"), JSON.stringify(editionRotationPlan(dir, ON)));
+      approve(dir, [URLS[1], URLS[0], URLS[2]]);
+      assert.match(rotationGateLine(editionRotationPlan(dir, ON)), /D1 vídeo único, D2 carrossel de vídeos, D3 carrossel de imagens/);
+    });
+  });
+
+  it("os CLIs usam o mesmo cálculo, com o rodízio do repo ligado ou não", () => {
+    withEdition("261224", (dir) => {
+      const config = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8"));
+      const plan = editionRotationPlan(dir, config);
+      const line = run("carrossel-rodizio.ts", ["plano", "--edition-dir", dir]);
+      assert.equal(line.status, 0, line.stderr);
+      assert.equal(line.stdout.trim(), rotationGateLine(plan));
+      const out = join(dir, "_internal/social-preview.html");
+      const r = run("render-social-html.ts", ["--md", join(dir, "03-social.md"), "--out", out]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(readFileSync(out, "utf8").includes('class="instagram-format"'), plan !== null);
+    });
+  });
+});

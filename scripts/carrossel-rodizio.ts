@@ -3,6 +3,7 @@
  * carrossel-rodizio.ts (#16273) — automatiza o teste dos três formatos de post do
  * Instagram (carrossel de vídeos, vídeo único, carrossel de imagens) entre D1, D2 e D3.
  *
+ *   plano    --edition-dir E            Só leitura: a linha do resumo do gate 4 com os formatos (vazio fora do teste, #16644).
  *   iniciar  --edition-dir E            Depois do gate 4: sorteia os formatos da edição e dispara
  *                                       a produção em segundo plano. Fail-soft: nunca segura a edição.
  *   produzir --edition-dir E --item I   Produz 1 carrossel até ficar pronto para aprovar (uso interno).
@@ -34,11 +35,15 @@ import {
   formatRotationReport,
   MEASURE_AFTER_DAYS,
   readRotationConfig,
-  rotationFor,
   summarizeRotation,
+  buildPlan,
   type CarouselFormat,
+  type RotationItem,
   type RotationMeasurement,
+  type RotationPlan,
 } from "./lib/carousel-rotation.ts";
+import { editionRotationPlan, ROTATION_PLAN, rotationGateLine } from "./lib/carousel-rotation-edition.ts";
+export { buildPlan, type RotationItem, type RotationPlan };
 import { AgentCallError, askProjectAgent } from "./lib/claude-agent-call.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { codexFallbackPaths } from "./codex-image.js";
@@ -57,7 +62,6 @@ import { resolveSocialWorkerToken, resolveSocialWorkerUrl } from "./lib/worker-q
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROTATION_DIR = "_internal/carrossel";
-const ROTATION_PLAN = `${ROTATION_DIR}/plano.json`;
 const ROTATION_METRICS = "data/metrics/carrossel-rodizio.jsonl";
 /** Rodadas de correção dos roteiros antes de desistir (no ensaio, a pior cena precisou de 3). */
 const MAX_REVIEW_ROUNDS = 3;
@@ -66,16 +70,6 @@ const LLM_TIMEOUT_MS = 10 * 60_000;
 /** Produção sem sinal há mais que isto conta como morta (outra máquina, ou PID reaproveitado depois de reiniciar). */
 const STALE_MS = 2 * 3600_000;
 
-export interface RotationItem {
-  /** Pasta do item dentro de `_internal/carrossel/`; ligada à notícia, não à posição. */
-  id: string;
-  formato: CarouselFormat;
-  source_url: string;
-}
-export interface RotationPlan {
-  edicao: string;
-  itens: RotationItem[];
-}
 export type ItemStage = "produzindo" | "pronto" | "falhou" | "aprovado" | "recusado";
 export interface ItemState {
   etapa: ItemStage;
@@ -92,24 +86,6 @@ function writeJson(f: string, v: unknown): void {
   const tmp = `${f}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(v, null, 2) + "\n");
   renameSync(tmp, f);
-}
-
-/** Pura: o plano da edição. Notícia que já tinha formato fica com ele, mesmo em outra posição. */
-export function buildPlan(edicao: string, urls: readonly string[], formats: readonly CarouselFormat[], previous: RotationPlan | null): RotationPlan {
-  const kept = new Map((previous?.itens ?? []).filter((i) => urls.includes(i.source_url) && formats.includes(i.formato)).map((i) => [i.source_url, i]));
-  const free = [...formats];
-  for (const i of kept.values()) {
-    const at = free.indexOf(i.formato);
-    if (at >= 0) free.splice(at, 1);
-  }
-  const itens = urls.map((source_url, slot): RotationItem => {
-    const old = kept.get(source_url);
-    if (old) return old;
-    // Sem plano anterior vale a posição; com ele, o formato que a notícia trocada deixou livre.
-    const formato = kept.size === 0 ? formats[slot] : (free.shift() ?? formats[slot]);
-    return { id: `${formato}-${createHash("sha256").update(source_url).digest("hex").slice(0, 8)}`, formato, source_url };
-  });
-  return { edicao, itens };
 }
 
 /** Pura: produção registrada que não está mais viva vira falha. */
@@ -177,13 +153,11 @@ async function start(ed: string): Promise<number> {
   // O id do post vive 30 dias no Worker: medir a cada edição, sem depender de alguém lembrar.
   await measure().catch((e: Error) => console.warn(`[aviso] medição não rodou: ${e.message}`));
   const edicao = basename(ed);
-  const urls = approvedUrls(ed);
-  const formats = rotationFor(readRotationConfig(platformConfig()), edicao, urls.length);
-  if (!formats) {
+  const plan = editionRotationPlan(ed, platformConfig());
+  if (!plan) {
     console.log(`rodízio de carrossel desligado para a ${edicao}: saem os carrosséis de sempre`);
     return 0;
   }
-  const plan = buildPlan(edicao, urls, formats, readJson<RotationPlan>(join(ed, ROTATION_PLAN)));
   writeJson(join(ed, ROTATION_PLAN), plan);
   const items = currentItems(ed);
   const todo = items.filter((i) => i.formato !== "atual" && (!i.estado || i.estado.etapa === "falhou"));
@@ -631,7 +605,7 @@ async function measure(): Promise<number> {
 }
 
 const FLAGS = { script: "scripts/carrossel-rodizio.ts", booleans: [], values: ["edition-dir", "item", "destaques"] };
-const STEPS = ["iniciar", "produzir", "status", "previa", "aprovar", "recusar", "medir"];
+const STEPS = ["plano", "iniciar", "produzir", "status", "previa", "aprovar", "recusar", "medir"];
 
 async function main(): Promise<number> {
   const step = process.argv[2] ?? "";
@@ -654,6 +628,11 @@ async function main(): Promise<number> {
   if (!values["edition-dir"] || !existsSync(join(ed, "_internal/01-approved.json"))) {
     console.error("--edition-dir: pasta de edição com _internal/01-approved.json");
     return 2;
+  }
+  if (step === "plano") {
+    const line = rotationGateLine(editionRotationPlan(ed, platformConfig()));
+    if (line) console.log(line);
+    return 0;
   }
   if (step === "iniciar") return start(ed);
   if (step === "produzir") return produce(ed, values.item ?? "");

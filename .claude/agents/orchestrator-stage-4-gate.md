@@ -47,7 +47,7 @@ Re-ler `newsletter_url`/`social_preview_url` desses JSONs (a URL muda quando hou
 ```bash
 npx tsx scripts/update-stage-status.ts --edition-dir {EDITION_DIR}/ --stage 4 --status running --gate-at "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 ```
-Chamada idempotente — a 1ª apresentação vence (`update-stage-status.ts` nunca sobrescreve um `gate_at` já gravado), então repetir a cada re-apresentação após `ajustar` não estica a métrica com tempo de iteração do editor. Erro do comando = ignorar e seguir.
+Idempotente: a 1ª apresentação vence. Erro = ignorar.
 
 Apresentar ao editor numa visualização limpa:
 
@@ -97,6 +97,7 @@ Facebook  D1  "{hook_d1_facebook}"
 Facebook  D2  "{hook_d2_facebook}"
 Facebook  D3  "{hook_d3_facebook}"
 {use_melhor_post_block}
+{instagram_rotation_line}
 
 ━━━ IMAGENS ━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -143,6 +144,7 @@ Regras de apresentação:
 - `{fact_check_block}` = saída do `formatGateSummary` de `scripts/run-fact-checker.ts --input-json` (§4c.6). Se fact-checker falhou ou `fact-check.json` não existe: `⚠️ Fact-check indisponível — verificar manualmente antes de publicar.` **Nunca bloquear o gate por ausência/indisponibilidade do fact-check** (exit 1) — decisão final é sempre do editor. **Exceção (#4361):** claims `NOT_FOUND_IN_SOURCE` não-superlativos SÃO gate-blocking (exit 2 de `--check-blocking`, ver §4c.6) — o gate não deve nem ser montado enquanto esses claims não forem resolvidos (ver ação em §4c.6). Exit 1 DEFASADO: §4c.6.
 - `{use_melhor_post_block}` (#9568) = stdout de `npx tsx scripts/select-use-melhor-post.ts --edition-dir {EDITION_DIR}/ --status`, a cada apresentação. `use_melhor_time` `null` → `4º post desligado (use_melhor_time não definido)`, sem ação; linhas `⚠️` são aviso visível. **Exceção #12898: item escolhido fora do USE MELHOR final ou reescrita pendente bloqueiam o gate** (invariante `use-melhor-post-item-rendered`, inclusive com `--no-gates`): `refresh-use-melhor-post.ts --edition-dir {EDITION_DIR}/` (#10469) e os passos que ele lista, até o `--done` (→ fallback §4d use_melhor_post_block). Erro do comando = omitir a linha.
 - `{social_critic_block}` = stdout de `scripts/run-social-critic.ts --input-json` (§4c.6d) — só presente quando `social_critic_pass.enabled === true`; string vazia (linha omitida) quando desabilitado (exit 2) ou indisponível. Nunca bloqueia o gate.
+- `{instagram_rotation_line}` (#16644) = stdout de `npx tsx scripts/carrossel-rodizio.ts plano --edition-dir {EDITION_DIR}` (só leitura), a cada apresentação; vazio ou erro → omitir.
 - `{box_click_report_block}` = stdout de `scripts/box-click-report.ts` (§4c.7) — nunca bloqueia o gate (ver tratamento de exit code em §4c.7).
 - Títulos dos posts sociais: primeira linha não-vazia de cada post no `03-social.md` (o "hook").
 - Se pré-render falhou em algum passo (newsletter HTML, social HTML), indicar `⚠️ preview indisponível` com motivo. `{newsletter_artifact_url}`/`{social_artifact_url}` (#6003) = URL da tool `Artifact` (§4b step 2b/3, re-publicada a cada re-render/`ajustar`), lida de `04-newsletter-url.json`/`05-social-preview.json` — aditivo ao preview local, pra revisão fora do terminal e fallback quando o loopback cai, nunca bloqueia. Os dois são publicados sempre (#9678, ver "Garantir os dois previews vivos" acima); se a tool `Artifact` falhou, mostrar `⚠️ Artifact indisponível` no lugar da URL — nunca omitir o campo em silêncio.

@@ -35,6 +35,7 @@ import {
   channelPublishLines, // #10451: linhas que o publish acrescenta
   type SocialChannel,
 } from "./lib/social-cta-lines.ts"; // #4091: fonte única de verdade dos canais
+import { previewFormatNote, previewInstagramFormats, type PreviewFormat } from "./lib/carousel-rotation-edition.ts"; // #16644
 import { readInstagramTestOverride } from "./lib/instagram-test-override.ts"; // #8681 preview override
 import {
   USE_MELHOR_POST_ID,
@@ -354,6 +355,8 @@ export interface PreviewPublishOptions {
    * 4º post, o mesmo fallback fail-closed do `publish-instagram.ts`.
    */
   instagramCommentScope?: boolean;
+  /** #16644: formato de D1..D{n} no teste de formatos (`previewInstagramFormats`). Omitido = sem rótulo. */
+  instagramFormats?: readonly PreviewFormat[];
 }
 
 /**
@@ -480,6 +483,8 @@ export interface DestaqueGroup {
   /** #12094: texto dos cards do carrossel (`## d{N}-cards`), separado da
    *  legenda. Ausente em edição anterior ao #12094 (os cards usam a legenda). */
   cardsPost?: Post;
+  /** #16644: formato do dia no Instagram (teste de formatos, #16273). */
+  instagramFormat?: PreviewFormat;
 }
 
 /** #12094: `d1-cards` → `d1`; `null` para qualquer outra chave. */
@@ -542,6 +547,7 @@ export function groupByDestaque(
               ? buildUseMelhorCarouselImages(imageUrls)
               : undefined,
           blocks: [],
+          ...(isNumberedDestaque && { instagramFormat: opts.instagramFormats?.[Number(key.slice(1)) - 1] }),
         });
       }
       if (cardsOf) {
@@ -700,6 +706,7 @@ export function renderDestaqueGroup(group: DestaqueGroup, color: string): string
   return `
   <div class="post">
     <div class="post-header" style="border-left: 3px solid ${color}">${escHtml(group.label)}</div>
+    ${group.instagramFormat ? `<div class="instagram-format">${escHtml(previewFormatNote(group.instagramFormat))}</div>` : ""}
     ${imgHtml}
     ${renderCardBoldNote(group)}
     ${group.blocks.map(b => renderGroupedBlock(b, color)).join("\n")}
@@ -797,6 +804,7 @@ const SOCIAL_PREVIEW_CSS = `  * { box-sizing: border-box; margin: 0; padding: 0;
   }
   .carousel-slide { flex: 0 0 82%; scroll-snap-align: center; margin: 0; }
   .carousel-slide img { width: 100%; height: auto; display: block; border-radius: 10px; }
+  .instagram-format { font-size: 13px; font-weight: 600; color: #555; padding: 8px 16px; background: #fff4d6; }
   .card-bold-note { font-size: 13px; color: #555; padding: 8px 16px; background: #f6f6f6; }
   .carousel-slide figcaption { font-size: 12px; color: #666; text-align: center; padding-top: 6px; }
   .channel-block {
@@ -1170,7 +1178,10 @@ function main(): void {
     useMelhorNotice,
     resolveUseMelhorCaptionTitle(dirname(mdPath), resolve(import.meta.dirname, "..")),
     // #11750: escopo de comentário do Instagram gravado pela sonda (sem rede aqui).
-    { instagramCommentScope: readInstagramCommentScopeGranted(dirname(mdPath)) },
+    {
+      instagramCommentScope: readInstagramCommentScopeGranted(dirname(mdPath)),
+      instagramFormats: previewInstagramFormats(dirname(mdPath), resolve(import.meta.dirname, "..")), // #16644
+    },
   );
   writeFileSync(outPath, html);
 
