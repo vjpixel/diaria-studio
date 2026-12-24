@@ -13,8 +13,8 @@
  *   mora em `$XDG_RUNTIME_DIR` (nunca em `data/`, que é sincronizada).
  * - Sem `--expand-environment=no` o systemd-run expande `${X}` e `$$` nos
  *   argumentos, inclusive nos do próprio script do scope.
- * - `DIARIA_HEAVY_JOB=1` só vale se o cgroup do processo já tiver teto finito;
- *   solto no ambiente, o caminho normal segue.
+ * - `DIARIA_HEAVY_JOB=1` só vale dentro de um `diaria-heavy-*.scope` com teto
+ *   finito; solto no ambiente, o caminho normal segue.
  */
 
 export const DEFAULT_MAX = "10G";
@@ -87,7 +87,8 @@ export function buildScopeScript(
   } = paths;
   return `mark=$1; lock=$2; wait=$3; need=$4; parent=$5; shift 5
 say() { echo "run-heavy: $*" >&2; }
-echo scope >"$mark"
+stage() { echo "$1" >>"$mark" || { say "nao gravei a marca de estagio $mark: comando NAO iniciado"; exit ${EXIT_UNAVAILABLE}; }; }
+stage scope
 cg=${cgroup}
 for f in memory.max memory.swap.max; do
   v=$(cat "$cg/$f" 2>/dev/null)
@@ -120,15 +121,16 @@ while :; do
   warned=1
   sleep ${poll}
 done
-echo run >>"$mark"
+stage run
 choom -n 500 -- "$@"; rc=$?
 peak=$(cat "$cg/memory.peak" 2>/dev/null)
 say "pico de memoria \${peak:-indisponivel} bytes (inclui page cache)"
 ev() { sed -n "s/^$1 //p" "$cg/memory.events" 2>/dev/null; }
 kills=$(ev oom_kill)
 if [ "\${kills:-0}" -gt 0 ]; then
-  hit_max=$(ev max); hit_oom=$(ev oom)
-  if [ "\${hit_max:-0}" -gt 0 ] || [ "\${hit_oom:-0}" -gt 0 ]; then
+  # So \`oom\`: \`max\` tambem sobe quando o cgroup so devolve page cache.
+  hit=$(ev oom)
+  if [ "\${hit:-0}" -gt 0 ]; then
     say "teto de memoria atingido (oom_kill $kills)"
   else
     say "oom_kill $kills sem o cgroup bater no teto: faltou memoria na maquina (OOM global)"
@@ -210,11 +212,12 @@ export interface HeavyDeps {
   log: (line: string) => void;
 }
 
-/** `memory.max` do cgroup deste processo é um número (há teto). */
+/** Este processo está num scope do run-heavy com `memory.max` numérico. */
 function hasMemoryCeiling(deps: HeavyDeps): boolean {
   try {
     const path = /^0::(.*)$/m.exec(deps.readFile("/proc/self/cgroup"))?.[1];
-    return path !== undefined && /^\d+\s*$/.test(deps.readFile(`/sys/fs/cgroup${path}/memory.max`));
+    if (path === undefined || !/\/diaria-heavy-[^/]*\.scope$/.test(path)) return false;
+    return /^\d+\s*$/.test(deps.readFile(`/sys/fs/cgroup${path}/memory.max`));
   } catch {
     return false; // sem leitura não há prova de teto: segue o caminho normal
   }
@@ -240,7 +243,7 @@ export async function runHeavy(argv: readonly string[], deps: HeavyDeps): Promis
   }
   if (deps.env[JOB_ENV] === "1") {
     if (hasMemoryCeiling(deps)) return direct();
-    log(`${JOB_ENV}=1 sem teto no cgroup deste processo: ignorado`);
+    log(`${JOB_ENV}=1 fora de um scope do run-heavy com teto: ignorado`);
   }
 
   try {
@@ -280,7 +283,7 @@ export async function runHeavy(argv: readonly string[], deps: HeavyDeps): Promis
   const env = { ...deps.env, [JOB_ENV]: "1" };
 
   let interrupted: string | null = null;
-  let stopping: Promise<SpawnOutcome> | null = null;
+  let stopping = null as Promise<SpawnOutcome> | null; // `as`: atribuída só no callback
   let child: HeavyChild | null = null;
   const off = deps.onSignal((signal) => {
     if (interrupted !== null) return;
@@ -305,24 +308,42 @@ export async function runHeavy(argv: readonly string[], deps: HeavyDeps): Promis
     );
     const outcome = await child.done;
     if (interrupted !== null) {
-      await stopping;
-      log(`interrompido por ${interrupted}: scope ${unit} encerrado`);
+      let ended = stopping !== null && (await stopping).status === 0;
+      if (!ended) {
+        // O kill também falha quando o scope nem chegou a existir: 3 = inativo, 4 = desconhecido.
+        const active = await deps.run("systemctl", ["--user", "is-active", "--quiet", unit], deps.env).done;
+        ended = active.status === 3 || active.status === 4;
+      }
+      log(
+        ended
+          ? `interrompido por ${interrupted}: scope ${unit} encerrado`
+          : `interrompido por ${interrupted}: não confirmei o fim do scope ${unit}; o trabalho pode ainda estar ` +
+              `rodando (conferir com \`systemctl --user status ${unit}\`)`,
+      );
       return 128 + (deps.signals[interrupted] ?? 0);
     }
-    let started = "";
+    let started: string | null = "";
     try {
       started = deps.readFile(mark);
-    } catch {
-      // sem a marca: o script do scope não rodou
+    } catch (err) {
+      // Só a ausência prova que o script não rodou; outro erro não prova nada.
+      if ((err as { code?: string }).code !== "ENOENT") {
+        log(`não li a marca de estágio ${mark}: ${(err as Error).message}`);
+        started = null;
+      }
     }
-    if (!started.startsWith("scope")) {
+    if (started !== null && !started.startsWith("scope")) {
       const why = outcome.error?.message ?? `código ${outcome.status ?? outcome.signal}`;
-      log(`o systemd-run falhou antes do comando (${why}; ver a mensagem acima): comando NÃO iniciado`);
+      log(`o systemd-run (ou o script do scope) falhou antes do comando (${why}; ver a mensagem acima): comando NÃO iniciado`);
       return EXIT_UNAVAILABLE;
     }
     return exitCodeOf(outcome, deps.signals);
   } finally {
     off();
-    deps.removeFile(mark);
+    try {
+      deps.removeFile(mark);
+    } catch (err) {
+      log(`não apaguei a marca ${mark}: ${(err as Error).message}`);
+    }
   }
 }

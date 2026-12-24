@@ -81,12 +81,15 @@ def check():
 
 
 def has_memory_ceiling(read=None):
-    """`True` quando o cgroup deste processo tem `memory.max` finito.
+    """`True` quando este processo está num scope do run-heavy com `memory.max` finito.
 
     `DIARIA_HEAVY_JOB=1` sozinho não prova nada: pode ter sobrado no ambiente."""
     read = read or (lambda path: Path(path).read_text())
     try:
         line = next(l for l in read("/proc/self/cgroup").splitlines() if l.startswith("0::"))
+        leaf = line.rsplit("/", 1)[-1]
+        if not (leaf.startswith("diaria-heavy-") and leaf.endswith(".scope")):
+            return False
         return read(f"/sys/fs/cgroup{line[3:]}/memory.max").strip().isdigit()
     except (OSError, StopIteration):
         return False
@@ -125,8 +128,10 @@ def main():
         # um cgroup com teto é o que impede o laço.
         if sys.platform.startswith("linux") and not (
                 os.environ.get("DIARIA_HEAVY_JOB") == "1" and has_memory_ceiling()):
-            code = subprocess.run(run_heavy_command(sys.argv[1:])).returncode
-            sys.exit(code if code >= 0 else 128 - code)
+            # execv, não subprocess: SIGTERM mandado a este pid tem de chegar ao node.
+            command = run_heavy_command(sys.argv[1:])
+            sys.stdout.flush()
+            os.execv(command[0], command)
     if args.check or args.input or args.output:
         check()
         if args.check:

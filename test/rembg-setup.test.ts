@@ -105,13 +105,18 @@ class Checked(Exception):
 def fail_check():
     raise Checked()
 
-def run_main(plat, argv, env, returncode=0, ceiling=True):
+class Replaced(Exception):
+    pass
+
+def run_main(plat, argv, env, ceiling=True):
     calls = []
+    def fake_execv(path, cmd):
+        calls.append((path, cmd))
+        raise Replaced()
     def fake_run(cmd, **kw):
-        calls.append((cmd, kw))
-        return SimpleNamespace(returncode=returncode)
+        raise AssertionError('o python tem de ser substituido, nao esperar um filho')
     with patch.dict(os.environ, env, clear=False), patch.object(sys, 'platform', plat), \
-         patch.object(sys, 'argv', ['setup-rembg.py', *argv]), patch('subprocess.run', fake_run), \
+         patch.object(sys, 'argv', ['setup-rembg.py', *argv]), patch('subprocess.run', fake_run), patch('os.execv', fake_execv), \
          patch('shutil.which', return_value='/usr/bin/node'), patch.dict(glob, {'check': fail_check, 'has_memory_ceiling': lambda: ceiling}):
         if 'DIARIA_HEAVY_JOB' not in env:
             os.environ.pop('DIARIA_HEAVY_JOB', None)
@@ -119,19 +124,20 @@ def run_main(plat, argv, env, returncode=0, ceiling=True):
             main()
         except SystemExit as e:
             return calls, ('exit', e.code)
+        except Replaced:
+            return calls, ('exec', None)
         except Checked:
             return calls, ('local', None)
     return calls, ('fim', None)
 
 args = ['--input', 'in.png', '--output', 'out.png']
-calls, end = run_main('linux', args, {}, returncode=137)
-assert end == ('exit', 137), end
-cmd, kw = calls[0]
+calls, end = run_main('linux', args, {})
+assert end == ('exec', None), end
+path, cmd = calls[0]
+assert path == cmd[0], (path, cmd)
 assert cmd[0] == '/usr/bin/node' and cmd[1].endswith('cli.mjs') and cmd[2].endswith('run-heavy.ts'), cmd
 assert cmd[3] == '--' and cmd[4] == sys.executable and cmd[5].endswith('setup-rembg.py'), cmd
-assert cmd[6:] == args and 'cwd' not in kw, (cmd, kw)
-# morto por sinal vira 128+n
-assert run_main('linux', args, {}, returncode=-9)[1] == ('exit', 137)
+assert cmd[6:] == args, cmd
 # DIARIA_HEAVY_JOB=1 sem teto no cgroup não vale: reexecuta
 assert run_main('linux', args, {'DIARIA_HEAVY_JOB': '1'}, ceiling=False)[0], 'sem teto tem de reexecutar'
 # erro de uso sai antes de reexecutar
@@ -140,9 +146,11 @@ for bad in (['--input', 'in.png'], ['--output', 'out.png'], ['--input', 'a.png',
     assert calls == [] and end == ('exit', 2), (bad, calls, end)
 # teto lido do próprio cgroup
 ceil = m['has_memory_ceiling']
-files = {'/proc/self/cgroup': '0::/a.scope', '/sys/fs/cgroup/a.scope/memory.max': '100'}
+files = {'/proc/self/cgroup': '0::/diaria-heavy-1.scope', '/sys/fs/cgroup/diaria-heavy-1.scope/memory.max': '100'}
 assert ceil(files.__getitem__)
-assert not ceil({**files, '/sys/fs/cgroup/a.scope/memory.max': 'max'}.__getitem__)
+assert not ceil({**files, '/sys/fs/cgroup/diaria-heavy-1.scope/memory.max': 'max'}.__getitem__)
+# teto de outro scope (sessao, servico) nao vale
+assert not ceil({'/proc/self/cgroup': '0::/a.scope', '/sys/fs/cgroup/a.scope/memory.max': '100'}.__getitem__)
 def missing(path):
     raise OSError(path)
 assert not ceil(missing)

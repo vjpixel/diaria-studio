@@ -52,7 +52,7 @@ function fake(over: Partial<HeavyDeps> = {}, outcome: SpawnOutcome = { status: 0
     signals: { SIGKILL: 9, SIGTERM: 15, SIGINT: 2, SIGHUP: 1 },
     readFile: (path) => {
       if (path in files) return files[path];
-      throw new Error(`ENOENT ${path}`);
+      throw Object.assign(new Error(`ENOENT ${path}`), { code: "ENOENT" });
     },
     removeFile: (path) => void removed.push(path),
     hasCommand: () => true,
@@ -136,6 +136,7 @@ interface ScopeOpts {
   events?: string;
   availKb?: number;
   stubs?: string;
+  markName?: string;
 }
 
 const STUBS = 'choom() { shift 3; "$@"; }\nflock() { return 0; }\nkill() { return 0; }';
@@ -153,7 +154,7 @@ function runScope(command: string[], o: ScopeOpts = {}) {
     const script = buildScopeScript({ cgroup: `'${d}'`, meminfo: `${d}/meminfo`, poll: 1 });
     const r = spawnSync(
       "sh",
-      ["-c", `${o.stubs ?? STUBS}\n${script}`, "sh", `${d}/mark`, `${d}/lock`, "0", "100", "1", ...command],
+      ["-c", `${o.stubs ?? STUBS}\n${script}`, "sh", `${d}/${o.markName ?? "mark"}`, `${d}/lock`, "0", "100", "1", ...command],
       { encoding: "utf8", timeout: 20_000 },
     );
     const mark = existsSync(join(dir, "mark")) ? readFileSync(join(dir, "mark"), "utf8") : "";
@@ -176,6 +177,13 @@ describe("heavy-job: script do scope", { skip: !hasShell }, () => {
       assert.equal(r.stdout, "");
       assert.equal(r.mark, "scope\n");
     }
+  });
+
+  it("marca de estágio que não grava: 69 com a causa, sem rodar", () => {
+    const r = runScope(marker, { markName: "sem-dir/mark" });
+    assert.equal(r.status, EXIT_UNAVAILABLE, r.stderr);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /nao gravei a marca de estagio/);
   });
 
   it("com teto e memória: roda, marca o início e imprime o pico", () => {
@@ -229,7 +237,8 @@ describe("heavy-job: script do scope", { skip: !hasShell }, () => {
     const own = runScope(["sh", "-c", "exit 1"], { events: "max 4\noom 1\noom_kill 2\n" });
     assert.equal(own.status, EXIT_OOM, own.stderr);
     assert.match(own.stderr, /teto de memoria atingido/);
-    const global = runScope(["sh", "-c", "exit 0"], { events: "max 0\noom 0\noom_kill 1\n" });
+    // `max` > 0 sem `oom` é só reclaim de page cache.
+    const global = runScope(["sh", "-c", "exit 0"], { events: "max 9\noom 0\noom_kill 1\n" });
     assert.equal(global.status, EXIT_OOM, global.stderr);
     assert.match(global.stderr, /OOM global/);
     assert.doesNotMatch(global.stderr, /teto de memoria atingido/);
@@ -253,7 +262,7 @@ describe("heavy-job: fluxo", () => {
   it("systemd-run falha antes do script do scope (sem bus, propriedade recusada): 69 com a causa", async () => {
     const f = fake({}, { status: 1 }, null);
     assert.equal(await runHeavy(["--", "cmd"], f.deps), EXIT_UNAVAILABLE);
-    assert.match(f.logs.join("\n"), /systemd-run falhou antes do comando \(código 1/);
+    assert.match(f.logs.join("\n"), /systemd-run \(ou o script do scope\) falhou antes do comando \(código 1/);
   });
 
   it("SIGTERM/SIGINT/SIGHUP encerram o scope e saem 128+n", async () => {
@@ -278,7 +287,46 @@ describe("heavy-job: fluxo", () => {
       assert.deepEqual([calls[1].command, calls[1].args], [
         "systemctl", ["--user", "kill", "--signal=SIGKILL", "diaria-heavy-42-1000.scope"],
       ]);
+      assert.equal(calls.length, 2);
+      assert.match(f.logs.join("\n"), /scope diaria-heavy-42-1000\.scope encerrado/);
     }
+  });
+
+  it("systemctl kill falhou: confere com is-active e só afirma o que viu", async () => {
+    for (const [isActive, expected] of [[0, /pode ainda estar rodando/], [1, /pode ainda estar rodando/], [3, /scope \S+ encerrado/], [4, /scope \S+ encerrado/]] as const) {
+      let fire: (s: string) => void = () => {};
+      let finish: (o: SpawnOutcome) => void = () => {};
+      const f = fake({
+        onSignal: (h) => ((fire = h), () => {}),
+        run: (command, args) => {
+          if (command === "systemd-run") return { done: new Promise((r) => (finish = r)), kill: () => {} };
+          return { done: Promise.resolve({ status: args.includes("is-active") ? isActive : 1 }), kill: () => {} };
+        },
+      });
+      const running = runHeavy(["--", "cmd"], f.deps);
+      fire("SIGTERM");
+      finish({ status: null, signal: "SIGKILL" });
+      assert.equal(await running, 143);
+      assert.match(f.logs.join("\n"), expected, `is-active ${isActive}`);
+    }
+  });
+
+  it("erro que não é ENOENT ao ler a marca não vira 'não iniciado'", async () => {
+    const f = fake({}, { status: 7 });
+    const read = f.deps.readFile;
+    f.deps.readFile = (path) => {
+      if (path === MARK) throw Object.assign(new Error("EACCES: marca"), { code: "EACCES" });
+      return read(path);
+    };
+    assert.equal(await runHeavy(["--", "cmd"], f.deps), 7);
+    assert.match(f.logs.join("\n"), /não li a marca.*EACCES/);
+    assert.doesNotMatch(f.logs.join("\n"), /NÃO iniciado/);
+  });
+
+  it("falha ao apagar a marca não troca o código de saída", async () => {
+    const f = fake({ removeFile: () => { throw new Error("EROFS"); } }, { status: 7 });
+    assert.equal(await runHeavy(["--", "cmd"], f.deps), 7);
+    assert.match(f.logs.join("\n"), /não apaguei a marca.*EROFS/);
   });
 
   it("--max que não cabe na máquina recusa na hora", async () => {
@@ -315,14 +363,20 @@ describe("heavy-job: fluxo", () => {
     assert.deepEqual([f.calls[0].command, f.calls[0].args], ["cmd", ["x"]]);
   });
 
-  it("DIARIA_HEAVY_JOB=1 só vale com memory.max finito no próprio cgroup", async () => {
+  it("DIARIA_HEAVY_JOB=1 só vale num diaria-heavy-*.scope com memory.max finito", async () => {
     const env = { [JOB_ENV]: "1", XDG_RUNTIME_DIR: "/run/user/1000" };
-    for (const [max, expected] of [["314572800\n", "cmd"], ["max\n", "systemd-run"], [null, "systemd-run"]] as const) {
+    const own = "/a/diaria-heavy-7-9.scope";
+    for (const [cg, max, expected] of [
+      [own, "314572800\n", "cmd"],
+      [own, "max\n", "systemd-run"],
+      [own, null, "systemd-run"],
+      ["/a/tmux-spawn-1.scope", "314572800\n", "systemd-run"],
+    ] as const) {
       const f = fake({ env });
-      f.files["/proc/self/cgroup"] = "0::/a/b.scope\n";
-      if (max !== null) f.files["/sys/fs/cgroup/a/b.scope/memory.max"] = max;
+      f.files["/proc/self/cgroup"] = `0::${cg}\n`;
+      if (max !== null) f.files[`/sys/fs/cgroup${cg}/memory.max`] = max;
       await runHeavy(["--", "cmd"], f.deps);
-      assert.equal(f.calls[0].command, expected, String(max));
+      assert.equal(f.calls[0].command, expected, `${cg} ${max}`);
     }
   });
 
@@ -362,25 +416,32 @@ describe("heavy-job: flock real, dois processos", { skip: !hasFlock }, () => {
   });
 });
 
+// Sondado à parte: o único motivo para pular é não haver systemd de usuário.
 const hasUserSystemd =
-  process.platform === "linux" && spawnSync("systemctl", ["--user", "show-environment"]).status === 0;
+  process.platform === "linux" && spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--", "true"]).status === 0;
 
 describe("heavy-job: systemd-run real", { skip: !hasUserSystemd }, () => {
-  it("o comando roda sob memory.max, com os argumentos sem expansão", (t) => {
+  const heavy = (...command: string[]) => {
     const env = { ...process.env };
     delete env[JOB_ENV];
-    const inner = 'cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.max; printf "%s\\n" "$1"';
-    const r = spawnSync(
+    return spawnSync(
       process.execPath,
-      ["--import", "tsx", "scripts/run-heavy.ts", "--max", "300M", "--", "sh", "-c", inner, "sh", "${HOME} $$"],
+      ["--import", "tsx", "scripts/run-heavy.ts", "--max", "300M", "--", ...command],
       { encoding: "utf8", env, timeout: 60_000 },
     );
-    // Runner sem delegação/memória ou com outro trabalho pesado: não há o que medir aqui.
-    if (r.status === EXIT_UNAVAILABLE || r.status === EXIT_NO_CAPACITY || r.status === null) {
-      t.skip(r.stderr.trim());
-      return;
-    }
+  };
+
+  it("o comando roda sob memory.max, com os argumentos sem expansão", () => {
+    const inner = 'cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.max; printf "%s\\n" "$1"';
+    const r = heavy("sh", "-c", inner, "sh", "${HOME} $$");
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout, `${300 * 1024 ** 2}\n\${HOME} $$\n`);
+  });
+
+  it("estouro real: 600 MB sob teto de 300M sai 137, culpando o teto", () => {
+    const r = heavy("python3", "-c", 'x = b"x" * (600 << 20); print("SOBREVIVEU")');
+    assert.equal(r.status, EXIT_OOM, r.stderr);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /teto de memoria atingido/);
   });
 });

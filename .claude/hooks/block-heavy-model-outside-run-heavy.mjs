@@ -14,8 +14,9 @@
 //
 // É rede para engano, não barreira. Passam, entre outros: script avulso fora do
 // `.venv-rembg`, venv ativado por `source`, pipe de texto para `python`,
-// `-c "$(cat <<EOF …)"`, comando mandado ao `tmux`, nome em variável e
-// `find -exec`. Não cresça o parser por eles.
+// `-c "$(cat <<EOF …)"`, comando mandado ao `tmux`, nome em variável,
+// `find -exec`, `flock … rembg` e `systemd-run … rembg`. Não cresça o parser
+// por eles.
 //
 // Guard puro (roda em Worker no despachante): sem disco, sem git.
 
