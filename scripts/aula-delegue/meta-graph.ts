@@ -7,6 +7,10 @@
  */
 
 import { META_ADS_GRAPH_VERSION, metaGraphBase, safeNextPageUrl } from "../lib/shared/meta-graph.ts";
+import { recordScriptUsage } from "../lib/script-usage.ts";
+
+// #16535: módulo sem execução própria; o registro diz que algum CLI da aula o carregou.
+recordScriptUsage(import.meta.url);
 
 export const GRAPH = metaGraphBase(META_ADS_GRAPH_VERSION);
 
