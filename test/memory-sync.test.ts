@@ -396,6 +396,40 @@ describe("merge local e conflito no índice (#16660)", () => {
     });
   }
 
+  it("fetch de fora no meio do sync não faz o índice perder linha", () => {
+    diverge();
+    let raced = false;
+    const racing: Spawner = (cmd, args, cwd) => {
+      if (args[0] === "merge-tree" && !raced) {
+        raced = true;
+        const result = spawner(cmd, args, cwd);
+        write(a, "MEMORY.md", `${read(a)}- [mais de a](mais.md)\n`);
+        sync(a);
+        git(b, "fetch", "-q");
+        return result;
+      }
+      return spawner(cmd, args, cwd);
+    };
+    assert.equal(runMemorySync(b, racing, scan).at(-1)!.step, "push-failed");
+    assert.equal(last(b).step, "pushed");
+    for (const name of ["de-a.md", "de-b.md", "mais.md"]) assert.ok(git(remote, "show", "master:MEMORY.md").includes(name), name);
+  });
+
+  it("push que falha com o HEAD já mudado não desfaz nada e avisa", () => {
+    diverge();
+    const moved: Spawner = (cmd, args, cwd) => {
+      if (args[0] !== "push") return spawner(cmd, args, cwd);
+      write(b, "a-mao.md", "m\n");
+      commitAll(b);
+      return { status: 1, stdout: "", stderr: "falhou" };
+    };
+    const o = runMemorySync(b, moved, scan).at(-1)!;
+    assert.equal(o.step, "push-failed");
+    assert.match(o.detail!, /merge local mantido: o HEAD mudou/);
+    assert.ok(existsSync(join(b, "a-mao.md")));
+    assert.ok(read(b).includes("de-a.md"));
+  });
+
   it("abort que falha com o merge pela metade vira merge-stuck", () => {
     diverge();
     const stuck: Spawner = (cmd, args, cwd) =>

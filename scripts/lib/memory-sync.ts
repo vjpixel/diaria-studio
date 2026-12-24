@@ -300,8 +300,11 @@ export function runMemorySync(
   const fetch = git("fetch", "--quiet", remote);
   if (fetch.status !== 0) return stop(outcome("fetch-failed", fetch));
 
-  const upstream = `refs/remotes/${remote}/${branch}`;
-  const hasUpstream = git("rev-parse", "-q", "--verify", upstream).status === 0;
+  // OID fixado aqui: um `git fetch` de fora no meio não pode fazer o índice ser
+  // unido com uma versão e o merge ser feito com outra.
+  const resolved = git("rev-parse", "-q", "--verify", `refs/remotes/${remote}/${branch}`);
+  const hasUpstream = resolved.status === 0;
+  const upstream = resolved.stdout.trim();
   if (!hasUpstream) {
     // Remoto que já tem branch e nenhuma com este nome: enviar criaria uma
     // segunda linha de história que ninguém puxa.
@@ -321,8 +324,8 @@ export function runMemorySync(
     refuse(`${messages.stdout}\n${outgoing}`) ?? (hasUpstream ? refuseDeletions(upstream, `${upstream}...HEAD`) : null);
   if (refused) return stop(refused);
 
-  /** HEAD anterior ao merge, para desfazê-lo se o push falhar. */
-  let premerge: string | null = null;
+  /** HEAD antes do merge e o merge criado aqui, para desfazê-lo se o push falhar. */
+  let undo: { previous: string; merged: string } | null = null;
   // Upstream já contido no HEAD (ex.: merge resolvido à mão): só falta o push (#16660).
   const contained = hasUpstream ? git("merge-base", "--is-ancestor", upstream, "HEAD") : null;
   if (contained && contained.status !== 0) {
@@ -344,7 +347,7 @@ export function runMemorySync(
       if (previous.status !== 0) return stop(outcome("merge-failed", previous));
       const failed = mergeUpstream(memoryDir, git, upstream, index, `memory: auto-sync merge ${now().toISOString()}`);
       if (failed) return stop(failed);
-      premerge = previous.stdout.trim();
+      undo = { previous: previous.stdout.trim(), merged: git("rev-parse", "HEAD").stdout.trim() };
     } else {
       const rebase = git("-c", "rebase.autoStash=false", "rebase", upstream);
       if (rebase.status !== 0) {
@@ -358,7 +361,16 @@ export function runMemorySync(
 
   const push = git("push", "--quiet", "-u", remote, `HEAD:refs/heads/${branch}`);
   if (push.status === 0) return stop({ step: "pushed" });
-  // `--keep` recusa em vez de sobrescrever mudança local; aí o merge fica e o próximo sync só envia.
-  if (premerge) git("reset", "--quiet", "--keep", premerge);
-  return stop(outcome("push-failed", push));
+  const failed = outcome("push-failed", push);
+  if (undo) {
+    // Commit feito por fora depois do merge sairia da branch junto; e `--keep`
+    // recusa sobrescrever mudança local. Nos dois casos o merge fica.
+    const untouched = git("rev-parse", "HEAD").stdout.trim() === undo.merged;
+    const kept = !untouched || git("reset", "--quiet", "--keep", undo.previous).status !== 0;
+    if (kept) {
+      const why = untouched ? "o reset recusou" : "o HEAD mudou";
+      failed.detail = [failed.detail, `merge local mantido: ${why}`].filter(Boolean).join(" | ");
+    }
+  }
+  return stop(failed);
 }

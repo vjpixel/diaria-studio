@@ -298,7 +298,7 @@ comando). Os comandos `git` rodam no diretório de memória:
 |---|---|
 | `not-a-git-repo` | conectar a máquina (blocos acima) |
 | `detached-head` | `git status`; concluir ou `git rebase --abort`, depois `git switch <branch>` |
-| `conflict-pending` | há merge, cherry-pick ou revert pela metade: resolver e `git commit`, ou `--abort` |
+| `conflict-pending` | há merge, cherry-pick ou revert pela metade: resolver e `git commit`, ou `--abort`. Também é onde a rodada seguinte para se o sync foi morto entre o `merge --no-commit` e o `commit`: `git merge --abort` resolve |
 | `conflict-markers` | tirar as linhas `<<<<<<<`/`>>>>>>>` do arquivo; se já foram commitadas e não enviadas, corrigir e reescrever o commit (`git commit --amend`) |
 | `secret-refused` | tirar o segredo do arquivo; se já está num commit não enviado, `git reset --soft origin/<branch>`, corrigir e rodar o sync |
 | `scan-unavailable` | o `.env` existe mas não pôde ser lido: conferir a permissão |
