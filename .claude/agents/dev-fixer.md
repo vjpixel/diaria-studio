@@ -76,9 +76,10 @@ remoto e empurrar para a branch da PR:
 
 1. `git fetch origin` e `git checkout -b fixer-<N> origin/<branch da PR>`
    (`<N>` = número da PR; se `fixer-<N>` já existir, sufixar). Logo depois do
-   checkout, rodar `npx tsx scripts/lib/session-registry.ts claim-worktree`
-   (item 3 das regras), ou `claim-worktree --rebind` se a claim foi feita
-   antes da troca de branch.
+   checkout, rodar, em comando isolado,
+   `npx tsx scripts/lib/session-registry.ts claim-worktree --path <worktree>`
+   (item 3 das regras), ou `claim-worktree --rebind --path <worktree>` se a
+   claim foi feita antes da troca de branch.
 2. Rodar o `check-pr-open-for-push.ts` da seção abaixo antes de cada push.
 3. Push com origem e destino nomeados: `git push origin fixer-<N>:<branch da PR>`
    (`HEAD:<branch>` conta como push bare e é negado em worktree pelo hook

@@ -4,6 +4,7 @@
  * o mesmo cálculo que o `carrossel-rodizio.ts iniciar` grava depois do `sim`.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { buildPlan, readRotationConfig, rotationFor, type CarouselFormat, type RotationPlan } from "./carousel-rotation.ts";
 import { approvedUrls } from "./narrative-carousel.ts";
@@ -17,6 +18,43 @@ export const FORMAT_LABELS: Record<CarouselFormat, string> = {
   atual: "carrossel de imagens",
 };
 
+/** Produção sem sinal há mais que isto conta como morta (outra máquina, ou PID reaproveitado depois de reiniciar). */
+const STALE_MS = 2 * 3600_000;
+
+export type ItemStage = "produzindo" | "pronto" | "falhou" | "aprovado" | "recusado";
+export interface ItemState {
+  etapa: ItemStage;
+  detalhe: string;
+  avisos: string[];
+  pid: number;
+  host: string;
+  atualizado: string;
+}
+
+/** Pura: produção registrada que não está mais viva vira falha. */
+export function effectiveState(s: ItemState | null, now: number, host: string, alive: (pid: number) => boolean): ItemState | null {
+  if (s?.etapa !== "produzindo") return s;
+  const dead = now - Date.parse(s.atualizado) > STALE_MS || (s.host === host && !alive(s.pid));
+  return dead ? { ...s, etapa: "falhou", detalhe: `a produção parou no meio (${s.detalhe})` } : s;
+}
+
+const pidAlive = (pid: number) => {
+  if (!(pid > 0)) return false; // kill(0, 0) sempre "acha" um processo
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** `estado.json` de um item, já com a produção morta convertida em falha (#16704): o mesmo cálculo na prévia e no rodízio. */
+export function loadItemState(dir: string): ItemState | null {
+  const file = join(dir, "estado.json");
+  const raw = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as ItemState) : null;
+  return effectiveState(raw, Date.now(), hostname(), pidAlive);
+}
+
 /** `null` = fora do teste (rodízio desligado ou edição anterior ao início). Os itens seguem a ordem atual dos destaques. */
 export function editionRotationPlan(editionDir: string, platformConfig: unknown): RotationPlan | null {
   const edicao = basename(resolve(editionDir));
@@ -28,7 +66,7 @@ export function editionRotationPlan(editionDir: string, platformConfig: unknown)
   return buildPlan(edicao, urls, rotationFor(cfg, edicao, urls.length)!, previous);
 }
 
-/** Formato do destaque na prévia; `etapa` é a do `estado.json` da produção, ausente antes do `iniciar`. */
+/** Formato do destaque na prévia; `etapa` é a efetiva da produção (`loadItemState`), ausente antes do `iniciar`. */
 export interface PreviewFormat {
   formato: CarouselFormat;
   etapa?: string;
@@ -42,9 +80,7 @@ export function previewInstagramFormats(editionDir: string, rootDir: string): Pr
   try {
     const config = JSON.parse(readFileSync(resolve(rootDir, "platform.config.json"), "utf8"));
     return editionRotationPlan(editionDir, config)?.itens.map(({ id, formato }) => {
-      const file = join(editionDir, dirname(ROTATION_PLAN), id, "estado.json");
-      const etapa = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { etapa?: string }).etapa : undefined;
-      return { formato, etapa };
+      return { formato, etapa: loadItemState(join(editionDir, dirname(ROTATION_PLAN), id))?.etapa };
     });
   } catch (e) {
     console.error(`[carousel-rotation] #16644: formatos do Instagram indisponíveis na prévia: ${(e as Error).message}`);

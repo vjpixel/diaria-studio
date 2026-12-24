@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import sharp from "sharp";
 
 import { collectSlides, collectVideo, parseScenes, renderTextBase, retryNoImage, runPool, slideInputsHash, slideRecordPath, staleScenes, videoInputsHash } from "../scripts/carrossel-narrativo.ts";
@@ -122,10 +122,17 @@ describe("#16273 resolveNarrativeCarousel", () => {
     assert.deepEqual(instagramQueueMedia("c", ["a", "b"], null), { image_url: "c", image_urls: ["a", "b"] });
     assert.deepEqual(instagramQueueMedia("c", ["c"], null), { image_url: "c" });
   });
-  it("vídeo único vai como REELS que o Worker aceita, e a reconciliação acha o post no ar", () => {
+  it("vídeo único vai como REELS que o Worker aceita, e a reconciliação acha o post no ar", async () => {
+    // Caminho não literal: os tipos do Worker não entram no typecheck dos testes da raiz.
+    const worker = pathToFileURL(join(ROOT, "workers/linkedin-cron/src/index.ts")).href;
+    const { validateReelsFields } = (await import(worker)) as { validateReelsFields: (body: object, env: object) => unknown };
     const video = { url: "https://r2.test/v.mp4", cover: "https://r2.test/0.jpg" };
     const media = instagramQueueMedia("https://x.test/c.jpg", ["a", "b"], { ...entryFor("https://n.test/a"), video });
     assert.deepEqual(media, { image_url: null, media_type: "REELS", video_url: video.url, cover_url: video.cover });
+    // O Worker de verdade aceita o corpo; com imagem junto, recusa (#16584).
+    const body = { channel: "instagram" as const, ...media };
+    assert.equal(validateReelsFields(body, {}), null);
+    assert.ok(validateReelsFields({ ...body, image_url: "https://x.test/c.jpg" }, {}));
     const at = "2026-12-24T12:00:00-03:00";
     const post = { platform: "instagram", destaque: "d2", url: null, status: "scheduled", scheduled_at: at, carousel_format: "video" };
     assert.equal(isReelsEntry({ ...post, media_type: "REELS" } as never), true);
