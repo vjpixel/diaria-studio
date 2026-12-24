@@ -110,3 +110,28 @@ export function manifestCoverageSummary(manifest: IngestManifest): IngestCoverag
   summary.closed = summary.total > 0 && summary.ok === summary.total;
   return summary;
 }
+
+// ---------------------------------------------------------------------------
+// Kit: quando um envio com menos gente que o reportado conta como lido
+// ---------------------------------------------------------------------------
+
+/** Fração dos destinatários reportados que um envio pode deixar de ter e ainda
+ *  contar como lido (ingestão e `primeira-abertura.ts`). */
+export const KIT_FALTA_TOLERADA = 0.01;
+
+/** `stats.recipients` − enviados lidos; `null` sem os dois contadores. @pure */
+export function kitFalta(entry: IngestManifestEntry): number | null {
+  const falta = (entry.counts?.recipients_reportados ?? NaN) - (entry.counts?.sent ?? NaN);
+  return Number.isFinite(falta) ? falta : null;
+}
+
+/** Há falta não negativa e dentro da tolerância? @pure */
+export function kitFaltaTolerada(entry: IngestManifestEntry): boolean {
+  const falta = kitFalta(entry);
+  return falta !== null && falta >= 0 && falta <= entry.counts!.recipients_reportados * KIT_FALTA_TOLERADA;
+}
+
+/** O envio do Kit já foi lido (para a métrica)? @pure */
+export function kitEnvioLido(entry: IngestManifestEntry): boolean {
+  return entry.status === "ok" || (entry.status === "partial" && kitFaltaTolerada(entry));
+}

@@ -1174,7 +1174,7 @@ function main(): void {
     platforms,
     imageUrls,
     postPixelImageNum,
-    undefined,
+    dirname(mdPath), // #16670: override `_internal/instagram-test.json`, como no Studio
     useMelhorNotice,
     resolveUseMelhorCaptionTitle(dirname(mdPath), resolve(import.meta.dirname, "..")),
     // #11750: escopo de comentário do Instagram gravado pela sonda (sem rede aqui).

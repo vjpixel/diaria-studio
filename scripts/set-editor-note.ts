@@ -23,6 +23,8 @@
  * --edition sobre nota já guardada responde `replaced` com o texto `previous`.
  * Nota aplicada e apagada à mão não volta (marcador `.applied`); `--edition`
  * limpa os marcadores. `stored_differs: true`: a edição tem outra nota.
+ * `stored_dismissed: true`: há nota guardada dispensada e a edição está sem
+ * nota (removida, apagada à mão ou reviewed regenerado, #16671).
  * Prefira `--text-file`: aspas, `$` e crase no texto não passam pelo shell.
  * Idempotente. Em edição com o texto antigo, gravar ou remover o substitui.
  * Depois de mudar, re-renderizar o HTML (Stage 4).
@@ -261,7 +263,6 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     // Aplicada antes e apagada à mão: a remoção do editor vale (#7401).
     if (!before && stored && hasMarker(notesDir, edition, "applied", stored) && !hasMarker(notesDir, edition, "dismissed", stored)) {
       writeMarker(notesDir, edition, "dismissed", stored);
-      console.error(`warn: nota guardada já aplicada e apagada da edição; não reaplicada: ${stored}`);
     }
     if (!before && stored && !hasMarker(notesDir, edition, "dismissed", stored)) {
       const atRisk = editorTextInOldOpening(md);
@@ -278,11 +279,15 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     if (stored && matches) writeMarker(notesDir, edition, "applied", stored);
     const differs = !!stored && !!current && !matches &&
       !hasMarker(notesDir, edition, "applied", stored) && !hasMarker(notesDir, edition, "dismissed", stored);
+    // #16671: dito a cada --show, não só no 1º: regenerar o reviewed (Etapa 2
+    // refeita) deixa o mesmo rastro que apagar à mão. Quem decide é o editor.
+    const dismissed = !!stored && !current && hasMarker(notesDir, edition, "dismissed", stored);
+    if (dismissed) console.error(`warn: nota guardada dispensada, fora da edição (removida pelo editor ou 02-reviewed.md regenerado); não reaplicada. Pode já ter sido trocada por outra nota ditada no gate, que não tem cópia aqui. Guardada: ${stored}`);
     if (differs) console.error(`warn: a nota guardada difere da que está na edição (mantida a da edição). Guardada: ${stored}`);
     const unused = unusedNotes(notesDir, editionsRootOf(values["edition-dir"]), edition);
     if (refused) console.error(`set-editor-note: nota guardada não aplicada: ${refused}`);
     if (unused.length) console.error(`warn: notas guardadas não usadas em datas anteriores: ${unused.map((n) => n.edition).join(", ")}. Mostrar ao editor neste gate.`);
-    console.log(JSON.stringify({ action: "show", applied: shown !== md, note: currentEditorNote(shown), old_opening: currentOldOpening(shown), ...(stored ? { stored_note: stored } : {}), ...(differs ? { stored_differs: true } : {}), ...(unused.length ? { unused_notes: unused } : {}) }));
+    console.log(JSON.stringify({ action: "show", applied: shown !== md, note: currentEditorNote(shown), old_opening: currentOldOpening(shown), ...(stored ? { stored_note: stored } : {}), ...(differs ? { stored_differs: true } : {}), ...(dismissed ? { stored_dismissed: true } : {}),...(unused.length ? { unused_notes: unused } : {}) }));
     return refused ? 1 : 0;
   }
 

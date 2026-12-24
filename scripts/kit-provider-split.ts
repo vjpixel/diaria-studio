@@ -66,6 +66,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { kitFetch, getBroadcastStats, type KitBroadcastStats } from "./lib/kit-client.ts";
+import type { Retry429 } from "./lib/kit-rate-limit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
@@ -202,18 +203,21 @@ const ROTULO: Record<BroadcastAudience, string> = {
 export function fetchAudience(
   broadcastId: number,
   type: BroadcastAudience,
-  opts: { beforeRequest?: () => Promise<void> } = {},
+  opts: { beforeRequest?: () => Promise<void>; retry429?: Retry429 } = {},
 ): Promise<DrainResult> {
+  const retry429: Retry429 = opts.retry429 ?? ((fn) => fn());
   return drainPages(
     async (after) => {
       // Caller que itera N broadcasts precisa se auto-espaçar (docstring de
       // módulo de scripts/lib/kit-client.ts): o retry de 429 do kitFetch não
       // cobre a janela real de cooldown do Kit.
       if (opts.beforeRequest) await opts.beforeRequest();
-      return kitFetch<KitEngagedPage>("/subscribers/filter", {
-        method: "POST",
-        body: buildAudienceFilterBody(broadcastId, type, after),
-      });
+      return retry429(() =>
+        kitFetch<KitEngagedPage>("/subscribers/filter", {
+          method: "POST",
+          body: buildAudienceFilterBody(broadcastId, type, after),
+        }),
+      );
     },
     ROTULO[type],
   );
@@ -320,15 +324,18 @@ export function buildUrlClickFilterBody(broadcastId: number, url: string, after?
 export function fetchUrlClicks(
   broadcastId: number,
   url: string,
-  opts: { beforeRequest?: () => Promise<void> } = {},
+  opts: { beforeRequest?: () => Promise<void>; retry429?: Retry429 } = {},
 ): Promise<DrainResult> {
+  const retry429: Retry429 = opts.retry429 ?? ((fn) => fn());
   return drainPages(
     async (after) => {
       if (opts.beforeRequest) await opts.beforeRequest();
-      return kitFetch<KitEngagedPage>("/subscribers/filter", {
-        method: "POST",
-        body: buildUrlClickFilterBody(broadcastId, url, after),
-      });
+      return retry429(() =>
+        kitFetch<KitEngagedPage>("/subscribers/filter", {
+          method: "POST",
+          body: buildUrlClickFilterBody(broadcastId, url, after),
+        }),
+      );
     },
     `cliques em ${url}`,
   );

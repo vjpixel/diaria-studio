@@ -44,13 +44,15 @@
  */
 
 import { kitApiBase, resolveKitConfig, type KitConfig } from "./kit-config.ts";
-import { fetchWithRetry, type FetchRetryOptions } from "./fetch-retry.ts";
+import { fetchWithRetry, parseRetryAfterMs, type FetchRetryOptions } from "./fetch-retry.ts";
 
 export class KitApiError extends Error {
   constructor(
     public readonly path: string,
     public readonly status: number,
     public readonly body: string,
+    /** Espera pedida pelo cabeçalho `Retry-After`, se veio (#16666). */
+    public readonly retryAfterMs: number | null = null,
   ) {
     super(`Kit API ${path} -> ${status}: ${body}`);
     this.name = "KitApiError";
@@ -245,7 +247,9 @@ export async function kitFetch<T = unknown>(
   );
 
   const text = await res.text();
-  if (!res.ok) throw new KitApiError(path, res.status, text);
+  if (!res.ok) {
+    throw new KitApiError(path, res.status, text, parseRetryAfterMs(res.headers?.get("retry-after")));
+  }
   if (!text) return undefined as T;
   try {
     return JSON.parse(text) as T;

@@ -13,25 +13,32 @@
  *     ("Links usados" de `data/past-editions.md`, linhas `- url — título`);
  *   - cada item contra os outros itens da própria edição.
  *
+ * #16636: o mesmo projeto de lei dos dois lados (`billConceptsIn`, no texto
+ * publicado em `02-reviewed.md` da edição passada também) basta sozinho.
+ *
  * Candidato = pelo menos 2 CONCEITOS em comum (empresa, produto, assunto) entre
  * título, descrição e slug da URL, com um dicionário pequeno que junta EN e PT
  * (hacks/hackers/invasão, sites/websites, EUA/US...). É de propósito mais
  * permissivo que o preset: só LISTA; quem decide é o orquestrador lendo o par.
  * Nunca bloqueia: exit 0 mesmo com candidatos; exit 2 só em falha de leitura.
  *
- * Autocontido de propósito (#15690 altera as heurísticas de scripts/lib):
- * depende só dos parsers de leitura da edição.
+ * Heurística própria (#15690 altera as de scripts/lib): depende só dos parsers
+ * de leitura da edição e da lista de projetos de lei (`lib/bill-concepts.ts`).
  *
  * Uso:
  *   npx tsx scripts/dedup-candidate-pairs.ts --edition-dir data/editions/AAMMDD/
- *     [--past data/past-editions.md] [--window 5] [--min-shared 2] [--json]
+ *     [--past data/past-editions.md] [--editions-dir data/editions]
+ *     [--window 5] [--min-shared 2] [--json]
  */
 
 import { existsSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { parseDestaques } from "./lib/destaques-parse.ts";
 import { parseSections } from "./lib/newsletter-parse.ts";
+import { billConceptsIn } from "./lib/bill-concepts.ts";
+import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 import { parseArgsSimple, isMainModule } from "./lib/cli-args.ts";
+import { canonicalize } from "./lib/url-utils.ts";
 
 export interface PairItem {
   /** "D1".."D3" ou nome da seção. */
@@ -42,6 +49,11 @@ export interface PairItem {
   extra?: string;
   /** Só em item de edição passada. */
   edition?: string;
+  /**
+   * #16636: texto inteiro do item, só para achar o projeto de lei. Fora do
+   * `conceptsOf`: somar o corpo ali multiplicava os candidatos por ~6.
+   */
+  fullText?: string;
 }
 
 export interface CandidatePair {
@@ -142,7 +154,7 @@ export function sharedConcepts(a: PairItem, b: PairItem): string[] {
 export function readEditionItems(reviewedMd: string): PairItem[] {
   const items: PairItem[] = [];
   for (const d of parseDestaques(reviewedMd)) {
-    items.push({ label: `D${d.n}`, title: d.title, url: d.url, extra: d.body.split(/\n\s*\n/)[0] ?? "" });
+    items.push({ label: `D${d.n}`, title: d.title, url: d.url, extra: d.body.split(/\n\s*\n/)[0] ?? "", fullText: `${d.body} ${d.why}` });
   }
   for (const s of parseSections(reviewedMd)) {
     for (const i of s.items) {
@@ -172,6 +184,49 @@ export function readPastItems(pastMd: string, beforeAammdd: string, window: numb
   return out;
 }
 
+/**
+ * #16636: completa os itens passados com o texto publicado em `02-reviewed.md`.
+ * Fail-soft: edição sem o arquivo (ou ilegível) fica só com título e slug.
+ */
+export function withPublishedText(past: PairItem[], editionsDir: string): PairItem[] {
+  const dirs = enumerateEditionDirs(editionsDir);
+  const byEdition = new Map<string, Map<string, PairItem>>();
+  const load = (aammdd: string): Map<string, PairItem> => {
+    const cached = byEdition.get(aammdd);
+    if (cached) return cached;
+    const map = new Map<string, PairItem>();
+    byEdition.set(aammdd, map);
+    const dir = dirs.get(aammdd);
+    if (!dir) return map;
+    const file = resolve(dir, "02-reviewed.md");
+    try {
+      if (existsSync(file)) {
+        for (const i of readEditionItems(readFileSync(file, "utf8"))) map.set(canonicalize(i.url), i);
+      }
+    } catch (e) {
+      process.stderr.write(`dedup-candidate-pairs: WARN — ${file} ilegível (${(e as Error).message}); só título e slug.\n`);
+    }
+    return map;
+  };
+  return past.map((p) => {
+    const pub = p.edition ? load(p.edition).get(canonicalize(p.url)) : undefined;
+    return pub ? { ...p, fullText: `${pub.title} ${pub.fullText ?? pub.extra ?? ""}` } : p;
+  });
+}
+
+function billIds(i: PairItem): string[] {
+  return billConceptsIn(`${i.title} ${i.extra ?? ""} ${i.fullText ?? ""} ${slugText(i.url)}`).map((c) => c.id);
+}
+
+/** Conceitos em comum do par, ou null se não for candidato. */
+function candidateShared(a: PairItem, b: PairItem, minShared: number): string[] | null {
+  const shared = sharedConcepts(a, b);
+  const bIds = new Set(billIds(b));
+  const bills = billIds(a).filter((id) => bIds.has(id));
+  if (bills.length > 0) return [...bills, ...shared];
+  return shared.length >= minShared ? shared : null;
+}
+
 export function findCandidatePairs(
   edition: PairItem[],
   past: PairItem[],
@@ -180,12 +235,12 @@ export function findCandidatePairs(
   const out: CandidatePair[] = [];
   for (let i = 0; i < edition.length; i++) {
     for (let j = i + 1; j < edition.length; j++) {
-      const shared = sharedConcepts(edition[i], edition[j]);
-      if (shared.length >= minShared) out.push({ scope: "edition", a: edition[i], b: edition[j], shared });
+      const shared = candidateShared(edition[i], edition[j], minShared);
+      if (shared) out.push({ scope: "edition", a: edition[i], b: edition[j], shared });
     }
     for (const p of past) {
-      const shared = sharedConcepts(edition[i], p);
-      if (shared.length >= minShared) out.push({ scope: "past", a: edition[i], b: p, shared });
+      const shared = candidateShared(edition[i], p, minShared);
+      if (shared) out.push({ scope: "past", a: edition[i], b: p, shared });
     }
   }
   return out.sort((x, y) => y.shared.length - x.shared.length);
@@ -225,7 +280,10 @@ function main(): void {
   const window = Number(args["window"] ?? 5);
   const minShared = Number(args["min-shared"] ?? 2);
   const edition = readEditionItems(readFileSync(reviewed, "utf8"));
-  const past = readPastItems(readFileSync(pastPath, "utf8"), aammdd, window);
+  const past = withPublishedText(
+    readPastItems(readFileSync(pastPath, "utf8"), aammdd, window),
+    resolve(args["editions-dir"] ?? "data/editions"),
+  );
   const pairs = findCandidatePairs(edition, past, minShared);
   if (process.argv.includes("--json")) {
     process.stdout.write(JSON.stringify({ edition_items: edition.length, past_items: past.length, pairs }, null, 2) + "\n");

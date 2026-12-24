@@ -127,6 +127,7 @@ import { findStudySourceRecurrences, formatStudySourceWarning, STUDY_RECURRENCE_
 import { readPastStoryItems } from "./lib/invariant-checks/stage-4.ts"; // #11763: itens publicados (02-reviewed.md)
 import type { PastStoryItem } from "./lib/story-twice-in-edition.ts"; // #13143
 import { sharedContentTerms, capitalizedTokens, isGenericTerm } from "./lib/secondary-theme-repeat.ts"; // #13143
+import { billConceptsIn } from "./lib/bill-concepts.ts"; // #16636
 // #2716 item 1: importa a lista canônica de buckets secundários em vez de
 // hardcodar uma cópia local — SECONDARY_BUCKETS de check-secondary-themes.ts é a
 // fonte única (dedup-intra-edition.ts já a consome do mesmo lugar). Ver nota
@@ -908,6 +909,8 @@ export interface PastSecondaryItem {
   edition: string;  // AAMMDD (ex: "260626")
   title: string;
   bucket: string;
+  /** #16636: texto publicado (`02-reviewed.md`), só para achar o projeto de lei. */
+  text?: string;
 }
 
 export interface ReadPastSecondaryOptions {
@@ -961,6 +964,12 @@ export interface SecondaryThemeWarning {
    * avisa, nunca remove: desdobramento com fato novo continua legítimo.
    */
   possible_repeat: boolean;
+  /**
+   * #16636: os dois lados falam do mesmo projeto de lei (`billConceptsIn`).
+   * Uma entrada por edição passada que o citou; `matched_*` acima é a que mais
+   * divide termos com o texto do item.
+   */
+  concept_matches?: Array<{ edition: string; title: string; bucket: string }>;
 }
 
 export interface CheckSecondaryThemesResult {
@@ -1372,7 +1381,47 @@ export function checkFullBodyThemes(
 export function publishedAsPastSecondary(items: readonly PastStoryItem[]): PastSecondaryItem[] {
   return items
     .filter((it) => it.title.trim())
-    .map((it) => ({ edition: it.aammdd, title: it.title.trim(), bucket: it.highlight ? "destaque" : it.label }));
+    .map((it) => ({
+      edition: it.aammdd, title: it.title.trim(), bucket: it.highlight ? "destaque" : it.label,
+      ...(it.summary ? { text: it.summary } : {}),
+    }));
+}
+
+/** #16636: item corrente × passados pelo mesmo projeto de lei, ou null. */
+function findBillConceptRepeat(current: SecondaryItem, pastItems: PastSecondaryItem[]): SecondaryThemeWarning | null {
+  const currentText = `${current.title} ${current.summary ?? ""}`;
+  const concepts = billConceptsIn(currentText);
+  if (concepts.length === 0) return null;
+  const ids = new Set(concepts.map((c) => c.id));
+  const tokens = tokenizeForJaccard(currentText);
+  const excluded = capitalizedTokens(current.title);
+  const hits = pastItems
+    .filter((p) => billConceptsIn(`${p.title} ${p.text ?? ""}`).some((c) => ids.has(c.id)))
+    .map((p) => ({
+      p,
+      terms: sharedContentTerms(tokens, tokenizeForJaccard(`${p.title} ${p.text ?? ""}`), excluded),
+    }))
+    .sort((a, b) => b.terms.length - a.terms.length || b.p.edition.localeCompare(a.p.edition));
+  if (hits.length === 0) return null;
+  const perEdition = new Map<string, { edition: string; title: string; bucket: string }>();
+  for (const { p } of hits) {
+    if (!perEdition.has(p.edition)) perEdition.set(p.edition, { edition: p.edition, title: p.title, bucket: p.bucket });
+  }
+  const { p: best, terms } = hits[0];
+  return {
+    bucket: current.bucket,
+    item_url: current.url,
+    item_title: current.title,
+    matched_edition: best.edition,
+    matched_title: best.title,
+    matched_bucket: best.bucket,
+    shared_entities: concepts.map((c) => c.label),
+    theme_evidence: `concept:${concepts.map((c) => c.id).join(",")}`,
+    jaccard: Math.round(jaccardSimilarity(tokenizeForJaccard(current.title), tokenizeForJaccard(best.title)) * 100) / 100,
+    content_terms: terms,
+    possible_repeat: true,
+    concept_matches: [...perEdition.values()],
+  };
 }
 
 /**
@@ -1383,6 +1432,10 @@ export function publishedAsPastSecondary(items: readonly PastStoryItem[]): PastS
  *   1. Entity overlap: ≥1 entidade em comum (inclui 1ª palavra, stopwords permissivos).
  *   2. Tema em comum: Jaccard ≥ SECONDARY_JACCARD_THRESHOLD
  *                     OU sobreposição de prefixo ≥ SECONDARY_PREFIX_MIN_LEN.
+ *
+ * #16636: exceção aos dois sinais — projeto de lei em comum (`billConceptsIn`,
+ * no título/resumo do item × título/texto publicado do passado) basta sozinho e
+ * sai `possible_repeat: true`.
  *
  * WARN-ONLY — nunca bloqueia o gate. Exit code sempre 0.
  *
@@ -1416,6 +1469,11 @@ export function checkSecondaryThemes(
     .filter((idx) => idx.tokens.size > 0);
 
   for (const current of currentItems) {
+    const billWarning = findBillConceptRepeat(current, pastItems);
+    if (billWarning) {
+      secondary_warnings.push(billWarning);
+      continue;
+    }
     const currentTokens = tokenizeForJaccard(current.title);
     if (currentTokens.size === 0) continue;
     const currentEntities = extractSecondaryEntities(current.title);
