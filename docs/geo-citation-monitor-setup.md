@@ -68,6 +68,24 @@ citado". Texto vazio com `stop_reason: "end_turn"` continua "não citado"
 legítimo. Ver `anthropicCheckProviderError` em
 `scripts/lib/geo-citation-monitor.ts`.
 
+## Modelo da Anthropic: Haiku 5.5 desde 24/12/2026 (#16650)
+
+O provider `anthropic` passou de `claude-haiku-4-5-20251001` para
+`claude-haiku-5-5`, com `thinking: {type: "adaptive"}`,
+`output_config: {effort: "medium"}`, `max_tokens: 16000` e
+`web_search_20260209` (`max_uses: 2`). **A série `anthropic` quebra nesta data:
+a taxa de citação de antes e de depois não é comparável.** A data vale para o
+merge; o `300` passa a usar o modelo novo quando atualizar o código.
+
+`ANTHROPIC_API_KEY_MODEL`, se existir no `.env` de quem roda a task, vence o
+default e mantém o modelo antigo.
+
+Falta uma chamada real: conferir que volta sem `stop_reason: "max_tokens"` e com
+a busca acionada (`searchCount` maior que zero no registro). O corpo da
+requisição está coberto por teste.
+
+Fonte: <https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide>.
+
 ## Critério de decisão: acompanhamento contínuo, não gate de parada (#4901)
 
 O comentário de 07/ago na #4558 fixava um checkpoint binário pra ~07/out:

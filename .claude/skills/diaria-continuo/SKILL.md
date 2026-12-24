@@ -1,8 +1,8 @@
 ---
 name: diaria-continuo
 description: Sessão CONTÍNUA que nunca termina sozinha (#5293) — derivada do overnight, mesma maquinaria de implementação, outro critério de parada; toda invocação se auto-envolve em `/loop` (#5332). Ver "Itens 3-6" antes do 1º uso em produção. Uso — `/diaria-continuo [--dry-run] [--bugs] [--priority P0,P1,P2,P3]`.
-model: claude-opus-5-6
-effort: low
+model: claude-sonnet-5-6
+effort: medium
 ---
 
 # /diaria-continuo
@@ -322,27 +322,12 @@ generalizada às demais. O blast radius em si (merges autônomos em master,
 incluindo cat. D depois de uma resposta do editor) não mudou — o que mudou
 é só o mecanismo de consentimento de entrada.
 
-**Modelo/effort do coordenador.** `model: claude-opus-5-6` + `effort: low` —
-paridade explícita com `/diaria-overnight` (#3453/#8941), mesma decisão
-registrada na tabela do briefing do #5293. Mesma
-limitação de escopo-de-turno documentada nos dois SKILL.md irmãos: o override
-de frontmatter vale "pelo resto do turno atual" — não há mecanismo de hook
-que force o modelo/effort programaticamente entre prompts.
-
-**EXPERIMENTO em curso (#5306, 15/08/2026): `effort` baixado de `high` →
-`medium`, em paridade com a mesma troca em `/diaria-overnight`.** Hipótese:
-o guia de migração do Sonnet 5 indica que `medium` no Sonnet 5 é comparável
-em inteligência ao `high` do Sonnet 4.6 — geração em que o racional acima
-(#3453) foi calibrado. **Esta troca vale só a partir da PRÓXIMA invocação
-desta skill** (escopo-de-turno, ver parágrafo acima) — uma sessão já em
-andamento continua no `effort` com que começou. Medição pendente: comparar
-`coordinator_tokens_estimate` (normalizado por unidade trabalhada) de
-rodadas futuras em `medium` contra as últimas rodadas em `high`, mais
-avaliação pós-hoc da qualidade da triagem/gate/review consolidado —
-protocolo completo e resultado a registrar em #5306 antes de tornar a
-mudança permanente. `.claude/skills/diaria-develop/SKILL.md` foi deixado de
-fora de propósito (fica em `high` como controle — editor presente lá, sinal
-de qualidade mais fácil de ler).
+**Modelo/effort do coordenador (#16650).** `model: claude-sonnet-5-6` +
+`effort: medium`, o mesmo par de `/diaria-overnight` e `/diaria-develop`
+(decisão do editor, 23/12/2026; antes Opus `low`, #8941). Mesma limitação de
+escopo-de-turno documentada nos dois SKILL.md irmãos: o override de
+frontmatter vale "pelo resto do turno atual" — não há mecanismo de hook que
+force o modelo/effort programaticamente entre prompts.
 
 ## Reuso da maquinaria do overnight — por citação, nunca duplicado
 

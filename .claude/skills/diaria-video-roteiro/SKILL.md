@@ -2,7 +2,7 @@
 name: diaria-video-roteiro
 description: Escreve o roteiro de fala do vídeo diário (série "notícias de IA", D1 da edição) antes da gravação — horizontal + 2 verticais da mesma gravação, com título, capa e falas numeradas; itera até o editor gravar e depois confere a transcrição contra o roteiro. Após o gate 4, standalone. Uso — `/diaria-video-roteiro [AAMMDD]`.
 model: claude-opus-5-6
-effort: medium
+effort: low
 ---
 
 # /diaria-video-roteiro AAMMDD

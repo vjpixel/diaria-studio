@@ -1,7 +1,8 @@
 ---
 name: review-test-email
 description: Verifica o email de teste da newsletter contra uma checklist de qualidade, só via Gmail MCP (#8205). Usado no loop verify→fix do Stage 5. Plataformas "kit" (diário, o valor quando o parâmetro é omitido) e "brevo" (mensal Clarice); "beehiiv" só para reler edição antiga.
-model: claude-haiku-4-5-20251001
+model: claude-haiku-5-5
+effort: medium
 tools: Read, Bash, mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__get_thread
 ---
 
