@@ -69,6 +69,7 @@
 // Testável sem I/O real: toda leitura de arquivo/stdin é injetada via
 // `deps` — ver `test/gh-wrapper.test.ts`.
 
+import { GH_PUBLISHING_SUBCOMMANDS } from "../../../.claude/hooks/lib/gh-publishing-subcommands.mjs";
 import { findSecrets } from "../../../.claude/hooks/lib/secret-patterns.mjs";
 
 /** Flags do `gh api` cujo VALOR é `campo=texto` ou `campo=@arquivo`. */
@@ -169,6 +170,9 @@ function releaseAssetPaths(argv) {
   return pos.slice(1).map((p) => { const i = p.indexOf("#"); return i > 0 ? p.slice(0, i) : p; });
 }
 
+/** #16623: texto público de `gh repo create|edit` é a descrição. */
+const REPO_TEXT_FLAGS = ["-d", "--description"];
+
 /** Flags de arquivo (path ou `-` para stdin) em pr/issue/release/gist/review. */
 const NON_API_FILE_FLAGS = new Set(["-F", "--body-file", "--notes-file"]);
 
@@ -181,6 +185,7 @@ const NON_API_FILE_FLAGS = new Set(["-F", "--body-file", "--notes-file"]);
  */
 function nonApiBodyFlags(cmd, sub) {
   if (sub === "close" || sub === "reopen") return new Set(["-c", "--comment"]);
+  if (cmd === "repo") return new Set(REPO_TEXT_FLAGS);
   const s = new Set(["-b", "--body", "-t", "--title", "-n", "--notes", "--subject"]);
   // #9055: em `gh gist create`, `-d`/`--desc` (descrição) e `-f`/`--filename`
   // (nome do arquivo quando o conteúdo vem de stdin) são texto PÚBLICO do
@@ -236,6 +241,7 @@ const GH_API_VALUE_FLAGS = new Set([
  */
 function shortValueFlagsFor(cmd, sub) {
   if (cmd === "api") return new Set(["-f", "-F"]);
+  if (cmd === "repo") return new Set(["-d"]);
   const s = new Set(["-F"]); // body-file/notes-file, universal em pr/issue/release/gist/review
   if (sub === "close" || sub === "reopen") s.add("-c");
   else {
@@ -278,12 +284,12 @@ function longValueFlagsFor(cmd, sub, isApi) {
   return s;
 }
 
-/** Comandos de topo que `isPublishingInvocation` reconhece. */
-const PUBLISHING_CMDS = new Set(["pr", "issue", "release", "gist", "api"]);
+/** Comandos de topo que `isPublishingInvocation` reconhece: a tabela única (#16623) mais `api`. */
+const PUBLISHING_CMDS = new Set([...Object.keys(GH_PUBLISHING_SUBCOMMANDS), "api"]);
 /** #16513: grupos em que `new` é o apelido de `create` no `gh`. */
-const CREATE_ALIAS_CMDS = new Set(["pr", "issue", "release", "gist"]);
-/** Subcomandos que `isPublishingInvocation` reconhece (pr/issue/release/gist). */
-const PUBLISHING_SUBS = new Set(["comment", "create", "new", "edit", "review", "close", "reopen", "merge", "rename", "upload"]);
+const CREATE_ALIAS_CMDS = new Set(Object.keys(GH_PUBLISHING_SUBCOMMANDS));
+/** Subcomandos que publicam em algum grupo (para achar o subcomando entre flags). */
+const PUBLISHING_SUBS = new Set(Object.values(GH_PUBLISHING_SUBCOMMANDS).flat());
 /** Flags globais/herdadas cujo valor vem em token separado (`-R o/r`, `--repo o/r`). */
 const GLOBAL_VALUE_FLAGS = new Set(["-R", "--repo", "--hostname"]);
 
@@ -450,12 +456,12 @@ export function isPublishingInvocation(rawArgv) {
   if (!Array.isArray(rawArgv) || rawArgv.length < 2) return false;
   const argv = normalizeArgv(rawArgv);
   const [cmd, sub] = argv;
-  if ((cmd === "pr" || cmd === "issue") && ["comment", "create", "edit", "review", "close", "reopen"].includes(sub)) {
-    return true;
+  // #16623: tabela única com o hook. `pr merge` entra por `--body`/`--subject`
+  // (#9020), `release upload` pelos assets (#9150), `gist edit|rename` por
+  // desc/nome/conteúdo (#9064, #9084); `repo` só com descrição.
+  if (Object.hasOwn(GH_PUBLISHING_SUBCOMMANDS, cmd) && GH_PUBLISHING_SUBCOMMANDS[cmd].includes(sub)) {
+    return cmd !== "repo" || argv.some((a) => REPO_TEXT_FLAGS.includes(a));
   }
-  if (cmd === "pr" && sub === "merge") return true; // #9020: --body/-b, --subject/-t viram mensagem de commit pública
-  if (cmd === "release" && ["create", "edit", "upload"].includes(sub)) return true; // #9150: assets viram arquivos públicos
-  if (cmd === "gist" && (sub === "create" || sub === "edit" || sub === "rename")) return true; // #9064: edit publica desc/nome/conteúdo; #9084: rename publica o nome novo
   if (cmd === "api") {
     const hasWriteMethod = argv.some(
       (a, i) =>
