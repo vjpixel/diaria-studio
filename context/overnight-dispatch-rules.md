@@ -899,9 +899,10 @@ classifica `develop`, com a mesma precedência de `windows`.
   script, que o guard também lê), ou o Write/Edit direto no arquivo-alvo.
 - **Apagar arquivo ou pasta protegida é do editor (#16799).** Edit/Write não
   apagam, e o guard barra `rm`/`git rm` mesmo com a liberação do editor no
-  chat. Não contornar: mostrar a ele o comando para rodar no terminal (ex.:
-  `git rm -r -- .claude/skills/x`), que a mensagem do guard já traz; o
-  subagente devolve o comando ao coordenador, com `REFS #N, NÃO CLOSES`.
+  chat. Pedir a ele informando o alvo completo, conferido por você (o trecho
+  que a mensagem do guard cita pode estar cortado ou ser relativo), e nunca
+  apagar por outro caminho; o subagente devolve o pedido ao coordenador, com
+  `REFS #N, NÃO CLOSES`.
 - **Montar o caminho para o guard não ver é contornar (#16608),** mesmo com a
   intenção certa e o mesmo diff no fim: variável, concatenação, `join` por
   partes ou codificação que esconda o `.claude/` de um comando que escreve ali.

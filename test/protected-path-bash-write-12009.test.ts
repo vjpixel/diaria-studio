@@ -486,34 +486,12 @@ describe("mensagem de bloqueio: contorno para texto citado no código (#12780)",
     assert.equal(isInterpreterCodeFinding(f), false);
     assert.doesNotMatch(protectedPathWriteReason(f), /#12780/);
   });
-  it("rm e git rm: segue bloqueando e a mensagem traz o comando para o editor (#16799)", () => {
-    const abs = `/home/u/diaria-studio/${SKILL}`;
-    for (const [cmd, shown] of [
-      [`rm ${abs}`, `rm -- ${abs}`],
-      [`rm -rf ${abs}`, `rm -r -- ${abs}`],
-      [`git rm -r ${abs}`, `git rm -r -- ${abs}`],
-    ]) {
-      const f = find(cmd);
-      assert.ok(f, cmd);
-      assert.ok(protectedPathWriteReason(f).includes(`\`${shown}\``), protectedPathWriteReason(f));
-    }
-  });
-  it("alvo relativo ou com curinga não vira comando pronto (#16799)", () => {
-    for (const cmd of [
-      "cd .claude/skills/x && rm *",
-      "git -C .claude/skills/x rm -r .",
-      "cd .claude/skills/x && rm SKILL.md",
-      "git -C ../wt rm -r .claude/skills/x",
-      "cd .. && rm -rf .claude",
-      `rm ${SKILL}`,
-      "rm /home/u/diaria-studio/.claude/skills/x/*",
-      "rm /home/u/diaria-studio/.claude/skills/x?",
-      "rm /home/u/diaria-studio/.claude/skills/[ab]",
-    ]) {
+  it("rm e git rm: segue bloqueando, sem comando pronto na mensagem (#16799)", () => {
+    for (const cmd of [`rm ${SKILL}`, `git rm -r ${SKILL}`, "cd .claude/skills/x && rm *", "rm -r .claude/skills/$(cat nome)"]) {
       const f = find(cmd);
       assert.ok(f, cmd);
       const msg = protectedPathWriteReason(f);
-      assert.match(msg, /Não há comando pronto/, cmd);
+      assert.match(msg, /A exclusão é do editor/, cmd);
       assert.doesNotMatch(msg, /`(git )?rm( -r)? -- /, cmd);
     }
   });

@@ -681,12 +681,6 @@ const ALL_OPERAND_WRITERS = new Set(["mv", "rm", "unlink", "rmdir", "truncate", 
  * Comando simples escreve num caminho protegido por si só (sem interpretador)?
  * Devolve `{ kind, path }` ou `null`.
  */
-/** `-r`, `-R`, `-rf`, `--recursive` antes do `--`. */
-function hasRecursiveFlag(args) {
-  const end = args.indexOf("--");
-  return (end === -1 ? args : args.slice(0, end)).some((a) => a === "--recursive" || /^-[a-zA-Z]*[rR][a-zA-Z]*$/.test(a));
-}
-
 function structuralWrite(head, args, cwd) {
   const prot = (p) => p != null && isProtectedPath(p, cwd);
   const first = (list) => list.find(prot);
@@ -713,9 +707,7 @@ function structuralWrite(head, args, cwd) {
   if (ALL_OPERAND_WRITERS.has(head)) {
     const valueFlags = head === "truncate" ? new Set(["-s", "--size", "-r", "--reference"]) : head === "mkdir" ? new Set(["-m", "--mode"]) : new Set();
     const p = first(operands(args, valueFlags));
-    if (!p) return null;
-    // #16799: `recursive` só alimenta a mensagem (não muda o que é bloqueado).
-    return head === "rm" ? { kind: head, path: p, recursive: hasRecursiveFlag(args) } : { kind: head, path: p };
+    return p ? { kind: head, path: p } : null;
   }
   if (head === "dd") {
     const of = args.find((a) => a.startsWith("of="));
@@ -945,7 +937,7 @@ function gitWrite(args, cwd) {
   if (sub === "rm") {
     if (hasFlag(rest, "--cached", "-n", "--dry-run")) return null;
     const p = first(operands(rest, new Set(["--pathspec-from-file"])));
-    return p ? { kind: "git rm", path: p, recursive: hasRecursiveFlag(rest) } : null;
+    return p ? { kind: "git rm", path: p } : null;
   }
   if (sub === "mv") {
     const p = first(operands(rest));
@@ -2413,70 +2405,23 @@ export const INTERPRETER_TEXT_WORKAROUND =
 
 /**
  * #16799: achados de exclusão, em que o Edit/Write não serve (nenhum dos dois
- * apaga), com o comando que o editor roda no terminal. `find -delete`/`-exec`
- * ficam de fora: o achado só guarda o ponto de partida, e um `rm -r` nele
- * apagaria mais do que o comando filtrava.
+ * apaga). A mensagem não monta comando: o alvo que o detector lê pode vir
+ * cortado por substituição de comando ou ser relativo, e apagaria outra coisa.
  */
-const DELETE_COMMANDS = new Map([
-  ["rm", "rm"],
-  ["unlink", "rm"],
-  ["rmdir", "rmdir"],
-  ["git rm", "git rm"],
-]);
+const DELETE_KINDS = new Set(["rm", "unlink", "rmdir", "git rm"]);
 
-/**
- * O alvo diz sozinho onde fica? Só caminho absoluto (`/`, `X:/`, `~/`) e sem
- * curinga: um relativo, mesmo com `.claude/`, depende da pasta (`cd ..`,
- * `git -C ../wt`, cwd num worktree), e o comando pronto apagaria outra coisa.
- */
-function isSelfLocatingTarget(path) {
-  const p = toPosix(path);
-  return /^(\/|[A-Za-z]:\/|~\/)/.test(p) && !/[*?[{]/.test(p) && isProtectedPath(p, "");
-}
-
-function quoteDeleteTarget(path) {
-  // `~/` fica fora das aspas: entre aspas não expande.
-  const home = path.startsWith("~/") ? "~/" : "";
-  const rest = path.slice(home.length);
-  if (/[;&'$`"|<>()#!\\]/.test(rest)) return `${home}'${rest.replace(/'/g, "'\\''")}'`;
-  return /\s/.test(rest) ? `${home}"${rest}"` : path;
-}
-
-function deleteCommandHint(finding, verb) {
-  if (!isSelfLocatingTarget(finding.path)) {
-    return (
-      "Não há comando pronto: o alvo é relativo à pasta do comando tentado (cwd, `cd`, `-C`) ou tem curinga, " +
-      `e rodado em outro lugar apagaria outra coisa. Monte o \`${verb}\` com o caminho absoluto de cada alvo ` +
-      "e mostre a ele para rodar no terminal. "
-    );
-  }
-  const flag = finding.recursive ? " -r" : "";
-  const noRecursion =
-    !finding.recursive && verb !== "rmdir"
-      ? "Sem `-r`, porque o comando tentado não era recursivo; não acrescente. "
-      : "";
-  const gitBash = /^\/[a-zA-Z]\//.test(finding.path) ? "O caminho `/c/...` é do Git Bash: rode nele. " : "";
-  return (
-    `Mostre a ele o comando para rodar no terminal: \`${verb}${flag} -- ${quoteDeleteTarget(finding.path)}\` ` +
-    "(inclua os demais alvos, com caminho absoluto, se havia mais de um). " +
-    noRecursion +
-    gitBash
-  );
-}
-
-function protectedPathDeleteReason(finding, verb) {
+function protectedPathDeleteReason(finding) {
   return (
     `Exclusão via Bash em caminho protegido bloqueada (#12009): \`${finding.path}\` como alvo de ${finding.kind}. ` +
     "A exclusão é do editor: o Edit/Write não apaga, e a liberação no chat não muda este bloqueio. " +
-    deleteCommandHint(finding, verb) +
-    "Não contorne por Bash/Python: o subagente entrega o resto com `REFS #N, NÃO CLOSES` e reporta o comando " +
-    "ao coordenador (item 34 de context/overnight-dispatch-rules.md)."
+    "Peça a ele informando o alvo completo, conferido por você (o trecho acima pode estar cortado ou ser " +
+    "relativo), e nunca apague por outro caminho: o subagente entrega o resto com `REFS #N, NÃO CLOSES` e " +
+    "reporta o pedido ao coordenador (item 34 de context/overnight-dispatch-rules.md)."
   );
 }
 
 export function protectedPathWriteReason(finding) {
-  const deleteCommand = DELETE_COMMANDS.get(finding.kind);
-  if (deleteCommand) return protectedPathDeleteReason(finding, deleteCommand);
+  if (DELETE_KINDS.has(finding.kind)) return protectedPathDeleteReason(finding);
   return (
     `Escrita via Bash em caminho protegido bloqueada (#12009): \`${finding.path}\` como alvo de ${finding.kind}. ` +
     "`.claude/{skills,agents,hooks,commands,rules,output-styles}`, `.claude/settings*.json`, `.mcp.json`, `.git/hooks` e `.git/config` " +
