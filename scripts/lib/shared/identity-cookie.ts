@@ -8,12 +8,55 @@
 import { buildSetCookieHeader, parseCookieHeader } from "./session-cookie.ts";
 
 /**
- * 303 para a mesma URL sem os parâmetros de identidade, levando o cookie que os
- * substitui. Os demais parâmetros (`utm_*`, `brand`) ficam.
+ * #16821: marcador no 303 para saber, na URL limpa, se o cookie voltou. O valor
+ * é o minuto do relógio: não identifica ninguém e vence em poucos minutos, para
+ * link salvo ou repassado não acusar bloqueio depois.
  */
-export function redirectToCleanUrl(url: URL, params: readonly string[], setCookie: string | null): Response {
+export const COOKIE_CHECK_PARAM = "c";
+const COOKIE_CHECK_WINDOW_MIN = 5;
+
+/** A URL acabou de sair de um login e o cookie `name` não veio junto. */
+export function cookieLooksBlocked(request: Request, name: string, now: number = Date.now()): boolean {
+  const raw = new URL(request.url).searchParams.get(COOKIE_CHECK_PARAM);
+  if (!raw || !/^\d+$/.test(raw)) return false;
+  if (Math.abs(Math.floor(now / 60_000) - Number(raw)) > COOKIE_CHECK_WINDOW_MIN) return false;
+  return !parseCookieHeader(request.headers.get("Cookie"), name);
+}
+
+const COOKIE_BLOCKED_NOTICE =
+  '<p role="alert" id="cookie-bloqueado" style="margin:0;padding:12px 20px;background:#FFF4D6;color:#171411;' +
+  'font:15px/1.45 Georgia,serif;text-align:center">Seu navegador não guardou o cookie que libera o acesso. ' +
+  "Libere os cookies para este site e abra o link do e-mail ou preencha o formulário de novo.</p>";
+
+/** Põe o aviso no topo do `<body>`. Resposta que não é HTML sai intacta. */
+export async function withCookieBlockedNotice(response: Response): Promise<Response> {
+  if (!(response.headers.get("Content-Type") ?? "").includes("text/html") || !response.body) return response;
+  const html = await response.text();
+  const headers = new Headers(response.headers);
+  headers.delete("ETag");
+  headers.delete("Last-Modified");
+  headers.delete("Content-Length");
+  headers.set("Cache-Control", "private, no-store");
+  const body = html.replace(/<body\b[^>]*>/i, (tag) => tag + COOKIE_BLOCKED_NOTICE);
+  return new Response(body, { status: response.status, statusText: response.statusText, headers });
+}
+
+/**
+ * 303 para a mesma URL sem os parâmetros de identidade, levando o cookie que os
+ * substitui. Os demais parâmetros (`utm_*`, `brand`) ficam. `checkCookie`
+ * acrescenta o marcador de `cookieLooksBlocked` quando há cookie a gravar.
+ */
+export function redirectToCleanUrl(
+  url: URL,
+  params: readonly string[],
+  setCookie: string | null,
+  options: { checkCookie?: boolean } = {},
+): Response {
   const clean = new URL(url.href);
   for (const key of params) clean.searchParams.delete(key);
+  if (options.checkCookie && setCookie) {
+    clean.searchParams.set(COOKIE_CHECK_PARAM, String(Math.floor(Date.now() / 60_000)));
+  }
   const headers = new Headers({
     Location: clean.pathname + clean.search,
     "Cache-Control": "private, no-store",
