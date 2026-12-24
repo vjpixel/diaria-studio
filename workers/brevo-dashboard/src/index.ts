@@ -5,19 +5,17 @@
  * monthly digest). Live fetch contra Brevo API com cache de 5min via
  * Cache API.
  *
- * **Página pública** — sem auth (preferência do editor 2026-05-12). Brevo
- * API key fica server-side como secret; stats per-campaign expostas pra
- * qualquer visitante. Pode rotacionar pra Basic Auth no futuro sem
- * mudança breaking — endpoint mantém shape.
+ * **Exige auth** (cookie do `/login` ou `Authorization: Bearer <AUTH_TOKEN>`,
+ * #2748/#16360): painel e rotas `/api/*`. Só `/healthz` e `/login` são abertos.
  *
  * Endpoints:
- *   GET  /                     → HTML dashboard (pública)
- *   GET  /api/campaigns        → JSON com campaigns + stats (pública). Só
+ *   GET  /                     → HTML dashboard
+ *   GET  /api/campaigns        → JSON com campaigns + stats (exige auth, #16360). Só
  *                                `status=sent` por default (#4786) —
  *                                `?includeScheduled=1` anexa também as
  *                                `status=queued` (sem stats, ver
  *                                `buildCampaignsResponse`).
- *   GET  /api/postmaster-spam  → JSON { entry: PostmasterSpamEntry | null } (pública, #4131 finding 4)
+ *   GET  /api/postmaster-spam  → JSON { entry: PostmasterSpamEntry | null } (exige auth, #16360)
  *   GET  /healthz              → liveness probe
  *
  * Secrets:
@@ -648,7 +646,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       return new Response("ok", { headers: { "Content-Type": "text/plain" } });
     }
 
-    // Auth gate — /api/* routes are exempt (internal automation, no cookie)
+    // Auth gate do painel HTML; cada rota /api faz o próprio gate (abaixo).
     if (!path.startsWith('/api/')) {
       if (path === '/login') {
         if (request.method === 'GET') return loginPage()
@@ -693,6 +691,15 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       }
     }
 
+    // #16360: exige cookie ou `Authorization: Bearer` (#5217). Fica ANTES do
+    // cache de borda — depois dele, o anônimo receberia a resposta cacheada.
+    if ((path === "/api/campaigns" || path === "/api/postmaster-spam") && !(await isAuthenticated(request, env))) {
+      return new Response("Unauthorized", {
+        status: 401,
+        headers: { "Cache-Control": "no-store", "WWW-Authenticate": "Bearer" },
+      });
+    }
+
     // #2144: edge cache 5min via Cache API pras rotas cacheáveis.
     // fresh=1 → bypass completo: nem edge cache nem KV de stats imutáveis.
     // #16360: sem credencial, `?fresh=1` é ignorado (cache e lock valem).
@@ -722,17 +729,6 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       if (cached) return cached;
     }
 
-    // #3081: decisão explícita, registrada aqui — `/api/campaigns` permanece
-    // PÚBLICA (sem auth), por design, não por descuido. Motivo: consumidores de
-    // automação interna (ex: lookup de próxima lista da migração Clarice, ver
-    // CLAUDE.md — `fetch https://clarice-dashboard.diaria.workers.dev/api/campaigns?limit=5`
-    // chamado pelo orchestrator/skills SEM cookie de sessão) dependem deste
-    // endpoint hoje. Adicionar auth aqui quebraria essa automação sem aviso.
-    // O payload já é considerado aceitável sem PII (stats agregadas de
-    // campanha — não confundir com `/api/coupons`, que EXIGE auth por conter
-    // e-mail de clientes, ver bloco abaixo). Se blindar esta rota no futuro,
-    // precisa vir acompanhado de migração dos consumidores internos pra um
-    // método de auth compatível com automação (ex: header de service token).
     if (path === "/api/campaigns") {
       // #3080: clamp mantido em 50 (não CAMPAIGNS_FETCH_LIMIT) — esta rota, ao
       // contrário de "/", ainda faz o fetch SÍNCRONO em request-time (não passou
@@ -768,8 +764,6 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     // enxergava a leitura e o semáforo do auto-cálculo de volume ficava
     // travado em "yellow" pra sempre (nunca escalonava, mesmo com uma leitura
     // fresca registrada — ver `deriveRampVolumes`/`fetchPostmasterSpamEntry`).
-    // Pública como `/api/campaigns` (mesmo racional: automação interna sem
-    // cookie de sessão) — payload é só um %, um timestamp e a origem, sem PII.
     if (path === "/api/postmaster-spam") {
       const raw = env.STATS_CACHE ? await env.STATS_CACHE.get(POSTMASTER_SPAM_KV_KEY, "json").catch(() => null) : null;
       const entry = normalizePostmasterSpamEntry(raw);
@@ -779,7 +773,6 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     }
 
     // #2718: rota de cupons — requer auth explícita (PII: emails de clientes).
-    // Não está inclusa na isenção /api/* (que é para automação interna sem cookie).
     if (path === "/api/coupons") {
       if (!(await isAuthenticated(request, env))) return loginPage();
       const data = await getCouponUsage(env, isFresh ? "fresh" : "cached");

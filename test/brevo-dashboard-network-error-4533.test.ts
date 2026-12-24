@@ -156,6 +156,8 @@ describe("buildUpstreamErrorCampaignsJsonFallback (#4533) — status literal net
 
 // ─── GET /api/campaigns fim-a-fim — o caminho real que o incidente exercitou ─
 
+const BEARER = { headers: { Authorization: "Bearer token-4533" } }; // #16360
+
 describe("GET /api/campaigns — erro de rede cru do fetch (#4533)", () => {
   it("fetch() rejeita com TypeError + stale bom no KV → 200 com dado stale, NUNCA 502", async () => {
     const kv = makeTrackedKvNamespace({
@@ -172,8 +174,8 @@ describe("GET /api/campaigns — erro de rede cru do fetch (#4533)", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     }) as any;
     try {
-      const req = new Request("http://localhost/api/campaigns?limit=5");
-      const res = await worker.fetch(req, { BREVO_API_KEY: "k", STATS_CACHE: kv });
+      const req = new Request("http://localhost/api/campaigns?limit=5", BEARER);
+      const res = await worker.fetch(req, { BREVO_API_KEY: "k", STATS_CACHE: kv, AUTH_TOKEN: "token-4533" });
       assert.strictEqual(res.status, 200, "deve servir o stale, não o 502 genérico pré-fix");
       assert.strictEqual(res.headers.get("X-Dashboard-Stale"), "upstream-error");
       assert.strictEqual(res.headers.get("X-Dashboard-Upstream-Status"), "network_error");
@@ -193,8 +195,8 @@ describe("GET /api/campaigns — erro de rede cru do fetch (#4533)", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     }) as any;
     try {
-      const req = new Request("http://localhost/api/campaigns?limit=5");
-      const res = await worker.fetch(req, { BREVO_API_KEY: "k", STATS_CACHE: kv });
+      const req = new Request("http://localhost/api/campaigns?limit=5", BEARER);
+      const res = await worker.fetch(req, { BREVO_API_KEY: "k", STATS_CACHE: kv, AUTH_TOKEN: "token-4533" });
       assert.strictEqual(res.status, 502, "sem stale disponível, o 502 honesto continua sendo o comportamento correto");
       const text = await res.text();
       assert.strictEqual(text, "Brevo fetch error", "#16360: corpo fixo — o detalhe do erro fica só no log");
@@ -219,8 +221,8 @@ describe("GET /api/campaigns — erro de rede cru do fetch (#4533)", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     })) as any;
     try {
-      const req = new Request("http://localhost/api/campaigns?limit=5");
-      const res = await worker.fetch(req, { BREVO_API_KEY: "k", STATS_CACHE: kv });
+      const req = new Request("http://localhost/api/campaigns?limit=5", BEARER);
+      const res = await worker.fetch(req, { BREVO_API_KEY: "k", STATS_CACHE: kv, AUTH_TOKEN: "token-4533" });
       assert.strictEqual(res.status, 200);
       assert.strictEqual(
         res.headers.get("X-Dashboard-Upstream-Status"),

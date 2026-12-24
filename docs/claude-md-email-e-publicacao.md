@@ -19,7 +19,7 @@ divergência, a versão curta do `CLAUDE.md` é a vigente; corrija este arquivo 
 
 ## Próxima wave da Clarice consulta o dashboard
 
-- **Decisão de próxima wave da migração Clarice consulta dashboard, não memória (#1172).** Antes de propor lista/horário/cadência da próxima wave, fetch `https://clarice-dashboard.diaria.workers.dev/api/campaigns?limit=5` pra extrair última lista usada (próxima é list_id + 1 na série T1-W1 ... T1-W6) e padrão de horário das últimas N waves. Nunca usar memória da sessão como fonte primária — ela degrada entre sessões (histórico: `docs/claude-md-historical-incidents.md#princ-1172-clarice-recall-260512`). Dashboard é fresh fetch da Brevo, autoritativo. Métricas de saúde também vêm de lá (circuit breakers já mostram alerta vermelho se cruzou threshold).
+- **Decisão de próxima wave da migração Clarice consulta dashboard, não memória (#1172).** Antes de propor lista/horário/cadência da próxima wave, rodar `npx tsx scripts/clarice-dashboard-get.ts` (GET em `https://clarice-dashboard.diaria.workers.dev/api/campaigns?limit=5` com `Authorization: Bearer`, lido de `CLARICE_DASHBOARD_AUTH_TOKEN` no `.env`; sem credencial a rota responde 401, #16360) pra extrair última lista usada (próxima é list_id + 1 na série T1-W1 ... T1-W6) e padrão de horário das últimas N waves. Nunca usar memória da sessão como fonte primária — ela degrada entre sessões (histórico: `docs/claude-md-historical-incidents.md#princ-1172-clarice-recall-260512`). Dashboard é fresh fetch da Brevo, autoritativo. Métricas de saúde também vêm de lá (circuit breakers já mostram alerta vermelho se cruzou threshold).
 
 ## MillionVerifier antes de cohorts não-assinantes
 

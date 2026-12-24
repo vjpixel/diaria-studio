@@ -22,6 +22,7 @@ import {
   dashboardRequestInit,
   resetDashboardAuthWarnings,
 } from "../scripts/lib/clarice-dashboard-auth.ts";
+import { main as dashboardGet } from "../scripts/clarice-dashboard-get.ts";
 import {
   checkSemaphore,
 } from "../scripts/clarice-check-semaphore.ts";
@@ -184,7 +185,8 @@ async function withWorker(
   }
 }
 
-const call = (env: unknown, query: string, headers: Record<string, string> = {}) =>
+const BEARER: Record<string, string> = { Authorization: `Bearer ${WORKER_TOKEN}` };
+const call = (env: unknown, query: string, headers: Record<string, string> = BEARER) =>
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   worker.fetch(new Request(`http://localhost${query}`, { headers }), env as any);
 
@@ -196,16 +198,42 @@ describe("GET /api/campaigns (#16360)", () => {
     assert.equal(resolveCampaignsLimitParam("1e9"), 20);
   });
 
-  it("sem credencial, fresh=1 e parâmetros desconhecidos caem na mesma entrada de cache", async () => {
-    await withWorker(async ({ brevoCalls, cache, env }) => {
+  it("sem credencial: 401 e nenhuma chamada à Brevo, mesmo com resposta no cache", async () => {
+    const anonymous: Record<string, string>[] = [
+      {},
+      { Authorization: "Bearer errado" },
+      { Cookie: "cf-dash-auth=errado" },
+    ];
+    await withWorker(async ({ brevoCalls, env }) => {
       assert.equal((await call(env, "/api/campaigns?limit=5")).status, 200);
       const afterFirst = brevoCalls.length;
-      for (const q of ["?limit=5&fresh=1", "?x=1&limit=5", "?limit=05&y=2"]) {
-        const res = await call(env, `/api/campaigns${q}`);
-        assert.equal(res.status, 200);
-        assert.notEqual(res.headers.get("Cache-Control"), "no-store");
+      for (const headers of anonymous) {
+        for (const q of ["/api/campaigns?limit=5", "/api/campaigns?limit=5&fresh=1", "/api/postmaster-spam"]) {
+          const res = await call(env, q, headers);
+          assert.equal(res.status, 401, `${q} ${JSON.stringify(headers)}`);
+          assert.equal(res.headers.get("Cache-Control"), "no-store");
+          assert.ok(!(await res.text()).includes(campaign.name));
+        }
       }
-      await call(env, "/api/campaigns?limit=5&fresh=1", { Authorization: "Bearer errado" });
+      assert.equal(brevoCalls.length, afterFirst);
+    });
+  });
+
+  it("Worker sem AUTH_TOKEN configurado: 401 (fail-closed)", async () => {
+    await withWorker(async ({ brevoCalls, env }) => {
+      delete env.AUTH_TOKEN;
+      assert.equal((await call(env, "/api/campaigns")).status, 401);
+      assert.equal(brevoCalls.length, 0);
+    });
+  });
+
+  it("parâmetros desconhecidos caem na mesma entrada de cache", async () => {
+    await withWorker(async ({ brevoCalls, cache, env }) => {
+      await call(env, "/api/campaigns?limit=5");
+      const afterFirst = brevoCalls.length;
+      for (const q of ["?x=1&limit=5", "?limit=05&y=2"]) {
+        assert.equal((await call(env, `/api/campaigns${q}`)).status, 200);
+      }
       assert.equal(brevoCalls.length, afterFirst);
       assert.equal(cache.size, 1);
     });
@@ -272,6 +300,39 @@ describe("GET /api/campaigns (#16360)", () => {
       },
       { kv: { "postmaster:spam": { ...entry, dailyReadings: [{ date: "2026-12-20", spamRatePct: 0.05 }], extra: 1 } } },
     );
+  });
+});
+
+describe("clarice-dashboard-get (#1172, #16360)", () => {
+  it("manda Bearer, imprime o corpo e sai 1 em 401", async () => {
+    const previous = process.env[DASHBOARD_TOKEN_ENV];
+    process.env[DASHBOARD_TOKEN_ENV] = TOKEN;
+    const calls: Array<{ url: string; auth: string | undefined }> = [];
+    const logs: string[] = [];
+    const errors: string[] = [];
+    const { log, error } = console;
+    console.log = (m: string) => { logs.push(m); };
+    console.error = (m: string) => { errors.push(m); };
+    const fake = (status: number) =>
+      (async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push({ url: String(url), auth: (init?.headers as Record<string, string> | undefined)?.Authorization });
+        return new Response("[]", { status });
+      }) as typeof fetch;
+    try {
+      assert.equal(await dashboardGet([], fake(200)), 0);
+      assert.equal(await dashboardGet(["--postmaster"], fake(401)), 1);
+    } finally {
+      console.log = log;
+      console.error = error;
+      if (previous === undefined) delete process.env[DASHBOARD_TOKEN_ENV];
+      else process.env[DASHBOARD_TOKEN_ENV] = previous;
+    }
+    assert.deepEqual(calls, [
+      { url: `${DASHBOARD_TRUSTED_ORIGIN}/api/campaigns?limit=5`, auth: `Bearer ${TOKEN}` },
+      { url: `${DASHBOARD_TRUSTED_ORIGIN}/api/postmaster-spam`, auth: `Bearer ${TOKEN}` },
+    ]);
+    assert.deepEqual(logs, ["[]"]);
+    assert.ok(errors.some((e) => e.includes("401") && e.includes(DASHBOARD_TOKEN_ENV)));
   });
 });
 

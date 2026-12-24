@@ -237,18 +237,17 @@ describe("Worker fetch — auth routes", () => {
     assert.ok(!text.includes('action="/login"'), "não deve exibir formulário de login");
   });
 
-  it("/api/campaigns sem auth: retorna JSON (isento de autenticação)", async () => {
-    const req = new Request("http://localhost/api/campaigns");
-    const res = await worker.fetch(req, makeEnv({ auth: TOKEN }));
-    assert.equal(res.status, 200);
-    const ct = res.headers.get("Content-Type") ?? "";
-    assert.ok(ct.includes("application/json"), "deve retornar JSON, não login page");
+  it("/api/campaigns e /api/postmaster-spam sem auth: 401 (#16360)", async () => {
+    for (const path of ["/api/campaigns", "/api/postmaster-spam"]) {
+      const res = await worker.fetch(new Request(`http://localhost${path}`), makeEnv({ auth: TOKEN }));
+      assert.equal(res.status, 401, path);
+    }
   });
 
-  // #2748: /api/coupons é a ÚNICA rota /api/* que exige auth explícita (carrega
-  // PII — e-mail de clientes) — o exato caso que o fail-open original expunha.
+  // #2748: /api/coupons carrega PII (e-mail de clientes) — o exato caso que o
+  // fail-open original expunha.
   // Cobertura E2E via worker.fetch (não só unit test de getCouponUsage) pra
-  // travar contra uma futura "simplificação" que reuse a isenção genérica /api/*.
+  // travar contra uma futura "simplificação" que isente /api/* de auth.
   it("/api/coupons sem cookie (AUTH_TOKEN configurado): NÃO retorna dados — login page", async () => {
     const req = new Request("http://localhost/api/coupons");
     const res = await worker.fetch(req, makeEnv({ auth: TOKEN }));

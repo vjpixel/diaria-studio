@@ -120,8 +120,10 @@ function mockBrevoFetch() {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+const BEARER = { headers: { Authorization: "Bearer token-4786" } }; // #16360
+
 function makeEnv(kv: any) {
-  return { BREVO_API_KEY: "k", STATS_CACHE: kv };
+  return { BREVO_API_KEY: "k", STATS_CACHE: kv, AUTH_TOKEN: "token-4786" };
 }
 
 describe("GET /api/campaigns — includeScheduled (#4786)", () => {
@@ -130,7 +132,7 @@ describe("GET /api/campaigns — includeScheduled (#4786)", () => {
     const origFetch = globalThis.fetch;
     globalThis.fetch = mockBrevoFetch();
     try {
-      const res = await worker.fetch(new Request("http://localhost/api/campaigns"), makeEnv(kv));
+      const res = await worker.fetch(new Request("http://localhost/api/campaigns", BEARER), makeEnv(kv));
       assert.equal(res.status, 200);
       const body = (await res.json()) as Array<{ id: number; status: string }>;
       assert.equal(body.length, 1);
@@ -145,7 +147,7 @@ describe("GET /api/campaigns — includeScheduled (#4786)", () => {
     const origFetch = globalThis.fetch;
     globalThis.fetch = mockBrevoFetch();
     try {
-      const res = await worker.fetch(new Request("http://localhost/api/campaigns?includeScheduled=1"), makeEnv(kv));
+      const res = await worker.fetch(new Request("http://localhost/api/campaigns?includeScheduled=1", BEARER), makeEnv(kv));
       assert.equal(res.status, 200);
       const body = (await res.json()) as Array<{ id: number; status: string }>;
       assert.equal(body.length, 2, "esperado 1 enviada + 1 agendada");
@@ -163,13 +165,13 @@ describe("GET /api/campaigns — includeScheduled (#4786)", () => {
     const origFetch = globalThis.fetch;
     globalThis.fetch = mockBrevoFetch();
     try {
-      const withoutParam = await (await worker.fetch(new Request("http://localhost/api/campaigns"), makeEnv(kv))).json();
+      const withoutParam = await (await worker.fetch(new Request("http://localhost/api/campaigns", BEARER), makeEnv(kv))).json();
       assert.ok(
         !(withoutParam as Array<{ id: number }>).some((c) => c.id === queuedCampaign.id),
         "sem o parâmetro, a campanha agendada não deveria aparecer (comportamento pré-#4786 preservado)",
       );
       const withParam = await (
-        await worker.fetch(new Request("http://localhost/api/campaigns?includeScheduled=1"), makeEnv(kv))
+        await worker.fetch(new Request("http://localhost/api/campaigns?includeScheduled=1", BEARER), makeEnv(kv))
       ).json();
       assert.ok(
         (withParam as Array<{ id: number }>).some((c) => c.id === queuedCampaign.id),
@@ -220,7 +222,7 @@ describe("GET /api/campaigns?includeScheduled=1 — falha de fetchScheduledCampa
     const origFetch = globalThis.fetch;
     globalThis.fetch = mockBrevoFetchScheduledFails();
     try {
-      const res = await worker.fetch(new Request("http://localhost/api/campaigns?includeScheduled=1"), makeEnv(kv));
+      const res = await worker.fetch(new Request("http://localhost/api/campaigns?includeScheduled=1", BEARER), makeEnv(kv));
       assert.equal(res.status, 200, "a falha de agendadas nunca deve derrubar a resposta principal de enviadas");
       assert.equal(
         res.headers.get("X-Dashboard-Scheduled-Fetch"),
@@ -240,7 +242,7 @@ describe("GET /api/campaigns?includeScheduled=1 — falha de fetchScheduledCampa
     const origFetch = globalThis.fetch;
     globalThis.fetch = mockBrevoFetch();
     try {
-      const res = await worker.fetch(new Request("http://localhost/api/campaigns?includeScheduled=1"), makeEnv(kv));
+      const res = await worker.fetch(new Request("http://localhost/api/campaigns?includeScheduled=1", BEARER), makeEnv(kv));
       assert.equal(res.headers.get("X-Dashboard-Scheduled-Fetch"), null);
     } finally {
       globalThis.fetch = origFetch;
