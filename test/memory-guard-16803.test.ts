@@ -232,6 +232,7 @@ test("SKILL do overnight: exit 1 é esperar, com teto, e conta todo despacho", (
     "`exit 1` = esperar e medir de novo antes de despachar; sozinho não encerra a rodada",
     "`exit 137` (falta de memória) é tratado como `exit 1`",
     "conta para o teto de 6",
+    'sem a linha, entra em `memory_checks` como `{at, veredito: "exit-137"}`',
     "`exit 1` sem ela",
     "6 medições baixas seguidas",
     'preempted_by: "memoria"',
