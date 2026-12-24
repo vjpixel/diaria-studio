@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installDependenciesIfStale, type DependencyInstallDeps } from "../scripts/lib/sync-code-install.ts";
+import { installDependenciesIfStale, resolveNpmCli, type DependencyInstallDeps } from "../scripts/lib/sync-code-install.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -139,5 +139,25 @@ describe("installDependenciesIfStale (#16251)", () => {
     const r = installDependenciesIfStale(checkout(["a", "b"], ["a"]), { ...d, elapsedMs: 500_000 });
     assert.equal(r.status, "failed");
     assert.equal(calls.length, 0);
+  });
+});
+
+describe("resolveNpmCli (#16658)", () => {
+  const tail = ["node_modules", "npm", "bin", "npm-cli.js"];
+  const win = join("/nodejs", ...tail);
+  const posix = join("/usr/local", "lib", ...tail);
+
+  it("layout Windows: ao lado do node", () => {
+    assert.equal(resolveNpmCli(join("/nodejs", "node.exe"), (p) => p === win).cli, win);
+  });
+
+  it("layout Linux/Mac: <prefix>/lib/node_modules", () => {
+    assert.equal(resolveNpmCli(join("/usr/local", "bin", "node"), (p) => p === posix).cli, posix);
+  });
+
+  it("nenhum dos dois: null, com os caminhos tentados", () => {
+    const r = resolveNpmCli(join("/usr/local", "bin", "node"), () => false);
+    assert.equal(r.cli, null);
+    assert.equal(r.tried.length, 2);
   });
 });

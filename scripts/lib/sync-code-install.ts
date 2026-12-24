@@ -93,10 +93,26 @@ function isLinkedWorktree(root: string): boolean {
   }
 }
 
+/**
+ * `npm-cli.js` ao lado do node em uso. Windows: `<dir>/node_modules/npm/…`;
+ * Linux/Mac: `<prefix>/bin/node` e `<prefix>/lib/node_modules/npm/…` (#16658).
+ */
+export function resolveNpmCli(
+  execPath: string,
+  exists: (path: string) => boolean = existsSync,
+): { cli: string | null; tried: string[] } {
+  const dir = dirname(execPath);
+  const tried = [
+    join(dir, "node_modules", "npm", "bin", "npm-cli.js"),
+    join(dir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+  ];
+  return { cli: tried.find(exists) ?? null, tried };
+}
+
 export function runNpmInstall(root: string, timeoutMs: number): NpmRun {
   // npm-cli.js pelo próprio node: `npm` no Windows é .cmd, e o timeout mataria só o cmd.exe.
-  const cli = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
-  if (!existsSync(cli)) return { status: null, detail: `npm-cli.js não encontrado em ${cli}` };
+  const { cli, tried } = resolveNpmCli(process.execPath);
+  if (!cli) return { status: null, detail: `npm-cli.js não encontrado em ${tried.join(" nem em ")}` };
   const logPath = join(tmpdir(), "diaria-sync-npm-install.log");
   // Saída em arquivo, não em pipe: o stdout do sync é JSON, e um neto do npm
   // segurando o pipe travaria o spawnSync além do timeout.

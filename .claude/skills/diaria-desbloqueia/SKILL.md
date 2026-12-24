@@ -115,7 +115,8 @@ foreground.
 1. Medir: `git rev-parse HEAD` (guardar como `{antes}`),
    `git branch --show-current`,
    `git status --porcelain --untracked-files=no`, `git fetch origin master` e
-   `git rev-list --count HEAD..origin/master`.
+   `git rev-list --count HEAD..origin/master`. O `git fetch` leva
+   `timeout: 120000`; estourou, tratar como fetch com erro (item 4).
 2. **Árvore limpa e em `master`:** rodar, com `timeout: 570000`,
    `npx tsx scripts/sync-code.ts --install-deps`. Rodar mesmo com 0 commits de
    atraso: `--install-deps` instala as dependências quando o
