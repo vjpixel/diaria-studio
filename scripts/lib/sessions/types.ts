@@ -677,8 +677,9 @@ export interface SelfAuthorizedMerge {
  * suposição, a pergunta que a issue faz: "sessões coordenadoras terminam sem
  * chamar `end` com que frequência?".
  *
- *   - `"ended"` — `endSession` de fato removeu um registro coordenador (fim
- *     limpo, o caminho que a skill percorre normalmente ao terminar).
+ *   - `"ended"` — `endSession` de fato removeu um registro (fim limpo, o
+ *     caminho que a skill percorre normalmente ao terminar). Desde o #16831
+ *     inclui `interactive`, que não é rodada: filtrar ao medir rodadas.
  *   - `"gc-removed-without-end"` — o GC (`garbageCollectSessions`) removeu o
  *     arquivo REAL de um grupo coordenador por staleness (não um backup
  *     órfão de um grupo já sem real — esse é resíduo de uma sessão que JÁ
