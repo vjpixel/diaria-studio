@@ -5,28 +5,34 @@
  * roda) lido do journal do usuário. Só parsing e leitura: o alerta fica em
  * `scripts/overnight-watchdog.ts`, e nada aqui reinicia sessão.
  *
- * Duas linhas do `systemd --user` descrevem o mesmo OOM ("killed some
- * processes" e "Failed with result 'oom-kill'"). Com `OOMPolicy=continue`
- * (drop-in em `scripts/systemd/tmux-spawn-.scope.d/`) o scope não falha e só
- * a primeira sai, então cada uma sozinha conta.
+ * O mesmo OOM sai em até duas linhas do `systemd --user`: a do kill (o texto
+ * muda com a versão e com quem matou) e, sem `OOMPolicy=continue`, o "Failed
+ * with result 'oom-kill'" segundos depois. Cada uma sozinha conta.
+ *
+ * Fontes dos textos: systemd v255 `src/core/cgroup.c` ("systemd-oomd killed
+ * ... process(es)" e "A process of this unit has been killed by the OOM
+ * killer."); journal do 300 (systemd 259) para "The kernel OOM killer ..." e
+ * "Failed with result".
  */
 import { spawnSync } from "node:child_process";
 
-/** Linhas do mesmo scope a menos disto uma da outra são o mesmo OOM. */
-export const OOM_SAME_EVENT_WINDOW_MS = 5 * 60_000;
+/** Só o par "kill" + "Failed with result" é o mesmo OOM, e só em segundos. */
+export const OOM_PAIR_WINDOW_MS = 15_000;
 
 export interface TmuxOomEvent {
   unit: string;
-  /** Instante da 1ª linha do evento. */
+  /** Instante da 1ª linha do evento; com `unit`, identifica o evento. */
   firstMs: number;
   /** Instante da última linha do evento. */
   lastMs: number;
 }
 
+export const oomEventKey = (e: Pick<TmuxOomEvent, "unit" | "firstMs">): string => `${e.unit}@${e.firstMs}`;
+
 // Exige o prefixo `systemd[PID]:`: texto igual ecoado por outro processo no
 // journal (ex.: um serviço que loga o corpo de uma issue) não é OOM.
 const OOM_LINE =
-  /^(?<when>\d+(?:\.\d+)?|[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d) \S+ systemd\[\d+\]: (?<unit>tmux-spawn-[0-9a-f-]+\.scope): (?:The kernel OOM killer killed some processes in this unit\.|Failed with result 'oom-kill'\.)\s*$/;
+  /^(?<when>\d+(?:\.\d+)?|[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d) \S+ systemd\[\d+\]: (?<unit>tmux-spawn-[0-9a-f-]+\.scope): (?:(?<failed>Failed with result 'oom-kill'\.)|The kernel OOM killer killed some processes in this unit\.|systemd-oomd killed (?:\d+|some) process\(es\) in this unit\.|A process of this unit has been killed by the OOM killer\.)\s*$/;
 
 /**
  * Aceita `-o short-unix` (o que a leitura pede) e o formato `short` default,
@@ -41,49 +47,57 @@ function parseWhen(when: string, nowMs: number): number {
   return Date.parse(`${when.slice(0, 6)} ${year - 1} ${when.slice(7)}`);
 }
 
-/** Pure: eventos de OOM em `tmux-spawn-*`, do mais antigo ao mais novo. */
-export function parseTmuxOomEvents(journal: string, nowMs: number): TmuxOomEvent[] {
-  const lines: { unit: string; ms: number }[] = [];
+/**
+ * Pure: eventos de OOM em `tmux-spawn-*` ainda não avisados, do mais antigo ao
+ * mais novo. As linhas de `delivered` saem ANTES de agrupar, para um 2º OOM no
+ * mesmo scope (que sobrevive com `OOMPolicy=continue`) não ser absorvido.
+ */
+export function parseTmuxOomEvents(
+  journal: string,
+  nowMs: number,
+  delivered: readonly TmuxOomEvent[] = [],
+): TmuxOomEvent[] {
+  const lines: { unit: string; ms: number; failed: boolean }[] = [];
   for (const line of journal.split(/\r?\n/)) {
     const g = OOM_LINE.exec(line)?.groups;
-    if (g) lines.push({ unit: g.unit, ms: parseWhen(g.when, nowMs) });
+    if (!g) continue;
+    const l = { unit: g.unit, ms: parseWhen(g.when, nowMs), failed: g.failed !== undefined };
+    const covered = delivered.some(
+      (d) =>
+        d.unit === l.unit &&
+        ((l.ms >= d.firstMs && l.ms <= d.lastMs) ||
+          // O "Failed" do par pode só aparecer na passada seguinte.
+          (l.failed && l.ms > d.lastMs && l.ms - d.lastMs <= OOM_PAIR_WINDOW_MS)),
+    );
+    if (!covered) lines.push(l);
   }
   lines.sort((a, b) => a.ms - b.ms);
   const events: TmuxOomEvent[] = [];
-  const open = new Map<string, TmuxOomEvent>();
-  for (const { unit, ms } of lines) {
-    const current = open.get(unit);
-    if (current && ms - current.lastMs <= OOM_SAME_EVENT_WINDOW_MS) {
-      current.lastMs = ms;
+  const unpaired = new Map<string, TmuxOomEvent>();
+  for (const { unit, ms, failed } of lines) {
+    const kill = unpaired.get(unit);
+    unpaired.delete(unit);
+    if (failed && kill && ms - kill.lastMs <= OOM_PAIR_WINDOW_MS) {
+      kill.lastMs = ms;
       continue;
     }
     const event = { unit, firstMs: ms, lastMs: ms };
-    open.set(unit, event);
+    if (!failed) unpaired.set(unit, event);
     events.push(event);
   }
   return events;
 }
 
-/**
- * Pure: tira o que já foi avisado. `alerted` = por scope, o instante da última
- * linha já entregue ao editor.
- */
-export function newTmuxOomEvents(
-  events: readonly TmuxOomEvent[],
-  alerted: Readonly<Record<string, number>>,
-): TmuxOomEvent[] {
-  return events.filter((e) => {
-    const last = alerted[e.unit];
-    return last === undefined || e.firstMs > last + OOM_SAME_EVENT_WINDOW_MS;
-  });
-}
-
 export type JournalRead =
-  | { status: "ok"; text: string }
+  /** `warning`: stderr não vazio de uma leitura que ainda assim vale. */
+  | { status: "ok"; text: string; warning?: string }
   /** Plataforma sem journalctl: OOM não verificado. */
   | { status: "unsupported"; reason: string }
-  /** Leitura falhou: nunca equivale a "nenhum OOM". */
-  | { status: "error"; reason: string };
+  /**
+   * Leitura falhou ou veio incompleta: nunca equivale a "nenhum OOM". `text`
+   * traz o que saiu, para um OOM presente nele ainda ser avisado.
+   */
+  | { status: "error"; reason: string; text?: string };
 
 export interface JournalSpawnResult {
   status: number | null;
@@ -105,10 +119,20 @@ export function readUserJournalSince(
   platform: NodeJS.Platform = process.platform,
 ): JournalRead {
   if (platform !== "linux") return { status: "unsupported", reason: `sem journalctl em ${platform}` };
-  const r = run(["--user", "--no-pager", "-o", "short-unix", "--since", `@${Math.floor(sinceMs / 1000)}`]);
+  // `--grep` minúsculo casa sem diferenciar caixa e cobre todas as linhas de
+  // `OOM_LINE`; sem ele a janela parada cresce até estourar o timeout.
+  const r = run(["--user", "--no-pager", "-o", "short-unix", "--since", `@${Math.floor(sinceMs / 1000)}`, "--grep=oom"]);
   if (r.error) return { status: "error", reason: r.error.message };
-  if (r.status !== 0) return { status: "error", reason: `journalctl saiu ${r.status}: ${r.stderr.trim()}` };
-  // journalctl sai 0 sem enxergar journal nenhum; só o stderr denuncia.
-  if (/No journal files|insufficient permissions/i.test(r.stderr)) return { status: "error", reason: r.stderr.trim() };
-  return { status: "ok", text: r.stdout };
+  const stderr = r.stderr.trim();
+  // Como o grep, journalctl sai 1 quando nada casa (systemd v255
+  // `journalctl.c`), sem stderr. Falha de verdade sempre escreve em stderr.
+  const noMatch = r.status === 1 && stderr === "" && r.stdout.split(/\r?\n/).every((l) => l === "" || l.startsWith("-- "));
+  if (r.status !== 0 && !noMatch) {
+    return { status: "error", reason: `journalctl saiu ${r.status}: ${stderr}`, text: r.stdout };
+  }
+  // journalctl pode sair 0 sem enxergar (parte d)o journal; só o stderr denuncia.
+  if (/No journal files|insufficient permissions|ignoring file|corrupt|truncat/i.test(stderr)) {
+    return { status: "error", reason: stderr, text: r.stdout };
+  }
+  return stderr ? { status: "ok", text: r.stdout, warning: stderr } : { status: "ok", text: r.stdout };
 }

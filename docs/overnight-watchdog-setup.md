@@ -208,7 +208,7 @@ npx tsx scripts/overnight-watchdog.ts --threshold 35
 
 ## OOM da sessão no tmux (#16803)
 
-Com rodada ativa, cada passada lê `journalctl --user` desde a anterior e procura OOM em `tmux-spawn-*.scope`. Achou: run-log `oom_detected`, halt banner e alerta `urgente` (issue + e-mail), sem esperar o limiar de stall. O watchdog nunca reinicia a sessão. Journal ilegível gera aviso próprio. Estado em `data/overnight/.watchdog-oom-{hostname}.json`. Não exige rearmar o timer.
+Com rodada ativa, cada passada lê `journalctl --user` desde a anterior e procura OOM em `tmux-spawn-*.scope`. Achou: run-log `oom_detected`, halt banner e alerta `urgente` (issue + e-mail), sem esperar o limiar de stall. O watchdog nunca reinicia a sessão. Journal ilegível gera aviso próprio, cuja issue fecha quando a leitura volta. O painel avisado pode não ser o da sessão da rodada. Estado em `data/overnight/.watchdog-oom-{hostname}.json`. Não exige rearmar o timer.
 
 ### Drop-in `OOMPolicy=continue` (no `300`, com o ok do editor)
 
