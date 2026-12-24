@@ -272,7 +272,9 @@ export function planD1VideoLink(input: {
         text: null,
         scheduled_at: null,
         post_url: null,
-        reason: "sem post do D1 agendado/publicado em 06-social-published.json",
+        reason: input.entries.some((e) => e.platform === destination && e.destaque === "d1" && e.status === "send_unknown")
+          ? "post do D1 em send_unknown (envio não confirmado): conferir na rede antes" // #16735
+          : "sem post do D1 agendado/publicado em 06-social-published.json",
       };
     }
     const postUrl = typeof entry.url === "string" ? entry.url : null;

@@ -548,7 +548,7 @@ async function main(): Promise<void> {
   const rejectedBlocks = allBlocks.filter((b) => checkEditorSender(b, editorEmail) === "rejected");
   if (rejectedBlocks.length > 0) {
     console.error(
-      `[inject-inbox-urls] ⚠️ ${rejectedBlocks.length} bloco(s) com endereço do editor SEM autenticação ou com remetente ambíguo — ` +
+      `[inject-inbox-urls] ⚠️ ${rejectedBlocks.length} bloco(s) com endereço do editor SEM autenticação ou com remetente não confiável — ` +
         `tratados como remetente comum (${rejectedBlocks.reduce((n, b) => n + b.urls.length, 0)} link(s)).`,
     );
   }

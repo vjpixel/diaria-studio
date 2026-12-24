@@ -44,6 +44,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gitEnv } from "./lib/git-env.ts";
 import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { listActiveSessions, type SessionRecord } from "./lib/session-registry.ts";
 import {
@@ -95,7 +96,7 @@ export interface TriageDeps {
 
 function git(args: string[], cwd: string): { ok: boolean; stdout: Buffer; stderr: string } {
   try {
-    const r = spawnSync("git", args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER });
+    const r = spawnSync("git", args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER, env: gitEnv() });
     return { ok: r.status === 0, stdout: r.stdout ?? Buffer.alloc(0), stderr: (r.stderr ?? Buffer.alloc(0)).toString("utf8") };
   } catch (e) {
     return { ok: false, stdout: Buffer.alloc(0), stderr: (e as Error).message };

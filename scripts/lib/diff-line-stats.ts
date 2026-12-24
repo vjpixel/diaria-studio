@@ -13,6 +13,7 @@
  * #7113 ("dado sintético; sem bater em git real").
  */
 import { spawnSync } from "node:child_process";
+import { gitEnv } from "./git-env.ts";
 
 export interface DiffLineStats {
   /** Arquivos tocados (inclui binários, que não contam pra added/removed). */
@@ -91,6 +92,7 @@ export function getDiffLineStats(
   const r = spawnFn("git", ["diff", "--numstat", range], {
     encoding: "utf8",
     cwd: opts.cwd,
+    env: gitEnv(),
   });
   if (r.status !== 0) {
     throw new Error(`git diff --numstat ${range} falhou: ${r.stderr || `exit ${r.status}`}`);

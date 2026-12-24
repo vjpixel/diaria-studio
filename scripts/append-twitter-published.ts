@@ -16,8 +16,15 @@
  *     [--scheduled-at 2026-07-27T10:00:00-03:00] \
  *     [--reason "texto excede 280 chars"]
  *
- * `--status` ∈ {published, scheduled, draft, failed}. `--url`/`--buffer-post-id`
- * fazem sentido pra published/scheduled/draft; `--reason` pra failed.
+ * `--status` ∈ {published, scheduled, draft, failed, send_unknown}.
+ * `--url`/`--buffer-post-id` fazem sentido pra published/scheduled/draft;
+ * `--reason` pra failed/send_unknown. `scheduled` exige `--buffer-post-id`.
+ * `failed` = a Buffer RECUSOU o post de forma explícita (pode repetir).
+ * `send_unknown` (#16735, mesmo contrato do TikTok, #16427) = erro de
+ * transporte ou resposta sem id: o post pode existir na Buffer, então a
+ * retomada não o reposta até alguém conferir com `list_posts` (mesmo canal e
+ * `dueAt`) e regravar `scheduled` (com o id) ou `failed`. Exige `--reason` e
+ * `--scheduled-at` (o `dueAt` é a chave da conferência).
  * `--url` é OPCIONAL (#11692): o `create_post` do Buffer em `customScheduled`
  * devolve só o `id` — a URL pública do tweet só existe após o envio. Sem
  * `--url`, grava `url: null`; `verify-twitter-posts.ts` preenche com o
@@ -31,7 +38,7 @@
 import { appendSocialPosts, PostEntry } from "./lib/social-published-store.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 
-const VALID_STATUSES = new Set(["published", "scheduled", "draft", "failed"]);
+const VALID_STATUSES = new Set(["published", "scheduled", "draft", "failed", "send_unknown"]);
 
 function main() {
   const { values } = parseArgs(process.argv.slice(2));
@@ -47,6 +54,15 @@ function main() {
   }
   if (!VALID_STATUSES.has(status)) {
     console.error(`ERRO: --status inválido: ${status}. Use: ${[...VALID_STATUSES].join(", ")}.`);
+    process.exit(1);
+  }
+
+  if (status === "scheduled" && !values["buffer-post-id"]) {
+    console.error("ERRO: --status scheduled exige --buffer-post-id (id do create_post). Resposta sem id é send_unknown (#16735).");
+    process.exit(1);
+  }
+  if (status === "send_unknown" && (!values["reason"] || !values["scheduled-at"])) {
+    console.error("ERRO: --status send_unknown exige --reason e --scheduled-at (o dueAt usado na conferência com list_posts).");
     process.exit(1);
   }
 

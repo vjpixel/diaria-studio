@@ -50,6 +50,7 @@ import {
   buildDayCoverJson,
   themeImageFile,
 } from "./lib/anual/annual-social-plan.ts";
+import { RESUME_SKIP_STATUSES, type PostEntry } from "./lib/social-published-store.ts";
 
 // As previsões são para os próximos MESES, não para o próximo ano (editor, 12/09/2026).
 const PREVISOES_TITLE = "Previsões para os próximos meses";
@@ -93,8 +94,9 @@ export function prepAnnualSocial(
   for (const day of days) {
     const dayDir = join(socialDir, day.date);
     const published = join(dayDir, "_internal", "06-social-published.json");
+    // #16735: `send_unknown` também conta — o post pode existir na rede.
     const live = existsSync(published) && JSON.parse(readFileSync(published, "utf8")).posts?.some(
-      (p: { status: string }) => ["scheduled", "published", "draft"].includes(p.status));
+      (p: PostEntry) => RESUME_SKIP_STATUSES.has(p.status));
     if (live) throw new Error(`lote ${day.date} já tem posts: preserve o plano existente; não replanejar`);
   }
   const plannedGrid = [...(grid ?? [])];

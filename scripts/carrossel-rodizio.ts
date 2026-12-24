@@ -42,8 +42,8 @@ import {
   type RotationMeasurement,
   type RotationPlan,
 } from "./lib/carousel-rotation.ts";
-import { editionRotationPlan, ROTATION_PLAN, rotationGateLine } from "./lib/carousel-rotation-edition.ts";
-export { buildPlan, type RotationItem, type RotationPlan };
+import { editionRotationPlan, effectiveState, loadItemState, ROTATION_PLAN, rotationGateLine, type ItemStage, type ItemState } from "./lib/carousel-rotation-edition.ts";
+export { buildPlan, effectiveState, type ItemStage, type ItemState, type RotationItem, type RotationPlan };
 import { AgentCallError, askProjectAgent } from "./lib/claude-agent-call.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { codexFallbackPaths } from "./codex-image.js";
@@ -67,18 +67,6 @@ const ROTATION_METRICS = "data/metrics/carrossel-rodizio.jsonl";
 const MAX_REVIEW_ROUNDS = 3;
 const MAX_SPEC_TRIES = 3;
 const LLM_TIMEOUT_MS = 10 * 60_000;
-/** Produção sem sinal há mais que isto conta como morta (outra máquina, ou PID reaproveitado depois de reiniciar). */
-const STALE_MS = 2 * 3600_000;
-
-export type ItemStage = "produzindo" | "pronto" | "falhou" | "aprovado" | "recusado";
-export interface ItemState {
-  etapa: ItemStage;
-  detalhe: string;
-  avisos: string[];
-  pid: number;
-  host: string;
-  atualizado: string;
-}
 
 const readJson = <T>(f: string): T | null => (existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as T) : null);
 function writeJson(f: string, v: unknown): void {
@@ -88,26 +76,8 @@ function writeJson(f: string, v: unknown): void {
   renameSync(tmp, f);
 }
 
-/** Pura: produção registrada que não está mais viva vira falha. */
-export function effectiveState(s: ItemState | null, now: number, host: string, alive: (pid: number) => boolean): ItemState | null {
-  if (s?.etapa !== "produzindo") return s;
-  const dead = now - Date.parse(s.atualizado) > STALE_MS || (s.host === host && !alive(s.pid));
-  return dead ? { ...s, etapa: "falhou", detalhe: `a produção parou no meio (${s.detalhe})` } : s;
-}
-
-const pidAlive = (pid: number) => {
-  if (!(pid > 0)) return false; // kill(0, 0) sempre "acha" um processo
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 const itemDir = (ed: string, i: RotationItem) => join(ed, ROTATION_DIR, i.id);
 const statePath = (dir: string) => join(dir, "estado.json");
-const loadState = (dir: string) => effectiveState(readJson<ItemState>(statePath(dir)), Date.now(), hostname(), pidAlive);
 function saveState(dir: string, etapa: ItemStage, detalhe: string, avisos: string[] = []): void {
   writeJson(statePath(dir), { etapa, detalhe, avisos, pid: process.pid, host: hostname(), atualizado: new Date().toISOString() } satisfies ItemState);
 }
@@ -120,7 +90,7 @@ function currentItems(ed: string): Array<RotationItem & { destaque: string; dir:
     const i = plan.itens.find((x) => x.source_url === url);
     if (!i) return [];
     const dir = itemDir(ed, i);
-    const estado = i.formato === "atual" ? null : loadState(dir);
+    const estado = i.formato === "atual" ? null : loadItemState(dir);
     // Avisos relidos dos slides: um `montar` à mão depois da produção pode ter criado ou resolvido algum.
     if (estado && ["pronto", "aprovado", "recusado"].includes(estado.etapa)) {
       try {
@@ -440,7 +410,7 @@ function refuse(ed: string, value: string | undefined): number {
 
 const FORMAT_NAME: Record<NarrativeFormat, string> = { animado: "carrossel de vídeos", video: "vídeo único", desenho: "desenho parado" };
 
-function preview(ed: string): number {
+export function preview(ed: string): number {
   const items = pick(ed, undefined, ["pronto", "aprovado", "recusado"]);
   if (!items.length) throw new Error("nenhum carrossel pronto para mostrar");
   const out = join(ed, ROTATION_DIR, "previa");
@@ -498,8 +468,9 @@ function preview(ed: string): number {
 const METRICS = ["reach", "total_interactions", "views", "likes", "comments", "saved", "shares"] as const;
 /**
  * Sem dado, a Meta devolve conjunto vazio em vez de 0. Alcance ausente = ainda não dá para medir;
- * interação ausente num post com alcance = zero (descartá-lo apagaria da conta os piores posts).
- * As demais ficam `null`: a comparação não as usa.
+ * `total_interactions` ausente num post com alcance = soma de curtidas, comentários, salvos e
+ * compartilhamentos que vieram (#16584), e zero se nenhum veio (descartar o post apagaria da conta
+ * os piores). As demais ficam `null`: a comparação não as usa.
  */
 
 /** Pura: monta a linha de medição a partir das respostas da Graph API. */
@@ -508,11 +479,11 @@ export function toMeasurement(
   media: { permalink?: string; timestamp?: string; media_type?: string; children?: { data?: Array<{ media_type?: string }> } },
   insights: { data?: Array<{ name?: string; values?: Array<{ value?: unknown }> }> },
 ): RotationMeasurement {
-  const value = (k: string) => {
+  const value = (k: string): number | null => {
     const v = insights.data?.find((m) => m.name === k)?.values?.[0]?.value;
     if (typeof v === "number") return v;
     if (k === "reach") throw new Error("insights sem reach");
-    return k === "total_interactions" ? 0 : null;
+    return k === "total_interactions" ? ["likes", "comments", "saved", "shares"].reduce((a, p) => a + (value(p) ?? 0), 0) : null;
   };
   const { pedido, planejado, ...rest } = base;
   // Vídeo único não tem slides: o tipo é o do próprio post.
@@ -537,14 +508,16 @@ async function getJson(url: string, init: RequestInit, label: string): Promise<R
   return body;
 }
 
-/** Formato da vez do destaque; `null` = fora do plano ou plano ilegível (o `atual` conta como reserva). */
-function plannedFormat(ed: string, destaque: string): CarouselFormat | null {
+/**
+ * Formato da vez do destaque; `null` = fora do plano (o `atual` conta como reserva).
+ * Plano ilegível lança: o post fica sem medir, em vez de gravado como reserva para sempre (#16584).
+ */
+export function plannedFormat(ed: string, destaque: string): CarouselFormat | null {
   try {
     const url = approvedUrls(ed)[Number(destaque.slice(1)) - 1];
     return readJson<RotationPlan>(join(ed, ROTATION_PLAN))?.itens.find((i) => i.source_url === url)?.formato ?? null;
   } catch (e) {
-    console.warn(`[aviso] ${basename(ed)}: plano ilegível: ${(e as Error).message}`);
-    return null;
+    throw new Error(`plano ilegível: ${(e as Error).message}`);
   }
 }
 
@@ -575,7 +548,7 @@ async function measure(): Promise<number> {
         ? postsOf(dir)
             .filter((p) => p.platform === "instagram" && typeof p.carousel_format === "string" && typeof p.worker_queue_key === "string" && p.status !== "deleted")
             .filter((p) => Date.now() - Date.parse(p.scheduled_at ?? "") >= MEASURE_AFTER_DAYS * 86_400_000 && !done.has(`${edicao}/${p.destaque}`))
-            .map((p) => ({ edicao, destaque: p.destaque, pedido: p.carousel_format as CarouselFormat, planejado: plannedFormat(dir, p.destaque), key: p.worker_queue_key as string }))
+            .map((p) => ({ edicao, dir, destaque: p.destaque, pedido: p.carousel_format as CarouselFormat, key: p.worker_queue_key as string }))
         : [],
     );
   const worker = resolveSocialWorkerUrl(platformConfig()).replace(/\/$/, "");
@@ -586,11 +559,13 @@ async function measure(): Promise<number> {
   for (const d of due) {
     const label = `${d.edicao}/${d.destaque}`;
     try {
+      // Só o `atual` depende do plano (reserva ou a vez dele).
+      const planejado = d.pedido === "atual" ? plannedFormat(d.dir, d.destaque) : null;
       const rec = await getJson(`${worker}/fired?key=${encodeURIComponent(d.key)}`, { headers: { "X-Diaria-Token": resolveSocialWorkerToken() } }, "registro do envio");
       const media_id = (rec.items as Array<{ post_id?: string | null }> | undefined)?.[0]?.post_id;
       if (!media_id) throw new Error("sem o id do post no registro do envio");
       const [media, insights] = await Promise.all([graph(`${media_id}?fields=permalink,timestamp,media_type,children{media_type}`, "post"), graph(`${media_id}/insights?metric=${METRICS.join(",")}`, "insights")]);
-      const row = toMeasurement({ edicao: d.edicao, destaque: d.destaque, pedido: d.pedido, planejado: d.planejado, media_id, medido_em: new Date().toISOString() }, media, insights);
+      const row = toMeasurement({ edicao: d.edicao, destaque: d.destaque, pedido: d.pedido, planejado, media_id, medido_em: new Date().toISOString() }, media, insights);
       mkdirSync(dirname(file), { recursive: true });
       appendFileSync(file, JSON.stringify(row) + "\n");
       rows.push(row);
