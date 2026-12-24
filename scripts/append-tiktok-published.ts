@@ -28,7 +28,7 @@
  * recusado.
  */
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
-import { appendSocialPosts, type PostEntry } from "./lib/social-published-store.ts";
+import { appendSocialPosts, keepSentCarouselFormat, type PostEntry } from "./lib/social-published-store.ts";
 import { isTikTokPostUrl } from "./lib/tiktok-carousel.ts";
 import { SOCIAL_CAROUSEL_FORMATS } from "./lib/narrative-carousel.ts"; // #16582
 
@@ -76,7 +76,7 @@ function main() {
     console.error(`ERRO: ${built.error}`);
     process.exit(1);
   }
-  appendSocialPosts(publishedPath, [built.entry]);
+  appendSocialPosts(publishedPath, [keepSentCarouselFormat(publishedPath, built.entry)]);
   console.log(`OK tiktok/${built.entry.destaque} — ${built.entry.status} — gravado em ${publishedPath}`);
 }
 

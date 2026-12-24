@@ -56,4 +56,4 @@ O vídeo único vai para a fila como `REELS`, com a capa do slide 1, e não tem 
 
 O Worker monta o carrossel na Meta 10 minutos antes do horário e na hora só publica (#16511); montagem lenta segura o post por até 6 minutos. Se o Worker voltar a uma versão anterior ao #16511, rode `POST /rearm` em seguida: sem isso, os carrosséis com vídeo já agendados saem 10 minutos antes. Ele cria os slides de vídeo e, se algum falhar antes de o post existir, publica os mesmos slides parados. O registro fica em `GET /video-fallbacks`, e o alarme `worker-dlq-alarm.ts` (a cada 6 h) abre uma issue. Se não der para provar que o post com vídeo não saiu, ele não publica a segunda versão: vai para a DLQ como envio ambíguo. Medido em 22/12/2026 com 8 vídeos e 1 imagem, sem publicar: 84 s até o carrossel ficar pronto, para um teto de 130 s.
 
-O que cada outra rede recebe está em "As outras redes", abaixo.
+O que cada outra rede recebe está em "As outras redes", acima.

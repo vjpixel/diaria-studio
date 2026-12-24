@@ -94,6 +94,7 @@ describe("reschedule-edition-destaque com id cru", () => {
       fbMessage: async () => {
         throw new Error("Facebook GET 555 sem message (HTTP 400).");
       },
+      fbMedia: () => ({ format: "photo" }),
       fbPublish: async () => (writes.push("publish"), { kind: "created", id: "n", url: "u" }),
       fbPresence: async () => ({ status: "exists" }),
       fbDelete: async () => void writes.push("delete"),

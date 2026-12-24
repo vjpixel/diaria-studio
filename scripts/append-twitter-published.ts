@@ -36,7 +36,7 @@
  * os demais canais (que sempre gravam o horário agendado, nunca `null`).
  */
 
-import { appendSocialPosts, PostEntry } from "./lib/social-published-store.ts";
+import { appendSocialPosts, keepSentCarouselFormat, PostEntry } from "./lib/social-published-store.ts";
 import { expandFileArgs, parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { SOCIAL_CAROUSEL_FORMATS } from "./lib/narrative-carousel.ts"; // #16582
 
@@ -93,7 +93,7 @@ function main() {
     ...(carouselFormat ? { carousel_format: carouselFormat } : {}),
   };
 
-  appendSocialPosts(publishedPath, [entry]);
+  appendSocialPosts(publishedPath, [keepSentCarouselFormat(publishedPath, entry)]);
   console.log(`OK twitter/${destaque} — ${status} — gravado em ${publishedPath}`);
 }
 

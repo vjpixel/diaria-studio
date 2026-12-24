@@ -12,7 +12,10 @@ import { resolveNarrativeVideo, resolveSocialCarousel, type NarrativeManifestEnt
 import { resolveTwitterImages } from "../scripts/prep-twitter-posts.ts";
 import { facebookOutcomeEntry, planFacebookRepost } from "../scripts/publish-facebook.ts";
 import { buildTikTokEntry } from "../scripts/append-tiktok-published.ts";
-import type { PostEntry } from "../scripts/lib/social-published-store.ts";
+import { prepTikTokPosts } from "../scripts/prep-tiktok-posts.ts";
+import { fbRepostMedia } from "../scripts/reschedule-edition-destaque.ts";
+import { executeDestaqueReschedule, type RescheduleDeps } from "../scripts/lib/edition-destaque-reschedule.ts";
+import { appendSocialPosts, keepSentCarouselFormat, type PostEntry } from "../scripts/lib/social-published-store.ts";
 
 const URL_D1 = "https://example.com/noticia-1";
 const URL_D2 = "https://example.com/noticia-2";
@@ -80,5 +83,62 @@ describe("#16582 peça aprovada nas outras redes", () => {
     const ok = buildTikTokEntry({ ...base, "carousel-format": "video_parado" });
     assert.equal(ok.ok && ok.entry.carousel_format, "video_parado");
     assert.equal(buildTikTokEntry({ ...base, "carousel-format": "reels" }).ok, false);
+  });
+
+  const entry: PostEntry = {
+    platform: "facebook", page: "diaria", destaque: "d1", status: "scheduled", url: null, fb_post_id: "old",
+    scheduled_at: "2026-12-25T12:00:00-03:00", media_format: "carousel", carousel_format: "desenho",
+  };
+
+  it("reschedule do destaque: recria o ilustrado; sem o manifesto, falha antes de qualquer escrita", async (t) => {
+    assert.deepEqual(fbRepostMedia(edition(t, [desenho]), entry), { format: "carousel", urls: stills("d1") });
+
+    const dir = edition(t, []);
+    const calls: string[] = [];
+    const deps = {
+      listQueue: async () => [{ key: "queue:li", text: "t" }],
+      enqueue: async () => (calls.push("enqueue"), { key: "n" }),
+      fbMessage: async () => "legenda",
+      fbMedia: (e: PostEntry) => fbRepostMedia(dir, e),
+      fbPublish: async () => (calls.push("fbPublish"), { kind: "failed", reason: "x" }),
+      fbDelete: async () => void calls.push("fbDelete"),
+      record: () => void calls.push("record"),
+    } as unknown as RescheduleDeps;
+    const newAt = "2026-12-25T15:00:00-03:00";
+    const li: PostEntry = { platform: "linkedin", destaque: "d1", status: "scheduled", url: null, scheduled_at: entry.scheduled_at, worker_queue_key: "queue:li" };
+    await assert.rejects(executeDestaqueReschedule([{ entry: li, newAt }, { entry, newAt }], deps), /carrossel_ilustrado_ausente[\s\S]*Nada foi alterado/);
+    assert.deepEqual(calls, []);
+  });
+
+  for (const [nome, manifest, d] of [["ilustrado", desenho, "d1"], ["vídeo", video, "d2"]] as const) {
+    it(`TikTok sem carousel_cta_tiktok pula o destaque com ${nome} (#13709)`, (t) => {
+      const dir = edition(t, [manifest]);
+      writeFileSync(join(dir, "03-social.md"), `# Social\n\n## ${d}\n\nTexto do destaque.\n`);
+      const images = Object.fromEntries(
+        ["4x5", "carousel_p1", "carousel_p2", "carousel_p3", "carousel_cta"].map((k) => [`${d}_${k}`, { url: `https://cdn.example/${k}.jpg` }]),
+      );
+      const file = join(dir, "06-public-images.json");
+      const run = () =>
+        prepTikTokPosts(dir, {
+          editionDate: "261225",
+          now: Date.parse("2026-12-25T06:00:00-03:00"),
+          logRoot: dir,
+        });
+      writeFileSync(file, JSON.stringify({ images }));
+      const sem = run();
+      assert.deepEqual(sem.posts, []);
+      assert.match(sem.skipped[0].reason, /carousel_cta_tiktok/);
+      writeFileSync(file, JSON.stringify({ images: { ...images, carousel_cta_tiktok: { url: "https://cdn.example/tt.jpg" } } }));
+      assert.equal(run().posts[0].images.at(-1)?.url, "https://cdn.example/tt.jpg");
+    });
+  }
+
+  it("regravação de send_unknown sem --carousel-format mantém o formato", (t) => {
+    const path = join(edition(t, []), "_internal", "06-social-published.json");
+    const base: PostEntry = { platform: "tiktok", destaque: "d1", url: null, status: "send_unknown", scheduled_at: null };
+    appendSocialPosts(path, [{ ...base, carousel_format: "desenho" }]);
+    assert.equal(keepSentCarouselFormat(path, { ...base, status: "scheduled" }).carousel_format, "desenho");
+    assert.equal(keepSentCarouselFormat(path, { ...base, status: "scheduled", carousel_format: "video_parado" }).carousel_format, "video_parado");
+    assert.equal(keepSentCarouselFormat(path, { ...base, destaque: "d2", status: "scheduled" }).carousel_format, undefined);
   });
 });

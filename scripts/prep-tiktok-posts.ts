@@ -68,6 +68,7 @@ import {
   TIKTOK_MAX_LEAD_HOURS,
   TIKTOK_PHOTO_MAX_IMAGES,
 } from "./lib/tiktok-carousel.ts";
+import { TIKTOK_CAROUSEL_CTA_IMAGE_KEY } from "./lib/daily-carousel-card.ts";
 import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893
 import { resolveNarrativeVideo, resolveSocialCarousel, withNetworkCta, type SocialCarouselFormat } from "./lib/narrative-carousel.ts"; // #16582
 import {
@@ -240,7 +241,14 @@ export function prepTikTokPosts(
       const imgs = resolveTikTokCarouselImages(publicImages, d, { swipeCover: isCarouselSwipeIndicatorEnabled() }); // #14893
       const normal = imgs.ok ? imgs.urls : null;
       const video = resolveNarrativeVideo(editionDir, d);
-      const carousel = video ? { urls: withNetworkCta(video.stills, normal), format: null } : resolveSocialCarousel(editionDir, d, normal);
+      // #13709: o convite da peça é o do Instagram. Sem o slide do TikTok, o destaque é pulado.
+      const ctaUrl = publicImages?.[TIKTOK_CAROUSEL_CTA_IMAGE_KEY]?.url;
+      const ttCta = ctaUrl ? [ctaUrl] : null;
+      const carousel = video ? { urls: withNetworkCta(video.stills, ttCta), format: null } : resolveSocialCarousel(editionDir, d, normal);
+      if (!ttCta && (video || carousel.format === "desenho")) {
+        return { skip: publicImagesError ?? `${TIKTOK_CAROUSEL_CTA_IMAGE_KEY} ausente em 06-public-images.json: TikTok pulado, a peça sairia com o convite do Instagram (#13709)` };
+      }
+      if (!video && carousel.format === "desenho" && carousel.urls) carousel.urls = withNetworkCta(carousel.urls, ttCta);
       const urls = carousel.urls;
       if (!urls) return { skip: publicImagesError ?? (imgs.ok ? "carrossel vazio" : imgs.reason) };
       const block = socialBlock(socialMd, d);
