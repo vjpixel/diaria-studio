@@ -3,12 +3,12 @@
  * gmail-reply.ts (#16663) — responde uma conversa do Gmail pelo alias, sem Chrome.
  *
  * Uso:
- *   npx tsx scripts/gmail-reply.ts --message-id ID --body-file resposta.txt --from pixel@diar.ia.br
+ *   npx tsx scripts/gmail-reply.ts --message-id ID --body-file resposta.txt --from ALIAS
  *     cria o RASCUNHO, relê e confere. Não envia.
  *   ... --send
  *     envia (o rascunho já criado, se conferir) e confere nos Enviados que saiu uma vez.
  *
- * `ID` é o id da mensagem recebida na API do Gmail (o mesmo que o conector
+ * `ALIAS` é o remetente (o alias do editor em diar.ia.br). `ID` é o id da mensagem recebida na API do Gmail (o mesmo que o conector
  * mostra). O arquivo é texto puro.
  *
  * Exit: 0 ok; 1 recusado ou falhou, nada enviado; 2 uso; 3 saiu ou pode ter

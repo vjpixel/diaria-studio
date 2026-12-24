@@ -1,7 +1,7 @@
 /**
  * gmail-reply.ts (#16663)
  *
- * Responde uma conversa do Gmail por um alias de envio (ex.: pixel@diar.ia.br)
+ * Responde uma conversa do Gmail por um alias de envio (ex.: o do domínio diar.ia.br)
  * sem navegador. O conector do Gmail não tem campo de remetente.
  *
  * Armadilha: o Gmail troca em silêncio um `From` que não é alias verificado
