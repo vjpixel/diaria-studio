@@ -518,6 +518,23 @@ export function formatRouteIssueMarker(track: RouteTrack): string {
   return `${ROUTE_ISSUE_MARKER_PREFIX}${track}${ROUTE_ISSUE_MARKER_SUFFIX}`;
 }
 
+/** #16605 — sessões que se declaram como origem do roteamento (`--origem`). */
+export const ROUTE_ORIGENS = ["desbloqueia"] as const;
+export type RouteOrigem = (typeof ROUTE_ORIGENS)[number];
+
+/** #16605 — marcador de origem, em linha própria logo abaixo do `route-issue`
+ * (o parser daquele exige `track=X -->` exato). */
+export function formatRouteOrigemMarker(origem: RouteOrigem): string {
+  return `<!-- route-origem: ${origem} -->`;
+}
+
+/** #16605 — o comentário é um roteamento com essa origem? Só vale a 2ª linha:
+ * citação do marcador no motivo ou em prosa não conta. */
+export function hasRouteOrigem(body: string, origem: RouteOrigem): boolean {
+  if (parseRouteIssueMarkerAtStart(body) === null) return false;
+  return body.trimStart().split("\n")[1]?.trim() === formatRouteOrigemMarker(origem);
+}
+
 /**
  * Extrai o `track` do marcador `<!-- route-issue: track=X -->` de um corpo
  * de comentário, se presente e válido (um dos `ROUTE_TRACKS`). Tolerante a

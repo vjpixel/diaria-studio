@@ -252,6 +252,9 @@ import {
   autoMotivoForTrack,
   diffRouteLabelPlan,
   formatRouteIssueMarker,
+  formatRouteOrigemMarker,
+  ROUTE_ORIGENS,
+  type RouteOrigem,
   labelsForNewIssue,
   motivoValidationError,
   planRouteLabels,
@@ -365,6 +368,9 @@ export interface RouteIssueOptions {
   /** #13605 — não soltar a claim da própria sessão depois do roteamento
    * (default: solta, ver `scripts/lib/route-claim-release.ts`). */
   keepClaim?: boolean;
+  /** #16605 — sessão de origem, gravada no comentário. O scan do
+   * `/diaria-desbloqueia` só trata como revisão a rota com origem própria. */
+  origem?: RouteOrigem;
   /** #14557 — remover `decisao-registrada` ao rotear para `overnight`/
    * `develop`. Caso de origem: decisão do editor que fechou só parte do
    * trabalho, com o resto mecânico; a label de proveniência (#6223, nunca
@@ -491,9 +497,10 @@ function buildCommentBody(
   reason: string | undefined,
   autoDeferUntilYmd?: string,
   executionBlockMarker?: string,
+  origem?: RouteOrigem,
 ): string {
   const marker = formatRouteIssueMarker(track);
-  const lines = [marker, "", `Roteado para **${track}**${reason ? ` — ${reason}` : "."}`];
+  const lines = [marker, ...(origem ? [formatRouteOrigemMarker(origem)] : []), "", `Roteado para **${track}**${reason ? ` — ${reason}` : "."}`];
   // #6272 — deferimento vago (not-this-week/next-month) pareado com marcador
   // aguardando-ate: auto-computado. Registrar a data no próprio comentário
   // (não só no marcador do corpo) pra quem lê o histórico da issue não
@@ -911,7 +918,7 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
               : { tipo: "externo", descricao: reasonTrimmed },
         })
       : undefined;
-  const commentBody = buildCommentBody(track, reason, autoDeferUntilYmd, executionBlockMarker) +
+  const commentBody = buildCommentBody(track, reason, autoDeferUntilYmd, executionBlockMarker, options.origem) +
     (options.overrideNewer ? `\n\nSobreposição de roteamento mais novo: ${options.overrideNewer.trim()}` : "") +
     (options.overrideDecision
       ? `\n\nSobreposição da decisão do editor` +
@@ -1236,6 +1243,8 @@ interface ParsedArgs {
   force?: boolean;
   /** #13605 — não soltar a claim da própria sessão. */
   keepClaim?: boolean;
+  /** #16605 — `--origem` cru. */
+  origem?: string;
   /** #14557 — remover `decisao-registrada` (só overnight/develop). */
   clearDecisionLabel?: boolean;
   /** #13671 — sessão que roteia (injetado pelo hook). */
@@ -1266,6 +1275,11 @@ function parseRawArgs(argv: string[]): ParsedArgs | { error: string } {
     }
     else if (a === "--force") out.force = true;
     else if (a === "--keep-claim") out.keepClaim = true;
+    else if (a === "--origem") {
+      const value = argv[++i];
+      if (!value || value.startsWith("--")) return { error: `${a} exige valor` };
+      out.origem = value;
+    }
     else if (a === "--clear-decision-label") out.clearDecisionLabel = true;
     else if (a === "--session-id") {
       const value = argv[++i];
@@ -1314,8 +1328,12 @@ export function parseArgs(argv: string[]): RouteIssueOptions | { error: string }
   if (raw.sessao && raw.sessao !== "continuo" && raw.sessao !== "overnight" && raw.sessao !== "develop") {
     return { error: `--sessao inválido: "${raw.sessao}". Válidos: continuo, overnight, develop` };
   }
+  if (raw.origem !== undefined && !(ROUTE_ORIGENS as readonly string[]).includes(raw.origem)) {
+    return { error: `--origem inválida: "${raw.origem}". Válidas: ${ROUTE_ORIGENS.join(", ")}` };
+  }
   return {
     issue,
+    ...(raw.origem ? { origem: raw.origem as RouteOrigem } : {}),
     ...(isDefaultIssueRepo(ref.repo) ? {} : { repo: ref.repo }),
     track: track as RouteTrack,
     reason,
@@ -1354,12 +1372,12 @@ function parseForCreateArgs(argv: string[]): ForCreateOptions | { error: string 
 export const CLI_SPEC: CliSpec = {
   script: "scripts/route-issue.ts",
   booleans: ["for-create", "force", "keep-claim", "clear-decision-label"],
-  values: ["issue", "track", "reason", "motivo", "until", "body", "depends-on", "sessao", "triaged-at", "override-newer", "override-decision", "override-unblock", "override-reroute", "session-id"],
+  values: ["issue", "track", "reason", "motivo", "until", "body", "depends-on", "sessao", "triaged-at", "override-newer", "override-decision", "override-unblock", "override-reroute", "origem", "session-id"],
   usage: [
     "uso: npx tsx scripts/route-issue.ts --issue N|owner/repo#N --track {track} [--reason <texto>] [--motivo <m>]",
     "  [--until AAAA-MM-DD] [--depends-on N] [--sessao continuo|overnight|develop] [--triaged-at <iso>]",
     "  [--override-newer <motivo>] [--override-decision <motivo>] [--override-unblock <motivo>]",
-    "  [--override-reroute <motivo>] [--force] [--keep-claim] [--clear-decision-label] [--session-id ID] [--help | -h]",
+    "  [--origem desbloqueia] [--override-reroute <motivo>] [--force] [--keep-claim] [--clear-decision-label] [--session-id ID] [--help | -h]",
     "  --clear-decision-label: só com --track overnight|develop; remove decisao-registrada (decisão parcial, #14557)",
     "uso: npx tsx scripts/route-issue.ts --for-create --track {track} [--motivo <m>] [--until AAAA-MM-DD] [--body <texto>]",
     "",

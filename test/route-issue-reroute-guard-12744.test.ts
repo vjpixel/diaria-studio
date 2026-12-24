@@ -10,7 +10,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { parseArgs, routeIssue } from "../scripts/route-issue.ts";
-import { parseRouteIssueMarkerAtStart } from "../scripts/lib/issue-route.ts";
+import { hasRouteOrigem, parseRouteIssueMarkerAtStart } from "../scripts/lib/issue-route.ts";
 import { formatDecisionMarker } from "../scripts/lib/issue-decisions.ts";
 import {
   detectIgnoredDecision,
@@ -194,5 +194,27 @@ describe("#12744 — decisão do editor ignorada por --motivo trade-off (caso #1
     assert.equal(result.ok, false);
     assert.match(result.error ?? "", /decisão do editor registrada em 2026-11-10/);
     assert.equal(wrote, false);
+  });
+});
+
+describe("#16605 — --origem grava o marcador em linha própria", () => {
+  it("o comentário leva a origem abaixo do route-issue, que segue legível", () => {
+    const { result, commentBody } = run({ track: "develop", reason: "exige o Neo", origem: "desbloqueia" }, []);
+    assert.equal(result.ok, true, result.error);
+    assert.equal(parseRouteIssueMarkerAtStart(commentBody), "develop");
+    assert.equal(hasRouteOrigem(commentBody, "desbloqueia"), true);
+  });
+
+  it("sem --origem, nenhum marcador de origem", () => {
+    const { commentBody } = run({ track: "develop", reason: "exige o Neo" }, []);
+    assert.equal(commentBody.includes("route-origem"), false);
+  });
+
+  it("CLI aceita desbloqueia e recusa outro valor ou valor ausente", () => {
+    const parsed = parseArgs(["--issue", "1", "--track", "develop", "--origem", "desbloqueia"]);
+    assert.ok(!("error" in parsed));
+    assert.equal(parsed.origem, "desbloqueia");
+    assert.ok("error" in parseArgs(["--issue", "1", "--track", "develop", "--origem", "overnight"]));
+    assert.ok("error" in parseArgs(["--issue", "1", "--track", "develop", "--origem"]));
   });
 });

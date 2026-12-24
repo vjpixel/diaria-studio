@@ -1356,10 +1356,15 @@ export function filterOutDirtyWorktrees(
   return { kept, skipped };
 }
 
+/** #16587: corpo de PR esquecido na raiz, como sai no `status --porcelain -z`. */
+const DISPOSABLE_UNTRACKED_RE = /^\?\? pr-body[^/]*\.md$/;
+
 /**
  * `git status --porcelain` no worktree — `true` se há qualquer modificação
  * rastreada ou arquivo untracked, `false` se limpo, `null` se o comando
- * falhou (tratado como sujo por `filterOutDirtyWorktrees`).
+ * falhou (tratado como sujo por `filterOutDirtyWorktrees`). Com
+ * `ignorePrBody` (#16587), `pr-body*.md` NÃO rastreado na raiz não conta: só
+ * para worktree com a entrega provada (mergeado ou fechado pelo trem).
  *
  * **Diretório INEXISTENTE devolve `false`, não `null` (review do PR #7317).**
  * Worktree cujo diretório sumiu (apagado à mão, criação que abortou no meio)
@@ -1379,16 +1384,19 @@ export function filterOutDirtyWorktrees(
  * produto versionável, e incluir `--ignored` marcaria como sujo todo
  * worktree com `node_modules/`, o que na prática desligaria o cleanup.
  */
-export function isWorktreeDirtySafe(path: string): boolean | null {
+export function isWorktreeDirtySafe(path: string, options: { ignorePrBody?: boolean } = {}): boolean | null {
   try {
     if (!existsSync(path)) return false;
-    const result = spawnSync("git", ["status", "--porcelain"], {
+    // `-z`: nome sem aspas nem escape, para o casamento do #16587.
+    const result = spawnSync("git", ["status", "--porcelain", "-z"], {
       cwd: path,
       encoding: "utf8",
       timeout: GH_TIMEOUT_MS,
     });
     if (result.status !== 0) return null;
-    return (result.stdout ?? "").trim().length > 0;
+    return (result.stdout ?? "")
+      .split("\0")
+      .some((e) => e !== "" && !(options.ignorePrBody && DISPOSABLE_UNTRACKED_RE.test(e)));
   } catch {
     return null;
   }
@@ -1575,7 +1583,8 @@ export function runMainWithCheckers(
     listWorktrees: () => WorktreeEntry[];
     listActiveSessions: () => ActiveSessionsProbe;
     listProcesses: () => ProcessInfo[];
-    isWorktreeDirty: (path: string) => boolean | null;
+    /** #16587: `ignorePrBody` só vem ligado para worktree com a entrega provada. */
+    isWorktreeDirty: (path: string, options?: { ignorePrBody?: boolean }) => boolean | null;
     removeWorktree: (path: string, processes: ProcessInfo[]) => GitRemovalResult;
     removeWorktreeDir: (path: string) => { dirRemoved: boolean; errors: string[] };
     findHusks: (worktreesDir: string, tracked: Set<string>) => string[];
@@ -1678,7 +1687,8 @@ export function runMainWithCheckers(
     for (const e of locked) {
       const decision: LockedWorktreeDecision = canExamineLocked
         ? classifyLockedWorktree(e, {
-            isDirty: checkers.isWorktreeDirty,
+            // #16587: a liberação exige entrega provada, então o pr-body não segura.
+            isDirty: (path) => checkers.isWorktreeDirty(path, { ignorePrBody: true }),
             headSha: checkers.headSha!,
             hasOpenPr: checkers.hasOpenPr,
             mergedPrHeadMatches: checkers.mergedPrHeadMatches!,
@@ -1864,10 +1874,21 @@ export function runMainWithCheckers(
     // worktree com trabalho não-commitado nunca é removido, mesmo com branch
     // mergeada, mesmo órfão+stale, mesmo abandonado, mesmo já enviado
     // (#11446). Ver docblock de `filterOutDirtyWorktrees`.
-    const { kept: toRemove, skipped: dirtySkipped } = filterOutDirtyWorktrees(
-      [...mergedRemovalEffective, ...orphanedStaleRemoval, ...abandonedRemoval, ...pushedCleanRemoval, ...trainClosedRemoval, ...lockedReleased],
-      checkers.isWorktreeDirty,
-    );
+    const eligible = [...mergedRemovalEffective, ...orphanedStaleRemoval, ...abandonedRemoval, ...pushedCleanRemoval, ...trainClosedRemoval, ...lockedReleased];
+    // #16587: o pr-body esquecido só é ignorado com a entrega provada. Os demais
+    // seletores preservam (o autor pode ter morrido antes do `gh pr create`). A
+    // unidade fechada pelo trem que outro seletor pegou primeiro é conferida aqui.
+    const delivered = new Set([...mergedRemovalEffective, ...trainClosedRemoval, ...lockedReleased].map((e) => e.path));
+    const isTrainClosed = (e: WorktreeEntry): boolean =>
+      !!(checkers.headSha && checkers.isTrainClosedUnit) &&
+      selectTrainClosedForRemoval([e], [], checkers.headSha, checkers.isTrainClosedUnit, checkers.hasOpenPr).length > 0;
+    const { kept: toRemove, skipped: dirtySkipped } = filterOutDirtyWorktrees(eligible, (path) => {
+      const dirty = checkers.isWorktreeDirty(path);
+      if (dirty !== true) return dirty;
+      const entry = eligible.find((e) => e.path === path)!;
+      if (!delivered.has(path) && !isTrainClosed(entry)) return true;
+      return checkers.isWorktreeDirty(path, { ignorePrBody: true });
+    });
 
     console.log(
       `[cleanup-merged-worktrees] ${candidates.length} worktree(s) encontrados, ` +
@@ -2077,7 +2098,7 @@ export function buildRealCheckers(repoRoot: string): Parameters<typeof runMainWi
     listActiveSessions: () => listActiveSessionsSafe(repoRoot),
     listProcesses: listProcessesForWorktreeGuard, // fail-soft: guard antes do git (#8661)
     listProcessesStrict, // #14335: varredura de órfãos
-    isWorktreeDirty: (path) => isWorktreeDirtySafe(path),
+    isWorktreeDirty: (path, options) => isWorktreeDirtySafe(path, options),
     removeWorktree: (path, processes) => removeWorktreeSafe(path, repoRoot, processes, { rescue }),
     removeWorktreeDir: (path) => removeWorktreeDirSafely(path),
     findHusks: (worktreesDir, tracked) => findWorktreeHusks(worktreesDir, tracked),
