@@ -93,17 +93,18 @@ env:
 # executa dependência do npm.
 jobs:
   build:
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
     outputs:
       changed: ${{ steps.diff.outputs.changed }}
-      base-sha: ${{ steps.diff.outputs.base-sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: master
+          # Mesmo commit do `publish`, para o patch aplicar.
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -161,7 +162,6 @@ jobs:
           # `add` + `diff --cached`: página NOVA (untracked) também conta.
           git add -- workers/site/public/index.html workers/site/public/archive workers/site/public/feed.xml workers/site/public/videos
           git diff --cached --binary > "$RUNNER_TEMP/regen.patch"
-          echo "base-sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if [ -s "$RUNNER_TEMP/regen.patch" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "Mudou:"
@@ -219,8 +219,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # Commit de master sobre o qual o patch foi gerado.
-          ref: ${{ needs.build.outputs.base-sha }}
+          # O commit que disparou a run, nunca um valor vindo do `build`: quem
+          # roda npm não escolhe o código que roda com o token (#16865).
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Baixar o patch
@@ -257,10 +258,11 @@ jobs:
           git config user.email "372935727+diaria-ci-pr[bot]@users.noreply.github.com"
 
           git checkout -B "$BRANCH"
-          # `--include`: o patch vem do job que rodou código do npm; nada fora de
-          # `workers/site/public/` entra (nem o script de merge, que roda com o
-          # token).
-          git apply --index --include='workers/site/public/*' "$RUNNER_TEMP/regen.patch"
+          # O patch vem do job que rodou código do npm: só entra o que este
+          # workflow gera (nem o script de merge, que roda com o token).
+          bash .github/scripts/apply-bot-patch.sh "$RUNNER_TEMP/regen.patch" \
+            workers/site/public/index.html workers/site/public/archive \
+            workers/site/public/feed.xml workers/site/public/videos
           git commit -m "chore(#7686): regenera home das 06:00 BRT" \
                      -m "Regeneração automática de workers/site/public/index.html e do índice do acervo (workers/site/public/archive/, #8353) para incluir a edição cuja data de envio chegou. Gerado por .github/workflows/regen-home.yml."
           git push --force origin "$BRANCH"

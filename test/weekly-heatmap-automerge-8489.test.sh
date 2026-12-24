@@ -36,9 +36,11 @@ SCRIPT="$(cat "$SCRIPT_FILE")"
 #     última linha se repete). $2: exit code do `gh pr checks --watch`.
 # $3: quantas primeiras chamadas de watch falham (API oscilando). $4: quantas
 #     primeiras chamadas de merge falham. $5: estado que `gh pr view` devolve.
+# $6: checks fora de pass/skipping que `gh pr checks --json` lista. $7: exit
+#     code dessa listagem.
 # Ecoa "<rc>|<checks no momento do merge, ou vazio>|<nº de watches>".
 run_scenario() {
-  local counts="$1" watch_rc="$2" watch_fails="${3:-0}" merge_fails="${4:-0}" state="${5:-OPEN}"
+  local counts="$1" watch_rc="$2" watch_fails="${3:-0}" merge_fails="${4:-0}" state="${5:-OPEN}" bad="${6:-}" list_rc="${7:-0}"
   local tmp; tmp="$(mktemp -d)"
   printf '%s\n' "$counts" > "$tmp/counts"
   : > "$tmp/merged"; : > "$tmp/watches"; : > "$tmp/merges"; echo 0 > "$tmp/idx"
@@ -55,6 +57,7 @@ case "\$sub" in
     echo "\$n" > "$tmp/last-count"
     echo "\$n" ;;
   "pr checks")
+    case "\$*" in *"--json bucket"*) echo "$bad"; exit $list_rc ;; esac
     echo x >> "$tmp/watches"
     [ \$(wc -l < "$tmp/watches") -le $watch_fails ] && exit 1
     exit $watch_rc ;;
@@ -104,6 +107,14 @@ assert_eq "merge sempre falha -> erro" "1||2" "$R"
 # 3e. #16865: resposta perdida com o merge já feito -> sucesso.
 R="$(run_scenario "$(printf '14\n')" 0 0 9 MERGED)"
 assert_eq "merge 'falha' mas PR está MERGED -> ok" "0||2" "$R"
+
+# 3f. #16865: check CANCELADO sai 0 no --watch -> não mergeia.
+R="$(run_scenario "$(printf '14\n')" 0 0 0 OPEN "test: cancel")"
+assert_eq "check cancelado -> NÃO mergeia" "1||2" "$R"
+
+# 3g. #16865: listagem dos checks falhando -> não mergeia.
+R="$(run_scenario "$(printf '14\n')" 0 0 0 OPEN "" 1)"
+assert_eq "listagem de checks falha -> NÃO mergeia" "1||2" "$R"
 
 # 4. Nenhum check se registra -> erro, sem merge e sem watch.
 R="$(run_scenario "$(printf '0\n')" 0)"

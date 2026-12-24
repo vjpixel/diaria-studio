@@ -7,8 +7,8 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,8 +16,8 @@ import { parse } from "yaml";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-interface Step { uses?: string; run?: string }
-interface Job { environment?: string; needs?: string; steps: Step[] }
+interface Step { uses?: string; run?: string; with?: { ref?: string } }
+interface Job { if?: string; environment?: string; needs?: string; outputs?: object; steps: Step[] }
 
 describe("#16865: token do App fora do job que roda npm", () => {
   for (const file of ["regen-home.yml", "weekly-bug-heatmap.yml"]) {
@@ -34,32 +34,56 @@ describe("#16865: token do App fora do job que roda npm", () => {
       const runs = publish.steps.map((s) => s.run ?? "").join("\n");
       assert.doesNotMatch(runs, /\b(npm|npx|node|tsx)\b +\S/);
       assert.doesNotMatch(JSON.stringify(publish), /setup-node/);
-      assert.match(runs, /git apply --index --include=/);
+      assert.match(runs, /bash \.github\/scripts\/apply-bot-patch\.sh/);
+      assert.doesNotMatch(runs, /git apply/);
+      // O build não escolhe o código que roda com o token.
+      assert.equal(build.if, "github.ref == 'refs/heads/master'");
+      assert.deepEqual(Object.keys(build.outputs ?? {}), ["changed"]);
+      const checkout = publish.steps.find((s) => s.uses?.startsWith("actions/checkout@"));
+      assert.equal(checkout?.with?.ref, "${{ github.sha }}");
     });
   }
 
-  it("git apply --include deixa de fora arquivo fora dos caminhos publicados", () => {
+});
+
+describe("#16865: apply-bot-patch.sh", { skip: process.platform === "win32" }, () => {
+  /** Gera o patch de `mudar` sobre uma base com `alvo.sh` e o aplica. */
+  function apply(mudar: (dir: string) => void, allowed: string[]) {
     const dir = mkdtempSync(join(tmpdir(), "apply-16865-"));
     try {
       const git = (...a: string[]) =>
         execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" });
       git("init", "-q");
-      writeFileSync(join(dir, "seed"), "x\n");
-      git("add", "seed");
+      writeFileSync(join(dir, "alvo.sh"), "linha 1\nlinha 2\nlinha 3\n");
+      git("add", "alvo.sh");
       git("commit", "-qm", "base");
-      mkdirSync(join(dir, "workers/site/public/archive/2"), { recursive: true });
-      mkdirSync(join(dir, ".github"), { recursive: true });
-      writeFileSync(join(dir, "workers/site/public/archive/2/index.html"), "novo\n");
-      writeFileSync(join(dir, ".github/evil.sh"), "echo\n");
+      mkdirSync(join(dir, "pub/archive/2"), { recursive: true });
+      mudar(dir);
       git("add", "-A");
-      writeFileSync(join(dir, "p.patch"), git("diff", "--cached", "--binary"));
+      writeFileSync(join(dir, ".git/p.patch"), git("diff", "--cached", "--binary", "-M"));
       git("reset", "-q", "--hard");
-      git("apply", "--index", "--include=workers/site/public/*", "p.patch");
-      assert.ok(existsSync(join(dir, "workers/site/public/archive/2/index.html")));
-      assert.ok(!existsSync(join(dir, ".github/evil.sh")));
+      const r = spawnSync("bash", [join(ROOT, ".github/scripts/apply-bot-patch.sh"), ".git/p.patch", ...allowed], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+      return { status: r.status, staged: git("diff", "--cached", "--name-only", "--no-renames").trim().split("\n") };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+
+  it("aplica o que está no escopo e deixa de fora o resto", () => {
+    const r = apply((dir) => {
+      writeFileSync(join(dir, "pub/archive/2/index.html"), "novo\n");
+      writeFileSync(join(dir, "evil.sh"), "echo\n");
+    }, ["pub/archive", "pub/index.html"]);
+    assert.equal(r.status, 0);
+    assert.deepEqual(r.staged, ["pub/archive/2/index.html"]);
+  });
+
+  it("rename de fora para dentro do escopo (apagaria o original) falha", () => {
+    const r = apply((dir) => renameSync(join(dir, "alvo.sh"), join(dir, "pub/archive/alvo.sh")), ["pub/archive"]);
+    assert.notEqual(r.status, 0);
   });
 });
 
