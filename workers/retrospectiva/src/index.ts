@@ -229,6 +229,9 @@ export async function resolveApoioIdentity(url: URL, env: Env): Promise<ApoioIde
 
 const HTML_HEADERS = { "Content-Type": "text/html; charset=utf-8" } as const;
 
+/** #16821: requisições cuja credencial passou num gate. Só elas gravam cookie. */
+const acceptedCredentials = new WeakSet<Request>();
+
 function htmlResponse(body: string, status = 200): Response {
   return new Response(body, { status, headers: HTML_HEADERS });
 }
@@ -447,6 +450,7 @@ async function handleCadastro(
   if (decideCadastroGate(normalized, kitState).state !== "allowed") {
     return cadastroTeaserResponse(env, path, canonical);
   }
+  acceptedCredentials.add(request);
 
   const article = await loadArticle(env, path);
   if (!article) return htmlResponse(anual.renderSlugNotFound(path, canonical), 404);
@@ -524,6 +528,7 @@ async function handleApoio(request: Request, env: Env, classified: Retrospectiva
   if (decideApoioGate(normalized, parseAllowlist(raw)).state !== "allowed") {
     return apoioTeaserResponse(env, path, canonical);
   }
+  acceptedCredentials.add(request);
 
   const article = await loadArticle(env, path);
   if (!article) return htmlResponse(mensal.renderCycleNotFound(path), 404);
@@ -573,6 +578,7 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
   if (decideApoioGate(normalized, allowlist).state !== "allowed") {
     return htmlResponse(manual.renderManualPaywall(aamm));
   }
+  acceptedCredentials.add(request);
 
   // 404 só para chave AUSENTE; erro de leitura é 503 (tentar de novo) e PDF
   // corrompido é 500 (problema nosso), para o monitoramento não confundir os três.
@@ -669,6 +675,7 @@ async function handleSemanal(request: Request, env: Env, produto: SemanalProduto
   if (decideApoioGate(email, allowlist).state !== "allowed") {
     return htmlResponse(semanal.renderSemanalPaywall(produto, data));
   }
+  acceptedCredentials.add(request);
   let pagina: string | null;
   try {
     pagina = await env.ARTICLES.get(semanalKvKey(produto, data));
@@ -730,7 +737,13 @@ import {
   hardenIdentityResponse,
   logRequestWithoutIdentity,
 } from "../../../scripts/lib/shared/identity-request.ts";
-import { identityCookie, redirectToCleanUrl, urlWithCookieIdentity } from "../../../scripts/lib/shared/identity-cookie.ts";
+import {
+  cookieLooksBlocked,
+  identityCookie,
+  redirectToCleanUrl,
+  urlWithCookieIdentity,
+  withCookieBlockedNotice,
+} from "../../../scripts/lib/shared/identity-cookie.ts";
 import { withSecurityHeaders, withVaryCookie } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
 /** #16371: identidade do link (token ou e-mail), fora da URL. */
 export const RETRO_ID_COOKIE = "__Host-diaria_retro_id";
@@ -746,6 +759,12 @@ function isGatedPageRequest(request: Request, url: URL): boolean {
   );
 }
 
+async function isValidCredential(request: Request, url: URL, env: Env): Promise<boolean> {
+  if (acceptedCredentials.has(request)) return true;
+  if (!url.searchParams.has(APOIO_GATE_TOKEN_QUERY_PARAM)) return false;
+  return (await resolveApoioIdentity(url, env)).via === "token";
+}
+
 export default withSecurityHeaders(withPageUsage("retrospectiva", {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     // #16371: no lugar do log de invocação, desligado no wrangler.toml.
@@ -756,13 +775,24 @@ export default withSecurityHeaders(withPageUsage("retrospectiva", {
     }
     // Link com credencial → 303 para a URL limpa. O PDF fica na própria URL:
     // gerenciador de download sem o cookie perderia o arquivo.
-    if (!url.pathname.endsWith(".pdf") && RETRO_ID_PARAMS.some((key) => url.searchParams.has(key))) {
-      return redirectToCleanUrl(url, RETRO_ID_PARAMS, identityCookie(RETRO_ID_COOKIE, url, RETRO_ID_PARAMS, RETRO_ID_TTL_SEC));
-    }
+    const hasCredential = !url.pathname.endsWith(".pdf") && RETRO_ID_PARAMS.some((key) => url.searchParams.has(key));
+    // HEAD (scanner de link) não passa pelo gate e não grava cookie.
+    if (hasCredential && request.method === "HEAD") return redirectToCleanUrl(url, RETRO_ID_PARAMS, null);
     // `?entrar=1` é o pedido de digitar outro e-mail: o cookie não se intromete.
     const identified = url.searchParams.has("entrar") ? null : urlWithCookieIdentity(request, RETRO_ID_COOKIE, RETRO_ID_PARAMS);
     const inner = identified ? new Request(identified, request) : request;
-    const response = await hardenIdentityResponse(inner, await routeRequest(inner, env), [APOIO_GATE_TOKEN_QUERY_PARAM]);
+    const routed = await routeRequest(inner, env);
+    // #16821: só grava depois de validar. Token vale se resolve no KV; e-mail,
+    // se passou no gate. Credencial recusada responde na própria URL (sem GTM
+    // nem cache) e não substitui o cookie que já havia.
+    if (hasCredential && (await isValidCredential(request, url, env))) {
+      const cookie = identityCookie(RETRO_ID_COOKIE, url, RETRO_ID_PARAMS, RETRO_ID_TTL_SEC);
+      return redirectToCleanUrl(url, RETRO_ID_PARAMS, cookie, { checkCookie: true });
+    }
+    let response = await hardenIdentityResponse(inner, routed, [APOIO_GATE_TOKEN_QUERY_PARAM]);
+    if (!hasCredential && cookieLooksBlocked(request, RETRO_ID_COOKIE)) {
+      response = await withCookieBlockedNotice(response);
+    }
     if (!identified) return withVaryCookie(response);
     const headers = new Headers(response.headers);
     headers.set("Cache-Control", "private, no-store");

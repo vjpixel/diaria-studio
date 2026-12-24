@@ -19,6 +19,7 @@ import {
 import { LEGACY_LINK_SIG_UNTIL, LINK_SIG_TTL_SEC } from "../scripts/lib/shared/link-sig-ttl.ts";
 import cursosWorker, { type Env as CursosEnv } from "../workers/cursos/src/index.ts";
 import pollWorker, { LEADERBOARD_ID_COOKIE, type Env as PollEnv } from "../workers/poll/src/index.ts";
+import { subscriberKvKey } from "../scripts/lib/shared/subscriber-verify.ts";
 import { signSetName } from "../workers/poll/src/setname-sig.ts";
 import retrospectivaWorker, { RETRO_ID_COOKIE } from "../workers/retrospectiva/src/index.ts";
 import { makeTrackedKv } from "./_helpers/make-tracked-kv.ts";
@@ -109,12 +110,30 @@ describe("#16371: cursos, 303 para a URL limpa", () => {
       cursosWorker.fetch(new Request(`https://cursos.diar.ia.br/?${Q}&utm_source=x`, { headers: { Cookie } }), e),
     );
     assert.equal(res.status, 303);
+    // Sessão já existente: nada a gravar, sem marcador.
     assert.equal(res.headers.get("Location"), "/?utm_source=x");
     const clean = await quiet(() =>
       cursosWorker.fetch(new Request("https://cursos.diar.ia.br/?utm_source=x", { headers: { Cookie } }), e),
     );
     assert.equal(clean.status, 200);
     assert.notEqual(await clean.text(), "teaser");
+  });
+
+  it("#16821: sessão nova marca a URL; sem o cookie de volta, avisa o bloqueio", async () => {
+    const e = env();
+    await e.CURSOS_SUBSCRIBERS.put(await subscriberKvKey(EMAIL), "active");
+    e.ASSETS = {
+      fetch: async () => new Response("<html><body>teaser</body></html>", { headers: { "Content-Type": "text/html" } }),
+    } as unknown as CursosEnv["ASSETS"];
+    const get = (path: string, headers: Record<string, string> = {}) =>
+      quiet(() => cursosWorker.fetch(new Request(`https://cursos.diar.ia.br${path}`, { headers }), e));
+    const login = await get(`/?${Q}`);
+    assert.equal(login.status, 303);
+    const target = login.headers.get("Location")!;
+    assert.match(target, /^\/\?c=\d+$/);
+    assert.match(await (await get(target)).text(), /<body><p role="alert" id="cookie-bloqueado"/);
+    assert.doesNotMatch(await (await get(target, { Cookie: cookiePair(login) })).text(), /cookie-bloqueado/);
+    assert.doesNotMatch(await (await get("/")).text(), /cookie-bloqueado/);
   });
 
   it("e-mail não confirmado segue no teaser, sem redirect", async () => {
@@ -155,6 +174,20 @@ describe("#16371: leaderboard, 303 + cookie", () => {
     }
   });
 
+  it("#16821: cada brand tem seu cookie; o da diaria não deixa a da clarice sem GTM", async () => {
+    const e = env();
+    const sig = await signSetName(SECRET, "clarice", EMAIL, "proven");
+    const res = await quiet(() =>
+      pollWorker.fetch(new Request(`https://eia.diar.ia.br/leaderboard?brand=clarice&${Q}&sig=${sig}`), e),
+    );
+    assert.equal(res.status, 303);
+    assert.ok(cookiePair(res).startsWith(`${LEADERBOARD_ID_COOKIE}_clarice=`));
+    const other = await quiet(() =>
+      pollWorker.fetch(new Request("https://eia.diar.ia.br/leaderboard", { headers: { Cookie: cookiePair(res) } }), e),
+    );
+    assert.match(await other.text(), /googletagmanager\.com/);
+  });
+
   it("assinatura inválida não redireciona nem grava cookie; cookie forjado não identifica", async () => {
     const e = env();
     await e.POLL.put(`score:${EMAIL}`, JSON.stringify({ total: 1 }));
@@ -176,17 +209,84 @@ describe("#16371: leaderboard, 303 + cookie", () => {
 });
 
 describe("#16371: retrospectiva, 303 + cookie", () => {
+  const TOKEN = "a".repeat(32);
   const env = () => ({ ARTICLES: makeTrackedKv(), ALLOWLIST: makeTrackedKv() }) as never;
 
-  it("`?t=` e `?email=` saem da URL e o cookie devolve a identidade", async () => {
-    for (const q of [`t=${"a".repeat(32)}`, Q]) {
+  /** Env em que o token resolve e o e-mail apoia. */
+  const envApoiador = async () => {
+    const e = { ARTICLES: makeTrackedKv(), ALLOWLIST: makeTrackedKv() };
+    await e.ALLOWLIST.put(`apoiotoken:${TOKEN}`, EMAIL);
+    await e.ALLOWLIST.put("emails", JSON.stringify([EMAIL]));
+    return e as never;
+  };
+
+  it("`?t=` e `?email=` válidos saem da URL e o cookie devolve a identidade", async () => {
+    for (const q of [`t=${TOKEN}`, Q]) {
+      const e = await envApoiador();
       const res = await quiet(() =>
-        retrospectivaWorker.fetch(new Request(`https://retrospectiva.diar.ia.br/2611?${q}&utm_source=x`), env()),
+        retrospectivaWorker.fetch(new Request(`https://retrospectiva.diar.ia.br/2611?${q}&utm_source=x`), e),
       );
       assert.equal(res.status, 303, q);
-      assert.equal(res.headers.get("Location"), "/2611?utm_source=x");
+      assert.match(res.headers.get("Location")!, /^\/2611\?utm_source=x&c=\d+$/);
       assert.ok(cookiePair(res).startsWith(`${RETRO_ID_COOKIE}=`));
     }
+  });
+
+  it("#16821: credencial inválida não grava cookie nem substitui o bom", async () => {
+    const e = await envApoiador();
+    const Cookie = `${RETRO_ID_COOKIE}=${encodeURIComponent(Q)}`;
+    const urls = [
+      `/2611?t=${"b".repeat(32)}`,
+      "/2611?t=quebrado",
+      "/2611?email=outra%40example.com",
+      "/manual-de-bolso/2611?email=outra%40example.com",
+      "/atualiza-ai/261201?email=outra%40example.com",
+    ];
+    for (const path of urls) {
+      const res = await quiet(() =>
+        retrospectivaWorker.fetch(new Request(`https://retrospectiva.diar.ia.br${path}`, { headers: { Cookie } }), e),
+      );
+      assert.notEqual(res.status, 303, path);
+      assert.equal(res.headers.get("Set-Cookie"), null, path);
+      assert.match(res.headers.get("Cache-Control")!, /no-store/, path);
+      assert.equal(res.headers.get("Referrer-Policy"), "no-referrer", path);
+      assert.doesNotMatch(await res.text(), /googletagmanager\.com/, path);
+    }
+  });
+
+  it("#16821: no gate de cadastro, só grava o e-mail que o Kit confirma", async () => {
+    const original = globalThis.fetch;
+    let state = "cancelled";
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ subscribers: [{ state, email_address: EMAIL }] }), {
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch;
+    try {
+      const e = { ARTICLES: makeTrackedKv(), KIT_API_KEY: "k" } as never;
+      const get = () =>
+        quiet(() => retrospectivaWorker.fetch(new Request(`https://retrospectiva.diar.ia.br/2025?${Q}`), e));
+      assert.equal((await get()).headers.get("Set-Cookie"), null);
+      state = "active";
+      const ok = await get();
+      assert.equal(ok.status, 303);
+      assert.ok(cookiePair(ok).startsWith(`${RETRO_ID_COOKIE}=`));
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("#16821: URL limpa sem o cookie avisa que o navegador bloqueou", async () => {
+    const e = await envApoiador();
+    const get = (path: string, headers: Record<string, string> = {}) =>
+      quiet(() => retrospectivaWorker.fetch(new Request(`https://retrospectiva.diar.ia.br${path}`, { headers }), e));
+    const login = await get(`/2611?t=${TOKEN}`);
+    const target = login.headers.get("Location")!;
+    assert.match(await (await get(target)).text(), /id="cookie-bloqueado"/);
+    assert.doesNotMatch(await (await get(target, { Cookie: cookiePair(login) })).text(), /cookie-bloqueado/);
+    // Link salvo ou repassado depois: o marcador venceu.
+    const old = Math.floor(Date.now() / 60_000) - 60;
+    assert.doesNotMatch(await (await get(`/2611?c=${old}`)).text(), /cookie-bloqueado/);
+    assert.doesNotMatch(await (await get("/2611")).text(), /cookie-bloqueado/);
   });
 
   it("URL limpa com cookie responde como a URL com o e-mail respondia; `?entrar=1` mostra o form", async () => {
