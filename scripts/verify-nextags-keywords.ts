@@ -19,7 +19,9 @@
  *
  * Arquivo: {"results":[{"keyword":"aula","channel":"instagram-dm",
  *   "tested_at":"2026-12-07","reply_url":"https://..." ou null (sem resposta)}]}
- * Célula sem entrada, ou sem o campo `reply_url`, fica `nao_testado`.
+ * Célula sem entrada, ou sem o campo `reply_url`, fica `nao_testado`; link
+ * certo sem `tested_at` (AAAA-MM-DD) também. `--only palavra[:canal]`
+ * (repetível) restringe a conferência e lista o que ficou de fora.
  *
  * `--check-flows` exige NEXTAGS_API_KEY e confere só que o fluxo
  * "{PALAVRA} por canal" existe; fluxo existente não prova resposta.
@@ -71,7 +73,11 @@ export function matchesExpected(got: string, expected: string): boolean {
   }
   const e = new URL(expected);
   if (g.origin !== e.origin || g.pathname.replace(/\/$/, "") !== e.pathname.replace(/\/$/, "")) return false;
-  return [...e.searchParams].every(([k, v]) => g.searchParams.get(k) === v);
+  // Parâmetro repetido com outro valor é divergente: não se sabe qual vale.
+  return [...e.searchParams].every(([k, v]) => {
+    const all = g.searchParams.getAll(k);
+    return all.length > 0 && all.every((x) => x === v);
+  });
 }
 
 export function checkKeywords(results: KeywordResult[]): Cell[] {
@@ -89,15 +95,30 @@ export function checkKeywords(results: KeywordResult[]): Cell[] {
       const base = { keyword, channel, expected, tested_at: r?.tested_at };
       if (!r || r.reply_url === undefined) return { ...base, status: "nao_testado" };
       if (r.reply_url === null || r.reply_url.trim() === "") return { ...base, status: "sem_resposta" };
-      return { ...base, status: matchesExpected(r.reply_url, expected) ? "ok" : "link_errado", got: r.reply_url };
+      if (!matchesExpected(r.reply_url, expected)) return { ...base, status: "link_errado", got: r.reply_url };
+      const dated = /^\d{4}-\d{2}-\d{2}/.test(r.tested_at ?? "");
+      return { ...base, status: dated ? "ok" : "nao_testado", got: r.reply_url };
     }),
   );
 }
 
+/** `--only palavra[:canal]`: células escolhidas e as que ficaram de fora. Lança no desconhecido. */
+export function selectCells(cells: Cell[], only: string[]): { selected: Cell[]; left: Cell[] } {
+  const wanted = only.map((o) => {
+    const [keyword, channel, rest] = o.toLowerCase().split(":");
+    if (!KEYWORDS.includes(keyword as NextagsKeyword) || rest !== undefined || (channel !== undefined && !CHANNELS[channel])) {
+      throw new Error(`--only desconhecido: ${o}`);
+    }
+    return { keyword, channel };
+  });
+  const hit = (c: Cell) => !wanted.length || wanted.some((w) => w.keyword === c.keyword && (!w.channel || w.channel === c.channel));
+  return { selected: cells.filter(hit), left: cells.filter((c) => !hit(c)) };
+}
+
 /** Palavras sem o fluxo "{PALAVRA} por canal" na conta. */
-export function missingFlows(flows: { name: string }[]): string[] {
+export function missingFlows(flows: { name: string }[], keywords: NextagsKeyword[] = KEYWORDS): string[] {
   const names = new Set(flows.map((f) => f.name.trim().toLowerCase()));
-  return KEYWORDS.filter((k) => !names.has(`${k} por canal`)).map((k) => `${k.toUpperCase()} por canal`);
+  return keywords.filter((k) => !names.has(`${k} por canal`)).map((k) => `${k.toUpperCase()} por canal`);
 }
 
 export function exitCodeFor(cells: Cell[] | null, flowsMissing: string[] | null, apiError: boolean): number {
@@ -114,6 +135,7 @@ async function main(): Promise<void> {
   };
   let file: string | null = null;
   let checkFlows = false;
+  const only: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--template") {
       const results = KEYWORDS.flatMap((keyword) => Object.keys(CHANNELS).map((channel) => ({ keyword, channel, tested_at: "" })));
@@ -122,16 +144,25 @@ async function main(): Promise<void> {
     }
     if (argv[i] === "--check-flows") checkFlows = true;
     else if (argv[i] === "--results" && argv[i + 1]) file = argv[++i];
+    else if (argv[i] === "--only" && argv[i + 1]) only.push(argv[++i]);
     else return usage(`flag inválida: ${argv[i]}`);
   }
   if (!file && !checkFlows) return usage("informe --results ARQUIVO, --check-flows ou --template");
 
+  let keywords: NextagsKeyword[];
+  try {
+    keywords = [...new Set(selectCells(checkKeywords([]), only).selected.map((c) => c.keyword))];
+  } catch (e) {
+    return usage((e as Error).message);
+  }
+
   let cells: Cell[] | null = null;
+  let left: Cell[] = [];
   if (file) {
     try {
       const data = JSON.parse(readFileSync(file, "utf8")) as { results?: KeywordResult[] };
       if (!Array.isArray(data.results)) throw new Error('arquivo sem o array "results"');
-      cells = checkKeywords(data.results);
+      ({ selected: cells, left } = selectCells(checkKeywords(data.results), only));
     } catch (e) {
       return usage((e as Error).message);
     }
@@ -149,13 +180,15 @@ async function main(): Promise<void> {
     loadProjectEnv();
     try {
       const flows = await listFlows({ apiKey: process.env.NEXTAGS_API_KEY ?? "" });
-      flowsMissing = missingFlows(flows);
+      flowsMissing = missingFlows(flows, keywords);
       console.log(`fluxos na conta: ${flows.length}; ausentes: ${flowsMissing.length ? flowsMissing.join(", ") : "nenhum"}`);
     } catch (e) {
       apiError = true;
       console.log(`não verificado: fluxos (${(e as Error).message})`);
     }
   }
+  if (left.length) console.log(`fora desta conferência (--only): ${left.map((c) => `${c.keyword.toUpperCase()} ${c.channel}`).join(", ")}`);
+  if (cells) console.log(`conferidas: ${cells.length} de ${cells.length + left.length} célula(s)`);
   process.exitCode = exitCodeFor(cells, flowsMissing, apiError);
 }
 

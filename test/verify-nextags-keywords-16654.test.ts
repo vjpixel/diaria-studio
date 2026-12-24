@@ -1,13 +1,13 @@
 /** #16654: a verify de DM acusa palavra-chave sem resposta (caso #15001: QUIZ respondia, AULA não). */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { checkKeywords, exitCodeFor, matchesExpected, missingFlows, CHANNELS, type KeywordResult } from "../scripts/verify-nextags-keywords.ts";
+import { checkKeywords, exitCodeFor, matchesExpected, missingFlows, selectCells, CHANNELS, type KeywordResult } from "../scripts/verify-nextags-keywords.ts";
 import { listFlows } from "../scripts/lib/nextags.ts";
 import { nextagsKeywordLink } from "../scripts/lib/shared/latest-edition-redirect.ts";
 
 const all = (): KeywordResult[] =>
   (["quiz", "aula"] as const).flatMap((keyword) =>
-    Object.entries(CHANNELS).map(([channel, source]) => ({ keyword, channel, reply_url: nextagsKeywordLink(keyword, source) })),
+    Object.entries(CHANNELS).map(([channel, source]) => ({ keyword, channel, tested_at: "2026-12-24", reply_url: nextagsKeywordLink(keyword, source) })),
   );
 
 describe("verify-nextags-keywords (#16654)", () => {
@@ -20,7 +20,7 @@ describe("verify-nextags-keywords (#16654)", () => {
   });
 
   it("acusa link com UTM da rede errada", () => {
-    const results = [...all(), { keyword: "QUIZ", channel: "tiktok-dm", reply_url: nextagsKeywordLink("quiz", "instagram") }];
+    const results = [...all(), { keyword: "QUIZ", channel: "tiktok-dm", tested_at: "2026-12-24", reply_url: nextagsKeywordLink("quiz", "instagram") }];
     const cell = checkKeywords(results).find((c) => c.keyword === "quiz" && c.channel === "tiktok-dm")!;
     assert.equal(cell.status, "link_errado");
   });
@@ -51,5 +51,22 @@ describe("verify-nextags-keywords (#16654)", () => {
     assert.deepEqual(missingFlows(await listFlows({ apiKey: "k", fetchImpl })), ["AULA por canal"]);
     const bad = (async () => new Response(JSON.stringify({ data: [] }))) as typeof fetch;
     await assert.rejects(listFlows({ apiKey: "k", fetchImpl: bad }), /lista de fluxos/);
+  });
+
+  it("sem tested_at não é ok; UTM repetida com valor diferente diverge", () => {
+    const cells = checkKeywords(all().map(({ tested_at: _, ...r }) => r));
+    assert.ok(cells.every((c) => c.status === "nao_testado"));
+    const expected = nextagsKeywordLink("quiz", "tiktok");
+    assert.ok(!matchesExpected(`${expected}&utm_source=instagram`, expected));
+    assert.ok(matchesExpected(`${expected}&utm_source=tiktok`, expected));
+  });
+
+  it("--only restringe e devolve o que ficou de fora", () => {
+    const { selected, left } = selectCells(checkKeywords(all()), ["aula:tiktok-dm"]);
+    assert.deepEqual(selected.map((c) => `${c.keyword}:${c.channel}`), ["aula:tiktok-dm"]);
+    assert.equal(left.length, 5);
+    assert.equal(selectCells(checkKeywords(all()), ["quiz"]).selected.length, 3);
+    assert.throws(() => selectCells([], ["aula:webchat"]), /desconhecido/);
+    assert.deepEqual(missingFlows([{ name: "quiz por canal" }], ["quiz"]), []);
   });
 });

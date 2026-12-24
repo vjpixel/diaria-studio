@@ -42,7 +42,9 @@ que é ação do editor. Nunca automatizar o painel, o Instagram ou o TikTok.
    npx tsx scripts/verify-nextags-keywords.ts --results dm-AAAA-MM-DD.json --check-flows
    ```
    Exit 0 todas certas; 2 sem resposta, link errado ou fluxo ausente; 3 não
-   verificado.
+   verificado. Link certo sem `tested_at` (`AAAA-MM-DD`) não conta como ok. Se
+   a mudança toca só parte, `--only palavra[:canal]` (repetível); o que ficou
+   de fora é impresso e entra no relato como não conferido.
 6. Destino: um GET em cada caminho, **sem os parâmetros UTM** (não suja a
    medição), deve responder 200.
 

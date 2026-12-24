@@ -17,7 +17,10 @@ conteúdo publicado numa página. PR aberta ainda não está no ar: o relato é
    ```bash
    npx tsx scripts/worker-drift-check.ts --dry-run
    ```
-   (`CLOUDFLARE_ACCOUNT_ID` e `CLOUDFLARE_WORKERS_TOKEN`; só lê). Ele compara
+   (`CLOUDFLARE_ACCOUNT_ID` e `CLOUDFLARE_WORKERS_TOKEN`; só lê). **O exit 0
+   não prova nada**: sai 0 até com todos os Workers em `error`. Leia a linha do
+   Worker tocado; `error`, `deploy_blocked`, `[fecho incompleto: ...]` ou linha
+   ausente são "não verificado". Ele compara
    datas de deploy e de commit no checkout atual, não o conteúdo: confira também
    na página um texto ou elemento que a mudança introduziu. Deploy pendente:
    pare aqui e diga qual Worker.

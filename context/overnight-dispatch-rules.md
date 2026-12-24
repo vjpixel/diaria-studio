@@ -194,7 +194,7 @@ acima. Registro dos guards de conjunto conhecidos vive em
 razão do `ORCHESTRATOR_FILES` logo acima: o array pode crescer sem que a
 prosa acompanhe.
 
-**Superfície tocada tem `verify` própria (#16654):** antes de dar como pronto, seguir a skill `diaria-verify-{email,site,dm,studio}` em `.claude/skills/` (só leitura; o que não der para provar sai como "não verificado" e o motivo).
+**Superfície tocada tem `verify` própria (#16654):** publicador, renderer, template ou box de e-mail → `diaria-verify-email`; `workers/**` e o que entra no bundle → `diaria-verify-site`; `scripts/studio-ui/**` → `diaria-verify-studio`; NexTags, palavra-chave ou UTM de DM → `diaria-verify-dm` (em `.claude/skills/`). O subagente roda só o que dá antes do merge (Studio e agendados do e-mail) e registra no corpo da PR, com "não verificado" e o motivo no resto; teste recebido, site pós-deploy e DM ficam com o coordenador.
 
 ## 5. Teste de regressão em bugfix (#633)
 
