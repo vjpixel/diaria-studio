@@ -21,8 +21,9 @@
  * baixa. Envio de teste (`[teste]`) não é edição nem avança o alcance. Envio
  * `partial` em que faltam no máximo 1% dos destinatários reportados (ou nenhum,
  * quando só o refinamento por link falhou, #7206) conta como lido: há envios
- * com contagem que nunca fecha por um destinatário. O status gravado pela
- * ingestão não muda (#16666).
+ * com contagem que nunca fecha por um destinatário. A ingestão usa a mesma
+ * tolerância e, depois de reler um envio antigo sem a falta diminuir, grava
+ * `ok` com `counts.falta_aceita` (#16666).
  *
  * Limites conhecidos: envio lido cedo demais (poucas horas depois de sair) fica
  * `ok` e congelado, e as aberturas posteriores dele nunca entram; envio `ok`
@@ -39,7 +40,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { IngestManifest, IngestManifestEntry } from "./diaria-subscribers-ingest-manifest.ts";
+import { kitEnvioLido, type IngestManifest } from "./diaria-subscribers-ingest-manifest.ts";
 import { hasKitTestSubjectPrefix } from "./shared/kit-test-broadcast.ts";
 
 /** Dia BRT do cadastro a partir do qual a definição é a primeira abertura
@@ -63,21 +64,8 @@ export interface AberturaData {
 
 export type AberturaStatus = "abriu" | "nao-abriu" | "sem-dado" | "janela-aberta";
 
-/** Fração dos destinatários que um envio `partial` pode deixar de ter e ainda contar como lido. */
-const FALTA_TOLERADA = 0.01;
-
 /** Trecho do motivo de janela incompleta; o alarme conta as safras por ele. */
 export const MOTIVO_ENVIO_NAO_LIDO = "ainda não lido(s) pela ingestão do Kit";
-
-/** O envio entra na métrica como lido? */
-function lido(e: IngestManifestEntry): boolean {
-  if (e.status === "ok") return true;
-  const enviados = e.counts?.sent;
-  const reportados = e.counts?.recipients_reportados;
-  if (e.status !== "partial" || !Number.isFinite(enviados) || !Number.isFinite(reportados)) return false;
-  const falta = reportados! - enviados!;
-  return falta >= 0 && falta <= reportados! * FALTA_TOLERADA;
-}
 
 export interface LoadAberturaOptions {
   /** `null` = manifest indisponível, com o motivo em `manifestErro`. */
@@ -137,7 +125,7 @@ export function loadAberturaData(db: DatabaseSync, opts: LoadAberturaOptions): A
     return Number.isNaN(ms) ? null : ms;
   };
   const lacunas = entries
-    .filter((e) => !testes.has(e.id) && !lido(e))
+    .filter((e) => !testes.has(e.id) && !kitEnvioLido(e))
     .map((e) => ({ id: e.id, envioMs: finito(e.sent_at) ?? tsPorEnvio.get(e.id) ?? null, tentadoMs: finito(e.fetched_at) }));
   const manifestErro = opts.manifest ? null : (opts.manifestErro ?? "manifest da ingestão do Kit indisponível");
   return { porAssinante, envios, alcanceMs, manifestErro, lacunas };
