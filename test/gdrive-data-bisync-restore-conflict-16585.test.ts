@@ -9,7 +9,7 @@
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -65,6 +65,12 @@ function run(sb: string, local: string, body: string[], opts: { args?: string[];
   });
 }
 
+/** Conflito sem vencedor: as duas versões de `rel` renomeadas. */
+const pair = (local: string, rel: string, mtime = OLD) => [
+  make(local, `${rel}.conflict1`, "x", mtime),
+  make(local, `${rel}.conflict2`, "y", mtime),
+];
+
 const read = (local: string, rel: string) => readFileSync(join(local, rel), "utf8");
 
 describe("bisync de data/: conflito sem vencedor (#16585)", { skip: process.platform === "win32" ? "script POSIX-only" : false }, () => {
@@ -78,6 +84,7 @@ describe("bisync de data/: conflito sem vencedor (#16585)", { skip: process.plat
     assert.equal(read(local, `${rel}.conflict1`), "velho");
     assert.equal(read(local, `${rel}.conflict2`), "novo");
     assert.match(r.stderr, /sessions\/interactive-Neo-abc\.json recriado a partir de interactive-Neo-abc\.json\.conflict2/);
+    assert.doesNotMatch(r.stderr, /empate/);
     const names = readdirSync(join(local, "sessions")).sort();
     assert.equal(names.length, 3, "nenhum temporário sobra");
 
@@ -95,6 +102,24 @@ describe("bisync de data/: conflito sem vencedor (#16585)", { skip: process.plat
     assert.doesNotMatch(r.stderr, /recriado/);
   });
 
+  it("uma cópia nova e original ausente não restaura", () => {
+    const { sb, local } = sandbox();
+    const r = run(sb, local, [make(local, "u.json.conflict1", "perdedora", OLD)]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(existsSync(join(local, "u.json")), false);
+    assert.doesNotMatch(r.stderr, /recriado/);
+  });
+
+  it("rodadas repetidas não acumulam cópias quando o vencedor nunca baixa", () => {
+    const { sb, local } = sandbox();
+    put(local, "l.json", "local", OLD);
+    // conflito com vencedor cujo download falha: só renomeia o perdedor, se ele existir
+    const orig = join(local, "l.json");
+    const body = [`n=1; while [ -e '${orig}'.conflict$n ]; do n=$((n+1)); done`, `[ -e '${orig}' ] && mv '${orig}' '${orig}'.conflict$n`, "true"];
+    for (let i = 0; i < 3; i++) run(sb, local, body, { exit: 1 });
+    assert.deepEqual(readdirSync(local).filter((n) => n.startsWith("l.json")), ["l.json.conflict1"]);
+  });
+
   it("cópia antiga não ressuscita arquivo apagado", () => {
     const { sb, local } = sandbox();
     put(local, "apagado.json.conflict1", "v1", OLD);
@@ -107,14 +132,15 @@ describe("bisync de data/: conflito sem vencedor (#16585)", { skip: process.plat
   it("só a cópia nova desta rodada é candidata, mesmo com uma antiga de mtime maior", () => {
     const { sb, local } = sandbox();
     put(local, "b.json.conflict1", "antiga", NEW);
-    run(sb, local, [make(local, "b.json.conflict2", "desta-rodada", OLD)]);
+    run(sb, local, [make(local, "b.json.conflict2", "desta-rodada", OLD), make(local, "b.json.conflict3", "outra", OLD - 60)]);
     assert.equal(read(local, "b.json"), "desta-rodada");
   });
 
   it("empate de mtime → menor N (lado do Drive), comparado como número", () => {
     const { sb, local } = sandbox();
-    run(sb, local, [make(local, "t.json.conflict10", "dez", OLD), make(local, "t.json.conflict9", "nove", OLD)]);
+    const r = run(sb, local, [make(local, "t.json.conflict10", "dez", OLD), make(local, "t.json.conflict9", "nove", OLD)]);
     assert.equal(read(local, "t.json"), "nove");
+    assert.match(r.stderr, /empate, usada a do Drive; conferir/);
   });
 
   it("nome e pasta com espaço e caracteres de glob", () => {
@@ -126,7 +152,7 @@ describe("bisync de data/: conflito sem vencedor (#16585)", { skip: process.plat
 
   it("rodada que sai com erro também restaura e mantém o exit do rclone", () => {
     const { sb, local } = sandbox();
-    const r = run(sb, local, [make(local, "c.json.conflict1", "x", OLD)], { exit: 7 });
+    const r = run(sb, local, pair(local, "c.json"), { exit: 7 });
     assert.equal(r.status, 7);
     assert.equal(read(local, "c.json"), "x");
   });
@@ -134,17 +160,34 @@ describe("bisync de data/: conflito sem vencedor (#16585)", { skip: process.plat
   it("--resync, --dry-run e _conflitos-* não restauram", () => {
     for (const args of [["--resync"], ["--dry-run"]]) {
       const { sb, local } = sandbox();
-      run(sb, local, [make(local, "d.json.conflict1", "x", OLD)], { args });
+      run(sb, local, pair(local, "d.json"), { args });
       assert.equal(existsSync(join(local, "d.json")), false, args[0]);
     }
     const { sb, local } = sandbox();
-    run(sb, local, [make(local, "_conflitos-261223/e.json.conflict1", "x", OLD)]);
+    run(sb, local, pair(local, "_conflitos-261223/e.json"));
     assert.equal(existsSync(join(local, "_conflitos-261223/e.json")), false);
+  });
+
+  it("raiz de data/ que é symlink também restaura", () => {
+    const { sb, local } = sandbox();
+    const link = join(sb, "data-link");
+    symlinkSync(local, link);
+    run(sb, link, pair(local, "s.json"));
+    assert.equal(read(local, "s.json"), "x");
+  });
+
+  it("banco (*.db, *.sqlite*) não é recriado, só registrado uma vez", () => {
+    for (const rel of ["a.db", "b.SQLITE3"]) {
+      const { sb, local } = sandbox();
+      const r = run(sb, local, pair(local, rel));
+      assert.equal(existsSync(join(local, rel)), false, rel);
+      assert.equal(r.stderr.match(/NAO recriado/g)?.length, 1, r.stderr);
+    }
   });
 
   it("o bisync do Drive inteiro não restaura", () => {
     const { sb, local } = sandbox();
-    const r = run(sb, local, [make(local, "f.json.conflict1", "x", OLD)], { script: "gdrive-bisync.sh" });
+    const r = run(sb, local, pair(local, "f.json"), { script: "gdrive-bisync.sh" });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(existsSync(join(local, "f.json.conflict1")), true);
     assert.equal(existsSync(join(local, "f.json")), false);

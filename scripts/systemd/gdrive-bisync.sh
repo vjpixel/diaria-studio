@@ -444,9 +444,13 @@ fi
 # nesta rodada" = `.conflictN` que não estava na listagem de ANTES do rclone
 # (o mtime não serve: a cópia guarda o da versão antiga). Cópia antiga nunca
 # restaura nada (o original pode ter sido apagado de propósito), e original
-# existente nunca é sobrescrito. Entre as cópias novas do mesmo arquivo vence
-# o mtime mais recente; no empate, o menor N (`.conflict1` é a do Path1, o
-# Drive). As cópias ficam onde estão. O arquivo recriado guarda o mtime
+# existente nunca é sobrescrito. Só "sem vencedor" conta: DUAS ou mais cópias
+# novas do mesmo arquivo. Uma só é o perdedor de um conflito com vencedor (o
+# rclone renomeia só ele): original ausente aí é apagamento ou download que
+# falhou, e restaurar traria a versão perdedora. Entre as cópias novas vence o
+# mtime mais recente; no empate, o menor N (`.conflict1` é a do Path1, o
+# Drive). `*.db`/`*.sqlite*` não são recriados (o `-wal` local não sincroniza e
+# misturaria estados). As cópias ficam onde estão. O arquivo recriado guarda o mtime
 # (`cp -p`) e só existe deste lado, então a rodada seguinte apenas o sobe.
 CONFLICTS_BEFORE="$STATE_DIR/conflicts-before.txt"
 CONFLICTS_AFTER="$STATE_DIR/conflicts-after.txt"
@@ -454,7 +458,8 @@ CONFLICTS_NEW="$STATE_DIR/conflicts-new.txt"
 
 # Listagem ordenada das cópias em $1; falha do find não vira lista parcial.
 list_conflicts() {
-  find "$LOCAL" -type d -name '_conflitos-*' -prune -o -type f -name '*.conflict[0-9]*' -print > "$1.tmp" &&
+  # -H: a raiz pode ser um symlink
+  find -H "$LOCAL" -type d -name '_conflitos-*' -prune -o -type f -name '*.conflict[0-9]*' -print > "$1.tmp" &&
     LC_ALL=C sort "$1.tmp" > "$1"
 }
 
@@ -473,20 +478,40 @@ restore_orphan_conflicts() {
     if [ -e "$orig" ] || [ -L "$orig" ]; then continue; fi
     best="$c"
     best_n="$n"
+    copies=0
     while IFS= read -r o; do
       m="${o#"$orig".conflict}"
       [ "$m" != "$o" ] || continue
       case "$m" in ''|*[!0-9]*) continue ;; esac
+      copies=$((copies + 1))
       if [ "$o" -nt "$best" ] || { [ ! "$best" -nt "$o" ] && [ "$m" -lt "$best_n" ]; }; then
         best="$o"
         best_n="$m"
+      fi
+    done < "$CONFLICTS_NEW"
+    [ "$copies" -ge 2 ] || continue
+    case "$orig" in
+      *.[dD][bB]|*.[sS][qQ][lL][iI][tT][eE]*)
+        # uma linha por arquivo, não por cópia
+        [ "$c" != "$best" ] ||
+          echo "gdrive-bisync: aviso — conflito sem vencedor em banco: ${orig#"$LOCAL"/} NAO recriado; conferir as copias a mao (#16585)" >&2
+        continue
+        ;;
+    esac
+    tie=""
+    while IFS= read -r o; do
+      m="${o#"$orig".conflict}"
+      [ "$m" != "$o" ] && [ "$o" != "$best" ] || continue
+      case "$m" in ''|*[!0-9]*) continue ;; esac
+      if [ ! "$o" -nt "$best" ] && [ ! "$best" -nt "$o" ]; then
+        tie=" (empate, usada a do Drive; conferir)"
       fi
     done < "$CONFLICTS_NEW"
     # `.tmp` está fora do filtro do sync; `mv -n` não sobrescreve um original
     # que outra escrita tenha criado nesse meio-tempo.
     tmp="$orig.restore.tmp"
     if cp -p "$best" "$tmp" && mv -n "$tmp" "$orig" && [ ! -e "$tmp" ]; then
-      echo "gdrive-bisync: conflito sem vencedor: ${orig#"$LOCAL"/} recriado a partir de ${best##*/}; as copias .conflict ficam (#16585)" >&2
+      echo "gdrive-bisync: conflito sem vencedor: ${orig#"$LOCAL"/} recriado a partir de ${best##*/}; as copias .conflict ficam$tie (#16585)" >&2
     else
       rm -f "$tmp"
       echo "gdrive-bisync: aviso — nao recriei ${orig#"$LOCAL"/} a partir de ${best##*/}; conferir a mao (#16585)" >&2
