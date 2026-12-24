@@ -49,6 +49,13 @@ test("#16671: reviewed regenerado informa a nota dispensada em todo --show, sem 
   assert.equal(show().result.stored_dismissed, undefined);
 }));
 
+test("#16671: o §4d do gate manda mostrar a nota guardada que difere ou foi dispensada", () => {
+  const gate = readFileSync(new URL("../.claude/agents/orchestrator-stage-4-gate.md", import.meta.url), "utf8");
+  const line = gate.split("\n").find((l) => l.includes("set-editor-note.ts --edition-dir {EDITION_DIR} --show")) ?? "";
+  for (const term of ["`stored_differs`", "`stored_dismissed`", "`stored_note`", "oferecer regravar"])
+    assert.ok(line.includes(term), `§4d não cita ${term}`);
+});
+
 test("#16671: nota ditada na hora não marca a guardada como dispensada a mostrar", () => fixture((dir, _reviewed, run) => {
   run("--edition", "261224", "--text", "Antecipada.");
   run("--edition-dir", dir, "--text", "Ditada.");
