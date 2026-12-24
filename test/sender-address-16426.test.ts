@@ -78,6 +78,55 @@ test("endereço com aspas ou com mais de um @ nunca é do editor", () => {
   }
 });
 
+test("sobra de texto em volta do endereço é não confiável", () => {
+  const real = "outra@example.net";
+  for (const from of [
+    `${EDITOR} ${real}`,
+    `${EDITOR}, ${real}`,
+    `${EDITOR} (nota) @example.net`,
+    `${EDITOR} @example.net`,
+    `${EDITOR},@example.net`,
+    `${EDITOR} outra@exámple.com`,
+    `${EDITOR} outra@localhost`,
+    `${EDITOR} outra＠example.net`,
+    `outra@localhost <${EDITOR}>`,
+    `outra@exámple.com <${EDITOR}>`,
+    `outra＠example.net <${EDITOR}>`,
+    `@example.net <${EDITOR}>`,
+    `<${EDITOR}> @example.net`,
+    `<${EDITOR}> sobra`,
+    `<${EDITOR}> sobra>`,
+    `Fulana ${EDITOR}`,
+    `${EDITOR}>`,
+  ]) {
+    assert.equal(parseFromAddress(from).untrusted, true, from);
+    assert.notEqual(checkEditorSender({ from, auth: "dmarc-pass" }, EDITOR), "editor", from);
+  }
+});
+
+test("formas legítimas do mesmo remetente seguem confiáveis", () => {
+  const gmail = "diaria.editor+news@googlemail.com";
+  for (const from of [
+    EDITOR,
+    `  ${EDITOR}  `,
+    `${EDITOR} (Fulana)`,
+    `Fulana <${EDITOR}> (trabalho)`,
+    `"Silva, \\"Ana\\"" <${EDITOR}>`,
+    `'${EDITOR}' <${EDITOR}>`,
+    `"${EDITOR}" <${EDITOR}>`,
+    gmail,
+    `"diariaeditor@gmail.com" <${gmail}>`,
+    "ana.b+tag@example.com",
+  ]) {
+    assert.equal(parseFromAddress(from).untrusted, false, from);
+  }
+});
+
+test("endereço com aspas sem <> sai inteiro", () => {
+  const from = `"${EDITOR}"@example.net`;
+  assert.equal(extractEmail(from), from);
+});
+
 test("endereço legítimo do editor, com e sem nome de exibição, segue aceito", () => {
   for (const from of [EDITOR, `<${EDITOR}>`, `Fulana <${EDITOR}>`, `"Silva, Ana" <${EDITOR}>`]) {
     assert.equal(checkEditorSender({ from, auth: "dmarc-pass" }, EDITOR), "editor", from);

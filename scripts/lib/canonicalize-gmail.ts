@@ -42,6 +42,25 @@ export interface ParsedFrom {
 /** #16426: endereço com aspas, ou com mais de um `@`. */
 const isUnusualAddress = (address: string) => address.includes('"') || address.split("@").length > 2;
 
+/** Tira os comentários `(...)`, inclusive aninhados. Parêntese sem par fica. */
+function stripComments(text: string): string {
+  let out = text;
+  let previous: string;
+  do {
+    previous = out;
+    out = out.replace(/\([^()]*\)/g, " ");
+  } while (out !== previous);
+  return out.trim();
+}
+
+/** Alguma palavra com `@` (ou `＠`) que não seja o próprio endereço. */
+function hasForeignAt(text: string, real: string): boolean {
+  return text
+    .split(/[\s,;:<>()[\]"]+/)
+    .filter((w) => /[@＠]/.test(w))
+    .some((w) => ![w, w.replace(/^['.]+|['.!?-]+$/g, "")].some((v) => canonicalizeGmail(v) === real));
+}
+
 /**
  * #16426: leitor único de endereço de um header `From`. O nome de exibição é
  * livre e vem antes do endereço, então o que está entre aspas ou parênteses
@@ -53,6 +72,7 @@ export function parseFromAddress(from: string): ParsedFrom {
   let display = ""; // tudo fora de `<...>`, inclusive aspas e comentários
   let unquoted = ""; // só o que está fora de aspas, comentários e `<...>`
   let angle: string | null = null;
+  let afterAngle = 0; // posição logo depois do último `>` que fechou um endereço
   let inQuote = false;
   let depth = 0;
   for (let i = 0; i < input.length; i++) {
@@ -61,6 +81,7 @@ export function parseFromAddress(from: string): ParsedFrom {
       if (c === ">") {
         angles.push(angle.trim());
         angle = null;
+        afterAngle = i + 1;
         display += " ";
         unquoted += " ";
       } else angle += c;
@@ -104,7 +125,6 @@ export function parseFromAddress(from: string): ParsedFrom {
     unquoted = display;
   }
 
-  const tokensIn = (text: string) => text.match(new RegExp(EMAIL_TOKEN_RE, "g")) ?? [];
   if (angles.length > 0) {
     const address = angles[angles.length - 1];
     const real = canonicalizeGmail(address);
@@ -113,21 +133,22 @@ export function parseFromAddress(from: string): ParsedFrom {
       angles.length > 1 ||
       /[\s,;]/.test(address) ||
       isUnusualAddress(address) ||
-      tokensIn(display).some((t) => canonicalizeGmail(t) !== real);
+      hasForeignAt(display, real) ||
+      stripComments(input.slice(afterAngle)) !== "";
     return { address, untrusted };
   }
-  // String que já é só um endereço sai inteira (ex: apóstrofo no local-part).
-  if (SINGLE_ADDRESS_RE.test(input.trim())) return { address: input.trim(), untrusted: false };
-  const outside = unquoted.match(EMAIL_TOKEN_RE);
-  const bare = outside ?? input.match(EMAIL_TOKEN_RE);
-  const address = (bare ? bare[0] : input).trim();
-  untrusted =
-    untrusted ||
-    // Endereço que só aparece entre aspas/comentário, aspas coladas no `@` ou `@` repetido.
-    (!outside && !!bare) ||
-    /"\s*@|@[^\s<>(),;"]*@/.test(input) ||
-    new Set(tokensIn(input).map(canonicalizeGmail)).size > 1;
-  return { address, untrusted };
+  // Sem `<>`, só é confiável a entrada que, sem comentários, é um endereço e
+  // nada mais. Ele sai inteiro (ex: apóstrofo no local-part).
+  const single = stripComments(input);
+  if (SINGLE_ADDRESS_RE.test(single)) {
+    return { address: single, untrusted: hasForeignAt(input.replace(single, " "), canonicalizeGmail(single)) };
+  }
+  // O resto, se tem `@`, nunca é confiável (o endereço é o melhor palpite para
+  // quem só exibe). Sem `@` não há endereço em que confiar ou desconfiar.
+  const bare = unquoted.match(EMAIL_TOKEN_RE) ?? input.match(EMAIL_TOKEN_RE);
+  // Aspas coladas no `@`: o endereço sai inteiro, nunca o trecho de dentro.
+  const address = (bare && !/"\s*@/.test(input) ? bare[0] : input).trim();
+  return { address, untrusted: untrusted || /[@＠]/.test(input) };
 }
 
 /**
