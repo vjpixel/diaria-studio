@@ -50,6 +50,8 @@ const TOKEN = "3653-test-token";
 const COOKIE = `cf-dash-auth=${TOKEN}`;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+const BEARER = { headers: { Authorization: `Bearer ${TOKEN}` } }; // #16360
+
 function makeEnv(kv: any) {
   return { BREVO_API_KEY: "k", STATS_CACHE: kv, AUTH_TOKEN: TOKEN };
 }
@@ -167,7 +169,7 @@ describe("GET /api/campaigns?limit=0 (#3653 achado 1)", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     }) as any;
     try {
-      const req = new Request("http://localhost/api/campaigns?limit=0");
+      const req = new Request("http://localhost/api/campaigns?limit=0", BEARER);
       const res = await worker.fetch(req, makeEnv(undefined));
       assert.equal(res.status, 200);
       const listingCall = capturedUrls.find((u) => u.includes("/v3/emailCampaigns?status=sent"));
@@ -194,7 +196,7 @@ describe("GET /api/campaigns?limit=0 (#3653 achado 1)", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     }) as any;
     try {
-      const req = new Request("http://localhost/api/campaigns");
+      const req = new Request("http://localhost/api/campaigns", BEARER);
       const res = await worker.fetch(req, makeEnv(undefined));
       assert.equal(res.status, 200);
       const listingCall = capturedUrls.find((u) => u.includes("/v3/emailCampaigns?status=sent"));

@@ -1,5 +1,8 @@
-# #16376: atualização semanal e agrupada. As actions são fixadas por SHA; o
-# Dependabot atualiza o SHA e o comentário de versão juntos.
+# #16376: atualização semanal. As actions são fixadas por SHA; o Dependabot
+# atualiza o SHA e o comentário de versão juntos.
+# #16466: os grupos levam só minor e patch, para que versão maior saia em PR
+# própria e não segure as demais. Segurança tem grupo à parte.
+# `cooldown` só atrasa atualização de versão, nunca a de segurança.
 version: 2
 updates:
   # Um lockfile na raiz cobre os workspaces (workers/*).
@@ -7,13 +10,33 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      # Segue o Node em uso (24, ver ci.yml); subir a mão junto com o Node.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       npm:
+        applies-to: version-updates
         patterns: ["*"]
+        update-types: [minor, patch]
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
+        applies-to: version-updates
         patterns: ["*"]
+        update-types: [minor, patch]
+      github-actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: [minor, patch]

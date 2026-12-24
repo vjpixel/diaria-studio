@@ -24,7 +24,7 @@ Decisão do editor (13/08/2026): **nenhum secret novo**. O Worker já expõe `AU
 
 **Trade-off registrado explicitamente**: como os dois caminhos (cookie humano, Bearer da task) validam contra o MESMO valor, **rotacionar `AUTH_TOKEN` desloga todo login humano ativo E quebra a task agendada ao mesmo tempo** — não há forma de rotacionar um sem o outro. Aceito porque (a) a rotação deste token é rara e sempre uma ação manual e deliberada do editor, que já sabe reautenticar via `/login`; (b) `CLARICE_DASHBOARD_AUTH_TOKEN` no `.env` local é fácil de atualizar no mesmo momento da rotação; (c) a task falhando por token desatualizado degrada pra "cache stale" (o mesmo estado de antes desta unidade), nunca pra leak de dado nem corrupção.
 
-`/api/campaigns` e `/api/postmaster-spam` **continuam públicas** (decisão do #3081, não tocada aqui) — o Bearer novo só se aplica onde `isAuthenticated` já era chamado (rota `/`, `/login`, `/api/coupons`, `/api/eia/refresh`).
+Desde o #16360, `/api/campaigns` e `/api/postmaster-spam` também passam por `isAuthenticated` (sem credencial: 401, revoga o #3081). Rotacionar `AUTH_TOKEN` passa a parar também os leitores dessas rotas (`scripts/clarice-*`) até o `.env` de cada máquina ser atualizado.
 
 ## Custo
 

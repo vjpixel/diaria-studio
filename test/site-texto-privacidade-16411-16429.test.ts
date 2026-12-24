@@ -69,4 +69,14 @@ describe("#16411/#16429: texto de privacidade das páginas do site", () => {
     assert.doesNotMatch(politica, /só para medir|para medir os anúncios|nem cedemos/);
     assert.match(politica, /código da visita\) e pode ser ligado à sua inscrição/);
   });
+
+  it("#16534: identificador próprio, visita por navegador, prazo da aula, cursos e Drive", () => {
+    const politica = renderPrivacyPage();
+    assert.match(politica, /esse identificador próprio também é enviado a ela/);
+    assert.match(politica, /a visita também é registrada por navegador/);
+    assert.doesNotMatch(politica, /páginas vistas, em forma agregada/);
+    assert.match(politica, /só em uma aula, guardamos nome, e-mail e WhatsApp até você pedir a exclusão/);
+    assert.match(politica, /da newsletter, das nossas aulas e dos nossos cursos/);
+    assert.match(politica, /<strong>Google Drive<\/strong> — guarda cópias de trabalho dos dados de assinantes/);
+  });
 });

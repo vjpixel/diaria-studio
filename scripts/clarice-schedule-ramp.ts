@@ -251,7 +251,7 @@ export type RampVolumeResult = { ok: true; plan: RampVolumePlan } | { ok: false;
 
 /**
  * #4131 finding 4: busca a leitura do Postmaster (`postmaster:spam`, auto ou manual)
- * via o endpoint público `/api/postmaster-spam` do Worker (ver
+ * via o endpoint `/api/postmaster-spam` do Worker (ver
  * `workers/brevo-dashboard/src/index.ts`) — a MESMA leitura gravada por
  * `scripts/postmaster-spam-sync.ts` (automático) ou `scripts/postmaster-spam-entry.ts`
  * (manual, fallback). Sem isso, este script nunca
@@ -294,7 +294,7 @@ export interface PostmasterSpamEntryFetchResult {
 
 /**
  * #4131 finding 4: busca a leitura do Postmaster (`postmaster:spam`, auto ou manual)
- * via o endpoint público `/api/postmaster-spam` do Worker (ver
+ * via o endpoint `/api/postmaster-spam` do Worker (ver
  * `workers/brevo-dashboard/src/index.ts`) — a MESMA leitura gravada por
  * `scripts/postmaster-spam-sync.ts` (automático) ou `scripts/postmaster-spam-entry.ts`
  * (manual, fallback). Sem isso, este script nunca
