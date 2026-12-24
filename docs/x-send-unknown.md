@@ -19,11 +19,14 @@ Tudo o que está em `send_unknown`: o da rodada atual e o que já estava no stor
 
 ## O que fazer com o resultado
 
+**Achou** = post do mesmo canal, dentro da janela, com o mesmo início de texto (o do destaque em `# Curto`; no mensal, o curto da história).
+
 | Leitura | Ação |
 |---|---|
-| Achou o post (mesmo `dueAt` e mesmo texto) | `--status scheduled --buffer-post-id {id} --scheduled-at {dueAt}` |
-| Ausente na 1ª leitura | Nada ainda: seguir os outros destaques e reler no fim do passo, pelo menos 3 minutos depois |
-| Ausente nas 2 leituras | `--status failed --reason "ausente em 2 leituras do list_posts"` e rodar o prep de novo (o destaque volta em `posts`) |
+| Achou o post | `--status scheduled --buffer-post-id {id} --scheduled-at {dueAt}`. No mensal, marcar também o canal: `mark-retrospectiva-channel.ts --cycle $CYCLE --channel x:d{N} --status done` |
+| Há post na janela, com texto diferente | Manter `send_unknown` e avisar no resumo, nunca `failed` |
+| Ausente (nenhum post na janela) na 1ª leitura | Nada ainda: seguir os outros destaques e reler no fim do passo, pelo menos 3 minutos depois |
+| Ausente nas 2 leituras | `--status failed --reason "ausente em 2 leituras do list_posts"` e rodar o prep de novo (o destaque volta em `posts`); no mensal, rodar de novo o comando que gera o payload |
 | A consulta falhou | Manter `send_unknown` e avisar no resumo |
 
 Uma leitura negativa só não basta: logo após o timeout a Buffer pode ainda estar criando o post. Se o mesmo destaque voltar a `send_unknown` depois de um reenvio, conferir de novo; não reenviar uma terceira vez sem o editor.

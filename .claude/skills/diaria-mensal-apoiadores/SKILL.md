@@ -661,8 +661,11 @@ Pulado post a post por `--skip` ou já `done` sem `--force` (#9508).
    failed --reason "{erro}"`; sem fallback pra post só-texto. Erro de
    transporte/timeout ou resposta sem `id` (#16735) → `--status send_unknown
    --reason "{erro}" --scheduled-at {dueAt}`, sem marcar o canal, e conferir
-   por `docs/x-send-unknown.md` antes de qualquer novo `create_post` (`failed`
-   só após 2 leituras negativas). Na retomada, o item `x` em `send_unknown` sai
+   por `docs/x-send-unknown.md` antes de qualquer novo `create_post`. Achou o
+   post → regravar `scheduled` com o id **e** marcar o canal
+   (`mark-retrospectiva-channel.ts --channel x:d{N} --status done`); ausente nas
+   2 leituras → `failed` e rodar o comando de novo; post na janela com texto
+   diferente → manter `send_unknown` e avisar. Na retomada, o item `x` em `send_unknown` sai
    como `skipped` sem payload: mesma conferência (canal da Buffer e `dueAt` no
    `reason`), nunca `--force`.
 3. **Perfil LinkedIn (manual, 1 post só):** pulado se `--skip linkedin`.
