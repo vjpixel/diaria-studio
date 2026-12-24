@@ -510,11 +510,14 @@ const shellPath = (p) => `"${String(p).replaceAll("\\", "/").replace(/["$`]/g, "
 export function buildTimeoutMessage({ cwd, base, bodyPath = null, sessionId = null }) {
   const env = sessionId && /^[A-Za-z0-9_-]+$/.test(sessionId) ? `${PREFLIGHT_SESSION_ID_ENV}=${sessionId} ` : "";
   const file = bodyPath ? shellPath(bodyPath) : "<arquivo com o corpo da PR>";
+  const command = `${env}npx tsx ${PREFLIGHT_SCRIPT} --base ${base} --body-file ${file} --receipt`;
   return [
     `gh pr create bloqueado: o preflight da PR (#14216) passou do teto de ${PREFLIGHT_TIMEOUT_MS / 1000} s (máquina sob carga) e a PR sairia sem a conferência (#16701).`,
     "",
-    "Confira à mão, sem teto (rode com timeout de 600000 ms na ferramenta Bash):",
-    `  cd ${shellPath(cwd)} && ${env}npx tsx ${PREFLIGHT_SCRIPT} --base ${base} --body-file ${file} --receipt`,
+    // Sem `cd` na forma principal: comando encadeado pode ser negado no modo agendado.
+    `Confira à mão, sem teto, com o cwd em ${shellPath(cwd)} (timeout de 600000 ms na ferramenta Bash):`,
+    `  ${command}`,
+    `Fora do checkout: cd ${shellPath(cwd)} && ${command}`,
     "",
     ...(bodyPath ? [] : ["Grave o corpo num arquivo, confira com ele e abra a PR com --body-file no MESMO arquivo."]),
     'Só repita o gh pr create (sem mudar o corpo nem o HEAD) se a saída disser "comprovante gravado".',

@@ -6,11 +6,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  HOOK_TYPECHECK_DEADLINE_MS,
   TSC_PR_GUARD_BYPASS_ENV,
   TYPECHECK_TIMEOUT_MS,
   handlePayload,
@@ -79,23 +80,88 @@ describe("#16726: estouro do teto do typecheck", () => {
     const out = handlePayload(payload, deps()) as Out;
     assert.equal(out.hookSpecificOutput?.permissionDecision, "deny");
     const reason = out.hookSpecificOutput!.permissionDecisionReason!;
-    assert.match(reason, /cd "\/wt" && npx tsx scripts\/check-pr-create-typecheck\.ts\n/);
+    // Forma principal sem `cd`; o encadeado só como alternativa.
+    assert.match(reason, /com o cwd em "\/wt".*\n {2}npx tsx scripts\/check-pr-create-typecheck\.ts\n/);
+    assert.match(reason, /Fora do checkout: cd "\/wt" && npx tsx/);
     assert.match(reason, /Só repita o gh pr create .*"comprovante gravado"/);
     assert.match(reason, new RegExp(`${TSC_PR_GUARD_BYPASS_ENV}=1`));
   });
 
-  it("branch sem o script recebe o caminho do checkout do hook", () => {
+  it("branch sem o script manda trazer o master; o script do hook é só alternativa", () => {
     const out = handlePayload(payload, deps({ exists: () => false })) as Out;
-    assert.match(out.hookSpecificOutput!.permissionDecisionReason!, /npx tsx "[^"]*studio\/scripts\/check-pr-create-typecheck\.ts"/);
+    const reason = out.hookSpecificOutput!.permissionDecisionReason!;
+    assert.match(reason, /git merge origin\/master/);
+    assert.match(reason, /\n {2}npx tsx scripts\/check-pr-create-typecheck\.ts\n/);
+    assert.match(reason, /Sem poder trazer o master.*npx tsx "[^"]*studio\/scripts\/check-pr-create-typecheck\.ts"/);
   });
 
-  it("com comprovante, deixa passar; git ilegível nega", () => {
-    const ok = handlePayload(payload, deps({ readReceiptFn: () => ({ at: 0, warn: [] }) })) as Out;
+  it("comprovante válido dispensa o tsc; git ilegível nega no estouro", () => {
+    let runs = 0;
+    const runTypecheckFn = () => (runs++, timedOut());
+    const ok = handlePayload(payload, deps({ readReceiptFn: () => ({ at: 0, warn: [] }), runTypecheckFn })) as Out;
     assert.equal(ok.hookSpecificOutput, undefined);
     assert.match(ok.systemMessage!, /saiu limpa/);
-    const blind = handlePayload(payload, deps({ receiptInputFn: () => null, readReceiptFn: () => ({ at: 0, warn: [] }) })) as Out;
+    assert.equal(runs, 0);
+    const blind = handlePayload(payload, deps({ receiptInputFn: () => null, readReceiptFn: () => ({ at: 0, warn: [] }), runTypecheckFn })) as Out;
     assert.equal(blind.hookSpecificOutput?.permissionDecision, "deny");
+    assert.equal(runs, 1);
   });
+
+  it("o tempo do git sai do prazo do tsc: nada consome a folga depois do estouro", () => {
+    let clock = 0;
+    let tscTimeout = 0;
+    const spawn = (_c: string, _a: string[], o: { timeout: number }) => {
+      tscTimeout = o.timeout;
+      clock += o.timeout;
+      return { status: null };
+    };
+    const out = handlePayload(
+      payload,
+      deps({
+        receiptInputFn: () => ((clock += 15_000), input), // três chamadas git no teto
+        runTypecheckFn: (cwd: string) => runTypecheck(cwd, spawn as never, () => clock),
+      }),
+    ) as Out;
+    assert.equal(out.hookSpecificOutput?.permissionDecision, "deny");
+    assert.equal(tscTimeout, HOOK_TYPECHECK_DEADLINE_MS - 15_000);
+    assert.ok(clock <= HOOK_TYPECHECK_DEADLINE_MS, `decidiu em ${clock} ms`);
+  });
+
+  it("runTypecheck passa ao spawn o teto descontado do uptime", () => {
+    let timeout = 0;
+    const spawn = (_c: string, _a: string[], o: { timeout: number }) => {
+      timeout = o.timeout;
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    runTypecheck("/wt", spawn as never, () => 30_000.5);
+    assert.equal(timeout, 49_999);
+  });
+
+  it("ciclo completo: o script grava de uma subpasta, o hook lê com a chave real; árvore alterada volta ao tsc", () =>
+    withRepo((repo) => {
+      const sub = join(repo, "sub");
+      mkdirSync(sub);
+      const real: TypecheckDeps = {
+        root: (cwd) => spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", windowsHide: true }).stdout.trim(),
+        state: (cwd) => typecheckReceiptInput(cwd),
+        tsc: () => ({ status: 0, output: "" }),
+        write: (i) => writeReceipt(i),
+      };
+      const done = checkTypecheck(sub, real);
+      assert.equal(done.code, 0, done.message);
+      assert.match(done.message, /comprovante gravado .* para [0-9a-f]{40} em /);
+      let runs = 0;
+      const hook = () =>
+        handlePayload(
+          payload,
+          deps({ resolveRepoRoot: () => repo, receiptInputFn: undefined, readReceiptFn: undefined, runTypecheckFn: () => (runs++, timedOut()) }),
+        ) as Out;
+      assert.match(hook().systemMessage!, /saiu limpa/);
+      assert.equal(runs, 0);
+      writeFileSync(join(repo, "a.ts"), "export const a = 'mudou';\n");
+      assert.equal(hook().hookSpecificOutput?.permissionDecision, "deny");
+      assert.equal(runs, 1);
+    }));
 
   it("comprovante vale para o mesmo commit e árvore; não para outro commit, arquivo editado, vencido ou o do preflight", () =>
     withRepo((repo, dir) => {
@@ -123,6 +189,7 @@ describe("#16726: estouro do teto do typecheck", () => {
       let calls = 0;
       let written = 0;
       const d: TypecheckDeps = {
+        root: () => "/wt",
         state: () => (calls++ === 0 ? input : after),
         tsc: () => ({ status, output }),
         write: () => void written++,

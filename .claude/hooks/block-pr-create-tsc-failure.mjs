@@ -39,8 +39,8 @@
 //     silencioso.
 //   - `tsc` passou do teto (#16726) → NEGA, com o comando para conferir à mão
 //     sem teto (`scripts/check-pr-create-typecheck.ts`). Conferência limpa
-//     grava um comprovante (mesmo mecanismo do preflight, #16701), aceito na
-//     nova tentativa quando ela estourar de novo.
+//     grava um comprovante (mesmo mecanismo do preflight, #16701); com ele
+//     válido para o mesmo conteúdo, o hook libera sem repetir o `tsc`.
 //   - `tsc --noEmit` executou e devolveu erro de tipo → fail-CLOSED (o caso
 //     central da issue).
 //
@@ -195,7 +195,7 @@ export function applyTscGuardBypass(command, { env = process.env, logRoot, logFn
  * "tsc não resolvível"; repetir com o cache quente passava. A sonda agora
  * devolve `TSC_PROBE_TIMEOUT` (string, truthy) quando o processo não terminou
  * no prazo: o chamador não recusa e segue para o typecheck de verdade, que tem
- * teto próprio (60 s) e decide sozinho (erro de tipo, `tsc` ausente pela
+ * teto próprio (`TYPECHECK_TIMEOUT_MS`) e decide sozinho (erro de tipo, `tsc` ausente pela
  * saída do `npx`, ou infra). `false` continua sendo só a resposta "o `npx`
  * terminou e não achou o `tsc`" (ou o spawn falhou).
  */
@@ -432,14 +432,21 @@ const shellPath = (p) => `"${String(p).replaceAll("\\", "/").replace(/["$`]/g, "
 
 /**
  * Recusa por estouro do teto (#16726): como fazer a conferência que não coube.
- * `script` é relativo ao `cwd` ou, em branch sem o arquivo, o do checkout do hook.
+ * A forma principal vai sem `cd` (comando encadeado pode ser negado no modo
+ * agendado). `hookScript`, em branch sem o arquivo, é o do checkout do hook.
  */
-export function buildTscTimeoutMessage({ cwd, script = TYPECHECK_SCRIPT }) {
+export function buildTscTimeoutMessage({ cwd, hookScript = null }) {
+  const command = `npx tsx ${TYPECHECK_SCRIPT}`;
   return [
     "gh pr create bloqueado: o `npx tsc --noEmit` passou do teto do hook (máquina lenta ou sob carga) e a PR sairia sem typecheck (#16726).",
     "",
-    "Confira à mão, sem teto (rode com timeout de 600000 ms na ferramenta Bash):",
-    `  cd ${shellPath(cwd)} && npx tsx ${script === TYPECHECK_SCRIPT ? script : shellPath(script)}`,
+    ...(hookScript
+      ? ["Esta branch não tem o script de conferência: antes, traga o master com git fetch origin e git merge origin/master (nunca rebase nem force-push em branch já publicada)."]
+      : []),
+    `Confira à mão, sem teto, com o cwd em ${shellPath(cwd)} (timeout de 600000 ms na ferramenta Bash):`,
+    `  ${command}`,
+    `Fora do checkout: cd ${shellPath(cwd)} && ${command}`,
+    ...(hookScript ? [`Sem poder trazer o master: com o mesmo cwd, npx tsx ${shellPath(hookScript)}`] : []),
     "",
     'Só repita o gh pr create (sem mudar o HEAD nem arquivo .ts/.json) se a saída disser "comprovante gravado".',
     "Saída 1: corrija os erros de tipo impressos e confira de novo.",
@@ -593,18 +600,21 @@ export function handlePayload(payload, deps = {}) {
     return denyOutput(buildTscUnavailableDenyMessage(cwd));
   }
 
+  // Antes do `tsc`, nunca depois: as chamadas git saem do prazo dele pelo
+  // `uptimeMs`. Depois do estouro não sobra folga até o despachante matar o hook.
+  const input = receiptInputFn(cwd);
+  if (input && readReceiptFn(input)) {
+    logFn("tsc_pr_guard_receipt_accepted", { head: input.head }, { repoRoot: logRoot });
+    return { systemMessage: "[#16726] typecheck do gh pr create não repetido: a conferência à mão deste commit e destes arquivos saiu limpa." };
+  }
+
   const result = runTypecheckFn(cwd);
 
   if (result.timedOut) {
-    const input = receiptInputFn(cwd);
-    if (input && readReceiptFn(input)) {
-      logFn("tsc_pr_guard_receipt_accepted", { head: input.head }, { repoRoot: logRoot });
-      return { systemMessage: "[#16726] o typecheck do gh pr create passou do teto, mas a conferência à mão deste commit e destes arquivos saiu limpa." };
-    }
     logFn("tsc_pr_guard_timeout", { cwd }, { repoRoot: logRoot });
-    // Branch anterior ao script: roda o do checkout do hook, com o cwd da PR.
-    const script = exists(join(cwd, TYPECHECK_SCRIPT)) || !hookDir ? TYPECHECK_SCRIPT : join(hookDir, "..", "..", TYPECHECK_SCRIPT);
-    return denyOutput(buildTscTimeoutMessage({ cwd, script }));
+    // Branch anterior ao script: a mensagem ensina a trazê-lo.
+    const hookScript = exists(join(cwd, TYPECHECK_SCRIPT)) || !hookDir ? null : join(hookDir, "..", "..", TYPECHECK_SCRIPT);
+    return denyOutput(buildTscTimeoutMessage({ cwd, hookScript }));
   }
 
   if (result.infra) {
