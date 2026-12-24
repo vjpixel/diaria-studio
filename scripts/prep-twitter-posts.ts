@@ -88,7 +88,7 @@
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appendSocialPosts, readSocialPublished } from "./lib/social-published-store.ts";
+import { appendSocialPosts, readSocialPublished, RESUME_SKIP_STATUSES } from "./lib/social-published-store.ts";
 import { parseDestaqueHeaders } from "./lint-social-md.ts";
 import { extractSection, extractDestaqueBlock, assertNoScaffolding } from "./lib/extract-section.ts"; // #4309 — extração do `## dN` + guard de scaffolding
 import { toSocialPostText } from "./lib/social-post-text.ts"; // #10441 — X não renderiza markdown
@@ -386,11 +386,9 @@ export function prepTwitterPosts(
 
   for (const d of destaques) {
     if (skipExisting) {
+      // #16735: inclui `send_unknown` (o post pode existir na Buffer).
       const existing = published.posts.find(
-        (p) =>
-          p.platform === "twitter" &&
-          p.destaque === d &&
-          (p.status === "draft" || p.status === "scheduled" || p.status === "published"),
+        (p) => p.platform === "twitter" && p.destaque === d && RESUME_SKIP_STATUSES.has(p.status),
       );
       if (existing) {
         skipped.push({ destaque: d, reason: `already ${existing.status}` });

@@ -49,7 +49,10 @@
  *     post.images.map(({altText}, i) => ({ image: { id: assetIds[i], metadata: { altText } } }))
  * Depois de cada `create_post`, o caller deve gravar o resultado via:
  *   npx tsx scripts/append-twitter-published.ts --published-path {out_path}
- *     --destaque {destaque} --status scheduled --scheduled-at {dueAt}
+ *     --destaque {destaque} --status scheduled --buffer-post-id {id} --scheduled-at {dueAt}
+ * Recusa explícita da Buffer → `--status failed`; erro de transporte ou
+ * resposta sem id → `--status send_unknown` (#16735), conferindo com
+ * `list_posts` (mesmo canal e `dueAt`) antes de qualquer novo `create_post`.
  * (mesmo script genérico que o diário já usa — `platform: "twitter"` grava
  * no MESMO `06-weekly-published.json` dos outros 3 canais).
  */
@@ -78,7 +81,7 @@ import {
 import { filterPublicEditionsWithWarning, loadBeehiivCache as loadUnifiedBeehiivCache, loadKitCache, mergeEditionsByDate } from "./lib/shared/edition-cache-reader.ts";
 import { resolveWeeklyImageUrls, computeWeeklyScheduledAt, DEFAULT_WEEKLY_TIME, DEFAULT_MODE_DAY_OFFSET, WEEKLY_EXPECTED_ITEMS, WEEKLY_MIN_ITEMS } from "./publish-weekly-social.ts";
 import { formatTwitterWeekly, TWITTER_WEEKLY_MAX_ITEMS, type WeeklyInstagramMode } from "./lib/format-weekly-social.ts";
-import { readSocialPublished } from "./lib/social-published-store.ts";
+import { readSocialPublished, RESUME_SKIP_STATUSES } from "./lib/social-published-store.ts";
 import { parseEditionDate } from "./compute-social-schedule.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -277,7 +280,8 @@ export async function runOneMode(
       // avançou pra scheduled/published) não era reconhecido, e um re-run
       // bem-intencionado duplicaria.
       const existing = published.posts.find(
-        (p) => p.platform === "twitter" && p.destaque === destaqueKey && (p.status === "draft" || p.status === "scheduled" || p.status === "published"),
+        // #16735: `send_unknown` também — o post pode existir na Buffer.
+        (p) => p.platform === "twitter" && p.destaque === destaqueKey && RESUME_SKIP_STATUSES.has(p.status),
       );
       if (existing) {
         return { posts: [], skipped: [{ destaque: destaqueKey, reason: `already_${existing.status}` }] };

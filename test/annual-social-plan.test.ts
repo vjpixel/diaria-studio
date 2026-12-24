@@ -179,6 +179,9 @@ describe("prepAnnualSocial — o diretório do dia satisfaz os scripts da diári
     const before = readFileSync(join(first.dir, "_internal/social-slots-linkedin.json"), "utf8");
     assert.throws(() => prepAnnualSocial(dir, parseAAMMDD("990912"), "10:00", grid), /já tem posts/);
     assert.equal(readFileSync(join(first.dir, "_internal/social-slots-linkedin.json"), "utf8"), before);
+    // #16735: envio ambíguo também conta como post existente.
+    writeFileSync(path, JSON.stringify({ posts: [{ status: "send_unknown" }] }));
+    assert.throws(() => prepAnnualSocial(dir, parseAAMMDD("990912"), "10:00", grid), /já tem posts/);
   });
 
   it("rodada de janeiro não usa o enquadramento de aniversário", () => {

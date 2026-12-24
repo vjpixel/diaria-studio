@@ -363,9 +363,9 @@ DIARIA_SOCIAL_SLOTS_FILE=$D/_internal/social-slots-x.json npx tsx scripts/prep-t
 
 Cada publicador imprime `[compute-schedule] slot explícito para …` por post; ausência dessa linha significa que o post caiu na grade da diária. Conferir no `06-social-published.json` de cada lote que o `scheduled_at` de cada post bate com o slot do `plan.json` (dia e hora) antes de relatar.
 
-X: para cada post que `prep-twitter-posts.ts` devolver, `mcp__claude_ai_Buffer__create_post` com `mode: "customScheduled"` e o `dueAt` dele (mesmo fluxo da `/diaria-5-publicacao`). O `06-social-published.json` de cada dia é o registro de idempotência: re-rodar pula o que já foi agendado.
+X: para cada post que `prep-twitter-posts.ts` devolver, seguir os passos 2 e 3 do 5c-3b de `.claude/agents/orchestrator-stage-5.md`: `mcp__claude_ai_Buffer__create_post` com `mode: "customScheduled"` e o `dueAt` dele, e gravar cada resultado com `append-twitter-published.ts --published-path {published_path}`, inclusive `send_unknown` e a conferência por `list_posts` antes de repetir (#16735). O `06-social-published.json` de cada dia é o registro de idempotência: re-rodar pula o que já foi agendado ou está em `send_unknown`.
 
-Validar o estado de cada canal com `scripts/lib/publish-state.ts` antes de relatar (#573) e gravar o resumo em `social/06-scheduled.json` (dia, post, canal, `scheduled_at`, status). O `post_pixel`, se houver, fica para o editor publicar à mão no perfil pessoal, no mesmo dia do 1º post.
+Validar o estado dos canais antes de relatar (#573): LinkedIn, Facebook e Threads com `scripts/lib/publish-state.ts`, que não cobre Instagram nem X; Instagram pelo `06-social-published.json` que o publicador grava (`send_unknown` → seguir o aviso dele) e X pelo mesmo arquivo mais `list_posts`. Depois gravar o resumo em `social/06-scheduled.json` (dia, post, canal, `scheduled_at`, status). O `post_pixel`, se houver, fica para o editor publicar à mão no perfil pessoal, no mesmo dia do 1º post.
 
 Banner final: tabela dia × post × canal com horário e status, mais o que falhou e o comando de retry.
 

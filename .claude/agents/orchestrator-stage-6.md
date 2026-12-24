@@ -329,7 +329,7 @@ legada pré-#7420, arquivos regravados) → re-dispatchar os 2 canais:
 2. **Twitter/X via Buffer MCP** — mesmo mecanismo do §5c-3b em
    `orchestrator-stage-5.md` (só a sessão do agente alcança): rodar
    `prep-twitter-posts.ts` de novo e, pra cada `posts` ainda sem entrada
-   `scheduled`/`published`/`draft` pra `platform:"twitter"` + `destaque`,
+   `scheduled`/`published`/`draft`/`send_unknown` pra `platform:"twitter"` + `destaque`,
    chamar `create_post` como em §5c-3b passo 2 **e gravar via
    `append-twitter-published.ts` (passo 3) logo em seguida** — sem isso o
    dedup não tem o que ler numa 2ª invocação, risco de duplicar post no X.

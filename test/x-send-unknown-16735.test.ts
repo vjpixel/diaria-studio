@@ -1,0 +1,101 @@
+/**
+ * test/x-send-unknown-16735.test.ts (#16735)
+ *
+ * X pela Buffer: resposta perdida depois de a Buffer criar o post virava
+ * `failed`, e a re-execução do Stage 5 devolvia o destaque (post em dobro numa
+ * conta pública). Agora o envio ambíguo é `send_unknown` e não volta para
+ * `posts` até a conferência regravar `scheduled` ou `failed`.
+ *
+ * Nenhuma chamada à Buffer nem rede: só o prep, o append (subprocess) e o
+ * store em diretório temporário.
+ */
+
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { prepTwitterPosts } from "../scripts/prep-twitter-posts.ts";
+import { findExistingUseMelhorEntry } from "../scripts/lib/use-melhor-dispatch.ts";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const APPEND = resolve(ROOT, "scripts/append-twitter-published.ts");
+const DUE_AT = "2030-10-15T18:00:00-03:00";
+
+const CONFIG = {
+  publishing: {
+    social: {
+      twitter: { enabled: true },
+      timezone: "America/Sao_Paulo",
+      fallback_schedule: { d1_time: "18:00", d2_time: "12:00", d3_time: "21:00" },
+    },
+  },
+};
+
+function withEdition(fn: (editionDir: string, publishedPath: string) => void): void {
+  const tmp = mkdtempSync(join(tmpdir(), "diaria-x-unknown-"));
+  try {
+    const editionDir = join(tmp, "301015");
+    mkdirSync(join(editionDir, "_internal"), { recursive: true });
+    writeFileSync(join(editionDir, "03-social.md"), "# Curto\n\n## d1\n\nTexto do destaque um.\n");
+    fn(editionDir, join(editionDir, "_internal", "06-social-published.json"));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function append(publishedPath: string, args: string[]) {
+  return spawnSync(
+    process.execPath,
+    ["--import", "tsx", APPEND, "--published-path", publishedPath, "--destaque", "d1", ...args],
+    { encoding: "utf8", cwd: ROOT, timeout: 30_000 },
+  );
+}
+
+const prep = (editionDir: string) =>
+  prepTwitterPosts(editionDir, { config: CONFIG, now: Date.parse("2030-10-14T12:00:00Z"), logRootDir: editionDir });
+
+describe("#16735: X com envio ambíguo (send_unknown)", () => {
+  it("destaque em send_unknown não volta em posts; com a conferência negativa (failed), volta", () => {
+    withEdition((editionDir, publishedPath) => {
+      const r = append(publishedPath, ["--status", "send_unknown", "--reason", "timeout", "--scheduled-at", DUE_AT]);
+      assert.equal(r.status, 0, `stderr: ${r.stderr}`);
+      const entry = JSON.parse(readFileSync(publishedPath, "utf8")).posts[0];
+      assert.equal(entry.status, "send_unknown");
+      assert.equal(entry.scheduled_at, DUE_AT);
+      assert.equal(entry.reason, "timeout");
+
+      const held = prep(editionDir);
+      assert.deepEqual(held.posts, []);
+      assert.deepEqual(held.skipped, [{ destaque: "d1", reason: "already send_unknown" }]);
+
+      const neg = append(publishedPath, ["--status", "failed", "--reason", "ausente no list_posts"]);
+      assert.equal(neg.status, 0, `stderr: ${neg.stderr}`);
+      assert.deepEqual(prep(editionDir).posts.map((p) => p.destaque), ["d1"]);
+    });
+  });
+
+  it("send_unknown exige --reason e --scheduled-at (chave da conferência)", () => {
+    withEdition((_dir, publishedPath) => {
+      assert.notEqual(append(publishedPath, ["--status", "send_unknown", "--scheduled-at", DUE_AT]).status, 0);
+      assert.notEqual(append(publishedPath, ["--status", "send_unknown", "--reason", "timeout"]).status, 0);
+      assert.ok(!existsSync(publishedPath));
+    });
+  });
+
+  it("scheduled sem --buffer-post-id é recusado (resposta sem id é send_unknown)", () => {
+    withEdition((_dir, publishedPath) => {
+      const r = append(publishedPath, ["--status", "scheduled", "--scheduled-at", DUE_AT]);
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, /send_unknown/);
+      assert.ok(!existsSync(publishedPath));
+    });
+  });
+
+  it("4º post (um) em send_unknown também não é redespachado", () => {
+    assert.ok(findExistingUseMelhorEntry([{ platform: "twitter", destaque: "um", status: "send_unknown" }], "twitter"));
+    assert.equal(findExistingUseMelhorEntry([{ platform: "twitter", destaque: "um", status: "failed" }], "twitter"), undefined);
+  });
+});
