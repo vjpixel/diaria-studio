@@ -17,6 +17,8 @@ const SECRET = "segredo-de-teste";
 const CHROME = (v: number) =>
   `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v}.0.0.0 Safari/537.36`;
 
+// Formato de `GET /v4/subscribers` (https://developers.kit.com/api-reference/subscribers/list-subscribers);
+// `fields.utm_source` conferido numa resposta real em 24/12/2026.
 let nextId = 0;
 function sub(state: string, createdAt: string, utm = "diaria-apex"): KitSubscriberSummary {
   nextId++;
