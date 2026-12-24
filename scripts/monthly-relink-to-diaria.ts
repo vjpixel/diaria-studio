@@ -436,6 +436,48 @@ export function relinkPreviewInUse(monthlyDir: string, root: string): string | n
   return lines.length ? lines.join(" ") : null;
 }
 
+/**
+ * #16289: `relinkPreviewInUse` nos caminhos manuais (`clarice-schedule-sends`/
+ * `-ramp`). Devolve `true` quando o `cloudflare-preview.html` mudou nesta
+ * chamada: aí os rascunhos já criados na Brevo guardam o HTML antigo e
+ * precisam de `pushRelinkedHtmlToDrafts`.
+ */
+export function relinkPreviewBeforeManualSend(monthlyDir: string, root: string, log: (m: string) => void): boolean {
+  const path = resolve(monthlyDir, "_internal", "cloudflare-preview.html");
+  const read = () => (existsSync(path) ? readFileSync(path, "utf8") : null);
+  const before = read();
+  const note = relinkPreviewInUse(monthlyDir, root);
+  if (note) log(note);
+  return read() !== before;
+}
+
+/**
+ * #16289: regrava o HTML relinkado nas campanhas já criadas. Rascunho recebe o
+ * PUT; campanha já agendada só é avisada (a Brevo exige suspender antes). A
+ * falha do PUT aborta antes de qualquer envio: rodar de novo não refaz o PUT
+ * (o arquivo já estará relinkado), por isso a mensagem pede o conserto à mão.
+ */
+export async function pushRelinkedHtmlToDrafts(
+  campaigns: readonly { key: string; campaignId?: number; status: string }[],
+  putHtml: (campaignId: number) => Promise<unknown>,
+  log: (m: string) => void,
+): Promise<void> {
+  for (const c of campaigns) {
+    if (c.campaignId === undefined) continue;
+    if (c.status === "scheduled") {
+      log(`ATENCAO: ${c.key} (campanha #${c.campaignId}) já agendada, segue com o HTML anterior ao relink; suspenda e reaplique o HTML se ainda não saiu (#16289).`);
+      continue;
+    }
+    try {
+      await putHtml(c.campaignId);
+    } catch (e) {
+      log(`ATENCAO: ${c.key} (campanha #${c.campaignId}) NÃO recebeu o HTML relinkado. Atualize-a antes de enviar ou agendar; rodar de novo não repete esta atualização (#16289).`);
+      throw e;
+    }
+    log(`✓ ${c.key} html relinkado regravado (campanha #${c.campaignId})`);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------

@@ -74,6 +74,7 @@ import { isMainModule } from "./lib/cli-args.ts";
 import { SEND_HOUR_UTC } from "./lib/clarice-wave-plan.ts"; // #7047
 import { assertScheduleLeadTime } from "./lib/schedule-guard.ts"; // #7047
 import { rewriteAmazonAffiliateTagsInText, assertNoAmazonAffiliateTagIssues } from "./lib/amazon-affiliate.ts"; // #8059
+import { relinkPreviewBeforeManualSend, pushRelinkedHtmlToDrafts } from "./monthly-relink-to-diaria.ts"; // #16289
 
 loadProjectEnv();
 
@@ -532,6 +533,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   assertNoAbTestForSingleHtmlPath(resolveMonthlyDir(cycle), "clarice-schedule-sends.ts"); // #9308
   const htmlPath = resolve(resolveMonthlyDir(cycle), "_internal", "cloudflare-preview.html");
   if (!existsSync(htmlPath)) throw new Error(`HTML render não existe: ${htmlPath}`);
+  // #16289: relink antes de ler o HTML que vai pra Brevo (o dry-run não grava).
+  const relinked =
+    (doCreate || doUpdateHtml || doTest || doSchedule) &&
+    relinkPreviewBeforeManualSend(resolveMonthlyDir(cycle), ROOT, (m) => console.error(m));
   // #8059: reescreve tag de afiliado Amazon `diaria-20` (audiência de casa
   // do render) → `claricenews-20` (audiência deste envio) — mesma técnica de
   // `clarice-schedule-group.ts`. Guard logo em seguida: aborta se sobrar
@@ -595,6 +600,17 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   const cfg = JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8"));
   const brevo = cfg.brevo_monthly;
   if (!brevo?.sender_email) throw new Error("brevo_monthly.sender_email ausente no platform.config.json");
+
+  // #16289: rascunho criado antes do relink guarda o HTML antigo (com
+  // --update-html o passo abaixo já regrava).
+  if (relinked && !doUpdateHtml) {
+    const inScope = buildKeysInScope(sendsSummary.sends, blocks, cellBlock);
+    await pushRelinkedHtmlToDrafts(
+      campaigns.filter((c) => inScope.has(c.key)),
+      (id) => brevoPut(apiKey, `/emailCampaigns/${id}`, { htmlContent: html }),
+      (m) => console.error(m),
+    );
+  }
 
   // --- create (rascunhos; idempotente) ---
   if (doCreate) {

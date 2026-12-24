@@ -133,6 +133,7 @@ import { runCli } from "./lib/cli-exit.ts";
 import { SEND_HOUR_UTC } from "./lib/clarice-wave-plan.ts"; // #7047
 import { assertScheduleLeadTime } from "./lib/schedule-guard.ts"; // #7047
 import { rewriteAmazonAffiliateTagsInText, assertNoAmazonAffiliateTagIssues } from "./lib/amazon-affiliate.ts"; // #8059
+import { relinkPreviewBeforeManualSend, pushRelinkedHtmlToDrafts } from "./monthly-relink-to-diaria.ts"; // #16289
 import { extractPlanCredits } from "./lib/shared/brevo-plan-credits.ts"; // #13994
 import {
   selectMatureDayCampaigns,
@@ -1544,12 +1545,24 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 
     const htmlPath = resolve(resolveMonthlyDir(cycle), "_internal", "cloudflare-preview.html");
     if (!existsSync(htmlPath)) throw new Error(`HTML render não existe: ${htmlPath}`);
+    // #16289: relink antes de ler o HTML que vai pra Brevo.
+    const relinked = relinkPreviewBeforeManualSend(resolveMonthlyDir(cycle), ROOT, (m) => console.error(m));
     // #8059: reescreve tag de afiliado Amazon `diaria-20` → `claricenews-20`
     // antes de qualquer POST — mesma técnica de `clarice-schedule-group.ts`.
     // Guard logo em seguida (achado do review do PR #8076): aborta se sobrar
     // link Amazon com tag errada/ausente após a reescrita.
     const html = rewriteAmazonAffiliateTagsInText(readFileSync(htmlPath, "utf8"), "clarice");
     assertNoAmazonAffiliateTagIssues(html, "clarice");
+
+    // #16289: rascunho criado antes do relink guarda o HTML antigo.
+    if (relinked) {
+      assertHtmlHasUnsubscribeLink(html);
+      await pushRelinkedHtmlToDrafts(
+        entries,
+        (id) => brevoPut(apiKey, `/emailCampaigns/${id}`, { htmlContent: html }),
+        (m) => console.error(m),
+      );
+    }
 
     if (doCreate) {
       assertHtmlHasUnsubscribeLink(html); // guard legal ANTES de qualquer POST
