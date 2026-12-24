@@ -286,6 +286,8 @@ export interface SourceNotReadAck {
   url: string;
   reason: string;
   acked_at: string;
+  /** (#13964) Gravado pela rodada `--no-gates` (link do inbox), não por resposta do editor no gate. */
+  auto?: boolean;
 }
 
 /**
@@ -302,7 +304,7 @@ export function readSourceNotReadAcks(internalDir: string): Map<string, SourceNo
     if (!Array.isArray(raw?.acks)) return out;
     for (const a of raw.acks as Array<Partial<SourceNotReadAck>>) {
       if (a && typeof a.url === "string" && typeof a.reason === "string" && a.reason.trim()) {
-        out.set(a.url, { url: a.url, reason: a.reason.trim(), acked_at: typeof a.acked_at === "string" ? a.acked_at : "" });
+        out.set(a.url, { url: a.url, reason: a.reason.trim(), acked_at: typeof a.acked_at === "string" ? a.acked_at : "", ...(a.auto === true ? { auto: true } : {}) });
       }
     }
   } catch {
@@ -311,12 +313,55 @@ export function readSourceNotReadAcks(internalDir: string): Map<string, SourceNo
   return out;
 }
 
+/** (#13964) Itens de pool que a rodada `--no-gates` tirou da edição. */
+export const SOURCE_NOT_READ_DROPPED_FILE = "source-not-read-dropped.json";
+
+export interface SourceNotReadDropped {
+  url: string;
+  title: string;
+  reason: string;
+  dropped_at: string;
+}
+
+/** (#13964) Registro dos descartes. Ausente ou ilegível = nenhum (só alimenta aviso). */
+export function readSourceNotReadDropped(internalDir: string): SourceNotReadDropped[] {
+  const p = resolve(internalDir, SOURCE_NOT_READ_DROPPED_FILE);
+  if (!existsSync(p)) return [];
+  try {
+    const raw = JSON.parse(readFileSync(p, "utf8")) as { dropped?: unknown };
+    if (!Array.isArray(raw?.dropped)) return [];
+    return (raw.dropped as Array<Partial<SourceNotReadDropped>>).filter(
+      (d): d is SourceNotReadDropped => !!d && typeof d.url === "string" && typeof d.title === "string" && typeof d.reason === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** (#13964) Aviso dos itens descartados que seguem fora do texto. */
+function droppedWarning(internalDir: string, md: string, mdPath: string): InvariantViolation[] {
+  const gone = readSourceNotReadDropped(internalDir).filter((d) => !md.includes(d.url));
+  if (gone.length === 0) return [];
+  return [
+    {
+      rule: "source-not-read",
+      message:
+        `fonte não lida: ${gone.length} item(ns) de pool descartado(s) da edição pela rodada --no-gates (#13964): ` +
+        `${gone.map((d) => `"${d.title}" (${d.reason}) ${d.url}`).join("; ")}.`,
+      source_issue: "#13964",
+      severity: "warning",
+      file: mdPath,
+    },
+  ];
+}
+
 /**
  * Invariante Stage 4 `source-not-read` (#12258; severidade dividida no #13884).
  *
  * Decisão do editor de 25/11/2026: item de POOL (LANÇAMENTOS, RADAR, USE
- * MELHOR, VÍDEOS) com fonte não lida é **error** — bloqueia o gate e, com
- * `--no-gates`, para a edição em halt banner (`orchestrator-stage-4.md` §5).
+ * MELHOR, VÍDEOS) com fonte não lida é **error** — bloqueia o gate. Com
+ * `--no-gates` (#13964), `scripts/drop-unread-pool-items.ts` roda antes e tira
+ * o item da edição (link do inbox fica); o que sobrar como error ainda para.
  * Só entra com decisão explícita do editor: tirar/trocar o item, ou registrar
  * o aceite (`scripts/ack-source-not-read.ts`), que o rebaixa a warning.
  * Destaque com fonte não lida segue **warning**: o fact-check do destaque já
@@ -333,14 +378,16 @@ export function checkSourceNotRead(editionDir: string): InvariantViolation[] {
     return []; // JSON ilegível já é acusado por outras regras do Stage 4
   }
   const internalDir = resolve(editionDir, "_internal");
-  const items = findUnreadItemsInEdition(approved, readFileSync(mdPath, "utf8"), readSourceDownloads(internalDir));
-  if (items.length === 0) return [];
+  const md = readFileSync(mdPath, "utf8");
+  const dropped = droppedWarning(internalDir, md, mdPath);
+  const items = findUnreadItemsInEdition(approved, md, readSourceDownloads(internalDir));
+  if (items.length === 0) return dropped;
   const acks = readSourceNotReadAcks(internalDir);
   const fmt = (i: UnreadItemInEdition) => `${i.highlight ? "[DESTAQUE] " : ""}"${i.title}" (${i.reason}) ${i.url}`;
   const blocking = items.filter((i) => !i.highlight && !acks.has(i.url));
   const highlights = items.filter((i) => i.highlight);
   const acked = items.filter((i) => !i.highlight && acks.has(i.url));
-  const out: InvariantViolation[] = [];
+  const out: InvariantViolation[] = [...dropped];
   if (blocking.length > 0) {
     out.push({
       rule: "source-not-read",
@@ -349,7 +396,7 @@ export function checkSourceNotRead(editionDir: string): InvariantViolation[] {
         `(403, vídeo sem texto ou resumo curto): ${blocking.map(fmt).join("; ")}. ` +
         `Item de pool sem texto lido não entra sem decisão do editor (#13884): tirar ou trocar o item, ou registrar o aceite com ` +
         `\`npx tsx scripts/ack-source-not-read.ts --edition-dir ${editionDir} --url {URL} --reason "{motivo}"\`. ` +
-        `Com --no-gates, halt banner (sem editor para decidir).`,
+        `Com --no-gates, halt banner só se drop-unread-pool-items.ts (#13964) não o tirou antes.`,
       source_issue: "#13884",
       severity: "error",
       file: mdPath,
@@ -357,7 +404,7 @@ export function checkSourceNotRead(editionDir: string): InvariantViolation[] {
   }
   const soft = [...highlights, ...acked];
   if (soft.length > 0) {
-    const fmtSoft = (i: UnreadItemInEdition) => (acks.has(i.url) && !i.highlight ? `${fmt(i)} [aceito pelo editor: ${acks.get(i.url)!.reason}]` : fmt(i));
+    const fmtSoft = (i: UnreadItemInEdition) => (acks.has(i.url) && !i.highlight ? `${fmt(i)} [${acks.get(i.url)!.auto ? "mantido sem editor" : "aceito pelo editor"}: ${acks.get(i.url)!.reason}]` : fmt(i));
     out.push({
       rule: "source-not-read",
       message:

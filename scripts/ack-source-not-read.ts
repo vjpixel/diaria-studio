@@ -6,9 +6,10 @@
  * editor".
  *
  * Só o editor decide: o orchestrator roda este comando quando o editor
- * responde no gate que o item fica. Em `--no-gates` não há editor, então a
- * edição para em halt banner (`orchestrator-stage-4.md` §5) — nunca registrar
- * aceite sozinho.
+ * responde no gate que o item fica. Em `--no-gates` não há editor: quem trata
+ * os itens é `scripts/drop-unread-pool-items.ts` (#13964), e o único aceite
+ * automático é o dele, para link do inbox (`auto: true`). O orchestrator nunca
+ * roda este comando sozinho.
  *
  * Uso:
  *   npx tsx scripts/ack-source-not-read.ts --edition-dir {EDITION_DIR}/ --url URL --reason "motivo do editor"
@@ -26,7 +27,7 @@ const USAGE = 'Uso: ack-source-not-read.ts --edition-dir DIR --url URL (--reason
 export function writeAck(
   editionDir: string,
   url: string,
-  opts: { reason?: string; remove?: boolean; now?: () => Date },
+  opts: { reason?: string; remove?: boolean; auto?: boolean; now?: () => Date },
 ): { path: string; acks: SourceNotReadAck[] } {
   const internal = join(editionDir, "_internal");
   if (!existsSync(internal)) throw new Error(`${internal} ausente`);
@@ -35,7 +36,7 @@ export function writeAck(
   else {
     const reason = opts.reason?.trim();
     if (!reason) throw new Error("--reason obrigatório: o aceite registra o motivo do editor");
-    acks.set(url, { url, reason, acked_at: (opts.now ?? (() => new Date()))().toISOString() });
+    acks.set(url, { url, reason, acked_at: (opts.now ?? (() => new Date()))().toISOString(), ...(opts.auto ? { auto: true } : {}) });
   }
   const path = join(internal, SOURCE_NOT_READ_ACK_FILE);
   const list = [...acks.values()];

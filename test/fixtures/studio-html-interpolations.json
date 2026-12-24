@@ -206,7 +206,6 @@
     "faixa(p.maior_gasto)",
     "fora",
     "o.n",
-    "pct(o.n, q.responderam)",
     "q.fora_da_lista",
     "q.responderam",
     "rows",
