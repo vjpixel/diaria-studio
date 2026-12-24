@@ -34,6 +34,15 @@ describe("registro do gate cobre os artigos publicados", () => {
   });
 });
 
+describe("capa dos artigos publicados", () => {
+  it("cada artigo gateado tem public/{ano}/{slug}/capa.jpg", () => {
+    for (const a of GATED_ARTICLES) {
+      const capa = resolve(WORKER, "public", a.year, a.slug, "capa.jpg");
+      assert.ok(existsSync(capa), `${capa} ausente`);
+    }
+  });
+});
+
 describe("teaser publicado não vaza o conteúdo pago", () => {
   for (const a of GATED_ARTICLES) {
     it(a.slug, () => {

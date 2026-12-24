@@ -184,6 +184,6 @@ export default withSecurityHeaders(withPageUsage("artigos", {
 
 // Reexportado só pra o `wrangler.toml` comentar contra a MESMA fonte. O
 // `run_worker_first` do TOML não lista os caminhos gateados (o `/*` já os
-// cobre, #15967); o teste `artigo-especial-registry-sync-9226` confere que
+// cobre, #15967); o teste `test/artigos-run-worker-first-html-15967.test.ts` confere que
 // cada caminho de `gatedArticlePaths()` casa a regra efetiva.
 export { gatedArticlePaths };
