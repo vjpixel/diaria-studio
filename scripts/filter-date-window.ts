@@ -18,7 +18,7 @@
  * Uso:
  *   npx tsx scripts/filter-date-window.ts \
  *     --articles <verified.json> \
- *     --window-days 3 \
+ *     --window-days 4 \
  *     [--anchor-date YYYY-MM-DD] \
  *     [--edition-date YYYY-MM-DD] \
  *     [--out <out.json>]
@@ -35,6 +35,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { isMainModule } from "./lib/cli-args.ts";
+import { DEFAULT_WINDOW_DAYS } from "./lib/research-window.ts"; // #16603
 
 interface Article {
   url: string;
@@ -154,7 +155,7 @@ export function todayUtcIso(): string {
  * editorial diferente:
  *   - Lançamentos: notícias frescas, perdem relevância rápido (até 7 dias)
  *   - Pesquisas: papers/posts duram mais (até 5 dias)
- *   - Notícias: notícias gerais, prazo médio (3-4 dias = default windowDays)
+ *   - Notícias: notícias gerais, prazo médio (4 dias = DEFAULT_WINDOW_DAYS)
  *   - Tutorial (#2312): evergreen — janela expandida para 60 dias (isolada do
  *     bucket use_melhor e dos demais buckets). Cookbooks e how-tos de qualidade
  *     não seguem o ciclo de notícias; 30d era curto demais para capturar bons
@@ -172,7 +173,7 @@ export const TUTORIAL_WINDOW_DAYS = 60;
 export function bucketWindowDays(bucket: string, defaultDays: number): number {
   // #1629: a função recebe a `category` do artigo (não o bucket). Antes
   // bucket e category eram nomes idênticos; após o rename, bucket `radar`
-  // agrupa articles de category `pesquisa` (5d) e `noticias` (3-4d) — então
+  // agrupa articles de category `pesquisa` (5d) e `noticias` (4d) — então
   // a janela tem que ser per-article via category.
   switch (bucket) {
     case "lancamento":
@@ -239,7 +240,7 @@ export function filterDateWindow(
   for (const bucket of ["lancamento", "radar", "use_melhor", "video"] as const) {
     for (const article of input[bucket] || []) {
       // #1629: a janela é por-category do artigo, não por-bucket. Bucket
-      // `radar` mistura `pesquisa` (5d) e `noticias` (3-4d) — cada artigo
+      // `radar` mistura `pesquisa` (5d) e `noticias` (4d) — cada artigo
       // usa sua category individual.
       const articleCategory = (article.category as string | undefined) ?? bucket;
       const bucketDays = bucketWindowDays(articleCategory, windowDays);
@@ -321,7 +322,7 @@ function parseArgs(argv: string[]) {
   let articles = "";
   let editionDate = "";
   let anchorDate = "";
-  let windowDays = 3;
+  let windowDays = DEFAULT_WINDOW_DAYS;
   let out = "";
 
   for (let i = 2; i < argv.length; i++) {

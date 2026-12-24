@@ -19,7 +19,7 @@
  *     irrelevante; o bucket final é o que o editor escolheu.
  *
  *   - Destaque já publicado que o editor não escolheu é trocado (#16602); se
- *     sobrarem menos de 2, sai com exit 2 (arquivos gravados).
+ *     sobrarem menos de 2, sai com exit 2 sem gravar nada.
  *   - `--origem agente` marca no `.step-1-gate.json` que o MD não veio do editor.
  *
  * Uso:
@@ -29,7 +29,7 @@
  *     --out   data/editions/260423/_internal/01-approved.json
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { canonicalize as canonicalize_, sanitizeUrlsDeep } from "./lib/url-utils.ts"; // #1863
 import { computeTotalConsidered } from "./lib/categorized-stats.ts";
@@ -262,7 +262,8 @@ type ScorerItem = {
  * Pure (#16602): tira do trio o destaque já publicado que ninguém escolheu à
  * mão e põe no fim o próximo candidato válido (`highlights` por rank, depois
  * `runners_up` na ordem). `keep` = URLs de decisão explícita do editor
- * (#7401), nunca tocadas. Quando o trio perde o único item de impacto
+ * (#7401), nunca tocadas. `allowed` (caminho `--md`) = URLs que continuam
+ * nas seções do MD: item que o editor cortou não volta. Quando o trio perde o único item de impacto
  * negativo, um substituto negativo tem preferência.
  */
 export function swapRepeatedDestaques(input: {
@@ -270,6 +271,7 @@ export function swapRepeatedDestaques(input: {
   keep: string[];
   highlights: ScorerItem[];
   runnersUp: ScorerItem[];
+  allowed?: string[];
   buckets: Record<"lancamento" | "radar" | "use_melhor" | "video", Article[]>;
 }): { urls: string[]; swaps: RepeatedSwap[]; warnings: string[] } {
   const { urls, highlights, runnersUp, buckets } = input;
@@ -290,6 +292,7 @@ export function swapRepeatedDestaques(input: {
 
   // Artigo do pool por chave; `use_melhor` fica de fora (#3436).
   const poolByKey = new Map(poolItems.map((a) => [dedupUrlKey(a.url), a]));
+  const allowed = input.allowed ? new Set(input.allowed.map(dedupUrlKey)) : null;
   const isNegative = (item: ScorerItem | undefined, url: string): boolean =>
     item?.negative_impact === true ||
     item?.article?.negative_impact === true ||
@@ -304,7 +307,7 @@ export function swapRepeatedDestaques(input: {
     if (scorerByKey.has(key)) continue;
     scorerByKey.set(key, item);
     const inPool = poolByKey.get(key);
-    if (!inPool || published.has(key)) continue;
+    if (!inPool || published.has(key) || (allowed && !allowed.has(key))) continue;
     if (isSameFactDemoted(item) || item.negative_promotion_excluded != null) continue;
     // #13341/#13662: data velha ou notícia de 31-84 dias rebaixada no Stage 1.
     if (["stale_date_demoted", "stale_repeat_demoted"].some((f) => (item as Record<string, unknown>)[f] ?? item.article?.[f])) continue;
@@ -372,6 +375,8 @@ export interface GateProvenance {
   generated_at: string;
   /** #16602: destaques já publicados trocados pelo preenchimento automático. */
   trocas_repetidas?: RepeatedSwap[];
+  /** #16602: avisos da troca (ex.: ficou sem destaque negativo). */
+  avisos_troca?: string[];
 }
 
 /** #16602: quem editou o MD passado em `--md` (`--origem`, default `editor`). */
@@ -533,6 +538,8 @@ function main() {
     keep: mdOrigin === "editor" ? sections.destaques : [],
     highlights: originalHighlights,
     runnersUp: data.runners_up ?? [],
+    // #7401: com MD, só o que continua nas seções dele pode entrar.
+    allowed: autoMode ? undefined : [...sections.lancamento, ...sections.radar, ...sections.video],
     buckets: originalBuckets,
   });
   for (const s of swaps) {
@@ -709,6 +716,21 @@ function main() {
   // `…/meta-business-agent/)=` (artefato de parse do agent).
   sanitizeUrlsDeep(approved);
 
+  // #16602: retirar repetido nunca deixa a edição abaixo de 2. Nada é gravado:
+  // um `01-approved.json` incompleto faria a retomada pular para a Etapa 2.
+  if (swaps.length > 0 && highlights.length < 2) {
+    console.error(
+      `[apply-gate-edits] ERRO #16602: só ${highlights.length} destaque(s) depois de retirar link já publicado, ` +
+        "sem substituto válido. A edição precisa de 2 ou 3: escolha outro na seção Destaques do MD e rode com --md " +
+        "(--origem agente se quem editou o MD foi o agente). " +
+        (existsSync(outPath)
+          ? `Nada foi gravado: o arquivo anterior em ${outPath} não foi alterado.`
+          : `Nada foi gravado em ${outPath}.`),
+    );
+    process.exitCode = 2;
+    return;
+  }
+
   writeFileSync(outPath, JSON.stringify(approved, null, 2), "utf8");
 
   // #4842: proveniência determinística do gate — grava ao lado de outPath por
@@ -716,6 +738,7 @@ function main() {
   const gateOutPath = args["gate-out"] ?? resolve(dirname(outPath), ".step-1-gate.json");
   const gateProvenance = computeGateProvenance(autoMode, destaquesUrls, originalHighlights, mdOrigin);
   if (swaps.length > 0) gateProvenance.trocas_repetidas = swaps;
+  if (swapWarnings.length > 0) gateProvenance.avisos_troca = swapWarnings;
   writeFileSync(gateOutPath, JSON.stringify(gateProvenance, null, 2) + "\n", "utf8");
 
   const origTotals = `L=${originalBuckets.lancamento.length} R=${originalBuckets.radar.length} U=${originalBuckets.use_melhor.length} V=${originalBuckets.video.length}`;
@@ -736,15 +759,6 @@ function main() {
     }) + "\n",
   );
 
-  // #16602: retirar repetido nunca deixa a edição abaixo de 2 em silêncio.
-  // Os arquivos ficam gravados pro editor completar; o exit != 0 para o runner.
-  if (swaps.length > 0 && highlights.length < 2) {
-    console.error(
-      `[apply-gate-edits] ERRO #16602: só ${highlights.length} destaque(s) depois de retirar link já publicado, ` +
-        "sem substituto válido. A edição precisa de 2 ou 3: escolha outro na seção Destaques do MD e rode com --md.",
-    );
-    process.exitCode = 2;
-  }
 }
 
 /**

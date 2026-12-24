@@ -1580,6 +1580,29 @@ describe("runStage1 --phase post-gate", () => {
     });
   });
 
+  it("#16602 --md --origem agente: repassa a flag e anota trocas e avisos", () => {
+    return withTmpRoot("stage-1-run-p5-origem-", (root, editionDir) => {
+      writeFileSync(resolve(root, "data", "inbox.md"), "conteúdo do inbox", "utf8");
+      const gate_provenance = {
+        trocas_repetidas: [{ removido: "https://a.example.com/x", substituto: null, motivo: "m" }],
+        avisos_troca: ["sem destaque negativo"],
+      };
+      const { exec, calls } = makeFakeExec({
+        ...happyHandlers(),
+        "apply-gate-edits.ts": () => ({ code: 0, stdout: JSON.stringify({ gate_provenance }), stderr: "" }),
+      });
+      const deps = { ...baseDeps(), ...tmpDeps(root, editionDir, { exec, now: () => new Date("2026-04-23T08:00:00Z") }) } as Stage1RunDeps;
+      return runStage1(["--phase", "post-gate", "--edition", "260423", "--md", "x.md", "--origem", "agente"], deps).then((result) => {
+        assert.equal(result.code, 0);
+        const call = calls.find((c) => c.script.endsWith("apply-gate-edits.ts"))!;
+        assert.deepEqual(call.args.slice(-2), ["--origem", "agente"]);
+        const notes = result.notes.join("\n");
+        assert.match(notes, /a\.example\.com\/x → sem substituto/);
+        assert.match(notes, /sem destaque negativo/);
+      });
+    });
+  });
+
   it("--md: aplica gate + re-renderiza MD + valida lançamentos", async () => {
     return withTmpRoot("stage-1-run-p5-md-", (root, editionDir) => {
       writeFileSync(resolve(root, "data", "inbox.md"), "conteúdo", "utf8");

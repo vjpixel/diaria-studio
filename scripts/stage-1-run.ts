@@ -816,6 +816,8 @@ export interface Stage1RunOptions {
   fallbackScoredJson?: string;
   md?: string;
   auto: boolean;
+  /** #16602: quem editou o `--md` (repassado ao apply-gate-edits). */
+  origem?: "editor" | "agente";
   startedAtIso?: string;
 }
 
@@ -856,6 +858,7 @@ export function parseStage1RunArgs(argv: string[]): Stage1RunOptions {
     fallbackScoredJson: getStringArg(argv, "fallback-scored-json", { example: "path.json" }),
     md: getStringArg(argv, "md", { example: "path.md" }),
     auto: hasFlag(argv, "auto"),
+    origem: getStringArg(argv, "origem", { example: "agente" }) as Stage1RunOptions["origem"],
     startedAtIso: getStringArg(argv, "started-at", { example: "2026-04-23T08:00:00Z" }),
   };
 
@@ -876,6 +879,9 @@ export function parseStage1RunArgs(argv: string[]): Stage1RunOptions {
     }
     if (opts.md && opts.auto) {
       throw new Stage1Abort("--phase post-gate aceita SÓ um de --md / --auto, não os dois.");
+    }
+    if (opts.origem !== undefined && (!opts.md || (opts.origem !== "editor" && opts.origem !== "agente"))) {
+      throw new Stage1Abort("--origem aceita editor|agente e só vale com --md.");
     }
   }
 
@@ -1798,6 +1804,20 @@ async function runPostSelectRender(deps: Stage1RunDeps, opts: Stage1RunOptions, 
 // FASE 5 — post-gate
 // ---------------------------------------------------------------------------
 
+/** #16602: trocas de destaque já publicado e avisos sobem pro relatório. */
+function noteRepeatedSwaps(report: ReportBuilder, json: unknown): void {
+  const gate = (json as {
+    gate_provenance?: {
+      trocas_repetidas?: Array<{ removido: string; substituto: string | null; motivo: string }>;
+      avisos_troca?: string[];
+    };
+  } | null)?.gate_provenance;
+  for (const s of gate?.trocas_repetidas ?? []) {
+    report.note(`⚠️  destaque já publicado retirado: ${s.removido} → ${s.substituto ?? "sem substituto"} (${s.motivo}) (#16602)`);
+  }
+  for (const w of gate?.avisos_troca ?? []) report.note(`⚠️  ${w} (#16602)`);
+}
+
 async function runPostGate(deps: Stage1RunDeps, opts: Stage1RunOptions, report: ReportBuilder): Promise<Stage1RunResult> {
   const editionDir = resolveEditionDir(deps, opts.edition);
   const categorizedJsonPath = internalPath(editionDir, "01-categorized.json");
@@ -1806,12 +1826,7 @@ async function runPostGate(deps: Stage1RunDeps, opts: Stage1RunOptions, report: 
 
   if (opts.auto) {
     const applied = step(deps, report, "apply-gate-edits --auto (1y)", "scripts/apply-gate-edits.ts", ["--auto", "--json", categorizedJsonPath, "--out", approvedPath]);
-    // #16602: destaque já publicado trocado sobe pro relatório.
-    const swaps = (applied.json as { gate_provenance?: { trocas_repetidas?: Array<{ removido: string; substituto: string | null; motivo: string }> } } | null)
-      ?.gate_provenance?.trocas_repetidas;
-    for (const s of swaps ?? []) {
-      report.note(`⚠️  destaque já publicado retirado: ${s.removido} → ${s.substituto ?? "sem substituto"} (${s.motivo}) (#16602)`);
-    }
+    noteRepeatedSwaps(report, applied.json);
     enforceStoredHighlightOnlyPool(deps, report, editionDir, approvedPath); // #12537
     report.note("ℹ️  1y: --auto — sem edição humana, pulando re-render/validate-lancamentos (nada mudou vs 01-categorized.md).");
     // #9386: sem gate 1, MESMO FATO em RADAR/LANÇAMENTOS sai do pool aqui
@@ -1828,7 +1843,11 @@ async function runPostGate(deps: Stage1RunDeps, opts: Stage1RunOptions, report: 
     // removidos) só aparecia no gate 4 — sobe pro relatório do Stage 1 também.
     for (const line of highlightSameFactNotes(deps, editionDir, approvedPath)) report.note(line);
   } else {
-    step(deps, report, "apply-gate-edits (1y)", "scripts/apply-gate-edits.ts", ["--md", opts.md as string, "--json", categorizedJsonPath, "--out", approvedPath]);
+    const applied = step(deps, report, "apply-gate-edits (1y)", "scripts/apply-gate-edits.ts", [
+      "--md", opts.md as string, "--json", categorizedJsonPath, "--out", approvedPath,
+      ...(opts.origem ? ["--origem", opts.origem] : []),
+    ]);
+    noteRepeatedSwaps(report, applied.json);
     // #12537: destaque pago que o editor rebaixou no gate não fica no pool.
     enforceStoredHighlightOnlyPool(deps, report, editionDir, approvedPath);
     step(deps, report, "render-categorized-md pós-gate (1y)", "scripts/render-categorized-md.ts", ["--in", approvedPath, "--out", mdPath, "--edition", opts.edition, "--source-health", "data/source-health.json"]);

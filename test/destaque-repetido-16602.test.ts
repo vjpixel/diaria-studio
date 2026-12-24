@@ -133,6 +133,20 @@ describe("swapRepeatedDestaques (#16602)", () => {
     assert.deepEqual(r.urls, [b1.url, b2.url, D]);
   });
 
+  it("com MD, item que o editor cortou não volta como substituto (#7401)", () => {
+    const e = art("https://e.example.org/e", 60);
+    const radar = [rep, art(B, 85), art(C, 80), art(D, 70), e];
+    const r = swapRepeatedDestaques({
+      urls: [REPEATED, B, C],
+      keep: [],
+      highlights: radar.map((a, i) => hl(a, i + 1)),
+      runnersUp: [],
+      allowed: [REPEATED, B, C, e.url],
+      buckets: buckets(radar),
+    });
+    assert.deepEqual(r.urls, [B, C, e.url]);
+  });
+
   it("sem substituto válido, o item só sai", () => {
     const r = run({ radar: [rep, art(B, 85), art(C, 80)] });
     assert.deepEqual(r.urls, [B, C]);
@@ -142,7 +156,11 @@ describe("swapRepeatedDestaques (#16602)", () => {
 
 describe("CLI apply-gate-edits (#16602)", () => {
   const script = resolve(import.meta.dirname, "..", "scripts", "apply-gate-edits.ts");
-  function runCli(radar: Art[], args: (dir: string) => string[] = () => ["--auto"]) {
+  function runCli(
+    radar: Art[],
+    args: (dir: string) => string[] = () => ["--auto"],
+    opts: { cut?: string[]; previous?: string } = {},
+  ) {
     const dir = mkdtempSync(join(tmpdir(), "gate-16602-"));
     const json = join(dir, "01-categorized.json");
     const out = join(dir, "01-approved.json");
@@ -150,18 +168,24 @@ describe("CLI apply-gate-edits (#16602)", () => {
       json,
       JSON.stringify({ highlights: radar.map((a, i) => hl(a, i + 1)), runners_up: [], lancamento: [], radar, use_melhor: [], video: [] }),
     );
-    writeFileSync(join(dir, "01-categorized.md"), `## Destaques\n\n1. [90] X — ${REPEATED} — 2026-12-23\n\n## Radar\n\n${radar.map((a, i) => `${i + 1}. [1] T — ${a.url} — 2026-12-23`).join("\n")}\n`);
+    const kept = radar.filter((a) => !opts.cut?.includes(a.url));
+    writeFileSync(
+      join(dir, "01-categorized.md"),
+      `## Destaques\n\n1. [90] X — ${REPEATED} — 2026-12-23\n\n## Radar\n\n${kept.map((a, i) => `${i + 1}. [1] T — ${a.url} — 2026-12-23`).join("\n")}\n`,
+    );
+    if (opts.previous) writeFileSync(out, opts.previous);
     const proc = spawnSync(
       process.execPath,
       ["--import", "tsx", script, "--json", json, "--out", out, "--inbox-md", join(dir, "inbox.md"), ...args(dir)],
       { encoding: "utf8" },
     );
-    const approved = existsSync(out) ? JSON.parse(readFileSync(out, "utf8")) : null;
+    const raw = existsSync(out) ? readFileSync(out, "utf8") : null;
+    const approved = raw ? JSON.parse(raw) : null;
     const gate = existsSync(join(dir, ".step-1-gate.json"))
       ? JSON.parse(readFileSync(join(dir, ".step-1-gate.json"), "utf8"))
       : null;
     rmSync(dir, { recursive: true, force: true });
-    return { proc, approved, gate };
+    return { proc, raw, approved, gate };
   }
   const pool = [repeated(), art(B, 85), art(C, 80), art(MUSE, 70)];
   const urls = (a: { highlights: Array<{ url: string }> }) => a.highlights.map((h) => h.url);
@@ -176,11 +200,25 @@ describe("CLI apply-gate-edits (#16602)", () => {
     assert.match(proc.stderr, /#16602/);
   });
 
-  it("abaixo de 2 destaques sai com exit 2 e erro claro", () => {
-    const { proc, approved } = runCli([repeated(), art(B, 85)]);
-    assert.equal(proc.status, 2, proc.stderr);
-    assert.deepEqual(urls(approved), [B]);
-    assert.match(proc.stderr, /ERRO #16602/);
+  it("abaixo de 2 destaques sai com exit 2 sem gravar; arquivo anterior fica intacto", () => {
+    const fresh = runCli([repeated(), art(B, 85)]);
+    assert.equal(fresh.proc.status, 2, fresh.proc.stderr);
+    assert.equal(fresh.raw, null);
+    assert.equal(fresh.gate, null);
+    assert.match(fresh.proc.stderr, /ERRO #16602.*--origem agente/);
+    const previous = '{"highlights":[]}';
+    const again = runCli([repeated(), art(B, 85)], undefined, { previous });
+    assert.equal(again.proc.status, 2, again.proc.stderr);
+    assert.equal(again.raw, previous);
+    assert.match(again.proc.stderr, /não foi alterado/);
+  });
+
+  it("--md --origem agente: item cortado do MD não volta", () => {
+    const e = art("https://e.example.org/e", 60);
+    const r = runCli([...pool, e], (dir) => ["--md", join(dir, "01-categorized.md"), "--origem", "agente"], { cut: [MUSE] });
+    assert.equal(r.proc.status, 0, r.proc.stderr);
+    assert.equal(urls(r.approved).includes(MUSE), false);
+    assert.equal(urls(r.approved).includes(e.url), true);
   });
 
   it("--md: a escolha do editor fica; com --origem agente é trocada e não vira gate humano", () => {

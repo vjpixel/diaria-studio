@@ -19,7 +19,7 @@
  *     --edition-dir data/editions/{AAMMDD}/ \
  *     --anchor-iso 2026-05-12 \
  *     --edition-iso 2026-05-13 \
- *     --window-days 3 \
+ *     --window-days 4 \
  *     [--bodies-dir data/editions/{AAMMDD}/_internal/_forensic/link-verify-bodies] \
  *     [--verify-cache data/link-verify-cache.json]
  *
