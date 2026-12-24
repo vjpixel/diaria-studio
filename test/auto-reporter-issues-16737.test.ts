@@ -410,6 +410,40 @@ describe("#16737 auto-reporter-issues", () => {
     assert.match(report(b).reported[0].comment_url, /issuecomment-1$/);
   });
 
+  it("reincidência usa o sinal bruto da edição pendente, não o somado (#16768)", () => {
+    const gh = fakeGh();
+    const older = signal({ kind: "chrome_disconnects", title: "3 quedas na edição velha", details: { count: 3 } });
+    const newer = signal({ kind: "chrome_disconnects", title: "4 quedas na edição nova", details: { count: 4 } });
+    const a = edition([older], undefined, "261221");
+    const b = edition([newer]);
+    round([a], gh);
+    round([a, b], gh);
+    assert.equal(gh.comments.length, 1);
+    const body = gh.comments[0].body;
+    assert.match(body, /Reincidente em edição 261222: 4 quedas na edição nova/);
+    assert.match(body, /"count": 4/);
+    assert.doesNotMatch(body, /edição velha|"count": 7/);
+  });
+
+  it("releitura que falha depois do timeout não deixa o item seguinte com o cache velho (#16768)", () => {
+    const gh = fakeGh();
+    const dir = edition([alpha, alpha]);
+    let timedOut = false;
+    let listFailures = 0;
+    const run = (args: string[]) => {
+      if (args[1] === "list" && timedOut && listFailures++ === 0) return { status: 1, stdout: "", stderr: "offline" };
+      const res = gh.run(args);
+      if (args[0] === "issue" && args[1] === "create" && !timedOut) {
+        timedOut = true;
+        return { status: null, stdout: "", stderr: "ETIMEDOUT" };
+      }
+      return res;
+    };
+    const out = round([dir], gh, run);
+    assert.equal(creates(gh).length, 1);
+    assert.deepEqual(out.issues_created, ["#900"]);
+  });
+
   it("falha de error.md editado ou apagado não prende o draft", () => {
     const failed = { signal_kind: "editor_error_log", signal_keys: ["261222/velho"], action: "failed" };
     assert.equal(isDraftProcessed([], { failed: [failed] }, "261222"), true);

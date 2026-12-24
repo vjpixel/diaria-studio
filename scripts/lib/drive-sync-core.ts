@@ -297,7 +297,8 @@ export function snapshotPath(editionDir: string, filename: string): string {
  *   remoteContent: conteúdo atual do Drive (será o "theirs")
  *
  * Estratégia: cria 3 arquivos tmp, roda git merge-file, lê output.
- * Exit 0 = clean merge; Exit > 0 = N conflitos (cada um marker `<<<<<<<`).
+ * Exit 0 = clean merge; 1-127 = N conflitos (cada um marker `<<<<<<<`).
+ * Lança se o merge-file falhar (conteúdo binário, git ausente) — #16754.
  *
  * Pure quanto possível — testes mockam via input strings, não Drive.
  */
@@ -332,13 +333,19 @@ export function attemptThreeWayMerge(
       ],
       { encoding: "utf8" },
     );
-    // git merge-file: exit 0 = clean, exit N (N>0) = N conflitos. Exit < 0 = error.
-    const status = r.status ?? -1;
-    const merged = r.stdout ?? "";
+    // git merge-file: exit 0 = limpo, 1-127 = nº de conflitos; o resto é falha
+    // (erro sai como 255; git ausente/processo morto, status null). #16754: falha
+    // lança, porque o stdout dela NÃO é o merge e não pode ir pro arquivo local.
+    const status = r.status;
+    if (status === null || status < 0 || status > 127) {
+      // GIT_REDIRECT_STDERR=2>&1 manda o texto do erro pro stdout.
+      const reason = (r.error?.message || r.stderr || r.stdout || "").trim().slice(0, 300);
+      throw new Error(`git merge-file falhou (status ${status ?? r.signal ?? "null"}): ${reason}`);
+    }
     return {
-      merged,
+      merged: r.stdout,
       hasConflicts: status !== 0,
-      conflictCount: status > 0 ? status : 0,
+      conflictCount: status,
     };
   } finally {
     for (const p of [localTmp, baseTmp, remoteTmp]) {
