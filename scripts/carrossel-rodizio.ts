@@ -42,8 +42,8 @@ import {
   type RotationMeasurement,
   type RotationPlan,
 } from "./lib/carousel-rotation.ts";
-import { editionRotationPlan, ROTATION_PLAN, rotationGateLine } from "./lib/carousel-rotation-edition.ts";
-export { buildPlan, type RotationItem, type RotationPlan };
+import { editionRotationPlan, effectiveState, loadItemState, ROTATION_PLAN, rotationGateLine, type ItemStage, type ItemState } from "./lib/carousel-rotation-edition.ts";
+export { buildPlan, effectiveState, type ItemStage, type ItemState, type RotationItem, type RotationPlan };
 import { AgentCallError, askProjectAgent } from "./lib/claude-agent-call.ts";
 // @ts-expect-error — módulo JS sem tipos
 import { codexFallbackPaths } from "./codex-image.js";
@@ -67,18 +67,6 @@ const ROTATION_METRICS = "data/metrics/carrossel-rodizio.jsonl";
 const MAX_REVIEW_ROUNDS = 3;
 const MAX_SPEC_TRIES = 3;
 const LLM_TIMEOUT_MS = 10 * 60_000;
-/** Produção sem sinal há mais que isto conta como morta (outra máquina, ou PID reaproveitado depois de reiniciar). */
-const STALE_MS = 2 * 3600_000;
-
-export type ItemStage = "produzindo" | "pronto" | "falhou" | "aprovado" | "recusado";
-export interface ItemState {
-  etapa: ItemStage;
-  detalhe: string;
-  avisos: string[];
-  pid: number;
-  host: string;
-  atualizado: string;
-}
 
 const readJson = <T>(f: string): T | null => (existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as T) : null);
 function writeJson(f: string, v: unknown): void {
@@ -88,26 +76,8 @@ function writeJson(f: string, v: unknown): void {
   renameSync(tmp, f);
 }
 
-/** Pura: produção registrada que não está mais viva vira falha. */
-export function effectiveState(s: ItemState | null, now: number, host: string, alive: (pid: number) => boolean): ItemState | null {
-  if (s?.etapa !== "produzindo") return s;
-  const dead = now - Date.parse(s.atualizado) > STALE_MS || (s.host === host && !alive(s.pid));
-  return dead ? { ...s, etapa: "falhou", detalhe: `a produção parou no meio (${s.detalhe})` } : s;
-}
-
-const pidAlive = (pid: number) => {
-  if (!(pid > 0)) return false; // kill(0, 0) sempre "acha" um processo
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 const itemDir = (ed: string, i: RotationItem) => join(ed, ROTATION_DIR, i.id);
 const statePath = (dir: string) => join(dir, "estado.json");
-const loadState = (dir: string) => effectiveState(readJson<ItemState>(statePath(dir)), Date.now(), hostname(), pidAlive);
 function saveState(dir: string, etapa: ItemStage, detalhe: string, avisos: string[] = []): void {
   writeJson(statePath(dir), { etapa, detalhe, avisos, pid: process.pid, host: hostname(), atualizado: new Date().toISOString() } satisfies ItemState);
 }
@@ -120,7 +90,7 @@ function currentItems(ed: string): Array<RotationItem & { destaque: string; dir:
     const i = plan.itens.find((x) => x.source_url === url);
     if (!i) return [];
     const dir = itemDir(ed, i);
-    const estado = i.formato === "atual" ? null : loadState(dir);
+    const estado = i.formato === "atual" ? null : loadItemState(dir);
     // Avisos relidos dos slides: um `montar` à mão depois da produção pode ter criado ou resolvido algum.
     if (estado && ["pronto", "aprovado", "recusado"].includes(estado.etapa)) {
       try {
