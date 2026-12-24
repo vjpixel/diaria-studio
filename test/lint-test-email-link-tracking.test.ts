@@ -877,3 +877,73 @@ describe("#6608 — --send-mode generic trata merge tag literal como skip, não 
     assert.equal(r.issues[0].severity, "blocker");
   });
 });
+
+describe("#16818 — erro de rede no HEAD e no GET não conta como passed", () => {
+  const html = '<a href="https://dominio-errado.example.com/x">x</a>';
+  // Forma real do fetch do Node: TypeError("fetch failed") com o código em `cause`.
+  const netError = (code: string) =>
+    new TypeError("fetch failed", { cause: Object.assign(new Error(code), { code }) });
+
+  function failing(code: string) {
+    const methods: string[] = [];
+    const fetchStub = (_url: string | URL, init?: RequestInit): Promise<Response> => {
+      methods.push(init?.method || "GET");
+      return Promise.reject(netError(code));
+    };
+    return { methods, fetchStub };
+  }
+
+  it("DNS inexistente (ENOTFOUND) → link_dead blocker", async () => {
+    const { fetchStub } = failing("ENOTFOUND");
+    const r = await checkLinkTracking(html, fetchStub as never);
+    assert.equal(r.passed, 0);
+    assert.equal(r.issues.length, 1);
+    assert.equal(r.issues[0].type, "link_dead");
+    assert.equal(r.issues[0].severity, "blocker");
+    assert.equal(r.issues[0].status, null);
+  });
+
+  for (const code of ["ECONNREFUSED", "ECONNRESET", "EAI_AGAIN"]) {
+    it(`${code} → nova tentativa e depois link_unchecked warning`, async () => {
+      const { methods, fetchStub } = failing(code);
+      const r = await checkLinkTracking(html, fetchStub as never);
+      assert.deepEqual(methods, ["HEAD", "GET", "GET"]);
+      assert.equal(r.passed, 0);
+      assert.equal(r.issues.length, 1);
+      assert.equal(r.issues[0].type, "link_unchecked");
+      assert.equal(r.issues[0].severity, "warning");
+      assert.ok(r.issues[0].details.includes(code));
+    });
+  }
+
+  it("2ª tentativa do GET responde 200 → passed", async () => {
+    let calls = 0;
+    const fetchStub = (): Promise<Response> =>
+      ++calls < 3 ? Promise.reject(netError("ECONNRESET")) : Promise.resolve(new Response(null, { status: 200 }));
+    const r = await checkLinkTracking(html, fetchStub as never);
+    assert.equal(r.passed, 1);
+    assert.equal(r.issues.length, 0);
+  });
+
+  it("limite de redirects no GET → link_redirect_chain_long, não passed", async () => {
+    const fetchStub = (_url: string | URL, init?: RequestInit): Promise<Response> =>
+      init?.method === "HEAD"
+        ? Promise.reject(netError("ECONNRESET"))
+        : Promise.resolve(new Response(null, { status: 302, headers: { Location: "/loop" } }));
+    const r = await checkLinkTracking(html, fetchStub as never);
+    assert.equal(r.passed, 0);
+    assert.equal(r.issues.length, 1);
+    assert.equal(r.issues[0].type, "link_redirect_chain_long");
+    assert.equal(r.issues[0].severity, "blocker");
+  });
+
+  it("GET com timeout depois de HEAD com erro de rede → link_timeout", async () => {
+    const fetchStub = (_url: string | URL, init?: RequestInit): Promise<Response> =>
+      init?.method === "HEAD"
+        ? Promise.reject(netError("ECONNRESET"))
+        : Promise.reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+    const r = await checkLinkTracking(html, fetchStub as never);
+    assert.equal(r.passed, 0);
+    assert.equal(r.issues[0].type, "link_timeout");
+  });
+});
