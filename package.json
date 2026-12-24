@@ -45,22 +45,22 @@
     "sync-env": "tsx scripts/sync-env.ts"
   },
   "dependencies": {
-    "dotenv": "^16.0.0",
+    "dotenv": "^18.0.10",
     "fast-xml-parser": "^5.12.1",
     "papaparse": "^5.7.2",
-    "puppeteer": "^24.42.0",
+    "puppeteer": "^26.3.0",
     "sharp": "^0.35.6",
-    "tsx": "^4.19.0",
-    "unbash": "4.0.3",
-    "undici": "^7.30.5",
-    "yaml": "^2.9.0",
+    "tsx": "^4.23.16",
+    "unbash": "6.0.6",
+    "undici": "^8.14.1",
+    "yaml": "^2.9.1",
     "zod": "^4.4.3"
   },
   "devDependencies": {
     "@dopplerhq/mcp-server": "1.0.5",
-    "@types/node": "^22.0.0",
-    "@types/papaparse": "^5.3.15",
-    "knip": "^6.12.2",
-    "typescript": "^5.6.0"
+    "@types/node": "^26.6.12",
+    "@types/papaparse": "^5.5.3",
+    "knip": "^6.57.0",
+    "typescript": "^7.1.2"
   }
 }
