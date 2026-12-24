@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { trimTaskLog } from "../scripts/lib/log-retention.ts";
 import { pruneLogs } from "../scripts/prune-logs.ts";
-import { getScheduledTaskByName } from "../scripts/lib/scheduled-tasks.ts";
+import { SCHEDULED_TASKS } from "../scripts/lib/scheduled-tasks.ts";
 
 const NOW = Date.parse("2026-12-24T12:00:00Z");
 const run = (iso: string, body: string) => `===== ${iso} - task =====\n${body}\n===== fim (ok) =====\n\n`;
@@ -58,8 +58,7 @@ describe("pruneLogs (#16392)", () => {
     }
   });
 
-  it("a task de GC semanal roda a poda", () => {
-    const steps = getScheduledTaskByName("Diaria-Gc-Data-Dir-Weekly")!.steps;
-    assert.ok(steps.some((s) => s.script === "scripts/prune-logs.ts" && s.args?.includes("--apply")));
+  it("nenhuma task agendada roda a poda (prazo não decidido pelo editor)", () => {
+    assert.ok(!SCHEDULED_TASKS.some((t) => t.steps.some((s) => s.script === "scripts/prune-logs.ts")));
   });
 });
