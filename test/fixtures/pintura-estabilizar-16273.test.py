@@ -1,6 +1,6 @@
 """#16273: folha com uma linha mais baixa (cena cortada em cima) e um objeto em movimento.
 
-Uso: python pintura-estabilizar-16273.py PASTA_DO_PINTURA_PY
+Uso: python pintura-estabilizar-16273.test.py PASTA_DO_PINTURA_PY
 """
 
 import sys
