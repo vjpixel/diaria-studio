@@ -161,6 +161,14 @@
             "args": [
               "${CLAUDE_PROJECT_DIR}/.claude/hooks/session-start-dirty-snapshot.mjs"
             ]
+          },
+          {
+            "type": "command",
+            "command": "node",
+            "timeout": 10,
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/session-start-plugin-check.mjs"
+            ]
           }
         ]
       }
