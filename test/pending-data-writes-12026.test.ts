@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import {
   extractPendingDataWrites,
   buildAggregatedPendingDataWritesSection,
+  formatPendingDataWrite,
   PENDING_DATA_WRITES_HEADING,
 } from "../scripts/lib/pending-data-writes.ts";
 import { buildTrainPrBody, buildTrainPendingDataWritesBlock, type TrainPrInfo } from "../scripts/lib/merge-train.ts";
@@ -82,7 +83,67 @@ describe("extractPendingDataWrites (#12026)", () => {
 
   it("CRLF e item sem caminho em crase (path=null)", () => {
     const r = extractPendingDataWrites("## Escrita pendente em `data/`\r\n\r\n- atualizar o estado do hub\r\n");
-    assert.deepEqual(r.writes, [{ line: "atualizar o estado do hub", path: null }]);
+    assert.deepEqual(r.writes, [{ line: "atualizar o estado do hub", path: null, refusal: "sem caminho `data/...` em crase" }]);
+  });
+});
+
+describe("caminho declarado fora de data/ é recusado (#16739)", () => {
+  const parse = (line: string) => extractPendingDataWrites(`## Escrita pendente em \`data/\`\n\n- ${line}`).writes[0];
+
+  it("caminho normal passa", () => {
+    for (const [line, path] of [
+      ["`data/hubs/x.json`: k de 1 para 2", "data/hubs/x.json"],
+      ["chave `k` em `data/snippets/box.md`", "data/snippets/box.md"],
+      ["`data/x.json`: `rota` de `/a` para `/b`", "data/x.json"],
+      ["`data/anuncios/produtos.json`: acrescentar `\"equipe_ids\": [...]` em `kit`; depois atualizar em `/painel/anuncios`", "data/anuncios/produtos.json"],
+      ["`data/x.json`: `url` para `https://example.com/a.html`, chave `a.proseReviewedDate`", "data/x.json"],
+    ]) {
+      assert.deepEqual([parse(line).path, parse(line).refusal], [path, null], line);
+    }
+  });
+
+  it("saída de data/, caminho absoluto e pasta sensível são recusados e saem marcados", () => {
+    for (const line of [
+      "`data/../x.json`: k",
+      "`data/hubs/../../x.json`: k",
+      "`../x.json`: k",
+      "`/var/x.json`: k",
+      "`~/x.json`: k",
+      "`C:/x.json`: k",
+      "``data/../x.json``: k",
+      "`data/a.json` e `data/../x.json`: k",
+      "`data/`: tudo",
+      "`data/.credentials.json`: k",
+      "`data/./sessions/x.json`: k",
+      "`data/auditoria-seguranca/x.md`: k",
+      "`config.json`: k",
+      "`data/a.json`: k; copiar para `/etc/x`",
+      "`data/a.json` e `~/x`",
+      "`data/a.json` e `.env`",
+      "`data/a.json` e `platform.config.json`",
+      "`data/a.json` e `scripts/x`",
+      // formas reais de #15232 e #15458
+      "`npx tsx scripts/sync-intentional-error.ts --jsonl data/intentional-errors.jsonl` (sem `close-poll`)",
+      "`data/anuncios/produtos.json`: ids de `fluxo-criativo/scripts/delegue-ao-claude/relatorio_quiz.py`",
+      "Depois do merge, um \"Atualizar agora\" no `/painel/anuncios`",
+    ]) {
+      const w = parse(line);
+      assert.equal(w.path, null, line);
+      assert.ok(w.refusal, line);
+      assert.match(formatPendingDataWrite(w), /^RECUSADA, não aplicar/);
+    }
+  });
+
+  it("o bloco agregado reparseado não transforma o cabeçalho por PR em linha", () => {
+    const writes = extractPendingDataWrites(CANONICAL_BODY).writes;
+    const again = extractPendingDataWrites(buildAggregatedPendingDataWritesSection([{ pr: 100, writes }]));
+    assert.deepEqual(again.writes.map((w) => w.path), writes.map((w) => w.path));
+  });
+
+  it("o motivo da recusa se mantém quando o bloco agregado é reparseado", () => {
+    const writes = [parse("atualizar o estado do hub")];
+    const again = extractPendingDataWrites(buildAggregatedPendingDataWritesSection([{ pr: 100, writes }]));
+    assert.deepEqual(again.writes, writes);
   });
 });
 

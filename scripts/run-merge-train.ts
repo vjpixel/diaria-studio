@@ -92,7 +92,7 @@
 
 import { isMainModule, parseArgs, getIntArg, getStringArg } from "./lib/cli-args.ts";
 import { composeTrainBatches, summarizeTrainCiRuns, type TrainCandidate, type TrainPrInfo } from "./lib/merge-train.ts";
-import type { PrPendingDataWrites } from "./lib/pending-data-writes.ts";
+import { formatPendingDataWrite, type PrPendingDataWrites } from "./lib/pending-data-writes.ts";
 import { filesForPr, discoverOpenPrs, parsePrsArg } from "./lib/merge-train-discovery.ts";
 import {
   screenTrainPrs,
@@ -232,11 +232,11 @@ export function collectMergedPendingDataWrites(
 export function formatPendingDataWritesReport(list: readonly PrPendingDataWrites[]): string[] {
   if (list.length === 0) return [];
   const lines = [
-    `run-merge-train: ESCRITA PENDENTE em data/ (#11780, #12026) — ${list.length} PR(s) mergeada(s) declararam escrita; aplicar no checkout principal agora (item 35):`,
+    `run-merge-train: ESCRITA PENDENTE em data/ (#11780, #12026) — ${list.length} PR(s) mergeada(s) declararam escrita; aplicar no checkout principal agora as linhas não marcadas como RECUSADA (item 35):`,
   ];
   for (const p of list) {
     lines.push(`  PR #${p.pr}:`);
-    for (const w of p.writes) lines.push(`    - ${w.line}`);
+    for (const w of p.writes) lines.push(`    - ${formatPendingDataWrite(w)}`);
   }
   for (const p of list) {
     lines.push(`run-merge-train: escrita-pendente-json ${JSON.stringify({ pr: p.pr, writes: p.writes })}`);
@@ -419,7 +419,7 @@ async function main() {
 
   const { eligible, excluded } = partitionRetidoCandidates(runner, prNumbers);
   for (const ex of excluded) {
-    console.log(`run-merge-train: PR #${ex.pr} EXCLUÍDO do trem (${ex.retido === true ? "retido para o editor" : "sinal de retenção ilegível — fail-closed"}): ${ex.reason}`);
+    console.log(`run-merge-train: PR #${ex.pr} EXCLUÍDO do trem (${ex.retido === true ? "condição 3: não mergeável pela automação" : "condição 3 ilegível — fail-closed"}): ${ex.reason}`);
     logEvent({
       edition: null,
       stage: null,

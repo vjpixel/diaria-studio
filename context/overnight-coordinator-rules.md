@@ -703,10 +703,13 @@ limpe esses clones: fora do escopo desta regra, que é só o procedimento.
 A parte do implementador fica no item 35 de `context/overnight-dispatch-rules.md`.
 
 **Regra para o coordenador:** antes de declarar a unidade concluída, ler o
-corpo da PR mergeada (`gh pr view N --json body`) e aplicar cada linha da
+corpo da PR mergeada (`gh pr view N --json body`) e aplicar cada linha aceita da
 seção `Escrita pendente em data/`, no checkout principal, com o Edit
 (cirúrgico, #495), depois do merge e nunca antes: a escrita pertence ao estado
-pós-merge. Registrar a aplicação no relatório da rodada (`report.md`, coluna
+pós-merge. Só se aplica linha que o parser aceita (#16739): rodar `npx tsx
+scripts/register-pending-data-writes.ts --pr N --dry-run` (PR do studio, em
+qualquer estado, inclusive a original `CLOSED` do trem) e deixar pendente, com
+o motivo, a que vier com `refusal`. Registrar a aplicação no relatório da rodada (`report.md`, coluna
 de nota da unidade). Pendência que o coordenador também não consegue gravar
 (máquina sem `data/`, item 23) entra no relatório como pendente, com o texto
 da linha, para o editor ou a próxima rodada.

@@ -66,6 +66,7 @@
  */
 
 import { checkEditionSyncConflicts } from "./lib/invariant-checks/stage-4.ts";
+import { recordFactCheckWarning, stage6FactCheckWarning } from "./lib/fact-check-presence.ts";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
@@ -394,6 +395,20 @@ export function runRefreshHashes(
 }
 
 /**
+ * #16738: imprime o aviso de checagem de fatos no fim das Etapas 4 e 6, com ou
+ * sem gate. A Etapa 4 grava o veredito; a 6 repete. Nunca lança.
+ */
+export function printFactCheckWarning(editionDir: string, step: number): void {
+  if (step !== 4 && step !== 6) return;
+  try {
+    const line = step === 4 ? recordFactCheckWarning(editionDir) : stage6FactCheckWarning(editionDir);
+    if (line) console.log(line);
+  } catch (e: unknown) {
+    console.warn(`[warn] falha ao conferir a checagem de fatos (#16738): ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/**
  * #9356: no write do sentinel do Stage 2, grava o baseline `stage2-post-gate`
  * (saída da pipeline, antes de qualquer edição humana do Stage 4) — imutável:
  * reexecução/retomada é no-op. Só no layout da diária (`02-reviewed.md`
@@ -620,6 +635,7 @@ export function runSentinelCli(argv: string[], cwd: string): void {
           );
         }
         console.log("hashes do gate 4 atualizados; sessão e horário originais preservados");
+        if (runInvariants) printFactCheckWarning(editionDir, 4);
       } catch (e) {
         console.error(`[error] ${e instanceof Error ? e.message : String(e)}`);
         process.exit(1);
@@ -685,6 +701,7 @@ export function runSentinelCli(argv: string[], cwd: string): void {
         console.error(`[error] falha ao escrever sentinel: ${msg}`);
         process.exit(1);
       }
+      if (!args.dir && editionIsAammdd) printFactCheckWarning(editionDir, step);
       // #1563: auto-update stage-status when sentinel is written.
       if (autoUpdateStageStatusOnSentinel(editionDir, args.edition, step)) {
         console.log(`stage-status auto-updated: stage ${step} → done`);

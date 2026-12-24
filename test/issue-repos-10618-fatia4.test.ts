@@ -528,7 +528,7 @@ describe("#10618 fatia 4 — gates de PR com --repo leem o PR do repo certo", ()
   it("check-pr-retido-gate --pr 23 --repo design: gh pr view com -R, repo no JSON", () => {
     const root = tmpRepoRoot();
     const { env, calls } = fakeGh(root, {
-      [`pr_view_${DESIGN}_23_labels,body`]: { labels: [], body: "corpo" },
+      [`pr_view_${DESIGN}_23_labels,body,isCrossRepository,author`]: { labels: [], body: "corpo", isCrossRepository: false, author: { login: "vjpixel", is_bot: false } },
     });
     const r = runCli(root, env, "check-pr-retido-gate.ts", ["--pr", "23", "--repo", DESIGN]);
     assert.equal(r.status, 0, r.stdout + r.stderr);

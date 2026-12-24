@@ -75,6 +75,7 @@ Compor o resumo que sera exibido no gate único de §6c — inclui o pedido de r
 - **Achados do review-test-email** (se `review_final_issues` nao vazio ou `review_status !== "ok"`) **+ achados dos lints determinísticos `lint-test-email-*`** que o `review-test-email` já roda internamente (link tracking, structure, encoding, image freshness — ver `.claude/agents/review-test-email.md`) **+ `issues[]` de `_internal/lint-size-{AAMMDD}.json`** (gravado no §5f passo 0 do Stage 5 mesmo quando o agente não é despachado — inclui o alarme `delivered_size_near_clip`, e-mail acima de 95 KB, perto do corte de 102 KB do Gmail, #9823).
 - **Broadcast real ainda em rascunho depois do teste pela UI (#10465):** rodar `npx tsx scripts/publish-newsletter-kit.ts {EDITION_DIR}/ --verify-ui-test-draft` ANTES do gate e de qualquer Schedule — só leitura, nunca grava nada; não se aplica sozinho (exit 0, `checked: false`) sem teste pela UI ou com `status: "scheduled"` no estado. Rede de segurança pro caso em que o Stage 5 pulou o `--mark-ui-test-sent` (clique errado na UI) e ninguém releu o broadcast. **Exit 11 → halt banner (`render-halt-banner.ts`, motivo "broadcast Kit {id} saiu do rascunho durante o teste pela UI", ação "conferir no Kit se a edição foi enviada/agendada para a base") e parar a Etapa 6, sem gate nem Schedule**; exit 12 → aviso destacado no gate de §6c ("não deu pra confirmar que o broadcast Kit segue em rascunho — conferir na UI antes do ok"); exit 0 segue.
 - **Rascunho Kit defasado (#9428):** rodar `npx tsx scripts/check-invariants.ts --stage 6 --rule kit-draft-fresh --edition-dir {EDITION_DIR}/` (sai `0` mesmo com violação — é `warning`). Se o JSON trouxer violação `kit-draft-fresh`, o editor mexeu em `02-reviewed.md`/`01-eia.md`/`06-public-images.json` depois do publish e o rascunho/e-mail de teste estão com o conteúdo velho: incluir a mensagem como **aviso destacado** no gate de §6c, com o caminho de correção que a própria mensagem já traz com o path real (#10411): preferido `npx tsx scripts/publish-newsletter-kit.ts {EDITION_DIR}/ --draft-only-for-ui-test` (idempotente — PATCH do mesmo broadcast, sem broadcast de teste) + "Send test email" → "Send preview" na UI do rascunho no Kit (mesma proibição do §5c-1-kit do Stage 5: nunca Send/Schedule/Continue) + `--mark-ui-test-sent --at {ISO capturado antes do clique}`; fallback só sem Chrome: `--send-test` (cria broadcast de teste descartável e troca `test_mode` pra `"broadcast"`). Se a mensagem disser que o broadcast já saiu, só registrar. Não re-publicar sozinho; nunca um 2º gate.
+- **Checagem de fatos (#16738):** `npx tsx scripts/lib/fact-check-presence.ts --edition-dir {EDITION_DIR}`. Linha daqui ou do `write --step 6`: destacar no §6c e no resumo final, mesmo com `--no-gates`.
 - **Clarice não rodou (#12257):** se `_internal/02-clarice-pending.json` existe (`npx tsx scripts/clarice-pending.ts status --edition-dir {EDITION_DIR}/`, `pending: true`), **aviso destacado** no gate de §6c: `⚠ newsletter sem a revisão da Clarice ({marker.reason}; última tentativa: {marker.last_outcome ?? "nenhuma"})`. Em `--no-gates` o gate 4 foi auto-aprovado e este é o último ponto antes do Schedule. O sinal `clarice_pending_at_publish` de `collect-edition-signals.ts` (§6b-1) registra o caso para o auto-reporter.
 - **Vídeo do D1 pode não abrir (#12598):** rodar `npx tsx scripts/check-video-before-publish.ts {AAMMDD} --edition-dir {EDITION_DIR}` (só leitura; depois da Etapa 5 concluída sai `0`, salvo `no-video-stale`). Com `status: "no-video-stale"` (exit 3, #12805: a edição foi marcada sem vídeo depois da Etapa 5, sem re-render, e o convite do vídeo segue no HTML), **parar antes do Schedule** com halt banner (`render-halt-banner.ts`, #737) trazendo o `warning` do JSON, que lista o upload em modo newsletter e o re-render a rodar; o Schedule só depois de rodar os dois e o check sair `0`. Com `status: "link-may-not-open"`, **aviso destacado** no gate de §6c com o `warning` do JSON: o link do vídeo já está no D1, mas o registro do upload diz que o vídeo está privado, sem estado confirmado ou agendado depois do D1 — publicar ou agendar no YouTube Studio antes do horário. Qualquer outro status: omitir a linha.
 - **Brevo diária (#5772):** se `_internal/brevo-diaria-published.json` existe, `campaign_id` + status atual ("rascunho pronto pra agendar"). Se ausente, omitir esta linha (canal pulado/falhou na Etapa 5).
@@ -216,6 +217,7 @@ Review automatico (review-test-email + lint-test-email-*): {review_status_block 
 {"Site: PR #" + SITE_PR_GATE.prNumber + " " + (kind merged → "MERGED ✓" | pending → "CI rodando — §6c-site espera até 9min antes do Schedule" | blocked/cannot-verify → "⛔ " + reason + " — o Schedule NÃO sai sem o merge (#10160)"), SÓ se o state tiver PR}
 {"📋 Pedidos editoriais aceitos: " + resumo de §6b2, SÓ se o arquivo existia}
 {"⚠ Vídeo do D1 pode não abrir para o leitor: " + warning, SÓ se check-video-before-publish devolveu link-may-not-open (§6b, #12598)}
+{linha "⚠ Checagem de fatos: …" de §6b, SÓ se houver (#16738)}
 
 Social agendado:
   LinkedIn  D1 {hh:mm BRT} · D2 {hh:mm BRT} · D3 {hh:mm BRT} · UM {hh:mm BRT, se o 4º post saiu — #9568}
@@ -300,15 +302,8 @@ Este log vai no MESMO Bash do `schedule-newsletter-kit.ts` (#14039): `out=$(npx 
 
 #### §6d-kit-social-retry — backstop de Threads/X (#7405, neutralizado pelo #7420)
 
-**Histórico:** `{edition_url}` costumava vir do `public_url`
-do broadcast (só ganhava slug depois do broadcast sair de `"draft"`),
-quebrando Threads/X (únicos 2 canais com o link INLINE no texto) na Etapa 5.
-**Corrigido em #7420:** `publish-newsletter-kit.ts` agora grava
-`05-edition-url.txt` com `deriveEditionUrl(d1.title)` — URL PRÓPRIA
-(`https://diar.ia.br/p/{seoSlug(d1Title)}`, `diar.ia.br` é nosso desde o
-cutover #467 — a mesma que o bloco WhatsApp já crava no e-mail), derivada só
-do título, sem chamada de rede. **Threads/X já saem certos na Etapa 5**;
-este passo virou backstop pra edições legadas.
+**Threads/X já saem certos na Etapa 5** (#7420: `05-edition-url.txt` nasce com a
+URL própria, derivada do título do D1); este passo é backstop de edições legadas.
 
 Rodar mesmo assim (idempotente, sem custo — o script recusa sobrescrever uma
 URL própria já resolvida, `reason:"already_own_domain"`):
@@ -370,7 +365,7 @@ Mesmo Bash do `schedule-daily-brevo.ts` (#14039), na forma do §6d-kit: `out=$(.
 
 ### 6d-pessoal. (aposentado, #11398)
 
-Não arma mais nada. O post pessoal do LinkedIn (4º post no perfil vjpixel, #9568) foi desligado a pedido do editor em 27/10/2026 — ver a nota antes do gate de §6c. Intenção já armada por edição anterior (`_internal/06-linkedin-personal.json`) não é disparada: a task `Diaria-LinkedIn-Personal` não roda mais o `--fire-due` e a `-Catchup` está `enabled: false` em `scripts/lib/scheduled-tasks.ts`.
+Não arma mais nada (ver a nota antes do gate de §6c). Intenção antiga em `_internal/06-linkedin-personal.json` não é disparada: nenhuma task habilitada roda o `--fire-due`.
 
 ### 6e-nextags. Link da edição na NexTags (opcional, #14918, #14980)
 

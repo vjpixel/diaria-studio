@@ -101,7 +101,7 @@ O critério que substitui a pergunta é **reversibilidade**:
 
 **Mais da metade, nos dois.** Isso não é ruído de borda — é viés sistemático do categorizador para o lado errado: ele produz falso "não dá" com muito mais frequência que falso "dá". Toda rodada que aceitar as tracks como veredito deixa metade do alvo na mesa.
 
-**Portanto: trate todo track que não seja `overnight` como SUSPEITO por padrão.** O ônus da prova é de quem afirma que não dá, não de quem quer executar. Ler a issue **inteira** (#7572: em gh 2.46 `gh issue view N --comments` quebra com GraphQL `repository.issue.projectCards deprecated` — Projects clássico descontinuado, reincidência #13285; use `npx tsx scripts/read-issue-thread.ts --issue N`, que lê título+corpo+comentários pelo REST. `gh issue view N --json comments` também funciona, e `--json title,body` p/ só o corpo) e julgar pelo conteúdo antes de aceitar qualquer "não dá agora".
+**Portanto: trate todo track que não seja `overnight` como SUSPEITO por padrão.** O ônus da prova é de quem afirma que não dá, não de quem quer executar. Exceção (#16734): motivo `author:sem-vinculo` não é erro do categorizador. Essa issue não se relê para destravar nem se reclassifica; vai listada no relatório, e o agente nunca aplica a label `autor-aceito`. Ler a issue **inteira** (#7572: em gh 2.46 `gh issue view N --comments` quebra com GraphQL `repository.issue.projectCards deprecated` — Projects clássico descontinuado, reincidência #13285; use `npx tsx scripts/read-issue-thread.ts --issue N`, que lê título+corpo+comentários pelo REST. `gh issue view N --json comments` também funciona, e `--json title,body` p/ só o corpo) e julgar pelo conteúdo antes de aceitar qualquer "não dá agora".
 
 **O categorizador também é alvo.** Se uma track erra sistematicamente, isso é bug, não fato da vida — e entra no alvo vivo como qualquer outro. **#7270** cobre `bloqueada` (label sem razão durável nem reavaliação) e **#7288** cobre `agendada` (marcador `aguardando-ate` usado como estacionamento). Se a releitura desta rodada revelar padrão equivalente em `fora-de-rodada` ou `epica`, abra a issue correspondente em vez de só corrigir caso a caso.
 
@@ -257,6 +257,8 @@ Ao encerrar, **devolver o estado**: `end` do registro, e uma mensagem final às 
 
 ### Mecânica do merge
 
+Antes do lock, `npx tsx scripts/check-pr-retido-gate.ts --pr N [--repo owner/name]` precisa sair `exit 0` (PR retida, de fork ou de autor sem vínculo não mergeia, #16734).
+
 ```
 merge-lock-acquire --pr N   →   gh pr merge N --squash   →   merge-lock-release --pr N
 ```
@@ -276,7 +278,7 @@ PR de outro repo (ex: vjpixel/diaria-design): o lock é POR REPO (#10618) — `-
 3. `npx tsx scripts/fetch-open-issues-for-triage.ts` — o snapshot de partida, já com `execTrack` por issue. **Nunca fixar números de issue nesta skill**: eles envelhecem em horas e viram desinformação (mesmo erro que o #6928 corrigiu na cadência do contínuo, registrada errada duas vezes).
 4. `npx tsx scripts/lib/session-registry.ts list-active` — quem mais está trabalhando, e o que já reivindicou. Se `is-claimed` disser que o `300` pegou, pular e seguir.
 5. **Verificar se master está vermelho.** Com o merge quebrado, nada anda — é P0 de fato, independente da label.
-6. **Passe de reclassificação, antes de despachar qualquer coisa.** Ler por inteiro toda issue fora de `overnight` — em subagentes paralelos, é 100% paralelizável — e reclassificar o que a leitura destravar (remover label + `route-issue.ts`). Historicamente **mais da metade** de `agendada` e de `bloqueada` volta a ser executável; ver "CLASSIFICAÇÃO NÃO É VEREDITO". Despachar antes deste passe é despachar metade do alvo.
+6. **Passe de reclassificação, antes de despachar qualquer coisa.** Ler por inteiro toda issue fora de `overnight`, menos as de motivo `author:sem-vinculo` (#16734) — em subagentes paralelos, é 100% paralelizável — e reclassificar o que a leitura destravar (remover label + `route-issue.ts`). Historicamente **mais da metade** de `agendada` e de `bloqueada` volta a ser executável; ver "CLASSIFICAÇÃO NÃO É VEREDITO". Despachar antes deste passe é despachar metade do alvo.
 
 ---
 

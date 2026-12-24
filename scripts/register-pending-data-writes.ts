@@ -23,7 +23,7 @@
  *
  * Uso:
  *   npx tsx scripts/register-pending-data-writes.ts --pr 123
- *   npx tsx scripts/register-pending-data-writes.ts --pr 123 --dry-run
+ *   npx tsx scripts/register-pending-data-writes.ts --pr 123 --dry-run   (lista linhas e recusas em qualquer estado da PR)
  *
  * Saída: 1 linha JSON no stdout (`outcome`: `none` | `not-merged` |
  * `registered` | `dry-run` | `failed`).
@@ -38,7 +38,7 @@
  */
 
 import { applyCliAction, type CliSpec, isMainModule, getIntArg } from "./lib/cli-args.ts";
-import { extractPendingDataWrites, type PendingDataWrite } from "./lib/pending-data-writes.ts";
+import { extractPendingDataWrites, formatPendingDataWrite, type PendingDataWrite } from "./lib/pending-data-writes.ts";
 import { defaultAlarmGhRun, ensureAlarmIssue, type AlarmFinding, type GhRunFn } from "./lib/alarm-issues.ts";
 
 export const PENDING_DATA_WRITES_CHECK = "escrita-pendente-data";
@@ -69,15 +69,20 @@ export function buildPendingDataWritesFinding(
   pr: { number: number; title: string; url: string },
   writes: readonly PendingDataWrite[],
 ): AlarmFinding {
+  const action = writes.every((w) => w.refusal)
+    ? "Todas as linhas foram recusadas pelo parser: não aplicar nenhuma. Conferir na issue de origem o que " +
+      "precisa mudar em `data/`, levar ao editor o que não der para confirmar, registrar e fechar esta issue."
+    : "Aplicar no checkout principal (Edit cirúrgico, #495) as linhas não marcadas como RECUSADA; a recusada " +
+      "não se aplica. Registrar e fechar esta issue.";
   const body =
     `A PR #${pr.number} (${pr.title}, ${pr.url}) foi mergeada pelo contínuo ` +
     "(`hermes/scripts/continuo-pr-review.sh`) e declarava escrita pendente em `data/` " +
     "(item 35 de `context/overnight-dispatch-rules.md`, #11780).\n\n" +
     "O script não aplica a escrita sozinho (#12034): o formato da linha é prosa, sem gramática " +
-    "que permita gravar no `data/` compartilhado sem julgamento. Aplicar cada linha no checkout " +
-    "principal (Edit cirúrgico, #495), registrar e fechar esta issue.\n\n" +
+    "que permita gravar no `data/` compartilhado sem julgamento.\n\n" +
+    `${action}\n\n` +
     "## Escrita pendente\n\n" +
-    writes.map((w) => `- ${w.line}`).join("\n") +
+    writes.map((w) => `- ${formatPendingDataWrite(w)}`).join("\n") +
     "\n\nPrioridade P2: a escrita faz parte do estado pós-merge e, sem esta issue, ficaria sem registro nenhum.";
   return {
     check: PENDING_DATA_WRITES_CHECK,
@@ -117,10 +122,6 @@ export function registerPendingDataWrites(opts: {
 
   const writes = [...extractPendingDataWrites(data.body).writes];
   if (writes.length === 0) return { outcome: "none", pr: opts.pr };
-  // A escrita pertence ao estado pós-merge (item 35): PR não mergeada não
-  // tem nada a aplicar ainda, e registrar agora geraria issue prematura.
-  if (data.state !== "MERGED") return { outcome: "not-merged", pr: opts.pr, state: String(data.state) };
-
   const finding = buildPendingDataWritesFinding(
     {
       number: opts.pr,
@@ -129,7 +130,11 @@ export function registerPendingDataWrites(opts: {
     },
     writes,
   );
+  // Só leitura, em qualquer estado: as originais do trem ficam CLOSED (item 35).
   if (opts.dryRun) return { outcome: "dry-run", pr: opts.pr, writes, title: finding.title };
+  // A escrita pertence ao estado pós-merge (item 35): PR não mergeada não
+  // tem nada a aplicar ainda, e registrar agora geraria issue prematura.
+  if (data.state !== "MERGED") return { outcome: "not-merged", pr: opts.pr, state: String(data.state) };
 
   const res = ensureAlarmIssue(finding, undefined, opts.cwd, run);
   if (res.action === "failed" || res.issueNumber === null || res.url === null) {

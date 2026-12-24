@@ -83,7 +83,7 @@ import { classifyFfRefusal, discardCollisionsIdenticalToUpstream } from "./git-s
 import type { GitSpawnFn } from "./spawn-types.ts";
 import { extractRemovalDeclaration } from "./pr-removal-declaration.ts"; // #10848
 import { extractPendingDataWrites, type PendingDataWrite } from "./pending-data-writes.ts"; // #12026
-import { evaluatePrRetido, type PrRetidoResult } from "./pr-retido-para-editor.ts";
+import { evaluatePrMergeBlock, type PrRetidoResult } from "./pr-retido-para-editor.ts";
 import { checkReviewThreads, EXIT_OK as THREADS_EXIT_OK } from "../resolve-review-threads.ts"; // #11269
 import { deleteTrainUnitBranch, trainClosedComment } from "./merge-train-branch-delete.ts"; // #15729
 
@@ -317,23 +317,23 @@ export function applyTrainGateLabels(
 
 /**
  * Sinal `retido-para-editor` (#10278/#10294) de um PR, lido ao vivo
- * (`gh pr view --json labels,body`). Falha de `gh`/JSON → `retido: null`
+ * (`gh pr view`), mais a origem da PR (fork/autor sem vínculo, #16734). Falha de `gh`/JSON → `retido: null`
  * (fail-closed: os chamadores tratam como retido, nunca como livre).
  */
 export function checkPrRetido(runner: TrainRunner, prNumber: number): PrRetidoResult {
-  const res = runner.exec("gh", ["pr", "view", String(prNumber), "--json", "labels,body"]);
-  if (!res.ok) return { retido: null, reason: `gh pr view (labels,body) falhou — fail-closed: ${res.stderr}` };
+  const res = runner.exec("gh", ["pr", "view", String(prNumber), "--json", "labels,body,isCrossRepository,author"]);
+  if (!res.ok) return { retido: null, reason: `gh pr view (condição 3) falhou — fail-closed: ${res.stderr}` };
   let payload: unknown;
   try {
     payload = JSON.parse(res.stdout);
   } catch (e) {
-    return { retido: null, reason: `JSON malformado de gh pr view (labels,body) — fail-closed: ${e instanceof Error ? e.message : String(e)}` };
+    return { retido: null, reason: `JSON malformado de gh pr view (condição 3) — fail-closed: ${e instanceof Error ? e.message : String(e)}` };
   }
   if (typeof payload !== "object" || payload === null) {
-    return { retido: null, reason: "gh pr view (labels,body) devolveu JSON não-objeto — fail-closed" };
+    return { retido: null, reason: "gh pr view (condição 3) devolveu JSON não-objeto — fail-closed" };
   }
-  const p = payload as { labels?: unknown; body?: unknown };
-  return evaluatePrRetido({ labels: p.labels, body: p.body });
+  const p = payload as { labels?: unknown; body?: unknown; isCrossRepository?: unknown; author?: unknown };
+  return evaluatePrMergeBlock({ labels: p.labels, body: p.body, isCrossRepository: p.isCrossRepository, author: p.author });
 }
 
 export interface RetidoExclusion {

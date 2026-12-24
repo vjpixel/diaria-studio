@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import {
   evaluatePrRetido,
+  evaluatePrMergeBlock,
   RETIDO_PARA_EDITOR_LABEL,
   RETIDO_PARA_EDITOR_MARKER,
 } from "../scripts/lib/pr-retido-para-editor.ts";
@@ -81,6 +82,23 @@ describe("pontos de merge consultam o sinal (#10278)", () => {
     assert.match(src, /"--json",\s*"[^"]*\blabels\b[^"]*"/);
     assert.match(src, /evaluatePrRetido\(\{ labels: payload\.labels, body: payload\.body \}\)/);
     assert.match(src, /retidoParaEditor: retido\.retido/);
+  });
+
+  it("condição de merge recusa fork e autor sem vínculo mesmo sem label (#16734)", () => {
+    const base = { labels: [], body: "", isCrossRepository: false, author: { login: "vjpixel", is_bot: false } };
+    assert.equal(evaluatePrMergeBlock(base).retido, false);
+    assert.equal(evaluatePrMergeBlock({ ...base, author: { login: "app/dependabot", is_bot: true } }).retido, false);
+    assert.equal(evaluatePrMergeBlock({ ...base, author: { login: "app/github-actions", is_bot: true } }).retido, false);
+    assert.equal(evaluatePrMergeBlock({ ...base, isCrossRepository: true }).retido, true);
+    assert.equal(evaluatePrMergeBlock({ ...base, author: { login: "outra-conta", is_bot: false } }).retido, true);
+    assert.equal(evaluatePrMergeBlock({ ...base, labels: [{ name: "retido-para-editor" }] }).retido, true);
+  });
+
+  it("origem ou autor ilegível → null, fail-closed (#16734)", () => {
+    const base = { labels: [], body: "", isCrossRepository: false, author: { login: "vjpixel", is_bot: false } };
+    for (const parcial of [{ isCrossRepository: undefined }, { author: undefined }, { author: null }, { author: {} }]) {
+      assert.equal(evaluatePrMergeBlock({ ...base, ...parcial }).retido, null);
+    }
   });
 
   it("check-pr-retido-gate.ts sem --pr sai 3 (uso inválido, nunca 'livre')", () => {
