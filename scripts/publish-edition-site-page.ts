@@ -320,6 +320,7 @@ import {
   type ArchivePost,
 } from "./lib/site-archive-pages.ts";
 import { buildEditionArchivePost, type EditionPageInputs } from "./lib/edition-site-page.ts";
+import { externalizeInlineBlocks, writeSharedAssets, SHARED_ASSETS_REL_DIR } from "./lib/site-shared-assets.ts"; // #13995
 import { readEditionVideoMeta } from "./lib/edition-video-meta.ts"; // #12080
 import type { WebVideoInput } from "./lib/site-page-video.ts"; // #12080
 import {
@@ -2152,7 +2153,7 @@ export function commitAndPushSitePage(
   // é o formato em que `git status --porcelain`/`git diff --name-only`
   // devolvem paths (necessário pra comparação exata abaixo).
   const relPageDir = ["workers", "site", "public", "p", slug].join("/");
-  const pathsToStage = [relPageDir];
+  const pathsToStage = [relPageDir, SHARED_ASSETS_REL_DIR];
   // #6454: sitemap.xml E index.html (a home regenerada a partir dele) são
   // escritos juntos por `updateSitemapAndHome` ANTES desta função rodar —
   // aqui só precisam entrar no mesmo commit/push da página. Rastreados à
@@ -2164,7 +2165,8 @@ export function commitAndPushSitePage(
   // lista — é um DIRETÓRIO, então `git add -- <dir>` cobre tanto páginas
   // novas/modificadas quanto páginas podadas (removidas) por
   // `gen-archive-index.ts` num único pathspec.
-  const optionalPaths = new Set<string>();
+  // #13995: os arquivos comuns vão no mesmo commit da página que os referencia.
+  const optionalPaths = new Set<string>([SHARED_ASSETS_REL_DIR]);
   if (sitemapRelPath) {
     const homeRelPath = homePageRelPathFromSitemap(sitemapRelPath);
     const archiveRelDir = archiveIndexRelDirFromSitemap(sitemapRelPath);
@@ -2290,7 +2292,9 @@ export function commitAndPushSitePage(
         // `src` (nunca um merge aditivo dos dois). Para um `src` que é
         // arquivo, o cpSync sozinho já basta — sobrescreve o arquivo inteiro,
         // sem resíduo possível.
-        if (statSync(src).isDirectory()) {
+        // #13995: arquivos comuns são só de acréscimo (nome = hash). Apagar o
+        // que `rootDir` não tem quebraria páginas já publicadas.
+        if (statSync(src).isDirectory() && p !== SHARED_ASSETS_REL_DIR) {
           rmSync(dest, { recursive: true, force: true });
         }
         cpSync(src, dest, { recursive: true });
@@ -2679,7 +2683,10 @@ export function productionDeps(
     writePage: (slug, html) => {
       const dir = join(resolve(writeRoot(slug), "workers", "site", "public", "p"), slug);
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "index.html"), html, "utf8");
+      // #13995: blocos comuns viram arquivo; grava antes da página que aponta pra eles.
+      const page = externalizeInlineBlocks(html);
+      writeSharedAssets(resolve(writeRoot(slug), "workers", "site", "public"), page.assets);
+      writeFileSync(join(dir, "index.html"), page.html, "utf8");
     },
     updateSitemapAndHome: (post, sitemapRelPath) => {
       const base = writeRoot(post.slug);
