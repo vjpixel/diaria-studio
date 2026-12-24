@@ -312,6 +312,11 @@ const RULE_TRIGGERS: Record<Exclude<CategorizationRule, "use-melhor-specificity"
     title: "Artigo qualquer",
     type_hint: "pesquisa",
   },
+  "page-section-tutorial": {
+    url: "https://randomsite.example.com/inteligencia-artificial/voz-no-gemini",
+    title: "A voz no Gemini",
+    page_section: "tutorial",
+  },
   "noticias-default": {
     url: "https://techcrunch.com/2026/01/01/random-ai-story",
     title: "Random AI story",
@@ -328,14 +333,15 @@ describe("categorizeWithRule() — 1 gatilho verificado por regra (cobertura com
     });
   }
 
-  // 44, não 45: "use-melhor-specificity" ficou sem gatilho orgânico via seed
+  // 45, não 46: "use-melhor-specificity" ficou sem gatilho orgânico via seed
   // real após #8631 remover a única fonte que criava o par host-only vs
   // path-mais-específico — ver comentário acima de RULE_TRIGGERS. (#13845
   // acrescentou "reader-action": 41 → 42; #5995 acrescentou
   // "lancamento-no-product-signal": 42 → 43; #5995 de 11/12 acrescentou
-  // "lancamento-title-over-type-hint": 43 → 44.)
-  it("cobre exatamente os 44 rule ids testáveis via seed real (nenhum a mais, nenhum a menos; #8631 exclui use-melhor-specificity)", () => {
-    assert.equal(Object.keys(RULE_TRIGGERS).length, 44);
+  // "lancamento-title-over-type-hint": 43 → 44; #16640
+  // acrescentou "page-section-tutorial": 44 → 45.)
+  it("cobre exatamente os 45 rule ids testáveis via seed real (nenhum a mais, nenhum a menos; #8631 exclui use-melhor-specificity)", () => {
+    assert.equal(Object.keys(RULE_TRIGGERS).length, 45);
   });
 });
 

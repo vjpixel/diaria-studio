@@ -62,6 +62,32 @@ describe("#16640 anúncio de equipe/laboratório não é lançamento", () => {
     }
   });
 
+  it("launching/introducing sem 'today' e as formas em português mantêm o lançamento", () => {
+    for (const summary of [
+      "Meet our new lab. We are launching the Science API.",
+      "Meet our new lab. We're also introducing Voxtral 2.",
+      "Meet our new lab. Introducing Voxtral 2 for developers.",
+      "Este é o nosso novo laboratório de IA. Estamos lançando a Science API.",
+      "Este é o nosso novo laboratório de IA. Lançamos hoje a Science API.",
+      "Este é o nosso novo laboratório de IA. Hoje, lançamos a Science API.",
+    ]) {
+      assert.equal(isNonProductOfficialPost({ url: "https://mistral.ai/news/x", title: "Science at Mistral", summary }), false, summary);
+    }
+  });
+
+  it("controle: launching/introducing/lançando a própria equipe segue RADAR", () => {
+    for (const summary of [
+      "We are introducing our new research team.",
+      "We are launching a partnership. We are announcing our new partnership with CERN.",
+      "Introducing Mistral Discovery, our new research team for science. It is our new research team.",
+      "We're launching Mistral Discovery: a research lab. It is our new lab for science.",
+      "Estamos lançando o nosso novo laboratório. Este é o nosso novo laboratório.",
+      "Lançamos hoje o Mistral Discovery, nosso novo instituto. Este é o nosso novo instituto.",
+    ]) {
+      assert.equal(isNonProductOfficialPost({ url: "https://mistral.ai/news/x", title: "Science at Mistral", summary }), true, summary);
+    }
+  });
+
   it("controle: type_hint lancamento do agent vence o resumo", () => {
     assert.equal(isNonProductOfficialPost({ ...MISTRAL, type_hint: "lancamento" }), false);
   });
@@ -130,6 +156,17 @@ describe("#16640 seção Tutoriais da página", () => {
     assert.equal(extractPageSection(breadcrumb("Segurança")), undefined);
     assert.equal(extractPageSection('<meta property="article:section" content="Tutoriais"/>'), "tutorial");
     assert.equal(extractPageSection('<script type="application/ld+json">{quebrado</script>'), undefined);
+  });
+
+  it("ignora articleSection de relacionados (ItemList e relatedLink)", () => {
+    const related = { "@type": "Article", articleSection: "Tutoriais" };
+    for (const extra of [
+      { mentions: { "@type": "ItemList", itemListElement: [{ "@type": "ListItem", item: related }] } },
+      { relatedLink: [related] },
+    ]) {
+      const ld = JSON.stringify({ "@type": "NewsArticle", articleSection: "Segurança", ...extra });
+      assert.equal(extractPageSection(`<script type="application/ld+json">${ld}</script>`), undefined, ld);
+    }
   });
 
   it("page_section manda o item para USE MELHOR; sem ela, RADAR", () => {

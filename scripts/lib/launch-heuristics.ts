@@ -2367,8 +2367,33 @@ const ORG_UNIT_ANNOUNCEMENT_PATTERNS: RegExp[] = [
 ];
 
 // Sinal de que o MESMO texto também disponibiliza um produto: aí segue lançamento.
-const PRODUCT_RELEASE_IN_TEXT_RE =
-  /\b(?:now\s+(?:generally\s+)?available|available\s+(?:now|today|starting\s+today)|general\s+availability|try\s+it\b|we(?:['’]re|\s+are)\s+(?:also\s+)?(?:releasing|shipping)|today[,\s]+we(?:['’]re|\s+are)?\s+(?:also\s+)?(?:releas|ship|introduc|launch)\w*\s+(?!(?:a\s+|our\s+|the\s+)?new\s+(?:[\w-]+\s+){0,2}?(?:team|group|lab|laboratory|institute|partnership)\b)|j[áa]\s+dispon[íi]vel|dispon[íi]vel\s+(?:hoje|a\s+partir\s+de\s+hoje))/i;
+// O objeto do verbo de lançamento é equipe/laboratório/instituto/parceria, direto
+// ("launching our new lab") ou em aposto ("introducing X, our new research team").
+const ORG_OBJECT_EN =
+  "(?:(?:a|an|our|the)\\s+(?:new\\s+)?|new\\s+)(?:[\\w-]+\\s+){0,2}?(?:team|group|lab|laboratory|institute|partnership)\\b";
+const NOT_ORG_OBJECT_EN = `(?!${ORG_OBJECT_EN}|[^.,;:!?—–]{1,60}[,:—–]\\s*${ORG_OBJECT_EN})`;
+const ORG_OBJECT_PT =
+  "(?:(?:a|o|um|uma|su[ao]|noss[oa])\\s+){0,2}(?:nov[ao]\\s+)?(?:(?:equipe|time|grupo|centro)\\s+de\\s+pesquisa|laborat[óo]rio|instituto|parceria)(?![\\wà-ú])";
+const NOT_ORG_OBJECT_PT = `(?!${ORG_OBJECT_PT}|[^.,;:!?—–]{1,60}[,:—–]\\s*${ORG_OBJECT_PT})`;
+const PRODUCT_RELEASE_IN_TEXT_RE = new RegExp(
+  "\\b(?:" +
+    [
+      "now\\s+(?:generally\\s+)?available",
+      "available\\s+(?:now|today|starting\\s+today)",
+      "general\\s+availability",
+      "try\\s+it\\b",
+      "we(?:['’]re|\\s+are)\\s+(?:also\\s+)?(?:releasing|shipping)",
+      `we(?:['’]re|\\s+are)\\s+(?:also\\s+)?(?:launching|introducing)\\s+${NOT_ORG_OBJECT_EN}`,
+      `today[,\\s]+we(?:['’]re|\\s+are)?\\s+(?:also\\s+)?(?:releas|ship|introduc|launch)\\w*\\s+${NOT_ORG_OBJECT_EN}`,
+      // "Introducing X" abrindo frase; no meio dela é descrição ("a team introducing AI to schools").
+      `(?<=(?:^|[.!?])\\s*)introducing\\s+${NOT_ORG_OBJECT_EN}`,
+      "j[áa]\\s+dispon[íi]vel",
+      "dispon[íi]vel\\s+(?:hoje|a\\s+partir\\s+de\\s+hoje)",
+      `(?:estamos\\s+(?:também\\s+)?lançando|lançamos\\s+hoje|hoje,?\\s+lançamos)\\s+${NOT_ORG_OBJECT_PT}`,
+    ].join("|") +
+    ")",
+  "i",
+);
 
 /** #16640: título ou resumo anuncia equipe/laboratório/instituto/parceria, sem produto no mesmo texto. */
 export function isOrgUnitAnnouncement(article: Article): boolean {
