@@ -52,7 +52,8 @@ function run() {
   };
   const enabled = Object.entries(merged).filter(([, value]) => value === true).map(([id]) => id);
   if (!enabled.length) return;
-  // Arquivo interno do Claude Code, sem documentação: formato observado na v2.1.341 (24/12/2026).
+  // https://code.claude.com/docs/en/plugins/loading documenta `scope`, `installPath` e `version` por instalação;
+  // o `version: 2` do topo e o `projectPath` são observação na v2.1.341.
   let registry;
   try {
     registry = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR || homedir() + "/.claude", "plugins/installed_plugins.json"), "utf8"));
@@ -81,6 +82,9 @@ function emit(message) {
 try {
   run();
 } catch (error) {
-  // Fail-soft (exit 0), mas sem parecer "tudo instalado".
-  process.stderr.write(`session-start-plugin-check: conferência não feita: ${error.message}\n`);
+  // Fail-soft (exit 0), mas sem parecer "tudo instalado". stderr com exit 0 só vai ao log de debug.
+  try {
+    process.stderr.write(`session-start-plugin-check: conferência não feita: ${error?.message}\n`);
+    emit(`Não foi possível conferir os plugins habilitados: ${error?.message}. O editor pode conferir com \`claude plugin list\` (docs/setup.md 3b/3c). A sessão pode continuar.`);
+  } catch { /* a emissão do aviso nunca bloqueia a sessão */ }
 }

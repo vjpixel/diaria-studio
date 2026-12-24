@@ -52,11 +52,8 @@ function check(mode: string, scope = 'user', enabled = true, options: Options = 
       encoding: 'utf8', timeout: 5000, env: {...process.env, CLAUDE_CONFIG_DIR: config}
     });
     assert.equal(result.status, 0, result.stderr);
-    if (options.brokenSettings) {
-      assert.equal(result.stdout, '');
-      return result.stderr;
-    }
-    assert.equal(result.stderr, '');
+    if (options.brokenSettings) assert.match(result.stderr, /conferência não feita/);
+    else assert.equal(result.stderr, '');
     if (!result.stdout) return '';
     return options.raw ? result.stdout : JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
   } finally { rmSync(root, {recursive: true, force: true}); }
@@ -105,8 +102,10 @@ test('only the optional plugin is labelled optional', () => {
   assert.match(check('missing', 'user', true, { id: 'pr-review-toolkit@claude-plugins-official' }), /\(opcional\)/);
   assert.doesNotMatch(check('missing'), /\(opcional\)/);
 });
-test('unreadable project settings leaves a stderr trace and exits 0', () => {
-  assert.match(check('missing', 'user', true, { brokenSettings: true }), /conferência não feita/);
+test('unreadable project settings warns the editor and exits 0', () => {
+  const output = JSON.parse(check('missing', 'user', true, { brokenSettings: true, raw: true }));
+  assert.match(output.systemMessage, /Não foi possível conferir os plugins habilitados/);
+  assert.equal(output.hookSpecificOutput.additionalContext, output.systemMessage);
 });
 test('warning reaches the editor via systemMessage, stated as fact', () => {
   for (const mode of ['missing', 'absent']) {
