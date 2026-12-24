@@ -86,6 +86,29 @@ function hook(payload: Record<string, unknown>): string {
 }
 
 describe("session-registry claim-worktree (#14214)", () => {
+  it("--path a partir do checkout principal grava, renova e solta a claim do worktree (#16703)", () => {
+    const { tmp, mainRepo, wt } = setup();
+    try {
+      const r = cli(mainRepo, "--path", wt, "--session-id", "sessao-dona");
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.match(r.stdout, /claim-worktree ok \(claimed\)/);
+      // A branch é a do worktree, não a do checkout onde o comando rodou.
+      assert.match(r.stdout, /branch=develop\/fix-14214/);
+      const record = readWorktreeClaimRecord(mainRepo, git(["rev-parse", "--show-toplevel"], wt));
+      assert.equal(record?.sessionId, "sessao-dona");
+
+      // Caminho relativo ao cwd resolve para a mesma claim.
+      const renew = cli(mainRepo, "--path", "../wt", "--renew", "--session-id", "sessao-dona");
+      assert.equal(renew.status, 0, renew.stdout + renew.stderr);
+
+      const un = registry(mainRepo, "unclaim-worktree", "--path", wt, "--session-id", "sessao-dona");
+      assert.equal(un.status, 0, un.stdout + un.stderr);
+      assert.match(un.stdout, /unclaim-worktree ok/);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("grava a claim onde o hook a procura, com a branch do HEAD, e o hook barra o commit de outra sessão", () => {
     const { tmp, mainRepo, wt } = setup();
     try {

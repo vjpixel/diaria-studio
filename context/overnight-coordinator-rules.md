@@ -249,7 +249,9 @@ coordenador roda `npx tsx scripts/check-pre-dispatch-claim.ts --issues A,B,C
 gravado como comentário na issue (`scripts/lib/github-claim-marker.ts`), e
 grava o marcador desta sessão nas livres. `exit 1` = ocupada (`reasons`
 diz por quem), `exit 2` = não verificável (nunca tratar como livre). Ao soltar,
-`--release` junto do `unclaim-issue`. Veredito `autor-sem-vinculo` (#16365,
+basta o `unclaim-issue` (ou o `end`): ele posta o release do marcador da
+própria sessão (#16714); `--release` fica para quando ele avisar que o release
+não foi confirmado. Veredito `autor-sem-vinculo` (#16365,
 também `exit 1`): issue aberta por conta sem vínculo, sem a label
 `autor-aceito`; a unidade sai `pulada` com esse motivo (não é claim de outra
 sessão) e fica para triagem humana.

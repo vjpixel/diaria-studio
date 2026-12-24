@@ -110,6 +110,9 @@
  *     só da âncora, uma linha por issue, `exit 1` se alguma não saiu
  *     liberada (`no-op-not-claimed` de uma não impede as outras). Ver
  *     `unclaimIssues`.)
+ *     (#16714: `unclaim-issue`, individual ou em lote, e `end` também postam o
+ *     `diaria-claim-release` no GitHub quando há marcador vivo da própria
+ *     sessão; falha do `gh` é só aviso. Ver `lib/unclaim-github-release.ts`.)
  *   npx tsx scripts/lib/session-registry.ts is-claimed --issue N
  *     (#14009: `is-claimed`, `claim-issue`, `unclaim-issue` e
  *     `merge-lock-acquire` saem `exit 3` — "não verificável" — quando
@@ -227,7 +230,7 @@ import { spawnSync } from "node:child_process";
 import { parseArgs, isMainModule } from "./cli-args.ts";
 import { resolveEnvInjectedSessionId } from "./session-id-required-subcommands.ts";
 import { reportD1Failure } from "./d1-locks.ts";
-import { DEFAULT_ISSUE_REPO, loadIssueRepos } from "./issue-repos.ts";
+import { DEFAULT_ISSUE_REPO, loadIssueRepos, parseIssueRef } from "./issue-repos.ts";
 import {
   type ActiveSessionRecord,
   isCoordinatorKind,
@@ -265,6 +268,7 @@ import {
   recoveredClaimLabels,
   unclaimIssue,
   unclaimIssues,
+  type ClaimIssueTarget,
 } from "./sessions/claims.ts";
 import {
   acquireMergeLockShared,
@@ -600,6 +604,45 @@ function gitOutput(args: string[], cwd: string): { out: string | null; error: st
   }
 }
 
+/**
+ * #16714 — solta no GitHub o marcador `diaria-claim` desta sessão nas issues
+ * soltas do registro. Issue que a mesma sessão ainda segura em OUTRO registro
+ * fica de fora (soltar o marcador ali divergiria no sentido inverso). Nunca
+ * lança e não mexe no exit code: a soltura local já aconteceu.
+ */
+async function releaseGithubMarkers(
+  repoRoot: string,
+  command: "unclaim-issue" | "end",
+  sessionId: string,
+  issues: readonly ClaimIssueTarget[],
+): Promise<void> {
+  try {
+    if (issues.length === 0) return;
+    const held = new Set<string>();
+    for (const s of listActiveSessions(repoRoot)) {
+      if (s.sessionId !== sessionId) continue;
+      for (const n of s.claimed_issues ?? []) held.add(claimTargetLabel(n));
+      for (const key of s.claimed_foreign_issues ?? []) held.add(key);
+    }
+    const pending = issues.filter((i) => !held.has(claimTargetLabel(i)));
+    // Import dinâmico: `github-claim-marker.ts` importa deste módulo.
+    const { releaseOwnGithubClaims } = await import("./unclaim-github-release.ts");
+    for (const entry of releaseOwnGithubClaims({ sessionId, issues: pending })) {
+      if (entry.outcome === "posted") {
+        process.stdout.write(`session-registry: ${command} ${entry.label} release postado no GitHub\n`);
+      } else if (entry.outcome === "failed") {
+        process.stderr.write(
+          `session-registry: aviso — ${command} ${entry.label}: release no GitHub não confirmado (${entry.detail}); ` +
+            "a soltura local vale. Para soltar o marcador: check-pre-dispatch-claim.ts " +
+            `--issues ${entry.label.replace(/^#/, "")} --session-id ${sessionId} --release\n`,
+        );
+      }
+    }
+  } catch (e) {
+    process.stderr.write(`session-registry: aviso — ${command}: release no GitHub falhou (${(e as Error).message})\n`);
+  }
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const { positional, values, flags } = parseArgs(argv);
@@ -742,12 +785,29 @@ async function main(): Promise<void> {
         //
         // A regra geral: **ação destrutiva por último, depois de todas as
         // recusas possíveis.**
+        // #16714: claims lidas ANTES do `endSession` apagar o registro. A união
+        // com o registro cru cobre a sessão stale, que `listActiveSessions` omite.
+        const endedClaims = new Map<string, ClaimIssueTarget>();
+        const ownViews = [
+          ownRecord,
+          ...listActiveSessions(repoRoot).filter(
+            (s) => s.sessionId === sessionId && s.kind === kind && s.machineTag === tag,
+          ),
+        ];
+        for (const view of ownViews) {
+          for (const n of view?.claimed_issues ?? []) endedClaims.set(claimTargetLabel(n), n);
+          for (const key of view?.claimed_foreign_issues ?? []) {
+            const ref = parseIssueRef(key);
+            if (ref) endedClaims.set(key, ref);
+          }
+        }
         const removed = endSession(repoRoot, kind, sessionId, tag);
         if (removed) {
           process.stdout.write("session-registry: ended\n");
           // #13577: sem a presença no D1, nenhuma concessão desta sessão vale
           // mais em outra máquina pelo caminho do D1.
           await clearCoordinatorPresenceShared(repoRoot, kind, sessionId);
+          await releaseGithubMarkers(repoRoot, "end", sessionId, [...endedClaims.values()]);
         } else {
           process.stdout.write(
             "session-registry: nothing to end (registro não encontrado — tag/session-id conferem?)\n",
@@ -920,6 +980,9 @@ async function main(): Promise<void> {
               `${batch.writes} escrita(s) na âncora [repoRoot=${repoRoot}]\n`,
           );
           if (!batch.ok) process.exitCode = 1;
+          // #16714: registro ilegível fica de fora (a claim local pode estar ativa).
+          const released = batch.entries.filter((e) => e.reason !== "no-op-unreadable").map((e) => e.issue);
+          await releaseGithubMarkers(repoRoot, "unclaim-issue", sessionId, released);
           break;
         }
         const issue = requireClaimIssue(values, flags, loadIssueRepos(repoRoot)); // #10618
@@ -948,6 +1011,9 @@ async function main(): Promise<void> {
             );
             process.exitCode = 1;
             break;
+        }
+        if (result.reason !== "no-op-unreadable") {
+          await releaseGithubMarkers(repoRoot, "unclaim-issue", sessionId, [issue]);
         }
         break;
       }
