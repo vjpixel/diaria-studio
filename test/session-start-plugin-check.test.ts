@@ -5,14 +5,25 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-function check(mode: string, scope = 'user', enabled = true) {
+type Options = { local?: string; worktree?: 'absolute' | 'relative'; raw?: boolean };
+
+function check(mode: string, scope = 'user', enabled = true, options: Options = {}) {
   const root = mkdtempSync(join(tmpdir(), 'plugin-16661-'));
   try {
-    const project = join(root, 'project');
+    const main = join(root, 'project');
+    const project = options.worktree ? join(root, 'worktree') : main;
     const config = join(root, 'config');
     mkdirSync(join(project, '.claude/hooks'), { recursive: true });
     mkdirSync(join(config, 'plugins'), { recursive: true });
     mkdirSync(join(root, 'installed'));
+    if (options.worktree) {
+      const gitDir = join(main, '.git/worktrees/wt');
+      mkdirSync(gitDir, { recursive: true });
+      // O git grava o gitdir com barra normal também no Windows.
+      const pointer = options.worktree === 'relative' ? '../project/.git/worktrees/wt' : gitDir.replaceAll('\\', '/');
+      writeFileSync(join(project, '.git'), `gitdir: ${pointer}\n`);
+    }
+    if (options.local !== undefined) writeFileSync(join(project, '.claude/settings.local.json'), options.local);
     writeFileSync(join(project, '.claude/settings.json'), JSON.stringify({enabledPlugins: {'memelab@memelab': enabled}}));
     copyFileSync(resolve('.claude/hooks/session-start-plugin-check.mjs'), join(project, '.claude/hooks/check.mjs'));
     const registry = join(config, 'plugins/installed_plugins.json');
@@ -20,7 +31,7 @@ function check(mode: string, scope = 'user', enabled = true) {
     else if (mode === 'unreadable') mkdirSync(registry);
     else if (mode !== 'absent') writeFileSync(registry, JSON.stringify({version: 2, plugins: {
       'memelab@memelab': mode === 'missing' ? [] : [{scope,
-        projectPath: mode === 'other-project' ? root : project,
+        projectPath: mode === 'other-project' ? root : main,
         installPath: join(root, mode === 'stale' ? 'gone' : 'installed')}]
     }}));
     const result = spawnSync(process.execPath, [join(project, '.claude/hooks/check.mjs')], {
@@ -28,7 +39,8 @@ function check(mode: string, scope = 'user', enabled = true) {
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, '');
-    return result.stdout ? JSON.parse(result.stdout).hookSpecificOutput.additionalContext : '';
+    if (!result.stdout) return '';
+    return options.raw ? result.stdout : JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
   } finally { rmSync(root, {recursive: true, force: true}); }
 }
 
@@ -45,6 +57,26 @@ test('other project and stale installation do not count as installed', () => {
 });
 test('missing, malformed and unreadable registry never crash or claim verified', () => {
   for (const mode of ['absent', 'invalid', 'unreadable']) assert.match(check(mode), /Não foi possível conferir/);
+});
+test('project-scope install of the main checkout counts inside its worktrees', () => {
+  for (const worktree of ['absolute', 'relative'] as const) {
+    for (const scope of ['project', 'local']) assert.equal(check('installed', scope, true, { worktree }), '');
+    assert.match(check('other-project', 'project', true, { worktree }), /Plugin habilitado e ausente/);
+  }
+});
+test('local settings override enabledPlugins per key and fail soft', () => {
+  const local = (enabledPlugins: Record<string, boolean>) => ({ local: JSON.stringify({ enabledPlugins }) });
+  assert.equal(check('missing', 'user', true, local({ 'memelab@memelab': false })), '');
+  assert.match(check('missing', 'user', false, local({ 'memelab@memelab': true })), /memelab@memelab/);
+  assert.match(check('missing', 'user', true, local({ 'other@market': false })), /memelab@memelab/);
+  assert.match(check('missing', 'user', true, { local: '{' }), /memelab@memelab/);
+});
+test('warning reaches the editor via systemMessage, stated as fact', () => {
+  for (const mode of ['missing', 'absent']) {
+    const output = JSON.parse(check(mode, 'user', true, { raw: true }));
+    assert.equal(output.systemMessage, output.hookSpecificOutput.additionalContext);
+    assert.match(output.systemMessage, /O editor pode/);
+  }
 });
 test('hook is wired to SessionStart', () => {
   const settings = JSON.parse(readFileSync('.claude/settings.json', 'utf8'));
