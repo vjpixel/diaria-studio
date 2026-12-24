@@ -199,6 +199,9 @@ const FORMATOS = [
 ] as const;
 
 /** v3 (#10605, aprovada pelo editor em 09/11/2026); v4 acrescenta as duas de apoio (#14330, 27/11/2026). */
+/** #16308: tema de criação de conteúdo (texto da premissa registrada na issue). */
+export const FORM_CONTENT_TOPIC = "Criar posts e conteúdo com IA sem perder o próprio estilo";
+
 export const FORM_QUESTIONS: readonly FormQuestion[] = [
   {
     id: "uso_ia",
@@ -372,6 +375,7 @@ export const FORM_QUESTIONS: readonly FormQuestion[] = [
       "Aplicar IA no meu próprio negócio",
       "Programar com ajuda de IA",
       "Criar e editar imagens, vídeos e áudio com IA",
+      FORM_CONTENT_TOPIC,
       "Como levar IA para dentro de uma empresa",
       "Checar informações e evitar erros da IA",
       "Usar IA com segurança no trabalho (privacidade, regras e riscos)",
@@ -612,16 +616,16 @@ export interface FormResponsesPayload {
  * pergunta sem subir a versão quebra o teste. O Worker grava o número em
  * cada resposta (`FormResponse.form_version`).
  */
-export const FORM_VERSION = 4;
+export const FORM_VERSION = 5;
 
 /**
  * #14330: versão mais antiga cujas respostas entram nas contagens por opção
  * junto com as da versão atual. Vale quando as versões entre ela e
- * `FORM_VERSION` só ACRESCENTARAM perguntas: toda pergunta que existe nas
- * duas tem o mesmo id, tipo, rótulo e opções. A v4 só acrescentou
- * `FORM_V4_ADDED_IDS`, então as respostas v3 seguem contando, e as perguntas
- * novas contam só quem as respondeu. Mudou uma pergunta existente (rótulo ou
- * opção)? Suba este número para `FORM_VERSION`: as contagens recomeçam.
+ * `FORM_VERSION` só ACRESCENTARAM perguntas ou opções. A v4 só acrescentou
+ * `FORM_V4_ADDED_IDS`; a v5, uma opção (`FORM_OPTION_SINCE`). Então as
+ * respostas v3 seguem contando, e o que é novo conta só quem o viu. Tirou ou
+ * reescreveu pergunta ou opção? Suba este número para `FORM_VERSION`: as
+ * contagens recomeçam.
  * `test/onboarding-form-history-12490.test.ts` confere a premissa contra a
  * impressão digital da v3.
  */
@@ -629,6 +633,16 @@ export const FORM_TALLY_MIN_VERSION = 3;
 
 /** #14330: perguntas que a v4 acrescentou à v3 (nenhuma outra mudou). */
 export const FORM_V4_ADDED_IDS: readonly string[] = ["apoio_independente", "apoio_decisao"];
+
+/**
+ * #16308: opções acrescentadas a pergunta que já existia, por id da pergunta,
+ * com a versão em que entraram. Quem respondeu antes não viu a opção: a
+ * análise a trata como inexistente (percentual só sobre quem respondeu dessa
+ * versão em diante), nunca como "não quis".
+ */
+export const FORM_OPTION_SINCE: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  produto_tema: { [FORM_CONTENT_TOPIC]: 5 },
+};
 
 /** Versão das respostas antigas, gravadas antes do campo `form_version`. */
 export const FORM_VERSION_LEGACY = 2;

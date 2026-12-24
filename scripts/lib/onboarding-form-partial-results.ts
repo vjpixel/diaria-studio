@@ -30,6 +30,7 @@
 
 import {
   FORM_NADA_DISSO,
+  FORM_OPTION_SINCE,
   FORM_PAGA_DO_BOLSO,
   FORM_QUESTIONS,
   FORM_TALLY_MIN_VERSION,
@@ -53,6 +54,8 @@ export type FormResponseOrigin = "base" | "onboarding" | "sem_convite";
 export interface FormOptionCount {
   opcao: string;
   n: number;
+  /** #16308: só em opção acrescentada depois (`FORM_OPTION_SINCE`): quantos responderam a pergunta já com ela. É o denominador do percentual. */
+  base?: number;
 }
 
 export interface FormChoiceTally {
@@ -312,10 +315,13 @@ export function buildFormPartialResults(responses: readonly FormResponse[], opts
     const counts = new Map<string, number>(q.options.map((o) => [o, 0]));
     let responderam = 0;
     let fora = 0;
+    const since = FORM_OPTION_SINCE[q.id] ?? {};
+    const bases = new Map<string, number>(Object.keys(since).map((o) => [o, 0]));
     for (const r of current) {
       const vals = chosenValues(q, r.answers[q.id] ?? "");
       if (vals.length === 0) continue;
       responderam++;
+      for (const [o, v] of Object.entries(since)) if (formVersionOf(r) >= v) bases.set(o, (bases.get(o) ?? 0) + 1);
       for (const v of vals) {
         if (counts.has(v)) counts.set(v, (counts.get(v) ?? 0) + 1);
         else fora++;
@@ -326,7 +332,10 @@ export function buildFormPartialResults(responses: readonly FormResponse[], opts
       pergunta: q.label,
       tipo: q.kind,
       responderam,
-      opcoes: q.options.map((o) => ({ opcao: o, n: counts.get(o) ?? 0 })),
+      opcoes: q.options.map((o) => {
+        const base = bases.get(o);
+        return { opcao: o, n: counts.get(o) ?? 0, ...(base === undefined ? {} : { base }) };
+      }),
       fora_da_lista: fora,
     });
     if (q.otherOption) {
