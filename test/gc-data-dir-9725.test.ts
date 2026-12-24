@@ -469,7 +469,7 @@ describe("#9725 — agendamento Diaria-Gc-Data-Dir-Weekly", () => {
   });
 
   it("#9730: 2º passo best-effort é dry-run (relatório de beehiiv-backup/ no log), nunca --apply", () => {
-    assert.equal(task!.steps.length, 2);
+    assert.equal(task!.steps.length, 3); // 3º: retenção de logs (#16392)
     const report = task!.steps[1];
     assert.equal(report.script, "scripts/gc-data-dir.ts");
     assert.equal(report.bestEffort, true);

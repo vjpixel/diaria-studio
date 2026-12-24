@@ -3909,7 +3909,8 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     failover: "skip",
     description:
       "GC semanal de cache/intermediario/backup redundante sob data/ (gc-data-dir.ts --apply) -- " +
-      "mv-cache e backup-sibling (opt-in) ficam de fora, beehiiv-backup nunca e tocado, #9725/#9732",
+      "mv-cache e backup-sibling (opt-in) ficam de fora, beehiiv-backup nunca e tocado, #9725/#9732; " +
+      "apara logs de task e segmentos do run-log com mais de 180 dias (prune-logs.ts, #16392)",
     steps: [
       { key: "gc", script: "scripts/gc-data-dir.ts", args: ["--apply"] },
       // #9730 (review P3): o relatório de `beehiiv-backup/` só sai no
@@ -3917,6 +3918,8 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       // tamanho acumulado no log semanal. Best-effort: falha aqui não
       // marca o GC como falho.
       { key: "beehiiv-report", script: "scripts/gc-data-dir.ts", args: [], bestEffort: true },
+      // #16392: retenção dos logs locais (180 dias).
+      { key: "logs", script: "scripts/prune-logs.ts", args: ["--apply"] },
     ],
     logPath: "gc-data-dir/.gc.log",
     schedule: { kind: "weekly", dayOfWeek: "Saturday", hour: 3, minute: 40 },
