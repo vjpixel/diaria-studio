@@ -103,11 +103,6 @@ class FakeTrainRunner implements TrainRunner {
   private clock = 0;
   private handlers: { cmd: string; match: (args: string[], cwd?: string) => boolean; handler: Handler }[] = [];
   private tempDirCounter = 0;
-  readonly written = new Map<string, string>();
-
-  writeFile(path: string, content: string): void {
-    this.written.set(path, content);
-  }
 
   on(cmd: string, match: (args: string[], cwd?: string) => boolean, handler: Handler): this {
     this.handlers.push({ cmd, match, handler });

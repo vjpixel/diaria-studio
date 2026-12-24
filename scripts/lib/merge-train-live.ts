@@ -108,8 +108,6 @@ export interface TrainRunner {
   /** Diretório temporário único pra um novo worktree (não cria nada — só
    * reserva o path; `git worktree add` é quem cria de fato). */
   mkTempDir(prefix: string): string;
-  /** Grava um arquivo (só dentro do worktree isolado da integração). */
-  writeFile(path: string, content: string): void;
   /** Log de aviso não-fatal (achado a próxima do fleet review — cleanup
    * best-effort que falha precisa aparecer em algum lugar, não só ser
    * engolido). O runner REAL escreve em stderr; o runner fake de teste
@@ -140,7 +138,6 @@ export function createRealTrainRunner(
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),
     mkTempDir: (prefix) => mkdtempSync(join(tmpdir(), prefix)),
-    writeFile: (path, content) => writeFileSync(path, content, "utf8"),
     warn: (message) => console.error(`run-merge-train: AVISO — ${message}`),
   };
 }
@@ -511,7 +508,7 @@ function resolveSnapshotOnlyConflict(runner: TrainRunner, worktreePath: string, 
       return shown.stdout;
     });
     if (content === null) return giveUp("um dos lados não é um snapshot v2 legível");
-    runner.writeFile(join(worktreePath, SNAPSHOT_REPO_PATH), content);
+    writeFileSync(join(worktreePath, SNAPSHOT_REPO_PATH), content, "utf8");
   } catch (err) {
     return giveUp(err instanceof Error ? err.message : String(err));
   }
