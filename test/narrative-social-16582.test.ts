@@ -44,7 +44,8 @@ describe("#16582 peça aprovada nas outras redes", () => {
 
   it("ilustrado vence o carrossel de sempre; vídeo e destaque sem peça ficam com o de sempre", (t) => {
     const dir = edition(t, [desenho, video]);
-    assert.deepEqual(resolveSocialCarousel(dir, "d1", normal), { urls: stills("d1"), format: "desenho" });
+    // O último slide é o CTA da rede, não o convite do Instagram pintado na peça.
+    assert.deepEqual(resolveSocialCarousel(dir, "d1", normal), { urls: [...stills("d1").slice(0, -1), normal[1]], format: "desenho" });
     assert.deepEqual(resolveSocialCarousel(dir, "d2", normal), { urls: normal, format: "atual" });
     assert.deepEqual(resolveSocialCarousel(dir, "d3", null), { urls: null, format: null });
     assert.equal(resolveNarrativeVideo(dir, "d1"), null);

@@ -799,7 +799,7 @@ export function planFacebookRepost(
   if (existing.media_format === "photo") return { format: "photo" };
   // #16582: o carrossel ilustrado só é republicado se o manifesto ainda o tem.
   if (existing.carousel_format === "desenho") {
-    const narrative = resolveSocialCarousel(editionDir, d, null);
+    const narrative = resolveSocialCarousel(editionDir, d, resolveCarouselImageUrls(images, d, { ctaNetwork: "facebook" }));
     if (narrative.format === "desenho" && narrative.urls) return { format: "carousel", urls: narrative.urls, carouselFormat: "desenho" };
     return { error: `carrossel_ilustrado_ausente: o original de ${d} era o carrossel ilustrado e o manifesto não o tem mais — original mantido. Aprovar de novo no /diaria-carrossel e repetir o --reschedule.` };
   }

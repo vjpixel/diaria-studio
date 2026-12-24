@@ -69,7 +69,7 @@ import {
   TIKTOK_PHOTO_MAX_IMAGES,
 } from "./lib/tiktok-carousel.ts";
 import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893
-import { resolveNarrativeVideo, resolveSocialCarousel, type SocialCarouselFormat } from "./lib/narrative-carousel.ts"; // #16582
+import { resolveNarrativeVideo, resolveSocialCarousel, withNetworkCta, type SocialCarouselFormat } from "./lib/narrative-carousel.ts"; // #16582
 import {
   finalizeUseMelhorTextChannelPostText,
   planUseMelhorDispatch,
@@ -237,14 +237,12 @@ export function prepTikTokPosts(
   for (const d of extractSocialDestaques(socialMd)) {
     tryPost(d, () => {
       // #16582: peça aprovada do teste de formatos vence o carrossel de sempre.
+      const imgs = resolveTikTokCarouselImages(publicImages, d, { swipeCover: isCarouselSwipeIndicatorEnabled() }); // #14893
+      const normal = imgs.ok ? imgs.urls : null;
       const video = resolveNarrativeVideo(editionDir, d);
-      const illustrated = video ? { urls: video.stills, format: "desenho" as const } : resolveSocialCarousel(editionDir, d, null);
-      let urls = illustrated.urls;
-      if (!urls) {
-        const imgs = resolveTikTokCarouselImages(publicImages, d, { swipeCover: isCarouselSwipeIndicatorEnabled() }); // #14893
-        if (!imgs.ok) return { skip: publicImagesError ?? imgs.reason };
-        urls = imgs.urls;
-      }
+      const carousel = video ? { urls: withNetworkCta(video.stills, normal), format: null } : resolveSocialCarousel(editionDir, d, normal);
+      const urls = carousel.urls;
+      if (!urls) return { skip: publicImagesError ?? (imgs.ok ? "carrossel vazio" : imgs.reason) };
       const block = socialBlock(socialMd, d);
       if (!block) return { skip: `'## ${d}' ausente em '# Social'` };
       const text = buildTikTokCarouselCaption(block);
@@ -253,7 +251,7 @@ export function prepTikTokPosts(
         text,
         title,
         urls,
-        carouselFormat: video ? "video" : (illustrated.format ?? "atual"),
+        carouselFormat: video ? "video" : (carousel.format ?? "atual"),
         ...(video && { video: { url: video.url, cover: video.cover } }),
       };
     });

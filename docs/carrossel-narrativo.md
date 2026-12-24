@@ -25,6 +25,8 @@ A Etapa 5 lê o mesmo manifesto. O registro (`06-social-published.json`) grava `
 | X | 4 primeiras pinturas | vídeo, com as pinturas de reserva |
 | TikTok | carrossel ilustrado | vídeo, com as pinturas de reserva |
 
+Nas redes que recebem o carrossel ilustrado, o último slide é o CTA do carrossel de sempre daquela rede, não o convite do Instagram.
+
 **Vídeo no LinkedIn, passo guiado:** o webhook e o Worker só levam imagem. Para trocar, comprimir o `video.mp4` abaixo de 10 MB (teto do envio de arquivo pelo Chrome), agendar no compositor da página com a mesma legenda e horário e cancelar o post da fila antes dele sair. Sem a troca, sai o carrossel atual.
 
 Aprovar depois da Etapa 5 não muda o que já foi agendado em nenhuma rede. O `medir` do teste ainda cobre só o Instagram.

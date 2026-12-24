@@ -230,6 +230,16 @@ export interface SocialCarousel {
 }
 
 /**
+ * #16582: o convite da peça pintada é o card do Instagram ("link no perfil").
+ * Nas outras redes o último slide é o do carrossel de sempre daquela rede, que
+ * leva o CTA dela (#16031). Sem o carrossel de sempre, fica o da peça.
+ */
+export function withNetworkCta(stills: string[], normal: string[] | null): string[] {
+  const cta = normal?.at(-1);
+  return cta ? [...stills.slice(0, -1), cta] : stills;
+}
+
+/**
  * #16582: carrossel de uma rede que só recebe imagens (Facebook, Threads,
  * LinkedIn e as reservas do X e do TikTok). O carrossel ilustrado aprovado vence
  * o de sempre; destaque de vídeo (ou o antigo `animado`) fica com o de sempre.
@@ -241,7 +251,7 @@ export function resolveSocialCarousel(
   warn?: (msg: string) => void,
 ): SocialCarousel {
   const e = resolveNarrativeCarousel(editionDir, destaque, warn);
-  if (e && !e.video && e.media.every((m) => m.type === "image")) return { urls: e.stills, format: "desenho" };
+  if (e && !e.video && e.media.every((m) => m.type === "image")) return { urls: withNetworkCta(e.stills, normal), format: "desenho" };
   return { urls: normal, format: normal ? "atual" : null };
 }
 
