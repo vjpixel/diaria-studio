@@ -167,8 +167,12 @@ pule direto pra `gh issue view` improvisado. Ele:
    label `autor-aceito`, que o agente nunca aplica sozinho).
 2. Pra cada candidata real, busca **corpo + TODOS os comentários** (não uma
    amostra, não os últimos N), resolve o estado de qualquer dependência
-   declarada (#7707) e classifica em 10 grupos —
+   declarada (#7707) e classifica em 11 grupos —
    `scripts/lib/desbloqueia-scan.ts`, testado em `test/desbloqueia-scan.test.ts`:
+   - **`reivindicadas`** (#16606) — outra sessão tem claim `diaria-claim`
+     ativa (campo `claim`: `kind`, `host`, `at`): há trabalho em curso.
+     **Nunca** perguntar, comentar nem rotear; só contar no relatório
+     (Passo 5). Vale para qualquer bucket e vence os demais grupos.
    - **`jaDestravadas`** — existe `decisao-editor` mais recente que o
      `updatedAt` da issue. A resposta já está na thread.
    - **`bloqueioConfirmado`** — sem decisão nova, mas existe
@@ -202,7 +206,10 @@ pule direto pra `gh issue view` improvisado. Ele:
    - **`decisaoDestino`** (#15308) — a issue acumula 3 ou mais `acao-adiada`
      seguidos (`adiamentosSeguidos`, `ACAO_ADIADA_TETO`) e o cooldown do
      último venceu. **Nunca recebe mais um "já fez?"**: vai ao Passo 3c,
-     que pergunta o destino da issue.
+     que pergunta o destino da issue. Entra também (#16400) a issue com 3 ou
+     mais roteamentos para `agendada` desde a última decisão do editor
+     (`agendamentosSeguidos`) cuja data venceu e cujo último roteamento é
+     `agendada`, mesmo com decisão antiga na thread: não rotear sem perguntar.
    - **`erroLeitura`** — a busca de comentário FALHOU pra essa issue (`gh`
      deu erro, JSON malformado). Nunca vira `precisaPergunta` mesmo que a
      lista de comentários tenha vindo vazia — `[]` por falha de leitura é
@@ -597,7 +604,16 @@ fora-de-rodada --reason "..."` (sem `--motivo`, que aplica `on-hold`);
 agendar → `route-issue.ts --track agendada --until AAAA-MM-DD --reason
 "..."` com a data que o editor escolher; manter → marcador `decisao-editor`
 com o porquê (`--print-decision-marker`), que zera a contagem. Nenhuma das
-três grava `acao-adiada`. Mesma bateria dos Passos 3/3b (cap de 4 por
+três grava `acao-adiada`.
+
+**Renovação em `agendada` (#16400, `agendamentosSeguidos` ≥ 3).** O resumo
+diz quantas vezes a issue foi reagendada e qual critério de saída não foi
+atingido; as 3 saídas são as mesmas. Só a decisão do editor zera a contagem:
+ao escolher **agendar**, rodar o `route-issue.ts` e **depois** comentar o
+marcador `decisao-editor` (`--print-decision-marker`) com a data e o critério.
+**Manter** e **engavetar** seguem como acima.
+
+Mesma bateria dos Passos 3/3b (cap de 4 por
 chamada, nunca corte do total).
 
 ## Passo 4 — gravar cada resposta
@@ -613,6 +629,18 @@ chamada, nunca corte do total).
   `npx tsx scripts/lib/issue-decisions.ts --print-decision-marker --pergunta "..." --resposta "..." --sessao develop`
   (imprime só o marcador; o comentário é o marcador seguido do texto da
   decisão).
+  **Resposta que não pode ser pública (#16401).** O repositório é público e o
+  marcador é só base64. Vai para registro privado a resposta sobre: falha de
+  segurança ainda aberta; assunto jurídico; dado de pessoa; dado de negócio
+  (valor, contrato, termo de parceria). Na dúvida, privado. Gravar o teor
+  (data, pergunta, resposta) em
+  `data/decisoes-privadas/{owner__repo}__{N}.md`, acrescentando ao fim se já
+  existir, e comentar na issue **só** a saída de
+  `npx tsx scripts/lib/issue-decisions.ts --print-decision-marker --registro-privado --issue {N} --repo {owner/repo do ref} --sessao develop`
+  (marcador + ponteiro neutro; nada é acrescentado à mão). O `--reason` do
+  `route-issue.ts` e o relatório final também não adiantam o teor. O scan
+  trata o ponteiro como decisão tomada (`jaDestravadas`, com
+  `decision.registro_privado`): ler o arquivo antes de decidir o track.
   **Decisão parcial com trabalho restante (#14557)** — a decisão fechou só
   parte da issue e o resto é mecânico: rotear com `npx tsx
   scripts/route-issue.ts --issue {ref} --triaged-at "{triaged_at}" --track
@@ -661,7 +689,8 @@ chamada, nunca corte do total).
   o guard #11301 exige essa releitura, sem `--override-newer`. Se outro
   comentário chegar depois da leitura, reler e reavaliar antes de tentar de novo.
 - Em todos os casos, depois de comentar a decisão (ou como único passo,
-  pro caso de bloqueio de execução): `npx tsx scripts/route-issue.ts
+  pro caso de bloqueio de execução), exceto renovação em `agendada` (Passo 3c,
+  que roteia antes de comentar a decisão): `npx tsx scripts/route-issue.ts
   --issue {ref} --track {track} --reason "..." --triaged-at {triaged_at}` (`{ref}` = o `ref` da
   candidata no scan, #10935) (`--track bloqueada` exige
   `--reason` não-vazio desde #7270; `--sessao develop` opcional) — nunca
@@ -742,6 +771,7 @@ Varridas: N candidatas (bloqueada/develop/·sem sinal/fora-de-rodada)
        {H2} adiadas (cooldown 7d), {H3} "não é isso" → re-roteadas
   {G} ·sem sinal triadas sem pergunta — {G1} confirmadas overnight (triada-overnight),
        {G2} viraram develop, {G3} viraram bloqueada
+  {K} reivindicadas por outra sessão — nem perguntadas, comentadas nem roteadas (#16606)
   {J} develop já revisadas, sem mudança — nem relidas nem comentadas (#15009)
   {I} não perguntadas nesta rodada — cooldown de adiamento ativo (#...), ou editor dispensou o lote nesta rodada (#..., #...)
   {F} erro de leitura — não foi possível ler a thread, ninguém foi perguntado (rodar de novo: #...)

@@ -510,6 +510,7 @@ describe("scanDesbloqueioCandidates", () => {
       acaoImediataCandidatas: [],
       acaoAdiada: [],
       decisaoDestino: [],
+      reivindicadas: [],
       erroLeitura: [],
       foraDoEscopo: [],
       foraDoEscopoTracks: [],

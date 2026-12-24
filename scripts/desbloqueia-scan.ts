@@ -6,14 +6,16 @@
  * — `bloqueada`/`develop`, mais o bucket `overnight ·sem sinal` (#7694) e
  * `fora-de-rodada` não-engavetada (#7708), ambos detalhados abaixo —, lê o
  * CORPO E TODOS OS COMENTÁRIOS de cada uma, e
- * classifica nos 10 status de `scripts/lib/desbloqueia-scan.ts`. QUATRO grupos
+ * classifica nos 11 status de `scripts/lib/desbloqueia-scan.ts`. QUATRO grupos
  * podem virar `AskUserQuestion` no playbook
  * (`.claude/skills/diaria-desbloqueia/SKILL.md`): `precisaPergunta` (Passo 3
  * — o que falta pra destravar), `acaoImediataCandidatas` +
  * `bloqueioConfirmado` (Passo 3b — "faça isto agora", #7708) e
  * `decisaoDestino` (#15308 — 3+ adiamentos seguidos: a pergunta é o destino
- * da issue, não mais "já fez?"). Os outros seis nunca geram pergunta;
- * `acaoAdiada` em especial existe justamente pra NÃO gerar.
+ * da issue, não mais "já fez?"; #16400: também 3+ agendamentos seguidos). Os
+ * outros grupos nunca geram pergunta; `acaoAdiada` em especial existe
+ * justamente pra NÃO gerar. `reivindicadas` (#16606, claim `diaria-claim` ativa
+ * de outra sessão) não gera pergunta, comentário nem roteamento.
  *
  * `foraDoEscopoTracks` (#15309) traz o `track`/`matched` mecânico de cada
  * issue de `foraDoEscopo`, com `ref`: é o que o guard do Passo 5 cita para
@@ -103,6 +105,7 @@
  *   npx tsx scripts/desbloqueia-scan.ts --repo vjpixel/diaria-design  # #10901: outro repo de issue_repos
  *   npx tsx scripts/desbloqueia-scan.ts --dump-threads DIR       # #12388: 1 JSON de thread por candidata em DIR
  *   npx tsx scripts/desbloqueia-scan.ts --include-threads        # #12388: thread inline no stdout
+ *   npx tsx scripts/desbloqueia-scan.ts --session-id ID          # #16606: sessão própria (default: CLAUDE_CODE_SESSION_ID)
  *
  * **Threads já lidas (#12388).** O scan lê corpo e comentários de toda
  * candidata; sem flag, o relatório traz só metadados e o coordenador
@@ -147,6 +150,8 @@ import {
 } from "./lib/desbloqueia-scan.ts";
 import { latestExecutionBlockFor } from "./lib/issue-decisions.ts";
 import { isTrustedCommentAuthor, trustedCommentBodies } from "./lib/trusted-comment-author.ts";
+import { assessGithubClaims, endedSessionsFromLifecycle, type GithubClaimMarker } from "./lib/github-claim-marker.ts";
+import { readSessionLifecycleEvents } from "./lib/session-registry.ts";
 import { AUTHOR_ACCEPTED_LABEL, fetchOpenItemAuthors, type ItemAuthor } from "./lib/trusted-item-author.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -246,13 +251,15 @@ function fetchCommentsChecked(
   comments: string[];
   threadComments: ThreadComment[];
   ultimoComentario: UltimoComentario | null;
+  /** Comentários crus do `gh` (com o vínculo do autor) — para a leitura de claim. */
+  raw: unknown[];
   error: string | null;
 } {
   const result = runGh(["issue", "view", String(issueNumber), "--json", "comments"], cwd);
   if (result.status !== 0) {
     const reason = result.stderr?.trim() || `gh issue view #${issueNumber} falhou (status ${result.status ?? "null"})`;
     console.error(`[desbloqueia-scan] ${reason}`);
-    return { comments: [], threadComments: [], ultimoComentario: null, error: reason };
+    return { comments: [], threadComments: [], ultimoComentario: null, raw: [], error: reason };
   }
   let parsed: unknown;
   try {
@@ -260,13 +267,13 @@ function fetchCommentsChecked(
   } catch (err) {
     const reason = `gh issue view #${issueNumber} — JSON de comentários inválido: ${err instanceof Error ? err.message : String(err)}`;
     console.error(`[desbloqueia-scan] ${reason}`);
-    return { comments: [], threadComments: [], ultimoComentario: null, error: reason };
+    return { comments: [], threadComments: [], ultimoComentario: null, raw: [], error: reason };
   }
   const comments = (parsed as { comments?: unknown } | null)?.comments;
   if (!Array.isArray(comments)) {
     const reason = `gh issue view #${issueNumber} — resposta sem array "comments"`;
     console.error(`[desbloqueia-scan] ${reason}`);
-    return { comments: [], threadComments: [], ultimoComentario: null, error: reason };
+    return { comments: [], threadComments: [], ultimoComentario: null, raw: [], error: reason };
   }
   // #9752: só autor confiável (OWNER/MEMBER/COLLABORATOR) — repo público,
   // marcador de decisão forjável por qualquer conta. Ver trusted-comment-author.ts.
@@ -274,6 +281,7 @@ function fetchCommentsChecked(
     comments: trustedCommentBodies(comments) ?? [],
     threadComments: trustedThreadComments(comments),
     ultimoComentario: ultimoComentarioDaThread(comments),
+    raw: comments,
     error: null,
   };
 }
@@ -442,6 +450,7 @@ export function withIssueRefs(report: DesbloqueioScanReport, repo: string): Desb
     acaoImediataCandidatas: tag(report.acaoImediataCandidatas),
     acaoAdiada: tag(report.acaoAdiada),
     decisaoDestino: tag(report.decisaoDestino),
+    reivindicadas: tag(report.reivindicadas),
     erroLeitura: tag(report.erroLeitura),
     foraDoEscopoTracks: report.foraDoEscopoTracks.map((f) => ({ ...f, ref: formatIssueRef({ repo, number: f.number }) })),
   };
@@ -458,6 +467,7 @@ const CANDIDATE_GROUP_KEYS = [
   "acaoImediataCandidatas",
   "acaoAdiada",
   "decisaoDestino",
+  "reivindicadas",
   "erroLeitura",
 ] as const satisfies readonly CandidateGroups[];
 
@@ -514,6 +524,11 @@ export function runDesbloqueioScan(
     /** #12388 — grava 1 JSON de thread por candidata neste diretório e põe
      * `threadFile` em cada candidata. Mantém o stdout enxuto. */
     dumpThreadsDir?: string;
+    /** #16606 — sessão que roda o scan; a claim dela não conta como "outra".
+     * Ausente = toda claim ativa é de outra sessão. */
+    sessionId?: string;
+    /** Injetável só pra teste (validade da claim). */
+    now?: number;
     /** Injetável só pra teste — ver `GhRunFn`. */
     runGh?: GhRunFn;
   } = {},
@@ -568,8 +583,8 @@ export function runDesbloqueioScan(
 
   // Passada 2: só pras candidatas reais, busca a thread completa.
   const fetched = candidates.map((issue) => {
-    const { comments, threadComments, ultimoComentario, error } = fetchCommentsChecked(issue.number, cwd, runGh);
-    return { issue, comments, threadComments, ultimoComentario, error };
+    const { comments, threadComments, ultimoComentario, raw, error } = fetchCommentsChecked(issue.number, cwd, runGh);
+    return { issue, comments, threadComments, ultimoComentario, raw, error };
   });
   // #12388: a thread que as passadas 1 e 2 já leram, por número.
   const threads = new Map<number, IssueThread>(
@@ -590,7 +605,12 @@ export function runDesbloqueioScan(
   }
   const dependencyStates = resolveDependencyStates(deps, openNumbers, cwd, runGh);
 
-  const inputs: DesbloqueioIssueInput[] = fetched.map(({ issue, comments, ultimoComentario, error }) => {
+  // #16606 — claim de sessão que o lifecycle mostra encerrada não conta (#13172).
+  const endedSessions = endedSessionsFromLifecycle(readSessionLifecycleEvents(cwd));
+  const claimDeOutra = (raw: unknown[]): GithubClaimMarker | null =>
+    assessGithubClaims(raw, { excludeSessionId: opts.sessionId ?? "", now: opts.now, endedSessions })?.claimedByOther ?? null;
+
+  const inputs: DesbloqueioIssueInput[] = fetched.map(({ issue, comments, ultimoComentario, raw, error }) => {
     const bloco = error ? null : latestExecutionBlockFor(comments);
     const depIssue = bloco?.condicao.tipo === "depends_on" ? bloco.condicao.issue : null;
     return {
@@ -607,6 +627,7 @@ export function runDesbloqueioScan(
       dependencyState: depIssue === null ? null : (dependencyStates.get(depIssue) ?? "missing"),
       incluirEngavetadas: opts.incluirEngavetadas,
       ultimoComentario,
+      claimDeOutraSessao: claimDeOutra(raw),
     };
   });
 
@@ -720,6 +741,7 @@ async function main() {
     repo: repoFlag.repo,
     includeThreads,
     dumpThreadsDir: values["dump-threads"],
+    sessionId: values["session-id"] || process.env.CLAUDE_CODE_SESSION_ID,
   });
   console.log(JSON.stringify(report, null, 2));
 }
