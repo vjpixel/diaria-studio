@@ -90,6 +90,12 @@ const ARG_FILE_MAX_AGE_MS = 30 * 60 * 1000;
 
 export class FileArgError extends Error {}
 
+// Origem por ocorrência, fora dos tokens: `--key=-h` digitado diretamente
+// continua inválido. Apenas o array devolvido por readFileArgs leva a origem.
+// Consumidores com subcomando devem separá-lo ANTES de expandir: copiar ou
+// fatiar o array perde a origem e mantém o guard conservador para valor direto.
+const fileArgTokens = new WeakMap<readonly string[], ReadonlySet<number>>();
+
 /** Conteúdo de um arquivo de argumento, sem BOM nem quebra final. */
 function readArgFile(key: string, path: string): string {
   let value: string;
@@ -118,6 +124,7 @@ export function readFileArgs(
   fallback?: (key: string, path: string) => string,
 ): string[] {
   const out: string[] = [];
+  const fileTokens = new Set<number>();
   for (let i = 0; i < argv.length; i++) {
     const m = argv[i].match(/^--([^=]+?)-file(?:=(.*))?$/);
     if (!m || !keys.includes(m[1])) {
@@ -138,10 +145,12 @@ export function readFileArgs(
       if (!fallback || !(e instanceof FileArgError)) throw e;
       value = fallback(key, path || "não informado");
     }
-    // Valor começando com `--` seria lido como flag.
-    if (value.startsWith("--")) out.push(`--${key}=${value}`);
+    // Um hífen também confundiria consumidores de findUnknownFlags.
+    fileTokens.add(out.length);
+    if (value.startsWith("-")) out.push(`--${key}=${value}`);
     else out.push(`--${key}`, value);
   }
+  fileArgTokens.set(out, fileTokens);
   return out;
 }
 
@@ -242,7 +251,8 @@ export function formatCliUsage(spec: CliSpec): string {
  *   - flag booleana com valor → `error` (`--dry-run foo` faria `parseArgs`
  *     engolir `foo` como valor e `hasFlag("dry-run")` virar false = modo real);
  *   - flag de valor sem valor, com valor vazio, ou com valor que parece flag
- *     (`--to -h`) → `error`; em `numeric`, valor não-numérico ou negativo → `error`;
+ *     (`--to -h`) → `error`, exceto texto vindo de `readFileArgs` (#16834);
+ *     em `numeric`, valor não-numérico ou negativo → `error` mesmo via arquivo;
  *   - resto → `run`.
  * `argv` é `process.argv.slice(2)` — nunca o `process.argv` inteiro (o caminho
  * do node e do script viram posicionais).
@@ -260,9 +270,11 @@ export function resolveCliAction(argv: readonly string[], spec: CliSpec): CliAct
   // virava help (#12502).
   const valueSet = new Set<string>(values);
   const flagTokens: string[] = [];
+  const valueTokenIndexes = new Map<string, number>();
   for (let i = 0; i < list.length; i++) {
     const a = list[i];
     flagTokens.push(a);
+    if (a.startsWith("--")) valueTokenIndexes.set(a.slice(2).split("=")[0], i);
     if (a.startsWith("--") && !a.includes("=") && valueSet.has(a.slice(2))) {
       const next = list[i + 1];
       if (next !== undefined && !next.startsWith("--")) i++;
@@ -295,7 +307,7 @@ export function resolveCliAction(argv: readonly string[], spec: CliSpec): CliAct
       if (value.trim() === "" || !Number.isFinite(n) || n < 0) {
         return { kind: "error", message: `--${flag} deve ser um número não-negativo (recebido "${value}")` };
       }
-    } else if (value.startsWith("-")) {
+    } else if (value.startsWith("-") && !fileArgTokens.get(argv)?.has(valueTokenIndexes.get(flag)!)) {
       return { kind: "error", message: `--${flag} exige um valor (recebido "${value}", que parece uma flag)` };
     }
   }
