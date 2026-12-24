@@ -323,7 +323,6 @@ import { buildEditionArchivePost, type EditionPageInputs } from "./lib/edition-s
 import { readEditionVideoMeta } from "./lib/edition-video-meta.ts"; // #12080
 import type { WebVideoInput } from "./lib/site-page-video.ts"; // #12080
 import {
-  SITE_PAGE_PR_VIDEO_URL_FIELD,
   SITE_PAGE_VIDEO_REPUBLISH_FIELD,
   SITE_PAGE_VIDEO_URL_FIELD,
 } from "./lib/site-page-video-republish.ts"; // #12080, #16616
@@ -3784,12 +3783,7 @@ export function writeSitePageState(
     // `video-d1-link-watch.ts` republica a página quando o vídeo chega depois.
     [SITE_PAGE_VIDEO_URL_FIELD]:
       "published" in result && result.published === true ? safeVideoUrl(editionDirAbs) ?? null : undefined,
-    // #16616: PR aberta sem publicação confirmada — qual vídeo ela embute, e o
-    // contador de tentativas da task, herdado até a publicação confirmar.
-    [SITE_PAGE_PR_VIDEO_URL_FIELD]:
-      "prUrl" in result && result.prUrl && !("published" in result && result.published === true)
-        ? safeVideoUrl(editionDirAbs) ?? null
-        : undefined,
+    // #16616: contador de tentativas da task, herdado até a publicação confirmar.
     [SITE_PAGE_VIDEO_REPUBLISH_FIELD]:
       "published" in result && result.published === true ? undefined : prevState?.[SITE_PAGE_VIDEO_REPUBLISH_FIELD],
     [SITE_PAGE_LAST_PUBLISHED_FIELD]: lastPublished ?? undefined,

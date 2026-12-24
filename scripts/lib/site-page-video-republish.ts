@@ -54,16 +54,11 @@ export function siteVideoRepublishDecision(state: unknown, videoUrl: string | nu
  */
 export const SITE_PAGE_VIDEO_REPUBLISH_FIELD = "video_republish";
 
-/** Vídeo que a página da PR pendente (`prUrl` sem publicação) embute. */
-export const SITE_PAGE_PR_VIDEO_URL_FIELD = "pr_video_url";
-
 /** Novas tentativas depois da republicação que ficou pendente. */
 export const MAX_SITE_VIDEO_REPUBLISH_ATTEMPTS = 3;
 
 export interface PendingVideoRepublish {
   prUrl: string;
-  /** Vídeo embutido na página da PR; `null` = sem vídeo ou não registrado. */
-  prVideoUrl: string | null;
   /** Tentativas já feitas para ESTE vídeo. */
   attempts: number;
 }
@@ -76,13 +71,11 @@ export function pendingVideoRepublish(state: unknown, videoUrl: string | null): 
   const raw = s[SITE_PAGE_VIDEO_REPUBLISH_FIELD];
   const kept = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
-  const ownUrl = str(s.prUrl);
-  const prUrl = ownUrl ?? str(kept.prUrl);
+  const prUrl = str(s.prUrl) ?? str(kept.prUrl);
   if (!prUrl) return null;
   const sameVideo = kept.video_id === extractYouTubeVideoId(videoUrl);
   return {
     prUrl,
-    prVideoUrl: ownUrl ? str(s[SITE_PAGE_PR_VIDEO_URL_FIELD]) : str(kept.pr_video_url),
     attempts: sameVideo && typeof kept.attempts === "number" ? kept.attempts : 0,
   };
 }
