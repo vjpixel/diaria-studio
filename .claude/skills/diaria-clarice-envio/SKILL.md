@@ -41,14 +41,21 @@ Isso imprime um JSON (`volume`, `baseVolume`, `step`, `note`, `brake`,
 `sendDate`, `subject`) — a proposta de volume da política, ANTES
 de qualquer chamada que gaste crédito. **Apresentar isso ao editor via
 `AskUserQuestion`**: confirmar o número proposto (`volume`), informar outro
-número, ou abortar. Falha do `AskUserQuestion` cai na regra do #3938 (halt
-banner, nunca prosseguir sem resposta).
+número, ou abortar. Sem resposta do editor, parar; falha do `AskUserQuestion`
+cai na regra do #3938 (halt banner, nunca prosseguir sem resposta).
+
+**Invocação declarada sem gate** (quem invocou disse que roda sem o editor):
+não perguntar e rodar sem `--volume`, como a task agendada. O relatório grava
+`default_policy`, e uma parada registrada continua valendo (#16736).
+
+```bash
+npx tsx scripts/clarice-envio-run.ts
+```
 
 ```bash
 
 # 7738 — distinção de teto: `queueAvailable` = fila diária unificada (`buildDailySendQueue` + guarda queued/committed corretos), NÃO `availableFirstSend` (1º-envio vitalício, SQL `sends_count<=0`). Desde o #7873 quem já recebeu (`sends_count>0`) ENTRA nesse teto independente do score — o que era "território de reativação" deixou de ser um recorte à parte; quem garante "não recebeu neste ciclo/mês" é o guard cycle-wide (`sent-or-queued.json`, #5395) + o filtro de recência (#7234), nunca o `priority_points`.
-# 2a. Editor confirmou o número proposto, OU não respondeu (skill roda sem editor
-#     nesta invocação isolada) — segue com o mesmo volume que a política propôs:
+# 2a. Editor respondeu confirmando o número proposto (`--volume` só com resposta):
 npx tsx scripts/clarice-envio-run.ts --volume {plan.volume}
 
 # 2b. Editor pediu outro número — segue com N, sem afrouxar nenhum guard:
