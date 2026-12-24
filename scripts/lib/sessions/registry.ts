@@ -732,15 +732,17 @@ export function endSession(
     }
   }
   if (outcome.record) {
-    const now = Date.now();
+    // #16875: o `ts` é o `endedAt` de antes da remoção. Calculado aqui, um
+    // registro nascido entre os dois instantes contaria como encerrado.
+    const endedMs = Date.parse(endedAt);
     const startedMs = Date.parse(outcome.record.startedAt ?? "");
     logSessionLifecycleEvent(repoRoot, {
       event: opts.lifecycleEvent ?? "ended",
       kind,
       machineTag: tag,
       sessionId,
-      ts: new Date(now).toISOString(),
-      ageMs: Number.isFinite(startedMs) ? now - startedMs : undefined,
+      ts: endedAt,
+      ageMs: Number.isFinite(startedMs) ? endedMs - startedMs : undefined,
       startedAt: outcome.record.startedAt ?? null,
       lastHeartbeat: outcome.record.lastHeartbeat ?? null,
       claimed_issues: snapshotClaimedIssues(outcome.record),

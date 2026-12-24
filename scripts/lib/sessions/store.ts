@@ -396,11 +396,24 @@ export function writeJsonSafeWithCas(
  * `parseSessionFileName` abaixo, agora usada como filtro aqui.
  */
 export function findExistingSessionFileAnyKind(repoRoot: string, sessionId: string): string | null {
+  return listSessionFilesAnyKind(repoRoot, sessionId)[0] ?? null;
+}
+
+function listSessionFilesAnyKind(repoRoot: string, sessionId: string): string[] {
   const suffix = `-${sessionId}.json`;
-  const names = listSessionJsonFiles(repoRoot)
+  return listSessionJsonFiles(repoRoot)
     .filter((n) => n.endsWith(suffix) && !isSyncConflictCopyName(n) && parseSessionFileName(n) !== null)
-    .sort();
-  return names.length > 0 ? join(sessionsDir(repoRoot), names[0]!) : null;
+    .sort()
+    .map((n) => join(sessionsDir(repoRoot), n));
+}
+
+/**
+ * #16875 — como `findExistingSessionFileAnyKind`, mas pula registro de sessão
+ * já encerrada (ou ilegível): o sync pode devolver o `develop-*` encerrado ao
+ * lado de um `interactive-*` vivo, e o guard de merge ignora o encerrado.
+ */
+export function findUnendedSessionFileAnyKind(repoRoot: string, sessionId: string): string | null {
+  return listSessionFilesAnyKind(repoRoot, sessionId).find((p) => readUnendedSessionFile(repoRoot, p) !== null) ?? null;
 }
 
 /**

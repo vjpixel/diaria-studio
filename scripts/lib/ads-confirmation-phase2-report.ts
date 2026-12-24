@@ -26,6 +26,9 @@
  *   do GA4 declarada, e nunca é rateada por canal (rateio seria número
  *   inventado).
  *
+ * Os dois lotes de import foram aposentados no #16571 (24/12/2026): os índices
+ * não recebem mais entradas.
+ *
  * ## Canal
  *
  * `origem_paga` (`google-ads`/`meta-ads`, com ou sem sufixo de campanha com
@@ -334,6 +337,10 @@ export function renderPhase2ReportText(r: Phase2Report): string {
       ].join(" | "),
     );
   }
+  lines.push(
+    "Os lotes que alimentam import Google e import Meta foram aposentados em 24/12/2026 (#16571): as colunas não crescem mais, " +
+      "cadastro novo sai 0 e a cobertura das safras antigas não sobe. Isso não é falha do lote.",
+  );
   lines.push("");
   if (r.until >= ABERTURA_DEFINICAO_DESDE) {
     lines.push(
