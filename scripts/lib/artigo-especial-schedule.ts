@@ -104,9 +104,6 @@ export function validateExplicitAt(at: string, now: number = Date.now()): string
  * (fila do Worker, Facebook, Buffer, stores), não a grade do config para um
  * dia ainda sem store. Por isso a página foi para **09:30**
  * (`ARTIGO_ESPECIAL_PAGINA_TIME`), fora do minuto do Use Melhor.
- * `resolveArtigoEspecialScheduledAt` (singular) continua existindo por
- * compat e agora devolve o horário da PÁGINA; o par completo vem de
- * `resolveArtigoEspecialScheduledAts`.
  */
 export function resolveArtigoEspecialScheduledAts(
   config: ScheduleConfig,
@@ -189,12 +186,4 @@ export function normalizeBaseDate(baseDate: string): string {
     throw new Error(`data-base inválida: "${baseDate}" não é uma data do calendário.`);
   }
   return `${yy}${mm}${dd}`;
-}
-
-/** Compat (#5979/#6014): devolve só o horário da PÁGINA (D+1 09:30 BRT desde #10305). */
-export function resolveArtigoEspecialScheduledAt(
-  config: ScheduleConfig,
-  input: { at?: string; now?: number } = {},
-): string {
-  return resolveArtigoEspecialScheduledAts(config, input).pagina;
 }
