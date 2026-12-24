@@ -1,0 +1,6 @@
+
+  .table-base, .table-c, .table-h { border: 1px solid #D9D9D9; }
+  .table-c { padding:5px; background-color:#008080; }
+  .table-c p { color: #1a1a1a; font-family:'Inter',-apple-system,BlinkMacSystemFont,Roboto,sans-serif !important; overflow-wrap: break-word; }
+  .table-h { padding:5px; background-color:#008080; }
+  .table-h p { color: #1a1a1a; font-family:'Work Sans','Lucida Grande',Verdana,sans-serif !important; overflow-wrap: break-word; }
