@@ -1,5 +1,5 @@
 /**
- * test/memory-sync.test.ts (#7533 item 5, #16525)
+ * test/memory-sync.test.ts (#7533 item 5, #16525, #16660)
  *
  * Git de verdade em diretórios temporários: um remoto bare e duas "máquinas"
  * fictícias. Nada aqui toca a memória real nem o remoto real.
@@ -277,6 +277,166 @@ describe("runMemorySync (#16525)", () => {
     const o = runMemorySync(a, offline, scan).at(-1)!;
     assert.equal(o.step, "fetch-failed");
     assert.equal(o.transient, true);
+  });
+});
+
+describe("merge local e conflito no índice (#16660)", () => {
+  const INDEX = "# Memory index\n\n## Curada\n- [base](base.md) — à mão\n";
+  const read = (dir: string, name = "MEMORY.md") => readFileSync(join(dir, name), "utf8");
+  const commitAll = (dir: string) => {
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "x");
+  };
+  const head = (dir: string) => git(dir, "rev-parse", "HEAD");
+
+  /** As duas máquinas partem do mesmo índice; `a` envia a linha dela primeiro. */
+  function diverge(aIndex = `${INDEX}- [de a](de-a.md) — gancho de a\n`, bIndex = `${INDEX}- [de b](de-b.md) — gancho de b\n`): void {
+    write(a, "MEMORY.md", INDEX);
+    sync(a);
+    git(b, "pull", "-q");
+    write(a, "MEMORY.md", aIndex);
+    write(a, "de-a.md", "a\n");
+    sync(a);
+    write(b, "MEMORY.md", bIndex);
+    write(b, "de-b.md", "b\n");
+  }
+  function assertUntouched(dir: string, before: string): void {
+    assert.equal(head(dir), before);
+    assert.equal(git(dir, "status", "--porcelain"), "");
+    for (const name of ["MERGE_HEAD", "rebase-merge", "rebase-apply"]) assert.ok(!existsSync(join(dir, ".git", name)), name);
+  }
+
+  function manualMerge(): void {
+    diverge();
+    commitAll(b);
+    git(b, "fetch", "-q");
+    assert.notEqual(spawner("git", ["merge", "origin/master"], b).status, 0);
+    write(b, "MEMORY.md", `${INDEX}- [de a](de-a.md)\n- [de b](de-b.md)\n`);
+    commitAll(b);
+  }
+
+  it("merge local que contém o upstream sai em pushed, sem rebase", () => {
+    manualMerge();
+    const merged = head(b);
+    const calls: string[] = [];
+    const o = runMemorySync(b, (c, x, d) => (calls.push(x.join(" ")), spawner(c, x, d)), scan);
+    assert.equal(o.at(-1)!.step, "pushed");
+    assert.ok(!calls.some((c) => /(^| )rebase( |$)/.test(c)));
+    assert.equal(head(b), merged);
+    assert.equal(git(remote, "rev-parse", "master"), merged);
+  });
+
+  it("merge local ainda não enviado e remoto que andou de novo: merge, sem refazer o conflito", () => {
+    manualMerge();
+    write(a, "outra.md", "o\n");
+    sync(a);
+    assert.equal(last(b).step, "pushed");
+    assert.ok(remoteFiles().includes("outra.md") && remoteFiles().includes("de-b.md"));
+  });
+
+  it("os dois lados acrescentam linhas ao índice: sincroniza com os dois links", () => {
+    diverge();
+    assert.deepEqual(steps(b), ["committed", "pushed"]);
+    const merged = read(b);
+    assert.ok(merged.startsWith(INDEX), merged);
+    for (const line of ["- [de a](de-a.md) — gancho de a", "- [de b](de-b.md) — gancho de b"]) assert.ok(merged.includes(line), merged);
+    assert.ok(!/^(<{7}|={7}|>{7})/m.test(merged));
+    assert.equal(`${git(remote, "show", "master:MEMORY.md")}\n`, merged);
+    assert.equal(git(b, "status", "--porcelain"), "");
+    assert.equal(last(a).step, "pushed");
+    assert.equal(read(a), merged);
+  });
+
+  it("conflito numa nota continua em conflict, mesmo com o índice junto, sem tocar em nada", () => {
+    diverge();
+    write(a, "base.md", "versao a\n");
+    sync(a);
+    write(b, "base.md", "versao b\n");
+    commitAll(b);
+    const before = head(b);
+    assert.equal(last(b).step, "conflict");
+    assertUntouched(b, before);
+    assert.equal(read(b, "base.md"), "versao b\n");
+  });
+
+  it("conflito no _index.json continua em conflict", () => {
+    write(a, "_index.json", "{}\n");
+    sync(a);
+    git(b, "pull", "-q");
+    write(a, "_index.json", '{"a":1}\n');
+    sync(a);
+    write(b, "_index.json", '{"b":1}\n');
+    assert.equal(last(b).step, "conflict");
+    assert.equal(read(b, "_index.json"), '{"b":1}\n');
+  });
+
+  it("linha alterada no índice por um dos lados continua em conflict", () => {
+    diverge(INDEX.replace("à mão", "reescrita por a"), INDEX.replace("à mão", "reescrita por b"));
+    commitAll(b);
+    const before = head(b);
+    assert.equal(last(b).step, "conflict");
+    assertUntouched(b, before);
+  });
+
+  for (const [command, step] of [
+    ["merge-file", "conflict"],
+    ["add --", "merge-failed"],
+    ["commit -m memory: auto-sync merge", "merge-failed"],
+    ["push", "push-failed"],
+  ] as const) {
+    it(`falha em '${command}' deixa o repo como estava`, () => {
+      diverge();
+      commitAll(b);
+      const before = head(b);
+      const failing: Spawner = (cmd, args, cwd) =>
+        args.join(" ").startsWith(command) ? { status: 1, stdout: "", stderr: "falhou" } : spawner(cmd, args, cwd);
+      assert.equal(runMemorySync(b, failing, scan).at(-1)!.step, step);
+      assertUntouched(b, before);
+      assert.equal(last(b).step, "pushed", "a rodada seguinte se recupera");
+    });
+  }
+
+  it("fetch de fora no meio do sync não faz o índice perder linha", () => {
+    diverge();
+    let raced = false;
+    const racing: Spawner = (cmd, args, cwd) => {
+      if (args[0] === "merge-tree" && !raced) {
+        raced = true;
+        const result = spawner(cmd, args, cwd);
+        write(a, "MEMORY.md", `${read(a)}- [mais de a](mais.md)\n`);
+        sync(a);
+        git(b, "fetch", "-q");
+        return result;
+      }
+      return spawner(cmd, args, cwd);
+    };
+    assert.equal(runMemorySync(b, racing, scan).at(-1)!.step, "push-failed");
+    assert.equal(last(b).step, "pushed");
+    for (const name of ["de-a.md", "de-b.md", "mais.md"]) assert.ok(git(remote, "show", "master:MEMORY.md").includes(name), name);
+  });
+
+  it("push que falha com o HEAD já mudado não desfaz nada e avisa", () => {
+    diverge();
+    const moved: Spawner = (cmd, args, cwd) => {
+      if (args[0] !== "push") return spawner(cmd, args, cwd);
+      write(b, "a-mao.md", "m\n");
+      commitAll(b);
+      return { status: 1, stdout: "", stderr: "falhou" };
+    };
+    const o = runMemorySync(b, moved, scan).at(-1)!;
+    assert.equal(o.step, "push-failed");
+    assert.match(o.detail!, /merge local mantido: o HEAD mudou/);
+    assert.ok(existsSync(join(b, "a-mao.md")));
+    assert.ok(read(b).includes("de-a.md"));
+  });
+
+  it("abort que falha com o merge pela metade vira merge-stuck", () => {
+    diverge();
+    const stuck: Spawner = (cmd, args, cwd) =>
+      args[0] === "add" && args[1] === "--" || args.includes("--abort")
+        ? { status: 1, stdout: "", stderr: "falhou" }
+        : spawner(cmd, args, cwd);
+    assert.equal(runMemorySync(b, stuck, scan).at(-1)!.step, "merge-stuck");
   });
 });
 

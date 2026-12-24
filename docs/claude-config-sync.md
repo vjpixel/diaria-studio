@@ -243,7 +243,9 @@ precisa de merge de verdade).
 
 Mecanismo (`scripts/lib/memory-sync.ts` + `scripts/memory-sync.ts` neste
 repo, não no `claude-config`): commit do que está pendente, rebase sobre o
-remoto e push. Conectar o repo é manual, 1x por máquina:
+remoto e push. Se o remoto já está contido no `HEAD`, só o push; se há merge
+local não enviado, ou o único conflito é o `MEMORY.md`, merge em vez de rebase
+(#16660). Conectar o repo é manual, 1x por máquina:
 
 ```bash
 # 1x, numa máquina (a de origem):
@@ -277,8 +279,9 @@ a que está no arquivo). Depois rodar o sync; ele commita o que sobrou.
 segundo plano, no máximo 1x por hora. Trava em `.git/memory-sync.lock`, teto de
 2 minutos por execução, resultado em `.git/memory-sync-status.json`.
 
-**Garantias:** nunca `reset --hard`, `stash` ou force push; conflito previsto ou
-rebase que falha deixa os arquivos como estavam; o upstream é nomeado
+**Garantias:** nunca `reset --hard`, `stash` ou force push; conflito previsto, ou
+rebase ou merge que falha, deixa os arquivos como estavam (push que falha depois
+de um merge o desfaz com `reset --keep`); o upstream é nomeado
 (`origin <branch>`), sem depender de configuração na máquina; nada com padrão de
 segredo ou valor do `.env`, nem marcador de conflito, é commitado ou enviado.
 Falha abre a issue de alarme `memory-sync` no `300` (falha de rede só depois de
@@ -295,16 +298,18 @@ comando). Os comandos `git` rodam no diretório de memória:
 |---|---|
 | `not-a-git-repo` | conectar a máquina (blocos acima) |
 | `detached-head` | `git status`; concluir ou `git rebase --abort`, depois `git switch <branch>` |
-| `conflict-pending` | há merge, cherry-pick ou revert pela metade: resolver e `git commit`, ou `--abort` |
+| `conflict-pending` | há merge, cherry-pick ou revert pela metade: resolver e `git commit`, ou `--abort`. Também é onde a rodada seguinte para se o sync foi morto entre o `merge --no-commit` e o `commit`: `git merge --abort` resolve |
 | `conflict-markers` | tirar as linhas `<<<<<<<`/`>>>>>>>` do arquivo; se já foram commitadas e não enviadas, corrigir e reescrever o commit (`git commit --amend`) |
 | `secret-refused` | tirar o segredo do arquivo; se já está num commit não enviado, `git reset --soft origin/<branch>`, corrigir e rodar o sync |
 | `scan-unavailable` | o `.env` existe mas não pôde ser lido: conferir a permissão |
 | `mass-delete-refused` | se a remoção é intencional, `git commit`, `git fetch origin`, `git rebase origin/<branch>` e `git push origin HEAD:<branch>` à mão; senão `git restore --staged . && git restore .` depois de copiar o que mudou |
 | `branch-mismatch` | a branch local não existe no remoto: `git branch -m <branch do remoto>` |
-| `conflict` | as duas máquinas mudaram o mesmo trecho: `git fetch && git rebase origin/<branch>`, resolver, `git rebase --continue`, rodar o sync |
+| `conflict` | conflito numa nota, no `_index.json`, ou linha do `MEMORY.md` alterada ou removida por um dos lados (só acréscimos dos dois lados são unidos sozinhos, #16660): `git fetch && git rebase origin/<branch>`, resolver, `git rebase --continue`, rodar o sync |
 | `merge-check-failed` | `git` anterior ao 2.38: atualizar |
 | `pull-rebase-failed` | ler o motivo na saída do comando; os arquivos ficaram como antes |
 | `rebase-stuck` | `git status`, depois `git rebase --abort` à mão |
+| `merge-failed` | ler o motivo na saída do comando; os arquivos ficaram como antes |
+| `merge-stuck` | `git status`, depois `git merge --abort` à mão |
 | `commit-failed` | ler o motivo na saída (identidade do `git`, `index.lock` esquecido, disco) |
 | `no-remote` | `git remote add origin <url-privada>` |
 | `fetch-failed` / `push-failed` | rede ou credencial: `git fetch` à mão e ver a mensagem |
