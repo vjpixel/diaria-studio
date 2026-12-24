@@ -108,6 +108,8 @@ O script faz uma requisição **sem nenhum cookie/header de autenticação** con
 - `1` — **VAZAMENTO**: o conteúdo real respondeu sem autenticação. Revisar a policy do Access no painel imediatamente.
 - `2` — resposta ambígua ou erro de rede — tratado como falha por segurança (não confirma proteção).
 
+A task `Diaria-Studio-Tunnel-Access-Check` (diária, `docs/scheduled-tasks-registry.md`) roda o mesmo comando; `1` ou `2` deixam a unit `failed` e o `Diaria-Systemd-Failed-Units-Alarm` avisa (#16367).
+
 ---
 
 ## Quem o servidor aceita (`request-guard.ts`, #16367)
