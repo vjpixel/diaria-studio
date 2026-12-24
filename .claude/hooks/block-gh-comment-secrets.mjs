@@ -25,6 +25,9 @@
 // quebra num comando que publica. Só o parse do payload segue fail-open, com o
 // erro no stderr.
 //
+// #16505: comando que publica e tem heredoc sem aspas expandindo variável vinda
+// de substituição de comando ou com nome de segredo é negado (`heredocSecretVars`).
+//
 // #16473: o que mais é lido ou negado: `bash -c`/`-lc`/`eval`; stdin por
 // heredoc, `<`, ou `cat|head|tail|echo|printf` num pipe (outro produtor é
 // negado); `$(cat A B)`, `$(head X)`, `$(< X)` e crase; curinga em anexo,
@@ -806,6 +809,79 @@ function heredocContentUnverifiable(command, value) {
   return commands.flatMap(({ cmd }) => cmd.stdin).some(hasSubstitution);
 }
 
+/** Nome de variável que costuma guardar segredo. `PWD`/`OLDPWD` não casam. */
+const SECRET_VAR_NAME = /TOKEN|SECRET|PASSW|SENHA|CREDENTIAL|API_?KEY|WEBHOOK|(?:^|_)(?:KEYS?|PAT|PASS|DSN)(?:_|$)/i;
+
+/** O valor de shell que começa em `from` tem substituição de comando? (`$((` é aritmética.) */
+function valueHasSubstitution(src, from) {
+  let dq = false;
+  for (let i = from; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === "\\") i++;
+    else if (ch === "'" && !dq) {
+      const j = src.indexOf("'", i + 1);
+      i = j === -1 ? src.length : j;
+    } else if (ch === '"') dq = !dq;
+    else if (ch === "`" || (ch === "$" && src[i + 1] === "(" && src[i + 2] !== "(")) return true;
+    else if (!dq && /[\s;&|<>()]/.test(ch)) return false;
+  }
+  return false;
+}
+
+/** `$VAR`/`${VAR...}` expandidos em `text` (`\$` é texto; `${#VAR}` é só o tamanho). */
+const expandedVars = (text) =>
+  [...text.replace(/\\\\/g, "  ").replace(/\\\$/g, "  ").matchAll(/\$(?:\{!?)?([A-Za-z_]\w*)/g)].map((m) => m[1]);
+
+/**
+ * Variáveis que recebem saída de comando em algum dos `sources`, direto ou por
+ * outra variável. Varre o texto cru de propósito: marcar a mais só nega mais.
+ */
+function substitutionVars(sources) {
+  const tainted = new Set();
+  const copies = [];
+  for (const src of sources) {
+    for (const m of src.matchAll(/(?<![\w$.-])([A-Za-z_]\w*)(?:\[[^\]\n]*\])?[+:]?=/g)) {
+      const from = m.index + m[0].length;
+      if (valueHasSubstitution(src, from)) tainted.add(m[1]);
+      const value = /^(?:"[^"]*"|[^\s;&|"']+)*/.exec(src.slice(from))[0];
+      for (const ref of expandedVars(value)) copies.push([m[1], ref]);
+    }
+    // `for x in $(...)` e `printf -v x "$(...)"`
+    for (const m of src.matchAll(/\b(?:for\s+([A-Za-z_]\w*)\s+in|printf\s+-v\s+([A-Za-z_]\w*))\s([^;\n]*)/g)) {
+      if (/\$\((?!\()|`/.test(m[3])) tainted.add(m[1] ?? m[2]);
+    }
+    // `read x <<<"$(...)"`, `read x < <(...)`, `mapfile`
+    for (const m of src.matchAll(/\b(?:read|mapfile|readarray)\b([^;\n|&]*<[^;\n]*)/g)) {
+      if (!/\$\((?!\()|`|<\(/.test(m[1])) continue;
+      for (const name of m[1].split("<")[0].match(/[A-Za-z_]\w*/g) ?? []) tainted.add(name);
+    }
+  }
+  for (let size = -1; size !== tainted.size; ) {
+    size = tainted.size;
+    for (const [to, from] of copies) if (tainted.has(from)) tainted.add(to);
+  }
+  return tainted;
+}
+
+/**
+ * #16505: variáveis que um heredoc sem aspas do comando expande e que vêm de
+ * substituição de comando ou têm nome de segredo. O valor só existe ao rodar,
+ * então o texto publicado não dá para checar.
+ */
+function heredocSecretVars(command) {
+  if (!command.includes("<<")) return [];
+  const commands = shellLib ? allCommands(command) : [];
+  const sources = [command, ...commands.map((c) => c.script).filter(Boolean)];
+  const bodies = [];
+  for (const src of sources) shellSegments(src, bodies);
+  // delimitador que `shellSegments` não reconhece (`<<1`): os corpos vêm do tokenizer
+  if (/(?<!<)<<(?!<)-?[ \t]*[^\\"' \t\nA-Za-z_<-]/.test(command)) bodies.push(...commands.flatMap(({ cmd }) => cmd.stdin));
+  const refs = new Set(bodies.flatMap(expandedVars));
+  if (refs.size === 0) return [];
+  const tainted = substitutionVars(sources);
+  return [...refs].filter((name) => SECRET_VAR_NAME.test(name) || tainted.has(name));
+}
+
 /** Diretório dos `cd` literais do comando, para resolver caminho relativo. */
 function effectiveCwd(command, cwd) {
   let dir = cwd || process.cwd();
@@ -868,6 +944,14 @@ export function evaluate(
       `o que parece um segredo (${[...found].join(", ")}). O repositório é público ` +
       `e o provedor revoga a chave ao detectá-la. Remova o valor do corpo ` +
       `(cite só o nome da variável, ex. OPENROUTER_API_KEY) e rode de novo.`
+    );
+  }
+  const vars = heredocSecretVars(command);
+  if (vars.length > 0) {
+    return (
+      `Bloqueado (#16505): heredoc sem aspas expande ${vars.map((n) => `$${n}`).join(", ")}, variável vinda de ` +
+      "substituição de comando ou com nome de segredo, e o valor não pode ser checado antes de rodar. Use " +
+      "`<<'EOF'` e escreva o valor literal (obtido numa chamada anterior, se não for segredo)."
     );
   }
   if (unverifiable.length > 0) {
