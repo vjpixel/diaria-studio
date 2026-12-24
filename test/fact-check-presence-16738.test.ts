@@ -89,12 +89,19 @@ describe("aviso de checagem de fatos (#16738)", () => {
     }
   });
 
-  it("com unit_hashes, espaço no fim e mudança fora dos destaques não avisam", () => {
+  it("com unit_hashes, espaço no fim não avisa", () => {
     const dir = unitEdition();
     writeFileSync(join(dir, "03-social.md"), `${UNIT_SOCIAL} `);
     assert.equal(checkFactCheckPresence(dir), null);
+  });
+
+  it("#16791: item do pool alterado depois da checagem avisa, nas Etapas 4 e 6", () => {
+    const dir = unitEdition();
     writeFileSync(join(dir, "02-reviewed.md"), UNIT_NEWS.replace("Um item.", "Outro item."));
-    assert.equal(checkFactCheckPresence(dir), null);
+    assert.match(recordFactCheckWarning(dir) ?? "", /o texto fora dos destaques \(.*Radar.*\) mudou depois/);
+    assert.match(stage6FactCheckWarning(dir) ?? "", /fora dos destaques/);
+    writeFileSync(join(dir, "02-reviewed.md"), UNIT_NEWS.replace("Um item.", "Outro.").replace("Texto dois.", "2."));
+    assert.match(checkFactCheckPresence(dir)?.message ?? "", /o destaque D2 e o texto fora dos destaques .* mudaram/);
   });
 
   it("com unit_hashes, a mudança num destaque avisa e diz qual", () => {

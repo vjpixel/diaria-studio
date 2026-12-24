@@ -446,6 +446,21 @@ function findComment(item: PlanItem, issue: number, repo: string, run: GhRunFn, 
 
 const ROUTES_ACCEPTED = "bloqueada + conta-de-terceiro, ou develop sem motivo";
 
+/** Comentário com o marcador em algum match do item; `null` = nenhum. */
+function findSentComment(
+  item: PlanItem,
+  repo: string,
+  run: GhRunFn,
+  cwd: string,
+): { number: number; url: string } | { error: string } | null {
+  for (const { number } of item.matches) {
+    const found = findComment(item, number, repo, run, cwd);
+    if ("error" in found) return found;
+    if (found.url) return { number, url: found.url };
+  }
+  return null;
+}
+
 function createIssue(
   item: PlanItem,
   d: Decision,
@@ -666,7 +681,7 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
 
   const created: string[] = [];
   const commented: string[] = [];
-  const failures: { index: number; error: string }[] = [];
+  const failures: { item: PlanItem; index: number; error: string }[] = [];
   const listing = issueListing(plan.repo, run, cwd);
   for (const planned of plan.items) {
     const item = pendingPart(planned);
@@ -677,7 +692,7 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
     if (earlier !== undefined) d = { index: item.index, action: "comment", issue: earlier };
     const fail = (error: string) => {
       const safe = sanitize(error, envSecrets);
-      failures.push({ index: item.index, error: safe });
+      failures.push({ item, index: item.index, error: safe });
       record(item, "failed", { action: "failed", error: safe });
     };
     if (!d) fail("sem decisão para este índice");
@@ -692,7 +707,20 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
       else if (found.url) res = { url: found.url };
       // Sem busca não há dedup contra issues de outras origens: adiar.
       else if (item.search_failed) res = { error: "busca de duplicata falhou no plan; create adiado, refaça o plan" };
-      else res = createIssue(item, d, plan.repo, run, cwd, listing);
+      else {
+        // #16791: relatório perdido e decisão trocada: o sinal pode já estar num comentário.
+        const sent = findSentComment(item, plan.repo, run, cwd);
+        if (sent && "error" in sent) res = sent;
+        else if (sent) {
+          commented.push(`#${sent.number}`);
+          record(item, "reported", {
+            action: "commented",
+            issue_url: `https://github.com/${plan.repo}/issues/${sent.number}`,
+            comment_url: sent.url,
+          });
+          continue;
+        } else res = createIssue(item, d, plan.repo, run, cwd, listing);
+      }
       if ("error" in res) fail(res.error);
       else {
         created.push(`#${res.url.split("/").pop()}`);
@@ -707,8 +735,14 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
       const match =
         item.matches.find((m) => m.number === d.issue) ??
         (earlier !== undefined ? { number: earlier, title: "", state: "OPEN" as const, closedAt: null } : undefined);
+      // #16791: relatório perdido e decisão trocada: o sinal pode já ter virado issue.
+      const own = match ? listing.find(item) : undefined;
       if (!match) fail(`#${d.issue} não está nos matches deste índice`);
-      else {
+      else if (own && "error" in own) fail(own.error);
+      else if (own?.url) {
+        created.push(`#${own.url.split("/").pop()}`);
+        record(item, "reported", { action: "created", issue_url: own.url });
+      } else {
         const res = commentIssue(item, match, plan.repo, run, cwd);
         if ("error" in res) fail(res.error);
         else {
@@ -726,8 +760,9 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
 
   const fallbackPath = internal(editionDirs[0], FALLBACK_FILE);
   if (failures.length > 0) {
+    // #16791: `f.item` é só a parte pendente; o item do plano soma o que já saiu.
     const sections = failures.map(
-      (f) => `# ${inline(plan.items[f.index].signal.title)}\n\nFalha: ${inline(f.error)}\n\n${issueBody(plan.items[f.index])}`,
+      (f) => `# ${inline(f.item.signal.title)}\n\nFalha: ${inline(f.error)}\n\n${issueBody(f.item)}`,
     );
     writeFileAtomic(fallbackPath, sanitize(sections.join("\n\n"), envSecrets) + "\n");
   } else {
@@ -742,7 +777,7 @@ export function applyDecisions(editionDirs: string[], deps: Deps = {}) {
     skipped_count: [...decisions.values()].filter((d) => d.action === "ignore" && plan.items[d.index].signal.kind === ERROR_LOG_KIND).length,
     issues_created: created,
     issues_commented: commented,
-    failed: failures,
+    failed: failures.map(({ index, error }) => ({ index, error })),
     ...(failures.length > 0 ? { md_path: fallbackPath } : {}),
   };
 }
