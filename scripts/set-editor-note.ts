@@ -282,7 +282,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     // #16671: dito a cada --show, não só no 1º: regenerar o reviewed (Etapa 2
     // refeita) deixa o mesmo rastro que apagar à mão. Quem decide é o editor.
     const dismissed = !!stored && !current && hasMarker(notesDir, edition, "dismissed", stored);
-    if (dismissed) console.error(`warn: nota guardada dispensada, fora da edição (removida pelo editor ou 02-reviewed.md regenerado); não reaplicada: ${stored}`);
+    if (dismissed) console.error(`warn: nota guardada dispensada, fora da edição (removida pelo editor ou 02-reviewed.md regenerado); não reaplicada. Pode já ter sido trocada por outra nota ditada no gate, que não tem cópia aqui. Guardada: ${stored}`);
     if (differs) console.error(`warn: a nota guardada difere da que está na edição (mantida a da edição). Guardada: ${stored}`);
     const unused = unusedNotes(notesDir, editionsRootOf(values["edition-dir"]), edition);
     if (refused) console.error(`set-editor-note: nota guardada não aplicada: ${refused}`);
