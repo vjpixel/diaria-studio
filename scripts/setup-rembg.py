@@ -80,12 +80,34 @@ def check():
     import onnxruntime  # noqa: F401
 
 
+def run_heavy_command(argv):
+    """Comando que reexecuta este script sob o teto de memória (#16803).
+
+    `node` + CLI do tsx do checkout, sem mudar o cwd: --input/--output são
+    relativos a quem chamou."""
+    node = shutil.which("node")
+    tsx = ROOT / "node_modules" / "tsx" / "dist" / "cli.mjs"
+    if not node or not tsx.is_file():
+        raise RuntimeError(
+            "recorte no Linux exige o teto de memória do scripts/run-heavy.ts: "
+            f"falta {'node no PATH' if not node else str(tsx) + ' (rode npm ci)'}."
+        )
+    return [node, str(tsx), str(ROOT / "scripts" / "run-heavy.ts"), "--",
+            sys.executable, str(Path(__file__).resolve()), *argv]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--input", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    # No Linux o modelo só carrega sob teto; DIARIA_HEAVY_JOB=1 (posto pelo
+    # run-heavy) é o que impede o laço.
+    if (args.input and not args.check and sys.platform.startswith("linux")
+            and os.environ.get("DIARIA_HEAVY_JOB") != "1"):
+        code = subprocess.run(run_heavy_command(sys.argv[1:])).returncode
+        sys.exit(code if code >= 0 else 128 - code)
     if args.check or args.input or args.output:
         check()
         if args.check:

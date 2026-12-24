@@ -89,3 +89,53 @@ with patch.object(sys, 'argv', ['setup-rembg.py']), patch.object(sys, 'platform'
 `], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
 });
+
+// #16803: no Linux o recorte se reexecuta sob o teto de memória do run-heavy.
+it("--input reexecuta pelo run-heavy só no Linux e sem laço (#16803)", { skip: !available }, () => {
+  const result = spawnSync(python, ["-c", String.raw`
+import os, runpy, sys
+from types import SimpleNamespace
+from unittest.mock import patch
+m = runpy.run_path('scripts/setup-rembg.py')
+main, glob = m['main'], m['main'].__globals__
+
+class Checked(Exception):
+    pass
+
+def fail_check():
+    raise Checked()
+
+def run_main(plat, argv, env, returncode=0):
+    calls = []
+    def fake_run(cmd, **kw):
+        calls.append((cmd, kw))
+        return SimpleNamespace(returncode=returncode)
+    with patch.dict(os.environ, env, clear=False), patch.object(sys, 'platform', plat), \
+         patch.object(sys, 'argv', ['setup-rembg.py', *argv]), patch('subprocess.run', fake_run), \
+         patch('shutil.which', return_value='/usr/bin/node'), patch.dict(glob, {'check': fail_check}):
+        if 'DIARIA_HEAVY_JOB' not in env:
+            os.environ.pop('DIARIA_HEAVY_JOB', None)
+        try:
+            main()
+        except SystemExit as e:
+            return calls, ('exit', e.code)
+        except Checked:
+            return calls, ('local', None)
+    return calls, ('fim', None)
+
+args = ['--input', 'in.png', '--output', 'out.png']
+calls, end = run_main('linux', args, {}, returncode=137)
+assert end == ('exit', 137), end
+cmd, kw = calls[0]
+assert cmd[0] == '/usr/bin/node' and cmd[1].endswith('cli.mjs') and cmd[2].endswith('run-heavy.ts'), cmd
+assert cmd[3] == '--' and cmd[4] == sys.executable and cmd[5].endswith('setup-rembg.py'), cmd
+assert cmd[6:] == args and 'cwd' not in kw, (cmd, kw)
+# morto por sinal vira 128+n
+assert run_main('linux', args, {}, returncode=-9)[1] == ('exit', 137)
+# já dentro do job (sem laço), no Windows e no --check: segue local
+for plat, argv, env in [('linux', args, {'DIARIA_HEAVY_JOB': '1'}), ('win32', args, {}), ('linux', ['--check'], {})]:
+    calls, end = run_main(plat, argv, env)
+    assert calls == [] and end == ('local', None), (plat, argv, calls, end)
+`], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+});

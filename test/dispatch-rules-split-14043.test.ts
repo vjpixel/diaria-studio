@@ -26,7 +26,7 @@ const itemNumbers = (text: string) =>
 const COORD_WHOLE = [15, 16, 17, 18, 21, 22, 24, 25, 26, 28, 38];
 /** Itens divididos: parte do implementador no subagente, do coordenador no outro. */
 const SPLIT = [9, 11, 32, 33, 35, 36, 39];
-const SUBAGENT_ONLY = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 19, 20, 23, 27, 29, 30, 31, 34, 37];
+const SUBAGENT_ONLY = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 19, 20, 23, 27, 29, 30, 31, 34, 37, 40];
 
 describe("#14043 divisão das regras de dispatch", () => {
   const sub = readSubagentRules();

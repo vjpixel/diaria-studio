@@ -65,6 +65,18 @@ seu fluxo permanece independente. Composição/testes unitários não requerem
 instalar Python ou baixar modelos. A validação real de DLLs/modelo e um recorte
 de ponta a ponta devem ser feitos na máquina (Neo ou 300) após o setup.
 
+**Teto de memória no 300 (#16803).** O modelo passa de 7 GB; no Linux,
+`setup-rembg.py --input` se reexecuta pelo `scripts/run-heavy.ts`, que roda um
+trabalho pesado por vez, só com 12 GB livres (teto de 10G + 2 GB, espera até 15
+min) e num scope do systemd fora da sessão. Saída `137` = bateu no teto; `75` =
+não iniciou por lock ou memória; `69` = falta `systemd-run`, `flock`, `choom`
+ou `XDG_RUNTIME_DIR` (nunca roda sem teto). Requer `node_modules` no checkout
+(`npm ci`). No Neo nada muda. Outro modelo local, ou venv de teste:
+
+```bash
+npx tsx scripts/run-heavy.ts [--max 10G] -- <comando>
+```
+
 ## Vídeo: montagem (#11642)
 
 `/diaria-video-montagem` roda no Neo (bruto em `I:/Meu Drive/diaria-studio-video`, Drive for desktop) e no
