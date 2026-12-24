@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { applyDecisions, buildPlan, marker, planHash } from "../scripts/auto-reporter-issues.ts";
+import type { GhRunFn } from "../scripts/lib/alarm-issues.ts";
 import { errorLogKey, signalKey } from "../scripts/lib/auto-reporter-keys.ts";
 import {
   loadSecretsOrThrow,
@@ -345,7 +346,7 @@ describe("#16737 auto-reporter-issues", () => {
   const gamma = signal({ title: "sinal gamma do teste" });
 
   /** Roda plan + apply; `actions` por título do sinal (default: create). */
-  function round(dirs: string[], gh: ReturnType<typeof fakeGh>, run = gh.run, warnings: string[] = []) {
+  function round(dirs: string[], gh: ReturnType<typeof fakeGh>, run: GhRunFn = gh.run, warnings: string[] = []) {
     const d = { ...deps(gh), run, warn: (m: string) => warnings.push(m) };
     const plan = buildPlan(dirs, REPO, d);
     decide(dirs[0], plan.plan_id, plan.items.map((i) => ({ index: i.index, action: "create" })));
