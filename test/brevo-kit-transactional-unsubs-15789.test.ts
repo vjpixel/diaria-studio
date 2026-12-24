@@ -50,9 +50,9 @@ describe("Brevo transacional → Kit (#15789)", () => {
     assert.deepEqual(f.cancelled, [1]);
   });
 
-  it("ignora bounce/admin/spam, outro remetente, inscrição posterior e estado não ativo", async () => {
+  it("ignora bounce/admin, outro remetente, inscrição posterior e estado não ativo", async () => {
     const f = fixture([
-      ...["hardBounce", "adminBlocked", "contactFlaggedAsSpam"].map((code) => block("a@example.com", { reason: { code } })),
+      ...["hardBounce", "adminBlocked", "unsubscribedViaApi", "unsubscribedViaMA"].map((code) => block("a@example.com", { reason: { code } })),
       block("a@example.com", { senderEmail: "outra@conta.com" }),
     ]);
     await f.run();
@@ -111,6 +111,45 @@ describe("Brevo transacional → Kit (#15789)", () => {
   });
 });
 
+// Códigos de reason.code e campos opcionais (count, reason.code; senderEmail nulável):
+// developers.brevo.com/reference/get-transac-blocked-contacts
+describe("spam em e-mail transacional é saída (#16824)", () => {
+  const spam = (blockedAt = AT) => block("a@example.com", { blockedAt, reason: { code: "contactFlaggedAsSpam" } });
+
+  it("cancela mesmo com aberturas depois e registra o motivo", async () => {
+    const f = fixture([spam()]);
+    const exits: string[] = [];
+    f.deps.getReaders = async () => new Set(["a@example.com"]);
+    f.deps.logUnsubscribe = (_id, _email, exit) => { exits.push(exit); };
+    assert.equal((await f.run()).cancelled, 1);
+    assert.deepEqual(exits, ["transactional_complaint"]);
+  });
+
+  it("inscrição no Kit depois da reclamação preserva", async () => {
+    const f = fixture([spam()]);
+    f.deps.getSubscriber = async (email) => ({ id: 1, email_address: email, state: "active", created_at: "2026-11-01T00:00:00Z" });
+    assert.equal((await f.run()).preserved, 1);
+    assert.deepEqual(f.cancelled, []);
+  });
+
+  it("descadastro + spam: aberturas não preservam, em qualquer ordem da lista", async () => {
+    const unsub = block("a@example.com", { blockedAt: "2026-09-15T00:00:00Z" });
+    for (const blocks of [[unsub, spam()], [spam(), unsub]]) {
+      const f = fixture(blocks);
+      f.deps.getReaders = async () => new Set(["a@example.com"]);
+      assert.equal((await f.run()).cancelled, 1);
+    }
+  });
+
+  it("spam superado por inscrição: o descadastro posterior segue a regra das aberturas", async () => {
+    const f = fixture([spam("2026-09-10T00:00:00Z"), block("a@example.com")]);
+    f.deps.getActivations = async () => ["2026-09-20T00:00:00Z"];
+    f.deps.getReaders = async () => new Set(["a@example.com"]);
+    assert.equal((await f.run()).preserved, 1);
+    assert.deepEqual(f.cancelled, []);
+  });
+});
+
 describe("contratos de transporte, sem rede real (#15789)", () => {
   it("drena blockedContacts e rejeita truncamento/envelope inválido", async () => {
     const original = globalThis.fetch;
@@ -127,6 +166,33 @@ describe("contratos de transporte, sem rede real (#15789)", () => {
       await assert.rejects(listTransactionalBlocks("fake"), /truncada/);
       globalThis.fetch = async () => Response.json({});
       await assert.rejects(listTransactionalBlocks("fake"), /inválida/);
+    } finally { globalThis.fetch = original; }
+  });
+
+  // `count` é opcional: developers.brevo.com/reference/get-transac-blocked-contacts
+  it("sem count, pagina até a página incompleta; falha no meio nunca vira lista parcial (#16824)", async () => {
+    const original = globalThis.fetch;
+    const full = Array.from({ length: 100 }, () => block("a@example.com"));
+    const serve = (...pages: unknown[]) => {
+      let calls = 0;
+      globalThis.fetch = async () => Response.json(pages[calls++] ?? {});
+      return () => calls;
+    };
+    try {
+      let calls = serve({ contacts: full }, { contacts: [block("last@example.com")] });
+      assert.equal((await listTransactionalBlocks("fake")).length, 101);
+      assert.equal(calls(), 2);
+      calls = serve({ contacts: full }, { contacts: [] });
+      assert.equal((await listTransactionalBlocks("fake")).length, 100);
+      assert.equal(calls(), 2);
+      serve({ contacts: full }, {});
+      await assert.rejects(listTransactionalBlocks("fake"), /inválida/);
+      serve({ contacts: full, count: 201 }, { contacts: [block("last@example.com")] });
+      await assert.rejects(listTransactionalBlocks("fake"), /truncada/);
+      for (const count of [null, -1, "1"]) {
+        serve({ contacts: [], count });
+        await assert.rejects(listTransactionalBlocks("fake"), /inválida/);
+      }
     } finally { globalThis.fetch = original; }
   });
 
