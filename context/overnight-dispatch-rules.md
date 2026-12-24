@@ -66,13 +66,18 @@ abra a PR. Escrita que a unidade precise fazer em `data/` volta ao
 coordenador, declarada no corpo da PR (item 35).
 
 **Claim do worktree logo depois do checkout da branch de trabalho (#14214).**
-Com o cwd no worktree e a branch da unidade já em HEAD (implementador: a
+Com a branch da unidade já em HEAD do worktree (implementador: a
 branch nova do item 2; fixer: a branch da PR ou a auxiliar `fixer-<N>`,
 seção "Branch da PR em uso por outro worktree" de `.claude/agents/dev-fixer.md`), rodar pela ferramenta Bash
 (o hook que injeta `--session-id` só vê o Bash, não o PowerShell), como
 comando standalone (item 18):
 
-`npx tsx scripts/lib/session-registry.ts claim-worktree`
+`npx tsx scripts/lib/session-registry.ts claim-worktree --path <worktree>`
+
+`<worktree>` é o caminho absoluto do worktree. Passar sempre `--path`, num
+comando isolado e sem `cd` na frente (#16703): sem ele o comando usa o cwd, que
+num subagente sem `isolation` volta ao checkout principal e a claim é
+recusada. O mesmo vale para `--renew`, `--rebind` e `unclaim-worktree`.
 
 Grava `data/sessions/.worktree-claims/<hash>.json` com o path, a sessão e a
 branch do HEAD, que `.claude/hooks/block-worktree-alien-commit.mjs` confere
@@ -83,21 +88,21 @@ barram entre si; o que os separa é cada um ter o próprio worktree.
 
 Por isso a ordem: a claim feita antes do checkout grava a branch provisória
 do worktree. Se o próprio agente trocou de branch depois da claim (o caso
-acima, ou um checkout de propósito), `claim-worktree --rebind` regrava a
-branch do HEAD. Sem flag, com a claim viva em outra branch, o comando
+acima, ou um checkout de propósito), `claim-worktree --rebind --path
+<worktree>` regrava a branch do HEAD. Sem flag, com a claim viva em outra branch, o comando
 recusa: a divergência pode ser a troca por baixo que o guard existe para
 mostrar, e `--rebind` só vale quando foi você que fez o checkout. HEAD
 destacado sem `--branch` não grava claim (sai `erro —`).
 
 **Renovação é sua.** A claim vale 3h e vencida o hook não barra nada.
-Rodar `npx tsx scripts/lib/session-registry.ts claim-worktree --renew`
-(Bash, standalone) antes do self-review e antes do commit final: só estende
+Rodar `npx tsx scripts/lib/session-registry.ts claim-worktree --path <worktree>
+--renew` (Bash, standalone) antes do self-review e antes do commit final: só estende
 o prazo e preserva a branch gravada. O `heartbeat` do CLI também renova as
 claims vivas da sessão, mas ele só roda nos call sites de onda do
 coordenador (o hook `session-beacon.mjs` não o chama): é reforço, não
 garantia. No fim da unidade (PR aberta e self-review feito, ou
-desistência), `npx tsx scripts/lib/session-registry.ts unclaim-worktree`,
-standalone, solta a claim; a esquecida o `gc` recolhe depois de vencida.
+desistência), `npx tsx scripts/lib/session-registry.ts unclaim-worktree --path
+<worktree>`, standalone, solta a claim; a esquecida o `gc` recolhe depois de vencida.
 
 **Exceção ao item 35:** a claim é escrita do próprio subagente em
 `data/sessions/.worktree-claims/` (estado de coordenação, não conteúdo), feita
@@ -111,7 +116,7 @@ pelo script; não vai para a seção "Escrita pendente em `data/`" da PR.
 | `exit 1`, `--renew no-op` | não há claim viva desta sessão para renovar | rodar sem `--renew` |
 | `exit 1`, `RECUSADO … reivindicado por` | outra sessão segura este worktree | parar e devolver ao coordenador sem commitar |
 | `exit 1`, `RECUSADO — a claim desta sessão gravou a branch` | HEAD em outra branch que a da claim | se o checkout foi seu, `--rebind`; senão conferir `git status`/`git branch` antes de qualquer commit |
-| `exit 1`, `não é worktree vinculado` | o cwd não é worktree (checkout principal ou clone) | conferir o cwd antes de qualquer edição; no clone próprio é esperado (abaixo) |
+| `exit 1`, `não é worktree vinculado` | o `--path` (ou o cwd, sem ele) não é worktree (checkout principal ou clone) | conferir o caminho antes de qualquer edição; no clone próprio é esperado (abaixo) |
 | `exit 1`, `--session-id ausente` | comando encadeado ou rodado fora da ferramenta Bash | refazer standalone pelo Bash |
 | `exit 3` | `data/sessions/` indisponível (#14009) | devolver ao coordenador com a mensagem do stderr |
 

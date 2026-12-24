@@ -173,7 +173,7 @@ export function decidePrCreateClaims(input: PrCreateClaimInput): PrCreateClaimRe
       deny.push(
         `[#15122] a #${l.issue} está reivindicada por outra sessão: ${who}. Esta PR sai da sessão ${own} (${input.ownSessionSource ?? "identidade informada"}). ` +
           "Abrir a PR duplica o trabalho da sessão dona. Pare e combine com ela; se a claim é órfã (sessão encerrada), " +
-          "a dona solta com session-registry.ts unclaim-issue e check-pre-dispatch-claim.ts --release.",
+          "a dona solta com session-registry.ts unclaim-issue (que também posta o release no GitHub).",
       );
     } else {
       warn.push(
