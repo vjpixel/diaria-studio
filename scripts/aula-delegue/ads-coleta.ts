@@ -114,7 +114,7 @@ export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<st
   const filtering = JSON.stringify([{ field: "campaign.id", operator: "IN", value: campanhas }]);
   const ads = await graphList(`${conta}/ads`, {
     fields: "id,name,status,effective_status,adset{id,name,status,daily_budget},campaign{id,status,daily_budget}",
-    // A listagem esconde ARCHIVED/DELETED por padrão, mas o insights traz o gasto deles.
+    // A listagem esconde ARCHIVED por padrão, mas o insights traz o gasto deles.
     effective_status: JSON.stringify(EFFECTIVE_STATUS_TODOS),
     filtering,
     limit: "200",

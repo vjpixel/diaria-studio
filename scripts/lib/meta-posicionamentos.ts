@@ -34,7 +34,7 @@ export function ehPosicionamentoPrincipal(plataforma: unknown, posicao: unknown)
 /**
  * Os `effective_status` que a listagem `act_{id}/ads` aceita; sem o parâmetro
  * ela omite ARCHIVED. `DELETED` derruba a chamada inteira com HTTP 400
- * (subcode 1815001, #16917): o excluído só aparece nos insights.
+ * (subcode 1815001, #16917).
  */
 export const EFFECTIVE_STATUS_TODOS: readonly string[] = [
   "ACTIVE",

@@ -72,6 +72,8 @@ describe("posicionamentos principais usam o vocabulário do breakdown (#15508)",
     const urls: string[] = [];
     const fetchImpl = async (url: string) => {
       urls.push(url);
+      // Resposta real de `/ads` com DELETED, capturada em 24/12/2026 (#16917).
+      if (url.includes("/ads?") && url.includes("DELETED")) return new Response(JSON.stringify({ error: { message: "Invalid parameter", code: 100, error_subcode: 1815001 } }), { status: 400 });
       if (url.includes("/ads?")) return new Response(JSON.stringify({ data: [{ id: "9", effective_status: "ARCHIVED" }] }));
       if (url.includes("breakdowns=")) return new Response(JSON.stringify({ data: [] }));
       return new Response(JSON.stringify({ data: [{ ad_id: "9", ad_name: "AD09", campaign_id: "1", campaign_name: "C", spend: "5", impressions: "100" }] }));
@@ -93,12 +95,5 @@ describe("posicionamentos principais usam o vocabulário do breakdown (#15508)",
       assert.match(src, /from "\.\.?\/(lib\/)?meta-posicionamentos\.ts"/, rel);
       assert.doesNotMatch(src, /"instagram[:/](stream|story|reels|feed|instagram_stories)"/, rel);
     }
-  });
-});
-
-describe("anúncio excluído (#16917)", () => {
-  it("com gasto nos insights e fora da listagem entra como DELETED, não como ativo", () => {
-    const [linha] = agregarAnunciosMeta([{ ad_id: "5", campaign_id: "1", spend: "3" }], [], []);
-    assert.equal(linha.status, "DELETED");
   });
 });
