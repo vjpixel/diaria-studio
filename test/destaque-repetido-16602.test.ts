@@ -104,10 +104,11 @@ describe("swapRepeatedDestaques (#16602)", () => {
     const tool = art("https://tool.example.org/t", 99);
     const demoted = art("https://e.example.org/e", 75, { same_fact_demoted: "x" });
     const old = art("https://f.example.org/f", 74, { old_publication_flagged: "já publicado na edição 260901" });
+    const stale = art("https://g.example.org/g", 73, { stale_repeat_demoted: { days: 40 } });
     const r = run({
-      highlights: [hl(rep, 1), hl(art(B, 85), 2), hl(art(C, 80), 3), hl(tool, 4), hl(demoted, 5), hl(old, 6)],
-      runnersUp: [hl(art(D, 70), 7)],
-      radar: [rep, art(B, 85), art(C, 80), demoted, old, art(D, 70)],
+      highlights: [hl(rep, 1), hl(art(B, 85), 2), hl(art(C, 80), 3), hl(tool, 4), hl(demoted, 5), hl(old, 6), hl(stale, 7)],
+      runnersUp: [hl(art(D, 70), 8)],
+      radar: [rep, art(B, 85), art(C, 80), demoted, old, stale, art(D, 70)],
       useMelhor: [tool],
     });
     assert.deepEqual(r.urls, [B, C, D]);

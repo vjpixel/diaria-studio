@@ -306,6 +306,8 @@ export function swapRepeatedDestaques(input: {
     const inPool = poolByKey.get(key);
     if (!inPool || published.has(key)) continue;
     if (isSameFactDemoted(item) || item.negative_promotion_excluded != null) continue;
+    // #13341/#13662: data velha ou notícia de 31-84 dias rebaixada no Stage 1.
+    if (["stale_date_demoted", "stale_repeat_demoted"].some((f) => (item as Record<string, unknown>)[f] ?? item.article?.[f])) continue;
     const title = inPool.title ?? item.article?.title;
     if (typeof title === "string" && title.trim() && isPlaceholderHighlightItem({ article: inPool })) continue;
     candidates.push({ url: inPool.url, key, negative: isNegative(item, raw) });
