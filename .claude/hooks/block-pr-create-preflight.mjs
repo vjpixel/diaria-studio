@@ -427,7 +427,7 @@ export function commandDir(command, payloadCwd, fallback, platform = process.pla
 
 /** Branch atual do checkout (`null` se não der para ler). */
 function currentBranch(cwd, spawnFn = spawnSync) {
-  const r = spawnFn("git", ["branch", "--show-current"], { cwd, encoding: "utf8", windowsHide: true, timeout: 3_000 });
+  const r = spawnFn("git", ["branch", "--show-current"], { cwd, encoding: "utf8", windowsHide: true, timeout: 5_000 });
   return r.status === 0 ? String(r.stdout ?? "").trim() || null : null;
 }
 
