@@ -24,6 +24,68 @@ cada parágrafo.
 
 ---
 
+## Onde agendar: no `300` (#16570)
+
+Todo agendamento roda no `300`, nunca no app do Claude do Neo (que só roda com o
+app aberto). O hook `.claude/hooks/warn-desktop-scheduled-task.mjs` lembra isso
+em todo `create_scheduled_task`, sem bloquear.
+
+- **Recorrente, script deste repo:** entrada em
+  `scripts/lib/scheduled-tasks-table.ts`. Depois do merge, a task
+  `Diaria-Remediate-Never-Armed-Tasks` (18:15 BRT, no `300`) gera e arma sozinha
+  o que nunca foi armado; não arma `enabled: false` nem religa timer parado à
+  mão. Para não esperar, no `300` com o checkout atualizado:
+  `npx tsx scripts/setup-systemd-timers.ts --task <nome>` (só gera os arquivos,
+  com `Persistent=true`) e `npx tsx scripts/arm-systemd-timers.ts --task <nome>`
+  (arma).
+- **Uma vez só:** o registro tipado não modela data única. No `300`, gravar o par
+  abaixo em `~/.config/systemd/user/`, depois `systemctl --user daemon-reload` e
+  `systemctl --user enable --now <nome>.timer`. Unit criada por `systemd-run` é
+  transiente e some no reboot.
+
+  ```ini
+  # <nome>.service
+  [Unit]
+  After=network-online.target
+  Wants=network-online.target
+
+  [Service]
+  Type=oneshot
+  WorkingDirectory=/home/vjpixel/diaria-studio
+  # só se o script precisa do .env
+  EnvironmentFile=-/home/vjpixel/diaria-studio/.env
+  ExecStart=/home/vjpixel/.nvm/versions/node/<versão>/bin/node --import tsx /home/vjpixel/diaria-studio/scripts/<script>.ts
+
+  # <nome>.timer
+  [Timer]
+  OnCalendar=AAAA-MM-DD HH:MM:SS UTC
+  Persistent=true
+
+  [Install]
+  WantedBy=timers.target
+  ```
+
+  O `/usr/bin/node` do `300` é v20, abaixo do piso: copiar o caminho do node do
+  `ExecStart` de uma unit gerada (`systemctl --user cat
+  diaria-remediate-never-armed-tasks.service`); o gerador o resolve pelo `.nvmrc`
+  (`scripts/lib/systemd-node-binary.ts`).
+- **Precisa do julgamento do Claude:** mesmo par, com o `<script>.ts` chamando o
+  `claude -p "<prompt>"`, com `--model` e `--effort` explícitos. Sob systemd o
+  PATH não tem `~/.npm-global/bin`: resolver o binário com `resolveClaudeBin()`
+  (`scripts/lib/resolve-claude-bin.ts`; `CLAUDE_BIN` força um caminho) e passar
+  ao filho `env: claudeCliEnv(process.env)`
+  (`scripts/edicao-agendada/run-scheduled-edicao.ts`), que tira as credenciais de
+  API herdadas do `.env` (#5608). Os dois em uso:
+  `scripts/overnight/run-nightly-chain.ts` (`docs/overnight-nightly-chain.md`).
+- **Exceção, app no Neo:** só quando o passo depende do Chrome logado ou daquela
+  máquina, dizendo o porquê. As tarefas que as skills
+  `/diaria-linkedin-semanal`, `/diaria-pacote-semanal` e `/diaria-serie-vertical`
+  criam passam sem aviso (`CHROME_TASK_ID_PATTERNS`, no hook). Tarefa recorrente
+  no app entra em `DESKTOP_SCHEDULED_TASKS` com `serverException` (#11779).
+
+---
+
+## Registro das tasks
 
 **Heartbeat externo do 300 (#12981):** `diaria-infra-300-heartbeat.timer`, a cada 5 min, grava timestamp UTC e hostname em `infra:heartbeat:300` no KV `diaria-ops-state`. Templates em `infra/infra-300-heartbeat/`, instalados à mão no 300 em 25/11/2026 (`INFRA_300_HOSTNAME=300` na unit); fora do auto-arme do `SCHEDULED_TASKS` para impedir ativação sem credenciais. Worker `diaria-infra-watchdog`, Cron Trigger `*/5 * * * *` ativo (declarado no TOML desde 25/11/2026), detecta atraso >20 min/ausência, mantém `infra:300:down-since` para o Neo (#12982), deduplica queda e retorno com Durable Object. **Armados e deployados em 25/11/2026** (secrets Gmail no Worker); ensaio supervisionado feito no mesmo dia (1 e-mail de queda, sem duplicata, 1 de volta). Runbook, bloqueios e teste supervisionado: `docs/infra-300-watchdog.md`.
 
