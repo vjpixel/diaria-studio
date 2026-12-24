@@ -415,6 +415,13 @@ export interface CollectUsageOptions {
    * contadas em `excludedByInterval`.
    */
   excludeIntervals?: ReadonlyArray<{ start: number; end: number; label?: string }>;
+  /**
+   * Lê só `{sessionId}.jsonl` e os subagentes dele (#16586): as outras sessões
+   * do diretório somam GBs e não entram na conta. `entries`/tokens não mudam;
+   * `sessionsExcluded` sai 0 e `parseErrors` cobre só o que foi lido. Sem o
+   * arquivo da sessão, nada é lido (o `filterReason` segue o mesmo).
+   */
+  onlyTargetSession?: boolean;
 }
 
 /**
@@ -485,7 +492,8 @@ export function collectUsageInWindow(
   let exEntries = 0;
   let exIn = 0;
   let exOut = 0;
-  for (const file of files) {
+  const scan = opts.onlyTargetSession && wanted ? files.filter((f) => f === wanted) : files;
+  for (const file of scan) {
     const keep = outcome.sessionFilter === "all_sessions" || file === wanted;
     // #7084: os transcripts de subagente da SESSÃO DONA de `file` (mesmo
     // sessionId, arquivo `{sessionId}.jsonl` → diretório irmão

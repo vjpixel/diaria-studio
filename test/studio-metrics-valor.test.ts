@@ -438,3 +438,19 @@ describe("buildMetricsData — Valor (#8423) — ltvCacRatio", () => {
     }
   });
 });
+
+describe("buildMetricsData — Valor — receita Amazon velha (#16532)", () => {
+  it("amazonConfig.aviso vem na resposta que o painel renderiza, sem descartar o valor", async () => {
+    clearMetricsCache();
+    const root = makeRoot();
+    try {
+      mkdirSync(join(root, "data"), { recursive: true });
+      writeAmazonConfig(root, 7, "2026-01-02T00:00:00.000Z");
+      const data = await buildMetricsData(root, { forceRefresh: true, now: () => new Date("2026-09-15T12:00:00Z") });
+      assert.equal(data.valor.amazonConfig.valorMensalBrl, 7);
+      assert.match(data.valor.amazonConfig.aviso ?? "", /desatualizada: atualizadoEm 2026-01-02/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

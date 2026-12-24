@@ -266,7 +266,7 @@ export interface MetricsValorLayer {
   /** Config manual da receita Amazon (`data/ltv/amazon-revenue.json`, sem
    *  fonte automatizada — decisão da issue #8423) — `valorMensalBrl: null`
    *  quando o arquivo está ausente/malformado, nunca `0` fabricado. */
-  amazonConfig: { valorMensalBrl: number | null; atualizadoEm: string | null; motivo: string | null };
+  amazonConfig: { valorMensalBrl: number | null; atualizadoEm: string | null; motivo: string | null; aviso?: string };
   /** Cache da apoia.se usado (mês de competência FECHADO anterior ao
    *  corrente — o mês corrente pode estar incompleto/congelado, #4490).
    *  `available` exige existir E ter parseado com sucesso — `corrupted:
@@ -654,7 +654,7 @@ async function computeValorLayer(
     );
   }
   const revSummary = summarizeApoiaSeMonthRevenue(apoiaSeCache); // apoiaSeCache é {} quando ausente/corrompido
-  const amazonConfig = loadAmazonRevenueConfig(rootDir);
+  const amazonConfig = loadAmazonRevenueConfig(rootDir, now);
 
   const janelaMes = janelaDia(`${month}-01`);
   const porFonte: Record<string, number | null> = {

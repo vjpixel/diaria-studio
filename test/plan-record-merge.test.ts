@@ -139,10 +139,15 @@ describe('#14584 concurrent plan.json edits survive slow commands', () => {
       assert.equal(saved.issues['1'].note, 'status gravado pelo coordenador');
     });
   });
-  it('wave-end: a failed estimate records no checkpoint', () => {
+  it('#16586 wave-end: the checkpoint is on disk before the estimate and survives its failure', () => {
     withPlan({ issues: {} }, path => {
-      assert.throws(() => recordWaveEnd(path, '2', () => { throw new Error('estimate'); }));
-      assert.equal(JSON.parse(readFileSync(path, 'utf8')).wave_checkpoints, undefined);
+      let seen: unknown;
+      assert.throws(() => recordWaveEnd(path, '2', () => {
+        seen = JSON.parse(readFileSync(path, 'utf8')).wave_checkpoints;
+        throw new Error('interrompido');
+      }, () => '2026-12-01T19:00:00Z'), /interrompido/);
+      assert.deepEqual(seen, { '2': '2026-12-01T19:00:00Z' });
+      assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).wave_checkpoints, seen);
     });
   });
   it('updatePlan applies the mutation to the file as it is at write time', () => {
