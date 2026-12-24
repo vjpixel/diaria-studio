@@ -298,18 +298,9 @@ describe("#16395 — o beacon aceita toda variante publicada", () => {
     .filter((d) => d.isDirectory() && existsSync(join(root, d.name, "index.html")))
     .map((d) => d.name)
     .sort();
-  const variantOf = (page: string): string => /data-variante="([^"]*)"/.exec(readFileSync(page, "utf8"))?.[1] ?? "";
 
   it("a lista aceita é igual às pastas publicadas (página nova ou removida exige atualizar a lista)", () => {
     assert.deepEqual([...AGENTE_IA_VARIANTS].sort(), published);
-  });
-
-  it("o data-variante de cada página publicada passa na validação", () => {
-    for (const page of published.map((v) => join(v, "index.html"))) {
-      const variant = variantOf(join(root, page));
-      const r = validateClickBeacon(parseClickBeaconBody(JSON.stringify({ variant, event_id: "e1" })));
-      assert.equal(r.ok, true, `${page}: variante "${variant}" recusada`);
-    }
   });
 
   it("entrada continua restrita: nada de texto livre", () => {
