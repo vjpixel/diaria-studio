@@ -39,6 +39,7 @@
  * pop-up na chegada que a decisão de 07/09/2026 (#7576) proíbe.
  */
 import { editionCtaScript } from "./edition-page-cta.ts";
+import { externalizeInlineBlocks } from "./site-shared-assets.ts"; // #13995
 import { stripHtmlBasic } from "./strip-html.ts";
 import { escHtml } from "./html-escape.ts";
 
@@ -195,6 +196,13 @@ export function backfillDestaqueAnchors(html: string): DestaqueAnchorBackfillRes
   const anchored = injectDestaqueAnchors(html);
   const hasAnchors = hasDestaqueAnchors(anchored);
   if (!hasAnchors) return { html, changed: false, skipped: "sem-manchetes" };
+
+  // #13995: página com o script em arquivo comum, na versão atual: só âncoras.
+  if (anchored.includes(externalizeInlineBlocks(editionCtaScript()).html)) {
+    return anchored === html
+      ? { html, changed: false, skipped: "ja-atualizada" }
+      : { html: anchored, changed: true };
+  }
 
   const block = findCtaScriptBlock(anchored);
   if (!block) return { html, changed: false, skipped: "sem-script-do-modal" };
