@@ -4,6 +4,8 @@ dist/
 # #16431: cobre .env.local, o backup do sync-env.ts (#5155) e o temporário da
 # gravação atômica do .env; só o exemplo é versionado.
 !.env.example
+# Segredos locais do `wrangler dev` (docs/clarice-dashboard-access-setup.md).
+.dev.vars*
 # data/ inteira mora no Google Drive (junction local) — nada vai pro repo.
 # Antes do PR #1355 havia exceções intencionais aqui pra versionar audit
 # trail editorial (data/editions/*/01-categorized.{md,json}, 01-approved.json
