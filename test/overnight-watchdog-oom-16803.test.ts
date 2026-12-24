@@ -266,6 +266,8 @@ describe("#16803 — aviso do watchdog", () => {
     await withRoot(async (h) => {
       await h.run(journal(KILLED));
       assert.match(h.sent[0], /painel tmux de 300/);
+      // A issue não é editada depois: a contagem vem datada pela leitura.
+      assert.ok(h.created[0].includes(`1 estouro(s) até a leitura de ${new Date(NOW).toISOString()}`));
     });
   });
 

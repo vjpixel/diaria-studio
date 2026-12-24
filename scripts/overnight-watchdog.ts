@@ -1418,7 +1418,8 @@ export async function checkSessionOom(
   for (const event of events) {
     const first = new Date(event.firstMs).toISOString();
     const last = new Date(event.lastMs).toISOString();
-    const when = `${event.count} estouro(s), de ${first} a ${last}`;
+    // A issue é reusada no reenvio sem atualizar o corpo: a contagem vale até a leitura.
+    const when = `${event.count} estouro(s) até a leitura de ${new Date(nowMs).toISOString()}, de ${first} a ${last}`;
     console.log(`[watchdog] ${dryRun ? "DRY-RUN — " : ""}OOM em ${event.unit}: ${when} (rodada ${aammdd}).`);
     if (dryRun) continue;
     const key = oomEventKey(event);
