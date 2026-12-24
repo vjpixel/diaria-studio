@@ -42,9 +42,36 @@ describe("#16505 item 1: echo/printf fora do início do segmento", () => {
     `A="x y" B=2 printf %s ${body}`,
     `/usr/bin/printf %s ${body}`,
     `{ A=1 /bin/echo ${body}; }`,
+    `case x in x) echo ${body};; esac`,
+    `case "$v" in\n  a|b) printf %s ${body};;\nesac`,
+    `sudo echo ${body}`,
+    `sudo -u root echo ${body}`,
+    `env printf %s ${body}`,
+    `env -i A=1 /usr/bin/printf %s ${body}`,
   ]) {
     it(cmd, () => assert.match(run(cmd) ?? "", /Stripe/));
   }
+  it("coproc echo é negado", () => assert.ok(run(`coproc echo ${body}`)));
+});
+
+describe("#16505: gh api com opções curtas agrupadas", () => {
+  const run = disk(files);
+  for (const cmd of [
+    `gh api repos/o/r/issues/1/comments -if body=${SECRET}`,
+    `gh api repos/o/r/issues/1/comments -ifbody=${SECRET}`,
+    `gh api repos/o/r/issues/1 -iXPOST -H "x: ${SECRET}"`,
+    "gh api repos/o/r/issues/1/comments -iF body=@s.md",
+    "gh api repos/o/r/issues/1/comments -iFbody=@s.md",
+    'B=$(cat s.md); gh api repos/o/r/issues/1/comments -if body="$B"',
+  ]) {
+    it(cmd, () => {
+      assert.ok(isGhPublishCommand(cmd));
+      assert.match(run(cmd) ?? "", /Stripe/);
+    });
+  }
+  it("-i sozinho continua leitura", () => {
+    assert.ok(!isGhPublishCommand("gh api -i repos/o/r/issues/1/comments"));
+  });
 });
 
 describe("#16505 item 3: curinga com o nome literal existente", () => {

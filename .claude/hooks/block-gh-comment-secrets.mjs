@@ -211,7 +211,8 @@ export function isGhPublishCommand(raw) {
     // `gh api` só publica quando manda corpo (campo/arquivo) ou método de escrita.
     (/\bgh\s+api\b[\s\S]*(?:\/(?:comments|issues|pulls|reviews|releases|gists)\b|\bgraphql\b|\s["']?gists\b)/.test(command) &&
       // o valor pode vir colado à opção (`-fcampo=`, `--method=PATCH`, #16505)
-      /(?:\s-[fF](?:\s|=?["']?[\w.[\]-]+=)|\s--(?:field|raw-field|input)\b|\s-X[\s=]*["']?(?:POST|PATCH|PUT)\b|--method(?:\s+|=)["']?(?:POST|PATCH|PUT)\b)/.test(command))
+      // `-i` é o único booleano curto do `gh api` e pode vir agrupado (`-if`, `-iXPOST`)
+      /(?:\s-i*[fF](?:\s|=?["']?[\w.[\]-]+=)|\s--(?:field|raw-field|input)\b|\s-i*X[\s=]*["']?(?:POST|PATCH|PUT)\b|--method(?:\s+|=)["']?(?:POST|PATCH|PUT)\b)/.test(command))
   );
 }
 
@@ -401,10 +402,25 @@ function unescapedOnly(segment) {
 const ECHO_SEGMENT =
   /^\s*(?:(?:[({!]|(?:then|do|else|elif|if|while|until|time(?:\s+-p)?|command|builtin|exec)(?=\s)|[A-Za-z_]\w*\+?=(?:"[^"]*"|'[^']*'|[^\s"'])*(?=\s))\s*)*(?:[^\s"'=]*\/)?(?:echo|printf)\b/;
 
+/** `case x in padrão)` e `coproc` antes do comando. */
+const CASE_OR_COPROC =
+  /^\s*(?:case\s+(?:"[^"]*"|'[^']*'|\S+)\s+in\s+)?(?:\(?[^\s()"'`$;&]*\)\s*)?(?:coproc\s+)?/;
+
+/** O segmento roda `echo`/`printf`, inclusive atrás de `sudo`, `env`, `case` ou `coproc`. */
+function runsEcho(segment) {
+  if (ECHO_SEGMENT.test(segment)) return true;
+  const bare = segment.replace(CASE_OR_COPROC, "");
+  if (ECHO_SEGMENT.test(bare)) return true;
+  // o tokenizer pula wrappers e as opções deles (`sudo -u x`, `env -i A=1`)
+  return (shellLib?.tokenizeShell(bare) ?? []).some((c) =>
+    /^(?:echo|printf)$/.test(shellLib.resolveCommandWords(c.words)[0]?.split(/[\\/]/).pop() ?? ""),
+  );
+}
+
 /** Arquivos que um `echo`/`printf` de `src` de fato substitui (aspas simples e `\$(` não contam). */
 function echoedFiles(src) {
   return shellSegments(src)
-    .filter((s) => ECHO_SEGMENT.test(s))
+    .filter(runsEcho)
     .flatMap((s) => readSubstitutions(unescapedOnly(s)).flatMap((sub) => sub.files));
 }
 
@@ -436,7 +452,7 @@ function substitutedFiles(command) {
       if (!NON_TEXT_POSITION.test(normalizeGh(seg.slice(0, s.index)))) out.push(...s.files);
     }
     for (const m of seg.matchAll(
-      /(?:\s(?:--body|--title|--notes|--comment|--desc|--description|--field|--raw-field|-[btncdfF]))(?:=|\s*)"?(?:[\w.-]+=)?\$\{?([A-Za-z_]\w*)/g,
+      /(?:\s(?:--body|--title|--notes|--comment|--desc|--description|--field|--raw-field|-i*[btncdfF]))(?:=|\s*)"?(?:[\w.-]+=)?\$\{?([A-Za-z_]\w*)/g,
     )) {
       if (assigned[m[1]]) out.push(...assigned[m[1]]);
     }
@@ -544,7 +560,8 @@ function collectGhFiles(src, out, found, inherited, depth) {
     const files = [];
     let gistWithoutFiles = false;
     if (group === "api") {
-      const args = w.slice(i + 1);
+      // `-iF x` vale como `-F x`
+      const args = w.slice(i + 1).map((a) => a.replace(/^-i+(?=[fF])/, "-"));
       files.push(...flagValues(args, ["--input"]));
       for (const v of flagValues(args, ["--field", "-F"])) {
         const at = v.match(/^[^=]+=@(.+)$/);
