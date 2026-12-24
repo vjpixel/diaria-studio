@@ -214,8 +214,6 @@ do Neo for renovado com o `300` no ar (o Neo seguiu armado), as tasks
 
 - Conferir os logs das tasks `catchup` do `300` na primeira rodada após a
   volta (Clarice-Sync, Kit-Roster-Ingest, GA4, ingests de ads, snapshots).
-  `Meta-Capi-Confirmations-Send` recupera 7 dias; uma queda maior perde
-  confirmação.
 
 ## Como o lease evita a duplicação
 
