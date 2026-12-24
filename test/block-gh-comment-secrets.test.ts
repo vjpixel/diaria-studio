@@ -336,3 +336,59 @@ describe("#12746: nome único e frescor do --body-file", () => {
     assert.match(src, /try \{\n\s*shellLib = await import\("\.\.\/\.\.\/scripts\/lib\/protected-path-bash-write\.mjs"\);/);
   });
 });
+
+describe("#16505: heredoc não dispensa o que pode não ser o conteúdo publicado", () => {
+  const post = "gh issue comment 1 --body-file c-16505.md";
+  const write = "cat > c-16505.md <<'EOF'\ntexto\nEOF\n";
+  const missing = () => {
+    throw new Error("ENOENT");
+  };
+  // arquivo já existente com conteúdo antigo limpo
+  const stale = () => "antigo";
+
+  for (const extra of [
+    "cp s.txt c-16505.md",
+    "mv s.txt c-16505.md",
+    "sed -i 's/texto/x/' c-16505.md",
+    "cp s.txt ./c-16505.md",
+    "cp s.txt *.md",
+    "cp /x/c-16505.md .",
+    "cat s.txt > ./c-16505.md",
+    'cat s.txt > "$F"',
+    "cat s.txt | tee ./c-16505.md",
+    "bash -c 'cp s.txt c-16505.md'",
+    "python3 fix.py",
+    "git checkout -- c-16505.md",
+    "if true; then cp s.txt c-16505.md; fi",
+    "echo $(cp s.txt c-16505.md)",
+  ]) {
+    it(`nega sobrescrita depois do heredoc: ${extra}`, () => {
+      const cmd = `${write}${extra}\n${post}`;
+      assert.match(evaluate(cmd, "/w", missing) ?? "", /#16505/, cmd);
+      assert.match(evaluate(cmd, "/w", stale) ?? "", /#16505/, cmd);
+    });
+  }
+
+  for (const body of ["$(cat a.txt b.txt)", "`cat a.txt b.txt`", "x $(head -n 9 a.txt b.txt) y"]) {
+    it(`nega heredoc sem aspas com substituição no corpo: ${body}`, () => {
+      const cmd = `cat > c-16505.md <<EOF\n${body}\nEOF\n${post}`;
+      assert.match(evaluate(cmd, "/w", missing) ?? "", /#16505/, cmd);
+      assert.match(evaluate(cmd, "/w", stale) ?? "", /#16505/, cmd);
+      const nested = `bash <<'FIM'\n${cmd}\nFIM`;
+      assert.ok(evaluate(nested, "/w", missing), nested);
+    });
+  }
+
+  for (const cmd of [
+    `${write}${post}`,
+    `mkdir -p x && ${write}${post} && rm c-16505.md`,
+    `${write}git add a && git commit -m m && git push\n${post}`,
+    `cat <<'EOF' | tee c-16505.md\ntexto\nEOF\n${post}`,
+    `cat > c-16505.md <<EOF\ncusta \\$(x) e \\\`y\\\`\nEOF\n${post}`,
+    `cat > c-16505.md <<'EOF'\nuse <<FIM e \`cp\` ou $(cat a b)\nEOF\n${post}`,
+  ]) {
+    it(`segue liberando: ${cmd.split("\n")[0]} (${cmd.length})`, () => {
+      assert.equal(evaluate(cmd, "/w", missing), null, cmd);
+    });
+  }
+});
