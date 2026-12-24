@@ -120,6 +120,8 @@ export const GUARDS = Object.freeze([
   // Depois do #14045 (fora da lista antiga): preflight de invariantes e removal-declaration (#14216).
   // #16701: teto maior que o do CLI dele (75 s), e roda mesmo com o filtro estourado sob carga.
   { file: "block-pr-create-preflight.mjs", mode: "spawn-if-applies", timeoutMs: 90_000, onFilterError: "run", onTimeout: "deny" },
+  // #16803: rembg/birefnet fora do run-heavy.
+  { file: "block-heavy-model-outside-run-heavy.mjs", mode: "worker", timeoutMs: 10_000 },
 ]);
 
 /** Folga sobre o maior teto: partida do node, das Workers e dos processos. */

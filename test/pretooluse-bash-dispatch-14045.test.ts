@@ -63,7 +63,10 @@ const ORIGINAL_16 = [
 ];
 
 /** Guards que entraram no despachante depois do #14045, no fim da lista. */
-const ADDED_AFTER_14045 = ["block-pr-create-preflight.mjs"]; // #14216
+const ADDED_AFTER_14045 = [
+  "block-pr-create-preflight.mjs", // #14216
+  "block-heavy-model-outside-run-heavy.mjs", // #16803
+];
 const CURRENT_GUARDS = [...ORIGINAL_16, ...ADDED_AFTER_14045];
 
 /** Mesma fórmula de `machineTag()` dos hooks de sessão (nome do arquivo de registro). */
@@ -622,7 +625,12 @@ describe("despachante (#14045): re-review da PR #14107", () => {
 
   it("1: por isso só guard puro roda em Worker: os de worker não importam node:fs nem node:child_process", () => {
     const workers = GUARDS.filter((g) => g.mode === "worker").map((g) => g.file);
-    assert.deepEqual(workers, ["inject-session-id.mjs", "block-handwritten-pr-checks-loop.mjs", "block-raw-pr-review-comment.mjs"]);
+    assert.deepEqual(workers, [
+      "inject-session-id.mjs",
+      "block-handwritten-pr-checks-loop.mjs",
+      "block-raw-pr-review-comment.mjs",
+      "block-heavy-model-outside-run-heavy.mjs",
+    ]);
     for (const f of workers) {
       const src = readFileSync(join(HOOKS, f), "utf8");
       assert.doesNotMatch(src, /from\s+["']node:(?:fs|child_process)["']/, `${f} toca disco/processo: precisa de spawn-if-applies`);
