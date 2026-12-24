@@ -24,7 +24,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { normalizeEmail, decideCadastroGate } from "../workers/retrospectiva/src/gate-cadastro.ts";
-import { handleGet, type Env } from "../workers/retrospectiva/src/index.ts";
+import { handleGet, GATE_KIT_CALL_LIMIT, type Env } from "../workers/retrospectiva/src/index.ts";
 
 // ── gate.ts — funções puras ─────────────────────────────────────────────────
 
@@ -264,6 +264,32 @@ describe("handleGet — rate limit do gate por IP (#7581)", () => {
     });
     const res = await handleGet(request, env, kitFetch(["x@y.com"]));
     assert.equal(res.status, 429);
+  });
+
+  const abrir = (env: Env, email: string) =>
+    handleGet(
+      new Request(`https://retrospectiva.diar.ia.br/${SLUG}?email=${email}`, {
+        headers: { "CF-Connecting-IP": "1.2.3.4" },
+      }),
+      env,
+      kitFetch([]),
+    );
+
+  it("#16895: repetir o mesmo e-mail não gasta o limite; o 9º e-mail diferente leva 429", async () => {
+    const env = makeEnv(new Map(), { kitApiKey: "k", rateLimit: new Map() });
+    for (let i = 0; i < 8; i++) {
+      // Login por ?email= abre duas vezes: URL com credencial e URL limpa.
+      assert.notEqual((await abrir(env, `u${i}@x.com`)).status, 429);
+      assert.notEqual((await abrir(env, `u${i}@x.com`)).status, 429);
+    }
+    assert.equal((await abrir(env, "u8@x.com")).status, 429);
+    assert.notEqual((await abrir(env, "u0@x.com")).status, 429);
+  });
+
+  it("#16895: repetição do mesmo e-mail ainda tem teto de consultas ao Kit", async () => {
+    const env = makeEnv(new Map(), { kitApiKey: "k", rateLimit: new Map() });
+    for (let i = 0; i < GATE_KIT_CALL_LIMIT; i++) assert.notEqual((await abrir(env, "a@x.com")).status, 429);
+    assert.equal((await abrir(env, "a@x.com")).status, 429);
   });
 
   it("sem RATE_LIMIT configurado → nunca bloqueia (fail-open no mecanismo, não no conteúdo)", async () => {
