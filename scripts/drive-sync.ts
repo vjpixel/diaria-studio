@@ -227,7 +227,17 @@ export async function pushFile(
         }
         const localPath = resolve(ROOT, editionDir, filename);
         const localContent = readFileSync(localPath, "utf8");
-        const merge = attemptThreeWayMerge(localContent, baseSnapshot, driveContent);
+        let merge: ReturnType<typeof attemptThreeWayMerge>;
+        try {
+          merge = attemptThreeWayMerge(localContent, baseSnapshot, driveContent);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          result.warnings.push({
+            file: filename,
+            error_message: `CONFLICT: ${filename} modificado no Drive e o 3-way merge não rodou (${msg}). Arquivo local intacto, push abortado. Compare as duas versões à mão.`,
+          });
+          return;
+        }
         if (merge.hasConflicts) {
           // Conflito de mesma região — escreve resultado com markers no local +
           // halt. Editor resolve manualmente, depois re-roda pipeline.

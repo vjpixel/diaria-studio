@@ -505,6 +505,19 @@ describe("queryProvider (fetchImpl injetado — nunca rede real)", () => {
     }
   });
 
+  for (const stopReason of ["pause_turn", "model_context_window_exceeded"]) {
+    it(`stop_reason:'${stopReason}' é resposta incompleta: erro de provider, nunca "não citado" (#16746)`, async () => {
+      const fakeFetch = async () =>
+        new Response(JSON.stringify({ stop_reason: stopReason, content: [{ type: "server_tool_use" }] }), { status: 200 });
+      const result = await queryProvider(anthropic, "pergunta", "fake-key", "claude-sonnet-5", fakeFetch);
+      assert.equal(result.ok, false);
+      if (!result.ok) {
+        assert.equal(result.errorKind, "provider");
+        assert.match(result.error, new RegExp(stopReason));
+      }
+    });
+  }
+
   it("caso feliz: stop_reason:'end_turn' + texto vazio continua 'não citado' legítimo (#5305)", async () => {
     const fakeFetch = async () =>
       new Response(JSON.stringify({ stop_reason: "end_turn", content: [{ type: "text", text: "resposta sem o domínio" }] }), {
