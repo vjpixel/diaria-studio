@@ -6,13 +6,15 @@
  */
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   isClean,
   KNIP_CONFIG,
+  MAX_BODY_CHARS,
   parseKnipJson,
   publish,
   renderBody,
@@ -160,6 +162,50 @@ describe("knip.sem-testes.json", () => {
   });
 });
 
+describe(
+  "passo `Run knip` do workflow mensal (#16522)",
+  { skip: process.platform === "win32" ? "bash e PATH POSIX" : false },
+  () => {
+    const yml = readFileSync(join(ROOT, ".github", "workflows", "monthly-unused-sweep.yml"), "utf8");
+    const script = yml
+      .split("- name: Run knip")[1]
+      .split("run: |\n")[1]
+      .split("\n      - name:")[0]
+      .replace(/^ {10}/gm, "");
+
+    /** Executa o trecho real com um `npx` falso na frente do PATH. */
+    const run = (output: string, rc: number) => {
+      const root = fixture({ "bin/npx": `#!/bin/sh\nprintf '%s' '${output}'\nexit ${rc}\n`, out: "" });
+      chmodSync(join(root, "bin", "npx"), 0o755);
+      const r = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}`, GITHUB_OUTPUT: join(root, "out") },
+      });
+      return { status: r.status, outputs: readFileSync(join(root, "out"), "utf8") };
+    };
+
+    it("zero achado: verde, findings=0 numa linha só", () => {
+      assert.deepEqual(run("", 0), { status: 0, outputs: "findings=0\n" });
+    });
+
+    it("com achados: verde e conta, inclusive só dependência não listada", () => {
+      assert.deepEqual(run("Unused files (1)\nUnused exports (2)\n", 1), { status: 0, outputs: "findings=2\n" });
+      assert.deepEqual(run("Unlisted dependencies (1)\n", 1), { status: 0, outputs: "findings=1\n" });
+    });
+
+    it("knip quebrado: passo falha", () => {
+      assert.equal(run("Error: config inválida\n", 2).status, 1);
+      assert.equal(run("Error: algo\n", 1).status, 1);
+    });
+
+    it("sem saída nenhuma e exit diferente de zero: passo falha", () => {
+      assert.equal(run("", 1).status, 1);
+      assert.equal(run("", 127).status, 1);
+    });
+  },
+);
+
 describe("padrão de nome ampliado (só aviso)", () => {
   it("reporta vencido com prefixo novo sem mudar o guard de PR", () => {
     for (const name of ["backfill-x.ts", "migrate-x.ts", "fix-x.ts", "repair-x.ts"]) {
@@ -234,10 +280,24 @@ describe("issue mensal", () => {
     assert.throws(() => parseKnipJson("{oops", "boom"), /inválido[\s\S]*boom/);
   });
 
-  it("contagem do passe antigo no workflow é um número só", () => {
-    const yml = readFileSync(join(ROOT, ".github", "workflows", "monthly-unused-sweep.yml"), "utf8");
-    const line = yml.split("\n").find((l) => l.includes("findings_count=$(grep -c"));
-    assert.match(line ?? "", /\|\| true\)/);
+  it("todas as seções cheias: nenhuma se perde no teto do corpo", () => {
+    const many = Array.from({ length: 2000 }, (_, i) => `scripts/lib/nome-comprido-de-modulo-${i}.ts`);
+    const body = renderBody(
+      data({
+        semChamador: many,
+        soDocs: many,
+        dinamicos: many,
+        knip: { files: many, exports: many },
+        expired: many.map((path) => ({ path, expiresAt: "2020-01-01", question: "q" })),
+        semValidade: many,
+      }),
+      "2027-01-01",
+    );
+    assert.ok(body.length <= MAX_BODY_CHARS);
+    assert.equal(body.match(/^## /gm)?.length, 7);
+    // O aviso da última seção é o fim do corpo: o corte final não mordeu nada.
+    assert.equal(body.match(/ficaram de fora/g)?.length, 7);
+    assert.match(body, /limite do GitHub\)\.\n$/);
   });
 
   it("knip que falhou sai como não medido, nunca zero", () => {

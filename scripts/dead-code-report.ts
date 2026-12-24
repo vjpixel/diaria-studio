@@ -158,7 +158,7 @@ export function renderBody(data: DeadCodeData, date: string): string {
   const knipSections = data.knip
     ? [
         section("Arquivos que só teste usa", data.knip.files, 8_000),
-        section("Exports que só teste usa", data.knip.exports, 22_000),
+        section("Exports que só teste usa", data.knip.exports, 17_000),
       ]
     : [`## Só teste usa: não medido\n\nO knip falhou: ${(data.knipError ?? "").slice(0, 500)}\n`];
   return [
