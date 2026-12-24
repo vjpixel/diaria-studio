@@ -27,21 +27,82 @@ export function isVersionAt(text: string, index: number): boolean {
   return VERSION_BEFORE.test(window);
 }
 
-const IPV6_CANDIDATE = /(?<![\p{L}\p{N}_.])[0-9A-Fa-f]*:[0-9A-Fa-f]*:[0-9A-Fa-f:.]*/gu;
-const IPV4_CANDIDATE = /(?<![A-Za-z0-9.])\d{1,3}(?:\.\d{1,3}){3}(?![A-Za-z0-9]|\.\d)/g;
+// Trecho só de caracteres de endereço. As fronteiras são conferidas em código,
+// sobre janelas de tamanho fixo: custo linear no tamanho do texto (#16599).
+const IPV6_RUN = /[0-9A-Fa-f:.]+/g;
+// Depois de `\n` literal (JSON escapado), `\u003d` ou `%3D` o caractere anterior
+// é letra ou dígito do escape, não do endereço (#16599).
+const IPV4_CANDIDATE =
+  /(?:(?<![A-Za-z0-9.])|(?<=\\[ntrbf]|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2}))\d{1,3}(?:\.\d{1,3}){3}(?![A-Za-z0-9]|\.\d)/g;
+// Maior texto que um IPv6 ocupa (45), com folga para um rótulo colado.
+const IPV6_MAX = 64;
+// Rótulo feito só de dígitos hex (`cafe:`), que `isIP` não separa do endereço.
+const HEX_LABEL = /^\d*[A-Fa-f][0-9A-Fa-f]*:(?!:)/;
 
 const isLocal = (ip: string): boolean => ip === "::1" || ip === "0.0.0.0" || ip.startsWith("127.");
 
+/** Pure: quantos caracteres do começo de `run` pertencem ao que vem antes dele
+ *  (resto de escape ou rótulo); `-1` quando é nome de código (`std::…`). */
+function gluedLength(run: string, whole: string, offset: number): number {
+  const before = whole.slice(Math.max(0, offset - 2), offset);
+  if (before.endsWith("%") && /^[0-9A-Fa-f]{2}/.test(run)) return 2;
+  if (before.endsWith("\\") && /^[bf]/.test(run)) return 1;
+  if (before === "\\u" && /^[0-9A-Fa-f]{4}/.test(run)) return 4;
+  if (run.startsWith(".") || !/[\p{L}\p{N}]$/u.test(before) || /\\[ntr]$/.test(before)) return 0;
+  // Colado a uma palavra: o 1º grupo é o fim dela (`src:`, `ip:`).
+  const colon = run.indexOf(":");
+  if (colon < 0) return -1;
+  // `ip:::1a` é rótulo seguido de endereço que começa em `::`.
+  return run[colon + 1] !== ":" ? colon + 1 : run[colon + 2] === ":" ? colon + 1 : -1;
+}
+
+/** Pure: onde está o IPv6 dentro de `run`, ou `null`. */
+function findIpv6(run: string, whole: string, offset: number): { start: number; end: number } | null {
+  if (run.indexOf(":") === run.lastIndexOf(":")) return null;
+  let start = gluedLength(run, whole, offset);
+  if (start < 0) return null;
+  // IPv6 não tem ponto antes do 1º `:` (`fim.2001:…`, `face.2001:…`).
+  const dotBefore = run.lastIndexOf(".", run.indexOf(":", start));
+  if (dotBefore >= start) start = dotBefore + 1;
+  // `:` sozinho no começo é separador (`"ip":2001:…`), não endereço.
+  while (run[start] === ":" && (run[start + 1] !== ":" || run[start + 2] === ":")) start++;
+  // Pontuação da frase colada no fim ("…::1111. If you") sai; o `::` final fica.
+  let end = run.length;
+  while (end > start && (run[end - 1] === "." || run[end - 1] === ":")) end--;
+  const core = run.slice(start, end);
+  const tail = run.slice(end, end + 2);
+  const candidates: string[] = [];
+  // Letra colada direto (`a::bef|ore`) é código. `_` e pontuação separam.
+  const after = run.length;
+  if (tail || !/^[\p{L}\p{N}]/u.test(whole.slice(offset + after, offset + after + 2))) {
+    if (tail === "::") candidates.push(`${core}::`);
+    candidates.push(core);
+  }
+  // Ponto seguido de extensão ou palavra (`…::1.log`): tenta o trecho antes dele.
+  for (let dot = core.lastIndexOf(".", IPV6_MAX); dot > 0; dot = core.lastIndexOf(".", dot - 1)) {
+    candidates.push(core.slice(0, dot));
+  }
+  for (const candidate of candidates) {
+    if (candidate.length > IPV6_MAX || !/\d/.test(candidate)) continue;
+    if (isIP(candidate) === 6) return { start, end: start + candidate.length };
+    const label = HEX_LABEL.exec(candidate)?.[0];
+    if (!label) continue;
+    const rest = candidate.slice(label.length);
+    // Sem `::` nem grupo de 3+ dígitos é MAC ou impressão de chave, não endereço.
+    if ((rest.includes("::") || /[0-9A-Fa-f]{3}/.test(rest)) && isIP(rest) === 6) {
+      return { start: start + label.length, end: start + candidate.length };
+    }
+  }
+  return null;
+}
+
 /** Pure: troca todo IP do texto por `replace(ip)`. */
 export function replaceIps(text: string, replace: (ip: string) => string): string {
-  const v6 = String(text).replace(IPV6_CANDIDATE, (m: string, offset: number, whole: string) => {
-    // Sem dígito é nome de código (`::add`), não endereço.
-    if (!/\d/.test(m) || /^[\p{L}\p{N}_]/u.test(whole.slice(offset + m.length))) return m;
-    // Pontuação da frase colada no fim ("…::1111. If you"): encurta até validar.
-    for (let ip = m; ; ip = ip.slice(0, -1)) {
-      if (isIP(ip) === 6) return isLocal(ip) ? m : replace(ip) + m.slice(ip.length);
-      if (!/[.:]$/.test(ip)) return m;
-    }
+  const v6 = String(text).replace(IPV6_RUN, (run: string, offset: number, whole: string) => {
+    const found = findIpv6(run, whole, offset);
+    if (!found) return run;
+    const ip = run.slice(found.start, found.end);
+    return isLocal(ip) ? run : run.slice(0, found.start) + replace(ip) + run.slice(found.end);
   });
   return v6.replace(IPV4_CANDIDATE, (ip: string, offset: number, whole: string) =>
     isIP(ip) !== 4 || isLocal(ip) || isVersionAt(whole, offset) ? ip : replace(ip),

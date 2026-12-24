@@ -48,6 +48,9 @@ export interface ClaudeSessionProcess {
   comm?: string;
   /** Idade do processo em segundos (`ps -o etimes=`). */
   ageSeconds: number;
+  /** Versão que o PRÓPRIO processo registrou em `~/.claude/sessions/<pid>.json`
+   * (#16599); ausente quando não há registro que confira com o processo. */
+  sessionVersion?: string;
 }
 
 export type SessionDriftStatus =
@@ -67,6 +70,7 @@ export interface SessionDriftEvaluation {
   pid: number;
   cmd: string;
   comm?: string;
+  sessionVersion?: string;
   ageHours: number;
   status: SessionDriftStatus;
   /** Alvo cru de `readlink /proc/<pid>/exe`, ou `null` quando a leitura
@@ -92,12 +96,14 @@ export function evaluateSessionDrift(
   thresholdHours: number,
 ): SessionDriftEvaluation {
   const ageHours = session.ageSeconds / 3600;
+  const { sessionVersion } = session;
 
   if (ageHours < thresholdHours) {
     return {
       pid: session.pid,
       cmd: session.cmd,
       comm: session.comm,
+      sessionVersion,
       ageHours,
       status: "too-young",
       exeLinkTarget: null,
@@ -110,6 +116,7 @@ export function evaluateSessionDrift(
       pid: session.pid,
       cmd: session.cmd,
       comm: session.comm,
+      sessionVersion,
       ageHours,
       status: "unresolved",
       exeLinkTarget: null,
@@ -122,6 +129,7 @@ export function evaluateSessionDrift(
       pid: session.pid,
       cmd: session.cmd,
       comm: session.comm,
+      sessionVersion,
       ageHours,
       status: "drift",
       exeLinkTarget,
@@ -133,6 +141,7 @@ export function evaluateSessionDrift(
     pid: session.pid,
     cmd: session.cmd,
     comm: session.comm,
+    sessionVersion,
     ageHours,
     status: "ok",
     exeLinkTarget,
@@ -239,6 +248,24 @@ export function shouldAlarmClaudeSessionDrift(
 
 // ─── Corpo do e-mail de alarme (puro) ──────────────────────────────────────
 
+/** Instalador nativo: o executável é `…/claude/versions/X.Y.Z`. Outro `X.Y.Z`
+ * no caminho (ex.: a versão do Node sob nvm) não é a do Claude Code. */
+const NATIVE_VERSION = /\/claude\/versions\/(\d+\.\d+\.\d+)/;
+
+/** Pura — versão carregada pelo processo, ou o porquê de não dar para saber
+ * (#16599). Nunca devolve o caminho: a issue é pública (#16482). */
+function describeSessionVersion(e: SessionDriftEvaluation): string {
+  const version = e.sessionVersion ?? e.exeLinkTarget?.match(NATIVE_VERSION)?.[1];
+  if (version) return version;
+  const why =
+    e.exeLinkTarget === null
+      ? "o executável não pôde ser lido"
+      : e.exeLinkTarget.includes("/node_modules/")
+        ? "instalação via npm não põe a versão no caminho do executável"
+        : "o caminho do executável não traz a versão";
+  return `não identificada (${why}, e não há registro de sessão que confira com este PID; o disco não serve, já pode ter outra versão)`;
+}
+
 /** Pura — monta assunto + corpo do e-mail de alarme (texto puro, mesmo
  * padrão de `buildNodeModulesLoopAlarmEmail`/`buildRobotsDriftAlarmEmail`). */
 export function buildClaudeSessionDriftAlarmEmail(
@@ -274,7 +301,7 @@ export function buildClaudeSessionDriftAlarmEmail(
       `pid ${e.pid} (${e.ageHours.toFixed(1)}h) — ${e.status === "drift" ? "DRIFT confirmado" : "indeterminado"}`,
       // #16482: a issue é pública — sem linha de comando nem caminho.
       `  executável: ${e.comm ?? "claude"}`,
-      `  versão: ${e.exeLinkTarget?.match(/\d+\.\d+\.\d+/)?.[0] ?? "não identificada"}`,
+      `  versão: ${describeSessionVersion(e)}`,
       "",
     );
   }

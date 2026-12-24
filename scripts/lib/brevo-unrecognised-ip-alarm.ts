@@ -49,8 +49,14 @@
  * O repositório é público: título, corpo e fingerprint levam só a quantidade e
  * o HMAC com chave (`privateHmac`, `POLL_SECRET`; hash simples de IPv4 se
  * reverte por força bruta). Sem a chave, só a quantidade, e o fingerprint vira
- * `conta:ip` (1 issue aberta por conta). Os valores saem no log local. Entrada
- * antiga (`conta:{IP}`) é reconhecida por `legacyFingerprints`.
+ * `conta:ip`: 1 issue aberta por conta, reusando a que já houver (inclusive uma
+ * criada com a chave, #16599). Os valores saem no log local. Entrada antiga
+ * (`conta:{IP}`) é reconhecida por `legacyFingerprints`.
+ *
+ * Limite aceito (#16599): na volta da chave, a issue `conta:ip` é adotada pelo
+ * marcador, que não diz qual endereço a abriu. Enquanto ela existir, um segundo
+ * endereço que chegue antes do reuse estar no estado local pode cair nela. A
+ * ação do editor (autorizar os IPs do log) é a mesma.
  *
  * ─── Seam de teste ───────────────────────────────────────────────────────
  *
@@ -248,6 +254,14 @@ export function buildUnrecognisedIpFinding(params: UnrecognisedIpFindingParams):
     "Os endereços não entram nesta issue (repositório público, #16482). Estão no",
     "log local da máquina que rodou a chamada: procure por",
     "`[brevo-unrecognised-ip-alarm] IP bloqueado` (journal da unit ou terminal).",
+    ...(ipRef(ip, env) === null
+      ? [
+          "",
+          "Sem `POLL_SECRET` não há como distinguir endereços: esta issue vale para a",
+          "conta inteira, e outro endereço bloqueado pode cair nela, inclusive depois",
+          "que a chave voltar. Confira no log local todos os IPs antes de fechar.",
+        ]
+      : []),
     "",
     "Ação (só o editor pode — exige navegador logado na conta Brevo correta,",
     "não há endpoint de API pra gerenciar a allowlist):",
@@ -267,6 +281,7 @@ export function buildUnrecognisedIpFinding(params: UnrecognisedIpFindingParams):
     fingerprint,
     legacyFingerprints: [...new Set([`${account}:${ip}`, `${account}:ip`])].filter((f) => f !== fingerprint),
     family: "estado",
+    ...(ipRef(ip, env) === null ? { openFingerprintPrefix: `${account}:` } : {}),
     title: `[diar.ia.br] Brevo bloqueou 1 IP da conta ${account} (401 unrecognised IP)`,
     body,
     labels: ["bug"],
@@ -341,6 +356,17 @@ export interface ReportUnrecognisedIpOptions {
   closeAfterRuns?: number;
 }
 
+/** #16599 — sem a chave, passa o achado para o fingerprint da entrada ABERTA da
+ * mesma conta no estado local, se houver (senão vale o marcador, ver
+ * `openFingerprintPrefix`). */
+function adoptOpenEntry(finding: AlarmFinding, state: AlarmIssuesState): AlarmFinding {
+  if (!finding.openFingerprintPrefix) return finding;
+  const prefix = `${CHECK}:${finding.openFingerprintPrefix}`;
+  const open = Object.keys(state).filter((key) => key.startsWith(prefix) && !state[key].closedAt);
+  if (open.length === 0 || open.includes(`${CHECK}:${finding.fingerprint}`)) return finding;
+  return { ...finding, fingerprint: open[open.length - 1].slice(CHECK.length + 1) };
+}
+
 /**
  * Reconcilia `finding` contra o estado local (cria/reusa issue via
  * `alarm-issues.ts`) e persiste o próximo estado. Fail-soft (mesma
@@ -367,7 +393,7 @@ export function reportUnrecognisedIpFinding(
   const closeAfterRuns = opts.closeAfterRuns ?? CLOSE_ALARM_ISSUE_AFTER_RUNS;
   try {
     const state = loadUnrecognisedIpAlarmState(statePath);
-    const { nextState, findingOutcomes } = applyAlarmReconciliation([finding], state, {
+    const { nextState, findingOutcomes } = applyAlarmReconciliation([adoptOpenEntry(finding, state)], state, {
       cwd,
       closeAfterRuns,
       run,
@@ -443,7 +469,9 @@ export function maybeReconcileResolvedFindings(
 
     for (const [key, entry] of Object.entries(scopedNext)) {
       if (entry.closedAt && !scopedState[key]?.closedAt) {
-        reportedInProcess.delete(key.slice(CHECK.length + 1));
+        // #16599: sem a chave, o achado foi relatado como `conta:ip` e rastreado
+        // sob outro fingerprint. Limpa o dedup da conta inteira.
+        for (const fp of reportedInProcess) if (fp.startsWith(`${account}:`)) reportedInProcess.delete(fp);
       }
     }
   } catch (e) {

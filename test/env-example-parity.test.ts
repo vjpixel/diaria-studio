@@ -43,6 +43,7 @@ const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   NODE_OPTIONS: "Node",
   DIARIA_TEST_SUITE: "marca da suíte (#16506), definida só pelo scripts/run-tests.ts, nunca no .env",
   CODEX_HOME: "variável do próprio Codex CLI (default ~/.codex)",
+  CLAUDE_CONFIG_DIR: "variável do próprio CLI claude (default ~/.claude), lida pelo alarme de versão (#16599)",
   XDG_CACHE_HOME: "sistema (padrão XDG; default ~/.cache), cache local do access token do Google (#16190)",
   // Harness do Claude Code e hooks deste repo.
   CLAUDE_CODE_EXECPATH: "harness do Claude Code",

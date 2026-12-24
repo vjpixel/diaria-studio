@@ -44,7 +44,8 @@
  */
 import { existsSync, readFileSync, mkdirSync, readlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { resolve, dirname } from "node:path";
+import { homedir } from "node:os";
+import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, getStringArg, isMainModule } from "./lib/cli-args.ts";
@@ -164,6 +165,31 @@ export function readExeLink(pid: number, ops: SessionDiscoveryOps = defaultOps):
   }
 }
 
+/**
+ * #16599: versão que o próprio processo gravou em `sessions/<pid>.json` do
+ * diretório de config do Claude Code. Arquivo interno e sem contrato: só vale
+ * se `pid` e `procStart` (campo 22 de `/proc/<pid>/stat`) forem os do processo
+ * vivo, o que descarta registro antigo de PID reaproveitado. Qualquer falha ou
+ * formato inesperado devolve `undefined`.
+ */
+export function readSessionVersion(
+  pid: number,
+  read: (path: string) => string = (path) => readFileSync(path, "utf8"),
+  configDir: string = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+): string | undefined {
+  try {
+    const record = JSON.parse(read(join(configDir, "sessions", `${pid}.json`))) as Record<string, unknown>;
+    const stat = read(`/proc/${pid}/stat`);
+    // Os campos depois do `(comm)`, que pode ter espaços: o 1º é o campo 3.
+    const procStart = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    if (record.pid !== pid || String(record.procStart) !== procStart) return undefined;
+    const { version } = record;
+    return typeof version === "string" && /^\d+\.\d+\.\d+$/.test(version) ? version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // ─── main ───────────────────────────────────────────────────────────────────
 
 /** Flags aceitas; o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12503). */
@@ -189,6 +215,7 @@ export interface ClaudeSessionDriftAlarmDeps {
   listProcesses?: () => ClaudeSessionProcess[];
   readExeLink?: (pid: number) => string | null;
   processExists?: (pid: number) => boolean;
+  readSessionVersion?: (pid: number) => string | undefined;
   loadState?: () => ClaudeSessionDriftAlarmState;
   saveState?: (state: ClaudeSessionDriftAlarmState) => void;
   notify?: (finding: NotifyEditorFinding, opts: { cwd: string; emailTo?: string }) => Promise<NotifyEditorResult>;
@@ -229,7 +256,8 @@ export async function runClaudeSessionDriftAlarm(argv: string[], deps: ClaudeSes
       console.log(`${LOG_PREFIX} pid ${session.pid}: terminou durante a checagem — ignorado.`);
       continue;
     }
-    evaluations.push(evaluateSessionDrift(session, exeLinkTarget, thresholdHours));
+    const sessionVersion = (deps.readSessionVersion ?? readSessionVersion)(session.pid);
+    evaluations.push(evaluateSessionDrift({ ...session, sessionVersion }, exeLinkTarget, thresholdHours));
   }
 
   for (const e of evaluations) console.log(`${LOG_PREFIX} ${e.message}`);
