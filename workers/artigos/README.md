@@ -83,13 +83,6 @@ em `master` dispara `.github/workflows/deploy-artigos.yml`; não rodar
 `wrangler deploy` à mão. Para recuperar o gerador, ver o histórico do git
 anterior ao #16524.
 
-## Conteúdo novo com gate não vem para o repo (#16394)
-
-O repo é público. Os três artigos acima ficam como estão; texto NOVO atrás de
-gate vai para o KV (como a Retrospectiva), nunca para `articles-src/`, um
-`*-full.generated.ts` ou o seed de cursos como curso fechado.
-`test/gate-fonte-fora-do-repo-16394.test.ts` reprova.
-
 ## Índices por mês/tema — NÃO estão aqui, já existem em `arquivo.diar.ia.br` (#5125)
 
 O escopo de #5125 também pediu "índice por mês" e "índice por tema" do
