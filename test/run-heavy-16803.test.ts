@@ -5,6 +5,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   EXIT_NO_CAPACITY,
   EXIT_OOM,
@@ -104,6 +107,34 @@ describe("heavy-job: argv do systemd-run", () => {
   it("SCOPE_SCRIPT tem sintaxe de shell válida", { skip: !hasSh }, () => {
     const r = spawnSync("sh", ["-n", "-c", SCOPE_SCRIPT], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
+  });
+});
+
+// `choom` e o cgroup são trocados por dublês; o resto é o script que roda no scope.
+describe("heavy-job: código de saída do scope", () => {
+  const hasSh = spawnSync("sh", ["-c", "true"]).status === 0;
+  const run = (events: string | null, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "heavy-16803-"));
+    try {
+      if (events !== null) writeFileSync(join(dir, "memory.events"), events);
+      const script = SCOPE_SCRIPT.replace(/^cg=.*$/m, `cg='${dir.replaceAll("\\", "/")}'`);
+      return spawnSync("sh", ["-c", `choom() { shift 3; "$@"; }\n${script}`, "sh", "sh", "-c", command], {
+        encoding: "utf8",
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("sem oom_kill: devolve o código do comando e imprime o pico", { skip: !hasSh }, () => {
+    const r = run("oom 0\noom_kill 0\noom_group_kill 0\n", "exit 7");
+    assert.equal(r.status, 7, r.stderr);
+    assert.match(r.stderr, /pico de memoria indisponivel/);
+    assert.equal(run(null, "exit 0").status, 0);
+  });
+
+  it("com oom_kill no cgroup: 137, mesmo com o comando saindo por outro código", { skip: !hasSh }, () => {
+    for (const cmd of ["exit 1", "exit 0"]) assert.equal(run("oom_kill 2\n", cmd).status, EXIT_OOM, cmd);
   });
 });
 
