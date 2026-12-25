@@ -48,6 +48,10 @@
  * A rota é reconhecida pelo comentário dela: se o `route-issue.ts` mudou labels
  * e caiu antes de comentar, a retomada barrada não enxerga essa escrita.
  *
+ * `gh issue comment` sem resposta (timeout) não vira `falhou` de cara: o script
+ * relê a thread e só falha se o comentário não estiver lá; se a releitura também
+ * falhar, a mensagem diz "resultado não conferido" (#17055).
+ *
  * ## `--dry-run`
  *
  * Lê as threads e mostra os passos. Não avalia as regras de roteamento do
@@ -465,17 +469,37 @@ function applyItem(item: ApplyItem, plano: string, d: Deps, progress: Progress):
       return;
     }
     const r = d.ghRun(["issue", "comment", String(number), "--body", body, "-R", repo], d.cwd);
-    if (r.status !== 0) throw new Error(`falha ao comentar: ${ghError(r)}`);
+    // #17055: sem resposta o comentário pode ter saído; a thread decide.
+    if (r.status !== 0 && !(r.status === null && confirmPublished(ghError(r)))) {
+      throw new Error(`falha ao comentar: ${ghError(r)}`);
+    }
     progress.publicado = contentHash(item);
-    steps.push("comentado");
+    steps.push(r.status === 0 ? "comentado" : "comentado (gh sem resposta; conferido na releitura)");
   };
+
+  /** Relê a thread; lança "resultado não conferido" se nem isso der. */
+  const reread = (failure: string): IssueThread => {
+    try {
+      return read();
+    } catch (e) {
+      throw new Error(`${failure}; resultado não conferido (${(e as Error).message})`);
+    }
+  };
+  const confirmPublished = (cause: string): boolean =>
+    reread(`comentário sem resposta do gh: ${cause}`).comments.some(
+      (c) =>
+        isTrustedCommentAuthor(c) &&
+        hasMarker(c.body, plano) &&
+        (item.privado || markerHash(c.body, plano) === contentHash(item)),
+    );
 
   const route = (): void => {
     if (!item.track) return;
     // `createdAt` é do relógio do GitHub: com o local atrasado, o próprio comentário
     // de decisão pareceria "roteamento mais novo". A base cobre o que foi lido.
     const lido = Math.max(Date.parse(readAt), ...thread.comments.map((c) => Date.parse(c.createdAt) || 0));
-    const r = routeIssue({
+    let semResposta = false;
+    const options = {
       issue: number,
       ...(isDefaultIssueRepo(repo) ? {} : { repo }),
       track: item.track,
@@ -493,9 +517,23 @@ function applyItem(item: ApplyItem, plano: string, d: Deps, progress: Progress):
       claimRegistry: d.claimRegistry,
       endedSessions: d.endedSessions,
       cwd: d.cwd,
-      ghRun: d.ghRun,
+      ghRun: (args: string[], cwd: string) => {
+        const res = d.ghRun(args, cwd);
+        if (args[1] === "comment" && res.status === null) semResposta = true;
+        return res;
+      },
       now: new Date(Math.max(d.now().getTime(), lido)),
-    });
+    };
+    let r = routeIssue(options);
+    if (!r.ok && r.commentAction === "failed" && semResposta) {
+      const after = reread(`roteamento falhou: ${r.error}`);
+      if (after.comments.some((c) => isTrustedCommentAuthor(c) && isOwnRoute(c.body, item, plano))) {
+        // A 2ª passada deduplica o comentário e roda o que faltou: validação e
+        // soltura de claim. A base de tempo passa a cobrir o que acabou de sair.
+        const visto = Math.max(lido, ...after.comments.map((c) => Date.parse(c.createdAt) || 0));
+        r = routeIssue({ ...options, triagedAt: new Date(visto).toISOString(), now: new Date(Math.max(d.now().getTime(), visto)) });
+      }
+    }
     if (!r.ok) throw new Error(`roteamento falhou: ${r.error}`);
     steps.push(`roteado para ${r.resolvedTrack}${r.warning ? ` (aviso: ${r.warning})` : ""}`);
     for (const c of r.claimRelease ?? []) {

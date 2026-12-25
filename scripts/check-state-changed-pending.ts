@@ -184,8 +184,8 @@ export function fetchOpenIssuesForConvergence(cwd: string, repo?: string): Fetch
   if (issues.length === 0) return { issues };
   // #16365: autor vem do REST (1 chamada paginada por repo). Falha de leitura
   // segue o caminho de "não avaliado" acima.
-  const authors = fetchOpenItemAuthors(repo, (a) =>
-    spawnSync("gh", a, { cwd, encoding: "utf8", timeout: 30_000, maxBuffer: GH_SPAWN_MAX_BUFFER }),
+  const authors = fetchOpenItemAuthors(repo, (a, timeout) =>
+    spawnSync("gh", a, { cwd, encoding: "utf8", timeout, maxBuffer: GH_SPAWN_MAX_BUFFER }),
   );
   if ("error" in authors) return { issues: [], error: authors.error };
   return { issues: issues.map((i) => ({ ...i, author: authors.authors.get(i.number) ?? null })) };
