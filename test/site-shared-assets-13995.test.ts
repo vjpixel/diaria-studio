@@ -24,6 +24,11 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC = join(ROOT, "workers", "site", "public");
 const INLINE_RE = /<style\b[^>]*>|<script(?![^>]*(?:\bsrc=|application\/ld\+json))[^>]*>/gi;
 
+/** #16907: só conta o bloco que o externalizador extrairia; o que ele deixa inline de propósito não. */
+function leftover(html: string): string[] {
+  return [...externalizeInlineBlocks(html).assets.values()];
+}
+
 function tmp(): string {
   return mkdtempSync(join(tmpdir(), "site-assets-13995-"));
 }
@@ -90,9 +95,37 @@ test("acervo commitado: nome = hash do conteúdo, referência existe e página c
     if (refs.length === 0) continue;
     converted++;
     for (const ref of refs) assert.ok(names.includes(ref), `${slug}: falta ${ref}`);
-    assert.deepEqual(html.match(INLINE_RE), null, slug);
+    assert.deepEqual(leftover(html), [], slug);
   }
   assert.ok(converted >= 5);
+});
+
+test("acervo convertido: bloco deixado inline de propósito passa, bloco comum esquecido não", () => {
+  const onPurpose =
+    `<!--[if mso]><style>a{}</style><![endif]--><style data-x="1">b{}</style>` +
+    `<script type="module">1</script><script id="y">2</script>`;
+  assert.deepEqual(leftover(externalizeInlineBlocks(onPurpose + "<style>c{}</style>").html), []);
+  assert.deepEqual(leftover(onPurpose + "<style>c{}</style>"), ["c{}"]);
+});
+
+test("#16907: backfill troca a versão ANTIGA do script do modal em arquivo comum", () => {
+  const old = `\nvar modal = document.getElementById("diaria-cta-modal");\n/* versão antiga */\n`;
+  const oldName = sharedAssetName(old, "js");
+  const otherName = sharedAssetName("window.x=1", "js");
+  const files = new Map([[oldName, old], [otherName, "window.x=1"]]);
+  const tag = (name: string) => `<script src="/assets/comum/${name}"></script>`;
+  const page = `<body><a class="headline"><h2>Um</h2></a>${tag(otherName)}${tag(oldName)}</body>`;
+
+  const r = backfillDestaqueAnchors(page, (name) => files.get(name));
+  const current = externalizeInlineBlocks(editionCtaScript());
+  assert.equal(r.changed, true);
+  assert.ok(r.html.includes(`${tag(otherName)}${current.html}</body>`), r.html);
+  assert.ok(!r.html.includes(oldName));
+  assert.match(r.html, /<h2 id="d1"/);
+  assert.deepEqual(r.assets, current.assets);
+  assert.equal(backfillDestaqueAnchors(r.html, (name) => files.get(name)).skipped, "ja-atualizada");
+  // Referência sem arquivo: não reconhece, e a página fica sem âncora.
+  assert.equal(backfillDestaqueAnchors(page, () => undefined).skipped, "sem-script-do-modal");
 });
 
 test("_headers: cache imutável para os arquivos comuns", () => {
