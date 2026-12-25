@@ -37,8 +37,9 @@ uv python install 3.11.9
 .venv-rembg/bin/python scripts/setup-rembg.py --input retrato-original.png --output retrato.png
 ```
 
-O lock (`scripts/rembg-requirements.txt`) é o mesmo das duas máquinas; no
-Linux ele ainda não foi instalado de ponta a ponta. Se o `pip install
+O lock (`scripts/rembg-requirements.txt`) é o mesmo das duas máquinas. Quando
+ele muda, rode o setup de novo em cada uma (atualiza o `.venv-rembg/` no lugar);
+até lá o `--check` e o recorte recusam a versão antiga. Se o `pip install
 --only-binary=:all:` recusar alguma versão por falta de wheel Linux, o erro
 aborta o setup (nada é trocado em silêncio): ajustar o pin com o editor.
 
@@ -50,7 +51,7 @@ ChatGPT.
 
 O setup exige essa versão exata, cria `.venv-rembg/` na raiz deste checkout
 (ignorado pelo git, fora de `data/`/Google Drive), fixa pip 25.0.1 e instala
-`scripts/rembg-requirements.txt` (rembg 2.0.67, ONNX Runtime CPU 1.20.1 e
+`scripts/rembg-requirements.txt` (rembg 2.0.86, ONNX Runtime CPU 1.23.2 e
 dependências transitivas pinadas). É repetível; não ativa venv nem depende
 de `rembg` no PATH. Para recriar, apagar apenas `.venv-rembg/` e repetir.
 O recorte usa `birefnet-portrait`, CPU, e cache `.venv-rembg/models/`;
