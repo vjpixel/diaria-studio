@@ -221,7 +221,8 @@ o alvo no repo) sem atualizar os jobs em paralelo
 `pause-cron-on-ratelimit.py` não estavam mais no `jobs.json` do `300`; por
 isso, desde o #10064, o `watch-continuo-health.sh` roda o watchdog no ramo
 de parada por cota (pausa no `403 Key limit exceeded`, retoma depois da
-virada UTC). Desde o #10070 a cadência menor fica com o timer systemd
+virada UTC; desde o #17030 também no `429` de cota do Codex, retoma no
+`resets_at` do `errors.log`). Desde o #10070 a cadência menor fica com o timer systemd
 versionado `Diaria-Continuo-Ratelimit-Watchdog` (de hora em hora,
 `scripts/run-continuo-ratelimit-watchdog.ts`, registrado em
 `scripts/lib/scheduled-tasks.ts`), então a retomada não depende mais de
