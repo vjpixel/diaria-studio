@@ -62,6 +62,73 @@ KEY_LIMIT_ERROR = (
 )
 
 
+def usage_limit_cases() -> None:
+    """#17030: 429 usage limit do Codex pausa o job e retoma no `resets_at`
+    do errors.log (ou numa sonda, sem valor plausível)."""
+    error = "RuntimeError: HTTP 429: The usage limit has been reached"
+    ok = subprocess.CompletedProcess(args=["hermes"], returncode=0, stdout="", stderr="")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        jobs_path = tmp_path / "jobs.json"
+        marker_path = tmp_path / ".paused-by-watchdog"
+        log_path = tmp_path / "errors.log"
+        mod = _load_module()
+        mod.AUTH_PATH = str(tmp_path / "auth.json")
+        mod.JOBS_PATH = str(jobs_path)
+        mod.MARKER_PATH = str(marker_path)
+        mod.KEY_LIMIT_STATE_PATH = str(tmp_path / ".resumed")
+        mod.ERRORS_LOG_PATH = str(log_path)
+
+        def write_job(**kw):
+            job = {"id": "5d791ef6fc2c", "enabled": True, "model": "gpt-6.1-terra",
+                   "provider": "openai-codex", "failure_streak": 21, "last_error": error,
+                   "last_run_at": "2026-12-25T15:01:50-03:00"}
+            job.update(kw)
+            jobs_path.write_text(json.dumps({"jobs": [job]}), encoding="utf-8")
+
+        resets_at = int(time.time()) + 100_000
+        log_path.write_text(
+            f"WARNING [cron_5d791ef6fc2c_x] error={{'type': 'usage_limit_reached', 'resets_at': {resets_at}}}\n"
+            f"WARNING [cron_outro] error={{'type': 'usage_limit_reached', 'resets_at': {resets_at + 999}}}\n",
+            encoding="utf-8",
+        )
+        write_job()
+        with mock.patch.object(mod.subprocess, "run", return_value=ok) as run:
+            out = _run_main(mod)
+        marker = json.loads(marker_path.read_text()) if marker_path.exists() else {}
+        assert_true(
+            "usage limit: pausa e marca a retomada no resets_at do job",
+            run.call_args_list[0].args[0][:3] == ["hermes", "cron", "pause"]
+            and marker.get("reason") == "usage_limit"
+            and marker.get("resume_after") == resets_at + mod.KEY_LIMIT_RESUME_MARGIN_S
+            and "Codex" in out,
+            f"(marcador={marker!r} saída={out!r})",
+        )
+
+        marker["resume_after"] = time.time() - 1
+        marker_path.write_text(json.dumps(marker))
+        write_job(enabled=False)
+        with mock.patch.object(mod.subprocess, "run", return_value=ok) as run:
+            out = _run_main(mod)
+        assert_true(
+            "usage limit: passado o reset, retoma e remove o marcador",
+            run.call_args_list[0].args[0][:3] == ["hermes", "cron", "resume"]
+            and not marker_path.exists(),
+            f"(saída={out!r})",
+        )
+
+        now = time.time()
+        log_path.unlink()
+        assert_true(
+            "usage limit: sem errors.log, sonda em USAGE_LIMIT_PROBE_S",
+            mod.usage_limit_resume_after(now) == now + mod.USAGE_LIMIT_PROBE_S,
+        )
+        assert_true(
+            "usage limit: 429 transitório não casa",
+            not mod.is_usage_limit_error("Error code: 429 - rate_limit_exceeded"),
+        )
+
+
 def key_limit_cases() -> None:
     """#10064: o watchdog pausa no 403 Key limit exceeded lido de `last_error`
     do job (sem pool exausto em auth.json), retoma depois da virada UTC e não
@@ -338,6 +405,7 @@ def main() -> int:
         )
 
     key_limit_cases()
+    usage_limit_cases()
 
     if FAILED:
         print("FALHOU")
