@@ -13,6 +13,8 @@ corrente no frontmatter (`version:`) e o comportamento ATUAL/operacional;
 este arquivo é o "porquê" de cada mudança — para quem investiga uma decisão
 passada, não para quem está rodando um tick.
 
+- 0.5.24 (24/12/2026): #16803/#16805 — guard de memória antes de delegar
+  (§3a) e `tsc` do worker pelo `run-heavy.ts`, fora do scope de 4 GB.
 - 0.5.23 (29/11/2026): #14473 — o tick abriu a #14463
   (`continuo/fix-14428-stack-followups-2`) com a #14461 da mesma #14428 ainda
   aberta e `continuo-escalado`: a claim do tick anterior tinha vencido

@@ -5,6 +5,9 @@
  * Só mede e responde: não mata processo nem limpa nada. Lógica pura em
  * `scripts/lib/memory-guard.ts`.
  *
+ * As vagas descontam o que um `diaria-heavy-*.scope` ativo ainda pode pedir
+ * (#16847, `heavy_pending_gib`). Sem `systemctl`, avisa e não desconta.
+ *
  * Origem: rodada de 24/12/2026, o `300` ficou sem memória e a sessão do Claude
  * caiu junto.
  *
@@ -29,12 +32,15 @@
  *   2 — não deu para medir (sem `/proc/meminfo`, ex.: Windows e macOS): aviso,
  *       o coordenador segue.
  */
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import {
   computeSlots,
   describeMemory,
   evaluateMemory,
+  heavyPendingBytes,
+  HEAVY_SCOPES_ARGS,
   parseMeminfo,
   resolveMinAvailableBytes,
   resolveUnitsInFlight,
@@ -46,6 +52,8 @@ import {
 
 export interface MemoryGuardDeps {
   readMeminfo: () => string;
+  /** Saída de `systemctl <HEAVY_SCOPES_ARGS>`; vazia sem scope ativo. */
+  readHeavyScopes: () => string;
   /** stdout: só a linha JSON do registro. */
   log: (msg: string) => void;
   warn: (msg: string) => void;
@@ -66,7 +74,8 @@ export function runMemoryGuard(
     deps.warn(`[mem-guard] ${w}`);
   }
 
-  const slotsFor = (usage: MemoryUsage) => computeSlots(usage.availableBytes, unitsInFlight ?? 0);
+  let heavyPending = 0;
+  const slotsFor = (usage: MemoryUsage) => computeSlots(usage.availableBytes, unitsInFlight ?? 0, heavyPending);
   const record = (veredito: MemoryGuardVerdict, usage: MemoryUsage | null, motivo?: string) =>
     deps.log(
       JSON.stringify({
@@ -76,6 +85,7 @@ export function runMemoryGuard(
         swap_free_gib: toGib(usage?.swapFreeBytes ?? null),
         min_available_gib: toGib(minAvailableBytes),
         units_in_flight: unitsInFlight,
+        heavy_pending_gib: toGib(heavyPending),
         vagas: usage === null ? null : slotsFor(usage),
         motivo,
       }),
@@ -99,13 +109,21 @@ export function runMemoryGuard(
     return unknown(`não deu para ler /proc/meminfo: ${(e as Error).message}`);
   }
   const usage = parseMeminfo(text);
-  const verdict = evaluateMemory(usage, minAvailableBytes, unitsInFlight ?? 0);
+  if (usage !== null) {
+    try {
+      heavyPending = heavyPendingBytes(deps.readHeavyScopes());
+    } catch (e) {
+      deps.warn(`[mem-guard] não li os scopes do run-heavy, vagas sem esse desconto: ${(e as Error).message}`);
+    }
+  }
+  const verdict = evaluateMemory(usage, minAvailableBytes, unitsInFlight ?? 0, heavyPending);
   if (usage === null || verdict === "unknown") return unknown("/proc/meminfo sem MemAvailable legível");
   if (usage.totalBytes !== null && minAvailableBytes >= usage.totalBytes) {
     deps.warn("[mem-guard] limiar >= MemTotal: nunca vai passar nesta máquina; conferir a flag e a env.");
   }
   record(verdict, usage);
-  const detail = describeMemory(usage, minAvailableBytes);
+  const heavy = heavyPending > 0 ? `, run-heavy ainda pode pedir ${toGib(heavyPending)} GiB` : "";
+  const detail = describeMemory(usage, minAvailableBytes) + heavy;
   if (verdict === "ok") {
     deps.warn(`[mem-guard] ok: ${detail}; vagas: ${slotsFor(usage)}`);
     return 0;
@@ -118,6 +136,13 @@ export function runMemoryGuard(
 if (isMainModule(import.meta.url)) {
   process.exitCode = runMemoryGuard(parseArgs(process.argv.slice(2)), process.env, {
     readMeminfo: () => readFileSync("/proc/meminfo", "utf8"),
+    readHeavyScopes: () =>
+      execFileSync("systemctl", HEAVY_SCOPES_ARGS, {
+        encoding: "utf8",
+        timeout: 10_000,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      }),
     log: (m) => console.log(m),
     warn: (m) => console.warn(m),
   });

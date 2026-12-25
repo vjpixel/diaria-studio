@@ -11,7 +11,8 @@
  *
  * Passar no limiar não basta para abrir a onda inteira: cada unidade roda um
  * `tsc` de quase 4 GiB (medido no `300` em 24/12/2026), por isso o guard
- * também calcula quantas unidades cabem (`computeSlots`).
+ * também calcula quantas unidades cabem (`computeSlots`), descontando o que
+ * um `run-heavy` ativo ainda pode consumir (`heavyPendingBytes`, #16847).
  */
 
 export const DEFAULT_MIN_AVAILABLE_GB = 8;
@@ -44,13 +45,40 @@ export function parseMeminfo(text: string): MemoryUsage | null {
   return { availableBytes, totalBytes: bytes("MemTotal"), swapFreeBytes: bytes("SwapFree") };
 }
 
+/** Argumentos do `systemctl` que alimentam `heavyPendingBytes`. */
+export const HEAVY_SCOPES_ARGS = [
+  "--user",
+  "show",
+  "diaria-heavy-*.scope",
+  "--property=ActiveState,MemoryMax,MemoryCurrent",
+];
+
+/**
+ * Pura. Quanto os scopes do `run-heavy` ainda podem pedir, a partir da saída de
+ * `systemctl show` (um bloco `Campo=valor` por unit, separados por linha vazia).
+ * Vale o MAIOR `MemoryMax - MemoryCurrent`, não a soma: o `flock` roda um por
+ * vez, e somar os da fila descontaria memória que nunca é pedida ao mesmo
+ * tempo. Sem `MemoryCurrent` legível conta o teto inteiro.
+ */
+export function heavyPendingBytes(showOutput: string): number {
+  let pending = 0;
+  for (const block of showOutput.split(/\n\s*\n/)) {
+    const field = (name: string) => new RegExp(`^${name}=(.*)$`, "m").exec(block)?.[1].trim() ?? "";
+    const max = field("MemoryMax");
+    if (!["active", "activating"].includes(field("ActiveState")) || !/^\d+$/.test(max)) continue;
+    const current = field("MemoryCurrent");
+    pending = Math.max(pending, Number(max) - (/^\d+$/.test(current) ? Number(current) : 0));
+  }
+  return pending;
+}
+
 /**
  * Pura. Quantas unidades ainda cabem. As em voo são descontadas mesmo que já
  * estejam consumindo memória (contam duas vezes): algumas ainda não chegaram
  * ao `tsc`, e errar para menos é o lado seguro.
  */
-export function computeSlots(availableBytes: number, unitsInFlight: number): number {
-  const fit = Math.floor((availableBytes - RESERVE_GB * GIB) / (PER_UNIT_GB * GIB));
+export function computeSlots(availableBytes: number, unitsInFlight: number, heavyPending = 0): number {
+  const fit = Math.floor((availableBytes - heavyPending - RESERVE_GB * GIB) / (PER_UNIT_GB * GIB));
   return Math.max(0, fit - unitsInFlight);
 }
 
@@ -59,10 +87,11 @@ export function evaluateMemory(
   usage: MemoryUsage | null,
   minAvailableBytes: number,
   unitsInFlight = 0,
+  heavyPending = 0,
 ): MemoryGuardVerdict {
   if (usage === null || !Number.isFinite(usage.availableBytes) || usage.availableBytes < 0) return "unknown";
   if (usage.availableBytes < minAvailableBytes) return "low";
-  return computeSlots(usage.availableBytes, unitsInFlight) === 0 ? "sem-vaga" : "ok";
+  return computeSlots(usage.availableBytes, unitsInFlight, heavyPending) === 0 ? "sem-vaga" : "ok";
 }
 
 /** Flag > variável de ambiente > default. Valor inválido cai no próximo nível e entra em `warnings`. */
