@@ -32,28 +32,15 @@
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, join, relative, sep } from "node:path";
-import { RCLONE_CONFLICT_SUFFIX_RE } from "./sync-conflict-copy.ts";
+import { ARCHIVE_DIR_PREFIX, brtStampAAMMDD, conflictChainOriginalName } from "./sync-conflict-copy.ts";
 
-/** Pasta de arquivamento: `_conflitos-{qualquer coisa}`. Nunca varrida. */
-export const ARCHIVE_DIR_PREFIX = "_conflitos-";
+export { ARCHIVE_DIR_PREFIX, brtStampAAMMDD, conflictChainOriginalName };
 
 /** Diretórios que a varredura não desce. */
 const SKIP_DIR_NAMES = new Set([".git", "node_modules"]);
 
 /** Acima disso o JSON/JSONL não é parseado (validade cai para "não vazio"). */
 export const MAX_PARSE_BYTES = 64 * 1024 * 1024;
-
-/**
- * Nome do original de uma cópia `.conflictN`, removendo o sufixo em cadeia
- * (`s.json.conflict1.conflict3` → `s.json`). `null` sem sufixo, ou se sobrar
- * nome vazio.
- */
-export function conflictChainOriginalName(name: string): string | null {
-  if (!RCLONE_CONFLICT_SUFFIX_RE.test(name)) return null;
-  let cur = name;
-  while (RCLONE_CONFLICT_SUFFIX_RE.test(cur)) cur = cur.replace(RCLONE_CONFLICT_SUFFIX_RE, "");
-  return cur.length > 0 ? cur : null;
-}
 
 export type Validity = { ok: true } | { ok: false; why: string };
 
@@ -312,11 +299,6 @@ export interface TriagePlan {
   /** Sufixo da pasta de arquivamento (`_conflitos-{stamp}`). */
   stamp: string;
   entries: TriageEntry[];
-}
-
-/** AAMMDD em BRT (UTC-3, sem horário de verão desde 2019). */
-export function brtStampAAMMDD(nowMs: number): string {
-  return new Date(nowMs - 3 * 3600_000).toISOString().slice(2, 10).replace(/-/g, "");
 }
 
 export function buildTriagePlan(root: string, opts: { nowMs?: number; stamp?: string } = {}): TriagePlan {

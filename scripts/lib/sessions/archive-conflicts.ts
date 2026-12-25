@@ -17,8 +17,7 @@
 
 import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { ARCHIVE_DIR_PREFIX, brtStampAAMMDD, conflictChainOriginalName } from "../conflict-copy-triage.ts";
-import { isRcloneConflictName } from "../sync-conflict-copy.ts";
+import { ARCHIVE_DIR_PREFIX, brtStampAAMMDD, conflictChainOriginalName, isRcloneConflictName } from "../sync-conflict-copy.ts";
 import { isMergeGrantLive } from "./merge-grant.ts";
 import { listSessionFiles, machineTag, readJsonSafe, sessionsDir, warnIoError } from "./store.ts";
 import type { SessionRecord } from "./types.ts";
