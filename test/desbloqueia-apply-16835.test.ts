@@ -318,6 +318,56 @@ describe("#16835 — desbloqueia-apply", () => {
     assert.equal(decisions(w, 1).length, 1);
   });
 
+  const falhaNoComentarioDaDecisao = (w: ReturnType<typeof world>): GhRunFn => (args, cwd) =>
+    args[1] === "comment" && args.some((a) => a.startsWith("<!-- decisao-editor"))
+      ? { status: 1, stdout: "", stderr: "HTTP 502" }
+      : w.ghRun(args, cwd);
+
+  it("#16968: agendada roteada sem a decisão, barrada na retomada, sai falhou (com ou sem estado)", () => {
+    for (const comEstado of [true, false]) {
+      const w = world({ 1: {} });
+      const itens = [item(w, 1, { track: "agendada", until: "2027-01-15", reason: "reavaliar em janeiro" })];
+      const first = run(w, itens, { ghRun: falhaNoComentarioDaDecisao(w) });
+      assert.equal(first.results[0].status, "falhou");
+      w.data.get(1)!.comments.push(comment("espera!", "2026-12-24T20:00:30Z"));
+      w.writes.length = 0;
+      const second = run(w, itens, comEstado ? { state: first.state } : {});
+      assert.equal(second.results[0].status, "falhou", second.results[0].detail);
+      assert.match(second.results[0].detail, /rota já publicada por este plano; decisão não registrada na issue: comentário novo/);
+      assert.deepEqual(w.writes, []);
+    }
+  });
+
+  it("#16968: rota igual de outra rodada não conta como rota deste plano", () => {
+    const w = world({ 1: {} });
+    run(w, [item(w, 1, { action: "rotear", pergunta: undefined, resposta: undefined })]);
+    const itens = [item(w, 1)];
+    const lido = { plan: { plano: "rodada-2", itens } };
+    w.hooks.afterComment = () => w.data.get(1)!.comments.push(comment("espera!", "2026-12-24T20:00:30Z"));
+    run(w, itens, lido);
+    w.hooks.afterComment = undefined;
+    const again = run(w, itens, lido);
+    assert.equal(again.results[0].status, "falhou", again.results[0].detail);
+    assert.match(again.results[0].detail, /não roteada: comentário novo/);
+  });
+
+  it("#16968: bloqueio visto só na releitura, com a rota já publicada, não diz 'não roteada'", () => {
+    const w = world({ 1: {} });
+    const itens = [item(w, 1)];
+    run(w, itens);
+    let reads = 0;
+    const ghRun: GhRunFn = (args, cwd) => {
+      // Chega um comentário entre a 1ª leitura da thread e a releitura.
+      if (args[0] === "api" && args.some((a) => a.includes("/comments")) && ++reads === 2) {
+        w.data.get(1)!.comments.push(comment("espera!", "2026-12-24T20:00:30Z"));
+      }
+      return w.ghRun(args, cwd);
+    };
+    const { results } = run(w, itens, { ghRun });
+    assert.equal(results[0].status, "pulado", results[0].detail);
+    assert.doesNotMatch(results[0].detail, /não roteada/);
+  });
+
   it("claim que não soltou aparece no detalhe", () => {
     const w = world({ 1: {} });
     const at = "2026-12-24T19:00:00Z";
