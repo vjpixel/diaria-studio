@@ -233,7 +233,10 @@ comum (`scripts/run-task.ts`), não em cada script:
   com o caminho e o erro. O Neo não age (fail-closed, exit 1); `.env`
   ilegível no Neo também é exit 1, com a causa real (#12993). Falha só na renovação de um
   lease próprio ativo é aviso: a task roda.
-- Task `critical` no Windows sem `--failover-standby` é recusada.
+- Task `critical` sem `--failover-standby` só roda no `300` (Linux, hostname
+  `300`, #16987): no Neo, no Mac ou em outro Linux é recusada com exit 1.
+  Renomear o `300` exige atualizar `SERVER_300_MACHINE_ID`
+  (`scripts/lib/machine-id.ts`).
 - Kill switch, só no `300`: `DIARIA_FAILOVER_LEASE=off`.
 
 O KV não tem escrita condicional; depois de gravar, a task relê e só age se o

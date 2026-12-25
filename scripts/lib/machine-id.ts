@@ -77,7 +77,8 @@ export const SERVER_300_MACHINE_ID = "300";
 /**
  * #15549 — "esta execução roda no `300`?", para estado que só o `300` escreve
  * em `data/` (escritor único por arquivo, sem cópia de conflito do Drive).
- * Mesmo sinal de `scripts/data-conflict-alarm.ts`: hostname.
+ * Mesmo sinal de `scripts/data-conflict-alarm.ts`: hostname. O gate de failover
+ * também usa: task `critical` sem `--failover-standby` só roda no `300` (#16987).
  */
 export function is300Machine(id: string = getMachineId()): boolean {
   return id.trim().toLowerCase() === SERVER_300_MACHINE_ID;
