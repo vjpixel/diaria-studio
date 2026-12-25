@@ -3,12 +3,12 @@
  *
  * Modo interno das páginas `/evento/agente-ia/*`, `/guia/agente-ia` e `/produto/conteudo-autentico`:
  * `?interno=1` grava um marcador no localStorage, `?interno=0` apaga. Com o
- * marcador, nenhuma chamada ao pixel da Meta, ao GTM nem ao beacon do clique;
+ * marcador, nenhuma chamada ao pixel da Meta nem ao GTM;
  * o link para o checkout continua funcionando e a página mostra um aviso.
  *
  * Cobre: o bootstrap inline (executado num `vm`), o HTML das 5 páginas (o
  * bootstrap vem antes do GTM e do pixel, e os dois só rodam fora do modo
- * interno) e os dois `script.js` com o modo ligado e desligado.
+ * interno) e os `script.js` com o modo ligado e desligado.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -28,7 +28,6 @@ const PAGES = ["evento/agente-ia", "guia/agente-ia", "produto/conteudo-autentico
   name: p,
   html: readFileSync(join(PUBLIC, p, "index.html"), "utf8"),
 }));
-const EVENTO_JS = readFileSync(join(PUBLIC, "evento/agente-ia/script.js"), "utf8");
 const GUIA_JS = readFileSync(join(PUBLIC, "guia/agente-ia/script.js"), "utf8");
 const PRODUTO_JS = readFileSync(join(PUBLIC, "produto/conteudo-autentico/b/script.js"), "utf8");
 
@@ -199,11 +198,10 @@ function runPage(js: string, interno: boolean, search = "?utm_source=meta&fbclid
 
 describe("#10080 script.js com o modo interno", () => {
   for (const [name, js] of [
-    ["evento", EVENTO_JS],
     ["guia", GUIA_JS],
     ["produto", PRODUTO_JS],
   ] as const) {
-    it(`${name}: ligado — nenhuma chamada ao fbq nem ao beacon, aviso na página, clique segue para o checkout`, () => {
+    it(`${name}: ligado — nenhuma chamada ao fbq, aviso na página, clique segue para o checkout`, () => {
       const r = runPage(js, true);
       assert.equal(r.fbqCalls.length, 0);
       assert.equal(r.beacons.length, 0);
@@ -224,7 +222,6 @@ describe("#10080 script.js com o modo interno", () => {
       assert.ok(r.fbqCalls.length >= 2, "visita e clique");
       assert.equal(r.appended.length, 0);
       assert.match(r.href, /^https:\/\/pay\.hotmart\.com\//);
-      if (name === "evento") assert.deepEqual(r.beacons, ["/evento/agente-ia/clique"]);
     });
   }
 });

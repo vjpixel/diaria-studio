@@ -86,21 +86,6 @@ import { weakEtag, toHttpDate, conditionalNotModified } from "../../../scripts/l
 // workers/cursos e workers/livros (#5703), que por sua vez generalizou o
 // que nasceu em workers/arquivo (#4909 item 2).
 import { matchIndexNowKeyPath } from "../../../scripts/lib/shared/indexnow-key-route.ts";
-// #8982: CliqueIngresso perdia quase todo o clique real (navegação cancelava
-// o pixel) — o beacon reenvia o MESMO evento via CAPI, dedupado pela Meta
-// contra o disparo client-side pelo par (event_name, event_id). Ver docstring
-// completa em click-beacon.ts.
-import {
-  parseClickBeaconBody,
-  validateClickBeacon,
-  clickBeaconCustomData,
-  CLICK_BEACON_ENDPOINT,
-} from "../../../scripts/lib/shared/click-beacon.ts";
-import {
-  extractMetaCapiClientSignals,
-  sendMetaCapiCustomEvent,
-  logMetaCapiSendResult,
-} from "../../../scripts/lib/shared/meta-capi.ts";
 // #10082: abandono de carrinho da Hotmart (webhook), gravado sem dados
 // pessoais — ver docstring de hotmart-abandono.ts.
 import {
@@ -197,13 +182,6 @@ export interface Env {
    *  Serve `GET /{INDEXNOW_KEY}.txt` — é assim que o Bing confirma que quem
    *  pinga é dono do host. Ausente = nenhuma rota nova (fallback normal). */
   INDEXNOW_KEY?: string;
-  /** #8982: mesmo secret dos workers `poll`/`cursos`/`reativar`
-   *  (`wrangler secret put META_CAPI_ACCESS_TOKEN --name diaria-site`) — o
-   *  beacon de `CliqueIngresso_{A|B}` reenvia via CAPI. Ausente = no-op
-   *  fail-soft (`sendMetaCapiCustomEvent` retorna `not_configured`), o
-   *  beacon sempre responde 204 de qualquer forma — nunca bloqueia o
-   *  clique real. */
-  META_CAPI_ACCESS_TOKEN?: string;
   /** #10082: hottok da conta Hotmart (Ferramentas > Webhook), comparado com o
    *  cabeçalho `X-HOTMART-HOTTOK` de cada chamada do webhook. Provisionado
    *  com `wrangler secret put HOTMART_HOTTOK --name diaria-site`. Ausente =
@@ -587,55 +565,6 @@ async function handleQuizNivelResultados(request: Request, env: Env, reqUrl: URL
   });
 }
 
-/**
- * #8982: `POST /evento/agente-ia/clique` — beacon do clique em
- * `.checkout-link` (ver `workers/site/public/evento/agente-ia/script.js`).
- * SEMPRE responde 204, mesmo em corpo malformado/variante inválida/Meta
- * fora do ar — o clique real já foi registrado client-side (`fbq
- * trackCustom`); isto é só o reforço server-side que sobrevive à navegação
- * que o clique dispara em seguida. `ctx.waitUntil` adia o envio CAPI pra
- * depois da resposta (mesmo padrão de `workers/poll/src/subscribe.ts`,
- * #5504) — mas aqui a resposta em si não carrega nada que dependa do envio,
- * então nem `await` faria diferença visível; `waitUntil` só garante que o
- * isolate não seja reciclado antes do fetch pra Meta terminar.
- */
-async function handleAgenteIaClique(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
-  try {
-    const raw = await request.text();
-    const parsed = parseClickBeaconBody(raw);
-    const v = validateClickBeacon(parsed);
-    if (v.ok) {
-      const clientSignals = extractMetaCapiClientSignals(request.headers, {
-        fbcBody: parsed.fbc,
-        fbpBody: parsed.fbp,
-        externalIdBody: parsed.externalId,
-      });
-      const referer = request.headers.get("Referer");
-      const eventSourceUrl = referer || new URL(request.url).origin + "/evento/agente-ia/";
-      const send = sendMetaCapiCustomEvent(
-        {
-          eventName: v.eventName,
-          eventId: v.eventId,
-          eventSourceUrl,
-          // #10079: posicao + origem da visita (origem/utm_campaign/utm_content).
-          customData: clickBeaconCustomData(parsed, v),
-          clientSignals,
-        },
-        { accessToken: env.META_CAPI_ACCESS_TOKEN },
-      );
-      const logged = logMetaCapiSendResult(send, "site", eventSourceUrl);
-      if (ctx && typeof ctx.waitUntil === "function") {
-        ctx.waitUntil(logged);
-      } else {
-        await logged;
-      }
-    }
-  } catch {
-    // fail-soft total — o beacon nunca pode falhar visivelmente pro cliente.
-  }
-  return new Response(null, { status: 204 });
-}
-
 /** Casa `/p/{slug}` (com ou sem barra final — `html_handling` já resolve a
  * canonicalização pro asset, mas o fallback precisa aceitar as duas formas
  * ANTES de o asset lookup decidir isso). Pura, exportada pra teste. */
@@ -794,11 +723,6 @@ import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 import { withSecurityHeaders } from "../../../scripts/lib/shared/security-headers.ts"; // #16389
 export default withSecurityHeaders(withPageUsage("site", {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
-    // #8982: beacon do clique em .checkout-link (evento/agente-ia) — cedo,
-    // mesmo racional de /img/{key} e /confirmada abaixo (rota, não asset).
-    if (request.method === "POST" && new URL(request.url).pathname === CLICK_BEACON_ENDPOINT) {
-      return handleAgenteIaClique(request, env, ctx);
-    }
     // #10082: webhook da Hotmart e leitura dos abandonos — rotas, não assets.
     // Aceita com ou sem barra final (o painel da Hotmart não segue redirect).
     {
@@ -912,16 +836,6 @@ export default withSecurityHeaders(withPageUsage("site", {
       target.search = reqUrl.search;
       return Response.redirect(target.toString(), 302);
     }
-
-    // #8563: /evento/agente-ia — hospedado como asset ESTÁTICO em
-    // public/evento/agente-ia/ (cópia real dos arquivos da página do workshop,
-    // #8563 follow-up). Substituiu o proxy reverso desta mesma issue — o
-    // editor forneceu os arquivos originais, então servir direto via
-    // `env.ASSETS` (nenhum código de rota aqui) esconde o domínio
-    // chatgpt.site com menos risco que um proxy (sem dependência de rede
-    // externa, sem o problema de asset relativo resolvendo contra o host
-    // errado). Nenhuma rota especial necessária — cai no `env.ASSETS.fetch`
-    // padrão como qualquer outra página do site.
 
     // #8355: arquivo de chave do IndexNow — mesmo padrão de
     // workers/cursos/workers/livros (#5703), que generalizou o que nasceu

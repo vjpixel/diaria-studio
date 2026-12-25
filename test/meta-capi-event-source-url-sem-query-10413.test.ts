@@ -15,7 +15,6 @@ import assert from "node:assert/strict";
 
 import {
   buildCompleteRegistrationEvent,
-  buildMetaCapiCustomEvent,
   buildMetaCapiLogEvent,
   sanitizeEventSourceUrl,
 } from "../scripts/lib/shared/meta-capi.ts";
@@ -56,10 +55,6 @@ describe("#10413 — builders sanitizam todo chamador", () => {
     const ev = await buildCompleteRegistrationEvent({ email: EMAIL, eventSourceUrl: DIRTY, eventName: "Reactivation" });
     assertClean(ev.event_source_url);
     assert.equal(ev.event_source_url, "https://reativar.diaria.workers.dev/");
-  });
-  it("buildMetaCapiCustomEvent", () => {
-    const ev = buildMetaCapiCustomEvent({ eventName: "CliqueIngresso_A", eventId: "e1", eventSourceUrl: DIRTY });
-    assertClean(ev.event_source_url);
   });
   it("buildMetaCapiLogEvent também não loga a query", () => {
     const ev = buildMetaCapiLogEvent({ ok: true, status: 200 }, "reativar", DIRTY);
