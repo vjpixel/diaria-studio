@@ -23,6 +23,7 @@ import {
   replyInThread,
   type GmailMessage,
   type GmailPart,
+  textToHtml,
   type ReplyOptions,
 } from "../scripts/lib/gmail-reply.ts";
 import { main } from "../scripts/gmail-reply.ts";
@@ -77,6 +78,10 @@ interface FakeOptions {
   /** drafts.send falha; `delivered` diz se a mensagem saiu mesmo assim. */
   sendFails?: { delivered: boolean };
   duplicate?: boolean;
+  /** Gmail trocando o From só no envio, com o rascunho certo. */
+  rewriteFromOnSend?: boolean;
+  /** A leitura do remetente, depois de achar o enviado, falha. */
+  sentReadFails?: boolean;
   deleteFails?: boolean;
   original?: GmailMessage;
 }
@@ -103,6 +108,9 @@ function fakeGmail(opts: FakeOptions = {}) {
       });
     if (path === "/threads/t1") return json({ id: "t1", messages: messages.filter((m) => !m.labelIds?.includes("DRAFT")) });
     if (path === "/messages") return json({ messages: messages.filter((m) => m.labelIds?.includes("SENT")) });
+    if (method === "GET" && path.startsWith("/messages/") && path !== "/messages/m1") {
+      if (opts.sentReadFails) return new Response("backend error", { status: 503 });
+    }
     if (method === "GET" && path.startsWith("/messages/")) return json(byId(path.split("/")[2]));
     if (method === "POST" && path === "/drafts") {
       const { message } = JSON.parse(init!.body as string);
@@ -117,6 +125,10 @@ function fakeGmail(opts: FakeOptions = {}) {
       const { id } = JSON.parse(init!.body as string);
       const deliver = !opts.sendFails || opts.sendFails.delivered;
       const sent = { ...byId(drafts.get(id)!), id: `s${++seq}`, labelIds: ["SENT"] };
+      if (opts.rewriteFromOnSend) {
+        const headers = sent.payload!.headers!.map((h) => (h.name === "From" ? { ...h, value: `Dono <${PRIMARY}>` } : h));
+        sent.payload = { ...sent.payload, headers };
+      }
       if (deliver) {
         messages.splice(messages.findIndex((m) => m.id === drafts.get(id)), 1, sent);
         drafts.delete(id);
@@ -181,6 +193,41 @@ test("cabeçalhos: endereços com vírgula no nome e encoded-words longas", () =
   const encoded = encodeHeaderText(long);
   assert.ok(encoded.split("\r\n ").every((w) => w.length <= 75));
   assert.equal(decodeWords(encoded.replace(/\r\n /g, " ")), long);
+});
+
+test("URL entre <> ou aspas não leva a pontuação para o href (#16896)", () => {
+  for (const [open, close] of [["<", ">"], ['"', '"'], ["'", "'"], ["“", "”"], ["«", "»"]]) {
+    const html = textToHtml(`veja ${open}https://a.com/x${close} hoje`);
+    assert.ok(html.includes('<a href="https://a.com/x">https://a.com/x</a>'), html);
+  }
+  assert.ok(textToHtml("<https://a.com/x>").includes("&lt;<a "));
+  assert.ok(textToHtml("https://a.com/?a=1&b=2").includes('href="https://a.com/?a=1&amp;b=2"'));
+  assert.ok(textToHtml("https://a.com/O'Brien").includes(`href="https://a.com/O'Brien"`));
+});
+
+test("mais de um destinatário é recusado (#16896)", () => {
+  const from = { email: ALIAS, name: "" };
+  for (const value of ["a@example.com, b@example.com", "Ana @ Acme, Inc <ana@example.com>"])
+    assert.throws(() => buildPlan(incoming({ "Reply-To": value }), from, [ALIAS], BODY), /mais de um destinatário/);
+  const plan = buildPlan(incoming({ From: "Silva, Ana <ana@example.com>" }), from, [ALIAS], BODY);
+  assert.deepEqual(plan.to, ["ana@example.com"]);
+});
+
+test("remetente do enviado diferente do alias é erro com envio feito (#16896)", async () => {
+  const g = fakeGmail({ rewriteFromOnSend: true });
+  await assert.rejects(
+    draftAndSend(g),
+    (e: GmailReplyError) => e.maybeSent && /com o remetente dono@example\.com/.test(e.message),
+  );
+  assert.equal(g.sends(), 1);
+});
+
+test("falha ao reler o enviado não vira sucesso (#16896)", async () => {
+  const g = fakeGmail({ sentReadFails: true });
+  await assert.rejects(
+    draftAndSend(g),
+    (e: GmailReplyError) => e.maybeSent && /não consegui conferir o remetente/.test(e.message),
+  );
 });
 
 test("padrão: cria rascunho pelo alias e não envia; repetir não duplica", async () => {
