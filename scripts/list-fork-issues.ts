@@ -55,7 +55,7 @@ function fetchForkIssues(): { ok: true; issues: ForkIssueSummary[] } | { ok: fal
     const issues = parseForkIssuesJson(raw);
     if (issues.length === 0) return { ok: true, issues };
     // #16365: o fork também é público. Issue de autor sem vínculo não entra na fila.
-    const authors = fetchOpenItemAuthors(FORK_REPO, (a) => spawnSync("gh", a, { encoding: "utf8", timeout: 30_000 }));
+    const authors = fetchOpenItemAuthors(FORK_REPO, (a, timeout) => spawnSync("gh", a, { encoding: "utf8", timeout }));
     if ("error" in authors) return { ok: false, reason: authors.error };
     return {
       ok: true,
