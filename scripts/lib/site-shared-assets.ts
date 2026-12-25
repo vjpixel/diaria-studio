@@ -5,6 +5,8 @@
  * os troca por referência a `/assets/comum/{hash}.{css,js}`. O nome é o hash
  * do conteúdo: o arquivo é imutável (cache de 1 ano em `public/_headers`) e
  * NUNCA pode ser apagado enquanto uma página já publicada apontar para ele.
+ * Vale para `git revert` do #16906: manter `public/assets/comum/`
+ * (`test/site-assets-comum-refs-16907.test.ts` reprova quem apagar).
  *
  * A troca é no mesmo lugar do documento, então a ordem da cascata CSS e a
  * ordem de execução dos scripts não mudam. O `<script src>` sai sem

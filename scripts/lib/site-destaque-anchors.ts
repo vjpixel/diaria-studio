@@ -38,8 +38,10 @@
  * (`backfillDestaqueAnchors`): âncora com o script antigo é exatamente o
  * pop-up na chegada que a decisão de 07/09/2026 (#7576) proíbe.
  */
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { editionCtaScript } from "./edition-page-cta.ts";
-import { externalizeInlineBlocks } from "./site-shared-assets.ts"; // #13995
+import { externalizeInlineBlocks, SHARED_ASSETS_REL_DIR, SHARED_ASSETS_URL } from "./site-shared-assets.ts"; // #13995
 import { stripHtmlBasic } from "./strip-html.ts";
 import { escHtml } from "./html-escape.ts";
 
@@ -163,12 +165,36 @@ export function injectDestaqueAnchors(html: string): string {
   });
 }
 
+/** Linha que só o script do modal (`editionCtaScript`) tem, em qualquer versão. */
+const CTA_SCRIPT_MARKER = 'var modal = document.getElementById("diaria-cta-modal");';
+
+/** Lê um arquivo de `/assets/comum` pelo nome; `undefined` se não existe. */
+export type SharedAssetReader = (name: string) => string | undefined;
+
+const readRepoSharedAsset: SharedAssetReader = (name) => {
+  const file = join(resolve(import.meta.dirname, "..", ".."), SHARED_ASSETS_REL_DIR, name);
+  return existsSync(file) ? readFileSync(file, "utf8") : undefined;
+};
+
+/**
+ * #16907: localiza a referência ao script do modal já em arquivo comum, de
+ * QUALQUER versão. O nome é o hash do conteúdo, então só o conteúdo diz qual
+ * dos arquivos referenciados é o do modal.
+ */
+function findCtaScriptRef(html: string, readAsset: SharedAssetReader): { start: number; end: number } | undefined {
+  const re = new RegExp(`<script src="${SHARED_ASSETS_URL}/([0-9a-f]+\\.js)"></script>`, "g");
+  for (const m of html.matchAll(re)) {
+    if (readAsset(m[1])?.includes(CTA_SCRIPT_MARKER)) return { start: m.index, end: m.index + m[0].length };
+  }
+  return undefined;
+}
+
 /**
  * Localiza o `<script>` do modal de assinatura (o de `editionCtaScript`) numa
  * página já renderizada. Reconhecido pela linha que só ele tem.
  */
 function findCtaScriptBlock(html: string): { start: number; end: number } | undefined {
-  const marker = 'var modal = document.getElementById("diaria-cta-modal");';
+  const marker = CTA_SCRIPT_MARKER;
   const at = html.indexOf(marker);
   if (at < 0) return undefined;
   const start = html.lastIndexOf("<script>", at);
@@ -185,23 +211,39 @@ export interface DestaqueAnchorBackfillResult {
   changed: boolean;
   /** Por que a página ficou como estava, quando ficou. */
   skipped?: "sem-manchetes" | "sem-script-do-modal" | "ja-atualizada";
+  /** Arquivos comuns que `html` passou a referenciar: gravar ANTES da página (`writeSharedAssets`). */
+  assets?: Map<string, string>;
 }
 
 /**
  * Pure: backfill de uma página já publicada. Aplica as âncoras E troca o
  * script do modal pelo atual, juntos ou nenhum dos dois — âncora com o
  * script antigo abre o modal na chegada (ver docstring do módulo).
+ *
+ * Em página com o script em `/assets/comum` (#13995), a troca é da referência:
+ * o arquivo antigo fica (outras páginas apontam para ele) e o novo volta em
+ * `assets`. `readAsset` default lê a pasta commitada do repo.
  */
-export function backfillDestaqueAnchors(html: string): DestaqueAnchorBackfillResult {
+export function backfillDestaqueAnchors(
+  html: string,
+  readAsset: SharedAssetReader = readRepoSharedAsset,
+): DestaqueAnchorBackfillResult {
   const anchored = injectDestaqueAnchors(html);
   const hasAnchors = hasDestaqueAnchors(anchored);
   if (!hasAnchors) return { html, changed: false, skipped: "sem-manchetes" };
 
   // #13995: página com o script em arquivo comum, na versão atual: só âncoras.
-  if (anchored.includes(externalizeInlineBlocks(editionCtaScript()).html)) {
+  const current = externalizeInlineBlocks(editionCtaScript());
+  if (anchored.includes(current.html)) {
     return anchored === html
       ? { html, changed: false, skipped: "ja-atualizada" }
       : { html: anchored, changed: true };
+  }
+
+  const ref = findCtaScriptRef(anchored, readAsset);
+  if (ref) {
+    const swapped = anchored.slice(0, ref.start) + current.html + anchored.slice(ref.end);
+    return { html: swapped, changed: true, assets: current.assets };
   }
 
   const block = findCtaScriptBlock(anchored);
