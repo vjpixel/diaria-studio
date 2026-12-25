@@ -705,7 +705,7 @@ escritor por fase, o `300` só cria e o Neo só atualiza).
 | Diaria-Video-Montage-Disk-Alarm | daily 13:40 | armada | `scripts/video-montage-disk-alarm.ts` | `video-montage-disk-alarm/.alarm-check.log` |  | G10 |
 | Diaria-Tmp-Disk-Alarm | interval 6h | armada | `scripts/tmp-disk-alarm.ts` | `tmp-disk-alarm/.alarm-check.log` |  | G10 |
 | Diaria-Site-Page-Merge-Check | daily 05:15 | armada | `scripts/check-site-page-merge.ts` | `site-page-merge-check/.check.log` |  | G10 |
-| Diaria-Gc-Data-Dir-Weekly | weekly Saturday 03:40 | armada | `scripts/gc-data-dir.ts` | `gc-data-dir/.gc.log` | `editions` | G1, G10 |
+| Diaria-Gc-Data-Dir-Weekly | weekly Saturday 03:40 | armada | `scripts/gc-data-dir.ts`, `scripts/prune-logs.ts` | `gc-data-dir/.gc.log` | `editions` | G1, G10 |
 | Diaria-Weekly-Cleanup | weekly Saturday 05:45 | desativada | `scripts/weekly-cleanup.ts` | `weekly-cleanup/.cleanup.log` | `editions` | G10 |
 
 | Diaria-LinkedIn-Weekly-Postpublish-Alarm | interval 2h | declarada | `scripts/linkedin-weekly-postpublish-alarm.ts` | `weekly/.linkedin-postpublish-alarm.log` | `weekly`, `social-schedule-rotation.jsonl`, `run-log.jsonl` | G10 |

@@ -2,8 +2,8 @@
  * scripts/prune-logs.ts (#16392)
  *
  * Aplica a retenção de `scripts/lib/log-retention.ts` aos logs das tasks do
- * registro e aos segmentos do run-log. Só manual: nenhuma task o roda até o
- * editor decidir o prazo.
+ * registro e aos segmentos do run-log. Roda toda semana com `--apply`, como
+ * passo da task `Diaria-Gc-Data-Dir-Weekly` (#16887).
  *
  * Uso: npx tsx scripts/prune-logs.ts [--apply] [--data-root <path>]
  * Sem `--apply` só lista. A saída leva caminho e tamanho, nunca conteúdo.
