@@ -246,7 +246,7 @@ export const INTEGRATIONS: IntegrationDef[] = [
     kind: "api",
     envVars: ["GEMINI_API_KEY"],
     probe: "env-only",
-    note: "Texto: tradução do É IA? e embeddings. Imagem só em uso manual pago (--allow-paid-api, #16277).",
+    note: "Texto: tradução do É IA?. Imagem só em uso manual pago (--allow-paid-api, #16277).",
   },
   {
     id: "instagram",

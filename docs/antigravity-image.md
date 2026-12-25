@@ -12,7 +12,7 @@ Regra do editor (22/12/2026): toda imagem sai por assinatura, `agy` ou Codex
 gerador ou fallback no schema, no resolvedor, no preflight e no invariante
 `image-generator-key-set`. Os scripts `gemini-image.js`, `openai-image.js` e
 `cloudflare-image.js` só rodam à mão, com `--allow-paid-api`. Texto (tradução,
-embeddings, monitor GEO) segue pela API.
+monitor GEO) segue pela API.
 
 | Uso | Gerador | Reserva |
 |---|---|---|

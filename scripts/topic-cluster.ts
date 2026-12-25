@@ -340,11 +340,20 @@ async function main(): Promise<number | void> {
   const args = parseArgs(process.argv.slice(2));
   const inPath = args.in;
   const outPath = args.out;
-  const threshold = args.threshold ? parseFloat(args.threshold) : DEFAULT_THRESHOLD;
+  const threshold = args.threshold === undefined ? DEFAULT_THRESHOLD : Number(args.threshold);
 
   if (!inPath) {
     console.error(
       "Uso: topic-cluster.ts --in <categorized.json> [--out <clustered.json>] [--threshold 0.5]",
+    );
+    return 1;
+  }
+
+  // NaN ou fora de (0,1] não formaria cluster nenhum (ou juntaria tudo) com exit 0.
+  const missingValue = process.argv.includes("--threshold") && args.threshold === undefined;
+  if (missingValue || !Number.isFinite(threshold) || threshold <= 0 || threshold > 1) {
+    console.error(
+      `topic-cluster: --threshold inválido (${args.threshold ?? "sem valor"}); use um número em (0, 1].`,
     );
     return 1;
   }

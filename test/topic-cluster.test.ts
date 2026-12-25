@@ -473,3 +473,26 @@ describe("#10440: cluster não funde eventos distintos por placeholder/boilerpla
     assert.equal(clusters.length, 2);
   });
 });
+
+describe("topic-cluster CLI recusa --threshold inválido (PR #17046)", () => {
+  for (const extra of [["--threshold", "abc"], ["--threshold", "0"], ["--threshold", "1.5"], ["--threshold", "0.5abc"], ["--threshold="], ["--threshold"]]) {
+    it(`${extra.join(" ")} → exit 1 sem escrever output`, () => {
+      const dir = mkdtempSync(join(tmpdir(), "topic-cluster-threshold-"));
+      try {
+        const inPath = join(dir, "in.json");
+        const outPath = join(dir, "out.json");
+        writeFileSync(inPath, JSON.stringify({ lancamento: [], radar: [], use_melhor: [], video: [] }), "utf8");
+        const r = spawnSync(
+          process.execPath,
+          [TSX_CLI, TOPIC_CLUSTER, "--in", inPath, "--out", outPath, ...extra],
+          { cwd: resolve(import.meta.dirname, ".."), encoding: "utf8", timeout: 120000 },
+        );
+        assert.equal(r.status, 1, `stderr: ${r.stderr?.slice(0, 400)}`);
+        assert.match(r.stderr, /--threshold inválido/);
+        assert.equal(existsSync(outPath), false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+});
