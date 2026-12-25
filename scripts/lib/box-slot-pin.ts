@@ -3,50 +3,33 @@
  *
  * Pin/unpin de um box de divulgação num slot de `platform.config.json`
  * (`boxes_divulgacao.slot{N}` + `boxes_divulgacao_auto.pinned_slots`) e a
- * serialização cirúrgica do arquivo. Nasceu para os dois boxes que disputavam
- * o slot 2:
+ * serialização cirúrgica do arquivo. Quem usa hoje é o box da Retrospectiva
+ * (`update-retrospectiva-box.ts`, `/diaria-mensal-apoiadores`, slot 2).
  *
- *   - `artigo-especial-apoiadores.md` (Artigo Especial: quem o gravava saiu
- *     no #16524);
- *   - `retrospectiva-apoiadores.md` (`update-retrospectiva-box.ts`,
- *     `/diaria-mensal-apoiadores`).
- *
- * ## Alternância no slot 2 (decisão do editor, 02/10/2026, #9474)
- *
- * "Os dois se ALTERNAM no slot 2 (não competem nem se sobrescrevem)." O
- * mecanismo implementado é **last-writer-wins + unpin condicional ao dono**:
+ * ## Pin last-writer-wins, unpin condicional ao dono (#9474)
  *
  *   - `pin: true` → o slot passa a apontar pro arquivo de quem publicou por
- *     último (sobrescreve o outro de propósito — é a alternância: o box do
- *     produto mais recente ocupa o slot).
+ *     último, sobrescrevendo o que estiver lá.
  *   - `pin: false` (`--unpin`) → só solta o slot (remove `N` de
  *     `pinned_slots`) se `boxes_divulgacao.slot{N}` AINDA aponta pro arquivo
- *     de quem pede. Se o outro box já assumiu o slot depois, o `--unpin`
- *     atrasado é no-op: nunca derruba o pin do outro. Antes do #9474 o unpin
- *     era incondicional — um `--unpin` do Artigo Especial dias depois de a
- *     Retrospectiva ter pinado devolveria o slot ao auto-select por cliques
- *     (#4626) e tiraria a Retrospectiva do ar em silêncio.
+ *     de quem pede. Se o slot foi trocado depois, o `--unpin` atrasado é
+ *     no-op: nunca derruba o pin da outra caixa, o que a devolveria ao
+ *     auto-select por cliques (#4626) e a tiraria do ar em silêncio.
  *
  * Em nenhum dos dois casos `boxes_divulgacao.slot{N}` é apagado no unpin: o
  * valor configurado volta a ser candidato normal do auto-select (#4626).
  *
- * **Troca manual do slot (#10174, documentado — sem mudança de código).** Se o
- * editor tira um desses boxes do slot à mão (config ou painel Caixas, caso
- * do PR #10172: slot 2 da Retrospectiva para livros), o ownership acima faz
- * o `--unpin` seguinte de quem saiu virar no-op — o slot continua pinado no
- * arquivo novo, que é o efeito desejado. Mas o próximo `pin: true` do
- * mesmo produto (`/diaria-mensal-apoiadores` do ciclo seguinte) RETOMA o slot sozinho, sobrescrevendo a troca manual —
- * é a alternância last-writer-wins. Quem quer o slot de volta depois disso
- * troca de novo à mão. O `expires:` do header (#10174) não impede essa
- * retomada: ele só tira do ar uma caixa vencida (o stitch a pula e o
- * invariante `box-divulgacao-expiry` avisa no Stage 2/4).
+ * **Troca manual do slot (#10174).** Se o editor tira a caixa pinada do slot à
+ * mão (config ou painel Caixas, caso do PR #10172), o slot continua pinado no
+ * arquivo novo, que é o efeito desejado. Mas o próximo `pin: true` (ciclo
+ * seguinte) RETOMA o slot sozinho; quem quer manter a troca refaz à mão.
+ * O `expires:` do header não impede essa retomada: ele só tira do ar uma caixa
+ * vencida (o stitch a pula e o invariante `box-divulgacao-expiry` avisa no
+ * Stage 2/4).
  *
  * Trade-off herdado do #6748: o slot 2 só existe no gap D2/D3 — em edição de
- * 2 destaques nenhum dos dois boxes aparece, mesmo pinado.
+ * 2 destaques a caixa não aparece, mesmo pinada.
  */
-
-/** Arquivo do box do Artigo Especial — parceiro de alternância da Retrospectiva no slot 2. */
-export const ARTIGO_ESPECIAL_BOX_FILENAME = "artigo-especial-apoiadores.md";
 
 export interface BoxesDivulgacaoConfig {
   boxes_divulgacao?: Record<string, unknown>;
@@ -77,8 +60,8 @@ export function applyBoxPin(config: BoxesDivulgacaoConfig, input: PinBoxInput): 
   const currentPinned = config.boxes_divulgacao_auto?.pinned_slots ?? [];
 
   if (!input.pin) {
-    // #9474: unpin de quem não é mais dono do slot é no-op — o outro box
-    // (Artigo Especial × Retrospectiva) assumiu depois e continua pinado.
+    // #9474: unpin de quem não é mais dono do slot é no-op — a caixa que
+    // assumiu depois continua pinada.
     if (!isBoxSlotOwnedBy(config, input.slot, input.filename)) return config;
     return {
       ...config,

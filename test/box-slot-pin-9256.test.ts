@@ -3,7 +3,7 @@
  * serialização cirúrgica do `platform.config.json` (`scripts/lib/box-slot-pin.ts`,
  * #5979/#9256/#6748). Os casos vieram dos testes do box do Artigo Especial,
  * apagado no #16524; o nome `artigo-especial-apoiadores.md` segue como exemplo
- * de parceiro de alternância (`ARTIGO_ESPECIAL_BOX_FILENAME`).
+ * de outra caixa disputando o slot.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -72,7 +72,7 @@ describe("applyBoxPin (#5979)", () => {
   });
 });
 
-// slot2 normalizado pro Artigo Especial: na config real ele alterna com a Retrospectiva
+// slot2 normalizado pro Artigo Especial: na config real o slot muda de caixa
 // (#9474, last-writer-wins) e estes testes não podem depender de quem ocupa o slot hoje.
 // pinned_slots normalizado pra [1, 2] pelo mesmo motivo (#10303): o pin do slot 2
 // vai e volta com o Artigo Especial/Retrospectiva — o teste de unpin precisa dele pinado.

@@ -15,7 +15,7 @@
  * `box-retrospectiva-apos-dia-15` do Stage 4.
  */
 
-/** Arquivo do box da Retrospectiva (slot 2, alterna com o Artigo Especial, #9474). */
+/** Arquivo do box da Retrospectiva (slot 2, #9474). */
 export const RETROSPECTIVA_BOX_FILENAME = "retrospectiva-apoiadores.md";
 
 /** Último dia do mês (da edição, inclusive) em que a caixa ainda pode sair. */
