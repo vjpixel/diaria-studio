@@ -49,5 +49,7 @@ describe("findOrphanContinuoBranches (#16972)", () => {
   it("o SKILL.md do contínuo trata o exit 4 como retomada", () => {
     const skill = readFileSync(new URL("../hermes/skills/hermes-diaria-continuo/SKILL.md", import.meta.url), "utf8");
     assert.match(skill, /`exit 4` \(#16972/);
+    // a ordem `git switch -c` do prompt tem de ser trocada na retomada
+    assert.match(skill, /o `git switch -c …` por\s+`git switch \{nome\}`/);
   });
 });

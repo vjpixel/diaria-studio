@@ -375,8 +375,8 @@ Para cada issue elegível (após claim):
    `scripts/lib/continuo-coherence-gate.ts` pro que o gate mede.
    `exit 4` (#16972, branch enviada sem PR) → reivindicar e, no passo 2,
    **não reimplementar**: no prompt, trocar "Implemente a issue #N" por
-   "Retome a branch {nome} do origin (`git switch`, ou o worktree que já a
-   tem), sem criar outra, e abra a PR", mantendo o resto (tipo, marcador).
+   "Retome a branch {nome} do origin e abra a PR", e o `git switch -c …` por
+   `git switch {nome}` (ou o worktree que já a tem); mantenha o resto.
 1. **Claim é LEASE de trabalho imediato, nunca reserva de fila** (regra dura,
    #6443; porquê em `references/rationale-extraido-16805.md` §1). Usar sempre
    `$SESSION_ID` (passo 1.3), nunca um literal fixo:
