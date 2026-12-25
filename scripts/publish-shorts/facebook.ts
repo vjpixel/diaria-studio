@@ -114,7 +114,7 @@ function stillSchedulable(scheduledAt: string | null, now: Date): string | null 
  * lança; tempo esgotado só avisa (o vídeo pode terminar depois) — o registro
  * sai com `unconfirmed` pra o relatório dizer "confira".
  */
-async function waitFacebookProcessing(deps: GraphDeps, videoId: string, token: string, apiVersion: string): Promise<boolean> {
+export async function waitFacebookProcessing(deps: GraphDeps, videoId: string, token: string, apiVersion: string): Promise<boolean> {
   for (let i = 0; i < 30; i++) {
     let st: any;
     try {
@@ -437,7 +437,7 @@ export function facebookScheduledMs(v: unknown): number | null {
  * folga: `published: true`, sem `scheduled_publish_time`, ou horário a menos de
  * `minLeadMs`. É a trava que impede o cancelamento de apagar um Reels no ar.
  */
-async function assertFacebookStillScheduled(deps: GraphDeps, page: ResolvedFacebookPage, apiVersion: string, videoId: string, minLeadMs: number, expectedAt?: string): Promise<void> {
+export async function assertFacebookStillScheduled(deps: GraphDeps, page: ResolvedFacebookPage, apiVersion: string, videoId: string, minLeadMs: number, expectedAt?: string): Promise<void> {
   const cur = await graphGet(deps, videoId, { fields: "published,scheduled_publish_time" }, { bearer: page.token }, apiVersion);
   const ms = facebookScheduledMs(cur?.scheduled_publish_time);
   // #12279: com `expectedAt`, o vídeo relido em outro horário também não é tocado.
