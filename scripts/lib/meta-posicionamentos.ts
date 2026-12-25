@@ -34,7 +34,8 @@ export function ehPosicionamentoPrincipal(plataforma: unknown, posicao: unknown)
 /**
  * Os `effective_status` que a listagem `act_{id}/ads` aceita; sem o parâmetro
  * ela omite ARCHIVED. `DELETED` derruba a chamada inteira com HTTP 400
- * (subcode 1815001, #16917). Anúncio excluído na UI volta como ARCHIVED (#16949).
+ * (subcode 1815001, #16917). Medido em 25/12: anúncio com "Deleted" no histórico de
+ * atividades da conta volta como ARCHIVED (#16949).
  */
 export const EFFECTIVE_STATUS_LISTAVEIS: readonly string[] = [
   "ACTIVE",
