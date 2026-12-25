@@ -1,7 +1,7 @@
 # Bug Heatmap — diar.ia.br
 
-**Gerado em**: 2026-12-24T19:02:37.395Z
-**Total de bugs analisados**: 1001 (50 open)
+**Gerado em**: 2026-12-25T17:01:20.955Z
+**Total de bugs analisados**: 1001 (40 open)
 **Regressions detectadas**: 1
 
 ## ASCII Heatmap
@@ -18,7 +18,7 @@ stage-5            | ·····························�
 stage-6            | ······························ 0 (open 0)
 stage-publish      | ······························ 1 (open 0)
 stage-research     | ······························ 0 (open 0)
-(unlabeled)        | ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■ 975 (open 50)
+(unlabeled)        | ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■ 975 (open 40)
 ```
 
 ## Tabela detalhada
@@ -34,7 +34,7 @@ stage-research     | ·····························�
 | stage-6 | 0 | 0 | 0 | — | 0 | — |
 | stage-publish | 1 | 0 | 1 | 5.3h | 0 | #14012 |
 | stage-research | 0 | 0 | 0 | — | 0 | — |
-| (unlabeled) | 975 | 50 | 925 | 12.9h | 1 | #16865, #16863, #16858, #16856, #16848 |
+| (unlabeled) | 975 | 40 | 935 | 12.9h | 1 | #17033, #17031, #17030, #17024, #17021 |
 
 ## Como interpretar
 
