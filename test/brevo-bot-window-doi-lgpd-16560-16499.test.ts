@@ -2,6 +2,8 @@
  * #16560: cadastros automáticos já na fila Brevo saem de todo envio de
  * reativação. #16499: o reenvio de DOI consulta o registro de exclusão (LGPD).
  * Sem rede: `fetch` é substituído; todos os endereços são sintéticos.
+ * Forma do assinante do Kit (`id`, `state`, `created_at`, `fields`): resposta real
+ * de `GET /v4/subscribers` medida no #7174 (docstring de `lib/kit-subscribers.ts`).
  */
 
 import { describe, it } from "node:test";
