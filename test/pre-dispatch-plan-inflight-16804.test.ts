@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main, type Runner } from "../scripts/check-pre-dispatch-claim.ts";
 import { findForeignInflight, inflightKeys } from "../scripts/lib/plan-inflight.ts";
+import { endSession, readSessionLifecycleEvents, registerSession } from "../scripts/lib/session-registry.ts";
 
 const NOW = Date.parse("2026-12-24T14:56:54Z");
 const DEAD = "40f6e855";
@@ -123,5 +124,21 @@ it("skills overnight e develop roteiam o motivo plan-em-voo soltando as claims (
   for (const skill of ["diaria-overnight", "diaria-develop"]) {
     const text = readFileSync(new URL(`../.claude/skills/${skill}/SKILL.md`, import.meta.url), "utf8");
     assert.match(text, /`plan-em-voo` \(#16804[^)]*\) → [^;]*unclaim-issue/, skill);
+  }
+});
+
+// #16937: o `ended` das 14:54:55Z não dizia quem rodou o `end`.
+it("o evento `ended` registra quem executou o end", () => {
+  const root = mkdtempSync(join(tmpdir(), "end-caller-"));
+  try {
+    mkdirSync(join(root, "data"), { recursive: true });
+    registerSession(root, "overnight", DEAD);
+    assert.equal(endSession(root, "overnight", DEAD), true);
+    const [ev] = readSessionLifecycleEvents(root);
+    assert.equal(ev.endedBy?.pid, process.pid);
+    assert.equal(ev.endedBy?.cwd, process.cwd());
+    assert.equal(ev.endedBy?.sessionId, process.env.CLAUDE_CODE_SESSION_ID || null);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

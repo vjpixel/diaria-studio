@@ -703,6 +703,9 @@ export interface SessionLifecycleEvent {
   kind: SessionKind;
   machineTag: string;
   sessionId: string;
+  /** #16937: quem executou a remoção. `sessionId` acima é a sessão ENCERRADA;
+   * subagentes herdam o id do coordenador, por isso vão também pid e cwd. */
+  endedBy?: { pid: number; cwd: string; sessionId: string | null; script: string | null };
   /** ISO — momento em que o evento foi registrado (nunca o `lastHeartbeat`
    * do record removido, que é outra coisa). */
   ts: string;

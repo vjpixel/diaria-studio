@@ -742,6 +742,12 @@ export function endSession(
       machineTag: tag,
       sessionId,
       ts: endedAt,
+      endedBy: {
+        pid: process.pid,
+        cwd: process.cwd(),
+        sessionId: process.env.CLAUDE_CODE_SESSION_ID || null,
+        script: process.argv[1] ? basename(process.argv[1]) : null,
+      },
       ageMs: Number.isFinite(startedMs) ? endedMs - startedMs : undefined,
       startedAt: outcome.record.startedAt ?? null,
       lastHeartbeat: outcome.record.lastHeartbeat ?? null,

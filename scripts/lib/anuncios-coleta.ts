@@ -40,7 +40,7 @@ import { HOTMART_VENDAS_PATH, type VendaRecord } from "./shared/hotmart-vendas.t
 import { parseRespostaVendas, planejarJanelas } from "./hotmart-vendas-espelho.ts";
 import { META_ADS_GRAPH_VERSION, metaGraphBase, safeNextPageUrl } from "./shared/meta-graph.ts";
 import { acaoGuardada, acoesConfiguradas } from "./anuncios-funil.ts";
-import { EFFECTIVE_STATUS_TODOS, ehPosicionamentoPrincipal } from "./meta-posicionamentos.ts";
+import { EFFECTIVE_STATUS_LISTAVEIS, ehPosicionamentoPrincipal } from "./meta-posicionamentos.ts";
 import { ORIGENS_META } from "./anuncios-painel-core.ts";
 import { extractFormSubscriberUtm, turmaDoInscrito, type KitFormSubscriberReferrer } from "./kit-cursos-utm.ts";
 
@@ -192,7 +192,10 @@ async function buscarPaginasMeta(fonte: FonteMeta, urlInicial: string, rotulo: s
       const msg = typeof payload?.error?.message === "string" ? payload.error.message : JSON.stringify(payload ?? null).slice(0, 200);
       return { ok: false, erro: semToken(`Meta: HTTP ${res.status} (${msg})`, fonte.accessToken) };
     }
-    if (Array.isArray(payload?.data)) rows.push(...payload.data);
+    // Lista vazia vem como `data: []` (conferido na API, #16949): sem `data`
+    // é resposta truncada ou em outro formato, não "zero linhas".
+    if (!Array.isArray(payload?.data)) return { ok: false, erro: `Meta: HTTP ${res.status} sem \`data\` em ${rotulo}` };
+    rows.push(...payload.data);
     const next = payload?.paging?.next;
     if (typeof next !== "string" || !next) break;
     try {
@@ -318,7 +321,7 @@ export async function coletarAnunciosMeta(
   if (!porPos.ok) return porPos;
   // Sem `effective_status` a listagem omite ARCHIVED, que os insights trazem com
   // gasto (#15508). DELETED não pode ser pedido aqui (#16917).
-  const status = encodeURIComponent(JSON.stringify(EFFECTIVE_STATUS_TODOS));
+  const status = encodeURIComponent(JSON.stringify(EFFECTIVE_STATUS_LISTAVEIS));
   const anuncios = await buscarPaginasMeta(
     fonte,
     `${base}/ads?fields=id,effective_status,creative%7Bthumbnail_url%7D&effective_status=${status}&limit=500`,
