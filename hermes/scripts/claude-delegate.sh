@@ -40,6 +40,8 @@
 #     pausava o job dizendo "reset natural resolve", mas `z-ai/glm-5.2:free`
 #     ESTAVA AUSENTE do catálogo do OpenRouter na medição de 28/08
 #     (/api/v1/models) — naquele momento a cadeia não ia se recuperar sozinha.
+#     Desde o #16927 o exit 4 cobre também chave OpenRouter recusada (401);
+#     quando um elo seguinte responde, sai 0 com o aviso no stderr.
 #
 #     ATENÇÃO (medido 30/08/2026, mesmo endpoint): `z-ai/glm-5.2:free` ESTÁ
 #     no catálogo hoje. A ausência de 28/08 foi uma janela, não uma remoção
@@ -352,35 +354,99 @@ done
 case "$TIMEOUT" in (*[!0-9]*|'') echo "ERRO: --timeout deve ser inteiro em segundos, veio '$TIMEOUT'" >&2; exit 2 ;; esac
 case "$BUDGET" in (*[!0-9.]*|''|.|*.*.*) echo "ERRO: --budget deve ser numérico em USD, veio '$BUDGET'" >&2; exit 2 ;; esac
 
-# Mesma fonte de chave que o próprio Hermes usa (credential_pool.openrouter).
-# try/except (finding do review #6446): auth.json ausente/corrompido imprimia
-# traceback cru e matava o script via set -e ANTES do guard de mensagem abaixo.
-# CLAUDE_DELEGATE_HERMES_AUTH_JSON (#10560): só pra teste apontar um
-# auth.json falso e exercitar a cadeia COM os `:free` em qualquer máquina
-# (sem ele, o resultado do teste dependia de o auth.json real existir). Em
-# produção fica vazio e vale o caminho de sempre.
-KEY=$(python3 - <<'PY'
+# Fontes da chave, nesta ordem (#16927): OPENROUTER_API_KEY do .env do Hermes
+# (onde a chave rotacionada é gravada) e depois as entradas sk-or-* de
+# credential_pool.openrouter do auth.json (que podem guardar chave morta).
+# Cada candidata é conferida em GET /api/v1/key: 401 descarta e passa à
+# próxima.
+# try/except (finding do review #6446): arquivo ausente/corrompido não pode
+# matar o script via set -e antes do guard de mensagem abaixo.
+# CLAUDE_DELEGATE_HERMES_AUTH_JSON (#10560) e CLAUDE_DELEGATE_HERMES_ENV_FILE:
+# só pra teste apontar arquivos falsos. O .env default é o vizinho do
+# auth.json, então apontar o auth.json falso já isola do .env real. Em produção
+# ficam vazios e vale o caminho de sempre.
+openrouter_key_candidates() {
+  python3 - <<'PY'
 import json, os
+auth = os.environ.get('CLAUDE_DELEGATE_HERMES_AUTH_JSON') or '/home/vjpixel/.hermes/auth.json'
+env_file = os.environ.get('CLAUDE_DELEGATE_HERMES_ENV_FILE') or os.path.join(os.path.dirname(auth), '.env')
+found = []
+def add(t):
+    if isinstance(t, str) and t.startswith('sk-or-') and t.split() == [t] and t not in found:
+        found.append(t)
 try:
-    a = json.load(open(os.environ.get('CLAUDE_DELEGATE_HERMES_AUTH_JSON') or '/home/vjpixel/.hermes/auth.json'))
+    value = ''
+    with open(env_file, encoding='utf-8') as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith('export '):
+                line = line[7:].lstrip()
+            name, sep, rest = line.partition('=')
+            if sep and name.strip() == 'OPENROUTER_API_KEY':
+                rest = rest.strip()
+                if rest[:1] in ('"', "'"):
+                    value = rest[1:].split(rest[0])[0]
+                else:
+                    value = (rest.split() or [''])[0]
+    add(value)
 except Exception:
-    raise SystemExit(0)  # stdout vazio -> guard do shell dá a mensagem
-for c in a.get('credential_pool', {}).get('openrouter', []):
-    t = c.get('access_token', '')
-    if t.startswith('sk-or-'):
-        print(t)
-        break
+    pass
+try:
+    with open(auth) as f:
+        for c in json.load(f).get('credential_pool', {}).get('openrouter', []):
+            add(c.get('access_token', ''))
+except Exception:
+    pass  # stdout vazio -> guard do shell dá a mensagem
+print('\n'.join(found))
 PY
-)
-if [ -z "$KEY" ]; then
-  # #7649 item 3: isto MATAVA o script inteiro (exit 3) antes de sequer
-  # montar a cadeia — mas o elo de assinatura, logo abaixo, não precisa de
-  # chave nenhuma. Virou warning; a filtragem que pula direto pro elo de
-  # assinatura quando não há key acontece mais abaixo, depois de MODELS
-  # estar montado (MODEL_FORCED e a lógica da cota free precisam rodar
-  # primeiro — não duplicar essa filtragem aqui).
-  echo "AVISO: nenhuma chave OpenRouter legível em ~/.hermes/auth.json (arquivo ausente, JSON inválido, ou sem token sk-or-*) — elos que dependem dela vão falhar; seguindo mesmo assim, o elo de assinatura (#7649) não precisa de key" >&2
-fi
+}
+
+# Status HTTP de GET /api/v1/key. A chave vai por stdin (`--config -`, com
+# `printf` builtin), nunca por argumento: /proc/<pid>/cmdline é world-readable
+# (#6718).
+openrouter_key_status() {
+  printf 'header = "Authorization: Bearer %s"\n' "$1" \
+    | curl -s -o /dev/null -w '%{http_code}' --max-time 10 --config - "https://openrouter.ai/api/v1/key" 2>/dev/null || true
+}
+
+# Sem elo do OpenRouter possível (--model não-:free) não há o que conferir.
+KEY=""
+OPENROUTER_AUTH_DEAD=0
+case "$MODEL_FORCED" in
+  ''|*:free)
+    KEY_FALLBACK=""
+    DEAD_KEYS=0
+    mapfile -t KEY_CANDIDATES < <(openrouter_key_candidates)
+    for candidate in "${KEY_CANDIDATES[@]}"; do
+      [ -n "$candidate" ] || continue
+      case "$(openrouter_key_status "$candidate")" in
+        200) KEY="$candidate"; break ;;
+        401) DEAD_KEYS=$((DEAD_KEYS + 1)) ;;
+        # Rede fora, 429, 5xx: não prova que a chave morreu.
+        *) [ -n "$KEY_FALLBACK" ] || KEY_FALLBACK="$candidate" ;;
+      esac
+    done
+    [ -n "$KEY" ] || KEY="$KEY_FALLBACK"
+    unset KEY_CANDIDATES KEY_FALLBACK candidate
+    if [ -z "$KEY" ] && [ "$DEAD_KEYS" -gt 0 ]; then
+      OPENROUTER_AUTH_DEAD=1
+      echo "AVISO: CONFIG INVÁLIDA (#16927) — o OpenRouter respondeu 401 para todas as $DEAD_KEYS chave(s) de ~/.hermes/.env e ~/.hermes/auth.json. Não volta sozinho: gravar uma chave válida em OPENROUTER_API_KEY no ~/.hermes/.env" >&2
+      if [ -n "$MODEL_FORCED" ]; then
+        echo "ERRO: --model '$MODEL_FORCED' não roda sem chave OpenRouter válida (#16927)" >&2
+        exit 4
+      fi
+    elif [ "$DEAD_KEYS" -gt 0 ]; then
+      echo "AVISO: $DEAD_KEYS chave(s) OpenRouter morta(s) (401) ignorada(s); usando outra (#16927) — remover a morta do pool" >&2
+    elif [ -z "$KEY" ]; then
+      # #7649 item 3: isto MATAVA o script inteiro (exit 3) antes de sequer
+      # montar a cadeia — mas o elo de assinatura não precisa de chave
+      # nenhuma. Virou warning; a filtragem que pula direto pro elo de
+      # assinatura quando não há key acontece mais abaixo, depois de MODELS
+      # estar montado.
+      echo "AVISO: nenhuma chave OpenRouter legível em ~/.hermes/.env nem em ~/.hermes/auth.json (arquivo ausente, inválido, ou sem token sk-or-*) — elos que dependem dela vão falhar; seguindo mesmo assim, o elo de assinatura (#7649) não precisa de key" >&2
+    fi
+    ;;
+esac
 
 PROMPT=$(cat)
 [ -n "$PROMPT" ] || { echo "ERRO: prompt vazio no stdin" >&2; exit 2; }
@@ -433,7 +499,7 @@ else
       fi
     done
     if [ "${#ONLY_SUBSCRIPTION_LANE[@]}" -gt 0 ]; then
-      echo "[claude-openrouter] sem chave OpenRouter legível — pulando direto pro elo de assinatura (#7649), sem queimar tentativas que falhariam com token vazio" >&2
+      echo "[claude-openrouter] sem chave OpenRouter utilizável — pulando direto pro elo de assinatura (#7649), sem queimar tentativas que falhariam com token vazio" >&2
       MODELS=("${ONLY_SUBSCRIPTION_LANE[@]}")
     fi
   fi
@@ -472,7 +538,12 @@ STDERR_LOG="${TMPDIR:-/tmp}/claude-openrouter-stderr.$$.log"
 # de quota/rate-limit no mesmo stderr) vs. a conta ficar sem cota (429/rate
 # limit explícito, ou timeout — esses SIM se resolvem sozinhos no reset).
 SAW_QUOTA_SIGNAL=0
-SAW_CONFIG_ERROR_SIGNAL=0
+# #16927: chave recusada é config a corrigir, mesmo que os elos seguintes
+# também falhem por cota.
+SAW_CONFIG_ERROR_SIGNAL=$OPENROUTER_AUTH_DEAD
+# Mensagem do CLI quando o gateway recusa a chave. Sai no stdout, por isso é
+# ancorada no início da linha: prosa do modelo citando o erro não casa.
+OPENROUTER_AUTH_ERROR_RE='^Failed to authenticate\. API Error: 401'
 
 # #6803: "model not found"/"invalid model" no stderr pode ser ausência
 # TRANSITÓRIA do catálogo (indisponibilidade momentânea), não config
@@ -507,6 +578,9 @@ discard_unredacted_log() {
     src=$(cat "$target" 2>/dev/null || true)
   fi
   if command grep -qE "Exceeded USD budget" "$target" 2>/dev/null; then sig+=$'Exceeded USD budget\n'; fi
+  if command grep -qE "${OPENROUTER_AUTH_ERROR_RE:-^Failed to authenticate\. API Error: 401}" "$target" 2>/dev/null; then
+    sig+=$'Failed to authenticate. API Error: 401\n'
+  fi
   if command grep -qiE 'model not found|invalid model|not a valid model|no endpoints found|no allowed providers' <<<"$src"; then
     sig+=$'ERROR: model not found\n'
   fi
@@ -554,6 +628,10 @@ model_in_openrouter_catalog() {
 }
 
 for MODEL in "${MODELS[@]}"; do
+  # #16927: a chave é a mesma em todos os :free; recusada num, recusada em todos.
+  if [ "$OPENROUTER_AUTH_DEAD" -eq 1 ]; then
+    case "$MODEL" in *:free) continue ;; esac
+  fi
   echo "[claude-openrouter] tentando model=$MODEL" >&2
   # #7468: re-verifica (e re-repara, fail-soft) o binário ENTRE tentativas
   # da cadeia — o preflight do topo do script (`claude_binary_preflight`,
@@ -857,6 +935,11 @@ for MODEL in "${MODELS[@]}"; do
     if [ $RC -eq 124 ]; then
       SAW_QUOTA_SIGNAL=1
       echo "[claude-openrouter] falhou model=$MODEL: TIMEOUT (${TIMEOUT}s) — próximo da cadeia; stderr cru em $STDERR_LOG" >&2
+    elif [[ "$MODEL" == *:free ]] && command grep -qE "$OPENROUTER_AUTH_ERROR_RE" "$ATTEMPT_LOG"; then
+      # #16927: 401 não é transitório.
+      OPENROUTER_AUTH_DEAD=1
+      SAW_CONFIG_ERROR_SIGNAL=1
+      echo "[claude-openrouter] falhou model=$MODEL rc=$RC: CHAVE OPENROUTER RECUSADA (401) — CONFIG INVÁLIDA (#16927), corrigir OPENROUTER_API_KEY no ~/.hermes/.env; pulando os demais :free; stderr cru em $STDERR_LOG" >&2
     # #6987/#6989: `command grep` nos 3 classificadores abaixo — mesmo
     # motivo do `model_in_openrouter_catalog` acima. Se `grep` (a função)
     # quebrar aqui, o `elif` seguinte silenciosamente nunca casaria,
@@ -961,7 +1044,7 @@ if [ "$SAW_CONFIG_ERROR_SIGNAL" -eq 1 ]; then
   if [ "$SAW_QUOTA_SIGNAL" -eq 1 ]; then
     echo "ERRO: todos os modelos da cadeia falharam — sinais MISTOS (config inválida em pelo menos 1 modelo, quota/rate-limit em outro). Tratando como config inválida: não assumir que o reset de cota resolve sozinho." >&2
   else
-    echo "ERRO: todos os modelos da cadeia falharam — sinal de CONFIG INVÁLIDA (model id que o provedor não reconhece), NÃO de rate-limit. Não vai se resolver sozinho no reset de cota; corrigir MODELS_DEFAULT/--model." >&2
+    echo "ERRO: todos os modelos da cadeia falharam — sinal de CONFIG INVÁLIDA (model id que o provedor não reconhece ou chave OpenRouter recusada, ver as linhas acima), NÃO de rate-limit. Não vai se resolver sozinho no reset de cota; corrigir MODELS_DEFAULT/--model ou a chave." >&2
   fi
   exit 4
 fi
