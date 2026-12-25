@@ -8,7 +8,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { runEvaluation, stopBotWindowSends } from "../scripts/evaluate-brevo-diaria.ts";
+import { botStopExitCode, runEvaluation, stopBotWindowSends } from "../scripts/evaluate-brevo-diaria.ts";
 import { selectBotWindowQueueExits } from "../scripts/lib/kit-inactive-reativacao.ts";
 import { findContact, type BrevoDiariaContact } from "../scripts/lib/brevo-diaria-store.ts";
 import type { KitSubscriberSummary } from "../scripts/lib/kit-subscribers.ts";
@@ -90,6 +90,10 @@ describe("stopBotWindowSends (#16560)", () => {
   it("releitura não confirma: fica in_brevo, conta falha e segue fora da avaliação", async () => {
     const r = await run({ verifyUnlinked: async () => false });
     assert.equal(r.failed, 2);
+    assert.deepEqual(
+      r.failedContacts.map((f) => f.email),
+      ["s1@example.com", "s5@example.com"],
+    );
     assert.equal(findContact(r.store, "s1@example.com")!.status, "in_brevo");
     assert.ok(r.excluded.has("s1@example.com"));
   });
@@ -119,6 +123,30 @@ describe("stopBotWindowSends (#16560)", () => {
     });
     assert.equal(r.failed, 1);
     assert.equal(r.stopped, 0);
+  });
+
+  const down = async (): Promise<KitSubscriberSummary[]> => {
+    throw new Error("503");
+  };
+
+  it("listagem falha antes de qualquer retirada: segura a campanha (exit 1)", async () => {
+    const r = await run({ listKitSubscribers: down });
+    assert.equal(r.blockDispatch, true);
+    assert.equal(botStopExitCode(r.blockDispatch, 3, () => {}), 1);
+  });
+
+  it("listagem falha depois de uma retirada feita: não segura", async () => {
+    const first = await run();
+    const r = await run({ store: first.store, listKitSubscribers: down });
+    assert.equal(r.failed, 1);
+    assert.equal(r.blockDispatch, false);
+    assert.equal(botStopExitCode(r.blockDispatch, 3, () => {}), 3);
+  });
+
+  it("não segura em dry-run nem com fila Kit anterior à janela", async () => {
+    assert.equal((await run({ push: false, listKitSubscribers: down })).blockDispatch, false);
+    const old = { ...contact("s1@example.com", "kit:1"), added_at: "2026-12-01T00:00:00.000Z" };
+    assert.equal((await run({ store: { contacts: [old] }, listKitSubscribers: down })).blockDispatch, false);
   });
 
   it("sem origem kit na fila não consulta o Kit", async () => {
