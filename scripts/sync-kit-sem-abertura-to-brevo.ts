@@ -409,10 +409,15 @@ export async function runKitSemAberturaSync(
   const maxUnsubs = opts.maxUnsubs ?? MAX_KIT_UNSUBSCRIBES_PER_RUN;
   const pendingExits: { email: string; subscriberId: number }[] = [];
   let exitCapExceeded = false;
+  let onlyIdsLogged = false;
   const flushExits = async (): Promise<void> => {
     const exits = pendingExits.splice(0);
     const { release, capExceeded } = selectExits(exits, (x) => x.subscriberId, maxUnsubs, opts.onlyIds);
-    if (opts.onlyIds) log(onlyIdsMessage(exits.map((x) => x.subscriberId), opts.onlyIds, "only-ids"));
+    // `finish` esvazia de novo a fila já vazia: repetir diria "0 liberado(s)".
+    if (opts.onlyIds && (!onlyIdsLogged || exits.length > 0)) {
+      onlyIdsLogged = true;
+      log(onlyIdsMessage(exits.map((x) => x.subscriberId), opts.onlyIds, "only-ids"));
+    }
     if (capExceeded) {
       exitCapExceeded = true;
       log(`ERRO: ${capExceededMessage(exits.map((x) => x.subscriberId), maxUnsubs, "sync-kit-sem-abertura-to-brevo.ts")}`);

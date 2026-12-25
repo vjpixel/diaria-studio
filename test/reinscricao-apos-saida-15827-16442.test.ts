@@ -115,7 +115,7 @@ describe("reativação em lote feita por nós e store (#16442, #11801)", () => {
       ["sync-kit-envio-brevo-orphans.ts", /runEnvioBrevoOrphanSweep\(cfg, \{ push, maxUnsubs, onlyIds \}/],
     ] as const) {
       const src = readFileSync(join(import.meta.dirname, "..", "scripts", script), "utf8");
-      assert.match(src, /parseMaxUnsubs\(argv\)/, script);
+      assert.match(src, /parseMaxUnsubs\(argv[,)]/, script);
       assert.match(src, /parseOnlyIds\(argv, /, script);
       assert.match(src, call, script);
     }
@@ -128,6 +128,7 @@ describe("liberação por lista de ids (#16836)", () => {
     for (const v of [String(MAX_UNSUBS_CEILING + 1), "1e3"]) {
       assert.throws(() => parseMaxUnsubs(["--max-unsubs", v]), /deve ser ≤ 100/);
     }
+    assert.throws(() => parseMaxUnsubs(["--max-unsubs", "101"], ["only-ids-a", "only-ids-b"]), /use --only-ids-a ou --only-ids-b\)/);
   });
 
   it("parseOnlyIds: uma flag por teto; valor inválido ou flag de outro script lança", () => {
@@ -391,6 +392,7 @@ describe("evaluate: kit-sem-abertura com pedido de saída anterior à movimenta�
     onlyIds?: Set<number>;
     blacklisted?: boolean;
     push?: boolean;
+    log?: (m: string) => void;
   }) {
     const writes: string[] = [];
     const listed: string[] = [];
@@ -415,7 +417,7 @@ describe("evaluate: kit-sem-abertura com pedido de saída anterior à movimenta�
       const contacts = Array.from({ length: opts.contacts ?? 1 }, (_, i) => ({ ...contact, email: i ? `m${i}@x.com` : "m@x.com" }));
       const r = await runEvaluation({
         apoiadores: "sem-protecao", contacts, store: { contacts }, push: opts.push ?? true,
-        publicationId: "pub", beehiivApiKey: "b", brevoApiKey: "br", kitApiKey: "k", listId: 7, log: () => {},
+        publicationId: "pub", beehiivApiKey: "b", brevoApiKey: "br", kitApiKey: "k", listId: 7, log: opts.log ?? (() => {}),
         appendKitSemAberturaLog: () => {},
         maxUnsubs: opts.maxUnsubs,
         onlyIdsKitSemAbertura: opts.onlyIds,
@@ -475,6 +477,17 @@ describe("evaluate: kit-sem-abertura com pedido de saída anterior à movimenta�
     const dentro = await evaluate({ statistics: unsub(EXIT), contacts: 11, onlyIds: new Set([42]) });
     assert.ok(dentro.writes.includes("unsubscribe:42"));
     assert.equal(dentro.r.failed, 0);
+  });
+
+  it("--only-ids-kit-sem-abertura no dry-run: o listado aparece na fila e nada é escrito (#16836)", async () => {
+    for (const [id, liberados] of [[42, 1], [43, 0]] as const) {
+      const logs: string[] = [];
+      const { r, writes } = await evaluate({ statistics: unsub(EXIT), push: false, onlyIds: new Set([id]), log: (m) => logs.push(m) });
+      const msg = logs.find((l) => l.startsWith("kit-sem-abertura: --only-ids"))!;
+      assert.match(msg, new RegExp(`${liberados} liberado\\(s\\) de 1 na fila`));
+      assert.equal(msg.includes("não estão na fila"), id === 43);
+      assert.deepEqual([writes, r.unsubscribedNative], [[], liberados]);
+    }
   });
 
   it("teto: bounce não conta, 11 bounces saem", async () => {

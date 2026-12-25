@@ -57,9 +57,10 @@ export const MAX_KIT_UNSUBSCRIBES_PER_RUN = 10;
 export const MAX_UNSUBS_CEILING = 100;
 
 /** `--max-unsubs N`: sobe o teto por quantidade. */
-export function parseMaxUnsubs(argv: string[]): number {
+export function parseMaxUnsubs(argv: string[], onlyIdsFlags: readonly string[] = ["only-ids"]): number {
+  const maxContext = `lote maior: use ${onlyIdsFlags.map((f) => `--${f}`).join(" ou ")}`;
   return (
-    getIntArg(argv, "max-unsubs", { min: 0, max: MAX_UNSUBS_CEILING, maxContext: "lote maior: use --only-ids" }) ??
+    getIntArg(argv, "max-unsubs", { min: 0, max: MAX_UNSUBS_CEILING, maxContext }) ??
     MAX_KIT_UNSUBSCRIBES_PER_RUN
   );
 }

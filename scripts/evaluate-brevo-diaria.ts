@@ -2624,6 +2624,8 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
     });
 
   const kitExits: { contact: BrevoDiariaContact; subscriberId: number; exitReason: ReturnType<typeof nativeBlacklistExitReason> }[] = [];
+  // Dry-run não enfileira em `kitExits`; a fila de `--only-ids-kit-sem-abertura` sai daqui.
+  const dryRunRequestIds: number[] = [];
 
   for (const contact of contacts) {
     try {
@@ -2820,6 +2822,10 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           ); // #10666
           log(`${contact.email}: emailBlacklisted na Brevo (${exitReason}), origem kit-sem-abertura → saída nas duas bases (#10437).`);
           if (!push) {
+            if (exitReason === "native_unsubscribe" || exitReason === "native_complaint") {
+              dryRunRequestIds.push(kitSemAberturaId!);
+              if (onlyIdsKitSemAbertura && !onlyIdsKitSemAbertura.has(kitSemAberturaId!)) continue;
+            }
             if (exitReason === "native_unsubscribe") unsubscribedNative++;
             else if (exitReason === "native_complaint") complainedNative++;
             else bouncedNative++;
@@ -3654,7 +3660,8 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
   const requests = kitExits.filter(isRequest);
   const selection = selectExits(requests, (x) => x.subscriberId, maxUnsubs, onlyIdsKitSemAbertura);
   if (onlyIdsKitSemAbertura) {
-    log(`kit-sem-abertura: ${onlyIdsMessage(requests.map((x) => x.subscriberId), onlyIdsKitSemAbertura, "only-ids-kit-sem-abertura")}`);
+    const queueIds = push ? requests.map((x) => x.subscriberId) : dryRunRequestIds;
+    log(`kit-sem-abertura: ${onlyIdsMessage(queueIds, onlyIdsKitSemAbertura, "only-ids-kit-sem-abertura")}`);
   }
   if (selection.capExceeded) {
     log(`ERRO (kit-sem-abertura): ${capExceededMessage(requests.map((x) => x.subscriberId), maxUnsubs, "evaluate-brevo-diaria.ts", "only-ids-kit-sem-abertura")}`);
@@ -3779,8 +3786,9 @@ export async function main(): Promise<number> {
   let maxUnsubs: number;
   let onlyIds: Partial<Record<"only-ids-transacionais" | "only-ids-kit-sem-abertura", Set<number>>>;
   try {
-    maxUnsubs = parseMaxUnsubs(argv);
-    onlyIds = parseOnlyIds(argv, ["only-ids-transacionais", "only-ids-kit-sem-abertura"]);
+    const onlyIdsFlags = ["only-ids-transacionais", "only-ids-kit-sem-abertura"] as const;
+    maxUnsubs = parseMaxUnsubs(argv, onlyIdsFlags);
+    onlyIds = parseOnlyIds(argv, onlyIdsFlags);
   } catch (e) {
     log(`ERRO: ${(e as Error).message}`);
     return 2;

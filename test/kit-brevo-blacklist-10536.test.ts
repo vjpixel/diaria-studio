@@ -127,10 +127,17 @@ describe("sync Kit→Brevo não move quem já está blacklisted na Brevo (#10536
       deps.unsubscribeKit = async (kitId) => {
         calls.push(`unsubscribe:${kitId}`);
       };
+      const logs: string[] = [];
+      deps.log = (m) => {
+        logs.push(m);
+      };
       const r = await runKitSemAberturaSync(cfg(), { push: true, maxUnsubs: 0, onlyIds: new Set([id]) }, deps);
       assert.equal(calls.filter((c) => c.startsWith("unsubscribe:")).length, expected);
       assert.ok(!calls.includes("brevo:bloqueada@x.com"));
       assert.equal(r.code, 0);
+      const lista = logs.filter((l) => l.startsWith("--only-ids:"));
+      assert.equal(lista.length, 1);
+      assert.equal(lista[0]!.includes("não estão na fila: 999"), id === 999);
     }
   });
 
