@@ -1,0 +1,181 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { chaveEmail, lerContatosBrevo, linkAssinatura, montarConvite, type ContatoBrevo, type Fontes } from "../scripts/lib/convite-aula.ts";
+import { run } from "../scripts/list-convite-aula.ts";
+import { resolveSubscribeUtm } from "../workers/poll/src/subscribe.ts";
+
+const inscrito = (email: string, estado = "active") => ({ email, estado, nome: null });
+const contato = (id: number, email: string, extra: Partial<ContatoBrevo> = {}): ContatoBrevo => ({
+  id,
+  email,
+  emailBlacklisted: false,
+  listIds: [],
+  ...extra,
+});
+
+function fontes(emails: string[], extra: Partial<Fontes> = {}): Fontes {
+  return {
+    inscritos: emails.map((e) => inscrito(e)),
+    kitCursos: emails.map((e) => ({ email_address: e, state: "active" })),
+    kitDiaria: [{ email_address: "outra@example.com.br", state: "active" }],
+    brevo: [contato(1, "fora@example.com.br")],
+    brevoBloqueados: [],
+    listasDiaria: [7],
+    equipe: [],
+    esquecido: () => false,
+    ...extra,
+  };
+}
+
+const so = (f: Fontes) => {
+  const r = montarConvite(f);
+  return { emails: r.convidados.map((c) => c.email).sort(), excluidos: r.excluidos };
+};
+
+describe("montarConvite (#16509)", () => {
+  it("tira assinante do Kit, inclusive por variação de Gmail", () => {
+    const r = so(
+      fontes(["mariasouza+news@GMAIL.com", "Leitor.Ficticio@googlemail.com", "livre@example.com.br"], {
+        kitDiaria: [
+          { email_address: "maria.souza@gmail.com", state: "active" },
+          { email_address: "leitorficticio@gmail.com", state: "active" },
+        ],
+      }),
+    );
+    assert.deepEqual(r.emails, ["livre@example.com.br"]);
+    assert.equal(r.excluidos["assina-kit"], 2);
+  });
+
+  it("ignora +tag também fora do Gmail, mas não os pontos", () => {
+    assert.equal(chaveEmail("Bia+x@example.com.br"), "bia@example.com.br");
+    assert.notEqual(chaveEmail("b.ia@example.com.br"), chaveEmail("bia@example.com.br"));
+  });
+
+  it("tira quem lê só pela Brevo da diária, não quem está em outra lista", () => {
+    const r = so(
+      fontes(["brevo@example.com.br", "outralista@example.com.br"], {
+        brevo: [contato(1, "brevo@example.com.br", { listIds: [7] }), contato(2, "outralista@example.com.br", { listIds: [8] })],
+      }),
+    );
+    assert.deepEqual(r.emails, ["outralista@example.com.br"]);
+    assert.equal(r.excluidos["le-pela-brevo"], 1);
+  });
+
+  it("tira quem saiu, marcou spam ou teve devolução em qualquer conta", () => {
+    const todos = ["c@example.com.br", "k@example.com.br", "b@example.com.br", "u@example.com.br", "t@example.com.br", "i@example.com.br", "ok@example.com.br"];
+    const f = fontes(todos, {
+      kitDiaria: [{ email_address: "k@example.com.br", state: "complained" }],
+      brevo: [contato(1, "b@example.com.br", { emailBlacklisted: true }), contato(2, "u@example.com.br", { listUnsubscribed: [7] })],
+      brevoBloqueados: [{ email: "t@example.com.br" }],
+    });
+    f.kitCursos[0] = { email_address: "c@example.com.br", state: "cancelled" };
+    f.inscritos[5] = inscrito("i@example.com.br", "inactive");
+    const r = so(f);
+    assert.deepEqual(r.emails, ["ok@example.com.br"]);
+    assert.equal(r.excluidos["saiu-cursos"], 1);
+    assert.equal(r.excluidos["saiu-kit"], 1);
+    assert.equal(r.excluidos["saiu-brevo"], 3);
+    assert.equal(r.excluidos["cursos-nao-ativo"], 1);
+  });
+
+  it("tira equipe, teste, pedido de exclusão e duplicado", () => {
+    const r = so(
+      fontes(["vjpixel+test1@gmail.com", "a@diar.ia.br", "t@example.com", "lgpd@example.com.br", "dupla.a@gmail.com", "duplaa@gmail.com"], {
+        equipe: ["vj.pixel@gmail.com"],
+        esquecido: (e) => e === "lgpd@example.com.br",
+      }),
+    );
+    assert.equal(r.emails.length, 1);
+    assert.equal(r.excluidos["equipe-ou-teste"], 3);
+    assert.equal(r.excluidos["pediu-exclusao-lgpd"], 1);
+    assert.equal(r.excluidos.duplicado, 1);
+  });
+
+  it("divide em metades, igual a cada execução", () => {
+    const f = fontes(Array.from({ length: 11 }, (_, i) => `p${i}@example.com.br`));
+    const a = montarConvite(f).convidados;
+    assert.equal(a.filter((c) => c.versao === "A").length, 6);
+    assert.equal(a.filter((c) => c.versao === "B").length, 5);
+    assert.deepEqual(montarConvite(f).convidados, a);
+  });
+
+  it("fonte vazia ou parcial não gera lista", () => {
+    assert.throws(() => montarConvite(fontes(["a@example.com.br"], { kitDiaria: [] })), /nenhuma lista/);
+    assert.throws(() => montarConvite(fontes(["a@example.com.br"], { brevo: [] })), /nenhuma lista/);
+    assert.throws(() => montarConvite(fontes(["a@example.com.br"], { kitCursos: [] })), /nenhuma lista/);
+    assert.throws(() => montarConvite(fontes([])), /nenhuma lista/);
+  });
+});
+
+describe("lerContatosBrevo (#16509)", () => {
+  const pagina = (contacts: unknown[], count: number) => ({ status: 200, body: { contacts, count } });
+
+  it("pagina até o fim", async () => {
+    const paginas = [pagina([contato(1, "a@example.com.br"), contato(2, "b@example.com.br")], 3), pagina([contato(3, "c@example.com.br")], 3)];
+    const lidos = await lerContatosBrevo(async () => paginas.shift()!, 2);
+    assert.equal(lidos.length, 3);
+  });
+
+  it("lança em total que não fecha, HTTP de erro ou campo ausente", async () => {
+    await assert.rejects(lerContatosBrevo(async () => pagina([contato(1, "a@example.com.br")], 2)), /truncada/);
+    await assert.rejects(lerContatosBrevo(async () => ({ status: 404, body: {} })), /inválido/);
+    await assert.rejects(lerContatosBrevo(async () => pagina([{ id: 1, email: "a@example.com.br" }], 1)), /emailBlacklisted/);
+  });
+});
+
+describe("run (#16509)", () => {
+  const root = () => mkdtempSync(join(tmpdir(), "convite-16509-"));
+
+  it("grava a lista e imprime só contagens", async () => {
+    const dir = root();
+    const saida: string[] = [];
+    const code = await run(["--out", "data/l.json"], {
+      root: dir,
+      coletar: async () => fontes(["pessoa@example.com.br"]),
+      log: (s) => saida.push(s),
+    });
+    assert.equal(code, 0);
+    assert.equal(JSON.parse(readFileSync(join(dir, "data/l.json"), "utf8")).convidados.length, 1);
+    assert.ok(!saida.join("").includes("pessoa@example.com.br"));
+  });
+
+  it("falha de API: exit 1, sem lista, e apaga a lista anterior", async () => {
+    const dir = root();
+    const fora = `${dir}-l.json`;
+    writeFileSync(fora, "velha");
+    const code = await run(["--out", fora], {
+      root: dir,
+      coletar: async () => {
+        throw new Error("Brevo HTTP 500");
+      },
+    });
+    assert.equal(code, 1);
+    assert.equal(existsSync(fora), false);
+  });
+
+  it("recusa --out versionado", async () => {
+    assert.equal(await run(["--out", "docs/l.json"], { root: root(), coletar: async () => fontes(["a@example.com.br"]) }), 2);
+  });
+});
+
+describe("linkAssinatura (#16509)", () => {
+  it("o apex mantém a UTM de cada versão (não cai em diaria-apex)", () => {
+    for (const [versao, turma, campanha] of [
+      ["A", "sem-campo", "evento-email-2027-delegueclaude-1712-a"],
+      ["B", "2027-01-14", "evento-email-2027-delegueclaude-1401-b"],
+    ] as const) {
+      const p = new URL(linkAssinatura(versao, turma)).searchParams;
+      const utm = resolveSubscribeUtm("apex", {
+        source: p.get("utm_source")!,
+        medium: p.get("utm_medium")!,
+        campaign: p.get("utm_campaign")!,
+      });
+      assert.equal(utm.source, "evento-email");
+      assert.equal(utm.campaign, campanha);
+    }
+  });
+});
