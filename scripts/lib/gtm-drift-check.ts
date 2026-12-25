@@ -183,7 +183,7 @@ export function evaluateGtmDrift(gtmJsText: string, expected: GtmExpectedConfig)
 // Há páginas do Worker `site` que carregam o pixel Meta inline E o container
 // GTM (#9590). Hoje a tag Meta PageView do container só dispara em
 // `cursos|livros.diar.ia.br`, então o PageView sai uma vez só. Se alguém
-// ampliar o gatilho dessa tag pra "All Pages" no painel do GTM, a página do
+// ampliar o gatilho dessa tag pra "All Pages" no painel do GTM,
 // essas páginas passam a contar PageView 2x e nada no repo percebe. Este eixo simula,
 // a partir do `resource.tags/predicates/rules` do `gtm.js` publicado, se
 // alguma tag Meta PageView dispararia nessas URLs nos eventos de carregamento

@@ -14,8 +14,8 @@
  * - `?interno=0` apaga o marcador;
  * - o parâmetro sai da barra de endereço logo depois de lido
  *   (`history.replaceState`), para não vazar num link copiado;
- * - com o marcador, a página não inicializa o pixel da Meta, não carrega o
- *   GTM (LinkedIn, Google Ads e GA4) e não manda o beacon do clique. Os
+ * - com o marcador, a página não inicializa o pixel da Meta nem carrega o
+ *   GTM (LinkedIn, Google Ads e GA4). Os
  *   links para o checkout continuam funcionando.
  *
  * O bootstrap roda inline no `<head>`, ANTES do GTM e do pixel, e expõe
