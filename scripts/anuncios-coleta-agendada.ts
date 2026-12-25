@@ -40,7 +40,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, hasFlag, isMainModule, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { loadAnunciosConfig } from "./lib/anuncios-produtos-config.ts";
 import { ROTULO_FONTE } from "./lib/anuncios-painel-core.ts";
@@ -50,6 +50,7 @@ import { coletarEGravar, fontesReais } from "./lib/anuncios-atualizacao.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG = "[anuncios-coleta-agendada]";
+const CLI_SPEC: CliSpec = { script: "scripts/anuncios-coleta-agendada.ts", booleans: ["dry-run"] };
 
 /** Rodadas agendadas seguidas com falha na mesma fonte para avisar: 4 = 2 dias. */
 export const RODADAS_PARA_AVISAR = 4;
@@ -163,8 +164,14 @@ export async function runColetaAgendada(d: ColetaAgendadaDeps): Promise<0 | 1> {
 }
 
 async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  const cliExit = applyCliAction(argv, CLI_SPEC);
+  if (cliExit !== null) {
+    process.exitCode = cliExit;
+    return;
+  }
   loadProjectEnv();
-  process.exitCode = await runColetaAgendada({ rootDir: ROOT, agora: new Date(), dryRun: hasFlag(process.argv.slice(2), "--dry-run"), env: process.env });
+  process.exitCode = await runColetaAgendada({ rootDir: ROOT, agora: new Date(), dryRun: hasFlag(argv, "--dry-run"), env: process.env });
 }
 
 if (isMainModule(import.meta.url)) {
