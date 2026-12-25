@@ -1072,7 +1072,9 @@ const LEADING_ASSIGN_RE = new RegExp(
   `([A-Za-z_][A-Za-z0-9_]*)=(?:(${LITERAL_VALUE})|"(${LITERAL_VALUE})"|'(${LITERAL_VALUE})')(?=[ \\t\\n;&]|$)`,
   "y",
 );
-const VAR_USE = String.raw`\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})`;
+// O lookahead prende o nome inteiro: sem ele, `$NOME…` dentro de aspas tem um
+// corte por letra e o casamento que falha custa tempo exponencial no hook.
+const VAR_USE = String.raw`\$(?:[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])|\{[A-Za-z_][A-Za-z0-9_]*\})`;
 /** Pedaço de argumento: caractere simples, aspas, `$NOME` ou placeholder do gh. */
 const PIECE = String.raw`(?:[A-Za-z0-9_./:@=+,%-]|'[^']*'|"(?:[^"$\x60\\]|\\[^\x60]|${VAR_USE})*"|${VAR_USE}|\{(?:owner|repo|branch)\})`;
 const WORD_SEP = String.raw`(?:[ \t]|\\\n)+`;

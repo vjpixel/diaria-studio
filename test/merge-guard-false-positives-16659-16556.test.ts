@@ -70,6 +70,13 @@ describe("#16659 — variável com valor literal no próprio comando", () => {
     it(`liberado: ${name}`, () => assert.equal(detected(cmd), false, cmd));
   }
 
+  it("muitas variáveis em aspas que não casam não travam o hook (backtracking)", () => {
+    const cmd = `R=${ENVS}\ngh api "${"$ABCDEFGHIJKL".repeat(40)}\``;
+    const start = Date.now();
+    detected(cmd);
+    assert.ok(Date.now() - start < 2000);
+  });
+
   const kept: Record<string, string> = {
     "valor desconhecido": "gh api $R --jq .x",
     "outra variável sem atribuição": `R=${ENVS}\ngh api $S --jq .x`,
