@@ -9,6 +9,7 @@
  *   tempo    = (edições desde a última aparição) ao quadrado: toda caixa
  *              válida acaba saindo, e a de maior retorno sai mais vezes. Linear
  *              deixava a de menor valor sem sair em 57 edições simuladas.
+ *   (tempo e novidade contam o histórico inteiro; os cliques, só `last_n`)
  *   novidade = 2 enquanto a caixa tem menos de NEW_BOX_MIN_APPEARANCES
  *   prazo    = sobe de 1 a 2 nos últimos DEADLINE_DAYS antes do `expires:`
  *
@@ -21,7 +22,7 @@ import { readFileSync } from "node:fs";
 export const SHRINK_APPEARANCES = 3;
 export const NEW_BOX_MIN_APPEARANCES = 3;
 export const NEW_BOX_BOOST = 2;
-/** `tempo` de quem nunca saiu na janela lida. */
+/** `tempo` de quem nunca saiu. */
 export const NEVER_APPEARED_GAP = 10;
 export const DEADLINE_DAYS = 7;
 
@@ -77,7 +78,7 @@ export interface ScoreCandidate {
   file: string;
   /** Cliques por mil de cada aparição medida, da mais antiga para a mais nova. */
   perMille: number[];
-  /** Aparições na janela, medidas ou não. */
+  /** Aparições no histórico inteiro, medidas ou não. */
   appearances: number;
   /** Edições desde a última aparição (1 = a anterior); `null` = nunca. */
   editionsSinceLast: number | null;
@@ -93,6 +94,8 @@ export interface BoxFactors {
   valor_por_clique_brl: number;
   /** `true` = sem linha na tabela, usou a mediana das outras. */
   valor_pela_mediana: boolean;
+  /** `true` = tabela ilegível: valor neutro (1) para todas. */
+  sem_tabela?: boolean;
   retorno: number;
   tempo: number;
   novidade: number;
@@ -111,7 +114,7 @@ export function scoreCandidates(candidates: readonly ScoreCandidate[], table: re
   const global = mean(candidates.flatMap((c) => c.perMille)) || 1;
   const own = candidates.map((c) => valuePerClick(c.file, table));
   const known = own.filter((v): v is number => v !== null);
-  const fallback = median(known.length > 0 ? known : table.map((r) => r.conversao * r.valor_liquido_brl));
+  const fallback = table.length === 0 ? 1 : median(known.length > 0 ? known : table.map((r) => r.conversao * r.valor_liquido_brl));
   return candidates.map((c, i) => {
     const n = c.perMille.length;
     const recentW = c.recentWindow ?? 3;
@@ -135,6 +138,7 @@ export function scoreCandidates(candidates: readonly ScoreCandidate[], table: re
         cliques_por_mil: cliques,
         valor_por_clique_brl: valor,
         valor_pela_mediana: own[i] === null,
+        ...(table.length === 0 ? { sem_tabela: true } : {}),
         retorno,
         tempo,
         novidade,

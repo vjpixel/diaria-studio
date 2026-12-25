@@ -298,6 +298,8 @@ export interface RankedBox {
   file: string;
   nome: string;
   editionsAppeared: number;
+  /** Aparições com cliques lidos (base da média), no ranking por nota. */
+  editionsMeasured?: number;
   avgUniqueVerifiedClicks: number;
   trend: TrendResult | null;
   /** Score final usado pra ordenar candidatos — igual à média histórica na
@@ -773,8 +775,10 @@ export function rankBoxesForEdition(opts: {
   aammdd: string;
   snippets: SnippetInfo[];
   snippetsDir: string;
-  /** Edições anteriores, da mais recente para a mais antiga. */
+  /** TODAS as edições anteriores, da mais recente para a mais antiga. */
   previousEditions: string[];
+  /** Quantas das mais recentes entram na leitura de cliques (`last_n`). */
+  clickWindow: number;
   readReviewedMd: (aammdd: string) => string | null;
   findPost: (aammdd: string) => PostCacheLike | null;
   values: readonly BoxValueRow[];
@@ -788,15 +792,18 @@ export function rankBoxesForEdition(opts: {
     const md = opts.readReviewedMd(ed);
     return new Set(md ? extractEditionBoxUsages(md, opts.snippets).map((u) => u.snippet?.file ?? "") : []);
   });
+  // `last_n` limita só os cliques: tempo e novidade olham o histórico inteiro,
+  // senão caixa parada há mais que a janela pareceria nunca usada.
+  const clickEditions = opts.previousEditions.slice(0, opts.clickWindow);
   const history = buildSnippetHistory({
-    aammddList: opts.previousEditions,
+    aammddList: clickEditions,
     readReviewedMd: opts.readReviewedMd,
     snippets: opts.snippets,
     findPost: opts.findPost,
   });
   // Destinatários por edição; sem o dado, a mediana das que têm (ou 1000).
   const recipientsOf = new Map<string, number>();
-  for (const ed of opts.previousEditions) {
+  for (const ed of clickEditions) {
     const n = opts.findPost(ed)?.stats?.email?.recipients;
     if (n && n > 0) recipientsOf.set(ed, n);
   }
@@ -811,7 +818,7 @@ export function rankBoxesForEdition(opts: {
   const groups = new Map<string, SnippetInfo[]>();
   for (const s of opts.snippets) {
     const known =
-      history.has(s.file) ||
+      usedIn.some((set) => set.has(s.file)) ||
       AUTO_CANDIDATE_CATEGORIES.has(header(opts.snippetsDir, s.file, "categoria")?.toLowerCase() ?? "");
     if (!known) continue;
     const key = opts.rodizio?.members.has(s.file)
@@ -858,7 +865,8 @@ export function rankBoxesForEdition(opts: {
   return candidates.map((c) => ({
     file: c.file,
     nome: c.nome,
-    editionsAppeared: c.editions.length,
+    editionsAppeared: c.appearances,
+    editionsMeasured: c.editions.length,
     avgUniqueVerifiedClicks: avg(c.editions.map((a) => a.unique_verified_clicks)),
     trend: computeTrend(c.editions, opts.recentWindow, opts.priorWindow),
     score: scored.get(c.file)!.score,
@@ -1167,9 +1175,7 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   const kitDir = opts.kitBroadcastsDir ?? DEFAULT_KIT_BROADCASTS_DIR;
   const posts = loadUnifiedPostsCache(postsDir, kitDir);
   // #16310: só o passado conta (re-stitch dá o mesmo resultado).
-  const aammddList = listEditions(editionsDir)
-    .filter((e) => e < opts.aammdd)
-    .slice(0, autoCfg.lastN);
+  const aammddList = listEditions(editionsDir).filter((e) => e < opts.aammdd);
 
   // #9104: só caixas da diária entram no ranking. Filtrar ANTES do match de
   // histórico (e não só no ranking) também corrige a atribuição ENTRE
@@ -1209,7 +1215,7 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     values = loadBoxValueTable(opts.valuesPath ?? BOX_VALUES_PATH);
   } catch (e) {
     process.stderr.write(
-      `[select-boxes-by-clicks] warn — tabela de valor por clique ilegível; a nota sai sem valor: ${(e as Error).message} (#16310)\n`,
+      `[select-boxes-by-clicks] warn — tabela de valor por clique ilegível; a nota usa valor neutro (R$ 1) para todas: ${(e as Error).message} (#16310)\n`,
     );
   }
   const ranked = rankBoxesForEdition({
@@ -1217,6 +1223,7 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     snippets: diariaSnippets,
     snippetsDir: opts.snippetsDir ?? SNIPPETS_DIR,
     previousEditions: aammddList,
+    clickWindow: autoCfg.lastN,
     readReviewedMd,
     findPost: (aammdd) => findPostForEdition(aammdd, posts, readEditionBroadcastRef(dirsByAammdd.get(aammdd))),
     values,
@@ -1225,10 +1232,8 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     recentWindow: autoCfg.recentWindow,
     priorWindow: autoCfg.priorWindow,
   });
-  // Sem tabela, o valor vira 0 e todas empatam: cai para os cliques (#4626).
-  if (values.length === 0) for (const r of ranked) r.score = r.avgUniqueVerifiedClicks;
   const zeroWarning = formatAllZeroClicksWarning(
-    ranked.filter((r) => r.editionsAppeared > 0).map((r) => r.avgUniqueVerifiedClicks),
+    ranked.filter((r) => (r.editionsMeasured ?? 0) > 0).map((r) => r.avgUniqueVerifiedClicks),
   );
   if (zeroWarning) process.stderr.write(`[select-boxes-by-clicks] warn — ${zeroWarning}\n`);
   for (const r of ranked) {

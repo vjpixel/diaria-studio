@@ -71,7 +71,7 @@ export function formatBoxSlotLine(slot) {
   const fila = (slot.queue || []).map((q) => `${q.file} ${n(q.score)}`).join(", ");
   return (
     `${line} — nota ${n(slot.score)}: ${n(f.cliques_por_mil)} cliques/mil x R$ ${n(f.valor_por_clique_brl)}` +
-    `${f.valor_pela_mediana ? " (mediana)" : ""} x tempo ${f.tempo} x nova ${f.novidade} x prazo ${n(f.prazo)}` +
+    `${f.sem_tabela ? " (tabela ilegível, valor neutro)" : f.valor_pela_mediana ? " (mediana)" : ""} x tempo ${f.tempo} x nova ${f.novidade} x prazo ${n(f.prazo)}` +
     `${f.queda ? ", em queda" : ""}${fila ? `; próximas: ${fila}` : ""}`
   );
 }

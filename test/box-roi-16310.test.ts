@@ -130,6 +130,64 @@ describe("#16310 — resolver", () => {
     }
   });
 
+  const resolveIn = (root: string, over: { lastN?: number; valuesPath?: string } = {}) =>
+    resolveBoxesForEdition({
+      aammdd: "270301",
+      boxesCfg: { slot1: null, slot2: null },
+      autoCfg: { enabled: true, pinnedSlots: new Set(), recentWindow: 3, priorWindow: 3, lastN: over.lastN ?? 20 },
+      editionsDir: join(root, "editions"),
+      postsDir: join(root, "posts"),
+      kitBroadcastsDir: join(root, "kit"),
+      snippetsDir: join(root, "snippets"),
+      reservedFiles: new Set(),
+      valuesPath: over.valuesPath,
+    });
+
+  /** `uses[f]` = há quantas edições a caixa `f` saiu (1 = a anterior). */
+  const withHistory = (uses: Record<string, number[]>, run: (root: string) => void) => {
+    const root = mkdtempSync(join(tmpdir(), "box-roi-hist-"));
+    try {
+      mkdirSync(join(root, "snippets"));
+      for (const f of Object.keys(uses)) {
+        writeFileSync(join(root, "snippets", f), box("categoria: Divulgação", `https://x.com/${f}`));
+      }
+      for (let ago = 1; ago <= 28; ago++) {
+        const dir = join(root, "editions", `2702${String(29 - ago).padStart(2, "0")}`);
+        mkdirSync(dir, { recursive: true });
+        const boxes = Object.keys(uses)
+          .filter((f) => uses[f].includes(ago))
+          .map((f) => `---\n\n**Box**\n\nTexto.\n\n[Ir](https://x.com/${f})\n\n---\n\n`);
+        const md = [1, 2, 3].map((d) => `**DESTAQUE ${d} | 🚀**\n\n[T](https://d${d}.com)\n\nbody\n\n${boxes[d - 1] ?? ""}`);
+        writeFileSync(join(dir, "02-reviewed.md"), md.join(""));
+      }
+      run(root);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  it("caixa fora há mais que last_n conta o tempo real e não vira nova", () => {
+    withHistory({ "antiga.md": [25, 26, 27], "recente.md": [2, 8, 14], "media.md": [20, 21, 22] }, (root) => {
+      const r = resolveIn(root);
+      const antiga = r.selection.find((s) => s.file === "antiga.md");
+      assert.ok(antiga, "a parada há mais tempo entra");
+      assert.equal(antiga.factors?.tempo, 25 ** 2);
+      assert.equal(antiga.factors?.novidade, 1);
+      assert.equal(antiga.editionsAppeared, 3);
+    });
+  });
+
+  it("tabela ilegível: fatores batem com a nota e caixa sem histórico não zera", () => {
+    withHistory({ "usada.md": [2, 3, 4], "nova.md": [] }, (root) => {
+      const r = resolveIn(root, { valuesPath: join(root, "nao-existe.json") });
+      const nova = r.selection.find((s) => s.file === "nova.md");
+      assert.ok(nova?.factors && nova.score !== null && nova.score > 0);
+      const f = nova.factors;
+      assert.equal(f.sem_tabela, true);
+      assert.equal(nova.score, f.retorno * f.tempo * f.novidade * f.prazo);
+    });
+  });
+
   it("gate 4 avisa caixa automática sem linha na tabela", () => {
     const root = mkdtempSync(join(tmpdir(), "box-roi-gate-"));
     try {
