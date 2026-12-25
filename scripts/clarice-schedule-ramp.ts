@@ -138,6 +138,7 @@ import {
   relinkPreviewBeforeManualSend,
   pushRelinkedHtmlToDrafts,
   campaignHtmlHash,
+  campaignHtmlCompareHash,
   markTestSent,
 } from "./monthly-relink-to-diaria.ts"; // #16289
 import { extractPlanCredits } from "./lib/shared/brevo-plan-credits.ts"; // #13994
@@ -994,6 +995,7 @@ export interface RampWaveEntry {
   /** #10211 / #16289: ver `DraftHtmlCampaign`. */
   scheduleAcceptedAt?: string;
   htmlHash?: string;
+  htmlCompareHash?: string;
   testSentAt?: string;
   testHtmlHash?: string;
 }
@@ -1610,6 +1612,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         entry.scheduledAt = scheduledAts[i];
         entry.status = "draft";
         entry.htmlHash = campaignHtmlHash(html);
+        entry.htmlCompareHash = campaignHtmlCompareHash(html);
         writeRampSummary(rampDir, entries);
         console.error(`✓ ${entry.key} → campanha #${resp.id} (rascunho, agendamento planejado ${scheduledAts[i]})`);
       }

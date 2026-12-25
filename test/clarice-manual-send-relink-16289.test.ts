@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  campaignHtmlCompareHash,
   campaignHtmlHash,
   markTestSent,
   pushRelinkedHtmlToDrafts,
@@ -169,6 +170,37 @@ describe("#16289 pushRelinkedHtmlToDrafts", () => {
     assert.deepEqual(h.puts, [1]);
   });
 
+  it("#16856 sem htmlHash, só utm_* diferente (Brevo reescreve no save): não aborta, grava o local", async () => {
+    const list = [d(1, { htmlHash: undefined })];
+    const h = drafts(list, {}, [], { 1: `<a href="https://x.test/?a=1&utm_campaign=Nome da campanha">x</a>` });
+    await h.run(`<a href="https://x.test/?a=1&amp;utm_campaign=clarice-x">x</a>`);
+    assert.deepEqual(h.puts, [1]);
+  });
+
+  it("#16856 com registro: HTML remoto ajustado no painel não é sobrescrito quando o local muda", async () => {
+    const list = [d(1, { htmlCompareHash: campaignHtmlCompareHash("velho") })];
+    const h = drafts(list, {}, [], { 1: "ajustado no painel" });
+    await assert.rejects(h.run(), /d01 .*painel.*--update-html/);
+    assert.deepEqual(h.puts, []);
+    await h.run("novo", true);
+    assert.deepEqual(h.puts, [1]);
+    assert.equal(list[0].htmlCompareHash, campaignHtmlCompareHash("novo"));
+  });
+
+  it("#16856 com registro: reescritas da Brevo (&amp;, utm_*, CRLF) não contam como ajuste", async () => {
+    const written = `<a href="https://x.test/?a=1&amp;utm_source=clarice">x</a>\n<p>y</p>`;
+    const list = [d(1, { htmlCompareHash: campaignHtmlCompareHash(written) })];
+    const h = drafts(list, {}, [], { 1: `<a href="https://x.test/?a=1&utm_source=brevo">x</a>\r\n<p>y</p>\r\n` });
+    await h.run();
+    assert.deepEqual(h.puts, [1]);
+  });
+
+  it("#16856 com registro e sem htmlContent na resposta: não regrava", async () => {
+    const h = drafts([d(1, { htmlCompareHash: campaignHtmlCompareHash("velho") })], {}, [], { 1: undefined });
+    await assert.rejects(h.run(), /d01 .*não devolveu o htmlContent/);
+    assert.deepEqual(h.puts, []);
+  });
+
   it("#16856 sem htmlHash e sem htmlContent na resposta: não regrava e aborta", async () => {
     const h = drafts([d(1, { htmlHash: undefined })], {}, [], { 1: undefined });
     await assert.rejects(h.run(), /d01 .*não devolveu o htmlContent/);
@@ -275,6 +307,7 @@ describe("#16289 ligação nos scripts manuais", () => {
       assert.ok(push > create && push < test && test < schedule, "sincroniza depois do create e antes de teste/agendamento");
       assert.match(src, /htmlHash(:| =) campaignHtmlHash\(html\)/);
       assert.match(src, /markTestSent\(/);
+      assert.match(src, /htmlCompareHash(:| =) campaignHtmlCompareHash\(html\)/); // #16856
       assert.match(src, /willSendTest: doTest/); // #16856
       assert.match(src, /force: doUpdateHtml/); // #16856
       assert.match(src, /doUpdateHtml \|\| doTest \|\| doSchedule/); // #16856
