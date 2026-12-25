@@ -62,7 +62,7 @@ divergência, a versão curta do `CLAUDE.md` é a vigente; corrija este arquivo 
 
 ## Texto integral movido em 24/12/2026 (#16656)
 
-Cópia sem alteração dos parágrafos que o `CLAUDE.md` encurtou nessa data. Em divergência, a versão curta do `CLAUDE.md` é a vigente.
+Cópia dos parágrafos que o `CLAUDE.md` encurtou nessa data, sem alteração (exceto o endereço do inbox editorial). Em divergência, a versão curta do `CLAUDE.md` é a vigente.
 
 ### Setup
 
@@ -70,7 +70,7 @@ Cópia sem alteração dos parágrafos que o `CLAUDE.md` encurtou nessa data. Em
 
 ### Sequência do dia
 
-1. `/diaria-edicao AAMMDD [--no-gates]` — roda as Etapas 1-4 em sequência (Pesquisa até o gate de Revisão); regenera `data/past-editions.md` (Stage 0) e drena o inbox editorial (`diariaeditor@gmail.com`, Stage 1) sozinho. `--no-gates` auto-aprova os gates humanos das Etapas 1-4. **A sessão termina no fim do Stage 4 (#6171).** Sequência do dia (#10943): `/diaria-edicao` → `/diaria-video-roteiro AAMMDD` (#12750) → `/diaria-video-montagem AAMMDD` (#11208) → `/diaria-publica AAMMDD` (#12591; alias `/diaria-publica-video`, #12620), que roda o horizontal, as Etapas 5 e 6 (lendo o `/diaria-5-publicacao`) e o vertical. **A ordem é obrigatória (#12588): a Etapa 5 não publica sem o link do vídeo no D1** (`check-video-before-publish.ts`, exit 3). Sem vídeo no dia: `set-d1-no-video.ts AAMMDD` e `/diaria-5-publicacao AAMMDD`. Roteiro e montagem são sessões próprias e não encadeiam (#5578). Detalhe: `docs/claude-md-uso-e-sessoes.md`.
+1. `/diaria-edicao AAMMDD [--no-gates]` — roda as Etapas 1-4 em sequência (Pesquisa até o gate de Revisão); regenera `data/past-editions.md` (Stage 0) e drena o inbox editorial (endereço no `CLAUDE.md`, Stage 1) sozinho. `--no-gates` auto-aprova os gates humanos das Etapas 1-4. **A sessão termina no fim do Stage 4 (#6171).** Sequência do dia (#10943): `/diaria-edicao` → `/diaria-video-roteiro AAMMDD` (#12750) → `/diaria-video-montagem AAMMDD` (#11208) → `/diaria-publica AAMMDD` (#12591; alias `/diaria-publica-video`, #12620), que roda o horizontal, as Etapas 5 e 6 (lendo o `/diaria-5-publicacao`) e o vertical. **A ordem é obrigatória (#12588): a Etapa 5 não publica sem o link do vídeo no D1** (`check-video-before-publish.ts`, exit 3). Sem vídeo no dia: `set-d1-no-video.ts AAMMDD` e `/diaria-5-publicacao AAMMDD`. Roteiro e montagem são sessões próprias e não encadeiam (#5578). Detalhe: `docs/claude-md-uso-e-sessoes.md`.
 
 ### Post da Stack
 
