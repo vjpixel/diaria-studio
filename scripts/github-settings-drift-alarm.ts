@@ -11,14 +11,14 @@
  * Uso:
  *   npx tsx scripts/github-settings-drift-alarm.ts [--dry-run]
  *
- * Exit 1 quando alguma leitura falha ou uma issue não pôde ser criada, para a
+ * Exit 1 quando alguma leitura falha (429/5xx/rede só depois de 3 tentativas) ou uma issue não pôde ser criada, para a
  * falha aparecer em `Diaria-Systemd-Failed-Units-Alarm`.
  */
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, isMainModule } from "./lib/cli-args.ts";
-import { CHECK_NAME, defaultGhRead, evaluateGithubSettings, readGithubSettings, type GhRead } from "./lib/github-settings-drift.ts";
+import { CHECK_NAME, defaultGhRead, evaluateGithubSettings, readGithubSettings, SETTINGS_REPO, type GhRead } from "./lib/github-settings-drift.ts";
 import {
   alarmIssueStateKey,
   applyAlarmReconciliation,
@@ -43,6 +43,7 @@ export interface Deps {
   ghRead?: GhRead;
   alarmRun?: GhRunFn;
   statePath?: string;
+  sleep?: (ms: number) => void;
 }
 
 export function main(argv = process.argv.slice(2), deps: Deps = {}): number {
@@ -50,7 +51,7 @@ export function main(argv = process.argv.slice(2), deps: Deps = {}): number {
   if (cliExit !== null) return cliExit;
   loadProjectEnv(ROOT);
 
-  const { reading, errors } = readGithubSettings(deps.ghRead ?? defaultGhRead);
+  const { reading, errors } = readGithubSettings(deps.ghRead ?? defaultGhRead, SETTINGS_REPO, deps.sleep);
   for (const e of errors) console.error(`${LOG_PREFIX} leitura falhou: ${e}`);
   const { findings, unmeasured, pending } = evaluateGithubSettings(reading);
   for (const [id, value] of Object.entries(reading)) {

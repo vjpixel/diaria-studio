@@ -17,7 +17,11 @@ import { loadAlarmIssuesState, saveAlarmIssuesState } from "../scripts/lib/alarm
 
 const R = "repos/vjpixel/diaria-studio";
 
-// Formatos copiados das respostas reais da API em 25/12/2026 (GET).
+// Estados atuais (enabled, 204, pull_request): respostas reais da API em 25/12/2026 (GET).
+// Não capturados, montados pela forma documentada:
+// - `required_status_checks`: https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch
+// - 404 de `vulnerability-alerts`: https://docs.github.com/en/rest/repos/repos#check-if-vulnerability-alerts-are-enabled-for-a-repository
+// - status `disabled`: https://docs.github.com/en/rest/repos/repos#get-a-repository
 function fakeGh(over: { pushProtection?: string; admin?: boolean; alerts?: "on" | "off" | "erro"; checks?: string[] } = {}): GhRead {
   const ok = (body: unknown) => ({ status: 0, stdout: JSON.stringify(body), stderr: "" });
   return (args) => {
@@ -58,7 +62,9 @@ function fakeGh(over: { pushProtection?: string; admin?: boolean; alerts?: "on" 
   };
 }
 
-const evaluate = (gh: GhRead) => evaluateGithubSettings(readGithubSettings(gh).reading);
+const noSleep = () => {};
+const read = (gh: GhRead) => readGithubSettings(gh, undefined, noSleep);
+const evaluate = (gh: GhRead) => evaluateGithubSettings(read(gh).reading);
 
 describe("alarme de configurações do GitHub (#16376)", () => {
   it("estado atual do repo não alarma; ruleset e Actions ficam como pendentes", () => {
@@ -81,7 +87,7 @@ describe("alarme de configurações do GitHub (#16376)", () => {
     assert.deepEqual(semAdmin.findings, []);
     assert.ok(semAdmin.unmeasured.includes("github-settings:secret-scanning"));
     assert.ok(semAdmin.unmeasured.includes("github-settings:dependabot-alerts"));
-    const erro = readGithubSettings(fakeGh({ alerts: "erro" }));
+    const erro = read(fakeGh({ alerts: "erro" }));
     assert.equal(erro.reading["dependabot-alerts"], null);
     assert.equal(erro.errors.length, 1);
   });
@@ -89,6 +95,25 @@ describe("alarme de configurações do GitHub (#16376)", () => {
   it("check `test` aplicado no ruleset pede para ligar a cobrança", () => {
     const e = evaluate(fakeGh({ checks: ["test"] }));
     assert.deepEqual(e.findings.map((f) => f.fingerprint), ["github-settings:exigir-required-check-test"]);
+  });
+
+  it("falha passageira é repetida; persistente e 404 continuam como antes", () => {
+    const flaky = (stderr: string, failures: number) => {
+      const base = fakeGh();
+      let calls = 0;
+      const gh: GhRead = (args) =>
+        args[1].endsWith("/vulnerability-alerts") && ++calls <= failures
+          ? { status: 1, stdout: "", stderr }
+          : base(args);
+      return { result: read(gh), calls: () => calls };
+    };
+    const passageira = flaky("gh: (HTTP 502)", 2);
+    assert.deepEqual(passageira.result.errors, []);
+    assert.equal(passageira.result.reading["dependabot-alerts"], true);
+    const persistente = flaky("gh: (HTTP 502)", Infinity);
+    assert.equal(persistente.calls(), 3);
+    assert.equal(persistente.result.errors.length, 1);
+    assert.equal(flaky("gh: Not Found (HTTP 404)", Infinity).calls(), 1);
   });
 
   it("leitura que falha não avança o fechamento de issue aberta", () => {
@@ -103,6 +128,7 @@ describe("alarme de configurações do GitHub (#16376)", () => {
       const code = main([], {
         ghRead: fakeGh({ alerts: "erro" }),
         statePath,
+        sleep: noSleep,
         alarmRun: (args) => {
           calls.push(args);
           return { status: 0, stdout: "", stderr: "" };

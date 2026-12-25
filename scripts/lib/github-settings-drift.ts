@@ -10,6 +10,7 @@
  */
 import { spawnGhSync, type GhSpawnResult } from "./shared/gh-run.ts";
 import type { AlarmFinding } from "./alarm-issues.ts";
+import { sleepSync } from "./mergeable-reread.ts";
 
 export const SETTINGS_REPO = "vjpixel/diaria-studio";
 export const SETTINGS_BRANCH = "master";
@@ -71,13 +72,35 @@ export type GhRead = (args: string[]) => GhSpawnResult;
 
 export const defaultGhRead: GhRead = (args) => spawnGhSync(args, process.cwd());
 
+/** Espera antes de cada nova tentativa de leitura que falhou de passagem. */
+const RETRY_DELAYS_MS = [2_000, 8_000];
+const TRANSIENT_STDERR = /HTTP (429|5\d\d)|timeout|connection (reset|refused)|error connecting to|\bEOF\b/i;
+
+/** Repete só 429/5xx/rede; 401/403/404 são resposta, não se repetem. */
+function withRetry(gh: GhRead, sleep: (ms: number) => void): GhRead {
+  return (args) => {
+    let r = gh(args);
+    for (const delay of RETRY_DELAYS_MS) {
+      if (r.status === 0 || !(r.errorCode === "ETIMEDOUT" || TRANSIENT_STDERR.test(r.stderr))) break;
+      sleep(delay);
+      r = gh(args);
+    }
+    return r;
+  };
+}
+
 export interface ReadResult {
   reading: SettingsReading;
   /** Motivo de cada leitura que falhou (para o log). */
   errors: string[];
 }
 
-export function readGithubSettings(gh: GhRead = defaultGhRead, repo = SETTINGS_REPO): ReadResult {
+export function readGithubSettings(
+  ghRead: GhRead = defaultGhRead,
+  repo = SETTINGS_REPO,
+  sleep: (ms: number) => void = sleepSync,
+): ReadResult {
+  const gh = withRetry(ghRead, sleep);
   const errors: string[] = [];
   const get = (path: string): unknown => {
     const r = gh(["api", path]);
