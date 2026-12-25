@@ -205,7 +205,7 @@ export function classifyConflictCopy(f: CopyFacts): Classification {
   if (f.identical) return { verdict: "archive", reason: "identica", detail: "mesmo conteúdo do original" };
   if (!f.copyValid.ok) return { verdict: "archive", reason: "copia-invalida", detail: `cópia inválida (${f.copyValid.why}), original válido` };
   if (isSessionRegistryPath(f.rel)) {
-    return { verdict: "review", reason: "registro-de-sessao", detail: "registro de sessão diferente do original: o session-registry lê a cópia em união (#6130); usar a limpeza do registro" };
+    return { verdict: "review", reason: "registro-de-sessao", detail: "registro de sessão diferente do original: o session-registry lê a cópia em união (#6130); usar a limpeza do registro (session-registry-gc.ts arquiva as superadas, #16848)" };
   }
   if (f.jsonlOnlyInCopy !== null && f.jsonlOnlyInCopy > 0) {
     return { verdict: "review", reason: "jsonl-linhas-so-na-copia", detail: `${f.jsonlOnlyInCopy} linha(s) só na cópia` };

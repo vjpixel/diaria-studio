@@ -838,6 +838,13 @@ export function recoverAnchorFromOrphanBackups(
  * o registro nem unia a claim que só sobreviveu nela nem a recolhia no GC.
  * Quem separa real de cópia é `isSyncConflictCopyName`. */
 export function listSessionJsonFiles(repoRoot: string): string[] {
+  return listSessionFiles(repoRoot).filter(
+    (n) => n.endsWith(".json") || rcloneConflictOriginalName(n)?.endsWith(".json") === true,
+  );
+}
+
+/** Todo arquivo não oculto de `data/sessions/`, sem filtro de extensão (#16848). */
+export function listSessionFiles(repoRoot: string): string[] {
   const dir = sessionsDir(repoRoot);
   if (!existsSync(dir)) {
     // #12547: segue fail-soft (lista vazia), mas a junction pendente de
@@ -846,9 +853,7 @@ export function listSessionJsonFiles(repoRoot: string): string[] {
     return [];
   }
   try {
-    return readdirSync(dir).filter(
-      (n) => !n.startsWith(".") && (n.endsWith(".json") || rcloneConflictOriginalName(n)?.endsWith(".json") === true),
-    );
+    return readdirSync(dir).filter((n) => !n.startsWith("."));
   } catch (e) {
     // #6277 (achado do review): este catch era VAZIO. Uma falha de I/O no
     // diretório inteiro (EBUSY/EPERM/EACCES — os mesmos transitórios de

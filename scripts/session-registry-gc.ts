@@ -18,6 +18,10 @@
  *   npx tsx scripts/session-registry-gc.ts --dry-run              # avalia + imprime, NÃO remove nada
  *   npx tsx scripts/session-registry-gc.ts --max-age-days 14      # override da janela conservadora (default 7)
  *
+ * Antes do GC (#16848), move para `data/sessions/_conflitos-{AAMMDD}/` as
+ * cópias `.conflictN` deste host que o original já supera (só `rename`), para
+ * que o GC não apague o que dá para arquivar.
+ *
  * Guard de máquina sem `data/` (sessão cloud, clone fresco): pulado
  * inteiramente — `planSessionGc`/`garbageCollectSessions` já são fail-soft
  * (diretório ausente → plano vazio), mas o guard evita até a tentativa.
@@ -27,7 +31,13 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { hasFlag, getIntArg, isMainModule } from "./lib/cli-args.ts";
-import { planSessionGc, garbageCollectSessions, clearPresenceForGcRemovals } from "./lib/session-registry.ts";
+import {
+  planSessionGc,
+  garbageCollectSessions,
+  clearPresenceForGcRemovals,
+  planArchiveSupersededConflictCopies,
+  archiveSupersededConflictCopies,
+} from "./lib/session-registry.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DATA_DIR = resolve(ROOT, "data");
@@ -44,6 +54,16 @@ async function main(): Promise<void> {
     console.log(`${LOG_PREFIX} data/ ausente nesta máquina (sessão cloud/clone fresco) — nada a fazer.`);
     return;
   }
+
+  const conflicts = (isDryRun ? planArchiveSupersededConflictCopies : archiveSupersededConflictCopies)(ROOT);
+  for (const c of conflicts) {
+    const verb = c.action === "kept" ? "conflito-mantido" : isDryRun ? "would-archive" : "conflito-arquivado";
+    console.log(`${LOG_PREFIX} ${verb} ${c.copy} — ${c.reason}`);
+  }
+  const archived = conflicts.filter((c) => c.action === "archived").length;
+  console.log(
+    `${LOG_PREFIX} ${isDryRun ? "--dry-run: " : ""}${archived}/${conflicts.length} cópia(s) de conflito ${isDryRun ? "seriam arquivadas" : "arquivadas"}.`,
+  );
 
   const plan = isDryRun ? planSessionGc(ROOT, opts) : garbageCollectSessions(ROOT, opts);
   for (const entry of plan) {
