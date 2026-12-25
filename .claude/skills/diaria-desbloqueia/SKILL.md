@@ -632,12 +632,17 @@ fechada, reivindicada por outra sessão ou com comentário novo.
    `track` vão `reason`, `motivo`, `until`, `dependsOn`, `clearDecisionLabel` ou
    `overrideDecision`. Cada issue aparece uma vez no plano.
 2. `npx tsx scripts/desbloqueia-apply.ts --plan {scratchpad}/plano-{N}.json --dry-run`
+   O dry-run não avalia as regras de roteamento: `simulado` ainda pode falhar
+   ao rotear.
 3. Rodar sem `--dry-run`, em foreground, com `timeout: 600000`. A saída traz
    uma linha por item (`ok`, `ja-aplicado`, `pulado`, `falhou`) e o resumo.
 4. Falhou: corrigir a causa e rodar o mesmo arquivo de novo. O que saiu `ok`
    fica intocado e comentário já publicado não sai de novo. Pulado por
    comentário novo: reler a thread, refazer o `threadFile` com o scan
-   (`--issues N --dump-threads DIR`), reavaliar o item e só então rodar.
+   (`--issues N --dump-threads DIR`), reavaliar o item e só então rodar. Item
+   comentado e não roteado sai `falhou`. Se a reavaliação mudar o conteúdo de um
+   comentário já publicado, o item falha: levar a decisão nova num plano com
+   outro `plano`.
 
 As regras abaixo decidem o conteúdo de cada item; os comandos avulsos servem só
 quando o script não cobrir o caso.

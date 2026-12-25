@@ -38,19 +38,27 @@
  *
  * O resultado de cada item vai para `{plano}.estado.json`. Rodar de novo o
  * mesmo plano não toca o que saiu `ok`; o resto é reavaliado, e o comentário
- * já publicado é reconhecido pelo marcador do plano.
+ * já publicado é reconhecido pelo marcador do plano. O marcador (no privado, o
+ * registro em `data/`) guarda o hash do conteúdo: mudar o conteúdo depois de
+ * publicado falha o item, e a decisão nova vai com outro `plano`.
  *
- * Exit: 0 = nenhum item falhou (pulados contam à parte); 1 = algum falhou;
- * 2 = uso ou plano inválido (nada escrito).
+ * ## `--dry-run`
+ *
+ * Lê as threads e mostra os passos. Não avalia as regras de roteamento do
+ * `route-issue.ts`: um item `simulado` ainda pode falhar ao rotear.
+ *
+ * Exit: 0 = nenhum item falhou (pulados contam à parte); 1 = algum falhou,
+ * inclusive comentado e não roteado; 2 = uso, plano inválido ou `.env`
+ * ilegível (nada escrito).
  */
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findSecrets } from "../.claude/hooks/lib/secret-patterns.mjs";
-import { loadEnvSecrets } from "../.claude/hooks/lib/env-secrets.mjs";
 import { applyCliAction, type CliSpec, isMainModule, parseArgs } from "./lib/cli-args.ts";
-import { spawnGhSync } from "./lib/shared/gh-run.ts";
+import { GH_SPAWN_TIMEOUT_MS, type GhSpawnResult, spawnGhSync } from "./lib/shared/gh-run.ts";
+import { loadSecretsOrThrow } from "./lib/public-sanitize.ts";
 import { isDefaultIssueRepo, loadIssueRepos, parseIssueRef } from "./lib/issue-repos.ts";
 import { isTrustedCommentAuthor } from "./lib/trusted-comment-author.ts";
 import {
@@ -142,6 +150,16 @@ export function parsePlan(raw: unknown): { plan: ApplyPlan } | { errors: string[
     const unknown = Object.keys(item).filter((k) => !COMMON_FIELDS.includes(k) && !allowed.includes(k));
     if (unknown.length > 0) fail(`campo(s) não aceito(s) em ${item.action}: ${unknown.join(", ")}`);
     if (!filled(item.threadFile)) fail("`threadFile` é obrigatório");
+    const wrongType = (fields: ReadonlyArray<keyof ApplyItem>, type: "string" | "boolean") => {
+      for (const f of fields) {
+        if (item[f] !== undefined && typeof item[f] !== type) fail(`\`${f}\` precisa ser ${type}`);
+      }
+    };
+    wrongType(["texto", "pergunta", "resposta", "acao", "adiamentoMotivo", "reason", "until", "overrideDecision"], "string");
+    wrongType(["privado", "clearDecisionLabel"], "boolean");
+    if (item.dependsOn !== undefined && !(Number.isInteger(item.dependsOn) && item.dependsOn > 0)) {
+      fail("`dependsOn` precisa ser número inteiro > 0");
+    }
     if (item.action === "decisao") {
       if (!filled(item.pergunta) || !filled(item.resposta)) fail("`pergunta` e `resposta` são obrigatórias");
       if (item.privado && (item.texto !== undefined || item.estadoEsperado !== undefined)) {
@@ -172,8 +190,35 @@ export function parsePlan(raw: unknown): { plan: ApplyPlan } | { errors: string[
   return errors.length > 0 ? { errors } : { plan: obj as ApplyPlan };
 }
 
-export function applyMarker(plano: string): string {
-  return `<!-- desbloqueia-apply: plano=${plano} -->`;
+export function applyMarker(plano: string, hash?: string): string {
+  return `<!-- desbloqueia-apply: plano=${plano}${hash ? ` hash=${hash}` : ""} -->`;
+}
+
+/** Casa o marcador do plano, com ou sem hash (grupo 1). */
+const markerPattern = (plano: string): RegExp =>
+  new RegExp(`<!-- desbloqueia-apply: plano=${plano.replace(/\./g, "\\.")}(?: hash=([0-9a-f]+))? -->`, "g");
+
+const hasMarker = (text: string, plano: string): boolean => markerPattern(plano).test(text);
+
+/** Hash do último marcador do plano em `text`. */
+const markerHash = (text: string, plano: string): string | undefined => [...text.matchAll(markerPattern(plano))].at(-1)?.[1];
+
+/** Hash do que vira comentário (e registro privado); roteamento fica de fora. */
+function contentHash(item: ApplyItem): string {
+  const e = item.estadoEsperado;
+  const content = [
+    item.action,
+    item.pergunta?.trim(),
+    item.resposta?.trim(),
+    item.texto?.trim(),
+    item.privado === true,
+    e ? [e.toggle, e.enabled] : null,
+    item.acao?.trim(),
+    item.adiamentoMotivo?.trim(),
+    item.cooldownHoras,
+    item.sessao ?? "develop",
+  ];
+  return createHash("sha256").update(JSON.stringify(content)).digest("hex").slice(0, 16);
 }
 
 export type ItemStatus = "ok" | "falhou" | "pulado" | "simulado" | "ja-aplicado";
@@ -186,7 +231,8 @@ export interface ItemResult {
 
 export interface ApplyState {
   plano: string;
-  itens: Record<string, { hash: string; status: ItemStatus; detail: string }>;
+  /** `publicado` = hash do conteúdo do comentário que já está na issue. */
+  itens: Record<string, { hash: string; status: ItemStatus; detail: string; publicado?: string }>;
 }
 
 export interface ApplyOptions {
@@ -203,8 +249,6 @@ export interface ApplyOptions {
   sessionId?: string;
   claimRegistry?: ClaimRegistryPort;
   endedSessions?: () => ReadonlyMap<string, string>;
-  /** Raiz onde `data/decisoes-privadas/` é gravado. Default: `cwd`. */
-  dataRoot?: string;
   /** `.env` carregado para barrar segredo em texto público. */
   envSecrets?: Array<{ name: string; value: string }>;
 }
@@ -260,7 +304,7 @@ function skipReason(
     (c) =>
       isTrustedCommentAuthor(c) &&
       !seen.has(commentKey(c)) &&
-      !c.body.includes(applyMarker(plano)) &&
+      !hasMarker(c.body, plano) &&
       !isClaimLifecycleComment(c.body) &&
       !isOwnRoute(c.body, item),
   );
@@ -302,30 +346,40 @@ export function buildComment(item: ApplyItem, plano: string, now: Date, repo: st
   } else {
     return null;
   }
-  return [...parts, applyMarker(plano)].join("\n\n");
+  // No privado o hash não vai à issue: teor curto se adivinha por força bruta.
+  return [...parts, applyMarker(plano, item.privado ? undefined : contentHash(item))].join("\n\n");
 }
 
-/** Grava o teor privado antes do ponteiro público; idempotente por plano. */
+const privateRecordFile = (root: string, repo: string, number: number): string =>
+  join(root, privateDecisionPath(number, repo));
+
+/** Grava o teor privado antes do ponteiro público; idempotente por plano e conteúdo. */
 function writePrivateRecord(item: ApplyItem, plano: string, repo: string, number: number, d: Deps): void {
-  const root = d.dataRoot ?? d.cwd;
-  // Nunca criar `data/`: sem o sync montado o registro se perderia.
-  if (!existsSync(join(root, "data"))) throw new Error("data/ indisponível: decisão privada não foi gravada");
-  const path = join(root, privateDecisionPath(number, repo));
+  const path = privateRecordFile(d.cwd, repo, number);
+  const hash = contentHash(item);
   mkdirSync(dirname(path), { recursive: true });
-  if (existsSync(path) && readFileSync(path, "utf8").includes(applyMarker(plano))) return;
+  if (existsSync(path) && markerHash(readFileSync(path, "utf8"), plano) === hash) return;
   appendFileSync(
     path,
-    `\n${applyMarker(plano)}\n## ${d.now().toISOString()}\n\nPergunta: ${item.pergunta!.trim()}\n\nResposta: ${item.resposta!.trim()}\n`,
+    `\n${applyMarker(plano, hash)}\n## ${d.now().toISOString()}\n\nPergunta: ${item.pergunta!.trim()}\n\nResposta: ${item.resposta!.trim()}\n`,
     "utf8",
   );
 }
 
-function applyItem(item: ApplyItem, plano: string, d: Deps): Omit<ItemResult, "ref"> {
+/** O que a execução de um item já fez; sobrevive a uma exceção no meio. */
+interface Progress {
+  steps: string[];
+  publicado?: string;
+}
+
+const ghError = (r: GhSpawnResult): string => r.stderr.trim() || `gh saiu com status ${r.status}`;
+
+function applyItem(item: ApplyItem, plano: string, d: Deps, progress: Progress): Omit<ItemResult, "ref"> {
   const target = parseIssueRef(item.ref)!;
   const { repo, number } = target;
   const runner = (args: string[]) => {
     const r = d.ghRun(args, d.cwd);
-    return r.status === 0 ? { stdout: r.stdout } : { stdout: "", error: r.stderr.trim() || `gh saiu com status ${r.status}` };
+    return r.status === 0 ? { stdout: r.stdout } : { stdout: "", error: ghError(r) };
   };
   const seen = readSeenComments(item, number);
   const read = (): IssueThread => {
@@ -337,19 +391,52 @@ function applyItem(item: ApplyItem, plano: string, d: Deps): Omit<ItemResult, "r
   // O instante é o do INÍCIO da leitura (guard de roteamento mais novo, #11301).
   let readAt = d.now().toISOString();
   let thread = read();
+  const trusted = thread.comments.filter(isTrustedCommentAuthor);
+  const published = trusted.filter((c) => hasMarker(c.body, plano)).at(-1);
+  const posted = published !== undefined;
+  const { steps } = progress;
+  /** Comentado e não roteado é falha parcial (exit 1), nunca `pulado`. */
+  const halted = (reason: string, partial: boolean): Omit<ItemResult, "ref"> => {
+    if (!partial) return { status: "pulado", detail: reason };
+    return { status: "falhou", detail: `${steps.join(", ") || "comentário já publicado por este plano"}; não roteada: ${reason}` };
+  };
   const skip = skipReason(thread, item, seen, plano, target, d);
-  if (skip) return { status: "pulado", detail: skip };
+  if (skip) return halted(skip, posted && !!item.track && !trusted.some((c) => isOwnRoute(c.body, item)));
 
-  const posted = thread.comments.some((c) => isTrustedCommentAuthor(c) && c.body.includes(applyMarker(plano)));
   const body = buildComment(item, plano, d.now(), repo, number);
-  const publicText = [body, item.reason, item.overrideDecision].filter(Boolean).join("\n");
+  const publicText = [
+    body,
+    item.reason,
+    item.overrideDecision,
+    item.acao,
+    item.adiamentoMotivo,
+    ...(item.privado ? [] : [item.pergunta, item.resposta]),
+  ]
+    .filter(Boolean)
+    .join("\n");
   const leaked = findSecrets(publicText, d.envSecrets ?? []);
   if (leaked.length > 0) throw new Error(`texto público com cara de segredo (${leaked.join(", ")}): nada escrito`);
+
+  // Nunca criar `data/`: sem o sync montado o registro se perderia.
+  if (item.privado && !existsSync(join(d.cwd, "data"))) {
+    throw new Error("data/ indisponível: decisão privada não foi gravada");
+  }
+  if (published && body !== null) {
+    const record = privateRecordFile(d.cwd, repo, number);
+    const before =
+      markerHash(published.body, plano) ??
+      (existsSync(record) ? markerHash(readFileSync(record, "utf8"), plano) : undefined) ??
+      progress.publicado;
+    if (before !== contentHash(item)) {
+      const why = before ? "o conteúdo mudou depois do comentário publicado" : "não dá para conferir o conteúdo publicado";
+      throw new Error(`${why} por este plano; a issue segue com o anterior. Use outro \`plano\``);
+    }
+    progress.publicado = before;
+  }
 
   // Renovação em `agendada` (Passo 3c): rotear antes, para a decisão zerar a
   // contagem de reagendamentos. No resto, decisão antes do roteamento.
   const routeFirst = item.action === "decisao" && item.track === "agendada";
-  const steps: string[] = [];
   const commentStep = body === null ? null : posted ? "comentário já publicado por este plano" : `comentar (${item.action})`;
   const routeStep = item.track ? `rotear para ${item.track}` : null;
   if (d.dryRun) {
@@ -365,7 +452,8 @@ function applyItem(item: ApplyItem, plano: string, d: Deps): Omit<ItemResult, "r
       return;
     }
     const r = d.ghRun(["issue", "comment", String(number), "--body", body, "-R", repo], d.cwd);
-    if (r.status !== 0) throw new Error(`falha ao comentar: ${r.stderr.trim() || `gh saiu com status ${r.status}`}`);
+    if (r.status !== 0) throw new Error(`falha ao comentar: ${ghError(r)}`);
+    progress.publicado = contentHash(item);
     steps.push("comentado");
   };
 
@@ -394,8 +482,11 @@ function applyItem(item: ApplyItem, plano: string, d: Deps): Omit<ItemResult, "r
       ghRun: d.ghRun,
       now: new Date(Math.max(d.now().getTime(), lido)),
     });
-    if (!r.ok) throw new Error(`${steps.length ? `${steps.join(", ")}; ` : ""}roteamento falhou: ${r.error}`);
+    if (!r.ok) throw new Error(`roteamento falhou: ${r.error}`);
     steps.push(`roteado para ${r.resolvedTrack}${r.warning ? ` (aviso: ${r.warning})` : ""}`);
+    for (const c of r.claimRelease ?? []) {
+      if (!c.ok) steps.push(`claim não solta (${c.kind || "?"}, ${c.where}: ${c.detail ?? "sem detalhe"})`);
+    }
   };
 
   if (routeFirst) {
@@ -409,16 +500,27 @@ function applyItem(item: ApplyItem, plano: string, d: Deps): Omit<ItemResult, "r
     readAt = d.now().toISOString();
     thread = read();
     const late = skipReason(thread, item, seen, plano, target, d);
-    if (late) return { status: "pulado", detail: `${steps.join(", ") || "sem escrita"}; não roteada: ${late}` };
+    if (late) return halted(late, body !== null);
     route();
   }
   return { status: "ok", detail: steps.join(", ") };
 }
 
+/** Leitura tolera mais que os 10 s padrão: thread longa paginada passa disso. */
+const GH_READ_TIMEOUT_MS = 60_000;
+
+export const ghTimeoutMs = (args: string[]): number =>
+  args[0] === "api" || args[1] === "view" ? GH_READ_TIMEOUT_MS : GH_SPAWN_TIMEOUT_MS;
+
 export function applyPlan(options: ApplyOptions): { results: ItemResult[]; state: ApplyState } {
+  const run: GhRunFn = options.ghRun ?? ((args, cwd) => spawnGhSync(args, cwd, ghTimeoutMs(args)));
   const d: Deps = {
     ...options,
-    ghRun: options.ghRun ?? spawnGhSync,
+    // `errorCode` (ETIMEDOUT, ENOENT) vai no stderr: é o que as mensagens citam.
+    ghRun: (args, cwd) => {
+      const r = run(args, cwd);
+      return r.errorCode && !r.stderr.includes(r.errorCode) ? { ...r, stderr: `${r.errorCode}: ${ghError(r)}` } : r;
+    },
     now: options.now ?? (() => new Date()),
     endedSessions: options.endedSessions ?? (() => endedSessionsFromLifecycle(readSessionLifecycleEvents(options.cwd))),
   };
@@ -431,12 +533,17 @@ export function applyPlan(options: ApplyOptions): { results: ItemResult[]; state
     if (before?.status === "ok" && before.hash === hash) {
       result = { ref: item.ref, status: "ja-aplicado", detail: before.detail };
     } else {
+      const progress: Progress = { steps: [], publicado: before?.publicado };
       try {
-        result = { ref: item.ref, ...applyItem(item, options.plan.plano, d) };
+        result = { ref: item.ref, ...applyItem(item, options.plan.plano, d, progress) };
       } catch (e) {
-        result = { ref: item.ref, status: "falhou", detail: (e as Error).message };
+        const detail = [progress.steps.join(", "), (e as Error).message].filter(Boolean).join("; ");
+        result = { ref: item.ref, status: "falhou", detail };
       }
-      if (!options.dryRun) state.itens[item.ref] = { hash, status: result.status, detail: result.detail };
+      if (!options.dryRun) {
+        const { publicado } = progress;
+        state.itens[item.ref] = { hash, status: result.status, detail: result.detail, ...(publicado ? { publicado } : {}) };
+      }
     }
     results.push(result);
     options.onItem?.(result, state);
@@ -456,7 +563,11 @@ export const CLI_SPEC: CliSpec = {
 
 const MODULE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-function main(argv: string[]): number {
+export interface MainDeps extends Partial<Pick<ApplyOptions, "ghRun" | "claimRegistry" | "endedSessions">> {
+  loadSecrets?: typeof loadSecretsOrThrow;
+}
+
+export function main(argv: string[], deps: MainDeps = {}): number {
   const cli = applyCliAction(argv, CLI_SPEC);
   if (cli !== null) return cli;
   const { values, flags } = parseArgs(argv);
@@ -481,14 +592,24 @@ function main(argv: string[]): number {
   if (foreign.length > 0) return usageError(`repo fora de issue_repos: ${[...new Set(foreign)].join(", ")}`);
   if (state && state.plano !== parsed.plan.plano) return usageError(`estado em ${statePath} é do plano "${state.plano}"`);
 
+  let envSecrets: ReturnType<typeof loadSecretsOrThrow>;
+  try {
+    envSecrets = (deps.loadSecrets ?? loadSecretsOrThrow)();
+  } catch (e) {
+    return usageError(`nada escrito: ${(e as Error).message}`);
+  }
+
   const { results } = applyPlan({
     plan: parsed.plan,
     state,
-    cwd: process.cwd(),
-    dataRoot: MODULE_ROOT,
+    // Uma raiz só para claims, sessões e `data/decisoes-privadas/`.
+    cwd: MODULE_ROOT,
+    ghRun: deps.ghRun,
+    claimRegistry: deps.claimRegistry,
+    endedSessions: deps.endedSessions,
     dryRun: flags.has("dry-run"),
     sessionId: values["session-id"] || process.env.CLAUDE_CODE_SESSION_ID,
-    envSecrets: loadEnvSecrets(),
+    envSecrets,
     onItem: (r, s) => {
       console.log(`${r.status}\t${r.ref}\t${r.detail}`);
       if (flags.has("dry-run")) return;

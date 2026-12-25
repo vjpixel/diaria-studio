@@ -7,8 +7,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { applyPlan, parsePlan, type ApplyItem, type ApplyOptions } from "../scripts/desbloqueia-apply.ts";
+import { join, resolve } from "node:path";
+import { applyPlan, ghTimeoutMs, main, parsePlan, type ApplyItem, type ApplyOptions } from "../scripts/desbloqueia-apply.ts";
+import { GH_SPAWN_TIMEOUT_MS } from "../scripts/lib/shared/gh-run.ts";
 import { latestDecisionFor, parseDecisionMarkers } from "../scripts/lib/issue-decisions.ts";
 import { formatClaimComment } from "../scripts/lib/github-claim-marker.ts";
 import type { ClaimRegistryPort, GhRunFn } from "../scripts/route-issue.ts";
@@ -221,7 +222,7 @@ describe("#16835 — desbloqueia-apply", () => {
     const itens = [item(w, 1)];
     w.hooks.afterComment = () => w.data.get(1)!.comments.push(comment("espera!", "2026-12-24T20:00:30Z"));
     const { results } = run(w, itens);
-    assert.equal(results[0].status, "pulado");
+    assert.equal(results[0].status, "falhou");
     assert.match(results[0].detail, /comentado; não roteada: comentário novo/);
     assert.ok(!bodies(w, 1).some((b) => b.startsWith("<!-- route-issue")));
   });
@@ -231,7 +232,7 @@ describe("#16835 — desbloqueia-apply", () => {
     const root = dir();
     mkdirSync(join(root, "data"));
     const it1 = item(w, 1, { privado: true, pergunta: "qual o valor?", resposta: "TEOR-SIGILOSO", reason: "decisão do editor registrada" });
-    const { results } = run(w, [it1], { dataRoot: root });
+    const { results } = run(w, [it1], { cwd: root });
     assert.equal(results[0].status, "ok", results[0].detail);
     assert.ok(!bodies(w, 1).join("\n").includes("TEOR-SIGILOSO"));
     assert.ok(!bodies(w, 1).join("\n").includes("qual o valor"));
@@ -243,7 +244,7 @@ describe("#16835 — desbloqueia-apply", () => {
   it("sem data/, a decisão privada falha sem escrever na issue", () => {
     const w = world({ 1: {} });
     const root = dir();
-    const { results } = run(w, [item(w, 1, { privado: true })], { dataRoot: root });
+    const { results } = run(w, [item(w, 1, { privado: true })], { cwd: root });
     assert.equal(results[0].status, "falhou");
     assert.deepEqual(w.writes, []);
     assert.ok(!existsSync(join(root, "data")));
@@ -256,6 +257,160 @@ describe("#16835 — desbloqueia-apply", () => {
     });
     assert.equal(results[0].status, "falhou");
     assert.deepEqual(w.writes, []);
+  });
+
+  it("conteúdo alterado depois do comentário publicado falha, com ou sem estado", () => {
+    for (const comEstado of [true, false]) {
+      const w = world({ 1: { labels: ["develop-track"] } });
+      const it1 = item(w, 1);
+      w.hooks.failEdit = 1;
+      const first = run(w, [it1]);
+      assert.equal(first.results[0].status, "falhou");
+      w.hooks.failEdit = undefined;
+      w.writes.length = 0;
+      const second = run(w, [{ ...it1, resposta: "não" }], comEstado ? { state: first.state } : {});
+      assert.equal(second.results[0].status, "falhou");
+      assert.match(second.results[0].detail, /conteúdo mudou.*outro `plano`/);
+      assert.deepEqual(w.writes, []);
+    }
+  });
+
+  it("decisão privada alterada depois de publicada falha, e o hash não vai à issue", () => {
+    const w = world({ 1: {} });
+    const root = dir();
+    mkdirSync(join(root, "data"));
+    const it1 = item(w, 1, { privado: true });
+    run(w, [it1], { cwd: root });
+    assert.ok(!bodies(w, 1)[0].includes("hash="));
+    const again = run(w, [{ ...it1, resposta: "não" }], { cwd: root });
+    assert.equal(again.results[0].status, "falhou");
+    assert.match(again.results[0].detail, /conteúdo mudou/);
+    assert.equal(run(w, [it1], { cwd: root }).results[0].status, "ok");
+  });
+
+  it("segredo em campo que só vai em base64 no marcador também barra", () => {
+    const secret = "chave-muito-secreta-1234";
+    const w = world({ 1: {}, 2: {}, 3: {} });
+    const { results } = run(
+      w,
+      [
+        item(w, 1, { pergunta: secret, texto: "ok" }),
+        item(w, 2, { resposta: secret, texto: "ok" }),
+        { ref: `${REPO}#3`, action: "adiamento", threadFile: dump(w, 3), acao: "colar", adiamentoMotivo: secret },
+      ],
+      { envSecrets: [{ name: "X_KEY", value: secret }] },
+    );
+    assert.deepEqual(results.map((r) => r.status), ["falhou", "falhou", "falhou"]);
+    assert.deepEqual(w.writes, []);
+  });
+
+  it("comentado e não roteado segue falhando na retomada", () => {
+    const w = world({ 1: {} });
+    const itens = [item(w, 1)];
+    w.hooks.afterComment = () => w.data.get(1)!.comments.push(comment("espera!", "2026-12-24T20:00:30Z"));
+    const first = run(w, itens);
+    w.hooks.afterComment = undefined;
+    const second = run(w, itens, { state: first.state });
+    assert.equal(second.results[0].status, "falhou");
+    assert.match(second.results[0].detail, /não roteada: comentário novo/);
+    const third = run(w, [{ ...itens[0], threadFile: dump(w, 1) }], { state: second.state });
+    assert.equal(third.results[0].status, "ok", third.results[0].detail);
+    assert.equal(decisions(w, 1).length, 1);
+  });
+
+  it("claim que não soltou aparece no detalhe", () => {
+    const w = world({ 1: {} });
+    const at = "2026-12-24T19:00:00Z";
+    const itens = [item(w, 1)];
+    const registry: ClaimRegistryPort = {
+      localTag: "t",
+      holders: () => [{ kind: "develop", sessionId: "minha", machineTag: "t" }],
+      unclaim: () => ({ ok: false, reason: "lock ocupado" }),
+    };
+    w.data.get(1)!.comments.push(comment(formatClaimComment({ kind: "develop", sessionId: "minha", host: "zen", at }), at));
+    const { results } = run(w, itens, { claimRegistry: registry });
+    assert.equal(results[0].status, "ok", results[0].detail);
+    assert.match(results[0].detail, /claim não solta \(develop, registry: lock ocupado\)/);
+  });
+
+  it("exceção depois de comentar mantém os passos feitos e cita o errorCode", () => {
+    const w = world({ 1: {} });
+    const itens = [item(w, 1)];
+    let commented = false;
+    w.hooks.afterComment = () => {
+      commented = true;
+    };
+    const ghRun: GhRunFn = (args, cwd) => {
+      if (commented && args[0] === "api") return { status: null, stdout: "", stderr: "", errorCode: "ETIMEDOUT" };
+      return w.ghRun(args, cwd);
+    };
+    const { results } = run(w, itens, { ghRun });
+    assert.equal(results[0].status, "falhou");
+    assert.match(results[0].detail, /^comentado; falha ao ler a thread: ETIMEDOUT/);
+  });
+
+  it("sem data/, a privada em agendada não roteia nem passa no dry-run", () => {
+    const w = world({ 1: {} });
+    const itens = [item(w, 1, { privado: true, track: "agendada", until: "2027-01-15", reason: "reavaliar em janeiro" })];
+    for (const dryRun of [true, false]) {
+      const { results } = run(w, itens, { dryRun });
+      assert.equal(results[0].status, "falhou");
+      assert.match(results[0].detail, /data\/ indisponível/);
+    }
+    assert.deepEqual(w.writes, []);
+  });
+
+  it("leitura do gh usa 60 s", () => {
+    assert.equal(ghTimeoutMs(["api", "repos/o/r/issues/1"]), 60_000);
+    assert.equal(ghTimeoutMs(["issue", "view", "1"]), 60_000);
+    assert.equal(ghTimeoutMs(["issue", "comment", "1"]), GH_SPAWN_TIMEOUT_MS);
+  });
+
+  const planFile = (itens: ApplyItem[]) => {
+    const path = join(dir(), "plano.json");
+    writeFileSync(path, JSON.stringify({ plano: "rodada-1", itens }));
+    return path;
+  };
+
+  it("CLI: .env ilegível sai 2 sem escrever", () => {
+    const w = world({ 1: {} });
+    const plan = planFile([item(w, 1)]);
+    const code = main(["--plan", plan], {
+      ghRun: w.ghRun,
+      loadSecrets: () => {
+        throw new Error("não li .env (EBUSY)");
+      },
+    });
+    assert.equal(code, 2);
+    assert.deepEqual(w.writes, []);
+    assert.ok(!existsSync(`${plan}.estado.json`));
+  });
+
+  it("CLI: comentado sem rotear sai 1, com a raiz do checkout como cwd", () => {
+    const w = world({ 1: {} });
+    const plan = planFile([item(w, 1)]);
+    w.hooks.afterComment = () => w.data.get(1)!.comments.push(comment("espera!", "2099-01-01T00:00:00Z"));
+    const cwds = new Set<string>();
+    const code = main(["--plan", plan, "--session-id", "minha"], {
+      ghRun: (args, cwd) => {
+        cwds.add(cwd);
+        return w.ghRun(args, cwd);
+      },
+      claimRegistry: noRegistry,
+      endedSessions: () => new Map(),
+      loadSecrets: () => [],
+    });
+    assert.equal(code, 1);
+    assert.deepEqual([...cwds], [resolve(import.meta.dirname, "..")]);
+  });
+
+  it("parsePlan recusa tipo errado", () => {
+    const base = { ref: `${REPO}#1`, threadFile: "t.json", action: "decisao", pergunta: "p", resposta: "r", track: "overnight" };
+    const casos = [["dependsOn", "5"], ["reason", 3], ["texto", ["x"]], ["resposta", 1], ["privado", "sim"]] as const;
+    for (const [campo, valor] of casos) {
+      const r = parsePlan({ plano: "r1", itens: [{ ...base, [campo]: valor }] });
+      assert.ok("errors" in r && r.errors.join().includes(`\`${campo}\``), campo);
+    }
   });
 
   it("parsePlan recusa o plano inteiro antes de qualquer escrita", () => {
