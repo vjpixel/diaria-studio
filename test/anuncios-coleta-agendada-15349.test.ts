@@ -14,7 +14,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { exitDaColeta, RODADAS_PARA_AVISAR, runColetaAgendada } from "../scripts/anuncios-coleta-agendada.ts";
+import { exitDaColeta, querDryRun, RODADAS_PARA_AVISAR, runColetaAgendada } from "../scripts/anuncios-coleta-agendada.ts";
 import { coletarEGravar } from "../scripts/lib/anuncios-atualizacao.ts";
 import { parseAnunciosConfig, type AnunciosConfig } from "../scripts/lib/anuncios-produtos-config.ts";
 import { gravarSnapshot, lerSnapshot, snapshotVazio } from "../scripts/lib/anuncios-snapshot.ts";
@@ -62,6 +62,13 @@ describe("#15349 exitDaColeta", () => {
     assert.equal(exitDaColeta({ tentadas: ["meta", "kit"], falhas: ["meta"] }), 0);
     assert.equal(exitDaColeta({ tentadas: ["meta", "kit"], falhas: ["meta", "kit"] }), 1);
     assert.equal(exitDaColeta({ tentadas: [], falhas: [] }), 1);
+  });
+});
+
+describe("#16948 --dry-run na linha de comando", () => {
+  it("é reconhecido", () => {
+    assert.equal(querDryRun(["--dry-run"]), true);
+    assert.equal(querDryRun([]), false);
   });
 });
 

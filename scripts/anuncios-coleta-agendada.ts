@@ -163,6 +163,9 @@ export async function runColetaAgendada(d: ColetaAgendadaDeps): Promise<0 | 1> {
   }
 }
 
+/** `hasFlag` recebe o nome sem os hífens. @pure */
+export const querDryRun = (argv: string[]): boolean => hasFlag(argv, "dry-run");
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const cliExit = applyCliAction(argv, CLI_SPEC);
@@ -171,7 +174,7 @@ async function main(): Promise<void> {
     return;
   }
   loadProjectEnv();
-  process.exitCode = await runColetaAgendada({ rootDir: ROOT, agora: new Date(), dryRun: hasFlag(argv, "--dry-run"), env: process.env });
+  process.exitCode = await runColetaAgendada({ rootDir: ROOT, agora: new Date(), dryRun: querDryRun(argv), env: process.env });
 }
 
 if (isMainModule(import.meta.url)) {
