@@ -87,7 +87,7 @@ export function archiveText(format: string, content: Buffer, max: number, skip: 
       if (skip.test(name)) continue;
       if (!isUtf8(data) || data.includes(0)) return null;
       const text = data.toString("utf8");
-      parts.push(...(/^\s*<\?xml/.test(text) ? xmlViews(text) : [text]));
+      parts.push(...(/^\s*</.test(text) ? xmlViews(text) : [text])); // XML sem prólogo também
     }
     return parts.join("\n");
   } catch {

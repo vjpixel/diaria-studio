@@ -499,6 +499,7 @@ describe("runEvaluation — clique na Brevo: guards da ativação no Kit (#11226
     doiFormId?: string;
     emails?: string[];
     forgotten?: boolean;
+    brokenRegistry?: boolean;
   }) {
     const activateCalls: string[] = [];
     const kitPosts: string[] = [];
@@ -555,7 +556,10 @@ describe("runEvaluation — clique na Brevo: guards da ativação no Kit (#11226
           nowMs: desde + DAY,
           kitActivateFormId: opts.activateFormId,
           kitDoiFormId: opts.doiFormId,
-          forgetGuard: () => ({ size: 0, isForgotten: () => opts.forgotten === true, tokenFor: () => "lgpd:x" }),
+          forgetGuard: () => {
+            if (opts.brokenRegistry) throw new Error("ilegível");
+            return { size: 0, isForgotten: () => opts.forgotten === true, tokenFor: () => "lgpd:x" };
+          },
           activateKitViaForm: async (formId, id) => {
             activateCalls.push(`${formId}/${id}`);
             activated = true;
@@ -580,6 +584,13 @@ describe("runEvaluation — clique na Brevo: guards da ativação no Kit (#11226
     assert.deepEqual(activateCalls, []);
     assert.equal(r.failed, 0);
     assert.ok(logs.some((l) => /pulado por LGPD/.test(l)));
+  });
+
+  it("#16499: registro ilegível não ativa ninguém e não derruba a rodada", async () => {
+    const { r, activateCalls } = await clickRun({ kitState: "inactive", activateFormId: "9839463", brokenRegistry: true });
+    assert.deepEqual(activateCalls, []);
+    assert.equal(r.failed, 1);
+    assert.equal(findContact(r.store, "clicou@x.com")!.status, "in_brevo");
   });
 
   it("ativação não confirmada na releitura ⇒ keep + failed", async () => {

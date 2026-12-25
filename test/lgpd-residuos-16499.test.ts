@@ -101,7 +101,7 @@ describe("ZIP, planilha e TAR são lidos por dentro", () => {
   it("com o endereço, inclusive partido em vários elementos XML, saem como precisando de mão", () => {
     const dir = dataDir({
       "kit/a.zip": zip({ "a.txt": EMAIL }, 0),
-      "kit/b.docx": zip({ "word/document.xml": '<?xml version="1.0"?><p><t>leitora&#64;</t><t>example.com</t></p>' }),
+      "kit/b.docx": zip({ "word/document.xml": '<p><t>leitora&#64;</t><t>example.com</t></p>' }),
       "kit/c.tgz": gzipSync(tar("c.csv", `email\n${EMAIL}\n`)),
     });
     const result = runDataFiles(dir, subject(EMAIL), false);

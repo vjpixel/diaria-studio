@@ -3397,7 +3397,18 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           // `reativar`, #8194). Só `inactive` (nunca confirmou); quem
           // cancelou/bounced/complained no Kit nunca é reativado aqui.
           // #16499: quem pediu exclusão também não, e isso não é falha da rodada.
-          if ((params.forgetGuard ?? loadForgetGuard)().isForgotten(contact.email)) {
+          // Registro ilegível não ativa nem derruba a rodada (o store dela se perderia).
+          let forgotten: boolean;
+          try {
+            forgotten = (params.forgetGuard ?? loadForgetGuard)().isForgotten(contact.email);
+          } catch (e) {
+            log(`warn: registro de exclusões ilegível (${(e as Error).message}) — ninguém ativado pelo clique.`);
+            failed++;
+            failedContacts.push({ email: contact.email, reason: "registro de exclusões (LGPD) ilegível" });
+            store = applyEvaluation(store, contact.email, { ...counts.instant, open_rate: evalResult.open_rate, action: "keep" });
+            continue;
+          }
+          if (forgotten) {
             log("1 pulado por LGPD: clique na Brevo não ativa no Kit.");
             store = applyEvaluation(store, contact.email, { ...counts.instant, open_rate: evalResult.open_rate, action: "keep" });
             continue;
