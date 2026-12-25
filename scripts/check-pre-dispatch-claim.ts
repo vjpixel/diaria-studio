@@ -3,7 +3,7 @@
  * scripts/check-pre-dispatch-claim.ts (#13154)
  *
  * Reconferência de claim LOGO ANTES do dispatch de cada unidade, juntando os
- * três sinais de "outra sessão já está nesta issue":
+ * quatro sinais de "outra sessão já está nesta issue":
  *
  * 1. `session-registry` (`isIssueClaimedByOther`, a mesma consulta de
  *    `is-claimed`): rápido, mas entre máquinas depende do sync de `data/`.
@@ -12,6 +12,10 @@
  *    aberta entre a composição da onda e o dispatch.
  * 3. Marcador de claim no GitHub (`github-claim-marker.ts`): comentário na
  *    issue, visível na hora em qualquer máquina.
+ * 4. Unidade em voo no `plan.json` de outra sessão (#16804, `plan-inflight.ts`):
+ *    continua valendo quando o registro dela foi encerrado e levou junto os
+ *    sinais 1 e 3. `--ignore-plan-session ID[,ID]` só para rodada que o
+ *    coordenador confirmou morta e cujas unidades vai assumir.
  *
  * Incidente (rodada 261115c): o overnight do 300 despachou #13120 e
  * #13128-#13132 dezessete minutos depois de a sessão develop do Neo
@@ -26,6 +30,7 @@
  * Uso:
  *   npx tsx scripts/check-pre-dispatch-claim.ts --issues A,B --session-id ID [--kind overnight --announce]
  *   npx tsx scripts/check-pre-dispatch-claim.ts --issues A,B --session-id ID --release
+ *   (opcional na checagem: --ignore-plan-session ID[,ID])
  *
  * `--session-id` é obrigatório (exclui a própria sessão dos sinais 1 e 3; o
  * hook `inject-session-id.mjs` não cobre este script, passar explicitamente).
@@ -65,6 +70,8 @@ import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { assessOpenPrCoverage, type OpenPrCheckResult } from "./lib/issue-open-pr-check.ts";
 import { fetchOpenPrs, type FetchOpenPrsResult } from "./lib/gh-open-pr-fetch.ts";
 import { formatIssueRef, legacyIssueNumber, parseIssueRef, type IssueRef } from "./lib/issue-repos.ts";
+import { findForeignInflight, type PlanInflightHit } from "./lib/plan-inflight.ts";
+import { issueKeyOfPlanEntry } from "./lib/issue-key.ts";
 import { isIssueClaimedByOther, readSessionLifecycleEvents, sessionsRegistryUnverifiableReason } from "./lib/session-registry.ts";
 import { AUTHOR_ACCEPTED_LABEL, isTrustedItemAuthor, itemAuthorFromRest } from "./lib/trusted-item-author.ts";
 import {
@@ -129,6 +136,8 @@ export interface Deps {
    * `data/session-lifecycle.jsonl` (fail-soft: ausente = mapa vazio, a claim
    * segue valendo). */
   endedSessions?: () => ReadonlyMap<string, string>;
+  /** Unidades em voo de outras sessões (sinal 4). Lança = não verificável. */
+  planInflight?: (excludeSessionIds: ReadonlySet<string>, now: number) => ReturnType<typeof findForeignInflight>;
 }
 
 export type PreDispatchVerdict = "livre" | "ocupada" | "autor-sem-vinculo" | "cannot-verify";
@@ -136,21 +145,24 @@ export type PreDispatchVerdict = "livre" | "ocupada" | "autor-sem-vinculo" | "ca
 export interface PreDispatchIssueResult {
   issue: string;
   verdict: PreDispatchVerdict;
-  /** `registry`, `github-claim`, `pr-aberta`, `github-claim-race`, `autor-sem-vinculo`. */
+  /** `registry`, `github-claim`, `pr-aberta`, `plan-em-voo`, `github-claim-race`, `autor-sem-vinculo`. */
   reasons: string[];
   registryClaim?: { kind: string; sessionId: string } | null;
   githubClaim?: GithubClaimMarker | null;
   openPr?: { number: number; headRefName: string; orphanAction?: string } | null;
+  planInflight?: PlanInflightHit | null;
   errors: string[];
   announce?: { posted: boolean; skipped?: string; error?: string };
   release?: { posted: boolean; skipped?: string; error?: string };
 }
 
-/** Decide o veredito a partir dos três sinais. Pura. */
+/** Decide o veredito a partir dos sinais. Pura. */
 export function combineVerdict(signals: {
   registry: { kind: string; sessionId: string } | null | undefined;
   github: GithubClaimMarker | null | undefined;
   openPr: OpenPrCheckResult | undefined;
+  /** #16804: `null` = em voo em nenhum plano; `undefined` a leitura falhou. */
+  plan: PlanInflightHit | null | undefined;
   /** #16365: `true` pode trabalhar; `false` autor sem vínculo; `undefined`
    * a leitura falhou. */
   author: boolean | undefined;
@@ -159,11 +171,13 @@ export function combineVerdict(signals: {
   if (signals.registry) reasons.push("registry");
   if (signals.github) reasons.push("github-claim");
   if (signals.openPr?.verdict === "open-pr-covers-scope") reasons.push("pr-aberta");
+  if (signals.plan) reasons.push("plan-em-voo");
   if (signals.author === false) reasons.push("autor-sem-vinculo");
   const unverifiable =
     signals.author === undefined ||
     signals.registry === undefined ||
     signals.github === undefined ||
+    signals.plan === undefined ||
     signals.openPr === undefined ||
     signals.openPr.verdict === "cannot-verify";
   if (unverifiable) return { verdict: "cannot-verify", reasons };
@@ -260,6 +274,8 @@ export function main(argv: string[], cwd: string, deps: Deps = {}): number {
   const endedSessions = (deps.endedSessions ?? (() => endedSessionsFromLifecycle(readSessionLifecycleEvents(cwd))))();
   const assessOpts = () => ({ excludeSessionId: sessionId, now: now(), endedSessions });
   const results: PreDispatchIssueResult[] = [];
+  const ignored = typeof values["ignore-plan-session"] === "string" ? values["ignore-plan-session"] : "";
+  const excludeSessionIds = new Set([sessionId, ...ignored.split(",").map((s) => s.trim()).filter(Boolean)]);
 
   const postRelease = (ref: IssueRef): { posted: boolean; error?: string } => {
     const err = postComment(runner, cwd, ref, formatReleaseComment({ sessionId, at: new Date(now()).toISOString() }));
@@ -315,6 +331,16 @@ export function main(argv: string[], cwd: string, deps: Deps = {}): number {
     if (res.release.error) console.error(`[check-pre-dispatch-claim] ${label}: release não gravado: ${res.release.error}`);
   }
 
+  const planLookup = deps.planInflight ?? ((exclude, at) => findForeignInflight(cwd, { excludeSessionIds: exclude, now: at }));
+  let inflight: ReturnType<typeof findForeignInflight> | undefined;
+  let inflightError = "";
+  try {
+    inflight = planLookup(excludeSessionIds, now());
+  } catch (e) {
+    inflightError = `leitura dos planos de outras sessões falhou: ${(e as Error).message}`;
+    console.error(`[check-pre-dispatch-claim] ${inflightError}`);
+  }
+
   const prCache = new Map<string, FetchOpenPrsResult>();
   for (const ref of refs) {
     const label = formatIssueRef(ref);
@@ -323,6 +349,10 @@ export function main(argv: string[], cwd: string, deps: Deps = {}): number {
 
     const registry = registryLookup(foreign ? ref : ref.number, sessionId);
     if (registry === undefined) errors.push("consulta ao session-registry falhou");
+
+    const key = issueKeyOfPlanEntry(ref);
+    const plan = inflight === undefined || !key ? undefined : (inflight.get(key) ?? null);
+    if (inflight === undefined) errors.push(inflightError);
 
     const fetched = fetchIssueComments(runner, cwd, ref);
     let github: GithubClaimMarker | null | undefined = undefined;
@@ -347,7 +377,7 @@ export function main(argv: string[], cwd: string, deps: Deps = {}): number {
       errors.push(prs.error);
     } else {
       openPr = assessOpenPrCoverage(ref.number, prs.prs, foreign ? ref.repo : undefined, {
-        claimedByActiveSession: registry === undefined ? null : registry !== null,
+        claimedByActiveSession: plan ? true : registry === undefined ? null : registry !== null,
       });
     }
 
@@ -355,7 +385,7 @@ export function main(argv: string[], cwd: string, deps: Deps = {}): number {
     if ("error" in authorRes) errors.push(authorRes.error);
     const author = "error" in authorRes ? undefined : authorRes.ok;
 
-    const { verdict, reasons } = combineVerdict({ registry, github, openPr, author });
+    const { verdict, reasons } = combineVerdict({ registry, github, openPr, plan, author });
     const top = openPr?.verdict === "open-pr-covers-scope" ? openPr.matches.find((m) => m.matchKind !== "mention-only") : undefined;
     const res: PreDispatchIssueResult = {
       issue: label,
@@ -364,6 +394,7 @@ export function main(argv: string[], cwd: string, deps: Deps = {}): number {
       registryClaim: registry ?? null,
       githubClaim: github ?? null,
       openPr: top ? { number: top.number, headRefName: top.headRefName, orphanAction: openPr?.orphanAction } : null,
+      planInflight: plan ?? null,
       errors,
     };
 

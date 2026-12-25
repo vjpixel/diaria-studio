@@ -137,6 +137,7 @@ describe("#14608 — route-issue encadeado recebe --session-id e solta a própri
     assert.equal(after?.claimedByOther, null, "claim solta no GitHub");
     const verdict = combineVerdict({
       author: true,
+      plan: null,
       registry: null,
       github: after?.claimedByOther,
       openPr: { verdict: "no-open-pr", issueNumber: 14432, matches: [], recommendation: "" },
