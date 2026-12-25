@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (213 arquivos)
+## Índice (214 arquivos)
 
-### `docs/` (197)
+### `docs/` (198)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -78,6 +78,7 @@
 | [`continuo-decisoes.md`](./continuo-decisoes.md) | Decisões e histórico de `/diaria-continuo` | Rationale e histórico de implementação da skill `/diaria-continuo` (`.claude/skills/diaria-continuo/SKILL.md`) — extraído de lá em #5344 Parte B4 (mesma… |
 | [`continuo-pr-audit-12907.md`](./continuo-pr-audit-12907.md) | Auditoria das PRs do contínuo — #12907 | Investigação em 12/11/2026, por REST (`pulls/N` e todos os comentários de `issues/N/comments`). A issue #12907 não tinha comentários na releitura. Escopo: os… |
 | [`conversion-tracking-setup.md`](./conversion-tracking-setup.md) | Instrumentação de conversão do teste de 3 canais — estado final (#5500) | Documenta o estado já publicado e verificado ao vivo do container GTM `GTM-TC8C65ZN`, depois que as tags novas (Meta, Microsoft UET) foram importadas e… |
+| [`convite-aula-1712.md`](./convite-aula-1712.md) | Convite aos inscritos da aula de 17/12 (#16509) | Envio decidido pelo editor para 05/01/2027, pela conta Kit dos cursos. Quem se inscrever na aula de 14/01 e não assinar recebe o mesmo convite depois de 21/01… |
 | [`convite-novos-seguidores-14707.md`](./convite-novos-seguidores-14707.md) | Convite a novos seguidores: viabilidade por rede (#14707) | Fase 0 da #14707: conferir, rede por rede, se a API oficial (1) avisa quando alguém passa a seguir a conta e (2) deixa a conta mandar uma mensagem privada a… |
 | [`coordenacao-merges.md`](./coordenacao-merges.md) | Coordenação única de merges entre sessões interativas | Decisão do editor em 09/09/2026 ("sim, coordenação única"; "acato o protocolo"). Registrada aqui porque instrução verbal não muda invariante escrito: duas… |
 | [`corpus-index-status-5125.md`](./corpus-index-status-5125.md) | Cobertura dos índices por mês e por tema (#5125) |  |
