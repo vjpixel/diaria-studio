@@ -9,8 +9,7 @@
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   ALL_INVARIANT_RULES,
@@ -62,11 +61,12 @@ import {
   checkCloudflareTokenSet,
   checkEditionUrlFile,
 } from "../scripts/lib/invariant-checks/stage-5.ts";
+import { tempDir } from "./_helpers/temp-dir.ts";
 
 const PROJECT_ROOT = resolve(import.meta.dirname, "..");
 
 function makeFixtureEdition(): string {
-  const dir = mkdtempSync(join(tmpdir(), "diaria-invariants-"));
+  const dir = tempDir("diaria-invariants-");
   mkdirSync(join(dir, "_internal"), { recursive: true });
   return dir;
 }
@@ -2875,7 +2875,7 @@ describe("Stage 5 invariants (pós-publicação)", () => {
 describe("checkEditionUrlFile — severity ordering (#2487)", () => {
   let fixture: string;
   before(() => {
-    fixture = mkdtempSync(join(tmpdir(), "diaria-edition-url-"));
+    fixture = tempDir("diaria-edition-url-");
     mkdirSync(join(fixture, "_internal"), { recursive: true });
   });
   after(() => { rmSync(fixture, { recursive: true, force: true }); });
@@ -2970,7 +2970,7 @@ describe("CLI --stage N", () => {
     // caminho de leitura do disco no CLI. Sonda era BEEHIIV_API_KEY até o
     // #11225, quando beehiiv-key-set passou a exigir a key só com
     // read_backend=beehiiv (no config real é "kit" — a sonda ficaria vazia).
-    const tmpRoot = mkdtempSync(join(tmpdir(), "diaria-cli-env-"));
+    const tmpRoot = tempDir("diaria-cli-env-");
     try {
       writeFileSync(
         join(tmpRoot, ".env"),

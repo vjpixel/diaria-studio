@@ -330,6 +330,7 @@ import { fileURLToPath } from "node:url";
 import { availableParallelism, constants as osConstants, setPriority } from "node:os";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { useRunTmpDir } from "./lib/run-tmpdir.ts";
 import { join, relative } from "node:path";
 import { createHash } from "node:crypto";
 import { listTestFiles } from "./assert-test-discovery.ts";
@@ -2090,6 +2091,8 @@ if (isMainModule(import.meta.url)) {
     // reporta de volta via IPC. Nunca invocado assim por um humano/CI.
     runAsWorker(workerPayloadPath);
   } else {
+    // #16932: workers e testes herdam; antes de qualquer fork/spawn.
+    useRunTmpDir();
     const root = fileURLToPath(new URL("..", import.meta.url));
     const allFiles = listTestFiles(root);
     // #14003: no CI cada job da matrix roda só a sua fatia.

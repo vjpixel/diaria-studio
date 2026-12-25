@@ -398,7 +398,7 @@ import { watchStudioSource, type StudioSourceChange, type StudioSourceWatchHandl
 // #5894: sendJson + readRequestBody extraídos pra http-utils.ts; handlers de
 // Caixas extraídos pra routes/boxes.ts — server.ts encolheu de 2389 → ~1700 linhas.
 import { sendJson, readRequestBody } from "./http-utils.ts";
-import { recordPageview } from "../lib/studio-pageviews.ts"; // #15967
+import { recordPageview, type PageviewIo } from "../lib/studio-pageviews.ts"; // #15967
 import {
   handleApiBoxesList,
   handleApiBoxGet,
@@ -449,6 +449,8 @@ export interface StudioServerOptions {
   runLogTailSize?: number;
   /** Intervalo de polling (ms) dos watchers — reduzido em testes. */
   pollIntervalMs?: number;
+  /** E/S do log de pageviews, injetável em teste (disco lento). */
+  pageviewIo?: PageviewIo;
   /** Runner de `gh` injetável pra `/api/issues` (#3562) — testes mockam sem
    * invocar o binário real nem rede; produção usa o default de `studio-issues.ts`. */
   ghRun?: GhRunFn;
@@ -1549,6 +1551,9 @@ function handleApiPainelEiaRefresh(rootDir: string, req: IncomingMessage, res: S
     .catch((e) => sendJson(res, 500, { ok: false, error: (e as Error).message }));
 }
 
+/** Quanto o `close()` espera as escritas de pageview em andamento (#16814). */
+const CLOSE_PAGEVIEW_WAIT_MS = 2000;
+
 /**
  * Sobe o studio-server. `rootDir` default é `process.cwd()` (o repo aberto
  * no Claude Code); injete um tmpdir em testes.
@@ -1568,6 +1573,9 @@ export async function startStudioServer(opts: StudioServerOptions = {}): Promise
       ? createAccessVerifier(guard.access, { fetchImpl: opts.accessFetchImpl })
       : null;
   let warnedNoAccess = false;
+  // #16814: a escrita do pageview não é esperada pela requisição, mas é pelo
+  // `close()`: senão ela recria `rootDir/data` depois de o chamador apagá-lo.
+  const pendingPageviews = new Set<Promise<unknown>>();
 
   const route = (req: IncomingMessage, res: ServerResponse): void => {
     try {
@@ -1575,7 +1583,10 @@ export async function startStudioServer(opts: StudioServerOptions = {}): Promise
       // #15967/#15998: registra só DEPOIS de a rota resolver (404/405 = rota
       // inexistente, não conta) e sem await: a escrita é assíncrona e fail-soft.
       res.once("finish", () => {
-        if (res.statusCode !== 404 && res.statusCode !== 405) void recordPageview(rootDir, urlPath);
+        if (res.statusCode === 404 || res.statusCode === 405) return;
+        const write = recordPageview(rootDir, urlPath, undefined, undefined, opts.pageviewIo);
+        pendingPageviews.add(write);
+        void write.finally(() => pendingPageviews.delete(write));
       });
 
       // #3559: exceção estreita ao invariante read-only (ver nota no topo do
@@ -2239,7 +2250,15 @@ export async function startStudioServer(opts: StudioServerOptions = {}): Promise
         pushNotifyWatch.close();
         snapshotWatch?.close();
         sourceWatch?.close();
-        server.close((err) => (err ? reject(err) : resolveClose()));
+        server.close((err) => {
+          if (err) return reject(err);
+          // Teto: `data/` pode ser mount do Drive que trava (#15998).
+          const cap = setTimeout(resolveClose, CLOSE_PAGEVIEW_WAIT_MS);
+          void Promise.allSettled(pendingPageviews).then(() => {
+            clearTimeout(cap);
+            resolveClose();
+          });
+        });
         // #6452: `server.close()` só resolve depois que TODA conexão aberta
         // termina — mas o painel mantém handles de longa duração de
         // propósito (SSE de `/api/events`, keep-alive), então sem isso
