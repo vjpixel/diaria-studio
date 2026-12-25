@@ -618,6 +618,31 @@ chamada, nunca corte do total).
 
 ## Passo 4 — gravar cada resposta
 
+**Gravar pelo script, em lote (#16835).** Juntar as respostas num plano JSON e
+aplicar com `scripts/desbloqueia-apply.ts`, sem sequência à mão nem script
+temporário. Ele comenta, relê a thread e roteia na ordem abaixo, e pula issue
+fechada, reivindicada por outra sessão ou com comentário novo.
+
+1. Gravar o plano com Write no scratchpad (pode conter teor privado). `plano` é
+   um id único desta rodada; cada item leva o `ref` e o `threadFile` do scan:
+   `{"plano":"desbloqueia-AAMMDD-NNNN","itens":[{"ref":"owner/repo#N","action":"decisao","threadFile":"…","pergunta":"…","resposta":"…","track":"overnight","reason":"…"}]}`.
+   `action`: `decisao` (`pergunta`, `resposta`, `texto`, `estadoEsperado` ou
+   `privado`), `adiamento` (`acao`, `adiamentoMotivo`, `cooldownHoras`),
+   `comentario` (`texto`: revisão ou resultado do probe) ou `rotear`. Com
+   `track` vão `reason`, `motivo`, `until`, `dependsOn`, `clearDecisionLabel` ou
+   `overrideDecision`. Cada issue aparece uma vez no plano.
+2. `npx tsx scripts/desbloqueia-apply.ts --plan {scratchpad}/plano-{N}.json --dry-run`
+3. Rodar sem `--dry-run`, em foreground, com `timeout: 600000`. A saída traz
+   uma linha por item (`ok`, `ja-aplicado`, `pulado`, `falhou`) e o resumo.
+4. Falhou: corrigir a causa e rodar o mesmo arquivo de novo. O que saiu `ok`
+   fica intocado e comentário já publicado não sai de novo. Pulado por
+   comentário novo: reler a thread, refazer o `threadFile` com o scan
+   (`--issues N --dump-threads DIR`), reavaliar o item e só então rodar.
+
+As regras abaixo decidem o conteúdo de cada item; os comandos avulsos servem só
+quando o script não cobrir o caso.
+
+
 - **Decisão (cat. C, ou cat. A/B "conta confirmada")**: comentar com o
   marcador de `formatDecisionMarker` (`scripts/lib/issue-decisions.ts`) —
   usar o mesmo helper que `/diaria-develop` já usa, `sessao: "develop"` é
