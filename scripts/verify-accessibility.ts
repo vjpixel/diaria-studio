@@ -29,6 +29,7 @@ import {
   MAX_HTML_BYTES,
 } from "./lib/safe-fetch.ts"; // #16379, #16380
 import { guardBrowserPage } from "./lib/safe-browser.ts"; // #16379
+import { chromeLaunchOptions } from "./lib/chrome-launch.ts"; // #16379
 import { matchElement, matchTagAttrEitherOrder, matchTextElement, stripTags } from "./lib/html-linear.ts"; // #16380
 import { isVideoUrl } from "./lib/video-youtube-resolve.ts"; // #3288: fonte única — antes duplicada byte-a-byte aqui e em launch-heuristics.ts
 
@@ -822,7 +823,7 @@ async function main(): Promise<number | void> {
     const fallbackStart = Date.now();
     let browser: Browser | null = null;
     try {
-      browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox"] });
+      browser = await puppeteer.launch({ headless: true, ...chromeLaunchOptions() });
       const launched = browser;
       await runBounded(uncertainIdxs, effectiveConcurrency, async (idx) => {
         const r = results[idx];

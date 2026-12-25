@@ -39,6 +39,7 @@ import { resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isMainModule } from "./lib/cli-args.ts";
+import { chromeLaunchOptions } from "./lib/chrome-launch.ts"; // #16379
 
 // Injetável nos testes (default = puppeteer real).
 export type CaptureFn = (url: string, outPath: string) => Promise<void>;
@@ -66,7 +67,7 @@ export async function captureWithPuppeteer(
   const { default: puppeteer } = await import("puppeteer");
   const browser = await puppeteer.launch({
     headless: true,
-    args: ["--no-sandbox", "--disable-setuid-sandbox"],
+    ...chromeLaunchOptions(),
   });
   try {
     const page = await browser.newPage();
