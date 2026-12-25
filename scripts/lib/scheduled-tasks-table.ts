@@ -3553,6 +3553,18 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     issue: "#13152",
   },
   {
+    name: "Diaria-Github-Settings-Drift-Alarm",
+    failover: "skip",
+    description:
+      "le pela API (so GET) secret scanning, push protection, Dependabot, relato privado, check `test` " +
+      "obrigatorio e permissao de Actions aprovar PR, e abre issue quando um deles volta atras (#16376)",
+    steps: [{ key: "alarm", script: "scripts/github-settings-drift-alarm.ts" }],
+    logPath: "github-settings/.alarm.log",
+    // Diaria 07:20 BRT -- slot livre.
+    schedule: { kind: "daily", hour: 7, minute: 20 },
+    issue: "#16376",
+  },
+  {
     name: "Diaria-Guard-Never-Invoked-Weekly-Check",
     failover: "skip",
     description:
