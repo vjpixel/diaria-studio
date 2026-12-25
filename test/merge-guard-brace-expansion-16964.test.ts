@@ -24,6 +24,7 @@ describe("#16964 — brace expansion não passa pelo detector", () => {
 
   const free: Record<string, string> = {
     "placeholders do gh": "gh api repos/{owner}/{repo}/pulls/5",
+    "compare com placeholders": "gh api repos/{owner}/{repo}/compare/master...{branch}",
     "jq entre aspas": "gh api repos/o/r/pulls/5 --jq '{a,b}'",
     "header entre aspas duplas": 'gh api repos/o/r/pulls/5 -H "X: {a,b}"',
     "chaves escapadas": "gh api repos/o/r/contents/\\{a,b\\}",

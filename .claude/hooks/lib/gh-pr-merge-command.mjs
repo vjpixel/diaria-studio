@@ -131,6 +131,8 @@ const PARAM_START_RE = /[A-Za-z_{0-9@*#?$!-]/;
 const MARKER_RE = /[\u0000-\u0004]/;
 /** `{a,b}`/`{1..3}` na máscara de uma palavra (só o que veio FORA de aspas). */
 const BRACE_EXPANSION_RE = /\{.*(?:,|\.\.).*\}/s;
+/** Chaves da máscara que não são brace expansion: `${…}` e os placeholders do `gh api`. */
+const NOT_BRACE_RE = /\$\{[^}]*\}|\{(?:owner|repo|branch)\}(?!,)/g;
 
 /** A palavra tem algo que o SHELL expande em execução (`$VAR` fora de aspas simples, `$(…)`, crase). */
 function isExpanded(v) {
@@ -328,7 +330,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
     if (skipNext) skipNext = false;
     else {
       words.push(word);
-      if (BRACE_EXPANSION_RE.test(mask.replace(/\$\{[^}]*\}/g, "_"))) braced.add(word);
+      if (BRACE_EXPANSION_RE.test(mask.replace(NOT_BRACE_RE, "_"))) braced.add(word);
     }
     word = "";
     mask = "";
