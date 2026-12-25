@@ -59,3 +59,144 @@ divergência, a versão curta do `CLAUDE.md` é a vigente; corrija este arquivo 
 - **Quando não grava:** em teste, em CI, sem `data/`, sem escrita em `.git` e em worktree (`.git` é arquivo).
 - **Relatório:** `npx tsx scripts/report-script-usage.ts scripts/a.ts` ou `--from lista.md` (qualquer texto com caminhos `scripts/...`); `--machines`, `--json`. Dias e horários em UTC; o dia corrente de cada máquina ainda não aparece. "não medido" é diferente de "sem uso": máquina sem registro, ou arquivo que não registra (módulo sem CLI, `.py`, `.ps1`). Neo e Zen só registram depois de atualizar o checkout.
 - **Limite:** mede execução direta; import por outro script não conta (exceção: `scripts/aula-delegue/meta-graph.ts`, que registra ao ser carregado). Uso anual ou por evento não aparece numa janela de 60 dias.
+
+## Texto integral movido em 24/12/2026 (#16656)
+
+Cópia sem alteração dos parágrafos que o `CLAUDE.md` encurtou nessa data. Em divergência, a versão curta do `CLAUDE.md` é a vigente.
+
+### Setup
+
+**Setup (1x):** passo a passo completo (Clarice key, Node, Doppler, `npm install`, link `data/` para o Google Drive da diaria.editor (#12359; era o OneDrive até 11/11/2026), `sync-sources`, skill `humanizador` — obrigatória, plugin `pr-review-toolkit` — opcional, MCPs, inbox editorial, `diaria-atualiza-audiencia`, sync de config `~/.claude` entre máquinas) vive em `docs/setup.md` — mova pra lá antes de rodar qualquer skill num clone novo.
+
+### Sequência do dia
+
+1. `/diaria-edicao AAMMDD [--no-gates]` — roda as Etapas 1-4 em sequência (Pesquisa até o gate de Revisão); regenera `data/past-editions.md` (Stage 0) e drena o inbox editorial (`diariaeditor@gmail.com`, Stage 1) sozinho. `--no-gates` auto-aprova os gates humanos das Etapas 1-4. **A sessão termina no fim do Stage 4 (#6171).** Sequência do dia (#10943): `/diaria-edicao` → `/diaria-video-roteiro AAMMDD` (#12750) → `/diaria-video-montagem AAMMDD` (#11208) → `/diaria-publica AAMMDD` (#12591; alias `/diaria-publica-video`, #12620), que roda o horizontal, as Etapas 5 e 6 (lendo o `/diaria-5-publicacao`) e o vertical. **A ordem é obrigatória (#12588): a Etapa 5 não publica sem o link do vídeo no D1** (`check-video-before-publish.ts`, exit 3). Sem vídeo no dia: `set-d1-no-video.ts AAMMDD` e `/diaria-5-publicacao AAMMDD`. Roteiro e montagem são sessões próprias e não encadeiam (#5578). Detalhe: `docs/claude-md-uso-e-sessoes.md`.
+
+### Post da Stack
+
+**Post semanal da Stack:** `/diaria-stack [AAMMDD-da-segunda] [--publish]` (#11184) — texto próprio do post no Radar de Notícias Stack; termina APROVANDO o ciclo, e a task `Diaria-Circle-Stack-Weekly-Publish` envia na segunda 06:00 BRT (#11778). `--publish` envia na hora, só com confirmação do editor. Detalhe: `docs/claude-md-uso-e-sessoes.md`.
+
+### E-mail semanal do Claude
+
+**E-mail semanal do Claude:** `/diaria-claude-semanal [AAMMDD-do-domingo]` (#14329), também no pacote (#15394; com `--no-gates` fica pendente): atualizações oficiais do Claude para assinantes (resumo + "como usar"), gate do editor, broadcast Kit `public: false` agendado para domingo 08:00 BRT; público Conselho e Núcleo (#14544), em `platform.config.json` → `kit_claude_semanal`; nunca pula semana.
+
+### Série de verticais
+
+**Série de verticais:** `/diaria-serie-vertical [--serie SLUG] [--episodio N]` ou `--avulso --nome NOME --pasta DIR` (#15382, #15393) — vertical do dia com uma versão de vídeo por rede, de uma série (`publishing.series`) ou avulso (`publishing.vertical_por_rede`), pela rota de corte avulso, com gate único; fora da edição, não encadeia. Detalhe: `docs/claude-md-uso-e-sessoes.md`.
+
+### Fim do dia
+
+**Fim do dia:** `/diaria-overnight [--dry-run]` — fora do fluxo de edição. Briefing interativo com o editor, depois resolve a fila sozinho até esgotá-la (PR → CI → auto-merge); unidades despachadas em ONDA, teto 10 worktrees (#6299, #10821) — só o MERGE segue serial. Ao final, code-review consolidado + relatório em `/relatorios` (#3714). Detalhe: `docs/claude-md-uso-e-sessoes.md`.
+
+### Sessão supervisionada
+
+**Sessão supervisionada:** `/diaria-develop [AAMMDD] [--issues N,M] [--only A-E] [--dry-run] [--no-implement] [--serial]` — **superconjunto do overnight em escopo, não em modo** (#2636, #4319). Default `goal_policy=exhaust_all`: o backlog aberto inteiro em 4 ondas (bugs → bloqueadas → P0/P1 → resto), com gate antes da última; `blocked_only` restringe às cat. A–E. Roda **com o editor presente**, e é isso que o separa do overnight: perguntar é central e nunca continua sem o editor; ele desbloqueia ao vivo, a skill valida (#573) e leva ao merge em paralelo (teto 6, #2754; `--serial` desliga; issues que colidem em arquivo fundem num PR, #4319). Caps: desde #4319 os de re-varredura e profundidade de finding saíram do develop; o de **re-varredura** saiu também do overnight em #5272 (lá a parada vem do anti-livelock + guard de colisão editorial, nunca de contador, e sem teto de relógio: em dia sem edição a rodada não tem limite de horário); só o cap de **profundidade de finding** segue exclusivo do overnight. Detalhe: `docs/claude-md-uso-e-sessoes.md`.
+
+### Só desbloqueio
+
+**Só desbloqueio, sem implementar:** `/diaria-desbloqueia [--issues N,M]` (#6628) — lê corpo + TODOS os comentários antes de perguntar (`scripts/lib/issue-decisions.ts`), pergunta só o que a thread não resolve, grava a resposta como comentário e re-rotea (`route-issue.ts`). Ação que é comando: a sessão roda o comando que alcança e confere (#16208). Não implementa nem abre PR. Detalhe: `docs/claude-md-uso-e-sessoes.md`.
+
+### Carrossel do Instagram
+
+- **D1/D2/D3 no Instagram são carrossel de 5 slides fixos (capa + 3 parágrafos + CTA), nunca post estático de 1 imagem (#6005 Parte B).** Exceção em teste desde a 261224: o Instagram alterna carrossel ilustrado, vídeo único (Reels) e o atual entre D1/D2/D3, produzidos depois do gate 4 e aprovados no `/diaria-carrossel` (#16273, `docs/carrossel-narrativo.md`); sem aprovação sai o atual. O `social-writer` escreve `## d{N}` (legenda) e `## d{N}-cards` (exatamente 3 parágrafos, 1 por card, #12094). Publish tudo-ou-nada: faltando qualquer slide, cai pro post de imagem única. No LinkedIn os slides saem como documento PDF (#12584). Tipografia fixa Georgia 62px, ancorada no topo (#6078): branco embaixo de parágrafo curto é respiro, não falha, e o auto-size `fillingFontSize` segue no carrossel SEMANAL (#5330); **parágrafo que não cabe é REESCRITO, nunca encolhido nem truncado** — o invariante `carousel-text-overflow` (Stages 2 e 4, #6439) barra antes do gate. Detalhe: `docs/claude-md-email-e-publicacao.md`.
+
+### Achado vira issue
+
+- **Achado vira ISSUE, não implementação (19/09/2026).** Pedido direto do editor: *"prefiro separar os processos em 2 etapas: (1) criar issue e (2) resolver isso. esta segunda etapa só deve ser executada quando eu pedir explicitamente."* Encontrar um problema — em qualquer contexto, inclusive no meio de outra tarefa — termina em **issue aberta com prioridade e para ali**. Não abre worktree, não escreve código, não abre PR.
+
+  **Pergunta de viabilidade não é autorização.** "É possível ajustar isso?", "dá pra fazer X?", "por que isso acontece?" pedem **diagnóstico + issue**, nunca implementação — é justamente a forma em que o editor explora antes de decidir, e executar ali tira dele o ponto de decisão sobre *se* aquilo deve ser feito e com que prioridade. (Incidente que motivou: pergunta sobre a verbosidade das mensagens do Hermes respondida com 3 scripts alterados e a PR #8454 aberta, nada pedido.)
+
+  **Plan mode não é exceção** — aprovar um plano autoriza **aquele plano**. Plano de investigação não se estende ao que a investigação revelar; achado novo durante o plano vira issue.
+
+  **Só executa com pedido explícito nesta conversa** ("implementa", "ataca a #N", "resolve isso") — ou dentro de fluxo que já É de execução por definição: `/diaria-overnight`, `/diaria-continuo`, `/diaria-develop`, `/diaria-edicao` e demais skills de pipeline, onde o próprio ato de invocar a skill é o pedido. **Na dúvida entre "pediu pra consertar" e "perguntou sobre", é issue**: o custo de uma issue a mais é trivial, o de um PR não pedido não é.
+
+  **Relação com os princípios vizinhos:** não revoga "Perguntar é exceção" abaixo (que trata de DETALHES de um trabalho em curso — ali o default segue sendo agir e registrar a premissa) nem "Atacar todas as issues que dá pra atacar autonomamente" (que descreve as rodadas autônomas, já cobertas pela exceção acima), nem o auto-merge do #5251 — aquele governa o que fazer com uma PR **que já existe legitimamente**; este governa se ela chega a existir. A fronteira nova é anterior às três: o que autoriza o trabalho a existir.
+
+### Perguntar é exceção
+
+- **Perguntar é exceção (#5321, 15/08/2026).** Pedido direto do editor: "faça menos perguntas — confio em você." Até esta data a regra existia caso a caso (Regra 1 do overnight, "nunca perguntar se deve criar issue" abaixo, o auto-merge do #5251, `attack_order` do #4498) — sempre conquistada depois de um incidente de fricção repetida. A partir daqui é política geral, vale pra **toda** superfície nova (skill, gate, agent prompt, sessão interativa) sem precisar de incidente próprio pra ser aplicada: **agir com premissa declarada é o padrão; perguntar é a exceção que precisa se justificar.**
+
+  Só pare para perguntar quando **pelo menos um** destes critérios for verdadeiro:
+  1. **Irreversível para terceiros** — e-mail já entregue, post publicado em conta pública, dado apagado sem backup. (Rascunho, agendamento 24h+ à frente, arquivo local versionado → **não** conta: é reversível.)
+  2. **Trade-off editorial genuíno** — duas opções que mudam a experiência do LEITOR e cuja escolha não está documentada em lugar nenhum (mesmo critério de `precisa-resposta` do overnight / cat. C do develop).
+  3. **Gasto real acima do trivial** — crédito de API pago, envio que consome quota, dinheiro.
+  4. **A resposta muda materialmente o trabalho** — leituras diferentes produzem entregas diferentes, não só um detalhe cosmético.
+
+  Fora disso: **decidir, registrar a premissa, seguir.** O registro (log, comentário na issue, linha no relatório, banner no terminal) substitui a pergunta — o editor revisa depois em vez de destravar antes.
+
+  **Corolários:**
+  - **Ambiguidade não é motivo para parar.** Fazer tudo que não depende da resposta, aplicar o default no que depende, e dizer no fim o que foi assumido.
+  - **Pergunta cuja resposta é sempre a mesma vira default automático** (o que o #4498 fez com `attack_order`). Se uma pergunta saiu com a mesma resposta 3 vezes seguidas, ela é dívida, não gate.
+  - **Confirmação pós-sucesso é proibida** — já é a regra de merge desde o #5251 (ver abaixo); vale para qualquer "terminei X, quer que eu faça o passo seguinte óbvio?".
+  - **Nunca perguntar por educação/checagem de humor** ("quer que eu continue?", "faço agora ou depois?", "posso criar a issue?", "quer que eu siga?", "posso prosseguir?", "devo atacar as demais?"). A forma correta não é só o silêncio — é a substituição: informar o que vai ser feito em vez de pedir permissão para fazer ("Sigo para #X e #Y" no lugar de "quer que eu siga nelas agora?", #5721).
+
+  **Não afeta:** os dois gates humanos de projeto da diária (Stage 4 revisão, Stage 6 agendamento — critério 1/2), o guard mecânico do overnight pós-briefing (Regra 1, já implementa esta política nesse fluxo), nem os gates de segurança do #738 (MCP indisponível) e #3938 (`AskUserQuestion` falhando) — parar por falha de infra não é "fazer pergunta". Inventário completo: #5321. No Stage 6 a parada é UMA só desde #8205.
+
+### Risco de ToS
+
+- **Nunca correr risco de ToS.** Qualquer automação de sites de terceiros (ChatGPT, Bing, Leonardo.ai, LinkedIn via puppeteer, etc.) via browser automation, scraping ou reverse-engineering de endpoints não-oficiais está **descartada por padrão**. Prefira: (a) API oficial com key, (b) free tier de plataforma que permita uso automatizado, (c) modelo local. Claude in Chrome **é aceitável** em sites onde o usuário está logado pessoalmente e o uso reflete interação humana natural (Beehiiv/LinkedIn post scheduling — volume baixo, ações editoriais, ToS aceitam uso de ferramentas de terceiro). **Nunca** em scale ou pra scraping.
+
+### Nunca trocar a assinatura pela API
+
+- **NUNCA trocar a conta claude.ai pela API (#5608, 17/08/2026).** Toda sessão de Claude Code deste projeto — task agendada, headless, worktree de subagente, CI — autentica pela **assinatura claude.ai**. Nenhum caminho de execução pode acabar autenticando pela API pay-per-token, e isso vale **independente de haver crédito** na conta de API. Dois motivos, e o segundo é o que morde: (1) **custo** — a assinatura já está paga e uma rodada de edição consome dezenas de milhões de tokens; (2) **capacidade** — autenticar pela API **desabilita os conectores claude.ai**, e o Gmail é conector nativo do qual o Stage 0 depende, então mesmo com crédito infinito a pipeline não funciona por esse caminho. **Corolário, que é onde o erro tenta acontecer:** ao ver `Credit balance is too low`, a leitura correta **nunca** é "colocar crédito" nem "configurar uma key" — é *"alguma fonte de auth está fazendo o CLI preferir a API; remova-a do ambiente"*. A distinção que fica: **script que chama a API da Anthropic direto pode usar `ANTHROPIC_API_KEY`** (`geo-citation-monitor.ts`, `audit-context-tokens.ts` — por isso a var vive legitimamente no `.env`); **sessão de Claude Code, nunca** — ver `CLAUDE_CLI_STRIPPED_ENV_VARS` em `scripts/edicao-agendada/run-scheduled-edicao.ts`, que filtra as vars antes do spawn porque o unit systemd carrega o `.env` inteiro (#5114). **A variante de gateway de terceiro entra na mesma proibição (#6714, achado 29/08/2026):** `ANTHROPIC_BASE_URL=https://…` + `ANTHROPIC_AUTH_TOKEN=<key>` apontando pra OpenRouter/gateway — paga por token e desabilita os conectores claude.ai igual à key crua, e o guard remove as DUAS do ambiente do CLI (a `BASE_URL` também sozinha: residual, faria o CLI enviar o login claude.ai pro host de terceiro). `export` persistente no shell em vez de escopado a um subprocesso (como o `hermes/scripts/claude-delegate.sh` faz) é o padrão de erro que contamina toda sessão do terminal. Piloto encerrado: docs/lane-glm.md (#10387).
+
+### Zero custo recorrente
+
+- **Zero custo recorrente** como princípio editorial. Preferir: free tier oficial > API pay-per-call baixo custo > assinatura fixa. Escolhas acima de ~$50/ano precisam justificativa concreta. **Sem teto de aquisição por assinante desde 260814 (#5235/#5236, revoga o teto do #4466)** — "o custo ranqueia, não reprova" (`MONTHLY_BUDGET_FLOOR_BRL`, `scripts/lib/cac.ts`). A unidade de qualidade é **LEITOR**, não assinante ATIVO (`leitor-v1`, CTR real calculado à mão, nunca `stats.click_rate` da Beehiiv): `scripts/lib/leitor.ts` e `docs/definicao-leitor.md`. Caps Brevo removidos (#6793): risco assumido, não relaxamento do princípio; alarmes intactos. Detalhe: `docs/claude-md-operacao.md`.
+
+### Crawlers de IA
+
+- **Crawlers de IA ficam liberados nas nossas superfícies (260803).** GPTBot, ClaudeBot, CCBot, Google-Extended, Bytespider e afins podem ler o conteúdo público do projeto. Estado atual dos `robots.txt` (Workers de curadoria vs. apex `diar.ia.br`/Beehiiv), e por que reabrir via Worker não funciona se o bloco gerenciado da Cloudflare reaparecer: `docs/ai-crawlers-policy.md` (#5120, #5641, #6935).
+
+### Sync de código
+
+- **Sync de código no início de cada edição (#2686).** O Passo 0 de `/diaria-edicao` roda `npx tsx scripts/sync-code.ts` antes do Stage 0: branch != master → checkout master antes; fetch + `merge --ff-only` direto; só stasha se o ff recusar, e só os caminhos que colidem (#9925; recusa não parseável cai no stash amplo — conferir `git stash list`). O stash fica SEMPRE preservado — `git stash pop` automático foi removido (#8719), a recuperação é manual. Se o ff recusa com `platform.config.json` editado, NADA é stashado e o código segue defasado (`protected_config_dirty`, #9276). **Fail-soft:** falha de sync vira warning, nunca bloqueia; só no início, idempotente em resume. Detalhe: `docs/claude-md-operacao.md`.
+
+### Edição é sempre D+1
+
+- **Edição é sempre D+1.** A pesquisa (Etapa 1) é rodada no dia *anterior* à publicação — a data da edição é sempre **amanhã** (`today + 1 dia`), não hoje. Exemplo: se a rotina roda em 2026-04-26, a edição é `260427`. Isso vale para chamadas automáticas (CI, automação) e para chamadas manuais sem data explícita. Quando o usuário passar a data explicitamente, usar a data informada sem ajuste.
+
+### Skills isoladas não encadeiam
+
+- **Skills `/diaria-N-*` invocadas isoladamente NUNCA encadeiam pro próximo stage (#5578).** O editor roda os stages individualmente de propósito (intercalando `/clear` entre eles, para medir custo/tokens isolados por stage via `capture-stage-usage.ts`) — e Stage 5/6 têm efeitos reais e não-reversíveis por engano de fluxo (dispatch de posts, agendamento). Isso vale **independente do que o texto do playbook do stage dissesse** — mesmo quando o próximo stage não tem instrução explícita de encadear, é fácil manter "momentum de pipeline" por inércia. O agente deve reconferir a fronteira em **CADA** transição de stage (não só na primeira): se a invocação original foi uma skill standalone (`/diaria-N-*`), parar ao fim daquele stage, escrever o sentinel, apresentar o resumo, e sugerir o próximo comando — nunca ler o playbook do stage seguinte. `/diaria-edicao` (via `orchestrator.md`) encadeia as Etapas 1-4 entre si, mas **nunca cruza a fronteira pós-gate-4** (#6171, ver `.claude/skills/diaria-edicao/SKILL.md` §"Fronteira de contexto pós-gate 4") — Etapa 5/6 sempre rodam numa sessão nova, mesmo vindo de `/diaria-edicao`; entre o gate 4 e a Etapa 5 entram `/diaria-video-roteiro` e `/diaria-video-montagem` (standalone, não encadeiam) e `/diaria-publica` (#10943, #11209, #12620) (histórico do incidente que motivou: `docs/claude-md-historical-incidents.md#princ-5578-encadeamento-260818`). Exceções, ambas fusões explícitas de invocação: `/diaria-5-publicacao` encadeia pra Etapa 6 (#7983), e `/diaria-publica` roda as Etapas 5 e 6 entre o horizontal e o vertical (#12591).
+
+### Atacar as issues autônomas
+
+- **Atacar todas as issues que dá pra atacar autonomamente.** A mandato anterior de "autonomia ampla" se aplica a issues também: revisar a fila aberta, identificar quais não têm bloqueio externo (allowlist, conta de terceiro, decisão editorial específica), e atacar até o fim — Tier A + Tier B quando a direção da issue é clara. Issues com trade-off real (escolha entre opções genuinamente equivalentes que afetam usuários finais) ainda merecem consulta. Bloqueio externo verdadeiro (precisa do editor abrir conta, mexer em allowlist GitHub, dar input de produto que não foi documentado) → comentar na issue com o que falta e pular. Tudo mais: avançar.
+
+### MCP indisponível
+
+- **MCP indisponível = fail-fast, nunca stall (#738).** Se qualquer chamada `mcp__*` retornar erro de disconnect/unavailable (ou se um `<system-reminder>` do runtime indicar que um MCP ficou offline durante a sessão), o comportamento correto é **imediatamente**: (a) parar o stage atual, (b) renderizar halt banner via `npx tsx scripts/render-halt-banner.ts --stage "{N} — {nome}" --reason "mcp__{servidor} desconectado" --action "reconecte e responda 'retry', ou 'abort' para abortar"` (#737), (c) aguardar resposta explícita antes de qualquer ação adicional. **Nunca aguardar passivamente.** Sistema reminders sobre MCP devem ser tratados como mensagem de erro do usuário, não como contexto ignorável. Stall silencioso > 60s é inaceitável — aplica-se a todos os MCPs: clarice, gmail, claude-in-chrome, Google Drive. Detalhes por stage: Stage 0 depende de gmail; Stage 2 depende de clarice; Stage 5 depende de gmail (Chrome só pro teste pela UI do Kit, com fallback). **Beehiiv fora da lista (#11225):** é só arquivo histórico — conector fora do ar é warn, nunca halt. **Outras paradas inesperadas** (subagent error/timeout, exception não-tratada, ratelimit persistente, loop verify→fix esgotado): mesma regra — render halt banner com motivo + ação específica antes de aguardar input.
+
+### Model mix
+
+- **Mix vigente: Opus 5.6 e Sonnet 5.6 (#16181, 22/12/2026, a pedido do editor, troca de versão sem revisar família nem effort; o mix nasceu no #9003, que revisa o #8941 onde diverge)** — todo `model:` é ID pinado (`claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5`; nunca alias), com `effort` explícito — guard em `test/model-mix-no-sonnet-medium-8941.test.ts`. A atribuição por agente vive no frontmatter de cada um (lista, custo e eval: `docs/claude-md-operacao.md`). **Agents dedicados (#9081):** o Agent tool não tem `effort` e um `general-purpose` herda o do turno, por isso as rodadas autônomas usam `dev-implementador`/`dev-fixer`/`dev-revisor` (`claude-sonnet-5-6`/`medium`: o `dev-fixer` adotado em 14/12/2026 depois de 1 semana de teste, #14969; `dev-implementador` e `dev-revisor` adotados em 22/12/2026 depois de 1 semana de teste, antes `claude-opus-5-5`/`medium` #9530, remedição em 2 semanas, #15242/#15243/#15663) e os dispatches ad-hoc usam `adhoc-opus-low` para texto (anual, mensal-apoiadores) e `adhoc-opus-medium` para leitura/julgamento em overnight/develop (#9526). `effort:` no frontmatter de SKILL.md é honrado (#9124); `model:` vale só pelo resto do turno (volta ao modelo da sessão no próximo prompt; com `context: fork` vale pro subagente).
+
+### Estrutura
+
+```
+.claude/
+  agents/         # subagentes (1 arquivo = 1 subagente)
+  skills/         # slash commands invocáveis (1 diretório com SKILL.md = 1 skill)
+  settings.json   # permissions, hooks
+.mcp.json         # MCPs: clarice, google-ads (opcional), doppler (Kit só pela API v4, #15724) (lista real: `.mcp.json`) — Beehiiv/Gmail são conectores nativos claude.ai, não vivem aqui
+context/          # carregado no system prompt → cacheado
+  editorial-rules.md
+  audience-profile.md   # gerado
+  sources.md             # gerado de seed/sources.csv
+  templates/
+  publishers/            # roteiros Claude in Chrome por plataforma (Beehiiv, LinkedIn, Facebook)
+  snippets/README.md     # spec do formato dos boxes de divulgação/CTA — só o README; conteúdo migrou pra data/snippets/ (#5227)
+seed/sources.csv  # fontes cadastradas (a contagem vive no CSV, não aqui)
+scripts/          # utilitários TypeScript (Node)
+  lib/shared/     # genérico usado por diária E mensal (design-tokens, newsletter-styles) — NÃO importa de diaria/ nem mensal/
+  lib/mensal/     # mensal-específico (monthly-*) — cruzamento com diária só via shared/
+  lib/diaria/     # (futuro) diária-específico; raiz de lib/ = legado não-classificado, migra sob demanda
+                  # Fronteira lint-enforced por test/lib-boundary.test.ts (#2747): import cruzado quebra o teste —
+                  # a falha força a pergunta "isso devia ser genérico?" (aí move pra shared/ via git mv)
+data/past-editions.md    # gerado (#1847: movido de context/ — regenera todo Stage 0, não cacheado)
+data/editions/{AAMMDD}/  # outputs por edição (gate-facing no root, pipeline internals em _internal/)
+data/snippets/            # boxes de divulgação/CTA reutilizáveis (#5227, migrado de context/snippets/) — conteúdo editorial, painel Caixas do Studio lê/escreve aqui; spec do formato continua em context/snippets/README.md (git-tracked)
+data/reports/index.jsonl # registry file-based da superfície de Relatórios do Studio (#3714) — aponta pros relatórios já persistidos (edition-report.html, data/overnight|develop/{AAMMDD}/report.md), não os duplica
+platform.config.json     # 45 chaves de topo em 23/10/2026 (cresce a cada canal; contar com `node -e` antes de citar) — newsletter/socials + canais reais (kit, kit_apoiadores, brevo_diaria, brevo_monthly, ...), não só o par newsletter/socials
+```
