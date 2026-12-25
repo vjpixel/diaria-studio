@@ -57,8 +57,10 @@ export function redirectToCleanUrl(
   if (options.checkCookie && setCookie) {
     clean.searchParams.set(COOKIE_CHECK_PARAM, String(Math.floor(Date.now() / 60_000)));
   }
+  // `//host` num Location relativo é outro domínio (#16996). O parser de URL já
+  // troca `\` por `/` e resolve `.`/`..`, então basta colapsar as barras iniciais.
   const headers = new Headers({
-    Location: clean.pathname + clean.search,
+    Location: clean.pathname.replace(/^\/{2,}/, "/") + clean.search,
     "Cache-Control": "private, no-store",
     "Referrer-Policy": "no-referrer",
   });
