@@ -1199,13 +1199,184 @@ const MODULE_IMPORT_RES = [
 
 const withoutModuleImports = (code) => MODULE_IMPORT_RES.reduce((c, re) => c.replace(re, "import()"), code);
 
+// ---------------------------------------------------------------------------
+// Cópia só para pasta temporária (#16608)
+// ---------------------------------------------------------------------------
+//
+// Teste que copia um hook (origem, só lida) para um diretório temporário. É
+// uma lista do que PODE: cada linha do código tem de casar com uma forma
+// abaixo, e qualquer outra coisa (variável religada, laço, função, apelido,
+// import do projeto, expressão em várias linhas) mantém o bloqueio. Ampliar
+// uma forma exige mostrar que ela não permite escrever fora do temporário:
+// uma exceção anterior, que só ignorava a origem, foi revertida por isso.
+
+const COPY_PROOF_MAX_CHARS = 64 * 1024;
+
+/** Nomes importáveis por módulo; fora desta lista a isenção não vale. */
+const COPY_PROOF_IMPORTS = {
+  "node:fs": ["copyFileSync", "cpSync", "mkdirSync", "mkdtempSync", "writeFileSync", "rmSync"],
+  "node:os": ["tmpdir"],
+  "node:path": ["join", "dirname"],
+  "node:url": ["fileURLToPath"],
+  "node:child_process": ["spawnSync"],
+  "node:test": ["test", "it", "describe"],
+  "node:assert": ["assert"],
+  "node:assert/strict": ["assert"],
+};
+
+/**
+ * Tira os comentários e troca cada string por `#<índice>`. `null` para o que
+ * este leitor não entende (template, regex, divisão, barra invertida fora de
+ * string, não ASCII).
+ */
+function stripForCopyProof(code) {
+  if (/[\u2028\u2029]|\r(?!\n)/.test(code)) return null;
+  const strings = [];
+  let out = "";
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i];
+    if (c === "/" && code[i + 1] === "/") {
+      const end = code.indexOf("\n", i);
+      i = (end === -1 ? code.length : end) - 1;
+    } else if (c === "/" && code[i + 1] === "*") {
+      const end = code.indexOf("*/", i + 2);
+      if (end === -1) return null;
+      out += code.slice(i, end).includes("\n") ? "\n" : " ";
+      i = end + 1;
+    } else if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < code.length && code[j] !== c && code[j] !== "\n") j += code[j] === "\\" ? 2 : 1;
+      if (code[j] !== c) return null;
+      out += `#${strings.push(code.slice(i + 1, j)) - 1}`;
+      i = j;
+    } else if (c === "/" || c === "`" || c === "\\" || c === "#" || !/[\t\r\n -~]/.test(c)) return null;
+    else out += c;
+  }
+  return { out, strings };
+}
+
+/** Separa argumentos no nível de fora. */
+function splitArgs(text) {
+  const parts = [""];
+  let depth = 0;
+  for (const c of text) {
+    if (c === "(" || c === "{" || c === "[") depth++;
+    else if (c === ")" || c === "}" || c === "]") depth--;
+    if (c === "," && depth === 0) parts.push("");
+    else parts[parts.length - 1] += c;
+  }
+  return parts.map((p) => p.trim());
+}
+
+/**
+ * Todo o código é reconhecido, copia ao menos um arquivo e toda escrita cai
+ * sob um `mkdtempSync` do próprio script?
+ */
+function copiesOnlyIntoTemp(code) {
+  if (code.length > COPY_PROOF_MAX_CHARS || !/\b(?:copyFileSync|cpSync)\b/.test(code)) return false;
+  const stripped = stripForCopyProof(code);
+  if (!stripped) return false;
+  const { out, strings } = stripped;
+  const imported = new Set();
+  const roots = new Set(); // só origem
+  const temps = new Set(); // retorno de `mkdtempSync`
+  const under = new Set(); // caminho dentro de um temporário
+  const results = new Set(); // retorno de `spawnSync`
+  const used = new Set();
+  let cpCalls = 0;
+  // Um nome, uma declaração: sem sombra nem religação.
+  const taken = (name) => [imported, roots, temps, under, results].some((set) => set.has(name));
+  const str = (token) => strings[Number(token.slice(1))];
+  /** Segmentos literais de um `join`; `..` só em origem. */
+  const segments = (list, allowUp) =>
+    [...list.matchAll(/#\d+/g)].every(([t]) => !str(t).includes("\\") && (allowUp || !str(t).includes("..")));
+  const has = (...names) => names.every((n) => imported.has(n));
+  const S = String.raw`#\d+`;
+  const N = String.raw`[A-Za-z_]\w*`;
+  const LIST = `((?:, ${S})*)`;
+  const JOIN = String.raw`join\((${N})${LIST}\)`;
+  const match = (text, pattern) => new RegExp(`^(?:${pattern})$`).exec(text);
+  /** Destino: temporário, nome sob temporário, ou `join(<um deles>, literais)`. */
+  const isDest = (e) => {
+    if (temps.has(e) || under.has(e)) return true;
+    const j = match(e, JOIN);
+    return Boolean(j) && has("join") && (temps.has(j[1]) || under.has(j[1])) && segments(j[2], false);
+  };
+  const isSource = (e) => {
+    if (match(e, S) || roots.has(e) || isDest(e)) return true;
+    const j = match(e, JOIN);
+    return Boolean(j) && has("join") && roots.has(j[1]) && segments(j[2], true);
+  };
+
+  for (const raw of out.split(/[\n;]/)) {
+    const line = raw.trim().replace(/[ \t\r]+/g, " ");
+    let m;
+    if (["", "}", "})", "try {", "} finally {"].includes(line)) continue;
+    if ((m = match(line, `import (?:\\{ ?([\\w ,]+?),? ?\\}|(assert)) from (${S})`))) {
+      const allowed = Object.hasOwn(COPY_PROOF_IMPORTS, str(m[3])) ? COPY_PROOF_IMPORTS[str(m[3])] : null;
+      const names = (m[1] ?? m[2]).split(",").map((n) => n.trim());
+      for (const n of names) {
+        if (!allowed?.includes(n) || taken(n)) return false;
+        imported.add(n);
+      }
+    } else if ((m = match(line, `(test|it|describe)\\(${S}, \\(\\) => \\{`))) {
+      if (!has(m[1])) return false;
+    } else if ((m = match(line, `const (${N}) = mkdtempSync\\(join\\(tmpdir\\(\\), (${S})\\)\\)`))) {
+      const prefix = str(m[2]);
+      if (!has("mkdtempSync", "join", "tmpdir") || taken(m[1]) || !/^[\w.-]+$/.test(prefix) || prefix.includes("..")) return false;
+      temps.add(m[1]);
+    } else if ((m = match(line, `const (${N}) = join\\(dirname\\(fileURLToPath\\(import\\.meta\\.url\\)\\)${LIST}\\)`))) {
+      if (!has("join", "dirname", "fileURLToPath") || taken(m[1]) || !segments(m[2], true)) return false;
+      roots.add(m[1]);
+    } else if ((m = match(line, `const (${N}) = (${JOIN})`))) {
+      if (taken(m[1])) return false;
+      if (isDest(m[2])) under.add(m[1]);
+      else if (isSource(m[2])) roots.add(m[1]);
+      else return false;
+    } else if ((m = match(line, `(copyFileSync|cpSync)\\((.*)\\)`))) {
+      const args = splitArgs(m[2]);
+      const recursive = m[1] === "cpSync" && args.length === 3 && args[2] === "{ recursive: true }";
+      if (!has(m[1]) || (args.length !== 2 && !recursive) || !isSource(args[0]) || !isDest(args[1])) return false;
+      used.add(m[1]);
+      if (m[1] === "cpSync") cpCalls++;
+    } else if ((m = match(line, `mkdirSync\\((.*), \\{ recursive: true \\}\\)`))) {
+      // `dirname` de um `join` sem segmento sobe para fora do temporário.
+      const parent = match(m[1], `dirname\\((${JOIN})\\)`);
+      const ok = parent ? has("dirname") && parent[3] !== "" && isDest(parent[1]) : isDest(m[1]);
+      if (!has("mkdirSync") || !ok) return false;
+    } else if ((m = match(line, `writeFileSync\\((.*), ${S}\\)`))) {
+      if (!has("writeFileSync") || !isDest(m[1])) return false;
+      used.add("writeFileSync");
+    } else if ((m = match(line, `rmSync\\((${N}), \\{ recursive: true, force: true \\}\\)`))) {
+      if (!has("rmSync") || !temps.has(m[1])) return false;
+    } else if ((m = match(line, `(?:const (${N}) = )?spawnSync\\(process\\.execPath, \\[(.*)\\](?:, \\{ encoding: ${S} \\})?\\)`))) {
+      const [script, ...rest] = splitArgs(m[2]);
+      if (!has("spawnSync") || !isDest(script) || !rest.every((a) => match(a, S))) return false;
+      if (m[1]) {
+        if (taken(m[1])) return false;
+        results.add(m[1]);
+      }
+      used.add("spawnSync");
+    } else if ((m = match(line, `assert\\.(?:equal|strictEqual|ok|match)\\((${N})(?:\\.${N})*(?:, (?:${S}|\\d+))?\\)`))) {
+      if (!has("assert") || !results.has(m[1])) return false;
+    } else return false;
+  }
+  // `cpSync` pode trazer um symlink para dentro do temporário (por isso é a
+  // única cópia ou escrita), e um script escrito pelo próprio código grava onde
+  // quiser quando rodado.
+  if (cpCalls > 1 || (cpCalls && (used.has("writeFileSync") || used.has("copyFileSync")))) return false;
+  if (used.has("writeFileSync") && used.has("spawnSync")) return false;
+  return used.has("cpSync") || used.has("copyFileSync");
+}
+
 /** Código que cita caminho protegido e usa alguma API de escrita. */
 export function codeWritesProtectedPath(code, cwd = "") {
   if (typeof code !== "string" || code === "") return false;
   const cited = withoutModuleImports(code);
   const cites = PROTECTED_IN_TEXT_RES.some((re) => re.test(cited)) || (cwd !== "" && isProtectedPath(".", cwd));
-  if (!cites) return false;
-  return WRITE_API_RES.some((re) => re.test(code));
+  if (!cites || !WRITE_API_RES.some((re) => re.test(code))) return false;
+  // De um cwd protegido o caminho relativo já é alvo: sem isenção.
+  return (cwd !== "" && isProtectedPath(".", cwd)) || !copiesOnlyIntoTemp(code);
 }
 
 /** `finding.source` dos achados em código de interpretador (`isInterpreterCodeFinding`). */
