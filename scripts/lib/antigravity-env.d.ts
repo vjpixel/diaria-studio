@@ -11,3 +11,4 @@ export declare function createIsolatedHome(
   env: Record<string, string | undefined>,
   options?: CleanupOptions & { symlink?: (target: string, path: string) => void },
 ): { home: string; env: Record<string, string | undefined>; cleanup: () => boolean };
+export declare function trackTempDir(dir: string, options?: CleanupOptions): () => boolean;
