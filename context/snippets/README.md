@@ -67,6 +67,11 @@ corpo, e valem os checks de caixa de sempre (HTML cru, marcador de template,
 audiência, `expires:`). Livro em inglês avisa o idioma no texto. Capa é
 opcional. Box fora do formato não entra e aparece no aviso.
 
+**Desligado desde 25/12/2026** (`rodizio_livros.enabled: false`): o editor
+decidiu que o slot 2 não é só de livros e que o rodízio só escolhe qual livro
+concorre, o que depende do #16310. O gate 4 segue avisando livro sem box. O
+texto abaixo descreve o rodízio quando ligado.
+
 Com pelo menos `min_boxes` livros válidos, o slot 2 recebe o que está há mais
 tempo sem sair (quem nunca saiu vem antes; empate segue a ordem da
 curadoria), lido do `_internal/box-selection.json` das edições anteriores;
@@ -80,8 +85,8 @@ box e box quebrado.
 **Produto nosso na diária (#16296, pedido do editor de 22/12/2026):** caixa
 de produto nosso nunca leva cupom aberto e sempre cita o desconto de quem
 apoia (mesmo valor da contribuição; texto do benefício em
-`scripts/lib/shared/apoiador-beneficios.ts`, `desconto-curso`, que hoje cobre
-só o Conteúdo Autêntico com IA). O cupom individual que o apoiador pede por
+`scripts/lib/shared/apoiador-beneficios.ts`, `desconto-curso`, que cobre
+cursos e aulas, inclusive o Delegue ao Claude). O cupom individual que o apoiador pede por
 e-mail continua. Cupom de produto de terceiro (ex.: Clarice.ai) não muda.
 
 **Box de produto da mensal (#14703): `monthly_produto_box.snippet`.** O
@@ -377,6 +382,25 @@ box geral `apoio-divulgacao.md`.
   16, em dias úteis alternados, pulando data em que o slot já é de outra caixa
   (agendada, ou fixada e não vencida). Na Clarice News, só por
   `monthly_produto_box.schedule`, se o editor trocar o produto configurado.
+
+## Boxes de nível de apoio (#16281)
+
+Um box permanente por nível: `apoio-nivel-{comunidade,clube,conselho,nucleo}.md`.
+Convidam quem ainda não apoia: nome do nível e valor, para quem é, o que o
+nível acrescenta, "Inclui tudo dos níveis anteriores" (do Clube para cima) e
+CTA para o apoia.se com `utm_campaign=apoio-nivel-{nivel}`.
+
+- **Header:** `evento: apoio-niveis` (um box de nível por edição; o
+  `apoio-divulgacao.md` leva a mesma chave) e `nivel_apoio:` (`amigo`,
+  `apoiador`, `mantenedor`, `patrono`).
+- **Lista:** um item por benefício, começando pelo `titulo` da tabela em
+  `scripts/lib/shared/apoiador-beneficios.ts`. O gate 4
+  (`box-apoio-nivel-defasado`) avisa item faltando, sobrando ou renomeado.
+
+## Rascunhos para aprovação
+
+Box novo escrito por rodada autônoma leva `runtime: false`: fica fora de
+qualquer slot, do ranking e do rodízio. Aprovar é apagar essa linha.
 
 ## Relação com #3212/#3476
 

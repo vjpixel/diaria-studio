@@ -285,7 +285,20 @@ describe("formato do box de livro e avisos (#16243)", () => {
     assert.deepEqual(checkBoxLivroSemBox(editionDir, root), []);
   });
 
-  it("o platform.config.json do repo liga o rodízio com mínimo 14", () => {
-    assert.deepEqual(loadBoxesDivulgacaoAutoConfig().rodizioLivros, { minBoxes: 14 });
+  it("o platform.config.json do repo deixa o rodízio desligado: o slot 2 não é só de livros (decisão de 22/12/2026)", () => {
+    assert.equal(loadBoxesDivulgacaoAutoConfig().rodizioLivros, undefined);
+  });
+
+  it("rodízio desligado continua avisando livro sem box, e conta rascunho sem listar arquivo a arquivo", () => {
+    const f = fixture();
+    writeFileSync(
+      join(root, "platform.config.json"),
+      JSON.stringify({ boxes_divulgacao_auto: { enabled: true, rodizio_livros: { enabled: false, min_boxes: 3 } } }),
+    );
+    writeFileSync(join(f.snippetsDir, "livro-rascunho.md"), bookBox(3).replace("<!--\n", "<!--\nruntime: false\n"));
+    const [v] = checkBoxLivroSemBox(join(f.editionsDir, "2611", "261116"), root);
+    assert.match(v.message, /rodízio do slot 2 desligado/);
+    assert.match(v.message, /1 box\(es\) de livro em rascunho/);
+    assert.doesNotMatch(v.message, /livro-rascunho\.md|INATIVO/);
   });
 });
