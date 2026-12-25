@@ -31,6 +31,14 @@ describe("#16932 — prefixos de teste", () => {
     assert.equal(matchTmpPrefix("outro-Ab12cd", p), null);
   });
 
+  it("recusa nome fixo, sufixo só de dígitos e o genérico diaria-", () => {
+    const src =
+      'join(tmpdir(), "x-test-arquivo.json"); join(tmpdir(), `y-test-${n}`); join(tmpdir(), "diaria-"); tempDir("diaria-x-")';
+    assert.deepEqual(extractTmpPrefixes(src), ["y-test-", "diaria-x-"]);
+    assert.equal(matchTmpPrefix("y-test-261225", new Set(["y-test-"])), null);
+    assert.equal(matchTmpPrefix("y-test-2612a5", new Set(["y-test-"])), "y-test-");
+  });
+
   it("os prefixos da issue saem de test/", () => {
     const p = collectTestPrefixes(join(import.meta.dirname));
     for (const prefix of ["fatia3-cli-", "fatia4-", "nightly-chain-", "diaria-invariants-", "bruto-archive-", "yt-pin-15549-"]) {

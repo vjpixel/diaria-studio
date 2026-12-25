@@ -1551,13 +1551,13 @@ function handleApiPainelEiaRefresh(rootDir: string, req: IncomingMessage, res: S
     .catch((e) => sendJson(res, 500, { ok: false, error: (e as Error).message }));
 }
 
+/** Quanto o `close()` espera as escritas de pageview em andamento (#16814). */
+const CLOSE_PAGEVIEW_WAIT_MS = 2000;
+
 /**
  * Sobe o studio-server. `rootDir` default é `process.cwd()` (o repo aberto
  * no Claude Code); injete um tmpdir em testes.
  */
-/** Quanto o `close()` espera as escritas de pageview em andamento (#16814). */
-const CLOSE_PAGEVIEW_WAIT_MS = 2000;
-
 export async function startStudioServer(opts: StudioServerOptions = {}): Promise<StudioServer> {
   const rootDir = resolve(opts.rootDir ?? process.cwd());
   const runLogTailSize = opts.runLogTailSize ?? 50;
