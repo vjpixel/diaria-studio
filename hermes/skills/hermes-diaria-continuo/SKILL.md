@@ -1,7 +1,7 @@
 ---
 name: hermes-diaria-continuo
 description: Mantém continuamente a fila técnica da Diária delegando execução ao harness do Claude Code (modelos OpenRouter) e classificação ao código real do repo.
-version: 0.5.24
+version: 0.5.25
 author: Pixel, Hermes Agent
 license: MIT
 platforms: [linux]
@@ -297,8 +297,9 @@ ordem:
 ### 3a. Antes de delegar qualquer trabalho: memória (#16803)
 
 `npx tsx scripts/check-memory-guard.ts --units-in-flight 0`, antes do §3b e do
-claim do §4. `exit 1` → não marcar, não reivindicar nem delegar neste tick
-(registrar em `### Parada`). `exit 2` (não mediu) → seguir.
+claim do §4. `exit 1` com a linha JSON, ou `137` → não marcar, não reivindicar
+nem delegar neste tick (registrar em `### Parada`). `exit 2`, ou `1` sem a linha
+JSON (não mediu) → seguir.
 
 ### 3b. Antes de reivindicar issue nova: candidata de conserto de CI (#7446 item 3)
 
@@ -406,13 +407,9 @@ Para cada issue elegível (após claim):
    - `claim-issue` com `exit 1` = outra sessão segura a issue → pular só ela.
      Sessões stale (heartbeat > 90min) não bloqueiam.
 2. **Delegar a implementação ao harness — com renovador de heartbeat em
-   background (#6885).** A delegação abaixo é uma chamada ÚNICA e
-   BLOQUEANTE de até `--timeout 2400` (40min) — durante esse tempo inteiro,
-   `session-registry.ts heartbeat` (passo 1.3) não roda de novo, porque
-   esta sessão está travada esperando o subprocesso. Um tick vivo rodando
-   há 30min fica com o MESMO heartbeat "velho" que um tick morto há 30min —
-   indistinguíveis pro guard de merge (#5716), que só sabe ler idade de
-   heartbeat.
+   background (#6885).** A delegação é BLOQUEANTE (até 40min) e sem renovador
+   um tick vivo parece morto ao guard de merge (#5716); porquê em
+   `references/rationale-extraido-16805.md` §3.
    
    Renovador em background, nunca instrução em prosa; teto de 15
    iterações (~45min) — porquê: `references/rationale-extraido-10900.md` §4.
@@ -434,7 +431,7 @@ teste de regressão se for bugfix (#633), rode os testes afetados + \`npx tsx sc
 com gh pr create referenciando a issue, sem --draft; draft (--draft --label bloqueio-execucao) só com bloqueio de execução real descrito no corpo (#12460, #12950). Inclua no corpo da PR, em linha própria, o marcador <!-- continuo-owner-session: $SESSION_ID --> com o ID deste tick já expandido (preserve-o nos re-pushes; nunca use o ID do review). NÃO mergeie — desde o #6864, nem
 o coordenador deste tick mergeia mais: o merge acontece exclusivamente no
 pickup (#6823) ou no review consolidado. Se a issue for inviável/ambígua
-além do trivial, comente nela o bloqueio via gh issue comment e pare. Memória (#16805): este worker tem teto de 4 GB e um tsc solto o estoura. Todo tsc (inclusive typecheck-ratchet) roda como env NODE_OPTIONS=--max-old-space-size=4608 npx tsx scripts/run-heavy.ts --max 6G -- npx tsc ... (sem o NODE_OPTIONS o Node sob teto corta o heap em 2 GB e o tsc aborta com 134), com timeout de Bash de 600000; com exit 69 ou 75 não rode o tsc fora dele, deixe para a CI." | \
+além do trivial, comente nela o bloqueio via gh issue comment e pare. Memória (#16805): este worker tem teto de 4 GB e um tsc solto o estoura. Todo tsc roda como env NODE_OPTIONS=--max-old-space-size=4608 npx tsx scripts/run-heavy.ts --max 6G -- npx tsc ... (no ratchet, o comando depois do -- é npx tsx scripts/typecheck-ratchet.ts), com timeout de Bash de 600000; sem o NODE_OPTIONS o tsc aborta com 134. O hook do gh pr create também roda tsc: depois do último commit e antes dele, rode o mesmo prefixo com -- npx tsx scripts/check-pr-create-typecheck.ts e só abra a PR com exit 0 (1 = erro de tipo, corrija). Com exit 69, 75 ou timeout não rode o tsc fora do run-heavy: no tsc comum deixe para a CI; nessa conferência tente mais uma vez e, persistindo (ou outro exit), faça o push, comente o bloqueio na issue e não abra a PR." | \
   CLAUDE_DELEGATE_CODEX_LANE=1 ~/.hermes/scripts/claude-delegate.sh \
     --tools "Read,Grep,Glob,Bash,Edit,Write" \
     --budget 20.0 --timeout 2400
