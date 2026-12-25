@@ -615,6 +615,7 @@ escritor por fase, o `300` só cria e o Neo só atualiza).
 | Diaria-Kit-Subscriber-Limit-Alarm | interval 4h | armada | `scripts/kit-subscriber-limit-alarm.ts` | `kit-subscriber-limit-alarm/.alarm-check.log` |  | G10 |
 | Diaria-Kit-Subscriber-State-Transition-Alarm | daily 11:15 | armada | `scripts/kit-subscriber-state-transition-alarm.ts` | `kit-subscriber-state-transition-alarm/.alarm-check.log` |  | G8, G10 |
 | Diaria-Signup-Spike-Alarm | interval 4h | declarada | `scripts/signup-spike-alarm.ts` | `signup-spike-alarm/.alarm-check.log` |  | G10 |
+| Diaria-Github-Settings-Drift-Alarm | daily 07:20 | declarada | `scripts/github-settings-drift-alarm.ts` | `github-settings/.alarm.log` |  | G10 |
 | Diaria-Codex-Credential-Alarm | daily 10:50 | armada | `scripts/codex-credential-alarm.ts` | `codex-credential-alarm/.alarm.log` |  | G10 |
 | Diaria-Doppler-Token-Expiry-Alarm | daily 11:00 | armada | `scripts/doppler-token-expiry-alarm.ts` | `doppler-token-expiry-alarm/.alarm.log` |  | G10 |
 | Diaria-Claude-Login-Expiry-Alarm | daily 11:02 | declarada | `scripts/claude-login-expiry-alarm.ts` | `claude-login-expiry-alarm/.alarm.log` |  | G10 |
