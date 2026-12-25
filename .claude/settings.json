@@ -256,6 +256,19 @@
         ]
       },
       {
+        "matcher": "PowerShell|Monitor|mcp__terminal__run_in_terminal",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "timeout": 10,
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/block-gh-comment-secrets.mjs"
+            ]
+          }
+        ]
+      },
+      {
         "matcher": "Bash|Edit|Write|NotebookEdit|AskUserQuestion|mcp__.*",
         "hooks": [
           {

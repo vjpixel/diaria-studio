@@ -65,46 +65,60 @@ export function removeDirBestEffort(dir, { rm = fs.rmSync, retryMs = 2000, quiet
   }
 }
 
-/** Limpezas dos HOMEs ainda em disco neste processo; um sinal tem de rodar todas. */
+/** Limpezas das pastas ainda em disco neste processo; um sinal tem de rodar todas. */
 const pending = new Set();
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+/** Prazo da nova tentativa de uma pasta que já gastou o prazo inteiro (#16501). */
+const LAST_CHANCE_MS = 200;
 
 function cleanupAll() {
-  for (const cleanup of [...pending]) cleanup();
+  // Mais nova primeiro: o HOME (com a credencial) não espera o prazo de uma pasta presa registrada antes.
+  for (const cleanup of [...pending].reverse()) cleanup();
+}
+
+function removeSignalListeners() {
+  for (const s of SIGNALS) process.removeListener(s, onSignal);
 }
 
 function onSignal(signal) {
   cleanupAll();
   // Sem os nossos listeners, o sinal repassado volta a ter o efeito padrão.
-  for (const s of SIGNALS) process.removeListener(s, onSignal);
+  removeSignalListeners();
   process.kill(process.pid, signal);
 }
 
-/** Um conjunto só de listeners, presente enquanto houver pasta por apagar. */
+/**
+ * Um conjunto só de listeners, presente enquanto houver pasta por apagar. Os de
+ * sinal saem com atraso: um sinal recebido durante trecho síncrono
+ * (`spawnSync`) só chega ao JS no próximo giro do event loop, e remover o
+ * último listener antes disso o descarta (#16501). Dois `setImmediate` garantem
+ * uma fase de poll no meio. Nunca remover e recolocar, pelo mesmo motivo.
+ */
 function syncListeners() {
-  for (const s of SIGNALS) process.removeListener(s, onSignal);
   process.removeListener('exit', cleanupAll);
-  if (!pending.size) return;
-  for (const s of SIGNALS) process.on(s, onSignal);
+  if (!pending.size) {
+    setImmediate(() => setImmediate(() => { if (!pending.size) removeSignalListeners(); }));
+    return;
+  }
   process.on('exit', cleanupAll);
+  for (const s of SIGNALS) {
+    if (!process.listeners(s).includes(onSignal)) process.on(s, onSignal);
+  }
 }
 
 /**
- * HOME descartável para o subprocesso `agy` (#16382): só a credencial dele
- * entra. Link simbólico, para a renovação de token ir ao arquivo original; sem
- * permissão de criar link (Windows), cópia 600 que nunca é escrita de volta.
- * `cleanup` apaga o diretório (o link, nunca o alvo) e nunca lança; o chamador
- * tem de chamá-la em qualquer saída. Se ela falhar, a saída do processo e os
- * sinais de término tentam de novo.
+ * Registra uma pasta temporária para ser apagada e devolve o `cleanup` dela, que
+ * nunca lança; o chamador tem de chamá-la em qualquer saída. Se ela falhar, a
+ * saída do processo e os sinais de término tentam de novo, com prazo curto.
  */
-export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs } = {}) {
-  const realHome = env.HOME || env.USERPROFILE || os.homedir();
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-home-'));
-  let warned = false;
+export function trackTempDir(dir, { rm, retryMs = 2000 } = {}) {
+  let failed = false;
   function cleanup() {
     // Aviso só na 1ª falha: repetido na saída, empurraria a causa real para fora do run-log.
-    const removed = removeDirBestEffort(home, { rm, retryMs, quiet: warned });
-    warned = !removed;
+    const removed = removeDirBestEffort(dir, {
+      rm, retryMs: failed ? Math.min(retryMs, LAST_CHANCE_MS) : retryMs, quiet: failed,
+    });
+    failed = !removed;
     if (removed) {
       pending.delete(cleanup);
       syncListeners();
@@ -113,6 +127,19 @@ export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs 
   }
   pending.add(cleanup);
   syncListeners();
+  return cleanup;
+}
+
+/**
+ * HOME descartável para o subprocesso `agy` (#16382): só a credencial dele
+ * entra. Link simbólico, para a renovação de token ir ao arquivo original; sem
+ * permissão de criar link (Windows), cópia 600 que nunca é escrita de volta.
+ * `cleanup` (de `trackTempDir`) apaga o diretório: o link, nunca o alvo.
+ */
+export function createIsolatedHome(env, { symlink = fs.symlinkSync, rm, retryMs } = {}) {
+  const realHome = env.HOME || env.USERPROFILE || os.homedir();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-home-'));
+  const cleanup = trackTempDir(home, { rm, retryMs });
   try {
     for (const rel of AGY_CREDENTIAL_FILES) {
       const source = path.join(realHome, rel);

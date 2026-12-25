@@ -4,7 +4,9 @@ import { facebookCheckpointDiagnostic } from "./lib/facebook-checkpoint.ts";
  *
  * Publica posts no Facebook (d1, d2 — ou d1, d2, d3) via Graph API.
  * #2343: suporta edições com 2 ou 3 destaques.
- * Cada post: imagem + caption. Suporta publicação imediata ou agendada.
+ * Cada post: imagem + caption, ou o vídeo único aprovado do destaque (#16582,
+ * `/{page-id}/videos`; recusado pela Meta, saem as imagens paradas). Suporta
+ * publicação imediata ou agendada.
  *
  * Uso:
  *   npx tsx scripts/publish-facebook.ts \
@@ -16,7 +18,8 @@ import { facebookCheckpointDiagnostic } from "./lib/facebook-checkpoint.ts";
  *     [--republish-missing d1,d3] # com --reschedule: republica, só nesses destaques, post que sumiu antes (#16512)
  *
  * Resume-aware: lê 06-social-published.json e pula posts facebook já publicados.
- * Append imediato após cada post para proteger contra crash.
+ * Append imediato após cada post para proteger contra crash. O vídeo é gravado
+ * logo após o POST, antes da espera do processamento (#17062).
  *
  * --reschedule (#123): a Graph API não permite editar `scheduled_publish_time`
  * de posts existentes em apps sem capabilities aprovadas. Workaround oficial:
@@ -86,7 +89,9 @@ import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts"; // 
 import { runCli } from "./lib/cli-exit.ts";
 import { insertVideoLinkLine } from "./lib/diaria/d1-video-link.ts"; // #10772
 import { readD1VideoUrlForPosts as readD1VideoUrl } from "./lib/diaria/d1-video-link-file.ts"; // #10772; no-video.json vence a URL (#12588)
-import { resolveSocialCarousel, type SocialCarousel } from "./lib/narrative-carousel.ts"; // #16582
+import { resolveNarrativeVideo, resolveSocialCarousel, withNetworkCta, type SocialCarouselFormat } from "./lib/narrative-carousel.ts"; // #16582
+import { defaultGraphDeps, rescheduleFacebookScheduledVideo, setFacebookVideoThumbnail, waitFacebookProcessing, type GraphDeps } from "./publish-shorts/facebook.ts"; // #16582 — vídeo único
+import { GRAPH_VIDEO } from "./publish-shorts/_shared.ts";
 import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts"; // #6095 — carrossel diário reusado (Instagram já usa este helper)
 import { CAROUSEL_SLIDE_SLOTS, carouselImageKeys, carouselSlideFilename } from "./lib/daily-carousel-card.ts"; // #16450
 import { resolveEditionDirArgOrExit } from "./lib/resolve-edition-dir-arg.ts"; // #9427
@@ -624,6 +629,105 @@ export async function publishFacebookCarouselByUrl(
   return readFacebookCreateResponse(res, `Facebook POST /feed (carrossel, ${photoIds.length} fotos)`);
 }
 
+/**
+ * #16582: vídeo único numa Página — `POST /{page-id}/videos` com `file_url`,
+ * `description`, `published=false` e `scheduled_publish_time` (10 min a 6 meses).
+ * Fonte: https://developers.facebook.com/docs/graph-api/reference/page/videos/
+ * (conferida em 25/12/2026). Não usa `/video_reels`, que pede 9:16 e a peça é 4:5.
+ */
+export async function publishFacebookVideoByUrl(
+  pageId: string,
+  pageToken: string,
+  apiVersion: string,
+  videoUrl: string,
+  caption: string,
+  scheduledAt: string | null,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ id: string }> {
+  const formData = new FormData();
+  formData.append("file_url", videoUrl);
+  formData.append("description", caption);
+  formData.append("published", "false");
+  formData.append("access_token", pageToken);
+  if (scheduledAt) formData.append("scheduled_publish_time", String(isoToUnix(scheduledAt)));
+  const label = "Facebook POST /videos";
+  const res = await fetchForFacebookPublish(fetchImpl, `${GRAPH_VIDEO}/${apiVersion}/${pageId}/videos`, { method: "POST", body: formData }, label);
+  return readFacebookCreateResponse(res, label);
+}
+
+/**
+ * #16582: envia o vídeo e confere o processamento na Meta. `failed` só quando
+ * nada ficou agendado (recusa do POST, ou vídeo recusado no processamento e
+ * apagado) — é o que autoriza o caller a mandar as imagens paradas. Falha
+ * ambígua vira `send_unknown` sem repetir: não há consulta que ache o vídeo.
+ * Nunca lança.
+ */
+export async function dispatchFacebookVideo(input: {
+  pageId: string;
+  pageToken: string;
+  apiVersion: string;
+  caption: string;
+  scheduledAt: string | null;
+  video: { url: string; cover: string };
+  label: string;
+  /** Injetável para testes. */
+  deps?: GraphDeps;
+  /**
+   * #17062: grava o estado intermediário — `created` logo após o POST (antes da
+   * espera) e `failed` quando o vídeo recusado foi apagado (antes da reserva).
+   */
+  onVideoState?: (outcome: FacebookPublishOutcome) => void;
+}): Promise<FacebookPublishOutcome> {
+  const { pageId, pageToken, apiVersion, label } = input;
+  const deps = input.deps ?? defaultGraphDeps;
+  const outcome = await publishFacebookWithReconciliation({
+    label,
+    send: () => publishFacebookVideoByUrl(pageId, pageToken, apiVersion, input.video.url, input.caption, input.scheduledAt, deps.fetch as typeof fetch),
+    lookup: null,
+    sleep: deps.sleep,
+    log: deps.log,
+  });
+  if (outcome.kind !== "created") return outcome;
+  const videoId = outcome.result.id;
+  // Falha ao gravar não pode interromper a conferência: o caller regrava no fim.
+  const save = (state: FacebookPublishOutcome) => {
+    try {
+      input.onVideoState?.(state);
+    } catch (e) {
+      deps.log(`WARN ${label}: estado do vídeo ${videoId} não gravado (${(e as Error).message}).`);
+    }
+  };
+  save(outcome);
+  try {
+    if (!(await waitFacebookProcessing(deps, videoId, pageToken, apiVersion))) {
+      deps.log(`WARN ${label}: processamento do vídeo ${videoId} não confirmado no prazo — conferir a página.`);
+    }
+  } catch (e) {
+    const why = (e as Error).message;
+    try {
+      const res = await deps.fetch(`https://graph.facebook.com/${apiVersion}/${videoId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${pageToken}` },
+      });
+      const body = (await res.json()) as { success?: unknown };
+      if (!res.ok || body.success !== true) throw new Error(`DELETE HTTP ${res.status} sem success: true`);
+    } catch (del) {
+      return { kind: "send_unknown", reason: `send_unknown: ${why}; o vídeo ${videoId} não foi apagado (${(del as Error).message}) — conferir a página.`, attempts: outcome.attempts };
+    }
+    const rejected: FacebookPublishOutcome = { kind: "failed", reason: why, attempts: outcome.attempts };
+    save(rejected);
+    return rejected;
+  }
+  try {
+    const res = await deps.fetch(input.video.cover);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await setFacebookVideoThumbnail(deps, videoId, pageToken, apiVersion, Buffer.from(await res.arrayBuffer()));
+  } catch (e) {
+    deps.log(`WARN ${label}: capa do vídeo ${videoId} não aplicada (${(e as Error).message}).`);
+  }
+  return outcome;
+}
+
 /** #10458: rótulo de log — a página default mantém o formato de sempre (`facebook/d1`). */
 export function facebookLogLabel(slug: string, destaque: string): string {
   return facebookPageLabel(slug, destaque);
@@ -690,6 +794,34 @@ export async function dispatchFacebookPost(input: {
 }
 
 /**
+ * #16582: o post do destaque na mídia certa. Com vídeo aprovado, envia o vídeo;
+ * se nada ficou agendado, saem as pinturas paradas (`video_parado`). Nunca lança.
+ */
+export async function dispatchFacebookMedia(
+  input: Parameters<typeof dispatchFacebookPost>[0] & {
+    carouselFormat: SocialCarouselFormat | null;
+    video: { url: string; cover: string; stills: string[] } | null;
+    deps?: GraphDeps;
+    onVideoState?: (outcome: FacebookPublishOutcome) => void;
+  },
+): Promise<{ outcome: FacebookPublishOutcome; format: FacebookPostFormat; carouselFormat: SocialCarouselFormat | null }> {
+  const { video, carouselFormat, deps, onVideoState, ...post } = input;
+  let urls = post.carouselImageUrls;
+  let sent = carouselFormat;
+  if (video) {
+    console.log(`Publishing ${post.label} (vídeo único)...`);
+    const outcome = await dispatchFacebookVideo({ ...post, video, deps, onVideoState });
+    if (outcome.kind !== "failed") return { outcome, format: "video", carouselFormat: "video" };
+    console.warn(`WARN ${post.label}: o vídeo não subiu (${outcome.reason}) — saem as imagens paradas (#16582).`);
+    urls = withNetworkCta(video.stills, urls);
+    sent = "video_parado";
+  }
+  console.log(`Publishing ${post.label}${urls ? ` (carrossel ${urls.length} fotos)` : ""}...`);
+  const outcome = await dispatchFacebookPost({ ...post, carouselImageUrls: urls });
+  return { outcome, format: urls ? "carousel" : "photo", carouselFormat: sent };
+}
+
+/**
  * #14131: consulta de `/scheduled_posts` para um post com agendamento; `null`
  * sem agendamento (não há o que consultar — falha ambígua vira `send_unknown`).
  */
@@ -748,8 +880,8 @@ export function facebookOutcomeEntry(
     scheduledAt: string | null;
     /** #16450: formato enviado, lido pelo `--reschedule`. */
     format?: FacebookPostFormat;
-    /** #16582: qual carrossel saiu (de sempre ou ilustrado). */
-    carouselFormat?: SocialCarousel["format"];
+    /** #16582: o que saiu (de sempre, ilustrado, vídeo, ou as paradas do vídeo). */
+    carouselFormat?: SocialCarouselFormat | null;
   },
 ): PostEntry {
   const format = {
@@ -757,12 +889,13 @@ export function facebookOutcomeEntry(
     ...(ctx.carouselFormat && { carousel_format: ctx.carouselFormat }),
   };
   if (outcome.kind === "created") {
-    const postId = outcome.result.post_id || outcome.result.id;
+    const isVideo = ctx.format === "video"; // #16582: o id do vídeo é o da Graph
+    const postId = isVideo ? outcome.result.id : outcome.result.post_id || outcome.result.id;
     return {
       platform: "facebook",
       page: ctx.pageSlug, // #10458
       destaque: ctx.destaque,
-      url: `https://www.facebook.com/${ctx.pageId}/posts/${postId}`,
+      url: `https://www.facebook.com/${ctx.pageId}/${isVideo ? "videos" : "posts"}/${postId}`,
       status: ctx.scheduledAt ? "scheduled" : "draft",
       scheduled_at: ctx.scheduledAt,
       fb_post_id: postId,
@@ -782,7 +915,21 @@ export function facebookOutcomeEntry(
   };
 }
 
-export type FacebookPostFormat = "carousel" | "photo";
+/**
+ * #17062: entry do estado intermediário do vídeo. `video_processing` marca o
+ * registro cuja espera não terminou; a entry final não leva o campo.
+ */
+export function facebookVideoStateEntry(
+  outcome: FacebookPublishOutcome,
+  ctx: { pageId: string; pageSlug: string; destaque: string; scheduledAt: string | null },
+): PostEntry {
+  return {
+    ...facebookOutcomeEntry(outcome, { ...ctx, format: "video", carouselFormat: "video" }),
+    ...(outcome.kind === "created" && { video_processing: "pendente" }),
+  };
+}
+
+export type FacebookPostFormat = "carousel" | "photo" | "video";
 
 /**
  * #16450: como republicar um destaque no formato do original. `media_format`
@@ -794,8 +941,18 @@ export function planFacebookRepost(
   existing: PostEntry,
   editionDir: string,
   images: Record<string, { url?: string }> | undefined,
-): { format: "carousel"; urls: string[]; carouselFormat?: "desenho" } | { format: "photo" } | { error: string } {
+): { format: "carousel"; urls: string[]; carouselFormat?: "desenho" | "video_parado" } | { format: "photo" } | { format: "video" } | { error: string } {
   const d = existing.destaque;
+  // #16582: vídeo não é recriado, só muda de horário (`rescheduleFacebookScheduledVideo`).
+  if (existing.media_format === "video") return { format: "video" };
+  if (existing.carousel_format === "video_parado") {
+    const video = resolveNarrativeVideo(editionDir, d);
+    if (video) {
+      const urls = withNetworkCta(video.stills, resolveCarouselImageUrls(images, d, { ctaNetwork: "facebook" }));
+      return { format: "carousel", urls, carouselFormat: "video_parado" };
+    }
+    return { error: `pinturas_do_video_ausentes: o original de ${d} eram as imagens paradas do vídeo e o manifesto não as tem mais — original mantido.` };
+  }
   if (existing.media_format === "photo") return { format: "photo" };
   // #16582: o carrossel ilustrado só é republicado se o manifesto ainda o tem.
   if (existing.carousel_format === "desenho") {
@@ -889,6 +1046,8 @@ export async function rescheduleFacebookPosts(opts: {
   republishMissing?: ReadonlySet<string>;
   /** Injetável para testes: espera da reconciliação (#16427). */
   sleep?: (ms: number) => Promise<void>;
+  /** Injetável para testes: Graph do vídeo (#16582). */
+  videoDeps?: GraphDeps;
 }): Promise<{ rescheduled: number; skipped: number; failed: number; posts: PostEntry[] }> {
   const published = readSocialPublished(opts.publishedPath);
   const slug = opts.page.slug;
@@ -989,6 +1148,26 @@ export async function rescheduleFacebookPosts(opts: {
       console.error(`SKIP ${facebookLogLabel(slug, d)}: scheduled_time_invalid: ${msg}`);
       failed += 1;
       results.push({ ...existing, reason: `scheduled_time_invalid: ${msg}` });
+      continue;
+    }
+
+    // #16582: vídeo agendado muda de horário no próprio nó, sem DELETE nem
+    // novo envio (a legenda publicada fica).
+    if (existing.media_format === "video") {
+      try {
+        await rescheduleFacebookScheduledVideo(opts.videoDeps ?? defaultGraphDeps, opts.page, opts.apiVersion, String(existing.fb_post_id ?? ""), scheduleAt);
+      } catch (e) {
+        const reason = `reschedule_refused: ${(e as Error).message}`;
+        console.error(`SKIP ${facebookLogLabel(slug, d)}: ${reason}`);
+        failed += 1;
+        results.push({ ...existing, reason });
+        continue;
+      }
+      const moved = { ...existing, scheduled_at: scheduleAt };
+      appendSocialPosts(opts.publishedPath, [moved]);
+      results.push(moved);
+      rescheduled += 1;
+      console.log(`OK ${facebookLogLabel(slug, d)} — vídeo reagendado para ${scheduleAt}`);
       continue;
     }
 
@@ -1373,6 +1552,12 @@ async function main(): Promise<number | void> {
         const existing = findExistingFacebookPost(published.posts, page.slug, d);
         if (existing) {
           console.log(`SKIP ${facebookLogLabel(page.slug, d)} — already ${existing.status}`);
+          if (existing.video_processing) {
+            console.warn(
+              `AVISO ${facebookLogLabel(page.slug, d)}: a execução anterior parou antes de concluir o vídeo ${existing.fb_post_id} — ` +
+                "conferir na página o processamento e a capa (#17062).",
+            );
+          }
           if (existing.status === "send_unknown") console.warn(sendUnknownFacebookHint(facebookLogLabel(page.slug, d))); // #14131
           results.push(existing);
           continue;
@@ -1419,13 +1604,15 @@ async function main(): Promise<number | void> {
           ? { urls: umPost.carouselUrls, format: null }
           : resolveSocialCarousel(editionDir, d, resolveCarouselImageUrls(publicImages.images, d, { ctaNetwork: "facebook" })); // #16031: CTA aponta para a legenda; #16582
       const carouselImageUrls = carousel.urls;
+      // #16582: vídeo único aprovado vence o carrossel; o `um` não entra no teste.
+      const video = isUm ? null : resolveNarrativeVideo(editionDir, d);
 
       // Card 4:5 (1080x1350, título embutido) — mesmo critério do Instagram.
       // #12226: sem fallback pro 1:1 (deixou de ser gerado); ausente falha alto.
       // #9568: 4º post usa a capa tipográfica local.
       const imageFile = isUm && umPost?.ok ? umPost.imageFile : selectSocialCardImageFile(editionDir, d);
       const imagePath = resolve(editionDir, imageFile);
-      if (!carouselImageUrls && !existsSync(imagePath)) {
+      if (!video && !carouselImageUrls && !existsSync(imagePath)) {
         const reason = isUm && umPost?.ok ? `${imageFile} not found` : missingSocialCardReason(d);
         console.error(`ERROR: ${reason}`);
         const entry: PostEntry = {
@@ -1473,10 +1660,7 @@ async function main(): Promise<number | void> {
       // Publish with retry + exponential backoff (#725 bug #10). #14131: o
       // retry nunca repete cego — falha ambígua (5xx/timeout) consulta
       // /scheduled_posts antes de um novo POST (dispatchFacebookPost).
-      console.log(
-        `Publishing ${facebookLogLabel(page.slug, d)}${carouselImageUrls ? ` (carrossel ${carouselImageUrls.length} fotos)` : ""}...`,
-      );
-      const outcome = await dispatchFacebookPost({
+      const { outcome, format, carouselFormat } = await dispatchFacebookMedia({
         pageId: page.pageId,
         pageToken: page.token,
         apiVersion: api_version,
@@ -1484,15 +1668,20 @@ async function main(): Promise<number | void> {
         scheduledAt,
         imagePath,
         carouselImageUrls,
+        carouselFormat: carousel.format,
+        video,
         label: facebookLogLabel(page.slug, d),
+        // #17062: processo interrompido na espera não pode deixar o vídeo sem registro.
+        onVideoState: (state) =>
+          tagAndAppend(facebookVideoStateEntry(state, { pageId: page.pageId, pageSlug: page.slug, destaque: d, scheduledAt })),
       });
       const entry = facebookOutcomeEntry(outcome, {
         pageId: page.pageId,
         pageSlug: page.slug,
         destaque: d,
         scheduledAt,
-        format: carouselImageUrls ? "carousel" : "photo", // #16450
-        carouselFormat: carousel.format, // #16582
+        format, // #16450
+        carouselFormat, // #16582
       });
       if (outcome.kind === "created") {
         tagAndAppend(entry);

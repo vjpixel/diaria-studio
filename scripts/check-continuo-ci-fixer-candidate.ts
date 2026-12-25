@@ -65,7 +65,7 @@ function listOpenContinuoPrs(): OpenPrRaw[] | null {
     if (prs.length === 0) return prs;
     // #16364: fork ou autor sem vínculo nunca é candidato a conserto (o
     // fixer faz checkout e roda o código da branch).
-    const res = fetchTrustedOpenPrNumbers(undefined, (a) => spawnSync("gh", a, { encoding: "utf8", timeout: 30_000 }));
+    const res = fetchTrustedOpenPrNumbers(undefined, (a, timeout) => spawnSync("gh", a, { encoding: "utf8", timeout }));
     if ("error" in res) return null;
     return prs.filter((p) => res.trusted.has(p.number));
   } catch {

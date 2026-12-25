@@ -7,7 +7,7 @@
  * segmento rotacionado do run-log é apagado inteiro pelo carimbo do nome.
  */
 
-export const LOG_RETENTION_DAYS = 180;
+export const LOG_RETENTION_DAYS = 90;
 
 const RUN_HEADER_RE = /^===== (\S+) - .*=====\r?$/;
 

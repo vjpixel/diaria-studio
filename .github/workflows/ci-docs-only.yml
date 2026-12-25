@@ -1,0 +1,55 @@
+name: CI (só docs)
+
+# #16376: `ci.yml` não roda em PR só de docs (`paths-ignore`), então o check
+# `test` nunca chegaria e a PR ficaria presa se ele fosse obrigatório. Este
+# workflow publica `test` nesse caso.
+#
+# Roda em TODA PR, sem filtro `paths:`: `paths:` dispara com QUALQUER arquivo de
+# docs, e um `test` vazio numa PR mista passaria antes da suíte terminar. Quem
+# decide é o nome do job: só vira `test` quando a PR é inteira de docs.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-docs-only-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  classify:
+    name: classificar diff
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.check.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+            --jq '.[] | [.filename, .previous_filename] | tojson' > "$RUNNER_TEMP/files.jsonl"
+          node scripts/ci-docs-only-check.ts < "$RUNNER_TEMP/files.jsonl" >> "$GITHUB_OUTPUT"
+
+  # Se `classify` falhar, este job é pulado sem se chamar `test`: a PR fica
+  # esperando em vez de passar sem verificação.
+  mirror:
+    name: ${{ needs.classify.outputs.docs_only == 'true' && 'test' || 'espelho docs-only (n/a)' }}
+    needs: classify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          DOCS_ONLY: ${{ needs.classify.outputs.docs_only }}
+        run: echo "docs_only=$DOCS_ONLY (a suíte de ci.yml só é dispensada quando true)"

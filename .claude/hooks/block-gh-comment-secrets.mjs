@@ -34,6 +34,10 @@
 // expandido a partir do cwd. `$(...)` em posição que não publica (número da
 // issue/PR, `-f query=`, trecho de rota `repos/.../`) não exige arquivo legível.
 //
+// #16505: além do Bash, olha `PowerShell`, `Monitor` e o terminal do app
+// (`OTHER_SHELL_TOOLS`, matcher próprio no settings.json). Na sintaxe PowerShell
+// o comando é normalizado (`fromPowerShell`) antes da mesma análise.
+//
 // Brechas conhecidas e deliberadamente fora de escopo deste hook — as duas
 // primeiras resolvidas por `hermes/scripts/gh-wrapper.mjs` (#8884), que
 // compartilha os padrões abaixo via `./lib/secret-patterns.mjs`:
@@ -51,7 +55,10 @@
 // (7) heredoc sem aspas (#16505) expandindo variável preenchida por `read`/
 //     `mapfile` de arquivo (`< arq`, `done < arq`), elemento de array depois do
 //     primeiro (`x=(a $V)`), here-string sem substituição (`<<<"$V"`), `set --`
-//     seguido de `$1`, e `${X:-$(...)}` ou crase escritos direto no corpo.
+//     seguido de `$1`, e `${X:-$(...)}` ou crase escritos direto no corpo;
+// (8) PowerShell: `iex`, `pwsh -c`/`cmd /c` aninhado e corpo dinâmico (`--body $v`
+//     que não vem de `Get-Content`) só têm o texto do comando checado; numa aba
+//     reaproveitada do terminal, caminho relativo é resolvido no cwd da sessão.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath } from "node:path";
@@ -932,19 +939,96 @@ function effectiveCwd(command, cwd) {
   return dir;
 }
 
+/** Ferramentas além do Bash que rodam `tool_input.command` num shell (#16505). */
+export const OTHER_SHELL_TOOLS = Object.freeze(["PowerShell", "Monitor", "mcp__terminal__run_in_terminal"]);
+
+/** `Monitor` roda no shell do Bash; o terminal do app abre PowerShell no Windows. */
+function isPowerShellTool(toolName, platform) {
+  return toolName === "PowerShell" || (toolName === "mcp__terminal__run_in_terminal" && platform === "win32");
+}
+
+/**
+ * Comando PowerShell na forma que o tokenizer de shell entende: `\` é separador
+ * de caminho, crase é escape, `$x = gh ...` roda o `gh` e `Set-Location` é `cd`.
+ */
+export function fromPowerShell(command) {
+  return command
+    .replace(/`\r?\n/g, " ")
+    .replace(/`["'$`]/g, "_")
+    .replace(/`/g, "")
+    .replace(/\\/g, "/")
+    .replace(/(^|[;|\n{(]\s*)\$[\w:]+\s*=\s*(?=(?:&\s*)?["']?[\w.:/-]*\bgh\b)/g, "$1")
+    .replace(/(^|[;&|\n{(]\s*)(?:Set-Location|Push-Location|chdir|pushd|sl)(?:\s+-(?:Literal)?Path)?(?=\s)/gi, "$1cd");
+}
+
+/** Comando e sintaxe de uma chamada de ferramenta de shell; `null` para as demais. */
+function shellCall(payload, platform = process.platform) {
+  const tool = payload.tool_name;
+  if (tool !== "Bash" && !OTHER_SHELL_TOOLS.includes(tool)) return null;
+  const raw = payload.tool_input?.command;
+  if (typeof raw !== "string") return null; // `Monitor` de WebSocket não tem comando
+  const powershell = isPowerShellTool(tool, platform);
+  // o terminal do app recebe o diretório da aba nova no próprio input
+  const dir = tool === "Bash" ? null : payload.tool_input?.cwd;
+  const cwd = typeof dir === "string" && dir ? resolvePath(payload.cwd || process.cwd(), dir) : payload.cwd;
+  return { command: powershell ? fromPowerShell(raw) : raw, raw, cwd, powershell };
+}
+
+const PS_READ =
+  /(?<![\w.$/-])(?:Get-Content|gc|cat|type)((?:(?:[ \t]*,[ \t]*|[ \t]+)(?:"[^"]*"|'[^']*'|[^\s,;|&()"'<>{}]+))+)/gi;
+const PS_VALUE_PARAM = /^-(?:Encoding|TotalCount|First|Head|Tail|Last|Delimiter|ReadCount|Filter|Include|Exclude|Stream)$/i;
+const PS_TEXT_FLAG = String.raw`(?:\s--(?:body|title|notes|comment|desc|description|field|raw-field)|\s-[btncfF])[ =]+["']?(?:[\w.-]+=)?`;
+
+/**
+ * Arquivos que um comando PowerShell lê por `Get-Content` (e apelidos) ou
+ * `[IO.File]::ReadAll*`. `required`: o conteúdo vai direto ou por variável para
+ * uma flag de texto do `gh`, então não conseguir ler é motivo de negar.
+ */
+function powershellReads(command) {
+  const out = [];
+  const required = (index) => {
+    const before = command.slice(0, index);
+    if (new RegExp(`${PS_TEXT_FLAG}\\$?\\(\\s*$`).test(before)) return true;
+    const name = /\$([A-Za-z_]\w*)\s*=\s*[([]*\s*$/.exec(before)?.[1];
+    return Boolean(name) && new RegExp(`${PS_TEXT_FLAG}\\$\\{?${name}\\b`).test(command);
+  };
+  const add = (file, index) => out.push({ file, required: required(index) });
+  for (const m of command.matchAll(PS_READ)) {
+    const tokens = m[1].match(/"[^"]*"|'[^']*'|[^\s,"']+/g) ?? [];
+    for (let i = 0; i < tokens.length; i++) {
+      if (PS_VALUE_PARAM.test(tokens[i])) i++;
+      else if (!tokens[i].startsWith("-")) add(tokens[i].replace(/^["']|["']$/g, ""), m.index);
+    }
+  }
+  for (const m of command.matchAll(/\[(?:System\.)?IO\.File\]::ReadAll\w+\(\s*(["'])(.*?)\1/gi)) add(m[2], m.index);
+  return out;
+}
+
+// aspas e comentários são consumidos antes, para flag citada em texto não casar
+const PS_EXPR_FILE =
+  /"(?:`[\s\S]|[^"`])*"|'[^']*'|(?<!\S)#[^\n]*|(?<!\S)(--body-file|--notes-file|--input|-F)(?:[ \t]*=)?(?:[ \t]|`\r?\n)*(?:(?=[$@]?\()|"(?=\$\())/g;
+
+/** Flags de arquivo do `gh` cujo valor é expressão do PowerShell, que o hook não avalia. */
+function powershellExpressionFlags(raw) {
+  return [...raw.matchAll(PS_EXPR_FILE)].filter((m) => m[1]).map((m) => `${m[1]} (expressão)`);
+}
+
 /** Decide: string de motivo quando bloqueia, `null` quando deixa passar. */
 export function evaluate(
   command,
   cwd,
   readFile = (p) => readFileSync(p, "utf8"),
-  { envSecrets = [], env = process.env, listDir = (d) => readdirSync(d) } = {},
+  { envSecrets = [], env = process.env, listDir = (d) => readdirSync(d), powershellRaw = null } = {},
 ) {
   if (!isGhPublishCommand(command)) return null;
   const found = new Set(findSecrets(command, envSecrets));
+  // a normalização troca `\` e crase: o texto original também é checado
+  if (powershellRaw) for (const n of findSecrets(powershellRaw, envSecrets)) found.add(n);
   const inputs = publishedInputs(command);
   const required = new Set(inputs.files);
   const unreadable = [];
   const unverifiable = [];
+  if (powershellRaw) unreadable.push(...powershellExpressionFlags(powershellRaw));
   const scan = (file) => {
     for (const n of findSecrets(readFile(file), envSecrets)) found.add(n);
   };
@@ -977,6 +1061,16 @@ export function evaluate(
       }
     } catch {
       fail(f);
+    }
+  }
+  for (const { file, required: must } of powershellRaw ? powershellReads(command) : []) {
+    try {
+      const expanded = expandPath(file, command, env);
+      if (expanded === null) throw new Error("expansão não resolvida");
+      const p = normalizeMsysPath(expanded);
+      scan(isAbsolute(p) ? p : resolvePath(effectiveCwd(command, cwd), p));
+    } catch {
+      if (must) unreadable.push(file);
     }
   }
   if (found.size > 0) {
@@ -1025,10 +1119,10 @@ export function evaluate(
  * `--body-file` de `gh issue|pr`). As duas leem arquivo só nesses casos.
  * Puro; o despachante só roda o hook, em processo próprio, quando dá `true`.
  */
-export function appliesTo(payload) {
-  if (payload.tool_name !== "Bash") return false;
-  const command = payload.tool_input?.command;
-  return isGhPublishCommand(command) || ghBodyFileValues(command).length > 0;
+export function appliesTo(payload, { platform } = {}) {
+  const call = shellCall(payload, platform);
+  if (!call) return false;
+  return isGhPublishCommand(call.command) || ghBodyFileValues(call.command).length > 0;
 }
 
 const _argv1 = process.argv[1]?.replaceAll("\\", "/") ?? "";
@@ -1051,18 +1145,19 @@ if (isMain) {
  * CLI acima passa o `process.stdout.write` de sempre. O corpo mantém a
  * indentação de antes do #14045 para o diff ficar só nas bordas.
  */
-export function runHook(raw, write = (s) => process.stdout.write(s), { envFiles } = {}) {
+export function runHook(raw, write = (s) => process.stdout.write(s), { envFiles, platform } = {}) {
     try {
       const payload = JSON.parse(raw);
-      if (payload.tool_name !== "Bash") return;
-      const command = payload.tool_input?.command;
+      const call = shellCall(payload, platform);
+      if (!call) return;
+      const { command, cwd, powershell } = call;
       // Segredos (#8827) primeiro e independente: erro na checagem de nome
       // do #12746 nunca derruba esta (review da PR #12846).
       let reason = null;
       try {
         const unread = [];
         const envSecrets = loadEnvSecrets(envFiles, { onUnreadable: (f) => unread.push(f) });
-        reason = evaluate(command, payload.cwd, undefined, { envSecrets });
+        reason = evaluate(command, cwd, undefined, { envSecrets, powershellRaw: powershell ? call.raw : null });
         if (!reason && unread.length > 0 && isGhPublishCommand(command)) {
           reason =
             `Bloqueado (#16378): não li ${unread.join(", ")}, então o texto não foi checado contra os valores ` +
@@ -1077,13 +1172,15 @@ export function runHook(raw, write = (s) => process.stdout.write(s), { envFiles 
       }
       let bodyFile = {};
       try {
-        bodyFile = evaluateBodyFileName(command, payload.cwd);
+        bodyFile = evaluateBodyFileName(command, cwd);
       } catch (err) {
         process.stderr.write(`block-gh-comment-secrets (#12746): erro na checagem de --body-file: ${err?.stack ?? err}\n`);
       }
       // #16378: "não li o arquivo" cede ao motivo do #12746 (nome genérico),
       // que é o conserto a fazer primeiro; segredo achado vem antes dos dois.
       reason = reason?.startsWith("Bloqueado (#16378): não consegui ler") ? (bodyFile.deny ?? reason) : (reason ?? bodyFile.deny);
+      // as mensagens citam heredoc, que o PowerShell não tem
+      if (reason && powershell) reason += " No PowerShell, grave o corpo num arquivo antes e passe o caminho literal em --body-file.";
       if (reason) {
         write(
           JSON.stringify({

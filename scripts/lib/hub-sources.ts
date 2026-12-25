@@ -593,7 +593,10 @@ export function collectHubSources(
     // edições reais, e sem slug não tem como gerar entrada de hub válida).
     // #10395: helper único (`[teste]` e `[teste-…]`, sem diferenciar caixa).
     if (isKitTestBroadcast({ title: post.title })) continue;
-    const destaques = [post.title, ...(post.subtitle ? post.subtitle.split("|").map((s) => s.trim()) : [])].filter(
+    // #17016: o D2|D3 está em `subtitle` na Beehiiv e em `preview_text` no Kit
+    // (lá `subtitle` é a `description`, metadado interno).
+    const teaser = (post.origin === "kit" && post.preview_text?.trim()) || post.subtitle;
+    const destaques = [post.title, ...(teaser ? teaser.split("|").map((s) => s.trim()) : [])].filter(
       (s): s is string => Boolean(s),
     );
     const matched = destaques.filter((d) => pattern.test(stripAccents(d)));

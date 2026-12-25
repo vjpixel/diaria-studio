@@ -6,7 +6,7 @@
  * `workers/site/public/assets/comum/`. A página nova já nasce assim
  * (`publish-edition-site-page.ts`, `gen-archive-pages.ts`). Idempotente.
  *
- * O acervo entra em lotes: o resto só depois de conferir o primeiro lote no ar.
+ * Serve também pra reaplicar depois de um script que reescreva o acervo com bloco inline.
  *
  * Uso:
  *   npx tsx scripts/externalize-site-assets.ts --slugs a,b,c [--dry-run]

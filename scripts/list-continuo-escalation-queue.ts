@@ -621,8 +621,8 @@ if (isMainModule(import.meta.url)) {
         "--json", "number,url,title,body,headRefName,isDraft,mergeStateStatus,labels,createdAt,author",
       ]) as OpenEscalatedPr[],
       trustedPrs: () => {
-        const res = fetchTrustedOpenPrNumbers(REPO, (a) =>
-          spawnSync("gh", a, { encoding: "utf8", timeout: 60_000, maxBuffer: GH_SPAWN_MAX_BUFFER }));
+        const res = fetchTrustedOpenPrNumbers(REPO, (a, timeout) =>
+          spawnSync("gh", a, { encoding: "utf8", timeout, maxBuffer: GH_SPAWN_MAX_BUFFER }));
         if ("error" in res) throw new Error(res.error);
         return res.trusted;
       },

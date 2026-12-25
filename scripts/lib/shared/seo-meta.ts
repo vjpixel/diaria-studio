@@ -129,7 +129,8 @@ export const SIGNUP_CONVERSION_EVENT_ID_KEY = "event_id";
  * form deste repo emitia `dataLayer.push` nenhum. `emailExpr` é uma
  * expressão JS (não uma string estática) que resolve pro e-mail já validado
  * no escopo de onde o snippet é inlined (ex: a variável local `email` de
- * cada form) — nunca chamar isto no sucesso de uma VERIFICAÇÃO (ex:
+ * cada form). Pro `dataLayer` vai só o SHA-256 dele (`SHA256_EMAIL_JS`,
+ * #16371), nunca o texto claro — nunca chamar isto no sucesso de uma VERIFICAÇÃO (ex:
  * `/gate/verify` em `workers/cursos/src/gate-page.ts`), só no sucesso de um
  * CADASTRO novo (`/gate/subscribe`, `/jogar/subscribe` etc.) — ver decisão
  * do editor na #7358 item 2 (verificação de assinante já ativo não é
@@ -161,8 +162,30 @@ export const SIGNUP_CONVERSION_EVENT_ID_KEY = "event_id";
  * `eventID`, exatamente como antes desta issue.
  */
 export function pushSignupConversionEventJs(emailExpr: string, eventIdExpr: string): string {
-  return `try { window.dataLayer = window.dataLayer || []; window.dataLayer.push({ event: ${JSON.stringify(SIGNUP_CONVERSION_EVENT_NAME)}, eventProps: { email: ${emailExpr}, ${SIGNUP_CONVERSION_EVENT_ID_KEY}: ${eventIdExpr} } }); } catch (e) {}`;
+  return `try { var emHash = (${SHA256_EMAIL_JS})(${emailExpr}); } catch (e) {} try { window.dataLayer = window.dataLayer || []; window.dataLayer.push({ event: ${JSON.stringify(SIGNUP_CONVERSION_EVENT_NAME)}, eventProps: { email: emHash, ${SIGNUP_CONVERSION_EVENT_ID_KEY}: ${eventIdExpr} } }); } catch (e) {}`;
 }
+
+/**
+ * Função JS (ES5, uma linha): SHA-256 hex do e-mail em minúsculas e sem
+ * espaços nas pontas, o formato que o `em` do Meta Pixel aceita já em hash
+ * (#16371). Escrita à mão porque precisa ser SÍNCRONA: `crypto.subtle` é
+ * assíncrono e o `/gate/subscribe` do cursos redireciona logo depois do push,
+ * o que perderia a conversão. As constantes K/H são derivadas dos primos em
+ * vez de tabeladas.
+ */
+export const SHA256_EMAIL_JS =
+  "function (s) { var m = unescape(encodeURIComponent(String(s).trim().toLowerCase())), l = m.length, w = [], h = [], k = [], n = 2, c = 0, i, j, p, a, x, y; " +
+  "var f = function (v) { return ((v - Math.floor(v)) * 4294967296) | 0; }, r = function (v, b) { return (v >>> b) | (v << (32 - b)); }; " +
+  "for (; c < 64; n++) { for (p = 2; p * p <= n && n % p; p++) {} if (p * p > n) { if (c < 8) h[c] = f(Math.sqrt(n)); k[c++] = f(Math.pow(n, 1 / 3)); } } " +
+  "for (i = 0; i < l; i++) w[i >> 2] |= m.charCodeAt(i) << (24 - (i % 4) * 8); " +
+  "w[l >> 2] |= 128 << (24 - (l % 4) * 8); n = (((l + 8) >> 6) + 1) * 16; for (i = (l >> 2) + 1; i < n; i++) w[i] |= 0; w[n - 1] = l * 8; " +
+  "for (j = 0; j < n; j += 16) { var q = w.slice(j, j + 16); a = h.slice(0); " +
+  "for (i = 0; i < 64; i++) { if (i > 15) { x = q[i - 15]; y = q[i - 2]; q[i] = (q[i - 16] + (r(x, 7) ^ r(x, 18) ^ (x >>> 3)) + q[i - 7] + (r(y, 17) ^ r(y, 19) ^ (y >>> 10))) | 0; } " +
+  "x = (a[7] + (r(a[4], 6) ^ r(a[4], 11) ^ r(a[4], 25)) + ((a[4] & a[5]) ^ (~a[4] & a[6])) + k[i] + q[i]) | 0; " +
+  "y = ((r(a[0], 2) ^ r(a[0], 13) ^ r(a[0], 22)) + ((a[0] & a[1]) ^ (a[0] & a[2]) ^ (a[1] & a[2]))) | 0; " +
+  "a.pop(); a.unshift((x + y) | 0); a[4] = (a[4] + x) | 0; } " +
+  "for (i = 0; i < 8; i++) h[i] = (h[i] + a[i]) | 0; } " +
+  "for (x = '', i = 0; i < 8; i++) x += ('0000000' + (h[i] >>> 0).toString(16)).slice(-8); return x; }";
 
 export interface SeoMetaOptions {
   /** Título da página — reusado em og:title / twitter:title. */

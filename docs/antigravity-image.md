@@ -70,9 +70,11 @@ do ambiente tudo que não está em `ALLOWED_ENV_VARS`
 O subprocesso também recebe um HOME descartável (#16382), criado a cada
 chamada com só a credencial do `agy` (`AGY_CREDENTIAL_FILES`, link para o
 original; cópia 600 onde não dá para criar link) e apagado ao final, inclusive
-em erro e sinal. A limpeza nunca derruba a geração nem o preflight: se a pasta
-estiver em uso, o script tenta por cerca de 2 s, avisa no stderr e tenta de novo
-na saída do processo. Término forçado (`taskkill /F`, `SIGKILL`) não limpa nada,
+em erro e sinal; a pasta de trabalho temporária da geração segue a mesma regra.
+A limpeza nunca derruba a geração nem o preflight: se a pasta estiver em uso, o
+script tenta por cerca de 2 s, avisa no stderr e tenta mais uma vez, por 200 ms,
+na saída do processo. Um sinal recebido durante trecho síncrono (o `agy usage`
+do preflight) só é atendido quando o event loop volta a girar. Término forçado (`taskkill /F`, `SIGKILL`) não limpa nada,
 e a pasta `agy-home-*` pode ficar no temporário. No Linux, o sinal não mata o
 `agy` filho, que pode seguir vivo depois do script. Se o `agy usage` do preflight passar a falhar numa máquina
 logada, conferir onde o `agy` gravou o token. A falha cai no Codex.
