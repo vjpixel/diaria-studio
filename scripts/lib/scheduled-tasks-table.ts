@@ -503,8 +503,9 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // registro, #5826; 08:10/20:10 são da Diaria-Aula-Inscritos, que também
     // lê o Kit dos cursos; 20:15 fica livre por test/scheduled-tasks.test.ts). Só leitura na Meta, na Hotmart e no Kit; grava
     // data/anuncios/snapshot.json, o mesmo arquivo do "Atualizar agora".
-    // Fonte que falha mantém o último dado bom; exit 1 só sem config ou com
-    // todas as fontes fora (scripts/anuncios-coleta-agendada.ts). Sem
+    // Fonte que falha mantém o último dado bom; exit 1 sem config, com todas
+    // as fontes fora ou com uma falhando há rodadas seguidas (#16948,
+    // scripts/anuncios-coleta-agendada.ts). Sem
     // retryOnTransientNetwork de propósito: o limite da Meta é compartilhado
     // com o /trafego-* e o conector, e a próxima rodada é 12h depois.
     description: "coleta do /painel/anuncios (Meta, Hotmart, Kit dos cursos; so leitura) -> data/anuncios/snapshot.json, 08:25 BRT (par da 20:25)",
