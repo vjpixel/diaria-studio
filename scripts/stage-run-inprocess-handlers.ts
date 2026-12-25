@@ -16,12 +16,23 @@
  *   import), então o runner só o carrega, com `enableSentinelInProcess()`, nas
  *   fases que o chamam; `refresh-hashes` e `--wait-seconds` (dorme de verdade)
  *   ficam no spawn.
+ * - CLIs locais da Etapa 2 (`STAGE2_LOCAL_CLIS`): `main` síncrono, só disco,
+ *   chamado com o mesmo argv do spawn. Só quando o `cwd` e o root do runner são
+ *   o root deste checkout (os scripts resolvem path relativo por um ou outro).
+ *   Cada entrada tem um teste de equivalência em
+ *   `test/stage-run-inprocess-stage2-cli-14599.test.ts`.
  */
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runCliInProcess } from "./lib/cli-in-process.ts";
 import { registerInProcessHandler } from "./lib/stage-run-inprocess.ts";
 import { runFindLastEditionWithFbCli } from "./find-last-edition-with-fb.ts";
 import { runHaltBannerSync } from "./render-halt-banner.ts";
+import { runNormalizeNewsletterCli } from "./normalize-newsletter.ts";
+import { runSingularizeMdSectionsCli } from "./singularize-md-sections.ts";
+import { runStripEmdashesReviewedCli } from "./strip-emdashes-reviewed.ts";
+import { runValidateFrontmatterYamlCli } from "./validate-frontmatter-yaml.ts";
+import { runValidateSectionStructureCli } from "./validate-section-structure.ts";
 
 export const HALT_BANNER_SCRIPT = "scripts/render-halt-banner.ts";
 export const SENTINEL_SCRIPT = "scripts/pipeline-sentinel.ts";
@@ -68,4 +79,23 @@ export function registerFbLookupInProcess(): void {
     if (argv.length !== 2 || argv[0] !== "--current" || !/^\d{6}$/.test(argv[1])) return undefined;
     return runFindLastEditionWithFbCli(argv, rootDir);
   });
+}
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+export const STAGE2_LOCAL_CLIS: Record<string, (argv: string[]) => void> = {
+  "scripts/normalize-newsletter.ts": runNormalizeNewsletterCli,
+  "scripts/singularize-md-sections.ts": runSingularizeMdSectionsCli,
+  "scripts/strip-emdashes-reviewed.ts": runStripEmdashesReviewedCli,
+  "scripts/validate-frontmatter-yaml.ts": runValidateFrontmatterYamlCli,
+  "scripts/validate-section-structure.ts": runValidateSectionStructureCli,
+};
+
+export function registerStage2LocalClisInProcess(): void {
+  for (const [script, cli] of Object.entries(STAGE2_LOCAL_CLIS)) {
+    registerInProcessHandler(script, (argv, rootDir) => {
+      if (resolve(rootDir) !== REPO_ROOT || resolve(process.cwd()) !== REPO_ROOT) return undefined;
+      return runCliInProcess(() => cli(argv));
+    });
+  }
 }

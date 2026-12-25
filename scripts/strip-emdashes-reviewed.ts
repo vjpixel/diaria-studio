@@ -18,9 +18,10 @@ export function stripEmdashesInFile(path: string): { changed: boolean; count: nu
   return { changed: r.count > 0, count: r.count };
 }
 
-function main(): void {
-  const i = process.argv.indexOf("--edition-dir");
-  const dir = i >= 0 ? process.argv[i + 1] : undefined;
+/** Exportada para o runner da Etapa 2 rodar no mesmo processo (#14599). */
+export function runStripEmdashesReviewedCli(argv: string[] = process.argv.slice(2)): void {
+  const i = argv.indexOf("--edition-dir");
+  const dir = i >= 0 ? argv[i + 1] : undefined;
   if (!dir) {
     console.error("Uso: strip-emdashes-reviewed.ts --edition-dir <dir>");
     process.exit(1);
@@ -34,4 +35,4 @@ function main(): void {
   console.log(JSON.stringify({ file: path, ...r }));
 }
 
-if (isMainModule(import.meta.url)) main();
+if (isMainModule(import.meta.url)) runStripEmdashesReviewedCli();
