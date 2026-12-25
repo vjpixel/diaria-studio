@@ -32,17 +32,21 @@ const conferir = (data: string) =>
     async () => [],
     kitCancellationsFromStore(join(data, "diaria-subscribers", "s.db")),
   );
-const line = (id: number) =>
-  JSON.stringify({ ts: "2026-12-24T08:30:00Z", event: "kit_unsubscribed", email: "a@example.com", kit_subscriber_id: id }) + "\n";
+const line = (id: number, event: string) =>
+  JSON.stringify({ ts: "2026-12-24T08:30:00Z", event, email: "a@example.com", kit_subscriber_id: id }) + "\n";
 
 describe("descadastro nosso do próprio dia conta como cancelamento (#16997)", () => {
-  for (const log of ["transactional-unsubs-log.jsonl", "kit-sem-abertura-log.jsonl"]) {
+  for (const [log, event] of [
+    ["transactional-unsubs-log.jsonl", "kit_unsubscribed"],
+    ["kit-sem-abertura-log.jsonl", "kit_unsubscribed"],
+    ["envio-brevo-orphans-log.jsonl", "orphan_opted_out"],
+  ] as const) {
     it(`ativo de novo depois do nosso descadastro em ${log}: reinscrição confirmada`, () =>
       inData(async (data) => {
         assert.equal(await conferir(data), "nao_confirmada", "arquivo ausente = vazio");
-        writeFileSync(join(data, "brevo-diaria", log), line(7));
+        writeFileSync(join(data, "brevo-diaria", log), line(7, event));
         assert.equal(await conferir(data), "nao_confirmada", "outro id não conta");
-        writeFileSync(join(data, "brevo-diaria", log), line(42));
+        writeFileSync(join(data, "brevo-diaria", log), line(42, event));
         assert.equal(await conferir(data), "confirmada");
       }));
   }

@@ -235,8 +235,9 @@ function readBulkReactivations(dir: string): { ids: Set<number>; emails: Set<str
   }
 }
 
-/** Logs locais (relativos a `data/`) com os `kit_unsubscribed` feitos por nós. */
-const OUR_UNSUB_LOGS = ["brevo-diaria/transactional-unsubs-log.jsonl", "brevo-diaria/kit-sem-abertura-log.jsonl"];
+/** Logs locais (relativos a `data/`) com os descadastros no Kit feitos por nós. */
+const OUR_UNSUB_LOGS = ["brevo-diaria/transactional-unsubs-log.jsonl", "brevo-diaria/kit-sem-abertura-log.jsonl", "brevo-diaria/envio-brevo-orphans-log.jsonl"];
+const OUR_UNSUB_EVENTS: unknown[] = ["kit_unsubscribed", "orphan_opted_out"];
 
 /** `ts` dos descadastros feitos por nós. Arquivo ausente = nenhum; ilegível LANÇA. */
 function readOurCancellations(paths: string[], kitSubscriberId: number): string[] {
@@ -258,7 +259,7 @@ function readOurCancellations(paths: string[], kitSubscriberId: number): string[
         // A mensagem do JSON.parse cita a linha, que tem e-mail.
         throw new Error(`${path}: linha ${i + 1} ilegível`);
       }
-      if (rec.event !== "kit_unsubscribed" || rec.kit_subscriber_id !== kitSubscriberId) continue;
+      if (!OUR_UNSUB_EVENTS.includes(rec.event) || rec.kit_subscriber_id !== kitSubscriberId) continue;
       if (typeof rec.ts !== "string") throw new Error(`${path}: linha ${i + 1} sem ts`);
       out.push(rec.ts);
     }
