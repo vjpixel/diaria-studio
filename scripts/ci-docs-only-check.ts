@@ -4,13 +4,13 @@
  * Diz se uma PR é só de docs, pela mesma regra do `paths-ignore` de `ci.yml`
  * (que não roda nesse caso). `.github/workflows/ci-docs-only.yml` usa o
  * resultado para publicar o check `test` no lugar. Roda com `node` puro, sem
- * `npm ci`: só built-ins.
+ * `npm ci`: só built-ins. Não escreve arquivo: o workflow redireciona o stdout.
  *
  * Uso (no workflow): `gh api .../pulls/N/files --paginate --jq ...` no stdin,
- * um JSON `[filename, previous_filename|null]` por linha; grava
- * `docs_only=true|false` em `$GITHUB_OUTPUT`.
+ * um JSON `[filename, previous_filename|null]` por linha; imprime
+ * `docs_only=true|false`, anexado a `$GITHUB_OUTPUT`.
  */
-import { appendFileSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -42,5 +42,4 @@ export function parseFileLines(input: string): string[] {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const docsOnly = isDocsOnly(parseFileLines(readFileSync(0, "utf8")));
   console.log(`docs_only=${docsOnly}`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `docs_only=${docsOnly}\n`);
 }

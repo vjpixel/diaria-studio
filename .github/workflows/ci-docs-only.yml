@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
           gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
             --jq '.[] | [.filename, .previous_filename] | tojson' > "$RUNNER_TEMP/files.jsonl"
-          node scripts/ci-docs-only-check.ts < "$RUNNER_TEMP/files.jsonl"
+          node scripts/ci-docs-only-check.ts < "$RUNNER_TEMP/files.jsonl" >> "$GITHUB_OUTPUT"
 
   # Se `classify` falhar, este job é pulado sem se chamar `test`: a PR fica
   # esperando em vez de passar sem verificação.
