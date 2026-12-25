@@ -8,11 +8,14 @@ import { chmodSync, closeSync, existsSync, openSync, readdirSync, readFileSync, 
 import { createRequire } from "node:module";
 import { basename, join, relative, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { renameWithRetry } from "./atomic-write.ts";
 import { openClariceDb, recomputeDerived } from "./clarice-db.ts";
+import { archiveText, isArchiveFormat } from "./lgpd-archive.ts";
+import { normalizeBuyerEmail } from "./shared/hotmart-vendas.ts";
 import { assertNotRealDataDb } from "./test-context-guard.ts";
-import { forgetBrevoTargets, forgetInStore, readForgetLedger } from "./clarice-forget.ts";
+import { forgetBrevoTargets, forgetInStore, readForgetLedger, removeForgetFromLedger, removeForgetFromStore } from "./clarice-forget.ts";
 import { decodeEmail, emailsIn, maskEmail, normalizeForgetEmail, redactEmails, replaceEmails } from "./lgpd-forget-ledger.ts";
 import { LGPD_STORES, MASK_RUN_LOG, storeSpec } from "./lgpd-stores.ts";
 
@@ -185,6 +188,28 @@ function clariceRows(db: DatabaseSync, email: string): string[] {
   );
 }
 
+/**
+ * #16499: retira a pessoa da lista de esquecimento da Clarice (store, cópias e
+ * ledger). Devolve quantos pedidos saíram. Store antes do ledger: falha no meio
+ * deixa o pedido no ledger, que o rebuild reimporta, e repetir conclui.
+ */
+export function removeClariceForget(dataDir: string, emails: Iterable<string>): number {
+  const list = [...emails];
+  let removed = 0;
+  const inStores = new Set<string>();
+  for (const file of dbFiles(join(dataDir, "clarice-subscribers"), "clarice-users")) {
+    const db = openClariceDb(file);
+    try {
+      for (const e of list) if (removeForgetFromStore(db, e) > 0) inStores.add(e);
+    } finally {
+      db.close();
+    }
+  }
+  const ledger = join(dataDir, "clarice-subscribers/forget-requests.jsonl");
+  for (const e of list) if (removeForgetFromLedger(ledger, e) > 0 || inStores.has(e)) removed++;
+  return removed;
+}
+
 /** Descoberta (somente leitura): variantes de endereço e ids do Kit nos stores locais. */
 export function discoverSubject(dataDir: string, subject: Subject, progress?: Progress): string[] {
   const problems: string[] = [];
@@ -334,7 +359,7 @@ const CLOSED_FORMATS = new Set(
 export interface Scan {
   size: number;
   mtimeMs: number;
-  /** `false` = binário, compactado, UTF-16 ou grande demais: o comando não lê. */
+  /** `false` = binário, PDF, UTF-16 ou grande demais: o comando não lê. */
   text: boolean;
   /** A pessoa aparece; `undefined` = só a busca por trecho responde. */
   hit?: boolean;
@@ -343,6 +368,10 @@ export interface Scan {
 /** Texto a examinar, ou `null` quando o arquivo não se lê como texto. */
 function textContent(file: string, size: number): string | null {
   const format = baseFormat(basename(file));
+  // ZIP e TAR: só leitura (o formato fora de TEXT_FORMATS nunca é reescrito).
+  if (isArchiveFormat(format)) {
+    return size > MAX_TEXT_BYTES ? null : archiveText(format, readFileSync(file), MAX_TEXT_BYTES, PURE_MEDIA_RE);
+  }
   if (CLOSED_FORMATS.has(format)) return null;
   if (TEXT_FORMATS.has(format)) {
     const content = plain(readFileSync(file));
@@ -361,6 +390,60 @@ function textContent(file: string, size: number): string | null {
   return isUtf8(content) && !content.includes(0) ? content.toString("utf8") : null;
 }
 
+const CHUNK_BYTES = 4 * 1024 * 1024;
+/** Maior que um endereço com parte local e domínio máximos, mesmo escapados. */
+const CHUNK_OVERLAP = 1600;
+
+/** Blocos sobrepostos em latin1 (um byte por caractere), para o que não cabe ou não se lê como texto. */
+function someChunk(path: string, fn: (text: string) => boolean): boolean {
+  const fd = openSync(path, "r");
+  try {
+    const chunk = Buffer.alloc(CHUNK_BYTES);
+    let tail = "";
+    for (;;) {
+      const n = readSync(fd, chunk, 0, chunk.length, null);
+      if (n === 0) return false;
+      const text = tail + chunk.toString("latin1", 0, n);
+      if (fn(text)) return true;
+      tail = text.slice(-CHUNK_OVERLAP);
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function startsGzip(path: string): boolean {
+  const fd = openSync(path, "r");
+  try {
+    const magic = Buffer.alloc(2);
+    return readSync(fd, magic, 0, 2, 0) === 2 && isGzip(magic);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Variantes do endereço em binário ou em arquivo grande demais, para o remoto procurá-las também. */
+function variantsInBytes(file: string, size: number, subject: Subject): string[] {
+  const found = new Set<string>();
+  const collect = (text: string): boolean => {
+    for (const raw of emailsIn(text)) {
+      // Em binário os campos vêm colados: a pontuação da frente não é do endereço.
+      for (const e of [raw, raw.replace(/^[+'._-]+/, "")]) if (subject.keys.has(normalizeForgetEmail(e))) found.add(e);
+    }
+    return false;
+  };
+  if (size <= MAX_TEXT_BYTES && startsGzip(file)) {
+    try {
+      collect(gunzipSync(readFileSync(file), { maxOutputLength: MAX_TEXT_BYTES }).toString("latin1"));
+      return [...found];
+    } catch {
+      /* não descompacta: segue nos bytes crus */
+    }
+  }
+  someChunk(file, collect);
+  return [...found];
+}
+
 /**
  * Classifica o arquivo e procura a pessoa, uma leitura por execução: enquanto
  * tamanho e `mtime` não mudam, o resultado vale. `onFound` só roda numa leitura.
@@ -372,9 +455,15 @@ function scanFile(file: string, subject: Subject, onFound?: (emails: string[]) =
   if (known && known.size === size && known.mtimeMs === mtimeMs) return known;
   let scan: Scan;
   if (size > MAX_TEXT_BYTES && TEXT_FORMATS.has(baseFormat(basename(file)))) {
+    const found = variantsInBytes(file, size, subject);
+    if (found.length > 0) onFound?.(found);
     scan = { size, mtimeMs, text: true };
   } else {
     const content = textContent(file, size);
+    if (content === null && onFound) {
+      const variants = variantsInBytes(file, size, subject);
+      if (variants.length > 0) onFound(variants);
+    }
     let candidates = content === null ? [] : emailsIn(content);
     // Formato desconhecido: pontuação colada não esconde o endereço (`+endereço` numa linha de diff).
     const unknown = !TEXT_FORMATS.has(baseFormat(basename(file)));
@@ -722,8 +811,16 @@ export function runDataFiles(dataDir: string, subject: Subject, execute: boolean
 export function findRetained(dataDir: string, subject: Subject, id: string, progress?: Progress): number {
   const files = (storeSpec(id).paths ? storePaths(dataDir, id) : []).flatMap((root) => walk(root, (p) => MEDIA_RE.test(p)));
   let count = 0;
+  // O espelho de vendas da Hotmart guarda só o SHA-256 do e-mail, como o Worker o calcula.
+  const hashes =
+    id === "hotmart-vendas"
+      ? [...subject.emails].flatMap((e) => {
+          const norm = normalizeBuyerEmail(e);
+          return norm ? [createHash("sha256").update(norm).digest("hex")] : [];
+        })
+      : [];
   eachWithProgress(files, progress, (file) => {
-    if (fileMentions(file, subject)) count++;
+    if (fileMentions(file, subject) || (hashes.length > 0 && someChunk(file, (t) => hashes.some((h) => t.includes(h))))) count++;
   });
   return count;
 }
@@ -752,24 +849,14 @@ function fileMentions(path: string, subject: Subject): boolean {
   const { text, hit } = scanFile(path, subject);
   if (text && hit !== undefined) return hit;
   const needles = [...subject.emails].flatMap((e) => [e, e.replace("@", "%40")]);
-  const fd = openSync(path, "r");
-  try {
-    const chunk = Buffer.alloc(4 * 1024 * 1024);
-    let tail = "";
-    for (;;) {
-      const n = readSync(fd, chunk, 0, chunk.length, null);
-      if (n === 0) return false;
-      const text = tail + chunk.toString("latin1", 0, n).toLowerCase();
-      if (needles.some((x) => text.includes(x))) return true;
-      tail = text.slice(-320);
-    }
-  } finally {
-    closeSync(fd);
-  }
+  return someChunk(path, (chunk) => {
+    const lower = chunk.toLowerCase();
+    return needles.some((x) => lower.includes(x));
+  });
 }
 
 const PURE_MEDIA_RE = /\.(jpe?g|png|webp|gif|mp4|mov|mp3|wav|m4a|ttf|woff2?)$/i;
-const MEDIA_RE = new RegExp(`${PURE_MEDIA_RE.source}|\\.(pdf|zip)$`, "i");
+const MEDIA_RE = new RegExp(`${PURE_MEDIA_RE.source}|\\.pdf$`, "i");
 
 /** A linha suprimida do store da Clarice fica, de propósito. `rel` é relativo a `data/`. */
 export function isSuppressedClariceStore(rel: string): boolean {

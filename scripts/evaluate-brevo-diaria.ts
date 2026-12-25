@@ -391,6 +391,7 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
+import { loadForgetGuard, type ForgetGuard } from "./lib/lgpd-forget-ledger.ts"; // #16499
 import { loadBeehiivConfig, beehiivApiBase } from "./lib/beehiiv-config.ts";
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
@@ -2058,6 +2059,8 @@ export interface RunEvaluationParams {
   kitActivateFormId?: string;
   /** #11226 — vínculo ao form de ativação; injetável em teste (default: POST real). */
   activateKitViaForm?: (formId: string, subscriberId: number, apiKey: string) => Promise<void>;
+  /** #16499 — registro de exclusão (LGPD); ausente ⇒ o de `data/lgpd/`. Lança se ilegível. */
+  forgetGuard?: () => ForgetGuard;
   /**
    * #11221 — `parseKitFrio(...).fullyOn` (flags do frio + segmento da diária
    * confirmado). Só com `true` a supressão de um `kit-sem-abertura:` o devolve
@@ -3393,6 +3396,12 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           // form de sistema (mesmo efeito do clique com token no worker
           // `reativar`, #8194). Só `inactive` (nunca confirmou); quem
           // cancelou/bounced/complained no Kit nunca é reativado aqui.
+          // #16499: quem pediu exclusão também não, e isso não é falha da rodada.
+          if ((params.forgetGuard ?? loadForgetGuard)().isForgotten(contact.email)) {
+            log("1 pulado por LGPD: clique na Brevo não ativa no Kit.");
+            store = applyEvaluation(store, contact.email, { ...counts.instant, open_rate: evalResult.open_rate, action: "keep" });
+            continue;
+          }
           let activated = false;
           try {
             await activateKitViaForm(kitActivateFormId, existingKitSubscriber!.id, kitApiKey);

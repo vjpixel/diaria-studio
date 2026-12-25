@@ -633,7 +633,9 @@ describe("comando de exclusão", () => {
     sim.kit.clear();
     sim.kv.clear();
     const nobody = "ninguem@example.com";
-    assert.equal((await call(dir, sim, [], nobody)).code, 3);
+    const dry = await call(dir, sim, [], nobody);
+    assert.equal(dry.code, 3);
+    assert.match(dry.out, /Não consultados, a pessoa pode estar só lá.*Stripe.*apoia\.se.*Gmail/); // #16499
     assert.equal((await call(dir, sim, ["--execute"], `${nobody}\n${nobody}`)).code, 3);
     assert.ok(loadForgetGuard(join(dir, FORGET_LEDGER_RELATIVE)).isForgotten(nobody));
     assert.equal((await call(dir, sim, ["--desfazer"], `${nobody}\n${nobody}`)).code, 0);

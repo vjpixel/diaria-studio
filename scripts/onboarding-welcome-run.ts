@@ -869,20 +869,24 @@ export async function executeBrevoSends(opts: {
   let email3Ok = false;
   let email3Failed: string | null = null;
   let unconfirmed = 0;
+  let forgetRegistry: ForgetGuard | undefined;
   for (const action of opts.actions) {
     let targets = action.kind === "email3_campaign" ? action.entries : [action.entry];
     const step = action.kind === "email3_campaign" ? "email3" : action.kind;
     const snip = snippets[step === "email1" ? 1 : step === "email2" ? 2 : 3];
     if (!snip) continue;
-    if (action.kind === "email3_campaign") {
-      // #16499: consultado antes do POST /contacts. Registro ilegível lança e a rodada para.
-      const guard = (opts.forgetGuard ?? loadForgetGuard)();
-      const forgotten = targets.filter((e) => guard.isForgotten(e.email));
-      for (const e of forgotten) {
-        e.email3_state = "skipped_inactive";
-        e.email3_decided_at = isoNow;
+    // #16499: consultado antes de qualquer envio. Registro ilegível lança e a rodada para.
+    const guard = (forgetRegistry ??= (opts.forgetGuard ?? loadForgetGuard)());
+    const forgotten = targets.filter((e) => guard.isForgotten(e.email));
+    if (forgotten.length > 0) {
+      // E-mails 1 e 2 não têm estado terminal próprio: ficam pendentes e são pulados a cada rodada.
+      if (action.kind === "email3_campaign") {
+        for (const e of forgotten) {
+          e.email3_state = "skipped_inactive";
+          e.email3_decided_at = isoNow;
+        }
       }
-      if (forgotten.length > 0) notes.push(`${forgotten.length} pulado(s) por LGPD no e-mail 3`);
+      notes.push(`${forgotten.length} pulado(s) por LGPD no ${step.replace("email", "e-mail ")}`);
       targets = targets.filter((e) => !forgotten.includes(e));
       if (targets.length === 0) continue;
     }
