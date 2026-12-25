@@ -86,6 +86,8 @@ def usage_limit_cases() -> None:
             job.update(kw)
             jobs_path.write_text(json.dumps({"jobs": [job]}), encoding="utf-8")
 
+        # Formato das linhas: ~/.hermes/logs/errors.log do 300, 25/12/2026
+        # (cron_5d791ef6fc2c_20261225_134905), abreviado.
         resets_at = int(time.time()) + 100_000
         log_path.write_text(
             f"WARNING [cron_5d791ef6fc2c_x] error={{'type': 'usage_limit_reached', 'resets_at': {resets_at}}}\n"
