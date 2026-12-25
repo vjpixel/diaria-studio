@@ -7,20 +7,21 @@
  * Sinais, com o registro `active` no Kit:
  *  - `created_at` posterior à saída (cadastro novo), salvo registro criado por
  *    automação nossa (a pessoa não fez nada);
- *  - cancelamento no Kit em dia igual ou posterior ao da saída (store e
- *    snapshots diários): se está ativo agora, foi reativado. A reativação não
- *    muda `created_at` nem dispara `activate`;
+ *  - cancelamento visto no Kit depois da saída (store e snapshots diários):
+ *    se está ativo agora, foi reativado. A reativação não muda `created_at`
+ *    nem dispara `activate`. O store (roster e webhook) tem hora e compara
+ *    por instante; o snapshot só tem o dia (BRT), e o do próprio dia da saída
+ *    não diz se veio antes ou depois (#17001);
  *  - descadastro que NÓS fizemos (logs locais) em instante igual ou posterior
- *    ao da saída: o do próprio dia ainda não está no store (#16997). Aqui a
- *    comparação é por instante, não por dia;
+ *    ao da saída: o do próprio dia ainda não está no store (#16997);
  *  - webhook `activate` recebido depois da saída.
  * Quem NÓS reativamos em lote (`data/kit-frio/reativacao-*.jsonl`, #11801)
  * nunca sai `confirmada`: `active` ali não prova ato da pessoa. Sem esses
  * arquivos legíveis, o cancelamento seguido de `active` é `ambigua`.
  *
- * `ambigua` (o caller não escreve nada no contato): saída sem data, ou
- * registro criado ou reativado por automação nossa (o store não diz se a
- * pessoa se inscreveu).
+ * `ambigua` (o caller não escreve nada no contato): saída sem data, registro
+ * criado ou reativado por automação nossa (o store não diz se a pessoa se
+ * inscreveu), ou snapshot cancelado do próprio dia da saída sem outro sinal.
  *
  * Os `activate` só valem com a ingestão de webhooks recente (`ingest_run` no
  * store); sem isso a leitura LANÇA.
@@ -33,6 +34,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { DEFAULT_DB_PATH, KIT_WEBHOOK_INGEST_SOURCE } from "./diaria-subscribers-db.ts";
 import { getIntArg, getStringArg } from "./cli-args.ts";
 import { appendFileWithRetry } from "./source-runs.ts";
+import { brtDayKey } from "./shared/brt.ts";
 import {
   listSubscriberStateSnapshotDates,
   readSubscriberStateSnapshotFile,
@@ -45,6 +47,7 @@ import {
 } from "./shared/kit-signup-origin.ts";
 
 const AUTOMATED_ORIGINS = new Set([KIT_BEEHIIV_SYNC_SIGNUP_MARKER, KIT_SCORE_PROMOTION_SIGNUP_MARKER]);
+const DAY_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 /** `activate` disparado pela própria criação automática, não pela pessoa. */
 const AUTOMATED_ECHO_MS = 60 * 60 * 1000;
 /**
@@ -169,7 +172,10 @@ export interface KitInscricao {
 
 /** `received_at` (ISO) dos webhooks `activate` do assinante. Lança se não der pra ler. */
 export type ReadKitActivations = (kitSubscriberId: number) => Promise<string[]>;
-/** Datas (ISO) em que o assinante foi visto cancelado no Kit. Lança se não der pra ler. */
+/**
+ * Quando o assinante foi visto cancelado no Kit: instante ISO, ou só
+ * `YYYY-MM-DD` (dia BRT do snapshot). Lança se não der pra ler.
+ */
 export type ReadKitCancellations = ((kitSubscriberId: number, email: string) => Promise<string[]>) & {
   /** Fomos nós que reativamos em lote? `null` = registro dos lotes ausente ou ilegível. */
   reativadoPorNos?: (kitSubscriberId: number, email: string) => boolean | null;
@@ -197,10 +203,20 @@ export async function conferirInscricaoAposSaida(
     : false;
   const confirmada: ConferenciaInscricao = porNos === true ? "ambigua" : "confirmada";
   if (!automated && createdMs > saidaMs) return confirmada;
-  const exitDay = new Date(saidaMs).toISOString().slice(0, 10);
+  const exitDay = brtDayKey(new Date(saidaMs));
   const cancelled = await readCancellations(kit.id, kit.email_address);
   const nossos = readCancellations.descadastrosNossos?.(kit.id) ?? [];
-  if (cancelled.some((at) => at.slice(0, 10) >= exitDay) || nossos.some((ms) => ms >= saidaMs)) {
+  let semHoraNoDia = false;
+  const canceladoDepois = cancelled.some((at) => {
+    if (DAY_ONLY.test(at)) {
+      semHoraNoDia ||= at === exitDay;
+      return at > exitDay;
+    }
+    const ms = Date.parse(at);
+    if (!Number.isFinite(ms)) throw new Error("cancelamento do Kit com data ilegível");
+    return ms >= saidaMs;
+  });
+  if (canceladoDepois || nossos.some((ms) => ms >= saidaMs)) {
     return porNos === null ? "ambigua" : confirmada;
   }
   const activated = (await readActivations(kit.id)).some((at) => {
@@ -209,7 +225,7 @@ export async function conferirInscricaoAposSaida(
     return !automated || !(Math.abs(ms - createdMs) <= AUTOMATED_ECHO_MS);
   });
   if (activated) return confirmada;
-  return automated && createdMs > saidaMs ? "ambigua" : "nao_confirmada";
+  return semHoraNoDia || (automated && createdMs > saidaMs) ? "ambigua" : "nao_confirmada";
 }
 
 function openStoreReadOnly(dbPath: string): DatabaseSync {
