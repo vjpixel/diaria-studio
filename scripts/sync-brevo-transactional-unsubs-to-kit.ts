@@ -9,7 +9,8 @@
 import { brevoGet } from "./lib/brevo-client.ts";
 import { kitFetch } from "./lib/kit-client.ts";
 import { getKitSubscriberByEmail, getSubscriberById, unsubscribeKitSubscriber } from "./lib/kit-subscribers.ts";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, selectExits, onlyIdsMessage, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts";
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, selectExits, onlyIdsMessage, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts";
+import { registrarEAvisarAmbiguo } from "./lib/reinscricao-ambigua-alarm.ts"; // #16998
 import { fileURLToPath } from "node:url";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
 import { createRequestPacer, drainPages, type KitEngagedPage } from "./kit-provider-split.ts";
@@ -110,7 +111,7 @@ export function transactionalUnsubDeps(brevoApiKey: string, kitApiKey: string): 
         TRANSACTIONAL_UNSUBS_LOG_PATH,
         JSON.stringify({ ts: new Date().toISOString(), event: "kit_unsubscribed", email, kit_subscriber_id: id, brevo_exit: brevoExit }) + "\n",
       ),
-    registrarAmbiguo: (id, motivo) => registrarAmbiguo("transacional", id, motivo),
+    registrarAmbiguo: (id, motivo) => registrarEAvisarAmbiguo("transacional", id, motivo),
   };
 }
 

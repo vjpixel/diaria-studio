@@ -110,7 +110,7 @@ describe("reativação em lote feita por nós e store (#16442, #11801)", () => {
     assert.throws(() => parseMaxUnsubs(["--max-unsubs"]), /sem valor/);
     for (const [script, call] of [
       ["evaluate-brevo-diaria.ts", /syncTransactionalUnsubs\(\{[\s\S]*?\bmaxUnsubs,/],
-      ["evaluate-brevo-diaria.ts", /registrarAmbiguo\("evaluate", id, motivo\),[^\n]*\n\s*maxUnsubs,/],
+      ["evaluate-brevo-diaria.ts", /registrarEAvisarAmbiguo\("evaluate", id, motivo\),[^\n]*\n\s*maxUnsubs,/],
       ["sync-kit-sem-abertura-to-brevo.ts", /\{ push, maxAdd, sendDay, maxUnsubs, onlyIds \}/],
       ["sync-kit-envio-brevo-orphans.ts", /runEnvioBrevoOrphanSweep\(cfg, \{ push, maxUnsubs, onlyIds \}/],
     ] as const) {

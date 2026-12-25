@@ -85,7 +85,8 @@ import {
   type KitSemAberturaPlatformConfig,
   type OptOutVerdict,
 } from "./sync-kit-sem-abertura-to-brevo.ts";
-import { registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, parseOnlyIds, selectExits, onlyIdsMessage, type RegistrarAmbiguo } from "./lib/reinscricao-apos-saida.ts";
+import { MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, parseOnlyIds, selectExits, onlyIdsMessage, type RegistrarAmbiguo } from "./lib/reinscricao-apos-saida.ts";
+import { registrarEAvisarAmbiguo } from "./lib/reinscricao-ambigua-alarm.ts"; // #16998
 import { raiseKitFrioAlarm } from "./sync-kit-frio.ts"; // #11450
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -461,7 +462,7 @@ async function main(): Promise<void> {
     untagKit: (tagId, id) => untagAndConfirm(tagId, id, pace),
     appendLog: (line) => appendFileWithRetry(DEFAULT_ENVIO_BREVO_ORPHANS_LOG_PATH, line),
     ...productionOptOutDeps(apiKey, kitCfg.config.apiKey, pace), // #16442
-    registrarAmbiguo: (id, motivo) => registrarAmbiguo("sync-kit-envio-brevo-orphans", id, motivo),
+    registrarAmbiguo: (id, motivo) => registrarEAvisarAmbiguo("sync-kit-envio-brevo-orphans", id, motivo),
     raiseAlarm: (title, body) => raiseKitFrioAlarm({ check: "kit-envio-brevo-orfaos", fingerprintSuffix: "estoque", title, body }),
   });
   log(result.summary);
