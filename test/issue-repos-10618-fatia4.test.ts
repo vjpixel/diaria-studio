@@ -25,9 +25,10 @@ import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { linkNodeAsGh } from "./_helpers/fake-gh.ts";
 import { pathToFileURL } from "node:url";
 
 import { convergenceReposOfPlan, type PlanWithGoal } from "../scripts/lib/state-changed-tracker.ts";
@@ -108,8 +109,7 @@ function fakeGh(root: string, responses: Record<string, unknown>) {
   const ghDir = join(root, "bin");
   mkdirSync(ghDir, { recursive: true });
   const ghBin = join(ghDir, process.platform === "win32" ? "gh.exe" : "gh");
-  copyFileSync(process.execPath, ghBin);
-  if (process.platform !== "win32") chmodSync(ghBin, 0o755);
+  linkNodeAsGh(ghBin);
   const respPath = join(root, "gh-responses.json");
   writeFileSync(respPath, JSON.stringify(responses));
   const logPath = join(root, "gh-calls.log");

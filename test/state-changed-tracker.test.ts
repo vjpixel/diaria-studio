@@ -27,6 +27,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
+import { linkNodeAsGh } from "./_helpers/fake-gh.ts";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
@@ -316,8 +317,7 @@ describe("CLI (scripts/check-state-changed-pending.ts)", () => {
     mkdirSync(ghDir);
     const ghBinName = process.platform === "win32" ? "gh.exe" : "gh";
     const ghBinPath = join(ghDir, ghBinName);
-    copyFileSync(process.execPath, ghBinPath);
-    if (process.platform !== "win32") chmodSync(ghBinPath, 0o755);
+    linkNodeAsGh(ghBinPath);
 
     // `NODE_OPTIONS` é herdado por QUALQUER processo node no ambiente —
     // inclusive o processo da CLI-sob-teste em si (spawnado logo abaixo com

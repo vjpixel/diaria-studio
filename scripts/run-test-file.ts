@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { isMainModule } from "./lib/cli-args.ts";
 import { suiteChildEnv } from "./run-tests.ts";
+import { useRunTmpDir } from "./lib/run-tmpdir.ts";
 
 const USAGE = "uso: npm run test:file -- [--test-* ...] [--update-snapshots] arquivo.test.ts [...]";
 
@@ -78,6 +79,7 @@ if (isMainModule(import.meta.url)) {
     process.exitCode = 2;
   }
   if (parsed) {
+    useRunTmpDir(); // #16932: antes do suiteChildEnv, que copia o ambiente
     const env = suiteChildEnv();
     if (parsed.updateSnapshots) env.NODE_TEST_SNAPSHOTS = "1";
     const result = spawnSync(process.execPath, ["--import", "tsx", "--test", ...parsed.flags, ...parsed.files], {

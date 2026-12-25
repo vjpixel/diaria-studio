@@ -41,15 +41,8 @@
  *      harness, fora do alcance de um fix de código deste repo.
  *   - `/tmp/claude-1000/` (24 MB) — o que ESTE script cobre.
  *
- * **Nenhum vazamento de script/teste DESTE repo foi identificado na
- * varredura** (`grep -rl mkdtempSync scripts/ test/` aponta só usos em
- * `test/*.ts`, que rodam sob o runner de teste e são de vida curta — sem
- * padrão de `mkdtempSync` sem `rmSync` correspondente em `finally` visível
- * nos scripts de produção grepados). O item 2 da issue #8828 ("corrigir
- * quem vaza") portanto não se aplica além do diagnóstico acima — os
- * consumidores reais são todos EXTERNOS ao código deste repo (ferramenta
- * de terceiro ou comportamento do harness), o que está fora do escopo de
- * "vazamento de script deste repo" que a issue pede pra corrigir.
+ * Em 25/09 nenhum vazamento deste repo aparecia; em 24/12 os testes já
+ * tinham deixado dezenas de milhares de diretórios (#16932).
  *
  * ─── O que este script FAZ ──────────────────────────────────────────────────
  *
@@ -69,11 +62,16 @@
  * files só com mais de `OUTPUT_FILE_MIN_AGE_MS` (1 dia) E
  * `OUTPUT_FILE_MIN_SIZE_BYTES` (~50 MB).
  *
+ * Cobre também (#16932): diretórios `mkdtemp` com prefixo usado em `test/`
+ * (do próprio usuário, sem `.git`, sem processo dentro, parados há mais de 1
+ * dia) e os arquivos do cache `/tmp/tsx-{uid}` com mais de 1 dia.
+ *
  * ## Uso
  *
  *   npx tsx scripts/cleanup-tmp-300.ts               # aplica de verdade
  *   npx tsx scripts/cleanup-tmp-300.ts --dry-run      # só imprime o plano
  *   npx tsx scripts/cleanup-tmp-300.ts --claude-dir /tmp/claude-1000  # override (testes/outra máquina)
+ *   npx tsx scripts/cleanup-tmp-300.ts --tmp-root /tmp                # onde procurar teste/cache tsx
  *
  * ## Registro na task agendada
  *
@@ -83,17 +81,21 @@
  * é ação POSTERIOR do editor, fora do escopo deste PR (a issue #8828 pede
  * só o REGISTRO, não `systemctl enable` ao vivo).
  */
-import { existsSync, lstatSync, readdirSync, rmSync, statSync, type Dirent } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, type Dirent } from "node:fs";
+import { join, resolve } from "node:path";
 import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
 import { resolveRepoRoot, listActiveSessions } from "./lib/session-registry.ts";
 import {
   planTmpCleanup,
   planFreedOutputBytes,
   SESSION_DIR_MIN_AGE_MS,
+  TEST_TMP_MIN_AGE_MS,
+  extractTmpPrefixes,
+  matchTmpPrefix,
   type SessionDirCandidate,
   type OutputFileCandidate,
 } from "./lib/tmp-cleanup.ts";
+import { RUN_TMPDIR_PREFIX } from "./lib/run-tmpdir.ts";
 
 const LOG_PREFIX = "[cleanup-tmp-300]";
 
@@ -243,6 +245,120 @@ export function collectOutputFiles(sessionDirs: readonly SessionDirCandidate[]):
   return out;
 }
 
+/** Prefixos usados em `test/` (recursivo), mais os dos runners. */
+export function collectTestPrefixes(testDir: string): Set<string> {
+  const prefixes = new Set<string>([RUN_TMPDIR_PREFIX, "run-tests-workers-"]);
+  let files: string[] = [];
+  try {
+    files = readdirSync(testDir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts"));
+  } catch (err) {
+    console.error(`${LOG_PREFIX} não li ${testDir}:`, err);
+  }
+  for (const f of files) {
+    try {
+      for (const p of extractTmpPrefixes(readFileSync(join(testDir, f), "utf8"))) prefixes.add(p);
+    } catch {
+      // diretório com nome `.ts` ou arquivo removido — ignora.
+    }
+  }
+  return prefixes;
+}
+
+/** Alvos, dentro de `root`, de cwd e arquivos abertos de processos vivos (`/proc`). */
+export function pathsInUse(root: string, procDir: string = "/proc"): string[] {
+  const out: string[] = [];
+  const add = (link: string): void => {
+    try {
+      const target = readlinkSync(link);
+      if (target.startsWith(`${root}/`)) out.push(target);
+    } catch {
+      // processo encerrou, ou é de outro usuário.
+    }
+  };
+  let pids: string[] = [];
+  try {
+    pids = readdirSync(procDir).filter((n) => /^\d+$/.test(n));
+  } catch {
+    return out; // sem /proc (Windows/macOS): a idade é o único critério.
+  }
+  for (const pid of pids) {
+    add(join(procDir, pid, "cwd"));
+    try {
+      for (const fd of readdirSync(join(procDir, pid, "fd"))) add(join(procDir, pid, "fd", fd));
+    } catch {
+      // idem.
+    }
+  }
+  return out;
+}
+
+/** `true` se nada lá dentro foi tocado desde `cutoffMs` e (com `checkGit`) não há `.git`. Não segue symlink. */
+function isAbandoned(dir: string, cutoffMs: number, checkGit: boolean): boolean {
+  const stack = [dir];
+  try {
+    if (lstatSync(dir).mtimeMs >= cutoffMs) return false;
+    while (stack.length > 0) {
+      const current = stack.pop() as string;
+      for (const entry of readdirSync(current, { withFileTypes: true })) {
+        if (checkGit && entry.name === ".git") return false;
+        const full = join(current, entry.name);
+        if (lstatSync(full).mtimeMs >= cutoffMs) return false;
+        if (entry.isDirectory()) stack.push(full);
+      }
+    }
+  } catch {
+    return false; // não deu pra olhar tudo: fica.
+  }
+  return true;
+}
+
+export function collectStaleTestDirs(
+  tmpRoot: string,
+  prefixes: ReadonlySet<string>,
+  inUse: readonly string[],
+  now: number = Date.now(),
+): string[] {
+  const uid = process.getuid?.();
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(tmpRoot, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.flatMap((entry) => {
+    const prefix = entry.isDirectory() ? matchTmpPrefix(entry.name, prefixes) : null;
+    if (!prefix) return [];
+    const path = join(tmpRoot, entry.name);
+    try {
+      if (uid !== undefined && lstatSync(path).uid !== uid) return [];
+    } catch {
+      return [];
+    }
+    if (inUse.some((p) => p === path || p.startsWith(`${path}/`))) return [];
+    // O TMPDIR de uma execução de teste contém repos git de fixture.
+    return isAbandoned(path, now - TEST_TMP_MIN_AGE_MS, prefix !== RUN_TMPDIR_PREFIX) ? [path] : [];
+  });
+}
+
+/** Arquivos comuns do cache do tsx parados há 1 dia (os pipes de IPC ficam). */
+export function collectStaleTsxCache(cacheDir: string, now: number = Date.now()): string[] {
+  let entries: Dirent[];
+  try {
+    if (!lstatSync(cacheDir).isDirectory()) return [];
+    entries = readdirSync(cacheDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.flatMap((entry) => {
+    const path = join(cacheDir, entry.name);
+    try {
+      return entry.isFile() && now - lstatSync(path).mtimeMs >= TEST_TMP_MIN_AGE_MS ? [path] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const isDryRun = hasFlag(argv, "dry-run");
@@ -257,6 +373,11 @@ async function main(): Promise<void> {
   const plan = planTmpCleanup(sessionDirs, outputFiles, activeSessionIds, now);
   const freedBytes = planFreedOutputBytes(plan);
 
+  const tmpRoot = resolve(getArg(argv, "tmp-root") || "/tmp");
+  const testDirs = collectStaleTestDirs(tmpRoot, collectTestPrefixes(join(repoRoot, "test")), pathsInUse(tmpRoot), now);
+  const tsxFiles = collectStaleTsxCache(join(tmpRoot, `tsx-${process.getuid?.() ?? 1000}`), now);
+  console.log(`${LOG_PREFIX} tmpRoot=${tmpRoot} diretórios de teste parados: ${testDirs.length}; arquivos do cache tsx: ${tsxFiles.length}.`);
+
   console.log(
     `${LOG_PREFIX} claudeDir=${claudeDir} sessões: ${plan.sessionDirsToRemove.length} candidatas a remoção, ` +
       `${plan.sessionDirsSkippedActive.length} ativas (protegidas), ${plan.sessionDirsSkippedYoung.length} recentes (protegidas). ` +
@@ -267,6 +388,7 @@ async function main(): Promise<void> {
   if (isDryRun) {
     for (const d of plan.sessionDirsToRemove) console.log(`${LOG_PREFIX} --dry-run: removeria diretório ${d.path}`);
     for (const f of plan.outputFilesToRemove) console.log(`${LOG_PREFIX} --dry-run: removeria arquivo ${f.path} (${Math.round(f.sizeBytes / 1024 / 1024)} MB)`);
+    for (const d of testDirs) console.log(`${LOG_PREFIX} --dry-run: removeria diretório de teste ${d}`);
     console.log(`${LOG_PREFIX} --dry-run: nada foi removido.`);
     return;
   }
@@ -289,6 +411,16 @@ async function main(): Promise<void> {
       console.error(`${LOG_PREFIX} falha ao remover ${f.path}:`, err);
     }
   }
+  let removedTmp = 0;
+  for (const path of [...testDirs, ...tsxFiles]) {
+    try {
+      rmSync(path, { recursive: true, force: true });
+      removedTmp += 1;
+    } catch (err) {
+      console.error(`${LOG_PREFIX} falha ao remover ${path}:`, err);
+    }
+  }
+  console.log(`${LOG_PREFIX} removidos de ${tmpRoot}: ${removedTmp} entrada(s) de teste/cache tsx.`);
   console.log(`${LOG_PREFIX} removidos: ${removedDirs} diretório(s) de sessão, ${removedFiles} arquivo(s) .output (~${Math.round(freedBytes / 1024 / 1024)} MB).`);
 }
 
