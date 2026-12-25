@@ -11,8 +11,11 @@
  */
 
 export const ENTRADA_LIMITER_NAME = "envios";
-/** Envios por e-mail: teto contra bombardeio da caixa de quem apoia. */
-export const ENTRADA_EMAIL_LIMIT = 5;
+/**
+ * Envios por e-mail, por 24 h: teto contra bombardeio da caixa de quem apoia e
+ * contra poucos endereços esgotarem `ENTRADA_GLOBAL_LIMIT` (#16912).
+ */
+export const ENTRADA_EMAIL_LIMIT = 3;
 /**
  * Envios somando todo mundo, por 24 h. A conta Brevo é a da diária, com balde
  * de 300/dia: 10 é a folga entre `brevo_diaria.stage5_target_total` (290) e

@@ -164,6 +164,29 @@ describe("POST do link mágico (#16373)", () => {
     assert.equal(brevo.sent.length, ENTRADA_GLOBAL_LIMIT);
   });
 
+  it("#16912: dois e-mails no limite não travam os demais; teto global cheio vai pro log sem e-mail", async (t) => {
+    const erros = t.mock.method(console, "error", () => {});
+    const emails = Array.from({ length: ENTRADA_GLOBAL_LIMIT + 1 }, (_, i) => `a${i}@example.com`);
+    const e = env({ ALLOWLIST: fakeKv({ emails: JSON.stringify(emails) }) });
+    const brevo = fakeBrevo();
+    let ip = 0;
+    const de = (email: string) => pedir(e, brevo, email, "/2611", `198.51.100.${ip++}`);
+    for (const email of emails.slice(0, 2)) for (let i = 0; i < ENTRADA_GLOBAL_LIMIT; i++) await de(email);
+    assert.equal(brevo.sent.length, 2 * ENTRADA_EMAIL_LIMIT);
+    const livres = ENTRADA_GLOBAL_LIMIT - 2 * ENTRADA_EMAIL_LIMIT;
+    assert.ok(livres >= 4, "sobra cota para pelo menos 4 outras pessoas");
+    for (const email of emails.slice(2, 2 + livres)) await de(email);
+    assert.equal(brevo.sent.length, ENTRADA_GLOBAL_LIMIT);
+    assert.equal(erros.mock.callCount(), 0);
+    const barrado = emails[2 + livres];
+    await de(barrado);
+    assert.equal(brevo.sent.length, ENTRADA_GLOBAL_LIMIT);
+    assert.deepEqual(
+      erros.mock.calls.map((c) => c.arguments),
+      [["[retrospectiva] entrada: teto global de envios atingido"]],
+    );
+  });
+
   it("#16863: falha da Brevo não gasta a cota da pessoa", async () => {
     const e = env();
     const recusa = fakeBrevo(500);
