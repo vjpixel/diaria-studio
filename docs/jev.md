@@ -190,3 +190,26 @@ todas cortadas pelo editor. A Choice estendida (`TIEBREAKER_EXTENDED_8419`)
 ganhou 1–2 itens em 3 rodadas, sem regressão e sem significância (p ≥ 0,5):
 não adotar. Pra uma rodada futura ter poder estatístico, são precisas ≥6
 discordâncias a favor da estendida (p exato < 0,05 com 0 contra).
+
+## Critério `radar` da #16640 no tie-breaker (#16706)
+
+A #16681 acrescentou ao critério `radar` de produção "(criação de equipe,
+laboratório, programa ou parceria)". Medido em 25/12/2026 com A/B pareado: o
+transporte de produção (`classifyBatchViaTypeSafe` + trava de domínio oficial
+do #160), trocando só essa cláusula, 3 rodadas por braço.
+
+| corpus | n | acertos sem a cláusula (r1/r2/r3) | acertos com a cláusula (r1/r2/r3) | itens que mudaram |
+|---|---|---|---|---|
+| gabarito cego `bucket-tiebreaker-8211` | 82 | 79/79/79 | 79/79/79 | 0 |
+| publicados que citam equipe, laboratório, programa ou parceria | 44 | 38/38/38 | 38/38/38 | 0 |
+| controle (demais publicados, amostra espaçada) | 200 | 186/185/185 | 186/186/186 | 0, 1, 1 |
+
+Veredito: efeito não mensurável (McNemar p = 1,0 em todas as rodadas), sem
+regressão. A cláusula fica como está. Custo: US$ 0,055 (1.956 chamadas,
+1.312.116 tokens de entrada).
+
+Os dois corpora "publicados" vêm de 174 edições: itens que o código atual manda
+ao default e que saíram numa seção (675, fora destaques e cortados). O
+gabarito é a seção publicada, que em parte reflete a própria decisão da época;
+serve para comparar os braços, não como acurácia absoluta. O gabarito cego não
+grava `type_hint` nem `hands_on`.
