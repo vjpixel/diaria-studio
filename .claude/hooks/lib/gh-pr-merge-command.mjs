@@ -1011,13 +1011,7 @@ function ghInvocation(args, depth, out, ctx) {
     return;
   }
   if (sub === "api") {
-    let merge = apiMergeArgs(args.slice(i), appends);
-    // #16659: só REBAIXA um merge quando os valores são provados pelo próprio
-    // comando; se o resolvido ainda é merge, fica a invocação original.
-    if (merge !== null && env.literalVars) {
-      const resolved = args.slice(i).map((w) => resolveLiteralVars(w, env.literalVars));
-      if (apiMergeArgs(resolved, appends) === null) merge = null;
-    }
+    const merge = apiMergeArgs(args.slice(i), appends);
     if (merge !== null) out.push(merge);
     return;
   }
@@ -1053,96 +1047,6 @@ function ghInvocation(args, depth, out, ctx) {
   }
   const expanded = parseShellCommands(expansion, depth + 1)[0] ?? [];
   ghInvocation([...repoArgs, ...expanded, ...rest], depth + 1, out, { appends, env, chain: [...chain, sub] });
-}
-
-// ─── Variável com valor literal no próprio comando (#16659) ──────────────
-// `R=repos/o/r/environments` + `gh api $R`: o valor está à vista. É whitelist
-// do comando INTEIRO, não busca por reatribuição: atribuições literais no
-// começo e, depois delas, só `gh api`, `echo` e `cd` (com pipe para leitores de
-// texto). Nada disso muda variável, então `read`, `for`, `export`, `eval`,
-// `IFS=`, `||`, `&`, subshell, `bash -c` ou `$(…)` em qualquer ponto anulam a
-// resolução e o comando segue como antes.
-
-/** Nomes que o bash define/reescreve sozinho: o valor atribuído não é o expandido. */
-const SPECIAL_VAR_RE =
-  /^(?:_|PWD|OLDPWD|RANDOM|SRANDOM|SECONDS|LINENO|EPOCHSECONDS|EPOCHREALTIME|UID|EUID|PPID|GROUPS|FUNCNAME|DIRSTACK|PIPESTATUS|HISTCMD|SHELLOPTS|REPLY|OPTARG|OPTIND|HOSTNAME|HOSTTYPE|MACHTYPE|OSTYPE|BASH.*)$/;
-/** Valor sem espaço, expansão, glob, `~` nem `-` inicial (não vira flag). */
-const LITERAL_VALUE = String.raw`(?!-)[A-Za-z0-9_./:@,+%={}-]+`;
-const LEADING_ASSIGN_RE = new RegExp(
-  `([A-Za-z_][A-Za-z0-9_]*)=(?:(${LITERAL_VALUE})|"(${LITERAL_VALUE})"|'(${LITERAL_VALUE})')(?=[ \\t\\n;&]|$)`,
-  "y",
-);
-// O lookahead prende o nome inteiro: sem ele, `$NOME…` dentro de aspas tem um
-// corte por letra e o casamento que falha custa tempo exponencial no hook.
-const VAR_USE = String.raw`\$(?:[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])|\{[A-Za-z_][A-Za-z0-9_]*\})`;
-/** Pedaço de argumento: caractere simples, aspas, `$NOME` ou placeholder do gh. */
-const PIECE = String.raw`(?:[A-Za-z0-9_./:@=+,%-]|'[^']*'|"(?:[^"$\x60\\]|\\[^\x60]|${VAR_USE})*"|${VAR_USE}|\{(?:owner|repo|branch)\})`;
-const WORD_SEP = String.raw`(?:[ \t]|\\\n)+`;
-const REDIRECT = String.raw`(?:2>&1|2?>[ \t]?/dev/null)`;
-const WORDS = `(?:${WORD_SEP}(?:${REDIRECT}|(?:${PIECE})+))*`;
-const SAFE_STATEMENT_RE = new RegExp(
-  `(?:gh api|echo|cd)${WORDS}(?:[ \\t]*\\|(?!\\|)[ \\t]*(?:head|tail|jq|grep|wc)${WORDS})*`,
-  "y",
-);
-/** `\n`, `;` ou `&&`, com linhas em branco e de comentário depois. */
-const STATEMENT_SEP_RE = /[ \t]*(?:(?:\n|;|&&)(?:[ \t\n]|#[^\n]*\n)*|$)/y;
-
-/**
- * `$R'x'`, `"$R"x`, `$R\x`: o lexer junta as duas partes e o nome lido vira
- * `Rx`, outra variável. Forma ambígua aqui não é resolvida.
- */
-const GLUED_VAR_RE = /\$[A-Za-z_][A-Za-z0-9_]*(?:["']|\\\n?)+[A-Za-z0-9_]/;
-
-/** `Map<nome, valor>` das atribuições literais, ou `null` fora da whitelist. */
-function literalVarsOf(command) {
-  if (command.length > 4000 || command.includes("\r") || GLUED_VAR_RE.test(command)) return null;
-  let pos = /^(?:[ \t\n]|#[^\n]*\n)*/.exec(command)[0].length;
-  const at = (re) => {
-    re.lastIndex = pos;
-    const m = re.exec(command);
-    if (m) pos = re.lastIndex;
-    return m;
-  };
-  const vars = new Map();
-  let assigning = true;
-  // `cd X && R=…` só atribui se o `cd` funcionar; a garantia vale só na cadeia `&&`.
-  let inCdChain = false;
-  let conditional = false;
-  let chainBroken = false;
-  while (pos < command.length) {
-    let isCd = false;
-    // `cd X && R=…`: o `cd` pode vir antes das atribuições.
-    const m = assigning ? at(LEADING_ASSIGN_RE) : null;
-    if (m) {
-      const name = m[1];
-      if (vars.has(name) || SPECIAL_VAR_RE.test(name) || UNSAFE_ASSIGN_NAMES.has(name)) return null;
-      if (UNSAFE_ASSIGN_PREFIXES.some((p) => name.startsWith(p))) return null;
-      vars.set(name, m[2] ?? m[3] ?? m[4]);
-      if (inCdChain) conditional = true;
-    } else {
-      const s = at(SAFE_STATEMENT_RE);
-      if (!s) return null;
-      isCd = s[0].startsWith("cd");
-      if (!isCd) assigning = false;
-      if (chainBroken && s[0].startsWith("gh api")) return null;
-    }
-    const sep = at(STATEMENT_SEP_RE);
-    if (!sep) return null;
-    if (sep[0].trimStart().startsWith("&&")) {
-      if (isCd) inCdChain = true;
-    } else {
-      inCdChain = false;
-      if (conditional) chainBroken = true;
-    }
-  }
-  return vars.size > 0 ? vars : null;
-}
-
-/** Troca `$NOME`/`${NOME}` (marcados pelo lexer) pelo valor conhecido. */
-function resolveLiteralVars(word, vars) {
-  return word.replace(/[\u0001\u0003]\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g, (all, braced, bare) =>
-    vars.get(braced ?? bare) ?? all,
-  );
 }
 
 // ─── `gh api` (#10689) ───────────────────────────────────────────────────
@@ -1192,6 +1096,8 @@ function apiMergeArgs(args, appends) {
   let bodyFromFile = false;
   /** Alguma palavra pode virar flag/método/campo em execução (#10689 C). */
   let uncertain = appends;
+  /** Flags que o shell ainda vai expandir (só para a mensagem, #16659). */
+  const expandedFlags = [];
   const positional = [];
   const fields = [];
   const take = (flag, value) => {
@@ -1213,7 +1119,10 @@ function apiMergeArgs(args, appends) {
     if (w.startsWith("--") && w.length > 2) {
       const eq = w.indexOf("=");
       const flag = eq > 0 ? w.slice(0, eq) : w;
-      if (isExpanded(flag)) uncertain = true; // `--$F=…`
+      if (isExpanded(flag)) {
+        uncertain = true; // `--$F=…`
+        expandedFlags.push(flag);
+      }
       if (eq > 0) take(flag, w.slice(eq + 1));
       else if (API_VALUE_FLAGS.has(w)) {
         take(w, args[k + 1]);
@@ -1227,6 +1136,7 @@ function apiMergeArgs(args, appends) {
       for (let c = 1; c < w.length; c++) {
         if (MARKER_RE.test(w[c]) || w[c] === "$") {
           uncertain = true; // `-$F`: a letra da flag só existe em execução
+          expandedFlags.push(w);
           break;
         }
         if (!API_SHORT_VALUE.has(w[c])) continue;
@@ -1253,8 +1163,11 @@ function apiMergeArgs(args, appends) {
     else if (idx !== endIdx && startsWithExpansion(w)) uncertain = true;
     else if (idx === endIdx && splitsIntoWords(w)) uncertain = true;
   });
+  // #16659: o que a mensagem de bloqueio cita. Não entra na decisão.
+  const expansion = expansionNames([...expandedFlags, method ?? "", ...positional]);
+  const cite = (inv) => (inv && expansion ? Object.defineProperty(inv, "expansion", { value: expansion }) : inv);
   // `xargs gh api …` sem endpoint: ele vem do stdin — fail-closed.
-  if (endIdx === -1) return uncertain ? opaqueInvocation("endpoint") : null;
+  if (endIdx === -1) return uncertain ? cite(opaqueInvocation("endpoint")) : null;
   const segs = normalizeApiPath(positional[endIdx]);
   const lower = segs.map((s) => s.toLowerCase());
   if ((segs.length === 1 && lower[0] === "graphql") || (segs.length === 2 && lower[0] === "api" && lower[1] === "graphql")) {
@@ -1263,7 +1176,23 @@ function apiMergeArgs(args, appends) {
   // Sem `-X`, o gh usa POST quando há campos/corpo e GET quando não há.
   const effective = method === null ? (hasBody ? "POST" : "GET") : method;
   if (!uncertain && !isOpaque(effective) && READ_METHODS.has(effective.toUpperCase())) return null;
-  return restMergeArgs(segs, isOpaque(effective) ? SUBST : effective.toUpperCase());
+  return cite(restMergeArgs(segs, isOpaque(effective) ? SUBST : effective.toUpperCase()));
+}
+
+/**
+ * Só os NOMES do que o shell ainda vai expandir (`$R`, `$(…)`), numa linha
+ * curta. Nunca o resto da palavra, o default de `${V:-…}` nem o corpo de
+ * `$(…)`: a mensagem de bloqueio não pode ecoar valor de header ou token.
+ */
+function expansionNames(words) {
+  const names = new Set();
+  const re = /[\u0001\u0003]\$(?:\{[#!]?([A-Za-z_]\w*|[0-9@*])|([A-Za-z_]\w*|[0-9@*#?$!-]))|[\u0000\u0004]/g;
+  for (const m of words.join(" ").matchAll(re)) {
+    const name = m[1] ?? m[2];
+    names.add(name === undefined ? "$(…)" : `$${name}`);
+  }
+  const text = [...names].join(", ");
+  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
 /**
@@ -1928,7 +1857,6 @@ export function findGhPrMergeInvocations(command, opts = {}) {
     local: new Map(),
     importSeen: false,
     configOverridden: CONFIG_OVERRIDE_RES.some((re) => re.test(command)),
-    literalVars: literalVarsOf(command),
   };
   // #12619: corpo de script Python/Node passado por heredoc não é lido como shell.
   const effective = stripInterpreterHeredocBody(command) ?? command;

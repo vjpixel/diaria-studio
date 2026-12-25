@@ -1901,6 +1901,26 @@ export function buildRepoHint(targetRepos, complex = false, unlisted = null, str
  *     recebido concessão nenhuma.
  */
 export function buildBlockReason(ctx = {}) {
+  return buildApiExpansionHint(ctx.command) + coreBlockReason(ctx);
+}
+
+/**
+ * #16659: quando tudo que o detector achou é `gh api` com expansão que ele não
+ * lê, diz o que disparou e como contornar. Só texto: não decide nada.
+ */
+export function buildApiExpansionHint(command) {
+  if (typeof command !== "string") return "";
+  const invocations = findGhPrMergeInvocations(command);
+  if (invocations.length === 0 || !invocations.every((inv) => typeof inv.expansion === "string")) return "";
+  const cited = [...new Set(invocations.map((inv) => inv.expansion))].join(", ").slice(0, 80);
+  return (
+    `[gh api com expansão não resolvida: ${cited}. O guard não lê o valor e trata a chamada como possível merge. ` +
+    "Contorno: escreva o endpoint (e o método) literal no comando; numa leitura sem -X nem -f, aspas duplas em " +
+    "volta da variável do endpoint também bastam.] "
+  );
+}
+
+function coreBlockReason(ctx) {
   // #10926: GraphQL opaco não é prova de `gh pr merge`; não orientar
   // registro/concessão para quem só está consultando ou resolvendo threads.
   if (typeof ctx.command === "string") {
@@ -2120,7 +2140,7 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
               hookEventName: "PreToolUse",
               permissionDecision: "deny",
               permissionDecisionReason:
-                `${BLOCK_REASON} (#10618) Não foi possível localizar o checkout do diaria-studio (data/sessions/) ` +
+                `${buildApiExpansionHint(command)}${BLOCK_REASON} (#10618) Não foi possível localizar o checkout do diaria-studio (data/sessions/) ` +
                 "a partir do cwd nem do diretório do hook — varredura de sessões indeterminada, bloqueado na dúvida." +
                 buildRepoHint(targetRepos, complex, unlisted, strictReason),
             },
