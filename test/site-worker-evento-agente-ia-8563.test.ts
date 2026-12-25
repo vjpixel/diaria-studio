@@ -15,6 +15,8 @@ import vm from "node:vm";
 import { findExpiredEventDates, visibleTextBlocks } from "../scripts/lib/published-event-dates.ts";
 import { visitorIdBootstrapJs } from "../scripts/lib/shared/visitor-id.ts";
 import { metaFbcBootstrapJs } from "../scripts/lib/shared/meta-fbc-bootstrap.ts";
+import worker from "../workers/site/src/index.ts";
+import type { Env } from "../workers/site/src/index.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PAGE_DIR = resolve(ROOT, "workers", "site", "public", "evento", "agente-ia");
@@ -57,6 +59,27 @@ describe("/evento/agente-ia — turma encerrada (#16555)", () => {
     assert.ok(html.includes(`<script>${visitorIdBootstrapJs()}</script>`));
     assert.ok(html.includes(`<script>${metaFbcBootstrapJs()}</script>`));
     assert.equal(html.split("fbq('track', 'PageView')").length - 1, 1);
+    assert.match(html, /fbq\('init', '1285191740325112', \{ external_id: window\.__DIA_VID__ \}\);/);
+  });
+
+  it("#16850: sob o caminho só há as páginas e o logo, sem script, CSS ou checkout", () => {
+    const files = readdirSync(PAGE_DIR, { recursive: true, withFileTypes: true })
+      .filter((d) => d.isFile() && d.name !== "index.html")
+      .map((d) => d.name);
+    assert.deepEqual(files, ["logo-diaria.webp"]);
+  });
+
+  it("#16850: POST /evento/agente-ia/clique não é mais rota, cai no asset", async () => {
+    let assetCalls = 0;
+    const env = {
+      ASSETS: { fetch: async () => (assetCalls++, new Response("asset", { status: 404 })) },
+    } as unknown as Env;
+    const res = await worker.fetch(
+      new Request("https://diar.ia.br/evento/agente-ia/clique", { method: "POST", body: "{}" }),
+      env,
+    );
+    assert.equal(res.status, 404);
+    assert.equal(assetCalls, 1);
   });
 
   it("as imagens referenciadas existem em disco", () => {

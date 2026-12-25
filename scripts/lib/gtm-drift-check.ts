@@ -75,7 +75,7 @@ export interface GtmExpectedConfig {
   /**
    * #9612 — URLs públicas das páginas que carregam o pixel Meta INLINE
    * (`fbq('track','PageView')` no HTML) E o container GTM ao mesmo tempo
-   * (hoje `diar.ia.br/evento/agente-ia/{a,b,c,d}/`, #9590). Nessas páginas
+   * (#9590; a lista sai do repo, ver `findInlinePixelPageUrls`). Nessas páginas
    * nenhuma tag Meta PageView do container pode disparar, senão o PageView
    * conta 2x. `undefined` → o eixo `meta-pageview-scope` não roda
    * (compatibilidade com quem só quer os eixos do CompleteRegistration);
@@ -180,11 +180,11 @@ export function evaluateGtmDrift(gtmJsText: string, expected: GtmExpectedConfig)
 
 // ─── #9612: escopo da tag Meta PageView do container ────────────────────────
 //
-// As páginas `diar.ia.br/evento/agente-ia/*` carregam o pixel Meta inline E o
-// container GTM (#9590). Hoje a tag Meta PageView do container só dispara em
+// Há páginas do Worker `site` que carregam o pixel Meta inline E o container
+// GTM (#9590). Hoje a tag Meta PageView do container só dispara em
 // `cursos|livros.diar.ia.br`, então o PageView sai uma vez só. Se alguém
-// ampliar o gatilho dessa tag pra "All Pages" no painel do GTM, a página do
-// evento passa a contar PageView 2x e nada no repo percebe. Este eixo simula,
+// ampliar o gatilho dessa tag pra "All Pages" no painel do GTM,
+// essas páginas passam a contar PageView 2x e nada no repo percebe. Este eixo simula,
 // a partir do `resource.tags/predicates/rules` do `gtm.js` publicado, se
 // alguma tag Meta PageView dispararia nessas URLs nos eventos de carregamento
 // de página.
