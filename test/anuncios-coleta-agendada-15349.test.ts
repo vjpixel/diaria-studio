@@ -14,7 +14,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { exitDaColeta, runColetaAgendada } from "../scripts/anuncios-coleta-agendada.ts";
+import { exitDaColeta, RODADAS_PARA_AVISAR, runColetaAgendada } from "../scripts/anuncios-coleta-agendada.ts";
 import { coletarEGravar } from "../scripts/lib/anuncios-atualizacao.ts";
 import { parseAnunciosConfig, type AnunciosConfig } from "../scripts/lib/anuncios-produtos-config.ts";
 import { gravarSnapshot, lerSnapshot, snapshotVazio } from "../scripts/lib/anuncios-snapshot.ts";
@@ -158,6 +158,52 @@ describe("#15349 coleta agendada", () => {
     });
     assert.equal(code, 1);
     assert.match(linhas.join("\n"), /ERRO: disco cheio/);
+  });
+
+  const rodada = (n: number, fontes = fontesParciais): Promise<0 | 1> =>
+    runColetaAgendada({ rootDir: root, agora: new Date(AGORA.getTime() + n * 12 * 3_600_000), dryRun: false, env: {}, fontes, log });
+
+  const tudoBom = (): FontesColeta => ({
+    ...fontesParciais(),
+    meta: { fetchImpl: async () => new Response(JSON.stringify({ data: [] })), accessToken: "t", contaId: "123" },
+  });
+
+  it("#16948: fonte falhando há 4 rodadas seguidas sai 1 e nomeia a fonte e a seção", async () => {
+    comConfig();
+    assert.equal(RODADAS_PARA_AVISAR, 4);
+    for (let n = 0; n < 3; n++) assert.equal(await rodada(n), 0, `rodada ${n + 1}`);
+    assert.doesNotMatch(linhas.join("\n"), /AVISO:/);
+    assert.equal(await rodada(3), 1);
+    const texto = linhas.join("\n");
+    assert.match(texto, /AVISO: dados da Meta falhando há 4 rodadas seguidas/);
+    assert.match(texto, /AVISO: anúncios da Meta falhando há 4 rodadas seguidas/);
+    assert.doesNotMatch(texto, /AVISO: inscrições do Kit/);
+    assert.equal(await rodada(4), 1, "segue avisando enquanto persistir");
+  });
+
+  it("#16948: uma rodada boa zera a sequência", async () => {
+    comConfig();
+    for (let n = 0; n < 3; n++) await rodada(n);
+    assert.equal(await rodada(3, tudoBom), 0);
+    for (let n = 4; n < 7; n++) assert.equal(await rodada(n), 0, `rodada ${n + 1}`);
+    assert.equal(await rodada(7), 1);
+  });
+
+  it("#16948: 'Atualizar agora' que falha não conta, e o que dá certo zera", async () => {
+    comConfig();
+    for (let n = 0; n < 3; n++) await rodada(n);
+    await coletarEGravar(root, config(), fontesParciais(), new Date(AGORA.getTime() + 25 * 3_600_000));
+    const contagem = JSON.parse(readFileSync(join(root, "data", "anuncios", "coleta-falhas.json"), "utf8"));
+    assert.equal(contagem.porFonte.meta, 3);
+    await coletarEGravar(root, config(), tudoBom(), new Date(AGORA.getTime() + 26 * 3_600_000));
+    assert.equal(await rodada(3), 0);
+  });
+
+  it("#16948: contagem ilegível avisa no log e recomeça", async () => {
+    comConfig();
+    writeFileSync(join(root, "data", "anuncios", "coleta-falhas.json"), "{quebrado");
+    assert.equal(await rodada(0), 0);
+    assert.match(linhas.join("\n"), /coleta-falhas\.json ilegível/);
   });
 
   it("coletarEGravar devolve tentadas, falhas e o erro de cada uma", async () => {
