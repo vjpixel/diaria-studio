@@ -16,6 +16,7 @@ import {
   DEFAULT_MIN_AVAILABLE_GB,
   ENV_MIN_AVAILABLE_GB,
   evaluateMemory,
+  heavyPendingBytes,
   parseMeminfo,
   resolveMinAvailableBytes,
   resolveUnitsInFlight,
@@ -34,13 +35,17 @@ const meminfo = (availableGib: number, eol = "\n") =>
     "",
   ].join(eol);
 
-function run(source: string | Error, args: Record<string, string> = {}, env: Record<string, string> = {}) {
+function run(source: string | Error, args: Record<string, string> = {}, env: Record<string, string> = {}, scopes: string | Error = "") {
   const logs: string[] = [];
   const warns: string[] = [];
   const code = runMemoryGuard(args, env, {
     readMeminfo: () => {
       if (source instanceof Error) throw source;
       return source;
+    },
+    readHeavyScopes: () => {
+      if (scopes instanceof Error) throw scopes;
+      return scopes;
     },
     log: (m) => logs.push(m),
     warn: (m) => warns.push(m),
@@ -160,6 +165,7 @@ test("runMemoryGuard: 0 com folga, com registro completo para o memory_checks", 
     swap_free_gib: 0,
     min_available_gib: 8,
     units_in_flight: 2,
+    heavy_pending_gib: 0,
     vagas: 3,
   });
   assert.match(ok.warns, /MemAvailable 24\.00 GiB.*SwapFree 0\.00 GiB.*vagas: 3/);
@@ -274,4 +280,36 @@ test("SKILL diaria-continuo: a espera por memória não passa pelo corte de 4h d
       "dormir como no passo 6, mas o corte de 4h do wake ocioso NÃO vale para esta espera: ao acordar, checar a colisão editorial, medir de novo e, com `exit 0`, voltar ao passo 1.",
     ),
   );
+});
+
+const scope = (state: string, max: number | string, current: number | string) =>
+  `MemoryCurrent=${current}\nMemoryMax=${max}\nActiveState=${state}\n`;
+
+test("heavyPendingBytes: o que falta até o teto, o maior entre os scopes e nunca a soma (#16847)", () => {
+  assert.equal(heavyPendingBytes(""), 0);
+  assert.equal(heavyPendingBytes(scope("active", 10 * GIB, 3 * GIB)), 7 * GIB);
+  assert.equal(heavyPendingBytes(`${scope("active", 10 * GIB, 9 * GIB)}\n${scope("active", 6 * GIB, 4096)}`), 6 * GIB - 4096);
+  assert.equal(heavyPendingBytes(scope("active", 10 * GIB, "[not set]")), 10 * GIB);
+  assert.equal(heavyPendingBytes(scope("active", 2 * GIB, 3 * GIB)), 0);
+  assert.equal(heavyPendingBytes(scope("inactive", 10 * GIB, 0)), 0);
+  assert.equal(heavyPendingBytes(scope("active", "infinity", 0)), 0);
+});
+
+test("runMemoryGuard: recorte que ainda vai subir tira vagas (cenário da #16847)", () => {
+  const sem = run(meminfo(23), { "units-in-flight": "0" });
+  assert.equal(sem.record.vagas, 4);
+  const com = run(meminfo(23), { "units-in-flight": "0" }, {}, scope("active", 10 * GIB, GIB / 2));
+  assert.equal(com.record.vagas, 2);
+  assert.equal(com.record.heavy_pending_gib, 9.5);
+  const cheio = run(meminfo(14), { "units-in-flight": "0" }, {}, scope("active", 10 * GIB, 0));
+  assert.equal(cheio.code, 1);
+  assert.equal(cheio.record.veredito, "sem-vaga");
+  assert.match(cheio.warns, /run-heavy ainda pode pedir 10 GiB/);
+});
+
+test("runMemoryGuard: systemctl que falha avisa e não barra", () => {
+  const r = run(meminfo(23), { "units-in-flight": "0" }, {}, new Error("Failed to connect to bus"));
+  assert.equal(r.code, 0);
+  assert.equal(r.record.vagas, 4);
+  assert.match(r.warns, /não li os scopes do run-heavy.*bus/);
 });

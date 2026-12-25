@@ -5,6 +5,10 @@
  *
  * Uso: npx tsx scripts/run-heavy.ts [--max 10G] -- <comando>
  *
+ * Comando Node sob teto: o V8 corta o heap em ~2 GB (medido no `300`, Node 24,
+ * igual com teto de 4G, 8G ou 10G), e o `tsc` do projeto aborta com 134. Passar
+ * `NODE_OPTIONS=--max-old-space-size=4608` no ambiente de quem chama (#16805).
+ *
  * Pode esperar até 15 min pelo lock ou pela memória: numa sessão do Claude,
  * rodar em segundo plano (o Bash do agente corta em 2 min por padrão).
  *

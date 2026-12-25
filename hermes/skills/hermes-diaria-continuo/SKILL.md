@@ -1,7 +1,7 @@
 ---
 name: hermes-diaria-continuo
 description: Mantém continuamente a fila técnica da Diária delegando execução ao harness do Claude Code (modelos OpenRouter) e classificação ao código real do repo.
-version: 0.5.23
+version: 0.5.24
 author: Pixel, Hermes Agent
 license: MIT
 platforms: [linux]
@@ -294,6 +294,12 @@ ordem:
    (`scripts/check-continuo-merge-gate.ts`, #6926), escalando em caminho
    sensível ou diff grande; `opus-daily-diff-review.sh` nunca mergeia.
 
+### 3a. Antes de delegar qualquer trabalho: memória (#16803)
+
+`npx tsx scripts/check-memory-guard.ts --units-in-flight 0`, antes do §3b e do
+claim do §4. `exit 1` → não marcar, não reivindicar nem delegar neste tick
+(registrar em `### Parada`). `exit 2` (não mediu) → seguir.
+
 ### 3b. Antes de reivindicar issue nova: candidata de conserto de CI (#7446 item 3)
 
 Não reintroduz "PR pendente bloqueia o tick" (#6917 segue valendo): muda só
@@ -373,13 +379,8 @@ Para cada issue elegível (após claim):
    §3 passo 2: não sabe responder ⇒ não arrisca). Ver
    `scripts/lib/continuo-coherence-gate.ts` pro que o gate mede.
 1. **Claim é LEASE de trabalho imediato, nunca reserva de fila** (regra dura,
-   28/08 — incidente recorrente antes do #6443: o contínuo acumulava claims
-   sem PR nenhum e travava as issues para o develop indefinidamente, porque
-   o session-id do cron era por JOB (fixo entre ticks) e o heartbeat renovava
-   a MESMA entrada a cada tick — a sessão nunca ficava stale, então claim
-   órfão nunca expirava sozinho. Corrigido pelo session-id por TICK do passo
-   1.3 — usar sempre `$SESSION_ID` (a variável gerada naquele passo), nunca
-   mais o literal fixo):
+   #6443; porquê em `references/rationale-extraido-16805.md` §1). Usar sempre
+   `$SESSION_ID` (passo 1.3), nunca um literal fixo:
    - Reivindicar **UMA issue por vez**, e somente no instante em que a
      implementação dela vai começar NESTE tick. Nunca reivindicar "as
      elegíveis" em lote no início do ciclo. Comando: `session-registry.ts
@@ -433,7 +434,7 @@ teste de regressão se for bugfix (#633), rode os testes afetados + \`npx tsx sc
 com gh pr create referenciando a issue, sem --draft; draft (--draft --label bloqueio-execucao) só com bloqueio de execução real descrito no corpo (#12460, #12950). Inclua no corpo da PR, em linha própria, o marcador <!-- continuo-owner-session: $SESSION_ID --> com o ID deste tick já expandido (preserve-o nos re-pushes; nunca use o ID do review). NÃO mergeie — desde o #6864, nem
 o coordenador deste tick mergeia mais: o merge acontece exclusivamente no
 pickup (#6823) ou no review consolidado. Se a issue for inviável/ambígua
-além do trivial, comente nela o bloqueio via gh issue comment e pare." | \
+além do trivial, comente nela o bloqueio via gh issue comment e pare. Memória (#16805): este worker tem teto de 4 GB e um tsc solto o estoura. Todo tsc (inclusive typecheck-ratchet) roda como env NODE_OPTIONS=--max-old-space-size=4608 npx tsx scripts/run-heavy.ts --max 6G -- npx tsc ... (sem o NODE_OPTIONS o Node sob teto corta o heap em 2 GB e o tsc aborta com 134), com timeout de Bash de 600000; com exit 69 ou 75 não rode o tsc fora dele, deixe para a CI." | \
   CLAUDE_DELEGATE_CODEX_LANE=1 ~/.hermes/scripts/claude-delegate.sh \
     --tools "Read,Grep,Glob,Bash,Edit,Write" \
     --budget 20.0 --timeout 2400
@@ -505,15 +506,8 @@ delegação no meio. Com `Exceeded USD budget`, o valor a mexer é para CIMA
    revisa e mergeia).
 4. **Falha do wrapper (exit ≠ 0, todos os modelos) — verificar ANTES de
    desfazer o claim (#6712, achado 29/08/2026, 2 ocorrências no mesmo dia):**
-   o wrapper pode estourar `--max-budget-usd` (ou outro erro classificado
-   como falha) **DEPOIS** de já ter commitado e aberto PR — o relatório do
-   tick então lê "nada foi feito" quando na real o trabalho existe,
-   `unclaim-issue` libera a issue de volta pra fila, e o próximo tick (ou o
-   overnight/develop) refaz trabalho que já tem PR aberto. 1ª ocorrência:
-   #6702 desfeito por engano (PR #6713 já existia). 2ª forma, mais sutil,
-   no mesmo dia: um WORKTREE criado durante o próprio tick (`.claude/worktrees/`,
-   não commitado) foi relatado como "trabalho de OUTRA sessão em curso" —
-   verificado que o worktree nascera dentro da janela do tick.
+   o wrapper pode falhar **DEPOIS** de já ter commitado e aberto PR, ou criado
+   o worktree da unidade (casos: `references/rationale-extraido-16805.md` §2).
 
    Exit 95 (#10560) = o elo codex deixou branch/PR e falhou: sempre isto.
    Antes de rodar `unclaim-issue` por causa de erro de delegação, checar
