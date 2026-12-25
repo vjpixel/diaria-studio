@@ -39,6 +39,7 @@
  * testes nunca tocam Kit nem Brevo.
  */
 
+import { loadForgetGuard, type ForgetGuard } from "./lgpd-forget-ledger.ts"; // #16499
 import { EDITOR_SEED_EMAILS } from "./editor-copy.ts";
 import { computeKitActiveExclusions } from "./brevo-kit-active-exclusion.ts";
 import { normalizeEmail } from "./brevo-diaria-store.ts";
@@ -466,6 +467,8 @@ export interface AvulsoDeps {
   brevoSender(): BrevoSenderConfig | null;
   brevoCreateList(name: string): Promise<number>;
   brevoAddContacts(listId: number, emails: string[]): Promise<void>;
+  /** #16499 — registro de exclusão (LGPD); ausente ⇒ o de `data/lgpd/`. Lança se ilegível. */
+  forgetGuard?: () => ForgetGuard;
   /** GET: e-mails hoje na lista `avulso-{slug}` (#15804). */
   brevoListContactsOf(listId: number): Promise<string[]>;
   /** POST: tira e-mails da lista `avulso-{slug}` (#15804). */
@@ -550,7 +553,14 @@ export async function runAvulso(input: AvulsoInput, opts: RunAvulsoOptions, deps
   if (opts.sendAtIso !== null && !opts.push) throw new AvulsoRefusal("--horario só vale com --push.", 2);
   if (opts.teste && !opts.push) throw new AvulsoRefusal("--teste só vale com --push.", 2);
 
-  const [kitActive, brevoList] = await Promise.all([deps.listKitActive(), opts.brevo ? deps.listBrevoListEmails() : Promise.resolve([])]);
+  const [kitActive, brevoListed] = await Promise.all([deps.listKitActive(), opts.brevo ? deps.listBrevoListEmails() : Promise.resolve([])]);
+  // #16499: a lista da Brevo vira lista nova de envio; quem pediu exclusão fica fora dela.
+  let brevoList = brevoListed;
+  if (opts.brevo) {
+    const guard = (deps.forgetGuard ?? loadForgetGuard)();
+    brevoList = brevoListed.filter((e) => !guard.isForgotten(e));
+    if (brevoList.length < brevoListed.length) deps.log(`${brevoListed.length - brevoList.length} pulado(s) por LGPD na lista Brevo.`);
+  }
   const preview = computeAudiencePreview(kitActive, brevoList);
   const chosen = countsOf(preview, input.publico);
   const useBrevo = opts.brevo;
