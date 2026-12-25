@@ -254,7 +254,7 @@ export function buildGoogleGeminiFaq(sources: HubSourceEntry[]): GeoFaqItem[] {
     },
     {
       question: "O que é o Nano Banana e quantas vezes ele apareceu na cobertura?",
-      answer: `O Nano Banana (a linha de geração de imagem do Google) apareceu em ${nanoBanana} manchetes: [Nano Banana Pro](https://diar.ia.br/p/sao-paulo-oferece-cursos-de-ia-gratuitos), [Nano Banana 2](https://diar.ia.br/p/claude-opus-3-se-aposenta-e-vira-blogueiro) o [Nano Banana 2 Lite](https://diar.ia.br/p/anthropic-lan-a-sonnet-5), lançado e, 5 dias depois, [detalhado de novo por gerar imagem em 4 segundos](https://diar.ia.br/p/testei-a-alexa-por-uma-semana-o-que-mudou). Depois vieram o [Nano Banana 2.1](https://diar.ia.br/p/haiku-5-5-supera-o-sonnet-5-e-custa-ate-95-menos), em outubro de 2026, e o [Nano Banana 3](https://diar.ia.br/p/whatsapp-passa-a-pausar-conversa-suspeita-de-golpe), em dezembro.`,
+      answer: `O Nano Banana (a linha de geração de imagem do Google) apareceu em ${nanoBanana} manchetes: [Nano Banana Pro](https://diar.ia.br/p/sao-paulo-oferece-cursos-de-ia-gratuitos), [Nano Banana 2](https://diar.ia.br/p/claude-opus-3-se-aposenta-e-vira-blogueiro), o [Nano Banana 2 Lite](https://diar.ia.br/p/anthropic-lan-a-sonnet-5), lançado e, 5 dias depois, [detalhado de novo por gerar imagem em 4 segundos](https://diar.ia.br/p/testei-a-alexa-por-uma-semana-o-que-mudou). Depois vieram o [Nano Banana 2.1](https://diar.ia.br/p/haiku-5-5-supera-o-sonnet-5-e-custa-ate-95-menos), em outubro de 2026, e o [Nano Banana 3](https://diar.ia.br/p/whatsapp-passa-a-pausar-conversa-suspeita-de-golpe), em dezembro.`,
     },
     {
       question: "O Google já usou IA para resolver um problema de saúde real?",
