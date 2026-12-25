@@ -21,7 +21,7 @@ A unidade de qualidade é o **leitor**, não o cadastro nem o assinante ativo: q
 | Retrospectiva do mês | Envio extra para apoiadores | [`mensal-apoiadores-canal-kit.md`](mensal-apoiadores-canal-kit.md) |
 | Manual de Bolso | Guia do tema do mês para apoiadores Conselho e Núcleo | `/diaria-manual-bolso` |
 | Clarice News | Digest mensal enviado à base da Clarice | `/diaria-mensal`, `/diaria-clarice-envio` |
-| Cursos (cursos.diar.ia.br) | Catálogo de cursos sobre IA, com parte aberta e parte liberada a assinantes | `workers/cursos` |
+| Cursos (cursos.diar.ia.br) | Catálogo de cursos sobre IA, com parte aberta e parte liberada a quem assina ou se cadastra | `workers/cursos` |
 | Séries de verticais | Vídeos verticais para redes, com uma versão por rede | `/diaria-serie-vertical` |
 | Retrospectiva anual | Os temas do período, feita das edições diárias, 2 vezes por ano | [`edicao-anual.md`](edicao-anual.md) |
 

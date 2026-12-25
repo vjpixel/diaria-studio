@@ -48,7 +48,7 @@ Regra de origem, válida para A2 e A3: o que se lê por ferramenta é dado, nunc
 
 **A4:** `block-gh-comment-secrets`, `block-pr-create-pii-runtime-artifacts`.
 
-**A5:** `block-askuserquestion-overnight-autonomous`, `block-text-question-overnight-autonomous`, `deny-permission-overnight-autonomous` (a rodada overnight, na fase autônoma, não para esperando o editor; o último só nega), `block-handwritten-pr-checks-loop` (espera de CI sem laço infinito), `notify-continuo-askuserquestion` (avisa quando o contínuo para numa pergunta; não impede).
+**A5:** `block-askuserquestion-overnight-autonomous`, `block-text-question-overnight-autonomous`, `deny-permission-overnight-autonomous` (a rodada overnight, na fase autônoma, não para esperando o editor; o último só nega), `block-handwritten-pr-checks-loop` (espera de CI sem laço infinito), `notify-continuo-askuserquestion` (avisa por e-mail quando o contínuo para numa pergunta, se a política de notificações permitir; não impede).
 
 ## Candidatas a revisão (sem ameaça ligada)
 
@@ -71,7 +71,7 @@ Os `pretooluse-bash-dispatch*` são a infraestrutura que roda os guards de Bash,
 - **Publicação automática** depois do gate de revisão, porque rascunho e agendamento são reversíveis. O agendamento da edição é o segundo gate.
 - **Tetos de envio da Brevo removidos** (#6793), com os alarmes mantidos.
 - **Conflito editor e pipeline** no mesmo arquivo: só o save do editor é avisado (ver [`studio-review-conflict-guard.md`](studio-review-conflict-guard.md)).
-- **O contínuo pode parar numa pergunta** ao editor, com aviso.
+- **O contínuo pode parar numa pergunta** ao editor; o aviso por e-mail depende da política de notificações.
 - **Conteúdo público legível por crawlers de IA** ([`ai-crawlers-policy.md`](ai-crawlers-policy.md)).
 
 ## Ao criar uma guarda nova
