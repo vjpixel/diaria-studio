@@ -20,6 +20,8 @@
  *   2 = error       (gh/git falhou, issue inexistente, JSON malformado —
  *       inconclusivo; o chamador trata como reject, nunca como admit)
  *   3 = uso inválido (--issue ausente/não-numérico)
+ *   4 = resume (#16972): há branch `continuo/fix-N-*` enviada ao origin que
+ *       nunca teve PR — retomar essa branch, não reimplementar
  *
  * @see scripts/lib/continuo-coherence-gate.ts
  * @see hermes/skills/hermes-diaria-continuo/SKILL.md (§4, passo 1)
@@ -38,7 +40,7 @@ import type { OpenPrInfo } from "./lib/issue-open-pr-check.ts";
 const DEFAULT_RECENT_HOURS = 48;
 
 interface GateOutcome {
-  readonly verdict: "admit" | "reject" | "error";
+  readonly verdict: "admit" | "reject" | "error" | "resume";
   readonly result?: CoherenceGateResult;
   readonly reason?: string;
 }
@@ -142,12 +144,56 @@ function fetchRecentMasterFiles(cwd: string, recentHours: number): { ok: boolean
   return { ok: true, files };
 }
 
+type Runner = typeof run;
+
+/** #16972: branches `continuo/fix-N[-slug]` no origin que nunca tiveram PR (em
+ *  qualquer estado — branch de PR mergeada por squash continua no remoto e não
+ *  conta). PR de fork com o mesmo nome de branch não conta (#16481). */
+export function findOrphanContinuoBranches(
+  issueNumber: number,
+  cwd: string,
+  runner: Runner = run,
+): { ok: true; branches: string[] } | { ok: false; error: string } {
+  const prefix = `refs/heads/continuo/fix-${issueNumber}`;
+  const ls = runner("git", ["ls-remote", "--heads", "origin", prefix, `${prefix}-*`], cwd);
+  if (!ls.ok) return { ok: false, error: ls.error ?? "git ls-remote falhou" };
+  const ownBranch = new RegExp(`^continuo/fix-${issueNumber}(-|$)`);
+  const remote = ls.stdout
+    .split("\n")
+    .map((l) => (l.split("\t")[1] ?? "").trim().replace(/^refs\/heads\//, ""))
+    .filter((b) => ownBranch.test(b));
+  const branches: string[] = [];
+  for (const branch of remote) {
+    const r = runner("gh", ["pr", "list", "--head", branch, "--state", "all", "--json", "isCrossRepository"], cwd);
+    if (!r.ok) return { ok: false, error: r.error ?? "gh pr list --head falhou" };
+    let prs: unknown;
+    try {
+      prs = JSON.parse(r.stdout);
+    } catch (e) {
+      return { ok: false, error: `JSON malformado de gh pr list --head: ${(e as Error).message}` };
+    }
+    if (!Array.isArray(prs)) return { ok: false, error: "gh pr list --head não devolveu uma lista" };
+    if (!(prs as Array<{ isCrossRepository?: boolean }>).some((p) => p.isCrossRepository !== true)) branches.push(branch);
+  }
+  return { ok: true, branches };
+}
+
 export function checkContinuoCoherence(issueNumber: number, cwd: string, recentHours: number): GateOutcome {
   const issue = fetchIssue(issueNumber, cwd);
   if (!issue.ok) return { verdict: "error", reason: issue.error };
 
   const active = fetchActivePrs(cwd, issueNumber);
   if (!active.ok) return { verdict: "error", reason: active.error };
+
+  // #16972: trabalho já enviado sem PR vem antes dos sinais de coerência — a
+  // implementação existe. Com PR aberta cobrindo a issue, vale o reject (#14473).
+  if (active.covering.length === 0) {
+    const orphan = findOrphanContinuoBranches(issueNumber, cwd);
+    if (!orphan.ok) return { verdict: "error", reason: orphan.error };
+    if (orphan.branches.length > 0) {
+      return { verdict: "resume", reason: `branch enviada sem PR: ${orphan.branches.join(", ")}` };
+    }
+  }
 
   const recent = fetchRecentMasterFiles(cwd, recentHours);
   if (!recent.ok) return { verdict: "error", reason: recent.error };
@@ -163,7 +209,7 @@ export function checkContinuoCoherence(issueNumber: number, cwd: string, recentH
   return { verdict: result.admit ? "admit" : "reject", result };
 }
 
-const EXIT_CODES: Record<GateOutcome["verdict"], number> = { admit: 0, reject: 1, error: 2 };
+const EXIT_CODES: Record<GateOutcome["verdict"], number> = { admit: 0, reject: 1, error: 2, resume: 4 };
 
 if (isMainModule(import.meta.url)) {
   const { values } = parseArgs(process.argv.slice(2));
@@ -184,6 +230,8 @@ if (isMainModule(import.meta.url)) {
 
   if (outcome.verdict === "error") {
     console.error(`${prefix} — ${outcome.reason} (inconclusivo trata-se como reject)`);
+  } else if (outcome.verdict === "resume") {
+    console.error(`${prefix} — ${outcome.reason} (retomar a branch, não reimplementar)`);
   } else if (outcome.verdict === "reject") {
     console.error(`${prefix} — ${outcome.result?.reasons.join(" | ")}`);
   } else {
