@@ -52,6 +52,7 @@
  *                  embedded). Guard: aborta ANTES de qualquer POST se o HTML
  *                  não contiver a merge tag de descadastro `{{ unsubscribe }}`
  *                  (legal). `--send-test` manda test email de cada campanha.
+ *                  `--update-html` regrava o HTML atual em todos os rascunhos (#16856).
  *   5. --schedule: agenda as 3 campanhas (`PUT scheduledAt` + GET-verify, reusa
  *                  `isScheduledStatus`/`applyVerifyResults` de
  *                  `clarice-schedule-sends.ts`). Valida ANTES de qualquer PUT
@@ -1265,6 +1266,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const doBuildAudience = hasFlag(argv, "build-audience");
   const doImport = hasFlag(argv, "import");
   const doCreate = hasFlag(argv, "create");
+  const doUpdateHtml = hasFlag(argv, "update-html"); // #16856
   const doTest = hasFlag(argv, "send-test");
   const doSchedule = hasFlag(argv, "schedule");
   const skipEiaGuard = hasFlag(argv, "skip-eia-guard");
@@ -1333,7 +1335,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     return 1;
   }
 
-  if (!doBuildAudience && !doImport && !doCreate && !doTest && !doSchedule) {
+  if (!doBuildAudience && !doImport && !doCreate && !doUpdateHtml && !doTest && !doSchedule) {
     console.error(`\ndry-run — use --build-audience, depois --import, depois --create, --send-test, --schedule.`);
     console.log(JSON.stringify(
       { mode: "dry-run", cycle, volumes, total: totalRequested, ...(autoVolumesStale ? { stale: autoVolumesStale } : {}) },
@@ -1546,8 +1548,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     }
   }
 
-  // --- 4/5. --create / --send-test / --schedule ---
-  if (doCreate || doTest || doSchedule) {
+  // --- 4/5. --create / --update-html / --send-test / --schedule ---
+  if (doCreate || doUpdateHtml || doTest || doSchedule) {
     const entries = loadRampSummary(rampDir);
     if (entries.length === 0) throw new Error(`ramp-summary.json vazio — rode --build-audience + --import antes.`);
 
@@ -1613,15 +1615,16 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       }
     }
 
-    // #16289: rascunho desatualizado é regravado antes de teste/agendamento.
-    if (doTest || doSchedule) {
+    // #16289: rascunho desatualizado é regravado antes de teste/agendamento;
+    // --update-html regrava todos, inclusive ajuste feito no painel (#16856).
+    if (doUpdateHtml || doTest || doSchedule) {
       assertHtmlHasUnsubscribeLink(html);
       await pushRelinkedHtmlToDrafts(entries, html, {
-        getStatus: async (id) => (await brevoGetCampaign(apiKey, id)).status,
+        getCampaign: (id) => brevoGetCampaign(apiKey, id),
         putHtml: (id) => brevoPut(apiKey, `/emailCampaigns/${id}`, { htmlContent: html }),
         persist: () => writeRampSummary(rampDir, entries),
         log: (m) => console.error(m),
-      });
+      }, { force: doUpdateHtml, willSendTest: doTest });
     }
 
     if (doTest) {

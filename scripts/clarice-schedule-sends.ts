@@ -696,12 +696,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       campaigns.filter((c) => updateKeysInScope.has(c.key)),
       html,
       {
-        getStatus: async (id) => (await brevoGetCampaign(apiKey, id)).status,
+        getCampaign: (id) => brevoGetCampaign(apiKey, id),
         putHtml: (id) => brevoPut(apiKey, `/emailCampaigns/${id}`, { htmlContent: html }),
         persist: () => writeFileAtomic(campaignsPath, JSON.stringify(campaigns, null, 2)),
         log: (m) => console.error(m),
       },
-      { force: doUpdateHtml },
+      { force: doUpdateHtml, willSendTest: doTest },
     );
   }
 

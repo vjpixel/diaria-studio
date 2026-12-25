@@ -55,6 +55,7 @@ import { createHash } from "node:crypto";
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { makeSitePageUrlResolver } from "./lib/edition-page-url.ts"; // #16183
 import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { describeHtmlDivergence } from "./lib/brevo-html-verify.ts"; // #16856
 import { readClariceAbTest } from "./lib/clarice-ab-test.ts";
 
 /** Hosts que nunca são reescritos para edição diária. */
@@ -480,22 +481,33 @@ const QUEUED_OR_GONE = new Set(["queued", "scheduled", "in_process", "sent", "ar
 
 /**
  * #16289: regrava o HTML em uso nos rascunhos cujo `htmlHash` difere (ou falta),
- * não importa quem relinkou o arquivo. Campanha agendada (status local
- * `scheduled` ou `scheduleAcceptedAt`, ou já na fila pelo status remoto) não é
- * regravada: a Brevo aceita PUT em agendada (#4935), mas mexer em envio na fila
- * é decisão do operador. O PUT só sai com status remoto `draft`. Falha de uma
- * campanha não para as outras; no fim lança listando todas as pendentes.
+ * não importa quem relinkou o arquivo. Quem decide se o PUT sai é o status
+ * REMOTO, também em campanha com marcador local de agendamento (#16856: suspensa
+ * e devolvida a rascunho no painel): na fila ou enviada só avisa, porque mexer em
+ * envio na fila é decisão do operador (#4935).
+ *
+ * Rascunho sem `htmlHash` cujo HTML remoto difere do local não é regravado sem
+ * `force`: pode ser ajuste feito no painel (#16856).
+ *
+ * Falha de uma campanha não para as outras; no fim lança listando as pendentes.
+ * Campanha com status local `scheduled` nunca fica pendente (o `--schedule` a
+ * pula, então não bloqueia as demais): só avisa.
  */
 export async function pushRelinkedHtmlToDrafts(
   campaigns: readonly DraftHtmlCampaign[],
   html: string,
   deps: {
-    getStatus: (campaignId: number) => Promise<string>;
+    /** GET da campanha: status remoto e HTML gravado, numa chamada só. */
+    getCampaign: (campaignId: number) => Promise<{ status: string; htmlContent?: string }>;
     putHtml: (campaignId: number) => Promise<unknown>;
     persist: () => void;
     log: (m: string) => void;
   },
-  opts: { force?: boolean } = {},
+  opts: {
+    force?: boolean;
+    /** Esta execução manda o e-mail de teste depois: não pedir `--send-test`. */
+    willSendTest?: boolean;
+  } = {},
 ): Promise<void> {
   const hash = campaignHtmlHash(html);
   const pending: string[] = [];
@@ -504,23 +516,38 @@ export async function pushRelinkedHtmlToDrafts(
     if (c.campaignId === undefined) continue;
     if (!opts.force && c.htmlHash === hash) continue;
     const id = `${c.key} (campanha #${c.campaignId})`;
-    const queued = () =>
-      deps.log(
-        `ATENCAO: ${id} já agendada ou enviada, html NÃO regravado e pode estar com o anterior ao relink; ` +
-          `se ainda não saiu, suspenda e reaplique o HTML (#16289).`,
-      );
-    if (c.status === "scheduled" || c.scheduleAcceptedAt) {
-      queued();
-      continue;
-    }
+    const locallyScheduled = c.status === "scheduled";
+    const problem = (msg: string) => {
+      if (locallyScheduled) deps.log(`ATENCAO: ${id} marcada como agendada, html NÃO regravado: ${msg} (#16856).`);
+      else pending.push(`${id}: ${msg}`);
+    };
     try {
-      const status = await deps.getStatus(c.campaignId);
-      if (QUEUED_OR_GONE.has(status)) {
-        queued();
+      const remote = await deps.getCampaign(c.campaignId);
+      if (QUEUED_OR_GONE.has(remote.status)) {
+        deps.log(
+          `ATENCAO: ${id} já agendada ou enviada, html NÃO regravado e pode estar com o anterior ao relink; ` +
+            `se ainda não saiu, suspenda e reaplique o HTML (#16289).`,
+        );
         continue;
       }
-      if (status !== "draft") {
-        pending.push(`${id}: status "${status}" na Brevo, volte para rascunho`);
+      if (remote.status !== "draft") {
+        problem(`status "${remote.status}" na Brevo, volte para rascunho`);
+        continue;
+      }
+      if (!opts.force && c.htmlHash === undefined) {
+        if (remote.htmlContent === undefined) {
+          problem("sem registro do HTML gravado e a Brevo não devolveu o htmlContent; use --update-html para sobrescrever");
+          continue;
+        }
+        if (describeHtmlDivergence(html, remote.htmlContent) !== null) {
+          problem(
+            "sem registro do HTML gravado e o HTML na Brevo difere do local (pode ser ajuste feito no painel); " +
+              "confira no painel e use --update-html para sobrescrever",
+          );
+          continue;
+        }
+        c.htmlHash = hash;
+        deps.persist();
         continue;
       }
       await deps.putHtml(c.campaignId);
@@ -528,8 +555,14 @@ export async function pushRelinkedHtmlToDrafts(
       deps.persist();
       rewritten++;
       deps.log(`✓ ${c.key} html regravado (campanha #${c.campaignId})`);
+      if (locallyScheduled) {
+        deps.log(
+          `ATENCAO: ${id} voltou a rascunho na Brevo mas segue marcada como agendada no registro local; ` +
+            `--schedule a pula, reagende à mão (#16856).`,
+        );
+      }
     } catch (e) {
-      pending.push(`${id}: ${(e as Error).message}`);
+      problem((e as Error).message);
     }
   }
 
@@ -537,10 +570,12 @@ export async function pushRelinkedHtmlToDrafts(
     .filter((c) => c.testSentAt)
     .sort((a, b) => a.testSentAt!.localeCompare(b.testSentAt!))
     .at(-1);
-  if (lastTest && lastTest.testHtmlHash !== hash) {
-    deps.log(`ATENCAO: o HTML mudou depois do último e-mail de teste (${lastTest.testSentAt}); rode --send-test antes de agendar (#16289).`);
-  } else if (!lastTest && rewritten > 0) {
-    deps.log(`ATENCAO: sem registro de e-mail de teste com o HTML regravado; confira com --send-test (#16289).`);
+  if (!opts.willSendTest) {
+    if (lastTest && lastTest.testHtmlHash !== hash) {
+      deps.log(`ATENCAO: o HTML mudou depois do último e-mail de teste (${lastTest.testSentAt}); rode --send-test antes de agendar (#16289).`);
+    } else if (!lastTest && rewritten > 0) {
+      deps.log(`ATENCAO: sem registro de e-mail de teste com o HTML regravado; confira com --send-test (#16289).`);
+    }
   }
 
   if (pending.length) {
