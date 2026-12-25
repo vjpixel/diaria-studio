@@ -24,8 +24,7 @@ import {
   formatMeasureResult,
 } from "./lib/measure-highlights.ts";
 
-function main(): number {
-  const argv = process.argv.slice(2);
+function main(argv: string[]): number {
   const filePath = argv[0];
   if (!filePath) {
     process.stderr.write(
@@ -54,6 +53,11 @@ function main(): number {
   return 0;
 }
 
+/** Exportada para o runner da Etapa 2 rodar no mesmo processo (#14599). */
+export function runMeasureHighlightsCli(argv: string[] = process.argv.slice(2)): void {
+  process.exit(main(argv));
+}
+
 if (isMainModule(import.meta.url)) {
-  process.exit(main());
+  runMeasureHighlightsCli();
 }

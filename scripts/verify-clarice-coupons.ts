@@ -76,9 +76,10 @@ export function checkCouponSurvival(preText: string, postText: string): CouponSu
   return { status: dropped.length === 0 ? "ok" : "error", dropped };
 }
 
-function main(): void {
+/** Exportada para o runner da Etapa 2 rodar no mesmo processo (#14599). */
+export function runVerifyClariceCouponsCli(argv: string[] = process.argv.slice(2)): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const { values } = parseCliArgs(process.argv.slice(2));
+  const { values } = parseCliArgs(argv);
   const preArg = values["pre"];
   const postArg = values["post"];
   if (!preArg || !postArg) {
@@ -109,7 +110,7 @@ function main(): void {
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  runVerifyClariceCouponsCli();
 }
 
-export { main };
+export { runVerifyClariceCouponsCli as main };
