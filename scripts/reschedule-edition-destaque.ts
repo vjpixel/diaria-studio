@@ -38,6 +38,8 @@ import {
   type RescheduleDeps,
 } from "./lib/edition-destaque-reschedule.ts";
 import { lookupFacebookPostPresence, resolveGraphPostId } from "./lib/facebook-publish-retry.ts";
+import { assertFacebookStillScheduled, defaultGraphDeps, rescheduleFacebookScheduledVideo } from "./publish-shorts/facebook.ts"; // #16582
+import { CORTE_LIFECYCLE_MIN_LEAD_MS } from "./lib/diaria/short-corte-lifecycle.ts";
 import { dispatchFacebookPost, loadPublicImagesFile, planFacebookRepost } from "./publish-facebook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -67,6 +69,7 @@ export function fbRepostMedia(dir: string, entry: PostEntry): FbRepostMedia {
   const images = loadPublicImagesFile(resolve(dir, "06-public-images.json")).images;
   const plan = planFacebookRepost(entry, dir, images);
   if ("error" in plan) throw new Error(plan.error);
+  if (plan.format === "video") return { format: "video" };
   if (plan.format === "carousel") return { format: "carousel", urls: plan.urls };
   const image = resolve(dir, selectSocialCardImageFile(dir, entry.destaque as "d1"));
   if (!existsSync(image)) throw new Error(`card ausente: ${image}`);
@@ -117,6 +120,10 @@ export function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
       return body.message;
     },
     fbMedia: (entry) => fbRepostMedia(dir, entry),
+    fbCheckVideo: (slug, videoId) =>
+      assertFacebookStillScheduled(defaultGraphDeps, fbPage(slug), apiVersion, videoId, CORTE_LIFECYCLE_MIN_LEAD_MS),
+    fbRescheduleVideo: (slug, videoId, at) =>
+      rescheduleFacebookScheduledVideo(defaultGraphDeps, fbPage(slug), apiVersion, videoId, at),
     fbPublish: async (slug, destaque, message, at, media) => {
       const image = resolve(dir, selectSocialCardImageFile(dir, destaque as "d1"));
       const page = fbPage(slug);

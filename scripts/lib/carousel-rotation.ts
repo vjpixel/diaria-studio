@@ -79,13 +79,15 @@ export function buildPlan(edicao: string, urls: readonly string[], formats: read
 }
 
 export interface RotationMeasurement {
+  /** #16582: ausente = Instagram. Cada rede é comparada só com ela mesma. */
+  rede?: "facebook";
   edicao: string;
   destaque: string;
   /**
    * Formato que de fato saiu. Fora da comparação: `animado_parado` (os vídeos falharam e saíram os
-   * slides parados) e `atual_reserva` (era a vez de outro formato, que não ficou pronto ou não foi aprovado).
+   * slides parados), `video_parado` (idem, no Facebook) e `atual_reserva` (era a vez de outro formato, que não ficou pronto ou não foi aprovado).
    */
-  formato: CarouselFormat | "animado_parado" | "atual_reserva";
+  formato: CarouselFormat | "animado_parado" | "atual_reserva" | "video_parado";
   media_id: string;
   permalink: string | null;
   publicado_em: string;
@@ -114,7 +116,7 @@ export interface FormatSummary {
 export interface RotationReport {
   resumo: FormatSummary[];
   edicoes: number;
-  /** Posts fora da comparação (`animado_parado` e `atual_reserva`). */
+  /** Posts fora da comparação (`animado_parado`, `video_parado` e `atual_reserva`). */
   excluidos: number;
   conclusao: string;
 }

@@ -52,7 +52,8 @@ import { loadResolvedFacebookPages, resolveFacebookPageForEntry } from "./lib/fa
 import { editionDir as editionDirPath } from "./lib/edition-paths.ts";
 import { discoverExtraSocialStores, lookbackEditions } from "./lib/social-reconcile-targets.ts"; // #13009
 export type { PostEntry, SocialPublished };
-import { resolveGraphPostId } from "./lib/facebook-publish-retry.ts";
+import { facebookGraphIdForEntry, resolveGraphPostId } from "./lib/facebook-publish-retry.ts";
+import { facebookScheduledMs } from "./publish-shorts/facebook.ts"; // #16582
 export { resolveGraphPostId };
 
 /**
@@ -97,6 +98,8 @@ export type FetchPostFn = (
   postId: string,
   pageToken: string,
   apiVersion: string,
+  /** #16582: entrada de vídeo — o nó `video` tem outros campos. */
+  isVideo?: boolean,
 ) => Promise<GraphPostResponse>;
 
 /**
@@ -138,7 +141,9 @@ export async function defaultFetchPost(
   postId: string,
   pageToken: string,
   apiVersion: string,
+  isVideo = false,
 ): Promise<GraphPostResponse> {
+  if (isVideo) return fetchVideoState(postId, pageToken, apiVersion);
   // #600: is_published foi deprecated em Graph API v18+ (retorna #100 error).
   // Inferimos publicação por presença de created_time + scheduled_publish_time vencido.
   //
@@ -176,6 +181,41 @@ export async function defaultFetchPost(
   }
 
   return inferIsPublished(data, nowUnix);
+}
+
+/**
+ * #16582: estado de um vídeo da Página, na forma que `reconcilePost` lê. O nó
+ * `video` informa `published` (o mesmo campo que `publish-shorts/facebook.ts`
+ * relê antes de mexer num vídeo agendado) e `permalink_url` relativo.
+ *
+ * `created_time` e `permalink_url` vão um a um, só com o vídeo no ar: a Graph
+ * recusa o request inteiro por um campo que o nó não tem (mesma classe do #920).
+ */
+export async function fetchVideoState(videoId: string, pageToken: string, apiVersion: string): Promise<GraphPostResponse> {
+  const base = `https://graph.facebook.com/${apiVersion}/${videoId}`;
+  const headers = { Authorization: `OAuth ${pageToken}` };
+  const res = await fetch(`${base}?fields=published,scheduled_publish_time`, { headers });
+  const data = (await res.json()) as GraphPostResponse & { published?: unknown; scheduled_publish_time?: unknown };
+  if (data.error) return data;
+  if (data.published === true) {
+    for (const field of ["created_time", "permalink_url"] as const) {
+      try {
+        const extra = await fetch(`${base}?fields=${field}`, { headers });
+        const value = extra.ok ? ((await extra.json()) as Record<string, unknown>)[field] : undefined;
+        if (typeof value === "string") data[field] = value;
+      } catch {
+        // metadado opcional: o status já veio de `published`.
+      }
+    }
+  }
+  const ms = facebookScheduledMs(data.scheduled_publish_time);
+  const link = data.permalink_url;
+  return {
+    ...data,
+    scheduled_publish_time: ms === null ? undefined : Math.floor(ms / 1000),
+    permalink_url: link?.startsWith("/") ? `https://www.facebook.com${link}` : link,
+    is_published: typeof data.published === "boolean" ? data.published : undefined,
+  };
 }
 
 /**
@@ -330,8 +370,8 @@ export async function verifyPublished(
       continue;
     }
     try {
-      const resolvedId = resolveGraphPostId(fbPostId, creds.pageId);
-      const graph = await fetchPost(resolvedId, creds.token, apiVersion);
+      const resolvedId = facebookGraphIdForEntry(entry, fbPostId, creds.pageId);
+      const graph = await fetchPost(resolvedId, creds.token, apiVersion, entry.media_format === "video");
       const next = reconcilePost(entry, graph, now);
       if (next.status !== entry.status || next.verification_note !== entry.verification_note) {
         changes++;

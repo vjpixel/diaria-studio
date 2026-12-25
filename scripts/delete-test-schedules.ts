@@ -33,7 +33,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgsSimple, assertSimpleArgValues, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
-import { resolveGraphPostId } from "./lib/facebook-publish-retry.ts";
+import { facebookGraphIdForEntry } from "./lib/facebook-publish-retry.ts";
 import {
   readSocialPublished,
   type PostEntry,
@@ -127,9 +127,11 @@ export async function deleteFbPost(
   /** #16600: compõe o id do post quando o registro tem o id cru da foto (#3816). */
   pageId?: string,
   fetchImpl: typeof fetch = fetch,
+  /** #16582: vídeo é apagado pelo id cru. */
+  entry: object = {},
 ): Promise<{ ok: boolean; httpStatus: number; body?: string }> {
   // Token vai no header Authorization, nunca na query string (#7779).
-  const url = `https://graph.facebook.com/${apiVersion}/${encodeURIComponent(resolveGraphPostId(fbPostId, pageId))}`;
+  const url = `https://graph.facebook.com/${apiVersion}/${encodeURIComponent(facebookGraphIdForEntry(entry, fbPostId, pageId))}`;
   const res = await fetchImpl(url, { method: "DELETE", headers: { Authorization: `Bearer ${pageToken}` } });
   const body = await res.text();
   return { ok: res.ok, httpStatus: res.status, body: body.slice(0, 300) };
@@ -242,7 +244,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         continue;
       }
       try {
-        const r = await deleteFbPost(fbPostId, pageRes.page.token, fb.apiVersion, pageRes.page.pageId);
+        const r = await deleteFbPost(fbPostId, pageRes.page.token, fb.apiVersion, pageRes.page.pageId, fetch, post);
         results.push({
           ...base,
           identifier: fbPostId, status: r.ok ? "deleted" : "failed",
