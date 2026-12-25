@@ -437,6 +437,7 @@ import {
   applySelfConfirmed,
   applyNativeUnsubscribe,
   applyBrevoDiariaBounced,
+  applyBotWindowSuppression,
   applyConvertedToKit, // #7382 — contato já ativo no Kit no momento da promoção pra Beehiiv
   markAwaitingKitConfirmation, // #8753
   findStaleAwaitingKitConfirmation, // #8753
@@ -460,7 +461,8 @@ import { KIT_ORIGEM_CADASTRO_FIELD_NAME, KIT_SCORE_PROMOTION_SIGNUP_MARKER, KIT_
 import { buildAttributionFields, type BeehiivSubscriberRecord } from "./lib/kit-attribution.ts"; // #8060, #11225
 import { REATIVAR_CONFIRMOU_VIA_FIELD_NAME } from "./lib/shared/reativar-confirmou-via.ts"; // #8438
 import { EDITOR_SEED_EMAILS } from "./lib/editor-copy.ts";
-import { createOrUpdateSubscriber, getSubscriberById, getKitSubscriberByEmail, unsubscribeKitSubscriber } from "./lib/kit-subscribers.ts"; // #6339, #6340 item 4, #7382, #10437
+import { createOrUpdateSubscriber, getSubscriberById, getKitSubscriberByEmail, unsubscribeKitSubscriber, listAllKitSubscribers, type KitSubscriberSummary } from "./lib/kit-subscribers.ts"; // #6339, #6340 item 4, #7382, #10437
+import { BOT_SIGNUP_WINDOW, isBotWindowSignup, selectBotWindowQueueExits } from "./lib/kit-inactive-reativacao.ts"; // #16560
 import { KitApiError } from "./lib/kit-client.ts"; // #9291
 import { kitApiBase } from "./lib/kit-config.ts"; // #9835
 import { vincularKitDoiForm, verificarDoiForm, mensagemDoiFormInvalido } from "./lib/shared/kit-doi.ts"; // #9835 — reenvio do DOI
@@ -3453,7 +3455,10 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           // pessoa clicando, e o Passo 1 converte na rodada seguinte.
           // Só roda em push (este ramo já está depois do `if (!push)`).
           const storedContact = findContact(store, contact.email) ?? contact;
+          // #16560: nem quando a retirada da fila acima não rodou.
+          const botSignup = isBotWindowSignup(existingKitSubscriber!);
           const resendAllowed =
+            !botSignup &&
             doiFormForResend !== undefined &&
             shouldResendKitDoi({
               qualifiesByOpenRate: evalResult.action === "promote_to_beehiiv",
@@ -3463,7 +3468,9 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
           if (doiFormForResend !== undefined && !resendAllowed) {
             log(
               `${contact.email}: double opt-in NÃO reenviado (#9835) — ` +
-                (existingKitSubscriber!.state !== "inactive"
+                (botSignup
+                  ? "cadastro automático, não escrevemos (#16560)."
+                  : existingKitSubscriber!.state !== "inactive"
                   ? `estado '${existingKitSubscriber!.state}' no Kit nunca recebe reenvio.`
                   : storedContact.doi_resend_exhausted_at
                     ? `vinculado aos dois forms de DOI desde ${storedContact.doi_resend_exhausted_at}, reenvio encerrado (#9986).`
@@ -3471,6 +3478,21 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
             );
           }
           if (resendAllowed) {
+            // #16499: quem pediu exclusão não recebe o reenvio; registro
+            // ilegível não envia nada.
+            let forgotten: boolean;
+            try {
+              forgotten = (params.forgetGuard ?? loadForgetGuard)().isForgotten(contact.email);
+            } catch (e) {
+              log(`warn: registro de exclusões ilegível (${(e as Error).message}) — double opt-in não reenviado.`);
+              failed++;
+              failedContacts.push({ email: contact.email, reason: "registro de exclusões (LGPD) ilegível" });
+              continue;
+            }
+            if (forgotten) {
+              log("1 pulado por LGPD: double opt-in do Kit não reenviado.");
+              continue;
+            }
             const subscriberId = existingKitSubscriber!.id;
             // Uma tentativa num form de DOI; contabiliza e devolve o desfecho.
             const attempt = async (formId: string, target: DoiResendTarget): Promise<"sent" | "noop" | "failed"> => {
@@ -3797,6 +3819,106 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
   };
 }
 
+// ── cadastros automáticos (#16560) ───────────────────────────────────────
+
+/**
+ * Tira da lista Brevo os cadastros automáticos que nunca confirmaram
+ * (`selectBotWindowQueueExits`), antes da avaliação. Só desvincula: nada de
+ * blacklist (o Passo 0 a leria como pedido de saída) e nada escrito no Kit.
+ * `excluded` não vai pra avaliação nem quando a desvinculação falha; a falha
+ * fica `in_brevo` e é retentada. Listagem do Kit indisponível conta 1 falha e,
+ * se a retirada nunca rodou, liga `blockDispatch` (`botStopExitCode`).
+ */
+export async function stopBotWindowSends(params: {
+  store: BrevoDiariaStore;
+  push: boolean;
+  listKitSubscribers: () => Promise<KitSubscriberSummary[]>;
+  unlink: (email: string) => Promise<void>;
+  verifyUnlinked: (email: string) => Promise<boolean>;
+  log: (msg: string) => void;
+}): Promise<BotStopResult> {
+  let store = params.store;
+  const excluded = new Set<string>();
+  const failedContacts: BotStopResult["failedContacts"] = [];
+  let stopped = 0;
+  let failed = 0;
+  let blockDispatch = false;
+  const done = () => ({ store, excluded, stopped, failed, failedContacts, blockDispatch });
+  const inBrevo = store.contacts.filter((c) => c.status === "in_brevo");
+  if (!inBrevo.some((c) => parseKitSubscriberId(c.beehiiv_subscription_id).kind === "kit-valid")) {
+    return done();
+  }
+  let subs: KitSubscriberSummary[];
+  try {
+    subs = await params.listKitSubscribers();
+  } catch (e) {
+    params.log(`warn: listagem do Kit falhou (${(e as Error).message}) — cadastros automáticos NÃO retirados da fila nesta rodada (#16560).`);
+    failed = 1;
+    // O sync do Kit já barra a janela na entrada: feita a retirada uma vez, a
+    // fila não ganha gente nova da coorte e a falha não precisa segurar nada.
+    const retiredBefore = store.contacts.some((c) => c.resolution_reason === "bot_window_signup");
+    const fromMs = Date.parse(BOT_SIGNUP_WINDOW.fromIso);
+    blockDispatch =
+      params.push &&
+      !retiredBefore &&
+      inBrevo.some(
+        (c) => parseKitSubscriberId(c.beehiiv_subscription_id).kind === "kit-valid" && !(Date.parse(c.added_at) < fromMs),
+      );
+    return done();
+  }
+  for (const contact of selectBotWindowQueueExits(inBrevo, subs)) {
+    excluded.add(contact.email);
+    if (!params.push) continue;
+    // A releitura decide: o PUT pode falhar em quem já saiu da lista.
+    try {
+      await params.unlink(contact.email);
+    } catch (e) {
+      params.log(`warn: cadastro automático — desvincular da lista Brevo lançou (${(e as Error).message.replaceAll(contact.email, "<e-mail>")}).`);
+    }
+    let gone = false;
+    try {
+      gone = await params.verifyUnlinked(contact.email);
+    } catch (e) {
+      params.log(`warn: cadastro automático — releitura da lista Brevo falhou (${(e as Error).message.replaceAll(contact.email, "<e-mail>")}).`);
+    }
+    if (!gone) {
+      failed++;
+      failedContacts.push({ email: contact.email, reason: "cadastro automático: saída da lista Brevo não confirmada" });
+      continue;
+    }
+    store = applyBotWindowSuppression(store, contact.email);
+    stopped++;
+  }
+  if (excluded.size > 0) {
+    params.log(
+      params.push
+        ? `${stopped} cadastro(s) automático(s) fora da reativação (#16560), ${failed} não confirmado(s) (retentam na próxima rodada).`
+        : `${excluded.size} cadastro(s) automático(s) SAIRIA(M) da reativação (#16560, dry-run).`,
+    );
+  }
+  return done();
+}
+
+interface BotStopResult {
+  store: BrevoDiariaStore;
+  excluded: Set<string>;
+  stopped: number;
+  failed: number;
+  failedContacts: { email: string; reason: string }[];
+  blockDispatch: boolean;
+}
+
+/**
+ * `1` (fatal pro `brevo-diaria-run.ts`: a campanha do dia não sai) quando a
+ * retirada do #16560 nunca pôde ser conferida; senão o código normal. A
+ * mensagem do erro vai no log acima, onde o retry por rede a enxerga.
+ */
+export function botStopExitCode(blockDispatch: boolean, code: number, log: (msg: string) => void): number {
+  if (!blockDispatch) return code;
+  log("ERRO: retirada dos cadastros automáticos nunca conferida — campanha do dia segurada (#16560). Rode de novo com o Kit de volta.");
+  return 1;
+}
+
 // ── main ─────────────────────────────────────────────────────────────────
 
 export async function main(): Promise<number> {
@@ -3889,9 +4011,27 @@ export async function main(): Promise<number> {
   if (!apoiadores.ok) log(avisoApoiosIndisponiveis(apoiadores.reason));
   if (push) reconciliarAlarmeApoios(apoiadores, { rootDir: ROOT, log }); // #16268
 
+  // #16560: antes da avaliação, pra que ninguém da coorte receba reenvio de DOI.
+  const botStop =
+    brevoApiKey || !push
+      ? await stopBotWindowSends({
+          store,
+          push,
+          listKitSubscribers: async () => {
+            if (!kitApiKey) throw new Error("KIT_API_KEY ausente");
+            return listAllKitSubscribers({ apiKey: kitApiKey }, { status: "all" });
+          },
+          unlink: (email) => unlinkFromBrevoList(brevoApiKey!, brevoDiaria.list_id as number, email),
+          verifyUnlinked: (email) => verifyUnlinkedFromBrevoList(brevoApiKey!, brevoDiaria.list_id as number, email),
+          log,
+        })
+      : { store, excluded: new Set<string>(), stopped: 0, failed: 0, failedContacts: [], blockDispatch: false };
+  // Gravado já: a desvinculação é real mesmo se a avaliação abortar depois.
+  if (botStop.stopped > 0) writeStore(botStop.store, DEFAULT_STORE_PATH);
+
   const result = await runEvaluation({
-    contacts: inBrevo,
-    store,
+    contacts: inBrevo.filter((c) => !botStop.excluded.has(c.email)),
+    store: botStop.store,
     push,
     publicationId,
     beehiivApiKey,
@@ -3912,6 +4052,8 @@ export async function main(): Promise<number> {
     kitFrioFullyOn, // #11221
     apoiadores, // #16244
   });
+  result.failed += botStop.failed;
+  result.failedContacts.push(...botStop.failedContacts);
   if (result.keptApoiador > 0 || result.keptApoiosIndisponiveis > 0) {
     log(
       `supressão por score bloqueada (#16244): ${result.keptApoiador} por apoiador ativo, ` +
@@ -4065,6 +4207,8 @@ export async function main(): Promise<number> {
   // aqui NUNCA significa "o push falhou" (o store já reflete o progresso
   // real desta rodada); `resolveEvaluateExitCode` sinaliza isso com
   // `PARTIAL_FAILURE_EXIT_CODE`, distinto do `exit(1)` fatal.
+  // Exceção (#16560): `botStopExitCode`.
+  if (botStop.blockDispatch) return botStopExitCode(true, resolveEvaluateExitCode(result), log);
   return resolveEvaluateExitCode(result);
 }
 
