@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { dispatchFacebookMedia, facebookOutcomeEntry, rescheduleFacebookPosts } from "../scripts/publish-facebook.ts";
+import { dispatchFacebookMedia, facebookOutcomeEntry, facebookVideoStateEntry, findExistingFacebookPost, rescheduleFacebookPosts } from "../scripts/publish-facebook.ts";
 import { retractFacebookScheduledPost } from "../scripts/retract-social-destaque.ts";
 import { fetchVideoState } from "../scripts/verify-facebook-posts.ts";
 import { findFacebookVideoPostId, measureFacebookPost } from "../scripts/lib/facebook-rotation-measure.ts";
@@ -96,6 +96,55 @@ describe("#16582 vídeo único no Facebook", () => {
       assert.equal(calls.some((c) => c.url.endsWith("/feed")), apaga);
       t.mock.restoreAll();
     }
+  });
+
+  const ctx = { pageId: "p", pageSlug: "diaria", destaque: "d1", scheduledAt: "2026-12-26T18:00:00-03:00" };
+  const store = (t: TestContext) => {
+    const dir = mkdtempSync(join(tmpdir(), "fbvideo-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    return join(dir, "06-social-published.json");
+  };
+  const recorded = (path: string, deps: GraphDeps) =>
+    dispatchFacebookMedia({
+      pageId: "p", pageToken: "tok", apiVersion: "v25.0", caption: "legenda", scheduledAt: ctx.scheduledAt,
+      imagePath: "/inexistente.jpg", carouselImageUrls: normal, carouselFormat: "atual", video, label: "facebook/d1",
+      sleep: async () => {}, deps,
+      onVideoState: (o) => appendSocialPosts(path, [facebookVideoStateEntry(o, ctx)]),
+    });
+
+  it("#17062: interrompido na espera, o vídeo já está registrado e a retomada o pula", async (t) => {
+    const path = store(t);
+    const { deps } = mockGraph(t, (c) => (c.url.endsWith("/videos") ? json({ id: "v1" }) : json({ status: { video_status: "processing" } })));
+    let waiting!: () => void;
+    const reached = new Promise<void>((r) => (waiting = r));
+    // A espera nunca volta: é o processo morto no meio dela.
+    deps.sleep = () => (waiting(), new Promise<void>(() => {}));
+    void recorded(path, deps);
+    await reached;
+    const existing = findExistingFacebookPost(readSocialPublished(path).posts, "diaria", "d1");
+    assert.ok(existing, "retomada reenviaria o vídeo");
+    assert.deepEqual(
+      [existing.status, existing.fb_post_id, existing.media_format, existing.video_processing],
+      ["scheduled", "v1", "video", "pendente"],
+    );
+  });
+
+  it("#17062: vídeo recusado e apagado deixa o registro refazível antes da reserva; a entry final substitui", async (t) => {
+    const path = store(t);
+    let antesDaReserva: PostEntry[] | undefined;
+    const { deps } = mockGraph(t, (c) => {
+      if (c.url.endsWith("/videos")) return json({ id: "v1" });
+      if (c.url.includes("fields=status")) return json({ status: { video_status: "error" } });
+      if (c.method === "DELETE") return json({ success: true });
+      antesDaReserva ??= readSocialPublished(path).posts;
+      return carousel(c);
+    });
+    const r = await recorded(path, deps);
+    assert.deepEqual(antesDaReserva?.map((p) => [p.status, p.video_processing]), [["failed", undefined]]);
+    appendSocialPosts(path, [facebookOutcomeEntry(r.outcome, { ...ctx, format: r.format, carouselFormat: r.carouselFormat })]);
+    const posts = readSocialPublished(path).posts;
+    assert.equal(posts.length, 1);
+    assert.deepEqual([posts[0].status, posts[0].fb_post_id, posts[0].video_processing], ["scheduled", "p_feed", undefined]);
   });
 
   const entry: PostEntry = {
