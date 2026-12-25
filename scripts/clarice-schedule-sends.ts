@@ -78,6 +78,7 @@ import {
   relinkPreviewBeforeManualSend,
   pushRelinkedHtmlToDrafts,
   campaignHtmlHash,
+  campaignHtmlCompareHash,
   markTestSent,
 } from "./monthly-relink-to-diaria.ts"; // #16289
 
@@ -202,6 +203,7 @@ interface CampaignEntry {
   scheduleAcceptedAt?: string;
   /** #16289: ver `DraftHtmlCampaign`. */
   htmlHash?: string;
+  htmlCompareHash?: string;
   testSentAt?: string;
   testHtmlHash?: string;
 }
@@ -643,6 +645,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
             scheduledAt: scheduledAtFor(sendsSummary.sends, s.n),
             status: "draft",
             htmlHash: campaignHtmlHash(html),
+            htmlCompareHash: campaignHtmlCompareHash(html),
           };
           campaigns.push(c);
           byKey.set(key, c);
@@ -678,6 +681,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
           scheduledAt: scheduledAtFor(sendsSummary.sends, s.n),
           status: "draft",
           htmlHash: campaignHtmlHash(html),
+          htmlCompareHash: campaignHtmlCompareHash(html),
         };
         campaigns.push(c);
         byKey.set(key, c);
