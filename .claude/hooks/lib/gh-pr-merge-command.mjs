@@ -1096,6 +1096,8 @@ function apiMergeArgs(args, appends) {
   let bodyFromFile = false;
   /** Alguma palavra pode virar flag/método/campo em execução (#10689 C). */
   let uncertain = appends;
+  /** Flags que o shell ainda vai expandir (só para a mensagem, #16659). */
+  const expandedFlags = [];
   const positional = [];
   const fields = [];
   const take = (flag, value) => {
@@ -1117,7 +1119,10 @@ function apiMergeArgs(args, appends) {
     if (w.startsWith("--") && w.length > 2) {
       const eq = w.indexOf("=");
       const flag = eq > 0 ? w.slice(0, eq) : w;
-      if (isExpanded(flag)) uncertain = true; // `--$F=…`
+      if (isExpanded(flag)) {
+        uncertain = true; // `--$F=…`
+        expandedFlags.push(flag);
+      }
       if (eq > 0) take(flag, w.slice(eq + 1));
       else if (API_VALUE_FLAGS.has(w)) {
         take(w, args[k + 1]);
@@ -1131,6 +1136,7 @@ function apiMergeArgs(args, appends) {
       for (let c = 1; c < w.length; c++) {
         if (MARKER_RE.test(w[c]) || w[c] === "$") {
           uncertain = true; // `-$F`: a letra da flag só existe em execução
+          expandedFlags.push(w);
           break;
         }
         if (!API_SHORT_VALUE.has(w[c])) continue;
@@ -1157,8 +1163,11 @@ function apiMergeArgs(args, appends) {
     else if (idx !== endIdx && startsWithExpansion(w)) uncertain = true;
     else if (idx === endIdx && splitsIntoWords(w)) uncertain = true;
   });
+  // #16659: o que a mensagem de bloqueio cita. Não entra na decisão.
+  const expansion = expansionNames([...expandedFlags, method ?? "", ...positional]);
+  const cite = (inv) => (inv && expansion ? Object.defineProperty(inv, "expansion", { value: expansion }) : inv);
   // `xargs gh api …` sem endpoint: ele vem do stdin — fail-closed.
-  if (endIdx === -1) return uncertain ? opaqueInvocation("endpoint") : null;
+  if (endIdx === -1) return uncertain ? cite(opaqueInvocation("endpoint")) : null;
   const segs = normalizeApiPath(positional[endIdx]);
   const lower = segs.map((s) => s.toLowerCase());
   if ((segs.length === 1 && lower[0] === "graphql") || (segs.length === 2 && lower[0] === "api" && lower[1] === "graphql")) {
@@ -1167,7 +1176,23 @@ function apiMergeArgs(args, appends) {
   // Sem `-X`, o gh usa POST quando há campos/corpo e GET quando não há.
   const effective = method === null ? (hasBody ? "POST" : "GET") : method;
   if (!uncertain && !isOpaque(effective) && READ_METHODS.has(effective.toUpperCase())) return null;
-  return restMergeArgs(segs, isOpaque(effective) ? SUBST : effective.toUpperCase());
+  return cite(restMergeArgs(segs, isOpaque(effective) ? SUBST : effective.toUpperCase()));
+}
+
+/**
+ * Só os NOMES do que o shell ainda vai expandir (`$R`, `$(…)`), numa linha
+ * curta. Nunca o resto da palavra, o default de `${V:-…}` nem o corpo de
+ * `$(…)`: a mensagem de bloqueio não pode ecoar valor de header ou token.
+ */
+function expansionNames(words) {
+  const names = new Set();
+  const re = /[\u0001\u0003]\$(?:\{[#!]?([A-Za-z_]\w*|[0-9@*])|([A-Za-z_]\w*|[0-9@*#?$!-]))|[\u0000\u0004]/g;
+  for (const m of words.join(" ").matchAll(re)) {
+    const name = m[1] ?? m[2];
+    names.add(name === undefined ? "$(…)" : `$${name}`);
+  }
+  const text = [...names].join(", ");
+  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
 /**
@@ -1848,12 +1873,16 @@ export function findGhPrMergeInvocations(command, opts = {}) {
 // do `<<'D'`: nem pipe, nem `&&`), (2) o delimitador é aspado (sem aspas o
 // bash expande `$(...)` do corpo antes de entregá-lo) e (3) o corpo não cita
 // `gh` como palavra nem `merge` — um script que chama o merge (`subprocess`,
-// `execSync`, `curl …/merge`) continua lido, fail-closed. O resto do comando
+// `execSync`, `curl …/merge`) continua lido, fail-closed. `merge` seguido de
+// letra minúscula que não seja `s` é outra palavra (`merged` em
+// `cleanup-merged-worktrees.ts`, `mergeada`) e não conta (#16556);
+// `mergePullRequest`/`mergeBranch`/`merges` contam. O resto do comando
 // (linha do cabeçalho e o que vem depois do fecho) segue lido inteiro, como
 // sempre. O interpretador poder rodar um merge OFUSCADO é o mesmo limite de
 // `python3 -c '…'` e de script em arquivo (topo do módulo).
 const INTERP_HEAD_RE = new RegExp(`^((?:${CAT_PREFIX_ITEM})*)(?:python3?|node)(?: -)? <<${DELIM}$`);
-const MERGE_TEXT_RE = /(?:^|[^A-Za-z0-9_-])gh(?:\.exe)?(?:[^A-Za-z0-9_-]|$)|merge/i;
+// Sem a flag `i`: o lookahead precisa distinguir `merged` de `mergeBranch`.
+const MERGE_TEXT_RE = /(?:^|[^A-Za-z0-9_-])[Gg][Hh](?:\.[Ee][Xx][Ee])?(?:[^A-Za-z0-9_-]|$)|[Mm][Ee][Rr][Gg][Ee](?![a-rt-zà-ÿ])/;
 
 /**
  * `command` com o corpo do heredoc do interpretador removido (cabeçalho, fecho
