@@ -432,7 +432,7 @@ export interface ClaimRegistryPort {
   unclaim(kind: string, sessionId: string, target: ClaimIssueTarget, tag: string): { ok: boolean; reason: string };
 }
 
-function defaultClaimRegistry(cwd: string): ClaimRegistryPort {
+export function defaultClaimRegistry(cwd: string): ClaimRegistryPort {
   return {
     localTag: machineTag(),
     holders: (target) =>
