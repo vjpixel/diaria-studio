@@ -9,9 +9,10 @@
  *    automação nossa (a pessoa não fez nada);
  *  - cancelamento no Kit em dia igual ou posterior ao da saída (store e
  *    snapshots diários): se está ativo agora, foi reativado. A reativação não
- *    muda `created_at` nem dispara `activate`. Vale também o descadastro que
- *    NÓS fizemos, dos logs locais: o do próprio dia ainda não está no store
- *    (#16997);
+ *    muda `created_at` nem dispara `activate`;
+ *  - descadastro que NÓS fizemos (logs locais) em instante igual ou posterior
+ *    ao da saída: o do próprio dia ainda não está no store (#16997). Aqui a
+ *    comparação é por instante, não por dia;
  *  - webhook `activate` recebido depois da saída.
  * Quem NÓS reativamos em lote (`data/kit-frio/reativacao-*.jsonl`, #11801)
  * nunca sai `confirmada`: `active` ali não prova ato da pessoa. Sem esses
@@ -172,6 +173,8 @@ export type ReadKitActivations = (kitSubscriberId: number) => Promise<string[]>;
 export type ReadKitCancellations = ((kitSubscriberId: number, email: string) => Promise<string[]>) & {
   /** Fomos nós que reativamos em lote? `null` = registro dos lotes ausente ou ilegível. */
   reativadoPorNos?: (kitSubscriberId: number, email: string) => boolean | null;
+  /** Instantes (ms) dos descadastros feitos por nós. Lança se não der pra ler. */
+  descadastrosNossos?: (kitSubscriberId: number) => number[];
 };
 export type ConferenciaInscricao = "confirmada" | "nao_confirmada" | "ambigua";
 
@@ -196,7 +199,10 @@ export async function conferirInscricaoAposSaida(
   if (!automated && createdMs > saidaMs) return confirmada;
   const exitDay = new Date(saidaMs).toISOString().slice(0, 10);
   const cancelled = await readCancellations(kit.id, kit.email_address);
-  if (cancelled.some((at) => at.slice(0, 10) >= exitDay)) return porNos === null ? "ambigua" : confirmada;
+  const nossos = readCancellations.descadastrosNossos?.(kit.id) ?? [];
+  if (cancelled.some((at) => at.slice(0, 10) >= exitDay) || nossos.some((ms) => ms >= saidaMs)) {
+    return porNos === null ? "ambigua" : confirmada;
+  }
   const activated = (await readActivations(kit.id)).some((at) => {
     const ms = Date.parse(at);
     if (!(ms > saidaMs)) return false;
@@ -239,9 +245,9 @@ function readBulkReactivations(dir: string): { ids: Set<number>; emails: Set<str
 const OUR_UNSUB_LOGS = ["brevo-diaria/transactional-unsubs-log.jsonl", "brevo-diaria/kit-sem-abertura-log.jsonl", "brevo-diaria/envio-brevo-orphans-log.jsonl"];
 const OUR_UNSUB_EVENTS: unknown[] = ["kit_unsubscribed", "orphan_opted_out"];
 
-/** `ts` dos descadastros feitos por nós. Arquivo ausente = nenhum; ilegível LANÇA. */
-function readOurCancellations(paths: string[], kitSubscriberId: number): string[] {
-  const out: string[] = [];
+/** Instantes dos descadastros feitos por nós. Arquivo ausente = nenhum; ilegível LANÇA. */
+function readOurCancellations(paths: string[], kitSubscriberId: number): number[] {
+  const out: number[] = [];
   for (const path of paths) {
     let raw: string;
     try {
@@ -260,14 +266,15 @@ function readOurCancellations(paths: string[], kitSubscriberId: number): string[
         throw new Error(`${path}: linha ${i + 1} ilegível`);
       }
       if (!OUR_UNSUB_EVENTS.includes(rec.event) || rec.kit_subscriber_id !== kitSubscriberId) continue;
-      if (typeof rec.ts !== "string") throw new Error(`${path}: linha ${i + 1} sem ts`);
-      out.push(rec.ts);
+      const ms = typeof rec.ts === "string" ? Date.parse(rec.ts) : NaN;
+      if (!Number.isFinite(ms)) throw new Error(`${path}: linha ${i + 1} sem ts válido`);
+      out.push(ms);
     }
   }
   return out;
 }
 
-/** Cancelamentos vistos no store (roster e webhook), nos snapshots diários e nos nossos logs. */
+/** Cancelamentos vistos no store (roster e webhook), e nos snapshots diários; os nossos logs saem em `descadastrosNossos`. */
 export function kitCancellationsFromStore(
   dbPath: string = DEFAULT_DB_PATH,
   snapshotRoot: string = snapshotRootDefault(dirname(dirname(dbPath))),
@@ -304,8 +311,9 @@ export function kitCancellationsFromStore(
       db.close();
     }
     const fromSnapshots = listSubscriberStateSnapshotDates(snapshotRoot).filter((d) => cancelledOn(d).has(kitSubscriberId));
-    return [...fromStore, ...fromSnapshots, ...readOurCancellations(ourLogPaths, kitSubscriberId)];
+    return [...fromStore, ...fromSnapshots];
   };
+  read.descadastrosNossos = (kitSubscriberId) => readOurCancellations(ourLogPaths, kitSubscriberId);
   read.reativadoPorNos = (kitSubscriberId, email) => {
     if (bulk === undefined) bulk = readBulkReactivations(reativacaoDir);
     return bulk === null ? null : bulk.ids.has(kitSubscriberId) || bulk.emails.has(email.trim().toLowerCase());

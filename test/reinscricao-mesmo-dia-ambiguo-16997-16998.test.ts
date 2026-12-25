@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { conferirInscricaoAposSaida, kitCancellationsFromStore } from "../scripts/lib/reinscricao-apos-saida.ts";
-import { registrarEAvisarAmbiguo } from "../scripts/lib/reinscricao-ambigua-alarm.ts";
+import { MAX_ISSUES_AMBIGUO_POR_RODADA, registrarEAvisarAmbiguo } from "../scripts/lib/reinscricao-ambigua-alarm.ts";
 import { openDiariaSubscribersDb } from "../scripts/lib/diaria-subscribers-db.ts";
 import type { GhRunFn } from "../scripts/lib/alarm-issues.ts";
 
@@ -25,9 +25,9 @@ async function inData(fn: (data: string) => Promise<void> | void): Promise<void>
 }
 
 const EXIT = Date.parse("2026-12-20T10:00:00Z");
-const conferir = (data: string) =>
+const conferir = (data: string, saida = EXIT) =>
   conferirInscricaoAposSaida(
-    EXIT,
+    saida,
     { id: 42, state: "active", created_at: "2026-01-01T00:00:00Z", email_address: "a@example.com" },
     async () => [],
     kitCancellationsFromStore(join(data, "diaria-subscribers", "s.db")),
@@ -50,6 +50,22 @@ describe("descadastro nosso do próprio dia conta como cancelamento (#16997)", (
         assert.equal(await conferir(data), "confirmada");
       }));
   }
+
+  it("pedido novo no mesmo dia, depois do nosso descadastro, não é confirmado por ele", () =>
+    inData(async (data) => {
+      writeFileSync(join(data, "brevo-diaria", "transactional-unsubs-log.jsonl"), line(42, "kit_unsubscribed"));
+      assert.equal(await conferir(data, Date.parse("2026-12-24T14:00:00Z")), "nao_confirmada");
+      assert.equal(await conferir(data, Date.parse("2026-12-24T08:30:00Z")), "confirmada");
+    }));
+
+  it("ts inválido lança", () =>
+    inData(async (data) => {
+      writeFileSync(
+        join(data, "brevo-diaria", "transactional-unsubs-log.jsonl"),
+        JSON.stringify({ ts: "ontem", event: "kit_unsubscribed", kit_subscriber_id: 42 }) + "\n",
+      );
+      await assert.rejects(conferir(data), /sem ts válido/);
+    }));
 
   it("log ilegível lança, sem citar a linha", () =>
     inData(async (data) => {
@@ -76,10 +92,26 @@ describe("ambíguo gera aviso idempotente por id do Kit (#16998)", () => {
     return { created, run };
   };
 
+  it("teto de issues por rodada; o excedente sai na rodada seguinte", () =>
+    inData((data) => {
+      const gh = fakeGh();
+      const base = { logPath: join(data, "amb.jsonl"), statePath: join(data, "state.json"), run: gh.run };
+      const rodada = () => {
+        const opts = { ...base, budget: { tentativas: 0 } };
+        for (let id = 1; id <= MAX_ISSUES_AMBIGUO_POR_RODADA + 2; id++) {
+          registrarEAvisarAmbiguo("evaluate", id, "pedido_sem_data", opts);
+        }
+      };
+      rodada();
+      assert.equal(gh.created.length, MAX_ISSUES_AMBIGUO_POR_RODADA);
+      rodada();
+      assert.equal(gh.created.length, MAX_ISSUES_AMBIGUO_POR_RODADA + 2);
+    }));
+
   it("uma issue por id, sem e-mail; repetição e outro caminho não reabrem", () =>
     inData((data) => {
       const gh = fakeGh();
-      const opts = { logPath: join(data, "amb.jsonl"), statePath: join(data, "state.json"), run: gh.run };
+      const opts = { logPath: join(data, "amb.jsonl"), statePath: join(data, "state.json"), run: gh.run, budget: { tentativas: 0 } };
       registrarEAvisarAmbiguo("evaluate", 42, "pedido_sem_data", opts);
       registrarEAvisarAmbiguo("transacional", 42, "automacao_pos_saida", opts);
       assert.equal(gh.created.length, 1);
@@ -91,7 +123,7 @@ describe("ambíguo gera aviso idempotente por id do Kit (#16998)", () => {
 
   it("gh fora do ar não lança e a rodada seguinte tenta de novo", () =>
     inData((data) => {
-      const opts = { logPath: join(data, "amb.jsonl"), statePath: join(data, "state.json") };
+      const opts = { logPath: join(data, "amb.jsonl"), statePath: join(data, "state.json"), budget: { tentativas: 0 } };
       registrarEAvisarAmbiguo("evaluate", 42, "pedido_sem_data", { ...opts, run: fakeGh(true).run });
       const gh = fakeGh();
       registrarEAvisarAmbiguo("evaluate", 42, "pedido_sem_data", { ...opts, run: gh.run });

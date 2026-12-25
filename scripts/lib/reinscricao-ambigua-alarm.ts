@@ -3,8 +3,12 @@
  *
  * Pedido de saída sem decisão não escreve nada no contato, então a pessoa segue
  * recebendo. Além da lista local, abre UMA issue por id do Kit (sem e-mail).
- * Família `evento`: issue fechada pelo editor não volta na rodada seguinte.
- * Falha do `gh` só avisa; a próxima rodada que vir o mesmo caso tenta de novo.
+ * Família `evento`: com o estado local presente, o `gh` não é reconsultado e a
+ * issue fechada continua fechada. Sem o estado (perdido ou ilegível), ela é
+ * achada pelo marcador e REABERTA.
+ * No máximo {@link MAX_ISSUES_AMBIGUO_POR_RODADA} ids sem issue conhecida por
+ * execução; o excedente e a falha do `gh` só avisam, e a próxima rodada que
+ * vir o mesmo caso tenta de novo.
  */
 
 import { dirname, resolve } from "node:path";
@@ -21,12 +25,17 @@ import { registrarAmbiguo, type AmbiguidadeMotivo } from "./reinscricao-apos-sai
 
 const DATA_DIR = dirname(dirname(DEFAULT_DB_PATH));
 const CHECK = "brevo-kit-saida-ambigua";
+export const MAX_ISSUES_AMBIGUO_POR_RODADA = 5;
+/** Um processo = uma rodada. */
+const rodada = { tentativas: 0 };
 
 export interface AvisoAmbiguoOptions {
   /** Lista local; ausente usa a de `registrarAmbiguo`. */
   logPath?: string;
   statePath?: string;
   run?: GhRunFn;
+  /** Contador do teto; ausente usa o do processo. */
+  budget?: { tentativas: number };
 }
 
 export function registrarEAvisarAmbiguo(
@@ -55,6 +64,15 @@ export function registrarEAvisarAmbiguo(
     const state = loadAlarmIssuesState(statePath);
     const key = alarmIssueStateKey(finding.check, finding.fingerprint);
     const cached = state[key];
+    if (!cached) {
+      const budget = opts.budget ?? rodada;
+      // Conta a tentativa, não o sucesso: também limita as chamadas com o `gh` fora do ar.
+      if (budget.tentativas >= MAX_ISSUES_AMBIGUO_POR_RODADA) {
+        console.error(`aviso: issue do ambíguo do Kit ${kitSubscriberId} adiada (teto de ${MAX_ISSUES_AMBIGUO_POR_RODADA} por rodada).`);
+        return;
+      }
+      budget.tentativas++;
+    }
     const r = ensureAlarmIssue(finding, cached, dirname(DATA_DIR), opts.run);
     if (r.issueNumber === null || r.url === null || r.action === "failed") {
       console.error(`aviso: issue do ambíguo do Kit ${kitSubscriberId} não aberta (${r.error}).`);
