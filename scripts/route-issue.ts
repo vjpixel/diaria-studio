@@ -371,6 +371,9 @@ export interface RouteIssueOptions {
   /** #16605 — sessão de origem, gravada no comentário. O scan do
    * `/diaria-desbloqueia` só trata como revisão a rota com origem própria. */
   origem?: RouteOrigem;
+  /** #16968 — marcador oculto no fim do comentário, para o chamador reconhecer
+   * a própria rota. Entra no dedup: trailer diferente gera comentário novo. */
+  commentTrailer?: string;
   /** #14557 — remover `decisao-registrada` ao rotear para `overnight`/
    * `develop`. Caso de origem: decisão do editor que fechou só parte do
    * trabalho, com o resto mecânico; a label de proveniência (#6223, nunca
@@ -930,7 +933,8 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
     (options.clearDecisionLabel && toRemove.includes(DECISION_PROVENIENCE_LABEL)
       ? `\n\nLabel \`${DECISION_PROVENIENCE_LABEL}\` removida (--clear-decision-label, #14557): a decisão registrada ` +
         "fechou só parte do trabalho; o restante volta à fila."
-      : "");
+      : "") +
+    (options.commentTrailer ? `\n\n${options.commentTrailer}` : "");
   let commentAction: CommentAction;
   // #16204 — dedup só contra o ÚLTIMO roteamento confiável da thread: rota A,
   // B, A precisa regravar A, senão o marcador mais recente fica em B.
