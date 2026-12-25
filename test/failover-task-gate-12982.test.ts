@@ -56,7 +56,7 @@ function memMemory(initial: LastKnownLease | null = null) {
 
 const neoLease = serializeLease({ host: "neo", until: new Date(T0.getTime() + 5 * 3600_000).toISOString() });
 const critical = { name: "Diaria-Shorts-Instagram", failover: "critical" as const };
-const linux = { platform: "linux" as const };
+const linux = { platform: "linux" as const, host: "300" };
 
 function deps(over: Partial<FailoverGateDeps> = {}): FailoverGateDeps {
   return { env: ENV, platformConfig: PLATFORM, makeKv: kvWith({}).makeKv, now: () => T0, ...linux, memory: memMemory(), ...over };
@@ -133,6 +133,53 @@ describe("runFailoverGate", () => {
     assert.equal(naoCritical.proceed, true, "só a critical é recusada no Windows");
   });
 
+  it("#16987: critical fora do 300 sem a flag é recusada (Mac, outro Linux, hostname vazio), sem tocar o KV", async () => {
+    const fora: Partial<FailoverGateDeps>[] = [
+      { platform: "darwin", host: "mac-studio.local" },
+      { platform: "darwin", host: "300" },
+      { platform: "linux", host: "outro-linux" },
+      { platform: "linux", host: "" },
+    ];
+    for (const maquina of fora) {
+      let made = 0;
+      // Kill switch ligado de propósito: ele só vale no 300.
+      const r = await runFailoverGate(critical, "300", deps({
+        ...maquina,
+        env: { ...ENV, DIARIA_FAILOVER_LEASE: "off" },
+        makeKv: () => {
+          made++;
+          throw new Error("não devia montar");
+        },
+      }));
+      assert.equal(!r.proceed && r.code, 1, JSON.stringify(maquina));
+      assert.match(r.message ?? "", /roda no 300/);
+      assert.equal(made, 0);
+    }
+  });
+
+  it("#16987: run-task.ts repassa a máquina ao gate e não roda passo nenhum fora do 300", async () => {
+    let steps = 0;
+    const { value: code, err } = await quiet(() =>
+      runTaskMain(["--task", "Diaria-Shorts-Instagram"], ROOT, {
+        gate: { env: ENV, platformConfig: PLATFORM, makeKv: kvWith({}).makeKv, now: () => T0, platform: "darwin", host: "mac-studio.local", memory: memMemory() },
+        readDotenv: () => null,
+        runner: {
+          syncCode: () => {
+            steps++;
+            throw new Error("não devia sincronizar");
+          },
+          execStep: () => {
+            steps++;
+            throw new Error("não devia rodar passo");
+          },
+        },
+      }),
+    );
+    assert.equal(code, 1);
+    assert.equal(steps, 0);
+    assert.match(err.join("\n"), /roda no 300/);
+  });
+
   it("F2: critical no 300 com lease do Neo cede com exit 0, em stderr (warn)", async () => {
     const kv = kvWith({ [SCHEDULER_LEASE_KEY]: neoLease });
     const r = await runFailoverGate(critical, "300", deps({ makeKv: kv.makeKv }));
@@ -204,7 +251,7 @@ describe("run-task.ts main — gate integrado", () => {
     let steps = 0;
     const { value: code, err } = await quiet(() =>
       runTaskMain(["--task", "Diaria-Shorts-Instagram"], ROOT, {
-        gate: { env: ENV, platformConfig: PLATFORM, makeKv: kv.makeKv, now: () => T0, platform: "linux", memory: memMemory() },
+        gate: { env: ENV, platformConfig: PLATFORM, makeKv: kv.makeKv, now: () => T0, platform: "linux", host: "300", memory: memMemory() },
         readDotenv: () => ({}),
         runner: {
           syncCode: () => {
@@ -225,7 +272,7 @@ describe("run-task.ts main — gate integrado", () => {
   it("task não-critical rodada com --failover-standby: exit 1 sem rodar", async () => {
     const { value: code } = await quiet(() =>
       runTaskMain(["--task", "Diaria-GA4-Sync", "--failover-standby"], fakeRoot(), {
-        gate: { env: ENV, platformConfig: PLATFORM, makeKv: kvWith({}).makeKv, platform: "linux", memory: memMemory() },
+        gate: { env: ENV, platformConfig: PLATFORM, makeKv: kvWith({}).makeKv, platform: "linux", host: "300", memory: memMemory() },
         readDotenv: () => ({}),
         readGitBranch: () => "master",
         runner: {
@@ -245,7 +292,7 @@ describe("run-task.ts main — gate integrado", () => {
     const { value: code } = await quiet(() =>
       runTaskMain(["--task", "Diaria-Shorts-Instagram", "--failover-standby"], root, {
         // Sem gate.env: o env do gate sai do .env + processEnv.
-        gate: { platformConfig: PLATFORM, makeKv: kv.makeKv, now: () => T0, platform: "linux", memory: memMemory() },
+        gate: { platformConfig: PLATFORM, makeKv: kv.makeKv, now: () => T0, platform: "linux", host: "300", memory: memMemory() },
         readDotenv: () => ({ ...ENV, SO_NO_DOTENV_12982: "do-arquivo", CLOUDFLARE_ACCOUNT_ID: "acc-do-arquivo" }),
         readGitBranch: () => "master",
         processEnv: { CLOUDFLARE_ACCOUNT_ID: "acc-do-ambiente", CLOUDFLARE_WORKERS_TOKEN: "" },
@@ -275,7 +322,7 @@ describe("run-task.ts main — gate integrado", () => {
     let usedReal = 0;
     const { value: code } = await quiet(() =>
       runTaskMain(["--task", "Diaria-Shorts-Instagram"], root, {
-        gate: { env: ENV, platformConfig: PLATFORM, makeKv: kv.makeKv, now: () => T0, platform: "linux", memory: memMemory() },
+        gate: { env: ENV, platformConfig: PLATFORM, makeKv: kv.makeKv, now: () => T0, platform: "linux", host: "300", memory: memMemory() },
         readDotenv: () => ({}),
         execTsxStep: () => {
           usedReal++;
@@ -297,7 +344,7 @@ describe("run-task.ts main — gate integrado", () => {
 
 describe("#12993: run do Neo — checkout, .env e KV", () => {
   const standbyDeps = (over: Record<string, unknown> = {}) => ({
-    gate: { platformConfig: PLATFORM, makeKv: kvWith({ [SCHEDULER_LEASE_KEY]: neoLease }).makeKv, now: () => T0, platform: "linux" as const, memory: memMemory() },
+    gate: { platformConfig: PLATFORM, makeKv: kvWith({ [SCHEDULER_LEASE_KEY]: neoLease }).makeKv, now: () => T0, platform: "linux" as const, host: "300", memory: memMemory() },
     readDotenv: () => ({ ...ENV }),
     readGitBranch: () => "master",
     execTsxStep: () => {
@@ -318,7 +365,7 @@ describe("#12993: run do Neo — checkout, .env e KV", () => {
       const { value: code, err } = await quiet(() =>
         runTaskMain(["--task", "Diaria-Shorts-Instagram", "--failover-standby"], root, {
           ...standbyDeps({ readGitBranch: () => "overnight/fix-123-x" }),
-          gate: { platformConfig: PLATFORM, makeKv: kv.makeKv, now: () => T0, platform: "linux", memory: memMemory() },
+          gate: { platformConfig: PLATFORM, makeKv: kv.makeKv, now: () => T0, platform: "linux", host: "300", memory: memMemory() },
         }),
       );
       assert.equal(code, 1);
@@ -371,7 +418,7 @@ describe("#12993: run do Neo — checkout, .env e KV", () => {
       const kv = kvWith({ [SCHEDULER_LEASE_KEY]: neoLease });
       const { value: code, err } = await quiet(() =>
         runTaskMain(["--task", "Diaria-Shorts-Instagram"], root, {
-          gate: { env: ENV, platformConfig: PLATFORM, makeKv: kv.makeKv, now: () => T0, platform: "linux", memory: memMemory() },
+          gate: { env: ENV, platformConfig: PLATFORM, makeKv: kv.makeKv, now: () => T0, platform: "linux", host: "300", memory: memMemory() },
           readDotenv: () => {
             throw new Error(".env ilegível em X: EACCES");
           },
@@ -407,7 +454,7 @@ describe("#12993: run do Neo — checkout, .env e KV", () => {
       const kv = kvWith({ [SCHEDULER_LEASE_KEY]: neoLease });
       const { value: code, err } = await quiet(() =>
         runTaskMain(["--task", "Diaria-Shorts-Instagram"], root, {
-          gate: { env: ENV, platformConfig: PLATFORM, makeKv: kv.makeKv, now: () => T0, platform: "linux", memory: memMemory() },
+          gate: { env: ENV, platformConfig: PLATFORM, makeKv: kv.makeKv, now: () => T0, platform: "linux", host: "300", memory: memMemory() },
           processEnv: {},
         }),
       );
