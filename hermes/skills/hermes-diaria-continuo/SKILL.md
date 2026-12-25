@@ -201,10 +201,8 @@ registrar no relatório, não trabalhar.
 
 #### Regra dura: NUNCA parsear saída do `gh` com Python ad-hoc
 
-Observado no 1º tick da v0.5.0 (28/08, 01:44–01:47): 3 tracebacks seguidos
-(`'list' object has no attribute 'get'`, `KeyError: 'filename'`) de one-liners
-Python adivinhando o schema do `gh` — cada palpite errado queima um turno e
-uma chamada da cota free. O `gh` já embute `--jq`; usar SEMPRE as receitas:
+Palpite de schema em Python queima turno e cota
+(`references/rationale-extraido-16972.md` §1). O `gh` já embute `--jq`; usar SEMPRE as receitas:
 
 ```bash
 gh pr list --author @me --state open --json number,title,headRefName \
@@ -237,11 +235,7 @@ ordem:
    <ref>"`. Nunca mergear por inércia.
 
    **PR com label `continuo-rejeitado` (#7567) tem dono declarado — decidir,
-   não ignorar.** Desde #7567, `gate=reject` de `continuo-pr-review.sh`
-   labela a PR na 1ª vez que ela é rejeitada (mesmo mecanismo de
-   `continuo-escalado`, #7446 item 2) — antes disso `reject` não tinha
-   NENHUM sinal persistente além de um comentário que se deduplica sozinho a
-   partir da 2ª vez. Ao
+   não ignorar.** Histórico: `references/rationale-extraido-16972.md` §2. Ao
    achar uma PR com esse label neste passo, decidir e agir, nunca só contar
    no relatório: (a) branch `continuo/*` com causa consertável (mesma
    disciplina do §3b — CI vermelho, achado pontual, diff pequeno) → push do
@@ -379,6 +373,10 @@ Para cada issue elegível (após claim):
    também (fail-closed, mesma disciplina do guard de caminho sensível do
    §3 passo 2: não sabe responder ⇒ não arrisca). Ver
    `scripts/lib/continuo-coherence-gate.ts` pro que o gate mede.
+   `exit 4` (#16972, branch enviada sem PR) → reivindicar e, no passo 2,
+   **não reimplementar**: no prompt, trocar "Implemente a issue #N" por
+   "Retome a branch {nome} do origin (`git switch`, ou o worktree que já a
+   tem), sem criar outra, e abra a PR", mantendo o resto (tipo, marcador).
 1. **Claim é LEASE de trabalho imediato, nunca reserva de fila** (regra dura,
    #6443; porquê em `references/rationale-extraido-16805.md` §1). Usar sempre
    `$SESSION_ID` (passo 1.3), nunca um literal fixo:
