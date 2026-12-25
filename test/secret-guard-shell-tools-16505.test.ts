@@ -9,7 +9,8 @@ const SECRET = "sk_" + "live_" + "a1B2c3D4".repeat(4);
 /** Disco falso: só os arquivos dados, todos sob `/w`. */
 const FILES: Record<string, string> = { "/w/clean-1234.md": "texto limpo", "/w/leak-1234.md": `x ${SECRET}` };
 const readFake = (p: string) => {
-  const text = FILES[p.replaceAll("\\", "/").replace(/^[A-Za-z]:/, "")];
+  // no Linux `C:/w/x` não é absoluto e chega como `/w/C:/w/x`
+  const text = FILES[p.replaceAll("\\", "/").replace(/^.*[A-Za-z]:/, "")];
   if (text === undefined) throw new Error("ENOENT");
   return text;
 };
@@ -85,5 +86,29 @@ describe("#16505: sintaxe PowerShell", () => {
 
   it("Set-Location vira cd", () => {
     assert.equal(fromPowerShell("Set-Location -Path C:\\x; gh pr list"), "cd C:/x; gh pr list");
+  });
+});
+
+describe("#16505: --body-file com expressão PowerShell é negado", () => {
+  for (const cmd of [
+    "gh pr comment 1 --body-file (Join-Path $pwd leak-1234.md)",
+    "gh pr comment 1 --body-file (Resolve-Path leak-1234.md)",
+    "gh pr comment 1 --body-file (Get-Item leak-1234.md).FullName",
+    "gh pr comment 1 --body-file=(Join-Path . clean-1234.md)",
+    "gh pr comment 1 -F (Join-Path . clean-1234.md)",
+    "gh pr comment 1 --body-file $(Join-Path . clean-1234.md)",
+    'gh pr comment 1 --body-file "$(Join-Path . clean-1234.md)"',
+    "gh pr comment 1 --body-file @('clean-1234.md')",
+    "gh pr comment 1 --body-file `\n  (Join-Path . clean-1234.md)",
+    "gh release create v1 --notes-file (Join-Path . clean-1234.md)",
+    "gh api repos/o/r/issues/1/comments --input (Join-Path . clean-1234.md)",
+  ]) {
+    it(cmd, () => assert.match(evalPs(cmd), /não consegui ler/));
+  }
+
+  it("flag citada dentro de texto ou comentário não nega", () => {
+    assert.equal(evalPs('gh pr comment 1 --body "use --body-file (caminho)"'), "");
+    assert.equal(evalPs("gh pr comment 1 --body 'ou -F (x)'"), "");
+    assert.equal(evalPs("gh pr comment 1 --body ok # -F (x)"), "");
   });
 });

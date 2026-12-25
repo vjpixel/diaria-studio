@@ -1004,6 +1004,15 @@ function powershellReads(command) {
   return out;
 }
 
+// aspas e comentários são consumidos antes, para flag citada em texto não casar
+const PS_EXPR_FILE =
+  /"(?:`[\s\S]|[^"`])*"|'[^']*'|(?<!\S)#[^\n]*|(?<!\S)(--body-file|--notes-file|--input|-F)(?:[ \t]*=)?(?:[ \t]|`\r?\n)*(?:(?=[$@]?\()|"(?=\$\())/g;
+
+/** Flags de arquivo do `gh` cujo valor é expressão do PowerShell, que o hook não avalia. */
+function powershellExpressionFlags(raw) {
+  return [...raw.matchAll(PS_EXPR_FILE)].filter((m) => m[1]).map((m) => `${m[1]} (expressão)`);
+}
+
 /** Decide: string de motivo quando bloqueia, `null` quando deixa passar. */
 export function evaluate(
   command,
@@ -1019,6 +1028,7 @@ export function evaluate(
   const required = new Set(inputs.files);
   const unreadable = [];
   const unverifiable = [];
+  if (powershellRaw) unreadable.push(...powershellExpressionFlags(powershellRaw));
   const scan = (file) => {
     for (const n of findSecrets(readFile(file), envSecrets)) found.add(n);
   };
