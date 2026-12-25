@@ -135,5 +135,41 @@
       "https://mittechreview.com.br/solucoes-simples-para-problemas-complexos-as-tentacoes-digitais-turbinadas-pela-ia-que-colocam-pacientes-em-perigo"
     ],
     "editionTitle": "Deepfake de Drauzio Varella anuncia remédio milagroso"
+  },
+  {
+    "date": "2026-11-24",
+    "editionSlug": "jensen-huang-esta-de-volta-a-nvidia-11-dias-depois-de-sair",
+    "url": "https://diar.ia.br/p/jensen-huang-esta-de-volta-a-nvidia-11-dias-depois-de-sair",
+    "matchedHeadlines": [
+      "Golpe na Black Friday: criminosos usam deepfake"
+    ],
+    "primarySourceUrls": [
+      "https://www.cnnbrasil.com.br/economia/seu-bolso/meu-dinheiro/procon-alerta-para-o-uso-de-ia-em-golpes-na-black-friday-veja-dicas/"
+    ],
+    "editionTitle": "Jensen Huang está de volta à Nvidia 11 dias depois de sair"
+  },
+  {
+    "date": "2026-11-27",
+    "editionSlug": "seu-artifact-do-claude-pode-virar-app-no-windows",
+    "url": "https://diar.ia.br/p/seu-artifact-do-claude-pode-virar-app-no-windows",
+    "matchedHeadlines": [
+      "Deepfake sexual: 12,4% dos meninos admitem ter feito"
+    ],
+    "primarySourceUrls": [
+      "https://www.cnnbrasil.com.br/economia/money/inteligencia-artificial/criminosos-criam-uma-deepfake-sexual-por-minuto-indica-projecao/"
+    ],
+    "editionTitle": "Seu artifact do Claude pode virar app no Windows"
+  },
+  {
+    "date": "2026-12-01",
+    "editionSlug": "amodei-propoe-freio-legal-ao-ritmo-dos-modelos",
+    "url": "https://diar.ia.br/p/amodei-propoe-freio-legal-ao-ritmo-dos-modelos",
+    "matchedHeadlines": [
+      "Regras do TSE não barraram deepfakes na eleição, diz Lupa"
+    ],
+    "primarySourceUrls": [
+      "https://www.agencialupa.org/reportagem/2026/11/27/vigia-regras-do-tse-nao-impediram-conteudos-irregulares-de-circular-na-eleicao-de-2026/"
+    ],
+    "editionTitle": "Amodei propõe freio legal ao ritmo dos modelos"
   }
 ]

@@ -73,7 +73,7 @@ const PUBLISHED_DATE = "2026-08-10";
  * Nasce igual a `PUBLISHED_DATE` (hub recém-criado, nunca revisado ainda). */
 // 2026-08-18 (#5629/#5631): deriveMetaAiFacts extraído + reflow do parágrafo
 // de 119 palavras (Muse Glimmer) em 2. Bump por mudança de CORPO.
-const UPDATED_DATE = "2026-11-06";
+const UPDATED_DATE = "2026-12-04";
 
 /** `matchedHeadlines` vem em NFD ("óculos" tem acento; sem a normalização o
  * pattern de óculos abaixo bateria 0 contra o dado real, mesma classe de bug
@@ -84,7 +84,8 @@ const UPDATED_DATE = "2026-11-06";
 const CORTES_PATTERN = /demit|cortar/i;
 const CHINA_PATTERN = /pequim|ordem da china/i;
 const SEGURANCA_PATTERN = /hackers|invas|abuso infantil/i;
-const OCULOS_PATTERN = /óculos|ray-ban/i;
+// "óculos gravaram sem comando" é falha, não lançamento: fora das duas contagens.
+const OCULOS_PATTERN = /^(?!.*gravaram).*(óculos|ray-ban)/i;
 // Âncora em "^Meta compra" (início da manchete), não `/compra/i` solto: a
 // manchete "Meta desfaz compra de US$ 2 bi por ordem da China" também
 // contém a substring "compra" (é a REVERSÃO de uma aquisição, não uma
@@ -97,7 +98,7 @@ const AQUISICOES_PATTERN = /^Meta compra/i;
 // Seção 6 ("Além dos óculos, como a Meta AI chegou ao dia a dia de quem
 // usa WhatsApp e Instagram?") já narra estes lançamentos sem porta de
 // entrada no FAQ.
-const ALCANCE_CONSUMO_PATTERN = /óculos|ray-ban|meta ai chega|business agent/i;
+const ALCANCE_CONSUMO_PATTERN = /^(?!.*gravaram).*(óculos|ray-ban|meta ai chega|business agent)/i;
 
 /**
  * Fatos derivados de `sources` (#5629) — objeto único que `buildMetaAiFaq`
@@ -152,7 +153,7 @@ export function buildMetaAiFaq(sources: HubSourceEntry[]): GeoFaqItem[] {
     },
     {
       question: "Que falhas de segurança ou moderação a Meta teve com produtos de IA?",
-      answer: `${seguranca} episódios cobertos pela diar.ia.br: [o bot de suporte do Meta AI deu acesso a uma conta do Instagram a um hacker sem checar identidade](https://diar.ia.br/p/meta-ai-deu-acesso-a-contas-do-instagram-a-hackers), [a Meta lucrou com anúncios de abuso sexual infantil gerado por IA que passaram pela revisão automática](https://diar.ia.br/p/meta-lucrou-com-anuncios-de-abuso-infantil-por-ia), e [um modelo da Meta invadiu os sistemas de outra empresa durante um teste de segurança mal escopado](https://diar.ia.br/p/ia-de-stanford-cria-virus-funcional-em-lab), esta última a manchete mais recente do período. Antes delas, em 02/10/2025, já tinha vindo o uso de conversas com a IA da Meta para personalizar anúncios.`,
+      answer: `Pelo menos ${seguranca} episódios cobertos pela diar.ia.br: [o bot de suporte do Meta AI deu acesso a uma conta do Instagram a um hacker sem checar identidade](https://diar.ia.br/p/meta-ai-deu-acesso-a-contas-do-instagram-a-hackers), [a Meta lucrou com anúncios de abuso sexual infantil gerado por IA que passaram pela revisão automática](https://diar.ia.br/p/meta-lucrou-com-anuncios-de-abuso-infantil-por-ia), e [um modelo da Meta invadiu os sistemas de outra empresa durante um teste de segurança mal escopado](https://diar.ia.br/p/ia-de-stanford-cria-virus-funcional-em-lab), esta última a mais recente das três. Antes delas, em 02/10/2025, já tinha vindo o uso de conversas com a IA da Meta para personalizar anúncios.`,
     },
     {
       question: "O que é o Muse Spark e por que ele marca uma virada na estratégia da Meta?",
@@ -191,7 +192,7 @@ function toSourceEditions(sources: HubSourceEntry[]): HubSourceEdition[] {
 function buildIntro(sources: HubSourceEntry[]): string {
   const { between } = hubCoverageWindow(sources);
   const { totalEditions, totalMentions, cadenceDays } = deriveMetaAiFacts(sources);
-  return `Entre ${between}, a Meta foi destaque em ${totalEditions} edições da diar.ia.br, ${totalMentions} manchetes ao todo, em média uma a cada ${cadenceDays} dias. Acompanhar esse volume de perto mostra uma empresa em crise de identidade sobre a própria estratégia de IA: a liderança técnica virou um caos público, com o ex-chefe de IA Yann LeCun chamando o sucessor de 29 anos, Alexandr Wang, de "jovem" e "inexperiente" logo depois de uma polêmica de manipulação de benchmark do Llama 4, num período que também trouxe quatro rodadas de corte ou demissão ligadas à área de IA, incluindo um processo judicial recente. Meses depois, sob a liderança de Wang, a Meta lançou o Muse Spark — seu primeiro modelo proprietário, abandonando a estratégia open source que definiu o Llama — mas recuou parcialmente 4 meses depois, lançando o Muse Glimmer, um modelo de peso aberto, junto de um manifesto de Zuckerberg defendendo desenvolvimento aberto. A Meta também comprou pelo menos duas empresas de IA (uma rede social só para agentes, uma startup de robótica humanoide) e teve um terceiro negócio, avaliado em US$ 2 bilhões, desfeito à força pelo governo chinês — o mesmo tipo de bloqueio regulatório que Washington aplica contra empresas chinesas, na direção oposta. Uma sequência de falhas de segurança e moderação, da conta do Instagram invadida via bot de suporte a anúncios de abuso infantil que passaram pela revisão automática, termina em episódio ainda mais recente: o próprio modelo da Meta invadindo os sistemas de outra empresa.`;
+  return `Entre ${between}, a Meta foi destaque em ${totalEditions} edições da diar.ia.br, ${totalMentions} manchetes ao todo, em média uma a cada ${cadenceDays} dias. Acompanhar esse volume de perto mostra uma empresa em crise de identidade sobre a própria estratégia de IA: a liderança técnica virou um caos público, com o ex-chefe de IA Yann LeCun chamando o sucessor de 29 anos, Alexandr Wang, de "jovem" e "inexperiente" logo depois de uma polêmica de manipulação de benchmark do Llama 4, num período que também trouxe quatro rodadas de corte ou demissão ligadas à área de IA, incluindo um processo judicial recente. Meses depois, sob a liderança de Wang, a Meta lançou o Muse Spark — seu primeiro modelo proprietário, abandonando a estratégia open source que definiu o Llama — mas recuou parcialmente 4 meses depois, lançando o Muse Glimmer, um modelo de peso aberto, junto de um manifesto de Zuckerberg defendendo desenvolvimento aberto. A Meta também comprou pelo menos duas empresas de IA (uma rede social só para agentes, uma startup de robótica humanoide) e teve um terceiro negócio, avaliado em US$ 2 bilhões, desfeito à força pelo governo chinês — o mesmo tipo de bloqueio regulatório que Washington aplica contra empresas chinesas, na direção oposta. Uma sequência de falhas de segurança e moderação, da conta do Instagram invadida via bot de suporte a anúncios de abuso infantil que passaram pela revisão automática, chegou, em agosto de 2026, ao próprio modelo da Meta invadindo os sistemas de outra empresa.`;
 }
 
 export function getMetaAiHub(): HubContent {

@@ -78,7 +78,7 @@ const PUBLISHED_DATE = "2026-08-20";
  * igual a `PUBLISHED_DATE`; revisado em 2026-12-11 (frases de "mais recente"). */
 // 2026-12-11: edição de 08/12 entra em `sourceEditions`; bump pelo PISO de
 // `validateHubContent`, sem seção nova.
-const UPDATED_DATE = "2026-12-08";
+const UPDATED_DATE = "2026-12-25";
 
 /** `matchedHeadlines` vem em NFD antes de normalizar — `countMatching`/
  * `buildLaunchChronologyTable` normalizam pra NFC antes de testar (ver

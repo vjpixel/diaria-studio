@@ -379,8 +379,9 @@ export const HUB_KEYWORD_PATTERNS: Record<string, RegExp> = {
   //     corpo descreve deslocamento real de função ("disputa... para ocupar
   //     o centro do trabalho intelectual", analistas/consultores como
   //     público-alvo direto do produto) — mesmo padrão dos demais itens.
+  // A retrospectiva de aniversário não é cobertura de emprego (#17042).
   "mercado-trabalho":
-    /\bemprego(s)?\b|\bdesemprego\b|demiss|demit|\bvagas?\b|mercado de trabalho|\btrabalho(s)?\b|\btrabalhador(es)?\b|\bcarreira\b|\bcontratacao\b|para contratar|vies ao contratar|recontrat|\bcort(ar|am|e|es|ando)\b|corta 10% da equipe|brasil emprega mais|rh algoritmico|entrevistas tecnicas|certificados contra o apagao|aeroportos automatizam tarifas|horas por semana corrigindo erros|candidatos burlam triagem/i,
+    /^(?!um ano de diar).*?(?:\bemprego(s)?\b|\bdesemprego\b|demiss|demit|\bvagas?\b|mercado de trabalho|\btrabalho(s)?\b|\btrabalhador(es)?\b|\bcarreira\b|\bcontratacao\b|para contratar|vies ao contratar|recontrat|\bcort(ar|am|e|es|ando)\b|corta 10% da equipe|brasil emprega mais|rh algoritmico|entrevistas tecnicas|certificados contra o apagao|aeroportos automatizam tarifas|horas por semana corrigindo erros|candidatos burlam triagem)/i,
   // #5741 (7º hub, 3º TEMÁTICO transversal — setor de aplicação, não ator
   // nem eixo regulatório). Tema é IA aplicada a medicina/saúde: diagnóstico
   // assistido por modelo, normatização profissional (CFM), adoção
@@ -425,8 +426,9 @@ export const HUB_KEYWORD_PATTERNS: Record<string, RegExp> = {
   // (`brasil-regulacao`, 14 edições) — decisão de não publicar documentada
   // no PR/comentário da issue, contrato do #4899 ("hub com poucas fontes é
   // pior que hub nenhum").
+  // "supera medicina na nota de corte" é vestibular, não IA em saúde (#17042).
   "medicina-saude":
-    /\bmedicin[a-z]*\b|\bsaude\b|\bhospital(es)?\b|\bmedico(s)?\b|diagnostic|\bpaciente(s)?\b|\bcfm\b|clinic|cirurgi|\banvisa\b|\bsus\b|enfermeir|radiologia|\blaudo(s)?\b|\bexame(s)?\b|oncolog|\bfda\b|farmac|cancer|doenc|vacina|prontuari|terapi/i,
+    /\bmedicin[a-z]*\b(?! na nota de corte)|\bsaude\b|\bhospital(es)?\b|\bmedico(s)?\b|diagnostic|\bpaciente(s)?\b|\bcfm\b|clinic|cirurgi|\banvisa\b|\bsus\b|enfermeir|radiologia|\blaudo(s)?\b|\bexame(s)?\b|oncolog|\bfda\b|farmac|cancer|doenc|vacina|prontuari|terapi/i,
   // #8391 (8º hub, 4º TEMÁTICO transversal — e a EXCEÇÃO ÚNICA à pausa de
   // produção de hub novo registrada em `docs/geo-hub-experiment.md`, decisão
   // do editor de 19/09/2026; ver aquele documento antes de concluir que a

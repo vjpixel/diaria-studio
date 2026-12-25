@@ -611,6 +611,18 @@
     "editionTitle": "Gates propõe empregos só para humanos"
   },
   {
+    "date": "2026-10-21",
+    "editionSlug": "voce-ja-viu-ia-mentir-ja-viu-roubar",
+    "url": "https://diar.ia.br/p/voce-ja-viu-ia-mentir-ja-viu-roubar",
+    "matchedHeadlines": [
+      "Curso de IA supera medicina na nota de corte da UFG"
+    ],
+    "primarySourceUrls": [
+      "https://g1.globo.com/educacao/noticia/2026/10/20/vou-fazer-faculdade-de-ia-numero-de-graduacoes-na-area-cresce-no-brasil-veja-o-que-alunos-aprendem-e-quanto-ganham-depois-do-diploma.ghtml"
+    ],
+    "editionTitle": "Você já viu IA mentir. Já viu roubar?"
+  },
+  {
     "date": "2026-11-11",
     "editionSlug": "nubank-demite-time-antifraude-e-poe-ia-no-lugar",
     "url": "https://diar.ia.br/p/nubank-demite-time-antifraude-e-poe-ia-no-lugar",
@@ -635,6 +647,30 @@
     "editionTitle": "Anthropic: empresas não demitem, mas contratam menos"
   },
   {
+    "date": "2026-11-30",
+    "editionSlug": "seu-claude-sabota-tarefas-a-anthropic-diz-que-nao",
+    "url": "https://diar.ia.br/p/seu-claude-sabota-tarefas-a-anthropic-diz-que-nao",
+    "matchedHeadlines": [
+      "SAP avalia cortar 10 mil vagas na virada para IA"
+    ],
+    "primarySourceUrls": [
+      "https://www.cnbc.com/2026/11/27/sap-job-cuts-ai-restructuring.html"
+    ],
+    "editionTitle": "Seu Claude sabota tarefas? A Anthropic diz que não"
+  },
+  {
+    "date": "2026-12-07",
+    "editionSlug": "jensen-huang-admite-chips-da-nvidia-foram-a-china",
+    "url": "https://diar.ia.br/p/jensen-huang-admite-chips-da-nvidia-foram-a-china",
+    "matchedHeadlines": [
+      "Future of Jobs: IA deve cortar 18 mi e criar 19 mi funções"
+    ],
+    "primarySourceUrls": [
+      "https://www.cnnbrasil.com.br/economia/money/inteligencia-artificial/forum-economico-mundial-ia-deve-criar-mais-empregos-do-que-substituir/"
+    ],
+    "editionTitle": "Jensen Huang admite: chips da Nvidia foram à China"
+  },
+  {
     "date": "2026-12-14",
     "editionSlug": "o-que-voce-ja-pode-delegar-a-ia-no-trabalho",
     "url": "https://diar.ia.br/p/o-que-voce-ja-pode-delegar-a-ia-no-trabalho",
@@ -645,5 +681,17 @@
       "https://www.mondore.com.br/ia-no-trabalho"
     ],
     "editionTitle": "O que você já pode delegar à IA no trabalho?"
+  },
+  {
+    "date": "2026-12-16",
+    "editionSlug": "nubank-deixa-assistentes-lerem-sua-conta",
+    "url": "https://diar.ia.br/p/nubank-deixa-assistentes-lerem-sua-conta",
+    "matchedHeadlines": [
+      "Seu emprego já usa IA? Google analisou 60 milhões"
+    ],
+    "primarySourceUrls": [
+      "https://blog.google/innovation-and-ai/technology/ai/ai-economy-atlas-december-2026/"
+    ],
+    "editionTitle": "Nubank deixa assistentes lerem sua conta"
   }
 ]

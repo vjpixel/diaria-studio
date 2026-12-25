@@ -233,6 +233,30 @@
     "editionTitle": "Anthropic: só curar câncer convence público"
   },
   {
+    "date": "2026-10-23",
+    "editionSlug": "falhas-no-php-colocam-a-internet-em-alerta-global",
+    "url": "https://diar.ia.br/p/falhas-no-php-colocam-a-internet-em-alerta-global",
+    "matchedHeadlines": [
+      "CFM dá ao médico a palavra final sobre a máquina"
+    ],
+    "primarySourceUrls": [
+      "https://saudedigitalnews.com.br/22/10/2026/com-66-dos-medicos-ja-usando-ia-nova-regra-do-cfm-aumenta-pressao-por-governanca-em-hospitais-e-clinicas/"
+    ],
+    "editionTitle": "Falhas no PHP colocam a internet em alerta global"
+  },
+  {
+    "date": "2026-12-07",
+    "editionSlug": "jensen-huang-admite-chips-da-nvidia-foram-a-china",
+    "url": "https://diar.ia.br/p/jensen-huang-admite-chips-da-nvidia-foram-a-china",
+    "matchedHeadlines": [
+      "MedGemma 2: o modelo de saúde do Google roda offline"
+    ],
+    "primarySourceUrls": [
+      "https://blog.google/innovation-and-ai/technology/health/medgemma-2/"
+    ],
+    "editionTitle": "Jensen Huang admite: chips da Nvidia foram à China"
+  },
+  {
     "date": "2026-12-08",
     "editionSlug": "google-e-condenado-por-medicos-falsos-no-youtube",
     "url": "https://diar.ia.br/p/google-e-condenado-por-medicos-falsos-no-youtube",

@@ -80,7 +80,7 @@ describe("buildAnthropicClaudeFaq (#4558 Parte A) — regression do bug NFD/NFC"
     const launchFaq = faq.find((f) => /Foram \d+ lançamentos/.test(f.answer));
     assert.ok(launchFaq);
     assert.doesNotMatch(launchFaq.answer, /Foram 0 lançamentos/);
-    assert.match(launchFaq.answer, /Foram 15 lançamentos/);
+    assert.match(launchFaq.answer, /Foram 18 lançamentos/);
   });
 
   it("cada resposta do FAQ aparece idêntica no corpo visível da página (paridade com o JSON-LD)", () => {
@@ -149,7 +149,7 @@ describe("buildAnthropicClaudeFaq (#4558 Parte A) — regression do bug NFD/NFC"
     assert.match(launch, /hiato de 100 dias/);
     assert.match(launch, /os 3 restantes saíram em 4 semanas, de 21 de abril a 19 de maio de 2026\./);
     const seg = answers.find((a) => /episódios desse tipo/.test(a)) ?? "";
-    assert.match(seg, /De 2 de junho a 10 de novembro de 2026, foram 2 episódios desse tipo/);
+    assert.match(seg, /De 2 de junho a 10 de novembro de 2026, foram pelo menos 2 episódios desse tipo/);
     assert.doesNotMatch(seg, /Até agosto/);
   });
 
