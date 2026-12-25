@@ -461,7 +461,7 @@ describe("carrossel diário no dispatch do Facebook (#6095)", () => {
     const carouselCallIdx = src.indexOf("const carouselImageUrls = carousel.urls;");
     const resolveIdx = src.indexOf(`resolveCarouselImageUrls(publicImages.images, d, { ctaNetwork: "facebook" })`);
     assert.ok(resolveIdx >= 0 && resolveIdx < carouselCallIdx);
-    const guardIdx = src.indexOf("if (!carouselImageUrls && !existsSync(imagePath)) {");
+    const guardIdx = src.indexOf("if (!video && !carouselImageUrls && !existsSync(imagePath)) {");
     assert.ok(carouselCallIdx >= 0, "resolveCarouselImageUrls deve ser chamado no loop de destaques");
     assert.ok(guardIdx >= 0, "guard combinado carrossel+arquivo local deve existir");
     assert.ok(
