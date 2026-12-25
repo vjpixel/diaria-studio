@@ -1,10 +1,20 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { chaveEmail, lerContatosBrevo, linkAssinatura, montarConvite, type ContatoBrevo, type Fontes } from "../scripts/lib/convite-aula.ts";
+import {
+  chaveEmail,
+  lerContatosBrevo,
+  lerKitDiaria,
+  lerSnapshotBeehiiv,
+  linkAssinatura,
+  montarConvite,
+  PISO_ATIVOS_KIT_DIARIA,
+  type ContatoBrevo,
+  type Fontes,
+} from "../scripts/lib/convite-aula.ts";
 import { run } from "../scripts/list-convite-aula.ts";
 import { resolveSubscribeUtm } from "../workers/poll/src/subscribe.ts";
 
@@ -21,16 +31,24 @@ const contato = (id: number, email: string, extra: Partial<ContatoBrevo> = {}): 
   ...extra,
 });
 
+const base = Array.from({ length: PISO_ATIVOS_KIT_DIARIA }, (_, i) => ({
+  email_address: `base${i}@example.com.br`,
+  state: "active",
+}));
+
 function fontes(emails: string[], extra: Partial<Fontes> = {}): Fontes {
   return {
     inscritos: emails.map((e) => inscrito(e)),
     kitCursos: emails.map((e) => ({ email_address: e, state: "active" })),
-    kitDiaria: [{ email_address: "outra@example.com.br", state: "active" }],
+    kitDiaria: base,
     brevo: [contato(1, "fora@example.com.br")],
     brevoBloqueados: [],
     listasDiaria: [7],
     equipe: [],
     esquecido: () => false,
+    lgpd: { ledger_existe: true, pedidos_carregados: 0 },
+    beehiiv: { data: "2026-12-20", assinantes: [{ email: "velho@example.com.br", status: "active" }] },
+    kitDiariaTotalConferido: true,
     ...extra,
   };
 }
@@ -45,6 +63,7 @@ describe("montarConvite (#16509)", () => {
     const r = so(
       fontes(["mariasouza+news@GMAIL.com", "Leitor.Ficticio@googlemail.com", "livre@example.com.br"], {
         kitDiaria: [
+          ...base,
           { email_address: "maria.souza@gmail.com", state: "active" },
           { email_address: "leitorficticio@gmail.com", state: "active" },
         ],
@@ -72,7 +91,7 @@ describe("montarConvite (#16509)", () => {
   it("tira quem saiu, marcou spam ou teve devolução em qualquer conta", () => {
     const todos = ["c@example.com.br", "k@example.com.br", "b@example.com.br", "u@example.com.br", "t@example.com.br", "i@example.com.br", "ok@example.com.br"];
     const f = fontes(todos, {
-      kitDiaria: [{ email_address: "k@example.com.br", state: "complained" }],
+      kitDiaria: [...base, { email_address: "k@example.com.br", state: "complained" }],
       brevo: [contato(1, "b@example.com.br", { emailBlacklisted: true }), contato(2, "u@example.com.br", { listUnsubscribed: [7] })],
       brevoBloqueados: [{ email: "t@example.com.br" }],
     });
@@ -97,6 +116,36 @@ describe("montarConvite (#16509)", () => {
     assert.equal(r.excluidos["equipe-ou-teste"], 3);
     assert.equal(r.excluidos["pediu-exclusao-lgpd"], 1);
     assert.equal(r.excluidos.duplicado, 1);
+  });
+
+  it("tira inactive e invalid da Beehiiv, depois de assina-kit; pending fica", () => {
+    const r = so(
+      fontes(["saiu@example.com.br", "devolvido@example.com.br", "voltou@example.com.br", "pendente@example.com.br"], {
+        kitDiaria: [...base, { email_address: "voltou@example.com.br", state: "active" }],
+        beehiiv: {
+          data: "2026-12-20",
+          assinantes: [
+            { email: "saiu@example.com.br", status: "inactive" },
+            { email: "devolvido@example.com.br", status: "invalid" },
+            { email: "voltou@example.com.br", status: "inactive" },
+            { email: "pendente@example.com.br", status: "pending" },
+          ],
+        },
+      }),
+    );
+    assert.deepEqual(r.emails, ["pendente@example.com.br"]);
+    assert.equal(r.excluidos["saiu-beehiiv"], 2);
+    assert.equal(r.excluidos["assina-kit"], 1);
+  });
+
+  it("lança em state desconhecido, ativos abaixo do piso e Beehiiv vazia", () => {
+    const estranho = [...base, { email_address: "z@example.com.br", state: "paused" }];
+    assert.throws(() => montarConvite(fontes(["a@example.com.br"], { kitDiaria: estranho })), /desconhecido/);
+    assert.throws(() => montarConvite(fontes(["a@example.com.br"], { kitDiaria: base.slice(1) })), /piso/);
+    assert.throws(
+      () => montarConvite(fontes(["a@example.com.br"], { beehiiv: { data: "2026-12-20", assinantes: [] } })),
+      /nenhuma lista/,
+    );
   });
 
   it("divide em metades, igual a cada execução", () => {
@@ -128,6 +177,49 @@ describe("lerContatosBrevo (#16509)", () => {
     await assert.rejects(lerContatosBrevo(async () => pagina([contato(1, "a@example.com.br")], 2)), /truncada/);
     await assert.rejects(lerContatosBrevo(async () => ({ status: 404, body: {} })), /inválido/);
     await assert.rejects(lerContatosBrevo(async () => pagina([{ id: 1, email: "a@example.com.br" }], 1)), /emailBlacklisted/);
+  });
+});
+
+// Forma do snapshot: scripts/backup-beehiiv.ts (subscribers.jsonl e manifest.json).
+describe("lerSnapshotBeehiiv (#16509)", () => {
+  const snapshot = (linhas: string[], count: number, data = "2026-12-20") => {
+    const dir = mkdtempSync(join(tmpdir(), "beehiiv-16509-"));
+    mkdirSync(join(dir, data));
+    writeFileSync(join(dir, data, "subscribers.jsonl"), linhas.join("\n"));
+    writeFileSync(
+      join(dir, data, "manifest.json"),
+      JSON.stringify({ endpoints: [{ key: "subscribers", file: "subscribers.jsonl", status: "ok", count }] }),
+    );
+    return dir;
+  };
+  const linha = JSON.stringify({ email: "a@example.com.br", status: "inactive" });
+
+  it("lê o mais recente", () => {
+    assert.equal(lerSnapshotBeehiiv(snapshot([linha], 1)).assinantes.length, 1);
+  });
+
+  it("lança se faltar, vier vazio ou parcial", () => {
+    assert.throws(() => lerSnapshotBeehiiv(join(tmpdir(), "nao-existe-16509")), /nenhum snapshot/);
+    assert.throws(() => lerSnapshotBeehiiv(snapshot([], 0)), /inutilizável/);
+    assert.throws(() => lerSnapshotBeehiiv(snapshot([linha, "{cortada"], 2)), /parcial/);
+    assert.throws(() => lerSnapshotBeehiiv(snapshot([linha], 2)), /parcial/);
+  });
+});
+
+// Forma: https://developers.kit.com/api-reference/subscribers/list-subscribers
+describe("lerKitDiaria (#16509)", () => {
+  const pessoa = { email_address: "a@example.com.br", state: "active" };
+  const fim = { has_next_page: false, end_cursor: null };
+
+  it("confere o total quando o Kit o devolve e marca quando não devolve", async () => {
+    await assert.rejects(lerKitDiaria(async () => ({ subscribers: [pessoa], pagination: fim, total_count: 2 })), /truncado/);
+    assert.equal((await lerKitDiaria(async () => ({ subscribers: [pessoa], pagination: fim }))).totalConferido, false);
+  });
+
+  it("lança em página sem cursor ou sem envelope", async () => {
+    const semCursor = { subscribers: [pessoa], pagination: { has_next_page: true, end_cursor: null } };
+    await assert.rejects(lerKitDiaria(async () => semCursor), /truncado/);
+    await assert.rejects(lerKitDiaria(async () => undefined), /inválida/);
   });
 });
 

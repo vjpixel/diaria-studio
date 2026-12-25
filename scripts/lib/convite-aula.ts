@@ -10,7 +10,15 @@
  */
 
 import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 
+import {
+  isSubscribersSnapshotUsable,
+  latestSnapshotDate,
+  readBackupManifest,
+  readSnapshotSubscribers,
+  subscribersJsonlPath,
+} from "./beehiiv-backup-snapshots.ts";
 import { canonicalizeGmail } from "./canonicalize-gmail.ts";
 import { matchFixtureEmail } from "./kit-fixture-patterns.ts";
 import { buildEventoEmailCampaign, EVENTO_EMAIL_UTM_MEDIUM, EVENTO_EMAIL_UTM_SOURCE } from "./shared/utm-registry.ts";
@@ -46,6 +54,12 @@ export interface Fontes {
   listasDiaria: number[];
   equipe: string[];
   esquecido: (email: string) => boolean;
+  /** Registro de pedidos de exclusão: se o arquivo existe e quantos carregou. */
+  lgpd: { ledger_existe: boolean; pedidos_carregados: number };
+  /** Último snapshot de `data/beehiiv-backup/`. */
+  beehiiv: { data: string; assinantes: { email: string; status: string }[] };
+  /** `false`: o Kit não devolveu `total_count` e só o piso foi conferido. */
+  kitDiariaTotalConferido: boolean;
 }
 
 /** Ordem = precedência: cada pessoa conta num motivo só. */
@@ -55,6 +69,7 @@ export const MOTIVOS = [
   "saiu-cursos",
   "cursos-nao-ativo",
   "assina-kit",
+  "saiu-beehiiv",
   "saiu-kit",
   "saiu-brevo",
   "le-pela-brevo",
@@ -74,7 +89,17 @@ export interface Resultado {
   inscritos: number;
   convidados: Convidado[];
   excluidos: Record<Motivo, number>;
+  checagens: Pick<Fontes, "lgpd" | "kitDiariaTotalConferido"> & { beehiiv_snapshot: string };
 }
+
+const ESTADOS_KIT = new Set(["active", "inactive", "bounced", "complained", "cancelled"]);
+/**
+ * Piso de ativos no Kit da diária (1206 no snapshot de 24/12/2026): abaixo
+ * disso a leitura é tratada como parcial.
+ */
+export const PISO_ATIVOS_KIT_DIARIA = 1000;
+/** `invalid` é e-mail devolvido; `pending` nunca chegou a assinar. */
+const BEEHIIV_SAIU = new Set(["inactive", "invalid"]);
 
 const SAIU = new Set(["cancelled", "bounced", "complained"]);
 const DOMINIOS_EQUIPE = ["diar.ia.br", "memelab.com.br"];
@@ -111,7 +136,13 @@ function exigir(cond: boolean, msg: string): void {
  */
 export function montarConvite(f: Fontes): Resultado {
   exigir(f.inscritos.length > 0, "nenhum inscrito na turma");
-  exigir(f.kitDiaria.length > 0, "Kit da diária devolveu zero assinantes");
+  exigir(
+    f.kitDiaria.every((p) => ESTADOS_KIT.has(p.state)),
+    "Kit da diária devolveu um state desconhecido",
+  );
+  const ativos = f.kitDiaria.filter((p) => p.state === "active").length;
+  exigir(ativos >= PISO_ATIVOS_KIT_DIARIA, `Kit da diária com ${ativos} ativos, abaixo do piso de ${PISO_ATIVOS_KIT_DIARIA}`);
+  exigir(f.beehiiv.assinantes.length > 0, "snapshot da Beehiiv vazio");
   exigir(f.brevo.length > 0, "Brevo da diária devolveu zero contatos");
   const contaCursos = chaves(f.kitCursos.map((p) => p.email_address));
   exigir(
@@ -123,6 +154,7 @@ export function montarConvite(f: Fontes): Resultado {
     chaves(lista.filter((p) => estado(p.state)).map((p) => p.email_address));
   const saiuCursos = kit(f.kitCursos, (s) => SAIU.has(s));
   const assinaKit = kit(f.kitDiaria, (s) => s === "active");
+  const saiuBeehiiv = chaves(f.beehiiv.assinantes.filter((s) => BEEHIIV_SAIU.has(s.status)).map((s) => s.email));
   const saiuKit = kit(f.kitDiaria, (s) => SAIU.has(s));
   const daDiaria = (ids: number[] | null | undefined): boolean => (ids ?? []).some((l) => f.listasDiaria.includes(l));
   const comEmail = f.brevo.filter((c): c is ContatoBrevo & { email: string } => !!c.email);
@@ -148,15 +180,17 @@ export function montarConvite(f: Fontes): Resultado {
             ? "cursos-nao-ativo"
             : assinaKit.has(k)
               ? "assina-kit"
-              : saiuKit.has(k)
-                ? "saiu-kit"
-                : saiuBrevo.has(k)
-                  ? "saiu-brevo"
-                  : leBrevo.has(k)
-                    ? "le-pela-brevo"
-                    : vistos.has(k)
-                      ? "duplicado"
-                      : null;
+              : saiuBeehiiv.has(k)
+                ? "saiu-beehiiv"
+                : saiuKit.has(k)
+                  ? "saiu-kit"
+                  : saiuBrevo.has(k)
+                    ? "saiu-brevo"
+                    : leBrevo.has(k)
+                      ? "le-pela-brevo"
+                      : vistos.has(k)
+                        ? "duplicado"
+                        : null;
     if (motivo) {
       excluidos[motivo]++;
       continue;
@@ -166,7 +200,12 @@ export function montarConvite(f: Fontes): Resultado {
   }
   aptos.sort((a, b) => a.ordem.localeCompare(b.ordem));
   const convidados = aptos.map(({ email, nome }, n): Convidado => ({ email, nome, versao: n % 2 === 0 ? "A" : "B" }));
-  return { inscritos: f.inscritos.length, convidados, excluidos };
+  return {
+    inscritos: f.inscritos.length,
+    convidados,
+    excluidos,
+    checagens: { lgpd: f.lgpd, kitDiariaTotalConferido: f.kitDiariaTotalConferido, beehiiv_snapshot: f.beehiiv.data },
+  };
 }
 
 /** `sem-campo` é a aula de 17/12; a onda seguinte usa a data da turma. @pure */
@@ -199,6 +238,7 @@ export function resumo(r: Resultado): {
   inscritos: number;
   convidados: number;
   excluidos: Record<Motivo, number>;
+  checagens: Resultado["checagens"];
   por_versao: Record<Versao, { total: number; hotmail_outlook: number }>;
 } {
   const por = (v: Versao) => {
@@ -209,6 +249,7 @@ export function resumo(r: Resultado): {
     inscritos: r.inscritos,
     convidados: r.convidados.length,
     excluidos: r.excluidos,
+    checagens: r.checagens,
     por_versao: { A: por("A"), B: por("B") },
   };
 }
@@ -242,4 +283,56 @@ export async function lerContatosBrevo(
   }
   exigir(porId.size >= total, `Brevo truncada: ${porId.size} de ${total} contatos`);
   return [...porId.values()];
+}
+
+/**
+ * Lê o snapshot mais recente de `data/beehiiv-backup/`. Snapshot ausente,
+ * vazio, com linha ilegível ou menor que o `count` do manifest lança.
+ */
+export function lerSnapshotBeehiiv(root: string): Fontes["beehiiv"] {
+  const data = latestSnapshotDate(root);
+  exigir(data !== null, "nenhum snapshot em data/beehiiv-backup/");
+  const uso = isSubscribersSnapshotUsable(root, data!);
+  exigir(uso.usable, `snapshot da Beehiiv ${data} inutilizável (${uso.reason})`);
+  const caminho = subscribersJsonlPath(root, data!);
+  const linhas = existsSync(caminho) ? readFileSync(caminho, "utf8").split("\n").filter((l) => l.trim()).length : 0;
+  const assinantes = readSnapshotSubscribers(root, data!);
+  const esperado = readBackupManifest(root, data!)?.endpoints?.find((e) => e.key === "subscribers")?.count ?? 0;
+  exigir(
+    assinantes.length === linhas && linhas >= esperado && assinantes.every((s) => typeof s.status === "string"),
+    `snapshot da Beehiiv ${data} parcial`,
+  );
+  return { data: data!, assinantes };
+}
+
+/** Página de `GET /v4/subscribers?status=all`. */
+export interface PaginaKit {
+  subscribers?: PessoaKit[];
+  pagination?: { has_next_page?: boolean; end_cursor?: string | null; total_count?: number };
+  total_count?: number;
+}
+
+/**
+ * Pagina a conta inteira pedindo `include_total_count` na 1ª página. A doc do
+ * Kit não mostra onde o total vem na resposta: quando vem, tem de fechar;
+ * quando não vem, `totalConferido` é `false` e resta o piso de ativos.
+ */
+export async function lerKitDiaria(
+  get: (path: string) => Promise<PaginaKit | undefined>,
+): Promise<{ pessoas: PessoaKit[]; totalConferido: boolean }> {
+  const pessoas: PessoaKit[] = [];
+  let after: string | undefined;
+  let total: number | undefined;
+  for (;;) {
+    const extra = after ? `&after=${encodeURIComponent(after)}` : "&include_total_count=true";
+    const pagina = await get(`/subscribers?status=all&per_page=500${extra}`);
+    exigir(Array.isArray(pagina?.subscribers) && !!pagina?.pagination, "resposta inválida do Kit da diária");
+    pessoas.push(...pagina!.subscribers!);
+    if (!after) total = pagina!.total_count ?? pagina!.pagination!.total_count;
+    if (!pagina!.pagination!.has_next_page) break;
+    after = pagina!.pagination!.end_cursor ?? undefined;
+    exigir(!!after, "Kit da diária truncado (has_next_page sem end_cursor)");
+  }
+  exigir(total === undefined || pessoas.length >= total, `Kit da diária truncado: ${pessoas.length} de ${total}`);
+  return { pessoas, totalConferido: total !== undefined };
 }

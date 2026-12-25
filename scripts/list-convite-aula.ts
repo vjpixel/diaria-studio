@@ -14,7 +14,8 @@
  *   --out PATH  grava a lista (dado pessoal): `data/` ou fora do repo.
  *
  * A tela mostra só contagens. Precisa de `KIT_API_KEY`, `KIT_CURSOS_API_KEY`,
- * `BREVO_DIARIA_API_KEY` e de `data/` (registro de pedidos de exclusão).
+ * `BREVO_DIARIA_API_KEY` e de `data/` (registro de pedidos de exclusão e
+ * `beehiiv-backup/`).
  *
  * Exit: 0 ok; 1 falha (nenhuma lista é gravada); 2 argumento inválido.
  */
@@ -27,12 +28,22 @@ import { fileURLToPath } from "node:url";
 import { brevoGet } from "./lib/brevo-client.ts";
 import { findUnknownFlags, isMainModule } from "./lib/cli-args.ts";
 import { parseApoioGateEditorEmails } from "./lib/apoio-gate-editor-emails.ts";
-import { lerContatosBrevo, linkAssinatura, montarConvite, resumo, type Fontes } from "./lib/convite-aula.ts";
+import {
+  lerContatosBrevo,
+  lerKitDiaria,
+  lerSnapshotBeehiiv,
+  linkAssinatura,
+  montarConvite,
+  resumo,
+  type Fontes,
+  type PaginaKit,
+} from "./lib/convite-aula.ts";
 import { EDITOR_SEED_EMAILS } from "./lib/editor-copy.ts";
 import { fetchKitCursosInscritos, resolveInscritosOutPath } from "./lib/kit-cursos-inscritos.ts";
 import { ehTurmaValida, loadKitCursosConfig, resolveKitCursosApiKey, TURMA_SEM_CAMPO } from "./lib/kit-cursos-utm.ts";
+import { kitFetch } from "./lib/kit-client.ts";
 import { listAllKitSubscribers } from "./lib/kit-subscribers.ts";
-import { loadForgetGuard } from "./lib/lgpd-forget-ledger.ts";
+import { defaultForgetLedgerPath, loadForgetGuard } from "./lib/lgpd-forget-ledger.ts";
 import { listTransactionalBlocks } from "./sync-brevo-transactional-unsubs-to-kit.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -72,13 +83,23 @@ export async function coletarFontes(turma: string): Promise<Fontes> {
   const cursos = resolveKitCursosApiKey(loadKitCursosConfig(), process.env);
   if (!cursos.ok) throw new Error(cursos.reason);
   if (!existsSync(resolve(ROOT, "data"))) throw new Error("data/ ausente: sem o registro de pedidos de exclusão");
+  const ledger_existe = existsSync(defaultForgetLedgerPath());
+  if (!ledger_existe) {
+    process.stderr.write("[list-convite-aula] AVISO: registro de pedidos de exclusão (LGPD) não existe; nenhum pedido aplicado\n");
+  }
   const guard = loadForgetGuard();
+  const beehiiv = lerSnapshotBeehiiv(resolve(ROOT, "data", "beehiiv-backup"));
 
   const inscritos = (await fetchKitCursosInscritos({ turma })).inscritos;
+  const kitKey = env("KIT_API_KEY");
+  const diaria = await lerKitDiaria((path) => kitFetch<PaginaKit>(path, { config: { apiKey: kitKey } }));
   return {
     inscritos,
     kitCursos: await listAllKitSubscribers({ apiKey: cursos.apiKey }, { status: "all" }),
-    kitDiaria: await listAllKitSubscribers({ apiKey: env("KIT_API_KEY") }, { status: "all" }),
+    kitDiaria: diaria.pessoas,
+    kitDiariaTotalConferido: diaria.totalConferido,
+    beehiiv,
+    lgpd: { ledger_existe, pedidos_carregados: guard.size },
     brevo: await lerContatosBrevo((path) => brevoGet(brevoKey, path)),
     brevoBloqueados: await listTransactionalBlocks(brevoKey),
     listasDiaria: [brevoCfg.list_id, brevoCfg.semanal?.terca_list_id].filter((l): l is number => Number.isInteger(l)),

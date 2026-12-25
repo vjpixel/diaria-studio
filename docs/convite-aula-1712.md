@@ -19,7 +19,7 @@ Corpo (igual nas duas, com a primeira frase da versão):
 >
 > {primeira frase} É para isso que faço a diar.ia.br.
 >
-> Você se inscreveu na aula Delegue ao Claude, de 17/12, e por isso recebe este convite. A newsletter é gratuita e chega de segunda a sexta, com as notícias de IA do dia, por que cada uma importa e dicas para usar no trabalho.
+> Você se inscreveu na aula Delegue ao Claude, de 17/12, e por isso recebe este convite. A newsletter é gratuita e chega de segunda a sexta, com as notícias de IA do dia, a explicação de por que os destaques importam e dicas para usar no trabalho.
 >
 > [Assinar a diar.ia.br]({link da versão})
 >
@@ -43,7 +43,14 @@ npx tsx scripts/list-convite-aula.ts --out data/convite-aula/1712.json
 
 O script só lê. Se o Kit ou a Brevo falhar ou responder pela metade, não grava lista (e apaga a do mesmo `--out`). Para a onda de 14/01: `--turma 2027-01-14`. Nessa onda o texto precisa trocar a data da aula.
 
-Fora da lista: quem assina no Kit da diária; quem está na lista Brevo da diária; quem saiu, marcou spam ou teve devolução (Kit da diária, Brevo, conta dos cursos); inscrito dos cursos que não está ativo; pedidos de exclusão (LGPD); equipe (endereços do editor e os domínios `diar.ia.br` e `memelab.com.br`) e e-mails de teste.
+Fora da lista: quem assina no Kit da diária; quem está na lista Brevo da diária; quem está `inactive` ou `invalid` no último snapshot da Beehiiv (`data/beehiiv-backup/`); quem saiu, marcou spam ou teve devolução (Kit da diária, Brevo, conta dos cursos); inscrito dos cursos que não está ativo; pedidos de exclusão (LGPD); equipe (endereços do editor e os domínios `diar.ia.br` e `memelab.com.br`) e e-mails de teste.
+
+Premissas:
+
+- Quem está `inactive` no Kit da diária (cadastro sem confirmação) não é tratado como assinante e recebe o convite, se nenhuma outra regra o tirar.
+- O snapshot de 20/12 não tem ninguém `active` na Beehiiv: a regra tira quem um dia esteve na lista e ficou `inactive`, inclusive pela migração.
+- O Kit da diária precisa ter pelo menos 1000 ativos; abaixo disso o script para. O total da conta só é conferido se o Kit devolver `total_count` (a saída mostra `kitDiariaTotalConferido`).
+- A saída mostra quantos pedidos de exclusão (LGPD) foram carregados; sem o arquivo do registro, o script avisa.
 
 O campo `aula` do Kit guarda só a última inscrição: quem se inscreveu nas duas aulas sai da lista de 17/12 e entra na de 14/01.
 
