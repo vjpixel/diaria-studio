@@ -23,8 +23,9 @@
  *   `test/stage-run-inprocess-stage2-cli-14599.test.ts`.
  */
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { runCliInProcess } from "./lib/cli-in-process.ts";
+import { recordScriptUsage } from "./lib/script-usage.ts";
 import { registerInProcessHandler } from "./lib/stage-run-inprocess.ts";
 import { runFindLastEditionWithFbCli } from "./find-last-edition-with-fb.ts";
 import { runHaltBannerSync } from "./render-halt-banner.ts";
@@ -91,10 +92,13 @@ export const STAGE2_LOCAL_CLIS: Record<string, (argv: string[]) => void> = {
   "scripts/validate-section-structure.ts": runValidateSectionStructureCli,
 };
 
-export function registerStage2LocalClisInProcess(): void {
+/** `record`: a execução in-process não passa por `isMainModule`, que é quem
+ * anota o uso do script (#16535). */
+export function registerStage2LocalClisInProcess(record: (moduleUrl: string) => void = recordScriptUsage): void {
   for (const [script, cli] of Object.entries(STAGE2_LOCAL_CLIS)) {
     registerInProcessHandler(script, (argv, rootDir) => {
       if (resolve(rootDir) !== REPO_ROOT || resolve(process.cwd()) !== REPO_ROOT) return undefined;
+      record(pathToFileURL(resolve(REPO_ROOT, script)).href);
       return runCliInProcess(() => cli(argv));
     });
   }

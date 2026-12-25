@@ -9,9 +9,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { tryStageRunInProcess } from "../scripts/lib/stage-run-inprocess.ts";
 import { realExec } from "../scripts/stage-2-run.ts";
-import { STAGE2_LOCAL_CLIS } from "../scripts/stage-run-inprocess-handlers.ts";
+import { registerStage2LocalClisInProcess, STAGE2_LOCAL_CLIS } from "../scripts/stage-run-inprocess-handlers.ts";
 
 const REPO = resolve(import.meta.dirname, "..");
 
@@ -84,8 +85,8 @@ test("validate-frontmatter-yaml: in-process == spawn (ok, falha e uso)", (t) => 
   const md = join(dir, "02-reviewed.md");
   const json = join(dir, "_internal", "intentional-error.json");
   const script = "scripts/validate-frontmatter-yaml.ts";
-  const record = { description: "d", location: "DESTAQUE 1", category: "factual", correct_value: "c" };
-  equivalent(script, ["--md", md], { [md]: "x\n", [json]: JSON.stringify(record) });
+  const record = { description: "d", location: "DESTAQUE 1", category: "factual", correct_value: "c", reveal: "r" };
+  assert.equal(equivalent(script, ["--md", md], { [md]: "x\n", [json]: JSON.stringify(record) }).result.code, 0);
   assert.equal(equivalent(script, ["--md", md], { [md]: "x\n", [json]: "{}" }).result.code, 1);
   assert.equal(equivalent(script, [], {}).result.code, 2);
 });
@@ -119,4 +120,16 @@ test("root ou cwd diferente do checkout: segue por spawn", (t) => {
   for (const script of Object.keys(STAGE2_LOCAL_CLIS)) {
     assert.equal(tryStageRunInProcess(script, [], other), undefined, script);
   }
+});
+
+test("execução in-process anota o uso do script; fora do checkout não anota (#16535)", (t) => {
+  const seen: string[] = [];
+  registerStage2LocalClisInProcess((url) => seen.push(url));
+  t.after(() => registerStage2LocalClisInProcess());
+  const other = tmp(t);
+  for (const script of Object.keys(STAGE2_LOCAL_CLIS)) {
+    tryStageRunInProcess(script, [], other);
+    assert.equal(tryStageRunInProcess(script, [], REPO)?.code !== undefined, true, script);
+  }
+  assert.deepEqual(seen, Object.keys(STAGE2_LOCAL_CLIS).map((s) => pathToFileURL(join(REPO, s)).href));
 });
