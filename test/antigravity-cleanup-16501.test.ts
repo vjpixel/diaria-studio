@@ -108,6 +108,32 @@ describe("#16501 — pasta de trabalho da geração", () => {
     assert.equal(fs.existsSync(tmp), false, tmp);
   });
 
+  it("num sinal, o HOME com a credencial é apagado antes da pasta de trabalho presa", () => {
+    const r = runModule(`
+      import fs from 'node:fs';
+      import path from 'node:path';
+      const { generateWithAntigravity } = await import('./scripts/antigravity-image.js');
+      const rm = (d, o) => {
+        fs.writeSync(1, d + '\\n');
+        if (path.basename(d).startsWith('antigravity-img-')) throw new Error('EPERM simulado');
+        fs.rmSync(d, o);
+      };
+      await generateWithAntigravity({ positive: 'x' }, 'unused.jpg', {}, async () => {
+        process.emit('SIGTERM', 'SIGTERM');
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        return { status: 1 };
+      }, { rm, retryMs: 0 });`);
+    const attempts = r.stdout.split("\n").filter(Boolean);
+    const stuck = attempts.find((d) => path.basename(d).startsWith("antigravity-img-"));
+    try {
+      assert.ok(attempts.length >= 2, r.stderr);
+      assert.match(path.basename(attempts[0]), /^agy-home-/);
+      assert.equal(fs.existsSync(attempts[0]), false, attempts[0]);
+    } finally {
+      if (stuck) fs.rmSync(stuck, { recursive: true, force: true });
+    }
+  });
+
   it("falha na geração continua sendo o erro devolvido", async () => {
     await assert.rejects(
       generateWithAntigravity({ positive: "x" }, "unused.jpg", {}, async () => ({ status: 1, stderr: "causa real" })),

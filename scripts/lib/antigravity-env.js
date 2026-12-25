@@ -72,7 +72,8 @@ const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const LAST_CHANCE_MS = 200;
 
 function cleanupAll() {
-  for (const cleanup of [...pending]) cleanup();
+  // Mais nova primeiro: o HOME (com a credencial) não espera o prazo de uma pasta presa registrada antes.
+  for (const cleanup of [...pending].reverse()) cleanup();
 }
 
 function removeSignalListeners() {
