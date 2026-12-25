@@ -309,7 +309,8 @@ export async function applyBoxSlotToEdition(opts: ApplyBoxSlotToEditionOpts): Pr
   let previousError: string | null = null;
   if (previousFile) {
     try {
-      currentRendered = loadDivulgacaoSnippet(previousFile, rootDir);
+      // o box que SAI pode ter virado rascunho depois de aplicado: ainda precisa ser localizado.
+      currentRendered = loadDivulgacaoSnippet(previousFile, rootDir, { allowRuntimeExcluded: true });
     } catch (err) {
       currentRendered = null;
       previousError = (err as Error).message;

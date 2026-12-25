@@ -135,6 +135,7 @@ export interface DuplicateSnippetUrl {
 export function findDuplicateSnippetUrls(snippets: readonly SnippetInfo[]): DuplicateSnippetUrl[] {
   const byUrl = new Map<string, Set<string>>();
   for (const s of snippets) {
+    if (s.runtimeExcluded) continue; // rascunho ou doc: não disputa clique (#16243)
     for (const u of s.fullUrls ?? []) {
       let set = byUrl.get(u);
       if (!set) byUrl.set(u, (set = new Set()));

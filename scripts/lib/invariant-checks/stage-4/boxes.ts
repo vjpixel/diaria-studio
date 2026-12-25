@@ -6,6 +6,7 @@
  * importe sempre de lá.
  */
 
+import { scanApoioNivelBoxes } from "../../diaria/apoio-nivel-box.ts"; // #16281
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, basename, dirname } from "node:path";
 import { detectBoxSelectionConfigDrift, formatBoxSelectionDrift } from "../../box-selection-drift.ts"; // #9253
@@ -612,7 +613,10 @@ export function checkBoxLivroSemBox(editionDir: string, rootDir: string = ROOT):
     return []; // config ilegível — outros checks cobrem
   }
   const rodizio = parseRodizioLivrosConfig(auto?.rodizio_livros);
-  if (auto?.enabled !== true || rodizio === null) return [];
+  // #16243: com o rodízio desligado (`enabled: false`) o aviso de livro sem box continua.
+  const raw = auto?.rodizio_livros;
+  const desligado = rodizio === null && !!raw && typeof raw === "object";
+  if (auto?.enabled !== true || (rodizio === null && !desligado)) return [];
   const violation = (message: string): InvariantViolation[] => [
     {
       rule: "box-livro-sem-box",
@@ -627,11 +631,24 @@ export function checkBoxLivroSemBox(editionDir: string, rootDir: string = ROOT):
   try {
     const books = loadCuratedBooks(resolve(rootDir, "seed", "books", "livros-ia.json"));
     const inventory = scanLivroBoxes({ snippetsDir, books, editionIsoDate: aammddToIsoDate(basename(editionDir)) });
-    lines = formatLivroBoxWarnings(inventory, rodizio.minBoxes);
+    lines = formatLivroBoxWarnings(inventory, rodizio === null ? 0 : rodizio.minBoxes);
   } catch (e) {
     return violation(`Curadoria de livros ilegível, rodízio do slot 2 inativo: ${(e as Error).message}`);
   }
-  return lines.length > 0 ? violation(`Rodízio de livros (slot 2): ${lines.join(" ")}`) : [];
+  const prefixo = desligado ? "Boxes de livro (rodízio do slot 2 desligado)" : "Rodízio de livros (slot 2)";
+  return lines.length > 0 ? violation(`${prefixo}: ${lines.join(" ")}`) : [];
+}
+
+/** #16281: box de nível de apoio que não bate com a tabela de benefícios. Warning. */
+export function checkBoxApoioNivelDefasado(_editionDir: string, rootDir: string = ROOT): InvariantViolation[] {
+  const snippetsDir = resolve(rootDir, "data", "snippets");
+  return scanApoioNivelBoxes(snippetsDir).map(({ file, problems }) => ({
+    rule: "box-apoio-nivel-defasado",
+    message: `${file}: ${problems.join("; ")}. Conferir com scripts/lib/shared/apoiador-beneficios.ts.`,
+    source_issue: "#16281",
+    severity: "warning",
+    file: `data/snippets/${file}`,
+  }));
 }
 
 /**

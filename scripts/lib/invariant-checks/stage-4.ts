@@ -38,6 +38,7 @@ import {
   checkBoxDivulgacaoRawHtml,
   checkBoxDivulgacaoRuntimeExcluded,
   checkBoxLivroSemBox,
+  checkBoxApoioNivelDefasado,
   checkBoxRepeatedFromPreviousEdition,
   checkBoxRetrospectivaAfterDay15,
   checkBoxSelectionConfigDrift,
@@ -193,6 +194,7 @@ export {
   checkBoxDivulgacaoExpiry,
   checkBoxRetrospectivaAfterDay15,
   checkBoxLivroSemBox,
+  checkBoxApoioNivelDefasado,
   checkBoxRepeatedFromPreviousEdition,
 } from "./stage-4/boxes.ts";
 export {
@@ -623,6 +625,13 @@ export const STAGE_4_RULES: InvariantRule[] = [
     source_issue: "#16243",
     stage: 4,
     run: (editionDir: string) => checkBoxLivroSemBox(editionDir),
+  },
+  {
+    id: "box-apoio-nivel-defasado",
+    description: "box de nível de apoio (header nivel_apoio:) não bate com o que o nível acrescenta em apoiador-beneficios.ts (#16281, warning-only)",
+    source_issue: "#16281",
+    stage: 4,
+    run: (editionDir: string) => checkBoxApoioNivelDefasado(editionDir),
   },
   {
     id: "card-4x5-upload-missing",
