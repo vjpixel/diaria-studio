@@ -252,10 +252,25 @@ describe("órfão com pedido de saída não volta à diária do Kit (#16442)", (
     const r = await runEnvioBrevoOrphanSweep(cfgOff, { push: true }, deps);
     assert.deepEqual([r.code, unsubscribed, untagged, writes.length], [2, 0, [], 0]);
     assert.equal(alarms.length, 1);
-    assert.match(alarms[0], /--max-unsubs 11/);
+    assert.match(alarms[0], /--only-ids \d+(,\d+){10}`/);
     assert.match(r.summary, /ids 0, 1, 2/);
     const liberado = await runEnvioBrevoOrphanSweep(cfgOff, { push: true, maxUnsubs: 11 }, deps);
     assert.deepEqual([liberado.code, unsubscribed], [0, 11]);
+  });
+
+  it("#16836: --only-ids descadastra só os listados; os demais ficam intocados", async () => {
+    const emails = Array.from({ length: 11 }, (_, i) => `s${i}@x.com`);
+    const unsubscribed: number[] = [];
+    const { deps, untagged, writes } = makeDeps({
+      listKitActive: async () => emails.map((e, i) => sub(i, e)),
+      brevo: Object.fromEntries(emails.map((e) => [e, blocked])),
+      optOutStands: async () => true,
+      unsubscribeKit: async (id) => {
+        unsubscribed.push(id);
+      },
+    });
+    const r = await runEnvioBrevoOrphanSweep(cfgOff, { push: true, onlyIds: new Set([3, 7]) }, deps);
+    assert.deepEqual([r.code, unsubscribed, untagged, writes.length, r.optedOutExited], [0, [3, 7], [], 0, 2]);
   });
 
   it("bloqueio técnico ou reinscrito ⇒ volta à diária do Kit, como antes", async () => {

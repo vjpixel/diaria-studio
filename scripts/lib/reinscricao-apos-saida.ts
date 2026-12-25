@@ -28,7 +28,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { DEFAULT_DB_PATH, KIT_WEBHOOK_INGEST_SOURCE } from "./diaria-subscribers-db.ts";
-import { getIntArg } from "./cli-args.ts";
+import { getIntArg, getStringArg } from "./cli-args.ts";
 import { appendFileWithRetry } from "./source-runs.ts";
 import {
   listSubscriberStateSnapshotDates,
@@ -53,15 +53,78 @@ export const WEBHOOK_INGEST_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** Teto de descadastros por execução, por caminho. Acima disso, nenhum é feito. */
 export const MAX_KIT_UNSUBSCRIBES_PER_RUN = 10;
 
-/** `--max-unsubs N`: libera um lote já conferido à mão. */
+/** Teto do próprio `--max-unsubs`: lote maior só por lista de ids. */
+export const MAX_UNSUBS_CEILING = 100;
+
+/** `--max-unsubs N`: sobe o teto por quantidade. */
 export function parseMaxUnsubs(argv: string[]): number {
-  return getIntArg(argv, "max-unsubs", { min: 0 }) ?? MAX_KIT_UNSUBSCRIBES_PER_RUN;
+  return (
+    getIntArg(argv, "max-unsubs", { min: 0, max: MAX_UNSUBS_CEILING, maxContext: "lote maior: use --only-ids" }) ??
+    MAX_KIT_UNSUBSCRIBES_PER_RUN
+  );
 }
 
-export function capExceededMessage(kitIds: number[], max: number, script: string): string {
+/**
+ * `--only-ids[-fila] 1,2,3`: libera só os ids do Kit conferidos, uma flag por
+ * teto. Flag `--only-ids*` fora de `flags` LANÇA: ignorada, a execução cairia
+ * no teto por quantidade.
+ */
+export function parseOnlyIds<F extends string>(argv: string[], flags: readonly F[]): Partial<Record<F, Set<number>>> {
+  for (const arg of argv) {
+    if (!arg.startsWith("--only-id")) continue;
+    const name = arg.slice(2).split("=")[0]!;
+    if (!(flags as readonly string[]).includes(name)) {
+      throw new Error(`--${name} não existe neste script; use ${flags.map((f) => `--${f}`).join(" ou ")}.`);
+    }
+  }
+  const out: Partial<Record<F, Set<number>>> = {};
+  for (const flag of flags) {
+    const raw = getStringArg(argv, flag, { example: "123,456" });
+    if (raw === undefined) continue;
+    const tokens = raw.split(",").map((t) => t.trim());
+    if (!tokens.every((t) => /^[1-9]\d*$/.test(t))) {
+      throw new Error(`--${flag} espera ids do Kit separados por vírgula, sem espaço (recebido "${raw}").`);
+    }
+    out[flag] = new Set(tokens.map(Number));
+  }
+  return out;
+}
+
+/**
+ * Quem sai nesta execução. Com `onlyIds`, só os listados (a lista é o limite);
+ * sem, todos até o teto, ou ninguém acima dele.
+ */
+export function selectExits<T>(
+  items: T[],
+  idOf: (item: T) => number,
+  max: number,
+  onlyIds?: ReadonlySet<number>,
+): { release: T[]; held: T[]; capExceeded: boolean } {
+  if (onlyIds) {
+    return { release: items.filter((x) => onlyIds.has(idOf(x))), held: items.filter((x) => !onlyIds.has(idOf(x))), capExceeded: false };
+  }
+  if (items.length > max) return { release: [], held: items, capExceeded: true };
+  return { release: items, held: [], capExceeded: false };
+}
+
+/** O que a lista de ids deixou de fora, e o que ela citou e não está na fila. */
+export function onlyIdsMessage(queueIds: number[], onlyIds: ReadonlySet<number>, flag: string): string {
+  const queue = new Set(queueIds);
+  const held = queueIds.filter((id) => !onlyIds.has(id));
+  const absent = [...onlyIds].filter((id) => !queue.has(id));
+  return (
+    `--${flag}: ${queueIds.length - held.length} liberado(s) de ${queueIds.length} na fila` +
+    (held.length > 0 ? `; fora da lista, sem descadastro: ${held.join(", ")}` : "") +
+    (absent.length > 0 ? `; listados que não estão na fila: ${absent.join(", ")}` : "") +
+    "."
+  );
+}
+
+export function capExceededMessage(kitIds: number[], max: number, script: string, onlyIdsFlag = "only-ids"): string {
   return (
     `${kitIds.length} descadastros numa execução (teto ${max}) — nenhum feito. Confira no painel da Brevo o pedido e no Kit ` +
-    `o estado dos ids ${kitIds.join(", ")}; depois rode \`npx tsx scripts/${script} --push --max-unsubs ${kitIds.length}\`.`
+    `o estado dos ids ${kitIds.join(", ")}; depois rode \`npx tsx scripts/${script} --push --${onlyIdsFlag} ${kitIds.join(",")}\` ` +
+    "só com os ids conferidos."
   );
 }
 
