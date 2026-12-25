@@ -14,7 +14,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, parseMaxUnsubs } from "../scripts/lib/reinscricao-apos-saida.ts";
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, parseMaxUnsubs, parseOnlyIds, capExceededMessage, MAX_UNSUBS_CEILING } from "../scripts/lib/reinscricao-apos-saida.ts";
 import { syncTransactionalUnsubs, type UnsubSyncDeps } from "../scripts/sync-brevo-transactional-unsubs-to-kit.ts";
 import { runEvaluation, splitBlacklistEvents, type BrevoContactStatistics } from "../scripts/evaluate-brevo-diaria.ts";
 import { productionOptOutDeps } from "../scripts/sync-kit-sem-abertura-to-brevo.ts";
@@ -111,13 +111,39 @@ describe("reativação em lote feita por nós e store (#16442, #11801)", () => {
     for (const [script, call] of [
       ["evaluate-brevo-diaria.ts", /syncTransactionalUnsubs\(\{[\s\S]*?\bmaxUnsubs,/],
       ["evaluate-brevo-diaria.ts", /registrarAmbiguo\("evaluate", id, motivo\),[^\n]*\n\s*maxUnsubs,/],
-      ["sync-kit-sem-abertura-to-brevo.ts", /\{ push, maxAdd, sendDay, maxUnsubs \}/],
-      ["sync-kit-envio-brevo-orphans.ts", /runEnvioBrevoOrphanSweep\(cfg, \{ push, maxUnsubs \}/],
+      ["sync-kit-sem-abertura-to-brevo.ts", /\{ push, maxAdd, sendDay, maxUnsubs, onlyIds \}/],
+      ["sync-kit-envio-brevo-orphans.ts", /runEnvioBrevoOrphanSweep\(cfg, \{ push, maxUnsubs, onlyIds \}/],
     ] as const) {
       const src = readFileSync(join(import.meta.dirname, "..", "scripts", script), "utf8");
-      assert.match(src, /parseMaxUnsubs\(argv\)/, script);
+      assert.match(src, /parseMaxUnsubs\(argv[,)]/, script);
+      assert.match(src, /parseOnlyIds\(argv, /, script);
       assert.match(src, call, script);
     }
+  });
+});
+
+describe("liberação por lista de ids (#16836)", () => {
+  it("--max-unsubs tem teto superior", () => {
+    assert.equal(parseMaxUnsubs(["--max-unsubs", String(MAX_UNSUBS_CEILING)]), MAX_UNSUBS_CEILING);
+    for (const v of [String(MAX_UNSUBS_CEILING + 1), "1e3"]) {
+      assert.throws(() => parseMaxUnsubs(["--max-unsubs", v]), /deve ser ≤ 100/);
+    }
+    assert.throws(() => parseMaxUnsubs(["--max-unsubs", "101"], ["only-ids-a", "only-ids-b"]), /use --only-ids-a ou --only-ids-b\)/);
+  });
+
+  it("parseOnlyIds: uma flag por teto; valor inválido ou flag de outro script lança", () => {
+    const flags = ["only-ids-transacionais", "only-ids-kit-sem-abertura"] as const;
+    assert.deepEqual(parseOnlyIds([], flags), {});
+    assert.deepEqual(parseOnlyIds(["--only-ids-transacionais", "1,2"], flags), { "only-ids-transacionais": new Set([1, 2]) });
+    for (const argv of [["--only-ids", "1"], ["--only-id=1"], ["--only-ids-transacionais"], ["--only-ids-transacionais", "1,"], ["--only-ids-transacionais", "1e3"], ["--only-ids-transacionais="]]) {
+      assert.throws(() => parseOnlyIds(argv, flags), argv.join(" "));
+    }
+  });
+
+  it("a mensagem do teto sugere os ids, não a quantidade", () => {
+    const msg = capExceededMessage([7, 8], 1, "x.ts", "only-ids-transacionais");
+    assert.match(msg, /--push --only-ids-transacionais 7,8`/);
+    assert.ok(!msg.includes("--max-unsubs"));
   });
 });
 
@@ -230,13 +256,14 @@ describe("conferirInscricaoAposSaida", () => {
 });
 
 describe("transacional Brevo → Kit preserva quem reconfirmou (#15827)", () => {
-  async function run(activations: string[], blocks = [EXIT], ambigua = false, cancellations: string[] = [], n = 1, maxUnsubs?: number) {
+  async function run(activations: string[], blocks = [EXIT], ambigua = false, cancellations: string[] = [], n = 1, maxUnsubs?: number, onlyIds?: Set<number>) {
+    let nextId = 100;
     const cancelled: number[] = [];
     const logged: number[] = [];
     const listed: string[] = [];
     const deps: UnsubSyncDeps = {
       listBlocks: async () => Array.from({ length: n }, (_, i) => i).flatMap((i) => blocks.map((blockedAt) => ({ email: `a${i || ""}@example.com`, blockedAt, senderEmail: "oi@diar.ia.br", reason: { code: "unsubscribedViaEmail" } }))),
-      getSubscriber: async (email) => ({ ...kit(ambigua ? AFTER : BEFORE, { origem: ambigua ? "beehiiv-sync" : "" }), email_address: email }),
+      getSubscriber: async (email) => ({ ...kit(ambigua ? AFTER : BEFORE, { origem: ambigua ? "beehiiv-sync" : "" }), email_address: email, ...(onlyIds ? { id: nextId++ } : {}) }),
       getReaders: async () => new Set(),
       unsubscribe: async (id) => { cancelled.push(id); },
       getState: async (id) => (cancelled.includes(id) ? "cancelled" : "active"),
@@ -245,7 +272,7 @@ describe("transacional Brevo → Kit preserva quem reconfirmou (#15827)", () => 
       logUnsubscribe: (id) => { logged.push(id); },
       registrarAmbiguo: (id, motivo) => { listed.push(`${id}:${motivo}`); },
     };
-    const r = await syncTransactionalUnsubs({ push: true, senders: ["oi@diar.ia.br"], deps, maxUnsubs, log: () => {}, nowMs: Date.parse("2026-12-24T00:00:00Z") });
+    const r = await syncTransactionalUnsubs({ push: true, senders: ["oi@diar.ia.br"], deps, maxUnsubs, onlyIds, log: () => {}, nowMs: Date.parse("2026-12-24T00:00:00Z") });
     return { r, cancelled, logged, listed };
   }
 
@@ -282,6 +309,12 @@ describe("transacional Brevo → Kit preserva quem reconfirmou (#15827)", () => 
     const free = await run([], [EXIT], false, [], 11, 11);
     assert.deepEqual([free.r.eligible, free.r.failed], [11, 0]);
     assert.deepEqual((await run([])).logged, [42]);
+  });
+
+  it("--only-ids-transacionais: só os listados saem, mesmo acima do teto (#16836)", async () => {
+    const { r, cancelled } = await run([], [EXIT], false, [], 11, undefined, new Set([101, 105, 999]));
+    assert.deepEqual(cancelled, [101, 105]);
+    assert.deepEqual([r.cancelled, r.failed], [2, 0]);
   });
 
   it("vale o ÚLTIMO pedido: confirmação entre dois pedidos não preserva", async () => {
@@ -356,8 +389,10 @@ describe("evaluate: kit-sem-abertura com pedido de saída anterior à movimenta�
     cancellations?: string[];
     contacts?: number;
     maxUnsubs?: number;
+    onlyIds?: Set<number>;
     blacklisted?: boolean;
     push?: boolean;
+    log?: (m: string) => void;
   }) {
     const writes: string[] = [];
     const listed: string[] = [];
@@ -382,9 +417,10 @@ describe("evaluate: kit-sem-abertura com pedido de saída anterior à movimenta�
       const contacts = Array.from({ length: opts.contacts ?? 1 }, (_, i) => ({ ...contact, email: i ? `m${i}@x.com` : "m@x.com" }));
       const r = await runEvaluation({
         apoiadores: "sem-protecao", contacts, store: { contacts }, push: opts.push ?? true,
-        publicationId: "pub", beehiivApiKey: "b", brevoApiKey: "br", kitApiKey: "k", listId: 7, log: () => {},
+        publicationId: "pub", beehiivApiKey: "b", brevoApiKey: "br", kitApiKey: "k", listId: 7, log: opts.log ?? (() => {}),
         appendKitSemAberturaLog: () => {},
         maxUnsubs: opts.maxUnsubs,
+        onlyIdsKitSemAbertura: opts.onlyIds,
         readKitActivations: async () => opts.activations ?? [],
         readKitCancellations: async () => opts.cancellations ?? [],
         registrarKitAmbiguo: (id, motivo) => { listed.push(`${id}:${motivo}`); },
@@ -433,6 +469,25 @@ describe("evaluate: kit-sem-abertura com pedido de saída anterior à movimenta�
     assert.equal(r.failed, 11);
     const liberado = await evaluate({ statistics: unsub(EXIT), contacts: 11, maxUnsubs: 11 });
     assert.deepEqual([liberado.r.unsubscribedNative, liberado.r.failed], [11, 0]);
+  });
+
+  it("--only-ids-kit-sem-abertura: fora da lista não sai; listado sai (#16836)", async () => {
+    const fora = await evaluate({ statistics: unsub(EXIT), onlyIds: new Set([43]) });
+    assert.deepEqual([fora.writes, fora.saved.status], [[], "in_brevo"]);
+    const dentro = await evaluate({ statistics: unsub(EXIT), contacts: 11, onlyIds: new Set([42]) });
+    assert.ok(dentro.writes.includes("unsubscribe:42"));
+    assert.equal(dentro.r.failed, 0);
+  });
+
+  it("--only-ids-kit-sem-abertura no dry-run: o listado aparece na fila e nada é escrito (#16836)", async () => {
+    for (const [id, liberados] of [[42, 1], [43, 0]] as const) {
+      const logs: string[] = [];
+      const { r, writes } = await evaluate({ statistics: unsub(EXIT), push: false, onlyIds: new Set([id]), log: (m) => logs.push(m) });
+      const msg = logs.find((l) => l.startsWith("kit-sem-abertura: --only-ids"))!;
+      assert.match(msg, new RegExp(`${liberados} liberado\\(s\\) de 1 na fila`));
+      assert.equal(msg.includes("não estão na fila"), id === 43);
+      assert.deepEqual([writes, r.unsubscribedNative], [[], liberados]);
+    }
   });
 
   it("teto: bounce não conta, 11 bounces saem", async () => {

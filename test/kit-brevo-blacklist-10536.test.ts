@@ -120,6 +120,27 @@ describe("sync Kit→Brevo não move quem já está blacklisted na Brevo (#10536
     }
   });
 
+  it("#16836: --only-ids no 3c libera só o listado, mesmo com teto 0", async () => {
+    for (const [id, expected] of [[42, 1], [999, 0]] as const) {
+      const { deps, calls } = syncDeps(async (email) => email === "bloqueada@x.com");
+      deps.optOutStands = async () => true;
+      deps.unsubscribeKit = async (kitId) => {
+        calls.push(`unsubscribe:${kitId}`);
+      };
+      const logs: string[] = [];
+      deps.log = (m) => {
+        logs.push(m);
+      };
+      const r = await runKitSemAberturaSync(cfg(), { push: true, maxUnsubs: 0, onlyIds: new Set([id]) }, deps);
+      assert.equal(calls.filter((c) => c.startsWith("unsubscribe:")).length, expected);
+      assert.ok(!calls.includes("brevo:bloqueada@x.com"));
+      assert.equal(r.code, 0);
+      const lista = logs.filter((l) => l.startsWith("--only-ids:"));
+      assert.equal(lista.length, 1);
+      assert.equal(lista[0]!.includes("não estão na fila: 999"), id === 999);
+    }
+  });
+
   it("#16442: pedido não conferido ⇒ adiado; descadastro não confirmado ⇒ falha", async () => {
     const a = syncDeps(async (email) => email === "bloqueada@x.com");
     a.deps.optOutStands = async () => {
