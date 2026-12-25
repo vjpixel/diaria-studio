@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, afterEach } from "node:test";
+import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync as rf, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,21 +7,14 @@ import { spawnSync } from "node:child_process";
 import {
   tokenize,
   jaccard,
-  cosineSimilarity,
   clusterArticles,
   clusterTexts,
   topicSlugText,
-  clusterArticlesWithEmbeddings,
   rankWithinCluster,
   clusterBucket,
   clusterCategorized,
-  aggregateEmbeddingStats,
-  resolveEmbeddingModel,
-  resolveEmbeddingModelWithDiagnostics,
-  embedText,
-  DEFAULT_EMBEDDING_MODEL,
+  DEFAULT_THRESHOLD,
   type Article,
-  type EmbeddingStats,
 } from "../scripts/topic-cluster.ts";
 
 // #15499: os testes de CLI rodam o tsx do próprio repo (node + cli.mjs), nunca
@@ -206,47 +199,8 @@ describe("rankWithinCluster", () => {
   });
 });
 
-describe("cosineSimilarity", () => {
-  it("vetores idênticos retornam 1.0", () => {
-    const v = [1, 2, 3];
-    assert.equal(cosineSimilarity(v, v), 1.0);
-  });
-
-  it("vetores opostos retornam -1.0", () => {
-    const a = [1, 0, 0];
-    const b = [-1, 0, 0];
-    assert.ok(Math.abs(cosineSimilarity(a, b) - (-1.0)) < 1e-10);
-  });
-
-  it("vetores ortogonais retornam 0", () => {
-    const a = [1, 0];
-    const b = [0, 1];
-    assert.ok(Math.abs(cosineSimilarity(a, b)) < 1e-10);
-  });
-
-  it("vetores vazios retornam 0 (sem divisão por zero)", () => {
-    assert.equal(cosineSimilarity([], []), 0);
-  });
-
-  it("similaridade é simétrica", () => {
-    const a = [0.5, 0.3, 0.8];
-    const b = [0.1, 0.9, 0.2];
-    assert.equal(cosineSimilarity(a, b), cosineSimilarity(b, a));
-  });
-});
-
-describe("clusterBucket (com fallback Jaccard — sem GEMINI_API_KEY)", () => {
-  let savedKey: string | undefined;
-  beforeEach(() => {
-    savedKey = process.env.GEMINI_API_KEY;
-    delete process.env.GEMINI_API_KEY;
-  });
-  afterEach(() => {
-    if (savedKey !== undefined) process.env.GEMINI_API_KEY = savedKey;
-    else delete process.env.GEMINI_API_KEY;
-  });
-
-  it("mantém top de cada cluster e captura runners-up na metadata", async () => {
+describe("clusterBucket", () => {
+  it("mantém top de cada cluster e captura runners-up na metadata", () => {
     const articles: Article[] = [
       {
         url: "https://blog.google/gemini-3",
@@ -270,7 +224,7 @@ describe("clusterBucket (com fallback Jaccard — sem GEMINI_API_KEY)", () => {
         score: 85,
       },
     ];
-    const result = await clusterBucket(articles, 0.3);
+    const result = clusterBucket(articles, 0.3);
     assert.equal(result.kept.length, 2); // Gemini cluster colapsou
     assert.equal(result.kept[0].url, "https://blog.google/gemini-3"); // fonte cadastrada
     assert.equal(result.clusters.length, 1);
@@ -280,18 +234,8 @@ describe("clusterBucket (com fallback Jaccard — sem GEMINI_API_KEY)", () => {
   });
 });
 
-describe("clusterCategorized (com fallback Jaccard — sem GEMINI_API_KEY)", () => {
-  let savedKey: string | undefined;
-  beforeEach(() => {
-    savedKey = process.env.GEMINI_API_KEY;
-    delete process.env.GEMINI_API_KEY;
-  });
-  afterEach(() => {
-    if (savedKey !== undefined) process.env.GEMINI_API_KEY = savedKey;
-    else delete process.env.GEMINI_API_KEY;
-  });
-
-  it("processa todos os 4 buckets (#1629)", async () => {
+describe("clusterCategorized", () => {
+  it("processa todos os 4 buckets (#1629)", () => {
     const input = {
       lancamento: [
         { url: "https://a.com/1", title: "OpenAI anuncia novo modelo GPT-5 com features avançadas", summary: "" },
@@ -306,342 +250,62 @@ describe("clusterCategorized (com fallback Jaccard — sem GEMINI_API_KEY)", () 
       ],
       video: [],
     };
-    const result = await clusterCategorized(input, 0.3);
+    const result = clusterCategorized(input, 0.3);
     assert.equal(result.lancamento.length, 1); // GPT-5 cluster colapsou
     assert.equal(result.radar.length, 2);
     assert.equal(result.use_melhor.length, 1); // #1628: agora processa use_melhor/video
     assert.equal(result.video.length, 0);
     assert.equal(result.clusters.length, 1);
-    // #4654: embedding_health agregado dos 4 buckets, sem key → nunca reportado como falha.
-    assert.equal(result.embedding_health.key_present, false);
-    assert.equal(result.embedding_health.failed, 0);
   });
 });
 
-describe("clusterArticlesWithEmbeddings — fallback Jaccard quando GEMINI_API_KEY ausente", () => {
-  let savedKey: string | undefined;
-  let fetchCalled = false;
-  let savedFetch: typeof globalThis.fetch;
-
-  beforeEach(() => {
-    savedKey = process.env.GEMINI_API_KEY;
-    delete process.env.GEMINI_API_KEY;
-    savedFetch = globalThis.fetch;
-    // Mock fetch to detect if it's called despite no key
-    globalThis.fetch = async (..._args: Parameters<typeof fetch>) => {
-      fetchCalled = true;
-      return new Response(JSON.stringify({}), { status: 200 });
-    };
-    fetchCalled = false;
-  });
+// #16604: o editor decidiu que o agrupamento de temas não usa a API do Gemini,
+// nem como reserva. Com a key no ambiente (produção tem, pra tradução do É IA?),
+// nenhum fetch pode sair daqui.
+describe("topic-cluster não chama API (#16604)", () => {
+  const savedKey = process.env.GEMINI_API_KEY;
+  const savedFetch = globalThis.fetch;
   afterEach(() => {
     globalThis.fetch = savedFetch;
-    if (savedKey !== undefined) process.env.GEMINI_API_KEY = savedKey;
-    else delete process.env.GEMINI_API_KEY;
+    if (savedKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = savedKey;
   });
 
-  it("não chama a API quando GEMINI_API_KEY não está definida", async () => {
-    const articles: Article[] = [
-      { url: "https://a.com/1", title: "OpenAI GPT-5 model release", summary: "OpenAI novo modelo" },
-      { url: "https://b.com/1", title: "Anthropic Claude update", summary: "Anthropic novo modelo" },
-    ];
-    await clusterArticlesWithEmbeddings(articles, 0.5);
-    assert.equal(fetchCalled, false, "fetch não deve ser chamado sem GEMINI_API_KEY");
-  });
-
-  it("usa Jaccard e clusteriza corretamente sem API", async () => {
-    const articles: Article[] = [
-      {
-        url: "https://a.com/1",
-        title: "Google anuncia Gemini 3 multimodal capacidades novas",
-        summary: "Google Gemini 3 performance multimodal",
-      },
-      {
-        url: "https://b.com/1",
-        title: "Google lança Gemini 3 com capacidades multimodais",
-        summary: "Novo Gemini 3 Google multimodal arquitetura",
-      },
-    ];
-    const { clusters } = await clusterArticlesWithEmbeddings(articles, 0.3);
-    assert.equal(clusters.length, 1, "artigos similares devem cair no mesmo cluster");
-    assert.equal(clusters[0].method, "jaccard");
-  });
-
-  it("#4654: sem key, stats.key_present=false — nunca é reportado como falha", async () => {
-    const articles: Article[] = [
-      { url: "https://a.com/1", title: "OpenAI GPT-5 model release", summary: "" },
-    ];
-    const { stats } = await clusterArticlesWithEmbeddings(articles, 0.5);
-    assert.equal(stats.key_present, false);
-    assert.equal(stats.attempted, 0);
-    assert.equal(stats.failed, 0);
-    assert.equal(stats.fallback_triggered, true);
-  });
-});
-
-describe("clusterArticlesWithEmbeddings — caminho com embeddings (fetch mockado)", () => {
-  let savedKey: string | undefined;
-  let savedFetch: typeof globalThis.fetch;
-
-  beforeEach(() => {
-    savedKey = process.env.GEMINI_API_KEY;
+  it("com GEMINI_API_KEY presente, agrupa por Jaccard sem nenhum fetch", () => {
     process.env.GEMINI_API_KEY = "fake-key-for-test";
-    savedFetch = globalThis.fetch;
-  });
-  afterEach(() => {
-    globalThis.fetch = savedFetch;
-    if (savedKey !== undefined) process.env.GEMINI_API_KEY = savedKey;
-    else delete process.env.GEMINI_API_KEY;
-  });
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      return new Response(JSON.stringify({ embedding: { values: [1, 0, 0] } }), { status: 200 });
+    }) as typeof fetch;
 
-  it("agrupa artigos com embeddings similares e separa dissimilares", async () => {
-    // Artigos A e B → vetores quase idênticos (sim alta)
-    // Artigo C → vetor ortogonal (sim baixa com A e B)
-    const vecA = [1, 0, 0];
-    const vecB = [0.99, 0.1, 0.0]; // cos sim com A ≈ 0.995
-    const vecC = [0, 1, 0];       // cos sim com A = 0, com B ≈ 0.1
-
-    const embeddings = [vecA, vecB, vecC];
-    let callIndex = 0;
-
-    globalThis.fetch = async (_url: string | URL | Request, _init?: RequestInit) => {
-      const emb = embeddings[callIndex++];
-      return new Response(
-        JSON.stringify({ embedding: { values: emb } }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
-    };
-
-    const articles: Article[] = [
-      { url: "https://a.com/1", title: "Artigo A", summary: "" },
-      { url: "https://b.com/1", title: "Artigo B", summary: "" },
-      { url: "https://c.com/1", title: "Artigo C", summary: "" },
-    ];
-
-    // Threshold 0.85 → A e B (cos≈0.995) agrupados; C separado
-    const { clusters, stats } = await clusterArticlesWithEmbeddings(articles, 0.85);
-    assert.equal(clusters.length, 2, "deve produzir 2 clusters");
-    assert.equal(clusters[0].members.length, 2, "cluster A+B deve ter 2 membros");
-    assert.equal(clusters[0].method, "cosine");
-    assert.equal(clusters[1].members.length, 1, "cluster C deve ter 1 membro");
-    // #4654: caminho feliz — key presente, tudo respondeu, sem falha reportada.
-    assert.equal(stats.key_present, true);
-    assert.equal(stats.attempted, 3);
-    assert.equal(stats.failed, 0);
-    assert.equal(stats.fallback_triggered, false);
-  });
-
-  it("#4654: fallback para Jaccard quando TODOS embeddings retornam null (modelo 404/erro de API) — reportado em stats, não só console.warn", async () => {
-    globalThis.fetch = async (_url: string | URL | Request, _init?: RequestInit) => {
-      return new Response(JSON.stringify({ error: { code: 404, message: "model not found" } }), { status: 404 });
-    };
-
-    const articles: Article[] = [
+    const out = clusterCategorized(
       {
-        url: "https://a.com/1",
-        title: "Google Gemini multimodal capacidades lançamento",
-        summary: "Google Gemini novo modelo multimodal",
+        lancamento: [],
+        radar: [
+          { url: "https://a.com/1", title: "Google anuncia Gemini 3 multimodal", summary: "" },
+          { url: "https://b.com/1", title: "Google anuncia Gemini 3 multimodal", summary: "" },
+          { url: "https://c.com/1", title: "Regulação de IA no Brasil avança", summary: "" },
+        ],
+        use_melhor: [],
+        video: [],
       },
-      {
-        url: "https://b.com/1",
-        title: "Anthropic Claude interpretability paper",
-        summary: "Anthropic research mechanistic interpretability",
-      },
-    ];
+      DEFAULT_THRESHOLD,
+    );
 
-    // Embeddings retornarão null (404) → cai no Jaccard com threshold=0.5
-    const { clusters, stats } = await clusterArticlesWithEmbeddings(articles, 0.85);
-    // Com Jaccard esses artigos são dissimilares → 2 clusters
-    assert.equal(clusters.length, 2);
-    // Fallback total deve usar Jaccard, não cosine
-    assert.equal(clusters[0].method, "jaccard");
-    // #4654: a falha 100% precisa aparecer em stats — key presente, todos falharam.
-    assert.equal(stats.key_present, true);
-    assert.equal(stats.attempted, 2);
-    assert.equal(stats.failed, 2);
-    assert.equal(stats.fail_rate, 1);
-    assert.equal(stats.fallback_triggered, true);
+    assert.equal(calls, 0);
+    assert.equal(out.radar.length, 2);
+    assert.equal(out.clusters[0].similarity_method, "jaccard");
+    assert.equal("embedding_health" in out, false);
   });
 
-  it("#4654: degradação parcial (1 de 2 embeddings falha) fica registrada em stats.failed", async () => {
-    let callIndex = 0;
-    globalThis.fetch = async (_url: string | URL | Request, _init?: RequestInit) => {
-      callIndex++;
-      if (callIndex === 1) {
-        return new Response(JSON.stringify({ embedding: { values: [1, 0, 0] } }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ error: "transient" }), { status: 500 });
-    };
-
-    const articles: Article[] = [
-      { url: "https://a.com/1", title: "Artigo A", summary: "" },
-      { url: "https://b.com/1", title: "Artigo B", summary: "" },
-    ];
-
-    const { stats } = await clusterArticlesWithEmbeddings(articles, 0.85);
-    assert.equal(stats.key_present, true);
-    assert.equal(stats.attempted, 2);
-    assert.equal(stats.failed, 1);
-    assert.equal(stats.fail_rate, 0.5);
-    // Degradação parcial não é "fallback total" (só alguns pares caem em Jaccard).
-    assert.equal(stats.fallback_triggered, false);
-  });
-
-  it("embedText usa o model passado na URL e no body (não hardcoded text-embedding-004, #4654)", async () => {
-    let capturedUrl = "";
-    let capturedBody = "";
-    globalThis.fetch = async (url: string | URL | Request, init?: RequestInit) => {
-      capturedUrl = String(url);
-      capturedBody = String(init?.body ?? "");
-      return new Response(JSON.stringify({ embedding: { values: [1, 2, 3] } }), { status: 200 });
-    };
-    const result = await embedText("texto de teste", "gemini-embedding-001");
-    assert.deepEqual(result, [1, 2, 3]);
-    assert.ok(capturedUrl.includes("gemini-embedding-001"), `URL deveria conter o model: ${capturedUrl}`);
-    assert.ok(!capturedUrl.includes("text-embedding-004"), "URL não deve mais usar o modelo descontinuado");
-    assert.ok(capturedBody.includes("gemini-embedding-001"), `body deveria referenciar o model: ${capturedBody}`);
-  });
-});
-
-describe("resolveEmbeddingModel (#4654)", () => {
-  it("lê gemini.embedding_model de platform.config.json quando presente", () => {
-    const dir = mkdtempSync(join(tmpdir(), "topic-cluster-cfg-"));
-    try {
-      writeFileSync(
-        join(dir, "platform.config.json"),
-        JSON.stringify({ gemini: { embedding_model: "gemini-embedding-2" } }),
-        "utf8",
-      );
-      assert.equal(resolveEmbeddingModel(dir), "gemini-embedding-2");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("cai no default quando platform.config.json não existe", () => {
-    const dir = mkdtempSync(join(tmpdir(), "topic-cluster-cfg-missing-"));
-    try {
-      assert.equal(resolveEmbeddingModel(dir), DEFAULT_EMBEDDING_MODEL);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("cai no default quando gemini.embedding_model está ausente do config", () => {
-    const dir = mkdtempSync(join(tmpdir(), "topic-cluster-cfg-partial-"));
-    try {
-      writeFileSync(join(dir, "platform.config.json"), JSON.stringify({ gemini: { model: "x" } }), "utf8");
-      assert.equal(resolveEmbeddingModel(dir), DEFAULT_EMBEDDING_MODEL);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("DEFAULT_EMBEDDING_MODEL não é o modelo descontinuado (#4654)", () => {
-    assert.notEqual(DEFAULT_EMBEDDING_MODEL, "text-embedding-004");
-  });
-});
-
-// ─── Achado #2 do fleet review (#4654 fix, 2ª camada) ──────────────────────
-// resolveEmbeddingModel() degradava só com console.error — mesmo padrão de
-// sinal-perdido-em-stderr que originou o #4654. configError precisa chegar
-// até o caller pra ser roteado por logEvent + propagado pro sidecar/gate.
-describe("resolveEmbeddingModelWithDiagnostics (#4654 fleet review achado #2)", () => {
-  it("configError null quando platform.config.json é lido normalmente", () => {
-    const dir = mkdtempSync(join(tmpdir(), "topic-cluster-diag-ok-"));
-    try {
-      writeFileSync(
-        join(dir, "platform.config.json"),
-        JSON.stringify({ gemini: { embedding_model: "gemini-embedding-2" } }),
-        "utf8",
-      );
-      const result = resolveEmbeddingModelWithDiagnostics(dir);
-      assert.equal(result.model, "gemini-embedding-2");
-      assert.equal(result.configError, null);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("arquivo ausente também popula configError — mesmo tratamento pré-existente do catch (ENOENT)", () => {
-    // Nota: preserva o comportamento ANTERIOR ao fleet review — o catch já
-    // tratava ENOENT igual a JSON inválido (console.error incondicional).
-    // Este teste documenta que a propagação de configError não distingue
-    // "arquivo não existe" de "arquivo corrompido" — ambos caem no mesmo
-    // catch. Isso é aceitável: em produção (`main()` roda de cwd=ROOT do
-    // repo) `platform.config.json` sempre existe; a distinção relevante pro
-    // achado #2 é key_present/model_used no sidecar, não a causa do ENOENT.
-    const dir = mkdtempSync(join(tmpdir(), "topic-cluster-diag-missing-"));
-    try {
-      const result = resolveEmbeddingModelWithDiagnostics(dir);
-      assert.equal(result.model, DEFAULT_EMBEDDING_MODEL);
-      assert.ok(result.configError, "ENOENT também é reportado — mesmo catch de antes do fix");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("configError populado quando platform.config.json existe mas é JSON inválido", () => {
-    const dir = mkdtempSync(join(tmpdir(), "topic-cluster-diag-corrupt-"));
-    try {
-      writeFileSync(join(dir, "platform.config.json"), "{ isso não é json", "utf8");
-      const result = resolveEmbeddingModelWithDiagnostics(dir);
-      assert.equal(result.model, DEFAULT_EMBEDDING_MODEL, "cai no default mesmo com config corrompido");
-      assert.ok(result.configError, "configError deve capturar o motivo — não pode ser null aqui");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("resolveEmbeddingModel (wrapper de compat) continua retornando só o model", () => {
-    const dir = mkdtempSync(join(tmpdir(), "topic-cluster-diag-wrapper-"));
-    try {
-      writeFileSync(join(dir, "platform.config.json"), "{ corrompido", "utf8");
-      assert.equal(resolveEmbeddingModel(dir), DEFAULT_EMBEDDING_MODEL);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("aggregateEmbeddingStats (#4654)", () => {
-  it("soma attempted/failed de vários buckets e mantém o model comum", () => {
-    const statsList: EmbeddingStats[] = [
-      { model: "gemini-embedding-001", key_present: true, attempted: 3, failed: 0, fail_rate: 0, fallback_triggered: false },
-      { model: "gemini-embedding-001", key_present: true, attempted: 5, failed: 5, fail_rate: 1, fallback_triggered: true },
-    ];
-    const agg = aggregateEmbeddingStats(statsList);
-    assert.equal(agg.attempted, 8);
-    assert.equal(agg.failed, 5);
-    assert.equal(agg.fail_rate, 5 / 8);
-    assert.equal(agg.key_present, true);
-    assert.equal(agg.fallback_triggered, true, "qualquer bucket com fallback total marca o agregado");
-    assert.equal(agg.model, "gemini-embedding-001");
-  });
-
-  it("bucket vazio (attempted=0) não quebra fail_rate", () => {
-    const statsList: EmbeddingStats[] = [
-      { model: "gemini-embedding-001", key_present: false, attempted: 0, failed: 0, fail_rate: 0, fallback_triggered: true },
-    ];
-    const agg = aggregateEmbeddingStats(statsList);
-    assert.equal(agg.attempted, 0);
-    assert.equal(agg.fail_rate, 0);
-    assert.equal(agg.key_present, false);
+  it("o default de threshold é o do Jaccard (0.5)", () => {
+    assert.equal(DEFAULT_THRESHOLD, 0.5);
   });
 });
 
 describe("clusterCategorized — legacy shape #1629 (#1671)", () => {
-  let savedKey: string | undefined;
-  beforeEach(() => {
-    savedKey = process.env.GEMINI_API_KEY;
-    delete process.env.GEMINI_API_KEY; // força fallback jaccard (sem network)
-  });
-  afterEach(() => {
-    if (savedKey !== undefined) process.env.GEMINI_API_KEY = savedKey;
-    else delete process.env.GEMINI_API_KEY;
-  });
-
-  it("input legacy (pesquisa/noticias/tutorial, sem buckets novos) → não crasha + remapeia pra radar/use_melhor", async () => {
+  it("input legacy (pesquisa/noticias/tutorial, sem buckets novos) → não crasha + remapeia pra radar/use_melhor", () => {
     const legacy = {
       lancamento: [{ url: "https://x/l", title: "Lançamento X", summary: "produto novo" }],
       pesquisa: [{ url: "https://x/p", title: "Paper Y", summary: "estudo sobre Z" }],
@@ -649,7 +313,7 @@ describe("clusterCategorized — legacy shape #1629 (#1671)", () => {
       tutorial: [{ url: "https://x/t", title: "Como usar V", summary: "passo a passo" }],
     };
     // Antes do #1671: clusterBucket(input.radar=undefined) → crash no .map.
-    const out = await clusterCategorized(legacy as unknown as Parameters<typeof clusterCategorized>[0], 0.85);
+    const out = clusterCategorized(legacy as unknown as Parameters<typeof clusterCategorized>[0], 0.85);
     const urls = (b: { url: string }[]) => b.map((a) => a.url).sort();
     assert.deepEqual(urls(out.radar), ["https://x/n", "https://x/p"], "pesquisa+noticias → radar");
     assert.deepEqual(urls(out.use_melhor), ["https://x/t"], "tutorial → use_melhor");
@@ -671,12 +335,10 @@ describe("topic-cluster CLI main() — legacy shape não crasha (#1671 — site 
       const inPath = join(dir, "legacy-categorized.json");
       const outPath = join(dir, "clustered.json");
       writeFileSync(inPath, JSON.stringify(legacy), "utf8");
-      const env = { ...process.env };
-      delete env.GEMINI_API_KEY; // jaccard determinístico, sem network
       const r = spawnSync(
         process.execPath,
         [TSX_CLI, TOPIC_CLUSTER, "--in", inPath, "--out", outPath, "--threshold", "0.5"],
-        { cwd: ROOT, env, encoding: "utf8", timeout: 120000 },
+        { cwd: ROOT, encoding: "utf8", timeout: 120000 },
       );
       assert.equal(r.status, 0, `CLI deve sair 0 (legacy não crasha). stderr: ${r.stderr?.slice(0, 400)}`);
       assert.ok(existsSync(outPath), "output deve ser escrito (não abortado pré-write)");
@@ -686,100 +348,9 @@ describe("topic-cluster CLI main() — legacy shape não crasha (#1671 — site 
       rmSync(dir, { recursive: true, force: true });
     }
   });
-
-  it("#4654: escreve sidecar topic-cluster-stats.json junto do --out (embedding_health visível pro validator)", () => {
-    const ROOT = resolve(import.meta.dirname, "..");
-    const dir = mkdtempSync(join(tmpdir(), "topic-cluster-cli-stats-"));
-    try {
-      const input = {
-        lancamento: [{ url: "https://x/l", title: "Lançamento", summary: "produto" }],
-        radar: [],
-        use_melhor: [],
-        video: [],
-      };
-      const inPath = join(dir, "categorized.json");
-      const outPath = join(dir, "clustered.json");
-      writeFileSync(inPath, JSON.stringify(input), "utf8");
-      const env = { ...process.env };
-      delete env.GEMINI_API_KEY; // sem key — caminho esperado, key_present=false
-      const r = spawnSync(
-        process.execPath,
-        [
-          TSX_CLI, TOPIC_CLUSTER,
-          "--in", inPath, "--out", outPath, "--threshold", "0.5",
-          "--log-root-dir", dir, // #3311: isola o run-log do worktree real
-        ],
-        { cwd: ROOT, env, encoding: "utf8", timeout: 120000 },
-      );
-      assert.equal(r.status, 0, `CLI deve sair 0. stderr: ${r.stderr?.slice(0, 400)}`);
-      const statsPath = join(dir, "topic-cluster-stats.json");
-      assert.ok(existsSync(statsPath), "sidecar topic-cluster-stats.json deve ser escrito");
-      const stats = JSON.parse(rf(statsPath, "utf8"));
-      assert.equal(stats.key_present, false);
-      assert.equal(stats.model, "gemini-embedding-001");
-
-      const out = JSON.parse(rf(outPath, "utf8"));
-      assert.ok(out.embedding_health, "output principal também carrega embedding_health");
-      assert.equal(out.embedding_health.key_present, false);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  // Achado #2 do fleet review (#4654 fix, 2ª camada): platform.config.json
-  // ilegível não pode degradar só com console.error — precisa ir pro
-  // run-log.jsonl e pro sidecar (config_error), pra chegar até o gate.
-  it("#4654 achado #2: platform.config.json corrompido loga em run-log.jsonl e marca config_error no sidecar", () => {
-    const ROOT = resolve(import.meta.dirname, "..");
-    const dir = mkdtempSync(join(tmpdir(), "topic-cluster-cli-cfg-error-"));
-    try {
-      const input = {
-        lancamento: [{ url: "https://x/l", title: "Lançamento", summary: "produto" }],
-        radar: [],
-        use_melhor: [],
-        video: [],
-      };
-      const inPath = join(dir, "categorized.json");
-      const outPath = join(dir, "clustered.json");
-      writeFileSync(inPath, JSON.stringify(input), "utf8");
-      // platform.config.json corrompido NA RAIZ do worktree — resolveEmbeddingModelWithDiagnostics
-      // lê de process.cwd() (= cwd do subprocess = ROOT), não de --log-root-dir.
-      // Como não dá pra corromper o platform.config.json real do worktree
-      // (compartilhado com outros testes/processos), rodamos o CLI com
-      // cwd apontando pro tmpdir e copiamos só o necessário.
-      writeFileSync(join(dir, "platform.config.json"), "{ isso não é json válido", "utf8");
-      const env = { ...process.env };
-      delete env.GEMINI_API_KEY;
-      const r = spawnSync(
-        process.execPath,
-        [
-          TSX_CLI, TOPIC_CLUSTER,
-          "--in", inPath, "--out", outPath, "--threshold", "0.5",
-          "--log-root-dir", dir,
-        ],
-        { cwd: dir, env, encoding: "utf8", timeout: 120000 },
-      );
-      assert.equal(r.status, 0, `CLI deve sair 0 mesmo com config corrompido. stderr: ${r.stderr?.slice(0, 400)}`);
-
-      const statsPath = join(dir, "topic-cluster-stats.json");
-      const stats = JSON.parse(rf(statsPath, "utf8"));
-      assert.ok(stats.config_error, "sidecar deve carregar config_error");
-      assert.equal(stats.model, "gemini-embedding-001", "cai no default mesmo com config corrompido");
-
-      const logPath = join(dir, "data", "run-log.jsonl");
-      assert.ok(existsSync(logPath), "run-log.jsonl deve ser escrito");
-      const lines = rf(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-      const entry = lines.find((l: { message?: string }) => l.message?.includes("platform.config.json não lido"));
-      assert.ok(entry, "evento de config ilegível deve estar no run-log");
-      assert.equal(entry.level, "warn");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
 });
 
-// #10440 (edição 261019): sem embeddings (100% falharam), o fallback Jaccard
-// juntou eventos distintos por dois textos que não descrevem o artigo — o
+// #10440 (edição 261019): o Jaccard juntou eventos distintos por dois textos que não descrevem o artigo — o
 // título sintético `(newsletter:{remetente})` e a meta description boilerplate
 // do Hugging Face. Casos reais copiados de `_internal/tmp-categorized.json`.
 describe("#10440: cluster não funde eventos distintos por placeholder/boilerplate", () => {
@@ -829,19 +400,13 @@ describe("#10440: cluster não funde eventos distintos por placeholder/boilerpla
     assert.equal(clusters.length, newsletterRadar.length);
   });
 
-  it("clusterBucket mantém o DeepSeek V4.1 Flash (marktechpost + HF) no pool", async () => {
-    const saved = process.env.GEMINI_API_KEY;
-    delete process.env.GEMINI_API_KEY;
-    try {
-      const r = await clusterBucket(newsletterRadar, 0.85);
-      assert.ok(r.kept.some((a) => a.url.includes("deepseek-just-released-v4-1-flash")));
-      assert.equal(r.clusters.length, 0);
-      const l = await clusterBucket(hfLancamento, 0.85);
-      assert.ok(l.kept.some((a) => a.url.includes("DeepSeek-V4.1-Flash")));
-      assert.equal(l.clusters.length, 0);
-    } finally {
-      if (saved !== undefined) process.env.GEMINI_API_KEY = saved;
-    }
+  it("clusterBucket mantém o DeepSeek V4.1 Flash (marktechpost + HF) no pool", () => {
+    const r = clusterBucket(newsletterRadar, 0.5);
+    assert.ok(r.kept.some((a) => a.url.includes("deepseek-just-released-v4-1-flash")));
+    assert.equal(r.clusters.length, 0);
+    const l = clusterBucket(hfLancamento, 0.5);
+    assert.ok(l.kept.some((a) => a.url.includes("DeepSeek-V4.1-Flash")));
+    assert.equal(l.clusters.length, 0);
   });
 
   it("placeholder usa o slug da URL — mesmo evento por slug ainda agrupa", () => {
@@ -867,35 +432,6 @@ describe("#10440: cluster não funde eventos distintos por placeholder/boilerpla
   it("summary único de host não é tratado como boilerplate", () => {
     const [t] = clusterTexts([{ url: "https://huggingface.co/blog/x", title: "X", summary: "Resumo real do post" }]);
     assert.ok(t.includes("Resumo real"));
-  });
-
-  it("caminho com embeddings: artigo sem texto informativo não é embedado nem agrupado", async () => {
-    const saved = process.env.GEMINI_API_KEY;
-    const savedFetch = globalThis.fetch;
-    process.env.GEMINI_API_KEY = "test-key";
-    let calls = 0;
-    // Vetor idêntico pra todo texto: qualquer par embedado viraria cluster.
-    globalThis.fetch = (async () => {
-      calls++;
-      return new Response(JSON.stringify({ embedding: { values: [1, 0, 0] } }), { status: 200 });
-    }) as typeof fetch;
-    try {
-      const { clusters, stats } = await clusterArticlesWithEmbeddings(
-        [
-          { url: "https://www.rundown.ai/", title: "(newsletter:The Rundown AI)" },
-          { url: "https://www.rundown.ai/tools", title: "(newsletter:The Rundown AI)" },
-        ],
-        0.85,
-      );
-      assert.equal(calls, 0);
-      assert.equal(stats.attempted, 0);
-      assert.equal(stats.skipped_uninformative, 2, "attempted + skipped = lote (semântica pré-#10440)");
-      assert.equal(clusters.length, 2);
-    } finally {
-      globalThis.fetch = savedFetch;
-      if (saved === undefined) delete process.env.GEMINI_API_KEY;
-      else process.env.GEMINI_API_KEY = saved;
-    }
   });
 
   it("remetente com parênteses no nome também é placeholder", () => {

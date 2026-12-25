@@ -184,7 +184,6 @@
       "scripts/sync-pending-to-brevo.ts",
       "scripts/sync-retrospectiva-worker-secret.ts",
       "scripts/sync-sparkloop-exclusion-segment-beehiiv.ts",
-      "scripts/topic-cluster.ts",
       "scripts/track-quality-report.ts",
       "scripts/upload-google-ads-confirmations.ts",
       "scripts/upload-html-public.ts",
