@@ -16,7 +16,7 @@ import { join } from "node:path";
 
 import { agregarAnunciosMeta, coletarAnunciosMeta } from "../scripts/lib/anuncios-coleta.ts";
 import {
-  EFFECTIVE_STATUS_TODOS,
+  EFFECTIVE_STATUS_LISTAVEIS,
   POSICIONAMENTOS_PRINCIPAIS_META,
   ehPosicionamentoPrincipal,
 } from "../scripts/lib/meta-posicionamentos.ts";
@@ -84,7 +84,7 @@ describe("posicionamentos principais usam o vocabulário do breakdown (#15508)",
     const ads = urls.find((u) => u.includes("/ads?"));
     assert.ok(ads);
     const pedido = JSON.parse(new URL(ads).searchParams.get("effective_status") ?? "[]");
-    assert.deepEqual(pedido, [...EFFECTIVE_STATUS_TODOS]);
+    assert.deepEqual(pedido, [...EFFECTIVE_STATUS_LISTAVEIS]);
     assert.ok(pedido.includes("ARCHIVED"));
     assert.ok(!pedido.includes("DELETED"), "a Meta responde HTTP 400 à listagem com DELETED");
   });
