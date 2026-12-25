@@ -85,7 +85,7 @@ import {
   type KitSemAberturaPlatformConfig,
   type OptOutVerdict,
 } from "./sync-kit-sem-abertura-to-brevo.ts";
-import { registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, type RegistrarAmbiguo } from "./lib/reinscricao-apos-saida.ts";
+import { registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, parseOnlyIds, selectExits, onlyIdsMessage, type RegistrarAmbiguo } from "./lib/reinscricao-apos-saida.ts";
 import { raiseKitFrioAlarm } from "./sync-kit-frio.ts"; // #11450
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -190,7 +190,7 @@ export interface EnvioBrevoOrphanRunResult {
 
 export async function runEnvioBrevoOrphanSweep(
   cfg: KitSemAberturaPlatformConfig,
-  opts: { push: boolean; maxUnsubs?: number },
+  opts: { push: boolean; maxUnsubs?: number; onlyIds?: ReadonlySet<number> },
   deps: EnvioBrevoOrphanDeps,
 ): Promise<EnvioBrevoOrphanRunResult> {
   const { log } = deps;
@@ -289,7 +289,9 @@ export async function runEnvioBrevoOrphanSweep(
   }
   const exitIds = plan.filter((p) => p.action === "exit").map((p) => p.o.id);
   const maxUnsubs = opts.maxUnsubs ?? MAX_KIT_UNSUBSCRIBES_PER_RUN;
-  if (exitIds.length > maxUnsubs) {
+  const { release, capExceeded } = selectExits(exitIds, (id) => id, maxUnsubs, opts.onlyIds);
+  if (opts.onlyIds) log(onlyIdsMessage(exitIds, opts.onlyIds, "only-ids"));
+  if (capExceeded) {
     const capMessage = capExceededMessage(exitIds, maxUnsubs, "sync-kit-envio-brevo-orphans.ts");
     const reasons = [...envioBrevoOrphanAlarmReasons({ orphans: orphans.length, failed }), capMessage];
     alarm(reasons);
@@ -304,8 +306,11 @@ export async function runEnvioBrevoOrphanSweep(
     };
   }
 
+  const released = new Set(release);
   for (const { o, action, why } of plan) {
     if (action === "exit") {
+      // Fora da lista: nenhuma escrita (nem volta à diária do Kit).
+      if (!released.has(o.id)) continue;
       if (push) {
         try {
           await deps.unsubscribeKit(o.id);
@@ -432,15 +437,17 @@ async function main(): Promise<void> {
     return;
   }
   let maxUnsubs: number;
+  let onlyIds: Set<number> | undefined;
   try {
     maxUnsubs = parseMaxUnsubs(argv);
+    onlyIds = parseOnlyIds(argv, ["only-ids"])["only-ids"];
   } catch (e) {
     log(`ERRO: ${(e as Error).message}`);
     process.exitCode = 2;
     return;
   }
   const pace = createRequestPacer(KIT_MIN_INTERVAL_MS);
-  const result = await runEnvioBrevoOrphanSweep(cfg, { push, maxUnsubs }, {
+  const result = await runEnvioBrevoOrphanSweep(cfg, { push, maxUnsubs, onlyIds }, {
     nowMs: Date.now(),
     log,
     readStore: () => (existsSync(DEFAULT_STORE_PATH) ? readStore(DEFAULT_STORE_PATH) : null),

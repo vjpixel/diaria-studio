@@ -152,7 +152,7 @@ import {
   type KitEngagementCache,
 } from "./lib/kit-engagement-cache.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, parseOnlyIds, selectExits, onlyIdsMessage, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
 import { blacklistHasExplanation, fetchBrevoContactState, unsubscribeKitSemAbertura } from "./evaluate-brevo-diaria.ts";
 import { logEvent } from "./lib/run-log.ts";
 
@@ -291,7 +291,7 @@ function kitIdFromOrigin(origin: string): number | null {
  */
 export async function runKitSemAberturaSync(
   cfg: KitSemAberturaPlatformConfig,
-  opts: { push: boolean; maxAdd?: number; sendDay?: string; maxUnsubs?: number },
+  opts: { push: boolean; maxAdd?: number; sendDay?: string; maxUnsubs?: number; onlyIds?: ReadonlySet<number> },
   deps: KitSemAberturaDeps,
 ): Promise<KitSemAberturaRunResult> {
   const { log } = deps;
@@ -409,14 +409,21 @@ export async function runKitSemAberturaSync(
   const maxUnsubs = opts.maxUnsubs ?? MAX_KIT_UNSUBSCRIBES_PER_RUN;
   const pendingExits: { email: string; subscriberId: number }[] = [];
   let exitCapExceeded = false;
+  let onlyIdsLogged = false;
   const flushExits = async (): Promise<void> => {
     const exits = pendingExits.splice(0);
-    if (exits.length > maxUnsubs) {
+    const { release, capExceeded } = selectExits(exits, (x) => x.subscriberId, maxUnsubs, opts.onlyIds);
+    // `finish` esvazia de novo a fila já vazia: repetir diria "0 liberado(s)".
+    if (opts.onlyIds && (!onlyIdsLogged || exits.length > 0)) {
+      onlyIdsLogged = true;
+      log(onlyIdsMessage(exits.map((x) => x.subscriberId), opts.onlyIds, "only-ids"));
+    }
+    if (capExceeded) {
       exitCapExceeded = true;
       log(`ERRO: ${capExceededMessage(exits.map((x) => x.subscriberId), maxUnsubs, "sync-kit-sem-abertura-to-brevo.ts")}`);
       return;
     }
-    for (const { email, subscriberId } of exits) {
+    for (const { email, subscriberId } of release) {
       if (push) {
         try {
           await deps.unsubscribeKit(subscriberId);
@@ -1153,14 +1160,16 @@ async function main(): Promise<void> {
 
   const kitPacer = createRequestPacer(KIT_MIN_INTERVAL_MS);
   let maxUnsubs: number;
+  let onlyIds: Set<number> | undefined;
   try {
     maxUnsubs = parseMaxUnsubs(argv);
+    onlyIds = parseOnlyIds(argv, ["only-ids"])["only-ids"];
   } catch (e) {
     log(`ERRO: ${(e as Error).message}`);
     process.exitCode = 2;
     return;
   }
-  const result = await runKitSemAberturaSync(cfg, { push, maxAdd, sendDay, maxUnsubs }, {
+  const result = await runKitSemAberturaSync(cfg, { push, maxAdd, sendDay, maxUnsubs, onlyIds }, {
     apoiadores: () => loadApoiadoresAtivos(ROOT), // #16244
     nowMs: Date.now(),
     log,

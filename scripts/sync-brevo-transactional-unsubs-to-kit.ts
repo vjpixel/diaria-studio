@@ -9,7 +9,7 @@
 import { brevoGet } from "./lib/brevo-client.ts";
 import { kitFetch } from "./lib/kit-client.ts";
 import { getKitSubscriberByEmail, getSubscriberById, unsubscribeKitSubscriber } from "./lib/kit-subscribers.ts";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts";
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, selectExits, onlyIdsMessage, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts";
 import { fileURLToPath } from "node:url";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
 import { createRequestPacer, drainPages, type KitEngagedPage } from "./kit-provider-split.ts";
@@ -121,6 +121,8 @@ export async function syncTransactionalUnsubs(params: {
   deps: UnsubSyncDeps;
   nowMs?: number;
   maxUnsubs?: number;
+  /** `--only-ids-transacionais`: só estes ids do Kit são descadastrados. */
+  onlyIds?: ReadonlySet<number>;
 }): Promise<{ eligible: number; cancelled: number; preserved: number; ambiguous: number; failed: number }> {
   const { deps, log, push } = params;
   const result = { eligible: 0, cancelled: 0, preserved: 0, ambiguous: 0, failed: 0 };
@@ -215,11 +217,13 @@ export async function syncTransactionalUnsubs(params: {
     }
   }
   const max = params.maxUnsubs ?? MAX_KIT_UNSUBSCRIBES_PER_RUN;
-  if (toCancel.length > max) {
+  const { release, capExceeded } = selectExits(toCancel, (c) => c.id, max, params.onlyIds);
+  if (params.onlyIds) log(`transacionais: ${onlyIdsMessage(toCancel.map((c) => c.id), params.onlyIds, "only-ids-transacionais")}`);
+  if (capExceeded) {
     result.failed += toCancel.length;
-    log(`ERRO (transacionais): ${capExceededMessage(toCancel.map((c) => c.id), max, "evaluate-brevo-diaria.ts")}`);
+    log(`ERRO (transacionais): ${capExceededMessage(toCancel.map((c) => c.id), max, "evaluate-brevo-diaria.ts", "only-ids-transacionais")}`);
   } else if (push) {
-    for (const { id, email, brevoExit } of toCancel) {
+    for (const { id, email, brevoExit } of release) {
       try {
         // Releitura impede agir sobre quem deixou de estar ativo durante a consulta.
         if (await deps.getState(id) !== "active") continue;
