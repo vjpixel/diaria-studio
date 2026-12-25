@@ -129,6 +129,10 @@ const DEPTH_EXCEEDED = "\u0002";
 /** Caractere que, logo depois de `$`, abre uma expansão de parâmetro. */
 const PARAM_START_RE = /[A-Za-z_{0-9@*#?$!-]/;
 const MARKER_RE = /[\u0000-\u0004]/;
+/** `{a,b}`/`{1..3}` na máscara de uma palavra (só o que veio FORA de aspas). */
+const BRACE_EXPANSION_RE = /\{.*(?:,|\.\.).*\}/s;
+/** Chaves da máscara que não são brace expansion: `${…}` e os placeholders do `gh api`. */
+const NOT_BRACE_RE = /\$\{[^}]*\}|\{(?:owner|repo|branch)\}(?!,)/g;
 
 /** A palavra tem algo que o SHELL expande em execução (`$VAR` fora de aspas simples, `$(…)`, crase). */
 function isExpanded(v) {
@@ -298,6 +302,10 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
   let word = "";
   let inWord = false;
   let wordQuoted = false;
+  // #16964: a palavra com o que veio de aspas/escape/substituição trocado por
+  // `_` — é nela que se vê se o shell vai fazer brace expansion.
+  let mask = "";
+  let braced = new Set();
   let skipNext = false; // próxima palavra é alvo de redirecionamento
   let heredocOp = null; // `<<`/`<<-` visto: a próxima palavra é o delimitador
   const heredocs = []; // { delim, quoted, strip } pendentes até o fim da linha
@@ -320,8 +328,12 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
       hereString = false;
     }
     if (skipNext) skipNext = false;
-    else words.push(word);
+    else {
+      words.push(word);
+      if (BRACE_EXPANSION_RE.test(mask.replace(NOT_BRACE_RE, "_"))) braced.add(word);
+    }
     word = "";
+    mask = "";
     inWord = false;
     wordQuoted = false;
   };
@@ -332,8 +344,10 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
       // decide se ele executa é `mergeArgsOf` (shell/source/eval sem -c).
       Object.defineProperty(words, "hereStrings", { value: hereStrings, enumerable: false });
     }
+    if (braced.size > 0) Object.defineProperty(words, "braced", { value: braced, enumerable: false });
     if (words.length > 0) commands.push(words);
     words = [];
+    braced = new Set();
     hereStrings = [];
     hereString = false;
     skipNext = false;
@@ -418,6 +432,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
       }
       if (i + 1 < n) {
         word += src[i + 1];
+        mask += "_";
         inWord = true;
         wordQuoted = true;
       }
@@ -427,6 +442,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
     if (ch === "$" && src[i + 1] === "'") {
       const { text, end } = decodeAnsiC(src, i + 2);
       word += text;
+      mask += "_";
       inWord = true;
       wordQuoted = true;
       i = end;
@@ -436,6 +452,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
       let j = i + 1;
       while (j < n && src[j] !== "'") j++;
       word += src.slice(i + 1, j);
+      mask += "_";
       inWord = true;
       wordQuoted = true;
       i = j + 1;
@@ -465,6 +482,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
         word += src[j];
         j++;
       }
+      mask += "_";
       inWord = true;
       wordQuoted = true;
       i = j + 1;
@@ -473,6 +491,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
     if (ch === "$" && src[i + 1] === "(") {
       i = nested(i + 2, ")");
       word += SUBST;
+      mask += "_";
       inWord = true;
       continue;
     }
@@ -480,12 +499,14 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
       // `$[1<<2]`: aritmética antiga, um span só — o `<<` dali não é heredoc.
       i = arithEnd(src, i + 1);
       word += SUBST;
+      mask += "_";
       inWord = true;
       continue;
     }
     if (ch === "`") {
       i = nested(i + 1, "`");
       word += SUBST;
+      mask += "_";
       inWord = true;
       continue;
     }
@@ -536,6 +557,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
       // Descritor colado (`2>`) não é palavra do comando.
       if (inWord && !wordQuoted && /^\d+$/.test(word)) {
         word = "";
+        mask = "";
         inWord = false;
       } else {
         endWord();
@@ -554,6 +576,7 @@ function scan(src, start, closer, commands, depth, ctx = DEFAULT_CTX) {
     }
     if (ch === "$" && PARAM_START_RE.test(src[i + 1] ?? "")) word += EXP_U; // #10689 H
     word += ch;
+    mask += ch;
     inWord = true;
     i++;
   }
@@ -825,7 +848,7 @@ function mergeArgsOf(words, depth, out, env) {
   // `xargs -I{} gh api -X PUT {}`: o `{}` vira o que vier do stdin — opaco.
   if (viaXargs && xargsReplace) ghArgs = ghArgs.map((a) => (a.includes(xargsReplace) ? a.split(xargsReplace).join(SUBST) : a));
   // Sem `-I`, o xargs ANEXA o stdin ao fim do comando (inclusive flags).
-  ghInvocation(ghArgs, depth, out, { appends: viaXargs && !xargsReplace, env, chain: [] });
+  ghInvocation(ghArgs, depth, out, { appends: viaXargs && !xargsReplace, env, chain: [], braced: words.braced });
 }
 
 // ─── Config do git que vira comando de shell (#11522) ───────────────────
@@ -938,6 +961,7 @@ function findExecCommands(words, from, depth, out, env) {
   for (let k = from; k < words.length; k++) {
     if (!FIND_EXEC.has(words[k])) continue;
     const sub = [];
+    if (words.braced) Object.defineProperty(sub, "braced", { value: words.braced, enumerable: false });
     let m = k + 1;
     while (m < words.length && words[m] !== ";" && words[m] !== "+") {
       sub.push(words[m].split("{}").join(SUBST));
@@ -957,7 +981,7 @@ function findExecCommands(words, from, depth, out, env) {
  *     próprio comando por `gh alias set`) — expandido e lido de novo.
  */
 function ghInvocation(args, depth, out, ctx) {
-  const { appends, env, chain } = ctx;
+  const { appends, env, chain, braced } = ctx;
   if (depth > MAX_DEPTH) {
     out.push(opaqueInvocation("depth"));
     return;
@@ -991,8 +1015,9 @@ function ghInvocation(args, depth, out, ctx) {
   }
   const sub = args[i];
   i++;
-  // `gh $S merge 5`: o subcomando só existe em execução (#10689 O).
-  if (isExpanded(sub)) {
+  // `gh $S merge 5`: o subcomando só existe em execução (#10689 O). Brace
+  // expansion nele, idem (#16964).
+  if (isExpanded(sub) || braced?.has(sub)) {
     out.push(opaqueInvocation("subcommand", [...repoArgs]));
     return;
   }
@@ -1002,7 +1027,7 @@ function ghInvocation(args, depth, out, ctx) {
       if (appends) out.push(opaqueInvocation("xargs", [...repoArgs]));
       return;
     }
-    if (isExpanded(args[i])) {
+    if (isExpanded(args[i]) || braced?.has(args[i])) {
       out.push(opaqueInvocation("subcommand", [...repoArgs, ...args.slice(i + 1)])); // `gh pr $M 5` (#10689 O)
       return;
     }
@@ -1011,8 +1036,12 @@ function ghInvocation(args, depth, out, ctx) {
     return;
   }
   if (sub === "api") {
-    const merge = apiMergeArgs(args.slice(i), appends);
+    const apiArgs = args.slice(i);
+    const merge = apiMergeArgs(apiArgs, appends);
     if (merge !== null) out.push(merge);
+    // #16964: com brace expansion as palavras que o gh recebe não são as lidas
+    // aqui — fail-closed. Só ACRESCENTA bloqueio ao que a leitura acima decidiu.
+    else if (braced && apiArgs.some((a) => braced.has(a))) out.push(opaqueInvocation("endpoint", [...repoArgs]));
     return;
   }
   if (sub === "alias") {
@@ -1046,7 +1075,7 @@ function ghInvocation(args, depth, out, ctx) {
     return;
   }
   const expanded = parseShellCommands(expansion, depth + 1)[0] ?? [];
-  ghInvocation([...repoArgs, ...expanded, ...rest], depth + 1, out, { appends, env, chain: [...chain, sub] });
+  ghInvocation([...repoArgs, ...expanded, ...rest], depth + 1, out, { appends, env, chain: [...chain, sub], braced });
 }
 
 // ─── `gh api` (#10689) ───────────────────────────────────────────────────
