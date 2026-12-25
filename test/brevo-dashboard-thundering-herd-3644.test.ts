@@ -167,9 +167,15 @@ function makeEnv(kv: any) {
   return { BREVO_API_KEY: "k", STATS_CACHE: kv, AUTH_TOKEN: TOKEN };
 }
 
-/** Espera até `cond()` ficar true, cedendo a vez pro event loop a cada tentativa. */
-async function waitUntil(cond: () => boolean, maxTicks = 1000): Promise<void> {
-  for (let i = 0; i < maxTicks && !cond(); i++) {
+/**
+ * Espera até `cond()` ficar true, cedendo a vez pro event loop a cada tentativa.
+ * O limite é em TEMPO, não em número de voltas (#16946): 1000 `setImmediate`
+ * passam em poucos ms, e `crypto.subtle.digest` (threadpool) pode demorar mais
+ * que isso numa máquina carregada. O teto só conta quando a condição não vem.
+ */
+async function waitUntil(cond: () => boolean, timeoutMs = 10_000): Promise<void> {
+  const deadline = performance.now() + timeoutMs;
+  while (!cond() && performance.now() < deadline) {
     await new Promise((r) => setImmediate(r));
   }
   assert.ok(cond(), "waitUntil: condição não ficou true a tempo");
@@ -224,6 +230,15 @@ function makeGatedBrevoFetch() {
     callCount: () => callCount,
   };
 }
+
+describe("waitUntil (#16946) — o limite é tempo, não número de voltas do event loop", () => {
+  it("condição que só fica true após um timer real de 100ms não estoura", async () => {
+    let done = false;
+    setTimeout(() => { done = true; }, 100);
+    await waitUntil(() => done);
+    assert.equal(done, true);
+  });
+});
 
 // ---------------------------------------------------------------------------
 // (a) coalesceRefresh -- unidade, garantia FORTE (Map em memória, síncrono)
