@@ -43,8 +43,9 @@ interface OutputCheck {
   resumeCmd: string;
 }
 
-function main(): void {
-  const args = parseArgsSimple(process.argv.slice(2));
+/** Exportada para o runner da Etapa 2 rodar no mesmo processo (#14599). */
+export function runValidateStage2OutputsCli(argv: string[] = process.argv.slice(2)): void {
+  const args = parseArgsSimple(argv);
   const editionDirArg = args["edition-dir"];
   if (!editionDirArg) {
     console.error("Erro: --edition-dir obrigatório.");
@@ -127,5 +128,5 @@ function main(): void {
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  runValidateStage2OutputsCli();
 }

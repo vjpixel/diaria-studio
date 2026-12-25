@@ -103,8 +103,9 @@ const REASON: Record<Exclude<OutputStatus, "ok">, string> = {
   stale: "DEFASADO — mtime anterior ao dispatch (é o arquivo antigo; o Write não aconteceu)",
 };
 
-function main(): void {
-  const args = parseArgsWithTrueDefault(process.argv.slice(2));
+/** Exportada para o runner da Etapa 2 rodar no mesmo processo (#14599). */
+export function runVerifyAgentOutputsCli(argv: string[] = process.argv.slice(2)): void {
+  const args = parseArgsWithTrueDefault(argv);
 
   if (args.now === "true") {
     console.log(new Date().toISOString());
@@ -163,5 +164,5 @@ function main(): void {
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  runVerifyAgentOutputsCli();
 }

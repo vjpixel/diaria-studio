@@ -270,11 +270,12 @@ export function verifyStability(preText: string, postText: string): UrlStability
   return compareUrls(extractUrlsBySection(preText), extractUrlsBySection(postText));
 }
 
-function main(): void {
+/** Exportada para o runner da Etapa 2 rodar no mesmo processo (#14599). */
+export function runVerifyClariceUrlStabilityCli(argv: string[] = process.argv.slice(2)): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const argv = parseArgsSimple(process.argv.slice(2));
-  const pre = argv.pre;
-  const post = argv.post;
+  const flags = parseArgsSimple(argv);
+  const pre = flags.pre;
+  const post = flags.post;
   if (!pre || !post) {
     console.error(
       "Uso: verify-clarice-url-stability.ts --pre <pre-clarice.md> --post <reviewed.md>",
@@ -330,5 +331,5 @@ function main(): void {
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  runVerifyClariceUrlStabilityCli();
 }

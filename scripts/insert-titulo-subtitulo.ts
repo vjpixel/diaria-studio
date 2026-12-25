@@ -207,9 +207,10 @@ export function extractTitlesFromMd(md: string): {
   };
 }
 
-function main(): void {
+/** Exportada para o runner da Etapa 2 rodar no mesmo processo (#14599). */
+export function runInsertTituloSubtituloCli(argv: string[] = process.argv.slice(2)): void {
   const ROOT = process.cwd();
-  const args = parseArgs(process.argv.slice(2));
+  const args = parseArgs(argv);
   if (!args.in) {
     console.error(
       "Uso: insert-titulo-subtitulo.ts --in <md-path> [--out <md-path>]",
@@ -255,5 +256,5 @@ function main(): void {
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  runInsertTituloSubtituloCli();
 }
