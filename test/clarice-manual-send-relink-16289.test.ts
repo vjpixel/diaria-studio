@@ -64,19 +64,32 @@ describe("#16289 relinkPreviewBeforeManualSend", () => {
   });
 });
 
-function drafts(list: DraftHtmlCampaign[], remote: Record<number, string> = {}, failPut: number[] = []) {
+/**
+ * Fake do GET/PUT. Formato do GET /v3/emailCampaigns/{id} conforme
+ * https://developers.brevo.com/reference/get-email-campaign (`status` e
+ * `htmlContent` obrigatórios; `htmlContent` volta com `&amp;` desfeito em `&`,
+ * #12053, scripts/lib/brevo-html-verify.ts).
+ */
+function drafts(
+  list: DraftHtmlCampaign[],
+  remote: Record<number, string> = {},
+  failPut: number[] = [],
+  remoteHtml: Record<number, string | undefined> = {},
+  failGet: number[] = [],
+) {
   const gets: number[] = [];
   const puts: number[] = [];
   const log: string[] = [];
   let persisted = 0;
-  const run = (html = "novo", force = false) =>
+  const run = (html = "novo", force = false, willSendTest = false) =>
     pushRelinkedHtmlToDrafts(
       list,
       html,
       {
-        getStatus: async (id) => {
+        getCampaign: async (id) => {
           gets.push(id);
-          return remote[id] ?? "draft";
+          if (failGet.includes(id)) throw new Error(`429 em ${id}`);
+          return { status: remote[id] ?? "draft", htmlContent: id in remoteHtml ? remoteHtml[id] : "velho" };
         },
         putHtml: async (id) => {
           if (failPut.includes(id)) throw new Error(`500 em ${id}`);
@@ -85,7 +98,7 @@ function drafts(list: DraftHtmlCampaign[], remote: Record<number, string> = {}, 
         persist: () => void persisted++,
         log: (m) => log.push(m),
       },
-      { force },
+      { force, willSendTest },
     );
   return { run, gets, puts, log, persisted: () => persisted };
 }
@@ -94,12 +107,13 @@ const d = (n: number, extra: Partial<DraftHtmlCampaign> = {}): DraftHtmlCampaign
   key: `d0${n}`,
   campaignId: n,
   status: "draft",
+  htmlHash: campaignHtmlHash("velho"),
   ...extra,
 });
 
 describe("#16289 pushRelinkedHtmlToDrafts", () => {
-  it("hash ausente ou diferente regrava (quem relinkou o arquivo não importa) e grava o hash; igual não consulta", async () => {
-    const list = [d(1), d(2, { htmlHash: campaignHtmlHash("velho") }), d(3, { htmlHash: campaignHtmlHash("novo") }), { key: "d04", status: "imported" }];
+  it("hash diferente regrava (quem relinkou o arquivo não importa) e grava o hash; igual não consulta", async () => {
+    const list = [d(1), d(2), d(3, { htmlHash: campaignHtmlHash("novo") }), { key: "d04", status: "imported" }];
     const h = drafts(list);
     await h.run();
     assert.deepEqual(h.gets, [1, 2]);
@@ -108,25 +122,68 @@ describe("#16289 pushRelinkedHtmlToDrafts", () => {
     assert.equal(h.persisted(), 2);
   });
 
-  it("scheduleAcceptedAt ou status local scheduled: sem PUT, só aviso", async () => {
-    const h = drafts([d(1, { scheduleAcceptedAt: "2026-12-01T00:00:00Z" }), d(2, { status: "scheduled" })]);
-    await h.run("novo", true);
-    assert.deepEqual(h.puts, []);
-    assert.match(h.log.join("\n"), /d01 .*já agendada/);
-    assert.match(h.log.join("\n"), /d02 .*já agendada/);
+  it("#16856 marcador de agendamento com remoto draft: o remoto decide e regrava", async () => {
+    const h = drafts([
+      d(1, { scheduleAcceptedAt: "2026-12-01T00:00:00Z" }),
+      d(2, { status: "scheduled", scheduleAcceptedAt: "2026-12-01T00:00:00Z" }),
+    ]);
+    await h.run();
+    assert.deepEqual(h.puts, [1, 2]);
+    // o --schedule pula status local scheduled: avisa só essa
+    assert.match(h.log.join("\n"), /d02 .*reagende à mão/);
+    assert.doesNotMatch(h.log.join("\n"), /d01 .*reagende/);
   });
 
-  it("status local draft mas remoto na fila ou enviado: sem PUT", async () => {
-    const h = drafts([d(1), d(2)], { 1: "queued", 2: "sent" });
-    await h.run();
+  it("status remoto na fila ou enviado: sem PUT, só aviso, com ou sem marcador local", async () => {
+    const h = drafts([d(1), d(2, { status: "scheduled" }), d(3, { scheduleAcceptedAt: "2026-12-01T00:00:00Z" })], {
+      1: "queued",
+      2: "sent",
+      3: "queued",
+    });
+    await h.run("novo", true);
     assert.deepEqual(h.puts, []);
-    assert.match(h.log.join("\n"), /d01 .*já agendada/);
+    for (const key of ["d01", "d02", "d03"]) assert.match(h.log.join("\n"), new RegExp(`${key} .*já agendada`));
   });
 
   it("status remoto suspended: sem PUT e aborta", async () => {
     const h = drafts([d(1)], { 1: "suspended" });
     await assert.rejects(h.run(), /d01 .*suspended/);
     assert.deepEqual(h.puts, []);
+  });
+
+  it("#16856 marcada como agendada e suspensa ou GET falho: só avisa, não bloqueia as demais", async () => {
+    const h = drafts([d(1, { status: "scheduled" }), d(2, { status: "scheduled" }), d(3)], { 1: "suspended" }, [], {}, [2]);
+    await h.run();
+    assert.deepEqual(h.puts, [3]);
+    assert.match(h.log.join("\n"), /d01 .*suspended/);
+    assert.match(h.log.join("\n"), /d02 .*429 em 2/);
+  });
+
+  it("#16856 sem htmlHash e HTML remoto diferente (ajuste no painel): não regrava e aborta", async () => {
+    const list = [d(1, { htmlHash: undefined })];
+    const h = drafts(list, {}, [], { 1: "ajustado no painel" });
+    await assert.rejects(h.run(), /d01 .*painel.*--update-html/);
+    assert.deepEqual(h.puts, []);
+    assert.equal(list[0].htmlHash, undefined);
+    await h.run("novo", true);
+    assert.deepEqual(h.puts, [1]);
+  });
+
+  it("#16856 sem htmlHash e sem htmlContent na resposta: não regrava e aborta", async () => {
+    const h = drafts([d(1, { htmlHash: undefined })], {}, [], { 1: undefined });
+    await assert.rejects(h.run(), /d01 .*não devolveu o htmlContent/);
+    assert.deepEqual(h.puts, []);
+  });
+
+  it("#16856 sem htmlHash e HTML remoto equivalente: sem PUT, registra o hash", async () => {
+    const list = [d(1, { htmlHash: undefined })];
+    const h = drafts(list, {}, [], { 1: `<a href="https://x.test/?a=1&b=2">x</a>` });
+    const html = `<a href="https://x.test/?a=1&amp;b=2">x</a>`;
+    await h.run(html);
+    assert.deepEqual(h.puts, []);
+    assert.equal(list[0].htmlHash, campaignHtmlHash(html));
+    assert.equal(h.persisted(), 1);
+    assert.deepEqual(h.log, []);
   });
 
   it("falha de um PUT não para os demais, lista todas as pendentes e a reexecução regrava só elas", async () => {
@@ -155,7 +212,7 @@ describe("#16289 pushRelinkedHtmlToDrafts", () => {
   });
 
   it("avisa quando o HTML mudou depois do último teste, e não quando o teste é do HTML atual", async () => {
-    const c = d(1, { htmlHash: campaignHtmlHash("velho") });
+    const c = d(1);
     markTestSent(c);
     const h = drafts([c]);
     await h.run();
@@ -170,6 +227,16 @@ describe("#16289 pushRelinkedHtmlToDrafts", () => {
     const h = drafts([d(1)]);
     await h.run();
     assert.match(h.log.join("\n"), /sem registro de e-mail de teste/);
+  });
+
+  it("#16856 execução que vai mandar o teste não pede --send-test", async () => {
+    const tested = d(1);
+    markTestSent(tested);
+    for (const c of [tested, d(2)]) {
+      const h = drafts([c]);
+      await h.run("novo", false, true);
+      assert.doesNotMatch(h.log.join("\n"), /--send-test/);
+    }
   });
 });
 
@@ -208,6 +275,9 @@ describe("#16289 ligação nos scripts manuais", () => {
       assert.ok(push > create && push < test && test < schedule, "sincroniza depois do create e antes de teste/agendamento");
       assert.match(src, /htmlHash(:| =) campaignHtmlHash\(html\)/);
       assert.match(src, /markTestSent\(/);
+      assert.match(src, /willSendTest: doTest/); // #16856
+      assert.match(src, /force: doUpdateHtml/); // #16856
+      assert.match(src, /doUpdateHtml \|\| doTest \|\| doSchedule/); // #16856
     });
   }
 });
