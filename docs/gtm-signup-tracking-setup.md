@@ -331,6 +331,15 @@ A parte cara do #5500 é decidir os nomes de evento e a estrutura do gatilho —
 
 ---
 
+## `eventProps.email` é um SHA-256 (#16371)
+
+Desde a #16371 as páginas nossas empurram em `eventProps.email` o SHA-256 do
+e-mail (minúsculas, sem espaços), nunca o texto claro. O campo `em` da
+correspondência avançada do Meta Pixel aceita o valor já em hash e o template
+oficial o repassa ao `fbq('init')` sem tratar. Tag nova que precise do e-mail em
+claro não o encontra no `dataLayer`. O que outras seções deste doc dizem sobre
+ainda ter de fazer o hashing está superado.
+
 ## Se `signedUp` não disparar no Preview — Plano B
 
 Não é motivo para travar a publicação das outras duas plataformas. O ajuste é
