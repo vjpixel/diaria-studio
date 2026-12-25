@@ -407,6 +407,10 @@ describe("loadBoxesDivulgacaoAutoConfig (#4626)", () => {
 
 // ── resolveBoxesForEdition (integração, disco via fixtures) ──────────────
 
+/** #16310: caixa com `categoria:` de divulgação concorre mesmo sem histórico;
+ * os casos de fallback (sem candidata) usam a versão sem o campo. */
+const semCategoria = (content: string): string => content.replace(/categoria:[^\n]*?(?=\n| -->)/, "");
+
 function setupEditionsFixture(): { dir: string; editionsDir: string; postsDir: string; snippetsDir: string; cleanup: () => void } {
   const dir = mkdtempSync(join(tmpdir(), "select-boxes-e2e-"));
   const editionsDir = join(dir, "editions");
@@ -815,10 +819,10 @@ describe("#9104 resolveBoxesForEdition — regressão 260930", () => {
       writeFileSync(join(snippetsDir, "clarice-imersao1010.md"), CLARICE_IMERSAO);
       writeFileSync(join(snippetsDir, "diaria-imersao1010.md"), DIARIA_IMERSAO);
       writeSnippet(snippetsDir, "livros.md", "Livros", "https://livros.diar.ia.br");
-      writeEdition(editionsDir, "260927", md("Imersão", "https://diar.ia.br/evento/agente-ia?utm_source=diaria&utm_campaign=agente-ia"));
-      writePost(postsDir, "p927", "2026-09-27", "https://diar.ia.br/evento/agente-ia", 21);
-      writeEdition(editionsDir, "260926", md("Livros", "https://livros.diar.ia.br"));
-      writePost(postsDir, "p926", "2026-09-26", "https://livros.diar.ia.br", 4);
+      writeEdition(editionsDir, "260926", md("Imersão", "https://diar.ia.br/evento/agente-ia?utm_source=diaria&utm_campaign=agente-ia"));
+      writePost(postsDir, "p927", "2026-09-26", "https://diar.ia.br/evento/agente-ia", 21);
+      writeEdition(editionsDir, "260927", md("Livros", "https://livros.diar.ia.br"));
+      writePost(postsDir, "p926", "2026-09-27", "https://livros.diar.ia.br", 4);
       writeEdition(editionsDir, "260929", "**DESTAQUE 1 | 🚀**\n\n[T](https://d1.com)\n\nbody");
 
       const { effective } = resolveBoxesForEdition({
@@ -843,9 +847,9 @@ describe("#9155 resolveBoxesForEdition — fallback do slot respeita audiência/
   const resolveWith = (slot1: string, slot2: string, pinnedSlots: Set<1 | 2>, slot0: string | null = null, enabled = true) => {
     const { editionsDir, postsDir, snippetsDir, cleanup } = setupEditionsFixture();
     try {
-      writeFileSync(join(snippetsDir, "clarice-imersao1010.md"), CLARICE_IMERSAO);
-      writeFileSync(join(snippetsDir, "diaria-imersao1010.md"), DIARIA_IMERSAO);
-      writeFileSync(join(snippetsDir, "workshop-agente-ia-outubro.md"), WORKSHOP);
+      writeFileSync(join(snippetsDir, "clarice-imersao1010.md"), semCategoria(CLARICE_IMERSAO));
+      writeFileSync(join(snippetsDir, "diaria-imersao1010.md"), semCategoria(DIARIA_IMERSAO));
+      writeFileSync(join(snippetsDir, "workshop-agente-ia-outubro.md"), semCategoria(WORKSHOP));
       writeSnippet(snippetsDir, "amazon-loja-divulgacao.md", "Amazon", "https://amzn.to/loja");
       // Sem edições no histórico -> nenhum candidato auto -> slot 2 cai no fallback.
       return resolveBoxesForEdition({
@@ -948,8 +952,8 @@ describe("#9175 resolveBoxesForEdition — slot 2 inativo em edição de 2 desta
   const resolveWith = (slot1: string, slot2: string, pinnedSlots: Set<1 | 2>, destaqueCount?: number, enabled = true) => {
     const { editionsDir, postsDir, snippetsDir, cleanup } = setupEditionsFixture();
     try {
-      writeFileSync(join(snippetsDir, "diaria-imersao1010.md"), DIARIA_IMERSAO);
-      writeFileSync(join(snippetsDir, "workshop-agente-ia-outubro.md"), WORKSHOP);
+      writeFileSync(join(snippetsDir, "diaria-imersao1010.md"), semCategoria(DIARIA_IMERSAO));
+      writeFileSync(join(snippetsDir, "workshop-agente-ia-outubro.md"), semCategoria(WORKSHOP));
       writeSnippet(snippetsDir, "amazon-loja-divulgacao.md", "Amazon", "https://amzn.to/loja");
       return resolveBoxesForEdition({
         aammdd: "260930",

@@ -62,9 +62,18 @@ export function formatBoxSlotLine(slot) {
   if (!slot.file && slot.mode === "fallback-ineligible" && slot.rejectedFile) {
     return `Slot ${slot.slot}: vazio — fallback ${slot.rejectedFile} recusado (${slot.rejectReason || "inelegível"})`;
   }
-  return slot.file
-    ? `Slot ${slot.slot}: ${slot.nome || slot.file} (${slot.mode})`
-    : `Slot ${slot.slot}: vazio (${slot.mode})`;
+  if (!slot.file) return `Slot ${slot.slot}: vazio (${slot.mode})`;
+  const line = `Slot ${slot.slot}: ${slot.nome || slot.file} (${slot.mode})`;
+  // #16310: nota, fatores e próximas da fila.
+  const f = slot.factors;
+  if (!f) return line;
+  const n = (v) => Number(v).toFixed(2);
+  const fila = (slot.queue || []).map((q) => `${q.file} ${n(q.score)}`).join(", ");
+  return (
+    `${line} — nota ${n(slot.score)}: ${n(f.cliques_por_mil)} cliques/mil x R$ ${n(f.valor_por_clique_brl)}` +
+    `${f.valor_pela_mediana ? " (mediana)" : ""} x tempo ${f.tempo} x nova ${f.novidade} x prazo ${n(f.prazo)}` +
+    `${f.queda ? ", em queda" : ""}${fila ? `; próximas: ${fila}` : ""}`
+  );
 }
 
 /** Linhas de falha (bloqueante ou warn) extraídas de um `LintReport`,

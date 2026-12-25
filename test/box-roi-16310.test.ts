@@ -1,0 +1,150 @@
+/** #16310: caixas escolhidas por retorno, tempo desde a última aparição e prazo. */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  loadBoxValueTable,
+  scoreCandidates,
+  valuePerClick,
+  type BoxValueRow,
+  type ScoreCandidate,
+} from "../scripts/lib/diaria/box-score.ts";
+import {
+  BOX_VALUES_PATH,
+  loadBoxesDivulgacaoAutoConfig,
+  resolveBoxesForEdition,
+} from "../scripts/select-boxes-by-clicks.ts";
+import { checkBoxSemValorPorClique } from "../scripts/lib/invariant-checks/stage-4.ts";
+
+const row = (arquivos: string[], conversao: number): BoxValueRow => ({
+  chave: arquivos[0], arquivos, conversao, valor_liquido_brl: 100, fonte: "teste", revisado_em: "2026-12-25",
+});
+const TABLE = [row(["a.md"], 0.01), row(["b.md"], 0.011), row(["caro.md"], 0.1)];
+const cand = (file: string, over: Partial<ScoreCandidate> = {}): ScoreCandidate => ({
+  file, perMille: [10, 10, 10], appearances: 3, editionsSinceLast: 3, daysToExpiry: null, ...over,
+});
+const order = (cands: ScoreCandidate[]): string[] =>
+  scoreCandidates(cands, TABLE).sort((x, y) => y.score - x.score).map((s) => s.file);
+
+describe("#16310 — nota da caixa", () => {
+  it("parada há mais tempo passa à frente de outra com retorno parecido", () => {
+    assert.deepEqual(order([cand("a.md", { editionsSinceLast: 6 }), cand("b.md", { editionsSinceLast: 2 })]), ["a.md", "b.md"]);
+  });
+
+  it("caixa sem linha usa a mediana das outras e é marcada", () => {
+    const s = scoreCandidates([cand("a.md"), cand("b.md"), cand("sem-linha.md")], TABLE);
+    assert.ok(Math.abs(s[2].factors.valor_por_clique_brl - 1.05) < 1e-9);
+    assert.equal(s[2].factors.valor_pela_mediana, true);
+    assert.equal(s[0].factors.valor_pela_mediana, false);
+  });
+
+  it("caixa nova entra com a média geral e ganha prioridade", () => {
+    const [velha, nova] = scoreCandidates(
+      [cand("a.md"), cand("b.md", { perMille: [], appearances: 0, editionsSinceLast: null })],
+      TABLE,
+    );
+    assert.equal(nova.factors.cliques_por_mil, 10);
+    assert.equal(nova.factors.novidade, 2);
+    assert.ok(nova.score > velha.score);
+  });
+
+  it("pouco dado puxa para a média: uma edição boa não decide", () => {
+    const [, sortuda] = scoreCandidates([cand("a.md", { perMille: [10, 10, 10, 10, 10, 10] }), cand("b.md", { perMille: [50] })], TABLE);
+    assert.ok(sortuda.factors.cliques_por_mil < 30);
+  });
+
+  it("prazo perto do fim sobe a nota", () => {
+    const [longe, perto] = scoreCandidates([cand("a.md", { daysToExpiry: 30 }), cand("a.md", { daysToExpiry: 1 })], TABLE);
+    assert.equal(longe.factors.prazo, 1);
+    assert.ok(perto.factors.prazo > 1.8);
+  });
+
+  it("em 60 edições nenhuma caixa domina e todas aparecem, mesmo com 10x de diferença de valor", () => {
+    const files = ["a.md", "b.md", "caro.md", "x.md"];
+    const last = new Map<string, number>();
+    const count = new Map<string, number>(files.map((f) => [f, 0]));
+    let previous: string[] = [];
+    for (let ed = 1; ed <= 60; ed++) {
+      const picks = order(
+        files
+          .filter((f) => !previous.includes(f))
+          .map((f) => cand(f, { editionsSinceLast: ed - (last.get(f) ?? ed - 10), appearances: 3 })),
+      ).slice(0, 2);
+      for (const f of picks) {
+        last.set(f, ed);
+        count.set(f, count.get(f)! + 1);
+      }
+      previous = picks;
+    }
+    for (const [f, n] of count) assert.ok(n >= 5 && n <= 30, `${f}: ${n}`);
+  });
+
+  it("a tabela do repo é válida, uma régua só; venda não entra", () => {
+    const table = loadBoxValueTable(BOX_VALUES_PATH);
+    for (const f of ["conteudo-autentico-diaria.md", "apoio-nivel-clube.md", "livro-x.md", "clarice-divulgacao.md"]) {
+      assert.ok((valuePerClick(f, table) ?? 0) > 0, f);
+    }
+    assert.ok(table.every((r) => !("vendas" in r)));
+  });
+
+  it("o config do repo não dá slot nem data fixa a caixa permanente", () => {
+    const cfg = loadBoxesDivulgacaoAutoConfig();
+    assert.equal(cfg.pinnedSlots.size, 0);
+    assert.ok(!cfg.scheduledPins?.some((p) => p.file === "conteudo-autentico-diaria.md"));
+  });
+});
+
+const box = (header: string, url: string) => `<!--\n${header}\n-->\n\n**Box**\n\nTexto.\n\n[Ir](${url})\n`;
+
+describe("#16310 — resolver", () => {
+  it("caixa nova entra sem histórico, níveis contam como uma, vencida e fixa ficam fora", () => {
+    const root = mkdtempSync(join(tmpdir(), "box-roi-"));
+    try {
+      const snippetsDir = join(root, "snippets");
+      const editionsDir = join(root, "editions");
+      mkdirSync(snippetsDir);
+      mkdirSync(editionsDir);
+      const put = (f: string, h: string) => writeFileSync(join(snippetsDir, f), box(h, `https://x.com/${f}`));
+      put("apoio-nivel-clube.md", "categoria: Apoio\nevento: apoio-niveis\nnivel_apoio: apoiador");
+      put("apoio-nivel-nucleo.md", "categoria: Apoio\nevento: apoio-niveis\nnivel_apoio: patrono");
+      put("nova.md", "categoria: Divulgação");
+      put("vencida.md", "categoria: Divulgação\nexpires: 2026-01-01");
+      put("fixa.md", "categoria: Divulgação");
+      const r = resolveBoxesForEdition({
+        aammdd: "270110",
+        boxesCfg: { slot1: null, slot2: null },
+        autoCfg: { enabled: true, pinnedSlots: new Set(), recentWindow: 3, priorWindow: 3, lastN: 20 },
+        editionsDir,
+        postsDir: join(root, "posts"),
+        kitBroadcastsDir: join(root, "kit"),
+        snippetsDir,
+        reservedFiles: new Set(["fixa.md"]),
+      });
+      const chosen = [r.effective.slot1, r.effective.slot2].sort();
+      assert.deepEqual(chosen, ["apoio-nivel-clube.md", "nova.md"]);
+      assert.ok(r.selection[0].factors, "nota e fatores registrados");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("gate 4 avisa caixa automática sem linha na tabela", () => {
+    const root = mkdtempSync(join(tmpdir(), "box-roi-gate-"));
+    try {
+      mkdirSync(join(root, "seed", "boxes"), { recursive: true });
+      mkdirSync(join(root, "ed", "_internal"), { recursive: true });
+      writeFileSync(join(root, "seed", "boxes", "valor-por-clique.json"), JSON.stringify({ caixas: TABLE }));
+      writeFileSync(
+        join(root, "ed", "_internal", "box-selection.json"),
+        JSON.stringify([{ mode: "auto", file: "a.md" }, { mode: "auto", file: "sem-linha.md" }]),
+      );
+      const v = checkBoxSemValorPorClique(join(root, "ed"), root);
+      assert.equal(v.length, 1);
+      assert.match(v[0].message, /sem-linha\.md/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

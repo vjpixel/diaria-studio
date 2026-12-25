@@ -4,7 +4,7 @@ Gerado por `npx tsx scripts/list-invariants.ts` a partir de `scripts/lib/invaria
 
 Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada stage. Violations com `severity: error` bloqueiam transição; `warning` só registra.
 
-**Total**: 168 invariants.
+**Total**: 169 invariants.
 
 ## Static (estrutura do repo)
 
@@ -88,10 +88,11 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `box-divulgacao-private-claude-link` | box de divulgação (slot 0-3) do 02-reviewed.md com link do claude.ai que só abre logado (conversa, projeto, artefato não publicado) — o leitor cai numa tela de login (#14825) | #14825 |
 | `box-divulgacao-raw-html` | box de divulgação (slot 0-3) do 02-reviewed.md com tag HTML crua (<p>, <a …) — o render escapa e o leitor vê as tags como texto (#12202) | #12202 |
 | `box-divulgacao-runtime-excluded` | slot de boxes_divulgacao aponta pra snippet runtime:false — injetaria conteúdo de doc/referência verbatim (#4504) | #4504 |
-| `box-livro-sem-box` | livro da curadoria (seed/books/livros-ia.json) sem box válido em data/snippets/, ou box quebrado — o rodízio do slot 2 fica defasado ou inativo (#16243, warning-only) | #16243 |
+| `box-livro-sem-box` | livro da curadoria (seed/books/livros-ia.json) sem box válido em data/snippets/, ou box quebrado — o rodízio de livros fica defasado ou inativo (#16243, warning-only) | #16243 |
 | `box-repetida-da-edicao-anterior` | caixa presente num slot do 02-reviewed.md que já saiu na edição anterior — pega a troca manual no gate (#16293, warning-only) | #16293 |
 | `box-retrospectiva-apos-dia-15` | caixa da Retrospectiva (retrospectiva-apoiadores.md) presente nos slots 0/1/2 de uma edição com dia > 15 — a Retrospectiva só sai até o dia 15 do mês (#16106, warning-only) | #16106 |
 | `box-selection-config-drift` | boxes_divulgacao.slotN trocado no config depois do stitch, sem efeito no render (#9253, warning-only) | #9253 |
+| `box-sem-valor-por-clique` | caixa da seleção automática sem linha em seed/boxes/valor-por-clique.json, nota calculada pela mediana (#16310, warning-only) | #16310 |
 | `capture-failed-submission-count` | captura de newsletters (0b-bis) falhou — coverage line não pode afirmar '0 submissões' (#2878); só aviso quando a edição não tem a linha (#15721) | #2878 |
 | `card-4x5-upload-missing` | card 4:5 existe no disco mas 06-public-images.json não tem a entry d{N}_4x5 (#4090, warning-only) | #4090 |
 | `card-title-stale` | card 4:5 / capa do carrossel gerados com título diferente do atual em 02-reviewed.md — o título está rasterizado na imagem (#15705; warning sem carimbo) | #15705 |

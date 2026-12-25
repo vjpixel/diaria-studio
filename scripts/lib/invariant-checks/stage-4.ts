@@ -39,6 +39,7 @@ import {
   checkBoxDivulgacaoRuntimeExcluded,
   checkBoxLivroSemBox,
   checkBoxApoioNivelDefasado,
+  checkBoxSemValorPorClique,
   checkBoxRepeatedFromPreviousEdition,
   checkBoxRetrospectivaAfterDay15,
   checkBoxSelectionConfigDrift,
@@ -195,6 +196,7 @@ export {
   checkBoxRetrospectivaAfterDay15,
   checkBoxLivroSemBox,
   checkBoxApoioNivelDefasado,
+  checkBoxSemValorPorClique,
   checkBoxRepeatedFromPreviousEdition,
 } from "./stage-4/boxes.ts";
 export {
@@ -621,7 +623,7 @@ export const STAGE_4_RULES: InvariantRule[] = [
   },
   {
     id: "box-livro-sem-box",
-    description: "livro da curadoria (seed/books/livros-ia.json) sem box válido em data/snippets/, ou box quebrado — o rodízio do slot 2 fica defasado ou inativo (#16243, warning-only)",
+    description: "livro da curadoria (seed/books/livros-ia.json) sem box válido em data/snippets/, ou box quebrado — o rodízio de livros fica defasado ou inativo (#16243, warning-only)",
     source_issue: "#16243",
     stage: 4,
     run: (editionDir: string) => checkBoxLivroSemBox(editionDir),
@@ -632,6 +634,13 @@ export const STAGE_4_RULES: InvariantRule[] = [
     source_issue: "#16281",
     stage: 4,
     run: (editionDir: string) => checkBoxApoioNivelDefasado(editionDir),
+  },
+  {
+    id: "box-sem-valor-por-clique",
+    description: "caixa da seleção automática sem linha em seed/boxes/valor-por-clique.json, nota calculada pela mediana (#16310, warning-only)",
+    source_issue: "#16310",
+    stage: 4,
+    run: (editionDir: string) => checkBoxSemValorPorClique(editionDir),
   },
   {
     id: "card-4x5-upload-missing",

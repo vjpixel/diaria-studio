@@ -3,23 +3,18 @@
  *
  * Canal `box` de `/diaria-mensal-apoiadores`: reescreve o CORPO de
  * `data/snippets/retrospectiva-apoiadores.md` com o mês e os 3 temas da
- * Retrospectiva do ciclo e (por padrão) pina o box no **slot 2** de
- * `platform.config.json` (lógica de pin em `scripts/lib/box-slot-pin.ts`).
+ * Retrospectiva do ciclo. Desde o #16310 o box não é pinado: disputa os slots
+ * pela nota, como as outras caixas (`--pin` ainda pina no **slot 2**, lógica
+ * em `scripts/lib/box-slot-pin.ts`).
  *
- * ## Slot 2
+ * ## Slot 2 (só com `--pin`)
  *
  * Só este script pina o slot 2 (o Artigo Especial, que dividia o slot até o
  * #14533/#16524, saiu). `--unpin` só solta o slot se ele ainda aponta pra
  * `retrospectiva-apoiadores.md`: uma troca manual no config ou no painel Caixas
  * fica intacta (ver docstring de `box-slot-pin.ts`).
  * Trade-off do #6748: em edição de 2 destaques o slot 2 não existe.
- *
- * O pin continua no slot 2, mas onde o box SAI depende do rodízio de livros
- * (#16243, `boxes_divulgacao_auto.rodizio_livros`). Rodízio inativo (desligado
- * ou abaixo do mínimo de boxes): sai no slot 2, como acima. Rodízio ativo: o
- * slot 2 é dos livros e a Retrospectiva pinada ali sai no slot 1 enquanto
- * estiver na janela (inclusive em edição de 2 destaques); fica fora se o slot 1
- * já tem caixa fixa ou se um pin com janela a exclui.
+
  *
  * ## Formato do snippet (#9845, texto aprovado pelo editor na edição 261008)
  *
@@ -60,7 +55,7 @@
  *
  * Uso:
  *   npx tsx scripts/update-retrospectiva-box.ts --cycle 2609-10 \
- *     --temas "{tema 1}|{tema 2}|{tema 3}" [--expires AAAA-MM-DD] [--no-pin] [--force] [--dry-run]
+ *     --temas "{tema 1}|{tema 2}|{tema 3}" [--expires AAAA-MM-DD] [--pin] [--force] [--dry-run]
  *   npx tsx scripts/update-retrospectiva-box.ts --unpin [--cycle 2609-10] [--dry-run]
  *   [--snippets-file path] [--config path]
  *
@@ -68,9 +63,8 @@
  * canal — só no pin. Fora do `--unpin`, `--cycle` é obrigatório e o canal
  * `box` é gravado em `divulgacao-published.json`.
  *
- * **Retomar o slot depois de uma troca manual:** com o canal `box` já `done`,
- * uma 2ª execução pula (idempotência) e NÃO re-pina — devolver o slot à
- * Retrospectiva é decisão consciente: `--force`.
+ * Com o canal `box` já `done`, uma 2ª execução pula (idempotência); refazer é
+ * `--force`.
  *
  * ## Validade: `expires:` até o fim do mês de ENVIO (#13924)
  *
@@ -82,9 +76,8 @@
  * nasceria vencido. Derivado do ciclo, não do relógio, para a validade não
  * depender do dia em que o Passo 7 roda. `--expires AAAA-MM-DD` sobrepõe
  * (envio manual fora do mês, por exemplo). Passada a data, a seleção
- * (`select-boxes-by-clicks.ts`) e o stitch pulam a caixa vencida e o slot 2
- * volta à seleção por cliques (#10174/#10214), ou segue no rodízio de livros
- * se ele estiver ativo (#16243). O campo é inserido/trocado
+ * (`select-boxes-by-clicks.ts`) e o stitch pulam a caixa vencida
+ * (#10174/#10214). O campo é inserido/trocado
  * com `upsertBoxHeaderField` (só a linha `expires:`, #495).
  */
 
@@ -119,8 +112,8 @@ export const RETROSPECTIVA_BOX_HEADER = `<!--
 nome: Retrospectiva do Mês
 categoria: Retrospectiva
 retrospectiva-apoiadores.md — box de divulgação da Retrospectiva do Mês
-(recompensa a partir do Clube, #12613). Pinado no slot 2 (#9474); com o
-rodízio de livros ativo, sai no slot 1 (#16243).
+(recompensa a partir do Clube, #12613). Disputa os slots pela nota, até o
+dia 15 (#16310, #16106).
 Reescrito por scripts/update-retrospectiva-box.ts (/diaria-mensal-apoiadores)
 a cada ciclo — não editar título/parágrafo dos temas/URL do CTA à mão aqui, o
 próximo ciclo sobrescreve (o texto geral dos apoiadores segue estável). Formato: context/snippets/README.md.
@@ -564,7 +557,7 @@ function main(): void {
     // `--unpin` ignora `--temas` — não validar o que não vai ser usado.
     temas: !flags.has("unpin") && values["temas"] !== undefined ? parseTemasArg(values["temas"]) : undefined,
     unpin: flags.has("unpin"),
-    pin: !flags.has("no-pin"),
+    pin: flags.has("pin"), // #16310: sem pin por padrão
     force: flags.has("force"),
     dryRun: flags.has("dry-run"),
     snippetsFile: values["snippets-file"]
