@@ -21,7 +21,7 @@ A unidade de qualidade é o **leitor**, não o cadastro nem o assinante ativo: q
 | Retrospectiva do mês | Envio extra para apoiadores | [`mensal-apoiadores-canal-kit.md`](mensal-apoiadores-canal-kit.md) |
 | Manual de Bolso | Guia do tema do mês para apoiadores Conselho e Núcleo | `/diaria-manual-bolso` |
 | Clarice News | Digest mensal enviado à base da Clarice | `/diaria-mensal`, `/diaria-clarice-envio` |
-| Cursos | Cursos da diar.ia.br, com conta de e-mail separada da diária | `platform.config.json` → `kit_cursos` |
+| Cursos (cursos.diar.ia.br) | Catálogo de cursos sobre IA, com parte aberta e parte liberada a assinantes | `workers/cursos` |
 | Séries de verticais | Vídeos verticais para redes, com uma versão por rede | `/diaria-serie-vertical` |
 | Retrospectiva anual | Os temas do período, feita das edições diárias, 2 vezes por ano | [`edicao-anual.md`](edicao-anual.md) |
 
@@ -46,8 +46,8 @@ O que já tem precedência declarada:
 2. **Fidelidade vence clique.** Dentro do título que busca abertura, a opção que exagera é descartada, mesmo que a que sobra seja mais morna.
 3. **Teto de itens vence cota de seção.** O corte é por score, destaques nunca saem, item pedido pelo editor não é cortado (#9785).
 4. **Parágrafo que não cabe no card é reescrito**, nunca encolhido nem truncado.
-5. **Termos de uso vencem conveniência.** Automação arriscada fica fora, mesmo que o trabalho vire passo manual.
+5. **Termos de uso vencem conveniência.** Automação arriscada fica fora, mesmo que o trabalho vire passo manual (decisão do editor, 25/12/2026, #16656).
 6. **Trade-off que muda o que o leitor vê** e não está documentado é do editor. O resto é decidido com a premissa registrada (#5321).
-7. **Qualidade vence pontualidade.** Quando a produção falha, a edição sai atrasada, não com erro ou buraco (o mínimo continua sendo 2 destaques). Ela só não sai se não der para publicar no próprio dia.
+7. **Qualidade vence pontualidade.** Quando a produção falha, a edição sai atrasada, não com erro ou buraco (o mínimo continua sendo 2 destaques). Ela só não sai se não der para publicar no próprio dia (decisão do editor, 25/12/2026, #16656).
 
 Colisões sem precedência registrada vão para o editor, e a resposta entra aqui ou nas regras editoriais.

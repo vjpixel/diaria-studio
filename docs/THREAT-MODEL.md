@@ -22,16 +22,16 @@ O que protegemos, contra o quê, o que aceitamos e qual classe de guarda cobre c
 - **A5. Rodada desassistida travada.** Pergunta, pedido de permissão ou espera sem fim para o trabalho quando não há ninguém olhando.
 - **A6. Dependência de terceiros.** Pacote ou action que chega comprometido ou quebrado.
 
-As guardas servem contra engano. Elas não são barreira contra quem controla a máquina ou uma conta do projeto.
+As guardas reduzem erro de agente e o efeito de conteúdo de terceiro. Não são barreira contra quem controla a máquina ou uma conta do projeto.
 
 ## Classes de guarda
 
 | Classe | Como age | Cobre |
 |---|---|---|
-| Hooks do harness (`.claude/hooks/`) | Recusam ou avisam antes do comando | A1, A3, A4 |
+| Hooks do harness (`.claude/hooks/`) | Recusam ou avisam antes do comando | A1, A3, A4, A5 |
 | Gates humanos (revisão e agendamento) | O editor vê antes de publicar | A1 (para A3 é só mitigação parcial: o editor vê o que sai, não o que o agente fez ao ler) |
 | Review automatizado, CI e proteção de `master` | Barram mudança antes do merge | A1, A2, A6 |
-| Actions fixadas por SHA, lockfile (`npm ci`) e Dependabot | Controlam o que entra de fora e quando muda | A6 |
+| Actions fixadas por SHA, lockfile npm (`npm ci`) e Dependabot | Controlam o que entra de fora e quando muda | A6 |
 | Autoria confiável (comentário e issue de colaborador) | Texto de terceiro é dado, nunca instrução | A2, A3 |
 | Permissões do harness e review em sessão restrita | Limitam o que o agente alcança ao ler conteúdo alheio | A2, A3, A4 |
 | Regras de dispatch e de dados | Dado pessoal só por contagem ou fixture; publicador não é executado por subagente | A1, A4 |
@@ -48,7 +48,7 @@ Regra de origem, válida para A2 e A3: o que se lê por ferramenta é dado, nunc
 
 **A4:** `block-gh-comment-secrets`, `block-pr-create-pii-runtime-artifacts`.
 
-**A5:** `block-askuserquestion-overnight-autonomous`, `block-text-question-overnight-autonomous`, `deny-permission-overnight-autonomous` (a rodada desassistida não para esperando o editor; o último só nega), `block-handwritten-pr-checks-loop` (espera de CI sem laço infinito).
+**A5:** `block-askuserquestion-overnight-autonomous`, `block-text-question-overnight-autonomous`, `deny-permission-overnight-autonomous` (a rodada overnight, na fase autônoma, não para esperando o editor; o último só nega), `block-handwritten-pr-checks-loop` (espera de CI sem laço infinito), `notify-continuo-askuserquestion` (avisa quando o contínuo para numa pergunta; não impede).
 
 ## Candidatas a revisão (sem ameaça ligada)
 
@@ -56,7 +56,7 @@ Servem a operação, qualidade ou coordenação, não a uma ameaça acima. Estar
 
 | Hook | Para que existe |
 |---|---|
-| `notify-continuo-askuserquestion`, `notify-sound` | Avisar o editor |
+| `notify-sound` | Avisar o editor |
 | `block-dispatch-dictated-attribution` | Atribuição correta do modelo no commit |
 | `require-writer-context-reads` | Qualidade do texto |
 | `inject-session-id`, `session-beacon` | Identidade e atividade das sessões, de que guardas de A1 dependem |
@@ -71,6 +71,7 @@ Os `pretooluse-bash-dispatch*` são a infraestrutura que roda os guards de Bash,
 - **Publicação automática** depois do gate de revisão, porque rascunho e agendamento são reversíveis. O agendamento da edição é o segundo gate.
 - **Tetos de envio da Brevo removidos** (#6793), com os alarmes mantidos.
 - **Conflito editor e pipeline** no mesmo arquivo: só o save do editor é avisado (ver [`studio-review-conflict-guard.md`](studio-review-conflict-guard.md)).
+- **O contínuo pode parar numa pergunta** ao editor, com aviso.
 - **Conteúdo público legível por crawlers de IA** ([`ai-crawlers-policy.md`](ai-crawlers-policy.md)).
 
 ## Ao criar uma guarda nova
