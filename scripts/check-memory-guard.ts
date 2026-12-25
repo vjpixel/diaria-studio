@@ -6,7 +6,8 @@
  * `scripts/lib/memory-guard.ts`.
  *
  * As vagas descontam o que um `diaria-heavy-*.scope` ativo ainda pode pedir
- * (#16847, `heavy_pending_gib`). Sem `systemctl`, avisa e não desconta.
+ * (#16847, `heavy_pending_gib`). Sem `systemctl`, avisa, não desconta e grava
+ * `null` (não mediu é diferente de 0, #16960).
  *
  * Origem: rodada de 24/12/2026, o `300` ficou sem memória e a sessão do Claude
  * caiu junto.
@@ -74,8 +75,9 @@ export function runMemoryGuard(
     deps.warn(`[mem-guard] ${w}`);
   }
 
-  let heavyPending = 0;
-  const slotsFor = (usage: MemoryUsage) => computeSlots(usage.availableBytes, unitsInFlight ?? 0, heavyPending);
+  let heavyPending: number | null = null;
+  const slotsFor = (usage: MemoryUsage) =>
+    computeSlots(usage.availableBytes, unitsInFlight ?? 0, heavyPending ?? 0);
   const record = (veredito: MemoryGuardVerdict, usage: MemoryUsage | null, motivo?: string) =>
     deps.log(
       JSON.stringify({
@@ -116,13 +118,13 @@ export function runMemoryGuard(
       deps.warn(`[mem-guard] não li os scopes do run-heavy, vagas sem esse desconto: ${(e as Error).message}`);
     }
   }
-  const verdict = evaluateMemory(usage, minAvailableBytes, unitsInFlight ?? 0, heavyPending);
+  const verdict = evaluateMemory(usage, minAvailableBytes, unitsInFlight ?? 0, heavyPending ?? 0);
   if (usage === null || verdict === "unknown") return unknown("/proc/meminfo sem MemAvailable legível");
   if (usage.totalBytes !== null && minAvailableBytes >= usage.totalBytes) {
     deps.warn("[mem-guard] limiar >= MemTotal: nunca vai passar nesta máquina; conferir a flag e a env.");
   }
   record(verdict, usage);
-  const heavy = heavyPending > 0 ? `, run-heavy ainda pode pedir ${toGib(heavyPending)} GiB` : "";
+  const heavy = heavyPending !== null && heavyPending > 0 ? `, run-heavy ainda pode pedir ${toGib(heavyPending)} GiB` : "";
   const detail = describeMemory(usage, minAvailableBytes) + heavy;
   if (verdict === "ok") {
     deps.warn(`[mem-guard] ok: ${detail}; vagas: ${slotsFor(usage)}`);
