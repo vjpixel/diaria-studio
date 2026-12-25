@@ -1105,7 +1105,12 @@ function literalVarsOf(command) {
   };
   const vars = new Map();
   let assigning = true;
+  // `cd X && R=…` só atribui se o `cd` funcionar; a garantia vale só na cadeia `&&`.
+  let inCdChain = false;
+  let conditional = false;
+  let chainBroken = false;
   while (pos < command.length) {
+    let isCd = false;
     // `cd X && R=…`: o `cd` pode vir antes das atribuições.
     const m = assigning ? at(LEADING_ASSIGN_RE) : null;
     if (m) {
@@ -1113,12 +1118,22 @@ function literalVarsOf(command) {
       if (vars.has(name) || SPECIAL_VAR_RE.test(name) || UNSAFE_ASSIGN_NAMES.has(name)) return null;
       if (UNSAFE_ASSIGN_PREFIXES.some((p) => name.startsWith(p))) return null;
       vars.set(name, m[2] ?? m[3] ?? m[4]);
+      if (inCdChain) conditional = true;
     } else {
       const s = at(SAFE_STATEMENT_RE);
       if (!s) return null;
-      if (!s[0].startsWith("cd")) assigning = false;
+      isCd = s[0].startsWith("cd");
+      if (!isCd) assigning = false;
+      if (chainBroken && s[0].startsWith("gh api")) return null;
     }
-    if (!at(STATEMENT_SEP_RE)) return null;
+    const sep = at(STATEMENT_SEP_RE);
+    if (!sep) return null;
+    if (sep[0].trimStart().startsWith("&&")) {
+      if (isCd) inCdChain = true;
+    } else {
+      inCdChain = false;
+      if (conditional) chainBroken = true;
+    }
   }
   return vars.size > 0 ? vars : null;
 }

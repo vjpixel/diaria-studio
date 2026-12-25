@@ -65,6 +65,8 @@ describe("#16659 — variável com valor literal no próprio comando", () => {
       "gh api $R --jq '.environments[].name' 2>&1 | head -5",
     ].join("\n"),
     "cd antes": `cd /wt && R=${ENVS} && gh api $R`,
+    "cd antes com ;": `cd /wt; R=${ENVS}\ngh api $R`,
+    "cd antes em outra linha": `cd /wt\nR=${ENVS}\ngh api $R`,
   };
   for (const [name, cmd] of Object.entries(free)) {
     it(`liberado: ${name}`, () => assert.equal(detected(cmd), false, cmd));
@@ -90,6 +92,10 @@ describe("#16659 — variável com valor literal no próprio comando", () => {
     "reatribuída por printf -v": `R=${ENVS}\nprintf -v R %s "$X"\ngh api $R`,
     "reatribuída por echo com expansão": `R=${ENVS}\necho \${R:=x} $((R=1))\ngh api $R`,
     "atribuição condicional": `false && R=${ENVS}\ngh api $R`,
+    "cd && atribuição, uso após quebra de linha": "cd /nope && X=foo\ngh api -X PUT repos/o/r/pulls/5/merge$X",
+    "cd && atribuição, uso após ;": "cd /nope && X=foo; gh api -X PUT repos/o/r/pulls/5/merge/$X",
+    "cd em pipe && atribuição": "cd /wt | head && X=foo; gh api -X PUT repos/o/r/pulls/5/merge$X",
+    "cd && endpoint condicional": `cd /nope && R=${ENVS}; gh api -X PUT $R`,
     "atribuição em ramo ||": `true || R=${ENVS}; gh api $R`,
     "atribuição só como prefixo": `R=${ENVS} gh api $R`,
     "atribuição em subshell": `(R=${ENVS})\ngh api $R`,
