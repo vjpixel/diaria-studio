@@ -44,7 +44,9 @@ describe("#11663 — hub openai-chatgpt", () => {
     assert.doesNotMatch(prose, /mais recente do período/);
     const s1 = hub.sections[0].paragraphs.join("\n");
     assert.match(s1, /GPT-6\.1 Terra/);
-    assert.match(s1, /98 dias, o maior intervalo da série/);
+    // #17016: Jalapeño e Dots entraram na série, sem hiato de 98 dias.
+    assert.doesNotMatch(s1, /98 dias/);
+    assert.match(s1, /nenhum intervalo passou de 36 dias/);
   });
 });
 
