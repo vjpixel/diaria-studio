@@ -185,3 +185,22 @@ test("backfill de âncoras reconhece o script do modal já em arquivo comum", ()
   assert.notEqual(first.skipped, "sem-script-do-modal");
   assert.equal(backfillDestaqueAnchors(first.html).changed, false);
 });
+
+test("acervo /p: nenhum bloco <style>/<script> idêntico embutido em 10 páginas ou mais", () => {
+  const pages = new Map<string, number>(); // nome por conteúdo → em quantas páginas aparece embutido
+  let total = 0;
+  for (const slug of readdirSync(join(PUBLIC, "p"))) {
+    const file = join(PUBLIC, "p", slug, "index.html");
+    if (!existsSync(file)) continue;
+    total++;
+    for (const name of externalizeInlineBlocks(readFileSync(file, "utf8")).assets.keys()) {
+      pages.set(name, (pages.get(name) ?? 0) + 1);
+    }
+  }
+  assert.ok(total > 300, `acervo encolheu: ${total}`);
+  assert.deepEqual(
+    [...pages].filter(([, n]) => n >= 10),
+    [],
+    "rode `npx tsx scripts/externalize-site-assets.ts --all`",
+  );
+});
