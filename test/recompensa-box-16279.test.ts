@@ -221,7 +221,8 @@ describe("recompensa sem box e box vencido (#16279)", () => {
           destaqueCount: 2,
         }).effective.slot1;
       assert.equal(run("270128"), HORA);
-      assert.equal(run("270129"), null);
+      // #16310: outra caixa válida (o Manual) pode entrar no lugar; a vencida nunca.
+      assert.notEqual(run("270129"), HORA);
     });
   });
 });

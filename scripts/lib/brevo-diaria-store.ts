@@ -171,6 +171,9 @@ export interface BrevoDiariaContact {
    * o motivo registrado passa a contar a história real em vez de uma foto
    * tirada antes do desfecho. Ver `applySuppressionReconciliation`. */
   resolution_reason?:
+    /** #16560 — status `suppressed`: cadastro automático retirado da fila
+     *  sem avaliação (`applyBotWindowSuppression`). Nada muda no Kit. */
+    | "bot_window_signup"
     | "score_threshold"
     /** #6339 — mesma decisão de `score_threshold` (openRate acima do piso),
      * mas a escrita de ativação foi pro Kit (`promoteKitSubscription`), não
@@ -671,6 +674,26 @@ export function applySuppressionReconciliation(
       if (c.email !== norm || c.status !== "suppressed" || c.resolution_reason !== "score_threshold") return c;
       return { ...c, reconciled_at: now, resolution_reason: "self_confirmed_after_suppression" };
     }),
+  };
+}
+
+/**
+ * #16560 — cadastro automático que sai da fila sem avaliação: `suppressed` /
+ * `bot_window_signup`. Só local e reversível (voltar a `in_brevo` e revincular
+ * à lista); contadores de envio e abertura ficam como estavam.
+ */
+export function applyBotWindowSuppression(
+  store: BrevoDiariaStore,
+  email: string,
+  now: string = new Date().toISOString(),
+): BrevoDiariaStore {
+  const norm = normalizeEmail(email);
+  return {
+    contacts: store.contacts.map((c) =>
+      c.email === norm && c.status === "in_brevo"
+        ? { ...c, status: "suppressed" as const, suppressed_at: now, resolution_reason: "bot_window_signup" as const }
+        : c,
+    ),
   };
 }
 

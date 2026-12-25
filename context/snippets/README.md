@@ -23,7 +23,7 @@ ele produz, e quando o editor deve escolher cada um.
 entra em qual slot 1/2/3 numa edição específica.** Até o #4626 essa escolha
 era 100% manual (config em `platform.config.json` ou paste direto no draft
 pelo editor); desde o #4626, os slots 1/2/3 são preenchidos por padrão por
-`scripts/select-boxes-by-clicks.ts` — seleção automática por cliques +
+`scripts/select-boxes-by-clicks.ts` — seleção automática por nota (#16310) +
 tendência de queda + anti-repetição vs. a edição anterior, controlada por
 `platform.config.json` → `boxes_divulgacao_auto` (`enabled`, e
 `pinned_slots` pra fixar manualmente 1 ou mais slots, que aí voltam a ler
@@ -41,7 +41,7 @@ não recebem a caixa (o `pinned_slots` comum entra no ar no merge e fica
 preso até alguém despinar, #10303). O `expires:` do header continua valendo
 por cima. Registro: `mode: "scheduled-pin"` em `_internal/box-selection.json`.
 
-**Rodízio de livros no slot 2 (#16243):
+**Rodízio de livros (#16243, #16310):
 `boxes_divulgacao_auto.rodizio_livros.min_boxes`.** Cada livro da curadoria
 (`seed/books/livros-ia.json`) tem um box próprio em `data/snippets/`. O box se
 liga ao livro pelo campo `livro_id:` do header (o `id` da curadoria; não use
@@ -67,20 +67,34 @@ corpo, e valem os checks de caixa de sempre (HTML cru, marcador de template,
 audiência, `expires:`). Livro em inglês avisa o idioma no texto. Capa é
 opcional. Box fora do formato não entra e aparece no aviso.
 
-**Desligado desde 25/12/2026** (`rodizio_livros.enabled: false`): o editor
-decidiu que o slot 2 não é só de livros e que o rodízio só escolhe qual livro
-concorre, o que depende do #16310. O gate 4 segue avisando livro sem box. O
-texto abaixo descreve o rodízio quando ligado.
+Com pelo menos `min_boxes` livros válidos, só o livro há mais tempo sem sair
+concorre (quem nunca saiu vem antes; empate segue a ordem da curadoria),
+lido do `_internal/box-selection.json` das edições anteriores; troca manual por
+`apply-box-slot.ts` conta. Os livros entram na mesma disputa das outras caixas,
+nos dois slots. Abaixo do mínimo cada box de livro concorre sozinho. O Stage 2
+(stderr do stitch) e o gate 4 (`box-livro-sem-box`) avisam livro sem box e box
+quebrado.
 
-Com pelo menos `min_boxes` livros válidos, o slot 2 recebe o que está há mais
-tempo sem sair (quem nunca saiu vem antes; empate segue a ordem da
-curadoria), lido do `_internal/box-selection.json` das edições anteriores;
-troca manual por `apply-box-slot.ts` conta. Nesse regime `scheduled_pins` do
-slot 2 vence o rodízio, a Retrospectiva pinada no slot 2 passa para o slot 1
-nos dias 1 a 15 (cede a pin fixo do slot 1), outro pin manual do slot 2 é
-ignorado e box de livro não disputa o slot 1. Abaixo do mínimo nada muda. O
-Stage 2 (stderr do stitch) e o gate 4 (`box-livro-sem-box`) avisam livro sem
-box e box quebrado.
+**Nota de cada caixa (#16310).** A seleção automática dá a cada candidata a nota
+`cliques por mil x valor por clique x tempo x novidade x prazo`
+(`scripts/lib/diaria/box-score.ts`) e escolhe as duas maiores:
+
+- **cliques por mil** destinatários nas edições anteriores, puxados para a média
+  geral quando há pouco dado; queda recente vale a média recente;
+- **valor por clique (R$)** = conversão estimada x valor líquido, numa tabela só:
+  `seed/boxes/valor-por-clique.json` (com fonte e data de revisão). Venda real
+  serve para revisar a conversão de todas as linhas na mesma data, nunca entra
+  na nota. Caixa sem linha usa a mediana e avisa no gate 4;
+- **tempo**: edições desde a última aparição, ao quadrado (nunca saiu = 10);
+- **novidade**: 2 enquanto a caixa tem menos de 3 aparições;
+- **prazo**: de 1 a 2 nos 7 dias antes do `expires:`.
+
+Candidatas: caixas da diária com histórico ou com
+`categoria:` de Divulgação, Apoio, Recomendação de Leitura, Retrospectiva ou
+Manual de Bolso; ficam de fora as fixas, as do Núcleo e as da mensal. As caixas com
+`evento: apoio-niveis` (os quatro níveis e o box geral de apoio) concorrem
+como uma só (sai a há mais tempo sem aparecer), assim como os livros. Nada tem slot nem data fixa;
+`scheduled_pins` é só para oferta com data certa.
 
 **Produto nosso na diária (#16296, pedido do editor de 22/12/2026):** caixa
 de produto nosso nunca leva cupom aberto e sempre cita o desconto de quem

@@ -1,10 +1,10 @@
 /**
  * test/rodizio-livros-slot-2-16243.test.ts (#16243)
  *
- * Rodízio de livros no slot 2. Trava os dois lados do mínimo de boxes: abaixo
- * dele a seleção é a de sempre; a partir dele o slot 2 recebe o livro há mais
- * tempo sem sair, sem repetir antes da volta completa, pin com janela vence, a
- * Retrospectiva passa para o slot 1 e a troca manual conta no histórico.
+ * Rodízio de livros. Trava os dois lados do mínimo de boxes: abaixo dele cada
+ * box concorre sozinho; a partir dele só o livro há mais tempo sem sair
+ * concorre, sem repetir antes da volta completa, nos dois slots, e a troca
+ * manual conta no histórico (#16310).
  *
  * Dados fictícios em diretório temporário (`data/` é gitignored, #5227).
  */
@@ -150,101 +150,64 @@ describe("rodízio de livros abaixo do mínimo (#16243)", () => {
   });
 });
 
-describe("rodízio de livros ativo (#16243)", () => {
-  it("quem nunca saiu vem antes, depois o mais antigo; não repete antes da volta", () => {
+/** O livro que saiu na edição, em qualquer slot (no máximo um). */
+const livroDe = (r: ReturnType<typeof run>): string | undefined => {
+  const livros = r.selection.map((s) => s.file).filter((f): f is string => !!f?.startsWith("livro-box-"));
+  assert.ok(livros.length <= 1, `mais de um livro na edição: ${livros.join(", ")}`);
+  return livros[0];
+};
+const livre = { pinnedSlots: new Set<1 | 2 | 3>() };
+
+describe("rodízio de livros ativo (#16243, #16310)", () => {
+  it("só o livro da vez concorre: não repete antes da volta", () => {
     const f = fixture();
-    const saidas = ["261116", "261117", "261118", "261119", "261120", "261121", "261122"].map(
-      (d) => run(f, d).effective.slot2,
+    const saidas = ["261116", "261117", "261118", "261119", "261120", "261121", "261122"].map((d) =>
+      livroDe(run(f, d, livre, { slot2: "oferta.md" })),
     );
     const volta = ["livro-box-1.md", "livro-box-2.md", "livro-box-3.md"];
     assert.deepEqual(saidas, [...volta, ...volta, "livro-box-1.md"]);
     // box novo (nunca saiu) passa na frente
     writeFileSync(join(f.snippetsDir, "livro-box-4.md"), bookBox(3));
-    assert.equal(run(f, "261123").effective.slot2, "livro-box-4.md");
+    assert.equal(livroDe(run(f, "261123", livre, { slot2: "oferta.md" })), "livro-box-4.md");
   });
 
   it("re-stitch da mesma edição devolve o mesmo livro", () => {
     const f = fixture();
-    run(f, "261116");
-    assert.equal(run(f, "261117").effective.slot2, "livro-box-2.md");
-    assert.equal(run(f, "261117").effective.slot2, "livro-box-2.md");
+    run(f, "261116", livre);
+    assert.equal(livroDe(run(f, "261117", livre)), "livro-box-2.md");
+    assert.equal(livroDe(run(f, "261117", livre)), "livro-box-2.md");
   });
 
-  it("pin com janela vence o rodízio, que retoma sem pular livro", () => {
+  it("pin com janela ocupa o slot e o rodízio retoma sem pular livro", () => {
     const f = fixture();
-    run(f, "261116");
-    const comPin = run(f, "261117", { scheduledPins: [pin("oferta.md", "2026-11-17")] });
+    run(f, "261116", livre);
+    const comPin = run(f, "261117", { ...livre, scheduledPins: [pin("oferta.md", "2026-11-17")] });
     assert.equal(comPin.effective.slot2, "oferta.md");
-    assert.equal(run(f, "261118").effective.slot2, "livro-box-2.md");
+    assert.equal(livroDe(run(f, "261118", livre)), livroDe(comPin) === "livro-box-2.md" ? "livro-box-3.md" : "livro-box-2.md");
   });
 
-  it("Retrospectiva passa para o slot 1 até o dia 15 e some depois", () => {
+  it("os livros disputam também o slot 1 e a Retrospectiva não tem slot fixo (#16310)", () => {
     const f = fixture();
-    const dia10 = run(f, "261110");
-    assert.equal(dia10.effective.slot1, RETRO_FILE);
-    assert.equal(dia10.selection.find((s) => s.slot === 1)?.mode, "retrospectiva-slot1");
-    assert.equal(dia10.effective.slot2, "livro-box-1.md");
-    assert.deepEqual(
-      detectBoxSelectionConfigDrift(dia10.selection, { slot1: "loja.md", slot2: RETRO_FILE }),
-      [],
-    );
-    const dia20 = run(f, "261120");
-    assert.equal(dia20.effective.slot1, "loja.md");
-    assert.equal(dia20.effective.slot2, "livro-box-2.md");
-  });
-
-  it("Retrospectiva vai para o slot 1 também em edição de 2 destaques", () => {
-    const f = fixture();
-    const r = run(f, "261110", {}, { destaqueCount: 2 });
-    assert.equal(r.effective.slot1, RETRO_FILE);
-    assert.equal(r.effective.slot2, null);
-  });
-
-  it("pin com janela do slot 2 na própria Retrospectiva não a repete no slot 1", () => {
-    const f = fixture();
-    const r = run(f, "261110", { scheduledPins: [pin(RETRO_FILE, "2026-11-10")] });
-    assert.equal(r.effective.slot2, RETRO_FILE);
-    assert.equal(r.effective.slot1, "loja.md");
-  });
-
-  it("pin fixo do slot 1 vence a Retrospectiva, com aviso", () => {
-    const f = fixture();
-    const r = run(f, "261110", { pinnedSlots: new Set([1, 2]) });
-    assert.equal(r.effective.slot1, "loja.md");
-    assert.match(r.stderr, /Retrospectiva fora desta edição/);
-  });
-
-  it("outro pin manual no slot 2 é ignorado, com aviso", () => {
-    const f = fixture();
-    const r = run(f, "261120", {}, { slot2: "oferta.md" });
-    assert.equal(r.effective.slot2, "livro-box-1.md");
-    assert.match(r.stderr, /pin manual de `oferta\.md` ignorado/);
-  });
-
-  it("box de livro não disputa o slot 1", () => {
-    const f = fixture();
-    const r = run(f, "261120");
-    assert.ok(!r.effective.slot1?.startsWith("livro-box-"), String(r.effective.slot1));
+    const dia20 = run(f, "261120", livre);
+    assert.equal(dia20.effective.slot1, "livro-box-1.md");
+    assert.equal(dia20.selection.find((s) => s.slot === 1)?.mode, "auto");
+    const dia10 = run(f, "261110", livre);
+    assert.deepEqual([dia10.effective.slot1, dia10.effective.slot2].sort(), ["livro-box-1.md", RETRO_FILE].sort());
   });
 
   it("troca manual por apply-box-slot conta no histórico", async () => {
     const f = fixture();
-    const { dir } = run(f, "261116"); // livro 1
+    const { dir } = run(f, "261116", livre); // livro 1, slot 1
     writeFileSync(
       join(dir, "02-reviewed.md"),
-      "intro\n\n---\n\n**DESTAQUE 1 | 🚀**\n\n[T1](https://d1.com)\n\nc\n\n---\n\n**DESTAQUE 2 | 🚀**\n\n[T2](https://d2.com)\n\nc\n\n---\n\n" +
+      "intro\n\n---\n\n**DESTAQUE 1 | 🚀**\n\n[T1](https://d1.com)\n\nc\n\n---\n\n" +
         bookBox(0).replace(/<!--[\s\S]*?-->/, "").trim() +
-        "\n\n---\n\n**DESTAQUE 3 | 🚀**\n\n[T3](https://d3.com)\n\nc\n",
+        "\n\n---\n\n**DESTAQUE 2 | 🚀**\n\n[T2](https://d2.com)\n\nc\n\n---\n\n**DESTAQUE 3 | 🚀**\n\n[T3](https://d3.com)\n\nc\n",
     );
-    const applied = await applyBoxSlotToEdition({ rootDir: root, editionDir: dir, slot: 2, file: "livro-box-2.md" });
+    const applied = await applyBoxSlotToEdition({ rootDir: root, editionDir: dir, slot: 1, file: "livro-box-2.md" });
     assert.ok(applied.ok, JSON.stringify(applied));
-    // 261116 passou a registrar o livro 2 (e não o 1): saem 1, 3 e só então 2.
-    assert.equal(run(f, "261117").effective.slot2, "livro-box-1.md");
-    const next = run(f, "261118");
-    assert.equal(next.effective.slot2, "livro-box-3.md");
-    // #16293: sem este `02-reviewed.md`, a edição anterior de 261119 seria a 261116.
-    writeFileSync(join(next.dir, "02-reviewed.md"), "sem box\n");
-    assert.equal(run(f, "261119").effective.slot2, "livro-box-2.md");
+    // 261116 passou a registrar o livro 2 (e não o 1): sai o 1.
+    assert.equal(livroDe(run(f, "261117", livre)), "livro-box-1.md");
   });
 });
 
@@ -285,8 +248,10 @@ describe("formato do box de livro e avisos (#16243)", () => {
     assert.deepEqual(checkBoxLivroSemBox(editionDir, root), []);
   });
 
-  it("o platform.config.json do repo deixa o rodízio desligado: o slot 2 não é só de livros (decisão de 22/12/2026)", () => {
-    assert.equal(loadBoxesDivulgacaoAutoConfig().rodizioLivros, undefined);
+  it("o platform.config.json do repo liga o rodízio, sem slot fixo (#16310)", () => {
+    const real = loadBoxesDivulgacaoAutoConfig();
+    assert.deepEqual(real.rodizioLivros, { minBoxes: 14 });
+    assert.equal(real.pinnedSlots.size, 0);
   });
 
   it("rodízio desligado continua avisando livro sem box, e conta rascunho sem listar arquivo a arquivo", () => {
@@ -297,7 +262,7 @@ describe("formato do box de livro e avisos (#16243)", () => {
     );
     writeFileSync(join(f.snippetsDir, "livro-rascunho.md"), bookBox(3).replace("<!--\n", "<!--\nruntime: false\n"));
     const [v] = checkBoxLivroSemBox(join(f.editionsDir, "2611", "261116"), root);
-    assert.match(v.message, /rodízio do slot 2 desligado/);
+    assert.match(v.message, /rodízio desligado/);
     assert.match(v.message, /1 box\(es\) de livro em rascunho/);
     assert.doesNotMatch(v.message, /livro-rascunho\.md|INATIVO/);
   });
