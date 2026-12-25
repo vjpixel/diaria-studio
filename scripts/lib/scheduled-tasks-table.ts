@@ -3918,6 +3918,11 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       // tamanho acumulado no log semanal. Best-effort: falha aqui não
       // marca o GC como falho.
       { key: "beehiiv-report", script: "scripts/gc-data-dir.ts", args: [], bestEffort: true },
+      // #16887: retenção dos logs locais (LOG_RETENTION_DAYS), apaga sem
+      // cópia. Não é best-effort: falha na poda marca a task como falha.
+      // `description` fica como estava: ela vira o `Description=` da unit já
+      // instalada, e mudá-la acusaria unit defasada (#13152).
+      { key: "prune-logs", script: "scripts/prune-logs.ts", args: ["--apply"] },
     ],
     logPath: "gc-data-dir/.gc.log",
     schedule: { kind: "weekly", dayOfWeek: "Saturday", hour: 3, minute: 40 },

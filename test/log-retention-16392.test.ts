@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { trimTaskLog } from "../scripts/lib/log-retention.ts";
+import { LOG_RETENTION_DAYS, trimTaskLog } from "../scripts/lib/log-retention.ts";
 import { pruneLogs } from "../scripts/prune-logs.ts";
 import { SCHEDULED_TASKS } from "../scripts/lib/scheduled-tasks.ts";
 
@@ -58,7 +58,30 @@ describe("pruneLogs (#16392)", () => {
     }
   });
 
-  it("nenhuma task agendada roda a poda (prazo não decidido pelo editor)", () => {
-    assert.ok(!SCHEDULED_TASKS.some((t) => t.steps.some((s) => s.script === "scripts/prune-logs.ts")));
+  it("#16887: retenção de 90 dias, lida por pruneLogs", () => {
+    assert.equal(LOG_RETENTION_DAYS, 90);
+    const root = mkdtempSync(join(tmpdir(), "prune-logs-90-"));
+    try {
+      const log = join(root, ".x.log");
+      const d100 = run(new Date(NOW - 100 * 86_400_000).toISOString(), "vencida");
+      const d80 = run(new Date(NOW - 80 * 86_400_000).toISOString(), "dentro");
+      writeFileSync(log, d100 + d80);
+      pruneLogs(root, { apply: true, nowMs: NOW, logPaths: [".x.log"] });
+      assert.equal(readFileSync(log, "utf8"), d80);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("#16887: só a Diaria-Gc-Data-Dir-Weekly roda a poda, semanal e com --apply", () => {
+    const found = SCHEDULED_TASKS.flatMap((t) =>
+      t.steps.filter((s) => s.script === "scripts/prune-logs.ts").map((s) => ({ t, s })),
+    );
+    assert.deepEqual(found.map((f) => f.t.name), ["Diaria-Gc-Data-Dir-Weekly"]);
+    const [{ t, s }] = found;
+    assert.equal(t.schedule.kind, "weekly");
+    assert.notEqual(t.enabled, false);
+    assert.deepEqual(s.args, ["--apply"]);
+    assert.notEqual(s.bestEffort, true);
   });
 });
