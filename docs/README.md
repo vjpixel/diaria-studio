@@ -13,13 +13,15 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (211 arquivos)
+## Índice (213 arquivos)
 
-### `docs/` (195)
+### `docs/` (197)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
 | [`6343-arquitetura-alvo.md`](./6343-arquitetura-alvo.md) | Referência: Migração diar.ia.br (issue #6343) — estado verificado | Status: REATIVADA (24/08/2026, decisão do editor confirmada ao vivo na edição 260827). Esta não é a migração completa — é o registro de arquitetura alvo e… |
+| [`PRODUCT.md`](./PRODUCT.md) | diar.ia.br: princípios de produto | Registro do que já está decidido no repo sobre o produto (#16656). Não cria regra nova. Em conflito com a fonte citada, vale a fonte: corrija este arquivo. As… |
+| [`THREAT-MODEL.md`](./THREAT-MODEL.md) | Modelo de ameaças | O que protegemos, contra o quê, o que aceitamos e qual classe de guarda cobre cada ameaça (#16656). Descreve classes de risco a partir do que já está decidido… |
 | [`acquisition-health-alarm-setup.md`](./acquisition-health-alarm-setup.md) | Alarme semanal de saúde de aquisição por canal | Não existia nenhuma tarefa vigiando degradação de canal de aquisição. Este alarme roda semanalmente — a fonte depende de… |
 | [`ads-confirmation-secondary-actions.md`](./ads-confirmation-secondary-actions.md) | Confirmação (DOI) como ação SECUNDÁRIA nas plataformas de anúncio (#8387) | Histórico desde 24/12/2026 (#16571): o evento de confirmação foi aposentado; a tabela de estado e as regras abaixo não pedem ação nova. |
 | [`agent-eval-pr-14532.md`](./agent-eval-pr-14532.md) | Evidência do gate de eval — PR #14532 | A run 46533600137 falhou porque o diff alterou o corpo de `.claude/agents/writer-destaque.md` sem resultado de eval registrado (label `agent-eval:passed`… |
