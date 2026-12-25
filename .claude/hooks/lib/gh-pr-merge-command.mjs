@@ -1011,7 +1011,13 @@ function ghInvocation(args, depth, out, ctx) {
     return;
   }
   if (sub === "api") {
-    const merge = apiMergeArgs(args.slice(i), appends);
+    let merge = apiMergeArgs(args.slice(i), appends);
+    // #16659: só REBAIXA um merge quando os valores são provados pelo próprio
+    // comando; se o resolvido ainda é merge, fica a invocação original.
+    if (merge !== null && env.literalVars) {
+      const resolved = args.slice(i).map((w) => resolveLiteralVars(w, env.literalVars));
+      if (apiMergeArgs(resolved, appends) === null) merge = null;
+    }
     if (merge !== null) out.push(merge);
     return;
   }
@@ -1047,6 +1053,79 @@ function ghInvocation(args, depth, out, ctx) {
   }
   const expanded = parseShellCommands(expansion, depth + 1)[0] ?? [];
   ghInvocation([...repoArgs, ...expanded, ...rest], depth + 1, out, { appends, env, chain: [...chain, sub] });
+}
+
+// ─── Variável com valor literal no próprio comando (#16659) ──────────────
+// `R=repos/o/r/environments` + `gh api $R`: o valor está à vista. É whitelist
+// do comando INTEIRO, não busca por reatribuição: atribuições literais no
+// começo e, depois delas, só `gh api`, `echo` e `cd` (com pipe para leitores de
+// texto). Nada disso muda variável, então `read`, `for`, `export`, `eval`,
+// `IFS=`, `||`, `&`, subshell, `bash -c` ou `$(…)` em qualquer ponto anulam a
+// resolução e o comando segue como antes.
+
+/** Nomes que o bash define/reescreve sozinho: o valor atribuído não é o expandido. */
+const SPECIAL_VAR_RE =
+  /^(?:_|PWD|OLDPWD|RANDOM|SRANDOM|SECONDS|LINENO|EPOCHSECONDS|EPOCHREALTIME|UID|EUID|PPID|GROUPS|FUNCNAME|DIRSTACK|PIPESTATUS|HISTCMD|SHELLOPTS|REPLY|OPTARG|OPTIND|HOSTNAME|HOSTTYPE|MACHTYPE|OSTYPE|BASH.*)$/;
+/** Valor sem espaço, expansão, glob, `~` nem `-` inicial (não vira flag). */
+const LITERAL_VALUE = String.raw`(?!-)[A-Za-z0-9_./:@,+%={}-]+`;
+const LEADING_ASSIGN_RE = new RegExp(
+  `([A-Za-z_][A-Za-z0-9_]*)=(?:(${LITERAL_VALUE})|"(${LITERAL_VALUE})"|'(${LITERAL_VALUE})')(?=[ \\t\\n;&]|$)`,
+  "y",
+);
+const VAR_USE = String.raw`\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})`;
+/** Pedaço de argumento: caractere simples, aspas, `$NOME` ou placeholder do gh. */
+const PIECE = String.raw`(?:[A-Za-z0-9_./:@=+,%-]|'[^']*'|"(?:[^"$\x60\\]|\\[^\x60]|${VAR_USE})*"|${VAR_USE}|\{(?:owner|repo|branch)\})`;
+const WORD_SEP = String.raw`(?:[ \t]|\\\n)+`;
+const REDIRECT = String.raw`(?:2>&1|2?>[ \t]?/dev/null)`;
+const WORDS = `(?:${WORD_SEP}(?:${REDIRECT}|(?:${PIECE})+))*`;
+const SAFE_STATEMENT_RE = new RegExp(
+  `(?:gh api|echo|cd)${WORDS}(?:[ \\t]*\\|(?!\\|)[ \\t]*(?:head|tail|jq|grep|wc)${WORDS})*`,
+  "y",
+);
+/** `\n`, `;` ou `&&`, com linhas em branco e de comentário depois. */
+const STATEMENT_SEP_RE = /[ \t]*(?:(?:\n|;|&&)(?:[ \t\n]|#[^\n]*\n)*|$)/y;
+
+/**
+ * `$R'x'`, `"$R"x`, `$R\x`: o lexer junta as duas partes e o nome lido vira
+ * `Rx`, outra variável. Forma ambígua aqui não é resolvida.
+ */
+const GLUED_VAR_RE = /\$[A-Za-z_][A-Za-z0-9_]*(?:["']|\\\n?)+[A-Za-z0-9_]/;
+
+/** `Map<nome, valor>` das atribuições literais, ou `null` fora da whitelist. */
+function literalVarsOf(command) {
+  if (command.length > 4000 || command.includes("\r") || GLUED_VAR_RE.test(command)) return null;
+  let pos = /^(?:[ \t\n]|#[^\n]*\n)*/.exec(command)[0].length;
+  const at = (re) => {
+    re.lastIndex = pos;
+    const m = re.exec(command);
+    if (m) pos = re.lastIndex;
+    return m;
+  };
+  const vars = new Map();
+  let assigning = true;
+  while (pos < command.length) {
+    // `cd X && R=…`: o `cd` pode vir antes das atribuições.
+    const m = assigning ? at(LEADING_ASSIGN_RE) : null;
+    if (m) {
+      const name = m[1];
+      if (vars.has(name) || SPECIAL_VAR_RE.test(name) || UNSAFE_ASSIGN_NAMES.has(name)) return null;
+      if (UNSAFE_ASSIGN_PREFIXES.some((p) => name.startsWith(p))) return null;
+      vars.set(name, m[2] ?? m[3] ?? m[4]);
+    } else {
+      const s = at(SAFE_STATEMENT_RE);
+      if (!s) return null;
+      if (!s[0].startsWith("cd")) assigning = false;
+    }
+    if (!at(STATEMENT_SEP_RE)) return null;
+  }
+  return vars.size > 0 ? vars : null;
+}
+
+/** Troca `$NOME`/`${NOME}` (marcados pelo lexer) pelo valor conhecido. */
+function resolveLiteralVars(word, vars) {
+  return word.replace(/[\u0001\u0003]\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g, (all, braced, bare) =>
+    vars.get(braced ?? bare) ?? all,
+  );
 }
 
 // ─── `gh api` (#10689) ───────────────────────────────────────────────────
@@ -1832,6 +1911,7 @@ export function findGhPrMergeInvocations(command, opts = {}) {
     local: new Map(),
     importSeen: false,
     configOverridden: CONFIG_OVERRIDE_RES.some((re) => re.test(command)),
+    literalVars: literalVarsOf(command),
   };
   // #12619: corpo de script Python/Node passado por heredoc não é lido como shell.
   const effective = stripInterpreterHeredocBody(command) ?? command;
@@ -1848,12 +1928,16 @@ export function findGhPrMergeInvocations(command, opts = {}) {
 // do `<<'D'`: nem pipe, nem `&&`), (2) o delimitador é aspado (sem aspas o
 // bash expande `$(...)` do corpo antes de entregá-lo) e (3) o corpo não cita
 // `gh` como palavra nem `merge` — um script que chama o merge (`subprocess`,
-// `execSync`, `curl …/merge`) continua lido, fail-closed. O resto do comando
+// `execSync`, `curl …/merge`) continua lido, fail-closed. `merge` seguido de
+// letra minúscula que não seja `s` é outra palavra (`merged` em
+// `cleanup-merged-worktrees.ts`, `mergeada`) e não conta (#16556);
+// `mergePullRequest`/`mergeBranch`/`merges` contam. O resto do comando
 // (linha do cabeçalho e o que vem depois do fecho) segue lido inteiro, como
 // sempre. O interpretador poder rodar um merge OFUSCADO é o mesmo limite de
 // `python3 -c '…'` e de script em arquivo (topo do módulo).
 const INTERP_HEAD_RE = new RegExp(`^((?:${CAT_PREFIX_ITEM})*)(?:python3?|node)(?: -)? <<${DELIM}$`);
-const MERGE_TEXT_RE = /(?:^|[^A-Za-z0-9_-])gh(?:\.exe)?(?:[^A-Za-z0-9_-]|$)|merge/i;
+// Sem a flag `i`: o lookahead precisa distinguir `merged` de `mergeBranch`.
+const MERGE_TEXT_RE = /(?:^|[^A-Za-z0-9_-])[Gg][Hh](?:\.[Ee][Xx][Ee])?(?:[^A-Za-z0-9_-]|$)|[Mm][Ee][Rr][Gg][Ee](?![a-rt-zà-ÿ])/;
 
 /**
  * `command` com o corpo do heredoc do interpretador removido (cabeçalho, fecho
