@@ -80,7 +80,7 @@ export interface LgpdDeps {
 }
 
 /** Terceiros e registros por hash que o comando não lê. */
-const UNCHECKED_STORES = ["stripe", "apoia-se", "millionverifier", "hotmart-abandono", "anuncios"];
+const UNCHECKED_STORES = ["stripe", "apoia-se", "millionverifier", "hotmart-abandono", "anuncios", "vote-dedup", "painel-cupons"];
 
 const DRY_RUN_TTL_MS = 24 * 60 * 60 * 1000;
 

@@ -370,7 +370,7 @@ function textContent(file: string, size: number): string | null {
   const format = baseFormat(basename(file));
   // ZIP e TAR: só leitura (o formato fora de TEXT_FORMATS nunca é reescrito).
   if (isArchiveFormat(format)) {
-    return size > MAX_TEXT_BYTES ? null : archiveText(format, readFileSync(file), MAX_TEXT_BYTES, PURE_MEDIA_RE);
+    return size > MAX_TEXT_BYTES ? null : archiveText(format, readFileSync(file), MAX_TEXT_BYTES, PURE_MEDIA_RE, CLOSED_FORMATS);
   }
   if (CLOSED_FORMATS.has(format)) return null;
   if (TEXT_FORMATS.has(format)) {

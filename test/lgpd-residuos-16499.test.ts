@@ -78,10 +78,12 @@ function zip(entries: Record<string, string | Buffer>, method: 0 | 8 = 8): Buffe
   return Buffer.concat([...locals, directory, end]);
 }
 
-function tar(name: string, content: string): Buffer {
+function tar(name: string, content: string, fields: { prefix?: string; link?: string; size?: string } = {}): Buffer {
   const header = Buffer.alloc(512);
   header.write(name, 0);
-  header.write(Buffer.byteLength(content).toString(8).padStart(11, "0"), 124);
+  header.write(fields.size ?? Buffer.byteLength(content).toString(8).padStart(11, "0"), 124);
+  header.write(fields.link ?? "", 157);
+  header.write(fields.prefix ?? "", 345);
   header.write("ustar\0", 257);
   const body = Buffer.alloc(Math.ceil(Buffer.byteLength(content) / 512) * 512);
   body.write(content);
@@ -109,6 +111,23 @@ describe("ZIP, planilha e TAR são lidos por dentro", () => {
     assert.equal(result.found, true);
     assert.match(result.detail, /precisa de mão \(3\)/);
     assert.doesNotMatch(result.detail, /não consigo ler/);
+  });
+
+  it("prefixo e alvo de link do TAR são procurados", () => {
+    const dir = dataDir({
+      "kit/a.tar": tar("a.txt", "x", { prefix: EMAIL }),
+      "kit/b.tar": tar("atalho", "", { link: EMAIL }),
+    });
+    assert.match(runDataFiles(dir, subject(EMAIL), false).detail, /precisa de mão \(2\)/);
+  });
+
+  it("TAR com tamanho negativo e PDF dentro de ZIP ou TAR ficam sem leitura", () => {
+    const dir = dataDir({
+      "kit/a.tar": tar("a.txt", "", { size: "-0000001000" }),
+      "kit/b.zip": zip({ "doc.pdf": "%PDF-1.7" }),
+      "kit/c.tar": tar("doc.PDF", "%PDF-1.7"),
+    });
+    assert.match(runDataFiles(dir, subject(EMAIL), false).detail, /não consigo ler \(3 arquivos/);
   });
 
   it("entrada binária, ZIP corrompido e PDF continuam sem leitura", () => {
