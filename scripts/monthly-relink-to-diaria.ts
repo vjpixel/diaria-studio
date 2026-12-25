@@ -55,7 +55,7 @@ import { createHash } from "node:crypto";
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { makeSitePageUrlResolver } from "./lib/edition-page-url.ts"; // #16183
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { describeHtmlDivergence } from "./lib/brevo-html-verify.ts"; // #16856
+import { describeHtmlDivergence, normalizeHtmlForVerify } from "./lib/brevo-html-verify.ts"; // #16856
 import { readClariceAbTest } from "./lib/clarice-ab-test.ts";
 
 /** Hosts que nunca são reescritos para edição diária. */
@@ -461,6 +461,8 @@ export interface DraftHtmlCampaign {
   scheduleAcceptedAt?: string;
   /** Hash do último HTML que este repo gravou na campanha; ausente = desconhecido. */
   htmlHash?: string;
+  /** #16856: hash do mesmo HTML já normalizado, comparável com o que a Brevo devolve no GET. */
+  htmlCompareHash?: string;
   /** ISO do último e-mail de teste desta campanha e o hash que ela tinha então. */
   testSentAt?: string;
   testHtmlHash?: string;
@@ -468,6 +470,20 @@ export interface DraftHtmlCampaign {
 
 export function campaignHtmlHash(html: string): string {
   return createHash("sha256").update(html).digest("hex");
+}
+
+/** A Brevo regrava o HTML ao salvar (`&amp;`, utm_*, fim de linha): não conta como ajuste. */
+const BREVO_REWRITES = { ignoreUtmValues: true };
+const lf = (html: string) => html.replace(/\r\n?/g, "\n").trim();
+
+export function campaignHtmlCompareHash(html: string): string {
+  return campaignHtmlHash(normalizeHtmlForVerify(lf(html), BREVO_REWRITES));
+}
+
+/** Registra no objeto que o HTML gravado na campanha passou a ser este. */
+export function markHtmlWritten(c: DraftHtmlCampaign, html: string): void {
+  c.htmlHash = campaignHtmlHash(html);
+  c.htmlCompareHash = campaignHtmlCompareHash(html);
 }
 
 /** Registra no objeto que o e-mail de teste saiu com o HTML atual da campanha. */
@@ -486,8 +502,9 @@ const QUEUED_OR_GONE = new Set(["queued", "scheduled", "in_process", "sent", "ar
  * e devolvida a rascunho no painel): na fila ou enviada só avisa, porque mexer em
  * envio na fila é decisão do operador (#4935).
  *
- * Rascunho sem `htmlHash` cujo HTML remoto difere do local não é regravado sem
- * `force`: pode ser ajuste feito no painel (#16856).
+ * Sem `force`, rascunho ajustado no painel não é regravado (#16856): o HTML
+ * remoto é comparado com o último gravado (`htmlCompareHash`) ou, sem registro,
+ * com o local. Registro só com `htmlHash` não tem como ser conferido e é regravado.
  *
  * Falha de uma campanha não para as outras; no fim lança listando as pendentes.
  * Campanha com status local `scheduled` nunca fica pendente (o `--schedule` a
@@ -534,24 +551,28 @@ export async function pushRelinkedHtmlToDrafts(
         problem(`status "${remote.status}" na Brevo, volte para rascunho`);
         continue;
       }
-      if (!opts.force && c.htmlHash === undefined) {
+      if (!opts.force && (c.htmlHash === undefined || c.htmlCompareHash !== undefined)) {
         if (remote.htmlContent === undefined) {
-          problem("sem registro do HTML gravado e a Brevo não devolveu o htmlContent; use --update-html para sobrescrever");
+          problem("a Brevo não devolveu o htmlContent para conferir ajuste do painel; use --update-html para sobrescrever");
           continue;
         }
-        if (describeHtmlDivergence(html, remote.htmlContent) !== null) {
+        const remoteHash = campaignHtmlCompareHash(remote.htmlContent);
+        // Remoto já igual ao local: nada a gravar. Diferença só de utm_* segue para o PUT.
+        if (describeHtmlDivergence(lf(html), lf(remote.htmlContent)) === null) {
+          markHtmlWritten(c, html);
+          deps.persist();
+          continue;
+        }
+        if (remoteHash !== (c.htmlCompareHash ?? campaignHtmlCompareHash(html))) {
           problem(
-            "sem registro do HTML gravado e o HTML na Brevo difere do local (pode ser ajuste feito no painel); " +
+            "o HTML na Brevo não é o que este repo gravou (pode ser ajuste feito no painel); " +
               "confira no painel e use --update-html para sobrescrever",
           );
           continue;
         }
-        c.htmlHash = hash;
-        deps.persist();
-        continue;
       }
       await deps.putHtml(c.campaignId);
-      c.htmlHash = hash;
+      markHtmlWritten(c, html);
       deps.persist();
       rewritten++;
       deps.log(`✓ ${c.key} html regravado (campanha #${c.campaignId})`);
