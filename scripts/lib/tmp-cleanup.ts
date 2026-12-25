@@ -125,3 +125,29 @@ export function planTmpCleanup(
 export function planFreedOutputBytes(plan: TmpCleanupPlan): number {
   return plan.outputFilesToRemove.reduce((sum, f) => sum + f.sizeBytes, 0);
 }
+
+// ─── Diretórios de teste em /tmp (#16932) ──────────────────────────────────
+
+/** 1 dia parado antes de um diretório de teste (ou cache do tsx) sair. */
+export const TEST_TMP_MIN_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** Genéricos demais para apagar por eles (`claude-` é do harness, tratado acima). */
+const GENERIC_PREFIXES: ReadonlySet<string> = new Set(["claude-", "diaria-"]);
+
+/** Prefixos de `mkdtemp` literais num fonte: `tmpdir(), "x-"` e `tempDir("x-")`. */
+export function extractTmpPrefixes(source: string): string[] {
+  // Depois do hífen, só o fim do literal ou `${`: sem isso um nome fixo
+  // (`x-arquivo.json`) viraria o prefixo `x-`.
+  const re = /(?:tmpdir\(\)\s*,|\btempDir\()\s*(["'`])([A-Za-z][A-Za-z0-9._-]{2,}-)(?=\1|\$\{)/g;
+  return [...source.matchAll(re)].map((m) => m[2]).filter((p) => !GENERIC_PREFIXES.has(p));
+}
+
+/**
+ * Prefixo de `name`, só se o resto for exatamente o sufixo de 6 do `mkdtemp`.
+ * Sufixo só de dígitos é recusado: é data (AAMMDD), não nome aleatório.
+ */
+export function matchTmpPrefix(name: string, prefixes: ReadonlySet<string>): string | null {
+  const prefix = name.slice(0, -6);
+  const suffix = name.slice(-6);
+  return prefixes.has(prefix) && /^[A-Za-z0-9]{6}$/.test(suffix) && !/^\d{6}$/.test(suffix) ? prefix : null;
+}

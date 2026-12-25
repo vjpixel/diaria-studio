@@ -9,8 +9,7 @@
 
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   STAGE_6_RULES,
@@ -25,9 +24,10 @@ import {
   isBrevoDiariaActiveForEdition,
 } from "../scripts/lib/invariant-checks/stage-6.ts";
 import { getRulesForStage } from "../scripts/lib/invariant-checks/index.ts";
+import { tempDir } from "./_helpers/temp-dir.ts";
 
 function makeFixtureEdition(): string {
-  const dir = mkdtempSync(join(tmpdir(), "diaria-invariants-stage6-"));
+  const dir = tempDir("diaria-invariants-stage6-");
   mkdirSync(join(dir, "_internal"), { recursive: true });
   return dir;
 }
