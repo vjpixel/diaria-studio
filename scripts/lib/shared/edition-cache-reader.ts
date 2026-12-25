@@ -141,6 +141,10 @@ export interface UnifiedCachedPost {
   slug?: string;
   title?: string;
   subtitle?: string;
+  /** Só Kit: o teaser "D2 | D3" do envio (`preview_text`). No Kit,
+   *  `subtitle` vem de `description`, que na edição diária é `null`, então é
+   *  aqui que o 2º e o 3º destaques aparecem (#17016). */
+  preview_text?: string;
   subject?: string;
   web_url?: string;
   /** Unix seconds — sempre, independente da origem (ver conversão do Kit
@@ -427,11 +431,10 @@ export function normalizeKitBroadcast(b: RawKitBroadcastFile): UnifiedCachedPost
     // quando menos se olha pra isso. Mapear `subject` → `title` é a
     // aproximação correta: no Kit o `subject` É a manchete da edição.
     title: b.subject,
-    // `preview_text` é o campo mais próximo semanticamente de `subtitle`
-    // (texto curto de apoio ao assunto) — usado pelos consumidores só como
-    // sinal fraco de keyword match (hubs/entidades), não como verdade
-    // estrutural, então uma aproximação é aceitável aqui.
+    // `description` é metadado interno (marca os envios extras, ver
+    // `kit-extra-send.ts`); o teaser D2|D3 vai em `preview_text` (#17016).
     subtitle: b.description ?? undefined,
+    preview_text: b.preview_text ?? undefined,
     subject: b.subject,
     web_url: webUrl,
     publish_date: isoToUnixSeconds(b.published_at ?? b.send_at),

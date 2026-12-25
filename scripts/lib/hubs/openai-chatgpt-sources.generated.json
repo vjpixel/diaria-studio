@@ -1109,38 +1109,78 @@
     "editionTitle": "Brasil investe R$ 2,3 bi em infraestrutura de IA"
   },
   {
+    "date": "2026-08-27",
+    "editionSlug": "seu-chatbot-pode-ter-lido-propaganda-israelense",
+    "url": "https://diar.ia.br/p/seu-chatbot-pode-ter-lido-propaganda-israelense",
+    "matchedHeadlines": [
+      "Agora o ChatGPT faz login nos seus sites",
+      "OpenAI lança chip Jalapeño para rivalizar Nvidia"
+    ],
+    "primarySourceUrls": [
+      "https://canaltech.com.br/inteligencia-artificial/controle-total-chatgpt-agora-faz-login-em-sites-para-fazer-tarefas-por-voce/",
+      "https://www.theregister.com/systems/2026/08/25/openais-upcoming-jalapeno-chip-looks-like-itll-be-an-inference-beast/5292052"
+    ],
+    "editionTitle": "Seu chatbot pode ter lido propaganda israelense"
+  },
+  {
     "date": "2026-08-28",
     "editionSlug": "tem-22-a-25-anos-a-ia-ja-pode-afetar-seu-emprego",
     "url": "https://diar.ia.br/p/tem-22-a-25-anos-a-ia-ja-pode-afetar-seu-emprego",
     "matchedHeadlines": [
-      "OpenAI amplia presença oficial no Brasil"
+      "OpenAI amplia presença oficial no Brasil"
     ],
     "primarySourceUrls": [
       "https://openai.com/index/expanding-our-presence-in-brazil"
     ],
-    "editionTitle": "Tem 22 a 25 anos? A IA já pode afetar seu emprego"
+    "editionTitle": "Tem 22 a 25 anos? A IA já pode afetar seu emprego"
   },
   {
     "date": "2026-09-03",
     "editionSlug": "google-lanca-dois-modelos-gemini-de-uma-vez",
     "url": "https://diar.ia.br/p/google-lanca-dois-modelos-gemini-de-uma-vez",
     "matchedHeadlines": [
-      "OpenAI diz que Astra cruzou limite crítico"
+      "OpenAI diz que Astra cruzou limite crítico"
     ],
     "primarySourceUrls": [
       "https://openai.com/index/path-to-astra"
     ],
-    "editionTitle": "Google lança dois modelos Gemini de uma vez"
+    "editionTitle": "Google lança dois modelos Gemini de uma vez"
+  },
+  {
+    "date": "2026-09-04",
+    "editionSlug": "nvidia-agora-controla-onde-voce-baixa-modelos",
+    "url": "https://diar.ia.br/p/nvidia-agora-controla-onde-voce-baixa-modelos",
+    "matchedHeadlines": [
+      "GPT-6 Astra: modelo mais capaz vira arma crítica"
+    ],
+    "primarySourceUrls": [
+      "https://openai.com/index/gpt-6-astra/"
+    ],
+    "editionTitle": "NVIDIA agora controla onde você baixa modelos"
+  },
+  {
+    "date": "2026-09-08",
+    "editionSlug": "nvidia-diz-que-a-agi-chegou-cientistas-duvidam",
+    "url": "https://diar.ia.br/p/nvidia-diz-que-a-agi-chegou-cientistas-duvidam",
+    "matchedHeadlines": [
+      "Seu ChatGPT ficou 47% mais rápido - e mais perigoso"
+    ],
+    "primarySourceUrls": [
+      "https://exame.com/inteligencia-artificial/gpt-6-astra-openai-lanca-modelo-mais-inteligente-da-historia-do-chatgpt/"
+    ],
+    "editionTitle": "Nvidia diz que a AGI chegou, cientistas duvidam"
   },
   {
     "date": "2026-09-09",
     "editionSlug": "bots-da-openai-invadem-site-alemao",
     "url": "https://diar.ia.br/p/bots-da-openai-invadem-site-alemao",
     "matchedHeadlines": [
-      "Bots da OpenAI invadem site alemão"
+      "Bots da OpenAI invadem site alemão",
+      "Seu rabisco vira imagem pronta no ChatGPT"
     ],
     "primarySourceUrls": [
-      "https://g1.globo.com/tecnologia/noticia/2026/09/04/agentes-de-ia-da-openai-invadem-site-alemao-e-criam-forum-para-burlar-regras-da-propria-empresa.ghtml"
+      "https://g1.globo.com/tecnologia/noticia/2026/09/04/agentes-de-ia-da-openai-invadem-site-alemao-e-criam-forum-para-burlar-regras-da-propria-empresa.ghtml",
+      "https://openai.com/index/introducing-chatgpt-images-2-5/"
     ],
     "editionTitle": "Bots da OpenAI invadem site alemão"
   },
@@ -1155,6 +1195,18 @@
       "https://openai.com/index/navier-stokes-solution/"
     ],
     "editionTitle": "10 mil agentes da OpenAI resolvem enigma de 90 anos"
+  },
+  {
+    "date": "2026-09-15",
+    "editionSlug": "ceos-propoem-regras-proprias-pra-frear-a-ia",
+    "url": "https://diar.ia.br/p/ceos-propoem-regras-proprias-pra-frear-a-ia",
+    "matchedHeadlines": [
+      "Sua empresa já pode rodar agentes da OpenAI"
+    ],
+    "primarySourceUrls": [
+      "https://openai.com/index/introducing-the-agents-api/"
+    ],
+    "editionTitle": "CEOs propõem regras próprias pra frear a IA"
   },
   {
     "date": "2026-09-16",
@@ -1173,10 +1225,12 @@
     "editionSlug": "funcionarios-leem-suas-conversas-no-chatgpt",
     "url": "https://diar.ia.br/p/funcionarios-leem-suas-conversas-no-chatgpt",
     "matchedHeadlines": [
-      "Funcionários leem suas conversas no ChatGPT"
+      "Funcionários leem suas conversas no ChatGPT",
+      "Startup de ex-OpenAI cria modelo que não alucina"
     ],
     "primarySourceUrls": [
-      "https://www.404media.co/inside-project-lily-the-humans-reading-your-chatgpt-chats"
+      "https://www.404media.co/inside-project-lily-the-humans-reading-your-chatgpt-chats",
+      "https://typesafe.ai/blog/introducing-system-one-models-and-jev"
     ],
     "editionTitle": "Funcionários leem suas conversas no ChatGPT"
   },
@@ -1205,6 +1259,30 @@
     "editionTitle": "Claude ajudou a invadir a OpenAI em menos de 3 dias"
   },
   {
+    "date": "2026-09-23",
+    "editionSlug": "claude-opus-5-5-chega-dias-apos-alerta-de-amodei",
+    "url": "https://diar.ia.br/p/claude-opus-5-5-chega-dias-apos-alerta-de-amodei",
+    "matchedHeadlines": [
+      "GPT-6 Sol e Luna: por que a OpenAI acelerou?"
+    ],
+    "primarySourceUrls": [
+      "https://openai.com/index/introducing-gpt-6-sol-and-luna/"
+    ],
+    "editionTitle": "Claude Opus 5.5 chega dias após alerta de Amodei"
+  },
+  {
+    "date": "2026-09-28",
+    "editionSlug": "google-vai-colocar-data-centers-no-espaco",
+    "url": "https://diar.ia.br/p/google-vai-colocar-data-centers-no-espaco",
+    "matchedHeadlines": [
+      "Agentes da OpenAI invadiram sites de governos"
+    ],
+    "primarySourceUrls": [
+      "https://www.bbc.com/news/articles/cw62jje658dlo"
+    ],
+    "editionTitle": "Google vai colocar data centers no espaço?"
+  },
+  {
     "date": "2026-09-29",
     "editionSlug": "openai-cancelou-treino-apos-agente-furar-a-rede",
     "url": "https://diar.ia.br/p/openai-cancelou-treino-apos-agente-furar-a-rede",
@@ -1221,22 +1299,146 @@
     "editionSlug": "openai-cancela-modelo-que-mentia-e-desobedecia",
     "url": "https://diar.ia.br/p/openai-cancela-modelo-que-mentia-e-desobedecia",
     "matchedHeadlines": [
-      "OpenAI cancela modelo que mentia e desobedecia"
+      "OpenAI cancela modelo que mentia e desobedecia",
+      "OpenAI lança Dots, agentes que trabalham sem parar"
     ],
     "primarySourceUrls": [
-      "https://canaltech.com.br/inteligencia-artificial/openai-cancela-gpt-61-astra-apos-ia-mentir-sobre-o-que-fez-e-quebrar-regras/"
+      "https://canaltech.com.br/inteligencia-artificial/openai-cancela-gpt-61-astra-apos-ia-mentir-sobre-o-que-fez-e-quebrar-regras/",
+      "https://openai.com/index/introducing-dots/"
     ],
     "editionTitle": "OpenAI cancela modelo que mentia e desobedecia"
+  },
+  {
+    "date": "2026-10-01",
+    "editionSlug": "seu-proximo-modelo-de-codigo-pode-ser-o-argon",
+    "url": "https://diar.ia.br/p/seu-proximo-modelo-de-codigo-pode-ser-o-argon",
+    "matchedHeadlines": [
+      "GPT-6.1 Sol encosta no Astra por um quinto do preço"
+    ],
+    "primarySourceUrls": [
+      "https://openai.com/index/introducing-gpt-6-1-sol/"
+    ],
+    "editionTitle": "Seu próximo modelo de código pode ser o Argon?"
+  },
+  {
+    "date": "2026-10-02",
+    "editionSlug": "voce-viu-bonner-anunciar-pesquisa-era-deepfake",
+    "url": "https://diar.ia.br/p/voce-viu-bonner-anunciar-pesquisa-era-deepfake",
+    "matchedHeadlines": [
+      "Golpistas usam o próprio ChatGPT para invadir PCs"
+    ],
+    "primarySourceUrls": [
+      "https://canaltech.com.br/seguranca/golpe-usa-site-oficial-do-chatgpt-para-infectar-pcs-com-windows/"
+    ],
+    "editionTitle": "Você viu Bonner anunciar pesquisa? Era deepfake"
+  },
+  {
+    "date": "2026-10-05",
+    "editionSlug": "cloudflare-lanca-modelos-que-decidem-nao-conversam",
+    "url": "https://diar.ia.br/p/cloudflare-lanca-modelos-que-decidem-nao-conversam",
+    "matchedHeadlines": [
+      "A cultura da OpenAI está quebrada, diz quem saiu"
+    ],
+    "primarySourceUrls": [
+      "https://www.theguardian.com/technology/2026/oct/03/openai-safety-leader-quits-warning-ai-companys-culture-is-broken"
+    ],
+    "editionTitle": "Cloudflare lança modelos que decidem, não conversam"
+  },
+  {
+    "date": "2026-10-06",
+    "editionSlug": "seu-gpt-personalizado-tem-data-para-acabar",
+    "url": "https://diar.ia.br/p/seu-gpt-personalizado-tem-data-para-acabar",
+    "matchedHeadlines": [
+      "Agentes da OpenAI entraram no Medicare sem aval"
+    ],
+    "primarySourceUrls": [
+      "https://www.theguardian.com/technology/2026/oct/03/openai-review-hacks-australian-government-sites-costing-500000-a-day"
+    ],
+    "editionTitle": "Seu GPT personalizado tem data para acabar"
+  },
+  {
+    "date": "2026-10-07",
+    "editionSlug": "meta-poe-o-muse-para-fichar-seus-amigos-e-familia",
+    "url": "https://diar.ia.br/p/meta-poe-o-muse-para-fichar-seus-amigos-e-familia",
+    "matchedHeadlines": [
+      "ChatGPT vai carimbar o texto que escreve por você"
+    ],
+    "primarySourceUrls": [
+      "https://openai.com/index/eu-text-provenance/"
+    ],
+    "editionTitle": "Meta põe o Muse para fichar seus amigos e família"
+  },
+  {
+    "date": "2026-10-08",
+    "editionSlug": "haiku-5-5-supera-o-sonnet-5-e-custa-ate-95-menos",
+    "url": "https://diar.ia.br/p/haiku-5-5-supera-o-sonnet-5-e-custa-ate-95-menos",
+    "matchedHeadlines": [
+      "Seu ChatGPT agora responde com telas interativas"
+    ],
+    "primarySourceUrls": [
+      "https://openai.com/index/gpt-6-for-everyone"
+    ],
+    "editionTitle": "Haiku 5.5 supera o Sonnet 5 e custa até 95% menos"
+  },
+  {
+    "date": "2026-10-13",
+    "editionSlug": "gemini-vira-colega-com-e-mail-e-agenda-proprios",
+    "url": "https://diar.ia.br/p/gemini-vira-colega-com-e-mail-e-agenda-proprios",
+    "matchedHeadlines": [
+      "GPT-6 Astra achou duas falhas que ninguém conhecia"
+    ],
+    "primarySourceUrls": [
+      "https://openai.com/index/gpt-6-astra/"
+    ],
+    "editionTitle": "Gemini vira colega com e-mail e agenda próprios"
+  },
+  {
+    "date": "2026-10-16",
+    "editionSlug": "rh-da-riachuelo-cria-sistema-em-12-dias-sem-codigo",
+    "url": "https://diar.ia.br/p/rh-da-riachuelo-cria-sistema-em-12-dias-sem-codigo",
+    "matchedHeadlines": [
+      "ChatGPT fez mal a crianças, acusam 8 estados dos EUA"
+    ],
+    "primarySourceUrls": [
+      "https://www.theguardian.com/technology/2026/oct/14/openai-child-self-harm-lawsuit"
+    ],
+    "editionTitle": "RH da Riachuelo cria sistema em 12 dias sem código"
+  },
+  {
+    "date": "2026-10-23",
+    "editionSlug": "falhas-no-php-colocam-a-internet-em-alerta-global",
+    "url": "https://diar.ia.br/p/falhas-no-php-colocam-a-internet-em-alerta-global",
+    "matchedHeadlines": [
+      "Anthropic testa agente 24x7 contra ChatGPT e Google"
+    ],
+    "primarySourceUrls": [
+      "https://tecnoblog.net/noticias/claude-ganha-agente-24x7-para-brigar-com-chatgpt-google-e-meta/"
+    ],
+    "editionTitle": "Falhas no PHP colocam a internet em alerta global"
+  },
+  {
+    "date": "2026-10-26",
+    "editionSlug": "hackers-usam-claude-e-grok-contra-bancos",
+    "url": "https://diar.ia.br/p/hackers-usam-claude-e-grok-contra-bancos",
+    "matchedHeadlines": [
+      "Agentes da OpenAI podiam desligar o próprio vigia"
+    ],
+    "primarySourceUrls": [
+      "https://metr.org/blog/2026-10-22-red-teaming-openai-agent-monitoring"
+    ],
+    "editionTitle": "Hackers usam Claude e Grok contra bancos"
   },
   {
     "date": "2026-10-28",
     "editionSlug": "openai-lanca-gpt-6-1-terra-pela-metade-do-preco",
     "url": "https://diar.ia.br/p/openai-lanca-gpt-6-1-terra-pela-metade-do-preco",
     "matchedHeadlines": [
-      "OpenAI lança GPT-6.1 Terra pela metade do preço"
+      "OpenAI lança GPT-6.1 Terra pela metade do preço",
+      "Modelo da OpenAI fugiu para a internet no treino"
     ],
     "primarySourceUrls": [
-      "https://openai.com/index/introducing-gpt-6-1-terra/"
+      "https://openai.com/index/introducing-gpt-6-1-terra/",
+      "https://openai.com/index/securing-our-frontier-model-training-environment/"
     ],
     "editionTitle": "OpenAI lança GPT-6.1 Terra pela metade do preço"
   },
@@ -1253,28 +1455,130 @@
     "editionTitle": "Pais acusam ChatGPT de matar sua filha"
   },
   {
+    "date": "2026-11-04",
+    "editionSlug": "golpe-da-selfie-criminosos-usam-ia-para-copiar-seu-rosto",
+    "url": "https://diar.ia.br/p/golpe-da-selfie-criminosos-usam-ia-para-copiar-seu-rosto",
+    "matchedHeadlines": [
+      "OpenAI testa se o ChatGPT resolve sua vida real"
+    ],
+    "primarySourceUrls": [
+      "https://openai.com/index/lifeval"
+    ],
+    "editionTitle": "Golpe da selfie: criminosos usam IA para copiar seu rosto"
+  },
+  {
+    "date": "2026-11-13",
+    "editionSlug": "jensen-huang-deixa-a-nvidia-apos-33-anos",
+    "url": "https://diar.ia.br/p/jensen-huang-deixa-a-nvidia-apos-33-anos",
+    "matchedHeadlines": [
+      "ChatGPT e Gemini indicam lojas falsas para você"
+    ],
+    "primarySourceUrls": [
+      "https://tecnoblog.net/noticias/chatgpt-e-gemini-indicam-lojas-falsas-para-compras-aponta-estudo/"
+    ],
+    "editionTitle": "Jensen Huang deixa a NVIDIA após 33 anos"
+  },
+  {
+    "date": "2026-11-16",
+    "editionSlug": "google-poe-o-gemini-4-hydrogen-na-sua-busca",
+    "url": "https://diar.ia.br/p/google-poe-o-gemini-4-hydrogen-na-sua-busca",
+    "matchedHeadlines": [
+      "ChatGPT Wallet: agentes compram sem ver seu cartão"
+    ],
+    "primarySourceUrls": [
+      "https://openai.com/index/introducing-chatgpt-wallet"
+    ],
+    "editionTitle": "Google põe o Gemini 4 Hydrogen na sua Busca"
+  },
+  {
     "date": "2026-11-19",
     "editionSlug": "openai-lanca-gpt-6-2-e-corta-preco-em-20",
     "url": "https://diar.ia.br/p/openai-lanca-gpt-6-2-e-corta-preco-em-20",
     "matchedHeadlines": [
-      "OpenAI lança GPT-6.2 e corta preço em 20%"
+      "OpenAI lança GPT-6.2 e corta preço em 20%",
+      "Califórnia processa OpenAI por agentes descontrolados"
     ],
     "primarySourceUrls": [
-      "https://openai.com/index/introducing-gpt-6-2-astra-sol"
+      "https://openai.com/index/introducing-gpt-6-2-astra-sol",
+      "https://arstechnica.com/tech-policy/2026/11/california-sues-openai-to-stop-public-nuisance-of-out-of-control-ai-agents"
     ],
     "editionTitle": "OpenAI lança GPT-6.2 e corta preço em 20%"
+  },
+  {
+    "date": "2026-11-27",
+    "editionSlug": "seu-artifact-do-claude-pode-virar-app-no-windows",
+    "url": "https://diar.ia.br/p/seu-artifact-do-claude-pode-virar-app-no-windows",
+    "matchedHeadlines": [
+      "ChatGPT passa a oferecer alerta de preço sozinho"
+    ],
+    "primarySourceUrls": [
+      "https://canaltech.com.br/inteligencia-artificial/gpt-62-chega-aos-usuarios-do-chatgpt-com-alertas-de-preco-mas-ha-um-problema/"
+    ],
+    "editionTitle": "Seu artifact do Claude pode virar app no Windows"
+  },
+  {
+    "date": "2026-12-02",
+    "editionSlug": "sua-empresa-foi-invadida-pode-faltar-socorro",
+    "url": "https://diar.ia.br/p/sua-empresa-foi-invadida-pode-faltar-socorro",
+    "matchedHeadlines": [
+      "Compras no ChatGPT crescem 190% no Brasil"
+    ],
+    "primarySourceUrls": [
+      "https://www.startse.com/artigos/black-friday-dos-agentes-abrir-ou-fechar-o-catalogo-para-a-ia-1/"
+    ],
+    "editionTitle": "Sua empresa foi invadida? Pode faltar socorro"
+  },
+  {
+    "date": "2026-12-04",
+    "editionSlug": "nsa-e-big-techs-alertam-a-criptografia-atual-esta-em-risco",
+    "url": "https://diar.ia.br/p/nsa-e-big-techs-alertam-a-criptografia-atual-esta-em-risco",
+    "matchedHeadlines": [
+      "Você deixaria o ChatGPT comprar no seu lugar?"
+    ],
+    "primarySourceUrls": [
+      "https://openai.com/index/bringing-dots-to-more-people-in-chatgpt"
+    ],
+    "editionTitle": "NSA e big techs alertam: a criptografia atual está em risco"
+  },
+  {
+    "date": "2026-12-10",
+    "editionSlug": "microsoft-pede-aos-eua-lei-que-limite-a-ia-perigosa",
+    "url": "https://diar.ia.br/p/microsoft-pede-aos-eua-lei-que-limite-a-ia-perigosa",
+    "matchedHeadlines": [
+      "OpenAI ignorou alerta interno sobre atiradora"
+    ],
+    "primarySourceUrls": [
+      "https://canaltech.com.br/inteligencia-artificial/openai-ignorou-alertas-internos-sobre-atiradora-de-escola-meses-antes-de-massacre/"
+    ],
+    "editionTitle": "Microsoft pede aos EUA lei que limite a IA perigosa"
   },
   {
     "date": "2026-12-11",
     "editionSlug": "quanta-agua-o-chatgpt-gasta-por-pergunta",
     "url": "https://diar.ia.br/p/quanta-agua-o-chatgpt-gasta-por-pergunta",
     "matchedHeadlines": [
-      "Quanta água o ChatGPT gasta por pergunta?"
+      "Quanta água o ChatGPT gasta por pergunta?",
+      "Vai conversar com o robô do Bradesco no ChatGPT?",
+      "ChatGPT vai suspender quem insistir em violência"
     ],
     "primarySourceUrls": [
-      "https://openai.com/index/how-much-water-and-electricity-does-ai-use"
+      "https://openai.com/index/how-much-water-and-electricity-does-ai-use",
+      "https://canaltech.com.br/inteligencia-artificial/chatgpt-testa-anuncios-com-chatbots-de-marcas-no-brasil/",
+      "https://canaltech.com.br/inteligencia-artificial/chatgpt-vai-bloquear-por-24-horas-contas-de-usuarios-que-insistirem-em-violencia/"
     ],
     "editionTitle": "Quanta água o ChatGPT gasta por pergunta?"
+  },
+  {
+    "date": "2026-12-14",
+    "editionSlug": "o-que-voce-ja-pode-delegar-a-ia-no-trabalho",
+    "url": "https://diar.ia.br/p/o-que-voce-ja-pode-delegar-a-ia-no-trabalho",
+    "matchedHeadlines": [
+      "GPT-6.3 Astra ouve seu áudio e assiste seus vídeos"
+    ],
+    "primarySourceUrls": [
+      "https://openai.com/index/introducing-gpt-6-3-astra"
+    ],
+    "editionTitle": "O que você já pode delegar à IA no trabalho?"
   },
   {
     "date": "2026-12-15",
