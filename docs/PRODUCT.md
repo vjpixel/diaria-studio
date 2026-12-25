@@ -29,7 +29,7 @@ A unidade de qualidade é o **leitor**, não o cadastro nem o assinante ativo: q
 - **Chamar de lançamento** o que não tem link oficial.
 - **Entregar fato além da fonte**: título e texto não prometem o que a matéria não sustenta. No erro intencional do concurso, o erro não planta informação falsa e não sai da edição (regras editoriais, seções 10 e 11).
 - **Título com curiosity gap**: o título entrega a informação.
-- **Automatizar site de terceiro contra os termos de uso**, incluindo scraping e endpoint não oficial. API oficial, free tier que permita automação ou modelo local.
+- **Automatizar site de terceiro contra os termos de uso.** Automação, scraping e endpoint não oficial são descartados por padrão: API oficial, free tier que permita automação ou modelo local. Exceção: Claude in Chrome onde o usuário está logado e o uso é interação humana natural, em volume baixo; nunca em escala ou para scraping. Ver [`claude-md-operacao.md`](claude-md-operacao.md).
 - **Assumir custo recorrente** sem justificativa concreta. Ordem de preferência: free tier oficial, pagamento por uso de baixo custo, assinatura fixa; acima de cerca de US$ 50 por ano, justificar. Ver [`claude-md-operacao.md`](claude-md-operacao.md).
 - **Bloquear crawlers de IA** nas superfícies próprias.
 
@@ -41,7 +41,7 @@ O que já tem precedência declarada:
 2. **Fidelidade vence clique.** Dentro do título que busca abertura, a opção que exagera é descartada, mesmo que a que sobra seja mais morna.
 3. **Teto de itens vence cota de seção.** O corte é por score, destaques nunca saem, item pedido pelo editor não é cortado (#9785).
 4. **Parágrafo que não cabe no card é reescrito**, nunca encolhido nem truncado.
-5. **Termos de uso vencem conveniência.** Automação arriscada fica fora, mesmo que o trabalho vire passo manual.
+5. **Termos de uso vencem conveniência.** Automação arriscada fica fora. *Proposta, sem decisão registrada:* isso vale mesmo que o trabalho vire passo manual.
 6. **Trade-off que muda o que o leitor vê** e não está documentado é do editor. O resto é decidido com a premissa registrada (#5321).
 
 Colisões sem precedência registrada vão para o editor, e a resposta entra aqui ou nas regras editoriais.
