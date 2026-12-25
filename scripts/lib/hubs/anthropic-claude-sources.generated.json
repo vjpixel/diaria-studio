@@ -1148,5 +1148,29 @@
       "https://techcrunch.com/2026/11/28/anthropic-denies-that-claude-is-trained-to-sabotage-work"
     ],
     "editionTitle": "Seu Claude sabota tarefas? A Anthropic diz que não"
+  },
+  {
+    "date": "2026-12-18",
+    "editionSlug": "hackers-admitem-usar-chatgpt-e-claude-em-extorsoes",
+    "url": "https://diar.ia.br/p/hackers-admitem-usar-chatgpt-e-claude-em-extorsoes",
+    "matchedHeadlines": [
+      "Hackers admitem usar ChatGPT e Claude em extorsões"
+    ],
+    "primarySourceUrls": [
+      "https://canaltech.com.br/seguranca/como-hackers-usam-ia-para-roubar-dados-intimos-e-extorquir-vitimas/"
+    ],
+    "editionTitle": "Hackers admitem usar ChatGPT e Claude em extorsões"
+  },
+  {
+    "date": "2026-12-21",
+    "editionSlug": "anthropic-trava-o-claude-em-pesquisa-de-ia",
+    "url": "https://diar.ia.br/p/anthropic-trava-o-claude-em-pesquisa-de-ia",
+    "matchedHeadlines": [
+      "Anthropic trava o Claude em pesquisa de IA"
+    ],
+    "primarySourceUrls": [
+      "https://www.anthropic.com/news/expanding-safeguards-ai-research"
+    ],
+    "editionTitle": "Anthropic trava o Claude em pesquisa de IA"
   }
 ]

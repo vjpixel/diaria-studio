@@ -188,7 +188,7 @@ const PUBLISHED_DATE = "2026-08-09";
 // (`validateHubContent` exige `updatedDate >= sourceEditions[0].date`) e do
 // FAQ derivado de janela de cobertura, nenhuma prosa hand-authored cita as
 // datas novas.
-const UPDATED_DATE = "2026-12-17";
+const UPDATED_DATE = "2026-12-25";
 
 /** `matchedHeadlines` vem em NFD (mesmo achado de `anthropic-claude.ts`) —
  * ver a nota completa em `countMatching`, agora em

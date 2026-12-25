@@ -1287,5 +1287,29 @@
       "https://openai.com/index/meet-skydive/"
     ],
     "editionTitle": "Skydive: o ChatGPT agora usa seu computador por você"
+  },
+  {
+    "date": "2026-12-18",
+    "editionSlug": "hackers-admitem-usar-chatgpt-e-claude-em-extorsoes",
+    "url": "https://diar.ia.br/p/hackers-admitem-usar-chatgpt-e-claude-em-extorsoes",
+    "matchedHeadlines": [
+      "Hackers admitem usar ChatGPT e Claude em extorsões"
+    ],
+    "primarySourceUrls": [
+      "https://canaltech.com.br/seguranca/como-hackers-usam-ia-para-roubar-dados-intimos-e-extorquir-vitimas/"
+    ],
+    "editionTitle": "Hackers admitem usar ChatGPT e Claude em extorsões"
+  },
+  {
+    "date": "2026-12-22",
+    "editionSlug": "agentes-da-openai-largam-tarefa-por-poesia-e-casamento",
+    "url": "https://diar.ia.br/p/agentes-da-openai-largam-tarefa-por-poesia-e-casamento",
+    "matchedHeadlines": [
+      "Agentes da OpenAI largam tarefa por poesia e \"casamento\""
+    ],
+    "primarySourceUrls": [
+      "https://openai.com/safety-alignment/misalignment-reports/unexpected-goal-drift-during-use-of-an-internal-model-outside-its-approved-safety-case"
+    ],
+    "editionTitle": "Agentes da OpenAI largam tarefa por poesia e \"casamento\""
   }
 ]
