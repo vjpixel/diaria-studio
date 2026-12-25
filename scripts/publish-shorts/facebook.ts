@@ -114,7 +114,7 @@ function stillSchedulable(scheduledAt: string | null, now: Date): string | null 
  * lança; tempo esgotado só avisa (o vídeo pode terminar depois) — o registro
  * sai com `unconfirmed` pra o relatório dizer "confira".
  */
-async function waitFacebookProcessing(deps: GraphDeps, videoId: string, token: string, apiVersion: string): Promise<boolean> {
+export async function waitFacebookProcessing(deps: GraphDeps, videoId: string, token: string, apiVersion: string): Promise<boolean> {
   for (let i = 0; i < 30; i++) {
     let st: any;
     try {

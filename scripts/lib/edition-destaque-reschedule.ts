@@ -39,6 +39,8 @@ export interface RescheduleDeps {
   /** Mídia do post a recriar, decidida pelo registro original (#16582). Lança se o formato não puder ser repetido. */
   fbMedia: (entry: PostEntry) => FbRepostMedia;
   fbPublish: (page: string, destaque: string, message: string, at: string, media: FbRepostMedia) => Promise<FbPublishResult>;
+  /** #16582: vídeo muda de horário no próprio nó; lança se não confirmar. */
+  fbRescheduleVideo: (page: string, videoId: string, at: string) => Promise<void>;
   /** #16470: `absent` só com a ausência provada (`lookupFacebookPostPresence`). */
   fbPresence: (page: string, postId: string, scheduledAt: string) => Promise<FacebookPostPresence>;
   /** Lança quando o apagamento não é confirmado. */
@@ -49,7 +51,7 @@ export interface RescheduleDeps {
   log: (line: string) => void;
 }
 
-export type FbRepostMedia = { format: "carousel"; urls: string[] } | { format: "photo" };
+export type FbRepostMedia = { format: "carousel"; urls: string[] } | { format: "photo" } | { format: "video" };
 
 export type FbPublishResult =
   | { kind: "created"; id: string; url: string }
@@ -228,6 +230,11 @@ async function moveFacebook(m: Move, message: string, media: FbRepostMedia, deps
   const page = resolvePostPage(m.entry);
   const oldId = m.entry.fb_post_id as string;
   assertStillSafe(m, deps.now());
+  if (media.format === "video") {
+    await deps.fbRescheduleVideo(page, oldId, m.newAt);
+    deps.record({ ...m.entry, scheduled_at: m.newAt });
+    return;
+  }
   const created = await deps.fbPublish(page, m.entry.destaque, message, m.newAt, media);
   if (created.kind === "failed") {
     throw new Error(`${label(m.entry)}: novo post não criado (${created.reason}). O antigo segue agendado.`);
@@ -314,6 +321,7 @@ export async function executeDestaqueReschedule(
     if (m.entry.platform !== "facebook") continue;
     try {
       media.set(m, deps.fbMedia(m.entry));
+      if (media.get(m)?.format === "video") continue; // #16582: sem repost, sem legenda
       messages.set(m, await deps.fbMessage(resolvePostPage(m.entry), m.entry.fb_post_id as string));
     } catch (e) {
       throw new Error(`${label(m.entry)}: ${(e as Error).message} Nada foi alterado.`);

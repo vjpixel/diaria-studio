@@ -11,7 +11,8 @@
  *   previa   --edition-dir E            Monta a página de prévia (pasta com index.html e mídia).
  *   aprovar  --edition-dir E [--destaques d1,d2]   Sobe os aprovados; a Etapa 5 passa a usá-los.
  *   recusar  --edition-dir E [--destaques d1,d2]   Fica o carrossel de sempre (desfaz o aprovar).
- *   medir    [--edition-dir E]          Coleta o engajamento dos posts com 7 dias ou mais e imprime a comparação.
+ *   medir    [--edition-dir E]          Coleta o engajamento dos posts com 7 dias ou mais (Instagram e Facebook)
+ *                                       e imprime a comparação de cada rede.
  *
  * Nada vai ao ar sem `aprovar`, que só o editor pode mandar rodar. Sem
  * aprovação, com falha ou sem tempo, sai o carrossel de sempre, e o registro de
@@ -60,6 +61,9 @@ import { esc } from "./lib/social-card-4x5.ts";
 import { readSocialPublished } from "./lib/social-published-store.ts";
 import { canonicalize } from "./lib/url-utils.ts";
 import { resolveSocialWorkerToken, resolveSocialWorkerUrl } from "./lib/worker-queue-client.ts";
+import { findFacebookVideoPostId, measureFacebookPost } from "./lib/facebook-rotation-measure.ts";
+import { DEFAULT_FACEBOOK_PAGE_SLUG, loadResolvedFacebookPages, resolvePostPage } from "./lib/facebook-pages.ts";
+import { resolveGraphPostId } from "./lib/facebook-publish-retry.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROTATION_DIR = "_internal/carrossel";
@@ -625,7 +629,7 @@ async function measure(): Promise<number> {
   }
   const file = join(ROOT, ROTATION_METRICS);
   const rows = (existsSync(file) ? readFileSync(file, "utf8") : "").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as RotationMeasurement);
-  const done = new Set(rows.map((r) => `${r.edicao}/${r.destaque}`));
+  const done = new Set(rows.filter((r) => !r.rede).map((r) => `${r.edicao}/${r.destaque}`));
   const due = [...enumerateEditionDirs(join(ROOT, "data/editions"))]
     .filter(([ed]) => ed >= cfg.inicio)
     .flatMap(([edicao, dir]) =>
@@ -660,9 +664,65 @@ async function measure(): Promise<number> {
       console.warn(`[aviso] ${label} não medido: ${(e as Error).message}`);
     }
   }
+  failed += await measureFacebook(cfg.inicio, rows, file);
   console.log(`Teste de formatos do Instagram: desenho = carrossel ilustrado, video = vídeo único, atual = carrossel de imagens (volta completa: ${FULL_ROTATION_EDITIONS} edições; medição ${MEASURE_AFTER_DAYS} dias depois do post)`);
-  console.log(formatRotationReport(summarizeRotation(rows)));
+  console.log(formatRotationReport(summarizeRotation(rows.filter((r) => !r.rede))));
+  console.log("Facebook (só com o Facebook; alcance = contas únicas que viram a mídia):");
+  console.log(formatRotationReport(summarizeRotation(rows.filter((r) => r.rede === "facebook"))));
   return failed ? 1 : 0;
+}
+
+/**
+ * #16582: a mesma medição na página diar.ia.br do Facebook. Acrescenta a `rows`
+ * e ao arquivo; devolve quantos posts ficaram sem medir.
+ */
+async function measureFacebook(inicio: string, rows: RotationMeasurement[], file: string): Promise<number> {
+  const done = new Set(rows.filter((r) => r.rede === "facebook").map((r) => `${r.edicao}/${r.destaque}`));
+  const due = [...enumerateEditionDirs(join(ROOT, "data/editions"))]
+    .filter(([ed]) => ed >= inicio)
+    .flatMap(([edicao, dir]) =>
+      existsSync(join(dir, ROTATION_PLAN)) && existsSync(join(dir, "_internal/06-social-published.json"))
+        ? postsOf(dir)
+            .filter((p) => p.platform === "facebook" && resolvePostPage(p) === DEFAULT_FACEBOOK_PAGE_SLUG)
+            .filter((p) => typeof p.carousel_format === "string" && typeof p.fb_post_id === "string" && (p.status === "scheduled" || p.status === "published"))
+            .filter((p) => Date.now() - Date.parse(p.scheduled_at ?? "") >= MEASURE_AFTER_DAYS * 86_400_000 && !done.has(`${edicao}/${p.destaque}`))
+            .map((p) => ({ edicao, dir, post: p }))
+        : [],
+    );
+  if (!due.length) return 0;
+  let page: { pageId: string; token: string } | undefined;
+  let apiVersion = "";
+  try {
+    const loaded = loadResolvedFacebookPages(ROOT, platformConfig() as Parameters<typeof loadResolvedFacebookPages>[1]);
+    page = loaded.pages.find((p) => p.slug === DEFAULT_FACEBOOK_PAGE_SLUG && p.missing.length === 0);
+    apiVersion = loaded.apiVersion;
+  } catch (e) {
+    console.warn(`[aviso] Facebook não medido: ${(e as Error).message}`);
+    return due.length;
+  }
+  if (!page) {
+    console.warn("[aviso] Facebook não medido: página diar.ia.br sem credencial");
+    return due.length;
+  }
+  const { pageId, token } = page;
+  const graph = (path: string, label: string) => getJson(`https://graph.facebook.com/${apiVersion}/${path}`, { headers: { Authorization: `Bearer ${token}` } }, label);
+  let failed = 0;
+  for (const { edicao, dir, post } of due) {
+    try {
+      const pedido = post.carousel_format as string;
+      const id = post.fb_post_id as string;
+      const postId = post.media_format === "video" ? await findFacebookVideoPostId(graph, pageId, id) : resolveGraphPostId(id, pageId);
+      const planejado = pedido === "atual" ? plannedFormat(dir, post.destaque) : null;
+      const row = await measureFacebookPost(graph, postId, { edicao, destaque: post.destaque, pedido, planejado, medido_em: new Date().toISOString() });
+      mkdirSync(dirname(file), { recursive: true });
+      appendFileSync(file, JSON.stringify(row) + "\n");
+      rows.push(row);
+    } catch (e) {
+      failed++;
+      console.warn(`[aviso] ${edicao}/${post.destaque} (Facebook) não medido: ${(e as Error).message}`);
+    }
+  }
+  return failed;
 }
 
 const FLAGS = { script: "scripts/carrossel-rodizio.ts", booleans: [], values: ["edition-dir", "item", "destaques"] };

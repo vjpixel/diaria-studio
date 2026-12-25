@@ -31,6 +31,7 @@ function fakeDeps(over: Partial<RescheduleDeps> = {}) {
     fbMessage: async () => "legenda",
     fbMedia: () => ({ format: "photo" }),
     fbPublish: async () => (calls.push("fbPublish"), { kind: "created", id: "new-fb", url: "u" }),
+    fbRescheduleVideo: async () => {},
     fbPresence: async () => ({ status: "exists" }),
     fbDelete: async (_p, id) => void calls.push(`fbDelete ${id}`),
     record: (e) => void records.push(e),

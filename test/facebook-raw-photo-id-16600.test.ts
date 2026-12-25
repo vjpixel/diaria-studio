@@ -96,6 +96,7 @@ describe("reschedule-edition-destaque com id cru", () => {
       },
       fbMedia: () => ({ format: "photo" }),
       fbPublish: async () => (writes.push("publish"), { kind: "created", id: "n", url: "u" }),
+      fbRescheduleVideo: async () => {},
       fbPresence: async () => ({ status: "exists" }),
       fbDelete: async () => void writes.push("delete"),
       record: () => void writes.push("record"),
