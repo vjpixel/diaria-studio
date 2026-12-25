@@ -47,6 +47,7 @@ import {
   extractProdutoBoxText,
   insertProdutoBox,
   parseProdutoBoxSnippet,
+  type ProdutoBoxSnippet,
   PRODUTO_BOX_CONFIG_KEY,
   PRODUTO_BOX_RECORD,
   PRODUTO_BOX_RENDERED,
@@ -142,6 +143,25 @@ export interface RunProdutoBoxOptions {
   onWrite?: (path: string, bytes: Buffer) => void;
 }
 
+/** Registro `_internal/produto-box.json` do box `name` no ciclo. */
+function buildProdutoBoxRecord(cycle: string, name: string, parsed: ProdutoBoxSnippet, config: unknown, utmSource: string | null): ProdutoBoxRecord {
+  const schedule = resolveMonthlySendSchedule(
+    (config as { monthly_send_schedule?: Parameters<typeof resolveMonthlySendSchedule>[0] } | null)?.monthly_send_schedule,
+  );
+  const sendDate = computeMonthlySendAt(cycle, schedule).iso.slice(0, 10);
+  const { expiry, warning } = produtoBoxExpiryWarning(parsed.expires, sendDate);
+  return {
+    snippet: name,
+    cupom: parsed.cupom,
+    preco: parsed.preco,
+    expires: parsed.expires,
+    send_date: sendDate,
+    expiry,
+    warning,
+    utm_source: utmSource,
+  };
+}
+
 /** Roda o passo; devolve o exit code. */
 export function runProdutoBox(o: RunProdutoBoxOptions): number {
   const log = o.log ?? ((m: string) => console.log(m));
@@ -173,21 +193,8 @@ export function runProdutoBox(o: RunProdutoBoxOptions): number {
     return 1;
   }
 
-  const schedule = resolveMonthlySendSchedule(
-    (o.config as { monthly_send_schedule?: Parameters<typeof resolveMonthlySendSchedule>[0] } | null)?.monthly_send_schedule,
-  );
-  const sendDate = computeMonthlySendAt(o.cycle, schedule).iso.slice(0, 10);
-  const { expiry, warning } = produtoBoxExpiryWarning(parsed.expires, sendDate);
-  const record: ProdutoBoxRecord = {
-    snippet: name,
-    cupom: parsed.cupom,
-    preco: parsed.preco,
-    expires: parsed.expires,
-    send_date: sendDate,
-    expiry,
-    warning,
-    utm_source: utmSource,
-  };
+  const record = buildProdutoBoxRecord(o.cycle, name, parsed, o.config, utmSource);
+  const { send_date: sendDate, warning } = record;
   log(`[produto-box] ${o.cycle}: ${name}${parsed.cupom ? ` (cupom ${parsed.cupom})` : ""}, envio ${sendDate}`);
   if (warning) log(`[produto-box] aviso: ${warning}`);
   if (parsed.expires && parsed.expires < todayIso) {
@@ -526,6 +533,15 @@ function swapStaleProdutoBox(cycle: string, onIsoDate: string, deps: RefreshProd
     const target = bodyOf(wanted);
     if (target?.expires && target.expires < onIsoDate) {
       return { status: "no-current", message: `${live} (a agenda aponta ${wanted}, que também venceu em ${target.expires}; nada trocado)` };
+    }
+    // Só o NOME do snippet mudou (ex.: cópia sem tag na agenda): o draft e o
+    // HTML já têm este corpo, e a prova abaixo veria "box antigo ainda no
+    // draft". Atualiza só o registro, sem tocar draft nem HTML.
+    if (target && bodyOf(recordSnippet)?.body === target.body) {
+      const parsed = parseProdutoBoxSnippet(readFileSync(join(snippetsRoot, wanted), "utf8"));
+      const record = buildProdutoBoxRecord(cycle, wanted, parsed, config, utmSource);
+      writeKeepingFile(recordPath, JSON.stringify(record, null, 2) + "\n");
+      return { status: "fresh", message: null };
     }
     const lines: string[] = [];
     // #16161: snapshot de tudo que a troca grava. Falha em qualquer ponto (exit

@@ -390,17 +390,24 @@ Convidam quem ainda não apoia: nome do nível e valor, para quem é, o que o
 nível acrescenta, "Inclui tudo dos níveis anteriores" (do Clube para cima) e
 CTA para o apoia.se com `utm_campaign=apoio-nivel-{nivel}`.
 
-- **Header:** `evento: apoio-niveis` (um box de nível por edição; o
-  `apoio-divulgacao.md` leva a mesma chave) e `nivel_apoio:` (`amigo`,
+- **Header:** `evento: apoio-niveis` (mesma chave para os quatro níveis e, depois
+  que o header dele for atualizado, para o `apoio-divulgacao.md`) e `nivel_apoio:` (`amigo`,
   `apoiador`, `mantenedor`, `patrono`).
 - **Lista:** um item por benefício, começando pelo `titulo` da tabela em
   `scripts/lib/shared/apoiador-beneficios.ts`. O gate 4
   (`box-apoio-nivel-defasado`) avisa item faltando, sobrando ou renomeado.
 
+Efeito da chave `apoio-niveis` na seleção automática: no máximo um box dela por
+edição, e a anti-repetição também vale por evento (#9131), então um box dela na
+edição anterior bloqueia todos os outros da chave na edição seguinte (não saem
+em edições consecutivas). Box pinado à mão não passa por essa regra.
+
 ## Rascunhos para aprovação
 
 Box novo escrito por rodada autônoma leva `runtime: false`: fica fora de
 qualquer slot, do ranking e do rodízio. Aprovar é apagar essa linha.
+
+Slot ou pin apontando para um rascunho é erro no stitch e no `apply-box-slot`.
 
 ## Relação com #3212/#3476
 
