@@ -6,13 +6,13 @@
  * Retrospectiva do ciclo e (por padrão) pina o box no **slot 2** de
  * `platform.config.json` (lógica de pin em `scripts/lib/box-slot-pin.ts`).
  *
- * ## Slot 2 compartilhado com o Artigo Especial (decisão do editor, 02/10/2026)
+ * ## Slot 2
  *
- * Retrospectiva e Artigo Especial usam o MESMO slot 2 e se ALTERNAM:
- * last-writer-wins no pin (quem publica por último ocupa o slot) e `--unpin`
- * só solta o slot se ele ainda aponta pra `retrospectiva-apoiadores.md` —
- * nunca derruba o pin do Artigo Especial (ver docstring de `box-slot-pin.ts`).
- * Trade-off do #6748 vale igual: em edição de 2 destaques o slot 2 não existe.
+ * Só este script pina o slot 2 (o Artigo Especial, que dividia o slot até o
+ * #14533/#16524, saiu). `--unpin` só solta o slot se ele ainda aponta pra
+ * `retrospectiva-apoiadores.md`: uma troca manual no config ou no painel Caixas
+ * fica intacta (ver docstring de `box-slot-pin.ts`).
+ * Trade-off do #6748: em edição de 2 destaques o slot 2 não existe.
  *
  * O pin continua no slot 2, mas onde o box SAI depende do rodízio de livros
  * (#16243, `boxes_divulgacao_auto.rodizio_livros`). Rodízio inativo (desligado
@@ -45,9 +45,10 @@
  * na edição 261103). **Migração:** um arquivo ainda no formato anterior
  * (#9474 — parágrafo `A Retrospectiva de {Mês} é: **"{título}"**. {gancho}.`
  * + tier de uma linha) é aceito e convertido: o parágrafo do título vira o dos
- * temas, o tier de uma linha vira o `TIER_BLOCK` e o header literal gravado
- * pelo #9474 vira o atual (também num corpo já no formato novo; header editado
- * à mão fica intocado). Fim de linha CRLF e BOM são preservados. Arquivo que não bate com
+ * temas, o tier de uma linha vira o `TIER_BLOCK`. Header antigo gerado pelo
+ * script (`LEGACY_HEADERS`, #16905) vira o atual, também num corpo já no
+ * formato novo (ver `migrateLegacyHeader`). Fim de linha CRLF e BOM são
+ * preservados. Arquivo que não bate com
  * nenhum dos dois formatos → `RetrospectivaBoxFormatError` (nunca adivinhar
  * onde inserir). Arquivo ausente → seed completo.
  *
@@ -67,10 +68,9 @@
  * canal — só no pin. Fora do `--unpin`, `--cycle` é obrigatório e o canal
  * `box` é gravado em `divulgacao-published.json`.
  *
- * **Retomar o slot depois do Artigo Especial:** com o canal `box` já `done`,
- * uma 2ª execução pula (idempotência) e NÃO re-pina — se o Artigo Especial
- * assumiu o slot 2 depois, devolver o slot à Retrospectiva é decisão
- * consciente: `--force`.
+ * **Retomar o slot depois de uma troca manual:** com o canal `box` já `done`,
+ * uma 2ª execução pula (idempotência) e NÃO re-pina — devolver o slot à
+ * Retrospectiva é decisão consciente: `--force`.
  *
  * ## Validade: `expires:` até o fim do mês de ENVIO (#13924)
  *
@@ -93,7 +93,6 @@ import { dirname, resolve } from "node:path";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import {
-  ARTIGO_ESPECIAL_BOX_FILENAME,
   applyBoxPin,
   isBoxSlotOwnedBy,
   serializeConfigSurgically,
@@ -113,15 +112,15 @@ import {
 
 import { RETROSPECTIVA_BOX_FILENAME } from "./lib/shared/retrospectiva-box-window.ts"; // #16106
 export { RETROSPECTIVA_BOX_FILENAME };
-/** Slot fixo — decisão do editor (#9474): o mesmo do Artigo Especial. */
+/** Slot fixo — decisão do editor (#9474). */
 export const RETROSPECTIVA_BOX_SLOT = 2;
 
 export const RETROSPECTIVA_BOX_HEADER = `<!--
 nome: Retrospectiva do Mês
 categoria: Retrospectiva
 retrospectiva-apoiadores.md — box de divulgação da Retrospectiva do Mês
-(recompensa a partir do Clube, #12613). Slot 2, ALTERNANDO com
-artigo-especial-apoiadores.md (quem publica por último ocupa o slot, #9474).
+(recompensa a partir do Clube, #12613). Pinado no slot 2 (#9474); com o
+rodízio de livros ativo, sai no slot 1 (#16243).
 Reescrito por scripts/update-retrospectiva-box.ts (/diaria-mensal-apoiadores)
 a cada ciclo — não editar título/parágrafo dos temas/URL do CTA à mão aqui, o
 próximo ciclo sobrescreve (o texto geral dos apoiadores segue estável). Formato: context/snippets/README.md.
@@ -171,22 +170,68 @@ const LEGACY_TIER_LIST_RE =
 export function hasLegacyTierList(content: string): boolean {
   return LEGACY_TIER_LIST_RE.test(content);
 }
-/**
- * Header que o script do #9474 gravava — trocado pelo atual quando aparece
- * LITERAL no topo (formato novo ou migração). Header com qualquer edição à mão
- * não bate e fica intocado (#495).
- */
-const LEGACY_HEADER_9474 = `<!--
+/** Texto de um header gerado por versões anteriores deste script. */
+function legacyHeader(recompensa: string, fecho: string): string {
+  return `<!--
 nome: Retrospectiva do Mês
 categoria: Retrospectiva
 retrospectiva-apoiadores.md — box de divulgação da Retrospectiva do Mês
-(recompensa Mantenedor/Patrono, R$25+). Slot 2, ALTERNANDO com
+(recompensa ${recompensa}). Slot 2, ALTERNANDO com
 artigo-especial-apoiadores.md (quem publica por último ocupa o slot, #9474).
 Reescrito por scripts/update-retrospectiva-box.ts (/diaria-mensal-apoiadores)
-a cada ciclo — não editar título/frase-padrão/URL do CTA à mão aqui, o
-próximo ciclo sobrescreve (o parágrafo do tier segue estável). Formato:
-context/snippets/README.md.
+${fecho}
 -->`;
+}
+const FECHO_9474 = `a cada ciclo — não editar título/frase-padrão/URL do CTA à mão aqui, o
+próximo ciclo sobrescreve (o parágrafo do tier segue estável). Formato:
+context/snippets/README.md.`;
+const FECHO_9845 = `a cada ciclo — não editar título/parágrafo dos temas/URL do CTA à mão aqui, o
+próximo ciclo sobrescreve (o bloco do tier, parágrafo + lista de benefícios,
+segue estável). Formato: context/snippets/README.md.`;
+const FECHO_11796 = `a cada ciclo — não editar título/parágrafo dos temas/URL do CTA à mão aqui, o
+próximo ciclo sobrescreve (o texto geral dos apoiadores segue estável). Formato: context/snippets/README.md.`;
+/**
+ * Headers que descrevem a alternância encerrada (#16905). Comparação LITERAL
+ * (fora a linha `expires:`). O de "R$10+" com `FECHO_9845` é um ajuste à mão
+ * que ficou no snippet em produção.
+ */
+const LEGACY_HEADERS: readonly string[] = [
+  legacyHeader("Mantenedor/Patrono, R$25+", FECHO_9474),
+  legacyHeader("Mantenedor/Patrono, R$25+", FECHO_9845),
+  legacyHeader("Conselho/Núcleo, R$25+", FECHO_9845),
+  legacyHeader("Conselho/Núcleo", FECHO_11796),
+  legacyHeader("a partir do Clube, #12613", FECHO_11796),
+  legacyHeader("a partir do Clube, R$10+, #12613", FECHO_9845),
+];
+/** A frase da alternância, pra um header legado que também foi editado à mão. */
+const LEGACY_ALTERNANCIA_RE =
+  /Slot 2, ALTERNANDO com\r?\nartigo-especial-apoiadores\.md \(quem publica por último ocupa o slot, #9474\)\./;
+
+/**
+ * Pura: migra o header legado do topo (BOM preservado). Header literal antigo
+ * vira `RETROSPECTIVA_BOX_HEADER`, mantendo a linha `expires:` — ela entra no
+ * header a cada execução (#13924) e quebraria a comparação. Header editado à
+ * mão só perde a frase da alternância (#495).
+ */
+function migrateLegacyHeader(content: string): string {
+  const m = /^(\uFEFF?)(<!--[\s\S]*?-->)/.exec(content);
+  if (!m) return content;
+  const [whole, bom, header] = m;
+  const eol = header.includes("\r\n") ? "\r\n" : "\n";
+  const lf = header.replace(/\r\n/g, "\n");
+  const expiresRe = /^expires:[ \t]*(.*)\n/m;
+  const expires = expiresRe.exec(lf)?.[1].trim();
+  let next: string;
+  if (LEGACY_HEADERS.includes(lf.replace(expiresRe, ""))) {
+    const current = expires
+      ? upsertBoxHeaderField(RETROSPECTIVA_BOX_HEADER, "expires", expires)
+      : RETROSPECTIVA_BOX_HEADER;
+    next = current.replace(/\n/g, eol);
+  } else {
+    next = header.replace(LEGACY_ALTERNANCIA_RE, () => `Pinado no slot 2 (#9474).`);
+  }
+  return bom + next + content.slice(whole.length);
+}
 
 /** Teto por tema — o parágrafo é 1 frase no box da diária, não um resumo. */
 export const RETROSPECTIVA_TEMA_MAX_CHARS = 120;
@@ -353,21 +398,11 @@ export function applyRetrospectivaBoxUpdate(content: string, input: Retrospectiv
         .replace(LEGACY_QUOTE_PARAGRAPH_RE, () => temasParagraph)
         .replace(LEGACY_TIER_PARAGRAPH_RE, () => withEol(TIER_BLOCK));
   next = next.replace(CTA_LINE_RE, () => buildCtaLine(input.url));
-  // Header gerado pelo #9474 (descreve o formato antigo) vira o atual nos dois
-  // caminhos — inclusive num arquivo cujo corpo já foi trocado à mão pro
-  // formato novo (caso real da 261008). BOM no início é preservado.
-  const bom = next.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const legacyHeader = withEol(LEGACY_HEADER_9474);
-  if (next.startsWith(legacyHeader, bom.length)) {
-    next = bom + withEol(RETROSPECTIVA_BOX_HEADER) + next.slice(bom.length + legacyHeader.length);
-  }
-  return next;
+  return migrateLegacyHeader(next);
 }
 
 export function renderRetrospectivaBox(existing: string | null, input: RetrospectivaBoxInput): string {
   const body = existing === null ? buildDefaultRetrospectivaBox(input) : applyRetrospectivaBoxUpdate(existing, input);
-  // Depois da troca do header legado (#9474): a comparação literal dele não
-  // pode ver a linha `expires:` (#13924).
   return withExpires(body, input.expires);
 }
 
@@ -469,15 +504,10 @@ export function runUpdateRetrospectivaBox(o: RunRetrospectivaBoxOptions): RunRet
 
   if (o.unpin && !isBoxSlotOwnedBy(config, RETROSPECTIVA_BOX_SLOT, RETROSPECTIVA_BOX_FILENAME)) {
     const current = config.boxes_divulgacao?.[`slot${RETROSPECTIVA_BOX_SLOT}`];
-    // Só o PARCEIRO de alternância (Artigo Especial) é no-op legítimo; um
-    // terceiro valor (typo, edição manual) é drift de config — avisar alto.
     const reason =
-      current === ARTIGO_ESPECIAL_BOX_FILENAME
-        ? `slot${RETROSPECTIVA_BOX_SLOT} está com o Artigo Especial — o pin dele fica intacto (alternância, #9474).`
-        : `slot${RETROSPECTIVA_BOX_SLOT}=${JSON.stringify(current)} não é nenhum dos 2 boxes que se alternam no slot — ` +
-          "nada alterado; confira platform.config.json.";
-    if (current === ARTIGO_ESPECIAL_BOX_FILENAME) console.log(`[box] --unpin no-op: ${reason}`);
-    else console.warn(`[box] AVISO --unpin no-op: ${reason}`);
+      `slot${RETROSPECTIVA_BOX_SLOT}=${JSON.stringify(current)} não é o box da Retrospectiva — ` +
+      "nada alterado; confira platform.config.json.";
+    console.warn(`[box] AVISO --unpin no-op: ${reason}`);
     return { action: "noop", reason };
   }
   if (doPin && configChanged) {

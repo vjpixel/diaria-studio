@@ -25,13 +25,13 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadBoxesDivulgacaoAutoConfig, resolveBoxesForEdition } from "../scripts/select-boxes-by-clicks.ts";
-import { applyBoxPin, ARTIGO_ESPECIAL_BOX_FILENAME, type BoxesDivulgacaoConfig } from "../scripts/lib/box-slot-pin.ts";
+import { applyBoxPin, type BoxesDivulgacaoConfig } from "../scripts/lib/box-slot-pin.ts";
 import { RETROSPECTIVA_BOX_FILENAME } from "../scripts/update-retrospectiva-box.ts";
 
 const REPO_CONFIG = join(import.meta.dirname, "..", "platform.config.json");
 
 /** Boxes temporários que legitimamente pinam o slot 2 enquanto vigoram (#9474). */
-const TEMP_SLOT2_PIN_FILES: ReadonlySet<string> = new Set([ARTIGO_ESPECIAL_BOX_FILENAME, RETROSPECTIVA_BOX_FILENAME]);
+const TEMP_SLOT2_PIN_FILES: ReadonlySet<string> = new Set([RETROSPECTIVA_BOX_FILENAME]);
 
 /**
  * #10343: `null` = config OK; string = motivo da violação. O slot 2 pinado só
@@ -132,7 +132,7 @@ describe("#10303 — slot 2 despinado volta à anti-repetição", () => {
 });
 
 describe("#10343 — o guard do config real aceita o pin legítimo do slot 2", () => {
-  for (const file of [ARTIGO_ESPECIAL_BOX_FILENAME, RETROSPECTIVA_BOX_FILENAME]) {
+  for (const file of [RETROSPECTIVA_BOX_FILENAME]) {
     it(`config real + pin do slot 2 por ${file} (o que a PR do pin grava) continua verde`, () => {
       const pinned = applyBoxPin(readRepoConfig(), { slot: 2, filename: file, pin: true });
       assert.ok(pinned.boxes_divulgacao_auto?.pinned_slots?.includes(2));
