@@ -191,6 +191,51 @@ describe("#16640 seção Tutoriais da página", () => {
   });
 });
 
+describe("#16706 observações P3 do review da #16681", () => {
+  const post = (summary: string) => ({ url: "https://mistral.ai/news/x", title: "Science at Mistral", summary });
+
+  it("produto chegando ao leitor com parceria/laboratório de fundo segue lançamento", () => {
+    for (const summary of [
+      "O recurso chega hoje aos usuários. O Google anuncia nova parceria com universidades.",
+      "O modo começa a chegar nesta semana. A empresa anuncia sua nova equipe de pesquisa.",
+      "Voxtral 2 is rolling out to all users. Mistral is announcing a new partnership with CERN.",
+      "Voxtral 2 was built by Mistral Science, our new research lab.",
+    ]) {
+      assert.equal(isNonProductOfficialPost(post(summary)), false, summary);
+    }
+  });
+
+  it("aposto e \"We've created\" são anúncio de equipe", () => {
+    for (const summary of [
+      "Mistral Discovery, our new research team for science.",
+      "Meet Mistral Discovery — our new research lab.",
+      "We've created a new research team.",
+      "We have formed a new lab for robotics.",
+    ]) {
+      assert.equal(isNonProductOfficialPost(post(summary)), true, summary);
+    }
+  });
+
+  it("reportagem começada por 'Como gerar ... com' não é USE MELHOR", () => {
+    for (const title of [
+      "Como gerar receita com o ChatGPT virou prioridade da OpenAI",
+      "Como criar anúncios no Gemini pode mudar o marketing",
+    ]) {
+      assert.equal(proposesReaderAction({ url: "https://exemplo.com/a", title }), false, title);
+    }
+  });
+
+  it("controle: tutorial com versão ou complemento de modo segue USE MELHOR", () => {
+    for (const title of [
+      "Como criar vídeos com o Sora em 5 passos",
+      "Como gerar imagens com o Gemini 3.8 Flash de graça",
+      "Como montar um site com o Claude: guia rápido",
+    ]) {
+      assert.equal(proposesReaderAction({ url: "https://exemplo.com/a", title }), true, title);
+    }
+  });
+});
+
 describe("#16640 etiqueta PRIVACIDADE", () => {
   it("tem emoji próprio", () => {
     assert.equal(CATEGORY_EMOJI["PRIVACIDADE"], "🔒");

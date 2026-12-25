@@ -2173,8 +2173,11 @@ const READER_ACTION_WHERE_RE =
 // "onde". Caso real 261224: "Como clonar a voz com o Gemini?" (canaltech). Só
 // título, com a ferramenta numa lista fechada; golpe/fraude no título é
 // reportagem sobre abuso, não convite ao leitor.
+// #16706: a ferramenta fecha a oração (com versão ou um complemento de modo).
+// Se o título continua com outra coisa ("... com o ChatGPT virou meta"), é
+// reportagem sobre o assunto.
 const CREATION_WITH_TOOL_TITLE_RE =
-  /(?:\b(?:veja|saiba|descubra|aprenda|confira|entenda|e)\s+|(?:^|[:?!.;—–|]\s*))como\s+(?:clonar|criar|gerar|transformar|montar)\b(?:(?!\b(?:falhas?|vulnerabilidades?|brechas?|exploits?)\b)[^:?!.;|])*?\b(?:com|usando|no|na|pelo|pela)\s+(?:o\s+|a\s+)?(?:chatgpt|gemini|claude|copilot|notebooklm|google\s+ai\s+studio|ai\s+studio|midjourney|canva|perplexity|grok|meta\s+ai|sora|veo)\b/i;
+  /(?:\b(?:veja|saiba|descubra|aprenda|confira|entenda|e)\s+|(?:^|[:?!.;—–|]\s*))como\s+(?:clonar|criar|gerar|transformar|montar)\b(?:(?!\b(?:falhas?|vulnerabilidades?|brechas?|exploits?)\b)[^:?!.;|])*?\b(?:com|usando|no|na|pelo|pela)\s+(?:o\s+|a\s+)?(?:chatgpt|gemini|claude|copilot|notebooklm|google\s+ai\s+studio|ai\s+studio|midjourney|canva|perplexity|grok|meta\s+ai|sora|veo)\b(?:\s+(?:\d[\w.]*|flash|pro|live|design|images?))*(?:\s+(?:de\s+gra[çc]a|gr[áa]tis|passo\s+a\s+passo|no\s+celular|em\s+(?:\d+|poucos)\s+(?:passos|minutos|segundos)))*\s*(?=$|[?!.,:;|(—–]|\s-\s)/i;
 const CREATION_ABUSE_TITLE_RE = /\b(?:golpe|golpistas?|fraude|criminosos?|hackers?|deepfakes?)\b/i;
 
 function proposesCreationWithTool(title: string): boolean {
@@ -2357,12 +2360,24 @@ const BUSINESS_PROGRAM_OVERRIDE_PATTERNS: RegExp[] = [
 // nosso novo laboratório" derrubaria lançamento.
 const ORG_UNIT_EN =
   "(?:(?:research|science)\\s+(?:team|group|lab|laboratory|unit|division|institute)|lab|laboratory|institute)";
+// O que pode vir depois do nome da unidade: "our new lab notebook" não é equipe.
+const ORG_UNIT_END = "(?=\\s*(?:$|[.,;:!?(—–|-]|(?:for|dedicated|focused|devoted|that|where|to|on|in)\\b))";
 const ORG_UNIT_ANNOUNCEMENT_PATTERNS: RegExp[] = [
   new RegExp(
-    `(?:\\b(?:is|are|meet|introducing|announc(?:e|es|ed|ing)|launch(?:es|ed|ing)?|unveil(?:s|ed|ing)?|creating|forming|establishing|starting)\\s+(?:a|our|the)|(?:^|[.!?]\\s+)our)\\s+new\\s+(?:[\\w-]+\\s+){0,2}?${ORG_UNIT_EN}(?=\\s*(?:$|[.,;:!?(—–|-]|(?:for|dedicated|focused|devoted|that|where|to|on|in)\\b))`,
+    `(?:\\b(?:is|are|meet|introducing|announc(?:e|es|ed|ing)|launch(?:es|ed|ing)?|unveil(?:s|ed|ing)?|creating|forming|establishing|starting)\\s+(?:a|our|the)|(?:^|[.!?]\\s+)our)\\s+new\\s+(?:[\\w-]+\\s+){0,2}?${ORG_UNIT_EN}${ORG_UNIT_END}`,
     "i",
   ),
   /\b(?:announc(?:e|es|ed|ing)|is|are)\s+(?:a|our)\s+new\s+(?:[\w-]+\s+){0,2}?partnership\b/i,
+  // #16706: "We've created a new research team".
+  new RegExp(
+    `\\bwe(?:['’]ve|\\s+have)?\\s+(?:created|formed|established|started|launched|built)\\s+(?:a|our)\\s+new\\s+(?:[\\w-]+\\s+){0,2}?${ORG_UNIT_EN}${ORG_UNIT_END}`,
+    "i",
+  ),
+  // #16706: "X, our new research team". Sem flag i: só nome próprio abrindo a
+  // frase, senão "built by X, our new lab" (menção de fundo) casaria.
+  new RegExp(
+    `(?:^|[.!?]\\s+)(?:[A-Z][\\w-]*\\s+){0,3}[A-Z][\\w-]*\\s*[,—–]\\s*[Oo]ur\\s+new\\s+(?:[\\w-]+\\s+){0,2}?${ORG_UNIT_EN}${ORG_UNIT_END}`,
+  ),
   /(?:^|[\s(])(?:é|apresenta(?:mos)?|anuncia(?:mos)?|cria(?:mos)?|lan[çc]a(?:mos)?|inaugura(?:mos)?)\s+(?:(?:a|o|um|uma|sua|seu)\s+)?(?:noss[oa]\s+)?nov[ao]\s+(?:(?:equipe|time|grupo|centro)\s+de\s+pesquisa|laborat[óo]rio|instituto|parceria)(?![\wà-ú])/i,
 ];
 
@@ -2388,6 +2403,10 @@ const PRODUCT_RELEASE_IN_TEXT_RE = new RegExp(
       // "Introducing X" abrindo frase; no meio dela é descrição ("a team introducing AI to schools").
       `(?<=(?:^|[.!?])\\s*)introducing\\s+${NOT_ORG_OBJECT_EN}`,
       "j[áa]\\s+dispon[íi]vel",
+      // #16706: produto chegando ao leitor, com parceria/laboratório só de fundo.
+      "rolling\\s+out",
+      "chega(?:m|ndo)?\\s+(?:hoje|agora|a(?:os)?\\s+(?:todos\\s+os\\s+)?usu[áa]rios)",
+      "come[çc]a(?:m)?\\s+a\\s+chegar",
       "dispon[íi]vel\\s+(?:hoje|a\\s+partir\\s+de\\s+hoje)",
       `(?:estamos\\s+(?:também\\s+)?lançando|lançamos\\s+hoje|hoje,?\\s+lançamos)\\s+${NOT_ORG_OBJECT_PT}`,
     ].join("|") +
