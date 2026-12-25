@@ -1909,22 +1909,50 @@ export function buildBlockReason(ctx = {}) {
  * lê, diz o que disparou e como contornar. Só texto: não decide nada.
  */
 export function buildApiExpansionHint(command) {
-  if (typeof command !== "string") return "";
-  const invocations = findGhPrMergeInvocations(command);
-  if (invocations.length === 0 || !invocations.every((inv) => typeof inv.expansion === "string")) return "";
-  const cited = [...new Set(invocations.map((inv) => inv.expansion))].join(", ").slice(0, 80);
-  return (
-    `[gh api com expansão não resolvida: ${cited}. O guard não lê o valor e trata a chamada como possível merge. ` +
-    "Contorno: escreva o endpoint (e o método) literal no comando; numa leitura sem -X nem -f, aspas duplas em " +
-    "volta da variável do endpoint também bastam.] "
-  );
+  // Nunca lança: exceção aqui cairia no catch fail-open do hook e o deny sumiria.
+  try {
+    if (typeof command !== "string") return "";
+    const invocations = findGhPrMergeInvocations(command);
+    if (invocations.length === 0 || !invocations.every((inv) => typeof inv.expansion === "string")) return "";
+    const cited = [...new Set(invocations.map((inv) => inv.expansion))]
+      .join(", ")
+      .slice(0, 80)
+      .replace(/\$([A-Za-z_]\w*)/g, (_, name) => (isDelimitedVar(command, name) ? `$${name}` : "$VAR"));
+    return (
+      `[gh api com expansão não resolvida: ${cited}. O guard não lê o valor e trata a chamada como possível merge. ` +
+      "Contorno: escreva o endpoint (e o método) literal no comando; numa leitura sem -X nem -f, aspas duplas em " +
+      "volta da variável do endpoint também bastam.] "
+    );
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * O nome aparece delimitado no comando? `$R"x"` chega do lexer como `$Rx`, com o
+ * literal colado (que pode ser segredo) dentro do nome: sem delimitador visível,
+ * a mensagem cita só `$VAR`.
+ */
+function isDelimitedVar(command, name) {
+  return new RegExp(
+    `\\$\\{[#!]?${name}(?!\\w)|\\$${name}(?=$|[\\s/;|&()<>.:,?=#@%+{}\\[\\]-]|"(?=$|[\\s/;|&)]))`,
+  ).test(command);
+}
+
+/** Detecção para montar mensagem: falha vira lista vazia, nunca exceção. */
+function invocationsForMessage(command) {
+  try {
+    return findGhPrMergeInvocations(command);
+  } catch {
+    return [];
+  }
 }
 
 function coreBlockReason(ctx) {
   // #10926: GraphQL opaco não é prova de `gh pr merge`; não orientar
   // registro/concessão para quem só está consultando ou resolvendo threads.
   if (typeof ctx.command === "string") {
-    const invocations = findGhPrMergeInvocations(ctx.command);
+    const invocations = invocationsForMessage(ctx.command);
     if (invocations.length > 0 && invocations.every((inv) => inv.via === "api-graphql")) {
       return "gh api graphql bloqueado pelo guard mecânico (#5716): a query contém uma operação " +
         "de merge/alteração de refs ou não pode ser inspecionada estaticamente (expansão do shell, " +
@@ -2421,7 +2449,8 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
               // #10618: os comandos citados acima miram o lock do
               // diaria-studio por padrão — PR de outro repo precisa do --repo.
               permissionDecisionReason: (() => {
-                const graphqlOnly = findGhPrMergeInvocations(command).every((inv) => inv.via === "api-graphql");
+                const found = invocationsForMessage(command);
+                const graphqlOnly = found.length > 0 && found.every((inv) => inv.via === "api-graphql");
                 // #13287: o critério que bloqueou vem primeiro.
                 const cause = graphqlOnly ? "" : describeBlockCause(blockCause, { ...ctx, complex });
                 return (

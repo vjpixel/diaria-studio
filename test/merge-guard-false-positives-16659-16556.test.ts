@@ -107,3 +107,29 @@ describe("#16659 — a mensagem de bloqueio cita o que disparou", () => {
     assert.equal(guard.buildApiExpansionHint(`gh api $R\n${MERGE} 5`), "");
   });
 });
+
+describe("#16659 — montar a mensagem nunca derruba o bloqueio", () => {
+  const huge = `gh api -- ${"a ".repeat(300_000)}`;
+  it("o detector lança nessa entrada (senão o caso não testa nada)", () => {
+    assert.throws(() => isGhPrMergeCommand(huge, noAliases), RangeError);
+  });
+  it("aviso vazio e mensagem montada, sem exceção", () => {
+    assert.equal(guard.buildApiExpansionHint(huge), "");
+    assert.ok(guard.buildBlockReason({ command: huge, blockCause: "not-authorized" }).length > 0);
+  });
+});
+
+describe("#16659 — literal colado à variável não vai para a mensagem", () => {
+  for (const word of ['$R"SEGREDO"', "$R'SEGREDO'", '-X PUT "$R"SEGREDO', "$R\\SEGREDO", '$R""SEGREDO', "$R\\\nSEGREDO"]) {
+    it(JSON.stringify(word), () => {
+      const hint = guard.buildApiExpansionHint(`gh api ${word}`);
+      assert.match(hint, /não resolvida: \$VAR\./);
+      assert.doesNotMatch(hint, /SEGREDO/);
+    });
+  }
+  for (const word of ["$R", '"$R" $S', "${R}"]) {
+    it(`nome delimitado segue citado: ${word}`, () => {
+      assert.match(guard.buildApiExpansionHint(`gh api ${word}`), /não resolvida: \$R/);
+    });
+  }
+});
