@@ -20,7 +20,8 @@ A Etapa 5 lê o mesmo manifesto. O registro (`06-social-published.json`) grava `
 
 | Rede | `desenho` | `video` |
 |---|---|---|
-| Facebook, Threads | carrossel ilustrado | carrossel atual (vídeo ainda não automatizado) |
+| Facebook | carrossel ilustrado | vídeo, com as pinturas de reserva |
+| Threads | carrossel ilustrado | carrossel atual (vídeo ainda não automatizado) |
 | LinkedIn | carrossel ilustrado, como PDF | carrossel atual; troca à mão, abaixo |
 | X | 4 primeiras pinturas | vídeo, com as pinturas de reserva |
 | TikTok | carrossel ilustrado | vídeo, com as pinturas de reserva |
@@ -29,7 +30,9 @@ Nas redes que recebem o carrossel ilustrado, o último slide é o CTA do carross
 
 **Vídeo no LinkedIn, passo guiado:** o webhook e o Worker só levam imagem. Para trocar, comprimir o `video.mp4` abaixo de 10 MB (teto do envio de arquivo pelo Chrome), agendar no compositor da página com a mesma legenda e horário e cancelar o post da fila antes dele sair. Sem a troca, sai o carrossel atual.
 
-Aprovar depois da Etapa 5 não muda o que já foi agendado em nenhuma rede. O `medir` do teste ainda cobre só o Instagram.
+**Vídeo no Facebook:** `POST /{page-id}/videos` com o `file_url` do R2, agendado; o registro leva `media_format: "video"` e o id do vídeo. Se a Meta recusar (envio ou processamento), saem as pinturas paradas (`video_parado`); envio sem resposta vira `send_unknown`, sem repetir. O `--reschedule` muda o horário do próprio vídeo, sem repostar.
+
+Aprovar depois da Etapa 5 não muda o que já foi agendado em nenhuma rede. O `medir` cobre o Instagram e a página diar.ia.br do Facebook, cada um comparado só consigo (no Facebook, alcance = `post_total_media_view_unique` e interações = reações + comentários + compartilhamentos).
 
 ## Produção à mão
 

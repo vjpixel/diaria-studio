@@ -7,6 +7,7 @@
  */
 
 import { describe, it } from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -514,7 +515,7 @@ describe("renderSubscribeCtaScript() (livros) — evento de conversão pro dataL
     assert.deepEqual(win.dataLayer, [
       // #8572: o event_id devolvido pelo handler viaja junto — é ele que a tag
       // do Meta usa pra deduplicar contra a CAPI.
-      { event: "signedUp", eventProps: { email: "leitor@example.com", event_id: "evt-8572" } },
+      { event: "signedUp", eventProps: { email: createHash("sha256").update("leitor@example.com").digest("hex"), event_id: "evt-8572" } },
     ]);
   });
 

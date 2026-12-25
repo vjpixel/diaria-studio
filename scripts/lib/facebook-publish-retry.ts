@@ -267,6 +267,19 @@ export function resolveGraphPostId(fbPostId: string, pageId: string | undefined)
   return `${pageId}_${fbPostId}`;
 }
 
+/**
+ * #16582: id na Graph de uma entrada do registro. Vídeo (`media_format:
+ * "video"`) é o nó `video`, consultado pelo id cru; o composto `{page}_{id}`
+ * de `resolveGraphPostId` não o alcança.
+ */
+export function facebookGraphIdForEntry(
+  entry: object,
+  fbPostId: string,
+  pageId: string | undefined,
+): string {
+  return (entry as { media_format?: unknown }).media_format === "video" ? fbPostId : resolveGraphPostId(fbPostId, pageId);
+}
+
 export type FacebookPostPresence =
   | { status: "exists" }
   | { status: "absent" }
