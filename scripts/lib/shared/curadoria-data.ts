@@ -27,6 +27,7 @@
  * duplicação, é lógica de domínio genuinamente distinta.
  */
 import { readFileSync, existsSync } from "node:fs";
+import { isSafeUrl } from "./safe-url.ts"; // #16884: puro, para o bundle do Worker
 
 export interface ValidationResult {
   ok: boolean;
@@ -34,10 +35,7 @@ export interface ValidationResult {
   warnings: string[];
 }
 
-/** URL aceita só se http(s) — defense-in-depth. Pure. */
-export function isSafeUrl(u: string | undefined): boolean {
-  return !!u && /^https?:\/\//i.test(u);
-}
+export { isSafeUrl };
 
 /** Shape mínimo que `availableThemes`/`distinctThemes` precisam de cada item. */
 export interface ThemedItem {
