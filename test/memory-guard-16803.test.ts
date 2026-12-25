@@ -312,4 +312,18 @@ test("runMemoryGuard: systemctl que falha avisa e não barra", () => {
   assert.equal(r.code, 0);
   assert.equal(r.record.vagas, 4);
   assert.match(r.warns, /não li os scopes do run-heavy.*bus/);
+  assert.equal(r.record.heavy_pending_gib, null); // não mediu, diferente de 0 (#16960)
+});
+
+test("worker do contínuo confere o typecheck pelo run-heavy antes do gh pr create (#16960)", () => {
+  const skill = readFileSync(new URL("../hermes/skills/hermes-diaria-continuo/SKILL.md", import.meta.url), "utf8");
+  for (const trecho of [
+    "-- npx tsx scripts/check-pr-create-typecheck.ts",
+    "-- é npx tsx scripts/typecheck-ratchet.ts",
+    "exit 69, 75 ou timeout",
+    "`exit 1` com a linha JSON, ou `137`",
+    "`1` sem a linha\nJSON (não mediu) → seguir",
+  ]) {
+    assert.ok(skill.includes(trecho), `SKILL.md sem: ${trecho}`);
+  }
 });
