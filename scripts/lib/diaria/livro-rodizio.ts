@@ -232,6 +232,12 @@ export function formatLivroBoxWarnings(inv: LivroBoxInventory, minBoxes: number)
   if (inv.missing.length > 0) {
     lines.push(`${inv.missing.length} livro(s) da curadoria sem box válido: ${inv.missing.map((b) => b.id).join(", ")}.`);
   }
-  for (const b of inv.broken) lines.push(`box fora do rodízio: ${b.file} (${b.reasons.join("; ")}).`);
+  const rascunhos = inv.broken.filter((b) => b.reasons.length === 1 && b.reasons[0] === "runtime: false");
+  if (rascunhos.length > 0) {
+    lines.push(`${rascunhos.length} box(es) de livro em rascunho, aguardando aprovação (runtime: false).`);
+  }
+  for (const b of inv.broken) {
+    if (!rascunhos.includes(b)) lines.push(`box fora do rodízio: ${b.file} (${b.reasons.join("; ")}).`);
+  }
   return lines;
 }

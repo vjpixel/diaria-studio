@@ -4,7 +4,7 @@ Gerado por `npx tsx scripts/list-invariants.ts` a partir de `scripts/lib/invaria
 
 Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada stage. Violations com `severity: error` bloqueiam transição; `warning` só registra.
 
-**Total**: 167 invariants.
+**Total**: 168 invariants.
 
 ## Static (estrutura do repo)
 
@@ -82,6 +82,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | id | descrição | issue |
 |---|---|---|
 | `approved-item-removed` | item removido de 01-approved.json no Stage 4 (comparado ao snapshot pós-Stage 1) em vez de só desreferenciado — corrompe o sinal de analyze-bucket-overrides.ts (#8121, warning-only) | #8121 |
+| `box-apoio-nivel-defasado` | box de nível de apoio (header nivel_apoio:) não bate com o que o nível acrescenta em apoiador-beneficios.ts (#16281, warning-only) | #16281 |
 | `box-divulgacao-alt-missing` | slot de box de divulgação com imagem mas sem alt: descritivo no snippet (#4086, warning-only) | #4086 |
 | `box-divulgacao-expiry` | caixa de boxes_divulgacao (slot 0/1/2) com expires: vencido, perto de vencer (≤3 dias) ou malformado, pela data da edição; e caixa vencida PRESENTE no box do slot 1/2 do 02-reviewed.md (#10174, #10214, warning-only) | #10174 |
 | `box-divulgacao-private-claude-link` | box de divulgação (slot 0-3) do 02-reviewed.md com link do claude.ai que só abre logado (conversa, projeto, artefato não publicado) — o leitor cai numa tela de login (#14825) | #14825 |

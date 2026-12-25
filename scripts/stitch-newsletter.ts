@@ -40,7 +40,7 @@ import {
 import { applyImageToolToCredits } from "./lib/shared/image-tool-name.ts"; // #10783
 import { resolveImageGenerator } from "./lib/image-backends.ts"; // #16125
 import { readSnippetFile, readSnippetFileRaw } from "./lib/shared/snippet-loader.ts"; // #3219 leitura crua compartilhada com loadEncerramentoSocialApoioTemplate
-import { hasMisplacedHeaderComment, misplacedHeaderWarning } from "./lib/shared/snippet-header.ts"; // #10178
+import { hasMisplacedHeaderComment, isRuntimeExcluded, misplacedHeaderWarning } from "./lib/shared/snippet-header.ts"; // #10178
 import { extractBoxDivulgacao0, extractBoxDivulgacao1, BOX0_SENTINEL } from "./lib/newsletter-parse.ts"; // #3232 idempotência marcador-agnóstica (ver boxAlreadyPresentInGap); extractBoxDivulgacao0 #4274; BOX0_SENTINEL #4338; extractBoxDivulgacao3 removido do stitch pelo #6748 (slot 3 eliminado) — a função continua existindo em newsletter-parse.ts pros lints que ainda leem edições antigas
 import {
   resolveUsedSnippets,
@@ -319,7 +319,11 @@ export function buildParaEncerrar(
  * `rootDir` (opcional) — override de teste repassado pra `readSnippetFile`
  * (#5227); produção nunca passa (sempre resolve a raiz real do repo).
  */
-export function loadDivulgacaoSnippet(file: string | null | undefined, rootDir?: string): string | null {
+export function loadDivulgacaoSnippet(
+  file: string | null | undefined,
+  rootDir?: string,
+  opts: { allowRuntimeExcluded?: boolean } = {},
+): string | null {
   if (!file) return null;
   const raw = readSnippetFile(file, rootDir);
   if (!raw) {
@@ -331,6 +335,11 @@ export function loadDivulgacaoSnippet(file: string | null | undefined, rootDir?:
   // titulo:…) são ignorados e o que vem antes (ex.: `---`) vaza pra edição.
   // Só aviso: o conteúdo segue (o box existe e foi configurado).
   const rawWithHeader = readSnippetFileRaw(file, rootDir);
+  if (!opts.allowRuntimeExcluded && rawWithHeader !== null && isRuntimeExcluded(rawWithHeader)) {
+    throw new Error(
+      `loadDivulgacaoSnippet: "data/snippets/${file}" declara \`runtime: false\` (rascunho ou documentação) e não sai como box — tirar a linha do header para aprovar, ou apontar o slot para outro snippet.`,
+    );
+  }
   if (rawWithHeader !== null && hasMisplacedHeaderComment(rawWithHeader)) {
     console.warn(`[stitch-newsletter] warn — ${misplacedHeaderWarning(file)}`);
   }
