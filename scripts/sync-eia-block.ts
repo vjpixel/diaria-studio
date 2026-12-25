@@ -137,8 +137,9 @@ export function runSyncEiaBlock(editionDirArg: string, from: SyncDirection = "02
   };
 }
 
-function main(): void {
-  const args = parseArgs(process.argv.slice(2));
+/** Exportada para o runner da Etapa 2 rodar no mesmo processo (#14599). */
+export function runSyncEiaBlockCli(argv: string[] = process.argv.slice(2)): void {
+  const args = parseArgs(argv);
   if (!args) {
     console.error("Uso: sync-eia-block.ts --edition-dir <dir> [--from 01|02]");
     process.exit(1);
@@ -149,4 +150,4 @@ function main(): void {
   if (out.exitCode !== 0) process.exit(out.exitCode);
 }
 
-if (isMainModule(import.meta.url)) main();
+if (isMainModule(import.meta.url)) runSyncEiaBlockCli();

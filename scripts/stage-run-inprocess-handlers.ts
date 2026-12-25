@@ -29,11 +29,19 @@ import { recordScriptUsage } from "./lib/script-usage.ts";
 import { registerInProcessHandler } from "./lib/stage-run-inprocess.ts";
 import { runFindLastEditionWithFbCli } from "./find-last-edition-with-fb.ts";
 import { runHaltBannerSync } from "./render-halt-banner.ts";
+import { runInsertTituloSubtituloCli } from "./insert-titulo-subtitulo.ts";
+import { runMeasureHighlightsCli } from "./measure-highlights.ts";
 import { runNormalizeNewsletterCli } from "./normalize-newsletter.ts";
+import { runResolveClariceInputCli } from "./resolve-clarice-input.ts";
 import { runSingularizeMdSectionsCli } from "./singularize-md-sections.ts";
 import { runStripEmdashesReviewedCli } from "./strip-emdashes-reviewed.ts";
+import { runSyncEiaBlockCli } from "./sync-eia-block.ts";
 import { runValidateFrontmatterYamlCli } from "./validate-frontmatter-yaml.ts";
 import { runValidateSectionStructureCli } from "./validate-section-structure.ts";
+import { runValidateStage2OutputsCli } from "./validate-stage-2-outputs.ts";
+import { runVerifyAgentOutputsCli } from "./verify-agent-outputs.ts";
+import { runVerifyClariceCouponsCli } from "./verify-clarice-coupons.ts";
+import { runVerifyClariceUrlStabilityCli } from "./verify-clarice-url-stability.ts";
 
 export const HALT_BANNER_SCRIPT = "scripts/render-halt-banner.ts";
 export const SENTINEL_SCRIPT = "scripts/pipeline-sentinel.ts";
@@ -85,11 +93,19 @@ export function registerFbLookupInProcess(): void {
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 export const STAGE2_LOCAL_CLIS: Record<string, (argv: string[]) => void> = {
+  "scripts/insert-titulo-subtitulo.ts": runInsertTituloSubtituloCli,
+  "scripts/measure-highlights.ts": runMeasureHighlightsCli,
   "scripts/normalize-newsletter.ts": runNormalizeNewsletterCli,
+  "scripts/resolve-clarice-input.ts": runResolveClariceInputCli,
   "scripts/singularize-md-sections.ts": runSingularizeMdSectionsCli,
   "scripts/strip-emdashes-reviewed.ts": runStripEmdashesReviewedCli,
+  "scripts/sync-eia-block.ts": runSyncEiaBlockCli,
   "scripts/validate-frontmatter-yaml.ts": runValidateFrontmatterYamlCli,
   "scripts/validate-section-structure.ts": runValidateSectionStructureCli,
+  "scripts/validate-stage-2-outputs.ts": runValidateStage2OutputsCli,
+  "scripts/verify-agent-outputs.ts": runVerifyAgentOutputsCli,
+  "scripts/verify-clarice-coupons.ts": runVerifyClariceCouponsCli,
+  "scripts/verify-clarice-url-stability.ts": runVerifyClariceUrlStabilityCli,
 };
 
 /** `record`: a execução in-process não passa por `isMainModule`, que é quem
