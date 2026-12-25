@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { conferirInscricaoAposSaida, kitCancellationsFromStore } from "../scripts/lib/reinscricao-apos-saida.ts";
 import { MAX_ISSUES_AMBIGUO_POR_RODADA, registrarEAvisarAmbiguo } from "../scripts/lib/reinscricao-ambigua-alarm.ts";
-import { openDiariaSubscribersDb } from "../scripts/lib/diaria-subscribers-db.ts";
+import { ensureSubscriber, openDiariaSubscribersDb, recordEvent } from "../scripts/lib/diaria-subscribers-db.ts";
+import { serializeSubscriberStateRecord } from "../scripts/lib/subscriber-state-snapshot.ts";
 import type { GhRunFn } from "../scripts/lib/alarm-issues.ts";
 
 async function inData(fn: (data: string) => Promise<void> | void): Promise<void> {
@@ -75,6 +76,71 @@ describe("descadastro nosso do próprio dia conta como cancelamento (#16997)", (
       rmSync(path);
       mkdirSync(path);
       await assert.rejects(conferir(data), /EISDIR/);
+    }));
+});
+
+describe("cancelamento do próprio dia da saída compara por instante (#17001)", () => {
+  // Saída: 2026-12-20 10:00Z (07:00 BRT).
+  const storeUnsub = (data: string, ts: string) => {
+    const db = openDiariaSubscribersDb(join(data, "diaria-subscribers", "s.db"));
+    const id = ensureSubscriber(db, "kit", "42", "a@example.com");
+    recordEvent(db, {
+      subscriberId: id, platform: "kit", type: "unsub",
+      externalEventId: `a@example.com:unsub:cancelled:${ts.slice(0, 10)}`, ts,
+    });
+    db.close();
+  };
+  const webhookUnsub = (data: string, receivedAt: string) => {
+    const db = openDiariaSubscribersDb(join(data, "diaria-subscribers", "s.db"));
+    db.prepare(
+      "INSERT INTO kit_webhook_event (event_key, kit_subscriber_id, type, received_at, ingested_at) VALUES ('e1', '42', 'unsubscribe', ?, ?)",
+    ).run(receivedAt, receivedAt);
+    db.close();
+  };
+  const snapshot = (data: string, date: string) => {
+    const dir = join(data, "subscriber-state-snapshots", "kit", date);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "subscribers.jsonl"),
+      serializeSubscriberStateRecord({ id: 42, state: "cancelled", created_at: "2026-01-01T00:00:00Z" }),
+    );
+  };
+
+  for (const [fonte, grava] of [["roster", storeUnsub], ["webhook", webhookUnsub]] as const) {
+    it(`${fonte}: cancelamento anterior no mesmo dia não confirma`, () =>
+      inData(async (data) => {
+        grava(data, "2026-12-20T07:25:00.000Z");
+        assert.equal(await conferir(data), "nao_confirmada");
+      }));
+    it(`${fonte}: cancelamento posterior no mesmo dia confirma`, () =>
+      inData(async (data) => {
+        grava(data, "2026-12-20T10:00:01.000Z");
+        assert.equal(await conferir(data), "confirmada");
+      }));
+  }
+
+  it("snapshot do próprio dia, sem hora, é ambíguo; o de antes não conta e o de depois confirma", () =>
+    inData(async (data) => {
+      snapshot(data, "2026-12-19");
+      assert.equal(await conferir(data), "nao_confirmada");
+      snapshot(data, "2026-12-20");
+      assert.equal(await conferir(data), "ambigua");
+      snapshot(data, "2026-12-21");
+      assert.equal(await conferir(data), "confirmada");
+    }));
+
+  it("o dia do snapshot é comparado com o dia BRT da saída", () =>
+    inData(async (data) => {
+      // 01:00Z do dia 21 ainda é dia 20 em BRT.
+      snapshot(data, "2026-12-20");
+      assert.equal(await conferir(data, Date.parse("2026-12-21T01:00:00Z")), "ambigua");
+    }));
+
+  it("snapshot do dia não apaga um sinal com hora posterior à saída", () =>
+    inData(async (data) => {
+      snapshot(data, "2026-12-20");
+      storeUnsub(data, "2026-12-20T11:00:00.000Z");
+      assert.equal(await conferir(data), "confirmada");
     }));
 });
 
