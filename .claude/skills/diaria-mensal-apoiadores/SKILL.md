@@ -1,6 +1,6 @@
 ---
 name: diaria-mensal-apoiadores
-description: Fecha a divulgação da Retrospectiva do Mês (`data/monthly/{ciclo}/draft.md`) — página em retrospectiva.diar.ia.br/{AAMM}, e-mail Kit pros apoiadores do Clube para cima, post restrito no apoia.se, posts públicos D1/D2/D3 nas 5 redes e no perfil LinkedIn, e box no slot 2 da diária, com gate único e state por canal (#9474). Requer a máquina do editor. Uso — `/diaria-mensal-apoiadores --cycle YYMM-MM [--skip pagina,apoiase,linkedin,facebook,instagram,threads,x,box,email,{rede}:dN] [--dry-run] [--force canal[:dN][,canal]] [--replace-linkedin-single] [--schedule "AAAA-MM-DDTHH:mm" | --draft] [--base-date AAAA-MM-DD] [--at ISO] [--unpin] [--mark-sent]`.
+description: Fecha a divulgação da Retrospectiva do Mês (`data/monthly/{ciclo}/draft.md`) — página em retrospectiva.diar.ia.br/{AAMM}, e-mail Kit pros apoiadores do Clube para cima, post restrito no apoia.se, posts públicos D1/D2/D3 nas 5 redes e no perfil LinkedIn, e box na diária, com gate único e state por canal (#9474). Requer a máquina do editor. Uso — `/diaria-mensal-apoiadores --cycle YYMM-MM [--skip pagina,apoiase,linkedin,facebook,instagram,threads,x,box,email,{rede}:dN] [--dry-run] [--force canal[:dN][,canal]] [--replace-linkedin-single] [--schedule "AAAA-MM-DDTHH:mm" | --draft] [--base-date AAAA-MM-DD] [--at ISO] [--unpin] [--mark-sent]`.
 ---
 
 ## Agenda de divulgação ciente da grade (#10819)
@@ -89,7 +89,7 @@ fecha de ponta a ponta com `--skip apoiase`.
 | Um post por história (editor, 02/10/2026, #9508) | **3 posts por rede, um por história** (DESTAQUE 1/2/3 do `draft.md`), no **formato dos destaques diários**: Instagram e Threads = carrossel de 5 slides fixos (capa 4:5 com o título + 3 parágrafos + CTA, #6005 Parte B); X = até 4 imagens (capa + 3 parágrafos, **sem** o slide de CTA, #8202); Facebook = 1 imagem (a capa 4:5 da história) + texto; página LinkedIn = **documento PDF dos 5 slides** + texto, o padrão do canal desde o #12584 (fallback documento → carrossel → capa única; `--linkedin-format image` volta à capa única). O **perfil LinkedIn segue com 1 post só**, manual. Textos (premissa do #9508, espelho da diária `# Social`/`# Curto`): por história, `d{N}.md` = **exatamente 3 parágrafos** (≤260 cada; os slides E o corpo da legenda de LinkedIn/Facebook/Instagram — o script soma a linha longa de CTA) e `d{N}-curto.md` = ≤280 com a linha curta (Threads e X). Parágrafo que não cabe no card é **REESCRITO**, nunca encolhido nem truncado (#6078). Slide de CTA = a linha longa, faixa "Exclusivo para apoiadores". Capa = `04-d{N}-2x1.jpg` do ciclo recortada em 4:5, título da história, linha "Retrospectiva de {Mês}". Tudo por `publish-retrospectiva-social.ts`; X via Buffer MCP pelo top-level (o script só monta os 3 payloads). |
 | Agenda (editor, 02/10/2026, #9508) | D = data do ENVIO do e-mail (`--base-date`). Os 15 posts no **dia D+1**, nos **mesmos slots dos dias de semana da diária** (`publishing.social.fallback_schedule`, fonte do `compute-social-schedule.ts`): **história 1 às 12:00, 2 às 18:00, 3 às 21:00 BRT** (os 3 horários da grade fixa do #10305 redistribuídos em ordem crescente por história, #14080 — a fonte é o config), com as **5 redes no mesmo horário** (sem escalonar) como preferência; o planner do #10819 move por rede contra a grade e `planRetrospectivaPostSchedule` refaz a ordem 1 < 2 < 3 depois dele. Por isso o dia **não pode ter edição diária agendada**: post vivo no store da diária desse dia (`editionDir(AAMMDD)/_internal/06-social-published.json` (`data/editions/{AAMM}/{AAMMDD}/`)) recusa o pré-voo; pasta da edição sem posts (edição em curso) ou dia útil sem edição viram **aviso** no JSON (`warnings`) e no gate. Sábado/domingo não têm edição — o envio do e-mail no 1º sábado (#9473) cai os posts no domingo. Perfil LinkedIn **D+2 09:30 BRT**, manual (o Worker rejeita `pixel` + `post`). Página `webhook_target: "diaria"`. |
 | Post único legado da página (#9474 → #9508) | O ciclo 2609-10 já tem 1 post geral da página agendado. Enquanto ele estiver vivo no Worker e algum post da página estiver pedido, o pré-voo **inteiro** é recusado (tudo-ou-nada; sairiam 4 na página). O post único do #9500 nas outras redes (`divulgacao-social-published.json`), se existir vivo, também recusa — sem cancelamento por script. `--replace-linkedin-single` cancela a entry (DELETE `/queue/:key`) antes de despachar os 3; se ela já saiu da fila (provavelmente publicada), os 3 seguem e o resultado avisa (`legacy_linkedin.action: "already-gone"`). |
-| Box (editor, 02/10/2026) | **Slot 2**. Mecanismo: pin last-writer-wins (quem publica por último ocupa o slot); `--unpin` só solta o slot se ele ainda aponta pro arquivo da Retrospectiva, nunca derruba o pin de outro box (`scripts/lib/box-slot-pin.ts`). Trade-off do #6748: em edição de 2 destaques o slot 2 não aparece. CTA do box leva à página da Retrospectiva (trecho + paywall, a página feita pra vender o apoio). |
+| Box (editor, 02/10/2026; sem pin desde o #16310) | Disputa os slots pela nota. `--pin` (opt-in) pina o **slot 2**. Mecanismo: pin last-writer-wins (quem publica por último ocupa o slot); `--unpin` só solta o slot se ele ainda aponta pro arquivo da Retrospectiva, nunca derruba o pin de outro box (`scripts/lib/box-slot-pin.ts`). Trade-off do #6748: em edição de 2 destaques o slot 2 não aparece. CTA do box leva à página da Retrospectiva (trecho + paywall, a página feita pra vender o apoio). |
 | Horário do e-mail | **1º sábado do mês de envio, 06:00 BRT** (#9473, `monthly_send_schedule` no config; regra única em `lib/mensal/monthly-send-schedule.ts`). O 4b agenda por ela por padrão (rascunho se faltar <24h ou com `--draft`; `--schedule` sobrepõe). O LinkedIn herda a âncora D dessa mesma data (`ruleBaseDateForCycle`) quando o e-mail ainda sai agendado pela regra. |
 
 ## Argumentos
@@ -122,8 +122,8 @@ fecha de ponta a ponta com `--skip apoiase`.
   forçados. No canal `email`, vira `--force` do publisher Kit: novo broadcast
   mesmo com `kitBroadcastId` gravado (o rascunho anterior NÃO é excluído —
   vira órfão no painel, e o comando avisa nomeando o id). No canal `box`, é
-  o jeito de devolver o slot 2 à Retrospectiva depois que outro box o
-  assumiu (o canal já `done` pula sem ele).
+  o jeito de regravar o box (o canal já `done` pula sem ele); com `--pin`,
+  devolve o slot 2 à Retrospectiva depois que outro box o assumiu.
 - `--schedule "AAAA-MM-DDTHH:mm"` — repassado ao publisher Kit: horário
   EXPLÍCITO, sobrepõe a regra (#7867 item 1). Sem ele, vale a regra do 1º
   sábado 06:00 BRT (#9473); `--draft` força rascunho.
@@ -143,7 +143,7 @@ fecha de ponta a ponta com `--skip apoiase`.
 - `--unpin` — só tira o pin do box da Retrospectiva do slot 2 (no-op se o
   slot aponta para outro arquivo). Não mexe em nenhum outro canal.
 - Flags repassadas a um script específico (não são da skill como um todo):
-  `--accept-teaser` (Passo 3, `verify-retrospectiva-page.ts`), `--no-pin`
+  `--accept-teaser` (Passo 3, `verify-retrospectiva-page.ts`), `--pin`
   (Passo 7, `update-retrospectiva-box.ts`), `--old-cancelled post[,post]`
   (Passo 6, `publish-retrospectiva-social.ts` — destrava o `--force` sobre
   post vivo de Facebook/X que o editor já apagou na rede) e
@@ -220,7 +220,7 @@ fecha de ponta a ponta com `--skip apoiase`.
    `--base-date` (o `--dry-run` do Passo 6 imprime os 15 horários + o do
    perfil). Imprimir o **banner de defaults assumidos** (#5321) sempre
    que algo for default: âncora do D (data do `--schedule`, da regra #9473 ou hoje), visibilidade
-   `10` no apoia.se, slot 2.
+   `10` no apoia.se, box sem pin.
 
 6. **Audiência (antes do 1º envio de cada ciclo, canal `email`), só dry-runs (#16736):**
    ```bash
@@ -402,7 +402,7 @@ Posts por história (3 × 5 = 15, dia {D+1}, horários do planner por rede; slid
   História 3 — {título} — 21:00, mesmo formato ({d3.md} / {d3-curto.md})
   Post único legado da página: {cancelar e substituir (--replace-linkedin-single) | nenhum}
 
-Box (slot 2 — substitui o pin atual: {slot2 hoje}):
+Box (sem pin; com --pin substitui o slot 2, hoje: {slot2 hoje}):
 {preview do box — update-retrospectiva-box.ts --dry-run}
 
 Defaults assumidos: {banner do Passo 0.5}
@@ -717,7 +717,7 @@ Pulado se `--skip box` ou já `done` sem `--force`.
 
 ```bash
 npx tsx scripts/update-retrospectiva-box.ts --cycle $CYCLE \
-  --temas "{tema 1}|{tema 2}|{tema 3}" [--expires AAAA-MM-DD] [--no-pin] [--force] [--dry-run]
+  --temas "{tema 1}|{tema 2}|{tema 3}" [--expires AAAA-MM-DD] [--pin] [--force] [--dry-run]
 ```
 
 **Validade do box (#13924):** o script grava `expires:` no header do snippet,
@@ -737,20 +737,23 @@ parágrafo dos temas em negrito, URL do CTA — edição cirúrgica, #495; o tex
 geral dos apoiadores, sem valor e sem lista de benefícios, fica estável; arquivo ainda no
 formato anterior, com `A Retrospectiva de {Mês} é: ...`, é migrado sozinho,
 #9845; `RetrospectivaBoxFormatError` se o formato divergiu: ajustar à mão 1x, ver
-`context/snippets/README.md`) e pina o **slot 2**
+`context/snippets/README.md`). **Por padrão não pina** (#16310): o box disputa
+os slots pela nota e `platform.config.json` não muda. Só com `--pin` o script
+pina o **slot 2**
 (`boxes_divulgacao.slot2 = "retrospectiva-apoiadores.md"` + `2` em
 `pinned_slots`), substituindo o pin que estiver lá (last-writer-wins — ver
 "Decisões já tomadas"). O diff de `platform.config.json` é
 cirúrgico (só as linhas `slot2`/`pinned_slots`, #9256).
 
-**`platform.config.json` é git — abrir PR**:
+**`platform.config.json` é git — abrir PR** (o config só muda com `--pin`; sem
+ele, o PR só leva o mês novo na lista, quando houver):
 
 ```bash
 git checkout -b retrospectiva/$CYCLE
 git add platform.config.json scripts/lib/shared/retrospectiva-index.ts   # 2º: mês novo na lista (Passo 3)
-git commit -m "chore(#9474): pin box Retrospectiva slot 2 — $CYCLE"
-gh pr create --title "chore(#9474): pin box Retrospectiva — $CYCLE" \
-  --body "Pin do box \"Retrospectiva do Mês\" no slot 2. Skill /diaria-mensal-apoiadores."
+git commit -m "chore(#9474): box Retrospectiva — $CYCLE"
+gh pr create --title "chore(#9474): box Retrospectiva — $CYCLE" \
+  --body "Box \"Retrospectiva do Mês\". Skill /diaria-mensal-apoiadores."
 ```
 
 O snippet (`data/`, Google Drive, gitignored) **não** entra no commit. Review
@@ -758,7 +761,7 @@ automatizado via hook; merge segue a regra de sessão interativa (#5251).
 
 Com o canal `box` já `done`, rodar de novo pula — inclusive quando outro box
 assumiu o slot 2 depois. Devolver o slot à Retrospectiva é decisão
-consciente: `--force box`.
+consciente: `--force box` com `--pin`.
 
 `--unpin` (standalone, sem `--temas`, não toca snippet nem state):
 devolve o slot 2 ao auto-select por cliques (#4626) quando a Retrospectiva
@@ -792,8 +795,8 @@ Incluir no resumo uma linha com o mês na lista (#16286): `{AAMM}` em
 - **E-mail com audiência não confirmada** → `email: failed` com o id do
   rascunho no motivo; uma reexecução é barrada pelo guard do publisher
   (`kitBroadcastId`) — a saída é conferir no painel e marcar à mão.
-- **Slot 2 com outro box pinado** → o box da Retrospectiva assume
-  (last-writer-wins, avisado no gate).
+- **Slot 2 com outro box pinado** → sem `--pin` o pin fica como está; com
+  `--pin` o box da Retrospectiva assume (last-writer-wins, avisado no gate).
 
 ## Saídas
 

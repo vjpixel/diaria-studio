@@ -42,9 +42,9 @@
  *     ranking. Desde o #16293 o pin NÃO escapa da anti-repetição: caixa que
  *     saiu na edição anterior não sai, e o slot vai para a seleção automática.
  *   - `enabled: true` e o slot NÃO está em `pinned_slots` — AUTOMÁTICO: a
- *     seleção roda (critério 1: ranking por cliques; critério 2: penalidade
- *     de tendência de queda; critério 3: nunca repetir a box da edição
- *     imediatamente anterior) e o resultado SUBSTITUI, só em memória (nunca
+ *     seleção roda (#16310: nota por retorno esperado, tempo desde a última
+ *     aparição, caixa nova e prazo, ver `lib/diaria/box-score.ts`; nunca
+ *     repete a box da edição imediatamente anterior) e o resultado SUBSTITUI, só em memória (nunca
  *     grava em `platform.config.json`), o valor efetivo daquele slot pra
  *     esta stitch. O painel "Caixas" do Studio continua mostrando o valor
  *     PINADO/fallback do config — o valor de fato aplicado na edição do dia
@@ -115,6 +115,15 @@ import {
   scanLivroBoxes,
   type LivroBoxInventory,
 } from "./lib/diaria/livro-rodizio.ts"; // #16243
+import {
+  AUTO_CANDIDATE_CATEGORIES,
+  loadBoxValueTable,
+  scoreCandidates,
+  type BoxFactors,
+  type BoxValueRow,
+  type ScoreCandidate,
+} from "./lib/diaria/box-score.ts"; // #16310
+import { parseBoxHeaderField } from "./lib/shared/snippet-header.ts";
 import { NON_BOX_SNIPPET_FILES, isNonBoxSnippet } from "./lib/shared/non-box-snippets.ts"; // #10832, #12202
 import { isSnippetEligibleForDiaria, readPreviousEditionBoxes, reviewedMdReader } from "./lib/box-usage.ts"; // #16293
 export {
@@ -132,6 +141,7 @@ const POSTS_DIR = resolve(ROOT, "data/beehiiv-cache/posts");
 const SNIPPETS_DIR = resolve(ROOT, "data/snippets"); // #5227: migrado de context/snippets/
 const CONFIG_PATH = resolve(ROOT, "platform.config.json");
 const BOOKS_PATH = resolve(ROOT, "seed/books/livros-ia.json");
+export const BOX_VALUES_PATH = resolve(ROOT, "seed/boxes/valor-por-clique.json"); // #16310
 
 /** #4626: só slot 1/2 entram na rotação automática — ver docstring do módulo
  * pro porquê do slot 0 ficar de fora. **#6748: slot 3 removido da rotação**
@@ -288,12 +298,16 @@ export interface RankedBox {
   file: string;
   nome: string;
   editionsAppeared: number;
+  /** Aparições com cliques lidos (base da média), no ranking por nota. */
+  editionsMeasured?: number;
   avgUniqueVerifiedClicks: number;
   trend: TrendResult | null;
   /** Score final usado pra ordenar candidatos — igual à média histórica na
    * maioria dos casos; quando `trend.declining` é `true`, cai pra
    * `trend.recentAvg` (mais baixa) em vez da média histórica inflada. */
   score: number;
+  /** #16310 — como a nota foi montada (ausente no ranking só por cliques). */
+  factors?: BoxFactors;
 }
 
 /**
@@ -330,6 +344,7 @@ export interface SlotPick {
   score: number | null;
   trend: TrendResult | null;
   editionsAppeared: number | null;
+  factors?: BoxFactors;
 }
 
 export interface SelectSlotsOpts {
@@ -391,6 +406,7 @@ export function selectBoxesForSlots(opts: SelectSlotsOpts): SlotPick[] {
       score: candidate.score,
       trend: candidate.trend,
       editionsAppeared: candidate.editionsAppeared,
+      factors: candidate.factors,
     });
   }
   return picks;
@@ -435,7 +451,8 @@ export interface BoxesDivulgacaoAutoConfig {
   lastN: number;
   /** #14334 — ausente = nenhum pin com janela. */
   scheduledPins?: readonly ScheduledBoxPin[];
-  /** #16243 — rodízio de livros no slot 2; ausente = desligado. Só vale com
+  /** #16243 — rodízio de livros: decide QUAL livro concorre (#16310);
+   * ausente = desligado (cada box de livro concorre sozinho). Só vale com
    * pelo menos `minBoxes` livros da curadoria com box válido. */
   rodizioLivros?: { minBoxes: number };
 }
@@ -585,9 +602,8 @@ export interface SlotSelectionRecord {
     | "fallback-ineligible"
     | "manual"
     | "scheduled-pin"
-    /** #16243: slot 2 preenchido pelo rodízio de livros (`file: null` = nenhum livro elegível). */
+    /** Modos do #16243 antes do #16310 (só em `box-selection.json` antigo). */
     | "rodizio-livros"
-    /** #16243: slot 1 recebendo a Retrospectiva pinada no slot 2, que é do rodízio. */
     | "retrospectiva-slot1";
   file: string | null;
   /** #9155: só em `mode: "fallback-ineligible"` — o arquivo de
@@ -604,6 +620,9 @@ export interface SlotSelectionRecord {
   editionsAppeared: number | null;
   /** #6031: indica se o snippet selecionado é sazonal (oferta de alta pull). */
   seasonal: boolean | null;
+  /** #16310: fatores da nota e próximas da fila (slot automático). */
+  factors?: BoxFactors;
+  queue?: { file: string; score: number }[];
   /** #16293: pins que saíram desta edição por repetirem a anterior (resumo do
    * gate 4). O do slot 0, que não tem registro próprio, vai no 1º registro. */
   replacedPins?: ReplacedPin[];
@@ -695,6 +714,11 @@ export interface ResolveBoxesOpts {
   snippetsDir?: string;
   /** #16243 — curadoria de livros (default `seed/books/livros-ia.json`). */
   booksPath?: string;
+  /** #16310 — tabela de valor por clique (default `BOX_VALUES_PATH`). */
+  valuesPath?: string;
+  /** #16310 — arquivos que nunca concorrem (caixas fixas, do Núcleo e da
+   * mensal); default lido de `platform.config.json`. */
+  reservedFiles?: ReadonlySet<string>;
   /**
    * #9175 — nº de destaques da edição (2 ou 3). O slot 2 só é renderizado
    * com D3 (`stitchNewsletter`), então numa edição de 2 destaques ele é
@@ -712,6 +736,143 @@ export interface ResolveBoxesResult {
 }
 
 const SLOT_KEY: Record<SlotNumber, "slot1" | "slot2" | "slot3"> = { 1: "slot1", 2: "slot2", 3: "slot3" };
+
+/** #16310: caixas reservadas a outro lugar (fixas, do Núcleo, da mensal). */
+export function readReservedBoxFiles(configPath: string = CONFIG_PATH): Set<string> {
+  const out = new Set<string>();
+  try {
+    const raw = JSON.parse(readFileSync(configPath, "utf8"));
+    const values = [
+      ...Object.values(raw.boxes_fixos ?? {}),
+      ...Object.values(raw.boxes_divulgacao_patronos ?? {}),
+      raw.monthly_produto_box?.snippet,
+      raw.monthly_segundo_box?.snippet,
+      raw.monthly_segundo_box?.fallback,
+    ];
+    for (const v of values) if (typeof v === "string" && v.endsWith(".md")) out.add(v);
+  } catch (e) {
+    process.stderr.write(`[select-boxes-by-clicks] warn — caixas reservadas não lidas: ${(e as Error).message} (#16310)\n`);
+  }
+  return out;
+}
+
+const header = (snippetsDir: string, file: string, key: string): string | null => {
+  try {
+    return parseBoxHeaderField(readFileSync(join(snippetsDir, file), "utf8"), key);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * #16310: ranking da edição. Candidatas: caixas da diária com histórico ou
+ * com categoria de divulgação no header. Caixas de um mesmo
+ * grupo (os livros, sob o rodízio #16243; as caixas `evento: apoio-niveis`,
+ * #16281) entram
+ * como UMA candidata: histórico somado, e só o membro da vez concorre.
+ */
+export function rankBoxesForEdition(opts: {
+  aammdd: string;
+  snippets: SnippetInfo[];
+  snippetsDir: string;
+  /** TODAS as edições anteriores, da mais recente para a mais antiga. */
+  previousEditions: string[];
+  /** Quantas das mais recentes entram na leitura de cliques (`last_n`). */
+  clickWindow: number;
+  readReviewedMd: (aammdd: string) => string | null;
+  findPost: (aammdd: string) => PostCacheLike | null;
+  values: readonly BoxValueRow[];
+  /** Box de livro da vez (`null` = nenhum elegível); `undefined` = rodízio inativo. */
+  rodizio?: { file: string | null; members: ReadonlySet<string> };
+  isEligible: (file: string) => boolean;
+  recentWindow: number;
+  priorWindow: number;
+}): RankedBox[] {
+  const usedIn = opts.previousEditions.map((ed) => {
+    const md = opts.readReviewedMd(ed);
+    return new Set(md ? extractEditionBoxUsages(md, opts.snippets).map((u) => u.snippet?.file ?? "") : []);
+  });
+  // `last_n` limita só os cliques: tempo e novidade olham o histórico inteiro,
+  // senão caixa parada há mais que a janela pareceria nunca usada.
+  const clickEditions = opts.previousEditions.slice(0, opts.clickWindow);
+  const history = buildSnippetHistory({
+    aammddList: clickEditions,
+    readReviewedMd: opts.readReviewedMd,
+    snippets: opts.snippets,
+    findPost: opts.findPost,
+  });
+  // Destinatários por edição; sem o dado, a mediana das que têm (ou 1000).
+  const recipientsOf = new Map<string, number>();
+  for (const ed of clickEditions) {
+    const n = opts.findPost(ed)?.stats?.email?.recipients;
+    if (n && n > 0) recipientsOf.set(ed, n);
+  }
+  const sorted = [...recipientsOf.values()].sort((a, b) => a - b);
+  const typical = sorted[Math.floor(sorted.length / 2)] ?? 1000;
+
+  const lastSeenGap = (files: ReadonlySet<string>): number | null => {
+    const i = usedIn.findIndex((set) => [...files].some((f) => set.has(f)));
+    return i === -1 ? null : i + 1;
+  };
+
+  const groups = new Map<string, SnippetInfo[]>();
+  for (const s of opts.snippets) {
+    const known =
+      usedIn.some((set) => set.has(s.file)) ||
+      AUTO_CANDIDATE_CATEGORIES.has(header(opts.snippetsDir, s.file, "categoria")?.toLowerCase() ?? "");
+    if (!known) continue;
+    const key = opts.rodizio?.members.has(s.file)
+      ? "grupo:livros"
+      : s.eventKeys?.includes("apoio-niveis")
+        ? "grupo:apoio-niveis"
+        : s.file;
+    (groups.get(key) ?? groups.set(key, []).get(key)!).push(s);
+  }
+
+  const candidates: (ScoreCandidate & { nome: string; editions: SnippetEditionClicks[] })[] = [];
+  for (const [key, members] of groups) {
+    const files = new Set(members.map((m) => m.file));
+    const eligible = members.filter((m) => opts.isEligible(m.file));
+    const pick =
+      key === "grupo:livros"
+        ? eligible.find((m) => m.file === opts.rodizio?.file)
+        : [...eligible].sort(
+            (a, b) =>
+              (lastSeenGap(new Set([b.file])) ?? Infinity) - (lastSeenGap(new Set([a.file])) ?? Infinity) ||
+              a.file.localeCompare(b.file),
+          )[0];
+    if (!pick) continue;
+    const editions = members
+      .flatMap((m) => history.get(m.file)?.appearances ?? [])
+      .sort((a, b) => a.aammdd.localeCompare(b.aammdd));
+    const days = pick.expires && /^\d{4}-\d{2}-\d{2}$/.test(pick.expires) && aammddToIsoDate(opts.aammdd)
+      ? Math.round((Date.parse(pick.expires) - Date.parse(aammddToIsoDate(opts.aammdd)!)) / 86_400_000)
+      : null;
+    candidates.push({
+      file: pick.file,
+      nome: pick.nome,
+      editions,
+      perMille: editions.map((a) => (a.unique_verified_clicks * 1000) / (recipientsOf.get(a.aammdd) ?? typical)),
+      appearances: usedIn.filter((set) => [...files].some((f) => set.has(f))).length,
+      editionsSinceLast: lastSeenGap(files),
+      daysToExpiry: days,
+      recentWindow: opts.recentWindow,
+      priorWindow: opts.priorWindow,
+    });
+  }
+
+  const scored = new Map(scoreCandidates(candidates, opts.values).map((c) => [c.file, c]));
+  return candidates.map((c) => ({
+    file: c.file,
+    nome: c.nome,
+    editionsAppeared: c.appearances,
+    editionsMeasured: c.editions.length,
+    avgUniqueVerifiedClicks: avg(c.editions.map((a) => a.unique_verified_clicks)),
+    trend: computeTrend(c.editions, opts.recentWindow, opts.priorWindow),
+    score: scored.get(c.file)!.score,
+    factors: scored.get(c.file)!.factors,
+  }));
+}
 
 /**
  * Ponto de entrada usado por `scripts/stitch-newsletter.ts` (Stage 2) —
@@ -834,9 +995,8 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     }
     effective[SLOT_KEY[slot]] = pin.file;
   }
-  // #16243: rodízio de livros. Abaixo do mínimo (ou sem config) nada muda —
-  // só o aviso. Ativo, o slot 2 é dos livros (pin com janela ainda vence) e a
-  // Retrospectiva pinada ali passa para o slot 1 enquanto estiver na janela.
+  // #16243: inventário do rodízio de livros. Abaixo do mínimo (ou sem config)
+  // cada box de livro concorre sozinho — só o aviso.
   let livros: LivroBoxInventory | null = null;
   const rodizioCfg = autoCfg.enabled ? autoCfg.rodizioLivros : undefined;
   if (rodizioCfg) {
@@ -856,37 +1016,6 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
       );
     }
   }
-  const isRodizio = (s: 1 | 2): boolean => livros !== null && s === 2 && hasSlot2 && !scheduledBySlot.has(2);
-  let retrospectivaNoSlot1 = false;
-  if (livros) {
-    const pinnedSlot2 = autoCfg.pinnedSlots.has(2) ? (opts.boxesCfg.slot2 ?? null) : null;
-    if (isRodizio(2)) effective.slot2 = null;
-    if (pinnedSlot2 === RETROSPECTIVA_BOX_FILENAME) {
-      // Com pin com janela no slot 2 a Retrospectiva também não fica ali.
-      // Pin com janela que já a usa (ex.: no próprio slot 2): ela sai só ali.
-      const jaPinada = [...scheduledBySlot.values()].some((p) => p.file === pinnedSlot2);
-      // #16293: saiu na edição anterior → não muda para o slot 1 (alterna).
-      if (!jaPinada && isRepeated(pinnedSlot2)) {
-        warnBlocked("Retrospectiva", pinnedSlot2, "fica fora desta edição");
-      }
-      if (!jaPinada && !isBlocked(pinnedSlot2) && effective.slot0 !== pinnedSlot2) {
-        const slot1Fixed = scheduledBySlot.has(1) || (autoCfg.pinnedSlots.has(1) && !!effective.slot1 && !isBlocked(effective.slot1));
-        const excluded = scheduledExclude.has(pinnedSlot2);
-        if (slot1Fixed || excluded) {
-          process.stderr.write(
-            `[select-boxes-by-clicks] warn — Retrospectiva fora desta edição: o slot 2 é do rodízio de livros e ${slot1Fixed ? "o slot 1 já tem caixa fixa" : "um pin com janela a exclui"} (#16243)\n`,
-          );
-        } else {
-          effective.slot1 = pinnedSlot2;
-          retrospectivaNoSlot1 = true;
-        }
-      }
-    } else if (pinnedSlot2 && isRodizio(2)) {
-      process.stderr.write(
-        `[select-boxes-by-clicks] warn — slot 2: pin manual de \`${pinnedSlot2}\` ignorado, o slot é do rodízio de livros (use scheduled_pins para um dia específico) (#16243)\n`,
-      );
-    }
-  }
 
   // #15184: pin com janela no slot 0. Cede (slot 0 fica como no config) quando
   // a caixa venceu ou quando a MESMA caixa já ocupa um slot fixo desta edição
@@ -898,7 +1027,7 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     const fixedFiles = new Set<string>();
     for (const s of activeSlots) {
       const f = effective[SLOT_KEY[s]];
-      const pinned = autoCfg.pinnedSlots.has(s) || (s === 1 && retrospectivaNoSlot1);
+      const pinned = autoCfg.pinnedSlots.has(s);
       if (f && (scheduledBySlot.has(s) || !autoCfg.enabled || pinned)) fixedFiles.add(f);
     }
     if (isBlocked(slot0Pin.file)) {
@@ -968,11 +1097,8 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   for (const slot of [0, ...activeSlots] as const) {
     const scheduled = scheduledAll.get(slot)?.file;
     const configured = slot === 0 ? opts.boxesCfg.slot0 : opts.boxesCfg[SLOT_KEY[slot]];
-    // Slot fixo: o 0, um pinado, ou qualquer um sem automação. No rodízio
-    // (#16243) o pin do slot 2 só vale para a Retrospectiva.
-    const isFixed =
-      slot === 0 || !autoCfg.enabled ||
-      (autoCfg.pinnedSlots.has(slot) && (livros === null || slot !== 2 || configured === RETROSPECTIVA_BOX_FILENAME));
+    // Slot fixo: o 0, um pinado, ou qualquer um sem automação.
+    const isFixed = slot === 0 || !autoCfg.enabled || autoCfg.pinnedSlots.has(slot);
     const check = (file: string | null | undefined, kind: ReplacedPin["kind"]) => {
       if (file && isRepeated(file) && !isExpired(file)) replacedPins.push({ slot, file, kind, reason: "repetida" });
     };
@@ -1048,7 +1174,8 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   const postsDir = opts.postsDir ?? POSTS_DIR;
   const kitDir = opts.kitBroadcastsDir ?? DEFAULT_KIT_BROADCASTS_DIR;
   const posts = loadUnifiedPostsCache(postsDir, kitDir);
-  const aammddList = listEditions(editionsDir).slice(0, autoCfg.lastN);
+  // #16310: só o passado conta (re-stitch dá o mesmo resultado).
+  const aammddList = listEditions(editionsDir).filter((e) => e < opts.aammdd);
 
   // #9104: só caixas da diária entram no ranking. Filtrar ANTES do match de
   // histórico (e não só no ranking) também corrige a atribuição ENTRE
@@ -1058,19 +1185,64 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   // `diaria-imersao1010.md` usado de fato na diária. A colisão entre duas
   // caixas DA DIÁRIA com a mesma base-URL é desempatada pela URL completa /
   // `utm_content` dentro de `matchSnippetForBox` (#9131).
-  const diariaSnippets = snippets.filter(isSnippetEligibleForDiaria);
-  const history = buildSnippetHistory({
-    aammddList,
-    readReviewedMd,
+  const reserved = opts.reservedFiles ?? readReservedBoxFiles();
+  const diariaSnippets = snippets.filter((sn) => isSnippetEligibleForDiaria(sn) && !reserved.has(sn.file));
+  // #10174: caixa vencida não concorre; idem excluída por pin com janela.
+  const isCandidate = (file: string): boolean =>
+    !isExpired(file) &&
+    !scheduledExclude.has(file) &&
+    !previousFiles.has(file) &&
+    !(eventKeysByFile.get(file) ?? []).some((k) => previousEventKeys.has(k));
+
+  let rodizio: { file: string | null; members: ReadonlySet<string> } | undefined;
+  if (livros) {
+    const { lastSeen, unreadable } = readLivroHistory({
+      editionsDir,
+      currentAammdd: opts.aammdd,
+      bookIdByFile: livros.bookIdByFile,
+    });
+    if (unreadable.length > 0) {
+      process.stderr.write(
+        `[select-boxes-by-clicks] warn — box-selection.json ilegível em ${unreadable.join(", ")}; histórico do rodízio incompleto (#16243)\n`,
+      );
+    }
+    const chosen = pickRodizioBook({ inventory: livros, lastSeen, isEligible: isCandidate });
+    rodizio = { file: chosen?.file ?? null, members: new Set(livros.bookIdByFile.keys()) };
+  }
+
+  let values: BoxValueRow[] = [];
+  try {
+    values = loadBoxValueTable(opts.valuesPath ?? BOX_VALUES_PATH);
+  } catch (e) {
+    process.stderr.write(
+      `[select-boxes-by-clicks] warn — tabela de valor por clique ilegível; a nota usa valor neutro (R$ 1) para todas: ${(e as Error).message} (#16310)\n`,
+    );
+  }
+  const ranked = rankBoxesForEdition({
+    aammdd: opts.aammdd,
     snippets: diariaSnippets,
+    snippetsDir: opts.snippetsDir ?? SNIPPETS_DIR,
+    previousEditions: aammddList,
+    clickWindow: autoCfg.lastN,
+    readReviewedMd,
     findPost: (aammdd) => findPostForEdition(aammdd, posts, readEditionBroadcastRef(dirsByAammdd.get(aammdd))),
+    values,
+    rodizio,
+    isEligible: isCandidate,
+    recentWindow: autoCfg.recentWindow,
+    priorWindow: autoCfg.priorWindow,
   });
-  // #10174: caixa vencida sai do ranking.
-  const ranked = [...history.values()]
-    .map((h) => scoreBox(h, autoCfg.recentWindow, autoCfg.priorWindow))
-    .filter((r) => !isExpired(r.file));
-  const zeroWarning = formatAllZeroClicksWarning(ranked.map((r) => r.avgUniqueVerifiedClicks));
+  const zeroWarning = formatAllZeroClicksWarning(
+    ranked.filter((r) => (r.editionsMeasured ?? 0) > 0).map((r) => r.avgUniqueVerifiedClicks),
+  );
   if (zeroWarning) process.stderr.write(`[select-boxes-by-clicks] warn — ${zeroWarning}\n`);
+  for (const r of ranked) {
+    if (values.length > 0 && r.factors?.valor_pela_mediana) {
+      process.stderr.write(
+        `[select-boxes-by-clicks] warn — \`${r.file}\` sem linha em seed/boxes/valor-por-clique.json; usou a mediana (#16310)\n`,
+      );
+    }
+  }
 
   // #6748: slot 3 fora de `activeSlots` em TODOS os arrays abaixo — nunca
   // entra em `slotsToAuto` (não é ranqueado/escolhido), nunca é elegível a
@@ -1087,16 +1259,14 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   // #14334: slot com pin de janela ativo conta como pinado (o arquivo já foi
   // validado contra `expires:` acima).
   const isPinnedActive = (s: 1 | 2): boolean =>
-    isScheduled(s) ||
-    (s === 1 && retrospectivaNoSlot1) ||
-    (!isRodizio(s) && autoCfg.pinnedSlots.has(s) && !isBlocked(effective[SLOT_KEY[s]]));
+    isScheduled(s) || (autoCfg.pinnedSlots.has(s) && !isBlocked(effective[SLOT_KEY[s]]));
   const droppedPins = new Map<1 | 2, string>();
   for (const s of activeSlots) {
-    if (!isScheduled(s) && !isRodizio(s) && autoCfg.pinnedSlots.has(s) && isBlocked(effective[SLOT_KEY[s]])) {
+    if (!isScheduled(s) && autoCfg.pinnedSlots.has(s) && isBlocked(effective[SLOT_KEY[s]])) {
       droppedPins.set(s, effective[SLOT_KEY[s]]!);
     }
   }
-  const slotsToAuto = activeSlots.filter((s) => !isPinnedActive(s) && !isRodizio(s));
+  const slotsToAuto = activeSlots.filter((s) => !isPinnedActive(s));
   const alreadyAssignedFiles = new Set<string>();
   for (const s of activeSlots) {
     if (isPinnedActive(s) && effective[SLOT_KEY[s]]) {
@@ -1108,8 +1278,7 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   const picks = selectBoxesForSlots({
     ranked,
     slotsToFill: slotsToAuto,
-    // #16243: com o rodízio ativo, box de livro só entra pelo slot 2.
-    excludeFiles: new Set([...previousFiles, ...scheduledExclude, ...(livros?.bookIdByFile.keys() ?? [])]),
+    excludeFiles: new Set([...previousFiles, ...scheduledExclude]),
     alreadyAssignedFiles,
     eventKeysByFile,
     excludeEventKeys: previousEventKeys,
@@ -1124,43 +1293,6 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
 
   const selection: SlotSelectionRecord[] = [];
   for (const slot of activeSlots) {
-    if (livros && isRodizio(slot)) {
-      // Roda depois do slot 1, então `assignedForFallback` já tem a caixa dele.
-      const { lastSeen, unreadable } = readLivroHistory({
-        editionsDir,
-        currentAammdd: opts.aammdd,
-        bookIdByFile: livros.bookIdByFile,
-      });
-      if (unreadable.length > 0) {
-        process.stderr.write(
-          `[select-boxes-by-clicks] warn — box-selection.json ilegível em ${unreadable.join(", ")}; histórico do rodízio incompleto (#16243)\n`,
-        );
-      }
-      const chosen = pickRodizioBook({
-        inventory: livros,
-        lastSeen,
-        isEligible: (file) =>
-          !scheduledExclude.has(file) &&
-          checkFallbackEligibility({
-            file, snippetByFile, assignedFiles: assignedForFallback, editionIsoDate, previousFiles, previousEventKeys,
-          }) === null,
-      });
-      if (!chosen) {
-        process.stderr.write(`[select-boxes-by-clicks] warn — slot 2: nenhum box de livro elegível; slot fica vazio (#16243)\n`);
-      }
-      effective.slot2 = chosen?.file ?? null;
-      selection.push({
-        slot,
-        mode: "rodizio-livros",
-        file: chosen?.file ?? null,
-        nome: chosen?.book.title ?? null,
-        score: null,
-        trend: null,
-        editionsAppeared: null,
-        seasonal: snippetByFile.get(chosen?.file ?? "")?.seasonal ?? null,
-      });
-      continue;
-    }
     if (isScheduled(slot)) {
       selection.push(scheduledRecord(slot));
       continue;
@@ -1169,7 +1301,7 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
       const snippet = snippetByFile.get(effective[SLOT_KEY[slot]] ?? "");
       selection.push({
         slot,
-        mode: slot === 1 && retrospectivaNoSlot1 ? "retrospectiva-slot1" : "pinned",
+        mode: "pinned",
         file: effective[SLOT_KEY[slot]],
         nome: null,
         score: null,
@@ -1195,6 +1327,12 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
         trend: pick.trend,
         editionsAppeared: pick.editionsAppeared,
         seasonal: snippet?.seasonal ?? null,
+        factors: pick.factors,
+        queue: [...ranked]
+          .filter((r) => !picks.some((p) => p.file === r.file) && !alreadyAssignedFiles.has(r.file))
+          .sort((a, b) => b.score - a.score || a.file.localeCompare(b.file))
+          .slice(0, 3)
+          .map((r) => ({ file: r.file, score: r.score })),
       });
     } else {
       const fallbackFile = effective[SLOT_KEY[slot]];
