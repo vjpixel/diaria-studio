@@ -187,14 +187,27 @@ export async function defaultFetchPost(
  * #16582: estado de um vídeo da Página, na forma que `reconcilePost` lê. O nó
  * `video` informa `published` (o mesmo campo que `publish-shorts/facebook.ts`
  * relê antes de mexer num vídeo agendado) e `permalink_url` relativo.
+ *
+ * `created_time` e `permalink_url` vão um a um, só com o vídeo no ar: a Graph
+ * recusa o request inteiro por um campo que o nó não tem (mesma classe do #920).
  */
 export async function fetchVideoState(videoId: string, pageToken: string, apiVersion: string): Promise<GraphPostResponse> {
-  const res = await fetch(
-    `https://graph.facebook.com/${apiVersion}/${videoId}?fields=published,scheduled_publish_time,created_time,permalink_url`,
-    { headers: { Authorization: `OAuth ${pageToken}` } },
-  );
+  const base = `https://graph.facebook.com/${apiVersion}/${videoId}`;
+  const headers = { Authorization: `OAuth ${pageToken}` };
+  const res = await fetch(`${base}?fields=published,scheduled_publish_time`, { headers });
   const data = (await res.json()) as GraphPostResponse & { published?: unknown; scheduled_publish_time?: unknown };
   if (data.error) return data;
+  if (data.published === true) {
+    for (const field of ["created_time", "permalink_url"] as const) {
+      try {
+        const extra = await fetch(`${base}?fields=${field}`, { headers });
+        const value = extra.ok ? ((await extra.json()) as Record<string, unknown>)[field] : undefined;
+        if (typeof value === "string") data[field] = value;
+      } catch {
+        // metadado opcional: o status já veio de `published`.
+      }
+    }
+  }
   const ms = facebookScheduledMs(data.scheduled_publish_time);
   const link = data.permalink_url;
   return {

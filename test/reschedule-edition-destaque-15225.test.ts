@@ -30,6 +30,7 @@ function fakeDeps(over: Partial<RescheduleDeps> = {}) {
     cancel: async (key) => (calls.push(`cancel ${key}`), { outcome: "cancelled", key, kvDeleted: true, tombstoned: false }),
     fbMessage: async () => "legenda",
     fbMedia: () => ({ format: "photo" }),
+    fbCheckVideo: async () => {},
     fbPublish: async () => (calls.push("fbPublish"), { kind: "created", id: "new-fb", url: "u" }),
     fbRescheduleVideo: async () => {},
     fbPresence: async () => ({ status: "exists" }),

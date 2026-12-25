@@ -38,7 +38,8 @@ import {
   type RescheduleDeps,
 } from "./lib/edition-destaque-reschedule.ts";
 import { lookupFacebookPostPresence, resolveGraphPostId } from "./lib/facebook-publish-retry.ts";
-import { defaultGraphDeps, rescheduleFacebookScheduledVideo } from "./publish-shorts/facebook.ts"; // #16582
+import { assertFacebookStillScheduled, defaultGraphDeps, rescheduleFacebookScheduledVideo } from "./publish-shorts/facebook.ts"; // #16582
+import { CORTE_LIFECYCLE_MIN_LEAD_MS } from "./lib/diaria/short-corte-lifecycle.ts";
 import { dispatchFacebookPost, loadPublicImagesFile, planFacebookRepost } from "./publish-facebook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -119,6 +120,8 @@ export function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
       return body.message;
     },
     fbMedia: (entry) => fbRepostMedia(dir, entry),
+    fbCheckVideo: (slug, videoId) =>
+      assertFacebookStillScheduled(defaultGraphDeps, fbPage(slug), apiVersion, videoId, CORTE_LIFECYCLE_MIN_LEAD_MS),
     fbRescheduleVideo: (slug, videoId, at) =>
       rescheduleFacebookScheduledVideo(defaultGraphDeps, fbPage(slug), apiVersion, videoId, at),
     fbPublish: async (slug, destaque, message, at, media) => {

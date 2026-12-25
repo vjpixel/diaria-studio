@@ -134,6 +134,7 @@ describe("#16582 vídeo único no Facebook", () => {
     const calls: string[] = [];
     const deps = {
       fbMedia: () => ({ format: "video" }),
+      fbCheckVideo: async (_s: string, id: string) => void calls.push(`check ${id}`),
       fbRescheduleVideo: async (_s: string, id: string, at: string) => void calls.push(`move ${id} ${at}`),
       record: (e: PostEntry) => void calls.push(`record ${e.scheduled_at}`),
       now: () => new Date("2026-12-19T00:00:00-03:00"),
@@ -141,7 +142,52 @@ describe("#16582 vídeo único no Facebook", () => {
     } as unknown as RescheduleDeps;
     const newAt = "2026-12-20T15:00:00-03:00";
     await executeDestaqueReschedule([{ entry, newAt }], deps);
-    assert.deepEqual(calls, [`move v1 ${newAt}`, `record ${newAt}`]);
+    assert.deepEqual(calls, ["check v1", `move v1 ${newAt}`, `record ${newAt}`]);
+  });
+
+  it("vídeo sem folga: o reagendamento para antes de qualquer escrita", async () => {
+    const deps = {
+      fbMedia: () => ({ format: "video" }),
+      fbCheckVideo: async () => {
+        throw new Error("o vídeo v1 não está agendado com folga");
+      },
+      fbRescheduleVideo: async () => assert.fail("não deveria escrever"),
+      record: () => assert.fail("não deveria registrar"),
+      now: () => new Date("2026-12-19T00:00:00-03:00"),
+      log: () => {},
+    } as unknown as RescheduleDeps;
+    await assert.rejects(executeDestaqueReschedule([{ entry, newAt: "2026-12-20T15:00:00-03:00" }], deps), /Nada foi alterado/);
+  });
+
+  it("verify: campo opcional recusado pela Graph não derruba a leitura do status", async (t) => {
+    const { calls } = mockGraph(t, (c) => {
+      const fields = new URL(c.url).searchParams.get("fields");
+      if (fields === "published,scheduled_publish_time") return json({ published: true });
+      if (fields === "created_time") return json({ created_time: "2026-12-20T13:00:00+0000" });
+      return json({ error: { code: 100, message: "nonexisting field" } }, 400);
+    });
+    const state = await fetchVideoState("v1", "tok", "v25.0");
+    assert.equal(state.error, undefined);
+    assert.equal(state.is_published, true);
+    assert.equal(state.created_time, "2026-12-20T13:00:00+0000");
+    assert.equal(state.permalink_url, undefined);
+    assert.equal(new URL(calls[0].url).searchParams.get("fields"), "published,scheduled_publish_time");
+  });
+
+  it("medir: acha o post pela URL do anexo; o erro diz o que veio na resposta", async () => {
+    for (const url of ["https://www.facebook.com/p/videos/123/", "https://www.facebook.com/reel/123"]) {
+      const get = async () => ({ data: [{ id: "p_9", attachments: { data: [{ target: { url } }] } }] });
+      assert.equal(await findFacebookVideoPostId(get, "p", "123"), "p_9");
+      await assert.rejects(findFacebookVideoPostId(get, "p", "12"), /1 lidos, 1 com attachments.target/);
+    }
+  });
+
+  it("medir: insights sem permissão aponta o read_insights", async () => {
+    const get = async (path: string) => {
+      if (path.includes("/insights")) throw new Error("insights: HTTP 403 (#200) Permissions error");
+      return {};
+    };
+    await assert.rejects(measureFacebookPost(get, "p_9", { edicao: "261225", destaque: "d1", pedido: "video", planejado: null, medido_em: "x" }), /read_insights/);
   });
 
   it("retract e verify leem o nó do vídeo (id cru, campo published)", async (t) => {

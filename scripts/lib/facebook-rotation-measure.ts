@@ -61,15 +61,21 @@ export type GraphGet = (path: string, label: string) => Promise<Record<string, u
 
 /**
  * Id do post de um vídeo: o registro guarda o id do vídeo, e os insights são do
- * post. Procura nos publicados da página o anexo cujo `target.id` é o vídeo.
+ * post. Procura nos publicados da página o anexo cujo `target` é o vídeo, pelo
+ * `id` ou pela URL `/videos/{id}` | `/reel/{id}` (formato do anexo não
+ * conferido numa resposta real).
  */
 export async function findFacebookVideoPostId(get: GraphGet, pageId: string, videoId: string): Promise<string> {
-  const res = (await get(`${pageId}/published_posts?fields=id,attachments{target{id}}&limit=100`, "posts publicados")) as {
-    data?: Array<{ id?: string; attachments?: { data?: Array<{ target?: { id?: string } }> } }>;
+  const res = (await get(`${pageId}/published_posts?fields=id,attachments{target{id,url}}&limit=100`, "posts publicados")) as {
+    data?: Array<{ id?: string; attachments?: { data?: Array<{ target?: { id?: string; url?: string } }> } }>;
   };
-  const found = res.data?.find((p) => p.attachments?.data?.some((a) => a.target?.id === videoId));
-  if (!found?.id) throw new Error(`post do vídeo ${videoId} não está nos 100 publicados mais recentes`);
-  return found.id;
+  const inUrl = new RegExp(`/(videos|reel)/${videoId}(?![0-9A-Za-z_])`);
+  const found = res.data?.find((p) => p.attachments?.data?.some((a) => a.target?.id === videoId || inUrl.test(a.target?.url ?? "")));
+  if (found?.id) return found.id;
+  // A contagem separa "saiu da janela" de "a resposta não tem o formato esperado".
+  const posts = res.data?.length ?? 0;
+  const withTarget = res.data?.filter((p) => p.attachments?.data?.some((a) => a.target)).length ?? 0;
+  throw new Error(`post do vídeo ${videoId} não está nos 100 publicados mais recentes (${posts} lidos, ${withTarget} com attachments.target)`);
 }
 
 export async function measureFacebookPost(
@@ -79,7 +85,10 @@ export async function measureFacebookPost(
 ): Promise<RotationMeasurement> {
   const [post, insights] = await Promise.all([
     get(`${postId}?fields=permalink_url,created_time,reactions.limit(0).summary(total_count),comments.limit(0).summary(total_count),shares`, "post"),
-    get(`${postId}/insights?metric=${FACEBOOK_METRICS.join(",")}`, "insights"),
+    get(`${postId}/insights?metric=${FACEBOOK_METRICS.join(",")}`, "insights").catch((e: Error) => {
+      if (!/#(10|200)\b|permission/i.test(e.message)) throw e;
+      throw new Error(`${e.message} — o token da página precisa de read_insights`);
+    }),
   ]);
   return toFacebookMeasurement({ ...base, media_id: postId }, post as FacebookPostNode, insights as Insights);
 }

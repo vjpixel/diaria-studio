@@ -643,10 +643,12 @@ async function measure(): Promise<number> {
     );
   const worker = resolveSocialWorkerUrl(platformConfig()).replace(/\/$/, "");
   const token = process.env.INSTAGRAM_ACCESS_TOKEN ?? "";
-  if (due.length && (!worker || !token)) throw new Error("medir exige DIARIA_LINKEDIN_CRON_URL e INSTAGRAM_ACCESS_TOKEN");
+  // Sem credencial do Instagram, o Facebook ainda é medido (#16582).
+  const noInstagram = due.length > 0 && (!worker || !token);
+  if (noInstagram) console.warn("[aviso] Instagram não medido: medir exige DIARIA_LINKEDIN_CRON_URL e INSTAGRAM_ACCESS_TOKEN");
   const graph = (path: string, label: string) => getJson(`${META_GRAPH_HOST}/${META_GRAPH_VERSION}/${path}`, { headers: { Authorization: `Bearer ${token}` } }, label);
-  let failed = 0;
-  for (const d of due) {
+  let failed = noInstagram ? due.length : 0;
+  for (const d of noInstagram ? [] : due) {
     const label = `${d.edicao}/${d.destaque}`;
     try {
       // Só o `atual` depende do plano (reserva ou a vez dele).
