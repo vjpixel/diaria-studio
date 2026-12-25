@@ -3,8 +3,8 @@
  *
  * Pin/unpin de um box de divulgação num slot de `platform.config.json`
  * (`boxes_divulgacao.slot{N}` + `boxes_divulgacao_auto.pinned_slots`) e a
- * serialização cirúrgica do arquivo. Quem usa hoje é o box da Retrospectiva
- * (`update-retrospectiva-box.ts`, `/diaria-mensal-apoiadores`, slot 2).
+ * serialização cirúrgica do arquivo. Usado por `update-retrospectiva-box.ts`
+ * (slot 2) e `update-voto-tema-box.ts` (slot 1).
  *
  * ## Pin last-writer-wins, unpin condicional ao dono (#9474)
  *
