@@ -38,7 +38,7 @@ import { loadProjectEnv } from "../lib/env-loader.ts";
 import { comTurma, turmaAtualDoRepo } from "../lib/aula-inscritos-atualizacao.ts";
 import { loadKitCursosConfig, resolveKitCursosApiKey, turmaDoInscrito } from "../lib/kit-cursos-utm.ts";
 import { listAllKitSubscribers } from "../lib/kit-subscribers.ts";
-import { EFFECTIVE_STATUS_TODOS, ehPosicionamentoPrincipal } from "../lib/meta-posicionamentos.ts";
+import { EFFECTIVE_STATUS_LISTAVEIS, ehPosicionamentoPrincipal } from "../lib/meta-posicionamentos.ts";
 import {
   DEFAULTS,
   atribuirPagos,
@@ -115,7 +115,7 @@ export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<st
   const ads = await graphList(`${conta}/ads`, {
     fields: "id,name,status,effective_status,adset{id,name,status,daily_budget},campaign{id,status,daily_budget}",
     // A listagem esconde ARCHIVED por padrão, mas o insights traz o gasto deles.
-    effective_status: JSON.stringify(EFFECTIVE_STATUS_TODOS),
+    effective_status: JSON.stringify(EFFECTIVE_STATUS_LISTAVEIS),
     filtering,
     limit: "200",
   });

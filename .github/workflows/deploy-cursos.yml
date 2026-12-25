@@ -59,6 +59,7 @@ on:
       - 'scripts/lib/canonical-urls.ts'
       - 'scripts/lib/title-similarity.ts'
       - 'scripts/lib/html-escape.ts' # #15178: destaque de evento (cursos-event-highlight.ts)
+      - 'scripts/lib/slug.ts' # #16884: card dos cursos fechados (cursos-card.ts)
   workflow_dispatch:
 
 concurrency:

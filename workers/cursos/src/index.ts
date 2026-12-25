@@ -40,6 +40,11 @@
  */
 import { clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts"; // #16373
 import { CURSOS_FULL_HTML } from "./courses-full.generated.ts";
+import {
+  CURSOS_FECHADOS_KV_KEY,
+  injectClosedCourses,
+  parseClosedCourses,
+} from "../../../scripts/lib/shared/cursos-fechados.ts"; // #16884
 import { renderGatePage } from "./gate-page.ts";
 import { checkGateRateLimit, checkGateSubscriber, shouldRecheckEmailVerification } from "./gate.ts";
 import { clearSessionCookieHeader, CURSOS_SESSION_COOKIE, issueSessionCookie, readSession } from "./cookie.ts";
@@ -212,14 +217,29 @@ async function emailParamAllowed(request: Request, env: Env): Promise<boolean> {
   }
 }
 
+/** #16884: página completa com os cursos fechados do KV. Falha no KV ou valor
+ * inválido nunca tira o conteúdo de quem passou no gate: serve o embutido. */
+async function fullPageHtml(env: Env): Promise<string> {
+  try {
+    const raw = await env.CURSOS_SUBSCRIBERS.get(CURSOS_FECHADOS_KV_KEY);
+    if (!raw) return CURSOS_FULL_HTML;
+    const { courses, invalid } = parseClosedCourses(raw);
+    if (invalid > 0) console.error(`[cursos] ${CURSOS_FECHADOS_KV_KEY}: ${invalid} curso(s) inválido(s) fora da página`);
+    return injectClosedCourses(CURSOS_FULL_HTML, courses);
+  } catch (err) {
+    console.error("[cursos] cursos fechados do KV indisponíveis — servindo só o catálogo embutido:", err);
+    return CURSOS_FULL_HTML;
+  }
+}
+
 /** #16371: com o conteúdo liberado, o e-mail sai da URL — 303 para a página
  * limpa, que abre pelo cookie de sessão. */
-function fullPageResponse(request: Request, setCookie: string | null): Response {
+async function fullPageResponse(request: Request, env: Env, setCookie: string | null): Promise<Response> {
   const url = new URL(request.url);
   if (url.searchParams.has("email") && (request.method === "GET" || request.method === "HEAD")) {
     return redirectToCleanUrl(url, ["email"], setCookie, { checkCookie: true });
   }
-  return html(CURSOS_FULL_HTML, { "Cache-Control": PRIVATE_CACHE_CONTROL, ...(setCookie ? { "Set-Cookie": setCookie } : {}) });
+  return html(await fullPageHtml(env), { "Cache-Control": PRIVATE_CACHE_CONTROL, ...(setCookie ? { "Set-Cookie": setCookie } : {}) });
 }
 
 /** Handler do index — resolve qual variante servir. Path A (`?email=`) tem
@@ -321,7 +341,7 @@ async function handleIndex(request: Request, env: Env): Promise<Response> {
           // #4382: denominador da taxa "?email= não confirmado" que o alarme lê.
           await incrementKvCounter(env.CURSOS_SUBSCRIBERS, CURSOS_ALARM_COUNTER_KEYS.emailGateConfirmed);
           const setCookie = await issueSessionCookie(env.COOKIE_HMAC_SECRET, emailParam);
-          return fullPageResponse(request, setCookie);
+          return fullPageResponse(request, env, setCookie);
         }
         // #4052: e-mail na URL mas não confirmado ativo — NUNCA vaza esse sinal
         // pro leitor (poderia ser link velho/editado à mão); cai pro teaser
@@ -350,7 +370,7 @@ async function handleIndex(request: Request, env: Env): Promise<Response> {
 
     if (canIssueSession) {
       const session = await readSession(env.COOKIE_HMAC_SECRET, request.headers.get("Cookie"));
-      if (session && !session.pending) return fullPageResponse(request, null);
+      if (session && !session.pending) return fullPageResponse(request, env, null);
       // #4323: sessão `pending` (cadastro feito via /gate/subscribe, Beehiiv
       // ainda não tinha confirmado `status: "active"` na hora) — reconsulta
       // o mesmo `checkGateSubscriber` do path `?email=`/`gate/verify`; se já
@@ -371,7 +391,7 @@ async function handleIndex(request: Request, env: Env): Promise<Response> {
           const outcome = await checkGateSubscriber(env, session.email);
           if (outcome.status === "active") {
             const setCookie = await issueSessionCookie(env.COOKIE_HMAC_SECRET, session.email);
-            return fullPageResponse(request, setCookie);
+            return fullPageResponse(request, env, setCookie);
           }
         }
       }

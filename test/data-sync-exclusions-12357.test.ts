@@ -86,6 +86,12 @@ describe("filtro do bisync dedicado de data/ (#12478)", () => {
     for (const g of bigGlobals) assert.ok(dataRules.includes(g), `global ausente no filtro de data/: ${g}`);
   });
 
+  it("#16955: temporário `.json.tmp-<pid>` fica fora dos dois syncs", () => {
+    // `*.tmp` não casa o sufixo com pid (41 arquivos subiram de máquinas Windows).
+    assert.ok(ruleLines(readFileSync(FILTERS, "utf8")).includes("- *.json.tmp-*"));
+    assert.ok(ruleLines(dataText).includes("- *.json.tmp-*"));
+  });
+
   it("os blocos dos dois arquivos nunca se misturam (marcadores próprios)", () => {
     assert.equal(extractGdriveDataFilterBlock(dataText), null);
     assert.equal(extractGdriveDataRootFilterBlock(readFileSync(FILTERS, "utf8")), null);
