@@ -48,9 +48,9 @@ Variáveis necessárias no `.env`: `KIT_API_KEY`, `KIT_CURSOS_API_KEY`, `BREVO_C
 A saída lista todos os nomes, em dois grupos. `arquivos-data` (também na simulação) olha as pastas tratadas; `varredura` (só na execução) olha o resto de `data/`, menos o que é retido.
 
 - **`arquivo com o endereço que precisa de mão`**: o comando achou a pessoa e não sabe reescrever o formato (`.patch`, `.yaml`, `.svg`...), ou trocou o endereço e deixou o registro. Abrir o arquivo, buscar a parte antes do `@`, apagar a linha ou o registro e rodar a simulação de novo. Sobra marcada como `possível menção em binário` pode ser de outro endereço: conferir abrindo.
-- **`formato que não consigo ler (N arquivos, sempre os mesmos)`**: binário, compactado, UTF-16, PDF, planilha, ZIP ou grande demais. O comando não sabe se a pessoa está ali, e a linha aparece em todo pedido (enquanto houver um desses arquivos, o código é 4). Conferir a lista inteira a cada pedido:
+- **`formato que não consigo ler (N arquivos, sempre os mesmos)`**: binário, compactado, UTF-16, PDF, planilha antiga (`.xls`), ZIP com conteúdo binário ou grande demais. O comando não sabe se a pessoa está ali, e a linha aparece em todo pedido (enquanto houver um desses arquivos, o código é 4). Conferir a lista inteira a cada pedido:
   1. Gravar os endereços, um por linha, num arquivo temporário fora do repositório e de `data/` (não digitar o endereço na linha de comando). Sem linhas vazias: casariam com tudo.
-  2. Extrair o texto conforme o formato e buscar com `grep -a -i -F -f <arquivo-de-endereços>`: `pdftotext arquivo.pdf -` (pacote poppler), `unzip -p arquivo.xlsx` (também `.docx`, `.zip`), `tar -xzOf arquivo.tar.gz`, `zcat arquivo.gz`, `iconv -f UTF-16 -t UTF-8 arquivo`.
+  2. Extrair o texto conforme o formato e buscar com `grep -a -i -F -f <arquivo-de-endereços>`: `pdftotext arquivo.pdf -` (pacote poppler), `unzip -p arquivo.zip`, `tar -xzOf arquivo.tar.gz`, `zcat arquivo.gz`, `iconv -f UTF-16 -t UTF-8 arquivo`.
   3. Achou: limpar à mão. Não conseguiu abrir: registrar no retorno ao pedido que o arquivo não foi conferido. Apagar o arquivo temporário.
 
 ## O que o comando faz
@@ -79,11 +79,13 @@ Se a própria pessoa voltar a se cadastrar, retirar o pedido (o endereço é ped
 npx tsx scripts/lgpd-forget.ts --desfazer
 ```
 
-Isso só tira o pedido desse registro. A lista de esquecimento da Clarice não tem comando de retirada, e a supressão nas plataformas de envio é à parte.
+O comando tira o pedido desse registro e da lista de esquecimento da Clarice (tabela, cópias do store e ledger), e apaga a linha mínima suprimida para o próximo rebuild reimportar a pessoa. Linha com bounce ou reclamação fica. A supressão nas plataformas de envio é à parte: liberar a blacklist no painel da Brevo e o cancelamento no Kit, senão o próximo sync volta a marcar a pessoa como suprimida.
 
 ## Limites
 
 - A API v4 do Kit não apaga assinante: para apagar o registro inteiro, usar o painel.
-- A varredura final procura os endereços como informados e achados. Arquivo de extensão desconhecida que é UTF-8 sem byte nulo é lido como texto, mas não é reescrito. Binário, compactado (`.tar.gz`, `.db.gz`), ZIP, XLSX, PDF e UTF-16 não são lidos: aparecem como `[conferir]`.
+- A varredura final procura os endereços como informados e achados. Arquivo de extensão desconhecida que é UTF-8 sem byte nulo é lido como texto, mas não é reescrito. ZIP, XLSX, DOCX, ODT e TAR (inclusive `.tar.gz`) são lidos por dentro e não são reescritos; se houver entrada binária, cifrada ou compactada de novo, o arquivo inteiro aparece como `[conferir]`. Binário, `.db.gz`, PDF, XLS/DOC antigos e UTF-16 também aparecem como `[conferir]`.
+- Variante de endereço (pontos e `+alias` do Gmail) em binário ou em arquivo acima de 300 MB é procurada nos bytes e vai para o remoto; dentro de compactado que não se lê, não.
+- A saída 3 só vale para o que o comando consulta: ele lista onde não olha (Stripe, apoia.se, MillionVerifier, abandono de carrinho, plataformas de anúncio, Gmail, vendas ainda não espelhadas).
 - Arquivo que perderia mais de 100 registros, que não é UTF-8 ou que tem inteiro grande demais não é reescrito e sai como falha, já na simulação.
 - Backups e versões antigas (inclusive no Drive) não são apagados pelo comando.
