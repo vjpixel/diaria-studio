@@ -1,9 +1,9 @@
 /**
  * test/box-slot2-alternancia-9474.test.ts (#9474)
  *
- * Retrospectiva do Mês e Artigo Especial se ALTERNAM no slot 2 (decisão do
- * editor, 02/10/2026): pin last-writer-wins; `--unpin` de um só solta o slot
- * se ele ainda aponta pro arquivo dele — nunca derruba o pin do outro.
+ * Pin no slot 2 é last-writer-wins; `--unpin` só solta o slot se ele ainda
+ * aponta pro arquivo de quem pede. `AE` é só o nome de outra caixa (a
+ * alternância com o Artigo Especial acabou, #16905).
  * Também cobre o parsing/edição cirúrgica do snippet `retrospectiva-apoiadores.md`.
  */
 import { describe, it, beforeEach, afterEach } from "node:test";
@@ -36,7 +36,7 @@ const base: BoxesDivulgacaoConfig = {
   boxes_divulgacao_auto: { enabled: true, pinned_slots: [1, 2] },
 };
 
-describe("applyBoxPin — alternância no slot 2", () => {
+describe("applyBoxPin — pin e unpin no slot 2", () => {
   it("pin é last-writer-wins: a Retrospectiva assume o slot do Artigo Especial", () => {
     const next = applyBoxPin(base, { slot: 2, filename: RETRO, pin: true });
     assert.equal(next.boxes_divulgacao!.slot2, RETRO);
@@ -285,15 +285,15 @@ describe("runUpdateRetrospectivaBox — integração com arquivos", () => {
   it("--unpin da Retrospectiva com o Artigo Especial no slot é no-op e não exige --temas", () => {
     const r = runUpdateRetrospectivaBox({ ...opts(), temas: undefined, cycle: undefined, unpin: true });
     assert.equal(r.action, "noop");
-    assert.match((r as { reason: string }).reason, /Artigo Especial/);
+    assert.match((r as { reason: string }).reason, /não é o box da Retrospectiva/);
     assert.equal(readFileSync(configPath, "utf8"), realishConfig);
   });
 
-  it("--unpin com um 3º valor no slot (drift) também é no-op, mas avisando que não é o parceiro", () => {
+  it("--unpin com um 3º valor no slot também é no-op, com o valor no motivo", () => {
     writeFileSync(configPath, realishConfig.replace(`"slot2": "${AE}"`, '"slot2": "outro-box.md"'));
     const r = runUpdateRetrospectivaBox({ ...opts(), temas: undefined, cycle: undefined, unpin: true });
     assert.equal(r.action, "noop");
-    assert.match((r as { reason: string }).reason, /nenhum dos 2 boxes/);
+    assert.match((r as { reason: string }).reason, /"outro-box\.md"/);
   });
 
   it("--unpin da Retrospectiva quando ELA é a dona: solta o slot sem tocar snippet nem state", () => {
@@ -305,7 +305,7 @@ describe("runUpdateRetrospectivaBox — integração com arquivos", () => {
     assert.equal(cfg.boxes_divulgacao!.slot2, RETRO);
   });
 
-  it("retomar o slot depois do Artigo Especial exige --force (canal box já done)", () => {
+  it("retomar o slot depois de outra caixa assumir exige --force (canal box já done)", () => {
     runUpdateRetrospectivaBox(opts());
     const cfg = JSON.parse(readFileSync(configPath, "utf8")) as BoxesDivulgacaoConfig;
     cfg.boxes_divulgacao!.slot2 = AE;
@@ -346,6 +346,54 @@ describe("runUpdateRetrospectivaBox — integração com arquivos", () => {
     assert.equal(readFileSync(configPath, "utf8"), realishConfig);
   });
 
+});
+
+describe("header legado não descreve mais a alternância (#16905)", () => {
+  const header = (recompensa: string, fecho: string) => `<!--
+nome: Retrospectiva do Mês
+categoria: Retrospectiva
+retrospectiva-apoiadores.md — box de divulgação da Retrospectiva do Mês
+(recompensa ${recompensa}). Slot 2, ALTERNANDO com
+artigo-especial-apoiadores.md (quem publica por último ocupa o slot, #9474).
+Reescrito por scripts/update-retrospectiva-box.ts (/diaria-mensal-apoiadores)
+${fecho}
+-->`;
+  const FECHO_LISTA = `a cada ciclo — não editar título/parágrafo dos temas/URL do CTA à mão aqui, o
+próximo ciclo sobrescreve (o bloco do tier, parágrafo + lista de benefícios,
+segue estável). Formato: context/snippets/README.md.`;
+  const FECHO_GERAL = `a cada ciclo — não editar título/parágrafo dos temas/URL do CTA à mão aqui, o
+próximo ciclo sobrescreve (o texto geral dos apoiadores segue estável). Formato: context/snippets/README.md.`;
+
+  it("header atual não fala em alternância nem no Artigo Especial", () => {
+    assert.doesNotMatch(RETROSPECTIVA_BOX_HEADER, /altern|artigo/i);
+  });
+
+  for (const [recompensa, fecho] of [
+    ["Mantenedor/Patrono, R$25+", FECHO_LISTA],
+    ["Conselho/Núcleo, R$25+", FECHO_LISTA],
+    ["Conselho/Núcleo", FECHO_GERAL],
+    ["a partir do Clube, #12613", FECHO_GERAL],
+    ["a partir do Clube, R$10+, #12613", FECHO_LISTA],
+  ]) {
+    it(`migra o header "${recompensa}" com expires já gravado, LF e CRLF`, () => {
+      const legacy = header(recompensa, fecho).replace("<!--\n", "<!--\nexpires: 2026-12-31\n");
+      const expected = `${RETROSPECTIVA_BOX_HEADER.replace("<!--\n", "<!--\nexpires: 2026-12-31\n")}\n\n${APPROVED_BODY_2609}`;
+      const live = `${legacy}\n\n${APPROVED_BODY_2609}`;
+      assert.equal(applyRetrospectivaBoxUpdate(live, INPUT), expected);
+      assert.equal(
+        applyRetrospectivaBoxUpdate(live.replace(/\n/g, "\r\n"), INPUT),
+        expected.replace(/\n/g, "\r\n"),
+      );
+    });
+  }
+
+  it("header editado à mão perde só a frase da alternância", () => {
+    const edited = header("a partir do Clube, #12613", "nota do editor");
+    const next = applyRetrospectivaBoxUpdate(`${edited}\n\n${APPROVED_BODY_2609}`, INPUT);
+    assert.doesNotMatch(next, /ALTERNANDO|artigo-especial/);
+    assert.ok(next.includes("Pinado no slot 2 (#9474).\nReescrito"));
+    assert.ok(next.includes("nota do editor"));
+  });
 });
 
 describe("box da Retrospectiva pinado de fato RENDERIZA no slot 2 (cross-módulo com stitch-newsletter.ts)", () => {
