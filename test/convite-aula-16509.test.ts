@@ -8,6 +8,10 @@ import { chaveEmail, lerContatosBrevo, linkAssinatura, montarConvite, type Conta
 import { run } from "../scripts/list-convite-aula.ts";
 import { resolveSubscribeUtm } from "../workers/poll/src/subscribe.ts";
 
+// Formas das respostas: GET /v3/contacts
+// (https://developers.brevo.com/reference/get-contacts), GET /v3/smtp/blockedContacts
+// (https://developers.brevo.com/reference/get-transac-blocked-contacts) e os estados de
+// assinante do Kit (https://developers.kit.com/api-reference/subscribers/list-subscribers).
 const inscrito = (email: string, estado = "active") => ({ email, estado, nome: null });
 const contato = (id: number, email: string, extra: Partial<ContatoBrevo> = {}): ContatoBrevo => ({
   id,
