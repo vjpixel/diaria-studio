@@ -9,7 +9,9 @@
  *    automação nossa (a pessoa não fez nada);
  *  - cancelamento no Kit em dia igual ou posterior ao da saída (store e
  *    snapshots diários): se está ativo agora, foi reativado. A reativação não
- *    muda `created_at` nem dispara `activate`;
+ *    muda `created_at` nem dispara `activate`. Vale também o descadastro que
+ *    NÓS fizemos, dos logs locais: o do próprio dia ainda não está no store
+ *    (#16997);
  *  - webhook `activate` recebido depois da saída.
  * Quem NÓS reativamos em lote (`data/kit-frio/reativacao-*.jsonl`, #11801)
  * nunca sai `confirmada`: `active` ali não prova ato da pessoa. Sem esses
@@ -233,11 +235,43 @@ function readBulkReactivations(dir: string): { ids: Set<number>; emails: Set<str
   }
 }
 
-/** Cancelamentos vistos no store (roster e webhook) e nos snapshots diários. */
+/** Logs locais (relativos a `data/`) com os `kit_unsubscribed` feitos por nós. */
+const OUR_UNSUB_LOGS = ["brevo-diaria/transactional-unsubs-log.jsonl", "brevo-diaria/kit-sem-abertura-log.jsonl"];
+
+/** `ts` dos descadastros feitos por nós. Arquivo ausente = nenhum; ilegível LANÇA. */
+function readOurCancellations(paths: string[], kitSubscriberId: number): string[] {
+  const out: string[] = [];
+  for (const path of paths) {
+    let raw: string;
+    try {
+      raw = readFileSync(path, "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw e;
+    }
+    for (const [i, line] of raw.split("\n").entries()) {
+      if (!line.trim()) continue;
+      let rec: { event?: unknown; ts?: unknown; kit_subscriber_id?: unknown };
+      try {
+        rec = JSON.parse(line);
+      } catch {
+        // A mensagem do JSON.parse cita a linha, que tem e-mail.
+        throw new Error(`${path}: linha ${i + 1} ilegível`);
+      }
+      if (rec.event !== "kit_unsubscribed" || rec.kit_subscriber_id !== kitSubscriberId) continue;
+      if (typeof rec.ts !== "string") throw new Error(`${path}: linha ${i + 1} sem ts`);
+      out.push(rec.ts);
+    }
+  }
+  return out;
+}
+
+/** Cancelamentos vistos no store (roster e webhook), nos snapshots diários e nos nossos logs. */
 export function kitCancellationsFromStore(
   dbPath: string = DEFAULT_DB_PATH,
   snapshotRoot: string = snapshotRootDefault(dirname(dirname(dbPath))),
   reativacaoDir: string = join(dirname(dirname(dbPath)), "kit-frio"),
+  ourLogPaths: string[] = OUR_UNSUB_LOGS.map((p) => join(dirname(dirname(dbPath)), p)),
 ): ReadKitCancellations {
   const byDate = new Map<string, Set<number>>();
   const cancelledOn = (date: string) => {
@@ -269,7 +303,7 @@ export function kitCancellationsFromStore(
       db.close();
     }
     const fromSnapshots = listSubscriberStateSnapshotDates(snapshotRoot).filter((d) => cancelledOn(d).has(kitSubscriberId));
-    return [...fromStore, ...fromSnapshots];
+    return [...fromStore, ...fromSnapshots, ...readOurCancellations(ourLogPaths, kitSubscriberId)];
   };
   read.reativadoPorNos = (kitSubscriberId, email) => {
     if (bulk === undefined) bulk = readBulkReactivations(reativacaoDir);

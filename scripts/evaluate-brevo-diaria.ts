@@ -396,7 +396,8 @@ import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { brevoGet, brevoPut } from "./lib/brevo-client.ts";
 import { syncTransactionalUnsubs, transactionalUnsubDeps } from "./sync-brevo-transactional-unsubs-to-kit.ts";
-import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, registrarAmbiguo, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, parseOnlyIds, selectExits, onlyIdsMessage, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
+import { conferirInscricaoAposSaida, kitActivationsFromStore, kitCancellationsFromStore, MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, parseOnlyIds, selectExits, onlyIdsMessage, type ReadKitActivations, type ReadKitCancellations, type RegistrarAmbiguo, type AmbiguidadeMotivo } from "./lib/reinscricao-apos-saida.ts"; // #16442
+import { registrarEAvisarAmbiguo } from "./lib/reinscricao-ambigua-alarm.ts"; // #16998
 import { eventTimestampMs, latestEventTime } from "./lib/brevo-stats.ts";
 import {
   buildDuplicateWindowEntry,
@@ -3880,7 +3881,7 @@ export async function main(): Promise<number> {
     kitApiKey,
     appendDuplicateWindowLog: appendBrevoKitDuplicateWindowLog, // #6705
     appendKitSemAberturaLog: (line) => appendFileWithRetry(DEFAULT_KIT_SEM_ABERTURA_LOG_PATH, line), // #10437
-    registrarKitAmbiguo: (id, motivo) => registrarAmbiguo("evaluate", id, motivo), // #16442
+    registrarKitAmbiguo: (id, motivo) => registrarEAvisarAmbiguo("evaluate", id, motivo), // #16442
     maxUnsubs,
     onlyIdsKitSemAbertura: onlyIds["only-ids-kit-sem-abertura"],
     kitDoiFormId: platformConfig.kit?.doiFormId, // #9835
