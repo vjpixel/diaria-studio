@@ -40,7 +40,13 @@
  * mesmo plano não toca o que saiu `ok`; o resto é reavaliado, e o comentário
  * já publicado é reconhecido pelo marcador do plano. O marcador (no privado, o
  * registro em `data/`) guarda o hash do conteúdo: mudar o conteúdo depois de
- * publicado falha o item, e a decisão nova vai com outro `plano`.
+ * publicado falha o item, e a decisão nova vai com outro `plano`. A rota leva
+ * um marcador próprio do plano: rota igual de outra rodada não conta como feita.
+ *
+ * Item barrado (comentário novo, claim, issue fechada) com só um dos dois passos
+ * publicado, rota ou comentário, sai `falhou`; com os dois ou nenhum, `pulado`.
+ * A rota é reconhecida pelo comentário dela: se o `route-issue.ts` mudou labels
+ * e caiu antes de comentar, a retomada barrada não enxerga essa escrita.
  *
  * ## `--dry-run`
  *
@@ -194,6 +200,9 @@ export function applyMarker(plano: string, hash?: string): string {
   return `<!-- desbloqueia-apply: plano=${plano}${hash ? ` hash=${hash}` : ""} -->`;
 }
 
+/** Vai no fim do comentário de roteamento; prefixo distinto do `applyMarker`. */
+const routeMarker = (plano: string): string => `<!-- desbloqueia-apply-rota: plano=${plano} -->`;
+
 /** Casa o marcador do plano, com ou sem hash (grupo 1). */
 const markerPattern = (plano: string): RegExp =>
   new RegExp(`<!-- desbloqueia-apply: plano=${plano.replace(/\./g, "\\.")}(?: hash=([0-9a-f]+))? -->`, "g");
@@ -270,9 +279,10 @@ function readSeenComments(item: ApplyItem, number: number): Set<string> {
   return new Set((dump.comments as Array<{ createdAt?: string; body?: string }>).map(commentKey));
 }
 
-/** O roteamento que este item publica (para não contar como comentário novo ao retomar). */
-function isOwnRoute(body: string, item: ApplyItem): boolean {
+/** O roteamento que este item publica neste plano. */
+function isOwnRoute(body: string, item: ApplyItem, plano: string): boolean {
   if (!item.track || parseRouteIssueMarkerAtStart(body) !== item.track) return false;
+  if (!body.trimEnd().endsWith(routeMarker(plano))) return false;
   const reason = item.reason ? ` — ${item.reason}` : ".";
   return body.includes(`Roteado para **${item.track}**${reason}`);
 }
@@ -306,7 +316,7 @@ function skipReason(
       !seen.has(commentKey(c)) &&
       !hasMarker(c.body, plano) &&
       !isClaimLifecycleComment(c.body) &&
-      !isOwnRoute(c.body, item),
+      !isOwnRoute(c.body, item, plano),
   );
   return novo ? `comentário novo depois da leitura (${novo.author || "?"}, ${novo.createdAt})` : null;
 }
@@ -395,13 +405,16 @@ function applyItem(item: ApplyItem, plano: string, d: Deps, progress: Progress):
   const published = trusted.filter((c) => hasMarker(c.body, plano)).at(-1);
   const posted = published !== undefined;
   const { steps } = progress;
-  /** Comentado e não roteado é falha parcial (exit 1), nunca `pulado`. */
-  const halted = (reason: string, partial: boolean): Omit<ItemResult, "ref"> => {
-    if (!partial) return { status: "pulado", detail: reason };
-    return { status: "falhou", detail: `${steps.join(", ") || "comentário já publicado por este plano"}; não roteada: ${reason}` };
+  /** Só um dos dois passos publicado é falha parcial (exit 1), nunca `pulado`. */
+  const halted = (reason: string, commented: boolean): Omit<ItemResult, "ref"> => {
+    const routed = thread.comments.some((c) => isTrustedCommentAuthor(c) && isOwnRoute(c.body, item, plano));
+    if (item.action === "rotear" || !item.track || commented === routed) return { status: "pulado", detail: reason };
+    const feito = steps.join(", ") || (commented ? "comentário já publicado por este plano" : "rota já publicada por este plano");
+    const falta = commented ? "não roteada" : "decisão não registrada na issue";
+    return { status: "falhou", detail: `${feito}; ${falta}: ${reason}` };
   };
   const skip = skipReason(thread, item, seen, plano, target, d);
-  if (skip) return halted(skip, posted && !!item.track && !trusted.some((c) => isOwnRoute(c.body, item)));
+  if (skip) return halted(skip, posted);
 
   const body = buildComment(item, plano, d.now(), repo, number);
   const publicText = [
@@ -474,6 +487,7 @@ function applyItem(item: ApplyItem, plano: string, d: Deps, progress: Progress):
       sessao: item.sessao ?? "develop",
       clearDecisionLabel: item.clearDecisionLabel,
       overrideDecision: item.overrideDecision,
+      commentTrailer: routeMarker(plano),
       triagedAt: new Date(lido).toISOString(),
       sessionId: d.sessionId,
       claimRegistry: d.claimRegistry,
