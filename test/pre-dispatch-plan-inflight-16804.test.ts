@@ -6,7 +6,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main, type Runner } from "../scripts/check-pre-dispatch-claim.ts";
@@ -116,4 +116,12 @@ describe("plano de outra sessão no pre-dispatch (#16804)", () => {
     });
     withRepo({ ...PLAN, preempted_by: "edicao" }, (root) => assert.equal(find(root).size, 0));
   });
+});
+
+// #16937: o coordenador pula por motivo; sem o ramo, `plan-em-voo` sai sem soltar claims.
+it("skills overnight e develop roteiam o motivo plan-em-voo soltando as claims (#16937)", () => {
+  for (const skill of ["diaria-overnight", "diaria-develop"]) {
+    const text = readFileSync(new URL(`../.claude/skills/${skill}/SKILL.md`, import.meta.url), "utf8");
+    assert.match(text, /`plan-em-voo` \(#16804[^)]*\) → [^;]*unclaim-issue/, skill);
+  }
 });
