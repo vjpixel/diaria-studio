@@ -368,6 +368,8 @@ export function partitionRetidoCandidates(
 export interface Gate2Result {
   ok: boolean;
   reason?: string;
+  /** #17134: avisos que não bloqueiam (vereditos de hub sem fonte lida, #17126). */
+  warnings?: string[];
   /** Presente quando a reprovação veio da condição 3 (`retido-para-editor`,
    * #10294) — o chamador tira só ESTE PR do lote em vez de travar o lote.
    * `true` = retido de fato; `null` = sinal ilegível no instante do merge
@@ -460,7 +462,7 @@ export function revalidateGate2(runner: TrainRunner, prNumber: number, sessionId
 
   const claims = runner.exec("npx", ["tsx", "scripts/check-pr-session-claims.ts", "--pr", String(prNumber), "--session-id", sessionId ?? ""]);
   if (!claims.ok) return { ok: false, reason: `claims: ${claims.stderr || claims.stdout}` };
-  return { ok: true };
+  return hub.warnings ? { ok: true, warnings: hub.warnings.map((w) => `PR #${prNumber}: ${w}`) } : { ok: true };
 }
 
 export interface IntegrationBranchResult {
@@ -722,6 +724,8 @@ export interface MergeTrainBatchResult {
   /** #13645: o merge solo achou a PR já MERGED (mergeada fora do trem) e
    * devolveu ok sem mergear nada. */
   alreadyMerged?: boolean;
+  /** #17134: `Gate2Result.warnings` das PRs mergeadas (só com `ok`). */
+  warnings?: string[];
 }
 
 const SHA40 = /^[0-9a-f]{40}$/;
@@ -917,8 +921,10 @@ export function mergeTrainBatch(
   // #13388: PR mergeada fora do trem entre a descoberta e o merge é terminal
   // ok — fora da revalidação do Gate 2 e do fechamento (já está MERGED).
   const pendingPrs = batch.prs.filter((pr) => !confirmMerged(runner, pr));
+  const gateWarnings: string[] = [];
   for (const pr of pendingPrs) {
     const gate = revalidateGate2(runner, pr, opts.sessionId);
+    gateWarnings.push(...(gate.warnings ?? []));
     if (!gate.ok) {
       return {
         ok: false,
@@ -1038,7 +1044,11 @@ export function mergeTrainBatch(
   }
 
   const warnings = [...(syncWarning ? [syncWarning] : []), ...closeFailures];
-  return warnings.length > 0 ? { ok: true, error: warnings.join("; ") } : { ok: true };
+  return {
+    ok: true,
+    ...(warnings.length > 0 ? { error: warnings.join("; ") } : {}),
+    ...(gateWarnings.length > 0 ? { warnings: gateWarnings } : {}),
+  };
 }
 
 export interface CleanupResult {
@@ -1213,8 +1223,9 @@ export function mergeSoloPr(runner: TrainRunner, prNumber: number, opts: MergeSo
     const mergeOk = merge.ok || confirmMerged(runner, prNumber);
     if (!mergeOk) return { ok: false, error: `gh pr merge --squash falhou (confirmado via gh pr view --json state,mergedAt): ${merge.stderr}` };
     const syncNote = syncLocalCheckoutAfterMerge(runner);
-    if (syncNote) return { ok: true, error: `merge OK (confirmado); ${syncNote} (não bloqueante)` };
-    return { ok: true };
+    const extra = gate.warnings ? { warnings: gate.warnings } : {};
+    if (syncNote) return { ok: true, error: `merge OK (confirmado); ${syncNote} (não bloqueante)`, ...extra };
+    return { ok: true, ...extra };
   } finally {
     runner.exec("npx", ["tsx", "scripts/lib/session-registry.ts", "merge-lock-release", "--kind", opts.kind, "--session-id", opts.sessionId]);
   }
@@ -1292,6 +1303,8 @@ export interface TrainBatchOutcome {
     | "retido"
     | "retido-ilegivel";
   detail: string;
+  /** #17134: avisos não bloqueantes das PRs que este outcome mergeou. */
+  warnings?: string[];
   /**
    * #13509: runs de CI do PR-trem consumidos por ESTE outcome — 1 quando o
    * `pollTrainCi` do lote rodou (inclusive PR-trem de 1, #10997/#13461, e
@@ -1511,7 +1524,7 @@ export async function runMergeTrain(
           : result.retidoIlegivel
             ? "retido-ilegivel"
             : "retido";
-      outcomes.push({ batch, status: soloStatus, detail: result.error ?? "sem trem — merge solo", ciRuns: 0 });
+      outcomes.push({ batch, status: soloStatus, detail: result.error ?? "sem trem — merge solo", ciRuns: 0, ...(result.warnings ? { warnings: result.warnings } : {}) });
       continue;
     }
 
@@ -1623,6 +1636,7 @@ export async function runMergeTrain(
         runner.exec("gh", ["pr", "close", String(trainPrNumber)]);
       }
       cleanupIntegrationBranch(runner, branchName, integ.worktreePath, mainCwd);
+      const mergedWarnings = mergeResult.warnings ? { warnings: mergeResult.warnings } : {};
       if (mergeResult.ok && batch.prs.length === 1) {
         // #10997: PR sozinho revalidado sobre a base atual (veio de um lote
         // vermelho, ou, #13461, de um merge solo com a base fora do HEAD).
@@ -1633,6 +1647,7 @@ export async function runMergeTrain(
           // #15729: avisos do fechamento (branch preservada etc.) acompanham a descrição, não a substituem.
           detail: `revalidado sobre a base atual (PR-trem #${trainPrNumber}, CI verde) e squash-mergeado (${why})${mergeResult.error ? `; avisos: ${mergeResult.error}` : ""}`,
           ciRuns: 1,
+          ...mergedWarnings,
         });
       } else if (mergeResult.staleBase) {
         // #13461: a base andou entre o CI do PR-trem e o merge (outra sessão
@@ -1653,7 +1668,7 @@ export async function runMergeTrain(
           });
         }
       } else if (mergeResult.ok) {
-        outcomes.push({ batch, status: "merged", detail: `PR-trem #${trainPrNumber} squash-mergeado${mergeResult.error ? `; avisos: ${mergeResult.error}` : ""}`, ciRuns: 1 });
+        outcomes.push({ batch, status: "merged", detail: `PR-trem #${trainPrNumber} squash-mergeado${mergeResult.error ? `; avisos: ${mergeResult.error}` : ""}`, ciRuns: 1, ...mergedWarnings });
       } else if (mergeResult.retidoPr !== undefined) {
         // #10294: 1 PR do lote ficou retido para o editor DEPOIS da
         // descoberta. Nunca prende o resto: o retido sai (terminal
