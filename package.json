@@ -45,7 +45,7 @@
     "sync-env": "tsx scripts/sync-env.ts"
   },
   "dependencies": {
-    "dotenv": "^16.0.0",
+    "dotenv": "^18.0.10",
     "fast-xml-parser": "^5.12.1",
     "papaparse": "^5.7.2",
     "puppeteer": "^26.3.0",
