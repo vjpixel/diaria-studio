@@ -10,6 +10,7 @@
  * `data[].total_value.value`; exige `threads_basic` + `threads_manage_insights`
  * (https://developers.facebook.com/docs/threads/insights). TikTok e X não têm
  * coleta: registro manual por `scripts/social-followers-record.ts`.
+ *
  * Task diária que grava `followers_count` do Instagram (@diar.ia.br) e do
  * Facebook num arquivo append-only, `data/metrics/social-followers.jsonl` —
  * 1 linha por plataforma por dia. `scripts/lib/social-followers.ts` (núcleo
@@ -62,6 +63,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { isMainModule } from "./lib/cli-args.ts";
+import { unixSecondsToBrtDate } from "./lib/beehiiv-publish-date.ts";
 import { DEFAULT_FACEBOOK_PAGE_SLUG, loadFacebookPagesConfig, resolveFacebookPages } from "./lib/facebook-pages.ts"; // #10458
 import {
   daysToAppend,
@@ -96,7 +98,11 @@ export interface CollectResult {
   followersCount: number | null;
   error: string | null;
   written: boolean;
+  /** Pulada porque o registro de hoje é manual. */
+  manualToday?: boolean;
 }
+
+const notJson = (status: number): string => `resposta não é JSON (HTTP ${status})`;
 
 /** GET `{id}?fields=followers_count` — mesma chamada pros dois (IG Business
  *  Account e FB Page usam o mesmo shape de resposta). Nunca lança: erro de
@@ -114,7 +120,7 @@ async function fetchFollowersCount(
     const res = await fetchImpl(url, { headers: { Authorization: `Bearer ${accessToken}` } });
     const body = (await res.json().catch(() => null)) as { followers_count?: number; error?: { message?: string } } | null;
     if (!res.ok || !body) {
-      const msg = body?.error?.message ?? `HTTP ${res.status}`;
+      const msg = body?.error?.message ?? (res.ok ? notJson(res.status) : `HTTP ${res.status}`);
       return { followersCount: null, error: msg };
     }
     if (typeof body.followers_count !== "number") {
@@ -141,7 +147,7 @@ async function fetchTotal(
     const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
     const body = (await res.json().catch(() => null)) as { message?: string; error?: { message?: string } } | null;
     if (!res.ok || !body) {
-      return { followersCount: null, error: body?.error?.message ?? body?.message ?? `HTTP ${res.status}` };
+      return { followersCount: null, error: body?.error?.message ?? body?.message ?? (res.ok ? notJson(res.status) : `HTTP ${res.status}`) };
     }
     const n = pick(body);
     if (typeof n !== "number" || !Number.isFinite(n) || n < 0) return { followersCount: null, error: `resposta sem ${field}` };
@@ -161,18 +167,18 @@ function ensureDir(fullPath: string): void {
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 }
 
-/** Já existe amostra desta plataforma NESTE dia? Evita linha duplicada se a
+/** Amostra desta plataforma NESTE dia, se houver (a última vence). Evita linha duplicada se a
  *  task rodar 2× no mesmo dia (retry manual, cron sobreposto). Fail-soft:
  *  arquivo ausente/ilegível conta como "não existe ainda". */
-function hasSampleForToday(outputPath: string, platform: SocialPlatform, date: string, page?: string): boolean {
-  if (!existsSync(outputPath)) return false;
+function sampleForToday(outputPath: string, platform: SocialPlatform, date: string, page?: string): SocialFollowerSample | undefined {
+  if (!existsSync(outputPath)) return undefined;
   try {
     const { samples } = parseSocialFollowersJsonl(readFileSync(outputPath, "utf8"));
     // #10458: idempotência por (plataforma, página, dia).
     const want = followerSamplePage({ page });
-    return samples.some((s) => s.platform === platform && s.date === date && followerSamplePage(s) === want);
+    return samples.filter((s) => s.platform === platform && s.date === date && followerSamplePage(s) === want).at(-1);
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -205,7 +211,7 @@ export async function collectSocialFollowers(opts: CollectOptions = {}): Promise
   const env = opts.env ?? (process.env as Record<string, string | undefined>);
   const fetchImpl = opts.fetchImpl ?? fetch;
   const outputPath = resolve(process.cwd(), opts.outputPath ?? DEFAULT_OUTPUT_PATH);
-  const date = now().toISOString().slice(0, 10);
+  const date = unixSecondsToBrtDate(Math.floor(now().getTime() / 1000));
 
   type Target = {
     platform: SocialPlatform;
@@ -281,8 +287,10 @@ export async function collectSocialFollowers(opts: CollectOptions = {}): Promise
       results.push({ ...base, followersCount: null, error: `credencial ausente (${t.missingVars.join(", ")})`, written: false });
       continue;
     }
-    if (hasSampleForToday(outputPath, t.platform, date, t.page)) {
-      results.push({ ...base, followersCount: null, error: null, written: false });
+    const existing = sampleForToday(outputPath, t.platform, date, t.page);
+    if (existing) {
+      const manual = existing.source === "manual" ? { manualToday: true } : {};
+      results.push({ ...base, followersCount: null, error: null, written: false, ...manual });
       continue;
     }
     const { followersCount, error } = t.fetchCount
@@ -406,7 +414,7 @@ async function main(): Promise<void> {
     } else if (r.written) {
       console.log(`OK ${label(r)}: followers_count=${r.followersCount}`);
     } else {
-      console.log(`SKIP ${label(r)}: amostra de hoje já existe`);
+      console.log(`SKIP ${label(r)}: ${r.manualToday ? "amostra de hoje é manual, API não gravada" : "amostra de hoje já existe"}`);
     }
   }
   // Falha de 1 plataforma não é fatal (fail-soft) — mas sinaliza pro

@@ -74,21 +74,22 @@ export function seriesFromSamples(samples: readonly SocialFollowerSample[]): Sco
   return out;
 }
 
-/** Linhas de `data/youtube-analytics/channel.jsonl`; dia sem `subscriberCount` não conta. @pure */
-export function youtubeReadingsFromJsonl(content: string): ScoreboardReading[] {
-  const out: ScoreboardReading[] = [];
-  for (const line of content.split("\n")) {
-    if (!line.trim()) continue;
+/** Linhas de `data/youtube-analytics/channel.jsonl`; dia sem `subscriberCount` não conta (e não é erro). @pure */
+export function youtubeReadingsFromJsonl(content: string): { readings: ScoreboardReading[]; invalidLines: number[] } {
+  const readings: ScoreboardReading[] = [];
+  const invalidLines: number[] = [];
+  content.split("\n").forEach((line, i) => {
+    if (!line.trim()) return;
+    let o: { date?: unknown; subscriberCount?: unknown } | null = null;
     try {
-      const o = JSON.parse(line) as { date?: unknown; subscriberCount?: unknown };
-      if (typeof o.date === "string" && typeof o.subscriberCount === "number") {
-        out.push({ date: o.date, count: o.subscriberCount, origin: "API" });
-      }
+      o = JSON.parse(line);
     } catch {
-      continue;
+      // cai no `invalidLines` abaixo
     }
-  }
-  return out;
+    if (typeof o?.date !== "string") invalidLines.push(i + 1);
+    else if (typeof o.subscriberCount === "number") readings.push({ date: o.date, count: o.subscriberCount, origin: "API" });
+  });
+  return { readings, invalidLines };
 }
 
 function addDaysIso(iso: string, days: number): string {

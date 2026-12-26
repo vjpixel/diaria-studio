@@ -1,7 +1,7 @@
 /** #16966 — placar mensal, registro manual e coleta de LinkedIn/Threads. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildScoreboard, buildScoreboardMonth, seriesFromSamples, youtubeReadingsFromJsonl } from "../scripts/lib/social-scoreboard.ts";
@@ -60,9 +60,30 @@ describe("placar mensal (#16966)", () => {
   });
 
   it("YouTube sem subscriberCount não conta; Facebook só a página diaria", () => {
-    assert.equal(youtubeReadingsFromJsonl('{"date":"2026-12-31","subscriberCount":null}\nlixo\n').length, 0);
+    assert.deepEqual(youtubeReadingsFromJsonl('{"date":"2026-12-31","subscriberCount":null}\nlixo\n'), {
+      readings: [],
+      invalidLines: [2],
+    });
     const s = seriesFromSamples([{ date: "2026-12-31", platform: "facebook", followersCount: 3, page: "outra" }]);
     assert.equal(s.facebook, undefined);
+  });
+
+  it("falha de leitura e linha inválida aparecem; arquivo ausente não", () => {
+    const root = mkdtempSync(join(tmpdir(), "scoreboard-"));
+    try {
+      mkdirSync(join(root, "data", "youtube-analytics"), { recursive: true });
+      // Diretório no lugar do arquivo: leitura falha com erro diferente de ENOENT.
+      mkdirSync(join(root, "data", "metrics", "kit-active-history.jsonl"), { recursive: true });
+      writeFileSync(join(root, "data", "youtube-analytics", "channel.jsonl"), "lixo\n");
+      clearAdsCache();
+      const { scoreboardErrors } = buildAdsData(root);
+      assert.equal(scoreboardErrors.length, 2, scoreboardErrors.join(" | "));
+      assert.match(scoreboardErrors.join(" "), /channel\.jsonl.*linha\(s\) inválida\(s\) 1/);
+      assert.match(scoreboardErrors.join(" "), /falha ao ler .*kit-active-history/);
+    } finally {
+      clearAdsCache();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("buildAdsData monta o placar das três fontes", () => {
@@ -73,13 +94,14 @@ describe("placar mensal (#16966)", () => {
       writeFileSync(join(root, "data", "youtube-analytics", "channel.jsonl"), '{"date":"2026-12-25","subscriberCount":93}\n');
       writeFileSync(
         join(root, "data", "metrics", "kit-active-history.jsonl"),
-        '{"dia":"2026-12-25","captured_at":"2026-12-25T10:00:00Z","count":1207,"asOf":null}\n',
+        '{"dia":"2026-12-25","captured_at":"2026-12-25T10:00:00Z","count":1192,"asOf":null}\n' +
+          '{"dia":"2026-12-25","captured_at":"2026-12-25T11:00:00Z","count":1,"asOf":null}\n',
       );
       clearAdsCache();
       const dec = buildAdsData(root, { now: () => new Date("2026-12-26T12:00:00Z") }).scoreboard[0];
       assert.equal(dec.month, "2026-12");
       assert.equal(dec.rows.find((x) => x.channel === "youtube")!.current!.count, 93);
-      assert.equal(dec.newsletter.current!.count, 1207);
+      assert.equal(dec.newsletter.current!.count, 1192);
       assert.equal(dec.rows.find((x) => x.channel === "x")!.current, null);
     } finally {
       clearAdsCache();
@@ -100,6 +122,17 @@ describe("registro manual (#16966)", () => {
       ["--platform", "x", "--count", "10", "--origin", "perfil", "--date", "2026-02-30"],
     ]) {
       assert.ok("error" in buildManualSample(argv, now), argv.join(" "));
+    }
+  });
+
+  it("não cria data/ inexistente", () => {
+    const dir = mkdtempSync(join(tmpdir(), "record-"));
+    try {
+      const out = join(dir, "data", "metrics", "f.jsonl");
+      assert.equal(record(["--platform", "x", "--count", "10", "--origin", "perfil"], out, now), 1);
+      assert.equal(existsSync(join(dir, "data")), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
@@ -141,6 +174,21 @@ describe("coleta LinkedIn e Threads (#16966)", () => {
       await collectSocialFollowers({ now: () => new Date("2026-12-31T10:00:00Z"), outputPath: out, env, fetchImpl, config: {} });
       const { samples } = parseSocialFollowersJsonl(readFileSync(out, "utf8"));
       assert.deepEqual(samples.map((s) => [s.platform, s.followersCount]), [["linkedin", 634], ["threads", 11]]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("data em BRT, amostra manual sinalizada e resposta não-JSON nomeada", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "collect-"));
+    try {
+      const out = join(dir, "f.jsonl");
+      writeFileSync(out, '{"date":"2026-12-30","platform":"linkedin","followersCount":600,"source":"manual","origin":"painel"}\n');
+      const html = (async () => ({ ok: true, status: 200, json: async () => Promise.reject(new Error("html")) }) as unknown as Response) as typeof fetch;
+      // 01:00 UTC de 31/12 ainda é 30/12 em BRT.
+      const res = await collectSocialFollowers({ now: () => new Date("2026-12-31T01:00:00Z"), outputPath: out, env, fetchImpl: html, config: {} });
+      assert.equal(res.find((v) => v.platform === "linkedin")!.manualToday, true);
+      assert.equal(res.find((v) => v.platform === "threads")!.error, "resposta não é JSON (HTTP 200)");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -44,7 +44,7 @@ export const SOCIAL_PLATFORMS = ["linkedin", "instagram", "tiktok", "youtube", "
 export type SocialPlatform = (typeof SOCIAL_PLATFORMS)[number];
 
 /** 1 linha do JSONL — 1 leitura de `followers_count` de 1 plataforma em 1
- *  dia. `date` é `YYYY-MM-DD` (dia UTC da coleta, não o instante —
+ *  dia. `date` é `YYYY-MM-DD` (dia BRT da coleta, não o instante —
  *  a task roda 1×/dia, então a granularidade é dia, igual ao resto da
  *  `/ads`). */
 export interface SocialFollowerSample {

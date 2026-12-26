@@ -137,6 +137,8 @@ export interface AdsSnapshot {
   /** #16966 — placar mensal (7 redes + ativos do Kit), mês mais recente
    *  primeiro. Fonte ausente deixa a linha sem leitura, nunca em zero. */
   scoreboard: ScoreboardMonth[];
+  /** Falhas de leitura e linhas inválidas das fontes do placar. */
+  scoreboardErrors: string[];
 }
 
 /** Camada "seguidores ganhos por dia" (#8260) — 1 série de saldo por
@@ -181,24 +183,38 @@ function loadFollowersLayer(path: string): AdsFollowersLayer | null {
   };
 }
 
-function readOrEmpty(path: string): string {
+/** Só ENOENT é "ausente"; outra falha (arquivo travado pelo Drive etc.) vai em `errors`. */
+function readOrEmpty(path: string, errors: string[]): string {
   try {
     return readFileSync(path, "utf8");
-  } catch {
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") errors.push(`falha ao ler ${path}: ${(e as Error).message}`);
     return "";
   }
 }
 
-function loadScoreboard(followersPath: string, youtubePath: string, kitHistoryPath: string, nowMs: number): ScoreboardMonth[] {
-  const series = seriesFromSamples(parseSocialFollowersJsonl(readOrEmpty(followersPath)).samples);
+const badLines = (file: string, lines: number[]): string => `${file}: linha(s) inválida(s) ${lines.join(", ")}`;
+
+function loadScoreboard(
+  followersPath: string,
+  youtubePath: string,
+  kitHistoryPath: string,
+  nowMs: number,
+): { scoreboard: ScoreboardMonth[]; scoreboardErrors: string[] } {
+  const errors: string[] = [];
+  const followers = parseSocialFollowersJsonl(readOrEmpty(followersPath, errors));
+  if (followers.errors.length) errors.push(badLines("social-followers.jsonl", followers.errors.map((e) => e.line)));
+  const youtube = youtubeReadingsFromJsonl(readOrEmpty(youtubePath, errors));
+  if (youtube.invalidLines.length) errors.push(badLines("channel.jsonl (YouTube)", youtube.invalidLines));
+  const series = seriesFromSamples(followers.samples);
   // Registro manual do YouTube depois da série da API: vence no mesmo dia.
-  series.youtube = [...youtubeReadingsFromJsonl(readOrEmpty(youtubePath)), ...(series.youtube ?? [])];
-  const newsletter = parseKitActiveHistoryLines(readOrEmpty(kitHistoryPath)).map((e) => ({
-    date: e.dia,
-    count: e.count,
-    origin: "store Kit",
-  }));
-  return buildScoreboard(series, newsletter, unixSecondsToBrtDate(Math.floor(nowMs / 1000)));
+  series.youtube = [...youtube.readings, ...(series.youtube ?? [])];
+  const newsletter = parseKitActiveHistoryLines(readOrEmpty(kitHistoryPath, errors))
+    // O arquivo tem leituras de teste com count 1 (ver `computeKitLifetimeChurn`).
+    .filter((e) => e.count > 1)
+    .map((e) => ({ date: e.dia, count: e.count, origin: "store Kit" }));
+  const scoreboard = buildScoreboard(series, newsletter, unixSecondsToBrtDate(Math.floor(nowMs / 1000)));
+  return { scoreboard, scoreboardErrors: errors };
 }
 
 export interface BuildAdsDataOptions {
@@ -397,7 +413,7 @@ export function buildAdsData(rootDir: string, opts: BuildAdsDataOptions = {}): A
     monthKey,
     subscribersSource,
     followers: followersLayer,
-    scoreboard: loadScoreboard(
+    ...loadScoreboard(
       followersPath,
       opts.youtubeChannelPath ?? resolve(rootDir, "data", "youtube-analytics", "channel.jsonl"),
       opts.kitHistoryPath ?? resolve(rootDir, "data", "metrics", "kit-active-history.jsonl"),

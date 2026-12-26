@@ -696,13 +696,15 @@ function renderFollowers(followers) {
 
 /** #16966 — placar mensal. O mês escolhido sobrevive ao "Atualizar". */
 let scoreboardMonths = [];
+let scoreboardErrors = [];
 
 function renderScoreboardMonth() {
   const data = scoreboardMonths.find((m) => m.month === el.scoreboardMonth.value) || scoreboardMonths[0];
   el.scoreboardCurrentHead.textContent = data.closed ? "Fechamento" : "Última leitura";
-  el.scoreboardHint.textContent = data.total.missing.length
-    ? `Total das redes em branco: falta base ou leitura de ${data.total.missing.join(", ")}.`
-    : "";
+  const missing = data.total.missing.length
+    ? [`Total das redes em branco: falta base ou leitura de ${data.total.missing.join(", ")}.`]
+    : [];
+  el.scoreboardHint.textContent = [...missing, ...scoreboardErrors].join(" ");
   el.scoreboardTbody.replaceChildren(
     ...scoreboardCells(data).map((cells) => {
       const tr = document.createElement("tr");
@@ -712,7 +714,8 @@ function renderScoreboardMonth() {
   );
 }
 
-function renderScoreboard(months) {
+function renderScoreboard(months, errors) {
+  scoreboardErrors = errors || [];
   scoreboardMonths = months || [];
   el.scoreboardPanel.hidden = scoreboardMonths.length === 0;
   if (scoreboardMonths.length === 0) return;
@@ -762,7 +765,7 @@ async function refresh(forceRefresh) {
     // spend.csv/snapshot Beehiiv (mesmo raciocínio de campaignEconomics
     // acima) — renderiza mesmo quando `data.report` é null.
     renderFollowers(data.followers);
-    renderScoreboard(data.scoreboard);
+    renderScoreboard(data.scoreboard, data.scoreboardErrors);
 
     if (!data.hasDataDir) {
       el.nodata.hidden = false;

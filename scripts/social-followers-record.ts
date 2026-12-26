@@ -33,8 +33,9 @@ export function buildManualSample(argv: string[], now: Date): { sample: SocialFo
   const platform = getArg(argv, "platform");
   if (!isValidPlatform(platform)) return { error: `--platform deve ser um de: ${SOCIAL_PLATFORMS.join(", ")}` };
   const rawCount = getArg(argv, "count");
+  if (!rawCount || !/^\d+$/.test(rawCount)) return { error: "--count deve ser um inteiro >= 0" };
   const followersCount = Number(rawCount);
-  if (!/^\d+$/.test(rawCount) || !Number.isSafeInteger(followersCount)) return { error: "--count deve ser um inteiro >= 0" };
+  if (!Number.isSafeInteger(followersCount)) return { error: "--count deve ser um inteiro >= 0" };
   const origin = getArg(argv, "origin").trim();
   if (!origin) return { error: "--origin é obrigatório: de onde saiu o número" };
   const today = unixSecondsToBrtDate(Math.floor(now.getTime() / 1000));
@@ -61,11 +62,17 @@ export function main(argv = process.argv.slice(2), outputPath = DEFAULT_OUTPUT_P
     return 0;
   }
   const full = resolve(process.cwd(), outputPath);
+  // `data/` é junction do Drive: criá-la aqui gravaria numa pasta local que ninguém lê.
+  const dataDir = dirname(dirname(full));
+  if (!existsSync(dataDir)) {
+    console.error(`ERRO: ${dataDir} não existe (junction do Drive ausente ou cwd errado); nada gravado.`);
+    return 1;
+  }
   mkdirSync(dirname(full), { recursive: true });
   // Arquivo sem `\n` final colaria as duas linhas e perderia as duas.
   const needsBreak = existsSync(full) && !/(^|\n)$/.test(readFileSync(full, "utf8"));
   appendFileSync(full, `${needsBreak ? "\n" : ""}${line}\n`, "utf8");
-  console.log(`OK gravado em ${outputPath}: ${line}`);
+  console.log(`OK gravado em ${full}: ${line}`);
   return 0;
 }
 
