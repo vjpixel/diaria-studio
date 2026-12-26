@@ -329,14 +329,11 @@ Para cada contradição encontrada, registrar em `contradictions[]`: `claim_id` 
 
 ### Passo 5 — Gate (BLOQUEANTE — diferente dos modos `daily`/`monthly`)
 
-Calcular `gate.blocked`:
-- `true` se existir qualquer claim com verdict ≠ `SUSTAINED`/`INFERRED` E `claim_id` ausente de `approved_claim_ids` (de `{approvals_path}`, se fornecido).
-- `true` se existir QUALQUER entrada em `contradictions[]` cujo `claim_id` esteja ausente de `approved_claim_ids` — **independente de `resolvable_with_source_url`**. Achar uma fonte que resolve qual versão é correta não é o mesmo que a prosa errada ter sido de fato removida da página (você não tem `Edit`/`Bash` — só `Read/Write/WebFetch` — não consegue verificar isso); `resolvable_with_source_url` continua populado como valor informativo/triagem para o editor, mas não isenta a entrada do gate.
-- `false` só quando nenhuma das duas condições acima disparar.
+O gate é calculado por código (`recomputeHubFactGate`, `scripts/lib/shared/hub-fact-gate.ts`, #573), nunca por você. Ele bloqueia quando:
+- existe claim com verdict ≠ `SUSTAINED`/`INFERRED` e `claim_id` fora de `approved_claim_ids` (de `{approvals_path}`);
+- existe QUALQUER entrada em `contradictions[]` fora de `approved_claim_ids`, **independente de `resolvable_with_source_url`** (achar a fonte que resolve não prova que a prosa errada saiu da página; o campo segue como informação para o editor).
 
-Você **grava o output normalmente mesmo com `gate.blocked: true`** — não é você quem impede o build/deploy, é o CALLER (orchestrator/skill/sessão que te dispatchou) que lê `gate.blocked` e recusa prosseguir sem confirmação humana explícita. Popular `gate.blocking_items` com a lista de `claim_id`/`contradiction{m}` que causaram o bloqueio.
-
-**O `gate.blocked`/`gate.blocking_items` que você calcula é um rascunho, não a fonte de verdade (#573, #5060 fleet review item 3).** A regra acima é 100% mecânica (aritmética sobre `claims[]`/`contradictions[]`/`approved_claim_ids`) — exatamente o tipo de afirmação de estado que o CLAUDE.md manda validar via TS determinístico antes de confiar, mesmo princípio de `resolveBeehiivState`/`resolveLinkedInState`. **O CALLER deve rodar `recomputeHubFactGate(claims, contradictions, approvedClaimIds)`** (`scripts/lib/shared/hub-fact-gate.ts`) sobre o `{out_path}` que você gravou e tratar o RESULTADO DESSA FUNÇÃO — não o `gate` que você escreveu — como autoritativo antes de bloquear ou liberar. Um erro de contagem seu passaria sem detecção se o caller só lesse o `gate` do JSON direto.
+Grave os itens normalmente mesmo que eles bloqueiem: quem impede o merge e o build é o CALLER e os portões de merge.
 
 ### Passo 6 — Gravar output
 
@@ -368,18 +365,11 @@ Gravar em `{out_path}`:
       "resolvable_with_source_url": "https://... | null"
     }
   ],
-  "summary": {
-    "total_claims": 12,
-    "sustained": 9,
-    "divergent": 0,
-    "not_found_in_source": 2,
-    "source_unreachable": 1,
-    "inferred": 0,
-    "contradictions_found": 1
-  },
-  "gate": { "blocked": true, "blocking_items": ["s0p5c2", "contradiction0"] }
+  "prose_sha256": "(copiado de `proseSha256` do manifesto, sem mudar)"
 }
 ```
+
+**Não gravar `summary` nem `gate` no modo hub (#17080):** o código calcula os dois a partir dos itens e os escreve no arquivo. **`prose_sha256` é obrigatório (#17072):** sem ele, ou com outro valor, o portão de merge recusa a PR que muda a prosa do hub.
 
 Mesmo fallback de ENOENT do passo 4 do fluxo `daily`/`monthly` (link `data/`) se aplica aqui — `{out_path}` também fica sob `data/`.
 

@@ -49,6 +49,7 @@
  * `.claude/agents/fact-checker.md` seção "Modo hub" pro estado do wiring).
  */
 import { resolve, dirname } from "node:path";
+import { rewriteHubFactReport } from "./lib/hub-prose-gate.ts";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, existsSync, statSync, readFileSync } from "node:fs";
 
@@ -626,6 +627,8 @@ function runFactCheckGate(slug: string, skipFactCheck: boolean, dataDirOverride?
     }
     approvedClaimIds = approvals.approved_claim_ids ?? [];
   }
+  // #17080: resumo e gate do arquivo passam a sair dos itens.
+  if (reportExists) rewriteHubFactReport(reportPath, JSON.parse(readFileSync(reportPath, "utf8")), approvedClaimIds);
 
   const decision = decideHubFactCheckGate({ reportExists, reportIsFresh, claims, contradictions, approvedClaimIds, skipFactCheck });
   reportFactCheckDecision(slug, decision, { manifestPath, reportPath, approvalsPath });

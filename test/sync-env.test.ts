@@ -25,6 +25,7 @@ import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadGuardConfig } from "../scripts/studio-ui/request-guard.ts";
 import { EnvBackupError, LocalOnlyEnvKeysError, MACHINE_LOCAL_ENV_KEYS, syncEnv } from "../scripts/sync-env.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -552,12 +553,26 @@ describe("chaves machine-local (#10803)", () => {
     }
   }
 
-  it("a allowlist é exatamente as chaves das issues (#10803, #12430)", () => {
+  it("a allowlist é exatamente as chaves das issues (#10803, #12430, #17094)", () => {
     assert.deepEqual([...MACHINE_LOCAL_ENV_KEYS].sort(), [
       "DIARIA_VIDEO_CACHE_DIR",
       "DOPPLER_MCP_TOKEN",
       "GOOGLE_APPLICATION_CREDENTIALS",
+      "STUDIO_ACCESS_AUD",
+      "STUDIO_ACCESS_TEAM_DOMAIN",
     ]);
+  });
+
+  it("STUDIO_ACCESS_* só no .env local não abortam o sync e o guard do Studio segue ligado (#17094)", () => {
+    withDir((envPath) => {
+      writeFileSync(envPath, "K=velho\nSTUDIO_ACCESS_TEAM_DOMAIN=t.cloudflareaccess.com\nSTUDIO_ACCESS_AUD=aud-1\n");
+      syncEnv(envPath, () => "K=novo\n", { force: false });
+      const env = Object.fromEntries(
+        readFileSync(envPath, "utf8").trim().split("\n").map((l) => l.split("=") as [string, string]),
+      );
+      assert.equal(env.K, "novo");
+      assert.deepEqual(loadGuardConfig(env).access, { teamDomain: "https://t.cloudflareaccess.com", aud: "aud-1" });
+    });
   });
 
   it("DIARIA_VIDEO_CACHE_DIR só no .env local não aborta o sync e sobrevive no .env novo (#12430)", () => {
