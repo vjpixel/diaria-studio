@@ -62,6 +62,7 @@ describe("PermissionRequest na fase autônoma (#16639)", () => {
     const repoRoot = tempRepo(marker());
     for (const tool_name of ["mcp__claude_ai_Gmail__trash_thread", "Edit"]) {
       const out = decidePermission({ session_id: SID, tool_name }, { repoRoot, now: NOW });
+      assert.equal(out!.hookSpecificOutput.decision.behavior, "deny");
       assert.match(out!.hookSpecificOutput.decision.message, /devolve a unidade com o motivo/);
     }
   });
@@ -119,6 +120,7 @@ describe("idade do marker (#16639)", () => {
 
   it("a negativa diz como encerrar o marker de rodada acabada", () => {
     const out = decidePermission(forcePush, { repoRoot: tempRepo(marker()), now: NOW });
+    assert.equal(out!.hookSpecificOutput.decision.behavior, "deny");
     assert.match(out!.hookSpecificOutput.decision.message, /--end` \(nunca com a rodada em curso\)/);
   });
 

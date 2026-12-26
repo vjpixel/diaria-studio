@@ -335,6 +335,12 @@ scripts/gh-pr-update-branch.ts --pr N [--repo owner/name]` para atualizar a
 branch da PR com a base. Se a forma canônica for negada, não tente as
 variantes: registre a negação no retorno ao coordenador.
 
+**Exceção a `git -C` (#17018):** na fase autônoma do overnight, o hook
+`deny-permission-overnight-autonomous.mjs` aprova `git -C <worktree>
+status|diff` somente-leitura quando `<worktree>` é a raiz do checkout do
+próprio cwd (studio; flags por lista, sem `--output`, pipe ou redirect). O
+resto de `git -C` segue como acima.
+
 **Atualizar a branch da PR (#11448).** O `gh` instalado no `300` não tem o
 subcomando `gh pr update-branch` (rodada 261027e), e `git merge` e `gh api`
 cru seguem negados no modo agendado. O wrapper chama o REST `PUT
