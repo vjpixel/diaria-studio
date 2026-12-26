@@ -32,6 +32,44 @@ describe("#8990 applyBoxSlot", () => {
     assert.equal(res.selection.find((e) => e.slot === 2)!.file, "outra.md");
   });
 
+  it("#17085: registro manual não herda nome e nota da caixa que saiu", () => {
+    const before: BoxSelectionEntry[] = [
+      {
+        slot: 1,
+        mode: "auto",
+        file: "velho.md",
+        nome: "Livro velho",
+        score: 3,
+        trend: { dir: "down" },
+        editionsAppeared: 4,
+        seasonal: true,
+        factors: { tempo: 1 },
+        queue: [{ file: "x.md", score: 1 }],
+        replacedPins: [{ slot: 0, file: "p.md", kind: "fixo", reason: "repetida" }],
+      },
+    ];
+    const res = applyBoxSlot({ reviewedMd: md(OLD), selection: before, slot: 1, newFile: "novo.md", newRendered: NEW, currentRendered: OLD });
+    assert.ok(res.ok);
+    if (!res.ok) return;
+    assert.deepEqual(res.selection[0], {
+      slot: 1,
+      mode: "manual",
+      file: "novo.md",
+      nome: null,
+      score: null,
+      trend: null,
+      editionsAppeared: null,
+      seasonal: null,
+      replacedPins: before[0].replacedPins,
+    });
+  });
+
+  it("#17085: reaplicar o mesmo arquivo mantém os dados dele", () => {
+    const res = applyBoxSlot({ reviewedMd: md(OLD), selection: selection(), slot: 1, newFile: "velho.md", newRendered: OLD, currentRendered: OLD });
+    assert.ok(res.ok);
+    if (res.ok) assert.equal(res.selection[0].score, 3);
+  });
+
   it("slot 2 também funciona", () => {
     const res = applyBoxSlot({ reviewedMd: md(OLD), selection: selection(), slot: 2, newFile: "novo.md", newRendered: NEW, currentRendered: OTHER });
     assert.ok(res.ok);
