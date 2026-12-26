@@ -1,0 +1,112 @@
+// PreToolUse hook (matcher `PowerShell|Monitor|mcp__terminal__run_in_terminal`)
+// — os guards de merge (#5716), PII (#6753) e review cru (#11300) para as
+// ferramentas de shell além do Bash (#17052).
+//
+// Os guards não mudam: este arquivo só traduz a chamada para o payload de Bash
+// equivalente (sintaxe PowerShell normalizada) e entrega ao despachante de Bash
+// (`pretooluse-bash-dispatch.mjs`) com a lista reduzida aos três. O caminho do
+// Bash não passa por aqui, e os guards só sabem negar.
+//
+// `payload.cwd` segue intacto: o guard de merge usa esse campo para reconhecer
+// chamada vinda de worktree (#7712). O `cwd` do terminal do app vira `cd` no
+// começo do comando, que os guards já sabem ler.
+//
+// LIMITES (além dos de cada guard): `Start-Process gh -ArgumentList …`,
+// `pwsh -EncodedCommand`, `pwsh -Command` sem aspas, here-string por variável
+// entregue a `iex`; aba reaproveitada do terminal usa o cwd da sessão.
+//
+// O consumo de concessão de merge (PostToolUse) só existe no Bash: por isso o
+// payload leva `other_shell_tool`, e o guard de merge nega quando há concessão viva.
+
+import { resolve as resolvePath } from "node:path";
+import { pathToFileURL } from "node:url";
+import { OTHER_SHELL_TOOLS, fromPowerShell } from "./block-gh-comment-secrets.mjs";
+import { GUARDS, dispatch } from "./pretooluse-bash-dispatch.mjs";
+
+export const OTHER_SHELL_GUARD_FILES = Object.freeze([
+  "block-gh-pr-merge-subagent.mjs",
+  "block-pr-create-pii-runtime-artifacts.mjs",
+  "block-raw-pr-review-comment.mjs",
+]);
+
+// here-string, comentário de bloco, comentário de linha e as duas aspas, numa
+// passada só: aspa dentro de um não abre o outro
+const PS_SPANS =
+  /@(["'])[^\S\n]*\r?\n([\s\S]*?)\r?\n\1@|<#[\s\S]*?#>|(?<![^\s;|({])#[^\n]*|"(?:`[\s\S]|[^"`])*"|'[^']*'/g;
+
+/** Here-string vira string comum (o tokenizer de shell não a conhece). */
+function flattenPowerShellSpans(command) {
+  return command.replace(PS_SPANS, (span, quote, body) => {
+    if (quote) return `${quote}${body.replace(quote === '"' ? /"/g : /'/g, "_")}${quote}`;
+    if (span.startsWith("<#")) return " ";
+    // crase é literal entre aspas simples: sem isso `'`'` perde a aspa final
+    return span.startsWith("'") ? span.replace(/`/g, "_") : span;
+  });
+}
+
+/** Comando PowerShell na forma que os guards de Bash leem. */
+export function powershellToBash(command) {
+  const flat = flattenPowerShellSpans(command)
+    // script entregue a outro shell: `eval` é o que os detectores já abrem
+    .replace(
+      /(?<![\w.-])(?:iex|Invoke-Expression|(?:pwsh|powershell)(?:\.exe)?(?:[ \t]+-(?!c\b|Command\b)\w+(?:[ \t]+(?!-)\w+)?)*[ \t]+-(?:c|Command)|cmd(?:\.exe)?[ \t]+\/c)(?=[ \t]+["'])/gi,
+      "eval",
+    )
+    .replace(/(?<![\w.-])cmd(?:\.exe)?[ \t]+\/c[ \t]+(?=gh\b)/gi, "")
+    // `[void](gh …)`: o cast colado no parêntese escondia o comando
+    .replace(/(?<![\w$\]])\[[A-Za-z][\w.]*(?:\[\])?\](?=\()/g, " ; ")
+    // `ForEach-Object { gh …`: o bloco entregue a um cmdlet também roda. Só antes
+    // do `gh`, para não partir `repos/{owner}/{repo}`
+    .replace(/(?<![\w$/])\{(?=[^\S\n]*(?:&[^\S\n]*)?gh\b)/g, " ; ")
+    // `$r.x = gh …`, `$r += gh …`, `[string]$r = & "…/gh.exe" …`: o que roda é o `gh`
+    .replace(
+      /(^|[;|\n{(][^\S\n]*)(?:\[[A-Za-z][\w.]*(?:\[[\w., \[\]]*\])?\][^\S\n]*)*\$[\w:]+(?:\.\w+|\[[^\]\n]*\])*[^\S\n]*\+?=[^\S\n]*(?=&|["']?[\w.:\\/-]*\bgh(?:\.exe)?\b)/g,
+      "$1",
+    );
+  return fromPowerShell(flat).replace(/(?<![\w.-])gh\.(?:exe|cmd)\b/gi, "gh");
+}
+
+/** Payload de Bash equivalente, ou `null` quando não há o que os guards olhem. */
+export function toBashPayload(payload, { platform = process.platform } = {}) {
+  const tool = payload?.tool_name;
+  if (!OTHER_SHELL_TOOLS.includes(tool)) return null;
+  const raw = payload.tool_input?.command;
+  if (typeof raw !== "string") return null; // `Monitor` de WebSocket não tem comando
+  // os três guards só decidem sobre `gh`; aspas e escapes saem antes de procurar
+  if (!/gh/i.test(raw.replace(/[\\'"`]/g, ""))) return null;
+  const powershell = tool === "PowerShell" || (tool === "mcp__terminal__run_in_terminal" && platform === "win32");
+  let command = powershell ? powershellToBash(raw) : raw;
+  const dir = payload.tool_input?.cwd;
+  if (typeof dir === "string" && dir) {
+    const target = resolvePath(payload.cwd || process.cwd(), dir).replaceAll("\\", "/");
+    if (!/["$`]/.test(target)) command = `cd "${target}" && ${command}`;
+  }
+  return { ...payload, tool_name: "Bash", tool_input: { command }, other_shell_tool: tool };
+}
+
+/** Saída do hook (texto JSON) ou `""`. */
+export async function runHook(raw, { platform, dispatchFn = dispatch } = {}) {
+  try {
+    const bash = toBashPayload(JSON.parse(raw || "{}"), { platform });
+    if (bash === null) return "";
+    const guards = GUARDS.filter((g) => OTHER_SHELL_GUARD_FILES.includes(g.file));
+    return await dispatchFn(JSON.stringify(bash), { guards });
+  } catch (err) {
+    const message =
+      `pretooluse-other-shell-dispatch (#17052): falhou (${err?.message ?? err}); ` +
+      "guards de merge, PII e review sem decisão nesta chamada.";
+    process.stderr.write(`${message}\n`);
+    return JSON.stringify({ systemMessage: message });
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  let data = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => (data += chunk));
+  process.stdin.on("end", async () => {
+    const out = await runHook(data);
+    if (out) process.stdout.write(out, () => process.exit(0));
+    else process.exit(0);
+  });
+}

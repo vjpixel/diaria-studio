@@ -265,6 +265,14 @@
             "args": [
               "${CLAUDE_PROJECT_DIR}/.claude/hooks/block-gh-comment-secrets.mjs"
             ]
+          },
+          {
+            "type": "command",
+            "command": "node",
+            "timeout": 60,
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/pretooluse-other-shell-dispatch.mjs"
+            ]
           }
         ]
       },
