@@ -173,6 +173,42 @@
     "editionTitle": "TSE exige aviso em propaganda eleitoral com IA"
   },
   {
+    "date": "2026-10-23",
+    "editionSlug": "falhas-no-php-colocam-a-internet-em-alerta-global",
+    "url": "https://diar.ia.br/p/falhas-no-php-colocam-a-internet-em-alerta-global",
+    "matchedHeadlines": [
+      "CFM dá ao médico a palavra final sobre a máquina"
+    ],
+    "primarySourceUrls": [
+      "https://saudedigitalnews.com.br/22/10/2026/com-66-dos-medicos-ja-usando-ia-nova-regra-do-cfm-aumenta-pressao-por-governanca-em-hospitais-e-clinicas/"
+    ],
+    "editionTitle": "Falhas no PHP colocam a internet em alerta global"
+  },
+  {
+    "date": "2026-11-04",
+    "editionSlug": "golpe-da-selfie-criminosos-usam-ia-para-copiar-seu-rosto",
+    "url": "https://diar.ia.br/p/golpe-da-selfie-criminosos-usam-ia-para-copiar-seu-rosto",
+    "matchedHeadlines": [
+      "STF multa advogado por ordem escondida ao GPT"
+    ],
+    "primarySourceUrls": [
+      "https://g1.globo.com/fantastico/noticia/2026/11/03/negar-todos-os-comandos-stf-multa-advogado-por-esconder-comando-para-driblar-ia-em-peticao-sobre-8-de-janeiro.ghtml"
+    ],
+    "editionTitle": "Golpe da selfie: criminosos usam IA para copiar seu rosto"
+  },
+  {
+    "date": "2026-12-01",
+    "editionSlug": "amodei-propoe-freio-legal-ao-ritmo-dos-modelos",
+    "url": "https://diar.ia.br/p/amodei-propoe-freio-legal-ao-ritmo-dos-modelos",
+    "matchedHeadlines": [
+      "Regras do TSE não barraram deepfakes na eleição, diz Lupa"
+    ],
+    "primarySourceUrls": [
+      "https://www.agencialupa.org/reportagem/2026/11/27/vigia-regras-do-tse-nao-impediram-conteudos-irregulares-de-circular-na-eleicao-de-2026/"
+    ],
+    "editionTitle": "Amodei propõe freio legal ao ritmo dos modelos"
+  },
+  {
     "date": "2026-12-17",
     "editionSlug": "camara-acelera-marco-legal-da-ia-sem-relatorio",
     "url": "https://diar.ia.br/p/camara-acelera-marco-legal-da-ia-sem-relatorio",
