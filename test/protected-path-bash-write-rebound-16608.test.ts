@@ -28,6 +28,15 @@ describe("formas de religar o nome temporário (#16608)", () => {
     ["from import com parênteses em comentário", `from conf import (\n    a,  # (nota)\n    d,\n)\n${WRITE}`],
     ["múltipla depois de chamada em várias linhas", `run(\n    ')',\n)\nd, e = s, 1\n${WRITE}`],
     ["múltipla dentro de f-string com aspas aninhadas", `x = f"{"("}"\nd, e = s, 1\ny = ")"\n${WRITE}`],
+    ["múltipla com fatia no índice", `x = [0]\nd, x[0:1] = s, [1]\n${WRITE}`],
+    ["múltipla com comparação no índice", `x = [0]\nd, x[i == 0] = s, 1\n${WRITE}`],
+    ["múltipla com fatia em várias linhas", `x = [0]\nd, x[0:\n1] = s, [1]\n${WRITE}`],
+    ["fatia depois de f-string com aspas aninhadas", `y = f"{"("}"\nd, x[0:1] = s, [1]\n${WRITE}`],
+    ["múltipla encadeada com comparação", `y = d, x[i == 0] = s, 1\n${WRITE}`],
+    ["from import estrela", `from conf import *\n${WRITE}`],
+    ["from import estrela sem espaço", `from .conf import*\n${WRITE}`],
+    ["case em várias linhas", `match s:\n    case (\n        d,\n    ):\n        ${WRITE}`],
+    ["case em várias linhas depois de f-string", `y = f"{"("}"\nmatch s:\n    case [\n        d,\n    ]:\n        ${WRITE}`],
   ];
   for (const [nome, body] of cases) {
     it(`${nome}: bloqueia`, () => blocks(body));
@@ -54,6 +63,8 @@ describe("o que já passava continua passando (#16608)", () => {
     ["múltipla de outros nomes", `x = [0]\na, x[0] = s, 1\n${WRITE}`],
     ["f-string sem interpolação", "open(os.path.join(d, f'a'), 'w')"],
     ["raw com chaves", "open(os.path.join(d, r'a{1}'), 'w')"],
+    ["fatia no índice de outros nomes", `x = [0]\na, x[0:1] = s, [1]\n${WRITE}`],
+    ["case em várias linhas sem o nome", `match s:\n    case (\n        a,\n    ):\n        ${WRITE}`],
   ];
   for (const [nome, body] of cases) {
     it(`${nome}: passa`, () => passes(body));

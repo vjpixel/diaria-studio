@@ -1431,7 +1431,7 @@ function tempRootedNames(code, python) {
     assignments.get(name).push(value);
   }
   let rebound = null;
-  const stable = (name) => !(rebound ??= reboundNames(code, python)).has(name);
+  const stable = (name) => !(rebound ??= reboundNames(code, python)).has(name) && !rebound.has("*");
   if (python) {
     for (const [name, values] of assignments) {
       if (values.every((v) => isRelativeLiteral(v.trim()) && !v.includes("..")) && stable(name)) relative.add(name);
@@ -1499,7 +1499,8 @@ function boundSpans(code) {
  * Nomes religados fora de uma atribuição simples: parâmetro (inclusive
  * `lambda` e arrow), desestruturação, atribuição múltipla, encadeada,
  * composta (`+=`, `:=`, anotada), `as`, `for ... in/of`, `import` e, em Python,
- * `case`. Linha continuada com `\` é lida dos dois jeitos. Tudo em tempo linear.
+ * `case`. Linha continuada com `\` é lida dos dois jeitos. `*` no resultado
+ * (`import *` de Python) quer dizer todos os nomes. Tudo em tempo linear.
  */
 function reboundNames(code, python) {
   const out = new Set();
@@ -1520,6 +1521,49 @@ function outsideBrackets(text) {
     } else if (depth === 0) out += c;
   }
   return depth === 0 ? out : null;
+}
+
+/**
+ * Leitura com profundidade de delimitadores: `;`, `:`, quebra de linha e `=` só
+ * valem fora deles e de string, então fatia e comparação no índice não cortam o
+ * alvo (`d, x[0:1] = ...`) e o padrão de `case` pode ocupar várias linhas. Só
+ * acrescenta nomes: nunca substitui as leituras por padrão de texto.
+ */
+function addDepthAwareNames(text, python, addWords) {
+  const string = /'''[\s\S]*?'''|"""[\s\S]*?"""|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/y;
+  let depth = 0;
+  let segment = 0;
+  let target = 0;
+  let outer = "";
+  const endSegment = (end) => {
+    if (!python) return;
+    const pattern = text.slice(segment, end);
+    if (/^\s*case\b/.test(pattern)) addWords(pattern.replace(/'[^'\n]*'|"[^"\n]*"|#[^\n]*/g, ""));
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (c === "'" || c === '"') {
+      string.lastIndex = i;
+      if (string.test(text)) i = string.lastIndex - 1;
+      if (depth === 0) outer += c;
+    } else if (python && c === "#") {
+      const newline = text.indexOf("\n", i);
+      i = (newline === -1 ? text.length : newline) - 1;
+    } else if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
+    else if (depth > 0) continue;
+    else if (c === "\n" || c === ";" || c === ":") {
+      endSegment(i);
+      segment = target = i + 1;
+      outer = "";
+    } else if (c === "=" && text[i + 1] !== "=" && !/[=!<>]/.test(text[i - 1] ?? "")) {
+      if (outer.includes(",") && /^[\w.*, \t]*$/.test(outer)) addWords(text.slice(target, i));
+      target = i + 1;
+      outer = "";
+    } else outer += c;
+  }
+  endSegment(text.length);
 }
 
 function addReboundNames(code, python, out) {
@@ -1557,6 +1601,12 @@ function addReboundNames(code, python, out) {
       if (outer?.includes(",") && /^[\w.*, \t]*$/.test(outer)) addWords(head);
     }
   }
+  // Inteiro, linha a linha (delimitador desbalanceado antes não esconde a
+  // linha) e, em Python, a partir de cada `case`.
+  const readings = [code, ...code.split("\n")];
+  if (python) readings.push(...code.split(/^(?=[ \t]*case\b)/m));
+  for (const text of readings) addDepthAwareNames(text, python, addWords);
+  if (python && /\bimport[ \t]*\*/.test(code)) out.add("*");
   // `for <nomes> in|of` sem `:` nem quebra de linha no meio.
   for (const segment of code.split(/[\n:]/)) {
     const start = segment.search(/\bfor\b/);
