@@ -312,16 +312,20 @@ const RUNS_NESTED_SCRIPT = new RegExp(`${NESTED_SHELL}\\s`);
 /**
  * Comandos simples de `src`, só com o que o shell expande: saem o conteúdo de
  * aspas simples, o corpo de heredoc com delimitador entre aspas e comentários.
- * `$(...)` fica dentro do comando que o contém.
+ * `$(...)` fica dentro do comando que o contém. `piped` recebe o índice dos
+ * comandos de nível superior que passam a saída a um `|`.
  */
-function shellSegments(src, unquotedLines = []) {
+function shellSegments(src, unquotedLines = [], piped = new Set()) {
   const segs = [];
   const open = []; // `(` e `$(` abertos; guarda se estava entre aspas duplas
   const heredocs = [];
   let cur = "";
   let dq = false;
-  const end = () => {
-    if (cur.trim()) segs.push(cur);
+  const end = (pipe = false) => {
+    if (cur.trim()) {
+      segs.push(cur);
+      if (pipe) piped.add(segs.length - 1);
+    }
     cur = "";
   };
   for (let i = 0; i < src.length; i++) {
@@ -378,7 +382,7 @@ function shellSegments(src, unquotedLines = []) {
     } else if (ch === "#" && /(?:^|\s)$/.test(cur)) {
       while (i + 1 < src.length && src[i + 1] !== "\n") i++;
     } else if (open.length === 0 && (ch === ";" || ch === "|" || (ch === "&" && src[i + 1] !== ">" && !cur.endsWith(">")))) {
-      end();
+      end(ch === "|" && src[i + 1] !== "|");
     } else {
       cur += ch;
     }
@@ -448,9 +452,40 @@ function runsEcho(segment) {
   );
 }
 
+/** Início de comando composto, ou agrupamento: a saída de vários comandos pode ir ao mesmo pipe. */
+const COMPOUND =
+  /[(){}]|^\s*(?:(?:!|time)\s+)?(?:if|then|else|elif|fi|for|while|until|do|done|case|esac|coproc|function|exec|eval|source|\.)(?=\s|$)/;
+
+/**
+ * Comandos do pipe que alimenta o `gh` (#16505), só quando a saída dos outros
+ * comprovadamente não chega a ele: comando plano (sem agrupamento, `bash -c`,
+ * gravação em arquivo ou outro pipe) e pipe sem variável. Senão `null`, e todo
+ * `echo` do comando conta.
+ */
+function feedingSegments(src) {
+  if (RUNS_NESTED_SCRIPT.test(src)) return null;
+  const piped = new Set();
+  const segs = shellSegments(src, [], piped).map(unescapedOnly);
+  const feeding = new Set();
+  segs.forEach((seg, i) => {
+    if (!isGhPublishCommand(seg)) return;
+    for (let j = i - 1; piped.has(j); j--) feeding.add(j);
+  });
+  if (feeding.size === 0) return null;
+  const plain = segs.every((seg, i) => {
+    // `|` que sobra no segmento está em aspas ou `$(...)`; `>` só para `/dev/null` ou descritor
+    if (/\||>(?!>?\s*(?:\/dev\/null(?![^\s;&|)"'])|&[\d-]))/.test(seg)) return false;
+    if (piped.has(i) && !feeding.has(i)) return false;
+    return !COMPOUND.test(seg.replace(/\$\([^()]*\)|`[^`]*`/g, "x").replace(/"(?:\\.|[^"\\])*"/g, "x"));
+  });
+  const fed = [...feeding].map((i) => segs[i]);
+  return plain && !fed.some((seg) => /\$(?!\()/.test(seg)) ? fed : null;
+}
+
 /** Arquivos que um `echo`/`printf` de `src` de fato substitui (aspas simples e `\$(` não contam). */
-function echoedFiles(src) {
-  return shellSegments(src)
+function echoedFiles(src, topLevel) {
+  // script de `bash -c` não isola: a saída dele pode ser redirecionada por fora
+  return ((topLevel && feedingSegments(src)) || shellSegments(src))
     .filter(runsEcho)
     .flatMap((s) => readSubstitutions(unescapedOnly(s)).flatMap((sub) => sub.files));
 }
@@ -543,7 +578,7 @@ const SHELLS = /(?:^|[\\/])(?:ba|z|da)?sh(?:\.exe)?$/i;
  * no pipe o alimenta. Heredoc e here-string não somam arquivo: o texto está no
  * próprio comando.
  */
-function stdinSource(src, cmds, cmd, inherited) {
+function stdinSource(src, cmds, cmd, inherited, topLevel) {
   const stages = cmds.filter((c) => c.pipeline === cmd.pipeline);
   const files = [];
   const redirected = (c) => c.redirects.filter((r) => r.op === "<").map((r) => r.target);
@@ -552,7 +587,7 @@ function stdinSource(src, cmds, cmd, inherited) {
     const c = stages[j];
     const words = shellLib.resolveCommandWords(c.words);
     const name = words[0]?.split(/[\\/]/).pop();
-    if (name === "echo" || name === "printf") return { files: [...files, ...echoedFiles(src)] };
+    if (name === "echo" || name === "printf") return { files: [...files, ...echoedFiles(src, topLevel)] };
     if (!READERS.has(name)) return { files, opaque: name ?? "?" };
     const operands = readerFiles(words);
     files.push(...operands, ...redirected(c));
@@ -576,7 +611,7 @@ function collectGhFiles(src, out, found, inherited, depth) {
         if (c !== -1) script = w.slice(c + 1).find((a) => !a.startsWith("-")) ?? null;
         else if (w.slice(1).every((a) => a.startsWith("-"))) script = cmd.stdin[0] ?? null;
       }
-      if (script) collectGhFiles(script, out, found, stdinSource(src, cmds, cmd, inherited), depth + 1);
+      if (script) collectGhFiles(script, out, found, stdinSource(src, cmds, cmd, inherited, depth === 0), depth + 1);
       continue;
     }
     if (!isGhWord(w[0])) continue;
@@ -615,7 +650,7 @@ function collectGhFiles(src, out, found, inherited, depth) {
       files.push(...positionals(rest, GIST_VALUE_FLAGS).slice(1), ...flagValues(rest, ["--add", "-a"]));
     }
     if (gistWithoutFiles || files.some((f) => STDIN_BODY_FILES.has(f))) {
-      const source = stdinSource(src, cmds, cmd, inherited);
+      const source = stdinSource(src, cmds, cmd, inherited, depth === 0);
       if (source?.opaque) found.opaque = source.opaque;
       files.push(...(source?.files ?? []));
     }
@@ -764,8 +799,17 @@ function writtenByHeredoc(command, value) {
 
 /** Comandos que, fora por redirecionamento, não alteram um arquivo já gravado. */
 const CANNOT_REWRITE = new Set(
-  ["cat", "tee", "head", "tail", "wc", "grep", "ls", "test", "[", "[[", "echo", "printf", "true", "false", ":", "sleep", "date", "pwd", "cd", "mkdir", "rm", "fi", "done"],
+  ["cat", "tee", "head", "tail", "wc", "grep", "ls", "test", "[", "[[", "echo", "printf", "true", "false", ":", "sleep", "date", "pwd", "cd", "mkdir", "rm", "fi", "done", "jq"],
 );
+
+/** `set` só com as opções usuais (#16505): `set -C` faz o `>` falhar e sobra o conteúdo antigo. */
+const isPlainSet = (args) => args.every((a) => /^(?:[-+][euxo]+|pipefail|errexit|nounset|xtrace)$/.test(a));
+
+/** `git fetch` de remoto por nome (#16505): `--upload-pack` e URL `ext::` rodam comando. */
+const isPlainFetch = (args, value) =>
+  args[0] === "fetch" &&
+  args.slice(1).every((a) => /^(?:-q|--quiet|-p|--prune|--tags|--no-tags|\w[\w./-]*)$/.test(a)) &&
+  !/(?:^|[\\/])(?:\.git[\\/]|FETCH_HEAD$)/i.test(value);
 
 const baseName = (p) => p.split(/[\\/]/).pop();
 const sameName = (a, b) => baseName(a).toLowerCase() === baseName(b).toLowerCase();
@@ -786,7 +830,11 @@ function mayRewrite({ cmd, cmds, nested }, value) {
   if (head === undefined) return false;
   const name = baseName(head);
   if (name === "gh") return args.some((a) => ["download", "clone", "checkout"].includes(a));
-  if (name === "git") return !/^(?:add|commit|push|status)$/.test(args[0] ?? "") || args.some((a) => a.startsWith("--output"));
+  if (name === "set") return !isPlainSet(args);
+  if (name === "git") {
+    if (isPlainFetch(args, value)) return false;
+    return !/^(?:add|commit|push|status)$/.test(args[0] ?? "") || args.some((a) => a.startsWith("--output"));
+  }
   if (name === "tee") {
     // `tee` no próprio `value` só com heredoc; destino com expansão pode cair nele
     if (args.includes(value)) return !fedByHeredoc(cmds, cmd);
