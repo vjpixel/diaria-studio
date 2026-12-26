@@ -19,7 +19,7 @@
 
 import { renderAnalyticsHead } from "../../../scripts/lib/shared/seo-meta.ts"; // #5498: container GTM
 
-const UPDATED_AT = "24 de dezembro de 2026";
+const UPDATED_AT = "26 de dezembro de 2026";
 
 const CONTACT_EMAIL = "diariaeditor@gmail.com";
 // #15280: a página /termos (render-terms.ts) usa o mesmo contato.
@@ -70,7 +70,7 @@ ${renderAnalyticsHead()}
   <li><strong>Respostas voluntárias</strong>: enquetes (como o "É IA?"), pesquisas e mensagens que você nos envia.</li>
   <li><strong>Dados de acesso às páginas</strong> do projeto: endereço de origem da visita, tipo de navegador e páginas vistas. Nas páginas com o pixel da Meta, a visita também é registrada por navegador, para medir e direcionar nossos anúncios.</li>
   <li><strong>Dados técnicos do cadastro e da reativação</strong>: toda vez que você assina a newsletter ou reativa a assinatura por um link nosso, o endereço IP e a identificação técnica do navegador e do dispositivo (user agent) usados nesse momento são enviados à Meta, junto do seu e-mail em forma de hash (um código irreversível), para medir se os anúncios geram cadastros e direcionar nossos anúncios. Isso acontece em todo cadastro e em toda reativação, tenha o seu navegador o cookie de medição da Meta ou não. Quando o cookie existe (por exemplo, depois de um anúncio ou de visitar uma página com o pixel da Meta), o identificador dele também vai para a Meta, e nesse caso o IP, o user agent e o identificador ficam guardados junto do seu cadastro.</li>
-  <li><strong>Inscrição na aula gratuita</strong>: nome, e-mail e WhatsApp, guardados no Kit. Depois da inscrição, o e-mail, o telefone e o primeiro nome também são enviados à Meta pelo pixel, em forma de hash, para medir e direcionar nossos anúncios.</li>
+  <li><strong>Inscrição na aula gratuita</strong>: nome, e-mail, WhatsApp e tipo de aparelho (iPhone, Android ou outro), guardados no Kit. Depois da inscrição, o e-mail, o telefone e o primeiro nome também são enviados à Meta pelo pixel, em forma de hash, para medir e direcionar nossos anúncios.</li>
 </ul>
 
 <h2>Para que usamos</h2>
