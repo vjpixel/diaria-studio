@@ -56,8 +56,21 @@ export interface CategorizedInput {
   video: Article[];
 }
 
+export type TopicMethod = "jaccard" | "agy";
+
 export interface ClusterOutput extends CategorizedInput {
   clusters: Cluster[];
+  /** Método que de fato rodou; o gate 1 avisa o editor quando não é `agy` (#16604). */
+  topic_method: TopicMethod;
+}
+
+/**
+ * Aviso de modo fraco para o gate 1, ou `null` se o agy agrupou. Valor ausente
+ * ou desconhecido avisa: na dúvida o editor confere as duplicatas.
+ */
+export function topicDedupWarning(method: unknown): string | null {
+  if (method === "agy") return null;
+  return "⚠️  Dedup por tópico no modo mais fraco: sem embeddings, e o agrupamento pelo agy ainda não existe (#16604). Conferir no gate se o mesmo assunto aparece mais de uma vez.";
 }
 
 const STOPWORDS = new Set([
@@ -333,6 +346,7 @@ export function clusterCategorized(input: CategorizedInput, threshold: number): 
     use_melhor: u.kept,
     video: v.kept,
     clusters: [...l.clusters, ...r.clusters, ...u.clusters, ...v.clusters],
+    topic_method: "jaccard",
   };
 }
 
