@@ -35,6 +35,7 @@ import {
   type ExecFn,
   type SpawnDetachedFn,
   type StepResult,
+  stage1ValidatorWarningLines,
 } from "../scripts/stage-1-run.ts";
 
 // ---------------------------------------------------------------------------
@@ -1741,5 +1742,22 @@ describe("formatOfficialSwapNotes / formatHighlightSourceNotes (#10137)", () => 
     const src = formatHighlightSourceNotes({ flagged: [{ url: "https://c.com/z" }] });
     assert.equal(src.length, 1);
     assert.ok(src[0].includes("https://c.com/z") && !src[0].includes("fonte primária provável"));
+  });
+});
+
+describe("stage1ValidatorWarningLines (#10448) — texto do warning no relatório", () => {
+  it("lista name: message só das assertions warn", () => {
+    const lines = stage1ValidatorWarningLines({
+      assertions: [
+        { name: "outputs_present", status: "ok", message: "ok" },
+        { name: "warn_assertion", status: "warn", message: "causa real do aviso" },
+        { name: "x", status: "block", message: "bloqueio" },
+      ],
+    });
+    assert.deepEqual(lines, ["warn_assertion: causa real do aviso"]);
+  });
+  it("shape inesperado → []", () => {
+    assert.deepEqual(stage1ValidatorWarningLines(undefined), []);
+    assert.deepEqual(stage1ValidatorWarningLines({ assertions: "x" }), []);
   });
 });
