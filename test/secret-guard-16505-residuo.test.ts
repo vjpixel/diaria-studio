@@ -24,36 +24,16 @@ function disk(files: Record<string, string>) {
 const run = disk({ "/w/a.md": "limpo", "/w/s.md": `x ${SECRET}`, "/w/c.md": "limpo" });
 const gh = "gh pr comment 1 --body-file -";
 
-describe("#16505 item 2: só o echo do pipe que alimenta o gh conta", () => {
-  for (const cmd of [
-    `echo "$(cat nao.log)"; echo oi | ${gh}`,
-    `echo "$(cat a.md nao.log)" && echo oi | ${gh}`,
-    `echo oi | ${gh}; printf %s "$(cat nao.log)"`,
-    `printf %s "$(cat nao.log)" >/dev/null 2>&1; echo "$(cat a.md)" | cat | ${gh}`,
-  ]) {
-    it(`libera: ${cmd}`, () => assert.equal(run(cmd), null));
-    // o mesmo formato com o segredo no pipe continua barrado
-    const leak = cmd.replace(/echo (?:oi|"\$\(cat a\.md\)")(?= \|)/, 'echo "$(cat a.md s.md)"');
-    it(`nega: ${leak}`, () => assert.match(run(leak) ?? "", /Stripe/));
-  }
-
-  it("vizinho de um arquivo com segredo continua negado", () => {
-    assert.match(run(`echo "$(cat s.md)"; echo oi | ${gh}`) ?? "", /Stripe/);
-  });
-
-  // a saída do outro echo pode chegar ao gh: continua contando todos
+describe("#16505 item 2: sem isolamento, todo echo do comando conta", () => {
   const all = '"$(cat a.md s.md)"';
   for (const cmd of [
+    `echo ${all}; echo oi | ${gh}`,
     `echo ${all} > c.md; echo "$(cat c.md)" | ${gh}`,
-    `echo ${all} >> c.md; echo "$(cat c.md)" | ${gh}`,
     `echo ${all} | tee c.md; echo "$(cat c.md)" | ${gh}`,
-    `printf -v X %s ${all}; echo "$X" | ${gh}`,
     `for x in 1; do echo ${all}; echo oi | ${gh}; done`,
     `bash -c 'echo ${all}; echo oi | ${gh}'`,
-    `echo ${all}; echo oi | bash -c '${gh}'`,
-    `exec > c.md; echo ${all}; echo "$(cat c.md)" | ${gh}`,
   ]) {
-    it(`nega: ${cmd}`, () => assert.ok(run(cmd)));
+    it(`nega: ${cmd}`, () => assert.match(run(cmd) ?? "", /Stripe/));
   }
 });
 
@@ -97,6 +77,10 @@ describe("#16505: regressões do review da PR #17154", () => {
     `echo ${all} >/dev/null; echo oi | gh issue create --title "$_" --body-file -`,
     `printf -v X %s ${all}; echo "$(declare -p X)" | ${gh}`,
     `echo ${all} >/dev/null; echo "$(declare -p _)" | ${gh}`,
+    `echo oi | ${gh}\necho "$(cat s.md)" $'it\\'s' | ${gh} -R 'o/r'`,
+    `echo oi | ${gh}; echo "$(cat s.md)" $'\\'' | ${gh} #'`,
+    `echo oi | ${gh}; echo "$(cat s.md)" \\ #x | ${gh}`,
+    `echo "$(cat a.md\ndeclare -p X)" | ${gh}; echo "$(cat s.md)"`,
   ]) {
     it(`nega: ${cmd}`, () => assert.match(run(cmd) ?? "", /Stripe/));
   }
@@ -107,6 +91,10 @@ describe("#16505: regressões do review da PR #17154", () => {
     "GIT_SSH_COMMAND='cp s.md c-1234.md' git fetch origin",
     "env GIT_SSH_COMMAND='cp s.md c-1234.md' git fetch origin",
     "GIT_SSH_COMMAND='cp s.md c-1234.md'; git fetch origin",
+    "printf -v GIT_SSH_COMMAND %s 'cp s.md c-1234.md'; git fetch origin",
+    "o=-v; printf $o GIT_SSH_COMMAND %s 'cp s.md c-1234.md'; git fetch origin",
+    ": ${GIT_SSH_COMMAND:='cp s.md c-1234.md'}; git fetch origin",
+    "HOME=/tmp/x; git fetch origin",
   ]) {
     it(`nega: ${fetch}`, () => assert.match(run(`${heredoc}\n${fetch}; ${post}`) ?? "", /#16505/));
   }
