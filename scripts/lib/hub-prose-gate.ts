@@ -39,17 +39,24 @@ export function hubFactCheckDir(cwd: string = process.cwd()): string {
   return join(resolveMainCheckoutRoot(cwd), "data", "hub-fact-check");
 }
 
+/** Relatório truncado não libera: `claims` vazio ou `contradictions` ausente bloqueiam (#17109). */
+export function hubReportShapeProblem(report: Record<string, unknown>): string | null {
+  if (!Array.isArray(report.claims) || report.claims.length === 0) return "relatório sem a lista `claims` ou com ela vazia";
+  if (!Array.isArray(report.contradictions)) return "relatório sem a lista `contradictions`";
+  return null;
+}
+
 /**
  * Contagens e gate saem dos itens, nunca do que o agente escreveu (#17080).
- * Sem `claims`, devolve o relatório como veio (o gate o reprova à parte).
+ * Relatório mal formado volta como veio (o gate o reprova à parte).
  */
 export function normalizeHubFactReport(
   report: Record<string, unknown>,
   approvedClaimIds: string[],
 ): Record<string, unknown> {
-  if (!Array.isArray(report.claims)) return report;
+  if (hubReportShapeProblem(report)) return report;
   const claims = report.claims as HubFactGateClaim[];
-  const contradictions = (Array.isArray(report.contradictions) ? report.contradictions : []) as HubFactGateContradiction[];
+  const contradictions = report.contradictions as HubFactGateContradiction[];
   const count = (v: HubFactGateClaim["verdict"]) => claims.filter((c) => c.verdict === v).length;
   return {
     ...report,
@@ -85,7 +92,8 @@ export function hubReportProblem(slug: string, sha: string, dir: string): string
   const reportPath = join(dir, `${slug}-report.json`);
   if (!existsSync(reportPath)) return `${slug}: sem relatório de fact-check em ${reportPath}`;
   const report = readJson(reportPath);
-  if (!Array.isArray(report.claims)) return `${slug}: relatório sem a lista \`claims\``;
+  const shape = hubReportShapeProblem(report);
+  if (shape) return `${slug}: ${shape}`;
   const approvalsPath = join(dir, `${slug}-approvals.json`);
   const approved = existsSync(approvalsPath) ? readJson(approvalsPath).approved_claim_ids : undefined;
   const approvedIds = Array.isArray(approved) ? (approved as string[]) : [];
@@ -119,6 +127,14 @@ function contentAt(gh: GhExec, repo: string, path: string, ref: string): string 
   throw new Error(`gh api contents ${path}@${ref}: ${r.stderr.trim()}`);
 }
 
+/** Ponto em que a branch da PR saiu da base. */
+function mergeBaseSha(gh: GhExec, repo: string, base: string, head: string): string {
+  const r = gh(["api", `repos/${repo}/compare/${encodeURIComponent(base)}...${head}`, "--jq", ".merge_base_commit.sha"]);
+  const sha = r.stdout.trim();
+  if (!r.ok || !sha) throw new Error(`gh api compare ${base}...${head}: ${r.stderr.trim() || "sem merge_base_commit"}`);
+  return sha;
+}
+
 /**
  * Gate de uma PR. `files` evita reler a lista quando o chamador já a tem.
  * PR sem hub em `files` não faz mais nenhuma chamada.
@@ -142,13 +158,23 @@ export function checkHubProsePr(
 
     const dir = opts.dir ?? hubFactCheckDir();
     const problems: string[] = [];
+    let mergeBase: string | undefined;
     for (const path of hubs) {
       const after = contentAt(gh, repo, path, head);
       if (after === null) continue; // hub apagado: não publica texto novo
       const before = contentAt(gh, repo, path, base);
       const sha = hubProseSha256(after);
       if (before !== null && hubProseSha256(before) === sha) continue;
-      const problem = hubReportProblem(HUB_PROSE_PATH_RE.exec(path)![1], sha, dir);
+      const slug = HUB_PROSE_PATH_RE.exec(path)![1];
+      // O relatório cobre o texto do HEAD; se a base mexeu no hub depois do
+      // merge-base, o texto mergeado é outro.
+      mergeBase ??= mergeBaseSha(gh, repo, base, head);
+      const fork = contentAt(gh, repo, path, mergeBase);
+      if ((fork === null ? null : hubProseSha256(fork)) !== (before === null ? null : hubProseSha256(before))) {
+        problems.push(`${slug}: o hub mudou na base depois do merge-base, atualize a branch e refaça o fact-check`);
+        continue;
+      }
+      const problem = hubReportProblem(slug, sha, dir);
       if (problem) problems.push(problem);
     }
     if (problems.length === 0) return { blocked: false, reason: "prosa de hub com fact-check aprovado" };

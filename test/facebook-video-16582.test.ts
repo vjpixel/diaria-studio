@@ -2,6 +2,10 @@
  * #16582: vídeo único no Facebook pela pipeline e medição por rede.
  * Formato da Graph: https://developers.facebook.com/docs/graph-api/reference/page/videos/
  * (file_url, description, published, scheduled_publish_time; resposta com `id`).
+ * Leitura `?fields=status`: `{ status: { video_status, processing_phase } }`, com
+ * `ready`/`processing`/`error`/`expired`:
+ * https://developers.facebook.com/docs/video-api/guides/reels-publishing
+ * https://developers.facebook.com/docs/graph-api/reference/video-status/
  */
 import { describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";

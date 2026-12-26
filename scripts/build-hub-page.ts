@@ -49,7 +49,7 @@
  * `.claude/agents/fact-checker.md` seção "Modo hub" pro estado do wiring).
  */
 import { resolve, dirname } from "node:path";
-import { rewriteHubFactReport } from "./lib/hub-prose-gate.ts";
+import { hubReportShapeProblem, rewriteHubFactReport } from "./lib/hub-prose-gate.ts";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, existsSync, statSync, readFileSync } from "node:fs";
 
@@ -602,15 +602,16 @@ function runFactCheckGate(slug: string, skipFactCheck: boolean, dataDirOverride?
       );
       process.exit(2);
     }
-    // #16428: relatório sem `claims` não é um hub sem problemas.
-    if (!Array.isArray(report?.claims)) {
+    // #16428/#17109: relatório truncado não é um hub sem problemas.
+    const shape = hubReportShapeProblem((report ?? {}) as unknown as Record<string, unknown>);
+    if (shape) {
       process.stderr.write(
-        `[build-hub-page] ${slug}: ${reportPath} sem a lista \`claims\` — gate de conteúdo NÃO verificado. Rode o fact-checker (mode:hub) de novo.\n`,
+        `[build-hub-page] ${slug}: ${reportPath}: ${shape} — gate de conteúdo NÃO verificado. Rode o fact-checker (mode:hub) de novo.\n`,
       );
       process.exit(2);
     }
-    claims = report.claims;
-    contradictions = report.contradictions ?? [];
+    claims = report.claims!;
+    contradictions = report.contradictions!;
   }
 
   const approvalsPath = factApprovalsPath(slug, dataDir);
