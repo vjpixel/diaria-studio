@@ -75,6 +75,8 @@ export interface VerifyResult {
   platform: string;
   expected_status: string;
   verified: boolean;
+  /** #17093: a Graph não informou o bastante para afirmar estado. Não é verificado nem falha. */
+  unverifiable?: boolean;
   reason?: string;
   external_state?: unknown;
   /** #595 — subtype do entry (main / comment_diaria / comment_pixel). */
@@ -316,9 +318,14 @@ export function reconcileFb(
 /**
  * #17093: reconcilia uma entry de vídeo (`media_format: "video"`). O
  * `fb_post_id` dela é o nó `video`, que não aparece em `/scheduled_posts` e
- * existe mesmo sem estar no ar: só passa publicado, ou não publicado com
- * horário futuro igual ao do registro. `graph` vem de `fetchVideoState`
- * (horário em segundos unix). Pure.
+ * existe mesmo sem estar no ar: passa publicado, ou não publicado com horário
+ * futuro igual ao do registro. `graph` vem de `fetchVideoState` (horário em
+ * segundos unix). Pure.
+ *
+ * A referência do nó Video
+ * (https://developers.facebook.com/docs/graph-api/reference/video/) não lista
+ * `published` nem `scheduled_publish_time`: a falta de um deles (ou o #100 de
+ * campo inexistente) sai como `unverifiable`, nunca como falha.
  */
 export function reconcileFbVideo(
   entry: PostEntry,
@@ -331,7 +338,16 @@ export function reconcileFbVideo(
     expected_status: entry.status,
     verified: false,
   };
+  const unverifiable = (why: string): VerifyResult => ({
+    ...base,
+    unverifiable: true,
+    reason: `não verificável: ${why}`,
+    external_state: graph.error ?? graph,
+  });
   if (graph.error) {
+    if (graph.error.code === 100 && /nonexisting field/i.test(graph.error.message)) {
+      return unverifiable(`a Graph recusou o campo (${graph.error.message})`);
+    }
     return { ...base, reason: `graph_api_error: ${graph.error.message}`, external_state: graph.error };
   }
   if (graph.is_published === true) {
@@ -346,20 +362,24 @@ export function reconcileFbVideo(
       },
     };
   }
-  if (graph.is_published !== false) {
-    return { ...base, reason: "video_published_unknown: a Graph não informou `published`", external_state: graph };
-  }
   const graphSec = graph.scheduled_publish_time;
   const recordMs = typeof entry.scheduled_at === "string" ? Date.parse(entry.scheduled_at) : NaN;
+  const differsFromRecord = graphSec !== undefined && Number.isFinite(recordMs) && Math.floor(recordMs / 1000) !== graphSec;
+  if (graph.is_published !== false) {
+    // Horário futuro diferente do registro é fato observado, mesmo sem `published`.
+    if (!(differsFromRecord && graphSec * 1000 >= now.getTime())) {
+      return unverifiable("a Graph não informou `published`");
+    }
+  }
   const external_state = {
-    published: false,
+    published: graph.is_published ?? null,
     scheduled_iso: graphSec === undefined ? null : new Date(graphSec * 1000).toISOString(),
   };
   if (graphSec === undefined) {
     if (entry.status === "draft" && !entry.scheduled_at) {
       return { ...base, verified: true, external_state: { ...external_state, note: "rascunho sem horário" } };
     }
-    return { ...base, reason: "video_unpublished_without_schedule: vídeo não publicado e sem horário na página", external_state };
+    return unverifiable("vídeo não publicado e a Graph não informou `scheduled_publish_time`");
   }
   if (graphSec * 1000 < now.getTime()) {
     return {
@@ -368,7 +388,7 @@ export function reconcileFbVideo(
       external_state,
     };
   }
-  if (Number.isFinite(recordMs) && Math.floor(recordMs / 1000) !== graphSec) {
+  if (differsFromRecord) {
     return {
       ...base,
       reason: `scheduled_at_mismatch: página agendada para ${external_state.scheduled_iso}, registro diz ${entry.scheduled_at}`,
@@ -826,7 +846,12 @@ async function main(): Promise<number | void> {
   // destaque ficou fora do esperado, nao desvio editorial intencional.
   const expectedCount = fbEntries.length + liEntries.length;
   const actualCount = results.filter((r) => r.verified).length;
-  const ok = strict ? actualCount === expectedCount : results.every((r) => r.verified);
+  // `unverifiable` não reprova, mas fica fora de `actual_count` e vai pros warnings (lidos no Stage 6).
+  const unverifiable = results.filter((r) => r.unverifiable);
+  for (const r of unverifiable) warnings.push(`${r.platform}/${r.destaque}: ${r.reason}`);
+  const ok = strict
+    ? actualCount + unverifiable.length === expectedCount
+    : results.every((r) => r.verified || r.unverifiable);
 
   // Detectar bug de merge #918: total != soma fb + li sugere sobrescrita
   // (entries silenciosamente perdidas durante write concorrente).
@@ -864,7 +889,7 @@ async function main(): Promise<number | void> {
   console.error(`Expected: ${expectedCount} (${formatExpectedBreakdown([...fbEntries, ...liEntries])})`);
   console.error(`Verified: ${actualCount}/${results.length}`);
   for (const r of results) {
-    const tag = r.verified ? "OK  " : "FAIL";
+    const tag = r.verified ? "OK  " : r.unverifiable ? "N/V " : "FAIL";
     const note = r.reason ? ` -- ${r.reason}` : "";
     const label = r.page && r.page !== DEFAULT_FACEBOOK_PAGE_SLUG ? `${r.platform}[${r.page}]` : r.platform;
     console.error(`  [${tag}] ${label}/${r.destaque} (status=${r.expected_status})${note}`);

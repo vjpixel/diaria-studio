@@ -1,6 +1,15 @@
 /**
  * #17093: entry de vídeo do Facebook passava como verificada ("provavelmente
  * já publicado") sem ler `published`/`scheduled_publish_time` do nó `video`.
+ *
+ * Fonte do formato: os fixtures são a saída normalizada de `fetchVideoState`
+ * (`published` vira `is_published`; horário em segundos unix), não uma resposta
+ * capturada da Graph. `published` e `scheduled_publish_time` são documentados
+ * como parâmetros de escrita em
+ * https://developers.facebook.com/docs/graph-api/reference/page/videos/ e não
+ * constam na referência de leitura do nó,
+ * https://developers.facebook.com/docs/graph-api/reference/video/ (ambas
+ * conferidas em 26/12/2026). Por isso a ausência é um caso testado.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -35,10 +44,11 @@ describe("#17093 reconcileFbVideo", () => {
     assert.equal(reconcileFbVideo(video(), { is_published: true }, NOW).verified, true);
   });
 
-  it("não publicado e sem horário não passa", () => {
+  it("não publicado e sem horário é não verificável", () => {
     const r = reconcileFbVideo(video(), { is_published: false }, NOW);
     assert.equal(r.verified, false);
-    assert.match(r.reason!, /^video_unpublished_without_schedule/);
+    assert.equal(r.unverifiable, true);
+    assert.match(r.reason!, /^não verificável/);
   });
 
   it("horário diferente do registro não passa", () => {
@@ -52,9 +62,23 @@ describe("#17093 reconcileFbVideo", () => {
     assert.match(r.reason!, /^scheduled_at_in_past/);
   });
 
-  it("sem o campo `published` não passa", () => {
-    const r = reconcileFbVideo(video(), {}, NOW);
-    assert.match(r.reason!, /^video_published_unknown/);
+  it("sem o campo `published` é não verificável, com horário igual, vencido ou ausente", () => {
+    for (const graph of [{}, { scheduled_publish_time: AT_SEC }, { scheduled_publish_time: NOW.getTime() / 1000 - 60 }]) {
+      const r = reconcileFbVideo(video(), graph, NOW);
+      assert.equal(r.unverifiable, true);
+      assert.equal(r.verified, false);
+    }
+  });
+
+  it("sem `published` e horário futuro diferente do registro não passa", () => {
+    const r = reconcileFbVideo(video(), { scheduled_publish_time: AT_SEC + 3600 }, NOW);
+    assert.match(r.reason!, /^scheduled_at_mismatch/);
+    assert.equal(r.unverifiable, undefined);
+  });
+
+  it("#100 de campo inexistente é não verificável", () => {
+    const r = reconcileFbVideo(video(), { error: { code: 100, message: "(#100) Tried accessing nonexisting field (published)" } }, NOW);
+    assert.equal(r.unverifiable, true);
   });
 
   it("erro da Graph não passa", () => {
