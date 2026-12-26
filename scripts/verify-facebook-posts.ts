@@ -243,7 +243,10 @@ async function fetchPublishingPhase(
 ): Promise<{ publish_status?: string; publish_time?: unknown } | null> {
   try {
     const res = await fetch(`${base}?fields=status`, { headers });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
     const json = (await res.json()) as { status?: { publishing_phase?: { publish_status?: unknown; publish_time?: unknown } } };
     const phase = json.status?.publishing_phase;
     const status = phase?.publish_status;
