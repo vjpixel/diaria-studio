@@ -350,8 +350,8 @@ function addDaysToYmd(ymd: string, delta: number): string {
 
 // ─── camada: captura-log.jsonl (F2) ────────────────────────────────────
 
-/** Mesmo caminho default de `DEFAULT_CAPTURA_LOG_PATH`
- *  (`diaria-subscribers-ingest-kit.ts`) — recalculado aqui a partir de
+/** Mesmo `capturaLog` que `siblingPathsForDb` (`diaria-subscribers-ingest-kit.ts`)
+ *  deriva do store default — recalculado aqui a partir de
  *  `rootDir` (testável sem depender do módulo default global). */
 function defaultCapturaLogPath(rootDir: string): string {
   return resolve(rootDir, "data", "metrics", "captura-log.jsonl");
@@ -359,8 +359,8 @@ function defaultCapturaLogPath(rootDir: string): string {
 
 // ─── camada: kit-active-history.jsonl (#7916, fatia 3/N) ───────────────
 
-/** Mesmo caminho default de `DEFAULT_KIT_ACTIVE_HISTORY_PATH`
- *  (`diaria-subscribers-ingest-kit.ts`) — recalculado aqui pela mesma razão
+/** Mesmo `kitActiveHistory` que `siblingPathsForDb` (`diaria-subscribers-ingest-kit.ts`)
+ *  deriva do store default — recalculado aqui pela mesma razão
  *  de `defaultCapturaLogPath` acima (testável sem depender do módulo
  *  default global). */
 function defaultKitActiveHistoryPath(rootDir: string): string {

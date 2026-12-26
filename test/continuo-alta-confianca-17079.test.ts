@@ -57,6 +57,30 @@ describe("#17079: finding de confiança alta no review", () => {
     }
   });
 
+  it("#17117: negação sobre lista de severidades não conta como pendente", () => {
+    for (const text of [
+      "Sem findings P0, P1 ou P2 de confiança alta",
+      "Sem P0/P1/P2 de confiança alta",
+      "Não há P1 de confiança alta",
+      "Não encontrei P0-P3 de confiança alta",
+      "0 P1 de confiança alta",
+    ]) {
+      assert.equal(hasPendingHighConfidenceFinding([review(text)]), false, text);
+    }
+  });
+
+  it("#17117: negação vizinha não esconde finding real", () => {
+    for (const text of [
+      "Sem P0, mas P1 de confiança alta: x",
+      "Sem P2, P1 de confiança alta: x",
+      "Não há teste. P1 de confiança alta: x",
+      "PR #0 P1 de confiança alta: x",
+      "Sem findings P0 ou P1 de confiança alta.\nP2 de confiança alta: x",
+    ]) {
+      assert.equal(hasPendingHighConfidenceFinding([review(text)]), true, text);
+    }
+  });
+
   it("#17110: linha de tabela com confiança alta é pega", () => {
     for (const row of ["| alta | bug | P2 |", "| **Alta** | bug | `P1` | x |"]) {
       assert.equal(hasPendingHighConfidenceFinding([review(`|c|t|s|\n|---|---|---|\n${row}`)]), true, row);
