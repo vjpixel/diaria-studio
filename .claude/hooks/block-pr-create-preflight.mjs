@@ -487,10 +487,16 @@ export function runPreflight(cwd, { body, bodyReason, base = null, warnOnly = nu
 }
 
 export function buildDenyMessage(deny) {
+  // O teto de PRs abertas (#16838) não é reprovação do CI.
+  const isCap = (d) => String(d).startsWith("[#16838]");
+  const cap = deny.filter(isCap);
+  const ci = deny.filter((d) => !isCap(d));
   return [
-    "gh pr create bloqueado pelo preflight da PR (#14216): o CI reprovaria esta PR.",
+    `gh pr create bloqueado pelo preflight da PR (#14216): ${ci.length ? "o CI reprovaria esta PR." : "teto de PRs abertas (#16838)."}`,
     "",
-    ...deny,
+    ...ci,
+    ...(ci.length && cap.length ? ["", "Além disso, o teto de PRs abertas:"] : []),
+    ...cap,
     "",
     `Escape hatch (só para falso positivo comprovado): ${PREFLIGHT_PR_GUARD_BYPASS_ENV}=1 gh pr create ... — fica registrado em data/run-log.jsonl (pr_create_preflight_bypassed).`,
   ].join("\n");

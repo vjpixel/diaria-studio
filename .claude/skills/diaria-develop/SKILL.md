@@ -96,6 +96,8 @@ reivindicada por sessão viva. `failures[]` não vazio (exit 1) = reportar.
 `npx tsx scripts/check-open-pr-cap.ts`: a onda tem no máximo
 `min(6, slots)` unidades; `slots = 0` = drenar as PRs abertas antes de abrir
 PR nova. `verified:false` (exit 2) = não verificado, segue com o teto da onda.
+A medição não reserva vaga: o preflight do `gh pr create` recusa sem vaga
+(#16838, só issue P0 passa). Recusado, drenar e repetir o comando.
 
 ## Como difere de /diaria-overnight
 

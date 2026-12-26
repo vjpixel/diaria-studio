@@ -263,7 +263,7 @@ MERGE_LOCK_RETRY_DELAY_S=20
 # #8767: antes de revisar, dá estado terminal às PRs `continuo/*` travadas
 # (issue já fechada pelo master, teto de rejects, conflito parado, CI
 # vermelho depois do CI-fix) — sem isto elas ficavam escaladas pra ninguém.
-# #12907: PR aprovada e verde parada há 6h+ e atrás do master recebe o
+# #12907: PR aprovada e verde parada há 2h+ (#16838) e atrás do master recebe o
 # master (`refresh_branch`) antes de conflitar.
 # Lógica em `scripts/lib/continuo-stuck-pr.ts`. Fail-soft: falha do
 # resolvedor nunca impede o review.

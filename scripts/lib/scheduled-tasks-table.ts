@@ -3565,6 +3565,18 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     issue: "#16376",
   },
   {
+    name: "Diaria-Pr-Queue-Metrics",
+    failover: "skip",
+    description:
+      "mede o criterio da fila de PRs na janela de 14 dias (idade, pico, sequencia com 8+, merges por dia) " +
+      "e acrescenta 1 linha em data/pr-queue-metrics/history.jsonl, #16838",
+    steps: [{ key: "measure", script: "scripts/measure-pr-queue.ts" }],
+    logPath: "pr-queue-metrics/.measure.log",
+    // Diaria 07:35 BRT -- slot livre.
+    schedule: { kind: "daily", hour: 7, minute: 35 },
+    issue: "#16838",
+  },
+  {
     name: "Diaria-Guard-Never-Invoked-Weekly-Check",
     failover: "skip",
     description:

@@ -565,6 +565,7 @@ escritor por fase, o `300` só cria e o Neo só atualiza).
 
 | Task | Agenda | Estado | Script principal | Log em `data/` | Arquivo exigido | Grupos |
 |---|---|---|---|---|---|---|
+| Diaria-Pr-Queue-Metrics | daily 07:35 | declarada | `scripts/measure-pr-queue.ts` | `pr-queue-metrics/.measure.log` |  | G10 (só lê o GitHub e acrescenta em `data/pr-queue-metrics/history.jsonl`, #16838) |
 | Diaria-Apoios-Diff-Alarm | daily 09:45 | armada | `scripts/apoios-diff-alarm.ts` | `apoia-se/.diff-alarm.log` |  | G7, G10 |
 | Diaria-Artigos-Apoio-Kv-Sync | daily 10:17 | armada | `scripts/sync-artigos-apoio-kv.ts`, `scripts/sync-semanais-apoio.ts` | `apoia-se/.artigos-kv-sync.log` | `apoia-se/contacts.jsonl` | G7, G10 |
 | Diaria-Kv-Image-Binding-Smoke | daily 06:45 | desarmada | `scripts/check-kv-image-binding.ts` | `kv-image-smoke/.check.log` |  | G10 |

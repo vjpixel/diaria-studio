@@ -101,6 +101,8 @@ A onda tem no máximo `min(10, slots)` unidades. `slots = 0`: não abrir onda
 nova; a iteração drena as PRs abertas (fixer, merge, destino das escaladas
 vencidas acima) e registra no relatório que o teto segurou o despacho.
 `verified:false` (exit 2) = não verificado, segue com o teto da onda.
+A medição não reserva vaga: o preflight do `gh pr create` recusa sem vaga
+(#16838, só issue P0 passa). Recusado, drenar e repetir o comando.
 
 ## Contagem final de entrega (#11235)
 
