@@ -88,12 +88,12 @@ describe("#4923 — nenhum FAQ termina em CTA-sem-dado", () => {
         date: "2026-02-01",
         editionSlug: "edicao-2",
         url: "https://diar.ia.br/p/edicao-2",
-        matchedHeadlines: ["Meta AI chega ao Brasil".normalize("NFD")],
+        matchedHeadlines: ["Meta lança Muse no Brasil".normalize("NFD")],
       },
     ];
     const faq = buildMetaAiFaq(synthetic as never);
     const alcanceFaq = faq.find((f) => /produtos de consumo/.test(f.question));
     assert.ok(alcanceFaq);
-    assert.match(alcanceFaq.answer, /^2 lançamentos/);
+    assert.match(alcanceFaq.answer, /^2 manchetes/);
   });
 });

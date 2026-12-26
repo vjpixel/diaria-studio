@@ -10,9 +10,11 @@ import {
   hubMentionCadenceDays,
 } from "../scripts/lib/shared/hub-page.ts";
 import { HUB_KEYWORD_PATTERNS } from "../scripts/lib/hub-sources.ts";
+import { getGoogleGeminiHub } from "../scripts/lib/hubs/google-gemini.ts";
+import { buildDeepfakeFaq, getDeepfakeHub } from "../scripts/lib/hubs/deepfake.ts";
 import { getAnthropicClaudeHub } from "../scripts/lib/hubs/anthropic-claude.ts";
 import { getMedicinaSaudeHub } from "../scripts/lib/hubs/medicina-saude.ts";
-import { getMercadoTrabalhoHub } from "../scripts/lib/hubs/mercado-trabalho.ts";
+import { buildMercadoTrabalhoFaq, getMercadoTrabalhoHub } from "../scripts/lib/hubs/mercado-trabalho.ts";
 import { getMetaAiHub } from "../scripts/lib/hubs/meta-ai.ts";
 
 const text = (hub: ReturnType<typeof getMetaAiHub>) =>
@@ -70,5 +72,43 @@ describe("#17069 — correções de fato", () => {
     assert.doesNotMatch(rows, /aval dos EUA/);
     const s = JSON.stringify([hub.introParagraph, hub.sections, hub.faq]);
     assert.doesNotMatch(s, /dias úteis|13 lançamentos em 37 semanas|vai bloquear|nunca chegou a ser publicado/);
+  });
+});
+
+describe("#17069 — 2ª rodada do fact-check", () => {
+  const all = (h: { introParagraph: string | string[]; sections: { paragraphs: string[] }[]; faq: { answer: string }[] }) =>
+    [h.introParagraph, ...h.sections.flatMap((s) => s.paragraphs), ...h.faq.map((f) => f.answer)].flat().join("\n");
+
+  it("deepfake conta a manchete do Bonner entre as eleitorais", () => {
+    const faq = buildDeepfakeFaq([
+      {
+        date: "2026-10-02",
+        editionSlug: "e",
+        url: "https://diar.ia.br/p/e",
+        matchedHeadlines: ["Você viu Bonner anunciar pesquisa? Era deepfake"],
+      },
+    ] as never);
+    assert.ok(faq.some((f) => f.answer.startsWith("1 manchetes do período trataram do eixo eleitoral")));
+  });
+
+  it("mercado de trabalho conta manchete escrita com 'demissões'", () => {
+    const faq = buildMercadoTrabalhoFaq([
+      {
+        date: "2026-04-10",
+        editionSlug: "e",
+        url: "https://diar.ia.br/p/e",
+        matchedHeadlines: ["Metade das 80 mil demissões em tecnologia vêm da IA"],
+      },
+    ] as never);
+    assert.ok(faq.some((f) => f.answer.startsWith("1 manchetes diferentes, incluindo anúncios")));
+  });
+
+  it("não volta ao ar o que o fact-check derrubou", () => {
+    assert.doesNotMatch(all(getAnthropicClaudeHub()), /dias sem manchete de lançamento/);
+    assert.doesNotMatch(all(getGoogleGeminiHub()), /editar o Google Docs por conta própria|hiato de \d+ dias/);
+    assert.doesNotMatch(all(getMedicinaSaudeHub()), /Guardian|Punjab|mais de 130|cinco vezes/);
+    assert.doesNotMatch(all(getMercadoTrabalhoHub()), /Harvard projetou|TALK Digital/);
+    assert.doesNotMatch(all(getMetaAiHub()), /Meta AI chegou ao Brasil|expansão para o Brasil/);
+    assert.doesNotMatch(all(getDeepfakeHub()), /22 pontos|nudify|fintechs entre os alvos/);
   });
 });

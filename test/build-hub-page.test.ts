@@ -122,11 +122,7 @@ describe("buildAnthropicClaudeFaq (#4558 Parte A) — regression do bug NFD/NFC"
     assert.match(mythosFaq.answer, /citado em 1 edições/);
   });
 
-  it("#10550: números da resposta de lançamentos e janela do contador de segurança saem dos dados, não de literal", () => {
-    // Fixture sintético: 2 lançamentos antes do hiato (10 dias), hiato de
-    // 100 dias, 3 depois (21/04 → 19/05 = 28 dias = 4 semanas). Segurança:
-    // 2 matches, o último em 10 de novembro — com o texto antigo a frase
-    // seguia dizendo "Até agosto" e "os 10 restantes em 26 semanas".
+  it("#10550: janela do contador de segurança sai dos dados, não de literal", () => {
     const mk = (date: string, headline: string) => ({
       date,
       editionSlug: `e-${date}`,
@@ -135,29 +131,13 @@ describe("buildAnthropicClaudeFaq (#4558 Parte A) — regression do bug NFD/NFC"
     });
     const synthetic = [
       mk("2026-01-01", "Anthropic lança modelo A"),
-      mk("2026-01-11", "Anthropic lança modelo B"),
-      mk("2026-04-21", "Anthropic lança modelo C"),
-      mk("2026-05-15", "Anthropic lança modelo D"),
-      mk("2026-05-19", "Anthropic lança modelo E"),
       mk("2026-06-02", "Claude hackeou um sistema"),
       mk("2026-11-10", "Grupo hacker usou Claude"),
     ];
     const answers = buildAnthropicClaudeFaq(synthetic).map((f) => f.answer);
-    const launch = answers.find((a) => /Foram \d+ lançamentos/.test(a)) ?? "";
-    assert.match(launch, /Foram 5 lançamentos/);
-    assert.match(launch, /2 deles couberam em 10 dias, até 11 de janeiro de 2026/);
-    assert.match(launch, /hiato de 100 dias/);
-    assert.match(launch, /os 3 restantes saíram em 4 semanas, de 21 de abril a 19 de maio de 2026\./);
     const seg = answers.find((a) => /episódios desse tipo/.test(a)) ?? "";
     assert.match(seg, /De 2 de junho a 10 de novembro de 2026, foram pelo menos 2 episódios desse tipo/);
     assert.doesNotMatch(seg, /Até agosto/);
-  });
-
-  it("#10550: com o dado real, as fases do hiato somam o total de lançamentos", () => {
-    const launch = faq.find((f) => /Foram \d+ lançamentos/.test(f.answer))?.answer ?? "";
-    const m = /Foram (\d+) lançamentos.*?: (\d+) deles couberam.*os (\d+) restantes/.exec(launch);
-    assert.ok(m, launch);
-    assert.equal(Number(m[2]) + Number(m[3]), Number(m[1]));
   });
 
   it("buildIntro: data do incidente de segurança citado no INTRO é a do match SEGURANCA_PATTERN mais recente, NÃO a manchete mais recente do dataset inteiro (regression #5233 — PR de manutenção de hubs achou isso ao vivo)", () => {
@@ -245,8 +225,8 @@ describe("consistência FAQ × prosa das sections/INTRO (#4558 Parte A)", () => 
     assert.ok(launchMatch, "FAQ não tem a contagem de lançamentos no formato esperado");
     const launchSection = hub.sections.find((s) => s.heading.startsWith("Com que frequência"));
     assert.ok(launchSection);
-    // A prosa agora diz "A Anthropic lançou N modelos ou ferramentas".
-    assert.match(launchSection.paragraphs[0], new RegExp(`lançou ${launchMatch[1]} modelos ou ferramentas`));
+    // A prosa abre com "N manchetes ... anunciam um lançamento" (#17069).
+    assert.match(launchSection.paragraphs[0], new RegExp(`^${launchMatch[1]} manchetes`));
   });
 });
 
@@ -445,49 +425,6 @@ describe('tagline não aparece entre <h1> e <h2 class="geo-h2"> (#4912)', () => 
       assert.ok(taglineIdx > geoH2Idx, `tagline aparece antes do geo-h2 no hub "${slug}" (esperado: depois)`);
     });
   }
-});
-
-describe("consistência FAQ × prosa da S1 de lançamento — generalizado sobre HUB_LOADERS (#4922 item 1)", () => {
-  // Generalização do bloco Anthropic-específico acima: nos hubs que citam
-  // "Foram N lançamentos" no FAQ (anthropic-claude, google-gemini), a S1
-  // abre com "[Empresa] lançou N modelos/ferramentas" citando o MESMO N.
-  // Antes do #4922, os dois números eram independentes (um computado, um
-  // transcrito à mão) — agora ambos leem do mesmo objeto derivado, então
-  // este teste é a rede que pega se algum dos dois voltar a divergir (ex:
-  // edição manual futura que mexa só num dos dois lugares).
-  //
-  // openai-chatgpt (desde #5629) também deriva `launches`/`spans` de
-  // `LAUNCH_PATTERN`, mas o FAQ não usa a frase "Foram N lançamentos" (a
-  // pergunta de FAQ correspondente é sobre versões do GPT-5.x, um recorte
-  // diferente) — este bloco continua pulando o hub por não achar o padrão
-  // textual, não por falta de objeto derivado. A proteção equivalente pra
-  // openai-chatgpt vem do bloco "cronologia de lançamento (section.table)"
-  // abaixo (#5630): `rows.length` da tabela é o MESMO `LAUNCH_PATTERN` que
-  // `launches`/`spans.totalDays`/`spans.hiato1`/`spans.hiato2` usam — não há
-  // como divergir por construção. meta-ai segue sem padrão de "lançamento"
-  // (números de seção são por extenso, ver docstring do módulo).
-  let matched = 0;
-  for (const slug of Object.keys(HUB_LOADERS)) {
-    const hub = HUB_LOADERS[slug]();
-    const launchFaq = hub.faq.find((f) => /Foram \d+ lançamentos/.test(f.answer));
-    if (!launchFaq) continue; // hub sem contagem de lançamento computada (openai-chatgpt, meta-ai)
-    const launchMatch = /Foram (\d+) lançamentos/.exec(launchFaq.answer);
-    const s1Match = hub.sections
-      .map((s) => /lançou (\d+) (?:modelos?|produtos?) ou (?:ferramentas?|produtos?)/.exec(s.paragraphs[0]))
-      .find((m) => m !== null);
-    if (!launchMatch || !s1Match) continue;
-    matched++;
-    it(`hub "${slug}": S1 cita o mesmo N de lançamentos que o FAQ computa`, () => {
-      assert.equal(
-        s1Match![1],
-        launchMatch![1],
-        `hub "${slug}": FAQ computa ${launchMatch![1]} lançamentos, S1 diz ${s1Match![1]}`,
-      );
-    });
-  }
-  it("sanity: pelo menos 2 hubs foram cobertos por este bloco (senão a generalização parou de proteger algo)", () => {
-    assert.ok(matched >= 2, `só ${matched} hub(s) casaram os 2 padrões — checar se a prosa mudou de formato`);
-  });
 });
 
 describe("buildOpenaiChatgptFaq (#4790 achado 1) — regression: manchete de incidente não é lançamento", () => {
@@ -1199,21 +1136,6 @@ describe("cronologia de lançamento (S1.table) do hub anthropic-claude — deriv
   it('primeira linha não tem "dias desde o anterior" (sem lançamento anterior pra comparar) — usa "—"', () => {
     assert.equal(launchSection!.table!.rows[0][2], "—");
   });
-
-  it(
-    "o MAIOR valor de \"dias desde o anterior\" bate com o hiato que o FAQ cita em prosa — resolve por construção " +
-      "a divergência hiato/dias que a auditoria #4921 catalogou (achado M-07: INTRO dizia meses, S1/FAQ diziam dias, " +
-      "sem nada religando os dois; a tabela deriva do MESMO array de datas ordenadas que alimenta o hiato do FAQ, " +
-      "então não há como um número mudar sem o outro acompanhar)",
-    () => {
-      const gapMatch = /hiato de (\d+) dias/.exec(launchFaqAnswer);
-      assert.ok(gapMatch, 'FAQ não cita "hiato de N dias" no formato esperado');
-      const rows = launchSection!.table!.rows;
-      const gaps = rows.slice(1).map((r) => Number(r[2]));
-      assert.ok(gaps.length > 0, "tabela com <2 linhas — não há gap pra comparar");
-      assert.equal(Math.max(...gaps), Number(gapMatch![1]));
-    },
-  );
 
   it("coluna 'Edição' é sempre um link markdown pra diar.ia.br (nunca prosa solta)", () => {
     for (const row of launchSection!.table!.rows) {

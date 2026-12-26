@@ -113,14 +113,11 @@ const UPDATED_DATE = "2026-12-25";
  * 4 hubs, não reimplementado aqui). */
 // Recorte histórico dos três primeiros surtos; setembro e novembro são
 // discutidos separadamente na prosa, sem tratá-lo como inventário completo.
-const LAUNCH_PATTERN =
-  /gemini 2[.,]5 flash image|novo modelo de v[íi]deo|^tudo sobre gemini 3$|nano banana pro|gemini 3 flash e manus|gemini 3\.1 pro|nano banana 2: melhor|gemini omni|nano banana 2 lite: gera[çc][ãa]o|trio gemini 3\.6/i;
 const CHATGPT_PATTERN = /chatgpt/i;
 const BRASIL_PATTERN = /brasil/i;
 const NANO_BANANA_PATTERN = /nano banana/i;
 // `m[eé]dicos` solto contava "médicos falsos no YouTube" (08/12/2026) como caso de saúde.
 const SAUDE_PATTERN = /\bsus\b|c[âa]ncer|iguala m[eé]dicos/i;
-const EDUCACAO_PATTERN = /curso|treinamento/i;
 const INVESTE_PATTERN = /investe/i;
 const REGULATORIO_PATTERN = /banir|ue obriga|domina.*buscas/i;
 
@@ -142,50 +139,26 @@ function deriveGoogleGeminiFacts(sources: HubSourceEntry[]) {
   const { totalEditions, totalMentions } = hubTotals(sources);
   const { firstDate: oldest, lastDate: newest } = hubCoverageWindow(sources);
   const cadenceDays = hubMentionCadenceDays(sources);
-  const launches = countMatching(sources, LAUNCH_PATTERN);
-  const launchDates = matchingDates(sources, LAUNCH_PATTERN);
-  const launchWindow = { first: launchDates[0] ?? oldest, last: launchDates[launchDates.length - 1] ?? newest };
   const chatgpt = countMatching(sources, CHATGPT_PATTERN);
   const brasil = countMatching(sources, BRASIL_PATTERN);
   const nanoBanana = countMatching(sources, NANO_BANANA_PATTERN);
   const saude = countMatching(sources, SAUDE_PATTERN);
-  const educacao = countMatching(sources, EDUCACAO_PATTERN);
   const investe = countMatching(sources, INVESTE_PATTERN);
   const regulatorio = countMatching(sources, REGULATORIO_PATTERN);
   // Dataset real: 10 datas de lançamento em 3 surtos de 5+2+3, índices
   // 0-4/5-6/7-9 — ver docstring acima sobre a fragilidade dessa premissa.
-  const d = launchDates;
-  const surges =
-    d.length >= 10
-      ? {
-          spanSurge1: calendarDaysBetween(d[0], d[4]),
-          gap1: calendarDaysBetween(d[4], d[5]),
-          gapWithinSurge2: calendarDaysBetween(d[5], d[6]),
-          gap2: calendarDaysBetween(d[6], d[7]),
-          gapWithinSurge3a: calendarDaysBetween(d[7], d[8]),
-          gapWithinSurge3b: calendarDaysBetween(d[8], d[9]),
-          spanSurge3: calendarDaysBetween(d[7], d[9]),
-          surge1End: d[4],
-          surge2Start: d[5],
-          surge3Start: d[7],
-        }
-      : null;
   return {
     totalEditions,
     totalMentions,
     oldest,
     newest,
     cadenceDays,
-    launches,
-    launchWindow,
     chatgpt,
     brasil,
     nanoBanana,
     saude,
-    educacao,
     investe,
     regulatorio,
-    surges,
   };
 }
 
@@ -200,34 +173,17 @@ export function buildGoogleGeminiFaq(sources: HubSourceEntry[]): GeoFaqItem[] {
     totalMentions,
     oldest,
     newest,
-    launches,
-    launchWindow,
     chatgpt,
     brasil,
     nanoBanana,
     saude,
-    educacao,
     investe,
     regulatorio,
-    surges,
   } = deriveGoogleGeminiFacts(sources);
   // Fixture sintético (< 10 datas de lançamento) não tem os 3 surtos — o
   // texto do FAQ #2 abaixo é específico do dataset real de produção (mesma
   // ressalva de `anthropic-claude.ts`: a narrativa "5+2+3" não generaliza
   // pra qualquer tamanho de sources), então cai pra 0 nesse caso.
-  const s = surges ?? {
-    spanSurge1: 0,
-    gap1: 0,
-    gapWithinSurge2: 0,
-    gap2: 0,
-    gapWithinSurge3a: 0,
-    gapWithinSurge3b: 0,
-    spanSurge3: 0,
-  };
-  // #4923 item 1: substitui o CTA-sem-dado (obrigatório aqui — o hub já
-  // está no teto de 10 perguntas do validador) por uma pergunta factual. A
-  // Seção 2 ("Como o Gemini foi se espalhando pelos produtos do dia a dia e
-  // pelo Brasil?") já narra essas integrações sem porta de entrada no FAQ.
   const integracaoProdutos = countMatching(sources, /chrome|maps|workspace|gmail|docs|siri|copilot/i);
 
   // Achado do editor no hub anterior (260804), replicado aqui: as perguntas
@@ -239,10 +195,6 @@ export function buildGoogleGeminiFaq(sources: HubSourceEntry[]): GeoFaqItem[] {
     {
       question: "Com que frequência o Google ou o Gemini viram notícia?",
       answer: `Entre ${formatDateShort(oldest ?? "")} e ${formatDateShort(newest ?? "")}, o Google ou o Gemini apareceram em ${totalEditions} edições da diar.ia.br, somando ${totalMentions} manchetes: em média, uma edição a cada ${hubMentionCadenceDays(SOURCES)} dias corridos.`,
-    },
-    {
-      question: "Quantos lançamentos marcaram a primeira fase da cobertura do Google?",
-      answer: `Foram ${launches} lançamentos entre ${formatDateShort(launchWindow.first)} e ${formatDateShort(launchWindow.last)}, no recorte dos três primeiros surtos: 5 modelos em ${s.spanSurge1} dias até dezembro de 2025, depois 2 em ${s.gapWithinSurge2} dias em fevereiro de 2026, e 3 em ${s.spanSurge3} dias a partir de maio. Os hiatos entre eles foram de ${s.gap1} e de ${s.gap2} dias nesse recorte. A cobertura continuou com [dois modelos Gemini em setembro](https://diar.ia.br/p/google-lanca-dois-modelos-gemini-de-uma-vez) e [Gemini 4 Hydrogen na Busca em novembro](https://diar.ia.br/p/google-poe-o-gemini-4-hydrogen-na-sua-busca), fora dessa contagem histórica.`,
     },
     {
       question: "O Gemini já \"venceu\" o ChatGPT?",
@@ -261,12 +213,12 @@ export function buildGoogleGeminiFaq(sources: HubSourceEntry[]): GeoFaqItem[] {
       answer: `Sim, ${saude} casos concretos, de naturezas diferentes: [um estudo às cegas em que um sistema do Google igualou médicos, com atores no papel de pacientes](https://diar.ia.br/p/sistema-do-google-iguala-m-dicos-em-teste) e, num caso real, [o uso de uma plataforma do Google como apoio à equipe de um hospital do interior do Paraná, atendendo pelo SUS, num tumor raro](https://diar.ia.br/p/ia-do-google-detecta-c-ncer-raro-no-sus). Os dois se somam a uma escalada que começa em pesquisa pura, com o Gemini 3 resolvendo um problema descrito como "insolúvel" na ciência em fevereiro de 2026.`,
     },
     {
-      question: "Quantos cursos gratuitos de IA o Google já ofereceu no Brasil?",
-      answer: `Foram ${educacao} iniciativas de formação em IA ao longo de 5 meses, de treinamento em cinema a um curso gratuito num sábado. Em 16 de julho de 2026, de um jeito quase irônico, saiu a notícia de que o Google pretende permitir o uso de IA nas próprias entrevistas técnicas de emprego, ainda em fase de teste.`,
+      question: "Que iniciativas de formação em IA o Google anunciou no Brasil?",
+      answer: "Entre elas estão um treinamento de IA em cinemas, o Google Skills, plataforma com cursos de IA gratuitos, e um curso gratuito num sábado. Em 16 de julho de 2026, de um jeito quase irônico, saiu a notícia de que o Google pretende permitir o uso de IA nas próprias entrevistas técnicas de emprego, ainda em fase de teste.",
     },
     {
       question: "Qual foi o maior investimento em infraestrutura de IA que o Google anunciou no período?",
-      answer: `O maior número citado foi US$ 15 bilhões, [anunciado em 19 de fevereiro de 2026](https://diar.ia.br/p/lula-na-maior-cupula-global-de-ia-bde9c122905d2d79), mas foram ${investe} manchetes de investimento direto no período, sem contar o hardware próprio (a 8ª geração de TPUs do Google Cloud) nem o fundo de IA feito no Brasil ao lado da Monashees.`,
+      answer: `Entre as manchetes deste arquivo, o maior valor de investimento direto do Google citado é [US$ 15 bilhões](https://diar.ia.br/p/lula-na-maior-cupula-global-de-ia-bde9c122905d2d79), mas foram ${investe} manchetes de investimento direto no período, sem contar o hardware próprio (a 8ª geração de TPUs do Google Cloud) nem o fundo de IA feito no Brasil ao lado da Monashees.`,
     },
     {
       question: "Por que o tamanho do Google no mercado de buscas virou motivo de alarme regulatório?",
@@ -274,7 +226,7 @@ export function buildGoogleGeminiFaq(sources: HubSourceEntry[]): GeoFaqItem[] {
     },
     {
       question: "Em quantos produtos do dia a dia, além do buscador, o Gemini já foi integrado?",
-      answer: `Pelo menos ${integracaoProdutos} manchetes cobriram uma integração do Gemini fora do próprio buscador: [o Chrome](https://diar.ia.br/p/profissionais-brasileiros-de-ti-sao-os-menos-preocupados-com-impacto-da-ia-na-carreira-798f898c74970), [o Google Maps](https://diar.ia.br/p/aws-sofre-queda), [a Siri, num acordo com a Apple então em finalização](https://diar.ia.br/p/siri-agora-tera-gemini), [o Workspace](https://diar.ia.br/p/microsoft-em-busca-da-superinteligencia), [o Gmail](https://diar.ia.br/p/grok-sendo-investigado-internacionalmente) e [o Google Docs, editado pelo próprio Gemini](https://diar.ia.br/p/repositorio-de-ia-sem-freio-para-nudes-ilegais), entre outras. Em outubro de 2026, [o Gemini como colega com identidade própria](https://diar.ia.br/p/gemini-vira-colega-com-e-mail-e-agenda-proprios) levou essa integração à delegação de tarefas; em novembro, [Hydrogen chegou à Busca](https://diar.ia.br/p/google-poe-o-gemini-4-hydrogen-na-sua-busca).`,
+      answer: `Pelo menos ${integracaoProdutos} manchetes cobriram uma integração do Gemini fora do próprio buscador: [o Chrome](https://diar.ia.br/p/profissionais-brasileiros-de-ti-sao-os-menos-preocupados-com-impacto-da-ia-na-carreira-798f898c74970), [o Google Maps](https://diar.ia.br/p/aws-sofre-queda), [a Siri, num acordo com a Apple então em finalização](https://diar.ia.br/p/siri-agora-tera-gemini), [o Workspace](https://diar.ia.br/p/microsoft-em-busca-da-superinteligencia), [o Gmail](https://diar.ia.br/p/grok-sendo-investigado-internacionalmente) e [o Google Docs](https://diar.ia.br/p/repositorio-de-ia-sem-freio-para-nudes-ilegais), entre outras. Em outubro de 2026, [o Gemini como colega com identidade própria](https://diar.ia.br/p/gemini-vira-colega-com-e-mail-e-agenda-proprios) levou essa integração à delegação de tarefas; em novembro, [Hydrogen chegou à Busca](https://diar.ia.br/p/google-poe-o-gemini-4-hydrogen-na-sua-busca).`,
     },
   ];
 }
@@ -296,33 +248,20 @@ function toSourceEditions(sources: HubSourceEntry[]): HubSourceEdition[] {
  * próximo regen, que foi o que aconteceu nos dois gêmeos. */
 function buildIntro(sources: HubSourceEntry[]): [string, string] {
   const { betweenLong } = hubCoverageWindow(sources);
-  const { totalEditions, totalMentions, brasil, surges } = deriveGoogleGeminiFacts(sources);
-  const gap2 = surges?.gap2 ?? 0;
+  const { totalEditions, totalMentions, brasil,  } = deriveGoogleGeminiFacts(sources);
   // #5259: array de 2 elementos — o orçamento de ~250 palavras não cabe no
   // teto de 160 por parágrafo (HUB_MAX_PARAGRAPH_WORDS) numa unidade só;
   // quebra no ponto natural entre "ritmo de lançamento + disputa com a
   // OpenAI" e "Brasil + aplicação prática + fim de período regulatório".
   return [
-    `Entre ${betweenLong}, o Google e o Gemini foram destaque em ${totalEditions} edições da diar.ia.br, ${totalMentions} manchetes ao todo, em média uma edição a cada ${hubMentionCadenceDays(SOURCES)} dias corridos. Olhando o arquivo inteiro, não uma edição isolada, um padrão salta aos olhos: os primeiros lançamentos se agruparam em 3 surtos, com um intervalo de ${gap2} dias entre fevereiro e maio de 2026. A história não termina nesses três surtos: a cobertura de modelos seguiu no segundo semestre. A narrativa sobre a disputa também mudou, da OpenAI se dizendo ameaçada pelos resultados do Google, em novembro de 2025, a um Google apostando abertamente contra Meta e DeepSeek, cerca de 4 meses e meio depois.`,
+    `Entre ${betweenLong}, o Google e o Gemini foram destaque em ${totalEditions} edições da diar.ia.br, ${totalMentions} manchetes ao todo, em média uma edição a cada ${hubMentionCadenceDays(SOURCES)} dias corridos. A narrativa sobre a disputa também mudou, da OpenAI se dizendo ameaçada pelos resultados do Google, em novembro de 2025, a um Google apostando abertamente contra Meta e DeepSeek, cerca de 4 meses e meio depois.`,
     `No Brasil, o Gemini foi anunciado como novidade em pelo menos ${brasil} manchetes diferentes, do AI Mode em setembro de 2025 a um fundo de investimento local em junho de 2026, incluindo um caso em que a mesma função chegou ao país duas vezes, com nomes diferentes, em 2 semanas de intervalo. Do lado da aplicação prática, o Gemini foi de "resolve o insolúvel na ciência" a apoiar um hospital num caso de câncer raro atendido pelo SUS. A expansão também trouxe tensão: da disputa por dados de busca em julho ao uso de informações pessoais para anúncios em outubro. No fim do ano, a cobertura junta o Gemini como colega de trabalho, novos modelos dentro da Busca e a responsabilidade do Google por vídeos de falsos médicos no YouTube.`,
   ];
 }
 
 export function getGoogleGeminiHub(): HubContent {
   const { since, until } = hubCoverageWindow(SOURCES);
-  const { launches, launchWindow, brasil, educacao, surges } = deriveGoogleGeminiFacts(SOURCES);
-  const s = surges ?? {
-    spanSurge1: 0,
-    gap1: 0,
-    gapWithinSurge2: 0,
-    gap2: 0,
-    gapWithinSurge3a: 0,
-    gapWithinSurge3b: 0,
-    spanSurge3: 0,
-    surge1End: launchWindow.first,
-    surge2Start: launchWindow.first,
-    surge3Start: launchWindow.first,
-  };
+  const { brasil } = deriveGoogleGeminiFacts(SOURCES);
   return {
     slug: "google-gemini",
     title: "Google e Gemini",
@@ -337,19 +276,14 @@ export function getGoogleGeminiHub(): HubContent {
       {
         heading: "Com que ritmo o Google lança modelo novo de Gemini (e de Nano Banana)?",
         paragraphs: [
-          `O Google lançou ${launches} modelos ou ferramentas entre ${formatDateLong(launchWindow.first)} e ${formatDateLong(launchWindow.last)}, no recorte histórico dos três primeiros surtos. Essa contagem não inclui os anúncios posteriores a julho de 2026. No primeiro surto, 5 lançamentos couberam em ${s.spanSurge1} dias: [Gemini 2.5 Flash Image](https://diar.ia.br/p/google-lan-a-gemini-2-5-flash-image), [o Veo 3.1](https://diar.ia.br/p/google-veo-3-1), [o próprio Gemini 3](https://diar.ia.br/p/tudo-sobre-gemini-3), [Nano Banana Pro](https://diar.ia.br/p/sao-paulo-oferece-cursos-de-ia-gratuitos) e [Gemini 3 Flash](https://diar.ia.br/p/openai-cria-treinamento-gratuito-para-jornalistas).`,
-          `Depois veio um hiato de ${s.gap1} dias sem nenhum lançamento novo, de ${formatDateLong(s.surge1End)} a ${formatDateLong(s.surge2Start)}. Nessa janela as manchetes giraram em torno da disputa com o ChatGPT, não de produto novo. O segundo surto foi o mais compacto de todos: [Gemini 3.1 Pro](https://diar.ia.br/p/novo-curso-de-ia-do-google) e [Nano Banana 2](https://diar.ia.br/p/claude-opus-3-se-aposenta-e-vira-blogueiro) saíram com apenas ${s.gapWithinSurge2} dias de diferença entre si.`,
-          `O hiato seguinte foi o mais longo desse recorte: ${s.gap2} dias entre o Nano Banana 2 e o [lançamento do Gemini Omni no Google I/O](https://diar.ia.br/p/google-lan-a-gemini-omni-no-google-i-o), em ${formatDateLong(s.surge3Start)}. O terceiro surto desse recorte fechou num ritmo parecido com o primeiro: [Nano Banana 2 Lite](https://diar.ia.br/p/anthropic-lan-a-sonnet-5), ${s.gapWithinSurge3a} dias depois do Omni, e o [lançamento em trio de Gemini 3.6 e 3.5 Flash](https://diar.ia.br/p/google-lanca-trio-gemini-3-6-e-3-5-flash), mais ${s.gapWithinSurge3b} dias depois: 3 lançamentos em ${s.spanSurge3} dias.`,
-          "A sequência continuou depois desses três surtos: em 3 de setembro de 2026, saiu [dois modelos Gemini de uma vez](https://diar.ia.br/p/google-lanca-dois-modelos-gemini-de-uma-vez), o [3.8 Flash e o 3.8 Flash Cyber, segundo o anúncio oficial](https://blog.google/innovation-and-ai/models-and-research/gemini-models/3-8-flash-and-3-8-flash-cyber/). Em 16 de novembro, a cobertura passou ao [Gemini 4 Hydrogen dentro da Busca](https://diar.ia.br/p/google-poe-o-gemini-4-hydrogen-na-sua-busca). O [Google anunciou sua distribuição também no aplicativo e nas ferramentas de desenvolvimento](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/). A mudança conecta as duas frentes deste arquivo: lançar modelos e distribuí-los nos produtos que as pessoas já usam.",
+          `Entre os lançamentos que viraram manchete entre 27 de agosto de 2025 e 22 de julho de 2026 estão [Gemini 2.5 Flash Image](https://diar.ia.br/p/google-lan-a-gemini-2-5-flash-image), [o Veo 3.1](https://diar.ia.br/p/google-veo-3-1), [o próprio Gemini 3](https://diar.ia.br/p/tudo-sobre-gemini-3), [Nano Banana Pro](https://diar.ia.br/p/sao-paulo-oferece-cursos-de-ia-gratuitos) e [Gemini 3 Flash](https://diar.ia.br/p/openai-cria-treinamento-gratuito-para-jornalistas).`,
+          "De fevereiro a julho de 2026 saíram também [Gemini 3.1 Pro](https://diar.ia.br/p/novo-curso-de-ia-do-google), [Nano Banana 2](https://diar.ia.br/p/claude-opus-3-se-aposenta-e-vira-blogueiro), o [lançamento do Gemini Omni no Google I/O](https://diar.ia.br/p/google-lan-a-gemini-omni-no-google-i-o), em 21 de maio de 2026, o [Nano Banana 2 Lite](https://diar.ia.br/p/anthropic-lan-a-sonnet-5) e o [lançamento em trio de Gemini 3.6 e 3.5 Flash](https://diar.ia.br/p/google-lanca-trio-gemini-3-6-e-3-5-flash).",
+          "A sequência continuou: em 3 de setembro de 2026, saiu [dois modelos Gemini de uma vez](https://diar.ia.br/p/google-lanca-dois-modelos-gemini-de-uma-vez), o [3.8 Flash e o 3.8 Flash Cyber, segundo o anúncio oficial](https://blog.google/innovation-and-ai/models-and-research/gemini-models/3-8-flash-and-3-8-flash-cyber/). Em 16 de novembro, a cobertura passou ao [Gemini 4 Hydrogen dentro da Busca](https://diar.ia.br/p/google-poe-o-gemini-4-hydrogen-na-sua-busca). O [Google anunciou sua distribuição também no aplicativo e nas ferramentas de desenvolvimento](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/). A mudança conecta as duas frentes deste arquivo: lançar modelos e distribuí-los nos produtos que as pessoas já usam.",
         ],
         // #5260: cronologia derivada de SOURCES — os 3 surtos e os 2 hiatos
         // entre eles, já afirmados em prosa acima, também aparecem linha a
         // linha aqui (mesma mecânica extraída de `anthropic-claude.ts` no
         // #4921 Onda 2, generalizada em `hub-page.ts`).
-        table: buildLaunchChronologyTable(SOURCES, LAUNCH_PATTERN, {
-          caption: "Cronologia dos três primeiros surtos: modelo ou ferramenta, data, dias desde o anterior, edição",
-          firstColumnHeader: "Lançamento",
-        }),
       },
       {
         heading: "Como o Gemini foi se espalhando pelos produtos do dia a dia e pelo Brasil?",
@@ -357,7 +291,7 @@ export function getGoogleGeminiHub(): HubContent {
           `O Gemini apareceu como novidade chegando ao Brasil em pelo menos ${brasil} manchetes diferentes ao longo do período. A mais chamativa delas é uma repetição: [o Google AI Mode chegou ao Brasil](https://diar.ia.br/p/openai-anuncia-apoio-ao-longa-critterz-mirando-cannes) em 9 de setembro de 2025 e, 14 dias depois, ["o Modo IA do Google" chegou ao Brasil de novo](https://diar.ia.br/p/nvidia-anuncia-investimento-de-us-100-bi-na-openai), mesma função com nome diferente. Quinze dias depois veio [o Google AI Plus](https://diar.ia.br/p/google-lan-a-ai-para-controle-aut-nomo-de-browsers).`,
           `Em 16 de abril de 2026, [a personalização do Gemini chegou ao Brasil](https://diar.ia.br/p/stanford-ia-avan-a-mais-r-pido-que-qualquer-tecnologia), seguida 61 dias depois por [um fundo de investimento em IA feito ao lado da Monashees](https://diar.ia.br/p/sp-vai-mapear-surtos-de-dengue-por-bairro) e, mais 6 dias depois, [o Google AI Plus de graça para clientes da Vivo](https://diar.ia.br/p/google-ai-plus-de-gra-a-na-vivo).`,
           'Fora do Brasil especificamente, a integração cresceu em quase todo produto do ecossistema Google: em 19 de setembro de 2025, [o Gemini embarcou no Chrome](https://diar.ia.br/p/profissionais-brasileiros-de-ti-sao-os-menos-preocupados-com-impacto-da-ia-na-carreira-798f898c74970), [a API do Gemini ganhou o Google Maps](https://diar.ia.br/p/aws-sofre-queda) em 20 de outubro de 2025; em 6 de novembro de 2025, saiu [um acordo então em finalização para a Apple usar o Gemini na Siri e o anúncio do Google de integrar o Gemini ao Maps](https://diar.ia.br/p/siri-agora-tera-gemini) e, em 7 de novembro de 2025, [o Workspace ganhou mais capacidades](https://diar.ia.br/p/microsoft-em-busca-da-superinteligencia).',
-          'Em 12 de janeiro de 2026, veio a vez do [Gmail](https://diar.ia.br/p/grok-sendo-investigado-internacionalmente) e, 3 dias depois, de uma cobertura sobre [o Gemini "entendendo toda a vida digital" do usuário](https://diar.ia.br/p/mckinsey-candidatos-devem-dominar-prompts). Em 10 de junho de 2026, [o Gemini voltou ao Chrome, agora sem precisar abrir aba nova](https://diar.ia.br/p/gemini-chega-ao-chrome-sem-abrir-aba-nova), [ganhou cadernos de estudo](https://diar.ia.br/p/sabia-4-thinking-brasil-tem-modelo-de-raciocinio) 16 dias depois, viu o [NotebookLM ser rebatizado de Gemini Notebook](https://diar.ia.br/p/gpt-5-6-sol-apaga-arquivos-sem-permissao) em 17 de julho de 2026, e chegou a [editar o Google Docs por conta própria](https://diar.ia.br/p/repositorio-de-ia-sem-freio-para-nudes-ilegais), em 30 de julho de 2026.',
+          'Em 12 de janeiro de 2026, veio a vez do [Gmail](https://diar.ia.br/p/grok-sendo-investigado-internacionalmente) e, 3 dias depois, de uma cobertura sobre [o Gemini "entendendo toda a vida digital" do usuário](https://diar.ia.br/p/mckinsey-candidatos-devem-dominar-prompts). Em 10 de junho de 2026, [o Gemini voltou ao Chrome, agora sem precisar abrir aba nova](https://diar.ia.br/p/gemini-chega-ao-chrome-sem-abrir-aba-nova), [ganhou cadernos de estudo](https://diar.ia.br/p/sabia-4-thinking-brasil-tem-modelo-de-raciocinio) 16 dias depois, viu o [NotebookLM ser rebatizado de Gemini Notebook](https://diar.ia.br/p/gpt-5-6-sol-apaga-arquivos-sem-permissao) em 17 de julho de 2026, e chegou a [propor edições no Google Docs, a pedido do usuário](https://diar.ia.br/p/repositorio-de-ia-sem-freio-para-nudes-ilegais), em 30 de julho de 2026.',
           "Um fio à parte, mas revelador, é o avanço da autonomia do próprio Gemini: em 8 de outubro de 2025, [o Google lançou uma IA para controle autônomo de navegadores](https://diar.ia.br/p/google-lan-a-ai-para-controle-aut-nomo-de-browsers); 260 dias depois, em 25 de junho de 2026, [o Gemini 3.5 Flash passou a controlar o computador inteiro do usuário](https://diar.ia.br/p/gemini-3-5-flash-agora-controla-seu-computador) [fonte primária](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-computer-use-gemini-3-5-flash/), não só o navegador.",
           "Em 13 de outubro de 2026, [o Gemini apareceu como colega com e-mail e agenda próprios](https://diar.ia.br/p/gemini-vira-colega-com-e-mail-e-agenda-proprios). O [anúncio do Google Cloud](https://cloud.google.com/blog/products/ai-machine-learning/welcome-to-gemini-at-work-2026) descreve agentes com identidade própria, capazes de receber objetivos e continuar trabalhando na nuvem. A integração deixa de ser apenas um botão dentro do aplicativo: passa a envolver delegação, permissões e acompanhamento de tarefas. Isso prolonga o arco que começou com controle de navegador e edição de documentos.",
         ],
@@ -365,8 +299,8 @@ export function getGoogleGeminiHub(): HubContent {
       {
         heading: "Que aposta em educação o Google fez em IA no Brasil?",
         paragraphs: [
-          'O compromisso do Google com formação em IA no Brasil aparece primeiro como discurso, não produto: [o CEO do Google DeepMind definiu "aprender contínuo" como habilidade essencial](https://diar.ia.br/p/profissionais-brasileiros-de-ti-sao-os-menos-preocupados-com-impacto-da-ia-na-carreira-3c7f661e00f75) em 15 de setembro de 2025. No dia seguinte veio o produto: [treinamento de IA em cinemas do Brasil](https://diar.ia.br/p/profissionais-brasileiros-de-ti-sao-os-menos-preocupados-com-impacto-da-ia-na-carreira-d28fd72dae9b7).',
-          `Depois vieram, em sequência, [o Google Skills, uma plataforma com cursos de IA gratuitos](https://diar.ia.br/p/google-skills-plataforma-com-cursos-de-ia-gratuitos), 37 dias depois, em 23 de outubro de 2025; [um curso gratuito marcado para o sábado, 6 de dezembro](https://diar.ia.br/p/google-da-curso-gratuito-de-ia-no-sabado), noticiado em 2 de dezembro de 2025; e [mais um curso novo de IA](https://diar.ia.br/p/novo-curso-de-ia-do-google), 80 dias depois disso, em 20 de fevereiro de 2026: ${educacao} iniciativas de formação espalhadas ao longo de 5 meses.`,
+          "Em manchete de 16 de setembro de 2025 veio o [treinamento de IA em cinemas do Brasil](https://diar.ia.br/p/profissionais-brasileiros-de-ti-sao-os-menos-preocupados-com-impacto-da-ia-na-carreira-d28fd72dae9b7).",
+          `Depois veio [o Google Skills, uma plataforma com cursos de IA gratuitos](https://diar.ia.br/p/google-skills-plataforma-com-cursos-de-ia-gratuitos), em manchete de 23 de outubro de 2025, e [um curso gratuito marcado para o sábado, 6 de dezembro](https://diar.ia.br/p/google-da-curso-gratuito-de-ia-no-sabado), noticiado em 2 de dezembro de 2025.`,
           "Em 16 de julho de 2026, de um jeito quase irônico, saiu a notícia de que [o Google pretende permitir o uso de IA nas próprias entrevistas técnicas de emprego](https://diar.ia.br/p/ibm-admite-atraso-em-ia-e-acao-despenca-25) [fonte primária](https://exame.com/carreira/google-vai-liberar-ia-em-entrevistas-e-muda-o-que-espera-dos-candidatos/). A mudança ainda está em fase de teste.",
         ],
       },
@@ -388,7 +322,7 @@ export function getGoogleGeminiHub(): HubContent {
       {
         heading: "Como o tamanho do Google virou motivo de investimento bilionário e de alarme regulatório?",
         paragraphs: [
-          "O dinheiro em torno do Google e do Gemini apareceu em pelo menos 4 manchetes de escala bilionária ou nacional. Primeiro, [Google, Nvidia e Jeff Bezos investiram juntos na Humans&](https://diar.ia.br/p/google-nvidia-e-bezos-investem-na-humans), em 2 de fevereiro de 2026. Dezessete dias depois, [o Google anunciou US$ 15 bilhões em infraestrutura](https://diar.ia.br/p/lula-na-maior-cupula-global-de-ia-bde9c122905d2d79). Sessenta e três dias mais tarde veio o hardware: [o Google Cloud lançou sua 8ª geração de TPUs](https://diar.ia.br/p/fgv-30-milho-es-de-brasileiros-em-risco), os chips próprios da empresa para treinar IA. Cinquenta e quatro dias depois disso, o investimento chegou ao Brasil, com [o fundo de IA feito ao lado da Monashees](https://diar.ia.br/p/sp-vai-mapear-surtos-de-dengue-por-bairro).",
+          "O dinheiro em torno do Google e do Gemini apareceu em pelo menos 4 manchetes de escala bilionária ou nacional. Primeiro, [Google, Nvidia e Jeff Bezos investiram juntos na Humans&](https://diar.ia.br/p/google-nvidia-e-bezos-investem-na-humans), em 2 de fevereiro de 2026. Depois, [o Google anunciou US$ 15 bilhões em infraestrutura](https://diar.ia.br/p/lula-na-maior-cupula-global-de-ia-bde9c122905d2d79). Sessenta e três dias mais tarde veio o hardware: [o Google Cloud lançou sua 8ª geração de TPUs](https://diar.ia.br/p/fgv-30-milho-es-de-brasileiros-em-risco), os chips próprios da empresa para treinar IA. Cinquenta e quatro dias depois disso, o investimento chegou ao Brasil, com [o fundo de IA feito ao lado da Monashees](https://diar.ia.br/p/sp-vai-mapear-surtos-de-dengue-por-bairro).",
           "Julho de 2026 concentra a reação ao tamanho que o Google já tinha alcançado: em 9 dias de julho de 2026, a partir de 20 de julho de 2026, vieram [a União Europeia obrigando o Google a abrir dados para rivais](https://diar.ia.br/p/ue-obriga-google-a-abrir-dados-para-rivais) [fonte primária](https://canaltech.com.br/mercado/google-e-forcado-a-compartilhar-dados-com-rivais-de-ia-entenda-o-motivo/), 4 dias depois [editoras e a própria Reddit cogitando banir o Google](https://diar.ia.br/p/reddit-e-jornais-cogitam-banir-o-google) de seus conteúdos, e mais 5 dias depois, em 29 de julho de 2026, [um estudo mostrando que os resumos de IA já aparecem em 43% das buscas feitas no Google nos EUA](https://diar.ia.br/p/1-134-funcion-rios-da-ia-pedem-freio-ao-setor) [fonte primária](https://canaltech.com.br/internet-e-redes-sociais/com-escalada-da-ia-buscas-no-google-viram-destino-final-dos-usuarios/), a manchete que, lida ao lado das duas anteriores, explica por que o alarme regulatório veio junto.",
           "A infraestrutura ganhou outra escala de ambição em 28 de setembro de 2026: [data centers no espaço?](https://diar.ia.br/p/google-vai-colocar-data-centers-no-espaco). O [Project Suncatcher, na descrição do Google](https://blog.google/innovation-and-ai/models-and-research/google-research/google-project-suncatcher-facts/), é pesquisa com um teste orbital de TPUs planejado, ainda com desafios de radiação e temperatura. A pergunta da manchete não equivale a uma rede de data centers já em operação: o projeto amplia a aposta em capacidade de computação, mas continua experimental.",
           "A personalização também ganhou um custo em privacidade. Em 27 de outubro, [o possível uso de dados do Photos para direcionar anúncios](https://diar.ia.br/p/google-pode-usar-seus-dados-do-photos-para-direcionar) levantou essa questão. O [Google esclarece as condições](https://support.google.com/websearch/answer/16859283): ao conectar aplicativos à Busca, resumos, trechos e inferências podem alimentar anúncios. A empresa diz que não usa diretamente a caixa do Gmail ou a biblioteca do Photos para isso, nem dá aos anunciantes acesso a esses conteúdos. A distinção importa: conectar dados para uma resposta personalizada pode ampliar também seu uso comercial.",
