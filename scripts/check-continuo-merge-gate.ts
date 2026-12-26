@@ -315,6 +315,7 @@ function run(): number {
     pr: prNumber,
     action: result.action,
     reason: result.reason,
+    ...(hubProse?.warnings ? { avisos: hubProse.warnings } : {}),
     details: {
       isCrossRepository,
       authorTrusted,
