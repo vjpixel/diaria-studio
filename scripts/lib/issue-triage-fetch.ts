@@ -317,8 +317,8 @@ function fetchOneRepo(
   const authorsRes =
     raw.length === 0
       ? { authors: new Map() }
-      : fetchOpenItemAuthors(repo, (a) =>
-          spawnSync("gh", a, { cwd, encoding: "utf8", timeout: 30_000, maxBuffer: GH_SPAWN_MAX_BUFFER }),
+      : fetchOpenItemAuthors(repo, (a, timeout) =>
+          spawnSync("gh", a, { cwd, encoding: "utf8", timeout, maxBuffer: GH_SPAWN_MAX_BUFFER }),
         );
   if ("error" in authorsRes) return { issues: [], error: authorsRes.error };
   const issues: TriageIssue[] = raw.map((item) => {

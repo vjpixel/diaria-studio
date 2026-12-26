@@ -256,7 +256,7 @@ function main(): void {
 
   // #16364: PR de fork ou de autor sem vínculo não é nossa — o resolvedor não
   // atualiza, rotula, fecha nem comenta em issue a partir dela.
-  const trusted = fetchTrustedOpenPrNumbers(undefined, (a) => spawnGhSync(a, ROOT, GH_TIMEOUT_MS));
+  const trusted = fetchTrustedOpenPrNumbers(undefined, (a, timeoutMs) => spawnGhSync(a, ROOT, timeoutMs));
   if ("error" in trusted) {
     console.error(`${LOG} leitura de autores falhou — nada feito nesta rodada: ${trusted.error}`);
     console.log(JSON.stringify({ checked: -1, actions: [] }));

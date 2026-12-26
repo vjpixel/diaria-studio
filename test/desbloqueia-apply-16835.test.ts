@@ -483,3 +483,55 @@ describe("#16835 — desbloqueia-apply", () => {
     assert.ok("errors" in parsePlan({ itens: [] }));
   });
 });
+
+describe("#17055 — gh sem resposta ao comentar", () => {
+  const semResposta: GhSpawnResult = { status: null, stdout: "", stderr: "", errorCode: "ETIMEDOUT" };
+  /** `publica`: o comentário sai antes do timeout. `releitura`: falha a leitura seguinte. */
+  function timeoutNoComentario(
+    w: ReturnType<typeof world>,
+    opts: { publica: boolean; releitura?: "falha"; alvo?: "rota" },
+  ): GhRunFn {
+    let estourou = false;
+    return (args, cwd) => {
+      if (estourou && opts.releitura === "falha" && args[0] === "api") return { status: 1, stdout: "", stderr: "HTTP 502" };
+      const eRota = args.some((a) => a.startsWith("<!-- route-issue"));
+      if (!estourou && args[1] === "comment" && eRota === (opts.alvo === "rota")) {
+        estourou = true;
+        if (opts.publica) w.ghRun(args, cwd);
+        return semResposta;
+      }
+      return w.ghRun(args, cwd);
+    };
+  }
+
+  it("comentário publicado apesar do timeout: segue e roteia", () => {
+    const w = world({ 1: {} });
+    const { results } = run(w, [item(w, 1)], { ghRun: timeoutNoComentario(w, { publica: true }) });
+    assert.equal(results[0].status, "ok", results[0].detail);
+    assert.match(results[0].detail, /conferido na releitura\), roteado para overnight/);
+    assert.equal(decisions(w, 1).length, 1);
+  });
+
+  it("comentário ausente na releitura: falhou", () => {
+    const w = world({ 1: {} });
+    const { results } = run(w, [item(w, 1)], { ghRun: timeoutNoComentario(w, { publica: false }) });
+    assert.equal(results[0].status, "falhou");
+    assert.match(results[0].detail, /falha ao comentar: ETIMEDOUT/);
+    assert.doesNotMatch(results[0].detail, /não conferido/);
+    assert.deepEqual(w.writes, []);
+  });
+
+  it("releitura também falha: resultado não conferido", () => {
+    const w = world({ 1: {} });
+    const { results } = run(w, [item(w, 1)], { ghRun: timeoutNoComentario(w, { publica: true, releitura: "falha" }) });
+    assert.equal(results[0].status, "falhou");
+    assert.match(results[0].detail, /resultado não conferido/);
+  });
+
+  it("timeout no comentário de rota já publicado: ok, sem repetir", () => {
+    const w = world({ 1: {} });
+    const { results } = run(w, [item(w, 1)], { ghRun: timeoutNoComentario(w, { publica: true, alvo: "rota" }) });
+    assert.equal(results[0].status, "ok", results[0].detail);
+    assert.equal(bodies(w, 1).filter((b) => b.startsWith("<!-- route-issue")).length, 1);
+  });
+});

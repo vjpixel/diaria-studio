@@ -478,6 +478,12 @@ export {
   planSessionGc,
   garbageCollectSessions,
 } from "./sessions/gc.ts";
+export {
+  planArchiveSupersededConflictCopies,
+  archiveSupersededConflictCopies,
+  conflictCopyRetentionReason,
+} from "./sessions/archive-conflicts.ts";
+export type { ArchiveConflictEntry, ArchiveConflictOptions } from "./sessions/archive-conflicts.ts";
 export type {
   TasklistResult,
   TasklistRunner,

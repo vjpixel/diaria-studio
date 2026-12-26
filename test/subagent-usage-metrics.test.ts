@@ -615,3 +615,55 @@ describe("modelos usados pelo subagente (#15047)", () => {
     assert.equal("models" in events[0].details, false);
   });
 });
+
+// #17024: entrega por SubagentHandback termina em tool_use, nunca em end_turn.
+describe("subagent-usage-metrics: SubagentHandback encerra o subagente (#17024)", () => {
+  const at = "2026-12-24T12:00:00.000Z";
+  const call = {
+    type: "assistant",
+    timestamp: at,
+    message: {
+      id: "m1",
+      stop_reason: "tool_use",
+      usage: { input_tokens: 10, output_tokens: 5 },
+      content: [{ type: "tool_use", id: "h1", name: "SubagentHandback", input: {} }],
+    },
+  };
+  const result = (isError?: boolean) => ({
+    type: "user",
+    timestamp: at,
+    message: { content: [{ type: "tool_result", tool_use_id: "h1", ...(isError ? { is_error: true } : {}) }] },
+  });
+  const jsonl = (...rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join("\n");
+  const record = (content: string) => ({
+    agentId: "a1",
+    meta: { agentType: "dev-implementador", description: "Implementar #17024" },
+    summary: summarizeTranscript(content),
+  });
+
+  it("handback aceito é emitido logo, com o custo", () => {
+    const plan = planEvents([record(jsonl(call, result()))], [], "261224", undefined, Date.parse(at) + 60_000);
+    assert.equal(plan.inFlight, 0);
+    assert.equal(plan.events.length, 1);
+    assert.equal(plan.events[0].details.subagent_tokens, 15);
+    assert.equal(plan.events[0].details.finished, undefined);
+  });
+
+  it("handback recusado, sem resposta, ou seguido de retomada segue em voo, com o motivo", () => {
+    const resumed = { type: "user", timestamp: at, message: { content: "continue" } };
+    const newTurn = { type: "assistant", timestamp: at, message: { id: "m2", stop_reason: "tool_use", content: [] } };
+    for (const content of [jsonl(call), jsonl(call, result(true)), jsonl(call, result(), resumed), jsonl(call, result(), newTurn)]) {
+      const plan = planEvents([record(content)], [], "261224", undefined, Date.parse(at) + 5 * 60_000);
+      assert.equal(plan.events.length, 0);
+      assert.equal(plan.inFlight, 1);
+      assert.deepEqual(plan.pending, [
+        {
+          agent_id: "a1",
+          unidade: "#17024",
+          agent_type: "dev-implementador",
+          reason: "sem end_turn nem SubagentHandback; última atividade há 5 min",
+        },
+      ]);
+    }
+  });
+});

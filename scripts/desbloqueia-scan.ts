@@ -118,6 +118,9 @@
  * falhou (a candidata está em `erroLeitura`), nunca thread vazia. Sem as
  * flags, a saída é a mesma de antes.
  *
+ * Com `--issues` + `--dump-threads`, a issue pedida que caiu fora do escopo
+ * também ganha o arquivo, apontado em `foraDoEscopoTracks[].threadFile` (#17055).
+ *
  * **Multi-repo (#10901).** Um repo por execução. Sem `--repo`, o
  * `vjpixel/diaria-studio` (o de sempre, agora com `-R` explícito em toda
  * chamada `gh` — sem ele o `gh` resolvia pelo cwd). `--repo owner/name` (da
@@ -134,7 +137,7 @@
  * nunca comenta, nunca aplica label, nunca chama `route-issue.ts`. Isso é
  * responsabilidade do playbook, depois que o editor responder.
  */
-import { spawnGhSync, type GhSpawnResult } from "./lib/shared/gh-run.ts";
+import { readGhRetryingTimeout, spawnGhSync, type GhSpawnResult } from "./lib/shared/gh-run.ts";
 import { parseDependsOn } from "./lib/issue-depends-on.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 
@@ -188,7 +191,7 @@ type ScopedTrack = (typeof SCOPED_TRACKS)[number];
  * exercita o miolo passando `dependencyState` à mão continuaria verde se
  * alguém removesse a chamada a `resolveDependencyStates`.
  */
-export type GhRunFn = (args: string[], cwd: string) => GhSpawnResult;
+export type GhRunFn = (args: string[], cwd: string, timeoutMs?: number) => GhSpawnResult;
 
 interface GhIssueListEntry {
   number: number;
@@ -217,7 +220,8 @@ function fetchOpenIssues(
     "--json",
     "number,title,labels,body,state,updatedAt",
   ];
-  const result = runGh(args, cwd);
+  const { result, failure } = readGhRetryingTimeout((timeoutMs) => runGh(args, cwd, timeoutMs));
+  if (failure) throw new Error(`gh issue list falhou: ${failure}`);
   if (result.status !== 0) {
     throw new Error(`gh issue list falhou (status ${result.status ?? "null"}): ${result.stderr.trim()}`);
   }
@@ -421,7 +425,11 @@ type CandidateGroups = {
 }[keyof DesbloqueioScanReport];
 
 /** #15309 — item de `foraDoEscopoTracks` com a referência completa. */
-export type ForaDoEscopoItemWithRef = ForaDoEscopoItem & { ref: string };
+export type ForaDoEscopoItemWithRef = ForaDoEscopoItem & {
+  ref: string;
+  /** #17055 — só com `--issues` + `--dump-threads DIR`. */
+  threadFile?: string;
+};
 
 export type DesbloqueioScanReportWithRefs = Omit<DesbloqueioScanReport, CandidateGroups | "foraDoEscopoTracks"> & {
   [K in CandidateGroups]: DesbloqueioCandidateWithRef[];
@@ -478,6 +486,14 @@ const CANDIDATE_GROUP_KEYS = [
  */
 export function threadFileName(repo: string, issueNumber: number): string {
   return `${repo.replace(/[^A-Za-z0-9._-]+/g, "__")}__${issueNumber}.json`;
+}
+
+/** Grava o JSON de thread que o `desbloqueia-apply.ts` lê. Falha de escrita lança. */
+function writeThread(dir: string, repo: string, issue: { number: number; title: string }, thread: IssueThread): string {
+  const path = join(dir, threadFileName(repo, issue.number));
+  const record = { ref: formatIssueRef({ repo, number: issue.number }), number: issue.number, title: issue.title, ...thread };
+  writeFileSync(path, JSON.stringify(record, null, 2) + "\n", "utf8");
+  return path;
 }
 
 /**
@@ -538,10 +554,10 @@ export function runDesbloqueioScan(
   // #10901: toda chamada `gh` escopada no repo varrido com `-R` (no default
   // também — sem ele o `gh` resolveria pelo cwd).
   const scanRepo = opts.repo ?? DEFAULT_ISSUE_REPO;
-  const runGh: GhRunFn = (args, cwd) => baseRunGh([...args, "-R", scanRepo], cwd);
+  const runGh: GhRunFn = (args, cwd, timeoutMs) => baseRunGh([...args, "-R", scanRepo], cwd, timeoutMs);
   const listed = fetchOpenIssues(cwd, limit, opts.issues ?? null, runGh);
   // #16365: 1 chamada REST paginada (sem o `-R` do `runGh`: o repo vai no path).
-  const authors = listed.length === 0 ? { authors: new Map<number, ItemAuthor>() } : fetchOpenItemAuthors(scanRepo, (a) => baseRunGh(a, cwd));
+  const authors = listed.length === 0 ? { authors: new Map<number, ItemAuthor>() } : fetchOpenItemAuthors(scanRepo, (a, timeoutMs) => baseRunGh(a, cwd, timeoutMs));
   if ("error" in authors) throw new Error(authors.error);
   const issues = listed.map((i) => ({ ...i, restAuthor: authors.authors.get(i.number) ?? null }));
   // `--track sem-sinal` pedindo explicitamente o bucket vence um
@@ -653,15 +669,24 @@ export function runDesbloqueioScan(
     mkdirSync(threadsDir, { recursive: true });
     files = new Map();
     for (const { issue } of fetched) {
-      const path = join(threadsDir, threadFileName(scanRepo, issue.number));
-      const record = {
-        ref: formatIssueRef({ repo: scanRepo, number: issue.number }),
-        number: issue.number,
-        title: issue.title,
-        ...threads.get(issue.number),
-      };
-      writeFileSync(path, JSON.stringify(record, null, 2) + "\n", "utf8");
-      files.set(issue.number, path);
+      files.set(issue.number, writeThread(threadsDir, scanRepo, issue, threads.get(issue.number)!));
+    }
+    // #17055: issue pedida por `--issues` que caiu fora do escopo também ganha
+    // thread (o apply exige o `threadFile`). Corpo de autor sem vínculo fica de fora.
+    if (opts.issues) {
+      const read = new Set(fetched.map(({ issue }) => issue.number));
+      for (const issue of issues) {
+        if (read.has(issue.number)) continue;
+        const { threadComments, error } = fetchCommentsChecked(issue.number, cwd, runGh);
+        const fora = foraDaPassada1.find((f) => f.number === issue.number);
+        files.set(
+          issue.number,
+          writeThread(threadsDir, scanRepo, issue, {
+            body: fora?.matched === "author:sem-vinculo" ? null : issue.body,
+            comments: error ? null : threadComments,
+          }),
+        );
+      }
     }
   }
 
@@ -690,7 +715,12 @@ export function runDesbloqueioScan(
     foraDoEscopoTracks: [
       ...foraDaPassada1.map((f) => ({ ...f, ref: formatIssueRef({ repo: scanRepo, number: f.number }) })),
       ...report.foraDoEscopoTracks,
-    ].sort((a, b) => a.number - b.number),
+    ]
+      .map((f) => {
+        const threadFile = opts.issues ? files?.get(f.number) : undefined;
+        return threadFile ? { ...f, threadFile } : f;
+      })
+      .sort((a, b) => a.number - b.number),
     dependenciasNaoResolvidas,
   };
 }
