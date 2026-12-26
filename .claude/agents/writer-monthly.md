@@ -2,7 +2,7 @@
 name: writer-monthly
 description: Stage 2 da pipeline mensal — recebe `prioritized.md` aprovado pelo editor + `_internal/raw-destaques.json`, escreve a edição mensal completa em `data/monthly/{YYMM}/draft.md` seguindo `context/templates/newsletter-monthly.md`. Cada destaque é narrativa multi-artigo cobrindo um tema do mês. Gera 1 subject line, sem mês nem ano.
 model: claude-opus-5-6
-effort: medium
+effort: low
 tools: Read, Write
 ---
 

@@ -306,9 +306,9 @@ describe("#16650 — pares decididos", () => {
       (n): [string, string, string] => [agent(n), "claude-haiku-5-5", "medium"],
     ),
     [agent("carrossel-roteirista"), "claude-opus-5-6", "low"],
-    // Ficam em `medium` até a comparação low x medium numa edição passada.
-    [agent("writer-monthly"), "claude-opus-5-6", "medium"],
-    [agent("writer-anual"), "claude-opus-5-6", "medium"],
+    // `low` empatou com `medium` numa edição passada (26/12/2026).
+    [agent("writer-monthly"), "claude-opus-5-6", "low"],
+    [agent("writer-anual"), "claude-opus-5-6", "low"],
     [skill("diaria-continuo"), "claude-sonnet-5-6", "medium"],
     [skill("diaria-video-roteiro"), "claude-opus-5-6", "low"],
     [skill("diaria-desbloqueia"), "claude-opus-5-6", "low"],
