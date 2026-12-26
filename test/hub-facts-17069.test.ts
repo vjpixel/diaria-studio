@@ -104,7 +104,9 @@ describe("#17069 — 2ª rodada do fact-check", () => {
   });
 
   it("não volta ao ar o que o fact-check derrubou", () => {
-    assert.doesNotMatch(all(getAnthropicClaudeHub()), /dias sem manchete de lançamento/);
+    assert.doesNotMatch(all(getAnthropicClaudeHub()), /dias sem manchete de lançamento|sob pressão do Pentágono|Project Deal/);
+    assert.match(all(getAnthropicClaudeHub()), /19 manchetes entre/);
+    assert.doesNotMatch(all(getMercadoTrabalhoHub()), /76% delas|trainee|recontratou/);
     assert.doesNotMatch(all(getGoogleGeminiHub()), /editar o Google Docs por conta própria|hiato de \d+ dias/);
     assert.doesNotMatch(all(getMedicinaSaudeHub()), /Guardian|Punjab|mais de 130|cinco vezes/);
     assert.doesNotMatch(all(getMercadoTrabalhoHub()), /Harvard projetou|TALK Digital/);
