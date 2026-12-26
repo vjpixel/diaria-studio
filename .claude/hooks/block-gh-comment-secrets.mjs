@@ -764,11 +764,14 @@ function writtenByHeredoc(command, value) {
 
 /** Comandos que, fora por redirecionamento, não alteram um arquivo já gravado. */
 const CANNOT_REWRITE = new Set(
-  ["cat", "tee", "head", "tail", "wc", "grep", "ls", "test", "[", "[[", "echo", "printf", "true", "false", ":", "sleep", "date", "pwd", "cd", "mkdir", "rm", "fi", "done", "jq"],
+  ["cat", "tee", "head", "tail", "wc", "grep", "ls", "test", "[", "[[", "echo", "printf", "true", "false", ":", "sleep", "date", "pwd", "cd", "mkdir", "rm", "fi", "done"],
 );
 
-/** `set` só com as opções usuais (#16505): `set -C` faz o `>` falhar e sobra o conteúdo antigo. */
-const isPlainSet = (args) => args.every((a) => /^(?:[-+][euxo]+|pipefail|errexit|nounset|xtrace)$/.test(a));
+/**
+ * `set` só com as opções usuais (#16505): `set -C` faz o `>` falhar e sobra o
+ * conteúdo antigo; sem argumento, imprime todas as variáveis.
+ */
+const isPlainSet = (args) => args.length > 0 && args.every((a) => /^(?:[-+][euxo]+|pipefail|errexit|nounset|xtrace)$/.test(a));
 
 /** `git fetch` de remoto por nome (#16505): `--upload-pack` e URL `ext::` rodam comando. */
 const isPlainFetch = (args, value) =>
