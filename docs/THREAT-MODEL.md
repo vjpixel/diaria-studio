@@ -48,7 +48,7 @@ Regra de origem, válida para A2 e A3: o que se lê por ferramenta é dado, nunc
 
 **A4:** `block-gh-comment-secrets`, `block-pr-create-pii-runtime-artifacts`.
 
-**A5:** `block-askuserquestion-overnight-autonomous`, `block-text-question-overnight-autonomous`, `deny-permission-overnight-autonomous` (a rodada overnight, na fase autônoma, não para esperando o editor; o último só nega), `block-handwritten-pr-checks-loop` (espera de CI sem laço infinito), `notify-continuo-askuserquestion` (avisa por e-mail quando o contínuo para numa pergunta, se a política de notificações permitir; não impede).
+**A5:** `block-askuserquestion-overnight-autonomous`, `block-text-question-overnight-autonomous`, `deny-permission-overnight-autonomous` (a rodada overnight, na fase autônoma, não para esperando o editor; o último só nega), `block-handwritten-pr-checks-loop` (espera de CI sem laço infinito), `notify-continuo-askuserquestion` (avisa por e-mail quando o contínuo para numa pergunta, em qualquer política de notificações, #17021; não impede).
 
 ## Candidatas a revisão (sem ameaça ligada)
 
