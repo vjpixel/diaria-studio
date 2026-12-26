@@ -71,7 +71,11 @@ import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { evaluatePrChecksGate } from "./lib/pr-checks-gate.ts";
 import { classifyChangedPaths } from "./lib/sensitive-path-guard.ts";
 import { isTrustedItemAuthor, itemAuthorFromRest } from "./lib/trusted-item-author.ts";
-import { extractIndependentReviewVerdict, extractIndependentReviewHeadSha } from "./lib/pr-review-authenticity.ts";
+import {
+  extractIndependentReviewVerdict,
+  extractIndependentReviewHeadSha,
+  hasPendingHighConfidenceFinding,
+} from "./lib/pr-review-authenticity.ts";
 import { extractClosingIssueNumbers, computeSupersededVerdict } from "./lib/continuo-superseded-check.ts";
 import { evaluateContinuoMergeGate, parseOpenThreadAuthors, type ContinuoMergeGateResult } from "./lib/continuo-merge-gate.ts";
 import { evaluatePrRetido } from "./lib/pr-retido-para-editor.ts";
@@ -243,6 +247,7 @@ function run(): number {
     : initialChecks;
   const verdict = extractIndependentReviewVerdict(payload.comments);
   const reviewedHeadSha = extractIndependentReviewHeadSha(payload.comments);
+  const highConfidencePending = hasPendingHighConfidenceFinding(payload.comments);
 
   const files = fetchChangedFiles(prNumber, cwd);
   const sensitive = files === null ? null : classifyChangedPaths(files).sensitive;
@@ -276,6 +281,7 @@ function run(): number {
     superseded: supersededVerdict.superseded,
     retidoParaEditor: retido.retido,
     verdict,
+    highConfidencePending,
     currentHeadSha,
     reviewedHeadSha,
     sensitive,
@@ -303,6 +309,7 @@ function run(): number {
       superseded: supersededVerdict,
       retidoParaEditor: retido,
       verdict,
+      highConfidencePending,
       currentHeadSha,
       reviewedHeadSha,
       sensitive,

@@ -89,6 +89,9 @@
  *    `--effort low`), só decide sobre o que consegue julgar; diff grande
  *    fica pro overnight/editor.
  * 9a. sem `verdict=approve` explícito → `escalate`.
+ * 9a2. o review lista finding de confiança alta, qualquer severidade (ou não
+ *    foi achado para conferir) → `escalate`, mesmo com `approve` (#17079,
+ *    regra #5251 do CLAUDE.md).
  * 9b. thread de review aberta, ou threads ilegíveis (`null`) → `escalate`
  *    (#15008): o ruleset exige threads resolvidas, então o merge falharia a
  *    cada tick.
@@ -135,6 +138,9 @@ export interface ContinuoMergeGateInput {
    *  campo `verdict=`" (marcador legado, pré-#6926). Nos dois casos o gate
    *  escala, nunca infere aprovação do silêncio. */
   verdict: "approve" | "reject" | null;
+  /** #17079: o review que leu o código lista finding de confiança alta
+   *  (`hasPendingHighConfidenceFinding`); `null` = review não achado. */
+  highConfidencePending: boolean | null;
   /** SHA do HEAD no momento em que a decisão de merge está sendo tomada.
    *  Comparado contra `reviewedHeadSha` — divergência fecha a corrida do
    *  #5716 (revisão que não cobre o SHA atual). */
@@ -294,6 +300,16 @@ export function evaluateContinuoMergeGate(input: ContinuoMergeGateInput): Contin
     // script. Fail-closed: exige `"approve"` explícito, nunca aprova por
     // eliminação de `verdict !== "reject"`.
     return { action: "escalate", reason: "sem veredito de review explícito (verdict=approve ausente)" };
+  }
+
+  if (input.highConfidencePending !== false) {
+    return {
+      action: "escalate",
+      reason:
+        input.highConfidencePending === null
+          ? "review que leu o código não encontrado — não dá pra confirmar que não há finding de confiança alta, fail-closed (#17079)"
+          : "review lista finding de confiança alta pendente, qualquer severidade — merge só com decisão do editor (#17079, #5251)",
+    };
   }
 
   if (input.openThreadAuthors === null) {
