@@ -9,9 +9,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { dispatchFacebookMedia, facebookOutcomeEntry, facebookVideoStateEntry, findExistingFacebookPost, rescheduleFacebookPosts } from "../scripts/publish-facebook.ts";
+import { dispatchFacebookMedia, facebookOutcomeEntry, facebookVideoStateEntry, findExistingFacebookPost, pendingFacebookVideoWarning, rescheduleFacebookPosts } from "../scripts/publish-facebook.ts";
 import { retractFacebookScheduledPost } from "../scripts/retract-social-destaque.ts";
-import { fetchVideoState } from "../scripts/verify-facebook-posts.ts";
+import { fetchVideoState, reconcilePost } from "../scripts/verify-facebook-posts.ts";
 import { findFacebookVideoPostId, measureFacebookPost } from "../scripts/lib/facebook-rotation-measure.ts";
 import { executeDestaqueReschedule, type RescheduleDeps } from "../scripts/lib/edition-destaque-reschedule.ts";
 import { appendSocialPosts, readSocialPublished, type PostEntry } from "../scripts/lib/social-published-store.ts";
@@ -145,6 +145,38 @@ describe("#16582 vídeo único no Facebook", () => {
     const posts = readSocialPublished(path).posts;
     assert.equal(posts.length, 1);
     assert.deepEqual([posts[0].status, posts[0].fb_post_id, posts[0].video_processing], ["scheduled", "p_feed", undefined]);
+  });
+
+  it("#17064: interrompido no DELETE do vídeo recusado, o registro não fica agendado", async (t) => {
+    const path = store(t);
+    let deleting!: () => void;
+    const reached = new Promise<void>((r) => (deleting = r));
+    const { deps } = mockGraph(t, (c) =>
+      c.url.endsWith("/videos") ? json({ id: "v1" }) : json({ status: { video_status: "error" } }),
+    );
+    const base = deps.fetch;
+    // O DELETE nunca volta: é o processo morto no meio dele.
+    deps.fetch = ((url, init) => (init?.method === "DELETE" ? (deleting(), new Promise<Response>(() => {})) : base(url, init))) as GraphDeps["fetch"];
+    void recorded(path, deps);
+    await reached;
+    const existing = findExistingFacebookPost(readSocialPublished(path).posts, "diaria", "d1");
+    assert.ok(existing);
+    assert.deepEqual([existing.status, existing.video_processing], ["send_unknown", undefined]);
+    assert.match(String(existing.reason), /v1/);
+  });
+
+  it("#17064: publicado limpa video_processing e a retomada não repete o aviso", () => {
+    const pendente: PostEntry = {
+      platform: "facebook", page: "diaria", destaque: "d1", status: "scheduled", url: null, fb_post_id: "v1",
+      scheduled_at: "2026-12-20T10:00:00-03:00", media_format: "video", video_processing: "pendente",
+    };
+    assert.match(pendingFacebookVideoWarning(pendente, "facebook/d1") ?? "", /v1/);
+    const next = reconcilePost(pendente, { is_published: true, created_time: "2026-12-20T13:00:00+0000" }, new Date("2026-12-21T12:00:00Z"));
+    assert.equal(next.status, "published");
+    assert.equal(next.video_processing, undefined);
+    assert.equal(pendingFacebookVideoWarning(next, "facebook/d1"), null);
+    // Entry promovida antes do fix ainda traz o campo.
+    assert.equal(pendingFacebookVideoWarning({ ...pendente, status: "published" }, "facebook/d1"), null);
   });
 
   const entry: PostEntry = {

@@ -1038,7 +1038,7 @@ function makeUnifiedKitPost(overrides: Partial<UnifiedCachedPost> = {}): Unified
     origin: "kit",
     slug: "edicao-kit",
     title: "Assunto Kit",
-    subtitle: "Prévia curta",
+    preview_text: "D2 do envio | D3 do envio",
     subject: "Assunto Kit",
     web_url: "https://diar.ia.br/kit/edicao-kit",
     publish_date: 1_700_000_000,
@@ -1055,8 +1055,8 @@ describe("kitUnifiedPostToArchivePost (#6184 — adaptador Kit → ArchivePost)"
     assert.deepEqual(got, {
       slug: "edicao-kit",
       title: "Assunto Kit",
-      subtitle: "Prévia curta",
-      preview_text: null,
+      subtitle: null,
+      preview_text: "D2 do envio | D3 do envio",
       meta_default_title: null,
       meta_default_description: null,
       status: "confirmed",
@@ -1066,6 +1066,13 @@ describe("kitUnifiedPostToArchivePost (#6184 — adaptador Kit → ArchivePost)"
       thumbnail_url: null,
       content: { free: { web: "<!DOCTYPE html><html><head></head><body><h1>Kit</h1></body></html>" } },
     });
+  });
+
+  it("#17071: D2|D3 (preview_text) chega à linha fina e à description; description interna não vaza", () => {
+    const got = kitUnifiedPostToArchivePost(makeUnifiedKitPost({ subtitle: "marcador-interno:ciclo" }))!;
+    assert.equal(deriveDek(got), "D2 do envio | D3 do envio");
+    assert.equal(deriveMetaDescription(got), "Assunto Kit. D2 do envio | D3 do envio");
+    assert.ok(!buildArchivePageHtml(got).includes("marcador-interno"));
   });
 
   it("devolve null quando não há slug resolvível — mesmo critério de um post Beehiiv sem slug", () => {

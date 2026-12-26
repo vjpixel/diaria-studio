@@ -460,12 +460,9 @@ export function normalizeHeadingHierarchy(html: string, pageTitle: string): stri
  * qualquer forma). "Caminho Beehiiv precisa continuar funcional e
  * idêntico" é requisito explícito desta unidade.
  *
- * Pro lado Kit, os 4 campos ficam `null` de propósito — `derivePageTitle`/
- * `deriveMetaDescription` já degradam pra `title`/`subtitle` sem lançar
- * (mesmo fallback que um post Beehiiv com esses campos ausentes já
- * exercita hoje, ver describe "#5101 item 2" no teste deste módulo), e o
- * Kit não tem um equivalente de qualquer forma (só `subject`, já mapeado
- * pra `title` por `normalizeKitBroadcast`).
+ * Pro lado Kit, o teaser D2|D3 é o `preview_text` (#17071). `subtitle` fica
+ * `null`: no Kit ele vem de `description`, metadado interno que não pode
+ * aparecer na página. Os `meta_default_*` não têm equivalente no Kit.
  *
  * Devolve `null` quando o broadcast não tem `slug` resolvível
  * (`public_url` ausente/inválido — ver docstring de `normalizeKitBroadcast`)
@@ -483,8 +480,8 @@ export function kitUnifiedPostToArchivePost(u: UnifiedCachedPost): ArchivePost |
   return {
     slug: u.slug,
     title: u.title ?? u.slug,
-    subtitle: u.subtitle ?? null,
-    preview_text: null,
+    subtitle: null,
+    preview_text: u.preview_text ?? null,
     meta_default_title: null,
     meta_default_description: null,
     status: u.status ?? "unknown",
