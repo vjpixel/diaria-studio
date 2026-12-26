@@ -307,14 +307,14 @@ O composto do passo 2 (§4c.6) re-roda SOMENTE os lints do arquivo que o autofix
 
 **4c.7 — Boxes de divulgação: o que foi aplicado + ranking de apoio (#4354/#4626):**
 
-**#4626 — a seleção dos slots 1/2/3 já ACONTECEU no Stage 2** (`resolveBoxesForEdition` dentro de `stitch-newsletter.ts`, automática por padrão — ver §2 de `orchestrator-stage-2.md`). Este passo só EXIBE o que foi decidido, não decide nada aqui. Ler `_internal/box-selection.json` (gravado pelo Stage 2; ausente em edições retomadas de um checkpoint anterior ao #4626 — nesse caso, pular esta exibição sem erro) e montar 1 linha por slot:
+**#4626 — a seleção dos slots 1/2 já ACONTECEU no Stage 2** (`resolveBoxesForEdition` dentro de `stitch-newsletter.ts`, automática por padrão — ver §2 de `orchestrator-stage-2.md`). Este passo só EXIBE o que foi decidido, não decide nada aqui. Ler `_internal/box-selection.json` (gravado pelo Stage 2; ausente em edições retomadas de um checkpoint anterior ao #4626 — nesse caso, pular esta exibição sem erro) e montar 1 linha por slot:
 
-- `mode: "auto"` → `Slot N: {nome do snippet} — auto-selecionado (score {score}, {editionsAppeared} edições{, tendência de queda se trend.declining}).`
+- `mode: "auto"` (#16310) → `Slot N: {nome, ou file} — auto, nota {score} ({factors}); próximas: {queue}.` Com `rejectReason: "expirado"`, citar o pin substituído (`rejectedFile`).
 - `mode: "pinned"` → `Slot N: {file} — pinado manualmente (boxes_divulgacao_auto.pinned_slots).`
 - `mode: "scheduled-pin"` (#14334) → `Slot N: {file} — pin com data marcada (boxes_divulgacao_auto.scheduled_pins).` Os `exclude_files` desse pin não saem em outro slot desta edição.
-- `mode: "rodizio-livros"` (#16243) → `Slot 2: {nome} — rodízio de livros.` com `file: null` → `Slot 2: vazio — nenhum box de livro elegível.` · `mode: "retrospectiva-slot1"` → `Slot 1: {file} — Retrospectiva (o slot 2 é do rodízio de livros).`
-- `mode: "fallback-no-candidates"` → `Slot N: {file} — mantido (sem dado suficiente pra seleção automática ainda).` · `mode: "fallback-ineligible"` (#9155) → `Slot N: vazio — fallback {rejectedFile} recusado ({rejectReason}: audiencia = outro canal, evento/duplicado = repete outro slot, repetida = saiu na edição anterior).`
-- `mode: "disabled"` com `file` preenchido → `Slot N: {file} — seleção automática desligada (boxes_divulgacao_auto.enabled=false).` · `mode: "disabled"` com `file: null` (#9195) → slot INATIVO nesta edição, não automação desligada: slot 2 → `Slot 2: inativo nesta edição (sem D3).` (edição de 2 destaques, #9175); slot 3 → `Slot 3: eliminado (#6748).` Nunca imprimir `null` nem "seleção automática desligada" nesse caso.
+- `mode: "manual"` (#8990) → `Slot N: {file} — trocado à mão (apply-box-slot.ts).`
+- `mode: "fallback-no-candidates"` → `Slot N: {file} — mantido do config (sem candidata).`; com `file: null` → `Slot N: vazio — sem candidata nem fallback.` · `mode: "fallback-ineligible"` (#9155) → `Slot N: vazio — fallback {rejectedFile} recusado ({rejectReason}: audiencia = outro canal, expirado = `expires:` vencido, evento/duplicado = repete outro slot, repetida = saiu na edição anterior).`
+- `mode: "disabled"`: com `file` → `Slot N: {file} — seleção automática desligada.`; com `rejectedFile` → `Slot N: vazio — {rejectedFile} recusado ({rejectReason}).`; sem os dois (#9195) → `Slot 2: inativo nesta edição (sem D3).` ou `Slot 3: eliminado (#6748).` Nunca imprimir `null`.
 - `replacedPins` (#16293), em qualquer `mode` → 1 linha por entrada: `Slot {slot}: pin {kind} {file} trocado — saiu na edição anterior.` (slot 0 vem no registro do slot 1)
 
 Rodar também `scripts/box-click-report.ts` — ranking bruto de cliques por box nas últimas edições (contexto adicional, mesmo sem decidir nada):
@@ -323,7 +323,7 @@ Rodar também `scripts/box-click-report.ts` — ranking bruto de cliques por box
 npx tsx scripts/box-click-report.ts --last 20
 ```
 
-Incluir os dois na seção `━━━ BOXES DE DIVULGAÇÃO` do gate (§4d): primeiro o aplicado (`box-selection.json`), depois o ranking. Informativo, nunca bloqueia; override do editor = editar o box em `02-reviewed.md`. Falha do `box-click-report.ts` ou `box-selection.json` ilegível → `⚠️ Recomendação de boxes indisponível: {motivo}.` e seguir (→ fallback §4c.7).
+Incluir os dois na seção `━━━ BOXES DE DIVULGAÇÃO` do gate (§4d): primeiro o aplicado (`box-selection.json`), depois o ranking. Nunca bloqueia; falha → `⚠️ Recomendação de boxes indisponível: {motivo}.` (→ fallback §4c.7).
 
 **4c.8 — REMOVIDO (#7402).** Nada a exibir aqui (histórico: `docs/orchestrator-stage-narrative-history.md#stage-4-4c8-rampa-gmail-removida`).
 

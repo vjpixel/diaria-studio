@@ -58,7 +58,9 @@
 //     seguido de `$1`, e `${X:-$(...)}` ou crase escritos direto no corpo;
 // (8) PowerShell: `iex`, `pwsh -c`/`cmd /c` aninhado e corpo dinâmico (`--body $v`
 //     que não vem de `Get-Content`) só têm o texto do comando checado; numa aba
-//     reaproveitada do terminal, caminho relativo é resolvido no cwd da sessão.
+//     reaproveitada do terminal, caminho relativo é resolvido no cwd da sessão;
+// (9) PowerShell: `Start-Process gh -ArgumentList ...` e splatting (`gh @args`)
+//     montam os argumentos em execução, que o hook não vê.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath } from "node:path";
@@ -684,12 +686,14 @@ function expandGlob(p, base, listDir) {
 
 /** Expande `~` e variáveis (atribuídas no comando ou do ambiente). `null` se sobrar expansão. */
 function expandPath(value, command, env) {
+  let out = value.replace(/^~(?=[\\/])/, () => env.HOME ?? env.USERPROFILE ?? "~");
+  // sem expansão, não varre o comando (custo por arquivo lido)
+  if (!/[$`]/.test(out)) return out;
   const assigned = {};
   for (const m of command.matchAll(/(?:^|[;&|\n(]\s*)([A-Za-z_]\w*)=(?:"([^"$`]*)"|'([^']*)'|([^\s;&|"'$`()]+))(?=[ \t]*(?:$|[;&|\n)]))/g)) {
     assigned[m[1]] = m[2] ?? m[3] ?? m[4];
   }
-  let out = value.replace(/^~(?=[\\/])/, () => env.HOME ?? env.USERPROFILE ?? "~");
-  out = out.replace(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g, (m, a, b) => assigned[a ?? b] ?? env[a ?? b] ?? m);
+  out =out.replace(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g, (m, a, b) => assigned[a ?? b] ?? env[a ?? b] ?? m);
   return /[$`]/.test(out) ? null : out;
 }
 
@@ -957,8 +961,9 @@ export function fromPowerShell(command) {
     .replace(/`["'$`]/g, "_")
     .replace(/`/g, "")
     .replace(/\\/g, "/")
-    .replace(/(^|[;|\n{(]\s*)\$[\w:]+\s*=\s*(?=(?:&\s*)?["']?[\w.:/-]*\bgh\b)/g, "$1")
-    .replace(/(^|[;&|\n{(]\s*)(?:Set-Location|Push-Location|chdir|pushd|sl)(?:\s+-(?:Literal)?Path)?(?=\s)/gi, "$1cd");
+    // `[^\S\n]*`, não `\s*`: a quebra já é âncora, e `\s*` é quadrático em linhas em branco
+    .replace(/(^|[;|\n{(][^\S\n]*)\$[\w:]+\s*=\s*(?=(?:&\s*)?["']?[\w.:/-]*\bgh\b)/g, "$1")
+    .replace(/(^|[;&|\n{(][^\S\n]*)(?:Set-Location|Push-Location|chdir|pushd|sl)(?:\s+-(?:Literal)?Path)?(?=\s)/gi, "$1cd");
 }
 
 /** Comando e sintaxe de uma chamada de ferramenta de shell; `null` para as demais. */
@@ -977,22 +982,126 @@ function shellCall(payload, platform = process.platform) {
 const PS_READ =
   /(?<![\w.$/-])(?:Get-Content|gc|cat|type)((?:(?:[ \t]*,[ \t]*|[ \t]+)(?:"[^"]*"|'[^']*'|[^\s,;|&()"'<>{}]+))+)/gi;
 const PS_VALUE_PARAM = /^-(?:Encoding|TotalCount|First|Head|Tail|Last|Delimiter|ReadCount|Filter|Include|Exclude|Stream)$/i;
-const PS_TEXT_FLAG = String.raw`(?:\s--(?:body|title|notes|comment|desc|description|field|raw-field)|\s-[btncfF])[ =]+["']?(?:[\w.-]+=)?`;
+const PS_TEXT_FLAG = /(?<=\s)(?:--(?:body|title|notes|comment|desc|description|field|raw-field)|-[btncfF])(?:[ \t]*=[ \t]*|[ \t]+)/g;
+/** Script entre aspas entregue a outro shell: as aspas não o tornam texto. */
+const PS_NESTED_QUOTED = /((?:^|\s)(?:-c|-Command|\/c|iex)[ \t]+)(["'])((?:(?!\2)[\s\S])*)\2/gi;
+/** Aspas, here-string, comentário, abre e fecha: tudo que muda o nível de leitura. */
+const PS_CODE = 0;
+const PS_DQ = 1;
+const PS_LITERAL = 2;
+
+/**
+ * Uma passada pelo comando PowerShell. `kind[i]`: código, texto entre aspas
+ * duplas (expande `$x`) ou literal/comentário. `depth[i]`: nível de parênteses,
+ * chaves, colchetes e aspas duplas em volta de `i`.
+ */
+function lexPowerShell(command) {
+  const n = command.length;
+  const kind = new Uint8Array(n);
+  const depth = new Int32Array(n);
+  const stack = []; // `(`, `"` ou `@"`
+  let i = 0;
+  const mark = (to, k) => {
+    for (; i < to && i < n; i++) {
+      kind[i] = k;
+      depth[i] = stack.length;
+    }
+  };
+  /** Fim (exclusivo) de um trecho que começa em `i` e fecha em `close`. */
+  const through = (close, skip) => {
+    const j = command.indexOf(close, i + skip);
+    return j === -1 ? n : j + close.length;
+  };
+  while (i < n) {
+    const ch = command[i];
+    const top = stack[stack.length - 1];
+    if (top === '"' || top === '@"') {
+      if (ch === "$" && command[i + 1] === "(") {
+        mark(i + 2, PS_DQ);
+        stack.push("(");
+      } else if (top === '"' ? ch === '"' : command.startsWith('\n"@', i)) {
+        stack.pop();
+        mark(i + (top === '"' ? 1 : 3), PS_CODE);
+      } else mark(i + 1, PS_DQ);
+    } else if (ch === "@" && command[i + 1] === "'" && /^\r?\n/.test(command.slice(i + 2, i + 4))) {
+      mark(through("\n'@", 2), PS_LITERAL);
+    } else if (ch === "@" && command[i + 1] === '"' && /^\r?\n/.test(command.slice(i + 2, i + 4))) {
+      mark(i + 2, PS_CODE);
+      stack.push('@"');
+    } else if (ch === "'") {
+      mark(through("'", 1), PS_LITERAL);
+    } else if (ch === '"') {
+      mark(i + 1, PS_CODE);
+      stack.push('"');
+    } else if (ch === "<" && command[i + 1] === "#") {
+      mark(through("#>", 2), PS_LITERAL);
+    } else if (ch === "#" && (i === 0 || /[\s;|({]/.test(command[i - 1]))) {
+      const nl = command.indexOf("\n", i);
+      mark(nl === -1 ? n : nl, PS_LITERAL);
+    } else if (ch === "(" || ch === "{" || ch === "[") {
+      mark(i + 1, PS_CODE);
+      stack.push("(");
+    } else if ((ch === ")" || ch === "}" || ch === "]") && top === "(") {
+      stack.pop();
+      mark(i + 1, PS_CODE);
+    } else mark(i + 1, PS_CODE);
+  }
+  return { kind, depth };
+}
+
+/**
+ * Marca em `into` o valor que começa em `from`, até um `end` no mesmo nível ou o
+ * fechamento do nível. Parar no que já está marcado mantém o custo linear.
+ */
+function markValue(command, { kind, depth }, from, end, into) {
+  const base = depth[from];
+  for (let j = from; j < command.length && !into[j]; j++) {
+    if (depth[j] < base || (depth[j] === base && kind[j] === PS_CODE && end.test(command[j]))) break;
+    into[j] = 1;
+  }
+}
+
+/** Posições do comando cujo conteúdo vai para uma flag de texto do `gh`, direto ou por variável. */
+function powershellPublished(command) {
+  const src = command.replace(PS_NESTED_QUOTED, "$1 $3 ");
+  const lex = lexPowerShell(src);
+  const n = src.length;
+  // só flag de um comando que chama o `gh` (`-f` de formatação num vizinho não conta)
+  const inGh = new Uint8Array(n);
+  for (let start = 0, i = 0; i <= n; i++) {
+    if (i < n && !(lex.depth[i] === 0 && lex.kind[i] === PS_CODE && /[;|\n]/.test(src[i]))) continue;
+    if (/(?<![\w-])gh(?:\.exe)?(?![\w-])/i.test(src.slice(start, i))) inGh.fill(1, start, i);
+    start = i + 1;
+  }
+  const values = new Uint8Array(n);
+  for (const m of src.matchAll(PS_TEXT_FLAG)) {
+    const from = m.index + m[0].length;
+    if (from < n && inGh[m.index] && lex.kind[m.index] === PS_CODE) markValue(src, lex, from, /[\s;|]/, values);
+  }
+  const used = new Set();
+  for (const m of src.matchAll(/\$\{?([A-Za-z_]\w*)/g)) {
+    if (values[m.index] && lex.kind[m.index] !== PS_LITERAL) used.add(m[1].toLowerCase());
+  }
+  const assigned = new Uint8Array(n);
+  for (const m of src.matchAll(/\$\{?([A-Za-z_]\w*)\}?[ \t]*\+?=[ \t]*/g)) {
+    const from = m.index + m[0].length;
+    if (from < n && used.has(m[1].toLowerCase()) && lex.kind[m.index] === PS_CODE) {
+      markValue(src, lex, from, /[;\n]/, assigned);
+    }
+  }
+  return (index) => lex.kind[index] === PS_CODE && Boolean(values[index] || assigned[index]);
+}
 
 /**
  * Arquivos que um comando PowerShell lê por `Get-Content` (e apelidos) ou
- * `[IO.File]::ReadAll*`. `required`: o conteúdo vai direto ou por variável para
- * uma flag de texto do `gh`, então não conseguir ler é motivo de negar.
+ * `[IO.File]::ReadAll*`, um por nome. `required`: o conteúdo vai direto ou por
+ * variável para uma flag de texto do `gh`, então não conseguir ler é motivo de
+ * negar.
  */
 function powershellReads(command) {
-  const out = [];
-  const required = (index) => {
-    const before = command.slice(0, index);
-    if (new RegExp(`${PS_TEXT_FLAG}\\$?\\(\\s*$`).test(before)) return true;
-    const name = /\$([A-Za-z_]\w*)\s*=\s*[([]*\s*$/.exec(before)?.[1];
-    return Boolean(name) && new RegExp(`${PS_TEXT_FLAG}\\$\\{?${name}\\b`).test(command);
-  };
-  const add = (file, index) => out.push({ file, required: required(index) });
+  const out = new Map();
+  const published = powershellPublished(command);
+  const add = (file, index) => out.set(file, out.get(file) || published(index));
   for (const m of command.matchAll(PS_READ)) {
     const tokens = m[1].match(/"[^"]*"|'[^']*'|[^\s,"']+/g) ?? [];
     for (let i = 0; i < tokens.length; i++) {
@@ -1001,7 +1110,7 @@ function powershellReads(command) {
     }
   }
   for (const m of command.matchAll(/\[(?:System\.)?IO\.File\]::ReadAll\w+\(\s*(["'])(.*?)\1/gi)) add(m[2], m.index);
-  return out;
+  return [...out].map(([file, required]) => ({ file, required }));
 }
 
 // aspas e comentários são consumidos antes, para flag citada em texto não casar
@@ -1029,9 +1138,15 @@ export function evaluate(
   const unreadable = [];
   const unverifiable = [];
   if (powershellRaw) unreadable.push(...powershellExpressionFlags(powershellRaw));
-  const scan = (file) => {
-    for (const n of findSecrets(readFile(file), envSecrets)) found.add(n);
+  // arquivo que o comando lê sem que a guarda saiba se vai para o texto publicado
+  const foundInReads = new Map();
+  const scan = (file, published) => {
+    const hits = findSecrets(readFile(file), envSecrets);
+    if (published) for (const n of hits) found.add(n);
+    else if (hits.length > 0) foundInReads.set(file, hits);
   };
+  let dir = null;
+  const baseDir = () => (dir ??= effectiveCwd(command, cwd));
   for (const f of new Set([...bodyFileArgs(command), ...required])) {
     const fail = (name) => {
       if (required.has(f) && !writtenByHeredoc(command, f)) unreadable.push(name);
@@ -1042,19 +1157,19 @@ export function evaluate(
       const expanded = expandPath(f, command, env);
       if (expanded === null) throw new Error("expansão não resolvida");
       const p = normalizeMsysPath(expanded);
-      const base = effectiveCwd(command, cwd);
+      const base = baseDir();
       // curinga só no que o gh publica: o resto é operando de outro comando.
       // O hook não sabe se há aspas, então lê o literal E os que casam (#16505).
       const matches = required.has(f) && /[*?[]/.test(p) ? expandGlob(p, base, listDir) : [];
       try {
         // o nome literal vem primeiro: `notes[1].md` pode existir como está
-        scan(isAbsolute(p) ? p : resolvePath(base, p));
+        scan(isAbsolute(p) ? p : resolvePath(base, p), required.has(f));
       } catch (err) {
         if (matches.length === 0) throw err;
       }
       for (const file of matches) {
         try {
-          scan(file);
+          scan(file, true);
         } catch {
           fail(file);
         }
@@ -1068,7 +1183,7 @@ export function evaluate(
       const expanded = expandPath(file, command, env);
       if (expanded === null) throw new Error("expansão não resolvida");
       const p = normalizeMsysPath(expanded);
-      scan(isAbsolute(p) ? p : resolvePath(effectiveCwd(command, cwd), p));
+      scan(isAbsolute(p) ? p : resolvePath(baseDir(), p), must);
     } catch {
       if (must) unreadable.push(file);
     }
@@ -1079,6 +1194,14 @@ export function evaluate(
       `o que parece um segredo (${[...found].join(", ")}). O repositório é público ` +
       `e o provedor revoga a chave ao detectá-la. Remova o valor do corpo ` +
       `(cite só o nome da variável, ex. OPENROUTER_API_KEY) e rode de novo.`
+    );
+  }
+  if (foundInReads.size > 0) {
+    const list = [...foundInReads].map(([f, hits]) => `${f} (${hits.join(", ")})`).join("; ");
+    return (
+      `Bloqueado (#8827): este comando publica no GitHub e também lê ou cita a leitura de ${list}, com o que ` +
+      "parece um segredo. A guarda não sabe se esse conteúdo vai para o texto publicado e nega na dúvida. " +
+      "Faça a leitura (ou tire a citação) numa chamada separada e publique em outra."
     );
   }
   const vars = heredocSecretVars(command);

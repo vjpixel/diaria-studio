@@ -296,6 +296,7 @@ export function reconcilePost(
       // Limpa failure_reason de uma rodada "failed" anterior (#3816 fix c) —
       // não deve sobreviver a uma promoção pra published.
       failure_reason: undefined,
+      video_processing: undefined, // #17064: publicado = processamento concluído
       // #2676 F2 self-review: sem `created_time`, este `published` foi inferido
       // só do `scheduled_publish_time` vencido (sem confirmação direta da API
       // de que o post existe). Marca a proveniência pra um audit #573 não ficar
