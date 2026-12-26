@@ -34,7 +34,7 @@ const FULL_ENV = {
 };
 
 describe("collectSocialFollowers — credencial ausente (fail-soft por plataforma)", () => {
-  it("sem nenhuma credencial: as 2 plataformas reportam erro, nenhuma linha gravada", async () => {
+  it("sem nenhuma credencial: as plataformas reportam erro, nenhuma linha gravada", async () => {
     const outputPath = makeOutputPath();
     const fetchImpl = (async () => okResponse(1)) as typeof fetch;
     const results = await collectSocialFollowers({
@@ -43,7 +43,7 @@ describe("collectSocialFollowers — credencial ausente (fail-soft por plataform
       env: {},
       fetchImpl,
     });
-    assert.equal(results.length, 2);
+    assert.equal(results.length, 4); // IG, FB e, desde o #16966, LinkedIn e Threads
     for (const r of results) {
       assert.ok(r.error);
       assert.equal(r.written, false);
@@ -80,7 +80,8 @@ describe("collectSocialFollowers — caminho feliz + idempotência", () => {
       env: FULL_ENV,
       fetchImpl,
     });
-    assert.ok(results.every((r) => r.written));
+    // LinkedIn/Threads sem credencial no FULL_ENV (cobertos em social-scoreboard-16966).
+    assert.deepEqual(results.filter((r) => r.written).map((r) => r.platform), ["instagram", "facebook"]);
     const { samples, errors } = parseSocialFollowersJsonl(readFileSync(outputPath, "utf8"));
     assert.equal(errors.length, 0);
     assert.equal(samples.length, 2);
@@ -102,7 +103,7 @@ describe("collectSocialFollowers — caminho feliz + idempotência", () => {
     const opts = { now: () => new Date("2026-09-17T10:00:00Z"), outputPath, env: FULL_ENV, fetchImpl };
     await collectSocialFollowers(opts);
     const secondResults = await collectSocialFollowers(opts);
-    for (const r of secondResults) {
+    for (const r of secondResults.filter((x) => x.platform === "instagram" || x.platform === "facebook")) {
       assert.equal(r.written, false);
       assert.equal(r.error, null);
     }

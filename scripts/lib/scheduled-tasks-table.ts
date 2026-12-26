@@ -3716,7 +3716,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
   {
     name: "Diaria-Social-Followers-Collect",
     failover: "catchup",
-    description: "grava followers_count diario do Instagram e do Facebook (data/metrics/social-followers.jsonl, #8260 Fase 1)",
+    description: "grava o total diario de seguidores de Instagram, Facebook, LinkedIn e Threads (data/metrics/social-followers.jsonl, #8260 Fase 1, #16966)",
     steps: [{ key: "collect", script: "scripts/social-followers-collect.ts" }],
     logPath: "metrics/.social-followers-collect.log",
     // Diaria 07:10 BRT -- slot livre (nada entre 06:45 e 08:30 no restante

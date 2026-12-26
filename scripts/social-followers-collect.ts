@@ -2,6 +2,15 @@
 /**
  * scripts/social-followers-collect.ts (#8260 Fase 1)
  *
+ * #16966: também o LinkedIn (página) e o Threads, pelas APIs oficiais.
+ * LinkedIn: `GET /rest/networkSizes/{urn}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`
+ * → `firstDegreeSize`; exige `rw_organization_admin`
+ * (https://learn.microsoft.com/en-us/linkedin/marketing/community-management/organizations/organization-lookup-api).
+ * Threads: `GET /{user-id}/threads_insights?metric=followers_count` →
+ * `data[].total_value.value`; exige `threads_basic` + `threads_manage_insights`
+ * (https://developers.facebook.com/docs/threads/insights). TikTok e X não têm
+ * coleta: registro manual por `scripts/social-followers-record.ts`.
+ *
  * Task diária que grava `followers_count` do Instagram (@diar.ia.br) e do
  * Facebook num arquivo append-only, `data/metrics/social-followers.jsonl` —
  * 1 linha por plataforma por dia. `scripts/lib/social-followers.ts` (núcleo
@@ -54,6 +63,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { isMainModule } from "./lib/cli-args.ts";
+import { unixSecondsToBrtDate } from "./lib/beehiiv-publish-date.ts";
 import { DEFAULT_FACEBOOK_PAGE_SLUG, loadFacebookPagesConfig, resolveFacebookPages } from "./lib/facebook-pages.ts"; // #10458
 import {
   daysToAppend,
@@ -73,6 +83,8 @@ import {
   type SocialPlatform,
 } from "./lib/social-followers.ts";
 import { META_GRAPH_HOST, META_GRAPH_VERSION } from "./lib/shared/meta-graph.ts"; // #14124
+import { defaultLinkedInApiVersion, restHeaders } from "./lib/linkedin-personal.ts";
+import { THREADS_API_BASE, THREADS_API_VERSION } from "./lib/threads-api.ts";
 
 const GRAPH_API_BASE = META_GRAPH_HOST;
 const GRAPH_API_VERSION = META_GRAPH_VERSION;
@@ -86,7 +98,11 @@ export interface CollectResult {
   followersCount: number | null;
   error: string | null;
   written: boolean;
+  /** Pulada porque o registro de hoje é manual. */
+  manualToday?: boolean;
 }
+
+const notJson = (status: number): string => `resposta não é JSON (HTTP ${status})`;
 
 /** GET `{id}?fields=followers_count` — mesma chamada pros dois (IG Business
  *  Account e FB Page usam o mesmo shape de resposta). Nunca lança: erro de
@@ -104,7 +120,7 @@ async function fetchFollowersCount(
     const res = await fetchImpl(url, { headers: { Authorization: `Bearer ${accessToken}` } });
     const body = (await res.json().catch(() => null)) as { followers_count?: number; error?: { message?: string } } | null;
     if (!res.ok || !body) {
-      const msg = body?.error?.message ?? `HTTP ${res.status}`;
+      const msg = body?.error?.message ?? (res.ok ? notJson(res.status) : `HTTP ${res.status}`);
       return { followersCount: null, error: msg };
     }
     if (typeof body.followers_count !== "number") {
@@ -116,23 +132,53 @@ async function fetchFollowersCount(
   }
 }
 
+const ORG_URN_RE = /^urn:li:organization:\d+$/;
+const API_TIMEOUT_MS = 30_000;
+
+/** GET autenticado por header que extrai o total. Nunca lança. */
+async function fetchTotal(
+  fetchImpl: typeof fetch,
+  url: string,
+  headers: Record<string, string>,
+  pick: (body: unknown) => unknown,
+  field: string,
+): Promise<{ followersCount: number | null; error: string | null }> {
+  try {
+    const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
+    const body = (await res.json().catch(() => null)) as { message?: string; error?: { message?: string } } | null;
+    if (!res.ok || !body) {
+      return { followersCount: null, error: body?.error?.message ?? body?.message ?? (res.ok ? notJson(res.status) : `HTTP ${res.status}`) };
+    }
+    const n = pick(body);
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0) return { followersCount: null, error: `resposta sem ${field}` };
+    return { followersCount: n, error: null };
+  } catch (e) {
+    return { followersCount: null, error: (e as Error).message };
+  }
+}
+
+function pickThreadsFollowers(body: unknown): unknown {
+  const data = (body as { data?: Array<{ name?: string; total_value?: { value?: unknown } }> }).data;
+  return Array.isArray(data) ? data.find((m) => m?.name === "followers_count")?.total_value?.value : undefined;
+}
+
 function ensureDir(fullPath: string): void {
   const dir = dirname(fullPath);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 }
 
-/** Já existe amostra desta plataforma NESTE dia? Evita linha duplicada se a
+/** Amostra desta plataforma NESTE dia, se houver (a última vence). Evita linha duplicada se a
  *  task rodar 2× no mesmo dia (retry manual, cron sobreposto). Fail-soft:
  *  arquivo ausente/ilegível conta como "não existe ainda". */
-function hasSampleForToday(outputPath: string, platform: SocialPlatform, date: string, page?: string): boolean {
-  if (!existsSync(outputPath)) return false;
+function sampleForToday(outputPath: string, platform: SocialPlatform, date: string, page?: string): SocialFollowerSample | undefined {
+  if (!existsSync(outputPath)) return undefined;
   try {
     const { samples } = parseSocialFollowersJsonl(readFileSync(outputPath, "utf8"));
     // #10458: idempotência por (plataforma, página, dia).
     const want = followerSamplePage({ page });
-    return samples.some((s) => s.platform === platform && s.date === date && followerSamplePage(s) === want);
+    return samples.filter((s) => s.platform === platform && s.date === date && followerSamplePage(s) === want).at(-1);
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -154,7 +200,8 @@ function readCwdPlatformConfig(): unknown {
 }
 
 /**
- * Coleta `followers_count` do IG e do FB e grava em `outputPath` (append).
+ * Coleta o total de seguidores do IG, FB, LinkedIn e Threads e grava em
+ * `outputPath` (append).
  * Cada plataforma é independente (fail-soft) — credencial ausente vira
  * `error` sem abortar a outra. Nunca sobrescreve uma amostra já gravada
  * hoje (idempotente por dia).
@@ -164,9 +211,17 @@ export async function collectSocialFollowers(opts: CollectOptions = {}): Promise
   const env = opts.env ?? (process.env as Record<string, string | undefined>);
   const fetchImpl = opts.fetchImpl ?? fetch;
   const outputPath = resolve(process.cwd(), opts.outputPath ?? DEFAULT_OUTPUT_PATH);
-  const date = now().toISOString().slice(0, 10);
+  const date = unixSecondsToBrtDate(Math.floor(now().getTime() / 1000));
 
-  type Target = { platform: SocialPlatform; page?: string; objectId: string | undefined; token: string | undefined; missingVars: string[] };
+  type Target = {
+    platform: SocialPlatform;
+    page?: string;
+    objectId: string | undefined;
+    token: string | undefined;
+    missingVars: string[];
+    /** #16966: redes fora da Graph API do Meta; ausente = `followers_count`. */
+    fetchCount?: (objectId: string, token: string) => Promise<{ followersCount: number | null; error: string | null }>;
+  };
   const targets: Target[] = [
     {
       platform: "instagram",
@@ -192,17 +247,55 @@ export async function collectSocialFollowers(opts: CollectOptions = {}): Promise
     results.push({ platform: "facebook", followersCount: null, error: `config de páginas inválido: ${(e as Error).message}`, written: false });
   }
 
+  targets.push(
+    {
+      platform: "linkedin",
+      objectId: env.LINKEDIN_AUTHOR_URN,
+      token: env.LINKEDIN_ACCESS_TOKEN,
+      missingVars: ["LINKEDIN_AUTHOR_URN", "LINKEDIN_ACCESS_TOKEN"],
+      fetchCount: async (urn, token) => {
+        // Sem este guard, um URN de pessoa viraria 403 sem explicação.
+        if (!ORG_URN_RE.test(urn)) return { followersCount: null, error: "LINKEDIN_AUTHOR_URN não é urn:li:organization:{id}" };
+        return fetchTotal(
+          fetchImpl,
+          `https://api.linkedin.com/rest/networkSizes/${urn}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`,
+          restHeaders(token, env.LINKEDIN_API_VERSION || defaultLinkedInApiVersion(now())),
+          (b) => (b as { firstDegreeSize?: unknown }).firstDegreeSize,
+          "firstDegreeSize",
+        );
+      },
+    },
+    {
+      platform: "threads",
+      objectId: env.THREADS_USER_ID,
+      token: env.THREADS_ACCESS_TOKEN,
+      missingVars: ["THREADS_USER_ID", "THREADS_ACCESS_TOKEN"],
+      fetchCount: (id, token) =>
+        fetchTotal(
+          fetchImpl,
+          `${THREADS_API_BASE}/${THREADS_API_VERSION}/${encodeURIComponent(id)}/threads_insights?metric=followers_count`,
+          { Authorization: `Bearer ${token}` },
+          pickThreadsFollowers,
+          "total_value de followers_count",
+        ),
+    },
+  );
+
   for (const t of targets) {
     const base = { platform: t.platform, ...(t.page ? { page: t.page } : {}) };
     if (!t.objectId || !t.token) {
       results.push({ ...base, followersCount: null, error: `credencial ausente (${t.missingVars.join(", ")})`, written: false });
       continue;
     }
-    if (hasSampleForToday(outputPath, t.platform, date, t.page)) {
-      results.push({ ...base, followersCount: null, error: null, written: false });
+    const existing = sampleForToday(outputPath, t.platform, date, t.page);
+    if (existing) {
+      const manual = existing.source === "manual" ? { manualToday: true } : {};
+      results.push({ ...base, followersCount: null, error: null, written: false, ...manual });
       continue;
     }
-    const { followersCount, error } = await fetchFollowersCount(fetchImpl, t.objectId, t.token);
+    const { followersCount, error } = t.fetchCount
+      ? await t.fetchCount(t.objectId, t.token)
+      : await fetchFollowersCount(fetchImpl, t.objectId, t.token);
     if (error || followersCount === null) {
       results.push({ ...base, followersCount: null, error: error ?? "sem followers_count", written: false });
       continue;
@@ -321,7 +414,7 @@ async function main(): Promise<void> {
     } else if (r.written) {
       console.log(`OK ${label(r)}: followers_count=${r.followersCount}`);
     } else {
-      console.log(`SKIP ${label(r)}: amostra de hoje já existe`);
+      console.log(`SKIP ${label(r)}: ${r.manualToday ? "amostra de hoje é manual, API não gravada" : "amostra de hoje já existe"}`);
     }
   }
   // Falha de 1 plataforma não é fatal (fail-soft) — mas sinaliza pro

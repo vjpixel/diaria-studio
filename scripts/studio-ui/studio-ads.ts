@@ -75,6 +75,14 @@ import {
   computeDailyBalances,
   type DailyFollowerBalanceResult,
 } from "../lib/social-followers.ts";
+import {
+  buildScoreboard,
+  seriesFromSamples,
+  youtubeReadingsFromJsonl,
+  type ScoreboardMonth,
+} from "../lib/social-scoreboard.ts";
+import { parseKitActiveHistoryLines } from "../lib/metrics/kit-active-history.ts";
+import { unixSecondsToBrtDate } from "../lib/beehiiv-publish-date.ts";
 
 // ─── tipos do snapshot ──────────────────────────────────────────────────
 
@@ -126,6 +134,11 @@ export interface AdsSnapshot {
    *  não rodou nesta máquina, ou sessão cloud sem `data/`) — nunca uma
    *  série vazia disfarçada de "sem seguidor ganho". */
   followers: AdsFollowersLayer | null;
+  /** #16966 — placar mensal (7 redes + ativos do Kit), mês mais recente
+   *  primeiro. Fonte ausente deixa a linha sem leitura, nunca em zero. */
+  scoreboard: ScoreboardMonth[];
+  /** Falhas de leitura e linhas inválidas das fontes do placar. */
+  scoreboardErrors: string[];
 }
 
 /** Camada "seguidores ganhos por dia" (#8260) — 1 série de saldo por
@@ -170,6 +183,40 @@ function loadFollowersLayer(path: string): AdsFollowersLayer | null {
   };
 }
 
+/** Só ENOENT é "ausente"; outra falha (arquivo travado pelo Drive etc.) vai em `errors`. */
+function readOrEmpty(path: string, errors: string[]): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") errors.push(`falha ao ler ${path}: ${(e as Error).message}`);
+    return "";
+  }
+}
+
+const badLines = (file: string, lines: number[]): string => `${file}: linha(s) inválida(s) ${lines.join(", ")}`;
+
+function loadScoreboard(
+  followersPath: string,
+  youtubePath: string,
+  kitHistoryPath: string,
+  nowMs: number,
+): { scoreboard: ScoreboardMonth[]; scoreboardErrors: string[] } {
+  const errors: string[] = [];
+  const followers = parseSocialFollowersJsonl(readOrEmpty(followersPath, errors));
+  if (followers.errors.length) errors.push(badLines("social-followers.jsonl", followers.errors.map((e) => e.line)));
+  const youtube = youtubeReadingsFromJsonl(readOrEmpty(youtubePath, errors));
+  if (youtube.invalidLines.length) errors.push(badLines("channel.jsonl (YouTube)", youtube.invalidLines));
+  const series = seriesFromSamples(followers.samples);
+  // Registro manual do YouTube depois da série da API: vence no mesmo dia.
+  series.youtube = [...youtube.readings, ...(series.youtube ?? [])];
+  const newsletter = parseKitActiveHistoryLines(readOrEmpty(kitHistoryPath, errors))
+    // O arquivo tem leituras de teste com count 1 (ver `computeKitLifetimeChurn`).
+    .filter((e) => e.count > 1)
+    .map((e) => ({ date: e.dia, count: e.count, origin: "store Kit" }));
+  const scoreboard = buildScoreboard(series, newsletter, unixSecondsToBrtDate(Math.floor(nowMs / 1000)));
+  return { scoreboard, scoreboardErrors: errors };
+}
+
 export interface BuildAdsDataOptions {
   now?: () => Date;
   cacheTtlMs?: number;
@@ -181,6 +228,10 @@ export interface BuildAdsDataOptions {
   storePath?: string;
   /** Seguidores ganhos por dia (#8260) — default `data/metrics/social-followers.jsonl`. */
   followersPath?: string;
+  /** #16966 — default `data/youtube-analytics/channel.jsonl`. */
+  youtubeChannelPath?: string;
+  /** #16966 — default `data/metrics/kit-active-history.jsonl`. */
+  kitHistoryPath?: string;
   /** #8292: quando fornecido, usado no lugar de `loadStoreSubscribers(storePath)`
    *  — permite o caller (`handleApiAds`) compartilhar 1 única leitura do
    *  store entre `buildAdsData` e `buildAdsCampaignEconomics` no mesmo
@@ -362,6 +413,12 @@ export function buildAdsData(rootDir: string, opts: BuildAdsDataOptions = {}): A
     monthKey,
     subscribersSource,
     followers: followersLayer,
+    ...loadScoreboard(
+      followersPath,
+      opts.youtubeChannelPath ?? resolve(rootDir, "data", "youtube-analytics", "channel.jsonl"),
+      opts.kitHistoryPath ?? resolve(rootDir, "data", "metrics", "kit-active-history.jsonl"),
+      nowMs,
+    ),
   };
   cacheByRoot.set(rootDir, { data, expiresAt: nowMs + cacheTtlMs });
   return data;
