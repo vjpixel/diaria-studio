@@ -10,7 +10,7 @@
 // o git aceita nome longo abreviado (`--outp=` vale `--output=`).
 
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 // Sem aspas, `$`, crase, `;&|<>()`, glob, chave, barra invertida ou quebra de linha.
 const SAFE_CHARS = /^[A-Za-z0-9 _./:=@^,+~-]+$/;
@@ -23,9 +23,16 @@ const STATUS_FLAGS =
 const DIFF_FLAGS =
   /^(--stat(=[0-9,]+)?|--shortstat|--numstat|--name-only|--name-status|--summary|--cached|--staged|--check|--no-color|--no-ext-diff|--merge-base|--exit-code|--quiet|--patch|-p|-w|-R|-U[0-9]+|--unified=[0-9]+|--ignore-all-space|--find-renames|--diff-filter=[A-Za-z]+)$/;
 
+// O kernel resolve o symlink ANTES do `..`; normalizar no texto aprovaria
+// `link/..` que o git abre em outro lugar.
+function hasDotDot(path) {
+  return path.split("/").includes("..");
+}
+
 /** Operando que o git ou o shell poderiam levar para fora do repo. */
 function escapesRepo(arg) {
-  return arg.startsWith("/") || /(^|[=:])~/.test(arg) || arg.split("/").includes("..");
+  // `C:/…` fora do repo vira `--no-index` implícito no Windows.
+  return arg.startsWith("/") || /^[A-Za-z]:/.test(arg) || /(^|[=:])~/.test(arg) || hasDotDot(arg);
 }
 
 /** `{ dir }` se o comando é `git -C <abs> status|diff` sem nada que escreva; senão `null`. */
@@ -33,6 +40,7 @@ export function parseGitRead(command) {
   if (typeof command !== "string" || !SAFE_CHARS.test(command)) return null;
   const [git, dashC, dir, sub, ...args] = command.trim().split(/ +/);
   if (git !== "git" || dashC !== "-C" || !dir?.startsWith("/") && !/^[A-Za-z]:\//.test(dir ?? "")) return null;
+  if (hasDotDot(dir)) return null;
   const flags = sub === "status" ? STATUS_FLAGS : sub === "diff" ? DIFF_FLAGS : null;
   if (!flags) return null;
   let operandsOnly = false;
@@ -55,12 +63,15 @@ function checkoutRoot(start) {
 
 /** O checkout é o principal do studio ou um worktree vinculado a ele. */
 function belongsToRepo(root, repoRoot) {
-  const main = realpathSync(repoRoot);
+  const main = realpathSync.native(repoRoot);
   if (root === main) return true;
   const gitFile = join(root, ".git");
   if (!statSync(gitFile).isFile()) return false;
   const target = /^gitdir: (.+)$/m.exec(readFileSync(gitFile, "utf8"))?.[1]?.trim();
-  return !!target && dirname(realpathSync(resolve(root, target))) === join(main, ".git", "worktrees");
+  if (!target) return false;
+  // Sem `resolve()`: ele colapsa o `..` no texto, antes do symlink.
+  const gitDir = isAbsolute(target) ? target : `${root}/${target}`;
+  return dirname(realpathSync.native(gitDir)) === join(main, ".git", "worktrees");
 }
 
 /**
@@ -71,8 +82,8 @@ export function isOwnWorktreeGitRead(command, cwd, repoRoot) {
   const parsed = parseGitRead(command);
   if (!parsed || !cwd || !repoRoot) return false;
   try {
-    const root = checkoutRoot(realpathSync(cwd));
-    return !!root && realpathSync(parsed.dir) === root && belongsToRepo(root, repoRoot);
+    const root = checkoutRoot(realpathSync.native(cwd));
+    return !!root && realpathSync.native(parsed.dir) === root && belongsToRepo(root, repoRoot);
   } catch {
     return false;
   }

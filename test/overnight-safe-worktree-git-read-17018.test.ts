@@ -4,7 +4,7 @@
  */
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isOwnWorktreeGitRead, parseGitRead } from "../.claude/hooks/lib/safe-worktree-git-read.mjs";
@@ -52,6 +52,9 @@ describe("parseGitRead (#17018)", () => {
     "git -C /w diff --no-index a b",
     "git -C /w diff /etc/passwd a",
     "git -C /w diff ../../x a",
+    "git -C /w/link/.. status",
+    "git -C /w diff C:/Users/x/.env C:/Users/x/b",
+    "git -C /w diff -- c:x a",
     "git -C /w diff -- ~/x a",
     "git -C /w diff > x",
     "git -C /w diff | sh",
@@ -84,6 +87,23 @@ describe("isOwnWorktreeGitRead (#17018)", () => {
     assert.equal(read(repo, worktree), false);
     assert.equal(read(clone, clone), false);
     assert.equal(read(`${repo}/nao-existe`, worktree), false);
+  });
+
+  it("recusa `link/..`, que no texto é o worktree e no disco é outro repo", () => {
+    mkdirSync(`${repo}/alheio/sub`, { recursive: true });
+    mkdirSync(`${repo}/alheio/.git`);
+    symlinkSync(`${repo}/alheio/sub`, `${worktree}/link`, "junction");
+    assert.equal(read(`${worktree}/link/..`, worktree), false);
+  });
+
+  // No Windows o `..` é colapsado no texto pelo próprio SO.
+  it("recusa gitdir cujo `..` sai dos worktrees do repo por symlink", { skip: process.platform === "win32" }, () => {
+    const forged = `${repo}/forjado`;
+    mkdirSync(`${forged}/fora/sub`, { recursive: true });
+    mkdirSync(`${forged}/fora/agent-a`);
+    symlinkSync(`${forged}/fora/sub`, `${repo}/.git/worktrees/link`);
+    writeFileSync(`${forged}/.git`, `gitdir: ${repo}/.git/worktrees/link/../agent-a\n`);
+    assert.equal(read(forged, forged), false);
   });
 });
 
