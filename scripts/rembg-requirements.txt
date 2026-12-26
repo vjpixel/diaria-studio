@@ -19,6 +19,8 @@ numpy==2.3.5
 onnxruntime==1.23.2
 opencv-python-headless==5.0.0.93
 packaging==26.3
+# GHSA-rr9w-vmjp-9cg9 (Dependabot #48) sem versão corrigida até 26/12/2026; o alvo é
+# ImageMath, sem uso em scripts/. Subir o pin quando sair a correção (#16950).
 pillow==13.0.0
 platformdirs==4.13.5
 pooch==1.9.0
