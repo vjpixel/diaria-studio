@@ -1432,11 +1432,13 @@ Procure, nesta ordem de prioridade:
 
 Reporte TODOS os achados, incluindo baixa confiança — a filtragem por confiança/severidade é um passo separado, não seu trabalho aqui (mesma regra do #5304 já aplicada ao review automatizado deste repo). Tag cada achado com confiança (alta/média/baixa) e severidade (P0-P3).
 
-VEREDITO (#6926, novo): decida \`approve\` ou \`reject\`. \`reject\` = há pelo menos 1 achado de confiança alta OU média com severidade P0/P1 — algo que você não deixaria passar num PR seu. \`approve\` = nenhum achado nesse patamar (achados de baixa confiança ou P2/P3 não impedem approve; reporte-os mesmo assim, só não bloqueiam).
+VEREDITO (#6926, #17079): decida \`approve\` ou \`reject\`. \`reject\` = há pelo menos 1 achado de confiança ALTA, de qualquer severidade (P0 a P3), OU 1 achado de confiança média com severidade P0/P1. \`approve\` = nenhum achado nesses patamares (média P2/P3 e baixa não impedem approve; reporte-os mesmo assim). Achado de confiança alta já apontado em comentário ou thread e ainda válido no código conta como pendente. Informe em \`high_confidence_pending\` quantos achados de confiança alta seguem pendentes (0 se nenhum).
 
-RESULTADO: responda pelo schema, com \`verdict\` (\`approve\` ou \`reject\`) e \`comment\` (o texto do review em markdown). O SCRIPT publica o comentário na PR e acrescenta o marcador de identidade; não escreva comentário HTML. A primeira linha do \`comment\` segue o formato \`Review automatizado (1 agente, effort low): <resumo de 1 frase>\`.
+Escreva a tag de cada achado PENDENTE como \`[alta, P2]\` (confiança, severidade). Achado já corrigido ou respondido não leva essa tag.
 
-Se não encontrar NENHUM achado de confiança alta ou média (P0/P1), devolva \`approve\` com o comentário \`Review automatizado (1 agente, effort low): sem findings de confiança alta/média — approve.\`
+RESULTADO: responda pelo schema, com \`verdict\` (\`approve\` ou \`reject\`), \`high_confidence_pending\` e \`comment\` (o texto do review em markdown). O SCRIPT publica o comentário na PR e acrescenta o marcador de identidade; não escreva comentário HTML. A primeira linha do \`comment\` segue o formato \`Review automatizado (1 agente, effort low): <resumo de 1 frase>\`.
+
+Se não encontrar NENHUM achado de confiança alta nem de confiança média P0/P1, devolva \`approve\` com o comentário \`Review automatizado (1 agente, effort low): sem findings de confiança alta/média — approve.\`
 
 VOCÊ NUNCA MERGEIA NADA. Decidir e mergear (\`gh pr merge\`) é responsabilidade do SCRIPT BASH que te invocou, depois que você sair — não sua. Seu único trabalho é revisar e devolver o veredito."
 
