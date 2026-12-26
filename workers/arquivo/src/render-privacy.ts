@@ -19,7 +19,7 @@
 
 import { renderAnalyticsHead } from "../../../scripts/lib/shared/seo-meta.ts"; // #5498: container GTM
 
-const UPDATED_AT = "24 de dezembro de 2026";
+const UPDATED_AT = "26 de dezembro de 2026";
 
 const CONTACT_EMAIL = "diariaeditor@gmail.com";
 // #15280: a página /termos (render-terms.ts) usa o mesmo contato.
