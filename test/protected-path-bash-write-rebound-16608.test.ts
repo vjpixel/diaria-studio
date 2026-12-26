@@ -23,6 +23,10 @@ describe("formas de religar o nome temporário (#16608)", () => {
     ["case de match", `match s:\n    case d:\n        ${WRITE}`],
     ["continuação de linha", `d \\\n= s\n${WRITE}`],
     ["comentário com barra antes do import", `# nota \\\nimport d\n${WRITE}`],
+    ["import depois de ponto e vírgula", `x = 1; import d\n${WRITE}`],
+    ["from import depois de dois-pontos", `if s: from conf import d\n${WRITE}`],
+    ["from import com parênteses em comentário", `from conf import (\n    a,  # (nota)\n    d,\n)\n${WRITE}`],
+    ["múltipla depois de chamada em várias linhas", `run(\n    ')',\n)\nd, e = s, 1\n${WRITE}`],
   ];
   for (const [nome, body] of cases) {
     it(`${nome}: bloqueia`, () => blocks(body));
@@ -49,6 +53,7 @@ describe("o que já passava continua passando (#16608)", () => {
     ["múltipla de outros nomes", `x = [0]\na, x[0] = s, 1\n${WRITE}`],
     ["f-string sem interpolação", "open(os.path.join(d, f'a'), 'w')"],
     ["raw com chaves", "open(os.path.join(d, r'a{1}'), 'w')"],
+    ["subprocess.run em várias linhas", `import subprocess\nsubprocess.run(\n    ["git", "init", d], check=True\n)\n${WRITE}`],
   ];
   for (const [nome, body] of cases) {
     it(`${nome}: passa`, () => passes(body));
