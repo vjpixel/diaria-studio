@@ -767,6 +767,18 @@ const CANNOT_REWRITE = new Set(
   ["cat", "tee", "head", "tail", "wc", "grep", "ls", "test", "[", "[[", "echo", "printf", "true", "false", ":", "sleep", "date", "pwd", "cd", "mkdir", "rm", "fi", "done"],
 );
 
+/**
+ * `set` só com as opções usuais (#16505): `set -C` faz o `>` falhar e sobra o
+ * conteúdo antigo; sem argumento, imprime todas as variáveis.
+ */
+const isPlainSet = (args) => args.length > 0 && args.every((a) => /^(?:[-+][euxo]+|pipefail|errexit|nounset|xtrace)$/.test(a));
+
+/** `git fetch` de remoto por nome (#16505): `--upload-pack` e URL `ext::` rodam comando. */
+const isPlainFetch = (args, value) =>
+  args[0] === "fetch" &&
+  args.slice(1).every((a) => /^(?:-q|--quiet|-p|--prune|--tags|--no-tags|\w[\w./-]*)$/.test(a)) &&
+  !/(?:^|[\\/])(?:\.git[\\/]|FETCH_HEAD$)/i.test(value);
+
 const baseName = (p) => p.split(/[\\/]/).pop();
 const sameName = (a, b) => baseName(a).toLowerCase() === baseName(b).toLowerCase();
 
@@ -786,13 +798,31 @@ function mayRewrite({ cmd, cmds, nested }, value) {
   if (head === undefined) return false;
   const name = baseName(head);
   if (name === "gh") return args.some((a) => ["download", "clone", "checkout"].includes(a));
-  if (name === "git") return !/^(?:add|commit|push|status)$/.test(args[0] ?? "") || args.some((a) => a.startsWith("--output"));
+  if (name === "set") return !isPlainSet(args);
+  if (name === "git") {
+    // só `git` como 1ª palavra crua: `GIT_SSH_COMMAND=... git fetch` roda o que quiser
+    if (cmd.words[0] === "git" && isPlainFetch(args, value)) return false;
+    return !/^(?:add|commit|push|status)$/.test(args[0] ?? "") || args.some((a) => a.startsWith("--output"));
+  }
   if (name === "tee") {
     // `tee` no próprio `value` só com heredoc; destino com expansão pode cair nele
     if (args.includes(value)) return !fedByHeredoc(cmds, cmd);
     return args.some((a) => /[$`*?[{~]/.test(a) || (!a.startsWith("-") && sameName(a, value)));
   }
   return !CANNOT_REWRITE.has(name);
+}
+
+/**
+ * O comando atribui variável de shell? Se ela já é exportada
+ * (`GIT_SSH_COMMAND`, `HOME`, `PATH`), muda o que o `git fetch` executa.
+ */
+function setsVariable({ cmd }) {
+  const [head, ...args] = shellLib.resolveCommandWords(cmd.words);
+  return (
+    cmd.words.some((w) => /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=|\$\{\w+:?=/.test(w)) ||
+    // `-v` pode vir de expansão no 1º argumento
+    (baseName(head ?? "") === "printf" && /^-v|\$/.test(args[0] ?? ""))
+  );
 }
 
 /** `value` relativo e um `cd` depois do comando que o grava: o publicado pode ser outro arquivo. */
@@ -822,6 +852,8 @@ function heredocContentUnverifiable(command, value) {
   if (!new RegExp(`(?:>\\s*|\\btee\\s+)["']?${v}["']?(?=$|[\\s;&|<)])`).test(command)) return false;
   const commands = allCommands(command);
   if (commands.some((c) => mayRewrite(c, value)) || cdAfterWrite(commands, value)) return true;
+  const fetches = commands.some(({ cmd }) => cmd.words[0] === "git" && cmd.words[1] === "fetch");
+  if (fetches && commands.some(setsVariable)) return true;
   // linhas de corpo sem aspas pela posição (`shellSegments`): citar a linha de
   // abertura em outro heredoc não esconde o operador real
   const unquotedLines = [];
