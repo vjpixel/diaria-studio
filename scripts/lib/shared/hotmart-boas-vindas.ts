@@ -36,11 +36,17 @@
  *   mão, com a variável `BOAS_VINDAS_SEM_CONVERSA=1` no Worker (decisão do
  *   usuário em 17/12/2026: ele mesmo desliga quando as 20 vagas acabarem).
  *
+ * Mais de um produto (vjpixel/fluxo-criativo#59): cada produto tem texto e tag
+ * próprios em `PRODUTOS`. Produto fora da lista não recebe e-mail. Onda e
+ * conversa individual só existem na turma; nos outros, onda é `null`.
+ *
  * Nada pessoal é gravado: a marca leva só onda, conversa e data. O e-mail do
  * comprador sai do payload direto para a Brevo e não vai para log nem KV.
  */
 
 export const TURMA_PRODUTO_ID = 9237893;
+/** Aula em vídeo "Conteúdo Autêntico com IA" (perpétuo). */
+export const CONTEUDO_AUTENTICO_PRODUTO_ID = 8596324;
 export const BOAS_VINDAS_KV_PREFIX = "hotmart:boas-vindas:";
 export const BOAS_VINDAS_TTL_SECONDS = 400 * 24 * 60 * 60;
 /** Reserva "enviando" (#16048): gravada antes do POST na Brevo. */
@@ -74,7 +80,8 @@ export interface Comprador {
 }
 
 export interface Marca {
-  onda: 1 | 2;
+  /** `null` fora da turma. */
+  onda: 1 | 2 | null;
   conversa: boolean;
   enviado_em: string;
 }
@@ -86,7 +93,7 @@ export type ResultadoBoasVindas =
   | { status: "nao_configurado" }
   | { status: "em_andamento" }
   | { status: "falha_permanente"; motivo: string }
-  | { status: "enviado"; onda: 1 | 2; conversa: boolean }
+  | { status: "enviado"; onda: 1 | 2 | null; conversa: boolean }
   | { status: "erro"; motivo: string };
 
 function obj(v: unknown): Record<string, unknown> | undefined {
@@ -95,14 +102,20 @@ function obj(v: unknown): Record<string, unknown> | undefined {
 
 const EMAIL_RE = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/;
 
+/** Id do produto numa compra aprovada (status APPROVED); `null` em qualquer outro evento. */
+export function produtoDaCompraAprovada(payload: unknown): number | null {
+  const root = obj(payload);
+  if (!root || root.event !== "PURCHASE_APPROVED") return null;
+  const data = obj(root.data);
+  const status = obj(data?.purchase)?.status;
+  if (status !== undefined && status !== "APPROVED") return null;
+  const id = Number(obj(data?.product)?.id);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
 /** Payload de compra aprovada da turma, com status APPROVED. */
 export function ehCompraDaTurma(payload: unknown): boolean {
-  const root = obj(payload);
-  if (!root || root.event !== "PURCHASE_APPROVED") return false;
-  const data = obj(root.data);
-  if (Number(obj(data?.product)?.id) !== TURMA_PRODUTO_ID) return false;
-  const status = obj(data?.purchase)?.status;
-  return status === undefined || status === "APPROVED";
+  return produtoDaCompraAprovada(payload) === TURMA_PRODUTO_ID;
 }
 
 export function lerComprador(payload: unknown): Comprador | null {
@@ -191,12 +204,69 @@ export function montarMensagem(primeiroNome: string | null, onda: 1 | 2, convers
   paragrafos.push("Qualquer dúvida, é só responder este e-mail ou escrever para pixel@diar.ia.br.");
   paragrafos.push("Até 18/01,\nPixel");
 
+  return finalizar("Você está na turma do Delegue ao Claude", paragrafos, LINKS);
+}
+
+/** Texto e HTML a partir dos mesmos parágrafos, com os links clicáveis. */
+function finalizar(assunto: string, paragrafos: string[], links: string[]): Mensagem {
   const texto = paragrafos.join("\n\n");
   const html = `<!doctype html><html lang="pt-BR"><body style="font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:16px;line-height:1.55;color:#171411">${paragrafos
-    .map((p) => `<p>${LINKS.reduce((h, url) => h.replace(url, `<a href="${url}">${url}</a>`), escapar(p)).replace(/\n/g, "<br>")}</p>`)
+    .map((p) => `<p>${links.reduce((h, url) => h.replace(url, `<a href="${url}">${url}</a>`), escapar(p)).replace(/\n/g, "<br>")}</p>`)
     .join("")}</body></html>`;
-  return { assunto: "Você está na turma do Delegue ao Claude", texto, html };
+  return { assunto, texto, html };
 }
+
+const CHATGPT_DOWNLOAD_URL = "https://openai.com/chatgpt/download";
+
+/** E-mail da aula em vídeo "Conteúdo Autêntico com IA" (vjpixel/fluxo-criativo#59). */
+export function montarMensagemConteudoAutentico(primeiroNome: string | null): Mensagem {
+  return finalizar("Seu acesso ao Conteúdo Autêntico com IA", [
+    primeiroNome ? `Oi, ${primeiroNome}!` : "Oi!",
+    "Que bom ter você aqui. Na aula Conteúdo Autêntico com IA, você monta no seu computador um assistente que aprende a sua identidade e cria posts com ela.",
+    "O acesso à área de membros chega num e-mail separado, enviado pela própria Hotmart. Se não encontrar, procure na caixa de spam ou de promoções.",
+    [
+      "Lá você encontra:",
+      "- a aula em vídeo, com um vídeo para cada etapa, mais a introdução e o fechamento;",
+      "- o Caderno da aula, em PDF, com os prompts de cada etapa e o que fazer se travar;",
+      "- o Modelo de Calibragem de Voz, com 40 perguntas para escrever a sua identidade;",
+      "- o Manual do assistente, com as instruções completas dele;",
+      "- o Checklist de Afinação, para conferir cada post;",
+      "- os bônus \"As 6 partes de um bom prompt\" e o Guia de publicação automática (este pede plano pago do ChatGPT).",
+    ].join("\n"),
+    [
+      "Antes de dar o play, separe 15 minutos para isto:",
+      "1. Use um computador com Windows ou Mac. No celular não dá para montar o assistente.",
+      `2. Instale o aplicativo do ChatGPT no computador e entre com a sua conta: ${CHATGPT_DOWNLOAD_URL}`,
+      "A conta gratuita basta para montar o assistente, mas tem limite de uso.",
+      "3. Separe de 3 a 5 posts que representam bem a sua identidade, ou a da marca com que você trabalha.",
+      "4. Escolha um tema sobre o qual você gostaria de publicar. É com ele que você testa o assistente.",
+    ].join("\n"),
+    "Assista com o ChatGPT aberto ao lado e pause no fim de cada etapa para fazer a sua parte. Nas primeiras rodadas, confira os posts com o Checklist de Afinação e transforme cada ajuste em regra.",
+    "Se travar em alguma etapa, responda este e-mail ou escreva para pixel@diar.ia.br, com um print da tela.",
+    "Bom trabalho,\nPixel",
+  ], [CHATGPT_DOWNLOAD_URL]);
+}
+
+interface ProdutoBoasVindas {
+  /** Tag na Brevo, para conferir a entrega por produto. */
+  tag: string;
+  montar(primeiroNome: string | null, compraMs: number, env: BoasVindasEnv): { msg: Mensagem; onda: 1 | 2 | null; conversa: boolean };
+}
+
+const PRODUTOS = new Map<number, ProdutoBoasVindas>([
+  [TURMA_PRODUTO_ID, {
+    tag: "boas-vindas-turma-delegue",
+    montar(nome, compraMs, env) {
+      const onda = ondaDaCompra(compraMs);
+      const conversa = onda === 1 && env.BOAS_VINDAS_SEM_CONVERSA !== "1";
+      return { msg: montarMensagem(nome, onda, conversa), onda, conversa };
+    },
+  }],
+  [CONTEUDO_AUTENTICO_PRODUTO_ID, {
+    tag: "boas-vindas-conteudo-autentico",
+    montar: (nome) => ({ msg: montarMensagemConteudoAutentico(nome), onda: null, conversa: false }),
+  }],
+]);
 
 export function marcaKey(transacao: string): string {
   return `${BOAS_VINDAS_KV_PREFIX}${transacao}`;
@@ -279,7 +349,7 @@ export async function creditosBrevo(apiKey: string, fetchImpl: typeof fetch = fe
 }
 
 /**
- * Manda o e-mail de boas-vindas, se for compra aprovada da turma e ainda não
+ * Manda o e-mail de boas-vindas, se for compra aprovada de um produto de `PRODUTOS` e ainda não
  * tiver saído para esta transação. `transacao` vem do registro da venda.
  */
 export async function enviarBoasVindas(
@@ -289,7 +359,8 @@ export async function enviarBoasVindas(
   recebidoMs: number,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ResultadoBoasVindas> {
-  if (!ehCompraDaTurma(payload)) return { status: "fora_do_escopo" };
+  const produto = PRODUTOS.get(produtoDaCompraAprovada(payload) ?? 0);
+  if (!produto) return { status: "fora_do_escopo" };
   const comprador = lerComprador(payload);
   const kv = env.CURSOS_SUBSCRIBERS;
   if (!comprador) {
@@ -331,9 +402,7 @@ export async function enviarBoasVindas(
   }
 
   const compraMs = horaDaCompra(payload, recebidoMs);
-  const onda = ondaDaCompra(compraMs);
-  const conversa = onda === 1 && env.BOAS_VINDAS_SEM_CONVERSA !== "1";
-  const msg = montarMensagem(comprador.primeiroNome, onda, conversa);
+  const { msg, onda, conversa } = produto.montar(comprador.primeiroNome, compraMs, env);
   const remetente = env.BOAS_VINDAS_SENDER_EMAIL
     ? { ...REMETENTE_PADRAO, email: env.BOAS_VINDAS_SENDER_EMAIL }
     : REMETENTE_PADRAO;
@@ -351,7 +420,7 @@ export async function enviarBoasVindas(
         subject: msg.assunto,
         htmlContent: msg.html,
         textContent: msg.texto,
-        tags: ["boas-vindas-turma-delegue"],
+        tags: [produto.tag],
       }),
     });
   } catch (err) {
