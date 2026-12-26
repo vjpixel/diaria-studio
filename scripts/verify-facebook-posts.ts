@@ -92,6 +92,8 @@ export interface GraphPostResponse {
   permalink_url?: string;
   scheduled_publish_time?: number;
   error?: { message: string; code?: number };
+  /** #17101: vídeo sem `published` nem `status.publishing_phase.publish_status`. */
+  unverifiable?: boolean;
 }
 
 export type FetchPostFn = (
@@ -190,6 +192,12 @@ export async function defaultFetchPost(
  *
  * `created_time` e `permalink_url` vão um a um, só com o vídeo no ar: a Graph
  * recusa o request inteiro por um campo que o nó não tem (mesma classe do #920).
+ *
+ * #17101: a referência do nó Video não garante `published`. Sem ele, o estado
+ * sai de `status.publishing_phase.publish_status` (`draft`, `error`,
+ * `published`, `scheduled`) e `publish_time` (unix), do guia de Reels:
+ * https://developers.facebook.com/docs/video-api/guides/reels-publishing/
+ * Sem nenhum dos dois, `unverifiable`.
  */
 export async function fetchVideoState(videoId: string, pageToken: string, apiVersion: string): Promise<GraphPostResponse> {
   const base = `https://graph.facebook.com/${apiVersion}/${videoId}`;
@@ -197,7 +205,14 @@ export async function fetchVideoState(videoId: string, pageToken: string, apiVer
   const res = await fetch(`${base}?fields=published,scheduled_publish_time`, { headers });
   const data = (await res.json()) as GraphPostResponse & { published?: unknown; scheduled_publish_time?: unknown };
   if (data.error) return data;
-  if (data.published === true) {
+  let published = typeof data.published === "boolean" ? data.published : undefined;
+  let scheduled: unknown = data.scheduled_publish_time;
+  if (published === undefined) {
+    const phase = await fetchPublishingPhase(base, headers);
+    if (phase?.publish_status !== undefined) published = phase.publish_status === "published";
+    if (phase?.publish_status === "scheduled") scheduled ??= phase.publish_time;
+  }
+  if (published === true) {
     for (const field of ["created_time", "permalink_url"] as const) {
       try {
         const extra = await fetch(`${base}?fields=${field}`, { headers });
@@ -208,14 +223,38 @@ export async function fetchVideoState(videoId: string, pageToken: string, apiVer
       }
     }
   }
-  const ms = facebookScheduledMs(data.scheduled_publish_time);
+  const ms = facebookScheduledMs(scheduled);
   const link = data.permalink_url;
   return {
     ...data,
     scheduled_publish_time: ms === null ? undefined : Math.floor(ms / 1000),
     permalink_url: link?.startsWith("/") ? `https://www.facebook.com${link}` : link,
-    is_published: typeof data.published === "boolean" ? data.published : undefined,
+    is_published: published,
+    unverifiable: published === undefined ? true : undefined,
   };
+}
+
+const PUBLISH_STATUSES = new Set(["draft", "error", "published", "scheduled"]);
+
+/** Best-effort: falha ou formato inesperado devolve `null` (não verificável). */
+async function fetchPublishingPhase(
+  base: string,
+  headers: Record<string, string>,
+): Promise<{ publish_status?: string; publish_time?: unknown } | null> {
+  try {
+    const res = await fetch(`${base}?fields=status`, { headers });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
+    const json = (await res.json()) as { status?: { publishing_phase?: { publish_status?: unknown; publish_time?: unknown } } };
+    const phase = json.status?.publishing_phase;
+    const status = phase?.publish_status;
+    if (typeof status !== "string" || !PUBLISH_STATUSES.has(status)) return null;
+    return { publish_status: status, publish_time: phase?.publish_time };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -307,6 +346,14 @@ export function reconcilePost(
       verification_note: graph.created_time
         ? undefined
         : "inferred_from_expired_schedule_no_created_time",
+    };
+  }
+
+  // #17101: sem campo que diga se saiu, o status fica como está.
+  if (graph.unverifiable) {
+    return {
+      ...entry,
+      verification_note: "read_error_inconclusive_published_absent: vídeo sem published nem publish_status",
     };
   }
 

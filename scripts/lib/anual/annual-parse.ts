@@ -50,6 +50,20 @@ const FIO_RE = /^O fio condutor:\s*$/i;
 /** Seções que não podem existir numa edição anual (decisão do editor). */
 export const FORBIDDEN_LABELS = ["USE MELHOR", "RADAR", "É IA?", "E IA?", "É AI?", "E AI?"];
 
+/** Nomes de seção aceitos fora de caixa alta dentro de PREVISÕES (#17106). */
+const KNOWN_SECTION_RE =
+  /^(assunto(\s*\(.*\))?|preview|intro|anivers[aá]rio|tema\s+\d+(\s*\|.*)?|o que mudou|previs[õo]es|para encerrar|use melhor|radar|[ée] (ia|ai)\?)$/i;
+
+/**
+ * O template pede o título de cada previsão numa linha toda em negrito, a
+ * mesma forma de um label. Dentro de PREVISÕES, só é label o que está em caixa
+ * alta ou tem nome de seção conhecido; o resto é título e fica no bloco.
+ */
+function isPredictionTitle(currentLabel: string | undefined, label: string): boolean {
+  if (!currentLabel || !/^PREVIS[ÕO]ES/i.test(currentLabel)) return false;
+  return label !== label.toUpperCase() && !KNOWN_SECTION_RE.test(label);
+}
+
 /** Quebra o draft em blocos `{label, lines}` na ordem de leitura. */
 export function splitByLabels(md: string): { label: string; lines: string[] }[] {
   const out: { label: string; lines: string[] }[] = [];
@@ -61,7 +75,7 @@ export function splitByLabels(md: string): { label: string; lines: string[] }[] 
     // Um label é uma linha isolada em negrito e SEM outro conteúdo. Uma frase
     // que começa com negrito (`**Previsão 1** — texto`) não é label: o
     // `LABEL_RE` já exige que o negrito cubra a linha inteira.
-    if (m && !m[1].includes("**")) {
+    if (m && !m[1].includes("**") && !isPredictionTitle(current?.label, m[1].trim())) {
       current = { label: m[1].trim(), lines: [] };
       out.push(current);
       continue;
