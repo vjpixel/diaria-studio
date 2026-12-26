@@ -76,7 +76,7 @@ describe("#17069 — correções de fato", () => {
 });
 
 describe("#17069 — 2ª rodada do fact-check", () => {
-  const all = (h: { introParagraph: string | string[]; sections: { paragraphs: string[] }[]; faq: { answer: string }[] }) =>
+  const all = (h: ReturnType<typeof getMetaAiHub>) =>
     [h.introParagraph, ...h.sections.flatMap((s) => s.paragraphs), ...h.faq.map((f) => f.answer)].flat().join("\n");
 
   it("deepfake conta a manchete do Bonner entre as eleitorais", () => {
