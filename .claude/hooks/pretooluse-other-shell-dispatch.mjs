@@ -13,8 +13,10 @@
 //
 // LIMITES (além dos de cada guard): `Start-Process gh -ArgumentList …`,
 // `pwsh -EncodedCommand`, `pwsh -Command` sem aspas, here-string por variável
-// entregue a `iex`; aba reaproveitada do terminal usa o cwd da sessão; o
-// consumo de concessão de merge (PostToolUse) segue só no Bash.
+// entregue a `iex`; aba reaproveitada do terminal usa o cwd da sessão.
+//
+// O consumo de concessão de merge (PostToolUse) só existe no Bash: por isso o
+// payload leva `other_shell_tool`, e o guard de merge nega quando há concessão viva.
 
 import { resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -56,9 +58,9 @@ export function powershellToBash(command) {
     // `ForEach-Object { gh …`: o bloco entregue a um cmdlet também roda. Só antes
     // do `gh`, para não partir `repos/{owner}/{repo}`
     .replace(/(?<![\w$/])\{(?=[^\S\n]*(?:&[^\S\n]*)?gh\b)/g, " ; ")
-    // `$r.x = gh …`, `$r += gh …`, `$r = & "…/gh.exe" …`: o que roda é o `gh`
+    // `$r.x = gh …`, `$r += gh …`, `[string]$r = & "…/gh.exe" …`: o que roda é o `gh`
     .replace(
-      /(^|[;|\n{(][^\S\n]*)\$[\w:]+(?:\.\w+|\[[^\]\n]*\])*[^\S\n]*\+?=[^\S\n]*(?=&|["']?[\w.:\\/-]*\bgh(?:\.exe)?\b)/g,
+      /(^|[;|\n{(][^\S\n]*)(?:\[[A-Za-z][\w.]*(?:\[[\w., \[\]]*\])?\][^\S\n]*)*\$[\w:]+(?:\.\w+|\[[^\]\n]*\])*[^\S\n]*\+?=[^\S\n]*(?=&|["']?[\w.:\\/-]*\bgh(?:\.exe)?\b)/g,
       "$1",
     );
   return fromPowerShell(flat).replace(/(?<![\w.-])gh\.(?:exe|cmd)\b/gi, "gh");
@@ -79,7 +81,7 @@ export function toBashPayload(payload, { platform = process.platform } = {}) {
     const target = resolvePath(payload.cwd || process.cwd(), dir).replaceAll("\\", "/");
     if (!/["$`]/.test(target)) command = `cd "${target}" && ${command}`;
   }
-  return { ...payload, tool_name: "Bash", tool_input: { command } };
+  return { ...payload, tool_name: "Bash", tool_input: { command }, other_shell_tool: tool };
 }
 
 /** Saída do hook (texto JSON) ou `""`. */

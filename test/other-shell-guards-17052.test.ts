@@ -2,9 +2,16 @@
  * #17052 — os guards de merge, PII e review cru só rodavam no `Bash`;
  * `PowerShell`, `Monitor` e o terminal do app passavam direto.
  */
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { withIsolatedGhConfig } from "./_helpers/isolated-gh-config.ts";
+// @ts-expect-error hook .mjs sem .d.mts
+import { OTHER_SHELL_GRANT_REASON, machineTag, sessionsDir } from "../.claude/hooks/block-gh-pr-merge-subagent.mjs";
 import { OTHER_SHELL_TOOLS } from "../.claude/hooks/block-gh-comment-secrets.mjs";
 // @ts-expect-error hook .mjs sem .d.mts
 import { appliesTo as mergeApplies } from "../.claude/hooks/block-gh-pr-merge-subagent.mjs";
@@ -43,6 +50,10 @@ describe("#17052: comando perigoso é visto nas outras ferramentas de shell", ()
     ["merge", "$r.Saida += gh pr merge 5"],
     ["merge", "$r = (gh pr merge 5)"],
     ["merge", "[void](gh pr merge 5)"],
+    ["merge", "[string]$r = gh pr merge 5"],
+    ["merge", '[string[]] $r = & "C:\\gh\\gh.exe" pr merge 5'],
+    ["merge", "git status; [System.Collections.Generic.List[string]]$r += gh pr merge 5"],
+    ["pii", "[string]$url = gh pr create --fill"],
     ["merge", "if ($?) { gh pr merge 5 }"],
     ["merge", "@(1,2) | ForEach-Object { gh pr merge $_ }"],
     ["merge", "1,2 | %{gh pr merge $_}"],
@@ -134,6 +145,58 @@ describe("#17052: tradução do payload", () => {
     assert.equal(bash?.tool_input.command, "gh pr view a\\ b");
     assert.equal(powershellToBash("gh pr view C:\\a"), "gh pr view C:/a");
   });
+});
+
+describe("#17052: concessão de merge não vale fora do Bash", () => {
+  const HOOK_PATH = fileURLToPath(new URL("../.claude/hooks/block-gh-pr-merge-subagent.mjs", import.meta.url));
+  const root = mkdtempSync(join(tmpdir(), "other-shell-grant-17052-"));
+  after(() => rmSync(root, { recursive: true, force: true }));
+
+  before(() => {
+    // sem `.git` o hook não usa este root como checkout
+    spawnSync("git", ["init", "-q"], { cwd: root });
+    const dir = sessionsDir(root);
+    mkdirSync(dir, { recursive: true });
+    const tag = machineTag();
+    const now = new Date().toISOString();
+    writeFileSync(
+      join(dir, `develop-${tag}-coord.json`),
+      JSON.stringify({
+        kind: "develop",
+        sessionId: "coord",
+        machineTag: tag,
+        lastHeartbeat: now,
+        merge_grant: { grantedTo: "sess", grantedBy: "coord", grantedAt: now },
+      }),
+    );
+    writeFileSync(join(dir, ".merge-lock.json"), JSON.stringify({ heldBy: "sess", acquiredAt: now }));
+  });
+
+  function run(payload: unknown) {
+    const r = spawnSync(process.execPath, [HOOK_PATH], {
+      cwd: root,
+      input: JSON.stringify(payload),
+      encoding: "utf8",
+      timeout: 30_000,
+      env: withIsolatedGhConfig(),
+    });
+    assert.equal(r.status, 0);
+    return r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput : null;
+  }
+
+  const base = { session_id: "sess", tool_input: { command: "gh pr merge 5 -R vjpixel/diaria-studio" } };
+
+  it("o Bash continua liberado pela concessão", () => {
+    assert.equal(run({ ...base, tool_name: "Bash" }), null);
+  });
+
+  for (const tool_name of OTHER_SHELL_TOOLS) {
+    it(`${tool_name}: nega e manda usar o Bash`, () => {
+      const out = run(toBashPayload({ ...base, tool_name }, win));
+      assert.equal(out?.permissionDecision, "deny");
+      assert.equal(out?.permissionDecisionReason, OTHER_SHELL_GRANT_REASON);
+    });
+  }
 });
 
 describe("#17052: hook de ponta a ponta", () => {

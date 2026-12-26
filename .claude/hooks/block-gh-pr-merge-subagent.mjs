@@ -2107,6 +2107,10 @@ if (
   process.stdin.on("end", () => runHook(data));
 }
 
+export const OTHER_SHELL_GRANT_REASON =
+  "gh pr merge bloqueado (#17052): há concessão de merge de uso único viva para esta sessão, e ela só é " +
+  "consumida quando o merge roda na ferramenta Bash. Rode o mesmo gh pr merge pela ferramenta Bash.";
+
 /**
  * Corpo do hook (#14045): recebe o stdin cru do PreToolUse e escreve a saída
  * JSON por `write`. O despachante único dos guards de Bash
@@ -2429,6 +2433,25 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
         // #11449: destino do `cd` sugerido quando o veto é por worktree.
         mainCheckoutRoot: repoRoot,
       };
+      // #17052: o consumo da concessão (PostToolUse) só roda no `Bash`; liberar
+      // por outra ferramenta de shell deixaria a concessão de uso único viva.
+      if (payload.other_shell_tool && liveGrant !== null) {
+        appendHookRunLog(repoRoot, "merge-guard", "warn", "merge_guard_grant_other_shell", {
+          tool: payload.other_shell_tool,
+          sessionId: payload.session_id,
+        });
+        write(
+          JSON.stringify({
+            ...(d1Notices.length > 0 ? { systemMessage: d1Notices.join("\n") } : {}),
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason: OTHER_SHELL_GRANT_REASON,
+            },
+          }),
+        );
+        return;
+      }
       // #6497: classifica a causa UMA vez e reusa — `shouldBlockGhPrMerge`
       // decide SE bloqueia (mesmo cálculo), `buildBlockReason` usa o motivo
       // pra emitir o hint de merge lock só quando ele é de fato a causa real.
