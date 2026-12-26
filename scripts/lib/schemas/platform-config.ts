@@ -54,8 +54,8 @@ export const PlatformConfigSchema = z.object({
       for (const message of imageGeneratorConfigErrors({ antigravity: { fallback: val } })) ctx.addIssue({ code: "custom", message });
     }),
   }).optional(),
-  // Gemini: só texto (tradução, embeddings) e uso manual pago da imagem
-  // (#16277). `model`, `translate_model` e `embedding_model`.
+  // Gemini: só texto (tradução, monitor GEO) e uso manual pago da imagem
+  // (#16277). `model` e `translate_model`.
   gemini: z.object({
     model: z.string().optional(),
   }).passthrough().optional(),

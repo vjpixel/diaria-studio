@@ -50,7 +50,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 
 ### `GEMINI_API_KEY`
 
-- **Para que serve:** texto apenas (tradução do É IA? e embeddings do topic-cluster). Nenhuma imagem sai por ela na pipeline (#16277); `gemini-image.js` só roda à mão, com `--allow-paid-api`.
+- **Para que serve:** texto apenas (tradução do É IA? e monitor GEO). Nenhuma imagem sai por ela na pipeline (#16277); `gemini-image.js` só roda à mão, com `--allow-paid-api`.
 - **Onde gerar:** [Google AI Studio → Get API key](https://aistudio.google.com/app/apikey).
 - **Onde atualizar:** `.env` local.
 - **Como testar:**
@@ -237,7 +237,7 @@ Tabela de mapeamento erro → credencial:
 | Google OAuth | Drive sync para; revisão pelo celular não funciona; inbox editorial não drena (`auth_expired`) | Continuar a edição sem sync; revisar no terminal |
 | Login Codex expirado | Destaques 2:1 caem no `agy` (`codex.fallback`) e a legenda reflete o gerador efetivo (#9095); o card 4:5 não tem reserva e o Stage 3 para com erro | `codex login` na máquina e re-rodar o Stage 3 |
 | Login do `agy` expirado | É IA? cai no Codex (`antigravity.fallback`); o 2:1 fica sem reserva | Refazer o login do `agy` (`docs/antigravity-image.md`) |
-| Gemini API key | Tradução do É IA? e embeddings do topic-cluster falham; nenhuma imagem depende dela | Rotacionar |
+| Gemini API key | Tradução do É IA? e monitor GEO falham; nenhuma imagem depende dela | Rotacionar |
 | Cloudflare API token | Scripts manuais (`redate-edition.ts`, `d1-locks-setup.ts`) falham; nenhuma imagem depende dele | Rotacionar |
 | Clarice | Stage 2 trava no diff | Pular revisão Clarice e seguir com texto bruto do writer |
 | Beehiiv MCP | Dedup base não atualiza | Aceitar risco de repetir 1-2 links da última edição (ou aguardar) |
