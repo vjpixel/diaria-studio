@@ -41,7 +41,7 @@ describe("#17079: finding de confiança alta no review", () => {
   });
 
   it("qualquer severidade e as formas usuais da tag", () => {
-    for (const tag of ["[alta, P3]", "[P2 | alta]", "Confiança alta, P2:", "Confiança: alta, severidade P2", "**Alta confiança**, P1", "P3 (high confidence)"]) {
+    for (const tag of ["[alta, P3]", "[P2 | alta]", "Confiança alta, P2:", "Confiança: alta, severidade P2", "**Alta confiança**, P1", "P3 (high confidence)", "P2 de confiança alta", "**P1** com alta confiança"]) {
       assert.equal(hasPendingHighConfidenceFinding([review(`1. ${tag} x`)]), true, tag);
     }
   });
@@ -50,8 +50,16 @@ describe("#17079: finding de confiança alta no review", () => {
     for (const text of [
       "Review automatizado (1 agente, effort low): sem findings de confiança alta/média — approve.",
       "1. [média, P2] x\n2. [baixa, P3] teste de alta cardinalidade",
+      "Nenhum P1 de confiança alta. Sem findings P0-P3 de confiança alta.",
+      "| confiança | tipo | sev |\n|---|---|---|\n| média | bug | P2 |\n| baixa | alta carga | P3 |",
     ]) {
       assert.equal(hasPendingHighConfidenceFinding([review(text), carried]), false, text);
+    }
+  });
+
+  it("#17110: linha de tabela com confiança alta é pega", () => {
+    for (const row of ["| alta | bug | P2 |", "| **Alta** | bug | `P1` | x |"]) {
+      assert.equal(hasPendingHighConfidenceFinding([review(`|c|t|s|\n|---|---|---|\n${row}`)]), true, row);
     }
   });
 

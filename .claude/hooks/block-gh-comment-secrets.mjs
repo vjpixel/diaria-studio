@@ -60,7 +60,10 @@
 //     que não vem de `Get-Content`) só têm o texto do comando checado; numa aba
 //     reaproveitada do terminal, caminho relativo é resolvido no cwd da sessão;
 // (9) PowerShell: `Start-Process gh -ArgumentList ...` e splatting (`gh @args`)
-//     montam os argumentos em execução, que o hook não vê.
+//     montam os argumentos em execução, que o hook não vê;
+// (10) PowerShell: variável indireta (`$a = Get-Content x; $b = $a; gh ...
+//     --body $b`) não conta como publicada: só um nível de atribuição é
+//     seguido, e `x` é lido se der, nunca exigido.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath } from "node:path";
