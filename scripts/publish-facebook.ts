@@ -674,7 +674,8 @@ export async function dispatchFacebookVideo(input: {
   deps?: GraphDeps;
   /**
    * #17062: grava o estado intermediário — `created` logo após o POST (antes da
-   * espera) e `failed` quando o vídeo recusado foi apagado (antes da reserva).
+   * espera), `send_unknown` antes do DELETE do vídeo recusado (#17064) e `failed`
+   * quando ele foi apagado (antes da reserva).
    */
   onVideoState?: (outcome: FacebookPublishOutcome) => void;
 }): Promise<FacebookPublishOutcome> {
@@ -704,6 +705,13 @@ export async function dispatchFacebookVideo(input: {
     }
   } catch (e) {
     const why = (e as Error).message;
+    // #17064: processo morto entre o DELETE e o `failed` não pode deixar o
+    // registro `scheduled` apontando para vídeo apagado.
+    save({
+      kind: "send_unknown",
+      reason: `send_unknown: ${why}; apagamento do vídeo ${videoId} não confirmado — conferir a página.`,
+      attempts: outcome.attempts,
+    });
     try {
       const res = await deps.fetch(`https://graph.facebook.com/${apiVersion}/${videoId}`, {
         method: "DELETE",
@@ -753,6 +761,18 @@ export function findExistingFacebookPost(
       p.destaque === destaque &&
       resolvePostPage(p) === pageSlug &&
       RESUME_SKIP_STATUSES.has(p.status),
+  );
+}
+
+/**
+ * Pure (#17062/#17064): aviso da retomada para vídeo cuja espera não terminou.
+ * Entry já `published` não avisa (a publicação provou o processamento).
+ */
+export function pendingFacebookVideoWarning(existing: PostEntry, label: string): string | null {
+  if (!existing.video_processing || existing.status === "published") return null;
+  return (
+    `AVISO ${label}: a execução anterior parou antes de concluir o vídeo ${existing.fb_post_id} — ` +
+    "conferir na página o processamento e a capa (#17062)."
   );
 }
 
@@ -1552,12 +1572,8 @@ async function main(): Promise<number | void> {
         const existing = findExistingFacebookPost(published.posts, page.slug, d);
         if (existing) {
           console.log(`SKIP ${facebookLogLabel(page.slug, d)} — already ${existing.status}`);
-          if (existing.video_processing) {
-            console.warn(
-              `AVISO ${facebookLogLabel(page.slug, d)}: a execução anterior parou antes de concluir o vídeo ${existing.fb_post_id} — ` +
-                "conferir na página o processamento e a capa (#17062).",
-            );
-          }
+          const pending = pendingFacebookVideoWarning(existing, facebookLogLabel(page.slug, d));
+          if (pending) console.warn(pending);
           if (existing.status === "send_unknown") console.warn(sendUnknownFacebookHint(facebookLogLabel(page.slug, d))); // #14131
           results.push(existing);
           continue;
