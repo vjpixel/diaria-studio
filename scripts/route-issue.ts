@@ -242,7 +242,7 @@
  * de `classifyExecTrack`), e o SKILL.md que criou a issue deve deixar isso
  * "·sem sinal" explícito no comentário/corpo em vez de fingir que sabia.
  */
-import { spawnGhSync, type GhSpawnResult } from "./lib/shared/gh-run.ts";
+import { isGhNoResponse, spawnGhSync, type GhSpawnResult } from "./lib/shared/gh-run.ts";
 import { dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_ISSUE_REPO, isDefaultIssueRepo, loadIssueRepos, normalizeRepoSlug, parseIssueRef } from "./lib/issue-repos.ts";
@@ -860,7 +860,24 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
     if (toRemove.length > 0) args.push("--remove-label", toRemove.join(","));
     const res = ghRun(args, cwd);
     if (res.status !== 0) {
-      return failResult(`falha ao editar labels da issue ${issueLabel}: ${res.stderr.trim() || "gh issue edit falhou"}`);
+      const cause = res.stderr.trim() || "gh issue edit falhou";
+      if (!isGhNoResponse(res)) return failResult(`falha ao editar labels da issue ${issueLabel}: ${cause}`);
+      // #17074 — sem resposta do `gh`, a edição pode ter entrado: quem decide
+      // é a releitura. Não repete a escrita.
+      const reread = fetchIssueState(issue, cwd, ghRun);
+      if (!reread.ok) {
+        return failResult(
+          `gh sem resposta ao editar labels da issue ${issueLabel} (${cause}) e a releitura falhou (${reread.error}): ` +
+            "as labels podem ou não ter mudado; confira a issue ou rode de novo.",
+        );
+      }
+      const pending = diffRouteLabelPlan(reread.data.labels, plan);
+      if (pending.toAdd.length > 0 || pending.toRemove.length > 0) {
+        return failResult(
+          `falha ao editar labels da issue ${issueLabel}: ${cause}; a releitura mostra pendentes ` +
+            `adicionar=[${pending.toAdd.join(", ")}] remover=[${pending.toRemove.join(", ")}].`,
+        );
+      }
     }
   }
 
