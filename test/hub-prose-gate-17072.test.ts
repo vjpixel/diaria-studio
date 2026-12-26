@@ -149,7 +149,7 @@ describe("origem do veredito (#17126): avisa, nunca bloqueia", () => {
   });
 
   it("fonte lida em todos: sem aviso", () => {
-    const r = run([{ ...okClaim, origin: "source_read", source_url: "https://senado.leg.br/x" }]);
+    const r = run([{ ...okClaim, origin: "source_read", source_url: "https://senado.leg.br/x", source_text: "trecho" }]);
     assert.equal(r.blocked, false);
     assert.equal(r.warnings, undefined);
   });
@@ -170,6 +170,23 @@ describe("origem do veredito (#17126): avisa, nunca bloqueia", () => {
     );
     assert.deepEqual(out.source_warnings, [{ claim_id: "s0p0c0", origin: "edition_only" }]);
     assert.deepEqual(out.gate, { blocked: false, blocking_items: [] });
+  });
+
+  it("#17133: `source_read` sem URL http(s) ou sem `source_text` conta como not_read", () => {
+    const base = { ...okClaim, origin: "source_read", source_url: "https://senado.leg.br/x", source_text: "trecho" };
+    for (const claim of [
+      { ...base, source_text: "" },
+      { ...base, source_text: "  " },
+      { ...base, source_text: undefined },
+      { ...base, source_url: null },
+      { ...base, source_url: "" },
+      { ...base, source_url: "manifesto" },
+      { ...base, source_url: undefined },
+    ]) {
+      const r = run([claim]);
+      assert.equal(r.blocked, false);
+      assert.deepEqual(r.warnings, ["brasil-regulacao: 1 veredito(s) sem fonte lida (not_read: s0p0c0)"], JSON.stringify(claim));
+    }
   });
 
   it("veredito reprovado continua bloqueando, com ou sem origem", () => {

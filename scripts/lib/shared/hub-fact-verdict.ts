@@ -15,9 +15,11 @@ export interface HubFactGateClaim {
   /** #17126: de onde saiu o veredito. Ausente em relatório antigo. */
   origin?: HubVerdictOrigin;
   source_url?: string | null;
+  /** Trecho literal da fonte; exigido para valer como `source_read` (#17133). */
+  source_text?: string | null;
 }
 
-/** Só `source_read` conta como fonte lida; os demais geram aviso (#17126). */
+/** Só `source_read` com URL http(s) e `source_text` conta como fonte lida; o resto gera aviso (#17126, #17133). */
 export const HUB_VERDICT_ORIGINS = [
   "source_read",
   "page_summary",
@@ -38,6 +40,11 @@ export interface HubSourceWarning {
 // A página da própria edição não é a fonte, diga o agente o que disser.
 const EDITION_URL_RE = /^https?:\/\/(?:www\.)?(?:diar\.ia\.br|diaria\.beehiiv\.com)\/p\//i;
 
+function hasSourceEvidence(claim: HubFactGateClaim): boolean {
+  const { source_url: url, source_text: text } = claim;
+  return typeof url === "string" && /^https?:\/\/[^\s/]/i.test(url) && typeof text === "string" && text.trim() !== "";
+}
+
 /**
  * Vereditos sem a fonte lida (#17126, decisão do editor de 26/12/2026). Só
  * aviso: nunca entra em `blocked`.
@@ -47,7 +54,10 @@ export function hubSourceWarnings(claims: HubFactGateClaim[]): HubSourceWarning[
   for (const claim of claims) {
     let origin: HubSourceWarning["origin"] | "source_read" =
       HUB_VERDICT_ORIGINS.find((o) => o === claim?.origin) ?? "unrecorded";
-    if (origin === "source_read" && EDITION_URL_RE.test(String(claim.source_url ?? ""))) origin = "edition_only";
+    if (origin === "source_read") {
+      if (EDITION_URL_RE.test(String(claim.source_url ?? ""))) origin = "edition_only";
+      else if (!hasSourceEvidence(claim)) origin = "not_read";
+    }
     if (origin !== "source_read") warnings.push({ claim_id: claim?.claim_id, origin });
   }
   return warnings;

@@ -52,6 +52,8 @@ import { summarizeTrainCiRuns, type TrainBatch, type TrainPrInfo } from "../scri
 import { extractRevertedSha } from "../scripts/track-quality-report.ts";
 import { hubProseSha256 } from "../scripts/lib/hub-prose-gate.ts";
 
+import { printOutcome } from "../scripts/run-merge-train.ts";
+
 const MAIN_CWD = "C:/repo";
 
 /** Handler roteado por (cmd, args, cwd) — primeiro que casar vence. Chamadas
@@ -274,7 +276,41 @@ describe("revalidateGate2", () => {
     const result = revalidateGate2(runner, 100);
     assert.equal(result.ok, true, result.reason);
     assert.match(logged.mock.calls.map((c) => String(c.arguments[0])).join("\n"), /AVISO.*#17126.*zz-teste: 1 veredito/);
+    assert.deepEqual(result.warnings, ["PR #100: zz-teste: 1 veredito(s) sem fonte lida (unrecorded: c0)"]);
   });
+
+  for (const lote of [[100], [100, 101]]) {
+    it(`#17134: aviso de fonte não lida chega ao resultado do trem (lote de ${lote.length})`, async (t) => {
+      const dir = mkdtempSync(join(tmpdir(), "train-hub-aviso-"));
+      const data = join(dir, "data", "hub-fact-check");
+      mkdirSync(data, { recursive: true });
+      writeFileSync(
+        join(data, "zz-teste-report.json"),
+        JSON.stringify({ claims: [{ claim_id: "c0", verdict: "SUSTAINED" }], contradictions: [], prose_sha256: hubProseSha256("novo") }),
+      );
+      const cwd = process.cwd();
+      process.chdir(dir);
+      t.after(() => {
+        process.chdir(cwd);
+        rmSync(dir, { recursive: true, force: true });
+      });
+      t.mock.method(console, "error", () => {});
+      const runner = new FakeTrainRunner().withGate2Green().withLockOk().withLocalOnMaster()
+        .on("gh", (a) => a[0] === "api" && /\/pulls\/100\/files$/.test(a[1] ?? ""), () => ok("scripts/lib/hubs/zz-teste.ts\n"))
+        .on("gh", (a) => a[0] === "api" && /\/pulls\/100$/.test(a[1] ?? ""), () => ok(JSON.stringify({ head: "abc", base: "master" })))
+        .on("gh", (a) => a[0] === "api" && /\/contents\//.test(a[1] ?? ""), (a) => ok(a[1].endsWith("ref=abc") ? "novo" : "velho"))
+        .on("git", (a) => ["fetch", "worktree", "merge", "push", "branch"].includes(a[0]), () => ok())
+        .on("git", (a) => a[0] === "pull", () => ok())
+        .on("gh", (a) => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/x/y/pull/9001\n"))
+        .on("gh", (a) => a[0] === "pr" && ["merge", "comment", "close"].includes(a[1]), () => ok())
+        .on("npx", (a) => a.includes("scripts/lib/gh-pr-safe-edit.ts"), () => ok());
+      const prInfos = lote.map((pr) => makePrInfo({ pr, headRefName: `develop/fix-${pr}` }));
+      const outcomes = await runMergeTrain(runner, { prs: lote }, prInfos, { sessionId: "s", kind: "develop", mainCwd: MAIN_CWD });
+      const expected = "PR #100: zz-teste: 1 veredito(s) sem fonte lida (unrecorded: c0)";
+      assert.deepEqual(outcomes.map((o) => o.warnings), [[expected]], outcomes.map((o) => o.detail).join(" | "));
+      assert.ok(printOutcome(outcomes[0]).includes(`AVISO (não bloqueia, #17126): ${expected}`));
+    });
+  }
 
   it("ok quando CI passou e zero threads não resolvidas", () => {
     const runner = new FakeTrainRunner().withGate2Green();

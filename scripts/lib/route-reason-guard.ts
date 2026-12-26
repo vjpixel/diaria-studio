@@ -200,12 +200,14 @@ const SCOPE_RE = /fatia\s+pr[oó]pria|escopo\s+residual|grande[s]?\s+demais|unid
 const EDITOR_SAYS = "(?:dizer|responder|decidir|confirmar|escolher|aprovar|informar)";
 const EDITOR_ANSWER = "(?:resposta|decis[ãa]o|confirma[çc][ãa]o|escolha|aprova[çc][ãa]o|aval|retorno|ok)";
 const EDITOR_WAIT_RE = new RegExp(
-  "(?<![\\p{L}\\p{N}]|n[ãa]o )(?:" +
+  // "nada depende do editor" nega a espera.
+  "(?<![\\p{L}\\p{N}]|(?<![\\p{L}\\p{N}])(?:n[ãa]o|nada|nem)\\s+(?:mais\\s+)?)(?:" +
     [
       `(?:aguard\\p{L}*|esper\\p{L}*|falta\\p{L}*|depende\\p{L}*|pendente)\\s+(?:(?:a|o|uma?|de|da|pel[ao]|por)\\s+)?${EDITOR_ANSWER}\\s+d[oe]\\s+editor`,
       `(?:aguard\\p{L}*|esper\\p{L}*|falta\\p{L}*)\\s+(?:o\\s+)?editor\\s+${EDITOR_SAYS}`,
       "depende\\p{L}*\\s+do\\s+editor",
-      `(?:é|fica\\p{L}*)\\s+(?:uma\\s+)?${EDITOR_ANSWER}\\s+do\\s+editor`,
+      // "decisão do editor de 24/12" é decisão já tomada, não pedido em aberto.
+      `(?:é|fica\\p{L}*)\\s+(?:uma\\s+)?${EDITOR_ANSWER}\\s+do\\s+editor(?!\\s+de\\s+(?:\\d{1,2}[/-]\\d{1,2}|\\d{4}-))`,
       `${EDITOR_ANSWER}\\s+do\\s+editor\\s+pendente`,
       `editor\\s+(?:ainda\\s+)?(?:precisa|tem\\s+(?:que|de))\\s+${EDITOR_SAYS}`,
     ].join("|") +
