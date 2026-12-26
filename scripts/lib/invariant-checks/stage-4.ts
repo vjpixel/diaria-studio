@@ -115,6 +115,7 @@ import {
   checkStoryTwiceInEdition,
   checkStudySourceRecurrence,
   checkThemeCrossSourceRepeat,
+  checkTopicDedupWeak,
 } from "./stage-4/repeticao.ts";
 import {
   checkCurtoXWeightInvariant,
@@ -185,6 +186,7 @@ export {
   formatRepeatedDestaqueMessage,
   checkDestaqueRepeatedPastEdition,
   checkDedupRecurrence,
+  checkTopicDedupWeak,
 } from "./stage-4/repeticao.ts";
 export {
   checkBoxDivulgacaoPrivateClaudeLink,
@@ -513,6 +515,11 @@ export const STAGE_4_RULES: InvariantRule[] = [
     id: "study-source-recurrence",
     description: "Item que é cobertura secundária de estudo/relatório já publicado nos últimos 30 dias (mesmo publicador + documento + número-chave, relatório nomeado ou ano-horizonte institucional; heurístico, warning-only)",
     source_issue: "#11763", stage: 4, run: (dir: string) => checkStudySourceRecurrence(dir),
+  },
+  {
+    id: "topic-dedup-weak",
+    description: "Dedup por tópico do Stage 1 rodou sem o agy (ou sem registro do método): conferir assunto repetido (warning-only)",
+    source_issue: "#16604", stage: 4, run: checkTopicDedupWeak,
   },
   {
     id: "story-continuation",

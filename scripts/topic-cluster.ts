@@ -24,6 +24,10 @@
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { TOPIC_METHOD_FILENAME, topicDedupWarning, type TopicMethod } from "./lib/topic-method.ts"; // #16604
+
+export { TOPIC_METHOD_FILENAME, topicDedupWarning, type TopicMethod };
 import { normalizeCategorizedBuckets } from "./lib/categorized-buckets.ts"; // #1671
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
@@ -56,21 +60,10 @@ export interface CategorizedInput {
   video: Article[];
 }
 
-export type TopicMethod = "jaccard" | "agy";
-
 export interface ClusterOutput extends CategorizedInput {
   clusters: Cluster[];
   /** Método que de fato rodou; o gate 1 avisa o editor quando não é `agy` (#16604). */
   topic_method: TopicMethod;
-}
-
-/**
- * Aviso de modo fraco para o gate 1, ou `null` se o agy agrupou. Valor ausente
- * ou desconhecido avisa: na dúvida o editor confere as duplicatas.
- */
-export function topicDedupWarning(method: unknown): string | null {
-  if (method === "agy") return null;
-  return "⚠️  Dedup por tópico no modo mais fraco: sem embeddings, e o agrupamento pelo agy ainda não existe (#16604). Conferir no gate se o mesmo assunto aparece mais de uma vez.";
 }
 
 const STOPWORDS = new Set([
@@ -388,6 +381,11 @@ async function main(): Promise<number | void> {
   const json = JSON.stringify(result, null, 2);
   if (outPath) {
     writeFileSync(outPath, json, "utf8");
+    writeFileSync(
+      join(dirname(outPath), TOPIC_METHOD_FILENAME),
+      JSON.stringify({ topic_method: result.topic_method }, null, 2),
+      "utf8",
+    );
     console.error(`Wrote to ${outPath}`);
   } else {
     process.stdout.write(json);
