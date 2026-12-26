@@ -1382,8 +1382,15 @@ const SINGLE_TARGET_SINK_RES = [
 /** Expressão que devolve um diretório temporário (novo ou o do sistema). */
 const TEMP_DIR_CALL = String.raw`(?:await[ \t]+)?(?:(?:fs|os|tempfile)\.)?(?:mkdtemp(?:Sync)?|tmpdir|gettempdir)\b`;
 
-/** Pedaço de caminho literal e relativo (não descarta o que vem antes num `join`). */
-const RELATIVE_LITERAL_RE = /^[rRbBuUfF]{0,2}(['"])(?![\\/~{]|[A-Za-z]:)(?:(?!\1)[^\\\n])+\1(?:[ \t]*\+.*)?$/;
+/** Um literal só, relativo. */
+const RELATIVE_LITERAL_RE = /^[rRbBuUfF]{0,2}(['"])(?![\\/~{]|[A-Za-z]:)(?:(?!\1)[^\\\n])+\1$/;
+
+/**
+ * Pedaço de caminho que não descarta nem sobe o que vem antes num `join`:
+ * literal relativo, sem concatenação nem interpolação de f-string (o que entra
+ * por elas não é comprovado).
+ */
+const isRelativeLiteral = (text) => RELATIVE_LITERAL_RE.test(text) && !(/^[rRbBuU]?[fF]/.test(text) && text.includes("{"));
 
 /**
  * Argumentos depois do 1º de um `join` de Python: todos literais relativos,
@@ -1399,7 +1406,7 @@ function pythonJoinArgsStayInside(rest, temp, relative) {
   if (args.shift().replace(/[\s)]/g, "") !== "") return false;
   return args.every((raw) => {
     const arg = raw.trim().replace(/[\s)]+$/, "");
-    return arg === "" || RELATIVE_LITERAL_RE.test(arg) || temp.has(arg) || relative.has(arg);
+    return arg === "" || isRelativeLiteral(arg) || temp.has(arg) || relative.has(arg);
   });
 }
 
@@ -1409,8 +1416,11 @@ function pythonJoinArgsStayInside(rest, temp, relative) {
  * assim, e o nome não é religado (`reboundNames`). Em Python, os demais
  * argumentos do `join` têm de ficar dentro dele; `relative` são os nomes que só
  * recebem literal relativo e servem de argumento. Limite conhecido: argumento
- * que vem de laço (`for n in [...]`) não é comprovado, então a escrita é negada
- * mesmo sob diretório temporário, se o script citar `.claude/`.
+ * que vem de laço (`for n in [...]`), concatenação ou f-string não é
+ * comprovado, então a escrita é negada mesmo sob diretório temporário, se o
+ * script citar `.claude/`. As formas de religar são reconhecidas por padrão de
+ * texto, não por parser: nome religado por `globals()`, `setattr` ou `exec`
+ * passa.
  */
 function tempRootedNames(code, python) {
   const temp = new Set();
@@ -1421,10 +1431,10 @@ function tempRootedNames(code, python) {
     assignments.get(name).push(value);
   }
   let rebound = null;
-  const stable = (name) => !(rebound ??= reboundNames(code)).has(name);
+  const stable = (name) => !(rebound ??= reboundNames(code, python)).has(name) && !rebound.has("*");
   if (python) {
     for (const [name, values] of assignments) {
-      if (values.every((v) => RELATIVE_LITERAL_RE.test(v.trim()) && !v.includes("..")) && stable(name)) relative.add(name);
+      if (values.every((v) => isRelativeLiteral(v.trim()) && !v.includes("..")) && stable(name)) relative.add(name);
     }
   }
   const tempValue = (value) => {
@@ -1488,10 +1498,75 @@ function boundSpans(code) {
 /**
  * Nomes religados fora de uma atribuição simples: parâmetro (inclusive
  * `lambda` e arrow), desestruturação, atribuição múltipla, encadeada,
- * composta (`+=`, `:=`, anotada), `as` e `for ... in/of`. Tudo em tempo linear.
+ * composta (`+=`, `:=`, anotada), `as`, `for ... in/of`, `import` e, em Python,
+ * `case`. Linha continuada com `\` é lida dos dois jeitos. `*` no resultado
+ * (`import *` de Python) quer dizer todos os nomes. Tudo em tempo linear.
  */
-function reboundNames(code) {
+function reboundNames(code, python) {
   const out = new Set();
+  addReboundNames(code, python, out);
+  const joined = code.replace(/\\\r?\n/g, " ");
+  if (joined !== code) addReboundNames(joined, python, out);
+  return out;
+}
+
+/** O texto fora de `()`/`[]`/`{}`, ou `null` quando não fecham. */
+function outsideBrackets(text) {
+  let depth = 0;
+  let out = "";
+  for (const c of text) {
+    if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") {
+      if (--depth < 0) return null;
+    } else if (depth === 0) out += c;
+  }
+  return depth === 0 ? out : null;
+}
+
+/**
+ * Leitura com profundidade de delimitadores: `;`, `:`, quebra de linha e `=` só
+ * valem fora deles e de string, então fatia e comparação no índice não cortam o
+ * alvo (`d, x[0:1] = ...`) e o padrão de `case` pode ocupar várias linhas. Só
+ * acrescenta nomes: nunca substitui as leituras por padrão de texto.
+ */
+function addDepthAwareNames(text, python, addWords) {
+  const string = /'''[\s\S]*?'''|"""[\s\S]*?"""|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/y;
+  let depth = 0;
+  let segment = 0;
+  let target = 0;
+  let outer = "";
+  const endSegment = (end) => {
+    if (!python) return;
+    const pattern = text.slice(segment, end);
+    if (/^\s*case\b/.test(pattern)) addWords(pattern.replace(/'[^'\n]*'|"[^"\n]*"|#[^\n]*/g, ""));
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (c === "'" || c === '"') {
+      string.lastIndex = i;
+      if (string.test(text)) i = string.lastIndex - 1;
+      if (depth === 0) outer += c;
+    } else if (python && c === "#") {
+      const newline = text.indexOf("\n", i);
+      i = (newline === -1 ? text.length : newline) - 1;
+    } else if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
+    else if (depth > 0) continue;
+    else if (c === "\n" || c === ";" || c === ":") {
+      endSegment(i);
+      segment = target = i + 1;
+      outer = "";
+    } else if (c === "=" && text[i + 1] !== "=" && !/[=!<>]/.test(text[i - 1] ?? "")) {
+      if (outer.includes(",") && /^[\w.*, \t]*$/.test(outer)) addWords(text.slice(target, i));
+      target = i + 1;
+      outer = "";
+    } else outer += c;
+  }
+  endSegment(text.length);
+}
+
+function addReboundNames(code, python, out) {
   const addWords = (text) => {
     for (const [word] of text.matchAll(/\b[A-Za-z_]\w*/g)) out.add(word);
   };
@@ -1503,17 +1578,35 @@ function reboundNames(code) {
     /(?<![\w.])([A-Za-z_]\w*)[ \t]*(?::|\+|-|\*\*?|\/\/?|%|\|\|?|&&?|\^|<<|>>>?|\?\?)=(?!=)/g,
     /^[ \t]*([A-Za-z_]\w*)[ \t]*:[^=\n]*=/gm,
     /\bas[ \t]+([A-Za-z_]\w*)/g,
+    // `d \` + quebra de linha + `= ...`: a atribuição simples não casa na linha.
+    /(?<![\w.])([A-Za-z_]\w*)[ \t]*(?:\\\r?\n[ \t]*)+=(?![=>])/g,
   ]) {
     for (const m of code.matchAll(re)) out.add(m[1]);
   }
+  // Também depois de `;`/`:`. A 2ª leitura, sem comentários, alcança o bloco
+  // `( ... )` com parênteses num comentário; só acrescenta nomes.
+  for (const text of python ? [code, code.replace(/#[^\n]*/g, "")] : [code]) {
+    for (const m of text.matchAll(/(?:^|[;:])[ \t]*(?:from[ \t]+[\w.]+[ \t]+)?import\b[ \t]*(\([^()]*\)|[^\n;#'"()]*)/gm)) addWords(m[1]);
+  }
+  // `case d:` captura o valor no nome; em JS o `case` só compara.
+  if (python) {
+    for (const m of code.matchAll(/^[ \t]*case\b([^\n]*)/gm)) addWords(m[1].replace(/'[^'\n]*'|"[^"\n]*"/g, ""));
+  }
   for (const segment of code.split(/[\n;:]/)) {
-    // `a, b = ...`
+    // `a, b = ...`, `a, b[0] = ...`, `(a), b = ...`
     const eq = segment.indexOf("=");
     if (eq !== -1 && segment[eq + 1] !== "=") {
       const head = segment.slice(0, eq);
-      if (head.includes(",") && /^[\w.*, \t]*$/.test(head)) addWords(head);
+      const outer = head.includes(",") ? outsideBrackets(head) : null;
+      if (outer?.includes(",") && /^[\w.*, \t]*$/.test(outer)) addWords(head);
     }
   }
+  // Inteiro, linha a linha (delimitador desbalanceado antes não esconde a
+  // linha) e, em Python, a partir de cada `case`.
+  const readings = [code, ...code.split("\n")];
+  if (python) readings.push(...code.split(/^(?=[ \t]*case\b)/m));
+  for (const text of readings) addDepthAwareNames(text, python, addWords);
+  if (python && /\bimport[ \t]*\*/.test(code)) out.add("*");
   // `for <nomes> in|of` sem `:` nem quebra de linha no meio.
   for (const segment of code.split(/[\n:]/)) {
     const start = segment.search(/\bfor\b/);
@@ -1522,7 +1615,6 @@ function reboundNames(code) {
     for (const m of segment.matchAll(/\b(?:in|of)\b/g)) end = m.index;
     if (end > start) addWords(segment.slice(start + 3, end));
   }
-  return out;
 }
 
 /**
