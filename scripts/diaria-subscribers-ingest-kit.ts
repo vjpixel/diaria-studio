@@ -143,20 +143,20 @@ import {
 /** Config de onde sai `onboarding.store_path`/`kit_transport.enabled` (#7916 — compat #7922). */
 export const DEFAULT_CONFIG_PATH = resolve(import.meta.dirname, "..", "platform.config.json");
 
-export const DEFAULT_MANIFEST_PATH = resolve(dirname(DEFAULT_DB_PATH), "kit-ingest-manifest.json");
-
-/** `data/metrics/captura-log.jsonl` (#7174) — o único arquivo fora do store
- *  que este CLI escreve. Fica sob `data/metrics/`, irmão de
- *  `data/diaria-subscribers/` (não dentro dela), porque não é parte do
- *  schema do #6464 — ver `scripts/lib/metrics/captura-log.ts`. */
-export const DEFAULT_CAPTURA_LOG_PATH = resolve(dirname(DEFAULT_DB_PATH), "..", "metrics", "captura-log.jsonl");
-
-/** `data/metrics/kit-active-history.jsonl` (#7916, fatia 3/N) — série
- *  histórica diária da contribuição do Kit pra `base-ativa` (1 snapshot por
- *  execução `--write`, `getKitActiveSummary` logo após `ingestKitRoster`
- *  gravar). Mesmo diretório de `DEFAULT_CAPTURA_LOG_PATH`, arquivo irmão —
- *  ver `scripts/lib/metrics/kit-active-history.ts`. */
-export const DEFAULT_KIT_ACTIVE_HISTORY_PATH = resolve(dirname(DEFAULT_DB_PATH), "..", "metrics", "kit-active-history.jsonl");
+/**
+ * Arquivos que este CLI escreve além do store, derivados do caminho dele:
+ * `manifest` ao lado do `.db`; as duas séries em `../metrics/`, irmão de
+ * `data/diaria-subscribers/` e fora do schema do #6464 (ver
+ * `lib/metrics/captura-log.ts` e `lib/metrics/kit-active-history.ts`).
+ */
+export function siblingPathsForDb(dbPath: string): { manifest: string; capturaLog: string; kitActiveHistory: string } {
+  const dbDir = dirname(dbPath);
+  return {
+    manifest: resolve(dbDir, "kit-ingest-manifest.json"),
+    capturaLog: resolve(dbDir, "..", "metrics", "captura-log.jsonl"),
+    kitActiveHistory: resolve(dbDir, "..", "metrics", "kit-active-history.jsonl"),
+  };
+}
 
 /** Pacing entre broadcasts — mesma ordem de grandeza medida no #6047
  *  (endpoints singulares do Kit toleram só dezenas de chamadas sequenciais
@@ -533,7 +533,9 @@ export async function main(
   loadProjectEnv();
 
   const dbPath = getArg(argv, "db") || DEFAULT_DB_PATH;
-  const manifestPath = getArg(argv, "manifest") || DEFAULT_MANIFEST_PATH;
+  // #17098: os defaults acompanham o `--db`; um store temporário nunca grava
+  // manifest nem séries no `data/` real.
+  const manifestPath = getArg(argv, "manifest") || siblingPathsForDb(dbPath).manifest;
   const limit = getIntArg(argv, "limit", { min: 1 });
   const broadcastFilter = getIntArg(argv, "broadcast", { min: 1 });
   const configPath = getArg(argv, "config") || DEFAULT_CONFIG_PATH;
@@ -641,8 +643,8 @@ async function ingestIntoOpenWorkDb(ctx: IngestIntoWorkDbCtx, db: DatabaseSync):
   // task agendada no `300` (Diaria-Kit-Roster-Ingest,
   // scripts/lib/scheduled-tasks.ts) sempre passa `--write`.
   // -------------------------------------------------------------------------
-  const capturaLogPath = getArg(argv, "captura-log") || DEFAULT_CAPTURA_LOG_PATH;
-  const kitActiveHistoryPath = getArg(argv, "kit-active-history") || DEFAULT_KIT_ACTIVE_HISTORY_PATH;
+  const capturaLogPath = getArg(argv, "captura-log") || siblingPathsForDb(dbPath).capturaLog;
+  const kitActiveHistoryPath = getArg(argv, "kit-active-history") || siblingPathsForDb(dbPath).kitActiveHistory;
   const shouldWriteRoster = hasFlag(argv, "write");
   const skipRoster = hasFlag(argv, "skip-roster"); // #6586-only regression fixtures não têm listAllRosterSubscribers
   let rosterSummary: { total: number; written: boolean; novosGravados: number; eventosEstado: number } | null = null;
