@@ -118,6 +118,7 @@ class FakeTrainRunner implements TrainRunner {
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("state,mergedAt"), () => ok(JSON.stringify({ state: "OPEN", mergedAt: null })))
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("statusCheckRollup"), () => ok(ciPassJson()))
       .on("gh", (a) => a[0] === "api" && a[1] === "graphql", () => ok(noThreadsJson()))
+      .on("gh", (a) => a[0] === "api" && /\/pulls\/\d+\/files$/.test(a[1] ?? ""), () => ok("README.md\n"))
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("labels,body,isCrossRepository,author"), () => ok(notRetidoJson()))
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("title,body,commits"), () => ok(JSON.stringify({ title: "fix: exemplo", body: "Closes #10" })))
       .withBaseFresh()
@@ -235,6 +236,18 @@ describe("revalidateGate2", () => {
       assert.match(result.error!, /other/);
       assert.equal(runner.calls.some(c => c.args.includes("merge-lock-acquire") || c.args[1] === "merge"), false);
     }
+  });
+
+  it("#17072: PR que muda prosa de hub sem fact-check sai como retida", () => {
+    // hub inexistente: não há relatório em nenhuma máquina.
+    const runner = new FakeTrainRunner().withGate2Green()
+      .on("gh", (a) => a[0] === "api" && /\/pulls\/\d+\/files$/.test(a[1] ?? ""), () => ok("scripts/lib/hubs/zz-teste.ts\n"))
+      .on("gh", (a) => a[0] === "api" && /\/pulls\/100$/.test(a[1] ?? ""), () => ok(JSON.stringify({ head: "abc", base: "master" })))
+      .on("gh", (a) => a[0] === "api" && /\/contents\//.test(a[1] ?? ""), (a) => ok(a[1].endsWith("ref=abc") ? "novo" : "velho"));
+    const result = revalidateGate2(runner, 100);
+    assert.equal(result.ok, false);
+    assert.equal(result.retido, true);
+    assert.match(result.reason!, /#17072.*zz-teste: sem relatório/);
   });
 
   it("ok quando CI passou e zero threads não resolvidas", () => {
