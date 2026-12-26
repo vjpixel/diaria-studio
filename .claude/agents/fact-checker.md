@@ -320,6 +320,15 @@ Para cada `sections[i].paragraphs[j]` e cada `faq[k].answer`, extrair os mesmos 
 a. Fonte candidata, na ordem: (1) o link `"external"` mais próximo do claim dentro do mesmo parágrafo/resposta — é a "fonte primária" que a prosa já citou pra aquele trecho; (2) se não houver `"external"` ali, `matchedSource.primarySourceUrls` do link `"edition"` mais próximo (pulando entradas `null`); (3) se nenhuma das duas existir, o próprio link `"edition"` (a página da diária) como último recurso.
 b. `WebFetch` cada candidata na ordem, mesma estratégia de veredito do passo 3b do modo `daily` (SUSTAINED/DIVERGENT/NOT_FOUND_IN_SOURCE/SOURCE_UNREACHABLE/INFERRED) — parar no primeiro `SUSTAINED`.
 c. Sem fallback de `article.summary` (não existe nesse modo) — se todas as candidatas falharem o fetch, `SOURCE_UNREACHABLE` diretamente.
+d. **Origem do veredito (#17126, decisão do editor de 26/12/2026).** Todo claim leva `origin`, que diz como o veredito foi obtido, sem arredondar para cima:
+   - `source_read`: a fonte primária abriu NESTA passada e o trecho literal que decide o veredito está em `source_text`;
+   - `page_summary`: o WebFetch devolveu só resumo ou paráfrase da página, sem o trecho literal;
+   - `inherited`: veredito copiado de um relatório anterior (trecho sem mudança), sem novo fetch;
+   - `edition_only`: conferido só contra a página da edição da diar.ia.br;
+   - `url_date`: conferido só pela data presente na URL;
+   - `not_read`: nenhuma fonte foi lida (ex.: `SOURCE_UNREACHABLE`).
+
+   Tudo que não é `source_read` vira aviso nos portões de merge e no build, sem bloquear. Na dúvida entre duas origens, use a mais fraca.
 
 ### Passo 4 — Contradição entre seções
 
@@ -351,6 +360,7 @@ Gravar em `{out_path}`:
       "text": "10 de dezembro de 2024",
       "context": "o Plenário aprovou o PL 2338/23 em 10 de dezembro de 2024...",
       "verdict": "SUSTAINED",
+      "origin": "source_read|page_summary|inherited|edition_only|url_date|not_read",
       "source_url": "https://www25.senado.leg.br/web/atividade/materias/-/materia/157233",
       "source_text": "trecho da fonte que sustenta ou contradiz o claim",
       "note": "",
@@ -369,7 +379,7 @@ Gravar em `{out_path}`:
 }
 ```
 
-**Não gravar `summary` nem `gate` no modo hub (#17080):** o código calcula os dois a partir dos itens e os escreve no arquivo. **`prose_sha256` é obrigatório (#17072):** sem ele, ou com outro valor, o portão de merge recusa a PR que muda a prosa do hub.
+**Não gravar `summary`, `gate` nem `source_warnings` no modo hub (#17080, #17126):** o código calcula os três a partir dos itens e os escreve no arquivo. `claims[].origin` (Passo 3d) é obrigatório. **`prose_sha256` é obrigatório (#17072):** sem ele, ou com outro valor, o portão de merge recusa a PR que muda a prosa do hub.
 
 Mesmo fallback de ENOENT do passo 4 do fluxo `daily`/`monthly` (link `data/`) se aplica aqui — `{out_path}` também fica sob `data/`.
 

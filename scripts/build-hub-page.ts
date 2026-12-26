@@ -50,6 +50,7 @@
  */
 import { resolve, dirname } from "node:path";
 import { hubReportShapeProblem, rewriteHubFactReport } from "./lib/hub-prose-gate.ts";
+import { formatHubSourceWarnings, hubSourceWarnings } from "./lib/shared/hub-fact-verdict.ts";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, existsSync, statSync, readFileSync } from "node:fs";
 
@@ -632,6 +633,9 @@ function runFactCheckGate(slug: string, skipFactCheck: boolean, dataDirOverride?
   if (reportExists) rewriteHubFactReport(reportPath, JSON.parse(readFileSync(reportPath, "utf8")), approvedClaimIds);
 
   const decision = decideHubFactCheckGate({ reportExists, reportIsFresh, claims, contradictions, approvedClaimIds, skipFactCheck });
+  // #17126: aviso, nunca aborta. Relatório velho não descreve o texto atual.
+  const sourceWarning = reportIsFresh ? formatHubSourceWarnings(hubSourceWarnings(claims)) : null;
+  if (sourceWarning) process.stderr.write(`[build-hub-page] ${slug}: AVISO — ${sourceWarning}.\n`);
   reportFactCheckDecision(slug, decision, { manifestPath, reportPath, approvalsPath });
 }
 

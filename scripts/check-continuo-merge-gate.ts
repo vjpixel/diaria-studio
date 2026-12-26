@@ -307,6 +307,10 @@ function run(): number {
     ? { action: "escalate" as const, reason: hubProse.reason }
     : claimed;
 
+  if (hubProse?.warnings) {
+    console.error(`[check-continuo-merge-gate] PR #${prNumber}: AVISO (não bloqueia, #17126): ${hubProse.warnings.join("; ")}`);
+  }
+
   const output = {
     pr: prNumber,
     action: result.action,
