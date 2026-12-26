@@ -83,3 +83,31 @@ describe("#16505: set -e, jq e git fetch ao lado do heredoc", () => {
     it(`nega: ${extra}`, () => assert.match(run(`${write("texto")}\n${extra}; ${post}`) ?? "", /#16505/));
   }
 });
+
+describe("#16505: regressões do review da PR #17154", () => {
+  const all = '"$(cat a.md s.md)"';
+  for (const cmd of [
+    `echo ${all} <&- | ${gh}`,
+    `echo ${all} 0<&0 | ${gh}`,
+    `echo ${all} <&- | cat | ${gh}`,
+    `echo ${all} >&2x.md; echo "$(cat 2x.md)" | ${gh}`,
+    `echo ${all} >&-x.md; echo "$(cat -- -x.md)" | ${gh}`,
+    `echo ${all} >&2"x.md"; echo "$(cat 2x.md)" | ${gh}`,
+    `printf -v X %s ${all}; echo oi | gh issue create --title "$X" --body-file -`,
+    `echo ${all} >/dev/null; echo oi | gh issue create --title "$_" --body-file -`,
+    `printf -v X %s ${all}; echo "$(declare -p X)" | ${gh}`,
+    `echo ${all} >/dev/null; echo "$(declare -p _)" | ${gh}`,
+  ]) {
+    it(`nega: ${cmd}`, () => assert.match(run(cmd) ?? "", /Stripe/));
+  }
+
+  const heredoc = "cat <<'E' > c-1234.md\ntexto\nE";
+  const post = "gh pr comment 1 --body-file c-1234.md";
+  for (const fetch of [
+    "GIT_SSH_COMMAND='cp s.md c-1234.md' git fetch origin",
+    "env GIT_SSH_COMMAND='cp s.md c-1234.md' git fetch origin",
+    "GIT_SSH_COMMAND='cp s.md c-1234.md'; git fetch origin",
+  ]) {
+    it(`nega: ${fetch}`, () => assert.match(run(`${heredoc}\n${fetch}; ${post}`) ?? "", /#16505/));
+  }
+});

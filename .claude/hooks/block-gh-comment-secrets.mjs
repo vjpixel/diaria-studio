@@ -381,7 +381,7 @@ function shellSegments(src, unquotedLines = [], piped = new Set()) {
       i += text.length - 1;
     } else if (ch === "#" && /(?:^|\s)$/.test(cur)) {
       while (i + 1 < src.length && src[i + 1] !== "\n") i++;
-    } else if (open.length === 0 && (ch === ";" || ch === "|" || (ch === "&" && src[i + 1] !== ">" && !cur.endsWith(">")))) {
+    } else if (open.length === 0 && (ch === ";" || ch === "|" || (ch === "&" && src[i + 1] !== ">" && !/[<>]$/.test(cur)))) {
       end(ch === "|" && src[i + 1] !== "|");
     } else {
       cur += ch;
@@ -456,14 +456,22 @@ function runsEcho(segment) {
 const COMPOUND =
   /[(){}]|^\s*(?:(?:!|time)\s+)?(?:if|then|else|elif|fi|for|while|until|do|done|case|esac|coproc|function|exec|eval|source|\.)(?=\s|$)/;
 
+/** `$(cat|head|tail ...)` e `$(< ...)` de nome literal: a única substituição que o isolamento aceita. */
+const LITERAL_READ =
+  /\$\(\s*(?:(?:cat|head|tail)\s|<(?!<))(?:"[^"$`]*"|'[^']*'|[^()`$"';&|<>])*\)/g;
+
+/** `printf -v` guarda a saída em variável, que volta sem `$` (`declare -p`). */
+const PRINTF_TO_VAR = /\bprintf\b[\s\S]*?\s["'\\]*-["'\\]*v/;
+
 /**
  * Comandos do pipe que alimenta o `gh` (#16505), só quando a saída dos outros
  * comprovadamente não chega a ele: comando plano (sem agrupamento, `bash -c`,
- * gravação em arquivo ou outro pipe) e pipe sem variável. Senão `null`, e todo
- * `echo` do comando conta.
+ * `printf -v`, gravação em arquivo ou outro pipe), com `echo` no pipe e, nele
+ * e no `gh`, sem variável nem substituição que não seja leitura de arquivo.
+ * Senão `null`, e todo `echo` do comando conta.
  */
 function feedingSegments(src) {
-  if (RUNS_NESTED_SCRIPT.test(src)) return null;
+  if (RUNS_NESTED_SCRIPT.test(src) || PRINTF_TO_VAR.test(src)) return null;
   const piped = new Set();
   const segs = shellSegments(src, [], piped).map(unescapedOnly);
   const feeding = new Set();
@@ -474,12 +482,17 @@ function feedingSegments(src) {
   if (feeding.size === 0) return null;
   const plain = segs.every((seg, i) => {
     // `|` que sobra no segmento está em aspas ou `$(...)`; `>` só para `/dev/null` ou descritor
-    if (/\||>(?!>?\s*(?:\/dev\/null(?![^\s;&|)"'])|&[\d-]))/.test(seg)) return false;
+    // o alvo tem de ser a palavra inteira: `>&2x.md` e `>&-x.md` gravam arquivo
+    if (/\||>(?!>?\s*(?:\/dev\/null|&(?:\d+|-))(?![^\s;&|)<>]))/.test(seg)) return false;
     if (piped.has(i) && !feeding.has(i)) return false;
     return !COMPOUND.test(seg.replace(/\$\([^()]*\)|`[^`]*`/g, "x").replace(/"(?:\\.|[^"\\])*"/g, "x"));
   });
   const fed = [...feeding].map((i) => segs[i]);
-  return plain && !fed.some((seg) => /\$(?!\()/.test(seg)) ? fed : null;
+  // `$_` e afins levam ao `gh` a saída de um comando fora do pipe
+  const tainted = segs.some(
+    (seg, i) => (feeding.has(i) || isGhPublishCommand(seg)) && /[$`]/.test(seg.replace(LITERAL_READ, " ")),
+  );
+  return plain && !tainted && fed.some(runsEcho) ? fed : null;
 }
 
 /** Arquivos que um `echo`/`printf` de `src` de fato substitui (aspas simples e `\$(` não contam). */
@@ -827,12 +840,14 @@ function mayRewrite({ cmd, cmds, nested }, value) {
   if (cmd.redirects.some((r) => FILE_WRITE_OPS.has(r.op) && r.target === value) && !fedByHeredoc(cmds, cmd)) return true;
   if (nested) return false; // `bash -c`/`eval`: os comandos de dentro são conferidos um a um
   const [head, ...args] = shellLib.resolveCommandWords(cmd.words);
-  if (head === undefined) return false;
+  // `GIT_*=` sozinho pode redefinir variável já exportada, que o `git` executa
+  if (head === undefined) return cmd.words.some((w) => /^GIT_\w+=/.test(w));
   const name = baseName(head);
   if (name === "gh") return args.some((a) => ["download", "clone", "checkout"].includes(a));
   if (name === "set") return !isPlainSet(args);
   if (name === "git") {
-    if (isPlainFetch(args, value)) return false;
+    // só `git` como 1ª palavra crua: `GIT_SSH_COMMAND=... git fetch` roda o que quiser
+    if (cmd.words[0] === "git" && isPlainFetch(args, value)) return false;
     return !/^(?:add|commit|push|status)$/.test(args[0] ?? "") || args.some((a) => a.startsWith("--output"));
   }
   if (name === "tee") {
