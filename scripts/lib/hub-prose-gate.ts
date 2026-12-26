@@ -39,16 +39,17 @@ export function hubFactCheckDir(cwd: string = process.cwd()): string {
   return join(resolveMainCheckoutRoot(cwd), "data", "hub-fact-check");
 }
 
-/**
- * Contagens e gate saem dos itens, nunca do que o agente escreveu (#17080).
- * Relatório mal formado volta como veio (o gate o reprova à parte).
- */
+/** Relatório truncado não libera: `claims` vazio ou `contradictions` ausente bloqueiam (#17109). */
 export function hubReportShapeProblem(report: Record<string, unknown>): string | null {
   if (!Array.isArray(report.claims) || report.claims.length === 0) return "relatório sem a lista `claims` ou com ela vazia";
   if (!Array.isArray(report.contradictions)) return "relatório sem a lista `contradictions`";
   return null;
 }
 
+/**
+ * Contagens e gate saem dos itens, nunca do que o agente escreveu (#17080).
+ * Relatório mal formado volta como veio (o gate o reprova à parte).
+ */
 export function normalizeHubFactReport(
   report: Record<string, unknown>,
   approvedClaimIds: string[],
