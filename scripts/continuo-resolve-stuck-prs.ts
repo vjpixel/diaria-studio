@@ -39,6 +39,7 @@ import {
   EXECUTION_BLOCK_LABEL,
   extractLinkedIssues,
   hasApprovalForHead,
+  hasVerdictForHead,
   needsDraftBlockLabel,
   UPDATE_BRANCH_MARKER,
   type StuckPrAction,
@@ -63,6 +64,7 @@ interface PrListRaw {
   isDraft: boolean;
   mergeable: string | null;
   labels: { name: string }[];
+  createdAt?: string;
 }
 
 function gh(args: string[]): { ok: boolean; stdout: string; stderr: string } {
@@ -169,6 +171,8 @@ function gatherInput(pr: PrListRaw): GatheredInput | null {
     updateBranchDone: comments ? comments.some((b) => b.includes(UPDATE_BRANCH_MARKER)) : true,
     behindBy,
     hoursSinceLastCommit,
+    hoursOpen: Number.isFinite(Date.parse(pr.createdAt ?? "")) ? (Date.now() - Date.parse(pr.createdAt!)) / 3_600_000 : null,
+    rejectedAtHead: view ? hasVerdictForHead(view.comments, headSha, "reject") : null,
     approved,
     retido,
     sensitive,
@@ -246,7 +250,7 @@ function main(): void {
     "--limit",
     "100",
     "--json",
-    "number,title,body,headRefName,isDraft,mergeable,labels",
+    "number,title,body,headRefName,isDraft,mergeable,labels,createdAt",
   ]);
   if (prs === null) {
     console.error(`${LOG} gh pr list falhou — nada feito nesta rodada`);

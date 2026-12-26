@@ -26,8 +26,11 @@
  * ANTES de conflitar. A auditoria da #12907 mostrou 11 de 20 descartes do
  * contínuo por `close_conflict` em PRs que já tinham `verdict=approve`. O
  * laço termina igual: o commit de merge zera a idade da PR, então a próxima
- * atualização só cabe 6h depois, só se a aprovação cobrir o HEAD novo, e no
+ * atualização só cabe `STALE_HOURS_BEFORE_ACTION` depois, só se a aprovação cobrir o HEAD novo, e no
  * máximo `REFRESH_CAP` vezes por PR (#13010).
+ *
+ * `close_deadline` (#16838): nenhuma PR do contínuo rejeitada ou vermelha passa
+ * de `STUCK_DEADLINE_HOURS` esperando um conserto que não veio.
  * Fora do refresh, como a decisão manda: retenção por caminho sensível,
  * draft, `bloqueio-execucao` e `retido-para-editor`.
  *
@@ -63,7 +66,11 @@ export const REJECT_CAP = 3;
  * qualquer ação que não seja o superseded-check — dá ao tick do contínuo
  * que está trabalhando nela tempo de terminar, e evita `update-branch`
  * concorrente com um push em andamento. */
-export const STALE_HOURS_BEFORE_ACTION = 6;
+export const STALE_HOURS_BEFORE_ACTION = 2;
+
+/** #16838: PR aberta há isto, rejeitada no HEAD atual ou vermelha, e parada,
+ * é fechada e a issue volta à fila — mesmo sem 3 rejects ou sem CI-fix. */
+export const STUCK_DEADLINE_HOURS = 4;
 
 /** Marcador do comentário que registra o `update-branch` já feito. */
 export const UPDATE_BRANCH_MARKER = "<!-- continuo-stuck: update-branch -->";
@@ -107,7 +114,12 @@ export function countRefreshes(
  * muda), e sem saber o que foi aprovado não há o que preservar. Pura.
  */
 export function hasApprovalForHead(comments: unknown, currentHeadSha: string | null): boolean {
-  if (extractIndependentReviewVerdict(comments) !== "approve") return false;
+  return hasVerdictForHead(comments, currentHeadSha, "approve");
+}
+
+/** #16838: o review independente mais recente tem `verdict` e cobre o HEAD atual. Pura. */
+export function hasVerdictForHead(comments: unknown, currentHeadSha: string | null, verdict: "approve" | "reject"): boolean {
+  if (extractIndependentReviewVerdict(comments) !== verdict) return false;
   const reviewed = extractIndependentReviewHeadSha(comments);
   if (!reviewed || !currentHeadSha) return false;
   return currentHeadSha.startsWith(reviewed) || reviewed.startsWith(currentHeadSha);
@@ -146,6 +158,10 @@ export interface StuckPrInput {
   /** #13010: refreshes já feitos nesta PR (`countRefreshes`). Ausente/`null`
    * = ilegível → não atualiza (fail-closed). */
   refreshCount?: number | null;
+  /** #16838: horas desde a abertura da PR; ausente/`null` = desconhecido → sem prazo. */
+  hoursOpen?: number | null;
+  /** #16838: o review mais recente é `reject` e cobre o HEAD atual. */
+  rejectedAtHead?: boolean | null;
 }
 
 export type StuckPrAction =
@@ -155,7 +171,8 @@ export type StuckPrAction =
   | { kind: "close_conflict" }
   | { kind: "update_branch"; behindBy: number }
   | { kind: "refresh_branch"; behindBy: number }
-  | { kind: "close_ci_red" };
+  | { kind: "close_ci_red" }
+  | { kind: "close_deadline"; reason: "reject" | "ci_red" };
 
 const CLOSING_KEYWORD_RE = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|fecha)\s*:?\s+#(\d+)/gi;
 /** Casa o grupo entre parênteses logo após o prefixo do título (`fix(#A, #B): ...`,
@@ -209,7 +226,9 @@ function isStale(pr: StuckPrInput): boolean {
  *    `update_branch` (falha pode ser do base; não gasta o cap de CI-fix).
  * 6. CI `fail` + cap de CI-fix gasto + (`update-branch` já feito OU em dia
  *    com o master) + parada → `close_ci_red`.
- * 7. resto → skip (inclui CI `fail` ainda sem tentativa: é do ci-fixer §3b).
+ * 7. (#16838) aberta há `STUCK_DEADLINE_HOURS`+, parada, não retida, e
+ *    rejeitada no HEAD ou com CI `fail` (master já descartado) → `close_deadline`.
+ * 8. resto → skip (inclui CI `fail` ainda sem tentativa: é do ci-fixer §3b).
  */
 export function decideStuckPrAction(pr: StuckPrInput): StuckPrAction {
   if (!pr.headRefName.startsWith("continuo/")) return { kind: "skip", reason: "branch fora de continuo/*" };
@@ -228,6 +247,9 @@ export function decideStuckPrAction(pr: StuckPrInput): StuckPrAction {
 
   if (shouldRefreshBranch(pr)) return { kind: "refresh_branch", behindBy: pr.behindBy as number };
 
+  const pastDeadline = typeof pr.hoursOpen === "number" && pr.hoursOpen >= STUCK_DEADLINE_HOURS && pr.retido === false;
+  if (pastDeadline && pr.rejectedAtHead === true) return { kind: "close_deadline", reason: "reject" };
+
   if (pr.ciVerdict !== "fail") return { kind: "skip", reason: `CI ${pr.ciVerdict}` };
 
   if (!pr.updateBranchDone && pr.behindBy !== null && pr.behindBy > 0) {
@@ -237,6 +259,7 @@ export function decideStuckPrAction(pr: StuckPrInput): StuckPrAction {
   const ciFixSpent = pr.labels.includes(CI_FIX_ATTEMPTED_LABEL);
   const baseRuledOut = pr.updateBranchDone || pr.behindBy === 0;
   if (ciFixSpent && baseRuledOut) return { kind: "close_ci_red" };
+  if (pastDeadline && baseRuledOut) return { kind: "close_deadline", reason: "ci_red" };
 
   return { kind: "skip", reason: ciFixSpent ? "atrás do master desconhecido" : "CI-fix ainda não tentado (ci-fixer §3b)" };
 }
@@ -273,6 +296,8 @@ export function buildCloseComment(action: StuckPrAction, pr: Pick<StuckPrInput, 
       return `Fechada pelo resolvedor de PRs travadas (#8767): conflito com o master e nenhum commit novo há ${STALE_HOURS_BEFORE_ACTION}h+.${back}`;
     case "close_ci_red":
       return `Fechada pelo resolvedor de PRs travadas (#8767): CI segue vermelho depois da tentativa de conserto (\`${CI_FIX_ATTEMPTED_LABEL}\`) e com a branch em dia com o master — a falha é desta PR, não do base.${back}`;
+    case "close_deadline":
+      return `Fechada pelo resolvedor de PRs travadas (#16838): aberta há ${STUCK_DEADLINE_HOURS}h+, ${action.reason === "reject" ? "com `verdict=reject` no commit atual" : "com o CI vermelho"} e sem commit novo há ${STALE_HOURS_BEFORE_ACTION}h+.${back}`;
     default:
       return "";
   }

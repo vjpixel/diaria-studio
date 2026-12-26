@@ -24,7 +24,10 @@
  *    registro local que a dona já soltou no GitHub (`diaria-claim-release`
  *    posterior) não barra: a cópia local espera o sync do Drive (#15435).
  *
- * Decisão pura em `scripts/lib/pr-create-preflight.ts` e
+ * 5. (#16838) teto global de PRs abertas: sem vaga, recusa (exceto PR de issue
+ *    `P0`). Medição que falha vira aviso.
+ *
+ * Decisão pura em `scripts/lib/pr-create-preflight.ts`, `open-pr-cap.ts` e
  * `scripts/lib/pr-create-claim-check.ts`.
  *
  * Uso:
@@ -73,6 +76,8 @@ import {
   type PrCreateClaimResult,
 } from "./lib/pr-create-claim-check.ts";
 import { extractClosingIssueNumbers } from "./lib/continuo-superseded-check.ts";
+import { decideOpenPrCapGate } from "./lib/open-pr-cap.ts";
+import { readOpenPrCap } from "./check-open-pr-cap.ts";
 import {
   assessGithubClaims,
   endedSessionsFromLifecycle,
@@ -341,6 +346,49 @@ export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCrea
   }
 }
 
+/** I/O do teto de PRs abertas (#16838), injetável no teste. */
+export interface OpenPrCapDeps {
+  measure: (timeoutMs: number) => ReturnType<typeof readOpenPrCap>;
+  branch: () => string | null;
+  /** Nomes das labels da issue; lança em falha. */
+  issueLabels: (issue: number, timeoutMs: number) => string[];
+}
+
+const defaultOpenPrCapDeps = (root: string): OpenPrCapDeps => ({
+  measure: (timeoutMs) => readOpenPrCap(spawnSync, undefined, timeoutMs),
+  branch: defaultClaimDeps(root).branch,
+  issueLabels: (issue, timeoutMs) => {
+    const r = spawnSync("gh", ["issue", "view", String(issue), "--json", "labels"], {
+      cwd: root, encoding: "utf8", windowsHide: true, timeout: timeoutMs, killSignal: "SIGKILL",
+    });
+    if (r.error) throw new Error(`gh não rodou: ${r.error.message}`);
+    if (r.status !== 0) throw new Error(`gh issue view saiu ${r.status}`);
+    return (JSON.parse(r.stdout) as { labels: { name: string }[] }).labels.map((l) => l.name);
+  },
+});
+
+/** Sem vaga, consulta as labels das issues da PR: só `P0` passa. Nunca lança. */
+export function checkOpenPrCapGate(body: string | null, deps: OpenPrCapDeps, timeoutMs = GH_CALL_TIMEOUT_MS): { deny: string[]; warn: string[] } {
+  try {
+    const measured = deps.measure(timeoutMs);
+    const p0: number[] = [];
+    const errors: string[] = [];
+    if (measured.verified && measured.slots === 0) {
+      for (const issue of prClaimIssues(extractClosingIssueNumbers(body ?? ""), deps.branch())) {
+        try {
+          if (deps.issueLabels(issue, timeoutMs).includes("P0")) p0.push(issue);
+        } catch (e) {
+          errors.push(`[#16838] labels da #${issue} não lidas, a exceção de P0 não foi conferida (${(e as Error).message.slice(0, 200)})`);
+        }
+      }
+    }
+    const decided = decideOpenPrCapGate(measured, p0);
+    return { deny: decided.deny, warn: [...decided.warn, ...errors] };
+  } catch (e) {
+    return { deny: [], warn: [`[#16838] teto de PRs abertas não conferido (${(e as Error).message.slice(0, 200)})`] };
+  }
+}
+
 export interface PreflightIo {
   /** Lê o corpo do stdin; lança quando o stdin não pode ser lido. */
   readStdin: () => string;
@@ -348,6 +396,8 @@ export interface PreflightIo {
   bodyUnknownFromEnv: () => string | undefined;
   /** Conferência de claims (#15122); ausente = não confere (testes das outras regras). */
   claims?: (body: string | null, root: string, manual?: boolean) => PrCreateClaimResult;
+  /** Teto de PRs abertas (#16838); ausente = não confere. */
+  openPrCap?: (body: string | null, root: string, manual?: boolean) => { deny: string[]; warn: string[] };
   /** Grava o comprovante do `--receipt` (#16701). */
   receipt?: (input: ReceiptInput, warn: string[]) => void;
 }
@@ -356,6 +406,8 @@ const defaultIo: PreflightIo = {
   readStdin: () => readFileSync(0, "utf8"),
   bodyUnknownFromEnv: () => process.env.DIARIA_PREFLIGHT_BODY_UNKNOWN,
   claims: (body, root, manual) => checkPrClaims(body, { ...defaultClaimDeps(root), manual }),
+  openPrCap: (body, root, manual) =>
+    checkOpenPrCapGate(body, defaultOpenPrCapDeps(root), manual ? MANUAL_GH_CALL_TIMEOUT_MS : GH_CALL_TIMEOUT_MS),
   receipt: (input, warn) => writeReceipt(input, { warn }),
 };
 
@@ -405,6 +457,7 @@ export async function runPreflight(
     bodyUnknownReason,
     warnOnlyReason: values["warn-only"] ?? null,
     claims: io.claims ? io.claims(body, root, flags.has("receipt")) : null,
+    openPrCap: io.openPrCap ? io.openPrCap(body, root, flags.has("receipt")) : null,
   });
   let code = result.deny.length ? 1 : 0;
   if (flags.has("receipt") && code === 0) {

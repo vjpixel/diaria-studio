@@ -332,7 +332,8 @@ ainda. Se houver candidata:
 vermelha tem estado terminal via `continuo-resolve-stuck-prs.ts` (#8767,
 no `continuo-pr-review.sh`): atrás do master → update-branch 1x; ainda
 vermelha, superseded, 3+ `reject` ou conflito parado → PR fechada, issue
-de volta à fila.
+de volta à fila. Parada = 2h sem commit; aberta 4h+ com `reject` ou CI
+vermelho também fecha (#16838).
 
 ### 3c. Antes de reivindicar issue nova: teto de PRs `continuo/*` (#7746)
 
