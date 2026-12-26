@@ -74,6 +74,7 @@ import { isTrustedItemAuthor, itemAuthorFromRest } from "./lib/trusted-item-auth
 import { extractIndependentReviewVerdict, extractIndependentReviewHeadSha } from "./lib/pr-review-authenticity.ts";
 import { extractClosingIssueNumbers, computeSupersededVerdict } from "./lib/continuo-superseded-check.ts";
 import { evaluateContinuoMergeGate, parseOpenThreadAuthors, type ContinuoMergeGateResult } from "./lib/continuo-merge-gate.ts";
+import { checkHubProsePr } from "./lib/hub-prose-gate.ts";
 import { evaluatePrRetido } from "./lib/pr-retido-para-editor.ts";
 import { normalizeMergeable, rereadMergeableWhileUnknown, sleepSync } from "./lib/mergeable-reread.ts";
 
@@ -286,9 +287,19 @@ function run(): number {
     openThreadAuthors,
   });
 
-  const result = gateResult.action === "merge" && !claims.ok
+  const claimed = gateResult.action === "merge" && !claims.ok
     ? { action: "escalate" as const, reason: claims.reason }
     : gateResult;
+  // #17072: prosa de hub sem fact-check aprovado não sai sozinha.
+  const hubProse = claimed.action === "merge" && files !== null
+    ? checkHubProsePr((args) => {
+        const r = spawnSync("gh", args, { cwd, encoding: "utf8", timeout: 30_000 });
+        return { ok: !r.error && r.status === 0, stdout: r.stdout ?? "", stderr: r.error?.message ?? r.stderr ?? "" };
+      }, prNumber, { files })
+    : null;
+  const result = hubProse && hubProse.blocked !== false
+    ? { action: "escalate" as const, reason: hubProse.reason }
+    : claimed;
 
   const output = {
     pr: prNumber,
