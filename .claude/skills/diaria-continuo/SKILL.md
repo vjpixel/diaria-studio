@@ -991,7 +991,8 @@ aqui.
    vez de acontecer uma vez só no início. O hook
    `.claude/hooks/notify-continuo-askuserquestion.mjs` (#5293, achado do
    "Risco aceito" abaixo) dispara e-mail automaticamente nesta chamada (canal
-   definido em #5341) — não precisa de nenhuma ação extra do coordenador além do heartbeat já
+   definido em #5341; a parada conta como urgente, então o envio vale mesmo com
+   `notifications.email_policy: urgent_only`, #17021) — não precisa de nenhuma ação extra do coordenador além do heartbeat já
    estar gravado (o hook lê a sessão registrada, não o heartbeat em si, mas
    sem sessão registrada — passo omitido por engano — não há como o hook
    saber que é uma sessão `continuo`).

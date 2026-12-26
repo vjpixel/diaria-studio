@@ -71,8 +71,11 @@ o trade-off na mesa:
     inline, não importado de `scripts/lib/gmail-send.ts`/`google-auth.ts`,
     por ser um hook self-contained, mesma convenção do hook irmão; mesma
     credencial `~/.config/diaria/.credentials.json` que os 17 alarmes agendados já
-    usam). **NUNCA bloqueia** — é observação pura, roda em paralelo ao hook
-    que decide bloquear/permitir. Testado em
+    usam). **A parada numa pergunta conta como urgente (#17021, decisão do
+    editor de 25/12/2026):** o hook envia mesmo com
+    `notifications.email_policy: urgent_only`. **NUNCA bloqueia** — é
+    observação pura, roda em paralelo ao hook que decide bloquear/permitir.
+    Testado em
     `test/notify-continuo-askuserquestion.test.ts`. **Limitação residual
     honesta:** funciona só se a credencial do OAuth Google (`~/.config/diaria/.credentials.json`, ou a de `data/` enquanto não copiada) estiver
     configurada na máquina (`npx tsx scripts/oauth-setup.ts`) — sem ela, o
