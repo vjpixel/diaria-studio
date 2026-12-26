@@ -303,6 +303,43 @@ export function extractIndependentReviewHeadSha(comments: unknown): string | nul
   return findMostRecentIndependentReviewMarker(comments)?.headSha ?? null;
 }
 
+/** #17079: início do comentário de review transportado (#14667), que não traz achados. */
+export const CARRY_OVER_COMMENT_PREFIX = "Review transportado (#14667):";
+
+/**
+ * #17079: tag de finding com confiança alta, em qualquer severidade: `[alta, P2]`,
+ * `[P2 | alta]`, `Confiança alta, P3`. Exige "alta" colada à tag P0-P3, para o
+ * comentário padrão "sem findings de confiança alta/média" não casar.
+ */
+const HIGH_CONFIDENCE_FINDING_RE = (() => {
+  const sep = "[^\\p{L}\\p{N}\\n]{0,6}";
+  const label = `(?:(?:confian[cç]a|confidence)${sep})?`;
+  const sev = "(?<![\\p{L}\\p{N}])P[0-3](?![\\p{L}\\p{N}])";
+  const high = "(?<![\\p{L}\\p{N}])(?:alta|high)(?![\\p{L}\\p{N}])";
+  return new RegExp(
+    `${sev}${sep}(?:(?:severidade|severity)${sep})?${label}${high}|${high}${sep}(?:(?:confian[cç]a|confidence)${sep})?(?:(?:severidade|severity)${sep})?${sev}`,
+    "iu",
+  );
+})();
+
+/**
+ * #17079: o review independente mais recente que de fato leu o código (pula os
+ * transportados) lista finding de confiança alta? `null` = esse review não foi
+ * encontrado (fail-closed no chamador).
+ */
+export function hasPendingHighConfidenceFinding(comments: unknown): boolean | null {
+  if (!Array.isArray(comments)) return null;
+  for (let i = comments.length - 1; i >= 0; i--) {
+    const node = comments[i] as PrCommentNode;
+    if (!isTrustedCommentAuthor(node)) continue;
+    const body = typeof node?.body === "string" ? node.body : "";
+    if (classifyReviewComment(body) !== "independent-review") continue;
+    if (body.trimStart().startsWith(CARRY_OVER_COMMENT_PREFIX)) continue;
+    return HIGH_CONFIDENCE_FINDING_RE.test(body.replace(/[*`_~]/g, ""));
+  }
+  return null;
+}
+
 export type PrReviewAuthenticityVerdict = "pass" | "self_review" | "no_review" | "error";
 
 export interface PrReviewAuthenticityResult {

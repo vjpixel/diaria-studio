@@ -40,7 +40,7 @@ REVIEW_SESSION_FLAGS=(
 
 # Veredito de uma PR (`continuo-pr-review.sh`).
 # shellcheck disable=SC2034
-REVIEW_VERDICT_SCHEMA='{"type":"object","properties":{"verdict":{"type":"string","enum":["approve","reject"]},"comment":{"type":"string","minLength":1}},"required":["verdict","comment"],"additionalProperties":false}'
+REVIEW_VERDICT_SCHEMA='{"type":"object","properties":{"verdict":{"type":"string","enum":["approve","reject"]},"comment":{"type":"string","minLength":1},"high_confidence_pending":{"type":"integer","minimum":0}},"required":["verdict","comment","high_confidence_pending"],"additionalProperties":false}'
 
 # Achados do review diário (`opus-daily-diff-review.sh`).
 # shellcheck disable=SC2034
@@ -158,11 +158,15 @@ review_sanitize_public() {
 
 # Lê o veredito da saída `--output-format json` da sessão. Imprime uma linha
 # JSON `{verdict, comment}`; nada se a sessão não devolveu um resultado válido.
+# #17079: com finding de confiança alta pendente o veredito vira `reject`,
+# qualquer que seja o declarado; sem a contagem não há veredito.
 review_extract_verdict() {
   jq -Rrc 'fromjson? | select(type == "object" and .type == "result" and .is_error != true)
     | .structured_output
     | select(type == "object" and (.verdict == "approve" or .verdict == "reject"))
-    | select((.comment | type) == "string" and (.comment | length) > 0)' "$1" | tail -n 1
+    | select((.comment | type) == "string" and (.comment | length) > 0)
+    | select((.high_confidence_pending | type) == "number" and .high_confidence_pending >= 0)
+    | {verdict: (if .high_confidence_pending > 0 then "reject" else .verdict end), comment}' "$1" | tail -n 1
 }
 
 # Publica o review: texto da sessão saneado + marcador montado pelo script.

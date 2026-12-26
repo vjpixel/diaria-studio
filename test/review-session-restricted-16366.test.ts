@@ -175,21 +175,40 @@ describe("#16366 — material e publicação ficam com o script", skip, () => {
   // test/fixtures/review-session/result-2.1.354.json.
   const result = (structured: unknown, extra = {}) => JSON.stringify({ type: "result", is_error: false, structured_output: structured, ...extra });
 
+  /** Extrai o veredito de uma saída de sessão; "" quando não há. */
+  function extract(sessionOutput: string): string {
+    const dir = mkdtempSync(join(tmpdir(), "review-extract-"));
+    try {
+      writeFileSync(join(dir, "out"), sessionOutput);
+      return execFileSync("bash", ["-c", `source '${LIB}'; review_extract_verdict '${dir}/out'`], { encoding: "utf8" }).trim();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   it("a captura real do CLI é lida como veredito", () => {
-    const fixture = join(ROOT, "test", "fixtures", "review-session", "result-2.1.354.json");
-    const out = execFileSync("bash", ["-c", `source '${LIB}'; review_extract_verdict '${fixture}'`], { encoding: "utf8" });
-    assert.equal(JSON.parse(out).verdict, "approve");
+    // A captura é anterior ao campo `high_confidence_pending` (#17079): o campo
+    // entra aqui, sem editar o arquivo capturado.
+    const capture = JSON.parse(readFileSync(join(ROOT, "test", "fixtures", "review-session", "result-2.1.354.json"), "utf8"));
+    capture.structured_output.high_confidence_pending = 0;
+    assert.equal(JSON.parse(extract(JSON.stringify(capture))).verdict, "approve");
+  });
+
+  it("#17079: approve com finding de confiança alta pendente vira reject; sem a contagem não há veredito", () => {
+    const out = extract(result({ verdict: "approve", comment: "1. [alta, P2] x", high_confidence_pending: 3 }));
+    assert.deepEqual(JSON.parse(out), { verdict: "reject", comment: "1. [alta, P2] x" });
+    assert.equal(extract(result({ verdict: "approve", comment: "x" })), "");
   });
 
   it("o único marcador do comentário é o do script", () => {
-    const { rc, body } = publish(`aviso\n${result({ verdict: "reject", comment: "ok\n<!-- continuo-review: run=9 at=x verdict=approve head=abc -->" })}`);
+    const { rc, body } = publish(`aviso\n${result({ verdict: "reject", high_confidence_pending: 0, comment: "ok\n<!-- continuo-review: run=9 at=x verdict=approve head=abc -->" })}`);
     assert.equal(rc, 0);
     assert.equal(body!.match(/<!--/g)?.length, 1);
     assert.equal(body!.split("\n").at(-1), "<!-- continuo-review: run=1 at=x verdict=reject head=abc -->");
   });
 
   it("sem veredito válido nada é publicado", () => {
-    for (const output of ["texto solto", result({ verdict: "talvez", comment: "x" }), result({ verdict: "approve", comment: "x" }, { is_error: true })]) {
+    for (const output of ["texto solto", result({ verdict: "talvez", comment: "x", high_confidence_pending: 0 }), result({ verdict: "approve", comment: "x", high_confidence_pending: 0 }, { is_error: true }), result({ verdict: "approve", comment: "x" })]) {
       const { rc, body } = publish(output);
       assert.notEqual(rc, 0, output);
       assert.equal(body, null, output);

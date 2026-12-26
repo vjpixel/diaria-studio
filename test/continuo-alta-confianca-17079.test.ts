@@ -1,0 +1,99 @@
+/**
+ * #17079: o contínuo mergeou a #17076 com 4 P2 de confiança alta em aberto
+ * (o review deu `approve` por não haver P0/P1). A regra é a do #5251: finding de
+ * confiança alta pendente segura o merge, qualquer que seja a severidade.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { evaluateContinuoMergeGate, type ContinuoMergeGateInput } from "../scripts/lib/continuo-merge-gate.ts";
+import { hasPendingHighConfidenceFinding } from "../scripts/lib/pr-review-authenticity.ts";
+import { buildCarryOverCommentBody } from "../scripts/lib/continuo-review-staleness.ts";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+const review = (text: string, authorAssociation = "OWNER") => ({
+  authorAssociation,
+  body: `${text}\n\n<!-- continuo-review: run=1 at=2026-12-25T20:02:20Z verdict=approve head=aaa -->`,
+});
+const carried = {
+  authorAssociation: "OWNER",
+  body: buildCarryOverCommentBody({
+    reviewedHeadSha: "aaa",
+    currentHeadSha: "bbb",
+    patchId: "ccc",
+    runId: "2",
+    at: "2026-12-25T20:13:19Z",
+  }),
+};
+
+// Trecho do review que o contínuo publicou na #17076.
+const PR_17076 = `Review automatizado (1 agente, effort low): sem P0/P1, então approve; mas os P2 do review anterior seguem abertos.
+
+1. **[alta, P2] \`$\`, \`$(...)\` e crase dentro de string passam por \`stripForCopyProof\`.**`;
+
+describe("#17079: finding de confiança alta no review", () => {
+  it("o caso da #17076 é pego, direto e depois do transporte sobre merge da base", () => {
+    assert.equal(hasPendingHighConfidenceFinding([review(PR_17076)]), true);
+    assert.equal(hasPendingHighConfidenceFinding([review(PR_17076), carried]), true);
+  });
+
+  it("qualquer severidade e as formas usuais da tag", () => {
+    for (const tag of ["[alta, P3]", "[P2 | alta]", "Confiança alta, P2:", "Confiança: alta, severidade P2", "**Alta confiança**, P1", "P3 (high confidence)"]) {
+      assert.equal(hasPendingHighConfidenceFinding([review(`1. ${tag} x`)]), true, tag);
+    }
+  });
+
+  it("review limpo ou só com média/baixa não segura", () => {
+    for (const text of [
+      "Review automatizado (1 agente, effort low): sem findings de confiança alta/média — approve.",
+      "1. [média, P2] x\n2. [baixa, P3] teste de alta cardinalidade",
+    ]) {
+      assert.equal(hasPendingHighConfidenceFinding([review(text), carried]), false, text);
+    }
+  });
+
+  it("sem o review que leu o código é desconhecido; autor sem vínculo não conta", () => {
+    assert.equal(hasPendingHighConfidenceFinding([carried]), null);
+    assert.equal(hasPendingHighConfidenceFinding([review("limpo", "NONE"), carried]), null);
+    assert.equal(hasPendingHighConfidenceFinding(undefined), null);
+  });
+});
+
+const GREEN: ContinuoMergeGateInput = {
+  isCrossRepository: false,
+  authorTrusted: true,
+  superseded: false,
+  isDraft: false,
+  bloqueioExecucao: false,
+  retidoParaEditor: false,
+  verdict: "approve",
+  highConfidencePending: false,
+  currentHeadSha: "aaa",
+  reviewedHeadSha: "aaa",
+  sensitive: false,
+  checksVerdict: "pass",
+  mergeable: "MERGEABLE",
+  diffLineCount: 10,
+  diffLineThreshold: 500,
+  openThreadAuthors: [],
+};
+
+describe("#17079: portão de merge", () => {
+  it("approve com finding alta pendente (ou desconhecido) escala, nunca mergeia", () => {
+    for (const highConfidencePending of [true, null]) {
+      const result = evaluateContinuoMergeGate({ ...GREEN, highConfidencePending });
+      assert.equal(result.action, "escalate");
+      assert.match(result.reason, /#17079/);
+    }
+    assert.equal(evaluateContinuoMergeGate(GREEN).action, "merge");
+  });
+
+  it("o prompt de review reprova confiança alta de qualquer severidade", () => {
+    const script = readFileSync(join(ROOT, "hermes", "scripts", "continuo-pr-review.sh"), "utf8");
+    assert.match(script, /achado de confiança ALTA, de qualquer severidade \(P0 a P3\)/);
+    assert.match(script, /high_confidence_pending/);
+  });
+});
