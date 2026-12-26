@@ -51,6 +51,8 @@ export const BOAS_VINDAS_RESERVA_TTL_SECONDS = 60;
 export const BOAS_VINDAS_PENDENTE_PREFIX = "hotmart:boas-vindas-pendente:";
 /** Teto da chamada à Brevo; a Hotmart não espera mais que isso pela resposta. */
 export const BREVO_TIMEOUT_MS = 8000;
+/** Teto da consulta de créditos, que roda antes do envio. */
+export const BREVO_CONTA_TIMEOUT_MS = 2000;
 /** 21/12/2026 às 23h59min59s em Brasília (UTC-3). */
 export const FIM_BONUS_MS = Date.UTC(2026, 11, 22, 2, 59, 59, 999);
 export const GRUPO_TURMA_URL = "https://chat.whatsapp.com/JtvTzBm6u9d2OktYWVyJwS";
@@ -251,6 +253,32 @@ async function ehFalhaPermanente(res: Response): Promise<boolean> {
 }
 
 /**
+ * Créditos de envio que restam na Brevo, ou `null` se não der para saber.
+ * Sem crédito, a Brevo aceita o POST (devolve `messageId`) e só depois registra
+ * o evento `error` (vjpixel/fluxo-criativo#67), então a conferência vem antes.
+ * Falha nesta consulta não segura o e-mail.
+ */
+export async function creditosBrevo(apiKey: string, fetchImpl: typeof fetch = fetch): Promise<number | null> {
+  try {
+    const res = await fetchImpl("https://api.brevo.com/v3/account", {
+      headers: { "api-key": apiKey, Accept: "application/json" },
+      signal: AbortSignal.timeout(BREVO_CONTA_TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const conta = (await res.json()) as { plan?: unknown };
+    if (!Array.isArray(conta?.plan)) return null;
+    const creditos = conta.plan
+      .map(obj)
+      .filter((x) => x?.creditsType === "sendLimit")
+      .map((x) => x?.credits)
+      .filter((c): c is number => typeof c === "number");
+    return creditos.length ? creditos.reduce((soma, c) => soma + c, 0) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Manda o e-mail de boas-vindas, se for compra aprovada da turma e ainda não
  * tiver saído para esta transação. `transacao` vem do registro da venda.
  */
@@ -292,6 +320,15 @@ export async function enviarBoasVindas(
       // expira sozinha em 60s
     }
   };
+
+  const creditos = await creditosBrevo(env.BREVO_API_KEY, fetchImpl);
+  if (creditos !== null && creditos < 1) {
+    // Transitório: a Hotmart reenvia o aviso. A pendência fica para o reenvio
+    // manual, se as tentativas dela acabarem antes de os créditos voltarem.
+    await registrarPendente(kv, transacao, "sem_creditos", recebidoMs);
+    await soltarReserva();
+    return { status: "erro", motivo: "brevo_sem_creditos" };
+  }
 
   const compraMs = horaDaCompra(payload, recebidoMs);
   const onda = ondaDaCompra(compraMs);
@@ -338,6 +375,11 @@ export async function enviarBoasVindas(
   } catch (err) {
     // O e-mail já saiu: não devolver erro, senão o reenvio da Hotmart manda de novo.
     console.error(`hotmart-boas-vindas: e-mail enviado, mas a marca não gravou em ${key}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  try {
+    await kv.delete(pendenteKey(transacao));
+  } catch {
+    // pendência velha: a marca de envio é a que vale
   }
   return { status: "enviado", onda, conversa };
 }

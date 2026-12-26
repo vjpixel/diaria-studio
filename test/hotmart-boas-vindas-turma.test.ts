@@ -74,6 +74,9 @@ function payload(opts: { event?: string; produto?: number; transacao?: string; a
 
 interface Chamada { url: string; body: Record<string, unknown> }
 let chamadas: Chamada[] = [];
+/** Resposta de GET /v3/account; não entra em `chamadas`, que conta só os envios. */
+let respostaConta: () => Response = () => new Response("{}", { status: 200 });
+const conta = (credits: number) => () => new Response(JSON.stringify({ plan: [{ type: "free", creditsType: "sendLimit", credits }] }), { status: 200 });
 let respostaBrevo: () => Response = () => new Response(JSON.stringify({ messageId: "<x@brevo>" }), { status: 201 });
 const fetchOriginal = globalThis.fetch;
 const consoleOriginal = { log: console.log, warn: console.warn, error: console.error };
@@ -82,8 +85,10 @@ let logs: string[] = [];
 beforeEach(() => {
   chamadas = [];
   logs = [];
+  respostaConta = conta(300);
   respostaBrevo = () => new Response(JSON.stringify({ messageId: "<x@brevo>" }), { status: 201 });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/v3/account")) return respostaConta();
     chamadas.push({ url: String(input), body: JSON.parse(String(init?.body ?? "{}")) });
     return respostaBrevo();
   }) as typeof fetch;
@@ -224,6 +229,28 @@ describe("boas-vindas da turma: webhook", () => {
     const texto = String(chamadas[0]!.body.textContent);
     assert.ok(texto.includes("Ficha de Planejamento"));
     assert.ok(!texto.includes("conversa individual"));
+  });
+
+  it("sem créditos na Brevo: não manda, grava pendência e devolve 502; com créditos, manda e limpa (fluxo-criativo#67)", async () => {
+    const kv = makeTrackedKv({}, { listPageSize: 1 });
+    const pendencia = "hotmart:boas-vindas-pendente:HP1";
+    respostaConta = conta(0);
+    assert.equal((await worker.fetch(webhook(payload()), envWith(kv))).status, 502);
+    assert.equal(chamadas.length, 0);
+    assert.deepEqual(marcas(kv), []);
+    assert.equal(JSON.parse(String(kv._map.get(pendencia))).motivo, "sem_creditos");
+    respostaConta = conta(1);
+    assert.equal((await worker.fetch(webhook(payload()), envWith(kv))).status, 200);
+    assert.equal(chamadas.length, 1);
+    assert.equal(marcas(kv).length, 1);
+    assert.ok(!kv._map.has(pendencia));
+  });
+
+  it("consulta de créditos com erro não segura o e-mail", async () => {
+    const kv = makeTrackedKv();
+    respostaConta = () => new Response("{}", { status: 500 });
+    assert.equal((await worker.fetch(webhook(payload()), envWith(kv))).status, 200);
+    assert.equal(chamadas.length, 1);
   });
 
   it("falha da Brevo devolve 502 e não grava a marca; o reenvio manda", async () => {
