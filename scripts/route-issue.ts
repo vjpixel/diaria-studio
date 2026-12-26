@@ -82,9 +82,10 @@
  *
  * ## `--track agendada` recusa razão que não é data (#7288 Parte A)
  *
- * `--reason` é validado contra 3 padrões de "isto não é uma data" (citação
- * de dependência, gatilho condicional, tamanho de escopo — ver
- * `scripts/lib/route-reason-guard.ts`); recusa nomeando o mecanismo certo.
+ * `--reason` é validado contra 4 padrões de "isto não é uma data" (citação
+ * de dependência, resposta pendente do editor (#17123), gatilho condicional,
+ * tamanho de escopo — ver `scripts/lib/route-reason-guard.ts`); recusa
+ * nomeando o mecanismo certo.
  * `--force` bypassa só essa checagem de padrão (nunca o motivo em branco).
  *
  * ## `--track develop` recusa resíduo de execução ao vivo (#15308)

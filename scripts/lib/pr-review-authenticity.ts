@@ -317,14 +317,16 @@ const HIGH_CONFIDENCE_FINDING_RE = (() => {
   const label = `(?:(?:confian[cç]a|confidence)${sep})?`;
   const sev = "(?<![\\p{L}\\p{N}])P[0-3](?![\\p{L}\\p{N}])";
   const high = "(?<![\\p{L}\\p{N}])(?:alta|high)(?![\\p{L}\\p{N}])";
-  const negator = "(?:nenhum|sem|zero|n[aã]o (?:há|encontrei)|(?<![\\p{L}\\p{N}.,#])0)";
+  // #17120: "0" só nega no início da linha ou depois de pontuação ("exit 0 P1 …" é achado).
+  const negator = "(?:nenhum|sem|zero|n[aã]o (?:há|encontrei)|(?<=(?:^|\\p{P}[ \\t]+|[(\\[|:—–-])[ \\t]*)0)";
   // #17117: vírgula só conta em lista fechada por "ou/e/nem": em "sem P2, P1 de confiança alta", o P1 é achado.
-  const list = "(?:(?:P[0-3], ?)*P[0-3] (?:ou|e|nem) |P[0-3] ?[-–—/] ?)*";
+  // #17120: hífen/travessão só colados ("P0-P3"); solto ("Sem P0 — P1 …") separa oração. Espaço, só na barra.
+  const list = "(?:(?:P[0-3], ?)*P[0-3] (?:ou|e|nem) |P[0-3](?:[-–—]| ?/ ?))*";
   const negated = `(?<!${negator} (?:(?:achado|finding)s? )?${list})`;
   return new RegExp(
     `${sev}${sep}(?:(?:severidade|severity)${sep})?${label}${high}|${high}${sep}(?:(?:confian[cç]a|confidence)${sep})?(?:(?:severidade|severity)${sep})?${sev}` +
       `|${negated}${sev} (?:de|com) ${label}${high}`,
-    "iu",
+    "imu",
   );
 })();
 
