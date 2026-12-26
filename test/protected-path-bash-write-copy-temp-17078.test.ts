@@ -27,8 +27,8 @@ const blocks = (command: string) =>
 describe("cópia de caminho protegido não tem isenção (#17078)", () => {
   for (const [nome, segment] of [
     ["variável", "$X"],
-    ["$(...)", "$(printf %s ../..)"],
-    ["crase", "`printf %s ../..`"],
+    ["$(...)", "$(echo y)"],
+    ["crase", "`echo y`"],
   ]) {
     const expandido = code(`copyFileSync('${HOOK}', join(dir, '${segment}'))`);
     it(`expansão do shell (${nome}) em node -e com aspas duplas`, () => {
