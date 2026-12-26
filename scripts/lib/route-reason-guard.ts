@@ -3,8 +3,9 @@
  *
  * Lógica PURA (sem I/O) que detecta quando um `--reason` passado a
  * `--track agendada` (`scripts/route-issue.ts`) na verdade descreve algo
- * que NÃO é uma data — dependência de outra issue, gatilho condicional sem
- * data, ou tamanho de escopo — e deveria ter usado outro mecanismo.
+ * que NÃO é uma data — dependência de outra issue, resposta pendente do editor
+ * (#17123), gatilho condicional sem data, ou tamanho de escopo — e deveria ter
+ * usado outro mecanismo.
  *
  * ─── A medição que motivou (#7288, 03/09/2026) ─────────────────────────────
  *
@@ -26,7 +27,7 @@
  *   | "só morde quando X voltar" / "reavaliar se..."       | #7036, #6783         | `--track bloqueada`    |
  *   | motivo em branco                                      | #6674                | (nenhum — recusa incondicional, ver `routeIssue`) |
  *
- * `detectNonDateReason` cobre as 3 primeiras famílias (a 4ª — motivo em
+ * `detectNonDateReason` cobre as 3 primeiras famílias da tabela (a 4ª — motivo em
  * branco — é checada separadamente em `routeIssue`, ANTES desta função
  * rodar, porque não tem "padrão" a detectar, só ausência). Escape hatch:
  * `--force` no CLI bypassa só esta detecção de PADRÃO — nunca o motivo em
@@ -96,7 +97,7 @@
  * @see scripts/lib/route-marker-staleness.ts (Parte B — varredura periódica irmã)
  */
 
-export type NonDateReasonCategory = "dependencia" | "gatilho-condicional" | "escopo";
+export type NonDateReasonCategory = "dependencia" | "resposta-do-editor" | "gatilho-condicional" | "escopo";
 
 export interface NonDateReasonFinding {
   category: NonDateReasonCategory;
@@ -193,8 +194,27 @@ const CONDITIONAL_RE = /\bs[oó](?=\s|$)[^.]*\b(se|quando)\b|\breavaliar\b[^.]*\
  * arbitrária. */
 const SCOPE_RE = /fatia\s+pr[oó]pria|escopo\s+residual|grande[s]?\s+demais|unidade\s+de\s+rodada/i;
 
+/** #17123: a razão espera o editor RESPONDER. O /diaria-desbloqueia não varre
+ * `agendada`, então a pergunta só chegaria quando a data vencesse. Exige o
+ * pedido em aberto: "por decisão do editor, reavaliar em DD/MM" é data. */
+const EDITOR_SAYS = "(?:dizer|responder|decidir|confirmar|escolher|aprovar|informar)";
+const EDITOR_ANSWER = "(?:resposta|decis[ãa]o|confirma[çc][ãa]o|escolha|aprova[çc][ãa]o|aval|retorno|ok)";
+const EDITOR_WAIT_RE = new RegExp(
+  "(?<![\\p{L}\\p{N}]|n[ãa]o )(?:" +
+    [
+      `(?:aguard\\p{L}*|esper\\p{L}*|falta\\p{L}*|depende\\p{L}*|pendente)\\s+(?:(?:a|o|uma?|de|da|pel[ao]|por)\\s+)?${EDITOR_ANSWER}\\s+d[oe]\\s+editor`,
+      `(?:aguard\\p{L}*|esper\\p{L}*|falta\\p{L}*)\\s+(?:o\\s+)?editor\\s+${EDITOR_SAYS}`,
+      "depende\\p{L}*\\s+do\\s+editor",
+      `(?:é|fica\\p{L}*)\\s+(?:uma\\s+)?${EDITOR_ANSWER}\\s+do\\s+editor`,
+      `${EDITOR_ANSWER}\\s+do\\s+editor\\s+pendente`,
+      `editor\\s+(?:ainda\\s+)?(?:precisa|tem\\s+(?:que|de))\\s+${EDITOR_SAYS}`,
+    ].join("|") +
+    ")(?![\\p{L}\\p{N}])",
+  "iu",
+);
+
 /**
- * Detecta se `reason` (já sabido não-vazio pelo caller) descreve uma das 3
+ * Detecta se `reason` (já sabido não-vazio pelo caller) descreve uma das 4
  * famílias de não-data. Ordem de checagem importa quando o texto casa mais
  * de um padrão (ex: "mesma cautela que #6621" casa DEPENDENCY_PHRASE_RE pelo
  * bordão E CONDITIONAL_RE via "cautela") — dependência é sempre o veredito mais
@@ -208,6 +228,14 @@ export function detectNonDateReason(reason: string): NonDateReasonFinding | null
       message:
         'razão cita outra issue como condição — isso é dependência, não data: use "--track bloqueada --depends-on N" ' +
         "(marcador depends-on:, #7137), que desarma sozinho quando #N fechar",
+    };
+  }
+  if (EDITOR_WAIT_RE.test(reason)) {
+    return {
+      category: "resposta-do-editor",
+      message:
+        'razão espera resposta do editor, que o /diaria-desbloqueia não pergunta em agendada: use "--track develop" ' +
+        "com a pergunta na razão (#17123); se há também um evento com data, a pergunta vem primeiro",
     };
   }
   if (CONDITIONAL_RE.test(reason)) {

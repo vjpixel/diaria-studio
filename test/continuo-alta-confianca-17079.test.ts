@@ -81,6 +81,28 @@ describe("#17079: finding de confiança alta no review", () => {
     }
   });
 
+  it("#17120: hífen/travessão solto e \"0\" no meio da frase não negam", () => {
+    for (const text of [
+      "Sem P0 — P1 de confiança alta: x",
+      "Sem P0 – P1 de confiança alta: x",
+      "Sem P0 - P1 de confiança alta: x",
+      "Não há P0 — P1 de confiança alta: x",
+      "exit 0 P1 de confiança alta: x",
+    ]) {
+      assert.equal(hasPendingHighConfidenceFinding([review(text)]), true, text);
+    }
+    for (const text of [
+      "Sem P0–P3 de confiança alta",
+      "Sem P0 / P1 de confiança alta",
+      "Resultado: 0 P1 de confiança alta",
+      "Revisado. 0 P1 de confiança alta",
+      "- 0 P1 de confiança alta",
+      "Resumo\n0 P1 de confiança alta",
+    ]) {
+      assert.equal(hasPendingHighConfidenceFinding([review(text)]), false, text);
+    }
+  });
+
   it("#17110: linha de tabela com confiança alta é pega", () => {
     for (const row of ["| alta | bug | P2 |", "| **Alta** | bug | `P1` | x |"]) {
       assert.equal(hasPendingHighConfidenceFinding([review(`|c|t|s|\n|---|---|---|\n${row}`)]), true, row);
