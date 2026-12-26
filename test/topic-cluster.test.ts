@@ -14,6 +14,7 @@ import {
   clusterBucket,
   clusterCategorized,
   DEFAULT_THRESHOLD,
+  topicDedupWarning,
   type Article,
 } from "../scripts/topic-cluster.ts";
 
@@ -495,4 +496,13 @@ describe("topic-cluster CLI recusa --threshold inválido (PR #17046)", () => {
       }
     });
   }
+});
+
+describe("topic_method (#16604)", () => {
+  it("o agrupamento atual se declara jaccard, e isso gera o aviso de modo fraco", () => {
+    const out = clusterCategorized({ lancamento: [], radar: [], use_melhor: [], video: [] }, DEFAULT_THRESHOLD);
+    assert.equal(out.topic_method, "jaccard");
+    assert.match(topicDedupWarning(out.topic_method) ?? "", /modo mais fraco/);
+    assert.equal(topicDedupWarning("agy"), null);
+  });
 });

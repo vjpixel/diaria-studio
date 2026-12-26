@@ -1009,6 +1009,24 @@ describe("runStage1 --phase post-select-render", () => {
     });
   });
 
+  // #16604: o gate precisa saber que o dedup por tópico está sem embeddings/agy.
+  for (const [method, warns] of [["jaccard", true], [undefined, true], ["agy", false]] as const) {
+    it(`#16604: topic_method=${method ?? "ausente"} ${warns ? "avisa" : "não avisa"} no resultado e nas notas`, async () => {
+      return withTmpRoot("stage-1-run-p4-weak-", (root, editionDir) => {
+        seedScored(root, editionDir);
+        if (method) writeJson(root, `${editionDir}/_internal/tmp-clustered.json`, { topic_method: method });
+        writeJson(root, "selection.json", { highlights: [], runners_up: [] });
+        const { exec } = makeFakeExec(happyHandlers());
+        const deps = { ...baseDeps(), ...tmpDeps(root, editionDir, { exec }) } as Stage1RunDeps;
+        return runStage1(["--phase", "post-select-render", "--edition", "260423", "--selection-json", "selection.json"], deps).then((result) => {
+          assert.equal(result.code, 0);
+          assert.equal(result.topicDedupWarning !== null, warns);
+          assert.equal(result.notes.some((n) => n.includes("modo mais fraco")), warns);
+        });
+      });
+    });
+  }
+
   // Achado ao vivo 260824 (edição 260824): finalize-stage1.ts real só escreve
   // os 4 buckets em tmp-finalized.json — nunca `highlights`/`runners_up`
   // (bypassam join de score e domain cap por design, docstring do próprio

@@ -4,7 +4,7 @@ Gerado por `npx tsx scripts/list-invariants.ts` a partir de `scripts/lib/invaria
 
 Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada stage. Violations com `severity: error` bloqueiam transição; `warning` só registra.
 
-**Total**: 169 invariants.
+**Total**: 170 invariants.
 
 ## Static (estrutura do repo)
 
@@ -164,6 +164,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `title-trailing-period` | título de destaque/item sem ponto final único (#2672) | #2672 |
 | `titulo-subtitulo-not-provisional` | TÍTULO/SUBTÍTULO não carrega o título provisório (da fonte) deixado pelo swap-destaque depois que o D{N} ganhou título final (#9601) | #9601 |
 | `top3-merit-warning` | item fora do top-3 com score ≥ maior do trio (warning-only) | #10792 |
+| `topic-dedup-weak` | Dedup por tópico do Stage 1 rodou sem o agy (ou sem registro do método): conferir assunto repetido (warning-only) | #16604 |
 | `truncated-secondary-item-summary` | descrição de item secundário não termina em reticências de truncamento (#2596) | #2596 |
 | `use-melhor-carousel-stale` | carrossel do 4º post (USE MELHOR) defasado em relação ao '## um' no gate — '## um' editado no gate sem regerar os cards (#15556) ou regeração do pré-render falhou (ex.: Georgia ausente); o Stage 5 pularia o 4º post (#10879, warning-only) | #10879 |
 | `use-melhor-cover-title-en` | capa do carrossel do 4º post (USE MELHOR) com título em inglês — sai sempre em português (#14720, warning-only) | #14720 |

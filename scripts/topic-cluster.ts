@@ -24,6 +24,10 @@
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { TOPIC_METHOD_FILENAME, topicDedupWarning, type TopicMethod } from "./lib/topic-method.ts"; // #16604
+
+export { TOPIC_METHOD_FILENAME, topicDedupWarning, type TopicMethod };
 import { normalizeCategorizedBuckets } from "./lib/categorized-buckets.ts"; // #1671
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
@@ -58,6 +62,8 @@ export interface CategorizedInput {
 
 export interface ClusterOutput extends CategorizedInput {
   clusters: Cluster[];
+  /** Método que de fato rodou; o gate 1 avisa o editor quando não é `agy` (#16604). */
+  topic_method: TopicMethod;
 }
 
 const STOPWORDS = new Set([
@@ -333,6 +339,7 @@ export function clusterCategorized(input: CategorizedInput, threshold: number): 
     use_melhor: u.kept,
     video: v.kept,
     clusters: [...l.clusters, ...r.clusters, ...u.clusters, ...v.clusters],
+    topic_method: "jaccard",
   };
 }
 
@@ -374,6 +381,11 @@ async function main(): Promise<number | void> {
   const json = JSON.stringify(result, null, 2);
   if (outPath) {
     writeFileSync(outPath, json, "utf8");
+    writeFileSync(
+      join(dirname(outPath), TOPIC_METHOD_FILENAME),
+      JSON.stringify({ topic_method: result.topic_method }, null, 2),
+      "utf8",
+    );
     console.error(`Wrote to ${outPath}`);
   } else {
     process.stdout.write(json);
