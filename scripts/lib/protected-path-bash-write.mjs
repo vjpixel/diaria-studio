@@ -1522,26 +1522,6 @@ function outsideBrackets(text) {
   return depth === 0 ? out : null;
 }
 
-/**
- * Posições dos `=` de um script Python cujo delimitador aberto mais interno é
- * `(`: argumento nomeado em chamada quebrada em linhas, nunca atribuição.
- * Delimitador ou aspas sem par devolvem vazio (nada é dispensado).
- */
-function equalsInsideParens(code) {
-  const tokens = /'''(?:\\[\s\S]|(?!''')[^\\])*'''|"""(?:\\[\s\S]|(?!""")[^\\])*"""|'(?:\\[\s\S]|[^'\\\n])*'|"(?:\\[\s\S]|[^"\\\n])*"|#[^\n]*|[()[\]{}='"]/g;
-  const closers = { ")": "(", "]": "[", "}": "{" };
-  const stack = [];
-  const found = new Set();
-  for (const { 0: token, index } of code.matchAll(tokens)) {
-    if (token === "'" || token === '"') return new Set();
-    if (token === "(" || token === "[" || token === "{") stack.push(token);
-    else if (Object.hasOwn(closers, token)) {
-      if (stack.pop() !== closers[token]) return new Set();
-    } else if (token === "=" && stack.at(-1) === "(") found.add(index);
-  }
-  return stack.length === 0 ? found : new Set();
-}
-
 function addReboundNames(code, python, out) {
   const addWords = (text) => {
     for (const [word] of text.matchAll(/\b[A-Za-z_]\w*/g)) out.add(word);
@@ -1568,11 +1548,10 @@ function addReboundNames(code, python, out) {
   if (python) {
     for (const m of code.matchAll(/^[ \t]*case\b([^\n]*)/gm)) addWords(m[1].replace(/'[^'\n]*'|"[^"\n]*"/g, ""));
   }
-  const callArgs = python ? equalsInsideParens(code) : new Set();
-  for (const { 0: segment, index } of code.matchAll(/[^\n;:]+/g)) {
+  for (const segment of code.split(/[\n;:]/)) {
     // `a, b = ...`, `a, b[0] = ...`, `(a), b = ...`
     const eq = segment.indexOf("=");
-    if (eq !== -1 && segment[eq + 1] !== "=" && !callArgs.has(index + eq)) {
+    if (eq !== -1 && segment[eq + 1] !== "=") {
       const head = segment.slice(0, eq);
       const outer = head.includes(",") ? outsideBrackets(head) : null;
       if (outer?.includes(",") && /^[\w.*, \t]*$/.test(outer)) addWords(head);
