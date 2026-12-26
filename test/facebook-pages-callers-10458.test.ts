@@ -279,7 +279,9 @@ describe("#10458 seguidores — uma série por página", () => {
       }) as unknown as typeof fetch;
       const env = { ...FULL_ENV, INSTAGRAM_BUSINESS_ACCOUNT_ID: "ig", INSTAGRAM_ACCESS_TOKEN: "igt" };
       const opts = { now: () => new Date("2026-10-19T10:00:00Z"), outputPath, env, fetchImpl, config: TWO_PAGES(true) };
-      const results = await collectSocialFollowers(opts);
+      // #16966: LinkedIn/Threads saem sem credencial aqui; o teste é sobre o Meta.
+      const meta = (rs: Awaited<ReturnType<typeof collectSocialFollowers>>) => rs.filter((r) => r.platform !== "linkedin" && r.platform !== "threads");
+      const results = meta(await collectSocialFollowers(opts));
       assert.deepEqual(
         results.map((r) => [r.platform, r.page ?? null, r.written]),
         [
@@ -292,7 +294,7 @@ describe("#10458 seguidores — uma série por página", () => {
       assert.equal(lines[1].page, undefined, "diaria sem page");
       assert.equal(lines[2].page, "memelab");
       // 2ª rodada no mesmo dia: idempotente POR PÁGINA (nenhuma linha nova).
-      const again = await collectSocialFollowers(opts);
+      const again = meta(await collectSocialFollowers(opts));
       assert.ok(again.every((r) => !r.written && !r.error));
       assert.equal(readFileSync(outputPath, "utf8").trim().split("\n").length, 3);
     } finally {

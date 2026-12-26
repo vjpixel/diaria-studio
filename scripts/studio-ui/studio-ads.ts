@@ -75,6 +75,14 @@ import {
   computeDailyBalances,
   type DailyFollowerBalanceResult,
 } from "../lib/social-followers.ts";
+import {
+  buildScoreboard,
+  seriesFromSamples,
+  youtubeReadingsFromJsonl,
+  type ScoreboardMonth,
+} from "../lib/social-scoreboard.ts";
+import { parseKitActiveHistoryLines } from "../lib/metrics/kit-active-history.ts";
+import { unixSecondsToBrtDate } from "../lib/beehiiv-publish-date.ts";
 
 // ─── tipos do snapshot ──────────────────────────────────────────────────
 
@@ -126,6 +134,9 @@ export interface AdsSnapshot {
    *  não rodou nesta máquina, ou sessão cloud sem `data/`) — nunca uma
    *  série vazia disfarçada de "sem seguidor ganho". */
   followers: AdsFollowersLayer | null;
+  /** #16966 — placar mensal (7 redes + ativos do Kit), mês mais recente
+   *  primeiro. Fonte ausente deixa a linha sem leitura, nunca em zero. */
+  scoreboard: ScoreboardMonth[];
 }
 
 /** Camada "seguidores ganhos por dia" (#8260) — 1 série de saldo por
@@ -170,6 +181,26 @@ function loadFollowersLayer(path: string): AdsFollowersLayer | null {
   };
 }
 
+function readOrEmpty(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+function loadScoreboard(followersPath: string, youtubePath: string, kitHistoryPath: string, nowMs: number): ScoreboardMonth[] {
+  const series = seriesFromSamples(parseSocialFollowersJsonl(readOrEmpty(followersPath)).samples);
+  // Registro manual do YouTube depois da série da API: vence no mesmo dia.
+  series.youtube = [...youtubeReadingsFromJsonl(readOrEmpty(youtubePath)), ...(series.youtube ?? [])];
+  const newsletter = parseKitActiveHistoryLines(readOrEmpty(kitHistoryPath)).map((e) => ({
+    date: e.dia,
+    count: e.count,
+    origin: "store Kit",
+  }));
+  return buildScoreboard(series, newsletter, unixSecondsToBrtDate(Math.floor(nowMs / 1000)));
+}
+
 export interface BuildAdsDataOptions {
   now?: () => Date;
   cacheTtlMs?: number;
@@ -181,6 +212,10 @@ export interface BuildAdsDataOptions {
   storePath?: string;
   /** Seguidores ganhos por dia (#8260) — default `data/metrics/social-followers.jsonl`. */
   followersPath?: string;
+  /** #16966 — default `data/youtube-analytics/channel.jsonl`. */
+  youtubeChannelPath?: string;
+  /** #16966 — default `data/metrics/kit-active-history.jsonl`. */
+  kitHistoryPath?: string;
   /** #8292: quando fornecido, usado no lugar de `loadStoreSubscribers(storePath)`
    *  — permite o caller (`handleApiAds`) compartilhar 1 única leitura do
    *  store entre `buildAdsData` e `buildAdsCampaignEconomics` no mesmo
@@ -362,6 +397,12 @@ export function buildAdsData(rootDir: string, opts: BuildAdsDataOptions = {}): A
     monthKey,
     subscribersSource,
     followers: followersLayer,
+    scoreboard: loadScoreboard(
+      followersPath,
+      opts.youtubeChannelPath ?? resolve(rootDir, "data", "youtube-analytics", "channel.jsonl"),
+      opts.kitHistoryPath ?? resolve(rootDir, "data", "metrics", "kit-active-history.jsonl"),
+      nowMs,
+    ),
   };
   cacheByRoot.set(rootDir, { data, expiresAt: nowMs + cacheTtlMs });
   return data;

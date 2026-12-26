@@ -9,6 +9,7 @@
 import { escapeHtml } from "./html-escape.js";
 import { clampToContainer, formatDdMm as fmtDdMm, nearestDateIndex, skippedPausedLabel, tooltipRowsForIndex } from "./ads-chart.js";
 import { buildFollowersChartModel } from "./ads-followers-chart.js";
+import { scoreboardCells } from "./ads-scoreboard.js";
 
 const el = {
   fetchDot: document.getElementById("fetch-dot"),
@@ -32,6 +33,11 @@ const el = {
   campaignChartLegend: document.getElementById("campaign-chart-legend"),
   campaignChannelsTbody: document.getElementById("campaign-channels-tbody"),
   campaignMaturityDate: document.getElementById("campaign-maturity-date"),
+  scoreboardPanel: document.getElementById("scoreboard-panel"),
+  scoreboardMonth: document.getElementById("scoreboard-month"),
+  scoreboardHint: document.getElementById("scoreboard-hint"),
+  scoreboardCurrentHead: document.getElementById("scoreboard-current-head"),
+  scoreboardTbody: document.getElementById("scoreboard-tbody"),
   followersPanel: document.getElementById("followers-panel"),
   followersNodata: document.getElementById("followers-nodata"),
   followersTotalsGrid: document.getElementById("followers-totals-grid"),
@@ -688,6 +694,35 @@ function renderFollowers(followers) {
     .join("");
 }
 
+/** #16966 — placar mensal. O mês escolhido sobrevive ao "Atualizar". */
+let scoreboardMonths = [];
+
+function renderScoreboardMonth() {
+  const data = scoreboardMonths.find((m) => m.month === el.scoreboardMonth.value) || scoreboardMonths[0];
+  el.scoreboardCurrentHead.textContent = data.closed ? "Fechamento" : "Última leitura";
+  el.scoreboardHint.textContent = data.total.missing.length
+    ? `Total das redes em branco: falta base ou leitura de ${data.total.missing.join(", ")}.`
+    : "";
+  el.scoreboardTbody.replaceChildren(
+    ...scoreboardCells(data).map((cells) => {
+      const tr = document.createElement("tr");
+      for (const text of cells) tr.insertCell().textContent = text;
+      return tr;
+    }),
+  );
+}
+
+function renderScoreboard(months) {
+  scoreboardMonths = months || [];
+  el.scoreboardPanel.hidden = scoreboardMonths.length === 0;
+  if (scoreboardMonths.length === 0) return;
+  const selected = el.scoreboardMonth.value;
+  el.scoreboardMonth.replaceChildren(...scoreboardMonths.map((m) => new Option(m.month, m.month)));
+  if (scoreboardMonths.some((m) => m.month === selected)) el.scoreboardMonth.value = selected;
+  el.scoreboardMonth.onchange = renderScoreboardMonth;
+  renderScoreboardMonth();
+}
+
 function renderCampaignEconomics(data) {
   if (!data) {
     el.campaignPanel.hidden = true;
@@ -727,6 +762,7 @@ async function refresh(forceRefresh) {
     // spend.csv/snapshot Beehiiv (mesmo raciocínio de campaignEconomics
     // acima) — renderiza mesmo quando `data.report` é null.
     renderFollowers(data.followers);
+    renderScoreboard(data.scoreboard);
 
     if (!data.hasDataDir) {
       el.nodata.hidden = false;
