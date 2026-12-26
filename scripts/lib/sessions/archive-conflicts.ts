@@ -8,9 +8,9 @@
  *
  * A cópia só sai quando a união que o read-path faz (`mergeSessionRecords`)
  * é a mesma com ou sem ela: heartbeat não mais novo, claims contidas nas do
- * original, sem timestamp de claim mais antigo, sem `merge_grant` vivo nem
- * `endedAt` que só ela tenha. Na dúvida (ilegível, outro host, sem original),
- * fica onde está.
+ * original, sem timestamp de claim mais antigo, histórico `*_ever` contido no
+ * do original, sem `merge_grant` vivo nem `endedAt` que só ela tenha. Na dúvida
+ * (ilegível, outro host, sem original), fica onde está.
  *
  * Fora de `scripts/lib/sessions/`, importe de `session-registry.ts`.
  */
@@ -26,7 +26,8 @@ export interface ArchiveConflictEntry {
   /** Nome da cópia em `data/sessions/`. */
   copy: string;
   original: string;
-  action: "archived" | "kept";
+  /** `failed`: elegível, mas a movida deu erro. */
+  action: "archived" | "kept" | "failed";
   reason: string;
   /** Caminho de destino, só quando `action === "archived"`. */
   to?: string;
@@ -78,6 +79,12 @@ export function conflictCopyRetentionReason(
       original.claimed_foreign_issues_at,
     );
   if (claim) return claim;
+  // A união também soma o histórico `*_ever` (claim já solta continua nele).
+  for (const field of ["claimed_issues_ever", "claimed_foreign_issues_ever"] as const) {
+    const have = new Set<number | string>(original[field] ?? []);
+    const lost = (copy[field] ?? []).find((c) => !have.has(c));
+    if (lost !== undefined) return `claim ${lost} só existe no ${field} da cópia`;
+  }
   if (copy.endedAt && !(Date.parse(original.endedAt ?? "") >= Date.parse(copy.endedAt))) {
     return "carimbo de `end` que o original não tem";
   }
@@ -134,7 +141,7 @@ function run(repoRoot: string, opts: ArchiveConflictOptions, apply: boolean): Ar
         renameSync(join(dir, name), dest);
       } catch (e) {
         warnIoError(join(dir, name), e);
-        keep("falha ao mover (próxima execução retenta)");
+        results.push({ copy: name, original, action: "failed", reason: "falha ao mover (próxima execução retenta)" });
         continue;
       }
     }

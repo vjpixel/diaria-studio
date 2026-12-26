@@ -37,11 +37,33 @@ import {
   clearPresenceForGcRemovals,
   planArchiveSupersededConflictCopies,
   archiveSupersededConflictCopies,
+  type ArchiveConflictEntry,
 } from "./lib/session-registry.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DATA_DIR = resolve(ROOT, "data");
 const LOG_PREFIX = "[session-registry-gc]";
+
+/** Linhas do log da etapa de cópias de conflito; a última é o resumo. @pure */
+export function archiveLogLines(conflicts: readonly ArchiveConflictEntry[], isDryRun: boolean): string[] {
+  const lines = conflicts.map((c) => {
+    const verb =
+      c.action === "kept"
+        ? "conflito-mantido"
+        : c.action === "failed"
+          ? "conflito-falhou"
+          : isDryRun
+            ? "would-archive"
+            : "conflito-arquivado";
+    return `${LOG_PREFIX} ${verb} ${c.copy} — ${c.reason}`;
+  });
+  const archived = conflicts.filter((c) => c.action === "archived").length;
+  const failed = conflicts.filter((c) => c.action === "failed").length;
+  lines.push(
+    `${LOG_PREFIX} ${isDryRun ? "--dry-run: " : ""}${archived}/${conflicts.length} cópia(s) de conflito ${isDryRun ? "seriam arquivadas" : "arquivadas"}${failed ? `, ${failed} falha(s) ao mover` : ""}.`,
+  );
+  return lines;
+}
 
 async function main(): Promise<void> {
   loadProjectEnv(ROOT);
@@ -56,14 +78,7 @@ async function main(): Promise<void> {
   }
 
   const conflicts = (isDryRun ? planArchiveSupersededConflictCopies : archiveSupersededConflictCopies)(ROOT);
-  for (const c of conflicts) {
-    const verb = c.action === "kept" ? "conflito-mantido" : isDryRun ? "would-archive" : "conflito-arquivado";
-    console.log(`${LOG_PREFIX} ${verb} ${c.copy} — ${c.reason}`);
-  }
-  const archived = conflicts.filter((c) => c.action === "archived").length;
-  console.log(
-    `${LOG_PREFIX} ${isDryRun ? "--dry-run: " : ""}${archived}/${conflicts.length} cópia(s) de conflito ${isDryRun ? "seriam arquivadas" : "arquivadas"}.`,
-  );
+  for (const line of archiveLogLines(conflicts, isDryRun)) console.log(line);
 
   const plan = isDryRun ? planSessionGc(ROOT, opts) : garbageCollectSessions(ROOT, opts);
   for (const entry of plan) {

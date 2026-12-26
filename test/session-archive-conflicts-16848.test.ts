@@ -12,6 +12,7 @@ import {
   planArchiveSupersededConflictCopies,
   listActiveSessions,
 } from "../scripts/lib/session-registry.ts";
+import { archiveLogLines } from "../scripts/session-registry-gc.ts";
 
 const NOW = Date.parse("2026-12-25T15:00:00Z"); // 12:00 BRT
 const at = (minAgo: number) => new Date(NOW - minAgo * 60_000).toISOString();
@@ -85,6 +86,8 @@ describe("#16848 — arquivar cópias de conflito superadas", () => {
     ["claim que só a cópia tem", record({ claimed_issues: [1, 2, 3] })],
     ["claim de outro repo só na cópia", record({ claimed_foreign_issues: ["o/r#9"] })],
     ["início de claim mais antigo na cópia", record({ claimed_issues_at: { "1": at(550), "2": at(400) } })],
+    ["claim só no histórico _ever da cópia", record({ claimed_issues_ever: [1, 2, 7] })],
+    ["claim de outro repo só no histórico _ever da cópia", record({ claimed_foreign_issues_ever: ["o/r#9"] })],
     ["heartbeat mais novo", record({ lastHeartbeat: at(1) })],
     ["merge_grant vivo só na cópia", record({ merge_grant: grant })],
     ["consumo do grant só na cópia", record({ merge_grant: { ...grant, consumedAt: at(1) } }), record({ merge_grant: grant })],
@@ -100,6 +103,17 @@ describe("#16848 — arquivar cópias de conflito superadas", () => {
       assert.ok(existsSync(join(dir, `${STEM}.conflict1`)));
     });
   }
+
+  it("falha ao mover não conta como mantida e aparece no resumo", () => {
+    const { root, dir, archive } = setup({ [STEM]: record(), [`${STEM}.conflict1`]: record({ lastHeartbeat: at(30) }) });
+    writeFileSync(archive, "arquivo no lugar da pasta");
+    const out = archiveSupersededConflictCopies(root, opts);
+    assert.deepEqual(out.map((e) => e.action), ["failed"]);
+    assert.ok(existsSync(join(dir, `${STEM}.conflict1`)));
+    const lines = archiveLogLines(out, false);
+    assert.match(lines[0]!, /conflito-falhou/);
+    assert.match(lines.at(-1)!, /0\/1 .*, 1 falha\(s\) ao mover/);
+  });
 
   it("mantém cópia sem original e registro de outro host", () => {
     const neo = "develop-Neo-cccc.json";
