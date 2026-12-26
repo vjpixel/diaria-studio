@@ -1906,14 +1906,23 @@ export function buildBlockReason(ctx = {}) {
 
 /**
  * #16659: quando tudo que o detector achou é `gh api` com expansão que ele não
- * lê, diz o que disparou e como contornar. Só texto: não decide nada.
+ * lê, diz o que disparou e como contornar. #17059: idem para brace expansion
+ * (sem citar o trecho, que pode ser segredo). Só texto: não decide nada.
  */
 export function buildApiExpansionHint(command) {
   // Nunca lança: exceção aqui cairia no catch fail-open do hook e o deny sumiria.
   try {
     if (typeof command !== "string") return "";
     const invocations = findGhPrMergeInvocations(command);
-    if (invocations.length === 0 || !invocations.every((inv) => typeof inv.expansion === "string")) return "";
+    if (invocations.length === 0) return "";
+    if (invocations.every((inv) => inv.brace === true)) {
+      return (
+        "[causa do texto abaixo: chaves com vírgula ou `..` sem aspas (brace expansion do shell). O guard não " +
+        "sabe quais palavras o comando recebe e trata a chamada como possível merge. Contorno: ponha aspas em " +
+        "volta do trecho com chaves ou escreva cada palavra literal; numa leitura, isso basta.] "
+      );
+    }
+    if (!invocations.every((inv) => typeof inv.expansion === "string")) return "";
     const cited = [...new Set(invocations.map((inv) => inv.expansion))]
       .join(", ")
       .slice(0, 80)
