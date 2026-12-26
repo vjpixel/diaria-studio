@@ -54,7 +54,8 @@ describe("#17069 — correções de fato", () => {
 
   it("emprego: sem os 44% de PMEs e sem autoria do TechCrunch no 10,2%", () => {
     const s = text(getMercadoTrabalhoHub());
-    assert.doesNotMatch(s, /44%|quase metade das PMEs/);
+    // O 44% da Salesforce (#17124) é outro número: o veto é só ao das PMEs.
+    assert.doesNotMatch(s, /44%[^.]*PMEs|PMEs[^.]*44%|quase metade das PMEs/);
     assert.match(s, /Ramp e da Revelio Labs/);
   });
 
