@@ -17,7 +17,8 @@ const HEAD = 'const UPDATED_DATE = "2026-12-02";\nconst p = "depois";\n';
 // Formas do REST do GitHub (conferidas ao vivo na PR 17068):
 // https://docs.github.com/en/rest/pulls/pulls (head.sha, base.ref, files[].filename)
 // https://docs.github.com/en/rest/repos/contents (media type raw devolve o arquivo cru)
-function fakeGh(files: string[], head: string | null = HEAD, base = BASE) {
+// https://docs.github.com/en/rest/commits/commits#compare-two-commits (merge_base_commit.sha)
+function fakeGh(files: string[], head: string | null = HEAD, base = BASE, fork = base) {
   const calls: string[][] = [];
   const gh: GhExec = (args) => {
     calls.push(args);
@@ -25,7 +26,8 @@ function fakeGh(files: string[], head: string | null = HEAD, base = BASE) {
     const url = args[1];
     if (url.endsWith("/files")) return ok(files.join("\n") + "\n");
     if (url.endsWith("/pulls/7")) return ok(JSON.stringify({ head: "abc", base: "master" }));
-    const content = url.endsWith("ref=abc") ? head : base;
+    if (url.includes("/compare/")) return ok("fork\n");
+    const content = url.endsWith("ref=abc") ? head : url.endsWith("ref=fork") ? fork : base;
     return content === null ? { ok: false, stdout: "", stderr: "gh: Not Found (HTTP 404)" } : ok(content);
   };
   return { gh, calls };
@@ -52,20 +54,40 @@ describe("checkHubProsePr (#17072)", () => {
   });
 
   it("relatório de outro texto, ou sem hash, bloqueia", () => {
-    assert.equal(run(dirWith({ claims: [okClaim], prose_sha256: hubProseSha256(BASE) })).blocked, true);
-    assert.equal(run(dirWith({ claims: [okClaim] })).blocked, true);
+    assert.equal(run(dirWith({ claims: [okClaim], contradictions: [], prose_sha256: hubProseSha256(BASE) })).blocked, true);
+    assert.equal(run(dirWith({ claims: [okClaim], contradictions: [] })).blocked, true);
   });
 
   it("relatório reprovado bloqueia mesmo com gate.blocked=false escrito pelo agente", () => {
-    const r = run(dirWith({ claims: [badClaim], prose_sha256: sha, gate: { blocked: false } }));
+    const r = run(dirWith({ claims: [badClaim], contradictions: [], prose_sha256: sha, gate: { blocked: false } }));
     assert.equal(r.blocked, true);
     assert.match(r.reason, /s0p0c1/);
   });
 
   it("aprovado sobre o mesmo texto, ou reprovado com aprovação do editor, libera", () => {
-    assert.equal(run(dirWith({ claims: [okClaim], prose_sha256: sha })).blocked, false);
-    const approved = dirWith({ claims: [badClaim], prose_sha256: sha }, { approved_claim_ids: ["s0p0c1"] });
+    assert.equal(run(dirWith({ claims: [okClaim], contradictions: [], prose_sha256: sha })).blocked, false);
+    const approved = dirWith({ claims: [badClaim], contradictions: [], prose_sha256: sha }, { approved_claim_ids: ["s0p0c1"] });
     assert.equal(run(approved).blocked, false);
+  });
+
+  it("#17109: claims vazio ou contradictions fora de formato bloqueiam", () => {
+    for (const report of [
+      { claims: [], contradictions: [], prose_sha256: sha },
+      { claims: [okClaim], prose_sha256: sha },
+      { claims: [okClaim], contradictions: "nenhuma", prose_sha256: sha },
+      { claims: [okClaim], contradictions: null, prose_sha256: sha },
+    ]) {
+      assert.equal(run(dirWith(report)).blocked, true, JSON.stringify(report));
+    }
+  });
+
+  it("#17110: hub mudado na base depois do merge-base pede branch atualizada", () => {
+    const dir = dirWith({ claims: [okClaim], contradictions: [], prose_sha256: sha });
+    const r = run(dir, fakeGh([HUB], HEAD, BASE, 'const p = "original";\n').gh);
+    assert.equal(r.blocked, true);
+    assert.match(r.reason, /atualize a branch/);
+    // só a data mudou na base: o texto mergeado é o conferido
+    assert.equal(run(dir, fakeGh([HUB], HEAD, BASE, BASE.replace("12-01", "11-01")).gh).blocked, false);
   });
 
   it("só UPDATED_DATE mudou (regen semanal): libera sem relatório", () => {
@@ -106,7 +128,7 @@ describe("resumo do relatório de hub (#17080)", () => {
   });
 
   it("o gate regrava o arquivo sem mudar o mtime", () => {
-    const dir = dirWith({ claims: [okClaim], prose_sha256: sha, summary: { total_claims: 99 } });
+    const dir = dirWith({ claims: [okClaim], contradictions: [], prose_sha256: sha, summary: { total_claims: 99 } });
     const path = join(dir, "brasil-regulacao-report.json");
     const old = new Date("2026-01-01T00:00:00Z");
     utimesSync(path, old, old);
