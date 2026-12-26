@@ -352,6 +352,9 @@ export interface OpenPrCapDeps {
   branch: () => string | null;
   /** Nomes das labels da issue; lança em falha. */
   issueLabels: (issue: number, timeoutMs: number) => string[];
+  now?: () => number;
+  /** Tempo já gasto pelo processo do preflight, em ms. */
+  elapsedMs?: () => number;
 }
 
 const defaultOpenPrCapDeps = (root: string): OpenPrCapDeps => ({
@@ -367,23 +370,45 @@ const defaultOpenPrCapDeps = (root: string): OpenPrCapDeps => ({
   },
 });
 
-/** Sem vaga, consulta as labels das issues da PR: só `P0` passa. Nunca lança. */
-export function checkOpenPrCapGate(body: string | null, deps: OpenPrCapDeps, timeoutMs = GH_CALL_TIMEOUT_MS): { deny: string[]; warn: string[] } {
+/**
+ * Sem vaga, consulta as labels das issues da PR: só `P0` passa. Nunca lança.
+ * Mesmo orçamento de `checkPrClaims`: estourar o teto do hook derrubaria todas
+ * as checagens do preflight.
+ */
+export function checkOpenPrCapGate(body: string | null, deps: OpenPrCapDeps, manual = false): { deny: string[]; warn: string[] } {
   try {
-    const measured = deps.measure(timeoutMs);
+    const now = deps.now ?? Date.now;
+    const elapsedMs = deps.elapsedMs ?? (() => process.uptime() * 1000);
+    const start = now();
+    const budget = manual ? MANUAL_GH_TOTAL_BUDGET_MS : Math.floor(Math.min(GH_TOTAL_BUDGET_MS, GH_PROCESS_DEADLINE_MS - elapsedMs()));
+    const callTimeout = manual ? MANUAL_GH_CALL_TIMEOUT_MS : GH_CALL_TIMEOUT_MS;
+    const left = () => Math.floor(budget - (now() - start));
+    if (left() < GH_MIN_CALL_MS) {
+      return { deny: [], warn: ["[#16838] teto de PRs abertas não conferido: tempo do preflight esgotado (confira com npx tsx scripts/check-open-pr-cap.ts)"] };
+    }
+    const measured = deps.measure(Math.min(callTimeout, left()));
     const p0: number[] = [];
-    const errors: string[] = [];
+    const unchecked: string[] = [];
     if (measured.verified && measured.slots === 0) {
+      if (body === null) unchecked.push("corpo da PR não determinável: as issues que ela fecha são desconhecidas");
       for (const issue of prClaimIssues(extractClosingIssueNumbers(body ?? ""), deps.branch())) {
+        if (left() < GH_MIN_CALL_MS) {
+          unchecked.push(`labels da #${issue} não lidas: tempo do preflight esgotado`);
+          continue;
+        }
         try {
-          if (deps.issueLabels(issue, timeoutMs).includes("P0")) p0.push(issue);
+          if (deps.issueLabels(issue, Math.min(callTimeout, left())).includes("P0")) {
+            p0.push(issue);
+            break;
+          }
         } catch (e) {
-          errors.push(`[#16838] labels da #${issue} não lidas, a exceção de P0 não foi conferida (${(e as Error).message.slice(0, 200)})`);
+          unchecked.push(`labels da #${issue} não lidas: ${(e as Error).message.slice(0, 200)}`);
         }
       }
     }
-    const decided = decideOpenPrCapGate(measured, p0);
-    return { deny: decided.deny, warn: [...decided.warn, ...errors] };
+    const why = p0.length === 0 && unchecked.length ? unchecked.join("; ") : null;
+    const decided = decideOpenPrCapGate(measured, p0, why);
+    return { deny: decided.deny, warn: [...decided.warn, ...(why ? [`[#16838] a exceção de P0 não foi conferida (${why})`] : [])] };
   } catch (e) {
     return { deny: [], warn: [`[#16838] teto de PRs abertas não conferido (${(e as Error).message.slice(0, 200)})`] };
   }
@@ -406,8 +431,7 @@ const defaultIo: PreflightIo = {
   readStdin: () => readFileSync(0, "utf8"),
   bodyUnknownFromEnv: () => process.env.DIARIA_PREFLIGHT_BODY_UNKNOWN,
   claims: (body, root, manual) => checkPrClaims(body, { ...defaultClaimDeps(root), manual }),
-  openPrCap: (body, root, manual) =>
-    checkOpenPrCapGate(body, defaultOpenPrCapDeps(root), manual ? MANUAL_GH_CALL_TIMEOUT_MS : GH_CALL_TIMEOUT_MS),
+  openPrCap: (body, root, manual) => checkOpenPrCapGate(body, defaultOpenPrCapDeps(root), manual),
   receipt: (input, warn) => writeReceipt(input, { warn }),
 };
 

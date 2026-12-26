@@ -162,6 +162,10 @@ export interface StuckPrInput {
   hoursOpen?: number | null;
   /** #16838: o review mais recente é `reject` e cobre o HEAD atual. */
   rejectedAtHead?: boolean | null;
+  /** #16838: conserto em curso (`CI_FIX_ATTEMPTED_LABEL` aplicada há menos de
+   * `STALE_HOURS_BEFORE_ACTION`h, ou claim viva da issue). Ausente/`null` =
+   * ilegível → não fecha (fail-closed). */
+  recentFix?: boolean | null;
 }
 
 export type StuckPrAction =
@@ -229,8 +233,19 @@ function isStale(pr: StuckPrInput): boolean {
  * 7. (#16838) aberta há `STUCK_DEADLINE_HOURS`+, parada, não retida, e
  *    rejeitada no HEAD ou com CI `fail` (master já descartado) → `close_deadline`.
  * 8. resto → skip (inclui CI `fail` ainda sem tentativa: é do ci-fixer §3b).
+ *
+ * Nenhum `close_*` vale para PR retida (`retido !== false`) nem com conserto
+ * recente (`recentFix !== false`).
  */
 export function decideStuckPrAction(pr: StuckPrInput): StuckPrAction {
+  const action = pickStuckPrAction(pr);
+  if (!action.kind.startsWith("close_")) return action;
+  if (pr.retido !== false) return { kind: "skip", reason: `retido-para-editor (ou retenção ilegível): ${action.kind} não se aplica` };
+  if (pr.recentFix !== false) return { kind: "skip", reason: `conserto recente (ou ilegível): ${action.kind} adiado` };
+  return action;
+}
+
+function pickStuckPrAction(pr: StuckPrInput): StuckPrAction {
   if (!pr.headRefName.startsWith("continuo/")) return { kind: "skip", reason: "branch fora de continuo/*" };
   if (pr.isDraft) return { kind: "skip", reason: "draft (triagem humana por construção)" };
   if (pr.labels.includes(EXECUTION_BLOCK_LABEL)) return { kind: "skip", reason: `label ${EXECUTION_BLOCK_LABEL}` };
@@ -247,7 +262,7 @@ export function decideStuckPrAction(pr: StuckPrInput): StuckPrAction {
 
   if (shouldRefreshBranch(pr)) return { kind: "refresh_branch", behindBy: pr.behindBy as number };
 
-  const pastDeadline = typeof pr.hoursOpen === "number" && pr.hoursOpen >= STUCK_DEADLINE_HOURS && pr.retido === false;
+  const pastDeadline = typeof pr.hoursOpen === "number" && pr.hoursOpen >= STUCK_DEADLINE_HOURS;
   if (pastDeadline && pr.rejectedAtHead === true) return { kind: "close_deadline", reason: "reject" };
 
   if (pr.ciVerdict !== "fail") return { kind: "skip", reason: `CI ${pr.ciVerdict}` };

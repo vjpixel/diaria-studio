@@ -38,7 +38,7 @@ export interface QueuePr {
   fork: boolean;
 }
 
-/** Estado da issue de uma PR fechada sem merge; `null` = não deu para ler. */
+/** Estado da issue de uma PR fechada sem merge; `null` = a issue não existe. Falha de leitura lança. */
 export type IssueStateLookup = (issue: number) => { state: string; stateReason: string | null } | null;
 
 export interface PrQueueReport {

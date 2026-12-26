@@ -41,6 +41,7 @@ import {
   hasApprovalForHead,
   hasVerdictForHead,
   needsDraftBlockLabel,
+  STALE_HOURS_BEFORE_ACTION,
   UPDATE_BRANCH_MARKER,
   type StuckPrAction,
   type StuckPrInput,
@@ -51,6 +52,10 @@ import { addPrLabelsRest } from "./lib/gh-pr-safe-edit.ts";
 import { evaluatePrRetido } from "./lib/pr-retido-para-editor.ts";
 import { classifyChangedPaths } from "./lib/sensitive-path-guard.ts";
 import { classifyUpdateBranchResponse, updateBranchApiArgs } from "./gh-pr-update-branch.ts";
+import { CI_FIX_ATTEMPTED_LABEL } from "./lib/continuo-ci-fixer-eligibility.ts";
+import { labelSince } from "./list-continuo-escalation-queue.ts";
+import { prClaimIssues } from "./lib/pr-create-claim-check.ts";
+import { isIssueClaimedByActiveSession, resolveRepoRoot, sessionsRegistryUnverifiableReason } from "./lib/session-registry.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG = "[continuo-resolve-stuck-prs]";
@@ -109,6 +114,27 @@ function fetchIssueState(n: number): "OPEN" | "CLOSED" | null {
 }
 
 type GatheredInput = StuckPrInput & { headSha: string | null };
+
+/** #16838: conserto em curso nesta PR? `null` = não deu para ler (não fecha). */
+function fetchRecentFix(pr: PrListRaw, linked: readonly number[]): boolean | null {
+  try {
+    if (pr.labels.some((l) => l.name === CI_FIX_ATTEMPTED_LABEL)) {
+      const r = gh(["api", `repos/{owner}/{repo}/issues/${pr.number}/events?per_page=100`, "--paginate", "--jq", ".[] | @json"]);
+      if (!r.ok) return null;
+      const events = r.stdout.split("\n").filter((l) => l.trim() !== "").map((l) => JSON.parse(l));
+      const since = Date.parse(labelSince(events, CI_FIX_ATTEMPTED_LABEL) ?? "");
+      if (!Number.isFinite(since)) return null;
+      if (Date.now() - since < STALE_HOURS_BEFORE_ACTION * 3_600_000) return true;
+    }
+    const repoRoot = resolveRepoRoot(ROOT);
+    if (sessionsRegistryUnverifiableReason(repoRoot) !== null) return null;
+    // Janela curta (sessão não-stale): a retenção de 24h da claim anularia o prazo de 4h.
+    return prClaimIssues([...linked], pr.headRefName).some((n) => isIssueClaimedByActiveSession(repoRoot, n, "") !== null);
+  } catch (e) {
+    console.error(`${LOG} PR #${pr.number}: conserto recente não conferido: ${(e as Error).message}`);
+    return null;
+  }
+}
 
 function gatherInput(pr: PrListRaw): GatheredInput | null {
   const linked: { number: number; state: "OPEN" | "CLOSED" }[] = [];
@@ -178,6 +204,7 @@ function gatherInput(pr: PrListRaw): GatheredInput | null {
     sensitive,
     // #13010: teto de refreshes por PR (marcador ou commit de merge da base).
     refreshCount: countRefreshes(comments, view?.commits ?? null),
+    recentFix: fetchRecentFix(pr, linked.map((i) => i.number)),
     headSha,
   };
 }

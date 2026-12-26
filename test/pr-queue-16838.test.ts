@@ -12,11 +12,14 @@ import { decidePrCreatePreflight } from "../scripts/lib/pr-create-preflight.ts";
 import {
   decideStuckPrAction,
   hasVerdictForHead,
+  REJECT_CAP,
   STUCK_DEADLINE_HOURS,
   type StuckPrInput,
 } from "../scripts/lib/continuo-stuck-pr.ts";
+import { CI_FIX_ATTEMPTED_LABEL } from "../scripts/lib/continuo-ci-fixer-eligibility.ts";
+import { handlePayload } from "../.claude/hooks/block-pr-create-preflight.mjs";
 import { concurrency, measurePrQueue, trainUnits, type QueuePr } from "../scripts/lib/pr-queue-metrics.ts";
-import { listWindowPrs } from "../scripts/measure-pr-queue.ts";
+import { listWindowPrs, readIssueState } from "../scripts/measure-pr-queue.ts";
 
 const full: OpenPrCapResult = { verified: true, truncated: false, open: 10, cap: 10, slots: 0, counted: [] };
 
@@ -45,6 +48,59 @@ describe("teto de PRs abertas no gh pr create", () => {
     assert.deepEqual(decideOpenPrCapGate(unverified, []).deny, []);
     assert.equal(decideOpenPrCapGate(unverified, []).warn.length, 1);
     assert.deepEqual(decideOpenPrCapGate({ ...full, open: 9, slots: 1 }, []), { deny: [], warn: [] });
+  });
+
+  const hookReason = (body: string | null, d: OpenPrCapDeps) => {
+    const out = handlePayload(
+      { tool_name: "Bash", cwd: "/wt", tool_input: { command: "gh pr create --title t --body x" } },
+      {
+        hookDir: "/wt/.claude/hooks",
+        resolveRepoRoot: () => "/wt",
+        isForeignRepo: () => false,
+        isStudio: () => true,
+        resolveLogRoot: () => "/wt",
+        logFn: () => {},
+        branchOf: () => "develop/fix-100",
+        env: {},
+        runPreflightFn: () => ({ infra: false, code: 1, result: checkOpenPrCapGate(body, d) }),
+      },
+    ) as { hookSpecificOutput: { permissionDecisionReason: string } };
+    return out.hookSpecificOutput.permissionDecisionReason;
+  };
+
+  it("o deny diz quando a exceção de P0 não foi conferida e não culpa o CI", () => {
+    const unread = deps({
+      issueLabels: () => {
+        throw new Error("rede");
+      },
+    });
+    for (const reason of [hookReason("Closes #100", unread), hookReason(null, deps())]) {
+      assert.match(reason, /exceção de P0 NÃO foi conferida/);
+      assert.doesNotMatch(reason, /CI reprovaria/);
+    }
+    assert.doesNotMatch(hookReason("Closes #100", deps()), /NÃO foi conferida|CI reprovaria/);
+  });
+
+  it("orçamento total: sem tempo não chama o gh; para no primeiro P0", () => {
+    let calls = 0;
+    const spent = deps({ elapsedMs: () => 54_500, measure: () => (calls++, full) });
+    const r = checkOpenPrCapGate("Closes #100", spent);
+    assert.equal(calls, 0);
+    assert.deepEqual(r.deny, []);
+    assert.match(r.warn[0], /não conferido/);
+
+    let t = 0;
+    const read: number[] = [];
+    const slow = (labels: string[]) =>
+      deps({ now: () => t, elapsedMs: () => 0, issueLabels: (n) => (read.push(n), (t += 6_000), labels) });
+    const late = checkOpenPrCapGate("Closes #100, closes #101, closes #102", slow(["P2"]));
+    assert.deepEqual(read, [100, 101]);
+    assert.match(late.deny[0], /tempo do preflight esgotado/);
+
+    read.length = 0;
+    t = 0;
+    assert.deepEqual(checkOpenPrCapGate("Closes #100, closes #101", slow(["P0"])).deny, []);
+    assert.deepEqual(read, [100]);
   });
 
   it("a recusa do teto não é rebaixada pelo --head de outra branch", () => {
@@ -86,7 +142,24 @@ describe("destino das PRs do contínuo em até 4 h", () => {
     retido: false,
     hoursOpen: STUCK_DEADLINE_HOURS,
     rejectedAtHead: false,
+    recentFix: false,
     ...over,
+  });
+
+  it("nenhum close vale para PR retida nem com conserto recente", () => {
+    const closes: Partial<StuckPrInput>[] = [
+      { linkedIssues: [{ number: 100, state: "CLOSED" }] },
+      { rejectCount: REJECT_CAP },
+      { mergeable: "CONFLICTING" },
+      { ciVerdict: "fail", labels: [CI_FIX_ATTEMPTED_LABEL] },
+      { rejectedAtHead: true },
+    ];
+    for (const c of closes) {
+      assert.match(decideStuckPrAction(pr(c)).kind, /^close_/, JSON.stringify(c));
+      for (const over of [{ retido: true }, { retido: null }, { retido: undefined }, { recentFix: true }, { recentFix: null }]) {
+        assert.equal(decideStuckPrAction(pr({ ...c, ...over })).kind, "skip", JSON.stringify({ ...c, ...over }));
+      }
+    }
   });
 
   it("rejeitada ou vermelha passado o prazo é fechada, mesmo sem 3 rejects nem CI-fix", () => {
@@ -157,6 +230,15 @@ describe("medição diária da fila", () => {
     const r = measurePrQueue([train, landed, dropped], now, () => ({ state: "closed", stateReason: "not_planned" }));
     assert.deepEqual(r.closedWithoutDestination, [11]);
     assert.equal(r.mergesPerDay, 1 / 14);
+  });
+
+  it("falha ao ler issue derruba a medição; só issue inexistente vira null", () => {
+    const failing = (message: string) =>
+      readIssueState(() => {
+        throw new Error(message);
+      });
+    assert.equal(failing("gh api saiu 1: Not Found (HTTP 404)")(1), null);
+    assert.throws(() => failing("gh api saiu 1: rate limit (HTTP 403)")(1));
   });
 
   it("pico e sequência com 8 ou mais", () => {

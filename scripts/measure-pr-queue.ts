@@ -9,18 +9,24 @@
  * Uso: npx tsx scripts/measure-pr-queue.ts [--json] [--no-write]
  *
  * Exit 0 = mediu (atendendo ou não o critério). Exit 1 = leitura do GitHub ou
- * escrita falhou: nunca há relatório parcial.
+ * escrita falhou: nunca há relatório parcial. Flag desconhecida recusa antes de ler.
+ *
+ * @one-off-validity: permanente motivo="medição diária do critério da fila de PRs (task Diaria-Pr-Queue-Metrics)"
  */
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, hasFlag, isMainModule, type CliSpec } from "./lib/cli-args.ts";
 import { formatPrQueueReport, measurePrQueue, WINDOW_DAYS, type IssueStateLookup, type QueuePr } from "./lib/pr-queue-metrics.ts";
 import { spawnGhSync } from "./lib/shared/gh-run.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO = "vjpixel/diaria-studio";
 const HISTORY = "data/pr-queue-metrics/history.jsonl";
+const CLI_SPEC: CliSpec = {
+  script: "scripts/measure-pr-queue.ts",
+  booleans: ["json", "no-write"],
+};
 const PER_PAGE = 100;
 const MAX_PAGES = 100;
 const JQ =
@@ -62,23 +68,30 @@ export function listWindowPrs(gh: GhJson, windowStart: number): QueuePr[] {
   return [...byNumber.values()];
 }
 
+/** `null` só para issue que não existe; outra falha de leitura derruba a medição (exit 1). */
+export function readIssueState(gh: GhJson): IssueStateLookup {
+  return (issue) => {
+    try {
+      return gh(["api", `repos/${REPO}/issues/${issue}`, "--jq", "{state, stateReason: .state_reason}"]) as {
+        state: string;
+        stateReason: string | null;
+      };
+    } catch (e) {
+      if (!/HTTP (404|410)/.test((e as Error).message)) throw e;
+      console.error(`[measure-pr-queue] #${issue} não existe: ${(e as Error).message}`);
+      return null;
+    }
+  };
+}
+
 if (isMainModule(import.meta.url)) {
   const argv = process.argv.slice(2);
+  const cliExit = applyCliAction(argv, CLI_SPEC);
+  if (cliExit !== null) process.exit(cliExit);
   try {
     const now = Date.now();
     const prs = listWindowPrs(ghJson, now - WINDOW_DAYS * 24 * 3_600_000);
-    const issueState: IssueStateLookup = (issue) => {
-      try {
-        return ghJson(["api", `repos/${REPO}/issues/${issue}`, "--jq", "{state, stateReason: .state_reason}"]) as {
-          state: string;
-          stateReason: string | null;
-        };
-      } catch (e) {
-        console.error(`[measure-pr-queue] #${issue} não lida: ${(e as Error).message}`);
-        return null;
-      }
-    };
-    const report = measurePrQueue(prs, now, issueState);
+    const report = measurePrQueue(prs, now, readIssueState(ghJson));
     console.log(hasFlag(argv, "json") ? JSON.stringify(report) : formatPrQueueReport(report));
     if (!hasFlag(argv, "no-write")) {
       mkdirSync(dirname(resolve(ROOT, HISTORY)), { recursive: true });

@@ -682,6 +682,14 @@ aqui.
    consumir CI/worktrees durante a janela da edição, não é a única linha de
    defesa contra colisão.
 
+   **PR recusada pelo teto de PRs abertas (#16838):** o worker não usa o
+   escape hatch: confirma o push, comenta na issue a frase `PR pendente por
+   teto` com a branch e o motivo, e para. Antes de reivindicar issue nova,
+   listar `gh issue list --state open --search '"PR pendente por teto"
+   in:comments' --json number` e, para a que ainda não tem PR
+   (`check-continuo-coherence.ts --issue N` sai `4`), abrir a PR da branch
+   primeiro.
+
    **Guard de memória antes de todo despacho (#16803):** rodar `npx tsx
    scripts/check-memory-guard.ts --units-in-flight N` (standalone; N =
    subagentes já despachados que ainda não retornaram) antes de unidade nova,

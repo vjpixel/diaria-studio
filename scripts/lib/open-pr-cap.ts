@@ -22,6 +22,10 @@
  * folga. Por isso o preflight do `gh pr create` mede de novo e recusa sem vaga
  * (`decideOpenPrCapGate`, #16838).
  *
+ * Não passam por esse hook (PreToolUse do Claude Code), logo abrem PR sem
+ * vaga: a raia Codex (`hermes/scripts/lib/codex-lane.sh`), o trem de merge
+ * (`openTrainPr`) e o resgate (`rescue-continuo-orphaned-work.ts`).
+ *
  * Puro (sem I/O). CLI: `scripts/check-open-pr-cap.ts`.
  */
 
@@ -137,6 +141,8 @@ export function combineContinuoCaps(continuoMayClaim: boolean, globalSlots: numb
 export function decideOpenPrCapGate(
   measured: OpenPrCapResult,
   p0Issues: readonly number[],
+  /** Motivo de a exceção de P0 não ter sido conferida; vai no texto da recusa. */
+  p0Unchecked: string | null = null,
 ): { deny: string[]; warn: string[] } {
   if (!measured.verified) {
     return { deny: [], warn: [`[#16838] teto de PRs abertas não medido (${measured.reason}): confira com npx tsx scripts/check-open-pr-cap.ts`] };
@@ -149,7 +155,8 @@ export function decideOpenPrCapGate(
   return {
     deny: [
       `[#16838] teto de PRs abertas atingido (${state}). A branch já enviada fica: ` +
-        "antes de abrir PR nova, mergeie, conserte ou feche uma aberta e repita o comando (só issue P0 passa).",
+        "antes de abrir PR nova, mergeie, conserte ou feche uma aberta e repita o comando (só issue P0 passa)." +
+        (p0Unchecked ? ` ATENÇÃO: a exceção de P0 NÃO foi conferida (${p0Unchecked}); se a issue for P0, repita com o corpo legível e o gh respondendo.` : ""),
     ],
     warn: [],
   };
