@@ -85,6 +85,7 @@ import type { GitSpawnFn } from "./spawn-types.ts";
 import { extractRemovalDeclaration } from "./pr-removal-declaration.ts"; // #10848
 import { extractPendingDataWrites, type PendingDataWrite } from "./pending-data-writes.ts"; // #12026
 import { evaluatePrMergeBlock, type PrRetidoResult } from "./pr-retido-para-editor.ts";
+import { checkHubProsePr } from "./hub-prose-gate.ts";
 import { checkReviewThreads, EXIT_OK as THREADS_EXIT_OK } from "../resolve-review-threads.ts"; // #11269
 import { deleteTrainUnitBranch, trainClosedComment } from "./merge-train-branch-delete.ts"; // #15729
 
@@ -447,6 +448,13 @@ export function revalidateGate2(runner: TrainRunner, prNumber: number, sessionId
   const retido = checkPrRetido(runner, prNumber);
   if (retido.retido !== false) {
     return { ok: false, retido: retido.retido, reason: `condição 3 (retido-para-editor) — ${retido.reason}` };
+  }
+
+  // #17072: PR que muda prosa de hub só entra com fact-check aprovado; sai
+  // do lote como retida (`retido: null` quando não deu para verificar).
+  const hub = checkHubProsePr((args) => runner.exec("gh", args), prNumber, { repo: TRAIN_REPO });
+  if (hub.blocked !== false) {
+    return { ok: false, retido: hub.blocked, reason: hub.reason };
   }
 
   const claims = runner.exec("npx", ["tsx", "scripts/check-pr-session-claims.ts", "--pr", String(prNumber), "--session-id", sessionId ?? ""]);
