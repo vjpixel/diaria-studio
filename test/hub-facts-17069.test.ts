@@ -1,0 +1,74 @@
+/**
+ * #17069 — achados do fact-check dos hubs: cadência por edição (não por
+ * manchete), data da edição declarada como tal e correções de fato.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildLaunchChronologyTable,
+  defaultMethodologyNote,
+  hubMentionCadenceDays,
+} from "../scripts/lib/shared/hub-page.ts";
+import { HUB_KEYWORD_PATTERNS } from "../scripts/lib/hub-sources.ts";
+import { getAnthropicClaudeHub } from "../scripts/lib/hubs/anthropic-claude.ts";
+import { getMedicinaSaudeHub } from "../scripts/lib/hubs/medicina-saude.ts";
+import { getMercadoTrabalhoHub } from "../scripts/lib/hubs/mercado-trabalho.ts";
+import { getMetaAiHub } from "../scripts/lib/hubs/meta-ai.ts";
+
+const text = (hub: ReturnType<typeof getMetaAiHub>) =>
+  JSON.stringify([hub.introParagraph, hub.sections, hub.faq]);
+
+const two = [
+  { date: "2026-01-01", matchedHeadlines: ["a", "b", "c"] },
+  { date: "2026-01-21", matchedHeadlines: ["d"] },
+];
+
+describe("#17069 — padrões comuns do fact-check", () => {
+  it("cadência divide por edições, não por manchetes", () => {
+    assert.equal(hubMentionCadenceDays(two), 10);
+  });
+
+  it("nota de metodologia e cronologia dizem que a data é a da edição", () => {
+    assert.match(defaultMethodologyNote(two), /são, salvo indicação em contrário, as das edições/);
+    const table = buildLaunchChronologyTable(
+      [{ date: "2026-01-01", matchedHeadlines: ["a"], url: "https://diar.ia.br/p/a" }],
+      /a/,
+      { caption: "c", firstColumnHeader: "x" },
+    );
+    assert.equal(table.headers[1], "Data da edição");
+  });
+
+  it("'nota de corte' não entra em emprego", () => {
+    assert.ok(!HUB_KEYWORD_PATTERNS["mercado-trabalho"].test("curso de ia supera medicina na nota de corte da ufg"));
+  });
+});
+
+describe("#17069 — correções de fato", () => {
+  it("medicina: 18 casos diagnosticados, sem os 19", () => {
+    const s = text(getMedicinaSaudeHub());
+    assert.match(s, /diagnóstico em 18 casos/);
+    assert.doesNotMatch(s, /19 dos casos|empatia/);
+  });
+
+  it("emprego: sem os 44% de PMEs e sem autoria do TechCrunch no 10,2%", () => {
+    const s = text(getMercadoTrabalhoHub());
+    assert.doesNotMatch(s, /44%|quase metade das PMEs/);
+    assert.match(s, /Ramp e da Revelio Labs/);
+  });
+
+  it("Meta: reversão da Manus em andamento, sem aviso prévio inventado", () => {
+    const s = text(getMetaAiHub());
+    assert.match(s, /reversão ainda em andamento/);
+    assert.doesNotMatch(s, /sem aviso prévio|6\.500|planos de saúde/);
+  });
+
+  it("Anthropic: lançamentos contados dos dados, com Sonnet 4.6 e Opus 4.8 na cronologia", () => {
+    const hub = getAnthropicClaudeHub();
+    const rows = JSON.stringify(hub.sections[0].table?.rows);
+    assert.match(rows, /Sonnet 4\.6/);
+    assert.match(rows, /Opus 4\.8/);
+    assert.doesNotMatch(rows, /aval dos EUA/);
+    const s = JSON.stringify([hub.introParagraph, hub.sections, hub.faq]);
+    assert.doesNotMatch(s, /dias úteis|13 lançamentos em 37 semanas|vai bloquear|nunca chegou a ser publicado/);
+  });
+});
