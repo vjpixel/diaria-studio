@@ -86,6 +86,18 @@ export type ApplyBoxSlotResult =
   | { ok: true; reviewedMd: string; selection: BoxSelectionEntry[]; unchanged: boolean }
   | { ok: false; reason: "no-box" | "edited" | "no-baseline"; message: string };
 
+/** Registro de caixa posta à mão: sem os dados de seleção automática. */
+const manualEntry = (slot: number, file: string): BoxSelectionEntry => ({
+  slot,
+  mode: "manual",
+  file,
+  nome: null,
+  score: null,
+  trend: null,
+  editionsAppeared: null,
+  seasonal: null,
+});
+
 const norm = (s: string): string => s.replace(/\r\n/g, "\n").trim();
 
 /** Núcleo puro — sem I/O. */
@@ -122,10 +134,14 @@ export function applyBoxSlot(input: ApplyBoxSlotInput): ApplyBoxSlotResult {
     if (e.slot !== input.slot) return e;
     found = true;
     const { rejectedFile: _r, rejectReason: _rr, ...rest } = e;
-    return { ...rest, mode: "manual", file: input.newFile };
+    if (e.file === input.newFile) return { ...rest, mode: "manual" };
+    // #17085: nome, nota, fatores e fila descrevem a caixa que sai.
+    // `replacedPins` é da edição (o do slot 0 vai no 1º registro) e fica.
+    const next = manualEntry(input.slot, input.newFile);
+    return e.replacedPins === undefined ? next : { ...next, replacedPins: e.replacedPins };
   });
   if (!found) {
-    selection.push({ slot: input.slot, mode: "manual", file: input.newFile, nome: null, score: null, trend: null, editionsAppeared: null, seasonal: null });
+    selection.push(manualEntry(input.slot, input.newFile));
     selection.sort((a, b) => a.slot - b.slot);
   }
   return { ok: true, reviewedMd, selection, unchanged: reviewedMd === input.reviewedMd };
