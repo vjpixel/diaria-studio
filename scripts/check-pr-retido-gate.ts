@@ -19,8 +19,10 @@
  *   npx tsx scripts/check-pr-retido-gate.ts --pr 23 --repo vjpixel/diaria-design
  *
  * Exit codes (todo valor != 0 significa "NÃO mergear"):
- *   0 = livre    (origem confiável, sem label `retido-para-editor` e sem marcador no corpo)
- *   1 = retido   (label, marcador, fork ou autor sem vínculo — merge só com decisão do editor)
+ *   0 = livre    (origem confiável, sem label `retido-para-editor`, sem marcador no corpo e,
+ *                 se muda prosa de hub, com fact-check aprovado, #17072)
+ *   1 = retido   (label, marcador, fork, autor sem vínculo — merge só com decisão do editor —
+ *                 ou prosa de hub sem fact-check aprovado)
  *   3 = error    (gh falhou, JSON malformado, labels ilegíveis, uso inválido
  *                 ou exceção não-tratada — fail-closed, nunca "livre")
  *
@@ -29,8 +31,14 @@
 
 import { spawnSync } from "node:child_process";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { checkHubProsePr, type GhExec } from "./lib/hub-prose-gate.ts";
 import { evaluatePrMergeBlock } from "./lib/pr-retido-para-editor.ts";
 import { ISSUE_REPOS_CONFIG_ROOT, prLabelInRepo, resolvePrTargetRepo } from "./lib/issue-repos.ts";
+
+const ghExec: GhExec = (args) => {
+  const r = spawnSync("gh", args, { encoding: "utf8", timeout: 30_000 });
+  return { ok: !r.error && r.status === 0, stdout: r.stdout ?? "", stderr: r.error?.message ?? r.stderr ?? "" };
+};
 
 function run(): number {
   const { values, flags } = parseArgs(process.argv.slice(2));
@@ -76,13 +84,20 @@ function run(): number {
     isCrossRepository: payload.isCrossRepository,
     author: payload.author,
   });
-  console.log(JSON.stringify({ pr: prNumber, ...(repo ? { repo } : {}), retido: verdict.retido, reason: verdict.reason }));
-  if (verdict.retido === null) {
-    console.error(`[check-pr-retido-gate] ${label}: ${verdict.reason}`);
+  // #17072: PR do studio que muda prosa de hub também exige fact-check aprovado.
+  let { retido, reason }: { retido: boolean | null; reason: string } = verdict;
+  if (retido === false && (!repo || repo === "vjpixel/diaria-studio")) {
+    const hub = checkHubProsePr(ghExec, prNumber);
+    if (hub.blocked !== false) ({ blocked: retido, reason } = hub);
+  }
+
+  console.log(JSON.stringify({ pr: prNumber, ...(repo ? { repo } : {}), retido, reason }));
+  if (retido === null) {
+    console.error(`[check-pr-retido-gate] ${label}: ${reason}`);
     return 3;
   }
-  if (verdict.retido) {
-    console.error(`[check-pr-retido-gate] ${label}: ${verdict.reason}`);
+  if (retido) {
+    console.error(`[check-pr-retido-gate] ${label}: ${reason}`);
     return 1;
   }
   return 0;
