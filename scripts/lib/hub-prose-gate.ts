@@ -12,6 +12,9 @@
  * o hash no manifesto e o agente o copia para o relatório. mtime não serve
  * aqui (o relatório é de outro checkout). A linha `UPDATED_DATE` fica fora do
  * hash: o regen semanal só mexe nela e é isento de fact-check (#8906).
+ *
+ * Veredito sem fonte lida (`claims[].origin`, #17126) vira `warnings` no
+ * resultado e nunca bloqueia.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync, utimesSync } from "node:fs";
@@ -20,6 +23,8 @@ import { join } from "node:path";
 import { writeFileAtomicIfChanged } from "./atomic-write.ts";
 import { resolveMainCheckoutRoot } from "./main-checkout-root.ts";
 import {
+  formatHubSourceWarnings,
+  hubSourceWarnings,
   recomputeHubFactGate,
   type HubFactGateClaim,
   type HubFactGateContradiction,
@@ -70,6 +75,7 @@ export function normalizeHubFactReport(
       contradictions_found: contradictions.length,
     },
     gate: recomputeHubFactGate(claims, contradictions, approvedClaimIds),
+    source_warnings: hubSourceWarnings(claims),
   };
 }
 
@@ -105,12 +111,21 @@ export function hubReportProblem(slug: string, sha: string, dir: string): string
   return gate.blocked ? `${slug}: fact-check reprovado (${gate.blocking_items.join(", ")})` : null;
 }
 
+/** Aviso de vereditos sem fonte lida de UM hub já aprovado, ou `null`. */
+function hubReportSourceWarning(slug: string, dir: string): string | null {
+  const report = readJson(join(dir, `${slug}-report.json`));
+  const text = formatHubSourceWarnings(hubSourceWarnings(report.claims as HubFactGateClaim[]));
+  return text ? `${slug}: ${text}` : null;
+}
+
 export type GhExec = (args: string[]) => { ok: boolean; stdout: string; stderr: string };
 
 export interface HubProseGateResult {
   /** `true` = não mergear; `null` = não deu para verificar (fail-closed). */
   blocked: boolean | null;
   reason: string;
+  /** #17126: um item por hub aprovado com veredito sem fonte lida. */
+  warnings?: string[];
 }
 
 /** Caminhos alterados da PR (REST paginado, lista completa). `null` = falha. */
@@ -158,6 +173,7 @@ export function checkHubProsePr(
 
     const dir = opts.dir ?? hubFactCheckDir();
     const problems: string[] = [];
+    const warnings: string[] = [];
     let mergeBase: string | undefined;
     for (const path of hubs) {
       const after = contentAt(gh, repo, path, head);
@@ -175,9 +191,16 @@ export function checkHubProsePr(
         continue;
       }
       const problem = hubReportProblem(slug, sha, dir);
-      if (problem) problems.push(problem);
+      if (problem) {
+        problems.push(problem);
+        continue;
+      }
+      const warning = hubReportSourceWarning(slug, dir);
+      if (warning) warnings.push(warning);
     }
-    if (problems.length === 0) return { blocked: false, reason: "prosa de hub com fact-check aprovado" };
+    if (problems.length === 0) {
+      return { blocked: false, reason: "prosa de hub com fact-check aprovado", ...(warnings.length ? { warnings } : {}) };
+    }
     return {
       blocked: true,
       reason:

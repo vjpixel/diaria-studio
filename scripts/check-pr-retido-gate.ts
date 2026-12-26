@@ -86,12 +86,15 @@ function run(): number {
   });
   // #17072: PR do studio que muda prosa de hub também exige fact-check aprovado.
   let { retido, reason }: { retido: boolean | null; reason: string } = verdict;
+  let avisos: string[] | undefined;
   if (retido === false && (!repo || repo === "vjpixel/diaria-studio")) {
     const hub = checkHubProsePr(ghExec, prNumber);
+    avisos = hub.warnings;
     if (hub.blocked !== false) ({ blocked: retido, reason } = hub);
   }
 
-  console.log(JSON.stringify({ pr: prNumber, ...(repo ? { repo } : {}), retido, reason }));
+  console.log(JSON.stringify({ pr: prNumber, ...(repo ? { repo } : {}), retido, reason, ...(avisos ? { avisos } : {}) }));
+  if (avisos) console.error(`[check-pr-retido-gate] ${label}: AVISO (não bloqueia, #17126): ${avisos.join("; ")}`);
   if (retido === null) {
     console.error(`[check-pr-retido-gate] ${label}: ${reason}`);
     return 3;

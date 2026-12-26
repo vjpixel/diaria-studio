@@ -50,6 +50,7 @@ import {
 import { gitEnv } from "../scripts/lib/git-env.ts";
 import { summarizeTrainCiRuns, type TrainBatch, type TrainPrInfo } from "../scripts/lib/merge-train.ts";
 import { extractRevertedSha } from "../scripts/track-quality-report.ts";
+import { hubProseSha256 } from "../scripts/lib/hub-prose-gate.ts";
 
 const MAIN_CWD = "C:/repo";
 
@@ -248,6 +249,31 @@ describe("revalidateGate2", () => {
     assert.equal(result.ok, false);
     assert.equal(result.retido, true);
     assert.match(result.reason!, /#17072.*zz-teste: sem relatório/);
+  });
+
+  it("#17126: hub aprovado sem fonte lida passa e avisa no stderr", (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "train-hub-aviso-"));
+    const data = join(dir, "data", "hub-fact-check");
+    mkdirSync(data, { recursive: true });
+    writeFileSync(
+      join(data, "zz-teste-report.json"),
+      JSON.stringify({ claims: [{ claim_id: "c0", verdict: "SUSTAINED" }], contradictions: [], prose_sha256: hubProseSha256("novo") }),
+    );
+    // fora de um repo git, `hubFactCheckDir()` resolve contra o cwd.
+    const cwd = process.cwd();
+    process.chdir(dir);
+    t.after(() => {
+      process.chdir(cwd);
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const logged = t.mock.method(console, "error", () => {});
+    const runner = new FakeTrainRunner().withGate2Green()
+      .on("gh", (a) => a[0] === "api" && /\/pulls\/\d+\/files$/.test(a[1] ?? ""), () => ok("scripts/lib/hubs/zz-teste.ts\n"))
+      .on("gh", (a) => a[0] === "api" && /\/pulls\/100$/.test(a[1] ?? ""), () => ok(JSON.stringify({ head: "abc", base: "master" })))
+      .on("gh", (a) => a[0] === "api" && /\/contents\//.test(a[1] ?? ""), (a) => ok(a[1].endsWith("ref=abc") ? "novo" : "velho"));
+    const result = revalidateGate2(runner, 100);
+    assert.equal(result.ok, true, result.reason);
+    assert.match(logged.mock.calls.map((c) => String(c.arguments[0])).join("\n"), /AVISO.*#17126.*zz-teste: 1 veredito/);
   });
 
   it("ok quando CI passou e zero threads não resolvidas", () => {
