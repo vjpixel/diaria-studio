@@ -53,6 +53,9 @@ export function powershellToBash(command) {
     .replace(/(?<![\w.-])cmd(?:\.exe)?[ \t]+\/c[ \t]+(?=gh\b)/gi, "")
     // `[void](gh …)`: o cast colado no parêntese escondia o comando
     .replace(/(?<![\w$\]])\[[A-Za-z][\w.]*(?:\[\])?\](?=\()/g, " ; ")
+    // `ForEach-Object { gh …`: o bloco entregue a um cmdlet também roda. Só antes
+    // do `gh`, para não partir `repos/{owner}/{repo}`
+    .replace(/(?<![\w$/])\{(?=[^\S\n]*(?:&[^\S\n]*)?gh\b)/g, " ; ")
     // `$r.x = gh …`, `$r += gh …`, `$r = & "…/gh.exe" …`: o que roda é o `gh`
     .replace(
       /(^|[;|\n{(][^\S\n]*)\$[\w:]+(?:\.\w+|\[[^\]\n]*\])*[^\S\n]*\+?=[^\S\n]*(?=&|["']?[\w.:\\/-]*\bgh(?:\.exe)?\b)/g,

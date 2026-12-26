@@ -44,6 +44,9 @@ describe("#17052: comando perigoso é visto nas outras ferramentas de shell", ()
     ["merge", "$r = (gh pr merge 5)"],
     ["merge", "[void](gh pr merge 5)"],
     ["merge", "if ($?) { gh pr merge 5 }"],
+    ["merge", "@(1,2) | ForEach-Object { gh pr merge $_ }"],
+    ["merge", "1,2 | %{gh pr merge $_}"],
+    ["merge", "Invoke-Command { gh pr merge 5 }"],
     ["merge", "Set-Location C:\\w; gh pr merge 5"],
     ["merge", "gh pr merge 5 `\n  --squash"],
     ["merge", "git status\r\ngh pr merge 5"],
@@ -89,6 +92,8 @@ describe("#17052: comando PowerShell legítimo não aciona guard nenhum", () => 
     "gh issue create --title x --body-file C:\\w\\b-1234.md",
     "npx tsx scripts/gh-pr-review-api.ts comment --pr 5 --path a --line 1 --body-file f-1234.md",
     'Select-String -Path a.log -Pattern "gh pr merge"',
+    "gh api repos/{owner}/{repo}/pulls/5/comments",
+    'foreach ($n in 1,2) { gh pr view $n }',
   ]) {
     it(JSON.stringify(command), () => assert.deepEqual(guardsFor(command), []));
   }
