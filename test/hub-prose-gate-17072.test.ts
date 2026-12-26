@@ -1,0 +1,117 @@
+/**
+ * #17072: PR de prosa de hub só mergeia com fact-check aprovado sobre o mesmo
+ * texto. #17080: resumo e gate do relatório saem dos itens.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkHubProsePr, hubProseSha256, normalizeHubFactReport, type GhExec } from "../scripts/lib/hub-prose-gate.ts";
+import { extractHubFacts } from "../scripts/extract-hub-facts.ts";
+
+const HUB = "scripts/lib/hubs/brasil-regulacao.ts";
+const BASE = 'const UPDATED_DATE = "2026-12-01";\nconst p = "antes";\n';
+const HEAD = 'const UPDATED_DATE = "2026-12-02";\nconst p = "depois";\n';
+
+// Formas do REST do GitHub (conferidas ao vivo na PR 17068):
+// https://docs.github.com/en/rest/pulls/pulls (head.sha, base.ref, files[].filename)
+// https://docs.github.com/en/rest/repos/contents (media type raw devolve o arquivo cru)
+function fakeGh(files: string[], head: string | null = HEAD, base = BASE) {
+  const calls: string[][] = [];
+  const gh: GhExec = (args) => {
+    calls.push(args);
+    const ok = (stdout: string) => ({ ok: true, stdout, stderr: "" });
+    const url = args[1];
+    if (url.endsWith("/files")) return ok(files.join("\n") + "\n");
+    if (url.endsWith("/pulls/7")) return ok(JSON.stringify({ head: "abc", base: "master" }));
+    const content = url.endsWith("ref=abc") ? head : base;
+    return content === null ? { ok: false, stdout: "", stderr: "gh: Not Found (HTTP 404)" } : ok(content);
+  };
+  return { gh, calls };
+}
+
+function dirWith(report?: object, approvals?: object): string {
+  const dir = mkdtempSync(join(tmpdir(), "hub-prose-gate-"));
+  if (report) writeFileSync(join(dir, "brasil-regulacao-report.json"), JSON.stringify(report));
+  if (approvals) writeFileSync(join(dir, "brasil-regulacao-approvals.json"), JSON.stringify(approvals));
+  return dir;
+}
+
+const okClaim = { claim_id: "s0p0c0", verdict: "SUSTAINED" };
+const badClaim = { claim_id: "s0p0c1", verdict: "DIVERGENT" };
+const sha = hubProseSha256(HEAD);
+
+describe("checkHubProsePr (#17072)", () => {
+  const run = (dir: string, gh = fakeGh([HUB]).gh) => checkHubProsePr(gh, 7, { dir });
+
+  it("sem relatório bloqueia", () => {
+    const r = run(dirWith());
+    assert.equal(r.blocked, true);
+    assert.match(r.reason, /sem relatório/);
+  });
+
+  it("relatório de outro texto, ou sem hash, bloqueia", () => {
+    assert.equal(run(dirWith({ claims: [okClaim], prose_sha256: hubProseSha256(BASE) })).blocked, true);
+    assert.equal(run(dirWith({ claims: [okClaim] })).blocked, true);
+  });
+
+  it("relatório reprovado bloqueia mesmo com gate.blocked=false escrito pelo agente", () => {
+    const r = run(dirWith({ claims: [badClaim], prose_sha256: sha, gate: { blocked: false } }));
+    assert.equal(r.blocked, true);
+    assert.match(r.reason, /s0p0c1/);
+  });
+
+  it("aprovado sobre o mesmo texto, ou reprovado com aprovação do editor, libera", () => {
+    assert.equal(run(dirWith({ claims: [okClaim], prose_sha256: sha })).blocked, false);
+    const approved = dirWith({ claims: [badClaim], prose_sha256: sha }, { approved_claim_ids: ["s0p0c1"] });
+    assert.equal(run(approved).blocked, false);
+  });
+
+  it("só UPDATED_DATE mudou (regen semanal): libera sem relatório", () => {
+    const gh = fakeGh([HUB], BASE.replace("12-01", "12-09")).gh;
+    assert.equal(run(dirWith(), gh).blocked, false);
+  });
+
+  it("PR sem prosa de hub faz só a chamada da lista de arquivos", () => {
+    const { gh, calls } = fakeGh(["scripts/lib/hubs/brasil-regulacao-sources.generated.json", "README.md"]);
+    assert.equal(run(dirWith(), gh).blocked, false);
+    assert.equal(calls.length, 1);
+  });
+
+  it("falha do gh ou relatório corrompido é fail-closed (null)", () => {
+    const failing: GhExec = () => ({ ok: false, stdout: "", stderr: "HTTP 500" });
+    assert.equal(run(dirWith(), failing).blocked, null);
+    const dir = dirWith();
+    writeFileSync(join(dir, "brasil-regulacao-report.json"), "{");
+    assert.equal(run(dir).blocked, null);
+  });
+
+  it("o manifesto traz o hash que o agente copia", () => {
+    assert.equal(extractHubFacts("brasil-regulacao").proseSha256, hubProseSha256(readFileSync(HUB, "utf8")));
+  });
+});
+
+describe("resumo do relatório de hub (#17080)", () => {
+  it("contagens e gate saem dos itens", () => {
+    const out = normalizeHubFactReport(
+      { claims: [okClaim, badClaim], contradictions: [], summary: { total_claims: 99 }, gate: { blocked: false } },
+      [],
+    );
+    assert.deepEqual(out.summary, {
+      total_claims: 2, sustained: 1, divergent: 1, not_found_in_source: 0,
+      source_unreachable: 0, inferred: 0, contradictions_found: 0,
+    });
+    assert.deepEqual(out.gate, { blocked: true, blocking_items: ["s0p0c1"] });
+  });
+
+  it("o gate regrava o arquivo sem mudar o mtime", () => {
+    const dir = dirWith({ claims: [okClaim], prose_sha256: sha, summary: { total_claims: 99 } });
+    const path = join(dir, "brasil-regulacao-report.json");
+    const old = new Date("2026-01-01T00:00:00Z");
+    utimesSync(path, old, old);
+    checkHubProsePr(fakeGh([HUB]).gh, 7, { dir });
+    assert.equal(JSON.parse(readFileSync(path, "utf8")).summary.total_claims, 1);
+    assert.equal(statSync(path).mtimeMs, old.getTime());
+  });
+});
