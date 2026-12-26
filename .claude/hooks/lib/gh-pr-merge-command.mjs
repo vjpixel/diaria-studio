@@ -1965,7 +1965,49 @@ export function findGhPrMergeInvocations(command, opts = {}) {
   // #12619: corpo de script Python/Node passado por heredoc não é lido como shell.
   const effective = stripInterpreterHeredocBody(command) ?? command;
   collect(effective, 0, out, { skipHeredocData: isHeredocDataCommand(effective) }, env);
+  // #16915: só releitura quando TUDO o que se achou é estouro de profundidade.
+  if (out.length > 0 && out.every((inv) => inv.via === "opaque" && inv.reason === "depth")) {
+    const stripped = stripInertCatHeredocBody(effective);
+    if (stripped !== null) {
+      const again = [];
+      collect(stripped, 0, again, { skipHeredocData: isHeredocDataCommand(stripped) }, env);
+      return again;
+    }
+  }
   return out;
+}
+
+// #16915: texto gravado por `cat … <<'D'` num arquivo, lido como shell, acumula
+// um nível a cada crase ou `$(` citado na prosa e estoura `MAX_DEPTH` (vira
+// merge opaco sem `gh` nenhum no texto). A whitelist não cobre o caso quando
+// há outros comandos depois do fecho. Delimitador sem aspas fica de fora (o
+// bash expande o corpo), e o cabeçalho não aceita pipe nem `&&` depois.
+const INERT_CAT_HEAD_RES = [`'([A-Za-z_]+)'`, `"([A-Za-z_]+)"`].flatMap((delim) => [
+  new RegExp(`^(?:${CAT_PREFIX_ITEM})*cat <<${delim} ?>>? ?${VAR_ARG}$`),
+  new RegExp(`^(?:${CAT_PREFIX_ITEM})*cat ?>>? ?${VAR_ARG} <<${delim}$`),
+]);
+
+/**
+ * `command` sem o corpo do `cat <<'D' > ARQ` da 1ª linha (cabeçalho, fecho e o
+ * resto intactos), ou `null`. O corpo só sai quando, já sem aspas, barras e
+ * continuações de linha, não cita `gh` nem `merge` (`MERGE_TEXT_RE`, como no
+ * #12619) e não tem `$'…'` (que escreve qualquer letra por código): sem isso
+ * não há merge literal que o estouro pudesse estar escondendo, mesmo que o
+ * arquivo seja executado na mesma chamada. Nome montado por expansão
+ * (`g${x}h`) é o mesmo limite do script em arquivo (topo do módulo).
+ */
+function stripInertCatHeredocBody(command) {
+  if (command.includes("\r")) return null;
+  const lines = command.split("\n");
+  let m = null;
+  for (const re of INERT_CAT_HEAD_RES) m ??= re.exec(lines[0]);
+  if (!m) return null;
+  const close = heredocCloseLine(lines, 1, m[1]);
+  if (close === -1) return null;
+  const body = lines.slice(1, close).join("\n");
+  if (body.includes("$'")) return null;
+  if (MERGE_TEXT_RE.test(body.replace(/\\\n/g, "").replace(/['"\\]/g, ""))) return null;
+  return [lines[0], ...lines.slice(close)].join("\n");
 }
 
 // #12619: `python3 - <<'D'` / `node - <<'D'` — o corpo é o SCRIPT do
