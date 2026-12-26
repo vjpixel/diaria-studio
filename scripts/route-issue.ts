@@ -625,7 +625,9 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
   // #15308 — resíduo "falta rodar ao vivo" (código mergeado, espera o
   // próximo episódio/publicação/envio) não é fila de sessão develop: vai
   // para `agendada --until`. Mesmo escape hatch de padrão (`--force`).
-  if (track === "develop" && !options.force) {
+  // #17135: quem espera o editor responder vai pra develop mesmo citando um
+  // evento ao vivo (`agendada` recusa essa razão: a pergunta vem primeiro).
+  if (track === "develop" && !options.force && detectNonDateReason(reasonTrimmed)?.category !== "resposta-do-editor") {
     const residue = detectLiveExecutionResidue(reasonTrimmed);
     if (residue) return failResult(`--track develop recusado: ${residue}.`);
   }

@@ -979,6 +979,15 @@ try_merge_gate() {
       release_merge_lock
       trap - EXIT
 
+      # #17134: com rc=0 o stderr do gate é descartado; os `.avisos` de uma PR
+      # mergeada vão pro log persistente. Não contam como erro de infra.
+      local gate_avisos
+      gate_avisos=$(printf '%s' "$GATE_JSON" | jq -r '(.avisos // []) | join("; ")' 2>/dev/null) || gate_avisos=""
+      if [ "$MERGE_CONFIRMED" -eq 1 ] && [ -n "$gate_avisos" ]; then
+        echo "[continuo-pr-review] PR #$pr: AVISO (não bloqueia, #17126): $gate_avisos" >&2
+        log_infra_error "$pr" "hub_source_warning" "$gate_avisos"
+      fi
+
       # #12034: fora da janela do lock, só no studio (o design não tem data/).
       if [ "$MERGE_CONFIRMED" -eq 1 ] && [ -z "${TARGET_REPO:-}" ]; then
         register_pending_data_writes "$pr"
