@@ -14,6 +14,9 @@ const HUB = "scripts/lib/hubs/brasil-regulacao.ts";
 const BASE = 'const UPDATED_DATE = "2026-12-01";\nconst p = "antes";\n';
 const HEAD = 'const UPDATED_DATE = "2026-12-02";\nconst p = "depois";\n';
 
+// Formas do REST do GitHub (conferidas ao vivo na PR 17068):
+// https://docs.github.com/en/rest/pulls/pulls (head.sha, base.ref, files[].filename)
+// https://docs.github.com/en/rest/repos/contents (media type raw devolve o arquivo cru)
 function fakeGh(files: string[], head: string | null = HEAD, base = BASE) {
   const calls: string[][] = [];
   const gh: GhExec = (args) => {
