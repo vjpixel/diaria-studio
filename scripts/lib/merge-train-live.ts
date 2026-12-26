@@ -456,6 +456,7 @@ export function revalidateGate2(runner: TrainRunner, prNumber: number, sessionId
   if (hub.blocked !== false) {
     return { ok: false, retido: hub.blocked, reason: hub.reason };
   }
+  if (hub.warnings) console.error(`[merge-train] PR #${prNumber}: AVISO (não bloqueia, #17126): ${hub.warnings.join("; ")}`);
 
   const claims = runner.exec("npx", ["tsx", "scripts/check-pr-session-claims.ts", "--pr", String(prNumber), "--session-id", sessionId ?? ""]);
   if (!claims.ok) return { ok: false, reason: `claims: ${claims.stderr || claims.stdout}` };

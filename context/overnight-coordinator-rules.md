@@ -624,7 +624,7 @@ falha ao aplicar label.
    vjpixel/diaria-design#N` e `check-issue-open-pr.ts --issue
    vjpixel/diaria-design#N`.
 
-**PR que muda prosa de hub (`scripts/lib/hubs/{slug}.ts`, #17072):** `check-pr-retido-gate.ts`, o trem e o gate do contínuo recusam o merge sem relatório do `fact-checker` `mode:hub` aprovado sobre o mesmo texto. Do checkout da PR, rodar `npx tsx scripts/extract-hub-facts.ts --hub {slug} --out {checkout principal}/data/hub-fact-check/{slug}-facts.json`, despachar o `fact-checker` (`mode=hub`, `out_path` = `{slug}-report.json` na mesma pasta) e repetir o gate. Mudança só na linha `UPDATED_DATE` é isenta (regen semanal, #8906).
+**PR que muda prosa de hub (`scripts/lib/hubs/{slug}.ts`, #17072):** `check-pr-retido-gate.ts`, o trem e o gate do contínuo recusam o merge sem relatório do `fact-checker` `mode:hub` aprovado sobre o mesmo texto. Do checkout da PR, rodar `npx tsx scripts/extract-hub-facts.ts --hub {slug} --out {checkout principal}/data/hub-fact-check/{slug}-facts.json`, despachar o `fact-checker` (`mode=hub`, `out_path` = `{slug}-report.json` na mesma pasta) e repetir o gate. Mudança só na linha `UPDATED_DATE` é isenta (regen semanal, #8906). Veredito sem a fonte lida (`claims[].origin`, #17126) sai como aviso (`avisos`) e não bloqueia: citar os avisos no relatório da rodada.
 
 **Merge (coordenador), fora do trem:** `run-merge-train.ts` é só-studio — PR
 de outro repo nunca entra no trem. Gate 2 com o repo do PR:

@@ -137,3 +137,42 @@ describe("resumo do relatório de hub (#17080)", () => {
     assert.equal(statSync(path).mtimeMs, old.getTime());
   });
 });
+
+describe("origem do veredito (#17126): avisa, nunca bloqueia", () => {
+  const run = (claims: object[], approvals?: object) =>
+    checkHubProsePr(fakeGh([HUB]).gh, 7, { dir: dirWith({ claims, contradictions: [], prose_sha256: sha }, approvals) });
+
+  it("relatório antigo sem `origin` libera e avisa", () => {
+    const r = run([okClaim]);
+    assert.equal(r.blocked, false);
+    assert.deepEqual(r.warnings, ["brasil-regulacao: 1 veredito(s) sem fonte lida (unrecorded: s0p0c0)"]);
+  });
+
+  it("fonte lida em todos: sem aviso", () => {
+    const r = run([{ ...okClaim, origin: "source_read", source_url: "https://senado.leg.br/x" }]);
+    assert.equal(r.blocked, false);
+    assert.equal(r.warnings, undefined);
+  });
+
+  it("cada origem sem fonte lida sai agrupada, sem bloquear", () => {
+    const claims = ["page_summary", "inherited", "edition_only", "url_date", "not_read", "inventada"].map(
+      (origin, i) => ({ claim_id: `c${i}`, verdict: "SUSTAINED", origin }),
+    );
+    const r = run(claims);
+    assert.equal(r.blocked, false);
+    assert.match(r.warnings![0], /6 veredito\(s\).*page_summary: c0; inherited: c1; edition_only: c2; url_date: c3; not_read: c4; unrecorded: c5/);
+  });
+
+  it("`source_read` sobre a página da edição conta como edition_only", () => {
+    const out = normalizeHubFactReport(
+      { claims: [{ ...okClaim, origin: "source_read", source_url: "https://diar.ia.br/p/alguma" }], contradictions: [] },
+      [],
+    );
+    assert.deepEqual(out.source_warnings, [{ claim_id: "s0p0c0", origin: "edition_only" }]);
+    assert.deepEqual(out.gate, { blocked: false, blocking_items: [] });
+  });
+
+  it("veredito reprovado continua bloqueando, com ou sem origem", () => {
+    assert.equal(run([{ ...badClaim, origin: "source_read" }]).blocked, true);
+  });
+});

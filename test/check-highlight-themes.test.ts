@@ -1611,9 +1611,7 @@ describe("readPastApprovedSecondary — guard de resume p/ formato antigo/corrom
 // que o mecanismo faz correspondência semântica cross-idioma de verdade —
 // ele não faz, e um par verdadeiramente traduzido (sem termo cognato) NÃO
 // seria pego. O caminho de embedding, que seria o mecanismo correto pra esse
-// vetor, está quebrado em produção (`topic-cluster.ts` — "todos os embeddings
-// falharam, usando Jaccard") — fora do escopo deste PR (scripts/dedup*.ts,
-// scripts/check-highlight-themes.ts).
+// vetor, saiu no #16604 (`topic-cluster.ts` agrupa só por Jaccard).
 describe("checkFullBodyThemes — regressão #4262 (260729, 3 pares reais)", () => {
   const candidates = [
     {
