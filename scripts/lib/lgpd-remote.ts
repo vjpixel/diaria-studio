@@ -57,6 +57,7 @@ import { apoioGateTokenKvKey, computeApoioGateToken } from "./shared/apoio-gate-
 import { apoioLevelKvKey } from "./shared/apoio-level-verify.ts";
 import { computePrefToken, prefRecordKvKey, prefTokenKvKey } from "./shared/apoio-preferencias.ts";
 import { computePollToken, computePollTokenEmail, pollTokenKvKey } from "./shared/poll-token.ts";
+import { isQuizNivelSessao, QUIZ_NIVEL_KV_PREFIX, QUIZ_NIVEL_TTL_SECONDS, quizNivelKeySessao } from "./shared/quiz-nivel.ts";
 import { subscriberKvKey } from "./shared/subscriber-verify.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -69,6 +70,9 @@ export interface RemoteCtx {
   cancelReceipt?: string;
   /** `data/`, para tirar a pessoa do registro local das remoções da Meta. */
   dataDir?: string;
+  /** #17250: `true` = o resultado do quiz ainda não foi resolvido; o passo do Kit
+   * dos cursos não limpa `quiz_sessao`, único caminho até o registro. */
+  keepQuizSession?: boolean;
   /** O Worker do É IA? é chamado por DoH (DNS local do editor); injetável em teste. */
   pollFetch?: PurgeScoreCounterFetchFn;
 }
@@ -81,6 +85,8 @@ function summary(ctx: RemoteCtx, count: number, what: string): StoreResult {
 }
 
 const KIT_FIELDS_PER_PUT = 10;
+/** Campo da conta dos cursos (`workers/site/public/evento/delegueclaude/index.html`). */
+const KIT_QUIZ_SESSION_FIELD = "quiz_sessao";
 
 // ── Kit ───────────────────────────────────────────────────────────────────
 
@@ -88,6 +94,8 @@ export async function runKit(ctx: RemoteCtx, keyEnv: "KIT_API_KEY" | "KIT_CURSOS
   const apiKey = ctx.env[keyEnv];
   if (!apiKey) return unverified(keyEnv);
   const config = { apiKey };
+  const keep = keyEnv === "KIT_CURSOS_API_KEY" && ctx.keepQuizSession === true ? KIT_QUIZ_SESSION_FIELD : null;
+  let kept = false;
   let count = 0;
   const left: string[] = [];
   for (const email of ctx.subject.emails) {
@@ -97,7 +105,8 @@ export async function runKit(ctx: RemoteCtx, keyEnv: "KIT_API_KEY" | "KIT_CURSOS
     if (keyEnv === "KIT_API_KEY") ctx.subject.kitIds.add(String(sub.id));
     if (!ctx.execute) continue;
     const full = await getSubscriberById(sub.id, config);
-    const filled = Object.entries(full.fields ?? {}).filter(([, v]) => v != null && v !== "");
+    const filled = Object.entries(full.fields ?? {}).filter(([k, v]) => v != null && v !== "" && k !== keep);
+    if (keep && full.fields?.[keep]) kept = true;
     // Em lotes: acima de 10 campos o Kit responde 202 e grava depois, e a releitura
     // falharia à toa. https://developers.kit.com/api-reference/subscribers/update-a-subscriber
     const batches: string[][] = [];
@@ -117,14 +126,16 @@ export async function runKit(ctx: RemoteCtx, keyEnv: "KIT_API_KEY" | "KIT_CURSOS
     // Releitura: 2xx não prova que os campos saíram.
     const after = await getSubscriberById(sub.id, config);
     const stillFilled = Object.entries(after.fields ?? {})
-      .filter(([, v]) => v != null && v !== "")
+      .filter(([k, v]) => v != null && v !== "" && k !== keep)
       .map(([k]) => k);
     if (after.first_name) stillFilled.unshift("first_name");
     if (stillFilled.length > 0) left.push(`sobrou atributo: ${stillFilled.join(", ")}`);
     if (after.state === "active") left.push("continua ativo");
   }
   if (left.length > 0) return { status: "falhou", detail: `${left.join("; ")} (rode de novo; se persistir, apagar no painel)` };
-  return summary(ctx, count, "assinante(s)");
+  const result = summary(ctx, count, "assinante(s)");
+  if (!kept) return result;
+  return { ...result, detail: `${result.detail}; ${KIT_QUIZ_SESSION_FIELD} mantido até o passo quiz-nivel dar certo` };
 }
 
 // ── Brevo ─────────────────────────────────────────────────────────────────
@@ -264,6 +275,56 @@ export async function runMetaPublicos(ctx: RemoteCtx): Promise<StoreResult> {
   }
   if (audiences.ids.length === 0) return { status: "nada", detail: `a conta não tem público de lista; ${META_EXPIRA}` };
   return { status: "ok", detail: `${summaryText}; ${META_EXPIRA}` };
+}
+
+// ── Quiz de nível de IA ───────────────────────────────────────────────────
+
+const QUIZ_EXPIRA = `expira ${QUIZ_NIVEL_TTL_SECONDS / 86400} dias depois de gravado`;
+
+/**
+ * #17250. Acha os resultados pela sessão que a inscrição na aula gravou no Kit
+ * dos cursos; lista só nomes de chave. Roda ANTES do `runKit` dessa conta:
+ * enquanto não termina bem, o campo fica no Kit para a próxima tentativa.
+ */
+export async function runKvQuiz(ctx: RemoteCtx): Promise<StoreResult> {
+  ctx.keepQuizSession = true;
+  const apiKey = ctx.env.KIT_CURSOS_API_KEY;
+  if (!apiKey) return { status: "nao_verificado", detail: "KIT_CURSOS_API_KEY ausente: não dá para saber se há resultado do quiz ligado à pessoa" };
+  const sessions = new Set<string>();
+  let malformed = 0;
+  try {
+    for (const email of ctx.subject.emails) {
+      const sub = await findSubscriberByEmail(email, { apiKey });
+      if (!sub) continue;
+      const value: unknown = (await getSubscriberById(sub.id, { apiKey })).fields?.[KIT_QUIZ_SESSION_FIELD];
+      if (value == null || value === "") continue;
+      if (isQuizNivelSessao(value)) sessions.add(value);
+      else malformed++;
+    }
+  } catch (e) {
+    return { status: "falhou", detail: `não verificado: a leitura do Kit dos cursos falhou (${safeError(e, ctx.subject)})` };
+  }
+  const odd = malformed > 0 ? `; ${malformed} valor(es) fora do formato em ${KIT_QUIZ_SESSION_FIELD}, não usado(s)` : "";
+  if (sessions.size === 0) {
+    ctx.keepQuizSession = false;
+    return { status: "retido", detail: `não localizável: o Kit dos cursos não tem sessão de quiz válida para o endereço${odd}; se a pessoa fez o quiz, o resultado (sem nome nem e-mail) ${QUIZ_EXPIRA}` };
+  }
+  const ops = kvOps(ctx, "cursos", "CURSOS_SUBSCRIBERS");
+  if (!ops) return unverified("CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN");
+  const keys = (await ops.list(QUIZ_NIVEL_KV_PREFIX)).filter((k) => {
+    const sessao = quizNivelKeySessao(k);
+    return sessao !== null && sessions.has(sessao);
+  });
+  if (ctx.execute) {
+    for (const key of keys) await ops.delete(key);
+    let left = 0;
+    for (const key of keys) if ((await ops.get(key)) !== null) left++;
+    if (left > 0) return { status: "falhou", detail: `${left} resultado(s) do quiz ainda aparecem depois de apagar; rodar de novo` };
+  }
+  ctx.keepQuizSession = false;
+  const other = `o Kit guarda só a sessão enviada na inscrição: outras tentativas não são localizáveis e cada uma ${QUIZ_EXPIRA}${odd}`;
+  if (keys.length === 0) return { status: "nada", detail: `a sessão do cadastro não tem resultado no KV; ${other}` };
+  return { status: "ok", detail: `${keys.length} resultado(s) do quiz ${ctx.execute ? "apagado(s)" : "a apagar"}; ${other}` };
 }
 
 // ── Cloudflare KV ─────────────────────────────────────────────────────────

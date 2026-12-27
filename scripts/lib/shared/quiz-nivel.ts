@@ -269,6 +269,18 @@ export function quizNivelKvKey(record: QuizNivelRecord): string {
   return `${QUIZ_NIVEL_KV_PREFIX}${record.dia}:${record.sessao}-${record.rodada}`;
 }
 
+/** Forma do id de sessão. O campo `quiz_sessao` do Kit vem de um formulário
+ * que o visitante controla: conferir antes de usar. */
+export function isQuizNivelSessao(v: unknown): v is string {
+  return typeof v === "string" && SESSAO_RE.test(v);
+}
+
+/** Sessão de uma chave de registro, inteira; `null` se a chave tem outra forma
+ * (inclusive a anterior ao #14826, sem sessão). */
+export function quizNivelKeySessao(key: string): string | null {
+  return /^quiz:nivel-ia:\d{4}-\d{2}-\d{2}:([a-z0-9]{8,32})-\d+$/.exec(key)?.[1] ?? null;
+}
+
 export function quizNivelDayPrefix(dia: string): string {
   return `${QUIZ_NIVEL_KV_PREFIX}${dia}:`;
 }

@@ -45,15 +45,13 @@ Variáveis necessárias no `.env`: `KIT_API_KEY`, `KIT_CURSOS_API_KEY`, `BREVO_C
 
 ## Quiz de nível de IA
 
-O resultado do quiz (`/quiz/nivel-ia`) fica no KV `CURSOS_SUBSCRIBERS` sem nome nem e-mail: nível, acertos, respostas, data e hora, origem da visita e, quando houver, o código da visita (`vid`). O comando **não procura nem apaga** esse registro e sempre o lista como `[retido] quiz-nivel`, achado ou não o endereço nos outros stores (#17250).
+O resultado do quiz (`/quiz/nivel-ia`) fica no KV `CURSOS_SUBSCRIBERS` sem nome nem e-mail. Quem fez o quiz e se inscreveu na aula tem a sessão do quiz no campo `quiz_sessao` da conta Kit dos cursos; o passo `quiz-nivel` lê esse campo, apaga os resultados dessa sessão (todas as rodadas) e só então o passo `kit-cursos` limpa o campo (#17250). Se o passo não der certo, o campo fica no Kit: resolver e rodar de novo.
 
-Motivos: a chave do registro é a data e a sessão do quiz, sem o `vid`, então achá-lo exigiria ler todos os resultados; e o vínculo é incompleto (o Kit guarda em `origem_external_id` um código por cadastro, e quiz feito em outro navegador ou aparelho tem outro). O registro expira sozinho 400 dias depois de gravado.
+O que dizer à pessoa (no passo 8), pela linha `quiz-nivel` da **execução que tratou o quiz**. Uma repetição depois de apagado diz `[nada]` ou `não localizável`: se alguma execução disse `apagado(s)`, vale essa. Guardar a saída da primeira.
 
-O que dizer à pessoa (no passo 8):
-
-> Se você fez o nosso quiz de nível de IA, o resultado fica guardado sem nome e sem e-mail, junto de um código da sua visita ao site, quando existe. Não apagamos esse registro neste pedido; ele é apagado automaticamente 400 dias depois de gravado.
-
-Se na execução o passo do Kit saiu `[ok]` e nenhuma das duas contas saiu `[falhou]` ou `[nao_verificado]`, pode acrescentar: "O campo do seu cadastro que guardava esse código foi limpo." Fora disso, não dizer. Falha na leitura do Kit não significa que não havia resultado.
+- `[ok]` (apagado): "Apagamos o resultado do quiz de nível de IA ligado à sua inscrição. Se você fez o quiz outras vezes, esses resultados ficam sem nome e sem e-mail, não conseguimos identificá-los, e são apagados automaticamente 400 dias depois de gravados."
+- `[nada]` (a sessão do cadastro não tem registro) ou `[retido]` (não localizável): "Não localizamos resultado do quiz de nível de IA ligado a você. Se você fez o quiz, o resultado fica sem nome e sem e-mail e é apagado automaticamente 400 dias depois de gravado."
+- `[falhou]` ou `[nao_verificado]` (não verificado): não dizer que foi apagado nem que não havia. Resolver e rodar de novo antes de responder; se não der, dizer: "Ainda não conseguimos conferir se há um resultado do quiz ligado a você."
 
 ## Como conferir as linhas `[conferir]`
 

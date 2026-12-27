@@ -9,8 +9,6 @@
  * `data`: o que o store guarda (e-mail, hash do e-mail ou identificador).
  */
 
-import { QUIZ_NIVEL_TTL_SECONDS } from "./shared/quiz-nivel.ts";
-
 export type StoreAction = "apagar" | "minimizar" | "reter";
 
 export interface StoreSpec {
@@ -46,6 +44,8 @@ export const LGPD_STORES: readonly StoreSpec[] = [
   { id: "kv-poll", action: "apagar", data: "email", where: "KV e contador do É IA?", env: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "POLL_SECRET", "ADMIN_SECRET"], kv: ["POLL"], reason: "votos, placar, apelido e vínculos das três marcas" },
   { id: "kv-formulario", action: "apagar", data: "email", where: "KV do formulário de onboarding", env: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], kv: ["ONBOARDING_FORM"], reason: "respostas, histórico e rascunho" },
   { id: "kv-kit-events", action: "apagar", data: "email", where: "KV de webhooks do Kit", env: ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], kv: ["KIT_EVENTS"], reason: "eventos trazem o e-mail no valor" },
+  // #17250: a chave não tem e-mail; só se acha pela sessão que a inscrição na aula grava no Kit.
+  { id: "quiz-nivel", action: "apagar", data: "identificador", where: "resultado do quiz de nível de IA no KV", env: ["KIT_CURSOS_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"], kv: ["CURSOS_SUBSCRIBERS"], reason: "apaga os resultados da sessão gravada no Kit dos cursos; sem ela não há como localizar, e o registro expira sozinho" },
   { id: "meta-publicos", action: "apagar", data: "hash", where: "Meta, públicos de lista da conta de anúncios, e o registro local das remoções", paths: ["meta-publicos"], env: ["FB_ACCESS_TOKEN_PERMANENTE", "META_ADS_ACCESS_TOKEN"], reason: "remove o hash do e-mail pela Marketing API; sem escrita, passo manual no relatório" },
 
   // ── locais ─────────────────────────────────────────────────────────────
@@ -58,9 +58,6 @@ export const LGPD_STORES: readonly StoreSpec[] = [
   { id: "apoio", action: "reter", data: "email", where: "data/apoia-se, data/apoio-overrides.json", paths: ["apoia-se", "apoio-overrides.json"], reason: "registro de apoio pago: obrigação legal ou regulatória (LGPD art. 16, I)" },
   { id: "hotmart-vendas", action: "reter", data: "hash", where: "data/hotmart e registros de venda no KV", paths: ["hotmart"], reason: "registro fiscal de venda; guarda hash do e-mail" },
   { id: "hotmart-abandono", action: "reter", data: "hash", where: "registros de abandono de carrinho no KV", reason: "retenção em revisão" },
-  // #17250: a chave no KV é data e sessão, sem o `vid` nem o e-mail; achar pelo `vid`
-  // exigiria varrer os registros, e o Kit guarda um só `vid` por cadastro.
-  { id: "quiz-nivel", action: "reter", data: "identificador", where: "resultado do quiz de nível de IA no KV", kv: ["CURSOS_SUBSCRIBERS"], reason: `sem nome nem e-mail; o comando não procura nem apaga (não dá para saber se há resultado da pessoa); o único elo é o código da visita, quando houver, igual ao campo origem_external_id do Kit (limpo só quando o passo do Kit dá certo); expira ${QUIZ_NIVEL_TTL_SECONDS / 86400} dias depois de gravado` },
   { id: "correspondencia", action: "reter", data: "email", where: "data/inbox.md, data/inbox-archive, data/editions, Gmail", paths: ["inbox.md", "inbox-archive", "editions"], reason: "conteúdo editorial e a própria correspondência do pedido; revisar à mão" },
   { id: "controles", action: "reter", data: "email", where: "registros internos de controle", paths: ["lgpd", "auditoria-seguranca"], reason: "necessários para cumprir e comprovar o pedido" },
   { id: "stripe", action: "reter", data: "email", where: "Stripe (terceiro)", reason: "registro fiscal; pedir no painel o que não for obrigatório guardar" },
