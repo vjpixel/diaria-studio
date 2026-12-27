@@ -231,7 +231,7 @@ describe("POST do link mágico (#16373)", () => {
     });
     const ok = await resposta(await worker.fetch(post("/2611", APOIADOR), env()));
     assert.equal(rede.mock.callCount(), 1);
-    for (const nome of ["BREVO_API_KEY", "BREVO_SENDER_EMAIL", "ENTRADA_LIMITER"] as const) {
+    for (const nome of ["BREVO_API_KEY", "BREVO_SENDER_EMAIL", "ALLOWLIST", "RATE_LIMIT", "ENTRADA_LIMITER"] as const) {
       erros.mock.resetCalls();
       assert.deepEqual(await resposta(await worker.fetch(post("/2611", APOIADOR), env({ [nome]: undefined }))), ok);
       assert.deepEqual(erros.mock.calls.map((c) => c.arguments), [
@@ -304,11 +304,64 @@ describe("POST do link mágico (#16373)", () => {
       return new Response("{}", { status: 201 });
     });
     const pendentes: Promise<unknown>[] = [];
-    const res = await worker.fetch(post("/2611", APOIADOR), env(), {
-      waitUntil: (p: Promise<unknown>) => void pendentes.push(p),
-    } as unknown as ExecutionContext);
-    assert.equal(res.status, 200);
+    let prazo: NodeJS.Timeout | undefined;
+    const res = await Promise.race([
+      worker.fetch(post("/2611", APOIADOR), env(), {
+        waitUntil: (p: Promise<unknown>) => void pendentes.push(p),
+      } as unknown as ExecutionContext),
+      // Sem o prazo, a regressão (await no envio) trava a suíte em vez de falhar.
+      new Promise<null>((r) => (prazo = setTimeout(() => r(null), 1000))),
+    ]);
+    clearTimeout(prazo);
     liberar();
+    assert.ok(res, "a resposta esperou o envio terminar");
+    assert.equal(res.status, 200);
+    assert.equal(pendentes.length, 2); // envio + contagem de uso da página
     await Promise.all(pendentes);
+  });
+
+  it("#16508: POST de outra origem responde a mesma página e não envia", async (t) => {
+    const erros = t.mock.method(console, "error", () => {});
+    const rede = t.mock.method(globalThis, "fetch", async () => new Response("{}", { status: 201 }));
+    const pedirCom = async (headers: Record<string, string>, base = HOST) => {
+      const req = new Request(`${base}/2611`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers },
+        body: new URLSearchParams({ email: APOIADOR }).toString(),
+      });
+      const antes = rede.mock.callCount();
+      const res = await worker.fetch(req, env());
+      return {
+        pagina: { status: res.status, headers: [...res.headers], body: await res.text() },
+        enviou: rede.mock.callCount() > antes,
+      };
+    };
+    const semOrigin = await pedirCom({});
+    assert.equal(semOrigin.enviou, true);
+    const aceitos: Array<[Record<string, string>, string?]> = [
+      [{ Origin: HOST }],
+      // Form servido com `Referrer-Policy: no-referrer`.
+      [{ Origin: "null", "Sec-Fetch-Site": "same-origin" }],
+      // Host de preview local: vale a origem do próprio pedido.
+      [{ Origin: "http://localhost:8787" }, "http://localhost:8787"],
+    ];
+    for (const [headers, base] of aceitos) {
+      assert.equal((await pedirCom(headers, base)).enviou, true, JSON.stringify(headers));
+    }
+    assert.equal(erros.mock.callCount(), 0);
+    const barrados: Array<Record<string, string>> = [
+      { Origin: "https://evil.example" },
+      { Origin: "null" },
+      { Origin: "null", "Sec-Fetch-Site": "cross-site" },
+    ];
+    for (const headers of barrados) {
+      erros.mock.resetCalls();
+      const r = await pedirCom(headers);
+      assert.equal(r.enviou, false, JSON.stringify(headers));
+      assert.deepEqual(r.pagina, semOrigin.pagina);
+      assert.deepEqual(erros.mock.calls.map((c) => c.arguments), [
+        ["[retrospectiva] entrada: POST de outra origem, nada enviado"],
+      ]);
+    }
   });
 });

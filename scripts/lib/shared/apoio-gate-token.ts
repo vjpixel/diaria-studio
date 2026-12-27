@@ -37,10 +37,12 @@
  * O `?email=` antigo segue aceito enquanto a var do Worker
  * `APOIO_GATE_ACCEPT_EMAIL` valer `"true"` (`workers/retrospectiva/wrangler.toml`,
  * `[vars]`). Ele precisa ficar ligado enquanto existir porta de entrada sem
- * token: o form "já apoia? entre com seu e-mail" e o link do mural do
- * apoia.se. Desligar é trocar a var para `"false"` e deployar; daí em diante o
- * `?email=` é ignorado (vira "sem identificação") e o `?entrar=1` mostra
- * "abra pelo link do seu e-mail" em vez do form. `parseAcceptEmailFlag` decide.
+ * token: o link do mural do apoia.se e, só enquanto o envio do link não estiver
+ * configurado no Worker, o form "já apoia? entre com seu e-mail" (com envio, o
+ * form pede o link por `POST`, #16508). Desligar é trocar a var para `"false"` e
+ * deployar; daí em diante o `?email=` é ignorado (vira "sem identificação") e o
+ * `?entrar=1` mostra o form de envio ou, sem envio, "abra pelo link do seu
+ * e-mail". `parseAcceptEmailFlag` decide.
  *
  * Módulo PURO e worker-safe: sem I/O, sem `node:*` (fronteira `lib/shared/`,
  * #2747). Roda igual no Node (script de tokens, publisher) e no Worker.

@@ -89,7 +89,8 @@ export function resolveEntradaAlvo(pathname: string): EntradaAlvo | null {
   return { path: `/${classified.slug}`, allowlistKey: "emails" };
 }
 
-function respostaNeutra(): Response {
+/** A mesma página para todo `POST`: não revela se houve envio nem por que não. */
+export function respostaNeutra(): Response {
   const body = `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -102,7 +103,7 @@ function respostaNeutra(): Response {
 <body>
 <h1>Pedido recebido</h1>
 <p>Se esse e-mail tiver um apoio ativo no nível deste conteúdo, vamos mandar o link de acesso para ele. Confira também o spam.</p>
-<p>Se você já pediu algumas vezes hoje, use o link que já chegou: ele vale por 30 dias.</p>
+<p>Se não chegar, tente de novo amanhã ou responda qualquer e-mail da diar.ia.br. Se você já recebeu um link nos últimos 30 dias, ele continua valendo.</p>
 </body>
 </html>`;
   return new Response(body, {

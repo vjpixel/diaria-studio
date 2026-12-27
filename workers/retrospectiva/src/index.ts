@@ -66,7 +66,8 @@
  *   GET /sitemap.xml       → índice + paths com trecho publicado
  *   GET /robots.txt        → robots.txt próprio (#4777)
  *   POST /{path de apoio}  → `email` no form: manda o link mágico e responde
- *                            sempre igual (#16373, `entrada.ts`)
+ *                            sempre igual (#16373, `entrada.ts`); `Origin` de
+ *                            outro site não envia nada (#16508)
  *   * outros métodos       → 405
  */
 import { normalizeEmail, decideCadastroGate } from "./gate-cadastro.ts";
@@ -117,6 +118,7 @@ import {
   entradaDisponivel,
   handleEntradaPost,
   resolveEntradaAlvo,
+  respostaNeutra,
 } from "./entrada.ts"; // #16373
 export { EntradaLimiter } from "./entrada-limiter.ts"; // #16863: classe do Durable Object
 import {
@@ -817,6 +819,18 @@ export default withSecurityHeaders(withPageUsage("retrospectiva", {
   },
 }), { identityParams: ["t"] });
 
+/**
+ * #16508: `POST` de outro site não pede link em nome do visitante. Sem `Origin`
+ * passa. `Origin: null` é também o que o nosso form manda quando a página saiu
+ * com `Referrer-Policy: no-referrer` (link com token vencido, por exemplo): aí
+ * quem decide é o `Sec-Fetch-Site`, que a política de referrer não altera.
+ */
+function isForeignOrigin(request: Request, url: URL): boolean {
+  const origin = request.headers.get("Origin");
+  if (origin === null || origin === url.origin) return false;
+  return !(origin === "null" && request.headers.get("Sec-Fetch-Site") === "same-origin");
+}
+
 async function routeRequest(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
 
@@ -837,7 +851,13 @@ async function routeRequest(request: Request, env: Env, ctx?: ExecutionContext):
   // sem o envio configurado (#16508); o log acusa a falta.
   if (request.method === "POST") {
     const alvo = resolveEntradaAlvo(url.pathname);
-    if (alvo) return handleEntradaPost(request, env, alvo, RETROSPECTIVA_HOST, ctx);
+    if (alvo) {
+      if (isForeignOrigin(request, url)) {
+        console.error("[retrospectiva] entrada: POST de outra origem, nada enviado");
+        return respostaNeutra();
+      }
+      return handleEntradaPost(request, env, alvo, RETROSPECTIVA_HOST, ctx);
+    }
   }
 
   if (request.method !== "GET") {
