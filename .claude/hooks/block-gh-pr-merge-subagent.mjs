@@ -2433,12 +2433,36 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
         // #11449: destino do `cd` sugerido quando o veto é por worktree.
         mainCheckoutRoot: repoRoot,
       };
+      // #10618: os comandos citados no motivo miram o lock do diaria-studio por
+      // padrão — PR de outro repo precisa do --repo.
+      const blockReasonFor = (cause) => {
+        const found = invocationsForMessage(command);
+        const graphqlOnly = found.length > 0 && found.every((inv) => inv.via === "api-graphql");
+        // #13287: o critério que bloqueou vem primeiro.
+        const head = graphqlOnly ? "" : describeBlockCause(cause, { ...ctx, complex });
+        return (
+          (head ? `${head} ` : "") +
+          buildBlockReason({ ...ctx, blockCause: cause, command }) +
+          (graphqlOnly ? "" : buildRepoHint(targetRepos, complex, unlisted, strictReason))
+        );
+      };
       // #17052: o consumo da concessão (PostToolUse) só roda no `Bash`; liberar
       // por outra ferramenta de shell deixaria a concessão de uso único viva.
       if (payload.other_shell_tool && liveGrant !== null) {
+        // #17150: a causa que o Bash daria vai junto, na mesma recusa. O `try`
+        // é próprio: exceção aqui cairia no catch fail-open e liberaria o merge.
+        let reason = OTHER_SHELL_GRANT_REASON;
+        let blockCause = null;
+        try {
+          blockCause = classifyMergeBlockCause(scan.ids, payload.session_id, ctx);
+          if (blockCause !== null) reason = `${blockReasonFor(blockCause)}\n${OTHER_SHELL_GRANT_REASON}`;
+        } catch {
+          // fica só o motivo da ferramenta
+        }
         appendHookRunLog(repoRoot, "merge-guard", "warn", "merge_guard_grant_other_shell", {
           tool: payload.other_shell_tool,
           sessionId: payload.session_id,
+          blockCause,
         });
         write(
           JSON.stringify({
@@ -2446,7 +2470,7 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
             hookSpecificOutput: {
               hookEventName: "PreToolUse",
               permissionDecision: "deny",
-              permissionDecisionReason: OTHER_SHELL_GRANT_REASON,
+              permissionDecisionReason: reason,
             },
           }),
         );
@@ -2478,19 +2502,7 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
             hookSpecificOutput: {
               hookEventName: "PreToolUse",
               permissionDecision: "deny",
-              // #10618: os comandos citados acima miram o lock do
-              // diaria-studio por padrão — PR de outro repo precisa do --repo.
-              permissionDecisionReason: (() => {
-                const found = invocationsForMessage(command);
-                const graphqlOnly = found.length > 0 && found.every((inv) => inv.via === "api-graphql");
-                // #13287: o critério que bloqueou vem primeiro.
-                const cause = graphqlOnly ? "" : describeBlockCause(blockCause, { ...ctx, complex });
-                return (
-                  (cause ? `${cause} ` : "") +
-                  buildBlockReason({ ...ctx, blockCause, command }) +
-                  (graphqlOnly ? "" : buildRepoHint(targetRepos, complex, unlisted, strictReason))
-                );
-              })(),
+              permissionDecisionReason: blockReasonFor(blockCause),
             },
           }),
         );
