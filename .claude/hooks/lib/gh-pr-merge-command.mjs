@@ -1987,14 +1987,56 @@ const INERT_CAT_HEAD_RES = [`'([A-Za-z_]+)'`, `"([A-Za-z_]+)"`].flatMap((delim) 
   new RegExp(`^(?:${CAT_PREFIX_ITEM})*cat ?>>? ?${VAR_ARG} <<${delim}$`),
 ]);
 
+// Allowlist da cauda: o filtro de texto não vê nome montado por expansão, então
+// o corpo só sai quando nada depois do fecho pode executar o arquivo gravado.
+// Uma linha por comando, sem pipe, redirect, `;`, `&&` nem substituição fora das
+// formas abaixo. `$((…))` avalia o VALOR da variável como expressão (um índice
+// de array ali executa comando), e o `sed` tem o comando `e`: os dois só recebem
+// variável que a própria cauda encheu com número de linha. A lista de nomes não
+// casa nenhum especial do bash (`_`, `BASH_*`).
+const TAIL_NAME = String.raw`(?:START|END|INI|FIM|BEGIN|LINE|[A-Z]|[a-z][a-z0-9]*)[0-9]*`;
+const TAIL_FILE = String.raw`(?!-)[A-Za-z0-9_./@+,%-]+`;
+const TAIL_NUMBER_RE = new RegExp(
+  `^(${TAIL_NAME})=(?:[0-9]+|\\$\\(grep -n (?!["']?-)${SIMPLE_ARG} ${TAIL_FILE} \\| cut -d: -f1` +
+    `(?: \\| (?:head|tail) (?:-1|-n ?1))?\\))$`,
+);
+const TAIL_ADDR = String.raw`(?:[0-9]+|\$${TAIL_NAME}|\$\{${TAIL_NAME}\}|\$\(\(${TAIL_NAME}(?: ?[+-] ?[0-9]+)?\)\))`;
+const TAIL_SED_RE = new RegExp(
+  `^sed -[in] (?:"(${TAIL_ADDR}(?:,${TAIL_ADDR})?)[dp]"|'[0-9]+(?:,[0-9]+)?[dp]')(?: ${TAIL_FILE})+$`,
+);
+const TAIL_READ_RE = new RegExp(`^(?:grep|cut|wc|head|tail)${VAR_ARGS}$`);
+const TAIL_ECHO_RE = new RegExp(`^echo${ARGS}$`);
+// Sem extensão, o arquivo gravado pode se chamar `grep` numa pasta do PATH.
+const HEAD_TARGET_EXT_RE = /\.[A-Za-z0-9]+["']?(?: <<["'][A-Za-z_]+["'])?$/;
+
+/** `null` = há linha fora da allowlist; `runs` = a cauda chama programa externo. */
+function inertTail(lines) {
+  const numbers = new Set();
+  let runs = false;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (line === "" || TAIL_ECHO_RE.test(line)) continue;
+    const assign = TAIL_NUMBER_RE.exec(line);
+    if (assign) {
+      numbers.add(assign[1]);
+      if (line.includes("$(")) runs = true;
+      continue;
+    }
+    const sed = TAIL_SED_RE.exec(line);
+    if (sed) {
+      const used = [...(sed[1] ?? "").matchAll(/\$[({]*([A-Za-z_][A-Za-z0-9_]*)/g)];
+      if (!used.every((u) => numbers.has(u[1]))) return null;
+    } else if (!TAIL_READ_RE.test(line)) return null;
+    runs = true;
+  }
+  return { runs };
+}
+
 /**
  * `command` sem o corpo do `cat <<'D' > ARQ` da 1ª linha (cabeçalho, fecho e o
- * resto intactos), ou `null`. O corpo só sai quando, já sem aspas, barras e
- * continuações de linha, não cita `gh` nem `merge` (`MERGE_TEXT_RE`, como no
- * #12619) e não tem `$'…'` (que escreve qualquer letra por código): sem isso
- * não há merge literal que o estouro pudesse estar escondendo, mesmo que o
- * arquivo seja executado na mesma chamada. Nome montado por expansão
- * (`g${x}h`) é o mesmo limite do script em arquivo (topo do módulo).
+ * resto intactos), ou `null`. O corpo só sai quando a cauda passa em
+ * `inertTail` e o corpo, já sem continuações de linha, aspas e barras, não
+ * cita `gh` nem `merge` (`MERGE_TEXT_RE`) e não tem `$'…'`.
  */
 function stripInertCatHeredocBody(command) {
   if (command.includes("\r")) return null;
@@ -2004,9 +2046,12 @@ function stripInertCatHeredocBody(command) {
   if (!m) return null;
   const close = heredocCloseLine(lines, 1, m[1]);
   if (close === -1) return null;
-  const body = lines.slice(1, close).join("\n");
+  const tail = inertTail(lines.slice(close + 1));
+  if (!tail || (tail.runs && !HEAD_TARGET_EXT_RE.test(lines[0]))) return null;
+  // Continuações primeiro: `$\<newline>'…'` é `$'…'` para o bash.
+  const body = lines.slice(1, close).join("\n").replace(/\\\n/g, "");
   if (body.includes("$'")) return null;
-  if (MERGE_TEXT_RE.test(body.replace(/\\\n/g, "").replace(/['"\\]/g, ""))) return null;
+  if (MERGE_TEXT_RE.test(body.replace(/['"\\]/g, ""))) return null;
   return [lines[0], ...lines.slice(close)].join("\n");
 }
 

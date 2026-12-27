@@ -44,5 +44,46 @@ test("#16915: merge escondido nas mesmas formas continua negado", () => {
     build(PROSE, "cat > /tmp/s/bloco.ts <<EOF"),
     build(PROSE, "bash <<'EOF'"),
   ];
+  // Sem `gh`/`merge` literais: só a cauda separa gravar de executar.
+  const deep = (line: string) => `: ${"$( ".repeat(10)}${line}${" )".repeat(9)}\n`;
+  const script = "cat > /tmp/x.sh <<'EOF'";
+  for (const line of [
+    "g{h..h} pr m{e..e}rge 5",
+    "{g,g}h pr m{e,e}rge 5",
+    "g{h..h} api -X PUT repos/o/r/pulls/5/m{e..e}rge",
+    'GIT_EDITOR="$X" git commit',
+  ]) {
+    hidden.push(build(deep(line), script, "bash /tmp/x.sh"));
+  }
+  // `$'` partido por continuação de linha, mesmo com cauda inerte.
+  hidden.push(build(deep("$\\\n'\\x67\\x68' pr m{e..e}rge 5")));
+  for (const tail of [
+    "sh < /tmp/x.sh",
+    ". /tmp/x.sh",
+    "source /tmp/x.sh",
+    "/tmp/x.sh",
+    "chmod +x /tmp/x.sh",
+    "cat /tmp/x.sh | sh",
+    "grep . /tmp/x.sh | sh",
+    "grep . /tmp/x.sh > /tmp/y.sh",
+    "A=$(bash /tmp/x.sh)",
+    "A=$(grep -n x /tmp/x.sh | cut -d: -f2)",
+    "A='x[$(bash /tmp/x.sh)]'\nsed -i \"$((A+1))d\" f.ts",
+    'sed -i "$((A+1))d" f.ts',
+    'sed -i "$A" f.ts',
+    "sed -n '1e sh /tmp/x.sh' f.ts",
+    "sed -i -f /tmp/x.sh f.ts",
+    "sed -i '1d' f.ts -f /tmp/x.sh",
+    "_=1\ngrep x 'y[$(bash /tmp/x.sh)]'\nsed -i \"$((_))d\" f.ts",
+    "git commit -m ok",
+    "echo ok; bash /tmp/x.sh",
+    "echo ok && bash /tmp/x.sh",
+    "echo $(bash /tmp/x.sh)",
+  ]) {
+    hidden.push(build(deep("g{h..h} pr m{e..e}rge 5"), script, tail));
+  }
+  // atribuição perigosa no cabeçalho, e arquivo com o nome de um programa da cauda
+  hidden.push(build(PROSE, "BASH_ENV=/tmp/s/bloco.ts; cat > /tmp/s/bloco.ts <<'EOF'"));
+  hidden.push(build(PROSE, "cat > /home/u/bin/grep <<'EOF'"));
   for (const command of hidden) assert.ok(find(command).length > 0, command);
 });
