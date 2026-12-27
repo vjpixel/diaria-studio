@@ -246,6 +246,23 @@ describe("boas-vindas da turma: webhook", () => {
     assert.ok(!kv._map.has(pendencia));
   });
 
+  // Formato de `plan[]` do exemplo oficial: https://developers.brevo.com/reference/get-account
+  it("#17164: crédito de SMS não conta como crédito de e-mail", async () => {
+    const plan = (email: number) => () =>
+      new Response(JSON.stringify({ plan: [
+        { type: "free", creditsType: "sendLimit", credits: email },
+        { type: "sms", creditsType: "sendLimit", credits: 15 },
+      ] }), { status: 200 });
+    const kv = makeTrackedKv();
+    respostaConta = plan(0);
+    const res = await enviarBoasVindas(payload(), "HP1", envWith(kv), APROVADA_1A_ONDA);
+    assert.deepEqual(res, { status: "erro", motivo: "brevo_sem_creditos" });
+    assert.equal(chamadas.length, 0);
+    assert.deepEqual(marcas(kv), []);
+    respostaConta = plan(250);
+    assert.equal((await enviarBoasVindas(payload(), "HP1", envWith(kv), APROVADA_1A_ONDA)).status, "enviado");
+  });
+
   it("consulta de créditos com erro não segura o e-mail", async () => {
     const kv = makeTrackedKv();
     respostaConta = () => new Response("{}", { status: 500 });

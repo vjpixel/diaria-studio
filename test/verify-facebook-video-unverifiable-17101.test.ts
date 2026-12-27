@@ -6,7 +6,13 @@
  */
 import { describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { fetchVideoState, reconcilePost } from "../scripts/verify-facebook-posts.ts";
+import {
+  facebookVerifyWarnings,
+  fetchVideoState,
+  reconcilePost,
+  verifyPublished,
+} from "../scripts/verify-facebook-posts.ts";
+import { reconcileFbVideo } from "../scripts/verify-stage-4-dispatch.ts";
 import type { PostEntry } from "../scripts/lib/social-published-store.ts";
 
 const now = new Date("2026-12-26T12:00:00Z");
@@ -49,5 +55,35 @@ describe("#17101: vídeo sem campo published", () => {
   it("published false explícito segue como não confirmado", async (t) => {
     mockStatus(t, {}, { published: false, scheduled_publish_time: past });
     assert.equal(reconcilePost(entry, await fetchVideoState("v1", "tok", "v25.0"), now).status, "send_unknown");
+  });
+
+  const failed = { publishing_phase: { status: "error", publish_status: "error", error: { message: "Resolution too low." } } };
+
+  it("#17165: publish_status error reprova no stage-4 com o motivo da API", async (t) => {
+    mockStatus(t, failed);
+    const result = reconcileFbVideo(entry, await fetchVideoState("v1", "tok", "v25.0"), now);
+    assert.equal(result.verified, false);
+    assert.equal(result.unverifiable, undefined);
+    assert.equal(result.reason, "facebook_publish_error: Resolution too low.");
+  });
+
+  it("#17165: reconcilePost grava o motivo, antes ou depois do horário", async (t) => {
+    mockStatus(t, failed);
+    const state = await fetchVideoState("v1", "tok", "v25.0");
+    for (const graph of [state, { ...state, scheduled_publish_time: past + 7200 }]) {
+      const next = reconcilePost(entry, graph, now);
+      assert.equal(next.status, "send_unknown");
+      assert.equal(next.failure_reason, "publish_error_by_graph: Resolution too low.");
+      assert.match(facebookVerifyWarnings([next])[0], /Resolution too low/);
+    }
+    assert.equal(reconcilePost({ ...entry, status: "failed" }, state, now).status, "failed");
+  });
+
+  it("#17165: motivo novo em entry já send_unknown conta como mudança (é persistido)", async (t) => {
+    mockStatus(t, { publishing_phase: { publish_status: "error" } });
+    const stale = { ...entry, status: "send_unknown", failure_reason: "not_confirmed_by_graph: antigo" } as PostEntry;
+    const { updated, changes } = await verifyPublished({ posts: [stale] }, "tok", "v25.0", (id, tok, v) => fetchVideoState(id, tok, v), now);
+    assert.equal(changes, 1);
+    assert.equal(updated.posts[0].failure_reason, "publish_error_by_graph: a Graph não informou o motivo");
   });
 });
