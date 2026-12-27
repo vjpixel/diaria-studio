@@ -27,12 +27,12 @@ Marcadores, branches e registro são os mesmos do `/diaria-develop`.
 - `--bugs`, `--priority`, `--track`: filtros; combinam por interseção. Gravar `bugs_only`, `priority_filter`, `issues_filter`.
 - `--wave-policy per_wave` ou `--serial`: esperar a aprovação do editor antes de cada onda. Padrão `auto`: anunciar a onda e seguir.
 - `--no-implement`: só destrava e registra; `goal.policy: "table_only"`.
-- `--dry-run`: até a tabela, sem escrever nada fora do plano.
+- `--dry-run`: até a tabela, **sem nenhum efeito externo**. Pular o `sync-issue-labels` do início; nada leva `--apply`; nenhuma label, rota, comentário, claim, fixer, review, merge ou pergunta. Encerrar com `session-registry.ts end`.
 
 ## O editor está presente
 
 - **Pergunta com recomendação vira decisão.** Se você já sabe o que recomendaria, decida, comente na issue como decisão do coordenador e siga, **exceto nos casos do próximo item**. Nunca usar o marcador nem a label de decisão do editor para decisão sua.
-- **Vão sempre ao editor, com ou sem recomendação:** trade-off que o leitor vê sem critério documentado; gasto real; o que é irreversível para terceiros; afrouxar guard de segurança; mudar permissão. Fora disso, não perguntar.
+- **Vão sempre ao editor, com ou sem recomendação:** trade-off que o leitor vê sem critério documentado; gasto real; o que é irreversível para terceiros; afrouxar guard de segurança; mudar permissão. Fora disso e dos pontos em que esta skill manda perguntar (Gate B, merge da categoria D, ação física de segundos, edição em curso, `per_wave`), decidir.
 - Dizer quantas perguntas são antes de uma sequência. Cada uma traz opções, a recomendada primeiro, e "decido depois".
 - **Responder ao editor não encerra o turno.** Responder e retomar na mesma volta. CI ou review em segundo plano também não é motivo para parar.
 - **Ausência do editor para a sessão.** Ele saiu, ou não responde à pergunta em aberto: a issue corrente vira `pulada`, `decisao-adiada`; recalcular `goal`; gravar `resume_state`; fechar pelo núcleo. **Nunca seguir autônomo.**
@@ -102,7 +102,7 @@ Uma onda de prioridade por vez: 1a, 1b, 2, 3. Dentro dela:
 
 1. **Gate 1 do que surgiu agora:** C, o resto do que sempre vai ao editor e E com custo. Agrupar por categoria. Nenhuma dessas é implementada antes da resposta.
 2. Compor e despachar pelo núcleo, seções 3 e 4. Branch `develop/fix-N`, `develop/fix-N-M` para fusão, `develop/blast-N` para categoria D, sempre sozinha.
-3. **Gate B, antes de aplicar em escala (categoria D).** Mostrar ao editor quantos lugares mudam, por tipo, um exemplo antes e depois, e o resultado do teste local. Aplicar só com o sim explícito, no todo ou no subconjunto que ele escolher. `preapproved` dispensa a pergunta, não a prova, e não cobre guard de segurança, permissão, nem decisão irreversível ou com gasto. Depois do sim, novo despacho aplica no conjunto aprovado e abre a PR; o **merge também espera a confirmação do editor**.
+3. **Gate B, antes de aplicar em escala (categoria D).** Mostrar ao editor quantos lugares mudam, por tipo, um exemplo antes e depois, e o resultado do teste local. Aplicar só com o sim explícito, no todo ou no subconjunto que ele escolher. `preapproved` dispensa a pergunta, não a prova, e não cobre guard de segurança, permissão, nem decisão irreversível ou com gasto. Depois do sim, retomar o mesmo agente por `SendMessage`, que aplica no conjunto aprovado e abre a PR (a branch está presa no worktree do recorte: um agente novo não consegue criá-la); o **merge também espera a confirmação do editor**.
 4. **Review por tamanho de diff, antes do gate de merge,** despachado pelo coordenador, nunca pelo implementador:
 
    | Diff | Agentes, em paralelo |
@@ -147,9 +147,9 @@ bastante". Limite técnico real: `coordinator_self_limited`, com o motivo.
 - `ja-resolvida-antes-da-sessao`, com `ja_resolvida_evidencia`;
 - `fechada-durante-a-sessao`, com `fechada_evidencia`.
 
-`pr-em-voo` não existe no vocabulário do develop. Onde o núcleo o cita, gravar `pr`
-e `orphan_action` e deixar a issue `pendente`, revista ao fim de cada unidade; com
-`orphan_action: "editor"`, `nao-destravavel-na-sessao`.
+`pr-em-voo` não existe no vocabulário do develop. Onde o núcleo o cita, gravar
+`orphan_action` e `nota`, sem `pr`, e deixar a issue `pendente`, revista ao fim de
+cada unidade; com `orphan_action: "editor"`, `nao-destravavel-na-sessao`.
 
 `nao-tentada` não é terminal: conta em `goal.remaining` e sai em seção própria do
 relatório. Issue conhecida e não tocada nunca aparece como "não destravável".
@@ -163,7 +163,8 @@ Contar em `goal.findings_depth`.
 ## Fase 4: fechamento
 
 **Antes do agregador:** toda issue ainda `pendente` que não foi despachada vira
-`nao-tentada`, com a claim solta.
+`nao-tentada`, com a claim solta. Exceção: quem tem
+`unblock_status: "desbloqueada-validada"` (caso do `--no-implement`) fica como está.
 
 Núcleo, seção 8. O agregador já inclui as conferências próprias do develop. O que
 fazer quando ele aponta:
