@@ -135,8 +135,9 @@ export function runMemoryGuard(
   return 1;
 }
 
-if (isMainModule(import.meta.url)) {
-  process.exitCode = runMemoryGuard(parseArgs(process.argv.slice(2)), process.env, {
+/** I/O real da máquina, compartilhado com `record-overnight-wave.ts` (#17213). */
+export function systemMemoryGuardDeps(): MemoryGuardDeps {
+  return {
     readMeminfo: () => readFileSync("/proc/meminfo", "utf8"),
     readHeavyScopes: () =>
       execFileSync("systemctl", HEAVY_SCOPES_ARGS, {
@@ -147,5 +148,9 @@ if (isMainModule(import.meta.url)) {
       }),
     log: (m) => console.log(m),
     warn: (m) => console.warn(m),
-  });
+  };
+}
+
+if (isMainModule(import.meta.url)) {
+  process.exitCode = runMemoryGuard(parseArgs(process.argv.slice(2)), process.env, systemMemoryGuardDeps());
 }
