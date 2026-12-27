@@ -16,6 +16,8 @@ try {
     appendFileSync(
       file,
       JSON.stringify({
+        // `tool_response.agentType` não está na documentação (https://code.claude.com/docs/en/hooks,
+        // seção "Agent"): o que vale é `tool_input.subagent_type` (#17265).
         agent_type: res.agentType ?? input.tool_input?.subagent_type ?? "general-purpose",
         status: res.status,
         model: res.resolvedModel,

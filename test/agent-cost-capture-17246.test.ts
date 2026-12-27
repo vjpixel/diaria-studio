@@ -12,16 +12,21 @@ import { parseUsageBlock, readCostArtifactFromDisk, writeCostArtifact } from "..
 const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..");
 const HOOK = join(ROOT, "scripts", "agent-cost-hook.mjs");
 
-// Formato do tool_response de `Agent` em primeiro plano:
-// https://code.claude.com/docs/en/hooks (seção "Agent", tabela de tool_response).
-const hookInput = (agentType: string) => ({
+// Só campos documentados de `Agent` em primeiro plano: https://code.claude.com/docs/en/hooks
+// (seção "Agent", tabelas de tool_input e tool_response). O tipo do agente vem de
+// `tool_input.subagent_type`; a tool_response documentada não o repete (#17265).
+const hookInput = (subagentType?: string) => ({
   hook_event_name: "PostToolUse",
   tool_name: "Agent",
-  tool_input: { subagent_type: agentType, prompt: "texto que não pode ser gravado" },
+  tool_input: {
+    ...(subagentType ? { subagent_type: subagentType } : {}),
+    description: "tarefa",
+    prompt: "texto que não pode ser gravado",
+  },
   tool_response: {
     status: "completed",
     agentId: "a4d2c8f1e0b3a297",
-    agentType,
+    content: [{ type: "text", text: "resposta que não pode ser gravada" }],
     resolvedModel: "claude-sonnet-5-6",
     totalTokens: 12450,
     totalDurationMs: 48211,
@@ -94,7 +99,7 @@ describe("#17246 — custo por agente sem depender do modelo", () => {
         [2, "social-writer", 12450, 7, 48211, "hook"],
       ],
     );
-    assert.doesNotMatch(readFileSync(join(editionDir, "_internal", "cost.json"), "utf8"), /não pode ser gravado/);
+    assert.doesNotMatch(readFileSync(join(editionDir, "_internal", "cost.json"), "utf8"), /não pode ser gravad/);
   });
 
   it("não conta duas vezes o que o modelo gravou durante o spawn; preserva o anterior", () => {
@@ -146,6 +151,26 @@ describe("#17246 — custo por agente sem depender do modelo", () => {
     fireHook(capture.file!, hookInput("scorer-chunk"));
     finishCostCapture(capture, editionDir, "261228", 1);
     assert.equal(readCostArtifactFromDisk(editionDir)?.entries.length, 2);
+  });
+
+  const hookAgentType = (input: unknown) => {
+    const file = join(dir, "tipo.jsonl");
+    fireHook(file, input);
+    return JSON.parse(readFileSync(file, "utf8")).agent_type;
+  };
+
+  it("#17265: o tipo do agente sai de tool_input.subagent_type", () => {
+    assert.equal(hookAgentType(hookInput("writer-destaque")), "writer-destaque");
+  });
+
+  it("#17265: sem subagent_type vira general-purpose", () => {
+    assert.equal(hookAgentType(hookInput()), "general-purpose");
+  });
+
+  it("#17265: agentType (não documentado), se vier, tem precedência", () => {
+    const input = hookInput("writer-destaque");
+    const comAgentType = { ...input, tool_response: { ...input.tool_response, agentType: "social-writer" } };
+    assert.equal(hookAgentType(comAgentType), "social-writer");
   });
 
   it("o hook não escreve em stdout nem falha com entrada inválida", () => {
