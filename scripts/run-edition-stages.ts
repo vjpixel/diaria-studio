@@ -238,6 +238,9 @@ export interface MainDeps {
   assertSentinelFn?: typeof import("./lib/pipeline-state.ts").assertSentinel;
   /** #17260: injetável em teste — default roda o preflight de geradores. */
   imageCheckFn?: () => ImageGeneratorCheck;
+  /** #17260: injetável em teste. Separado de `assertSentinelFn` para não
+   * somar chamadas ao fake do laço de stages. */
+  imagesStageDoneFn?: (editionDir: string) => boolean;
   env: NodeJS.ProcessEnv;
   stdout: (line: string) => void;
   stderr: (line: string) => void;
@@ -253,6 +256,7 @@ export function main(
     resolveClaudeBinFn = resolveClaudeBin,
     assertSentinelFn,
     imageCheckFn = checkImageGenerators,
+    imagesStageDoneFn = (dir: string) => assertSentinel(dir, 3).ok,
     env = claudeCliEnv(process.env),
     stdout = (l: string) => console.log(l),
     stderr = (l: string) => console.error(l),
@@ -274,7 +278,7 @@ export function main(
   // Erro ao ler a sentinela conta como não concluída.
   const imagesStageDone = (dir: string): boolean => {
     try {
-      return (assertSentinelFn ?? assertSentinel)(dir, 3).ok;
+      return imagesStageDoneFn(dir);
     } catch {
       return false;
     }

@@ -13,27 +13,53 @@ import {
   checkApiKeyLocks,
   formatRow,
   isBlockingLock,
+  runAgyUsageStatus,
+  runCodexLoginStatus,
   type ApiKeyLockOptions,
+  type CodexStatusResult,
   type LockCheckResult,
 } from "./preflight-external-locks.ts";
 import { redactSecrets } from "./redact-secrets.ts";
+import { isTestSuite } from "./test-context-guard.ts";
 
 export type ImageGeneratorCheck =
   | { status: "ok" }
   | { status: "blocked"; blocking: LockCheckResult[]; available: string[] }
   | { status: "unverified"; reason: string };
 
-/** Nunca lança: falha da verificação vira `unverified`, jamais `ok`. */
-export function checkImageGenerators(opts?: ApiKeyLockOptions): ImageGeneratorCheck {
+/**
+ * Nunca lança: falha da verificação vira `unverified`, jamais `ok`. O
+ * preflight lê timeout/erro de execução de `codex login status` e `agy usage`
+ * como indisponível; aqui isso não vira alarme. Só ENOENT prova ausência.
+ *
+ * Na suíte de testes, sem nenhum executor injetado, nada é chamado.
+ */
+export function checkImageGenerators(opts: ApiKeyLockOptions = {}): ImageGeneratorCheck {
+  const injected = opts.runCodexStatus || opts.runAgyUsage || opts.runCodexProbe || opts.readCodexAuth;
+  if (!injected && isTestSuite()) {
+    return { status: "unverified", reason: "contexto de teste sem executor injetado — nada foi chamado (#16506)" };
+  }
+  const failed = new Set<string>();
+  const watch = (cli: string, run: () => CodexStatusResult) => (): CodexStatusResult => {
+    const r = run();
+    if (r.error && (r.error as { code?: string }).code !== "ENOENT") failed.add(cli);
+    return r;
+  };
   try {
-    const locks = checkApiKeyLocks(opts);
-    const blocking = locks.filter(isBlockingLock);
+    const locks = checkApiKeyLocks({
+      ...opts,
+      runCodexStatus: watch("Codex", opts.runCodexStatus ?? (() => runCodexLoginStatus())),
+      runAgyUsage: watch("Antigravity", opts.runAgyUsage ?? (() => runAgyUsageStatus())),
+    });
+    const inconclusive = (l: LockCheckResult) => [...failed].some((cli) => l.dependency.startsWith(cli));
+    const blocking = locks.filter((l) => isBlockingLock(l) && !inconclusive(l));
     if (blocking.length > 0) {
       return { status: "blocked", blocking, available: locks.filter((l) => l.state === "ok").map((l) => l.dependency) };
     }
-    const unchecked = locks.filter((l) => l.state === "unchecked");
-    if (unchecked.length > 0) {
-      return { status: "unverified", reason: unchecked.map((l) => `${l.dependency}: ${l.detail ?? "sem detalhe"}`).join("; ") };
+    const unverified = locks.filter((l) => l.state === "unchecked" || (isBlockingLock(l) && inconclusive(l)));
+    if (unverified.length > 0) {
+      const reason = unverified.map((l) => `${l.dependency}: ${l.detail ?? "sem detalhe"}`).join("; ");
+      return { status: "unverified", reason: redactSecrets(reason).slice(0, 600) };
     }
     return { status: "ok" };
   } catch (e) {

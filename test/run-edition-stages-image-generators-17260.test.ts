@@ -66,6 +66,14 @@ describe("#17260 checkImageGenerators (config real do repo)", () => {
     assert.match(n, /codex login --device-auth/);
   });
 
+  it("timeout do `codex login status` / `agy usage` → não verificado, não 'vai falhar'", () => {
+    const timeout: CodexStatusResult = { status: null, error: { code: "ETIMEDOUT", message: "spawnSync ETIMEDOUT" } };
+    assert.equal(checkImageGenerators(locks(OK_AGY, timeout)).status, "unverified");
+    assert.equal(checkImageGenerators(locks(timeout, NO_CODEX)).status, "blocked"); // ausência do Codex é certa
+    assert.equal(checkImageGenerators(locks(timeout, timeout)).status, "unverified");
+    assert.equal(checkImageGenerators(locks(timeout, OK_CODEX)).status, "ok"); // Codex cobre tudo
+  });
+
   it("sonda que lança → não verificado, nunca ok", () => {
     const check = checkImageGenerators(
       locks(OK_AGY, OK_CODEX, {
@@ -104,6 +112,7 @@ describe("#17260 main", () => {
         resolveClaudeBinFn: () => "claude-fake",
         authPreflightFn: () => ({ error: null, warning: null }),
         assertSentinelFn: (() => ({ ok: false, reason: "sentinel_missing" })) as never,
+        imagesStageDoneFn: () => false,
         imageCheckFn: () => {
           checks++;
           return checkImageGenerators(locks(NO_AGY, NO_CODEX));
@@ -140,7 +149,10 @@ describe("#17260 main", () => {
   });
 
   it("Etapa 3 já concluída → não verifica nem avisa", () => {
-    const { log, checks } = run(["--edition", "261228"], { assertSentinelFn: (() => ({ ok: true })) as never });
+    const { log, checks } = run(["--edition", "261228"], {
+      assertSentinelFn: (() => ({ ok: true })) as never,
+      imagesStageDoneFn: () => true,
+    });
     assert.equal(checks, 0);
     assert.ok(!log.some((l) => l.includes("#17260")), JSON.stringify(log));
   });
@@ -153,6 +165,12 @@ describe("#17260 main", () => {
     });
     assert.ok(log.includes("SPAWN"));
     assert.ok(log.some((l) => /NÃO VERIFICADO.*quebrou/.test(l)), JSON.stringify(log));
+  });
+
+  it("teste que esquece o imageCheckFn não chama CLI nenhuma: não verificado", () => {
+    assert.equal(process.env.DIARIA_TEST_SUITE, "1");
+    const { log } = run(["--edition", "261228", "--check-image-generators"], { imageCheckFn: undefined });
+    assert.match(log[0]!, /NÃO VERIFICADO.*nada foi chamado/);
   });
 
   it("--check-image-generators só verifica: sem spawn, exit 0", () => {
