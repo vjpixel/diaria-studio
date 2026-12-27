@@ -18,8 +18,8 @@ name: Markdown guards
 # Este job roda INCONDICIONALMENTE (sem `paths-ignore`, sem `paths:`) —
 # de propósito: o defeito que esta issue conserta É um path filter que
 # pulou o teste errado; adicionar OUTRO path filter aqui reintroduziria a
-# mesma classe de risco. O custo de rodar sempre é desprezível — os 4
-# arquivos abaixo levam ~200ms de execução de teste (medido), a maior
+# mesma classe de risco. O custo de rodar sempre é desprezível — os 5
+# arquivos abaixo levam menos de 1s de execução de teste (medido), a maior
 # parte do tempo do job é checkout/setup-node/npm ci, não a suíte em si.
 on:
   push:
@@ -48,11 +48,13 @@ jobs:
       - run: npm ci
       # Lista explícita, não descoberta automática (#6495 documenta por que
       # `npm test`/`run-tests.ts` evita descoberta assíncrona do runner
-      # nativo) — cada arquivo aqui tem CLAUDE.md como SUJEITO de pelo
-      # menos 1 assert (não é "menciona CLAUDE.md incidentalmente" — ver
+      # nativo). Dos 5, 4 têm CLAUDE.md como SUJEITO de pelo menos 1 assert
+      # (não é "menciona CLAUDE.md incidentalmente" — ver
       # `test/sensitive-path-guard.test.ts`, que cita CLAUDE.md só como
-      # exemplo de path e por isso NÃO entra aqui). Se um novo guard de
-      # conteúdo do CLAUDE.md nascer, adicionar à lista.
+      # exemplo de path e por isso NÃO entra aqui); o 5º,
+      # `check-round-closing-gates-parity-16653`, testa os SKILL.md do
+      # overnight e do develop. Se um novo guard de conteúdo em markdown
+      # nascer, adicionar à lista.
       - run: >-
           node --experimental-strip-types --test
           test/claude-md-size.test.ts

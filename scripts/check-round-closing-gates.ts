@@ -17,6 +17,8 @@
  *
  * Sem `data/sessions/` no diretório de trabalho (worktree), o comando avisa e a
  * cobertura sai incompleta: os gates que leem o registro de sessões nada veem.
+ * O `bloqueio-caducado` lê toda claim como liberada: o `falta` dele pode ser
+ * falso, e o `ok` vira `não verificado`.
  *
  * `não verificado` NÃO muda o exit code (falha de rede não trava o
  * encerramento, como nos gates avulsos), mas aparece no resumo, que então não
@@ -249,6 +251,8 @@ export interface GateResult {
   exit: number | null;
   /** `falta` ou `aviso` em que parte também não foi checada. */
   partial?: boolean;
+  /** Como checar a parte que faltou, quando não é o script avulso. */
+  partialHint?: string;
 }
 
 function lines(text: string): string[] {
@@ -392,7 +396,13 @@ export function runGates(
     }
     const classified = classifyGate(gate, result);
     // Sem o registro, este gate lê toda claim como liberada.
-    return noRegistry && gate.id === "bloqueio-caducado" ? { ...classified, partial: true } : classified;
+    if (!noRegistry || gate.id !== "bloqueio-caducado") return classified;
+    if (classified.status === "ok") {
+      const message = "sem data/sessions/ só parte foi checada; rode do checkout principal.";
+      return { ...classified, status: "não verificado" as const, message };
+    }
+    if (classified.status === "não verificado") return classified;
+    return { ...classified, partial: true, partialHint: "rode do checkout principal" };
   });
   const counts: Record<GateStatus, number> = { ok: 0, falta: 0, aviso: 0, "não verificado": 0 };
   for (const g of gates) counts[g.status]++;
@@ -414,7 +424,7 @@ export function formatReport(report: Report): string {
       g.id,
       ...(g.items.length > 0 ? [`[${g.items.join(", ")}]`] : []),
       ...(g.message ? [`— ${g.message}`] : []),
-      ...(g.partial ? ["(parte não verificada: rode o script avulso)"] : []),
+      ...(g.partial ? [`(parte não verificada: ${g.partialHint ?? "rode o script avulso"})`] : []),
     ];
     return [parts.join(" "), ...g.detail.map((d) => `    | ${d}`)];
   });

@@ -176,11 +176,24 @@ describe("check-round-closing-gates (#16653)", () => {
     assert.equal(report.complete, false);
     assert.equal(report.exitCode, 0);
     assert.match(report.warnings[0]!, /data\/sessions.*bloqueio-caducado pode ser falso/);
-    assert.deepEqual(
-      report.gates.filter((g) => g.partial).map((g) => g.id),
-      ["bloqueio-caducado"],
-    );
+    const stale = report.gates.find((g) => g.id === "bloqueio-caducado")!;
+    assert.equal(stale.status, "não verificado");
+    assert.equal(stale.partial, undefined);
+    assert.match(stale.message, /rode do checkout principal/);
     assert.match(formatReport(report), /cobertura incompleta em check-block-staleness\.ts/);
+  });
+
+  it("sem data/sessions: o falta do bloqueio-caducado sai parcial, com a dica do checkout principal", () => {
+    const exec = fakeExec({
+      "check-block-staleness.ts": { status: 1, stdout: "", stderr: "  #7 (motivo \"x\"): claim liberado\n" },
+    });
+    const report = runGates(plan, "develop", exec, join(dir, "sem-data"));
+    const stale = report.gates.find((g) => g.id === "bloqueio-caducado")!;
+    assert.equal(stale.status, "falta");
+    assert.equal(stale.partial, true);
+    const text = formatReport(report);
+    assert.match(text, /parte não verificada: rode do checkout principal/);
+    assert.doesNotMatch(text, /rode o script avulso/);
   });
 
   it("cada frase de degradação é reconhecida (uma amostra por alternativa)", () => {

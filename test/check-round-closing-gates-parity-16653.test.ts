@@ -2,6 +2,7 @@
  * Paridade entre os gates do agregador e a Fase 2 das duas skills (#16653).
  * Arquivo próprio porque também roda no `markdown-guards.yml`: o `ci.yml`
  * ignora PR que só muda skill.
+ * Só `check-*` e `validate-*` direto em `scripts/` são cobrados.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
