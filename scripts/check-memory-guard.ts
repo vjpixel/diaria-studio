@@ -13,7 +13,11 @@
  * caiu junto.
  *
  * Uso:
- *   npx tsx scripts/check-memory-guard.ts [--min-available-gb N] [--units-in-flight N]
+ *   npx tsx scripts/check-memory-guard.ts [--min-available-gb N] [--units-in-flight N] [--plan {plan.json}]
+ *
+ * `--plan` anexa a medição a `memory_checks` do `plan.json`, em todo veredito,
+ * com `source: "check-memory-guard"` (#17225). Falha ao gravar só avisa no
+ * stderr: o exit code é sempre o veredito de memória.
  *
  * Limiar também por ambiente: `DIARIA_MEM_GUARD_MIN_AVAILABLE_GB` (default 8).
  *
@@ -36,6 +40,9 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { resolveAgainstMainCheckout } from "./lib/main-checkout-root.ts";
+import { writePlanJsonAtomic } from "./lib/plan-local-shadow.ts";
+import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
 import {
   computeSlots,
   describeMemory,
@@ -61,6 +68,25 @@ export interface MemoryGuardDeps {
   now?: () => Date;
 }
 
+/** Anexa a linha medida a `memory_checks`. Nunca lança: o exit code é o veredito. */
+function appendToPlan(rawPath: string, line: string, warn: (msg: string) => void): void {
+  const skip = (why: string) => warn(`[mem-guard] medição não gravada no plano: ${why}`);
+  // `parseArgsWithTrueDefault` devolve "true" para a flag sem valor.
+  if (rawPath === "" || rawPath === "true") return skip("--plan sem caminho");
+  try {
+    const planPath = resolveAgainstMainCheckout(rawPath);
+    recoverPlanFromSafeBackupWithWarning(planPath);
+    const plan: unknown = JSON.parse(readFileSync(planPath, "utf8"));
+    if (plan === null || typeof plan !== "object" || Array.isArray(plan)) return skip("raiz não é um objeto");
+    const checks = (plan as Record<string, unknown>).memory_checks ?? [];
+    if (!Array.isArray(checks)) return skip("memory_checks não é um array");
+    const entry = { ...JSON.parse(line), source: "check-memory-guard" };
+    writePlanJsonAtomic(planPath, JSON.stringify({ ...plan, memory_checks: [...checks, entry] }, null, 2) + "\n");
+  } catch (e) {
+    skip((e as Error).message);
+  }
+}
+
 /** Núcleo injetável; devolve o exit code. */
 export function runMemoryGuard(
   args: Record<string, string>,
@@ -78,20 +104,21 @@ export function runMemoryGuard(
   let heavyPending: number | null = null;
   const slotsFor = (usage: MemoryUsage) =>
     computeSlots(usage.availableBytes, unitsInFlight ?? 0, heavyPending ?? 0);
-  const record = (veredito: MemoryGuardVerdict, usage: MemoryUsage | null, motivo?: string) =>
-    deps.log(
-      JSON.stringify({
-        at: (deps.now?.() ?? new Date()).toISOString(),
-        veredito,
-        mem_available_gib: toGib(usage?.availableBytes ?? null),
-        swap_free_gib: toGib(usage?.swapFreeBytes ?? null),
-        min_available_gib: toGib(minAvailableBytes),
-        units_in_flight: unitsInFlight,
-        heavy_pending_gib: toGib(heavyPending),
-        vagas: usage === null ? null : slotsFor(usage),
-        motivo,
-      }),
-    );
+  const record = (veredito: MemoryGuardVerdict, usage: MemoryUsage | null, motivo?: string) => {
+    const line = JSON.stringify({
+      at: (deps.now?.() ?? new Date()).toISOString(),
+      veredito,
+      mem_available_gib: toGib(usage?.availableBytes ?? null),
+      swap_free_gib: toGib(usage?.swapFreeBytes ?? null),
+      min_available_gib: toGib(minAvailableBytes),
+      units_in_flight: unitsInFlight,
+      heavy_pending_gib: toGib(heavyPending),
+      vagas: usage === null ? null : slotsFor(usage),
+      motivo,
+    });
+    deps.log(line);
+    if (args.plan !== undefined) appendToPlan(args.plan, line, deps.warn);
+  };
   const unknown = (why: string): number => {
     deps.warn(`[mem-guard] ${why}; seguindo sem o guard (exit 2).`);
     record("unknown", null);
