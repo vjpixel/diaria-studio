@@ -54,8 +54,8 @@ on:
         type: string
         default: ""
     secrets:
-      # #12119: qual token da Cloudflare é este (nome, ID, permissões) e como
-      # conferir que o secret do GitHub bate com o do Doppler/.env:
+      # #12119: qual token da Cloudflare é este (só do CI, diferente do
+      # que está no Doppler/.env, #16375), permissões e como conferir:
       # docs/secret-rotation.md, seção CLOUDFLARE_WORKERS_TOKEN.
       CLOUDFLARE_WORKERS_TOKEN:
         required: true
