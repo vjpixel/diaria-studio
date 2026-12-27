@@ -7,8 +7,8 @@
  * mesma família de termo da tabela do #8350; 15 pela regex ampla
  * `marco legal|PL da IA|2\.?338|Aguinaldo Ribeiro`, que pega também as
  * edições que chamam o projeto só de "lei de regulação da IA" com o relator
- * nomeado. 12 entraram depois da leitura manual (a 13ª, de 17/12/2026, entrou
- * em 27/12/2026, #17178). Ficaram de fora:
+ * nomeado. 12 entraram depois da leitura manual (as de 17, 18 e 22/12/2026
+ * entraram em 27/12/2026, #17178). Ficaram de fora:
  *
  *   - 22/05/2026 ("Senado aprova marco legal da IA no Brasil",
  *     `soberania-ia-pu-blica-nacional`): a edição tratou como notícia do mês
@@ -151,6 +151,22 @@ const MENTIONS: EntityContent["mentions"] = [
     summary:
       "Por 298 votos a 154, a Câmara aprovou a urgência do projeto, que ficou liberado para votação direta no plenário, sem passar pelas comissões e ainda sem relatório apresentado. PL, Missão e Novo criticaram a pressa, e a federação PSOL-Rede votou a favor sem compromisso com o mérito.",
   },
+  {
+    date: "2026-12-18",
+    headline: "Marco da IA: 32 entidades pedem adiamento",
+    editionUrl: "https://diar.ia.br/p/hackers-admitem-usar-chatgpt-e-claude-em-extorsoes",
+    editionTitle: "Hackers admitem usar ChatGPT e Claude em extorsões",
+    summary:
+      "Segundo minuta de carta obtida pela Exame, 32 entidades queriam ao menos 15 dias entre a divulgação do texto final e a votação, além de uma audiência pública. O parecer de Aguinaldo Ribeiro reduzia de 24 para 12 meses o prazo geral de adaptação, com exceções.",
+  },
+  {
+    date: "2026-12-22",
+    headline: "PL da IA: Após adiamento da votação na Câmara, relator defende conselho criticado por big techs",
+    editionUrl: "https://diar.ia.br/p/agentes-da-openai-largam-tarefa-por-poesia-e-casamento",
+    editionTitle: 'Agentes da OpenAI largam tarefa por poesia e "casamento"',
+    summary:
+      "No Radar: a votação na Câmara ficou para fevereiro de 2027. O relator Aguinaldo Ribeiro defendeu o conselho regulador presidido pela Casa Civil e admitiu rever a multa de até 2% do faturamento global.",
+  },
 ];
 
 /** Nota de metodologia DERIVADA de `MENTIONS` — mesma disciplina de
@@ -171,7 +187,7 @@ export function getPl2338Entity(): EntityContent {
       "O PL 2338/2023, o Marco Legal da IA, na cobertura da diar.ia.br: direitos autorais, votações adiadas na Câmara e o que o texto prevê.",
     introHeading: "Em que pé está o Marco Legal da IA, o PL 2338?",
     introParagraph:
-      "O PL 2338/2023, conhecido como Marco Legal da IA, é o projeto que define regras para sistemas de inteligência artificial no Brasil. Pela tramitação oficial do Senado, a Casa aprovou o texto em 10 de dezembro de 2024, e desde então ele está na Câmara dos Deputados. A diar.ia.br acompanhou essa etapa a partir da audiência sobre direitos autorais de setembro de 2025. A votação foi marcada para fevereiro de 2026 e depois para 27 de maio, sem acontecer. Em maio, mais de 50 entidades culturais protestaram contra a retirada do capítulo de direitos autorais. Em junho, Hugo Motta, presidente da Câmara, quis levar o texto a voto, e o relator passou a negociar a redação com os senadores. A versão em discussão classifica sistemas por risco e prevê multas de até 2% do faturamento. Em agosto de 2026 o projeto seguia parado, e a ANPD e os reguladores setoriais começaram a criar regras por conta própria. Em dezembro, a Câmara aprovou a urgência, o que permite votar o texto direto no plenário, ainda sem relatório. Esta página reúne, em ordem cronológica, cada vez que o projeto apareceu nas edições da diária.",
+      "O PL 2338/2023, conhecido como Marco Legal da IA, é o projeto que define regras para sistemas de inteligência artificial no Brasil. Pela tramitação oficial do Senado, a Casa aprovou o texto em 10 de dezembro de 2024, e desde então ele está na Câmara dos Deputados. A diar.ia.br acompanhou essa etapa a partir da audiência sobre direitos autorais de setembro de 2025. A votação foi marcada para fevereiro de 2026 e depois para 27 de maio, sem acontecer. Em maio, mais de 50 entidades culturais protestaram contra a retirada do capítulo de direitos autorais. Em junho, Hugo Motta, presidente da Câmara, quis levar o texto a voto, e o relator passou a negociar a redação com os senadores. A versão em discussão classifica sistemas por risco e prevê multas de até 2% do faturamento. Em agosto de 2026 o projeto seguia parado, e a ANPD e os reguladores setoriais começaram a criar regras por conta própria. Em dezembro, a Câmara aprovou a urgência, o que permite votar o texto direto no plenário. Depois do parecer do relator e de um pedido de adiamento de 32 entidades, a votação ficou para fevereiro de 2027, e o relator admitiu rever a multa. Esta página reúne, em ordem cronológica, cada vez que o projeto apareceu nas edições da diária.",
     mentions: MENTIONS,
     faq: [
       {
@@ -182,7 +198,7 @@ export function getPl2338Entity(): EntityContent {
       {
         question: "Em que fase está o Marco Legal da IA?",
         answer:
-          "O Senado aprovou o texto em 10 de dezembro de 2024, segundo a [tramitação oficial](https://www25.senado.leg.br/web/atividade/materias/-/materia/157233), e o enviou à Câmara dos Deputados. Lá, a votação foi marcada para fevereiro de 2026 e depois para 27 de maio, sem se concretizar, e em junho Hugo Motta, presidente da Câmara, quis levar o texto a voto. Na menção mais recente desta página, em dezembro de 2026, a Câmara tinha aprovado a urgência, por 298 votos a 154, o que libera a votação direta no plenário, mas ainda não havia relatório nem aprovação do texto.",
+          "O Senado aprovou o texto em 10 de dezembro de 2024, segundo a [tramitação oficial](https://www25.senado.leg.br/web/atividade/materias/-/materia/157233), e o enviou à Câmara dos Deputados. Lá, a votação foi marcada para fevereiro de 2026 e depois para 27 de maio, sem se concretizar, e em junho Hugo Motta, presidente da Câmara, quis levar o texto a voto. Em dezembro de 2026, a Câmara aprovou a urgência, por 298 votos a 154, o que libera a votação direta no plenário. Na menção mais recente desta página, de 22 de dezembro, a votação tinha ficado para fevereiro de 2027.",
       },
       {
         question: "O que o projeto diz sobre direitos autorais no treino de IA?",

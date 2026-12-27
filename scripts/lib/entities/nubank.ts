@@ -94,7 +94,7 @@ const MENTIONS: EntityContent["mentions"] = [
     editionUrl: "https://diar.ia.br/p/nubank-deixa-assistentes-lerem-sua-conta",
     editionTitle: "Nubank deixa assistentes lerem sua conta",
     summary:
-      "O Nubank para IAs, um conector MCP, permite que o ChatGPT e outros agentes leiam saldo, fatura e movimentações e gerem QR Code de Pix, mas o pagamento só sai no app do banco. A liberação era gradual, para clientes Croma e Ultravioleta.",
+      "O Nubank para IAs, um conector MCP, permite que assistentes como o ChatGPT (ainda com lista de espera) leiam saldo, fatura e movimentações e gerem QR Code de Pix, mas o pagamento só sai no app do banco. A liberação era gradual, para clientes Croma e Ultravioleta, e segundo o banco o conector funciona em qualquer agente de IA.",
   },
 ];
 
@@ -112,10 +112,10 @@ export function getNubankEntity(): EntityContent {
     slug: "nubank",
     name: "Nubank",
     metaDescription:
-      "O Nubank na cobertura da diar.ia.br: da compra da Hyperplane ao assistente financeiro, ao Nu Smart Invest, aos cortes no antifraude e à IA de livre escolha.",
+      "O Nubank na cobertura da diar.ia.br: da compra da Hyperplane ao assistente financeiro, ao Nu Smart Invest, aos cortes no antifraude e à IA lendo a conta.",
     introHeading: "Como o Nubank está usando IA?",
     introParagraph:
-      "O Nubank aparece na cobertura da diar.ia.br em várias frentes de IA. A primeira menção é uma aquisição: a Hyperplane, startup de IA bancária criada por um brasileiro que largou Stanford. Depois vieram os produtos, um assistente financeiro pessoal para mais de 100 milhões de clientes e o Nu Smart Invest, que dá nota de até mil pontos à carteira de investimentos. O banco também mudou a forma de contratar, com a exigência de \"mentalidade de IA\" e um programa de estágio na área, e em julho de 2026 o fundador David Vélez entrou para o conselho da OpenAI. Em novembro veio a menção menos confortável, a demissão de parte do time antifraude depois que a IA encolheu a fila de reclamações sobre golpes, e em dezembro o plano de deixar o cliente usar a IA que preferir para cuidar da conta virou produto: o Nubank para IAs, que deixa assistentes como o ChatGPT lerem a conta, com o pagamento restrito ao app do banco. Esta página reúne, em ordem cronológica, cada vez que o Nubank apareceu nas edições da diária.",
+      "O Nubank aparece na cobertura da diar.ia.br em várias frentes de IA. A primeira menção é uma aquisição: a Hyperplane, startup de IA bancária criada por um brasileiro que largou Stanford. Depois vieram os produtos, um assistente financeiro pessoal para mais de 100 milhões de clientes e o Nu Smart Invest, que dá nota de até mil pontos à carteira de investimentos. O banco também mudou a forma de contratar, com a exigência de \"mentalidade de IA\" e um programa de estágio na área, e em julho de 2026 o fundador David Vélez entrou para o conselho da OpenAI. Em novembro veio a menção menos confortável, a demissão de parte do time antifraude depois que a IA encolheu a fila de reclamações sobre golpes, e em dezembro o plano de deixar o cliente usar a IA que preferir para cuidar da conta ganhou forma no Nubank para IAs, que deixa assistentes como o ChatGPT lerem a conta, com o pagamento restrito ao app do banco. Esta página reúne, em ordem cronológica, cada vez que o Nubank apareceu nas edições da diária.",
     mentions: MENTIONS,
     faq: [
       {
