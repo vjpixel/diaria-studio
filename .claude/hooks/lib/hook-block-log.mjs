@@ -8,10 +8,10 @@
 // exatamente ela). A mensagem de deny NUNCA é gravada: várias interpolam
 // comando, caminho ou trecho do input.
 
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appendHookRunLog } from "./hook-run-log.mjs";
 
 /** Motivo fixo por hook que bloqueia. Hook novo que nega entra aqui. */
 export const HOOK_BLOCK_MOTIVOS = Object.freeze({
@@ -42,6 +42,7 @@ export const HOOK_BLOCK_MOTIVOS = Object.freeze({
 });
 
 const LIB_DIR = dirname(fileURLToPath(import.meta.url));
+const WRITER = join(LIB_DIR, "hook-block-log-writer.mjs");
 
 /** Checkout principal quando `root` é worktree vinculado. Só disco: sem subprocesso, para não atrasar o deny. */
 export function mainCheckoutRoot(root) {
@@ -56,6 +57,11 @@ export function mainCheckoutRoot(root) {
   }
 }
 
+/** Sob o test runner só grava com raiz explícita. Só lê o env: seguro no processo que decide. */
+export function hookBlockLogDisabled(env = process.env) {
+  return !env.DIARIA_HOOK_BLOCK_LOG_ROOT && Boolean(env.NODE_TEST_CONTEXT || env.DIARIA_TEST_SUITE === "1");
+}
+
 /**
  * Raiz onde gravar, ou `null` para não gravar. Sob o test runner só grava com
  * `DIARIA_HOOK_BLOCK_LOG_ROOT` (tmpdir do teste). Sem `data/` não cria o
@@ -63,30 +69,34 @@ export function mainCheckoutRoot(root) {
  */
 export function hookBlockLogRoot(env = process.env, libDir = LIB_DIR) {
   if (env.DIARIA_HOOK_BLOCK_LOG_ROOT) return env.DIARIA_HOOK_BLOCK_LOG_ROOT;
-  if (env.NODE_TEST_CONTEXT || env.DIARIA_TEST_SUITE === "1") return null;
+  if (hookBlockLogDisabled(env)) return null;
   const root = mainCheckoutRoot(join(libDir, "..", "..", ".."));
   return existsSync(join(root, "data")) ? root : null;
 }
 
 /**
- * Grava um bloqueio. Nunca lança.
+ * Manda gravar um bloqueio. Nunca lança e nunca toca `data/`: quem grava é um
+ * filho `detached` que ninguém espera. Disco travado aqui mataria o hook por
+ * timeout, e hook morto LIBERA o comando.
  * @param {string} hook nome do arquivo do hook (com ou sem `.mjs`)
  * @param {unknown} reason texto do deny; só é comparado, nunca gravado
  * @param {Record<string, unknown>} [constants] exports do hook
  */
 export function logHookBlock(hook, reason, constants = {}, { env = process.env } = {}) {
   try {
-    const root = hookBlockLogRoot(env);
-    if (root === null) return;
+    if (hookBlockLogDisabled(env)) return;
     const name = String(hook).replace(/\.mjs$/, "");
     const codigo =
       Object.keys(constants).find((k) => k.includes("REASON") && typeof constants[k] === "string" && constants[k] === reason) ??
       "dinamico";
-    appendHookRunLog(root, name, "info", "hook_block", {
-      hook: name,
-      motivo: HOOK_BLOCK_MOTIVOS[name] ?? "sem motivo cadastrado",
-      codigo,
+    const event = { hook: name, motivo: HOOK_BLOCK_MOTIVOS[name] ?? "sem motivo cadastrado", codigo };
+    const child = spawn(process.execPath, [WRITER, JSON.stringify(event), env.DIARIA_HOOK_BLOCK_LOG_ROOT ?? ""], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
     });
+    child.on("error", () => {});
+    child.unref();
   } catch {
     // o registro nunca muda a decisão do hook
   }

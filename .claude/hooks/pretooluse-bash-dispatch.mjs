@@ -60,7 +60,7 @@ import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
-import { hookBlockLogRoot, logHookBlock } from "./lib/hook-block-log.mjs";
+import { hookBlockLogDisabled, logHookBlock } from "./lib/hook-block-log.mjs";
 
 const HOOK_DIR = dirname(fileURLToPath(import.meta.url));
 const WORKER_SCRIPT = join(HOOK_DIR, "pretooluse-bash-dispatch-worker.mjs");
@@ -660,7 +660,8 @@ export function runGuards(
 
 /** Um `hook_block` por guard que negou (#16655). Pendente encerrado numa saída antecipada não conta. */
 async function logDenies(outputs, { guards = GUARDS, hooksDir = HOOK_DIR } = {}) {
-  if (hookBlockLogRoot() === null) return;
+  // Só carrega o código dos guards; quem toca `data/` é o filho do logHookBlock.
+  if (hookBlockLogDisabled()) return;
   for (const [i, out] of outputs.entries()) {
     if (!isDeny(out)) continue;
     let constants = {};
