@@ -12,7 +12,9 @@
 # desmontado, sentinela/--check-access, --max-delete, retry de 401 do
 # #12412, filtro instalado só no --resync do #12396, carimbos
 # last-run/last-success), ligando a restauração do original sumido em conflito
-# sem vencedor (#16585) e trocando por env só o que é desta instância:
+# sem vencedor (#16585) e a nova tentativa do `--resync` quando só
+# `sessions/` divergiu (#17221, até 3; ~17 min cada), e trocando por env só o
+# que é desta instância:
 #
 #   GDRIVE_DATA_REMOTE     remote:pasta       default gdrive-diaria:diaria-studio-data
 #   GDRIVE_DATA_LOCAL      pasta local        default /mnt/hd-sata/GoogleDrive-diaria/diaria-studio-data
@@ -67,15 +69,24 @@
 # Isolamento do ambiente: TODAS as GDRIVE_* do bisync grande que chegarem
 # pelo ambiente são sobrescritas ou removidas aqui — um `GDRIVE_STATE_DIR`,
 # `GDRIVE_SENTINEL` ou `GDRIVE_AUTH_RETRY_*` exportado no shell para o bisync
-# grande nunca vale para o de data/. A sentinela é sempre
+# grande nunca vale para o de data/. O teto da nova tentativa por `sessions/`
+# só muda por GDRIVE_DATA_SESSIONS_RETRY_MAX (só ambiente; `0` desliga).
+# A sentinela é sempre
 # `.diaria-bisync-sentinel`; retry de 401 e mountpoint só mudam por
 # GDRIVE_DATA_AUTH_RETRY_MAX / GDRIVE_DATA_AUTH_RETRY_DELAY /
 # GDRIVE_DATA_MOUNTPOINT_CMD (só ambiente, para teste). RCLONE_BIN continua
 # herdável: é o mesmo binário nos dois bisyncs (default ~/.local/bin/rclone).
 #
 # Uso manual (no `300`, timer parado para --resync/--force):
-#   sh scripts/systemd/gdrive-data-bisync.sh --resync
+#   sh scripts/systemd/gdrive-data-bisync.sh --resync --resync-mode newer
 #   sh scripts/systemd/gdrive-data-bisync.sh --dry-run
+#
+# `--resync` de data/ (#17221): passe `--resync-mode newer`. Sem modo, o
+# default (path1) pode sobrescrever com o Drive, já na 1ª tentativa, o que uma
+# sessão gravou. Com as novas tentativas são até 4 rodadas de ~17 min: passa de
+# 1 h, acima dos 30 min de atraso do alarme (scripts/lib/gdrive-sync-alarm.ts),
+# que pode disparar durante o resync. Tentativa abortada e depois recuperada
+# deixa `last-abort.json` recente.
 
 set -u
 
@@ -267,6 +278,10 @@ GDRIVE_WORKDIR="$DATA_WORKDIR"
 export GDRIVE_MOUNT GDRIVE_REMOTE GDRIVE_LOCAL GDRIVE_FILTERS GDRIVE_STATE_DIR GDRIVE_WORKDIR
 # Só em data/ (#16585): original sumido em conflito sem vencedor volta.
 export GDRIVE_RESTORE_CONFLICTS=1
+# Só em data/ (#17221): `sessions/` é o registro de sessões, gravado o tempo
+# todo. Atribuição direta: valor herdado do ambiente nunca vale.
+GDRIVE_SESSIONS_RETRY_MAX="${GDRIVE_DATA_SESSIONS_RETRY_MAX:-3}"
+export GDRIVE_SESSIONS_RETRY_MAX
 
 # Variáveis do bisync grande que não se aplicam aqui (ver cabeçalho).
 unset GDRIVE_SENTINEL GDRIVE_AUTH_RETRY_MAX GDRIVE_AUTH_RETRY_DELAY GDRIVE_MOUNTPOINT_CMD GDRIVE_MAX_DELETE
