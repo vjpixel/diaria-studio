@@ -1,9 +1,9 @@
 /** #17225: a medição do guard não pode depender de cópia manual para o `plan.json`. */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { runMemoryGuard } from "../scripts/check-memory-guard.ts";
 
 function setup(t: TestContext, content?: string) {
@@ -79,6 +79,21 @@ for (const [caso, content] of [
     else assert.equal(readFileSync(plan, "utf8"), content);
   });
 }
+
+test("--plan com plano de overnight encerrado: avisa e não grava", (t) => {
+  const rodada = join(dirname(setup(t)), "overnight", "261227");
+  mkdirSync(rodada, { recursive: true });
+  const plan = join(rodada, "plan.json");
+  const content = JSON.stringify({ issues: [], ended_at: "2026-12-27T11:00:00Z" });
+  writeFileSync(plan, content);
+  for (const [gib, code] of [[24, 0], [4, 1]] as const) {
+    const r = run({ "units-in-flight": "0", plan }, gib);
+    assert.equal(r.code, code);
+    assert.equal(r.logs.length, 1);
+    assert.match(r.warns, /medição não gravada no plano/);
+  }
+  assert.equal(readFileSync(plan, "utf8"), content);
+});
 
 test("--plan sem caminho avisa e mantém o veredito", () => {
   const r = run({ "units-in-flight": "0", plan: "true" }, 24);

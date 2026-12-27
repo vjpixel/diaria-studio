@@ -39,6 +39,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { resolveAgainstMainCheckout } from "./lib/main-checkout-root.ts";
 import { writePlanJsonAtomic } from "./lib/plan-local-shadow.ts";
@@ -78,6 +79,10 @@ function appendToPlan(rawPath: string, line: string, warn: (msg: string) => void
     recoverPlanFromSafeBackupWithWarning(planPath);
     const plan: unknown = JSON.parse(readFileSync(planPath, "utf8"));
     if (plan === null || typeof plan !== "object" || Array.isArray(plan)) return skip("raiz não é um objeto");
+    // `writePlanJsonAtomic` descarta a escrita em plano de overnight encerrado sem lançar.
+    if (basename(dirname(dirname(planPath))) === "overnight" && (plan as Record<string, unknown>).ended_at) {
+      return skip("plano encerrado (ended_at)");
+    }
     const checks = (plan as Record<string, unknown>).memory_checks ?? [];
     if (!Array.isArray(checks)) return skip("memory_checks não é um array");
     const entry = { ...JSON.parse(line), source: "check-memory-guard" };

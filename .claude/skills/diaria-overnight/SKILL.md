@@ -691,7 +691,7 @@ Triagem dos findings:
        --plan data/overnight/{AAMMDD}/plan.json
      ```
      O script lê o campo `timeline` de cada issue no `plan.json` e imprime a tabela markdown `unidade | início | fim | duração | fix-iterations` + total da rodada + unidade mais lenta. Degrada graciosamente: issues sem campo `timeline` (rodadas anteriores ao #2099 ou unidades interrompidas) aparecem na tabela com `—` nos campos de horário e duração — a tabela nunca quebra. Esta seção é a fonte primária de observabilidade de tempo; `plan.json` é a fonte do relatório (pós-compaction o run-log pode ser grande),
-   - **Memória (#16803)** — de `memory_checks`: medições, quantas `low`/`sem-vaga` e o menor `mem_available_gib`; `preempted_by: "memoria"` se houve. As linhas `source: "record-overnight-wave"` repetem a medição feita antes da onda: fora das duas contagens (entram só no menor `mem_available_gib`).
+   - **Memória (#16803)** — de `memory_checks`: medições, quantas `low`/`sem-vaga` e o menor `mem_available_gib`; `preempted_by: "memoria"` se houve. As linhas `source: "record-overnight-wave"` são outra medição, feita na gravação da onda: fora das duas contagens (entram só no menor `mem_available_gib`); citar à parte as que saírem `low`.
    - **Ondas da rodada (#8496)** — resumo da PRÓPRIA rodada a partir de `plan.waves[]` (#8486/#8492), pra o A/B do teto (3→6 no #8486, 6→10 no #10821) não depender de ninguém agregar isso à mão depois:
      ```bash
      npx tsx scripts/report-overnight-waves.ts --plan data/overnight/{AAMMDD}/plan.json

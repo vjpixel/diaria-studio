@@ -695,7 +695,8 @@ aqui.
    data/continuo/{AAMMDD}/plan.json` (standalone; N =
    subagentes já despachados que ainda não retornaram) antes de unidade nova,
    fixer, retomada e re-despacho. O `--plan` anexa a medição a
-   `memory_checks`: não copiar a linha à mão. Linha `source:
+   `memory_checks`: não copiar a linha à mão, salvo se o stderr avisar
+   `medição não gravada no plano`. Linha `source:
    "record-overnight-wave"` (`vagas: null`) é a medição automática de onda,
    não despacho separado nem sinal de limite por memória. Exit codes, espera
    e teto de 6 medições: igual ao guard de memória do passo 2 da Fase 1 de
