@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { evaluate, isGhPublishCommand } from "../.claude/hooks/block-gh-comment-secrets.mjs";
 import { scanPush } from "../scripts/hooks/pre-push-scan.mjs";
+import { cpuMs } from "./_helpers/cpu-ms.ts";
 
 // amostra SINTÉTICA montada em runtime
 const SECRET = "sk_" + "live_" + "a1B2c3D4".repeat(4);
@@ -193,9 +194,10 @@ describe("#16473 (review da PR #16500)", () => {
   });
   it("curinga com muitos asteriscos não retrocede", () => {
     const d = disk({ [`/w/${"a".repeat(200)}`]: "limpo" });
-    const start = Date.now();
+    const start = cpuMs();
     assert.match(d.run(`gh release create v1 ${"a*".repeat(12)}b`) ?? "", /#16378/);
-    assert.ok(Date.now() - start < 500, `${Date.now() - start} ms`);
+    const spent = cpuMs() - start;
+    assert.ok(spent < 500, `${spent} ms de CPU`);
   });
   it("heredoc ou < em estágio anterior não torna o produtor legível", () => {
     const d = disk({ "/w/ok.md": "limpo", "/w/s.md": dirty });

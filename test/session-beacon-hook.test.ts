@@ -20,6 +20,7 @@ import { spawnSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { childClosed } from "./_helpers/child-closed.ts";
 
 import {
   BEACON_KIND,
@@ -1106,6 +1107,7 @@ describe("#6952 — escrita concorrente durante a janela read→write do beacon"
     // Passo 3 — no meio disso a sessão faz outra tool call e o beacon dispara,
     // com caminho novo pra não cair no throttle.
     const child = spawn(process.execPath, [hookPath], { stdio: ["pipe", "pipe", "pipe"] });
+    const closed = childClosed(child);
     child.stdin.end(
       JSON.stringify({
         session_id: sessionId,
@@ -1133,7 +1135,7 @@ describe("#6952 — escrita concorrente durante a janela read→write do beacon"
     unlinkSync(lockPath);
 
     // Passo 6 — o beacon acorda, relê o estado FRESCO (com grant) e escreve.
-    const status: number = await new Promise((r) => child.on("close", (c) => r(c ?? 0)));
+    const status = await closed;
     assert.equal(status, 0, "o beacon nunca deve falhar a chamada de ferramenta");
 
     const after = JSON.parse(readFileSync(recordPath, "utf8"));
@@ -1163,6 +1165,7 @@ describe("#6952 — escrita concorrente durante a janela read→write do beacon"
     acquire(lockPath);
 
     const child = spawn(process.execPath, [hookPath], { stdio: ["pipe", "pipe", "pipe"] });
+    const closed = childClosed(child);
     child.stdin.end(
       JSON.stringify({
         session_id: sessionId,
@@ -1188,7 +1191,7 @@ describe("#6952 — escrita concorrente durante a janela read→write do beacon"
     renameSync(tmp, recordPath);
     unlinkSync(lockPath);
 
-    await new Promise((r) => child.on("close", r));
+    assert.equal(await closed, 0, "o beacon nunca deve falhar a chamada de ferramenta");
 
     const after = JSON.parse(readFileSync(recordPath, "utf8"));
     assert.deepEqual(after.claimed_issues, [6952], "a claim foi apagada pelo beacon");
@@ -1302,6 +1305,7 @@ describe("#6952 — beacon e session-registry se excluem mutuamente no mesmo reg
     // `interactive-*` paralelo) porque `findExistingSessionFile` acha o
     // registro da sessão por sessionId, qualquer que seja o kind.
     const beacon = spawn(process.execPath, [hookPath], { stdio: ["pipe", "pipe", "pipe"] });
+    const beaconClosed = childClosed(beacon);
     beacon.stdin.end(
       JSON.stringify({
         session_id: sessionId,
@@ -1315,6 +1319,7 @@ describe("#6952 — beacon e session-registry se excluem mutuamente no mesmo reg
        "claim-issue", "--issue", "6952", "--kind", "overnight", "--session-id", sessionId],
       { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
     );
+    const claimClosed = childClosed(claim);
 
     // Com o lock retido, NENHUM dos dois pode ter escrito.
     await new Promise((r) => setTimeout(r, 1500));
@@ -1329,10 +1334,7 @@ describe("#6952 — beacon e session-registry se excluem mutuamente no mesmo reg
 
     unlinkSync(lockPath);
 
-    const [beaconStatus, claimStatus] = await Promise.all([
-      new Promise<number>((r) => beacon.on("close", (c) => r(c ?? 0))),
-      new Promise<number>((r) => claim.on("close", (c) => r(c ?? 0))),
-    ]);
+    const [beaconStatus, claimStatus] = await Promise.all([beaconClosed, claimClosed]);
     assert.equal(beaconStatus, 0, "o beacon nunca falha a chamada de ferramenta");
     assert.equal(claimStatus, 0, "o claim-issue deve suceder depois de esperar");
 

@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cpuMs } from "./_helpers/cpu-ms.ts";
 import { withIsolatedGhConfig } from "./_helpers/isolated-gh-config.ts";
 // @ts-expect-error hook .mjs sem .d.mts
 import { machineTag } from "../.claude/hooks/block-gh-pr-merge-subagent.mjs";
@@ -154,8 +155,9 @@ describe("#17189: a tradução só acrescenta e custa tempo linear", () => {
     const units = ["@(", "[(", "=(", "( ", "@( & ", "( & \"", "(g-", "(gh-"];
     const commands = units.map((u) => `gh ${u.repeat(16_000)}`);
     commands.push(`gh (${" ".repeat(64_000)}x`, `gh (${"gh-".repeat(20_000)}`);
-    const start = performance.now();
+    const start = cpuMs();
     for (const command of commands) powershellToBash(command);
-    assert.ok(performance.now() - start < 5_000);
+    const spent = cpuMs() - start;
+    assert.ok(spent < 5_000, `${spent} ms de CPU`);
   });
 });
