@@ -179,6 +179,26 @@ describe("coleta LinkedIn e Threads (#16966)", () => {
     }
   });
 
+  it("URN vai codificado no path do networkSizes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "collect-"));
+    try {
+      const urls: string[] = [];
+      const spy = (async (url: string) => {
+        urls.push(url);
+        return fetchImpl(url);
+      }) as unknown as typeof fetch;
+      await collectSocialFollowers({ outputPath: join(dir, "f.jsonl"), env, fetchImpl: spy, config: {} });
+      // Protocolo Rest.li 2.0.0: com `:` cru a API responde "Syntax exception in path variables".
+      // https://learn.microsoft.com/en-us/linkedin/shared/api-guide/concepts/protocol-version
+      assert.equal(
+        urls.find((u) => u.includes("linkedin")),
+        "https://api.linkedin.com/rest/networkSizes/urn%3Ali%3Aorganization%3A123?edgeType=COMPANY_FOLLOWED_BY_MEMBER",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("data em BRT, amostra manual sinalizada e resposta não-JSON nomeada", async () => {
     const dir = mkdtempSync(join(tmpdir(), "collect-"));
     try {

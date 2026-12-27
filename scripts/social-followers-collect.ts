@@ -6,6 +6,9 @@
  * LinkedIn: `GET /rest/networkSizes/{urn}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`
  * → `firstDegreeSize`; exige `rw_organization_admin`
  * (https://learn.microsoft.com/en-us/linkedin/marketing/community-management/organizations/organization-lookup-api).
+ * O `{urn}` vai codificado (`%3A`): cru, o protocolo 2.0.0 responde `Syntax
+ * exception in path variables`, apesar do exemplo daquela página
+ * (https://learn.microsoft.com/en-us/linkedin/shared/api-guide/concepts/protocol-version).
  * Threads: `GET /{user-id}/threads_insights?metric=followers_count` →
  * `data[].total_value.value`; exige `threads_basic` + `threads_manage_insights`
  * (https://developers.facebook.com/docs/threads/insights). TikTok e X não têm
@@ -258,7 +261,7 @@ export async function collectSocialFollowers(opts: CollectOptions = {}): Promise
         if (!ORG_URN_RE.test(urn)) return { followersCount: null, error: "LINKEDIN_AUTHOR_URN não é urn:li:organization:{id}" };
         return fetchTotal(
           fetchImpl,
-          `https://api.linkedin.com/rest/networkSizes/${urn}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`,
+          `https://api.linkedin.com/rest/networkSizes/${encodeURIComponent(urn)}?edgeType=COMPANY_FOLLOWED_BY_MEMBER`,
           restHeaders(token, env.LINKEDIN_API_VERSION || defaultLinkedInApiVersion(now())),
           (b) => (b as { firstDegreeSize?: unknown }).firstDegreeSize,
           "firstDegreeSize",
