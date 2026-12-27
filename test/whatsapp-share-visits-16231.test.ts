@@ -4,7 +4,11 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { classifyShareVisit } from "../scripts/lib/shared/whatsapp-share-visits.ts";
+import {
+  classifyShareVisit,
+  SHARE_VISIT_TTL_SECONDS,
+  shareVisitKeyForRequest,
+} from "../scripts/lib/shared/whatsapp-share-visits.ts";
 import {
   argError,
   buildReport,
@@ -83,6 +87,36 @@ describe("#16231 contador no Worker site", () => {
     await visit(`https://diar.ia.br/?${q}&utm_campaign=261216`, BROWSER, e);
     await visit(URL_BOTAO, BROWSER, e, "HEAD");
     assert.equal(shareKeys(store).length, 0);
+  });
+
+  it("#17267: só conta data AAMMDD que existe e não passa de D+1", () => {
+    const day = "2026-12-31";
+    const key = (campaign: string) =>
+      shareVisitKeyForRequest(
+        new URL(`https://diar.ia.br/p/x?utm_source=whatsapp&utm_medium=share&utm_campaign=${campaign}`),
+        BROWSER,
+        day,
+      );
+    for (const ok of ["261231", "270101", "261001", "250102"]) assert.ok(key(ok), ok);
+    // mês 00 e 13, dia 00 e 32, 30/02, D+2 e datas distantes
+    for (const no of ["261301", "260001", "261200", "261232", "260230", "270102", "991231", "999999", "000000"]) {
+      assert.equal(key(no), null, no);
+    }
+  });
+
+  it("#17267: o contador do WhatsApp grava com prazo; o de /edicao segue sem", async () => {
+    const puts: [string, unknown][] = [];
+    const e = env(new Map());
+    e.CURSOS_SUBSCRIBERS = {
+      get: async () => null,
+      put: async (k: string, _v: string, opts?: unknown) => void puts.push([k, opts]),
+    } as unknown as Env["CURSOS_SUBSCRIBERS"];
+    await visit(URL_BOTAO, BROWSER, e);
+    await visit("https://diar.ia.br/edicao", BROWSER, e);
+    assert.equal(puts.length, 2);
+    assert.match(puts[0][0], /^counter:wa-share:/);
+    assert.deepEqual(puts[0][1], { expirationTtl: SHARE_VISIT_TTL_SECONDS });
+    assert.equal(puts[1][1], undefined);
   });
 
   it("o 307 da barra final não conta; o fallback do Kit (404) conta", async () => {

@@ -13,7 +13,9 @@
  *   --desde  1ª edição considerada medida (default: dia do 1º contador no KV).
  *
  * A contagem de visitas é um piso: o Worker faz get+put no KV sem atomicidade,
- * então visitas simultâneas podem se perder.
+ * então visitas simultâneas podem se perder. Cada contador expira
+ * `SHARE_VISIT_TTL_SECONDS` depois da última gravação: `--desde` anterior a
+ * isso mostra visitas a menos.
  *
  * Env: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_WORKERS_TOKEN, CURSOS_KV_NAMESPACE_ID.
  * Exit: 0 ok; 1 sem leitura do KV; 2 tabela parcial (CSV ou store ausente, "?").
