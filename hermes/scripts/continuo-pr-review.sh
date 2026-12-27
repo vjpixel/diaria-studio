@@ -398,6 +398,8 @@ log_infra_error() {
     # espírito do `|| true` anterior) — só torna a falha VISÍVEL em stderr.
     echo "[continuo-pr-review] log_infra_error: falha ao escrever em $INFRA_ERROR_LOG: $jq_err" >&2
   fi
+  # #17138: 4º arg "so-log" = aviso, não erro; fica fora do resumo do Telegram.
+  [ "${4:-}" = "so-log" ] && return 0
   local truncated="${reason:0:200}"
   INFRA_ERROR_SUMMARY="${INFRA_ERROR_SUMMARY}PR ${TARGET_REPO:+$TARGET_REPO}#$pr ($code): $truncated"$'\n'
 }
@@ -985,7 +987,7 @@ try_merge_gate() {
       gate_avisos=$(printf '%s' "$GATE_JSON" | jq -r '(.avisos // []) | join("; ")' 2>/dev/null) || gate_avisos=""
       if [ "$MERGE_CONFIRMED" -eq 1 ] && [ -n "$gate_avisos" ]; then
         echo "[continuo-pr-review] PR #$pr: AVISO (não bloqueia, #17126): $gate_avisos" >&2
-        log_infra_error "$pr" "hub_source_warning" "$gate_avisos"
+        log_infra_error "$pr" "hub_source_warning" "$gate_avisos" so-log
       fi
 
       # #12034: fora da janela do lock, só no studio (o design não tem data/).
