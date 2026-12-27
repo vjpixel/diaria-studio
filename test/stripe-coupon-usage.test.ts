@@ -6,6 +6,7 @@
  * fallback legacy (discount.coupon string) e filtragem de assinaturas sem cupom alvo.
  */
 
+import { spawnSync } from "node:child_process";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
@@ -1576,6 +1577,19 @@ describe("summaryLines e errorForLog", () => {
       "CSV pulado (--no-pii).",
     ]);
     assert.match(JSON.stringify(gravados), /sub_SEGREDO/, "o painel segue com os dados completos");
+  });
+
+  it("CLI com --no-pii: o erro que derruba o processo também sai sem dados", () => {
+    const fetchFalso = `data:text/javascript,${encodeURIComponent(
+      'globalThis.fetch = async () => ({ ok: false, status: 401, text: async () => JSON.stringify({ error: { code: "api_key_expired", message: "cus_SEGREDO" } }) });',
+    )}`;
+    const script = fileURLToPath(new URL("../scripts/stripe-coupon-usage.ts", import.meta.url));
+    const r = spawnSync(process.execPath, ["--import", "tsx", "--import", fetchFalso, script, "--no-pii"], {
+      encoding: "utf8", timeout: 60_000, env: { ...process.env, STRIPE_API_KEY: "rk_test_dummy" },
+    });
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /StripeApiError \/promotion_codes 401 api_key_expired/);
+    assert.doesNotMatch(r.stdout + r.stderr, /SEGREDO/);
   });
 
   it("redemptionWho usa o e-mail e cai pro cus_id", () => {
