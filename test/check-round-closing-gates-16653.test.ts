@@ -1,6 +1,6 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { FAKE_GH_SKIP_WIN32, fakeGhEnv, writeFakeGh } from "./_helpers/fake-gh.ts";
@@ -8,6 +8,7 @@ import {
   GATES,
   NOT_CHECKED,
   classifyGate,
+  formatReport,
   gateScriptPath,
   gatesFor,
   main,
@@ -174,7 +175,12 @@ describe("check-round-closing-gates (#16653)", () => {
     const report = runGates(plan, "develop", fakeExec(), join(dir, "sem-data"));
     assert.equal(report.complete, false);
     assert.equal(report.exitCode, 0);
-    assert.match(report.warnings[0]!, /data\/sessions/);
+    assert.match(report.warnings[0]!, /data\/sessions.*bloqueio-caducado pode ser falso/);
+    assert.deepEqual(
+      report.gates.filter((g) => g.partial).map((g) => g.id),
+      ["bloqueio-caducado"],
+    );
+    assert.match(formatReport(report), /cobertura incompleta em check-block-staleness\.ts/);
   });
 
   it("cada frase de degradação é reconhecida (uma amostra por alternativa)", () => {
@@ -208,6 +214,40 @@ describe("check-round-closing-gates (#16653)", () => {
     assert.equal(r.status, "não verificado");
   });
 
+  // Amostras copiadas das strings que cada gate imprime.
+  it("aviso do bloqueio surfaceado (check-surfaced-live.ts)", () => {
+    const r = classifyGate(gate("bloqueio-surfaceado-ao-vivo"), {
+      status: 0,
+      stdout: "[check-surfaced-live] plan.json: 1 bloqueio(s), 0 surfaceado(s) ao vivo, 1 false explícito\n",
+      stderr:
+        "  [warning] #12 (pulada): x\n[check-surfaced-live] ok com ressalva — os 1 'false' acima DEVEM entrar na Seção de HANDOFF do relatório.\n",
+    });
+    assert.equal(r.status, "aviso");
+    assert.deepEqual(r.items, ["#12"]);
+  });
+
+  it("itens do drift (check-decision-label-drift-gate.ts)", () => {
+    const r = classifyGate(gate("drift-de-label-de-decisão"), {
+      status: 1,
+      stdout: "",
+      stderr:
+        "check-decision-label-drift-gate: 1 drift(s) de label detectado(s) — comentário sugere deferimento/decisão, label estrutural não bate.\n\nissue\tpadrão\tfonte\tlabels esperadas (any-of)\tlabels atuais\ttrecho\n#34\tp\tcomentário\ton-hold\t(nenhuma)\tver #99\n",
+    });
+    assert.equal(r.status, "falta");
+    assert.deepEqual(r.items, ["#34"]);
+  });
+
+  it("itens da saída do track (check-develop-label-cleared.ts)", () => {
+    const r = classifyGate(gate("saída-do-track-develop"), {
+      status: 1,
+      stdout:
+        "[check-develop-label-cleared] 1 issue(s) TERMINADA(S) nesta sessão continuam classificando como Develop:\n  #56 (status: mergeada) — label(s) que mantêm em Develop: windows\n     A razão que a trouxe pro Develop ainda existe? Se NÃO:\n",
+      stderr: "",
+    });
+    assert.equal(r.status, "falta");
+    assert.deepEqual(r.items, ["#56"]);
+  });
+
   it("cada gate recebe os argumentos certos", () => {
     for (const kind of ["overnight", "develop"] as const) {
       const seen = new Map<string, string[]>();
@@ -224,51 +264,6 @@ describe("check-round-closing-gates (#16653)", () => {
       }
     }
   });
-
-  /** Citados na Fase 2 que ficam fora do agregador de propósito. */
-  const COMMON_EXCEPTIONS: Record<string, string> = {
-    "check-overnight-token-instrumentation.ts": "roda depois do emissor, na montagem do relatório",
-    "check-pre-dispatch-claim.ts": "libera claim no encerramento",
-    "cleanup-merged-worktrees.ts": "limpeza, não é gate",
-    "lib/alarm-issues.ts": "citado como mecanismo do alarme de diff",
-    "lib/session-registry.ts": "encerramento da sessão",
-    "measure-round-diff-stats.ts": "medição do relatório",
-    "register-report.ts": "registra o relatório pronto",
-    "render-overnight-timeline.ts": "gera trecho do relatório",
-    "round-diff-stats-report.ts": "medição do relatório",
-    "subagent-usage-metrics.ts": "emissor de métricas",
-  };
-  const EXCEPTIONS: Record<"overnight" | "develop", Record<string, string>> = {
-    develop: {
-      ...COMMON_EXCEPTIONS,
-      "lib/gh-pr-safe-edit.ts": "ação corretiva do estado terminal",
-      "route-issue.ts": "ação corretiva da saída do track",
-    },
-    overnight: {
-      ...COMMON_EXCEPTIONS,
-      "backfill-overnight-timeline.ts": "preenche a timeline do relatório",
-      "check-session-background-processes.ts": "encerramento, depois do relatório",
-      "cleanup-round-tmp.ts": "limpeza, não é gate",
-      "lib/block-staleness.ts": "citado como racional",
-      "lib/claim-staleness.ts": "citado como racional",
-      "lib/overnight-plan-briefing.ts": "citado como vocabulário",
-      "lib/overnight-plan-motivo.ts": "citado como vocabulário",
-      "overnight-session-marker.ts": "encerramento da sessão",
-      "reconcile-overnight-report.ts": "precisa do relatório escrito",
-      "report-overnight-waves.ts": "trecho do relatório",
-    },
-  };
-
-  for (const kind of ["overnight", "develop"] as const) {
-    it(`lista do ${kind} bate com a Fase 2 do SKILL.md`, () => {
-      const path = join(import.meta.dirname, "..", ".claude", "skills", `diaria-${kind}`, "SKILL.md");
-      const phase = readFileSync(path, "utf8").split(/^## Fase 2/m)[1]!.split(/^## /m)[0]!;
-      const cited = new Set([...phase.matchAll(/scripts\/([\w./-]+?\.ts)\b/g)].map((m) => m[1]!));
-      cited.delete("check-round-closing-gates.ts");
-      const covered = [...gatesFor(kind).map((g) => g.script), ...Object.keys(EXCEPTIONS[kind])];
-      assert.deepEqual([...cited].sort(), covered.sort());
-    });
-  }
 
   it("com os gates reais e um gh que falha, nenhum gate que depende do gh sai ok", { skip: FAKE_GH_SKIP_WIN32 }, () => {
     const work = mkdtempSync(join(dir, "gh-"));

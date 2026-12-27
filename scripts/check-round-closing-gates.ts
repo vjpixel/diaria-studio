@@ -377,11 +377,12 @@ export function runGates(
   exec: Executor = spawnExecutor,
   cwd: string = process.cwd(),
 ): Report {
-  const warnings = existsSync(join(cwd, "data", "sessions"))
-    ? []
-    : [
-        `data/sessions/ não existe em ${cwd}: claims envelhecidas e PR de outra sessão não são vistas; rode do checkout principal.`,
-      ];
+  const noRegistry = !existsSync(join(cwd, "data", "sessions"));
+  const warnings = noRegistry
+    ? [
+        `data/sessions/ não existe em ${cwd}: claims envelhecidas e PR de outra sessão não são vistas, e o \`falta\` de bloqueio-caducado pode ser falso (claim viva aparece como liberada); rode do checkout principal.`,
+      ]
+    : [];
   const gates = gatesFor(kind).map((gate) => {
     let result: ExecResult;
     try {
@@ -389,7 +390,9 @@ export function runGates(
     } catch (e) {
       result = { status: null, stdout: "", stderr: "", error: `falha ao executar: ${(e as Error).message}` };
     }
-    return classifyGate(gate, result);
+    const classified = classifyGate(gate, result);
+    // Sem o registro, este gate lê toda claim como liberada.
+    return noRegistry && gate.id === "bloqueio-caducado" ? { ...classified, partial: true } : classified;
   });
   const counts: Record<GateStatus, number> = { ok: 0, falta: 0, aviso: 0, "não verificado": 0 };
   for (const g of gates) counts[g.status]++;

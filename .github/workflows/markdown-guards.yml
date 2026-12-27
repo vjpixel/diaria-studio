@@ -59,3 +59,4 @@ jobs:
           test/diaria-develop-goal-exhaust-all-4319.test.ts
           test/diaria-overnight-rescan-sem-cap-5272.test.ts
           test/overnight-paralelo-contrato.test.ts
+          test/check-round-closing-gates-parity-16653.test.ts
