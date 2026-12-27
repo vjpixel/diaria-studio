@@ -137,9 +137,15 @@ const PR_REF_RE = /\bPRs?\s*:?\s*#?\d+/i;
 /**
  * `PR`/`PRs` seguido de uma lista (`#1 #2`, `#1, #2 e #3`, `#1 + #2`).
  * Parêntese ou outra palavra encerra a lista: `PR 10474 (#10468)` cita issue.
- * Número sem `#` só continua a lista com 4+ dígitos (`PRs 17216, 17218`).
+ * Número sem `#` só continua a lista com 4+ dígitos (`PRs 17216, 17218`) e
+ * sem unidade depois (`1500 linhas` é tamanho de diff, não PR).
  */
-const PR_LIST_RE = /\bPRs?\s*:?\s*#?\d{1,7}\b(?:(?:\s*[,+/&]\s*|\s+(?:(?:e|and)\s+)?)(?:#\d{1,7}|\d{4,7})\b)*/gi;
+const PR_LIST_RE =
+  /\bPRs?\s*:?\s*#?\d{1,7}\b(?:(?:\s*[,;+/&]\s*(?:(?:e|and)\s+)?|\s+(?:(?:e|and)\s+)?)(?:#\d{1,7}|\d{4,7}(?!\d)(?!\s*(?:linhas?|lines|loc|tokens|arquivos|adi[çc](?:[ãa]o|[õo]es))(?![a-z])))\b)*/gi;
+/** Marcas de review consolidado pós-rodada (Fase 1.5): vencem `#N` e `PRs` sem número (#17279). */
+const CONSOLIDATED_RE = /consolidad|consolidated|p[óo]s[- ]rodada|\b1\.5[a-z]?\b/i;
+/** Review por PR sem `PR N`: `Review da #16595`, `Review das 3 PRs` (#17279). */
+const BARE_PR_REF_RE = /#\d|\bPRs\b/i;
 /** Fixer despachado pra CI vermelho conta como `ci-retry` (#9875), não `dev-fixer`. */
 const CI_RETRY_RE = /\bCI\b|ci-retry/i;
 
@@ -159,9 +165,11 @@ function isReviewer(meta: SubagentMeta): boolean {
 }
 
 /**
- * Pure: decide que evento um subagente vira. Revisor sem PR no description =
- * review consolidado pós-rodada (`review_metrics`, Fase 1.5); revisor com PR
- * = review de fleet pré-merge de uma unidade (`fleet_review_metrics`).
+ * Pure: decide que evento um subagente vira. Revisor com `PR N` no
+ * description = review de fleet pré-merge de uma unidade
+ * (`fleet_review_metrics`); idem quando cita `#N` ou `PRs` sem marca de
+ * consolidado (#17279). O resto = review consolidado pós-rodada
+ * (`review_metrics`, Fase 1.5).
  * Revisor = `pr-review-toolkit:*`, `dev-revisor`, ou o fallback
  * `adhoc-opus-medium` com review no description (#10547).
  * Todo o resto vira `subagent_metrics` com `papel` = `agentType` (ou
@@ -175,7 +183,8 @@ function isReviewer(meta: SubagentMeta): boolean {
  */
 export function classifySubagent(meta: SubagentMeta): SubagentClassification {
   if (isReviewer(meta)) {
-    return PR_REF_RE.test(meta.description)
+    const d = meta.description;
+    return PR_REF_RE.test(d) || (BARE_PR_REF_RE.test(d) && !CONSOLIDATED_RE.test(d))
       ? { message: FLEET_REVIEW_METRICS_MESSAGE }
       : { message: REVIEW_METRICS_MESSAGE };
   }

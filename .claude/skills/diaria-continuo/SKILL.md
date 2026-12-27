@@ -692,7 +692,9 @@ aqui.
 
    **Guard de memória antes de todo despacho (#16803):** rodar `npx tsx
    scripts/check-memory-guard.ts --units-in-flight N --plan
-   data/continuo/{AAMMDD}/plan.json` (standalone; N =
+   data/continuo/{AAMMDD}{sufixo}/plan.json` (o `plan.json` que esta sessão criou
+   ou retomou; `{sufixo}` vazio se a pasta não tem, e o guard não grava em plano
+   de outra sessão, #17287) (standalone; N =
    subagentes já despachados que ainda não retornaram) antes de unidade nova,
    fixer, retomada e re-despacho. O `--plan` anexa a medição a
    `memory_checks`: não copiar a linha à mão, salvo se o stderr avisar

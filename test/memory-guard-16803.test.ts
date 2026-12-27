@@ -335,7 +335,7 @@ for (const [nome, dir] of [
 ] as const) {
   test(`SKILL ${nome}: guard roda com --plan e explica a contagem (#17225)`, () => {
     const skill = readFileSync(new URL(`../.claude/skills/${nome}/SKILL.md`, import.meta.url), "utf8").replace(/\s+/g, " ");
-    assert.ok(skill.includes(`scripts/check-memory-guard.ts --units-in-flight N --plan data/${dir}/{AAMMDD}/plan.json`));
+    assert.ok(skill.includes(`scripts/check-memory-guard.ts --units-in-flight N --plan data/${dir}/{AAMMDD}{sufixo}/plan.json`));
     assert.ok(!skill.includes("A linha JSON do stdout vai inteira para"), "ainda manda copiar à mão");
     assert.ok(skill.includes('`source: "record-overnight-wave"`'));
   });
