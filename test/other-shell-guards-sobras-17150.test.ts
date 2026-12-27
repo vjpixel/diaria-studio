@@ -130,13 +130,43 @@ const INSIDE_PREFIX = (gh: string): string[] => [
 ];
 
 describe("#17150: merge dentro do alvo da atribuição segue negado", () => {
+  const HOOK_PATH = fileURLToPath(new URL("../.claude/hooks/block-gh-pr-merge-subagent.mjs", import.meta.url));
+  const repo = join(root, "prefixo");
+
+  // o guard só nega com coordenadora registrada: sem este registro o teste
+  // dependeria das sessões reais da máquina (o CI não tem nenhuma)
+  before(() => {
+    mkdirSync(repo);
+    git(repo, "init", "-q");
+    const sessions = join(repo, "data", "sessions");
+    mkdirSync(sessions, { recursive: true });
+    const tag = machineTag();
+    writeFileSync(
+      join(sessions, `develop-${tag}-coord.json`),
+      JSON.stringify({ kind: "develop", sessionId: "coord", machineTag: tag, lastHeartbeat: new Date().toISOString() }),
+    );
+  });
+
+  function guard(command: string): string {
+    const payload = { tool_name: "PowerShell", tool_input: { command }, cwd: repo, session_id: "sess" };
+    const r = spawnSync(process.execPath, [HOOK_PATH], {
+      cwd: repo,
+      input: JSON.stringify(toBashPayload(payload, { platform: "win32" })),
+      encoding: "utf8",
+      timeout: 30_000,
+      env: withIsolatedGhConfig(),
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  }
+
+  it("controle: sem merge, o mesmo cenário não é negado", () => {
+    assert.equal(guard("$x = gh pr view 5"), "");
+  });
+
   for (const command of INSIDE_PREFIX("gh pr merge 5")) {
-    it(JSON.stringify(command), async () => {
-      const out = await runHook(
-        JSON.stringify({ tool_name: "PowerShell", tool_input: { command }, session_id: "s", agent_id: "a" }),
-        { platform: "win32" },
-      );
-      assert.equal(JSON.parse(out).hookSpecificOutput.permissionDecision, "deny");
+    it(JSON.stringify(command), () => {
+      assert.equal(JSON.parse(guard(command)).hookSpecificOutput.permissionDecision, "deny");
     });
   }
 });
