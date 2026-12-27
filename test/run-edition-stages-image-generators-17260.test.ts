@@ -5,7 +5,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../scripts/run-edition-stages.ts";
@@ -180,5 +180,17 @@ describe("#17260 main", () => {
     assert.equal(code, 0);
     assert.ok(!log.includes("SPAWN"));
     assert.match(log[0]!, /^OUT AVISO \(#17260\)/);
+  });
+});
+
+describe("#17260 /diaria-edicao", () => {
+  it("manda checar os geradores, em foreground, antes de disparar o Passo 2", () => {
+    const skill = readFileSync(join(import.meta.dirname, "..", ".claude", "skills", "diaria-edicao", "SKILL.md"), "utf8");
+    const check = skill.indexOf("run-edition-stages.ts --edition $1 --check-image-generators");
+    const spawn = skill.indexOf("run-edition-stages.ts --edition $1 --stage4-pre-gate");
+    const spawnNoGates = skill.indexOf("run-edition-stages.ts --edition $1 --through 3");
+    assert.ok(check >= 0, "skill não roda --check-image-generators");
+    assert.ok(check < spawn && check < spawnNoGates, "a checagem precisa vir antes dos dois spawns");
+    assert.match(skill.slice(check - 300, check + 600), /foreground[\s\S]*AVISO[\s\S]*ao editor[\s\S]*seguir sem esperar resposta/);
   });
 });
