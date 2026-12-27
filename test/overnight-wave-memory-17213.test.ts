@@ -35,7 +35,10 @@ test("record-overnight-wave grava a medição em memory_checks, uma por onda", (
 
   assert.equal(go("1;2").status, 0, "onda repetida é no-op");
   assert.equal(read().length, 1);
-  assert.equal(go("3").status, 0);
+  const third = go("3");
+  assert.equal(third.status, 0);
+  assert.match(third.stderr, /medição de memória: veredito=/);
+  assert.doesNotMatch(third.stderr, /vagas:|mem-guard/);
   assert.equal(read().length, 2);
 });
 
@@ -52,4 +55,19 @@ test("withWaveMemoryCheck: preserva as anteriores e não inventa vagas", () => {
 test("withWaveMemoryCheck: memory_checks malformado fica como está", () => {
   const plan = { memory_checks: "x" };
   assert.equal(withWaveMemoryCheck(plan, deps(1)), plan);
+});
+
+test("withWaveMemoryCheck: cria o array em plano sem a chave e grava unknown sem /proc", () => {
+  const next = withWaveMemoryCheck(
+    {},
+    {
+      ...deps(1),
+      readMeminfo: () => {
+        throw new Error("ENOENT");
+      },
+    },
+  );
+  const [nova] = next.memory_checks as Record<string, unknown>[];
+  assert.equal(nova.veredito, "unknown");
+  assert.equal(nova.mem_available_gib, null);
 });

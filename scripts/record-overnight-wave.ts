@@ -74,8 +74,10 @@ export function parseUnits(raw: string): WaveIssueId[][] {
 /**
  * Anexa a `plan.memory_checks` uma medição feita agora (#17213). O script não
  * sabe quantos subagentes estão em voo: `units_in_flight` e `vagas` saem
- * `null`, e `source` separa esta linha das que o coordenador grava. Um
- * `memory_checks` que não é array fica como está, com aviso.
+ * `null`, e `source` separa esta linha das que o coordenador grava. O
+ * `veredito` compara só com o limiar (0 em voo), nunca sai `sem-vaga` por
+ * unidades em voo. Os avisos do guard são silenciados: falam de vagas e de
+ * não despachar, o que não vale aqui. Nunca lança.
  */
 export function withWaveMemoryCheck(
   plan: Record<string, unknown>,
@@ -86,10 +88,16 @@ export function withWaveMemoryCheck(
     console.error("[record-overnight-wave] medição de memória não gravada: memory_checks não é um array");
     return plan;
   }
-  let line = "";
-  runMemoryGuard({ "units-in-flight": "0" }, process.env, { ...deps, log: (m) => (line = m) });
-  const entry = { ...JSON.parse(line), units_in_flight: null, vagas: null, source: "record-overnight-wave" };
-  return { ...plan, memory_checks: [...checks, entry] };
+  try {
+    let line = "";
+    runMemoryGuard({ "units-in-flight": "0" }, process.env, { ...deps, log: (m) => (line = m), warn: () => {} });
+    const entry = { ...JSON.parse(line), units_in_flight: null, vagas: null, source: "record-overnight-wave" };
+    console.error(`[record-overnight-wave] medição de memória: veredito=${entry.veredito}, mem_available_gib=${entry.mem_available_gib}`);
+    return { ...plan, memory_checks: [...checks, entry] };
+  } catch (e) {
+    console.error(`[record-overnight-wave] medição de memória não gravada: ${(e as Error).message}`);
+    return plan;
+  }
 }
 
 /** Onde gravar o checkpoint de token da onda (#13260), ou por que não gravar. */
