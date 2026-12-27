@@ -8,7 +8,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -23,7 +23,7 @@ import {
   type FollowupPerson,
   type FollowupSnippets,
 } from "../scripts/lib/onboarding-followup.ts";
-import { readOriginalSignups, runFollowupRound, type FollowupRoundDeps } from "../scripts/onboarding-followup-run.ts";
+import { claimFollowupLot, readOriginalSignups, runFollowupRound, type FollowupRoundDeps } from "../scripts/onboarding-followup-run.ts";
 import { openDiariaSubscribersDb } from "../scripts/lib/diaria-subscribers-db.ts";
 import { emptyStore, readStore, writeStore } from "../scripts/lib/onboarding-store.ts";
 
@@ -105,7 +105,7 @@ describe("#12569 data original", () => {
     const dir = mkdtempSync(join(tmpdir(), "apoio-12569-"));
     const path = join(dir, "subs.db");
     const db = openDiariaSubscribersDb(path);
-    assert.throws(() => readOriginalSignups(path), /nenhum assinante/);
+    assert.throws(() => readOriginalSignups(path), /registro com 0 assinante/);
     db.exec("PRAGMA foreign_keys = OFF");
     const alias = db.prepare("INSERT INTO identity_alias (subscriber_id, platform, external_id, email, created_at) VALUES (?, ?, ?, ?, '2026-01-01T00:00:00Z')");
     alias.run(1, "kit", "101", "a@x.com");
@@ -113,10 +113,14 @@ describe("#12569 data original", () => {
     const ev = db.prepare("INSERT INTO event (subscriber_id, platform, type, external_event_id, ts) VALUES (?, ?, 'sent', ?, ?)");
     ev.run(1, "beehiiv", "e2", "2025-10-01T09:00:00Z");
     ev.run(1, "beehiiv", "e1", "2025-09-01T09:00:00Z");
+    ev.run(1, "beehiiv", "e0", "");
     ev.run(2, "kit", "e3", "2026-09-01T09:00:00Z");
     db.close();
-    assert.deepEqual([...readOriginalSignups(path)], [[101, "2025-09-01T09:00:00Z"]]);
-    assert.throws(() => readOriginalSignups(join(dir, "nao", "existe.db")), /não abriu/);
+    assert.deepEqual([...readOriginalSignups(path, 1)], [[101, "2025-09-01T09:00:00Z"]]);
+    assert.throws(() => readOriginalSignups(path), /esperados ao menos 500/);
+    const falta = join(dir, "falta.db");
+    assert.throws(() => readOriginalSignups(falta), /não existe/);
+    assert.equal(existsSync(falta), false, "ler nunca cria o banco");
   });
 });
 
@@ -129,7 +133,7 @@ describe("#12569 espera da base antiga", () => {
   });
 
   it("config pela metade ou inválida segura todo mundo e avisa", () => {
-    for (const raw of [{ apoio_new_since: "2026-11-28" }, { apoio_new_since: "2026-11-28", apoio_backlog_start: "2027-02-30" }]) {
+    for (const raw of [{ apoio_new_since: "2026-11-28" }, { apoio_new_since: "2026-11-28", apoio_backlog_start: "2027-02-30" }, { apoio_new_since: "2026-11-28", apoio_backlog_start: "2026-01-05" }]) {
       const avisos: string[] = [];
       const c = resolveFollowupConfig(raw, (m) => avisos.push(m));
       assert.deepEqual(c.apoioBacklog, { newSinceSec: Infinity, startSec: Infinity });
@@ -184,6 +188,36 @@ describe("#12569 executor", () => {
     assert.equal(k.sent.length, 3, "ninguém recebe de novo");
     assert.equal(r3.run.lots_created, 0);
     assert.equal(readStore(k.storePath).store.followup!.people["2"].cadastro_at, "2025-09-01T09:00:00Z");
+  });
+
+  it("lote pendente de ontem com alguém que mudou de tempo: cancela e recria, um e-mail por pessoa", async () => {
+    const k = setup();
+    const run = k.deps.runLot;
+    k.deps.runLot = async () => { throw new Error("429"); };
+    await k.round("2027-01-05T12:05:00Z");
+    k.deps.runLot = run;
+    // Em 27/01 a pessoa 3 (01/09) já está em t4 e a 1 (28/11) em t2.
+    await k.round("2027-01-29T12:05:00Z");
+    await k.round("2027-01-30T12:05:00Z");
+    assert.deepEqual(k.sent.flatMap((s) => s.ids).sort(), ["1", "2", "3"]);
+  });
+
+  it("claim: a mesma pessoa não entra em dois lotes simultâneos de tempos diferentes", () => {
+    const k = setup();
+    const due = [{ kit_subscriber_id: 7, email: "7@x.com", kind: "apoio30" as const }];
+    const now = Date.parse("2027-01-05T12:05:00Z");
+    assert.equal(claimFollowupLot(k.storePath, "apoio30", "2027-01-05", due, now, "t3").action, "create");
+    assert.equal(claimFollowupLot(k.storePath, "apoio30", "2027-01-05", due, now + 1000, "t4").action, "blocked_concurrent");
+    const outra = [{ ...due[0]!, kit_subscriber_id: 8 }];
+    assert.equal(claimFollowupLot(k.storePath, "apoio30", "2027-01-05", outra, now + 1000, "t4").action, "create");
+  });
+
+  it("leitura que falha 3 rodadas seguidas passa a contar como falha", async () => {
+    const k = setup();
+    k.deps.getSubscriber = async () => { throw new Error("HTTP 503"); };
+    const fails: number[] = [];
+    for (const d of ["28", "29", "30"]) fails.push((await k.round(`2026-12-${d}T12:05:00Z`)).run.lookups_failed);
+    assert.deepEqual(fails, [0, 0, 1]);
   });
 
   it("registro unificado ilegível trava o apoio e conta como falha, sem enviar", async () => {

@@ -60,10 +60,11 @@
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import { listAllKitSubscribers, getSubscriberById, updateSubscriberFields, getKitSubscriberByEmail } from "./lib/kit-subscribers.ts";
-import { openDiariaSubscribersDbSafe } from "./lib/diaria-subscribers-db.ts";
+import { DEFAULT_DB_PATH } from "./lib/diaria-subscribers-db.ts";
 import { KIT_APOIO_NIVEL_FIELD_KEY } from "./lib/apoio-segments-canonical-kit.ts";
 import { findTagIdByName, listAllTagSubscriberEmails, listSubscriberTags, deleteBroadcast, tagSubscriber } from "./lib/kit-broadcasts.ts";
 import { getBroadcast } from "./lib/kit-client.ts";
@@ -233,6 +234,17 @@ export function claimFollowupLot(
   variant?: FollowupLotVariant,
 ): ClaimFollowupLotResult {
   return withStore<ClaimFollowupLotResult>(storePath, "reivindicar lote", (_store, block) => {
+    // #12569: duas rodadas simultâneas podem pôr a mesma pessoa em tempos diferentes
+    // (`t3`/`t4`), e a checagem abaixo só compara lotes da mesma variante.
+    if (isApoioStep(kind)) {
+      const ids = new Set(recipients.map((r) => String(r.kit_subscriber_id)));
+      const other = Object.values(block.lots).find((l) => {
+        if (l.kind !== kind || (l.variant ?? null) === (variant ?? null) || l.status === "cancelled") return false;
+        const emCurso = l.broadcast_id != null || nowMs - Date.parse(l.created_at) < LOT_STALE_AFTER_MS;
+        return emCurso && l.schedule_failed !== true && l.recipient_subscription_ids.some((id) => ids.has(id));
+      });
+      if (other) return { result: { action: "blocked_concurrent", lot: other }, write: false };
+    }
     // #13801: lote `pending` sem broadcast de OUTRO dia (marcação de tags
     // interrompida por 429) é retomado — mesma tag, mesmo lote — em vez de
     // criar tag/lote novos com o mesmo público a cada rodada.
@@ -1165,6 +1177,7 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
       run.lookups_failed++;
       apoioBlocked = { motivo: "registro_indisponivel", detalhe: `registro unificado de assinantes ilegível: ${redactEmails((e as Error).message)}` };
       run.apoio_blocked = apoioBlocked;
+      process.stderr.write(`${LOG} apoio travado: ${apoioBlocked.detalhe}\n`);
     }
   }
   // #10605 regra A: candidatos da escada + quem recebeu o e-mail da base (só lembrete).
@@ -1284,7 +1297,8 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
   const checks = await liveCheckDue(dueWithinCap, opts, deps);
   const failures: LookupFailure[] = [];
   for (const f of checks.failed.values()) {
-    failures.push({ due: f.due, transient: f.transient, anchorSec: windowAnchor(f.due) });
+    const previousFailures = block.people[String(f.due.kit_subscriber_id)]?.live_failures?.find((x) => x.step === f.due.kind)?.n ?? 0;
+    failures.push({ due: f.due, transient: f.transient, anchorSec: windowAnchor(f.due), previousFailures });
   }
   const lookupSplit = classifyLookupFailures(failures, checks.total, nowSec, cfg);
   run.lookups_failed += lookupSplit.blocking;
@@ -1731,26 +1745,33 @@ export function loadPeopleForTagging(storePath: string): FollowupBlock["people"]
   }
 }
 
+/** Piso do registro: eram 633 em 27/12/2026, e a Beehiiv não recebe mais ninguém. */
+const ORIGINAL_SIGNUPS_MIN_ROWS = 500;
+
 /**
  * #12569: 1º evento da Beehiiv (a plataforma anterior) por id Kit. O registro não
  * tem linha de cadastro da Beehiiv; o 1º envio recebido fica a até 7 dias da
- * data de cadastro do backup em 97% dos casos (medido em 27/12/2026). Banco ausente ou sem nenhum
- * evento lança: mapa vazio faria a base antiga passar por recente.
+ * data de cadastro do backup em 97% dos casos (medido em 27/12/2026). Banco
+ * ausente, ilegível ou com menos de `minRows` pessoas lança: com o registro pela
+ * metade a base antiga passaria por recente. Só leitura: o helper comum criaria
+ * um banco vazio em `data/` quando o arquivo falta.
  */
-export function readOriginalSignups(dbPath?: string): Map<number, string> {
-  const db = openDiariaSubscribersDbSafe(dbPath);
-  if (db == null) throw new Error("data/diaria-subscribers/diaria-subscribers.db não abriu");
+export function readOriginalSignups(dbPath: string = DEFAULT_DB_PATH, minRows: number = ORIGINAL_SIGNUPS_MIN_ROWS): Map<number, string> {
+  if (!existsSync(dbPath)) throw new Error("diaria-subscribers.db não existe");
+  // Import tardio: `node:sqlite` no topo quebraria o módulo num Node sem o builtin (#4823).
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+  const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const rows = db
       .prepare(
         `SELECT a.external_id AS kit_id, MIN(e.ts) AS first_ts
            FROM identity_alias a
-           JOIN event e ON e.subscriber_id = a.subscriber_id AND e.platform = 'beehiiv'
+           JOIN event e ON e.subscriber_id = a.subscriber_id AND e.platform = 'beehiiv' AND e.ts GLOB '20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*'
           WHERE a.platform = 'kit' AND a.external_id IS NOT NULL
           GROUP BY a.external_id`,
       )
       .all() as { kit_id: string; first_ts: string }[];
-    if (rows.length === 0) throw new Error("nenhum assinante com histórico anterior ao Kit no registro");
+    if (rows.length < minRows) throw new Error(`registro com ${rows.length} assinante(s) anteriores ao Kit; esperados ao menos ${minRows}`);
     return new Map(rows.map((r) => [Number(r.kit_id), r.first_ts] as const));
   } finally {
     db.close();

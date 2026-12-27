@@ -270,8 +270,8 @@ export interface FollowupSkipRecord {
 export interface FollowupPerson {
   kit_subscriber_id: number;
   email: string;
-  /** ISO — cadastro na última vez que a pessoa foi vista: `created_at` do Kit ou, desde o
-   *  #12569, a data original do registro unificado quando mais antiga. */
+  /** ISO — a data de cadastro mais antiga já vista: `created_at` do Kit ou, desde o
+   *  #12569, a data original do registro unificado. */
   cadastro_at: string | null;
   sends: FollowupSendRecord[];
   skips?: FollowupSkipRecord[];
@@ -314,7 +314,7 @@ export interface FollowupPerson {
  * (`kind`: conta como o mesmo lembrete, mesma dedup); só o corpo muda, então
  * sai num lote próprio (o corpo do broadcast é um só pro lote).
  */
-/** `t{n}` (#12569): tempo de assinatura do lote de apoio (`tempoVariant`), porque o corpo é um só por lote. */
+/** `t{n}` (#12569): tempo de assinatura do lote de apoio (`groupByTempo`), porque o corpo é um só por lote. */
 export type FollowupLotVariant = "rascunho" | `t${number}`;
 
 /** Lote Kit de uma etapa destas sequências — mesma forma do lote da escada. */
@@ -609,11 +609,20 @@ function resolveApoioBacklog(newSince: unknown, start: unknown, warn: (msg: stri
   if (newSince === undefined && start === undefined) return null;
   const newSinceSec = brtDaySec(newSince);
   const startSec = brtDaySec(start);
-  if (newSinceSec == null || startSec == null) {
-    warn(`onboarding.followup.apoio_new_since/apoio_backlog_start inválidos (${JSON.stringify(newSince)}, ${JSON.stringify(start)}): precisam das duas datas AAAA-MM-DD; nenhum pedido de apoio sai`);
+  // Início antes do corte é ano errado ("2026-01-05"): liberaria a base antiga já.
+  if (newSinceSec == null || startSec == null || startSec <= newSinceSec) {
+    warn(`onboarding.followup.apoio_new_since/apoio_backlog_start inválidos (${JSON.stringify(newSince)}, ${JSON.stringify(start)}): precisam das duas datas AAAA-MM-DD, a segunda depois da primeira; nenhum pedido de apoio sai`);
     return { newSinceSec: Infinity, startSec: Infinity };
   }
   return { newSinceSec, startSec };
+}
+
+/** Valor inválido avisa: cair calado em 60 desfaria um intervalo maior digitado errado. */
+function resolveApoioMinGap(v: unknown, warn: (msg: string) => void): number {
+  if (v === undefined) return DEFAULT_APOIO_MIN_GAP_DAYS;
+  if (typeof v === "number" && Number.isInteger(v) && v > 0) return v;
+  warn(`onboarding.followup.apoio_min_gap_days inválido (${JSON.stringify(v)}): usando ${DEFAULT_APOIO_MIN_GAP_DAYS}`);
+  return DEFAULT_APOIO_MIN_GAP_DAYS;
 }
 
 /** @pure — a pessoa ainda espera `apoio_backlog_start`? */
@@ -674,7 +683,7 @@ export function resolveFollowupConfig(
     formReminderDaysBase: isValidReminderDays(r.form_reminder_days_base) ? [...r.form_reminder_days_base] : null,
     formReminderMax: posInt(r.form_reminder_max, 3),
     baseInviteWindowDays: posInt(r.base_invite_window_days, 7),
-    apoioMinGapDays: posInt(r.apoio_min_gap_days, DEFAULT_APOIO_MIN_GAP_DAYS),
+    apoioMinGapDays: resolveApoioMinGap(r.apoio_min_gap_days, warn),
     apoioBacklog: resolveApoioBacklog(r.apoio_new_since, r.apoio_backlog_start, warn),
     maxRecipientsPerLot: posInt(r.max_recipients_per_lot, 300),
     formUrl: nonEmpty(r.form_url),
@@ -1700,9 +1709,9 @@ function sortByCapOrder(
  * perto disso.
  *
  * **Ordem determinística** dentro de cada etapa: `orderSec(d)` crescente (o
- * executor passa o `created_at` do Kit para as etapas de apoio e a âncora da
- * escada para o formulário — o cadastro mais ANTIGO sai primeiro, porque a
- * janela dele fecha antes), `null` por último, desempate por
+ * executor passa a data original de cadastro para as etapas de apoio e a âncora
+ * da escada para o formulário — o mais ANTIGO sai primeiro; no formulário,
+ * porque a janela dele fecha antes), `null` por último, desempate por
  * `kit_subscriber_id` crescente. **Rodízio (#10763):** `demoted(d)` (quem
  * falhou a leitura singular na rodada anterior) vai depois de quem não
  * falhou, mantendo a ordem acima dentro de cada grupo — falha recorrente não
@@ -1919,7 +1928,13 @@ export interface LookupFailure {
   transient: boolean;
   /** Âncora da janela da etapa (a mesma de `capWindowStartSec`). */
   anchorSec: number | null;
+  /** Rodadas seguidas em que a leitura desta etapa falhou ANTES desta (`live_failures`). */
+  previousFailures?: number;
 }
+
+/** #12569: etapa sem janela não tem "último dia"; a partir da N-ésima rodada seguida
+ *  falhando, a pessoa conta como falha em vez de ser adiada para sempre. */
+export const FOLLOWUP_LOOKUP_MAX_CONSECUTIVE = 3;
 
 /**
  * @pure — #10676: separa as leituras singulares que falharam (já depois do
@@ -1933,8 +1948,9 @@ export interface LookupFailure {
  *     só com `totalLookups ≥ FOLLOWUP_LOOKUP_SYSTEMIC_MIN_LOOKUPS` (#10694).
  *     Numa amostra pequena, uma pane real do Kit ainda aparece: a pessoa
  *     volta amanhã e, no último dia da janela, a falha conta.
- * O resto é `deferred`. `form_lembrete` não tem janela, então só sai por
- * erro não transitório ou falha sistêmica.
+ *   - `FOLLOWUP_LOOKUP_MAX_CONSECUTIVE` rodadas seguidas falhando (#12569: apoio
+ *     e lembretes não têm janela, então nunca chegariam ao "último dia").
+ * O resto é `deferred`.
  */
 export function classifyLookupFailures(
   failures: readonly LookupFailure[],
@@ -1953,7 +1969,8 @@ export function classifyLookupFailures(
   for (const f of failures) {
     const start = capWindowStartSec(f.due.kind, f.anchorSec, cfg);
     const lastChance = start != null && start + cfg.graceDays * DAY_S <= nowSec + DAY_S;
-    if (!f.transient || lastChance) blocking++;
+    const recorrente = (f.previousFailures ?? 0) + 1 >= FOLLOWUP_LOOKUP_MAX_CONSECUTIVE;
+    if (!f.transient || lastChance || recorrente) blocking++;
   }
   return { blocking, deferred: failures.length - blocking };
 }
@@ -1970,7 +1987,9 @@ function ensurePerson(
 ): FollowupPerson {
   const key = String(kitId);
   const p = (people[key] ??= { kit_subscriber_id: kitId, email, cadastro_at: cadastroAt, sends: [] });
-  if (cadastroAt != null && p.cadastro_at == null) p.cadastro_at = cadastroAt;
+  const novo = isoToSec(cadastroAt);
+  const atual = isoToSec(p.cadastro_at);
+  if (novo != null && (atual == null || novo < atual)) p.cadastro_at = cadastroAt;
   p.sends ??= [];
   return p;
 }

@@ -13,6 +13,7 @@
  * Mais: tag de quem respondeu (`--tag-respondents`), `--status`, lista de
  * conversas e resposta mais recente por e-mail.
  */
+import { FORM_CFG, FORM_SECRET, FORM_SNIPPETS, formCohortDeps, formCohortStore } from "./_helpers/followup-form-cohort.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -255,6 +256,30 @@ describe("#10605 v3 REGRESSÃO: adiamento por espaçamento nunca é descartado p
     assert.deepEqual(at(48).due, [], "ainda dentro dos 10 dias");
     assert.deepEqual(at(49).due.map((d) => d.kind), ["apoio30"], "sai no 11º dia");
     assert.deepEqual(at(300).due.map((d) => d.kind), ["apoio30"], "executor parado não descarta");
+  });
+
+  it("convite D+6 adiado: marca gravada 1 vez, renovada no dia seguinte, e expira depois do intervalo", () => {
+    const people: Record<string, FollowupPerson> = { "1": person() };
+    const due = [{ kit_subscriber_id: 1, email: "1@x.com", kind: "form" as const }];
+    assert.equal(recordAskDeferrals(people, due, iso(T0 + 14 * DAY)), 1);
+    assert.equal(recordAskDeferrals(people, due, iso(T0 + 15 * DAY)), 0, "idempotente");
+    assert.deepEqual(people["1"].ask_deferred, [{ step: "form", at: iso(T0 + 15 * DAY) }]);
+    assert.deepEqual(formStepDue(T0, T0 + 26 * DAY, people["1"], cfg), { due: "form" }, "dentro de 11 dias + 1 de folga");
+    assert.deepEqual(formStepDue(T0, T0 + 27 * DAY, people["1"], cfg), { due: null, motivo: "vencida" });
+  });
+
+  it("executor: o convite D+6 segurado pelo intervalo grava ask_deferred no store", async () => {
+    const formCfg = resolveFollowupConfig({ ...FORM_CFG, form_first_days: 40 });
+    const storePath = formCohortStore([T0]);
+    const s = readStore(storePath).store;
+    s.followup!.people["1"] = person({ sends: [{ step: "apoio30", at: iso(T0 + 38 * DAY), lot_id: "a" }] });
+    writeStore(s, storePath);
+    const r = await runFollowupRound(
+      { storePath, send: true, cfg: formCfg, snippets: FORM_SNIPPETS, formLinkSecret: FORM_SECRET, nowMs: (T0 + 41 * DAY) * 1000 },
+      formCohortDeps(),
+    );
+    assert.equal(r.run.counts.form?.espacamento, 1);
+    assert.deepEqual(readStore(storePath).store.followup!.people["1"].ask_deferred?.map((d) => d.step), ["form"]);
   });
 
   it("convite D+6 adiado também espera (exceção vale para o form)", () => {
