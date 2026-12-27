@@ -242,6 +242,7 @@ function runInWorker(guard, raw, hooksDir) {
   // não viram aviso: `notice()` escreve no stderr antes de `finish` descartar.
   let settled = false;
   let stopped = false;
+  let timer;
   const terminate = () => {
     try {
       worker?.terminate();
@@ -251,6 +252,7 @@ function runInWorker(guard, raw, hooksDir) {
   };
   const stop = () => {
     stopped = true;
+    clearTimeout(timer);
     terminate();
   };
   const done = new Promise((resolve) => {
@@ -260,7 +262,7 @@ function runInWorker(guard, raw, hooksDir) {
       clearTimeout(timer);
       resolve(value);
     };
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       terminate();
       finish({ out: "", notice: notice(guard.file, `passou de ${guard.timeoutMs} ms`) });
     }, guard.timeoutMs);

@@ -155,10 +155,11 @@ describe("#17150 item 4: Worker que respondeu (ou foi encerrada) não gera aviso
       return (original as (...a: unknown[]) => boolean).call(process.stderr, chunk, ...rest);
     }) as typeof process.stderr.write;
     try {
-      const guards = files.map((file) => ({ file, mode: "worker" as const, timeoutMs: 10_000 }));
+      const guards = files.map((file) => ({ file, mode: "worker" as const, timeoutMs: 4_000 }));
       const run = await runGuards("{}", { guards, hooksDir: workerDir });
       assert.deepEqual(run.notices, []);
-      await sleep(1_000); // o `exit` da Worker chega depois da mensagem
+      // passa do teto: pega o `exit` e também um temporizador que ficasse armado
+      await sleep(4_500);
     } finally {
       process.stderr.write = original;
     }
