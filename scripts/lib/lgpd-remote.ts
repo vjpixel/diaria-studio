@@ -283,17 +283,18 @@ export async function runMetaPublicos(ctx: RemoteCtx): Promise<StoreResult> {
 
 // ── Quiz de nível de IA ───────────────────────────────────────────────────
 
+const QUIZ_UNREADABLE_SHOWN = 10;
 const QUIZ_EXPIRA = `expira ${QUIZ_NIVEL_TTL_SECONDS / 86400} dias depois de gravado`;
 
 /** Chaves cujo registro tem um dos `vids`. Nenhum valor é impresso, nem em erro. */
-async function quizKeysByVid(ctx: RemoteCtx, keys: string[], vids: Set<string>): Promise<{ matched: string[]; unreadable: number }> {
+async function quizKeysByVid(ctx: RemoteCtx, keys: string[], vids: Set<string>): Promise<{ matched: string[]; unreadable: string[] }> {
   const cfg = {
     accountId: ctx.env.CLOUDFLARE_ACCOUNT_ID!,
     token: ctx.env.CLOUDFLARE_API_TOKEN!,
     namespaceId: kvNamespaceId("cursos", "CURSOS_SUBSCRIBERS"),
   };
   const matched: string[] = [];
-  let unreadable = 0;
+  const unreadable: string[] = [];
   for (let i = 0; i < keys.length; i += KV_BULK_GET_MAX_KEYS) {
     const batch = keys.slice(i, i + KV_BULK_GET_MAX_KEYS);
     let values: Map<string, string | null>;
@@ -312,7 +313,7 @@ async function quizKeysByVid(ctx: RemoteCtx, keys: string[], vids: Set<string>):
       } catch {
         record = null;
       }
-      if (record === null || typeof record !== "object") unreadable++;
+      if (record === null || typeof record !== "object") unreadable.push(key);
       else {
         const vid = (record as { vid?: unknown }).vid;
         if (typeof vid === "string" && vids.has(vid)) matched.push(key);
@@ -370,7 +371,7 @@ export async function runKvQuiz(ctx: RemoteCtx): Promise<StoreResult> {
       return sessao !== null && sessions.has(sessao);
     }),
   );
-  let unreadable = 0;
+  let unreadable: string[] = [];
   if (vids.size > 0) {
     const byVid = await quizKeysByVid(ctx, all.filter((k) => !found.has(k)), vids);
     for (const k of byVid.matched) found.add(k);
@@ -395,7 +396,12 @@ export async function runKvQuiz(ctx: RemoteCtx): Promise<StoreResult> {
   ctx.keepQuizLinks = false;
   const count = `${found.size} resultado(s) do quiz ${ctx.execute ? "apagado(s)" : "a apagar"}`;
   const other = `tentativas sem a sessão ou o código gravados no Kit não são localizáveis e cada uma ${QUIZ_EXPIRA}${odd}`;
-  if (unreadable > 0) return { status: "conferir", detail: `${count}; ${unreadable} registro(s) não puderam ser lidos e não foram apagados; ${other}` };
+  if (unreadable.length > 0) {
+    // Só os nomes das chaves (data e sessão), nunca o valor.
+    const more = unreadable.length - QUIZ_UNREADABLE_SHOWN;
+    const names = `${unreadable.slice(0, QUIZ_UNREADABLE_SHOWN).join(", ")}${more > 0 ? ` e mais ${more}` : ""}`;
+    return { status: "conferir", detail: `${count}; ${unreadable.length} registro(s) não puderam ser lidos e não foram apagados: ${names}; ${other}` };
+  }
   if (found.size === 0) return { status: "nada", detail: `nenhum resultado no KV com a sessão ou o código do cadastro; ${other}` };
   return { status: "ok", detail: `${count}; ${other}` };
 }

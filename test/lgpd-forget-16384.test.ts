@@ -168,7 +168,7 @@ interface Sim {
   kvIgnoreDelete?: string;
   kvFailGet?: string;
   /** Leitura em lote: erro HTTP ou resposta sem as chaves pedidas. */
-  bulkFails?: 500 | "incompleto";
+  bulkFails?: 500 | "incompleto" | "parcial";
   /** Tamanho da página da listagem do KV (default: tudo numa só). */
   kvPage?: number;
   /** Status de erro nas chamadas à Meta. */
@@ -255,7 +255,8 @@ function install(sim: Sim): () => void {
       if (rest === "bulk/get") {
         if (sim.bulkFails === 500) return json({ success: false, errors: [] }, 500);
         const { keys } = JSON.parse(String(init.body)) as { keys: string[] };
-        const values = sim.bulkFails ? {} : Object.fromEntries(keys.map((k) => [k, sim.kv.get(`${namespace}|${k}`) ?? null]));
+        const answered = sim.bulkFails === "incompleto" ? [] : sim.bulkFails === "parcial" ? keys.slice(0, -1) : keys;
+        const values = Object.fromEntries(answered.map((k) => [k, sim.kv.get(`${namespace}|${k}`) ?? null]));
         return json({ success: true, result: { values } });
       }
       const key = `${namespace}|${decodeURIComponent(rest.slice("values/".length))}`;
@@ -615,10 +616,11 @@ describe("comando de exclusão", () => {
   });
 
   it("quiz: lote com erro ou incompleto é falhou e preserva origem_external_id (#17250)", async () => {
-    for (const modo of [500, "incompleto"] as const) {
+    for (const modo of [500, "incompleto", "parcial"] as const) {
       const sim = vidSim();
       sim.bulkFails = modo;
       sim.kv.set(quizKey(SESSAO), registro(VID));
+      sim.kv.set(quizKey("eeeeeeeeeeeeeeee"), registro()); // no modo parcial, só esta volta sem valor
       const { out, code } = await run(make(), sim, ["--execute"]);
       assert.equal(code, 1, out);
       assert.match(out, /\[falhou\] quiz-nivel/);
@@ -629,12 +631,31 @@ describe("comando de exclusão", () => {
     }
   });
 
-  it("quiz: registro ilegível não é apagado e sai para conferir (#17250)", async () => {
+  it("quiz: registro ilegível não é apagado e sai para conferir com o nome da chave, nunca o valor (#17250)", async () => {
     const sim = vidSim();
-    sim.kv.set(quizKey(SESSAO), "{quebrado");
-    const { out } = await run(make(), sim, ["--execute"]);
-    assert.match(out, /\[conferir\] quiz-nivel .*1 registro\(s\) não puderam ser lidos/);
-    assert.ok(sim.kv.has(quizKey(SESSAO)));
+    const keys = Array.from({ length: 12 }, (_, i) => quizKey(`ilegivel${String(i).padStart(8, "0")}`));
+    for (const k of keys) sim.kv.set(k, "{quebrado");
+    const { out } = await run(make(), sim);
+    assert.match(out, /\[conferir\] quiz-nivel .*12 registro\(s\) não puderam ser lidos/);
+    const linha = out.split("\n").find((l) => l.includes("] quiz-nivel "))!;
+    assert.equal(keys.filter((k) => linha.includes(k.split("|")[1])).length, 10);
+    assert.match(linha, /e mais 2;/);
+    assert.ok(!linha.includes("quebrado"), linha);
+    assert.ok(keys.every((k) => sim.kv.has(k)));
+  });
+
+  it("quiz: com mais de 200 chaves, acha e apaga só o registro do último lote (#17250)", async () => {
+    const sim = vidSim();
+    const alheios = Array.from({ length: 205 }, (_, i) => quizKey(`alheio${String(i).padStart(10, "0")}`));
+    for (const k of alheios) sim.kv.set(k, registro());
+    const dele = quizKey("aaaaaaaaaaaaaaaa");
+    sim.kv.set(dele, registro(VID));
+    const { out, code } = await run(make(), sim, ["--execute"]);
+    assert.equal(code, 0, out);
+    assert.match(out, /1 resultado\(s\) do quiz apagado/);
+    assert.ok(!sim.kv.has(dele));
+    assert.equal(alheios.filter((k) => sim.kv.has(k)).length, 205);
+    assert.equal(sim.calls.filter((c) => c.url.endsWith("/bulk/get")).length, 6, "3 lotes na simulação e 3 na execução");
   });
 
   it("quiz: releitura que acha a chave, ou GET com erro, sai falhou com o que já foi apagado (#17250)", async () => {

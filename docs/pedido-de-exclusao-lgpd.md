@@ -22,7 +22,7 @@ Variáveis necessárias no `.env`: `KIT_API_KEY`, `KIT_CURSOS_API_KEY`, `BREVO_C
    ```
 
    O comando pede o e-mail no prompt. Se a pessoa usa mais de um, redirecionar um arquivo com um por linha e apagar o arquivo depois. Não há opção `--email`, de propósito.
-3. **Ler a saída da simulação antes de aplicar**: quais stores têm o endereço, o que seria limpo e o que já falha. Resolver o que falhar.
+3. **Ler a saída da simulação antes de aplicar**: quais stores têm o endereço, o que seria limpo e o que já falha. Resolver o que falhar. Se `quiz-nivel` sair `[conferir]`, conferir as chaves listadas **agora, antes do `--execute`** (ver "Como conferir as linhas `[conferir]`"): a execução limpa no Kit os campos que permitem a comparação.
 4. Aplicar, em até 24 horas, **na mesma máquina e com os mesmos endereços**:
 
    ```bash
@@ -57,6 +57,10 @@ O que dizer à pessoa (no passo 8), pela linha `quiz-nivel`. Guardar a saída da
 - **`[conferir]`**: há registro que não pôde ser lido e não foi apagado. Dizer o que foi apagado, sem afirmar que não sobrou nenhum: ele é apagado automaticamente 400 dias depois de gravado.
 
 ## Como conferir as linhas `[conferir]`
+
+**`quiz-nivel`** (registro do quiz que não pôde ser lido): fazer logo depois da simulação, **antes do `--execute`**, que limpa `quiz_sessao` e `origem_external_id` no Kit. A linha lista os nomes das chaves (até 10, com "mais N"). No painel da Cloudflare, abrir cada uma no KV `CURSOS_SUBSCRIBERS` e comparar com o cadastro da pessoa: a sessão no nome da chave com `quiz_sessao` (conta dos cursos) e o `vid` dentro do valor, se der para ler, com `origem_external_id` (diária ou cursos). Se bater, apagar a chave à mão. Se houver "mais N", conferir as demais no painel pelo prefixo `quiz:nivel-ia:`. Não copiar valores para a resposta nem para fora do painel.
+
+Para as linhas `arquivos-data` e `varredura`:
 
 A saída lista todos os nomes, em dois grupos. `arquivos-data` (também na simulação) olha as pastas tratadas; `varredura` (só na execução) olha o resto de `data/`, menos o que é retido.
 
