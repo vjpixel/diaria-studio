@@ -36,14 +36,18 @@ release_merge_lock() { :; }
 register_pending_data_writes() { :; }
 INFRA_ERROR_LOG="$LOG"; INFRA_ERRORS=0; INFRA_ERROR_SUMMARY=""; MERGED=0; TARGET_REPO=""
 try_merge_gate 42
-echo "infra=$INFRA_ERRORS"`;
+echo "infra=$INFRA_ERRORS"
+echo "resumo=[$INFRA_ERROR_SUMMARY]"`;
   try {
     const out = execFileSync("bash", ["-c", bash], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       env: { ...process.env, LOG: log, FAKE_GATE: JSON.stringify(gate) },
     });
-    if (mergeRc === 0) assert.match(out, /infra=0/);
+    if (mergeRc === 0) {
+      assert.match(out, /infra=0/);
+      assert.match(out, /resumo=\[\]/); // #17138
+    }
     return existsSync(log) ? readFileSync(log, "utf8") : "";
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -53,7 +57,7 @@ echo "infra=$INFRA_ERRORS"`;
 const GATE = { action: "merge", details: { reviewedHeadSha: "a".repeat(40) } };
 
 describe("continuo-pr-review.sh: `.avisos` do gate (#17134)", { skip: SKIP_WIN32 }, () => {
-  it("PR mergeada grava os avisos no log, sem contar erro de infra", () => {
+  it("PR mergeada grava os avisos no log, sem contar erro de infra nem entrar no resumo (#17138)", () => {
     const log = runMergeGate({ ...GATE, avisos: ["hub-a: 1 veredito(s)", "hub-b: 2 veredito(s)"] }, 0);
     const entry = JSON.parse(log.trim()) as { pr: number; exit_code: string; reason: string };
     assert.deepEqual([entry.pr, entry.exit_code, entry.reason], [42, "hub_source_warning", "hub-a: 1 veredito(s); hub-b: 2 veredito(s)"]);
