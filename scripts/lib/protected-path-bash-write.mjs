@@ -213,7 +213,8 @@ function newCmd(pipeline) {
  * Quebra `src` em comandos simples: `{ words, redirects, stdin, pipeline }`.
  * `words` já vem sem aspas; `redirects` são `{ op, target }`; `stdin` são os
  * corpos de heredoc/here-string entregues ao comando; `pipeline` agrupa os
- * comandos ligados por `|`. Substituição de comando (`$(...)`, crase) e
+ * comandos ligados por `|`. `piped`/`fromGroup` (só quando verdadeiros) dizem de
+ * onde vem o stdin (#17170). Substituição de comando (`$(...)`, crase) e
  * subshell viram comandos próprios, também dentro de aspas duplas (#12894).
  */
 export function tokenizeShell(src) {
@@ -286,6 +287,10 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
     pendingRedirect = null;
     openPipe = isPipe;
     const empty = !(cur.words.length || cur.redirects.length || cur.stdin.length);
+    // #17170: `piped` = o stdin vem do `|` imediatamente antes; `fromGroup` = o
+    // que está antes do `|` é um subshell/`$(...)`, não um comando único.
+    if (curPiped) cur.piped = true;
+    const fromGroup = isPipe && empty && Boolean(cur.afterParen || cur.fromGroup);
     if (!empty) {
       // #17173: irmão em subshell com pipe (`a | (x <<E; cat > f)`) divide o
       // `pipeline` mas não lê o heredoc do anterior. O comando vazio separa os
@@ -300,6 +305,7 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
     // corrente (uma substituição lida no meio dele já avançou o contador).
     cur = newCmd(isPipe ? cur.pipeline : (groups.at(-1) ?? ++ctx.pipeline));
     curPiped = isPipe;
+    if (fromGroup) cur.fromGroup = true;
     if (afterAndOr) cur.afterAndOr = true;
     afterAndOr = false;
   };
@@ -423,6 +429,8 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
     if (ch === "(" || ch === ")") {
       let closed = null;
       let entersPiped = false;
+      // `(a) | (b)`: o 1º comando de `(b)` continua alimentado por um grupo.
+      const carryGroup = ch === "(" && word === null && !cur.words.length && Boolean(cur.fromGroup);
       // Dentro de uma substituição, quem a fecha é o `)` de profundidade 0.
       if (ch === "(") {
         parenDepth++;
@@ -437,6 +445,8 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
       // `a | (b) | c`: o `|` depois do `)` continua o mesmo pipeline.
       if (closed !== null) cur.pipeline = closed;
       if (entersPiped) curPiped = true;
+      if (ch === ")") cur.afterParen = true;
+      if (carryGroup) cur.fromGroup = true;
       i++;
       continue;
     }

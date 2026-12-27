@@ -46,9 +46,9 @@
 //     vê o texto do COMANDO antes de executar;
 // (2) o agente Hermes (GLM) roda fora do Claude Code — hooks daqui não se
 //     aplicam a esse processo;
-// (3) stdin montado por subshell ou `$(...)` sem aspas antes do pipe
-//     (`(a; b) | gh`, `echo $(cat x) | gh`), script chamado pelo comando que
-//     roda `gh` por dentro, e `$'...'` em shell aninhado;
+// (3) script chamado pelo comando que roda `gh` por dentro, `$'...'` em shell
+//     aninhado, e `$(...)` sem aspas entre os argumentos do `gh`, que parte o
+//     comando antes do `--body-file -`;
 // (4) `-f query=@arquivo`/`$(cat)` de graphql: lido se der, nunca exigido;
 // (5) `$(cat a; cat b)` e `$(/bin/cat s)`;
 // (6) no pre-push, tag que aponta para blob ou árvore (só a mensagem é lida);
@@ -542,24 +542,40 @@ const SHELLS = /(?:^|[\\/])(?:ba|z|da)?sh(?:\.exe)?$/i;
  * De onde vem o stdin de `cmd`: `{ files, opaque }`, ou `inherited` quando nada
  * no pipe o alimenta. Heredoc e here-string não somam arquivo: o texto está no
  * próprio comando.
+ *
+ * #17170: subshell, grupo e bloco repassam o stdin a todos os comandos de
+ * dentro. Só um `|` direto encerra a busca; o que não dá para seguir é opaco.
  */
 function stdinSource(src, cmds, cmd, inherited) {
   const stages = cmds.filter((c) => c.pipeline === cmd.pipeline);
   const files = [];
   const redirected = (c) => c.redirects.filter((r) => r.op === "<").map((r) => r.target);
   if (cmd.stdin.length || redirected(cmd).length) return { files: redirected(cmd) };
+  const group = () => ({ files: [...files, ...(inherited?.files ?? [])], opaque: "grupo, subshell ou bloco" });
+  let down = cmd;
+  // `direct`: todo elo até aqui é `|`. Depois de um `;` num subshell alimentado
+  // por pipe, os comandos anteriores são vizinhos e o stdin vem de mais atrás.
+  let direct = true;
   for (let j = stages.indexOf(cmd) - 1; j >= 0; j--) {
+    if (down.fromGroup) return group();
+    direct &&= Boolean(down.piped);
     const c = stages[j];
+    down = c;
     const words = shellLib.resolveCommandWords(c.words);
     const name = words[0]?.split(/[\\/]/).pop();
-    if (name === "echo" || name === "printf") return { files: [...files, ...echoedFiles(src)] };
+    if (direct && (name === "echo" || name === "printf")) return { files: [...files, ...echoedFiles(src)] };
     if (!READERS.has(name)) return { files, opaque: name ?? "?" };
     const operands = readerFiles(words);
     files.push(...operands, ...redirected(c));
     // sem operando, ou com `-`, o leitor repassa o próprio stdin
     const usesStdin = operands.length === 0 || words.slice(1).includes("-");
-    if (!usesStdin || c.stdin.length || redirected(c).length) return { files };
+    if (direct && (!usesStdin || c.stdin.length || redirected(c).length)) return { files };
   }
+  if (down.fromGroup) return group();
+  // Sem origem neste pipeline: outro pipe, `<` ou heredoc no comando (grupo,
+  // bloco, função, `exec`) ou `<(...)`/`>(...)` pode ser o stdin daqui.
+  const feedsElsewhere = (c) => c.pipeline !== cmd.pipeline && (c.piped || c.stdin.length > 0 || redirected(c).length > 0);
+  if (cmds.some(feedsElsewhere) || /[<>]\(/.test(src)) return group();
   return files.length ? { files: [...files, ...(inherited?.files ?? [])], opaque: inherited?.opaque } : inherited;
 }
 
@@ -727,6 +743,9 @@ function fedByHeredoc(cmds, cmd) {
   if (name === "cat" && readerFiles(w).length > 0) return false;
   if (cmd.redirects.some((r) => r.op === "<")) return false;
   if (cmd.stdin.length > 0) return true;
+  // #17170: saída de subshell (`(cat s; cat <<E) | cat > f`) ou vizinho sem
+  // `|` não garante que só o heredoc chega ao arquivo.
+  if (!cmd.piped || cmd.fromGroup) return false;
   const stages = cmds.filter((c) => c.pipeline === cmd.pipeline);
   const previous = stages[stages.indexOf(cmd) - 1];
   return previous !== undefined && fedByHeredoc(cmds, previous);
