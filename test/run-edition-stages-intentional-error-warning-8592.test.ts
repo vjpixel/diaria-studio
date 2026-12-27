@@ -43,6 +43,7 @@ function runMain(argv: string[], repoRootAbs: string): { exitCode: number; out: 
     resolveClaudeBinFn: () => "claude",
     assertSentinelFn: fakeAssertSentinelFn(),
     env: {},
+    imageCheckFn: () => ({ status: "ok" }),
     stdout: (l) => out.push(l),
     stderr: (l) => err.push(l),
     repoRootAbs,
