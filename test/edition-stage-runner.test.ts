@@ -680,7 +680,9 @@ describe("wiring da skill /diaria-edicao (#5744)", () => {
     assert.ok(start >= 0, "SKILL.md precisa ter a seção ## Passo 2");
     const end = skill.indexOf("\n## ", start + 1);
     const passo2 = skill.slice(start, end === -1 ? undefined : end);
-    const cmdIdx = passo2.search(/npx tsx scripts\/run-edition-stages\.ts/);
+    // Só os comandos de spawn: o `--check-image-generators` (#17260) vem antes
+    // e roda em foreground.
+    const cmdIdx = passo2.search(/npx tsx scripts\/run-edition-stages\.ts --edition \$1 --(?:stage4-pre-gate|through)/);
     assert.ok(cmdIdx >= 0, "Passo 2 precisa invocar run-edition-stages.ts");
     // A instrução de parâmetros do Bash tem que vir ANTES do bloco do comando
     // (é o que a sessão lê ao montar a chamada) e carregar os dois juntos.
