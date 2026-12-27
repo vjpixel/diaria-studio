@@ -210,7 +210,7 @@ describe("--resync de data/ com sessão gravando (#17221)", { skip: process.plat
     }
   });
 
-  it("o bisync do Drive inteiro não retenta, mesmo com a env herdada", () => {
+  it("o bisync do Drive inteiro, sem o wrapper de data/, não retenta", () => {
     const r = run([fail(outOfSync(size(S))), OK], { script: "gdrive-bisync.sh" });
     assert.equal(r.status, 7);
     assert.equal(r.calls.length, 1);
