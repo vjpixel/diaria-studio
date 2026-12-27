@@ -161,6 +161,8 @@ import {
 } from "../../../scripts/lib/shared/latest-edition-redirect.ts";
 // #14980: o contador de `/edicao` mede a decisão de CAC da NexTags por dia BRT.
 import { brtDayKey } from "../../../scripts/lib/shared/brt.ts";
+// #16231: visitas à página da edição pelo botão "Compartilhar no WhatsApp".
+import { shareVisitKeyForRequest } from "../../../scripts/lib/shared/whatsapp-share-visits.ts";
 
 export interface Env {
   ASSETS: Fetcher;
@@ -669,6 +671,23 @@ async function countApoiarClick(env: Env, keyFn: (day: string) => string = apoia
 }
 
 /**
+ * #16231: conta a visita que chegou pelo botão de compartilhar. Só GET de
+ * `/p/{slug}` que entrega a página (200/304) ou cai no fallback do Kit (404):
+ * o 307 da barra final fica de fora, senão a mesma visita contaria duas vezes.
+ * Roda em `waitUntil`; sem ele (testes), é aguardada. Fail-soft.
+ */
+async function countShareVisit(request: Request, status: number, env: Env, ctx?: ExecutionContext): Promise<void> {
+  if (request.method !== "GET" || (status !== 200 && status !== 304 && status !== 404)) return;
+  const url = new URL(request.url);
+  if (!matchArchiveSlug(url.pathname)) return;
+  const key = shareVisitKeyForRequest(url, request.headers.get("User-Agent"), brtDayKey());
+  if (!key) return;
+  const write = incrementApoiarCounter(env.CURSOS_SUBSCRIBERS, key);
+  if (ctx) ctx.waitUntil(write);
+  else await write;
+}
+
+/**
  * #8355: monta a resposta 200 (ou 304) de uma página do acervo com
  * `ETag`/`Last-Modified` — chamada só quando `env.ASSETS.fetch` já
  * confirmou 200 pra um path `/p/{slug}`. `request.method === "HEAD"` sempre
@@ -921,6 +940,8 @@ export default withSecurityHeaders(withPageUsage("site", {
     }
 
     const response = await env.ASSETS.fetch(request);
+
+    await countShareVisit(request, response.status, env, ctx);
 
     // #8355: só pra páginas do acervo (`/p/{slug}`) servidas com sucesso —
     // ver docstring de `withArchiveCacheValidators` acima pro racional
