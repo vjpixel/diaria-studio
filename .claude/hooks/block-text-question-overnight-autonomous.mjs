@@ -19,6 +19,7 @@
 
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { logHookBlock } from "./lib/hook-block-log.mjs";
 import { isOwnAutonomousRound } from "./lib/overnight-autonomous-session.mjs";
 
 const TAIL_BYTES = 4 * 1024 * 1024;
@@ -141,7 +142,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   process.stdin.on("end", () => {
     try {
       const output = decide(JSON.parse(data || "{}"));
-      if (output) process.stdout.write(JSON.stringify(output));
+      if (output) {
+        process.stdout.write(JSON.stringify(output));
+        logHookBlock("block-text-question-overnight-autonomous", output.reason);
+      }
     } catch {
       // Falha do hook = comportamento atual.
     }

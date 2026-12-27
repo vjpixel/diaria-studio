@@ -103,6 +103,8 @@ export interface HeadlessTrimOptions {
   deniedConnectors?: readonly string[];
   /** #16362: regras `permissions.deny` só deste spawn (somam às do projeto). */
   denyRules?: readonly string[];
+  /** #17246: bloco `hooks` só deste spawn (soma aos do projeto). */
+  hooks?: Record<string, unknown>;
 }
 
 /** JSON do `--settings` do spawn: plugins sincronizados off e, opcional, conectores negados. */
@@ -114,6 +116,7 @@ export function buildHeadlessTrimSettings(opts: HeadlessTrimOptions): string {
     settings.deniedMcpServers = opts.deniedConnectors.map((serverName) => ({ serverName }));
   }
   if (opts.denyRules && opts.denyRules.length > 0) settings.permissions = { deny: [...opts.denyRules] };
+  if (opts.hooks) settings.hooks = opts.hooks;
   return JSON.stringify(settings);
 }
 

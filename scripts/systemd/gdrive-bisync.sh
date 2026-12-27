@@ -52,6 +52,11 @@
 # a rodada recria o original por CÓPIA da `.conflictN` mais nova; ver
 # restore_orphan_conflicts.
 #
+# `--resync` com sessão gravando em `sessions/` (#17221): arquivo que muda
+# entre as duas cópias faz o rclone sair 7. Com GDRIVE_SESSIONS_RETRY_MAX > 0
+# (só o wrapper de data/ liga), o `--resync` é repetido enquanto TODA a falha
+# for de `sessions/`; ver sessions_only_divergence.
+#
 # Testável sem tocar produção: GDRIVE_* e RCLONE_BIN sobrescrevíveis por env.
 
 set -u
@@ -83,14 +88,20 @@ DRY_RUN=0
 RESYNC=0
 FORCE=0
 ALLOW_FOREIGN=0
+# Modo pedido na linha (vazio = nenhum); a nova tentativa do #17221 o respeita.
+RESYNC_MODE=""
+prev_arg=""
 # `--allow-foreign-deletes` é deste script (#12979), nunca do rclone: sai da
 # lista de argumentos antes de qualquer chamada. O resto segue igual.
 for a in "$@"; do
   shift
+  if [ "$prev_arg" = --resync-mode ]; then RESYNC_MODE="$a"; fi
+  prev_arg="$a"
   case "$a" in
+    --resync-mode=*) RESYNC_MODE="${a#*=}"; RESYNC=1 ;;
     --allow-foreign-deletes) ALLOW_FOREIGN=1; continue ;;
     --dry-run|-n) DRY_RUN=1 ;;
-    --resync|-1|--resync-mode|--resync-mode=*) RESYNC=1 ;;
+    --resync|-1|--resync-mode) RESYNC=1 ;;
     --force|--force=true) FORCE=1 ;;
   esac
   set -- "$@" "$a"
@@ -305,6 +316,52 @@ run_bisync() {
 
 auth_error_in_log() {
   grep -E -q 'Error 401|authError' "$RCLONE_LOG" 2>/dev/null
+}
+
+SESSIONS_RETRY_MAX="${GDRIVE_SESSIONS_RETRY_MAX:-0}"
+case "$SESSIONS_RETRY_MAX" in ''|*[!0-9]*) SESSIONS_RETRY_MAX=0 ;; esac
+
+# 0 só quando a tentativa abortou E cada linha ERROR do log dela é de arquivo
+# sob `sessions/` (#17221). Qualquer linha não reconhecida, inclusive formato
+# que uma versão nova do rclone mude, dá 1: a rodada falha como antes.
+# Formatos (rclone v1.75.2, cmd/bisync/operations.go `checkSync`, listing.go
+# `fileInfoEqual`, log.go `indent`):
+#   - listagem: `- {msg} - {arquivo}` + "path1 and path2 are out of sync";
+#   - cópia: `{arquivo}: Failed to copy: ...` / `{arquivo}: corrupted on
+#     transfer: ...`, e o "Bisync critical error:" repete o texto do erro.
+# Caminho com caractere de controle ou aspas sai entre aspas no log e não casa.
+sessions_only_divergence() {
+  sed "s/$(printf '\033')\[[0-9;]*m//g" "$RCLONE_LOG" 2>/dev/null | awk '
+    BEGIN {
+      t = "[0-9]+-[0-9]+-[0-9]+ [0-9:.]+ [+-][0-9]+ [A-Za-z0-9+-]+"
+      listing_re = "^- +(Size not equal in listing[.] Path1: -?[0-9]+, Path2: -?[0-9]+" \
+        "|Modtime not equal in listing[.] Path1: " t ", Path2: " t \
+        "|Checksum not equal in listing[.] Path1: [0-9A-Za-z]*, Path2: [0-9A-Za-z]*" \
+        "|Path1 file not found in Path2|Path2 file not found in Path1) +- sessions/"
+    }
+    /^panic|^[Ff]atal error|CRITICAL/ { bad = 1 }
+    !/^[0-9\/]+ [0-9:.]+ ERROR *: / { next }
+    { sub(/^[0-9\/]+ [0-9:.]+ ERROR *: /, "") }
+    $0 ~ listing_re { listing = 1; next }
+    /^sessions\/[^:]+: corrupted on transfer: / {
+      msg = $0; sub(/^sessions\/[^:]+: /, "", msg); copy[msg] = 1; next
+    }
+    /^sessions\/[^:]+: Failed to copy: .*source file is being updated [(].*[)]$/ ||
+    /^sessions\/[^:]+: Failed to copy: .*lstat [^:]*\/sessions\/[^:]+: no such file or directory$/ {
+      msg = $0; sub(/^sessions\/[^:]+: Failed to copy: /, "", msg); copy[msg] = 1; next
+    }
+    /^Bisync aborted[.] Must run --resync to recover[.]$/ { aborted = 1; next }
+    /^Bisync critical error: / {
+      msg = $0; sub(/^Bisync critical error: /, "", msg)
+      if (msg == "path1 and path2 are out of sync, run --resync to recover") {
+        if (listing) cause = 1; else bad = 1
+      } else if (msg in copy) cause = 1
+      else bad = 1
+      next
+    }
+    { bad = 1 }
+    END { exit (!bad && aborted && cause) ? 0 : 1 }
+  '
 }
 
 # `--workdir` entra antes dos argumentos do chamador, e o retry de 401
@@ -538,7 +595,31 @@ else
   if [ "$restore" -eq 1 ]; then restore_orphan_conflicts; fi
 fi
 attempt=0
-while [ "$RC" -eq 7 ] && [ "$DRY_RUN" -eq 0 ] && auth_error_in_log; do
+sessions_attempt=0
+while [ "$RC" -eq 7 ] && [ "$DRY_RUN" -eq 0 ]; do
+  if ! auth_error_in_log; then
+    # Nova tentativa do `--resync` manual (#17221). Nunca na rodada do timer:
+    # outro `--resync` completo não cabe no TimeoutStartSec da unit.
+    [ "$RESYNC" -eq 1 ] && [ "$SESSIONS_RETRY_MAX" -gt 0 ] && sessions_only_divergence || break
+    if [ "$sessions_attempt" -ge "$SESSIONS_RETRY_MAX" ]; then
+      echo "gdrive-bisync: so sessions/ divergiu e as $SESSIONS_RETRY_MAX nova(s) tentativa(s) do --resync se esgotaram — rode de novo com menos sessoes ativas (#17221)" >&2
+      break
+    fi
+    sessions_attempt=$((sessions_attempt + 1))
+    # Sem modo na linha, a nova tentativa usa `newer`: o default (path1)
+    # sobrescreveria com o Drive o que a sessão acabou de gravar. O `--resync`
+    # já está na linha (é o que ligou RESYNC). O `set --` roda uma vez só e
+    # vale para o resto da rodada (inclusive um retry de 401).
+    if [ -z "$RESYNC_MODE" ]; then
+      set -- "$@" --resync-mode newer
+      RESYNC_MODE=newer
+    fi
+    echo "gdrive-bisync: --resync saiu 7 e so arquivos de sessions/ divergiram (mudaram durante a copia) — nova tentativa $sessions_attempt/$SESSIONS_RETRY_MAX, com --resync-mode $RESYNC_MODE (#17221)" >&2
+    echo "gdrive-bisync: aviso — a nova tentativa une os dois lados: em arquivo diferente vale o --resync-mode $RESYNC_MODE, e arquivo apagado em um lado desde a tentativa anterior pode voltar do outro (#12444)" >&2
+    run_bisync "$@"
+    echo "gdrive-bisync: nova tentativa $sessions_attempt/$SESSIONS_RETRY_MAX terminou com exit $RC (#17221)" >&2
+    continue
+  fi
   if [ "$attempt" -ge "$AUTH_RETRY_MAX" ]; then
     echo "gdrive-bisync: rclone saiu 7 com erro de autenticacao (401/authError) e os $AUTH_RETRY_MAX resync(s) automatico(s) se esgotaram — rode --resync a mao (#12412)" >&2
     break

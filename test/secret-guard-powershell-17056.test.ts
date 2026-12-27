@@ -5,6 +5,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { evaluate, fromPowerShell } from "../.claude/hooks/block-gh-comment-secrets.mjs";
+import { cpuMs } from "./_helpers/cpu-ms.ts";
 
 // amostra SINTÉTICA montada em runtime
 const SECRET = "sk_" + "live_" + "a1B2c3D4".repeat(4);
@@ -14,12 +15,6 @@ const readFake = (p: string) => {
   throw new Error("ENOENT");
 };
 const evalPs = (cmd: string) => evaluate(fromPowerShell(cmd), "/w", readFake, { env: {}, powershellRaw: cmd }) ?? "";
-
-// #17215: tempo de CPU, não de relógio — sob carga o processo espera vez e o relógio estoura o prazo sem o hook ter ficado mais caro.
-const cpuMs = () => {
-  const { user, system } = (process.threadCpuUsage ?? process.cpuUsage)(); // threadCpuUsage falta antes do Node 22.19/23.9
-  return (user + system) / 1000;
-};
 
 const PUBLISHES = /o texto que este comando publicaria/;
 const ONLY_READ = /não sabe se esse conteúdo vai para o texto publicado/;
@@ -77,7 +72,8 @@ describe("#17056: entrada longa fica dentro do prazo do hook", () => {
       const start = cpuMs();
       evalPs(cmd);
       const spent = cpuMs() - start;
-      assert.ok(spent < 5_000, `${spent} ms de CPU`);
+      // são: até 5,8 s de CPU com a suíte em paralelo; regex quadrática: 23 s ou mais
+      assert.ok(spent < 12_000, `${spent} ms de CPU`);
     });
   }
 });

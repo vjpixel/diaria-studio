@@ -51,6 +51,15 @@ import { mergeModelUsage } from "./usage-breakdown.ts";
 import { loadDoc, saveDoc, applyUpdate, type CliRunLogEntry, type StageRow, type UpdateOpts } from "./stage-status.ts";
 import { checkStage4Pregate } from "./stage4-pregate.ts";
 import { stageChildEnv } from "./stage-child-env.ts";
+import {
+  AGENT_COST_CAPTURE_ENV,
+  buildAgentCostHooks,
+  COSTED_STAGES,
+  finishCostCapture,
+  missingCostWarning,
+  startCostCapture,
+  type CostCapture,
+} from "./agent-cost-capture.ts";
 import { readEditionLock } from "./edition-lock.ts";
 import { randomUUID } from "node:crypto";
 import { readRunLogLines as readRunLogSegmentLines } from "./run-log-segments.ts";
@@ -862,6 +871,67 @@ export function recordStageRun(
   }
 }
 
+function warnCost(
+  aammdd: string,
+  stage: number | null,
+  message: string,
+  onProgress: (m: string) => void,
+  repoRootAbs: string,
+): void {
+  try {
+    onProgress(`⚠ custo por agente (#17246): ${message}`);
+    logEvent({ edition: aammdd, stage, agent: "edition-stage-runner", level: "warn", message: `custo por agente: ${message}` }, repoRootAbs);
+  } catch {
+    // medição nunca derruba a etapa
+  }
+}
+
+/** #17246: consolida a captura do hook em `cost.json`. Nunca lança. */
+function recordAgentCosts(
+  capture: CostCapture,
+  editionDir: string,
+  aammdd: string,
+  stage: number,
+  onProgress: (m: string) => void,
+  repoRootAbs: string,
+): void {
+  try {
+    const { recorded, unmeasured } = finishCostCapture(capture, editionDir, aammdd, stage);
+    if (unmeasured.length > 0) {
+      warnCost(aammdd, stage, `stage ${stage}: dispatch sem números (${unmeasured.join(", ")})`, onProgress, repoRootAbs);
+    }
+    // Sem isto, um hook que parou de disparar passaria por medição completa
+    // sempre que o modelo ainda gravasse à mão.
+    if (recorded === 0 && unmeasured.length === 0 && (COSTED_STAGES as readonly number[]).includes(stage)) {
+      warnCost(aammdd, stage, `stage ${stage}: o hook não capturou nenhum dispatch de agente`, onProgress, repoRootAbs);
+    }
+  } catch (e) {
+    warnCost(aammdd, stage, `stage ${stage}: falha ao gravar cost.json — ${(e as Error).message}`, onProgress, repoRootAbs);
+  }
+}
+
+/**
+ * #17246: cobra `cost.json` das etapas já concluídas até onde este plano chega
+ * (inclui as que rodaram antes, fora do runner). Nunca lança.
+ */
+function warnMissingAgentCosts(
+  editionDir: string,
+  aammdd: string,
+  plan: ReadonlyArray<EditionStage>,
+  assertSentinelFn: typeof assertSentinelImpl,
+  onProgress: (m: string) => void,
+  repoRootAbs: string,
+): void {
+  try {
+    const last = Math.max(0, ...plan.map((p) => p.stage));
+    const done = COSTED_STAGES.filter((s) => s <= last && assertSentinelFn(editionDir, s).ok);
+    const message = missingCostWarning(editionDir, done);
+    if (message) warnCost(aammdd, null, message, onProgress, repoRootAbs);
+  } catch {
+    // medição nunca derruba a etapa
+  }
+}
+
 export interface RunEditionStagesOptions {
   aammdd: string;
   /** Diretório REAL da edição, já resolvido (flat legado OU nested). */
@@ -1028,6 +1098,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
     syncedPlugins,
     deniedConnectors: EDITION_DENIED_CONNECTORS,
     denyRules: UNATTENDED_STAGE_DENY,
+    hooks: buildAgentCostHooks(repoRootAbs), // #17246
   });
   const editionDirNote = editionDirDirective(editionDir, repoRootAbs, realpathFn);
 
@@ -1109,6 +1180,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
         pregateSessionIds.push(id);
         sessionIdArgs.push("--session-id", id);
       }
+      const costCapture = startCostCapture(editionDir);
       try {
       // Capturado sempre (#5791), mesmo que o caminho feliz descarte a
       // variável logo abaixo sem nunca a incluir em `outcomes`. O ponto do
@@ -1159,7 +1231,11 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
           stdio: ["ignore", "pipe", "pipe"],
           // #16224: subagente em primeiro plano; vence valor herdado.
           // #16362: sem chaves de publicação no ambiente do modelo.
-          env: { ...stageChildEnv(env), ...HEADLESS_SYNC_ENV },
+          env: {
+            ...stageChildEnv(env),
+            ...HEADLESS_SYNC_ENV,
+            ...(costCapture.file ? { [AGENT_COST_CAPTURE_ENV]: costCapture.file } : {}),
+          },
         },
       );
       // O stdout do sucesso é DESCARTADO no caminho feliz, e é o ponto
@@ -1282,6 +1358,9 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
         failureTail: `${runMeta ? `${runMeta} | ` : ""}${denials ? `${denials} | ` : ""}${summarizeFailure(combined)}`,
       };
       break;
+    } finally {
+      // Vale nos caminhos ok, falha e retry: o gasto aconteceu nos três.
+      recordAgentCosts(costCapture, editionDir, aammdd, stage, onProgress, repoRootAbs);
     }
     }
     if (preGate && (assertSentinelFn(editionDir, 4).ok || existsSync(join(editionDir, "_internal", ".step-4-done.json")))) {
@@ -1318,6 +1397,8 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
       break;
     }
   }
+
+  warnMissingAgentCosts(editionDir, aammdd, plan, assertSentinelFn, onProgress, repoRootAbs);
 
   // #6088: servidores MCP que falharam por permissão nesta execução —
   // visibilidade, não bloqueio (fail-soft do playbook permanece).

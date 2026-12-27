@@ -59,6 +59,7 @@ import {
   runKvForm,
   runKvKitEvents,
   runKvPoll,
+  runKvQuiz,
   runKvTokens,
   runMetaPublicos,
   safeError,
@@ -80,7 +81,7 @@ export interface LgpdDeps {
 }
 
 /** Terceiros e registros por hash que o comando não lê. */
-const UNCHECKED_STORES = ["stripe", "apoia-se", "millionverifier", "hotmart-abandono", "anuncios", "vote-dedup", "painel-cupons"];
+const UNCHECKED_STORES = ["stripe", "apoia-se", "millionverifier", "hotmart-abandono", "anuncios", "vote-dedup", "painel-cupons", "quiz-nivel"];
 
 const DRY_RUN_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -250,6 +251,8 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   const cancelReceipt = key ? receiptPath(join(dataDir, "lgpd"), "kitcancel", "", subject.keys, key) : undefined;
   const ctx: RemoteCtx = { subject, execute, env, pollFetch: deps.pollFetch, cancelReceipt, dataDir };
   const badBeforeRemote = bad;
+  // Antes dos passos do Kit: eles limpam a sessão e o código que levam ao resultado do quiz.
+  await run("quiz-nivel", () => runKvQuiz(ctx));
   const kit = await run("kit-diaria", () => runKit(ctx, "KIT_API_KEY"));
   await run("kit-cursos", () => runKit(ctx, "KIT_CURSOS_API_KEY"));
   const brevoClarice = await run("brevo-clarice", () => runBrevo(ctx, "BREVO_CLARICE_API_KEY"));

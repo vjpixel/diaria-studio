@@ -545,8 +545,8 @@ describe("despachante (#14045): equivalência com os 16 scripts rodados um a um"
   }
   const env = () => ({ ...withIsolatedGhConfig(), CLAUDE_PROJECT_DIR: ROOT, DIARIA_D1_LOCKS: "0" });
 
-  function runScript(script: string, root: string, input: string): string {
-    const r = spawnSync(process.execPath, [script], { cwd: root, input, encoding: "utf8", timeout: 120_000, env: env(), windowsHide: true });
+  function runScript(script: string, root: string, input: string, extraEnv: NodeJS.ProcessEnv = {}): string {
+    const r = spawnSync(process.execPath, [script], { cwd: root, input, encoding: "utf8", timeout: 120_000, env: { ...env(), ...extraEnv }, windowsHide: true });
     assert.equal(r.status, 0, `${script} saiu ${r.status}: ${r.stderr}`);
     return r.stdout ?? "";
   }
@@ -590,6 +590,48 @@ describe("despachante (#14045): equivalência com os 16 scripts rodados um a um"
       }
     });
   }
+
+  // #17212: o deny antecipado encerra os pendentes, e o aviso de um guard posterior se perderia.
+  // O caso `gh pr create` só é estável porque o negador é o único que fala ali; um guard posterior
+  // que passe a avisar faz uma das duas ordens abaixo falhar sempre, em vez de às vezes.
+  it("gh pr create: mesma saída com o negador terminando antes e depois dos outros (#17212)", () => {
+    const denier = "block-pr-create-pii-runtime-artifacts.mjs";
+    // Só o negador e os posteriores atrasam: o despachante espera os anteriores de qualquer jeito.
+    const after = CURRENT_GUARDS.slice(CURRENT_GUARDS.indexOf(denier) + 1);
+    const dir = tmp("dispatch-order");
+    const log = join(dir, "terminados.log");
+    const preload = join(dir, "atraso.mjs");
+    writeFileSync(preload, `
+      import { appendFileSync } from "node:fs";
+      import { basename } from "node:path";
+      import { isMainThread } from "node:worker_threads";
+      const file = basename(process.argv[1] ?? "");
+      const later = ${JSON.stringify(after)}.includes(file);
+      if (isMainThread && (later || file === ${JSON.stringify(denier)})) {
+        const ms = Number(later ? process.env.ATRASO_POSTERIORES : process.env.ATRASO_NEGADOR);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+        appendFileSync(${JSON.stringify(log)}, file + "\\n");
+      }
+    `, "utf8");
+    const root = makeRoot(false);
+    const input = JSON.stringify({ session_id: "caller-14045", cwd: root, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "gh pr create --title t --body b" } });
+    const expected = combineHookOutputs(CURRENT_GUARDS.map((f) => runScript(join(HOOKS, f), root, input)));
+    const forced = (negador: number, posteriores: number) => {
+      writeFileSync(log, "", "utf8");
+      const out = runScript(DISPATCHER, root, input, {
+        NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import ${pathToFileURL(preload).href}`.trim(),
+        ATRASO_NEGADOR: String(negador),
+        ATRASO_POSTERIORES: String(posteriores),
+      });
+      assert.deepEqual(JSON.parse(out), expected);
+      return readFileSync(log, "utf8").trim().split("\n");
+    };
+    const laterDone = (done: string[]) => done.filter((f) => after.includes(f));
+    assert.deepEqual(laterDone(forced(0, 8000)), [], "negador primeiro: os posteriores ainda pendentes foram encerrados");
+    const last = forced(6000, 0);
+    assert.equal(last.at(-1), denier, "negador por último");
+    assert.ok(laterDone(last).length > 0, "guards posteriores rodaram e terminaram antes dele");
+  });
 
   it("JSON inválido no stdin: sem decisão, exit 0, com aviso visível (P2 do review)", () => {
     const root = makeRoot(false);

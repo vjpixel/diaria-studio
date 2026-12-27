@@ -162,7 +162,7 @@ import {
 // #14980: o contador de `/edicao` mede a decisão de CAC da NexTags por dia BRT.
 import { brtDayKey } from "../../../scripts/lib/shared/brt.ts";
 // #16231: visitas à página da edição pelo botão "Compartilhar no WhatsApp".
-import { shareVisitKeyForRequest } from "../../../scripts/lib/shared/whatsapp-share-visits.ts";
+import { SHARE_VISIT_TTL_SECONDS, shareVisitKeyForRequest } from "../../../scripts/lib/shared/whatsapp-share-visits.ts";
 
 export interface Env {
   ASSETS: Fetcher;
@@ -682,7 +682,7 @@ async function countShareVisit(request: Request, status: number, env: Env, ctx?:
   if (!matchArchiveSlug(url.pathname)) return;
   const key = shareVisitKeyForRequest(url, request.headers.get("User-Agent"), brtDayKey());
   if (!key) return;
-  const write = incrementApoiarCounter(env.CURSOS_SUBSCRIBERS, key);
+  const write = incrementApoiarCounter(env.CURSOS_SUBSCRIBERS, key, SHARE_VISIT_TTL_SECONDS);
   if (ctx) ctx.waitUntil(write);
   else await write;
 }
