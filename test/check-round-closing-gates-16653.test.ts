@@ -1,14 +1,17 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { FAKE_GH_SKIP_WIN32, fakeGhEnv, writeFakeGh } from "./_helpers/fake-gh.ts";
 import {
   GATES,
+  NOT_CHECKED,
   classifyGate,
   gateScriptPath,
   gatesFor,
   main,
+  makeSpawnExecutor,
   runGates,
   type ExecResult,
   type Executor,
@@ -34,13 +37,14 @@ describe("check-round-closing-gates (#16653)", () => {
     dir = mkdtempSync(join(tmpdir(), "closing-gates-"));
     plan = join(dir, "plan.json");
     writeFileSync(plan, JSON.stringify({ issues: [] }));
+    mkdirSync(join(dir, "data", "sessions"), { recursive: true });
   });
   after(() => rmSync(dir, { recursive: true, force: true }));
 
   const run = (argv: string[], exec: Executor) => {
     const out: string[] = [];
     const err: string[] = [];
-    const code = main(argv, exec, (s) => out.push(s), (s) => err.push(s));
+    const code = main(argv, exec, (s) => out.push(s), (s) => err.push(s), dir);
     return { code, out: out.join("\n"), err: err.join("\n") };
   };
 
@@ -83,7 +87,7 @@ describe("check-round-closing-gates (#16653)", () => {
       },
       calls,
     );
-    const report = runGates(plan, "develop", exec);
+    const report = runGates(plan, "develop", exec, dir);
     assert.equal(report.exitCode, 1);
     const g = report.gates.find((x) => x.id === "cobertura-de-comentário")!;
     assert.equal(g.status, "falta");
@@ -98,6 +102,7 @@ describe("check-round-closing-gates (#16653)", () => {
       stderr: [
         "[check-pr-terminal-state] PR(s) registrado(s) em plan.json ainda aberto(s) sem status terminal:",
         "  PR #20 — issue(s) #21, status atual: (sem status)",
+        "  o/r PR #50 — issue(s) o/r#51",
         "  PR #30 — branch develop/fix-31",
       ].join("\n"),
     });
@@ -112,6 +117,190 @@ describe("check-round-closing-gates (#16653)", () => {
     });
     assert.equal(r.status, "aviso");
     assert.deepEqual(r.items, ["PR #30"]);
+    assert.match(r.message, /nunca mergear nem fechar/);
+  });
+
+  it("repo extra fora do ar: a candidata segue nos itens, com a marca e a ressalva de autoria", () => {
+    const r = classifyGate(gate("estado-terminal-de-pr"), {
+      status: 0,
+      stdout: "ok PARCIAL — nenhuma divergência confirmada\n",
+      stderr: [
+        "[check-pr-terminal-state] aviso (#10618): PRs de o/r NÃO avaliados — gh falhou",
+        "[check-pr-terminal-state] aviso (não reprova, #10430): PR(s)",
+        "  PR #30 — branch develop/fix-31 (retida para o editor)",
+      ].join("\n"),
+    });
+    assert.equal(r.status, "não verificado");
+    assert.deepEqual(r.items, ["PR #30 (retida para o editor)"]);
+    assert.match(r.message, /nunca mergear/);
+    assert.ok(r.detail.some((l) => l.includes("o/r")));
+  });
+
+  it("aviso nunca usa a ação do falta", () => {
+    for (const g of GATES.filter((x) => x.warning)) {
+      assert.ok(g.warningAction, g.id);
+      assert.notEqual(g.warningAction, g.action, g.id);
+    }
+    const drift = classifyGate(gate("drift-de-label-de-decisão"), {
+      status: 0,
+      stdout: "ok — nenhum drift\n",
+      stderr: "[check-decision-label-drift-gate] 1 achado(s) SUPRIMIDO(S) por route-issue posterior\n",
+    });
+    assert.equal(drift.status, "aviso");
+    assert.match(drift.message, /Não reaplicar/);
+  });
+
+  it("detail: problema do briefing no falta, linha do erro no crash, no texto e no --json", () => {
+    const exec = fakeExec({
+      "check-overnight-plan-briefing.ts": {
+        status: 1,
+        stdout: "",
+        stderr: "[check-overnight-plan-briefing] briefing inválido:\n  reason fora do vocabulário\n",
+      },
+      "check-overnight-plan-motivo.ts": {
+        status: 1,
+        stdout: "",
+        stderr: "/a.ts:3\n  throw x\n  ^\n\nTypeError: quebrou aqui\n    at main (file:///a.ts:1:2)\nNode.js v24.0.0\n",
+      },
+    });
+    const json = JSON.parse(run(["--plan", plan, "--kind", "overnight", "--json"], exec).out);
+    const by = (id: string) => json.gates.find((g: { id: string }) => g.id === id);
+    assert.ok(by("formato-do-briefing").detail.includes("  reason fora do vocabulário"));
+    assert.deepEqual(by("vocabulário-de-motivo").detail, ["TypeError: quebrou aqui"]);
+    assert.match(run(["--plan", plan, "--kind", "overnight"], exec).out, /\| {3}reason fora do vocabulário/);
+  });
+
+  it("sem data/sessions no diretório de trabalho: avisa e a cobertura sai incompleta", () => {
+    const report = runGates(plan, "develop", fakeExec(), join(dir, "sem-data"));
+    assert.equal(report.complete, false);
+    assert.equal(report.exitCode, 0);
+    assert.match(report.warnings[0]!, /data\/sessions/);
+  });
+
+  it("cada frase de degradação é reconhecida (uma amostra por alternativa)", () => {
+    const samples = [
+      "[g] pulando checagem",
+      "ok PARCIAL — x",
+      "[g] re-varredura NÃO executada",
+      "[g] repos NÃO avaliados",
+      "[g] 2 issue(s) NÃO verificáveis",
+      "[g] repo NÃO consultado",
+      "[g] exceto nos repos NÃO varridos",
+      "[g] 1 entrada(s) FORA desta checagem",
+      "[g] 1 entrada(s) FORA deste gate",
+      "[g] 1 entrada(s) FORA da checagem",
+      "[g] o gate não rodou",
+      "[g] gh indisponível",
+      "[g] session-registry ilegível — sem cruzamento",
+      "[g] não foi possível confirmar comentário",
+      "[g] falha ao buscar PR #1",
+      "[g] nenhuma issue pôde ser consultada",
+      "[g] 1 issue(s) não consultada(s)",
+      "[g] NÃO é um veredito",
+      "[issue-repos] AVISO (#10618): x — usando só o que foi legível (o repo default sempre entra).",
+    ];
+    for (const s of samples) assert.match(s, NOT_CHECKED, s);
+    const r = classifyGate(gate("estado-terminal-de-pr"), {
+      status: 0,
+      stdout: "ok — nada\n",
+      stderr: `${samples.at(-1)}\n`,
+    });
+    assert.equal(r.status, "não verificado");
+  });
+
+  it("cada gate recebe os argumentos certos", () => {
+    for (const kind of ["overnight", "develop"] as const) {
+      const seen = new Map<string, string[]>();
+      runGates(plan, kind, (script, args) => (seen.set(basename(script), args), ok), dir);
+      assert.equal(seen.size, gatesFor(kind).length);
+      for (const [script, args] of seen) {
+        const expected =
+          script === "check-dependency-prose-lint.ts"
+            ? ["--repos", "all"]
+            : script === "check-state-changed-pending.ts"
+              ? ["--plan", plan, "--kind", kind]
+              : ["--plan", plan];
+        assert.deepEqual(args, expected, `${kind} ${script}`);
+      }
+    }
+  });
+
+  /** Citados na Fase 2 que ficam fora do agregador de propósito. */
+  const COMMON_EXCEPTIONS: Record<string, string> = {
+    "check-overnight-token-instrumentation.ts": "roda depois do emissor, na montagem do relatório",
+    "check-pre-dispatch-claim.ts": "libera claim no encerramento",
+    "cleanup-merged-worktrees.ts": "limpeza, não é gate",
+    "lib/alarm-issues.ts": "citado como mecanismo do alarme de diff",
+    "lib/session-registry.ts": "encerramento da sessão",
+    "measure-round-diff-stats.ts": "medição do relatório",
+    "register-report.ts": "registra o relatório pronto",
+    "render-overnight-timeline.ts": "gera trecho do relatório",
+    "round-diff-stats-report.ts": "medição do relatório",
+    "subagent-usage-metrics.ts": "emissor de métricas",
+  };
+  const EXCEPTIONS: Record<"overnight" | "develop", Record<string, string>> = {
+    develop: {
+      ...COMMON_EXCEPTIONS,
+      "lib/gh-pr-safe-edit.ts": "ação corretiva do estado terminal",
+      "route-issue.ts": "ação corretiva da saída do track",
+    },
+    overnight: {
+      ...COMMON_EXCEPTIONS,
+      "backfill-overnight-timeline.ts": "preenche a timeline do relatório",
+      "check-session-background-processes.ts": "encerramento, depois do relatório",
+      "cleanup-round-tmp.ts": "limpeza, não é gate",
+      "lib/block-staleness.ts": "citado como racional",
+      "lib/claim-staleness.ts": "citado como racional",
+      "lib/overnight-plan-briefing.ts": "citado como vocabulário",
+      "lib/overnight-plan-motivo.ts": "citado como vocabulário",
+      "overnight-session-marker.ts": "encerramento da sessão",
+      "reconcile-overnight-report.ts": "precisa do relatório escrito",
+      "report-overnight-waves.ts": "trecho do relatório",
+    },
+  };
+
+  for (const kind of ["overnight", "develop"] as const) {
+    it(`lista do ${kind} bate com a Fase 2 do SKILL.md`, () => {
+      const path = join(import.meta.dirname, "..", ".claude", "skills", `diaria-${kind}`, "SKILL.md");
+      const phase = readFileSync(path, "utf8").split(/^## Fase 2/m)[1]!.split(/^## /m)[0]!;
+      const cited = new Set([...phase.matchAll(/scripts\/([\w./-]+?\.ts)\b/g)].map((m) => m[1]!));
+      cited.delete("check-round-closing-gates.ts");
+      const covered = [...gatesFor(kind).map((g) => g.script), ...Object.keys(EXCEPTIONS[kind])];
+      assert.deepEqual([...cited].sort(), covered.sort());
+    });
+  }
+
+  it("com os gates reais e um gh que falha, nenhum gate que depende do gh sai ok", { skip: FAKE_GH_SKIP_WIN32 }, () => {
+    const work = mkdtempSync(join(dir, "gh-"));
+    const log = join(work, "gh-calls.log");
+    writeFakeGh(work, `#!/bin/sh\necho "$@" >> "${log}"\necho "HTTP 401: Bad credentials" >&2\nexit 1\n`);
+    const synthetic = join(work, "plan.json");
+    writeFileSync(
+      synthetic,
+      JSON.stringify({
+        issues: [
+          { number: 101, status: "pulada", motivo: "pr-em-voo", pr: 201 },
+          { number: 102, status: "mergeada", pr: 202, exec_track_painel: "develop" },
+        ],
+      }),
+    );
+    const exec = makeSpawnExecutor({ cwd: work, env: fakeGhEnv(work) });
+    const needGh = [
+      "re-triagem",
+      "cobertura-de-comentário",
+      "estado-terminal-de-pr",
+      "drift-de-label-de-decisão",
+      "prosa-de-dependência",
+      "saída-do-track-develop",
+      "bloqueio-caducado",
+    ];
+    for (const kind of ["overnight", "develop"] as const) {
+      const report = runGates(synthetic, kind, exec, work);
+      for (const g of report.gates.filter((x) => needGh.includes(x.id))) {
+        assert.equal(g.status, "não verificado", `${kind} ${g.id}: ${g.status} ${g.detail.join(" / ")}`);
+      }
+    }
+    assert.ok(existsSync(log), "o gh falso não foi chamado");
   });
 
   it("gate que só audita não reprova, com achado ou com exit inesperado", () => {

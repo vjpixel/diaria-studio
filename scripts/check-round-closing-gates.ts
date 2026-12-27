@@ -15,6 +15,9 @@
  * Exit: 0 = nenhum `falta`; 1 = ao menos um `falta`; 2 = plano ausente ou
  * ilegível, ou uso errado.
  *
+ * Sem `data/sessions/` no diretório de trabalho (worktree), o comando avisa e a
+ * cobertura sai incompleta: os gates que leem o registro de sessões nada veem.
+ *
  * `não verificado` NÃO muda o exit code (falha de rede não trava o
  * encerramento, como nos gates avulsos), mas aparece no resumo, que então não
  * diz "ok": quem lê só o exit code não sabe o que ficou sem checar.
@@ -23,6 +26,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
@@ -31,7 +35,7 @@ import { readPlanJson } from "./lib/plan-safe-backup.ts";
 export type RoundKind = "overnight" | "develop";
 export type GateStatus = "ok" | "falta" | "aviso" | "não verificado";
 
-export interface GateDef {
+interface GateBase {
   id: string;
   /** Arquivo em `scripts/`. */
   script: string;
@@ -41,15 +45,24 @@ export interface GateDef {
   timeoutMs: number;
   /** Só audita: achado vira `aviso`, nunca `falta`. */
   auditOnly?: boolean;
-  /** Linha que, num exit 0, transforma o `ok` em `aviso`. */
-  warning?: RegExp;
   /** Linhas com os itens pendentes; o grupo 1 (ou a linha) é varrido atrás de refs. */
   itemLines: readonly RegExp[];
   /** Itens que só contam no `aviso`, procurados só no stderr. */
   warningItemLines?: readonly RegExp[];
-  /** O que fazer no `falta` (ou no `aviso`, no gate que só audita). */
+  /** O que fazer no `falta`. */
   action: string;
 }
+
+/** `warning` e `warningAction` andam juntos: o `aviso` nunca herda a ação do `falta`. */
+export type GateDef = GateBase &
+  (
+    | {
+        /** Linha que, num exit 0, transforma o `ok` em `aviso`. */
+        warning: RegExp;
+        warningAction: string;
+      }
+    | { warning?: undefined; warningAction?: undefined }
+  );
 
 const planArgs = (plan: string) => ["--plan", plan];
 const BOTH: readonly RoundKind[] = ["overnight", "develop"];
@@ -85,9 +98,12 @@ export const GATES: readonly GateDef[] = [
     kinds: BOTH,
     args: planArgs,
     timeoutMs: 3 * MIN,
-    warning: /aviso \(não reprova|aviso \(#10618\)/,
-    itemLines: [/^ {2}((?:\S+ )?PR #\d+ — issue\(s\) .*)$/],
-    warningItemLines: [/^ {2}((?:\S+ )?PR #\d+) — branch/],
+    warning: /aviso \(não reprova/,
+    warningAction:
+      "PR candidata: autoria não confirmada, pode ser de outra sessão; só revisar, nunca mergear nem fechar por este aviso.",
+    // `status atual:` separa a reprovada da linha de "repo NÃO consultado".
+    itemLines: [/^ {2}((?:\S+ )?PR #\d+ — issue\(s\) .*), status atual:/],
+    warningItemLines: [/^ {2}((?:\S+ )?PR #\d+) — branch .*?( \(retida para o editor\))?$/],
     action:
       "Conferir cada PR (gh pr view) e mergear, fechar ou corrigir o status no plano; PR retida leva a label retido-para-editor.",
   },
@@ -125,6 +141,7 @@ export const GATES: readonly GateDef[] = [
     args: planArgs,
     timeoutMs: 5 * MIN,
     warning: /SUPRIMIDO/,
+    warningAction: "Nada a fazer: um route-issue posterior venceu o comentário. Não reaplicar label.",
     itemLines: [/^((?:\S+\/\S+)?#\d+)\t/],
     action: "Aplicar as labels estruturais reportadas (item 25 das regras do coordenador).",
   },
@@ -144,6 +161,7 @@ export const GATES: readonly GateDef[] = [
     args: planArgs,
     timeoutMs: MIN,
     warning: /^ok \(com aviso\)/,
+    warningAction: "Copiar o aviso para o relatório, sem inventar motivo.",
     itemLines: [],
     action: "Corrigir o campo briefing do plano (reason e asked).",
   },
@@ -155,8 +173,9 @@ export const GATES: readonly GateDef[] = [
     timeoutMs: 3 * MIN,
     auditOnly: true,
     warning: /citam prosa de dependência/,
+    warningAction: "Registrar os achados no relatório (auditoria, não bloqueia).",
     itemLines: [/^((?:\S+\/\S+)?#\d+)\t/],
-    action: "Registrar os achados no relatório (auditoria, não bloqueia).",
+    action: "Gate de auditoria: não reprova.",
   },
   {
     id: "bloqueio-surfaceado-ao-vivo",
@@ -165,6 +184,7 @@ export const GATES: readonly GateDef[] = [
     args: planArgs,
     timeoutMs: MIN,
     warning: /ok com ressalva/,
+    warningAction: "Levar cada bloqueio com surfaced_live=false para o handoff do relatório.",
     itemLines: [/^ {2}\[(?:FALHA|warning)\] (#\d+)/],
     action:
       "Surfacear o bloqueio ao editor e gravar surfaced_live em cada entrada; as false vão para o handoff do relatório.",
@@ -196,10 +216,11 @@ export function gatesFor(kind: RoundKind): GateDef[] {
 
 /**
  * Os gates saem 0 quando o `gh` falha (fail-soft, #738); estas frases são o
- * único sinal. Gate novo ou mensagem nova de degradação precisa entrar aqui.
+ * único sinal. Gate novo ou mensagem nova de degradação precisa entrar aqui,
+ * com uma amostra no teste.
  */
-const NOT_CHECKED =
-  /pulando|PARCIAL|NÃO (?:execut|avaliad|verific|consultad|varrid)|FORA d(?:esta|este)|FORA da checagem|não rodou|indisponível|ilegível — sem|não foi possível confirmar|falha ao buscar|pôde ser consultada|não consultada|NÃO é um veredito/;
+export const NOT_CHECKED =
+  /pulando|PARCIAL|NÃO (?:execut|avaliad|verific|consultad|varrid)|FORA d(?:esta|este)|FORA da checagem|não rodou|indisponível|ilegível — sem|não foi possível confirmar|falha ao buscar|pôde ser consultada|não consultada|NÃO é um veredito|usando só o que foi legível/;
 
 /** Stack trace do Node: exit 1 de exceção não capturada não é veredito do gate. */
 const CRASH = /^\s+at .+:\d+:\d+\)?$|^Node\.js v\d+/m;
@@ -221,6 +242,8 @@ export interface GateResult {
   script: string;
   status: GateStatus;
   items: string[];
+  /** Linhas do gate que sustentam o status (vazio no `ok`). */
+  detail: string[];
   /** `falta`/`aviso`: ação. `não verificado`: o motivo. */
   message: string;
   exit: number | null;
@@ -238,40 +261,72 @@ export function extractItems(patterns: readonly RegExp[], output: string): strin
     for (const re of patterns) {
       const m = re.exec(line);
       if (!m) continue;
-      for (const ref of (m[1] ?? line).match(REF) ?? []) found.add(ref);
+      // Grupo 2 opcional: marca que acompanha o item.
+      for (const ref of (m[1] ?? line).match(REF) ?? []) found.add(`${ref}${m[2] ?? ""}`);
     }
   }
   return [...found];
 }
 
+const DETAIL_MAX_LINES = 30;
+
+function clip(all: string[]): string[] {
+  const out = all.slice(0, DETAIL_MAX_LINES).map((l) => l.slice(0, 300));
+  if (all.length > out.length) out.push(`… (+${all.length - out.length} linhas; rode o script avulso)`);
+  return out;
+}
+
+/** A linha que nomeia a exceção; sem ela, a última antes do stack. */
+function crashLine(stderr: string): string[] {
+  const all = lines(stderr);
+  const named = all.find((l) => /^\S*(?:Error|Exception)\b|^error\b/i.test(l));
+  const stack = all.findIndex((l) => /^\s+at /.test(l));
+  const line = named ?? all[stack > 0 ? stack - 1 : 0];
+  return line ? clip([line]) : [];
+}
+
 export function classifyGate(gate: GateDef, r: ExecResult): GateResult {
   const out = `${r.stdout}\n${r.stderr}`;
+  const all = lines(out);
   const base = { id: gate.id, script: gate.script, exit: r.status };
-  const unchecked = (message: string): GateResult => ({ ...base, status: "não verificado", items: [], message });
+  const unchecked = (message: string, detail: string[] = clip(all)): GateResult => ({
+    ...base,
+    status: "não verificado",
+    items: [],
+    detail,
+    message,
+  });
 
   if (r.error) return unchecked(r.error);
   if (r.status === null) return unchecked("o processo terminou sem exit code (sinal)");
-  if (r.status !== 0 && CRASH.test(r.stderr)) return unchecked(`o script quebrou (exit ${r.status})`);
-  const all = lines(out);
-  const firstLine = all[0]?.slice(0, 200) ?? "sem saída";
+  if (r.status !== 0 && CRASH.test(r.stderr)) {
+    return unchecked(`o script quebrou (exit ${r.status})`, crashLine(r.stderr));
+  }
   if (r.status !== 0 && (r.status !== 1 || gate.auditOnly || all.length === 0)) {
-    return unchecked(`exit inesperado ${r.status}: ${firstLine}`);
+    return unchecked(`exit inesperado ${r.status}: ${all[0]?.slice(0, 200) ?? "sem saída"}`);
   }
 
   // Linha indentada ou tabular é dado (pode citar texto de issue), não veredito.
   const verdictLines = all.filter((l) => !/^\s/.test(l) && !l.includes("\t"));
-  const gap = verdictLines.find((l) => NOT_CHECKED.test(l));
+  const gaps = verdictLines.filter((l) => NOT_CHECKED.test(l));
   const items = extractItems(gate.itemLines, out);
-  const partial = gap ? { partial: true } : {};
+  const partial = gaps.length > 0 ? { partial: true } : {};
+  const detail = clip(all);
 
-  if (r.status === 1) return { ...base, status: "falta", items, message: gate.action, ...partial };
-  const warned = gate.warning !== undefined && all.some((l) => gate.warning!.test(l));
-  if (warned && (gate.auditOnly || !gap)) {
-    const extra = extractItems(gate.warningItemLines ?? [], r.stderr);
-    return { ...base, status: "aviso", items: [...new Set([...items, ...extra])], message: gate.action, ...partial };
+  if (r.status === 1) return { ...base, status: "falta", items, detail, message: gate.action, ...partial };
+  const warningAction =
+    gate.warning !== undefined && all.some((l) => gate.warning.test(l)) ? gate.warningAction : undefined;
+  // Candidatas do aviso valem mesmo quando o resto do gate ficou sem checar.
+  const extra = warningAction ? extractItems(gate.warningItemLines ?? [], r.stderr) : [];
+  const listed = [...new Set([...items, ...extra])];
+  if (warningAction && (gate.auditOnly || gaps.length === 0)) {
+    return { ...base, status: "aviso", items: listed, detail, message: warningAction, ...partial };
   }
-  if (gap) return { ...unchecked(gap.slice(0, 200)), items };
-  return { ...base, status: "ok", items: [], message: "" };
+  if (gaps.length > 0) {
+    const message = [gaps[0]!.slice(0, 200), ...(extra.length > 0 ? [warningAction!] : [])].join(" | ");
+    return { ...unchecked(message), items: listed };
+  }
+  return { ...base, status: "ok", items: [], detail: [], message: "" };
 }
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -281,35 +336,52 @@ export function gateScriptPath(gate: GateDef): string {
 }
 
 /** `node --import tsx` e não `npx tsx`: o timeout precisa matar o próprio gate, não um intermediário. */
-export const spawnExecutor: Executor = (scriptPath, args, timeoutMs) => {
-  const r = spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), scriptPath, ...args], {
-    encoding: "utf8",
-    timeout: timeoutMs,
-    killSignal: "SIGKILL",
-    maxBuffer: 32 * 1024 * 1024,
-  });
-  const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
-  return {
-    status: r.status,
-    stdout: r.stdout ?? "",
-    stderr: r.stderr ?? "",
-    ...(r.error
-      ? { error: code === "ETIMEDOUT" ? `timeout de ${timeoutMs / 1000} s` : `falha ao executar: ${r.error.message}` }
-      : {}),
+export function makeSpawnExecutor(opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Executor {
+  return (scriptPath, args, timeoutMs) => {
+    const r = spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), scriptPath, ...args], {
+      ...opts,
+      encoding: "utf8",
+      timeout: timeoutMs,
+      killSignal: "SIGKILL",
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
+    return {
+      status: r.status,
+      stdout: r.stdout ?? "",
+      stderr: r.stderr ?? "",
+      ...(r.error
+        ? { error: code === "ETIMEDOUT" ? `timeout de ${timeoutMs / 1000} s` : `falha ao executar: ${r.error.message}` }
+        : {}),
+    };
   };
-};
+}
+
+export const spawnExecutor: Executor = makeSpawnExecutor();
 
 export interface Report {
   kind: RoundKind;
   plan: string;
   gates: GateResult[];
   counts: Record<GateStatus, number>;
+  /** Condições do ambiente que reduzem a cobertura. */
+  warnings: string[];
   /** `false` quando algum gate, ou parte dele, ficou sem checar. */
   complete: boolean;
   exitCode: 0 | 1;
 }
 
-export function runGates(plan: string, kind: RoundKind, exec: Executor = spawnExecutor): Report {
+export function runGates(
+  plan: string,
+  kind: RoundKind,
+  exec: Executor = spawnExecutor,
+  cwd: string = process.cwd(),
+): Report {
+  const warnings = existsSync(join(cwd, "data", "sessions"))
+    ? []
+    : [
+        `data/sessions/ não existe em ${cwd}: claims envelhecidas e PR de outra sessão não são vistas; rode do checkout principal.`,
+      ];
   const gates = gatesFor(kind).map((gate) => {
     let result: ExecResult;
     try {
@@ -326,13 +398,14 @@ export function runGates(plan: string, kind: RoundKind, exec: Executor = spawnEx
     plan,
     gates,
     counts,
-    complete: counts["não verificado"] === 0 && !gates.some((g) => g.partial),
+    warnings,
+    complete: warnings.length === 0 && counts["não verificado"] === 0 && !gates.some((g) => g.partial),
     exitCode: counts.falta > 0 ? 1 : 0,
   };
 }
 
 export function formatReport(report: Report): string {
-  const out = report.gates.map((g) => {
+  const out = report.gates.flatMap((g) => {
     const parts = [
       g.status.padEnd(14),
       g.id,
@@ -340,14 +413,15 @@ export function formatReport(report: Report): string {
       ...(g.message ? [`— ${g.message}`] : []),
       ...(g.partial ? ["(parte não verificada: rode o script avulso)"] : []),
     ];
-    return parts.join(" ");
+    return [parts.join(" "), ...g.detail.map((d) => `    | ${d}`)];
   });
   const c = report.counts;
   out.push(
     `resumo: ${c.ok} ok, ${c.falta} falta, ${c.aviso} aviso, ${c["não verificado"]} não verificado (${report.gates.length} gates, ${report.kind})`,
   );
-  if (!report.complete) {
-    const gaps = report.gates.filter((g) => g.status === "não verificado" || g.partial);
+  for (const w of report.warnings) out.push(`ATENÇÃO: ${w}`);
+  const gaps = report.gates.filter((g) => g.status === "não verificado" || g.partial);
+  if (gaps.length > 0) {
     out.push(
       `ATENÇÃO: cobertura incompleta em ${gaps.map((g) => g.script).join(", ")} — o exit code não cobre o que não foi verificado.`,
     );
@@ -360,6 +434,7 @@ export function main(
   exec: Executor = spawnExecutor,
   log: (s: string) => void = console.log,
   err: (s: string) => void = console.error,
+  cwd: string = process.cwd(),
 ): number {
   const { values, flags } = parseArgs(argv);
   const { plan, kind } = values;
@@ -372,7 +447,7 @@ export function main(
     err(`[check-round-closing-gates] ${read.message}`);
     return 2;
   }
-  const report = runGates(plan, kind, exec);
+  const report = runGates(plan, kind, exec, cwd);
   log(flags.has("json") || values.json !== undefined ? JSON.stringify(report, null, 2) : formatReport(report));
   return report.exitCode;
 }
