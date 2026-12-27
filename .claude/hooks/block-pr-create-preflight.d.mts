@@ -103,7 +103,8 @@ export function runPreflight(
 export const HOOK_CLI_DEADLINE_MS: number;
 export function preflightTimeoutMs(uptimeMs: number): number;
 export function buildDenyMessage(deny: string[]): string;
-export function buildInfraMessage(output: unknown): string;
+export function findTsxLoader(cwd: string, exists?: (path: string) => boolean): string | null;
+export function buildInfraMessage(output: unknown, opts?: { sessionId?: string | null; base?: string }): string;
 export function logPreflightEvent(
   message: string,
   details: unknown,

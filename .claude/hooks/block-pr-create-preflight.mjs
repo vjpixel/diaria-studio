@@ -93,6 +93,18 @@ export function preflightEnv(baseEnv, { bodyReason = null, sessionId = null } = 
 /** Loader do tsx dentro do checkout (o `"."` do `exports` do pacote). */
 export const TSX_LOADER = "node_modules/tsx/dist/loader.mjs";
 /**
+ * Loader do tsx de `cwd` ou de um ancestral, ou `null` (#17158). Worktree em
+ * `.claude/worktrees/*` sem `npm ci` usa o do checkout principal, como o Node já
+ * faz com as demais dependências; exigir o local pulava a conferência de claim.
+ */
+export function findTsxLoader(cwd, exists = existsSync) {
+  for (let dir = resolvePath(cwd); ; dir = dirname(dir)) {
+    const loader = join(dir, TSX_LOADER);
+    if (exists(loader)) return loader;
+    if (dirname(dir) === dir) return null;
+  }
+}
+/**
  * Teto do CLI (#16701; era 45 s, estourado no Zen sob carga). Fica abaixo do
  * teto deste guard no despachante (90 s) para o hook ainda conseguir decidir.
  */
@@ -458,8 +470,8 @@ function currentHead(cwd, spawnFn = spawnSync) {
  */
 export function runPreflight(cwd, { body, bodyReason, base = null, warnOnly = null, sessionId = null }, spawnFn = spawnSync, exists = existsSync, uptimeMs = () => process.uptime() * 1000) {
   if (!exists(join(cwd, PREFLIGHT_SCRIPT))) return { infra: true, missing: true, output: `${PREFLIGHT_SCRIPT} ausente neste checkout` };
-  const loader = join(cwd, TSX_LOADER);
-  if (!exists(loader)) return { infra: true, output: `${TSX_LOADER} ausente neste checkout (rode npm ci no worktree)` };
+  const loader = findTsxLoader(cwd, exists);
+  if (loader === null) return { infra: true, output: `${TSX_LOADER} ausente neste checkout e nos diretórios acima` };
   const args = ["--import", pathToFileURL(loader).href, PREFLIGHT_SCRIPT, "--base", preflightBaseRef(base)];
   if (body !== null) args.push("--body-stdin");
   if (warnOnly) args.push("--warn-only", warnOnly);
@@ -502,11 +514,17 @@ export function buildDenyMessage(deny) {
   ].join("\n");
 }
 
-/** Mensagem de quando o preflight não rodou: nunca silêncio. */
-export function buildInfraMessage(output) {
+/** `DIARIA_PREFLIGHT_SESSION_ID=<id> ` para prefixar o comando à mão; vazio sem id seguro. */
+const sessionEnvPrefix = (sessionId) =>
+  sessionId && /^[A-Za-z0-9_-]+$/.test(sessionId) ? `${PREFLIGHT_SESSION_ID_ENV}=${sessionId} ` : "";
+
+/** Mensagem de quando o preflight não rodou: nunca silêncio, e diz que a claim ficou sem conferir (#17158). */
+export function buildInfraMessage(output, { sessionId = null, base = "origin/master" } = {}) {
   return (
     `Preflight da PR (#14216) NÃO rodou: ${String(output ?? "motivo desconhecido").slice(0, 300)}; ` +
-    "confira à mão npx tsx scripts/list-invariants.ts --check docs/editorial-invariants.md e a linha removal-declaration: (PR acima de 500 adições)."
+    "nada foi conferido, nem a claim das issues por outra sessão (#15122). Antes de seguir com a PR, no checkout dela, rode npm ci e depois " +
+    `${sessionEnvPrefix(sessionId)}npx tsx ${PREFLIGHT_SCRIPT} --base ${base} --body-file <arquivo com o corpo da PR> ` +
+    "(se a PR já saiu e houver recusa, pare e reporte a claim ou corrija a PR)."
   );
 }
 
@@ -514,7 +532,7 @@ const shellPath = (p) => `"${String(p).replaceAll("\\", "/").replace(/["$`]/g, "
 
 /** Recusa por estouro do teto: como fazer a conferência que não coube (#16701). */
 export function buildTimeoutMessage({ cwd, base, bodyPath = null, sessionId = null }) {
-  const env = sessionId && /^[A-Za-z0-9_-]+$/.test(sessionId) ? `${PREFLIGHT_SESSION_ID_ENV}=${sessionId} ` : "";
+  const env = sessionEnvPrefix(sessionId);
   const file = bodyPath ? shellPath(bodyPath) : "<arquivo com o corpo da PR>";
   const command = `${env}npx tsx ${PREFLIGHT_SCRIPT} --base ${base} --body-file ${file} --receipt`;
   return [
@@ -652,7 +670,9 @@ export function handlePayload(payload, deps = {}) {
   const cdTarget = cdTargetFromCommand(command, payload?.cwd, platform);
   if (cdTarget !== null && !exists(cdTarget)) {
     logFn("pr_create_preflight_cd_unresolved", { cdTarget }, { repoRoot: logRoot, level: "warn" });
-    return warnOutput(buildInfraMessage(`o cd do comando aponta para ${cdTarget}, que não existe neste host; o checkout da PR não foi conferido`));
+    return warnOutput(
+      buildInfraMessage(`o cd do comando aponta para ${cdTarget}, que não existe neste host; o checkout da PR não foi conferido`, { sessionId: payloadSessionId(payload) }),
+    );
   }
   const extracted = extractPrCreateBody(command);
   const dir = cdTarget ?? commandDir(command, payload?.cwd, cwd, platform);
@@ -681,7 +701,7 @@ export function handlePayload(payload, deps = {}) {
       };
     }
     logFn("pr_create_preflight_infra_error", { output: String(run.output ?? "").slice(0, 500) }, { repoRoot: logRoot, level: "warn" });
-    return warnOutput(buildInfraMessage(run.output));
+    return warnOutput(buildInfraMessage(run.output, { sessionId, base: preflightBaseRef(extracted.base ?? null) }));
   }
   const { deny, warn } = run.result;
   if (deny.length) {
@@ -717,7 +737,7 @@ if (
     } catch (e) {
       // Deixa a PR passar, mas nunca em silêncio.
       process.stderr.write(`block-pr-create-preflight (#14216): ${e?.stack ?? e}\n`);
-      process.stdout.write(JSON.stringify(warnOutput(buildInfraMessage(`o hook falhou (${e?.message ?? e})`))));
+      process.stdout.write(JSON.stringify(warnOutput(buildInfraMessage(`o hook falhou (${e?.message ?? e})`, { sessionId: payloadSessionId(payload) }))));
     }
   });
 }
