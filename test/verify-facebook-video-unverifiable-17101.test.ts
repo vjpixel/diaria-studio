@@ -86,4 +86,31 @@ describe("#17101: vídeo sem campo published", () => {
     assert.equal(changes, 1);
     assert.equal(updated.posts[0].failure_reason, "publish_error_by_graph: a Graph não informou o motivo");
   });
+
+  // `processing_phase.error` é o exemplo do guia; o formato de `uploading_phase.errors` não é documentado.
+  it("#17174: erro em processing_phase ou uploading_phase também é lido", async (t) => {
+    const why = "Resolution too low.";
+    for (const status of [
+      { processing_phase: { status: "not_started", error: { message: why } }, publishing_phase: { status: "not_started" } },
+      { uploading_phase: { status: "in_progress", errors: [{ message: why }] } },
+      { uploading_phase: { errors: { message: why } } },
+      { processing_phase: { error: { message: why } }, publishing_phase: { publish_status: "error" } },
+    ]) {
+      mockStatus(t, status);
+      const state = await fetchVideoState("v1", "tok", "v25.0");
+      assert.equal(state.publish_error, why, JSON.stringify(status));
+      assert.equal(state.unverifiable, undefined);
+      t.mock.restoreAll();
+    }
+    mockStatus(t, { processing_phase: { error: { message: why } }, publishing_phase: { publish_status: "published" } });
+    assert.equal((await fetchVideoState("v1", "tok", "v25.0")).publish_error, undefined);
+  });
+
+  it("#17174: leitura inconclusiva não esconde o erro já informado", () => {
+    const [warning] = facebookVerifyWarnings([
+      { ...entry, status: "send_unknown", failure_reason: "publish_error_by_graph: Resolution too low.", verification_note: "graph_api_error: timeout" } as PostEntry,
+    ]);
+    assert.match(warning, /timeout/);
+    assert.match(warning, /Resolution too low/);
+  });
 });
