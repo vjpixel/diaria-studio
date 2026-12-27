@@ -551,8 +551,10 @@ export function aggregateCouponUsage(input: {
   // preserva o discount aplicado mesmo depois disso. Opcional — backward
   // compat com callers/testes que só passam subscriptions.
   invoices?: InvoiceRaw[];
+  /** Destino dos avisos, que citam ids da Stripe. */
+  warn?: (msg: string) => void;
 }): CouponUsageReport {
-  const { codes, coupons, subscriptions, customers, charges = [], invoices = [] } = input;
+  const { codes, coupons, subscriptions, customers, charges = [], invoices = [], warn = (m) => console.warn(m) } = input;
 
   const subscriptionById = new Map<string, SubscriptionRaw>();
   for (const s of subscriptions) subscriptionById.set(s.id, s);
@@ -572,7 +574,7 @@ export function aggregateCouponUsage(input: {
     } else {
       // #2750: shape não reconhecido (nem promotion.coupon nem coupon inline) —
       // sem isso o code perde silenciosamente esse promotion_code do relatório.
-      console.warn(`[coupon-usage] promotion_code ${pc.id} (${pc.code}): não achei o coupon id — shape não reconhecido.`);
+      warn(`[coupon-usage] promotion_code ${pc.id} (${pc.code}): não achei o coupon id — shape não reconhecido.`);
     }
   }
 
@@ -782,6 +784,8 @@ export async function fetchCouponUsage(
   // KV nunca veem os de comparação); o CLI passa também COMPARISON_CODES e
   // separa com `splitComparisonCodes`, numa listagem só de assinaturas.
   targetCodes: readonly string[] = TARGET_CODES,
+  // Os avisos citam ids da Stripe: quem escreve em log público troca o destino.
+  warn: (msg: string) => void = (m) => console.warn(m),
 ): Promise<CouponUsageReport> {
   const codes: PromoCodeRaw[] = [];
   for (const code of targetCodes) {
@@ -820,7 +824,7 @@ export async function fetchCouponUsage(
         duration: "desconhecido", duration_in_months: null, name: "(coupon deletado)",
         times_redeemed: 0, valid: false, max_redemptions: null,
       });
-      console.warn(`[coupon-usage] coupon ${id} deletado/ausente (404) — metadados indisponíveis, comissão ainda rastreada.`);
+      warn(`[coupon-usage] coupon ${id} deletado/ausente (404) — metadados indisponíveis, comissão ainda rastreada.`);
     }
   }
 
@@ -886,7 +890,7 @@ export async function fetchCouponUsage(
     charges.push(...custCharges);
   }
 
-  const report = aggregateCouponUsage({ codes, coupons, subscriptions, customers, charges, invoices });
+  const report = aggregateCouponUsage({ codes, coupons, subscriptions, customers, charges, invoices, warn });
   // #2766: carimba o momento de montagem do report — aqui, não em
   // aggregateCouponUsage (pura/sem I/O). Mesmo valor em todos os códigos.
   const stamp = generatedAt ?? new Date().toISOString();
