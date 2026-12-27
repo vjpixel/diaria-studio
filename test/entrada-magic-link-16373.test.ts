@@ -200,10 +200,6 @@ describe("POST do link mágico (#16373)", () => {
     assert.equal(ok.sent.length, ENTRADA_EMAIL_LIMIT);
   });
 
-  it("#16863: sem o Durable Object a rota fica desligada", async () => {
-    assert.equal((await worker.fetch(post("/2611", APOIADOR), env({ ENTRADA_LIMITER: undefined }))).status, 405);
-  });
-
   it("limite por IP em e-mails diferentes; outro IP segue", async () => {
     const e = env();
     const brevo = fakeBrevo();
@@ -225,11 +221,34 @@ describe("POST do link mágico (#16373)", () => {
     assert.equal(brevo.sent.length, 1);
   });
 
-  it("sem secret, POST segue 405 e a página não mostra o form", async () => {
-    const e = env({ BREVO_API_KEY: undefined });
-    assert.equal((await worker.fetch(post("/2611", APOIADOR), e)).status, 405);
-    const pagina = await (await handleGet(new Request(`${HOST}/2611?entrar=1`), e)).text();
-    assert.doesNotMatch(pagina, /method="POST"/);
+  it("#16508: sem secret ou binding, o POST responde igual, nada sai e o log nomeia o que falta", async (t) => {
+    const erros = t.mock.method(console, "error", () => {});
+    const rede = t.mock.method(globalThis, "fetch", async () => new Response("{}", { status: 201 }));
+    const resposta = async (res: Response) => ({
+      status: res.status,
+      headers: [...res.headers],
+      body: await res.text(),
+    });
+    const ok = await resposta(await worker.fetch(post("/2611", APOIADOR), env()));
+    assert.equal(rede.mock.callCount(), 1);
+    for (const nome of ["BREVO_API_KEY", "BREVO_SENDER_EMAIL", "ENTRADA_LIMITER"] as const) {
+      erros.mock.resetCalls();
+      assert.deepEqual(await resposta(await worker.fetch(post("/2611", APOIADOR), env({ [nome]: undefined }))), ok);
+      assert.deepEqual(erros.mock.calls.map((c) => c.arguments), [
+        [`[retrospectiva] entrada: envio desligado, falta configurar ${nome}`],
+      ]);
+    }
+    assert.equal(rede.mock.callCount(), 1);
+  });
+
+  it("#16508: sem secret a página não mostra o form de envio", async () => {
+    const semSecret = { BREVO_API_KEY: undefined };
+    const fechado = await (await handleGet(new Request(`${HOST}/2611?entrar=1`), env(semSecret))).text();
+    assert.doesNotMatch(fechado, /<form/);
+    const aberto = await (
+      await handleGet(new Request(`${HOST}/2611?entrar=1`), env({ ...semSecret, APOIO_GATE_ACCEPT_EMAIL: "true" }))
+    ).text();
+    assert.match(aberto, /<form method="GET" action="\/2611">/);
   });
 
   it("com secret, o worker aceita o POST e as páginas de entrada têm o form", async () => {
@@ -242,9 +261,54 @@ describe("POST do link mágico (#16373)", () => {
     }
   });
 
-  it("com o ?email= ligado a página segue com o form antigo", async () => {
+  it("#16508: com o ?email= ligado o form também pede o link, e o ?email= segue abrindo", async () => {
     const e = env({ APOIO_GATE_ACCEPT_EMAIL: "true" });
-    const html = await (await handleGet(new Request(`${HOST}/2611?entrar=1`), e)).text();
-    assert.doesNotMatch(html, /method="POST"/);
+    for (const path of ["/2611", "/manual-de-bolso/2611", "/claude-em-dia/261220"]) {
+      const html = await (await handleGet(new Request(`${HOST}${path}?entrar=1`), e)).text();
+      assert.ok(html.includes(`<form method="POST" action="${path}">`), path);
+      assert.doesNotMatch(html, /method="GET"/, path);
+    }
+    const direto = await handleGet(new Request(`${HOST}/2611?email=${APOIADOR}`), e);
+    assert.match(await direto.text(), /completo/);
+  });
+
+  it("#16508: resposta, cabeçalhos e log não trazem e-mail nem token; falha de envio vai pro log", async (t) => {
+    const erros = t.mock.method(console, "error", () => {});
+    const logs = t.mock.method(console, "log", () => {});
+    let corpo = "";
+    t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+      corpo = String(init.body);
+      return new Response("{}", { status: 500 });
+    });
+    const res = await worker.fetch(post("/2611", APOIADOR), env());
+    const visivel = JSON.stringify([[...res.headers], await res.text()]);
+    const token = tokenDoLink(JSON.parse(corpo).htmlContent);
+    const log = JSON.stringify([...erros.mock.calls, ...logs.mock.calls].map((c) => c.arguments));
+    assert.match(log, /envio recusado pela Brevo \(HTTP 500\)/);
+    for (const segredo of [APOIADOR, token]) {
+      assert.ok(!visivel.includes(segredo) && !log.includes(segredo));
+    }
+  });
+
+  it("#16508: o que o visitante digita não entra na resposta", async () => {
+    const hostil = `"><script>x</script>@example.com`;
+    const { body } = await pedir(env(), fakeBrevo(), hostil);
+    assert.doesNotMatch(body, /<script>/);
+  });
+
+  it("#16508: pelo Worker, a resposta sai antes do envio (waitUntil)", async (t) => {
+    let liberar!: () => void;
+    const preso = new Promise<void>((r) => (liberar = r));
+    t.mock.method(globalThis, "fetch", async () => {
+      await preso;
+      return new Response("{}", { status: 201 });
+    });
+    const pendentes: Promise<unknown>[] = [];
+    const res = await worker.fetch(post("/2611", APOIADOR), env(), {
+      waitUntil: (p: Promise<unknown>) => void pendentes.push(p),
+    } as unknown as ExecutionContext);
+    assert.equal(res.status, 200);
+    liberar();
+    await Promise.all(pendentes);
   });
 });

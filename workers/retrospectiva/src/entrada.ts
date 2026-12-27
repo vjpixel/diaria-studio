@@ -4,13 +4,14 @@
  * Entrada dos gates de APOIO para quem não tem o link: `POST` no próprio path
  * do conteúdo com `email` manda o link mágico por e-mail. A resposta é SEMPRE a
  * mesma (apoiador, não apoiador, e-mail inválido, limite estourado, falha de
- * envio), e o trabalho roda depois dela (`waitUntil`), para o tempo de resposta
- * não revelar quem apoia.
+ * envio, envio não configurado), e o trabalho roda depois dela (`waitUntil`),
+ * para o tempo de resposta não revelar quem apoia.
  *
- * Desligada (a rota segue 405) sem `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`,
- * `ALLOWLIST`, `RATE_LIMIT` ou `ENTRADA_LIMITER`. Secrets via `wrangler secret
- * put`. A chave é da conta Brevo da diária (#16863): o teto global e o limite
- * por e-mail ficam no Durable Object de `entrada-limiter.ts`.
+ * Sem `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `ALLOWLIST`, `RATE_LIMIT` ou
+ * `ENTRADA_LIMITER` nada é enviado e o log nomeia o que falta; as páginas não
+ * mostram o form de envio (#16508). Secrets via `wrangler secret put`. A chave
+ * é da conta Brevo da diária (#16863): o teto global e o limite por e-mail
+ * ficam no Durable Object de `entrada-limiter.ts`.
  *
  * O token é aleatório, só de leitura, vale `ENTRADA_TOKEN_TTL_SEC` e mora em
  * `entradatoken:{token}` no KV `ALLOWLIST`; a allowlist continua decidindo o
@@ -55,10 +56,21 @@ export interface EntradaAlvo {
   allowlistKey: string;
 }
 
+/** Nomes dos secrets/bindings que o envio exige. */
+const ENTRADA_REQUISITOS = [
+  "BREVO_API_KEY",
+  "BREVO_SENDER_EMAIL",
+  "ALLOWLIST",
+  "RATE_LIMIT",
+  "ENTRADA_LIMITER",
+] as const;
+
+function requisitosAusentes(env: EntradaEnv): string[] {
+  return ENTRADA_REQUISITOS.filter((nome) => !env[nome]);
+}
+
 export function entradaDisponivel(env: EntradaEnv): boolean {
-  return Boolean(
-    env.BREVO_API_KEY && env.BREVO_SENDER_EMAIL && env.ALLOWLIST && env.RATE_LIMIT && env.ENTRADA_LIMITER,
-  );
+  return requisitosAusentes(env).length === 0;
 }
 
 /** Pure: só paths com gate de APOIO; `null` para o resto. */
@@ -77,15 +89,6 @@ export function resolveEntradaAlvo(pathname: string): EntradaAlvo | null {
   return { path: `/${classified.slug}`, allowlistKey: "emails" };
 }
 
-/** Form que as páginas de "use o link do e-mail" ganham quando a entrada está ligada. */
-export function renderEntradaForm(path: string): string {
-  return `<p>Não achou o e-mail? Digite o que você usa para apoiar e mandamos um link novo:</p>
-    <form method="POST" action="${path}">
-      <input type="email" name="email" placeholder="seu@email.com" required />
-      <button class="button" type="submit">Receber o link</button>
-    </form>`;
-}
-
 function respostaNeutra(): Response {
   const body = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -98,7 +101,7 @@ function respostaNeutra(): Response {
 </head>
 <body>
 <h1>Pedido recebido</h1>
-<p>Se esse e-mail tiver um apoio ativo no nível deste conteúdo, o link chega em alguns minutos. Confira também o spam.</p>
+<p>Se esse e-mail tiver um apoio ativo no nível deste conteúdo, vamos mandar o link de acesso para ele. Confira também o spam.</p>
 <p>Se você já pediu algumas vezes hoje, use o link que já chegou: ele vale por 30 dias.</p>
 </body>
 </html>`;
@@ -190,7 +193,10 @@ export async function handleEntradaPost(
   } catch {
     // Corpo ilegível: mesma resposta, nada a enviar.
   }
-  if (email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  const faltam = requisitosAusentes(env);
+  if (faltam.length > 0) {
+    console.error(`[retrospectiva] entrada: envio desligado, falta configurar ${faltam.join(", ")}`);
+  } else if (email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     const trabalho = enviarLink(env, alvo, email, clientIpFromRequest(request), host, fetchImpl).catch((e) => {
       // Sem a mensagem do erro: ela pode carregar o e-mail ou o token.
       console.error(`[retrospectiva] entrada: falha no envio (${e instanceof Error ? e.name : "erro"})`);

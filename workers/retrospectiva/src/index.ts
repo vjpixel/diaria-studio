@@ -116,7 +116,6 @@ import {
   ENTRADA_TOKEN_KV_PREFIX,
   entradaDisponivel,
   handleEntradaPost,
-  renderEntradaForm,
   resolveEntradaAlvo,
 } from "./entrada.ts"; // #16373
 export { EntradaLimiter } from "./entrada-limiter.ts"; // #16863: classe do Durable Object
@@ -164,7 +163,7 @@ export interface Env {
    *  `[vars]` no `wrangler.toml`. */
   APOIO_GATE_ACCEPT_EMAIL?: string;
   /** #16373: envio do link mágico pedido por formulário (`entrada.ts`).
-   *  Secrets; ausentes = `POST` segue 405. */
+   *  Secrets; ausentes = nada é enviado e o form de envio não aparece. */
   BREVO_API_KEY?: string;
   BREVO_SENDER_EMAIL?: string;
   BREVO_SENDER_NAME?: string;
@@ -315,11 +314,6 @@ async function apoioEmailLimited(request: Request, env: Env, identity: ApoioIden
     console.error(`[retrospectiva] rate limit do ?email= indisponível: ${e instanceof Error ? e.message : e}`);
     return true;
   }
-}
-
-/** #16373: o form de pedir o link por e-mail, só com o envio configurado. */
-function entradaForm(env: Env, path: string): string | undefined {
-  return entradaDisponivel(env) ? renderEntradaForm(path) : undefined;
 }
 
 function apoioLimitedResponse(canonical: string): Response {
@@ -513,12 +507,15 @@ async function handleApoio(request: Request, env: Env, classified: Retrospectiva
   const normalized = identity.email;
 
   const querEntrar = url.searchParams.has("entrar");
-  // Com o `?email=` desligado, o form (que submete `?email=`) viraria um laço
+  // #16508: com o envio configurado, o form pede o link por e-mail, com ou sem
+  // `?email=`. Sem envio e com o `?email=` desligado, o form GET viraria um laço
   // de volta ao trecho: no lugar dele, a página manda usar o link do e-mail.
-  const entrada = () =>
-    htmlResponse(
-      acceptsEmailParam(env) ? mensal.renderEmailForm(path) : mensal.renderUseEmailLink(path, entradaForm(env, `/${path}`)),
+  const entrada = () => {
+    const enviaLink = entradaDisponivel(env);
+    return htmlResponse(
+      enviaLink || acceptsEmailParam(env) ? mensal.renderEmailForm(path, enviaLink) : mensal.renderUseEmailLink(path),
     );
+  };
 
   // Sem e-mail: trecho + bloco de conversão. `?entrar=1` é a porta explícita
   // do form (senão o link "já apoia?" cairia no trecho de novo).
@@ -572,10 +569,11 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
   const normalized = identity.email;
 
   if (!normalized || url.searchParams.has("entrar")) {
+    const enviaLink = entradaDisponivel(env);
     return htmlResponse(
-      acceptsEmailParam(env)
-        ? manual.renderManualEmailForm(aamm)
-        : manual.renderManualUseEmailLink(aamm, entradaForm(env, `/manual-de-bolso/${aamm}`)),
+      enviaLink || acceptsEmailParam(env)
+        ? manual.renderManualEmailForm(aamm, enviaLink)
+        : manual.renderManualUseEmailLink(aamm),
     );
   }
   if (await apoioEmailLimited(request, env, identity)) {
@@ -674,7 +672,7 @@ async function handleSemanal(request: Request, env: Env, produto: SemanalProduto
   const identity = await resolveApoioIdentity(url, env);
   const { email } = identity;
   if (!email || url.searchParams.has("entrar")) {
-    return htmlResponse(semanal.renderSemanalEntrada(produto, data, acceptsEmailParam(env), entradaForm(env, `/${produto}/${data}`)));
+    return htmlResponse(semanal.renderSemanalEntrada(produto, data, acceptsEmailParam(env), entradaDisponivel(env)));
   }
   if (await apoioEmailLimited(request, env, identity)) {
     return apoioLimitedResponse(`${RETROSPECTIVA_HOST}${url.pathname}`);
@@ -835,8 +833,9 @@ async function routeRequest(request: Request, env: Env, ctx?: ExecutionContext):
     return Response.redirect(redirect.location, redirect.status);
   }
 
-  // #16373: pedido do link por e-mail nos gates de apoio.
-  if (request.method === "POST" && entradaDisponivel(env)) {
+  // #16373: pedido do link por e-mail nos gates de apoio. Responde igual mesmo
+  // sem o envio configurado (#16508); o log acusa a falta.
+  if (request.method === "POST") {
     const alvo = resolveEntradaAlvo(url.pathname);
     if (alvo) return handleEntradaPost(request, env, alvo, RETROSPECTIVA_HOST, ctx);
   }
