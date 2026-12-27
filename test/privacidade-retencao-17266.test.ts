@@ -1,0 +1,26 @@
+/**
+ * #17266: a seção "Por quanto tempo guardamos" cita o tipo de aparelho da aula
+ * e o prazo do resultado do quiz de nível de IA.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { renderPrivacyPage } from "../workers/arquivo/src/render-privacy.ts";
+import { QUIZ_NIVEL_TTL_SECONDS } from "../scripts/lib/shared/quiz-nivel.ts";
+
+const html = renderPrivacyPage();
+const retencao = html.slice(html.indexOf("<h2>Por quanto tempo guardamos</h2>"), html.indexOf("<h2>Seus direitos</h2>"));
+
+describe("#17266: retenção na política de privacidade", () => {
+  it("a frase da aula cita o tipo de aparelho", () => {
+    assert.ok(retencao.includes("guardamos nome, e-mail, WhatsApp e tipo de aparelho até você pedir a exclusão."));
+  });
+
+  it("diz o prazo do quiz, igual ao TTL do KV, e a exclusão antes dele", () => {
+    const dias = QUIZ_NIVEL_TTL_SECONDS / 86400;
+    assert.ok(
+      retencao.includes(
+        `O resultado do quiz de nível de IA é apagado ${dias} dias depois de gravado, ou antes, no pedido de exclusão, quando dá para ligá-lo ao seu cadastro.`,
+      ),
+    );
+  });
+});

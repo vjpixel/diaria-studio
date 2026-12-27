@@ -18,6 +18,7 @@
 // curta.
 
 import { renderAnalyticsHead } from "../../../scripts/lib/shared/seo-meta.ts"; // #5498: container GTM
+import { QUIZ_NIVEL_TTL_SECONDS } from "../../../scripts/lib/shared/quiz-nivel.ts";
 
 const UPDATED_AT = "27 de dezembro de 2026";
 
@@ -108,7 +109,7 @@ ${renderAnalyticsHead()}
 <p>O acesso pode ser revogado a qualquer momento na <a href="https://security.google.com/settings/security/permissions">página de permissões da conta Google</a>; revogado, o projeto deixa de conseguir publicar no canal e de ler os dados descritos acima. Pedidos de exclusão dos dados obtidos pelo YouTube e dúvidas: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
 
 <h2>Por quanto tempo guardamos</h2>
-<p>Mantemos seu e-mail enquanto você for assinante. Se você se inscreveu só em uma aula, guardamos nome, e-mail e WhatsApp até você pedir a exclusão. Ao cancelar, o endereço é mantido em uma lista de supressão — não para continuar contatando você, mas justamente para garantir que não voltemos a enviar mensagens. Métricas de abertura e clique são conservadas em forma histórica para análise editorial. Os dados técnicos guardados junto do cadastro ficam enquanto você for assinante; o que vai para a Meta passa a ser tratado conforme a política dela. Quando você pede a exclusão, apagamos seus dados dos sistemas em uso, com algumas exceções: o endereço na lista de supressão, que impede novos envios; registros de apoio e de compra; mensagens trocadas com você; e registros técnicos e de controle. Na resposta ao pedido, dizemos o que foi apagado, o que ficou e por quê. Cópias de segurança e versões antigas de arquivos podem continuar guardadas por mais tempo, e não as usamos para entrar em contato com você.</p>
+<p>Mantemos seu e-mail enquanto você for assinante. Se você se inscreveu só em uma aula, guardamos nome, e-mail, WhatsApp e tipo de aparelho até você pedir a exclusão. O resultado do quiz de nível de IA é apagado ${QUIZ_NIVEL_TTL_SECONDS / 86400} dias depois de gravado, ou antes, no pedido de exclusão, quando dá para ligá-lo ao seu cadastro. Ao cancelar, o endereço é mantido em uma lista de supressão — não para continuar contatando você, mas justamente para garantir que não voltemos a enviar mensagens. Métricas de abertura e clique são conservadas em forma histórica para análise editorial. Os dados técnicos guardados junto do cadastro ficam enquanto você for assinante; o que vai para a Meta passa a ser tratado conforme a política dela. Quando você pede a exclusão, apagamos seus dados dos sistemas em uso, com algumas exceções: o endereço na lista de supressão, que impede novos envios; registros de apoio e de compra; mensagens trocadas com você; e registros técnicos e de controle. Na resposta ao pedido, dizemos o que foi apagado, o que ficou e por quê. Cópias de segurança e versões antigas de arquivos podem continuar guardadas por mais tempo, e não as usamos para entrar em contato com você.</p>
 
 <h2>Seus direitos</h2>
 <p>Pela Lei Geral de Proteção de Dados (LGPD), você pode a qualquer momento pedir acesso aos seus dados, correção, portabilidade ou exclusão, e revogar o consentimento.</p>
