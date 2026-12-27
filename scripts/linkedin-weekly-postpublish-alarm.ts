@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** #14427: watchdog do resultado da task desktop no Neo. Nunca publica. */
+/** #14427: watchdog do resultado da task desktop na máquina que colou o artigo. Nunca publica. */
 import { existsSync, readFileSync, readdirSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -80,7 +80,7 @@ export function diagnoseRun(expected: Expected, started: Row | null, results: (R
   const fresh = (r: Row | null) => !!r && Date.parse(String(r.em)) > since;
   const [feed, article] = results.map(fresh);
   if (feed && article) return "Diagnóstico: a task rodou e gravou os dois resultados; o problema está nos itens acima.";
-  const where = `Conferir no app Claude desktop do Neo (tasks agendadas, histórico da ${postPublishTaskId(expected.cycle)}) como a run terminou.`;
+  const where = `Conferir no app Claude desktop da máquina que colou o artigo (em geral o Neo) (tasks agendadas, histórico da ${postPublishTaskId(expected.cycle)}) como a run terminou.`;
   if (fresh(started)) {
     const at = String(started!.em);
     const stop = feed
@@ -93,15 +93,15 @@ export function diagnoseRun(expected: Expected, started: Row | null, results: (R
       where,
     ].join(" ");
   }
-  // #16090: o alarme não enxerga o Neo; o que ele sabe é o instante esperado, o marcador (ausente ou de outra
+  // #16090: o alarme não enxerga a máquina da task; o que ele sabe é o instante esperado, o marcador (ausente ou de outra
   // semana) e a hora de agora. Cada causa abaixo é provável, nenhuma é confirmada daqui: o texto diz onde conferir.
   const late = now && Number.isFinite(fire) ? `, ${Math.max(0, Math.round((now.getTime() - fire) / 60_000))} min depois do horário esperado` : "";
   const stale = started && typeof started.em === "string" ? ` Há um marcador de início, mas de ${started.em}, anterior à publicação: é de outra run, não desta.` : "";
   return [
     `Diagnóstico: sem marcador de início da task (ln-postpublish-started.json) posterior à publicação${late}.${stale}`,
-    "Causas prováveis: a task não rodou (app desktop fechado, Neo desligado ou dormindo, task não criada) ou o marcador ainda não replicou para o 300.",
-    "O marcador é a 1ª coisa que a task grava (Passo 0, comando Bash, antes do Chrome): sem ele, a run nem chegou ali. Isso cobre, como hipótese ainda não verificada no Neo, também o prompt de permissão no 1º comando (Bash/escrita) que ninguém aprovou, e a task criada sem o modo de permissão do roteiro.",
-    `Para separar, no Neo: (1) o app Claude desktop estava aberto e o Neo acordado às ${expected.fireAt}? (2) a ${postPublishTaskId(expected.cycle)} aparece nas tasks agendadas, com a próxima execução no horário certo? (3) o histórico dela mostra uma run parada num pedido de permissão (aprove ou ajuste a task) ou nenhuma run?`,
+    "Causas prováveis: a task não rodou (app desktop fechado, máquina desligada ou dormindo, task não criada) ou o marcador ainda não replicou para o 300.",
+    "O marcador é a 1ª coisa que a task grava (Passo 0, comando Bash, antes do Chrome): sem ele, a run nem chegou ali. Isso cobre, como hipótese ainda não verificada, também o prompt de permissão no 1º comando (Bash/escrita) que ninguém aprovou, e a task criada sem o modo de permissão do roteiro.",
+    `Para separar, na máquina que colou o artigo (em geral o Neo): (1) o app Claude desktop estava aberto e a máquina acordada às ${expected.fireAt}? (2) a ${postPublishTaskId(expected.cycle)} aparece nas tasks agendadas, com a próxima execução no horário certo? (3) o histórico dela mostra uma run parada num pedido de permissão (aprove ou ajuste a task) ou nenhuma run?`,
     "Se a run nunca aconteceu, a conferência é manual (caminho abaixo); para as próximas semanas, abra o app antes do horário da task.",
     where,
   ].join(" ");
@@ -145,8 +145,8 @@ export async function run(root: string, dryRun: boolean, now = new Date(), send 
       `Ciclo ${cycle}, task esperada em ${expected.fireAt}.`, ...problems,
       diagnoseRun(expected, readJson(resolve(weekly, cycle, POSTPUBLISH_STARTED_REL)), results, now),
       ...evidence,
-      "O 300 recebe data/ por sync: falta local não prova que a task não rodou no Neo. Confirme os arquivos no Neo e o sync antes de concluir ausência.",
-      "Caminho manual no Neo: abrir o LinkedIn logado e seguir .claude/skills/diaria-linkedin-semanal/postpublish-check-task.md; conferir post de feed e artigo, registrar o horário com social-schedule-rotation.ts --record --kind linkedin_article --time HH:MM (artigo publicado direto, sem agendar: acrescentar --published-direct, #16091) e repetir --alert se necessário.",
+      "O 300 recebe data/ por sync: falta local não prova que a task não rodou na máquina que colou o artigo (em geral o Neo). Confirme os arquivos nela e o sync antes de concluir ausência.",
+      "Caminho manual na máquina que colou o artigo (em geral o Neo): abrir o LinkedIn logado e seguir .claude/skills/diaria-linkedin-semanal/postpublish-check-task.md; conferir post de feed e artigo, registrar o horário com social-schedule-rotation.ts --record --kind linkedin_article --time HH:MM (artigo publicado direto, sem agendar: acrescentar --published-direct, #16091) e repetir --alert se necessário.",
     ].join("\n\n");
     console.log(body);
     if (dryRun) continue;
