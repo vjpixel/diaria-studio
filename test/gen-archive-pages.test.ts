@@ -179,6 +179,19 @@ describe("derivePageTitle / deriveMetaDescription (#5101 item 2, #6281)", () => 
 });
 
 describe("buildArchivePageHtml", () => {
+  it("reaplica a correção do contrato Anatel/Serpro ao regerar, e a página commitada já a traz (#17254)", () => {
+    const slug = "cfm-normatiza-o-uso-da-ia-na-medicina";
+    const web = "<!DOCTYPE html><html><head></head><body><h2>Anatel e Serpro: R$ 42,8 milhões para IA</h2></body></html>";
+    const committed = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "..", "workers/site/public/p", slug, "index.html"),
+      "utf8",
+    );
+    for (const html of [buildArchivePageHtml(makePost({ slug, content: { free: { web } } })), committed]) {
+      assert.match(html, /Anatel e Serpro: R\$ 4,28 milhões por ano para IA/);
+      assert.doesNotMatch(html, /42,8 milhões/);
+    }
+  });
+
   // Regressão #7412: a correção só editou os arquivos gerados e a regeneração
   // em massa do #7588 trouxe as 135 capas duplicadas de volta do cache.
   it("remove o hero duplicado do HTML de origem (#7412)", () => {
