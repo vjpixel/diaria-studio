@@ -94,11 +94,38 @@ describe("#17150 item 2: atribuições raras do PowerShell são normalizadas", (
     it(JSON.stringify(command), () => assert.match(powershellToBash(command), /(^|; )gh pr merge 5$/));
   }
 
+  it("chave entre aspas com `[`, `]` ou `;` não impede a leitura", () => {
+    for (const command of ["$h['a;b'] = gh pr merge 5", "$h['a[0]'] = gh pr merge 5", '$h["a`"]"] = gh pr merge 5']) {
+      assert.equal(powershellToBash(command), "gh pr merge 5", command);
+    }
+  });
+
   it("atribuição sem `gh` e texto entre aspas ficam como estão", () => {
     for (const command of ["$a, $b = 1, 2", "[int]$a, [string]$b = Get-Item x", "Write-Host 'gh: $a, $b = 1'"]) {
       assert.equal(powershellToBash(command), command);
     }
   });
+});
+
+// o que roda dentro do atributo ou do índice não pode sumir junto com o alvo
+const INSIDE_PREFIX = (gh: string): string[] => [
+  `[ValidateScript({ ${gh} })]$x = gh pr view 5`,
+  `[ValidateScript({ ${gh}; $true })]$x = gh pr view 5`,
+  `[ValidateScript({ ${gh} })][string]$x = gh pr view 5`,
+  `$h[(${gh})] = gh pr view 5`,
+  `[ValidateScript((${gh}))]$x = gh pr view 5`,
+];
+
+describe("#17150: merge dentro do alvo da atribuição segue negado", () => {
+  for (const command of INSIDE_PREFIX("gh pr merge 5")) {
+    it(JSON.stringify(command), async () => {
+      const out = await runHook(
+        JSON.stringify({ tool_name: "PowerShell", tool_input: { command }, session_id: "s", agent_id: "a" }),
+        { platform: "win32" },
+      );
+      assert.equal(JSON.parse(out).hookSpecificOutput.permissionDecision, "deny");
+    });
+  }
 });
 
 describe("#17150 item 3: deny de PII de ponta a ponta por PowerShell", () => {
@@ -115,21 +142,18 @@ describe("#17150 item 3: deny de PII de ponta a ponta por PowerShell", () => {
     git(repo, "commit", "-q", "-m", "dump");
   });
 
-  it("`gh pr create` de branch com artefato de runtime é negado", async () => {
-    const out = await runHook(
-      JSON.stringify({
-        tool_name: "PowerShell",
-        tool_input: { command: "[string]$url = gh pr create --fill" },
-        cwd: repo,
-        session_id: "s-17150",
-      }),
-      { platform: "win32" },
-    );
-    const decision = JSON.parse(out).hookSpecificOutput;
-    assert.equal(decision.permissionDecision, "deny");
-    assert.match(decision.permissionDecisionReason, /#6753/);
-    assert.match(decision.permissionDecisionReason, /_tmp_dump\/p1\.json/);
-  });
+  for (const command of ["[string]$url = gh pr create --fill", ...INSIDE_PREFIX("gh pr create --fill")]) {
+    it(`branch com artefato de runtime é negada: ${JSON.stringify(command)}`, async () => {
+      const out = await runHook(
+        JSON.stringify({ tool_name: "PowerShell", tool_input: { command }, cwd: repo, session_id: "s-17150" }),
+        { platform: "win32" },
+      );
+      const decision = JSON.parse(out).hookSpecificOutput;
+      assert.equal(decision.permissionDecision, "deny");
+      assert.match(decision.permissionDecisionReason, /#6753/);
+      assert.match(decision.permissionDecisionReason, /_tmp_dump\/p1\.json/);
+    });
+  }
 });
 
 describe("#17150 item 4: Worker que respondeu (ou foi encerrada) não gera aviso no stderr", () => {

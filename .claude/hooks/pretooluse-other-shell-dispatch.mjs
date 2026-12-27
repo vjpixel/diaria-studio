@@ -50,7 +50,10 @@ function flattenPowerShellSpans(command) {
 // e tipos (`[string]`, `[List[string]]`); depois `$x`, `$x.y` ou `$x[0]` (#17150).
 const PS_ATTRIBUTE = String.raw`\[[A-Za-z][\w.]*\((?:"[^"\n]*"|'[^'\n]*'|[^()"'\n]|\([^()\n]*\))*\)\]`;
 const PS_TYPE = String.raw`\[[A-Za-z][\w.]*(?:\[[\w., \[\]]*\])?\]`;
-const PS_TARGET = String.raw`(?:(?:${PS_ATTRIBUTE}|${PS_TYPE})[^\S\n]*)*\$[\w:]+(?:\.\w+|\[[^\]\n]*\])*`;
+// índice sem `[` solto: cada busca para no próximo, senão `$a[` repetido é quadrático.
+// `\x60` é a crase
+const PS_INDEX = String.raw`\[(?:"(?:\x60.|[^"\x60\n])*"|'[^'\n]*'|[^\]\[\n"'])*\]`;
+const PS_TARGET = String.raw`(?:(?:${PS_ATTRIBUTE}|${PS_TYPE})[^\S\n]*)*\$[\w:]+(?:\.\w+|${PS_INDEX})*`;
 // `$a, [string]$b = $c = gh …`: um ou mais grupos de alvos, só antes do `gh`
 const PS_ASSIGNMENT = new RegExp(
   String.raw`(^|[;|\n{(][^\S\n]*)(?:${PS_TARGET}(?:[^\S\n]*,[^\S\n]*${PS_TARGET})*[^\S\n]*\+?=[^\S\n]*)+` +
@@ -72,8 +75,15 @@ export function powershellToBash(command) {
     // `ForEach-Object { gh …`: o bloco entregue a um cmdlet também roda. Só antes
     // do `gh`, para não partir `repos/{owner}/{repo}`
     .replace(/(?<![\w$/])\{(?=[^\S\n]*(?:&[^\S\n]*)?gh\b)/g, " ; ")
-    // `$r.x = gh …`, `$r += gh …`, `[string]$r = & "…/gh.exe" …`: o que roda é o `gh`
-    .replace(PS_ASSIGNMENT, "$1");
+    // `$r.x = gh …`, `$r += gh …`, `[string]$r = & "…/gh.exe" …`: o que roda é o `gh`.
+    // Atributo e índice também executam (`[ValidateScript({ gh … })]$x`, `$h[(gh …)]`):
+    // prefixo que cita `gh` fica, separado do comando da direita; o `(gh` colado
+    // em `[` ou `(` ganha separador, senão os guards não o leem
+    .replace(PS_ASSIGNMENT, (prefix, anchor) =>
+      /gh/i.test(prefix.replace(/[\\'"`]/g, ""))
+        ? `${prefix.replace(/\((?=[^\S\n]*(?:&[^\S\n]*)?gh\b)/g, "( ; ")} ; `
+        : anchor,
+    );
   return fromPowerShell(flat).replace(/(?<![\w.-])gh\.(?:exe|cmd)\b/gi, "gh");
 }
 
