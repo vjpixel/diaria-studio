@@ -85,6 +85,7 @@ import { resolveEnrichmentState } from "./lib/shared/enrichment-state.ts";
 import {
   DEFAULT_BEEHIIV_POSTS_DIR,
   DEFAULT_KIT_BROADCASTS_DIR,
+  isTestSendPost,
   loadBeehiivCache,
   loadKitCache,
   mergeEditionsByDate,
@@ -313,7 +314,7 @@ export function findPostForEdition(
       sent(p) &&
       p.public !== false &&
       !/^\s*\[teste\]/i.test(p.subject ?? "") &&
-      !/^teste-/.test(p.slug ?? ""),
+      !isTestSendPost({ slug: p.slug, public: p.public, subject: p.subject }),
   );
   const bySubject = ref.subject ? matches.filter((p) => p.subject === ref.subject) : [];
   if (bySubject.length > 0) matches = bySubject;

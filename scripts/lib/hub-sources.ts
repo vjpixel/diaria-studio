@@ -640,10 +640,9 @@ export function collectHubSources(
     //
     // O drop é AGREGADO num warning só, não um por ocorrência (21 entradas
     // na medição de 17/09/2026 afogariam os warnings que importam) e nunca
-    // mudo: `isPublicEdition` decide por PREFIXO de slug, e um título
-    // editorial legítimo começando com "Teste..." slugifica pra `teste-*`
-    // e seria excluído por engano. Com a linha agregada, esse falso
-    // positivo aparece na saída do regen em vez de sumir em silêncio.
+    // mudo: slug `teste-*` sem evidência de edição real (ver `isTestSendPost`,
+    // #17145) sai como teste. Com a linha agregada, um falso positivo aparece
+    // na saída do regen em vez de sumir em silêncio.
     if (!isPublicEdition(post)) {
       naoPublicas.push(post.slug);
       continue;
@@ -678,7 +677,7 @@ export function collectHubSources(
     warnings.push(
       `${naoPublicas.length} edição(ões) excluída(s) da superfície pública (envio de teste do Stage 5 / variante Patronos): ` +
         `${naoPublicas.join(", ")} — se alguma delas for uma edição REAL cujo título começa com "Teste", ` +
-        `o prefixo de slug enganou isPublicEdition e o filtro precisa de um sinal mais forte`,
+        `conferir se o post está no cache com public:true (#17145)`,
     );
   }
   rows.sort((a, b) => a.date.localeCompare(b.date));

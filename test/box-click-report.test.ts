@@ -184,6 +184,20 @@ describe("findPostForEdition", () => {
     ];
     assert.equal(findPostForEdition("260731", dup)?.id, "late");
   });
+
+  it("#17145: edição com slug 'teste-*' público entra na reserva; envio de teste não", () => {
+    const publish_date = Date.UTC(2026, 11, 23, 9) / 1000;
+    const real: PostCacheLike = {
+      id: "real",
+      publish_date,
+      public: true,
+      subject: "Teste: chatbot elogia segredo de falsa adolescente",
+      slug: "teste-chatbot-elogia-segredo-de-falsa-adolescente",
+    };
+    const semPublic: PostCacheLike = { ...real, id: "sem-public", public: undefined };
+    assert.equal(findPostForEdition("261223", [real])?.id, "real");
+    assert.equal(findPostForEdition("261223", [semPublic]), null);
+  });
 });
 
 describe("extractEditionBoxUsages", () => {
