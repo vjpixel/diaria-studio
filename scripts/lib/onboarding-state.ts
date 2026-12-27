@@ -221,8 +221,17 @@ export function selectCandidatesNeedingRefresh(
     if (awaitingConfirmation && isStaleUnconfirmed(e, nowSec, staleDays) && !isWeeklyRefreshSlot(e.subscription_id, nowSec)) {
       return false;
     }
+    // #17275: `active` sem e-mail 1 é status de rodada anterior (lote falho,
+    // detecção) e autoriza envio: relê antes, senão quem cancelou entra no lote
+    // e a conferência de audiência da tag barra o lote inteiro.
+    const activeAwaitingEmail1 =
+      e.email1_sent_at == null &&
+      e.status_detectado === "active" &&
+      e.email2_sent_at == null &&
+      e.email3_state === "pending";
     const needsStatusRefresh =
       awaitingConfirmation ||
+      activeAwaitingEmail1 ||
       (e.email2_sent_at == null && anchor != null && nowSec >= anchor + email2Days * DAY_S) ||
       (e.email3_state === "pending" && anchor != null && nowSec >= anchor + email3Days * DAY_S);
     return needsStatusRefresh;
