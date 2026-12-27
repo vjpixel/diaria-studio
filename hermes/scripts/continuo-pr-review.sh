@@ -660,7 +660,11 @@ retry_merge_after_base_refresh() {
   BASE_REFRESH_WAITED_S=$(( ${BASE_REFRESH_WAITED_S:-0} + now - start ))
   if [ "$checks_rc" -ne 0 ]; then
     echo "[continuo-pr-review] PR #$pr: CI do HEAD novo não ficou verde no mesmo tick (check-pr-checks-gate rc=$checks_rc, #14773) — merge fica pro próximo tick: ${checks_out:0:300}" >&2
-    log_infra_error "$pr" "base_refresh_ci_rc=$checks_rc" "volta no mesmo tick sem merge: CI do HEAD novo ${new_head:0:12} não ficou verde: ${checks_out:0:300}"
+    # #17162: 1 (CI vermelho), 2 (ainda rodando) e 4 (conflito) são estado da
+    # PR; 3/5/6 são falha do `gh`/ambiente e seguem como causa.
+    local ci_so_log=""
+    case "$checks_rc" in 1|2|4) ci_so_log="so-log" ;; esac
+    log_infra_error "$pr" "base_refresh_ci_rc=$checks_rc" "volta no mesmo tick sem merge: CI do HEAD novo ${new_head:0:12} não ficou verde: ${checks_out:0:300}" "$ci_so_log"
     return 0
   fi
   # O HEAD novo nasceu no GitHub depois do `git fetch` do início do tick: sem
@@ -681,7 +685,11 @@ retry_merge_after_base_refresh() {
   set -e
   if [ "$stale_rc" -ne 11 ]; then
     echo "[continuo-pr-review] PR #$pr: HEAD novo sem transporte de review (rc=$stale_rc, #14773) — fica pro fluxo normal do próximo tick: ${stale_out:0:300}" >&2
-    log_infra_error "$pr" "base_refresh_no_carry_rc=$stale_rc" "volta no mesmo tick sem merge: ${stale_out:0:300}"
+    # #17162: com `--carry-over-only`, rc 0 = sem transporte (diff mudou);
+    # outro rc é o checker falhando.
+    local carry_so_log=""
+    [ "$stale_rc" -eq 0 ] && carry_so_log="so-log"
+    log_infra_error "$pr" "base_refresh_no_carry_rc=$stale_rc" "volta no mesmo tick sem merge: ${stale_out:0:300}" "$carry_so_log"
     return 0
   fi
   if ! post_review_carry_over "$pr" "$stale_out"; then
@@ -772,7 +780,11 @@ try_merge_gate() {
         # rastro fica no log append-only pra quem for investigar um padrão
         # suspeito; `LOCK_BLOCKED` no resumo final segue sendo o sinal
         # agregado de "isto aconteceu N vezes".
-        log_infra_error "$pr" "lock_blocked" "${LOCK_ACQUIRE_LAST_OUTPUT:-motivo desconhecido — saída do merge-lock-acquire não capturada}"
+        # #17162: só a negativa de verdade fica fora do resumo; `erro —`,
+        # registro não verificável ou `npx` quebrado seguem como causa.
+        local lock_so_log=""
+        [[ "${LOCK_ACQUIRE_LAST_OUTPUT:-}" == *"merge-lock-acquire denied"* ]] && lock_so_log="so-log"
+        log_infra_error "$pr" "lock_blocked" "${LOCK_ACQUIRE_LAST_OUTPUT:-motivo desconhecido — saída do merge-lock-acquire não capturada}" "$lock_so_log"
         # `return`, não `break`: estamos dentro de `try_merge_gate()` (uma
         # função), não num loop — `break` aqui não teria o que interromper.
         # Retornar sai da função (equivalente a "acabou o `case`", já que a
@@ -830,7 +842,10 @@ try_merge_gate() {
       fi
       if [ -n "$FRESH_REASON" ]; then
         echo "[continuo-pr-review] PR #$pr: sem merge (#13470) — $FRESH_REASON; tenta de novo no próximo tick" >&2
-        log_infra_error "$pr" "base_not_fresh" "$FRESH_REASON"
+        # #17162: base que andou é rotina; base/compare ilegível é falha.
+        local fresh_so_log=""
+        [ "$FRESH_BEHIND" -eq 1 ] && fresh_so_log="so-log"
+        log_infra_error "$pr" "base_not_fresh" "$FRESH_REASON" "$fresh_so_log"
         release_merge_lock
         trap - EXIT
         # #13641: recusar e só "tentar de novo no próximo tick" não mudava
