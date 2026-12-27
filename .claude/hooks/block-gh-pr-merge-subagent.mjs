@@ -115,6 +115,14 @@
 // `{ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision:
 // "deny", permissionDecisionReason: "..." } }` em stdout com exit 0 pra
 // bloquear; nenhuma saída pra permitir (equivalente a "defer").
+//
+// Falso positivo conhecido (#16915; aceito pelo editor em 27/12/2026, sem
+// conserto): `cat` com heredoc de delimitador entre aspas e vários `$(` sem
+// fechar no corpo (ex.: citados entre crases na prosa; 6 já bastam), seguido de
+// qualquer outro comando na mesma chamada, estoura a profundidade do detector e
+// conta como merge, mesmo sem o comando de merge. Contorno: gravar o arquivo
+// pela ferramenta Write e rodar o resto em outra chamada. Liberar a cauda com
+// variáveis já abriu bypass (PR #17151, fechada sem merge).
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { ledgerConsumedAt, readMergeGrantConsumptions } from "./lib/merge-grant-ledger.mjs";

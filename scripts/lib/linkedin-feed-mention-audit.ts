@@ -90,7 +90,12 @@ export type FeedMentionStatus =
    * #16099: leitura do DIÁLOGO com o texto ainda incompleto (colagem em andamento): "siga lendo", sem avisar o
    * editor e sem encerrar o polling. Nunca `ok`. No post publicado esse caso é `text-differs`.
    */
-  | "incomplete";
+  | "incomplete"
+  /**
+   * #17223: o diálogo está aberto e o editor do post veio sem texto. Nunca `ok`; o CLI conta as leituras
+   * seguidas (`emptyReads`) e, a partir de `FEED_EMPTY_READS_WARN`, a mensagem vira aviso.
+   */
+  | "empty-field";
 
 export interface FeedMentionAudit {
   ok: boolean;
@@ -108,6 +113,22 @@ export interface FeedMentionAudit {
    * critério de "texto completo colado" do polling do Passo 9.
    */
   textComplete?: boolean;
+  /** #17223: com `status: "empty-field"`, quantas leituras seguidas vieram vazias. */
+  emptyReads?: number;
+}
+
+/** #17223: a partir de quantas leituras vazias seguidas o campo vazio deixa de ser espera e vira aviso. */
+export const FEED_EMPTY_READS_WARN = 3;
+
+/** #17223: leituras vazias separadas por mais que isso não contam como seguidas (outra sessão de conferência). */
+export const FEED_EMPTY_READS_WINDOW_MS = 10 * 60_000;
+
+/** Pure (#17223): mensagem do campo vazio conforme o número de leituras seguidas. */
+export function emptyFieldMessage(reads: number): string {
+  return reads < FEED_EMPTY_READS_WARN
+    ? `o editor do post veio vazio com o diálogo aberto (leitura ${reads} de ${FEED_EMPTY_READS_WARN}): colar o texto ou seguir lendo.`
+    : `AVISO: o editor do post veio vazio em ${reads} leituras seguidas com o diálogo aberto. Olhar o diálogo: ` +
+        `com o texto na tela, a leitura pegou o campo errado, então não continuar esperando; avisar o editor e conferir a menção à vista.`;
 }
 
 /** Fração mínima do comprimento normalizado do texto revisado para o campo contar como "texto completo" (#14421). */
@@ -311,6 +332,7 @@ function orgId(urn: string | null): string | null {
  * | # | origem    | campo                              | completo | divergência | status        | ok    |
  * |---|-----------|------------------------------------|----------|-------------|---------------|-------|
  * | 0 | qualquer  | texto revisado sem "@nome"         | n/a      | n/a         | not-needed    | true  |
+ * | 0b| dialog    | campo sem texto (#17223)           | n/a      | n/a         | empty-field   | false |
  * | 1 | qualquer  | não é o post (sem trecho e Dice<0,6, ou grande demais) | n/a | n/a | wrong-field   | false |
  * | 2 | dialog    | é o post                           | não      | qualquer    | incomplete    | false |
  * | 3 | dialog    | é o post                           | sim      | sim         | text-differs  | false |
@@ -347,6 +369,9 @@ function auditFeedPostMentionCore(
     return { ok: true, status: "not-needed", message: `o texto revisado não tem "@${name}": nada a conferir.` };
   }
   const text = dom.text ?? "";
+  if (origin === "dialog" && !text.trim()) {
+    return { ok: false, status: "empty-field", textComplete: false, emptyReads: 1, message: emptyFieldMessage(1) };
+  }
   // #14421/#14432: qualquer veredito só vale se o campo lido é o post de feed.
   // Sem isso, o corpo do artigo (que tem a âncora para /company/) aprovava, e
   // outro campo do diálogo saía "missing"/"plain-text" e mandava e-mail falso.
@@ -467,7 +492,9 @@ function mentionVerdict(input: { sourceText: string; dom: FeedMentionDom; target
 
 /**
  * Snippet para o `javascript_tool` do Claude in Chrome. Lê o campo do post
- * de feed (último `contenteditable` dentro do diálogo aberto). Sem diálogo
+ * de feed dentro do diálogo aberto: o `.ql-editor`; sem ele, o
+ * `contenteditable` com texto (#17223: o ÚLTIMO editável do diálogo pode ser um
+ * campo auxiliar vazio). Sem diálogo
  * devolve `{error: "dialogo do post nao aberto"}` (#14421): o antigo fallback
  * para o primeiro `contenteditable` da página lia o corpo do artigo, que tem
  * a âncora para /company/, e aprovava a menção sem o post existir. Tanto o
@@ -475,9 +502,11 @@ function mentionVerdict(input: { sourceText: string; dom: FeedMentionDom; target
  * das âncoras (a query string volta `[BLOCKED]`, #10386).
  */
 export const FEED_MENTION_DOM_SNIPPET = `(() => {
-  const inDialog = [...document.querySelectorAll('[role="dialog"] [contenteditable="true"]')];
+  const quill = [...document.querySelectorAll('[role="dialog"] .ql-editor')];
+  const inDialog = quill.length ? quill : [...document.querySelectorAll('[role="dialog"] [contenteditable="true"]')];
   if (!inDialog.length) return JSON.stringify({ error: "dialogo do post nao aberto" });
-  const box = inDialog[inDialog.length - 1];
+  const filled = inDialog.filter((e) => (e.innerText || "").trim());
+  const box = filled.length ? filled[filled.length - 1] : inDialog[inDialog.length - 1];
   const base = (h) => { try { const u = new URL(h, location.href); return u.origin + u.pathname; } catch { return null; } };
   return JSON.stringify({
     origin: "dialog",

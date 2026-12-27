@@ -185,6 +185,8 @@ fbq('track', 'PageView');
     var dados=new FormData(f); dados.set('fields[whatsapp]',tel);
     var ref=location.href, og=window.__DIA_ORIGEM__; if(og){var u=new URL(location.href); Object.keys(og).forEach(function(k){u.searchParams.set(k,og[k]);}); ref=u.toString();}
     var qz=window.__DIA_QUIZ__; if(qz){dados.set('fields[quiz_nivel]',qz.nivel); dados.set('fields[quiz_sessao]',qz.sessao); if(qz.auto) dados.set('fields[quiz_autoavaliacao]',qz.auto);}
+    // Tipo de aparelho no Kit, para comparar iPhone e Android sem depender da Meta (vjpixel/fluxo-criativo#76). Só a categoria, nunca o user agent.
+    var ua=navigator.userAgent||''; dados.set('fields[aparelho]',/iPhone|iPod/.test(ua)?'iphone':/Android/.test(ua)?'android':'outro');
     document.getElementById('inscricao-referrer').value=ref; dados.set('referrer',ref); b.disabled=true; b.textContent='Enviando...';
     fetch(f.action,{method:'POST',body:dados,headers:{Accept:'application/json'}})
       .then(function(r){return r.json().catch(function(){return {};}).then(function(j){

@@ -161,6 +161,8 @@ import {
 } from "../../../scripts/lib/shared/latest-edition-redirect.ts";
 // #14980: o contador de `/edicao` mede a decisão de CAC da NexTags por dia BRT.
 import { brtDayKey } from "../../../scripts/lib/shared/brt.ts";
+// #16231: visitas à página da edição pelo botão "Compartilhar no WhatsApp".
+import { shareVisitKeyForRequest } from "../../../scripts/lib/shared/whatsapp-share-visits.ts";
 
 export interface Env {
   ASSETS: Fetcher;
@@ -357,7 +359,7 @@ async function handleHotmartVenda(payload: unknown, bodyHash: string, env: Env):
   if (bv.status === "falha_permanente") console.error(`hotmart-webhook: boas-vindas recusado pela Brevo em ${record.transacao}: ${bv.motivo}; pendência gravada, sem retry`);
   else if (bv.status === "nao_configurado") console.error(`hotmart-webhook: boas-vindas não enviado em ${record.transacao}: BREVO_API_KEY ausente; pendência gravada`);
   else if (bv.status === "sem_email") console.warn(`hotmart-webhook: boas-vindas sem e-mail válido em ${record.transacao}; pendência gravada`);
-  else if (bv.status === "enviado") console.log(`hotmart-webhook: boas-vindas enviado em ${record.transacao} (onda ${bv.onda}${bv.conversa ? ", com conversa" : ""})`);
+  else if (bv.status === "enviado") console.log(`hotmart-webhook: boas-vindas enviado em ${record.transacao} (${bv.onda === null ? "sem onda" : `onda ${bv.onda}`}${bv.conversa ? ", com conversa" : ""})`);
   else if (bv.status === "ja_enviado") console.log(`hotmart-webhook: boas-vindas já enviado em ${record.transacao}`);
   return jsonResponse({ ok: true });
 }
@@ -669,6 +671,23 @@ async function countApoiarClick(env: Env, keyFn: (day: string) => string = apoia
 }
 
 /**
+ * #16231: conta a visita que chegou pelo botão de compartilhar. Só GET de
+ * `/p/{slug}` que entrega a página (200/304) ou cai no fallback do Kit (404):
+ * o 307 da barra final fica de fora, senão a mesma visita contaria duas vezes.
+ * Roda em `waitUntil`; sem ele (testes), é aguardada. Fail-soft.
+ */
+async function countShareVisit(request: Request, status: number, env: Env, ctx?: ExecutionContext): Promise<void> {
+  if (request.method !== "GET" || (status !== 200 && status !== 304 && status !== 404)) return;
+  const url = new URL(request.url);
+  if (!matchArchiveSlug(url.pathname)) return;
+  const key = shareVisitKeyForRequest(url, request.headers.get("User-Agent"), brtDayKey());
+  if (!key) return;
+  const write = incrementApoiarCounter(env.CURSOS_SUBSCRIBERS, key);
+  if (ctx) ctx.waitUntil(write);
+  else await write;
+}
+
+/**
  * #8355: monta a resposta 200 (ou 304) de uma página do acervo com
  * `ETag`/`Last-Modified` — chamada só quando `env.ASSETS.fetch` já
  * confirmou 200 pra um path `/p/{slug}`. `request.method === "HEAD"` sempre
@@ -921,6 +940,8 @@ export default withSecurityHeaders(withPageUsage("site", {
     }
 
     const response = await env.ASSETS.fetch(request);
+
+    await countShareVisit(request, response.status, env, ctx);
 
     // #8355: só pra páginas do acervo (`/p/{slug}`) servidas com sucesso —
     // ver docstring de `withArchiveCacheValidators` acima pro racional

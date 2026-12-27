@@ -123,11 +123,13 @@ export function buildPostPublishTaskSpec(opts: {
   cycle: string;
   publishMonday: string;
   publishTime: string;
+  /** #17224: checkout da máquina onde a task vai rodar (a CLI passa o próprio; injetado para o teste não depender da máquina). */
+  checkoutDir: string;
   delayMinutes?: number;
   /** Instante de referência para a checagem de futuro; omitido = sem checagem. */
   now?: Date;
 }): PostPublishTaskSpec {
-  const { cycle, publishMonday, publishTime } = opts;
+  const { cycle, publishMonday, publishTime, checkoutDir } = opts;
   const fireAt = brtFireAt(publishMonday, publishTime, opts.delayMinutes);
   if (!isMondayAAMMDD(publishMonday)) {
     throw new Error(`--date ${publishMonday} não é segunda-feira: o artigo semanal publica na segunda.`);
@@ -136,10 +138,12 @@ export function buildPostPublishTaskSpec(opts: {
     throw new Error(`o disparo ${fireAt} já passou: a task nunca rodaria. Confira --date/--time.`);
   }
   const dd = `${publishMonday.slice(4, 6)}/${publishMonday.slice(2, 4)}`;
+  const windows = /^[A-Za-z]:[\\/]/.test(checkoutDir);
+  const playbookPath = windows ? POSTPUBLISH_TASK_PLAYBOOK.replace(/\//g, "\\") : POSTPUBLISH_TASK_PLAYBOOK;
   const prompt = [
     `Task única da diar.ia.br (#14421): conferência pós-publicação do artigo semanal do LinkedIn do ciclo ${cycle}, publicado na segunda ${dd} às ${publishTime} BRT.`,
     "",
-    `Trabalhe no checkout C:\\Users\\vjpix\\Projects\\diaria-studio (todos os comandos a partir dele). Leia o arquivo ${POSTPUBLISH_TASK_PLAYBOOK.replace(/\//g, "\\")} inteiro e siga-o à risca, com CICLO=${cycle}, SEGUNDA=${publishMonday} e HORARIO=${publishTime}. Ele é a fonte canônica dos passos: marcar o início da run (linkedin-weekly-postpublish-check.ts --mark-started), conferir a menção @diar.ia.br do post de feed publicado (weekly-feed-post-mention-audit.ts), conferir o link da âncora "diar.ia.br" da abertura do artigo (linkedin-weekly-postpublish-check.ts), registrar o horário com social-schedule-rotation.ts --record --kind linkedin_article e, se algo reprovar, mandar e-mail ao editor com a correção exata (linkedin-weekly-postpublish-check.ts --alert).`,
+    `Trabalhe no checkout ${checkoutDir} (todos os comandos a partir dele). Leia o arquivo ${playbookPath} inteiro e siga-o à risca, com CICLO=${cycle}, SEGUNDA=${publishMonday} e HORARIO=${publishTime}. Ele é a fonte canônica dos passos: marcar o início da run (linkedin-weekly-postpublish-check.ts --mark-started), conferir a menção @diar.ia.br do post de feed publicado (weekly-feed-post-mention-audit.ts), conferir o link da âncora "diar.ia.br" da abertura do artigo (linkedin-weekly-postpublish-check.ts), registrar o horário com social-schedule-rotation.ts --record --kind linkedin_article e, se algo reprovar, mandar e-mail ao editor com a correção exata (linkedin-weekly-postpublish-check.ts --alert).`,
     "",
     "Regras: use o Claude in Chrome numa aba nova, nunca numa aba do editor; use só as ferramentas do Chrome do roteiro (abas, navigate, find, read_page, get_page_text e javascript_tool, fora da allowlist do projeto desde o #16363: liberada só por regra local da máquina) e nunca a ferramenta computer nem clique algum (#14621: o prompt de permissão dela trava a task sem ninguém para aprovar; passo que exigir clique vira problema no e-mail); nunca publique, agende, apague nem edite conteúdo no LinkedIn; nunca digite senha; nunca pergunte nada (ninguém está olhando): na dúvida, mande o e-mail ao editor. Termine com um resumo de uma linha: ciclo, menção do post, âncora do artigo, registro do horário e se houve e-mail.",
   ].join("\n");

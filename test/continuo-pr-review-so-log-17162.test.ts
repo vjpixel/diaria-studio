@@ -59,11 +59,13 @@ const base = (compare: string) =>
 acquire_merge_lock_with_retry() { :; }
 gh() { case "$*" in *compare*) ${compare} ;; *) printf 'master' ;; esac; }`);
 
-const retry = (ciRc: number, staleRc: number) =>
+const VERDICT_FAIL = "[check-pr-checks-gate] PR #42: verdict=fail — 1 check reprovado";
+
+const retry = (ciRc: number, staleRc: number, ciOut = ciRc === 1 ? VERDICT_FAIL : "") =>
   run("retry_merge_after_base_refresh", "retry_merge_after_base_refresh 42 abc123", `BASE_REFRESH_WAIT_S=1; BASE_REFRESH_WAIT_BUDGET_S=1; BASE_REFRESH_POLL_S=1
 npx() {
   case "$*" in
-    *check-pr-checks-gate*) return ${ciRc} ;;
+    *check-pr-checks-gate*) printf '%s\\n' '${ciOut}' >&2; return ${ciRc} ;;
     *) return ${staleRc} ;;
   esac
 }`);
@@ -89,6 +91,11 @@ describe("continuo-pr-review.sh: rotina fica fora do resumo de erro (#17162)", {
   it("volta no mesmo tick: CI do HEAD novo vermelho/pendente/conflito é só log; erro do gate entra", () => {
     for (const rc of [1, 2, 4]) assert.deepEqual(retry(rc, 0), { code: `base_refresh_ci_rc=${rc}`, summary: "" });
     assert.match(retry(3, 0).summary, /base_refresh_ci_rc=3/);
+  });
+
+  it("#17210: rc=1 sem a linha de veredito é crash do checker e entra no resumo", () => {
+    assert.match(retry(1, 0, "TypeError: x is not a function").summary, /base_refresh_ci_rc=1.*TypeError/);
+    assert.match(retry(1, 0, "").summary, /base_refresh_ci_rc=1/);
   });
 
   it("volta no mesmo tick: review não transportado (rc 0) é só log; checker falhando entra", () => {

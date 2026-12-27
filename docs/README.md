@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (214 arquivos)
+## Índice (215 arquivos)
 
-### `docs/` (198)
+### `docs/` (199)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -152,6 +152,7 @@
 | [`onedrive-safe-rename.md`](./onedrive-safe-rename.md) | Nunca renomear em rodízio dentro de `data/` (#8058) | `data/` é uma directory junction/symlink apontando para uma pasta sincronizada (Google Drive; OneDrive até a #12359, quando o achado abaixo aconteceu; ver… |
 | [`orchestrator-stage-1-research-historia.md`](./orchestrator-stage-1-research-historia.md) | Histórico — `.claude/agents/orchestrator-stage-1-research.md` | Narrativa histórica de incidente/decisão extraída do playbook operacional do Stage 1 (#4816 — reduzir volume de prompt lido em toda edição sem perder o… |
 | [`orchestrator-stage-narrative-history.md`](./orchestrator-stage-narrative-history.md) | Histórico narrativo dos playbooks de stage (#4816) | Este arquivo agrega a narrativa histórica extraída dos 7 playbooks `.claude/agents/orchestrator-stage-{0-preflight,1-research,2,3,4,5,6}.md` (#4816) — relatos… |
+| [`overnight-develop-v2-inventario.md`](./overnight-develop-v2-inventario.md) | Inventário das regras do overnight e do develop, e esboço da v2 (#16653) | Primeira entrega da #16653. Cada regra em vigor tem um destino proposto. Nada nas skills atuais muda com este documento. |
 | [`overnight-nightly-chain.md`](./overnight-nightly-chain.md) | Cadeia noturna: review diário e overnight agendado | Todas as noites, às 00:15 BRT, no `300`: |
 | [`overnight-token-analysis-3327.md`](./overnight-token-analysis-3327.md) | `/diaria-overnight` — análise de consumo de tokens (#3327) | Medições refeitas em 260809 — ver `docs/token-usage-audit-260809.md`. Os números abaixo são da rodada 260711, sob o regime `DEFAULT_EFFORT = "low"` do #3326 (1… |
 | [`overnight-watchdog-setup.md`](./overnight-watchdog-setup.md) | Watchdog de Stall Overnight | O watchdog detecta stall em rodadas overnight de forma independente do coordenador. O coordenador é event-driven — não roda entre eventos, então se todos os… |

@@ -108,7 +108,9 @@ export function checkLinkedinArticleMentionGate(opts: {
   }
   const msg = typeof o.message === "string" ? ` (${o.message})` : "";
   const hint =
-    status === "incomplete"
+    status === "empty-field"
+      ? `a leitura pegou o campo vazio: leia de novo (ou confira à vista se o texto está no diálogo) e ${rerun}`
+      : status === "incomplete"
       ? `o texto do diálogo ainda está incompleto (colagem em andamento): leia de novo e ${rerun}`
       : incompleteRead && (status === "mention" || status === "unverified" || status === "not-needed")
         ? `o texto lido do post está incompleto (textComplete false), então a menção não vale (conferência anterior ao #16099 ou leitura parcial): leia de novo e ${rerun}`

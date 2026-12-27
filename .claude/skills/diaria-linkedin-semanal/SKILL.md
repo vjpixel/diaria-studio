@@ -1001,6 +1001,20 @@ editor, nesta ordem:
      exit 0 antes disso, a conferência fica para a task do item 7.
    - **Prazo esgotado** sem o diálogo ter aberto ou sem exit 0: idem, task
      do item 7.
+   - **Campo vazio (#17223):** exit 2 com `empty-field` é o editor do post
+     lido sem texto com o diálogo aberto. Nas 2 primeiras leituras seguidas,
+     siga lendo; na 3ª o stderr traz `AVISO:`: olhe o diálogo e, com o texto
+     na tela, avise o editor que a leitura pegou o campo errado e confira à
+     vista, sem seguir esperando em silêncio.
+   - **Artigo já agendado (#17224):** quando o acompanhamento não fechou
+     (diálogo fechado sem exit 0 ou prazo esgotado) e o artigo está
+     agendado, dá para conferir antes da publicação em Artigos > Agendados
+     (`linkedin.com/article/manage/scheduled/`) > "…" do artigo > "Editar
+     publicação". Com o diálogo aberto, rode o mesmo `--snippet` +
+     `--dom-json` (origem `dialog`). Reprovando, a correção é nesse diálogo
+     (pelo editor, ou pela sessão a pedido dele), mantendo o horário
+     agendado; salve, leia de novo e confira o horário em Agendados. A task
+     do item 7 é criada do mesmo jeito.
 
    `unverified` pede confirmação à vista do editor. O resultado fica em
    `_internal/ln-feed-post-mention.json`, e o `--record` do item 6 recusa
@@ -1076,9 +1090,12 @@ editor, nesta ordem:
    algo reprovar, manda e-mail ao editor com a correção exata (`--alert`).
    O `--task-spec` recusa (exit 1) `--date` que não seja segunda-feira e
    disparo que já passou.
-   Só existe no Neo (Chrome logado do editor); com a sessão em outra
-   máquina, diga isso no resumo e deixe a definição impressa para o
-   coordenador. `taskId` já em uso (o MCP recusa e sugere `-2`) significa
+   Crie a task na máquina desta sessão, a que tem o Chrome logado (Neo ou
+   outra): o prompt leva o checkout da máquina onde o `--task-spec` rodou
+   (#17224), então rode o comando nela. Ela precisa do app desktop, de
+   `data/` e do `.env`, e da regra local do `javascript_tool` (topo do
+   roteiro). Sem o MCP `scheduled-tasks`, diga isso no resumo e deixe a
+   definição impressa para o coordenador. `taskId` já em uso (o MCP recusa e sugere `-2`) significa
    que a task deste ciclo já existe: não crie outra com `-2`. Liste com
    `mcp__scheduled-tasks__list_scheduled_tasks`; se o horário ou o prompt
    diferirem do JSON (ex.: o editor reagendou), atualize a existente com

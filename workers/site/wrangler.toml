@@ -138,6 +138,9 @@ bucket_name = "diaria-shorts"
 # #10734: também guarda as vendas da Hotmart (aprovada/cancelada/reembolsada/
 # chargeback) no prefixo "hotmart:venda:{AAAA-MM-DD}:{transação}:{evento}"
 # (TTL de 400 dias, e-mail só como hash) — ver scripts/lib/shared/hotmart-vendas.ts.
+# #16231: e as visitas pelo botão de compartilhar no WhatsApp, no prefixo
+# "counter:wa-share:{classe}:{AAMMDD}:{dia BRT}" (lidas por
+# scripts/whatsapp-share-report.ts).
 [[kv_namespaces]]
 binding = "CURSOS_SUBSCRIBERS"
 id = "a3415c3bf4b840d6975dbac290b99153"
