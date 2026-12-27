@@ -64,6 +64,20 @@
 // (10) PowerShell: variável indireta (`$a = Get-Content x; $b = $a; gh ...
 //     --body $b`) não conta como publicada: só um nível de atribuição é
 //     seguido, e `x` é lido se der, nunca exigido.
+//
+// Limites aceitos pelo editor em 27/12/2026, sem conserto: o guard existe contra
+// engano de sessão nossa, não contra evasão deliberada. Todos LIBERAM o comando.
+// (11) `--body "$(cat)"` ou `"$(cat /dev/stdin)"` no fim de um pipe (#17197);
+// (12) subcomando ou `-R` vindos de substituição: `gh pr $(echo comment) …`,
+//      `gh pr -R $(echo o/r) comment …`, `gh -R $(…) pr comment …` (#17197,
+//      #17201), inclusive com `--body-file -`;
+// (13) com `bash -c`/`eval` na linha, operando depois do redirecionamento do
+//      heredoc (`cat <<'E' > f $(echo s)`, `- $(…)`, crase, `<(cat s)`) (#17201);
+// (14) `--body-file` repetido dentro de substituição, com `--edit-last`:
+//      `--body-file a $(echo --body-file s) --edit-last` (#17201);
+// (15) entrada artificial grande custa tempo quadrático: cerca de 1 s com 60 KB
+//      de `echo $(true) ; ` e 30 s com 240 KB. Acima do teto do despachante
+//      (10 s no Bash) o comando não é barrado (#17201).
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath } from "node:path";
