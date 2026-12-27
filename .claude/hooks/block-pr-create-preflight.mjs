@@ -14,8 +14,9 @@
 // compara o documento do HEAD com o registry, mede o diff contra o merge-base
 // com `origin/{--base do comando, ou master}` (como o gate do CI, #9403) e
 // decide (`scripts/lib/pr-create-preflight.ts`). O CLI roda com o `node` do
-// próprio hook e o `tsx` do `node_modules` do checkout: sem shell, sem `npx`
-// (nada baixado da rede, e o teto mata o processo certo).
+// próprio hook e o `tsx` do `node_modules` do checkout ou de um ancestral
+// (#17158): sem shell, sem `npx` (nada baixado da rede, e o teto mata o
+// processo certo).
 //
 // Identidade da sessão (#15122): o `session_id` do payload vai ao CLI em
 // `DIARIA_PREFLIGHT_SESSION_ID`, para a conferência de claims (item 14 de
@@ -37,7 +38,7 @@
 //     na dúvida, "não determinável" (aviso), nunca texto inventado;
 //   - checkout sem o script (branch antiga, outro repo): silencioso, nada a
 //     conferir;
-//   - preflight que não rodou (sem `tsx` no checkout, spawn que falha, saída
+//   - preflight que não rodou (sem `tsx` no checkout nem acima, spawn que falha, saída
 //     fora do formato): deixa passar, com `systemMessage` dizendo que NÃO
 //     rodou e o log em `data/run-log.jsonl` (`level: warn`);
 //   - preflight que passou do teto (máquina sob carga, #16701): NEGA, com o
@@ -464,14 +465,15 @@ function currentHead(cwd, spawnFn = spawnSync) {
 }
 
 /**
- * Roda o CLI no checkout `cwd` com o `node` atual e o `tsx` do checkout, sem
- * shell. Resultado: `{ infra: true, missing?, timedOut?, output }` ou
+ * Roda o CLI no checkout `cwd` com o `node` atual e o `tsx` achado por
+ * `findTsxLoader`, sem shell. Resultado:
+ * `{ infra: true, missing?, loaderMissing?, timedOut?, output }` ou
  * `{ infra: false, code, result }`.
  */
 export function runPreflight(cwd, { body, bodyReason, base = null, warnOnly = null, sessionId = null }, spawnFn = spawnSync, exists = existsSync, uptimeMs = () => process.uptime() * 1000) {
   if (!exists(join(cwd, PREFLIGHT_SCRIPT))) return { infra: true, missing: true, output: `${PREFLIGHT_SCRIPT} ausente neste checkout` };
   const loader = findTsxLoader(cwd, exists);
-  if (loader === null) return { infra: true, output: `${TSX_LOADER} ausente neste checkout e nos diretórios acima` };
+  if (loader === null) return { infra: true, loaderMissing: true, output: `${TSX_LOADER} ausente neste checkout e nos diretórios acima` };
   const args = ["--import", pathToFileURL(loader).href, PREFLIGHT_SCRIPT, "--base", preflightBaseRef(base)];
   if (body !== null) args.push("--body-stdin");
   if (warnOnly) args.push("--warn-only", warnOnly);
@@ -518,14 +520,27 @@ export function buildDenyMessage(deny) {
 const sessionEnvPrefix = (sessionId) =>
   sessionId && /^[A-Za-z0-9_-]+$/.test(sessionId) ? `${PREFLIGHT_SESSION_ID_ENV}=${sessionId} ` : "";
 
-/** Mensagem de quando o preflight não rodou: nunca silêncio, e diz que a claim ficou sem conferir (#17158). */
-export function buildInfraMessage(output, { sessionId = null, base = "origin/master" } = {}) {
+/**
+ * Mensagem de quando o preflight não rodou: nunca silêncio, e diz que a claim ficou sem conferir (#17158).
+ * `npm ci` só com `loaderMissing`: as outras falhas não são de instalação, e no checkout principal ele é proibido.
+ */
+export function buildInfraMessage(output, { sessionId = null, base = "origin/master", loaderMissing = false } = {}) {
+  const install = loaderMissing ? "rode npm ci (no worktree, nunca no checkout principal) e depois " : "";
   return (
     `Preflight da PR (#14216) NÃO rodou: ${String(output ?? "motivo desconhecido").slice(0, 300)}; ` +
-    "nada foi conferido, nem a claim das issues por outra sessão (#15122). Antes de seguir com a PR, no checkout dela, rode npm ci e depois " +
+    `nada foi conferido, nem a claim das issues por outra sessão (#15122). Antes de seguir com a PR, no checkout dela, ${install}rode ` +
     `${sessionEnvPrefix(sessionId)}npx tsx ${PREFLIGHT_SCRIPT} --base ${base} --body-file <arquivo com o corpo da PR> ` +
     "(se a PR já saiu e houver recusa, pare e reporte a claim ou corrija a PR)."
   );
+}
+
+/** Ref base do comando do payload, para os avisos fora do caminho normal; nunca lança. */
+export function payloadBaseRef(payload) {
+  try {
+    return preflightBaseRef(extractPrCreateBody(payload?.tool_input?.command).base ?? null);
+  } catch {
+    return preflightBaseRef(null);
+  }
 }
 
 const shellPath = (p) => `"${String(p).replaceAll("\\", "/").replace(/["$`]/g, "\\$&")}"`;
@@ -671,7 +686,10 @@ export function handlePayload(payload, deps = {}) {
   if (cdTarget !== null && !exists(cdTarget)) {
     logFn("pr_create_preflight_cd_unresolved", { cdTarget }, { repoRoot: logRoot, level: "warn" });
     return warnOutput(
-      buildInfraMessage(`o cd do comando aponta para ${cdTarget}, que não existe neste host; o checkout da PR não foi conferido`, { sessionId: payloadSessionId(payload) }),
+      buildInfraMessage(`o cd do comando aponta para ${cdTarget}, que não existe neste host; o checkout da PR não foi conferido`, {
+        sessionId: payloadSessionId(payload),
+        base: payloadBaseRef(payload),
+      }),
     );
   }
   const extracted = extractPrCreateBody(command);
@@ -701,7 +719,8 @@ export function handlePayload(payload, deps = {}) {
       };
     }
     logFn("pr_create_preflight_infra_error", { output: String(run.output ?? "").slice(0, 500) }, { repoRoot: logRoot, level: "warn" });
-    return warnOutput(buildInfraMessage(run.output, { sessionId, base: preflightBaseRef(extracted.base ?? null) }));
+    const base = preflightBaseRef(extracted.base ?? null);
+    return warnOutput(buildInfraMessage(run.output, { sessionId, base, loaderMissing: run.loaderMissing === true }));
   }
   const { deny, warn } = run.result;
   if (deny.length) {
@@ -737,7 +756,7 @@ if (
     } catch (e) {
       // Deixa a PR passar, mas nunca em silêncio.
       process.stderr.write(`block-pr-create-preflight (#14216): ${e?.stack ?? e}\n`);
-      process.stdout.write(JSON.stringify(warnOutput(buildInfraMessage(`o hook falhou (${e?.message ?? e})`, { sessionId: payloadSessionId(payload) }))));
+      process.stdout.write(JSON.stringify(warnOutput(buildInfraMessage(`o hook falhou (${e?.message ?? e})`, { sessionId: payloadSessionId(payload), base: payloadBaseRef(payload) }))));
     }
   });
 }

@@ -43,7 +43,7 @@ export interface PreflightDecision {
 }
 
 export type PreflightRunResult =
-  | { infra: true; missing?: boolean; timedOut?: boolean; output: string }
+  | { infra: true; missing?: boolean; loaderMissing?: boolean; timedOut?: boolean; output: string }
   | { infra: false; code: 0 | 1; result: PreflightDecision };
 
 export interface PreflightRunInput {
@@ -104,7 +104,8 @@ export const HOOK_CLI_DEADLINE_MS: number;
 export function preflightTimeoutMs(uptimeMs: number): number;
 export function buildDenyMessage(deny: string[]): string;
 export function findTsxLoader(cwd: string, exists?: (path: string) => boolean): string | null;
-export function buildInfraMessage(output: unknown, opts?: { sessionId?: string | null; base?: string }): string;
+export function buildInfraMessage(output: unknown, opts?: { sessionId?: string | null; base?: string; loaderMissing?: boolean }): string;
+export function payloadBaseRef(payload: unknown): string;
 export function logPreflightEvent(
   message: string,
   details: unknown,

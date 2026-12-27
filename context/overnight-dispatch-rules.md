@@ -56,8 +56,11 @@ como sempre.
 
 Primeiro passo é **`npm ci`** — worktree novo não tem `node_modules/` nem a
 junction `data/`. **Rodar o `npm ci` DENTRO do worktree é obrigatório, não
-opcional (#15939):** sem `node_modules/tsx/dist/loader.mjs` o hook de preflight
-do `gh pr create` não roda e a checagem só acontece na CI. A proibição abaixo é
+opcional (#15939):** o hook de preflight do `gh pr create` usa o
+`node_modules/tsx/dist/loader.mjs` do worktree ou, na falta, o de um diretório
+acima (#17158), cujas dependências podem estar atrasadas em relação ao
+`package.json` da branch; sem loader em nenhum deles, o preflight não roda e a
+checagem só acontece na CI. A proibição abaixo é
 de symlinkar `node_modules` para o checkout principal e de rodar `npm ci` NO
 principal; ela não dispensa o `npm ci`
 no próprio worktree. Confira com `ls node_modules/tsx/dist/loader.mjs` antes do

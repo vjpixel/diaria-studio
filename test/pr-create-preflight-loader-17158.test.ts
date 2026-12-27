@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { TSX_LOADER, buildInfraMessage, findTsxLoader, runPreflight } from "../.claude/hooks/block-pr-create-preflight.mjs";
+import { TSX_LOADER, buildInfraMessage, findTsxLoader, handlePayload, payloadBaseRef, runPreflight } from "../.claude/hooks/block-pr-create-preflight.mjs";
 
 const MAIN = resolve("/repo");
 const WORKTREE = join(MAIN, ".claude", "worktrees", "continuo-1");
@@ -39,15 +39,54 @@ describe("preflight da PR em worktree sem node_modules (#17158)", () => {
     assert.equal(findTsxLoader(WORKTREE, () => false), null);
     const spawn = () => assert.fail("não deveria rodar");
     const r = runPreflight(WORKTREE, { body: null, bodyReason: "x" }, spawn, (p) => !p.includes("node_modules"));
-    assert.equal(r.infra, true);
+    assert.equal(r.infra === true && r.loaderMissing, true);
   });
 
   it("o aviso cita a claim e o comando à mão, com a sessão e a base", () => {
-    const msg = buildInfraMessage("motivo", { sessionId: "abc-1", base: "origin/develop" });
+    const msg = buildInfraMessage("motivo", { sessionId: "abc-1", base: "origin/develop", loaderMissing: true });
     assert.match(msg, /nem a claim das issues por outra sessão \(#15122\)/);
-    assert.match(msg, /npm ci/);
+    assert.match(msg, /npm ci \(no worktree, nunca no checkout principal\)/);
     assert.match(msg, /DIARIA_PREFLIGHT_SESSION_ID=abc-1 npx tsx scripts\/check-pr-create-preflight\.ts --base origin\/develop --body-file/);
     // Sem id seguro, o comando sai sem a variável.
     assert.doesNotMatch(buildInfraMessage("m", { sessionId: "a b; rm" }), /DIARIA_PREFLIGHT_SESSION_ID=/);
+  });
+
+  const payload = (command: string) => ({ tool_name: "Bash", tool_input: { command }, cwd: WORKTREE, session_id: "s-9" });
+  const deps = {
+    env: {},
+    resolveRepoRoot: () => WORKTREE,
+    isForeignRepo: () => false,
+    isStudio: () => true,
+    resolveLogRoot: () => MAIN,
+    logFn: () => {},
+  };
+  const messageOf = (out: unknown) => (out as { systemMessage: string }).systemMessage;
+
+  it("exit 2 do CLI não sugere npm ci", () => {
+    const spawn = () => ({ status: 2, stdout: "", stderr: "boom" });
+    const out = handlePayload(payload("gh pr create --title t"), {
+      ...deps,
+      runPreflightFn: (cwd, input) => runPreflight(cwd, input, spawn, () => true),
+    });
+    assert.match(messageOf(out), /NÃO rodou: exit 2: boom/);
+    assert.doesNotMatch(messageOf(out), /npm ci/);
+  });
+
+  it("handlePayload repassa sessionId, base e loader ausente ao aviso", () => {
+    const out = handlePayload(payload("gh pr create --base develop --title t"), {
+      ...deps,
+      runPreflightFn: () => ({ infra: true, loaderMissing: true, output: "sem loader" }),
+    });
+    assert.match(messageOf(out), /npm ci \(no worktree, nunca no checkout principal\)/);
+    assert.match(messageOf(out), /DIARIA_PREFLIGHT_SESSION_ID=s-9 npx tsx \S+ --base origin\/develop /);
+  });
+
+  it("cd não resolvido e exceção do hook também levam a base", () => {
+    const command = "cd /nao-existe && gh pr create --base develop --title t";
+    const out = handlePayload(payload(command), { ...deps, exists: () => false });
+    assert.match(messageOf(out), /DIARIA_PREFLIGHT_SESSION_ID=s-9 npx tsx \S+ --base origin\/develop /);
+    // O catch do bloco principal usa este helper.
+    assert.equal(payloadBaseRef(payload(command)), "origin/develop");
+    assert.equal(payloadBaseRef(undefined), "origin/master");
   });
 });
