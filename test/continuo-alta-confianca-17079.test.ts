@@ -103,6 +103,34 @@ describe("#17079: finding de confiança alta no review", () => {
     }
   });
 
+  it("#17139: \"0\" como código de saída não nega", () => {
+    for (const text of [
+      "exit: 0 P1 de confiança alta: x",
+      "código (0 P1 de confiança alta",
+      "exit code 0 P1 de confiança alta quebra",
+      "exit=0 P1 de confiança alta",
+      "Código de saída: 0 P1 de confiança alta",
+      "status: 0 P1 de confiança alta",
+      "PR #0 P1 de confiança alta: x",
+      "versão 1.0 P1 de confiança alta: x",
+      "10 P1 de confiança alta",
+    ]) {
+      assert.equal(hasPendingHighConfidenceFinding([review(text)]), true, text);
+    }
+  });
+
+  it("#17139: \"0\" como contagem nega no meio da frase", () => {
+    for (const text of [
+      "há 0 P1 de confiança alta",
+      "Total 0 P1 de confiança alta",
+      "2 P2 e 0 P1 de confiança alta",
+      // ambiguidade aceita: lido como negação
+      "resultado: 0 P1 de confiança alta quebra",
+    ]) {
+      assert.equal(hasPendingHighConfidenceFinding([review(text)]), false, text);
+    }
+  });
+
   it("#17110: linha de tabela com confiança alta é pega", () => {
     for (const row of ["| alta | bug | P2 |", "| **Alta** | bug | `P1` | x |"]) {
       assert.equal(hasPendingHighConfidenceFinding([review(`|c|t|s|\n|---|---|---|\n${row}`)]), true, row);
