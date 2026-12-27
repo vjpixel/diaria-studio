@@ -618,6 +618,7 @@ describe("run-edition-stages CLI — --stage4-pre-gate (#14034)", () => {
     const deps = {
       execFn,
       resolveClaudeBinFn: () => "/fake/bin/claude",
+      imageCheckFn: () => ({ status: "ok" as const }),
       authPreflightFn: () => ({ error: null, warning: null }),
       assertSentinelFn: (_d: string, step: number) =>
         done.has(step) ? { ok: true as const } : { ok: false as const, reason: "sentinel_missing" as const },
