@@ -33,8 +33,9 @@ export type HubVerdictOrigin = (typeof HUB_VERDICT_ORIGINS)[number];
 
 export interface HubSourceWarning {
   claim_id: string;
-  /** `unrecorded` = campo ausente ou valor desconhecido. */
-  origin: Exclude<HubVerdictOrigin, "source_read"> | "unrecorded";
+  /** `unrecorded` = campo ausente ou valor desconhecido. `inferred` = verdict
+   * INFERRED, que não tem fonte própria a ler (#17140). */
+  origin: Exclude<HubVerdictOrigin, "source_read"> | "unrecorded" | "inferred";
 }
 
 // A página da própria edição não é a fonte, diga o agente o que disser.
@@ -58,18 +59,28 @@ export function hubSourceWarnings(claims: HubFactGateClaim[]): HubSourceWarning[
       if (EDITION_URL_RE.test(String(claim.source_url ?? ""))) origin = "edition_only";
       else if (!hasSourceEvidence(claim)) origin = "not_read";
     }
-    if (origin !== "source_read") warnings.push({ claim_id: claim?.claim_id, origin });
+    if (origin !== "source_read") {
+      warnings.push({ claim_id: claim?.claim_id, origin: claim?.verdict === "INFERRED" ? "inferred" : origin });
+    }
   }
   return warnings;
 }
 
-/** Uma linha agrupada por origem, ou `null` sem aviso. */
+/** Uma linha agrupada por origem, ou `null` sem aviso. INFERRED sai à parte, no fim (#17140). */
 export function formatHubSourceWarnings(warnings: HubSourceWarning[]): string | null {
-  if (warnings.length === 0) return null;
   const byOrigin = new Map<string, string[]>();
-  for (const w of warnings) byOrigin.set(w.origin, [...(byOrigin.get(w.origin) ?? []), w.claim_id]);
-  const groups = [...byOrigin].map(([origin, ids]) => `${origin}: ${ids.join(", ")}`);
-  return `${warnings.length} veredito(s) sem fonte lida (${groups.join("; ")})`;
+  const inferred: string[] = [];
+  for (const w of warnings) {
+    if (w.origin === "inferred") inferred.push(w.claim_id);
+    else byOrigin.set(w.origin, [...(byOrigin.get(w.origin) ?? []), w.claim_id]);
+  }
+  const parts: string[] = [];
+  if (byOrigin.size > 0) {
+    const groups = [...byOrigin].map(([origin, ids]) => `${origin}: ${ids.join(", ")}`);
+    parts.push(`${warnings.length - inferred.length} veredito(s) sem fonte lida (${groups.join("; ")})`);
+  }
+  if (inferred.length > 0) parts.push(`${inferred.length} claim(s) INFERRED, sem fonte própria (${inferred.join(", ")})`);
+  return parts.length > 0 ? parts.join("; ") : null;
 }
 
 /** Subconjunto de `contradictions[]` relevante pro gate. `resolvable_with_source_url`
