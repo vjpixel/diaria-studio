@@ -88,7 +88,7 @@ describe("#16411/#16429: texto de privacidade das páginas do site", () => {
     assert.match(politica, /href="#cookies"/);
     assert.match(politica, /<h2 id="cookies">/);
     assert.match(politica, /dados de assinantes e de inscritos nas nossas aulas/);
-    assert.match(politica, /menos o endereço na lista de supressão, que impede novos envios/);
+    assert.match(politica, /com algumas exceções: o endereço na lista de supressão, que impede novos envios; registros de apoio e de compra; mensagens trocadas com você; e registros técnicos e de controle/);
     assert.match(politica, /Cópias de segurança e versões antigas de arquivos podem continuar guardadas por mais tempo/);
     assert.match(politica, /a tag do Google pode enviá-lo ao Google em forma de hash/);
   });
