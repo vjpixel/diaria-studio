@@ -34,16 +34,16 @@ describe("diaria-develop goal_policy — 3 valores, exhaust_all é o default (#4
     assert.match(develop, /\*\*default desde #4319\*\*/, "exhaust_all documentado como novo default");
   });
 
-  it("briefing item 7 (Fase 0.5) apresenta as 3 opções, --no-implement continua forçando table_only sem perguntar", () => {
+  it("briefing item 7 (Fase 0.5) aplica exhaust_all sem perguntar (#17146), --no-implement continua forçando table_only", () => {
     assert.match(
       develop,
-      /Política de esgotamento.*agora com 3 opções/i,
-      "item 7 do briefing deve declarar as 3 opções",
+      /Política de esgotamento.*não é perguntada \(#17146\).*aplica `exhaust_all`/i,
+      "item 7 do briefing aplica o default sem pergunta",
     );
     assert.match(
       develop,
-      /Pulada se `--no-implement` está ativo/,
-      "--no-implement segue pulando a pergunta e forçando table_only",
+      /Com `--no-implement`, `goal\.policy` grava `table_only`/,
+      "--no-implement segue forçando table_only",
     );
   });
 
