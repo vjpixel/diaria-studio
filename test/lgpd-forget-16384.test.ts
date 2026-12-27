@@ -43,6 +43,7 @@ import { formHistoryKey } from "../scripts/lib/onboarding-form-contract.ts";
 import { main as buildClariceDb } from "../scripts/clarice-build-db.ts";
 import { main as clariceForget } from "../scripts/clarice-forget.ts";
 import { LGPD_STORES } from "../scripts/lib/lgpd-stores.ts";
+import { QUIZ_NIVEL_TTL_SECONDS } from "../scripts/lib/shared/quiz-nivel.ts";
 import { createOrUpdateSubscriber } from "../scripts/lib/kit-subscribers.ts";
 import { computeContactsToIngest, ingestContactToBrevo } from "../scripts/sync-pending-to-brevo.ts";
 
@@ -180,6 +181,7 @@ function install(sim: Sim): () => void {
     if (url.host === "api.kit.com") {
       const account = headers.get("x-kit-api-key")!;
       const sub = sim.kit.get(account);
+      if (sim.fail.has(account)) return json({ errors: ["chave recusada"] }, 401);
       if (url.pathname === "/v4/subscribers") {
         const hit = sub && url.searchParams.get("email_address") === (sim.known ?? EMAIL);
         return json({ subscribers: hit ? [{ ...sub, email_address: EMAIL }] : [] });
@@ -456,6 +458,33 @@ describe("comando de exclusão", () => {
     assert.ok(!out.includes("leitora"), out);
     sim.fail.clear();
     assert.equal((await run(dir, sim, ["--execute"])).code, 0);
+  });
+
+  it("quiz de nível de IA sai como retido em simulação e execução, e o registro fica (#17250)", async () => {
+    const dir = make();
+    const sim = newSim();
+    const key = `${kvNamespaceId("cursos", "CURSOS_SUBSCRIBERS")}|quiz:nivel-ia:2026-11-01:abcdef123456-1`;
+    sim.kv.set(key, '{"vid":"11111111-2222-3333-4444-555555555555"}');
+    const cited = new RegExp(`\\[retido\\] quiz-nivel \\(reter\\): .*não procura nem apaga.*origem_external_id.*expira ${QUIZ_NIVEL_TTL_SECONDS / 86400} dias`);
+    const simulacao = await run(dir, sim);
+    assert.match(simulacao.out, cited);
+    const execucao = await run(dir, sim, ["--execute"]);
+    assert.equal(execucao.code, 0, execucao.out);
+    assert.match(execucao.out, cited);
+    assert.ok(sim.kv.has(key), "retido: o comando não apaga o registro do quiz");
+  });
+
+  it("quiz continua citado quando a leitura do Kit falha ou nenhum store tem o endereço (#17250)", async () => {
+    const sim = newSim();
+    sim.fail.add("kit-diaria");
+    const falha = await run(make(), sim);
+    assert.equal(falha.code, 1, falha.out);
+    assert.match(falha.out, /\[falhou\] kit-diaria/);
+    assert.match(falha.out, /\[retido\] quiz-nivel .*não dá para saber se há resultado/);
+    const ninguem = await call(make(), newSim(), [], "ninguem@example.com");
+    assert.equal(ninguem.code, 3, ninguem.out);
+    assert.match(ninguem.out, /\[retido\] quiz-nivel /);
+    assert.match(ninguem.out, /Não consultados, a pessoa pode estar só lá.*quiz de nível de IA/);
   });
 
   it("Meta: sem token o relatório não termina completo (4); com erro da API sai 1 (#16533)", async () => {

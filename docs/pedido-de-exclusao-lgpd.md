@@ -41,7 +41,19 @@ Variáveis necessárias no `.env`: `KIT_API_KEY`, `KIT_CURSOS_API_KEY`, `BREVO_C
 6. Se `meta-publicos` sair `[falhou]`, resolver e rodar de novo (os stores locais esperam; com token de escrita, a remoção recusada pela Meta na execução também sai `[falhou]`, salvo versão descontinuada). Se sair `[conferir]`, fazer o passo manual dele, **de preferência já depois da simulação e antes do `--execute`** (ver o item 6a). Fazer à mão também o que é `[retido]` e cabe fazer: painel do Stripe, apoia.se, MillionVerifier, correspondência no Gmail. O `run-log` que o comando olha é só o da máquina atual: nas outras, conferir à parte.
 6a. Passo manual da Meta: no Gerenciador de Anúncios, em Públicos, tirar de cada público de lista de clientes **todos** os endereços da pessoa (ou recriar a lista sem eles). O relatório diz quantos são, sem imprimir; as variantes estão nos registros que a simulação aponta. O `--execute` apaga esses registros mesmo com `meta-publicos` em `[conferir]`: foi a escolha para o pedido não ficar parado enquanto falta token de escrita. O comando também tira os hashes da pessoa de `data/meta-publicos/removidos.json`.
 7. Informar o pedido a quem recebeu os dados, para repetir a exclusão (LGPD, art. 18, §6º).
-8. Responder à pessoa: o que foi apagado, o que ficou retido e por quê. Dizer também que, **para não voltar a receber**, o endereço fica bloqueado (blacklist) na Brevo, como cancelado no Kit e, para quem recebia a Clarice News, no store e na lista de esquecimento dela. O comando não apaga backups nem versões antigas no Drive: **não dizer que foram apagados**.
+8. Responder à pessoa: o que foi apagado, o que ficou retido e por quê (inclusive o resultado do quiz, ver "Quiz de nível de IA"). Dizer também que, **para não voltar a receber**, o endereço fica bloqueado (blacklist) na Brevo, como cancelado no Kit e, para quem recebia a Clarice News, no store e na lista de esquecimento dela. O comando não apaga backups nem versões antigas no Drive: **não dizer que foram apagados**.
+
+## Quiz de nível de IA
+
+O resultado do quiz (`/quiz/nivel-ia`) fica no KV `CURSOS_SUBSCRIBERS` sem nome nem e-mail: nível, acertos, respostas, data e hora, origem da visita e, quando houver, o código da visita (`vid`). O comando **não procura nem apaga** esse registro e sempre o lista como `[retido] quiz-nivel`, achado ou não o endereço nos outros stores (#17250).
+
+Motivos: a chave do registro é a data e a sessão do quiz, sem o `vid`, então achá-lo exigiria ler todos os resultados; e o vínculo é incompleto (o Kit guarda em `origem_external_id` um código por cadastro, e quiz feito em outro navegador ou aparelho tem outro). O registro expira sozinho 400 dias depois de gravado.
+
+O que dizer à pessoa (no passo 8):
+
+> Se você fez o nosso quiz de nível de IA, o resultado fica guardado sem nome e sem e-mail, junto de um código da sua visita ao site, quando existe. Não apagamos esse registro neste pedido; ele é apagado automaticamente 400 dias depois de gravado.
+
+Se na execução o passo do Kit saiu `[ok]` e nenhuma das duas contas saiu `[falhou]` ou `[nao_verificado]`, pode acrescentar: "O campo do seu cadastro que guardava esse código foi limpo." Fora disso, não dizer. Falha na leitura do Kit não significa que não havia resultado.
 
 ## Como conferir as linhas `[conferir]`
 
@@ -86,6 +98,6 @@ O comando tira o pedido desse registro e da lista de esquecimento da Clarice (ta
 - A API v4 do Kit não apaga assinante: para apagar o registro inteiro, usar o painel.
 - A varredura final procura os endereços como informados e achados. Arquivo de extensão desconhecida que é UTF-8 sem byte nulo é lido como texto, mas não é reescrito. ZIP, XLSX, DOCX, ODT e TAR (inclusive `.tar.gz`) são lidos por dentro e não são reescritos; se houver entrada binária, cifrada ou compactada de novo, o arquivo inteiro aparece como `[conferir]`. Binário, `.db.gz`, PDF, XLS/DOC antigos e UTF-16 também aparecem como `[conferir]`.
 - Variante de endereço (pontos e `+alias` do Gmail) em binário ou em arquivo acima de 300 MB é procurada nos bytes e vai para o remoto; dentro de compactado que não se lê, não.
-- A saída 3 só vale para o que o comando consulta: ele lista onde não olha (Stripe, apoia.se, MillionVerifier, abandono de carrinho, plataformas de anúncio, Gmail, vendas ainda não espelhadas).
+- A saída 3 só vale para o que o comando consulta: ele lista onde não olha (Stripe, apoia.se, MillionVerifier, abandono de carrinho, plataformas de anúncio, resultado do quiz, Gmail, vendas ainda não espelhadas).
 - Arquivo que perderia mais de 100 registros, que não é UTF-8 ou que tem inteiro grande demais não é reescrito e sai como falha, já na simulação.
 - Backups e versões antigas (inclusive no Drive) não são apagados pelo comando.

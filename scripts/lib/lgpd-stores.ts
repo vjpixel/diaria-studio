@@ -9,6 +9,8 @@
  * `data`: o que o store guarda (e-mail, hash do e-mail ou identificador).
  */
 
+import { QUIZ_NIVEL_TTL_SECONDS } from "./shared/quiz-nivel.ts";
+
 export type StoreAction = "apagar" | "minimizar" | "reter";
 
 export interface StoreSpec {
@@ -56,6 +58,9 @@ export const LGPD_STORES: readonly StoreSpec[] = [
   { id: "apoio", action: "reter", data: "email", where: "data/apoia-se, data/apoio-overrides.json", paths: ["apoia-se", "apoio-overrides.json"], reason: "registro de apoio pago: obrigação legal ou regulatória (LGPD art. 16, I)" },
   { id: "hotmart-vendas", action: "reter", data: "hash", where: "data/hotmart e registros de venda no KV", paths: ["hotmart"], reason: "registro fiscal de venda; guarda hash do e-mail" },
   { id: "hotmart-abandono", action: "reter", data: "hash", where: "registros de abandono de carrinho no KV", reason: "retenção em revisão" },
+  // #17250: a chave no KV é data e sessão, sem o `vid` nem o e-mail; achar pelo `vid`
+  // exigiria varrer os registros, e o Kit guarda um só `vid` por cadastro.
+  { id: "quiz-nivel", action: "reter", data: "identificador", where: "resultado do quiz de nível de IA no KV", kv: ["CURSOS_SUBSCRIBERS"], reason: `sem nome nem e-mail; o comando não procura nem apaga (não dá para saber se há resultado da pessoa); o único elo é o código da visita, quando houver, igual ao campo origem_external_id do Kit (limpo só quando o passo do Kit dá certo); expira ${QUIZ_NIVEL_TTL_SECONDS / 86400} dias depois de gravado` },
   { id: "correspondencia", action: "reter", data: "email", where: "data/inbox.md, data/inbox-archive, data/editions, Gmail", paths: ["inbox.md", "inbox-archive", "editions"], reason: "conteúdo editorial e a própria correspondência do pedido; revisar à mão" },
   { id: "controles", action: "reter", data: "email", where: "registros internos de controle", paths: ["lgpd", "auditoria-seguranca"], reason: "necessários para cumprir e comprovar o pedido" },
   { id: "stripe", action: "reter", data: "email", where: "Stripe (terceiro)", reason: "registro fiscal; pedir no painel o que não for obrigatório guardar" },
