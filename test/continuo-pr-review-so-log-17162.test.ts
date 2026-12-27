@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mergeLockAcquireOutcome } from "../scripts/lib/sessions/merge-lock.ts";
 
 const SKIP_WIN32 = process.platform === "win32" && "#11243: executa script bash do continuo/hermes, que só roda no 300 (Linux)";
 
@@ -71,6 +72,13 @@ describe("continuo-pr-review.sh: rotina fica fora do resumo de erro (#17162)", {
   it("lock negado por outra sessão: só log; erro do registry: entra no resumo", () => {
     assert.deepEqual(lock("session-registry: merge-lock-acquire denied (held by another session)"), { code: "lock_blocked", summary: "" });
     assert.match(lock("session-registry: erro — ENOENT").summary, /lock_blocked.*ENOENT/);
+  });
+
+  it("#17203: lock já detido pela própria sessão entra no resumo", () => {
+    const out = `session-registry: merge-lock-acquire ${mergeLockAcquireOutcome(false, "s1", { heldBy: "s1", acquiredAt: "2026-12-27T10:00:00Z" })}`;
+    assert.match(lock(out).summary, /lock_blocked.*por esta sess/);
+    const other = `session-registry: merge-lock-acquire ${mergeLockAcquireOutcome(false, "s1", { heldBy: "s2", acquiredAt: "2026-12-27T10:00:00Z" })}`;
+    assert.equal(lock(other).summary, "");
   });
 
   it("base que andou: só log; compare ilegível: entra no resumo", () => {
