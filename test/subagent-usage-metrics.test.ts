@@ -667,3 +667,36 @@ describe("subagent-usage-metrics: SubagentHandback encerra o subagente (#17024)"
     }
   });
 });
+
+describe("review de várias PRs (#17272)", () => {
+  const plural = "Review das PRs #17216 #17218 #17220";
+
+  it("plural gera fleet_review_metrics com todas as PRs", () => {
+    assert.equal(classifySubagent({ agentType: "dev-revisor", description: plural }).message, FLEET_REVIEW_METRICS_MESSAGE);
+    assert.deepEqual(extractRefs(plural), { issues: [], prs: [17216, 17218, 17220] });
+    for (const d of ["Review PRs #1, #2 e #3", "Review PR #1 + #2 + #3", "Review PRs 1, 0002"]) {
+      assert.equal(classifySubagent({ agentType: "dev-revisor", description: d }).message, FLEET_REVIEW_METRICS_MESSAGE);
+    }
+    assert.deepEqual(extractRefs("Review PRs #1, #2 e #3"), { issues: [], prs: [1, 2, 3] });
+    assert.deepEqual(extractRefs("Review PR #1 + #2 (#9)"), { issues: [9], prs: [1, 2] });
+    assert.deepEqual(extractRefs("Review PRs 17216, 17218"), { issues: [], prs: [17216, 17218] });
+  });
+
+  it("consolidado sai com depth 0 depois de um review de várias PRs", () => {
+    const { events } = planEvents(
+      [
+        record("f1", "dev-revisor", plural, 10, "2026-10-18T18:00:00.000Z"),
+        record("c1", "dev-revisor", "Review consolidado pós-rodada", 20, "2026-10-18T19:00:00.000Z"),
+      ],
+      [],
+      "261018",
+      undefined,
+      NOW,
+    );
+    assert.deepEqual(
+      events.map((e) => [e.message, e.details.depth ?? null]),
+      [[FLEET_REVIEW_METRICS_MESSAGE, null], [REVIEW_METRICS_MESSAGE, 0]],
+    );
+    assert.deepEqual(events[0].details.prs, [17216, 17218, 17220]);
+  });
+});
