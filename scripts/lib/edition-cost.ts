@@ -54,6 +54,9 @@ export interface AgentCostEntry extends AgentUsage {
   stage: number;
   agent_type: string;
   recorded_at: string;
+  /** #17246: `hook` = capturada pelo runner; ausente = `record-agent-costs.ts`. */
+  source?: "hook";
+  model?: string;
 }
 
 export interface StageAgentAggregate {
@@ -86,14 +89,20 @@ export interface EditionCostArtifact {
 
 export const COST_ARTIFACT_SCOPE_NOTE =
   "Cobre SÓ tokens de subagentes dispatchados via Agent (source-researcher, " +
-  "discovery-searcher, writer-destaque, scorer-chunk, etc — capturados do bloco " +
-  "<usage> retornado por cada dispatch, ao vivo no turno do orchestrator). NÃO " +
+  "discovery-searcher, writer-destaque, scorer-chunk, etc — capturados pelo hook " +
+  "do runner ou do bloco <usage> de cada dispatch). subagent_tokens é o da " +
+  "ÚLTIMA requisição do subagente (https://code.claude.com/docs/en/hooks), não " +
+  "o total consumido na execução. NÃO " +
   "inclui o custo do orchestrator/coordenador (a sessão top-level) — o harness " +
   "não expõe usage do coordenador de forma programática (achado overnight " +
   "260721). Limitação conhecida do mecanismo, não um bug deste artefato.";
 
+// Duas formas: a de tags aninhadas e a `chave: valor` por linha que o Claude
+// Code 2.1.354 devolve (transcript real de 27/12/2026, #17246).
 const USAGE_BLOCK_RE =
   /<usage>\s*<subagent_tokens>(\d+)<\/subagent_tokens>\s*<tool_uses>(\d+)<\/tool_uses>\s*<duration_ms>(\d+)<\/duration_ms>\s*<\/usage>/;
+const USAGE_BLOCK_LINES_RE =
+  /<usage>\s*subagent_tokens:\s*(\d+)\s+tool_uses:\s*(\d+)\s+duration_ms:\s*(\d+)\s*<\/usage>/;
 
 /**
  * Extrai `{subagent_tokens, tool_uses, duration_ms}` de um bloco `<usage>`
@@ -101,7 +110,7 @@ const USAGE_BLOCK_RE =
  * `null` se o bloco não estiver presente ou estiver malformado — nunca lança.
  */
 export function parseUsageBlock(raw: string): AgentUsage | null {
-  const m = USAGE_BLOCK_RE.exec(raw);
+  const m = USAGE_BLOCK_RE.exec(raw) ?? USAGE_BLOCK_LINES_RE.exec(raw);
   if (!m) return null;
   return {
     subagent_tokens: Number(m[1]),
