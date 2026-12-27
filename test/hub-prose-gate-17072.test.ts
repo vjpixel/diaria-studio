@@ -163,6 +163,25 @@ describe("origem do veredito (#17126): avisa, nunca bloqueia", () => {
     assert.match(r.warnings![0], /6 veredito\(s\).*page_summary: c0; inherited: c1; edition_only: c2; url_date: c3; not_read: c4; unrecorded: c5/);
   });
 
+  it("#17140: INFERRED sai em grupo próprio, fora da contagem de fonte não lida", () => {
+    const read = { origin: "source_read", source_url: "https://senado.leg.br/x", source_text: "trecho" };
+    const r = run([
+      { claim_id: "c0", verdict: "SUSTAINED", origin: "not_read" },
+      { claim_id: "c1", verdict: "INFERRED", origin: "not_read" },
+      { claim_id: "c2", verdict: "INFERRED" },
+      { claim_id: "c3", verdict: "INFERRED", ...read },
+    ]);
+    assert.equal(r.blocked, false);
+    assert.deepEqual(r.warnings, [
+      "brasil-regulacao: 1 veredito(s) sem fonte lida (not_read: c0); 2 claim(s) INFERRED, sem fonte própria (c1, c2)",
+    ]);
+  });
+
+  it("#17140: só INFERRED não fala em fonte não lida", () => {
+    const r = run([{ claim_id: "c1", verdict: "INFERRED", origin: "url_date" }]);
+    assert.deepEqual(r.warnings, ["brasil-regulacao: 1 claim(s) INFERRED, sem fonte própria (c1)"]);
+  });
+
   it("`source_read` sobre a página da edição conta como edition_only", () => {
     const out = normalizeHubFactReport(
       { claims: [{ ...okClaim, origin: "source_read", source_url: "https://diar.ia.br/p/alguma" }], contradictions: [] },
