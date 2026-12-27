@@ -275,6 +275,11 @@ export function isQuizNivelSessao(v: unknown): v is string {
   return typeof v === "string" && SESSAO_RE.test(v);
 }
 
+/** Mesma regra para o `_dia_vid` lido de um campo do Kit. */
+export function isQuizNivelVid(v: unknown): v is string {
+  return typeof v === "string" && VID_RE.test(v);
+}
+
 /** Sessão de uma chave de registro, inteira; `null` se a chave tem outra forma
  * (inclusive a anterior ao #14826, sem sessão). */
 export function quizNivelKeySessao(key: string): string | null {

@@ -251,9 +251,9 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   const cancelReceipt = key ? receiptPath(join(dataDir, "lgpd"), "kitcancel", "", subject.keys, key) : undefined;
   const ctx: RemoteCtx = { subject, execute, env, pollFetch: deps.pollFetch, cancelReceipt, dataDir };
   const badBeforeRemote = bad;
-  const kit = await run("kit-diaria", () => runKit(ctx, "KIT_API_KEY"));
-  // Antes do Kit dos cursos: ele limpa a sessão que leva ao resultado do quiz.
+  // Antes dos passos do Kit: eles limpam a sessão e o código que levam ao resultado do quiz.
   await run("quiz-nivel", () => runKvQuiz(ctx));
+  const kit = await run("kit-diaria", () => runKit(ctx, "KIT_API_KEY"));
   await run("kit-cursos", () => runKit(ctx, "KIT_CURSOS_API_KEY"));
   const brevoClarice = await run("brevo-clarice", () => runBrevo(ctx, "BREVO_CLARICE_API_KEY"));
   await run("brevo-diaria", () => runBrevo(ctx, "BREVO_DIARIA_API_KEY"));

@@ -164,6 +164,11 @@ interface Sim {
   brevoNumber?: boolean;
   /** Um único endereço conhecido pelo Kit (default: EMAIL). */
   known?: string;
+  /** KV: DELETE responde ok e não apaga, ou GET falha, para a chave que contém o trecho. */
+  kvIgnoreDelete?: string;
+  kvFailGet?: string;
+  /** Leitura em lote: erro HTTP ou resposta sem as chaves pedidas. */
+  bulkFails?: 500 | "incompleto";
   /** Tamanho da página da listagem do KV (default: tudo numa só). */
   kvPage?: number;
   /** Status de erro nas chamadas à Meta. */
@@ -246,7 +251,16 @@ function install(sim: Sim): () => void {
         const to = from + (sim.kvPage ?? result.length);
         return json({ success: true, result: result.slice(from, to), result_info: to < result.length ? { cursor: String(to) } : {} });
       }
+      // https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/methods/bulk_get/
+      if (rest === "bulk/get") {
+        if (sim.bulkFails === 500) return json({ success: false, errors: [] }, 500);
+        const { keys } = JSON.parse(String(init.body)) as { keys: string[] };
+        const values = sim.bulkFails ? {} : Object.fromEntries(keys.map((k) => [k, sim.kv.get(`${namespace}|${k}`) ?? null]));
+        return json({ success: true, result: { values } });
+      }
       const key = `${namespace}|${decodeURIComponent(rest.slice("values/".length))}`;
+      if (method === "GET" && sim.kvFailGet && key.includes(sim.kvFailGet)) return json({ success: false, errors: [] }, 500);
+      if (method === "DELETE" && sim.kvIgnoreDelete && key.includes(sim.kvIgnoreDelete)) return new Response("");
       if (method === "DELETE" && sim.kvFailDelete && key.includes(sim.kvFailDelete)) return json({ success: false, errors: [] }, 500);
       if (method === "DELETE") sim.kv.delete(key);
       if (method === "PUT") sim.kv.set(key, String(init.body));
@@ -492,6 +506,7 @@ describe("comando de exclusão", () => {
     assert.deepEqual(dele.filter((k) => sim.kv.has(k)), []);
     assert.deepEqual(alheios.filter((k) => !sim.kv.has(k)), []);
     assert.equal(campo(sim), "");
+    assert.ok(!sim.calls.some((c) => c.url.endsWith("/bulk/get")), "sem vid, nenhum valor é lido");
     assert.ok(!sim.calls.some((c) => c.method === "GET" && alheios.some((k) => decodeURIComponent(c.url).endsWith(`/values/${k.split("|")[1]}`))), "não lê valores alheios");
   });
 
@@ -514,7 +529,7 @@ describe("comando de exclusão", () => {
     const falha = await run(dir, sim, ["--execute"]);
     assert.equal(falha.code, 1, falha.out);
     assert.match(falha.out, /\[falhou\] quiz-nivel/);
-    assert.match(falha.out, /\[ok\] kit-cursos .*quiz_sessao mantido/);
+    assert.match(falha.out, /\[ok\] kit-cursos .*mantido até .*quiz_sessao/);
     assert.equal(campo(sim), SESSAO);
     assert.equal(sim.kit.get("kit-cursos")!.fields.aula, "", "os outros campos saem");
     sim.kvFailDelete = undefined;
@@ -544,6 +559,109 @@ describe("comando de exclusão", () => {
     const ninguem = await call(make(), newSim(), [], "ninguem@example.com");
     assert.equal(ninguem.code, 3, ninguem.out);
     assert.match(ninguem.out, /Não consultados, a pessoa pode estar só lá.*quiz de nível de IA/);
+  });
+
+  const VID = "11111111-2222-3333-4444-555555555555";
+  /** Cadastro na diária com o `_dia_vid` gravado. */
+  function vidSim(vid = VID): Sim {
+    const sim = newSim();
+    sim.kit.get("kit-diaria")!.fields.origem_external_id = vid;
+    return sim;
+  }
+  const vidNoKit = (sim: Sim) => sim.kit.get("kit-diaria")!.fields.origem_external_id;
+  const leuEmLote = (sim: Sim) => sim.calls.some((c) => c.url.endsWith("/bulk/get"));
+  const registro = (vid?: string) => JSON.stringify({ nivel: 2, ...(vid ? { vid } : {}) });
+
+  it("quiz: apaga o registro do vid exato, sem tocar parecido nem registro sem vid (#17250)", async () => {
+    const sim = vidSim();
+    const dele = quizKey("aaaaaaaaaaaaaaaa");
+    const alheios = [
+      [quizKey("bbbbbbbbbbbbbbbb"), registro(`${VID}a`)],
+      [quizKey("cccccccccccccccc"), registro(VID.slice(0, -1))],
+      [quizKey("dddddddddddddddd"), registro()],
+    ];
+    for (const [k, v] of alheios) sim.kv.set(k, v);
+    sim.kv.set(dele, registro(VID));
+    const dir = make();
+    const dry = await run(dir, sim);
+    assert.match(dry.out, /\[ok\] quiz-nivel .*1 resultado\(s\) do quiz a apagar/);
+    assert.ok(sim.kv.has(dele) && vidNoKit(sim) === VID);
+    const exec = await run(dir, sim, ["--execute"]);
+    assert.equal(exec.code, 0, exec.out);
+    assert.match(exec.out, /\[ok\] quiz-nivel .*1 resultado\(s\) do quiz apagado/);
+    assert.ok(!sim.kv.has(dele));
+    assert.deepEqual(alheios.filter(([k]) => !sim.kv.has(k)), []);
+    assert.equal(vidNoKit(sim), "");
+    assert.ok(!exec.out.includes(VID), "o valor lido não é impresso");
+  });
+
+  it("quiz: registro achado pela sessão e pelo vid conta uma vez, e os dois elos somam (#17250)", async () => {
+    const sim = quizSim(SESSAO);
+    sim.kit.get("kit-diaria")!.fields.origem_external_id = VID;
+    const keys = [quizKey(SESSAO), quizKey("aaaaaaaaaaaaaaaa")];
+    for (const k of keys) sim.kv.set(k, registro(VID));
+    const { out, code } = await run(make(), sim, ["--execute"]);
+    assert.equal(code, 0, out);
+    assert.match(out, /2 resultado\(s\) do quiz apagado/);
+    assert.deepEqual(keys.filter((k) => sim.kv.has(k)), []);
+  });
+
+  it("quiz: vid malformado não dispara leitura de valores (#17250)", async () => {
+    const sim = vidSim("não é um vid");
+    sim.kv.set(quizKey(SESSAO), registro("não é um vid"));
+    const { out } = await run(make(), sim, ["--execute"]);
+    assert.match(out, /\[retido\] quiz-nivel .*não localizável.*fora do formato/);
+    assert.ok(!leuEmLote(sim) && sim.kv.has(quizKey(SESSAO)));
+  });
+
+  it("quiz: lote com erro ou incompleto é falhou e preserva origem_external_id (#17250)", async () => {
+    for (const modo of [500, "incompleto"] as const) {
+      const sim = vidSim();
+      sim.bulkFails = modo;
+      sim.kv.set(quizKey(SESSAO), registro(VID));
+      const { out, code } = await run(make(), sim, ["--execute"]);
+      assert.equal(code, 1, out);
+      assert.match(out, /\[falhou\] quiz-nivel/);
+      assert.doesNotMatch(out, /quiz-nivel .*(nenhum resultado|não localizável)/);
+      assert.match(out, /kit-diaria .*mantido até .*origem_external_id/);
+      assert.equal(vidNoKit(sim), VID);
+      assert.ok(sim.kv.has(quizKey(SESSAO)));
+    }
+  });
+
+  it("quiz: registro ilegível não é apagado e sai para conferir (#17250)", async () => {
+    const sim = vidSim();
+    sim.kv.set(quizKey(SESSAO), "{quebrado");
+    const { out } = await run(make(), sim, ["--execute"]);
+    assert.match(out, /\[conferir\] quiz-nivel .*1 registro\(s\) não puderam ser lidos/);
+    assert.ok(sim.kv.has(quizKey(SESSAO)));
+  });
+
+  it("quiz: releitura que acha a chave, ou GET com erro, sai falhou com o que já foi apagado (#17250)", async () => {
+    const [a, b] = [quizKey(SESSAO), quizKey(SESSAO, "2027-01-03", 2)];
+    for (const [modo, texto] of [["kvIgnoreDelete", /1 resultado\(s\) do quiz já apagado\(s\) e 1 ainda aparecem/], ["kvFailGet", /2 de 2 resultado\(s\) do quiz já apagado/]] as const) {
+      const sim = quizSim(SESSAO);
+      sim.kv.set(a, "{}");
+      sim.kv.set(b, "{}");
+      sim[modo] = b.split("|")[1];
+      const { out, code } = await run(make(), sim, ["--execute"]);
+      assert.equal(code, 1, out);
+      assert.match(out, /\[falhou\] quiz-nivel/);
+      assert.match(out, texto);
+      assert.equal(campo(sim), SESSAO);
+    }
+  });
+
+  it("quiz: não verificado numa execução preserva os dois campos de elo (#17250)", async () => {
+    const sim = quizSim(SESSAO);
+    sim.kit.get("kit-diaria")!.fields.origem_external_id = VID;
+    const dir = make();
+    await call(dir, sim, [], EMAIL);
+    const { out, code } = await call(dir, sim, ["--execute"], `${EMAIL}\n${EMAIL}`, { ...ENV, CLOUDFLARE_API_TOKEN: undefined });
+    assert.equal(code, 1, out);
+    assert.match(out, /\[nao_verificado\] quiz-nivel/);
+    assert.equal(campo(sim), SESSAO);
+    assert.equal(vidNoKit(sim), VID);
   });
 
   it("Meta: sem token o relatório não termina completo (4); com erro da API sai 1 (#16533)", async () => {
