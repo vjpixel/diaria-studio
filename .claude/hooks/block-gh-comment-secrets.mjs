@@ -119,6 +119,9 @@ const GH_VALUE_FLAGS = new Set(["-R", "--repo"]);
 /** `--body-file` que é stdin, não arquivo: fora da checagem de nome. */
 const STDIN_BODY_FILES = new Set(["-", "/dev/stdin", "/dev/fd/0"]);
 
+/** Todas as grafias do stdin na checagem de segredos (#17190). */
+const isStdinPath = (v) => /^(?:-|\/+dev\/+(?:stdin|fd\/+0)|\/+proc\/+(?:thread-)?self\/+fd\/+0)$/.test(v);
+
 /**
  * Valores de `--body-file`/`-F` dos `gh issue|pr create|comment|edit` do
  * comando. Usa o tokenizer de shell do guard #12009: texto entre aspas e corpo
@@ -404,7 +407,7 @@ function readerFiles(words) {
   const name = words[0]?.split(/[\\/]/).pop();
   if (!READERS.has(name)) return [];
   const valueFlags = name === "cat" ? new Set() : new Set(["-n", "-c", "--lines", "--bytes"]);
-  return positionals(words.slice(1), valueFlags).filter((f) => f !== "-");
+  return positionals(words.slice(1), valueFlags).filter((f) => !isStdinPath(f));
 }
 
 /** `$(cat A B)`, `$(head X)`, `$(< X)` e as formas com crase: `{ index, files }`. */
@@ -533,10 +536,29 @@ function publishedInputs(command) {
   } else {
     collectGhFiles(command, out, found, null, 0);
   }
-  return { files: out.filter((v) => v && !STDIN_BODY_FILES.has(v)), opaque: found.opaque };
+  return { files: out.filter((v) => v && !isStdinPath(v)), opaque: found.opaque };
 }
 
 const SHELLS = /(?:^|[\\/])(?:ba|z|da)?sh(?:\.exe)?$/i;
+
+/**
+ * #17190: `< /dev/stdin` e `<&N` trocam o stdin por algo que não dá para seguir.
+ * `<&0` e `<&-` não trazem conteúdo novo.
+ */
+const hidesStdin = (c) =>
+  c.redirects.some((r) => (r.op === "<" && isStdinPath(r.target)) || (r.op === "<&" && !/^(?:0|-)$/.test(r.target)));
+
+/**
+ * #17190: `<>` também alimenta o stdin. Os alvos só SOMAM à origem achada: o
+ * tokenizer descarta o número do descritor, e `3<>x` não substitui o pipe.
+ */
+function stdinSource(src, cmds, cmd, inherited) {
+  const source = pipeSource(src, cmds, cmd, inherited);
+  const both = cmds
+    .filter((c) => c.pipeline === cmd.pipeline)
+    .flatMap((c) => c.redirects.filter((r) => r.op === "<>").map((r) => r.target));
+  return both.length ? { ...source, files: [...(source?.files ?? []), ...both] } : source;
+}
 
 /**
  * De onde vem o stdin de `cmd`: `{ files, opaque }`, ou `inherited` quando nada
@@ -546,10 +568,11 @@ const SHELLS = /(?:^|[\\/])(?:ba|z|da)?sh(?:\.exe)?$/i;
  * #17170: subshell, grupo e bloco repassam o stdin a todos os comandos de
  * dentro. Só um `|` direto encerra a busca; o que não dá para seguir é opaco.
  */
-function stdinSource(src, cmds, cmd, inherited) {
+function pipeSource(src, cmds, cmd, inherited) {
   const stages = cmds.filter((c) => c.pipeline === cmd.pipeline);
   const files = [];
   const redirected = (c) => c.redirects.filter((r) => r.op === "<").map((r) => r.target);
+  if (hidesStdin(cmd)) return { files: redirected(cmd), opaque: "redirecionamento de stdin" };
   if (cmd.stdin.length || redirected(cmd).length) return { files: redirected(cmd) };
   const group = () => ({ files: [...files, ...(inherited?.files ?? [])], opaque: "grupo, subshell ou bloco" });
   let down = cmd;
@@ -562,7 +585,7 @@ function stdinSource(src, cmds, cmd, inherited) {
     const c = stages[j];
     down = c;
     // resto de comando partido por substituição: nome e operandos não valem
-    if (c.fragment) return group();
+    if (c.fragment || hidesStdin(c)) return group();
     const words = shellLib.resolveCommandWords(c.words);
     const name = words[0]?.split(/[\\/]/).pop();
     if (direct && (name === "echo" || name === "printf")) return { files: [...files, ...echoedFiles(src)] };
@@ -570,20 +593,36 @@ function stdinSource(src, cmds, cmd, inherited) {
     const operands = readerFiles(words);
     files.push(...operands, ...redirected(c));
     // sem operando, ou com `-`, o leitor repassa o próprio stdin
-    const usesStdin = operands.length === 0 || words.slice(1).includes("-");
+    const usesStdin = operands.length === 0 || words.slice(1).some(isStdinPath);
     if (direct && (!usesStdin || c.stdin.length || redirected(c).length)) return { files };
   }
   if (down.fromGroup) return group();
   // Sem origem neste pipeline: outro pipe, `<` ou heredoc no comando (grupo,
   // bloco, função, `exec`) ou `<(...)`/`>(...)` pode ser o stdin daqui.
-  const feedsElsewhere = (c) => c.pipeline !== cmd.pipeline && (c.piped || c.stdin.length > 0 || redirected(c).length > 0);
+  const feedsElsewhere = (c) =>
+    c.pipeline !== cmd.pipeline &&
+    (c.piped || c.stdin.length > 0 || redirected(c).length > 0 || hidesStdin(c) || c.redirects.some((r) => r.op === "<>"));
   if (cmds.some(feedsElsewhere) || /[<>]\(/.test(src)) return group();
   return files.length ? { files: [...files, ...(inherited?.files ?? [])], opaque: inherited?.opaque } : inherited;
 }
 
 /** Percorre os comandos de `src`, descendo em `bash -c`, `eval` e `bash <<EOF`. */
 function collectGhFiles(src, out, found, inherited, depth) {
-  const cmds = shellLib.tokenizeShell(src);
+  collectFrom(src, shellLib.tokenizeShell(src), out, found, inherited, depth);
+  // #17191: a substituição sem aspas parte o `gh` e separa dele o `--body-file -`
+  // e os redirecionamentos. A segunda leitura, com ele inteiro, só soma achados.
+  if (/[$<>]\(|`/.test(src)) {
+    const whole = [];
+    collectFrom(src, shellLib.tokenizeShell(src, { inlineSubst: true }), whole, found, inherited, depth);
+    for (const f of whole) {
+      // nome que só existe ao rodar (`< $(echo x)`): não há arquivo para ler
+      if (/[$<>]\(|`/.test(f)) found.opaque ??= "substituição de comando";
+      else out.push(f);
+    }
+  }
+}
+
+function collectFrom(src, cmds, out, found, inherited, depth) {
   for (const cmd of cmds) {
     const w = shellLib.resolveCommandWords(cmd.words);
     const isShell = SHELLS.test(w[0] ?? "");
@@ -632,7 +671,7 @@ function collectGhFiles(src, out, found, inherited, depth) {
       // o primeiro posicional é o id/URL do gist
       files.push(...positionals(rest, GIST_VALUE_FLAGS).slice(1), ...flagValues(rest, ["--add", "-a"]));
     }
-    if (gistWithoutFiles || files.some((f) => STDIN_BODY_FILES.has(f))) {
+    if (gistWithoutFiles || files.some(isStdinPath)) {
       const source = stdinSource(src, cmds, cmd, inherited);
       if (source?.opaque) found.opaque = source.opaque;
       files.push(...(source?.files ?? []));
@@ -743,7 +782,9 @@ function fedByHeredoc(cmds, cmd) {
   if (name !== "cat" && name !== "tee") return false;
   // `cat outro - <<EOF` mistura no arquivo um conteúdo que não está no comando
   if (name === "cat" && readerFiles(w).length > 0) return false;
-  if (cmd.redirects.some((r) => r.op === "<")) return false;
+  // #17191: resto de comando partido por substituição: o nome pode ser operando
+  if (cmd.fragment) return false;
+  if (cmd.redirects.some((r) => r.op === "<" || r.op === "<>" || r.op === "<&")) return false;
   if (cmd.stdin.length > 0) return true;
   // #17170: saída de subshell (`(cat s; cat <<E) | cat > f`) ou vizinho sem
   // `|` não garante que só o heredoc chega ao arquivo.
