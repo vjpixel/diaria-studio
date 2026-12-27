@@ -1870,7 +1870,7 @@ async function main(): Promise<number | void> {
 }
 
 if (isMainModule(import.meta.url)) {
-  if (refuseDryRun(process.argv.slice(2), "publish-linkedin.ts")) process.exit(1); // #17292
+  if (refuseDryRun(process.argv.slice(2), "publish-linkedin.ts")) process.exitCode = 1; // #17292
   // #9911: grava process.exitCode em vez de process.exit — no Windows (Node 24) o exit logo após um fetch sai 127.
-  runCli(main, { onError: (e) => console.error("Fatal error:", e) });
+  else runCli(main, { onError: (e) => console.error("Fatal error:", e) });
 }

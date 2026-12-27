@@ -200,6 +200,6 @@ export async function main(argv = process.argv.slice(2), deps: MainDeps = {}): P
   return record.status === 'published' ? 0 : 1;
 }
 if (isMainModule(import.meta.url)) {
-  if (refuseDryRun(process.argv.slice(2), "publish-instagram-avulso.ts")) process.exit(1); // #17292
-  runCli(main);
+  if (refuseDryRun(process.argv.slice(2), "publish-instagram-avulso.ts")) process.exitCode = 1; // #17292
+  else runCli(main);
 }
