@@ -82,6 +82,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
+import { logHookBlock } from "./lib/hook-block-log.mjs";
 import { SECRET_PATTERNS, findSecrets, redactSecrets } from "./lib/secret-patterns.mjs";
 import { loadEnvSecrets } from "./lib/env-secrets.mjs";
 import { normalizeMsysPath } from "./lib/msys-path.mjs";
@@ -1457,6 +1458,8 @@ export function runHook(raw, write = (s) => process.stdout.write(s), { envFiles,
             },
           }),
         );
+        // No Bash quem registra é o despachante, que roda este arquivo como filho.
+        if (OTHER_SHELL_TOOLS.includes(payload.tool_name)) logHookBlock("block-gh-comment-secrets", reason);
       } else if (bodyFile.warn) {
         // #12746: aviso sem recusa — o comando segue o fluxo normal.
         write(

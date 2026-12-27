@@ -14,6 +14,7 @@
 // é `dev-*`, ou exceção → não bloqueia.
 
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { logHookBlock } from "./lib/hook-block-log.mjs";
 
 import { evaluateDispatchAttribution, readPinnedModel } from "../../scripts/lib/dispatch-attribution.mjs";
 
@@ -56,6 +57,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           },
         }),
       );
+      logHookBlock("block-dispatch-dictated-attribution", verdict.reason);
     } catch {
       // Fail-open.
     }

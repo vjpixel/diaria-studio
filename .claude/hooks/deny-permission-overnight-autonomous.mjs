@@ -21,6 +21,7 @@
 // não emite nada (comportamento atual: o pedido abre).
 
 import { pathToFileURL } from "node:url";
+import { logHookBlock } from "./lib/hook-block-log.mjs";
 import { isOwnAutonomousRound, studioRootFromHook } from "./lib/overnight-autonomous-session.mjs";
 import { isOwnWorktreeGitRead } from "./lib/safe-worktree-git-read.mjs";
 
@@ -87,7 +88,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   process.stdin.on("end", () => {
     try {
       const output = decide(JSON.parse(data || "{}"));
-      if (output) process.stdout.write(JSON.stringify(output));
+      if (output) {
+        process.stdout.write(JSON.stringify(output));
+        const decision = output.hookSpecificOutput.decision;
+        if (decision.behavior === "deny") logHookBlock("deny-permission-overnight-autonomous", decision.message);
+      }
     } catch {
       // Falha do hook = comportamento atual.
     }

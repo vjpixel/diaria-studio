@@ -10,6 +10,7 @@
 
 import { posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { logHookBlock } from "./lib/hook-block-log.mjs";
 
 const ALLOWED_RE =
   /^data\/editions\/(?:\d{4}\/)?\d{6}\/_internal\/02-d[123]-(?:draft|prompt)\.md$/;
@@ -77,16 +78,20 @@ if (
     try {
       const payload = JSON.parse(data || "{}");
       if (!shouldBlockWrite(payload)) return;
+      const reason = agentTypeOf(payload) === WRITER_POOL_AGENT ? WRITER_POOL_WRITE_BLOCK_REASON : WRITER_DESTAQUE_WRITE_BLOCK_REASON;
       process.stdout.write(
         JSON.stringify({
           hookSpecificOutput: {
             hookEventName: "PreToolUse",
             permissionDecision: "deny",
-            permissionDecisionReason:
-              agentTypeOf(payload) === WRITER_POOL_AGENT ? WRITER_POOL_WRITE_BLOCK_REASON : WRITER_DESTAQUE_WRITE_BLOCK_REASON,
+            permissionDecisionReason: reason,
           },
         }),
       );
+      logHookBlock("block-writer-destaque-write-path", reason, {
+        WRITER_DESTAQUE_WRITE_BLOCK_REASON,
+        WRITER_POOL_WRITE_BLOCK_REASON,
+      });
     } catch {
       // Fail-open.
     }
