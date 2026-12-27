@@ -19,8 +19,26 @@ describe("#17266: retenção na política de privacidade", () => {
     const dias = QUIZ_NIVEL_TTL_SECONDS / 86400;
     assert.ok(
       retencao.includes(
-        `O resultado do quiz de nível de IA é apagado ${dias} dias depois de gravado, ou antes, no pedido de exclusão, quando dá para ligá-lo ao seu cadastro.`,
+        `O registro do quiz de nível de IA, sem nome nem e-mail, é apagado ${dias} dias depois de gravado, ou antes, no pedido de exclusão, quando dá para ligá-lo ao seu cadastro.`,
       ),
     );
+  });
+
+  it("#17269: a cópia no Kit não tem prazo e sai no pedido de exclusão", () => {
+    assert.ok(
+      retencao.includes(
+        "o nível, a autoavaliação e o código do quiz ficam no seu cadastro no Kit, sem prazo, até você pedir a exclusão.",
+      ),
+    );
+    assert.ok(retencao.includes("como origem da inscrição e pode continuar lá depois da exclusão."));
+  });
+
+  it("#17269: a coleta da aula cita o resultado do quiz e a autoavaliação", () => {
+    const aula = html.split("<li>").find((li) => li.startsWith("<strong>Inscrição na aula gratuita</strong>")) ?? "";
+    assert.match(aula, /vão junto o nível, a autoavaliação quando houver e um código/);
+  });
+
+  it("#17269: diz que o endereço com o resultado pode chegar à Meta", () => {
+    assert.match(html, /o endereço leva o nível e a autoavaliação, e o pixel da Meta, ao registrar a visita, pode receber esse endereço\./);
   });
 });

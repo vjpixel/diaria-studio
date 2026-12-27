@@ -49,12 +49,20 @@ O resultado do quiz (`/quiz/nivel-ia`) fica no KV `CURSOS_SUBSCRIBERS` sem nome 
 
 Limite: quem usou o link da aula recebido de outra pessoa, ou um navegador compartilhado, pode ter no cadastro a sessão ou o código de outra pessoa. O comando apaga o que o cadastro aponta.
 
+Os 400 dias valem só para o registro do quiz no KV. Quem se inscreveu na aula pode ter uma cópia no Kit dos cursos (`quiz_nivel`, `quiz_autoavaliacao`, `quiz_sessao`), sem prazo: quem a limpa é o passo `kit-cursos`. O endereço de origem da inscrição (`referrer`) pode levar o nível e a autoavaliação, e o comando não o apaga.
+
+Pela linha `kit-cursos`, quando ela não sair `[nada]`:
+
+- Saiu `[ok]` numa execução: "Limpamos os campos do seu cadastro da aula, inclusive o nível e a autoavaliação do quiz, se estavam lá."
+- Saiu `[falhou]` ou `[nao_verificado]`: não dizer que foram limpos. Resolver e rodar de novo.
+- Nos dois casos, enquanto o registro não for apagado no painel do Kit: "O endereço de origem da sua inscrição, guardado no Kit, pode levar o nível e a autoavaliação e não foi apagado."
+
 O que dizer à pessoa (no passo 8), pela linha `quiz-nivel`. Guardar a saída da simulação e de cada execução.
 
-- **Apagado**: a linha saiu `[ok]` numa execução. Vale também quando a simulação mostrou resultados `a apagar`, ou uma execução `[falhou]` dizendo que já tinha apagado, e a última disse `[nada]`. Uma repetição depois de apagado diz `[nada]` ou `não localizável`. Resposta: "Apagamos o resultado do quiz de nível de IA ligado à sua inscrição. Se você fez o quiz em outras ocasiões que não conseguimos ligar a você, esses resultados ficam sem nome e sem e-mail e são apagados automaticamente 400 dias depois de gravados."
-- **Não localizado**: `[nada]` ou `[retido]`, sem nenhum dos casos acima. "Não localizamos resultado do quiz de nível de IA ligado a você. Se você fez o quiz, o resultado fica sem nome e sem e-mail e é apagado automaticamente 400 dias depois de gravado."
+- **Apagado**: a linha saiu `[ok]` numa execução. Vale também quando a simulação mostrou resultados `a apagar`, ou uma execução `[falhou]` dizendo que já tinha apagado, e a última disse `[nada]`. Uma repetição depois de apagado diz `[nada]` ou `não localizável`. Resposta: "Apagamos o registro do quiz de nível de IA ligado à sua inscrição. Se você fez o quiz em outras ocasiões que não conseguimos ligar a você, esses registros ficam sem nome e sem e-mail e são apagados automaticamente 400 dias depois de gravados."
+- **Não localizado**: `[nada]` ou `[retido]`, sem nenhum dos casos acima. "Não localizamos registro do quiz de nível de IA ligado a você. Se você fez o quiz, o registro fica sem nome e sem e-mail e é apagado automaticamente 400 dias depois de gravado."
 - **Não verificado**: `[falhou]` ou `[nao_verificado]`. Não dizer que foi apagado nem que não havia. Resolver e rodar de novo antes de responder; se não der, dizer: "Ainda não conseguimos conferir se há um resultado do quiz ligado a você."
-- **`[conferir]`**: há registro que não pôde ser lido e não foi apagado. Dizer o que foi apagado, sem afirmar que não sobrou nenhum: ele é apagado automaticamente 400 dias depois de gravado.
+- **`[conferir]`**: há registro que não pôde ser lido e não foi apagado. Dizer o que foi apagado, sem afirmar que não sobrou nenhum: esse registro é apagado automaticamente 400 dias depois de gravado.
 
 ## Como conferir as linhas `[conferir]`
 
