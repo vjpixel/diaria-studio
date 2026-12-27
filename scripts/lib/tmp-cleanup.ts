@@ -144,10 +144,12 @@ export function extractTmpPrefixes(source: string): string[] {
 
 /**
  * Prefixo de `name`, só se o resto for exatamente o sufixo de 6 do `mkdtemp`.
- * Sufixo só de dígitos é recusado: é data (AAMMDD), não nome aleatório.
+ * Sufixo só de dígitos é recusado (data AAMMDD), e só de minúsculas também
+ * (palavra comum, ex. `capa-frames`, #17278). O `mkdtemp` cai nesse último caso
+ * em ~0,5% das vezes; essa sobra fica.
  */
 export function matchTmpPrefix(name: string, prefixes: ReadonlySet<string>): string | null {
   const prefix = name.slice(0, -6);
   const suffix = name.slice(-6);
-  return prefixes.has(prefix) && /^[A-Za-z0-9]{6}$/.test(suffix) && !/^\d{6}$/.test(suffix) ? prefix : null;
+  return prefixes.has(prefix) && /^[A-Za-z0-9]{6}$/.test(suffix) && /[A-Z0-9]/.test(suffix) && !/^\d{6}$/.test(suffix) ? prefix : null;
 }
