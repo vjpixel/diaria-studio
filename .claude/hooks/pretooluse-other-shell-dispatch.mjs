@@ -65,6 +65,9 @@ const PS_ASSIGNMENT = new RegExp(
   "g",
 );
 
+// `(` (ou `@(`) que abre num `gh`; `$(` os guards já leem
+const PS_GLUED_PAREN = /(?<!\$)@?\((?=[^\S\n]*(?:&[^\S\n]*)?["']?[\w.:/-]*\bgh\b)/g;
+
 /** Comando PowerShell na forma que os guards de Bash leem. */
 export function powershellToBash(command) {
   const flat = flattenPowerShellSpans(command)
@@ -88,7 +91,12 @@ export function powershellToBash(command) {
         ? `${prefix.replace(/\((?=[^\S\n]*(?:&[^\S\n]*)?gh\b)/g, "( ; ")} ; `
         : anchor,
     );
-  return fromPowerShell(flat).replace(/(?<![\w.-])gh\.(?:exe|cmd)\b/gi, "gh");
+  const bash = fromPowerShell(flat).replace(/(?<![\w.-])gh\.(?:exe|cmd)\b/gi, "gh");
+  // `@(gh …)`, `[(gh …)]`, `$x=(gh …)`: o parêntese colado esconde o comando (#17189).
+  // A cópia com o parêntese separado vai DEPOIS do texto, sem editá-lo: partir no
+  // lugar soltaria o resto do comando externo (o endpoint de um `gh api`)
+  const opened = bash.replace(PS_GLUED_PAREN, " ; (");
+  return opened === bash ? bash : `${bash}\n${opened}`;
 }
 
 /** Payload de Bash equivalente, ou `null` quando não há o que os guards olhem. */
