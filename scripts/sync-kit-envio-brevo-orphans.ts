@@ -85,7 +85,7 @@ import {
   type KitSemAberturaPlatformConfig,
   type OptOutVerdict,
 } from "./sync-kit-sem-abertura-to-brevo.ts";
-import { MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, parseOnlyIds, selectExits, onlyIdsMessage, type RegistrarAmbiguo } from "./lib/reinscricao-apos-saida.ts";
+import { MAX_KIT_UNSUBSCRIBES_PER_RUN, capExceededMessage, parseMaxUnsubs, parseOnlyIds, selectExits, onlyIdsMessage, retidosMessage, retencaoStore, type RetencaoStore, type RegistrarAmbiguo } from "./lib/reinscricao-apos-saida.ts";
 import { registrarEAvisarAmbiguo } from "./lib/reinscricao-ambigua-alarm.ts"; // #16998
 import { raiseKitFrioAlarm } from "./sync-kit-frio.ts"; // #11450
 
@@ -140,6 +140,8 @@ export interface EnvioBrevoOrphanDeps {
   unsubscribeKit: (subscriberId: number) => Promise<void>;
   /** #16442 — lista local de quem ficou sem decisão. */
   registrarAmbiguo?: RegistrarAmbiguo;
+  /** #17284 — quem ficou fora de uma liberação por lista. */
+  retencao?: RetencaoStore;
   /**
    * #11450 — abre/reusa a issue de alarme quando a rodada passa dos tetos
    * (`envioBrevoOrphanAlarmReasons`). Só com `--push`. Ausente ⇒ só o `warn`
@@ -290,10 +292,11 @@ export async function runEnvioBrevoOrphanSweep(
   }
   const exitIds = plan.filter((p) => p.action === "exit").map((p) => p.o.id);
   const maxUnsubs = opts.maxUnsubs ?? MAX_KIT_UNSUBSCRIBES_PER_RUN;
-  const { release, capExceeded } = selectExits(exitIds, (id) => id, maxUnsubs, opts.onlyIds);
-  if (opts.onlyIds) log(onlyIdsMessage(exitIds, opts.onlyIds, "only-ids"));
-  if (capExceeded) {
-    const capMessage = capExceededMessage(exitIds, maxUnsubs, "sync-kit-envio-brevo-orphans.ts");
+  const { release, eligible, capExceeded, retidos, erroRetencao } = selectExits(exitIds, (id) => id, maxUnsubs, opts.onlyIds, { store: deps.retencao, push });
+  if (opts.onlyIds) log(onlyIdsMessage(exitIds, opts.onlyIds, "only-ids", push));
+  if (retidos.length > 0) log(`warn: ${retidosMessage(retidos, "sync-kit-envio-brevo-orphans.ts")}`);
+  if (capExceeded || erroRetencao) {
+    const capMessage = erroRetencao ?? capExceededMessage(eligible, maxUnsubs, "sync-kit-envio-brevo-orphans.ts");
     const reasons = [...envioBrevoOrphanAlarmReasons({ orphans: orphans.length, failed }), capMessage];
     alarm(reasons);
     return {
@@ -463,6 +466,7 @@ async function main(): Promise<void> {
     appendLog: (line) => appendFileWithRetry(DEFAULT_ENVIO_BREVO_ORPHANS_LOG_PATH, line),
     ...productionOptOutDeps(apiKey, kitCfg.config.apiKey, pace), // #16442
     registrarAmbiguo: (id, motivo) => registrarEAvisarAmbiguo("sync-kit-envio-brevo-orphans", id, motivo),
+    retencao: retencaoStore(),
     raiseAlarm: (title, body) => raiseKitFrioAlarm({ check: "kit-envio-brevo-orfaos", fingerprintSuffix: "estoque", title, body }),
   });
   log(result.summary);
