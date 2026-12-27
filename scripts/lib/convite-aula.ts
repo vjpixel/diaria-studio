@@ -2,14 +2,12 @@
  * convite-aula.ts (#16509)
  *
  * Quem, entre os inscritos da aula (Kit dos cursos), recebe o convite para
- * assinar a diar.ia.br, e em qual das duas promessas. Só leitura: nada aqui
- * escreve em Kit ou Brevo.
+ * assinar a diar.ia.br. Só leitura: nada aqui escreve em Kit ou Brevo.
  *
  * Armadilha: lista incompleta convida quem já assina. Toda fonte que falha,
  * vem vazia ou não fecha a contagem LANÇA, e nenhuma lista sai.
  */
 
-import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 
 import {
@@ -77,12 +75,9 @@ export const MOTIVOS = [
 ] as const;
 export type Motivo = (typeof MOTIVOS)[number];
 
-export type Versao = "A" | "B";
-
 export interface Convidado {
   email: string;
   nome: string | null;
-  versao: Versao;
 }
 
 export interface Resultado {
@@ -127,10 +122,7 @@ function exigir(cond: boolean, msg: string): void {
 }
 
 /**
- * Aplica as exclusões e divide os convidados em duas metades. A ordem vem de
- * um hash do e-mail (aleatória e repetível com a mesma entrada). Se alguém sai
- * entre duas execuções, a versão de outras pessoas pode mudar: gerar a lista
- * final antes de marcar qualquer pessoa no Kit.
+ * Aplica as exclusões e devolve os convidados numa lista só.
  *
  * @pure
  */
@@ -167,7 +159,7 @@ export function montarConvite(f: Fontes): Resultado {
 
   const excluidos = Object.fromEntries(MOTIVOS.map((m) => [m, 0])) as Record<Motivo, number>;
   const vistos = new Set<string>();
-  const aptos: { email: string; nome: string | null; ordem: string }[] = [];
+  const convidados: Convidado[] = [];
   for (const i of f.inscritos) {
     const k = chaveEmail(i.email);
     const motivo: Motivo | null = ehEquipeOuTeste(i.email, equipe)
@@ -196,10 +188,8 @@ export function montarConvite(f: Fontes): Resultado {
       continue;
     }
     vistos.add(k);
-    aptos.push({ email: i.email, nome: i.nome, ordem: createHash("sha256").update(`16509:${k}`).digest("hex") });
+    convidados.push({ email: i.email, nome: i.nome });
   }
-  aptos.sort((a, b) => a.ordem.localeCompare(b.ordem));
-  const convidados = aptos.map(({ email, nome }, n): Convidado => ({ email, nome, versao: n % 2 === 0 ? "A" : "B" }));
   return {
     inscritos: f.inscritos.length,
     convidados,
@@ -214,19 +204,19 @@ export function slugTurma(turma: string): string {
 }
 
 /**
- * Link de assinatura de cada versão. `utm_source=evento-email` porque o apex
- * descarta fonte fora da allowlist; a versão vai em `utm_campaign`, o único
- * campo que o cadastro grava no Kit e que separa A de B.
+ * Link de assinatura do convite. `utm_source=evento-email` porque o apex
+ * descarta fonte fora da allowlist. O sufixo `-a` de `utm_campaign` é o do
+ * link aprovado pelo editor (#16509): não remover.
  *
  * @pure
  */
-export function linkAssinatura(versao: Versao, turma: string, ano = "2027"): string {
+export function linkAssinatura(turma: string, ano = "2027"): string {
   const url = new URL("https://diar.ia.br/");
   url.searchParams.set("utm_source", EVENTO_EMAIL_UTM_SOURCE);
   url.searchParams.set("utm_medium", EVENTO_EMAIL_UTM_MEDIUM);
   url.searchParams.set(
     "utm_campaign",
-    buildEventoEmailCampaign(ano, `delegueclaude-${slugTurma(turma)}-${versao.toLowerCase()}`),
+    buildEventoEmailCampaign(ano, `delegueclaude-${slugTurma(turma)}-a`),
   );
   return url.toString();
 }
@@ -239,18 +229,14 @@ export function resumo(r: Resultado): {
   convidados: number;
   excluidos: Record<Motivo, number>;
   checagens: Resultado["checagens"];
-  por_versao: Record<Versao, { total: number; hotmail_outlook: number }>;
+  hotmail_outlook: number;
 } {
-  const por = (v: Versao) => {
-    const lista = r.convidados.filter((c) => c.versao === v);
-    return { total: lista.length, hotmail_outlook: lista.filter((c) => PROVEDOR_MICROSOFT.test(c.email)).length };
-  };
   return {
     inscritos: r.inscritos,
     convidados: r.convidados.length,
     excluidos: r.excluidos,
     checagens: r.checagens,
-    por_versao: { A: por("A"), B: por("B") },
+    hotmail_outlook: r.convidados.filter((c) => PROVEDOR_MICROSOFT.test(c.email)).length,
   };
 }
 

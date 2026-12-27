@@ -141,13 +141,13 @@ export async function run(
     // Lista de uma execução anterior não pode sobreviver a uma checagem que falhou.
     if (outPath) rmSync(outPath, { force: true });
     const r = montarConvite(await (deps.coletar ?? coletarFontes)(args.turma));
-    const links = { A: linkAssinatura("A", args.turma), B: linkAssinatura("B", args.turma) };
+    const link = linkAssinatura(args.turma);
     const gerado_em = (deps.now ?? (() => new Date().toISOString()))();
     if (outPath) {
       mkdirSync(dirname(outPath), { recursive: true });
-      writeFileSync(outPath, JSON.stringify({ gerado_em, turma: args.turma, links, ...r }, null, 2) + "\n");
+      writeFileSync(outPath, JSON.stringify({ gerado_em, turma: args.turma, link, ...r }, null, 2) + "\n");
     }
-    log(JSON.stringify({ gerado_em, turma: args.turma, links, ...resumo(r), lista: outPath ?? "não gravada (sem --out)" }, null, 2));
+    log(JSON.stringify({ gerado_em, turma: args.turma, link, ...resumo(r), lista: outPath ?? "não gravada (sem --out)" }, null, 2));
     return 0;
   } catch (e) {
     process.stderr.write(`[list-convite-aula] ERRO: ${(e as Error).message}\n`);

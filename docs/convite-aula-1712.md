@@ -1,36 +1,28 @@
 # Convite aos inscritos da aula de 17/12 (#16509)
 
-Envio decidido pelo editor para **05/01/2027**, pela conta Kit dos cursos. Quem se inscrever na aula de 14/01 e não assinar recebe o mesmo convite depois de 21/01, com a promessa que tiver ido melhor.
+Envio decidido pelo editor para **05/01/2027**, pela conta Kit dos cursos. Quem se inscrever na aula de 14/01 e não assinar recebe o mesmo convite depois de 21/01.
 
-**Os textos abaixo são rascunho. Nada é enviado sem a aprovação do editor.**
+**Texto aprovado em 27/12/2026** (versão A, para todos os convidados, sem teste A/B). O script não envia nada.
 
-## Textos
+## Texto
 
-Entre as duas versões mudam só o assunto, a primeira frase da abertura e o link.
-
-| Versão | Assunto | Primeira frase |
-|---|---|---|
-| A | O que mudou em IA, em 5 minutos por dia | Dá para acompanhar o que mudou em IA em 5 minutos por dia. |
-| B | Ganhe tempo no trabalho com IA | Dá para ganhar tempo no trabalho com IA. |
-
-Corpo (igual nas duas, com a primeira frase da versão):
+Assunto: O que mudou em IA, em 5 minutos por dia
 
 > Oi!
 >
-> {primeira frase} É para isso que faço a diar.ia.br.
+> Dá para acompanhar o que mudou em IA em 5 minutos por dia. É para isso que faço a diar.ia.br.
 >
 > Você se inscreveu na aula Delegue ao Claude, de 17/12, e por isso recebe este convite. A newsletter é gratuita e chega de segunda a sexta, com as notícias de IA do dia, a explicação de por que os destaques importam e dicas para usar no trabalho.
 >
-> [Assinar a diar.ia.br]({link da versão})
+> [Assinar a diar.ia.br](https://diar.ia.br/?utm_source=evento-email&utm_medium=email&utm_campaign=evento-email-2027-delegueclaude-1712-a)
 >
 > A inscrição na aula não colocou você na lista: só recebe a newsletter quem assina. Se você já assina com outro e-mail, pode ignorar.
 >
 > Pixel
 
-Links (o script imprime os mesmos):
+Link (o script imprime o mesmo):
 
-- A: `https://diar.ia.br/?utm_source=evento-email&utm_medium=email&utm_campaign=evento-email-2027-delegueclaude-1712-a`
-- B: `https://diar.ia.br/?utm_source=evento-email&utm_medium=email&utm_campaign=evento-email-2027-delegueclaude-1712-b`
+`https://diar.ia.br/?utm_source=evento-email&utm_medium=email&utm_campaign=evento-email-2027-delegueclaude-1712-a`
 
 ## Lista de convidados
 
@@ -54,10 +46,9 @@ Premissas:
 
 O campo `aula` do Kit guarda só a última inscrição: quem se inscreveu nas duas aulas sai da lista de 17/12 e entra na de 14/01.
 
-Gerar a lista final antes de marcar as pessoas no Kit: se alguém sai entre duas execuções, a versão de outras pode mudar. O script não marca ninguém nem cria o envio.
+O script não marca ninguém nem cria o envio.
 
 ## Medição
 
-- Enviados e cliques: os dois broadcasts da conta dos cursos, comparando também sem Hotmail e Outlook (vjpixel/fluxo-criativo#53).
-- Assinaturas por versão: `utm_campaign` em `scripts/count-subscriptions-by-utm.ts`.
-- Com menos de 90 pessoas por versão, o resultado é uma pista.
+- Enviados e cliques: o broadcast da conta dos cursos, comparando também sem Hotmail e Outlook (vjpixel/fluxo-criativo#53).
+- Assinaturas: `utm_campaign` em `scripts/count-subscriptions-by-utm.ts`.
