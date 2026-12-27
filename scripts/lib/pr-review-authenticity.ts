@@ -317,11 +317,16 @@ const HIGH_CONFIDENCE_FINDING_RE = (() => {
   const label = `(?:(?:confian[cç]a|confidence)${sep})?`;
   const sev = "(?<![\\p{L}\\p{N}])P[0-3](?![\\p{L}\\p{N}])";
   const high = "(?<![\\p{L}\\p{N}])(?:alta|high)(?![\\p{L}\\p{N}])";
-  // #17139: "0" nega em qualquer posição ("há 0 P1", "2 P2 e 0 P1"), menos como valor de código de saída
-  // ("exit: 0 P1 …" é achado). "Resultado: 0 P1 de confiança alta quebra" é ambíguo com a negação legítima
-  // "Resultado: 0 P1 …": aceito como negação. "#0" e "1.0" não são o número zero.
-  const exitWord = "(?<![\\p{L}\\p{N}])(?:exit(?:[ _-]?(?:code|status))?|c[oó]digo(?: de (?:saída|retorno))?|code|status|rc)";
-  const zero = `(?<![\\p{L}\\p{N}#]|\\p{N}[.,])(?<!${exitWord}[ \\t]*[:=(\\[]?[ \\t]*)0`;
+  // #17139: "0" nega em qualquer posição ("há 0 P1", "2 P2 e 0 P1"), menos como valor de código de saída,
+  // linha, índice ou timeout ("exit: 0 P1 …", "linha 0 P1 …" são achado). "#0", "$0" e "1.0" não são o número zero.
+  // Limite: a lista de palavras é fechada. Outra redação ("terminou em 0 P1 …", "Resultado: 0 P1 … quebra")
+  // ainda é lida como negação e esconde o achado; a tag padrão "[alta, P2]" não passa por aqui.
+  // Na dúvida, incluir a palavra: o erro seguro é contar o finding.
+  const exitWord =
+    "(?<![\\p{L}\\p{N}])(?:exit(?:[ _-]?(?:code|status))?|c[oó]digo(?: de (?:sa[ií]da|retorno))?|code|status|rc|errno" +
+    "|sa(?:i|iu|[ií]da) com|sa[ií]da|retorn(?:a|ou|o)|returns?|returned|linha|line|[ií]ndice|index|item|timeout)";
+  const exitSep = "[ \\t]*(?:(?:={1,3}|[:(\\[]|is|was|é|foi)[ \\t]*)?";
+  const zero = `(?<![\\p{L}\\p{N}#$]|\\p{N}[.,])(?<!${exitWord}${exitSep})0`;
   const negator = `(?:nenhum|sem|zero|n[aã]o (?:há|encontrei)|${zero})`;
   // #17117: vírgula só conta em lista fechada por "ou/e/nem": em "sem P2, P1 de confiança alta", o P1 é achado.
   // #17120: hífen/travessão só colados ("P0-P3"); solto ("Sem P0 — P1 …") separa oração. Espaço, só na barra.

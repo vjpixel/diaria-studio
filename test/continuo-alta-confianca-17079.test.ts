@@ -81,7 +81,7 @@ describe("#17079: finding de confiança alta no review", () => {
     }
   });
 
-  it("#17120: hífen/travessão solto e \"0\" no meio da frase não negam", () => {
+  it("#17120: hífen/travessão solto e \"0\" de código de saída não negam", () => {
     for (const text of [
       "Sem P0 — P1 de confiança alta: x",
       "Sem P0 – P1 de confiança alta: x",
@@ -114,6 +114,17 @@ describe("#17079: finding de confiança alta no review", () => {
       "PR #0 P1 de confiança alta: x",
       "versão 1.0 P1 de confiança alta: x",
       "10 P1 de confiança alta",
+      "código de saida 0 P1 de confiança alta: x",
+      "exit code is 0 P1 de confiança alta",
+      "exit == 0 P1 de confiança alta",
+      "saiu com 0 P1 de confiança alta",
+      "retorna 0 P1 de confiança alta",
+      "errno 0 P1 de confiança alta",
+      "linha 0 P1 de confiança alta",
+      "índice 0 P1 de confiança alta",
+      "item 0 P1 de confiança alta",
+      "timeout 0 P1 de confiança alta",
+      "$0 P1 de confiança alta",
     ]) {
       assert.equal(hasPendingHighConfidenceFinding([review(text)]), true, text);
     }
