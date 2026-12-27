@@ -13,7 +13,9 @@
 //
 // LIMITES (além dos de cada guard): `Start-Process gh -ArgumentList …`,
 // `pwsh -EncodedCommand`, `pwsh -Command` sem aspas, here-string por variável
-// entregue a `iex`; aba reaproveitada do terminal usa o cwd da sessão.
+// entregue a `iex`; aba reaproveitada do terminal usa o cwd da sessão. Atribuição
+// (#17150): não são lidas a destruturação sem `$` no início do alvo (`${a b} =`,
+// `@{…}`) nem atributo quebrado em várias linhas na mesma atribuição.
 //
 // O consumo de concessão de merge (PostToolUse) só existe no Bash: por isso o
 // payload leva `other_shell_tool`, e o guard de merge nega quando há concessão viva.
@@ -44,6 +46,18 @@ function flattenPowerShellSpans(command) {
   });
 }
 
+// Alvo de atribuição com o que vem antes dele: atributos (`[ValidateNotNull()]`)
+// e tipos (`[string]`, `[List[string]]`); depois `$x`, `$x.y` ou `$x[0]` (#17150).
+const PS_ATTRIBUTE = String.raw`\[[A-Za-z][\w.]*\((?:"[^"\n]*"|'[^'\n]*'|[^()"'\n]|\([^()\n]*\))*\)\]`;
+const PS_TYPE = String.raw`\[[A-Za-z][\w.]*(?:\[[\w., \[\]]*\])?\]`;
+const PS_TARGET = String.raw`(?:(?:${PS_ATTRIBUTE}|${PS_TYPE})[^\S\n]*)*\$[\w:]+(?:\.\w+|\[[^\]\n]*\])*`;
+// `$a, [string]$b = $c = gh …`: um ou mais grupos de alvos, só antes do `gh`
+const PS_ASSIGNMENT = new RegExp(
+  String.raw`(^|[;|\n{(][^\S\n]*)(?:${PS_TARGET}(?:[^\S\n]*,[^\S\n]*${PS_TARGET})*[^\S\n]*\+?=[^\S\n]*)+` +
+    String.raw`(?=&|["']?[\w.:\\/-]*\bgh(?:\.exe)?\b)`,
+  "g",
+);
+
 /** Comando PowerShell na forma que os guards de Bash leem. */
 export function powershellToBash(command) {
   const flat = flattenPowerShellSpans(command)
@@ -59,10 +73,7 @@ export function powershellToBash(command) {
     // do `gh`, para não partir `repos/{owner}/{repo}`
     .replace(/(?<![\w$/])\{(?=[^\S\n]*(?:&[^\S\n]*)?gh\b)/g, " ; ")
     // `$r.x = gh …`, `$r += gh …`, `[string]$r = & "…/gh.exe" …`: o que roda é o `gh`
-    .replace(
-      /(^|[;|\n{(][^\S\n]*)(?:\[[A-Za-z][\w.]*(?:\[[\w., \[\]]*\])?\][^\S\n]*)*\$[\w:]+(?:\.\w+|\[[^\]\n]*\])*[^\S\n]*\+?=[^\S\n]*(?=&|["']?[\w.:\\/-]*\bgh(?:\.exe)?\b)/g,
-      "$1",
-    );
+    .replace(PS_ASSIGNMENT, "$1");
   return fromPowerShell(flat).replace(/(?<![\w.-])gh\.(?:exe|cmd)\b/gi, "gh");
 }
 

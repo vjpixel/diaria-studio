@@ -238,15 +238,22 @@ function notice(file, what, outcome = "guard sem decisão nesta chamada") {
  */
 function runInWorker(guard, raw, hooksDir) {
   let worker;
-  const stop = () => {
+  // #17150: depois da resposta (ou do encerramento pedido aqui), `exit`/`error`
+  // não viram aviso: `notice()` escreve no stderr antes de `finish` descartar.
+  let settled = false;
+  let stopped = false;
+  const terminate = () => {
     try {
       worker?.terminate();
     } catch {
       // já saiu
     }
   };
+  const stop = () => {
+    stopped = true;
+    terminate();
+  };
   const done = new Promise((resolve) => {
-    let settled = false;
     const finish = (value) => {
       if (settled) return;
       settled = true;
@@ -254,7 +261,7 @@ function runInWorker(guard, raw, hooksDir) {
       resolve(value);
     };
     const timer = setTimeout(() => {
-      stop();
+      terminate();
       finish({ out: "", notice: notice(guard.file, `passou de ${guard.timeoutMs} ms`) });
     }, guard.timeoutMs);
     try {
@@ -273,8 +280,11 @@ function runInWorker(guard, raw, hooksDir) {
     worker.on("message", (m) =>
       finish(m?.error !== undefined ? { out: "", notice: notice(guard.file, String(m.error)) } : { out: String(m?.out ?? "") }),
     );
-    worker.on("error", (err) => finish({ out: "", notice: notice(guard.file, `falhou (${err?.message ?? err})`) }));
-    worker.on("exit", () => finish({ out: "", notice: notice(guard.file, "saiu sem resposta") }));
+    const fail = (what) => {
+      if (!settled && !stopped) finish({ out: "", notice: notice(guard.file, what) });
+    };
+    worker.on("error", (err) => fail(`falhou (${err?.message ?? err})`));
+    worker.on("exit", () => fail("saiu sem resposta"));
   });
   return { done, stop };
 }
