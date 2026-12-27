@@ -671,7 +671,7 @@ describe("wiring da skill /diaria-edicao (#5744)", () => {
   // em background é 30min e o harness mata o run no meio do Stage 2 numa
   // edição com Stage 1 longo (261006). O Passo 2 precisa mandar
   // run_in_background E timeout: 7200000 na mesma instrução.
-  it("#9677: Passo 2 manda timeout: 7200000 junto do run_in_background", () => {
+  const lerPasso2 = (): string => {
     const skill = readFileSync(
       join(import.meta.dirname, "..", ".claude", "skills", "diaria-edicao", "SKILL.md"),
       "utf8",
@@ -679,10 +679,13 @@ describe("wiring da skill /diaria-edicao (#5744)", () => {
     const start = skill.indexOf("## Passo 2 ");
     assert.ok(start >= 0, "SKILL.md precisa ter a seção ## Passo 2");
     const end = skill.indexOf("\n## ", start + 1);
-    const passo2 = skill.slice(start, end === -1 ? undefined : end);
-    // Só os comandos de spawn: o `--check-image-generators` (#17260) vem antes
-    // e roda em foreground.
-    const cmdIdx = passo2.search(/npx tsx scripts\/run-edition-stages\.ts --edition \$1 --(?:stage4-pre-gate|through)/);
+    return skill.slice(start, end === -1 ? undefined : end);
+  };
+
+  const exigirBackgroundAntesDoSpawn = (passo2: string): void => {
+    // Toda menção ao comando conta como spawn, menos a da checagem
+    // `--check-image-generators` (#17260), que roda em foreground.
+    const cmdIdx = passo2.search(/npx tsx scripts\/run-edition-stages\.ts(?![^\n`]*--check-image-generators)/);
     assert.ok(cmdIdx >= 0, "Passo 2 precisa invocar run-edition-stages.ts");
     // A instrução de parâmetros do Bash tem que vir ANTES do bloco do comando
     // (é o que a sessão lê ao montar a chamada) e carregar os dois juntos.
@@ -694,6 +697,30 @@ describe("wiring da skill /diaria-edicao (#5744)", () => {
         l,
         /timeout:\s*7200000/,
         `instrução de background sem timeout explícito (default 30min mata o run, #9677): ${l}`,
+      );
+    }
+  };
+
+  it("#9677: Passo 2 manda timeout: 7200000 junto do run_in_background", () => {
+    exigirBackgroundAntesDoSpawn(lerPasso2());
+  });
+
+  it("#9677: spawn antes da instrução de background reprova, em qualquer forma do comando", () => {
+    const passo2 = lerPasso2();
+    const marco = "**Rodar PRIMEIRO, antes de ler `orchestrator.md`:**";
+    assert.ok(passo2.includes(marco), "linha usada como ponto de inserção sumiu");
+    for (const args of [
+      "--edition {AAMMDD} --stage4-pre-gate",
+      "--edition $1 --session-supervised --stage4-pre-gate",
+      "--edition $1",
+    ]) {
+      const comando = `npx tsx scripts/run-edition-stages.ts ${args}`;
+      // Função no replace: em string, `$1` seria lido como grupo de captura.
+      const mutado = passo2.replace(marco, () => `\`${comando}\``);
+      assert.throws(
+        () => exigirBackgroundAntesDoSpawn(mutado),
+        /run_in_background: true antes do comando/,
+        comando,
       );
     }
   });

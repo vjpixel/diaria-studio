@@ -191,6 +191,6 @@ describe("#17260 /diaria-edicao", () => {
     const spawnNoGates = skill.indexOf("run-edition-stages.ts --edition $1 --through 3");
     assert.ok(check >= 0, "skill não roda --check-image-generators");
     assert.ok(check < spawn && check < spawnNoGates, "a checagem precisa vir antes dos dois spawns");
-    assert.match(skill.slice(check - 300, check + 600), /foreground[\s\S]*AVISO[\s\S]*ao editor/);
+    assert.match(skill.slice(check - 300, check + 600), /foreground[\s\S]*AVISO[\s\S]*ao editor[\s\S]*seguir sem esperar resposta/);
   });
 });
