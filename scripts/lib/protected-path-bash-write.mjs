@@ -217,10 +217,12 @@ function newCmd(pipeline) {
  * onde vem o stdin (#17170). Substituição de comando (`$(...)`, crase) e
  * subshell viram comandos próprios, também dentro de aspas duplas (#12894).
  */
-export function tokenizeShell(src) {
+export function tokenizeShell(src, { inlineSubst = false } = {}) {
   const cmds = [];
   if (typeof src !== "string") return cmds;
-  scanShell(src, 0, null, cmds, { pipeline: 0 }, 0);
+  // `inlineSubst` (#17191): `$(...)`, crase e `<(...)` sem aspas ficam como
+  // palavra do comando de fora, em vez de parti-lo em pedaços.
+  scanShell(src, 0, null, cmds, { pipeline: 0, inlineSubst }, 0);
   return cmds;
 }
 
@@ -423,6 +425,16 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
         if (!closed) i = n;
       }
       continue;
+    }
+    if (ctx.inlineSubst && depth < MAX_QUOTED_SUBST_DEPTH) {
+      const process = (ch === "<" || ch === ">") && src[i + 1] === "(";
+      const open = process || (ch === "$" && src[i + 1] === "(") ? 2 : ch === "`" ? 1 : 0;
+      if (open) {
+        const end = scanShell(src, i + open, ch === "`" ? "`" : ")", cmds, ctx, depth + 1);
+        appendWord(src.slice(i, end));
+        i = end;
+        continue;
+      }
     }
     if (ch === "$" && src[i + 1] === "(") {
       groups.push(groups.at(-1) ?? null);
