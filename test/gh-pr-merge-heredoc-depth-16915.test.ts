@@ -10,7 +10,9 @@ import { findGhPrMergeInvocations } from "../.claude/hooks/lib/gh-pr-merge-comma
 const find = (command: string) => findGhPrMergeInvocations(command, { aliases: new Map() });
 
 const PROSE = "// usa `$(` no texto\n".repeat(6);
-const TAIL = [
+const TAIL = ["grep -n 'inicio' scripts/lib/x.ts", "sed -i '2,5d' scripts/lib/x.ts"].join("\n");
+// A forma do relato: com `$` na cauda ela volta a ser negada (falso positivo aceito).
+const REPORTED_TAIL = [
   "START=$(grep -n 'inicio' scripts/lib/x.ts | cut -d: -f1)",
   "END=$(grep -n 'fim' scripts/lib/x.ts | cut -d: -f1)",
   'sed -i "$((START+1)),$((END-1))d" scripts/lib/x.ts',
@@ -22,11 +24,29 @@ test("#16915: mínimo que disparava (crase + $( repetidos e uma linha depois do 
   assert.deepEqual(find("cat > x <<'E'\n" + "`$(` ".repeat(6) + "\nE\nA=1"), []);
 });
 
-test("#16915: forma do relato, com mais de 2000 caracteres, não é merge", () => {
+test("#16915: prosa com mais de 2000 caracteres e cauda literal não é merge", () => {
   const command = build(PROSE + "const x = 1;\n".repeat(150));
   assert.ok(command.length > 2000);
   assert.deepEqual(find(command), []);
   assert.deepEqual(find(build(PROSE, 'S=/tmp/s; cat <<"EOF" > $S/bloco.ts')), []);
+  assert.ok(find(build(PROSE, undefined, REPORTED_TAIL)).length > 0);
+});
+
+test("#16915: saída de grep não chega ao sed nem à aritmética", () => {
+  const deep = `: ${"$( ".repeat(10)}g{h..h} pr m{e..e}rge 5; : zzz${" )".repeat(10)}\n`;
+  const assign = "A=$(grep -n zzz d | cut -d: -f1)\n";
+  for (const command of [
+    // nome de arquivo devolvido pelo grep sobre diretório
+    build(deep, "cat > 'd/x[$(cd d;bash x*)]+1.z' <<'EOF'", `${assign}sed -n "$((A+1))p" f.txt`),
+    build(deep, "cat > '1e/x;cd 1e;bash x*;#.z' <<'EOF'", `${assign}sed -n "\${A}p" f.txt`),
+    // mensagem "Binary file …" avaliada como aritmética
+    build(deep, "Binary='x[$(bash /tmp/x.sh)]'; cat > /tmp/x.sh <<'EOF'", `${assign}sed -n "$((A+1))p" f.txt`),
+    // opções do ugrep que executam comando
+    ...["--filter='sh:sh %'", "'--filter=sh:sh %'", "--pager=sh", "--view=sh", "--config=/tmp/x.sh", "---/tmp/x.sh", "-Q"]
+      .map((opt) => build(deep, "cat > /tmp/x.sh <<'EOF'", `grep ${opt} x /tmp/x.sh`)),
+  ]) {
+    assert.ok(find(command).length > 0, command);
+  }
 });
 
 test("#16915: merge escondido nas mesmas formas continua negado", () => {

@@ -1989,44 +1989,32 @@ const INERT_CAT_HEAD_RES = [`'([A-Za-z_]+)'`, `"([A-Za-z_]+)"`].flatMap((delim) 
 
 // Allowlist da cauda: o filtro de texto não vê nome montado por expansão, então
 // o corpo só sai quando nada depois do fecho pode executar o arquivo gravado.
-// Uma linha por comando, sem pipe, redirect, `;`, `&&` nem substituição fora das
-// formas abaixo. `$((…))` avalia o VALOR da variável como expressão (um índice
-// de array ali executa comando), e o `sed` tem o comando `e`: os dois só recebem
-// variável que a própria cauda encheu com número de linha. A lista de nomes não
-// casa nenhum especial do bash (`_`, `BASH_*`).
-const TAIL_NAME = String.raw`(?:START|END|INI|FIM|BEGIN|LINE|[A-Z]|[a-z][a-z0-9]*)[0-9]*`;
-const TAIL_FILE = String.raw`(?!-)[A-Za-z0-9_./@+,%-]+`;
-const TAIL_NUMBER_RE = new RegExp(
-  `^(${TAIL_NAME})=(?:[0-9]+|\\$\\(grep -n (?!["']?-)${SIMPLE_ARG} ${TAIL_FILE} \\| cut -d: -f1` +
-    `(?: \\| (?:head|tail) (?:-1|-n ?1))?\\))$`,
-);
-const TAIL_ADDR = String.raw`(?:[0-9]+|\$${TAIL_NAME}|\$\{${TAIL_NAME}\}|\$\(\(${TAIL_NAME}(?: ?[+-] ?[0-9]+)?\)\))`;
+// Uma linha por comando, só com argumentos literais: nenhum `$` nem crase na
+// cauda inteira. Conteúdo vindo de variável chega a `$((…))` (índice de array
+// executa comando) ou ao script do `sed` (comando `e`), e o que a variável
+// recebe não é previsível pelo texto. O `grep` do Claude Code é o ugrep, que
+// executa comando por opção longa (`--filter`, `--pager`, `--view`, `--config`,
+// `---ARQ`): dele só passam as flags curtas listadas.
+const TAIL_NUMBER_RE = new RegExp(`^${SAFE_ASSIGN_NAME}=[0-9]+$`);
 const TAIL_SED_RE = new RegExp(
-  `^sed -[in] (?:"(${TAIL_ADDR}(?:,${TAIL_ADDR})?)[dp]"|'[0-9]+(?:,[0-9]+)?[dp]')(?: ${TAIL_FILE})+$`,
+  String.raw`^sed -[in] (?:"[0-9]+(?:,[0-9]+)?[dp]"|'[0-9]+(?:,[0-9]+)?[dp]')(?: (?!["']?-)${SIMPLE_ARG})+$`,
 );
-const TAIL_READ_RE = new RegExp(`^(?:grep|cut|wc|head|tail)${VAR_ARGS}$`);
+const TAIL_GREP_RE = new RegExp(
+  String.raw`^grep(?: (?:-[cEFhHilnoqrsvwxe]+|-[ABCm] ?[0-9]+|(?!["']?-)${SIMPLE_ARG}))+$`,
+);
+const TAIL_READ_RE = new RegExp(`^(?:cut|wc|head|tail)${ARGS}$`);
 const TAIL_ECHO_RE = new RegExp(`^echo${ARGS}$`);
 // Sem extensão, o arquivo gravado pode se chamar `grep` numa pasta do PATH.
 const HEAD_TARGET_EXT_RE = /\.[A-Za-z0-9]+["']?(?: <<["'][A-Za-z_]+["'])?$/;
 
 /** `null` = há linha fora da allowlist; `runs` = a cauda chama programa externo. */
 function inertTail(lines) {
-  const numbers = new Set();
   let runs = false;
   for (const raw of lines) {
+    if (/[$`]/.test(raw)) return null;
     const line = raw.trim();
-    if (line === "" || TAIL_ECHO_RE.test(line)) continue;
-    const assign = TAIL_NUMBER_RE.exec(line);
-    if (assign) {
-      numbers.add(assign[1]);
-      if (line.includes("$(")) runs = true;
-      continue;
-    }
-    const sed = TAIL_SED_RE.exec(line);
-    if (sed) {
-      const used = [...(sed[1] ?? "").matchAll(/\$[({]*([A-Za-z_][A-Za-z0-9_]*)/g)];
-      if (!used.every((u) => numbers.has(u[1]))) return null;
-    } else if (!TAIL_READ_RE.test(line)) return null;
+    if (line === "" || TAIL_ECHO_RE.test(line) || TAIL_NUMBER_RE.test(line)) continue;
+    if (!TAIL_SED_RE.test(line) && !TAIL_GREP_RE.test(line) && !TAIL_READ_RE.test(line)) return null;
     runs = true;
   }
   return { runs };
