@@ -225,7 +225,7 @@ Tabela de mapeamento erro → credencial:
 | `reason: "local_error"` (legado `gmail_mcp_error`) no inbox drain | Nenhuma — falha local (config, gravação de `data/inbox.md`/cursor) | Ler o campo `error` e corrigir a causa local |
 | Erro de auth em `mcp__claude_ai_Gmail__*` (`review-test-email`) | Gmail MCP | Re-conectar em claude.ai |
 | `codex-image.js` ou `antigravity-image.js` falha no Stage 3 | Login do Codex ou do `agy` | `codex login`, ou refazer o login do `agy` (`docs/codex-image-setup.md`, `docs/antigravity-image.md`) |
-| `Authentication error` em Cloudflare, em script local | `CLOUDFLARE_API_TOKEN` | Rotação seção CF |
+| `Authentication error` em Cloudflare, em script local | `CLOUDFLARE_WORKERS_TOKEN` do `.env` (scripts da pipeline) ou `CLOUDFLARE_API_TOKEN` (`redate-edition.ts`, `d1-locks-setup.ts`, `cloudflare-image.js`) | Rotação da seção de cada um |
 | `Authentication error` em Cloudflare, no CI (`wrangler deploy`) | `CLOUDFLARE_WORKERS_TOKEN` (secret do GitHub) | Rotação seção `CLOUDFLARE_WORKERS_TOKEN` |
 | Clarice retorna 401/403 | `CLARICE_API_KEY` | Rotação seção Clarice |
 | `/diaria-atualiza-audiencia` falha auth | Beehiiv MCP | Re-conectar em claude.ai |
