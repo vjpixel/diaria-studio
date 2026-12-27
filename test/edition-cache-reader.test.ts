@@ -599,6 +599,40 @@ describe("filterPublicEditionsWithWarning (#8233 — isPublicEdition + aviso agr
     }
   });
 
+  it("#17145: edição real com título começando em 'Teste' é pública; envio de teste segue fora", () => {
+    const normalize = (subject: string, slug: string, isPublic: boolean) =>
+      normalizeKitBroadcast({
+        id: 1,
+        subject,
+        status: "completed",
+        published_at: "2026-12-23T09:00:00Z",
+        public: isPublic,
+        public_url: `https://diar.ia.br/p/${slug}`,
+      } as Parameters<typeof normalizeKitBroadcast>[0]);
+
+    // 261223
+    const real = normalize(
+      "Teste: chatbot elogia segredo de falsa adolescente",
+      "teste-chatbot-elogia-segredo-de-falsa-adolescente",
+      true,
+    );
+    assert.equal(nonPublicEditionReason(real), null);
+
+    // Envio de teste real do cache (26/08/2026).
+    const teste = normalize(
+      "[teste] Seu chatbot pode ter lido propaganda israelense",
+      "teste-seu-chatbot-pode-ter-lido-propaganda-israele",
+      false,
+    );
+    assert.equal(nonPublicEditionReason(teste), "teste");
+
+    // Qualquer um dos dois sinais sozinho já barra.
+    assert.equal(nonPublicEditionReason({ ...teste, public: true }), "teste");
+    assert.equal(nonPublicEditionReason({ ...real, public: false }), "teste");
+    // Sem assunto/título não há como confirmar que é edição.
+    assert.equal(nonPublicEditionReason({ slug: real.slug, public: true }), "teste");
+  });
+
   it("sem nada a excluir, não imprime warning nenhum", () => {
     const posts = [{ slug: "260715-normal" }];
     const originalWrite = process.stderr.write;
