@@ -88,14 +88,20 @@ DRY_RUN=0
 RESYNC=0
 FORCE=0
 ALLOW_FOREIGN=0
+# Modo pedido na linha (vazio = nenhum); a nova tentativa do #17221 o respeita.
+RESYNC_MODE=""
+prev_arg=""
 # `--allow-foreign-deletes` é deste script (#12979), nunca do rclone: sai da
 # lista de argumentos antes de qualquer chamada. O resto segue igual.
 for a in "$@"; do
   shift
+  if [ "$prev_arg" = --resync-mode ]; then RESYNC_MODE="$a"; fi
+  prev_arg="$a"
   case "$a" in
+    --resync-mode=*) RESYNC_MODE="${a#*=}"; RESYNC=1 ;;
     --allow-foreign-deletes) ALLOW_FOREIGN=1; continue ;;
     --dry-run|-n) DRY_RUN=1 ;;
-    --resync|-1|--resync-mode|--resync-mode=*) RESYNC=1 ;;
+    --resync|-1|--resync-mode) RESYNC=1 ;;
     --force|--force=true) FORCE=1 ;;
   esac
   set -- "$@" "$a"
@@ -344,7 +350,6 @@ sessions_only_divergence() {
     /^sessions\/[^:]+: Failed to copy: .*lstat [^:]*\/sessions\/[^:]+: no such file or directory$/ {
       msg = $0; sub(/^sessions\/[^:]+: Failed to copy: /, "", msg); copy[msg] = 1; next
     }
-    /: not deleting (files|directories) as there were IO errors$/ { next }
     /^Bisync aborted[.] Must run --resync to recover[.]$/ { aborted = 1; next }
     /^Bisync critical error: / {
       msg = $0; sub(/^Bisync critical error: /, "", msg)
@@ -601,11 +606,16 @@ while [ "$RC" -eq 7 ] && [ "$DRY_RUN" -eq 0 ]; do
       break
     fi
     sessions_attempt=$((sessions_attempt + 1))
-    echo "gdrive-bisync: --resync saiu 7 e so arquivos de sessions/ divergiram (mudaram durante a copia) — nova tentativa $sessions_attempt/$SESSIONS_RETRY_MAX, com --resync-mode newer (#17221)" >&2
-    echo "gdrive-bisync: aviso — a nova tentativa une os dois lados: em arquivo diferente vence o mtime mais novo, e arquivo apagado em um lado desde a tentativa anterior pode voltar do outro (#12444)" >&2
-    # `newer` fica para o resto da rodada (inclusive um retry de 401): o modo
-    # default (path1) sobrescreveria com o Drive o que a sessão acabou de gravar.
-    set -- "$@" --resync --resync-mode newer
+    # Sem modo na linha, a nova tentativa usa `newer`: o default (path1)
+    # sobrescreveria com o Drive o que a sessão acabou de gravar. O `--resync`
+    # já está na linha (é o que ligou RESYNC). O `set --` roda uma vez só e
+    # vale para o resto da rodada (inclusive um retry de 401).
+    if [ -z "$RESYNC_MODE" ]; then
+      set -- "$@" --resync-mode newer
+      RESYNC_MODE=newer
+    fi
+    echo "gdrive-bisync: --resync saiu 7 e so arquivos de sessions/ divergiram (mudaram durante a copia) — nova tentativa $sessions_attempt/$SESSIONS_RETRY_MAX, com --resync-mode $RESYNC_MODE (#17221)" >&2
+    echo "gdrive-bisync: aviso — a nova tentativa une os dois lados: em arquivo diferente vale o --resync-mode $RESYNC_MODE, e arquivo apagado em um lado desde a tentativa anterior pode voltar do outro (#12444)" >&2
     run_bisync "$@"
     echo "gdrive-bisync: nova tentativa $sessions_attempt/$SESSIONS_RETRY_MAX terminou com exit $RC (#17221)" >&2
     continue

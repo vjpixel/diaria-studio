@@ -127,8 +127,36 @@ describe("--resync de data/ com sessão gravando (#17221)", { skip: process.plat
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.calls.length, 2);
     assert.doesNotMatch(r.calls[0], /--resync-mode/);
-    assert.match(r.calls[1], /--resync --resync --resync-mode newer$/);
+    assert.match(r.calls[1], / --resync --resync-mode newer$/);
+    assert.equal(r.calls[1], `${r.calls[0]} --resync-mode newer`);
     assert.match(r.stderr, /nova tentativa 1\/3/);
+  });
+
+  it("--resync-mode explícito é mantido na nova tentativa, nas duas formas", () => {
+    for (const args of [["--resync", "--resync-mode", "path2"], ["--resync", "--resync-mode=path2"], ["--resync-mode", "path2"]]) {
+      const r = run([fail(outOfSync(size(S))), OK], { args });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.calls.length, 2, args.join(" "));
+      assert.equal(r.calls[1], r.calls[0], args.join(" "));
+      assert.doesNotMatch(r.calls[1], /--resync-mode[ =]newer/);
+      assert.match(r.stderr, /com --resync-mode path2 /);
+    }
+  });
+
+  it("os argumentos não se acumulam entre as novas tentativas", () => {
+    const r = run([fail(outOfSync(size(S)))]);
+    assert.equal(r.calls.length, 4);
+    assert.equal(r.calls[1], `${r.calls[0]} --resync-mode newer`);
+    assert.equal(r.calls[2], r.calls[1]);
+    assert.equal(r.calls[3], r.calls[1]);
+  });
+
+  it("linha panic/Fatal error/CRITICAL derruba sem retentar", () => {
+    for (const line of ["panic: runtime error", "Fatal error: unknown flag", "fatal error: out of memory", `2026/12/23 15:34:02 CRITICAL: falha`]) {
+      const r = run([fail(outOfSync(size(S), line)), OK]);
+      assert.equal(r.status, 7, line);
+      assert.equal(r.calls.length, 1, line);
+    }
   });
 
   it("arquivo presente só de um lado em sessions/ também retenta", () => {
@@ -222,6 +250,15 @@ describe("--resync de data/ com sessão gravando (#17221)", { skip: process.plat
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.calls.length, 3);
     assert.match(r.calls[2], /--resync-mode newer$/);
+  });
+
+  it("401 primeiro e sessions/ depois: as duas novas tentativas rodam", () => {
+    const auth = [`${AT}Bisync critical error: couldn't list directory: googleapi: Error 401: authError`, ABORTED];
+    const r = run([fail(auth), fail(outOfSync(size(S))), OK]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.calls.length, 3);
+    assert.equal(r.calls[1], r.calls[0]);
+    assert.equal(r.calls[2], `${r.calls[0]} --resync-mode newer`);
   });
 
   it("filtro (#13688): o novo fica se a nova tentativa sai 0; o anterior volta se esgota", () => {

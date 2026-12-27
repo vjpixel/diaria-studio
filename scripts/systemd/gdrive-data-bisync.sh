@@ -78,8 +78,15 @@
 # herdável: é o mesmo binário nos dois bisyncs (default ~/.local/bin/rclone).
 #
 # Uso manual (no `300`, timer parado para --resync/--force):
-#   sh scripts/systemd/gdrive-data-bisync.sh --resync
+#   sh scripts/systemd/gdrive-data-bisync.sh --resync --resync-mode newer
 #   sh scripts/systemd/gdrive-data-bisync.sh --dry-run
+#
+# `--resync` de data/ (#17221): passe `--resync-mode newer`. Sem modo, o
+# default (path1) pode sobrescrever com o Drive, já na 1ª tentativa, o que uma
+# sessão gravou. Com as novas tentativas são até 4 rodadas de ~17 min: passa de
+# 1 h, acima dos 30 min de atraso do alarme (scripts/lib/gdrive-sync-alarm.ts),
+# que pode disparar durante o resync. Tentativa abortada e depois recuperada
+# deixa `last-abort.json` recente.
 
 set -u
 
