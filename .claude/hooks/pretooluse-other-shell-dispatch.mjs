@@ -14,8 +14,8 @@
 // LIMITES (além dos de cada guard): `Start-Process gh -ArgumentList …`,
 // `pwsh -EncodedCommand`, `pwsh -Command` sem aspas, here-string por variável
 // entregue a `iex`; aba reaproveitada do terminal usa o cwd da sessão. Atribuição
-// (#17150): não são lidas a destruturação sem `$` no início do alvo (`${a b} =`,
-// `@{…}`) nem atributo quebrado em várias linhas na mesma atribuição.
+// (#17150): não são lidos o alvo entre chaves (`${nome com espaço} = gh …`) nem
+// atributo quebrado em várias linhas antes do `$x`.
 //
 // O consumo de concessão de merge (PostToolUse) só existe no Bash: por isso o
 // payload leva `other_shell_tool`, e o guard de merge nega quando há concessão viva.
