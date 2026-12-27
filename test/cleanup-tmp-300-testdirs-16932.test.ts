@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { existsSync, lstatSync, lutimesSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { collectStaleTestDirs, collectStaleTsxCache, collectTestPrefixes, pathsInUse } from "../scripts/cleanup-tmp-300.ts";
+import { collectStaleTestDirs, collectStaleTsxCache, collectTestPrefixes, pathsInUse, removeDirs } from "../scripts/cleanup-tmp-300.ts";
 import { extractTmpPrefixes, matchTmpPrefix } from "../scripts/lib/tmp-cleanup.ts";
 import { tempDir } from "./_helpers/temp-dir.ts";
 import { linkNodeAsGh } from "./_helpers/fake-gh.ts";
@@ -47,6 +47,28 @@ describe("#16932 — prefixos de teste", () => {
   });
 });
 
+describe("#17278 — palavra comum de 6 letras não é sufixo do mkdtemp", () => {
+  it("exige dígito ou maiúscula no sufixo", () => {
+    const p = new Set(["capa-", "cover-"]);
+    assert.equal(matchTmpPrefix("capa-frames", p), null);
+    assert.equal(matchTmpPrefix("cover-images", p), null);
+    assert.equal(matchTmpPrefix("capa-aB3xYz", p), "capa-");
+    assert.equal(matchTmpPrefix("capa-framE1", p), "capa-");
+  });
+
+  it("o log lista cada diretório removido", () => {
+    const root = tempDir("cleanup-17278-");
+    const dirs = [join(root, "um"), join(root, "dois")];
+    for (const d of dirs) mkdirSync(d);
+    const lines: string[] = [];
+    assert.equal(removeDirs(dirs, (l) => lines.push(l)), 2);
+    for (const [i, d] of dirs.entries()) {
+      assert.equal(existsSync(d), false);
+      assert.ok(lines[i].endsWith(d), lines[i]);
+    }
+  });
+});
+
 describe("#16932 — collectStaleTestDirs", () => {
   it("só leva o parado, com prefixo de teste, sem .git e sem uso", () => {
     const root = tempDir("cleanup-16932-");
@@ -57,19 +79,19 @@ describe("#16932 — collectStaleTestDirs", () => {
       if (old) age(dir, 2 * DAY);
       return dir;
     };
-    const stale = make("x-test-aaaaaa");
-    make("x-test-bbbbbb", false);
-    make("alheio-cccccc");
-    const busy = make("x-test-dddddd");
-    const repo = make("x-test-eeeeee");
+    const stale = make("x-test-aaaaa1");
+    make("x-test-bbbbb1", false);
+    make("alheio-ccccc1");
+    const busy = make("x-test-ddddd1");
+    const repo = make("x-test-eeeee1");
     mkdirSync(join(repo, "sub", ".git"));
     age(repo, 2 * DAY);
-    const run = make("diaria-test-run-ffffff");
+    const run = make("diaria-test-run-fffff1");
     mkdirSync(join(run, "fixture", ".git"), { recursive: true });
     age(run, 2 * DAY);
-    const freshInside = make("x-test-gggggg");
+    const freshInside = make("x-test-ggggg1");
     writeFileSync(join(freshInside, "sub", "f"), "novo");
-    symlinkSync(stale, join(root, "x-test-hhhhhh"));
+    symlinkSync(stale, join(root, "x-test-hhhhh1"));
 
     const got = collectStaleTestDirs(root, new Set(["x-test-", "diaria-test-run-"]), [join(busy, "sub")]);
     assert.deepEqual(got.sort(), [run, stale].sort());
