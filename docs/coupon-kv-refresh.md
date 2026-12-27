@@ -39,7 +39,7 @@ Em **Settings > Secrets and variables > Actions**, criar os secrets (depois da m
 |---|---|
 | `STRIPE_API_KEY` | chave restrita read-only — **Coupons, Promotion Codes, Customers, Subscriptions, Charges = Read** (Promotion Codes é permissão separada de Coupons na UI da Stripe; sem ela o 1º call já dá 403). Mesma do `.env.example` |
 | `CLOUDFLARE_ACCOUNT_ID` | account id do Cloudflare |
-| `CLOUDFLARE_WORKERS_TOKEN` | token com permissão de escrita no namespace KV do dashboard (id `2f87d65d735c499ab8f465774d0167e2`, binding `STATS_CACHE` no worker) |
+| `CLOUDFLARE_WORKERS_TOKEN` | token do CI, o mesmo dos deploys (permissões em [`secret-rotation.md`](secret-rotation.md); um token só de KV quebraria os deploys). Aqui ele grava no namespace KV do dashboard (id `2f87d65d735c499ab8f465774d0167e2`, binding `STATS_CACHE` no worker) |
 
 Sem os secrets, o run falha com mensagem clara (sinal visível no Actions) e
 **não corrompe o KV**: faltando a chave Stripe, aborta antes de qualquer call;
