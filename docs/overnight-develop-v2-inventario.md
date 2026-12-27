@@ -73,7 +73,7 @@ Os hooks citados estão em `.claude/hooks/`, os scripts em `scripts/`.
 | 36 | `requer agent-eval:` | S+N | `check-agent-eval-required.ts` |
 | 37 | Ler thread por `read-issue-thread.ts` | S+N | |
 | 39 | Temporário só no scratchpad | S | |
-| 40 | Modelo local por `run-heavy.ts` | G | `block-heavy-model-outside-run-heavy.mjs` |
+| 40 | Modelo local só por `run-heavy.ts`, com `run_in_background`; saídas 137 (teto), 75 (tentar depois, nunca sem teto), 69 (reportar a causa) | G+S | `block-heavy-model-outside-run-heavy.mjs` barra só no Linux e não lê script avulso; a regra vale mesmo quando o hook não barra |
 | 41 | Clone e cache na pasta temporária da rodada | S+N | `cleanup-round-tmp.ts` |
 | 42 | Dado pessoal: nunca imprimir linhas | S | |
 | 43 | Espera com tempo máximo; `pgrep -f` | G+S | `block-handwritten-pr-checks-loop.mjs` |
@@ -128,6 +128,12 @@ Os hooks citados estão em `.claude/hooks/`, os scripts em `scripts/`.
 | Merge serial com lock por repo; grant escopado; corpo do commit por arquivo | G+N | `session-registry.ts merge-lock-*`/`grant-merge`, `consume-merge-grant-on-merge.mjs` |
 | Trem de merge | G+N | `run-merge-train.ts` |
 | Status terminal e PR gravados no plano após cada merge | G+N | `plan-record-merge.ts` (hoje só DV; vale para os dois) |
+| Pré-condição de merge: implementador retornou e self-review tratado, mesmo com CI verde pelo anúncio de PR (#13271) | N | só prosa |
+| Antes do merge serial, revalidar contra a base atual: atualizar a branch, testes afetados e conjuntos, Gate 2 no HEAD novo, reler o SHA da base com o lock em mãos, `--match-head-commit` (#10927) | N | `gh-pr-update-branch.ts`, `which-set-guards.ts`; só prosa |
+| CI vermelho: até 2 tentativas de fix (tail do log, nunca inteiro); persistiu, draft, comentário na issue e `draft-ci-vermelho` | N | `gh-failed-job-logs.ts`; `ci-queue-reawait.ts` trata a fila de runner à parte |
+| `Closes` ou `REFS` conferido no corpo para cada issue antes do merge (#5010); `Closes` só se o coordenador confirmou | N | `gh-pr-safe-edit.ts --body-file` |
+| Depois do merge, rotear com `route-issue.ts` e comentar toda issue que ficou em `REFS` com resíduo (#6437) | N | `route-issue.ts`; resíduo despachável na rodada volta à fila |
+| PR que não vai ser mergeada por precisar do editor leva a label `retido-para-editor` na hora (#16207) | G+N | `check-pr-retido-gate.ts`, `check-pr-terminal-state.ts` |
 | Vocabulário fechado de `pulada`; toda issue trabalhada ou bloqueada comentada | G+N | `check-overnight-comment-coverage.ts`; validadores de motivo (um por skill) |
 | Mudança de elegibilidade vira pendência de re-triagem | G+N | `check-state-changed-pending.ts` |
 | Re-varredura sem cap; status terminal não se reescolhe | G+N | `check-overnight-fila-convergence-gate.ts` |
@@ -135,6 +141,7 @@ Os hooks citados estão em `.claude/hooks/`, os scripts em `scripts/`.
 | Gates de fim de rodada (re-triagem, cobertura, estado de PR, label de decisão, bloqueio caducado, lint) | G+N | **um script agregador** que roda todos e lista o que falta |
 | Relatório, registro no Studio, custo em tokens, razão adição:remoção, timeline | G+N | `subagent-usage-metrics.ts`, `check-overnight-token-instrumentation.ts`, `measure-round-diff-stats.ts`, `render-overnight-timeline.ts`, `register-report.ts`; candidato a um gerador único |
 | Fim: soltar claims, encerrar registro, limpar worktrees e temporários, conferir árvore limpa | G+N | `session-registry.ts end`, `cleanup-merged-worktrees.ts`, `cleanup-round-tmp.ts` |
+| Antes de encerrar, conferir processos em segundo plano da sessão e parar por `TaskStop` (ou PID); o que não sair entra no relatório, e nunca se afirma que nada roda (#16795) | G+N | `check-session-background-processes.ts` |
 | MCP ou halt: banner; segredo só em `.env`; #633 e #573 | N | |
 
 ## 5. Só overnight
@@ -145,6 +152,8 @@ Os hooks citados estão em `.claude/hooks/`, os scripts em `scripts/`.
 | `--agendado`: sem pergunta alguma, registro desassistido, Agent em foreground, sem plano a confirmar, threads resolvidas pelo trem | ON | bloco curto de diferenças; `deny-permission-overnight-autonomous.mjs` |
 | `--dry-run`, `--bugs`, `--priority` | ON | |
 | Sync e PRs remanescentes de autoria da skill | ON | |
+| Nunca auto-mergear PR que a skill não criou; exceções: o pickup abaixo e a PR de issue `pr-em-voo` (#12950). Prefixo de branch não prova origem | ON | `check-pr-retido-gate.ts` (recusa fork e autor sem vínculo, #16734) |
+| Pickup de PR órfã do contínuo, passo 2b (#6823): caminho sensível, review independente, CI, retida; resultado em `continuo_pickups` e no relatório | ON | `check-pr-review-authenticity.ts`, `lib/sensitive-path-guard.ts`, `check-pr-checks-gate.ts`, `check-pr-retido-gate.ts` |
 | Tabela da fila, briefing único, `route-issue` por resposta, `agendada` para resíduo de evento | ON | `check-overnight-plan-briefing.ts` |
 | Desfechos `sem-direcao-acionavel` e `requer-sessao-local`; issue nova no meio da rodada | ON | |
 | Unidade de Gate B fica fora | ON | |
@@ -153,8 +162,11 @@ Os hooks citados estão em `.claude/hooks/`, os scripts em `scripts/`.
 | Halt na fase autônoma não espera | ON | |
 | Stall: 45 min, watchdog, fallback wake a cada dispatch e espera | ON | `overnight-watchdog.ts`, `lib/check-watchdog-armed.ts`; as três camadas cabem em 6 linhas |
 | Eventos `dispatch`/`pr_opened`/`preempted` e `stall_events`, `resume_state` | ON | hoje `log-event.ts` à mão; candidato a registro no helper de plano |
-| Ler ondas em ~20 rodadas e critério de reversão do teto | X | Acompanhamento de experimento: `report-overnight-waves.ts` já imprime o veredito |
+| Critério de reversão do teto de 10 para 6 (#13270): condição, não só acompanhamento | ON | `report-overnight-waves.ts --plan` vai no relatório; se o veredito (leitura agregada com `--since`) for voltar a 6, proposta: abrir issue para mudar o teto |
 | `findings_depth` máximo 2 e mini-rodada | ON | |
+| Contagem final de entrega (#11235): em toda saída do `--agendado`, o `report.md` leva exatamente um `<!-- overnight-delivery: {"implementedUnits":0,"openedPrs":0} -->` com os totais conferidos | ON | lido por `overnight/run-nightly-chain.ts` (exit 5 se ausente, inválido, ou 0 PRs com 1 ou mais unidades) |
+| Resume pela tabela de estados (`findings_depth` e `review`) e re-armar `--phase autonomous` | ON | `overnight-session-marker.ts` |
+| Reconciliar o relatório com o GitHub depois do último merge | G+ON | `reconcile-overnight-report.ts` |
 | Encerrar o marker como último passo | G+ON | `overnight-session-marker.ts --end` |
 
 ## 6. Só develop
@@ -162,18 +174,26 @@ Os hooks citados estão em `.claude/hooks/`, os scripts em `scripts/`.
 | Regra | Destino | Onde já é imposta / nota |
 |---|---|---|
 | Sessão interativa só pega o que exige editor, esta máquina, pedido direto ou claim própria | DV | `check-skipped-develop-track.ts`; filtro do 300 em 5 linhas |
+| Herdar a triagem do overnight (`source: inherited-overnight`), reconferindo label e bloqueio; rodada ainda viva marca `inherited-overnight-in-flight` (#5156) | DV | `check-inherited-block-stale.ts`, `session-registry.ts list-active` |
 | Narrar fim de turno ou parar ao responder é parada indevida | X | Coberto por CR 17 em N |
 | Pergunta com recomendação vira decisão; 3 exceções vão ao Gate 1 | DV | |
 | Flags (`--issues`, `--only`, `--track`, `--serial`, `--no-implement`, `--attack-order`, `--wave-policy`) | DV | candidato a cortar as que não têm uso em `plan.json` recente (medir) |
 | Tabela de categorias A a E e protocolo de desbloqueio | DV | |
 | Briefing front-loaded (credenciais, contas, decisões C, `catD_preauth`) | DV | |
 | Gate 1, Gate B; Gate de Onda e Gate do grupo 3 como aviso | DV | os dois últimos já não travam: 2 linhas |
+| Fallback de ausência: editor saiu, a issue corrente vira `pulada` `decisao-adiada`, recalcular `goal`, gravar `resume_state` e parar; nunca seguir autônomo | DV | `validate-develop-plan-motivo.ts` aceita o motivo; o resto é só prosa |
 | Bloqueio descoberto no meio: surfacear na hora, pedido pronto, agrupado | DV | `check-surfaced-live.ts` |
-| `goal_policy`, ondas 1a/1b/2/3, escopo, resíduo por tier | DV | reduzir `goal` do plano a `policy`, `tiers`, `remaining` |
+| `goal_policy`, ondas 1a/1b/2/3, escopo, resíduo por tier | DV | `goal` do plano fica com `policy`, `tiers`, `target_set`, `remaining`; `lib/develop-target-set-coverage.ts` lê `target_set` |
+| Status terminais do goal: `mergeada`, `draft-ci-vermelho`, `entregue-fora-de-codigo`, `pulada` (`nao-destravavel-na-sessao`, `decisao-adiada`, `claimed-por-outra-sessao`, `ja-resolvida-antes-da-sessao`, `fechada-durante-a-sessao`, `deixado-para-o-300`) | DV | `validate-develop-plan-motivo.ts` (vocabulário e evidência) |
+| `nao-tentada` não é terminal: conta em `remaining` e sai em seção própria do relatório | DV | `check-develop-target-set-coverage.ts` |
+| Fora do alvo em qualquer política: `on-hold`, `not-this-week`, `elegivel_especial`, `fora-do-escopo`, `agendada` | DV | `lib/issue-exec-track.ts` cobre parte |
+| Nenhum contador encerra a sessão; status terminal não se reescolhe | DV | |
 | Unidade concluída sem PR | DV | |
 | Registro do dispatch, `check` antes de cada merge, `wave-end` | G+N | `plan-record-merge.ts` |
 | Fleet review pré-merge por effort, contrato de API externa | DV | `pr-create-review.mjs` resolve o effort; copiar só a tabela de agentes |
-| Gates de fim próprios (motivo, `target_set`, `exec_track_painel`, label `develop`) | G+DV | entram no agregador da seção 4 |
+| Fase 1.5 opcional e leve; finding vira issue comum, sem mini-rodada nem cap | DV | |
+| Relatório abre com o status do goal e o handoff; check de saída (`conflicts`, árvore limpa) | DV | `session-registry.ts conflicts` |
+| Gates de fim próprios (motivo, `target_set`, `exec_track_painel`, label `develop`, bloqueio surfaceado ao vivo) | G+DV | entram no agregador da seção 4 |
 | Guard de colisão editorial: avisa e pergunta | DV | |
 | Campos extras do `plan.json` | DV | o schema sai da prosa para um tipo em `scripts/lib/` |
 | Labels `windows`/`server`/`external-blocker`; fronteira cat. C | DV | 4 linhas |
