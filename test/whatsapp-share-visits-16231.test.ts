@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { classifyShareVisit } from "../scripts/lib/shared/whatsapp-share-visits.ts";
 import {
+  argError,
   buildReport,
   clicksByEdition,
   fetchVisitCounters,
@@ -19,7 +20,7 @@ import worker from "../workers/site/src/index.ts";
 import type { Env } from "../workers/site/src/index.ts";
 
 const BROWSER = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
-const PREVIEW = "WhatsApp/2.23.20.0 A";
+const PREVIEW = "WhatsApp/2.23.20 A";
 const URL_BOTAO = "https://diar.ia.br/p/uma-edicao?utm_source=whatsapp&utm_medium=share&utm_campaign=261216";
 
 function env(store: Map<string, string>, asset = () => new Response("<html></html>", { status: 200 }), kvFails = false): Env {
@@ -154,6 +155,14 @@ describe("#16231 leitura por edição", () => {
     assert.match(text, /261214.*parcial/);
     assert.match(text, /261217\s+\?/);
     assert.match(text, /a partir de 20 edições/);
+  });
+
+  it("--csv, --db e --desde sem valor são erro, não caem no padrão", () => {
+    assert.match(argError(["--csv"]) ?? "", /--csv/);
+    assert.match(argError(["--db", "--json"]) ?? "", /--db/);
+    assert.match(argError(["--csv="]) ?? "", /--csv/);
+    assert.match(argError(["--desde"]) ?? "", /--desde/);
+    assert.equal(argError(["--csv", "a.csv", "--db=b.db", "--desde", "261216", "--json"]), null);
   });
 
   it("fonte ausente sai como ?, nunca zero", () => {

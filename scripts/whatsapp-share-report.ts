@@ -12,6 +12,9 @@
  *
  *   --desde  1ª edição considerada medida (default: dia do 1º contador no KV).
  *
+ * A contagem de visitas é um piso: o Worker faz get+put no KV sem atomicidade,
+ * então visitas simultâneas podem se perder.
+ *
  * Env: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_WORKERS_TOKEN, CURSOS_KV_NAMESPACE_ID.
  * Exit: 0 ok; 1 sem leitura do KV; 2 tabela parcial (CSV ou store ausente, "?").
  */
@@ -215,14 +218,26 @@ function readSignups(dbPath: string): { rows: SignupRow[]; updatedAt: string | n
   }
 }
 
+/** Mensagem de erro de uso, ou `null`. Flag sem valor nunca cai no padrão. */
+export function argError(argv: string[]): string | null {
+  const { values, flags } = parseArgs(argv);
+  for (const key of ["csv", "db"]) {
+    if (flags.has(key) || values[key] === "") return `--${key} espera um caminho.`;
+  }
+  const desde = values["desde"];
+  if (flags.has("desde") || (desde !== undefined && !/^\d{6}$/.test(desde))) return "--desde espera AAMMDD.";
+  return null;
+}
+
 async function main(): Promise<number> {
   loadProjectEnv();
   const { values, flags } = parseArgs(process.argv.slice(2));
-  const desde = values["desde"];
-  if (flags.has("desde") || (desde !== undefined && !/^\d{6}$/.test(desde))) {
-    console.error("[whatsapp-share-report] --desde espera AAMMDD.");
+  const usage = argError(process.argv.slice(2));
+  if (usage) {
+    console.error(`[whatsapp-share-report] ${usage}`);
     return 1;
   }
+  const desde = values["desde"];
   const cfg = {
     accountId: process.env.CLOUDFLARE_ACCOUNT_ID ?? "",
     token: process.env.CLOUDFLARE_WORKERS_TOKEN ?? "",
