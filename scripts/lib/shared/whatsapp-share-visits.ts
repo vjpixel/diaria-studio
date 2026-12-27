@@ -22,6 +22,24 @@ export type ShareVisitClass = (typeof SHARE_VISIT_CLASSES)[number];
 
 export const SHARE_VISIT_KEY_PREFIX = "counter:wa-share:";
 
+/** Prazo de cada chave no KV, em segundos, renovado a cada gravação (a chave é
+ * de um dia só). Bem maior que as 20 edições que o relatório pede para ler. */
+export const SHARE_VISIT_TTL_SECONDS = 400 * 24 * 60 * 60;
+
+/** AAMMDD de uma data que existe e não passa de `day` (AAAA-MM-DD, BRT) + 1.
+ * Sem piso: link de edição antiga segue contando. */
+function isCountableEdition(edition: string, day: string): boolean {
+  const m = /^(\d{2})(\d{2})(\d{2})$/.exec(edition);
+  if (!m) return false;
+  const iso = `20${m[1]}-${m[2]}-${m[3]}`;
+  // Date.UTC normaliza 30/02 para março; a ida e volta recusa.
+  if (new Date(Date.UTC(2000 + Number(m[1]), Number(m[2]) - 1, Number(m[3]))).toISOString().slice(0, 10) !== iso) {
+    return false;
+  }
+  const max = new Date(Date.parse(`${day}T00:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return iso <= max;
+}
+
 /** `null` = bot conhecido, não conta. */
 export function classifyShareVisit(userAgent: string | null): ShareVisitClass | null {
   // Antes da classifyVisitor, que devolve "unknown" para este UA. Só o
@@ -41,7 +59,7 @@ export function shareVisitKeyForRequest(url: URL, userAgent: string | null, day:
   if (url.searchParams.get("utm_source") !== WHATSAPP_SHARE_UTM.source) return null;
   if (url.searchParams.get("utm_medium") !== WHATSAPP_SHARE_UTM.medium) return null;
   const edition = url.searchParams.get("utm_campaign") ?? "";
-  if (!/^\d{6}$/.test(edition)) return null;
+  if (!isCountableEdition(edition, day)) return null;
   const visitClass = classifyShareVisit(userAgent);
   return visitClass ? shareVisitCounterKey(visitClass, edition, day) : null;
 }
