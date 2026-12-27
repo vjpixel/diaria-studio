@@ -81,3 +81,40 @@ describe("#17190: /dev/stdin, <> e <&N não liberam o corpo por stdin", () => {
     `cat a.md | ${gh} 2>&1`,
   ]);
 });
+
+describe("#17191: resto depois da substituição não conta como reescrita do arquivo", () => {
+  // `o1.md` não existe no disco falso: só o heredoc do próprio comando o escreve
+  const write = "cat > o1.md <<'E'\nlimpo\nE\n";
+  const create = "gh pr create --title x --head $(git branch --show-current) --body-file o1.md";
+  const comment = `gh pr comment ${num} --body-file o1.md`;
+  allows([
+    write + create,
+    write + comment,
+    write + "gh api repos/o/r/pulls/$(echo 1)/reviews --input o1.md",
+    write + `gh pr comment ${tick} --body-file o1.md`,
+    write + "gh pr create --title x --head `git branch --show-current` --body-file o1.md",
+  ]);
+  denies([
+    // comando de dentro da substituição que pode reescrever
+    write + "gh pr comment $(cp s.md o1.md) --body-file o1.md",
+    write + "gh pr comment `cp s.md o1.md; echo 1` --body-file o1.md",
+    write + "gh pr comment 1 --body-file o1.md $(echo x > o1.md)",
+    write + "echo >(cp s.md o1.md); " + comment,
+    // substituição na posição do comando ou do subcomando
+    write + "$(true) cp s.md o1.md; " + comment,
+    write + "gh pr $(echo checkout) 1; " + comment,
+    write + "gh $(echo run) view; " + comment,
+    write + "echo x > $(echo o1.md); " + comment,
+    write + "cp s.md o1.md; " + create,
+    write + "git branch -f x $(echo y); " + comment,
+    write + "eval : $(true) x; " + comment,
+  ]);
+});
+
+describe("#17191: operando vindo de substituição depois do redirecionamento do heredoc", () => {
+  denies(
+    ["$(echo s.md)", "- $(echo s.md)", "`echo s.md`", "<(cat s.md)"].map(
+      (operand) => `cat <<'E' > f.md ${operand}\nx\nE\ngh pr comment 1 --body-file f.md`,
+    ),
+  );
+});

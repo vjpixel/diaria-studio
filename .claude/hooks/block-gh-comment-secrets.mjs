@@ -527,7 +527,7 @@ export function requiredBodyFiles(command) {
 function publishedInputs(command) {
   if (!isGhPublishCommand(command)) return { files: [], opaque: null };
   const out = substitutedFiles(command);
-  const found = { opaque: null };
+  const found = { opaque: null, echoed: new Map() };
   if (!shellLib) {
     // Sem tokenizer: toda flag longa de arquivo conta.
     for (const m of command.matchAll(/(?:--body-file|--notes-file)(?:=|\s+)(?:"([^"]+)"|'([^']+)'|(\S+))/g)) {
@@ -552,8 +552,8 @@ const hidesStdin = (c) =>
  * #17190: `<>` também alimenta o stdin. Os alvos só SOMAM à origem achada: o
  * tokenizer descarta o número do descritor, e `3<>x` não substitui o pipe.
  */
-function stdinSource(src, cmds, cmd, inherited) {
-  const source = pipeSource(src, cmds, cmd, inherited);
+function stdinSource(src, cmds, cmd, inherited, echoed) {
+  const source = pipeSource(src, cmds, cmd, inherited, echoed);
   const both = cmds
     .filter((c) => c.pipeline === cmd.pipeline)
     .flatMap((c) => c.redirects.filter((r) => r.op === "<>").map((r) => r.target));
@@ -568,7 +568,7 @@ function stdinSource(src, cmds, cmd, inherited) {
  * #17170: subshell, grupo e bloco repassam o stdin a todos os comandos de
  * dentro. Só um `|` direto encerra a busca; o que não dá para seguir é opaco.
  */
-function pipeSource(src, cmds, cmd, inherited) {
+function pipeSource(src, cmds, cmd, inherited, echoed) {
   const stages = cmds.filter((c) => c.pipeline === cmd.pipeline);
   const files = [];
   const redirected = (c) => c.redirects.filter((r) => r.op === "<").map((r) => r.target);
@@ -588,7 +588,11 @@ function pipeSource(src, cmds, cmd, inherited) {
     if (c.fragment || hidesStdin(c)) return group();
     const words = shellLib.resolveCommandWords(c.words);
     const name = words[0]?.split(/[\\/]/).pop();
-    if (direct && (name === "echo" || name === "printf")) return { files: [...files, ...echoedFiles(src)] };
+    if (direct && (name === "echo" || name === "printf")) {
+      // varre o comando inteiro: uma vez por `src`, não por `gh` alimentado
+      if (!echoed.has(src)) echoed.set(src, echoedFiles(src));
+      return { files: [...files, ...echoed.get(src)] };
+    }
     if (!READERS.has(name)) return { files, opaque: name ?? "?" };
     const operands = readerFiles(words);
     files.push(...operands, ...redirected(c));
@@ -633,7 +637,7 @@ function collectFrom(src, cmds, out, found, inherited, depth) {
         if (c !== -1) script = w.slice(c + 1).find((a) => !a.startsWith("-")) ?? null;
         else if (w.slice(1).every((a) => a.startsWith("-"))) script = cmd.stdin[0] ?? null;
       }
-      if (script) collectGhFiles(script, out, found, stdinSource(src, cmds, cmd, inherited), depth + 1);
+      if (script) collectGhFiles(script, out, found, stdinSource(src, cmds, cmd, inherited, found.echoed), depth + 1);
       continue;
     }
     if (!isGhWord(w[0])) continue;
@@ -672,7 +676,7 @@ function collectFrom(src, cmds, out, found, inherited, depth) {
       files.push(...positionals(rest, GIST_VALUE_FLAGS).slice(1), ...flagValues(rest, ["--add", "-a"]));
     }
     if (gistWithoutFiles || files.some(isStdinPath)) {
-      const source = stdinSource(src, cmds, cmd, inherited);
+      const source = stdinSource(src, cmds, cmd, inherited, found.echoed);
       if (source?.opaque) found.opaque = source.opaque;
       files.push(...(source?.files ?? []));
     }
@@ -758,8 +762,8 @@ function expandPath(value, command, env) {
 }
 
 /** Comandos de `src`, descendo em `bash -c`, `eval` e `bash <<EOF`. */
-function allCommands(src, depth = 0) {
-  return shellLib.tokenizeShell(src).flatMap((cmd, _, cmds) => {
+function allCommands(src, depth = 0, opts = {}) {
+  return shellLib.tokenizeShell(src, opts).flatMap((cmd, _, cmds) => {
     const w = shellLib.resolveCommandWords(cmd.words);
     const isShell = SHELLS.test(w[0] ?? "");
     if (depth >= 3 || (!isShell && w[0] !== "eval")) return [{ cmd, cmds }];
@@ -769,7 +773,7 @@ function allCommands(src, depth = 0) {
       if (c !== -1) script = w.slice(c + 1).find((a) => !a.startsWith("-")) ?? null;
       else if (w.slice(1).every((a) => a.startsWith("-"))) script = cmd.stdin[0] ?? null;
     }
-    return [{ cmd, cmds, nested: Boolean(script), script },...(script ? allCommands(script, depth + 1) : [])];
+    return [{ cmd, cmds, nested: Boolean(script), script },...(script ? allCommands(script, depth + 1, opts) : [])];
   });
 }
 
@@ -851,6 +855,20 @@ function writesElsewhere({ op, target }, value) {
   return target === value || (!/[$`*?[{~]/.test(target) && !sameName(target, value));
 }
 
+/** `git branch --show-current` só lê; é o `--head` usual do `gh pr create`. */
+const isShowCurrent = (words) => words.length === 3 && words.join(" ") === "git branch --show-current";
+
+/** Palavra cujo valor só existe ao rodar. */
+const isRuntimeWord = (a) => /\$|`|<\(/.test(a ?? "");
+
+/** `gh` que grava arquivo, ou cujo grupo/subcomando não está escrito no comando. */
+function ghMayRewrite(args) {
+  if (args.some((a) => ["download", "clone", "checkout"].includes(a))) return true;
+  const [group, sub] = positionals(args, new Set(["-R", "--repo", "--hostname"]));
+  // em `gh api` o 2º posicional é a rota, não um subcomando
+  return isRuntimeWord(group) || (group !== "api" && isRuntimeWord(sub));
+}
+
 /** O comando pode reescrever `value` (`cp`, `mv`, `sed -i`, redirecionamento sem heredoc...)? */
 function mayRewrite({ cmd, cmds, nested }, value) {
   if (!cmd.redirects.every((r) => writesElsewhere(r, value))) return true;
@@ -859,11 +877,12 @@ function mayRewrite({ cmd, cmds, nested }, value) {
   const [head, ...args] = shellLib.resolveCommandWords(cmd.words);
   if (head === undefined) return false;
   const name = baseName(head);
-  if (name === "gh") return args.some((a) => ["download", "clone", "checkout"].includes(a));
+  if (name === "gh") return ghMayRewrite(args);
   if (name === "set") return !isPlainSet(args);
   if (name === "git") {
     // só `git` como 1ª palavra crua: `GIT_SSH_COMMAND=... git fetch` roda o que quiser
     if (cmd.words[0] === "git" && isPlainFetch(args, value)) return false;
+    if (isShowCurrent(cmd.words)) return false;
     return !/^(?:add|commit|push|status)$/.test(args[0] ?? "") || args.some((a) => a.startsWith("--output"));
   }
   if (name === "tee") {
@@ -883,7 +902,7 @@ function setsVariable({ cmd }) {
   return (
     cmd.words.some((w) => /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=|\$\{\w+:?=/.test(w)) ||
     // `-v` pode vir de expansão no 1º argumento
-    (baseName(head ?? "") === "printf" && /^-v|\$/.test(args[0] ?? ""))
+    (baseName(head ?? "") === "printf" && /^-v|\$|`/.test(args[0] ?? ""))
   );
 }
 
@@ -903,6 +922,17 @@ function cdAfterWrite(commands, value) {
 const hasSubstitution = (text) => /\$\(|`/.test(text.replace(/\\\\/g, "  ").replace(/\\[$`]/g, "  "));
 
 /**
+ * #17191: comandos para a checagem de reescrita. A leitura que parte o comando
+ * na substituição transforma o resto (`--body-file x`) num "comando"; esta o
+ * mantém inteiro e ainda lista os de dentro da substituição. Com `bash -c` ou
+ * `eval` no meio, vale a leitura partida, que é a mais estrita.
+ */
+function rewriteCandidates(command, split) {
+  if (split.some((c) => c.nested !== undefined)) return split;
+  return allCommands(command, 0, { inlineSubst: true });
+}
+
+/**
  * #16505: o comando grava `value` por heredoc, mas o que será publicado pode não
  * ser o texto do heredoc: outro comando da linha pode reescrever o arquivo, um
  * `cd` depois pode apontar para outro, ou um heredoc sem aspas substitui saída
@@ -913,7 +943,7 @@ function heredocContentUnverifiable(command, value) {
   const v = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (!new RegExp(`(?:>\\s*|\\btee\\s+)["']?${v}["']?(?=$|[\\s;&|<)])`).test(command)) return false;
   const commands = allCommands(command);
-  if (commands.some((c) => mayRewrite(c, value)) || cdAfterWrite(commands, value)) return true;
+  if (rewriteCandidates(command, commands).some((c) => mayRewrite(c, value)) || cdAfterWrite(commands, value)) return true;
   const fetches = commands.some(({ cmd }) => cmd.words[0] === "git" && cmd.words[1] === "fetch");
   if (fetches && commands.some(setsVariable)) return true;
   // linhas de corpo sem aspas pela posição (`shellSegments`): citar a linha de
