@@ -280,6 +280,7 @@ describe("check-round-closing-gates (#16653)", () => {
 
   it("com os gates reais e um gh que falha, nenhum gate que depende do gh sai ok", { skip: FAKE_GH_SKIP_WIN32 }, () => {
     const work = mkdtempSync(join(dir, "gh-"));
+    mkdirSync(join(work, "data", "sessions"), { recursive: true });
     const log = join(work, "gh-calls.log");
     writeFakeGh(work, `#!/bin/sh\necho "$@" >> "${log}"\necho "HTTP 401: Bad credentials" >&2\nexit 1\n`);
     const synthetic = join(work, "plan.json");
