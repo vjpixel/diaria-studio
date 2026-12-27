@@ -139,3 +139,33 @@ describe("buildRealConsultor — PR mergeada citada (#16226)", () => {
     assert.deepEqual(logs, []);
   });
 });
+
+// Fonte das respostas: `gh issue view N --json state,url` real no repo em
+// 27/12/2026 (#17057, PR; #16535, issue).
+describe("buildRealConsultor — distingue PR de issue (#17222)", () => {
+  const consultorFor = (stdout: string) => {
+    const { spawn, calls } = flaky([], { status: 0, stdout, stderr: "" });
+    const { d } = deps(spawn);
+    return { ...buildRealConsultor("/tmp", d), calls };
+  };
+
+  it("url /pull/N → PR, numa única consulta", () => {
+    const { consultor, calls } = consultorFor('{"state":"CLOSED","url":"https://github.com/vjpixel/diaria-studio/pull/17057"}');
+    assert.equal(consultor.getIssueState(17057), "CLOSED");
+    assert.equal(consultor.isPullRequest?.(17057), true);
+    assert.equal(calls.length, 1);
+  });
+
+  it("url /issues/N → issue", () => {
+    const { consultor } = consultorFor('{"state":"CLOSED","url":"https://github.com/vjpixel/diaria-studio/issues/16535"}');
+    assert.equal(consultor.isPullRequest?.(16535), false);
+  });
+
+  it("falha de consulta é UNKNOWN, nunca PR", () => {
+    const { spawn } = flaky(Array(GH_RETRY_ATTEMPTS).fill(GRAPHQL_FAIL), { status: 0, stdout: "{}", stderr: "" });
+    const { d } = deps(spawn);
+    const { consultor } = buildRealConsultor("/tmp", d);
+    assert.equal(consultor.getIssueState(8), "UNKNOWN");
+    assert.equal(consultor.isPullRequest?.(8), false);
+  });
+});

@@ -662,8 +662,13 @@ retry_merge_after_base_refresh() {
     echo "[continuo-pr-review] PR #$pr: CI do HEAD novo não ficou verde no mesmo tick (check-pr-checks-gate rc=$checks_rc, #14773) — merge fica pro próximo tick: ${checks_out:0:300}" >&2
     # #17162: 1 (CI vermelho), 2 (ainda rodando) e 4 (conflito) são estado da
     # PR; 3/5/6 são falha do `gh`/ambiente e seguem como causa.
+    # #17210: 1 também é o exit de exceção não tratada do Node; só é recusa
+    # quando o checker imprimiu a linha de veredito.
     local ci_so_log=""
-    case "$checks_rc" in 1|2|4) ci_so_log="so-log" ;; esac
+    case "$checks_rc" in
+      1) grep -Eq '^\[check-pr-checks-gate\] .*: verdict=fail( |$)' <<<"$checks_out" && ci_so_log="so-log" ;;
+      2|4) ci_so_log="so-log" ;;
+    esac
     log_infra_error "$pr" "base_refresh_ci_rc=$checks_rc" "volta no mesmo tick sem merge: CI do HEAD novo ${new_head:0:12} não ficou verde: ${checks_out:0:300}" "$ci_so_log"
     return 0
   fi
