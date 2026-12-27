@@ -49,6 +49,8 @@ const FORMS = (gh: string): string[] => [
   `@(Invoke-Expression '${gh}')`,
   `$x=(iex '${gh}')`,
   `@(bash -c '${gh}')`,
+  `$x=(bash -c '${gh}')`,
+  `$h[(timeout 5 ${gh})] = 1`,
 ];
 
 describe("#17189: merge dentro de `@(…)`, `[(…)` e parênteses colados é negado", () => {

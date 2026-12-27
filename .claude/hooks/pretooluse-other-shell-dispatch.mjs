@@ -65,8 +65,8 @@ const PS_ASSIGNMENT = new RegExp(
   "g",
 );
 
-// todo `@(`, e o `(` que abre num `gh` ou `eval`; `$(` os guards já leem
-const PS_GLUED_PAREN = /(?<!\$)(?:@\(|\((?=[^\S\n]*(?:&[^\S\n]*)?(?:["']?[\w.:/-]*\bgh|eval)\b))/g;
+// todo `@(`, `=(` e `[(`, e o `(` que abre num `gh` ou `eval`; `$(` os guards já leem
+const PS_GLUED_PAREN = /(?<!\$)(?:@\(|(?<=[=[])\(|\((?=[^\S\n]*(?:&[^\S\n]*)?(?:["']?[\w.:/-]*\bgh|eval)\b))/g;
 
 /** Comando PowerShell na forma que os guards de Bash leem. */
 export function powershellToBash(command) {
