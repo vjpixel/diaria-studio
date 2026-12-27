@@ -144,18 +144,23 @@ describe("#12958: configuração e corpus real", () => {
       known[slug] = new Set(ENTITY_LOADERS[slug]().mentions.map((m) => m.editionUrl.replace(/^https:\/\/diar\.ia\.br\/p\//, "")));
     }
     const cov = computeFullTextCoverage(eds, ENTITY_KEYWORD_PATTERNS, Object.keys(known), known);
-    // Medido em 13/11/2026: tse 10/10, nubank 7/7, maritaca-ai 4/4, pl-2338 9/12
-    // (3 menções do PL citam "PL da IA"/relator, fora da família estreita do alarme).
+    // Medido em 13/11/2026: tse 10/10, nubank 7/7, maritaca-ai 4/4, pl-2338 9/12.
+    // Com `PL_2338_VARIANTS_RE` (#17180) o PL passou a ver também "PL da IA".
     assert.equal(cov.tse, known.tse.size);
     assert.equal(cov.nubank, known.nubank.size);
     assert.equal(cov["maritaca-ai"], known["maritaca-ai"].size);
-    assert.ok(cov["pl-2338"] >= 9, `pl-2338: ${cov["pl-2338"]}`);
-    // Sem corte, só as 2 edições lidas e descartadas no #8350 ficam fora do mentions.
+    assert.ok(cov["pl-2338"] >= 13, `pl-2338: ${cov["pl-2338"]}`);
+    // Sem corte, ficam fora do mentions só citações de passagem, anteriores ao
+    // corte: as 2 do #8350 e 4 que a família ampla do PL passou a casar (#17180).
     const noCut = Object.fromEntries(Object.keys(known).map((s) => [s, "0000-00-00"]));
     const all = findFullTextStaleMentions(eds.filter((e) => (e.date ?? "") < "2026-11-12"), ENTITY_KEYWORD_PATTERNS, noCut, known, ENTITY_EXCLUDED_EDITIONS);
     assert.deepEqual(all.stale.map((s) => `${s.entitySlug}:${s.editionSlug}`).sort(), [
       "nubank:openai-cria-assistente-proativo",
+      "pl-2338:a-diar-ia-br-normalmente-te-conta-o-dia-hoje-ela-conta-o-mes",
       "pl-2338:advogadas-paraenses-multadas-por-burlar-ia",
+      "pl-2338:anthropic-e-gates-200-mi-em-saude-e-educacao",
+      "pl-2338:dell-e-openai-levam-codex-a-ambientes-locais",
+      "pl-2338:vaticano-pede-desarmamento-de-sistemas-de-ia",
     ]);
   });
 });
