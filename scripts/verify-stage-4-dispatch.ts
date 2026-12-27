@@ -350,6 +350,14 @@ export function reconcileFbVideo(
     }
     return { ...base, reason: `graph_api_error: ${graph.error.message}`, external_state: graph.error };
   }
+  // #17165: falha informada pela API reprova, nunca é `unverifiable`.
+  if (graph.publish_error !== undefined) {
+    return {
+      ...base,
+      reason: `facebook_publish_error: ${graph.publish_error}`,
+      external_state: { publish_status: "error", error: graph.publish_error },
+    };
+  }
   if (graph.is_published === true) {
     return {
       ...base,

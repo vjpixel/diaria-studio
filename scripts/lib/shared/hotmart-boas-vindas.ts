@@ -257,6 +257,9 @@ async function ehFalhaPermanente(res: Response): Promise<boolean> {
  * Sem crédito, a Brevo aceita o POST (devolve `messageId`) e só depois registra
  * o evento `error` (vjpixel/fluxo-criativo#67), então a conferência vem antes.
  * Falha nesta consulta não segura o e-mail.
+ *
+ * `plan[]` mistura e-mail e SMS, os dois com `creditsType: "sendLimit"`; só
+ * `type` os separa (https://developers.brevo.com/reference/get-account).
  */
 export async function creditosBrevo(apiKey: string, fetchImpl: typeof fetch = fetch): Promise<number | null> {
   try {
@@ -269,7 +272,7 @@ export async function creditosBrevo(apiKey: string, fetchImpl: typeof fetch = fe
     if (!Array.isArray(conta?.plan)) return null;
     const creditos = conta.plan
       .map(obj)
-      .filter((x) => x?.creditsType === "sendLimit")
+      .filter((x) => x?.creditsType === "sendLimit" && x?.type !== "sms")
       .map((x) => x?.credits)
       .filter((c): c is number => typeof c === "number");
     return creditos.length ? creditos.reduce((soma, c) => soma + c, 0) : null;

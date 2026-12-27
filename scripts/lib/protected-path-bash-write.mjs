@@ -273,9 +273,15 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
   };
   // O próximo comando vem depois de `&&`/`||`.
   let afterAndOr = false;
+  // Depois de `|` o bash aceita quebras de linha e comentários antes do comando (#17155).
+  let openPipe = false;
+  // Um item por `(` aberto: o pipeline do `|` que alimenta o subshell, ou null.
+  // Todo comando de dentro herda o stdin dele, mesmo depois de `;`/`&&` (#17155).
+  const groups = [];
   const endCmd = (isPipe) => {
     flushWord();
     pendingRedirect = null;
+    openPipe = isPipe;
     const empty = !(cur.words.length || cur.redirects.length || cur.stdin.length);
     if (!empty) cmds.push(cur);
     // Separador sem comando (`a &&` e quebra de linha, `(`) não apaga a marca.
@@ -283,7 +289,7 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
     // Comando de heredoc ainda pendente segura a referência: o corpo é
     // anexado depois, no fim da linha. O pipeline do `|` é o do comando
     // corrente (uma substituição lida no meio dele já avançou o contador).
-    cur = newCmd(isPipe ? cur.pipeline : ++ctx.pipeline);
+    cur = newCmd(isPipe ? cur.pipeline : (groups.at(-1) ?? ++ctx.pipeline));
     if (afterAndOr) cur.afterAndOr = true;
     afterAndOr = false;
   };
@@ -367,7 +373,12 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
       continue;
     }
     if (ch === "\n") {
-      endCmd(false);
+      flushWord();
+      const awaitsStage =
+        openPipe &&
+        !(cur.words.length || cur.redirects.length || cur.stdin.length || pendingHeredoc) &&
+        !heredocQueue.some((h) => h.cmd === cur);
+      if (!awaitsStage) endCmd(false);
       i++;
       // Corpos de heredoc começam na linha seguinte ao operador.
       while (heredocQueue.length) {
@@ -393,16 +404,26 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
       continue;
     }
     if (ch === "$" && src[i + 1] === "(") {
+      groups.push(groups.at(-1) ?? null);
       endCmd(false);
       parenDepth++;
       i += 2;
       continue;
     }
     if (ch === "(" || ch === ")") {
+      let closed = null;
       // Dentro de uma substituição, quem a fecha é o `)` de profundidade 0.
-      if (ch === "(") parenDepth++;
-      else if (parenDepth > 0) parenDepth--;
+      if (ch === "(") {
+        parenDepth++;
+        const piped = openPipe && word === null && !cur.words.length;
+        groups.push(piped ? cur.pipeline : (groups.at(-1) ?? null));
+      } else {
+        if (parenDepth > 0) parenDepth--;
+        closed = groups.pop() ?? null;
+      }
       endCmd(false);
+      // `a | (b) | c`: o `|` depois do `)` continua o mesmo pipeline.
+      if (closed !== null) cur.pipeline = closed;
       i++;
       continue;
     }

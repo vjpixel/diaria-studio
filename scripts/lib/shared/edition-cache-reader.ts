@@ -113,6 +113,7 @@ import {
   type KitBroadcastStats,
   type KitBroadcastSummary,
 } from "../kit-client.ts";
+import { hasKitTestSubjectPrefix } from "./kit-test-broadcast.ts";
 
 const MODULE_DIR = resolve(dirname(fileURLToPath(import.meta.url)));
 const ROOT = resolve(MODULE_DIR, "..", "..", "..");
@@ -486,14 +487,11 @@ export function editorialDate(post: Pick<UnifiedCachedPost, "displayed_date" | "
  *   cache sob o slug canônico (#4275). Não é uma edição a mais: incluí-la
  *   duplica a mesma matéria na superfície pública.
  *
- * Por que por SLUG e não por `stats.email.recipients`: a contagem de
- * destinatários descreve o ENVIO, não a natureza da edição — uma edição
- * real com base pequena (o canal Kit nasceu com dezenas) teria o mesmo
- * perfil numérico de um teste, e o limiar precisaria ser recalibrado a cada
- * mudança de base. O slug é escolhido pelo próprio pipeline no momento em
- * que decide que aquele envio é de teste/Patronos, então descreve a
- * intenção diretamente (mesma disciplina do #573: ler o estado do
- * mecanismo, não inferi-lo de um número correlacionado).
+ * Por que não por `stats.email.recipients`: a contagem de destinatários
+ * descreve o ENVIO, não a natureza da edição — uma edição real com base
+ * pequena teria o mesmo perfil numérico de um teste. O prefixo `teste-` do
+ * slug sozinho também não basta: ele sai do título, e uma manchete que começa
+ * com "Teste" produz o mesmo prefixo (ver `isTestSendPost`, #17145).
  *
  * **Não é filtrado por `loadUnifiedEditionCache` por default, de propósito.**
  * Os consumidores se dividem: quem gera superfície pública precisa excluir
@@ -502,8 +500,24 @@ export function editorialDate(post: Pick<UnifiedCachedPost, "displayed_date" | "
  * Filtrar na raiz apagaria esse dado em silêncio — então o predicado é
  * explícito no ponto de uso.
  */
-export function isPublicEdition(post: Pick<UnifiedCachedPost, "slug">): boolean {
+export function isPublicEdition(post: EditionSignals): boolean {
   return nonPublicEditionReason(post) === null;
+}
+
+/** Campos que decidem se o post é público. Só `slug` é garantido. */
+type EditionSignals = Pick<UnifiedCachedPost, "slug"> &
+  Partial<Pick<UnifiedCachedPost, "public" | "subject" | "title">>;
+
+/**
+ * Slug `teste-*` que de fato é envio de teste (#17145). O prefixo só é
+ * desmentido por evidência positiva: `public: true` E assunto/título sem o
+ * `[teste…]` que o `--send-test` grava. Sem essa evidência (post Beehiiv, sem
+ * `public`; objeto só com slug) continua sendo teste.
+ */
+export function isTestSendPost(post: EditionSignals): boolean {
+  if (!/^teste-/.test(post.slug ?? "")) return false;
+  if (post.public !== true || !(post.subject || post.title)) return true;
+  return hasKitTestSubjectPrefix(post.subject) || hasKitTestSubjectPrefix(post.title);
 }
 
 /**
@@ -525,16 +539,14 @@ export function isPublicEdition(post: Pick<UnifiedCachedPost, "slug">): boolean 
  * - **`sem-slug`** — slug vazio sem o `public: false` que explicaria. É o
  *   caso suspeito (edição real que perdeu o slug na normalização) e por
  *   isso vai listado por título/data no aviso.
- * - **`teste`** / **`patronos`** — prefixo `teste-` / sufixo `-patronos`.
+ * - **`teste`** / **`patronos`** — ver `isTestSendPost` / sufixo `-patronos`.
  */
 export type NonPublicEditionReason = "kit-nao-publico" | "sem-slug" | "teste" | "patronos";
 
-export function nonPublicEditionReason(
-  post: Pick<UnifiedCachedPost, "slug"> & Partial<Pick<UnifiedCachedPost, "public">>,
-): NonPublicEditionReason | null {
+export function nonPublicEditionReason(post: EditionSignals): NonPublicEditionReason | null {
   const slug = post.slug ?? "";
   if (slug === "") return post.public === false ? "kit-nao-publico" : "sem-slug";
-  if (/^teste-/.test(slug)) return "teste";
+  if (isTestSendPost(post)) return "teste";
   if (/-patronos$/.test(slug)) return "patronos";
   return null;
 }
@@ -607,8 +619,9 @@ export function filterPublicEditionsWithWarning<T extends WarnablePost>(
   if (testePatronos.length > 0) {
     parts.push(
       `${testePatronos.length} envio(s) de teste do Stage 5 / variante Patronos: ` +
-        `${testePatronos.map((p) => p.slug).join(", ")} — se alguma for uma edição REAL cujo slug começa com ` +
-        `"teste-" ou termina em "-patronos", o filtro por prefixo/sufixo enganou e precisa de um sinal mais forte (#8233)`,
+        `${testePatronos.map((p) => p.slug).join(", ")} — se alguma for uma edição REAL, conferir ` +
+        `public/assunto dela (slug "teste-*" só é liberado com public:true e assunto sem "[teste]") ou o ` +
+        `sufixo "-patronos" (#8233, #17145)`,
     );
   }
   if (byReason["sem-slug"].length > 0) {
