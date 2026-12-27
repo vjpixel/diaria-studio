@@ -72,7 +72,8 @@ describe("#17056: entrada longa fica dentro do prazo do hook", () => {
       const start = cpuMs();
       evalPs(cmd);
       const spent = cpuMs() - start;
-      assert.ok(spent < 5_000, `${spent} ms de CPU`);
+      // são: até 5,8 s de CPU com a suíte em paralelo; regex quadrática: 23 s ou mais
+      assert.ok(spent < 12_000, `${spent} ms de CPU`);
     });
   }
 });
