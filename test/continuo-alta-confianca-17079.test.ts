@@ -81,7 +81,7 @@ describe("#17079: finding de confiança alta no review", () => {
     }
   });
 
-  it("#17120: hífen/travessão solto e \"0\" no meio da frase não negam", () => {
+  it("#17120: hífen/travessão solto e \"0\" de código de saída não negam", () => {
     for (const text of [
       "Sem P0 — P1 de confiança alta: x",
       "Sem P0 – P1 de confiança alta: x",
@@ -98,6 +98,45 @@ describe("#17079: finding de confiança alta no review", () => {
       "Revisado. 0 P1 de confiança alta",
       "- 0 P1 de confiança alta",
       "Resumo\n0 P1 de confiança alta",
+    ]) {
+      assert.equal(hasPendingHighConfidenceFinding([review(text)]), false, text);
+    }
+  });
+
+  it("#17139: \"0\" como código de saída não nega", () => {
+    for (const text of [
+      "exit: 0 P1 de confiança alta: x",
+      "código (0 P1 de confiança alta",
+      "exit code 0 P1 de confiança alta quebra",
+      "exit=0 P1 de confiança alta",
+      "Código de saída: 0 P1 de confiança alta",
+      "status: 0 P1 de confiança alta",
+      "PR #0 P1 de confiança alta: x",
+      "versão 1.0 P1 de confiança alta: x",
+      "10 P1 de confiança alta",
+      "código de saida 0 P1 de confiança alta: x",
+      "exit code is 0 P1 de confiança alta",
+      "exit == 0 P1 de confiança alta",
+      "saiu com 0 P1 de confiança alta",
+      "retorna 0 P1 de confiança alta",
+      "errno 0 P1 de confiança alta",
+      "linha 0 P1 de confiança alta",
+      "índice 0 P1 de confiança alta",
+      "item 0 P1 de confiança alta",
+      "timeout 0 P1 de confiança alta",
+      "$0 P1 de confiança alta",
+    ]) {
+      assert.equal(hasPendingHighConfidenceFinding([review(text)]), true, text);
+    }
+  });
+
+  it("#17139: \"0\" como contagem nega no meio da frase", () => {
+    for (const text of [
+      "há 0 P1 de confiança alta",
+      "Total 0 P1 de confiança alta",
+      "2 P2 e 0 P1 de confiança alta",
+      // ambiguidade aceita: lido como negação
+      "resultado: 0 P1 de confiança alta quebra",
     ]) {
       assert.equal(hasPendingHighConfidenceFinding([review(text)]), false, text);
     }
