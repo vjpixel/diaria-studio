@@ -18,6 +18,13 @@
 // atributo quebrado em várias linhas antes do `$x`, nem índice aninhado
 // (`$h[$a[0]] = gh …`).
 //
+// Também não são lidos (#17200; aceito pelo editor em 27/12/2026, sem conserto,
+// por serem formas que o repo não usa):
+// - parêntese colado fora de `@(`, `=(` e `[(` seguido de wrapper:
+//   `if(bash -c 'gh …'){1}`, `$x.Add((timeout 5 gh …))`;
+// - valor de hashtable e bloco colado: `@{ r = gh … }`, `try{gh …}catch{}`,
+//   `else{gh …}`.
+//
 // O consumo de concessão de merge (PostToolUse) só existe no Bash: por isso o
 // payload leva `other_shell_tool`, e o guard de merge nega quando há concessão viva.
 
