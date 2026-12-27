@@ -100,6 +100,19 @@ describe("#17150 item 2: atribuições raras do PowerShell são normalizadas", (
     }
   });
 
+  for (const command of [`$h["$(f "it's")"] = gh pr merge 5`, `$h["$($a -replace "'","")"] = gh pr merge 5`]) {
+    it(`aspas aninhadas na chave: ${command}`, () => assert.equal(powershellToBash(command), "gh pr merge 5"));
+  }
+
+  it("índice repetido não custa tempo quadrático nem backtracking", () => {
+    const units = ["; $a[", "( $a[", "{ $a[", "| $a[", '; $a["', "; $a['"];
+    const commands = [...units.map((u) => `gh ${u.repeat(16_000)}`), `gh ; $a${'["x"]'.repeat(5_000)} gh`];
+    const start = performance.now();
+    for (const command of commands) powershellToBash(command);
+    // folga para CI carregada: a forma quadrática passa de 10 s nesta soma
+    assert.ok(performance.now() - start < 5_000);
+  });
+
   it("atribuição sem `gh` e texto entre aspas ficam como estão", () => {
     for (const command of ["$a, $b = 1, 2", "[int]$a, [string]$b = Get-Item x", "Write-Host 'gh: $a, $b = 1'"]) {
       assert.equal(powershellToBash(command), command);

@@ -15,7 +15,8 @@
 // `pwsh -EncodedCommand`, `pwsh -Command` sem aspas, here-string por variável
 // entregue a `iex`; aba reaproveitada do terminal usa o cwd da sessão. Atribuição
 // (#17150): não são lidos o alvo entre chaves (`${nome com espaço} = gh …`) nem
-// atributo quebrado em várias linhas antes do `$x`.
+// atributo quebrado em várias linhas antes do `$x`, nem índice aninhado
+// (`$h[$a[0]] = gh …`).
 //
 // O consumo de concessão de merge (PostToolUse) só existe no Bash: por isso o
 // payload leva `other_shell_tool`, e o guard de merge nega quando há concessão viva.
@@ -53,7 +54,10 @@ const PS_TYPE = String.raw`\[[A-Za-z][\w.]*(?:\[[\w., \[\]]*\])?\]`;
 // índice sem `[` solto: cada busca para no próximo, senão `$a[` repetido é quadrático.
 // `\x60` é a crase
 const PS_INDEX = String.raw`\[(?:"(?:\x60.|[^"\x60\n])*"|'[^'\n]*'|[^\]\[\n"'])*\]`;
-const PS_TARGET = String.raw`(?:(?:${PS_ATTRIBUTE}|${PS_TYPE})[^\S\n]*)*\$[\w:]+(?:\.\w+|${PS_INDEX})*`;
+// aspas que não fecham em par (`"$(f "it's")"`) caem na segunda forma. O lookahead
+// deixa só uma das duas valer por índice; sem ele o backtracking explode
+const PS_ANY_INDEX = String.raw`(?:${PS_INDEX}|(?!${PS_INDEX})\[[^\]\[\n]*\])`;
+const PS_TARGET = String.raw`(?:(?:${PS_ATTRIBUTE}|${PS_TYPE})[^\S\n]*)*\$[\w:]+(?:\.\w+|${PS_ANY_INDEX})*`;
 // `$a, [string]$b = $c = gh …`: um ou mais grupos de alvos, só antes do `gh`
 const PS_ASSIGNMENT = new RegExp(
   String.raw`(^|[;|\n{(][^\S\n]*)(?:${PS_TARGET}(?:[^\S\n]*,[^\S\n]*${PS_TARGET})*[^\S\n]*\+?=[^\S\n]*)+` +
