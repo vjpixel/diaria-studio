@@ -186,17 +186,26 @@ export function summaryLines(
 }
 
 /**
- * Mensagem de erro pro stderr. Com `noPii`, a da Stripe perde o id do caminho e
- * o corpo da resposta, e o erro de JSON perde o trecho da resposta que cita.
+ * Erro pro stderr. Com `noPii` só passa o que não carrega dado: recurso, status
+ * e código de erro da Stripe, status HTTP, código de rede e as linhas da pilha.
+ * A mensagem crua fica de fora, porque pode citar ids ou o corpo da resposta.
  */
 export function errorForLog(err: unknown, noPii: boolean): unknown {
   if (!noPii) return err;
+  if (!(err instanceof Error)) return "erro desconhecido";
+  const partes = [err.name];
   if (err instanceof StripeApiError) {
-    const recurso = /GET (\/[a-z_]+)/.exec(err.message)?.[1] ?? "?";
-    return `StripeApiError: ${recurso} respondeu ${err.status}`;
+    partes.push(/GET (\/[a-z_]+)/.exec(err.message)?.[1] ?? "?", String(err.status));
+    const code = /"code":\s*"([a-z_]+)"/.exec(err.message)?.[1];
+    if (code) partes.push(code);
+  } else {
+    const http = /falhou \((\d{3})\)/.exec(err.message)?.[1];
+    if (http) partes.push(`HTTP ${http}`);
   }
-  if (err instanceof SyntaxError) return "SyntaxError: resposta que não é JSON válido";
-  return err instanceof Error ? `${err.name}: ${err.message}` : "erro desconhecido";
+  const rede = (err.cause as { code?: unknown } | undefined)?.code ?? (err as { code?: unknown }).code;
+  if (typeof rede === "string" && /^[A-Z_]+$/.test(rede)) partes.push(rede);
+  const pilha = (err.stack ?? "").split("\n").filter((l) => /^ {4}at .*:\d+:\d+\)?$/.test(l));
+  return [partes.join(" "), ...pilha].join("\n");
 }
 
 export function toCSV(rows: RedemptionRow[]): string {
@@ -273,31 +282,32 @@ async function writeReportToKv(report: unknown): Promise<void> {
 // Entrypoint
 // ---------------------------------------------------------------------------
 
-async function main(): Promise<void> {
-  loadProjectEnv();
-
-  const apiKey = process.env.STRIPE_API_KEY;
-  if (!apiKey) {
-    console.error(
-      "Erro: STRIPE_API_KEY não definida.\n" +
-        "Defina a chave restrita (read-only) em .env — ver .env.example.",
-    );
-    process.exit(1);
-  }
-
-  const writeKv = process.argv.includes("--write-kv");
-  const noPii = process.argv.includes("--no-pii");
-
-  // #2750: se vamos escrever no KV, validar credenciais do Cloudflare ANTES do
-  // fetch caro na Stripe — fail-fast, sem gastar quota da Stripe num run mal
-  // configurado.
-  if (writeKv) assertKvCreds();
-
+/** Busca, resumo, KV e CSV. `fetchImpl` e `writeReport` são injetáveis pros testes. */
+export async function run(opts: {
+  apiKey: string;
+  writeKv: boolean;
+  noPii: boolean;
+  fetchImpl?: typeof fetch;
+  writeReport?: (report: CouponUsageReport) => Promise<void>;
+}): Promise<void> {
+  const { apiKey, writeKv, noPii, fetchImpl, writeReport = writeReportToKv } = opts;
   console.log("Buscando dados na Stripe API…");
   // #14339: uma busca só (a listagem de assinaturas é a parte cara) com os
   // códigos de comparação junto; `report` (o que vai pro KV/CSV/comissão)
   // fica só com os nossos.
-  const fullReport = await fetchCouponUsage(apiKey, undefined, undefined, [...TARGET_CODES, ...COMPARISON_CODES]);
+  let avisou = false;
+  const warnSemDados = (): void => {
+    // Uma vez só: uma linha por aviso contaria quantos cupons estão com problema.
+    if (!avisou) console.warn("[coupon-usage] há aviso no report (--no-pii: rodar local para ver).");
+    avisou = true;
+  };
+  const fullReport = await fetchCouponUsage(
+    apiKey,
+    fetchImpl,
+    undefined,
+    [...TARGET_CODES, ...COMPARISON_CODES],
+    noPii ? warnSemDados : undefined,
+  );
   const { target: report, comparison } = splitComparisonCodes(fullReport);
   const now = new Date();
 
@@ -307,7 +317,7 @@ async function main(): Promise<void> {
   // em vez de wrangler kv put manual). Roda ANTES do early-return de "0 resgates"
   // — um report vazio ainda é válido e deve refletir no dashboard.
   if (writeKv) {
-    await writeReportToKv(report);
+    await writeReport(report);
   }
 
   const allRows = TARGET_CODES.flatMap((c) => report[c]?.redemptions ?? []);
@@ -329,6 +339,29 @@ async function main(): Promise<void> {
   const outPath = resolve(outDir, `stripe-coupon-usage-${date}.csv`);
   writeFileSync(outPath, toCSV(allRows), "utf8");
   console.log(`CSV salvo em: ${outPath}`);
+}
+
+async function main(): Promise<void> {
+  loadProjectEnv();
+
+  const apiKey = process.env.STRIPE_API_KEY;
+  if (!apiKey) {
+    console.error(
+      "Erro: STRIPE_API_KEY não definida.\n" +
+        "Defina a chave restrita (read-only) em .env — ver .env.example.",
+    );
+    process.exit(1);
+  }
+
+  const writeKv = process.argv.includes("--write-kv");
+  const noPii = process.argv.includes("--no-pii");
+
+  // #2750: se vamos escrever no KV, validar credenciais do Cloudflare ANTES do
+  // fetch caro na Stripe — fail-fast, sem gastar quota da Stripe num run mal
+  // configurado.
+  if (writeKv) assertKvCreds();
+
+  await run({ apiKey, writeKv, noPii });
 }
 
 /**
