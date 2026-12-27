@@ -85,7 +85,7 @@ import { toSocialPostText } from "./lib/social-post-text.ts"; // #6862 — Faceb
 import { injectChannelLine } from "./lib/social-cta-lines.ts"; // #3991 — injeção determinística da linha de canal no publish
 import { USE_MELHOR_POST_ID } from "./lib/use-melhor-post.ts"; // #10451 — linha própria do 4º post, como no Instagram
 import { DIARIA_FACEBOOK_PAGE_URL } from "./lib/canonical-urls.ts"; // #2695 fonte única
-import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts"; // #2834
+import { parseArgs as parseCliArgs, isMainModule, refuseDryRun } from "./lib/cli-args.ts"; // #2834
 import { runCli } from "./lib/cli-exit.ts";
 import { insertVideoLinkLine } from "./lib/diaria/d1-video-link.ts"; // #10772
 import { readD1VideoUrlForPosts as readD1VideoUrl } from "./lib/diaria/d1-video-link-file.ts"; // #10772; no-video.json vence a URL (#12588)
@@ -1739,6 +1739,7 @@ async function main(): Promise<number | void> {
 }
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-facebook.ts")) process.exit(1); // #17292
   // #9911: grava process.exitCode em vez de process.exit — no Windows (Node 24) o exit logo após um fetch sai 127.
   runCli(main, { onError: (e) => console.error("Fatal error:", e) });
 }

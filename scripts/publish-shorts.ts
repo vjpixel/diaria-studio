@@ -249,7 +249,7 @@
 // direto dos módulos (#14327, trava em test/publish-shorts-test-imports-14327.test.ts).
 
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRun } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { main } from "./publish-shorts/run.ts";
 loadProjectEnv();
@@ -498,5 +498,6 @@ export {
 export type { WorkerInstagramAccount } from "./lib/diaria/short-video.ts";
 
 if (isMainModule(import.meta.url)) {
+  if (refuseDryRun(process.argv.slice(2), "publish-shorts.ts", ["publish", "mark", "mark-replaced", "confirm-instagram", "confirm"])) process.exit(2); // #17292
   runCli(main, { onError: (e) => console.error("publish-shorts:", e instanceof Error ? e.message : e) });
 }
