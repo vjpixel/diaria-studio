@@ -281,6 +281,9 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
   const groups = [];
   // `cur` é alimentado por `|` (direto, ou como 1º comando do subshell que o recebe).
   let curPiped = false;
+  // Um item por `(` aberto: é substituição (`$(`, `<(`, `>(`)? E crase sem aspas aberta.
+  const substs = [];
+  let inTick = false;
   const hasOwnStdin = (c) => c.stdin.length > 0 || heredocQueue.some((h) => h.cmd === c);
   const endCmd = (isPipe) => {
     flushWord();
@@ -291,6 +294,8 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
     // que está antes do `|` é um subshell/`$(...)`, não um comando único.
     if (curPiped) cur.piped = true;
     const fromGroup = isPipe && empty && Boolean(cur.afterParen || cur.fromGroup);
+    // Palavras depois de uma substituição são resto do comando de fora.
+    if (!empty && cur.afterSubst) cur.fragment = true;
     if (!empty) {
       // #17173: irmão em subshell com pipe (`a | (x <<E; cat > f)`) divide o
       // `pipeline` mas não lê o heredoc do anterior. O comando vazio separa os
@@ -421,6 +426,7 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
     }
     if (ch === "$" && src[i + 1] === "(") {
       groups.push(groups.at(-1) ?? null);
+      substs.push(true);
       endCmd(false);
       parenDepth++;
       i += 2;
@@ -429,6 +435,7 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
     if (ch === "(" || ch === ")") {
       let closed = null;
       let entersPiped = false;
+      let closesSubst = false;
       // `(a) | (b)`: o 1º comando de `(b)` continua alimentado por um grupo.
       const carryGroup = ch === "(" && word === null && !cur.words.length && Boolean(cur.fromGroup);
       // Dentro de uma substituição, quem a fecha é o `)` de profundidade 0.
@@ -437,7 +444,9 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
         const piped = openPipe && word === null && !cur.words.length;
         groups.push(piped ? cur.pipeline : (groups.at(-1) ?? null));
         entersPiped = piped;
+        substs.push(src[i - 1] === "<" || src[i - 1] === ">");
       } else {
+        closesSubst = substs.pop() === true;
         if (parenDepth > 0) parenDepth--;
         closed = groups.pop() ?? null;
       }
@@ -446,12 +455,18 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
       if (closed !== null) cur.pipeline = closed;
       if (entersPiped) curPiped = true;
       if (ch === ")") cur.afterParen = true;
+      if (closesSubst) cur.afterSubst = true;
       if (carryGroup) cur.fromGroup = true;
       i++;
       continue;
     }
     if (ch === "`" || ch === ";") {
       endCmd(false);
+      if (ch === "`") {
+        // Só o fechamento marca: `echo `cat x` | y` junta a saída antes do pipe.
+        if (inTick) cur.afterParen = cur.afterSubst = true;
+        inTick = !inTick;
+      }
       i++;
       continue;
     }

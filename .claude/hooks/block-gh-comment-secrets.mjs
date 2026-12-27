@@ -561,6 +561,8 @@ function stdinSource(src, cmds, cmd, inherited) {
     direct &&= Boolean(down.piped);
     const c = stages[j];
     down = c;
+    // resto de comando partido por substituição: nome e operandos não valem
+    if (c.fragment) return group();
     const words = shellLib.resolveCommandWords(c.words);
     const name = words[0]?.split(/[\\/]/).pop();
     if (direct && (name === "echo" || name === "printf")) return { files: [...files, ...echoedFiles(src)] };
