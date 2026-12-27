@@ -72,6 +72,8 @@ describe("#17260 checkImageGenerators (config real do repo)", () => {
     assert.equal(checkImageGenerators(locks(timeout, NO_CODEX)).status, "blocked"); // ausência do Codex é certa
     assert.equal(checkImageGenerators(locks(timeout, timeout)).status, "unverified");
     assert.equal(checkImageGenerators(locks(timeout, OK_CODEX)).status, "ok"); // Codex cobre tudo
+    // agy ausente + Codex sem resposta: o Codex cobriria tudo, então não é certo.
+    assert.equal(checkImageGenerators(locks(NO_AGY, timeout)).status, "unverified");
   });
 
   it("sonda que lança → não verificado, nunca ok", () => {

@@ -14,7 +14,9 @@ import {
   formatRow,
   isBlockingLock,
   runAgyUsageStatus,
+  readCodexAuthFreshness,
   runCodexLoginStatus,
+  runCodexRefreshProbe,
   type ApiKeyLockOptions,
   type CodexStatusResult,
   type LockCheckResult,
@@ -39,24 +41,43 @@ export function checkImageGenerators(opts: ApiKeyLockOptions = {}): ImageGenerat
   if (!injected && isTestSuite()) {
     return { status: "unverified", reason: "contexto de teste sem executor injetado — nada foi chamado (#16506)" };
   }
-  const failed = new Set<string>();
-  const watch = (cli: string, run: () => CodexStatusResult) => (): CodexStatusResult => {
-    const r = run();
-    if (r.error && (r.error as { code?: string }).code !== "ENOENT") failed.add(cli);
-    return r;
+  const failed = new Set<"codex" | "agy">();
+  // Guarda a 1ª resposta: a 2ª passada reusa, sem chamar a CLI de novo.
+  const once = <T>(run: () => T): (() => T) => {
+    let cached: { value: T } | undefined;
+    return () => (cached ??= { value: run() }).value;
+  };
+  const watch = (cli: "codex" | "agy", run: () => CodexStatusResult) =>
+    once(() => {
+      const r = run();
+      if (r.error && (r.error as { code?: string }).code !== "ENOENT") failed.add(cli);
+      return r;
+    });
+  const runCodexStatus = watch("codex", opts.runCodexStatus ?? (() => runCodexLoginStatus()));
+  const runAgyUsage = watch("agy", opts.runAgyUsage ?? (() => runAgyUsageStatus()));
+  const shared = {
+    ...opts,
+    readCodexAuth: once(opts.readCodexAuth ?? (() => readCodexAuthFreshness())),
+    runCodexProbe: once(opts.runCodexProbe ?? (() => runCodexRefreshProbe())),
   };
   try {
-    const locks = checkApiKeyLocks({
-      ...opts,
-      runCodexStatus: watch("Codex", opts.runCodexStatus ?? (() => runCodexLoginStatus())),
-      runAgyUsage: watch("Antigravity", opts.runAgyUsage ?? (() => runAgyUsageStatus())),
-    });
-    const inconclusive = (l: LockCheckResult) => [...failed].some((cli) => l.dependency.startsWith(cli));
-    const blocking = locks.filter((l) => isBlockingLock(l) && !inconclusive(l));
+    const locks = checkApiKeyLocks({ ...shared, runCodexStatus, runAgyUsage });
+    // Só é certo o bloqueio que sobra supondo ok quem não respondeu: o
+    // `blocks_stages` de um gerador depende do estado do outro.
+    const certain =
+      failed.size === 0
+        ? locks
+        : checkApiKeyLocks({
+            ...shared,
+            runCodexStatus: failed.has("codex") ? () => ({ status: 0, stdout: "Logged in using ChatGPT" }) : runCodexStatus,
+            readCodexAuth: failed.has("codex") ? () => ({ kind: "fresh", detail: "suposto" }) : shared.readCodexAuth,
+            runAgyUsage: failed.has("agy") ? () => ({ status: 0, stdout: "Limit Remaining" }) : runAgyUsage,
+          });
+    const blocking = certain.filter(isBlockingLock);
     if (blocking.length > 0) {
       return { status: "blocked", blocking, available: locks.filter((l) => l.state === "ok").map((l) => l.dependency) };
     }
-    const unverified = locks.filter((l) => l.state === "unchecked" || (isBlockingLock(l) && inconclusive(l)));
+    const unverified = locks.filter((l) => l.state === "unchecked" || isBlockingLock(l));
     if (unverified.length > 0) {
       const reason = unverified.map((l) => `${l.dependency}: ${l.detail ?? "sem detalhe"}`).join("; ");
       return { status: "unverified", reason: redactSecrets(reason).slice(0, 600) };
