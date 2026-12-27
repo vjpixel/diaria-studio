@@ -247,28 +247,14 @@ describe("#10605 v3 REGRESSÃO: adiamento por espaçamento nunca é descartado p
   // Lembrete da base em T0+38: o apoio do D+30 (janela [30, 40)) só pode sair em T0+49, fora da janela.
   const sends = () => [{ step: "form_base" as const, at: iso(T0 + 8 * DAY), lot_id: "b" }, { step: "form_lembrete" as const, at: iso(T0 + 38 * DAY), lot_id: "l" }];
 
-  it("puro: sem a marca a etapa vence; com a marca de adiamento continua devida e sai depois do intervalo", () => {
-    const plain = person({ cadastro_at: iso(T0), sends: sends() });
-    assert.deepEqual(apoioStepDue(T0, T0 + 45 * DAY, plain, 10), { due: null, vencidas: ["apoio30"] }, "sem adiamento: vencida (nunca atrasada)");
-    const plan38 = planFollowup({ apoioCandidates: cad(T0), formCandidates: [], people: { "1": plain }, nowSec: T0 + 39 * DAY, cfg, apoioBlocked: null, formBlocked: null });
-    assert.deepEqual(plan38.askDeferred.map((d) => d.kind), ["apoio30"]);
-    const people = { "1": plain };
-    assert.equal(recordAskDeferrals(people, plan38.askDeferred, iso(T0 + 39 * DAY)), 1);
-    assert.equal(recordAskDeferrals(people, plan38.askDeferred, iso(T0 + 40 * DAY)), 0, "idempotente");
-    assert.equal(apoioStepDue(T0, T0 + 45 * DAY, people["1"], 10).due, "apoio30", "adiada: não vence pela janela");
+  it("puro: apoio adiado pelo intervalo continua devido e sai no 11º dia, sem marca (#12569: apoio não vence)", () => {
+    const people = { "1": person({ cadastro_at: iso(T0), sends: sends() }) };
     const at = (d: number) => planFollowup({ apoioCandidates: cad(T0), formCandidates: [], people, nowSec: T0 + d * DAY, cfg, apoioBlocked: null, formBlocked: null });
+    assert.deepEqual(at(39).askDeferred.map((d) => d.kind), ["apoio30"]);
+    assert.equal(recordAskDeferrals(people, at(39).askDeferred, iso(T0 + 39 * DAY)), 0, "sem janela, nada a proteger");
     assert.deepEqual(at(48).due, [], "ainda dentro dos 10 dias");
-    assert.equal(at(48).counts.apoio30?.vencida, undefined);
     assert.deepEqual(at(49).due.map((d) => d.kind), ["apoio30"], "sai no 11º dia");
-  });
-
-  it("o adiamento expira: executor travado mais que o intervalo não manda a etapa velha", () => {
-    const people = { "1": person({ cadastro_at: iso(T0), sends: sends(), ask_deferred: [{ step: "apoio30", at: iso(T0 + 39 * DAY) }] }) };
-    assert.equal(apoioStepDue(T0, T0 + 50 * DAY, people["1"], 10).due, "apoio30", "ainda dentro de 11 dias + 1 de folga");
-    assert.deepEqual(apoioStepDue(T0, T0 + 51 * DAY, people["1"], 10), { due: null, vencidas: ["apoio30"] }, "passou: janela normal, vencida");
-    const late = planFollowup({ apoioCandidates: cad(T0), formCandidates: [], people, nowSec: T0 + 55 * DAY, cfg, apoioBlocked: null, formBlocked: null });
-    assert.deepEqual(late.due, []);
-    assert.equal(late.counts.apoio30?.vencida, 1);
+    assert.deepEqual(at(300).due.map((d) => d.kind), ["apoio30"], "executor parado não descarta");
   });
 
   it("convite D+6 adiado também espera (exceção vale para o form)", () => {
@@ -277,7 +263,7 @@ describe("#10605 v3 REGRESSÃO: adiamento por espaçamento nunca é descartado p
     assert.deepEqual(formStepDue(T0, T0 + 40 * DAY, person(), cfg), { due: null, motivo: "vencida" });
   });
 
-  it("executor: a rodada --send grava ask_deferred e a rodada fora da janela manda o pedido", async () => {
+  it("executor: a rodada adiada não envia e a seguinte, fora do intervalo, manda o pedido", async () => {
     const dir = mkdtempSync(join(tmpdir(), "followup-pedidos-"));
     const storePath = join(dir, "store.json");
     const s = emptyStore();
@@ -303,7 +289,7 @@ describe("#10605 v3 REGRESSÃO: adiamento por espaçamento nunca é descartado p
     nowMs = (T0 + 39 * DAY) * 1000;
     const r1 = await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs }, deps);
     assert.equal(r1.run.counts.apoio30?.espacamento, 1);
-    assert.deepEqual(readStore(storePath).store.followup!.people["1"].ask_deferred?.map((d) => d.step), ["apoio30"]);
+    assert.deepEqual(calls, []);
     nowMs = (T0 + 49 * DAY) * 1000;
     const r2 = await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs }, deps);
     assert.equal(r2.run.counts.apoio30?.vencida, undefined);

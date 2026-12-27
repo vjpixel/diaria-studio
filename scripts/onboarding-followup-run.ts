@@ -3,7 +3,8 @@
  * onboarding-followup-run.ts (#10604, #10605)
  *
  * Executor diário das sequências DEPOIS da escada de boas-vindas:
- *  - pedido de apoio em D+30/90/180/360 do cadastro, só pra quem não apoia;
+ *  - 4 pedidos de apoio (mínimo D+30/90/180/360 da assinatura original e 60
+ *    dias entre eles, sem prazo de validade, #12569), só pra quem não apoia;
  *  - formulário de perfil/interesses em D+6 + lembrete 30 dias depois do
  *    último e-mail do formulário, até 3 lembretes por pessoa (decisão do
  *    editor de 08/11/2026). O lembrete vale também para quem recebeu o
@@ -62,6 +63,7 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import { listAllKitSubscribers, getSubscriberById, updateSubscriberFields, getKitSubscriberByEmail } from "./lib/kit-subscribers.ts";
+import { openDiariaSubscribersDbSafe } from "./lib/diaria-subscribers-db.ts";
 import { KIT_APOIO_NIVEL_FIELD_KEY } from "./lib/apoio-segments-canonical-kit.ts";
 import { findTagIdByName, listAllTagSubscriberEmails, listSubscriberTags, deleteBroadcast, tagSubscriber } from "./lib/kit-broadcasts.ts";
 import { getBroadcast } from "./lib/kit-client.ts";
@@ -103,6 +105,10 @@ import {
   decideBaseInviteConfirm,
   type BaseInviteConfirmDecision,
   apoioContentGate,
+  applyOriginalSignups,
+  groupByTempo,
+  renderTempo,
+  usesTempo,
   applyFollowupLotToPeople,
   applyFormResponses,
   askContextFromEntries,
@@ -396,6 +402,12 @@ export function initFollowupSnippets(dirAbs: string, draftsDirAbs: string = FOLL
 
 export interface FollowupRoundDeps {
   listActiveSubscribers(): Promise<ApoioCandidate[]>;
+  /**
+   * #12569: data original de assinatura (ISO) por id Kit, do registro unificado
+   * (`data/diaria-subscribers/`). Lançando = pedido de apoio travado na rodada.
+   * Ausente = só o `created_at` do Kit (testes).
+   */
+  loadOriginalSignups?(): Promise<ReadonlyMap<number, string>>;
   getSubscriber(kitId: number): Promise<LiveSubscriberCheck>;
   /** E-mails com a tag `envio-brevo` (#10437). Lança se a tag não existir ou a leitura falhar (a rodada trava). */
   listEnvioBrevoEmails(): Promise<string[]>;
@@ -1144,6 +1156,17 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
       run.apoio_blocked = apoioBlocked;
     }
   }
+  // #12569: sem a data original, a base importada em agosto receberia o e-mail
+  // com o tempo errado. Nada vence no apoio, então travar só adia.
+  if (!apoioBlocked && deps.loadOriginalSignups) {
+    try {
+      apoioCandidates = applyOriginalSignups(apoioCandidates, await deps.loadOriginalSignups());
+    } catch (e) {
+      run.lookups_failed++;
+      apoioBlocked = { motivo: "registro_indisponivel", detalhe: `registro unificado de assinantes ilegível: ${redactEmails((e as Error).message)}` };
+      run.apoio_blocked = apoioBlocked;
+    }
+  }
   // #10605 regra A: candidatos da escada + quem recebeu o e-mail da base (só lembrete).
   const formCandidates: FormCandidate[] = [];
   if (!formBlocked) {
@@ -1323,7 +1346,8 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
   const dateIso = unixSecondsToBrtDate(nowSec);
   // #12504: lembrete com a variante "rascunho" valendo sai em DOIS lotes
   // (padrão e variante): o corpo do broadcast é um só por lote.
-  const lotGroups: { kind: FollowupStepKind; variant?: FollowupLotVariant; recipients: FollowupDue[] }[] = [];
+  // #12569: apoio com o tempo no texto sai em um lote por tempo de assinatura.
+  const lotGroups: { kind: FollowupStepKind; variant?: FollowupLotVariant; tempoDias?: number; recipients: FollowupDue[] }[] = [];
   for (const kind of ALL_FOLLOWUP_STEPS) {
     const all = toSend.filter((d) => d.kind === kind);
     if (all.length === 0) continue;
@@ -1331,9 +1355,13 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
       const split = splitReminderRecipientsByDraft(all, draftEmails, block.people);
       if (split.padrao.length > 0) lotGroups.push({ kind, recipients: split.padrao });
       if (split.rascunho.length > 0) lotGroups.push({ kind, variant: "rascunho", recipients: split.rascunho });
+    } else if (isApoioStep(kind) && usesTempo(snippets[kind]!)) {
+      for (const g of groupByTempo(all, (id) => cadastroSecById.get(id) ?? null, nowSec)) {
+        lotGroups.push({ kind, variant: g.variant, tempoDias: g.dias, recipients: g.recipients });
+      }
     } else lotGroups.push({ kind, recipients: all });
   }
-  for (const { kind, variant, recipients } of lotGroups) {
+  for (const { kind, variant, tempoDias, recipients } of lotGroups) {
     const tagVariant = variant ? { variant } : {};
     // Redundante com o corte acima (a checagem só remove gente), mantido como
     // defesa em profundidade caso a ordem mude.
@@ -1365,7 +1393,8 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
     }
     const lot = claim.lot!;
     // A variante só entra no grupo com o texto dela aprovado (`liveVariants`).
-    const snip = variant ? opts.reminderDraftSnippets![kind as FormReminderKind]! : snippets[kind]!;
+    const tempo = (t: string) => (tempoDias == null ? t : renderTempo(t, tempoDias));
+    const snip = variant === "rascunho" ? opts.reminderDraftSnippets![kind as FormReminderKind]! : snippets[kind]!;
     // #10633: grava a conta Kit dona ANTES de criar o broadcast (mesma regra
     // do `beforeCreate` da escada, #9487). Falha não trava o envio: o lote
     // nasce sem id e um 404 numa releitura futura só não cancela (lado seguro).
@@ -1388,16 +1417,16 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
       await deps.runLot(
         lot,
         {
-          subject: snip.assunto ?? "",
+          subject: tempo(snip.assunto ?? ""),
           // {{FORM_URL}} só existe nas etapas do formulário; num texto de apoio
           // o `apoioContentGate` já travou (#10657). #12490: {{RESPONDEU_EM}} no
           // anual; #12495: {{RESULTADOS_URL}} nos resultados.
-          body: renderStepBody(kind, snip.body, {
+          body: renderStepBody(kind, tempo(snip.body), {
             formUrl: cfg.formUrl,
             results: cfg.results,
             respondeuEm: isFormAnnualStep(kind) ? monthPick.labels[kind] ?? null : null,
           }),
-          previewText: snip.previewText ?? undefined,
+          previewText: snip.previewText == null ? undefined : tempo(snip.previewText),
         },
         // #16168: grava o lote assim que o Kit devolve o id (antes de conferir e agendar).
         { afterCreate: transport!.makeProductionAfterCreate(ledger!, storePath, persistLot, "followup") as (l: FollowupLot) => void },
@@ -1405,7 +1434,7 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
       const saved = track();
       run.lots_created++;
       bump(kind, "enviado", marked);
-      if (variant) bump(kind, `enviado_${variant}`, marked);
+      if (variant === "rascunho") bump(kind, "enviado_rascunho", marked);
       lotsOut.push({ kind, ...tagVariant, lot_id: lot.lot_id, created: true, broadcast_id: lot.broadcast_id, recipients: recipients.length, send_at: lot.send_at, ...(saved.persisted ? {} : { persisted: false, recorded_in_sidecar: saved.recorded }) });
     } catch (e) {
       run.lots_failed++;
@@ -1702,6 +1731,32 @@ export function loadPeopleForTagging(storePath: string): FollowupBlock["people"]
   }
 }
 
+/**
+ * #12569: 1º evento da Beehiiv (a plataforma anterior) por id Kit. O registro não
+ * tem linha de cadastro da Beehiiv; o 1º envio recebido fica a até 7 dias da
+ * data de cadastro do backup em 97% dos casos (medido em 27/12/2026). Banco ausente ou sem nenhum
+ * evento lança: mapa vazio faria a base antiga passar por recente.
+ */
+export function readOriginalSignups(dbPath?: string): Map<number, string> {
+  const db = openDiariaSubscribersDbSafe(dbPath);
+  if (db == null) throw new Error("data/diaria-subscribers/diaria-subscribers.db não abriu");
+  try {
+    const rows = db
+      .prepare(
+        `SELECT a.external_id AS kit_id, MIN(e.ts) AS first_ts
+           FROM identity_alias a
+           JOIN event e ON e.subscriber_id = a.subscriber_id AND e.platform = 'beehiiv'
+          WHERE a.platform = 'kit' AND a.external_id IS NOT NULL
+          GROUP BY a.external_id`,
+      )
+      .all() as { kit_id: string; first_ts: string }[];
+    if (rows.length === 0) throw new Error("nenhum assinante com histórico anterior ao Kit no registro");
+    return new Map(rows.map((r) => [Number(r.kit_id), r.first_ts] as const));
+  } finally {
+    db.close();
+  }
+}
+
 function buildRealDeps(kitCfg: KitConfig, cfg: FollowupConfig): FollowupRoundDeps {
   // #10633: `GET /account` memoizado por rodada (só o sucesso; ver `memoizeAccountId`).
   let accountIdMemo: (() => Promise<string>) | null = null;
@@ -1710,6 +1765,7 @@ function buildRealDeps(kitCfg: KitConfig, cfg: FollowupConfig): FollowupRoundDep
       const subs = await listAllKitSubscribers(kitCfg, { status: "active" });
       return subs.map((s) => ({ kit_subscriber_id: s.id, email: s.email_address, cadastro_at: s.created_at ?? null }));
     },
+    loadOriginalSignups: async () => readOriginalSignups(),
     async getSubscriber(kitId) {
       const s = await getSubscriberById(kitId, kitCfg);
       const nivel = s.fields?.[KIT_APOIO_NIVEL_FIELD_KEY];
