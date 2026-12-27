@@ -278,18 +278,28 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
   // Um item por `(` aberto: o pipeline do `|` que alimenta o subshell, ou null.
   // Todo comando de dentro herda o stdin dele, mesmo depois de `;`/`&&` (#17155).
   const groups = [];
+  // `cur` é alimentado por `|` (direto, ou como 1º comando do subshell que o recebe).
+  let curPiped = false;
+  const hasOwnStdin = (c) => c.stdin.length > 0 || heredocQueue.some((h) => h.cmd === c);
   const endCmd = (isPipe) => {
     flushWord();
     pendingRedirect = null;
     openPipe = isPipe;
     const empty = !(cur.words.length || cur.redirects.length || cur.stdin.length);
-    if (!empty) cmds.push(cur);
+    if (!empty) {
+      // #17173: irmão em subshell com pipe (`a | (x <<E; cat > f)`) divide o
+      // `pipeline` mas não lê o heredoc do anterior. O comando vazio separa os
+      // dois para quem toma o anterior do pipeline como produtor do stdin.
+      if (!curPiped && cmds.some((c) => c.pipeline === cur.pipeline && hasOwnStdin(c))) cmds.push(newCmd(cur.pipeline));
+      cmds.push(cur);
+    }
     // Separador sem comando (`a &&` e quebra de linha, `(`) não apaga a marca.
     else afterAndOr ||= Boolean(cur.afterAndOr);
     // Comando de heredoc ainda pendente segura a referência: o corpo é
     // anexado depois, no fim da linha. O pipeline do `|` é o do comando
     // corrente (uma substituição lida no meio dele já avançou o contador).
     cur = newCmd(isPipe ? cur.pipeline : (groups.at(-1) ?? ++ctx.pipeline));
+    curPiped = isPipe;
     if (afterAndOr) cur.afterAndOr = true;
     afterAndOr = false;
   };
@@ -412,11 +422,13 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
     }
     if (ch === "(" || ch === ")") {
       let closed = null;
+      let entersPiped = false;
       // Dentro de uma substituição, quem a fecha é o `)` de profundidade 0.
       if (ch === "(") {
         parenDepth++;
         const piped = openPipe && word === null && !cur.words.length;
         groups.push(piped ? cur.pipeline : (groups.at(-1) ?? null));
+        entersPiped = piped;
       } else {
         if (parenDepth > 0) parenDepth--;
         closed = groups.pop() ?? null;
@@ -424,6 +436,7 @@ function scanShell(src, start, closer, cmds, ctx, depth) {
       endCmd(false);
       // `a | (b) | c`: o `|` depois do `)` continua o mesmo pipeline.
       if (closed !== null) cur.pipeline = closed;
+      if (entersPiped) curPiped = true;
       i++;
       continue;
     }

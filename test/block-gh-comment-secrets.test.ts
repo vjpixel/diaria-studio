@@ -539,3 +539,31 @@ describe("#17155: quebra de linha e comentário entre o pipe e o gh", () => {
     assert.notEqual(d.pipeline, a.pipeline);
   });
 });
+
+describe("#17173: heredoc de um irmão no subshell não vale pelo arquivo do outro", () => {
+  const post = "gh pr comment 1 --body-file f-17173.md";
+  const sub = (body: string) => `cat s-17173.md | (${body}\nx\nEOF\n${post}`;
+  const forms = [
+    sub("cat <<'EOF' >/dev/null; cat > f-17173.md)"),
+    sub("cat <<'EOF' >/dev/null && cat > f-17173.md)"),
+    sub("cat <<'EOF' | cat >/dev/null; cat > f-17173.md)"),
+    sub("(cat <<'EOF' >/dev/null); cat > f-17173.md)"),
+    sub("cat <<'EOF' >/dev/null; cat | tee f-17173.md)"),
+    `cat s-17173.md | (cat <<'EOF' >/dev/null\nx\nEOF\ncat > f-17173.md)\n${post}`,
+  ];
+  it("nega o arquivo que ainda não existe", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gh-17173-"));
+    try {
+      writeFileSync(join(dir, "s-17173.md"), OR_KEY);
+      for (const c of forms) assert.notEqual(evaluate(c, dir), null, c);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("heredoc que de fato alimenta a gravação segue liberado", () => {
+    for (const c of [`cat <<'EOF' | (cat > f-17173.md)\nx\nEOF\n${post}`, `true | (cat > f-17173.md <<'EOF'\nx\nEOF\n)\n${post}`]) {
+      assert.equal(evaluate(c, "/w"), null, c);
+    }
+  });
+});

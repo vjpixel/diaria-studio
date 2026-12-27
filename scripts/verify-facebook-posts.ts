@@ -200,7 +200,9 @@ export async function defaultFetchPost(
  * `published`, `scheduled`) e `publish_time` (unix), do guia de Reels:
  * https://developers.facebook.com/docs/video-api/guides/reels-publishing/
  * Sem nenhum dos dois, `unverifiable`. `error` sai em `publish_error`, com a
- * mensagem de `publishing_phase.error` (#17165).
+ * mensagem da primeira fase que a traga (#17165). Erro em fase de upload ou de
+ * processamento também vale sem `publish_status: "error"`: o exemplo de erro
+ * do guia vem em `processing_phase`, com a publicação `not_started` (#17174).
  */
 export async function fetchVideoState(videoId: string, pageToken: string, apiVersion: string): Promise<GraphPostResponse> {
   const base = `https://graph.facebook.com/${apiVersion}/${videoId}`;
@@ -216,6 +218,10 @@ export async function fetchVideoState(videoId: string, pageToken: string, apiVer
     if (phase?.publish_status !== undefined) published = phase.publish_status === "published";
     if (phase?.publish_status === "scheduled") scheduled ??= phase.publish_time;
     if (phase?.publish_status === "error") publishError = phase.error_message ?? "a Graph não informou o motivo";
+    else if (phase?.error_message && phase.publish_status !== "published") {
+      publishError = phase.error_message;
+      published = false;
+    }
   }
   if (published === true) {
     for (const field of ["created_time", "permalink_url"] as const) {
@@ -253,18 +259,19 @@ async function fetchPublishingPhase(
       await res.body?.cancel().catch(() => {});
       return null;
     }
+    type Phase = { publish_status?: unknown; publish_time?: unknown; error?: unknown; errors?: unknown };
     const json = (await res.json()) as {
-      status?: { publishing_phase?: { publish_status?: unknown; publish_time?: unknown; error?: { message?: unknown } } };
+      status?: { publishing_phase?: Phase; processing_phase?: Phase; uploading_phase?: Phase };
     };
     const phase = json.status?.publishing_phase;
-    const status = phase?.publish_status;
-    if (typeof status !== "string" || !PUBLISH_STATUSES.has(status)) return null;
-    const message = phase?.error?.message;
-    return {
-      publish_status: status,
-      publish_time: phase?.publish_time,
-      error_message: typeof message === "string" && message ? message : undefined,
-    };
+    const raw = phase?.publish_status;
+    const status = typeof raw === "string" && PUBLISH_STATUSES.has(raw) ? raw : undefined;
+    const message = [phase, json.status?.processing_phase, json.status?.uploading_phase]
+      .flatMap((p) => [p?.error, p?.errors].flat())
+      .map((e) => (e as { message?: unknown } | null | undefined)?.message)
+      .find((m): m is string => typeof m === "string" && m !== "");
+    if (status === undefined && message === undefined) return null;
+    return { publish_status: status, publish_time: phase?.publish_time, error_message: message };
   } catch {
     return null;
   }
@@ -481,10 +488,13 @@ export function facebookVerifyWarnings(posts: PostEntry[]): string[] {
     if (p.platform !== "facebook") continue;
     const id = `${p.destaque ?? "?"} (fb_post_id ${String(p.fb_post_id ?? "?")})`;
     const note = typeof p.verification_note === "string" ? p.verification_note : "";
+    const publishError = typeof p.failure_reason === "string" && p.failure_reason.startsWith(FB_PUBLISH_ERROR_PREFIX) ? p.failure_reason : "";
     if (note.startsWith("read_error_inconclusive_") || note.startsWith("graph_api_error:")) {
-      out.push(`${id}: leitura da Graph inconclusiva, status "${p.status}" preservado — ${note}`);
-    } else if (typeof p.failure_reason === "string" && p.failure_reason.startsWith(FB_PUBLISH_ERROR_PREFIX)) {
-      out.push(`${id}: a Graph informou erro de publicação (status "${p.status}"), conferir a página antes de refazer — ${p.failure_reason}`);
+      // #17174: o erro de uma leitura anterior segue no aviso.
+      const known = publishError ? `; erro de publicação já informado, conferir a página antes de refazer — ${publishError}` : "";
+      out.push(`${id}: leitura da Graph inconclusiva, status "${p.status}" preservado — ${note}${known}`);
+    } else if (publishError) {
+      out.push(`${id}: a Graph informou erro de publicação (status "${p.status}"), conferir a página antes de refazer — ${publishError}`);
     } else if (p.status === "send_unknown" && typeof p.failure_reason === "string" && p.failure_reason.startsWith(FB_NOT_CONFIRMED_PREFIX)) {
       out.push(`${id}: publicação não confirmada pela Graph (send_unknown) — conferir a página antes de refazer.`);
     }
