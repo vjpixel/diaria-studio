@@ -31,12 +31,12 @@ Marcadores, branches e registro são os mesmos do `/diaria-develop`.
 
 ## O editor está presente
 
-- **Pergunta com recomendação vira decisão.** Se você já sabe o que recomendaria, decida, comente na issue como decisão do coordenador e siga. Nunca usar o marcador nem a label de decisão do editor para decisão sua.
-- Perguntar só quando for irreversível para terceiros, trade-off que o leitor vê sem critério documentado, ou gasto real.
-- **Três coisas vão sempre ao editor,** com ou sem recomendação: afrouxar guard de segurança, mudar permissão, e decisão interna irreversível para terceiros ou com gasto.
+- **Pergunta com recomendação vira decisão.** Se você já sabe o que recomendaria, decida, comente na issue como decisão do coordenador e siga, **exceto nos casos do próximo item**. Nunca usar o marcador nem a label de decisão do editor para decisão sua.
+- **Vão sempre ao editor, com ou sem recomendação:** trade-off que o leitor vê sem critério documentado; gasto real; o que é irreversível para terceiros; afrouxar guard de segurança; mudar permissão. Fora disso, não perguntar.
 - Dizer quantas perguntas são antes de uma sequência. Cada uma traz opções, a recomendada primeiro, e "decido depois".
 - **Responder ao editor não encerra o turno.** Responder e retomar na mesma volta. CI ou review em segundo plano também não é motivo para parar.
-- **Ausência do editor para a sessão.** Ele saiu com pergunta em aberto, ou o `AskUserQuestion` falhou: a issue corrente vira `pulada`, `decisao-adiada`; recalcular `goal`; gravar `resume_state`; fechar pelo núcleo. **Nunca seguir autônomo.**
+- **Ausência do editor para a sessão.** Ele saiu, ou não responde à pergunta em aberto: a issue corrente vira `pulada`, `decisao-adiada`; recalcular `goal`; gravar `resume_state`; fechar pelo núcleo. **Nunca seguir autônomo.**
+- **O `AskUserQuestion` falhou sem mostrar a pergunta:** falha da ferramenta, não ausência. Halt banner e aguardar; não repetir às cegas nem seguir sem resposta.
 - Halt aqui espera resposta.
 
 ## O que esta sessão pega (filtro do 300)
@@ -50,7 +50,7 @@ comentário, com a claim solta se houver. No relatório, uma linha com a lista.
 
 ## Fase 0: alvo
 
-1. Núcleo, seção 1. Depois, `npx tsx scripts/lib/effective-model-probe.ts --expect-model claude-sonnet-5-6 --expect-effort medium`. 2: pedir ao editor `/model` com esse par. 3: repetir no turno seguinte.
+1. Núcleo, seção 1. Depois, `npx tsx scripts/lib/effective-model-probe.ts --expect-model claude-sonnet-5-6 --expect-effort medium`. 1: erro, halt. 2: pedir ao editor `/model` com esse par. 3: repetir no turno seguinte.
 2. **Herdar a triagem** do `plan.json` mais recente do overnight: `source: "inherited-overnight"`. Se `npx tsx scripts/lib/session-registry.ts list-active` mostra essa rodada viva: `inherited-overnight-in-flight`, e o que ela tem em voo não se toca. Bloqueio herdado passa por `npx tsx scripts/check-inherited-block-stale.ts --plan {plano da noite}`. Triagem nova vence a herdada.
 3. Núcleo, seção 2, com `--all-open` na fila de escaladas.
 4. Repartir em `goal.tiers`: **1a** bugs; **1b** bloqueadas que dá para destravar; **2** `P0` e `P1` restantes; **3** o resto. Fora do alvo: `on-hold`, `not-this-week`, `agendada`, `fora-do-escopo`, `elegivel_especial`.
@@ -64,11 +64,16 @@ e `table_only` (só a lista de hoje, sem nova varredura) a pedido do editor.
 
 | Cat. | Bloqueio | Como destravar | Prova |
 |---|---|---|---|
-| A | Credencial | O editor cola no `.env`; nunca no chat. Atualizar `.env.example` só com o nome | o publicador com `--dry-run`, exit 0, rodado só pelo coordenador |
+| A | Credencial | O editor cola no `.env`. Colou no chat: gravar no `.env` sem repetir o valor e seguir. Atualizar `.env.example` só com o nome | consulta de leitura à API com o token, com resposta válida e sem imprimir o token. Nunca válida só por colar; publicador nunca serve de prova |
 | B | Conta de terceiro | O editor age na conta | consulta real à API ou à tela, nunca a palavra dele |
 | C | Trade-off que o leitor vê | Gate 1; registrar a decisão e tirar a label | `check-trade-off-label-cleared.ts` com exit 0 |
-| D | Mexe em muitos lugares de uma vez | Implementar e provar num recorte; Gate B | diff percorrido e teste local |
+| D | Mexe em muitos lugares de uma vez | Despachar só o recorte, sem aplicar em escala nem abrir PR; Gate B com o diff devolvido | diff percorrido e teste local |
 | E | Limite de plataforma | Contorno documentado; pergunta só se custa dinheiro | o contorno funcionando |
+
+Label `trade-off-real` presente: presumir C; só tirar depois de reler a thread e
+registrar por que o leitor não vê a mudança. Bloqueio sem categoria (prioridade,
+por exemplo) fica como está, salvo se a issue foi pedida em `--issues`: aí ela
+entra, com comentário nela e banner dizendo qual bloqueio foi ignorado.
 
 Destravou: tirar a label de bloqueio pela rota do núcleo, com `unblock_status:
 "desbloqueada-validada"` e `unblock_evidence` sem o valor de nenhum segredo.
@@ -83,7 +88,7 @@ não tira do overnight; `external-blocker` é conta de terceiro. Nunca usar `loc
 
 Juntar tudo que não depende de ver código, por categoria:
 
-1. **Gate 1 de saída:** decisões C e as três coisas que sempre vão ao editor.
+1. **Gate 1 de saída:** decisões C e o resto do que sempre vai ao editor. "Decido depois": `pulada`, `decisao-adiada`, sem comentário.
 2. Credenciais A, todas de uma vez; validar cada uma na hora.
 3. Contas B, com a consulta real de cada uma.
 4. Categoria D: ver cada Gate B (`show_each`, padrão) ou pré-aprovar se teste local e amostra passarem (`preapproved`)? Gravar `catD_preauth`.
@@ -95,9 +100,9 @@ O que foi respondido não se pergunta de novo, nem depois de retomar.
 
 Uma onda de prioridade por vez: 1a, 1b, 2, 3. Dentro dela:
 
-1. **Gate 1 do que surgiu agora:** C, as três exceções e E com custo. Agrupar por categoria. Nenhuma dessas é implementada antes da resposta.
+1. **Gate 1 do que surgiu agora:** C, o resto do que sempre vai ao editor e E com custo. Agrupar por categoria. Nenhuma dessas é implementada antes da resposta.
 2. Compor e despachar pelo núcleo, seções 3 e 4. Branch `develop/fix-N`, `develop/fix-N-M` para fusão, `develop/blast-N` para categoria D, sempre sozinha.
-3. **Gate B, antes de aplicar em escala (categoria D).** Mostrar ao editor quantos lugares mudam, por tipo, um exemplo antes e depois, e o resultado do teste local. Aplicar só com o sim explícito, no todo ou no subconjunto que ele escolher. `preapproved` dispensa a pergunta, não a prova, e não cobre guard de segurança, permissão, nem decisão irreversível ou com gasto.
+3. **Gate B, antes de aplicar em escala (categoria D).** Mostrar ao editor quantos lugares mudam, por tipo, um exemplo antes e depois, e o resultado do teste local. Aplicar só com o sim explícito, no todo ou no subconjunto que ele escolher. `preapproved` dispensa a pergunta, não a prova, e não cobre guard de segurança, permissão, nem decisão irreversível ou com gasto. Depois do sim, novo despacho aplica no conjunto aprovado e abre a PR; o **merge também espera a confirmação do editor**.
 4. **Review por tamanho de diff, antes do gate de merge,** despachado pelo coordenador, nunca pelo implementador:
 
    | Diff | Agentes, em paralelo |
@@ -117,13 +122,15 @@ Ação física de segundos: perguntar, com a opção "não consigo agora". Estru
 rotear. Gravar `surfaced_live: true` e `surfaced_live_at`; `false` vai para o
 handoff.
 
-**Edição em curso** (`npx tsx scripts/lib/find-current-edition.ts --stage 2`, e 3 a
-5): avisar o editor e perguntar se encerra a sessão para liberar a pipeline.
+**Edição em curso**, conferida antes de cada onda
+(`npx tsx scripts/lib/find-current-edition.ts --stage 2`, e 3 a 5; ou arquivo novo
+em `data/editions/` de hoje ou amanhã): avisar o editor e perguntar se encerra a sessão para liberar a pipeline.
 
 **Memória baixa** em 6 medições seguidas sem nada em voo: halt com o editor.
 
 ### Avançar
 
+Ao fim de cada unidade, rever a fila: outra sessão pode ter mudado label ou estado.
 Esgotou a onda: varrer de novo (`fetch-open-issues-for-triage.ts --repos all`).
 Issue nova entra na onda dela, mesmo que isso faça `current_tier` voltar. Antes da
 onda 3, uma linha avisando que ela começa, e seguir; registrar em
@@ -133,12 +140,16 @@ parar. Sem novidade em nenhuma onda: `goal.reached: true`.
 Nenhum contador encerra a sessão: nem número de PRs, nem tempo, nem "já foi
 bastante". Limite técnico real: `coordinator_self_limited`, com o motivo.
 
-**Status terminais:** `mergeada`, `draft-ci-vermelho`, `entregue-fora-de-codigo` e
-`pulada`. Motivos de `pulada`, sem inventar outros:
+**Status terminais:** `mergeada`, `draft-ci-vermelho`, `retida-para-editor`,
+`entregue-fora-de-codigo` e `pulada`. Motivos de `pulada`, sem inventar outros:
 
 - `nao-destravavel-na-sessao`, `decisao-adiada`, `claimed-por-outra-sessao`, `deixado-para-o-300`;
 - `ja-resolvida-antes-da-sessao`, com `ja_resolvida_evidencia`;
 - `fechada-durante-a-sessao`, com `fechada_evidencia`.
+
+`pr-em-voo` não existe no vocabulário do develop. Onde o núcleo o cita, gravar `pr`
+e `orphan_action` e deixar a issue `pendente`, revista ao fim de cada unidade; com
+`orphan_action: "editor"`, `nao-destravavel-na-sessao`.
 
 `nao-tentada` não é terminal: conta em `goal.remaining` e sai em seção própria do
 relatório. Issue conhecida e não tocada nunca aparece como "não destravável".
@@ -150,6 +161,9 @@ Achado vira issue comum e entra na próxima varredura, na onda dela, sem mini-ro
 Contar em `goal.findings_depth`.
 
 ## Fase 4: fechamento
+
+**Antes do agregador:** toda issue ainda `pendente` que não foi despachada vira
+`nao-tentada`, com a claim solta.
 
 Núcleo, seção 8. O agregador já inclui as conferências próprias do develop. O que
 fazer quando ele aponta:
@@ -177,6 +191,6 @@ editor o `/usage` final para `uso_fim`. Se ele não está mais, `null`.
 
 ## Limites próprios
 
-- Publicador com `--dry-run`, para validar credencial, é a única execução permitida, e só pelo coordenador. O subagente recebe o nome da variável, nunca o valor.
+- Publicador nunca roda, nem com `--dry-run`, nem para validar credencial. O subagente recebe o nome da variável, nunca o valor.
 - `plan.json` nunca guarda valor de segredo: só `editor_input_received: true`.
 - Retomar (`mode: resume`): reler o plano; `desbloqueada-validada` com `status: "pendente"` vai direto para a implementação.
