@@ -13,9 +13,9 @@
  *
  * Flags:
  *   --write-kv  sobe o report pro KV `coupons:usage` do dashboard.
- *   --no-pii    não imprime e-mail de cliente no stdout (mostra o cus_id) e não
- *               grava o CSV local. Usar em CI (GitHub Actions) — os logs do
- *               Actions são retidos e visíveis a colaboradores (#2750).
+ *   --no-pii    não imprime dado nenhum do report (valores, contagens, códigos
+ *               de cliente e assinatura, e-mail) e não grava o CSV local. Usar
+ *               em CI: o repositório é público, e os logs do Actions também.
  *
  * Env:
  *   STRIPE_API_KEY  chave restrita (read-only: Coupons, Promotion Codes,
@@ -78,8 +78,9 @@ import {
   fetchCouponUsage,
   isCouponExpired,
   splitComparisonCodes,
+  StripeApiError,
 } from "./lib/stripe-coupons.ts";
-import type { RedemptionRow } from "./lib/stripe-coupons.ts";
+import type { CouponUsageReport, RedemptionRow } from "./lib/stripe-coupons.ts";
 import { uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { DASHBOARD_KV_NAMESPACE_ID } from "./lib/dashboard-kv.ts";
 
@@ -113,13 +114,89 @@ export function csvField(value: string | number | null): string {
   return s;
 }
 
-/**
- * #2750: identificador do cliente pro stdout. Com `noPii` (CI), mostra o cus_id
- * (opaco) em vez do e-mail — os logs do GitHub Actions são retidos/visíveis.
- */
-export function redemptionWho(r: RedemptionRow, noPii: boolean): string {
-  if (noPii) return r.customer;
+export function redemptionWho(r: RedemptionRow): string {
   return r.customer_email || r.customer;
+}
+
+/**
+ * Linhas do resumo no stdout. Com `noPii` (CI) sai só a confirmação de que o
+ * report foi montado: o log do Actions deste repositório é público.
+ */
+export function summaryLines(
+  report: CouponUsageReport,
+  comparison: CouponUsageReport,
+  now: Date,
+  noPii: boolean,
+): string[] {
+  if (noPii) return ["Report montado (--no-pii: conteúdo omitido; ver o painel de cupons)."];
+  const out: string[] = [];
+  out.push("\n=== Uso de Cupons ===\n");
+  for (const code of TARGET_CODES) {
+    const entry = report[code];
+    if (!entry) {
+      out.push(`${code}: nenhum promotion_code encontrado.`);
+      continue;
+    }
+    const expired = isCouponExpired(code, now) ? `  [expirado em ${COUPON_EXPIRES_AT[code]}, histórico mantido]` : "";
+    out.push(`${code} (coupon: ${entry.couponIds.join(", ")})${expired}`);
+    out.push(`  Resgates (times_redeemed): ${entry.timesRedeemed}`);
+    out.push(`  Assinaturas encontradas:   ${entry.rowCount}`);
+    out.push(`  Pago total (12m):          ${fmtBRL(entry.totalPaidCents ?? 0)}`);
+    out.push(`  Comissão total (40%):      ${fmtBRL(entry.totalCommissionCents ?? 0)}`);
+    for (const r of entry.redemptions) {
+      const trial = r.status === "trialing" ? " [pending/trial]" : "";
+      // #2758: lista TODOS os pagamentos (não só o 1º) — "*" quando ainda não
+      // há nenhum (previsão do 1º pagamento, trial sem cobrança).
+      const payments = r.payments;
+      const paymentsLabel = payments && payments.length > 0
+        ? payments.map((p) => new Date(p.epoch * 1000).toISOString().slice(0, 10)).join(",")
+        : r.first_payment_epoch != null
+          ? new Date(r.first_payment_epoch * 1000).toISOString().slice(0, 10) +
+            (r.first_payment_is_forecast ? "*" : "")
+          : "—";
+      out.push(
+        `    ${r.subscription}  ${redemptionWho(r)}  ` +
+          `${r.status}${trial}  plan=${fmtBRL(r.plan_amount_cents)}/${r.interval}  ` +
+          `pago=${fmtBRL(r.paid_cents ?? 0)}  comissão=${fmtBRL(r.commission_cents ?? 0)}  ` +
+          `pagamentos=${paymentsLabel}`,
+      );
+    }
+    out.push("");
+  }
+
+  // #2743: total geral de comissão a receber (todos os cupons).
+  const grandCommission = TARGET_CODES.reduce(
+    (sum, c) => sum + (report[c]?.totalCommissionCents ?? 0),
+    0,
+  );
+  out.push(`>>> Comissão total a receber (40% do pago em 12m): ${fmtBRL(grandCommission)}\n`);
+
+  // #14339: comparação — resgates do cupom público, sem comissão, sem PII.
+  out.push("=== Comparação (cupons públicos, fora da comissão) ===\n");
+  for (const code of COMPARISON_CODES) {
+    const entry = comparison[code];
+    if (!entry) {
+      out.push(`${code}: nenhum promotion_code encontrado.`);
+      continue;
+    }
+    out.push(`${code}: resgates (times_redeemed) ${entry.timesRedeemed}, assinaturas encontradas ${entry.rowCount}`);
+  }
+  out.push("");
+  return out;
+}
+
+/**
+ * Mensagem de erro pro stderr. Com `noPii`, a da Stripe perde o id do caminho e
+ * o corpo da resposta, e o erro de JSON perde o trecho da resposta que cita.
+ */
+export function errorForLog(err: unknown, noPii: boolean): unknown {
+  if (!noPii) return err;
+  if (err instanceof StripeApiError) {
+    const recurso = /GET (\/[a-z_]+)/.exec(err.message)?.[1] ?? "?";
+    return `StripeApiError: ${recurso} respondeu ${err.status}`;
+  }
+  if (err instanceof SyntaxError) return "SyntaxError: resposta que não é JSON válido";
+  return err instanceof Error ? `${err.name}: ${err.message}` : "erro desconhecido";
 }
 
 export function toCSV(rows: RedemptionRow[]): string {
@@ -209,8 +286,6 @@ async function main(): Promise<void> {
   }
 
   const writeKv = process.argv.includes("--write-kv");
-  // #2750: --no-pii não imprime e-mail no stdout nem grava o CSV local — pra CI,
-  // onde os logs do Actions são retidos e visíveis a colaboradores.
   const noPii = process.argv.includes("--no-pii");
 
   // #2750: se vamos escrever no KV, validar credenciais do Cloudflare ANTES do
@@ -226,58 +301,7 @@ async function main(): Promise<void> {
   const { target: report, comparison } = splitComparisonCodes(fullReport);
   const now = new Date();
 
-  console.log("\n=== Uso de Cupons ===\n");
-  for (const code of TARGET_CODES) {
-    const entry = report[code];
-    if (!entry) {
-      console.log(`${code}: nenhum promotion_code encontrado.`);
-      continue;
-    }
-    const expired = isCouponExpired(code, now) ? `  [expirado em ${COUPON_EXPIRES_AT[code]}, histórico mantido]` : "";
-    console.log(`${code} (coupon: ${entry.couponIds.join(", ")})${expired}`);
-    console.log(`  Resgates (times_redeemed): ${entry.timesRedeemed}`);
-    console.log(`  Assinaturas encontradas:   ${entry.rowCount}`);
-    console.log(`  Pago total (12m):          ${fmtBRL(entry.totalPaidCents ?? 0)}`);
-    console.log(`  Comissão total (40%):      ${fmtBRL(entry.totalCommissionCents ?? 0)}`);
-    for (const r of entry.redemptions) {
-      const trial = r.status === "trialing" ? " [pending/trial]" : "";
-      // #2758: lista TODOS os pagamentos (não só o 1º) — "*" quando ainda não
-      // há nenhum (previsão do 1º pagamento, trial sem cobrança).
-      const payments = r.payments;
-      const paymentsLabel = payments && payments.length > 0
-        ? payments.map((p) => new Date(p.epoch * 1000).toISOString().slice(0, 10)).join(",")
-        : r.first_payment_epoch != null
-          ? new Date(r.first_payment_epoch * 1000).toISOString().slice(0, 10) +
-            (r.first_payment_is_forecast ? "*" : "")
-          : "—";
-      console.log(
-        `    ${r.subscription}  ${redemptionWho(r, noPii)}  ` +
-          `${r.status}${trial}  plan=${fmtBRL(r.plan_amount_cents)}/${r.interval}  ` +
-          `pago=${fmtBRL(r.paid_cents ?? 0)}  comissão=${fmtBRL(r.commission_cents ?? 0)}  ` +
-          `pagamentos=${paymentsLabel}`,
-      );
-    }
-    console.log();
-  }
-
-  // #2743: total geral de comissão a receber (todos os cupons).
-  const grandCommission = TARGET_CODES.reduce(
-    (sum, c) => sum + (report[c]?.totalCommissionCents ?? 0),
-    0,
-  );
-  console.log(`>>> Comissão total a receber (40% do pago em 12m): ${fmtBRL(grandCommission)}\n`);
-
-  // #14339: comparação — resgates do cupom público, sem comissão, sem PII.
-  console.log("=== Comparação (cupons públicos, fora da comissão) ===\n");
-  for (const code of COMPARISON_CODES) {
-    const entry = comparison[code];
-    if (!entry) {
-      console.log(`${code}: nenhum promotion_code encontrado.`);
-      continue;
-    }
-    console.log(`${code}: resgates (times_redeemed) ${entry.timesRedeemed}, assinaturas encontradas ${entry.rowCount}`);
-  }
-  console.log();
+  for (const line of summaryLines(report, comparison, now, noPii)) console.log(line);
 
   // #2743: `--write-kv` repopula o KV `coupons:usage` do dashboard (reproduzível,
   // em vez de wrangler kv put manual). Roda ANTES do early-return de "0 resgates"
@@ -287,7 +311,7 @@ async function main(): Promise<void> {
   }
 
   const allRows = TARGET_CODES.flatMap((c) => report[c]?.redemptions ?? []);
-  if (allRows.length === 0) {
+  if (allRows.length === 0 && !noPii) {
     console.log("Nenhuma assinatura com esses cupons encontrada.");
     return;
   }
@@ -295,7 +319,7 @@ async function main(): Promise<void> {
   // #2750: o CSV carrega customer_email (PII). Em CI (--no-pii) não gravamos o
   // arquivo — evita PII em disco no runner e em eventuais artifacts.
   if (noPii) {
-    console.log(`CSV pulado (--no-pii). ${allRows.length} linha(s) no report.`);
+    console.log("CSV pulado (--no-pii).");
     return;
   }
 
@@ -331,7 +355,7 @@ export function isMainModule(argv1: string | undefined, moduleUrl: string): bool
 
 if (isMainModule(process.argv[1], import.meta.url)) {
   main().catch((err) => {
-    console.error(err);
+    console.error(errorForLog(err, process.argv.includes("--no-pii")));
     process.exit(1);
   });
 }

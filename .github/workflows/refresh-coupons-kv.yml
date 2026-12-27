@@ -48,7 +48,6 @@ jobs:
           STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_WORKERS_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_TOKEN }}
-        # --no-pii: não loga e-mail de cliente nem grava o CSV local — os logs do
-        # Actions são retidos/visíveis a colaboradores (#2750). O KV segue com os
-        # e-mails (dashboard auth-gated, por design).
+        # --no-pii: nada do report vai pro log, que é público como o repositório.
+        # O KV segue com os dados completos (dashboard auth-gated, por design).
         run: npx tsx scripts/stripe-coupon-usage.ts --write-kv --no-pii

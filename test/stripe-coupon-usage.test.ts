@@ -23,6 +23,8 @@ import {
   firstPaymentInfo,
   paymentsInWindow,
   redemptionWho,
+  summaryLines,
+  errorForLog,
   couponIdFrom,
   invoiceDiscounts,
   StripeApiError,
@@ -1475,29 +1477,52 @@ describe("fetchCouponUsage — NÃO tolera erro não-404 (#2750)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// redemptionWho — mascaramento de PII no stdout p/ CI (#2750)
+// Log de CI: o repositório é público, então --no-pii não deixa dado do report
 // ---------------------------------------------------------------------------
 
-describe("redemptionWho (#2750)", () => {
+describe("summaryLines e errorForLog", () => {
   const row = {
-    customer: "cus_ABC123",
-    customer_email: "assinante@example.com",
+    subscription: "sub_SEGREDO", customer: "cus_SEGREDO", customer_email: "assinante@example.com",
+    status: "active", plan_amount_cents: 98765, interval: "month", paid_cents: 98765, commission_cents: 39506,
   } as unknown as RedemptionRow;
+  const report = {
+    NEWS50: {
+      couponIds: ["coup_SEGREDO"], timesRedeemed: 7431, rowCount: 7431,
+      totalPaidCents: 98765, totalCommissionCents: 39506, redemptions: [row],
+    },
+  } as unknown as Parameters<typeof summaryLines>[0];
+  const comparison = {
+    BLACKFRIDAY60: { timesRedeemed: 7431, rowCount: 7431, redemptions: [] },
+  } as unknown as Parameters<typeof summaryLines>[1];
+  const now = new Date("2026-12-27T12:00:00Z");
 
-  it("noPii=false → mostra o e-mail", () => {
-    assert.equal(redemptionWho(row, false), "assinante@example.com");
+  it("sem --no-pii mostra o resumo completo", () => {
+    const txt = summaryLines(report, comparison, now, false).join("\n");
+    for (const t of ["sub_SEGREDO", "assinante@example.com", "R$987,65", "R$395,06", "7431", "BLACKFRIDAY60"]) {
+      assert.ok(txt.includes(t), t);
+    }
   });
 
-  it("noPii=true → mostra o cus_id, NUNCA o e-mail", () => {
-    const who = redemptionWho(row, true);
-    assert.equal(who, "cus_ABC123");
-    assert.ok(!who.includes("@"), "sem e-mail no output de CI");
+  it("com --no-pii não sai nenhum valor, contagem nem código", () => {
+    const txt = summaryLines(report, comparison, now, true).join("\n");
+    assert.doesNotMatch(txt, /SEGREDO|@|R\$|\d|NEWS|BLACKFRIDAY/);
   });
 
-  it("noPii=false sem e-mail → cai pro cus_id", () => {
-    const noEmail = { customer: "cus_X", customer_email: "" } as unknown as RedemptionRow;
-    assert.equal(redemptionWho(noEmail, false), "cus_X");
+  it("erro da Stripe com --no-pii perde o id e o corpo, e mantém recurso e status", () => {
+    const err = new StripeApiError("/customers/cus_SEGREDO", 404, '{"error":"No such customer: cus_SEGREDO"}');
+    assert.equal(errorForLog(err, true), "StripeApiError: /customers respondeu 404");
+    assert.equal(errorForLog(err, false), err);
+  });
+
+  it("erro de JSON com --no-pii não cita a resposta", () => {
+    let err: unknown;
+    try { JSON.parse("cus_SEGREDO"); } catch (e) { err = e; }
+    assert.doesNotMatch(String(errorForLog(err, true)), /SEGREDO/);
+  });
+
+  it("redemptionWho usa o e-mail e cai pro cus_id", () => {
+    assert.equal(redemptionWho(row), "assinante@example.com");
+    assert.equal(redemptionWho({ customer: "cus_X", customer_email: "" } as unknown as RedemptionRow), "cus_X");
   });
 });
 
