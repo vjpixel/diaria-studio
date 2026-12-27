@@ -29,6 +29,8 @@ import {
   ehCompraDaTurma,
   lerComprador,
   montarMensagem,
+  montarMensagemConteudoAutentico,
+  CONTEUDO_AUTENTICO_PRODUTO_ID,
   FICHA_PLANEJAMENTO_URL,
   AGENDA_CONVERSA_URL,
   ondaDaCompra,
@@ -209,7 +211,7 @@ describe("boas-vindas da turma: webhook", () => {
 
   it("outro produto, reembolso e chargeback não mandam", async () => {
     const kv = makeTrackedKv({}, { listPageSize: 1 });
-    for (const p of [payload({ produto: 8596324 }), payload({ event: "PURCHASE_REFUNDED" }), payload({ event: "PURCHASE_CHARGEBACK" })]) {
+    for (const p of [payload({ produto: 8576469 }), payload({ event: "PURCHASE_REFUNDED" }), payload({ event: "PURCHASE_CHARGEBACK" })]) {
       assert.equal((await worker.fetch(webhook(p), envWith(kv))).status, 200);
     }
     assert.equal(chamadas.length, 0);
@@ -229,6 +231,22 @@ describe("boas-vindas da turma: webhook", () => {
     const texto = String(chamadas[0]!.body.textContent);
     assert.ok(texto.includes("Ficha de Planejamento"));
     assert.ok(!texto.includes("conversa individual"));
+  });
+
+  it("Conteúdo Autêntico: manda o texto próprio uma vez só, sem onda (fluxo-criativo#59)", async () => {
+    const kv = makeTrackedKv({}, { listPageSize: 1 });
+    const compra = () => webhook(payload({ produto: CONTEUDO_AUTENTICO_PRODUTO_ID }));
+    assert.equal((await worker.fetch(compra(), envWith(kv))).status, 200);
+    assert.equal((await worker.fetch(compra(), envWith(kv))).status, 200);
+    assert.equal(chamadas.length, 1);
+    assert.equal(chamadas[0].body.subject, "Seu acesso ao Conteúdo Autêntico com IA");
+    assert.deepEqual(chamadas[0].body.tags, ["boas-vindas-conteudo-autentico"]);
+    assert.doesNotMatch(String(chamadas[0].body.textContent), /turma|18\/01|WhatsApp/);
+    assert.equal(JSON.parse(String(kv._map.get(`${BOAS_VINDAS_KV_PREFIX}HP1`))).onda, null);
+    const reembolso = webhook(payload({ produto: CONTEUDO_AUTENTICO_PRODUTO_ID, event: "PURCHASE_REFUNDED", transacao: "HP2" }));
+    await worker.fetch(reembolso, envWith(kv));
+    assert.equal(chamadas.length, 1);
+    assert.match(montarMensagemConteudoAutentico(null).texto, /^Oi!/);
   });
 
   it("sem créditos na Brevo: não manda, grava pendência e devolve 502; com créditos, manda e limpa (fluxo-criativo#67)", async () => {
