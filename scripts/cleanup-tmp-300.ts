@@ -359,6 +359,21 @@ export function collectStaleTsxCache(cacheDir: string, now: number = Date.now())
   });
 }
 
+/** Apaga cada diretório e loga o caminho do que saiu (#17278). Devolve quantos saíram. */
+export function removeDirs(paths: readonly string[], log: (line: string) => void = console.log): number {
+  let removed = 0;
+  for (const path of paths) {
+    try {
+      rmSync(path, { recursive: true, force: true });
+      removed += 1;
+      log(`${LOG_PREFIX} removido diretório ${path}`);
+    } catch (err) {
+      console.error(`${LOG_PREFIX} falha ao remover ${path}:`, err);
+    }
+  }
+  return removed;
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const isDryRun = hasFlag(argv, "dry-run");
@@ -393,15 +408,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  let removedDirs = 0;
-  for (const d of plan.sessionDirsToRemove) {
-    try {
-      rmSync(d.path, { recursive: true, force: true });
-      removedDirs += 1;
-    } catch (err) {
-      console.error(`${LOG_PREFIX} falha ao remover ${d.path}:`, err);
-    }
-  }
+  const removedDirs = removeDirs(plan.sessionDirsToRemove.map((d) => d.path));
   let removedFiles = 0;
   for (const f of plan.outputFilesToRemove) {
     try {
@@ -411,10 +418,11 @@ async function main(): Promise<void> {
       console.error(`${LOG_PREFIX} falha ao remover ${f.path}:`, err);
     }
   }
-  let removedTmp = 0;
-  for (const path of [...testDirs, ...tsxFiles]) {
+  // Os arquivos do cache tsx são milhares e não entram no log.
+  let removedTmp = removeDirs(testDirs);
+  for (const path of tsxFiles) {
     try {
-      rmSync(path, { recursive: true, force: true });
+      rmSync(path, { force: true });
       removedTmp += 1;
     } catch (err) {
       console.error(`${LOG_PREFIX} falha ao remover ${path}:`, err);
