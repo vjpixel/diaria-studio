@@ -16,6 +16,7 @@ import {
   ASSIGN_VALUE_LIMIT,
 } from "../.claude/hooks/block-gh-comment-secrets.mjs";
 import { OVERNIGHT_REQUIRED_BASH_COMMANDS } from "../scripts/lib/overnight-required-bash-commands.ts";
+import { tokenizeShell } from "../scripts/lib/protected-path-bash-write.mjs";
 
 // #8827: a chave OpenRouter do Hermes vazou num comentário da PR #8800
 // (repo público) e foi revogada. Os valores abaixo são SINTÉTICOS e montados
@@ -499,5 +500,42 @@ describe("#16505: heredoc sem aspas não libera variável de substituição ou c
     allows(`n=$((1+2))\n${stdin("$n")}`);
     allows(`T=$(date)\n${stdin("custa \\$T e ${#T} letras")}`);
     allows("T=$(date)\ngh issue comment 1 --body-file - <<'EOF'\n$T $GH_TOKEN\nEOF");
+  });
+});
+
+describe("#17155: quebra de linha e comentário entre o pipe e o gh", () => {
+  const gh = "gh pr comment 1 --body-file -";
+  const cat = "cat a-17155.md s-17155.md";
+  const forms = [
+    `echo "$(${cat})" |\n # c\n ${gh}`,
+    `echo "$(${cat})" |\n ${gh}`,
+    `echo "$(${cat})" | # c\n\n ${gh}`,
+    `${cat} |\n # c\n ${gh}`,
+    // subshell que recebe o pipe
+    `${cat} | (${gh})`,
+    `${cat} |\n # c\n (${gh})`,
+    `${cat} | ( true; ${gh} )`,
+    `${cat} | (cd . && ${gh})`,
+    `${cat} | ( (${gh}) )`,
+    `${cat} | (echo $(date); ${gh})`,
+    `${cat} | (cat) | ${gh}`,
+    `${cat} | { ${gh}; }`,
+  ];
+  it("nega quando o arquivo do pipe tem segredo", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gh-17155-"));
+    try {
+      writeFileSync(join(dir, "a-17155.md"), "texto");
+      writeFileSync(join(dir, "s-17155.md"), OR_KEY);
+      // #8827 = segredo visto; #16473 = produtor opaco. Os dois negam.
+      for (const c of forms) assert.match(evaluate(c, dir) ?? "", /#8827|#16473/, c);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("o subshell não prende ao pipeline o que vem depois dele", () => {
+    const [a, b, c, d] = tokenizeShell("x | (y; z)\nw");
+    assert.deepEqual([b.pipeline, c.pipeline], [a.pipeline, a.pipeline]);
+    assert.notEqual(d.pipeline, a.pipeline);
   });
 });
