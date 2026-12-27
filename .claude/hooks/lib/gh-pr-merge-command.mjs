@@ -1719,7 +1719,9 @@ const TEXT_FILE = String.raw`(?:[A-Za-z0-9_./:@=+,%-]+\.(?:md|txt)|"[^"$\x60\\\n
 // do arquivo e nos argumentos do consumidor. Expansão de variável não executa
 // nada: no redirect vira só o nome do arquivo (`.md`/`.txt` continua exigido)
 // e no consumidor (que só LÊ texto) vira argumento.
-const VAR_REF = String.raw`\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})`;
+// #17159: o lookahead impede partir `$Bcccc` em `$B` + `cccc` (backtracking
+// exponencial que estourava o `timeout` do hook).
+const VAR_REF = String.raw`\$(?:[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])|\{[A-Za-z_][A-Za-z0-9_]*\})`;
 // Review da #11510: uma atribuição é uma variável de shell ANTES do consumidor —
 // `GIT_EDITOR='sh x.md'; cat > x.md <<'EOF' … EOF` + `git commit` faria o git
 // executar o corpo do heredoc. Por isso (1) nomes que mudam o que um
