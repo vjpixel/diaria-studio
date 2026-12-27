@@ -106,7 +106,7 @@ describe("#14621: roteiro sem a ferramenta computer", () => {
   });
 
   it("o prompt da task proíbe computer e não manda usar o modo de edição", () => {
-    const s = buildPostPublishTaskSpec({ cycle: "26w49", publishMonday: "261207", publishTime: "09:30" });
+    const s = buildPostPublishTaskSpec({ checkoutDir: "/repo", cycle: "26w49", publishMonday: "261207", publishTime: "09:30" });
     assert.match(s.prompt, /nunca a ferramenta computer/);
     assert.ok(!/modo de edição/.test(s.prompt));
     assert.match(s.prompt, /--mark-started/);
