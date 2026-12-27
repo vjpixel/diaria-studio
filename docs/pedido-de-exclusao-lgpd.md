@@ -49,14 +49,14 @@ O resultado do quiz (`/quiz/nivel-ia`) fica no KV `CURSOS_SUBSCRIBERS` sem nome 
 
 Limite: quem usou o link da aula recebido de outra pessoa, ou um navegador compartilhado, pode ter no cadastro a sessão ou o código de outra pessoa. O comando apaga o que o cadastro aponta.
 
-Os 400 dias valem só para o registro do quiz no KV. Quem se inscreveu na aula pode ter uma cópia no Kit dos cursos (`quiz_nivel`, `quiz_autoavaliacao`, `quiz_sessao`), sem prazo: quem a limpa é o passo `kit-cursos`. O endereço de origem da inscrição (`referrer`) pode levar o nível, a autoavaliação e o código do quiz, e o comando não o apaga.
+Os 400 dias valem só para o registro do quiz no KV. Quem se inscreveu na aula pode ter uma cópia no Kit dos cursos (`quiz_nivel`, `quiz_autoavaliacao`, `quiz_sessao`), sem prazo: quem a limpa é o passo `kit-cursos`. Em inscrições anteriores à correção do #17271 (dezembro de 2026) feitas pelo link do resultado, o endereço de origem (`referrer`) leva o nível, a autoavaliação e o código do quiz. O comando não o apaga, e a API do Kit não permite alterá-lo: o caminho é apagar o registro no painel do Kit da conta dos cursos, no pedido de exclusão, depois do `--execute`. Apagar o registro leva junto o estado de cancelado dessa conta. Inscrições feitas depois da correção não mandam esses dados no `referrer`.
 
 Pela linha `kit-cursos`, quando ela não sair `[nada]`:
 
 - Saiu `[ok]` numa execução, sem "mantido até": "Limpamos os campos do seu cadastro da aula, inclusive o nível e a autoavaliação do quiz, se estavam lá."
 - Saiu `[ok]` com "mantido até o passo quiz-nivel dar certo": "Limpamos o nível e a autoavaliação do quiz, se estavam lá. O código do quiz e o da visita ainda estão no seu cadastro." Resolver o `quiz-nivel` e rodar de novo.
 - Saiu `[falhou]` ou `[nao_verificado]`: não dizer que foram limpos. Resolver e rodar de novo.
-- Em todos os casos, enquanto o registro não for apagado no painel do Kit: "O endereço de origem da sua inscrição, guardado no Kit, pode levar o nível, a autoavaliação e o código do quiz e não foi apagado."
+- Para inscrição anterior à correção do #17271, enquanto o registro não for apagado no painel do Kit: "O endereço de origem da sua inscrição, guardado no Kit, pode levar o nível, a autoavaliação e o código do quiz e não foi apagado."
 
 O que dizer à pessoa (no passo 8), pela linha `quiz-nivel`. Guardar a saída da simulação e de cada execução.
 

@@ -30,7 +30,7 @@ describe("#17266: retenção na política de privacidade", () => {
         "o nível, a autoavaliação e o código do quiz ficam no seu cadastro no Kit, sem prazo, até você pedir a exclusão.",
       ),
     );
-    assert.ok(retencao.includes("como origem da inscrição e pode continuar lá depois da exclusão."));
+    assert.ok(retencao.includes("pode ter ficado no Kit como origem da inscrição e continuar lá depois da exclusão."));
   });
 
   it("#17269: a coleta da aula cita o resultado do quiz e a autoavaliação", () => {
@@ -38,7 +38,8 @@ describe("#17266: retenção na política de privacidade", () => {
     assert.match(aula, /vão junto o nível, a autoavaliação quando houver e um código/);
   });
 
-  it("#17269: diz que o endereço com o resultado pode chegar à Meta", () => {
-    assert.match(html, /o endereço leva o nível, a autoavaliação e o código do quiz, e o pixel da Meta, ao registrar a visita, pode receber esse endereço\./);
+  it("#17271: diz que o endereço é limpo antes do pixel, sem negar o que a Meta pode ter recebido", () => {
+    assert.match(html, /A página os tira do endereço antes de o pixel da Meta registrar a visita/);
+    assert.match(html, /Até dezembro de 2026, o pixel pode ter recebido o endereço com esses dados\./);
   });
 });

@@ -93,8 +93,8 @@ describe("#15001 a UTM sobrevive até a inscrição da aula", () => {
 
   it("o formulário da aula manda a URL com as UTMs no referrer do Kit", () => {
     // Desde vjpixel/fluxo-criativo#16 o referrer parte de location.href e, sem UTM no endereço,
-    // recebe as UTMs guardadas pelo quiz.
-    assert.match(evento, /var ref=location\.href/);
+    // recebe as UTMs guardadas pelo quiz. Desde o #17271 sai sem quiz_*.
+    assert.match(evento, /var u=new URL\(location\.href\)[^\n]*var ref=u\.toString\(\)/);
     assert.match(evento, /dados\.set\('referrer',ref\)/);
   });
 
