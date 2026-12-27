@@ -257,7 +257,8 @@ export interface AgedStaleEntityEdition extends StaleEntityEdition {
   /** `YYYY-MM-DD` — data em que esta entrada foi vista como stale pela
    * primeira vez (de `StaleFirstSeenMap`). */
   firstSeenDate: string;
-  /** Dias corridos entre `firstSeenDate` e a data da checagem atual — sempre `>= 0`. */
+  /** Dias corridos até a data da checagem, contados do que vier antes:
+   * publicação (`date`) ou `firstSeenDate` — sempre `>= 0`. */
   ageDays: number;
 }
 
@@ -265,7 +266,12 @@ export interface AgedStaleEntityEdition extends StaleEntityEdition {
  * Pura: junta `stale` com `firstSeenMap` (já mesclado por
  * `computeFirstSeenMap`) pra anexar `firstSeenDate`/`ageDays` a cada
  * entrada. Entrada sem chave no mapa (defensivo — não deveria acontecer se
- * o caller sempre mescla antes) cai em `ageDays: 0`, nunca lança.
+ * o caller sempre mescla antes) usa `todayISO` como 1ª detecção, nunca lança.
+ *
+ * #17180: a idade conta da publicação, não só da 1ª detecção. A checagem é
+ * semanal, então contar da detecção dava `ageDays: 0` a toda edição publicada
+ * desde a corrida anterior e adiava o alarme em 1 semana, com qualquer
+ * `thresholdDays >= 1`.
  *
  * @pure
  */
@@ -277,10 +283,11 @@ export function computeAgedStale(
   const todayMs = Date.parse(`${todayISO}T00:00:00Z`);
   return stale.map((entry) => {
     const firstSeenDate = firstSeenMap[staleEntryKey(entry)] ?? todayISO;
-    const firstSeenMs = Date.parse(`${firstSeenDate}T00:00:00Z`);
+    const since = entry.date < firstSeenDate ? entry.date : firstSeenDate;
+    const sinceMs = Date.parse(`${since}T00:00:00Z`);
     const ageDays =
-      Number.isFinite(todayMs) && Number.isFinite(firstSeenMs)
-        ? Math.max(0, Math.round((todayMs - firstSeenMs) / 86_400_000))
+      Number.isFinite(todayMs) && Number.isFinite(sinceMs)
+        ? Math.max(0, Math.round((todayMs - sinceMs) / 86_400_000))
         : 0;
     return { ...entry, firstSeenDate, ageDays };
   });
