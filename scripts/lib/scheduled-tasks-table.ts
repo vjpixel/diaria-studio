@@ -1591,18 +1591,18 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
   {
     name: "Diaria-Hub-Staleness-Check",
     failover: "skip",
-    description: "detecta edições publicadas que casam HUB_KEYWORD_PATTERNS mas não estão no dataset commitado do hub (persiste snapshot + alarma se >= 1 dia)",
-    steps: [{ key: "check", script: "scripts/hub-staleness-check.ts", args: ["--threshold-days", "1"] }],
+    description: "detecta edições publicadas que casam HUB_KEYWORD_PATTERNS mas não estão no dataset commitado do hub (persiste snapshot + alarma se >= 3 dias)",
+    steps: [{ key: "check", script: "scripts/hub-staleness-check.ts", args: ["--threshold-days", "3"] }],
     logPath: "hubs/.staleness-check.log",
     // #7147 (02/09/2026): mudou de diária pra SEMANAL — o achado muda na
     // cadência de PUBLICAÇÃO (uma edição/dia pode entrar em `stale`), não na
     // de checagem, então rodar diário virava e-mail + issue quase todo dia
     // pro mesmo tipo de pendência (evidência: #7101/#7102/#7103, 3 issues
-    // numa única manhã). `--threshold-days` baixado de 3 pra 1 JUNTO com a
-    // troca de cadência — sem isso "3+ dias" na prática viraria "8-13 dias"
-    // (a 1ª checagem que vê uma entrada só acontece no domingo seguinte ao
-    // dia em que ela ficou stale); com threshold=1, o intervalo semanal já É
-    // o amortecedor, e o assunto do e-mail ("N+ dias") continua correto.
+    // numa única manhã).
+    // #17195: a idade conta da publicação, então a cadência semanal não soma
+    // mais atraso ao limiar. 3 (e não 1) deixa de fora a edição de sexta, que
+    // no domingo tem 2 dias e saiu depois do Diaria-Hub-Weekly-Regen (sexta
+    // 02:30): o regen seguinte a inclui sozinho.
     // Horário: domingo 09:33, dentro da janela 09:30-10:20 de checks de
     // drift/hub (#5754) e depois de Diaria-Hub-Pages-Build (domingo 08:05,
     // hoje `enabled: false`) — sem colisão com nenhuma outra weekly do

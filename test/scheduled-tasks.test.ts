@@ -469,14 +469,14 @@ describe("#5229 — Diaria-Beehiiv-Backup registrada, semanal, systemd-only", ()
 });
 
 describe("#5123, #7147 — Diaria-Hub-Staleness-Check registrada, semanal, systemd-only", () => {
-  it("está presente no registro, com o step apontando pro script correto + --threshold-days 1, domingo 09:33", () => {
+  it("está presente no registro, com o step apontando pro script correto + --threshold-days 3, domingo 09:33", () => {
     const t = getScheduledTaskByName("Diaria-Hub-Staleness-Check");
     assert.ok(t, "Diaria-Hub-Staleness-Check ausente de SCHEDULED_TASKS");
     assert.deepEqual(
       t!.steps.map((s) => s.script),
       ["scripts/hub-staleness-check.ts"],
     );
-    assert.deepEqual(t!.steps[0]!.args, ["--threshold-days", "1"]);
+    assert.deepEqual(t!.steps[0]!.args, ["--threshold-days", "3"]);
     assert.deepEqual(t!.schedule, { kind: "weekly", dayOfWeek: "Sunday", hour: 9, minute: 33 });
   });
 
