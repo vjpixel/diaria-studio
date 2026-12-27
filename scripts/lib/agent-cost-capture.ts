@@ -43,7 +43,10 @@ export interface CostCapture {
 }
 
 export function startCostCapture(editionDir: string): CostCapture {
-  const entriesBefore = readCostArtifactFromDisk(editionDir)?.entries.length ?? 0;
+  // Existe mas não deu para ler: sem saber o que é anterior ao spawn, nada sai.
+  const entriesBefore =
+    readCostArtifactFromDisk(editionDir)?.entries.length ??
+    (existsSync(join(editionDir, "_internal", "cost.json")) ? Infinity : 0);
   try {
     return { file: join(mkdtempSync(join(tmpdir(), "diaria-agent-cost-")), "capture.jsonl"), entriesBefore };
   } catch {

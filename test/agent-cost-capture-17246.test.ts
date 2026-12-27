@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runEditionStages } from "../scripts/lib/edition-stage-runner.ts";
-import { AGENT_COST_CAPTURE_ENV } from "../scripts/lib/agent-cost-capture.ts";
+import { AGENT_COST_CAPTURE_ENV, finishCostCapture, startCostCapture } from "../scripts/lib/agent-cost-capture.ts";
 import { parseUsageBlock, readCostArtifactFromDisk, writeCostArtifact } from "../scripts/lib/edition-cost.ts";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..");
@@ -133,6 +133,19 @@ describe("#17246 — custo por agente sem depender do modelo", () => {
     const { result } = run({ agents: ["writer-destaque"] });
     assert.equal(result.exitCode, 0);
     assert.equal(readFileSync(path, "utf8"), "{ quebrado");
+  });
+
+  it("cost.json ilegível só no início do spawn não descarta entradas anteriores", () => {
+    const editionDir = join(dir, "edition");
+    const path = join(editionDir, "_internal", "cost.json");
+    writeFileSync(path, "{");
+    const capture = startCostCapture(editionDir);
+    writeCostArtifact(editionDir, "261228", [
+      { stage: 1, agent_type: "scorer-chunk", subagent_tokens: 1, tool_uses: 1, duration_ms: 1, recorded_at: "2026-12-27T00:00:00.000Z" },
+    ]);
+    fireHook(capture.file!, hookInput("scorer-chunk"));
+    finishCostCapture(capture, editionDir, "261228", 1);
+    assert.equal(readCostArtifactFromDisk(editionDir)?.entries.length, 2);
   });
 
   it("o hook não escreve em stdout nem falha com entrada inválida", () => {
