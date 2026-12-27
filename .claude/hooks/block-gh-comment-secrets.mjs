@@ -902,7 +902,7 @@ function setsVariable({ cmd }) {
   return (
     cmd.words.some((w) => /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=|\$\{\w+:?=/.test(w)) ||
     // `-v` pode vir de expansão no 1º argumento
-    (baseName(head ?? "") === "printf" && /^-v|\$|`/.test(args[0] ?? ""))
+    (baseName(head ?? "") === "printf" && /^-v|[$`]/.test(args[0] ?? ""))
   );
 }
 
@@ -943,9 +943,11 @@ function heredocContentUnverifiable(command, value) {
   const v = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (!new RegExp(`(?:>\\s*|\\btee\\s+)["']?${v}["']?(?=$|[\\s;&|<)])`).test(command)) return false;
   const commands = allCommands(command);
-  if (rewriteCandidates(command, commands).some((c) => mayRewrite(c, value)) || cdAfterWrite(commands, value)) return true;
+  const candidates = rewriteCandidates(command, commands);
+  if (candidates.some((c) => mayRewrite(c, value)) || cdAfterWrite(commands, value)) return true;
   const fetches = commands.some(({ cmd }) => cmd.words[0] === "git" && cmd.words[1] === "fetch");
-  if (fetches && commands.some(setsVariable)) return true;
+  // as duas leituras: só a inteira vê o 1º argumento do `printf` vindo de substituição
+  if (fetches && [...commands, ...candidates].some(setsVariable)) return true;
   // linhas de corpo sem aspas pela posição (`shellSegments`): citar a linha de
   // abertura em outro heredoc não esconde o operador real
   const unquotedLines = [];
