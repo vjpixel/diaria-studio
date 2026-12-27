@@ -38,6 +38,7 @@ const run = (status: number | null, stderr = "", stdout = "", error?: { code?: s
   stdout,
   error,
 });
+/** Forma dos eventos de `codex exec --json`: https://learn.chatgpt.com/docs/non-interactive-mode */
 const OK_STDOUT = '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n{"type":"turn.completed"}\n';
 
 describe("#17286 — veredito da sonda", () => {
