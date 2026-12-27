@@ -66,7 +66,9 @@ describe("#16411/#16429: texto de privacidade das páginas do site", () => {
     assert.match(politica, /medir se os anúncios geram cadastros e direcionar nossos anúncios/);
     assert.match(politica, /em forma de hash, para medir e direcionar nossos anúncios/);
     assert.match(politica, /no caso da Meta, para direcionar nossos anúncios/);
-    assert.doesNotMatch(politica, /só para medir|para medir os anúncios|nem cedemos/);
+    // A tag do Google só mede (#16888); a proibição vale para o que vai à Meta.
+    const semFraseDoGoogle = politica.replace(/a tag do Google pode enviá-lo ao Google em forma de hash, para medir os anúncios\./, "");
+    assert.doesNotMatch(semFraseDoGoogle, /só para medir|para medir os anúncios|nem cedemos/);
     assert.match(politica, /código da visita\) e pode ser ligado à sua inscrição/);
   });
 
@@ -78,5 +80,16 @@ describe("#16411/#16429: texto de privacidade das páginas do site", () => {
     assert.match(politica, /só em uma aula, guardamos nome, e-mail e WhatsApp até você pedir a exclusão/);
     assert.match(politica, /da newsletter, das nossas aulas e dos nossos cursos/);
     assert.match(politica, /<strong>Google Drive<\/strong> — guarda cópias de trabalho dos dados de assinantes/);
+  });
+
+  it("#16810/#16888: identificador no cadastro, inscritos no Drive, backups na exclusão e hash do Google", () => {
+    const politica = renderPrivacyPage();
+    assert.match(politica, /quando existe, também é guardado junto do seu cadastro e enviado à Meta com esses dados/);
+    assert.match(politica, /href="#cookies"/);
+    assert.match(politica, /<h2 id="cookies">/);
+    assert.match(politica, /dados de assinantes e de inscritos nas nossas aulas/);
+    assert.match(politica, /com algumas exceções: o endereço na lista de supressão, que impede novos envios; registros de apoio e de compra; mensagens trocadas com você; e registros técnicos e de controle/);
+    assert.match(politica, /Cópias de segurança e versões antigas de arquivos podem continuar guardadas por mais tempo/);
+    assert.match(politica, /a tag do Google pode enviá-lo ao Google em forma de hash/);
   });
 });
