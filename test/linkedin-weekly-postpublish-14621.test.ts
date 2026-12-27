@@ -106,7 +106,7 @@ describe("#14621: roteiro sem a ferramenta computer", () => {
   });
 
   it("o prompt da task proíbe computer e não manda usar o modo de edição", () => {
-    const s = buildPostPublishTaskSpec({ cycle: "26w49", publishMonday: "261207", publishTime: "09:30" });
+    const s = buildPostPublishTaskSpec({ checkoutDir: "/repo", cycle: "26w49", publishMonday: "261207", publishTime: "09:30" });
     assert.match(s.prompt, /nunca a ferramenta computer/);
     assert.ok(!/modo de edição/.test(s.prompt));
     assert.match(s.prompt, /--mark-started/);
@@ -257,6 +257,8 @@ describe("#14621: diagnóstico do alarme", () => {
       assert.equal(await run(root, false, now, send), 0);
       assert.equal(bodies.length, 1);
       assert.match(bodies[0], /Diagnóstico: a task COMEÇOU \(2026-11-30T12:50:30\.000Z\)/);
+      assert.match(bodies[0], /Caminho manual na máquina que colou o artigo \(em geral o Neo\)/);
+      assert.doesNotMatch(bodies[0], /\b(no|do) Neo\b/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -267,11 +269,14 @@ describe("#16090: diagnóstico acionável sem marcador de início", () => {
   const expected = { cycle: "26w51", publishMonday: "261221", publishTime: "09:30", fireAt: "2026-12-21T12:50:00Z" };
   const now = new Date("2026-12-21T17:00:00Z");
 
-  it("sem marcador: diz o atraso e dá o roteiro de conferência no Neo (app, task, permissão), sem afirmar causa", () => {
+  it("sem marcador: diz o atraso e dá o roteiro de conferência na máquina que colou o artigo (app, task, permissão), sem afirmar causa", () => {
     const d = diagnoseRun(expected, null, [null, null], now);
     assert.match(d, /sem marcador de início/);
     assert.match(d, /250 min depois do horário esperado/);
     assert.match(d, /app Claude desktop estava aberto/);
+    // #17224: a task pode nascer fora do Neo; ele só aparece como o caso usual.
+    assert.match(d, /na máquina que colou o artigo \(em geral o Neo\)/);
+    assert.doesNotMatch(d, /\b(no|do) Neo\b/);
     assert.match(d, /diaria-ln-semanal-conferencia-26w51/);
     assert.match(d, /pedido de permissão/);
     assert.match(d, /Causas prováveis/);

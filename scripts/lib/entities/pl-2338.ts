@@ -40,12 +40,14 @@ import { formatMonthYear } from "../shared/geo-faq.ts";
  * Legal da IA", "PL da IA", "PL 2.338/2023"...). Aplicar sobre texto SEM
  * acento (ver `billConceptsIn`, `../bill-concepts.ts`).
  *
- * Ficam de fora o uso genérico ("um marco da IA", "marco da IA generativa") e o
+ * Ficam de fora o uso genérico ("um marco da IA", "um grande marco da IA",
+ * "marco da IA generativa"; #17211: artigo indefinido ou adjetivo de ênfase
+ * antes de "marco") e o
  * projeto de outro país nomeado logo depois ("... da IA da Califórnia"). O
  * número 2338 casa sempre.
  */
 export const PL_2338_VARIANTS_RE =
-  /\bpl\s*(n[o.º°]*\s*)?2\.?338\b|\bprojeto de lei\s*(n[o.º°]*\s*)?2\.?338\b|\b((?<!\bum )marco|marco (legal|regulatorio)|pl|projeto de lei) d[ae] (ia|inteligencia artificial)\b(?! (generativa\b|(da|na) (california|china|europa|uniao europeia)\b|(do senado |da camara )?(dos|nos) (eua|estados unidos)\b|da uniao europeia\b))/i;
+  /\bpl\s*(n[o.º°]*\s*)?2\.?338\b|\bprojeto de lei\s*(n[o.º°]*\s*)?2\.?338\b|\b((?<!\b(um|outro|grande|enorme|maior|importante|historico|verdadeiro) )marco|marco (legal|regulatorio)|pl|projeto de lei) d[ae] (ia|inteligencia artificial)\b(?! (generativa\b|(da|na) (california|china|europa|uniao europeia)\b|(do senado |da camara )?(dos|nos) (eua|estados unidos)\b|da uniao europeia\b))/i;
 
 const MENTIONS: EntityContent["mentions"] = [
   {

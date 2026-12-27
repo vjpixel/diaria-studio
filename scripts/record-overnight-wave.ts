@@ -17,6 +17,10 @@
  * verificada prevalece sobre o informado (divergência = aviso em stderr);
  * `gh` indisponível = vale o informado, com aviso. Sem a flag, nada é medido.
  *
+ * A onda gravada anexa também uma medição de memória a `plan.memory_checks`
+ * (#17213), sem depender de o coordenador copiar a linha do guard. Só
+ * registra: não barra a onda nem muda o exit.
+ *
  * Exit: 0 = gravado (ou onda duplicada detectada — no-op idempotente, #8496
  * item 3: mesmo conjunto de issues já registrado em `plan.waves` dentro de
  * `OVERNIGHT_WAVE_DEDUP_WINDOW_MS` — ver `scripts/lib/overnight-waves.ts`);
@@ -44,6 +48,7 @@ import { formatIssueRef, legacyIssueNumber, parseIssueRef } from "./lib/issue-re
 import { recordUnitTimeline } from "./lib/overnight-unit-timeline.ts";
 import { resolveWaveOpenPrSlots, waveOpenPrCapError } from "./lib/open-pr-cap.ts";
 import { readOpenPrCap } from "./check-open-pr-cap.ts";
+import { runMemoryGuard, systemMemoryGuardDeps, type MemoryGuardDeps } from "./check-memory-guard.ts";
 import { resolveAgainstMainCheckout } from "./lib/main-checkout-root.ts";
 
 const INT = /^\d+$/;
@@ -64,6 +69,35 @@ export function parseUnits(raw: string): WaveIssueId[][] {
       return legacyIssueNumber(ref) ?? formatIssueRef(ref);
     }),
   );
+}
+
+/**
+ * Anexa a `plan.memory_checks` uma medição feita agora (#17213). O script não
+ * sabe quantos subagentes estão em voo: `units_in_flight` e `vagas` saem
+ * `null`, e `source` separa esta linha das que o coordenador grava. O
+ * `veredito` compara só com o limiar (0 em voo), nunca sai `sem-vaga` por
+ * unidades em voo. Os avisos do guard são silenciados: falam de vagas e de
+ * não despachar, o que não vale aqui. Nunca lança.
+ */
+export function withWaveMemoryCheck(
+  plan: Record<string, unknown>,
+  deps: MemoryGuardDeps = systemMemoryGuardDeps(),
+): Record<string, unknown> {
+  const checks = plan.memory_checks ?? [];
+  if (!Array.isArray(checks)) {
+    console.error("[record-overnight-wave] medição de memória não gravada: memory_checks não é um array");
+    return plan;
+  }
+  try {
+    let line = "";
+    runMemoryGuard({ "units-in-flight": "0" }, process.env, { ...deps, log: (m) => (line = m), warn: () => {} });
+    const entry = { ...JSON.parse(line), units_in_flight: null, vagas: null, source: "record-overnight-wave" };
+    console.error(`[record-overnight-wave] medição de memória: veredito=${entry.veredito}, mem_available_gib=${entry.mem_available_gib}`);
+    return { ...plan, memory_checks: [...checks, entry] };
+  } catch (e) {
+    console.error(`[record-overnight-wave] medição de memória não gravada: ${(e as Error).message}`);
+    return plan;
+  }
 }
 
 /** Onde gravar o checkpoint de token da onda (#13260), ou por que não gravar. */
@@ -224,7 +258,7 @@ if (isMainModule(import.meta.url)) {
     console.error(`[record-overnight-wave] plan.waves existente inválido, nada gravado: ${check.problems.join("; ")}`);
     process.exit(1);
   }
-  writePlanJsonAtomic(values.plan, JSON.stringify(next, null, 2) + "\n");
+  writePlanJsonAtomic(values.plan, JSON.stringify(withWaveMemoryCheck(next), null, 2) + "\n");
   console.log(
     `[record-overnight-wave] onda registrada: ${record.unit_count} unidade(s), cap_hit=${record.cap_hit}`,
   );
