@@ -39,6 +39,6 @@ describe("#17266: retenção na política de privacidade", () => {
   });
 
   it("#17269: diz que o endereço com o resultado pode chegar à Meta", () => {
-    assert.match(html, /o endereço leva o nível e a autoavaliação, e o pixel da Meta, ao registrar a visita, pode receber esse endereço\./);
+    assert.match(html, /o endereço leva o nível, a autoavaliação e o código do quiz, e o pixel da Meta, ao registrar a visita, pode receber esse endereço\./);
   });
 });
