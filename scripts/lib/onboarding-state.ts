@@ -202,7 +202,7 @@ export function ageDays(entry: OnboardingEntry, nowSec: number): number | null {
  * virar reusável — o executor de transporte Kit, #7922, precisa da MESMA
  * seleção; duplicá-la à mão arriscaria as duas discordarem sobre quando os
  * dados foram buscados, o mesmo bug de raiz que o #7741 já corrigiu uma vez
- * para o caminho Brevo). Comportamento preservado 1:1 — ver
+ * para o caminho Brevo). Comportamento preservado, exceto o #17275 — ver
  * `test/onboarding-state.test.ts` para os casos de regressão do #7741.
  */
 export function selectCandidatesNeedingRefresh(

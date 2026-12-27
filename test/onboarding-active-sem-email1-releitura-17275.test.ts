@@ -24,10 +24,12 @@ it("#17275: quem cancelou depois do lote falho sai do lote, os demais seguem", a
     const m = /^\/subscribers\/(\d+)(\/stats)?$/.exec(req.url ?? "");
     if (m && !m[2]) {
       const id = Number(m[1]);
+      // https://developers.kit.com/api-reference/subscribers/get-a-subscriber
       const state = cancelled && id === 9002 ? "cancelled" : "active";
       res.end(JSON.stringify({ subscriber: { id, email_address: `p${id}@example.com`, state } }));
     } else if (m) {
-      res.end(JSON.stringify({ subscriber: { total_unique_opened: 0, total_clicked: 0 } }));
+      // https://developers.kit.com/api-reference/subscribers/list-stats-for-a-subscriber
+      res.end(JSON.stringify({ subscriber: { id: Number(m[1]), stats: { sent: 0, opened: 0, clicked: 0 } } }));
     } else {
       res.writeHead(401); // o lote sempre falha, sem backoff
       res.end(JSON.stringify({ errors: ["fixture failure"] }));

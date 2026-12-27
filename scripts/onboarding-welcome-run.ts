@@ -1372,7 +1372,7 @@ async function main(): Promise<number | void> {
 
   // #7922 residual: filtro extraído para `selectCandidatesNeedingRefresh`
   // (onboarding-state.ts) — mesmo critério, agora reusável pelo executor de
-  // transporte Kit sem duplicar a lógica. Comportamento preservado 1:1 (ver
+  // transporte Kit sem duplicar a lógica. Comportamento preservado, exceto o #17275 (ver
   // docstring da função extraída para o racional original do #7741).
   // #10677: espelho do filtro do executor Kit (fix P2 da PR #10607) — só
   // refresca entrada cujo próximo passo é da BREVO. As do transporte Kit são
