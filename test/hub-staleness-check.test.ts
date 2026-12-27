@@ -291,10 +291,27 @@ describe("computeAgedStale (#5123)", () => {
     assert.equal(aged[0].ageDays, 4);
   });
 
-  it("entrada detectada hoje -> ageDays 0", () => {
-    const firstSeen = { [staleEntryKey(STALE_A)]: "2026-08-10" };
-    const aged = computeAgedStale([STALE_A], firstSeen, "2026-08-10");
+  it("entrada publicada e detectada hoje -> ageDays 0", () => {
+    const entry = { ...STALE_A, date: "2026-08-10" };
+    const firstSeen = { [staleEntryKey(entry)]: "2026-08-10" };
+    const aged = computeAgedStale([entry], firstSeen, "2026-08-10");
     assert.equal(aged[0].ageDays, 0);
+  });
+
+  it("#17195: publicada entre duas corridas e detectada hoje conta da publicação", () => {
+    const entry = { ...STALE_A, date: "2026-08-06" };
+    const firstSeen = { [staleEntryKey(entry)]: "2026-08-09" };
+    const aged = computeAgedStale([entry], firstSeen, "2026-08-09");
+    assert.equal(aged[0].firstSeenDate, "2026-08-09");
+    assert.equal(aged[0].ageDays, 3);
+    assert.equal(filterOverdue(aged, 3).length, 1);
+  });
+
+  it("#17195: data de publicação futura conta da 1ª detecção", () => {
+    const entry = { ...STALE_A, date: "2026-08-12" };
+    const firstSeen = { [staleEntryKey(entry)]: "2026-08-08" };
+    const aged = computeAgedStale([entry], firstSeen, "2026-08-10");
+    assert.equal(aged[0].ageDays, 2);
   });
 });
 

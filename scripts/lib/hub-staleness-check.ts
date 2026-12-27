@@ -227,7 +227,7 @@ export function toAlarmFinding(hubSlug: string, entries: readonly AgedStaleHubEd
       `${sorted.length} edição(ões) defasada(s):`,
       ...sorted.map((entry) => {
         const label = entry.editionTitle ?? entry.matchedHeadlines[0] ?? entry.editionSlug;
-        return `  - ${entry.date} ${entry.editionSlug} ("${label}") — defasada desde ${entry.firstSeenDate} (${entry.ageDays} dia(s))`;
+        return `  - ${entry.date} ${entry.editionSlug} ("${label}") — vista defasada desde ${entry.firstSeenDate}, idade ${entry.ageDays} dia(s)`;
       }),
       "",
       "A(s) edição(ões) acima casam HUB_KEYWORD_PATTERNS deste hub mas seu slug",
@@ -290,8 +290,8 @@ export interface AgedStaleHubEdition extends StaleHubEdition {
   /** `YYYY-MM-DD` — data em que esta entrada foi vista como stale pela
    * primeira vez (de `StaleFirstSeenMap`). */
   firstSeenDate: string;
-  /** Dias corridos entre `firstSeenDate` e a data da checagem atual
-   * (`todayISO` passado a `computeAgedStale`) — sempre `>= 0`. */
+  /** Dias corridos até a data da checagem, contados do que vier antes:
+   * publicação (`date`) ou `firstSeenDate` — sempre `>= 0`. */
   ageDays: number;
 }
 
@@ -299,8 +299,13 @@ export interface AgedStaleHubEdition extends StaleHubEdition {
  * Pura: junta `stale` com `firstSeenMap` (já mesclado por
  * `computeFirstSeenMap`) pra anexar `firstSeenDate`/`ageDays` a cada
  * entrada. Entrada sem chave no mapa (não deveria acontecer se o caller
- * sempre mescla antes de chamar isto — defensivo) cai em `ageDays: 0`,
- * `firstSeenDate: todayISO` — nunca lança.
+ * sempre mescla antes de chamar isto — defensivo) usa `todayISO` como 1ª
+ * detecção, nunca lança.
+ *
+ * #17195: a idade conta da publicação, não só da 1ª detecção (mesma regra de
+ * `entity-staleness-check.ts`, #17180). Sem edição produzida o Stage 6 não
+ * roda, só a task semanal vê a entrada, e contar da detecção adiava o alarme
+ * em 1 semana.
  *
  * @pure
  */
@@ -312,9 +317,10 @@ export function computeAgedStale(
   const todayMs = Date.parse(`${todayISO}T00:00:00Z`);
   return stale.map((entry) => {
     const firstSeenDate = firstSeenMap[staleEntryKey(entry)] ?? todayISO;
-    const firstSeenMs = Date.parse(`${firstSeenDate}T00:00:00Z`);
-    const ageDays = Number.isFinite(todayMs) && Number.isFinite(firstSeenMs)
-      ? Math.max(0, Math.round((todayMs - firstSeenMs) / 86_400_000))
+    const since = entry.date < firstSeenDate ? entry.date : firstSeenDate;
+    const sinceMs = Date.parse(`${since}T00:00:00Z`);
+    const ageDays = Number.isFinite(todayMs) && Number.isFinite(sinceMs)
+      ? Math.max(0, Math.round((todayMs - sinceMs) / 86_400_000))
       : 0;
     return { ...entry, firstSeenDate, ageDays };
   });

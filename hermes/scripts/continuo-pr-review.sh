@@ -781,9 +781,10 @@ try_merge_gate() {
         # suspeito; `LOCK_BLOCKED` no resumo final segue sendo o sinal
         # agregado de "isto aconteceu N vezes".
         # #17162: só a negativa de verdade fica fora do resumo; `erro —`,
-        # registro não verificável ou `npx` quebrado seguem como causa.
+        # registro não verificável ou `npx` quebrado seguem como causa. O lock
+        # da própria sessão também (#17203): é release que falhou neste tick.
         local lock_so_log=""
-        [[ "${LOCK_ACQUIRE_LAST_OUTPUT:-}" == *"merge-lock-acquire denied"* ]] && lock_so_log="so-log"
+        [[ "${LOCK_ACQUIRE_LAST_OUTPUT:-}" == *"merge-lock-acquire denied (held by another session)"* ]] && lock_so_log="so-log"
         log_infra_error "$pr" "lock_blocked" "${LOCK_ACQUIRE_LAST_OUTPUT:-motivo desconhecido — saída do merge-lock-acquire não capturada}" "$lock_so_log"
         # `return`, não `break`: estamos dentro de `try_merge_gate()` (uma
         # função), não num loop — `break` aqui não teria o que interromper.
