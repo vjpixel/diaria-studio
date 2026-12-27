@@ -90,7 +90,7 @@ test("--plan com plano de overnight encerrado: avisa e não grava", (t) => {
     const r = run({ "units-in-flight": "0", plan }, gib);
     assert.equal(r.code, code);
     assert.equal(r.logs.length, 1);
-    assert.match(r.warns, /medição não gravada no plano/);
+    assert.match(r.warns, /medição não gravada no plano: plano encerrado \(ended_at\); não copiar à mão/);
   }
   assert.equal(readFileSync(plan, "utf8"), content);
 });

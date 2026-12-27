@@ -81,7 +81,7 @@ function appendToPlan(rawPath: string, line: string, warn: (msg: string) => void
     if (plan === null || typeof plan !== "object" || Array.isArray(plan)) return skip("raiz não é um objeto");
     // `writePlanJsonAtomic` descarta a escrita em plano de overnight encerrado sem lançar.
     if (basename(dirname(dirname(planPath))) === "overnight" && (plan as Record<string, unknown>).ended_at) {
-      return skip("plano encerrado (ended_at)");
+      return skip("plano encerrado (ended_at); não copiar à mão");
     }
     const checks = (plan as Record<string, unknown>).memory_checks ?? [];
     if (!Array.isArray(checks)) return skip("memory_checks não é um array");
