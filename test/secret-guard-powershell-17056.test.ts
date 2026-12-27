@@ -15,6 +15,12 @@ const readFake = (p: string) => {
 };
 const evalPs = (cmd: string) => evaluate(fromPowerShell(cmd), "/w", readFake, { env: {}, powershellRaw: cmd }) ?? "";
 
+// #17215: tempo de CPU, não de relógio — sob carga o processo espera vez e o relógio estoura o prazo sem o hook ter ficado mais caro.
+const cpuMs = () => {
+  const { user, system } = (process.threadCpuUsage ?? process.cpuUsage)(); // threadCpuUsage falta antes do Node 22.19/23.9
+  return (user + system) / 1000;
+};
+
 const PUBLISHES = /o texto que este comando publicaria/;
 const ONLY_READ = /não sabe se esse conteúdo vai para o texto publicado/;
 
@@ -68,9 +74,10 @@ describe("#17056: entrada longa fica dentro do prazo do hook", () => {
   };
   for (const [name, cmd] of Object.entries(big)) {
     it(name, () => {
-      const start = Date.now();
+      const start = cpuMs();
       evalPs(cmd);
-      assert.ok(Date.now() - start < 5_000, `${Date.now() - start} ms`);
+      const spent = cpuMs() - start;
+      assert.ok(spent < 5_000, `${spent} ms de CPU`);
     });
   }
 });
