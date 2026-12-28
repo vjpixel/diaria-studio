@@ -17,8 +17,11 @@
  *     `maxEditions` edições.
  *   - Onboarding Brevo: `{snippets_dir}/onboarding-{1,2,3}.md` → `assunto:`
  *     (mesmo parser de `onboarding-welcome-run.ts`).
- *   - Kit (#15899): broadcasts `completed` dos últimos 45 dias pela API v4
- *     (`collectKitBroadcastSubjects`, fail-soft sem `KIT_API_KEY`).
+ *   - Kit (#15899, #17352): broadcasts `completed` dos últimos 45 dias pela API
+ *     v4, nas contas da diária E dos cursos (`collectKitBroadcastSubjects` /
+ *     `collectKitCursosBroadcastSubjects`, fail-soft sem a chave).
+ *   - Gmail (#17352): envios individuais em lote saídos de um reply-to de
+ *     campanha (`collectGmailBatchSubjects`, fail-soft sem credencial Google).
  * Outros canais com reply-to `pixel@` (ex.: Clarice News mensal) entram via
  * `--campaign-subjects <json>` no CLI do filtro.
  */
@@ -28,7 +31,10 @@ import { join } from "node:path";
 import { enumerateEditionDirs } from "./find-current-edition.ts";
 import { parseOnboardingSnippet } from "./onboarding-state.ts";
 import { KIT_LIST_ALL_BROADCASTS_MAX_PAGES, listAllBroadcasts, type KitBroadcastSummary } from "./kit-client.ts";
-import { resolveKitConfig } from "./kit-config.ts";
+import { resolveKitConfig, type KitConfig } from "./kit-config.ts";
+import { loadKitCursosConfig } from "./kit-cursos-utm.ts";
+import { gFetch, googleCredentialsPresent } from "./google-auth.ts";
+import { CAMPAIGN_REPLY_TO_ADDRESSES } from "./newsletter-reply-addresses.ts";
 
 /** Janela default — replies chegam dias depois do envio; 30 edições cobre com folga a janela de 14d da query. */
 export const DEFAULT_MAX_EDITIONS = 30;
@@ -103,16 +109,21 @@ export async function collectKitBroadcastSubjects(
     now?: Date;
     windowDays?: number;
     hasKey?: boolean;
+    /** Nome da variável da chave, só para o motivo relatado. */
+    keyName?: string;
+    /** Conta a consultar; ausente = a da diária (`KIT_API_KEY`). */
+    config?: KitConfig;
     listFn?: () => Promise<{ broadcasts: Array<Pick<KitBroadcastSummary, "subject" | "send_at" | "published_at" | "created_at">>; truncated?: boolean }>;
   } = {},
 ): Promise<KitBroadcastSubjectsResult> {
   const hasKey = opts.hasKey ?? resolveKitConfig().ok;
-  if (!hasKey) return { subjects: [], skippedReason: "KIT_API_KEY não definida" };
+  if (!hasKey) return { subjects: [], skippedReason: `${opts.keyName ?? "KIT_API_KEY"} não definida` };
   const now = (opts.now ?? new Date()).getTime();
   const cutoff = now - (opts.windowDays ?? KIT_SUBJECTS_WINDOW_DAYS) * 86_400_000;
   try {
     const listFn =
-      opts.listFn ?? (() => listAllBroadcasts({ status: "completed", maxPages: KIT_SUBJECTS_MAX_PAGES }));
+      opts.listFn ??
+      (() => listAllBroadcasts({ status: "completed", maxPages: KIT_SUBJECTS_MAX_PAGES, config: opts.config }));
     const { broadcasts, truncated } = await listFn();
     const out: string[] = [];
     for (const b of broadcasts) {
@@ -131,5 +142,109 @@ export async function collectKitBroadcastSubjects(
     };
   } catch (err) {
     return { subjects: [], skippedReason: `falha na API do Kit: ${(err as Error).message}` };
+  }
+}
+
+/**
+ * #17352: mesma coleta na conta Kit dos cursos (`platform.config.json` →
+ * `kit_cursos.api_key_env`), de onde saíram os convites do "Delegue ao Claude".
+ * Falha aqui não afeta a conta da diária.
+ */
+export async function collectKitCursosBroadcastSubjects(
+  opts: {
+    now?: Date;
+    env?: Record<string, string | undefined>;
+    keyName?: string;
+    listFn?: NonNullable<Parameters<typeof collectKitBroadcastSubjects>[0]>["listFn"];
+  } = {},
+): Promise<KitBroadcastSubjectsResult> {
+  let keyName = opts.keyName;
+  try {
+    keyName ??= loadKitCursosConfig().apiKeyEnv;
+  } catch (err) {
+    return { subjects: [], skippedReason: `config kit_cursos ilegível: ${(err as Error).message}` };
+  }
+  const apiKey = (opts.env ?? process.env)[keyName];
+  return collectKitBroadcastSubjects({
+    now: opts.now,
+    hasKey: !!apiKey,
+    keyName,
+    config: apiKey ? { apiKey } : undefined,
+    listFn: opts.listFn,
+  });
+}
+
+/**
+ * Mínimo de mensagens originais com o mesmo assunto para contar como envio em
+ * lote. `pixel@` também é a caixa pessoal do editor: um e-mail avulso (1 ou 2
+ * mensagens) não pode liberar a resposta como se fosse de campanha (#8997).
+ */
+export const GMAIL_BATCH_MIN_MESSAGES = 3;
+
+/** Teto de mensagens enviadas lidas (5 páginas de 100). */
+export const GMAIL_BATCH_MAX_PAGES = 5;
+
+const GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
+const REPLY_OR_FORWARD_RE = /^\s*(re|res|fwd?|enc|aw)\s*:/i;
+
+/**
+ * #17352: assuntos de envios feitos direto pelo Gmail, um destinatário por
+ * mensagem (ex.: "O Manual de Bolso de dezembro chegou?", agendados pelo
+ * editor), que nenhuma API de ESP conhece. Só GET; lê apenas o cabeçalho
+ * `Subject` das mensagens SENT saídas de `CAMPAIGN_REPLY_TO_ADDRESSES`.
+ * Fail-soft: sem credencial ou com erro, `subjects: []` + `skippedReason`.
+ */
+export async function collectGmailBatchSubjects(
+  opts: {
+    windowDays?: number;
+    hasCredentials?: boolean;
+    fetchFn?: (url: string) => Promise<Response>;
+  } = {},
+): Promise<KitBroadcastSubjectsResult> {
+  if (!(opts.hasCredentials ?? googleCredentialsPresent())) {
+    return { subjects: [], skippedReason: "credenciais Google ausentes" };
+  }
+  const fetchFn = opts.fetchFn ?? ((url: string) => gFetch(url));
+  const getJson = async <T>(url: string): Promise<T> => {
+    const res = await fetchFn(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as T;
+  };
+  const from = CAMPAIGN_REPLY_TO_ADDRESSES.join(" OR ");
+  const q = encodeURIComponent(`in:sent from:(${from}) newer_than:${opts.windowDays ?? KIT_SUBJECTS_WINDOW_DAYS}d`);
+  try {
+    const ids: string[] = [];
+    let pageToken = "";
+    for (let page = 0; page < GMAIL_BATCH_MAX_PAGES; page++) {
+      const list = await getJson<{ messages?: Array<{ id: string }>; nextPageToken?: string }>(
+        `${GMAIL_API}?q=${q}&maxResults=100${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`,
+      );
+      ids.push(...(list.messages ?? []).map((m) => m.id));
+      pageToken = list.nextPageToken ?? "";
+      if (!pageToken) break;
+    }
+    const counts = new Map<string, number>();
+    for (let i = 0; i < ids.length; i += 10) {
+      const batch = await Promise.all(
+        ids.slice(i, i + 10).map((id) =>
+          getJson<{ payload?: { headers?: Array<{ name: string; value: string }> } }>(
+            `${GMAIL_API}/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject`,
+          ),
+        ),
+      );
+      for (const msg of batch) {
+        const subject = msg.payload?.headers?.find((h) => h.name.toLowerCase() === "subject")?.value?.trim();
+        if (!subject || REPLY_OR_FORWARD_RE.test(subject)) continue;
+        counts.set(subject, (counts.get(subject) ?? 0) + 1);
+      }
+    }
+    return {
+      subjects: [...counts].filter(([, n]) => n >= GMAIL_BATCH_MIN_MESSAGES).map(([s]) => s),
+      skippedReason: pageToken
+        ? `mensagens enviadas truncadas no teto de ${GMAIL_BATCH_MAX_PAGES} páginas; lotes mais antigos podem faltar`
+        : null,
+    };
+  } catch (err) {
+    return { subjects: [], skippedReason: `falha na API do Gmail: ${(err as Error).message}` };
   }
 }
