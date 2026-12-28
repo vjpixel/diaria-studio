@@ -12,7 +12,7 @@
  * claim, nunca o relógio de quem lê.
  */
 
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeFileAtomic } from "../atomic-write.ts";
 import type { SessionRecord } from "./types.ts";
@@ -59,8 +59,10 @@ export function writeClaimReleases(
 
 function prune(dir: string, nowMs: number): void {
   try {
+    // Idade do marcador (mtime), não a da claim que o nome carrega.
     for (const name of readdirSync(dir)) {
-      if (nowMs - releaseStamp(name) > PRUNE_AFTER_MS) rmSync(join(dir, name), { force: true });
+      const file = join(dir, name);
+      if (nowMs - statSync(file).mtimeMs > PRUNE_AFTER_MS) rmSync(file, { force: true });
     }
   } catch {
     // poda é melhor-esforço

@@ -1552,13 +1552,17 @@ export function unclaimIssues(
 
   // #17445: o marcador vem DEPOIS das reescritas. Gravado antes, a leitura já
   // filtraria a claim e os `holdsAny` acima pulariam as cópias em disco.
-  writeClaimReleases(
-    sessionsDir(repoRoot),
-    sessionId,
-    toRemove.map((t) => t.legacy ?? t.foreignKey!),
-    copies,
-    now,
-  );
+  // Falha aqui não pode lançar: a claim já saiu do disco, e a exceção deixaria
+  // o marcador do GitHub para trás sem que repetir o comando o alcançasse.
+  const released = toRemove.map((t) => t.legacy ?? t.foreignKey!);
+  try {
+    writeClaimReleases(sessionsDir(repoRoot), sessionId, released, copies, now);
+  } catch (e) {
+    process.stderr.write(
+      `session-registry: claim solta, mas não gravei o marcador de liberação (${(e as Error).message}) — ` +
+        `issue(s) ${released.join(", ")} podem reaparecer depois do sync de data/ (#17445).\n`,
+    );
+  }
 
   return { ok: entries.every((e) => e.ok), writes: 1, entries };
 }

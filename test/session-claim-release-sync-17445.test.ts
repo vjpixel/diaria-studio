@@ -1,7 +1,7 @@
 /** #17445 — o sync de data/ troca o registro por uma versão antiga; a claim solta continua solta. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,7 +11,7 @@ import {
   registerSession,
   unclaimIssue,
 } from "../scripts/lib/session-registry.ts";
-import { sessionFilePath } from "../scripts/lib/sessions/store.ts";
+import { sessionFilePath, sessionsDir } from "../scripts/lib/sessions/store.ts";
 
 const SID = "sess-17445";
 const TAG = "m";
@@ -19,7 +19,7 @@ const iso = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
 
 function setup(issues: (number | { repo: string; number: number })[]) {
   const root = mkdtempSync(join(tmpdir(), "claim-release-"));
-  registerSession(root, "develop", SID, { tag: TAG, now: iso(-60_000) });
+  registerSession(root, "develop", SID, { tag: TAG, startedAt: iso(-60_000) });
   for (const issue of issues) claimIssue(root, "develop", SID, issue, TAG, iso(-50_000));
   const path = sessionFilePath(root, "develop", TAG, SID);
   return { root, path, stale: readFileSync(path, "utf8") };
@@ -34,7 +34,7 @@ describe("claim solta não volta depois do sync (#17445)", () => {
       unclaimIssue(root, "develop", SID, 16653, TAG);
       writeFileSync(path, stale);
       assert.deepEqual(claimsOf(root), [16654]);
-      assert.equal(isIssueClaimedByActiveSession(root, 16653), null);
+      assert.equal(isIssueClaimedByActiveSession(root, 16653, "outra-sessao"), null);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -70,6 +70,31 @@ describe("claim solta não volta depois do sync (#17445)", () => {
       unclaimIssue(root, "develop", SID, ref, TAG);
       writeFileSync(path, stale);
       assert.deepEqual(listActiveSessions(root)[0]!.claimed_foreign_issues ?? [], []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("falha ao gravar o marcador não lança: a liberação segue reportada", () => {
+    const { root } = setup([16653]);
+    try {
+      // arquivo no lugar do diretório: o mkdir do marcador falha
+      writeFileSync(join(sessionsDir(root), ".claim-releases"), "x");
+      assert.equal(unclaimIssue(root, "develop", SID, 16653, TAG).reason, "unclaimed");
+      assert.deepEqual(claimsOf(root), []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("claim antiga solta agora não tem o marcador podado na mesma chamada", () => {
+    const root = mkdtempSync(join(tmpdir(), "claim-release-"));
+    try {
+      const old = iso(-40 * 24 * 60 * 60_000);
+      registerSession(root, "develop", SID, { tag: TAG, startedAt: old });
+      claimIssue(root, "develop", SID, 16653, TAG, old);
+      unclaimIssue(root, "develop", SID, 16653, TAG);
+      assert.equal(readdirSync(join(sessionsDir(root), ".claim-releases")).length, 1);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
