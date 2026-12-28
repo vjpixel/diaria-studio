@@ -60,7 +60,6 @@ import { closeSync, existsSync, openSync, readSync, statSync, readFileSync } fro
 import { join } from "node:path";
 import { detectTaskScheduler, type TaskSchedulerKind } from "./exec-mode.ts";
 import {
-  WATCHDOG_TASK_NAME,
   queryWatchdogTaskExitCode,
   queryWatchdogTaskVerboseOutput,
   parseWatchdogTaskState,

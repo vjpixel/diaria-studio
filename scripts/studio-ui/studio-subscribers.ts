@@ -40,7 +40,6 @@ import type { IngestManifest } from "../lib/diaria-subscribers-ingest-manifest.t
 import type { DatabaseSync } from "node:sqlite";
 import {
   openDiariaSubscribersDbSafe,
-  DEFAULT_DB_PATH,
   PLATFORMS,
   findSubscriberIdsByEmail,
   getSubscriberTimeline,

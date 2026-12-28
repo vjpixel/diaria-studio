@@ -78,7 +78,7 @@ import { execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
 import { checkCarouselTextOverflow } from "./invariant-checks/stage-4.ts";
 import { checkBannedLexicon } from "./lint-checks/banned-lexicon.ts";
-import { checkTitleLengths, MAX_TITLE_LENGTH } from "./lint-checks/title-length.ts";
+import { checkTitleLengths } from "./lint-checks/title-length.ts";
 import { runStage2LintReport } from "../lint-newsletter-md.ts";
 import { callClaudeCli, ClaudeCliError, preview, type ClaudeCliCallOptions } from "./claude-cli-subprocess.ts";
 

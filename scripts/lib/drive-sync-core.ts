@@ -40,7 +40,7 @@ import {
   parseDriveFileMetadata,
   parseDriveFileUploadResponse,
 } from "./schemas/drive-api.ts"; // #649
-import type { DriveCache, FileEntry, EditionCache } from "./schemas/drive-cache.ts";
+import type { DriveCache } from "./schemas/drive-cache.ts";
 
 // import.meta.dirname aqui é scripts/lib/ — repo root fica 2 níveis acima
 // (drive-sync.ts original, em scripts/, usava só 1 "..").

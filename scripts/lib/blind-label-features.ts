@@ -9,7 +9,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { categorizeWithRule, categoryToBucket, isFallbackCategorizationRule, type Bucket } from "./launch-heuristics.ts";
+import { categorizeWithRule, categoryToBucket, type Bucket } from "./launch-heuristics.ts";
 import { enumerateEditionDirs } from "./find-current-edition.ts";
 import { tokenizeForJaccard, jaccardSimilarity, thresholdForPair } from "./title-similarity.ts";
 import type { FeatureDef, PoolItem } from "./blind-label-core.ts";

@@ -47,7 +47,6 @@ import {
   publicPostCtaProblems,
   retrospectivaCtaUrl,
   retrospectivaPublicCta,
-  RETROSPECTIVA_POST_CHANNELS,
   type RetrospectivaHistoria,
   type RetrospectivaPostChannel,
 } from "./retrospectiva-divulgacao.ts";
