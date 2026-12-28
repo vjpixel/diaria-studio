@@ -23,7 +23,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, appendFileSync, rmSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, isMainModule } from "./lib/cli-args.ts";
 import {
   RETENTION_DAYS,
   CONSOLIDATED_FILENAME,
@@ -86,7 +86,18 @@ export function run(dryRun: boolean): void {
   );
 }
 
+/** `runFn` só é parâmetro para o teste não tocar o histórico real. */
+export function main(argv: string[], runFn: (dryRun: boolean) => void = run): number {
+  const exit = applyCliAction(argv, {
+    script: "scripts/prune-audience-history.ts",
+    booleans: ["dry-run"],
+    usage: "uso: npx tsx scripts/prune-audience-history.ts [--dry-run] [--help | -h]\nSem --dry-run consolida e APAGA snapshots antigos de docs/audience-history/.",
+  });
+  if (exit !== null) return exit;
+  runFn(argv.includes("--dry-run"));
+  return 0;
+}
+
 if (isMainModule(import.meta.url)) {
-  const dryRun = process.argv.includes("--dry-run");
-  run(dryRun);
+  process.exitCode = main(process.argv.slice(2));
 }

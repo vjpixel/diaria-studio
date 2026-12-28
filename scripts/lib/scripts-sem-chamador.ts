@@ -52,7 +52,9 @@ const HISTORICAL_DOC = /^docs\/(archive\/|.*historic)|^docs\/README\.md$/;
  * (como a deste arquivo) não declara nada. */
 const USO_MANUAL = /^[ \t]*(?:\/\*\*?|\*|\/\/|#)?[ \t]*@uso-manual:[ \t]*(?!\*\/)\S/m;
 
-const VALIDITY_LINE = /^[ \t]*(?:\/\*\*?|\*|\/\/|#)?[ \t]*@one-off-validity:.*$/m;
+/** No máximo 1 espaço depois do `*`/`//`/`#`: exemplo indentado no cabeçalho
+ * não é declaração (#17336). */
+const VALIDITY_LINE = /^[ \t]*(?:(?:\/\*\*?|\*|\/\/|#)[ \t]?)?@one-off-validity:.*$/m;
 
 function walk(root: string, rel: string): string[] {
   const dir = join(root, rel);
@@ -142,6 +144,8 @@ export interface ScriptsSemChamadorReport {
   /** Sem chamador literal, mas o nome casa com um molde montado em runtime. */
   dinamicos: string[];
   usoManual: string[];
+  /** Isentos por `@one-off-validity` em vigor (sem `@uso-manual`). */
+  oneOffValidity: string[];
 }
 
 export function findScriptsSemChamador(root: string, now: Date = new Date()): ScriptsSemChamadorReport {
@@ -201,6 +205,7 @@ export function findScriptsSemChamador(root: string, now: Date = new Date()): Sc
   ]);
 
   const usoManual: string[] = [];
+  const oneOffValidity: string[] = [];
   const reached = new Set<string>();
   const queue: string[] = [];
   const reach = (s: string): void => {
@@ -214,7 +219,10 @@ export function findScriptsSemChamador(root: string, now: Date = new Date()): Sc
     if (hasUsoManual(s, source)) {
       usoManual.push(s);
       reach(s);
-    } else if (hasValidOneOffMarker(s, source, now) || KNOWN_INDIRECT_INVOCATIONS[posix.basename(s).replace(SCRIPT_EXT, "")]) {
+    } else if (hasValidOneOffMarker(s, source, now)) {
+      oneOffValidity.push(s);
+      reach(s);
+    } else if (KNOWN_INDIRECT_INVOCATIONS[posix.basename(s).replace(SCRIPT_EXT, "")]) {
       reach(s);
     }
   }
@@ -261,5 +269,6 @@ export function findScriptsSemChamador(root: string, now: Date = new Date()): Sc
     soDocs: scripts.filter((s) => reached.has(s) && !semDocs.has(s) && !porMolde.has(s)).sort(),
     dinamicos: dinamicos.sort(),
     usoManual: usoManual.sort(),
+    oneOffValidity: oneOffValidity.sort(),
   };
 }

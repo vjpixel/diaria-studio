@@ -32,7 +32,7 @@
  * agendado) vai em `docs/scheduled-tasks-registry.md` — este script, por si
  * só, não se auto-agenda.
  */
-import { hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { listAllProcesses, readProcessNow, type ProcessInfo } from "./lib/list-processes.ts";
 import { findOrphanedTestProcesses, stillMatchesOrphanSignature } from "./lib/orphaned-test-process-sweep.ts";
 
@@ -67,6 +67,18 @@ const defaultDeps: MainDeps = {
  * é falha), nunca lança.
  */
 export function main(argv: string[] = process.argv.slice(2), deps: MainDeps = defaultDeps): number {
+  // #17456: `--help` matava processos.
+  const exit = applyCliAction(
+    argv,
+    {
+      script: "scripts/orphaned-test-process-sweep.ts",
+      booleans: ["dry-run"],
+      usage: "uso: npx tsx scripts/orphaned-test-process-sweep.ts [--dry-run] [--help | -h]\nSem --dry-run MATA os processos de teste órfãos.",
+    },
+    { out: deps.log, err: deps.warn },
+  );
+  if (exit !== null) return exit;
+
   if (deps.platform === "win32") {
     deps.log(`${LOG_PREFIX} plataforma ${deps.platform} não suportada (ver docstring de scripts/lib/list-processes.ts) — nada a varrer.`);
     return 0;
