@@ -238,13 +238,17 @@ export async function runTestSend(
     }
   }
 
-  // #16499: nem o teste grava quem pediu exclusão.
-  const { kept: destinatarios } = await separarEsquecidos(members, (m) => m.email, deps.apoiador.removeForgotten, log);
-  if (destinatarios.length === 0) {
-    throw new VotoTemaGuardError(`todos os membros de "${KIT_TEST_SEND_TAG_NAME}" pediram exclusão de dados — nada a testar.`);
+  // #16499: o broadcast vai para a tag inteira, então um pedido de exclusão na
+  // tag recusa o teste todo (antes de qualquer gravação).
+  const { forgotten } = await separarEsquecidos(members, (m) => m.email, deps.apoiador.removeForgotten, log);
+  if (forgotten.length > 0) {
+    throw new VotoTemaGuardError(
+      `${forgotten.length} membro(s) de "${KIT_TEST_SEND_TAG_NAME}" pediram exclusão de dados (LGPD); nada foi enviado. ` +
+        "Tire a tag no painel do Kit e rode de novo.",
+    );
   }
 
-  for (const m of destinatarios) {
+  for (const m of members) {
     const token = await deps.computeToken(m.email);
     await deps.putKv(pollTokenKvKeyMirror(token), m.email);
     const fields: Record<string, string> = { [KIT_VOTO_TOKEN_FIELD]: token };

@@ -272,6 +272,7 @@ function depsWith(overrides: Partial<ScheduleDailyBrevoDeps> = {}): ScheduleDail
     // quebra junto — é o mesmo caminho que a Etapa 6 usa em produção.
     readPublished: readBrevoDiariaPublished,
     writePublished: () => {},
+    removeForgotten: async () => {},
     putSchedule: mock.fn(async () => ({})),
     getCampaign: mock.fn(async () => ({ status: "queued", scheduledAt: "2026-08-26T06:00:00.000-03:00" })),
     checkQuota: async () => ({
