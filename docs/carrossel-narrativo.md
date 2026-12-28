@@ -31,9 +31,9 @@ Nas redes que recebem o carrossel ilustrado, o último slide é o CTA do carross
 
 **Vídeo no Threads:** o Worker publica o container `VIDEO` no horário. Se o vídeo falhar antes de o post existir, sai a reserva da mesma entry, e o registro em `/video-fallbacks` vira issue (contar o post como `video_parado`; o registro local guarda o pedido, `video`). Publish ambíguo não dispara a reserva. Worker sem este suporte recusa o enfileiramento e o script agenda a reserva (`video_parado`).
 
-**Vídeo no LinkedIn, passo guiado:** o webhook e o Worker só levam imagem. `npx tsx scripts/linkedin-video-guiado.ts --edition-dir {edição}` prepara o arquivo abaixo de 10 MB, a legenda e o horário; agendar no compositor da página e rodar de novo com `--confirmar`, que cancela o carrossel. Cancelamento não confirmado: apagar o vídeo. Sem a troca, sai o carrossel atual.
+**Vídeo no LinkedIn, passo guiado:** o webhook e o Worker só levam imagem. `npx tsx scripts/linkedin-video-guiado.ts --edition-dir {edição}` prepara o arquivo abaixo de 10 MB, a legenda e o horário; agendar no compositor da página e rodar de novo com `--confirmar`, que cancela o carrossel. Sem confirmação, o script consulta a fila e o disparo do Worker e diz o que fazer: apagar o vídeo, rodar de novo ou conferir a página. Sem a troca, sai o carrossel atual.
 
-**Short no YouTube:** `npx tsx scripts/publish-destaque-short.ts --edition-dir {edição}` agenda o vídeo no horário do destaque, 1 por edição. Trocar ou reagendar o destaque é à mão no Studio.
+**Short no YouTube:** `npx tsx scripts/publish-destaque-short.ts --edition-dir {edição}` agenda o vídeo no horário do destaque, 1 por edição, com a campanha `destaque-{AAMMDD}` na descrição (é o que o separa do horizontal e do vertical). Trocar ou reagendar o destaque é à mão no Studio.
 
 **Vídeo no Facebook:** `POST /{page-id}/videos` com o `file_url` do R2, agendado; o registro leva `media_format: "video"` e o id do vídeo. Se a Meta recusar (envio ou processamento), saem as pinturas paradas (`video_parado`); envio sem resposta vira `send_unknown`, sem repetir. O `--reschedule` muda o horário do próprio vídeo, sem repostar.
 

@@ -893,6 +893,16 @@ export const YOUTUBE_RODAPE_UTM = {
  * (`buildHubContextualUrl`), o registry guarda o PADRÃO pra `/utms`
  * reconhecer qualquer campanha `hub-*-contextual` que chegar da Beehiiv.
  */
+/**
+ * Short do vídeo do destaque (#16582). A campanha NÃO é o AAMMDD puro (marca do
+ * horizontal): é por ela que `matchEditionVideo` separa os três vídeos do canal.
+ */
+export const YOUTUBE_DESTAQUE_SHORT_UTM = {
+  source: "youtube",
+  medium: "video",
+  campaignPrefix: "destaque-",
+} as const;
+
 export const HUB_CONTEXTUAL_UTM = {
   source: "newsletter",
   medium: "email",
@@ -1915,6 +1925,17 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     originFile: "scripts/lib/shared/encerramento-snippet.ts",
     description:
       "Convite social do rodapé, aplicado no render (mantém sub_confirmation=1). Separa o clique do rodapé do clique das caixas do YouTube (#16329).",
+    status: "ativo",
+  },
+  {
+    id: "youtube-destaque-short",
+    label: "Link da edição na descrição do Short do destaque",
+    source: YOUTUBE_DESTAQUE_SHORT_UTM.source,
+    medium: YOUTUBE_DESTAQUE_SHORT_UTM.medium,
+    campaignPattern: `${YOUTUBE_DESTAQUE_SHORT_UTM.campaignPrefix}{AAMMDD}`,
+    originFile: "scripts/publish-destaque-short.ts",
+    description:
+      "Short com o vídeo do destaque do dia (#16582). Separa o clique dele do horizontal (utm_campaign={AAMMDD}).",
     status: "ativo",
   },
   {

@@ -14,6 +14,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { publishDestaqueShort } from "../scripts/publish-destaque-short.ts";
+import { matchEditionVideo, type EditionVideoCriteria } from "../scripts/lib/diaria/youtube-upload.ts";
+import { destaqueShortIds } from "../scripts/lib/social-published-store.ts";
 import { planRetraction } from "../scripts/retract-social-destaque.ts";
 import { planDestaqueReschedule } from "../scripts/lib/edition-destaque-reschedule.ts";
 import type { PostEntry } from "../scripts/lib/social-published-store.ts";
@@ -55,7 +57,8 @@ test("plano: destaque do vídeo, horário dele e link da edição com UTM do You
   assert.ok(r.status === "dry_run");
   assert.equal(r.destaque, "d2");
   assert.equal(r.title, "Título 2");
-  assert.match(r.description, /utm_source=youtube/);
+  assert.match(r.description, /utm_source=youtube.*utm_campaign=destaque-261229/);
+  assert.match(r.description, /#Shorts$/);
 });
 
 test("falha antes do envio vira failed, e retry não fica travado", async (t) => {
@@ -75,7 +78,7 @@ test("registro já reivindicado não sobe um segundo Short", async (t) => {
   let calls = 0;
   const deps = { now: () => new Date(), fetch: async () => (calls++, new Response("{}")) };
   const r = await publishDestaqueShort({ editionDir: e.dir, publishedPath: e.published, config, env, deps });
-  assert.equal(r.status, "skip");
+  assert.ok(r.status === "done" && r.entry.status === "send_unknown");
   assert.equal(calls, 0);
 });
 
@@ -85,4 +88,43 @@ test("trocar ou reagendar o destaque trata o Short como passo manual", () => {
   const plan = planDestaqueReschedule([entry], "d2", "15:00", new Date("2026-12-28T00:00:00Z"));
   assert.deepEqual(plan.manual, [entry]);
   assert.equal(plan.moves.length, 0);
+});
+
+test("os três vídeos no canal, em qualquer ordem: cada busca acha só o seu", async (t) => {
+  const e = edition(t);
+  const r = await publishDestaqueShort({ editionDir: e.dir, publishedPath: e.published, config, env, dryRun: true });
+  assert.ok(r.status === "dry_run");
+  const publishAt = "2026-12-29T15:00:00Z";
+  const video = (id: string, title: string, description: string) => ({ id, snippet: { title, description }, status: { publishAt } });
+  // d2 com o mesmo título e o mesmo dia dos outros dois: só a descrição separa.
+  const channel = [
+    video("horizontal", "Título 2", "https://diar.ia.br/?utm_source=youtube&utm_medium=video&utm_campaign=261229"),
+    video("vertical", "Título 2", "Gancho. #Shorts"), // sem link (#11617)
+    video("destaque", r.title, r.description),
+  ];
+  const base = { aammdd: "261229", title: "Título 2" };
+  const searches: Array<[EditionVideoCriteria, string]> = [
+    [{ ...base, kind: "long" }, "horizontal"],
+    [{ ...base, kind: "short" }, "vertical"],
+    [{ ...base, kind: "short", destaqueShort: true }, "destaque"],
+  ];
+  const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  for (const order of orders) {
+    for (const [criteria, id] of searches) assert.equal(matchEditionVideo(order.map((i) => channel[i]), criteria)?.videoId, id);
+  }
+  for (const [criteria] of searches.slice(0, 2)) assert.equal(matchEditionVideo([channel[2]], criteria), null);
+  assert.equal(matchEditionVideo(channel.slice(0, 2), searches[2][0]), null);
+});
+
+test("sem credencial: registra failed; send_unknown continua saindo como resultado", async (t) => {
+  const e = edition(t);
+  const r = await publishDestaqueShort({ editionDir: e.dir, publishedPath: e.published, config, env: {} });
+  assert.ok(r.status === "done" && r.entry.status === "failed");
+  assert.match(String(posts(e.published)[0].reason), /credenciais/);
+  writeFileSync(e.published, JSON.stringify({ posts: [{ platform: "youtube", destaque: "d2", status: "send_unknown", url: null, scheduled_at: null }] }));
+  const again = await publishDestaqueShort({ editionDir: e.dir, publishedPath: e.published, config, env });
+  assert.ok(again.status === "done" && again.entry.status === "send_unknown");
+  assert.deepEqual(destaqueShortIds(e.dir), []);
+  writeFileSync(e.published, JSON.stringify({ posts: [{ platform: "youtube", destaque: "d2", status: "scheduled", url: null, scheduled_at: null, youtube_video_id: "abc" }] }));
+  assert.deepEqual(destaqueShortIds(e.dir), ["abc"]);
 });

@@ -9,8 +9,8 @@
  *    mexe na fila: se nada mais for feito, sai o carrossel.
  * 2. agendar o vídeo no compositor da página, com essa legenda e horário.
  * 3. `--edition-dir DIR --confirmar`: cancela o carrossel e regrava o registro.
- *    Se o cancelamento não for confirmado, APAGAR o vídeo agendado (exit 1):
- *    nunca os dois no ar.
+ *    Sem confirmação (exit 1), a fila e o registro de disparo do Worker decidem
+ *    o que fazer: nunca os dois no ar, nem nenhum.
  *
  * Precisa de ffmpeg e ffprobe no passo 1.
  */
@@ -59,19 +59,74 @@ export function linkedinEntryToSwap(
   return e as PostEntry & { worker_queue_key: string };
 }
 
-/** Cancela o carrossel e regrava o registro. Só `cancelled` mexe no registro. */
-export async function confirmLinkedInVideo(input: {
-  publishedPath: string;
-  destaque: string;
+export type SwapAction = "registrado" | "apagar_video" | "rodar_de_novo" | "conferir_pagina";
+
+export interface SwapDeps {
   cancel: (key: string) => Promise<ConditionalCancelResult>;
-}): Promise<{ ok: boolean; outcome: ConditionalCancelResult["outcome"] }> {
-  const entry = linkedinEntryToSwap(readSocialPublished(input.publishedPath).posts, input.destaque, new Date(), -Infinity);
-  const { outcome } = await input.cancel(entry.worker_queue_key);
-  if (outcome !== "cancelled") return { ok: false, outcome };
-  const { worker_queue_key: _k, ...rest } = entry;
-  appendSocialPosts(input.publishedPath, [{ ...rest, route: LINKEDIN_GUIDED_ROUTE, carousel_format: "video" }]);
-  return { ok: true, outcome };
+  /** Status dos registros de `GET /fired?key=`; `null` = não respondeu. */
+  firedStatuses: (key: string) => Promise<string[] | null>;
+  /** Entry de `GET /list`; `"absent"` = fora da fila; `null` = não respondeu. */
+  queueEntry: (key: string) => Promise<{ cancelled?: boolean } | "absent" | null>;
+  now?: Date;
 }
+
+/**
+ * Cancelamento sem confirmação (resposta perdida, rodada repetida): o carrossel
+ * pode já estar cancelado. Só decide por prova do Worker.
+ */
+async function resolveUnconfirmed(key: string, scheduledAt: string | null, deps: SwapDeps): Promise<SwapAction> {
+  const fired = await deps.firedStatuses(key);
+  if (fired === null) return "conferir_pagina";
+  if (fired.includes("fired")) return "apagar_video";
+  if (fired.includes("send_unknown")) return "conferir_pagina";
+  const queued = await deps.queueEntry(key);
+  if (queued === null) return "conferir_pagina";
+  if (queued !== "absent") return queued.cancelled === true ? "registrado" : "rodar_de_novo";
+  // Fora da fila, sem disparo e antes do horário: foi cancelado. Depois dele, não há prova.
+  return Date.parse(scheduledAt ?? "") > (deps.now ?? new Date()).getTime() ? "registrado" : "conferir_pagina";
+}
+
+/** Cancela o carrossel e regrava o registro. Só `registrado` mexe no registro. */
+export async function confirmLinkedInVideo(
+  input: { publishedPath: string; destaque: string } & SwapDeps,
+): Promise<{ action: SwapAction; outcome: ConditionalCancelResult["outcome"] }> {
+  const entry = linkedinEntryToSwap(readSocialPublished(input.publishedPath).posts, input.destaque, new Date(), -Infinity);
+  const result = await input.cancel(entry.worker_queue_key);
+  const action: SwapAction =
+    result.outcome === "cancelled"
+      ? "registrado"
+      : result.outcome === "refused" && result.reason === "already_fired"
+        ? "apagar_video"
+        : await resolveUnconfirmed(entry.worker_queue_key, entry.scheduled_at, input);
+  if (action === "registrado") {
+    const { worker_queue_key: _k, ...rest } = entry;
+    appendSocialPosts(input.publishedPath, [{ ...rest, route: LINKEDIN_GUIDED_ROUTE, carousel_format: "video" }]);
+  }
+  return { action, outcome: result.outcome };
+}
+
+async function workerGet<T>(workerUrl: string, token: string, path: string): Promise<T | null> {
+  try {
+    const res = await safeFetch(`${workerUrl.replace(/\/+$/, "")}${path}`, { headers: { "X-Diaria-Token": token }, signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
+    return (await res.json()) as T;
+  } catch (e) {
+    console.error(`Worker ${path.split("?")[0]}: ${(e as Error).message}`);
+    return null;
+  }
+}
+
+type QueueItem = { key: string; text?: string; cancelled?: boolean };
+
+const ACTION_MESSAGE: Record<SwapAction, string> = {
+  registrado: "carrossel cancelado; vale o vídeo agendado no compositor",
+  apagar_video: "o carrossel já saiu (ou está registrado como disparado): APAGUE o vídeo agendado no LinkedIn",
+  rodar_de_novo: "o carrossel segue na fila: rode --confirmar de novo; sem confirmação até o horário, APAGUE o vídeo",
+  conferir_pagina: "não dá para afirmar o que aconteceu com o carrossel: CONFIRA a página do LinkedIn antes de apagar qualquer coisa",
+};
 
 function run(cmd: string, args: string[]): string {
   const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 600_000 });
@@ -119,6 +174,8 @@ async function main(): Promise<number> {
     return 1;
   }
 
+  const queueItems = async () => (await workerGet<{ items?: QueueItem[] }>(workerUrl, token, "/list"))?.items ?? null;
+
   if (flags.has("confirmar")) {
     let r;
     try {
@@ -126,24 +183,29 @@ async function main(): Promise<number> {
         publishedPath,
         destaque: video.destaque,
         cancel: (key) => cancelWorkerQueueEntryConditional(workerUrl, token, key),
+        firedStatuses: async (key) => {
+          const body = await workerGet<{ items?: Array<{ status?: string }> }>(workerUrl, token, `/fired?key=${encodeURIComponent(key)}`);
+          return Array.isArray(body?.items) ? body.items.map((i) => i.status ?? "") : null;
+        },
+        queueEntry: async (key) => {
+          const items = await queueItems();
+          return items && (items.find((i) => i.key === key) ?? "absent");
+        },
       });
     } catch (e) {
-      console.error(`ERRO: ${(e as Error).message}. Se o carrossel não foi cancelado, APAGUE o vídeo agendado no LinkedIn.`);
+      console.error(`ERRO: ${(e as Error).message}. Confira a página do LinkedIn antes de apagar o vídeo agendado.`);
       return 1;
     }
-    if (r.ok) console.log(`linkedin/${video.destaque}: carrossel cancelado; vale o vídeo agendado no compositor`);
-    else console.error(`ERRO: cancelamento não confirmado (${r.outcome}). APAGUE o vídeo agendado no LinkedIn para não sair duas vezes.`);
-    return r.ok ? 0 : 1;
+    const message = `linkedin/${video.destaque}: ${ACTION_MESSAGE[r.action]} (cancelamento: ${r.outcome})`;
+    if (r.action === "registrado") console.log(message);
+    else console.error(`ERRO: ${message}`);
+    return r.action === "registrado" ? 0 : 1;
   }
 
   const entry = linkedinEntryToSwap(readSocialPublished(publishedPath).posts, video.destaque, new Date());
-  const list = await safeFetch(`${workerUrl.replace(/\/+$/, "")}/list`, { headers: { "X-Diaria-Token": token }, signal: AbortSignal.timeout(30_000) });
-  if (!list.ok) {
-    await list.body?.cancel().catch(() => {});
-    throw new Error(`Worker /list HTTP ${list.status}`);
-  }
-  const { items } = (await list.json()) as { items?: Array<{ key: string; text?: string; cancelled?: boolean }> };
-  const queued = items?.find((i) => i.key === entry.worker_queue_key && i.cancelled !== true);
+  const items = await queueItems();
+  if (!items) throw new Error("Worker /list não respondeu");
+  const queued = items.find((i) => i.key === entry.worker_queue_key && i.cancelled !== true);
   if (!queued?.text) throw new Error(`linkedin/${video.destaque}: agendamento não está na fila do Worker`);
   const file = await prepareFile(video.url, resolve(editionDir, "_internal", "linkedin-video"), video.destaque);
   console.log(JSON.stringify({ destaque: video.destaque, arquivo: file, horario: entry.scheduled_at, legenda: queued.text }, null, 2));

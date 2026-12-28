@@ -25,6 +25,7 @@ const source = (name: string) => readFileSync(join(ROOT, "scripts", name), "utf8
 const WITH_DRY_RUN = [
   "publish-annual-kit.ts",
   "publish-daily-brevo.ts",
+  "publish-destaque-short.ts",
   "publish-linkedin-personal-avulso.ts",
   "publish-monthly-apoiadores-kit.ts",
   "publish-monthly.ts",

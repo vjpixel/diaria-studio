@@ -76,6 +76,7 @@
 export const FIRE_AND_FORGET_PLATFORMS = new Set<string>(["tiktok", "youtube"]);
 
 export interface SocialPostLike {
+  route?: string;
   platform?: string;
   destaque?: string;
   status?: string;
@@ -241,7 +242,8 @@ export function analyzePrevSocial(posts: SocialPostLike[], now: Date): PrevSocia
 
     if (status !== "scheduled") continue;
 
-    if (FIRE_AND_FORGET_PLATFORMS.has(platform)) {
+    // #16582: o vídeo agendado à mão no LinkedIn não tem fila nem poll.
+    if (FIRE_AND_FORGET_PLATFORMS.has(platform) || post.route === "linkedin_guiado") {
       terminalByDesign++;
       continue;
     }
