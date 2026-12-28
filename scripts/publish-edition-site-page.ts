@@ -1491,12 +1491,9 @@ export const deferredMergeWaiterSpawner: MergeWaiterSpawner = () => ({ deferred:
  * `editionDir`; senão, descartados.
  *
  * **Por que não o auto-merge nativo do GitHub (`gh pr merge --auto`)** —
- * premissa registrada no #9593: o ruleset de `master` não tem
- * `required_status_checks` (só `deletion`/`non_fast_forward`/`pull_request`,
- * conferido via `gh api repos/vjpixel/diaria-studio/rules/branches/master`
- * em 05/10/2026). Sem check obrigatório, o auto-merge não tem o que esperar
- * — o PR mergearia na hora, com o CI ainda rodando, pulando exatamente o
- * gate que o #8158 exige (`evaluatePrChecksGate` sobre TODOS os checks).
+ * o ruleset de `master` exige só o check `test` (desde 28/12/2026, #16376).
+ * O auto-merge esperaria por ele e ignoraria os demais, pulando o gate que o
+ * #8158 exige (`evaluatePrChecksGate` sobre TODOS os checks).
  */
 export const defaultMergeWaiterSpawner: MergeWaiterSpawner = ({ rootDir: rootDirIn, prNumber, editionDir }) => {
   // #9963: rodando dentro do worktree de código fresco (fallback do guard

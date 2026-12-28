@@ -19,7 +19,8 @@ import { loadAlarmIssuesState, saveAlarmIssuesState } from "../scripts/lib/alarm
 const R = "repos/vjpixel/diaria-studio";
 
 // Estados atuais (enabled, 204, pull_request): respostas reais da API em 25/12/2026 (GET);
-// `required_status_checks` e Actions sem aprovar PR: em 28/12/2026.
+// `required_status_checks` e Actions sem aprovar PR: em 28/12/2026, na forma de
+// https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch
 // Não capturados, montados pela forma documentada:
 // - 404 de `vulnerability-alerts`: https://docs.github.com/en/rest/repos/repos#check-if-vulnerability-alerts-are-enabled-for-a-repository
 // - status `disabled`: https://docs.github.com/en/rest/repos/repos#get-a-repository
@@ -100,6 +101,8 @@ describe("alarme de configurações do GitHub (#16376)", () => {
       e.findings.map((f) => f.fingerprint),
       ["github-settings:required-check-test", "github-settings:actions-approve-pr-off"],
     );
+    const outro = evaluate(fakeGh({ checks: ["markdown-guards"] }));
+    assert.deepEqual(outro.findings.map((f) => f.fingerprint), ["github-settings:required-check-test"]);
   });
 
   it("item decidido e já aplicado, mas ainda não cobrado, pede para ligar a cobrança", () => {
