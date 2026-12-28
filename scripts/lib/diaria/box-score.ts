@@ -39,7 +39,8 @@ const fold = (s: string): string =>
   ` ${s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
 
 /** Termos do `tema:` (separados por vírgula) presentes em algum título, por
- * palavra inteira, sem caixa nem acento. */
+ * palavra inteira, sem caixa nem acento. Termo que normaliza para 1 caractere
+ * é ignorado: "C++" viraria "c" e casaria "Série C". */
 export function matchThemeTerms(tema: string | null, titles: readonly string[]): string[] {
   if (!tema) return [];
   const haystacks = titles.map(fold);
@@ -49,7 +50,7 @@ export function matchThemeTerms(tema: string | null, titles: readonly string[]):
     .map((t) => t.trim())
     .filter((t) => {
       const needle = fold(t);
-      if (!needle.trim() || seen.has(needle)) return false;
+      if (needle.trim().length < 2 || seen.has(needle)) return false;
       seen.add(needle);
       return haystacks.some((h) => h.includes(needle));
     });

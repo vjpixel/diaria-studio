@@ -91,7 +91,10 @@ quebrado.
 - **tema**: 1,1 com um termo do `tema:` do header nos títulos dos destaques da
   edição, 1,2 (teto) com dois ou mais; nunca rebaixa. Campo opcional, ex.:
   `tema: regulação, regulation, TSE`: termos separados por vírgula, palavra ou
-  expressão inteira, sem caixa nem acento. Os destaques são lidos pelo título da
+  expressão inteira, sem caixa nem acento. O campo ocupa uma linha só, com os
+  termos separados por vírgula (ponto e vírgula não separa); plural entra como
+  termo à parte e termo de 1 caractere (inclusive "C++" e "C#", que viram "c")
+  é ignorado. Os destaques são lidos pelo título da
   fonte (`01-approved-capped.json`), muitas vezes em inglês: vale pôr os dois
   idiomas. Sem `tema:` o fator é 1. Evitar termo genérico ("IA", "modelo").
   Numa caixa que concorre em grupo (livros, níveis de apoio), vale o `tema:`

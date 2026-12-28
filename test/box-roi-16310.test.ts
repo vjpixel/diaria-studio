@@ -108,6 +108,12 @@ describe("#16310 — tema da edição", () => {
     assert.deepEqual(matchThemeTerms(null, titles), []);
   });
 
+  it("ignora termo que normaliza para 1 caractere", () => {
+    const titles = ["Startup levanta Série C de R$ 10 bi"];
+    assert.deepEqual(matchThemeTerms("C++, C#, R, c", titles), []);
+    assert.deepEqual(matchThemeTerms("C++, bi", titles), ["bi"]);
+  });
+
   it("desempata retorno igual; sem sinal é neutro; teto em THEME_CEIL", () => {
     const [sem, com, muito] = scoreCandidates(
       [cand("a.md"), cand("a.md", { themeTerms: ["x"] }), cand("a.md", { themeTerms: ["x", "y", "z", "w"] })],
