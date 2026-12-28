@@ -81,6 +81,8 @@ import {
   type EpocaDe,
 } from "./lib/apoiador-credenciais.ts";
 import type { SelectableKitSubscriber } from "./lib/shared/kit-apoio-tag.ts";
+import { separarEsquecidos, makeRemoverChaves, type RemoverChaves } from "./lib/apoiador-esquecidos.ts";
+import { splitForgotten } from "./lib/lgpd-forget-ledger.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[apoiador-tokens]";
@@ -146,6 +148,8 @@ export function assertApoiadorTokenFieldReady(fieldKeys: readonly string[]): voi
 export interface ApoiadorTokenDeps {
   /** Época de revogação da pessoa (#16386); ausente = 0 (nunca revogada). */
   epocaDe?: EpocaDe;
+  /** Apaga o que já estava no KV de quem pediu exclusão (#16499). */
+  removeForgotten?: RemoverChaves;
   /** Grava a entrada reversa em TODOS os KVs que resolvem o token. */
   putReverse: (token: ApoiadorToken, email: string) => Promise<void>;
   /** Grava as entradas do token de CONTEÚDO (#16024): reversa nos KVs que o
@@ -156,12 +160,13 @@ export interface ApoiadorTokenDeps {
 
 /** As gravações KV de produção dos dois tokens (usadas aqui e no `--test-send`
  *  de `publish-voto-tema-kit.ts`, #16344). */
-export function defaultApoiadorKvDeps(): Pick<ApoiadorTokenDeps, "epocaDe" | "putReverse" | "putConteudo"> {
+export function defaultApoiadorKvDeps(): Pick<ApoiadorTokenDeps, "epocaDe" | "removeForgotten" | "putReverse" | "putConteudo"> {
   const ttl = { expirationTtl: APOIADOR_KV_TTL_SEGUNDOS };
   const pollKv = { ...resolveApoioPrefKvConfig(), ...ttl };
   const allowlistKv = { kvNamespaceId: readRetrospectivaNamespaceId("ALLOWLIST"), ...ttl };
   return {
     epocaDe: makeEpocaReader(),
+    removeForgotten: makeRemoverChaves(),
     putReverse: async (token, email) => {
       await putTextToWorkerKV(apoiadorTokenKvKey(token), email, pollKv);
       await putTextToWorkerKV(apoiadorTokenKvKey(token), email, allowlistKv);
@@ -194,8 +199,10 @@ export async function writeApoiadorTokens(
 ): Promise<ApoiadorTokenRunResult> {
   let written = 0;
   let skipped = 0;
-  let failed = 0;
-  for (const m of members) {
+  // #16499: quem pediu exclusão não é gravado, nem com nível de apoio.
+  const lgpd = await separarEsquecidos(members, (m) => m.email, deps.removeForgotten, logFn);
+  let failed = lgpd.failed;
+  for (const m of lgpd.kept) {
     try {
       const epoca = (await deps.epocaDe?.(m.email)) ?? 0;
       const token = await computeApoiadorToken(secret, m.email, epoca);
@@ -226,11 +233,12 @@ export async function main(rootDir: string = ROOT): Promise<void> {
   const subs = await listAllKitSubscribers(kit.config);
   const members = selectApoiadorTokenMembers(subs);
   log(`níveis ${APOIADOR_TOKEN_NIVEIS.join("/")} → ${members.length} assinante(s) ativo(s).`);
-  for (const m of members) {
+  const listados = splitForgotten(members, (m) => m.email).kept;
+  for (const m of listados) {
     const tem = [m.currentToken ? "escrita" : "", m.currentConteudoToken ? "conteúdo" : ""].filter(Boolean);
     log(`  ${m.email}${tem.length ? ` (já tem token: ${tem.join(", ")})` : ""}`);
   }
-  const semConteudo = members.filter((m) => !m.currentConteudoToken).length;
+  const semConteudo = listados.filter((m) => !m.currentConteudoToken).length;
   log(`${semConteudo} sem o token de conteúdo (#16024): o --push grava as entradas KV e o campo "${APOIADOR_CONTEUDO_KIT_FIELD}".`);
 
   if (!push) {

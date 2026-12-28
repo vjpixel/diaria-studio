@@ -1,11 +1,11 @@
 // Regressão #7763: symlink node_modules → fora do worktree + npm ci = principal vazio
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, symlinkSync, rmSync, mkdirSync, chmodSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, symlinkSync, rmSync, mkdirSync, chmodSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkNodeModulesSymlink, guardBeforeNpmInstall } from "../scripts/lib/worktree-node-modules-guard.ts";
+import { checkNestedNodeModules, checkNodeModulesSymlink, guardBeforeNpmInstall } from "../scripts/lib/worktree-node-modules-guard.ts";
 import { armedBashPreToolUseGuards } from "./_helpers/bash-pretooluse-guards.ts";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -351,5 +351,110 @@ test("hook e lib concordam nos mesmos casos (paridade do guard duplicado)", asyn
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
+  });
+});
+
+// #17555: `ln -s` repetido deixa `node_modules/node_modules` apontando para o
+// próprio `node_modules`. Os casos da lib e do sync ficam em
+// `node-modules-self-link-17555.test.ts`.
+test("hook nega npm install/ci com o link para si mesmo e diz o unlink (#17555)", async () => {
+  const hook = await import(`../.claude/hooks/${HOOK_BASENAME}`);
+  withTmp((tmp) => {
+    const nm = join(tmp, "node_modules");
+    const nested = join(nm, "node_modules");
+    mkdirSync(nm);
+    const run = (command: string) => {
+      let out = "";
+      hook.runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: tmp }), (s: string) => (out += s));
+      return out ? JSON.parse(out).hookSpecificOutput : null;
+    };
+    assert.equal(run("npm install"), null);
+
+    symlinkSync(nm, nested, "junction");
+    for (const command of ["npm install --no-save", "npm ci", `cd ${tmp} && npm ci`]) {
+      const out = run(command);
+      assert.equal(out?.permissionDecision, "deny", command);
+      assert.ok(out.permissionDecisionReason.includes(`unlink "${nested}"`), out.permissionDecisionReason);
+    }
+    assert.equal(run("npm run build"), null);
+  });
+});
+
+test("hook não nega diretório real aninhado nem link para outro lugar (#17555)", async () => {
+  const hook = await import(`../.claude/hooks/${HOOK_BASENAME}`);
+  withTmp((tmp) => {
+    const real = join(tmp, "real");
+    const other = join(tmp, "other");
+    mkdirSync(join(real, "node_modules", "node_modules"), { recursive: true });
+    mkdirSync(join(other, "node_modules"), { recursive: true });
+    symlinkSync(join(real, "node_modules"), join(other, "node_modules", "node_modules"), "junction");
+    assert.equal(hook.nodeModulesSelfLink(real), null);
+    assert.equal(hook.nodeModulesSelfLink(other), null);
+  });
+});
+
+test("hook e lib concordam sobre o link para si mesmo (#17555)", async () => {
+  const hook = await import(`../.claude/hooks/${HOOK_BASENAME}`);
+  withTmp((tmp) => {
+    const nm = join(tmp, "node_modules");
+    const nested = join(nm, "node_modules");
+    const agree = (expected: boolean, label: string) => {
+      assert.equal(hook.nodeModulesSelfLink(tmp) !== null, expected, `hook: ${label}`);
+      assert.equal(checkNestedNodeModules(tmp).kind === "self-link", expected, `lib: ${label}`);
+    };
+    agree(false, "sem node_modules");
+    mkdirSync(nm);
+    agree(false, "diretório real");
+    symlinkSync(nm, nested, "junction");
+    agree(true, "link para si mesmo");
+    assert.equal(hook.nodeModulesSelfLink(tmp), nested);
+    rmSync(nested);
+    mkdirSync(nested);
+    agree(false, "diretório aninhado real");
+    rmSync(nested, { recursive: true });
+    symlinkSync(join(tmp, "nao-existe"), nested, "junction");
+    agree(false, "link quebrado");
+  });
+});
+
+test("hook acha o link na raiz quando o npm roda numa subpasta (#17555)", async () => {
+  const hook = await import(`../.claude/hooks/${HOOK_BASENAME}`);
+  withTmp((tmp) => {
+    const repo = join(tmp, "repo");
+    const nm = join(repo, "node_modules");
+    const poll = join(repo, "workers", "poll");
+    const outside = join(tmp, "fora");
+    for (const d of [join(repo, ".git"), nm, join(poll, "node_modules"), outside]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ workspaces: ["workers/*"] }));
+    writeFileSync(join(poll, "package.json"), "{}");
+    const blocked = (cwd: string, command = "npm install") => hook.findBlockedNpmInstall(command, cwd);
+
+    assert.equal(blocked(poll), null, "subpasta sem link");
+    symlinkSync(nm, join(nm, "node_modules"), "junction");
+    assert.equal(blocked(poll)?.selfLink, join(nm, "node_modules"), "subpasta com link na raiz");
+    assert.ok(blocked(repo, "cd workers/poll && npm install"), "cd até a subpasta");
+    assert.equal(blocked(outside), null, "pasta fora do repo");
+
+    // Sem `workspaces`, vale o 1º ancestral com node_modules.
+    writeFileSync(join(repo, "package.json"), "{ quebrado");
+    rmSync(join(poll, "node_modules"), { recursive: true });
+    assert.ok(blocked(poll), "1º ancestral com node_modules");
+  });
+});
+
+test("hook não passa do `.git` arquivo: worktree dentro do checkout com link na raiz de fora (#17555)", async () => {
+  const hook = await import(`../.claude/hooks/${HOOK_BASENAME}`);
+  withTmp((tmp) => {
+    const nm = join(tmp, "node_modules");
+    const worktree = join(tmp, "worktrees", "wt");
+    const sub = join(worktree, "workers", "poll");
+    for (const d of [join(tmp, ".git"), nm, sub]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(tmp, "package.json"), JSON.stringify({ workspaces: ["workers/*"] }));
+    writeFileSync(join(worktree, ".git"), "gitdir: /x\n");
+    symlinkSync(nm, join(nm, "node_modules"), "junction");
+
+    assert.ok(hook.findBlockedNpmInstall("npm install", tmp), "o checkout de fora segue negado");
+    assert.equal(hook.findBlockedNpmInstall("npm install", worktree), null);
+    assert.equal(hook.findBlockedNpmInstall("npm install", sub), null);
   });
 });

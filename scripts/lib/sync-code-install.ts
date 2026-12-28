@@ -16,6 +16,11 @@
  *
  * Fail-soft: nada aqui lança nem bloqueia a edição.
  *
+ * #17555: antes de instalar, `node_modules/node_modules` que aponta para o
+ * próprio `node_modules` sai com `unlink` (avisado no `detail`); diretório real
+ * ou link para outro lugar ali faz a instalação ser recusada. Quando o sync não
+ * vai instalar, só avisa (`anomaly`), sem remover.
+ *
  * #16658: `anyMachine` (flag `--install-deps` do sync) instala também fora do
  * Neo, para a `/diaria-desbloqueia`; as demais guardas continuam valendo.
  *
@@ -23,13 +28,13 @@
  * avisar que o pull subiu uma dependência que o `node_modules` não tem.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { evaluateNodeModules } from "./failover/neo-readiness.ts";
 import { createFileLock, isAgentWorktreeCheckout, type SyncLock } from "./git-sync.ts";
 import { isNeoMachine } from "./machine-id.ts";
-import { checkNodeModulesSymlink } from "./worktree-node-modules-guard.ts";
+import { checkNestedNodeModules, checkNodeModulesSymlink } from "./worktree-node-modules-guard.ts";
 
 /**
  * O Passo 0 chama o sync com timeout de 570s no Bash: a instalação usa o que
@@ -51,8 +56,12 @@ export interface DependencyInstallResult {
   detail: string;
   /** #16418: o `skipped` veio do lock, com o `node_modules` defasado. */
   blockedByLock?: boolean;
+  /** Diretório do lock ocupado, quando `blockedByLock`. */
+  lockPath?: string;
   /** #17434: `skipped` de máquina que não instala sozinha, com o `node_modules` defasado. */
   stale?: boolean;
+  /** #17555: há algo em `node_modules/node_modules` a resolver antes de qualquer `npm install`; o `detail` diz o quê. */
+  anomaly?: boolean;
 }
 
 export interface NpmRun {
@@ -66,6 +75,7 @@ export interface DependencyInstallDeps {
   anyMachine?: boolean;
   runInstall?: (root: string, timeoutMs: number) => NpmRun;
   lock?: SyncLock;
+  unlink?: (path: string) => void;
   /** Tempo que o processo já gastou (o fetch pode levar minutos). */
   elapsedMs?: number;
 }
@@ -137,6 +147,17 @@ export function runNpmInstall(root: string, timeoutMs: number): NpmRun {
   }
 }
 
+/** #17555: caminho sem instalação. Só lê, e acrescenta o aviso ao `detail`. */
+function withNestedWarning(root: string, result: DependencyInstallResult): DependencyInstallResult {
+  const nested = checkNestedNodeModules(root);
+  if (nested.kind === "none") return result;
+  const warning =
+    nested.kind === "self-link"
+      ? `há um link para o próprio node_modules em ${nested.path}: antes de qualquer npm install, remova só o link, numa chamada separada, com unlink "${nested.path}"`
+      : `antes de qualquer npm install, confira: ${nested.reason}`;
+  return { ...result, anomaly: true, detail: `${result.detail}; ${warning}` };
+}
+
 export function installDependenciesIfStale(root: string, deps: DependencyInstallDeps = {}): DependencyInstallResult {
   try {
     // Worktree e link antes da comparação: o `node_modules` ali não é o do checkout.
@@ -145,28 +166,46 @@ export function installDependenciesIfStale(root: string, deps: DependencyInstall
     if (link.blocked) return { status: "skipped", detail: link.reason };
 
     const before = compareNodeModules(root);
-    if (before.status !== "fail") return { status: "up_to_date", detail: before.detail };
+    if (before.status !== "fail") return withNestedWarning(root, { status: "up_to_date", detail: before.detail });
     if (!deps.anyMachine && !(deps.isNeo ?? isNeoMachine)()) {
-      return { status: "skipped", stale: true, detail: `só instala no Neo; ${before.detail}` };
+      return withNestedWarning(root, { status: "skipped", stale: true, detail: `só instala no Neo; ${before.detail}` });
     }
 
     const timeoutMs = Math.min(INSTALL_MAX_TIMEOUT_MS, SYNC_TOTAL_BUDGET_MS - (deps.elapsedMs ?? 0));
     if (timeoutMs < INSTALL_MIN_TIMEOUT_MS) {
-      return { status: "failed", detail: `sem tempo para instalar depois do sync; ${before.detail}` };
+      return withNestedWarning(root, { status: "failed", detail: `sem tempo para instalar depois do sync; ${before.detail}` });
     }
 
     const lock = deps.lock ?? createFileLock(join(root, ".git", "diaria-npm-install.lock"));
     // #16418: não retomamos o lock por pid morto. O npm é filho do sync e pode
     // sobreviver a ele; um segundo `npm install` no mesmo node_modules o corrompe.
     if (!lock.acquire()) {
-      return { status: "skipped", blockedByLock: true, detail: `lock de instalação ocupado (${lock.path}); ${before.detail}` };
+      // #17555: sem aviso de anomalia aqui. A outra instalação pode estar em curso; a próxima sem lock a acusa.
+      return { status: "skipped", blockedByLock: true, lockPath: lock.path, detail: `lock de instalação ocupado (${lock.path}); ${before.detail}` };
     }
     try {
+      const nested = checkNestedNodeModules(root);
+      if (nested.kind === "unsafe") {
+        return { status: "failed", anomaly: true, detail: `não instala: ${nested.reason}; ${before.detail}` };
+      }
+      let note = "";
+      if (nested.kind === "self-link") {
+        try {
+          (deps.unlink ?? unlinkSync)(nested.path); // só o link
+        } catch (e) {
+          return {
+            status: "failed",
+            anomaly: true,
+            detail: `não instala: unlink de ${nested.path} falhou (${(e as Error).message}); ${before.detail}`,
+          };
+        }
+        note = `; removido o link para si mesmo ${nested.path}`;
+      }
       const run = (deps.runInstall ?? runNpmInstall)(root, timeoutMs);
-      if (run.status !== 0) return { status: "failed", detail: `npm install falhou (${run.detail}); ${before.detail}` };
+      if (run.status !== 0) return { status: "failed", detail: `npm install falhou (${run.detail}); ${before.detail}${note}` };
       const after = compareNodeModules(root);
-      if (after.status === "fail") return { status: "failed", detail: `npm install terminou, mas ${after.detail}` };
-      return { status: "installed", detail: `npm install rodou porque ${before.detail}` };
+      if (after.status === "fail") return { status: "failed", detail: `npm install terminou, mas ${after.detail}${note}` };
+      return { status: "installed", detail: `npm install rodou porque ${before.detail}${note}` };
     } finally {
       lock.release();
     }
