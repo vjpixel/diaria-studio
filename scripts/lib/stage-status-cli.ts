@@ -11,7 +11,7 @@ import { resolve } from "node:path";
 import { parseArgs as parseArgsLib } from "./cli-args.ts";
 import {
   applyUpdate,
-  blockReasonForMarkingStageDone,
+  evaluateStageDoneGate,
   loadDoc,
   makeInitialDoc,
   readStepCheckpointEnds,
@@ -127,12 +127,13 @@ export function runUpdateStageStatus(argv: string[], rootDir: string): UpdateSta
     }
     // #1530 + #1563: stage transition gates (centralized)
     if (status === "done") {
-      const blockReason = blockReasonForMarkingStageDone(editionDir, stage);
+      const { block: blockReason, missingReport, warnings } = evaluateStageDoneGate(editionDir, stage);
+      for (const w of warnings) err.push(`[update-stage-status] AVISO: ${w}`);
       if (blockReason) {
-        err.push(
-          `[update-stage-status] BLOCKED: ${blockReason}\n` +
-          `  Run: npx tsx scripts/send-edition-report.ts --edition {AAMMDD} --edition-dir ${editionDirRaw}/`,
-        );
+        const hint = missingReport
+          ? `\n  Run: npx tsx scripts/send-edition-report.ts --edition {AAMMDD} --edition-dir ${editionDirRaw}/`
+          : "";
+        err.push(`[update-stage-status] BLOCKED: ${blockReason}${hint}`);
         return done(1);
       }
     }

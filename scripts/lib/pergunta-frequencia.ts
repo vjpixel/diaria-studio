@@ -14,6 +14,7 @@
  */
 import { escHtml } from "./html-escape.ts";
 import { WORDMARK_DISPLAY_SEGMENTS } from "./shared/brand-wordmark.ts";
+import { renderVoltarLink } from "./shared/frequencia-voltar.ts";
 
 export interface PerguntaFrequenciaConfig {
   enabled: boolean;
@@ -141,6 +142,7 @@ a { color: #007a7a; }
 <h1>Voto registrado: ${escHtml(opcao.label)}.</h1>
 <p>Você continua recebendo a diar.ia.br como hoje. Quando decidirmos, avisamos na edição.</p>
 <p>Mudou de ideia? Se a pergunta aparecer em outra edição, vote de novo: vale o voto mais recente.</p>
+<p>${renderVoltarLink(null)}</p>
 </main>
 </body>
 </html>

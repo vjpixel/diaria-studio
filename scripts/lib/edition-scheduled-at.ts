@@ -24,12 +24,14 @@
  * salvo `--allow-other-date` explícito.
  */
 
-import { basename, resolve } from "node:path";
+import { editionAammddFromDir } from "./edition-paths.ts";
 import { parseEditionDate } from "../compute-social-schedule.ts";
 import { UTC_MINUS_BRT_HOURS } from "./shared/brt.ts";
 
+// Definida no módulo leve (#17493); quem já importava daqui segue igual.
+export { editionAammddFromDir };
+
 const HHMM_RE = /^(\d{1,2}):(\d{2})$/;
-const AAMMDD_RE = /^\d{6}$/;
 
 /**
  * BRT = UTC-3, fixo (sem DST desde 2019): `UTC_MINUS_BRT_HOURS = 3` vem de
@@ -77,17 +79,6 @@ export function resolveEditionScheduledAt(
 
   const utcMs = Date.UTC(year, month - 1, day, hourBrt + UTC_MINUS_BRT_HOURS, minute, 0, 0);
   return new Date(utcMs).toISOString();
-}
-
-/**
- * Extrai `AAMMDD` do basename de um `--edition-dir` (flat OU nested — o
- * diretório da edição em si sempre se chama `AAMMDD`, seja ele
- * `data/editions/{AAMMDD}/` ou `data/editions/{YYMM}/{AAMMDD}/`). `null` se
- * o basename não bater no padrão de 6 dígitos.
- */
-export function editionAammddFromDir(editionDir: string): string | null {
-  const base = basename(resolve(editionDir));
-  return AAMMDD_RE.test(base) ? base : null;
 }
 
 export interface ScheduledAtEditionCheckOk {
