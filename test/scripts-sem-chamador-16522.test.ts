@@ -81,6 +81,23 @@ describe("findScriptsSemChamador", () => {
     assert.deepEqual(expired.map((e) => e.path), ["scripts/backfill-x.ts"]);
   });
 
+  it("one-off no prazo ou permanente sai; vencido continua candidato, em qualquer prefixo", () => {
+    const marked = (marker: string): string => `/**\n * @one-off-validity: ${marker}\n */\n`;
+    const root = fixture({
+      "scripts/measure-no-prazo.ts": marked('expira=2027-01-06 pergunta="q"'),
+      "scripts/fora-do-prefixo-no-prazo.ts": marked('expira=2027-01-06 pergunta="q"'),
+      "scripts/analyze-permanente.ts": marked('permanente motivo="m"'),
+      "scripts/measure-vencido.ts": marked('expira=2026-01-01 pergunta="q"'),
+      "scripts/fora-do-prefixo-vencido.ts": marked('expira=2026-01-01 pergunta="q"'),
+      "scripts/prosa.ts": "/** Formato: `@one-off-validity: permanente motivo=\"m\"`. */\n",
+    });
+    assert.deepEqual(findScriptsSemChamador(root, new Date("2026-12-27T12:00:00Z")).semChamador, [
+      "scripts/fora-do-prefixo-vencido.ts",
+      "scripts/measure-vencido.ts",
+      "scripts/prosa.ts",
+    ]);
+  });
+
   // Caminhos de fixture num arquivo de dados (guard #12009/#12780 lê o código
   // do teste); tudo é escrito só em pasta temporária.
   const paths = JSON.parse(
