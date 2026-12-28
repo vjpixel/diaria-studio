@@ -5,7 +5,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { parseSource } from "../scripts/lib/ts-ast.ts";
 import { jsonForScript } from "../workers/poll/src/lib.ts";
 import { renderJogarGatePage } from "../workers/poll/src/web-gate.ts";
 
@@ -35,7 +36,7 @@ describe("renderJogarGatePage (#16369)", () => {
 
 /** JSON.stringify que acaba dentro de texto montado (template ou `+`), fora de log. */
 function directStringifyInText(file: string, source: string): string[] {
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const sf = parseSource(file, source);
   const isStringify = (n: ts.Node): boolean =>
     ts.isCallExpression(n) && n.expression.getText(sf) === "JSON.stringify";
   const vars = new Set<string>();
@@ -50,7 +51,7 @@ function directStringifyInText(file: string, source: string): string[] {
     if (inText && !inLog && (isStringify(node) || (ts.isIdentifier(node) && vars.has(node.text)))) {
       found.push(`${file}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}`);
     }
-    ts.forEachChild(node, (c) => visit(c, inText, inLog));
+    node.forEachChild((c) => visit(c, inText, inLog));
   };
   visit(sf, false, false);
   return found;

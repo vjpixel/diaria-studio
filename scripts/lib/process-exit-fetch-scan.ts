@@ -29,7 +29,8 @@
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { parseSource } from "./ts-ast.ts";
 
 /** Paths relativos à raiz do repo, com `/`. Remover ao migrar. */
 export const ALLOWLIST: ReadonlySet<string> = new Set<string>([]);
@@ -47,10 +48,10 @@ function isFetchValue(node: ts.Identifier): boolean {
   // Nomes de declaração/importação/chave de objeto não são uso.
   if (
     (ts.isVariableDeclaration(p) && p.name === node) ||
-    (ts.isParameter(p) && p.name === node) ||
+    (ts.isParameterDeclaration(p) && p.name === node) ||
     (ts.isFunctionDeclaration(p) && p.name === node) ||
     (ts.isPropertyAssignment(p) && p.name === node) ||
-    (ts.isPropertySignature(p) && p.name === node) ||
+    (ts.isPropertySignatureDeclaration(p) && p.name === node) ||
     (ts.isPropertyDeclaration(p) && p.name === node) ||
     (ts.isMethodDeclaration(p) && p.name === node) ||
     (ts.isBindingElement(p) && (p.name === node || p.propertyName === node)) ||
@@ -81,13 +82,13 @@ export interface FileScan {
 }
 
 export function scanSource(src: string, fileName = "x.ts"): FileScan {
-  const sf = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const sf = parseSource(fileName, src, ts.ScriptKind.TS);
   const r: FileScan = { usesFetch: false, callsProcessExit: false };
   const visit = (n: ts.Node): void => {
     if (r.usesFetch && r.callsProcessExit) return;
     if (ts.isIdentifier(n) && isFetchValue(n)) r.usesFetch = true;
     if (isProcessExitCall(n)) r.callsProcessExit = true;
-    ts.forEachChild(n, visit);
+    n.forEachChild(visit);
   };
   visit(sf);
   return r;
@@ -175,7 +176,7 @@ function isAwaitedFetch(e: ts.Expression | undefined): boolean {
     for (const p of init.properties) {
       if (
         ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === "method" &&
-        ts.isStringLiteralLike(p.initializer) && p.initializer.text.toUpperCase() === "HEAD"
+        ts.isStringLiteralLikeNode(p.initializer) && p.initializer.text.toUpperCase() === "HEAD"
       ) {
         return false;
       }
@@ -231,9 +232,9 @@ function bodyReads(node: ts.Node, name: string): ts.PropertyAccessExpression[] {
   const visit = (n: ts.Node): void => {
     if (isBodyRead(n, name)) out.push(n);
     if (isFunctionLike(n)) return;
-    ts.forEachChild(n, visit);
+    n.forEachChild(visit);
   };
-  ts.forEachChild(node, visit);
+  node.forEachChild(visit);
   return out;
 }
 
@@ -304,7 +305,7 @@ function consumesOrEscapes(node: ts.Node, name: string): boolean {
         found = true;
       }
     }
-    ts.forEachChild(n, visit);
+    n.forEachChild(visit);
   };
   visit(node);
   return found;
@@ -315,7 +316,7 @@ function readsPropertyOf(node: ts.Node, name: string): boolean {
   const visit = (n: ts.Node): void => {
     if (found) return;
     if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === name) found = true;
-    ts.forEachChild(n, visit);
+    n.forEachChild(visit);
   };
   visit(node);
   return found;
@@ -330,7 +331,7 @@ function exits(s: ts.Statement): boolean {
 function isFunctionLike(n: ts.Node): boolean {
   return (
     ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) ||
-    ts.isMethodDeclaration(n) || ts.isConstructorDeclaration(n) || ts.isGetAccessor(n) || ts.isSetAccessor(n)
+    ts.isMethodDeclaration(n) || ts.isConstructorDeclaration(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)
   );
 }
 
@@ -341,7 +342,7 @@ export interface UnconsumedBody {
 }
 
 export function scanUnconsumedFetchBody(src: string, fileName = "x.ts"): UnconsumedBody[] {
-  const sf = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const sf = parseSource(fileName, src, ts.ScriptKind.TS);
   const out: UnconsumedBody[] = [];
   const lineOf = (n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
 
@@ -365,9 +366,9 @@ export function scanUnconsumedFetchBody(src: string, fileName = "x.ts"): Unconsu
         assigned.add(n.left.text);
         vars.push([n.left.text, n]);
       }
-      ts.forEachChild(n, collect);
+      n.forEachChild(collect);
     };
-    ts.forEachChild(body, collect);
+    body.forEachChild(collect);
     for (const [name, decl] of vars) {
       // Escopo: o bloco que contém a declaração (`const res` em blocos irmãos
       // são variáveis distintas); atribuição a `let` externo usa a função.
@@ -400,15 +401,15 @@ export function scanUnconsumedFetchBody(src: string, fileName = "x.ts"): Unconsu
             }
           }
         }
-        ts.forEachChild(n, visitIf);
+        n.forEachChild(visitIf);
       };
-      ts.forEachChild(scope, visitIf);
+      scope.forEachChild(visitIf);
     }
   };
 
   const visit = (n: ts.Node): void => {
     if (isFunctionLike(n)) checkFunction(n as ts.FunctionLikeDeclaration);
-    ts.forEachChild(n, visit);
+    n.forEachChild(visit);
   };
   visit(sf);
   return out;
