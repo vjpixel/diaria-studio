@@ -12,11 +12,13 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { evaluateStageDoneGate } from "../scripts/update-stage-status.ts";
 import { runUpdateStageStatus } from "../scripts/lib/stage-status-cli.ts";
+import { autoUpdateStageStatusOnSentinel } from "../scripts/pipeline-sentinel.ts";
+import { closeStage5AfterReview } from "../scripts/record-kit-review.ts";
 
 const KIT = "newsletter-kit-published.json";
 
@@ -158,6 +160,54 @@ describe("#17493 guardas das Etapas 5 e 6 sobre o registro do Kit", () => {
     });
     withEdition({ "05-published.json": { status: "draft" } }, (dir) => {
       assert.match(evaluateStageDoneGate(dir, 6).block ?? "", /05-published\.json/);
+    });
+  });
+});
+
+describe("#17493 sentinel, auto-update e dica do CLI", () => {
+  const sentinel = (completed_at: string) => ({ step: 5, completed_at, outputs: [`_internal/${KIT}`] });
+  const running = {
+    edition: "261228",
+    generated_at: "2026-12-28T01:30:00.000Z",
+    rows: [{ stage: 5, status: "running", start: "2026-12-28T01:30:00.000Z" }],
+  };
+  const stage5 = (dir: string) =>
+    JSON.parse(readFileSync(join(dir, "_internal", "stage-status.json"), "utf8")).rows.find(
+      (r: { stage: number }) => r.stage === 5,
+    );
+
+  it("auto-update recusado imprime o motivo", (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    withEdition({ [KIT]: DRAFT, "stage-status.json": running }, (dir) => {
+      assert.equal(autoUpdateStageStatusOnSentinel(dir, "261228", 5), false);
+    });
+    assert.match(String(warn.mock.calls[0]?.arguments[0]), /NÃO marcado done: .*review_status=missing/);
+  });
+
+  // Ordem vista em registros reais (ex.: 261117): sentinel da Etapa 5 antes do review.
+  it("review registrado depois do sentinel fecha a linha com o horário do sentinel", () => {
+    const at = "2026-12-28T01:40:00.000Z";
+    withEdition({ [KIT]: DRAFT, "stage-status.json": running, ".step-5-done.json": sentinel(at) }, (dir) => {
+      assert.equal(closeStage5AfterReview(dir), false);
+      writeFileSync(join(dir, "_internal", "05-review-kit.json"), JSON.stringify(REVIEW));
+      assert.equal(closeStage5AfterReview(dir), true);
+      assert.deepEqual([stage5(dir).status, stage5(dir).end], ["done", at]);
+    });
+  });
+
+  it("sem sentinel o registro do review não fecha a etapa", () => {
+    withEdition({ [KIT]: DRAFT, "stage-status.json": running, "05-review-kit.json": REVIEW }, (dir) => {
+      assert.equal(closeStage5AfterReview(dir), false);
+      assert.equal(stage5(dir).status, "running");
+    });
+  });
+
+  it("a dica do relatório só aparece quando falta o relatório", () => {
+    withEdition({ [KIT]: DRAFT }, (dir) => {
+      const argv = ["--edition-dir", dir, "--stage", "6", "--status", "done"];
+      assert.doesNotMatch(runUpdateStageStatus(argv, process.cwd()).stderr, /send-edition-report/);
+      rmSync(join(dir, "_internal", "edition-report.html"));
+      assert.match(runUpdateStageStatus(argv, process.cwd()).stderr, /send-edition-report/);
     });
   });
 });

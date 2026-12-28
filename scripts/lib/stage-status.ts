@@ -631,6 +631,8 @@ export const KIT_REVIEW_REQUIRED_SINCE = "261008";
 export interface StageDoneGate {
   /** Motivo da recusa, ou `null` quando a transição é permitida. */
   block: string | null;
+  /** A recusa é o `edition-report.html` ausente (quem chama sugere como gerar). */
+  missingReport?: boolean;
   /** Condições não verificáveis: não recusam, mas quem chama tem que mostrar. */
   warnings: string[];
 }
@@ -746,7 +748,11 @@ export function evaluateStageDoneGate(editionDir: string, stage: number): StageD
   if (stage === 6) {
     const reportPath = resolve(editionDir, "_internal", "edition-report.html");
     if (!existsSync(reportPath)) {
-      return { block: `Stage 6 cannot be marked done without edition report (missing ${reportPath})`, warnings: [] };
+      return {
+        block: `Stage 6 cannot be marked done without edition report (missing ${reportPath})`,
+        missingReport: true,
+        warnings: [],
+      };
     }
   }
 
