@@ -70,7 +70,9 @@
  * falhou, ou ficou alguém fora da principal) ou rascunho registrado com outra
  * divisão (`--force` recria) — nenhuma campanha criada; também `--force` com
  * campanha já agendada (estado local `scheduled` ou releitura fora de
- * `draft`/`suspended`) ou com a releitura falhando (#14140). A cota da CONTA (#6146) NÃO tem exit
+ * `draft`/`suspended`) ou com a releitura falhando (#14140); 10 registro de
+ * exclusões (LGPD) ilegível, ou a Brevo não confirmou a saída da lista de quem
+ * pediu exclusão (#16499, `lib/brevo-diaria-lgpd.ts`). A cota da CONTA (#6146) NÃO tem exit
  * code aqui de propósito — vira aviso, porque rascunho não consome cota e o
  * dia do envio ainda não é conhecido; o gate duro é a Etapa 6.
  *
@@ -147,6 +149,7 @@ import { brevoPost, brevoPut, brevoGetList, brevoListContacts, brevoGetCampaign 
 import { run as injectPollTokenBrevo, DEFAULT_POLL_KV_NAMESPACE_ID } from "./inject-poll-token-brevo.ts"; // #4517
 import { runInjectReativarToken as injectReativarToken } from "./inject-reativar-token-brevo.ts"; // #8194
 import { EDITOR_SEED_EMAILS } from "./lib/editor-copy.ts"; // #4631
+import { removeForgottenFromBrevoLists, brevoForgottenListDeps } from "./lib/brevo-diaria-lgpd.ts"; // #16499
 import { applyKitActiveExclusionGuard } from "./lib/brevo-kit-active-exclusion.ts"; // #6485
 import { resolveKitConfig } from "./lib/kit-config.ts"; // #6485
 import { logEvent } from "./lib/run-log.ts"; // #6501
@@ -1285,6 +1288,16 @@ export async function main(rootDirOverride?: string): Promise<void> {
       `${injectionResult.skipped_already_correct} já corretos, ${injectionResult.skipped_forgotten} fora por LGPD, ` +
       `${injectionResult.total_contacts} contato(s) na lista.`,
   );
+
+  // #16499: quem pediu exclusão sai da lista antes de a campanha nascer. Depois
+  // do injetor de propósito: é ele que apaga os tokens dessa pessoa no KV.
+  try {
+    await removeForgottenFromBrevoLists(brevoForgottenListDeps(apiKey!), [brevoDiaria!.list_id as number], log);
+  } catch (e) {
+    log(`ERRO: ${(e as Error).message} Nenhuma campanha criada nem atualizada.`);
+    process.exitCode = 10;
+    return;
+  }
 
   // #8194: token assinado do botão "Confirmar" (clique vale como confirmação,
   // sem DOI do Kit). FAIL-SOFT: contato sem token cai no fluxo DOI de sempre

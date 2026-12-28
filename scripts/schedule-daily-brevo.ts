@@ -39,6 +39,8 @@
  *       override; roda depois do atalho idempotente) — voltar ao gate do Stage 6
  *   7 — `brevo-diaria-published.json` existe mas está ilegível (#16446): nada
  *       agendado; conferir o painel da Brevo e corrigir o arquivo
+ *   8 — LGPD (#16499): registro de exclusões ilegível, ou quem pediu exclusão
+ *       não saiu da lista de envio; nada agendado nesta rodada
  *
  * Semanal dividida (#11286): com `terca_campaign_id` no estado, depois da
  * campanha de segunda confirmada agenda também a de terça, 24h depois (mesmo
@@ -53,6 +55,7 @@ import { readFileSync } from "node:fs";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { brevoPut, brevoGetCampaign, brevoGetList } from "./lib/brevo-client.ts";
+import { removeForgottenFromBrevoLists, brevoForgottenListDeps } from "./lib/brevo-diaria-lgpd.ts"; // #16499
 import {
   checkAccountSendQuota,
   resolveAccountDailyLimit,
@@ -91,7 +94,7 @@ export type ScheduleDailyBrevoResult =
       /** #11286 — campanha de terça da semanal dividida, quando existe. */
       terca?: { campaignId: number; scheduledAt: string; status: string; alreadyScheduled?: boolean };
     }
-  | { ok: false; code: 2 | 3 | 4 | 5 | 6 | 7; reason: string };
+  | { ok: false; code: 2 | 3 | 4 | 5 | 6 | 7 | 8; reason: string };
 
 /**
  * Pura o suficiente pra ser testável — `deps.readPublished`/`deps.writePublished`/
@@ -114,6 +117,8 @@ export interface ScheduleDailyBrevoDeps {
     /** #11286 — lista excluída da campanha (semanal dividida): destinatários = lista − excluída. */
     excludeListId?: number,
   ) => Promise<{ check: AccountQuotaCheck; warnings: string[] }>;
+  /** #16499: tira das listas quem pediu exclusão. Lança ⇒ nada é agendado. */
+  removeForgotten?: (listIds: number[]) => Promise<void>;
 }
 
 export async function scheduleDailyBrevo(
@@ -148,6 +153,19 @@ export async function scheduleDailyBrevo(
         "_internal/brevo-diaria-published.json ausente ou sem campaign_id — nada a agendar (canal Brevo " +
         "diária foi pulado/falhou na Etapa 5, ou --skip brevo foi usado).",
     };
+  }
+  // #16499: o pedido pode ter chegado depois da Etapa 5. Só listas com campanha
+  // ainda por agendar; agendada já congelou os destinatários.
+  const pendingLists = [
+    ...(published.status === "scheduled" ? [] : [published.list_id]),
+    ...(published.terca_list_id !== undefined && !published.terca_scheduled_at ? [published.terca_list_id] : []),
+  ];
+  if (pendingLists.length > 0 && deps.removeForgotten) {
+    try {
+      await deps.removeForgotten(pendingLists);
+    } catch (e) {
+      return { ok: false, code: 8, reason: `${(e as Error).message} Nada agendado.` };
+    }
   }
   const main = await scheduleMainCampaign(editionDir, published, scheduledAtIso, deps, options.now);
   if (!main.ok) return main;
@@ -339,6 +357,10 @@ export function productionDeps(rootDir: string = ROOT): ScheduleDailyBrevoDeps {
   return {
     readPublished: (editionDir) => readBrevoDiariaPublished(editionDir),
     writePublished: (editionDir, state) => writeBrevoDiariaPublished(editionDir, state),
+    removeForgotten: async (listIds) => {
+      if (!apiKey) throw new Error(`${brevoDiaria?.api_key_env ?? "BREVO_DIARIA_API_KEY"} não definido no ambiente.`);
+      await removeForgottenFromBrevoLists(brevoForgottenListDeps(apiKey), listIds, (m) => process.stderr.write(`${m}\n`));
+    },
     putSchedule: async (campaignId, scheduledAt) => {
       if (!apiKey) throw new Error(`${brevoDiaria?.api_key_env ?? "BREVO_DIARIA_API_KEY"} não definido no ambiente.`);
       return brevoPut(apiKey, `/emailCampaigns/${campaignId}`, { scheduledAt });
