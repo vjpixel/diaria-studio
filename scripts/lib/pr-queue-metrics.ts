@@ -7,7 +7,8 @@
  * 20 merges por dia, e PR fechada sem merge só conta se o trabalho entrou por
  * outra PR ou a issue voltou à fila. PRs do Dependabot e `retido-para-editor`
  * ficam fora (vale a retenção de HOJE: label tirada depois conta o tempo todo).
- * PR de bot é contada à parte (`bots`, prazo de 48 h, #17368) e não entra em `met`.
+ * `bots` (#17368) conta PR de bot com prazo de 48 h e não muda `met`; o critério
+ * segue excluindo só o Dependabot (`inScope`).
  *
  * Puro (sem I/O). CLI: `scripts/measure-pr-queue.ts`.
  */
@@ -186,6 +187,6 @@ export function formatPrQueueReport(r: PrQueueReport): string {
     `- maior sequência com ${CROWDED_AT} ou mais: ${r.longestCrowdedHours.toFixed(1)} h (meta ${CROWDED_MAX_HOURS} h) [${mark(r.longestCrowdedHours <= CROWDED_MAX_HOURS)}]`,
     `- fechadas sem merge e sem destino: ${r.closedWithoutDestination.length}${list(r.closedWithoutDestination)} [${mark(r.closedWithoutDestination.length === 0)}]`,
     `- merges por dia: ${r.mergesPerDay.toFixed(1)} (mínimo ${MIN_MERGES_PER_DAY}) [${r.windowValid ? "janela válida" : "JANELA NÃO VALE"}]`,
-    `PRs de bot (fora do critério): ${r.bots.open} abertas, ${r.bots.openOverdue.length} há mais de ${BOT_MAX_AGE_HOURS} h${list(r.bots.openOverdue)} [${r.bots.openOverdue.length ? "ALARME" : "ok"}]; ${r.bots.windowOverdue.length} passaram do prazo na janela${list(r.bots.windowOverdue)}`,
+    `PRs de bot (linha à parte): ${r.bots.open} abertas, ${r.bots.openOverdue.length} há mais de ${BOT_MAX_AGE_HOURS} h${list(r.bots.openOverdue)} [${r.bots.openOverdue.length ? "ALARME" : "ok"}]; ${r.bots.windowOverdue.length} passaram do prazo na janela${list(r.bots.windowOverdue)}`,
   ].join("\n");
 }

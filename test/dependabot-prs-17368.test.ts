@@ -85,7 +85,7 @@ describe("measure-pr-queue: linha das PRs de bot", () => {
 
   it("conta só bot, com o prazo de 48 h", () => {
     assert.deepEqual(report.bots, { open: 2, openOverdue: [1], windowOverdue: [1, 3] });
-    assert.match(formatPrQueueReport(report), /PRs de bot \(fora do critério\): 2 abertas, 1 há mais de 48 h \(#1\) \[ALARME\]/);
+    assert.match(formatPrQueueReport(report), /PRs de bot \(linha à parte\): 2 abertas, 1 há mais de 48 h \(#1\) \[ALARME\]/);
   });
 
   it("não entra no critério da fila", () => {
