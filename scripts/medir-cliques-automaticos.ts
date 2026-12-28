@@ -24,7 +24,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, getIntArg, getStringArg, hasFlag, isMainModule, type CliSpec } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { kitFetch } from "./lib/kit-client.ts";
@@ -52,6 +52,13 @@ import {
 } from "./lib/cliques-automaticos.ts";
 
 const DEFAULT_KIT_CACHE = resolve(dirname(fileURLToPath(import.meta.url)), "..", "data/kit-cache/broadcasts");
+
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/medir-cliques-automaticos.ts",
+  booleans: ["fetch", "json"],
+  values: ["db", "cache", "kit-cache", "env-root", "timing-edicoes", "controle"],
+  numeric: ["timing-edicoes", "controle"],
+};
 
 /** Edição diária: broadcast com 10+ URLs clicadas (avisos e reenvios têm 1 ou 2). */
 export const URLS_MIN_EDICAO = 10;
@@ -218,6 +225,11 @@ const resumoMinutos = (ps: readonly PessoaCliques[]) => {
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
+  const cliExit = applyCliAction(argv, CLI_SPEC);
+  if (cliExit !== null) {
+    process.exitCode = cliExit;
+    return;
+  }
   const db = new DatabaseSync(getStringArg(argv, "db") ?? DEFAULT_DB_PATH, { readOnly: true });
   const c = coletar(db);
   db.close();
