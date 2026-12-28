@@ -271,8 +271,9 @@ function readOptionalTmp(check: TmpCheck): string | null {
   }
 }
 
-function main(): void {
-  const args = parseArgsSimple(process.argv.slice(2));
+/** CLI exportada para os runners (#14599, `scripts/lib/cli-in-process.ts`); `argv` default = `process.argv.slice(2)`. */
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const args = parseArgsSimple(argv);
   const editionDirArg = args["edition-dir"];
   if (!editionDirArg) {
     console.error("Erro: --edition-dir obrigatório.");

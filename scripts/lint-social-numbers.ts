@@ -430,8 +430,9 @@ export function lintCommentDiariaCount(
   return { findings, fixed };
 }
 
-function main(): void {
-  const parsed = parseArgsStructured(process.argv.slice(2));
+/** CLI exportada para os runners (#14599, `scripts/lib/cli-in-process.ts`); `argv` default = `process.argv.slice(2)`. */
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const parsed = parseArgsStructured(argv);
   const args = parsed.values;
   if (!args.social || !args.approved) {
     console.error(
