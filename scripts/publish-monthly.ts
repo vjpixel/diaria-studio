@@ -68,7 +68,7 @@ dotenvConfig({ override: true });
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts";
 import { checkScheduleLeadTime } from "./lib/schedule-guard.ts"; // #7047
 import {
@@ -189,6 +189,7 @@ interface ParsedArgs {
  * usar `assert.throws(() => parseArgs([...]), CliExit)`.
  */
 export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
+  if (refuseDryRunValue(argv, "publish-monthly")) throw new CliExit(1);
   let yymm = "";
   let cycleRaw = "";
   let sendTest = false;

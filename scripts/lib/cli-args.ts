@@ -201,6 +201,22 @@ export function refuseDryRun(
 }
 
 /**
+ * #17300: para script COM ensaio. `--dry-run=1` e `--dry-run valor` vão para
+ * `values`, não para `flags`, e `hasFlag` responde false: o script escreveria de
+ * verdade. Recusa as duas formas em vez de adivinhar o que o valor quis dizer
+ * (`--dry-run=false`, ou o caminho da edição engolido como valor).
+ */
+export function refuseDryRunValue(
+  argv: readonly string[],
+  script: string,
+  err: (s: string) => void = (s) => console.error(s),
+): boolean {
+  if (parseArgs([...argv]).values["dry-run"] === undefined && !argv.some((a) => a.startsWith("--dry-run="))) return false;
+  err(`[${script}] --dry-run recusado com valor: passe só --dry-run, depois dos argumentos posicionais. Nada foi feito (#17300).`);
+  return true;
+}
+
+/**
  * Retorna os tokens do argv que parecem flag (começam com `-`) mas não estão na
  * lista `known` (nomes SEM os hífens, ex: `["task", "verify"]`). Aceita
  * `--nome` e `--nome=valor`; `-h` só se `"h"` estiver em `known`. Serve pra
