@@ -441,3 +441,20 @@ test("hook acha o link na raiz quando o npm roda numa subpasta (#17555)", async 
     assert.ok(blocked(poll), "1º ancestral com node_modules");
   });
 });
+
+test("hook não passa do `.git` arquivo: worktree dentro do checkout com link na raiz de fora (#17555)", async () => {
+  const hook = await import(`../.claude/hooks/${HOOK_BASENAME}`);
+  withTmp((tmp) => {
+    const nm = join(tmp, "node_modules");
+    const worktree = join(tmp, "worktrees", "wt");
+    const sub = join(worktree, "workers", "poll");
+    for (const d of [join(tmp, ".git"), nm, sub]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(tmp, "package.json"), JSON.stringify({ workspaces: ["workers/*"] }));
+    writeFileSync(join(worktree, ".git"), "gitdir: /x\n");
+    symlinkSync(nm, join(nm, "node_modules"), "junction");
+
+    assert.ok(hook.findBlockedNpmInstall("npm install", tmp), "o checkout de fora segue negado");
+    assert.equal(hook.findBlockedNpmInstall("npm install", worktree), null);
+    assert.equal(hook.findBlockedNpmInstall("npm install", sub), null);
+  });
+});

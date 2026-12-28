@@ -155,7 +155,7 @@ export function main(deps: SyncCodeCliDeps = {}): void {
     result.warnings.push(
       `[sync-code] WARN (#16418): dependências não instaladas — ${dependencies.detail}. ` +
         `${goesOn}. Se não houver 'npm install' rodando, o lock sobrou de uma instalação interrompida: ` +
-        `apague esse diretório e rode o sync de novo.`,
+        `apague o diretório de lock ${dependencies.lockPath} e rode o sync de novo.`,
     );
   }
 

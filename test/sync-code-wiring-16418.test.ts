@@ -94,9 +94,9 @@ describe("sync-code.ts: ligação da instalação de dependências (#16418)", ()
   });
 
   it("skip por lock: aviso no JSON e no stderr", (t) => {
-    const r = run(t, { status: "skipped", blockedByLock: true, detail: "lock de instalação ocupado (/x/l)" });
+    const r = run(t, { status: "skipped", blockedByLock: true, lockPath: "/x/l", detail: "lock de instalação ocupado (/x/l)" });
     assert.match(r.json.warnings.join(), /#16418.*\/x\/l/);
-    assert.match(r.stderr, /apague esse diretório/);
+    assert.match(r.stderr, /apague o diretório de lock \/x\/l e/);
   });
 
   it("skip comum (fora do Neo): sem aviso", (t) => {

@@ -56,6 +56,8 @@ export interface DependencyInstallResult {
   detail: string;
   /** #16418: o `skipped` veio do lock, com o `node_modules` defasado. */
   blockedByLock?: boolean;
+  /** Diretório do lock ocupado, quando `blockedByLock`. */
+  lockPath?: string;
   /** #17434: `skipped` de máquina que não instala sozinha, com o `node_modules` defasado. */
   stale?: boolean;
   /** #17555: há algo em `node_modules/node_modules` a resolver antes de qualquer `npm install`; o `detail` diz o quê. */
@@ -178,7 +180,8 @@ export function installDependenciesIfStale(root: string, deps: DependencyInstall
     // #16418: não retomamos o lock por pid morto. O npm é filho do sync e pode
     // sobreviver a ele; um segundo `npm install` no mesmo node_modules o corrompe.
     if (!lock.acquire()) {
-      return withNestedWarning(root, { status: "skipped", blockedByLock: true, detail: `lock de instalação ocupado (${lock.path}); ${before.detail}` });
+      // #17555: sem aviso de anomalia aqui. A outra instalação pode estar em curso; a próxima sem lock a acusa.
+      return { status: "skipped", blockedByLock: true, lockPath: lock.path, detail: `lock de instalação ocupado (${lock.path}); ${before.detail}` };
     }
     try {
       const nested = checkNestedNodeModules(root);

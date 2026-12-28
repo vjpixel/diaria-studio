@@ -9,7 +9,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkNestedNodeModules } from "../scripts/lib/worktree-node-modules-guard.ts";
-import { installDependenciesIfStale } from "../scripts/lib/sync-code-install.ts";
+import { installDependenciesIfStale, type DependencyInstallDeps } from "../scripts/lib/sync-code-install.ts";
 import { main } from "../scripts/sync-code.ts";
 
 const dirs: string[] = [];
@@ -49,7 +49,7 @@ function install(root: string) {
 }
 
 /** Roda o `main` do sync com o git de mentira e devolve o que a instalação e os avisos disseram. */
-function sync(root: string, anyMachine = false) {
+function sync(root: string, anyMachine = false, lock?: DependencyInstallDeps["lock"]) {
   const warnings: string[] = [];
   let result: ReturnType<typeof installDependenciesIfStale> | undefined;
   main({
@@ -68,6 +68,7 @@ function sync(root: string, anyMachine = false) {
       (result = installDependenciesIfStale(root, {
         ...deps,
         anyMachine,
+        lock,
         isNeo: () => false,
         runInstall: () => assert.fail("não instala"),
       })),
@@ -171,5 +172,18 @@ describe("#17555: link de node_modules para si mesmo", () => {
     assert.match(warnings[0], /não instala: .*resolva isso antes de instalar/);
     assert.doesNotMatch(warnings[0], /rode 'npm install/);
   });
-});
 
+  it("lock ocupado: não cita o aninhado, e o aviso nomeia o lock", (t) => {
+    const root = checkout();
+    mkdirSync(nestedOf(root));
+    t.mock.method(console, "log", () => {});
+    t.mock.method(process.stderr, "write", () => true);
+    const lock = { path: join(root, ".git", "diaria-npm-install.lock"), acquire: () => false, release: () => {} };
+    const { result, warnings } = sync(root, true, lock);
+    assert.equal(result?.blockedByLock, true);
+    assert.equal(result?.anomaly, undefined);
+    assert.equal(warnings.length, 1);
+    assert.ok(!warnings[0].includes(nestedOf(root)), warnings[0]);
+    assert.ok(warnings[0].includes(`apague o diretório de lock ${lock.path} e`), warnings[0]);
+  });
+});
