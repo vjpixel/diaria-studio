@@ -195,7 +195,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (Date.parse(p.scheduled_at as string) === Date.parse(newAt)) continue;
     if (flags.has("registrar-buffer") && !flags.has("dry-run")) {
       appendSocialPosts(publishedPath, [{ ...p, scheduled_at: newAt }]);
-      console.log(`REGISTRO ${p.platform}/${destaque} => ${newAt} (confira que foi movido no Buffer)`);
+      console.log(`REGISTRO ${p.platform}/${destaque} => ${newAt} (confira que foi movido ${p.platform === "youtube" ? "no YouTube Studio" : p.platform === "linkedin" ? "no LinkedIn" : "no Buffer"})`);
+    } else if (p.route === "linkedin_guiado") {
+      console.log(`MANUAL linkedin/${destaque}: mover o vídeo no compositor da página para ${newAt} e re-rodar com --registrar-buffer.`);
+    } else if (p.platform === "youtube") {
+      console.log(`MANUAL youtube/${destaque}: mover o Short no YouTube Studio (${String(p.url)}) para ${newAt} e re-rodar com --registrar-buffer.`);
     } else {
       console.log(
         `MANUAL ${p.platform}/${destaque}: mover no Buffer (post ${String(p.buffer_post_id)}) para ${newAt} e re-rodar com --registrar-buffer.`,

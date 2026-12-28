@@ -31,7 +31,8 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { parseSource } from "./ts-ast.ts";
 import { KNOWN_INDIRECT_INVOCATIONS, listPrimaryCorpusFiles } from "./guard-never-invoked.ts";
 import { checkOneOffScriptValidity, isExpiredMarker } from "./one-off-script-validity.ts";
 
@@ -97,14 +98,14 @@ function referenceTexts(relPath: string, source: string): string[] {
   if (JS_EXT.test(relPath)) {
     const out: string[] = [];
     const visit = (node: ts.Node): void => {
-      if (ts.isStringLiteralLike(node)) out.push(node.text);
+      if (ts.isStringLiteralLikeNode(node)) out.push(node.text);
       // Template inteiro, com os buracos como `${}`, pro molde de nome.
       if (ts.isTemplateExpression(node)) {
         out.push(node.head.text + node.templateSpans.map((s) => "${}" + s.literal.text).join(""));
       }
-      ts.forEachChild(node, visit);
+      node.forEachChild(visit);
     };
-    visit(ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, false));
+    visit(parseSource(relPath, source));
     return out;
   }
   if (relPath.endsWith(".md")) return [source];

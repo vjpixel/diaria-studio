@@ -10,6 +10,7 @@
 
 import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { acquireLock, releaseLock } from "./file-lock.ts";
+import { join } from "node:path";
 
 /**
  * #14738: espera máxima pelo lock de `06-social-published.json`. Era o
@@ -278,4 +279,11 @@ export function applyReconciledPosts(
 export function readSocialPublished(publishedPath: string): SocialPublished {
   if (!existsSync(publishedPath)) return { posts: [] };
   return JSON.parse(readFileSync(publishedPath, "utf8"));
+}
+
+/** #16582: IDs do Short do vídeo do destaque registrado na edição (`platform: "youtube"`). */
+export function destaqueShortIds(editionDir: string): string[] {
+  return readSocialPublished(join(editionDir, "_internal", "06-social-published.json")).posts.flatMap((p) =>
+    p.platform === "youtube" && typeof p.youtube_video_id === "string" ? [p.youtube_video_id] : [],
+  );
 }

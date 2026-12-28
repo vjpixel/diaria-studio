@@ -33,7 +33,8 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative, sep } from "node:path";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { parseSource } from "./ts-ast.ts";
 import { arrowFormsRegex, arrowHitAt, findArrowGlyphs, hasArrowForm } from "./shared/arrow-glyph.ts";
 
 /** Diretórios publicados como estão (assets estáticos de Workers). */
@@ -149,7 +150,7 @@ export function scanPublishedText(path: string, content: string, allowlist: read
  */
 export function scanGeneratorSource(path: string, source: string): Finding[] {
   if (!hasArrowForm(source)) return [];
-  const sf = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  const sf = parseSource(path, source);
   const out: Finding[] = [];
   const visit = (node: ts.Node): void => {
     if (
@@ -167,7 +168,7 @@ export function scanGeneratorSource(path: string, source: string): Finding[] {
         out.push({ kind: "generator", path, ...arrowHitAt(source, start + m.index) });
       }
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(sf);
   return out;

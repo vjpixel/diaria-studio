@@ -174,8 +174,9 @@ agem na PR de mesmo número do studio. O `--verify-body` leva também `--worktre
 **Roda modelo local** (`rembg`, `onnxruntime` ou outro). Sempre por
 `npx tsx scripts/run-heavy.ts --max 10G -- {comando}`, com `run_in_background`,
 inclusive em script avulso. 137: bateu no teto. 75: não iniciou, tentar depois,
-nunca sem o teto. 69: não há como aplicar o teto, devolver a causa. Comando Node (`tsc`) sob o teto
-precisa de `NODE_OPTIONS=--max-old-space-size=4608`, senão aborta com 134.
+nunca sem o teto. 69: não há como aplicar o teto, devolver a causa. Comando Node acima de ~2 GB sob
+o teto precisa de `NODE_OPTIONS=--max-old-space-size=4608`, senão aborta com 134
+(o `tsc` não: é nativo desde o TypeScript 7).
 
 **Mexe em Worker (`workers/**`) ou no que entra no bundle.** Rodar os guards que
 `which-set-guards.ts` apontar. Não fazer deploy: é do coordenador, depois do merge,

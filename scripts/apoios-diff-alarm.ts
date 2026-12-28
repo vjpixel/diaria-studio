@@ -259,7 +259,8 @@ export function toNotSubscribedFinding(entries: readonly NotSubscribedAlarmEntry
     "",
   ];
   for (const e of [...entries].sort((a, b) => a.contactId.localeCompare(b.contactId))) {
-    lines.push(`  - contato ${e.contactId} (${e.level}), ${e.candidateCount} candidato(s) heurístico(s)`);
+    const plus = e.plusAlias?.length ? `, ${e.plusAlias.length} na mesma caixa com "+" (sugestão, confirmar)` : "";
+    lines.push(`  - contato ${e.contactId} (${e.level}), ${e.candidateCount} candidato(s) heurístico(s)${plus}`);
   }
   lines.push(
     "",
@@ -270,9 +271,13 @@ export function toNotSubscribedFinding(entries: readonly NotSubscribedAlarmEntry
     "Issue criada automaticamente; comentada/fechada sozinha quando o caso deixar de",
     `reproduzir por ${CLOSE_ALARM_ISSUE_AFTER_RUNS} execuções consecutivas.`,
   );
+  // Sugestão por "+" que aparece depois vira comentário na issue já aberta. A
+  // assinatura fica só no estado local, nunca no texto publicado.
+  const suggested = entries.flatMap((e) => (e.plusAlias ?? []).map((s) => `${e.contactId}:${s.subscriptionId}`)).sort();
   return {
     check: "apoios-sem-assinante",
     fingerprint: computeNotSubscribedFingerprint(entries),
+    ...(suggested.length > 0 ? { contentSignature: createHash("sha256").update(suggested.join("|")).digest("hex") } : {}),
     family: "estado",
     title: `[diar.ia.br] apoio_nivel: ${entries.length} apoiador(es) pago(s) sem assinante ativo no Kit`,
     body: lines.join("\n"),

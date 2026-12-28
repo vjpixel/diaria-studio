@@ -60,8 +60,8 @@
     "@dopplerhq/mcp-server": "1.0.5",
     "@types/node": "^22.20.8",
     "@types/papaparse": "^5.5.3",
-    "knip": "^6.56.2",
-    "typescript": "^5.6.0"
+    "knip": "^6.57.0",
+    "typescript": "^7.1.2"
   },
   "overrides": {
     "@dopplerhq/mcp-server": {

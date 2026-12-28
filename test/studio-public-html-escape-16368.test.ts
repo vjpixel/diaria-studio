@@ -16,19 +16,20 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { parseSource } from "../scripts/lib/ts-ast.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PUBLIC = join(ROOT, "scripts", "studio-ui", "public");
 const FIXTURE = join(ROOT, "test", "fixtures", "studio-html-interpolations.json");
 
 export function unescapedInterpolations(source: string, fileName = "x.js"): string[] {
-  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const sf = parseSource(fileName, source, ts.ScriptKind.JS);
   const found = new Set<string>();
 
   const flat = (e: ts.Expression): void => {
     if (ts.isParenthesizedExpression(e)) return flat(e.expression);
-    if (ts.isStringLiteralLike(e) || ts.isNumericLiteral(e)) return;
+    if (ts.isStringLiteralLikeNode(e) || ts.isNumericLiteral(e)) return;
     if (ts.isTemplateExpression(e)) return e.templateSpans.forEach((s) => flat(s.expression));
     if (ts.isConditionalExpression(e)) {
       flat(e.whenTrue);
@@ -70,7 +71,7 @@ export function unescapedInterpolations(source: string, fileName = "x.js"): stri
     ) {
       flat(n.arguments[1]);
     }
-    ts.forEachChild(n, visit);
+    n.forEachChild(visit);
   };
   visit(sf);
   return [...found].sort();

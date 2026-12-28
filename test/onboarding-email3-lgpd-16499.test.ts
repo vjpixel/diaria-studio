@@ -49,7 +49,7 @@ function guardFor(...emails: string[]): () => ForgetGuard {
   process.env.POLL_SECRET = "segredo-de-teste";
   const dir = mkdtempSync(join(tmpdir(), "lgpd-onboarding-"));
   dirs.push(dir);
-  const path = join(dir, "forget-ledger.jsonl");
+  const path = join(dir, "lgpd", "forget-ledger.jsonl");
   for (const e of emails) appendForgetRequest(path, e, "segredo-de-teste", "2026-10-01T00:00:00.000Z", "teste");
   return () => loadForgetGuard(path);
 }

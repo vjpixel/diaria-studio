@@ -30,7 +30,7 @@
  * depois de ele ter sido resolvido e reaparecer.
  */
 
-import { maskEmailForIssue, privateHmac } from "./shared/email-mask.ts";
+import { maskEmail, maskEmailForIssue, privateHmac } from "./shared/email-mask.ts";
 
 export interface DiffAlarmEntrySummary {
   email: string;
@@ -221,6 +221,9 @@ export interface NotSubscribedAlarmEntry {
   level: string;
   /** Quantos candidatos heurísticos o dry-run achou (0 = nenhum confiável). */
   candidateCount: number;
+  /** #16067 item 3: assinantes ativos da mesma caixa com `+`. O endereço já
+   * chega mascarado: o completo não entra no alarme. Só sugestão. */
+  plusAlias?: Array<{ subscriptionId: string; maskedEmail: string }>;
 }
 
 /** Pure: reduz `diff.notSubscribed` aos apoiadores COM nível (os que perdem
@@ -231,7 +234,7 @@ export function summarizeNotSubscribed(
     contactId: string;
     contactName: string;
     level: string | null;
-    candidates: readonly unknown[];
+    candidates: ReadonlyArray<{ reason: string; subscriptionId: string; email: string }>;
   }>,
 ): NotSubscribedAlarmEntry[] {
   const out: NotSubscribedAlarmEntry[] = [];
@@ -242,6 +245,9 @@ export function summarizeNotSubscribed(
       contactName: u.contactName,
       level: u.level,
       candidateCount: u.candidates.length,
+      plusAlias: u.candidates
+        .filter((c) => c.reason === "plus-alias")
+        .map((c) => ({ subscriptionId: c.subscriptionId, maskedEmail: maskEmail(c.email) })),
     });
   }
   return out;
@@ -272,6 +278,9 @@ export function buildNotSubscribedAlarmEmail(
   for (const e of entries) {
     const cand = e.candidateCount > 0 ? `${e.candidateCount} candidato(s) heurístico(s)` : "nenhum candidato heurístico";
     lines.push(`  - ${e.contactName || e.contactId} (contato ${e.contactId}, ${e.level}): ${cand}`);
+    for (const s of e.plusAlias ?? []) {
+      lines.push(`      sugestão (mesma caixa com "+"): assinante Kit ${s.subscriptionId} (${s.maskedEmail}), confirmar antes`);
+    }
   }
   lines.push(
     "",

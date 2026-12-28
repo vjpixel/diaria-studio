@@ -7,9 +7,10 @@ import assert from "node:assert/strict";
 import { existsSync, lstatSync, lutimesSync, mkdirSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import {
   describeShortDirPlan,
+  hasPathAtOrUnder,
   listShortDirs,
   planShortDirs,
   readPathsInUse,
@@ -111,7 +112,7 @@ describe("#17384 — pastas s/{número}", () => {
     assert.equal(existsSync(join(data, ".git")), true);
   });
 
-  it("preserva pasta com processo vivo dentro (cwd real)", { skip: process.platform !== "linux" }, async () => {
+  it("preserva pasta com processo vivo dentro (cwd real)", { skip: process.platform !== "linux" && "depende de /proc e do cwd de processo vivo (só Linux)" }, async () => {
     const root = realpathSync(tempDir("cleanup-17384-proc-"));
     const busy = make(root, "100000000001");
     const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { cwd: join(busy, "scratchpad") });
@@ -124,6 +125,13 @@ describe("#17384 — pastas s/{número}", () => {
       child.kill();
       await once(child, "exit");
     }
+  });
+
+  it("#17522: o caminho em uso casa com o separador do Windows", () => {
+    const dir = win32.join("C:\\tmp", "s", "1");
+    assert.equal(hasPathAtOrUnder([win32.join(dir, "scratchpad")], dir, win32.sep), true);
+    assert.equal(hasPathAtOrUnder([dir], dir, win32.sep), true);
+    assert.equal(hasPathAtOrUnder([`${dir}2`], dir, win32.sep), false);
   });
 
   it("o nome da pasta deriva do session_id (sha256, 12 dígitos)", () => {

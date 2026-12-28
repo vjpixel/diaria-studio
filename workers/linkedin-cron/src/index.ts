@@ -240,7 +240,9 @@ export interface QueueEntry {
   // #10823 — Reels agendado. `media_type: "REELS"` exige `channel: "instagram"`
   // e `video_url` público (https); `image_url`/`image_urls` não se aplicam.
   // Ausente = post de imagem/carrossel de sempre.
-  media_type?: "REELS";
+  // #16582 — `"VIDEO"`: vídeo do Threads (`channel: "threads"`); `image_urls`
+  // é a reserva publicada se o vídeo falhar antes de o post existir.
+  media_type?: "REELS" | "VIDEO";
   video_url?: string;
   cover_url?: string;
   /** #10823 — usernames convidados como collab (só com media_type=REELS, ≤3). */
@@ -702,6 +704,7 @@ export function validateReelsFields(
       };
     }
   }
+  if (body.media_type === "VIDEO") return validateThreadsVideoFields(body);
   if (body.media_type !== undefined && body.media_type !== "REELS") {
     return { body: { error: "media_type must be 'REELS' (omit for image/carousel posts)" } };
   }
@@ -738,6 +741,18 @@ export function validateReelsFields(
         return { body: { error: `collaborators must contain Instagram usernames (got ${JSON.stringify(c)})` } };
       }
     }
+  }
+  return null;
+}
+
+/** #16582 — `media_type: "VIDEO"`: vídeo do Threads, com `image_url(s)` opcionais de reserva. */
+function validateThreadsVideoFields(body: Partial<QueueEntry>): { body: { error: string } } | null {
+  if (body.channel !== "threads") return { body: { error: "media_type='VIDEO' requires channel='threads'" } };
+  if (body.cover_url !== undefined || body.collaborators !== undefined) {
+    return { body: { error: "media_type='VIDEO' does not take cover_url/collaborators" } };
+  }
+  if (typeof body.video_url !== "string" || !/^https:\/\//.test(body.video_url) || body.video_url.length > MAX_URL_LENGTH) {
+    return { body: { error: "media_type='VIDEO' requires a public https video_url" } };
   }
   return null;
 }
