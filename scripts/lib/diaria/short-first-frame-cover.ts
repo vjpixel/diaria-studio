@@ -149,7 +149,7 @@ export function planFirstFrameCover(input: { probe: VerticalProbe; leadMs: numbe
 /**
  * Pure: argumentos do ffmpeg. Entradas: 0 = a capa em loop no fps do vertical;
  * 1 = silêncio (`anullsrc`) com a taxa/canais do áudio do vertical (só se ele
- * tiver áudio); última = o vertical. A capa é escalada para caber em W×H do
+ * tiver áudio; mono sai sempre em 48 kHz); última = o vertical. A capa é escalada para caber em W×H do
  * vertical e completada com preto (capa 9:16 de outro tamanho não distorce),
  * cortada em `frames` frames; o silêncio, na mesma duração. `concat` junta
  * capa + vertical num encode H.264/AAC (yuv420p, `+faststart`), o mesmo
@@ -171,15 +171,17 @@ export function buildFirstFrameCoverFfmpegArgs(input: {
     `[0:v]scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,` +
     `setsar=1,fps=${probe.fpsExpr},format=yuv420p,trim=end_frame=${frames},setpts=PTS-STARTPTS[cv]`;
   if (probe.hasAudio) {
-    const sr = probe.audioSampleRate ?? 48000;
     const layout = probe.audioChannels === 1 ? "mono" : "stereo";
+    // O encoder AAC nativo do ffmpeg 9.1 pode não terminar em mono a 4096 bits por quadro (1024 × bitrate / taxa
+    // de amostragem: 192k a 48 kHz, medido; 128k a 32 kHz). Mono sai em 48 kHz a 128k, 2731 bits (#17501).
+    const sr = layout === "mono" ? 48000 : (probe.audioSampleRate ?? 48000);
     args.push("-f", "lavfi", "-i", `anullsrc=channel_layout=${layout}:sample_rate=${sr}`, "-i", input.video);
     const filter =
       `${coverChain};[1:a]atrim=end=${leadSeconds},asetpts=PTS-STARTPTS[ca];` +
       `[2:v]setsar=1,fps=${probe.fpsExpr},format=yuv420p[mv];[2:a]aresample=${sr},aformat=channel_layouts=${layout}[ma];` +
       `[cv][ca][mv][ma]concat=n=2:v=1:a=1[v][a]`;
     args.push("-filter_complex", filter, "-map", "[v]", "-map", "[a]");
-    args.push("-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k");
+    args.push("-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", layout === "mono" ? "128k" : "192k");
   } else {
     args.push("-i", input.video);
     const filter = `${coverChain};[1:v]setsar=1,fps=${probe.fpsExpr},format=yuv420p[mv];[cv][mv]concat=n=2:v=1:a=0[v]`;
