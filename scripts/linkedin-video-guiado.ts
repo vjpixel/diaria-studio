@@ -36,15 +36,24 @@ const MAX_BYTES = 10_000_000;
 /** Folga mínima até o disparo: agendar no compositor leva alguns minutos. */
 const MIN_LEAD_MS = 15 * 60_000;
 
-/** A entry principal do LinkedIn do destaque que ainda dá para trocar. Lança com o motivo quando não dá. */
-export function linkedinEntryToSwap(posts: readonly PostEntry[], destaque: string, now: Date): PostEntry & { worker_queue_key: string } {
+/**
+ * A entry principal do LinkedIn do destaque que ainda dá para trocar. Lança com o motivo quando não dá.
+ * A folga (`minLeadMs`) só vale para começar a troca: na confirmação o vídeo já
+ * está agendado e quem decide é o cancelamento condicional do Worker.
+ */
+export function linkedinEntryToSwap(
+  posts: readonly PostEntry[],
+  destaque: string,
+  now: Date,
+  minLeadMs: number = MIN_LEAD_MS,
+): PostEntry & { worker_queue_key: string } {
   const e = posts.find((p) => p.platform === "linkedin" && p.destaque === destaque && resolveSubtype(p) === "main");
   if (!e) throw new Error(`linkedin/${destaque}: sem post no registro (a Etapa 5 já rodou?)`);
   if (e.route === LINKEDIN_GUIDED_ROUTE) throw new Error(`linkedin/${destaque}: já trocado pelo vídeo`);
   if (e.status !== "scheduled" || typeof e.worker_queue_key !== "string" || !e.worker_queue_key) {
     throw new Error(`linkedin/${destaque}: status ${e.status} sem agendamento na fila do Worker`);
   }
-  if (!(Date.parse(e.scheduled_at ?? "") - now.getTime() >= MIN_LEAD_MS)) {
+  if (!(Date.parse(e.scheduled_at ?? "") - now.getTime() >= minLeadMs)) {
     throw new Error(`linkedin/${destaque}: dispara em menos de 15 min (ou já disparou); fica o carrossel`);
   }
   return e as PostEntry & { worker_queue_key: string };
@@ -54,10 +63,9 @@ export function linkedinEntryToSwap(posts: readonly PostEntry[], destaque: strin
 export async function confirmLinkedInVideo(input: {
   publishedPath: string;
   destaque: string;
-  now: Date;
   cancel: (key: string) => Promise<ConditionalCancelResult>;
 }): Promise<{ ok: boolean; outcome: ConditionalCancelResult["outcome"] }> {
-  const entry = linkedinEntryToSwap(readSocialPublished(input.publishedPath).posts, input.destaque, input.now);
+  const entry = linkedinEntryToSwap(readSocialPublished(input.publishedPath).posts, input.destaque, new Date(), -Infinity);
   const { outcome } = await input.cancel(entry.worker_queue_key);
   if (outcome !== "cancelled") return { ok: false, outcome };
   const { worker_queue_key: _k, ...rest } = entry;
@@ -112,12 +120,17 @@ async function main(): Promise<number> {
   }
 
   if (flags.has("confirmar")) {
-    const r = await confirmLinkedInVideo({
-      publishedPath,
-      destaque: video.destaque,
-      now: new Date(),
-      cancel: (key) => cancelWorkerQueueEntryConditional(workerUrl, token, key),
-    });
+    let r;
+    try {
+      r = await confirmLinkedInVideo({
+        publishedPath,
+        destaque: video.destaque,
+        cancel: (key) => cancelWorkerQueueEntryConditional(workerUrl, token, key),
+      });
+    } catch (e) {
+      console.error(`ERRO: ${(e as Error).message}. Se o carrossel não foi cancelado, APAGUE o vídeo agendado no LinkedIn.`);
+      return 1;
+    }
     if (r.ok) console.log(`linkedin/${video.destaque}: carrossel cancelado; vale o vídeo agendado no compositor`);
     else console.error(`ERRO: cancelamento não confirmado (${r.outcome}). APAGUE o vídeo agendado no LinkedIn para não sair duas vezes.`);
     return r.ok ? 0 : 1;
