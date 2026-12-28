@@ -8,6 +8,7 @@
  * idempotência do registro em `_internal/` e que nenhum segredo vaza no log.
  */
 
+import type { RunLogEvent } from "../scripts/lib/run-log.ts";
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -134,7 +135,11 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function run(deps: YouTubeUploadDeps, plan: YouTubePublishPlan, extra: { env?: Record<string, string>; force?: boolean } = {}) {
+function run(
+  deps: YouTubeUploadDeps,
+  plan: YouTubePublishPlan,
+  extra: { env?: Record<string, string>; force?: boolean; logRunEvent?: (e: RunLogEvent) => void } = {},
+) {
   const logs: string[] = [];
   return runYouTubeUpload(deps, {
     plan,
@@ -143,6 +148,7 @@ function run(deps: YouTubeUploadDeps, plan: YouTubePublishPlan, extra: { env?: R
     force: extra.force ?? false,
     readFile: (p) => readFileSync(p),
     log: (l) => logs.push(l),
+    logRunEvent: extra.logRunEvent,
   }).then((outcome) => ({ outcome, logs }));
 }
 
@@ -351,11 +357,33 @@ describe("releitura do estado (#573)", () => {
             : undefined,
       }),
     );
-    const { outcome, logs } = await run(deps, plan);
+    const events: RunLogEvent[] = [];
+    const { outcome, logs } = await run(deps, plan, { logRunEvent: (e) => events.push(e) });
     assert.equal(outcome.record!.state, "draft");
     assert.equal(outcome.record!.audit_blocked, false);
+    const errors = events.filter((e) => e.level === "error");
+    assert.equal(errors.length, 1);
+    assert.match(errors[0]!.message, /agendamento NÃO confirmado/);
     assert.equal(outcome.exitCode, 0);
     assert.match(logs.join("\n"), /\[erro\] agendamento NÃO confirmado/);
+  });
+
+  it("pediu public na hora e a releitura veio private → [erro] e evento (#15227)", async () => {
+    const base = buildPlan(dir);
+    const plan: YouTubePublishPlan = { ...base, effective: { privacyStatus: "public", publishAt: null, auditBlocked: false } };
+    const { deps } = mockDeps(
+      happyRoutes({
+        reread: (c) =>
+          c.url.includes("/videos?part=status")
+            ? json(200, { items: [{ id: VIDEO_ID, status: { uploadStatus: "uploaded", privacyStatus: "private" } }] })
+            : undefined,
+      }),
+    );
+    const events: RunLogEvent[] = [];
+    const { outcome, logs } = await run(deps, plan, { logRunEvent: (e) => events.push(e) });
+    assert.equal(outcome.exitCode, 0);
+    assert.match(logs.join("\n"), /\[erro\] publicação na hora NÃO confirmada/);
+    assert.equal(events.filter((e) => e.level === "error" && /na hora NÃO confirmada/.test(e.message)).length, 1);
   });
 
   it("releitura falhando vira 'unknown' + aviso, sem desfazer o registro", async () => {

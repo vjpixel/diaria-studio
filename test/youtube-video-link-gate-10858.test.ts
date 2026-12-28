@@ -164,6 +164,12 @@ describe("writeD1VideoUrlAfterUpload (#10858)", () => {
     assert.equal(readFileSync(urlFile(), "utf8").trim(), VIDEO_URL);
     assert.match(logs.join("\n"), /aviso.*auditoria/s);
   });
+  it("agendado entre o envio da newsletter e o post do D1 gera [aviso] (#15227)", () => {
+    const logs: string[] = [];
+    const sched = { ...base, state: "scheduled" as const, rereadStatus: { privacyStatus: "private", publishAt: "2026-10-22T10:00:00.000Z" } };
+    assert.equal(writeD1VideoUrlAfterUpload(dir, sched, D1_SLOT, (l) => logs.push(l), true), true);
+    assert.match(logs.join("\n"), /\[aviso\].*DEPOIS do envio da newsletter/s);
+  });
   it("não sobrescreve outra URL já gravada", () => {
     mkdirSync(dirname(urlFile()), { recursive: true });
     writeFileSync(urlFile(), "https://youtu.be/zzzzzzzzzzz\n");
@@ -286,19 +292,29 @@ describe("link-video-d1.ts lê o registro do upload (#10858)", () => {
   });
   // #11548: agendado até o envio da newsletter (06:00 BRT) passa com aviso;
   // a recusa sem auditoria vale para o agendado DEPOIS do envio.
-  it("vídeo agendado depois do envio do D1 no registro: recusa enquanto o projeto não é auditado (#10865)", { skip: YOUTUBE_API_PROJECT_AUDITED }, () => {
+  const afterSend = (extra: Record<string, unknown> = {}) =>
     writeRecord({
       aammdd: "261022",
       videoId: VIDEO_ID,
       url: VIDEO_URL,
       state: "scheduled",
       rereadStatus: { privacyStatus: "private", publishAt: "2026-10-22T10:00:00.000Z" },
+      ...extra,
     });
+  it("registro antigo (audit_blocked), agendado depois do envio do D1: recusa (#10865)", () => {
+    afterSend({ audit_blocked: true });
     const r = cli(["--save"]);
     assert.equal(r.status, 1, r.stderr);
     assert.match(r.stderr, /auditoria/);
     assert.equal(existsSync(urlFile()), false);
     assert.equal(cli(["--save", "--assume-public"]).status, 0);
+  });
+  it("registro atual, agendado depois do envio do D1: recusa (#15227)", () => {
+    afterSend();
+    const r = cli(["--save"]);
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /DEPOIS do envio da newsletter/);
+    assert.equal(existsSync(urlFile()), false);
   });
   it("vídeo público no registro: grava sem flag extra", () => {
     writeRecord({ aammdd: "261022", videoId: VIDEO_ID, url: VIDEO_URL, state: "published", rereadStatus: { privacyStatus: "public" } });

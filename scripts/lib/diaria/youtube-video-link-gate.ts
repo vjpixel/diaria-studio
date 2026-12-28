@@ -13,8 +13,8 @@
  *     leva o link: o envio da newsletter do D1 ou o post do D1, o que vier
  *     antes. No caminho antigo (registro com `audit_blocked: true`), pode se
  *     o `publishAt` for igual ou anterior ao envio da
- *     newsletter do D1 (06:00 BRT do dia, ou o `scheduled_at` do broadcast em
- *     `_internal/05-published.json`), com aviso (#11548, decisão do editor de
+ *     newsletter do D1 (06:00 BRT do dia, ou o `scheduled_at` do broadcast, ver
+ *     `newsletterSendAt`), com aviso (#11548, decisão do editor de
  *     28/10/2026: não recusar o vídeo agendado para o mesmo horário do D1).
  *     `publishAt` depois do envio continua recusado, e o link fica para
  *     `link-video-d1.ts --assume-public`, depois de o editor conferir no Studio;
@@ -38,6 +38,7 @@ import { extractYouTubeVideoId } from "./d1-video-link.ts";
 import { clearedDailyPostTimes } from "./vertical-social-clearance.ts";
 import { YOUTUBE_API_PROJECT_AUDITED } from "./youtube-video.ts";
 import { YOUTUBE_PUBLISHED_FILE } from "./youtube-upload.ts";
+import { KIT_PUBLISHED_FILE } from "../newsletter-publish-state.ts";
 
 /** Offset de America/Sao_Paulo (sem horário de verão desde 2019). */
 const BRT_OFFSET = "-03:00";
@@ -147,28 +148,30 @@ export function d1SocialSlotAtFromConfig(aammdd: string, config: unknown): Date 
   return d1SocialSlotAt(aammdd, social, config ?? null);
 }
 
-/** Registro do Stage 5 da newsletter (`scheduled_at` do broadcast, #11548). */
+/** Estado do broadcast no Kit; `scheduled_at` entra no Schedule (Etapa 6). */
+export const NEWSLETTER_KIT_PUBLISHED_FILE = join("_internal", KIT_PUBLISHED_FILE);
+/** Registro da Beehiiv, só de edição antiga (o Kit não grava). */
 export const NEWSLETTER_PUBLISHED_FILE = join("_internal", "05-published.json");
 
 /**
- * #11548: horário de envio da newsletter do D1 — o `scheduled_at` do
- * broadcast em `_internal/05-published.json` quando existe e é legível; senão
- * o horário padrão da edição (06:00 BRT do dia, `resolveEditionScheduledAt`).
- * O vídeo costuma ser linkado ANTES do Stage 5, então o default é o caso
- * comum. Registro ilegível cai no default com `source` dizendo isso: o horário
- * só decide se um agendamento passa com aviso, nunca libera vídeo privado.
+ * #11548: horário de envio da newsletter do D1 — o `scheduled_at` do Kit,
+ * senão o do registro legado, senão o horário padrão da edição (06:00 BRT do
+ * dia, `resolveEditionScheduledAt`). O vídeo costuma ser linkado ANTES do
+ * Schedule, então o default é o caso comum. Registro ilegível é pulado, com
+ * `source` dizendo isso.
  */
 export function newsletterSendAt(editionDir: string, aammdd: string): { at: Date | null; source: string } {
-  const path = join(editionDir, NEWSLETTER_PUBLISHED_FILE);
   let note = "";
-  if (existsSync(path)) {
+  for (const file of [NEWSLETTER_KIT_PUBLISHED_FILE, NEWSLETTER_PUBLISHED_FILE]) {
+    const path = join(editionDir, file);
+    if (!existsSync(path)) continue;
     try {
       const raw = JSON.parse(readFileSync(path, "utf8")) as { scheduled_at?: unknown };
       if (typeof raw.scheduled_at === "string" && Number.isFinite(Date.parse(raw.scheduled_at))) {
         return { at: new Date(raw.scheduled_at), source: `scheduled_at do broadcast (${path})` };
       }
     } catch (e) {
-      note = ` (${path} ilegível: ${(e as Error).message})`;
+      note += ` (${path} ilegível: ${(e as Error).message})`;
     }
   }
   try {

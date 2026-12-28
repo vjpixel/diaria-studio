@@ -1093,11 +1093,13 @@ async function runYouTubeUploadCore(deps: YouTubeUploadDeps, input: RunUploadInp
         `(${describeYouTubeState(result.state, { auditBlocked: plan.effective.auditBlocked })})`,
     );
   }
-  // #15227: pediu `publishAt` e a releitura veio privada sem ele = não vai ao ar sozinho.
-  if (!failed && plan.effective.publishAt && result.state === "draft") {
-    const message =
-      `agendamento NÃO confirmado: pedido publishAt ${plan.effective.publishAt}, mas a releitura de ${result.url} ` +
-      "veio privada sem publishAt — agende ou publique à mão no Studio";
+  // #15227: pediu `publishAt` ou `public` e a releitura veio privada sem `publishAt` = não vai ao ar sozinho.
+  const { privacyStatus, publishAt } = plan.effective;
+  if (!failed && result.state === "draft" && (publishAt || privacyStatus === "public")) {
+    const message = publishAt
+      ? `agendamento NÃO confirmado: pedido publishAt ${publishAt}, mas a releitura de ${result.url} ` +
+        "veio privada sem publishAt — agende ou publique à mão no Studio"
+      : `publicação na hora NÃO confirmada: pedido public, mas a releitura de ${result.url} veio privada — publique à mão no Studio`;
     log(`[erro] ${message}`);
     try {
       input.logRunEvent?.({ edition: plan.aammdd, stage: null, agent: "publish-youtube", level: "error", message });
