@@ -573,6 +573,29 @@ do merge), fecha o PR velho se aberto (`gh pr close` sem `--delete-branch`, #815
 só a branch remota sai, fail-soft), tira a `<loc>` velha do sitemap e, se o PR
 velho já mergeou, remove `p/{slug-velho}` no mesmo commit do PR novo.
 
+Por que a home espera (#7686, decisão do editor de 08/09/2026; movido do playbook
+no #17401): `buildHomeFeed` descarta entrada do sitemap cuja `<lastmod>` (data de
+envio) ainda não chegou em BRT, então o `index.html` regenerado no §6b-site sai
+sem a edição. A página `/p/{slug}` pode ficar pronta antes; só a home espera.
+Antes do #7686 a home anunciava a edição ~9h antes de qualquer assinante
+recebê-la, e ela é destino de campanha paga (#7575).
+
+Por que o `reconcile-site-sitemap.ts` roda sempre (#7578): página fora do sitemap
+é invisível no buscador e em `arquivo.diar.ia.br`, cujo acervo deriva do sitemap
+do apex em request-time, sem fonte própria. Foi assim que 5 edições ficaram
+órfãs entre 28/08 e 03/09/2026, respondendo 200 sem ninguém chegar nelas.
+
+### 6b-6 e 6b-8: e-mail e draft do relatório (#3714, #4475, #4478, #7960)
+
+O relatório de edição já foi um draft de Gmail com o `edition-report.html`
+literal (#1579), substituído pelo registro em Relatórios do Studio (#3714,
+decisão do editor de 20/07/2026). Depois o `registerReport` ganhou um aviso leve
+por e-mail (#4475), e a flag `--no-email` (#4478) suprimia o disparo na chamada
+descartável do 6b-6, para o 6b-8 não avisar duas vezes. O #7960 (item 4 da
+#7957) desligou esse e-mail por default (relatório de edição é "Studio
+/relatorios, sem e-mail" na tabela de severidade do editor), e a flag virou
+no-op nas duas chamadas.
+
 ---
 
 ## `.claude/skills/diaria-overnight/SKILL.md` (#7128)

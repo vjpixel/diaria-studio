@@ -13,7 +13,7 @@ Stage 6 e o **gate final do pipeline**. Apresenta ao editor a parada única (rev
 
 Interacao humana SO neste stage (alem do Stage 4) — e dentro dele, **uma única parada** (§6c), não mais (#8205).
 
-> **Fusao 5+6 (#7983, 11/09/2026).** O caminho NORMAL de chegada aqui e a continuacao direta do `orchestrator-stage-5.md` na MESMA sessao — nao uma invocacao nova. `/diaria-6-agendamento` continua valendo como porta de RETOMADA (a sessao morreu depois do dispatch, o editor saiu e voltou horas depois, ou e retry do agendamento); nos dois casos este playbook e identico, porque tudo que ele consome vem de arquivo. A fronteira que NAO mudou e a do #6171 (pos-gate 4): o Stage 5 continua comecando sempre em sessao nova.
+> **Fusao 5+6 (#7983).** O caminho NORMAL de chegada aqui e a continuacao direta do `orchestrator-stage-5.md` na MESMA sessao; `/diaria-6-agendamento` e a porta de RETOMADA (sessao morta depois do dispatch, editor de volta horas depois, retry do agendamento), com este playbook identico. A fronteira do #6171 (pos-gate 4) NAO mudou: o Stage 5 comeca sempre em sessao nova.
 
 **`{EDITION_DIR}` (#2463/#3025):** diretorio REAL da edicao no disco — pode ser o layout flat legado OU o nested novo, dependendo de quando a edicao foi criada. Resolver **uma vez**, logo apos ter `{AAMMDD}`, e usar em todo path abaixo — nunca montar `data/editions/` + `{AAMMDD}` a mao:
 ```bash
@@ -24,7 +24,7 @@ EDITION_DIR=$(npx tsx scripts/lib/find-current-edition.ts --resolve {AAMMDD})
 
 ### Pre-condicao: sentinel Stage 5
 
-**Rodar SEMPRE, inclusive vindo do Stage 5 na mesma sessao (#7983).** O `assert` le o sentinel do DISCO, nunca a memoria da sessao — quando a fusao encadeou ate aqui, o §5h acabou de escrever o arquivo e o assert sai `0` em milissegundos. Pular o check porque "acabei de rodar o Stage 5" e exatamente o tipo de atalho que a fusao NAO autoriza: e ele que pega dispatch parcial (canal que falhou depois do sentinel) e backend errado (exit `2`, #7963).
+**Rodar SEMPRE, inclusive vindo do Stage 5 na mesma sessao (#7983):** o `assert` le o sentinel do DISCO, nunca a memoria da sessao, e e ele que pega dispatch parcial (canal que falhou depois do sentinel) e backend errado (exit `2`, #7963).
 
 **`assertSentinel` compara contra os `outputs` GRAVADOS pelo §5h da Stage 5** (não um path fixo) — então este `assert` já lê o caminho certo automaticamente. `--outputs` aqui é só o valor a comparar se o sentinel ficar ausente/corrompido (ver exit `2` abaixo) — informar o esperado:
 
@@ -158,11 +158,11 @@ npx tsx scripts/log-event.ts --edition {AAMMDD} --stage 6 --agent orchestrator -
 ```
 Um Bash so (#14039): o exit que volta e o do `publish-edition-site-page.ts`.
 
-**A home NÃO passa a mostrar esta edição agora, e isso é o comportamento correto (#7686).** `buildHomeFeed` descarta entrada de sitemap cuja `<lastmod>` (= data de ENVIO) ainda não chegou, em BRT — então o `index.html` regenerado neste commit sai SEM a edição que você acabou de publicar. Quem a faz aparecer é o workflow `.github/workflows/regen-home.yml`, às 06:00 BRT, junto do envio real. Decisão do editor (08/09/2026): a página `/p/{slug}` pode ficar pronta antes, sem problema; só a HOME espera. **Não "corrija" isso** — antes do #7686 a home anunciava a edição ~9h antes de qualquer assinante recebê-la, e a home é destino de campanha paga (#7575). Se a home amanhecer sem a edição do dia, o culpado é o workflow das 06:00 ter falhado, nunca o filtro: checar `gh run list --workflow=regen-home.yml`.
+**A home NÃO mostra esta edição agora, e isso é o correto (#7686, decisão do editor).** Ela aparece pelo workflow `.github/workflows/regen-home.yml`, às 06:00 BRT, junto do envio. **Não "corrija" isso.** Se a home amanhecer sem a edição do dia, o culpado é o workflow, nunca o filtro: checar `gh run list --workflow=regen-home.yml`.
 
-**Mesmo corte, e mesmo motivo, no índice `/archive` — reconciliado no CI pelo #8688.** O `<loc>` da edição entra no `sitemap.xml` neste passo, mas a linha dela no índice `/archive` só chega no regen das 06:00 BRT; o `test/site-archive-index-8353.test.ts` ignora edição com data editorial (BRT) posterior a hoje (detalhe: `docs/orchestrator-stage-narrative-history.md`, "6b-site e o índice /archive"). Se o CI de um PR de §6b-site vier vermelho nesse teste mesmo assim, o problema é outro (edição com data PASSADA sem link é falha real): não reverta o teste, investigue a data resolvida da edição.
+**Índice `/archive`, mesmo corte (#8688):** a linha da edição só chega no regen das 06:00 BRT. Se o CI de um PR de §6b-site vier vermelho em `test/site-archive-index-8353.test.ts`, o problema é outro (edição com data PASSADA sem link é falha real): não reverta o teste, investigue a data resolvida da edição.
 
-**`reconcile-site-sitemap.ts` roda SEMPRE, logo depois (#7578)** — aditivo, idempotente, sai `0` quando não há o que fazer. Garante que toda página em `workers/site/public/p/` tenha `<loc>` no `sitemap.xml` e regenera a home. Página fora do sitemap é invisível no buscador **e** em `arquivo.diar.ia.br` (cujo acervo DERIVA do sitemap do apex em request-time, sem fonte própria) — foi assim que 5 edições ficaram órfãs entre 28/08 e 03/09/2026, respondendo 200 sem ninguém chegar nelas.
+**`reconcile-site-sitemap.ts` roda SEMPRE, logo depois (#7578)** (já no bloco acima): aditivo, idempotente, sai `0` quando não há o que fazer; garante `<loc>` no `sitemap.xml` para toda página em `workers/site/public/p/` e regenera a home. Motivos dos três: `docs/orchestrator-stage-narrative-history.md`, "6b-site e o índice /archive".
 
 | exit | significado | ação |
 |---|---|---|
@@ -454,7 +454,7 @@ npx tsx scripts/log-event.ts --edition {AAMMDD} --stage 6 --agent orchestrator -
   --details '{"emails":["pixel@memelab.com.br","vjpixel@gmail.com"],"keys_deleted":{total_keys}}'
 ```
 
-Falha de um dos 2 comandos (exit != 0 — erro de rede/KV, ou o `[purge] ERRO` da purga do DO ScoreCounter) → logar warn com motivo e comando e seguir (e-mail e motivo já ficam no arquivo de estado); nunca bloquear o restante do Stage 6 por causa desta purga.
+Falha de um dos 2 comandos (exit != 0 — erro de rede/KV, ou o `[purge] ERRO` da purga do DO ScoreCounter) → logar warn com motivo e comando e seguir (e-mail e motivo já ficam no arquivo de estado; contagem do É IA? pendente se corrige com `npx tsx scripts/rebuild-stats.ts --edition AAMMDD --execute`); nunca bloquear o restante do Stage 6 por causa desta purga.
 
 ---
 
@@ -505,17 +505,11 @@ Falha em qualquer um: warn, sem halt; o draft fica pendente.
 
 ### 6b-6. Gerar report HTML — pre-requisito pra fechar o Stage 6 (#1510)
 
-**Nao e o ultimo passo do pipeline (#3457)** — esta geracao existe so pra satisfazer
+**Nao e o ultimo passo do pipeline (#3457)** — existe so pra satisfazer
 `blockReasonForMarkingStageDone` (stage 6), que exige `_internal/edition-report.html`
-presente antes de aceitar `--status done` (ver 6b-7). Como o Stage 6 ainda esta `running`
-neste ponto, a linha do stage 6 na propria tabela do report sai sem duracao medida — este
-arquivo e descartavel, nao e o rascunho final. **`--no-email` (#4478) continua aceita
-aqui por historico, mas virou no-op desde o #7960 (item 4 da #7957)** — `registerReport`
-(chamado de dentro de `writeReportFile`) nunca mais dispara e-mail de notificacao por
-default (relatorio de edicao e "Studio /relatorios, sem e-mail" na tabela de severidade
-do editor); antes disso a flag suprimia o disparo so nesta chamada "descartavel" pra nao
-duplicar o aviso que 6b-8 mandava no fim do pipeline. O registro em `index.jsonl`
-continua acontecendo normalmente, com ou sem a flag:
+presente antes de aceitar `--status done` (ver 6b-7). Descartavel (a linha do stage 6 sai
+sem duracao), nao e o rascunho final. `--no-email` e no-op desde o #7960; o registro em
+`index.jsonl` acontece com ou sem a flag:
 
 ```bash
 npx tsx scripts/send-edition-report.ts \
@@ -567,22 +561,12 @@ npx tsx scripts/send-edition-report.ts \
   --out {EDITION_DIR}/_internal/edition-report.html
 ```
 
-**#3714 (decisão do editor, 260720 — substitui o antigo draft de Gmail, não soma a ele):**
-o comando acima já registra o relatório na superfície de Relatórios do Studio
-(`scripts/lib/reports-registry.ts::registerReport`, chamado de dentro de
-`writeReportFile` — file-based, fail-soft, nunca depende do `npm run studio` estar no ar) e
-imprime o summary JSON em stderr com o campo `studio_report_url`. Ler esse campo do JSON e
-usar essa URL no "Resumo final" (abaixo) como o link do relatório — **NÃO criar mais draft
-via `mcp__claude_ai_Gmail__create_draft` aqui** (o invariante #1579 antigo — enviar
-`edition-report.html` LITERAL via Gmail — foi removido junto com o call site; o arquivo
-REGENERADO nesta etapa agora só alimenta o registro no Studio, não o antigo draft narrativo
-de e-mail — ver a nota #4478 logo abaixo sobre o novo aviso leve de notificação, #4475).
-
-**Sem `--no-email` aqui — irrelevante desde o #7960 (item 4 da #7957).** Ate o #7960 esta
-era a chamada final do pipeline e a UNICA que devia notificar o editor por e-mail (#4475);
-desde entao `registerReport` nunca mais dispara esse e-mail por default (relatorio de
-edicao virou "Studio /relatorios, sem e-mail" na tabela de severidade do editor) — a
-ausencia da flag aqui deixou de ter efeito distinto de tê-la.
+**#3714 (decisão do editor — substitui o antigo draft de Gmail, não soma a ele):** o comando
+acima já registra o relatório nos Relatórios do Studio (`registerReport`, fail-soft, sem
+depender do `npm run studio` no ar) e imprime o summary JSON em stderr com o campo
+`studio_report_url`. Ler esse campo e usar a URL no "Resumo final" como link do relatório —
+**NÃO criar mais draft via `mcp__claude_ai_Gmail__create_draft` aqui**. Nenhum e-mail sai
+(#7960).
 
 **Falha nao bloqueia** — logar warn e seguir (o registro no Studio já é fail-soft por
 construção; esta nota cobre falha do próprio `send-edition-report.ts`, ex: edition-dir
