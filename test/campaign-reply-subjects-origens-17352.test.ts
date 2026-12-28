@@ -15,6 +15,10 @@ const NOW = new Date("2026-12-27T12:00:00Z");
 const AULA = "Que tarefa você quer ver automatizada no Delegue ao Claude?";
 const BOLSO = "O Manual de Bolso de dezembro chegou?";
 
+// Formato das respostas: Gmail API v1 `users.messages.list` (`messages[].id`, `nextPageToken`) e
+// `users.messages.get?format=metadata` (`payload.headers[]`).
+// https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages
+// Kit v4 `GET /broadcasts`: https://developers.kit.com/api-reference/broadcasts/list-broadcasts
 function gmailFake(subjects: string[]) {
   const seen: string[] = [];
   const fetchFn = async (url: string): Promise<Response> => {

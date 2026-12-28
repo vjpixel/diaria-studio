@@ -184,6 +184,7 @@ export const GMAIL_BATCH_MIN_MESSAGES = 3;
 /** Teto de mensagens enviadas lidas (5 páginas de 100). */
 export const GMAIL_BATCH_MAX_PAGES = 5;
 
+const GMAIL_REQUEST_TIMEOUT_MS = 15_000;
 const GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
 const REPLY_OR_FORWARD_RE = /^\s*(re|res|fwd?|enc|aw)\s*:/i;
 
@@ -204,7 +205,8 @@ export async function collectGmailBatchSubjects(
   if (!(opts.hasCredentials ?? googleCredentialsPresent())) {
     return { subjects: [], skippedReason: "credenciais Google ausentes" };
   }
-  const fetchFn = opts.fetchFn ?? ((url: string) => gFetch(url));
+  // gFetch não tem prazo próprio: sem o sinal, Gmail pendurado travaria o filtro.
+  const fetchFn = opts.fetchFn ?? ((url: string) => gFetch(url, { signal: AbortSignal.timeout(GMAIL_REQUEST_TIMEOUT_MS) }));
   const getJson = async <T>(url: string): Promise<T> => {
     const res = await fetchFn(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
