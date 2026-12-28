@@ -150,7 +150,7 @@ export async function revogar(email: string, push: boolean, deps: RevogarDeps): 
   if (falhas > 0 || !visivel) return 1;
   log("revogado: a época nova já aparece no KV.");
   log("Links novos, se a pessoa segue apoiando: apoiador-tokens.ts, apoio-gate-tokens.ts e apoio-preferencias-tokens.ts, todos com --push.");
-  log("Não fecha o `?email=` do gate da Retrospectiva: ver docs/runbooks/poll-secret-rotation.md.");
+  log("Não revoga o link pedido no form da Retrospectiva (vale até 30 dias): ver docs/runbooks/poll-secret-rotation.md.");
   log("O voto_token não é reemitido numa votação aberta: a pessoa vota pela página do apoiador (link novo).");
   return 0;
 }
