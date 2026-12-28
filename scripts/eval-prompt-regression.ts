@@ -37,7 +37,9 @@
  *
  * Pela CLI, os fixtures nascem numa pasta temporária, apagada no fim, nunca em
  * `data/editions/` (#17420). `--keep-fixtures` preserva a pasta e imprime o
- * caminho no stderr.
+ * caminho no stderr. Com `--live` sem `--out` nem `--json` a pasta também é
+ * preservada: ela seria o único lugar com os textos gerados (ver
+ * `shouldKeepFixtures`).
  *
  * Cada fixture (baseline e candidato, por edição) grava seu PRÓPRIO
  * `_internal/cost.json` via `writeCostArtifact` (`edition-cost.ts`) — gasto
@@ -714,6 +716,14 @@ function formatReport(report: PromptRegressionEvalReport): string {
   return lines.join("\n");
 }
 
+/**
+ * Rodada real gasta limite de uso: sem `--out` nem `--json` (as duas saídas que
+ * levam o `rawText`), os textos só existem nos fixtures, que então ficam.
+ */
+export function shouldKeepFixtures(o: { keepFlag: boolean; live: boolean; outPath?: string; json: boolean }): boolean {
+  return o.keepFlag || (o.live && !o.outPath && !o.json);
+}
+
 function main(): void {
   const { values, flags } = parseArgs(process.argv.slice(2));
   const agentRaw = values["agent"];
@@ -723,7 +733,8 @@ function main(): void {
   const live = flags.has("live");
   const outPath = values["out"];
   const json = flags.has("json");
-  const keepFixtures = flags.has("keep-fixtures") || values["keep-fixtures"] !== undefined;
+  const keepFlag = flags.has("keep-fixtures") || values["keep-fixtures"] !== undefined;
+  const keepFixtures = shouldKeepFixtures({ keepFlag, live, outPath, json });
   let arms: EvalArm[] | undefined;
   if (values["arms"]) {
     try {

@@ -16,7 +16,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runPromptRegressionEval, DEFAULT_REPETITIONS, DEFAULT_BASELINE_REF } from "../scripts/eval-prompt-regression.ts";
+import { runPromptRegressionEval, shouldKeepFixtures, DEFAULT_REPETITIONS, DEFAULT_BASELINE_REF } from "../scripts/eval-prompt-regression.ts";
 import { runEvalsForTriggering, withTemporaryEvalFixtures } from "../scripts/run-agent-eval-for-pr.ts";
 
 function withTmpDir<T>(prefix: string, fn: (dir: string) => T): T {
@@ -318,4 +318,20 @@ describe("CLI eval-prompt-regression — fixtures em pasta temporária (#17420)"
       assert.deepEqual(readdirSync(editionsRootDir), ["990101"]);
     });
   });
+});
+
+// #17420: rodada `--live` sem saída com os textos não pode descartar os fixtures.
+describe("shouldKeepFixtures", () => {
+  const cases: Array<[string, Parameters<typeof shouldKeepFixtures>[0], boolean]> = [
+    ["dry-run sem saída apaga", { keepFlag: false, live: false, json: false }, false],
+    ["--live sem --out nem --json mantém", { keepFlag: false, live: true, json: false }, true],
+    ["--live com --out apaga", { keepFlag: false, live: true, outPath: "r.json", json: false }, false],
+    ["--live com --json apaga", { keepFlag: false, live: true, json: true }, false],
+    ["--live com --out e --json apaga", { keepFlag: false, live: true, outPath: "r.json", json: true }, false],
+    ["--keep-fixtures mantém no dry-run", { keepFlag: true, live: false, json: false }, true],
+    ["--keep-fixtures mantém mesmo com --out", { keepFlag: true, live: true, outPath: "r.json", json: true }, true],
+  ];
+  for (const [name, input, expected] of cases) {
+    it(name, () => assert.equal(shouldKeepFixtures(input), expected));
+  }
 });
