@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { refuseDryRun, resolveCliAction, type CliSpec } from "../scripts/lib/cli-args.ts";
+import { refuseDryRun, refuseDryRunValue, resolveCliAction, type CliSpec } from "../scripts/lib/cli-args.ts";
 import { CLI_SPEC } from "../scripts/publish-circle-stack.ts";
 import { STACK_EMAIL_CLI_SPEC } from "../scripts/publish-circle-stack-email-kit.ts";
 import { SCHEDULED_CLI_SPEC } from "../scripts/publish-circle-stack-scheduled.ts";
@@ -21,18 +21,21 @@ import { SCHEDULED_CLI_SPEC } from "../scripts/publish-circle-stack-scheduled.ts
 const ROOT = resolve(import.meta.dirname, "..");
 const source = (name: string) => readFileSync(join(ROOT, "scripts", name), "utf8");
 
-/** Têm ensaio de verdade para `--dry-run`. */
-const WITH_DRY_RUN = [
-  "publish-annual-kit.ts",
-  "publish-daily-brevo.ts",
-  "publish-linkedin-personal-avulso.ts",
-  "publish-monthly-apoiadores-kit.ts",
-  "publish-monthly.ts",
-  "publish-newsletter-kit.ts",
-  "publish-retrospectiva-social.ts",
-  "publish-threads.ts",
-  "publish-youtube.ts",
-];
+/**
+ * Têm ensaio de verdade para `--dry-run`, com o exit da recusa da forma com
+ * valor (#17300). `spaceValueOk`: parser próprio em que `--dry-run x` já é ensaio.
+ */
+const WITH_DRY_RUN: Record<string, { code: number; spaceValueOk?: boolean }> = {
+  "publish-annual-kit.ts": { code: 1 },
+  "publish-daily-brevo.ts": { code: 1 },
+  "publish-linkedin-personal-avulso.ts": { code: 1 },
+  "publish-monthly-apoiadores-kit.ts": { code: 1 },
+  "publish-monthly.ts": { code: 1, spaceValueOk: true },
+  "publish-newsletter-kit.ts": { code: 1 },
+  "publish-retrospectiva-social.ts": { code: 2 },
+  "publish-threads.ts": { code: 1 },
+  "publish-youtube.ts": { code: 2 },
+};
 
 /** Sem ensaio: qualquer `--dry-run` sai com o código indicado. */
 const REFUSES: Record<string, number> = {
@@ -80,7 +83,7 @@ function run(script: string, args: string[]) {
 
 describe("#17292 nenhum publish-*.ts ignora --dry-run", () => {
   it("todo publicador está em exatamente uma lista", () => {
-    const listed = [...WITH_DRY_RUN, ...Object.keys(REFUSES), ...Object.keys(REFUSES_WITH_EFFECT), ...Object.keys(STRICT_CLI)];
+    const listed = [...Object.keys(WITH_DRY_RUN), ...Object.keys(REFUSES), ...Object.keys(REFUSES_WITH_EFFECT), ...Object.keys(STRICT_CLI)];
     const files = readdirSync(join(ROOT, "scripts")).filter((f) => /^publish-.*\.ts$/.test(f));
     assert.deepEqual(
       [...listed].sort(),
@@ -90,7 +93,7 @@ describe("#17292 nenhum publish-*.ts ignora --dry-run", () => {
   });
 
   it("quem declara ensaio lê a flag no código", () => {
-    for (const script of WITH_DRY_RUN) {
+    for (const script of Object.keys(WITH_DRY_RUN)) {
       assert.match(source(script), /(hasFlag\(argv, |flags\.has\(|=== )"(--)?dry-run"/, script);
     }
   });
@@ -118,6 +121,28 @@ describe("#17292 nenhum publish-*.ts ignora --dry-run", () => {
       assert.match(r.stderr, /--dry-run recusado.*#17292/);
     });
   }
+});
+
+describe("#17300 publicador com ensaio não ignora --dry-run com valor", () => {
+  for (const [script, { code, spaceValueOk }] of Object.entries(WITH_DRY_RUN)) {
+    const forms = [["--dry-run=1"], ...(spaceValueOk ? [] : [["--dry-run", "1"]])];
+    for (const form of forms) {
+      it(`${script} ${form.join(" ")} sai ${code} sem rodar`, () => {
+        const r = run(script, form);
+        assert.equal(r.status, code, r.stderr);
+        assert.match(r.stderr, /--dry-run recusado com valor.*#17300/);
+      });
+    }
+  }
+
+  it("--dry-run sozinha ou antes de outra flag segue ensaio", () => {
+    const quiet = () => {};
+    assert.equal(refuseDryRunValue(["--dry-run"], "x", {}, quiet), false);
+    assert.equal(refuseDryRunValue(["--dry-run", "--send-test"], "x", {}, quiet), false);
+    assert.equal(refuseDryRunValue(["dir", "--dry-run"], "x", {}, quiet), false);
+    assert.equal(refuseDryRunValue(["--dry-run", "2605-06"], "x", { spaceValueOk: true }, quiet), false);
+    assert.equal(refuseDryRunValue(["--dry-run=false"], "x", { spaceValueOk: true }, quiet), true);
+  });
 });
 
 describe("#17292 refuseDryRun", () => {

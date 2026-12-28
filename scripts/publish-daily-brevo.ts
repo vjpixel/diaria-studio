@@ -127,7 +127,7 @@ import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule, getStringArg, parseArgs as parseCliArgs } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, getStringArg, parseArgs as parseCliArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { extractContent, type NewsletterContent } from "./lib/newsletter-parse.ts";
 import { renderHTMLWithWarnings, type RenderWarningEvent } from "./lib/newsletter-render-html.ts"; // #4687
 import { buildFilenameMap, substituteImagePlaceholders, type PublicImagesFile } from "./substitute-image-urls.ts";
@@ -907,6 +907,10 @@ export function resolveDailyBrevoIntro(
  *   campanha — nunca era exercitado de ponta a ponta por nenhum teste).
  */
 export async function main(rootDirOverride?: string): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "publish-daily-brevo")) {
+    process.exitCode = 1;
+    return;
+  }
   const rootDir = rootDirOverride ?? ROOT;
   loadProjectEnv(rootDir);
   const argv = process.argv.slice(2);

@@ -189,7 +189,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, isMainModule, parseArgs as parseCliArgs } from "./lib/cli-args.ts";
+import { hasFlag, isMainModule, parseArgs as parseCliArgs, refuseDryRunValue } from "./lib/cli-args.ts";
 import { extractContent, type NewsletterContent } from "./lib/newsletter-parse.ts";
 import { deriveEditionUrl } from "./lib/edition-url.ts";
 import { writeVideoBox0Record } from "./lib/diaria/video-box0-record.ts"; // #12159
@@ -890,6 +890,10 @@ export async function revertMainToDraftAndFollowSemanal(
 // ── main ──────────────────────────────────────────────────────────────
 
 export async function main(rootDirOverride?: string): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "publish-newsletter-kit")) {
+    process.exitCode = 1;
+    return;
+  }
   const rootDir = rootDirOverride ?? ROOT;
   loadProjectEnv(rootDir);
   const argv = process.argv.slice(2);

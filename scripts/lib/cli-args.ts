@@ -201,6 +201,28 @@ export function refuseDryRun(
 }
 
 /**
+ * #17300: para quem TEM ensaio. O script só lê `--dry-run` sozinha, então
+ * `--dry-run=1` e `--dry-run valor` passariam despercebidas e ele escreveria de
+ * verdade. Recusa as duas formas; o caller sai com exit != 0 antes de
+ * credencial ou API. `spaceValueOk` é para parser próprio que já trata
+ * `--dry-run` como booleana mesmo seguida de um posicional.
+ */
+export function refuseDryRunValue(
+  argv: readonly string[],
+  script: string,
+  { spaceValueOk = false }: { spaceValueOk?: boolean } = {},
+  err: (s: string) => void = (s) => console.error(s),
+): boolean {
+  const bad = argv.some((a, i) => {
+    if (a.startsWith("--dry-run=")) return true;
+    const next = argv[i + 1];
+    return !spaceValueOk && a === "--dry-run" && next !== undefined && !next.startsWith("--");
+  });
+  if (bad) err(`[${script}] --dry-run recusado com valor: use --dry-run sozinha (no fim ou antes de outra flag). Nada foi feito (#17300).`);
+  return bad;
+}
+
+/**
  * Retorna os tokens do argv que parecem flag (começam com `-`) mas não estão na
  * lista `known` (nomes SEM os hífens, ex: `["task", "verify"]`). Aceita
  * `--nome` e `--nome=valor`; `-h` só se `"h"` estiver em `known`. Serve pra

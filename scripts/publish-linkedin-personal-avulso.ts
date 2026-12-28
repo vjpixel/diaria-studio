@@ -42,7 +42,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "n
 import { createHash } from "node:crypto";
 import { dirname, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
   LINKEDIN_POSTS_URL,
@@ -302,6 +302,9 @@ export async function runAvulso(opts: AvulsoOptions): Promise<number> {
 }
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
+  if (refuseDryRunValue(argv, "linkedin-personal-avulso")) {
+    return EXIT.usage;
+  }
   loadProjectEnv(ROOT);
   const { flags, values } = parseArgs([...argv]);
   const textFile = values["text-file"];

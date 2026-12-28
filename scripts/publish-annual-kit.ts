@@ -33,7 +33,7 @@ import "dotenv/config";
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs as parseCliArgs, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { parseArgs as parseCliArgs, hasFlag, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import {
   createBroadcast,
   updateBroadcast,
@@ -107,6 +107,10 @@ export function readState(path: string): AnnualPublishedState | null {
 }
 
 export async function main(argv: string[] = process.argv.slice(2), rootDir: string = ROOT): Promise<void> {
+  if (refuseDryRunValue(argv, "publish-annual-kit")) {
+    process.exitCode = 1;
+    return;
+  }
   const args = parseCliArgs(argv);
   const log = (m: string) => process.stderr.write(`[publish-annual-kit] ${m}\n`);
   const slug = args.values.slug;

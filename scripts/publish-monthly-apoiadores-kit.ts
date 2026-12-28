@@ -116,7 +116,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getStringArg, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { requireMonthlyCycleArg, monthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { APOIO_EXCLUSIVE_PREVIEW_TEXT } from "./lib/shared/apoio-preview-text.ts";
 import { KIT_MENSAL_APOIADORES_DESCRIPTION_PREFIX } from "./lib/shared/kit-extra-send.ts"; // #15079
@@ -970,6 +970,10 @@ async function findApoiadoresIntentBroadcast(
 }
 
 export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = defaultDeps): Promise<void> {
+  if (refuseDryRunValue(process.argv.slice(2), "publish-monthly-apoiadores-kit")) {
+    process.exitCode = 1;
+    return;
+  }
   const rootDir = rootDirOverride ?? ROOT;
   loadProjectEnv(rootDir);
   const argv = process.argv.slice(2);

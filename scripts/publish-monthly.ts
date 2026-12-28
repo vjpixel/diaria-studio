@@ -68,7 +68,7 @@ dotenvConfig({ override: true });
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/cli-args.ts";
+import { isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts";
 import { checkScheduleLeadTime } from "./lib/schedule-guard.ts"; // #7047
 import {
@@ -489,6 +489,11 @@ export async function main(
     `     (ANTES do clarice-schedule-sends --schedule)\n` +
     `   Este script será removido em release futuro.\n\n`,
   );
+
+  // #17300: o parser próprio abaixo aceita `--dry-run` antes de um posicional.
+  if (refuseDryRunValue(process.argv.slice(2), "publish-monthly", { spaceValueOk: true })) {
+    return 1;
+  }
 
   // #9911: parseArgs lança CliExit(1) em uso inválido (já imprimiu o erro);
   // main() devolve o código em vez de sair, e runCli grava process.exitCode.
