@@ -62,7 +62,7 @@ import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/cli-args.ts";
-import { criarDesconto, type CargaDesconto } from "./lib/desconto-cliques-automaticos.ts";
+import { descontarJanela } from "./lib/desconto-cliques-automaticos.ts";
 import { listEditions } from "./lib/edition-utils.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 import {
@@ -549,14 +549,10 @@ export function renderMarkdownTable(rows: RankingRow[]): string {
 export function loadUnifiedPostsCache(
   beehiivDir: string = POSTS_DIR,
   kitDir: string = DEFAULT_KIT_BROADCASTS_DIR,
-  opts: { desconto?: CargaDesconto; avisar?: (linha: string) => void } = {},
 ): PostCacheLike[] {
   const beehiiv = existsSync(beehiivDir) ? loadBeehiivCache(beehiivDir) : [];
   const kit = loadKitCache(kitDir); // já fail-soft — diretório ausente vira []
-  const desconto = criarDesconto(opts.desconto);
-  const posts = desconto.posts(mergeEditionsByDate(beehiiv, kit));
-  (opts.avisar ?? ((l) => console.error(l)))(desconto.resumo());
-  return posts;
+  return mergeEditionsByDate(beehiiv, kit); // cru: o desconto é por janela comparada (#17332)
 }
 
 function main(): void {
@@ -578,8 +574,7 @@ function main(): void {
   const dirsByAammdd = enumerateEditionDirs(EDITIONS_DIR);
   const aammddList = listEditions(EDITIONS_DIR).slice(0, lastN);
   const snippets = loadSnippets();
-  let resumoDesconto = "";
-  const posts = loadUnifiedPostsCache(undefined, undefined, { avisar: (l) => (resumoDesconto = l) });
+  const posts = loadUnifiedPostsCache();
 
   const readReviewedMd = (aammdd: string): string | null => {
     const dir = dirsByAammdd.get(aammdd);
@@ -593,11 +588,20 @@ function main(): void {
     }
   };
 
+  let resumoDesconto = "";
+  const janela = descontarJanela(
+    new Map(aammddList.flatMap((a) => {
+      const post = findPostForEdition(a, posts, readEditionBroadcastRef(dirsByAammdd.get(a)));
+      return post ? [[a, post] as const] : [];
+    })),
+    undefined,
+    (l) => (resumoDesconto = l),
+  );
   const { rows, unmatchedBoxes, neverEnrichedBoxes, hasSeasonalBoxActive } = buildBoxClickReport({
     aammddList,
     readReviewedMd,
     snippets,
-    findPost: (aammdd) => findPostForEdition(aammdd, posts, readEditionBroadcastRef(dirsByAammdd.get(aammdd))),
+    findPost: (aammdd) => janela.get(aammdd) ?? null,
   });
 
   console.log(`# Recomendação de boxes de divulgação — últimas ${aammddList.length} edições varridas\n`);

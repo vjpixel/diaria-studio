@@ -184,9 +184,11 @@ Medição: 7 a 8 de 1.316 assinantes, que respondem por pelo menos 34% dos cliqu
 
 **Como funciona** (`scripts/lib/desconto-cliques-automaticos.ts`):
 
-- `medir-cliques-automaticos.ts --fetch --cache <arquivo> --gravar-desconto` grava `data/diaria-subscribers/desconto-cliques-automaticos.json`: por edição e URL, quantos marcados clicaram. Nenhum id ou e-mail. Usa o nível intermediário, refeito a cada medição. Com horário faltando em qualquer consulta, não grava.
+- `medir-cliques-automaticos.ts --fetch --cache <arquivo> --gravar-desconto` grava `data/diaria-subscribers/desconto-cliques-automaticos.json`: por edição e URL, quantos marcados clicaram. Nenhum id ou e-mail. Usa o nível intermediário, refeito a cada medição. Não grava (mantém o artefato anterior) com consulta sem horário, frequente sem horário medido, nenhum marcado ou `--timing-edicoes` abaixo de 20. Quem clica pouco nas edições recentes pede `--timing-edicoes` maior (na conta de 28/12, 75).
 - Quem agrega cliques por link subtrai essas contagens na leitura. Os caches e o `link-ctr-table.csv` ficam crus.
-- Cada saída diz quantos assinantes e cliques foram descontados. Artefato ausente, edição do Kit fora dele e envio da Beehiiv aparecem como **não descontados**, nunca como zero.
+- Cada saída diz quantos assinantes e cliques foram descontados. Artefato ausente ou inválido aparece como **não descontados**, nunca como zero.
+- **Comparação entre edições é tudo ou nada.** Se alguma edição diária com clique da janela comparada (10 ou mais links clicados) estiver fora da medição (posterior a ela, da Beehiiv ou anterior ao store), todas entram com os valores crus e a saída diz por quê. Descontar só parte favoreceria as edições não descontadas. Testes, avisos e envios sem clique não contam. A janela é a de cada consumidor: `last_n` das caixas, o mês, a semana, as 20 datas do "mais clicados" do painel, o período do relatório de WhatsApp, a amostra do viral score.
+- Por isso o que compara o histórico inteiro (categorias e Use Melhor do painel, viral score) segue cru enquanto a janela alcançar edição sem medida.
 
 | Desconta | Não desconta |
 |---|---|
@@ -198,7 +200,7 @@ Medição: 7 a 8 de 1.316 assinantes, que respondem por pelo menos 34% dos cliqu
 
 Fora: muda a pontuação dos artigos, depende de aprovação do editor: `update-audience.ts` (gera o `audience-profile.md` que o scorer lê) e `lib/audience-affinity.ts`.
 
-**O desconto é um piso:** só alcança os cliques que o store capturou por link (10.209 de 15.445 na medição). Edição nova só é descontada depois de uma nova medição, que hoje é manual.
+**O desconto é um piso:** só alcança os cliques que o store capturou por link (10.209 de 15.445 na medição). Edição diária nova deixa crua a janela que a contém até uma nova medição, que hoje é manual.
 
 ## Mapa de origem recuperada (`scripts/build-origem-map.ts`)
 

@@ -330,7 +330,7 @@ function buildCtrSummary(
 
   let raw: string;
   try {
-    raw = descontarCsv(readFileSync(csvPath, "utf8"));
+    raw = descontarCsv(readFileSync(csvPath, "utf8"), { dataDir: dirname(csvPath) });
   } catch {
     return null;
   }
@@ -579,7 +579,7 @@ function buildCtrIndexByUrl(csvPath: string): Map<string, { ctr_pct: number; uni
   if (!existsSync(csvPath)) return index;
   let raw: string;
   try {
-    raw = descontarCsv(readFileSync(csvPath, "utf8"));
+    raw = descontarCsv(readFileSync(csvPath, "utf8"), { dataDir: dirname(csvPath) });
   } catch {
     return index;
   }
@@ -885,7 +885,8 @@ export function buildTopClickedRecent(
 
   let raw: string;
   try {
-    raw = descontarCsv(readFileSync(csvPath, "utf8"));
+    // #17332: mesma janela de 20 datas abaixo.
+    raw = descontarCsv(readFileSync(csvPath, "utf8"), { dataDir: dirname(csvPath), ultimas: 20 });
   } catch {
     return null;
   }

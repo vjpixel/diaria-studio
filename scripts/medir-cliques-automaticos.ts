@@ -52,10 +52,13 @@ import {
   marcar,
   NIVEIS,
   RECEBIDAS_MIN,
+  temComportamento,
+  classificarTempo,
+  type Nivel,
   type PessoaCliques,
   type ResultadoNivel,
 } from "./lib/cliques-automaticos.ts";
-import { DEFAULT_DESCONTO_PATH, montarDesconto } from "./lib/desconto-cliques-automaticos.ts";
+import { DEFAULT_DESCONTO_PATH, montarDesconto, URLS_MIN_EDICAO } from "./lib/desconto-cliques-automaticos.ts";
 
 const DEFAULT_KIT_CACHE = resolve(dirname(fileURLToPath(import.meta.url)), "..", "data/kit-cache/broadcasts");
 
@@ -67,7 +70,7 @@ export const CLI_SPEC: CliSpec = {
 };
 
 /** Edição diária: broadcast com 10+ URLs clicadas (avisos e reenvios têm 1 ou 2). */
-export const URLS_MIN_EDICAO = 10;
+export { URLS_MIN_EDICAO };
 /** Nível recomendado em `docs/definicao-leitor.md`. */
 export const NIVEL_DO_DESCONTO = "intermediario";
 
@@ -196,11 +199,23 @@ export function cliquesPorAssinante(db: DatabaseSync) {
     .all() as { edicao: string; url: string; key: string }[];
 }
 
-/** Horário faltando em qualquer consulta = lista de marcados incompleta. */
-export function motivoParaNaoGravar(consultas: readonly Consulta[], cache: Record<string, number | null>): string | null {
+const TIMING_EDICOES_PADRAO = 20;
+
+/** Medição incompleta ou vazia não pode sobrescrever um artefato bom. */
+export function motivoParaNaoGravar(
+  consultas: readonly Consulta[],
+  cache: Record<string, number | null>,
+  medida: { pessoas: readonly PessoaCliques[]; nivel: Nivel; timingEdicoes: number },
+): string | null {
+  const { pessoas, nivel, timingEdicoes } = medida;
+  if (timingEdicoes < TIMING_EDICOES_PADRAO) return `--timing-edicoes abaixo do padrão (${TIMING_EDICOES_PADRAO})`;
   if (consultas.length === 0) return "nenhuma consulta de horário a fazer";
   const faltam = consultas.filter((q) => !(q.chave in cache)).length;
-  return faltam > 0 ? `${faltam} de ${consultas.length} consulta(s) sem horário (rodar com --fetch)` : null;
+  if (faltam > 0) return `${faltam} de ${consultas.length} consulta(s) sem horário (rodar com --fetch)`;
+  // `null` no cache é resposta do Kit sem horário utilizável, não medida.
+  const semMedida = pessoas.filter((p) => temComportamento(p, nivel) && classificarTempo(p, nivel) === "sem-medida").length;
+  if (semMedida > 0) return `${semMedida} frequente(s) sem horário medido (aumentar --timing-edicoes)`;
+  return marcar(pessoas, nivel).size === 0 ? "nenhum assinante marcado" : null;
 }
 
 export interface Consulta {
@@ -260,7 +275,8 @@ async function main(): Promise<void> {
   const cliques = hasFlag(argv, "gravar-desconto") ? cliquesPorAssinante(db) : [];
   db.close();
   const amostra = selecionarAmostra(c.pessoas, getIntArg(argv, "controle", { min: 0 }) ?? 30);
-  const recentes = new Set(c.edicoes.slice(-(getIntArg(argv, "timing-edicoes", { min: 1 }) ?? 20)));
+  const timingEdicoes = getIntArg(argv, "timing-edicoes", { min: 1 }) ?? TIMING_EDICOES_PADRAO;
+  const recentes = new Set(c.edicoes.slice(-timingEdicoes));
 
   const cachePath = getStringArg(argv, "cache");
   const cache: Record<string, number | null> =
@@ -300,12 +316,12 @@ async function main(): Promise<void> {
   }
 
   if (hasFlag(argv, "gravar-desconto")) {
-    const motivo = motivoParaNaoGravar(consultas, cache);
+    const nivel = NIVEIS.find((n) => n.nome === NIVEL_DO_DESCONTO)!;
+    const motivo = motivoParaNaoGravar(consultas, cache, { pessoas: c.pessoas, nivel, timingEdicoes });
     if (motivo) {
       console.error(`[cliques-automaticos] desconto NÃO gravado: ${motivo}.`);
       process.exitCode = 1;
     } else {
-      const nivel = NIVEIS.find((n) => n.nome === NIVEL_DO_DESCONTO)!;
       const artefato = montarDesconto({
         geradoEm: new Date().toISOString(),
         nivel: nivel.nome,

@@ -416,8 +416,6 @@ export function loadClicksWithSource(
 ): LoadClicksResult {
   const beehiiv = loadBeehiivClicks(prefix, beehiivDir);
   if (beehiiv !== null) {
-    // Sem linhas por assinante do lado Beehiiv: entra só na contagem "sem medição".
-    desconto?.linhas(undefined, [...beehiiv.keys()].map((url) => ({ url })));
     return { clicks: beehiiv, source: "beehiiv" };
   }
   const kit = loadKitClicks(prefix, kitDir, desconto);
@@ -556,6 +554,20 @@ export function compute(yymm: string, opts: ComputeOpts = {}) {
   // legitimamente misturar os dois backends).
   const clickSourcesUsed = new Set<ClickSource>();
 
+  // #17332: o mês inteiro é uma comparação só, desconto em todas ou em nenhuma.
+  const usar = desconto.aceita(
+    [...editions, ...(opts.useMelhorSource ?? [])].map(({ edition, prefix }) => {
+      const { clicks, source } = loadClicksWithSource(prefix);
+      return {
+        edicao: source === "kit" ? prefix : undefined,
+        data: `20${edition.slice(0, 2)}-${edition.slice(2, 4)}-${edition.slice(4)}`,
+        linhas: [...clicks].map(([url, n]) => ({ url, unique_clicks: n })),
+      };
+    }),
+  )
+    ? desconto
+    : undefined;
+
   // Coleta itens editoriais (com seção + edição) das edições do mês.
   const monthItems: LinkItem[] = [];
   for (const { edition, prefix } of editions) {
@@ -570,7 +582,7 @@ export function compute(yymm: string, opts: ComputeOpts = {}) {
       continue;
     }
     monthItems.push(...parseEdition(edition, readFileSync(revPath, "utf8")));
-    const { clicks, source } = loadClicksWithSource(prefix, undefined, undefined, desconto);
+    const { clicks, source } = loadClicksWithSource(prefix, undefined, undefined, usar);
     clickSourcesUsed.add(source);
     if (clicks.size === 0) warnings.push(`${edition}: sem per-link clicks no cache (contribui 0)`);
     for (const [b, n] of clicks) clicksByUrl.set(b, (clicksByUrl.get(b) ?? 0) + n);
@@ -590,7 +602,7 @@ export function compute(yymm: string, opts: ComputeOpts = {}) {
     sourceItems.push(
       ...parseEdition(edition, readFileSync(revPath, "utf8")).filter((it) => it.section === "use_melhor"),
     );
-    const { clicks, source } = loadClicksWithSource(prefix, undefined, undefined, desconto);
+    const { clicks, source } = loadClicksWithSource(prefix, undefined, undefined, usar);
     clickSourcesUsed.add(source);
     if (clicks.size === 0)
       warnings.push(`use-melhor-source ${edition}: sem per-link clicks no cache (contribui 0)`);
