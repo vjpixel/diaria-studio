@@ -12,7 +12,7 @@ import { resolveAgainstMainCheckout } from './lib/main-checkout-root.ts';
 
 type Entry = { number?: number; ref?: string; repo?: string; status?: string; pr?: number; branch?: string; wave?: string; timeline?: { started?: string; merged?: string }; fleet_review?: string; [key: string]: unknown };
 type Plan = { issues: Entry[] | Record<string, Entry>; [key: string]: unknown };
-export type Pull = { number: number; headRefName: string; mergedAt: string | null };
+export type Pull = { number: number; headRefName: string; mergedAt: string | null; state?: string };
 
 // Dict normalization returns copies: map them back to the original writable entries.
 export function entries(plan: Plan): Entry[] {
@@ -58,6 +58,14 @@ export function mergeFindings(rows: Entry[], pull: Pull): string[] {
   return rows.filter(e => e.status !== 'mergeada' || e.pr !== pull.number ||
     e.timeline?.merged !== pull.mergedAt || !e.timeline?.started || !e.fleet_review?.trim())
     .map(e => `${planEntryKey(e)}: PR #${pull.number} mergeada sem registro completo`);
+}
+/** Status em que `pr` aponta uma PR ainda aberta, não um merge: o `check-pr-terminal-state.ts` precisa do número. */
+const OPEN_PR_STATUSES: ReadonlySet<string> = new Set(['retida-para-editor', 'draft-ci-vermelho']);
+/** `pr` gravada sem merge só passa se a PR está OPEN e toda entrada que a cita está retida ou em draft (#17302). */
+export function isExpectedOpenPr(rows: Entry[], pull: Pull): boolean {
+  const citing = rows.filter(e => e.pr === pull.number);
+  return !pull.mergedAt && pull.state === 'OPEN' && citing.length > 0 &&
+    citing.every(e => OPEN_PR_STATUSES.has(e.status ?? ''));
 }
 export function recordMerge(rows: Entry[], pull: Pull, review: string): void {
   if (!pull.mergedAt || !rows.length) throw new Error('PR não mergeada ou unidade não registrada no dispatch');
@@ -143,7 +151,8 @@ function main(): void {
         // the explicitly recorded train PR too, scoped to this repo.
         for (const pr of new Set(unit.map(e => e.pr).filter((n): n is number => typeof n === 'number'))) {
           if (!pulls.some(p => p.number === pr)) {
-            const pull = gh(['pr', 'view', String(pr), '-R', repo, '--json', 'number,headRefName,mergedAt']) as Pull;
+            const pull = gh(['pr', 'view', String(pr), '-R', repo, '--json', 'number,headRefName,mergedAt,state']) as Pull;
+            if (isExpectedOpenPr(unit, pull)) continue;
             if (!pull.mergedAt) throw new Error(`PR #${pr} registrada como mergeada, mas não mergeou`);
             pulls.push(pull);
           }
