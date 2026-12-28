@@ -105,6 +105,10 @@
  *     alguma não terminou reivindicada. Preferir isto a N `claim-issue`
  *     seguidos: a rajada de renames na âncora sincronizada pelo Google Drive é o
  *     que gera as cópias de conflito, ver `claimIssuesCheckAndSet`.)
+ *     (#17346: com `--kind` coordenador, `claim-issue` também publica o
+ *     comentário `diaria-claim` no GitHub, sem duplicar o desta sessão nem
+ *     postar por cima do de outra. Só stderr; falha do `gh` é aviso, com o
+ *     comando de recuperação, e não muda o exit code.)
  *   npx tsx scripts/lib/session-registry.ts unclaim-issue --kind ... --issues A,B,C
  *     (#12166: o inverso em lote — solta as issues de uma onda numa escrita
  *     só da âncora, uma linha por issue, `exit 1` se alguma não saiu
@@ -173,9 +177,11 @@
  *   npx tsx scripts/lib/session-registry.ts grant-merge --kind ... --granted-to SESSION_ID [--pr N]
  *     (#6296 — só coordenadora concede, nunca a si mesma; TTL curto, uso
  *     único. Ver `grantMergeWindow`.)
- *   npx tsx scripts/lib/session-registry.ts check-merge-grant
+ *   npx tsx scripts/lib/session-registry.ts check-merge-grant [--pr N] [--repo owner/name]
  *     (#6296 — confirma se existe concessão viva pra esta sessão; `exit 1`
- *     quando não há. #6972: o JSON traz `source` ("real"/"backup") e
+ *     quando não há. #17348: com `--pr N`, concessão de outra PR ou de outro
+ *     repo sai `granted: false`, com `covers_pr`/`covers_repo`; concessão sem
+ *     `pr` cobre qualquer uma. #6972: o JSON traz `source` ("real"/"backup") e
  *     `visible_to_merge_gate`, e um grant que só existe em cópia de conflito
  *     do Google Drive imprime aviso em stderr — o gate de merge NÃO o honra, e
  *     `granted: true` sozinho já mandou duas sessões investigarem a coisa
@@ -237,6 +243,7 @@ import {
   MERGE_GRANT_TTL_MS,
   type MergeGrant,
   type MergeLockRecord,
+  type SessionKind,
   type SessionRecord,
 } from "./sessions/types.ts";
 import { machineTag, mergeLockPath, readJsonSafe, sessionFilePath } from "./sessions/store.ts";
@@ -298,9 +305,16 @@ import {
 } from "./sessions/presence.ts";
 import { garbageCollectSessions, planSessionGc } from "./sessions/gc.ts";
 import { findSessionConflicts, type FindSessionConflictsOptions } from "./sessions/conflicts.ts";
-import { consumeMergeGrant, findLiveMergeGrant, type MergeGrantSource, selfAuthorizeMerge } from "./sessions/merge-grant.ts";
+import {
+  consumeMergeGrant,
+  findLiveMergeGrant,
+  grantRepoOf,
+  type MergeGrantSource,
+  selfAuthorizeMerge,
+} from "./sessions/merge-grant.ts";
 import { recordMergeGrantConsumption } from "./sessions/merge-grant-ledger.ts";
 import {
+  optionalPrFlag,
   requireClaimIssue,
   requireClaimIssueList,
   requireCoordinatorKind,
@@ -652,6 +666,59 @@ async function releaseGithubMarkers(
   }
 }
 
+/**
+ * #17346 — publica no GitHub a claim recém-gravada de sessão coordenadora (o
+ * registro local só chega à outra máquina pelo sync). Nunca lança, não mexe no
+ * exit code e só escreve no stderr: o contrato de saída do `claim-issue` é o de
+ * antes.
+ */
+async function announceGithubMarkers(
+  repoRoot: string,
+  sessionId: string,
+  requestedKind: SessionKind,
+  registeredKind: SessionKind | undefined,
+  issues: readonly ClaimIssueTarget[],
+  force: boolean,
+): Promise<void> {
+  const recovery = (label: string) =>
+    "Publicar: check-pre-dispatch-claim.ts " +
+    `--issues ${label.replace(/^#/, "")} --session-id ${sessionId} --kind ${requestedKind} --announce`;
+  try {
+    if (!isCoordinatorKind(requestedKind) || issues.length === 0) return;
+    // Import dinâmico: `github-claim-marker.ts` importa deste módulo.
+    const { announceOwnGithubClaims } = await import("./unclaim-github-release.ts");
+    const { endedSessionsFromLifecycle } = await import("./github-claim-marker.ts");
+    const entries = announceOwnGithubClaims({
+      sessionId,
+      // Claim rebaixada para `interactive` (#13238) anuncia a janela dela.
+      kind: registeredKind ?? requestedKind,
+      issues,
+      force,
+      endedSessions: endedSessionsFromLifecycle(readSessionLifecycleEvents(repoRoot)),
+    });
+    for (const entry of entries) {
+      if (entry.outcome === "posted") {
+        process.stderr.write(`session-registry: claim-issue ${entry.label} claim publicada no GitHub\n`);
+      } else if (entry.outcome === "held-by-other") {
+        process.stderr.write(
+          `session-registry: aviso — claim-issue ${entry.label}: há claim viva de outra sessão no GitHub ` +
+            `(${entry.detail}); nada foi publicado. Não despachar: soltar com unclaim-issue.\n`,
+        );
+      } else if (entry.outcome === "failed") {
+        process.stderr.write(
+          `session-registry: aviso — claim-issue ${entry.label}: claim NÃO publicada no GitHub (${entry.detail}); ` +
+            `a claim local vale. ${recovery(entry.label)}\n`,
+        );
+      }
+    }
+  } catch (e) {
+    process.stderr.write(
+      `session-registry: aviso — claim-issue: publicação no GitHub falhou (${(e as Error).message}); ` +
+        `a claim local vale. ${recovery(issues.map(claimTargetLabel).join(",").replaceAll("#", ""))}\n`,
+    );
+  }
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const { positional, values, flags } = parseArgs(argv);
@@ -885,6 +952,14 @@ async function main(): Promise<void> {
               `${batch.writes} escrita(s) na âncora [repoRoot=${repoRoot}]\n`,
           );
           if (!batch.ok) process.exitCode = 1;
+          await announceGithubMarkers(
+            repoRoot,
+            sessionId,
+            kind,
+            batch.registeredKind,
+            batch.entries.filter((e) => e.ok).map((e) => e.issue),
+            flags.has("force"),
+          );
           break;
         }
         // #10618: aceita owner/repo#N de qualquer repo da allowlist `issue_repos`.
@@ -952,6 +1027,9 @@ async function main(): Promise<void> {
             process.exitCode = 1;
             break;
           }
+        }
+        if (result.ok) {
+          await announceGithubMarkers(repoRoot, sessionId, kind, result.registeredKind, [issue], force);
         }
         break;
       }
@@ -1464,6 +1542,7 @@ async function main(): Promise<void> {
       case "check-merge-grant": {
         const sessionId = requireSessionId(values);
         const checkRepo = requireRepoFlag(values, flags);
+        const checkPr = optionalPrFlag(values, flags);
         const foundLocal = findLiveMergeGrant(repoRoot, sessionId);
         // #12842: consumo marcado no D1 (talvez por outra máquina, antes de o
         // registro sincronizar) derruba a janela — o guard faz o mesmo. Sem
@@ -1500,6 +1579,24 @@ async function main(): Promise<void> {
             "session-registry: a janela local existe, mas o D1 registra o consumo dela (#12842) — tratada como consumida.\n",
           );
         }
+        // #17348: com `--pr`, concessão de outra PR (ou de outro repo) não
+        // responde por esta. Sem `pr` é genérica e cobre qualquer PR do repo
+        // dela, como no guard do #5716. Filtro DEPOIS da busca no D1, que o
+        // guard também não consulta quando há concessão em arquivo.
+        let otherPr: MergeGrant | null = null;
+        if (
+          found &&
+          checkPr !== undefined &&
+          ((found.grant.pr !== undefined && found.grant.pr !== checkPr) || grantRepoOf(found.grant) !== checkRepo)
+        ) {
+          otherPr = found.grant;
+          found = null;
+          process.stderr.write(
+            `session-registry: a concessão viva desta sessão cobre ` +
+              `${otherPr.pr !== undefined ? `a PR #${otherPr.pr}` : "qualquer PR"} de ${grantRepoOf(otherPr)}, ` +
+              `não a PR #${checkPr} de ${checkRepo} (#17348).\n`,
+          );
+        }
         // #6972: `source` e `visible_to_merge_gate` são ADITIVOS — `granted`/
         // `grant`/`grantedBy` seguem com a mesma forma pra quem já consome
         // este JSON.
@@ -1518,6 +1615,7 @@ async function main(): Promise<void> {
             source: found?.source ?? null,
             // #13242: o guard lê a concessão do D1 com as mesmas regras.
             visible_to_merge_gate: found === null ? null : found.source === "real" || found.source === "d1",
+            ...(otherPr ? { covers_pr: otherPr.pr ?? null, covers_repo: grantRepoOf(otherPr) } : {}),
           }) + "\n",
         );
         if (!found) {
