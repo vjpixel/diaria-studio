@@ -116,7 +116,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { hasFlag, getStringArg, isMainModule, refuseDryRunValue } from "./lib/cli-args.ts";
 import { requireMonthlyCycleArg, monthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { APOIO_EXCLUSIVE_PREVIEW_TEXT } from "./lib/shared/apoio-preview-text.ts";
 import { KIT_MENSAL_APOIADORES_DESCRIPTION_PREFIX } from "./lib/shared/kit-extra-send.ts"; // #15079
@@ -974,6 +974,7 @@ export async function main(rootDirOverride?: string, deps: ApoiadoresKitDeps = d
   loadProjectEnv(rootDir);
   const argv = process.argv.slice(2);
   const dryRun = hasFlag(argv, "dry-run");
+  if (refuseDryRunValue(argv, "publish-monthly-apoiadores-kit")) { process.exitCode = 1; return; }
   const force = hasFlag(argv, "force");
   const update = hasFlag(argv, "update");
   const cycle = requireMonthlyCycleArg(argv);

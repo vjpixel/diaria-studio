@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { refuseDryRun, resolveCliAction, type CliSpec } from "../scripts/lib/cli-args.ts";
+import { refuseDryRun, refuseDryRunValue, resolveCliAction, type CliSpec } from "../scripts/lib/cli-args.ts";
 import { CLI_SPEC } from "../scripts/publish-circle-stack.ts";
 import { STACK_EMAIL_CLI_SPEC } from "../scripts/publish-circle-stack-email-kit.ts";
 import { SCHEDULED_CLI_SPEC } from "../scripts/publish-circle-stack-scheduled.ts";
@@ -95,6 +95,17 @@ describe("#17292 nenhum publish-*.ts ignora --dry-run", () => {
     }
   });
 
+  // #17300: com valor, `hasFlag("dry-run")` é false e o script publicaria.
+  for (const script of WITH_DRY_RUN) {
+    it(`${script} recusa --dry-run com valor`, () => {
+      for (const args of [["--dry-run=1"], ["--dry-run", "1"]]) {
+        const r = run(script, args);
+        assert.equal(r.status, 1, r.stderr);
+        assert.match(r.stderr, /--dry-run recusado com valor.*#17300/);
+      }
+    });
+  }
+
   it("CLI estrita recusa --dry-run", () => {
     for (const [script, spec] of Object.entries(STRICT_CLI)) {
       assert.equal(resolveCliAction(["--dry-run"], spec).kind, "error", script);
@@ -127,6 +138,14 @@ describe("#17292 refuseDryRun", () => {
     assert.equal(refuseDryRun(["--dry-run"], "x", undefined, quiet), true);
     assert.equal(refuseDryRun(["--dry-run=1"], "x", undefined, quiet), true);
     assert.equal(refuseDryRun(["--schedule"], "x", undefined, quiet), false);
+  });
+
+  it("com ensaio, --dry-run puro passa e com valor é recusado (#17300)", () => {
+    assert.equal(refuseDryRunValue(["261228", "--dry-run"], "x", quiet), false);
+    assert.equal(refuseDryRunValue(["--dry-run", "--force"], "x", quiet), false);
+    for (const argv of [["--dry-run="], ["--dry-run=false"], ["--dry-run", "261228"]]) {
+      assert.equal(refuseDryRunValue(argv, "x", quiet), true, argv.join(" "));
+    }
   });
 
   it("com ensaio default, só recusa a combinação com flag de escrita", () => {
