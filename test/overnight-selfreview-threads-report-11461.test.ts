@@ -211,7 +211,7 @@ describe("overnight-report-reconcile (#11461)", () => {
   });
 
   it("prsFromPlan e discoverRoundPrs (plano com pr: null, como na 261028)", () => {
-    assert.deepEqual(prsFromPlan({ issues: [{ pr: 5 }, { pr: "#7" }, { pr: null }] }), [5, 7]);
+    assert.deepEqual(prsFromPlan({ issues: [{ pr: 5 }, { pr: "#7" }, { pr: null }] }).map((p) => p.number), [5, 7]);
     const list = [
       { number: 11436, createdAt: "2026-10-28T03:00:00Z", body: "Closes #11433", isCrossRepository: false },
       { number: 11440, createdAt: "2026-10-28T03:10:00Z", body: "closes #11430, closes #11429" },
