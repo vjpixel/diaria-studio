@@ -73,7 +73,7 @@
  * de `distill-prompt-corrections.ts`.
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, resolve, join } from "node:path";
 import { checkCarouselTextOverflow } from "./invariant-checks/stage-4.ts";
@@ -727,6 +727,11 @@ export interface RunAgentRepetitionsOptions {
   producedFileAbsPath: string;
   /** Outros arquivos que o agent grava (ex.: prompt de imagem), apagados antes de cada repetição. */
   extraOutputAbsPaths?: string[];
+  /**
+   * Fora de `cwd`: antes de cada repetição, a saída da anterior é copiada para
+   * `{archiveDirAbs}/r{índice}/` (#17441). A última fica em `cwd`.
+   */
+  archiveDirAbs?: string;
   /** Diretório de fixture ABSOLUTO usado pelos graders (`03-social.md`/`_internal/02-draft.md`) — normalmente igual a `cwd`. */
   editionDirForGrading: string;
   rootDir: string;
@@ -856,6 +861,14 @@ export function runAgentRepetitions(opts: RunAgentRepetitionsOptions): AgentRunO
 
     const prompt = buildAgentReplayPrompt(opts.agentBody, opts.agent, opts.input);
     const maxTurns = opts.agent === "writer-destaque" ? WRITER_DESTAQUE_REPLAY_MAX_TURNS : SOCIAL_WRITER_REPLAY_MAX_TURNS;
+    if (i > 0 && opts.archiveDirAbs) {
+      const slot = join(opts.archiveDirAbs, `r${i - 1}`);
+      for (const out of [opts.producedFileAbsPath, ...(opts.extraOutputAbsPaths ?? [])]) {
+        if (!existsSync(out)) continue;
+        mkdirSync(slot, { recursive: true });
+        copyFileSync(out, join(slot, basename(out)));
+      }
+    }
     // Todas as repetições usam o mesmo diretório: sem apagar, a saída da anterior
     // contaria como desta (e o agent a leria antes de regravar) (#17360).
     for (const stale of [
