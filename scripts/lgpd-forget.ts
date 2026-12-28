@@ -6,14 +6,17 @@
  *
  *   npx tsx scripts/lgpd-forget.ts              # dry-run: só lê
  *   npx tsx scripts/lgpd-forget.ts --execute    # apaga e minimiza
+ *   npx tsx scripts/lgpd-forget.ts --desfazer              # simula a retirada do pedido
+ *   npx tsx scripts/lgpd-forget.ts --desfazer --execute    # retira (registro e lista da Clarice)
  *
  * O e-mail vem pela ENTRADA PADRÃO (digitado no prompt, ou redirecionado de um
  * arquivo), nunca por argumento: argumento fica no histórico do shell e na
  * lista de processos. Um endereço por linha, para quem usa mais de um. A saída
  * mascara os endereços e nada vai para o run-log.
  *
- * `--execute` e `--desfazer` (retira o pedido do registro) pedem cada endereço
- * duas vezes; `--execute` exige um dry-run do mesmo endereço nas últimas 24h.
+ * `--execute` pede cada endereço duas vezes; sem `--desfazer`, exige também um
+ * dry-run do mesmo endereço nas últimas 24h. A retirada gravada fica em
+ * `data/lgpd/forget-undo.jsonl` (hash, nunca o endereço).
  *
  * Saída 0 = stores tratados ou retidos com motivo. 1 = algum falhou, sobrou
  * dado ou não pôde ser verificado. 2 = uso inválido ou sem o dry-run exigido,
@@ -22,9 +25,9 @@
  */
 
 import { createHmac } from "node:crypto";
-import { existsSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/cli-args.ts";
@@ -34,6 +37,7 @@ import {
   FORGET_LEDGER_RELATIVE,
   forgetKeyFromEnv,
   hashForgetEmail,
+  hasForgetRequest,
   maskEmail,
   normalizeForgetEmail,
   redactEmails,
@@ -42,6 +46,7 @@ import {
 import {
   discoverSubject,
   findRetained,
+  previewClariceForget,
   removeClariceForget,
   runClariceStore,
   runDataFiles,
@@ -68,7 +73,7 @@ import {
 import { LGPD_STORES, storeSpec } from "./lib/lgpd-stores.ts";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../..");
-const USAGE = "uso: lgpd-forget.ts [--execute | --desfazer] [--data-dir DIR]  (o e-mail vem pela entrada padrão)";
+const USAGE = "uso: lgpd-forget.ts [--desfazer] [--execute] [--data-dir DIR]  (o e-mail vem pela entrada padrão)";
 const EMAIL_RE = /^[a-z0-9._+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
 export interface LgpdDeps {
@@ -83,6 +88,7 @@ export interface LgpdDeps {
 /** Terceiros e registros por hash que o comando não lê. */
 const UNCHECKED_STORES = ["stripe", "apoia-se", "millionverifier", "hotmart-abandono", "anuncios", "vote-dedup", "painel-cupons", "quiz-nivel"];
 
+const UNDO_LOG_RELATIVE = "lgpd/forget-undo.jsonl";
 const DRY_RUN_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** O que cada estado conta no veredito. Estado novo sem linha aqui não compila. */
@@ -118,6 +124,77 @@ async function readInput(twice: boolean): Promise<string> {
   return data;
 }
 
+/**
+ * #16499: retirada do pedido (a própria pessoa voltou a pedir cadastro). Simula
+ * por padrão. Na escrita, o registro do que foi feito começa ANTES: sem poder
+ * gravá-lo, nada é retirado.
+ */
+function runUndo(o: {
+  dataDir: string;
+  ledger: string;
+  emails: string[];
+  key: string;
+  execute: boolean;
+  log: (line: string) => void;
+}): number {
+  const { dataDir, ledger, emails, key, execute, log } = o;
+  const fail = (what: string, e: unknown) => {
+    log(`[falhou] ${what}: ${redactEmails((e as Error).message)}`);
+    return 1;
+  };
+  if (!execute) {
+    let registry: number;
+    let clarice: number;
+    try {
+      registry = emails.filter((e) => hasForgetRequest(ledger, e, key)).length;
+      clarice = previewClariceForget(dataDir, emails);
+    } catch (e) {
+      return fail("simulação da retirada", e);
+    }
+    log(`SIMULAÇÃO, nada foi alterado: ${registry} pedido(s) a retirar do registro, ${clarice} da lista de esquecimento da Clarice.`);
+    if (registry + clarice === 0) return 3;
+    log("para aplicar: --desfazer --execute.");
+    return 0;
+  }
+
+  const logFile = join(dataDir, UNDO_LOG_RELATIVE);
+  const hashes = emails.map((e) => hashForgetEmail(e, key));
+  const record = (entry: Record<string, unknown>) => {
+    mkdirSync(dirname(logFile), { recursive: true });
+    appendFileSync(logFile, JSON.stringify({ v: 1, at: new Date().toISOString(), hashes, ...entry }) + "\n", "utf8");
+  };
+  try {
+    record({ status: "iniciado" });
+  } catch (e) {
+    return fail("registro da retirada (nada foi retirado)", e);
+  }
+
+  let removed = 0;
+  let clarice = 0;
+  let failed = false;
+  try {
+    for (const e of emails) removed += removeForgetRequest(ledger, e, key);
+    log(removed ? `${removed} pedido(s) retirado(s) do registro.` : "não há pedido registrado para o endereço.");
+  } catch (e) {
+    failed = fail("registro", e) === 1;
+  }
+  if (!failed) {
+    try {
+      clarice = removeClariceForget(dataDir, emails);
+      if (clarice) log("retirado da lista de esquecimento da Clarice. A blacklist na Brevo continua: liberar no painel.");
+    } catch (e) {
+      failed = fail("lista de esquecimento da Clarice (rodar de novo)", e) === 1;
+    }
+  }
+  try {
+    record({ status: failed ? "falhou" : "ok", registry_removed: removed, clarice_removed: clarice });
+  } catch (e) {
+    return fail("registro do resultado da retirada", e);
+  }
+  if (failed) return 1;
+  return removed || clarice ? 0 : 3;
+}
+
 export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDeps = {}): Promise<number> {
   const log = deps.log ?? ((line: string) => console.log(line));
   let execute = false;
@@ -136,14 +213,14 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
   if (!deps.env) loadProjectEnv();
   const env = deps.env ?? process.env;
 
-  const typed = (deps.input ?? (await readInput(execute || undo))).split(/[\s,;]+/).filter(Boolean).map((e) => e.toLowerCase());
+  const typed = (deps.input ?? (await readInput(execute))).split(/[\s,;]+/).filter(Boolean).map((e) => e.toLowerCase());
   const emails = [...new Set(typed)];
   if (emails.length === 0 || emails.some((e) => !EMAIL_RE.test(e))) {
     log("entrada sem e-mail válido; nada foi feito.");
     return 2;
   }
   // Proteção contra erro de digitação em tudo que escreve.
-  if ((execute || undo) && emails.some((e) => typed.filter((t) => t === e).length < 2)) {
+  if (execute && emails.some((e) => typed.filter((t) => t === e).length < 2)) {
     log("para escrever, informe cada endereço duas vezes, igual; nada foi feito.");
     return 2;
   }
@@ -161,23 +238,7 @@ export async function main(argv: string[] = process.argv.slice(2), deps: LgpdDep
       log("sem LGPD_FORGET_KEY nem POLL_SECRET; nada foi feito.");
       return 1;
     }
-    let removed = 0;
-    try {
-      for (const e of emails) removed += removeForgetRequest(ledger, e, key);
-    } catch (e) {
-      log(`[falhou] registro: ${redactEmails((e as Error).message)}`);
-      return 1;
-    }
-    log(removed ? `${removed} pedido(s) retirado(s) do registro.` : "não há pedido registrado para o endereço.");
-    let clarice = 0;
-    try {
-      clarice = removeClariceForget(dataDir, emails);
-    } catch (e) {
-      log(`[falhou] lista de esquecimento da Clarice (rodar de novo): ${redactEmails((e as Error).message)}`);
-      return 1;
-    }
-    if (clarice) log("retirado da lista de esquecimento da Clarice. A blacklist na Brevo continua: liberar no painel.");
-    return removed || clarice ? 0 : 3;
+    return runUndo({ dataDir, ledger, emails, key, execute, log });
   }
 
   const subject: Subject = {

@@ -45,6 +45,7 @@
  *         (colunas email,NOME,TIER,IS_SEED) — gerados por clarice-build-edition-sends.ts
  */
 
+import { dropForgottenCsvRows } from "./lib/clarice-forget.ts"; // #16499
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import Papa from "papaparse";
@@ -187,7 +188,7 @@ export function buildPlan(label: string, cycle: string, only: number[] | null): 
     if (!existsSync(path)) {
       throw new Error(`envio faltando: ${path} — rode 'clarice-build-edition-sends.ts --cycle ${cycle}' antes.`);
     }
-    const { csv, count } = toImportCsv(readFileSync(path, "utf-8"));
+    const { csv, count } = toImportCsv(dropForgottenCsvRows(readFileSync(path, "utf-8"))); // #16499
     plans.push({
       n: s.n,
       day: s.day,

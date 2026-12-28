@@ -39,6 +39,7 @@ import { fileURLToPath } from "node:url";
 import { runAndRecordSendRun, confirmOrCleanUpScheduledLot, isKitAlreadySentError, isKitNotFoundError, cancelKitLot, extractKitAccountId } from "../scripts/onboarding-kit-transport-run.ts";
 import { recordKitSendRun, type OnboardingKitLot } from "../scripts/lib/onboarding-kit-transport.ts";
 import { KitApiError } from "../scripts/lib/kit-client.ts";
+import { appendForgetRequest } from "../scripts/lib/lgpd-forget-ledger.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = resolve(ROOT, "scripts", "onboarding-kit-transport-run.ts");
@@ -51,11 +52,11 @@ function fingerprintRealStore(): string | null {
 
 type MockOpts = MockKitOnboardingOpts;
 
-function runExecutor(args: string[], kitUrl: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
+function runExecutor(args: string[], kitUrl: string, env: Record<string, string> = {}): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(process.execPath, ["--import", "tsx", SCRIPT, ...args], {
       cwd: ROOT,
-      env: { ...process.env, KIT_API_KEY: "fixture_fake_kit_key_do_not_use", KIT_API_URL: kitUrl },
+      env: { ...process.env, KIT_API_KEY: "fixture_fake_kit_key_do_not_use", KIT_API_URL: kitUrl, ...env },
       timeout: 60_000,
     });
     let stdout = "";
@@ -887,5 +888,26 @@ describe("#7922 — contadores da rodada --send do executor Kit (alimentam o ala
 
   it("store real de produção intocado", () => {
     assert.equal(fingerprintRealStore(), realBefore);
+  });
+});
+
+describe("#16499 — executor Kit não envia para quem pediu exclusão", () => {
+  it("pedido registrado: nenhum lote, nenhuma tag nem broadcast; registro ilegível: rodada falha", async () => {
+    const t = setup();
+    const ledger = join(t.dir, "forget-ledger.jsonl");
+    appendForgetRequest(ledger, "n501@example.com", "segredo-de-teste", "2026-11-01", "teste");
+    const env = { LGPD_FORGET_LEDGER_PATH: ledger, LGPD_FORGET_KEY: "segredo-de-teste" };
+    await withMock({}, async (url, hits) => {
+      const r = await runExecutor(t.args, url, env);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stderr, /1 pulado\(s\) por LGPD/);
+      assert.equal(Object.keys(t.readKt().lots).length, 0);
+      assert.ok(!hits.some((h) => /POST .*(tags|broadcasts)/.test(h)), hits.join(", "));
+
+      const bad = await runExecutor(t.args, url, { ...env, LGPD_FORGET_KEY: "outra-chave" });
+      assert.notEqual(bad.status, 0);
+      assert.equal(Object.keys(t.readKt().lots).length, 0);
+    });
+    rmSync(t.dir, { recursive: true, force: true });
   });
 });
