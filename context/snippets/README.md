@@ -76,7 +76,7 @@ nos dois slots. Abaixo do mínimo cada box de livro concorre sozinho. O Stage 2
 quebrado.
 
 **Nota de cada caixa (#16310).** A seleção automática dá a cada candidata a nota
-`cliques por mil x valor por clique x tempo x novidade x prazo`
+`cliques por mil x valor por clique x tempo x novidade x prazo x tema`
 (`scripts/lib/diaria/box-score.ts`) e escolhe as duas maiores:
 
 - **cliques por mil** destinatários nas edições anteriores, puxados para a média
@@ -87,7 +87,15 @@ quebrado.
   na nota. Caixa sem linha usa a mediana e avisa no gate 4;
 - **tempo**: edições desde a última aparição, ao quadrado (nunca saiu = 10);
 - **novidade**: 2 enquanto a caixa tem menos de 3 aparições;
-- **prazo**: de 1 a 2 nos 7 dias antes do `expires:`.
+- **prazo**: de 1 a 2 nos 7 dias antes do `expires:`;
+- **tema**: 1,1 com um termo do `tema:` do header nos títulos dos destaques da
+  edição, 1,2 (teto) com dois ou mais; nunca rebaixa. Campo opcional, ex.:
+  `tema: regulação, regulation, TSE`: termos separados por vírgula, palavra ou
+  expressão inteira, sem caixa nem acento. Os destaques são lidos pelo título da
+  fonte (`01-approved-capped.json`), muitas vezes em inglês: vale pôr os dois
+  idiomas. Sem `tema:` o fator é 1. Evitar termo genérico ("IA", "modelo").
+  Numa caixa que concorre em grupo (livros, níveis de apoio), vale o `tema:`
+  do membro da vez.
 
 Candidatas: caixas da diária com histórico ou com
 `categoria:` de Divulgação, Apoio, Recomendação de Leitura, Retrospectiva ou
