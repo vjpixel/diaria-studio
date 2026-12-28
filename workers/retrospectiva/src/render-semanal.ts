@@ -14,20 +14,28 @@ function pagina(produto: SemanalProduto, corpo: string): string {
   return shell(`diar.ia.br — ${SEMANAIS[produto].nome}`, corpo);
 }
 
-/** Sem identificação: form de e-mail, ou "use o link do e-mail" com o `?email=` desligado. */
-export function renderSemanalEntrada(produto: SemanalProduto, data: string, aceitaEmail: boolean, formulario = ""): string {
+/**
+ * Sem identificação: form de e-mail (`enviaLink`: pede o link por `POST`,
+ * #16508), ou "use o link do e-mail" sem envio e com o `?email=` desligado.
+ */
+export function renderSemanalEntrada(
+  produto: SemanalProduto,
+  data: string,
+  aceitaEmail: boolean,
+  enviaLink = false,
+): string {
   const { nome, quem } = SEMANAIS[produto];
   const intro = `<h1>${nome}</h1>
     <p>O ${nome} é a recompensa de quem apoia a diar.ia.br ${quem}.`;
-  if (!aceitaEmail) {
-    return pagina(produto, `${intro} Para abrir, use o link da sua página de apoiador.</p>${formulario}${APOIAR}`);
+  if (!enviaLink && !aceitaEmail) {
+    return pagina(produto, `${intro} Para abrir, use o link da sua página de apoiador.</p>${APOIAR}`);
   }
   return pagina(
     produto,
-    `${intro} Digite o e-mail que você usa para apoiar:</p>
-    <form method="GET" action="/${produto}/${data}">
+    `${intro} Digite o e-mail que você usa para apoiar${enviaLink ? " e mandamos o link de acesso para ele" : ""}:</p>
+    <form method="${enviaLink ? "POST" : "GET"}" action="/${produto}/${data}">
       <input type="email" name="email" placeholder="seu@email.com" required />
-      <button class="button" type="submit">Abrir a edição</button>
+      <button class="button" type="submit">${enviaLink ? "Receber o link" : "Abrir a edição"}</button>
     </form>${APOIAR}`,
   );
 }

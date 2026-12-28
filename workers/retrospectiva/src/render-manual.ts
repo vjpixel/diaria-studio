@@ -87,15 +87,15 @@ export function shell(title: string, bodyHtml: string): string {
 </html>`;
 }
 
-/** Form "já apoia? entre com seu e-mail" (sem `?email=`). */
-export function renderManualEmailForm(aamm: string): string {
+/** Form "já apoia? entre com seu e-mail"; `enviaLink` como em `renderEmailForm` (#16508). */
+export function renderManualEmailForm(aamm: string, enviaLink = false): string {
   const action = `/manual-de-bolso/${encodeURIComponent(aamm)}`;
   const body = `
     <h1>Manual de Bolso ${escHtml(mesExtenso(aamm))}</h1>
-    <p>O Manual de Bolso é a recompensa de quem apoia a diar.ia.br no Conselho e no Núcleo, a partir de R$ 25/mês. Digite o e-mail que você usa para apoiar:</p>
-    <form method="GET" action="${escHtml(action)}">
+    <p>O Manual de Bolso é a recompensa de quem apoia a diar.ia.br no Conselho e no Núcleo, a partir de R$ 25/mês. Digite o e-mail que você usa para apoiar${enviaLink ? " e mandamos o link de acesso para ele" : ""}:</p>
+    <form method="${enviaLink ? "POST" : "GET"}" action="${escHtml(action)}">
       <input type="email" name="email" placeholder="seu@email.com" required />
-      <button class="button" type="submit">Abrir o guia</button>
+      <button class="button" type="submit">${enviaLink ? "Receber o link" : "Abrir o guia"}</button>
     </form>
     <p class="muted">Ainda não apoia? <a href="${APOIASE_URL}">Conheça o apoia.se da diar.ia.br</a>.</p>
   `;
@@ -107,11 +107,10 @@ export function renderManualEmailForm(aamm: string): string {
  * (`APOIO_GATE_ACCEPT_EMAIL = "false"`). A entrada é o link mágico do e-mail
  * de entrega do guia, que já leva o token.
  */
-export function renderManualUseEmailLink(aamm: string, formulario = ""): string {
+export function renderManualUseEmailLink(aamm: string): string {
   const body = `
     <h1>Manual de Bolso ${escHtml(mesExtenso(aamm))}</h1>
     <p>O Manual de Bolso é a recompensa de quem apoia a diar.ia.br no Conselho e no Núcleo, a partir de R$ 25/mês. Para abrir, use o link do e-mail do guia que a diar.ia.br mandou para você: ele já identifica o seu apoio, sem senha.</p>
-    ${formulario}
     <p class="muted">Ainda não apoia? <a href="${APOIASE_URL}">Conheça o apoia.se da diar.ia.br</a>.</p>
   `;
   return shell(`diar.ia.br — Manual de Bolso ${mesExtenso(aamm)}`, body);
