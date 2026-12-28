@@ -3,9 +3,10 @@
  *
  * Entrada dos gates de APOIO para quem não tem o link: `POST` no próprio path
  * do conteúdo com `email` manda o link mágico por e-mail. A resposta é SEMPRE a
- * mesma (apoiador, não apoiador, e-mail inválido, limite estourado, falha de
- * envio, envio não configurado), e o trabalho roda depois dela (`waitUntil`),
- * para o tempo de resposta não revelar quem apoia.
+ * mesma (apoiador, não apoiador, e-mail inválido, limite estourado, conteúdo não
+ * publicado, falha de envio, envio não configurado): um 303 para
+ * `ENTRADA_RECEBIDO_PATH`, para recarregar não reenviar (#17248). O trabalho
+ * roda depois dela (`waitUntil`), para o tempo de resposta não revelar quem apoia.
  *
  * Sem `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `ALLOWLIST`, `RATE_LIMIT` ou
  * `ENTRADA_LIMITER` nada é enviado e o log nomeia o que falta; as páginas não
@@ -31,14 +32,16 @@ import { parseAllowlist, decideApoioGate } from "./gate-apoio.ts";
 import {
   isManualDeBolsoPath,
   classifyManualDeBolsoPath,
+  manualDeBolsoKvKey,
   MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY,
 } from "../../../scripts/lib/shared/manual-de-bolso.ts";
-import { SEMANAIS, semanalDataDoPath, semanalProdutoDoPath } from "../../../scripts/lib/shared/semanais-apoio.ts";
+import { SEMANAIS, semanalDataDoPath, semanalKvKey, semanalProdutoDoPath } from "../../../scripts/lib/shared/semanais-apoio.ts";
 import { classifyRetrospectivaPath } from "../../../scripts/lib/shared/retrospectiva-path.ts";
 import { sha256Hex } from "../../../scripts/lib/shared/subscriber-verify.ts";
 import { checkKvDistinctRateLimit, clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts";
 import { ENTRADA_LIMITER_NAME, type Reserva } from "./entrada-limiter.ts"; // #16863
 import { creditosBrevo } from "../../../scripts/lib/shared/hotmart-boas-vindas.ts"; // #17389
+import { ENTRADA_TETO_KV_TTL_SEC, entradaTetoGlobalKey } from "../../../scripts/lib/shared/entrada-teto-alarm-key.ts"; // #17248
 
 export const ENTRADA_TOKEN_KV_PREFIX = "entradatoken:";
 /** Mesmo prazo do cookie de identidade: o link não vence antes da sessão dele. */
@@ -46,8 +49,12 @@ export const ENTRADA_TOKEN_TTL_SEC = 30 * 24 * 60 * 60;
 /** E-mails DIFERENTES por IP por hora (IP compartilhado é comum). */
 export const ENTRADA_IP_LIMIT = 8;
 export const ENTRADA_IP_WINDOW_SEC = 60 * 60;
+/** Página fixa para onde todo `POST` redireciona: nada do pedido vai na URL. */
+export const ENTRADA_RECEBIDO_PATH = "/pedido-recebido";
 
 export interface EntradaEnv {
+  /** Conteúdo publicado: só se manda link para o que está aqui (#17248). */
+  ARTICLES: KVNamespace;
   ALLOWLIST?: KVNamespace;
   RATE_LIMIT?: KVNamespace;
   ENTRADA_LIMITER?: DurableObjectNamespace;
@@ -60,6 +67,8 @@ export interface EntradaAlvo {
   /** Path canônico que o link abre. */
   path: string;
   allowlistKey: string;
+  /** Chave do conteúdo no KV `ARTICLES`. */
+  conteudoKey: string;
 }
 
 /** Nomes dos secrets/bindings que o envio exige. */
@@ -83,20 +92,36 @@ export function entradaDisponivel(env: EntradaEnv): boolean {
 export function resolveEntradaAlvo(pathname: string): EntradaAlvo | null {
   if (isManualDeBolsoPath(pathname)) {
     const manual = classifyManualDeBolsoPath(pathname);
-    return manual ? { path: `/manual-de-bolso/${manual.aamm}`, allowlistKey: MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY } : null;
+    return manual
+      ? {
+          path: `/manual-de-bolso/${manual.aamm}`,
+          allowlistKey: MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY,
+          conteudoKey: manualDeBolsoKvKey(manual.aamm, "html"),
+        }
+      : null;
   }
   const produto = semanalProdutoDoPath(pathname);
   if (produto) {
     const data = semanalDataDoPath(pathname);
-    return data ? { path: `/${produto}/${data}`, allowlistKey: SEMANAIS[produto].allowlistKey } : null;
+    return data
+      ? { path: `/${produto}/${data}`, allowlistKey: SEMANAIS[produto].allowlistKey, conteudoKey: semanalKvKey(produto, data) }
+      : null;
   }
   const classified = classifyRetrospectivaPath(pathname);
   if (!classified || classified.gate !== "apoio-mantenedor") return null;
-  return { path: `/${classified.slug}`, allowlistKey: "emails" };
+  return { path: `/${classified.slug}`, allowlistKey: "emails", conteudoKey: `article:${classified.slug}` };
 }
 
-/** A mesma página para todo `POST`: não revela se houve envio nem por que não. */
+/** A resposta de todo `POST`: não revela se houve envio nem por que não. */
 export function respostaNeutra(): Response {
+  return new Response(null, {
+    status: 303,
+    headers: { Location: ENTRADA_RECEBIDO_PATH, "Cache-Control": "private, no-store" },
+  });
+}
+
+/** A página de `ENTRADA_RECEBIDO_PATH`: recarregar é um `GET`, não pede nada. */
+export function paginaPedidoRecebido(): Response {
   const body = `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -153,13 +178,30 @@ async function enviarLink(
   }
   if (decideApoioGate(email, allowlist).state !== "allowed") return;
 
+  // #17248: link para o que não existe daria 404 e gastaria cota. Erro de leitura propaga.
+  if (!(await env.ARTICLES.get(alvo.conteudoKey))) {
+    console.error(`[retrospectiva] entrada: ${alvo.path} não está publicado, link não enviado`);
+    return;
+  }
+
   // Fail-closed: erro do Durable Object propaga e nada é enviado.
   const limiter = env.ENTRADA_LIMITER!.get(env.ENTRADA_LIMITER!.idFromName(ENTRADA_LIMITER_NAME));
   const chamar = (op: string, body: unknown) =>
     limiter.fetch(`https://entrada-limiter${op}`, { method: "POST", body: JSON.stringify(body) });
   const reserva = (await (await chamar("/reserve", { hash })).json()) as Reserva;
   if (!reserva.ok) {
-    if (reserva.motivo === "global") console.error("[retrospectiva] entrada: teto global de envios atingido");
+    if (reserva.motivo === "global") {
+      console.error("[retrospectiva] entrada: teto global de envios atingido");
+      // #17248: marca do dia, lida pelo alarme (`scripts/worker-dlq-alarm.ts`).
+      const dia = new Date().toISOString().slice(0, 10);
+      try {
+        // Só a 1ª recusa do dia grava: o KV limita a escrita por chave.
+        const chave = entradaTetoGlobalKey(dia);
+        if (!(await rateKv.get(chave))) await rateKv.put(chave, "1", { expirationTtl: ENTRADA_TETO_KV_TTL_SEC });
+      } catch {
+        console.error("[retrospectiva] entrada: marca do teto global não gravada, o alarme não vai ver");
+      }
+    }
     return;
   }
 

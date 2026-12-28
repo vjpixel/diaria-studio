@@ -68,6 +68,7 @@ import {
   redactLogValues,
   type PersistedMatchSignals,
 } from "../../../scripts/lib/shared/meta-capi.ts"; // #5504, #7776, #8388, #8572, #10230, #8543, #10393
+import { clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts"; // #17248
 import { resolveVisitorId, warnExternalIdFieldMissingOnce } from "../../../scripts/lib/shared/visitor-id.ts"; // #8978
 import { applyKitSignupOriginField } from "../../../scripts/lib/shared/kit-signup-origin.ts"; // #6048
 import { isBotSignup, isDirectSignupCountry, signupCountry } from "../../../scripts/lib/shared/signup-policy.ts"; // #8548/#16560
@@ -1128,10 +1129,7 @@ export async function handleJogarSubscribe(
     return json({ ok: false, error: "signup_blocked" }, 403, env);
   }
 
-  const ip =
-    request.headers.get("CF-Connecting-IP") ||
-    request.headers.get("X-Forwarded-For") ||
-    "";
+  const ip = clientIpFromRequest(request); // chave de limite (#17248)
   const rl = await checkSubscribeRateLimit(env.POLL, ip);
   if (!rl.allowed) return json({ ok: false, error: "rate_limited" }, 429, env);
 

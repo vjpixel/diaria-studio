@@ -21,6 +21,8 @@
  *
  * #16388: também acusa o teto diário de links mágicos do Worker `poll`
  * (`lib/magic-link-limit-alarm.ts`, lê o KV com o `wrangler`).
+ * #17248: e o teto global de links de acesso do Worker `retrospectiva`
+ * (`lib/retrospectiva-entrada-limit-alarm.ts`).
  *
  * Estado: `data/worker-dlq-alarm/alarm-issues.json`.
  */
@@ -38,7 +40,12 @@ import {
 } from "./lib/alarm-issues.ts";
 import { resolveSocialWorkerToken, resolveSocialWorkerUrlFromRoot } from "./lib/worker-queue-client.ts";
 import { fetchWorkerDlq, fetchWorkerVideoFallbacks } from "./verify-social-worker-dispatch.ts";
-import { wranglerKvGet } from "./lib/poll-kv.ts";
+import { wranglerKvGet, wranglerKvGetFrom } from "./lib/poll-kv.ts";
+import {
+  buildEntradaLimitFindings,
+  EntradaLimitAlarmError,
+  RETROSPECTIVA_RATE_LIMIT_KV_ID,
+} from "./lib/retrospectiva-entrada-limit-alarm.ts";
 import { buildMagicLinkLimitFindings, MagicLinkAlarmError } from "./lib/magic-link-limit-alarm.ts";
 import { DLQ_ALARM_LOOKBACK_DAYS, buildDlqAlarmFindings, buildVideoFallbackFindings, type DlqAlarmItem } from "./lib/worker-dlq-alarm.ts";
 
@@ -56,14 +63,25 @@ export const CLI_SPEC: CliSpec = {
   numeric: ["lookback-days"],
 };
 
-async function main(): Promise<number> {
-  const argv = process.argv.slice(2);
+/** Leituras e registro de `main`, trocáveis no teste (#17248). */
+export interface MainDeps {
+  argv?: string[];
+  worker?: { url: string; token: string };
+  fetchDlq?: typeof fetchWorkerDlq;
+  fetchFallbacks?: typeof fetchWorkerVideoFallbacks;
+  pollGet?: (key: string) => string | null;
+  retroGet?: (key: string) => string | null;
+  register?: (f: AlarmFinding[]) => boolean;
+}
+
+export async function main(deps: MainDeps = {}): Promise<number> {
+  const argv = deps.argv ?? process.argv.slice(2);
   const cliExit = applyCliAction(argv, CLI_SPEC);
   if (cliExit !== null) return cliExit;
-  loadProjectEnv(ROOT);
+  if (!deps.worker) loadProjectEnv(ROOT);
 
-  const workerUrl = resolveSocialWorkerUrlFromRoot(ROOT, { emptyEnvFallsThrough: true });
-  const token = resolveSocialWorkerToken();
+  const workerUrl = deps.worker?.url ?? resolveSocialWorkerUrlFromRoot(ROOT, { emptyEnvFallsThrough: true });
+  const token = deps.worker?.token ?? resolveSocialWorkerToken();
   if (!workerUrl || !token) {
     console.error(`${LOG_PREFIX} DIARIA_LINKEDIN_CRON_URL/TOKEN ausente: a DLQ NÃO foi lida, nenhuma falha de post pode ser acusada.`);
     return 1;
@@ -71,7 +89,7 @@ async function main(): Promise<number> {
 
   let items: DlqAlarmItem[];
   try {
-    const resp = await fetchWorkerDlq(workerUrl, token);
+    const resp = await (deps.fetchDlq ?? fetchWorkerDlq)(workerUrl, token);
     items = Array.isArray(resp.items) ? (resp.items as DlqAlarmItem[]) : [];
   } catch (e) {
     console.error(`${LOG_PREFIX} GET /dlq falhou: ${(e as Error).message}`);
@@ -85,7 +103,7 @@ async function main(): Promise<number> {
   let failed = false;
   let fallbacks: ReturnType<typeof buildVideoFallbackFindings> = [];
   try {
-    fallbacks = buildVideoFallbackFindings(await fetchWorkerVideoFallbacks(workerUrl, token), { now: new Date(), lookbackDays });
+    fallbacks = buildVideoFallbackFindings(await (deps.fetchFallbacks ?? fetchWorkerVideoFallbacks)(workerUrl, token), { now: new Date(), lookbackDays });
   } catch (e) {
     failed = true;
     console.error(`${LOG_PREFIX} GET /video-fallbacks falhou: ${(e as Error).message}`);
@@ -99,9 +117,12 @@ async function main(): Promise<number> {
   findings.push(...fallbacks);
   // #16388: teto global de links mágicos (KV do Worker `poll`), lido só depois
   // de registrar os achados da DLQ.
-  const register = hasFlag(process.argv, "dry-run") ? printDryRun : applyFindings;
-  const ok = registerThenReadExtra(findings, () => buildMagicLinkLimitFindings(wranglerKvGet, new Date()), register);
-  return failed || !ok ? 1 : 0;
+  const register = deps.register ?? (hasFlag(argv, "dry-run") ? printDryRun : applyFindings);
+  const pollGet = deps.pollGet ?? wranglerKvGet;
+  const ok = registerThenReadExtra(findings, () => buildMagicLinkLimitFindings(pollGet, new Date()), register);
+  const retroGet = deps.retroGet ?? wranglerKvGetFrom(RETROSPECTIVA_RATE_LIMIT_KV_ID);
+  const retroOk = readThenRegister(() => buildEntradaLimitFindings(retroGet, new Date()), register);
+  return failed || !ok || !retroOk ? 1 : 0;
 }
 
 /**
@@ -114,14 +135,20 @@ export function registerThenReadExtra(
   readExtra: () => AlarmFinding[],
   register: (f: AlarmFinding[]) => boolean,
 ): boolean {
-  let ok = register(findings);
+  const ok = register(findings);
+  return readThenRegister(readExtra, register) && ok;
+}
+
+/** Lê uma fonte extra e registra o que achar; `false` se algo falhou. */
+export function readThenRegister(readExtra: () => AlarmFinding[], register: (f: AlarmFinding[]) => boolean): boolean {
+  let ok = true;
   let extra: AlarmFinding[];
   try {
     extra = readExtra();
   } catch (e) {
-    console.error(`${LOG_PREFIX} leitura do teto de links mágicos falhou: ${(e as Error).message}`);
+    console.error(`${LOG_PREFIX} leitura de teto de links mágicos falhou: ${(e as Error).message}`);
     ok = false;
-    extra = e instanceof MagicLinkAlarmError ? e.findings : [];
+    extra = e instanceof MagicLinkAlarmError || e instanceof EntradaLimitAlarmError ? e.findings : [];
   }
   return extra.length > 0 ? register(extra) && ok : ok;
 }
@@ -152,5 +179,5 @@ function applyFindings(findings: AlarmFinding[]): boolean {
 
 if (isMainModule(import.meta.url)) {
   // #9911: exitCode, não process.exit — no Windows o exit logo após o fetch sai 127.
-  runCli(main, { onError: (e) => console.error(`${LOG_PREFIX} erro: ${(e as Error).message}`) });
+  runCli(() => main(), { onError: (e) => console.error(`${LOG_PREFIX} erro: ${(e as Error).message}`) });
 }

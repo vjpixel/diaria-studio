@@ -68,6 +68,7 @@
  *   POST /{path de apoio}  → `email` no form: manda o link mágico e responde
  *                            sempre igual (#16373, `entrada.ts`); `Origin` de
  *                            outro site não envia nada (#16508)
+ *   GET /pedido-recebido   → a página para onde esse `POST` redireciona (303, #17248)
  *   * outros métodos       → 405
  */
 import { normalizeEmail, decideCadastroGate } from "./gate-cadastro.ts";
@@ -114,8 +115,10 @@ import {
   renderRetrospectivaIndexPage,
 } from "../../../scripts/lib/shared/retrospectiva-index.ts"; // #12032
 import {
+  ENTRADA_RECEBIDO_PATH,
   ENTRADA_TOKEN_KV_PREFIX,
   entradaDisponivel,
+  paginaPedidoRecebido,
   handleEntradaPost,
   resolveEntradaAlvo,
   respostaNeutra,
@@ -770,12 +773,13 @@ export const RETRO_ID_COOKIE = "__Host-diaria_retro_id";
 const RETRO_ID_PARAMS = [APOIO_GATE_TOKEN_QUERY_PARAM, "email"] as const;
 const RETRO_ID_TTL_SEC = 30 * 24 * 60 * 60;
 
-/** Páginas com gate: host canônico, fora o índice, o sitemap e o robots. */
+/** Páginas com gate: host canônico, fora o índice, o sitemap, o robots e a
+ *  confirmação do pedido de link. */
 function isGatedPageRequest(request: Request, url: URL): boolean {
   return (
     (request.method === "GET" || request.method === "HEAD") &&
     url.host === new URL(RETROSPECTIVA_HOST).host &&
-    !["/", "/sitemap.xml", "/robots.txt"].includes(url.pathname)
+    !["/", "/sitemap.xml", "/robots.txt", ENTRADA_RECEBIDO_PATH].includes(url.pathname)
   );
 }
 
@@ -877,6 +881,7 @@ async function routeRequest(request: Request, env: Env, ctx?: ExecutionContext):
   }
   if (url.pathname === "/sitemap.xml") return sitemapResponse();
   if (url.pathname === "/robots.txt") return robotsResponse();
+  if (url.pathname === ENTRADA_RECEBIDO_PATH) return paginaPedidoRecebido();
   return handleGet(request, env);
 }
 

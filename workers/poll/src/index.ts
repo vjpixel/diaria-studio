@@ -1934,7 +1934,7 @@ function handleRobotsTxt(): Response {
 // period — todos URLs antigos com TTL 12h já expiraram. Keys no KV ainda
 // existem mas inacessíveis via Worker (KV TTL eventually expira sozinho).
 
-import { checkKvRateLimit } from "../../../scripts/lib/shared/rate-limit.ts"; // #16388
+import { checkKvRateLimit, rateLimitIpKey } from "../../../scripts/lib/shared/rate-limit.ts"; // #16388
 import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 import {
   hardenIdentityResponse,
@@ -2081,7 +2081,7 @@ const isolateHits = { minute: -1, counts: new Map<string, number>() };
  * excesso.
  */
 export async function isIpRateLimited(request: Request, kv: KVNamespace, route: "vote" | "setname", now: number = Date.now()): Promise<boolean> {
-  const ip = request.headers.get("CF-Connecting-IP");
+  const ip = rateLimitIpKey(request.headers.get("CF-Connecting-IP") ?? ""); // #17248: IPv6 por /64
   if (!ip) return false;
   const minute = Math.floor(now / 60_000);
   if (isolateHits.minute !== minute) {

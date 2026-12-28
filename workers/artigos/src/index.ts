@@ -31,6 +31,7 @@
  */
 import { renderGatePage } from "./gate-page.ts";
 import { checkApoioGate, checkGateRateLimit } from "./apoio-gate.ts";
+import { clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts";
 import { clearSessionCookieHeader, issueSessionCookie, readSessionEmail } from "./cookie.ts";
 import { articleForPath, articlePathForSlug, gatedArticlePaths, type GatedArticle } from "./gated-articles.ts";
 import { parseCicloVotacao } from "./voto-tema-core.ts";
@@ -119,7 +120,7 @@ async function handleGateVerify(request: Request, env: Env): Promise<Response> {
   const email = typeof body.email === "string" ? body.email.trim() : "";
   if (!email || !email.includes("@")) return json({ ok: false, error: "invalid_email" }, 400);
 
-  const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "";
+  const ip = clientIpFromRequest(request); // chave de limite (#17248)
   const rl = await checkGateRateLimit(env.ARTIGOS_APOIO_NIVEL, ip);
   if (!rl.allowed) return json({ ok: false, error: "rate_limited" }, 429);
 
