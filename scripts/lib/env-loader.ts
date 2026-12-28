@@ -231,7 +231,7 @@ export function loadProjectEnv(rootOverride?: string): string[] {
   if (existsSync(envFile)) {
     adoptDotenvForSystemdParsedKeys(envFile);
     warnOnEnvDivergence(envFile);
-    dotenvConfig({ path: envFile, override: false });
+    dotenvConfig({ path: envFile, override: false, quiet: true });
     loaded.push(envFile);
   }
 

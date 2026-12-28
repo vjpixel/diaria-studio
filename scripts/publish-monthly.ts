@@ -64,7 +64,7 @@ import { resolveImageGenerator } from "./lib/image-backends.ts"; // #16125
 import { config as dotenvConfig } from "dotenv";
 // override: true necessário pois shell pode ter CLOUDFLARE_ACCOUNT_ID=<placeholder> setado,
 // e dotenv sem override não sobrescreve vars já existentes no processo.
-dotenvConfig({ override: true });
+dotenvConfig({ override: true, quiet: true });
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
