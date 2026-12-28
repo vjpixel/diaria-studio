@@ -90,6 +90,25 @@ def repete(x, y):
     return float(np.abs(x - y).mean()) <= 0.3 * float(np.abs(x).mean())
 
 
+def linha_continua(deitada, a, b, i):
+    """Troca o corte `i` quando ele caiu em pincelada solta e há uma linha contínua entre `a` e `b` (#17281).
+
+    Cobertura é a fração das colunas que saltam mais que o dobro do entorno. A emenda atravessa a folha; um objeto
+    que muda de painel pode anular a nota dela pela borda espelhada, e sobra a pincelada. Limiares medidos nas folhas
+    da 261223 e 261224: corte errado em pincelada cobre até 0,22; emenda real, 0,35 ou mais."""
+    topo = max(0, a - 12)
+    d = np.abs(np.diff(deitada[topo : b + 14].astype(np.float32), axis=0)).mean(axis=2)
+
+    def cobertura(s):
+        s -= topo
+        return float((d[s] > 2 * np.median(d[max(0, s - 12) : s + 13], axis=0) + 2).mean())
+
+    if max(cobertura(s) for s in (i - 1, i, i + 1)) >= 0.25:
+        return i
+    melhor = max(range(a, b), key=cobertura)
+    return melhor if cobertura(melhor) >= 0.35 else i
+
+
 def paineis(im, n, m):
     """Corta a folha n x n na emenda real, que o gerador desloca até ~2%."""
     h, w = im.shape[:2]
@@ -117,7 +136,8 @@ def paineis(im, n, m):
                 # O peso só desempata: emenda deslocada 2% ainda vale 0,4.
                 nota.append(max(0.0, d[i] - ref) * np.exp(-((off / (tam * 0.015)) ** 2) / 2))
             j = int(np.argmax(nota))
-            cortes.append(emenda_deslocada(saltos, d, a, b, a + j, t) + 1 if nota[j] > 0 else c)
+            i = emenda_deslocada(saltos, d, a, b, a + j, t) if nota[j] > 0 else c - 1
+            cortes.append(linha_continua(deitada, a, b, i) + 1)
         return cortes + [tam]
 
     y, x = emendas(h, 0), emendas(w, 1)
