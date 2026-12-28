@@ -221,11 +221,20 @@ interface ArticleGroup {
   method: TopicMethod;
 }
 
-/** Grupos de índices (do agy) viram grupos de artigos; quem não está em grupo fica solo, na ordem original. */
-export function groupsToArticles(articles: Article[], groups: number[][]): ArticleGroup[] {
+/**
+ * Une os grupos do agy (índices) aos do Jaccard, para uma resposta vazia ou
+ * incompleta nunca deduplicar menos que a reserva. Quem não está em grupo fica
+ * solo, na ordem original.
+ */
+function mergeWithJaccard(articles: Article[], agyGroups: number[][], threshold: number): ArticleGroup[] {
   const tokens = clusterTexts(articles).map(tokenize);
+  const indexOf = new Map(articles.map((a, i) => [a, i]));
+  const jaccardGroups = clusterArticles(articles, threshold).map((c) => c.members.map((a) => indexOf.get(a)!));
   const groupOf = new Map<number, number[]>();
-  for (const g of groups) for (const i of g) groupOf.set(i, g);
+  for (const g of [...agyGroups, ...jaccardGroups]) {
+    const merged = [...new Set(g.flatMap((i) => groupOf.get(i) ?? [i]))];
+    for (const i of merged) groupOf.set(i, merged);
+  }
   const out: ArticleGroup[] = [];
   articles.forEach((article, i) => {
     const sorted = [...(groupOf.get(i) ?? [i])].sort((a, b) => a - b);
@@ -326,7 +335,7 @@ export function clusterBucket(
 ): { kept: Article[]; clusters: Cluster[] } {
   const kept: Article[] = [];
   const clusterMeta: Cluster[] = [];
-  for (const c of agyGroups ? groupsToArticles(articles, agyGroups) : clusterArticles(articles, threshold)) {
+  for (const c of agyGroups ? mergeWithJaccard(articles, agyGroups, threshold) : clusterArticles(articles, threshold)) {
     const ranked = rankWithinCluster(c.members);
     kept.push(ranked[0]);
     if (ranked.length > 1) {

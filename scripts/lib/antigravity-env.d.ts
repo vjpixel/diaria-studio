@@ -1,6 +1,8 @@
 export declare const ALLOWED_ENV_VARS: string[];
 export declare function sanitizedEnv(env: Record<string, string | undefined>): Record<string, string | undefined>;
+export declare const DENY_RULES: string[];
 export declare const AGY_CREDENTIAL_FILES: string[];
+export declare const AGY_SESSION_MARKER: string;
 export interface CleanupOptions {
   rm?: (dir: string, options: { recursive: boolean; force: boolean }) => void;
   retryMs?: number;

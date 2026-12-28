@@ -34,6 +34,9 @@ describe("parseTopicGroups", () => {
   });
   it("recusa resposta que descartaria mais de um terço do bucket", () => {
     assert.throws(() => parseTopicGroups(reply('{"groups":[[0,1,2,3,4]]}'), texts(10)), /removeria 4 de 10/);
+    assert.throws(() => parseTopicGroups(reply('{"groups":[[0,1,2,3]]}'), texts(4)), /removeria 3 de 4/);
+    assert.equal(parseTopicGroups(reply('{"groups":[[0,1,2]]}'), texts(3)).length, 1);
+    assert.throws(() => parseTopicGroups(reply('{"groups":[[0,1,2,3,4,5,6,7,8]]}'), texts(300)), /grupo do agy com 9/);
     assert.equal(parseTopicGroups(reply('{"groups":[[0,1,2,3]]}'), texts(10)).length, 1);
   });
 });
@@ -56,6 +59,16 @@ describe("groupTopicsWithAgy", () => {
     const enoent = Object.assign(new Error("spawn agy ENOENT"), { code: "ENOENT" });
     await assert.rejects(groupTopicsWithAgy(["a", "b"], async () => ({ status: null, stdout: "", stderr: "", error: enoent })), /ENOENT/);
     await assert.rejects(groupTopicsWithAgy(["a", "b"], async () => ({ status: 1, stdout: "", stderr: "sem cota" })), /sem cota/);
+  });
+  it("a causa que o agy põe no evento result aparece no erro", async () => {
+    // Erro real capturado no Zen em 27/12/2026.
+    const out = JSON.stringify({ event: "result", result: { status: "ERROR", response: "", error: 'stream input message is missing the "event" field' } });
+    assert.throws(() => parseTopicGroups(out, texts(2)), /missing the "event" field/);
+    await assert.rejects(groupTopicsWithAgy(["a", "b"], async () => ({ status: 1, stdout: out, stderr: "" })), /missing the "event" field/);
+  });
+  it("timeout lança", async () => {
+    const timeout = Object.assign(new Error("timeout após 130000ms"), { code: "ETIMEDOUT" });
+    await assert.rejects(groupTopicsWithAgy(["a", "b"], async () => ({ status: null, stdout: "", stderr: "", error: timeout })), /ETIMEDOUT/);
   });
   it("na suíte, o agy real não roda", async () => {
     await assert.rejects(groupTopicsWithAgy(["a", "b"]), /RECUSADO/);
@@ -84,8 +97,18 @@ describe("topic-cluster com agy", () => {
     assert.deepEqual(out.clusters[0].member_urls, ["https://site3.com/a", "https://site2.com/a"]);
     assert.equal(clusterCategorized(input, DEFAULT_THRESHOLD).radar.length, 3);
   });
-  it("falha em um bucket: tudo volta ao Jaccard", async () => {
-    const groups = await agyGroupsByBucket(input, async (t) => { if (t.length) throw new Error("sem cota"); return []; });
+  it("resposta vazia não deduplica menos que o Jaccard, e grupos que se tocam viram um", () => {
+    const same = "OpenAI lança modelo novo para programadores";
+    const radar = [art(1, same), art(2, same), art(3, "OpenAI's coding release")];
+    const run = (radarGroups: number[][]) =>
+      clusterCategorized({ ...input, radar }, DEFAULT_THRESHOLD, { lancamento: [], radar: radarGroups, use_melhor: [], video: [] });
+    assert.equal(run([]).radar.length, 2);
+    assert.equal(run([[1, 2]]).radar.length, 1);
+    assert.equal(run([[1, 2]]).clusters[0].member_urls.length, 3);
+  });
+  it("falha em um bucket, com outro ok: tudo volta ao Jaccard", async () => {
+    const two = { ...input, video: [art(7, "Vídeo um"), art(8, "Vídeo dois")] };
+    const groups = await agyGroupsByBucket(two, async (t) => { if (t.length === 2) throw new Error("sem cota"); return group(t); });
     assert.equal(groups, null);
     assert.equal(clusterCategorized(input, DEFAULT_THRESHOLD, groups).topic_method, "jaccard");
   });

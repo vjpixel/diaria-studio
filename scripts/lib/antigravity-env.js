@@ -24,6 +24,14 @@ export function sanitizedEnv(env) {
 }
 
 /**
+ * #16382: o que barra leitura fora da pasta de trabalho é o `deny`; tirar
+ * `--dangerously-skip-permissions` sozinho não basta (o modo `auto` lê igual).
+ * `read_file` negado também nega escrita, e subagentes herdam as regras. A
+ * geração de imagem não passa por nenhuma delas.
+ */
+export const DENY_RULES = ['read_file(*)', 'command(*)', 'read_url(*)', 'execute_url(*)', 'mcp(*)'];
+
+/**
  * Onde o `agy` guarda a credencial quando não usa o cofre do sistema, relativo
  * ao HOME. Nomes relatados por ferramentas de terceiros, não por documentação
  * do Google (#16382); no Windows e em sessão com cofre, nenhum deles existe e a
