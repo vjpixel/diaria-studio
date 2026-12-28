@@ -351,6 +351,8 @@ describe("createBroadcast recusa texto corrompido (#17409)", () => {
     ["content com \u00C2 antes de NBSP", { content: "a\u00C2\u00A0b" }],
     ["\u00E0 lido como Latin-1", { content: "ir \u00C3\u00A0 escola" }],
     ["\u00D3 em cp1252 no meio da palavra", { content: "NEG\u00C3\u201CCIO" }],
+    ["\u00D3 em cp1252 antes de espa\u00E7o", { subject: "S\u00C3\u201C HOJE" }],
+    ["\u00C2 antes de &nbsp;", { content: "<p>a\u00C2&nbsp;b</p>" }],
     ["apóstrofo em cp1252", { subject: "it\u00E2\u20AC\u2122s" }],
     ["travessão em cp1252", { preview_text: "IA \u00E2\u20AC\u201D hoje" }],
     ["aspas em latin-1", { content: "\u00E2\u0080\u009Coi" }],
