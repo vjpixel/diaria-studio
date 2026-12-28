@@ -42,7 +42,7 @@ import { findTagIdByName } from "./lib/kit-broadcasts.ts";
 import { fetchTagMembers } from "./lib/kit-apoio-tag-sync.ts";
 import { updateSubscriberFields } from "./lib/kit-subscribers.ts";
 import { computePollToken, pollTokenKvKey } from "./lib/shared/poll-token.ts";
-import { makeEpocaReader } from "./lib/apoiador-credenciais.ts";
+import { makeEpocaReader, assertSegredoCoerente, resolveApoiadorSecrets } from "./lib/apoiador-credenciais.ts";
 import { putTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { ballotKey, parseCicloVotacao, validarCedula, eleitorHash, type BallotTema, type CandidatoTema, prazoEncerrado } from "./lib/shared/voto-tema-core.ts";
 import {
@@ -197,6 +197,8 @@ async function runUnlocked(options: RunOptions): Promise<void> {
     if (!kit.ok) throw new VotoTemaGuardError(kit.reason);
     const secret = process.env.POLL_SECRET;
     if (!secret) throw new VotoTemaGuardError("POLL_SECRET ausente.");
+    // #16499: sem o segredo do apoiador em uso, a remoção LGPD deixaria tokens para trás.
+    await assertSegredoCoerente(resolveApoiadorSecrets());
     const epocaDe = makeEpocaReader();
     const added = await addNewVoters({
       read: () => readBallotFromKv(ciclo, kv),
@@ -284,11 +286,13 @@ async function runUnlocked(options: RunOptions): Promise<void> {
   log(`eleitorado: ${members.length} apoiador(es) (tag "${tagName}", id=${tagId}).`);
 
   // #16499: fora dos tokens e do eleitorado (o hash sai do endereço).
+  await assertSegredoCoerente(resolveApoiadorSecrets());
   const lgpd = await separarEsquecidos(members, (m) => m.email, makeRemoverChaves(), log);
   const eleitorado = lgpd.kept;
   if (eleitorado.length === 0) {
     throw new VotoTemaGuardError(
-      `todos os ${members.length} apoiador(es) da tag pediram exclusão de dados (LGPD); cédula não gravada.`,
+      `todos os ${members.length} apoiador(es) da tag pediram exclusão de dados (LGPD); cédula não gravada. ` +
+        `Se o ciclo já está aberto, rode com --push --incremental para tirar os hashes deles.`,
     );
   }
 

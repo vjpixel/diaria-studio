@@ -5,7 +5,8 @@
  *
  * Formas do `fetch` falso, conferidas na documentação em 28/12/2026
  * (só os campos que o código lê):
- * - KV, DELETE: https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/subresources/values/methods/delete/
+ * - KV, DELETE: resposta gravada da API em 28/12/2026 (chave aleatória ausente: 200;
+ *   namespace inexistente: 404, código 10013)
  * - Brevo, contatos da lista: https://developers.brevo.com/reference/getcontactsfromlist
  * - Brevo, atributos: https://developers.brevo.com/reference/getattributes-1
  * - Brevo, atualizar contato (204): https://developers.brevo.com/reference/updatecontact
@@ -22,7 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendForgetRequest, forgetSignalPath } from "../scripts/lib/lgpd-forget-ledger.ts";
 import { makeRemoverChaves } from "../scripts/lib/apoiador-esquecidos.ts";
-import { apoiadorEpocaKvKey } from "../scripts/lib/apoiador-credenciais.ts";
+import { apoiadorEpocaKvKey, SEGREDO_MARCA_KV_KEY } from "../scripts/lib/apoiador-credenciais.ts";
 import { chavesDeToken } from "../scripts/lib/apoiador-chaves.ts";
 import { writeApoiadorTokens, main as apoiadorMain } from "../scripts/apoiador-tokens.ts";
 import { writeGateTokens, main as gateMain } from "../scripts/apoio-gate-tokens.ts";
@@ -54,10 +55,20 @@ let logs: string[] = [];
 let kv: Array<{ method: string; key: string; value?: string }> = [];
 let brevoPuts: string[] = [];
 let deleteStatus = 200;
+const deleteStatusDaChave = new Map<string, number>();
+let marcaKv = "";
 let subscribers: Array<Record<string, unknown>> = [];
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+// Respostas do DELETE do KV: resposta gravada da API em 28/12/2026.
+const DELETE_AUSENTE = { result: null, errors: [], messages: [], success: true };
+const DELETE_SEM_NAMESPACE = {
+  result: null,
+  errors: [{ code: 10013, message: "get namespace: 'namespace not found'" }],
+  messages: [],
+  success: false,
+};
 const page = { has_previous_page: false, has_next_page: false, start_cursor: null, end_cursor: null, per_page: 500 };
 
 async function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -67,7 +78,12 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
   if (kvValue) {
     const key = decodeURIComponent(kvValue[1]);
     kv.push({ method, key, value: typeof init?.body === "string" ? init.body : undefined });
-    if (method === "DELETE" && deleteStatus !== 200) return json({ success: false, errors: [], messages: [] }, deleteStatus);
+    if (method === "DELETE") {
+      const status = deleteStatusDaChave.get(key) ?? deleteStatus;
+      if (status === 200) return json(DELETE_AUSENTE);
+      return json(status === 404 ? DELETE_SEM_NAMESPACE : { success: false, errors: [], messages: [] }, status);
+    }
+    if (method === "GET" && key === SEGREDO_MARCA_KV_KEY && marcaKv) return new Response(marcaKv);
     return method === "GET" ? json({ errors: [] }, 404) : json({ success: true, errors: [], messages: [] });
   }
   if (url.pathname.endsWith("/keys")) return json({ success: true, result: [], result_info: {} });
@@ -114,6 +130,8 @@ beforeEach(() => {
   kv = [];
   brevoPuts = [];
   deleteStatus = 200;
+  deleteStatusDaChave.clear();
+  marcaKv = "";
   delete process.env.APOIADOR_TOKEN_SECRET;
   subscribers = [FORA, FICA].map((email_address, i) => ({
     id: i + 1,
@@ -233,10 +251,29 @@ describe("geradores de token (#16499)", () => {
     semEndereco();
   });
 
-  it("DELETE de chave ausente (404) não é falha", async () => {
-    deleteStatus = 404;
+  it("DELETE de chave ausente (200) resolve", async () => {
     await makeRemoverChaves()(FORA);
     assert.ok(deleted().length > 0);
+  });
+
+  it("DELETE 404 (namespace inexistente) falha e conta", async () => {
+    deleteStatus = 404;
+    const r = await writeGateTokens([member(FORA, 1)], SECRET, {
+      removeForgotten: makeRemoverChaves(),
+      putReverse: noop,
+      patchKit: noop,
+    }, (m) => logs.push(m));
+    assert.equal(r.failed, 1);
+    assert.match(logs.join("\n"), /HTTP 404/);
+    semEndereco();
+  });
+
+  it("uma chave que falha não impede apagar as demais", async () => {
+    const chaves = await chavesDeToken({ todos: [SECRET] }, FORA, 0);
+    const todas = [...chaves.poll, ...chaves.allowlist];
+    deleteStatusDaChave.set(chaves.poll[0], 500);
+    await assert.rejects(makeRemoverChaves()(FORA), new RegExp(`1 de ${todas.length} chave`));
+    assert.deepEqual(deleted().sort(), todas.sort());
   });
 
   const injetar = (epocas: Array<[string, string | null]>) =>
@@ -259,6 +296,16 @@ describe("geradores de token (#16499)", () => {
     await injetar([]);
     const chaves = await chavesDeToken({ todos: [proprio] }, FORA, 0);
     for (const k of chaves.poll) assert.ok(deleted().includes(k));
+  });
+
+  it("Brevo: segredo divergente só avisa, sem segurar o envio", async () => {
+    marcaKv = "marca-de-outro-segredo";
+    const r = await injetar([]);
+    assert.equal(r.failed, 0);
+    assert.equal(r.patched, 1);
+    assert.ok(deleted().length > 0);
+    assert.match(logs.join("\n"), /AVISO: remoção LGPD pode ficar incompleta/);
+    semEndereco();
   });
 
   it("Brevo: época ilegível registra remoção incompleta sem segurar o envio", async () => {
@@ -347,10 +394,28 @@ describe("voto do tema (#16499)", () => {
     );
     await assert.rejects(
       abrirVotacao({ ciclo: "2611", dataDir, dryRun: false, force: true, log: (m) => logs.push(m) }),
-      /cédula não gravada/,
+      /cédula não gravada.*--push --incremental/,
     );
     assert.ok(!puts().some((c) => c.key.startsWith("tema:ballot:")));
     semEndereco();
+  });
+
+  it("segredo do apoiador divergente: o voto para antes de apagar ou gravar", async () => {
+    marcaKv = "marca-de-outro-segredo";
+    const dataDir = join(dir, "data-voto-segredo");
+    mkdirSync(join(dataDir, "artigo-especial", "votacao", "2611"), { recursive: true });
+    writeFileSync(
+      join(dataDir, "artigo-especial", "votacao", "2611", "ballot.json"),
+      JSON.stringify({ titulo: "Tema", prazo, opcoes: [1, 2].map((n) => ({ n, titulo: `T${n}`, descricao: "d" })) }),
+    );
+    for (const incremental of [false, true]) {
+      await assert.rejects(
+        abrirVotacao({ ciclo: "2611", dataDir, dryRun: false, force: false, incremental, log: (m) => logs.push(m) }),
+        /APOIADOR_TOKEN_SECRET/,
+      );
+    }
+    assert.deepEqual(puts(), []);
+    assert.deepEqual(deleted(), []);
   });
 
   it("test-send do voto não grava quem pediu exclusão", async () => {

@@ -22,8 +22,7 @@ export function erroSemDadoPessoal(e: unknown): string {
 /**
  * DELETE das remoções por LGPD. O erro só leva o status: o de
  * `deleteTextFromWorkerKV` cita a chave, e o token dela segue válido. 404 é
- * sucesso (chave que já não está; a documentação do KV não diz o que o DELETE
- * responde nesse caso).
+ * sempre falha: chave ausente responde 200, e o 404 é namespace inexistente.
  */
 export async function apagarChaveKv(key: string, cfg: CloudflareKVConfig, fetchImpl?: typeof fetch): Promise<void> {
   try {
@@ -31,7 +30,6 @@ export async function apagarChaveKv(key: string, cfg: CloudflareKVConfig, fetchI
   } catch (e) {
     const message = (e as Error).message;
     const status = /falhou \((\d{3})\)/.exec(message)?.[1];
-    if (status === "404") return;
     if (status) throw new Error(`KV delete falhou (HTTP ${status})`);
     throw new Error(erroSemDadoPessoal(new Error(message.replaceAll(key, "***"))));
   }
@@ -57,8 +55,20 @@ export function makeRemoverChaves(
     const chaves = await chavesDeToken(secrets, normalized, await epocaDe(normalized));
     const poll = opts.poll ?? resolveApoioPrefKvConfig();
     const allowlist = { kvNamespaceId: readRetrospectivaNamespaceId("ALLOWLIST") };
-    for (const key of chaves.poll) await apagarChaveKv(key, poll, opts.fetchImpl);
-    for (const key of chaves.allowlist) await apagarChaveKv(key, allowlist, opts.fetchImpl);
+    const alvos = [
+      ...chaves.poll.map((key) => ({ key, cfg: poll })),
+      ...chaves.allowlist.map((key) => ({ key, cfg: allowlist })),
+    ];
+    // Todas são tentadas: uma falha não deixa as outras chaves da pessoa para a próxima rodada.
+    const erros: string[] = [];
+    for (const { key, cfg } of alvos) {
+      try {
+        await apagarChaveKv(key, cfg, opts.fetchImpl);
+      } catch (e) {
+        erros.push((e as Error).message);
+      }
+    }
+    if (erros.length > 0) throw new Error(`${erros.length} de ${alvos.length} chave(s) sem apagar: ${erros[0]}`);
   };
 }
 

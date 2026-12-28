@@ -59,8 +59,8 @@ import {
   putTextToWorkerKV,
   type CloudflareKVConfig,
 } from "./lib/cloudflare-kv-upload.ts";
-import { separarEsquecidos, makeRemoverChaves, type RemoverChaves } from "./lib/apoiador-esquecidos.ts";
-import { carregarEpocasDoEnvio, type CredenciaisKv } from "./lib/apoiador-credenciais.ts";
+import { separarEsquecidos, makeRemoverChaves, erroSemDadoPessoal, type RemoverChaves } from "./lib/apoiador-esquecidos.ts";
+import { carregarEpocasDoEnvio, type CredenciaisKv, assertSegredoCoerente, resolveApoiadorSecrets } from "./lib/apoiador-credenciais.ts";
 import { brevoGet, brevoPost, brevoPut } from "./lib/brevo-client.ts";
 
 loadProjectEnv(); // #1219 — carrega .env antes de ler process.env.
@@ -239,9 +239,15 @@ export async function run(args: {
 
   // Segredos: todos os de `resolveApoiadorSecrets()`, não só o do token de voto.
   const apagarChaves = makeRemoverChaves({ poll: kvConfig, epocaDe: async (email) => (await epocaDe(email)) ?? 0 });
+  let segredoConferido: Promise<void> | undefined;
   const removeForgotten =
     args.removeForgotten ??
     (async (email: string) => {
+      // Só avisa (o envio não espera): sem o segredo certo, sobram tokens no KV.
+      segredoConferido ??= (async () => assertSegredoCoerente(resolveApoiadorSecrets()))().catch((e) =>
+        console.error(`[inject-poll-token-brevo] AVISO: remoção LGPD pode ficar incompleta: ${erroSemDadoPessoal(e)}`),
+      );
+      await segredoConferido;
       const epoca = await epocaDe(email);
       await apagarChaves(email);
       if (epoca === null) throw new Error("remoção incompleta: época de revogação desconhecida, só a 0 foi apagada");
