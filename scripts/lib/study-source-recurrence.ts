@@ -24,6 +24,9 @@
  *         institucional (`horizonYear`: WEF, ONU, OIT, FMI…), cujas projeções
  *         com prazo são o relatório-bandeira e não uma entre dezenas de
  *         previsões, como as de consultorias e big techs (#15127).
+ *      d. AVALIADOR independente + empresa AVALIADA (#17324, `EVALUATORS`),
+ *         numa janela curta, sem exigir documento nem número; vale também
+ *         entre itens da mesma edição (`findIntraEditionEvaluations`).
  * Publicador sozinho, ou "estudo da Anthropic" com números diferentes, não
  * casa. Item cuja URL é do próprio publicador (fonte primária) fica de fora:
  * repetir a fonte primária é caso de dedup de URL/tema, não deste check.
@@ -64,10 +67,16 @@ export interface StudyRecurrenceWarning {
   shared_numbers: string[];
   /** Relatório nomeado em comum ("Future of Jobs"), quando foi esse o sinal (#15127). */
   shared_report?: string;
+  /** Empresa avaliada, quando o sinal foi avaliador + avaliada (#17324); o avaliador vai em `publisher`. */
+  evaluated_company?: string;
+  /** Os dois itens são da mesma edição (#17324). */
+  same_edition?: boolean;
 }
 
 /** Janela (dias) de edições passadas consideradas, pedida na issue (~30 dias). */
 export const STUDY_RECURRENCE_WINDOW_DAYS = 30;
+/** Janela (dias) do sinal sem número "avaliador + empresa avaliada" (#17324). */
+export const EVALUATOR_WINDOW_DAYS = 10;
 
 interface Publisher {
   id: string;
@@ -151,7 +160,50 @@ const PUBLISHERS: Publisher[] = [
 const stripAccents = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "");
 const norm = (s: string) => stripAccents(s).toLowerCase();
 
-const DOC_RE = /(?<![\p{L}])(estudos?|relatorios?|pesquisas?|levantamentos?|studies|study|reports?|surveys?|papers?)(?![\p{L}])/u;
+const DOC_RE = /(?<![\p{L}])(estudos?|relatorios?|pesquisas?|levantamentos?|avaliacao|avaliacoes|auditorias?|studies|study|reports?|surveys?|papers?|assessments?|audits?)(?![\p{L}])/u;
+
+/**
+ * Avaliadores independentes de modelos/empresas de IA (#17324). Citar o mesmo
+ * avaliador e a mesma empresa em poucos dias é quase sempre a mesma avaliação,
+ * mesmo quando o texto só diz "segundo a METR". Regex sobre o texto sem acento.
+ */
+const EVALUATORS: { id: string; re: RegExp; hosts: string[] }[] = [
+  { id: "metr", re: cs("METR"), hosts: ["metr"] },
+  { id: "apollo-research", re: ci("apollo research"), hosts: ["apolloresearch"] },
+  { id: "aisi", re: cs("AISI|AI Security Institute|AI Safety Institute"), hosts: ["aisi"] },
+  { id: "caisi", re: cs("CAISI"), hosts: [] },
+];
+/** Ids de `PUBLISHERS` que podem ser a empresa avaliada (#17324). */
+const EVALUATED_COMPANIES = new Set(["anthropic", "openai", "deepmind", "google", "meta", "microsoft"]);
+
+function evaluationKeys(it: StudyItem): { evaluators: string[]; companies: string[] } {
+  const t = stripAccents(textOf(it));
+  const labels = hostOf(it.url).split(".");
+  return {
+    evaluators: EVALUATORS.filter((e) => e.re.test(t) || e.hosts.some((h) => labels.includes(h))).map((e) => e.id),
+    companies: [...detectPublishers(textOf(it))].filter((c) => EVALUATED_COMPANIES.has(c)),
+  };
+}
+
+/** 1º par (avaliador, empresa avaliada) em comum entre dois itens (#17324). */
+function sharedEvaluation(a: ReturnType<typeof evaluationKeys>, b: ReturnType<typeof evaluationKeys>) {
+  const evaluator = a.evaluators.find((e) => b.evaluators.includes(e));
+  const company = a.companies.find((c) => b.companies.includes(c));
+  return evaluator && company ? { evaluator, company } : null;
+}
+
+/** Dias entre duas edições AAMMDD; NaN quando o formato não bate. */
+function daysBetween(from: string, to: string): number {
+  const ms = (e: string) =>
+    /^\d{6}$/.test(e) ? Date.UTC(2000 + Number(e.slice(0, 2)), Number(e.slice(2, 4)) - 1, Number(e.slice(4))) : NaN;
+  return (ms(to) - ms(from)) / 86_400_000;
+}
+
+const warningOf = (it: StudyItem, m: PastStudyItem, publisher: string) => ({
+  item_label: it.label, item_title: it.title, item_url: it.url,
+  matched_edition: m.aammdd, matched_label: m.label, matched_title: m.title, matched_url: m.url,
+  publisher,
+});
 
 const WORD_NUM: Record<string, string> = {
   duas: "2", dois: "2", tres: "3", quatro: "4", cinco: "5", seis: "6", sete: "7", oito: "8", nove: "9", dez: "10",
@@ -262,9 +314,14 @@ const textOf = (it: StudyItem) => `${it.title}\n${it.summary ?? ""}`;
 
 /**
  * Para cada item novo, o 1º item passado que cobre o MESMO relatório-fonte
- * (no máximo 1 aviso por item). Pura, sem I/O.
+ * (no máximo 1 aviso por item). `currentAammdd` limita o sinal de avaliador a
+ * `EVALUATOR_WINDOW_DAYS`; sem ele, esse sinal fica desligado. Pura, sem I/O.
  */
-export function findStudySourceRecurrences(items: StudyItem[], past: PastStudyItem[]): StudyRecurrenceWarning[] {
+export function findStudySourceRecurrences(
+  items: StudyItem[],
+  past: PastStudyItem[],
+  currentAammdd?: string,
+): StudyRecurrenceWarning[] {
   const prepared = past
     .map((p) => {
       const text = textOf(p);
@@ -307,14 +364,61 @@ export function findStudySourceRecurrences(items: StudyItem[], past: PastStudyIt
         if (numbers.length === 0 && !report && horizons.length === 0) continue;
         seen.add(key);
         out.push({
-          item_label: it.label, item_title: it.title, item_url: it.url,
-          matched_edition: c.p.aammdd, matched_label: c.p.label, matched_title: c.p.title, matched_url: c.p.url,
-          publisher: pub, shared_numbers: [...numbers, ...horizons],
+          ...warningOf(it, c.p, pub), shared_numbers: [...numbers, ...horizons],
           ...(report ? { shared_report: report.slice(report.indexOf(":") + 1) } : {}),
         });
         break hit;
       }
     }
+  }
+  // #17324: sinal sem número, só para quem os sinais acima não pegaram.
+  if (!currentAammdd) return out;
+  const recent = past
+    .filter((p) => {
+      const d = daysBetween(p.aammdd, currentAammdd);
+      return d > 0 && d <= EVALUATOR_WINDOW_DAYS;
+    })
+    .map((p) => ({ p, keys: evaluationKeys(p) }))
+    .sort((a, b) => b.p.aammdd.localeCompare(a.p.aammdd) || a.p.label.localeCompare(b.p.label));
+  for (const it of items) {
+    const key = canonicalize(it.url);
+    if (seen.has(key)) continue;
+    const keys = evaluationKeys(it);
+    for (const c of recent) {
+      if (canonicalize(c.p.url) === key) continue;
+      const shared = sharedEvaluation(keys, c.keys);
+      if (!shared || isPublisherHost(it.url, shared.evaluator)) continue;
+      seen.add(key);
+      out.push({ ...warningOf(it, c.p, shared.evaluator), shared_numbers: [], evaluated_company: shared.company });
+      break;
+    }
+  }
+  return out;
+}
+
+/**
+ * #17324: dois itens da MESMA edição com o mesmo avaliador e a mesma empresa
+ * avaliada (261228: D1 × RADAR sobre a METR na Anthropic). O aviso vai no item
+ * que vem depois na lista (passar destaques antes do pool); a fonte primária
+ * também conta aqui. Pura, sem I/O.
+ */
+export function findIntraEditionEvaluations(items: StudyItem[], aammdd: string): StudyRecurrenceWarning[] {
+  const seen: { it: StudyItem; url: string; keys: ReturnType<typeof evaluationKeys> }[] = [];
+  const out: StudyRecurrenceWarning[] = [];
+  for (const it of items) {
+    const url = canonicalize(it.url);
+    if (seen.some((s) => s.url === url)) continue;
+    const keys = evaluationKeys(it);
+    for (const s of seen) {
+      const shared = sharedEvaluation(keys, s.keys);
+      if (!shared) continue;
+      out.push({
+        ...warningOf(it, { ...s.it, aammdd }, shared.evaluator),
+        shared_numbers: [], evaluated_company: shared.company, same_edition: true,
+      });
+      break;
+    }
+    seen.push({ it, url, keys });
   }
   return out;
 }
@@ -322,6 +426,7 @@ export function findStudySourceRecurrences(items: StudyItem[], past: PastStudyIt
 /** "números em comum: 6x" / "relatório em comum: Future of Jobs" — o trecho de evidência do aviso. */
 function evidenceOf(w: StudyRecurrenceWarning): string {
   const parts: string[] = [];
+  if (w.evaluated_company) parts.push(`mesmo avaliador (${w.publisher}) e mesma empresa avaliada (${w.evaluated_company})`);
   if (w.shared_report) parts.push(`relatório em comum: ${w.shared_report}`);
   if (w.shared_numbers.length > 0) parts.push(`números em comum: ${w.shared_numbers.join(", ")}`);
   return parts.join("; ") || "números em comum: —";
@@ -329,6 +434,9 @@ function evidenceOf(w: StudyRecurrenceWarning): string {
 
 /** Linha de aviso (🚨) comum ao Stage 1 e ao Stage 4. */
 export function formatStudySourceWarning(w: StudyRecurrenceWarning): string {
+  if (w.same_edition) {
+    return `🚨 Mesmo estudo/avaliação duas vezes na edição: [${w.item_label}] “${w.item_title}” (${w.item_url}) repete ${w.matched_label} “${w.matched_title}” (${evidenceOf(w)}). Cortar um dos dois no gate, salvo ângulo novo.`;
+  }
   return `🚨 Mesmo estudo/relatório já publicado: [${w.item_label}] “${w.item_title}” (${w.item_url}) cobre o relatório de ${w.publisher} já publicado em ${w.matched_edition} (${w.matched_label} “${w.matched_title}”; ${evidenceOf(w)}). Cortar no gate, salvo fato novo.`;
 }
 
@@ -366,6 +474,8 @@ export function formatStudySourceNotes(themeCheck: unknown, approved: unknown): 
       matched_title: String(ww.matched_title ?? ""), matched_url: String(ww.matched_url ?? ""),
       publisher: String(ww.publisher ?? "?"), shared_numbers: Array.isArray(ww.shared_numbers) ? ww.shared_numbers.map(String) : [],
       ...(typeof ww.shared_report === "string" ? { shared_report: ww.shared_report } : {}),
+      ...(typeof ww.evaluated_company === "string" ? { evaluated_company: ww.evaluated_company } : {}),
+      ...(ww.same_edition === true ? { same_edition: true } : {}),
     }));
   }
   return out;
